@@ -25,24 +25,10 @@ func New(tool string, r *providers.AgentRegistry) *Provider {
 }
 func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, prep providers.Preparation) (contracts.PreparationRecord, error) {
 	if r.Kind == "wireless" {
-		_, err := p.pinLifecycleTransport(ctx, r.BaseDevice)
-		if err != nil {
-			return r, &providers.PrepareError{Code: "ANDROID_WIRELESS_SOURCE_UNCONFIRMED", BeforeEffect: true, Cause: err}
-		}
-		user, err := p.preparedAndroidUser(ctx, r.BaseDevice)
-		if err != nil {
+		if _, _, err := frozenWirelessIdentity(r); err != nil {
 			return r, err
 		}
-		r, err = p.PlatformProvider.PlanPreparation(ctx, r, prep)
-		if err != nil {
-			return r, err
-		}
-		if r.BindingProof == nil {
-			r.BindingProof = map[string]any{}
-		}
-		r.BindingProof["platformIdentityRef"] = r.BaseDevice.PlatformIdentityRef
-		r.BindingProof["androidUserId"] = user
-		return r, nil
+		return p.PlatformProvider.PlanPreparation(ctx, r, prep)
 	}
 	artifact, e := filepath.Abs(prep.Artifact)
 	if e != nil {
@@ -199,14 +185,22 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 		}
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "owned-instrumentation:"+r.PreparationID, true)}, nil
 	case "native_connect":
-		endpoint, e := p.waitNativeEndpoint(ctx, r, transport)
+		process, e := p.waitNativeEndpoint(ctx, r, transport)
 		if e != nil {
 			proof := "native-listener-transport-not-opened:" + r.PreparationID
 			return providers.PreparationResult{Resources: providers.FinishedResources(r, index, proof, false)},
 				&providers.PrepareError{Code: e.Error(), BeforeEffect: true, Proof: proof, Cause: e}
 		}
-		result, e := p.ConnectPrepared(ctx, r, index, endpoint)
+		scoped := p.nativeProviderOnTransport(transport)
+		scoped.HelloFailure = func(ctx context.Context, record contracts.PreparationRecord, cause error) error {
+			return p.diagnoseNativeProcess(ctx, record, transport, process, cause)
+		}
+		result, e := scoped.ConnectPrepared(ctx, r, index, process.Endpoint)
 		if e != nil {
+			// A ContentProvider query can thaw a frozen App. Preserve the kernel diagnosis.
+			if errors.Is(e, errNativeProcessFrozen) {
+				return result, e
+			}
 			// Read only the exact signed App's safe diagnostic phases, never its private bootstrap.
 			raw, queryErr := transport.shell(ctx, []string{"content", "query", "--user", providers.BindingString(r, "androidUserId"), "--uri", "content://dev.vilox.mobile.bootstrap/diagnostics"})
 			if queryErr == nil && strings.Contains(string(raw), "preparationId="+r.PreparationID) {
@@ -214,9 +208,14 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 			}
 			return result, e
 		}
-		if err := transport.verify(ctx); err != nil {
+		if err := p.verifyNativeProcess(ctx, r, transport, process); err != nil {
 			return result, err
 		}
+		if result.Device.BootIdentity != process.BootIdentity || result.Device.SessionID == "" {
+			return result, errors.New("ANDROID_NATIVE_PROCESS_BINDING_CHANGED")
+		}
+		process.SessionID = result.Device.SessionID
+		result.Binding["androidNativeProcess"] = process
 		return result, nil
 	default:
 		return providers.PreparationResult{}, errors.New("UNKNOWN_PREPARATION_STEP")
@@ -275,7 +274,11 @@ func (p *Provider) executeCarrierPreparation(ctx context.Context, r contracts.Pr
 		}
 		carrier := r.BaseDevice
 		carrier.DebugTarget = providers.Parameter(r, "address")
-		transport, err := p.pinLifecycleTransport(ctx, carrier)
+		_, boot, err := frozenWirelessIdentity(r)
+		if err != nil {
+			return result, err
+		}
+		transport, err := p.pinTransport(ctx, carrier, boot)
 		if err != nil {
 			return result, err
 		}
@@ -292,13 +295,25 @@ func (p *Provider) executeCarrierPreparation(ctx context.Context, r contracts.Pr
 		result.Binding = map[string]any{"androidTransportId": transport.id, "debugTarget": carrier.DebugTarget}
 		return result, nil
 	case "wireless_native":
-		_, err := p.verifiedPreparationTransport(ctx, r)
+		transport, err := p.verifiedWirelessTransport(ctx, r)
 		if err != nil {
 			return providers.PreparationResult{}, err
 		}
-		result, err := p.ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"))
+		scoped := p.nativeProviderOnTransport(transport)
+		scoped.HelloFailure = func(ctx context.Context, record contracts.PreparationRecord, cause error) error {
+			process, err := inheritedNativeProcess(record)
+			if err != nil {
+				return nativeProcessDiagnosisUnavailable(ctx, record, err)
+			}
+			return p.diagnoseNativeProcess(ctx, record, transport, process, cause)
+		}
+		result, err := scoped.ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"))
 		if err == nil {
-			err = p.verifyPreparationIdentity(ctx, r)
+			err = p.verifyWirelessTransport(ctx, r, transport)
+		}
+		if err == nil {
+			result.Binding["androidTransportId"] = transport.id
+			result.Binding["debugTarget"] = transport.target
 		}
 		return result, err
 	default:

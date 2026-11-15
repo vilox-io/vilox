@@ -13,7 +13,7 @@ private let captureDescription = "Vilox Simulator Capture"
 private final class ConfigureJournal {
     let path: String
     private var value: [String: Any]
-    init(path: String, operationID: String, hash: String, data: Data, configuration: CaptureConfiguration) throws {
+    init(path: String, operationID: String, hash: String, data: Data, request: CaptureRegistryRequest) throws {
         let directory = URL(fileURLWithPath: path).deletingLastPathComponent().path
         let attrs = try FileManager.default.attributesOfItem(atPath: directory)
         guard path.hasPrefix("/"), (attrs[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(),
@@ -24,12 +24,14 @@ private final class ConfigureJournal {
         }
         self.path = path
         value = ["operationID": operationID, "configurationHash": hash, "buildIdentity": buildIdentity,
-                 "sessionID": configuration.sessionID, "captureID": configuration.captureID,
-                 "generation": configuration.generation, "pid": getpid(), "terminal": false, "outcome": "pending"]
+                 "sessionID": request.sessionID, "captureID": request.captureID,
+                 "generation": request.generation, "operationAction": request.action, "pid": getpid(), "terminal": false, "outcome": "pending"]
     }
-    func record(_ stage: String, terminal: Bool = false, outcome: String = "pending", error: Error? = nil) throws {
+    func record(_ stage: String, terminal: Bool = false, outcome: String = "pending", error: Error? = nil, result: [String: Any]? = nil) throws {
+        if stage != "failed" { value["lastStage"] = stage }
         value["stage"] = stage; value["terminal"] = terminal; value["outcome"] = outcome
         if let error { let e = error as NSError; value["errorDomain"] = e.domain; value["errorCode"] = e.code }
+        if let result { value["result"] = result }
         let data = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
         let directory = URL(fileURLWithPath: path).deletingLastPathComponent().path
         let temporary = directory + "/.receipt-" + UUID().uuidString
@@ -50,6 +52,25 @@ private final class ConfigureJournal {
         defer { close(dir) }
         guard fsync(dir) == 0 else { throw NSError(domain: "CONFIGURE_OPERATION_JOURNAL_SYNC", code: Int(errno)) }
     }
+    func connectionObserved(_ status: NEVPNStatus) throws {
+        var history = value["connectionStatuses"] as? [Int] ?? []
+        if history.last != status.rawValue { history.append(status.rawValue) }
+        value["connectionStatuses"] = history
+        value["connectionStatus"] = status.rawValue
+        try record(value["stage"] as? String ?? "connecting")
+    }
+    func disconnectError(_ error: Error) throws {
+        let error = error as NSError
+        value["lastDisconnectErrorDomain"] = error.domain
+        value["lastDisconnectErrorCode"] = error.code
+        value["lastDisconnectErrorDescription"] = error.localizedDescription
+        try record(value["stage"] as? String ?? "connecting")
+    }
+    func managerObserved(_ manager: NETransparentProxyManager, persisted: Bool) throws {
+        value["managerClass"] = NSStringFromClass(type(of: manager))
+        value["transparentPersistentTypeVerified"] = persisted
+        try record(value["stage"] as? String ?? "preparing_preferences")
+    }
     func cancellationRequested() throws -> Bool {
         guard FileManager.default.fileExists(atPath: path + ".cancel") else { return false }
         let data = try Data(contentsOf: URL(fileURLWithPath: path + ".cancel"))
@@ -61,15 +82,79 @@ private final class ConfigureJournal {
         }
         return true
     }
+    func cancellationObserved(saved: Bool, startAttempted: Bool, messageAttempted: Bool, created: Bool?) throws {
+        if value["cancellationObservedStage"] == nil { value["cancellationObservedStage"] = value["stage"] }
+        value["cancellationSaveCompleted"] = saved
+        value["cancellationStartAttempted"] = startAttempted
+        value["cancellationProviderMessageAttempted"] = messageAttempted
+        if let created { value["cancellationManagerCreated"] = created }
+        try record(value["stage"] as? String ?? "checking_preferences")
+    }
+    func cancellationCleanup(_ result: String, manager: NETransparentProxyManager?) throws {
+        value["cancellationCleanup"] = result
+        if let manager {
+            value["cancellationConfigurationPresent"] = true
+            value["cancellationEnabled"] = manager.isEnabled
+            value["cancellationConnectionStatus"] = manager.connection.status.rawValue
+        } else {
+            value.removeValue(forKey: "cancellationEnabled")
+            value.removeValue(forKey: "cancellationConnectionStatus")
+            if result == "removed_original_new_configuration" { value["cancellationConfigurationPresent"] = false }
+        }
+        try record(value["stage"] as? String ?? "checking_preferences")
+    }
+}
+
+private struct BootstrapPriorConfiguration {
+    let proto: NETunnelProviderProtocol
+    let enabled: Bool
+    let onDemand: Bool
+    let rules: [NEOnDemandRule]?
+    let description: String?
+
+    init(_ manager: NETransparentProxyManager) throws {
+        guard let original = manager.protocolConfiguration as? NETunnelProviderProtocol,
+              let copy = original.copy() as? NETunnelProviderProtocol,
+              let configuration = original.providerConfiguration else { throw NSError(domain: "REGISTRY_CONFIGURATION_CHANGED", code: 1) }
+        copy.providerConfiguration = try configuration.mapValues { value in
+            guard let data = value as? Data else { throw NSError(domain: "REGISTRY_CONFIGURATION_CHANGED", code: 1) }
+            return data.withUnsafeBytes { Data($0) }
+        }
+        proto = copy
+        enabled = manager.isEnabled
+        onDemand = manager.isOnDemandEnabled
+        // verifyInactive has established that this value array has no rules.
+        rules = manager.onDemandRules
+        description = manager.localizedDescription
+    }
+    func matches(_ manager: NETransparentProxyManager) -> Bool {
+        guard let actual = manager.protocolConfiguration as? NETunnelProviderProtocol,
+              let configuration = actual.providerConfiguration, let expected = proto.providerConfiguration else { return false }
+        return actual.providerBundleIdentifier == proto.providerBundleIdentifier && actual.serverAddress == proto.serverAddress &&
+            NSDictionary(dictionary: configuration).isEqual(to: expected) && manager.isEnabled == enabled &&
+            manager.isOnDemandEnabled == onDemand && (manager.onDemandRules?.isEmpty ?? true) && manager.localizedDescription == description
+    }
+}
+
+private final class BootstrapCancellation {
+    let configuration: Data
+    let prior: BootstrapPriorConfiguration?
+    var saveCompleted = false
+    var startAttempted = false
+    var messageAttempted = false
+    var cleaning = false
+    init(configuration: Data, prior: BootstrapPriorConfiguration?) {
+        self.configuration = configuration
+        self.prior = prior
+    }
 }
 
 final class Controller: NSObject, OSSystemExtensionRequestDelegate {
     private var configureJournal: ConfigureJournal?
-    private var configureData: Data?
     private var observer: NSObjectProtocol?
-    private var drainedProvider: Any = [:]
     private var extensionReady: (() -> Void)?
-    private var extensionReplacementAllowed = false
+    private var extensionReplacementRequest: OSSystemExtensionRequest?
+    private var bootstrapCancellation: BootstrapCancellation?
     // The OS registration URL is root-protected and is not an artifact-read
     // capability. Before configuration, prove registered metadata matches the
     // signed embedded expectation; live provider identity is proved separately.
@@ -91,25 +176,6 @@ final class Controller: NSObject, OSSystemExtensionRequestDelegate {
         request.delegate = self
         OSSystemExtensionManager.shared.submitRequest(request)
     }
-    private func verifyProviderIdentity(_ session: NETunnelProviderSession, configuration: CaptureConfiguration?, completion: @escaping () -> Void) {
-        do {
-            let message = try JSONSerialization.data(withJSONObject: ["action": "identity"])
-            try session.sendProviderMessage(message) { response in
-                guard let response, let actual = try? JSONSerialization.jsonObject(with: response) as? [String: Any],
-                      actual["buildIdentity"] as? String == buildIdentity else {
-                    self.fail(NSError(domain: "PROVIDER_BUILD_IDENTITY_UNCONFIRMED", code: 1))
-                }
-                if let configuration {
-                    guard actual["sessionID"] as? String == configuration.sessionID,
-                          actual["captureID"] as? String == configuration.captureID,
-                          actual["generation"] as? String == configuration.generation else {
-                        self.fail(NSError(domain: "PROVIDER_MESSAGE_OWNER_CHANGED", code: 1))
-                    }
-                }
-                completion()
-            }
-        } catch { fail(error) }
-    }
     func request(_ request: OSSystemExtensionRequest, foundProperties properties: [OSSystemExtensionProperties]) {
         if let ready = extensionReady {
             extensionReady = nil
@@ -120,7 +186,7 @@ final class Controller: NSObject, OSSystemExtensionRequestDelegate {
                     throw NSError(domain: "PROVIDER_EXTENSION_UPDATE_REQUIRED", code: 1)
                 }
                 try verifyExtensionMetadata(actual)
-                cancelBeforeActivation()
+                if cancelBeforeActivation() { return }
                 ready()
             } catch { fail(error) }
             return
@@ -141,39 +207,65 @@ final class Controller: NSObject, OSSystemExtensionRequestDelegate {
         exit(1)
     }
     private func completed(_ value: [String: Any]) -> Never {
-        do { try configureJournal?.record("completed", terminal: true, outcome: "configured") } catch { journalFailure(error) }
+        do { try configureJournal?.record("completed", terminal: true, outcome: "completed", result: value) } catch { journalFailure(error) }
         output(value); exit(0)
     }
-    private func cancelBeforeActivation() {
+    private func finishCancellation(_ cleanup: String, manager: NETransparentProxyManager? = nil) -> Never {
+        do {
+            try configureJournal?.cancellationCleanup(cleanup, manager: manager)
+            try configureJournal?.record("cancelled", terminal: true, outcome: "cancelled")
+        } catch { journalFailure(error) }
+        output(["completed": true, "result": "configure_cancelled", "buildIdentity": buildIdentity]); exit(0)
+    }
+    // True also covers asynchronous rollback: callers must not continue to start
+    // or dispatch while its stop/save/readback callbacks are outstanding.
+    private func cancelBeforeActivation() -> Bool {
         do {
             if try configureJournal?.cancellationRequested() == true {
-                try configureJournal?.record("cancelled", terminal: true, outcome: "cancelled")
-                output(["completed": true, "result": "configure_cancelled", "buildIdentity": buildIdentity]); exit(0)
+                let bootstrap = bootstrapCancellation
+                // Once IPC was attempted, only its original result and the
+                // ordinary entry close may decide ownership and completion.
+                if bootstrap?.messageAttempted == true { return false }
+                try configureJournal?.cancellationObserved(saved: bootstrap?.saveCompleted ?? false,
+                    startAttempted: bootstrap?.startAttempted ?? false, messageAttempted: false, created: bootstrap.map { $0.prior == nil })
+                guard let bootstrap else { finishCancellation("before_save") }
+                if !bootstrap.cleaning {
+                    bootstrap.cleaning = true
+                    rollbackBootstrap(bootstrap)
+                }
+                return true
             }
         } catch { journalFailure(error) }
+        return false
     }
-    func wait(_ manager: NETransparentProxyManager, for status: NEVPNStatus, operation: @escaping () throws -> Void) {
+    private func wait(_ manager: NETransparentProxyManager, for status: NEVPNStatus, operation: @escaping () throws -> Void, ready: @escaping () -> Void) {
         var finishing = false
+        var transitionObserved = false
+        var readingDisconnectError = false
         let observed = {
-            guard manager.connection.status == status, !finishing else { return }
+            let actual = manager.connection.status
+            do { try self.configureJournal?.connectionObserved(actual) } catch { self.journalFailure(error) }
+            if actual == .connecting || actual == .reasserting || actual == .disconnecting { transitionObserved = true }
+            if actual == .invalid && status == .connected { self.fail(NSError(domain: "PROVIDER_CONFIGURATION_INVALID", code: 1)) }
+            if status == .connected && actual == .disconnected && transitionObserved && !readingDisconnectError {
+                readingDisconnectError = true
+                manager.connection.fetchLastDisconnectError { error in
+                    if let error { self.fail(error) }
+                    self.fail(NSError(domain: "PROVIDER_DISCONNECTED_BEFORE_CONNECTED", code: 1))
+                }
+                return
+            }
+            guard actual == status, !finishing else { return }
             finishing = true
             if let observer = self.observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
-            let complete: () -> Void = { self.completed(["status": status.rawValue, "completed": true, "buildIdentity": buildIdentity, "provider": self.drainedProvider]) }
-            if status == .connected {
-                guard let session = manager.connection as? NETunnelProviderSession,
-                      let data = self.configureData, let configuration = try? JSONDecoder().decode(CaptureConfiguration.self, from: data) else {
-                    self.fail(NSError(domain: "PROVIDER_CONFIGURATION_IDENTITY_UNAVAILABLE", code: 1))
-                }
-                self.verifyProviderIdentity(session, configuration: configuration, completion: complete)
-            } else { complete() }
+            ready()
         }
-        observer = NotificationCenter.default.addObserver(forName: .NEVPNStatusDidChange, object: manager.connection, queue: .main) { _ in
-            observed()
-            if manager.connection.status == .invalid { self.fail(NSError(domain: "PROVIDER_CONFIGURATION_INVALID", code: 1)) }
-        }
+        observer = NotificationCenter.default.addObserver(forName: .NEVPNStatusDidChange, object: manager.connection, queue: .main) { _ in observed() }
         do { try operation() } catch { fail(error) }
         observed()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { self.fail(NSError(domain: "PROVIDER_TRANSITION_UNCONFIRMED", code: 1)) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
+            if !finishing { self.fail(NSError(domain: "PROVIDER_TRANSITION_UNCONFIRMED", code: 1)) }
+        }
     }
 
     func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
@@ -186,9 +278,10 @@ final class Controller: NSObject, OSSystemExtensionRequestDelegate {
         output(["result": "system_approval_required", "providerID": providerID]); exit(2)
     }
     func request(_ request: OSSystemExtensionRequest, actionForReplacingExtension existing: OSSystemExtensionProperties, withExtension ext: OSSystemExtensionProperties) -> OSSystemExtensionRequest.ReplacementAction {
-        // Only the explicit activation command may replace an already disabled
-        // extension. Configure never activates/replaces an OS component.
-        guard extensionReplacementAllowed, !existing.isEnabled else { return .cancel }
+        // Explicit activation has checked the owned NE configurations are idle.
+        // An enabled extension registration is not a running NE configuration.
+        guard extensionReplacementRequest === request else { return .cancel }
+        extensionReplacementRequest = nil
         do { try verifyExtensionMetadata(ext); return .replace }
         catch { return .cancel }
     }
@@ -196,161 +289,386 @@ final class Controller: NSObject, OSSystemExtensionRequestDelegate {
         do { try configureJournal?.record("failed", terminal: true, outcome: "failed", error: error) } catch { journalFailure(error) }
         output(["error": error.localizedDescription]); exit(1)
     }
-    func run() {
-        let arguments = CommandLine.arguments
-        guard arguments.count >= 2 else { fail(NSError(domain: "Usage: status [after highWatermark journalID] | drain/stop captureID generation after highWatermark journalID | activate | configure config.json | remove captureID generation | deactivate", code: 1)) }
-        let tracked = arguments[1] == "configure-operation"
-        if tracked {
-            guard arguments.count == 5 else { fail(NSError(domain: "CONFIGURE_OPERATION_ARGUMENTS_REQUIRED", code: 1)) }
-            do {
-                // Engine closes this gate only after the original process identity
-                // is durable. EOF before a complete input cannot mutate preferences.
-                let data = FileHandle.standardInput.readDataToEndOfFile()
-                let configuration = try JSONDecoder().decode(CaptureConfiguration.self, from: data)
-                try configuration.validate()
-                configureJournal = try ConfigureJournal(path: arguments[2], operationID: arguments[3], hash: arguments[4], data: data, configuration: configuration)
-                configureData = data
-                stage("checking_preferences")
-                cancelBeforeActivation()
-            } catch { fail(error) }
-        }
-        let action = tracked ? "configure" : arguments[1]
+    func run(arguments: [String]) {
+        guard arguments.count >= 2 else { fail(NSError(domain: "CAPTURE_ACTION_REQUIRED", code: 1)) }
+        let action = arguments[1]
         if action == "activation-status" {
             let request = OSSystemExtensionRequest.propertiesRequest(forExtensionWithIdentifier: providerID, queue: .main)
             request.delegate = self
             OSSystemExtensionManager.shared.submitRequest(request)
             return
         }
+        var registryRequest: CaptureRegistryRequest?
+        if action == "registry-operation" || action == "registry-read" {
+            do {
+                let data = FileHandle.standardInput.readDataToEndOfFile()
+                let request = try JSONDecoder().decode(CaptureRegistryRequest.self, from: data)
+                try request.validate()
+                if action == "registry-operation" {
+                    guard arguments.count == 5, !request.readOnly, request.operationID == arguments[3] else { throw NSError(domain: "REGISTRY_WRITER_ARGUMENTS_REQUIRED", code: 1) }
+                    configureJournal = try ConfigureJournal(path: arguments[2], operationID: arguments[3], hash: arguments[4], data: data, request: request)
+                    stage("checking_preferences")
+                    if cancelBeforeActivation() { return }
+                } else { guard arguments.count == 2, request.readOnly else { throw NSError(domain: "REGISTRY_READ_ONLY_ACTION_REQUIRED", code: 1) } }
+                registryRequest = request
+            } catch { fail(error) }
+        }
+        requireNoConflictingConfiguration {
+            if let request = registryRequest { self.runRegistry(request) }
+            else { self.runAdministrativeAction(action) }
+        }
+    }
+
+    // A different provider kind is never adopted as a transparent configuration.
+    // These loaders have independent inventories; no cross-loader count equality.
+    private func nonTransparentOwned(_ manager: NEVPNManager) -> Bool {
+        (manager.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == providerID &&
+            !(manager is NETransparentProxyManager)
+    }
+
+    private func requireNoConflictingConfiguration(_ proceed: @escaping () -> Void) {
+        NETunnelProviderManager.loadAllFromPreferences { managers, error in
+            if let error { self.fail(error) }
+            guard !(managers ?? []).contains(where: { self.nonTransparentOwned($0) }) else {
+                self.fail(NSError(domain: "PROVIDER_NONTRANSPARENT_CONFIGURATION_PRESENT", code: 1))
+            }
+            NEAppProxyProviderManager.loadAllFromPreferences { managers, error in
+                if let error { self.fail(error) }
+                guard !(managers ?? []).contains(where: { self.nonTransparentOwned($0) }) else {
+                    self.fail(NSError(domain: "PROVIDER_NONTRANSPARENT_CONFIGURATION_PRESENT", code: 1))
+                }
+                proceed()
+            }
+        }
+    }
+
+    private func managementProtocol(_ manager: NETransparentProxyManager) throws -> NETunnelProviderProtocol {
+        guard let proto = manager.protocolConfiguration as? NETunnelProviderProtocol,
+              proto.providerBundleIdentifier == providerID, proto.serverAddress == "127.0.0.1",
+              !manager.isOnDemandEnabled, manager.onDemandRules?.isEmpty ?? true,
+              let data = proto.providerConfiguration?["captureManagement"] as? Data,
+              try JSONDecoder().decode(CaptureManagementConfiguration.self, from: data).valid else {
+            throw NSError(domain: "REGISTRY_CONFIGURATION_IDENTITY_UNAVAILABLE", code: 1)
+        }
+        return proto
+    }
+    private func verifyRegistry(_ manager: NETransparentProxyManager) throws -> CaptureRegistryConfiguration {
+        let proto = try managementProtocol(manager)
+        guard Set(proto.providerConfiguration?.keys.map { $0 } ?? []) == Set(["captureManagement", "captureRegistry"]),
+              let data = proto.providerConfiguration?["captureRegistry"] as? Data else { throw NSError(domain: "REGISTRY_CONFIGURATION_IDENTITY_UNAVAILABLE", code: 1) }
+        let configuration = try JSONDecoder().decode(CaptureRegistryConfiguration.self, from: data)
+        guard configuration.valid, configuration.hostBoot == (try captureHostBoot()) else { throw NSError(domain: "REGISTRY_CONFIGURATION_CHANGED", code: 1) }
+        return configuration
+    }
+    private func verifyInactive(_ manager: NETransparentProxyManager) throws -> CaptureRetiredRegistry {
+        let proto = try managementProtocol(manager)
+        guard !manager.isEnabled, manager.connection.status == .disconnected || manager.connection.status == .invalid,
+              Set(proto.providerConfiguration?.keys.map { $0 } ?? []) == Set(["captureManagement", "captureRetiredRegistry"]),
+              let data = proto.providerConfiguration?["captureRetiredRegistry"] as? Data else {
+            throw NSError(domain: "PROVIDER_STOP_AND_DISABLE_BEFORE_EXTENSION_UPDATE", code: 1)
+        }
+        let retired = try JSONDecoder().decode(CaptureRetiredRegistry.self, from: data)
+        guard retired.valid else { throw NSError(domain: "REGISTRY_CONFIGURATION_CHANGED", code: 1) }
+        return retired
+    }
+    private func loadBootstrapOwner(_ bootstrap: BootstrapCancellation, _ ready: @escaping (NETransparentProxyManager) -> Void) {
+        stage("loading_preferences")
+        NETransparentProxyManager.loadAllFromPreferences { managers, error in
+            if let error { self.fail(error) }
+            let owned = (managers ?? []).filter { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == providerID }
+            guard owned.count == 1, let manager = owned.first, !bootstrap.messageAttempted,
+                  (manager.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration?["captureRegistry"] as? Data == bootstrap.configuration else {
+                self.fail(NSError(domain: "REGISTRY_CONFIGURATION_CHANGED", code: 1))
+            }
+            do { let _ = try self.verifyRegistry(manager) } catch { self.fail(error) }
+            ready(manager)
+        }
+    }
+    private func rollbackBootstrap(_ bootstrap: BootstrapCancellation) {
+        // No cancellation callback is installed on an in-flight NE save. This
+        // path is reachable only after its original successful save/readback.
+        guard bootstrap.saveCompleted else { fail(NSError(domain: "REGISTRY_PERSISTENT_READBACK_UNCONFIRMED", code: 1)) }
+        loadBootstrapOwner(bootstrap) { manager in
+            do { try self.configureJournal?.cancellationCleanup("rollback_owned_bootstrap", manager: manager) }
+            catch { self.journalFailure(error) }
+            if bootstrap.startAttempted {
+                self.stage("disconnecting")
+                self.wait(manager, for: .disconnected, operation: { manager.connection.stopVPNTunnel() }) {
+                    self.restoreBootstrapPreferences(bootstrap)
+                }
+            } else {
+                guard manager.connection.status == .disconnected || manager.connection.status == .invalid else {
+                    self.fail(NSError(domain: "PROVIDER_TRANSITION_UNCONFIRMED", code: 1))
+                }
+                self.restoreBootstrapPreferences(bootstrap)
+            }
+        }
+    }
+    private func restoreBootstrapPreferences(_ bootstrap: BootstrapCancellation) {
+        // Rebind the exact saved tuple after stopping; never mutate by providerID
+        // alone or reuse a pre-stop observation as authority to delete/restore.
+        loadBootstrapOwner(bootstrap) { manager in
+            guard manager.connection.status == .disconnected || !bootstrap.startAttempted && manager.connection.status == .invalid else {
+                self.fail(NSError(domain: "PROVIDER_TRANSITION_UNCONFIRMED", code: 1))
+            }
+            if let prior = bootstrap.prior {
+                manager.protocolConfiguration = prior.proto
+                manager.isEnabled = prior.enabled
+                manager.isOnDemandEnabled = prior.onDemand
+                manager.onDemandRules = prior.rules
+                manager.localizedDescription = prior.description
+                self.stage("disabling_preferences")
+                manager.saveToPreferences { error in
+                    if let error { self.fail(error) }
+                    self.stage("loading_preferences")
+                    NETransparentProxyManager.loadAllFromPreferences { managers, error in
+                        if let error { self.fail(error) }
+                        let owned = (managers ?? []).filter { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == providerID }
+                        guard owned.count == 1, let restored = owned.first, prior.matches(restored) else {
+                            self.fail(NSError(domain: "REGISTRY_PERSISTENT_READBACK_UNCONFIRMED", code: 1))
+                        }
+                        do { let _ = try self.verifyInactive(restored) } catch { self.fail(error) }
+                        self.finishCancellation("restored_prior_inert_configuration", manager: restored)
+                    }
+                }
+            } else {
+                self.stage("removing_preferences")
+                manager.removeFromPreferences { error in
+                    if let error { self.fail(error) }
+                    self.stage("loading_preferences")
+                    NETransparentProxyManager.loadAllFromPreferences { managers, error in
+                        if let error { self.fail(error) }
+                        guard !(managers ?? []).contains(where: { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == providerID }) else {
+                            self.fail(NSError(domain: "REGISTRY_REMOVAL_UNCONFIRMED", code: 1))
+                        }
+                        self.finishCancellation("removed_original_new_configuration")
+                    }
+                }
+            }
+        }
+    }
+    private func configurationStatus(_ manager: NETransparentProxyManager?) throws -> [String: Any] {
+        var value: [String: Any] = ["installedConfiguration": manager != nil, "buildIdentity": buildIdentity,
+                                  "routingMethod": "transparent", "sourceScopeVerified": true]
+        guard let manager else { return value }
+        value["enabled"] = manager.isEnabled
+        value["status"] = manager.connection.status.rawValue
+        if (manager.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration?["captureRetiredRegistry"] != nil {
+            let retired = try verifyInactive(manager)
+            let data = try captureEncode(retired)
+            value["configurationState"] = "inactive"
+            value["retiredRegistry"] = try JSONSerialization.jsonObject(with: data)
+            value["managementConfigurationHash"] = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        } else {
+            let _ = try verifyRegistry(manager)
+            value["configurationState"] = "active"
+        }
+        return value
+    }
+    private func runAdministrativeAction(_ action: String) {
         if action == "activate" {
             NETransparentProxyManager.loadAllFromPreferences { managers, error in
                 if let error { self.fail(error) }
                 let owned = (managers ?? []).filter { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == providerID }
-                guard owned.allSatisfy({ !$0.isEnabled && ($0.connection.status == .disconnected || $0.connection.status == .invalid) }) else {
-                    self.fail(NSError(domain: "PROVIDER_STOP_AND_DISABLE_BEFORE_EXTENSION_UPDATE", code: 1))
-                }
-                self.extensionReplacementAllowed = true
+                guard owned.count <= 1 else { self.fail(NSError(domain: "DUPLICATE_PROVIDER_CONFIGURATIONS", code: 1)) }
+                do { for manager in owned { let _ = try self.verifyInactive(manager) } } catch { self.fail(error) }
                 let request = OSSystemExtensionRequest.activationRequest(forExtensionWithIdentifier: providerID, queue: .main)
+                self.extensionReplacementRequest = request
                 request.delegate = self
                 OSSystemExtensionManager.shared.submitRequest(request)
             }
             return
         }
         if action == "deactivate" {
-            let request = OSSystemExtensionRequest.deactivationRequest(forExtensionWithIdentifier: providerID, queue: .main)
-            request.delegate = self
-            OSSystemExtensionManager.shared.submitRequest(request)
+            NETransparentProxyManager.loadAllFromPreferences { managers, error in
+                if let error { self.fail(error) }
+                let owned = (managers ?? []).filter { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == providerID }
+                guard owned.count <= 1 else { self.fail(NSError(domain: "DUPLICATE_PROVIDER_CONFIGURATIONS", code: 1)) }
+                let deactivate = {
+                    let request = OSSystemExtensionRequest.deactivationRequest(forExtensionWithIdentifier: providerID, queue: .main)
+                    request.delegate = self
+                    OSSystemExtensionManager.shared.submitRequest(request)
+                }
+                guard let manager = owned.first else { deactivate(); return }
+                do { let _ = try self.verifyInactive(manager) } catch { self.fail(error) }
+                manager.removeFromPreferences { error in
+                    if let error { self.fail(error) }
+                    NETransparentProxyManager.loadAllFromPreferences { managers, error in
+                        if let error { self.fail(error) }
+                        guard !(managers ?? []).contains(where: { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == providerID }) else {
+                            self.fail(NSError(domain: "REGISTRY_REMOVAL_UNCONFIRMED", code: 1))
+                        }
+                        deactivate()
+                    }
+                }
+            }
             return
         }
+        guard action == "status" else { fail(NSError(domain: "UNKNOWN_ACTION", code: 1)) }
         NETransparentProxyManager.loadAllFromPreferences { managers, error in
             if let error { self.fail(error) }
             let owned = (managers ?? []).filter { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == providerID }
             guard owned.count <= 1 else { self.fail(NSError(domain: "DUPLICATE_PROVIDER_CONFIGURATIONS", code: 1)) }
-            let existing = owned.first
-            let currentData = (existing?.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration?["captureConfiguration"] as? Data
-            let current = currentData.flatMap { try? JSONDecoder().decode(CaptureConfiguration.self, from: $0) }
-            var publicConfiguration = currentData.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
-            publicConfiguration.removeValue(forKey: "ingressToken")
-            if action == "status" || action == "drain" || action == "stop" {
-                guard let manager = existing else { output(["installedConfiguration": false, "buildIdentity": buildIdentity]); exit(0) }
-                let base: [String: Any] = ["installedConfiguration": true, "enabled": manager.isEnabled, "status": manager.connection.status.rawValue, "buildIdentity": buildIdentity, "configuration": publicConfiguration]
-                let offset = action == "status" ? 2 : 4
-                guard (action == "status" && arguments.count == 2) || arguments.count == offset + 3,
-                      action == "status" || (current?.captureID == arguments[2] && current?.generation == arguments[3]) else { self.fail(NSError(domain: "PROVIDER_MESSAGE_OWNER_CHANGED", code: 1)) }
-                guard manager.connection.status == .connected, let session = manager.connection as? NETunnelProviderSession else {
-                    if action == "stop" { self.wait(manager, for: .disconnected) { manager.connection.stopVPNTunnel() }; return }
-                    output(base); exit(0)
-                }
-                guard let current,
-                      let after = UInt64(arguments.count > offset ? arguments[offset] : "0"),
-                      let high = UInt64(arguments.count > offset + 1 ? arguments[offset + 1] : "0") else { self.fail(NSError(domain: "PROVIDER_CURSOR_REQUIRED", code: 1)) }
-                self.verifyProviderIdentity(session, configuration: current) {
-                    do {
-                        let request = try JSONSerialization.data(withJSONObject: [
-                            "expectedBuildIdentity": buildIdentity,
-                            "action": action == "drain" ? "drain" : "status", "after": after, "highWatermark": high,
-                            "journalID": arguments.count > offset + 2 ? arguments[offset + 2] : "",
-                            "sessionID": current.sessionID, "captureID": current.captureID, "generation": current.generation])
-                        try session.sendProviderMessage(request) { response in
-                            guard let response, let provider = try? JSONSerialization.jsonObject(with: response) as? [String: Any] else {
-                                if action == "status" { output(base.merging(["providerReadback": "unavailable"], uniquingKeysWith: { _, new in new })); exit(0) }
-                                self.fail(NSError(domain: "PROVIDER_DRAIN_UNCONFIRMED", code: 1))
-                            }
-                            guard provider["buildIdentity"] as? String == buildIdentity else {
-                                self.fail(NSError(domain: "PROVIDER_BUILD_IDENTITY_UNCONFIRMED", code: 1))
-                            }
-                            if action == "stop" {
-                                // Engine has durably consumed the frozen source before normal
-                                // stop. A failed journal permits retirement with an explicit gap,
-                                // never a claim that its unread tail was committed.
-                                let lost = provider["eventsLost"] as? Bool == true
-                                let sequence = (provider["sequence"] as? NSNumber)?.uint64Value
-                                guard provider["drained"] as? Bool == true,
-                                      provider["activeFlows"] as? Int == 0,
-                                      lost || (sequence == after && sequence == high && (provider["committedAfter"] as? NSNumber)?.uint64Value == after && (provider["through"] as? NSNumber)?.uint64Value == after) else {
-                                    self.fail(NSError(domain: "PROVIDER_DRAIN_UNCOMMITTED", code: 1))
-                                }
-                                self.drainedProvider = provider
-                                self.wait(manager, for: .disconnected) { manager.connection.stopVPNTunnel() }
-                                return
-                            }
-                            output(base.merging(["provider": provider], uniquingKeysWith: { _, new in new })); exit(0)
-                        }
-                    } catch { self.fail(error) }
-                }
+            // Preferences presence is distinct from active capture and entry drain.
+            do { output(try self.configurationStatus(owned.first)) } catch { self.fail(error) }
+            exit(0)
+        }
+    }
+    private func runRegistry(_ original: CaptureRegistryRequest) {
+
+        NETransparentProxyManager.loadAllFromPreferences { managers, error in
+            if let error { self.fail(error) }
+            let owned = (managers ?? []).filter { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == providerID }
+            guard owned.count <= 1 else { self.fail(NSError(domain: "DUPLICATE_PROVIDER_CONFIGURATIONS", code: 1)) }
+            if original.bootstrap {
+                do { if let manager = owned.first { let _ = try self.verifyInactive(manager) } } catch { self.fail(error) }
+                self.bootstrapRegistry(original, manager: owned.first)
                 return
             }
-            if action == "remove" {
-                guard let manager = existing else { output(["installedConfiguration": false, "buildIdentity": buildIdentity]); exit(0) }
-                guard arguments.count == 4, current?.captureID == arguments[2], current?.generation == arguments[3] else { self.fail(NSError(domain: "PROVIDER_REMOVE_OWNER_CHANGED", code: 1)) }
-                guard manager.connection.status == .disconnected || manager.connection.status == .invalid else { self.fail(NSError(domain: "STOP_AND_VERIFY_DISCONNECTED_BEFORE_REMOVE", code: 1)) }
-                manager.removeFromPreferences { error in
-                    if let error { self.fail(error) }; output(["configurationRemoved": true]); exit(0)
-                }
-                return
-            }
-            guard action == "configure", tracked || arguments.count == 3 else { self.fail(NSError(domain: "UNKNOWN_ACTION", code: 1)) }
+            guard let manager = owned.first else { self.fail(NSError(domain: "REGISTRY_PROVIDER_ABSENCE_NOT_ENTRY_PROOF", code: 1)) }
             do {
-                let data: Data
-                if let prepared = self.configureData { data = prepared }
-                else if arguments[2] == "-" { data = FileHandle.standardInput.readDataToEndOfFile() }
-                else { data = try Data(contentsOf: URL(fileURLWithPath: arguments[2])) }
-                let requested = try JSONDecoder().decode(CaptureConfiguration.self, from: data)
-                try requested.validate()
-                self.stage("preparing_executable_scope")
-                self.cancelBeforeActivation()
-                let configuration = try prepareExecutableScope(requested)
-                self.cancelBeforeActivation()
-                let preparedData = try JSONEncoder().encode(configuration)
-                if let current, current.captureID != configuration.captureID { self.fail(NSError(domain: "PROVIDER_CONFIGURATION_OWNED_BY_ANOTHER_CAPTURE", code: 1)) }
-                if let existing, existing.connection.status != .disconnected && existing.connection.status != .invalid { self.fail(NSError(domain: "PROVIDER_ALREADY_RUNNING_STOP_BEFORE_CONFIGURE", code: 1)) }
-                self.configureData = data
-                self.requireCurrentExtension {
-                    let manager = existing ?? NETransparentProxyManager()
-                    let proto = NETunnelProviderProtocol()
-                    proto.providerBundleIdentifier = providerID
-                    proto.serverAddress = "127.0.0.1"
-                    proto.providerConfiguration = ["captureConfiguration": preparedData]
-                    manager.protocolConfiguration = proto
-                    manager.localizedDescription = captureDescription
-                    manager.isEnabled = true
-                    self.cancelBeforeActivation()
-                    self.stage("saving_preferences")
-                    manager.saveToPreferences { error in
+                let saved = try self.verifyRegistry(manager)
+                guard saved.registryID == original.registry.registryID, saved.registryEpoch == original.registry.registryEpoch,
+                      saved.hostBoot == (try captureHostBoot()), manager.isEnabled, manager.connection.status == .connected else {
+                    throw NSError(domain: "REGISTRY_PROVIDER_NOT_RUNNING", code: 1)
+                }
+                self.prepareAndDispatch(original, manager: manager)
+            } catch { self.fail(error) }
+        }
+    }
+    private func bootstrapRegistry(_ request: CaptureRegistryRequest, manager existing: NETransparentProxyManager?) {
+        requireCurrentExtension {
+            do {
+                if self.cancelBeforeActivation() { return }
+                let configuration = CaptureRegistryConfiguration(registryID: request.registry.registryID, registryEpoch: request.registry.registryEpoch,
+                    hostBoot: try captureHostBoot(), componentIdentity: buildIdentity)
+                let data = try captureEncode(configuration)
+                let manager = existing ?? NETransparentProxyManager()
+                if existing != nil { let _ = try self.verifyInactive(manager) }
+                let prior = try existing.map { try BootstrapPriorConfiguration($0) }
+                let cancellation = BootstrapCancellation(configuration: data, prior: prior)
+                self.bootstrapCancellation = cancellation
+                let proto = NETunnelProviderProtocol()
+                proto.providerBundleIdentifier = providerID
+                proto.serverAddress = "127.0.0.1"
+                let management = CaptureManagementConfiguration(ownerBundleID: "dev.vilox.studio", providerBundleID: providerID)
+                proto.providerConfiguration = ["captureManagement": try captureEncode(management), "captureRegistry": data]
+                manager.protocolConfiguration = proto
+                manager.localizedDescription = captureDescription
+                manager.isEnabled = true
+                manager.isOnDemandEnabled = false
+                manager.onDemandRules = nil
+                try self.configureJournal?.managerObserved(manager, persisted: false)
+                self.stage("saving_preferences")
+                manager.saveToPreferences { error in
+                    if let error { self.fail(error) }
+                    cancellation.saveCompleted = true
+                    self.stage("preferences_saved")
+                    self.stage("loading_preferences")
+                    NETransparentProxyManager.loadAllFromPreferences { managers, error in
                         if let error { self.fail(error) }
-                        self.stage("preferences_saved")
-                        self.cancelBeforeActivation()
-                        self.stage("loading_preferences")
-                        manager.loadFromPreferences { error in
-                            if let error { self.fail(error) }
-                            self.cancelBeforeActivation()
-                            self.stage("connecting")
-                            self.wait(manager, for: .connected) { try manager.connection.startVPNTunnel() }
+                        let owned = (managers ?? []).filter { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == providerID }
+                        guard owned.count == 1, let saved = owned.first, saved.isEnabled,
+                              (saved.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration?["captureRegistry"] as? Data == data else { self.fail(NSError(domain: "REGISTRY_PERSISTENT_READBACK_UNCONFIRMED", code: 1)) }
+                        do { let _ = try self.verifyRegistry(saved); try self.configureJournal?.managerObserved(saved, persisted: true) }
+                        catch { self.fail(error) }
+                        self.stage("transparent_type_and_scope_readback")
+                        if self.cancelBeforeActivation() { return }
+                        self.stage("connecting")
+                        self.wait(saved, for: .connected, operation: {
+                            cancellation.startAttempted = true
+                            try saved.connection.startVPNTunnel()
+                        }) {
+                            self.prepareAndDispatch(request, manager: saved)
                         }
                     }
                 }
             } catch { self.fail(error) }
         }
     }
+    private func prepareAndDispatch(_ request: CaptureRegistryRequest, manager: NETransparentProxyManager) {
+        do {
+            var prepared = request
+            if let configuration = request.configuration {
+                stage("preparing_executable_scope")
+                let enginePID = getppid()
+                let enginePath = try captureProcessPath(enginePID)
+                let scope = try prepareExecutableScope(configuration)
+                guard let hostPath = Bundle.main.executableURL?.resolvingSymlinksInPath().path,
+                      let providerBundle = Bundle(url: Bundle.main.bundleURL.appendingPathComponent("Contents/Library/SystemExtensions/" + providerID + ".systemextension")),
+                      let providerPath = providerBundle.executableURL?.resolvingSymlinksInPath().path,
+                      getppid() == enginePID, try captureProcessPath(enginePID) == enginePath,
+                      scope.executableScope!.allSatisfy({ ![hostPath, providerPath, enginePath].contains($0.path) }) else {
+                    throw NSError(domain: "REGISTRY_CONTROL_PROCESS_CANNOT_BE_CAPTURE_TARGET", code: 1)
+                }
+                prepared = request.prepared(scope)
+            }
+            if cancelBeforeActivation() { return }
+            stage("dispatching_registry_operation")
+            guard let session = manager.connection as? NETunnelProviderSession else { throw NSError(domain: "REGISTRY_SESSION_REQUIRED", code: 1) }
+            let data = try captureEncode(prepared)
+            bootstrapCancellation?.messageAttempted = true
+            try session.sendProviderMessage(data) { response in
+                guard let response, var result = try? JSONSerialization.jsonObject(with: response) as? [String: Any],
+                      result["buildIdentity"] as? String == buildIdentity,
+                      let registryObject = result["registry"], let registryData = try? JSONSerialization.data(withJSONObject: registryObject),
+                      let actual = try? JSONDecoder().decode(CaptureRegistryIdentity.self, from: registryData),
+                      actual.sameRegistry(request.registry), request.registry.providerEpoch.isEmpty || actual.providerEpoch == request.registry.providerEpoch else {
+                    self.fail(NSError(domain: "REGISTRY_OPERATION_READBACK_UNCONFIRMED", code: 1))
+                }
+                if let error = result["errorCode"] as? String { self.fail(NSError(domain: error, code: 1)) }
+                result["enabled"] = manager.isEnabled
+                result["status"] = manager.connection.status.rawValue
+                if request.readOnly { output(result); exit(0) }
+                guard result["operationID"] as? String == request.operationID,
+                      result["operationAction"] as? String == request.action, result["operationState"] as? String == "completed" else {
+                    self.fail(NSError(domain: "REGISTRY_OPERATION_TERMINAL_UNCONFIRMED", code: 1))
+                }
+                if request.action == "shutdown" { self.finishShutdown(request, manager: manager, result: result) }
+                else { self.completed(result) }
+            }
+        } catch { fail(error) }
+    }
+    private func finishShutdown(_ request: CaptureRegistryRequest, manager: NETransparentProxyManager, result: [String: Any]) {
+        guard result["shutdownReady"] as? Bool == true, result["entryCount"] as? Int == 0 else { fail(NSError(domain: "REGISTRY_ENTRIES_STILL_OWNED", code: 1)) }
+        stage("disconnecting")
+        wait(manager, for: .disconnected, operation: { manager.connection.stopVPNTunnel() }) {
+            do {
+                let configuration = try self.verifyRegistry(manager)
+                guard let registryValue = result["registry"] else { throw NSError(domain: "REGISTRY_CONFIGURATION_CHANGED", code: 1) }
+                let identity = try JSONDecoder().decode(CaptureRegistryIdentity.self, from: JSONSerialization.data(withJSONObject: registryValue))
+                let retired = CaptureRetiredRegistry(configuration: configuration, registry: identity, operationID: request.operationID)
+                guard retired.valid, identity.sameRegistry(request.registry), identity.providerEpoch == request.registry.providerEpoch else {
+                    throw NSError(domain: "REGISTRY_CONFIGURATION_CHANGED", code: 1)
+                }
+                let proto = try self.managementProtocol(manager)
+                proto.providerConfiguration = ["captureManagement": proto.providerConfiguration!["captureManagement"]!,
+                                               "captureRetiredRegistry": try captureEncode(retired)]
+                manager.protocolConfiguration = proto
+                manager.isEnabled = false
+                self.stage("disabling_preferences")
+            } catch { self.fail(error) }
+            manager.saveToPreferences { error in
+                if let error { self.fail(error) }
+                NETransparentProxyManager.loadAllFromPreferences { managers, error in
+                    if let error { self.fail(error) }
+                    let owned = (managers ?? []).filter { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == providerID }
+                    guard owned.count == 1, let saved = owned.first,
+                          (saved.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration?["captureRetiredRegistry"] as? Data ==
+                          (manager.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration?["captureRetiredRegistry"] as? Data else {
+                        self.fail(NSError(domain: "REGISTRY_PERSISTENT_READBACK_UNCONFIRMED", code: 1))
+                    }
+                    do {
+                        var final = result.merging(try self.configurationStatus(saved), uniquingKeysWith: { _, new in new })
+                        final["shutdownReady"] = false
+                        final.removeValue(forKey: "provider")
+                        self.completed(final)
+                    } catch { self.fail(error) }
+                }
+            }
+        }
+    }
+
 }
 
 // Disk access and signature verification belong to configure, before global NE
@@ -359,14 +677,25 @@ private func prepareExecutableScope(_ configuration: CaptureConfiguration) throw
     let fm = FileManager.default
     var executables: [CaptureExecutable] = []
     for target in configuration.targets {
+        if target.kind == "exactVMProcess" {
+            let vm = target.vmProcess!
+            guard try captureHostBoot() == vm.hostBoot, captureVMProcessMatches(vm) else { throw NSError(domain: "VM_PROCESS_IDENTITY_CHANGED", code: 1) }
+            let identity = try validatedStaticCode(URL(fileURLWithPath: vm.executablePath))
+            guard identity.executable.path == vm.executablePath, captureVMProcessMatches(vm) else { throw NSError(domain: "VM_PROCESS_IDENTITY_CHANGED", code: 1) }
+            executables.append(CaptureExecutable(kind: "exactVMProcess", simulatorID: nil, appID: nil, vmProcess: vm,
+                path: vm.executablePath, signingID: identity.identifier, designatedRequirement: identity.requirement, codeHashes: identity.hashes))
+            continue
+        }
+        let simulatorID = target.simulatorID!
+        let appIDs = target.appIDs!
         let applications = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Developer/CoreSimulator/Devices")
-            .appendingPathComponent(target.simulatorID).appendingPathComponent("data/Containers/Bundle/Application")
+            .appendingPathComponent(simulatorID).appendingPathComponent("data/Containers/Bundle/Application")
         let containers = try fm.contentsOfDirectory(at: applications, includingPropertiesForKeys: [.isDirectoryKey])
         var found = Set<String>()
         for container in containers {
             guard try container.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { continue }
             for app in try fm.contentsOfDirectory(at: container, includingPropertiesForKeys: [.isDirectoryKey]) where app.pathExtension == "app" {
-                guard let bundle = Bundle(url: app), let appID = bundle.bundleIdentifier, target.appIDs.contains(appID) else { continue }
+                guard let bundle = Bundle(url: app), let appID = bundle.bundleIdentifier, appIDs.contains(appID) else { continue }
                 guard found.insert(appID).inserted else { throw NSError(domain: "TARGET_APP_INSTALLATION_AMBIGUOUS", code: 1) }
                 let outer = try validatedStaticCode(app)
                 guard outer.identifier == appID else { throw NSError(domain: "TARGET_APP_SIGNING_ID_CHANGED", code: 1) }
@@ -397,19 +726,19 @@ private func prepareExecutableScope(_ configuration: CaptureConfiguration) throw
                     guard path.hasPrefix(appPath) else { throw NSError(domain: "TARGET_EXECUTABLE_OUTSIDE_APP", code: 1) }
                     let identity = path == outer.executable.path ? outer : try validatedStaticCode(URL(fileURLWithPath: path))
                     guard identity.executable.path == path else { throw NSError(domain: "TARGET_EXECUTABLE_PATH_CHANGED", code: 1) }
-                    executables.append(CaptureExecutable(simulatorID: target.simulatorID, appID: appID,
-                        path: path, signingID: identity.identifier, codeHashes: identity.hashes))
+                    executables.append(CaptureExecutable(kind: "apps", simulatorID: simulatorID, appID: appID, vmProcess: nil,
+                        path: path, signingID: identity.identifier, designatedRequirement: identity.requirement, codeHashes: identity.hashes))
                 }
             }
         }
-        guard found == Set(target.appIDs) else { throw NSError(domain: "TARGET_APP_INSTALLATION_NOT_FOUND", code: 1) }
+        guard found == Set(appIDs) else { throw NSError(domain: "TARGET_APP_INSTALLATION_NOT_FOUND", code: 1) }
     }
     let prepared = configuration.prepared(with: executables)
     try prepared.validatePreparedScope()
     return prepared
 }
 
-private func validatedStaticCode(_ url: URL) throws -> (identifier: String, executable: URL, hashes: [Data]) {
+private func validatedStaticCode(_ url: URL) throws -> (identifier: String, executable: URL, hashes: [Data], requirement: String) {
     var code: SecStaticCode?
     let created = SecStaticCodeCreateWithPath(url as CFURL, [], &code)
     guard created == errSecSuccess, let code else { throw NSError(domain: "TARGET_STATIC_CODE_CREATE", code: Int(created)) }
@@ -424,15 +753,23 @@ private func validatedStaticCode(_ url: URL) throws -> (identifier: String, exec
         throw NSError(domain: "TARGET_STATIC_CODE_IDENTITY_UNAVAILABLE", code: Int(copied))
     }
     let hashes = (info[kSecCodeInfoCdHashes as String] as? [Data]) ?? [unique]
-    return (identifier, executable.resolvingSymlinksInPath(), Array(Set(hashes + [unique])).sorted { $0.lexicographicallyPrecedes($1) })
+    var requirement: SecRequirement?
+    let requirementResult = SecCodeCopyDesignatedRequirement(code, [], &requirement)
+    guard requirementResult == errSecSuccess, let requirement else { throw NSError(domain: "TARGET_DESIGNATED_REQUIREMENT_UNAVAILABLE", code: Int(requirementResult)) }
+    var requirementText: CFString?
+    let textResult = SecRequirementCopyString(requirement, [], &requirementText)
+    guard textResult == errSecSuccess, let requirementText, !String(requirementText).isEmpty else { throw NSError(domain: "TARGET_DESIGNATED_REQUIREMENT_UNAVAILABLE", code: Int(textResult)) }
+    return (identifier, executable.resolvingSymlinksInPath(), Array(Set(hashes + [unique])).sorted { $0.lexicographicallyPrecedes($1) }, requirementText as String)
 }
 
-@main
-struct ControllerMain {
-    static func main() {
-        let controller = Controller()
-        controller.run()
-        RunLoop.main.run()
-        withExtendedLifetime(controller) {}
-    }
+// Called by the containing application's main executable before any UI setup.
+// argv is the canonical controller invocation, without the host mode selector.
+@_cdecl("vilox_capture_main")
+public func viloxCaptureMain(_ argc: Int32, _ argv: UnsafePointer<UnsafePointer<CChar>?>) -> Int32 {
+    let arguments = (0..<Int(argc)).map { String(cString: argv[$0]!) }
+    let controller = Controller()
+    controller.run(arguments: arguments)
+    RunLoop.main.run()
+    withExtendedLifetime(controller) {}
+    return 1
 }

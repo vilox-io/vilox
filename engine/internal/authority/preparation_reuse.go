@@ -34,6 +34,15 @@ func (a *Authority) currentPreparation(ctx context.Context, id string, requested
 	if err != nil {
 		return nil, err
 	}
+	adapter := a.providers[device.Platform]
+	if adapter == nil {
+		return nil, errors.New("PROVIDER_UNAVAILABLE")
+	}
+	if validator, ok := adapter.(providers.PreparationTransportValidator); ok {
+		if err := validator.ValidatePreparationTransport(ctx, device, requested); err != nil {
+			return nil, err
+		}
+	}
 	if device.PreparationID == "" || device.Fenced {
 		return nil, nil
 	}
@@ -56,6 +65,7 @@ func (a *Authority) currentPreparation(ctx context.Context, id string, requested
 		expected[app] = true
 	}
 	apps := append([]string{workspace.Apps[device.Platform]}, workspace.AllowedApps[device.Platform]...)
+	apps = append(apps, providers.SystemConfigurationApps(device.Platform)...)
 	actual := map[string]bool{}
 	for _, app := range apps {
 		actual[app] = true
@@ -67,10 +77,6 @@ func (a *Authority) currentPreparation(ctx context.Context, id string, requested
 		if !expected[app] {
 			return nil, nil
 		}
-	}
-	adapter := a.providers[device.Platform]
-	if adapter == nil {
-		return nil, errors.New("PROVIDER_UNAVAILABLE")
 	}
 	match, err := adapter.PreparationArtifactsMatch(ctx, record, requested)
 	if err != nil || !match {
@@ -122,6 +128,11 @@ func (a *Authority) retireIdlePreparation(ctx context.Context, id string, reques
 		}
 		if !info.Mode().IsRegular() {
 			return errors.New("NATIVE_ARTIFACT_FILE_REQUIRED")
+		}
+	}
+	if validator, ok := a.providers[device.Platform].(providers.PreparationTransportValidator); ok {
+		if err := validator.ValidatePreparationTransport(ctx, device, *requested); err != nil {
+			return err
 		}
 	}
 	_, err = a.closePreparation(ctx, record.WorkspaceID, record.PreparationID, preparationClosure{}, map[string]bool{}, nil)

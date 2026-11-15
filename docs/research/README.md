@@ -7,7 +7,7 @@
 
 | 要找的内容 | 文档 |
 | --- | --- |
-| 设备连接、三类二维码与 CA／抓包准备：四篇文章、MobileNext／MobileRun／iCTRL／HTTPToolkit 及既有研究对照 | [本轮源码与取舍](updates/2026-11-11-device-connections-and-capture.md) · [固定提交、实际行范围与边界](updates/2026-11-11-device-connections-and-capture.sources.json) |
+| 六端连接、无线／扫码与抓包准备：固定选读、历史项目覆盖与实现／验收边界 | [本轮源码与取舍](updates/2026-11-11-device-connections-and-capture.md) · [固定提交、实际行范围与边界](updates/2026-11-11-device-connections-and-capture.sources.json) |
 | iOS／Harmony 输入与定向读取小基准、SDK 成本和本轮方案取舍 | [本轮实测](updates/2026-10-29-native-input-and-read-costs.md) · [精确来源](updates/2026-10-29-native-input-and-read-costs.sources.json) |
 | Android 启动过渡坐标失效、输入面同步与本轮验收 | [修正与实际边界](updates/2026-10-29-android-input-surface.md) · [来源及运行记录](updates/2026-10-29-android-input-surface.sources.json) |
 | 最新 iOS 原生可见性对照、读取周期实现与当前验收边界 | [本轮研究与实测](updates/2026-10-29-ios-visibility-and-polling.md) · [精确源码范围](updates/2026-10-29-ios-visibility-and-polling.sources.json) |
@@ -49,6 +49,8 @@
 每项吸收记录应包含：**上游提交及具体路径 → 解决的问题 → 采用／调整／不采用的理由 → Vilox 实际改动 → 验证与剩余限制**。取回源码、读过调用链、决定采用、写入代码和验收通过是不同状态。尚未逐项确认的历史吸收状态保持待核对，不凭项目名补写「已完成」。
 
 后续记录放在 `updates/YYYY-MM-DD-主题.md`，并更新总表的最后检查版本和状态。旧回执不覆盖，新提交不自动照搬。跨平台、网络、客户端、智能测试和用例维护分别按实际问题比较；有更合适的项目可以继续补入。10月23日的三端连接研究检查134个公开项目的远端HEAD，选读其中30个项目；10月24日本次智能测试专项另核11仓，取回41份文件。各轮数字不相加充当全仓审查或设备验收，具体范围以专项来源记录为准。
+
+2026-11-14 的连接／抓包研究接回必须保留四组互不替代的数字：`142` 是 2026-10-29 历史登记基线，不是深读仓数；`30` 是 10 月 23 日实际选读项目；`17` 是其中未被 11 月 11 日文档显式接回的衔接缺口，不代表从未研究；`21` 是本次直连账本，包含该 17 项与另 4 个固定对象，证据分为本轮 fresh `11` 与历史固定证据 `10`。Nov-11 的 3 个基础公开来源与 10 个追加公开定位另按 13 次出现、10 个唯一仓库对账。文档仓、闭源产品 README、仅固定 locator、公开客户端和核心实现分别标记，失败的 license/官方页抓取保持失败，不把旧证据冒充本轮读取。精确账本见[设备连接研究更新](updates/2026-11-11-device-connections-and-capture.md)及其 sources JSON。
 
 这里只建立可持续维护的登记和文档入口；没有创建定时任务，也没有自动拉取执行上游代码。
 

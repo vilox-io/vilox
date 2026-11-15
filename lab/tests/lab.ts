@@ -94,17 +94,9 @@ export async function launchArguments(context: TestContext, run: string, renderD
   const server = await context.backend.get<{ instance: string }>('/qa/preparation', { origin: host });
   if (server.instance !== preparation.serverInstance) throw new Error('LAB_PREPARATION_SERVER_REPLACED');
   const fixture = options.network ? undefined : fixtureArgument(context, preparation);
-  let httpProxy: string | undefined;
-  if (options.network && runtime().platform === 'ios') {
-    if (new URL(endpoint).protocol !== 'http:')
-      throw new Error('LAB_HTTP_PROXY_REQUIRES_HTTP_ORIGIN');
-    const proxy = await context.net.proxy();
-    httpProxy = 'http://' + proxy.proxyAddress;
-  }
   return { labServer: endpoint, labServerInstance: preparation.serverInstance,
     labRenderDelay: renderDelay, labRun: run, labStartup: 'off',
-    ...(fixture === undefined ? {} : { labFixtureTLS: fixture }),
-    ...(httpProxy === undefined ? {} : { labHTTPProxy: httpProxy }) };
+    ...(fixture === undefined ? {} : { labFixtureTLS: fixture }) };
 }
 
 /** Cold start with an explicitly prepared route and a distinct request identity. */
@@ -117,6 +109,9 @@ export async function open(context: TestContext, screen: string, options: { rend
     const nav = id(context, 'lab-nav-' + screen);
     await nav.scrollIntoViewIfNeeded({ direction: 'up' });
     await nav.click();
+  }
+  if (screen === 'shop') {
+    await id(context, 'lab-shop-ready').waitFor({ timeoutMs: context.timeouts.remainingMs() });
   }
   return run;
 }

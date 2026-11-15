@@ -48,10 +48,17 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
         return accepted
     }
 
-    fun send(event: NativeEvent): Boolean {
+    fun send(event: NativeEvent): Boolean = sendOwned(event, null)
+
+    /** Timestamp a contact only after its read-only admission has completed. */
+    internal fun sendPrepared(proposed: NativeEvent, prepare: () -> NativeEvent): Boolean = sendOwned(proposed, prepare)
+
+    private fun sendOwned(proposed: NativeEvent, prepare: (() -> NativeEvent)?): Boolean {
         check(!closed) { "sequence already closed" }
         checkActive()
-        sink.beforeInject(event)
+        sink.beforeInject(proposed)
+        if (prepare != null) checkActive()
+        val event = prepare?.invoke() ?: proposed
         if (event.kind == "touch") contact = event
         if (event.kind == "key" && event.action == "down") keys[event.code] = event
         mutationsStarted++
@@ -87,7 +94,7 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
         var confirmed = true
         contact?.let { active ->
             try {
-                if (!injectOwned(active.copy(action = "cancel"))) confirmed = false
+                if (!injectOwned(active.copy(action = "cancel", time = 0))) confirmed = false
             } catch (_: Exception) { confirmed = false }
         }
         for (key in keys.values.toList()) {

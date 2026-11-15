@@ -51,7 +51,7 @@ func (m *Multi) p(d contracts.Device) (*Provider, error) {
 	}
 	return p, nil
 }
-func (m *Multi) Discover(ctx context.Context) (providers.Discovery, error) {
+func (m *Multi) Discover(ctx context.Context, selected ...contracts.Device) (providers.Discovery, error) {
 	out := []contracts.Device{}
 	ids := []string{}
 	for id := range m.Devices {
@@ -59,7 +59,7 @@ func (m *Multi) Discover(ctx context.Context) (providers.Discovery, error) {
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		ds, e := m.Devices[id].Discover(ctx)
+		ds, e := m.Devices[id].Discover(ctx, selected...)
 		if e != nil {
 			return providers.Discovery{}, e
 		}

@@ -100,10 +100,12 @@ export function ExecutorReplacement({
     saved = useRef<string | null>(null);
   const [view, setView] = useState<View>({ scope, busy: false, error: "" });
   const [artifact, setArtifact] = useState(""),
+    [testArtifact, setTestArtifact] = useState(""),
     [confirmed, setConfirmed] = useState(false);
   useEffect(() => {
     epoch.current++;
     setArtifact("");
+    setTestArtifact("");
     setConfirmed(false);
     const initial: View = { scope, busy: false, error: "" };
     try {
@@ -198,8 +200,14 @@ export function ExecutorReplacement({
   const plan = () =>
     work(async (owner, valid, publish) => {
       if (view.locator) throw Error("请先核对原替换记录，未派发新计划。");
-      if (!owner.device.preparationId || !artifact.trim())
-        throw Error("需要当前原接入 ID 与明确的替换 APK 路径。");
+      if (
+        !owner.device.preparationId ||
+        !artifact.trim() ||
+        (owner.device.platform === "harmony" && !testArtifact.trim())
+      )
+        throw Error(
+          "需要当前原接入 ID 和明确的替换文件；HarmonyOS 须同时指定 main/test HAP。",
+        );
       const request = requestReference(
         "device.executorReplacement.plan",
         owner.workspace,
@@ -224,6 +232,9 @@ export function ExecutorReplacement({
           deviceId: owner.device.deviceId,
           preparationId: owner.device.preparationId,
           artifact: artifact.trim(),
+          ...(owner.device.platform === "harmony"
+            ? { testArtifact: testArtifact.trim() }
+            : {}),
         },
         request.requestId,
       );
@@ -354,15 +365,23 @@ export function ExecutorReplacement({
         error: "",
       });
     });
-  if (device.platform !== "android") return null;
+  if (device.platform !== "android" && device.platform !== "harmony")
+    return null;
   return (
     <section aria-label="显式替换执行器" style={{ overflowWrap: "anywhere" }}>
-      <h3>显式替换 Android 执行器</h3>
+      <h3>
+        显式替换 {device.platform === "harmony" ? "HarmonyOS" : "Android"}{" "}
+        执行器
+      </h3>
       <p>
-        关闭原宿主执行源，核对当前 Android 用户下的 dev.vilox.mobile
-        卸载终态，再用已校验的 APK 重新接入。不会更改历史未知输入的结果。
+        关闭此设备当前账户下的 dev.vilox.mobile
+        专有执行源，核对整包退出和卸载终态后，
+        用已校验的替换文件重新接入。卸载会丢弃 Agent
+        私有数据，包括遗留抓包记录； 不会更改历史未知输入或抓包的结果。
       </p>
-      {!online && <p role="alert">执行引擎连接尚未就绪；保留原定位符，不派发。</p>}
+      {!online && (
+        <p role="alert">执行引擎连接尚未就绪；保留原定位符，不派发。</p>
+      )}
       {current && view.storageError && (
         <p role="alert">本机定位符不可用：{view.storageError}</p>
       )}
@@ -408,8 +427,14 @@ export function ExecutorReplacement({
               </p>
               <p>唯一卸载范围：{view.plan.packageIds.join("、")}</p>
               <p>
-                替换 APK SHA256：<code>{view.plan.artifactHash}</code>
+                替换主文件 SHA256：<code>{view.plan.artifactHash}</code>
               </p>
+              {view.plan.testArtifactHash && (
+                <p>
+                  替换 test HAP SHA256：
+                  <code>{view.plan.testArtifactHash}</code>
+                </p>
+              )}
               <p>
                 新接入：<code>{view.plan.newPreparationId}</code>
               </p>
@@ -435,7 +460,8 @@ export function ExecutorReplacement({
                         onChange={(e) => setConfirmed(e.target.checked)}
                         disabled={unavailable}
                       />
-                      我已核对原设备、用户、接入和卸载范围
+                      我已核对本计划的设备、账户、接入和全部替换文件，批准卸载此专有
+                      Agent 并丢弃其私有数据
                     </label>
                     <button
                       disabled={
@@ -472,21 +498,33 @@ export function ExecutorReplacement({
       ) : (
         <>
           <label>
-            替换 APK 绝对路径
+            替换主文件绝对路径
             <input
-              aria-label="替换 APK 绝对路径"
+              aria-label="替换主文件绝对路径"
               value={artifact}
               onChange={(e) => setArtifact(e.target.value)}
               disabled={unavailable}
             />
           </label>
+          {device.platform === "harmony" && (
+            <label>
+              替换 test HAP 绝对路径
+              <input
+                aria-label="替换 test HAP 绝对路径"
+                value={testArtifact}
+                onChange={(e) => setTestArtifact(e.target.value)}
+                disabled={unavailable}
+              />
+            </label>
+          )}
           <button
             disabled={
               unavailable ||
               !device.preparationId ||
               !!device.holdId ||
               !!device.activeInputId ||
-              !artifact.trim()
+              !artifact.trim() ||
+              (device.platform === "harmony" && !testArtifact.trim())
             }
             onClick={() => void plan()}
           >

@@ -79,7 +79,7 @@ func (s *HarmonyCaptureService) lock(id string) func() {
 }
 func (s *HarmonyCaptureService) record(ctx context.Context, workspace, id string) (r harmonyCaptureRecord, revision int64, err error) {
 	revision, err = s.n.DB.GetInWorkspace(ctx, "harmony_capture", id, workspace, &r)
-	if err == nil && (r.WorkspaceID != workspace || r.Plan.Platform != "harmony" || r.Plan.Owner.CaptureID != id || r.Plan.Owner.DeviceID != r.Device.DeviceID || r.Plan.Owner.PreparationID != r.Device.PreparationID || r.Plan.Owner.RouteID != r.Route.RouteID || r.Route.SessionID != r.Plan.Owner.NetworkSessionID || r.Route.DeviceID != r.Device.DeviceID || r.Route.ProxyAddress != r.Plan.ProxyAddress || r.Plan.UnderlyingNetworkHandle != "" || r.EngineInstance == "") {
+	if err == nil && (r.WorkspaceID != workspace || r.Plan.Platform != "harmony" || r.Plan.Owner.CaptureID != id || r.Plan.Owner.DeviceID != r.Device.DeviceID || contracts.Validate("NativeNetworkCaptureOwner", r.Plan.Owner) != nil || r.Plan.Owner.RouteID != r.Route.RouteID || r.Route.SessionID != r.Plan.Owner.NetworkSessionID || r.Route.DeviceID != r.Device.DeviceID || r.Route.ProxyAddress != r.Plan.ProxyAddress || r.Plan.UnderlyingNetworkHandle != "" || r.EngineInstance == "") {
 		err = errors.New("HARMONY_CAPTURE_STORED_OWNER_MISMATCH")
 	}
 	return
@@ -101,7 +101,7 @@ func captureDeviceGuard(d contracts.Device) store.Doc {
 		if err := contracts.DecodeJSON(raw, &actual); err != nil {
 			return err
 		}
-		if actual.DeviceID != d.DeviceID || actual.Platform != d.Platform || actual.Kind != d.Kind || actual.PreparationID != d.PreparationID || actual.PlatformIdentityRef != d.PlatformIdentityRef || actual.DebugTarget != d.DebugTarget || actual.BootIdentity != d.BootIdentity || actual.ConnectionGeneration != d.ConnectionGeneration || actual.Presence.Status != "present" || actual.Fenced {
+		if actual.DeviceID != d.DeviceID || actual.Platform != d.Platform || actual.Kind != d.Kind || actual.PreparationID != d.PreparationID || actual.PlatformIdentityRef != d.PlatformIdentityRef || actual.DebugTarget != d.DebugTarget || actual.BootIdentity != d.BootIdentity || actual.ConnectionGeneration != d.ConnectionGeneration || !capturePresenceAllowsControlProof(actual) || actual.Fenced {
 			return errors.New("NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED")
 		}
 		return nil
@@ -113,17 +113,32 @@ func (s *HarmonyCaptureService) routing(ctx context.Context, session Session) (c
 	if _, err := s.n.DB.Get(ctx, "device", session.DeviceID, &d); err != nil {
 		return d, contracts.NativeNetworkCaptureRoutingResult{}, err
 	}
-	if d.Platform != "harmony" || d.PreparationID == "" || d.Presence.Status != "present" || d.Fenced || d.PlatformIdentityRef != session.Capture.Scope.DeviceIdentity || d.BootIdentity != session.Capture.Scope.BootIdentity || d.ConnectionGeneration != session.Capture.Scope.ConnectionGeneration {
+	if session.Capture.Facts.NativeCaptureID != "" {
+		r, _, err := s.record(ctx, session.WorkspaceID, session.Capture.Facts.NativeCaptureID)
+		if err != nil {
+			return d, contracts.NativeNetworkCaptureRoutingResult{}, err
+		}
+		if _, err = s.n.captureControlDevice(ctx, r.Device); err != nil {
+			return d, contracts.NativeNetworkCaptureRoutingResult{}, err
+		}
+	} else if d.ConnectionGeneration != session.Capture.Scope.ConnectionGeneration {
+		return d, contracts.NativeNetworkCaptureRoutingResult{}, errors.New("NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED")
+	}
+	if d.Platform != "harmony" || d.PreparationID == "" || !capturePresenceAllowsControlProof(d) || d.Fenced || d.PlatformIdentityRef != session.Capture.Scope.DeviceIdentity || d.BootIdentity != session.Capture.Scope.BootIdentity {
 		return d, contracts.NativeNetworkCaptureRoutingResult{}, errors.New("NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED")
 	}
 	if d.Kind == "simulator" {
-		return d, contracts.NativeNetworkCaptureRoutingResult{}, errors.New("EMULATOR_PROXY_ATTACHMENT_REQUIRED")
+		return d, contracts.NativeNetworkCaptureRoutingResult{}, errors.New("HARMONY_CAPTURE_PHYSICAL_DEVICE_REQUIRED")
 	}
 	a, ok := s.config.Adapter.(providers.NetworkCaptureRoutingAdapter)
 	if !ok {
 		return d, contracts.NativeNetworkCaptureRoutingResult{}, errors.New("HARMONY_CAPTURE_ROUTING_UNAVAILABLE")
 	}
-	r, err := a.NetworkCaptureRouting(ctx, d, contracts.NativeNetworkCaptureRoutingRequest{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: d.DeviceID, PreparationID: d.PreparationID})
+	source, _, sourceErr := s.n.captureNativeSource(ctx, session.WorkspaceID, d)
+	if sourceErr != nil {
+		return d, contracts.NativeNetworkCaptureRoutingResult{}, sourceErr
+	}
+	r, err := a.NetworkCaptureRouting(ctx, d, contracts.NativeNetworkCaptureRoutingRequest{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: d.DeviceID, PreparationID: source.PreparationID})
 	return d, r, err
 }
 
@@ -152,8 +167,16 @@ func (s *HarmonyCaptureService) Prepare(ctx context.Context, session Session, b 
 	if err != nil {
 		return r, err
 	}
+	source, sourceGuards, err := s.n.captureNativeSource(ctx, session.WorkspaceID, d)
+	if err != nil {
+		return r, err
+	}
+	process, err := captureNativeProcess(source)
+	if err != nil || source.State != "completed" || process.Status == "closed" || routing.PreparationID != source.PreparationID {
+		return r, errors.New("HARMONY_CAPTURE_NATIVE_SOURCE_NOT_READY")
+	}
 	id := store.ID("harmony_capture")
-	owner := contracts.NativeNetworkCaptureOwner{DeviceID: d.DeviceID, PreparationID: d.PreparationID, NetworkSessionID: session.SessionID, RouteID: route.RouteID, CaptureID: id, Generation: store.ID("capture_generation")}
+	owner := contracts.NativeNetworkCaptureOwner{DeviceID: d.DeviceID, PreparationID: source.PreparationID, NetworkSessionID: session.SessionID, RouteID: route.RouteID, CaptureID: id, Generation: store.ID("capture_generation")}
 	token, err := vpncarrier.NewToken()
 	if err != nil {
 		return r, err
@@ -184,6 +207,8 @@ func (s *HarmonyCaptureService) Prepare(ctx context.Context, session Session, b 
 		current.Capture.Facts.NativeCaptureID = id
 		current.Capture.Facts.AdmissionProof, current.Capture.Facts.SystemConsent = nil, nil
 		docs := []store.Doc{captureDeviceGuard(d), od, {Kind: "network_session", ID: session.SessionID, Workspace: r.WorkspaceID, Expected: &sr, Value: current}, {Kind: "harmony_capture", ID: id, Workspace: r.WorkspaceID, CreateOnly: true, Value: r}, {Kind: "closure", ID: harmonyCaptureResource(r).ResourceID, Workspace: r.WorkspaceID, CreateOnly: true, Value: harmonyCaptureResource(r)}}
+		docs = append(docs, sourceGuards...)
+		docs = append(docs, captureRootSourceDoc(current, b, id, owner.Generation, store.NetworkSourceHarmonyNative))
 		if r.AttemptID != "" {
 			docs = append(docs, store.Doc{Kind: "harmony_attempt_capture", ID: r.AttemptID, Workspace: r.WorkspaceID, CreateOnly: true, Value: map[string]string{"captureId": id, "bindingId": b.BindingID, "runId": r.RunID}})
 		}
@@ -344,8 +369,19 @@ func (s *HarmonyCaptureService) observationDevice(ctx context.Context, r harmony
 		}
 		sourceOK = matches(q.Controller) || q.RetirementController != nil && matches(*q.RetirementController)
 	}
-	if current.PreparationID == "" || current.ConnectionGeneration == "" || current.Presence.Status != "present" || current.Fenced && !cleanupOK && !sourceOK {
+	if current.PreparationID == "" || current.ConnectionGeneration == "" || !capturePresenceAllowsControlProof(current) || current.Fenced && !cleanupOK && !sourceOK || current.PreparationID != r.Device.PreparationID && !sourceOK {
 		return current, errors.New("HARMONY_CAPTURE_OBSERVATION_NOT_PREPARED")
+	}
+	source, _, err := s.n.captureNativeSource(ctx, r.WorkspaceID, current)
+	if err != nil {
+		return current, err
+	}
+	if q := r.SourceRetirement; sourceOK && q.RetirementController != nil && q.RetirementController.PreparationID == current.PreparationID {
+		if source.PreparationID == r.Plan.Owner.PreparationID {
+			return current, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
+		}
+	} else if source.PreparationID != r.Plan.Owner.PreparationID {
+		return current, errors.New("NETWORK_CAPTURE_NATIVE_SOURCE_OWNER_CHANGED")
 	}
 	return current, nil
 }
@@ -430,6 +466,10 @@ func (s *HarmonyCaptureService) mutate(ctx context.Context, r harmonyCaptureReco
 			return r, err
 		}
 	}
+	carrier, carrierErr := s.n.captureControlDevice(ctx, r.Device)
+	if carrierErr != nil {
+		return r, carrierErr
+	}
 	r.LastRequestID, r.LastKind, r.Pending = requestID, kind, true
 	if kind == "stop" {
 		r.StopRequestID = requestID
@@ -448,11 +488,11 @@ func (s *HarmonyCaptureService) mutate(ctx context.Context, r harmonyCaptureReco
 	var err error
 	switch kind {
 	case "consent":
-		result, err = s.config.Adapter.NetworkCaptureConsent(ctx, r.Device, r.Plan, q)
+		result, err = s.config.Adapter.NetworkCaptureConsent(ctx, carrier, r.Plan, q)
 	case "start":
-		result, err = s.config.Adapter.NetworkCaptureStart(ctx, r.Device, r.Plan, q)
+		result, err = s.config.Adapter.NetworkCaptureStart(ctx, carrier, r.Plan, q)
 	case "stop":
-		result, err = s.config.Adapter.NetworkCaptureStop(ctx, r.Device, r.Plan, contracts.NativeNetworkCaptureStopRequest{ProtocolVersion: q.ProtocolVersion, Owner: q.Owner, RequestID: q.RequestID, PlanHash: q.PlanHash, TimeoutMs: r.StopTimeoutMs})
+		result, err = s.config.Adapter.NetworkCaptureStop(ctx, carrier, r.Plan, contracts.NativeNetworkCaptureStopRequest{ProtocolVersion: q.ProtocolVersion, Owner: q.Owner, RequestID: q.RequestID, PlanHash: q.PlanHash, TimeoutMs: r.StopTimeoutMs})
 	default:
 		return r, errors.New("HARMONY_CAPTURE_OPERATION_INVALID")
 	}

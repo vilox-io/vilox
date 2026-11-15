@@ -46,6 +46,10 @@ func launchdDefinition(label, root, binary string, args []string) []byte {
 		value("key", pair[0])
 		value("string", pair[1])
 	}
+	// Declare the responsible app for macOS local network privacy because this
+	// independent user agent is not installed using SMAppService.
+	value("key", "AssociatedBundleIdentifiers")
+	value("string", "dev.vilox.studio")
 	out.WriteString(`<key>ProgramArguments</key><array>`)
 	for _, arg := range append([]string{binary}, args...) {
 		value("string", arg)

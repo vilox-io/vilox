@@ -89,6 +89,13 @@ func (n *Netplane) ensureAttemptEndpoint(ctx context.Context, workspace, device,
 	if err != nil {
 		return nil, err
 	}
+	routeDevice := proxyroute.Device(route)
+	if route.Platform == "android" && session.Capture.Scope.Requested.Kind == "apps" {
+		ctx, routeDevice, err = n.proveAndroidCaptureCarrier(ctx, session)
+		if err != nil {
+			return nil, err
+		}
+	}
 	occupied, err := n.Routes.OccupiedPorts(ctx, route)
 	if err != nil {
 		return nil, err
@@ -166,7 +173,7 @@ func (n *Netplane) ensureAttemptEndpoint(ctx context.Context, workspace, device,
 	// Route preparation calls back into the listener owner and cannot hold mu.
 	endpointSnapshot := e.info
 	n.mu.Unlock()
-	prepared, prepareErr := n.Routes.PrepareEndpoint(ctx, session, proxyroute.Device(route), endpointSnapshot)
+	prepared, prepareErr := n.Routes.PrepareEndpoint(ctx, session, routeDevice, endpointSnapshot)
 	n.mu.Lock()
 	if prepareErr != nil {
 		return e, prepareErr
@@ -199,7 +206,19 @@ func (n *Netplane) claimEndpointRoute(ctx context.Context, expected Session, rou
 		return errors.New("PROXY_ENDPOINT_OWNER_CHANGED")
 	}
 	stored.RouteID = route.RouteID
-	if err := n.DB.Batch(ctx, []store.Doc{{Kind: "network_session", ID: session.SessionID, Workspace: session.WorkspaceID, Expected: &sessionRevision, ReadOnly: true}, {Kind: "network_endpoint", ID: stored.EndpointID, Workspace: session.WorkspaceID, Value: stored, Expected: &revision}, {Kind: "proxy_route", ID: route.RouteID, Workspace: session.WorkspaceID, Value: route, CreateOnly: true}, {Kind: "closure", ID: closure.ResourceID, Workspace: session.WorkspaceID, Value: closure, CreateOnly: true}}, "network.endpoint_route_planned", stored.EndpointID, nil); err != nil {
+	docs := []store.Doc{{Kind: "network_session", ID: session.SessionID, Workspace: session.WorkspaceID, Expected: &sessionRevision, ReadOnly: true}, {Kind: "network_endpoint", ID: stored.EndpointID, Workspace: session.WorkspaceID, Value: stored, Expected: &revision}, {Kind: "proxy_route", ID: route.RouteID, Workspace: session.WorkspaceID, Value: route, CreateOnly: true}, {Kind: "closure", ID: closure.ResourceID, Workspace: session.WorkspaceID, Value: closure, CreateOnly: true}}
+	if route.Platform == "android" && session.Capture.Scope.Requested.Kind == "apps" {
+		proof, ok := ctx.Value(androidCaptureCarrierProofKey{}).(androidCaptureCarrierProof)
+		if !ok || route.ConnectionGeneration != proof.device.ConnectionGeneration || route.DebugTarget != proof.device.DebugTarget {
+			return errors.New("ANDROID_CAPTURE_CURRENT_CARRIER_PROOF_REQUIRED")
+		}
+		guards, err := androidCaptureCarrierGuards(ctx, session, proof.device)
+		if err != nil {
+			return err
+		}
+		docs = append(docs, guards...)
+	}
+	if err := n.DB.Batch(ctx, docs, "network.endpoint_route_planned", stored.EndpointID, nil); err != nil {
 		return err
 	}
 	e.info = stored

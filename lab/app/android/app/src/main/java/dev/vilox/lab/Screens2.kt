@@ -371,6 +371,7 @@ fun CartBar() {
 @Composable
 fun ShopScreen() {
     var error by remember { mutableStateOf<String?>(null) }
+    var ready by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         error = try {
             val (code, body) = Net.get("/api/products")
@@ -380,10 +381,14 @@ fun ShopScreen() {
                 for (i in 0 until arr.length()) arr.getJSONObject(i).let { Shop.products += Product(it.getString("id"), it.getString("name"), it.getInt("priceCents")) }
                 null
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) { "Failed: network error" }
+        ready = error == null
     }
     Column(Modifier.fillMaxSize()) {
         CartBar()
+        if (ready) Text("Products ready", Modifier.id("lab-shop-ready"))
         error?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
         LazyColumn(Modifier.fillMaxSize().id("lab-shop-list")) {
             items(Shop.products, key = { it.id }) { p ->

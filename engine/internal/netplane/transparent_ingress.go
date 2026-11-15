@@ -30,33 +30,35 @@ type transparentRequestKey struct{}
 // A transparent ingress stays inside the accepted listener/binding producer.
 // Its private transport cannot pool one original destination with another.
 type transparentIngress struct {
-	n                  *Netplane
-	l                  *listener
-	c                  *boundConn
-	id                 string
-	nativeConnectionID string
-	protocol           string
-	original           netip.AddrPort
-	serverName         string
-	upstreamAddress    string
-	transport          *http.Transport
-	http2Transport     bool
-	connectChannel     *transparentConnectChannel
-	ctx                context.Context
-	cancel             context.CancelFunc
-	mu                 sync.Mutex
-	closed             bool
-	upstream           map[*transparentUpstreamConn]bool
-	closeOnce          sync.Once
-	closeDone          chan struct{}
-	closeErr           error
-	gapOnce            sync.Once
-	gapErr             error
-	dials              sync.WaitGroup
-	requests           atomic.Int64
-	readBytes          atomic.Int64
-	writeBytes         atomic.Int64
-	wire               *vpntunnel.TCPStreamObserver
+	n                   *Netplane
+	l                   *listener
+	c                   *boundConn
+	id                  string
+	nativeConnectionID  string
+	protocol            string
+	original            netip.AddrPort
+	applicationEndpoint string
+	serverName          string
+	upstreamAddress     string
+	transport           *http.Transport
+	http2Transport      bool
+	connectChannel      *transparentConnectChannel
+	ctx                 context.Context
+	cancel              context.CancelFunc
+	mu                  sync.Mutex
+	closed              bool
+	upstream            map[*transparentUpstreamConn]bool
+	closeOnce           sync.Once
+	closeDone           chan struct{}
+	closeErr            error
+	gapOnce             sync.Once
+	gapErr              error
+	dials               sync.WaitGroup
+	requests            atomic.Int64
+	readBytes           atomic.Int64
+	writeBytes          atomic.Int64
+	wire                *vpntunnel.TCPStreamObserver
+	gateway             *gatewayTCP
 
 	tlsHandshakeError          string
 	tlsHandshakeComplete       bool
@@ -74,7 +76,7 @@ type transparentIngress struct {
 
 func transparentTarget(r *http.Request) (string, netip.AddrPort, error) {
 	values := r.Header.Values(transparentProtocolHeader)
-	if len(values) != 1 || values[0] != "http" && values[0] != "tls" && values[0] != "opaque" {
+	if len(values) != 1 || values[0] != "http" && values[0] != "tls" && values[0] != "opaque" && values[0] != "unclassified" {
 		return "", netip.AddrPort{}, errors.New("TRANSPARENT_PROTOCOL_INVALID")
 	}
 	target, err := netip.ParseAddrPort(r.URL.Host)
@@ -85,7 +87,7 @@ func transparentTarget(r *http.Request) (string, netip.AddrPort, error) {
 }
 
 func newTransparentIngress(n *Netplane, l *listener, c *boundConn, protocol string, target netip.AddrPort) *transparentIngress {
-	ctx, cancel := context.WithCancel(c.binding.ctx)
+	ctx, cancel := context.WithCancel(c.sourceContext)
 	t := &transparentIngress{n: n, l: l, c: c, id: store.ID("tunnel"), protocol: protocol, original: target,
 		ctx: ctx, cancel: cancel, upstream: map[*transparentUpstreamConn]bool{}, closeDone: make(chan struct{})}
 	t.transport = c.binding.Transport.Clone()
@@ -110,22 +112,20 @@ func (t *transparentIngress) destination(authority string) (string, string) {
 		host = t.serverName
 	}
 	if replacement, ok := t.c.binding.environment.hosts[strings.ToLower(host)]; ok {
-		return net.JoinHostPort(replacement.String(), strconv.Itoa(int(t.original.Port()))), strings.ToLower(host)
+		return net.JoinHostPort(replacement.String(), t.endpointPort()), strings.ToLower(host)
 	}
-	return t.original.String(), ""
+	return t.endpoint(), ""
 }
 
-func (t *transparentIngress) facts(authority string) *contracts.NativeTransparentTransportFacts {
-	destination, override := t.destination(authority)
+func (t *transparentIngress) facts(authority string) *contracts.NativeStreamTransportFacts {
+	_, override := t.destination(authority)
 	t.mu.Lock()
-	if t.lastDialDestination != "" {
-		destination = t.lastDialDestination
-	}
+	destination, attempted := t.lastDialDestination, t.lastDialAttemptDestination
 	serverName := t.serverName
 	t.mu.Unlock()
-	facts := &contracts.NativeTransparentTransportFacts{TunnelID: t.id, Protocol: t.protocol,
+	facts := &contracts.NativeStreamTransportFacts{TunnelID: t.id, Protocol: t.protocol,
 		NativeConnectionID:  t.nativeConnectionID,
-		OriginalDestination: t.original.String(), DialDestination: destination,
+		OriginalDestination: t.originalDestination(), ApplicationEndpoint: t.applicationEndpoint, DialDestination: destination, DialAttemptDestination: attempted,
 		ServerName: serverName, HttpAuthority: authority, OverrideHost: override}
 	if t.c.capture != nil {
 		facts.CaptureSourceID = t.c.capture.Owner.CaptureID
@@ -133,14 +133,21 @@ func (t *transparentIngress) facts(authority string) *contracts.NativeTransparen
 	return facts
 }
 
-func transparentRequestFacts(r *http.Request) *contracts.NativeTransparentTransportFacts {
+func transparentRequestFacts(r *http.Request) *contracts.NativeStreamTransportFacts {
 	if t, ok := r.Context().Value(transparentRequestKey{}).(*transparentIngress); ok {
-		return t.facts(r.Host)
+		facts := t.facts(r.Host)
+		// Each request's trace establishes its assigned socket (including H2
+		// reuse). A mock must not inherit a previous request's upstream peer.
+		facts.DialDestination, facts.DialAttemptDestination = "", ""
+		return facts
 	}
 	return nil
 }
 
 func transparentRoundTrip(fallback *http.Transport, original, outgoing *http.Request) (*http.Response, error) {
+	if p, ok := original.Context().Value(proxyHTTP2IngressKey{}).(*proxyHTTP2Ingress); ok {
+		return p.transport.RoundTrip(outgoing)
+	}
 	if t, ok := original.Context().Value(transparentRequestKey{}).(*transparentIngress); ok {
 		return t.roundTripHTTP(original, outgoing)
 	}
@@ -233,15 +240,32 @@ func (t *transparentIngress) dial(ctx context.Context, network, authority string
 	destination, override := t.destination(authority)
 	var conn net.Conn
 	var err error
-	if t.connectChannel != nil {
+	routeSelected := false
+	if t.gateway != nil {
+		conn, err = t.gateway.take(ctx, network, destination)
+	}
+	if conn != nil || err != nil {
+		// The original early socket/result belongs to this application dial.
+	} else if t.connectChannel != nil {
 		conn, err = t.connectChannel.take()
 	} else {
-		conn, err = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, network, destination)
+		dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+		if t.upstreamAddress != "" {
+			// This stream already belongs to an explicit host-route selection.
+			conn, err = dialer.DialContext(ctx, network, destination)
+		} else {
+			if _, present := ctx.Value(upstreamRouteOwnerKey{}).(upstreamRouteScope); !present {
+				ctx, err = t.n.upstreamRouteContext(ctx, t.c, t.c.binding, "")
+			}
+			if err == nil {
+				conn, routeSelected, err = t.n.dialUpstream(ctx, dialer, network, destination)
+			}
+		}
 	}
 	attemptedDestination := destination
 	initialErr := err
 	fallbackReason, fallbackHost, fallbackSelected := "", "", ""
-	if err != nil && transparentNoRoute(err) {
+	if err != nil && !routeSelected && t.applicationEndpoint == "" && transparentNoRoute(err) && (t.c.capture == nil || !t.c.capture.GatewayTCP) {
 		if override != "" {
 			fallbackReason = "ipv6_no_route_explicit_override_preserved"
 		} else {
@@ -252,7 +276,10 @@ func (t *transparentIngress) dial(ctx context.Context, network, authority string
 		}
 	}
 	t.mu.Lock()
-	t.lastDialDestination = destination
+	t.lastDialDestination = ""
+	if err == nil && conn != nil {
+		t.lastDialDestination = conn.RemoteAddr().String()
+	}
 	t.lastDialAttemptDestination = attemptedDestination
 	t.dialFallbackReason = fallbackReason
 	t.dialFallbackHost = fallbackHost
@@ -266,8 +293,11 @@ func (t *transparentIngress) dial(ctx context.Context, network, authority string
 		t.mu.Unlock()
 	}
 	data := map[string]any{"tunnelId": t.id, "sessionId": t.c.binding.Info.SessionID, "bindingId": t.c.binding.Info.BindingID,
-		"deviceId": t.l.deviceID, "generation": t.c.binding.Info.Revision, "originalDestination": t.original.String(),
-		"dialDestination": destination, "connected": err == nil}
+		"deviceId": t.l.deviceID, "generation": t.c.binding.Info.Revision, "connected": err == nil}
+	t.addEndpointFacts(data)
+	if err == nil && conn != nil {
+		data["dialDestination"] = conn.RemoteAddr().String()
+	}
 	data["dialAttemptDestination"] = attemptedDestination
 	if fallbackReason != "" {
 		data["dialFallbackReason"] = fallbackReason
@@ -320,6 +350,12 @@ func (t *transparentIngress) close() error {
 		t.closed = true
 		t.mu.Unlock()
 		t.cancel()
+		t.mu.Lock()
+		gateway := t.gateway
+		t.mu.Unlock()
+		if gateway != nil {
+			t.closeErr = errors.Join(t.closeErr, gateway.retire())
+		}
 		t.dials.Wait()
 		t.mu.Lock()
 		conns := make([]*transparentUpstreamConn, 0, len(t.upstream))
@@ -379,9 +415,10 @@ func (c *transparentSourceConn) Write(b []byte) (int, error) {
 func (t *transparentIngress) event(kind, lifecycle, code string) error {
 	data := map[string]any{"captureSourceId": t.id, "tunnelId": t.id, "sessionId": t.c.binding.Info.SessionID, "bindingId": t.c.binding.Info.BindingID,
 		"deviceId": t.l.deviceID, "generation": t.c.binding.Info.Revision, "protocol": t.protocol,
-		"originalDestination": t.original.String(), "serverName": t.serverName, "lifecycle": lifecycle,
+		"serverName": t.serverName, "lifecycle": lifecycle,
 		"clientReadBytes": t.readBytes.Load(), "clientWrittenBytes": t.writeBytes.Load(), "decodedRequests": t.requests.Load(),
 		"httpDecoded": t.requests.Load() > 0, "notProofOfAppIdentity": true}
+	t.addEndpointFacts(data)
 	if t.nativeConnectionID != "" {
 		data["nativeConnectionId"] = t.nativeConnectionID
 	}
@@ -389,11 +426,11 @@ func (t *transparentIngress) event(kind, lifecycle, code string) error {
 		data["level"] = "L3"
 		data["host"] = t.serverName
 		if t.serverName == "" {
-			data["host"] = t.original.Addr().String()
+			data["host"] = t.endpointHost()
 		}
 	}
-	if t.protocol != "http" {
-		data["dialDestination"], data["overrideHost"] = t.destination("")
+	if _, override := t.destination(""); override != "" {
+		data["overrideHost"] = override
 	}
 	dialDestination, dialAttempt, fallbackReason, fallbackHost, fallbackSelected := t.dialEvidence()
 	if dialDestination != "" {
@@ -461,7 +498,8 @@ func (t *transparentIngress) gap(reason string) error {
 func (t *transparentIngress) appendGap(reason string, proof *tlsPreapplicationFailure) error {
 	data := map[string]any{"reason": reason, "captureSourceId": t.id, "tunnelId": t.id, "sessionId": t.c.binding.Info.SessionID,
 		"bindingId": t.c.binding.Info.BindingID, "deviceId": t.l.deviceID, "generation": t.c.binding.Info.Revision,
-		"protocol": t.protocol, "originalDestination": t.original.String()}
+		"protocol": t.protocol}
+	t.addEndpointFacts(data)
 	if t.nativeConnectionID != "" {
 		data["nativeConnectionId"] = t.nativeConnectionID
 	}
@@ -514,27 +552,36 @@ func (t *transparentIngress) retire(source net.Conn, terminal string, cancelled 
 	}
 	if t.wire != nil {
 		if err := t.publishTCPHostReceipt(terminal, cancelled, cleanupErr); err != nil {
-			t.c.binding.recordCleanupFailure(err)
+			t.c.recordSourceFailure(err)
 			_ = t.gap("transparent_tcp_receipt_unconfirmed")
 		}
 	}
 	if cleanupErr != nil {
-		t.c.binding.recordCleanupFailure(cleanupErr)
+		t.c.recordSourceFailure(cleanupErr)
 		_ = t.gap("transparent_tunnel_cleanup_unconfirmed")
 		_ = t.event("network.tunnel_retirement_unknown", "unknown", cleanupErr.Error())
 		return
 	}
 	if err := t.event("network.tunnel_closed", "closed", terminal); err != nil {
-		t.c.binding.recordCleanupFailure(err)
+		t.c.recordSourceFailure(err)
 	}
 }
 
 func (n *Netplane) connectTransparent(l *listener, c *boundConn, w http.ResponseWriter, r *http.Request) {
 	protocol, target, err := transparentTarget(r)
+	if err == nil && protocol == "unclassified" && (c.capture == nil || !c.capture.GatewayTCP) {
+		err = errors.New("TRANSPARENT_GATEWAY_SOURCE_REQUIRED")
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	n.connectStream(l, c, w, r, protocol, target, "")
+}
+
+// The byte/HTTP/TLS producer is shared; its immutable endpoint provenance is not.
+func (n *Netplane) connectStream(l *listener, c *boundConn, w http.ResponseWriter, r *http.Request, protocol string, original netip.AddrPort, applicationEndpoint string) {
+	var err error
 	identities := r.Header.Values(transparentConnectionHeader)
 	if len(identities) != 1 || len(identities[0]) != 32 || strings.Trim(identities[0], "0123456789abcdef") != "" {
 		http.Error(w, "TRANSPARENT_CONNECTION_ID_INVALID", http.StatusBadRequest)
@@ -552,11 +599,11 @@ func (n *Netplane) connectTransparent(l *listener, c *boundConn, w http.Response
 			return
 		}
 	}
-	if !c.binding.enter() {
+	if !c.enterSource() {
 		http.Error(w, "binding sealed", http.StatusServiceUnavailable)
 		return
 	}
-	defer c.binding.Active.Add(-1)
+	defer c.leaveSource()
 	hijacker, ok := w.(http.Hijacker)
 	if !ok {
 		http.Error(w, "CONNECT unavailable", http.StatusInternalServerError)
@@ -567,24 +614,34 @@ func (n *Netplane) connectTransparent(l *listener, c *boundConn, w http.Response
 		return
 	}
 	defer raw.Close()
-	t := newTransparentIngress(n, l, c, protocol, target)
+	t := newTransparentIngress(n, l, c, protocol, original)
+	t.applicationEndpoint = applicationEndpoint
 	t.nativeConnectionID = identities[0]
+	if err = n.identifySource(c, t.id, t.nativeConnectionID); err != nil {
+		c.recordSourceFailure(err)
+		return
+	}
 	// Only this fresh original carrier owns offset-zero TCP observations.
 	// Nested HTTP CONNECT children retain the native ID but a different layer.
 	t.wire = vpntunnel.NewTCPStreamObserver(tcpHostStreamProducer, false)
 	defer t.close()
+	cancelDone := make(chan struct{})
 	stop := context.AfterFunc(t.ctx, func() {
+		defer close(cancelDone)
 		if protocol != "opaque" {
 			_ = t.gap("transparent_tunnel_cancelled")
 		}
 		_ = raw.Close()
 		t.close()
 	})
-	defer stop()
 	terminal := "tunnel_not_established"
 	defer func() {
 		cancelled := t.ctx.Err() != nil
-		stop()
+		// The cancellation callback can publish source facts. Its actual
+		// completion belongs to this ingress, before leaveSource retires it.
+		if !stop() {
+			<-cancelDone
+		}
 		t.retire(raw, terminal, cancelled)
 	}()
 	if err := t.event("network.tunnel_opened", "open", ""); err != nil {
@@ -656,6 +713,10 @@ func (n *Netplane) connectTransparent(l *listener, c *boundConn, w http.Response
 		terminal = t.relayOpaque(source, transportLayerTCP, nil)
 		return
 	}
+	if protocol == "unclassified" {
+		terminal = t.serveGatewayTCP(source)
+		return
+	}
 	terminal = t.serveHTTP(source)
 }
 
@@ -667,6 +728,8 @@ func closeTransparentWrite(conn net.Conn) {
 		case *bufferedConn:
 			conn = typed.Conn
 		case *protocolReplayConn:
+			conn = typed.Conn
+		case *gatewayClientConn:
 			conn = typed.Conn
 		case *transparentSourceConn:
 			conn = typed.Conn

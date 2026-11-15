@@ -31,6 +31,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Vilox Lab connects to the prepared test server on your local network to run login, shopping, and network test scenarios.</string>
 	<!-- Lab talks to a local cleartext server. -->
 	<key>NSAppTransportSecurity</key>
 	<dict>

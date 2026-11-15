@@ -22,6 +22,12 @@ export default class ViloxCaptureAbility extends VpnExtensionAbility {
   }
   onCreate(want: Want): void {
     this.diagnostic('onCreate');
+  }
+  onRequest(want: Want, startId: number): void {
+    this.diagnostic('onRequest');
+    // Creation can precede the original start command. Only that command's
+    // Want may claim its owner; repeated delivery must not open another actor.
+    if (this.closing || this.opening !== undefined) { this.diagnostic('request_not_admitted'); return; }
     this.opening = this.open(want);
     this.opening.catch(async (error: Error) => {
       this.diagnostic('open_failed', error);
@@ -44,6 +50,7 @@ export default class ViloxCaptureAbility extends VpnExtensionAbility {
     if (this.closing) { throw new Error('HARMONY_CAPTURE_EXTENSION_DESTROYING'); }
     const schema = util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(bytes);
     const admitted = await journal.admitWant(captureId, generation, planHash, () => {
+      if (this.closing) { throw new Error('HARMONY_CAPTURE_EXTENSION_DESTROYING'); }
       this.actor = new CaptureActor(journal, this.context, schema);
       // This read is still under admitWant's owner/generation lock, after the
       // actor claimed that source. Never attribute an unadmitted Want to it.

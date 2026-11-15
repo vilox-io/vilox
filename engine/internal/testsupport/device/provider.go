@@ -118,7 +118,7 @@ func (p *Provider) Reattach(ctx context.Context, d contracts.Device, _ contracts
 func (p *Provider) ValidateInstallArtifact(context.Context, contracts.Device, string, string) error {
 	return nil
 }
-func (p *Provider) Discover(context.Context) (providers.Discovery, error) {
+func (p *Provider) Discover(context.Context, ...contracts.Device) (providers.Discovery, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return providers.Discovery{Devices: []contracts.Device{p.device()}, CompletedKinds: []string{"physical", "simulator", "unknown"}}, nil

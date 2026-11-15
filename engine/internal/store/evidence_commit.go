@@ -83,12 +83,12 @@ func (s *Store) writeDocuments(ctx context.Context, tx *sql.Tx, docs []Doc) (str
 			}
 			if d.Check != nil {
 				if err := d.Check(body); err != nil {
-					return "", err
+					return "", &guardRejection{cause: err}
 				}
 			}
 			if d.OwnerGuard != nil {
 				if err := d.OwnerGuard.Check(body); err != nil {
-					return "", err
+					return "", &guardRejection{cause: err}
 				}
 			}
 			if d.ReadOnly {
@@ -198,7 +198,12 @@ func (s *Store) CommitEvidenceGroups(ctx context.Context, groups []EvidenceCommi
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer func() {
+		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+			s.QuarantineWrites(err)
+			result = errors.Join(result, err)
+		}
+	}()
 	isolate := len(groups) > 1
 	for index, group := range groups {
 		name := fmt.Sprintf("evidence_job_%d", index)
@@ -246,7 +251,7 @@ func (s *Store) CommitEvidenceGroups(ctx context.Context, groups []EvidenceCommi
 		}
 		jobErr := apply()
 		if jobErr != nil {
-			if !errors.Is(jobErr, ErrConflict) && !errors.Is(jobErr, ErrEvidenceQuota) {
+			if !onlyGuardRejections(jobErr) && !errors.Is(jobErr, ErrConflict) && !errors.Is(jobErr, ErrEvidenceQuota) {
 				return nil, jobErr
 			}
 			if !isolate {

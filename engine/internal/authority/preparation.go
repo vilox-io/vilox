@@ -61,7 +61,7 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 		if _, err := a.Store.GetInWorkspace(ctx, "executor_replacement", replacementID, p.WorkspaceID, &planned); err != nil {
 			return zero, err
 		}
-		if planned.Public.State != "preparing" || planned.Public.DeviceID != id || planned.Artifact != p.Artifact {
+		if planned.Public.State != "preparing" || planned.Public.DeviceID != id || planned.Artifact != p.Artifact || planned.TestArtifact != p.TestArtifact {
 			return zero, errors.New("EXECUTOR_REPLACEMENT_STATE_CHANGED")
 		}
 		preparationID, replacement = planned.Public.NewPreparationID, &planned
@@ -79,7 +79,7 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 	if err != nil {
 		return zero, err
 	}
-	if replacement != nil && providers.Parameter(record, "artifactHash") != replacement.Public.ArtifactHash {
+	if replacement != nil && !replacement.matchesProducts(record) {
 		return zero, errors.New("EXECUTOR_REPLACEMENT_ARTIFACT_CHANGED")
 	}
 	providers.AddStep(&record, "native_session")
@@ -326,10 +326,19 @@ func (a *Authority) ClosePreparationResources(ctx context.Context, workspace, id
 }
 
 func (a *Authority) ClosePreparationCaptureSource(ctx context.Context, workspace, id string, authorization providers.SourceRetirementAuthorization) (contracts.PreparationRecord, error) {
-	if authorization.WorkspaceID != workspace || authorization.PreparationID != id || a.PreparationSources == nil {
+	if authorization.WorkspaceID != workspace || authorization.PreparationID == "" || a.PreparationSources == nil {
 		return contracts.PreparationRecord{}, errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
 	}
-	return a.closePreparation(ctx, workspace, id, preparationClosure{sourceTermination: &authorization}, map[string]bool{}, nil)
+	var carrier contracts.PreparationRecord
+	if _, err := a.Store.GetInWorkspace(ctx, "preparation", id, workspace, &carrier); err != nil {
+		return carrier, err
+	}
+	if providers.BindingString(carrier, "configurationPreparationId") != authorization.PreparationID {
+		return carrier, errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
+	}
+	// Admission still starts at the current preparation. Its existing dependency
+	// closure reaches the immutable native configuration and its process resource.
+	return a.closePreparation(ctx, workspace, id, preparationClosure{sourceTermination: &authorization, holdID: authorization.HoldID, retainBinding: authorization.HoldID != ""}, map[string]bool{}, nil)
 }
 
 type preparationClosure struct {
@@ -434,6 +443,16 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 	if adapter == nil {
 		return r, errors.New("PROVIDER_UNAVAILABLE")
 	}
+	if carrier == nil && !owner.hostOnly && len(seen) == 1 {
+		if _, ok := adapter.(providers.PreparationCarrierResolver); ok {
+			selected, resolveErr := a.resolvePreparationCarrier(bound, d, r, call)
+			if resolveErr != nil {
+				return r, resolveErr
+			}
+			d = selected
+			carrier = &selected
+		}
+	}
 	if a.PreparationSources != nil && !owner.hostOnly {
 		if err := a.PreparationSources.BeforePreparationClose(bound, r, d, owner.sourceTermination); err != nil {
 			return r, err
@@ -509,7 +528,11 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 				}
 			}
 			if inspector, ok := adapter.(providers.PreparationInstallationInspector); ok {
-				inspected, inspectErr := inspector.InspectPreparationInstallation(bound, r, resource)
+				selected := r.BaseDevice
+				if carrier != nil {
+					selected = *carrier
+				}
+				inspected, inspectErr := inspector.InspectPreparationInstallation(bound, r, resource, selected)
 				if inspectErr != nil {
 					return r, inspectErr
 				}
@@ -519,7 +542,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 					return r, checkpointErr
 				}
 			}
-			remote := resource.Kind == "android_native_process" || resource.Kind == "harmony_key_probe" || resource.Kind == "harmony_native_process" || resource.Kind == "harmony_uitest_process" || resource.Kind == "harmony_uitest_material" || resource.Kind == "harmony_editor_jobs"
+			remote := resource.Kind == "android_native_process" || resource.Kind == "harmony_key_probe" || resource.Kind == "harmony_native_process" || resource.Kind == "harmony_uitest_process" || resource.Kind == "harmony_uitest_material" || resource.Kind == "harmony_editor_jobs" || resource.Kind == "harmony_main_installation" || resource.Kind == "harmony_test_installation" || resource.Kind == "harmony_main_install_source" || resource.Kind == "harmony_test_install_source"
 			if owner.sourceTermination != nil && resource.ResourceID == owner.sourceTermination.SourceResourceID {
 				closer, ok := adapter.(providers.PreparationCaptureSourceCloser)
 				if !ok || a.Evidence == nil {

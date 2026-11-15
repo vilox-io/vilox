@@ -7,7 +7,7 @@ import { NativeNetworkCaptureOwner, NativeNetworkCapturePrepareRequest, NativeNe
   NativeNetworkCaptureRoutingResult, NativeNetworkCaptureResult, NativeNetworkCaptureEventsRequest,
   NativeNetworkCaptureEventsResult, NativeNetworkCaptureSourceFenceRequest, NativeNetworkCaptureSourceFenceResult,
   NativeNetworkCaptureSourceRetirementRequest } from '../protocol/Generated';
-import { CaptureJournal, CaptureRecord, CaptureOperation, CaptureStatusLifetime, CaptureRecoveryFacts, LocalCaptureState, admit, result, sameOwner, canonical, hash, endpoint } from './Journal';
+import { CaptureJournal, CaptureRecord, CaptureOperation, CaptureStatusLifetime, CaptureRecoveryFacts, LocalCaptureState, HarmonyCapturePrepareRequest, admit, result, sameOwner, canonical, hash, endpoint } from './Journal';
 import { actorCall } from './ActorTransport';
 
 export const VPN_BUNDLE: string = 'dev.vilox.mobile';
@@ -62,16 +62,18 @@ export class CaptureClient {
     const facts = await routingFacts(); facts.deviceId = request.deviceId; facts.preparationId = request.preparationId;
     return facts;
   }
-  async prepare(request: NativeNetworkCapturePrepareRequest): Promise<NativeNetworkCaptureResult> {
-    this.owner(request.owner);
+  async prepare(input: NativeNetworkCapturePrepareRequest): Promise<NativeNetworkCaptureResult> {
+    this.owner(input.owner);
     if (this.preparing) { throw new Error('HARMONY_CAPTURE_PREPARE_BUSY'); }
     this.preparing = true;
     try {
-      if (request.platform !== 'harmony' || request.networkId === undefined || !request.carrierAddress || !request.carrierToken ||
-          request.appIds.length === 0 || request.appIds.length > 256 || new Set(request.appIds).size !== request.appIds.length ||
-          request.appIds.some((id: string): boolean => id === VPN_BUNDLE || this.config.allowedApps.indexOf(id) < 0)) {
+      if (input.platform !== 'harmony' || input.networkId === undefined || !input.carrierAddress || !input.carrierToken ||
+          !input.proxyAddress || !input.dnsAddress || !input.appIds ||
+          input.appIds.length === 0 || input.appIds.length > 256 || new Set(input.appIds).size !== input.appIds.length ||
+          input.appIds.some((id: string): boolean => id === VPN_BUNDLE || this.config.allowedApps.indexOf(id) < 0)) {
         throw new Error('HARMONY_CAPTURE_SCOPE_NOT_AUTHORIZED');
       }
+      const request = input as HarmonyCapturePrepareRequest;
       endpoint(request.proxyAddress); endpoint(request.dnsAddress); endpoint(request.carrierAddress);
       if (this.journal.exists()) {
         const previous = this.journal.read();

@@ -76,6 +76,8 @@ type Agent struct {
 	// Frozen preparation fact, assigned before registry publication. Session
 	// replacement within that preparation does not change its Android user.
 	AndroidUserID string
+	// The native bootstrap owner survives control-session and carrier replacement.
+	ConfigurationPreparationID string
 }
 
 // Generation belongs to a verified, admitted logical control binding. HTTP

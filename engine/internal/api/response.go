@@ -123,6 +123,10 @@ func (s *Server) response(result any, e error) contracts.APIResponse {
 func publicMessage(code string) string {
 	messages := map[string]string{"DYNAMIC_ASSET_REQUIRES_EXPLICIT_CONFIG_ASSETS": "动态资产引用需要在 vilox.config.ts 的 assets 数组中显式列出完整文件集合。", "INVALID_EXPLICIT_ASSET_CLOSURE": "assets 必须是工作区内文件路径组成的数组。", "NATIVE_EXECUTION_INTERRUPTED": "本次执行已中断；恢复连接后可从用例开头重新运行。", "INPUT_FENCED": "设备已隔离，未准入本次输入。", "MANUAL_NETWORK_BUSY": "手工网络会话占用中。", "CAPABILITY_UNVERIFIED": "原生能力尚未通过设备验证。", "NOT_FOUND": "对象不存在。", "FORBIDDEN": "没有此操作的权限。"}
 	messages["HOLD_NOT_ACTIVE"] = "当前控制会话未处于活动状态，无法执行本次操作。请检查并重新获取控制。"
+	messages["EXECUTOR_REQUIRES_PREPARATION_LIFECYCLE"] = "请通过设备接入准备或断开执行连接；iOS Agent 使用包含 App、VPN 扩展和执行组件的完整安装清单，执行连接由设备准备流程管理。"
+	messages["IOS_DEVICE_ROUTE_UNCONFIRMED"] = "尚未确认这台 iOS 设备的 Apple 执行连接，请检查当前连接与配对状态后重新核对。"
+	messages["IOS_DEVICE_ROUTE_MISMATCH"] = "所选或记录的 iOS 执行路由与 Apple 当前实际连接不一致。请核对当前 USB／无线连接；Vilox 不会强制切换 Apple 的载体。"
+	messages["IOS_USES_PAIRED_COREDEVICE_CARRIER"] = "iOS 执行连接由 Apple 管理；真机准备仅接受 USB（usb）或无线（network）要求，并在启动前核对实际连接。"
 	messages["REVISION_CONFLICT"] = "草稿已被修改，请重新读取并核对本地编辑后再提交。"
 	messages["CASE_DRAFT_REVISION_REQUIRED"] = "请先读取当前草稿版本，再试跑、导出或冻结。"
 	messages["CASE_CONTEXT_DECLARATIONS_REQUIRED"] = "草稿缺少源码和知识库的引用声明，请重新保存后继续。"
@@ -149,12 +153,18 @@ func publicMessage(code string) string {
 	messages["COVERAGE_RUN_SCOPE_INVALID"] = "所选运行不属于当前工作区，未关联到覆盖矩阵。"
 	messages["COVERAGE_RUN_SELECTION_INVALID"] = "所选运行记录无效，请核对明确的 run IDs。"
 	messages["HOST_CA_NOT_CONFIGURED"] = "本机测试 CA 尚未创建；建立网络会话时才会创建，读取证书不会创建它。"
-	messages["IOS_SIMULATOR_INDEPENDENT_PROXY_UNSUPPORTED"] = "当前 iOS 模拟器尚不支持独立代理接入；不会改用 Mac 共享网络。UI 测试和原会话收尾可独立继续。"
 	messages["HOST_CA_CORRUPT"] = "本机测试 CA 无效；原证书记录保留，未自动替换。"
 	messages["HOST_CA_NOT_YET_VALID"] = "本机测试 CA 尚未到生效时间，不能用于 HTTPS 捕获。"
 	messages["HOST_CA_EXPIRED"] = "本机测试 CA 已过期，不能用于 HTTPS 捕获；未自动更换证书。"
 	messages["HOST_CA_KEY_UNSUPPORTED"] = "本机测试 CA 的密钥类型不受支持，未自动替换。"
 	messages["HOST_CA_KEY_MISMATCH"] = "本机测试 CA 的证书与密钥不匹配，未自动替换。"
+	messages["NETWORK_CAPTURE_CONTROL_SOURCE_UNAVAILABLE"] = "设备调试连接当前不可用，抓包来源和关闭结果尚未确认。恢复连接后可继续核对。"
+	messages["ANDROID_WIRELESS_CONNECT_COMMAND_UNCONFIRMED"] = "手机无线连接结果尚未确认，请检查无线调试是否开启，并查看这次连接的结果。"
+	messages["ANDROID_WIRELESS_TRANSPORT_UNCONFIRMED"] = "无线服务已找到，但尚未建立可用的调试连接，请检查手机授权和网络状态。"
+	messages["ANDROID_WIRELESS_HARDWARE_IDENTITY_UNCONFIRMED"] = "无线调试连接已出现，但尚未确认手机身份，请检查手机上的调试授权。"
+	messages["ANDROID_WIRELESS_PHYSICAL_TARGET_REQUIRED"] = "所选无线服务尚未确认为安卓真机，请选择手机实际广播的连接服务。"
+	messages["ANDROID_WIRELESS_INVENTORY_PUBLISH_UNCONFIRMED"] = "无线连接已出现，但设备清单尚未确认更新，请刷新设备状态并查看这次连接的结果。"
+	messages["ANDROID_WIRELESS_BINDING_UNCONFIRMED"] = "尚未确认所选无线服务与手机属于同一连接，请刷新发现并核对设备。"
 	if m := messages[code]; m != "" {
 		return m
 	}

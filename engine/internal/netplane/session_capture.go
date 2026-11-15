@@ -18,7 +18,7 @@ import (
 	"dev.vilox/engine/internal/store"
 )
 
-var errIOSSimulatorCaptureSetupRequired = errors.New(iossimcapture.SetupRequired)
+var errHostCaptureSetupRequired = errors.New(iossimcapture.SetupRequired)
 
 // Session owns product approval. Platform journals below it retain exact native
 // operation IDs and configuration CAS; a product grant cannot invent OS rights.
@@ -137,6 +137,15 @@ func (n *Netplane) captureScope(ctx context.Context, s Session, params contracts
 			return
 		}
 	}
+	if nativeCaptureNeedsControl(device, params.CaptureScope) {
+		if n.ConfirmCaptureControl == nil || n.CaptureControlFailure == nil {
+			return scope, device, errors.New("NETWORK_CAPTURE_CONTROL_UNAVAILABLE")
+		}
+		device, err = n.ConfirmCaptureControl(ctx, device)
+		if err != nil {
+			return
+		}
+	}
 	resources := []string{"device-capture:" + s.DeviceID}
 	if params.CaptureScope.Kind == "explicit-proxy" {
 		if len(params.ServiceIDs) != 0 {
@@ -144,8 +153,8 @@ func (n *Netplane) captureScope(ctx context.Context, s Session, params contracts
 		}
 		resources = []string{"proxy-route:" + s.RouteID}
 	}
-	if device.Platform == "ios" && device.Kind == "simulator" && params.CaptureScope.Kind != "host-route" && params.CaptureScope.Kind != "explicit-proxy" {
-		resources = append(resources, "ios-simulator-transparent-provider")
+	if device.Platform == "ios" && device.Kind == "simulator" && params.CaptureScope.Kind == "apps" {
+		resources = append(resources, "host-transparent-provider")
 	}
 	if params.CaptureScope.Kind == "host-route" {
 		resources = []string{"host-service-route:" + params.CaptureScope.HostRouteID}
@@ -156,6 +165,44 @@ func (n *Netplane) captureScope(ctx context.Context, s Session, params contracts
 	services := slices.Clone(params.ServiceIDs)
 	slices.Sort(services)
 	scope = contracts.NetworkCaptureAuthorityScope{Authority: params.Authority, WorkspaceID: s.WorkspaceID, SessionID: s.SessionID, DeviceID: s.DeviceID, DeviceIdentity: device.PlatformIdentityRef, BootIdentity: device.BootIdentity, ConnectionGeneration: device.ConnectionGeneration, Requested: requested, ResourceKeys: resources, Operations: []string{"attach", "switch", "detach", "restore"}, ServiceIDs: services}
+	if device.Platform == "android" && requested.Kind == "apps" {
+		key, source, _, sourceErr := n.androidCaptureSourceKey(ctx, s.WorkspaceID, device)
+		if sourceErr != nil {
+			return scope, device, sourceErr
+		}
+		carrier, _, sourceErr := n.androidSessionCapturePreparation(ctx, s, device)
+		if sourceErr != nil {
+			return scope, device, sourceErr
+		}
+		provider := n.AndroidCapture.config.Adapter.(providers.NetworkCaptureSourceProvider)
+		if _, sourceErr = provider.VerifyNetworkCaptureSource(ctx, device, carrier, source); sourceErr != nil {
+			return scope, device, sourceErr
+		}
+		if s.Capture.ScopeHash != "" {
+			// Repeated preparation of this source preserves its immutable
+			// approval snapshot; a new carrier does not replace the grant.
+			if _, sourceErr = n.androidCaptureSourceGuards(ctx, s, device); sourceErr != nil {
+				return scope, device, sourceErr
+			}
+			scope.ConnectionGeneration = s.Capture.Scope.ConnectionGeneration
+		}
+		scope.ResourceKeys = append(scope.ResourceKeys, key)
+		slices.Sort(scope.ResourceKeys)
+	}
+	if device.Platform == "harmony" && device.Kind == "simulator" && requested.Kind == "connection" {
+		target, targetErr := n.hostCaptureTarget(ctx, device, requested)
+		if targetErr != nil {
+			return scope, device, targetErr
+		}
+		key := hostCaptureTargetKey(target)
+		scope.ResourceKeys = append(scope.ResourceKeys, "host-transparent-provider", key)
+		slices.Sort(scope.ResourceKeys)
+		if isHostCapture(s) && device.PlatformIdentityRef == s.Capture.Scope.DeviceIdentity && device.BootIdentity == s.Capture.Scope.BootIdentity && slices.Contains(s.Capture.Scope.ResourceKeys, key) {
+			// Re-preparing the same VM retains the approved scope snapshot;
+			// a control reconnect does not propose a new capture lifetime.
+			scope.ConnectionGeneration = s.Capture.Scope.ConnectionGeneration
+		}
+	}
 	return
 }
 
@@ -177,11 +224,15 @@ func (n *Netplane) androidSessionCapturePreparation(ctx context.Context, session
 	return preparation, revision, nil
 }
 
+func nativeCaptureNeedsControl(device contracts.Device, scope contracts.NetworkCaptureScope) bool {
+	return scope.Kind == "apps" && (device.Platform == "android" || device.Platform == "harmony" && device.Kind == "physical")
+}
+
 // PrepareCapture checks read-only prerequisites before freezing the proposed
 // scope for effectful platform I/O. An uncertain plan is never replaced by a
 // new prepare ID. Handover closes only this Session's previous capture, retaining
 // its manual configuration for return.
-func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, workspace string, params contracts.NetworkCapturePrepareParams) (Session, error) {
+func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, workspace string, params contracts.NetworkCapturePrepareParams) (result Session, resultErr error) {
 	if err := contracts.Validate("NetworkCapturePrepareParams", params); err != nil {
 		return Session{}, err
 	}
@@ -193,10 +244,20 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 		return s, store.ErrConflict
 	}
 	scope, device, err := n.captureScope(ctx, s, params)
+	defer func() {
+		if resultErr != nil && nativeCaptureNeedsControl(device, params.CaptureScope) && n.CaptureControlFailure != nil {
+			if factErr := n.CaptureControlFailure(ctx, device, resultErr); factErr != nil {
+				resultErr = errors.Join(resultErr, factErr)
+			}
+		}
+	}()
 	if err != nil {
 		return s, err
 	}
 	platform := device.Platform
+	if s.Capture.Scope.Requested.Kind == "shared-host" && scope.Requested.Kind != "shared-host" {
+		return s, errors.New("NETWORK_CAPTURE_SOURCE_HANDOVER_UNSUPPORTED")
+	}
 	if scope.Requested.Kind == "explicit-proxy" {
 		return n.prepareExplicitProxyCapture(ctx, s, scope, device)
 	}
@@ -204,16 +265,24 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 		return s, errors.New("NETWORK_CAPTURE_SOURCE_HANDOVER_UNSUPPORTED")
 	}
 	if platform == "ios" && device.Kind == "simulator" && scope.Requested.Kind != "host-route" {
-		if scope.Requested.Kind != "apps" || len(scope.ServiceIDs) != 0 {
-			return s, errors.New("IOS_SIMULATOR_CAPTURE_APP_SCOPE_REQUIRED")
+		switch scope.Requested.Kind {
+		case "shared-host":
+			if scope.Authority.Kind != "manual" || len(scope.ServiceIDs) == 0 {
+				return s, errors.New("IOS_HOST_PROXY_EXPLICIT_MANUAL_SCOPE_REQUIRED")
+			}
+			if n.IOSPreparation == nil || n.IOSPreparation.manager == nil {
+				return s, ErrIOSWriterUnavailable
+			}
+		case "apps":
+			if len(scope.ServiceIDs) != 0 {
+				return s, errors.New("HOST_CAPTURE_APP_SCOPE_REQUIRED")
+			}
+			if _, setupErr := iossimcapture.Resolve(ctx); setupErr != nil {
+				return s, setupErr
+			}
+		default:
+			return s, errors.New("HOST_CAPTURE_SOURCE_SELECTION_REQUIRED")
 		}
-		if _, setupErr := iossimcapture.Resolve(ctx); setupErr != nil {
-			return s, setupErr
-		}
-	}
-	// The emulator uses its official HTTP proxy setting, never VPN admission.
-	if scope.Requested.Kind != "host-route" && !isHostRouteCapture(s) && platform == "harmony" && device.Kind == "simulator" {
-		return n.prepareProxyAttachment(ctx, s, scope, device)
 	}
 	if s.Capture.ScopeHash != "" {
 		if s.Capture.ScopeHash == captureHash(scope) {
@@ -245,7 +314,11 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 			if _, err = n.Routes.GetReady(ctx, workspace, s.RouteID, s.DeviceID); err != nil {
 				return s, err
 			}
-			routing, err = adapter.NetworkCaptureRouting(ctx, device, contracts.NativeNetworkCaptureRoutingRequest{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: device.DeviceID, PreparationID: device.PreparationID})
+			source, _, sourceErr := n.captureNativeSource(ctx, workspace, device)
+			if sourceErr != nil {
+				return s, sourceErr
+			}
+			routing, err = adapter.NetworkCaptureRouting(ctx, device, contracts.NativeNetworkCaptureRoutingRequest{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: device.DeviceID, PreparationID: source.PreparationID})
 			if err != nil {
 				return s, err
 			}
@@ -253,15 +326,18 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 			if device.Kind == "simulator" {
 				break
 			}
-			if n.IOSPreparation == nil {
-				return s, ErrIOSWriterUnavailable
+			if n.IOSPacketCapture == nil || scope.Requested.Kind != "connection" {
+				return s, errors.New("IOS_PACKET_CONNECTION_CAPTURE_REQUIRED")
 			}
 		case "harmony":
 			if device.Kind == "simulator" {
 				if scope.Requested.Kind != "connection" || len(scope.ServiceIDs) != 0 {
 					return s, errors.New("EMULATOR_PROXY_CONNECTION_SCOPE_REQUIRED")
 				}
-				if _, err = n.attachmentRoute(ctx, s); err != nil {
+				if _, err = iossimcapture.Resolve(ctx); err != nil {
+					return s, err
+				}
+				if _, err = n.hostCaptureTarget(ctx, device, scope.Requested); err != nil {
 					return s, err
 				}
 			} else if n.HarmonyCapture == nil || scope.Requested.Kind != "apps" {
@@ -285,31 +361,41 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 		if err = n.suspendSessionCapture(ctx, s); err != nil {
 			return s, err
 		}
+		if isIOSPacketCapture(s) {
+			current, readErr := captureCurrentSession(ctx, n, workspace, s.SessionID)
+			if readErr != nil {
+				return s, readErr
+			}
+			if !sameSessionControl(current, s) || captureHash(current.Capture.Grant) != captureHash(s.Capture.Grant) ||
+				current.Handover.ManualOwner != s.Handover.ManualOwner ||
+				current.Handover.ManualCapture.ScopeHash != s.Handover.ManualCapture.ScopeHash ||
+				captureHash(current.Handover.ManualCapture.Grant) != captureHash(s.Handover.ManualCapture.Grant) {
+				return s, store.ErrConflict
+			}
+			s = current
+		}
 	}
 	if scope.Requested.Kind == "host-route" {
-		if s.Capture.Facts.ProxyAttachmentID != "" {
-			if err = n.closeProxyAttachment(ctx, s); err != nil {
-				return s, err
-			}
-		}
 		return n.prepareHostRouteCapture(ctx, s, scope, device)
 	}
-	if platform == "ios" && device.Kind == "simulator" {
-		if isIOSSimulatorCapture(s) {
-			if err = n.closeIOSSimulatorSessionCapture(ctx, workspace, s.SessionID, false); err != nil {
+	if device.Kind == "simulator" && (platform == "ios" && scope.Requested.Kind == "apps" || platform == "harmony" && scope.Requested.Kind == "connection") {
+		if isHostCapture(s) {
+			if err = n.closeHostCaptureSessionCapture(ctx, workspace, s.SessionID, false); err != nil {
 				return s, err
 			}
 		}
-		return n.prepareIOSSimulatorCapture(ctx, s, scope, device)
+		return n.prepareHostCapture(ctx, s, scope, device)
 	}
-	if platform == "harmony" && device.Kind == "simulator" {
-		return n.prepareProxyAttachment(ctx, s, scope, device)
+	if platform == "ios" && device.Kind == "simulator" && isHostCapture(s) {
+		if err = n.closeHostCaptureSessionCapture(ctx, workspace, s.SessionID, false); err != nil {
+			return s, err
+		}
 	}
 	now := store.Now()
 	c := contracts.NetworkSessionCapture{State: "preparing", Scope: scope, ScopeHash: captureHash(scope), CreatedAt: now, UpdatedAt: now, Facts: contracts.NetworkCaptureFacts{Platform: platform, SourceStrength: "route-only", Permission: "unknown", EvidenceRefs: []string{}, ResourceIDs: []string{}}}
 	// The shared-Mac transaction retains its actual system authorization and
 	// original environment across handoff. Only product scope approval changes.
-	if platform == "ios" && s.Capture.Facts.IosPlanID != "" {
+	if platform == "ios" && device.Kind == "simulator" && s.Capture.Facts.IosPlanID != "" {
 		record, loadErr := n.IOSPreparation.Get(ctx, workspace, s.Capture.Facts.IosPlanID)
 		if loadErr != nil {
 			return s, loadErr
@@ -321,6 +407,10 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 			binding.DeviceID == scope.DeviceID && binding.PlatformIdentity == scope.DeviceIdentity &&
 			binding.BootIdentity == scope.BootIdentity && binding.ConnectionGeneration == scope.ConnectionGeneration {
 			c.Facts = s.Capture.Facts
+			c.Facts.IosConfiguration = physicalConfigurationFacts(record)
+			if c.Facts.HostProxyConfiguration, err = hostProxyConfiguration(record); err != nil {
+				return s, err
+			}
 			c.State, c.Facts.ProxyVerified = "authorization_required", false
 			return n.saveSessionCapture(ctx, s, c, "network.capture_prepared")
 		}
@@ -343,6 +433,21 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 			return n.VerifyCapture(ctx, p, workspace, contracts.NetworkCaptureSessionParams{SessionID: s.SessionID})
 		}
 	case "ios":
+		if device.Kind == "physical" {
+			var binding contracts.Binding
+			if _, err = n.DB.GetInWorkspace(ctx, "binding", s.BindingID, workspace, &binding); err != nil {
+				break
+			}
+			_, err = n.IOSPacketCapture.Prepare(ctx, s, binding)
+			if _, readErr := n.DB.GetInWorkspace(ctx, "network_session", s.SessionID, workspace, &s); readErr != nil {
+				return s, errors.Join(err, readErr)
+			}
+			c = s.Capture
+			if err == nil {
+				return n.VerifyCapture(ctx, p, workspace, contracts.NetworkCaptureSessionParams{SessionID: s.SessionID})
+			}
+			break
+		}
 		app := ""
 		if len(scope.Requested.AppIDs) > 0 {
 			app = scope.Requested.AppIDs[0]
@@ -351,6 +456,9 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 		record, err = n.IOSPreparation.Plan(ctx, workspace, s.SessionID, IOSPreparationPlanOptions{AppID: app, ServiceIDs: scope.ServiceIDs})
 		if err == nil {
 			c.Facts.IosPlanID = record.Plan.ID
+			if c.Facts.HostProxyConfiguration, err = hostProxyConfiguration(record); err != nil {
+				break
+			}
 			c.Facts.ResourceIDs = []string{preparationResourceID(record.Plan.ID)}
 			c.Facts.EvidenceRefs = []string{"ios-proxy-plan:" + record.Plan.ID + ":" + record.Plan.Hash}
 			c.State, c.Facts.Permission = "authorization_required", "required"
@@ -390,6 +498,31 @@ func (n *Netplane) AuthorizeCapture(ctx context.Context, p authz.Principal, work
 	if s.Generation != params.ExpectedGeneration || s.Capture.ScopeHash != params.ScopeHash || s.Capture.ScopeHash != captureHash(s.Capture.Scope) {
 		return s, store.ErrConflict
 	}
+	var approvalDevice contracts.Device
+	if _, err = n.DB.Get(ctx, "device", s.DeviceID, &approvalDevice); err != nil {
+		return s, err
+	}
+	if approvalDevice.Platform == "android" && s.Capture.Scope.Requested.Kind == "apps" {
+		if _, err = n.androidCaptureSourceGuards(ctx, s, approvalDevice); err != nil {
+			return s, err
+		}
+	} else if isHostCapture(s) {
+		if err = n.validateHostCaptureSource(ctx, s, approvalDevice); err != nil {
+			return s, err
+		}
+	}
+	if isIOSPacketCapture(s) {
+		if n.IOSPacketCapture == nil || s.Capture.Facts.NativeCaptureID == "" {
+			return s, errors.New("IOS_PACKET_CAPTURE_PREPARATION_REQUIRED")
+		}
+		record, _, err := n.IOSPacketCapture.record(ctx, workspace, s.Capture.Facts.NativeCaptureID)
+		if err != nil {
+			return s, err
+		}
+		if params.ConfigurationPlanHash == "" || params.ConfigurationPlanHash != record.Plan.PlanHash {
+			return s, errors.New("IOS_PACKET_EXACT_CONFIGURATION_PLAN_AUTHORIZATION_REQUIRED")
+		}
+	}
 	if s.Capture.Facts.Platform == "ios" && s.Capture.Facts.IosPlanID != "" {
 		if n.IOSPreparation == nil {
 			return s, ErrIOSWriterUnavailable
@@ -399,7 +532,9 @@ func (n *Netplane) AuthorizeCapture(ctx context.Context, p authz.Principal, work
 			return s, err
 		}
 		if record.Plan.Scope == "shared-mac-host" {
-			return s, errIOSSimulatorCaptureSetupRequired
+			if s.Capture.Scope.Requested.Kind != "shared-host" || s.Capture.Scope.Authority.Kind != "manual" || params.ConfigurationPlanHash != record.Plan.Hash {
+				return s, errors.New("IOS_HOST_PROXY_EXACT_CONFIGURATION_PLAN_AUTHORIZATION_REQUIRED")
+			}
 		}
 	}
 	if s.Capture.Grant.ScopeHash == s.Capture.ScopeHash && capturePermissionAdmissible(s.Capture) {
@@ -422,14 +557,11 @@ func (n *Netplane) AuthorizeCapture(ctx context.Context, p authz.Principal, work
 	if isHostRouteCapture(s) {
 		return n.activateHostRouteCapture(ctx, s)
 	}
-	if isIOSSimulatorCapture(s) {
-		return n.authorizeIOSSimulatorCapture(ctx, s)
+	if isHostCapture(s) {
+		return n.advanceAuthorizedHostCapture(ctx, s)
 	}
 	switch c.Facts.Platform {
 	case "harmony":
-		if c.Facts.ProxyAttachmentID != "" {
-			return n.verifyProxyAttachment(ctx, s)
-		}
 		if n.HarmonyCapture == nil {
 			return s, errors.New("HARMONY_CAPTURE_UNAVAILABLE")
 		}
@@ -451,6 +583,9 @@ func (n *Netplane) AuthorizeCapture(ctx context.Context, p authz.Principal, work
 			_, err = n.AndroidCapture.Consent(ctx, p, workspace, record.Capture.CaptureID, requestID)
 		}
 	case "ios":
+		if isIOSPacketCapture(s) {
+			return n.authorizeIOSPacketSessionCapture(ctx, p, s, requestID)
+		}
 		var record iospreparation.Record
 		record, err = n.IOSPreparation.Get(ctx, workspace, c.Facts.IosPlanID)
 		if err == nil {
@@ -483,14 +618,15 @@ func (n *Netplane) VerifyCapture(ctx context.Context, p authz.Principal, workspa
 	if isHostRouteCapture(s) {
 		return n.verifyHostRouteCapture(ctx, s)
 	}
-	if isIOSSimulatorCapture(s) {
-		return n.verifyIOSSimulatorCapture(ctx, s)
+	if isHostCapture(s) {
+		approvedUnstarted := s.Capture.State == "preparing" || s.Capture.State == "authorization_required"
+		if approvedUnstarted && s.Capture.ScopeHash != "" && s.Capture.Grant.ScopeHash == s.Capture.ScopeHash && captureHash(s.Capture.Grant.Scope) == s.Capture.ScopeHash {
+			return n.advanceAuthorizedHostCapture(ctx, s)
+		}
+		return n.verifyHostCapture(ctx, s)
 	}
 	switch c.Facts.Platform {
 	case "harmony":
-		if c.Facts.ProxyAttachmentID != "" {
-			return n.verifyProxyAttachment(ctx, s)
-		}
 		return n.verifyHarmonySessionCapture(ctx, p, s)
 	case "android":
 		if n.AndroidCapture == nil || c.Facts.NativeCaptureID == "" {
@@ -578,24 +714,29 @@ func (n *Netplane) VerifyCapture(ctx context.Context, p authz.Principal, workspa
 			c.State, c.Facts.Permission = "ready", "granted"
 		}
 	case "ios":
+		if isIOSPacketCapture(s) {
+			return n.verifyIOSPacketSessionCapture(ctx, p, s)
+		}
 		if n.IOSPreparation == nil || c.Facts.IosPlanID == "" {
 			return s, ErrIOSWriterUnavailable
 		}
 		var result iospreparation.Record
 		result, err = n.IOSPreparation.Verify(ctx, workspace, c.Facts.IosPlanID)
-		if err != nil && !errors.Is(err, iospreparation.ErrManual) {
+		if err != nil {
 			return s, err
 		}
 		c.Facts.ProxyVerified, c.Facts.RestoreVerified = result.ProxyVerified, result.RestoreVerified
 		if result.Plan.Scope == "shared-mac-host" && result.State != "planned" && !n.IOSPreparation.manager.HasSessionAuthorization(result.Plan) {
+			if c.Facts.HostProxyConfiguration, err = hostProxyConfiguration(result); err != nil {
+				return s, err
+			}
 			c.State, c.Facts.Permission, c.Facts.ErrorCode = "unresolved", "unknown", "IOS_PROXY_TRANSACTION_RETIRED"
 			return n.saveSessionCapture(ctx, s, c, "network.capture_writer_retired")
 		}
 		if result.Plan.Scope == "shared-mac-host" {
-			// Keep the original readback and cleanup owner. Verification must
-			// not reconnect a detached Mac proxy as simulator preparation.
-			c.State, c.Facts.Permission, c.Facts.ErrorCode = "unresolved", "unknown", errIOSSimulatorCaptureSetupRequired.Error()
-			return n.saveSessionCapture(ctx, s, c, "network.capture_independent_proxy_unavailable")
+			if c.Scope.Requested.Kind != "shared-host" || c.Scope.Authority.Kind != "manual" {
+				return s, errors.New("IOS_HOST_PROXY_EXPLICIT_MANUAL_SCOPE_REQUIRED")
+			}
 		}
 		if result.ProxyVerified {
 			c.State, c.Facts.Permission, c.Facts.SourceStrength = "ready", "granted", "shared-host"
@@ -603,7 +744,7 @@ func (n *Netplane) VerifyCapture(ctx context.Context, p authz.Principal, workspa
 		}
 		if result.Detached && c.Grant.ScopeHash == c.ScopeHash {
 			if c.Scope.Authority.Kind == "manual" {
-				result, err = n.IOSPreparation.manager.SetEndpoint(ctx, result.Plan.ID, result.Plan.Binding.ProxyAddress)
+				result, err = n.IOSPreparation.SetEndpoint(ctx, workspace, result.Plan.ID, result.Plan.Binding.ProxyAddress)
 				if err != nil {
 					return s, err
 				}
@@ -611,8 +752,8 @@ func (n *Netplane) VerifyCapture(ctx context.Context, p authz.Principal, workspa
 			}
 			c.State, c.Facts.Permission = "ready", "granted"
 		}
-		if result.Plan.Scope == "physical-manual" {
-			c.State, c.Facts.Permission, c.Facts.SourceStrength = "authorization_required", "required", "route-only"
+		if c.Facts.HostProxyConfiguration, err = hostProxyConfiguration(result); err != nil {
+			return s, err
 		}
 		c.Facts.ErrorCode = result.ErrorCode
 	}
@@ -638,13 +779,10 @@ func (n *Netplane) captureMaterials(ctx context.Context, s Session) (contracts.N
 	if isHostRouteCapture(s) {
 		return n.hostRouteCaptureMaterials(ctx, s)
 	}
-	if s.Capture.Facts.ProxyAttachmentID != "" {
-		return n.proxyAttachmentMaterials(ctx, s)
+	if isHostCapture(s) {
+		return n.hostCaptureMaterials(ctx, s)
 	}
-	if isIOSSimulatorCapture(s) {
-		return n.iosSimulatorMaterials(ctx, s)
-	}
-	if s.Capture.Facts.Platform == "android" || s.Capture.Facts.Platform == "harmony" {
+	if s.Capture.Facts.Platform == "android" || s.Capture.Facts.Platform == "harmony" || isIOSPacketCapture(s) {
 		return n.nativeAppCaptureMaterials(ctx, s)
 	}
 	if n.IOSPreparation == nil || s.Capture.Facts.IosPlanID == "" {
@@ -655,7 +793,7 @@ func (n *Netplane) captureMaterials(ctx context.Context, s Session) (contracts.N
 }
 
 func (n *Netplane) nativeAppCaptureMaterials(ctx context.Context, s Session) (contracts.NetworkCaptureMaterials, error) {
-	if s.Capture.Scope.Requested.Kind != "apps" || s.Capture.ScopeHash == "" || s.Capture.Facts.NativeCaptureID == "" {
+	if s.Capture.Scope.Requested.Kind != "apps" && !isIOSPacketCapture(s) || s.Capture.ScopeHash == "" || s.Capture.Facts.NativeCaptureID == "" {
 		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIALS_UNAVAILABLE")
 	}
 	platform := s.Capture.Facts.Platform
@@ -664,6 +802,20 @@ func (n *Netplane) nativeAppCaptureMaterials(ctx context.Context, s Session) (co
 	var device contracts.Device
 	var principalID, bindingID, label, installation string
 	switch platform {
+	case "ios":
+		if n.IOSPacketCapture == nil || !isIOSPacketCapture(s) {
+			return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIALS_UNAVAILABLE")
+		}
+		r, _, err := n.IOSPacketCapture.record(ctx, s.WorkspaceID, s.Capture.Facts.NativeCaptureID)
+		if err != nil {
+			return contracts.NetworkCaptureMaterials{}, err
+		}
+		if r.RunID != "" || r.AttemptID != "" || r.EndpointID != "" {
+			return contracts.NetworkCaptureMaterials{}, errors.New("IOS_PACKET_CAPTURE_STORED_OWNER_MISMATCH")
+		}
+		plan, route, device, principalID, bindingID = r.Plan, r.Route, r.Device, r.PrincipalID, r.BindingID
+		label = "iPhone"
+		installation = "Install the reviewed CA profile only if this exact CA is not already installed, then enable its full trust in iPhone certificate trust settings. The Agent VPN and its transport identity do not establish target-App HTTPS trust."
 	case "android":
 		if n.AndroidCapture == nil {
 			return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIALS_UNAVAILABLE")
@@ -697,10 +849,19 @@ func (n *Netplane) nativeAppCaptureMaterials(ctx context.Context, s Session) (co
 	}
 	if s.Owner.Kind != "manual" || principalID != sessionPrincipal(s) ||
 		plan.Platform != platform || plan.Owner.CaptureID != s.Capture.Facts.NativeCaptureID || plan.Owner.NetworkSessionID != s.SessionID || plan.Owner.DeviceID != s.DeviceID || plan.Owner.RouteID != s.RouteID ||
-		device.Platform != platform || device.PlatformIdentityRef != s.Capture.Scope.DeviceIdentity || device.BootIdentity != s.Capture.Scope.BootIdentity || device.ConnectionGeneration != s.Capture.Scope.ConnectionGeneration ||
+		device.Platform != platform || device.PlatformIdentityRef != s.Capture.Scope.DeviceIdentity || device.BootIdentity != s.Capture.Scope.BootIdentity || platform != "android" && device.ConnectionGeneration != s.Capture.Scope.ConnectionGeneration ||
 		route.WorkspaceID != s.WorkspaceID || route.SessionID != s.SessionID || route.DeviceID != s.DeviceID || route.RouteID != s.RouteID || route.Platform != platform || route.HostAddress != s.Address || route.ProxyAddress != plan.ProxyAddress || route.RunID != "" || route.AttemptID != "" || route.EndpointID != "" ||
 		!slices.Equal(plan.AppIDs, s.Capture.Scope.Requested.AppIDs) {
 		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIAL_OWNER_CHANGED")
+	}
+	if platform == "android" {
+		current, err := n.captureControlDevice(ctx, device)
+		if err != nil {
+			return contracts.NetworkCaptureMaterials{}, err
+		}
+		if _, err = n.androidCaptureSourceGuards(ctx, s, current); err != nil {
+			return contracts.NetworkCaptureMaterials{}, err
+		}
 	}
 	if plan.PlanHash == "" {
 		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIAL_PLAN_UNCONFIRMED")
@@ -743,7 +904,16 @@ func (n *Netplane) nativeAppCaptureMaterials(ctx context.Context, s Session) (co
 	n.mu.Unlock()
 	caHash := digest.Hash(der)
 	guide := fmt.Sprintf("<!doctype html><meta charset=utf-8><title>%s app-VPN capture CA</title><p>Session %s · capture %s</p><p>CA SHA-256: %s</p><p>This is the public host CA used by this session's TLS listener, reused across workspaces and capture windows. If its hash is unchanged and trust was already established, reuse that trust; changing workspace or capture window does not require reinstalling the CA. This materials request does not install a certificate or inspect device trust. Installed and trustVerified remain false because neither fact was verified by this read.</p><p>%s</p><p>The target App's actual TLS stack must accept this CA. System or user trust configuration alone does not prove that acceptance, and these materials do not bypass certificate pinning. VPN activation and an App allowlist do not prove App traffic or UID ownership. Keep the original App URL, Host, headers, DNS and destination port.</p>", label, html.EscapeString(s.SessionID), html.EscapeString(plan.Owner.CaptureID), caHash, installation)
-	return contracts.NetworkCaptureMaterials{Platform: platform, CaDer: base64.StdEncoding.EncodeToString(der), GuideHtml: guide, Sha256: map[string]string{"ca.cer": caHash, "guide.html": digest.Hash([]byte(guide))}, ProfileSigned: false, Installed: false, TrustVerified: false}, nil
+	materials := contracts.NetworkCaptureMaterials{Platform: platform, CaDer: base64.StdEncoding.EncodeToString(der), GuideHtml: guide, Sha256: map[string]string{"ca.cer": caHash, "guide.html": digest.Hash([]byte(guide))}, ProfileSigned: false, Installed: false, TrustVerified: false}
+	if platform == "ios" {
+		profile, err := iospreparation.CertificateProfile(der)
+		if err != nil {
+			return materials, err
+		}
+		materials.Profile = base64.StdEncoding.EncodeToString(profile)
+		materials.Sha256["capture.mobileconfig"] = digest.Hash(profile)
+	}
+	return materials, nil
 }
 
 func (n *Netplane) CaptureEnvironment(ctx context.Context, p authz.Principal, workspace string, params contracts.NetworkCaptureSessionParams) (contracts.NetworkCaptureEnvironment, error) {
@@ -767,47 +937,75 @@ func (n *Netplane) CaptureEnvironment(ctx context.Context, p authz.Principal, wo
 	case "ios":
 		out.CaptureMode = "system-proxy"
 		if device.Kind == "simulator" {
-			out.CaptureMode = "transparent-proxy"
-			out.RequestedScopes = []string{"apps"}
-			_, setupErr := iossimcapture.Resolve(ctx)
-			out.CaptureAvailable = setupErr == nil
-			if setupErr != nil {
-				out.CaptureErrorCode = iossimcapture.SetupRequired
+			out.Limitations = []string{"Select a capture source explicitly. A shared Mac system proxy affects other system-proxy clients and simulators, not only the selected App", "Shared-host preparation preserves the original HTTP/HTTPS upstreams and non-HTTP proxy settings. Active PAC/discovery and unsupported upstream combinations are rejected before changing system settings", "The Mac must already trust the exact listener CA; preparation never installs or trusts it. Simulator trust and target-App TLS acceptance remain independent", "Shared-host capture is manual only; Run cannot borrow it as an isolated per-App source"}
+			if n.IOSPreparation != nil && n.IOSPreparation.manager != nil {
+				snapshot, snapshotErr := n.IOSPreparation.Snapshot(ctx)
+				if snapshotErr == nil {
+					out.HostProxy, snapshotErr = hostProxySnapshot(snapshot)
+				}
+				if snapshotErr == nil {
+					out.RequestedScopes = append(out.RequestedScopes, "shared-host")
+					out.CaptureAvailable = true
+				} else {
+					out.CaptureErrorCode = snapshotErr.Error()
+				}
 			}
-			out.Limitations = []string{"macOS transparent rules admit host-wide outbound TCP, including loopback; unselected flows return to direct OS routing after the provider's selection decision, and host isolation has not been runtime-qualified", "Target selection uses a prepared executable scope, native metadata and full audit-token path resolution; selected flows require signature verification before relay", "UDP/QUIC and unidentifiable delegated flows are outside this HTTP/TLS TCP carrier; source selection, CA trust and target-App HTTPS acceptance are separate facts"}
-			out.ManualSteps = iosSimulatorSetupSteps()
+			_, setupErr := iossimcapture.Resolve(ctx)
+			if setupErr == nil {
+				out.RequestedScopes = append(out.RequestedScopes, "apps")
+				if !out.CaptureAvailable {
+					out.CaptureMode = "transparent-proxy"
+					out.CaptureErrorCode = ""
+				}
+				out.CaptureAvailable = true
+				out.Limitations = append(out.Limitations, "The explicit apps source uses macOS transparent TCP capture. Its source selection, host isolation, CA trust and target-App TLS acceptance require separate runtime qualification; UDP/QUIC remain outside this carrier")
+			} else if !out.CaptureAvailable && out.CaptureErrorCode == "" {
+				out.CaptureErrorCode = ErrIOSWriterUnavailable.Error()
+			}
 			break
 		}
-		if n.IOSPreparation == nil {
-			out.CaptureErrorCode = ErrIOSWriterUnavailable.Error()
-			break
+		out.CaptureMode = "app-vpn"
+		if n.IOSPacketCapture == nil {
+			out.CaptureErrorCode = "IOS_PACKET_CAPTURE_UNAVAILABLE"
+		} else if source, _, sourceErr := n.captureNativeSource(ctx, workspace, device); sourceErr != nil {
+			out.CaptureErrorCode = sourceErr.Error()
+		} else if adapter, ok := n.IOSPacketCapture.config.Adapter.(providers.NetworkCaptureSourceProvider); !ok {
+			out.CaptureErrorCode = "IOS_PACKET_CAPTURE_SOURCE_IDENTITY_UNAVAILABLE"
+		} else {
+			var carrier contracts.PreparationRecord
+			if _, sourceErr := n.DB.GetInWorkspace(ctx, "preparation", device.PreparationID, workspace, &carrier); sourceErr != nil {
+				out.CaptureErrorCode = sourceErr.Error()
+			} else if _, sourceErr := adapter.VerifyNetworkCaptureSource(ctx, device, carrier, source); sourceErr != nil {
+				out.CaptureErrorCode = sourceErr.Error()
+			} else {
+				out.CaptureAvailable = true
+			}
 		}
-		out.CaptureAvailable = true
-		out.RequestedScopes = []string{"connection", "apps"}
-		out.Limitations = []string{"Physical iOS proxy, trust, and restoration require device-specific manual preparation; Mac readback is not device evidence"}
+		out.RequestedScopes = []string{"connection"}
+		out.Limitations = []string{
+			"Vilox Agent sends IP packets through an authenticated tunnel to this computer; Wi-Fi proxy settings are not changed",
+			"An unmanaged iPhone requires connection scope, including other Apps on the same VPN connection; packet traffic is not attributed to an App or UID",
+			"The Agent VPN requires iOS 17.4 or later and signed Network Extension and App Group capabilities; system authorization is separate from product approval",
+			"CA trust, actual App HTTPS acceptance and HTTP Mock coverage are independent; UDP/QUIC forwarding does not establish HTTP/3 decoding or Mock support",
+		}
 	case "harmony":
 		if device.Kind == "simulator" {
-			out.CaptureMode = "emulator-proxy"
-			out.CaptureAvailable = true
+			out.CaptureMode = "transparent-proxy"
 			out.RequestedScopes = []string{"connection"}
-			out.Limitations = []string{"Official emulator HTTP proxy configuration is user-owned and may affect every App in that emulator", "Observed traffic is attributed to this route/connection, never to an App process", "HTTP capture, CA trust and App TLS acceptance are independent facts", "Engine close does not restore or verify the user-owned emulator proxy setting"}
-			route, routeErr := n.attachmentRoute(ctx, s)
-			if routeErr != nil {
-				// The default proxy route is independent of an owned host route.
-				// Keep its stable lookup failure without inventing an endpoint or
-				// hiding unclassified provider/store failures as source readiness.
-				switch code := routeErr.Error(); code {
-				case "PROXY_ROUTE_NOT_READY", "PROXY_ROUTE_MANAGER_UNAVAILABLE", "EMULATOR_PROXY_ROUTE_CHANGED":
-					out.CaptureErrorCode = code
-				default:
-					return out, routeErr
-				}
+			out.Limitations = []string{"Captures supported TCP connections from the exact selected Harmony simulator VM host process, covering all Apps/system services in that VM; never guest App UID attribution", "Actual NE audit-token process identity must match the frozen VM. Unknown/shared delegated processes are not captured", "UDP/QUIC are outside this TCP source; CA trust and actual guest HTTPS acceptance remain separate", "One shared host provider owns independent exact-source entries; concurrent source qualification and isolation require actual runtime evidence"}
+			_, targetErr := n.hostCaptureTarget(ctx, device, contracts.NetworkCaptureScope{Kind: "connection"})
+			if targetErr != nil {
+				out.CaptureErrorCode = targetErr.Error()
 				break
 			}
-			out.ProxyEndpoint = contracts.NetworkCaptureProxyEndpoint{HostAddress: route.HostAddress, DeviceAddress: route.ProxyAddress, RouteID: route.RouteID}
-			out.ManualSteps = emulatorProxySteps(route.ProxyAddress)
+			if _, setupErr := iossimcapture.Resolve(ctx); setupErr != nil {
+				out.CaptureErrorCode = setupErr.Error()
+				break
+			}
+			out.CaptureAvailable = true
 			break
 		}
+
 		out.CaptureMode = "app-vpn"
 		out.CaptureAvailable = n.HarmonyCapture != nil
 		if out.CaptureAvailable {
@@ -850,10 +1048,18 @@ func (n *Netplane) ValidateCaptureSelection(ctx context.Context, workspace, sess
 	if _, err := n.DB.Get(ctx, "device", deviceID, &device); err != nil {
 		return s, err
 	}
-	if device.Platform == "ios" && device.Kind == "simulator" && c.Scope.Requested.Kind != "host-route" && !isExplicitProxyCapture(s) && !isIOSSimulatorCapture(s) {
+	if device.Platform == "ios" && device.Kind == "simulator" && c.Scope.Requested.Kind != "host-route" && !isExplicitProxyCapture(s) && !isHostCapture(s) {
 		return reject(iossimcapture.SetupRequired)
 	}
-	if device.PlatformIdentityRef != c.Scope.DeviceIdentity || device.BootIdentity != c.Scope.BootIdentity || device.ConnectionGeneration != c.Scope.ConnectionGeneration {
+	if device.Platform == "android" && c.Scope.Requested.Kind == "apps" {
+		if _, err := n.androidCaptureSourceGuards(ctx, s, device); err != nil {
+			return s, err
+		}
+	} else if isHostCapture(s) {
+		if err := n.validateHostCaptureSource(ctx, s, device); err != nil {
+			return s, err
+		}
+	} else if device.PlatformIdentityRef != c.Scope.DeviceIdentity || device.BootIdentity != c.Scope.BootIdentity || device.ConnectionGeneration != c.Scope.ConnectionGeneration {
 		return reject("NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED")
 	}
 	if isHostRouteCapture(s) {
@@ -863,14 +1069,6 @@ func (n *Netplane) ValidateCaptureSelection(ctx context.Context, workspace, sess
 	}
 	if isExplicitProxyCapture(s) {
 		if _, err := n.explicitProxyRoute(ctx, s, c.Scope); err != nil {
-			return s, err
-		}
-	}
-	if c.Facts.ProxyAttachmentID != "" {
-		n.mu.Lock()
-		err := n.attachmentAdmissionLocked(ctx, s)
-		n.mu.Unlock()
-		if err != nil {
 			return s, err
 		}
 	}
@@ -898,7 +1096,7 @@ func (n *Netplane) ValidateCaptureScopeSelection(ctx context.Context, workspace,
 }
 
 // Called under n.mu before a Run owns any binding. It consumes a grant for this
-// frozen Run and physical device generation, never a nearby manual approval.
+// frozen Run and approved source, never a nearby manual approval.
 func (n *Netplane) captureRunAdmissionLocked(ctx context.Context, s Session, runID string) error {
 	c := s.Capture
 	if c.State != "ready" || c.Grant.ScopeHash == "" || c.ScopeHash != c.Grant.ScopeHash || c.ScopeHash != captureHash(c.Scope) || captureHash(c.Grant.Scope) != c.ScopeHash || c.Scope.Authority.Kind != "definition" || c.GrantedRunID != "" && c.GrantedRunID != runID || !capturePermissionAdmissible(c) {
@@ -912,7 +1110,18 @@ func (n *Netplane) captureRunAdmissionLocked(ctx context.Context, s Session, run
 	if _, err := n.DB.Get(ctx, "device", s.DeviceID, &device); err != nil {
 		return err
 	}
-	if run.DefinitionHash != c.Scope.Authority.DefinitionHash || device.PlatformIdentityRef != c.Scope.DeviceIdentity || device.BootIdentity != c.Scope.BootIdentity || device.ConnectionGeneration != c.Scope.ConnectionGeneration {
+	if run.DefinitionHash != c.Scope.Authority.DefinitionHash {
+		return errors.New("NETWORK_CAPTURE_RUN_SCOPE_CHANGED")
+	}
+	if device.Platform == "android" && c.Scope.Requested.Kind == "apps" {
+		if _, err := n.androidCaptureSourceGuards(ctx, s, device); err != nil {
+			return err
+		}
+	} else if isHostCapture(s) {
+		if err := n.validateHostCaptureSource(ctx, s, device); err != nil {
+			return err
+		}
+	} else if device.PlatformIdentityRef != c.Scope.DeviceIdentity || device.BootIdentity != c.Scope.BootIdentity || device.ConnectionGeneration != c.Scope.ConnectionGeneration {
 		return errors.New("NETWORK_CAPTURE_RUN_SCOPE_CHANGED")
 	}
 	if isExplicitProxyCapture(s) {
@@ -924,9 +1133,6 @@ func (n *Netplane) captureRunAdmissionLocked(ctx context.Context, s Session, run
 	}
 	if isHostRouteCapture(s) {
 		return n.hostRouteDefinitionAdmission(ctx, s)
-	}
-	if c.Facts.ProxyAttachmentID != "" {
-		return n.attachmentAdmissionLocked(ctx, s)
 	}
 	return nil
 }
@@ -969,11 +1175,11 @@ func (n *Netplane) captureClosureFacts(ctx context.Context, s Session) (contract
 		}
 		return c, nil
 	}
-	if isIOSSimulatorCapture(s) {
-		if _, err := n.iosSimulatorCaptureProofLocked(ctx, s); err != nil {
+	if isHostCapture(s) {
+		if _, err := n.hostCaptureProofLocked(ctx, s); err != nil {
 			return c, err
 		}
-		r, _, err := n.iosSimulatorRecord(ctx, s)
+		r, _, err := n.hostCaptureRecord(ctx, s)
 		if err != nil {
 			return c, err
 		}
@@ -985,24 +1191,6 @@ func (n *Netplane) captureClosureFacts(ctx context.Context, s Session) (contract
 	}
 	switch c.Facts.Platform {
 	case "harmony":
-		if c.Facts.ProxyAttachmentID != "" {
-			r, _, err := n.attachmentRecord(ctx, s)
-			if err != nil {
-				return c, err
-			}
-			var closure contracts.ResourceClosure
-			if _, err = n.DB.GetInWorkspace(ctx, "closure", r.ID, s.WorkspaceID, &closure); err != nil {
-				return c, err
-			}
-			if r.State != "closed" || r.ProofRef == "" || closure.Status != "closed" || closure.ProofRef != r.ProofRef {
-				return c, errors.New("EMULATOR_PROXY_ATTACHMENT_CLOSURE_REQUIRED")
-			}
-			c.Facts.RestoreVerified = false
-			c.Facts.ConfiguredScope = contracts.NetworkCaptureScope{}
-			c.Facts.ErrorCode = "EMULATOR_PROXY_MANUAL_DISABLE_REQUIRED"
-			c.Facts.EvidenceRefs = append(c.Facts.EvidenceRefs, r.ProofRef)
-			return c, nil
-		}
 		if c.Facts.NativeCaptureID == "" {
 			return c, nil
 		}
@@ -1037,11 +1225,14 @@ func (n *Netplane) captureClosureFacts(ctx context.Context, s Session) (contract
 		// The exact capture/closure proof can also be committed by verified
 		// executor retirement. It ends the resource without changing the old
 		// native Stop receipt or certifying its unfinished traffic.
-		c.Facts.RestoreVerified = record.Capture.NativeResult.TunClosed && record.Capture.NativeResult.ProducersRetired
+		c.Facts.RestoreVerified = androidSourceRetirementComplete(record) || record.Capture.NativeResult.TunClosed && record.Capture.NativeResult.ProducersRetired
 		c.Facts.ConfiguredScope = contracts.NetworkCaptureScope{}
 		c.Facts.TrafficVerified = false
 		c.Facts.EvidenceRefs = append(c.Facts.EvidenceRefs, record.Capture.ProofRef)
 	case "ios":
+		if isIOSPacketCapture(s) {
+			return n.iosPacketSessionClosureFacts(ctx, s, c)
+		}
 		if c.Facts.IosPlanID == "" {
 			return c, nil
 		}
@@ -1050,6 +1241,9 @@ func (n *Netplane) captureClosureFacts(ctx context.Context, s Session) (contract
 		}
 		d, _, err := n.IOSPreparation.document(ctx, s.WorkspaceID, c.Facts.IosPlanID)
 		if err != nil {
+			return c, err
+		}
+		if c.Facts.HostProxyConfiguration, err = hostProxyConfiguration(d.Record); err != nil {
 			return c, err
 		}
 		if d.Claimed {
@@ -1061,6 +1255,7 @@ func (n *Netplane) captureClosureFacts(ctx context.Context, s Session) (contract
 				return c, errors.New("IOS_PREPARATION_CLOSURE_PUBLICATION_REQUIRED")
 			}
 			c.Facts.RestoreVerified = d.Record.RestoreVerified
+			c.Facts.IosConfiguration = physicalConfigurationFacts(d.Record)
 			c.Facts.EvidenceRefs = append(c.Facts.EvidenceRefs, closure.ProofRef)
 		}
 	}

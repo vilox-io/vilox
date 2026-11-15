@@ -9,13 +9,15 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/store"
 )
 
 type captureIngressSource struct {
-	Owner     contracts.NativeNetworkCaptureOwner
-	PlanHash  string
-	CarrierID string
-	Manual    bool
+	Owner      contracts.NativeNetworkCaptureOwner
+	PlanHash   string
+	CarrierID  string
+	GatewayTCP bool
+	Manual     bool
 }
 
 // This listener can accept exactly one already authenticated in-process socket;
@@ -74,12 +76,28 @@ func (n *Netplane) captureProxyDial(ctx context.Context, source captureIngressSo
 		n.mu.Unlock()
 		return nil, errors.New("NETWORK_CAPTURE_INGRESS_ADDRESS_CHANGED")
 	}
+	var guards []store.Doc
+	if source.GatewayTCP {
+		var err error
+		guards, err = n.iosPacketRequestAdmissionLocked(ctx, l, source)
+		if err != nil {
+			n.mu.Unlock()
+			return nil, err
+		}
+	}
 	client, server, err := captureSocketPair()
 	if err != nil {
 		n.mu.Unlock()
 		return nil, err
 	}
-	bc := &boundConn{Conn: server, owner: n, listener: l, binding: b, capture: &source}
+	bc := n.newBoundConnLocked(l, server, b)
+	bc.capture = &source
+	if err = n.registerSourceLocked(bc, guards...); err != nil {
+		n.mu.Unlock()
+		server.Close()
+		client.Close()
+		return nil, err
+	}
 	l.conns[bc] = true
 	n.mu.Unlock()
 	single := &captureIngressListener{conn: bc, done: make(chan struct{})}

@@ -13,7 +13,19 @@ import (
 // The framing owner's request-side receipt never changes the original
 // response/transport retirement result.
 func (r *tcpHostReceipt) http2RequestPrefix() *http2RequestPrefixFacts {
-	if r == nil || r.Cancelled || r.CloseError != "" || r.Terminal != "transparent_http_drain_failed" ||
+	return r.http2RequestPrefixBounded(false)
+}
+
+// A Mac host terminal proves the request send frontier independently of a
+// cancelled response. The caller must first validate hostWireMatches and then
+// require every admitted request to be a complete known nonmatch.
+func (r *tcpHostReceipt) http2RequestPrefixForHostTerminal() *http2RequestPrefixFacts {
+	return r.http2RequestPrefixBounded(true)
+}
+
+func (r *tcpHostReceipt) http2RequestPrefixBounded(requestBounded bool) *http2RequestPrefixFacts {
+	if r == nil || !requestBounded && r.Cancelled || requestBounded && (!r.Cancelled || r.Terminal != "tunnel_cancelled") ||
+		requestBounded && r.Connect != nil || r.CloseError != "" || !requestBounded && r.Terminal != "transparent_http_drain_failed" ||
 		(r.Protocol != "http" && r.Protocol != "tls") || !r.Wire.ReadEOF || r.Wire.ReadError != "" ||
 		r.Protocol == "tls" && (!r.TLSHandshakeComplete || !r.TLSRecordBoundaries) {
 		return nil
@@ -64,7 +76,7 @@ func (r *tcpHostReceipt) http2RequestPrefix() *http2RequestPrefixFacts {
 		prefix.ClientPrefaceBytes != 24 || prefix.IncomingFrames <= 0 || !prefix.ClientFrameBoundary || !prefix.LastFrameAcknowledged ||
 		!prefix.StreamFactsComplete || prefix.ProtocolError || len(prefix.ProtocolErrors) != 0 ||
 		prefix.AdmittedRequestStreams < 0 || prefix.CompletedRequestStreams < 0 || prefix.CompletedRequestStreams > prefix.AdmittedRequestStreams ||
-		prefix.UnfinishedRequestStreams < 0 ||
+		prefix.UnfinishedRequestStreams < 0 || requestBounded && prefix.UnfinishedRequestStreams != 0 ||
 		prefix.AdmittedRequestStreams-prefix.CompletedRequestStreams != int64(prefix.UnfinishedRequestStreams) ||
 		prefix.UnfinishedResponseStreams < 0 || len(prefix.UnfinishedStreams) == 0 {
 		return nil
@@ -158,7 +170,7 @@ func h2cUpgradeRequestDomain(http1Raw, handoffRaw, stream1Raw json.RawMessage, p
 // Handler admission is not durable Flow admission. Every admitted request must
 // have a published original Flow. The original matcher may reject known facts;
 // every remaining candidate requires its retained complete body and hash.
-func (n *Netplane) verifyPublishedRequestDomain(ctx context.Context, workspace string, binding contracts.Binding, receipt *tcpHostReceipt, admitted int64, plan *rulePlan) (bool, []string, error) {
+func (n *Netplane) verifyPublishedRequestDomain(ctx context.Context, workspace string, binding contracts.Binding, receipt *tcpHostReceipt, admitted int64, plan *rulePlan, requireNonmatch bool) (bool, []string, error) {
 	if plan == nil {
 		var err error
 		plan, err = compileRulePlan(ctx, n.ruleMemory, workspace, []Rule{requestMatchRule(contracts.NetworkRequestMatch{})})
@@ -167,41 +179,76 @@ func (n *Netplane) verifyPublishedRequestDomain(ctx context.Context, workspace s
 		}
 		defer plan.close()
 	}
-	var cursor, count int64
+	bindings, err := n.receiptRuleBindings(ctx, workspace, binding, receipt.TunnelID, receipt.NativeConnectionID)
+	if err != nil {
+		return false, nil, err
+	}
+	if len(bindings) == 0 {
+		return false, nil, nil
+	}
+	birth := binding
+	var count int64
 	refs := []string{}
-	for {
-		changes, next, more, err := n.DB.NetworkFlowChanges(ctx, workspace, binding.BindingID, cursor, 100)
-		if err != nil {
-			return false, nil, err
-		}
-		for _, change := range changes {
-			var flow contracts.Flow
-			if err := contracts.DecodeJSON(change.Body, &flow); err != nil {
-				return false, nil, err
-			}
-			facts := flow.TransportFacts
-			if facts == nil || facts.TunnelID != receipt.TunnelID || facts.NativeConnectionID != receipt.NativeConnectionID {
-				continue
-			}
-			if flow.SessionID != binding.SessionID || flow.BindingID != binding.BindingID || flow.DeviceID != binding.DeviceID || flow.Generation != binding.Revision || facts.OriginalDestination != receipt.OriginalDestination {
-				return false, nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED")
-			}
-			value, err := n.evaluateRequest(ctx, workspace, flow, plan, &contracts.NetworkCaptureDecode{Format: "base64"}, true)
+	for _, binding := range bindings {
+		var cursor int64
+		for {
+			changes, next, more, err := n.DB.NetworkFlowChanges(ctx, workspace, binding.BindingID, cursor, 100)
 			if err != nil {
 				return false, nil, err
 			}
-			// The shared matcher rejects only predicates proved false by durable
-			// original facts. Otherwise it requires the complete original body
-			// and hash, even when a background stream's body never ended.
-			if value.pending {
-				return false, nil, nil
+			for _, change := range changes {
+				var flow contracts.Flow
+				if err := contracts.DecodeJSON(change.Body, &flow); err != nil {
+					return false, nil, err
+				}
+				facts := flow.TransportFacts
+				if facts == nil || facts.TunnelID != receipt.TunnelID || facts.NativeConnectionID != receipt.NativeConnectionID {
+					continue
+				}
+				if flow.SessionID != binding.SessionID || flow.BindingID != binding.BindingID || flow.DeviceID != binding.DeviceID || flow.Generation != binding.Revision || !sameStreamEndpoint(facts.OriginalDestination, facts.ApplicationEndpoint, receipt.OriginalDestination, receipt.ApplicationEndpoint) {
+					return false, nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: request_http2_coverage.verifyPublishedRequestDomain.1")
+				}
+				linked, err := n.verifyFlowSource(ctx, workspace, flow, birth, receipt.TunnelID, receipt.NativeConnectionID)
+				if err != nil || !linked {
+					return false, nil, err
+				}
+				if requireNonmatch {
+					// A metadata-only nonmatch can return before evaluateRequest opens the
+					// exchange. Retain and verify that same original publication as well.
+					if flow.ExchangeRef == "" {
+						return false, nil, nil
+					}
+					body, _, release, err := n.Evidence.ReadOwned(ctx, flow.ExchangeRef, workspace)
+					if err != nil {
+						return false, nil, err
+					}
+					var exchange contracts.NetworkExchange
+					invalid := contracts.DecodeJSON(body, &exchange) != nil || exchange.FlowID != flow.FlowID || exchange.Request.Method != flow.Method || exchange.Request.URL != flow.URL
+					release()
+					if invalid {
+						return false, nil, errors.New("NETWORK_FACT_EXCHANGE_MISMATCH")
+					}
+				}
+				value, err := n.evaluateRequest(ctx, workspace, flow, plan, &contracts.NetworkCaptureDecode{Format: "base64"}, true)
+				if err != nil {
+					return false, nil, err
+				}
+				// The shared matcher rejects only predicates proved false by durable
+				// original facts. Otherwise it requires the complete original body
+				// and hash, even when a background stream's body never ended.
+				if value.pending || requireNonmatch && value.matched {
+					return false, nil, nil
+				}
+				count++
+				refs = append(refs, value.request.EvidenceRefs...)
+				if requireNonmatch {
+					refs = append(refs, flow.ExchangeRef)
+				}
 			}
-			count++
-			refs = append(refs, value.request.EvidenceRefs...)
-		}
-		cursor = next
-		if !more {
-			break
+			cursor = next
+			if !more {
+				break
+			}
 		}
 	}
 	return count == admitted, refs, nil

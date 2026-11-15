@@ -305,6 +305,18 @@ func (a *Authority) authorizeInputReconciliation(ctx context.Context, workspace,
 		}
 		guards = append(guards, store.Doc{Kind: "principal", ID: principal.ParentID, Expected: &parentRevision, ReadOnly: true})
 	}
+	// Only the configuration owner constructs this context while querying a
+	// finished phase. Public input.reconcile keeps its manual/Run boundary.
+	if _, configuration := ctx.Value(iosProxyReconciliationKey{}).(iosProxyReconciliationContext); configuration {
+		if !principal.Has("control.manual", workspace) || !principal.Has("network.manual", workspace) {
+			return nil, forbidden
+		}
+		configurationGuards, err := a.iosProxyReconciliationGuards(ctx, workspace, principalID, input, holder)
+		if err != nil {
+			return nil, err
+		}
+		return append(guards, configurationGuards...), nil
+	}
 	manual := holder.OwnerKind == "manual" && holder.PrincipalID == principalID && principal.Has("control.manual", workspace)
 	run := holder.OwnerKind == "run" && (principal.IsOperator() && principal.Has("run", workspace) || principal.Kind == "worker" && input.AttemptID != "" && principal.AttemptID == input.AttemptID && principal.Has("attempt", workspace))
 	if manual || run {

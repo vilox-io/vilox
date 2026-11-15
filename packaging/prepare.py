@@ -46,15 +46,19 @@ def require_unchanged(expected, phase):
 def verify_cli(runtime, manifest):
     identity = json.loads(subprocess.check_output(
         [str(runtime / 'bin/vilox'), 'version'], cwd='/tmp', text=True))
-    schema_hash = hashlib.sha256((ROOT / 'contracts/generated/schema.json').read_bytes()).hexdigest()
+    schema_bytes = (runtime / 'worker/dist/generated/schema.json').read_bytes()
+    if json.loads(schema_bytes)['protocolVersion'] != manifest['protocolVersion']:
+        raise RuntimeError('Bundled schema protocol differs from the runtime manifest')
+    schema_hash = hashlib.sha256(schema_bytes).hexdigest()
     expected = {'version': manifest['version'], 'sourceTreeSha256': manifest['sourceTreeSha256'],
                 'protocolVersion': manifest['protocolVersion'], 'schemaHash': schema_hash}
     if any(identity.get(key) != value for key, value in expected.items()):
-        raise RuntimeError('Compiled CLI identity differs from the selected source/runtime')
+        raise RuntimeError('Compiled CLI identity differs from the selected runtime')
     return identity
 
 
-def checked_plugin(plugin, expected_source_hash=None):
+def verified_plugin(plugin):
+    """Verify one immutable delivery artifact independently of the checkout."""
     if not plugin.is_absolute():
         raise ValueError('--plugin must be an absolute path')
     manifest_path = plugin / 'runtime/manifest.json'
@@ -64,15 +68,24 @@ def checked_plugin(plugin, expected_source_hash=None):
     plugin = plugin.resolve(strict=True)
     if manifest_path.read_bytes() != raw:
         raise RuntimeError('Selected plugin manifest changed during verification')
-    current = source_manifest()
-    expected = expected_source_hash or current['sourceTreeSha256']
-    if current['sourceTreeSha256'] != expected or manifest['sourceTreeSha256'] != expected:
-        raise RuntimeError('Selected plugin does not match the current authoritative source')
-    version = json.loads((ROOT / 'desktop/package.json').read_text())['version']
-    if manifest['version'] != version:
-        raise RuntimeError('Selected plugin version differs from the desktop product')
     cli = verify_cli(plugin / 'runtime', manifest)
     return Material(plugin, manifest, raw, cli)
+
+
+def checked_plugin(plugin, expected_source_hash=None):
+    """Require verified material built from the current authoritative source."""
+    material = verified_plugin(plugin)
+    current = source_manifest()
+    expected = expected_source_hash or current['sourceTreeSha256']
+    if current['sourceTreeSha256'] != expected or material.source_hash != expected:
+        raise RuntimeError('Selected plugin does not match the current authoritative source')
+    version = json.loads((ROOT / 'desktop/package.json').read_text())['version']
+    if material.manifest['version'] != version:
+        raise RuntimeError('Selected plugin version differs from the desktop product')
+    if ((ROOT / 'contracts/generated/schema.json').read_bytes()
+            != (material.plugin / 'runtime/worker/dist/generated/schema.json').read_bytes()):
+        raise RuntimeError('Selected plugin schema differs from the current authoritative source')
+    return material
 
 
 def verify_material(material, runtime):
@@ -138,7 +151,8 @@ def prepare_runtime(plugin, destination=None, expected_source_hash=None):
                'runtimeManifestSha256': material.manifest_hash,
                'runtimeFiles': len(material.manifest['files']), 'cli': material.cli,
                'runtimeRecompiled': False, 'runtimeManifestRewritten': False,
-               'studioStarted': False}
+               'studioStarted': False,
+               'iosAgentDelivery': plugin_bundle.verify_ios_agent_delivery(destination)}
     return material, receipt
 
 

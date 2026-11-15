@@ -20,7 +20,7 @@ func (t *transparentIngress) transparentHTTPHandler(useH2 bool) http.Handler {
 	if t.protocol == "http" && !useH2 {
 		// Absolute-form requests address the original HTTP proxy. Keep that
 		// hop and request-target form instead of sending origin-form to it.
-		proxy := &url.URL{Scheme: "http", Host: t.original.String()}
+		proxy := &url.URL{Scheme: "http", Host: t.endpoint()}
 		t.transport.Proxy = func(request *http.Request) (*url.URL, error) {
 			if form, _ := request.Context().Value(transparentProxyFormKey{}).(bool); form {
 				return proxy, nil
@@ -45,6 +45,12 @@ func (t *transparentIngress) transparentHTTPHandler(useH2 bool) http.Handler {
 		}
 		ctx := context.WithValue(in.Context(), transparentRequestKey{}, t)
 		in = in.WithContext(context.WithValue(ctx, transparentProxyFormKey{}, proxyForm))
+		defer func() {
+			if err := retireUnusedGateway(in); err != nil {
+				t.c.recordSourceFailure(err)
+				_ = t.gap("transparent_gateway_retirement_failed")
+			}
+		}()
 		t.requests.Add(1)
 		t.n.forward(t.l, t.c, out, in)
 	})
@@ -127,6 +133,11 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 		locked := &writeConn{Conn: h2conn}
 		base := &http.Server{ConnState: func(_ net.Conn, state http.ConnState) { c.connectionState(state) }}
 		h2 := &http2.Server{MaxConcurrentStreams: 32, MaxReadFrameSize: 1 << 20, IdleTimeout: 60 * time.Second, CountError: retiring.http2.countError}
+		if _, direct := ctx.Value(proxyHTTP2IngressKey{}).(*proxyHTTP2Ingress); direct {
+			base.MaxHeaderBytes, base.ReadHeaderTimeout = http.DefaultMaxHeaderBytes, 10*time.Second
+			h2.MaxDecoderHeaderTableSize = 4096
+			retiring.http2Gate = newHTTP2IngressGate(retiring, n.captureMemory, c.listener.workspaceID, base, h2)
+		}
 		if err := http2.ConfigureServer(base, h2); err != nil {
 			protocolErr = errors.New("HTTP_TUNNEL_PROTOCOL_SETUP_FAILED")
 			return
@@ -189,7 +200,10 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 		}
 		ownedHandler.ServeHTTP(out, in)
 	})
-	server := &http.Server{Handler: http1Handler, ConnState: func(_ net.Conn, state http.ConnState) { c.connectionState(state) }, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
+	server := &http.Server{Handler: http1Handler, ConnState: func(_ net.Conn, state http.ConnState) {
+		retiring.http1ConnectionState(state)
+		c.connectionState(state)
+	}, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
 	_ = server.Serve(&oneListener{conn: conn, done: make(chan struct{})})
 	return
 }
@@ -224,7 +238,7 @@ func (t *transparentIngress) serveHTTP(source net.Conn) (terminal string) {
 			t.serverName = hello.ServerName
 			name := hello.ServerName
 			if name == "" {
-				name = t.original.Addr().String()
+				name = t.endpointHost()
 				if t.connectChannel != nil {
 					// The numeric destination still identifies the original proxy;
 					// CONNECT's accepted authority identifies the tunneled peer.
@@ -319,7 +333,7 @@ func (t *transparentIngress) serveHTTP(source net.Conn) (terminal string) {
 		terminal = "transparent_http_drain_failed"
 	}
 	if retirement.actualCloseErr != nil {
-		t.c.binding.recordCleanupFailure(errors.Join(errors.New("TRANSPARENT_SOURCE_CLOSE_UNCONFIRMED"), retirement.actualCloseErr))
+		t.c.recordSourceFailure(errors.Join(errors.New("TRANSPARENT_SOURCE_CLOSE_UNCONFIRMED"), retirement.actualCloseErr))
 	}
 
 	return

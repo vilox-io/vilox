@@ -31,7 +31,7 @@ test.afterEach(async () => {
   if (productsMock) await productsMock.stop();
 });
 
-test("AI探索 · case_9fadf472 · 登录后完成商城流程：从首页进入 Login & Forms，使用 username/password 输入登录并确认 Welcome, r38-user；返回首页进入 Shop，选择 p03，加入购物车两件、下单，然后打开我的订单，确认 O-0001 · ¥23.80。只做该目标导航，前置和清理由执行上下文负责。", {"network":{"environment":{}},"platforms":["android","ios","harmony"],"requires":{"welcome":"ui","backendOrders":"backend","goal-check-1":"ui","loginTraffic":{"source":"network","sourceStrength":"route-only"},"productsMock":{"source":"network","sourceStrength":"route-only"}},"retry":0,"runtimeKinds":["simulator"],"timeoutMs":240000}, async context => {
+test("AI探索 · case_9fadf472 · 登录后完成商城流程：从首页进入 Login & Forms，使用 username/password 输入登录并确认 Welcome, r38-user；返回首页进入 Shop，选择 p03，加入购物车两件、下单，然后打开我的订单，确认 O-0001 · ¥23.80。只做该目标导航，前置和清理由执行上下文负责。", {"network":{"environment":{}},"platforms":["android","ios","harmony"],"requires":{"welcome":"ui","backendOrders":"backend","goal-check-1":"ui","loginTraffic":{"source":"network","sourceStrength":"route-only"},"productsMock":{"source":"network","sourceStrength":"route-only"}},"retry":0,"runtimeKinds":["simulator","physical"],"timeoutMs":240000}, async context => {
   await context.ui.locator({"id":"lab-nav-login"}).click({});
   await context.ui.locator({"id":"lab-login-username"}).type("r38-user", {"replace":true});
   await context.ui.locator({"id":"lab-login-password"}).type("vilox123", {"replace":true});

@@ -46,6 +46,21 @@ export function requestReference(method: string, workspaceId: string): StudioReq
 function native() {
   return "__TAURI_INTERNALS__" in window;
 }
+export async function openDeviceHub(): Promise<void> {
+  if (!native()) throw new StudioError("DEVICE_HUB_DESKTOP_REQUIRED", "请在本机 Vilox Studio 中打开 Device Hub，或从 Xcode 的 Open Developer Tool 菜单手动打开。");
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("wireless_open_device_hub");
+  } catch (reason) {
+    const messages: Record<string, string> = {
+      DEVICE_HUB_XCODE_UNAVAILABLE: "当前选定的 Xcode 无法提供 devicectl，请先选择完整的 Xcode 安装。",
+      DEVICE_HUB_UNAVAILABLE: "当前选定的 Xcode 未提供 Device Hub，请在该版本 Xcode 中打开设备管理窗口完成 Apple 设置。",
+      DEVICE_HUB_OPEN_FAILED: "系统未确认打开 Device Hub，请从 Xcode 的 Open Developer Tool 菜单手动打开。",
+    };
+    const code = typeof reason === "string" && Object.hasOwn(messages, reason) ? reason : "DEVICE_HUB_OPEN_FAILED";
+    throw new StudioError(code, messages[code]);
+  }
+}
 // Keep each method paired with its own params, including when a caller has a
 // union of methods. The generic describes the method, never a claimed result.
 export type MethodCall<M extends MethodName = MethodName> = {

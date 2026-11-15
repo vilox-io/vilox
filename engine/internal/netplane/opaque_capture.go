@@ -24,7 +24,8 @@ type opaqueCapture struct {
 type opaqueChunkMetadata struct {
 	store.NetworkTransportIdentity
 	Version                int                                  `json:"version"`
-	OriginalDestination    string                               `json:"originalDestination"`
+	OriginalDestination    string                               `json:"originalDestination,omitempty"`
+	ApplicationEndpoint    string                               `json:"applicationEndpoint,omitempty"`
 	StreamLayer            string                               `json:"streamLayer"`
 	TLSApplication         *opaqueTLSLayer                      `json:"tlsApplication,omitempty"`
 	Direction              string                               `json:"direction"`
@@ -125,7 +126,7 @@ func (r *opaqueCaptureReader) flush() {
 	}
 	c := r.capture
 	metadata := opaqueChunkMetadata{NetworkTransportIdentity: c.identity, Version: 1,
-		OriginalDestination: c.t.original.String(), StreamLayer: c.t.opaqueLayer, TLSApplication: c.t.opaqueTLS, Direction: r.facts.Direction,
+		OriginalDestination: c.t.originalDestination(), ApplicationEndpoint: c.t.applicationEndpoint, StreamLayer: c.t.opaqueLayer, TLSApplication: c.t.opaqueTLS, Direction: r.facts.Direction,
 		Sequence: r.facts.ChunkCount + 1, Offset: r.facts.CommittedBytes, Size: int64(r.body.Len()),
 		PayloadHash: digest.Hash(r.body.Bytes()), PreviousHash: r.facts.LastMetadataHash, At: store.Now()}
 	if metadata.Direction == "device_to_upstream" && metadata.Sequence == 1 && metadata.Offset == 0 {
@@ -185,7 +186,7 @@ func (c *opaqueCapture) publish(record store.NetworkTransportEvidenceRecord, kin
 					var binding contracts.Binding
 					if contracts.DecodeJSON(raw, &binding) != nil || !c.identity.MatchesBinding(c.identity.WorkspaceID, binding) ||
 						binding.State != "active" && binding.State != "draining" && binding.State != "unresolved" {
-						return errors.New("NETWORK_TRANSPORT_OWNER_CHANGED")
+						return errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: opaque_capture.publish.1")
 					}
 					return nil
 				}}
@@ -203,7 +204,8 @@ func (c *opaqueCapture) retire(outbound, inbound opaqueDirectionFacts, terminal 
 	metadata := struct {
 		store.NetworkTransportIdentity
 		Version             int                  `json:"version"`
-		OriginalDestination string               `json:"originalDestination"`
+		OriginalDestination string               `json:"originalDestination,omitempty"`
+		ApplicationEndpoint string               `json:"applicationEndpoint,omitempty"`
 		StreamLayer         string               `json:"streamLayer"`
 		TLSApplication      *opaqueTLSLayer      `json:"tlsApplication,omitempty"`
 		At                  string               `json:"at"`
@@ -212,7 +214,7 @@ func (c *opaqueCapture) retire(outbound, inbound opaqueDirectionFacts, terminal 
 		Cancelled           bool                 `json:"cancelled"`
 		ProtocolDecoded     bool                 `json:"protocolDecoded"`
 		RelayTerminal       string               `json:"relayTerminal,omitempty"`
-	}{c.identity, 1, c.t.original.String(), c.t.opaqueLayer, c.t.opaqueTLS, store.Now(), outbound, inbound, c.t.ctx.Err() != nil, false, terminal}
+	}{c.identity, 1, c.t.originalDestination(), c.t.applicationEndpoint, c.t.opaqueLayer, c.t.opaqueTLS, store.Now(), outbound, inbound, c.t.ctx.Err() != nil, false, terminal}
 	raw, err := json.Marshal(metadata)
 	if err == nil {
 		err = c.publish(store.NetworkTransportEvidenceRecord{NetworkTransportIdentity: c.identity, Kind: "retirement", StreamLayer: c.t.opaqueLayer, MetadataHash: digest.Hash(raw)},
@@ -239,7 +241,7 @@ func (n *Netplane) TransportEvidenceRefs(ctx context.Context, workspace, binding
 			return nil, err
 		}
 		if binding.BindingID != bindingID || binding.SessionID != sessionID || binding.DeviceID != device || binding.OwnerScope != "run" || binding.OwnerID != run || binding.AttemptID != attempt {
-			return nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED")
+			return nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: opaque_capture.TransportEvidenceRefs.1")
 		}
 		seen := map[string]bool{}
 		sequences := map[string]int64{}
@@ -258,7 +260,23 @@ func (n *Netplane) TransportEvidenceRefs(ctx context.Context, workspace, binding
 			for _, event := range page {
 				r := event.Record
 				if !r.MatchesBinding(workspace, binding) {
-					return nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED")
+					return nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: opaque_capture.TransportEvidenceRefs.2")
+				}
+				if r.Kind == "native_tcp_retirement" {
+					if n.AndroidCapture == nil {
+						return nil, errors.New("NETWORK_NATIVE_TCP_REFERENCE_INVALID")
+					}
+					if _, err := n.verifyNativeTCPRetirement(read, workspace, binding, r); err != nil {
+						return nil, err
+					}
+					for _, ref := range r.EvidenceRefs {
+						if !seen[ref] {
+							refs = append(refs, ref)
+							seen[ref] = true
+						}
+					}
+					after = event.Sequence
+					continue
 				}
 				if r.Kind == "tcp_host_retirement" {
 					if _, err := n.verifyTCPHostReceipt(read, workspace, r); err != nil {

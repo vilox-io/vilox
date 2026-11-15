@@ -87,14 +87,30 @@ are separate facts. USB/network aliases share one physical input owner. There is
 no separate Mobile pairing, ticket, approval or status-heartbeat requirement.
 
 `device.prepare` records a complete preparation plan before effects. Android and
-Harmony use Vilox Agent (`dev.vilox.mobile`); iOS uses Vilox Agent in the XCTest
-runner package identified by the prepared artifact. These are the platform forms
-of the same device executor, not separate Mobile and Agent products. The target App comes from the explicitly selected
+Harmony use Vilox Agent (`dev.vilox.mobile`). The iOS delivery is
+`vilox-ios-agent-delivery.json`, which freezes the actual Agent application
+(`dev.vilox.agent`), its embedded PacketTunnel extension, and the independent
+XCTest control Runner. A bare xctestrun is not a complete preparation artifact.
+These components have separate installation, signing and source identities;
+the Runner process is not the VPN source. The target App comes from the explicitly selected
 workspace; the executor package is separate from that target. Vilox Lab
 (`dev.vilox.lab`) validates the execution stack only when it is the selected App.
 iOS and Harmony require matching development signatures for the actual artifacts.
 Do not register certificates/profiles, reboot, uninstall, change accounts or
 terminate another producer without the applicable human authorization.
+
+For a physical iPhone, the Agent VPN uses an explicitly approved connection
+scope. Do not turn a selected test App into a per-App routing claim, or fall back
+to entering a Wi-Fi HTTP proxy. Missing Network Extension/App Group signing
+capabilities remain preparation blockers. An unsigned build, installed Agent,
+system VPN permission, authenticated carrier, actual packet traffic and target
+App HTTPS acceptance are separate evidence.
+
+Each capture attempt owns its own packet producers and Stop receipt. A Session
+may retain an inactive VPN configuration between attempts under its approved
+policy. Only the final independent configuration-restore receipt proves that
+the Session returned its original configuration; capture Stop and Runner exit
+cannot substitute for it.
 
 An unknown preparation step is not automatically retried. Keep its durable
 ledger and resources. `device.closePreparationResources` is a separate human

@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod capture_component;
 mod download;
 #[path = "engine_start.rs"]
 mod engine_startup;
@@ -9,6 +10,7 @@ mod picker;
 mod report_save;
 mod report_archive;
 mod tray;
+mod wireless_setup;
 use bytes::Bytes;
 use generated_limits::{RPC_REQUEST_BYTES, RPC_RESPONSE_BYTES};
 use http_body_util::{BodyExt, Full};
@@ -290,6 +292,7 @@ async fn engine_status(
 }
 
 fn main() {
+    if let Some(code) = capture_component::dispatch() { std::process::exit(code); }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(picker::Pickers::default())
@@ -396,7 +399,8 @@ fn main() {
             report_archive::report_archive_evidence,
             report_archive::report_archive_close,
             picker::studio_pick,
-            tray::studio_tray_status
+            tray::studio_tray_status,
+            wireless_setup::wireless_open_device_hub
         ])
         .run(tauri::generate_context!())
         .expect("Vilox could not start")

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"time"
@@ -21,6 +23,9 @@ type executorReplacement struct {
 	WorkspaceRevision int64                              `json:"workspaceRevision"`
 	RequestHash       string                             `json:"requestHash"`
 	Artifact          string                             `json:"artifact"`
+	TestArtifact      string                             `json:"testArtifact"`
+	Products          []providers.ProductEntry           `json:"products"`
+	Retirement        *providers.ExecutorRetirement      `json:"retirement,omitempty"`
 	Scope             providers.ExecutorReplacementScope `json:"scope"`
 }
 type replacementOwner struct{ ReplacementID, PrincipalID, Workspace string }
@@ -51,7 +56,7 @@ func (a *Authority) loadReplacement(ctx context.Context, workspace, principal, i
 	}
 	return r, rev, err
 }
-func (a *Authority) PlanExecutorReplacement(ctx context.Context, workspace, principal, id, device, preparation, artifact string) (contracts.ExecutorReplacement, error) {
+func (a *Authority) PlanExecutorReplacement(ctx context.Context, workspace, principal, id, device, preparation, artifact, testArtifact string) (contracts.ExecutorReplacement, error) {
 	var zero contracts.ExecutorReplacement
 	if id == "" || principal == "" || workspace == "" {
 		return zero, errors.New("EXECUTOR_REPLACEMENT_IDENTITY_REQUIRED")
@@ -60,7 +65,18 @@ func (a *Authority) PlanExecutorReplacement(ctx context.Context, workspace, prin
 	if err != nil || artifact == "" {
 		return zero, errors.New("EXECUTOR_REPLACEMENT_ARTIFACT_REQUIRED")
 	}
-	raw, _ := json.Marshal([]string{workspace, principal, device, preparation, path})
+	testPath := ""
+	if testArtifact != "" {
+		testPath, err = filepath.Abs(testArtifact)
+		if err != nil {
+			return zero, err
+		}
+	}
+	identity := []string{workspace, principal, device, preparation, path}
+	if testPath != "" {
+		identity = append(identity, testPath)
+	}
+	raw, _ := json.Marshal(identity)
 	hash := digest.Hash(raw)
 	if old, _, e := a.loadReplacement(ctx, workspace, principal, id); e == nil {
 		if old.RequestHash != hash {
@@ -82,6 +98,9 @@ func (a *Authority) PlanExecutorReplacement(ctx context.Context, workspace, prin
 	pr, e := a.Store.GetInWorkspace(ctx, "preparation", preparation, workspace, &prior)
 	if e == nil {
 		e = replacementEligible(d, prior)
+		if e == nil && (d.Platform == "harmony" && testPath == "" || d.Platform == "android" && testPath != "") {
+			e = errors.New("EXECUTOR_REPLACEMENT_TEST_ARTIFACT_SCOPE_INVALID")
+		}
 	}
 	if e == nil {
 		_, e = a.replacementGuard(ctx, device)
@@ -95,6 +114,10 @@ func (a *Authority) PlanExecutorReplacement(ctx context.Context, workspace, prin
 	if e != nil {
 		return zero, e
 	}
+	d, e = a.resolvePreparationCarrier(ctx, d, prior, nil)
+	if e != nil {
+		return zero, e
+	}
 	adapter, ok := a.providers[d.Platform].(providers.ExecutorReplacementAdapter)
 	if !ok {
 		return zero, errors.New("EXECUTOR_REPLACEMENT_UNSUPPORTED")
@@ -103,7 +126,7 @@ func (a *Authority) PlanExecutorReplacement(ctx context.Context, workspace, prin
 	// Its read-only plan does not freeze/install or dispatch any setup step.
 	nextID := store.ID("prepare")
 	planned := contracts.PreparationRecord{PreparationID: nextID, WorkspaceID: workspace, DeviceID: device, Kind: "native", State: "preparing", BaseDevice: d, Parameters: map[string]any{}, Resources: []contracts.ResourceClosure{}, Steps: []contracts.PreparationStep{}, Dependencies: []string{}, StudioInstance: a.studioInstance}
-	planned, e = a.providers[d.Platform].PlanPreparation(ctx, planned, providers.Preparation{WorkspaceID: workspace, Artifact: path})
+	planned, e = a.providers[d.Platform].PlanPreparation(ctx, planned, providers.Preparation{WorkspaceID: workspace, Artifact: path, TestArtifact: testPath})
 	if e != nil {
 		return zero, e
 	}
@@ -113,12 +136,16 @@ func (a *Authority) PlanExecutorReplacement(ctx context.Context, workspace, prin
 	if e != nil {
 		return zero, e
 	}
+	products, e := replacementProducts(planned)
+	if e != nil {
+		return zero, e
+	}
 	artifactHash := providers.Parameter(planned, "artifactHash")
 	if artifactHash == "" || scope.Device.DeviceID != device || scope.PreparationID != preparation || scope.Hardware != d.PlatformIdentityRef || scope.PackageID != "dev.vilox.mobile" {
 		return zero, errors.New("EXECUTOR_REPLACEMENT_SCOPE_INVALID")
 	}
 	now := store.Now()
-	r := executorReplacement{Public: contracts.ExecutorReplacement{ReplacementID: id, WorkspaceID: workspace, DeviceID: device, PreparationID: preparation, PreparationRevision: strconv.FormatInt(pr, 10), PrincipalID: principal, PlatformIdentityRef: d.PlatformIdentityRef, UserID: scope.UserID, ArtifactHash: artifactHash, NewPreparationID: nextID, PackageIDs: []string{"dev.vilox.mobile"}, State: "planned", Stage: "plan", CreatedAt: now, UpdatedAt: now}, Device: d, WorkspaceRevision: wr, RequestHash: hash, Artifact: path, Scope: scope}
+	r := executorReplacement{Public: contracts.ExecutorReplacement{ReplacementID: id, WorkspaceID: workspace, DeviceID: device, PreparationID: preparation, PreparationRevision: strconv.FormatInt(pr, 10), PrincipalID: principal, PlatformIdentityRef: d.PlatformIdentityRef, UserID: scope.UserID, ArtifactHash: artifactHash, TestArtifactHash: providers.Parameter(planned, "testArtifactHash"), NewPreparationID: nextID, PackageIDs: []string{"dev.vilox.mobile"}, State: "planned", Stage: "plan", CreatedAt: now, UpdatedAt: now}, Device: d, WorkspaceRevision: wr, RequestHash: hash, Artifact: path, TestArtifact: testPath, Products: products, Scope: scope}
 	lock.Lock()
 	defer lock.Unlock()
 	var current contracts.Device
@@ -150,7 +177,7 @@ func sameReplacementGeneration(a, b contracts.Device) bool {
 }
 
 func replacementEligible(d contracts.Device, r contracts.PreparationRecord) error {
-	if d.Platform != "android" || d.DeviceID != r.DeviceID || d.PreparationID != r.PreparationID || d.PlatformIdentityRef != r.BaseDevice.PlatformIdentityRef || r.Kind != "native" {
+	if (d.Platform != "android" && d.Platform != "harmony") || d.DeviceID != r.DeviceID || d.PreparationID != r.PreparationID || d.PlatformIdentityRef != r.BaseDevice.PlatformIdentityRef || r.Kind != "native" {
 		return errors.New("EXECUTOR_REPLACEMENT_SCOPE_INVALID")
 	}
 	if d.HoldID != "" || d.ActiveInputID != "" {
@@ -249,8 +276,7 @@ func (a *Authority) ExecuteExecutorReplacement(ctx context.Context, workspace, p
 	a.mu.Unlock()
 	defer a.finishPreparation(key, call)
 	if r.Public.State == "planned" {
-		artifactHash, hashErr := providers.ArtifactHash(r.Artifact)
-		if hashErr != nil || artifactHash != r.Public.ArtifactHash {
+		if artifactErr := r.checkArtifacts(); artifactErr != nil {
 			lock.Unlock()
 			return r.Public, errors.New("EXECUTOR_REPLACEMENT_ARTIFACT_CHANGED")
 		}
@@ -394,7 +420,7 @@ func (a *Authority) ExecuteExecutorReplacement(ctx context.Context, workspace, p
 		if err != nil {
 			return r.Public, err
 		}
-		_, err = a.runPreparation(owned, r.Public.DeviceID, providers.Preparation{WorkspaceID: workspace, Artifact: r.Artifact}, "native", nil, false, nil)
+		_, err = a.runPreparation(owned, r.Public.DeviceID, providers.Preparation{WorkspaceID: workspace, Artifact: r.Artifact, TestArtifact: r.TestArtifact}, "native", nil, false, nil)
 		if err != nil {
 			return a.replacementFailure(ctx, r, "EXECUTOR_REPLACEMENT_PREPARE_UNCONFIRMED", false)
 		}
@@ -486,6 +512,7 @@ func (a *Authority) acceptExecutorRetirement(ctx context.Context, r executorRepl
 		return err
 	}
 	guards = append(guards, store.Doc{Kind: "device", ID: r.Public.DeviceID, Expected: &dr, ReadOnly: true})
+	current.Retirement = &terminal
 	if terminal.ErrorCode != "" || terminal.Proof == "" {
 		current.Public.State = "failed"
 		current.Public.ErrorCode = terminal.ErrorCode
@@ -504,7 +531,7 @@ func (a *Authority) acceptExecutorRetirement(ctx context.Context, r executorRepl
 		if (res.Kind == "native_launcher" || res.Kind == "package_install_session") && (res.Status != "closed" || res.ProofRef == "") {
 			return errors.New("EXECUTOR_REPLACEMENT_HOST_UNCONFIRMED")
 		}
-		if res.Kind == "android_native_process" {
+		if res.Kind == "android_native_process" && r.Device.Platform == "android" || res.Kind == "harmony_native_process" && r.Device.Platform == "harmony" {
 			if res.OwnerID != prior.PreparationID || res.DeviceID != prior.DeviceID {
 				return errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 			}
@@ -546,7 +573,7 @@ func (a *Authority) ExecutorReplacement(ctx context.Context, workspace, principa
 	if err == nil && (r.Public.State == "preparing" || r.Public.State == "failed" && r.Public.Stage == "prepare") {
 		var prepared contracts.PreparationRecord
 		pr, e := a.Store.GetInWorkspace(ctx, "preparation", r.Public.NewPreparationID, workspace, &prepared)
-		if e == nil && prepared.State == "completed" && prepared.DeviceID == r.Public.DeviceID && providers.Parameter(prepared, "artifactHash") == r.Public.ArtifactHash {
+		if e == nil && prepared.State == "completed" && prepared.DeviceID == r.Public.DeviceID && r.matchesProducts(prepared) {
 			lock := a.lane(r.Public.DeviceID)
 			lock.Lock()
 			defer lock.Unlock()
@@ -604,7 +631,7 @@ func (a *Authority) resumeReplacementPreparation(ctx context.Context, r executor
 		if e != nil {
 			return current, e
 		}
-		_, err = a.runPreparation(owned, r.Public.DeviceID, providers.Preparation{WorkspaceID: r.Public.WorkspaceID, Artifact: r.Artifact}, "native", nil, false, nil)
+		_, err = a.runPreparation(owned, r.Public.DeviceID, providers.Preparation{WorkspaceID: r.Public.WorkspaceID, Artifact: r.Artifact, TestArtifact: r.TestArtifact}, "native", nil, false, nil)
 		if err != nil {
 			return a.replacementFailure(ctx, r, "EXECUTOR_REPLACEMENT_PREPARE_UNCONFIRMED", false)
 		}
@@ -613,7 +640,7 @@ func (a *Authority) resumeReplacementPreparation(ctx context.Context, r executor
 	if err != nil {
 		return current, err
 	}
-	if child.DeviceID != r.Public.DeviceID || child.PreparationID != r.Public.NewPreparationID || providers.Parameter(child, "artifactHash") != r.Public.ArtifactHash {
+	if child.DeviceID != r.Public.DeviceID || child.PreparationID != r.Public.NewPreparationID || !r.matchesProducts(child) {
 		return current, errors.New("EXECUTOR_REPLACEMENT_CHILD_MISMATCH")
 	}
 	if _, err = a.closePreparation(owned, r.Public.WorkspaceID, child.PreparationID, preparationClosure{retainBinding: true}, map[string]bool{}, nil); err != nil {
@@ -646,4 +673,63 @@ func (a *Authority) resumeReplacementPreparation(ctx context.Context, r executor
 	guards = append(guards, store.Doc{Kind: "device", ID: d.DeviceID, Expected: &dr, ReadOnly: true}, store.Doc{Kind: "preparation", ID: child.PreparationID, Workspace: child.WorkspaceID, Expected: &cr, ReadOnly: true})
 	latest.Public.State, latest.Public.ErrorCode, latest.Public.ReleasedAt = "failed", "EXECUTOR_REPLACEMENT_CHILD_CLOSED", store.Now()
 	return latest.Public, a.saveReplacement(ctx, latest, rev, guards, "device.executor_replacement_ended")
+}
+
+// The provider planner is the authority for the actual product roles. A new
+// replacement freezes these entries, never another preparation's files.
+func replacementProducts(planned contracts.PreparationRecord) ([]providers.ProductEntry, error) {
+	if planned.BaseDevice.Platform != "harmony" {
+		return nil, nil
+	}
+	raw, err := json.Marshal(planned.Parameters["productEntries"])
+	var products []providers.ProductEntry
+	if err != nil || contracts.DecodeJSON(raw, &products) != nil || len(products) != 2 {
+		return nil, errors.New("EXECUTOR_REPLACEMENT_PRODUCTS_INVALID")
+	}
+	for i, role := range []string{"artifact.hap", "test-artifact.hap"} {
+		if products[i].Path != role || products[i].Directory || products[i].Link != "" || products[i].Hash == "" {
+			return nil, errors.New("EXECUTOR_REPLACEMENT_PRODUCTS_INVALID")
+		}
+	}
+	if products[0].Hash != providers.Parameter(planned, "artifactHash") || products[1].Hash != providers.Parameter(planned, "testArtifactHash") {
+		return nil, errors.New("EXECUTOR_REPLACEMENT_PRODUCTS_INVALID")
+	}
+	return products, nil
+}
+func (r executorReplacement) matchesProducts(planned contracts.PreparationRecord) bool {
+	if providers.Parameter(planned, "artifactHash") != r.Public.ArtifactHash {
+		return false
+	}
+	if r.Device.Platform == "android" {
+		return r.TestArtifact == "" && r.Public.TestArtifactHash == ""
+	}
+	products, err := replacementProducts(planned)
+	return err == nil && r.TestArtifact != "" && r.Public.TestArtifactHash != "" && providers.Parameter(planned, "testArtifactHash") == r.Public.TestArtifactHash && reflect.DeepEqual(products, r.Products)
+}
+func (r executorReplacement) checkArtifacts() error {
+	files := []string{r.Artifact}
+	hashes := []string{r.Public.ArtifactHash}
+	if r.Device.Platform == "harmony" {
+		if r.TestArtifact == "" || r.Public.TestArtifactHash == "" || len(r.Products) != 2 {
+			return errors.New("EXECUTOR_REPLACEMENT_PRODUCTS_INVALID")
+		}
+		files = append(files, r.TestArtifact)
+		hashes = append(hashes, r.Public.TestArtifactHash)
+	}
+	var prior os.FileInfo
+	for i, path := range files {
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || prior != nil && os.SameFile(prior, info) {
+			return errors.New("EXECUTOR_REPLACEMENT_ARTIFACT_CHANGED")
+		}
+		hash, err := providers.ArtifactHash(path)
+		if err != nil || hash != hashes[i] {
+			return errors.New("EXECUTOR_REPLACEMENT_ARTIFACT_CHANGED")
+		}
+		if r.Device.Platform == "harmony" && (r.Products[i].Hash != hash || r.Products[i].Mode != uint32(info.Mode().Perm()&0700)) {
+			return errors.New("EXECUTOR_REPLACEMENT_ARTIFACT_CHANGED")
+		}
+		prior = info
+	}
+	return nil
 }

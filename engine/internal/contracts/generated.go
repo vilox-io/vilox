@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "7d4c8992342fac5e98a6d81bfa744143362e1980dc2e121d8f18ec592cdc2c88"
-const NativeSchemaHash = "496895a113568df75b81856d81bc2d5c587ceac39bf263e55711f0e53d9425bf"
+const SchemaHash = "884f26f81dacd0e5abfb698d9ac3350dfff85e66c0dfc75399bca6df6283d41f"
+const NativeSchemaHash = "2cf8ec1c6dd219aa36dd7ffef0bd78b43262deb5d52d9dc06dcee2c854155501"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -1671,6 +1671,7 @@ type ExecutorReplacement struct {
 	ErrorCode           string   `json:"errorCode,omitempty,omitzero"`
 	ProofRef            string   `json:"proofRef,omitempty,omitzero"`
 	ReleasedAt          string   `json:"releasedAt,omitempty,omitzero"`
+	TestArtifactHash    string   `json:"testArtifactHash,omitempty,omitzero"`
 }
 type ExplicitProxyFlowSource struct {
 	ConnectionID   string `json:"connectionId"`
@@ -1734,65 +1735,65 @@ type FailureTriageAssessment struct {
 	SuggestedPlan AuthorPlan `json:"suggestedPlan,omitempty,omitzero"`
 }
 type Flow struct {
-	FlowID                   string                           `json:"flowId"`
-	BindingID                string                           `json:"bindingId"`
-	DeviceID                 string                           `json:"deviceId,omitempty,omitzero"`
-	Method                   string                           `json:"method"`
-	URL                      string                           `json:"url"`
-	Status                   int64                            `json:"status,omitempty,omitzero"`
-	RuleID                   string                           `json:"ruleId,omitempty,omitzero"`
-	SourceLevel              string                           `json:"sourceLevel"`
-	AppIdentity              string                           `json:"appIdentity,omitempty,omitzero"`
-	RequestHeaders           map[string]string                `json:"requestHeaders,omitempty,omitzero"`
-	ResponseHeaders          map[string]string                `json:"responseHeaders,omitempty,omitzero"`
-	RequestBodyRef           string                           `json:"requestBodyRef,omitempty,omitzero"`
-	ResponseBodyRef          string                           `json:"responseBodyRef,omitempty,omitzero"`
-	RequestHash              string                           `json:"requestHash,omitempty,omitzero"`
-	ResponseHash             string                           `json:"responseHash,omitempty,omitzero"`
-	RequestSize              string                           `json:"requestSize,omitempty,omitzero"`
-	ResponseSize             string                           `json:"responseSize,omitempty,omitzero"`
-	Truncated                bool                             `json:"truncated,omitempty,omitzero"`
-	Incomplete               bool                             `json:"incomplete,omitempty,omitzero"`
-	Error                    string                           `json:"error,omitempty,omitzero"`
-	At                       string                           `json:"at"`
-	Protocol                 string                           `json:"protocol,omitempty,omitzero"`
-	RequestDecodedBodyRef    string                           `json:"requestDecodedBodyRef,omitempty,omitzero"`
-	ResponseDecodedBodyRef   string                           `json:"responseDecodedBodyRef,omitempty,omitzero"`
-	MockSetID                string                           `json:"mockSetId,omitempty,omitzero"`
-	MockRevision             string                           `json:"mockRevision,omitempty,omitzero"`
-	RequestContentType       string                           `json:"requestContentType,omitempty,omitzero"`
-	ResponseContentType      string                           `json:"responseContentType,omitempty,omitzero"`
-	RequestContentEncoding   string                           `json:"requestContentEncoding,omitempty,omitzero"`
-	ResponseContentEncoding  string                           `json:"responseContentEncoding,omitempty,omitzero"`
-	RequestTrailers          map[string]string                `json:"requestTrailers,omitempty,omitzero"`
-	ResponseTrailers         map[string]string                `json:"responseTrailers,omitempty,omitzero"`
-	Grpc                     bool                             `json:"grpc,omitempty,omitzero"`
-	GrpcFrameCount           int64                            `json:"grpcFrameCount,omitempty,omitzero"`
-	GrpcStatus               string                           `json:"grpcStatus,omitempty,omitzero"`
-	GrpcStatusMessage        string                           `json:"grpcStatusMessage,omitempty,omitzero"`
-	WebsocketFrameCount      int64                            `json:"websocketFrameCount,omitempty,omitzero"`
-	ForwardedRequestBodyRef  string                           `json:"forwardedRequestBodyRef,omitempty,omitzero"`
-	ForwardedRequestHash     string                           `json:"forwardedRequestHash,omitempty,omitzero"`
-	ForwardedRequestSize     string                           `json:"forwardedRequestSize,omitempty,omitzero"`
-	DeliveredResponseBodyRef string                           `json:"deliveredResponseBodyRef,omitempty,omitzero"`
-	DeliveredResponseHash    string                           `json:"deliveredResponseHash,omitempty,omitzero"`
-	DeliveredResponseSize    string                           `json:"deliveredResponseSize,omitempty,omitzero"`
-	ForwardedRequestHeaders  map[string]string                `json:"forwardedRequestHeaders,omitempty,omitzero"`
-	DeliveredResponseHeaders map[string]string                `json:"deliveredResponseHeaders,omitempty,omitzero"`
-	ExchangeRef              string                           `json:"exchangeRef,omitempty,omitzero"`
-	Lifecycle                string                           `json:"lifecycle,omitempty,omitzero"`
-	SessionID                string                           `json:"sessionId"`
-	Generation               string                           `json:"generation"`
-	StreamChunkCount         int64                            `json:"streamChunkCount,omitempty,omitzero"`
-	StreamEvidenceRefs       []string                         `json:"streamEvidenceRefs,omitempty,omitzero"`
-	RuleRevision             string                           `json:"ruleRevision,omitempty,omitzero"`
-	MockState                *NetworkMockDecision             `json:"mockState,omitempty,omitzero"`
-	RuleSnapshotID           string                           `json:"ruleSnapshotId,omitempty,omitzero"`
-	RulesHash                string                           `json:"rulesHash,omitempty,omitzero"`
-	RequestComplete          bool                             `json:"requestComplete,omitempty,omitzero"`
-	TransportFacts           *NativeTransparentTransportFacts `json:"transportFacts,omitempty,omitzero"`
-	HostRouteSource          *HostRouteFlowSource             `json:"hostRouteSource,omitempty,omitzero"`
-	ExplicitProxySource      *ExplicitProxyFlowSource         `json:"explicitProxySource,omitempty,omitzero"`
+	FlowID                   string                      `json:"flowId"`
+	BindingID                string                      `json:"bindingId"`
+	DeviceID                 string                      `json:"deviceId,omitempty,omitzero"`
+	Method                   string                      `json:"method"`
+	URL                      string                      `json:"url"`
+	Status                   int64                       `json:"status,omitempty,omitzero"`
+	RuleID                   string                      `json:"ruleId,omitempty,omitzero"`
+	SourceLevel              string                      `json:"sourceLevel"`
+	AppIdentity              string                      `json:"appIdentity,omitempty,omitzero"`
+	RequestHeaders           map[string]string           `json:"requestHeaders,omitempty,omitzero"`
+	ResponseHeaders          map[string]string           `json:"responseHeaders,omitempty,omitzero"`
+	RequestBodyRef           string                      `json:"requestBodyRef,omitempty,omitzero"`
+	ResponseBodyRef          string                      `json:"responseBodyRef,omitempty,omitzero"`
+	RequestHash              string                      `json:"requestHash,omitempty,omitzero"`
+	ResponseHash             string                      `json:"responseHash,omitempty,omitzero"`
+	RequestSize              string                      `json:"requestSize,omitempty,omitzero"`
+	ResponseSize             string                      `json:"responseSize,omitempty,omitzero"`
+	Truncated                bool                        `json:"truncated,omitempty,omitzero"`
+	Incomplete               bool                        `json:"incomplete,omitempty,omitzero"`
+	Error                    string                      `json:"error,omitempty,omitzero"`
+	At                       string                      `json:"at"`
+	Protocol                 string                      `json:"protocol,omitempty,omitzero"`
+	RequestDecodedBodyRef    string                      `json:"requestDecodedBodyRef,omitempty,omitzero"`
+	ResponseDecodedBodyRef   string                      `json:"responseDecodedBodyRef,omitempty,omitzero"`
+	MockSetID                string                      `json:"mockSetId,omitempty,omitzero"`
+	MockRevision             string                      `json:"mockRevision,omitempty,omitzero"`
+	RequestContentType       string                      `json:"requestContentType,omitempty,omitzero"`
+	ResponseContentType      string                      `json:"responseContentType,omitempty,omitzero"`
+	RequestContentEncoding   string                      `json:"requestContentEncoding,omitempty,omitzero"`
+	ResponseContentEncoding  string                      `json:"responseContentEncoding,omitempty,omitzero"`
+	RequestTrailers          map[string]string           `json:"requestTrailers,omitempty,omitzero"`
+	ResponseTrailers         map[string]string           `json:"responseTrailers,omitempty,omitzero"`
+	Grpc                     bool                        `json:"grpc,omitempty,omitzero"`
+	GrpcFrameCount           int64                       `json:"grpcFrameCount,omitempty,omitzero"`
+	GrpcStatus               string                      `json:"grpcStatus,omitempty,omitzero"`
+	GrpcStatusMessage        string                      `json:"grpcStatusMessage,omitempty,omitzero"`
+	WebsocketFrameCount      int64                       `json:"websocketFrameCount,omitempty,omitzero"`
+	ForwardedRequestBodyRef  string                      `json:"forwardedRequestBodyRef,omitempty,omitzero"`
+	ForwardedRequestHash     string                      `json:"forwardedRequestHash,omitempty,omitzero"`
+	ForwardedRequestSize     string                      `json:"forwardedRequestSize,omitempty,omitzero"`
+	DeliveredResponseBodyRef string                      `json:"deliveredResponseBodyRef,omitempty,omitzero"`
+	DeliveredResponseHash    string                      `json:"deliveredResponseHash,omitempty,omitzero"`
+	DeliveredResponseSize    string                      `json:"deliveredResponseSize,omitempty,omitzero"`
+	ForwardedRequestHeaders  map[string]string           `json:"forwardedRequestHeaders,omitempty,omitzero"`
+	DeliveredResponseHeaders map[string]string           `json:"deliveredResponseHeaders,omitempty,omitzero"`
+	ExchangeRef              string                      `json:"exchangeRef,omitempty,omitzero"`
+	Lifecycle                string                      `json:"lifecycle,omitempty,omitzero"`
+	SessionID                string                      `json:"sessionId"`
+	Generation               string                      `json:"generation"`
+	StreamChunkCount         int64                       `json:"streamChunkCount,omitempty,omitzero"`
+	StreamEvidenceRefs       []string                    `json:"streamEvidenceRefs,omitempty,omitzero"`
+	RuleRevision             string                      `json:"ruleRevision,omitempty,omitzero"`
+	MockState                *NetworkMockDecision        `json:"mockState,omitempty,omitzero"`
+	RuleSnapshotID           string                      `json:"ruleSnapshotId,omitempty,omitzero"`
+	RulesHash                string                      `json:"rulesHash,omitempty,omitzero"`
+	RequestComplete          bool                        `json:"requestComplete,omitempty,omitzero"`
+	TransportFacts           *NativeStreamTransportFacts `json:"transportFacts,omitempty,omitzero"`
+	HostRouteSource          *HostRouteFlowSource        `json:"hostRouteSource,omitempty,omitzero"`
+	ExplicitProxySource      *ExplicitProxyFlowSource    `json:"explicitProxySource,omitempty,omitzero"`
 }
 type FlowDecodeError struct {
 	Code    string `json:"code"`
@@ -1957,6 +1958,128 @@ type HostServiceRoute struct {
 type HostServiceTLS struct {
 	CaDer string `json:"caDer"`
 }
+type IOSConnectionAuthorization struct {
+	ScopeHash   string `json:"scopeHash"`
+	EvidenceRef string `json:"evidenceRef"`
+	PolicyHash  string `json:"policyHash"`
+}
+type IOSForegroundHandoffFacts struct {
+	RequestID            string `json:"requestId"`
+	RestoreBundleID      string `json:"restoreBundleId,omitempty,omitzero"`
+	ActivationDispatched *bool  `json:"activationDispatched,omitempty,omitzero"`
+	ActivationConfirmed  *bool  `json:"activationConfirmed,omitempty,omitzero"`
+	RestoreDispatched    *bool  `json:"restoreDispatched,omitempty,omitzero"`
+	RestoreConfirmed     *bool  `json:"restoreConfirmed,omitempty,omitzero"`
+	ReturnState          string `json:"returnState"`
+	ObservedAt           string `json:"observedAt"`
+}
+type IOSNetworkConfiguration struct {
+	PlanID           string                    `json:"planId"`
+	PlanHash         string                    `json:"planHash"`
+	State            string                    `json:"state"`
+	NetworkName      string                    `json:"networkName"`
+	Original         IOSWiFiProxyConfiguration `json:"original"`
+	Desired          IOSWiFiProxyConfiguration `json:"desired"`
+	ReadbackProofRef string                    `json:"readbackProofRef,omitempty,omitzero"`
+	RestoreProofRef  string                    `json:"restoreProofRef,omitempty,omitzero"`
+	ErrorCode        string                    `json:"errorCode,omitempty,omitzero"`
+}
+type IOSPacketTunnelCaptureScope struct {
+	Kind string `json:"kind"`
+}
+type IOSPacketTunnelCarrierTLS struct {
+	Version          string `json:"version"`
+	ServerSPKISHA256 string `json:"serverSPKISHA256"`
+	Protocol         string `json:"protocol"`
+}
+type IOSPacketTunnelConfigurationLeaseFacts struct {
+	LeaseID           string `json:"leaseId"`
+	NetworkSessionID  string `json:"networkSessionId"`
+	ConfigurationID   string `json:"configurationId"`
+	BaselineHash      string `json:"baselineHash"`
+	State             string `json:"state"`
+	ConfigurationHash string `json:"configurationHash,omitempty,omitzero"`
+	ObservedAt        string `json:"observedAt,omitempty,omitzero"`
+}
+type IOSPacketTunnelDNSPolicy struct {
+	Source           string `json:"source"`
+	PrimaryServiceID string `json:"primaryServiceId"`
+	NetworkIdentity  string `json:"networkIdentity"`
+	ResolverAddress  string `json:"resolverAddress"`
+	Hash             string `json:"hash"`
+}
+type IOSPacketTunnelDeliveryIdentity struct {
+	AgentBundleID            string `json:"agentBundleId"`
+	ProviderBundleID         string `json:"providerBundleId"`
+	AgentExecutableSHA256    string `json:"agentExecutableSHA256"`
+	ProviderExecutableSHA256 string `json:"providerExecutableSHA256"`
+	AgentSignerSHA256        string `json:"agentSignerSHA256"`
+	ProviderSignerSHA256     string `json:"providerSignerSHA256"`
+}
+type IOSPacketTunnelIPv4 struct {
+	Address    string `json:"address"`
+	SubnetMask string `json:"subnetMask"`
+}
+type IOSPacketTunnelIPv6 struct {
+	Address      string `json:"address"`
+	PrefixLength int64  `json:"prefixLength"`
+}
+type IOSPacketTunnelPlan struct {
+	SourceIdentity              IOSPacketTunnelSourceIdentity `json:"sourceIdentity"`
+	ConfigurationBaselineHash   string                        `json:"configurationBaselineHash"`
+	CaptureScope                IOSPacketTunnelCaptureScope   `json:"captureScope"`
+	RoutingMethod               string                        `json:"routingMethod"`
+	EngineIdentity              string                        `json:"engineIdentity"`
+	CarrierAddress              string                        `json:"carrierAddress"`
+	CarrierTLS                  IOSPacketTunnelCarrierTLS     `json:"carrierTLS"`
+	CarrierTokenSHA256          string                        `json:"carrierTokenSHA256"`
+	Ipv4                        IOSPacketTunnelIPv4           `json:"ipv4"`
+	Ipv6                        IOSPacketTunnelIPv6           `json:"ipv6"`
+	DnsServers                  []string                      `json:"dnsServers"`
+	DnsPolicy                   IOSPacketTunnelDNSPolicy      `json:"dnsPolicy"`
+	Mtu                         int64                         `json:"mtu"`
+	IncludeAllNetworks          bool                          `json:"includeAllNetworks"`
+	ExcludeLocalNetworks        bool                          `json:"excludeLocalNetworks"`
+	ExcludeDeviceCommunication  bool                          `json:"excludeDeviceCommunication"`
+	ExcludeAPNs                 bool                          `json:"excludeAPNs"`
+	ExcludeCellularServices     bool                          `json:"excludeCellularServices"`
+	MandatoryPlatformExceptions []string                      `json:"mandatoryPlatformExceptions"`
+	AuthorizationPolicyHash     string                        `json:"authorizationPolicyHash"`
+	CaptureCASHA256             string                        `json:"captureCASHA256"`
+	ConfigurationLeaseID        string                        `json:"configurationLeaseId"`
+}
+type IOSPacketTunnelRoutingFacts struct {
+	Supported                 bool                          `json:"supported"`
+	MinimumOSVersion          string                        `json:"minimumOSVersion"`
+	SourceIdentity            IOSPacketTunnelSourceIdentity `json:"sourceIdentity,omitempty,omitzero"`
+	ConfigurationBaselineHash string                        `json:"configurationBaselineHash,omitempty,omitzero"`
+	SystemVPNStatus           string                        `json:"systemVPNStatus"`
+	OSStatusObservedAt        string                        `json:"osStatusObservedAt,omitempty,omitzero"`
+	UnavailableReason         string                        `json:"unavailableReason,omitempty,omitzero"`
+	ConfigurationPresence     string                        `json:"configurationPresence,omitempty,omitzero"`
+	ConfigurationObservedAt   string                        `json:"configurationObservedAt,omitempty,omitzero"`
+}
+type IOSPacketTunnelSourceFacts struct {
+	SourceIdentity            IOSPacketTunnelSourceIdentity          `json:"sourceIdentity"`
+	ProviderRunID             string                                 `json:"providerRunId,omitempty,omitzero"`
+	SystemVPNStatus           string                                 `json:"systemVPNStatus"`
+	OSStatusObservedAt        string                                 `json:"osStatusObservedAt,omitempty,omitzero"`
+	JournalObservedAt         string                                 `json:"journalObservedAt"`
+	PacketPumpState           string                                 `json:"packetPumpState"`
+	CarrierState              string                                 `json:"carrierState"`
+	StopReason                string                                 `json:"stopReason,omitempty,omitzero"`
+	ConfigurationRestored     bool                                   `json:"configurationRestored"`
+	ConfigurationRestoredHash string                                 `json:"configurationRestoredHash,omitempty,omitzero"`
+	ConfigurationPresence     string                                 `json:"configurationPresence"`
+	ConfigurationObservedAt   string                                 `json:"configurationObservedAt,omitempty,omitzero"`
+	ConfigurationLease        IOSPacketTunnelConfigurationLeaseFacts `json:"configurationLease"`
+}
+type IOSPacketTunnelSourceIdentity struct {
+	Delivery        IOSPacketTunnelDeliveryIdentity `json:"delivery"`
+	ConfigurationID string                          `json:"configurationId"`
+	AppGroupID      string                          `json:"appGroupId"`
+	OwnerEpoch      string                          `json:"ownerEpoch"`
+}
 type IOSProxyBinding struct {
 	EngineInstance       string `json:"engineInstance"`
 	WorkspaceID          string `json:"workspaceId"`
@@ -2041,6 +2164,13 @@ type IOSProxySnapshot struct {
 	PrimaryRoutes    []IOSProxyPrimaryRoute `json:"primaryRoutes"`
 	EffectiveProxies json.RawMessage        `json:"effectiveProxies"`
 }
+type IOSWiFiProxyConfiguration struct {
+	Mode           string  `json:"mode"`
+	Server         *string `json:"server,omitempty,omitzero"`
+	Port           *string `json:"port,omitempty,omitzero"`
+	Authentication *bool   `json:"authentication,omitempty,omitzero"`
+	PacURL         *string `json:"pacUrl,omitempty,omitzero"`
+}
 type ImageRegion struct {
 	EvidenceRef         string  `json:"evidenceRef"`
 	SourceScreenshotRef string  `json:"sourceScreenshotRef"`
@@ -2108,16 +2238,17 @@ type ModelBindings struct {
 	ReadText string `json:"readText,omitempty,omitzero"`
 }
 type ModelConnection struct {
-	WorkspaceID        string `json:"workspaceId,omitempty,omitzero"`
-	Provider           string `json:"provider"`
-	Endpoint           string `json:"endpoint"`
-	Model              string `json:"model"`
-	APIKey             string `json:"apiKey"`
-	ConnectionID       string `json:"connectionId"`
-	Protocol           string `json:"protocol"`
-	ExperimentalImages bool   `json:"experimentalImages,omitempty,omitzero"`
-	ReasoningEffort    string `json:"reasoningEffort,omitempty,omitzero"`
-	OutputTokenLimit   int64  `json:"outputTokenLimit,omitempty,omitzero"`
+	WorkspaceID        string            `json:"workspaceId,omitempty,omitzero"`
+	Provider           string            `json:"provider"`
+	Endpoint           string            `json:"endpoint"`
+	Model              string            `json:"model"`
+	APIKey             string            `json:"apiKey"`
+	Headers            map[string]string `json:"headers,omitempty,omitzero"`
+	ConnectionID       string            `json:"connectionId"`
+	Protocol           string            `json:"protocol"`
+	ExperimentalImages bool              `json:"experimentalImages,omitempty,omitzero"`
+	ReasoningEffort    string            `json:"reasoningEffort,omitempty,omitzero"`
+	OutputTokenLimit   int64             `json:"outputTokenLimit,omitempty,omitzero"`
 }
 type ModelReview struct {
 	Status            string   `json:"status"`
@@ -2363,16 +2494,53 @@ type NativeExecutionStatus struct {
 	ActiveRequestID string `json:"activeRequestId,omitempty,omitzero"`
 }
 type NativeHello struct {
-	ProtocolVersion string                `json:"protocolVersion"`
-	DeviceID        string                `json:"deviceId"`
-	Platform        string                `json:"platform"`
-	Session         NativeExecutionStatus `json:"session"`
-	Capabilities    map[string]Capability `json:"capabilities"`
-	BootIdentity    string                `json:"bootIdentity,omitempty,omitzero"`
+	ProtocolVersion   string                  `json:"protocolVersion"`
+	DeviceID          string                  `json:"deviceId"`
+	Platform          string                  `json:"platform"`
+	Session           NativeExecutionStatus   `json:"session"`
+	Capabilities      map[string]Capability   `json:"capabilities"`
+	BootIdentity      string                  `json:"bootIdentity,omitempty,omitzero"`
+	NetworkInterfaces NativeNetworkInterfaces `json:"networkInterfaces,omitempty,omitzero"`
 }
 type NativeHelloRequest struct {
 	DeviceID  string `json:"deviceId"`
 	VerifySDK bool   `json:"verifySDK,omitempty,omitzero"`
+}
+type NativeIOSConfigurationRestoreOperation struct {
+	RequestID string `json:"requestId"`
+	Kind      string `json:"kind"`
+	State     string `json:"state"`
+}
+type NativeIOSConfigurationRestoreRequest struct {
+	ProtocolVersion  string                        `json:"protocolVersion"`
+	DeviceID         string                        `json:"deviceId"`
+	PreparationID    string                        `json:"preparationId"`
+	RequestID        string                        `json:"requestId"`
+	QueryOnly        bool                          `json:"queryOnly"`
+	NetworkSessionID string                        `json:"networkSessionId"`
+	LeaseID          string                        `json:"leaseId"`
+	SourceIdentity   IOSPacketTunnelSourceIdentity `json:"sourceIdentity"`
+	BaselineHash     string                        `json:"baselineHash"`
+}
+type NativeIOSConfigurationRestoreResult struct {
+	ProtocolVersion           string                                  `json:"protocolVersion"`
+	DeviceID                  string                                  `json:"deviceId"`
+	PreparationID             string                                  `json:"preparationId"`
+	RequestID                 string                                  `json:"requestId"`
+	NetworkSessionID          string                                  `json:"networkSessionId"`
+	LeaseID                   string                                  `json:"leaseId"`
+	SourceIdentity            IOSPacketTunnelSourceIdentity           `json:"sourceIdentity"`
+	BaselineHash              string                                  `json:"baselineHash"`
+	Operation                 NativeIOSConfigurationRestoreOperation  `json:"operation"`
+	ConfigurationLease        *IOSPacketTunnelConfigurationLeaseFacts `json:"configurationLease,omitempty,omitzero"`
+	SystemVPNStatus           string                                  `json:"systemVPNStatus"`
+	OSStatusObservedAt        string                                  `json:"osStatusObservedAt,omitempty,omitzero"`
+	ConfigurationPresence     string                                  `json:"configurationPresence"`
+	ConfigurationObservedAt   string                                  `json:"configurationObservedAt,omitempty,omitzero"`
+	ConfigurationRestored     bool                                    `json:"configurationRestored"`
+	ConfigurationRestoredHash string                                  `json:"configurationRestoredHash,omitempty,omitzero"`
+	IosForegroundHandoff      *IOSForegroundHandoffFacts              `json:"iosForegroundHandoff,omitempty,omitzero"`
+	Error                     string                                  `json:"error,omitempty,omitzero"`
 }
 type NativeInput struct {
 	InputID             string                `json:"inputId"`
@@ -2434,10 +2602,11 @@ type NativeNetworkCaptureEventsResult struct {
 	NextAfter          string                      `json:"nextAfter"`
 }
 type NativeNetworkCaptureMutationRequest struct {
-	ProtocolVersion string                    `json:"protocolVersion"`
-	Owner           NativeNetworkCaptureOwner `json:"owner"`
-	RequestID       string                    `json:"requestId"`
-	PlanHash        string                    `json:"planHash"`
+	ProtocolVersion            string                      `json:"protocolVersion"`
+	Owner                      NativeNetworkCaptureOwner   `json:"owner"`
+	RequestID                  string                      `json:"requestId"`
+	PlanHash                   string                      `json:"planHash"`
+	IosConnectionAuthorization *IOSConnectionAuthorization `json:"iosConnectionAuthorization,omitempty,omitzero"`
 }
 type NativeNetworkCaptureOperation struct {
 	RequestID string `json:"requestId"`
@@ -2456,14 +2625,15 @@ type NativeNetworkCapturePrepareRequest struct {
 	ProtocolVersion         string                    `json:"protocolVersion"`
 	Owner                   NativeNetworkCaptureOwner `json:"owner"`
 	RequestID               string                    `json:"requestId"`
-	AppIDs                  []string                  `json:"appIds"`
-	ProxyAddress            string                    `json:"proxyAddress"`
-	DnsAddress              string                    `json:"dnsAddress"`
+	AppIDs                  []string                  `json:"appIds,omitempty,omitzero"`
+	ProxyAddress            string                    `json:"proxyAddress,omitempty,omitzero"`
+	DnsAddress              string                    `json:"dnsAddress,omitempty,omitzero"`
 	UnderlyingNetworkHandle string                    `json:"underlyingNetworkHandle,omitempty,omitzero"`
 	Platform                string                    `json:"platform"`
 	NetworkID               int64                     `json:"networkId,omitempty,omitzero"`
 	CarrierAddress          string                    `json:"carrierAddress,omitempty,omitzero"`
 	CarrierToken            string                    `json:"carrierToken,omitempty,omitzero"`
+	IosPacketTunnelPlan     *IOSPacketTunnelPlan      `json:"iosPacketTunnelPlan,omitempty,omitzero"`
 }
 type NativeNetworkCaptureResult struct {
 	ProtocolVersion         string                        `json:"protocolVersion"`
@@ -2491,20 +2661,33 @@ type NativeNetworkCaptureResult struct {
 	Permission              string                        `json:"permission"`
 	AdmissionProof          *CaptureAdmissionProof        `json:"admissionProof,omitempty,omitzero"`
 	SystemConsent           *CaptureSystemConsent         `json:"systemConsent,omitempty,omitzero"`
+	IosPacketTunnel         *IOSPacketTunnelSourceFacts   `json:"iosPacketTunnel,omitempty,omitzero"`
+	IosForegroundHandoff    *IOSForegroundHandoffFacts    `json:"iosForegroundHandoff,omitempty,omitzero"`
 }
 type NativeNetworkCaptureRoutingRequest struct {
-	ProtocolVersion string `json:"protocolVersion"`
-	DeviceID        string `json:"deviceId"`
-	PreparationID   string `json:"preparationId"`
+	ProtocolVersion                 string                          `json:"protocolVersion"`
+	DeviceID                        string                          `json:"deviceId"`
+	PreparationID                   string                          `json:"preparationId"`
+	Platform                        string                          `json:"platform,omitempty,omitzero"`
+	IosPacketTunnelDeliveryIdentity IOSPacketTunnelDeliveryIdentity `json:"iosPacketTunnelDeliveryIdentity,omitempty,omitzero"`
+	ObservationKind                 string                          `json:"observationKind,omitempty,omitzero"`
+	Owner                           *NativeNetworkCaptureOwner      `json:"owner,omitempty,omitzero"`
+	RequestID                       string                          `json:"requestId,omitempty,omitzero"`
+	QueryOnly                       *bool                           `json:"queryOnly,omitempty,omitzero"`
 }
 type NativeNetworkCaptureRoutingResult struct {
-	DeviceID                string `json:"deviceId"`
-	PreparationID           string `json:"preparationId"`
-	UnderlyingNetworkHandle string `json:"underlyingNetworkHandle,omitempty,omitzero"`
-	DnsAddress              string `json:"dnsAddress"`
-	Platform                string `json:"platform"`
-	NetworkID               int64  `json:"networkId,omitempty,omitzero"`
-	Permission              string `json:"permission"`
+	DeviceID                string                       `json:"deviceId"`
+	PreparationID           string                       `json:"preparationId"`
+	UnderlyingNetworkHandle string                       `json:"underlyingNetworkHandle,omitempty,omitzero"`
+	DnsAddress              string                       `json:"dnsAddress,omitempty,omitzero"`
+	Platform                string                       `json:"platform"`
+	NetworkID               int64                        `json:"networkId,omitempty,omitzero"`
+	Permission              string                       `json:"permission"`
+	IosPacketTunnel         *IOSPacketTunnelRoutingFacts `json:"iosPacketTunnel,omitempty,omitzero"`
+	ObservationKind         string                       `json:"observationKind,omitempty,omitzero"`
+	Owner                   *NativeNetworkCaptureOwner   `json:"owner,omitempty,omitzero"`
+	RequestID               string                       `json:"requestId,omitempty,omitzero"`
+	IosForegroundHandoff    *IOSForegroundHandoffFacts   `json:"iosForegroundHandoff,omitempty,omitzero"`
 }
 type NativeNetworkCaptureSourceFenceRequest struct {
 	ProtocolVersion         string                    `json:"protocolVersion"`
@@ -2546,6 +2729,16 @@ type NativeNetworkCaptureStopRequest struct {
 	RequestID       string                    `json:"requestId"`
 	PlanHash        string                    `json:"planHash"`
 	TimeoutMs       int64                     `json:"timeoutMs"`
+}
+type NativeNetworkInterface struct {
+	Name         string `json:"name"`
+	Address      string `json:"address"`
+	PrefixLength int64  `json:"prefixLength"`
+}
+type NativeNetworkInterfaces struct {
+	Status     string                   `json:"status"`
+	Interfaces []NativeNetworkInterface `json:"interfaces"`
+	ErrorCode  string                   `json:"errorCode,omitempty,omitzero"`
 }
 type NativeObservationRequest struct {
 	Fields     []string              `json:"fields,omitempty,omitzero"`
@@ -2646,23 +2839,25 @@ type NativeSessionStopResult struct {
 	SessionID string `json:"sessionId"`
 	State     string `json:"state"`
 }
+type NativeStreamTransportFacts struct {
+	CaptureSourceID        string `json:"captureSourceId,omitempty,omitzero"`
+	TunnelID               string `json:"tunnelId"`
+	NativeConnectionID     string `json:"nativeConnectionId,omitempty,omitzero"`
+	OriginalDestination    string `json:"originalDestination,omitempty,omitzero"`
+	DialDestination        string `json:"dialDestination,omitempty,omitzero"`
+	ServerName             string `json:"serverName,omitempty,omitzero"`
+	HttpAuthority          string `json:"httpAuthority"`
+	OverrideHost           string `json:"overrideHost,omitempty,omitzero"`
+	Protocol               string `json:"protocol"`
+	ApplicationEndpoint    string `json:"applicationEndpoint,omitempty,omitzero"`
+	DialAttemptDestination string `json:"dialAttemptDestination,omitempty,omitzero"`
+}
 type NativeTargetGuard struct {
 	Kind   string   `json:"kind"`
 	Fields []string `json:"fields,omitempty,omitzero"`
 }
 type NativeTargetSelector struct {
 	NodeID string `json:"nodeId"`
-}
-type NativeTransparentTransportFacts struct {
-	CaptureSourceID     string `json:"captureSourceId,omitempty,omitzero"`
-	TunnelID            string `json:"tunnelId"`
-	NativeConnectionID  string `json:"nativeConnectionId,omitempty,omitzero"`
-	OriginalDestination string `json:"originalDestination"`
-	DialDestination     string `json:"dialDestination"`
-	ServerName          string `json:"serverName,omitempty,omitzero"`
-	HttpAuthority       string `json:"httpAuthority"`
-	OverrideHost        string `json:"overrideHost,omitempty,omitzero"`
-	Protocol            string `json:"protocol"`
 }
 type NativeWaitRequest struct {
 	Selector  Selector `json:"selector,omitempty,omitzero"`
@@ -2741,28 +2936,32 @@ type NetworkCaptureAuthorityScope struct {
 	Authority            NetworkCaptureAuthority `json:"authority"`
 }
 type NetworkCaptureAuthorizeParams struct {
-	SessionID          string `json:"sessionId"`
-	ExpectedGeneration string `json:"expectedGeneration"`
-	ScopeHash          string `json:"scopeHash"`
+	SessionID             string `json:"sessionId"`
+	ExpectedGeneration    string `json:"expectedGeneration"`
+	ScopeHash             string `json:"scopeHash"`
+	ConfigurationPlanHash string `json:"configurationPlanHash,omitempty,omitzero"`
 }
 type NetworkCaptureCarrier struct {
-	CarrierID            string                    `json:"carrierId"`
-	WorkspaceID          string                    `json:"workspaceId"`
-	BindingID            string                    `json:"bindingId"`
-	HostAddress          string                    `json:"hostAddress"`
-	DeviceAddress        string                    `json:"deviceAddress,omitempty,omitzero"`
-	RouteID              string                    `json:"routeId,omitempty,omitzero"`
-	ResourceID           string                    `json:"resourceId"`
-	Kind                 string                    `json:"kind"`
-	PlatformIdentityRef  string                    `json:"platformIdentityRef"`
-	DebugTarget          string                    `json:"debugTarget"`
-	BootIdentity         string                    `json:"bootIdentity"`
-	ConnectionGeneration string                    `json:"connectionGeneration"`
-	CreatedAt            string                    `json:"createdAt"`
-	Owner                NativeNetworkCaptureOwner `json:"owner"`
-	RunID                string                    `json:"runId,omitempty,omitzero"`
-	AttemptID            string                    `json:"attemptId,omitempty,omitzero"`
-	State                string                    `json:"state"`
+	CarrierID            string                     `json:"carrierId"`
+	WorkspaceID          string                     `json:"workspaceId"`
+	BindingID            string                     `json:"bindingId"`
+	HostAddress          string                     `json:"hostAddress"`
+	DeviceAddress        string                     `json:"deviceAddress,omitempty,omitzero"`
+	RouteID              string                     `json:"routeId,omitempty,omitzero"`
+	ResourceID           string                     `json:"resourceId"`
+	Kind                 string                     `json:"kind"`
+	PlatformIdentityRef  string                     `json:"platformIdentityRef"`
+	DebugTarget          string                     `json:"debugTarget"`
+	BootIdentity         string                     `json:"bootIdentity"`
+	ConnectionGeneration string                     `json:"connectionGeneration"`
+	CreatedAt            string                     `json:"createdAt"`
+	Owner                NativeNetworkCaptureOwner  `json:"owner"`
+	RunID                string                     `json:"runId,omitempty,omitzero"`
+	AttemptID            string                     `json:"attemptId,omitempty,omitzero"`
+	State                string                     `json:"state"`
+	IosPacketTunnelTLS   *IOSPacketTunnelCarrierTLS `json:"iosPacketTunnelTLS,omitempty,omitzero"`
+	EngineIdentity       string                     `json:"engineIdentity,omitempty,omitzero"`
+	TransportKind        string                     `json:"transportKind,omitempty,omitzero"`
 }
 type NetworkCaptureDecode struct {
 	Format                 string            `json:"format"`
@@ -2773,41 +2972,45 @@ type NetworkCaptureDecode struct {
 	SchemaDescriptorBase64 string            `json:"schemaDescriptorBase64,omitempty,omitzero"`
 }
 type NetworkCaptureEnvironment struct {
-	Platform               string                      `json:"platform"`
-	RequestedScopes        []string                    `json:"requestedScopes"`
-	HostProxy              IOSProxySnapshot            `json:"hostProxy,omitempty,omitzero"`
-	Limitations            []string                    `json:"limitations"`
-	CaptureMode            string                      `json:"captureMode"`
-	CaptureAvailable       bool                        `json:"captureAvailable"`
-	ProxyEndpoint          NetworkCaptureProxyEndpoint `json:"proxyEndpoint,omitempty,omitzero"`
-	ManualSteps            []string                    `json:"manualSteps,omitempty,omitzero"`
-	HostRouteAvailable     bool                        `json:"hostRouteAvailable"`
-	CaptureErrorCode       string                      `json:"captureErrorCode,omitempty,omitzero"`
-	ExplicitProxyAvailable bool                        `json:"explicitProxyAvailable"`
+	Platform               string           `json:"platform"`
+	RequestedScopes        []string         `json:"requestedScopes"`
+	HostProxy              IOSProxySnapshot `json:"hostProxy,omitempty,omitzero"`
+	Limitations            []string         `json:"limitations"`
+	CaptureMode            string           `json:"captureMode"`
+	CaptureAvailable       bool             `json:"captureAvailable"`
+	HostRouteAvailable     bool             `json:"hostRouteAvailable"`
+	CaptureErrorCode       string           `json:"captureErrorCode,omitempty,omitzero"`
+	ExplicitProxyAvailable bool             `json:"explicitProxyAvailable"`
 }
 type NetworkCaptureFacts struct {
-	Platform              string                         `json:"platform"`
-	ConfiguredScope       NetworkCaptureScope            `json:"configuredScope,omitempty,omitzero"`
-	SourceStrength        string                         `json:"sourceStrength"`
-	Permission            string                         `json:"permission"`
-	ProxyVerified         bool                           `json:"proxyVerified"`
-	TrustVerified         bool                           `json:"trustVerified"`
-	AppTlsVerified        bool                           `json:"appTlsVerified"`
-	RestoreVerified       bool                           `json:"restoreVerified"`
-	EvidenceRefs          []string                       `json:"evidenceRefs"`
-	ResourceIDs           []string                       `json:"resourceIds"`
-	NativeCaptureID       string                         `json:"nativeCaptureId,omitempty,omitzero"`
-	IosSimulatorCaptureID string                         `json:"iosSimulatorCaptureId,omitempty,omitzero"`
-	IosPlanID             string                         `json:"iosPlanId,omitempty,omitzero"`
-	ErrorCode             string                         `json:"errorCode,omitempty,omitzero"`
-	CarrierID             string                         `json:"carrierId,omitempty,omitzero"`
-	AdmissionProof        *CaptureAdmissionProof         `json:"admissionProof,omitempty,omitzero"`
-	SystemConsent         *CaptureSystemConsent          `json:"systemConsent,omitempty,omitzero"`
-	SourceTermination     *CaptureSourceTerminationProof `json:"sourceTermination,omitempty,omitzero"`
-	ProxyAttachmentID     string                         `json:"proxyAttachmentId,omitempty,omitzero"`
-	HostRouteID           string                         `json:"hostRouteId,omitempty,omitzero"`
-	HostRouteAttachmentID string                         `json:"hostRouteAttachmentId,omitempty,omitzero"`
-	TrafficVerified       bool                           `json:"trafficVerified"`
+	Platform                            string                                  `json:"platform"`
+	ConfiguredScope                     NetworkCaptureScope                     `json:"configuredScope,omitempty,omitzero"`
+	SourceStrength                      string                                  `json:"sourceStrength"`
+	Permission                          string                                  `json:"permission"`
+	ProxyVerified                       bool                                    `json:"proxyVerified"`
+	TrustVerified                       bool                                    `json:"trustVerified"`
+	AppTlsVerified                      bool                                    `json:"appTlsVerified"`
+	RestoreVerified                     bool                                    `json:"restoreVerified"`
+	EvidenceRefs                        []string                                `json:"evidenceRefs"`
+	ResourceIDs                         []string                                `json:"resourceIds"`
+	NativeCaptureID                     string                                  `json:"nativeCaptureId,omitempty,omitzero"`
+	HostCaptureID                       string                                  `json:"hostCaptureId,omitempty,omitzero"`
+	IosPlanID                           string                                  `json:"iosPlanId,omitempty,omitzero"`
+	ErrorCode                           string                                  `json:"errorCode,omitempty,omitzero"`
+	CarrierID                           string                                  `json:"carrierId,omitempty,omitzero"`
+	AdmissionProof                      *CaptureAdmissionProof                  `json:"admissionProof,omitempty,omitzero"`
+	SystemConsent                       *CaptureSystemConsent                   `json:"systemConsent,omitempty,omitzero"`
+	SourceTermination                   *CaptureSourceTerminationProof          `json:"sourceTermination,omitempty,omitzero"`
+	HostRouteID                         string                                  `json:"hostRouteId,omitempty,omitzero"`
+	HostRouteAttachmentID               string                                  `json:"hostRouteAttachmentId,omitempty,omitzero"`
+	TrafficVerified                     bool                                    `json:"trafficVerified"`
+	IosConfiguration                    *IOSNetworkConfiguration                `json:"iosConfiguration,omitempty,omitzero"`
+	HostProxyConfiguration              *IOSProxyPreparation                    `json:"hostProxyConfiguration,omitempty,omitzero"`
+	IosPacketTunnelPlan                 *IOSPacketTunnelPlan                    `json:"iosPacketTunnelPlan,omitempty,omitzero"`
+	IosPacketTunnel                     *IOSPacketTunnelSourceFacts             `json:"iosPacketTunnel,omitempty,omitzero"`
+	IosPacketTunnelPlanHash             string                                  `json:"iosPacketTunnelPlanHash,omitempty,omitzero"`
+	IosPacketTunnelConfigurationLease   *IOSPacketTunnelConfigurationLeaseFacts `json:"iosPacketTunnelConfigurationLease,omitempty,omitzero"`
+	IosPacketTunnelConfigurationRestore *NativeIOSConfigurationRestoreResult    `json:"iosPacketTunnelConfigurationRestore,omitempty,omitzero"`
 }
 type NetworkCaptureGrant struct {
 	Scope      NetworkCaptureAuthorityScope `json:"scope"`
@@ -2833,11 +3036,6 @@ type NetworkCapturePrepareParams struct {
 	CaptureScope       NetworkCaptureScope     `json:"captureScope"`
 	ServiceIDs         []string                `json:"serviceIds"`
 	Authority          NetworkCaptureAuthority `json:"authority"`
-}
-type NetworkCaptureProxyEndpoint struct {
-	HostAddress   string `json:"hostAddress"`
-	DeviceAddress string `json:"deviceAddress"`
-	RouteID       string `json:"routeId"`
 }
 type NetworkCaptureScope struct {
 	Kind        string   `json:"kind"`
@@ -4369,9 +4567,9 @@ var Methods = map[string]MethodInfo{
 	"evidence.read":                      {"view", false, false, "required", "", "vilox_trace", "view", "evidence.read through the authoritative Vilox Engine.", "rpc", false},
 	"network.status":                     {"view", false, false, "required", "net capture status", "vilox_net_capture", "view", "network.status through the authoritative Vilox Engine.", "rpc", false},
 	"network.flows":                      {"view", false, false, "required", "net capture flows", "vilox_net_capture", "view", "network.flows through the authoritative Vilox Engine.", "rpc", false},
-	"network.open":                       {"network.manual", true, false, "required", "net capture start", "vilox_net_capture", "network", "Open one independent capture/Mock listener. Device association is optional; an explicit device is required for a prepared device route.", "rpc", false},
+	"network.open":                       {"network.manual", true, false, "required", "net capture start", "vilox_net_capture", "network", "Open one independent capture/Mock listener. With automatic:true, resolve the selected prepared device topology and addresses without manual IP entry; no system proxy or capture scope is changed by opening the listener. Explicit address mode also supports computer clients.", "rpc", false},
 	"network.apply":                      {"network.manual", true, false, "required", "net mock apply", "vilox_net_mock", "network", "network.apply through the authoritative Vilox Engine.", "rpc", false},
-	"network.close":                      {"network.manual", true, false, "required", "net capture close", "vilox_net_capture", "network", "Close the owned network session. Optional sourceTermination requires a human principal, retires only the exact owned capture/control source, and preserves original uncertain operation history.", "rpc", false},
+	"network.close":                      {"network.manual", true, false, "required", "net capture close", "vilox_net_capture", "network", "Close the owned network session. Optional sourceTermination requires a human principal, retires only the exact owned capture/control source, and preserves original uncertain operation history.", "caller", false},
 	"network.ca":                         {"network.manual", false, false, "required", "net capture ca", "vilox_net_capture", "network", "network.ca through the authoritative Vilox Engine.", "rpc", false},
 	"network.snapshot":                   {"network.manual", true, false, "required", "net capture snapshot", "vilox_net_capture", "network", "network.snapshot through the authoritative Vilox Engine.", "rpc", false},
 	"policy.get":                         {"view", false, false, "required", "config policy", "vilox_config", "view", "policy.get through the authoritative Vilox Engine.", "rpc", false},
@@ -4476,12 +4674,12 @@ var Methods = map[string]MethodInfo{
 	"network.decodeStream.open":          {"network.manual", true, false, "required", "net capture stream open", "vilox_net_capture", "network", "Version-pinned, principal-owned incremental decoding of immutable Flow evidence. Source completeness and actual process retirement are independent facts.", "caller", false},
 	"network.decodeStream.read":          {"view", false, false, "required", "net capture stream read", "vilox_net_capture", "view", "Version-pinned, principal-owned incremental decoding of immutable Flow evidence. Source completeness and actual process retirement are independent facts.", "caller", false},
 	"network.decodeStream.close":         {"network.manual", true, false, "required", "net capture stream close", "vilox_net_capture", "network", "Version-pinned, principal-owned incremental decoding of immutable Flow evidence. Source completeness and actual process retirement are independent facts.", "caller", false},
-	"device.executorReplacement.plan":    {"policy.admin", true, false, "required", "agent replacement-plan", "", "", "Freeze the exact Android executor replacement scope and validate the replacement APK without retiring it.", "rpc", false},
-	"device.executorReplacement.execute": {"policy.admin", true, true, "required", "agent replace", "", "", "Explicitly retire this plan's executor package, close original resources, and prepare the frozen replacement. Unknown uninstall is never replayed.", "rpc", true},
-	"device.executorReplacement.get":     {"policy.admin", true, false, "required", "agent replacement-status", "", "", "Read back only the original replacement transaction and its recorded preparation; never repeat uninstall or install.", "rpc", false},
-	"network.prepare":                    {"network.manual", true, false, "required", "net capture prepare", "vilox_net_capture", "network", "Prepare capture resources and an exact manual or frozen-Run authority scope. No product/system approval is inferred.", "rpc", false},
-	"network.authorize":                  {"network.manual", true, true, "required", "net capture authorize", "", "", "Approve this exact Session scope once and request necessary system permission. Unknown original operations are queried, never replayed.", "rpc", false},
-	"network.verify":                     {"network.manual", true, false, "required", "net capture verify", "vilox_net_capture", "network", "Read current platform permission/configuration and reconcile original operations for this Session.", "rpc", false},
+	"device.executorReplacement.plan":    {"policy.admin", true, false, "required", "agent replacement-plan", "", "", "Freeze the exact dedicated Agent replacement scope and validate the explicit Android APK or Harmony main/test HAP pair without retiring or uninstalling it.", "rpc", false},
+	"device.executorReplacement.execute": {"policy.admin", true, true, "required", "agent replace", "", "", "Explicitly retire this plan's dedicated Agent package and discard its private data, prove source/package absence, close only covered resources, and prepare the frozen Android APK or Harmony HAP pair. Unknown stop or uninstall is never replayed.", "rpc", true},
+	"device.executorReplacement.get":     {"policy.admin", true, false, "required", "agent replacement-status", "", "", "Read back only the original dedicated Agent replacement transaction, both applicable artifact identities and its recorded preparation; never repeat stop, uninstall or install.", "rpc", false},
+	"network.prepare":                    {"network.manual", true, false, "required", "net capture prepare", "vilox_net_capture", "network", "Prepare capture resources and an exact manual or frozen-Run authority scope. No product/system approval is inferred.", "caller", false},
+	"network.authorize":                  {"network.manual", true, true, "required", "net capture authorize", "", "", "Approve this exact Session scope once and request necessary system permission. Initial iOS PacketTunnel approval requires review of the complete non-secret facts.iosPacketTunnelPlan and exact configurationPlanHash, including its stable authorization policy and capture CA. Same-policy endpoint/nonce derivation remains limited to the original owning Engine/session/binding and frozen definition CAS; source/policy changes require new approval. Shared-Mac-host system-proxy approval retains its own inspected configuration plan. Unknown original operations are queried, never replayed.", "caller", false},
+	"network.verify":                     {"network.manual", true, false, "required", "net capture verify", "vilox_net_capture", "network", "Read current platform permission/configuration and reconcile original operations for this Session.", "caller", false},
 	"network.materials":                  {"view", false, false, "required", "net capture materials", "vilox_net_capture", "view", "Read certificate/profile/manual instructions for this Session. Artifacts never prove device trust or App TLS acceptance.", "rpc", false},
 	"network.environment":                {"view", false, false, "required", "net capture environment", "vilox_net_capture", "view", "Read current capture preparation facts and supported requested scopes; host proxy service UUIDs are live facts, not a capture lifecycle.", "rpc", false},
 	"explore.prepare":                    {"run", true, false, "required", "explore prepare", "vilox_explore", "run", "Freeze an exact exploration definition and device selection before model decisions or device inputs. The returned hash can be authorized by a NetworkSession.", "rpc", false},
@@ -4505,4 +4703,4 @@ var Methods = map[string]MethodInfo{
 	"device.connection.switchWireless":   {"control.manual", true, true, "required", "devices connection switch-wireless", "", "", "Switch an already prepared Android or Harmony native execution session to an explicitly supplied network carrier while preserving its native identity, ownership, closure obligations and unknown-input fence. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "0902160e73d38f8633d8c5a00840226a36864fab1e73c63ba6555b2fbcb6e82e", "ios": "6bf9ce5dc2c49415b68ac000ef0c88009380abe726deb606fc2f7f4128152ff3", "harmony": "d2be3b53c68460ba59f9a043b1a84fa8736463fabe5b7f5899c6dde1eb7ea026"}
+var NativeSourceHashes = map[string]string{"android": "37cb8f5fd24772c3c8faab8283d9e8861f91954d4f19ade4eebac5414642aeba", "ios": "61ea02e8d3a1071f42bf93db3caaa1ba6161da5eb828a6c5621690627aeb4de8", "harmony": "c98fa133872e92e6d070aa4eb9985dcb476c16ca50f34147aa3ad346e3531565"}

@@ -65,6 +65,21 @@ func (a *Authority) Observe(ctx context.Context, workspace, hold string, project
 	if e = providers.ValidateObservation(native, d); e != nil {
 		return contracts.Observation{}, &observationError{"OBSERVATION_NATIVE_VALIDATION_FAILED", e}
 	}
+	// Preparing an OS configuration App does not grant ordinary manual/Run
+	// readers access to it. Only the private phase policy may add that scope;
+	// an explicit existing workspace allowance keeps its original meaning.
+	var systemScopeGuards []store.Doc
+	if containsString(providers.SystemConfigurationApps(d.Platform), native.AppContext) {
+		policy, err := a.inputPolicy(ctx, workspace, "", h)
+		if err != nil {
+			return contracts.Observation{}, err
+		}
+		if native.AppContext != policy.workspace.Apps[d.Platform] && !containsString(policy.workspace.AllowedApps[d.Platform], native.AppContext) {
+			return contracts.Observation{}, errNativeAppOutOfScope
+		}
+		systemScopeGuards = append(systemScopeGuards, policy.guards...)
+		systemScopeGuards = append(systemScopeGuards, store.Doc{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &policy.revision, ReadOnly: true})
+	}
 	capture := &evidence.Capture{Tree: native.Tree, Screenshot: native.Screenshot, Platform: d.Platform, AppContext: native.AppContext, CaptureSeq: native.CaptureSeq}
 	var tree, shot contracts.EvidenceItem
 	items := []*contracts.EvidenceItem{}
@@ -119,7 +134,8 @@ func (a *Authority) Observe(ctx context.Context, workspace, hold string, project
 	// The observation and retention-reference revision commit before the
 	// publication pins release. Its live hold now retains both captures until
 	// the attempt receives the references or the manual session closes.
-	docs := make([]store.Doc, 0, len(items)+1)
+	docs := make([]store.Doc, 0, len(items)+1+len(systemScopeGuards))
+	docs = append(docs, systemScopeGuards...)
 	events := make([]store.EventData, 0, len(items)+1)
 	for _, item := range items {
 		docs = append(docs, store.Doc{Kind: "evidence", ID: item.EvidenceID, Workspace: workspace, Value: *item})

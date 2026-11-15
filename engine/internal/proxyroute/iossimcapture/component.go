@@ -1,4 +1,4 @@
-// Package iossimcapture owns the explicitly configured, signed macOS transparent
+// Package iossimcapture owns the explicitly configured, signed macOS per-app
 // proxy component. It never substitutes launch environment proxy variables or
 // changes shared Mac proxy preferences.
 package iossimcapture
@@ -25,15 +25,31 @@ var sources embed.FS
 
 const ProviderID = "dev.vilox.simulatorcapture.provider"
 
-// Installed by the standard plugin runtime installer as one managed companion.
-const ManagedApplication = "/Applications/Vilox Simulator Capture.app"
+// Capture is hosted only by the product application, independent of its UI.
+const ManagedApplication = "/Applications/Vilox Studio.app"
+const HostID = "dev.vilox.studio"
+const HostMode = "--capture-component"
+const HostReceipt = "Contents/Resources/ios-simulator-capture.json"
 const SetupRequired = "IOS_SIMULATOR_CAPTURE_COMPONENT_SETUP_REQUIRED"
 
 var ErrConfigurationPresent = errors.New("IOS_SIMULATOR_CAPTURE_CONFIGURATION_ABSENCE_UNCONFIRMED")
 
+// VMProcess is a frozen host process proof; adapters convert platform facts.
+type VMProcess struct {
+	InstanceID     string `json:"instanceID"`
+	DebugTarget    string `json:"debugTarget"`
+	HostBoot       string `json:"hostBoot"`
+	PID            int    `json:"pid"`
+	UID            int    `json:"uid"`
+	StartSeconds   uint64 `json:"startSeconds"`
+	StartMicros    uint64 `json:"startMicros"`
+	ExecutablePath string `json:"executablePath"`
+}
 type Target struct {
-	SimulatorID string   `json:"simulatorID"`
-	AppIDs      []string `json:"appIDs"`
+	Kind        string     `json:"kind"`
+	SimulatorID string     `json:"simulatorID,omitempty"`
+	AppIDs      []string   `json:"appIDs,omitempty"`
+	VMProcess   *VMProcess `json:"vmProcess,omitempty"`
 }
 type Configuration struct {
 	IngressToken string   `json:"ingressToken,omitempty"`
@@ -44,15 +60,90 @@ type Configuration struct {
 	ProxyPort    uint16   `json:"proxyPort"`
 	Targets      []Target `json:"targets"`
 }
+type RegistryIdentity struct {
+	RegistryID       string `json:"registryID"`
+	RegistryEpoch    string `json:"registryEpoch"`
+	ProviderEpoch    string `json:"providerEpoch"`
+	RegistryRevision uint64 `json:"registryRevision"`
+}
+type RegistryRequest struct {
+	Action            string           `json:"action"`
+	OperationID       string           `json:"operationID"`
+	Registry          RegistryIdentity `json:"registry"`
+	Configuration     *Configuration   `json:"configuration,omitempty"`
+	SessionID         string           `json:"sessionID"`
+	CaptureID         string           `json:"captureID"`
+	Generation        string           `json:"generation"`
+	ConfigurationHash string           `json:"configurationHash"`
+	After             uint64           `json:"after"`
+	HighWatermark     uint64           `json:"highWatermark"`
+	JournalID         string           `json:"journalID"`
+	Bootstrap         bool             `json:"bootstrap"`
+}
+
+// ConfigurationIdentity agrees with Swift's sorted-key, unescaped JSON. The
+// secret contributes to identity but is never included in public readback.
+func ConfigurationIdentity(configuration Configuration) string {
+	data, _ := json.Marshal(configuration)
+	var value any
+	_ = json.Unmarshal(data, &value)
+	var canonical bytes.Buffer
+	encoder := json.NewEncoder(&canonical)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(value)
+	hash := sha256.Sum256(bytes.TrimSuffix(canonical.Bytes(), []byte("\n")))
+	return hex.EncodeToString(hash[:])
+}
+
+func (r RegistryRequest) validate() error {
+	if r.Registry.RegistryID == "" || r.Registry.RegistryEpoch == "" {
+		return errors.New("HOST_CAPTURE_REGISTRY_IDENTITY_REQUIRED")
+	}
+	switch r.Action {
+	case "add", "drain", "stop", "remove", "shutdown", "status", "operation-status":
+	default:
+		return errors.New("HOST_CAPTURE_REGISTRY_ACTION_INVALID")
+	}
+	if r.Action != "status" && r.OperationID == "" {
+		return errors.New("HOST_CAPTURE_REGISTRY_OPERATION_REQUIRED")
+	}
+	if r.Action == "add" {
+		if r.Configuration == nil || ConfigurationIdentity(*r.Configuration) != r.ConfigurationHash || r.Configuration.SessionID != r.SessionID || r.Configuration.CaptureID != r.CaptureID || r.Configuration.Generation != r.Generation {
+			return errors.New("HOST_CAPTURE_REGISTRY_ENTRY_CHANGED")
+		}
+	} else if r.Configuration != nil {
+		return errors.New("HOST_CAPTURE_REGISTRY_CONFIGURATION_NOT_ALLOWED")
+	}
+	if r.Bootstrap && (r.Action != "add" || r.Registry.ProviderEpoch != "" || r.Registry.RegistryRevision != 0) {
+		return errors.New("HOST_CAPTURE_REGISTRY_BOOTSTRAP_INVALID")
+	}
+	return nil
+}
+
 type Event struct {
-	Sequence uint64 `json:"sequence"`
-	Data     map[string]any
+	Sequence       uint64 `json:"sequence"`
+	Data           map[string]any
+	wireData       json.RawMessage
+	parsedSequence uint64
+}
+
+// Data is the complete native event object. Retain that wire object when a
+// Status is persisted; wrapping it in Data again would change it on every read.
+func (e Event) MarshalJSON() ([]byte, error) {
+	if len(e.wireData) == 0 {
+		return nil, errors.New("HOST_CAPTURE_EVENT_WIRE_REQUIRED")
+	}
+	if e.Sequence != e.parsedSequence {
+		return nil, errors.New("HOST_CAPTURE_EVENT_SEQUENCE_CHANGED")
+	}
+	return e.wireData, nil
 }
 
 func (e *Event) UnmarshalJSON(raw []byte) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
-	if err := decoder.Decode(&e.Data); err != nil {
+	var data map[string]any
+	if err := decoder.Decode(&data); err != nil {
 		return err
 	}
 	var header struct {
@@ -61,45 +152,78 @@ func (e *Event) UnmarshalJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &header); err != nil {
 		return err
 	}
-	e.Sequence = header.Sequence
+	*e = Event{Sequence: header.Sequence, Data: data, wireData: append(json.RawMessage(nil), raw...), parsedSequence: header.Sequence}
 	return nil
 }
 
 type ProviderStatus struct {
-	BuildIdentity  string  `json:"buildIdentity"`
-	SessionID      string  `json:"sessionID"`
-	CaptureID      string  `json:"captureID"`
-	Generation     string  `json:"generation"`
-	JournalID      string  `json:"journalID"`
-	ActiveFlows    int     `json:"activeFlows"`
-	Sequence       uint64  `json:"sequence"`
-	After          uint64  `json:"after"`
-	HighWatermark  uint64  `json:"highWatermark"`
-	Through        uint64  `json:"through"`
-	CommittedAfter uint64  `json:"committedAfter"`
-	More           bool    `json:"more"`
-	Draining       bool    `json:"draining"`
-	Drained        bool    `json:"drained"`
-	EventsLost     bool    `json:"eventsLost"`
-	JournalError   string  `json:"journalError"`
-	Events         []Event `json:"events"`
+	Registry          RegistryIdentity `json:"registry"`
+	ConfigurationHash string           `json:"configurationHash"`
+	EntryState        string           `json:"entryState"`
+	CallbacksJoined   bool             `json:"callbacksJoined"`
+	BuildIdentity     string           `json:"buildIdentity"`
+	SessionID         string           `json:"sessionID"`
+	CaptureID         string           `json:"captureID"`
+	Generation        string           `json:"generation"`
+	JournalID         string           `json:"journalID"`
+	ActiveFlows       int              `json:"activeFlows"`
+	Sequence          uint64           `json:"sequence"`
+	After             uint64           `json:"after"`
+	HighWatermark     uint64           `json:"highWatermark"`
+	Through           uint64           `json:"through"`
+	CommittedAfter    uint64           `json:"committedAfter"`
+	More              bool             `json:"more"`
+	Draining          bool             `json:"draining"`
+	Drained           bool             `json:"drained"`
+	EventsLost        bool             `json:"eventsLost"`
+	JournalError      string           `json:"journalError"`
+	Events            []Event          `json:"events"`
 }
 
 type Status struct {
-	configurationObserved  bool
-	BuildIdentity          string          `json:"buildIdentity"`
-	InstalledConfiguration bool            `json:"installedConfiguration"`
-	Enabled                bool            `json:"enabled"`
-	Status                 int             `json:"status"`
-	Configuration          Configuration   `json:"configuration"`
-	Provider               *ProviderStatus `json:"provider"`
-	Properties             []struct {
+	Registry                    RegistryIdentity `json:"registry"`
+	EntryPresent                bool             `json:"entryPresent"`
+	EntryState                  string           `json:"entryState"`
+	ConfigurationHash           string           `json:"configurationHash"`
+	OperationID                 string           `json:"operationID"`
+	OperationAction             string           `json:"operationAction"`
+	OperationState              string           `json:"operationState"`
+	Removed                     bool             `json:"removed"`
+	EntryTerminal               *ProviderStatus  `json:"entryTerminal"`
+	EntryCount                  int              `json:"entryCount"`
+	ErrorCode                   string           `json:"errorCode"`
+	configurationObserved       bool
+	configurationStateObserved  bool
+	BuildIdentity               string           `json:"buildIdentity"`
+	InstalledConfiguration      bool             `json:"installedConfiguration"`
+	Enabled                     bool             `json:"enabled"`
+	Status                      int              `json:"status"`
+	RoutingMethod               string           `json:"routingMethod"`
+	SourceScopeVerified         bool             `json:"sourceScopeVerified"`
+	ConfigurationState          string           `json:"configurationState,omitempty"`
+	ManagementConfigurationHash string           `json:"managementConfigurationHash,omitempty"`
+	RetiredRegistry             *RetiredRegistry `json:"retiredRegistry,omitempty"`
+	Configuration               Configuration    `json:"configuration"`
+	Provider                    *ProviderStatus  `json:"provider"`
+	Properties                  []struct {
 		BundleID         string `json:"bundleID"`
 		Enabled          bool   `json:"enabled"`
 		AwaitingApproval bool   `json:"awaitingUserApproval"`
 	} `json:"properties"`
 	Result    string `json:"result"`
 	Completed bool   `json:"completed"`
+}
+
+type RegistryConfiguration struct {
+	RegistryID        string `json:"registryID"`
+	RegistryEpoch     string `json:"registryEpoch"`
+	HostBoot          string `json:"hostBoot"`
+	ComponentIdentity string `json:"componentIdentity"`
+}
+type RetiredRegistry struct {
+	Configuration RegistryConfiguration `json:"configuration"`
+	Registry      RegistryIdentity      `json:"registry"`
+	OperationID   string                `json:"operationID"`
 }
 
 func (s *Status) UnmarshalJSON(data []byte) error {
@@ -110,13 +234,49 @@ func (s *Status) UnmarshalJSON(data []byte) error {
 	}
 	var presence struct {
 		InstalledConfiguration *bool `json:"installedConfiguration"`
+		Enabled                *bool `json:"enabled"`
+		Status                 *int  `json:"status"`
 	}
 	if err := json.Unmarshal(data, &presence); err != nil {
 		return err
 	}
 	*s = Status(value)
 	s.configurationObserved = presence.InstalledConfiguration != nil
+	s.configurationStateObserved = presence.Enabled != nil && presence.Status != nil
 	return nil
+}
+
+// A retained manager is inert only after the controller's original zero-entry
+// shutdown, disconnect, save and exact typed readback. It is not a drain proof.
+func (s Status) ConfigurationInactive(buildIdentity string) bool {
+	if !s.configurationObserved || s.BuildIdentity != buildIdentity || s.Provider != nil {
+		return false
+	}
+	if !s.InstalledConfiguration {
+		return true
+	}
+	retired := s.RetiredRegistry
+	return s.configurationStateObserved && !s.Enabled && (s.Status == 0 || s.Status == 1) && s.ConfigurationState == "inactive" &&
+		s.SourceScopeVerified && s.RoutingMethod == "transparent" && len(s.ManagementConfigurationHash) == 64 && retired != nil &&
+		retired.OperationID != "" && retired.Registry.RegistryID != "" && retired.Registry.RegistryEpoch != "" && retired.Registry.ProviderEpoch != "" &&
+		retired.Configuration.RegistryID == retired.Registry.RegistryID && retired.Configuration.RegistryEpoch == retired.Registry.RegistryEpoch &&
+		retired.Configuration.HostBoot != "" && len(retired.Configuration.ComponentIdentity) == 64
+}
+
+// Unlike ObserveConfigurationAbsent, this accepts an installation-owned inert
+// manager. Callers still prove original writers, Provider exit and bridge join.
+func (c Component) ObserveConfigurationInactive(ctx context.Context) (Status, error) {
+	status, err := c.Run(ctx, nil, "status")
+	if err != nil {
+		return status, err
+	}
+	if status.ConfigurationInactive(c.Identity) {
+		return status, nil
+	}
+	if status.InstalledConfiguration && status.ConfigurationState == "active" {
+		return status, ErrConfigurationPresent
+	}
+	return status, errors.New("IOS_SIMULATOR_CAPTURE_CONFIGURATION_ABSENCE_UNCONFIRMED")
 }
 
 // This is a global preferences observation by the current signed component,
@@ -172,13 +332,13 @@ func Resolve(ctx context.Context) (Component, error) {
 		return Component{}, errors.New(SetupRequired)
 	}
 	app = filepath.Clean(app)
-	data, err := os.ReadFile(filepath.Join(app, "Contents/Resources/build.json"))
+	data, err := os.ReadFile(filepath.Join(app, HostReceipt))
 	if err != nil {
 		return Component{}, fmt.Errorf("%s: %w", SetupRequired, err)
 	}
 	var manifest struct {
 		BuildIdentity string `json:"buildIdentity"`
-		Signed        bool   `json:"signedWithProvisioningProfiles"`
+		Signed        bool   `json:"hostSignedWithProvisioningProfile"`
 	}
 	if err = json.Unmarshal(data, &manifest); err != nil {
 		return Component{}, err
@@ -197,26 +357,59 @@ func Resolve(ctx context.Context) (Component, error) {
 			return Component{}, fmt.Errorf("%s: profile required: %w", SetupRequired, err)
 		}
 	}
-	return Component{App: app, Executable: filepath.Join(app, "Contents/MacOS/ViloxSimulatorCapture"), Identity: manifest.BuildIdentity}, nil
+	raw, err := exec.CommandContext(ctx, "/usr/bin/plutil", "-extract", "CFBundleIdentifier", "raw", "-o", "-", filepath.Join(app, "Contents/Info.plist")).Output()
+	if err != nil || strings.TrimSpace(string(raw)) != HostID {
+		return Component{}, errors.New("IOS_SIMULATOR_CAPTURE_HOST_IDENTITY_INVALID")
+	}
+	raw, err = exec.CommandContext(ctx, "/usr/bin/plutil", "-extract", "CFBundleExecutable", "raw", "-o", "-", filepath.Join(app, "Contents/Info.plist")).Output()
+	executable := strings.TrimSpace(string(raw))
+	if err != nil || executable == "" || filepath.Base(executable) != executable {
+		return Component{}, errors.New("IOS_SIMULATOR_CAPTURE_HOST_IDENTITY_INVALID")
+	}
+	return Component{App: app, Executable: filepath.Join(app, "Contents/MacOS", executable), Identity: manifest.BuildIdentity}, nil
 }
 
 // Run is one canonical invocation. Effectful callers persist their intent first;
 // timeout/cancellation cannot be interpreted as no side effect or permission to
 // replay the operation. The caller reconciles through read-only status.
 func (c Component) Run(ctx context.Context, input *Configuration, args ...string) (Status, error) {
+	if input != nil || len(args) != 1 {
+		return Status{}, errors.New("HOST_CAPTURE_REGISTRY_OPERATION_REQUIRED")
+	}
+	switch args[0] {
+	case "status", "activation-status", "activate", "deactivate":
+	default:
+		return Status{}, errors.New("HOST_CAPTURE_REGISTRY_OPERATION_REQUIRED")
+	}
+	return c.runCommand(ctx, nil, args...)
+}
+
+// Reads only the exact entry/original operation. All source mutations use the
+// supervised RegistryOperation child and its pre-dispatch durable admission.
+func (c Component) RunRegistry(ctx context.Context, request RegistryRequest) (Status, error) {
+	if err := request.validate(); err != nil {
+		return Status{}, err
+	}
+	if request.Action != "status" && request.Action != "operation-status" {
+		return Status{}, errors.New("HOST_CAPTURE_REGISTRY_READ_ONLY_ACTION_REQUIRED")
+	}
+	data, err := json.Marshal(request)
+	if err != nil {
+		return Status{}, err
+	}
+	return c.runCommand(ctx, data, "registry-read")
+}
+
+func (c Component) runCommand(ctx context.Context, input []byte, args ...string) (Status, error) {
 	if err := c.validate(ctx); err != nil {
 		return Status{}, err
 	}
 
 	timeout, cancel := context.WithTimeout(context.WithoutCancel(ctx), 40*time.Second)
 	defer cancel()
-	command := exec.CommandContext(timeout, c.Executable, args...)
+	command := exec.CommandContext(timeout, c.Executable, append([]string{HostMode}, args...)...)
 	if input != nil {
-		data, err := json.Marshal(input)
-		if err != nil {
-			return Status{}, err
-		}
-		command.Stdin = bytes.NewReader(data)
+		command.Stdin = bytes.NewReader(input)
 	}
 	data, err := command.Output()
 	var status Status
@@ -225,6 +418,9 @@ func (c Component) Run(ctx context.Context, input *Configuration, args ...string
 		if decodeErr := json.Unmarshal(lines[len(lines)-1], &status); decodeErr != nil {
 			return status, errors.Join(err, decodeErr)
 		}
+	}
+	if status.ErrorCode != "" {
+		return status, errors.New(status.ErrorCode)
 	}
 	if status.Result == "system_approval_required" {
 		return status, errors.New("IOS_SIMULATOR_CAPTURE_SYSTEM_APPROVAL_REQUIRED")
@@ -238,17 +434,20 @@ func (c Component) Run(ctx context.Context, input *Configuration, args ...string
 	if status.BuildIdentity != "" && status.BuildIdentity != c.Identity {
 		return status, errors.New("IOS_SIMULATOR_CAPTURE_COMPONENT_BUILD_MISMATCH")
 	}
+	if status.InstalledConfiguration && (!status.SourceScopeVerified || status.RoutingMethod != "transparent") {
+		return status, errors.New("IOS_SIMULATOR_CAPTURE_SOURCE_SCOPE_UNCONFIRMED")
+	}
 	return status, nil
 }
 
 func (c Component) validate(ctx context.Context) error {
-	manifestData, validateErr := os.ReadFile(filepath.Join(c.App, "Contents/Resources/build.json"))
+	manifestData, validateErr := os.ReadFile(filepath.Join(c.App, HostReceipt))
 	if validateErr != nil {
 		return validateErr
 	}
 	var manifest struct {
 		Identity string `json:"buildIdentity"`
-		Signed   bool   `json:"signedWithProvisioningProfiles"`
+		Signed   bool   `json:"hostSignedWithProvisioningProfile"`
 	}
 	if validateErr = json.Unmarshal(manifestData, &manifest); validateErr != nil {
 		return validateErr

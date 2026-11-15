@@ -11,74 +11,11 @@ import (
 	"time"
 )
 
-// This bundle is installed by this exact preparation and is a dedicated signed
-// runner. No target App, global UiTest daemon, or unrelated process is stopped.
-// Force-stop acknowledgement and exact process inventory are separate facts.
-func (p *Provider) closeOwnedNativeProcess(ctx context.Context, r contracts.PreparationRecord) (string, error) {
-	return p.closeOwnedNativeProcessOn(ctx, r, r.BaseDevice)
-}
-
-func (p *Provider) closeOwnedNativeProcessOn(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) (string, error) {
-	if err := p.validateOwnedNativeSource(ctx, r, carrier); err != nil {
-		return "", err
-	}
-	launcher, err := p.closeNativeSourceLauncher(ctx, r)
-	if err != nil {
-		return "", err
-	}
-	rows, err := p.nativeSourceProcessTable(ctx, carrier)
-	if err != nil {
-		return "", err
-	}
-	if !nativeSourceAppPresent(rows) {
-		// Absence is final only after the original launch was observed and
-		// every host/remote producer which could still launch it has retired.
-		if err := confirmedNativeSourceStartup(r); err != nil {
-			return "", err
-		}
-		if err := p.confirmNativeLaunchersAbsent(ctx, r, carrier, rows); err != nil {
-			return "", err
-		}
-		if providers.BindingString(r, "harmonyUiTestBackend") == "public-api26" {
-			if err := p.confirmPublicUiTestClosed(ctx, r, carrier); err != nil {
-				return "", err
-			}
-		}
-		rows, err = p.nativeSourceProcessTable(ctx, carrier)
-		if err != nil {
-			return "", err
-		}
-		if nativeSourceAppPresent(rows) {
-			return "", errors.New("HARMONY_OWNED_RUNNER_PROCESS_STILL_PRESENT")
-		}
-		if err := p.confirmNativeLaunchersAbsent(ctx, r, carrier, rows); err != nil {
-			return "", err
-		}
-		if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
-			return "", err
-		}
-		return "observed-owned-harmony-source-ended:" + r.PreparationID + ":" + launcher, nil
-	}
-	_, err = p.closeOwnedNativeProcessReceipt(ctx, r, carrier, "", false)
-	if err != nil {
-		return "", err
-	}
-	return "owned-harmony-test-process-closed:" + r.PreparationID, nil
-}
-
 func (p *Provider) TerminatePreparationCaptureSource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device, admit func() error) (providers.SourceTerminationReceipt, error) {
 	if resource.Kind != "harmony_native_process" || resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID || resource.Status == "closed" || admit == nil {
 		return providers.SourceTerminationReceipt{}, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 	}
 	return p.terminateOwnedNativeProcess(ctx, r, carrier, resource.ResourceID, admit)
-}
-
-func (p *Provider) closeOwnedNativeProcessReceipt(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device, sourceID string, observe bool) (providers.SourceTerminationReceipt, error) {
-	receipt, err := p.terminateOwnedNativeProcess(ctx, r, carrier, sourceID, nil)
-	if err != nil {
-		return receipt, err
-	}
-	return p.observeOwnedNativeProcess(ctx, r, carrier, receipt, observe)
 }
 
 func (p *Provider) validateOwnedNativeSource(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) error {
@@ -135,12 +72,12 @@ func (p *Provider) ObservePreparationCaptureSource(ctx context.Context, r contra
 	if resource.Kind != "harmony_native_process" || resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID || receipt.SourceResourceID != resource.ResourceID {
 		return receipt, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 	}
-	return p.observeOwnedNativeProcess(ctx, r, carrier, receipt, true)
+	return p.observeOwnedNativeProcess(ctx, r, carrier, receipt)
 }
 
 // A persisted formal acknowledgement may be observed again after a lost exit
 // read. This path performs no stop and never turns mere absence into an ack.
-func (p *Provider) observeOwnedNativeProcess(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device, receipt providers.SourceTerminationReceipt, observe bool) (providers.SourceTerminationReceipt, error) {
+func (p *Provider) observeOwnedNativeProcess(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device, receipt providers.SourceTerminationReceipt) (providers.SourceTerminationReceipt, error) {
 	if receipt.PreparationID != r.PreparationID || receipt.DeviceID != r.DeviceID || receipt.PlatformIdentityRef != carrier.PlatformIdentityRef || receipt.BootIdentity != carrier.BootIdentity || receipt.BundleID != "dev.vilox.mobile" || strings.ToLower(strings.TrimSpace(receipt.StopOutput)) != "force stop process successfully." {
 		return receipt, errors.New("HARMONY_OWNED_RUNNER_STOP_RECEIPT_INVALID")
 	}
@@ -170,28 +107,26 @@ func (p *Provider) observeOwnedNativeProcess(ctx context.Context, r contracts.Pr
 		return receipt, err
 	}
 	receipt.ProcessExited = true
-	if observe {
-		raw, stateErr := p.shell(ctx, carrier, []string{"hidumper", "-s", "1155"})
-		receipt.PlatformOutput = string(raw)
-		if stateErr == nil {
-			connected, disconnected, ended := 0, 0, false
-			for _, line := range strings.Split(string(raw), "\n") {
-				switch strings.TrimSpace(line) {
-				case "state: connected":
-					connected++
-				case "state: disconnected":
-					disconnected++
-				case "end.":
-					ended = true
-				}
+	raw, stateErr := p.shell(ctx, carrier, []string{"hidumper", "-s", "1155"})
+	receipt.PlatformOutput = string(raw)
+	if stateErr == nil {
+		connected, disconnected, ended := 0, 0, false
+		for _, line := range strings.Split(string(raw), "\n") {
+			switch strings.TrimSpace(line) {
+			case "state: connected":
+				connected++
+			case "state: disconnected":
+				disconnected++
+			case "end.":
+				ended = true
 			}
-			if ended && strings.Contains(string(raw), "Net Vpn Info:") {
-				if disconnected == 1 && connected == 0 {
-					receipt.PlatformState = "disconnected"
-				}
-				if connected == 1 && disconnected == 0 {
-					receipt.PlatformState = "connected"
-				}
+		}
+		if ended && strings.Contains(string(raw), "Net Vpn Info:") {
+			if disconnected == 1 && connected == 0 {
+				receipt.PlatformState = "disconnected"
+			}
+			if connected == 1 && disconnected == 0 {
+				receipt.PlatformState = "connected"
 			}
 		}
 	}
@@ -257,8 +192,9 @@ func nativeSourceAppPresent(rows map[int]string) bool {
 
 // aa test can outlive its host HDC child while waiting for the test observer.
 // Inspect full NUL-delimited argv, including shells which have not exec'd aa.
-// An unreadable or vanished proc row is uncertainty, never absence. Our own
-// diagnostic shell only names ps/proc files and has no preparation argument.
+// An unreadable argv is uncertainty unless independent complete inventories
+// prove that exact snapshot PID has exited. Diagnostic shells have no
+// preparation argument and may exit between ps and the proc read.
 func (p *Provider) confirmNativeLaunchersAbsent(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device, rows map[int]string) error {
 	if !uiTestPreparationID.MatchString(r.PreparationID) {
 		return errors.New("HARMONY_NATIVE_LAUNCHER_OWNER_UNCONFIRMED")
@@ -273,7 +209,14 @@ func (p *Provider) confirmNativeLaunchersAbsent(ctx context.Context, r contracts
 		}
 		args, err := uiTestProcessArguments(raw)
 		if err != nil {
-			return err
+			exited, proofErr := p.nativeLauncherSnapshotPIDExited(ctx, carrier, pid)
+			if proofErr != nil {
+				return errors.Join(err, proofErr)
+			}
+			if !exited {
+				return err
+			}
+			continue
 		}
 		for _, arg := range args {
 			if strings.Contains(arg, r.PreparationID) {
@@ -282,6 +225,43 @@ func (p *Provider) confirmNativeLaunchersAbsent(ctx context.Context, r contracts
 		}
 	}
 	return nil
+}
+
+// Neither a failed proc read nor HDC's exit status proves process absence.
+// Measure both inventories once; a present/reused PID is still uncertain.
+func (p *Provider) nativeLauncherSnapshotPIDExited(ctx context.Context, carrier contracts.Device, pid int) (bool, error) {
+	rows, err := p.nativeSourceProcessTable(ctx, carrier)
+	if err != nil {
+		return false, err
+	}
+	if _, present := rows[pid]; present {
+		return false, nil
+	}
+	// Capture ls errors in the framed contents too: HDC may report a remote
+	// command failure as successful transport with its error text on stdout.
+	script := "if [ -r /proc ] && [ -x /proc ] && procEntries=$(ls -1 /proc 2>&1); then printf 'VILOX_PROC_ENTRIES\\n%s\\nVILOX_PROC_ENTRIES_END\\n' \"$procEntries\"; else printf 'VILOX_PROC_ENTRIES_UNAVAILABLE\\n'; fi"
+	raw, err := p.shell(ctx, carrier, []string{"sh", "-c", script})
+	if err != nil {
+		return false, err
+	}
+	const prefix, suffix = "VILOX_PROC_ENTRIES\n", "\nVILOX_PROC_ENTRIES_END\n"
+	if len(raw) >= 4<<20 || !strings.HasPrefix(string(raw), prefix) || !strings.HasSuffix(string(raw), suffix) {
+		return false, errors.New("HARMONY_NATIVE_LAUNCHER_PROC_INVENTORY_UNCONFIRMED")
+	}
+	entries := strings.TrimSuffix(strings.TrimPrefix(string(raw), prefix), suffix)
+	if entries == "" {
+		return false, errors.New("HARMONY_NATIVE_LAUNCHER_PROC_INVENTORY_UNCONFIRMED")
+	}
+	present := false
+	for _, entry := range strings.Split(entries, "\n") {
+		if entry == "" || strings.ContainsAny(entry, " \t\r/:") {
+			return false, errors.New("HARMONY_NATIVE_LAUNCHER_PROC_INVENTORY_UNCONFIRMED")
+		}
+		if entry == strconv.Itoa(pid) {
+			present = true
+		}
+	}
+	return !present, ctx.Err()
 }
 
 // This is a fresh read through the original owned forward, independent of the
@@ -312,14 +292,18 @@ func (p *Provider) observeLiveNativeSource(ctx context.Context, r contracts.Prep
 		defer cancel()
 		resultErr = errors.Join(resultErr, agent.Close(closed))
 	}()
+	return p.verifyOwnedNativeSourceHello(ctx, r, carrier, agent)
+}
+
+func (p *Provider) verifyOwnedNativeSourceHello(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device, agent *providers.Agent) error {
 	var hello contracts.NativeHello
 	if err := agent.Call(ctx, "hello", map[string]any{"deviceId": r.DeviceID}, &hello); err != nil {
 		return err
 	}
-	if err := providers.ValidateHello(hello, d); err != nil {
+	if err := providers.ValidateHello(hello, carrier); err != nil {
 		return err
 	}
-	if hello.Session.SessionID != d.SessionID || hello.BootIdentity != boot {
+	if carrier.SessionID == "" || hello.Session.SessionID != carrier.SessionID || hello.BootIdentity != carrier.BootIdentity || hello.BootIdentity != providers.BindingString(r, "bootIdentity") {
 		return errors.New("HARMONY_NATIVE_SOURCE_IDENTITY_CHANGED")
 	}
 	return p.verifyDeviceIdentity(ctx, carrier)

@@ -1,0 +1,1252 @@
+package netplane
+
+import (
+	"context"
+	"dev.vilox/engine/internal/authz"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net"
+	"slices"
+	"strconv"
+	"time"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
+	"dev.vilox/engine/internal/proxyroute/iossimcapture"
+	"dev.vilox/engine/internal/store"
+)
+
+// One registry owns the manager; every capture retains an independent lease,
+// source journal and original operation. UI/device ownership is not shared.
+type hostCaptureRecord struct {
+	Connections                                     map[string]string
+	ID, WorkspaceID, SessionID, DeviceID, ScopeHash string
+	Component                                       iossimcapture.Component
+	Registry                                        iossimcapture.RegistryIdentity
+	Configuration                                   iossimcapture.Configuration
+	State, Pending                                  string
+	SourceOperationID                               string
+	BridgeJoinedAt                                  string
+	SourceCursor                                    *hostCaptureSourceCursor
+	After                                           uint64
+	LostEvents                                      bool
+	ProofRef, EndpointAddress, ErrorCode            string
+	ConfigureOperation                              *iossimcapture.ConfigureOperation
+	ConfigureHistory                                []iossimcapture.ConfigureOperation
+	OperationRequest                                *iossimcapture.RegistryRequest
+	LastResult                                      *iossimcapture.Status
+	ConfigureStage                                  string
+	ConfigureCancelRequested                        bool
+	Retirement                                      *hostCaptureEntryRetirement
+	RegistryShutdown                                *hostCaptureRegistryRetirement
+	SourceRetirement                                *hostCaptureSourceRetirement
+}
+
+func isHostCapture(s Session) bool { return s.Capture.Facts.HostCaptureID != "" }
+func hostCaptureResource(r hostCaptureRecord) contracts.ResourceClosure {
+	return contracts.ResourceClosure{ResourceID: r.ID + ":source", Kind: "host_capture", OwnerScope: "manual", OwnerID: r.SessionID, DeviceID: r.DeviceID, Critical: true, Status: "pending", Metadata: map[string]any{"captureId": r.ID, "scopeHash": r.ScopeHash, "componentIdentity": r.Component.Identity}}
+}
+func (n *Netplane) hostCaptureRecord(ctx context.Context, s Session) (hostCaptureRecord, int64, error) {
+	var r hostCaptureRecord
+	revision, err := n.DB.GetInWorkspace(ctx, "host_capture", s.Capture.Facts.HostCaptureID, s.WorkspaceID, &r)
+	if err == nil && (r.ID != s.Capture.Facts.HostCaptureID || r.WorkspaceID != s.WorkspaceID || r.SessionID != s.SessionID || r.DeviceID != s.DeviceID || r.ScopeHash != s.Capture.ScopeHash) {
+		err = errors.New("HOST_CAPTURE_OWNER_CHANGED")
+	}
+	if err == nil && (r.Registry.RegistryID == "" || r.Registry.RegistryEpoch == "") {
+		err = errors.New("HOST_CAPTURE_REGISTRY_SOURCE_REQUIRED")
+	}
+	if err == nil {
+		err = n.loadHostCaptureCursor(ctx, &r)
+	}
+	return r, revision, err
+}
+func (n *Netplane) saveHostCaptureRecord(ctx context.Context, r hostCaptureRecord, revision int64, event string) error {
+	return n.DB.Batch(ctx, []store.Doc{{Kind: "host_capture", ID: r.ID, Workspace: r.WorkspaceID, Value: r, Expected: &revision}}, event, r.ID, nil)
+}
+func (n *Netplane) prepareHostCapture(ctx context.Context, s Session, scope contracts.NetworkCaptureAuthorityScope, d contracts.Device) (Session, error) {
+	target, err := n.hostCaptureTarget(ctx, d, scope.Requested)
+	if err != nil {
+		return s, err
+	}
+	if len(scope.ServiceIDs) != 0 {
+		return s, errors.New("HOST_CAPTURE_EXACT_SOURCE_REQUIRED")
+	}
+	if target.Kind == "exactVMProcess" && !slices.Contains(scope.ResourceKeys, hostCaptureTargetKey(target)) {
+		return s, errors.New("HOST_CAPTURE_TARGET_SCOPE_CHANGED")
+	}
+	component, err := iossimcapture.Resolve(ctx)
+	if err != nil {
+		return s, err
+	}
+	for {
+		if err = n.waitHostCaptureRegistryIdle(ctx); err != nil {
+			return s, err
+		}
+		release, acquireErr := n.hostCaptureRegistryGate.acquire(ctx)
+		if acquireErr != nil {
+			return s, acquireErr
+		}
+		prepared, retry, prepareErr := func() (Session, bool, error) {
+			defer release()
+			n.hostCaptureRegistryMu.Lock()
+			defer n.hostCaptureRegistryMu.Unlock()
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			var current Session
+			revision, err := n.DB.GetInWorkspace(ctx, "network_session", s.SessionID, s.WorkspaceID, &current)
+			if err != nil {
+				return s, false, err
+			}
+			if captureHash(current) != captureHash(s) {
+				return s, false, store.ErrConflict
+			}
+			l := n.listeners[s.SessionID]
+			if !listenerLive(l) || l.current == nil || l.current.Info.BindingID != s.BindingID || l.closing || l.retiring {
+				return s, false, errors.New("HOST_CAPTURE_LISTENER_REQUIRED")
+			}
+			_, portText, err := net.SplitHostPort(s.Address)
+			if err != nil {
+				return s, false, err
+			}
+			port, err := strconv.ParseUint(portText, 10, 16)
+			if err != nil || port == 0 {
+				return s, false, errors.New("HOST_CAPTURE_ENDPOINT_REQUIRED")
+			}
+			registry, registryDoc, err := n.reserveHostCaptureRegistry(ctx, component)
+			if errors.Is(err, errHostCaptureRegistryMutationPending) {
+				return s, true, err
+			}
+			if err != nil {
+				return s, false, err
+			}
+			id := store.ID("host_capture")
+			r := hostCaptureRecord{ID: id, WorkspaceID: s.WorkspaceID, SessionID: s.SessionID, DeviceID: s.DeviceID, ScopeHash: captureHash(scope), Component: component, Registry: registry.Identity, State: "prepared", Configuration: iossimcapture.Configuration{SessionID: s.SessionID, CaptureID: id, Generation: s.BindingID, ProxyHost: "127.0.0.1", ProxyPort: uint16(port), Targets: []iossimcapture.Target{target}}}
+			bridge, bridgeErr := n.newHostCaptureBridgeLocked(s, id)
+			if bridgeErr != nil {
+				return s, false, bridgeErr
+			}
+			r.EndpointAddress = s.Address
+			r.Configuration.IngressToken = bridge.token
+			r.Configuration.ProxyPort = uint16(bridge.listener.Addr().(*net.TCPAddr).Port)
+			lease := newHostCaptureLease(r)
+			registry.Entries[id] = hostCaptureRegistryMember{WorkspaceID: s.WorkspaceID, SessionID: s.SessionID, DeviceID: s.DeviceID}
+			registryDoc.Value = registry
+			c := contracts.NetworkSessionCapture{State: "authorization_required", Scope: scope, ScopeHash: r.ScopeHash, CreatedAt: store.Now(), UpdatedAt: store.Now(), Facts: contracts.NetworkCaptureFacts{Platform: d.Platform, Permission: "required", SourceStrength: "connection", HostCaptureID: id, ResourceIDs: []string{hostCaptureResource(r).ResourceID}, EvidenceRefs: []string{"host-capture-component:" + component.Identity}}}
+			s.Capture = c
+			err = n.DB.Batch(ctx, []store.Doc{registryDoc, {Kind: "host_capture_lease", ID: id, Workspace: s.WorkspaceID, Value: lease, CreateOnly: true}, {Kind: "host_capture", ID: id, Workspace: s.WorkspaceID, Value: r, CreateOnly: true}, {Kind: "network_session", ID: s.SessionID, Workspace: s.WorkspaceID, Value: s, Expected: &revision}, {Kind: "closure", ID: hostCaptureResource(r).ResourceID, Workspace: s.WorkspaceID, Value: hostCaptureResource(r), CreateOnly: true}}, "network.host_capture_prepared", id, nil)
+			if err == nil {
+				l.session = s
+			} else {
+				_ = bridge.listener.Close()
+				delete(n.hostCaptureBridges, id)
+			}
+			return s, false, err
+		}()
+		if retry {
+			continue
+		}
+		return prepared, prepareErr
+	}
+}
+
+// The cursor and its source events commit in the same DB transaction. The
+// provider receives only this durable cursor, never an in-memory page position.
+// A separate generation-owned document avoids advancing the capture operation's
+// revision while it is waiting for a platform effect/readback.
+type hostCaptureSourceCursor struct {
+	SessionID, CaptureID, Generation, JournalID, BuildIdentity     string
+	After, HighWatermark, ObservedSequence, ProviderCommittedAfter uint64
+	Drained, LostEvents                                            bool
+	Connections                                                    map[string]string
+	TCPConnections                                                 map[string]hostCaptureTCPConnectionRefs
+}
+
+func hostCaptureCursorID(r *hostCaptureRecord) string {
+	return r.ID + ":" + r.Configuration.Generation + ":" + r.SourceOperationID
+}
+
+func (n *Netplane) loadHostCaptureCursor(ctx context.Context, r *hostCaptureRecord) error {
+	var cursor hostCaptureSourceCursor
+	_, err := n.DB.GetInWorkspace(ctx, "host_capture_source_cursor", hostCaptureCursorID(r), r.WorkspaceID, &cursor)
+	if errors.Is(err, store.ErrNotFound) {
+		cursor = hostCaptureSourceCursor{SessionID: r.SessionID, CaptureID: r.ID, Generation: r.Configuration.Generation, After: r.After, Connections: maps.Clone(r.Connections)}
+	} else if err != nil {
+		return err
+	}
+	if cursor.SessionID != r.SessionID || cursor.CaptureID != r.ID || cursor.Generation != r.Configuration.Generation {
+		return errors.New("HOST_CAPTURE_CURSOR_OWNER_CHANGED")
+	}
+	r.SourceCursor = &cursor
+	r.After, r.Connections = cursor.After, maps.Clone(cursor.Connections)
+	r.LostEvents = r.LostEvents || cursor.LostEvents
+	return nil
+}
+
+func (n *Netplane) hostCaptureEvents(ctx context.Context, r *hostCaptureRecord, status *iossimcapture.ProviderStatus) error {
+	if status == nil {
+		return nil
+	}
+	if status.SessionID != r.SessionID || status.CaptureID != r.ID || status.Generation != r.Configuration.Generation || status.JournalID == "" || status.Registry.RegistryID != r.Registry.RegistryID || status.Registry.RegistryEpoch != r.Registry.RegistryEpoch || status.Registry.ProviderEpoch != r.Registry.ProviderEpoch || status.ConfigurationHash != iossimcapture.ConfigurationIdentity(r.Configuration) {
+		return errors.Join(errors.New("HOST_CAPTURE_SOURCE_READBACK_CHANGED"), n.hostCaptureSourceGap(ctx, r, "host_capture_source_owner_changed"))
+	}
+	cursor := *r.SourceCursor
+	cursor.Connections = maps.Clone(cursor.Connections)
+	cursor.TCPConnections = maps.Clone(cursor.TCPConnections)
+	if status.BuildIdentity == "" {
+		return errors.Join(errors.New("HOST_CAPTURE_BUILD_IDENTITY_REQUIRED"), n.hostCaptureSourceGap(ctx, r, "host_capture_source_owner_changed"))
+	}
+	buildChanged := cursor.BuildIdentity != "" && cursor.BuildIdentity != status.BuildIdentity
+	lost := status.EventsLost || status.JournalError != "" || status.Sequence < cursor.After || (cursor.JournalID != "" && cursor.JournalID != status.JournalID) || buildChanged
+	if status.After != cursor.After || status.HighWatermark < cursor.After || status.HighWatermark > status.Sequence || status.Through < cursor.After || status.Through > status.HighWatermark || status.More != (status.Through < status.HighWatermark) || len(status.Events) > 128 {
+		return errors.Join(errors.New("HOST_CAPTURE_EVENT_PAGE_INVALID"), n.hostCaptureSourceGap(ctx, r, "host_capture_source_page_invalid"))
+	}
+	if !lost && status.CommittedAfter != cursor.After {
+		return errors.Join(errors.New("HOST_CAPTURE_CURSOR_COMMIT_UNCONFIRMED"), n.hostCaptureSourceGap(ctx, r, "host_capture_source_commit_unconfirmed"))
+	}
+	docs := []store.Doc{}
+	through := cursor.After
+	for _, event := range status.Events {
+		if event.Sequence != through+1 || event.Sequence > status.HighWatermark || event.Data["sessionID"] != r.SessionID || event.Data["captureID"] != r.ID || event.Data["generation"] != r.Configuration.Generation || event.Data["journalID"] != status.JournalID || event.Data["registryID"] != r.Registry.RegistryID || event.Data["registryEpoch"] != r.Registry.RegistryEpoch || event.Data["providerEpoch"] != r.Registry.ProviderEpoch || event.Data["configurationHash"] != iossimcapture.ConfigurationIdentity(r.Configuration) {
+			return errors.Join(errors.New("HOST_CAPTURE_EVENT_PAGE_INVALID"), n.hostCaptureSourceGap(ctx, r, "host_capture_source_page_invalid"))
+		}
+		eventID := fmt.Sprintf("%s:%s:%s:%d", r.ID, r.Configuration.Generation, status.JournalID, event.Sequence)
+		var prior iossimcapture.Event
+		_, readErr := n.DB.GetInWorkspace(ctx, "host_capture_event", eventID, r.WorkspaceID, &prior)
+		if readErr == nil {
+			if captureHash(prior.Data) != captureHash(event.Data) {
+				return errors.Join(errors.New("HOST_CAPTURE_EVENT_CHANGED"), n.hostCaptureSourceGap(ctx, r, "host_capture_source_event_changed"))
+			}
+		} else if errors.Is(readErr, store.ErrNotFound) {
+			docs = append(docs, store.Doc{Kind: "host_capture_event", ID: eventID, Workspace: r.WorkspaceID, Value: event.Data, CreateOnly: true})
+		} else {
+			return readErr
+		}
+		connectionID, hasConnectionID := event.Data["connectionID"].(string)
+		if hasConnectionID && connectionID != "" {
+			if err := indexHostCaptureTCPEvent(&cursor, connectionID, eventID, event); err != nil {
+				return errors.Join(err, n.hostCaptureSourceGap(ctx, r, "host_capture_tcp_connection_index_invalid"))
+			}
+		}
+		if event.Data["event"] == "flow_selected" {
+			if err := hostCaptureFlowTarget(r.Configuration, event.Data); err != nil {
+				return errors.Join(err, n.hostCaptureSourceGap(ctx, r, "host_capture_target_proof_changed"))
+			}
+			if connectionID != "" {
+				if cursor.Connections == nil {
+					cursor.Connections = map[string]string{}
+				}
+				cursor.Connections[connectionID] = "host-capture-source-event:" + eventID
+			}
+		}
+		through = event.Sequence
+	}
+	if through != status.Through || (!lost && status.More && through == cursor.After) {
+		return errors.Join(errors.New("HOST_CAPTURE_EVENT_PAGE_INVALID"), n.hostCaptureSourceGap(ctx, r, "host_capture_source_page_invalid"))
+	}
+	// A changed journal cannot inherit a prior process's committed source facts.
+	if cursor.JournalID == "" {
+		cursor.JournalID = status.JournalID
+	}
+	if cursor.BuildIdentity == "" && !lost {
+		cursor.BuildIdentity = status.BuildIdentity
+	}
+	cursor.After, cursor.HighWatermark = through, max(cursor.HighWatermark, status.HighWatermark)
+	cursor.ObservedSequence = max(cursor.ObservedSequence, status.Sequence)
+	cursor.ProviderCommittedAfter = status.CommittedAfter
+	cursor.Drained = status.Drained && status.CallbacksJoined && status.ActiveFlows == 0 && !status.More && through == status.Sequence && !lost
+	cursor.LostEvents = cursor.LostEvents || lost || r.LostEvents
+	kind := "network.host_capture_source_events"
+	data := map[string]any{"captureSourceId": r.ID, "sessionId": r.SessionID, "deviceId": r.DeviceID, "journalId": status.JournalID, "eventAfter": through, "highWatermark": status.HighWatermark, "providerCommittedAfter": status.CommittedAfter, "more": status.More, "drained": status.Drained}
+	if lost {
+		kind = "network.capture_gap"
+		data["reason"] = "host_capture_source_events_lost"
+		data["journalError"] = status.JournalError
+	}
+	if len(docs) == 0 && !lost && captureHash(cursor) == captureHash(*r.SourceCursor) {
+		return nil
+	}
+	return n.saveHostCaptureCursor(ctx, r, cursor, docs, kind, data)
+}
+
+func (n *Netplane) saveHostCaptureCursor(ctx context.Context, r *hostCaptureRecord, cursor hostCaptureSourceCursor, docs []store.Doc, kind string, data map[string]any) error {
+	var prior hostCaptureSourceCursor
+	id := hostCaptureCursorID(r)
+	revision, err := n.DB.GetInWorkspace(ctx, "host_capture_source_cursor", id, r.WorkspaceID, &prior)
+	doc := store.Doc{Kind: "host_capture_source_cursor", ID: id, Workspace: r.WorkspaceID, Value: cursor}
+	if errors.Is(err, store.ErrNotFound) {
+		doc.CreateOnly = true
+	} else if err != nil {
+		return err
+	} else {
+		if prior.After != r.After || prior.JournalID != r.SourceCursor.JournalID {
+			return store.ErrConflict
+		}
+		doc.Expected = &revision
+	}
+	docs = append(docs, doc)
+	birth, err := n.hostCaptureBirthBinding(ctx, r)
+	if err != nil {
+		return err
+	}
+	data["bindingId"], data["generation"] = birth.BindingID, r.Configuration.Generation
+	if err = n.DB.Batch(ctx, docs, kind, birth.BindingID, data); err != nil {
+		return err
+	}
+	r.SourceCursor, r.After, r.Connections, r.LostEvents = &cursor, cursor.After, maps.Clone(cursor.Connections), cursor.LostEvents
+	return nil
+}
+
+// The producer's immutable birth is recorded before dispatch. Later rule heads
+// add associations but cannot relabel this journal or its original gaps.
+func (n *Netplane) hostCaptureBirthBinding(ctx context.Context, r *hostCaptureRecord) (contracts.Binding, error) {
+	rows, err := n.DB.NetworkSourceBindings(ctx, r.WorkspaceID, captureRootSourceID(r.ID, r.Configuration.Generation))
+	if err != nil {
+		return contracts.Binding{}, err
+	}
+	var birthID, revision string
+	for _, row := range rows {
+		if row.SourceID != captureRootSourceID(r.ID, r.Configuration.Generation) || row.CaptureID != r.ID || row.SourceGeneration != r.Configuration.Generation || row.SessionID != r.SessionID || row.DeviceID != r.DeviceID || row.SourceBindingID == "" || row.SourceRulesGeneration == "" || row.TunnelID != "" || row.NativeConnectionID != "" || birthID != "" && (row.SourceBindingID != birthID || row.SourceRulesGeneration != revision) {
+			return contracts.Binding{}, errors.New("HOST_CAPTURE_SOURCE_BIRTH_CHANGED")
+		}
+		birthID, revision = row.SourceBindingID, row.SourceRulesGeneration
+	}
+	if birthID == "" {
+		return contracts.Binding{}, errors.New("HOST_CAPTURE_SOURCE_BIRTH_MISSING")
+	}
+	var birth contracts.Binding
+	if _, err = n.DB.GetInWorkspace(ctx, "binding", birthID, r.WorkspaceID, &birth); err != nil {
+		return birth, err
+	}
+	if birth.BindingID != birthID || birth.Revision != revision || birth.SessionID != r.SessionID || birth.DeviceID != r.DeviceID {
+		return birth, errors.New("HOST_CAPTURE_SOURCE_BIRTH_CHANGED")
+	}
+	return birth, nil
+}
+
+func (n *Netplane) hostCaptureSourceGap(ctx context.Context, r *hostCaptureRecord, reason string) error {
+	cursor := *r.SourceCursor
+	cursor.LostEvents = true
+	return n.saveHostCaptureCursor(ctx, r, cursor, nil, "network.capture_gap", map[string]any{"captureSourceId": r.ID, "journalId": cursor.JournalID, "eventAfter": cursor.After, "highWatermark": cursor.HighWatermark, "observedSequence": cursor.ObservedSequence, "providerCommittedAfter": cursor.ProviderCommittedAfter, "reason": reason})
+}
+
+// One immutable high-watermark per collection, so newly arriving traffic cannot
+// extend the operation forever. A final read acknowledges the last durable page.
+func (n *Netplane) collectHostCaptureEvents(ctx context.Context, r *hostCaptureRecord, action string) (iossimcapture.Status, error) {
+	if action != "status" {
+		return iossimcapture.Status{}, errors.New("HOST_CAPTURE_READ_ONLY_QUERY_REQUIRED")
+	}
+	if err := n.loadHostCaptureCursor(ctx, r); err != nil {
+		return iossimcapture.Status{}, err
+	}
+	var high uint64
+	for {
+		if err := ctx.Err(); err != nil {
+			return iossimcapture.Status{}, err
+		}
+		request := n.hostCaptureRequest(*r, "status")
+		request.After, request.HighWatermark, request.JournalID = r.After, high, r.SourceCursor.JournalID
+		status, err := r.Component.RunRegistry(ctx, request)
+		if err != nil {
+			return status, err
+		}
+		if err = hostCaptureStatusOwner(*r, status); err != nil {
+			return status, err
+		}
+		page := status.Provider
+		if page == nil {
+			return status, errors.New("HOST_CAPTURE_SOURCE_READBACK_REQUIRED")
+		}
+		if high != 0 && page.HighWatermark != high {
+			return status, errors.New("HOST_CAPTURE_HIGH_WATERMARK_CHANGED")
+		}
+		before := r.After
+		if err = n.hostCaptureEvents(ctx, r, page); err != nil {
+			return status, err
+		}
+		high = page.HighWatermark
+		if page.EventsLost || page.JournalError != "" || !page.More && before == r.After {
+			return status, nil
+		}
+	}
+}
+
+// Recording and request boundaries observe the already active producer. They
+// drain only its finite journal watermark, never configure or start a source.
+func (n *Netplane) syncHostCaptureAttempt(ctx context.Context, s Session, binding contracts.Binding) error {
+	unlock := n.lockHostCapture(s.Capture.Facts.HostCaptureID)
+	defer unlock()
+	r, _, err := n.hostCaptureRecord(ctx, s)
+	if err != nil {
+		return err
+	}
+	if r.Configuration.Generation != binding.BindingID || binding.SessionID != s.SessionID || binding.DeviceID != s.DeviceID || binding.OwnerScope != "run" || binding.OwnerID != s.Owner.RunID {
+		return errors.New("HOST_CAPTURE_ATTEMPT_OWNER_CHANGED")
+	}
+	if err = n.hostCaptureAttemptAdmission(ctx, s.WorkspaceID, binding, r); err != nil {
+		return err
+	}
+	status, err := n.collectHostCaptureEvents(ctx, &r, "status")
+	if err != nil {
+		return err
+	}
+	if !status.EntryPresent || status.EntryState != "active" || !status.Enabled || status.Status != 3 {
+		return errors.New("HOST_CAPTURE_NOT_RUNNING")
+	}
+	return n.hostCaptureAttemptAdmission(ctx, s.WorkspaceID, binding, r)
+}
+
+func (n *Netplane) hostCaptureAttemptAdmission(ctx context.Context, workspace string, binding contracts.Binding, r hostCaptureRecord) error {
+	n.mu.Lock()
+	l := n.listeners[binding.SessionID]
+	if !listenerLive(l) || l.workspaceID != workspace || l.current == nil || l.current.Info.BindingID != binding.BindingID || !l.current.Info.Ready || l.current.Info.State != "active" {
+		n.mu.Unlock()
+		return errors.New("HOST_CAPTURE_ATTEMPT_OWNER_CHANGED")
+	}
+	live := l.current
+	source := captureIngressSource{Owner: contracts.NativeNetworkCaptureOwner{NetworkSessionID: r.SessionID, DeviceID: r.DeviceID, CaptureID: r.ID, Generation: r.Configuration.Generation}, PlanHash: r.ID}
+	err := n.hostCaptureRequestAdmissionLocked(l, source)
+	n.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	_, err = n.attemptScopeGuards(ctx, workspace, live)
+	return err
+}
+
+func hostCaptureStatusOwner(r hostCaptureRecord, status iossimcapture.Status) error {
+	if status.Registry.RegistryID != r.Registry.RegistryID || status.Registry.RegistryEpoch != r.Registry.RegistryEpoch ||
+		r.Registry.ProviderEpoch != "" && status.Registry.ProviderEpoch != r.Registry.ProviderEpoch ||
+		status.ConfigurationHash != iossimcapture.ConfigurationIdentity(r.Configuration) ||
+		!sameHostCapturePublicConfiguration(status.Configuration, r.Configuration) {
+		return errors.New("HOST_CAPTURE_SOURCE_READBACK_CHANGED")
+	}
+	if !status.EntryPresent && !status.Removed {
+		return errors.New("HOST_CAPTURE_ENTRY_MISSING")
+	}
+	return nil
+}
+
+func (n *Netplane) hostCaptureReadback(ctx context.Context, r *hostCaptureRecord) (iossimcapture.Status, error) {
+	status, err := n.collectHostCaptureEvents(ctx, r, "status")
+	if err != nil {
+		return status, err
+	}
+	switch status.EntryState {
+	case "active":
+		if !status.EntryPresent || !status.Enabled || status.Status != 3 || status.Provider == nil || !n.hostCaptureBridgeAdmitted(*r) {
+			return status, errors.New("HOST_CAPTURE_SOURCE_READBACK_REQUIRED")
+		}
+		r.State = "active"
+	case "detached":
+		if status.Provider == nil || !status.Provider.Drained || !status.Provider.CallbacksJoined {
+			return status, errors.New("HOST_CAPTURE_DRAIN_UNCONFIRMED")
+		}
+		r.State = "detached"
+	case "removed":
+		if !status.Removed || status.EntryTerminal == nil {
+			return status, errors.New("HOST_CAPTURE_REMOVE_UNCONFIRMED")
+		}
+		r.State = "removed"
+	default:
+		return status, errors.New("HOST_CAPTURE_TRANSITION_UNCONFIRMED")
+	}
+	return status, nil
+}
+
+// Only the original writer and its exact provider operation may settle an
+// effect. Neither manager absence nor another entry's status is a receipt.
+func (n *Netplane) reconcileHostCaptureOperation(ctx context.Context, r *hostCaptureRecord) error {
+	if r.Pending == "" {
+		return nil
+	}
+	if r.ConfigureOperation == nil || r.OperationRequest == nil {
+		return errors.New("HOST_CAPTURE_ORIGINAL_WRITER_UNCONFIRMED")
+	}
+	observation, err := r.Component.ReadConfigure(*r.ConfigureOperation)
+	if err != nil {
+		return err
+	}
+	r.ConfigureCancelRequested = observation.CancelRequested
+	r.ConfigureStage = "launching"
+	if observation.Receipt != nil {
+		r.ConfigureStage = observation.Receipt.Stage
+	}
+	if !observation.Exited {
+		return iossimcapture.ErrConfigurePending
+	}
+	if observation.Receipt == nil || !observation.Receipt.Terminal {
+		return errors.New("HOST_CAPTURE_OPERATION_EXIT_UNCONFIRMED")
+	}
+	receipt := observation.Receipt
+	if observation.BeforeEffectsFailure != nil && r.Pending == "add" && r.OperationRequest.Bootstrap && r.Registry.ProviderEpoch == "" && r.Registry.RegistryRevision == 0 && r.State == "prepared" {
+		if err := n.rejectHostCaptureBeforeEffects(ctx, *r, observation); err != nil {
+			return err
+		}
+		return observation.BeforeEffectsFailure
+	}
+	if receipt.Outcome != "completed" || receipt.Result == nil {
+		// A terminal child failure is still not proof that its provider request did
+		// not commit. Query only that original provider operation; never resend it.
+		query := *r.OperationRequest
+		query.Action, query.Configuration, query.Bootstrap = "operation-status", nil, false
+		status, readErr := r.Component.RunRegistry(ctx, query)
+		if readErr != nil {
+			return readErr
+		}
+		if status.OperationID != r.ConfigureOperation.ID || status.OperationState != "completed" {
+			return errors.New("HOST_CAPTURE_OPERATION_UNCONFIRMED")
+		}
+		return n.completeHostCaptureOperation(ctx, r, status)
+	}
+	if observation.ExitCode != nil && *observation.ExitCode != 0 {
+		return errors.New("HOST_CAPTURE_OPERATION_EXIT_UNCONFIRMED")
+	}
+	return n.completeHostCaptureOperation(ctx, r, *receipt.Result)
+}
+
+func (n *Netplane) hostCaptureConfigurePending(ctx context.Context, s Session, r hostCaptureRecord) (Session, error) {
+	c := s.Capture
+	c.State = "preparing"
+	c.Facts.Permission = "required"
+	c.Facts.ProxyVerified, c.Facts.TrafficVerified, c.Facts.AppTlsVerified = false, false, false
+	c.Facts.ErrorCode = "HOST_CAPTURE_CONFIGURE_PENDING"
+	if r.ConfigureStage == "saving_preferences" {
+		c.Facts.ErrorCode = "HOST_CAPTURE_PREFERENCES_SAVE_PENDING"
+	}
+	if r.ConfigureCancelRequested {
+		c.Facts.ErrorCode = "HOST_CAPTURE_CONFIGURE_CANCELLATION_PENDING"
+	}
+	if r.ConfigureOperation != nil {
+		ref := "ios-simulator-configure:" + r.ConfigureOperation.ID + ":" + r.ConfigureStage
+		if !slices.Contains(c.Facts.EvidenceRefs, ref) {
+			c.Facts.EvidenceRefs = append(c.Facts.EvidenceRefs, ref)
+		}
+	}
+	return n.saveSessionCapture(ctx, s, c, "network.host_capture_pending")
+}
+
+// Every effect has a durable intent. A lost completion keeps that intent until
+// exact component/owner readback resolves it; no reset or blind retry occurs.
+func (n *Netplane) operateHostCapture(ctx context.Context, s Session, action string, configuration *iossimcapture.Configuration, upstream ...string) (hostCaptureRecord, error) {
+	unlock := n.lockHostCapture(s.Capture.Facts.HostCaptureID)
+	defer unlock()
+	return n.operateHostCaptureLocked(ctx, s, action, configuration, upstream...)
+}
+func (n *Netplane) operateHostCaptureLocked(ctx context.Context, s Session, action string, configuration *iossimcapture.Configuration, upstream ...string) (hostCaptureRecord, error) {
+	current, err := captureCurrentSession(ctx, n, s.WorkspaceID, s.SessionID)
+	if err != nil {
+		return hostCaptureRecord{}, err
+	}
+	if !sameSessionControl(current, s) || current.Capture.Facts.HostCaptureID != s.Capture.Facts.HostCaptureID {
+		return hostCaptureRecord{}, errors.New("HOST_CAPTURE_SESSION_OWNER_CHANGED")
+	}
+	r, _, err := n.hostCaptureRecord(ctx, s)
+	if err != nil {
+		return r, err
+	}
+	if r.Pending != "" {
+		pending := r.Pending
+		if err = n.reconcileHostCaptureOperation(ctx, &r); err != nil {
+			return r, err
+		}
+		r, _, err = n.hostCaptureRecord(ctx, s)
+		if err != nil {
+			return r, err
+		}
+		if pending == "add" && action == "configure" && configuration != nil && sameHostCapturePublicConfiguration(*configuration, r.Configuration) && (len(upstream) == 0 || upstream[0] == r.EndpointAddress) {
+			return r, nil
+		}
+		if pending == "stop" && action == "stop" || pending == "remove" && action == "remove" {
+			return r, nil
+		}
+	}
+	if r.State == "closed" {
+		return r, errors.New("HOST_CAPTURE_CLOSED")
+	}
+	if action == "configure" {
+		// A proved rejected add remains its original result. A new capture
+		// lifetime must not silently replay it after an extension update.
+		if r.ConfigureStage == "failed" && r.ErrorCode != "" {
+			return r, errors.New(r.ErrorCode)
+		}
+		var device contracts.Device
+		if _, err = n.DB.Get(ctx, "device", s.DeviceID, &device); err != nil {
+			return r, err
+		}
+		if configuration == nil || configuration.CaptureID != r.ID || configuration.SessionID != s.SessionID {
+			return r, errors.New("HOST_CAPTURE_CONFIGURATION_REQUIRED")
+		}
+		if err = n.validateHostCaptureTarget(ctx, device, s.Capture.Scope, *configuration); err != nil {
+			return r, err
+		}
+		if r.State != "prepared" && r.State != "detached" {
+			return r, errors.New("HOST_CAPTURE_DETACH_BEFORE_SWITCH")
+		}
+		r.Configuration = *configuration
+		r.After, r.Connections, r.SourceCursor = 0, nil, nil
+		if len(upstream) > 0 {
+			r.EndpointAddress = upstream[0]
+		}
+		port, bridgeErr := n.configureHostCaptureBridge(r, r.EndpointAddress)
+		if bridgeErr != nil {
+			return r, bridgeErr
+		}
+		r.Configuration.ProxyPort = port
+		return n.launchHostCaptureOperation(ctx, s, r, "add", false)
+	}
+	if action == "stop" {
+		if len(upstream) > 0 && r.Configuration.Generation != upstream[0] {
+			return r, errors.New("HOST_CAPTURE_SOURCE_GENERATION_CHANGED")
+		}
+		if r.State == "prepared" || r.State == "detached" || r.State == "removed" {
+			return r, nil
+		}
+		n.fenceHostCaptureBridge(r.ID)
+		if r.State != "drained" {
+			r, err = n.launchHostCaptureOperation(ctx, s, r, "drain", true)
+			if err != nil {
+				return r, err
+			}
+		}
+		if _, err = n.collectHostCaptureEvents(ctx, &r, "status"); err != nil {
+			return r, err
+		}
+		if r.SourceCursor == nil || !r.SourceCursor.Drained {
+			return r, errors.New("HOST_CAPTURE_DRAIN_UNCONFIRMED")
+		}
+		return n.launchHostCaptureOperation(ctx, s, r, "stop", true)
+	}
+	if action == "remove" {
+		if r.State != "detached" {
+			return r, errors.New("HOST_CAPTURE_DETACH_REQUIRED")
+		}
+		return n.launchHostCaptureOperation(ctx, s, r, "remove", true)
+	}
+	return r, errors.New("HOST_CAPTURE_OPERATION_INVALID")
+}
+
+func (n *Netplane) authorizeHostCapture(ctx context.Context, s Session) (Session, error) {
+	r, _, err := n.hostCaptureRecord(ctx, s)
+	if err != nil {
+		return s, err
+	}
+	if s.Capture.Scope.Authority.Kind == "definition" {
+		// Prove activation and endpoint configuration, then release all App producers
+		// before a Run borrows the frozen definition grant.
+		if r.State != "active" {
+			if r, err = n.operateHostCapture(ctx, s, "configure", &r.Configuration); err != nil {
+				if errors.Is(err, iossimcapture.ErrConfigurePending) {
+					return n.verifyHostCapture(ctx, s)
+				}
+				return s, err
+			}
+		}
+		if _, err = n.operateHostCapture(ctx, s, "stop", nil); err != nil {
+			return s, err
+		}
+	} else if r.State != "active" {
+		if r, err = n.operateHostCapture(ctx, s, "configure", &r.Configuration); err != nil {
+			if errors.Is(err, iossimcapture.ErrConfigurePending) {
+				return n.verifyHostCapture(ctx, s)
+			}
+			return s, err
+		}
+	}
+	return n.verifyHostCapture(ctx, s)
+}
+
+func (n *Netplane) advanceAuthorizedHostCapture(ctx context.Context, s Session) (Session, error) {
+	advanced, err := n.authorizeHostCapture(ctx, s)
+	if !errors.Is(err, errHostCaptureRegistryMutationPending) {
+		return advanced, err
+	}
+	c := s.Capture
+	if c.State == "preparing" && c.Facts.ErrorCode == err.Error() {
+		return s, nil
+	}
+	c.State = "preparing"
+	c.Facts.Permission = "required"
+	c.Facts.ErrorCode = err.Error()
+	return n.saveSessionCapture(ctx, s, c, "network.host_capture_approved_pending")
+}
+
+func (n *Netplane) verifyHostCapture(ctx context.Context, s Session) (Session, error) {
+	unlock := n.lockHostCapture(s.Capture.Facts.HostCaptureID)
+	defer unlock()
+	r, revision, err := n.hostCaptureRecord(ctx, s)
+	if err != nil {
+		return s, err
+	}
+	if r.Pending != "" || r.State != "prepared" && r.State != "closed" {
+		if r.Pending != "" {
+			err = n.reconcileHostCaptureOperation(ctx, &r)
+		} else {
+			_, err = n.hostCaptureReadback(ctx, &r)
+		}
+		if errors.Is(err, iossimcapture.ErrConfigurePending) {
+			if err = n.saveHostCaptureRecord(ctx, r, revision, "network.host_capture_pending"); err != nil {
+				return s, err
+			}
+			return n.hostCaptureConfigurePending(ctx, s, r)
+		}
+		if err != nil {
+			return s, err
+		}
+		if r.Pending == "" {
+			fresh, currentRevision, loadErr := n.hostCaptureRecord(ctx, s)
+			if loadErr != nil {
+				return s, loadErr
+			}
+			// A readback may update only this entry's state, not another entry's lease.
+			fresh.State = r.State
+			r = fresh
+			if err = n.saveHostCaptureRecord(ctx, r, currentRevision, "network.host_capture_readback"); err != nil {
+				return s, err
+			}
+		}
+	}
+	if s.Owner.Kind == "manual" && s.Handover.ManualCapture.ScopeHash == "" && s.Capture.Scope.Authority.Kind == "definition" && r.Pending == "" && r.State == "active" && r.ErrorCode == "" {
+		r, err = n.operateHostCaptureLocked(ctx, s, "stop", nil)
+		if err != nil {
+			return s, err
+		}
+	}
+	c := s.Capture
+	c.Facts.ProxyVerified = r.State == "active"
+	c.Facts.ErrorCode = r.ErrorCode
+	c.State, c.Facts.Permission = "authorization_required", "required"
+	if r.ErrorCode == "" && c.Grant.ScopeHash == c.ScopeHash && (r.State == "active" || r.State == "detached") {
+		c.State, c.Facts.Permission = "ready", "granted"
+		if r.State == "active" && c.Scope.Authority.Kind == "manual" {
+			c.State = "active"
+		}
+	}
+	c.Facts.ConfiguredScope = contracts.NetworkCaptureScope{}
+	if r.State == "active" {
+		c.Facts.ConfiguredScope = hostCaptureConfiguredScope(r.Configuration)
+	}
+	c.Facts.TrafficVerified = false
+	c.Facts.AppTlsVerified = false
+	c.Facts.SourceStrength = "connection"
+	if !r.LostEvents {
+		var after, high int64
+		for {
+			rows, h, more, readErr := n.DB.NetworkRows(ctx, "flow", s.WorkspaceID, "binding", s.BindingID, after, high, 100, true, nil)
+			if readErr != nil {
+				return s, readErr
+			}
+			high = h
+			for _, row := range rows {
+				var summary contracts.NetworkFlowSummary
+				if readErr = json.Unmarshal(row.Body, &summary); readErr != nil {
+					return s, readErr
+				}
+				var flow contracts.Flow
+				if _, readErr = n.DB.GetInWorkspace(ctx, "flow", summary.FlowID, s.WorkspaceID, &flow); readErr != nil {
+					return s, readErr
+				}
+				transport := flow.TransportFacts
+				if flow.SessionID != s.SessionID || flow.BindingID != s.BindingID || transport == nil || transport.CaptureSourceID != r.ID || r.Connections[transport.NativeConnectionID] == "" {
+					continue
+				}
+				c.Facts.TrafficVerified = true
+				if r.Configuration.Targets[0].Kind == "apps" {
+					c.Facts.SourceStrength = "targetApp"
+				}
+				if r.Configuration.Targets[0].Kind == "apps" && transport.Protocol == "tls" && flow.SourceLevel == "L3" {
+					c.Facts.AppTlsVerified = true
+				}
+				for _, ref := range []string{"flow:" + flow.FlowID, r.Connections[transport.NativeConnectionID]} {
+					if !slices.Contains(c.Facts.EvidenceRefs, ref) {
+						c.Facts.EvidenceRefs = append(c.Facts.EvidenceRefs, ref)
+					}
+				}
+			}
+			if !more || c.Facts.AppTlsVerified {
+				break
+			}
+			after = rows[len(rows)-1].Sequence
+		}
+	}
+	return n.saveSessionCapture(ctx, s, c, "network.host_capture_verified")
+}
+func (n *Netplane) stopHostCapture(ctx context.Context, s Session) error {
+	r, _, err := n.hostCaptureRecord(ctx, s)
+	if err != nil {
+		return err
+	}
+	if r.State == "closed" || r.State == "prepared" && r.Pending == "" {
+		return nil
+	}
+	_, err = n.operateHostCapture(ctx, s, "stop", nil, r.Configuration.Generation)
+	return err
+}
+func (n *Netplane) closeHostCaptureSessionCapture(ctx context.Context, workspace, id string, shutdown bool) error {
+	var s Session
+	if _, err := n.DB.GetInWorkspace(ctx, "network_session", id, workspace, &s); err != nil {
+		return err
+	}
+	if !isHostCapture(s) {
+		return nil
+	}
+	if !shutdown && s.Owner.Kind == "run" {
+		return errors.New("SESSION_BORROWED")
+	}
+	unlock := n.lockHostCapture(s.Capture.Facts.HostCaptureID)
+	defer unlock()
+	r, revision, err := n.hostCaptureRecord(ctx, s)
+	if err != nil || r.State == "closed" {
+		return err
+	}
+	if r.Pending == "add" && r.OperationRequest != nil && r.OperationRequest.Bootstrap {
+		operation, request := r.ConfigureOperation, r.OperationRequest
+		if operation == nil || operation.Action != "add" || request.Action != "add" || operation.ID != request.OperationID || operation.ID != r.SourceOperationID || operation.SessionID != r.SessionID || operation.CaptureID != r.ID || operation.Generation != r.Configuration.Generation || operation.Registry != r.Registry || request.Registry != r.Registry || operation.ConfigurationHash != captureHash(*request) {
+			return errors.New("HOST_CAPTURE_ORIGINAL_WRITER_OWNER_CHANGED")
+		}
+		observation, readErr := r.Component.ReadConfigure(*operation)
+		if readErr != nil {
+			return readErr
+		}
+		if !observation.Exited {
+			// The original callback owns any save already in progress. Closing
+			// records its cancel intent; it does not cancel Apple's pending save
+			// or turn an unconfirmed writer into a completed source.
+			if !observation.CancelRequested {
+				if err = r.Component.CancelConfigure(*operation); err != nil {
+					return err
+				}
+			}
+			if !r.ConfigureCancelRequested {
+				r.ConfigureCancelRequested = true
+				if observation.Receipt != nil {
+					r.ConfigureStage = observation.Receipt.Stage
+				}
+				if err = n.saveHostCaptureRecord(ctx, r, revision, "network.host_capture_cancel_requested"); err != nil {
+					return err
+				}
+			}
+			return iossimcapture.ErrConfigurePending
+		}
+		if observation.BeforeEffectsFailure != nil {
+			// Settle the original unused reservation before considering whole-source
+			// retirement, which cannot claim another prepared registry member.
+			if err = n.rejectHostCaptureBeforeEffects(ctx, r, observation); err != nil {
+				return err
+			}
+			r, revision, err = n.hostCaptureRecord(ctx, s)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	if r.SourceRetirement != nil || r.Pending != "" || r.Registry.ProviderEpoch != "" && r.State != "prepared" {
+		retired, retirementErr := n.retireAbsentHostCaptureSource(ctx, s, r)
+		if retired || retirementErr != nil {
+			return retirementErr
+		}
+	}
+	if r.Pending != "" {
+		if err = n.reconcileHostCaptureOperation(ctx, &r); err != nil {
+			var rejected *iossimcapture.ConfigureBeforeEffectsError
+			if !errors.As(err, &rejected) {
+				return err
+			}
+		}
+		r, _, err = n.hostCaptureRecord(ctx, s)
+		if err != nil {
+			return err
+		}
+	}
+	if r.State != "prepared" && r.State != "removed" {
+		if r, err = n.operateHostCaptureLocked(ctx, s, "stop", nil); err != nil {
+			return err
+		}
+		if r, err = n.operateHostCaptureLocked(ctx, s, "remove", nil); err != nil {
+			return err
+		}
+	}
+	if r.BridgeJoinedAt == "" {
+		n.mu.Lock()
+		present := n.hostCaptureBridges[r.ID] != nil
+		n.mu.Unlock()
+		if !present {
+			return errors.New("HOST_CAPTURE_ENGINE_LIFETIME_CHANGED")
+		}
+		if err = n.closeHostCaptureBridge(ctx, r.ID); err != nil {
+			return err
+		}
+	}
+	r, _, err = n.hostCaptureRecord(ctx, s)
+	if err != nil {
+		return err
+	}
+	return n.finishHostCaptureLease(ctx, s, r)
+}
+func (n *Netplane) hostCaptureProofLocked(ctx context.Context, s Session) ([]store.Doc, error) {
+	r, revision, err := n.hostCaptureRecord(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	var c contracts.ResourceClosure
+	cr, err := n.DB.GetInWorkspace(ctx, "closure", hostCaptureResource(r).ResourceID, s.WorkspaceID, &c)
+	if err != nil {
+		return nil, err
+	}
+	proof := r.ProofRef
+	if r.SourceRetirement != nil {
+		proof = hostCaptureSourceProof(r)
+	} else if r.State != "closed" || r.Pending != "" {
+		return nil, errors.New("HOST_CAPTURE_CLEANUP_REQUIRED")
+	}
+	want := hostCaptureResource(r)
+	if proof == "" || c.Status != "closed" || c.ProofRef != proof || c.Kind != want.Kind || c.OwnerScope != want.OwnerScope || c.OwnerID != want.OwnerID || c.DeviceID != want.DeviceID || captureHash(c.Metadata) != captureHash(want.Metadata) {
+		return nil, errors.New("HOST_CAPTURE_CLEANUP_REQUIRED")
+	}
+	return []store.Doc{{Kind: "host_capture", ID: r.ID, Workspace: s.WorkspaceID, Expected: &revision, ReadOnly: true}, {Kind: "closure", ID: c.ResourceID, Workspace: s.WorkspaceID, Expected: &cr, ReadOnly: true}}, nil
+}
+func (n *Netplane) hostCaptureAdmissionLocked(ctx context.Context, s Session) ([]store.Doc, error) {
+	r, revision, err := n.hostCaptureRecord(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	if r.Pending != "" || r.State != "detached" && r.State != "closed" {
+		return nil, errors.New("HOST_CAPTURE_DETACH_REQUIRED")
+	}
+	lease, leaseRevision, err := n.hostCaptureLease(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	if lease.State != "detached" {
+		return nil, errors.New("HOST_CAPTURE_DETACH_REQUIRED")
+	}
+	return []store.Doc{{Kind: "host_capture_lease", ID: r.ID, Workspace: r.WorkspaceID, Expected: &leaseRevision, ReadOnly: true}, {Kind: "host_capture", ID: r.ID, Workspace: s.WorkspaceID, Expected: &revision, ReadOnly: true}}, nil
+}
+func (n *Netplane) hostCaptureMaterials(ctx context.Context, s Session) (contracts.NetworkCaptureMaterials, error) {
+	ca, err := ReadHostCA(n.DB)
+	if err != nil {
+		return contracts.NetworkCaptureMaterials{}, err
+	}
+	var device contracts.Device
+	if _, err := n.DB.Get(ctx, "device", s.DeviceID, &device); err != nil {
+		return contracts.NetworkCaptureMaterials{}, err
+	}
+	guide := "<!doctype html><meta charset=utf-8><p>Use this exact stable public host CA in the selected simulator. CA installation, host source configuration and actual target App HTTPS acceptance are independent. Certificate pinning is preserved.</p>"
+	if device.Platform == "ios" {
+		guide += "<p>Install with xcrun simctl keychain &lt;exact-simulator-UUID&gt; add-root-cert ca.cer.</p>"
+	}
+	return contracts.NetworkCaptureMaterials{Platform: device.Platform, CaDer: base64.StdEncoding.EncodeToString(ca.Cert.Raw), GuideHtml: guide, Sha256: map[string]string{"ca.cer": digest.Hash(ca.Cert.Raw)}, Installed: false, TrustVerified: false}, nil
+}
+
+func hostCaptureSetupSteps() []string {
+	return []string{"Build the reviewed provider using engine/internal/proxyroute/iossimcapture/build.py. Its preflight reports the existing Apple Development identity, cached paid Xcode team and exact missing macOS profiles/capabilities.", "Use the reviewed existing host/provider Network Extension profiles and shared App Group; the host requires System Extension install. Compilation alone does not prove OS activation or an accepted source scope.", "Sign using the two exact profiles, install the containing app under /Applications, and explicitly configure VILOX_IOS_SIMULATOR_CAPTURE_APP to that signed bundle. Vilox verifies its embedded build identity and code signature before use.", "Authorize the frozen NetworkSession App/simulator scope. The controller requests normal macOS system-extension approval and configures only matched source audit tokens. UDP/QUIC, unidentifiable delegated flows and unknown protocols are not HTTP capture; HTTPS acceptance still needs actual App traffic."}
+}
+func (n *Netplane) startHostCaptureAttempt(ctx context.Context, s Session, b contracts.Binding) error {
+	if s.Owner.Kind != "run" || s.Owner.RunID != b.OwnerID || s.Capture.GrantedRunID != b.OwnerID || s.Capture.Scope.Authority.DefinitionHash != s.Owner.DefinitionHash || s.Capture.Grant.ScopeHash != s.Capture.ScopeHash {
+		return errors.New("NETWORK_CAPTURE_RUN_SCOPE_CHANGED")
+	}
+	var d contracts.Device
+	if _, err := n.DB.Get(ctx, "device", s.DeviceID, &d); err != nil {
+		return err
+	}
+	var endpoint contracts.NetworkAttemptEndpoint
+	if _, err := n.DB.GetInWorkspace(ctx, "network_endpoint", b.EndpointID, s.WorkspaceID, &endpoint); err != nil {
+		return err
+	}
+	if endpoint.State != "active" || endpoint.BindingID != b.BindingID || endpoint.SessionID != s.SessionID || endpoint.RunID != b.OwnerID || endpoint.AttemptID != b.AttemptID || endpoint.DefinitionHash != s.Owner.DefinitionHash || endpoint.AppID == "" || s.Capture.Scope.Requested.Kind == "apps" && !slices.Contains(s.Capture.Scope.Requested.AppIDs, endpoint.AppID) {
+		return errors.New("NETWORK_ENDPOINT_OWNER_CHANGED")
+	}
+	r, _, err := n.hostCaptureRecord(ctx, s)
+	if err != nil {
+		return err
+	}
+	_, portText, err := net.SplitHostPort(endpoint.HostAddress)
+	if err != nil {
+		return err
+	}
+	port, err := strconv.ParseUint(portText, 10, 16)
+	if err != nil {
+		return err
+	}
+	configuration := r.Configuration
+	configuration.Generation = b.BindingID
+	_ = port
+	if configuration.Targets[0].Kind == "apps" {
+		configuration.Targets = []iossimcapture.Target{{Kind: "apps", SimulatorID: d.DebugTarget, AppIDs: []string{endpoint.AppID}}}
+	}
+	if err := n.validateHostCaptureTarget(ctx, d, s.Capture.Scope, configuration); err != nil {
+		return err
+	}
+	r, err = n.operateHostCapture(ctx, s, "configure", &configuration, endpoint.HostAddress)
+	if errors.Is(err, iossimcapture.ErrConfigurePending) {
+		return n.awaitHostCaptureConfigure(ctx, s, r)
+	}
+	return err
+}
+func (n *Netplane) detachHostCaptureAttempt(ctx context.Context, s Session, endpoint contracts.NetworkAttemptEndpoint) error {
+	r, _, err := n.hostCaptureRecord(ctx, s)
+	if err != nil {
+		return err
+	}
+	if r.State == "detached" || r.State == "closed" {
+		return nil
+	}
+	if r.Configuration.Generation != endpoint.BindingID || endpoint.SessionID != s.SessionID || endpoint.RunID != s.Owner.RunID {
+		return errors.New("HOST_CAPTURE_ATTEMPT_OWNER_CHANGED")
+	}
+	return n.stopHostCapture(ctx, s)
+}
+func (n *Netplane) restoreHostCaptureManual(ctx context.Context, s Session) (Session, error) {
+	manual := s.Handover.ManualCapture
+	if manual.ScopeHash == "" {
+		// A rule edit keeps its approved manual source. A Run return instead
+		// restores the explicit handover source after the attempt has detached.
+		if s.Capture.Scope.Authority.Kind != "manual" {
+			return n.verifyHostCapture(ctx, s)
+		}
+		manual = s.Capture
+	}
+	if manual.Grant.ScopeHash != manual.ScopeHash || manual.Grant.ApprovedBy != s.Owner.PrincipalID || (manual.Scope.Requested.Kind != "apps" && manual.Scope.Requested.Kind != "connection") {
+		return s, errors.New("NETWORK_CAPTURE_MANUAL_SCOPE_CHANGED")
+	}
+	var principal authz.Principal
+	if _, err := n.DB.Get(ctx, "principal", s.Owner.PrincipalID, &principal); err != nil {
+		return s, err
+	}
+	if principal.Revoked {
+		return n.verifyHostCapture(ctx, s)
+	}
+	if principal.ExpiresAt != "" {
+		expiry, parseErr := time.Parse(time.RFC3339Nano, principal.ExpiresAt)
+		if parseErr != nil {
+			return s, parseErr
+		}
+		if !time.Now().Before(expiry) {
+			return n.verifyHostCapture(ctx, s)
+		}
+	}
+	var d contracts.Device
+	if _, err := n.DB.Get(ctx, "device", s.DeviceID, &d); err != nil {
+		return s, err
+	}
+	r, _, err := n.hostCaptureRecord(ctx, s)
+	if err != nil {
+		return s, err
+	}
+	manualConfiguration := r.Configuration
+	if len(manualConfiguration.Targets) == 1 && manualConfiguration.Targets[0].Kind == "apps" {
+		manualConfiguration.Targets = []iossimcapture.Target{{Kind: "apps", SimulatorID: d.DebugTarget, AppIDs: slices.Clone(manual.Scope.Requested.AppIDs)}}
+	}
+	if err := n.validateHostCaptureTarget(ctx, d, manual.Scope, manualConfiguration); err != nil {
+		return s, err
+	}
+	if s.Handover.ManualCapture.ScopeHash == "" && r.State == "active" && r.Pending == "" && r.EndpointAddress == s.Address {
+		// Publishing rules for the same manual grant does not replace its source.
+		// Admission checks the actual entry lease and endpoint, not the rule head.
+		source := captureIngressSource{Owner: contracts.NativeNetworkCaptureOwner{NetworkSessionID: s.SessionID, DeviceID: s.DeviceID, CaptureID: r.ID, Generation: r.Configuration.Generation}, PlanHash: r.ID, Manual: true}
+		n.mu.Lock()
+		err = n.hostCaptureRequestAdmissionLocked(n.listeners[s.SessionID], source)
+		n.mu.Unlock()
+		if err != nil {
+			return s, err
+		}
+		return n.verifyHostCapture(ctx, s)
+	}
+	if r.Configuration.Generation == s.BindingID && r.State == "active" && r.Pending == "" {
+		return n.verifyHostCapture(ctx, s)
+	}
+	if r.State != "prepared" && r.State != "detached" {
+		if err = n.stopHostCapture(ctx, s); err != nil {
+			return s, err
+		}
+		r, _, err = n.hostCaptureRecord(ctx, s)
+		if err != nil {
+			return s, err
+		}
+	}
+	_, portText, err := net.SplitHostPort(s.Address)
+	if err != nil {
+		return s, err
+	}
+	port, err := strconv.ParseUint(portText, 10, 16)
+	if err != nil {
+		return s, err
+	}
+	configuration := r.Configuration
+	configuration.Generation = s.BindingID
+	_ = port
+	if configuration.Targets[0].Kind == "apps" {
+		configuration.Targets = []iossimcapture.Target{{Kind: "apps", SimulatorID: d.DebugTarget, AppIDs: slices.Clone(manual.Scope.Requested.AppIDs)}}
+	}
+	if err := n.validateHostCaptureTarget(ctx, d, manual.Scope, configuration); err != nil {
+		return s, err
+	}
+	r, err = n.operateHostCapture(ctx, s, "configure", &configuration, s.Address)
+	if errors.Is(err, iossimcapture.ErrConfigurePending) {
+		err = n.awaitHostCaptureConfigure(ctx, s, r)
+	}
+	if err != nil {
+		return s, err
+	}
+	return n.verifyHostCapture(ctx, s)
+}
+
+func sameHostCapturePublicConfiguration(a, b iossimcapture.Configuration) bool {
+	a.IngressToken = ""
+	b.IngressToken = ""
+	return captureHash(a) == captureHash(b)
+}
+
+func (n *Netplane) awaitHostCaptureConfigure(ctx context.Context, s Session, original hostCaptureRecord) error {
+	if original.ConfigureOperation == nil {
+		return errors.New("HOST_CAPTURE_OPERATION_EXIT_UNCONFIRMED")
+	}
+	if err := original.Component.WaitConfigure(ctx, *original.ConfigureOperation); err != nil {
+		return err
+	}
+	unlock := n.lockHostCapture(s.Capture.Facts.HostCaptureID)
+	defer unlock()
+	r, _, err := n.hostCaptureRecord(ctx, s)
+	if err != nil {
+		return err
+	}
+	if r.ConfigureOperation == nil || r.ConfigureOperation.ID != original.ConfigureOperation.ID {
+		return errors.New("HOST_CAPTURE_OPERATION_OWNER_CHANGED")
+	}
+	if err = n.reconcileHostCaptureOperation(ctx, &r); err != nil {
+		return err
+	}
+	if r.ErrorCode != "" {
+		return errors.New(r.ErrorCode)
+	}
+	if r.Pending != "" || r.State != "active" {
+		return errors.New("HOST_CAPTURE_CONFIGURE_UNCONFIRMED")
+	}
+	return nil
+}
+
+func (n *Netplane) hostCaptureTarget(ctx context.Context, d contracts.Device, scope contracts.NetworkCaptureScope) (iossimcapture.Target, error) {
+	if d.Kind != "simulator" {
+		return iossimcapture.Target{}, errors.New("HOST_CAPTURE_SIMULATOR_REQUIRED")
+	}
+	switch d.Platform {
+	case "ios":
+		if scope.Kind != "apps" || len(scope.AppIDs) == 0 {
+			return iossimcapture.Target{}, errors.New("HOST_CAPTURE_APP_SCOPE_REQUIRED")
+		}
+		return iossimcapture.Target{Kind: "apps", SimulatorID: d.DebugTarget, AppIDs: slices.Clone(scope.AppIDs)}, nil
+	case "harmony":
+		if scope.Kind != "connection" || len(scope.AppIDs) != 0 {
+			return iossimcapture.Target{}, errors.New("HOST_CAPTURE_VM_CONNECTION_SCOPE_REQUIRED")
+		}
+		if n.HostCaptureSource == nil {
+			return iossimcapture.Target{}, errors.New("HOST_CAPTURE_VM_SOURCE_UNAVAILABLE")
+		}
+		source, err := n.HostCaptureSource(ctx, d)
+		if err != nil {
+			return iossimcapture.Target{}, err
+		}
+		if source.DeviceID != d.DeviceID || source.PlatformIdentityRef != d.PlatformIdentityRef || source.BootIdentity != d.BootIdentity || source.ConnectionGeneration != d.ConnectionGeneration || source.DebugTarget != d.DebugTarget {
+			return iossimcapture.Target{}, errors.New("HOST_CAPTURE_VM_SOURCE_CHANGED")
+		}
+		return iossimcapture.Target{Kind: "exactVMProcess", VMProcess: &iossimcapture.VMProcess{InstanceID: source.InstanceUUID, DebugTarget: source.DebugTarget, HostBoot: source.HostBoot, PID: source.PID, UID: source.UID, StartSeconds: source.ProcessStartSeconds, StartMicros: source.ProcessStartMicroseconds, ExecutablePath: source.ExecutablePath}}, nil
+	}
+	return iossimcapture.Target{}, errors.New("HOST_CAPTURE_SOURCE_UNSUPPORTED")
+}
+func hostCaptureTargetKey(target iossimcapture.Target) string {
+	return "host-capture-target:" + captureHash(target)
+}
+
+// The approved VM process outlives its control Agent. Revalidate that exact
+// source through the current carrier without replacing the immutable grant.
+func (n *Netplane) validateHostCaptureSource(ctx context.Context, s Session, d contracts.Device) error {
+	r, _, err := n.hostCaptureRecord(ctx, s)
+	if err != nil {
+		return err
+	}
+	return n.validateHostCaptureTarget(ctx, d, s.Capture.Scope, r.Configuration)
+}
+
+func (n *Netplane) validateHostCaptureTarget(ctx context.Context, d contracts.Device, scope contracts.NetworkCaptureAuthorityScope, configuration iossimcapture.Configuration) error {
+	if d.DeviceID != scope.DeviceID || d.PlatformIdentityRef != scope.DeviceIdentity || d.BootIdentity != scope.BootIdentity {
+		return errors.New("NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED")
+	}
+	if len(configuration.Targets) != 1 {
+		return errors.New("HOST_CAPTURE_EXACT_TARGET_REQUIRED")
+	}
+	target, err := n.hostCaptureTarget(ctx, d, scope.Requested)
+	if err != nil {
+		return err
+	}
+	if target.Kind == "exactVMProcess" {
+		if !slices.Contains(scope.ResourceKeys, hostCaptureTargetKey(target)) {
+			return errors.New("HOST_CAPTURE_VM_SOURCE_CHANGED")
+		}
+	} else if d.ConnectionGeneration != scope.ConnectionGeneration {
+		return errors.New("NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED")
+	}
+	frozen := configuration.Targets[0]
+	if target.Kind != frozen.Kind {
+		return errors.New("HOST_CAPTURE_TARGET_CHANGED")
+	}
+	if target.Kind == "exactVMProcess" && captureHash(target) != captureHash(frozen) {
+		return errors.New("HOST_CAPTURE_VM_SOURCE_CHANGED")
+	}
+	if target.Kind == "apps" && (target.SimulatorID != frozen.SimulatorID || len(frozen.AppIDs) == 0) {
+		return errors.New("HOST_CAPTURE_APP_SOURCE_CHANGED")
+	}
+	if target.Kind == "apps" {
+		for _, app := range frozen.AppIDs {
+			if !slices.Contains(target.AppIDs, app) {
+				return errors.New("HOST_CAPTURE_APP_SOURCE_CHANGED")
+			}
+		}
+	}
+	return nil
+}
+func hostCaptureConfiguredScope(configuration iossimcapture.Configuration) contracts.NetworkCaptureScope {
+	if configuration.Targets[0].Kind == "apps" {
+		return contracts.NetworkCaptureScope{Kind: "apps", AppIDs: slices.Clone(configuration.Targets[0].AppIDs)}
+	}
+	return contracts.NetworkCaptureScope{Kind: "connection"}
+}
+func hostCaptureFlowTarget(configuration iossimcapture.Configuration, event map[string]any) error {
+	if len(configuration.Targets) != 1 {
+		return errors.New("HOST_CAPTURE_FLOW_TARGET_UNCONFIRMED")
+	}
+	target := configuration.Targets[0]
+	if event["targetKind"] != target.Kind {
+		return errors.New("HOST_CAPTURE_FLOW_TARGET_UNCONFIRMED")
+	}
+	if target.Kind == "exactVMProcess" {
+		raw, err := json.Marshal(event["vmProcess"])
+		if err != nil {
+			return err
+		}
+		var actual iossimcapture.VMProcess
+		if err = contracts.DecodeJSON(raw, &actual); err != nil {
+			return err
+		}
+		if target.VMProcess == nil || actual != *target.VMProcess || event["executablePath"] != actual.ExecutablePath {
+			return errors.New("HOST_CAPTURE_FLOW_VM_CHANGED")
+		}
+		pid, ok := event["pid"].(json.Number)
+		if !ok || pid.String() != strconv.Itoa(actual.PID) {
+			return errors.New("HOST_CAPTURE_FLOW_VM_CHANGED")
+		}
+		token, ok := event["auditToken"].(string)
+		decoded, tokenErr := base64.StdEncoding.DecodeString(token)
+		if !ok || tokenErr != nil || len(decoded) != 32 {
+			return errors.New("HOST_CAPTURE_FLOW_TOKEN_UNAVAILABLE")
+		}
+	} else if target.Kind == "apps" {
+		if event["simulatorID"] != target.SimulatorID {
+			return errors.New("HOST_CAPTURE_FLOW_APP_CHANGED")
+		}
+	} else {
+		return errors.New("HOST_CAPTURE_FLOW_TARGET_UNCONFIRMED")
+	}
+	return nil
+}

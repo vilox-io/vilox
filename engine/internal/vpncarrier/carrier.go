@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,12 @@ import (
 )
 
 type Config struct {
+	// RequireTLS rejects a non-TLS accepted socket before reading the token.
+	RequireTLS bool
+	GatewayTCP bool
+	// PacketMTU is explicit for the iOS plan; zero retains legacy MTU.
+	PacketMTU int
+
 	Listener net.Listener
 	Owner    contracts.NativeNetworkCaptureOwner
 	PlanHash string
@@ -95,6 +102,12 @@ func NewToken() (string, error) {
 func Start(ctx context.Context, config Config) (*Carrier, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if config.PacketMTU != 0 && (config.PacketMTU < 1280 || config.PacketMTU > MTU) {
+		return nil, errors.New("VPN_CARRIER_MTU_UNSUPPORTED")
+	}
+	if config.GatewayTCP && !config.RequireTLS {
+		return nil, errors.New("VPN_CARRIER_GATEWAY_TLS_REQUIRED")
 	}
 	if config.Listener == nil {
 		return nil, errors.New("VPN_CARRIER_LISTENER_REQUIRED")
@@ -182,6 +195,22 @@ func (c *Carrier) serve() {
 	if c.ctx.Err() != nil || !listenerClosed {
 		return
 	}
+	if c.config.RequireTLS {
+		secure, ok := raw.(*tls.Conn)
+		if !ok {
+			c.record(errors.New("VPN_CARRIER_TLS_REQUIRED"))
+			return
+		}
+		if err := secure.HandshakeContext(c.ctx); err != nil {
+			c.record(fmt.Errorf("VPN_CARRIER_TLS_HANDSHAKE_FAILED: %w", err))
+			return
+		}
+		state := secure.ConnectionState()
+		if state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != "vilox-ip-v1" {
+			c.record(errors.New("VPN_CARRIER_TLS_PROTOCOL_INVALID"))
+			return
+		}
+	}
 	buffer := make([]byte, MaxHandshakeSize)
 	frame, err := readFrame(raw, buffer, MaxHandshakeSize)
 	if err != nil {
@@ -205,7 +234,7 @@ func (c *Carrier) serve() {
 	c.mu.Lock()
 	c.tunnelAttempted = true
 	c.mu.Unlock()
-	tunnel, err := vpntunnel.New(c.ctx, packets, vpntunnel.Config{OpenTCP: vpntunnel.ProxyConnector(c.config.ProxyAddress, c.config.ProxyDialContext), DialContext: dial, DNSAddress: c.config.DNSAddress, VirtualDNSAddresses: vpntunnel.AdvertisedDNSAddresses(), OnEvent: c.config.OnEvent})
+	tunnel, err := vpntunnel.New(c.ctx, packets, vpntunnel.Config{MTU: c.config.PacketMTU, GatewayTCP: c.config.GatewayTCP, OpenTCP: vpntunnel.ProxyConnector(c.config.ProxyAddress, c.config.ProxyDialContext), DialContext: dial, DNSAddress: c.config.DNSAddress, VirtualDNSAddresses: vpntunnel.AdvertisedDNSAddresses(), OnEvent: c.config.OnEvent})
 	if err != nil {
 		var failure *vpntunnel.ConstructionError
 		if errors.As(err, &failure) {
@@ -222,7 +251,11 @@ func (c *Carrier) serve() {
 	if c.ctx.Err() != nil {
 		return
 	}
-	ack, err := json.Marshal(acknowledgement{Version: Version, Accepted: true, Owner: c.config.Owner, PlanHash: c.config.PlanHash, MTU: MTU})
+	mtu := c.config.PacketMTU
+	if mtu == 0 {
+		mtu = MTU
+	}
+	ack, err := json.Marshal(acknowledgement{Version: Version, Accepted: true, Owner: c.config.Owner, PlanHash: c.config.PlanHash, MTU: mtu})
 	if err == nil {
 		err = writeFrame(raw, ack)
 	}

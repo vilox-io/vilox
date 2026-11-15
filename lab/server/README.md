@@ -1,11 +1,15 @@
 # Lab backend with explicit fixture TLS
 
-The ordinary `--addr` listener supports HTTP/1.1, HTTP/2 prior knowledge and
+Each `--addr` listener supports HTTP/1.1, HTTP/2 prior knowledge and
 HTTP/1.1 `Upgrade: h2c`. Harmony's system `HttpProtocol.HTTP2` selects libcurl
 `CURL_HTTP_VERSION_2_0`, which negotiates cleartext HTTP/2 through Upgrade.
 A prior-knowledge-only listener lets that client remain on HTTP/1.1; it cannot
 satisfy either the actual-protocol assertion or the gRPC endpoint.
-`--tls-cert` and `--tls-key` retain their existing single-listener behavior.
+`--addr` and `--fixture-tls-addr` accept repeated listen addresses.
+Ordinary mode retains its `:8787` default and normal hostname/wildcard binding.
+Fixture mode requires explicit IP:port values for every HTTP and TLS listener.
+`--tls-cert` and `--tls-key` apply the same external certificate to all ordinary
+listeners and cannot be mixed with fixture TLS.
 Neither path installs certificates or changes a host/device trust store.
 
 The Upgrade handler uses official `golang.org/x/net/http2/h2c` at the same pinned
@@ -21,9 +25,13 @@ and [libcurl protocol option](https://curl.se/libcurl/c/CURLOPT_HTTP_VERSION.htm
 explain the client negotiation; the [h2c package](https://pkg.go.dev/golang.org/x/net/http2/h2c)
 documents its deprecation and the standard-library prior-knowledge replacement.
 
-The optional fixture mode starts two listeners in **one new process**, sharing
-the exact same Lab instance, request journal and state. The first is the HTTP
-control/backend origin; the second is the TLS App origin and negotiates HTTP/2.
+The optional fixture mode starts HTTP and TLS listener groups in **one new
+process**, sharing the exact same Lab instance, request journal and state.
+Each protocol has one canonical port across its explicit IPs. All configured
+ports for one protocol must agree, including `0`: the first `:0` bind chooses
+the system-assigned port and the remaining IPs bind exactly that port. A later
+bind failure closes all already opened listeners; it does not choose a new port.
+The HTTP and TLS IP sets must each exactly match `--fixture-tls-ip`.
 It creates an ECDSA P-256 CA and server certificate valid for 12 hours, with SANs
 limited to explicitly supplied IPs. It never changes an already running backend.
 
@@ -32,7 +40,8 @@ Example recipe, to be run only by the owner coordinating the backend:
 ```sh
 go -C lab/server build -o /absolute/new-output/lab-server .
 /absolute/new-output/lab-server \
-  --addr 0.0.0.0:0 --fixture-tls-addr 0.0.0.0:0 \
+  --addr 127.0.0.1:0 --addr CURRENT_LAN_IP:0 \
+  --fixture-tls-addr 127.0.0.1:0 --fixture-tls-addr CURRENT_LAN_IP:0 \
   --fixture-tls-directory /absolute/new-output/fresh-tls-material \
   --fixture-tls-ip 127.0.0.1 --fixture-tls-ip CURRENT_LAN_IP
 ```
@@ -43,9 +52,21 @@ is used in memory to issue the one leaf and is not written. The server private
 key stays in `server-key.pem`. `ca.der`/`ca.pem` and `server.pem` are public
 certificate material. No system keychain commands are used.
 
+On Darwin, each non-loopback listener resolves its IP to exactly one current
+host interface and sets and reads back `IP_BOUND_IF`/`IPV6_BOUND_IF` before bind.
+Loopback listeners remain independent of the LAN interface. Non-Darwin hosts
+retain address binding and do not claim interface scope. No system VPN, route,
+proxy or firewall setting is changed.
+
+All listeners must bind and TLS material must load before the startup JSON is
+published. Any startup or Serve failure closes the whole group. SIGINT/SIGTERM
+closes HTTP/TLS servers and listeners, including raw connections retained across
+WebSocket and h2c hijacking, and waits for every Serve call to return. Closure
+errors are returned to the process owner.
+
 The startup JSON and `receipt.json` record the actual bound ports, explicitly
 advertised HTTP/TLS IP origins, process PID, random Lab instance, expiry and CA/
-leaf SHA256. Both listeners expose the same public `tlsFixture` declaration at
+leaf SHA256. All listeners expose the same public `tlsFixture` declaration at
 `GET /qa/preparation`. That declaration contains no private key.
 
 Authorize the selected actual HTTP and HTTPS origins in a dedicated workspace.

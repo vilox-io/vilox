@@ -295,7 +295,12 @@ func (s *Store) batchEvents(ctx context.Context, docs []Doc, event, subject stri
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() {
+		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+			s.QuarantineWrites(err)
+			result = errors.Join(result, err)
+		}
+	}()
 	if evidenceGuard != nil && evidenceGuard.ReferenceRevision != nil {
 		var actual int64
 		if err := tx.QueryRowContext(ctx, "SELECT coalesce((SELECT revision FROM evidence_reference_revision WHERE workspace=?),0)", evidenceGuard.Workspace).Scan(&actual); err != nil {
@@ -560,7 +565,7 @@ func (s *Store) writeResult(ctx context.Context, err error) error {
 			err = canceled
 		}
 	}
-	if err != nil && !errors.Is(err, ErrConflict) && !errors.Is(err, ErrDeviceRoutePortBusy) && !errors.Is(err, ErrEvidenceQuota) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+	if err != nil && !onlyGuardRejections(err) && !errors.Is(err, ErrConflict) && !errors.Is(err, ErrDeviceRoutePortBusy) && !errors.Is(err, ErrEvidenceQuota) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 		s.QuarantineWrites(err)
 	}
 	return err

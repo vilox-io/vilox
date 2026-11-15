@@ -2,6 +2,7 @@ package netplane
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
 	"strconv"
@@ -12,6 +13,12 @@ import (
 	"dev.vilox/engine/internal/vpncarrier"
 	"dev.vilox/engine/internal/vpntunnel"
 )
+
+type packetCaptureListenerSecurity struct {
+	TLS            *tls.Config
+	Facts          contracts.IOSPacketTunnelCarrierTLS
+	EngineIdentity string
+}
 
 type captureCarrierRuntime struct {
 	info    contracts.NetworkCaptureCarrier
@@ -32,6 +39,22 @@ func carrierResource(c contracts.NetworkCaptureCarrier) contracts.ResourceClosur
 // Plan an independent raw-IP port before any remote mutation. Allocating an
 // unused address is not a retry of a native operation or an unknown route.
 func (n *Netplane) reserveCaptureCarrier(ctx context.Context, s Session, b contracts.Binding, d contracts.Device, route contracts.ProxyRoute, owner contracts.NativeNetworkCaptureOwner) (contracts.NetworkCaptureCarrier, error) {
+	return n.reservePacketCaptureCarrier(ctx, s, b, d, route, owner, nil, func(c contracts.NetworkCaptureCarrier) ([]store.Doc, error) {
+		record, revision, err := n.HarmonyCapture.record(ctx, s.WorkspaceID, owner.CaptureID)
+		if err != nil {
+			return nil, err
+		}
+		if record.CarrierID != "" || record.Plan.Owner != owner {
+			return nil, errors.New("NETWORK_CAPTURE_CARRIER_OWNER_CHANGED")
+		}
+		record.CarrierID = c.CarrierID
+		return []store.Doc{{Kind: "harmony_capture", ID: owner.CaptureID, Workspace: s.WorkspaceID, Expected: &revision, Value: record}}, nil
+	})
+}
+
+// The platform owner supplies its own revision guard and durable carrier claim.
+// This transport allocator never loads a different platform's capture record.
+func (n *Netplane) reservePacketCaptureCarrier(ctx context.Context, s Session, b contracts.Binding, d contracts.Device, route contracts.ProxyRoute, owner contracts.NativeNetworkCaptureOwner, security *packetCaptureListenerSecurity, claim func(contracts.NetworkCaptureCarrier) ([]store.Doc, error)) (contracts.NetworkCaptureCarrier, error) {
 	occupied, err := n.Routes.OccupiedPorts(ctx, route)
 	if err != nil {
 		return contracts.NetworkCaptureCarrier{}, err
@@ -66,18 +89,31 @@ func (n *Netplane) reserveCaptureCarrier(ctx context.Context, s Session, b contr
 	}
 	var ln net.Listener
 	address := ""
-	for port := 49152; port <= 65535; port++ {
-		candidate := net.JoinHostPort(advertised, strconv.Itoa(port))
-		if occupied[port] || candidate == route.ProxyAddress || reserved[d.PlatformIdentityRef+":"+candidate] {
-			continue
-		}
-		ln, err = net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
-		if err == nil {
-			address = candidate
-			break
-		}
-		if !errors.Is(err, syscall.EADDRINUSE) {
+	if security != nil {
+		ln, err = net.Listen("tcp", net.JoinHostPort(host, "0"))
+		if err != nil {
 			return contracts.NetworkCaptureCarrier{}, err
+		}
+		_, port, splitErr := net.SplitHostPort(ln.Addr().String())
+		if splitErr != nil {
+			_ = ln.Close()
+			return contracts.NetworkCaptureCarrier{}, splitErr
+		}
+		address = net.JoinHostPort(advertised, port)
+	} else {
+		for port := 49152; port <= 65535; port++ {
+			candidate := net.JoinHostPort(advertised, strconv.Itoa(port))
+			if occupied[port] || candidate == route.ProxyAddress || reserved[d.PlatformIdentityRef+":"+candidate] {
+				continue
+			}
+			ln, err = net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+			if err == nil {
+				address = candidate
+				break
+			}
+			if !errors.Is(err, syscall.EADDRINUSE) {
+				return contracts.NetworkCaptureCarrier{}, err
+			}
 		}
 	}
 	if ln == nil {
@@ -87,22 +123,25 @@ func (n *Netplane) reserveCaptureCarrier(ctx context.Context, s Session, b contr
 	if b.OwnerScope == "manual" {
 		c.RunID = ""
 	}
+	if security != nil {
+		c.TransportKind = "ios-packet-tunnel"
+		c.IosPacketTunnelTLS = &security.Facts
+		c.EngineIdentity = security.EngineIdentity
+	}
 	if err = contracts.Validate("NetworkCaptureCarrier", c); err == nil {
-		var record harmonyCaptureRecord
-		var revision int64
-		record, revision, err = n.HarmonyCapture.record(ctx, s.WorkspaceID, owner.CaptureID)
+		var docs []store.Doc
+		docs, err = claim(c)
 		if err == nil {
-			if record.CarrierID != "" || record.Plan.Owner != owner {
-				err = errors.New("NETWORK_CAPTURE_CARRIER_OWNER_CHANGED")
-			} else {
-				record.CarrierID = c.CarrierID
-				err = n.DB.Batch(ctx, []store.Doc{{Kind: "harmony_capture", ID: owner.CaptureID, Workspace: s.WorkspaceID, Expected: &revision, Value: record}, {Kind: "network_capture_carrier", ID: c.CarrierID, Workspace: s.WorkspaceID, CreateOnly: true, Value: c}, {Kind: "closure", ID: c.ResourceID, Workspace: s.WorkspaceID, CreateOnly: true, Value: carrierResource(c)}}, "network.capture_carrier_planned", c.CarrierID, nil)
-			}
+			docs = append(docs, store.Doc{Kind: "network_capture_carrier", ID: c.CarrierID, Workspace: s.WorkspaceID, CreateOnly: true, Value: c}, store.Doc{Kind: "closure", ID: c.ResourceID, Workspace: s.WorkspaceID, CreateOnly: true, Value: carrierResource(c)})
+			err = n.DB.Batch(ctx, docs, "network.capture_carrier_planned", c.CarrierID, nil)
 		}
 	}
 	if err != nil {
 		_ = ln.Close()
 		return c, err
+	}
+	if security != nil {
+		ln = tls.NewListener(ln, security.TLS)
 	}
 	n.carriers[c.CarrierID] = &captureCarrierRuntime{info: c, net: ln}
 	return c, nil
@@ -132,20 +171,37 @@ func (n *Netplane) claimCarrierRoute(ctx context.Context, expected Session, rout
 	return err
 }
 
+// packetCaptureTransport is immutable transport input loaded by its platform
+// owner. Native control, source identity and record CAS remain platform owned.
+type packetCaptureTransport struct {
+	PacketMTU                                                       int
+	WorkspaceID, BindingID, EndpointID, RunID, AttemptID            string
+	Owner                                                           contracts.NativeNetworkCaptureOwner
+	PlanHash, CarrierID, CarrierToken, HostProxyAddress, DNSAddress string
+	GatewayTCP, RequireTLS                                          bool
+}
+
 func (n *Netplane) startCaptureCarrier(ctx context.Context, r harmonyCaptureRecord) error {
+	return n.startPacketCaptureCarrier(ctx, packetCaptureTransport{WorkspaceID: r.WorkspaceID, BindingID: r.BindingID, EndpointID: r.EndpointID, RunID: r.RunID, AttemptID: r.AttemptID, Owner: r.Plan.Owner, PlanHash: r.Plan.PlanHash, CarrierID: r.CarrierID, CarrierToken: r.Plan.CarrierToken, HostProxyAddress: r.HostProxyAddress, DNSAddress: r.Plan.DNSAddress}, func(event vpntunnel.Event) error { return n.captureCarrierEvent(r, event) })
+}
+
+func (n *Netplane) startPacketCaptureCarrier(ctx context.Context, input packetCaptureTransport, event func(vpntunnel.Event) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	runtime := n.carriers[r.CarrierID]
-	if runtime == nil || runtime.closing {
+	runtime := n.carriers[input.CarrierID]
+	if runtime == nil || runtime.closing || runtime.info.Owner != input.Owner || runtime.info.BindingID != input.BindingID || runtime.info.WorkspaceID != input.WorkspaceID || runtime.info.AttemptID != input.AttemptID {
 		return errors.New("NETWORK_CAPTURE_CARRIER_UNAVAILABLE")
 	}
 	if runtime.host != nil {
 		return nil
 	}
-	source := captureIngressSource{Owner: r.Plan.Owner, PlanHash: r.Plan.PlanHash, CarrierID: r.CarrierID, Manual: r.AttemptID == ""}
-	host, err := vpncarrier.Start(context.Background(), vpncarrier.Config{Listener: runtime.net, Owner: r.Plan.Owner, PlanHash: r.Plan.PlanHash, Token: r.Plan.CarrierToken, ProxyAddress: r.HostProxyAddress, DNSAddress: r.Plan.DNSAddress, ProxyDialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-		return n.captureProxyDial(ctx, source, r.BindingID, address)
-	}, OnEvent: func(event vpntunnel.Event) error { return n.captureCarrierEvent(r, event) }})
+	source := captureIngressSource{Owner: input.Owner, PlanHash: input.PlanHash, CarrierID: input.CarrierID, Manual: input.AttemptID == "", GatewayTCP: input.GatewayTCP}
+	host, err := vpncarrier.Start(context.Background(), vpncarrier.Config{PacketMTU: input.PacketMTU, RequireTLS: input.RequireTLS, GatewayTCP: input.GatewayTCP, Listener: runtime.net, Owner: input.Owner, PlanHash: input.PlanHash, Token: input.CarrierToken, ProxyAddress: input.HostProxyAddress, DNSAddress: input.DNSAddress, ProxyDialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+		return n.captureProxyDial(ctx, source, input.BindingID, address)
+	}, OnEvent: event})
 	if err != nil {
 		return err
 	}
@@ -156,19 +212,7 @@ func (n *Netplane) startCaptureCarrier(ctx context.Context, r harmonyCaptureReco
 func (n *Netplane) captureCarrierEvent(r harmonyCaptureRecord, event vpntunnel.Event) error {
 	kind := "network.capture_transport"
 	data := harmonyCaptureEvent(r)
-	// A manual Session may publish a new rules binding while the VPN remains
-	// owned. Each new TCP ingress selects that binding once; old connections
-	// retain their original binding. Transport gaps conservatively cover the
-	// current manual binding, without moving any already captured flow.
-	if r.AttemptID == "" {
-		n.mu.Lock()
-		l := n.listeners[r.Plan.Owner.NetworkSessionID]
-		if l != nil && l.session.Owner.Kind == "manual" && l.current != nil {
-			r.BindingID = l.current.Info.BindingID
-			data["bindingId"] = r.BindingID
-		}
-		n.mu.Unlock()
-	}
+
 	data["transport"] = event
 	if nativeTransportGap(event) != "" {
 		kind = "network.capture_gap"
@@ -276,6 +320,9 @@ func (n *Netplane) retireCaptureCarrier(ctx context.Context, workspace, id strin
 	if err != nil {
 		kind, subject = "network.capture_gap", c.BindingID
 		data["reason"] = "harmony_host_transport_unconfirmed"
+		if c.TransportKind == "ios-packet-tunnel" {
+			data["reason"] = "ios_packet_host_transport_unconfirmed"
+		}
 	}
 	readErr = n.DB.Batch(persist, []store.Doc{{Kind: "network_capture_carrier", ID: id, Workspace: workspace, Value: c, Expected: &cr}, {Kind: "closure", ID: c.ResourceID, Workspace: workspace, Value: closure, Expected: &rr}}, kind, subject, data)
 	if readErr == nil {

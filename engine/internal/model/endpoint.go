@@ -34,7 +34,7 @@ func validateEndpoint(c Config, localOnly bool) (*url.URL, bool, error) {
 	if local && !loopbackName(u.Hostname()) {
 		return nil, false, errors.New("MODEL_LOCAL_DESTINATION_REQUIRED")
 	}
-	if u.Scheme != "https" && (u.Scheme != "http" || !local) {
+	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, false, errors.New("MODEL_TLS_REQUIRED")
 	}
 	return u, local, nil

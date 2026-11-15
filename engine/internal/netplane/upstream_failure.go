@@ -110,7 +110,18 @@ func (record *flowCapture) upstreamFailed(err error) {
 	}
 	if facts := record.flow.TransportFacts; facts != nil {
 		data["tunnelId"], data["nativeConnectionId"] = facts.TunnelID, facts.NativeConnectionID
-		data["originalDestination"], data["dialDestination"] = facts.OriginalDestination, facts.DialDestination
+		if facts.OriginalDestination != "" {
+			data["originalDestination"] = facts.OriginalDestination
+		}
+		if facts.ApplicationEndpoint != "" {
+			data["applicationEndpoint"] = facts.ApplicationEndpoint
+		}
+		if facts.DialDestination != "" {
+			data["dialDestination"] = facts.DialDestination
+		}
+		if facts.DialAttemptDestination != "" {
+			data["dialAttemptDestination"] = facts.DialAttemptDestination
+		}
 	}
 	if err := record.n.DB.Append(context.Background(), record.l.workspaceID, "network.upstream_failure", record.binding.Info.BindingID, data); err != nil {
 		record.publicationFailed(err)

@@ -8,5 +8,5 @@ import (
 )
 
 func listenAttemptEndpoint(ctx context.Context, address string) (net.Listener, error) {
-	return (&net.ListenConfig{}).Listen(ctx, "tcp", address)
+	return listenHost(ctx, address, nil)
 }

@@ -14,7 +14,7 @@ test.afterEach(async context => {
   await context.app.terminate({});
 });
 
-test("AI规划 · case_adc68264 · 跨平台模拟器：业务确认对话框处理后继续", {"platforms":["android","ios","harmony"],"requires":{"continued":{"required":true,"source":"ui"}},"runtimeKinds":["simulator"],"retry":0}, async context => {
+test("AI规划 · case_adc68264 · 跨平台模拟器：业务确认对话框处理后继续", {"platforms":["android","ios","harmony"],"requires":{"continued":{"required":true,"source":"ui"}},"runtimeKinds":["simulator","physical"],"retry":0}, async context => {
   await context.ui.locator({"id":"lab-nav-overlay"}).click({"app":"dev.vilox.lab"});
   await context.ui.locator({"id":"lab-overlay-open-dialog"}).click({"app":"dev.vilox.lab"});
   await context.ui.handleInterruption({"blocker":{"id":"lab-dialog"},"blocking":true,"id":"confirm-business-dialog","policy":{"kind":"tap-once","target":{"id":"lab-dialog-confirm"}},"source":{"app":"dev.vilox.lab","kind":"app"}});

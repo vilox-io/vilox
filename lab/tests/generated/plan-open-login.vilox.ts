@@ -14,7 +14,7 @@ test.afterEach(async context => {
   await context.app.terminate({});
 });
 
-test("AI规划 · case_241e0bb7 · Vilox Lab: Open Login & Forms", {"requires":{"login":"ui"},"platforms":["android","ios","harmony"],"runtimeKinds":["simulator"],"retry":0}, async context => {
+test("AI规划 · case_241e0bb7 · Vilox Lab: Open Login & Forms", {"requires":{"login":"ui"},"platforms":["android","ios","harmony"],"runtimeKinds":["simulator","physical"],"retry":0}, async context => {
   await op("wait", {"condition":"visible","selector":{"id":"lab-nav-login"}});
   await context.ui.locator({"id":"lab-nav-login"}).click({});
   await op("check.ui", {"expected":"Login \u0026 Forms","matcher":"text","obligationId":"login","selector":{"id":"lab-screen-title"}});

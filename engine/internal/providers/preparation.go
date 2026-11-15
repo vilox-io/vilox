@@ -17,7 +17,20 @@ type PreparationAdapter interface {
 	ClosePreparationResource(context.Context, contracts.PreparationRecord, contracts.ResourceClosure) (string, error)
 }
 
-// The caller selects a currently pinned, completed wireless candidate. Remote
+// Explicit carrier requirements must be checked before source reuse or retirement.
+// This observes platform state; it does not switch or pin a connection.
+type PreparationTransportValidator interface {
+	ValidatePreparationTransport(context.Context, contracts.Device, Preparation) error
+}
+
+// Resolve only a currently observed carrier of the exact canonical hardware.
+// Authority owns its admission/CAS; this neither attaches an executor nor
+// supplies a new boot/source identity.
+type PreparationCarrierResolver interface {
+	ResolvePreparationCarrier(context.Context, contracts.Device) (contracts.Device, error)
+}
+
+// The caller admits a verified current carrier. Remote
 // cleanup may use that carrier without changing the original preparation or its
 // local forwarding/process ownership. Local launcher retirement is independent.
 type PreparationCarrierCloser interface {
@@ -26,10 +39,14 @@ type PreparationCarrierCloser interface {
 
 func ValidatePreparationCarrier(r contracts.PreparationRecord, carrier contracts.Device) error {
 	expected := r.CandidateDevice
-	if expected.DeviceID == "" || expected.PlatformIdentityRef == "" || expected.SessionID == "" || carrier.DebugTarget == "" || !addressValid(carrier.DebugTarget) {
+	if expected.DeviceID == "" || expected.PlatformIdentityRef == "" || expected.BootIdentity == "" || carrier.SessionID == "" || carrier.DebugTarget == "" ||
+		!WirelessNetworkAddress(carrier.DebugTarget) && carrier.Platform != "harmony" {
 		return errors.New("PREPARATION_CARRIER_IDENTITY_REQUIRED")
 	}
-	if expected.DeviceID != r.DeviceID || expected.PlatformIdentityRef != r.BaseDevice.PlatformIdentityRef || expected.Platform != r.BaseDevice.Platform || carrier.DeviceID != expected.DeviceID || carrier.Platform != expected.Platform || carrier.PlatformIdentityRef != expected.PlatformIdentityRef || carrier.SessionID != expected.SessionID {
+	// A new UI execution session does not replace the configured native source.
+	// The platform closer verifies that source's bootstrap/process ownership;
+	// this carrier must still reach the same hardware in the same device boot.
+	if expected.DeviceID != r.DeviceID || expected.PlatformIdentityRef != r.BaseDevice.PlatformIdentityRef || expected.Platform != r.BaseDevice.Platform || carrier.DeviceID != expected.DeviceID || carrier.Platform != expected.Platform || carrier.Kind != expected.Kind || carrier.PlatformIdentityRef != expected.PlatformIdentityRef || carrier.BootIdentity != expected.BootIdentity {
 		return errors.New("PREPARATION_CARRIER_IDENTITY_MISMATCH")
 	}
 	return nil
@@ -95,8 +112,9 @@ func PreparationTime() string { return store.Now() }
 // Read-only evidence for the already-owned installation source. It cannot
 // return device/publication changes or resource closure; Authority checkpoints
 // Binding under the original preparation revision before material retirement.
+// carrier is the admitted current observation transport, not a new source plan.
 type PreparationInstallationInspector interface {
-	InspectPreparationInstallation(context.Context, contracts.PreparationRecord, contracts.ResourceClosure) (PreparationResult, error)
+	InspectPreparationInstallation(context.Context, contracts.PreparationRecord, contracts.ResourceClosure, contracts.Device) (PreparationResult, error)
 }
 
 // Diagnostics are original producer bytes, never an effect receipt. Authority

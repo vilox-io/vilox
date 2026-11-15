@@ -91,20 +91,49 @@ func (p *Provider) runtimeIdentity(ctx context.Context, selector, target string)
 
 // Discovery separates physical hardware from simulator instances. An endpoint
 // is only a carrier and never substitutes for either stable identity.
-func (p *Provider) Discover(ctx context.Context) (providers.Discovery, error) {
+func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (providers.Discovery, error) {
 	report, err := p.PlatformProvider.Discover(ctx)
 	if err != nil {
 		return providers.Discovery{}, err
 	}
+	// Scoped observers verify only their recorded carriers. An unrelated ADB
+	// target must not consume the selected device's identity/ABI budget.
+	targets := map[string]map[string]bool{}
+	for _, device := range selected {
+		carriers := append([]contracts.DeviceCarrier{{DebugTarget: device.DebugTarget}}, device.Presence.Carriers...)
+		for _, carrier := range carriers {
+			if carrier.DebugTarget == "" {
+				continue
+			}
+			if targets[carrier.DebugTarget] == nil {
+				targets[carrier.DebugTarget] = map[string]bool{}
+			}
+			targets[carrier.DebugTarget][device.PlatformIdentityRef] = true
+		}
+	}
 	verified := []contracts.Device{}
+	found := map[string]bool{}
 	for _, d := range report.Devices {
+		if len(selected) != 0 && targets[d.DebugTarget] == nil {
+			continue
+		}
 		if d.Readiness["debug"].Status == "needs_setup" {
 			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: d.Kind, DebugTarget: d.DebugTarget, Code: "ANDROID_DEBUG_TARGET_NOT_READY"})
 			continue
 		}
 		identity, kind, err := p.runtimeIdentity(ctx, "-s", d.DebugTarget)
 		if err != nil {
-			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: d.Kind, DebugTarget: d.DebugTarget, Code: "ANDROID_IDENTITY_UNCONFIRMED"})
+			code := "ANDROID_IDENTITY_UNCONFIRMED"
+			if len(selected) != 0 {
+				if cause := providers.FailureCodes(err)[0]; cause != "CAUSE_UNAVAILABLE" {
+					code = cause
+				}
+			}
+			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: d.Kind, DebugTarget: d.DebugTarget, Code: code})
+			continue
+		}
+		if len(selected) != 0 && !targets[d.DebugTarget][identity] {
+			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: d.Kind, DebugTarget: d.DebugTarget, Code: "ANDROID_SELECTED_IDENTITY_CHANGED"})
 			continue
 		}
 		d.PlatformIdentityRef, d.Kind = identity, kind
@@ -113,6 +142,14 @@ func (p *Provider) Discover(ctx context.Context) (providers.Discovery, error) {
 			d.Architectures = androidABIs(string(abis))
 		}
 		verified = append(verified, d)
+		found[identity] = true
+	}
+	// Unprobed aliases cannot establish canonical hardware absence. Preserve
+	// uncertainty when none of a selected identity's recorded carriers verifies.
+	for _, device := range selected {
+		if !found[device.PlatformIdentityRef] {
+			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: device.Kind, DebugTarget: device.DebugTarget, Code: "ANDROID_SELECTED_IDENTITY_UNCONFIRMED"})
+		}
 	}
 	report.Devices = verified
 	return report, nil

@@ -8,9 +8,9 @@ import (
 	"dev.vilox/engine/internal/store"
 )
 
-// AttemptCaptureRequired reads the platform of the exact admitted route. A
-// caller may retain this immutable classification while its own wait budget
-// expires; it must not guess a platform from an identifier or a missing owner.
+// AttemptCaptureRequired classifies the exact admitted capture source. A caller
+// may retain this classification while its own wait budget expires; a platform
+// alone cannot distinguish a host capture from a native VPN journal.
 func (n *Netplane) AttemptCaptureRequired(ctx context.Context, workspace, bindingID string) (bool, error) {
 	var binding contracts.Binding
 	if _, err := n.DB.GetInWorkspace(ctx, "binding", bindingID, workspace, &binding); err != nil {
@@ -44,6 +44,9 @@ func (n *Netplane) AttemptCaptureRequired(ctx context.Context, workspace, bindin
 	}
 	if isExplicitProxyCapture(sourceSession) {
 		return false, nil
+	}
+	if isHostCapture(sourceSession) {
+		return true, nil
 	}
 	var index androidAttemptCapture
 	_, err := n.DB.GetInWorkspace(ctx, "android_attempt_capture", binding.AttemptID, workspace, &index)
@@ -84,7 +87,7 @@ func (n *Netplane) AttemptCaptureRequired(ctx context.Context, workspace, bindin
 	if !errors.Is(err, store.ErrNotFound) {
 		return false, err
 	}
-	return route.Platform == "android" || route.Platform == "harmony", nil
+	return route.Platform == "android" || route.Platform == "harmony" || route.Platform == "ios" && isIOSPacketCapture(sourceSession), nil
 }
 
 // SyncAttemptCapture reads the original native operation once, then drains
@@ -101,6 +104,13 @@ func (n *Netplane) SyncAttemptCapture(ctx context.Context, workspace, bindingID 
 	if _, err := n.DB.GetInWorkspace(ctx, "binding", bindingID, workspace, &binding); err != nil {
 		return err
 	}
+	session, err := captureCurrentSession(ctx, n, workspace, binding.SessionID)
+	if err != nil {
+		return err
+	}
+	if isHostCapture(session) {
+		return n.syncHostCaptureAttempt(ctx, session, binding)
+	}
 	if source, _, err := n.hostRouteAttempt(ctx, workspace, binding.AttemptID); err == nil {
 		return n.syncHostRouteAttempt(ctx, workspace, binding, source)
 	} else if !errors.Is(err, store.ErrNotFound) {
@@ -115,13 +125,16 @@ func (n *Netplane) SyncAttemptCapture(ctx context.Context, workspace, bindingID 
 		return err
 	}
 	if route.Platform == "harmony" {
-		if handled, err := n.syncProxyAttachment(ctx, workspace, bindingID); handled || err != nil {
-			return err
-		}
 		if n.HarmonyCapture == nil {
 			return errors.New("HARMONY_CAPTURE_UNAVAILABLE")
 		}
 		return n.HarmonyCapture.SyncAttempt(ctx, workspace, bindingID)
+	}
+	if route.Platform == "ios" {
+		if n.IOSPacketCapture == nil || !isIOSPacketCapture(session) {
+			return errors.New("IOS_PACKET_CAPTURE_UNAVAILABLE")
+		}
+		return n.IOSPacketCapture.SyncAttempt(ctx, workspace, bindingID)
 	}
 	if n.AndroidCapture == nil {
 		return errors.New("ANDROID_CAPTURE_UNAVAILABLE")

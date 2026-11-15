@@ -24,6 +24,7 @@ type IOSPreparationConfig struct {
 	ComponentSHA256      string
 	SharedLeaseDirectory string
 	AuthorizeWriter      func(context.Context, iospreparation.Plan) error
+	Physical             iospreparation.PhysicalPlatform
 }
 
 type IOSPreparationPlanOptions struct {
@@ -46,6 +47,9 @@ type iosPreparationDocument struct {
 // ConfigureIOSPreparation installs an explicit component. It performs no proxy,
 // keychain, device or trust mutation and never compiles/downloads a component.
 func (n *Netplane) ConfigureIOSPreparation(c IOSPreparationConfig) error {
+	if c.ComponentPath == "" && c.ComponentSHA256 == "" && c.Physical != nil {
+		return n.installIOSPreparation(c, nil)
+	}
 	if !filepath.IsAbs(c.ComponentPath) || len(c.ComponentSHA256) != 64 {
 		return errors.New("IOS_PREPARATION_COMPONENT_REQUIRED")
 	}
@@ -80,12 +84,15 @@ func (n *Netplane) installIOSPreparation(c IOSPreparationConfig, p iospreparatio
 	if rel, e := filepath.Rel(n.DB.Root, c.SharedLeaseDirectory); e != nil || rel == "." || rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return errors.New("IOS_HOST_PROXY_LEASE_MUST_BE_SHARED_ACROSS_ENGINE_ROOTS")
 	}
-	s := &IOSPreparationService{n: n, config: c, qr: p.QRCode}
-	m, e := iospreparation.New(c.SharedLeaseDirectory, p, iospreparation.Hooks{ValidateLive: s.validateLive, ValidateCleanup: s.validateCleanup, Claim: s.claim, Publish: s.publish, BeforeRestore: s.authorizeWriter})
-	if e != nil {
-		return e
+	s := &IOSPreparationService{n: n, config: c}
+	if p != nil {
+		s.qr = p.QRCode
+		m, e := iospreparation.New(c.SharedLeaseDirectory, p, iospreparation.Hooks{ValidateLive: s.validateLive, ValidateCleanup: s.validateCleanup, Claim: s.claim, Publish: s.publish, BeforeRestore: s.authorizeWriter})
+		if e != nil {
+			return e
+		}
+		s.manager = m
 	}
-	s.manager = m
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.IOSPreparation != nil {
@@ -155,6 +162,9 @@ func (p *iosPreparationPlatform) Swap(ctx context.Context, change iospreparation
 // Snapshot exposes only current host configuration, independent of a device or
 // NetworkSession. The configured platform verifies the component pin per read.
 func (s *IOSPreparationService) Snapshot(ctx context.Context) (iospreparation.Snapshot, error) {
+	if s.manager == nil {
+		return iospreparation.Snapshot{}, ErrIOSWriterUnavailable
+	}
 	return s.manager.Snapshot(ctx)
 }
 
@@ -164,6 +174,12 @@ func (s *IOSPreparationService) Plan(ctx context.Context, workspace, sessionID s
 	s.n.mu.Unlock()
 	if e != nil {
 		return iospreparation.Record{}, e
+	}
+	if b.RuntimeKind == "physical" {
+		return s.planPhysical(ctx, b, der, o.ServiceIDs)
+	}
+	if s.manager == nil {
+		return iospreparation.Record{}, ErrIOSWriterUnavailable
 	}
 	r, e := s.manager.Plan(ctx, iospreparation.Request{Binding: b, ServiceIDs: o.ServiceIDs, CADER: der})
 	if e != nil {
@@ -185,6 +201,12 @@ func (s *IOSPreparationService) Get(ctx context.Context, workspace, id string) (
 	if e != nil {
 		return iospreparation.Record{}, e
 	}
+	if d.Record.Plan.Scope == iospreparation.PhysicalSettingsScope {
+		return d.Record, nil
+	}
+	if s.manager == nil {
+		return d.Record, ErrIOSWriterUnavailable
+	}
 	r, e := s.manager.Get(ctx, id)
 	if e != nil {
 		return d.Record, e
@@ -199,6 +221,9 @@ func (s *IOSPreparationService) Apply(ctx context.Context, workspace, id string,
 	r, e := s.Get(ctx, workspace, id)
 	if e != nil {
 		return r, e
+	}
+	if r.Plan.Scope == iospreparation.PhysicalSettingsScope {
+		return s.applyPhysical(ctx, r, a)
 	}
 	if r.State == "planned" {
 		if e = s.n.DB.DispatchError(); e != nil {
@@ -216,21 +241,39 @@ func (s *IOSPreparationService) Apply(ctx context.Context, workspace, id string,
 		if e = s.config.AuthorizeWriter(ctx, r.Plan); e != nil {
 			return r, e
 		}
+		if e = s.prepareHostProxy(ctx, r.Plan); e != nil {
+			return r, e
+		}
 	}
 	return s.manager.Apply(context.WithValue(ctx, iosWriterPlanKey{}, r.Plan), id, a)
 }
 func (s *IOSPreparationService) Verify(ctx context.Context, workspace, id string) (iospreparation.Record, error) {
-	if _, e := s.Get(ctx, workspace, id); e != nil {
+	r, e := s.Get(ctx, workspace, id)
+	if e != nil {
 		return iospreparation.Record{}, e
 	}
-	return s.manager.Verify(ctx, id)
+	if r.Plan.Scope == iospreparation.PhysicalSettingsScope {
+		return s.verifyPhysical(ctx, r)
+	}
+	r, e = s.manager.Verify(ctx, id)
+	if e == nil {
+		s.releaseHostProxy(r)
+	}
+	return r, e
 }
 func (s *IOSPreparationService) Close(ctx context.Context, workspace, id string) (iospreparation.Record, error) {
 	r, e := s.Get(ctx, workspace, id)
 	if e != nil {
 		return r, e
 	}
-	return s.manager.Close(context.WithValue(ctx, iosWriterPlanKey{}, r.Plan), id)
+	if r.Plan.Scope == iospreparation.PhysicalSettingsScope {
+		return s.closePhysical(ctx, r)
+	}
+	r, e = s.manager.Close(context.WithValue(ctx, iosWriterPlanKey{}, r.Plan), id)
+	if e == nil {
+		s.releaseHostProxy(r)
+	}
+	return r, e
 }
 
 // CloseInteractive is selected only by an authenticated human close request.
@@ -240,6 +283,9 @@ func (s *IOSPreparationService) CloseInteractive(ctx context.Context, workspace,
 	r, e := s.Get(ctx, workspace, id)
 	if e != nil {
 		return r, e
+	}
+	if r.Plan.Scope == iospreparation.PhysicalSettingsScope {
+		return s.closePhysical(ctx, r)
 	}
 	if r.Plan.Scope == "shared-mac-host" {
 		services := make([]string, len(r.Plan.Changes))
@@ -252,11 +298,19 @@ func (s *IOSPreparationService) CloseInteractive(ctx context.Context, workspace,
 			return r, e
 		}
 	}
-	return s.manager.Close(context.WithValue(ctx, iosWriterPlanKey{}, r.Plan), id)
+	r, e = s.manager.Close(context.WithValue(ctx, iosWriterPlanKey{}, r.Plan), id)
+	if e == nil {
+		s.releaseHostProxy(r)
+	}
+	return r, e
 }
 func (s *IOSPreparationService) Materials(ctx context.Context, workspace, id string) (iospreparation.Materials, error) {
-	if _, e := s.Get(ctx, workspace, id); e != nil {
+	r, e := s.Get(ctx, workspace, id)
+	if e != nil {
 		return iospreparation.Materials{}, e
+	}
+	if r.Plan.Scope == iospreparation.PhysicalSettingsScope {
+		return iospreparation.MaterialsForRecord(r)
 	}
 	return s.manager.Materials(ctx, id)
 }

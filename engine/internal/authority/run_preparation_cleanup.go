@@ -1,0 +1,117 @@
+package authority
+
+import (
+	"context"
+	"errors"
+	"reflect"
+
+	"dev.vilox/engine/internal/contracts"
+)
+
+// ContinueRunPreparationClose can only finish an already-started retirement of
+// the sealed run's original executor. It never starts retiring a shared live
+// preparation, opens a session, or changes the original input outcome.
+func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, runID string, expected contracts.Hold, observed contracts.Device) error {
+	lane := a.lane(observed.DeviceID)
+	if err := lane.LockContext(ctx); err != nil {
+		return err
+	}
+	id, eligible, err := func() (string, bool, error) {
+		current, err := a.Device(ctx, observed.DeviceID)
+		if err != nil {
+			return "", false, err
+		}
+		hold, err := a.Hold(ctx, expected.HoldID, workspace)
+		if err != nil {
+			return "", false, err
+		}
+		if !sameControlIdentity(current, observed) || !sameNativeBindingIdentity(current, observed) ||
+			current.Platform != "android" || !current.Fenced || current.BootIdentity == "" || current.BootIdentity != observed.BootIdentity || current.ConnectionGeneration != observed.ConnectionGeneration ||
+			expected.OwnerKind != "run" || expected.OwnerID != runID || expected.WorkspaceID != workspace ||
+			hold.HoldID != expected.HoldID || hold.OwnerKind != expected.OwnerKind || hold.OwnerID != expected.OwnerID || hold.DeviceID != expected.DeviceID ||
+			hold.Epoch != expected.Epoch || hold.PrincipalID != expected.PrincipalID || hold.SessionID != expected.SessionID ||
+			current.DeviceID != hold.DeviceID || current.HoldID != hold.HoldID || current.SessionID != hold.SessionID || current.Epoch != hold.Epoch ||
+			(hold.State != "active" && hold.State != "needs_attention" && hold.State != "offline_hold") {
+			return "", false, errors.New("NATIVE_EXECUTOR_SOURCE_OWNER_CHANGED")
+		}
+		var run contracts.Run
+		if _, err := a.Store.GetInWorkspace(ctx, "run", runID, workspace, &run); err != nil {
+			return "", false, err
+		}
+		if run.RunID != runID || run.WorkspaceID != workspace || run.SealedAt == "" || !containsString(run.DeviceIDs, current.DeviceID) {
+			return "", false, errors.New("RUN_EXECUTION_NOT_CLOSED")
+		}
+		var execution contracts.ResourceClosure
+		if _, err := a.Store.GetInWorkspace(ctx, "closure", hold.HoldID+":execution", workspace, &execution); err != nil {
+			return "", false, err
+		}
+		if execution.ResourceID != hold.HoldID+":execution" || execution.Kind != "device_execution" || execution.OwnerScope != "run" ||
+			execution.OwnerID != runID || execution.DeviceID != current.DeviceID || execution.Status != "closed" || execution.ProofRef == "" {
+			return "", false, errors.New("RUN_EXECUTION_NOT_CLOSED")
+		}
+		var preparation contracts.PreparationRecord
+		if _, err := a.Store.GetInWorkspace(ctx, "preparation", current.PreparationID, workspace, &preparation); err != nil {
+			return "", false, err
+		}
+		if preparation.PreparationID != current.PreparationID || preparation.DeviceID != current.DeviceID ||
+			preparation.CandidateDevice.PreparationID != preparation.PreparationID || !sameNativeBindingIdentity(preparation.CandidateDevice, current) ||
+			preparation.CandidateDevice.ConnectionGeneration != current.ConnectionGeneration {
+			return "", false, errors.New("NATIVE_PREPARATION_CHANGED")
+		}
+		if preparation.CandidateDevice.BootIdentity != current.BootIdentity {
+			// A different kernel uses the existing boot-retirement path, not
+			// continuation of this same-boot preparation close.
+			return preparation.PreparationID, false, nil
+		}
+		if preparation.State != "closing" && preparation.State != "needs_attention" {
+			return preparation.PreparationID, false, nil
+		}
+		transportClosed, launcherClosed, processRetirement := false, false, false
+		for _, resource := range preparation.Resources {
+			var original contracts.ResourceClosure
+			if _, err := a.Store.GetInWorkspace(ctx, "closure", resource.ResourceID, workspace, &original); err != nil {
+				return "", false, err
+			}
+			if resource.OwnerID != preparation.PreparationID || resource.DeviceID != current.DeviceID || !reflect.DeepEqual(original, resource) {
+				return "", false, errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED")
+			}
+			switch resource.Kind {
+			case "native_transport":
+				transportClosed = resource.Status == "closed" && resource.ProofRef != ""
+			case "native_launcher":
+				launcherClosed = resource.Status == "closed" && resource.ProofRef != ""
+			case "android_native_process":
+				// Host-only shutdown leaves this source pending. Its unresolved
+				// or closed closure proves remote retirement already began.
+				processRetirement = resource.Status == "unresolved" || resource.Status == "closed" && resource.ProofRef != ""
+			}
+		}
+		if !transportClosed || !launcherClosed || !processRetirement {
+			return preparation.PreparationID, false, nil
+		}
+		if current.ActiveInputID != "" {
+			var input contracts.NativeInput
+			if _, err := a.Store.GetInWorkspace(ctx, "input", current.ActiveInputID, workspace, &input); err != nil {
+				return "", false, err
+			}
+			if input.InputID != current.ActiveInputID || input.HoldID != hold.HoldID || input.OwnerID != runID || input.DeviceID != current.DeviceID ||
+				input.SessionID != current.SessionID || input.Epoch != current.Epoch || pending(input) {
+				return "", false, errors.New("NATIVE_INPUT_UNSETTLED")
+			}
+		}
+		return preparation.PreparationID, true, nil
+	}()
+	lane.Unlock()
+	if err != nil || !eligible {
+		return err
+	}
+	// closePreparation reserves the original lifecycle, rechecks its fenced
+	// holder/current preparation under the state lane, and persists each real
+	// provider closure using its existing revision checks. Retain its identity
+	// for StopOwned's existing closed-source proof path and final release.
+	closed, err := a.closePreparation(ctx, workspace, id, preparationClosure{holdID: expected.HoldID, retainBinding: true}, map[string]bool{}, nil)
+	if err == nil && closed.State != "resources_closed" {
+		err = errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED")
+	}
+	return err
+}

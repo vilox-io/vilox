@@ -1,7 +1,7 @@
 import common from '@ohos.app.ability.common';
 import util from '@ohos.util';
 import { CaptureClient, CaptureConsentUIHandoff } from './CaptureClient';
-import { CaptureJournal, CaptureRecord, sameOwner } from './Journal';
+import { CaptureJournal, CaptureRecord, CaptureOperation, CaptureStatusLifetime, CaptureReadAbandoned, sameOwner } from './Journal';
 
 @Component
 export struct CapturePanel {
@@ -15,12 +15,13 @@ export struct CapturePanel {
   private appeared: boolean = false;
   private files: string = '';
   private automaticBinding: string = '';
+  private abandonStopRead?: () => void;
   aboutToAppear(): void {
     this.appeared = true;
     this.files = (getContext(this) as common.UIAbilityContext).getApplicationContext().filesDir;
     this.observeHandoff();
   }
-  aboutToDisappear(): void { this.appeared = false; }
+  aboutToDisappear(): void { this.appeared = false; this.abandonStopRead?.(); }
   private handoffChanged(): void { if (this.appeared && this.files) { this.observeHandoff(); } }
   private async observeHandoff(): Promise<void> {
     const binding = this.handoffJSON;
@@ -44,7 +45,6 @@ export struct CapturePanel {
           this.message = '系统 VPN 启动尚未确认，请在电脑端检查；不会自动重试';
         }
         console.error('VILOX_CAPTURE_CONSENT_UI_HANDOFF_UNCONFIRMED');
-        return;
       }
     }
     await this.refresh();
@@ -53,7 +53,9 @@ export struct CapturePanel {
     if (!this.handoffJSON) { return undefined; }
     const handoff = JSON.parse(this.handoffJSON) as CaptureConsentUIHandoff;
     if (!sameOwner(record.request.owner, handoff.request.owner) || record.planHash !== handoff.request.planHash) {
-      throw new Error('NETWORK_CAPTURE_OWNER_MISMATCH');
+      // An old consent token cannot authorize this owner, but must not hide
+      // the new owner's status or prevent its independent local Stop.
+      return undefined;
     }
     return handoff;
   }
@@ -66,15 +68,15 @@ export struct CapturePanel {
     if (!journal.exists()) { return; }
     try {
       const record = journal.read();
-      this.bound(record);
-      const binding = this.handoffJSON;
       const snapshot = await this.client(record).localState(record.request.owner);
-      if (!this.appeared || this.handoffJSON !== binding) { return; }
+      const current = journal.read();
+      if (!this.appeared || !sameOwner(current.request.owner, record.request.owner) || current.planHash !== record.planHash) { return; }
       const status = snapshot.status;
       this.state = status.state; this.apps = record.request.appIds.join('、');
       this.message = status.state === 'active' && status.appScopeApplied ? '正在捕获所选应用的网络' :
         status.state === 'consent_required' ? '等待系统 VPN 确认；请按系统提示操作' : status.state === 'prepared' && status.permission === 'granted' ? '已获授权，捕获由电脑端管理' : status.state === 'prepared' ? '请在电脑端申请系统 VPN 确认' :
-        status.state === 'closed' ? '捕获已停止' : status.error ? '捕获状态未确认：' + status.error : '捕获状态：' + status.state;
+        status.state === 'closed' ? '捕获已停止' : status.error ? '捕获状态未确认：' + status.error :
+        status.state === 'stopping' || status.state === 'retiring' ? '正在停止捕获，等待原请求的资源关闭确认' : '捕获状态：' + status.state;
       this.statistics = '已发送 ' + String(snapshot.packetsFromTun) + ' 个网络包，接收 ' + String(snapshot.packetsToTun) + ' 个网络包';
     } catch (error) { this.state = 'unresolved'; this.message = '捕获状态未确认，请在 Studio 检查'; }
   }
@@ -82,14 +84,45 @@ export struct CapturePanel {
     if (this.busy) { return; }
     this.busy = true;
     try {
-      const record = new CaptureJournal(this.files).read();
+      const journal = new CaptureJournal(this.files);
+      const record = journal.read();
       const client = this.client(record);
-      this.bound(record);
-      await client.mutation('stop', { protocolVersion: '2.0.0', owner: record.request.owner, planHash: record.planHash,
-        requestId: 'capture_ui_' + util.generateRandomUUID(true), timeoutMs: 0 });
+      const original = record.operations.find((entry: CaptureOperation): boolean => entry.operation.kind === 'stop');
+      const requestId = original ? original.operation.requestId : 'capture_ui_' + util.generateRandomUUID(true);
+      // A visible Stop is one durable operation. Returning running, navigating
+      // away, or reconstructing this panel does not authorize another dispatch.
+      if (!original) {
+        await client.mutation('stop', { protocolVersion: '2.0.0', owner: record.request.owner, planHash: record.planHash,
+          requestId: requestId, timeoutMs: 0 });
+      }
       await this.refresh();
-    } catch (error) { this.message = '操作尚未确认，请在电脑端检查；不会自动重试'; }
-    finally { this.busy = false; }
+      if (!this.appeared) { return; }
+      let abandoned: boolean = false;
+      let listener: (() => void) | undefined;
+      const abandon = (): void => { abandoned = true; listener?.(); };
+      this.abandonStopRead = abandon;
+      const lifetime: CaptureStatusLifetime = {
+        current: (): void => {
+          if (abandoned || !this.appeared) { throw new CaptureReadAbandoned(); }
+          const current = journal.read();
+          if (!sameOwner(current.request.owner, record.request.owner) || current.planHash !== record.planHash) {
+            throw new CaptureReadAbandoned();
+          }
+        },
+        onAbandon: (callback: () => void): (() => void) => {
+          listener = callback;
+          if (abandoned) { callback(); }
+          return (): void => { listener = undefined; };
+        }
+      };
+      await client.status({ protocolVersion: '2.0.0', owner: record.request.owner,
+        requestId: requestId, waitForSettlement: true }, lifetime);
+      await this.refresh();
+    } catch (error) {
+      if (error instanceof CaptureReadAbandoned) { if (this.appeared) { await this.refresh(); } }
+      else if (this.appeared) { this.message = '操作尚未确认，请在电脑端检查；不会自动重试'; }
+    }
+    finally { this.abandonStopRead = undefined; this.busy = false; }
   }
   build() {
     Column({ space: 10 }) {

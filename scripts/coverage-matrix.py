@@ -120,7 +120,7 @@ def render(data, source_hash):
         '### 公共工作流与当前安装边界', '', acceptance['workflowAcceptance']['boundary'], '',
         '工作流复核记录：' + links([acceptance['workflowAcceptance']['review']]) + '。', '',
         acceptance['latestInstalledCandidate']['boundary'], '',
-        '当前安装包来源：' + links([acceptance['latestInstalledCandidate']['buildReceipt'], acceptance['latestInstalledCandidate']['studioReceipt']]) + '。', '',
+        '当前 Engine 与 Studio 安装包来源（各自身份见上文）：' + links([acceptance['latestInstalledCandidate']['buildReceipt'], acceptance['latestInstalledCandidate']['studio']['studioReceipt']]) + '。', '',
         acceptance['benchmarkAcceptance']['boundary'], '',
         '基准依赖与样本证据：' + links([acceptance['benchmarkAcceptance']['review']]) + '。', '',
         acceptance['resourceLedger']['boundary'], ''])

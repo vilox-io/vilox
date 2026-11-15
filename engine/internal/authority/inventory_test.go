@@ -78,7 +78,7 @@ type delayedInventoryProvider struct {
 	release chan struct{}
 }
 
-func (p *delayedInventoryProvider) Discover(ctx context.Context) (providers.Discovery, error) {
+func (p *delayedInventoryProvider) Discover(ctx context.Context, selected ...contracts.Device) (providers.Discovery, error) {
 	close(p.entered)
 	select {
 	case <-p.release:

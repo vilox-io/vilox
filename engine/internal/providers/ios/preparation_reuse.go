@@ -15,14 +15,7 @@ func (p *Provider) PreparationArtifactsMatch(ctx context.Context, record contrac
 	if err != nil || requested.Artifact == "" {
 		return match, err
 	}
-	document, err := p.readTestRun(ctx, requested.Artifact)
-	if err != nil {
-		return false, err
-	}
-	if err := configureTestRun(document, requested.Artifact, ""); err != nil {
-		return false, err
-	}
-	actual, err := providers.TestProductPlan(requested.Artifact, document)
+	_, _, actual, err := p.deliveryProducts(ctx, requested.Artifact)
 	if err != nil {
 		return false, err
 	}

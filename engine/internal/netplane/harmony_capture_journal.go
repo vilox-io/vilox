@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 )
 
@@ -148,18 +149,63 @@ func (s *HarmonyCaptureService) retireCapture(ctx context.Context, workspace, id
 		}
 	}
 	admissionUnlock()
+	settle := func(bound context.Context) error {
+		var settleErr error
+		r, settleErr = s.settleNativeCapture(bound, r)
+		return settleErr
+	}
+	cleanup, cleanupOK := ctx.Value(preparationCaptureObservationKey{}).(preparationCaptureObservation)
+	if cleanupOK && r.LastRequestID != "" && r.SourceRetirement == nil {
+		if _, err = s.preparationCaptureCleanupGuards(ctx, r, cleanup); err != nil {
+			return err
+		}
+		adapter, ok := s.config.Adapter.(interface {
+			WithPreparationCaptureCleanup(context.Context, contracts.PreparationRecord, contracts.PreparationRecord, contracts.Device, providers.NetworkCapturePlan, func(context.Context) error) error
+		})
+		if !ok {
+			return errors.New("HARMONY_CAPTURE_CLEANUP_UNAVAILABLE")
+		}
+		// The scoped Agent and any restored forward must actually join before
+		// host producers or the durable capture owner can be released.
+		source, _, sourceErr := s.n.captureNativeSource(ctx, r.WorkspaceID, cleanup.Device)
+		if sourceErr != nil {
+			return sourceErr
+		}
+		if source.PreparationID != r.Plan.Owner.PreparationID {
+			return errors.New("HARMONY_CAPTURE_CLEANUP_OWNER_CHANGED")
+		}
+		err = adapter.WithPreparationCaptureCleanup(ctx, cleanup.Record, source, cleanup.Device, r.Plan, settle)
+		if err == nil {
+			_, err = s.preparationCaptureCleanupGuards(ctx, r, cleanup)
+		}
+	} else {
+		err = settle(ctx)
+	}
+	if err != nil {
+		return err
+	}
+	if r.CarrierID != "" {
+		if _, err = s.n.retireCaptureCarrier(ctx, workspace, r.CarrierID, r.EngineInstance != s.config.EngineInstance); err != nil {
+			return err
+		}
+	}
+	return s.retireCaptureSlot(ctx, r)
+}
+
+func (s *HarmonyCaptureService) settleNativeCapture(ctx context.Context, r harmonyCaptureRecord) (harmonyCaptureRecord, error) {
+	var err error
 	if r.LastRequestID != "" {
 		if !(r.Pending && r.LastKind == "consent" && r.Plan.PlanHash != "") {
 			r, err = s.status(ctx, r)
 			if err != nil {
-				return err
+				return r, err
 			}
 		}
 		if r.Plan.PlanHash == "" {
-			return errors.New("HARMONY_CAPTURE_RECONCILIATION_REQUIRED")
+			return r, errors.New("HARMONY_CAPTURE_RECONCILIATION_REQUIRED")
 		}
 		if r.SourceRetirement != nil && !sourceRetirementComplete(r) {
-			return errors.New("NETWORK_CAPTURE_SOURCE_RETIREMENT_IN_PROGRESS")
+			return r, errors.New("NETWORK_CAPTURE_SOURCE_RETIREMENT_IN_PROGRESS")
 		}
 		sourceRetired := sourceRetirementComplete(r)
 		if r.StopRequestID == "" && !sourceRetired {
@@ -167,11 +213,11 @@ func (s *HarmonyCaptureService) retireCapture(ctx context.Context, workspace, id
 			// An already admitted Stop was observed above; its running receipt
 			// is retirement still unconfirmed, not permission to dispatch again.
 			if r.Pending && r.LastKind != "consent" {
-				return errors.New("HARMONY_CAPTURE_RECONCILIATION_REQUIRED")
+				return r, errors.New("HARMONY_CAPTURE_RECONCILIATION_REQUIRED")
 			}
 			r, err = s.mutate(ctx, r, "stop", store.ID("capture_stop"))
 			if err != nil {
-				return err
+				return r, err
 			}
 		}
 		if !sourceRetired && r.SourceRetirement == nil && r.StopRequestID != "" && r.Pending &&
@@ -183,33 +229,28 @@ func (s *HarmonyCaptureService) retireCapture(ctx context.Context, workspace, id
 			// no actor handler, new request ID or repeated mutation participates.
 			r, err = s.captureStatus(ctx, r, true)
 			if err != nil {
-				return err
+				return r, err
 			}
 		}
 		if r.Pending || r.Result.State != "closed" || !r.Result.TunClosed || !r.Result.ProducersRetired || !sourceRetired && (r.Result.Operation.RequestID != r.StopRequestID || r.Result.Operation.Kind != "stop" || r.Result.Operation.State != "completed") {
-			return errors.New("HARMONY_CAPTURE_STOP_UNCONFIRMED")
+			return r, errors.New("HARMONY_CAPTURE_STOP_UNCONFIRMED")
 		}
 		proof := r.Result.AdmissionProof
 		if proof == nil || proof.Generation != r.Plan.Owner.Generation || proof.PlanHash != r.Plan.PlanHash || proof.StopRequestID != r.StopRequestID ||
 			(!sourceRetired && proof.Basis != "fenced_before_admission" && proof.Basis != "admitted_producers_drained") || r.Result.SystemConsent == nil {
-			return errors.New("HARMONY_CAPTURE_STOP_UNCONFIRMED")
+			return r, errors.New("HARMONY_CAPTURE_STOP_UNCONFIRMED")
 		}
 		if r.EventAfter != r.EventHigh {
 			r, err = s.drain(ctx, r)
 			if err != nil {
-				return err
+				return r, err
 			}
 		}
 		if r.EventAfter != r.EventHigh || r.EventHigh != r.Result.EventHighWatermark {
-			return errors.New("HARMONY_CAPTURE_JOURNAL_UNCONFIRMED")
+			return r, errors.New("HARMONY_CAPTURE_JOURNAL_UNCONFIRMED")
 		}
 	}
-	if r.CarrierID != "" {
-		if _, err = s.n.retireCaptureCarrier(ctx, workspace, r.CarrierID, r.EngineInstance != s.config.EngineInstance); err != nil {
-			return err
-		}
-	}
-	return s.retireCaptureSlot(ctx, r)
+	return r, nil
 }
 
 // Publish only retirement of the exact capture source and its joined host
@@ -275,6 +316,11 @@ func (s *HarmonyCaptureService) retireCaptureSlot(ctx context.Context, r harmony
 	data["captureSourceRetired"], data["proofRef"] = true, r.ProofRef
 	data["platformProofRefs"], data["nativeAdmitted"] = proofs, r.LastRequestID != ""
 	docs = append(docs, store.Doc{Kind: "harmony_capture", ID: id, Workspace: workspace, Expected: &revision, Value: r}, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Expected: &cr, Value: resource}, store.Doc{Kind: "harmony_capture_owner", ID: r.Device.DeviceID, Expected: &or, Value: owner})
+	rootDocs, e := s.n.retireCaptureRootDocs(persist, workspace, id, r.Plan.Owner.Generation)
+	if e != nil {
+		return e
+	}
+	docs = append(docs, rootDocs...)
 	return s.n.DB.Batch(persist, docs, "network.harmony_capture_retired", r.BindingID, data)
 }
 

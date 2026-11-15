@@ -238,7 +238,13 @@ func initialNetworkFlowBudget(start *store.InitialNetworkFlow) (int64, error) {
 		flow.MockState = &contracts.NetworkMockDecision{StateRef: request.Pin.StateRef, Generation: request.Pin.Generation, ProgramHash: request.Pin.ProgramHash, RuleRevision: request.RuleRevision, RuleID: request.Pin.RuleID, BindingID: request.BindingID, Ordinal: "9223372036854775807", ResponseIndex: 127, Outcome: "passThrough", Exhausted: true}
 		extra = 64 << 10 // bounded selected pin/head/generation reads and decision serialization
 	}
-	bytes, err := stageMetadataBudget([]store.Doc{{Value: &charged}, {Value: flow}}, nil)
+	docs := []store.Doc{{Value: &charged}, {Value: flow}}
+	if source := start.Source; source != nil {
+		// charged owns the queued source copy; this also charges its separate
+		// immutable document serialization in the initial Flow transaction.
+		docs = append(docs, store.Doc{Kind: "network_flow_source", ID: source.FlowID, Workspace: source.WorkspaceID, Value: *source})
+	}
+	bytes, err := stageMetadataBudget(docs, nil)
 	if err != nil {
 		return 0, err
 	}

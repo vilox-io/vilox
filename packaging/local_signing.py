@@ -271,13 +271,20 @@ def require_idle(paths=(), directories=()):
             raise RuntimeError('Candidate changed during running executable verification')
 
 
-def _sign(path, identity):
+def _sign(path, identity, entitlements=None):
     path = Path(path).absolute()
     if not identity or path.is_symlink() or not path.exists():
         raise ValueError('An explicit signing identity and an owned, real candidate are required')
     # Keep the product's explicit Apple identity stable across local rebuilds.
-    subprocess.run(['codesign', '--force', '--sign', identity, '--identifier', PRODUCT_ID,
-                    '--timestamp=none', str(path)], check=True)
+    command = ['codesign', '--force', '--sign', identity, '--identifier', PRODUCT_ID, '--timestamp=none']
+    if entitlements is not None:
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix='vilox-host-signing-') as temporary:
+            manifest = Path(temporary) / 'host.entitlements'
+            manifest.write_bytes(plistlib.dumps(entitlements))
+            subprocess.run(command + ['--entitlements', str(manifest), str(path)], check=True)
+    else:
+        subprocess.run(command + [str(path)], check=True)
     result = signature(path)
     if result['mode'] != 'certificate':
         raise RuntimeError('A persistent certificate-backed signing identity is required')
@@ -302,7 +309,7 @@ def sign_binaries(directory, identity):
     return receipts
 
 
-def sign_app(app, identity):
+def sign_app(app, identity, *, entitlements=None):
     app = Path(app)
     with (app / 'Contents/Info.plist').open('rb') as stream:
         if plistlib.load(stream).get('CFBundleIdentifier') != PRODUCT_ID:
@@ -313,7 +320,7 @@ def sign_app(app, identity):
     if runtime['mode'] != 'certificate':
         raise RuntimeError('Certificate-signed Studio requires the same signed Engine and CLI')
     require_idle(directories=[app])
-    result = _sign(app, identity)
+    result = _sign(app, identity, entitlements)
     for name in ('vilox-engine', 'vilox'):
         binary = app / 'Contents/Resources/runtime/bin' / name
         subprocess.run(['codesign', '--verify', '--strict', '-R',

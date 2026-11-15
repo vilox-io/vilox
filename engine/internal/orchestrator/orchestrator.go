@@ -99,7 +99,9 @@ func (o *Orchestrator) clearAgentModel(attemptID string) {
 }
 
 func New(s *store.Store, a *authority.Authority, auth *authz.Auth, e *evidence.Store, n *netplane.Netplane, w *workersup.Supervisor) *Orchestrator {
-	return &Orchestrator{Store: s, Authority: a, Auth: auth, Evidence: e, Net: n, Workers: w, active: map[string]managedRun{}, deviceExecutions: map[string]*deviceExecution{}}
+	o := &Orchestrator{Store: s, Authority: a, Auth: auth, Evidence: e, Net: n, Workers: w, active: map[string]managedRun{}, deviceExecutions: map[string]*deviceExecution{}}
+	n.RunCaptureSourceRetirement = o.closeRunCaptureSource
+	return o
 }
 func (o *Orchestrator) Workspace(ctx context.Context, id string) (contracts.Workspace, error) {
 	var w contracts.Workspace

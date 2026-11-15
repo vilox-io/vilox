@@ -44,24 +44,26 @@ type relayCapture struct {
 }
 
 type relay struct {
-	id          string
-	listener    net.Listener
-	upstream    string
-	selection   Selection
-	manager     *Manager
-	mu          sync.Mutex
-	closing     bool
-	stopping    bool
-	capture     *relayCapture
-	lease       string
-	attachments map[string]bool
-	connections map[string]*relayConnection
-	done        chan struct{}
-	closeErr    error
+	id                 string
+	listener           net.Listener
+	upstream           string
+	selection          Selection
+	manager            *Manager
+	mu                 sync.Mutex
+	closing            bool
+	stopping           bool
+	capture            *relayCapture
+	lease              string
+	attachments        map[string]bool
+	connections        map[string]*relayConnection
+	upstreamAdmissions map[string]*upstreamAdmission
+	done               chan struct{}
+	closeErr           error
 }
 
 type relayConnection struct {
 	id, attachment   string
+	upstreamUse      *UpstreamUse
 	source, upstream net.Conn
 	stream           *CaptureStream
 	admissionErr     error
@@ -141,6 +143,15 @@ func (m *Manager) startRelay(r record, live *relay) {
 
 func (r *relay) serve() {
 	defer close(r.done)
+	defer func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		for key, a := range r.upstreamAdmissions {
+			a.err = errors.Join(errors.New("HOST_ROUTE_UPSTREAM_ADMISSION_UNCONFIRMED"), r.closeErr)
+			close(a.done)
+			delete(r.upstreamAdmissions, key)
+		}
+	}()
 	for {
 		conn, err := r.listener.Accept()
 		if err != nil {
@@ -152,15 +163,27 @@ func (r *relay) serve() {
 			return
 		}
 		r.mu.Lock()
-		if r.closing || r.closeErr != nil || r.lease != "" && r.capture == nil {
+		a := r.upstreamAdmissions[conn.RemoteAddr().String()]
+		if a != nil {
+			delete(r.upstreamAdmissions, conn.RemoteAddr().String())
+		}
+		if r.closing || r.closeErr != nil || r.lease != "" && r.capture == nil || a != nil && (a.canceled || r.capture != nil || r.lease != "" || len(r.attachments) != 0) {
 			if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 				r.closeErr = errors.Join(r.closeErr, err)
+			}
+			if a != nil {
+				a.err = errors.Join(errors.New("HOST_ROUTE_UPSTREAM_ADMISSION_REJECTED"), r.closeErr)
+				close(a.done)
 			}
 			r.mu.Unlock()
 			continue
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		c := &relayConnection{id: store.ID("host_route_connection"), source: conn, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+		if a != nil {
+			a.use.ConnectionID = c.id
+			c.upstreamUse = &a.use
+		}
 		if r.capture != nil {
 			c.attachment = r.capture.id
 		}
@@ -172,6 +195,10 @@ func (r *relay) serve() {
 		if err != nil {
 			c.close()
 			r.closeErr = errors.Join(r.closeErr, err, c.cleanupResult())
+			if a != nil {
+				a.err = r.closeErr
+				close(a.done)
+			}
 			r.mu.Unlock()
 			continue
 		}
@@ -184,14 +211,21 @@ func (r *relay) serve() {
 			}
 		}
 		r.connections[c.id] = c
+		if a != nil {
+			close(a.done)
+		}
 		r.mu.Unlock()
 		go r.run(c)
 	}
 }
 
 func (r *relay) connectionData(c *relayConnection) map[string]any {
-	return map[string]any{"routeId": r.selection.Route.RouteID, "relayId": r.id, "connectionId": c.id, "attachmentId": c.attachment,
+	data := map[string]any{"routeId": r.selection.Route.RouteID, "relayId": r.id, "connectionId": c.id, "attachmentId": c.attachment,
 		"originalDestination": r.selection.Route.DeviceAddress, "dialDestination": r.upstream, "notProofOfAppIdentity": true}
+	if c.upstreamUse != nil {
+		data["captureUpstream"] = c.upstreamUse
+	}
+	return data
 }
 
 func (r *relay) run(c *relayConnection) {
@@ -393,6 +427,23 @@ func (m *Manager) fenceRelay(ctx context.Context, route record) error {
 // not be read or updated. Only retireRelay may publish a route retirement proof.
 func (r *relay) stop(ctx context.Context) error {
 	return r.stopHost(ctx, true)
+}
+
+func (r *relay) checkStopped() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closeErr != nil {
+		return r.closeErr
+	}
+	select {
+	case <-r.done:
+	default:
+		return errors.New("HOST_ROUTE_RELAY_PRODUCER_STILL_ACTIVE")
+	}
+	if !r.closing || !r.stopping || r.capture != nil || len(r.connections) != 0 || len(r.upstreamAdmissions) != 0 || len(r.attachments) != 0 {
+		return errors.New("HOST_ROUTE_RELAY_PRODUCER_STILL_ACTIVE")
+	}
+	return nil
 }
 
 // A caller that could not acquire the route's ownership lane may only stop

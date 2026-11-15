@@ -536,6 +536,7 @@ func (n *Netplane) startHostRouteAttempt(ctx context.Context, w string, binding 
 		s.Capture.Facts.ProxyVerified = false
 		s.Capture.State = "ready"
 		docs := append(n.HostRoutes.CaptureLeaseGuards(source.Selection, source.LeaseID), store.Doc{Kind: "host_route_capture", ID: capture.ID, Workspace: w, Value: capture, CreateOnly: true}, store.Doc{Kind: "closure", ID: capture.ID, Workspace: w, Value: hostRouteResource(capture), CreateOnly: true}, store.Doc{Kind: "network_session", ID: s.SessionID, Workspace: w, Value: s, Expected: &sr})
+		docs = append(docs, captureRootSourceDoc(s, binding, capture.ID, capture.PreparedGeneration, store.NetworkSourceHostRoute))
 		if err = n.DB.Batch(ctx, docs, "network.host_route_attempt_attach_intent", source.SourceID, nil); err != nil {
 			return err
 		}
@@ -624,6 +625,18 @@ func (n *Netplane) resumeHostRouteRun(ctx context.Context, w string, expected Se
 	live := listenerLive(l)
 	n.mu.Unlock()
 	if !live {
+		return n.resumeRetiredHostRouteRun(ctx, s, lease)
+	}
+	if n.HostRoutes == nil {
+		return s, errors.New("HOST_ROUTE_CAPTURE_UNAVAILABLE")
+	}
+	route, err := n.HostRoutes.Get(ctx, w, lease.Selection.Route.RouteID)
+	if err != nil {
+		return s, err
+	}
+	if route.State == "closed" {
+		// The original carrier and relay have independent retirement proof.
+		// A retained local listener cannot restore that capture lifetime.
 		return n.resumeRetiredHostRouteRun(ctx, s, lease)
 	}
 	if err = n.closeHostRouteCapture(ctx, s); err != nil {
@@ -810,7 +823,7 @@ func (n *Netplane) hostRouteSourceGuards(ctx context.Context, r hostRouteAttempt
 		return nil, err
 	}
 	var run contracts.Run
-	rr, err := n.DB.GetInWorkspace(ctx, "run", r.RunID, r.WorkspaceID, &run)
+	_, err = n.DB.GetInWorkspace(ctx, "run", r.RunID, r.WorkspaceID, &run)
 	if err != nil {
 		return nil, err
 	}
@@ -849,6 +862,18 @@ func (n *Netplane) hostRouteSourceGuards(ctx context.Context, r hostRouteAttempt
 			return nil, errors.New("NETWORK_CAPTURE_SCOPE_APPROVAL_REQUIRED")
 		}
 	}
+	// Other devices advance this Run while a prepared source is confirmed.
+	// Check its ownership in the write transaction, independently of progress.
+	runGuard := store.Doc{Kind: "run", ID: r.RunID, Workspace: r.WorkspaceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
+		var current contracts.Run
+		if err := contracts.DecodeJSON(raw, &current); err != nil {
+			return err
+		}
+		if current.RunID != r.RunID || current.DefinitionHash != r.DefinitionHash || current.NetworkSessions[r.DeviceID] != r.SessionID || current.CancelRequested || slices.Contains(current.CancelledDeviceIDs, r.DeviceID) {
+			return errors.New("HOST_ROUTE_ATTEMPT_OWNER_CHANGED")
+		}
+		return nil
+	}}
 	if bound {
 		// Socket admission overlaps ordinary input settlement and Run progress.
 		// Their document revisions are not ownership: recheck the same owner
@@ -864,16 +889,7 @@ func (n *Netplane) hostRouteSourceGuards(ctx context.Context, r hostRouteAttempt
 				}
 				return nil
 			}},
-			{Kind: "run", ID: r.RunID, Workspace: r.WorkspaceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
-				var current contracts.Run
-				if err := contracts.DecodeJSON(raw, &current); err != nil {
-					return err
-				}
-				if current.RunID != r.RunID || current.DefinitionHash != r.DefinitionHash || current.NetworkSessions[r.DeviceID] != r.SessionID || current.CancelRequested || slices.Contains(current.CancelledDeviceIDs, r.DeviceID) {
-					return errors.New("HOST_ROUTE_ATTEMPT_OWNER_CHANGED")
-				}
-				return nil
-			}},
+			runGuard,
 			{Kind: "hold", ID: r.ClientGeneration, Workspace: r.WorkspaceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
 				var current contracts.Hold
 				if err := contracts.DecodeJSON(raw, &current); err != nil {
@@ -916,7 +932,7 @@ func (n *Netplane) hostRouteSourceGuards(ctx context.Context, r hostRouteAttempt
 			}},
 		}, nil
 	}
-	return []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: r.WorkspaceID, Expected: &sr, ReadOnly: true}, {Kind: "run", ID: run.RunID, Workspace: r.WorkspaceID, Expected: &rr, ReadOnly: true}, {Kind: "hold", ID: hold.HoldID, Workspace: r.WorkspaceID, Expected: &hr, ReadOnly: true}, hostRouteDeviceBarrier(device), {Kind: "attempt", ID: attempt.AttemptID, Workspace: r.WorkspaceID, Expected: &ar, ReadOnly: true}, {Kind: "principal", ID: principal.ID, Expected: &pr, ReadOnly: true}}, nil
+	return []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: r.WorkspaceID, Expected: &sr, ReadOnly: true}, runGuard, {Kind: "hold", ID: hold.HoldID, Workspace: r.WorkspaceID, Expected: &hr, ReadOnly: true}, hostRouteDeviceBarrier(device), {Kind: "attempt", ID: attempt.AttemptID, Workspace: r.WorkspaceID, Expected: &ar, ReadOnly: true}, {Kind: "principal", ID: principal.ID, Expected: &pr, ReadOnly: true}}, nil
 }
 
 // Source preparation needs the same execution generation and input barrier,

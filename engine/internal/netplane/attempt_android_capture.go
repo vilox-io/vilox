@@ -58,6 +58,14 @@ func (s *AndroidCaptureService) StartAttempt(ctx context.Context, workspace, run
 	if err != nil {
 		return r.Capture, err
 	}
+	var session Session
+	if _, err = s.n.DB.GetInWorkspace(ctx, "network_session", verified.SessionID, workspace, &session); err != nil {
+		return r.Capture, err
+	}
+	ctx, _, err = s.n.proveAndroidCaptureCarrier(ctx, session)
+	if err != nil {
+		return r.Capture, err
+	}
 	s.n.mu.Lock()
 	// Recheck after the route probe: another caller may already have admitted
 	// this attempt. Its existence permits only an original-ID status read.
@@ -84,7 +92,7 @@ func (s *AndroidCaptureService) StartAttempt(ctx context.Context, workspace, run
 }
 
 func (s *AndroidCaptureService) resumeAttemptStart(ctx context.Context, r androidCaptureRecord, routing AndroidAttemptCaptureRouting) (contracts.AndroidNetworkCapture, error) {
-	if routing.DeviceID != r.Device.DeviceID || routing.PreparationID != r.Device.PreparationID || routing.DNSAddress != r.Plan.DNSAddress || routing.UnderlyingNetworkHandle != r.Plan.UnderlyingNetworkHandle {
+	if routing.DeviceID != r.Device.DeviceID || routing.PreparationID != r.Plan.Owner.PreparationID || routing.DNSAddress != r.Plan.DNSAddress || routing.UnderlyingNetworkHandle != r.Plan.UnderlyingNetworkHandle {
 		return r.Capture, errors.New("ANDROID_CAPTURE_ATTEMPT_ROUTING_CHANGED")
 	}
 	if r.Capture.State == "closed" || r.Capture.StopIntent.RequestID != "" {
@@ -176,18 +184,30 @@ func (s *AndroidCaptureService) prepareAttemptLocked(ctx context.Context, worksp
 	if _, err := s.n.DB.Get(ctx, "device", binding.DeviceID, &device); err != nil {
 		return r, err
 	}
-	if routing.DeviceID != device.DeviceID || routing.PreparationID != device.PreparationID {
+	if routing.DeviceID != device.DeviceID || routing.PreparationID == "" {
 		return r, errors.New("ANDROID_CAPTURE_ROUTING_DEVICE_CHANGED")
 	}
 	var route contracts.ProxyRoute
 	if _, err := s.n.DB.GetInWorkspace(ctx, "proxy_route", endpoint.RouteID, workspace, &route); err != nil {
 		return r, err
 	}
-	if captureHash(route) != captureHash(verified) {
+	if captureHash(route) != captureHash(verified) || route.ConnectionGeneration != device.ConnectionGeneration || route.DebugTarget != device.DebugTarget {
 		return r, errors.New("ANDROID_CAPTURE_ROUTE_CHANGED")
 	}
 	id, requestID, now := store.ID("android_capture"), store.ID("capture_prepare"), store.Now()
-	owner := contracts.NativeNetworkCaptureOwner{DeviceID: device.DeviceID, PreparationID: device.PreparationID, NetworkSessionID: session.SessionID, RouteID: route.RouteID, CaptureID: id, Generation: store.ID("capture_generation")}
+	source, _, err := s.n.captureNativeSource(ctx, workspace, device)
+	if err != nil {
+		return r, err
+	}
+	carrierGuards, err := androidCaptureCarrierGuards(ctx, session, device)
+	if err != nil {
+		return r, err
+	}
+	process, err := captureNativeProcess(source)
+	if err != nil || source.State != "completed" || process.Status == "closed" || routing.PreparationID != source.PreparationID {
+		return r, errors.New("ANDROID_CAPTURE_NATIVE_SOURCE_NOT_READY")
+	}
+	owner := contracts.NativeNetworkCaptureOwner{DeviceID: device.DeviceID, PreparationID: source.PreparationID, NetworkSessionID: session.SessionID, RouteID: route.RouteID, CaptureID: id, Generation: store.ID("capture_generation")}
 	apps := []string{endpoint.AppID}
 	q := contracts.NativeNetworkCapturePrepareRequest{Platform: "android", ProtocolVersion: contracts.NativeProtocolVersion, Owner: owner, RequestID: requestID, AppIDs: apps, ProxyAddress: route.ProxyAddress, DnsAddress: routing.DNSAddress, UnderlyingNetworkHandle: routing.UnderlyingNetworkHandle}
 	if err := contracts.Validate("NativeNetworkCapturePrepareRequest", q); err != nil {
@@ -213,11 +233,13 @@ func (s *AndroidCaptureService) prepareAttemptLocked(ctx context.Context, worksp
 	} else {
 		ownerDoc.Expected = &or
 	}
+	docs = append(docs, carrierGuards...)
 	docs = append(docs, ownerDoc,
 		store.Doc{Kind: "android_attempt_capture", ID: attempt, Workspace: workspace, Value: androidAttemptCapture{CaptureID: id, Ownership: r.Ownership}, CreateOnly: true},
 		store.Doc{Kind: "android_capture", ID: id, Workspace: workspace, Value: r, CreateOnly: true},
 		store.Doc{Kind: "closure", ID: r.Capture.ResourceID, Workspace: workspace, Value: captureResource(r), CreateOnly: true},
 		captureRequestDoc(r, requestID, "prepare", captureHash([]any{r.Ownership, routing})))
+	docs = append(docs, captureRootSourceDoc(session, binding, id, owner.Generation, store.NetworkSourceAndroidNative))
 	return r, s.n.DB.Batch(ctx, docs, "network.android_capture_prepare_intent", bindingID, captureEvent(r))
 }
 
@@ -248,6 +270,11 @@ func (s *AndroidCaptureService) attemptGuardsLocked(ctx context.Context, r andro
 		return nil, errors.New("ANDROID_CAPTURE_SESSION_OWNER_CHANGED")
 	}
 	docs := []store.Doc{{Kind: "network_endpoint", ID: o.EndpointID, Workspace: c.WorkspaceID, Expected: &er, ReadOnly: true}, {Kind: "binding", ID: c.BindingID, Workspace: c.WorkspaceID, Expected: &br, ReadOnly: true}, {Kind: "network_session", ID: c.SessionID, Workspace: c.WorkspaceID, Expected: &sr, ReadOnly: true}}
+	sourceGuards, err := s.n.captureNativeOwnerGuards(ctx, c.WorkspaceID, r.Device, r.Plan.Owner)
+	if err != nil {
+		return nil, err
+	}
+	docs = append(docs, sourceGuards...)
 	if stopping {
 		return docs, nil
 	}
@@ -264,7 +291,7 @@ func (s *AndroidCaptureService) attemptGuardsLocked(ctx context.Context, r andro
 	if err != nil {
 		return nil, err
 	}
-	if run.RunID != o.RunID || run.WorkspaceID != c.WorkspaceID || run.DefinitionHash != o.Client.DefinitionHash || run.Lifecycle != "running" || run.SealedAt != "" || !slices.Contains(run.DeviceIDs, c.Owner.DeviceID) || run.CancelRequested || slices.Contains(run.CancelledDeviceIDs, c.Owner.DeviceID) {
+	if session.Capture.GrantedRunID != o.RunID || session.Capture.Scope.Authority.Kind != "definition" || session.Capture.Scope.Authority.DefinitionHash != o.Client.DefinitionHash || session.Capture.Grant.ScopeHash == "" || run.RunID != o.RunID || run.WorkspaceID != c.WorkspaceID || run.DefinitionHash != o.Client.DefinitionHash || run.Lifecycle != "running" || run.SealedAt != "" || !slices.Contains(run.DeviceIDs, c.Owner.DeviceID) || run.CancelRequested || slices.Contains(run.CancelledDeviceIDs, c.Owner.DeviceID) {
 		return nil, errors.New("ATTEMPT_CANCELLED")
 	}
 	docs = append(docs, store.Doc{Kind: "attempt", ID: o.AttemptID, Workspace: c.WorkspaceID, Expected: &ar, ReadOnly: true}, store.Doc{Kind: "run", ID: o.RunID, Workspace: c.WorkspaceID, Expected: &rr, ReadOnly: true})
@@ -281,7 +308,7 @@ func (s *AndroidCaptureService) attemptGuardsLocked(ctx context.Context, r andro
 	if err != nil {
 		return nil, err
 	}
-	if device.Platform != "android" || device.DeviceID != r.Device.DeviceID || device.PreparationID != r.Device.PreparationID || device.PlatformIdentityRef != r.Device.PlatformIdentityRef || device.ConnectionGeneration != r.Device.ConnectionGeneration || device.BootIdentity != r.Device.BootIdentity || device.DebugTarget != r.Device.DebugTarget || device.Fenced || device.Presence.Status != "present" {
+	if device.Platform != "android" || device.DeviceID != r.Device.DeviceID || device.PlatformIdentityRef != r.Device.PlatformIdentityRef || device.BootIdentity != r.Device.BootIdentity || device.Fenced || device.Presence.Status != "present" {
 		return nil, errors.New("ANDROID_CAPTURE_PREPARATION_CHANGED")
 	}
 	var preparation contracts.PreparationRecord
@@ -293,6 +320,11 @@ func (s *AndroidCaptureService) attemptGuardsLocked(ctx context.Context, r andro
 	if preparation.State != "completed" || preparation.PreparationID != device.PreparationID || preparation.WorkspaceID != c.WorkspaceID || preparation.DeviceID != device.DeviceID || prepared.DeviceID != device.DeviceID || prepared.PreparationID != device.PreparationID || prepared.PlatformIdentityRef != device.PlatformIdentityRef || prepared.BootIdentity != device.BootIdentity || prepared.ConnectionGeneration != device.ConnectionGeneration || prepared.DebugTarget != device.DebugTarget {
 		return nil, errors.New("ANDROID_CAPTURE_PREPARATION_CHANGED")
 	}
+	sourceAdmission, err := s.n.androidCaptureSourceGuards(ctx, session, device)
+	if err != nil {
+		return nil, err
+	}
+	docs = append(docs, sourceAdmission...)
 	var ws contracts.Workspace
 	wr, err := s.n.DB.GetInWorkspace(ctx, "workspace", c.WorkspaceID, c.WorkspaceID, &ws)
 	if err != nil {
@@ -301,7 +333,7 @@ func (s *AndroidCaptureService) attemptGuardsLocked(ctx context.Context, r andro
 	if o.Client.AppID != ws.Apps["android"] && !slices.Contains(ws.AllowedApps["android"], o.Client.AppID) {
 		return nil, errors.New("ANDROID_CAPTURE_APP_SCOPE_REQUIRED")
 	}
-	if r.Route.Platform != "android" || r.Route.RuntimeKind != device.Kind || r.Route.StudioInstance != s.config.EngineInstance || r.Route.PlatformIdentityRef != device.PlatformIdentityRef || r.Route.DebugTarget != device.DebugTarget || r.Route.BootIdentity != device.BootIdentity || r.Route.ConnectionGeneration != device.ConnectionGeneration {
+	if r.Route.Platform != "android" || r.Route.RuntimeKind != device.Kind || r.Route.StudioInstance != s.config.EngineInstance || r.Route.PlatformIdentityRef != device.PlatformIdentityRef || r.Route.DebugTarget != r.Device.DebugTarget || r.Route.BootIdentity != device.BootIdentity || r.Route.ConnectionGeneration != r.Device.ConnectionGeneration {
 		return nil, errors.New("ANDROID_CAPTURE_EXACT_ATTEMPT_ROUTE_REQUIRED")
 	}
 	guards, err := s.captureRouteGuards(ctx, r)

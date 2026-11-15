@@ -805,10 +805,13 @@ static NSDictionary *ViloxCandidateVisibilityAttributes(NSSet<NSString *> *field
         // These getters are consumed for every occurrence, even in a narrow
         // projection. The SDK mapping retains traits and frame hosting context.
         NSMutableArray<NSString *> *keyPaths = [@[@"elementType", @"identifier", @"frame", @"enabled"] mutableCopy];
-        if ([fields containsObject:@"label"]) [keyPaths addObject:@"label"];
-        if ([fields containsObject:@"selected"]) [keyPaths addObject:@"selected"];
-        if ([fields containsObject:@"focused"]) [keyPaths addObject:@"hasKeyboardFocus"];
-        if ([fields containsObject:@"checked"] || [fields containsObject:@"placeholder"]) {
+        // Text consumes a display label, and editable text additionally
+        // consumes value, placeholder, selection and keyboard focus.
+        BOOL text = [fields containsObject:@"text"];
+        if (text || [fields containsObject:@"label"]) [keyPaths addObject:@"label"];
+        if (text || [fields containsObject:@"selected"]) [keyPaths addObject:@"selected"];
+        if (text || [fields containsObject:@"focused"]) [keyPaths addObject:@"hasKeyboardFocus"];
+        if (text || [fields containsObject:@"checked"] || [fields containsObject:@"placeholder"]) {
             [keyPaths addObjectsFromArray:@[@"value", @"placeholderValue"]];
         }
         Class snapshotClass = NSClassFromString(@"XCElementSnapshot");
@@ -1170,13 +1173,15 @@ static BOOL ViloxStandardButtonOwnsPresentationHit(id<XCUIElementSnapshot> targe
 
 static BOOL ViloxHitTestOwnership(id<XCUIElementSnapshot> snapshot, NSString *target, NSString *hit,
                                   NSMutableArray<NSString *> *path, NSMutableArray *nativePath, NSMutableArray *targetPath,
-                                  NSMutableDictionary<NSString *, NSNumber *> *occurrences, NSHashTable *ancestors, ViloxHitTestOwnershipFacts *facts, NSError **error) {
+                                  NSMutableDictionary<NSString *, NSNumber *> *occurrences, NSMutableSet<NSString *> *targetSubtree,
+                                  NSHashTable *ancestors, ViloxHitTestOwnershipFacts *facts, NSError **error) {
     if (path.count >= 100 || facts->count >= 10000 || [ancestors containsObject:snapshot])
         return ViloxCaptureReject(error, @"XCTest hit-test ownership hierarchy exceeds budget or cycles");
     NSString *identity = ViloxSnapshotIdentity(snapshot);
     if (!identity) return ViloxCaptureReject(error, @"XCTest hit-test ownership identity unavailable");
     facts->count += 1;
     occurrences[identity] = @([occurrences[identity] unsignedIntegerValue] + 1);
+    if ([identity isEqualToString:target] || [path containsObject:target]) [targetSubtree addObject:identity];
     if ([identity isEqualToString:target]) {
         facts->targetCount += 1;
         [targetPath setArray:nativePath];
@@ -1200,7 +1205,7 @@ static BOOL ViloxHitTestOwnership(id<XCUIElementSnapshot> snapshot, NSString *ta
     [path addObject:identity];
     [nativePath addObject:snapshot];
     for (id<XCUIElementSnapshot> child in children) {
-        if (!ViloxHitTestOwnership(child, target, hit, path, nativePath, targetPath, occurrences, ancestors, facts, error)) return NO;
+        if (!ViloxHitTestOwnership(child, target, hit, path, nativePath, targetPath, occurrences, targetSubtree, ancestors, facts, error)) return NO;
     }
     [nativePath removeLastObject];
     [path removeLastObject];
@@ -1415,6 +1420,46 @@ static BOOL ViloxAlertActionOwnsHit(id<XCUIElementSnapshot> target, id<XCUIEleme
     return YES;
 }
 
+// Shared exact AX parent primitive. The SDK maps this logical property itself;
+// neither activation nor scroll routing uses a private attribute number.
+static id ViloxNativeParentKey(id client, NSDictionary **visibility, NSError **error) {
+    Class snapshotClass = NSClassFromString(@"XCElementSnapshot");
+    SEL selector = @selector(attributesForElement:attributes:error:);
+    NSMethodSignature *signature = [client methodSignatureForSelector:selector];
+    if (![client respondsToSelector:selector] || !signature || signature.numberOfArguments != 5 ||
+        strcmp(signature.methodReturnType, @encode(id)) != 0 ||
+        strcmp([signature getArgumentTypeAtIndex:2], @encode(id)) != 0 ||
+        strcmp([signature getArgumentTypeAtIndex:3], @encode(id)) != 0 ||
+        strcmp([signature getArgumentTypeAtIndex:4], @encode(NSError * __autoreleasing *)) != 0) {
+        ViloxCaptureReject(error, @"XCTest orphan hit parent primitive unavailable"); return nil;
+    }
+    // Also validates the SDK's key-path mapper ABI before using it below.
+    *visibility = ViloxVisibilityAttributes(error);
+    if (!*visibility) return nil;
+    // The current SDK's TreeManagement orphan resolver maps this same logical
+    // snapshot property; never hard-code a private AX attribute number.
+    NSSet *attributes = [snapshotClass axAttributesForElementSnapshotKeyPaths:@[@"parent"] isMacOS:NO];
+    if (![attributes isKindOfClass:NSSet.class] || attributes.count != 1) {
+        ViloxCaptureReject(error, @"XCTest orphan hit parent attribute unavailable"); return nil;
+    }
+    id parentKey = attributes.anyObject;
+    if (![parentKey isKindOfClass:NSString.class] || [parentKey length] == 0) {
+        ViloxCaptureReject(error, @"XCTest orphan hit parent attribute invalid"); return nil;
+    }
+    return parentKey;
+}
+
+static id ViloxNativeParent(id client, id element, id parentKey, NSError **error) {
+    NSError *nativeError = nil;
+    NSDictionary *values = [client attributesForElement:element attributes:@[parentKey] error:&nativeError];
+    if (nativeError || ![values isKindOfClass:NSDictionary.class]) {
+        ViloxCaptureReject(error, @"XCTest orphan hit parent read unavailable"); return nil;
+    }
+    id parent = values[parentKey];
+    if (!parent) ViloxCaptureReject(error, @"XCTest orphan hit parent unavailable");
+    return parent;
+}
+
 // XCTest's hit test can return an AX presentation element omitted from the
 // App snapshot's children. Its own orphan-resolution path reads the exact AX
 // element's native parent attribute. Recover only that relationship, without
@@ -1431,26 +1476,9 @@ static BOOL ViloxControlOwnsRelatedHit(id<XCUIElementSnapshot> target, id<XCUIEl
         (anchor.elementType != XCUIElementTypeSwitch || [anchorIdentity isEqualToString:ViloxSnapshotIdentity(target)])))
         return ViloxCaptureReject(error, @"XCTest orphan hit activation component unavailable");
     id client = [(id)XCUIDevice.sharedDevice accessibilityInterface];
-    Class snapshotClass = NSClassFromString(@"XCElementSnapshot");
-    SEL selector = @selector(attributesForElement:attributes:error:);
-    NSMethodSignature *signature = [client methodSignatureForSelector:selector];
-    if (![client respondsToSelector:selector] || !signature || signature.numberOfArguments != 5 ||
-        strcmp(signature.methodReturnType, @encode(id)) != 0 ||
-        strcmp([signature getArgumentTypeAtIndex:2], @encode(id)) != 0 ||
-        strcmp([signature getArgumentTypeAtIndex:3], @encode(id)) != 0 ||
-        strcmp([signature getArgumentTypeAtIndex:4], @encode(NSError * __autoreleasing *)) != 0)
-        return ViloxCaptureReject(error, @"XCTest orphan hit parent primitive unavailable");
-    // Also validates the SDK's key-path mapper ABI before using it below.
-    NSDictionary *visibility = ViloxVisibilityAttributes(error);
-    if (!visibility) return NO;
-    // The current SDK's TreeManagement orphan resolver maps this same logical
-    // snapshot property; never hard-code a private AX attribute number.
-    NSSet *attributes = [snapshotClass axAttributesForElementSnapshotKeyPaths:@[@"parent"] isMacOS:NO];
-    if (![attributes isKindOfClass:NSSet.class] || attributes.count != 1)
-        return ViloxCaptureReject(error, @"XCTest orphan hit parent attribute unavailable");
-    id parentKey = attributes.anyObject;
-    if (![parentKey isKindOfClass:NSString.class] || [parentKey length] == 0)
-        return ViloxCaptureReject(error, @"XCTest orphan hit parent attribute invalid");
+    NSDictionary *visibility = nil;
+    id parentKey = ViloxNativeParentKey(client, &visibility, error);
+    if (!parentKey) return NO;
     NSArray *alertPath = @[];
     if (!compoundSwitch) {
         for (NSUInteger index = targetPath.count; index > 0; index--) {
@@ -1525,14 +1553,62 @@ static BOOL ViloxControlOwnsRelatedHit(id<XCUIElementSnapshot> target, id<XCUIEl
             ViloxStandardButtonOwnsPresentationHit(target, [[descendants reverseObjectEnumerator] allObjects]);
             return NO;
         }
-        NSError *nativeError = nil;
-        NSDictionary *values = [client attributesForElement:current attributes:@[parentKey] error:&nativeError];
-        if (nativeError || ![values isKindOfClass:NSDictionary.class])
-            return ViloxCaptureReject(error, @"XCTest orphan hit parent read unavailable");
-        current = values[parentKey];
-        if (!current) return ViloxCaptureReject(error, @"XCTest orphan hit parent unavailable");
+        current = ViloxNativeParent(client, current, parentKey, error);
+        if (!current) return NO;
     }
     return ViloxCaptureReject(error, @"XCTest orphan hit parent hierarchy exceeds budget");
+}
+
+// Gesture routing admits descendants of the selected unique scroll region.
+// AX parentage proves that route even when ordinary snapshot children omit a
+// hit. Materialized nodes must agree with the same fresh tree, never override it.
+// A unique outside hit is known-other; contradictory or missing facts stay nil.
+static NSNumber *ViloxScrollHitOwnsRegion(id target, id hit, id source, id client,
+                                     NSDictionary<NSString *, NSNumber *> *occurrences,
+                                     NSSet<NSString *> *targetSubtree, NSError **error) {
+    NSNumber *(^unavailable)(NSString *) = ^NSNumber *(NSString *stage) {
+        ViloxCaptureReject(error, stage);
+        return nil;
+    };
+    id parentKey = nil;
+    NSString *targetIdentity = ViloxAXIdentity(target);
+    NSMutableSet<NSString *> *visited = [NSMutableSet new];
+    BOOL treeInsideSeen = NO;
+    id current = hit;
+    for (NSUInteger depth = 0; depth < 100; depth++) {
+        NSString *identity = ViloxAXIdentity(current);
+        BOOL sameProcess = identity && [current processIdentifier] == [source processID];
+        BOOL sameOrigin = identity && [current originPlatform] == [target originPlatform];
+        BOOL repeats = identity && [visited containsObject:identity];
+        NSUInteger count = identity ? [occurrences[identity] unsignedIntegerValue] : 0;
+        BOOL inSubtree = identity && [targetSubtree containsObject:identity];
+        BOOL identityEqual = identity && [identity isEqualToString:targetIdentity];
+        BOOL nativeEqual = identity && [current isEqual:target];
+        NSLog(@"Vilox native diagnostic: event=scroll_hit_parent requestId=%@ depth=%lu identity_known=%d same_process=%d same_origin=%d repeats=%d occurrences=%lu in_target_subtree=%d tree_inside_seen=%d target_identity_equal=%d target_native_equal=%d",
+            NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"", (unsigned long)depth,
+            identity != nil, sameProcess, sameOrigin, repeats, (unsigned long)count, inSubtree, treeInsideSeen, identityEqual, nativeEqual);
+        if (!identity || !sameProcess || !sameOrigin || repeats)
+            return unavailable(@"XCTest scroll hit parent identity unavailable, cross-process or cycles");
+        if (count > 1)
+            return unavailable(@"XCTest scroll hit parent identity ambiguous");
+        if (identityEqual != nativeEqual)
+            return unavailable(@"XCTest scroll hit parent native equality differs");
+        if (count == 1 && !inSubtree) {
+            if (treeInsideSeen) return unavailable(@"XCTest scroll hit parent conflicts with unique target subtree");
+            return @NO;
+        }
+        if (identityEqual) return @YES;
+        if (count == 1) treeInsideSeen = YES;
+        [visited addObject:identity];
+        if (!parentKey) {
+            NSDictionary *visibility = nil;
+            parentKey = ViloxNativeParentKey(client, &visibility, error);
+            if (!parentKey) return nil;
+        }
+        current = ViloxNativeParent(client, current, parentKey, error);
+        if (!current) return nil;
+    }
+    return unavailable(@"XCTest scroll hit parent hierarchy exceeds budget");
 }
 
 static NSString *ViloxAXDigest(NSString *identity) {
@@ -1640,7 +1716,7 @@ static NSNumber *ViloxActivationHitTestReject(NSError **error, ViloxActivationHi
     NSString *reason = [failure.domain isEqualToString:ViloxNativeErrorDomain] &&
         failure.code == ViloxNativeErrorCodeFailure ? failure.userInfo[ViloxCaptureStageKey] : nil;
     BOOL localReason = [reason isKindOfClass:NSString.class];
-    NSLog(@"Vilox native diagnostic: event=activation_hit_test requestId=%@ outcome=unavailable stage=%@ reason_known=%d reason=%@",
+    NSLog(@"Vilox native diagnostic: event=activation_hit_test requestId=%@ outcome=unknown stage=%@ reason_known=%d reason=%@",
         NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"", name, localReason, localReason ? reason : @"unavailable");
     if (error) *error = localReason ? failure : ViloxEventError(@"XCTest activation hit-test facts unavailable");
     return nil;
@@ -1713,14 +1789,18 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
 
 // The planner consumes the same pure projection as the returned candidate.
 // It receives no AX objects, bindings or permission to dispatch input.
-static NSDictionary *ViloxCandidatePlanInput(NSArray<NSDictionary *> *facts, NSArray *children, NSDictionary *geometry) {
-    NSMutableArray *nodes = [NSMutableArray new];
-    for (NSUInteger index = 0; index < facts.count; index++)
-        [nodes addObject:ViloxSerializeCaptureNode(facts[index], children[index], nil)];
+static NSDictionary *ViloxFrozenPlanInput(NSArray<NSDictionary *> *nodes, NSDictionary *geometry) {
     CGFloat scale = UIScreen.mainScreen.scale;
     return @{@"nodes": [nodes copy], @"geometry": geometry,
              @"width": @((NSUInteger)llround([geometry[@"width"] doubleValue] * scale)),
              @"height": @((NSUInteger)llround([geometry[@"height"] doubleValue] * scale))};
+}
+
+static NSDictionary *ViloxCandidatePlanInput(NSArray<NSDictionary *> *facts, NSArray *children, NSDictionary *geometry) {
+    NSMutableArray *nodes = [NSMutableArray new];
+    for (NSUInteger index = 0; index < facts.count; index++)
+        [nodes addObject:ViloxSerializeCaptureNode(facts[index], children[index], nil)];
+    return ViloxFrozenPlanInput(nodes, geometry);
 }
 
 // Preserve each query's complete ordered occurrence list, including aliases
@@ -1744,6 +1824,84 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
         [result addObject:[matches copy]];
     }
     return [result copy];
+}
+
+// Both bookends inspect the retained target. A changed target can be sampled
+// again before any record; an unreadable snapshot supplies no such evidence.
+static BOOL ViloxValidateScrollTarget(id<XCUIElementSnapshot> target,
+                                      NSString *expectedIdentity, CGRect expectedFrame, CGPoint point,
+                                      XCUIElementType expectedType, NSString *phase, NSError **error) {
+    NSString *requestId = NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"";
+    NSString *identity = ViloxSnapshotIdentity(target);
+    CGRect actualFrame = target.frame;
+    XCUIElementType type = target.elementType;
+    BOOL enabled = target.enabled;
+    BOOL identityEqual = identity && [identity isEqualToString:expectedIdentity];
+    BOOL typeAllowed = type == XCUIElementTypeScrollView || type == XCUIElementTypeTable || type == XCUIElementTypeCollectionView;
+    BOOL typeEqual = expectedType == XCUIElementTypeAny || type == expectedType;
+    BOOL finite = isfinite(actualFrame.origin.x) && isfinite(actualFrame.origin.y) &&
+        isfinite(actualFrame.size.width) && isfinite(actualFrame.size.height) &&
+        actualFrame.size.width >= 0 && actualFrame.size.height >= 0;
+    BOOL frameEqual = finite && CGRectEqualToRect(actualFrame, expectedFrame);
+    BOOL pointContained = finite && CGRectContainsPoint(actualFrame, point);
+    NSString *stage = nil;
+    ViloxNativeErrorCode code = ViloxNativeErrorCodeCaptureChanged;
+    if (!identity) { stage = @"identity_unavailable"; code = ViloxNativeErrorCodeFailure; }
+    else if (!identityEqual) stage = @"identity_changed";
+    else if (!finite) { stage = @"frame_unavailable"; code = ViloxNativeErrorCodeFailure; }
+    else if (type == XCUIElementTypeAny) { stage = @"type_unavailable"; code = ViloxNativeErrorCodeFailure; }
+    else if (!typeAllowed || !typeEqual) stage = @"type_changed";
+    else if (!enabled) stage = @"enabled_changed";
+    else if (!frameEqual) stage = @"frame_changed";
+    else if (!pointContained) { stage = @"point_outside"; code = ViloxNativeErrorCodeFailure; }
+    if (!stage) return YES;
+    // Only public geometry and comparison results leave this guard. Never log
+    // AX identities, element content, SDK errors or exception descriptions.
+    NSLog(@"Vilox native diagnostic: event=scroll_hit_guard requestId=%@ phase=%@ stage=%@ snapshot_present=1 identity_equal=%d type=%lu expected_type=%lu type_allowed=%d type_equal=%d enabled=%d frame_finite=%d frame_equal=%d point_contained=%d actual_frame=[%.17g,%.17g,%.17g,%.17g] expected_frame=[%.17g,%.17g,%.17g,%.17g]",
+        requestId, phase, stage, identityEqual, (unsigned long)type, (unsigned long)expectedType,
+        typeAllowed, typeEqual, enabled, finite, frameEqual, pointContained,
+        actualFrame.origin.x, actualFrame.origin.y, actualFrame.size.width, actualFrame.size.height,
+        expectedFrame.origin.x, expectedFrame.origin.y, expectedFrame.size.width, expectedFrame.size.height);
+    if (error) *error = ViloxNativeError(@"XCTest scroll target guard rejected", code);
+    return NO;
+}
+
+
+// The retained query resolves AX identity only. Its ordinary snapshot and the
+// explicit visibility snapshot can represent the same geometry with different
+// floating-point coordinates. Read both scroll bookends through the same
+// visibility channel that supplies targetState's original nativeFrame.
+static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XCUIApplication *app,
+                                                       NSString *expectedIdentity, NSString *phase,
+                                                       id __strong *attributeSource, NSError **error) {
+    NSError *bindingError = nil;
+    id<XCUIElementSnapshot> bound = [element snapshotWithError:&bindingError];
+    NSString *requestId = NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"";
+    if (!bound || bindingError) {
+        BOOL bindingGone = !bound && [bindingError.domain isEqualToString:@"com.apple.dt.xctest.ui-testing.error"] && bindingError.code == 10008;
+        NSLog(@"Vilox native diagnostic: event=scroll_hit_guard requestId=%@ phase=%@ stage=%@ snapshot_present=%d identity_equal=unknown",
+            requestId, phase, bindingGone ? @"binding_changed" : @"binding_unavailable", bound != nil);
+        if (error) *error = ViloxNativeError(bindingGone ? @"XCTest scroll target binding changed" : @"XCTest scroll target binding unavailable",
+            bindingGone ? ViloxNativeErrorCodeCaptureChanged : ViloxNativeErrorCodeFailure);
+        return nil;
+    }
+    NSString *identity = ViloxSnapshotIdentity(bound);
+    BOOL identityEqual = identity && [identity isEqualToString:expectedIdentity];
+    if (!identityEqual) {
+        NSLog(@"Vilox native diagnostic: event=scroll_hit_guard requestId=%@ phase=%@ stage=%@ snapshot_present=1 identity_equal=0",
+            requestId, phase, identity ? @"binding_identity_changed" : @"binding_identity_unavailable");
+        if (error) *error = ViloxNativeError(identity ? @"XCTest scroll target binding changed" : @"XCTest scroll target identity unavailable",
+            identity ? ViloxNativeErrorCodeCaptureChanged : ViloxNativeErrorCodeFailure);
+        return nil;
+    }
+    id nativeElement = [(id)bound accessibilityElement];
+    id source = ViloxSnapshotAttributeDataSource([element query], nativeElement, error);
+    NSDictionary *visibility = source ? ViloxVisibilityAttributes(error) : nil;
+    id<XCUIElementSnapshot> target = visibility ? ViloxVisibleSnapshot(nativeElement, visibility, source, app, 0, error) : nil;
+    // Snapshot dataSource is weak. The caller retains this exact source for
+    // validation, coordinate conversion and daemon hit testing of the snapshot.
+    if (target) *attributeSource = source;
+    return target;
 }
 
 @implementation ViloxNativeEvents
@@ -1868,20 +2026,26 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
     }
 }
 + (NSDictionary *)candidateForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error {
-    return [self sampleForApplication:app fields:fields bindTargets:NO matchingIndices:nil current:nil error:error];
+    return [self sampleForApplication:app fields:fields bindTargets:NO matchingIndices:nil bindingIndices:nil current:nil error:error];
 }
 + (NSDictionary *)candidateForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields
                          matchingIndices:(NSArray<NSDictionary<NSString *, NSIndexSet *> *> *(^)(NSDictionary *, NSError **))matchingIndices
                                  current:(BOOL (^)(NSError **))current error:(NSError **)error {
-    return [self sampleForApplication:app fields:fields bindTargets:NO matchingIndices:matchingIndices current:current error:error];
+    return [self sampleForApplication:app fields:fields bindTargets:NO matchingIndices:matchingIndices bindingIndices:nil current:current error:error];
 }
 + (NSDictionary *)actionSampleForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error {
-    return [self sampleForApplication:app fields:fields bindTargets:YES matchingIndices:nil current:nil error:error];
+    return [self sampleForApplication:app fields:fields bindTargets:YES matchingIndices:nil bindingIndices:nil current:nil error:error];
+}
++ (NSDictionary *)actionSampleForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields
+                             bindingIndices:(NSIndexSet *(^)(NSDictionary *, NSError **))bindingIndices
+                                    current:(BOOL (^)(NSError **))current error:(NSError **)error {
+    return [self sampleForApplication:app fields:fields bindTargets:YES matchingIndices:nil bindingIndices:bindingIndices current:current error:error];
 }
 // Selection consumes only the requested facts. AX bindings retain this exact
 // hierarchy; action admission reads a hit point only for each selected target.
 + (NSDictionary *)sampleForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields bindTargets:(BOOL)bindTargets
                       matchingIndices:(NSArray<NSDictionary<NSString *, NSIndexSet *> *> *(^)(NSDictionary *, NSError **))matchingIndices
+                       bindingIndices:(NSIndexSet *(^)(NSDictionary *, NSError **))bindingIndices
                               current:(BOOL (^)(NSError **))current error:(NSError **)error {
     BOOL includeVisibility = [fields containsObject:@"visible"] || [fields containsObject:@"keyboardVisible"];
     BOOL wantsText = [fields containsObject:@"text"];
@@ -1993,7 +2157,7 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
                 }
                 id source = rootElement ? ViloxSnapshotAttributeDataSource(query, rootElement, error) : nil;
                 visibility = source ? ViloxVisibilityAttributes(error) : nil;
-                if (visibility && !bindTargets && !wantsText)
+                if (visibility && ((!bindTargets && !wantsText) || (bindingIndices && ![fields containsObject:@"clickable"])))
                     visibility = ViloxCandidateVisibilityAttributes(fields, visibility, error);
                 ViloxCapturePhase(&timing, "candidate-visibility");
                 if (current && !current(error)) return nil;
@@ -2095,23 +2259,38 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
                 facts = [refined copy];
             }
             XCUIElementQuery *descendants = [app descendantsMatchingType:XCUIElementTypeAny];
+            NSDictionary *counts = bindTargets ? ViloxIdentityCounts(facts) : nil;
+            NSMutableArray *bindingElements = [NSMutableArray new];
             if (bindTargets) {
-                NSDictionary *counts = ViloxIdentityCounts(facts);
                 for (NSUInteger index = 0; index < facts.count; index++) {
-                    NSString *identity = facts[index][@"identity"];
-                    [identities addObject:identity];
+                    [identities addObject:facts[index][@"identity"]];
+                    if (bindingIndices) [bindingElements addObject:[(id)snapshots[index] accessibilityElement]];
                     if ([facts[index][@"hitPoint"] isKindOfClass:NSArray.class]) hitPoints[@(index)] = facts[index][@"hitPoint"];
                     if ([facts[index][@"activationCandidates"] isKindOfClass:NSArray.class]) activationCandidates[@(index)] = facts[index][@"activationCandidates"];
-                    if ([counts[identity] unsignedIntegerValue] != 1) continue;
-                    XCUIElementQuery *scope = index == 0 ? query : descendants;
-                    if (!ViloxRequires(scope, @[@"_elementMatchingAccessibilityElementOfSnapshot:"])) {
-                        ViloxCaptureReject(error, @"XCTest action native binding unavailable"); return nil;
-                    }
-                    XCUIElement *target = [scope _elementMatchingAccessibilityElementOfSnapshot:snapshots[index]];
-                    if (!target) { ViloxCaptureReject(error, @"XCTest action native binding unavailable"); return nil; }
-                    bindings[@(index)] = target;
                 }
             }
+            BOOL (^bindSelected)(NSIndexSet *, NSError **) = ^BOOL(NSIndexSet *indices, NSError **bindingError) {
+                if (![indices isKindOfClass:NSIndexSet.class] || (indices.count && indices.lastIndex >= facts.count))
+                    return ViloxCaptureReject(bindingError, @"XCTest action binding plan occurrence invalid");
+                for (NSUInteger index = indices.firstIndex; index != NSNotFound; index = [indices indexGreaterThanIndex:index]) {
+                    if (current && !current(bindingError)) return NO;
+                    NSString *identity = facts[index][@"identity"];
+                    if ([counts[identity] unsignedIntegerValue] != 1) continue;
+                    id element = [(id)snapshots[index] accessibilityElement];
+                    if (bindingIndices && (![ViloxAXIdentity(element) isEqualToString:identity] || ![element isEqual:bindingElements[index]])) {
+                        if (bindingError) *bindingError = ViloxNativeError(@"XCTest action binding identity changed", ViloxNativeErrorCodeCaptureChanged);
+                        return NO;
+                    }
+                    XCUIElementQuery *scope = index == 0 ? query : descendants;
+                    if (!ViloxRequires(scope, @[@"_elementMatchingAccessibilityElementOfSnapshot:"]))
+                        return ViloxCaptureReject(bindingError, @"XCTest action native binding unavailable");
+                    XCUIElement *target = [scope _elementMatchingAccessibilityElementOfSnapshot:snapshots[index]];
+                    if (!target) return ViloxCaptureReject(bindingError, @"XCTest action native binding unavailable");
+                    bindings[@(index)] = target;
+                }
+                return YES;
+            };
+            if (bindTargets && !bindingIndices && !bindSelected([NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, facts.count)], error)) return nil;
             NSMutableDictionary *fullFields = [NSMutableDictionary new], *targets = [NSMutableDictionary new];
             for (NSUInteger index = 0; wantsText && index < facts.count; index++) {
                 NSDictionary *node = facts[index], *before = beforeFields[node[@"identity"]];
@@ -2162,6 +2341,15 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
                     if ([node[@"visible"] boolValue]) keyboardVisible = YES;
                 }
                 [nodes addObject:ViloxSerializeCaptureNode(node, children[index], text)];
+            }
+            if (bindingIndices) {
+                // Select over the final canonical, frozen facts. Keep every
+                // structural occurrence; only the query binding is projected.
+                NSIndexSet *selectedBindings = bindingIndices(ViloxFrozenPlanInput(nodes, geometry), error);
+                if (!selectedBindings || !bindSelected(selectedBindings, error)) return nil;
+                NSLog(@"Vilox native diagnostic: event=action_binding_plan requestId=%@ node_count=%lu selected_count=%lu bound_count=%lu",
+                    NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"",
+                    (unsigned long)facts.count, (unsigned long)selectedBindings.count, (unsigned long)bindings.count);
             }
         }
         if (includeVisibility) {
@@ -2537,7 +2725,7 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
                 return nil;
             }
         }
-        return @{@"node": ViloxSerializeCaptureNode(facts, @[], text),
+        return @{@"node": ViloxSerializeCaptureNode(facts, @[], text), @"nativeFrame": facts[@"frame"],
                  @"nativeIdentity": identity, @"hitPoint": facts[@"hitPoint"] ?: NSNull.null,
                  @"activationCandidates": facts[@"activationCandidates"] ?: NSNull.null};
     } @catch (NSException *exception) {
@@ -2550,11 +2738,18 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
     @try {
         NSDictionary *geometry = [self geometryForApplication:app error:error];
         if (!geometry || ![geometry[@"foreground"] boolValue] || !isfinite(point.x) || !isfinite(point.y)) {
+            if (geometry && ![geometry[@"foreground"] boolValue]) {
+                if (error) *error = ViloxNativeError(@"XCTest activation application changed", ViloxNativeErrorCodeCaptureChanged);
+                return nil;
+            }
             return ViloxActivationHitTestReject(error, ViloxActivationGeometry, nativeError);
         }
         id<XCUIElementSnapshot> target = [element snapshotWithError:error];
-        if (!target || ![ViloxSnapshotIdentity(target) isEqualToString:expectedIdentity]) {
-            return ViloxActivationHitTestReject(error, ViloxActivationTarget, nativeError);
+        NSString *targetIdentity = target ? ViloxSnapshotIdentity(target) : nil;
+        if (!targetIdentity) return ViloxActivationHitTestReject(error, ViloxActivationTarget, nativeError);
+        if (![targetIdentity isEqualToString:expectedIdentity]) {
+            if (error) *error = ViloxNativeError(@"XCTest activation target changed", ViloxNativeErrorCodeCaptureChanged);
+            return nil;
         }
         // snapshotWithError returns a raw snapshot. Its orientation and display
         // transforms need the same bound App/process context as capture/live.
@@ -2629,7 +2824,7 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
             NSMutableArray *targetPath = [NSMutableArray new];
             NSMutableDictionary *occurrences = [NSMutableDictionary new];
             NSHashTable *ancestors = [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality];
-            if (!root || !ViloxHitTestOwnership(root, expectedIdentity, hitIdentity, [NSMutableArray new], [NSMutableArray new], targetPath, occurrences, ancestors,
+            if (!root || !ViloxHitTestOwnership(root, expectedIdentity, hitIdentity, [NSMutableArray new], [NSMutableArray new], targetPath, occurrences, nil, ancestors,
                                                &ownership, error)) return ViloxActivationHitTestReject(error, ViloxActivationOwnershipTree, nativeError);
             if (ownership.targetCount == 0) return ViloxActivationHitTestReject(error, ViloxActivationTargetMissing, nativeError);
             if (ownership.targetCount != 1) return ViloxActivationHitTestReject(error, ViloxActivationTargetAlias, nativeError);
@@ -2654,13 +2849,96 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
             }
         }
         NSDictionary *after = [self geometryForApplication:app error:error];
-        if (!after || ![geometry isEqualToDictionary:after]) {
-            return ViloxActivationHitTestReject(error, ViloxActivationGeometryChanged, nativeError);
+        if (!after) return ViloxActivationHitTestReject(error, ViloxActivationGeometryChanged, nativeError);
+        if (![geometry isEqualToDictionary:after]) {
+            if (error) *error = ViloxNativeError(@"XCTest activation geometry changed", ViloxNativeErrorCodeCaptureChanged);
+            return nil;
         }
         NSLog(@"Vilox native diagnostic: event=activation_hit_test requestId=%@ outcome=%@", NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"", reaches.boolValue ? @"target" : @"other");
         return reaches;
     } @catch (NSException *exception) {
         return ViloxActivationHitTestReject(error, ViloxActivationException, nativeError);
+    }
+}
++ (NSNumber *)scrollHitTestForElement:(XCUIElement *)element application:(XCUIApplication *)app point:(CGPoint)point
+                    expectedIdentity:(NSString *)expectedIdentity expectedFrame:(CGRect)expectedFrame error:(NSError **)error {
+    // This is gesture routing, not AX activation ownership. A native scroll
+    // container may be non-visible as an AX element while its cells are visible.
+    // Only a real daemon hit on the same unique region/subtree admits DOWN.
+    NSNumber *(^unavailable)(NSString *) = ^NSNumber *(NSString *stage) {
+        ViloxCaptureReject(error, stage);
+        return nil;
+    };
+    NSNumber *(^changed)(NSString *) = ^NSNumber *(NSString *stage) {
+        if (error) *error = ViloxNativeError(stage, ViloxNativeErrorCodeCaptureChanged);
+        return nil;
+    };
+    @try {
+        NSDictionary *geometry = [self geometryForApplication:app error:error];
+        if (!geometry || !isfinite(point.x) || !isfinite(point.y))
+            return unavailable(@"XCTest scroll hit-test geometry unavailable");
+        if (![geometry[@"foreground"] boolValue]) return changed(@"XCTest scroll hit-test application changed");
+        __attribute__((objc_precise_lifetime)) id source = nil;
+        id<XCUIElementSnapshot> target = ViloxVisibleScrollTarget(element, app, expectedIdentity, @"before", &source, error);
+        if (!target || !ViloxValidateScrollTarget(target, expectedIdentity, expectedFrame, point,
+                                                XCUIElementTypeAny, @"before", error)) return nil;
+        id nativeElement = [(id)target accessibilityElement];
+        id client = [(id)XCUIDevice.sharedDevice accessibilityInterface];
+        SEL selector = @selector(hitTestElement:withPoint:error:);
+        NSMethodSignature *signature = [client methodSignatureForSelector:selector];
+        if (![client respondsToSelector:selector] || !signature || signature.numberOfArguments != 5 ||
+            strcmp(signature.methodReturnType, @encode(id)) != 0 ||
+            strcmp([signature getArgumentTypeAtIndex:2], @encode(id)) != 0 ||
+            strcmp([signature getArgumentTypeAtIndex:3], @encode(CGPoint)) != 0 ||
+            strcmp([signature getArgumentTypeAtIndex:4], @encode(NSError * __autoreleasing *)) != 0)
+            return unavailable(@"XCTest scroll hit-test primitive unavailable");
+        NSError *nativeError = nil;
+        CGPoint eventPoint;
+        if (!ViloxEventPoint(target, point, [geometry[@"orientation"] integerValue], &eventPoint, &nativeError))
+            return unavailable(@"XCTest scroll hit-test transform unavailable");
+        id hit = [client hitTestElement:target withPoint:eventPoint error:&nativeError];
+        NSString *hitIdentity = nativeError ? nil : ViloxAXIdentity(hit);
+        if (!hitIdentity) return unavailable(@"XCTest scroll hit-test identity unavailable");
+        NSNumber *reaches = @NO;
+        if ([hit processIdentifier] == [nativeElement processIdentifier]) {
+            id<XCUIElementSnapshot> root = [app snapshotWithError:error];
+            ViloxHitTestOwnershipFacts ownership = {0};
+            NSMutableDictionary *occurrences = [NSMutableDictionary new];
+            NSMutableSet *targetSubtree = [NSMutableSet new];
+            if (!root || !ViloxHitTestOwnership(root, expectedIdentity, hitIdentity, [NSMutableArray new], [NSMutableArray new],
+                    [NSMutableArray new], occurrences, targetSubtree,
+                    [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality], &ownership, error))
+                return unavailable(@"XCTest scroll hit-test hierarchy unavailable");
+            NSLog(@"Vilox native diagnostic: event=scroll_hit_ownership requestId=%@ node_count=%lu target_count=%lu hit_count=%lu same_identity=%d target_is_ancestor=%d hit_is_ancestor=%d",
+                NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"",
+                (unsigned long)ownership.count, (unsigned long)ownership.targetCount, (unsigned long)ownership.hitCount,
+                [hitIdentity isEqualToString:expectedIdentity], ownership.targetIsAncestor, ownership.hitIsAncestor);
+            if (ownership.targetCount != 1 || ownership.hitCount > 1)
+                return unavailable(@"XCTest scroll hit-test identity ambiguous");
+            reaches = ViloxScrollHitOwnsRegion(nativeElement, hit, source, client, occurrences, targetSubtree, error);
+            if (!reaches) return nil;
+        }
+        nativeError = nil;
+        id latestHit = [client hitTestElement:target withPoint:eventPoint error:&nativeError];
+        NSString *latestIdentity = nativeError ? nil : ViloxAXIdentity(latestHit);
+        BOOL identityEqual = latestIdentity && [latestIdentity isEqualToString:hitIdentity];
+        BOOL nativeEqual = latestIdentity && [latestHit isEqual:hit];
+        NSLog(@"Vilox native diagnostic: event=scroll_hit_bookend requestId=%@ identity_known=%d identity_equal=%d native_equal=%d",
+            NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"", latestIdentity != nil, identityEqual, nativeEqual);
+        if (!latestIdentity) return unavailable(@"XCTest scroll hit-test bookend unavailable");
+        if (!identityEqual || !nativeEqual) return changed(@"XCTest scroll hit-test changed");
+        __attribute__((objc_precise_lifetime)) id afterSource = nil;
+        id<XCUIElementSnapshot> afterTarget = ViloxVisibleScrollTarget(element, app, expectedIdentity, @"after", &afterSource, error);
+        if (!afterTarget || !ViloxValidateScrollTarget(afterTarget, expectedIdentity, expectedFrame, point,
+                                                     target.elementType, @"after", error)) return nil;
+        NSDictionary *after = [self geometryForApplication:app error:error];
+        if (!after) return unavailable(@"XCTest scroll hit-test after geometry unavailable");
+        if (![geometry isEqualToDictionary:after]) return changed(@"XCTest scroll hit-test geometry changed");
+        NSLog(@"Vilox native diagnostic: event=scroll_hit_test requestId=%@ outcome=%@",
+            NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"", reaches.boolValue ? @"region" : @"other");
+        return reaches;
+    } @catch (NSException *exception) {
+        return unavailable(@"XCTest scroll hit-test exception");
     }
 }
 + (NSNumber *)keyboardFocusForElement:(XCUIElement *)element application:(XCUIApplication *)app expectedIdentity:(NSString *)expectedIdentity error:(NSError **)error {

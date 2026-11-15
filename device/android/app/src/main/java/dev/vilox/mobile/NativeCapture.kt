@@ -121,7 +121,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                 synchronizedRotation = rotation
                 if (size != displaySize() || rotation != displayRotation?.invoke()) { invalidated("display-changed"); continue }
             }
-            val source = try { snapshot("act", deadline, current, timing = timing) }
+            val source = try { snapshot("act", deadline, current, timing = timing, inputSurfaceSynchronized = pointer) }
             catch (change: StableCapture.Changed) {
                 // Missing/replaced AX nodes and a remeasured window matrix are
                 // the same discarded read as an event-generation change.
@@ -378,8 +378,9 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         }
     }
 
-    private fun scopedChanges(read: CaptureGeneration.Read, after: Long, through: Long): List<CaptureGeneration.Change> {
-        val changes = read.changes(after, through)
+    private fun scopedChanges(read: CaptureGeneration.Read, after: Long, through: Long,
+                              windowFactsReadAfterMs: Long? = null): List<CaptureGeneration.Change> {
+        val changes = read.changes(after, through).filterNot { coveredWindowChange(it.event, windowFactsReadAfterMs) }
         for (change in changes) {
             change.sourceFailure?.let { throw StableCapture.Unavailable(it) }
             if (!eventGeneration.scoped(change.event) || change.source == null || change.source.windowId != change.event.windowId)
@@ -387,6 +388,10 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         }
         return changes
     }
+
+    private fun coveredWindowChange(event: CaptureGeneration.Event, windowFactsReadAfterMs: Long?): Boolean =
+        windowFactsReadAfterMs != null && event.type == AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
+            event.timeMs > 0 && event.timeMs < windowFactsReadAfterMs
 
     private fun sourceRef(change: CaptureGeneration.Change, refs: Map<AccessibilityNodeInfo, List<String>>): String =
         refs[checkNotNull(change.source)]?.singleOrNull()
@@ -414,7 +419,8 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
     @Suppress("DEPRECATION")
     private fun revalidateSources(read: CaptureGeneration.Read, generation: Long, capture: String, nodes: JSONArray,
                                   targets: Map<String, AccessibilityNodeInfo>, fields: Set<String>?, deadline: Long?,
-                                  expectedWindows: List<CaptureWindow>, current: () -> Unit, scopes: JSONArray): SourceValidation {
+                                  expectedWindows: List<CaptureWindow>, current: () -> Unit, scopes: JSONArray,
+                                  windowFactsReadAfterMs: Long? = null): SourceValidation {
         val values = mutableMapOf<String, JSONObject>()
         fun index(nodes: JSONArray) {
             for (i in 0 until nodes.length()) {
@@ -432,7 +438,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         val app = root.packageName?.toString()
         while (true) {
             current()
-            val pending = scopedChanges(read, generation, eventGeneration.get())
+            val pending = scopedChanges(read, generation, eventGeneration.get(), windowFactsReadAfterMs)
                 .map { change -> sourceRef(change, refs) to change }.toMap()
                 .filterKeys { it !in covered }
             // Prefer an ancestor once rather than refreshing its descendants
@@ -481,7 +487,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                     throw StableCapture.Changed("source_validation_root_changed")
             } finally { releaseTargets(mapOf("root" to liveRoot), targets.values) }
             val through = eventGeneration.get()
-            val finalChanges = scopedChanges(read, generation, through)
+            val finalChanges = scopedChanges(read, generation, through, windowFactsReadAfterMs)
             // A notification in an unmeasured range must be measured too;
             // repeated notifications in a measured range do not restart it.
             if (finalChanges.all { sourceRef(it, refs) in covered }) return SourceValidation(through, measuredWindows)
@@ -490,7 +496,8 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
 
     @Suppress("DEPRECATION")
     private fun snapshot(capture: String, deadline: Long?, current: () -> Unit,
-                         fields: Set<String>? = null, timing: CaptureTiming? = null): Snapshot {
+                         fields: Set<String>? = null, timing: CaptureTiming? = null,
+                         inputSurfaceSynchronized: Boolean = false): Snapshot {
         current()
         timing?.let { it.attempts++ }
         val started = SystemClock.elapsedRealtimeNanos()
@@ -505,8 +512,11 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         var windowsMeasuredAtNs: Long? = null
         var revalidatedSources = 0
         var scopedEventCount = 0
+        var windowFactsReadAfterMs: Long? = null
+        var coveredWindowEventCount = 0
         val validatedScopes = JSONArray()
         var sourceValidationNs = 0L
+        var cacheCleared = false
         val generation = eventGeneration.get()
         val changes = eventGeneration.currentRead()
         val sessionId = session.id
@@ -514,7 +524,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         // needs a completed tree and independent full-subtree measurement below.
         fun captureCurrent() {
             current()
-            scopedChanges(changes, generation, eventGeneration.get())
+            scopedChanges(changes, generation, eventGeneration.get(), windowFactsReadAfterMs)
         }
         try {
         // API 34+ clears this connection's AX cache before a new root/child
@@ -525,7 +535,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         // facts below. Input admission still refreshes the chosen target.
         timing?.stage = "cache"
         var stageStarted = SystemClock.elapsedRealtimeNanos()
-        try { if (Build.VERSION.SDK_INT >= 34) ui.clearCache() }
+        try { if (Build.VERSION.SDK_INT >= 34) cacheCleared = ui.clearCache() }
         finally { timing?.let { it.cacheNs += SystemClock.elapsedRealtimeNanos() - stageStarted } }
         stageStarted = SystemClock.elapsedRealtimeNanos()
         timing?.stage = "root"
@@ -538,7 +548,19 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         try {
             timing?.stage = "windows"
             stageStarted = SystemClock.elapsedRealtimeNanos()
-            val windows = try { windows() }
+            val windows = try {
+                // AOSP commits WINDOWS_CHANGED's complete window table before
+                // assigning its uptime timestamp, then delivers the callback
+                // asynchronously. The successful clear above empties the window
+                // cache; the intervening root lookup only populates node data,
+                // and event callbacks can clear, but cannot populate, windows.
+                // This lane's first full window query therefore reads the server
+                // table. Only after it completes can strictly older notices be
+                // covered. Equal timestamps and other event types stay strict.
+                windows().also {
+                    if (inputSurfaceSynchronized && cacheCleared) windowFactsReadAfterMs = startedAtUptimeMs
+                }
+            }
                 finally { timing?.let { it.windowsNs += SystemClock.elapsedRealtimeNanos() - stageStarted } }
             observedWindows = windows
             windowsMeasuredAtNs = SystemClock.elapsedRealtimeNanos()
@@ -560,11 +582,13 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             stageStarted = SystemClock.elapsedRealtimeNanos()
             val validation = try {
                 revalidateSources(changes, generation, capture, nodes, targets, fields, deadline,
-                    windows, ::captureCurrent, validatedScopes)
+                    windows, ::captureCurrent, validatedScopes, windowFactsReadAfterMs)
             } finally { sourceValidationNs += SystemClock.elapsedRealtimeNanos() - stageStarted }
             validatedWindows = validation.windows
             revalidatedSources = validatedScopes.length()
-            scopedEventCount = changes.changes(generation, validation.generation).size
+            val validatedChanges = changes.changes(generation, validation.generation)
+            coveredWindowEventCount = validatedChanges.count { coveredWindowChange(it.event, windowFactsReadAfterMs) }
+            scopedEventCount = validatedChanges.size - coveredWindowEventCount
             if (sessionId != session.id) throw StableCapture.Changed("session_changed")
             val fingerprint = CaptureFingerprint(sessionId, root.packageName?.toString() ?: "unknown", root.windowId,
                 validation.generation, windows, nodes.toString(), targets.toMap())
@@ -588,6 +612,8 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                 .put("lastStage", timing?.stage ?: JSONObject.NULL).put("totalNs", SystemClock.elapsedRealtimeNanos() - started)
                 .put("generationBefore", generation).put("generationAfter", latest.generation).put("startedAtUptimeMs", startedAtUptimeMs)
                 .put("scopedEventCount", scopedEventCount).put("revalidatedSourceCount", revalidatedSources).put("sourceRevalidationNs", sourceValidationNs)
+                .put("windowFactsReadAfterUptimeMs", windowFactsReadAfterMs ?: JSONObject.NULL)
+                .put("coveredPriorWindowEventCount", coveredWindowEventCount)
                 .put("sourceValidationScopes", validatedScopes)
                 .put("rootWindowId", rootWindow ?: JSONObject.NULL).put("visitedNodeCount", budget.nodes)
                 .put("childLookupCount", budget.childCount).put("childLookupNs", budget.childNs).put("childLookupMaxNs", budget.childMaxNs)

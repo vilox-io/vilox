@@ -65,14 +65,23 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 	}
 	if released.State != "released" {
 		networkErr := error(nil)
+		var preparationCloseErr error
 		bootRetired := false
+		sourceRetired := false
 		current, currentErr := o.Authority.Device(ctx, device)
 		if currentErr != nil {
 			networkErr = currentErr
 		} else if r.SealedAt != "" && current.Platform == "android" && current.Fenced && current.Control.Status != "ready" {
+			// A failed original preparation retirement can already have closed
+			// its control transport. Finish only that owned close before asking
+			// StopOwned to consume the real closed-source proof.
+			preparationCloseErr = o.Authority.ContinueRunPreparationClose(ctx, r.WorkspaceID, r.RunID, released, current)
+			networkErr = preparationCloseErr
 			// Explicit completion of an old run may observe the loss of its
 			// kernel generation. It must not prepare a new executor to retire it.
-			networkErr = o.Authority.StopOwned(ctx, r.WorkspaceID, released)
+			if networkErr == nil {
+				networkErr = o.Authority.StopOwned(ctx, r.WorkspaceID, released)
+			}
 		}
 		if networkErr == nil {
 			current, networkErr = o.Authority.Device(ctx, device)
@@ -96,7 +105,10 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 			current, err := o.Authority.Device(ctx, device)
 			if err != nil {
 				networkErr = err
-			} else if current.Fenced && current.HoldID == hold.HoldID && !bootRetired {
+			} else if current.Fenced && !bootRetired {
+				sourceRetired, networkErr = o.Authority.RetiredExecutorSource(ctx, r.WorkspaceID, r.RunID, released, current)
+			}
+			if networkErr == nil && current.Fenced && current.HoldID == hold.HoldID && !bootRetired && !sourceRetired {
 				if r.SealedAt != "" {
 					networkErr = errors.New("RUN_DEVICE_SOURCE_RETIREMENT_UNCONFIRMED")
 				} else {
@@ -115,7 +127,7 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 			current, readErr := o.Authority.Device(ctx, device)
 			if readErr != nil || current.HoldID != hold.HoldID {
 				clear = false
-			} else if current.Fenced && !bootRetired {
+			} else if current.Fenced && !bootRetired && !sourceRetired {
 				if r.SealedAt != "" {
 					clear = false
 				} else if _, err = o.resetOwnedRunDevice(ctx, r, released); err != nil {
@@ -130,15 +142,21 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 		}
 		if !clear {
 			resource := contracts.ResourceClosure{ResourceID: hold.HoldID, Kind: "device_hold", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, Critical: true, RequiredForVerdict: true, Status: "unresolved", Reason: "original managed source, native input or transport is not closed"}
+			if unresolvedErr := errors.Join(networkErr, err); unresolvedErr != nil {
+				resource.Reason = unresolvedErr.Error()
+			}
 			if writeErr := o.Store.Put(ctx, "closure", resource.ResourceID, r.WorkspaceID, resource); writeErr != nil {
 				return &contracts.ResourceClosure{ResourceID: r.RunID + ":closure_write", Kind: "closure_inventory", OwnerScope: "run", OwnerID: r.RunID, Critical: true, RequiredForVerdict: true, Status: "unresolved", Reason: "resource receipt could not be persisted"}
+			}
+			if preparationCloseErr != nil {
+				return &resource
 			}
 			// This completion phase already owns the gate. Re-entering the public
 			// stop path would deadlock; Authority still verifies the original hold.
 			stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			_ = o.Authority.StopOwned(stop, r.WorkspaceID, hold)
-			return nil
+			return &resource
 		}
 	}
 
@@ -170,10 +188,13 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 	if restoreErr != nil {
 		resource.Status = "unresolved"
 		resource.ProofRef = ""
-		resource.Reason = "manual network restoration requires attention"
+		resource.Reason = "manual network restoration requires attention: " + restoreErr.Error()
 	}
 	if writeErr := o.Store.Put(ctx, "closure", resource.ResourceID, r.WorkspaceID, resource); writeErr != nil {
 		return &contracts.ResourceClosure{ResourceID: r.RunID + ":restore_receipt", Kind: "manual_network_restore", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, RequiredForVerdict: true, Status: "unresolved", Reason: "manual restoration receipt could not be persisted"}
+	}
+	if restoreErr != nil {
+		return &resource
 	}
 	return nil
 }

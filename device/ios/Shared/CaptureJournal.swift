@@ -1,0 +1,385 @@
+import Foundation
+import Darwin
+
+// All three executables use a single App Group lock and atomic files. No HTTP
+// service or background App process owns the extension's data-plane lifetime.
+final class CaptureJournal {
+  let root: URL
+  private let processLock = NSLock()
+  init() throws {
+    guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: PacketCapture.group) else {
+      throw ViloxError.invalid("IOS_PACKET_APP_GROUP_UNAVAILABLE")
+    }
+    root = container.appendingPathComponent("packet-captures", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700, .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+  }
+  private func locked<T>(_ operation: () throws -> T) throws -> T {
+    processLock.lock()
+    defer { processLock.unlock() }
+    let fd = Darwin.open(root.appendingPathComponent(".lock").path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
+    guard fd >= 0 else { throw POSIXError(.EIO) }
+    defer { Darwin.close(fd) }
+    guard flock(fd, LOCK_EX) == 0 else { throw POSIXError(.EIO) }
+    defer { flock(fd, LOCK_UN) }
+    return try operation()
+  }
+  private func read<T: Decodable>(_ name: String, as: T.Type) throws -> T? {
+    let path = root.appendingPathComponent(name)
+    guard FileManager.default.fileExists(atPath: path.path) else { return nil }
+    return try JSONDecoder().decode(T.self, from: Data(contentsOf: path))
+  }
+  private func write<T: Encodable>(_ name: String, _ value: T) throws {
+    let path = root.appendingPathComponent(name)
+    try PacketCapture.bytes(value).write(to: path, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    guard chmod(path.path, S_IRUSR | S_IWUSR) == 0 else { throw POSIXError(.EIO) }
+  }
+  private func recordName(_ key: String) throws -> String {
+    guard key.count == 64, key.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else {
+      throw ViloxError.invalid("IOS_PACKET_OWNER_KEY_INVALID")
+    }
+    return "capture-" + key + ".json"
+  }
+  func foregroundRecord(_ id: String) throws -> PacketForegroundRecord? {
+    try locked { try read("foreground-" + PacketCapture.sha256(Data(id.utf8)) + ".json", as: PacketForegroundRecord.self) }
+  }
+  func foregroundFacts(_ id: String) throws -> [String: Any]? {
+    guard let value = try foregroundRecord(id) else { return nil }
+    var facts: [String: Any] = ["requestId": id, "returnState": value.stage == "restored" ? "restored" : "unknown", "observedAt": value.observedAt]
+    if let restoreBundleId = value.restoreBundleId { facts["restoreBundleId"] = restoreBundleId }
+    if let field = value.activationDispatched { facts["activationDispatched"] = field }
+    if let field = value.activationConfirmed { facts["activationConfirmed"] = field }
+    if let field = value.restoreDispatched { facts["restoreDispatched"] = field }
+    if let field = value.restoreConfirmed { facts["restoreConfirmed"] = field }
+    return facts
+  }
+  func saveForeground(_ value: PacketForegroundRecord) throws {
+    try locked { try write("foreground-" + PacketCapture.sha256(Data(value.handoff.id.utf8)) + ".json", value) }
+  }
+  func activeRecord() throws -> (String, PacketCaptureRecord)? {
+    try locked {
+      guard let key = try read("active-owner.json", as: String.self), let value = try read(try recordName(key), as: PacketCaptureRecord.self) else { return nil }
+      return (key, value)
+    }
+  }
+  func admitFence(_ request: NativeNetworkCaptureSourceFenceRequest) throws -> Bool {
+    let key = try PacketCapture.ownerKey(request.owner)
+    return try update(key) { value in
+      guard try PacketCapture.same(value.owner, request.owner), value.planHash == request.planHash else {
+        throw ViloxError.invalid("IOS_PACKET_OWNER_PLAN_CHANGED")
+      }
+      if let original = value.sourceFence {
+        guard try PacketCapture.same(original, request) else { throw ViloxError.invalid("IOS_PACKET_SOURCE_FENCE_CHANGED") }
+        return false
+      }
+      let stops = value.operations.values.filter { $0.kind == "stop" }
+      guard (request.stopRequestId != nil && stops.contains(where: { $0.requestId == request.stopRequestId })) || (request.stopRequestId == nil && stops.isEmpty) else {
+        throw ViloxError.invalid("IOS_PACKET_ORIGINAL_STOP_CHANGED")
+      }
+      let alreadyClosed = value.state == "closed"
+      value.generationFenced = true
+      value.sourceFence = request
+      for (id, var operation) in value.operations where !["completed", "failed"].contains(operation.stage) {
+        if operation.stage == "admitted" { operation.stage = "failed" }
+        operation.error = "IOS_PACKET_GENERATION_FENCED"
+        value.operations[id] = operation
+      }
+      value.operations[request.requestId] = PacketCaptureOperation(requestId: request.requestId, kind: "source_fence",
+        fingerprint: PacketCapture.sha256(try PacketCapture.bytes(request)), stage: alreadyClosed ? "completed" : "admitted")
+      if !alreadyClosed { value.event("source_generation_fenced") }
+      return !alreadyClosed
+    }
+  }
+  func fenceResult(_ key: String) throws -> [String: Any] {
+    let value = try record(key)
+    guard let request = value.sourceFence, let operation = value.operations[request.requestId] else {
+      throw ViloxError.invalid("IOS_PACKET_SOURCE_FENCE_UNKNOWN")
+    }
+    var result: [String: Any] = ["protocolVersion": "2.0.0", "owner": try jsonObject(PacketCapture.bytes(request.owner)),
+      "planHash": request.planHash, "controllerPreparationId": request.controllerPreparationId,
+      "operation": ["requestId": request.requestId, "kind": "source_fence", "state": ["completed", "failed"].contains(operation.stage) ? operation.stage : "running"],
+      "fenceSha256": PacketCapture.sha256(try PacketCapture.bytes(request)), "eventHighWatermark": String(value.events.count),
+      "systemConsent": (try value.result())["systemConsent"]!]
+    if let stopRequestId = request.stopRequestId { result["stopRequestId"] = stopRequestId }
+    return result
+  }
+  func retireSource(_ request: NativeNetworkCaptureSourceRetirementRequest) throws -> PacketCaptureRecord {
+    let key = try PacketCapture.ownerKey(request.owner)
+    return try update(key) { value in
+      guard try PacketCapture.same(value.owner, request.owner), value.planHash == request.planHash,
+            let fence = value.sourceFence, fence.controllerPreparationId == request.controllerPreparationId,
+            fence.stopRequestId == request.stopRequestId,
+            request.sourceTermination.fenceSha256 == PacketCapture.sha256(try PacketCapture.bytes(fence)),
+            request.sourceTermination.preparationId == value.owner.preparationId,
+            value.generationFenced, value.packetPumpState == "retired", value.carrierState == "closed", !value.configurationRestored,
+            (value.systemVPNStatus == "disconnected" && value.configurationPresence == "present") ||
+              (value.systemVPNStatus == "invalid" && value.configurationPresence == "absent") else {
+        throw ViloxError.invalid("IOS_PACKET_SOURCE_RETIREMENT_UNRESOLVED")
+      }
+      let fingerprint = PacketCapture.sha256(try PacketCapture.bytes(request))
+      if let previous = value.operations[request.requestId] {
+        guard previous.fingerprint == fingerprint else { throw ViloxError.invalid("IOS_PACKET_REQUEST_ID_REUSE") }
+        return value
+      }
+      let alreadyClosed = value.state == "closed"
+      if !alreadyClosed { value.sourceTermination = request.sourceTermination; value.state = "closed" }
+      value.operations[request.requestId] = PacketCaptureOperation(requestId: request.requestId, kind: "source_retirement", fingerprint: fingerprint, stage: "completed")
+      if !alreadyClosed { value.event("source_retirement_observed") }
+      return value
+    }
+  }
+  private func leaseName(_ leaseId: String) -> String { "lease-" + PacketCapture.sha256(Data(leaseId.utf8)) + ".json" }
+  func lease(_ leaseId: String) throws -> PacketConfigurationLease? {
+    try locked { try read(leaseName(leaseId), as: PacketConfigurationLease.self) }
+  }
+  func createLease(_ value: PacketConfigurationLease) throws -> PacketConfigurationLease {
+    try locked {
+      if let previous = try read(leaseName(value.leaseId), as: PacketConfigurationLease.self) {
+        guard previous.state != "restored" else { throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_LEASE_ALREADY_RESTORED") }
+        guard try PacketCapture.same(previous.sourceIdentity, value.sourceIdentity), previous.baselineHash == value.baselineHash,
+              previous.authorizationPolicyHash == value.authorizationPolicyHash else { throw ViloxError.invalid("IOS_PACKET_LEASE_POLICY_CHANGED") }
+        return previous
+      }
+      if let active = try read("configuration-lease-owner.json", as: String.self), active != value.leaseId,
+         let previous = try read(leaseName(active), as: PacketConfigurationLease.self), previous.state != "restored" {
+        throw ViloxError.invalid("IOS_PACKET_OTHER_CONFIGURATION_LEASE_HELD")
+      }
+      try write(leaseName(value.leaseId), value)
+      try write("configuration-lease-owner.json", value.leaseId)
+      return value
+    }
+  }
+  @discardableResult
+  func updateLease<T>(_ leaseId: String, _ mutation: (inout PacketConfigurationLease) throws -> T) throws -> T {
+    try locked {
+      guard var value = try read(leaseName(leaseId), as: PacketConfigurationLease.self) else { throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_LEASE_UNKNOWN") }
+      let result = try mutation(&value)
+      try write(leaseName(leaseId), value)
+      return result
+    }
+  }
+  func admitConfigurationRestore(_ request: NativeIOSConfigurationRestoreRequest) throws -> Bool {
+    if try lease(request.leaseId) == nil {
+      guard !request.queryOnly else { return false }
+      let installation = try self.installation()
+      guard request.sourceIdentity.configurationId == installation.configurationId,
+            request.sourceIdentity.ownerEpoch == installation.ownerEpoch,
+            request.sourceIdentity.appGroupId == PacketCapture.group else { throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_LEASE_IDENTITY_CHANGED") }
+      let original = PacketConfigurationLease(leaseId: request.leaseId, networkSessionId: request.networkSessionId,
+        sourceIdentity: request.sourceIdentity, baselineHash: request.baselineHash, authorizationPolicyHash: nil,
+        originalExisted: nil, originalProtocol: nil, originalDescription: nil, originalEnabled: nil, originalOnDemand: nil,
+        consentRequestId: nil, state: "not-acquired", operations: [:])
+      _ = try createLease(original)
+    }
+    return try updateLease(request.leaseId) { lease in
+      guard lease.networkSessionId == request.networkSessionId, lease.baselineHash == request.baselineHash,
+            try PacketCapture.same(lease.sourceIdentity, request.sourceIdentity) else { throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_LEASE_CHANGED") }
+      if let original = lease.restoreRequest {
+        var original = original; original.queryOnly = request.queryOnly
+        guard try PacketCapture.same(original, request) else { throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_RESTORE_REQUEST_REUSE") }
+        return false
+      }
+      guard request.queryOnly == false else { return false }
+      guard lease.activeCaptureKey == nil, lease.state != "restored", lease.state != "restoring" else {
+        throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_LEASE_RUNTIME_ACTIVE")
+      }
+      lease.restoreRequest = request
+      lease.operations[request.requestId] = PacketCaptureOperation(requestId: request.requestId, kind: "configuration-restore",
+        fingerprint: PacketCapture.sha256(try PacketCapture.bytes(request)), stage: "admitted")
+      return true
+    }
+  }
+  func configurationRestoreResult(_ request: NativeIOSConfigurationRestoreRequest, forSettlement: Bool = false) throws -> [String: Any] {
+    guard let lease = try lease(request.leaseId) else {
+      return ["protocolVersion": "2.0.0", "deviceId": request.deviceId, "preparationId": request.preparationId,
+        "requestId": request.requestId, "networkSessionId": request.networkSessionId, "leaseId": request.leaseId,
+        "sourceIdentity": try jsonObject(PacketCapture.bytes(request.sourceIdentity)), "baselineHash": request.baselineHash,
+        "operation": ["requestId": request.requestId, "kind": "configuration-restore", "state": "unknown"],
+        "configurationRestored": false, "systemVPNStatus": "unknown", "configurationPresence": "unknown"]
+    }
+    if let original = lease.restoreRequest {
+      var comparable = original; comparable.queryOnly = request.queryOnly
+      guard try PacketCapture.same(comparable, request) else { throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_RESTORE_REQUEST_REUSE") }
+    }
+    if let result = lease.restoreResult {
+      let object = try jsonObject(PacketCapture.bytes(result))
+      if forSettlement || object["iosForegroundHandoff"] != nil { return object }
+    }
+    let operation = lease.operations[request.requestId]
+    return ["protocolVersion": "2.0.0", "deviceId": request.deviceId, "preparationId": request.preparationId,
+      "requestId": request.requestId, "networkSessionId": request.networkSessionId, "leaseId": request.leaseId,
+      "sourceIdentity": try jsonObject(PacketCapture.bytes(request.sourceIdentity)), "baselineHash": request.baselineHash,
+      "operation": ["requestId": request.requestId, "kind": "configuration-restore", "state": operation == nil ? "unknown" : operation?.stage == "failed" ? "failed" : "running"],
+      "configurationLease": lease.facts(), "configurationRestored": false, "systemVPNStatus": "unknown", "configurationPresence": "unknown"]
+  }
+  func installation() throws -> PacketInstallationIdentity {
+    try locked {
+      if let value = try read("installation.json", as: PacketInstallationIdentity.self) { return value }
+      let value = PacketInstallationIdentity(configurationId: UUID().uuidString.lowercased(), ownerEpoch: UUID().uuidString.lowercased())
+      try write("installation.json", value)
+      return value
+    }
+  }
+  func record(_ key: String) throws -> PacketCaptureRecord {
+    try locked {
+      guard let value = try read(try recordName(key), as: PacketCaptureRecord.self) else { throw ViloxError.invalid("IOS_PACKET_OWNER_UNKNOWN") }
+      return value
+    }
+  }
+  @discardableResult
+  func update<T>(_ key: String, _ mutation: (inout PacketCaptureRecord) throws -> T) throws -> T {
+    try locked {
+      let name = try recordName(key)
+      guard var value = try read(name, as: PacketCaptureRecord.self) else { throw ViloxError.invalid("IOS_PACKET_OWNER_UNKNOWN") }
+      let result = try mutation(&value)
+      try write(name, value)
+      return result
+    }
+  }
+  func prepare(_ request: NativeNetworkCapturePrepareRequest) throws -> PacketCaptureRecord {
+    guard let plan = request.iosPacketTunnelPlan, let token = request.carrierToken,
+          token.count == 64, token.allSatisfy({ $0.isHexDigit && !$0.isUppercase }),
+          PacketCapture.sha256(Data(token.utf8)) == plan.carrierTokenSHA256,
+          try PacketCapture.authorizationPolicyHash(plan) == plan.authorizationPolicyHash else {
+      throw ViloxError.invalid("IOS_PACKET_TOKEN_PLAN_INVALID")
+    }
+    let identity = try installation()
+    guard plan.sourceIdentity.configurationId == identity.configurationId,
+          plan.sourceIdentity.ownerEpoch == identity.ownerEpoch,
+          plan.sourceIdentity.appGroupId == PacketCapture.group, plan.configurationLeaseId == request.owner.networkSessionId else { throw ViloxError.invalid("IOS_PACKET_INSTALLATION_CHANGED") }
+    let key = try PacketCapture.ownerKey(request.owner)
+    let fingerprint = PacketCapture.sha256(try PacketCapture.bytes(request))
+    return try locked {
+      let name = try recordName(key)
+      if let previous = try read(name, as: PacketCaptureRecord.self) {
+        guard let operation = previous.operations[request.requestId], operation.fingerprint == fingerprint else {
+          throw ViloxError.invalid("IOS_PACKET_OWNER_OR_REQUEST_REUSE")
+        }
+        return previous // A lost response queries this exact operation; never replay.
+      }
+      if let active = try read("active-owner.json", as: String.self), active != key,
+         let existing = try read(try recordName(active), as: PacketCaptureRecord.self), existing.state != "closed" {
+        throw ViloxError.invalid("IOS_PACKET_OTHER_OWNER_ACTIVE")
+      }
+      let hash = try PacketCapture.planHash(owner: request.owner, plan: plan)
+      var value = PacketCaptureRecord(owner: request.owner, plan: plan, planHash: hash, token: token,
+        state: "prepared", permission: "unknown", operations: [:], events: [], packetPumpState: "not-started",
+        carrierState: "not-connected", systemVPNStatus: "unknown", journalObservedAt: PacketCapture.now(), configurationRestored: false)
+      if let lease = try read(leaseName(plan.configurationLeaseId), as: PacketConfigurationLease.self), lease.state != "restored" {
+        value.configurationLeaseSnapshot = try JSONDecoder().decode(JSONValue.self, from: jsonBytes(lease.facts()))
+      }
+      value.operations[request.requestId] = PacketCaptureOperation(requestId: request.requestId, kind: "prepare", fingerprint: fingerprint, stage: "completed")
+      value.event("prepared")
+      try write(name, value)
+      try write("active-owner.json", key)
+      return value
+    }
+  }
+  func admit<T: Encodable>(_ key: String, owner: NativeNetworkCaptureOwner, requestId: String,
+                            planHash: String, kind: String, request: T,
+                            authorization: IOSConnectionAuthorization? = nil) throws -> Bool {
+    let fingerprint = PacketCapture.sha256(try PacketCapture.bytes(request))
+    return try update(key) { value in
+      guard try PacketCapture.same(value.owner, owner), value.planHash == planHash else {
+        throw ViloxError.invalid("IOS_PACKET_OWNER_PLAN_CHANGED")
+      }
+      if let original = value.operations[requestId] {
+        guard original.fingerprint == fingerprint, original.kind == kind else { throw ViloxError.invalid("IOS_PACKET_REQUEST_ID_REUSE") }
+        return false
+      }
+      guard !value.operations.values.contains(where: { !["completed", "failed"].contains($0.stage) }) else {
+        throw ViloxError.invalid("IOS_PACKET_OPERATION_UNSETTLED")
+      }
+      if kind == "consent" || kind == "start", value.generationFenced {
+        throw ViloxError.invalid("IOS_PACKET_GENERATION_FENCED")
+      }
+      if kind == "consent" {
+        guard let authorization, authorization.policyHash == value.plan.authorizationPolicyHash,
+              try PacketCapture.authorizationPolicyHash(value.plan) == authorization.policyHash,
+              value.state == "prepared" || value.state == "consent_required" else {
+          throw ViloxError.invalid("IOS_PACKET_CONNECTION_AUTHORIZATION_REQUIRED")
+        }
+      } else if kind == "start" {
+        guard value.permission == "granted", value.state == "prepared" else { throw ViloxError.invalid("IOS_PACKET_CONSENT_REQUIRED") }
+      } else if kind == "stop", value.state == "closed" {
+        value.operations[requestId] = PacketCaptureOperation(requestId: requestId, kind: kind, fingerprint: fingerprint, stage: "completed")
+        return false
+      }
+      value.operations[requestId] = PacketCaptureOperation(requestId: requestId, kind: kind, fingerprint: fingerprint, stage: "admitted", authorization: authorization)
+      value.event("operation_admitted", detail: kind)
+      return true
+    }
+  }
+  func enqueue(_ handoff: PacketCaptureHandoff) throws {
+    try locked {
+      if let current = try read("handoff.json", as: PacketCaptureHandoff.self), current.id != handoff.id {
+        guard handoff.kind == "source_fence", handoff.captureKey == current.captureKey else {
+          throw ViloxError.invalid("IOS_PACKET_FOREGROUND_HANDOFF_BUSY")
+        }
+      }
+      try write("handoff.json", handoff)
+    }
+  }
+  func signalForegroundCommand() {
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(PacketCapture.notification), nil, nil, true)
+  }
+  func pending() throws -> PacketCaptureHandoff? { try locked { try read("handoff.json", as: PacketCaptureHandoff.self) } }
+  func claim(_ handoff: PacketCaptureHandoff) throws -> Bool {
+    // A durable command alone is not an input grant. Runner first owns its
+    // XCTest slot and confirms foreground activation; only then signal/claim.
+    guard var foreground = try foregroundRecord(handoff.id), foreground.activationConfirmed == true,
+          foreground.stage == "activated" else { return false }
+    if handoff.kind == "routing" {
+      foreground.stage = "observing"
+      try saveForeground(foreground)
+      return true
+    }
+    if let request = handoff.configurationRestoreRequest {
+      return try updateLease(request.leaseId) { lease in
+        guard lease.operations[request.requestId]?.stage == "admitted" else { return false }
+        lease.operations[request.requestId]?.stage = "applying"; lease.state = "restoring"
+        return true
+      }
+    }
+    guard let key = handoff.captureKey, let request = handoff.requestId else { return true }
+    return try update(key) { value in
+      guard var operation = value.operations[request], operation.kind == handoff.kind else { throw ViloxError.invalid("IOS_PACKET_OPERATION_UNKNOWN") }
+      guard operation.stage == "admitted" else { return false }
+      operation.stage = "applying"
+      value.operations[request] = operation
+      value.event("foreground_handoff_claimed", detail: operation.kind)
+      return true
+    }
+  }
+  func complete(_ handoff: PacketCaptureHandoff) throws {
+    try locked {
+      if let current = try read("handoff.json", as: PacketCaptureHandoff.self), current.id == handoff.id {
+        try FileManager.default.removeItem(at: root.appendingPathComponent("handoff.json"))
+      }
+    }
+  }
+  func routingResult(_ id: String, value: [String: Any]? = nil) throws -> [String: Any]? {
+    let name = "routing-" + PacketCapture.sha256(Data(id.utf8)) + ".json"
+    return try locked {
+      if let value {
+        try write(name, try JSONDecoder().decode(JSONValue.self, from: jsonBytes(value)))
+        return value
+      }
+      guard let bytes = try read(name, as: JSONValue.self) else { return nil }
+      return try jsonObject(PacketCapture.bytes(bytes))
+    }
+  }
+}
+
+final class CaptureSignal {
+  private let callback: () -> Void
+  init(_ callback: @escaping () -> Void) {
+    self.callback = callback
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), Unmanaged.passUnretained(self).toOpaque(), { _, observer, _, _, _ in
+      guard let observer else { return }
+      let signal = Unmanaged<CaptureSignal>.fromOpaque(observer).takeUnretainedValue()
+      DispatchQueue.main.async { signal.callback() }
+    }, PacketCapture.notification, nil, .deliverImmediately)
+  }
+  deinit { CFNotificationCenterRemoveEveryObserver(CFNotificationCenterGetDarwinNotifyCenter(), Unmanaged.passUnretained(self).toOpaque()) }
+}

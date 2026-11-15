@@ -43,18 +43,18 @@ func flowSummarySQL(source string) string {
 	return "(WITH projection(v) AS MATERIALIZED (SELECT json_extract(" + source + "," + strings.Join(paths, ",") + ")) SELECT CAST(json_object(" + strings.Join(pairs, ",") + ") AS BLOB) FROM projection)"
 }
 
-type NetworkFlowSource struct {
+type NetworkFlowReadResult struct {
 	Summary                                  contracts.NetworkFlowSummary
 	Revision, Total, BaseOffset, SourceTotal int64
 	Bytes                                    []byte
 	StreamEvidenceRefs                       []string
 }
 
-// NetworkFlowSource reads the same canonical source for identity and bytes in
+// ReadNetworkFlow reads the same canonical source for identity and bytes in
 // one SQLite statement. It never materializes full metadata in Go. A snapshot
 // member always comes from that snapshot; live traffic is not a fallback.
-func (s *Store) ReadNetworkFlow(ctx context.Context, workspace, flowID, snapshotID string, revision, offset int64, payload bool) (NetworkFlowSource, error) {
-	var result NetworkFlowSource
+func (s *Store) ReadNetworkFlow(ctx context.Context, workspace, flowID, snapshotID string, revision, offset int64, payload bool) (NetworkFlowReadResult, error) {
+	var result NetworkFlowReadResult
 	if workspace == "" || flowID == "" || offset < 0 || revision < 0 {
 		return result, errors.New("NETWORK_FLOW_READ_INVALID")
 	}

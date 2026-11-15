@@ -17,9 +17,20 @@ export interface CaptureActorResources {
   bridgeId: string; bridgeDisposition: 'joined' | 'never_started'; originalFdClosed: boolean;
   tunClosed: boolean; carrierClosed: boolean; startSettled: boolean; controlClosed: boolean;
 }
+// The common wire request has platform-conditional fields. Only the validated
+// Harmony branch may enter this journal and its VPN actor.
+export interface HarmonyCapturePrepareRequest extends NativeNetworkCapturePrepareRequest {
+  platform: 'harmony';
+  appIds: Array<string>;
+  proxyAddress: string;
+  dnsAddress: string;
+  networkId: number;
+  carrierAddress: string;
+  carrierToken: string;
+}
 export interface CaptureRecord {
   version: number;
-  request: NativeNetworkCapturePrepareRequest;
+  request: HarmonyCapturePrepareRequest;
   planHash: string;
   actorToken: string;
   actorInstance: string;

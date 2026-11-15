@@ -73,7 +73,9 @@ type Discovery struct {
 
 type Provider interface {
 	Platform() string
-	Discover(context.Context) (Discovery, error)
+	// Selected known devices let adapters bound per-carrier enrichment to the
+	// requested identities. No selection retains complete discovery.
+	Discover(context.Context, ...contracts.Device) (Discovery, error)
 	ProbeControl(context.Context, contracts.Device) error
 	ValidateInstallArtifact(context.Context, contracts.Device, string, string) error
 	PreparationAdapter

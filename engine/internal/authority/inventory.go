@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -91,14 +92,20 @@ func (a *Authority) refreshInventory(ctx context.Context, scope []contracts.Devi
 		if scope != nil && !platforms[platform] {
 			continue
 		}
+		selected := []contracts.Device{}
+		for _, device := range scope {
+			if device.Platform == platform {
+				selected = append(selected, device)
+			}
+		}
 		workers.Add(1)
-		go func(platform string, provider providers.Provider) {
+		go func(platform string, provider providers.Provider, selected []contracts.Device) {
 			defer workers.Done()
 			bounded, cancel := context.WithTimeout(ctx, 3*time.Second)
 			defer cancel()
-			report, err := provider.Discover(bounded)
+			report, err := provider.Discover(bounded, selected...)
 			results <- discoveryResult{platform, report, err}
-		}(platform, provider)
+		}(platform, provider, selected)
 	}
 	go func() { workers.Wait(); close(results) }()
 	var resultErr error
@@ -146,6 +153,12 @@ func (a *Authority) publishInventory(ctx context.Context, result discoveryResult
 			continue
 		}
 		device := found[0]
+		kind, kindErr := inventoryGroupKind(device.Kind, found)
+		if kindErr != nil {
+			publishErr = errors.Join(publishErr, kindErr)
+			continue
+		}
+		device.Kind = kind
 		if device.DeviceID == "" {
 			device.DeviceID = store.ID("device")
 		}
@@ -177,17 +190,36 @@ func (a *Authority) publishInventory(ctx context.Context, result discoveryResult
 	}
 	return publishErr
 }
+
+// Runtime kind belongs to the canonical hardware, not its selected carrier.
+// Unknown observations supply no kind evidence and cannot erase a known kind.
+func inventoryGroupKind(kind string, found []contracts.Device) (string, error) {
+	for _, d := range found {
+		if d.Kind == "" || d.Kind == "unknown" {
+			continue
+		}
+		if kind != "" && kind != "unknown" && kind != d.Kind {
+			return "", errors.New("INVENTORY_RUNTIME_KIND_CONFLICT")
+		}
+		kind = d.Kind
+	}
+	return kind, nil
+}
+
 func presenceFor(found []contracts.Device, discoveryErr error) contracts.DevicePresence {
 	presence := contracts.DevicePresence{Status: "present", CheckedAt: store.Now(), Basis: "official platform inventory observed this hardware", Carriers: []contracts.DeviceCarrier{}}
 	if discoveryErr != nil {
 		presence.Status = "unknown"
-		presence.Basis = "platform inventory temporarily unavailable"
+		presence.Basis = "platform inventory temporarily unavailable: " + strings.Join(providers.FailureCodes(discoveryErr), ", ")
 		return presence
 	}
 	if len(found) == 0 {
 		presence.Status = "absent"
 		presence.Basis = "successful platform enumeration did not contain this hardware"
 		return presence
+	}
+	if len(found) == 1 && found[0].Presence.Basis != "" {
+		presence.Basis = found[0].Presence.Basis
 	}
 	seen := map[string]bool{}
 	for _, d := range found {
@@ -221,24 +253,25 @@ func (a *Authority) updateInventoryDevice(ctx context.Context, id string, found 
 	if err != nil {
 		return err
 	}
-	current.Presence = presenceFor(found, discoveryErr)
-	// Neither a new USB alias nor a failed enumeration changes the pinned
-	// control binding. A live Wi-Fi executor can survive a missing USB carrier.
 	for _, d := range found {
 		if d.PlatformIdentityRef != current.PlatformIdentityRef || d.Platform != current.Platform {
 			return errors.New("INVENTORY_PLATFORM_IDENTITY_CONFLICT")
 		}
-		if d.Kind != "" && d.Kind != "unknown" {
-			if current.Kind != "" && current.Kind != "unknown" && current.Kind != d.Kind {
-				current.Fenced = true
-				current.Control.Status = "needs_attention"
-				current.Control.Basis = "runtime kind changed; explicit preparation required"
-				current.Presence.Status = "unknown"
-				current.Presence.Basis = "conflicting runtime kind for the same stable identity"
-				return a.saveDeviceFacts(ctx, current, &revision, "device.presence_changed")
-			}
-			current.Kind = d.Kind
-		}
+	}
+	current.Presence = presenceFor(found, discoveryErr)
+	kind, kindErr := inventoryGroupKind(current.Kind, found)
+	if kindErr != nil {
+		current.Fenced = true
+		current.Control.Status = "needs_attention"
+		current.Control.Basis = "runtime kind changed; explicit preparation required"
+		current.Presence.Status = "unknown"
+		current.Presence.Basis = "conflicting runtime kind for the same stable identity"
+		return errors.Join(kindErr, a.saveDeviceFacts(ctx, current, &revision, "device.presence_changed"))
+	}
+	current.Kind = kind
+	// Neither a new USB alias nor a failed enumeration changes the pinned
+	// control binding. A live Wi-Fi executor can survive a missing USB carrier.
+	for _, d := range found {
 		if len(d.Architectures) > 0 {
 			current.Architectures = d.Architectures
 		}

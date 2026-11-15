@@ -14,7 +14,7 @@ test.afterEach(async context => {
   await context.app.terminate({});
 });
 
-test("AI探索 · case_a60d7831 · Open Overlays, open its dialog, and confirm the dialog. Stop once Dialog: confirmed is visible.", {"requires":{"goal-check-1":"ui"},"platforms":["android","ios","harmony"],"runtimeKinds":["simulator"],"retry":0}, async context => {
+test("AI探索 · case_a60d7831 · Open Overlays, open its dialog, and confirm the dialog. Stop once Dialog: confirmed is visible.", {"requires":{"goal-check-1":"ui"},"platforms":["android","ios","harmony"],"runtimeKinds":["simulator","physical"],"retry":0}, async context => {
   await context.ui.locator({"id":"lab-nav-overlay"}).click({});
   await context.ui.locator({"id":"lab-overlay-open-dialog"}).click({});
   await context.ui.locator({"id":"lab-dialog-confirm"}).click({});

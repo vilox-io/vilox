@@ -139,10 +139,6 @@ func (m *Manager) Apply(ctx context.Context, id string, a Authorization) (out Re
 		j.Active[key] = id
 		out.State = "applying"
 		out.Operation = "apply"
-		if out.Plan.Scope == "physical-manual" {
-			out.State = "manual_pending"
-			return m.persist(ctx, path, j, &out)
-		}
 		if e := m.persist(ctx, path, j, &out); e != nil {
 			return e
 		}
@@ -187,9 +183,6 @@ func (m *Manager) Verify(ctx context.Context, id string) (out Record, err error)
 }
 
 func (m *Manager) verifyLocked(ctx context.Context, path string, j *journal, r *Record) error {
-	if r.Plan.Scope == "physical-manual" {
-		return ErrManual
-	}
 	s, e := m.platform.Read(ctx)
 	if e != nil {
 		if r.State == "restore_rejected" {
@@ -249,11 +242,6 @@ func (m *Manager) Close(ctx context.Context, id string) (out Record, err error) 
 		}
 		if j.Active[resourceKey(out.Plan)] != id {
 			return fmt.Errorf("%w: owner", ErrLease)
-		}
-		if out.Plan.Scope == "physical-manual" {
-			out.State = "restore_pending"
-			out.ErrorCode = "IOS_MANUAL_RESTORE_READBACK_UNAVAILABLE"
-			return errors.Join(ErrManual, m.persist(ctx, path, j, &out))
 		}
 		// Unknown restoration is never dispatched twice. Read-only reconciliation
 		// can finish it only from the exact original configuration + applied state.

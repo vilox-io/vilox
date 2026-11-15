@@ -98,14 +98,22 @@ func cloneNetworkEnvironment(value *contracts.NetworkEnvironment) *contracts.Net
 	return &copy
 }
 
+func (environment *networkEnvironment) effectiveAddress(address string) (string, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return "", err
+	}
+	if target, exists := environment.hosts[strings.ToLower(host)]; exists {
+		return net.JoinHostPort(target.String(), port), nil
+	}
+	return address, nil
+}
+
 func (environment *networkEnvironment) dial(dialer *net.Dialer) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(address)
+		address, err := environment.effectiveAddress(address)
 		if err != nil {
 			return nil, err
-		}
-		if target, exists := environment.hosts[strings.ToLower(host)]; exists {
-			address = net.JoinHostPort(target.String(), port)
 		}
 		return dialer.DialContext(ctx, network, address)
 	}

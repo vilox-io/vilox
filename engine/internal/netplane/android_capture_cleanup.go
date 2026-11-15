@@ -11,15 +11,15 @@ import (
 	"dev.vilox/engine/internal/store"
 )
 
-// Recovery walks one owner index row per device, not historical captures or
-// event payloads. Native effects are observed only, including lost prepare.
+// Startup inventories retained owners and their local closure obligations.
+// Original native status and finite journal import belong to explicit reads or
+// cleanup; historical source IO must not gate unrelated Engine readiness.
 func (s *AndroidCaptureService) RecoverReadOnly(ctx context.Context) ([]contracts.AndroidNetworkCapture, error) {
 	rows, err := s.n.DB.List(ctx, "android_capture_owner", "")
 	if err != nil {
 		return nil, err
 	}
 	out := []contracts.AndroidNetworkCapture{}
-	var failures error
 	for _, raw := range rows {
 		var owner androidCaptureOwner
 		if err := contracts.DecodeJSON(raw, &owner); err != nil {
@@ -29,20 +29,29 @@ func (s *AndroidCaptureService) RecoverReadOnly(ctx context.Context) ([]contract
 			continue
 		}
 		r, _, err := s.record(ctx, owner.WorkspaceID, owner.CaptureID)
-		if err == nil && r.Capture.Owner.DeviceID != owner.DeviceID {
-			err = errors.New("ANDROID_CAPTURE_DEVICE_OWNER_CHANGED")
+		if err != nil {
+			return out, err
 		}
-		if err == nil {
-			var c contracts.AndroidNetworkCapture
-			c, err = s.status(ctx, owner.WorkspaceID, owner.CaptureID, r.LastRequestID)
-			out = append(out, c)
+		if r.Capture.Owner.DeviceID != owner.DeviceID {
+			return out, errors.New("ANDROID_CAPTURE_DEVICE_OWNER_CHANGED")
 		}
-		if _, isolated := err.(*androidCaptureUncertainty); isolated {
-			continue
+		var resource contracts.ResourceClosure
+		if _, err := s.n.DB.GetInWorkspace(ctx, "closure", r.Capture.ResourceID, owner.WorkspaceID, &resource); err != nil {
+			return out, err
 		}
-		failures = errors.Join(failures, err)
+		if err := contracts.Validate("ResourceClosure", resource); err != nil {
+			return out, err
+		}
+		want := captureResource(r)
+		if resource.ResourceID != want.ResourceID || resource.Kind != want.Kind || resource.OwnerScope != want.OwnerScope || resource.OwnerID != want.OwnerID || resource.DeviceID != want.DeviceID || captureHash(resource.Metadata) != captureHash(want.Metadata) {
+			return out, errors.New("ANDROID_CAPTURE_CLOSURE_OWNER_CHANGED")
+		}
+		if (r.Capture.State == "closed") != (resource.Status == "closed") || r.Capture.State == "closed" && (r.Capture.ProofRef == "" || resource.ProofRef != r.Capture.ProofRef) {
+			return out, errors.New("ANDROID_CAPTURE_CLOSURE_STATE_MISMATCH")
+		}
+		out = append(out, r.Capture)
 	}
-	return out, failures
+	return out, nil
 }
 
 // Close's first native Stop uses the caller's explicit remaining budget. No
@@ -99,6 +108,9 @@ func (n *Netplane) closeAndroidCapture(ctx context.Context, workspace, sessionID
 // its own session/endpoint before entry, and must keep its route/listener live
 // until this exact resource proof has committed.
 func (s *AndroidCaptureService) closeCapture(ctx context.Context, r androidCaptureRecord) error {
+	if androidSourceRetirementComplete(r) {
+		return s.attemptClosedProof(ctx, r)
+	}
 	if closed, err := s.closeBootRetiredCapture(ctx, r); closed || err != nil {
 		return err
 	}
@@ -192,10 +204,15 @@ func (n *Netplane) captureBootRetirement(ctx context.Context, r androidCaptureRe
 	if err != nil {
 		return proof, nil, false, err
 	}
-	if !proof.Matches(r.Device, r.Capture.WorkspaceID, r.Ownership.RunID, r.Ownership.Client.ClientGeneration) || r.Plan.Owner.CaptureID != r.Capture.CaptureID || r.Plan.Owner.Generation == "" || r.Plan.Owner.PreparationID != proof.Device.PreparationID || r.Plan.Owner.NetworkSessionID != r.Capture.SessionID {
+	if !proof.Matches(r.Device, r.Capture.WorkspaceID, r.Ownership.RunID, r.Ownership.Client.ClientGeneration) || r.Plan.Owner.CaptureID != r.Capture.CaptureID || r.Plan.Owner.Generation == "" || r.Plan.Owner.PreparationID == "" || r.Plan.Owner.NetworkSessionID != r.Capture.SessionID {
 		return proof, nil, false, errors.New("ANDROID_CAPTURE_BOOT_RETIREMENT_OWNER_CHANGED")
 	}
-	return proof, []store.Doc{{Kind: "kernel_boot_retirement", ID: id, Workspace: r.Capture.WorkspaceID, Expected: &pr, ReadOnly: true}}, true, nil
+	sourceGuards, err := n.captureNativeOwnerGuards(ctx, r.Capture.WorkspaceID, proof.Device, r.Plan.Owner)
+	if err != nil {
+		return proof, nil, false, err
+	}
+	guards := append(sourceGuards, store.Doc{Kind: "kernel_boot_retirement", ID: id, Workspace: r.Capture.WorkspaceID, Expected: &pr, ReadOnly: true})
+	return proof, guards, true, nil
 }
 
 // Delivered client reservations consume the same capture generation's boot

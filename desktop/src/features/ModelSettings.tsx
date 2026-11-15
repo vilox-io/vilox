@@ -18,6 +18,21 @@ function reasoningOptions(protocol: string): readonly string[] {
 }
 const capabilityLabels: Record<Capability, string> = { generate: "生成：需求、Mock、用例", decide: "决策：候选选择与条件问题", vision: "视觉：截图定位与判断", readText: "文字提取：OCR或视觉模型" };
 
+function connectionHeaders(entries: [string, string][]): Record<string, string> {
+  const headers: Record<string, string> = Object.create(null);
+  const names = new Set<string>();
+  for (const [name, value] of entries) {
+    if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name) || /[\u0000-\u0008\u000a-\u001f\u007f]/.test(value))
+      throw new Error("自定义请求头的名称或值无效。");
+    const lower = name.toLowerCase();
+    if (names.has(lower)) throw new Error("自定义请求头名称不能重复（不区分大小写）。");
+    if (["authorization", "content-type", "host", "content-length", "connection", "transfer-encoding", "trailer", "te", "upgrade", "proxy-connection", "keep-alive"].includes(lower))
+      throw new Error("此请求头由连接认证或 HTTP 请求管理，请使用 API Key 配置认证。");
+    names.add(lower); headers[name] = value;
+  }
+  return headers;
+}
+
 export function supportsCapability(protocol: string, capability: Capability) {
   return protocol === "openai-responses" ? true : protocol === "chat-completions" || protocol === "anthropic-messages"
     ? capability === "generate" || capability === "vision" || capability === "readText"
@@ -36,6 +51,11 @@ function configurationResult(value: Settings, workspace: string): Settings {
       throw new Error("模型连接无法完整读取和编辑。");
     if (connection.reasoningEffort !== undefined && !reasoningOptions(connection.protocol).includes(connection.reasoningEffort))
       throw new Error("模型连接的推理程度与接口协议不匹配。");
+    if (connection.headers !== undefined) {
+      if (!connection.headers || typeof connection.headers !== "object" || Array.isArray(connection.headers) ||
+          Object.values(connection.headers).some(value => typeof value !== "string")) throw new Error("模型连接的自定义请求头无法完整读取和编辑。");
+      connectionHeaders(Object.entries(connection.headers));
+    }
     ids.add(connection.connectionId);
   }
   for (const [name, id] of Object.entries(value.bindings)) {
@@ -57,6 +77,10 @@ export function modelConnectionUpdate(form: FormData, settings: Settings, editin
     endpoint: String(form.get("endpoint") ?? "").trim(), model: String(form.get("model") ?? "").trim(),
     apiKey: String(form.get("apiKey") ?? ""),
     experimentalImages: protocol === "typesafe-systemone" && form.get("experimentalImages") === "on" };
+  const names = form.getAll("headerName"), values = form.getAll("headerValue");
+  if (names.length !== values.length) throw new Error("自定义请求头字段不完整。");
+  const headers = connectionHeaders(names.map((name, index) => [String(name).trim(), String(values[index])]));
+  if (names.length) connection.headers = headers;
   const effort = String(form.get("reasoningEffort") ?? "");
   if (effort) {
     if (!reasoningOptions(protocol).includes(effort)) throw new Error("此接口协议不支持所选推理程度。");
@@ -132,6 +156,8 @@ export function createModelSettings(context: () => Context, notify: (view: Model
 export function ModelConnectionFields({ connection }: { connection?: ModelConnection }) {
   const [protocol, setProtocol] = useState<ModelConnection["protocol"]>(connection?.protocol ?? "chat-completions");
   const [effort, setEffort] = useState(connection?.reasoningEffort ?? "");
+  const [headers, setHeaders] = useState(() => Object.entries(connection?.headers ?? {}).map(([name, value], id) => ({ id, name, value })));
+  const nextHeader = useRef(headers.length);
   return <>
     <label>连接名称<input name="connectionId" required pattern="[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}" defaultValue={connection?.connectionId ?? ""} readOnly={!!connection} placeholder="primary" /></label>
     <label>接口协议<select name="protocol" value={protocol} onChange={(event) => {
@@ -159,6 +185,15 @@ export function ModelConnectionFields({ connection }: { connection?: ModelConnec
       <p className="muted">填写服务支持的输出上限；留空时读取模型元数据。用于 Messages 请求的 max_tokens 参数，不限制任务次数或累计用量。</p>
     </>}
     <label>API Key<input type="password" name="apiKey" defaultValue={connection?.apiKey ?? ""} autoComplete="off" /></label>
+    <fieldset><legend>自定义请求头（可选）</legend>
+      <p className="muted">用于服务要求的额外请求头，值按凭据隐藏。Bearer 认证请填写 API Key；内容类型与传输请求头由引擎管理。</p>
+      {headers.map(header => <div key={header.id}>
+        <label>请求头名称<input name="headerName" required defaultValue={header.name} autoComplete="off" /></label>
+        <label>请求头值<input type="password" name="headerValue" defaultValue={header.value} autoComplete="off" /></label>
+        <button type="button" onClick={() => setHeaders(current => current.filter(item => item.id !== header.id))}>删除请求头</button>
+      </div>)}
+      <button type="button" onClick={() => { const id = nextHeader.current++; setHeaders(current => [...current, { id, name: "", value: "" }]); }}>添加请求头</button>
+    </fieldset>
     <label><input type="checkbox" name="localOnly" defaultChecked={connection?.provider === "local"} />仅连接本机服务</label>
     {protocol === "typesafe-systemone" && <label><input type="checkbox" name="experimentalImages" defaultChecked={connection?.experimentalImages ?? false} />启用 Jev 实验图像输入</label>}
   </>;

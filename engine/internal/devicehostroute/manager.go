@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/url"
 	"strconv"
@@ -129,18 +130,20 @@ func addresses(device contracts.Device, request Request) (string, string, string
 		return "", "", "", Reject("DEVICE_ROUTE_PORT_INVALID")
 	}
 	host := net.JoinHostPort(ip.String(), port)
-	if device.Platform == "android" || device.Platform == "harmony" {
-		if request.Kind != "reverse" || u.Hostname() != "127.0.0.1" || request.DevicePort < 1025 || request.DevicePort > 65535 {
+	if request.Kind == "reverse" && (device.Platform == "android" || device.Platform == "harmony") {
+		if u.Hostname() != "127.0.0.1" || request.DevicePort < 1025 || request.DevicePort > 65535 {
 			return "", "", "", Reject("DEVICE_ROUTE_REVERSE_LOOPBACK_REQUIRED")
 		}
 		deviceAddress := net.JoinHostPort("127.0.0.1", strconv.FormatInt(request.DevicePort, 10))
 		u.Host = deviceAddress
 		return host, deviceAddress, u.String(), nil
 	}
-	// The simulator shares the host network, so either an explicit loopback or
-	// interface address is valid. A physical device cannot use the host loopback.
-	if device.Platform != "ios" || request.Kind != "direct" || request.DevicePort != 0 ||
-		device.Kind == "physical" && ip.IsLoopback() || device.Kind != "simulator" && device.Kind != "physical" {
+	// Direct routes use an actual host interface address. Only the iOS simulator
+	// shares host loopback; Android/Harmony guest loopback is a different host.
+	if request.Kind != "direct" || request.DevicePort != 0 ||
+		device.Platform != "android" && device.Platform != "harmony" && device.Platform != "ios" ||
+		device.Kind != "simulator" && device.Kind != "physical" ||
+		ip.IsLoopback() && (device.Platform != "ios" || device.Kind != "simulator") {
 		return "", "", "", Reject("DEVICE_ROUTE_RUNTIME_ADDRESS_MISMATCH")
 	}
 	return host, host, request.HostOrigin, nil
@@ -427,7 +430,20 @@ func (m *Manager) receipt(route *contracts.HostServiceRoute, payload, status, re
 	previous.HostServiceRoute = *route
 	docs = append(docs, store.Doc{Kind: "host_service_route", ID: route.RouteID, Workspace: route.WorkspaceID, Value: previous, Expected: &revision},
 		store.Doc{Kind: "closure", ID: route.ResourceID, Workspace: route.WorkspaceID, Value: resource, Expected: &closureRevision})
-	return m.db.Batch(ctx, docs, "device.route_updated", route.RouteID, map[string]any{"state": route.State, "operation": route.Operation})
+	if route.State == "closed" {
+		// Publish port release and remove its retired relay from routing under
+		// the same admission lock. A new route may reuse this device endpoint
+		// only after the original carrier and relay retirement were proven.
+		m.mu.Lock()
+		defer m.mu.Unlock()
+	}
+	if err := m.db.Batch(ctx, docs, "device.route_updated", route.RouteID, map[string]any{"state": route.State, "operation": route.Operation}); err != nil {
+		return err
+	}
+	if route.State == "closed" {
+		delete(m.relays, route.RouteID)
+	}
+	return nil
 }
 
 func (m *Manager) Get(ctx context.Context, workspace, id string) (contracts.HostServiceRoute, error) {
@@ -466,7 +482,22 @@ func (m *Manager) List(ctx context.Context, workspace string) ([]contracts.HostS
 	return routes, nil
 }
 
+// remoteRoutePending is produced only after the adapter's unresolved outcome
+// has been retained. It never covers a failed receipt or local producer close.
+type remoteRoutePending struct{ cause error }
+
+func (e *remoteRoutePending) Error() string { return e.cause.Error() }
+func (e *remoteRoutePending) Unwrap() error { return e.cause }
+
 func (m *Manager) Close(ctx context.Context, workspace, id string) (contracts.HostServiceRoute, error) {
+	route, err := m.closeRoute(ctx, workspace, id)
+	if pending, ok := err.(*remoteRoutePending); ok {
+		err = pending.cause
+	}
+	return route, err
+}
+
+func (m *Manager) closeRoute(ctx context.Context, workspace, id string) (contracts.HostServiceRoute, error) {
 	unlock, err := m.lock(ctx, id)
 	if err != nil {
 		return contracts.HostServiceRoute{}, err
@@ -486,13 +517,16 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (contracts.Ho
 		return route, errors.New("DEVICE_ROUTE_ADAPTER_UNSUPPORTED")
 	}
 	var proof string
+	remotePending := false
 	// A new host, or a prior uncertain remove, may only inspect absence.
 	readonly := route.StudioInstance != m.studio || route.Operation == "close"
 	if readonly {
 		proof, err = adapter.ConfirmHostRouteAbsent(ctx, r.carrierBinding())
+		remotePending = err != nil || proof == ""
 	} else if route.State != "ready" {
 		if err = adapter.VerifyHostRoute(ctx, r.carrierBinding()); err != nil {
 			proof, err = adapter.ConfirmHostRouteAbsent(ctx, r.carrierBinding())
+			remotePending = err != nil || proof == ""
 			readonly = true
 		}
 	}
@@ -510,6 +544,7 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (contracts.Ho
 		// mapping must be absent before the OS can give the port to a new owner.
 		if err = m.fenceRelay(ctx, r); err == nil {
 			proof, err = adapter.CloseHostRoute(ctx, r.carrierBinding())
+			remotePending = err != nil || proof == ""
 		}
 	}
 	if err == nil && proof != "" {
@@ -522,7 +557,12 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (contracts.Ho
 			route.Operation = "create"
 			route.ErrorCode = "DEVICE_ROUTE_CLOSE_NOT_DISPATCHED"
 		}
-		return route, errors.Join(errors.New(route.ErrorCode), err, m.receipt(&route, r.PayloadHash, "unresolved", "closure or exact carrier ownership unconfirmed", version))
+		receiptErr := m.receipt(&route, r.PayloadHash, "unresolved", "closure or exact carrier ownership unconfirmed", version)
+		closeErr := errors.Join(errors.New(route.ErrorCode), err, receiptErr)
+		if remotePending && receiptErr == nil && ctx.Err() == nil {
+			return route, &remoteRoutePending{cause: closeErr}
+		}
+		return route, closeErr
 	}
 	route.State, route.Operation, route.ProofRef, route.ErrorCode = "closed", "close", proof, ""
 	return route, m.receipt(&route, r.PayloadHash, "closed", "", version)
@@ -577,8 +617,12 @@ func (m *Manager) CloseOwned(ctx context.Context) error {
 		if route.StudioInstance != m.studio || route.State == "closed" {
 			continue
 		}
-		if _, err := m.Close(ctx, route.WorkspaceID, route.RouteID); err != nil {
-			failures = append(failures, err)
+		if _, err := m.closeRoute(ctx, route.WorkspaceID, route.RouteID); err != nil {
+			if pending, ok := err.(*remoteRoutePending); ok {
+				slog.Warn("Device route cleanup remains pending", "routeId", route.RouteID, "error", pending.cause)
+			} else {
+				failures = append(failures, err)
+			}
 		}
 	}
 	// The in-memory producers still belong to this Engine when a route row,
@@ -598,5 +642,15 @@ func (m *Manager) CloseOwned(ctx context.Context) error {
 		failures = append(failures, r.stop(ctx))
 		unlock()
 	}
+	m.mu.Lock()
+	creating := m.creating
+	m.mu.Unlock()
+	if creating != 0 {
+		failures = append(failures, errors.New("DEVICE_ROUTE_CREATE_STILL_ACTIVE"))
+	}
+	for _, r := range live {
+		failures = append(failures, r.checkStopped())
+	}
+	failures = append(failures, ctx.Err())
 	return errors.Join(failures...)
 }

@@ -10,14 +10,47 @@ import (
 // InitialNetworkFlow is host-owned data, not a transaction callback. Only the
 // publisher's initial stage may create it; later stages never reallocate state.
 type InitialNetworkFlow struct {
-	Flow contracts.Flow
-	Mock *MockAllocation
+	Flow   contracts.Flow
+	Mock   *MockAllocation
+	Source *NetworkFlowSource
 }
 
 func (s *Store) writeInitialNetworkFlow(ctx context.Context, tx *sql.Tx, workspace string, start InitialNetworkFlow) (contracts.Flow, error) {
 	flow := start.Flow
 	if flow.FlowID == "" || flow.BindingID == "" || flow.SessionID == "" || flow.Lifecycle != "open" || !flow.Incomplete || flow.MockState != nil {
 		return contracts.Flow{}, ErrConflict
+	}
+	docs := []Doc{{Kind: "flow", ID: flow.FlowID, Workspace: workspace, CreateOnly: true}}
+	if source := start.Source; source != nil {
+		if source.WorkspaceID != workspace || source.FlowID != flow.FlowID || source.BindingID != flow.BindingID ||
+			source.SessionID != flow.SessionID || source.DeviceID != flow.DeviceID || source.RulesGeneration != flow.Generation ||
+			!validNetworkSourceOwner(source.WorkspaceID, source.BindingID, source.SessionID, source.DeviceID, source.RulesGeneration, source.OwnerScope, source.OwnerID, source.AttemptID, source.SourceID, source.SourceBindingID, source.SourceRulesGeneration, source.GrantHash) ||
+			!source.SourceKind.valid() {
+			return contracts.Flow{}, ErrConflict
+		}
+		var binding contracts.Binding
+		if _, err := mockRead(ctx, tx, "binding", source.BindingID, workspace, &binding); err != nil {
+			return contracts.Flow{}, err
+		}
+		if binding.BindingID != source.BindingID || binding.SessionID != source.SessionID || binding.DeviceID != source.DeviceID ||
+			binding.Revision != source.RulesGeneration || binding.OwnerScope != source.OwnerScope || binding.OwnerID != source.OwnerID || binding.AttemptID != source.AttemptID {
+			return contracts.Flow{}, ErrConflict
+		}
+		var association NetworkBindingSource
+		if _, err := mockRead(ctx, tx, "network_binding_source", NetworkBindingSourceID(workspace, source.BindingID, source.SourceID), workspace, &association); err != nil {
+			return contracts.Flow{}, err
+		}
+		expected := NetworkBindingSource{
+			WorkspaceID: source.WorkspaceID, BindingID: source.BindingID, SessionID: source.SessionID, DeviceID: source.DeviceID,
+			RulesGeneration: source.RulesGeneration, OwnerScope: source.OwnerScope, OwnerID: source.OwnerID, AttemptID: source.AttemptID,
+			SourceID: source.SourceID, SourceBindingID: source.SourceBindingID, SourceRulesGeneration: source.SourceRulesGeneration,
+			SourceGeneration: source.SourceGeneration, GrantHash: source.GrantHash, SourceKind: source.SourceKind, CaptureID: source.CaptureID,
+			TunnelID: source.TunnelID, NativeConnectionID: source.NativeConnectionID, State: "active",
+		}
+		if association != expected {
+			return contracts.Flow{}, ErrConflict
+		}
+		docs = append(docs, Doc{Kind: "network_flow_source", ID: flow.FlowID, Workspace: workspace, Value: *source, CreateOnly: true})
 	}
 	if start.Mock != nil {
 		request := *start.Mock
@@ -33,7 +66,8 @@ func (s *Store) writeInitialNetworkFlow(ctx context.Context, tx *sql.Tx, workspa
 		}
 		flow.MockState = &decision
 	}
-	_, err := s.writeDocuments(ctx, tx, []Doc{{Kind: "flow", ID: flow.FlowID, Workspace: workspace, Value: flow, CreateOnly: true}})
+	docs[0].Value = flow
+	_, err := s.writeDocuments(ctx, tx, docs)
 	if err == nil {
 		err = writeEvents(ctx, tx, []EventData{{Workspace: workspace, Kind: "flow.updated", Subject: flow.FlowID}})
 	}

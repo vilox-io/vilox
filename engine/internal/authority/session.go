@@ -3,6 +3,7 @@ package authority
 import (
 	"context"
 	"errors"
+	"reflect"
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
@@ -551,4 +552,54 @@ func (a *Authority) closedExecutorSource(ctx context.Context, d contracts.Device
 		}
 	}
 	return r, true, nil
+}
+
+// RetiredExecutorSource reads the original holder's closed producer chain. It
+// permits finalization to keep the admission fence without starting another
+// executor; it proves neither business App retirement nor command success.
+func (a *Authority) RetiredExecutorSource(ctx context.Context, workspace, run string, expected contracts.Hold, d contracts.Device) (bool, error) {
+	lane := a.lane(d.DeviceID)
+	lane.Lock()
+	defer lane.Unlock()
+	current, err := a.Device(ctx, d.DeviceID)
+	if err != nil {
+		return false, err
+	}
+	hold, err := a.Hold(ctx, expected.HoldID, workspace)
+	if err != nil {
+		return false, err
+	}
+	if !sameRecoveryGeneration(current, d) || !sameNativeBindingIdentity(current, d) || current.ConnectionGeneration != d.ConnectionGeneration || current.BootIdentity != d.BootIdentity || current.Epoch != d.Epoch ||
+		hold.HoldID != expected.HoldID || hold.WorkspaceID != workspace || hold.WorkspaceID != expected.WorkspaceID || hold.OwnerKind != "run" || hold.OwnerKind != expected.OwnerKind || hold.OwnerID != run || hold.OwnerID != expected.OwnerID || hold.DeviceID != d.DeviceID || hold.DeviceID != expected.DeviceID || hold.HoldID != d.HoldID ||
+		hold.Epoch != expected.Epoch || hold.Epoch != d.Epoch || hold.SessionID != expected.SessionID || hold.SessionID != d.SessionID || hold.PrincipalID != expected.PrincipalID || (hold.State != "active" && hold.State != "needs_attention" && hold.State != "offline_hold") {
+		return false, errors.New("NATIVE_EXECUTOR_SOURCE_OWNER_CHANGED")
+	}
+	source, retired, err := a.closedExecutorSource(ctx, current)
+	if err != nil || !retired {
+		return false, err
+	}
+	if source.WorkspaceID != workspace {
+		return false, errors.New("NATIVE_EXECUTOR_SOURCE_OWNER_CHANGED")
+	}
+	for _, resource := range source.Resources {
+		var original contracts.ResourceClosure
+		if _, err := a.Store.GetInWorkspace(ctx, "closure", resource.ResourceID, workspace, &original); err != nil {
+			return false, err
+		}
+		if !reflect.DeepEqual(original, resource) {
+			return false, errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED")
+		}
+	}
+	var session contracts.ResourceClosure
+	if _, err := a.Store.GetInWorkspace(ctx, "closure", sessionResourceID(current.DeviceID, current.SessionID), workspace, &session); err != nil {
+		return false, err
+	}
+	// Session closure belongs either to the device or to the current holder
+	// when an interrupted read drained under that holder's ownership.
+	ownerMatches := session.OwnerScope == "device" && session.OwnerID == current.DeviceID ||
+		session.OwnerScope == hold.OwnerKind && session.OwnerID == hold.OwnerID
+	if !nativeSessionClosed(session, current.DeviceID, current.SessionID) || !ownerMatches {
+		return false, errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED")
+	}
+	return true, nil
 }

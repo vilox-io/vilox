@@ -13,11 +13,8 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
-
-	"howett.net/plist"
 )
 
 var ctx = context.Background()
@@ -445,40 +442,14 @@ func TestPublicationFailureFencesBeforeIOAndAfterRestore(t *testing.T) {
 	}
 }
 
-func TestPhysicalMaterialsAndManualPendingNeverPretendTLS(t *testing.T) {
+func TestSharedHostManagerRejectsPhysicalRequest(t *testing.T) {
 	m, p, req := fixture(t)
 	req.Binding.RuntimeKind = "physical"
 	req.Binding.ProxyAddress = "192.0.2.10:54321"
 	req.Binding.DeviceID = "phone"
 	req.ServiceIDs = nil
-	r := plan(t, m, req)
-	materials, e := m.Materials(ctx, r.Plan.ID)
-	if e != nil {
-		t.Fatal(e)
-	}
-	var profile struct {
-		PayloadType    string
-		PayloadContent []struct {
-			PayloadType    string
-			PayloadContent []byte
-		}
-	}
-	if _, e = plist.Unmarshal(materials.Profile, &profile); e != nil || profile.PayloadType != "Configuration" || len(profile.PayloadContent) != 1 || profile.PayloadContent[0].PayloadType != "com.apple.security.root" || !bytes.Equal(profile.PayloadContent[0].PayloadContent, req.CADER) {
-		t.Fatal("profile not exact CA only", e)
-	}
-	if !strings.Contains(materials.GuideHTML, "192.0.2.10") || !strings.Contains(materials.GuideHTML, "restoration remains pending") || materials.Installed || materials.TrustVerified || materials.ProfileSigned {
-		t.Fatal(materials)
-	}
-	result, e := m.Apply(ctx, r.Plan.ID, auth(r))
-	if e != nil || result.State != "manual_pending" || p.writes != 0 {
-		t.Fatal(result, e)
-	}
-	if _, e = m.Verify(ctx, r.Plan.ID); !errors.Is(e, ErrManual) {
-		t.Fatal(e)
-	}
-	result, e = m.Close(ctx, r.Plan.ID)
-	if !errors.Is(e, ErrManual) || result.State != "restore_pending" || result.RestoreVerified || p.writes != 0 {
-		t.Fatal(result, e)
+	if r, e := m.Plan(ctx, req); !errors.Is(e, ErrInvalid) || r.Plan.ID != "" || p.writes != 0 {
+		t.Fatal("legacy physical plan was created", r, e)
 	}
 }
 

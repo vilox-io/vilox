@@ -11,28 +11,33 @@ import (
 // Carrier recovery retains the native result journal. Replacing an executor
 // is a separate transition: its matching session must explicitly require it,
 // and no unresolved input or concurrent UI operation may be retired here.
-func (a *Authority) restoreIdleExecutor(ctx context.Context, workspace string, expected contracts.Device) error {
+func (a *Authority) restoreIdleExecutor(ctx context.Context, workspace string, expected contracts.Device) (contracts.Device, error) {
 	leave, err := a.nativeTurn(ctx, expected.DeviceID)
 	if err != nil {
-		return err
+		return expected, err
 	}
 	defer leave()
+	return a.restoreIdleExecutorOwned(ctx, workspace, expected)
+}
+
+// The caller owns the native lane, including the completed identity handoff.
+func (a *Authority) restoreIdleExecutorOwned(ctx context.Context, workspace string, expected contracts.Device) (contracts.Device, error) {
 	p := a.providers[expected.Platform]
 	status, err := p.SessionStatus(ctx, expected)
 	if err != nil {
-		return err
+		return expected, err
 	}
 	if status.SessionID != expected.SessionID {
-		return providers.ErrNativeControlIdentityChanged
+		return expected, providers.ErrNativeControlIdentityChanged
 	}
 	switch status.State {
 	case "idle", "running":
-		return nil
+		return expected, nil
 	case "restart_required":
 	default:
 		// A normal native Stop is an operator decision, not an automatic
 		// restart request. Reconnection must preserve it.
-		return providers.ErrNativeExecutionStopped
+		return expected, providers.ErrNativeExecutionStopped
 	}
 	lane := a.lane(expected.DeviceID)
 	lane.Lock()
@@ -54,15 +59,26 @@ func (a *Authority) restoreIdleExecutor(ctx context.Context, workspace string, e
 	}
 	lane.Unlock()
 	if err != nil {
-		return err
+		return current, err
 	}
 	stopped, err := a.finishStop(ctx, workspace, current)
 	if errors.Is(err, ErrExecutorRestartRequired) {
 		stopped, err = a.restartExecutor(ctx, workspace, stopped)
 	}
 	if err != nil {
-		return err
+		return stopped, err
 	}
-	_, err = a.resumeExecution(ctx, workspace, stopped)
-	return err
+	resumed, err := a.resumeExecution(ctx, workspace, stopped)
+	if err != nil {
+		return resumed, err
+	}
+	if resumed.PreparationID != current.PreparationID {
+		// current is the actual fenced original returned by beginStopLocked,
+		// before restartExecutor replaced it. Verify its resource proof rather
+		// than reconstructing a fence on the pre-admission snapshot.
+		if _, closed, err := a.closedExecutorSource(ctx, current); err != nil || !closed {
+			return resumed, errors.Join(errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED"), err)
+		}
+	}
+	return resumed, nil
 }

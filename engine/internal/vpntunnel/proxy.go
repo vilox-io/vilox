@@ -58,7 +58,7 @@ func ProxyConnector(proxy string, dial func(context.Context, string, string) (ne
 		if destination, err := netip.ParseAddrPort(target.OriginalDestination); err != nil || destination.Port() == 0 || destination.Addr().Zone() != "" {
 			return nil, errors.New("VPN_ORIGINAL_DESTINATION_INVALID")
 		}
-		if target.Protocol != "http" && target.Protocol != "tls" && target.Protocol != "opaque" {
+		if target.Protocol != "http" && target.Protocol != "tls" && target.Protocol != "opaque" && target.Protocol != "unclassified" {
 			return nil, errors.New("VPN_TCP_PROTOCOL_UNSUPPORTED")
 		}
 		if !validNativeConnectionID(target.NativeConnectionID) {

@@ -258,6 +258,10 @@ func (p *publisher) submit(ctx context.Context, owner *Store, workspace string, 
 		copied.Flow.ForwardedRequestHeaders = maps.Clone(initial.Flow.ForwardedRequestHeaders)
 		copied.Flow.DeliveredResponseHeaders = maps.Clone(initial.Flow.DeliveredResponseHeaders)
 		copied.Flow.StreamEvidenceRefs = append([]string(nil), initial.Flow.StreamEvidenceRefs...)
+		if initial.Source != nil {
+			source := *initial.Source
+			copied.Source = &source
+		}
 		if initial.Mock != nil {
 			request := *initial.Mock
 			request.Counts = append([]int64(nil), request.Counts...)

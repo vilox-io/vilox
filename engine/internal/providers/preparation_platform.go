@@ -78,6 +78,12 @@ func (p *PlatformProvider) SetupParameters(ctx context.Context, r *contracts.Pre
 		}
 	}
 	r.Parameters["allowedApps"] = allowed
+	// Execution scope and fixed OS configuration capability are distinct.
+	// The native bootstrap needs both; Authority grants business callers only
+	// their workspace/definition scope, never this preparation capability.
+	if system := SystemConfigurationApps(p.Name); len(system) > 0 {
+		r.Parameters["systemConfigurationApps"] = system
+	}
 	r.Parameters["teamId"] = prep.TeamID
 	r.BindingProof = map[string]any{"preparationId": r.PreparationID, "platformIdentityRef": r.BaseDevice.PlatformIdentityRef, "studioInstance": r.StudioInstance, "processKey": ProcessKey(*r), "debugTarget": r.BaseDevice.DebugTarget, "artifact": artifact}
 	return nil
@@ -182,7 +188,10 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 			if waitingForHello && resultErr != nil {
 				code := "NATIVE_HELLO_UNCONFIRMED"
 				var protocol *ProtocolError
-				if errors.As(resultErr, &protocol) && protocol.Code != "" {
+				var preparation *PrepareError
+				if errors.As(resultErr, &preparation) && preparation.Code != "" {
+					code = preparation.Code
+				} else if errors.As(resultErr, &protocol) && protocol.Code != "" {
 					code = protocol.Code
 				} else if errors.Is(context.Cause(readiness), launcherExited) {
 					code = launcherExited.Error()
@@ -196,6 +205,7 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 		}
 	}()
 	var hello contracts.NativeHello
+	diagnosed := false
 	// This loop only reads the same identity. It never repeats installation, bootstrap or launch.
 	for {
 		err = agent.Call(readiness, "hello", contracts.NativeHelloRequest{DeviceID: r.DeviceID}, &hello)
@@ -209,6 +219,13 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 		var protocol *ProtocolError
 		if errors.As(err, &protocol) {
 			return PreparationResult{}, err
+		}
+		var transport *TransportError
+		if !diagnosed && p.HelloFailure != nil && readiness.Err() == nil && errors.As(err, &transport) {
+			diagnosed = true
+			if failure := p.HelloFailure(readiness, r, err); failure != nil {
+				return PreparationResult{}, failure
+			}
 		}
 		select {
 		case <-readiness.Done():
@@ -256,6 +273,12 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 	}
 	if p.Name == "android" {
 		agent.AndroidUserID = BindingString(r, "androidUserId")
+	}
+	if p.Name == "android" || p.Name == "harmony" {
+		agent.ConfigurationPreparationID = BindingString(r, "configurationPreparationId")
+		if agent.ConfigurationPreparationID == "" {
+			return PreparationResult{Binding: binding}, errors.New("NATIVE_CONFIGURATION_SOURCE_REQUIRED")
+		}
 	}
 	if err = p.Registry.Bind(next, agent); err != nil {
 		return PreparationResult{Binding: binding}, err
@@ -446,9 +469,32 @@ func VerifyArtifact(r contracts.PreparationRecord) error {
 	return nil
 }
 
+// SystemConfigurationApps declares configuration applications whose native
+// access is prepared once. This is capability, not workspace authority.
+func SystemConfigurationApps(platform string) []string {
+	if platform == "ios" {
+		return []string{"com.apple.Preferences", "dev.vilox.agent"}
+	}
+	return nil
+}
 func AllowedApps(r contracts.PreparationRecord) []string {
 	raw, _ := json.Marshal(r.Parameters["allowedApps"])
 	var apps []string
 	_ = json.Unmarshal(raw, &apps)
+	systemRaw, _ := json.Marshal(r.Parameters["systemConfigurationApps"])
+	var system []string
+	_ = json.Unmarshal(systemRaw, &system)
+	for _, app := range system {
+		found := false
+		for _, allowed := range apps {
+			if app == allowed {
+				found = true
+				break
+			}
+		}
+		if !found {
+			apps = append(apps, app)
+		}
+	}
 	return apps
 }

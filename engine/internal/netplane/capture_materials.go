@@ -131,7 +131,7 @@ func (n *Netplane) publishCaptureMaterials(ctx context.Context, s Session, mater
 		if published {
 			return material, errors.New("NETWORK_CAPTURE_MATERIAL_ROUTE_CHANGED")
 		}
-		return materialWithoutDevicePage(material, "This HarmonyOS emulator route is the Mac-side toolbar proxy. Its loopback address is not reachable from the device browser. Use the exported public CA; no device material URL or QR is published."), nil
+		return materialWithoutDevicePage(material, "This HarmonyOS emulator capture uses an exact selected VM-process host source. Its Mac loopback listener is not reachable from the device browser, so no device material URL or QR is published. Use the exported public CA and the simulator setup instructions; downloading or installing it does not prove target-App HTTPS acceptance or TLS trust."), nil
 	}
 	if n.IOSPreparation == nil || n.IOSPreparation.qr == nil {
 		return material, errors.New("NETWORK_CAPTURE_QR_COMPONENT_UNAVAILABLE")
@@ -171,8 +171,7 @@ func (n *Netplane) materialRouteLiveLocked(ctx context.Context, page *captureMat
 func materialSessionMatches(current, original Session) bool {
 	return current.State == "active" && current.SessionID == original.SessionID && current.WorkspaceID == original.WorkspaceID && current.DeviceID == original.DeviceID && current.Address == original.Address && current.RouteID == original.RouteID && current.Owner == original.Owner &&
 		current.Capture.ScopeHash == original.Capture.ScopeHash && current.Capture.Facts.NativeCaptureID == original.Capture.Facts.NativeCaptureID &&
-		current.Capture.Facts.IosPlanID == original.Capture.Facts.IosPlanID && current.Capture.Facts.IosSimulatorCaptureID == original.Capture.Facts.IosSimulatorCaptureID &&
-		current.Capture.Facts.ProxyAttachmentID == original.Capture.Facts.ProxyAttachmentID
+		current.Capture.Facts.IosPlanID == original.Capture.Facts.IosPlanID && current.Capture.Facts.HostCaptureID == original.Capture.Facts.HostCaptureID
 }
 
 func (n *Netplane) serveCaptureMaterials(l *listener, w http.ResponseWriter, r *http.Request) bool {

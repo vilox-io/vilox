@@ -57,10 +57,16 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 		if err != nil {
 			return nil, err
 		}
+		if err = s.requireIOSConfigurationControl(ctx, p, ws, params.SessionID, params.CaptureScope.Kind); err != nil {
+			return nil, err
+		}
 		return s.Net.PrepareCapture(ctx, p, ws, params)
 	case "network.authorize":
 		params, err := decodeParams[contracts.NetworkCaptureAuthorizeParams](x)
 		if err != nil {
+			return nil, err
+		}
+		if err = s.requireIOSConfigurationControl(ctx, p, ws, params.SessionID, ""); err != nil {
 			return nil, err
 		}
 		return s.Net.AuthorizeCapture(ctx, p, ws, r.RequestID, params)
@@ -71,6 +77,9 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 		}
 		switch r.Method {
 		case "network.verify":
+			if err = s.requireIOSConfigurationControl(ctx, p, ws, params.SessionID, ""); err != nil {
+				return nil, err
+			}
 			return s.Net.VerifyCapture(ctx, p, ws, params)
 		case "network.materials":
 			return s.Net.CaptureMaterials(ctx, p, ws, params)
@@ -117,6 +126,9 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 			if e != nil {
 				return nil, e
 			}
+		}
+		if x["automatic"] == true {
+			return s.openAutomaticNetwork(ctx, p, ws, device, rules)
 		}
 		var routeRequest contracts.ProxyRouteRequest
 		if x["route"] != nil {
@@ -194,6 +206,9 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 	case "network.mockState.reset":
 		return s.Net.ResetMockState(ctx, ws, str(x, "stateRef"), str(x, "expectedGeneration"))
 	case "network.close":
+		if err := s.requireIOSConfigurationControl(ctx, p, ws, str(x, "sessionId"), ""); err != nil {
+			return nil, err
+		}
 		if x["sourceTermination"] != nil {
 			if err := p.Require("network.manual", ws, true); err != nil {
 				return nil, err
@@ -231,6 +246,36 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 		return nil, errors.New("UNKNOWN_METHOD")
 	}
 }
+
+// Physical Settings preparation includes native navigation and configuration;
+// network permission alone does not authorize controlling the phone.
+func (s *Server) requireIOSConfigurationControl(ctx context.Context, p authz.Principal, workspace, sessionID, requestedKind string) error {
+	var session netplane.Session
+	if _, err := s.Store.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session); err != nil {
+		return err
+	}
+	if session.DeviceID == "" {
+		return nil
+	}
+	if requestedKind == "" {
+		if session.Capture.Facts.IosPlanID == "" {
+			return nil
+		}
+		requestedKind = session.Capture.Scope.Requested.Kind
+	}
+	if requestedKind == "explicit-proxy" || requestedKind == "host-route" {
+		return nil
+	}
+	device, err := s.Authority.Device(ctx, session.DeviceID)
+	if err != nil {
+		return err
+	}
+	if device.Platform == "ios" && device.Kind == "physical" {
+		return p.Require("control.manual", workspace, true)
+	}
+	return nil
+}
+
 func networkPageLimit(params map[string]any) int {
 	if params["limit"] == nil {
 		return 0

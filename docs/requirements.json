@@ -1,5 +1,5 @@
 {
-  "planSha256": "89c2dbe652b980c7b4b0caa97e5eb1e27a0c1c3723413cfc48648985375e3fe8",
+  "planSha256": "49b7ee7ff8ce4e94f967332324aa2c252b9e5cfd8a0960d179d10ae9f3177e6b",
   "deliveryRevision": "2026-11-01-consolidated-v3",
   "areas": {
     "M0": {
@@ -1115,7 +1115,10 @@
         ".checks/goal-workflow-20261101/r287-build/parent-integration-review.json",
         ".checks/goal-workflow-20261101/r286-parent-source-review/ios-scroll-review.json",
         ".checks/goal-workflow-20261101/r287-ios-sequence/parent-final-review.json",
-        ".checks/goal-workflow-20261101/r288-final-audit/parent-authorization-isolation-link.json"
+        ".checks/goal-workflow-20261101/r288-final-audit/parent-authorization-isolation-link.json",
+        ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-parent-integration/r3-network-actual-parent-review.json",
+        ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-parent-integration/final-r4-candidate-parent-review.json",
+        ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-route-retirement-review/review-receipt.json"
       ],
       "existing": "已有ADB reverse、HDC、LAN、Android VPN及iOS准备流程；旧IP和控制/业务链混淆曾多次阻塞。",
       "changes": [
@@ -1138,8 +1141,8 @@
       "boundary": "不盲改全局代理/防火墙；不把TCP端口可连当抓包已验收。",
       "checks": "换LAN后不再使用旧IP；三模拟器实际请求进入各自会话，关闭后无遗留改写。；控制通而业务不通时报告明确；一端系统授权待处理不阻塞其他端。；Harmony模拟器不再进入VPN授权；官方代理下实际HTTP/HTTPS捕获、作用范围、原配置归还各有证据，不以Check Connection成功代替App请求。；同一设备接入连续运行不同录制窗口，不要求重复手填IP/端口；保留旧连接与新运行隔离，系统CA信任和目标App TLS接受分别实证。",
       "nextAction": "iOS模拟器明确支持官方simctl keychain add-root-cert安装受信任CA；证书与流量路由独立。继续核对无需改Mac网络/无需改App请求的公开路由是否可用，不将本实现缺口推断为模拟器不能安装证书。其他已支持端按原工作流验收。",
-      "actualChanges": "R81纠正iOS模拟器的能力投影：当前实现不能独立接入普通App代理，不能把Mac共享代理冒充独立能力。新准备/批准/运行接入在效果前拒绝；旧结果和收尾继续保留。源码父审及Go/TS编译通过，联合候选正在构建，独立HTTP(S)/Mock能力仍未完成。\nR93 Android原B站HTTPS/gRPC SearchAll在owned ADB reverse路由完成实际搜索/Mock/评分和完整录制；App PID4713未启动替换，未修改App URL/Host或Mac网络。仅该App/端/路径已证实。\nR140修正Android SDK已知空label/hint在JSON序列化时丢失而被误当未知事实，原Load URL标签选择器不变，普通WebView Browser真实点击成功；普通HTTPS请求经现有CA完成TLS解密，精确Mock响应哈希与交付哈希一致，原生树显示唯一token。仅限该普通Android App路径，不推广到任意App/三端；capture配置事实布尔仍为false，结论来源是封闭L4 exchange和页面内容。\nR174正常Xcode/UIScene只读探针已在原iOS27模拟器真实启动：无relay entitlement对照loadAll返回空管理器且无错；声明relay的对照返回NERelayErrorDomain1（ConfigurationInvalid）。两进程正常终止，未保存NE配置/修改CA/Mac网络/App请求。旧探针未启动不能用于判定路由不支持；本次也没有证明独立流量路由。\nR180核对Apple官方WWDC和本机simctl keychain帮助：iOS模拟器支持add-root-cert。证书信任与实际流量路由分别验收；本轮未安装CA、未更改Mac网络，独立HTTPS路由仍未证明。\nR215当前核对在线iOS模拟器的native executor仍needs_setup，并复查现有独立捕获边界；没有把route、CA、共享Mac代理或Lab结果提升为App HTTPS/UID证据，也没有增加Mac网络或系统特例。\nR216已实际准备在线iOS模拟器，native executor/control均ready；随后对同设备正式NetworkSession读取environment，返回IOS_SIMULATOR_INDEPENDENT_PROXY_UNSUPPORTED（system-proxy、captureAvailable=false、hostRouteAvailable=false）。会话已关闭，Mac网络未修改，未把UI准备或route事实升级为App HTTPS/UID捕获。\nR273/R274当前已签名网络扩展实际捕获B站iOS模拟器独立HTTPS：splash完整91245字节、SearchAll HTTP2/gRPC0完整48711字节，原请求/转发及原响应/送达hash相等，精确native连接匹配已验证签名的目标模拟器进程；未改Mac全局代理或App请求。原会话正式关闭。provider诊断环曾丢事件，不能据此宣称整个窗口完整或Mock变体验收完成。\nR281小流量确取得目标B站HTTPS/raw闭合样本，但第二次采集再次影响Mac联网。R282日志和实际MachO UUID/hash核对发现OS仍运行R279同步Security旧Provider（85ED3C90…/faa3148b…），磁盘R280新版27E82B80…未实际装载；本地Controller身份不是运行Provider身份，旧版回调573秒/362秒阻塞。新身份/版本与OS实际bundle、Provider回包核对正在修复；此前R281不能作为新版安全性能验收。\nR285/R287已修复并实际换装OS注册版本选择、连接后的Provider完整身份核验和透明回调异步校验；OS启用4668.94.52而非旧207.11.96。R285限定Lab期间216次Mac既有代理联网探测全成功，原代理未改；原三请求在iOS导航后scrollUntil事实拒绝前结束，未发业务请求，不记抓包通过。R286拥有层修正presentation等待顺序，R287新native identity同源打包并换装，待原项实际结果。\nR287当前iOS原有限序列实跑通过：first/second/third、完整window、原版本归属及backend0六项必需检查pass，三条原请求/送达body逐字节一致，ordinal1/2/3、目的/Host/URL不变；10输入全部正常结算，20封存payload及sealed manifest由父验真，全部必需资源和App源关闭，journal4/4无丢失。58次同步Mac联网探测全成功（加R285共274次）；不改Mac代理，组件保留而本次会话正常关闭。 结合已有Android按App通道、Harmony正式代理及LAN变化证据、R273原iOS HTTPS实际字节证据和本次修复组件的目标请求/宿主联网/收尾，闭合本卡原本地条款；本次三请求是HTTP，不冒称新跑了HTTPS。\nR288父补齐单端授权不阻塞其他端的精确历史映射：Harmony capture在21:44:34.764567Z仍authorization_required/system permission unknown，该时刻落在Android launch和iOS terminate的实际调用区间内，两输入settled_ok且所属两attempt均pass。不是用同快照其他sessions ended推断；原两Run整体失败仍保留。当前三模拟器reverse/direct强制loopback及连接代际检查避免旧LAN地址，不新增人为修改Mac网络的门槛。",
-      "remaining": "无本卡原条款的本地验收欠项。仅覆盖已列明的三模拟器路径与有限目标App；未宣称任意App/真机或任意宿主流量通过。"
+      "actualChanges": "R81纠正iOS模拟器的能力投影：当前实现不能独立接入普通App代理，不能把Mac共享代理冒充独立能力。新准备/批准/运行接入在效果前拒绝；旧结果和收尾继续保留。源码父审及Go/TS编译通过，联合候选正在构建，独立HTTP(S)/Mock能力仍未完成。\nR93 Android原B站HTTPS/gRPC SearchAll在owned ADB reverse路由完成实际搜索/Mock/评分和完整录制；App PID4713未启动替换，未修改App URL/Host或Mac网络。仅该App/端/路径已证实。\nR140修正Android SDK已知空label/hint在JSON序列化时丢失而被误当未知事实，原Load URL标签选择器不变，普通WebView Browser真实点击成功；普通HTTPS请求经现有CA完成TLS解密，精确Mock响应哈希与交付哈希一致，原生树显示唯一token。仅限该普通Android App路径，不推广到任意App/三端；capture配置事实布尔仍为false，结论来源是封闭L4 exchange和页面内容。\nR174正常Xcode/UIScene只读探针已在原iOS27模拟器真实启动：无relay entitlement对照loadAll返回空管理器且无错；声明relay的对照返回NERelayErrorDomain1（ConfigurationInvalid）。两进程正常终止，未保存NE配置/修改CA/Mac网络/App请求。旧探针未启动不能用于判定路由不支持；本次也没有证明独立流量路由。\nR180核对Apple官方WWDC和本机simctl keychain帮助：iOS模拟器支持add-root-cert。证书信任与实际流量路由分别验收；本轮未安装CA、未更改Mac网络，独立HTTPS路由仍未证明。\nR215当前核对在线iOS模拟器的native executor仍needs_setup，并复查现有独立捕获边界；没有把route、CA、共享Mac代理或Lab结果提升为App HTTPS/UID证据，也没有增加Mac网络或系统特例。\nR216已实际准备在线iOS模拟器，native executor/control均ready；随后对同设备正式NetworkSession读取environment，返回IOS_SIMULATOR_INDEPENDENT_PROXY_UNSUPPORTED（system-proxy、captureAvailable=false、hostRouteAvailable=false）。会话已关闭，Mac网络未修改，未把UI准备或route事实升级为App HTTPS/UID捕获。\nR273/R274当前已签名网络扩展实际捕获B站iOS模拟器独立HTTPS：splash完整91245字节、SearchAll HTTP2/gRPC0完整48711字节，原请求/转发及原响应/送达hash相等，精确native连接匹配已验证签名的目标模拟器进程；未改Mac全局代理或App请求。原会话正式关闭。provider诊断环曾丢事件，不能据此宣称整个窗口完整或Mock变体验收完成。\nR281小流量确取得目标B站HTTPS/raw闭合样本，但第二次采集再次影响Mac联网。R282日志和实际MachO UUID/hash核对发现OS仍运行R279同步Security旧Provider（85ED3C90…/faa3148b…），磁盘R280新版27E82B80…未实际装载；本地Controller身份不是运行Provider身份，旧版回调573秒/362秒阻塞。新身份/版本与OS实际bundle、Provider回包核对正在修复；此前R281不能作为新版安全性能验收。\nR285/R287已修复并实际换装OS注册版本选择、连接后的Provider完整身份核验和透明回调异步校验；OS启用4668.94.52而非旧207.11.96。R285限定Lab期间216次Mac既有代理联网探测全成功，原代理未改；原三请求在iOS导航后scrollUntil事实拒绝前结束，未发业务请求，不记抓包通过。R286拥有层修正presentation等待顺序，R287新native identity同源打包并换装，待原项实际结果。\nR287当前iOS原有限序列实跑通过：first/second/third、完整window、原版本归属及backend0六项必需检查pass，三条原请求/送达body逐字节一致，ordinal1/2/3、目的/Host/URL不变；10输入全部正常结算，20封存payload及sealed manifest由父验真，全部必需资源和App源关闭，journal4/4无丢失。58次同步Mac联网探测全成功（加R285共274次）；不改Mac代理，组件保留而本次会话正常关闭。 结合已有Android按App通道、Harmony正式代理及LAN变化证据、R273原iOS HTTPS实际字节证据和本次修复组件的目标请求/宿主联网/收尾，闭合本卡原本地条款；本次三请求是HTTP，不冒称新跑了HTTPS。\nR288父补齐单端授权不阻塞其他端的精确历史映射：Harmony capture在21:44:34.764567Z仍authorization_required/system permission unknown，该时刻落在Android launch和iOS terminate的实际调用区间内，两输入settled_ok且所属两attempt均pass。不是用同快照其他sessions ended推断；原两Run整体失败仍保留。当前三模拟器reverse/direct强制loopback及连接代际检查避免旧LAN地址，不新增人为修改Mac网络的门槛。\n2026-11-14新增iPhone Agent真正远端IP隧道实现、完整delivery与独立配置lease；入口校验和Session借还正在最终集成。新签名与实际VPN验收因Apple登录不可用按用户要求延后；unsigned构建不作为实际抓包通过。",
+      "remaining": "新iPhone Agent权限/Profile、匹配签名安装、真实packet/HTTP/TLS/Mock和停止恢复；当前六端整体网络/无线与完整业务尚未通过。原失败与未知保持，不添加旧格式迁移。"
     },
     {
       "id": "M3-02",
@@ -2791,20 +2794,28 @@
     "M2-05"
   ],
   "delivery": {
-    "updatedAt": "2026-11-11T19:58:19.621615+00:00",
+    "updatedAt": "2026-11-14T20:35:04.810840+00:00",
     "designRevision": "v3-consolidated-on-v2",
     "branch": "main",
-    "head": "b4d398fd09d9ac5dcadf3046740c74cbc6237895",
-    "main": "b4d398fd09d9ac5dcadf3046740c74cbc6237895",
-    "mode": "B站业务与六端连接／抓包／无线改进进行中",
-    "overall": "此前 Lab 迁移和十卡本地验收已在其原证据范围闭合；当前新增业务与连接Goal尚未完成，不能把历史336格外推给新安卓真机或新运行包。",
-    "next": "先完成 Android 主题导航定向复验与无线首次接入实现；继续原 iOS 配置回执和鸿蒙 VPN 确认。新安卓等待其首次协议选择，vivo已由用户取走，不操作。",
+    "head": "6402e7d3db7706593c227c7f93c6a411d1674041",
+    "main": "6402e7d3db7706593c227c7f93c6a411d1674041",
+    "mode": "B站业务与六端连接、抓包、无线功能闭环进行中；Goal active",
+    "overall": "in_progress",
+    "next": "用户正在重启；不派发新设备操作。R4已正常停止，未确认的Android抓包/hold及旧iPhone恢复义务保留。R5诊断候选672e44f3已完成构建/签名/父审，正式安装被运行中的Studio进程83163挡住且未改文件；重启后核对实际状态、正常安装并定位iOS原net.request报错位置。",
     "scope": [
-      "保留此前 Lab 336格、十卡父审及原始失败／未知记录，全部按原构建和设备身份追溯。",
-      "当前Android模拟器27条业务实际0通过、6失败、21未确定；170项检查通过、18失败、853未执行，不换算成业务通过。",
-      "新Android真机ANA_AN00在user10接入Agent；原vivo通过记录不能替代新机业务验收。",
-      "Engine／CLI候选38299fc3已安装；Studio仍是之前客户端产物，不宣称三者属于同一新构建。",
-      "无Mac全局代理改动，无App请求改写，无未知输入重放；既有 scoped capture 按原操作对账。"
+      "验收范围仍为六端连接、执行、抓包、Mock、USB与无线及原产品37项、完整Lab和B站业务；网络8项不替代全部。",
+      "当前Engine：build959e9064015f4a17bb69d80f39bd27d7、source4c6b5b30a67f4f869de43d1b4384ae1bc08cba9f43cbc1be0cf5c4ac412a3c66、runtime_d7b632623743a225c95aa4d3eb55713b；Engine/CLI/Studio已正式换装，iOS模拟器实际新Agent/Runner已接入。",
+      "此前独立capture8：iOS模拟器run_2802f014与vivo run_2c2868aa分别8/8、56检查、156原生输入settled_ok，资源正常关闭；仅证明该原候选。",
+      "此前UI50：三目标148pass/2undetermined；iOS模拟器48pass/2undetermined；vivo14pass/36undetermined。模型错误与vivo传输未发送保留，不能改报通过。",
+      "最新补验：已恢复三模拟器并行完成Hybrid6×3=18/18、96项检查、178输入settled_ok，6个模型Goal完成，132资源及3路由关闭。该结果绑定已安装4a3090a9，不能替代新iPhone VPN或六端全部验收。",
+      "iPhone新路径是Agent PacketTunnel→TLS/IP载体→同一Engine；不要求填写Wi-Fi代理。当前签名Profile缺Network Extension与App Group，用户暂不能登录，真机验收待后续。",
+      "三个target已关闭Debug dylib布局，v4两端实际编译产物及63项源图父审通过，30项native manifest输入无漂移；均未签名、安装或验收。",
+      "旧iPhone自动Wi-Fi代理会话原恢复未知和原hold仍保留；删除记录或换新路径不证明手机代理已恢复。不添加旧记录迁移或兼容分支。",
+      "Lab/Bili模型已对齐用户当前本机rainingdog/gpt-6.1-sol Responses；文本/图像API能返回不代表视觉oracle正确，原模型依赖用例仍需实际重跑。",
+      "原70条B站业务和当前六端整体通过尚未完成；历史bug截图不作为当前golden，缺证保持未确定。",
+      "模拟器iOS交付已补完整ad-hoc签名，真实双scheme构建及四组件deep/strict校验通过；完整新版运行时安装与设备验收仍待完成，不借用旧4a3090a9的18/18宣告新包通过。",
+      "上一候选71d3b8fb：iOS模拟器与Harmony模拟器网络组分别8/8、56检查，Android模拟器1pass/7undetermined。原始报告、已结算输入与关闭证明保留；没有把失败改为pass。",
+      "Android本轮真实502经内部事件哈希确认为HOST_ROUTE_UPSTREAM_OWNER_CONFLICT：已关闭relay仍在当前进程的可选缓存。已在route/closure闭合提交时同步移除精确退役对象；DB提交失败或原退役未确认则保留。父审、独立复核、生产构建通过，正式换装后正在做同进程重复端口与实际网络8项验收。未加旧类型/旧记录迁移或兼容分支。"
     ],
     "historicalMatrix": [
       {
@@ -2840,34 +2851,40 @@
       "本节 2026-11-01 原35条记录与旧候选只供追溯，不进入此前固定210格的通过数；当前36条主Lab按真实collector登记。",
       "main旧Demo与Lab不是等价集合，不能互相替代或计算不同工作负载的性能优劣。",
       "旧验收账本完整保存在research/history/acceptance-ledger-before-consolidation-20261101.json；原收据不改写。",
-      "迁移前480格为历史集合；当前Lab分母和安装身份以上方最终父审为准。"
+      "迁移前480格为历史集合；当前Lab分母和安装身份以上方最终父审为准。",
+      "历史安装/候选身份 38299fc3a3a541338bc1e3216d17afc1，source 8ab4fe4d8337a96f98816f0575e3d17f44d24bc8ac49656c9ee896ff925f4e1d，原收据 .checks/bilibili-six-device-closeout/android-user-context-runtime/build-receipt.json；保留其原范围，不再作为当前安装声明。",
+      "历史安装/候选身份 25450e305eff45349f230e02074e229b，source c34c0c7285893f4209285c3f6868f93c049c5ac0cf9ca148876c483bbde0f048，原收据 .checks/bilibili-six-device-closeout/three-platform-wireless-runtime/engine-start.json；保留其原范围，不再作为当前安装声明。",
+      "历史安装/候选身份 d77f9589fa5045f6b7f7194d32a3b6c9，source d7162d326e21986bd591f26e007f9a1759df69fe730281823825543770cb76d1，原收据 .checks/bilibili-six-device-closeout/provider-diagnostics-runtime/build-receipt.json；保留其原范围，不再作为当前安装声明。",
+      "此前3f1f/88dde安装与iOS模拟器初始HTTP/HTTPS/Mock/关闭、运行中规则切换失败仍属原阶段，见 .checks/proxy-research-20261111/lab-first-current/fresh-proxy-qualification/ios-simulator-parent-qualification.json；当前7f安装不改写该原失败或历史通过。",
+      "历史安装事实：CLI/Engine2916/source916119及Studio25b、随后Engine/CLI/Studio590e/source578691当时已被88333afc/source6110替换；该版本随后由aa80及41816d3f接续。原Vivo run_a4c4两条网络/Mock通过及原run_7bc8失败保留，不能升级为当前六端复验；旧host Add checking_preferences拒绝和未重放事实保留，不冒称原失败已成功。",
+      "历史88333/source6110/5000.0.7启用与aa80/source98f3安装快照保留为当时事实；当前安装改为41816d3f/sourcee041/5000.0.8。原875b七项NOT_FOUND和0b321零attempt取消不改判；原d716失败收据不改，只由独立source退出证明完成旧net4ad正式收尾。"
     ],
     "stages": [
       {
-        "name": "此前Lab范围",
-        "tasks": "Lab迁移336格及十卡原收据保留",
-        "exit": "有界验收已闭合，不覆盖当前新目标"
+        "name": "当前Lab有界实证",
+        "tasks": "Harmony模拟器与iOS7476各自独立57/57父审闭合；原三目标、9bc及更早失败/未定按原Run保留",
+        "exit": "只声明对应模拟器Run及其资源闭合；不拼成当前六端完整业务或产品验收"
       },
       {
-        "name": "业务和设备",
-        "tasks": "六端Agent连接已建立；当前Android业务6fail/21undetermined；新机已替换vivo",
-        "exit": "原定义业务与资源闭合尚待完成"
+        "name": "Android业务中断与资源",
+        "tasks": "旧Android d8e原3+1+23及封存报告不改，原资源已闭；新5c99为5pass/1作者窗口错误/1ADB握手中断/20未执行，已封存cancel，新hold70a仍unresolved",
+        "exit": "按原来源正式结算新hold及资源，不改sealed报告，不重放未知输入；两轮业务结果与关闭证据分别追溯"
       },
       {
-        "name": "连接与抓包设计实施",
-        "tasks": "34份源码研究、稳定CA材料身份、Android用户归属、首次无线接入",
-        "exit": "实现与实际验收分开登记，当前Goal进行中"
+        "name": "当前功能与交付剩余",
+        "tasks": "完成B与多入口registry集成父审、匹配打包及换装；先Lab验证实时Mock切换、来源并发隔离和正常关闭，再继续六端与B站业务。过时读取和死字段直接删除，不为旧记录新增兼容或接续。",
+        "exit": "按当前安装读回、各平台能力及原业务证据分别验收，固定六端最终父审前六个总flag保持false"
       }
     ],
     "handoff": [
-      "先读当前业务与连接状态及 sealed report，历史Lab结论只按其原范围使用。",
-      "Android主题author修复需从My定向复验，再继续后继独立用例；视觉原断言保留。",
-      "新增无线首次接入与冻结Android用户工具路径均需父审、构建及实际证据，不能按DTO或文档标完成。",
-      "vivo已撤出；新安卓首启协议及macOS原抓包配置确认尚待答复。",
-      "所有设备/共享运行时由父线程操作，子线程仅源码与调研。"
+      "主线程独占生成、签名、设备/RPC/运行时和最终父审；子线程均Sol/high、按明确写权协作，不新增单测。",
+      "iPhone源码候选和旧运行时严格区分。Apple登录暂不可用，补签名与新VPN真机验证按用户要求延后；不退回自动填写Wi-Fi代理作为新默认路径。",
+      "所有原sealed失败/未知结果保持；没有新候选安装、实际HTTP/TLS/Mock和资源关闭证据就不计通过。",
+      "独立配置lease保留首次baseline，每attempt独立capture/owner/token/Stop；最终Session restore独立取证，不能改写旧Stop结果或事件水位。",
+      "新native/schema身份变更后，先匹配产物和正式准备，再运行当前Lab和业务；不拿旧包结果外推。"
     ],
     "completeRule": "只有固定目标原断言/负例行为有真实封存证据并完成精确父审，才声明相应有界范围闭合；最终资源、附加工作流及交付结论各依其收据，不由480格外推无限产品完成。",
-    "snapshotNote": "源码冻结3727353e…对应实际安装物；当前父审来自真实CLI/MCP/Studio和六设备。mutable进度文档在收据后更新，不修改原构建收据。",
+    "snapshotNote": "当前运行时仍是4a3090a9/source683a54e5旧交付，重启后runtime_f4437d616b5db0f6d1967aa282a1c1a4已正式recover为ready。iPhone Agent真实IP隧道正在完成新源码与unsigned产物资格；Apple登录不可用，用户明确将签名补齐和iPhone VPN真机验收留待以后。源码/构建不计设备通过。",
     "localDeliverySigning": {
       "identity": "Apple Development: yang weng (4ATYX43L6N)",
       "productIdentifier": "dev.vilox.studio",
@@ -2909,15 +2926,26 @@
       "boundary": "Original six-hour deadline elapsed; user subsequently explicitly resumed completion. This receipt records later completion rather than backdating acceptance."
     },
     "currentEngineCliCandidate": {
-      "buildId": "38299fc3a3a541338bc1e3216d17afc1",
-      "sourceHash": "8ab4fe4d8337a96f98816f0575e3d17f44d24bc8ac49656c9ee896ff925f4e1d",
-      "receipt": ".checks/bilibili-six-device-closeout/android-user-context-runtime/build-receipt.json",
-      "boundary": "Engine/CLI installed; current lifecycle/wireless source edits not yet included; Studio unchanged"
+      "buildId": "4d5b7f6c10e54a7aa5c4b76be47030d4",
+      "sourceTreeSha256": "bea4f52722610368ae128ab83ad3b31d1976e10b8acf57a0a590227ae681cdee",
+      "schemaHash": "b588060f959782f7b5de87390235fc99b0a7886c2c3ff2301258d30ef2920734",
+      "runtimeId": "runtime_8b2833097db18619166ef146161557c9",
+      "storeId": "store_b530fa308d94b2ea08d714c137c29ffd",
+      "buildReceipt": ".checks/proxy-research-20261111/model-headers-sampling-runtime/build-receipt.json",
+      "installationReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/model-headers-sampling-install.stdout",
+      "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/model-headers-sampling-engine-start.json",
+      "studio": {
+        "studioStartedByInstaller": false,
+        "extensionActivatedByInstaller": false,
+        "studioReceipt": ".checks/proxy-research-20261111/model-headers-sampling-studio/build-receipt.json"
+      },
+      "actualFullSixTargetAccepted": false,
+      "boundary": "Same-source Engine/CLI/Studio installed, existing signed capture component reused. Five available devices prepared; Vivo released. Builds and partial current runs do not prove full six-target/business closure."
     }
   },
   "currentAcceptance": {
-    "state": "business_and_connectivity_goal_in_progress",
-    "updatedAt": "2026-11-12T12:32:00Z",
+    "state": "R5_runtime_partial_R6_implementation_parent_review_in_progress",
+    "updatedAt": "2026-11-15T00:44:13.749594+00:00",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,
     "currentNonphysicalDeliveryAccepted": false,
@@ -3046,17 +3074,26 @@
       }
     },
     "auditRoot": ".checks/lab-closeout",
-    "acceptanceScope": "当前Lab六设备主矩阵336格、期限/遮挡42格、三模拟器扩展3格、独立Settings业务1格及十卡本地交付复核。",
-    "wholeProductClaimBoundary": "本轮Lab迁移及十卡本地交付范围已闭合。原70条B站业务、未测宿主、任意私有拦截、整体性能提速与生产发布均不由本轮外推。336主格是明确修正补验并集；最新包有66项受影响流程复验。",
+    "acceptanceScope": "当前iPhone Agent VPN真实IP隧道源码及unsigned构建资格进行中；现有已安装runtime_f4437d/source683a54e5不包含新路径。Apple账号登录不可用，用户明确暂缓该签名补齐与iPhone VPN真机验收。原六端及B站整体验收仍未完成。",
+    "wholeProductClaimBoundary": "37卡的历史review=verified_local与旧运行证据不能外推当前连接/代理改造Goal；本轮六端网络、Mock、无线、B站业务与交付仍未整体闭合。保留实际未通过项、未知原操作和原sealed结果，不回填成功，不新增旧数据迁移/兼容。",
     "latestInstalledCandidate": {
-      "stage": "installed_ongoing_current_device_acceptance",
-      "buildId": "d77f9589fa5045f6b7f7194d32a3b6c9",
-      "sourceTreeSha256": "d7162d326e21986bd591f26e007f9a1759df69fe730281823825543770cb76d1",
-      "runtimeId": "runtime_0a88e73641d19ad24704062e57375eae",
-      "installationId": "install_e9728f0c321c65684729396e9ed762fc",
-      "buildReceipt": ".checks/bilibili-six-device-closeout/provider-diagnostics-runtime/build-receipt.json",
-      "studioReceipt": ".checks/bilibili-six-device-closeout/provider-diagnostics-studio/build-receipt.json",
-      "boundary": "current diagnostics runtime installed; six-target preparation and original Lab/Mock regression in progress, not complete product acceptance"
+      "buildId": "672e44f3d09a47ddb13f378d4ffdf2e7",
+      "sourceTreeSha256": "5432053b9d27e12f5054b590214ba09194d0224a61c7ae7a83ff1e5d05df84d4",
+      "runtimeId": "runtime_3094dedfe3f5ff16b0e519f19be9fa26",
+      "installed": true,
+      "wholeGoalAccepted": false,
+      "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r5-transport-owner-diagnostics/candidate-parent-review.json",
+      "installationReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r5-transport-owner-diagnostics/after-codex-restart-install.stdout.json",
+      "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r5-resumption/engine-status.stdout.json",
+      "boundary": "R5 installed and Engine started. R6 worktree changes are not installed; iPhone PacketTunnel physical signing remains deferred by user. Studio UI and whole-six-target/business acceptance are separate.",
+      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-current-runtime-r5/build-receipt.json",
+      "studio": {
+        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-current-studio-r5/build-receipt.json",
+        "studioStartedByInstaller": false,
+        "extensionActivatedByInstaller": false
+      },
+      "schemaHash": "884f26f81dacd0e5abfb698d9ac3350dfff85e66c0dfc75399bca6df6283d41f",
+      "actualFullSixTargetAccepted": false
     },
     "runtimeFactsReadFromSavedReceiptsOnly": false,
     "workflowAcceptance": {
@@ -3065,7 +3102,7 @@
       "parentIndependentReviewPending": false,
       "originalClauseMappings": 86,
       "currentScopeFollowupClosed": true,
-      "boundary": "18类既有工作流的86条原映射保持原版本；本次完成迁移影响的十卡逐条复核、新运行包公共CLI/MCP、实际Studio与离线报告验证。保留原协议/故障收据的构建身份，不冒充新增故障注入或全套重新运行。",
+      "boundary": "此前工作流有界复核（历史）：18类既有工作流的86条原映射保持原版本；本次完成迁移影响的十卡逐条复核、新运行包公共CLI/MCP、实际Studio与离线报告验证。保留原协议/故障收据的构建身份，不冒充新增故障注入或全套重新运行。",
       "priorMapping": {
         "file": ".checks/nonphysical-closeout-20261110/workflow-evidence/workflow-acceptance-map.json",
         "sha256": "ddb36ca3f0f4058ea75a9e6a99d92617c9597a4ad365e6165126b777ef2b2fb1"
@@ -3743,7 +3780,7 @@
     },
     "resourceLedger": {
       "review": ".checks/lab-closeout/final-resources-public-parent-review.json",
-      "boundary": "已全分页核对22124条资源记录。临时网络会话及路由关闭；六设备无hold、activeInput、fence。44项当前准备资源属于6个明确保留的ready执行器；9条已封存失败的非关键fixture保留unresolved业务清理结果，无仍在执行的输入权限，不伪造成已关闭。",
+      "boundary": "原资源审计快照（历史，不代表当前实时状态）：已全分页核对22124条资源记录。临时网络会话及路由关闭；六设备无hold、activeInput、fence。44项当前准备资源属于6个明确保留的ready执行器；9条已封存失败的非关键fixture保留unresolved业务清理结果，无仍在执行的输入权限，不伪造成已关闭。",
       "intentionalPreparationResources": 44,
       "historicalNoncriticalUnresolvedReceipts": 9,
       "activeInputCount": 0,
@@ -3773,17 +3810,21 @@
     },
     "newRunsAwaitingSealedReports": [],
     "iphonePreparation": {
-      "state": "ready",
-      "review": ".checks/lab-closeout/final-resources-public-parent-review.json"
+      "state": "historical_ready_receipt_current_executor_not_ready",
+      "review": ".checks/lab-closeout/final-resources-public-parent-review.json",
+      "boundary": "原review是历史准备验收；当前b270原生Settings与拔USB后的WiFi控制已有实证，不表示自动代理配置/恢复或iPhone网络业务已验收。",
+      "latestCurrentEvidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/iphone-dtx-diagnostic-preservation/after-capture-closed-formal-audit/current-causal-review.json",
+      "currentBoundary": "最新有线且自身NE关闭的正式启动仍Native hello前失败；终端/载体/Session证据已保存，直接Driver-channel callback缺失，设备业务验收未完成。"
     },
     "finalParentReview": ".checks/lab-closeout/ten-card-final-parent-review.json",
     "systemDialogFollowup": {
-      "state": "no_current_human_action_required",
-      "review": ".checks/lab-closeout/final-resources-public-parent-review.json"
+      "state": "current_platform_constraints_and_harmony_live_proxy_pending",
+      "pending": "R5 Vivo original install Session162355372 final1 and all original preparation resources closed; new prepare is blocked by ANDROID_LIFECYCLE_BOOT_CHANGED_OR_UNCONFIRMED. Harmony phone is not currently in HDC inventory. iPhone old proxy restore input remains unresolved independently of deferred new PacketTunnel signing. Harmony simulator exact-VM HTTP/Mock network8 passed; TLS, unrelated App exclusion and disconnect acceptance remain pending. No toolbar writer is required by the current route.",
+      "historicalReview": ".checks/lab-closeout/final-resources-public-parent-review.json"
     },
-    "currentGoalScopeClosureBoundary": "原十卡验收条款未改；主流程、负例、协议/故障原版本、公开入口与安装身份分别核对。无本轮待执行项；诊断纯value检查保留undetermined而不伪装业务通过。",
+    "currentGoalScopeClosureBoundary": "Goal active。iPhone新Agent签名/真机门延后不等于已通过；其他已授权工作继续。源码、生产构建、实际签名、安装和设备业务验收分开登记。",
     "historicalAwaitingRunReconciliation": {
-      "boundary": "历史未知/失败仍保留原记录，当前没有因此占用设备的hold、activeInput或fence。",
+      "boundary": "原历史资源审计快照：历史未知/失败仍保留原记录，当前没有因此占用设备的hold、activeInput或fence。",
       "review": ".checks/lab-closeout/final-resources-public-parent-review.json"
     },
     "previousRuntimeAggregation": {
@@ -3895,9 +3936,9 @@
           "pass": 55
         }
       },
-      "boundary": "Lab主用例57条；三模拟器各57/57、三真机各55/55，共336格、1284项必需检查实际通过。两条保存AI源按原适用范围在三模拟器执行。结果来自明确首轮与修正补验并集，原失败保留。",
+      "boundary": "此前有界验收（历史）：Lab主用例57条；三模拟器各57/57、三真机各55/55，共336格、1284项必需检查实际通过。两条保存AI源按原适用范围在三模拟器执行。结果来自明确首轮与修正补验并集，原失败保留。",
       "negativeBoundary": "期限/遮挡42格：30原始pass、6fail、6incomplete；12个负例独立核对并保留原判。扩展三模拟器3/3通过；独立Settings原11检查通过。另一个纯value范围诊断4检查符合预期，原Run仍为undetermined，不计业务通过。",
-      "deliveryBoundary": "最终同源build 1086c4c1已安装，66格受影响流程及独立App在该包实跑。Demo六设备App已卸载，源码/服务/旧case/专属插件样例删除，原工作区正式归并；不要求清除用于追溯的原未知历史。",
+      "deliveryBoundary": "原交付身份（历史，不是当前包）：最终同源build 1086c4c1已安装，66格受影响流程及独立App在该包实跑。Demo六设备App已卸载，源码/服务/旧case/专属插件样例删除，原工作区正式归并；不要求清除用于追溯的原未知历史。",
       "evidence": [
         ".checks/lab-closeout/ten-card-final-parent-review.json",
         ".checks/lab-closeout/final-run-parent-review.json",
@@ -3934,15 +3975,12 @@
       "sourceHead": "77347ec937c4e568b032443d2e2e4b65cc0beda6"
     },
     "businessAndConnectivity": {
-      "baselineCommit": "b4d398fd09d9ac5dcadf3046740c74cbc6237895",
+      "baselineCommit": "6402e7d3db7706593c227c7f93c6a411d1674041",
       "deviceOwner": "parent",
       "excludedDevice": null,
       "androidPhysical": {
         "deviceId": "device_3a44c47d72f42ea4547f8200bf8ff768",
         "model": "V2183A",
-        "agentConnected": true,
-        "runtimeCandidate": "9d6f28ec75fb4397802ec603ffcc8324",
-        "currentReceipt": ".checks/bilibili-six-device-closeout/wireless-materials-runtime/vivo-official-cli-prepare.json",
         "realSearchSubmitted": true,
         "businessAccepted": false,
         "tlsAccepted": false,
@@ -3951,7 +3989,31 @@
         "materialsReceipt": ".checks/bilibili-six-device-closeout/wireless-materials-runtime/vivo-materials-engine-http-review.json",
         "caInstalledReportedByUser": true,
         "httpsObservedAfterRestart": 140,
-        "httpsEvidence": ".checks/bilibili-six-device-closeout/wireless-materials-runtime/vivo-after-ca-https-flows-readonly.json"
+        "httpsEvidence": ".checks/bilibili-six-device-closeout/wireless-materials-runtime/vivo-after-ca-https-flows-readonly.json",
+        "boundary": "140条HTTPS及材料安装保留原会话范围；当前USB恢复，本机名在phone paired list，44509无线仍offline，发现不等于trust/控制通过。单主机路由对照预检已en0，route写入0；不能认定VPN根因，旧Agent hash核验不要求重复安装。",
+        "wirelessAccepted": false,
+        "historicalAgentConnected": true,
+        "historicalRuntimeCandidate": "9d6f28ec75fb4397802ec603ffcc8324",
+        "historicalPreparationReceipt": ".checks/bilibili-six-device-closeout/wireless-materials-runtime/vivo-official-cli-prepare.json",
+        "currentControlBoundary": "仅保留历史收据，不操作真机。原PackageInstaller360921013晚到系统终态为Session installed且实际APK hash匹配703999；原请求未知及needs_attention准备记录保留。此证明不等于native准备或44509无线控制成功。",
+        "currentNativePreparation": {
+          "preparationId": "prepare_084761e506c9fb79b9b5c03d26143c0b",
+          "state": "needs_attention",
+          "errorCode": "ANDROID_INSTALL_SESSION_COMMIT_UNCONFIRMED",
+          "requestId": "1794535476439:request_bf8c07c16391ec1bdc7b492db738f42b",
+          "packageInstallerSession": "360921013",
+          "receipt": ".checks/proxy-research-20261111/startup-inventory-runtime/vivo-current-preparations.json",
+          "boundary": "原请求与needs_attention记录保留，不重发；后续只读系统终态证明安装成功，不能替原请求改判或据此宣称native准备完成。",
+          "lateInstallationProof": {
+            "receipt": ".checks/proxy-research-20261111/startup-inventory-runtime/vivo-original-install-final-history.json",
+            "packageHashReceipt": ".checks/proxy-research-20261111/startup-inventory-runtime/vivo-after-confirm-installed-hash.json",
+            "packageInstallerFinalStatus": 1,
+            "sessionApplied": true,
+            "sessionFailed": false,
+            "apkSHA256": "703999b58d0cb3d0d29c975d9ab7d983d1443722d73718f091e9001a3847a3b0",
+            "originalRequestReclassified": false
+          }
+        }
       },
       "androidSimulatorLatestRun": {
         "runId": "run_9cb861762711bceb2cf9d625720d75ab",
@@ -3968,10 +4030,11 @@
         "evidenceIssues": [],
         "networkSessionClosed": true,
         "report": ".checks/bilibili-six-device-closeout/current-business-observations/android-sim-business-sealed-report.json",
-        "rootCause": "First six retain visual failures. Seventh navigated to My for App theme; obsolete locator failed before originalNight assignment, cleanup left later cases outside search. Author fix awaits actual targeted acceptance."
+        "rootCause": "First six retain visual failures. Seventh navigated to My for App theme; obsolete locator failed before originalNight assignment, cleanup left later cases outside search. Author fix awaits actual targeted acceptance.",
+        "boundary": "历史原Run，保留原6fail/21undetermined及封存报告；后续repair/业务Run各自保留身份，不再称此为当前最新或整套结果。"
       },
-      "iosSimulatorPending": "Previously approved original capture session formally closed after Engine recovery; new targeted capture not yet prepared; original OS confirmation does not prove App TLS.",
-      "harmonyPhysicalPending": "Auto system-consent/start and real HTTPS200 after old proxy disabled are evidenced; original Stop remains stopping after TUN/packet workers exited. VPN resource retirement still unconfirmed; exact original Stop retained, no replay.",
+      "iosSimulatorPending": "独立native7476的模拟器完整Lab已57/57、219检查、731必需资源与所属网络/路由关闭并经父审；这是具体Run证据，不代替iPhone、独立透明捕获全范围、目标App TLS/Mock或完整B站业务。",
+      "harmonyPhysicalPending": "本轮原唯一Stop及5条HTTPS200已经父审，TUN/producers关闭、事件19/19、restoreVerified。该连接捕获与正常关闭已取得有界证据；原旧Stop unknown保留，UID归属及完整B站业务未由此验收。",
       "research": "34 selected files at fixed commits across 10 repositories; no upstream runtime/performance comparison; see docs/research/updates/2026-11-11-device-connections-and-capture.md",
       "androidSimulatorAuthorContractRun": {
         "runId": "run_d83aae69ebd4dd10d73ab3b6699dde48",
@@ -4031,41 +4094,70 @@
       "row69OracleReview": {
         "report": ".checks/bilibili-six-device-closeout/row69-visual-contract-review/review.md",
         "parentViewedOriginalAndCurrent": true,
-        "finding": "Visual gap alone cannot establish extra placeholder row; original normal controls and native layout allow bottom-anchored whitespace. Prior raw failures preserved, not accepted as confirmed App defects. Proposed author correction pending frozen-run completion; no unsupported pass."
+        "finding": "Visual whitespace alone does not prove the original extra-placeholder-row bug. row69v2 is a separately versioned author criterion; it does not validate the original bug or rewrite prior failures. Missing/invalid normal reference remains unverified, not automatic pass."
       },
       "materialPageImplementation": {
         "source": ".checks/proxy-research-20261111/material-route/freeze.json",
         "isolatedActualHttp": ".checks/proxy-research-20261111/material-route/http-receipt.json",
-        "boundary": "Production static constructor/matcher/writer extracted and exercised over actual TCP; not installed Engine DB admission or phone browser/TLS acceptance.",
+        "boundary": "该字段保留原隔离HTTP收据的实施阶段，不作为当前安装或phone/TLS验收声明。Production static constructor/matcher/writer extracted and exercised over actual TCP; not installed Engine DB admission or phone browser/TLS acceptance.",
         "installed": false
       },
-      "physicalTargetsCurrent": "User returned vivo; use vivo/iPhone/Harmony, not replacement Huawei for current three-target priority",
+      "physicalTargetsCurrent": "Vivo原2916两条无线网络/Mock及原e54 iPhone定向通过按历史保留；当前41816安装不回填旧run。最新Vivo43319拒绝；iPhone无bootstrap前置对照仍DTX拒绝且根因未知；Harmony Agent reset仅planned/具体用户授权pending。六端网络/业务未完成。",
       "iphonePhysical": {
         "deviceId": "device_437fdd25860412bcf48d4833f5923f4b",
-        "agentConnected": true,
-        "preparationId": "prepare_0b526b8b0f145bc42d766cd0aabbd984",
-        "officialCarrierTransport": "wired",
-        "wirelessAccepted": false,
-        "receipt": ".checks/bilibili-six-device-closeout/wireless-materials-runtime/iphone-official-cli-prepare.json",
-        "pending": "CoreDevice launch did not establish a fresh XCTest snapshot; explicit formal Native launch settled and actual Bilibili tree now complete. Cause at OS launch/XCTest session boundary still to distinguish; no fallback read or repeated unknown input.",
-        "freshNativeObservation": ".checks/bilibili-six-device-closeout/wireless-materials-runtime/iphone-after-native-launch-observation.json"
+        "officialCarrierTransport": "Apple CoreDevice localNetwork；历史DTX拒绝保留，后续无线native/UI及当前e54定向case有界通过。",
+        "wirelessAccepted": true,
+        "pending": "自动Wi-Fi代理原超时事务、原配置恢复及TLS/Mock仍待验。原scroll失败保留；Runner e54已安装两端，原case1634 full/capped定向通过且所属资源closed，不替代完整Lab或六端验收。",
+        "historicalPreparation": {
+          "preparationId": "prepare_0b526b8b0f145bc42d766cd0aabbd984",
+          "receipt": ".checks/bilibili-six-device-closeout/wireless-materials-runtime/iphone-official-cli-prepare.json",
+          "freshNativeObservation": ".checks/bilibili-six-device-closeout/wireless-materials-runtime/iphone-after-native-launch-observation.json"
+        },
+        "currentEvidence": [
+          ".checks/proxy-research-20261111/ios-functional-closeout/iphone-wireless-native-prepare.json",
+          ".checks/proxy-research-20261111/ios-functional-closeout/activation-current-pages/actual-activation-routing-proof.json",
+          ".checks/proxy-research-20261111/ios-functional-closeout/activation-current-pages/manual-fields-tree.json",
+          ".checks/proxy-research-20261111/ios-functional-closeout/activation-current-pages/cancel-editor-no-save.json",
+          ".checks/proxy-research-20261111/ios-functional-closeout/automatic-proxy-current-r2/ios_proxy_phase_e426b592e65b693434dd7be0e7250306.json",
+          ".checks/proxy-research-20261111/ios-functional-closeout/automatic-proxy-current-r2/no-save-close.json"
+        ],
+        "automaticSystemProxyAccepted": false,
+        "historicalAgentConnected": true,
+        "historicalWirelessNativeControlAccepted": true,
+        "currentWirelessState": "official_network_same_native_instance_and_real_UI_bounded_verified",
+        "currentDiagnosticReceipt": ".checks/proxy-research-20261111/ios-functional-closeout/iphone-wireless-native-diagnostic-readback/host-unified-log-review/receipt.json",
+        "currentDiagnosticBoundary": "原DTX拒绝诊断仅属历史，不覆盖后续正式无线/UI及e54原case定向通过；各自原收据与scope保留。",
+        "currentWirelessEvidence": [
+          ".checks/proxy-research-20261111/stable-source-lab/wireless-priority-iphone-unplugged-discover.json",
+          ".checks/proxy-research-20261111/stable-source-lab/wireless-priority-iphone-connect.json",
+          ".checks/proxy-research-20261111/stable-source-lab/wireless-priority-iphone-reattach.json",
+          ".checks/proxy-research-20261111/stable-source-lab/wireless-priority-iphone-native-real-ui-wait.json",
+          ".checks/proxy-research-20261111/stable-source-lab/wireless-priority-iphone-native-hold-close.json"
+        ],
+        "currentScrollAcceptance": {
+          "nativeSource": "e54c30cee11c44ae24db22196cdcb9e16f3bcf9dea122b1ecc395e2807cfe462",
+          "receipt": ".checks/proxy-research-20261111/stable-source-lab/iphone-scroll-hit-zero-current-audit/implementation/parent-targeted-acceptance.json",
+          "artifactReview": ".checks/proxy-research-20261111/ios-scroll-parent-ownership-package/parent-artifact-review.json",
+          "originalFailureRetained": true,
+          "physicalAndSimulatorFullCappedPassed": true
+        }
       },
       "harmonyPhysicalReceipt": ".checks/bilibili-six-device-closeout/wireless-materials-runtime/harmony-capture-r2-original-consent-readback.json",
       "nativeAppCaMaterialCompletion": {
         "source": ".checks/proxy-research-20261111/native-app-ca-materials/freeze.json",
         "parentReview": ".checks/proxy-research-20261111/native-app-ca-materials/parent-review.json",
-        "state": "source_built_parent_reviewed_package_build_running",
+        "state": "historical_source_and_parent_review_receipts_retained_current_goal_not_accepted",
         "runtimeAccepted": false,
         "scope": "Android and Harmony native App-VPN share exact CA export; fixes Harmony materials unavailable; original captures not replayed."
       },
       "wirelessImplementationBoundary": {
-        "android": "Installed first mDNS/pair/connect API; actual discover returns empty services, pairing not accepted",
-        "ios": "Uses paired Apple CoreDevice carrier; actual current transport wired, no custom ADB-style pair and no wireless runtime acceptance",
-        "harmony": "Existing official HDC address-based wireless carrier requires prepared executor; current physical carrier USB, wireless runtime acceptance pending"
+        "android": "Vivo原2916两条网络/Mock通过并关闭，原3case失败保留；当前41816匹配安装不替代当前原无线控制，最新43319拒绝另记。原HTTP/2负结果及后续各端限定正证据分别保留，不跨设备升级。",
+        "ios": "拔USB后的官方network连接、同session reattach及真实UI已有有界证据；Runner e54两端安装及原case1634的full/capped和资源闭合已证。无线、定向Lab、代理及完整业务分别记账。",
+        "harmony": "USB可用；正式无线仍HARMONY_WIRELESS_CONNECTION_UNCONFIRMED，Mac HDC -65/EHOSTUNREACH、handshake0。TCP可连或USB成功不证明无线，不能写认证原因。"
       },
       "threePlatformWirelessImplementation": {
-        "state": "installed_and_readonly_discovery_ui_verified_harmony_host_label_source_correction_pending",
-        "schemaHash": "aac63721eb84cc528a02693de4df5d2ecd3be8246d7a282708500ab2b5416cfa",
+        "state": "current_41816_matching_installed_prior_bounded_wireless_evidence_current_iphone_preentry_and_vivo_endpoint_unresolved",
+        "schemaHash": "6eec7d80285d612f093739da0466d24805f425eeb9426d2f89733b34e3c0e622",
         "backendReview": ".checks/proxy-research-20261111/three-platform-wireless/parent-review.json",
         "uiReview": ".checks/bilibili-six-device-closeout/wireless-ui-three-platform-20261111/source-receipt.json",
         "platforms": [
@@ -4076,10 +4168,81 @@
         "oldPublicAliasRetained": false,
         "actualWirelessAccepted": false,
         "actualDiscoveryResults": {
-          "android": "no advertised services",
-          "ios": "paired USB device, not connected wirelessly; actual UI rejected wireless success",
-          "harmony": "USB and emulator candidates read; daemon hostname wrongly labeled local, corrected source pending replacement"
-        }
+          "android": "Vivo原2916两条网络/Mock通过并关闭，原3case失败保留；当前41816匹配安装不替代当前原无线控制，最新43319拒绝另记。原HTTP/2负结果及后续各端限定正证据分别保留，不跨设备升级。",
+          "ios": "拔USB后的官方network连接、同session reattach及真实UI已有有界证据；Runner e54两端安装及原case1634的full/capped和资源闭合已证。无线、定向Lab、代理及完整业务分别记账。",
+          "harmony": "USB可用；正式无线仍HARMONY_WIRELESS_CONNECTION_UNCONFIRMED，Mac HDC -65/EHOSTUNREACH、handshake0。TCP可连或USB成功不证明无线，不能写认证原因。"
+        },
+        "installationReadback": ".checks/proxy-research-20261111/management-profile-lifetime-r3-engine-start.json",
+        "harmonyCurrentActualReceipt": ".checks/proxy-research-20261111/wireless-functional-closeout/harmony-current-readonly/parent-actual-wireless-inspection.json",
+        "harmonyMacNetworkChanged": false,
+        "harmonyLatestRouteComparison": {
+          "receipt": ".checks/proxy-research-20261111/wireless-functional-closeout/harmony-bound-route-comparison/tcp-route-comparison.json",
+          "freshPhoneEndpoint": "192.168.1.5:35209",
+          "defaultTcpConnected": true,
+          "en0BoundTcpConnected": true,
+          "applicationBytesSent": 0,
+          "formalHdcConnect": "HARMONY_WIRELESS_CONNECTION_UNCONFIRMED",
+          "systemTrustDialogObserved": false,
+          "manualHoldsClosed": true,
+          "originalBiliForegroundRestored": true,
+          "macNetworkConfigurationChanged": false,
+          "boundary": "TCP连接不等于HDC握手；两路径均建立TCP，不能据此认定VPN是原因或无线已通过。"
+        },
+        "harmonyHandshakeResearch": {
+          "receipt": ".checks/proxy-research-20261111/wireless-functional-closeout/harmony-bound-route-comparison/protocol-readonly-diagnostic-plan.json",
+          "pinnedOfficialCommit": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+          "hostWritesFirst": true,
+          "pureTcpAcceptOrReceiveProvesHdc": false,
+          "vpnCausationProven": false,
+          "installedSdkExactSourceConfirmed": false,
+          "boundary": "固定官方协议参考为host先写；纯TCP接受或recv静默均不识别phone hdcd。SDK3.0.0b与公开源码3.2.0g不同，不提供手写协议、raw retry或新连接授权。"
+        },
+        "androidFreshBonjourDiagnosis": {
+          "receipt": ".checks/proxy-research-20261111/wireless-functional-closeout/android-after-no-pair-page/adb-service-restart/after-replug-discovery.json",
+          "systemBonjourSameVivoServiceObserved": true,
+          "freshEndpoint": "192.168.1.4:44509",
+          "formalConnectionResult": "current44509_offline_control_unconfirmed",
+          "notReplayed": true,
+          "pairNotDispatched": true,
+          "macNetworkConfigurationChanged": false,
+          "newMacDiscoveryBackendState": "installed_actual_discovery_accepted_connection_unconfirmed",
+          "actualWirelessControlAccepted": false,
+          "boundary": "实际正式discover通过只证明发现；43319原unknown保留，phone paired list与44509offline均不代表无线控制。本次单主机路由预检已en0且route写入0，不能据此认定VPN因果。",
+          "parentReview": ".checks/proxy-research-20261111/wireless-functional-closeout/android-after-no-pair-page/bonjour-discovery-repair/parent-review.json",
+          "actualDiscoveryReceipt": ".checks/proxy-research-20261111/wireless-functional-closeout/android-after-no-pair-page/bonjour-discovery-repair/actual-installed-discovery.json",
+          "currentEndpointReceipt": ".checks/proxy-research-20261111/wireless-functional-closeout/android-after-no-pair-page/adb-service-restart/after-replug-discovery.json",
+          "currentUSBRestored": true,
+          "systemPairedHostVisible": true,
+          "routeComparisonReceipt": ".checks/proxy-research-20261111/wireless-functional-closeout/android-after-no-pair-page/adb-service-restart/single-host-route-comparison-receipt.json",
+          "routeMutationsPerformed": 0,
+          "routePreflightInterface": "en0",
+          "previous43319Observation": {
+            "assessmentReceipt": ".checks/proxy-research-20261111/wireless-functional-closeout/android-after-no-pair-page/parent-current-assessment.json",
+            "freshEndpoint": "192.168.1.4:43319",
+            "formalRequestId": "1794531298912:request_a96eeb869a85d5ee02f6bcb1ce33e5c0",
+            "formalConnectionResult": "effects_unknown_offline",
+            "notReplayed": true,
+            "adbDiscoveryEmpty": true
+          }
+        },
+        "currentEvidence": {
+          "vivo": ".checks/proxy-research-20261111/stable-source-lab/vivo-background-allowed-wireless-switch.json",
+          "vivoUIBlocker": ".checks/proxy-research-20261111/stable-source-lab/vivo-wireless-qualified-ui-open-error.json",
+          "vivoParentFix": ".checks/proxy-research-20261111/stable-source-lab/vivo-wireless-scope-loss-parent-review.json",
+          "iphoneNetwork": ".checks/proxy-research-20261111/stable-source-lab/wireless-priority-iphone-unplugged-discover.json",
+          "iphoneUI": ".checks/proxy-research-20261111/stable-source-lab/wireless-priority-iphone-native-real-ui-wait.json",
+          "harmony": ".checks/proxy-research-20261111/stable-source-lab/harmony-wireless-after-user-connected.stderr",
+          "vivoUI": ".checks/proxy-research-20261111/stable-source-lab/wireless-scope-health-vivo-parent-acceptance.json",
+          "vivoREST": ".checks/proxy-research-20261111/stable-source-lab/vivo-proxy-off-parent-acceptance.json",
+          "vivoCaptureRepair": ".checks/proxy-research-20261111/stable-source-lab/vivo-wireless-capture-prepare-audit/repair/parent-review.json",
+          "vivoFailedPreflightClosed": ".checks/proxy-research-20261111/stable-source-lab/vivo-wireless-capture-prepare-audit/repair/parent-failed-preflight-session-close.json",
+          "iphoneScroll": ".checks/proxy-research-20261111/stable-source-lab/iphone-scroll-hit-zero-current-audit/implementation/parent-targeted-acceptance.json",
+          "vivoCurrentTwoCaseRun": ".checks/proxy-research-20261111/stable-source-lab/vivo-wireless-capture-prepare-audit/repair/reverse-route-upstream-implementation/parent-sealed-report.json",
+          "vivoCurrentNetworkClose": ".checks/proxy-research-20261111/stable-source-lab/vivo-wireless-capture-prepare-audit/repair/reverse-route-upstream-implementation/parent-network-close.json",
+          "vivoCurrentFixtureRouteClose": ".checks/proxy-research-20261111/stable-source-lab/vivo-wireless-capture-prepare-audit/repair/reverse-route-upstream-implementation/parent-lab-route-close.json",
+          "vivoCurrentRouteReview": ".checks/proxy-research-20261111/stable-source-lab/vivo-wireless-capture-prepare-audit/repair/reverse-route-upstream-implementation/parent-review.json"
+        },
+        "snapshotBoundary": "actualDiscoveryResults及其嵌套历史诊断按原receipt保留；最新目标执行状态见latestWirelessQualificationRound，当前安装不回填旧失败。"
       },
       "agentFeatureParity": {
         "scope": "Preparation, system authorization, capture/Mock, actual coverage, status and normal stop/restore; not visual parity",
@@ -4098,9 +4261,9 @@
           "owned stop and resource restoration"
         ],
         "androidNotification": "platform foreground-service requirement in system preparation, not a separate product feature",
-        "harmonyActualReceipt": ".checks/bilibili-six-device-closeout/harmony-consent-auto-handoff/actual-network-readback-after-authorize.json",
+        "harmonyActualReceipt": ".checks/bilibili-six-device-closeout/harmony-current-native-capture/active-proof/parent-actual-acceptance.json",
         "vivoCurrentRun": "run_4fc420c54613d5073c081595fa198def",
-        "vivoBusinessPending": "source090216 prepared; new definitiona5db both targets complete, all original phases and deterministic checks executed; only explicit reference-dependent visual checks unverified.",
+        "vivoBusinessPending": "历史source090216/definitiona5db两目标三阶段与确定性检查执行收据保留；参考依赖视觉仍unverified，B站70条完整业务未全过。",
         "harmonyCaptureCloseAccepted": true,
         "iosPhysicalExplicitProxy": {
           "authorizedOnce": true,
@@ -4111,8 +4274,11 @@
           "mockMatched": 1,
           "mockResponseBytesSameOriginal": true,
           "normalClose": true,
-          "scope": "manual explicit proxy; all-App WiFi route, not per-App VPN"
-        }
+          "scope": "manual explicit proxy; all-App WiFi route, not per-App VPN",
+          "boundary": "一次性历史manual explicit-proxy实证；不替代当前default system-proxy自动配置/保存回读/恢复验收。"
+        },
+        "iosDeviceVpnRequiredForCurrentGoal": false,
+        "iosPerAppManagedModeBoundary": "尚未采用的研究替代；MDM/managed App是未来按App部署条件，不是当前connection范围Wi-Fi代理的前提。"
       },
       "iosPreparedLifecycleRepair": {
         "sourceReview": ".checks/bilibili-six-device-closeout/ios-prepared-lifecycle-repair/parent-review.json",
@@ -4198,27 +4364,2044 @@
         "ios-phone": ".checks/bilibili-six-device-closeout/udp-setup-runtime/ios-phone-prepare.json",
         "ios-sim": ".checks/bilibili-six-device-closeout/udp-setup-runtime/ios-sim-prepare.json",
         "vivo": ".checks/bilibili-six-device-closeout/udp-setup-runtime/vivo-preparations-after-retry.json",
-        "vivoBlocker": "resolved after actual phone installation confirmation; current source090216 successfully prepared"
+        "vivoBlocker": "历史prepare_084761 needs_attention与原请求unknown保留；原session360921013晚到系统终态Session installed且APK hash匹配，未据此宣称native准备完成。当前用户仅授权模拟器，不再操作真机。"
       },
       "latestInstalledCandidate": {
-        "stage": "installed_ongoing_current_device_acceptance",
-        "buildId": "d77f9589fa5045f6b7f7194d32a3b6c9",
-        "sourceTreeSha256": "d7162d326e21986bd591f26e007f9a1759df69fe730281823825543770cb76d1",
-        "runtimeId": "runtime_0a88e73641d19ad24704062e57375eae",
-        "installationId": "install_e9728f0c321c65684729396e9ed762fc",
-        "buildReceipt": ".checks/bilibili-six-device-closeout/provider-diagnostics-runtime/build-receipt.json",
-        "studioReceipt": ".checks/bilibili-six-device-closeout/provider-diagnostics-studio/build-receipt.json",
-        "boundary": "current diagnostics runtime installed; six-target preparation and original Lab/Mock regression in progress, not complete product acceptance"
-      }
+        "buildId": "9295ee3f33a94f7c94556925fa7a0d56",
+        "sourceTreeSha256": "e4b7f4793489dad80d56498c23b1b6677668dc190e0d83c75eeec9ee1b833172",
+        "schemaHash": "cb5e91d2560ab0e18f0216f4fc600d8f8c373dfb407fb838176b52f8bc75302b",
+        "runtimeId": "runtime_e0ab2f6dfe6db9b916b1e65c06801a58",
+        "installationReceipt": ".checks/proxy-research-20261111/pinned-control-lifecycle-install.json",
+        "buildReceipt": ".checks/proxy-research-20261111/pinned-control-lifecycle-runtime/build-receipt.json",
+        "parentReview": ".checks/proxy-research-20261111/pinned-control-lifecycle-runtime/parent-review.json",
+        "runtimeReceipt": ".checks/proxy-research-20261111/pinned-lifecycle-resume-engine-recover.json",
+        "initialRuntimeReceipt": ".checks/proxy-research-20261111/pinned-control-lifecycle-engine-start.json",
+        "storeId": "store_b530fa308d94b2ea08d714c137c29ffd",
+        "studio": {
+          "studioReceipt": ".checks/proxy-research-20261111/pinned-control-lifecycle-studio/build-receipt.json",
+          "installedReceipt": ".checks/proxy-research-20261111/pinned-control-lifecycle-install.json",
+          "studioStartedByInstaller": false,
+          "extensionActivatedByInstaller": false
+        },
+        "actualFullSixTargetAccepted": false,
+        "boundary": "9295同源Engine/CLI/Studio已正式安装；用户暂停期间Engine真实退出后，经engine recover恢复同一Store及已安装payload，新runtime不是原runtime继续存活。原报告归属与结果不改写，当前准备完成/程序ready不等价业务或抓包通过。"
+      },
+      "imageReferenceRoles": {
+        "userCorrection": "Bug screenshots and old Excel attachments are problem evidence, not normal golden; retain legitimate visual regression comparisons",
+        "audit": ".checks/bilibili-six-device-closeout/visual-parameter-repair/image-role-audit/report.md",
+        "oldRepositoryComparisonSites": 505,
+        "searchComparisonSites": 73,
+        "templateImages": 26,
+        "baselineFilesPresentInAuditedCheckout": 0,
+        "baselineApprovalInferred": false,
+        "currentRow69Revision": ".checks/bilibili-six-device-closeout/visual-parameter-repair/row69-current-version/receipt.json",
+        "oldReferenceComparisonsGloballyDisabled": false,
+        "row69V2ProvesOriginalBug": false
+      },
+      "pendingSourceDelivery": {
+        "state": "app_proxy_installed_first_configure_failed_followup_in_progress",
+        "installed": true,
+        "runtimeAccepted": false,
+        "schemaHash": "3b227a1907591b33dba15cf3c212df5bac2d48b97da0dc45f7a4e671b13f4e0e",
+        "scope": "完成B与多入口registry集成父审、匹配打包及换装；先Lab验证实时Mock切换、来源并发隔离和正常关闭，再继续六端与B站业务。过时读取和死字段直接删除，不为旧记录新增兼容或接续。",
+        "receipt": ".checks/proxy-research-20261111/startup-inventory-runtime/macos-scoped-app-proxy-repair/actual-configure-receipt.json"
+      },
+      "harmonySimulatorUserProxyRestore": {
+        "state": "superseded_unselected_toolbar_route_not_current_goal_gate",
+        "implemented": false,
+        "runtimeAccepted": false,
+        "required": "原官方toolbar live读取/Apply/restore属于未采用路线，历史未实现事实保留；当前选定VM宿主来源须以原Lab请求、实际VM范围、TLS/Mock及source退役验收。",
+        "backendAndPermissionState": "Initial public AX read-only probe completed using preexisting Accessibility trust; same-PID focused window exposes 16 toolbar elements. Actual proxy pane and complete applied original configuration remain unobserved; no live full-state backend or writer implemented.",
+        "designReview": ".checks/proxy-research-20261111/agent-functional-closeout/current-functional-audit/emulator-control-decision.md",
+        "publicAXCapabilityProbe": {
+          "receipt": ".checks/proxy-research-20261111/agent-functional-closeout/hmsim-public-ax-capability/parent-capability-review.json",
+          "preexistingTrust": true,
+          "windowEnumerationCount": 0,
+          "samePIDFocusedWindowReadable": true,
+          "focusedWindowElementCount": 16,
+          "proxyPaneOrOriginalAppliedStateObserved": false,
+          "writerImplemented": false,
+          "boundary": "只读初始探测已完成，未改设置；不是仍缺probe权限。当前代理面板尚未观察，CUA不能选择该独立可执行文件；不能据部分AX可读宣称自动代理事务实现。"
+        }
+      },
+      "harmonyCurrentNativeCaptureAcceptance": {
+        "receipt": ".checks/bilibili-six-device-closeout/harmony-current-native-capture/active-proof/parent-actual-acceptance.json",
+        "sessionId": "net_857912334521cb11cfdcbb2b5ddf2ec3",
+        "app": "yylx.danmaku.bili",
+        "httpsHttp200Samples": 5,
+        "singleOriginalStopRequestId": "capture_stop_175f546afd323199aef52c9b44f8ab21",
+        "closed": true,
+        "tunClosed": true,
+        "producersRetired": true,
+        "eventAfter": "19",
+        "eventHigh": "19",
+        "restoreVerified": true,
+        "boundary": "Actual connection capture and HTTPS HTTP200 samples; no claim of UID-level attribution or complete Bilibili business acceptance."
+      },
+      "androidOriginalNetworkCleanup": {
+        "runId": "run_1ad65b1054a6f91c56c626aca74c31da",
+        "sessionId": "net_33cb8f2124608e3b9f9a462fa23eaeb6",
+        "networkCloseReceipt": ".checks/bilibili-six-device-closeout/business-current-v2/android-sim-all27-current/original-network-close-after-stop-proof.json",
+        "networkClosed": true,
+        "nativeCaptureReceipt": ".checks/bilibili-six-device-closeout/business-current-v2/android-sim-all27-current/android_capture_e67c5d6f00de3d43197707db531adc22-readonly.json",
+        "captureId": "android_capture_e67c5d6f00de3d43197707db531adc22",
+        "originalStopRequestId": "capture_close_51cf499af340e6acade976cf37bce371",
+        "tunClosed": true,
+        "producersRetired": true,
+        "eventAfter": "173",
+        "eventHigh": "173",
+        "cancelReceipt": ".checks/bilibili-six-device-closeout/business-current-v2/android-sim-all27-current/run-cancel-after-network-close.json",
+        "cancelRequested": true,
+        "cancelReceiptLifecycle": "stopping",
+        "boundary": "旧net33cb关闭及原Stop证明与新业务Run资源分开；正式cancel回执记录stopping，不把该请求或原报告改写成全部业务/资源已成功。"
+      },
+      "androidAlignedAPKPreparation": {
+        "candidateBuildId": "aab29929a85c4fcd9f11fd514d0ab12c",
+        "apkSha256": "5c0214f9fc959486c2772f78601d23f38001fdc9b18a8f4c35b091b07c28a678",
+        "nativeSourceHash": "9cb5da50f0c04243a16d0b112e8c56ec9d3fc49c37feff553d9a1cf84b010072",
+        "preparationId": "prepare_d0cfa0f27d9c73205a77adc561dfc5eb",
+        "deviceId": "device_ce0cbb1edffb83388912507e538eb99a",
+        "sessionId": "f9cdcc287bda49fe9fa4f9021b02c988",
+        "receipt": ".checks/bilibili-six-device-closeout/business-current-v2/android-sim-aligned-package/prepare.json",
+        "preparedBeforeCurrentBusinessRun": true,
+        "boundary": "同native source的新APK实际准备收据，不代替之后ACK/观察可靠性、27项业务或结束资源验收。"
+      },
+      "androidSimulatorCurrentBusinessRun": {
+        "runId": "run_d8e1160069d9f3b62fc08510e0cac769",
+        "definitionHash": "ba457c32747c4e596332772ad8a2a409c0be96ef010fe22e91e08acdde28038d",
+        "apkSha256": "5c0214f9fc959486c2772f78601d23f38001fdc9b18a8f4c35b091b07c28a678",
+        "pass": 3,
+        "undetermined": 1,
+        "notExecuted": 23,
+        "total": 27,
+        "runLifecycle": "finished",
+        "cancelRequested": true,
+        "receipt": ".checks/bilibili-six-device-closeout/business-current-v2/android-sim-visual-expression-current/after-cancel-run-details.json",
+        "nonpassAttemptId": "attempt_d9b80e8104d1bcc151281be2a2651688",
+        "nonpassCode": "OBSERVATION_CONNECTION_INTERRUPTED",
+        "transportObservation": "原ADB service ACK读取超时；随后同prep/session/boot自动更换连接代际，独立新service ACK读回30ms成功。未执行额外adb reconnect。",
+        "boundary": "原Run仍3pass/1undetermined/23not_started，原OBSERVATION_CONNECTION_INTERRUPTED和evidenceComplete=false保留；唯一授权正常重启后原capture/endpoint/route正式closed、hold released、binding closed、原network ended。原report/native结果/游标/Stop intent未改；新准备或网络ready不改原业务结果。",
+        "latestOriginalStopObservation": {
+          "receipt": ".checks/bilibili-six-device-closeout/business-current-v2/android-sim-visual-expression-current/post-reattach-original-stop-status-readonly.json",
+          "nativeState": "active",
+          "originalStopOperationObserved": false,
+          "operationAbsenceIsNonDispatchProof": false,
+          "tunClosed": false,
+          "producersRetired": false,
+          "eventAfter": "25",
+          "eventHigh": "3176",
+          "errorCode": "ANDROID_CAPTURE_JOURNAL_UNCONFIRMED",
+          "boundary": "这是原接回时的有界读取：source active且原Stop无可确认admission，不能重发；随后host已关闭的状态按最新源准备审计追溯，旧active回执不表示当前仍活或已死。"
+        },
+        "recoveryPlan": {
+          "receipt": ".checks/bilibili-six-device-closeout/business-current-v2/android-sim-visual-expression-current/controlled-boot-retirement-plan.json",
+          "parentSourceAudit": ".checks/bilibili-six-device-closeout/business-current-v2/android-sim-visual-expression-current/post-reattach-bounded-source-audit.json",
+          "formalCallPlan": ".checks/bilibili-six-device-closeout/business-current-v2/android-sim-visual-expression-current/post-reboot-formal-cleanup-plan.json",
+          "status": "历史计划已由用户唯一正常重启授权执行并完成有界原资源正式结算；授权已消费，不重放原未知Stop，原业务判定不改。",
+          "originalSealedReportUnchanged": true,
+          "reportBodySHA256": "473ba9e621f602444d6235e1d17a33d47fc4f4c905b1b36f03f65c4f7bf46529",
+          "actualClosureReceipt": ".checks/proxy-research-20261111/startup-inventory-runtime/android-sim-authorized-reboot/actual-closure-acceptance.json"
+        },
+        "latestJournalDiagnostic": {
+          "receipt": ".checks/bilibili-six-device-closeout/business-current-v2/android-sim-visual-expression-current/original-journal-direct-page-parent-review.json",
+          "source": "Original native events read, cursor25→125, 100 events; current Go shape+strict decode and all sequence/hash checks passed",
+          "engineImportProven": false,
+          "originalStopClosed": false,
+          "sealedReportBodySHA256Unchanged": "473ba9e621f602444d6235e1d17a33d47fc4f4c905b1b36f03f65c4f7bf46529"
+        },
+        "stoppedControlProbeRepair": {
+          "state": "installed_parent_reviewed_real_bounded_scenario_passed",
+          "parentReview": ".checks/bilibili-six-device-closeout/business-current-v2/android-sim-visual-expression-current/monitor-stopped-review/parent-implementation-review.json",
+          "source": "engine/internal/authority/monitor.go",
+          "sourceSHA256": "ea7df97df886c59fc3685a23747ea1360eaaf18602d291ee6516693dfe182d9e",
+          "behavior": "复用原执行会话正式closed凭据：停止执行存活探测与周期重连，保留原Agent供独立capture查询；尚无closed凭据时，原连接和会话校验后的stopping/stopped响应也不重连。真正transport恢复不变。",
+          "actualDiagnostic": "原session f9cdcc287bda49fe9fa4f9021b02c988闭合凭据revision9已实读；原会话结束后仍持hold、programready，旧monitor因此反复重连。直接hello亦为stopped且TCP admission4358ms，说明仅加收到stopped的分支不足。",
+          "originalCaptureClosed": false,
+          "runtimeAccepted": true,
+          "concurrentBoundary": "closure提交前已开始的probe仍可能完成一次旧恢复；本修复不声称解决全部连接故障或竞态。",
+          "runtimeAcceptedScope": "鸿蒙模拟器：正常Stop+正式closed+保留manual owner等待监控刷新；同session/connection、不重连，needs_attention；正式关闭owner后reset新会话恢复ready。Android原未知capture不由此结算。",
+          "actualAcceptance": ".checks/proxy-research-20261111/closed-session-monitor-runtime/actual-stopped-session-check/parent-actual-acceptance.json",
+          "installedBuild": "1af5bb4ce33c4418bfa7f2953850a248",
+          "boundary": "该monitor独立修复的原native capture关闭结论仅限当时；本Run后续关闭依actual-closure-acceptance，不改旧实证。"
+        },
+        "closedTransportBinding": {
+          "resourceId": "binding_c3f40c6d4b2a814fd67ff028ce3a7916",
+          "kind": "transport_binding",
+          "status": "closed",
+          "reason": null,
+          "proofRef": "sealed-binding:binding_c3f40c6d4b2a814fd67ff028ce3a7916"
+        },
+        "currentResourceReadback": ".checks/proxy-research-20261111/startup-inventory-runtime/android-sim-authorized-reboot/actual-closure-acceptance.json",
+        "originalReportImmutability": {
+          "receipt": ".checks/proxy-research-20261111/startup-inventory-runtime/android-sim-authorized-reboot/actual-closure-acceptance.json",
+          "sameStoredBody": true,
+          "storedBodySHA256": "473ba9e621f602444d6235e1d17a33d47fc4f4c905b1b36f03f65c4f7bf46529"
+        },
+        "historicalUnclosedResourcesAtOriginalCancel": [
+          {
+            "resourceId": "android_capture_47874f861b7c4e56024eff90d41403ba:vpn",
+            "kind": "android_vpn_capture",
+            "status": "unresolved",
+            "reason": "ANDROID_CAPTURE_NATIVE_UNCONFIRMED",
+            "proofRef": null
+          },
+          {
+            "resourceId": "endpoint_e56596e5e4f8347a5b4d98af88e4f758",
+            "kind": "network_endpoint",
+            "status": "unresolved",
+            "reason": "host transport stopped; attempt route closure and client retirement still require proof",
+            "proofRef": null
+          },
+          {
+            "resourceId": "route_2dee24a85f13b2b268ebb39948fef5f7:route",
+            "kind": "proxy_route",
+            "status": "unresolved",
+            "reason": "PROXY_ENDPOINT_HOST_INTERRUPTED",
+            "proofRef": "adb-reverse-ready:ea34bfd324b2799db1b720d79600c8abc20166bf54424631bc99ce2b9b340e53"
+          }
+        ],
+        "unclosedResources": [],
+        "closedResources": [
+          {
+            "kind": "closure",
+            "id": "android_capture_47874f861b7c4e56024eff90d41403ba:vpn",
+            "status": "closed",
+            "proofRef": "kernel-boot-retirement:device_ce0cbb1edffb83388912507e538eb99a:prepare_d0cfa0f27d9c73205a77adc561dfc5eb:f9cdcc287bda49fe9fa4f9021b02c988:capture:android_capture_47874f861b7c4e56024eff90d41403ba:capture_generation_a2a0ffee8fce723cbd312cf81d1861d9"
+          },
+          {
+            "kind": "closure",
+            "id": "endpoint_e56596e5e4f8347a5b4d98af88e4f758",
+            "status": "closed",
+            "proofRef": "host-restarted-endpoint-closed:endpoint_e56596e5e4f8347a5b4d98af88e4f758:sealed-binding:binding_c3f40c6d4b2a814fd67ff028ce3a7916:kernel-boot-retirement:device_ce0cbb1edffb83388912507e538eb99a:prepare_d0cfa0f27d9c73205a77adc561dfc5eb:f9cdcc287bda49fe9fa4f9021b02c988:capture:android_capture_47874f861b7c4e56024eff90d41403ba:capture_generation_a2a0ffee8fce723cbd312cf81d1861d9:adb-reverse-absent-readonly:ea34bfd324b2799db1b720d79600c8abc20166bf54424631bc99ce2b9b340e53"
+          },
+          {
+            "kind": "closure",
+            "id": "route_2dee24a85f13b2b268ebb39948fef5f7:route",
+            "status": "closed",
+            "proofRef": "adb-reverse-absent-readonly:ea34bfd324b2799db1b720d79600c8abc20166bf54424631bc99ce2b9b340e53"
+          },
+          {
+            "kind": "hold",
+            "id": "hold_8fe67177c45c223d5016c89272200a42",
+            "state": "released",
+            "holdId": "hold_8fe67177c45c223d5016c89272200a42"
+          }
+        ],
+        "historicalFormalCleanupAfterMonitorRepair": {
+          "receipt": ".checks/proxy-research-20261111/closed-session-monitor-runtime/original-run-formal-cleanup-dispatched.stderr",
+          "readback": ".checks/proxy-research-20261111/closed-session-monitor-runtime/after-original-cleanup-readonly.json",
+          "sealedReportProof": ".checks/proxy-research-20261111/closed-session-monitor-runtime/original-report-immutability-readonly.json",
+          "result": "RUN_DEVICE_RESOURCES_UNRESOLVED",
+          "eventAfter": "25",
+          "eventHigh": "18583",
+          "remainingRequiredResources": 3,
+          "transportBindingNowClosed": true,
+          "originalReportBodyUnchanged": true,
+          "boundary": "仅binding已正式closed；VPN、endpoint、route仍未结算。原Stop无新admission，未重放未知操作。"
+        },
+        "latestFormalCleanup": {
+          "receipt": ".checks/proxy-research-20261111/startup-inventory-runtime/android-sim-authorized-reboot/actual-closure-acceptance.json",
+          "remainingRequiredResources": 0,
+          "captureClosed": true,
+          "endpointClosed": true,
+          "routeClosed": true,
+          "holdState": "released",
+          "bindingState": "closed",
+          "networkState": "ended",
+          "originalReportBodyUnchanged": true,
+          "reportBodySHA256": "473ba9e621f602444d6235e1d17a33d47fc4f4c905b1b36f03f65c4f7bf46529",
+          "proofBasis": "原内核boot retirement + 原binding sealed + 原route mapping absent；不伪造原native Stop完成。"
+        }
+      },
+      "originalBusinessExecutionMap": ".checks/bilibili-six-device-closeout/original70-current-dependency-map/manifest.json",
+      "androidSearchNavigationCollection": {
+        "parentReview": ".checks/bilibili-six-device-closeout/original70-current-dependency-map/load16-navigation-review/parent-review.json",
+        "business27Definition": "33be25756f85d55c23ce2cd019b84185b0ef287d0b2d8280604649404c3a2999",
+        "load16Definition": "36417b5a642ce4c11c7fbea84a4ac296da2539552d639b308359134e89d9173e",
+        "scope": "已证实际普通结果/查询胶囊/My/启动页导航与业务作者共用；27业务体/16加载体/注册/原检查/预算保留，父审和正式collect通过",
+        "actualDeviceAcceptance": false,
+        "limit": "原70依赖表是修复前有界快照；新导航不改变原业务要求。LOAD16原Compose-only提交体未改，不能宣称native AB业务通过。"
+      },
+      "nativeSourcePreparationLifetimeRepair": {
+        "state": "installed_original_source_read_accepted_original_resources_formally_closed",
+        "audit": ".checks/proxy-research-20261111/native-source-preparation-lifetime-audit/audit.json",
+        "preparationId": "prepare_d0cfa0f27d9c73205a77adc561dfc5eb",
+        "preparationState": "resources_closed",
+        "oldHostTransport": "closed",
+        "remoteCaptureState": "closed_by_kernel_boot_retirement",
+        "finding": "ad010原私有源读取实证按原收据保留；e4fa安装后以唯一授权正常重启的原boot retirement、sealed binding及原route absent正式结算原资源，旧prepare resources_closed。原native结果/游标/Stop intent与报告未改，不据此外推全部生命周期路径验收。",
+        "parentImplementationReviewPending": false,
+        "delivered": true,
+        "deviceAccepted": false,
+        "parentReview": ".checks/proxy-research-20261111/native-source-preparation-lifetime-audit/repair/parent-review.json",
+        "sourcePatchSHA256": "5874b0a54295dfc5fe0c88521bd5bfcfe5ec3a3751cc08a4170f7f5da5b0df2b",
+        "installedBuildId": "e4fa3ab46cd54125b18a89cf4dba0eb3",
+        "originalSourceReadAccepted": true,
+        "sourceReadReceipt": ".checks/proxy-research-20261111/source-observer-bonjour-runtime/actual-original-source-import.json",
+        "originalResourceCleanupAccepted": true,
+        "cleanupReceipt": ".checks/proxy-research-20261111/startup-inventory-runtime/android-sim-authorized-reboot/actual-closure-acceptance.json"
+      },
+      "currentDeviceInventory": {
+        "receipt": ".checks/proxy-research-20261111/native-source-preparation-lifetime-audit/current-device-refresh.json",
+        "boundary": "混合时间收据快照：Android prepare990bf早先ready，后续needs_attention并有原hold待结算；其他目标仍保留原收据，不表示035883换装后当前可执行。当前仅模拟器操作，真机暂停。",
+        "targets": [
+          {
+            "deviceId": "device_ce0cbb1edffb83388912507e538eb99a",
+            "platform": "android",
+            "kind": "simulator",
+            "preparationId": "prepare_990bf7d731dd7cdcdd04c0393fb2556a",
+            "carrierKinds": [
+              "local"
+            ],
+            "preparationState": "needs_attention",
+            "receipt": ".checks/proxy-research-20261111/startup-inventory-runtime/android-sim-authorized-reboot/current-agent-prepare-after-old-close.json",
+            "historicalControlAtReady": {
+              "status": "connected",
+              "checkedAt": "2026-11-13T03:35:17.076654Z",
+              "basis": "native preparation verified this executor and pinned control connection",
+              "sessionId": "646544fc7a284dcca3fd20a32e50fab2"
+            },
+            "historicalFencedAtReady": false,
+            "latestPreparationReceipt": ".checks/proxy-research-20261111/startup-inventory-runtime/android-sim-business-current/preparation-after-new-runtime-readonly.json"
+          },
+          {
+            "deviceId": "device_9da4fd6bd4434fa2040f35a7883900c3",
+            "platform": "harmony",
+            "kind": "simulator",
+            "fenced": false,
+            "control": "connected",
+            "preparationId": "prepare_1f5d99bb9d737f9c9e862395dfcee65a",
+            "carrierKinds": [
+              "network"
+            ],
+            "receipt": ".checks/proxy-research-20261111/startup-inventory-runtime/harmony-sim-reprepare.json"
+          },
+          {
+            "deviceId": "device_602d95d584a15043ba3ee74a5f587807",
+            "platform": "ios",
+            "kind": "simulator",
+            "fenced": false,
+            "control": "connected",
+            "preparationId": "prepare_caad2f0cdb500e6d870f582768726066",
+            "carrierKinds": [
+              "local"
+            ],
+            "receipt": ".checks/proxy-research-20261111/startup-inventory-runtime/ios-sim-reprepare.json"
+          },
+          {
+            "deviceId": "device_3a44c47d72f42ea4547f8200bf8ff768",
+            "platform": "android",
+            "kind": "physical",
+            "control": "needs_attention",
+            "preparationId": "prepare_084761e506c9fb79b9b5c03d26143c0b",
+            "carrierKinds": [
+              "usb"
+            ],
+            "parentConfirmedUSBRestored": true,
+            "wirelessEndpoint": "192.168.1.4:44509",
+            "wirelessState": "offline",
+            "receipt": ".checks/proxy-research-20261111/startup-inventory-runtime/vivo-current-preparations.json",
+            "preparationState": "needs_attention"
+          },
+          {
+            "deviceId": "device_d164035c95da576f8faacd8e2494280a",
+            "platform": "harmony",
+            "kind": "physical",
+            "fenced": false,
+            "control": "connected",
+            "preparationId": "prepare_3c4bb7c4daf4d4e8a72fdd0a4e68558c",
+            "carrierKinds": [
+              "usb"
+            ],
+            "receipt": ".checks/proxy-research-20261111/startup-inventory-runtime/harmony-phone-reprepare.json"
+          },
+          {
+            "deviceId": "device_437fdd25860412bcf48d4833f5923f4b",
+            "platform": "ios",
+            "kind": "physical",
+            "fenced": false,
+            "control": "needs_attention",
+            "preparationId": null,
+            "carrierKinds": [
+              "wifi"
+            ]
+          }
+        ],
+        "currentPreparedReadback": ".checks/proxy-research-20261111/startup-inventory-runtime/"
+      },
+      "currentStartupImportFinding": {
+        "receipt": ".checks/proxy-research-20261111/startup-inventory-runtime/actual-startup-inventory-acceptance.json",
+        "originalSourceReadAccepted": true,
+        "oldReportUnchangedReceipt": ".checks/proxy-research-20261111/source-observer-bonjour-runtime/original-report-immutability-readonly.json",
+        "startupDelayMs": 1454.146708,
+        "startupInventoryRepair": "installed_parent_reviewed_single_actual_startup_accepted",
+        "correctionInstalled": true,
+        "previousStartupReceipt": ".checks/proxy-research-20261111/source-observer-bonjour-runtime/actual-original-source-import.json",
+        "previousStartupDelayMs": 258600.434459,
+        "androidRecoveryPhaseMs": 61.396875,
+        "installedBuildId": "9dbc7eb50a5d41dab5e8548e6066476a",
+        "runtimeId": "runtime_7afe869ddadb75d31470d8d136e64b13",
+        "sameOriginalCaptureRecordAndRevision": true,
+        "captureRevision": 286,
+        "originalReportBodySHA256": "473ba9e621f602444d6235e1d17a33d47fc4f4c905b1b36f03f65c4f7bf46529",
+        "originalReportUnchanged": true,
+        "originalRemoteResourcesClosed": false,
+        "boundary": "历史9dbc单次实际启动：1454.146708ms、Android recovery61.396875ms；当时原capture/report不变且资源尚未闭合。该收据不代表当前035883启动性能；后续正式原资源关闭另见actual-closure-acceptance。"
+      },
+      "currentPreparedBiliReadback": {
+        "buildId": "9dbc7eb50a5d41dab5e8548e6066476a",
+        "targets": [
+          {
+            "target": "ios-sim",
+            "deviceId": "device_602d95d584a15043ba3ee74a5f587807",
+            "preparationId": "prepare_caad2f0cdb500e6d870f582768726066",
+            "preparationState": "completed",
+            "preparationReceipt": ".checks/proxy-research-20261111/startup-inventory-runtime/ios-sim-reprepare.json",
+            "sessionId": "F5D9BCDF677446ABAE8E3BF4B25F560C",
+            "launchState": "settled_ok",
+            "launchOperationId": "app_51c2bfa5e95acc4bca13caa63348b231",
+            "launchReceipt": ".checks/proxy-research-20261111/startup-inventory-runtime/ios-sim-actual-bili-launch.json",
+            "combinedState": "rejected_twice",
+            "combinedErrorCode": "OBSERVATION_CAPTURE_CHANGED",
+            "combinedReason": "XCTest screenshot AX content changed",
+            "combinedUnknown": false,
+            "combinedReasonReceipt": ".checks/proxy-research-20261111/startup-inventory-runtime/ios-sim-fixed-capture-invalidation-reasons.json",
+            "treeOnlyState": "complete",
+            "treeOnlyReceipt": ".checks/proxy-research-20261111/startup-inventory-runtime/ios-sim-tree-only-observation.json",
+            "treeOnlyObsId": "obs_72f2c44b34b9df625c7225304b392e86",
+            "combinedAccepted": false
+          },
+          {
+            "target": "harmony-sim",
+            "deviceId": "device_9da4fd6bd4434fa2040f35a7883900c3",
+            "preparationId": "prepare_1f5d99bb9d737f9c9e862395dfcee65a",
+            "preparationState": "completed",
+            "preparationReceipt": ".checks/proxy-research-20261111/startup-inventory-runtime/harmony-sim-reprepare.json",
+            "sessionId": "39509044-f236-43d7-8095-8f2d77256c4f",
+            "launchState": "settled_ok",
+            "launchOperationId": "app_36fe75d0c5e45c1773819dc23fb0bda2",
+            "launchReceipt": ".checks/proxy-research-20261111/startup-inventory-runtime/harmony-sim-actual-bili-launch.json",
+            "combinedState": "complete",
+            "combinedAccepted": true,
+            "combinedObsId": "obs_3a9ff5c3059de06a061a2ea684fec88a",
+            "combinedReceipt": ".checks/proxy-research-20261111/startup-inventory-runtime/harmony-sim-actual-bili-observation.json"
+          },
+          {
+            "target": "harmony-phone",
+            "deviceId": "device_d164035c95da576f8faacd8e2494280a",
+            "preparationId": "prepare_3c4bb7c4daf4d4e8a72fdd0a4e68558c",
+            "preparationState": "completed",
+            "preparationReceipt": ".checks/proxy-research-20261111/startup-inventory-runtime/harmony-phone-reprepare.json",
+            "sessionId": "65adc2e8-cac4-4d2a-ae6e-e3baf9e2f599",
+            "launchState": "settled_ok",
+            "launchOperationId": "app_8666eb032dc768bb473286ed85a91b53",
+            "launchReceipt": ".checks/proxy-research-20261111/startup-inventory-runtime/harmony-phone-actual-bili-launch.json",
+            "combinedState": "complete",
+            "combinedAccepted": true,
+            "combinedObsId": "obs_f22754254798a1949130268e6864041c",
+            "combinedReceipt": ".checks/proxy-research-20261111/startup-inventory-runtime/harmony-phone-actual-bili-observation.json"
+          }
+        ],
+        "boundary": "历史9dbc三次原launch及观察收据：H两端combined完整，iOS两次拒绝、tree-only完整。换装后不作为当前可执行状态或035883验收；无新增业务、TLS/Mock/70格或全Lab通过结论。"
+      },
+      "androidSimulatorCurrentNetworkPreparation": {
+        "sessionId": "net_eb8c56ad90c2e8b35be11157072debac",
+        "state": "active",
+        "captureState": "ready",
+        "receipt": ".checks/proxy-research-20261111/startup-inventory-runtime/android-sim-business-current/network-prepare-business27.json",
+        "authorizationState": "authorized_run_sealed_cancel_requested",
+        "businessAccepted": false,
+        "boundary": "原capture ready后已正式authorize并执行27项回归；新run5c99现已封存cancel，5整项pass、1作者窗口错误、1ADB握手中断、20未执行，新hold70a unresolved，不是业务全过。",
+        "runId": "run_5c99f25411c081ab336b2a3159cc6844",
+        "definitionHash": "33be25756f85d55c23ce2cd019b84185b0ef287d0b2d8280604649404c3a2999",
+        "runStartReceipt": ".checks/proxy-research-20261111/startup-inventory-runtime/android-sim-business-current/run-start-frozen.json",
+        "runLifecycle": "finished",
+        "sealedAt": "2026-11-13T03:56:21.075618Z",
+        "cancelRequested": true
+      },
+      "androidSimulatorAuthorizedReboot": {
+        "receipt": ".checks/proxy-research-20261111/startup-inventory-runtime/android-sim-authorized-reboot/reboot-dispatch.json",
+        "authorizationScope": "one normal reboot of emulator-5584 only",
+        "dispatches": 1,
+        "authorizationConsumed": true,
+        "retainedConfiguration": {
+          "memoryGB": 8,
+          "gpu": "host",
+          "dataRetained": true
+        },
+        "boundary": "唯一授权已消费，不包含追加重启、重置、真机或未知输入重放。"
+      },
+      "androidSimulatorCurrentRegressionRun": {
+        "runId": "run_5c99f25411c081ab336b2a3159cc6844",
+        "definitionHash": "33be25756f85d55c23ce2cd019b84185b0ef287d0b2d8280604649404c3a2999",
+        "pass": 5,
+        "authorError": 1,
+        "interrupted": 1,
+        "notExecuted": 20,
+        "total": 27,
+        "runLifecycle": "finished",
+        "sealedAt": "2026-11-13T03:56:21.075618Z",
+        "cancelRequested": true,
+        "verdict": {
+          "headline": "undetermined",
+          "exitCode": 2,
+          "reasons": [
+            "author_execution_not_completed",
+            "unsettled_input_or_critical_resource",
+            "run_critical_cleanup_unresolved"
+          ],
+          "flags": [
+            "cleanup_incomplete",
+            "cancelled"
+          ]
+        },
+        "receipt": ".checks/proxy-research-20261111/startup-inventory-runtime/android-sim-business-current/run-after-formal-cancel.json",
+        "laterCleanupReceipt": ".checks/proxy-research-20261111/startup-inventory-runtime/android-sim-business-current/run-after-sealed-resource-close.json",
+        "sourceDiagnostic": ".checks/proxy-research-20261111/startup-inventory-runtime/android-sim-business-current/native-runtime-disconnect-audit.json",
+        "unresolvedHold": {
+          "resourceId": "hold_70a3e9eb3c4c58b7c56e2ead87268212",
+          "status": "unresolved",
+          "receipt": ".checks/proxy-research-20261111/startup-inventory-runtime/android-sim-business-current/closure-after-new-runtime-readonly.json"
+        },
+        "boundary": "5项整项pass；原作者错误为窗口完整性不足，原中断为ADB smart-socket握手读取timeout及既有reattach失败。已封存cancel，原报告不改，20项未执行；hold须原来源正式结算，不能以旧d8e闭合覆盖。"
+      },
+      "vivoWirelessOriginalLabNetwork": {
+        "runtimeId": "runtime_38fcdae802edb21a77c3377549bc2813",
+        "buildId": "2916c7a5f8af4aed860e62e17657f9ba",
+        "sourceTreeSha256": "916119c10b67def3a80a6e0fc52dafa4e01899e37ad6bbe0a0dd23c000e13d8b",
+        "runId": "run_a4c4ac11dee15f571669220533246021",
+        "kind": "draft",
+        "definitionHash": "6f272fbdb0c2810752c61d1fb624ce8a6728b5b4065c96360222eca632f796bc",
+        "deviceId": "device_47f00dd70d53ced521ee9c6524380d47",
+        "nativeSession": "929f356abff84f4aa0763c5517bde931",
+        "preparationId": "prepare_65f52e8d4b0b48a64b792c8f975a7679",
+        "debugTarget": "192.168.1.4:37593",
+        "originalCollectedManifestEqual": true,
+        "onlyTwoOriginalCasesSelected": true,
+        "attempts": [
+          {
+            "attemptId": "attempt_021101fa51f5e998ab7773d68333ee97",
+            "testId": "7e8a6bf22cf65616e66c96d0c170ec41",
+            "verdict": "pass",
+            "checks": {
+              "backend": "pass",
+              "rest": "pass",
+              "sse": "pass",
+              "ws": "pass"
+            },
+            "requiredResourcesClosed": 12
+          },
+          {
+            "attemptId": "attempt_bd103857b4e811b65757df9b9b6f17ef",
+            "testId": "2abba59d59f8a3c291d137f833853294",
+            "verdict": "pass",
+            "checks": {
+              "backend": "pass",
+              "badge": "pass",
+              "calls": "pass",
+              "window": "pass"
+            },
+            "requiredResourcesClosed": 31
+          }
+        ],
+        "requiredChecksPassed": 8,
+        "nativeInputsSettledOk": 21,
+        "requiredAttemptAndRunResourcesClosed": 46,
+        "networkSessionId": "net_85e35e6a5ecf972bce6345252eb8132b",
+        "networkClosed": true,
+        "fixtureRouteId": "lab-route-da4068b06c6d410e88261982bc1876d7",
+        "fixtureRouteClosed": true,
+        "rawReport": ".checks/proxy-research-20261111/stable-source-lab/vivo-wireless-capture-prepare-audit/repair/reverse-route-upstream-implementation/parent-sealed-report.json",
+        "networkCloseReceipt": ".checks/proxy-research-20261111/stable-source-lab/vivo-wireless-capture-prepare-audit/repair/reverse-route-upstream-implementation/parent-network-close.json",
+        "fixtureRouteCloseReceipt": ".checks/proxy-research-20261111/stable-source-lab/vivo-wireless-capture-prepare-audit/repair/reverse-route-upstream-implementation/parent-lab-route-close.json",
+        "flowReceipt": ".checks/proxy-research-20261111/stable-source-lab/vivo-wireless-capture-prepare-audit/repair/reverse-route-upstream-implementation/parent-actual-flows.json",
+        "ownedUpstreamEvents": ".checks/proxy-research-20261111/stable-source-lab/vivo-wireless-capture-prepare-audit/repair/reverse-route-upstream-implementation/parent-actual-owned-upstream-events.json",
+        "parentReview": ".checks/proxy-research-20261111/stable-source-lab/vivo-wireless-capture-prepare-audit/repair/reverse-route-upstream-implementation/parent-review.json",
+        "parentAcceptance": ".checks/proxy-research-20261111/stable-source-lab/vivo-wireless-capture-prepare-audit/repair/reverse-route-upstream-implementation/parent-actual-acceptance.json",
+        "limits": [
+          "Original failed three-case run retained; H2 not repaired or accepted.",
+          "Only current Vivo wireless original REST/WS/SSE and profile Mock cases accepted.",
+          "No general HTTPS, six-target, whole-Goal or production release claim.",
+          "Studio remains installed old25b and closed; new UI candidate not installed."
+        ],
+        "previousThreeCaseRun": {
+          "runId": "run_7bc8cdeb780fb364c13897f5520416d2",
+          "sealedAt": "2026-11-13T18:23:53.386755Z",
+          "report": ".checks/proxy-research-20261111/stable-source-lab/vivo-wireless-capture-prepare-audit/repair/parent-wireless-three-cases-sealed-report.json",
+          "reportSha256": "620cf436199575b30ebc446fd8e46e5a5dd27adac16124ae6c28104b7fd11472",
+          "attempts": [
+            {
+              "attemptId": "attempt_6dba0cbd664dfa9f6aba287d208aabc6",
+              "testId": "7e8a6bf22cf65616e66c96d0c170ec41",
+              "verdict": "fail",
+              "checks": {
+                "backend": "fail",
+                "rest": "fail",
+                "sse": "fail",
+                "ws": "fail"
+              }
+            },
+            {
+              "attemptId": "attempt_8f8cfa7815686730589472dbbe54fd86",
+              "testId": "02c2e0abe37d1766ddf36cf05bffd982",
+              "verdict": "fail",
+              "checks": {
+                "backend": "fail",
+                "grpc": "fail",
+                "h2": "fail"
+              }
+            },
+            {
+              "attemptId": "attempt_6ff7f4ac58b024a7113a08215c2b576d",
+              "testId": "2abba59d59f8a3c291d137f833853294",
+              "verdict": "undetermined",
+              "checks": {
+                "backend": "not_run",
+                "badge": "not_run",
+                "calls": "not_run",
+                "window": "not_run"
+              }
+            }
+          ],
+          "historicalResultUnchanged": true
+        }
+      },
+      "h2CleartextPriorKnowledge": {
+        "state": "unresolved",
+        "scope": "cleartext HTTP/2 prior knowledge and associated original Lab gRPC/H2 case",
+        "testId": "02c2e0abe37d1766ddf36cf05bffd982",
+        "originalFailedRun": "run_7bc8cdeb780fb364c13897f5520416d2",
+        "originalReport": ".checks/proxy-research-20261111/stable-source-lab/vivo-wireless-capture-prepare-audit/repair/parent-wireless-three-cases-sealed-report.json",
+        "notSelectedInLatestTwoCaseRun": true,
+        "unsafeProposedAdditionWithdrawn": true,
+        "parentReview": ".checks/proxy-research-20261111/stable-source-lab/vivo-wireless-capture-prepare-audit/repair/reverse-route-upstream-implementation/parent-review.json"
+      },
+      "currentR4BusinessBoundary": "Android original43 cancelled after14 attempts9pass5undetermined and native/control carrier loss;142 inputs settled_ok, original hold/capture closures unresolved. iOS original27 cancelled after6 attempts2undetermined3fail1incomplete;22 inputs settled_ok and session closed. Original70 not accepted. See restart handoff."
     },
     "currentEngineCliCandidate": {
-      "buildId": "25450e305eff45349f230e02074e229b",
-      "sourceTreeSha256": "c34c0c7285893f4209285c3f6868f93c049c5ac0cf9ca148876c483bbde0f048",
-      "runtimeId": "runtime_fcfb445e7d7d762671a71f588a5e30ae",
-      "state": "ready",
-      "installedReceipt": ".checks/bilibili-six-device-closeout/three-platform-wireless-runtime/engine-start.json",
-      "boundary": "Engine/CLI/Studio same built source; actual platform discovery, not wireless pairing/control qualification"
+      "buildId": "4d5b7f6c10e54a7aa5c4b76be47030d4",
+      "sourceTreeSha256": "bea4f52722610368ae128ab83ad3b31d1976e10b8acf57a0a590227ae681cdee",
+      "schemaHash": "b588060f959782f7b5de87390235fc99b0a7886c2c3ff2301258d30ef2920734",
+      "runtimeId": "runtime_8b2833097db18619166ef146161557c9",
+      "storeId": "store_b530fa308d94b2ea08d714c137c29ffd",
+      "buildReceipt": ".checks/proxy-research-20261111/model-headers-sampling-runtime/build-receipt.json",
+      "installationReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/model-headers-sampling-install.stdout",
+      "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/model-headers-sampling-engine-start.json",
+      "studio": {
+        "studioStartedByInstaller": false,
+        "extensionActivatedByInstaller": false,
+        "studioReceipt": ".checks/proxy-research-20261111/model-headers-sampling-studio/build-receipt.json"
+      },
+      "actualFullSixTargetAccepted": false,
+      "boundary": "Same-source Engine/CLI/Studio installed, existing signed capture component reused. Five available devices prepared; Vivo released. Builds and partial current runs do not prove full six-target/business closure."
+    },
+    "currentLabRegression": {
+      "updatedAt": "2026-11-14T20:35:04.810840+00:00",
+      "installedBuildId": "959e9064015f4a17bb69d80f39bd27d7",
+      "completed": [
+        {
+          "name": "vivo-physical",
+          "runId": "run_e379acadc759893cb29aacc937ee8e05",
+          "manifestHash": "4e7405c5cb0f7b29fdb6909cbfa2f786ef1c7fcd8012e81bdfe2f2f1946f05e0",
+          "cases": {
+            "pass": 49,
+            "undetermined": 1
+          },
+          "requiredChecks": {
+            "pass": 150,
+            "not_run": 2
+          },
+          "nativeInputSettlements": {
+            "settled_ok": 382,
+            "rejected_before_effect": 1
+          },
+          "requiredResourceClosures": 307,
+          "routesClosed": true,
+          "evidenceIssues": [],
+          "notPassed": [
+            {
+              "testId": "4f1f938df258896a446496508155fb43",
+              "verdict": "undetermined",
+              "authorFailures": [
+                {
+                  "stage": "body",
+                  "code": "TARGET_NOT_STABLE",
+                  "message": "TARGET_NOT_STABLE"
+                }
+              ],
+              "notPassedChecks": [
+                {
+                  "obligationId": "goal-check-1",
+                  "status": "not_run",
+                  "message": ""
+                },
+                {
+                  "obligationId": "goal-check-2",
+                  "status": "not_run",
+                  "message": ""
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "harmony-simulator",
+          "runId": "run_5b69196ccaf8293f322048be4e0ae401",
+          "manifestHash": "ce698e60334946e65d0e4c2ea43999137c014fc2fcb6dad9ff4d21c013421d29",
+          "cases": {
+            "pass": 49,
+            "undetermined": 1
+          },
+          "requiredChecks": {
+            "pass": 151,
+            "unverified": 1
+          },
+          "nativeInputSettlements": {
+            "settled_ok": 389
+          },
+          "requiredResourceClosures": 307,
+          "routesClosed": true,
+          "evidenceIssues": [],
+          "notPassed": [
+            {
+              "testId": "54a4f961c56748f9d20667ea00fc191a",
+              "verdict": "undetermined",
+              "authorFailures": [],
+              "notPassedChecks": [
+                {
+                  "obligationId": "fresh",
+                  "status": "unverified",
+                  "message": "DOM observation unavailable: HARMONY_WEBVIEW_FOREGROUND_UNCONFIRMED"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "ios-simulator",
+          "runId": "run_dd21087c09860f25a8d5b51f2ec9114d",
+          "manifestHash": "420eba75ffecf39af9fa4b830e411fda658c948a17bb689419ba297978b5342a",
+          "cases": {
+            "undetermined": 1,
+            "pass": 49
+          },
+          "requiredChecks": {
+            "not_run": 3,
+            "pass": 149
+          },
+          "nativeInputSettlements": {
+            "settled_ok": 385,
+            "settled_error": 1
+          },
+          "requiredResourceClosures": 319,
+          "routesClosed": true,
+          "evidenceIssues": [],
+          "notPassed": [
+            {
+              "testId": "49bc9e3520074e84f1634125f7c3567d",
+              "verdict": "undetermined",
+              "authorFailures": [
+                {
+                  "stage": "body",
+                  "code": "TIMEOUT",
+                  "message": "TIMEOUT"
+                }
+              ],
+              "notPassedChecks": [
+                {
+                  "obligationId": "footer",
+                  "status": "not_run",
+                  "message": ""
+                },
+                {
+                  "obligationId": "last",
+                  "status": "not_run",
+                  "message": ""
+                },
+                {
+                  "obligationId": "selected",
+                  "status": "not_run",
+                  "message": ""
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "vivo-model-independent-usb",
+          "runId": "run_b4889a6773a3014abb8cd84da997db01",
+          "manifestHash": "4b39e19f377c5759771189307737acf21b54cae488bf171d80fab52291cd1faf",
+          "cases": {
+            "pass": 1
+          },
+          "requiredChecks": {
+            "pass": 2
+          },
+          "nativeInputSettlements": {
+            "settled_ok": 11
+          },
+          "requiredResourceClosures": 7,
+          "routesClosed": true,
+          "evidenceIssues": [],
+          "notPassed": []
+        },
+        {
+          "name": "harmony-web-lifecycle-independent",
+          "runId": "run_1197256651f8ae33b2cf29716edf4cb0",
+          "manifestHash": "4eae9ed3691ff17b2b6ef4761e3aaaf466445a0224fe0e4b542039cc1696fe85",
+          "cases": {
+            "pass": 1
+          },
+          "requiredChecks": {
+            "pass": 3
+          },
+          "nativeInputSettlements": {
+            "settled_ok": 8
+          },
+          "requiredResourceClosures": 11,
+          "routesClosed": true,
+          "evidenceIssues": [],
+          "notPassed": []
+        }
+      ],
+      "running": [],
+      "boundary": "Each original50 run retains49pass/1undetermined. Vivo original model case and Harmony original Web lifecycle case each passed one fresh independent run with unchanged assertions and all inputs/closures settled. iOS original999 remains timed out at original200s; no whole-three-run pass or full six-target acceptance claim.",
+      "doesNotProveGoalComplete": true,
+      "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-parent-integration/r4-lab50-actual-parent-review.json"
+    },
+    "latestRuntimePreparationAfterUpdate": {
+      "stage": "fresh_ready_preparations_after_pause_and_formal_same_store_recover",
+      "runtimeId": "runtime_e0ab2f6dfe6db9b916b1e65c06801a58",
+      "targets": {
+        "vivo": {
+          "deviceId": "device_b34a12ed70d8cd7024721a71d2fa3bb6",
+          "preparationId": "prepare_f042bffb5ec52595ea9f082700a82bd2",
+          "sessionId": "194870257761442a80911de32cdcfd42",
+          "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-final-vivo-prepare.json",
+          "businessAccepted": false,
+          "installedAgentVersionCode": 39,
+          "oldPreparationId": "prepare_0df07ab7baec7f02588943d1de2e4a4f",
+          "oldPreparationState": "resources_closed",
+          "oldPreparationCloseReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/vivo-original-install-after-human-close.json",
+          "originalInstallUnknownPreserved": true,
+          "programReadinessAtPreparation": "ready"
+        },
+        "harmonyPhysical": {
+          "deviceId": "device_c5d3cc8f7eaf6a091055227546dd1d0b",
+          "preparationId": "prepare_dc5b8ec0aaac64afdecc8380d8db84d6",
+          "sessionId": "afbbca9f-339a-4d06-aa59-ed82a69caeb8",
+          "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-final-harmonyphone-prepare.json",
+          "businessAccepted": false,
+          "installedNativeSourceHash": "285baec74ddabe4636de86bd1d3cff32a10129312feaa5dfbd8dfe89c8bb586b",
+          "nativeSource": "285 signed Agent installed per parent confirmation; actual preparation ready; not business acceptance",
+          "next": "rerun original Harmony network15; no pass inferred from paused capture close",
+          "programReadinessAtPreparation": "ready"
+        },
+        "harmonySimulator": {
+          "deviceId": "device_f83b09701521bdde17cc078243be8ded",
+          "preparationId": "prepare_b87f00fe6679eec683794cf07a820a0a",
+          "sessionId": "701f6cfb-2308-446e-8482-6de60d2632b7",
+          "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-final-harmonysim-prepare.json",
+          "businessAccepted": false,
+          "installedNativeSourceHash": "285baec74ddabe4636de86bd1d3cff32a10129312feaa5dfbd8dfe89c8bb586b",
+          "programReadinessAtPreparation": "ready"
+        }
+      },
+      "boundary": "Only exact current preparation/readiness; original closed resources and unknown installation receipts retain their own results. No business/capture pass inferred."
+    },
+    "generatedPayloadCleanup": {
+      "receipt": ".checks/proxy-research-20261111/generated-payload-cleanup/parent-delete-receipt.json",
+      "deletedGeneratedSubtrees": 38,
+      "observedFreeBytesDelta": 5309706240,
+      "backupMade": false,
+      "originalAuditReceiptsPreserved": true,
+      "currentInstalledAndCandidatePreserved": true,
+      "latestUnusedStudioBundles": {
+        "deletedSupersededBundles": 15,
+        "removedWithdrawnCandidatePayloads": 2,
+        "receiptsAndSourcePreserved": true,
+        "backupsCreated": false,
+        "receipts": [
+          ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/inactive-studio-payload-cleanup/receipt.json",
+          ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/bootstrap-cancel-delivery/withdrawn-payload-cleanup.json"
+        ]
+      }
+    },
+    "remainingGoalChecklist": [
+      {
+        "id": "M1",
+        "scope": "HMSim选定Studio内嵌VM来源的真实流量/范围/TLS/Mock/正常关闭",
+        "state": "R5_exact_selected_VM_HTTP_and_Mock_network8_passed_TLS_isolation_disconnect_pending",
+        "directLANReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/harmonysim-direct-lan-five-parent-acceptance.json",
+        "captureEightReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/harmonysim-capture8-fixed-parent-review.json",
+        "boundary": "Exact selected VM process, direct LAN fixture,8/8 cases56/56checks156settled_ok246required closures; capture and fixture route formally closed. Not arbitrary App TLS trust acceptance.",
+        "sourceCloseReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/harmonysim-original-add-close-parent-acceptance.json",
+        "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r6-parent-review/r5-runtime-actual-parent-review.json"
+      },
+      {
+        "id": "M2",
+        "scope": "iPhone Agent PacketTunnel automatic computer discovery/carrier, actual TLS/Mock and configuration restoration without manual IP/port",
+        "state": "implemented_signing_and_physical_acceptance_deferred_by_user",
+        "preentryNegativeControl": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/iphone-network-source-audit/findings.md",
+        "boundary": "User cannot log into Apple; do not substitute former Wi-Fi proxy path. Original old proxy restoration unknown remains independent.",
+        "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-parent-integration/parent-final-source-review.json"
+      },
+      {
+        "id": "M3",
+        "scope": "三端无线实际原生控制及批准范围链路",
+        "state": "current_wireless_requalification_pending",
+        "captureBoundary": "Fresh Android mDNS candidates for selected Vivo found; exact current connect request returned effects_unknown and was not replayed. HDC discovers only simulator, Apple paired phone is disconnected. Current same-native-instance wireless acceptance remains pending."
+      },
+      {
+        "id": "M4",
+        "scope": "旧Android d8e已闭；新5c99原来源/hold正式结算",
+        "state": "completed_original_source_hold_and_manual_network_closed",
+        "receipt": ".checks/proxy-research-20261111/preparation-source-release-runtime/original-run-after-finalization-readonly.json",
+        "sealedRunUnchangedSha256": "090dcdcc63e88af5fc6fd233ffa6a8db104462f73c3d10871f4b3e4671f9f850",
+        "originalHoldState": "released",
+        "manualNetworkState": "ended",
+        "originalDeviceFencePreserved": true
+      },
+      {
+        "id": "M5",
+        "scope": "原70业务/有效正常oracle/实际断言",
+        "state": "incomplete"
+      },
+      {
+        "id": "M6",
+        "scope": "当前六目标最终父审及选定iOS模拟器接入交付，复用有效原证据",
+        "state": "R5_installed_runtime_partial_R6_source_reviewed_not_installed",
+        "installedBuildId": "672e44f3d09a47ddb13f378d4ffdf2e7",
+        "installedSourceTreeSha256": "5432053b9d27e12f5054b590214ba09194d0224a61c7ae7a83ff1e5d05df84d4",
+        "boundary": "Original R4 results remain their exact build evidence. R5 exact-VM network8 passed; Harmony physical8 retains6fail2undetermined, LAN rerun rejected before run. Android original boot/source retirement and current iOS request coverage repair runtime remain pending. Full70 and six-target closure are incomplete.",
+        "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-parent-integration/r4-network-actual-parent-review.json"
+      }
+    ],
+    "previousRuntimePreparationAfterUpdate": {
+      "ios-sim": {
+        "deviceId": "device_602d95d584a15043ba3ee74a5f587807",
+        "preparationId": "prepare_ea0adcf5223bed3685a7131b74d27b55",
+        "sessionId": "5FFC21193DD9498182B328B14A4C8276",
+        "connectionGeneration": "f63479f89ba8d3082efb75c650456fdc"
+      },
+      "harmony-sim": {
+        "deviceId": "device_9da4fd6bd4434fa2040f35a7883900c3",
+        "preparationId": "prepare_b6f9dc93e4c87a5d9893342c70a19891",
+        "sessionId": "4b18ba86-cef3-43ca-a654-d8693d0c6dbd",
+        "connectionGeneration": "d7a2163cbec620260d159072ce13800c",
+        "returnedReadyAfterControlledNormalStop": true
+      },
+      "harmony-phone": {
+        "deviceId": "device_d164035c95da576f8faacd8e2494280a",
+        "preparationId": "prepare_f5f039a7245aeba0672c5e126f211006",
+        "sessionId": "29b76b6c-1fbf-40c8-8412-4eaec8fb0dd9",
+        "connectionGeneration": "b193b025a2c7e8a302998502aec7f8cd"
+      }
+    },
+    "currentPhysicalResumption": {
+      "updatedAt": "2026-11-14T20:35:04.810840+00:00",
+      "vivoNetwork": {
+        "checkedAt": "2026-11-14T19:52:58.528886+00:00",
+        "parentReviewedSealedPayloadAndClosures": true,
+        "installedBuildId": "959e9064015f4a17bb69d80f39bd27d7",
+        "sourceTreeSha256": "4c6b5b30a67f4f869de43d1b4384ae1bc08cba9f43cbc1be0cf5c4ac412a3c66",
+        "preparationId": "prepare_09838436636e654b70a8dc321e9551ac",
+        "runId": "run_20e05172953a9b177eec4a1c29c73fc7",
+        "manifestHash": "39a3d768d50b4c7cd7d77cd4923a0ffaabe694111e7d6babbd42805aa6b1b9ea",
+        "cases": {
+          "pass": 8
+        },
+        "requiredChecks": {
+          "pass": 56
+        },
+        "nativeInputSettlements": {
+          "settled_ok": 156
+        },
+        "requiredResourceClosures": 254,
+        "evidenceIssues": [],
+        "routesClosed": true,
+        "networkCloseResult": {
+          "closed": true
+        },
+        "scopeBoundary": "Vivo Lab Agent VPN real capture/Mock; not Bilibili or whole-goal acceptance",
+        "wholeGoalAccepted": false
+      },
+      "boundary": "Vivo USB executed actual R4 network8 and full50. Current-wireless connect remains unconfirmed; no full-six acceptance. Harmony phone absent and iPhone PacketTunnel signing deferred by user.",
+      "latest20261115": {
+        "vivo": "R5APK52 reused with verify_installation, no new install. Direct-LAN Lab8 finished6pass2undetermined;148settled_ok and2TARGET_NOT_STABLE rejected_before_effect on lab-search-submit. All required resources closed; source/fixture/network cleanup reviewed. Not a proxy failure conclusion or whole-target pass.",
+        "harmony": "Latest scoped official HDC refresh still HARMONY_TARGET_NOT_CONNECTED; do not infer control from cached connected state.",
+        "iphone": "USB hardware found; Apple execution disconnected; original old proxy restore still unconfirmed, new AgentPacketTunnel signing/physical acceptance remains user-deferred.",
+        "evidenceRoot": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r5-resumption",
+        "vivoReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r6-parent-review/r5-vivo-actual-parent-review.json"
+      }
+    },
+    "agentCaptureArchitectureReview": {
+      "state": "six_target_requirements_reaffirmed_alternatives_parent_reviewed_default_route_qualification_pending",
+      "evidenceRoot": ".checks/proxy-research-20261111/competitor-agent-capture-comparison",
+      "findings": [
+        "Reqable Android and iOS physical App/VPN collaboration proves an iPhone Agent-to-computer route is possible.",
+        "Huawei current official Network Kit guide excludes emulator VPN; simulator runtime proxy remains a separate adapter.",
+        "Apple development NETestAppMapping exception must not be conflated with normal-distribution MDM requirements.",
+        "One Studio host source and production-build evidence parent reviewed; no matching host profile or installation/capture acceptance.",
+        "Actual typed AppProxy versus Tunnel inventory mismatch identified and source repaired; original disconnected configuration removed and formal session/source closure verified. Profile-origin compliance and actual scoped capture remain unproved."
+      ],
+      "changesToAcceptanceFlags": false,
+      "addressSetup": {
+        "normalFlowRequiresManualIP": false,
+        "iphone": "implemented default automatic Wi-Fi proxy: live interface facts, OS allocated port and native Settings fill/readback/restore; current physical qualification pending; PacketTunnel optional",
+        "iosSimulator": "automatic host adapter; ordinary HTTP(S) proxy comparison before default selection; not accepted",
+        "systemApproval": "VPN, CA installation and trust confirmed through OS as required",
+        "manualInputDoesNotProveAcceptance": true
+      },
+      "currentIOSSimulatorCleanup": {
+        "sessionId": "net_da0ba125c0a815a6ebced33f14f5823b",
+        "captureId": "ios_simulator_capture_60b2acba7cfb7a444c6ac37df6e47819",
+        "configurationRemoved": true,
+        "formalNetworkClose": true,
+        "originalConfigureResult": "failed_preserved",
+        "eventsGapPreserved": true,
+        "macCanaries": [
+          200,
+          200
+        ],
+        "evidenceRoot": ".checks/proxy-research-20261111/source-retirement-acceptance/current-failed-app-proxy-exact-cleanup",
+        "captureAccepted": false
+      },
+      "architectureReassessment": {
+        "parentReview": ".checks/proxy-research-20261111/architecture-options-reassessment/parent-review.json",
+        "networkExtensionRequiredByUser": false,
+        "independentCaptureAppRequired": false,
+        "ordinarySystemProxy": "formal explicit shared-host integration in progress; baseline actual Mac system-client TLS failed -1202 before CA install; user authorized exact current host CA installation",
+        "iphoneAgentTunnel": "optional future alternative; default delivery uses existing automatic Wi-Fi HTTP(S) proxy",
+        "harmonySimulatorProxy": "not implemented; supported live adapter plan pending"
+      },
+      "automaticIPhoneSourceAudit": {
+        "path": ".checks/proxy-research-20261111/architecture-options-reassessment/iphone-agent-tunnel-plan/automatic-wifi-proxy-audit.json",
+        "sha256": "f2b3daf609075ccd7b8f245a5c0b494961795c28c48c885fce5fee5fc1e21a6d",
+        "parentReviewed": true,
+        "noManualAddressInDefaultFlow": true,
+        "runtimeAccepted": false
+      },
+      "hostCertificatePreparation": {
+        "state": "current_user_ssl_trust_installed_ordinary_https_actual_pass_pinning_preserved",
+        "parentReview": ".checks/proxy-research-20261111/architecture-options-reassessment/ios-simulator/mac-ca-install/parent-review.json",
+        "source": "exact current Engine stable public CA",
+        "ordinaryClientHTTPS": 200,
+        "existingSystemHTTPS": 200,
+        "systemProxyChanged": false,
+        "sharedHostProductionAccepted": false
+      }
+    },
+    "preparationSystemCurrentClosure": {
+      "checkedAt": "2026-11-13T09:28:07.014933+00:00",
+      "runtimeBuild": "a877bfe9965d4e80a2cce11c90419cee",
+      "runtimeSource": "1e491ac14526b6c3cdd561740bf58a49f272b8a4ad60518d937fdb799d0897db",
+      "parentReview": ".checks/proxy-research-20261111/preparation-system-current-runtime/source-release-repair/parent-review.json",
+      "artifactReview": ".checks/proxy-research-20261111/preparation-source-release-runtime/parent-artifact-review.json",
+      "formalClosure": ".checks/proxy-research-20261111/preparation-source-release-runtime/original-run-after-finalization-readonly.json",
+      "httpsMock": {
+        "client": ".checks/proxy-research-20261111/preparation-source-release-runtime/mock-system-client-canary.json",
+        "flows": ".checks/proxy-research-20261111/preparation-source-release-runtime/mock-canary-flows.json",
+        "closed": ".checks/proxy-research-20261111/preparation-source-release-runtime/mock-canary-close.json",
+        "expectedBodySha256": "e2e072b147ee193a58d562d00448261e3484eebd1e49b802667ce47249cbd0b8",
+        "scope": "ordinary host URLSession explicit listener only; no system configuration change"
+      },
+      "simulatorPreparationReceipts": [
+        ".checks/proxy-research-20261111/preparation-source-release-runtime/android-sim-current-prepare.json",
+        ".checks/proxy-research-20261111/preparation-source-release-runtime/ios-sim-current-prepare.json",
+        ".checks/proxy-research-20261111/preparation-source-release-runtime/harmony-sim-current-prepare.json"
+      ],
+      "currentBusinessRun": "run_497948a84dc408ea9f73fe2d78f7285d",
+      "currentBusinessState": "finished_1_pass_15_visual_unverified_11_model_action_author_error",
+      "currentBusinessSummary": ".checks/proxy-research-20261111/preparation-source-release-runtime/android-business-final-summary.json",
+      "networkClosed": true
+    },
+    "hostCaptureImplementation": {
+      "selection": "Studio embedded transparent host, independent source registry and per-request immutable rules",
+      "stage": "installed_current_actual_qualification_in_progress",
+      "currentInstalledQualification": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/harmonysim-original-add-close-parent-acceptance.json",
+      "fullQualificationPassed": false,
+      "legacyRecordAdoption": false,
+      "previousInstalledQualification": ".checks/proxy-research-20261111/lab-first-current/fresh-proxy-qualification/ios-simulator-parent-qualification.json",
+      "currentEvidenceRoot": ".checks/proxy-research-20261111/stable-source-lab",
+      "boundary": "当前Engine/CLI/Studio41816/sourcee041匹配安装，内嵌5000.0.8/a15d00ae；installer未自动启动/activation不判当前系统disabled或enabled。原net4ad已依原writer退出、bridge join、config absent前后核验、934非目标排除正式closed，原d716失败SHA不变；fresh HMSim8未重跑，来源/TLS/Mock六端资格未完成。旧PID/原drain历史不作为当前状态。",
+      "currentSystemConfiguration": {
+        "componentVersion": "5000.0.8",
+        "buildIdentity": "a15d00ae5ad41cf930793e6c95a08ff0aa549cda7f187c2859773d181dbbbf2e",
+        "installedStudioBuildId": "41816d3f955a4945bc74bd4e572188ff",
+        "extensionActivatedByInstaller": false,
+        "installerReceipt": ".checks/proxy-research-20261111/management-profile-lifetime-r3-product-install.json",
+        "activationBoundary": "正式激活回执与当前5000.0.8 OS注册enabled有独立读回；不等同代理配置已保存/流量已捕获。",
+        "lastOriginalCaptureId": "host_capture_a7e5720e8d2a830f6fef7c6bc1a6e5db",
+        "lastOriginalCaptureClosed": true,
+        "lastOriginalNetworkSessionId": "net_4ad301dfe16448682c1a80c4f8070d36",
+        "lastOriginalConfigurationBeforeAbsent": true,
+        "lastOriginalConfigurationAfterAbsent": true,
+        "lastOriginalParentAcceptance": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/harmonysim-original-add-close-parent-acceptance.json",
+        "boundary": "原source结束/config absent为独立关闭事实；不能把它升级为fresh capture/Mock通过或所有历史系统配置均已恢复。",
+        "activated": true,
+        "enabled": true,
+        "activationReceipt": ".checks/proxy-research-20261111/management-profile-lifetime-r3-activation.json",
+        "activationStatusReceipt": ".checks/proxy-research-20261111/management-profile-lifetime-r3-activation-status.json"
+      },
+      "previousSystemConfiguration": {
+        "installedConfiguration": false,
+        "providerPID": 18633,
+        "providerObservedAlive": true,
+        "originalDrainClosed": false,
+        "basis": "本轮父线程实际正常移除原系统配置后的只读事实；不是worker设备/系统探测。",
+        "originalSourceReceipt": ".checks/proxy-research-20261111/stable-source-lab/unchanged-capture-host-update-review/artifact-verification-repair/parent-install-acceptance.json",
+        "historicalBoundary": "旧25b/1660阶段的原配置移除与source未闭快照，非当前PID或系统配置读回。"
+      },
+      "previousInstalledSystemConfiguration": {
+        "componentVersion": "5000.0.7",
+        "buildIdentity": "048a6260d86045c8c300ad4222923a07372b5a7e3407864d8b404c21d2b921d9",
+        "activated": true,
+        "enabled": true,
+        "activationStatusReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/harmonysim-capture-component-activation-status.stdout",
+        "latestCaptureId": "net_3442bac654648151b38dd79b864488a0",
+        "latestCaptureClosed": true,
+        "latestCaptureCloseReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/harmonysim-capture8-fixed-network-close.json",
+        "latestFixtureRouteClosed": true,
+        "latestRouteCloseReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/harmonysim-capture8-fixed-route-close.json",
+        "boundary": "activation状态和该capture/route关闭均有原回执；不凭此推断旧source原drain已闭或系统所有历史配置已恢复。",
+        "historicalBoundary": "88333/5000.0.7阶段的当时activation与net344关闭记录，不是当前0.8 enabled证明。"
+      }
+    },
+    "previousInstalledCandidate": {
+      "buildId": "959e9064015f4a17bb69d80f39bd27d7",
+      "sourceTreeSha256": "4c6b5b30a67f4f869de43d1b4384ae1bc08cba9f43cbc1be0cf5c4ac412a3c66",
+      "runtimeId": "runtime_d7b632623743a225c95aa4d3eb55713b",
+      "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-parent-integration/final-r4-candidate-parent-review.json",
+      "installed": true,
+      "wholeGoalAccepted": false,
+      "schemaHash": "884f26f81dacd0e5abfb698d9ac3350dfff85e66c0dfc75399bca6df6283d41f",
+      "storeId": "store_b530fa308d94b2ea08d714c137c29ffd",
+      "installationReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-parent-integration/r4-product-install.stdout.json",
+      "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-parent-integration/r4-engine-start.stdout.json",
+      "actualFullSixTargetAccepted": false,
+      "boundary": "R4 Engine/CLI/Studio installed; current-source simulator network24 and hybrid18 passed. iPhone PacketTunnel signing/physical acceptance deferred by user; physical and full business acceptance remain independent.",
+      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-current-runtime-r4/build-receipt.json",
+      "studio": {
+        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-current-studio-r4/build-receipt.json",
+        "studioStartedByInstaller": false,
+        "extensionActivatedByInstaller": false
+      }
+    },
+    "previousWirelessInstalledCandidate": {
+      "stage": "installed_current_wireless_scope_repair_pending_deployment",
+      "buildId": "7f5a5c0109cc429e8f699247a6f8ea1c",
+      "sourceTreeSha256": "f0f181b94cfa2e3255eb1b3d911714886c14e51a425c04f128b6d347785766b2",
+      "schemaHash": "ab393e4192752073fc1738b445283c15505e9934a757c826b6248f79bff47b9c",
+      "runtimeId": "runtime_8bf6321d2275699b5894f634690d3838",
+      "pid": 38985,
+      "payloadId": "install_9f8da2b4a0a20fafdfa17a41438b55a0",
+      "buildReceipt": ".checks/proxy-research-20261111/wireless-version-runtime-final/build-receipt.json",
+      "installationReceipt": ".checks/proxy-research-20261111/stable-source-lab/wireless-version-runtime-install.json",
+      "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/wireless-version-engine-current.json",
+      "studio": {
+        "buildId": "7f5a5c0109cc429e8f699247a6f8ea1c",
+        "sourceTreeSha256": "f0f181b94cfa2e3255eb1b3d911714886c14e51a425c04f128b6d347785766b2",
+        "studioReceipt": ".checks/proxy-research-20261111/wireless-version-studio/build-receipt.json",
+        "signatureVerified": true,
+        "installed": true,
+        "installationBasis": "本轮父线程实际安装并deep/strict核对；无独立stdout收据，匹配构建收据保留，待统一新包核查。",
+        "hostBuildIdentity": "1660f465e2e9e9565408a2f42982920f9bbac3d5deb28c3997b0ef99ee56a07d"
+      },
+      "boundary": "当前CLI/Engine 7f5a5c/sourcef0f181、runtime8bf及matching Studio已签名安装，内嵌host1660f465。Vivo APK7已实际安装并完成同session无线接入，UI被App范围继承缺陷阻断，父修已做但未部署；iPhone无线重接与真实UI已证，原scroll case修复包仅构建，iOS新source419未部署；Harmony HDC connect -65且handshake0仍未确认。三模拟器HTTP/UI及Mock等按各自原收据记账，Hsim UI已证但HTTP状态待父复核、source未闭；六端完整验收与原业务未完成。",
+      "qualificationReceipt": ".checks/proxy-research-20261111/stable-source-lab/goal-closeout-audit/current-20261113.json"
+    },
+    "latestWirelessQualificationRound": {
+      "vivo": {
+        "userUSBUnpluggedLabPass": 14,
+        "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/vivo-unplugged-parent-acceptance.json",
+        "currentConnection": "192.168.1.4:43319_connection_refused",
+        "currentDiscoveryReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/vivo-current-wireless-port-readonly.json",
+        "fullNetworkAccepted": false,
+        "routeBoundary": "父线程只读核对en0；没有Mac路由变更，拒绝不证明认证错误。"
+      },
+      "iphone": {
+        "wirelessDebugConnectedEarlier": true,
+        "currentCoreDeviceTransport": "wired",
+        "labExecutorAccepted": false,
+        "failure": "XCTest bootstrap IDE disconnection exit74 before Vilox testcase",
+        "manualDeveloperTrustItemNotPresent": true,
+        "trustGuidance": "No further request to find yang weng; latest Runner actually starts. Wi-Fi-off trust denial is a separate event.",
+        "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/iphone-wireless-runner-bootstrap-audit/console-instrumented/delivery-receipt.json",
+        "failedPreparationNormallyClosed": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/iphone-console-instrumented-final-close.json",
+        "transportContractGap": "当前安装已实际验证：Apple carrier为USB而请求network时，以IOS_DEVICE_ROUTE_MISMATCH在effects前拒绝且未创建新prep；不证明无线已通，也不解释DTX前置断开。",
+        "transportConstraintReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/iphone-explicit-network-mismatch-parent-acceptance.json",
+        "rootCause": "unknown; same signed package without bootstrap still refused the IDE/DTX channel after18.06s; no new trust evidence, no request to find trust item or reboot.",
+        "negativeControlReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/iphone-preentry-owner-source-audit/no-bootstrap-parent-review.json"
+      },
+      "harmony": {
+        "userUSBUnpluggedLabPass": 14,
+        "runId": "run_8cb3275b281866ab01d30699aa67d285",
+        "currentDebugTarget": "192.168.1.5:8710",
+        "fullNetworkAccepted": false,
+        "captureBlocker": "Agent retained pre-cleanup unresolved execution journal; host original ownership records were purged. No fabricated closure or new Prepare replay.",
+        "audit": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/eight-network-harmonyphone-native-response-audit/stale-owner-lifecycle/review.json",
+        "resetFeature": "formal_plan_parent_reviewed_specific_human_authorization_pending_not_executed",
+        "resetPlanReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/harmony-agent-private-reset-plan-parent-review.json"
+      }
+    },
+    "previousEngineCliCandidate": {
+      "stage": "matching_engine_cli_studio_installed_extension_activation_completed_no_capture_config",
+      "buildId": "590e574d3fc14889b0e2e4957217dac9",
+      "sourceTreeSha256": "5786912617c91231f3762b27d9faaf1f4e11f8707502e47725fe6cb6ebbabbd3",
+      "schemaHash": "ab393e4192752073fc1738b445283c15505e9934a757c826b6248f79bff47b9c",
+      "runtimeId": "runtime_107ec2a92d2ddbca95ae0c7a7c2f6064",
+      "pid": 3967,
+      "payloadId": "install_d6725a8580faa575d273c64996a4e55b",
+      "buildReceipt": ".checks/proxy-research-20261111/direct-route-transport-runtime/build-receipt.json",
+      "installationReceipt": ".checks/proxy-research-20261111/direct-route-transport-cli-install.json",
+      "runtimeReceipt": ".checks/proxy-research-20261111/direct-route-transport-engine-start.json",
+      "studio": {
+        "installed": true,
+        "signatureVerified": true,
+        "started": false,
+        "receipt": ".checks/proxy-research-20261111/direct-route-transport-studio/build-receipt.json"
+      },
+      "boundary": "Shared direct route, canonical remote cleanup gate, and actual iOS carrier constraints implemented/parent reviewed/packaged/installed. Full six-target capture/Mock/business remains pending.",
+      "qualificationReceipt": ".checks/proxy-research-20261111/stable-source-lab/vivo-wireless-capture-prepare-audit/repair/reverse-route-upstream-implementation/parent-actual-acceptance.json",
+      "historicalBoundary": "590e/source578691原安装快照，已被88333afc替换；其结果仍仅限原收据范围。"
+    },
+    "sourceInstalledContractBoundary": {
+      "state": "reverted_source_regenerated_built_and_installed",
+      "installedSourceTreeSha256": "57cd7ab5ed47050101f51cd36ea90b6ff8d342c791768befa866551d5591e664",
+      "iosNativeSourceHash": "db6838e8591370bad9b18143ea804eeb203a8e438f60ec84502ede30d2b2c478",
+      "review": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/sampling-reverted-final-package/parent-artifact-review.json",
+      "boundary": "R2 immutable runtime reports retain their original identity. No source or result relabeling; source-only rollback was separately rebuilt and deployed."
+    },
+    "harmonyAgentReset": {
+      "replacementId": "replace_harmony_3abe0feff6e34512b6fb2cbabcb2ecfb",
+      "state": "retired_resources_pending_reinstallation",
+      "deviceId": "device_22a1d5273948de014c04461db17439b7",
+      "userAuthorizedAgentDataDeletion": true,
+      "retirementProofRef": "harmony-executor-package-retired:d49ad859d2d6792f7533e52d3638e8f35fc63c0d670fae517807e37ec3766141",
+      "actualAgentUninstalled": true,
+      "labAndBilibiliPreserved": true,
+      "agentReinstalled": false,
+      "originalNetworkSession": "net_761891ee7db503eb4ceb690e7ace96ef",
+      "blockingCode": "PROXY_ROUTE_DEVICE_CHANGED",
+      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/harmony-unified-reset-resource-stage-readonly.json",
+      "boundary": "Separate executor-retirement proof; original capture Stop and unknown history are not rewritten as success. Resume same replacement only after original resources close, no repeat uninstall."
+    },
+    "historicalInstalledCandidates": [
+      {
+        "stage": "matching_engine_cli_studio_installed_component_5000_0_7_activated_enabled_selected_acceptance_incomplete",
+        "buildId": "88333afc15464c42b2cb20dea691c632",
+        "sourceTreeSha256": "6110b6a19ec7274efd54629b8f11f084c78f18302aa1476cd1a389bca8abf688",
+        "schemaHash": "ab393e4192752073fc1738b445283c15505e9934a757c826b6248f79bff47b9c",
+        "runtimeId": "runtime_ee58cd77f8647b5692240fbe9090704f",
+        "pid": 3365,
+        "payloadId": "install_c71d9ba84753d611e6e95b7f1d8aff62",
+        "buildReceipt": ".checks/proxy-research-20261111/host-before-effect-runtime/build-receipt.json",
+        "installationReceipt": ".checks/proxy-research-20261111/host-before-effect-cli-install.json",
+        "runtimeReceipt": ".checks/proxy-research-20261111/host-before-effect-engine-start.json",
+        "studio": {
+          "installed": true,
+          "matchesCurrentEngineBuild": true,
+          "buildId": "88333afc15464c42b2cb20dea691c632",
+          "sourceTreeSha256": "6110b6a19ec7274efd54629b8f11f084c78f18302aa1476cd1a389bca8abf688",
+          "studioReceipt": ".checks/proxy-research-20261111/host-before-effect-studio/build-receipt.json",
+          "installationReceipt": ".checks/proxy-research-20261111/host-before-effect-cli-install.json",
+          "installationBasis": "父线程已核对CLI/Engine/Studio同步实际安装；installer的studioStarted=false仅表示该安装步骤未自动启动。",
+          "hostBuildIdentity": "048a6260d86045c8c300ad4222923a07372b5a7e3407864d8b404c21d2b921d9",
+          "componentVersion": "5000.0.7",
+          "activated": true,
+          "enabled": true,
+          "activationReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/harmonysim-capture-component-activate.stdout",
+          "activationStatusReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/harmonysim-capture-component-activation-status.stdout",
+          "boundary": "匹配安装与系统组件启用不等于六目标代理、Mock或业务验收；不将安装器未自动启动解释为Studio未安装。"
+        },
+        "boundary": "Engine/CLI/Studio 88333afc/source6110b6a1已同源安装，runtime_ee58cd77f8647b5692240fbe9090704f已ready；Studio内嵌组件5000.0.7/048a6260已activated且enabled。HMSim原direct LAN五项5/5、29输入settled_ok、36必需资源closed；新capture8 run875b为1 pass、7项author_error NOT_FOUND（封存verdict为undetermined），首个net.record.start未完成，不能报抓包/Mock验收通过；所属net344和routeff1正常closed。M4原来源/hold/network结算已完成，M1/M2/M3/M5/M6仍各有缺口。iPhone DTX在测试入口前断开，原因未知；不要求用户寻找yang weng或重启。Harmony Agent reset仅源码实现，未安装/实测。当前源码public schema6eec与已安装ab393不同，六端完整代理/Lab/原业务及最终父审仍未完成。",
+        "historicalBoundary": "原安装快照，已由41816d3f/sourcee041替换；旧正负结果仍按原receipt/定义/设备绑定，不代表当前安装。"
+      },
+      {
+        "stage": "matching_engine_cli_studio_installed_extension_activation_completed_no_capture_config",
+        "buildId": "590e574d3fc14889b0e2e4957217dac9",
+        "sourceTreeSha256": "5786912617c91231f3762b27d9faaf1f4e11f8707502e47725fe6cb6ebbabbd3",
+        "schemaHash": "ab393e4192752073fc1738b445283c15505e9934a757c826b6248f79bff47b9c",
+        "runtimeId": "runtime_107ec2a92d2ddbca95ae0c7a7c2f6064",
+        "pid": 3967,
+        "payloadId": "install_d6725a8580faa575d273c64996a4e55b",
+        "buildReceipt": ".checks/proxy-research-20261111/direct-route-transport-runtime/build-receipt.json",
+        "installationReceipt": ".checks/proxy-research-20261111/direct-route-transport-cli-install.json",
+        "runtimeReceipt": ".checks/proxy-research-20261111/direct-route-transport-engine-start.json",
+        "studio": {
+          "installed": true,
+          "signatureVerified": true,
+          "started": false,
+          "receipt": ".checks/proxy-research-20261111/direct-route-transport-studio/build-receipt.json"
+        },
+        "boundary": "Shared direct route, canonical remote cleanup gate, and actual iOS carrier constraints implemented/parent reviewed/packaged/installed. Full six-target capture/Mock/business remains pending.",
+        "qualificationReceipt": ".checks/proxy-research-20261111/stable-source-lab/vivo-wireless-capture-prepare-audit/repair/reverse-route-upstream-implementation/parent-actual-acceptance.json",
+        "historicalBoundary": "原安装快照，已由41816d3f/sourcee041替换；旧正负结果仍按原receipt/定义/设备绑定，不代表当前安装。"
+      },
+      {
+        "buildId": "742a910def4140a4af139afc90f3a835",
+        "sourceTreeSha256": "6e790c32b6b3783d62f3d84ccd198acadbeb6fb6e987db0ba6766b24b1d6eb8b",
+        "schemaHash": "cb5e91d2560ab0e18f0216f4fc600d8f8c373dfb407fb838176b52f8bc75302b",
+        "runtimeId": "runtime_58fa97aa49c1be4336eed85bf3da8dab",
+        "installationReceipt": ".checks/proxy-research-20261111/capture-root-final-cli-install.json",
+        "buildReceipt": ".checks/proxy-research-20261111/capture-root-final-runtime/build-receipt.json",
+        "studio": {
+          "studioReceipt": ".checks/proxy-research-20261111/capture-root-final-studio/build-receipt.json",
+          "installedReceipt": ".checks/proxy-research-20261111/capture-root-final-studio-installed.json"
+        },
+        "actualFullSixTargetAccepted": false,
+        "boundary": "Engine/CLI/Studio同源742候选已实际安装并核对；五端已接入，iPhone XCTest未进入Lab。三模拟器原39项UI与鸿蒙真机广覆盖、vivo账号网络均正在实际复验，不据构建和清记录推断全部通过。"
+      },
+      {
+        "buildId": "4a3090a9e24e41a2b041c7de7296fe9c",
+        "sourceTreeSha256": "683a54e5ecb5e30a46b1ae5484186f04f2ca62a6ad617a4119fc2b3e4332ca0b",
+        "schemaHash": "b588060f959782f7b5de87390235fc99b0a7886c2c3ff2301258d30ef2920734",
+        "runtimeId": "runtime_f4437d616b5db0f6d1967aa282a1c1a4",
+        "storeId": "store_b530fa308d94b2ea08d714c137c29ffd",
+        "buildReceipt": ".checks/proxy-research-20261111/configuration-deadline-runtime/build-receipt.json",
+        "installationReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/configuration-deadline-install.stdout",
+        "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-agent-tunnel-implementation/parent-runtime-before-packet-deployment.json",
+        "studio": {
+          "studioStartedByInstaller": false,
+          "extensionActivatedByInstaller": false,
+          "studioReceipt": ".checks/proxy-research-20261111/configuration-deadline-studio/build-receipt.json"
+        },
+        "actualFullSixTargetAccepted": false,
+        "boundary": "Installed Engine verified by current formal engine status. This runtime predates the new iPhone Agent packet tunnel; no packet tunnel device acceptance is claimed."
+      }
+    ],
+    "hostCaptureOriginalAddSourceClosure": {
+      "sessionId": "net_4ad301dfe16448682c1a80c4f8070d36",
+      "sessionState": "ended",
+      "captureId": "host_capture_a7e5720e8d2a830f6fef7c6bc1a6e5db",
+      "originalOperationId": "host_capture_add_d716443789b96ca6bdd43a426ec583ee",
+      "originalFailureReceiptSha256Unchanged": "03d50104024e3056df9b715a42dda26de57a3323167a2554c09474583b7a0425",
+      "originalOutcome": "failed saving_preferences NEVPNErrorDomain5; unchanged",
+      "independentSourceProofRef": "host-capture-source-exited:27b80aea6f3e1e9eb8bdd7f6f36c3f9a9b11d7d4dc9936be190ba97725bc950b",
+      "originalWriters": 1,
+      "originalWriterExited": true,
+      "bridgeJoinedAt": "2026-11-14T00:08:54.193117Z",
+      "configurationBeforeAbsent": true,
+      "configurationAfterAbsent": true,
+      "providerNonTargetExclusions": 934,
+      "sdkRedispatch": false,
+      "formalNetworkClosed": true,
+      "formalCloseReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/harmonysim-original-add-full-shortbsd-runtime-close.json",
+      "parentAcceptance": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/harmonysim-original-add-close-parent-acceptance.json",
+      "businessVerdict": "not_run",
+      "boundary": "独立原writer/bridge/config书挡证明结算旧source；原State prepared/Pending add及失败收据作为历史保留，不伪造成原Add成功。934非目标排除是有界正证据，不替代fresh请求/Mock/TLS验收。"
+    },
+    "iphonePreentryNegativeControl": {
+      "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/iphone-preentry-owner-source-audit/no-bootstrap-parent-review.json",
+      "originalSignedDescriptorSha256": "2d0c3a7e3a6342e3b0f4542610a996c75f1f73994adc73f2ed46688c03614582",
+      "bootstrapAbsentInDeclaredAndInheritedEnvironment": true,
+      "runnerIntervalSeconds": 18.060962,
+      "runnerExitCode": 74,
+      "xcodeExitCode": 65,
+      "observedChannelRefusal": "dtxproxy:XCTestDriverInterface:XCTestManager_IDEInterface",
+      "entryMarkerObserved": false,
+      "skippedTestClaimed": false,
+      "preciseRootCause": "unknown",
+      "afterOfficialProcessInventory": {
+        "count": 412,
+        "runnerAbsent": true
+      },
+      "original95cResourcesClosed": 4,
+      "original95cCloseReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/iphone-host-sync-bootstrap-close.json",
+      "boundary": "无bootstrap仍能重现前置通道拒绝，说明NativeServer构造/capability/listener代码不是复现必要条件；不是严格单变量实验，不回溯证明原95c根因，不诊断证书trust，不代表业务通过。",
+      "latestHostLogReview": {
+        "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/iphone-preentry-owner-source-audit/channel-refusal-artifact-audit/parent-review.json",
+        "events": 87,
+        "rootCauseEstablished": false,
+        "userCouldNotFindSignerSettingsItem": true,
+        "trustDenialEstablishedFromCurrentLogs": false
+      },
+      "historicallyWorkingArtifactControl": {
+        "artifactSourceHash": "e54c30cee11c44ae24db22196cdcb9e16f3bcf9dea122b1ecc395e2807cfe462",
+        "testEntryReached": false,
+        "runnerExitCode": 74,
+        "sameChannelRefusalReproduced": true,
+        "runnerDurationSeconds": 18.055999,
+        "currentSourceChanged": false,
+        "ownedRunnerAfter": [],
+        "rootCauseEstablished": false,
+        "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/iphone-preentry-owner-source-audit/historical-artifact-no-bootstrap-control/parent-review.json"
+      },
+      "signingAndTrustGuidanceReview": {
+        "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/iphone-preentry-owner-source-audit/post-control-analysis/parent-review.json",
+        "developmentSigningConfirmed": true,
+        "settingsListingAbsenceDoesNotEstablishTrustDenial": true,
+        "diagnoseNeedsMacAdminPassword": true,
+        "diagnoseCanceledWithoutCredential": true,
+        "rootCauseEstablished": false
+      },
+      "latestPhoneSideDiagnostic": {
+        "preparationId": "prepare_a66e54a08df3a5d2ee32e156d5fc3926",
+        "runnerPID": 5105,
+        "result": "NATIVE_LAUNCHER_EXITED_BEFORE_HELLO",
+        "retainedPhoneEvents": 104,
+        "originalLauncherLogsRetained": false,
+        "rootCauseEstablished": false,
+        "allFourResourcesClosed": true,
+        "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/iphone-live-peer-diagnostic/parent-review.json"
+      }
+    },
+    "hostProfileLifecycleQualification": {
+      "stage": "matching_installed_activated_fresh_original_add_saving_preferences",
+      "sessionId": "net_9378406861287f5c061594893859ad91",
+      "originalAddId": "host_capture_add_992496c3fa2fb5cd4a096eb8d7e49ca1",
+      "definitionHash": "a8ed2c747e07c40e9dfab17e7a7bef3fdca4b210e10491955dbb9e0f8b414274",
+      "preparationId": "prepare_114fa71213106c1d1500868cad2fba4d",
+      "fixtureOrigin": "http://192.168.1.11:8787",
+      "fixtureInstance": "WNHO4RNVF7TDZJ5RBVOEJ7BQ3G",
+      "sourceEntries": [
+        "account.vilox.ts",
+        "network-variants.vilox.ts"
+      ],
+      "originalEightChanged": false,
+      "actualAttempts": 0,
+      "runStarted": false,
+      "verifyReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/harmonysim-profile-lifetime-eight-after-studio-open-verify.json",
+      "boundary": "原网络授权已执行，实际配置仍preparing/HOST_CAPTURE_PREFERENCES_SAVE_PENDING；不重复Add、不提前run.start，不将扩展enabled或准备ready报8条通过。正常关闭保留惰性配置及再次打开复用的行为尚未实测。"
+    },
+    "currentProfileLifetimeLabRegression": {
+      "installedBuildId": "41816d3f955a4945bc74bd4e572188ff",
+      "sourceHash": "e041dc298cebf0395a30cd4a9a20c7bce4198b8172edf46a23b992bfa5a329bd",
+      "runtimeId": "runtime_33b1c09efeee02a1b8a46429d577cf7d",
+      "androidSimulatorOriginalNetworkEight": {
+        "runId": "run_2d966a2a7a828887d5bc2fb159ffa7ff",
+        "definitionHash": "bac851c0109fe0af42d79b0f1b881d1991ce2978182128fa246079756e8690f5",
+        "pass": 8,
+        "nativeInputSettlements": {
+          "settled_ok": 156
+        },
+        "attemptResources": {
+          "closed": 251
+        },
+        "evidenceIssues": [],
+        "networkClosed": true,
+        "serviceRouteClosed": true,
+        "parentAcceptanceReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/androidsim-profile-lifetime-eight-parent-acceptance.json"
+      },
+      "threeSimulatorOriginalUiForty": {
+        "state": "original_reports_retained_three_harmony_failures_now_followed_by_exact_three_simulator_concurrent_pass",
+        "iosRunId": "run_7303940975be8f293fe148c247afa8a8",
+        "androidHarmonyRunId": "run_b700d9a9a6e2b9c7a1d94df705a5f39c",
+        "requiredCells": 120,
+        "ordinaryResults": {
+          "android": {
+            "pass": 38,
+            "unaccepted": 0
+          },
+          "ios": {
+            "pass": 38,
+            "unaccepted": 0
+          },
+          "harmony": {
+            "pass": 35,
+            "unaccepted": 3
+          }
+        },
+        "negativeControlsPerTarget": {
+          "persistentBlocker": "Original fail verdict retained; OBSERVATION_WAIT_TIMEOUT + blocker retained + zero target inputs + count0 confirmed",
+          "caseDeadline": "Original incomplete/timed_out verdict retained; more than30s remaining-time action + not_applied + independent continuation confirmed"
+        },
+        "harmonyUnaccepted": [
+          "999-row scroll exhausted original200s native deadline",
+          "double-tap counter observation unavailable",
+          "keyboard visible=true not observed although field focused; environment vs window facts not yet established"
+        ],
+        "allOriginalNativeInputsSettled": true,
+        "allAttemptAndRunResourcesClosed": true,
+        "evidenceIssues": [],
+        "parentAcceptanceReceipts": [
+          ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/iossim-profile-lifetime-ui-parent-acceptance.json",
+          ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/android-harmony-profile-lifetime-ui-parent-acceptance.json"
+        ],
+        "subsequentFocusedConcurrentAcceptance": {
+          "runId": "run_42043fc5e1cbdddced8d80f38a787c16",
+          "cells": 9,
+          "passed": 9,
+          "unchangedOriginalSources": true,
+          "parentReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/three-sim-original-three-concurrent/parent-acceptance.json",
+          "boundary": "原120格报告保留；三条此前失败的同源用例在三模拟器并发9/9通过。不证明性能波动根因修复、重复稳定性或网络/业务验收。"
+        }
+      },
+      "boundary": "原Android/iOS各38个普通UI通过及2个预设反例事实核对保留；原Harmony3个普通失败后，同源三项在三模拟器并发9/9通过。当前网络验收仍仅Android模拟器8条通过，不代表六端/B站/Goal完成。",
+      "harmonyFocusedKeyboardDiagnostic": {
+        "observedTrueAndPixelsShowSoftwareKeyboard": true,
+        "originalCaseStillUnaccepted": true,
+        "manualHoldClosed": true,
+        "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/harmonysim-current-ui-failure-audit/parent-diagnostic-review.json"
+      },
+      "harmonyIsolatedOriginalFailureDiagnostics": {
+        "sourceChanged": false,
+        "originalConcurrentFailuresRetained": true,
+        "isolatedPassed": 3,
+        "rootCauseEstablished": false,
+        "concurrentStabilityAccepted": false,
+        "longList": {
+          "runId": "run_cdc2652b1fbf57fac7aeaa6e6a780e5f",
+          "actionMs": 109840,
+          "swipes": 68,
+          "checksPass": 3,
+          "allInputsSettledOk": 7,
+          "allResourcesClosed": true,
+          "parentReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/harmonysim-current-scroll-diagnostic/parent-acceptance.json"
+        },
+        "gestureKeyboard": {
+          "runId": "run_a39a17c480278ead1451a0d43f7306b2",
+          "checksPass": 7,
+          "nativeInputsSettledOk": 17,
+          "allResourcesClosed": true,
+          "parentReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/harmonysim-current-gesture-keyboard-diagnostic/parent-acceptance.json"
+        },
+        "boundary": "原三端并发三项失败与独立诊断三项通过分别保留；未改断言、期限、产品源码或原报告，不将单独通过声称为并发稳定性修复。"
+      }
+    },
+    "studioCrossWorkspaceOwnershipQualification": {
+      "selectedWorkspace": "哔哩哔哩",
+      "actualExecutingWorkspace": "Vilox Lab",
+      "threeSimulatorCardsShowOwnedByLab": true,
+      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/studio-cross-workspace-active-lab-parent-acceptance.json"
+    },
+    "wirelessDiscoveryFirstCandidate": {
+      "state": "built_candidate_withdrawn_consumer_stage_omission_source_repaired_repackage_pending",
+      "buildId": "1b1861a6246a4e2986a4e802d5f87b30",
+      "sourceTreeSha256": "79e1e94d9dd1517619b9269043d49e723e55bea68d4606baf2945d9146a593c8",
+      "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/wireless-discovery-first-delivery/parent-delivery-review.json",
+      "sourceChanges": [
+        "desktop/src/features/WirelessConnection.tsx",
+        "engine/internal/providers/harmony/wireless_debug.go"
+      ],
+      "actualOfficialHdcBroadcastCount": 0,
+      "officialHdcBroadcastDoesNotConnect": true,
+      "nonzeroLanDiscoveryAccepted": false,
+      "actualUIAccepted": false,
+      "installationPendingReason": "original configure writer still alive pending approved termination; package must also include disabling_preferences consumer correction",
+      "installedCandidateRemains": "41816d3f955a4945bc74bd4e572188ff",
+      "sourceRepair": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/configure-disable-stage-contract-repair/parent-review.json",
+      "actualShutdownStageAccepted": false,
+      "supersededBy": "634e52a7469e43ddb4c6ab0c02b98dac",
+      "withdrawnPayloadsDeleted": true
+    },
+    "threeSimulatorOriginalThreeConcurrent": {
+      "runId": "run_42043fc5e1cbdddced8d80f38a787c16",
+      "definitionHash": "68e99bafec4be7982ba62f7b06c58ee54d6656697c449ec520eca8f642b472de",
+      "installedBuild": "41816d3f955a4945bc74bd4e572188ff",
+      "concurrentSimulators": 3,
+      "ordinaryCells": 9,
+      "passedCells": 9,
+      "checks": 30,
+      "nativeInputs": 72,
+      "nativeInputsAllSettledOk": true,
+      "closures": 51,
+      "closuresAllClosed": true,
+      "evidenceIssues": [],
+      "originalSourcesUnchanged": true,
+      "timeoutsAndAssertionsChanged": false,
+      "reportSha256": "f1d5062a096650f00ee9c3e74c3d01c9d1dd1033d1cbe724a5f11706d56dd8c9",
+      "ownedCollector": {
+        "unifiedExecSession": 53297,
+        "stoppedWithCtrlC": true,
+        "exitCode": 1,
+        "sharedHdcServiceStopped": false
+      },
+      "priorConcurrentFailurePreserved": true,
+      "stabilityAcrossRepeatedRunsEstablished": false,
+      "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/three-sim-original-three-concurrent/parent-acceptance.json"
+    },
+    "hostConfigureCancellationCandidate": {
+      "state": "matching_signed_engine_cli_studio_installed_original_writer_closed_formally",
+      "buildId": "ef18696346c04fbb9d279ed57f079a1b",
+      "sourceTreeSha256": "45ac1bb826b8ff6096a4e5fcd9509f45525a27776613b662b56f88af73f31195",
+      "componentVersion": "5000.0.9",
+      "componentBuildIdentity": "d6537c73234360beed1344a26177fde2003cf9a888df53f113cd07a10aa079c7",
+      "sourceReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/mac-configure-cancel-owner-implementation/parent-source-review.json",
+      "artifactReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/bootstrap-cancel-delivery/close-before-effect-order-repair/parent-built-artifact-review.json",
+      "actualCancellationAccepted": false,
+      "actualWirelessDiscoveryUiAccepted": true,
+      "originalWriterStillPending": null,
+      "oldWriterOutcomeChanged": false,
+      "deploymentPendingReason": null,
+      "installedBuildRemains": "ef18696346c04fbb9d279ed57f079a1b",
+      "installed": true,
+      "installedRuntimeId": "runtime_9fc4375bf9b606e9f9075febea29bc45",
+      "installedPayloadId": "install_f6aec7b03c7b8209c8501614b86705ed",
+      "oldConfigureNormalCompletionBeforeSignal": true,
+      "oldCaptureSessionClosed": true,
+      "signalSent": false,
+      "hostSigningCorrection": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/bootstrap-cancel-delivery/close-before-effect-order-repair/host-profile-build-correction.json",
+      "actualWirelessControlAccepted": false
+    },
+    "currentGPTImageCapabilityProbe": {
+      "endpoint": "http://38.179.81.178:8080/v1/responses",
+      "model": "gpt-6.1-sol",
+      "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/gpt-current-endpoint-readiness/image-result.json",
+      "evidenceSHA256": "443b4b0928620489e73ea2c1914d345633933afc06c56d248c096ab2cfa52b7d",
+      "status": "http_200_completed_synthetic_image_identified",
+      "acceptanceScope": "provider capability only; not App visual or business acceptance",
+      "checkedAt": "2026-11-14T02:30:39.200963Z"
+    },
+    "iphoneCurrentTrustAssessment": {
+      "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/iphone-dtx-diagnostic-preservation/after-capture-closed-formal-audit/current-causal-review.json",
+      "parentReviewed": true,
+      "menuAbsenceProvesTrustFailure": false,
+      "wifiOffSecurityRejectionAndLaterRunningDTXFailureAreDistinct": true,
+      "latestStartupCause": "有线/自身NE已关闭时复现同一前置IDE Driver-channel故障；缺直接接收/注册或拒绝callback，底层根因仍未知。",
+      "nextReadOnlyCheck": "只读分析已保存device archive与精确Session；不以缺失trust菜单推断拒绝，不重复相同启动/重启/重装循环。",
+      "originalAuditRetained": true,
+      "originalDiagnosticEvidence": "ev_957e9d709bf0bf72dbd86f3dd42b1006",
+      "originalDiagnosticSha256": "fcaee782cc8ee662493b3fb1f578eef6f367bb328039a6b8889fe7d5f61d4c05",
+      "primaryLauncherDiagnosticRetained": true,
+      "formalPathEvidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/iphone-current-trust-readonly-review/correction/formal-path-followup/findings.md",
+      "fullXcresultPersisted": false,
+      "originalSummaryAndTerminalLogsPersisted": true
+    },
+    "androidSimulatorCurrentBusinessAfterForegroundWait": {
+      "source": "qualification/business-android-current.vilox.ts",
+      "navigationRepairReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/bili-current-androidsim/foreground-ready-review.json",
+      "originalRun": "run_afb9fd5a32a628f4d1fe1a34310af913",
+      "originalVerdict": "undetermined; immediate observation saw prior Lab before ActivityManager accepted launch reached Bili foreground",
+      "focusedRun": "run_8f46ec1b159d2046448d9f46a850b374",
+      "focusedParentAcceptance": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/bili-current-androidsim/parent-short-tag-acceptance.json",
+      "focusedChecksPassed": 13,
+      "focusedInputSettlement": "all settled_ok",
+      "focusedEvidenceIssues": [],
+      "fullRun": "run_f705a3a44aca5a8b7b2187fa1b47a31d",
+      "fullDefinitionHash": "6f8347412ffe47befe25d1eb84f4867c4ba74e0cf2b8eb0d837e47dd38578af0",
+      "fullRegisteredCases": 27,
+      "fullState": "finished",
+      "captureSession": "net_cd870f336eceea920928856a2d7c4a38",
+      "scope": "Android simulator Bili App only; auto endpoint; no Mac proxy change",
+      "oldBugImagesCurrentGolden": false,
+      "latestDetails": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/bili-current-androidsim/run-all-details-13.json",
+      "startedAttempts": 27,
+      "currentAttemptVerdicts": {
+        "pass": 10,
+        "undetermined": 17
+      },
+      "fullRunFinalVerdict": {
+        "exitCode": 2,
+        "flags": [],
+        "headline": "undetermined",
+        "reasons": [
+          "author_execution_not_completed",
+          "required_check_missing_or_unverified"
+        ]
+      },
+      "parentFailureAudit": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/bili-current-androidsim/parent-failure-audit-review.json",
+      "windowCompletenessAudit": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/bili-current-androidsim/window-completeness-audit/findings.json",
+      "visualUnverifiedAudit": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/bili-current-androidsim/visual-unverified-readonly-review/findings.md",
+      "assertionChangesAfterAudit": false,
+      "parentAcceptance": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/bili-current-androidsim/full-run-parent-acceptance.json",
+      "nativeInputs": 323,
+      "allInputsSettledOK": true,
+      "allAttemptClosuresClosed": true,
+      "captureSessionClosed": true,
+      "originalUpstreamEOFParentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/bili-current-androidsim/first-source-upstream-cause-parent-review.json"
+    },
+    "hostCaptureBeforeEffectsCloseOrder": {
+      "sourceParentReviewed": true,
+      "sourceReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/bootstrap-cancel-delivery/close-before-effect-order-repair/parent-review.json",
+      "builtAndInstalled": true,
+      "sameBranchFaultReproductionAccepted": false,
+      "originalFailureRetained": true,
+      "originalFailureAfterVerifyClosed": true,
+      "scope": "Exact terminal typed before-effects failure is rolled back before retirement proof; unknown and after-effects paths unchanged"
+    },
+    "simulatorNetworkCurrent": {
+      "updatedAt": "2026-11-14T19:49:56.403162+00:00",
+      "installedBuildId": "959e9064015f4a17bb69d80f39bd27d7",
+      "sourceTreeSha256": "4c6b5b30a67f4f869de43d1b4384ae1bc08cba9f43cbc1be0cf5c4ac412a3c66",
+      "runs": [
+        {
+          "name": "android-simulator",
+          "runId": "run_c2a1d2e38bdf285dfad25b4de493ac8c",
+          "manifestHash": "74a2743ff3f3a1a738f519dcb0357443c77973ef63c11266b9aee01ce6e7a368",
+          "cases": {
+            "pass": 8
+          },
+          "requiredChecks": {
+            "pass": 56
+          },
+          "nativeInputSettlements": {
+            "settled_ok": 156
+          },
+          "requiredResourceClosures": 254,
+          "cleanup": {
+            "closed": 254
+          },
+          "evidenceIssues": [],
+          "routesClosed": true,
+          "networkCloseResult": {
+            "closed": true
+          },
+          "evidenceCount": 195,
+          "scopeBoundary": "Lab App Agent VPN"
+        },
+        {
+          "name": "ios-simulator",
+          "runId": "run_a59d030befd8bcf9ca8301987d4db5f7",
+          "manifestHash": "8638cd2ee7bd2ab0027bae34ef4195212f07db1cd995c6754ba52220bb390a3c",
+          "cases": {
+            "pass": 8
+          },
+          "requiredChecks": {
+            "pass": 56
+          },
+          "nativeInputSettlements": {
+            "settled_ok": 156
+          },
+          "requiredResourceClosures": 246,
+          "cleanup": {
+            "closed": 246
+          },
+          "evidenceIssues": [],
+          "routesClosed": true,
+          "networkCloseResult": {
+            "closed": true
+          },
+          "evidenceCount": 187,
+          "scopeBoundary": "Lab App scoped Mac capture"
+        },
+        {
+          "name": "harmony-simulator",
+          "runId": "run_bbe9b80536b6ef6d1a7c4957b10c160e",
+          "manifestHash": "11e04560ff1cdbd4d0eb11ee3208c81e3b06b62dcb7c6ff6a95a9aa8ccb90d97",
+          "cases": {
+            "pass": 8
+          },
+          "requiredChecks": {
+            "pass": 56
+          },
+          "nativeInputSettlements": {
+            "settled_ok": 164
+          },
+          "requiredResourceClosures": 248,
+          "cleanup": {
+            "closed": 248
+          },
+          "evidenceIssues": [],
+          "routesClosed": true,
+          "networkCloseResult": {
+            "closed": true
+          },
+          "evidenceCount": 179,
+          "scopeBoundary": "Lab host-route capture; not whole VM VPN"
+        }
+      ],
+      "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-parent-integration/r4-network-actual-parent-review.json",
+      "captureSessionsClosed": true,
+      "allProductAcceptance": false,
+      "boundary": "Android Lab Agent VPN, iOS scoped Mac capture, Harmony Lab host-route each8/8 and56 required checks. Same-process Android/Harmony route-retirement primers preceded runs; not whole-VM Harmony capture or six-device acceptance."
+    },
+    "iosLabSingleCaptureRepair": {
+      "sourceReviewed": true,
+      "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/ios-lab-single-capture-repair/parent-review.json",
+      "buildPending": false,
+      "actualAcceptancePending": false,
+      "oldAttemptRetained": true,
+      "assertionsUnchanged": true,
+      "builtSignedAndInstalled": true,
+      "runId": "run_bb5e6fc1c48697c8c598e3605556c682",
+      "passCount": 8,
+      "totalCount": 8,
+      "actualEvidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/ios-lab-single-capture-repair/parent-acceptance.json",
+      "captureAndServiceRouteClosed": true,
+      "noAppProxyArgument": true
+    },
+    "androidRow75Current": {
+      "runId": "run_986b5aa665b85b4f3f14f32603c00948",
+      "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/bili-current-androidsim/row75-parent-acceptance.json",
+      "undetermined": 2,
+      "incomplete": 3,
+      "total": 5,
+      "all60InputsSettled": true,
+      "captureClosed": true,
+      "actualAcceptance": false,
+      "next": "Repair exact native frontier attribution. Exact early screenshot failure was ADB5037 read timeout before successful same-executor reattach; remaining three failed network.activate exact-attempt-route guards. No evidence that reattach caused the screenshot failure."
+    },
+    "remainingVisualOriginals": {
+      "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/bili-current-androidsim/visual-oracle-remaining-review/parent-review.json",
+      "rendererFollowup": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/bili-current-androidsim/visual-oracle-remaining-review/renderer-followup/findings.md",
+      "currentApkToSourceBindingVerified": false,
+      "oldScreenshotsUsedAsCurrentGolden": false,
+      "currentVerdictsChanged": false,
+      "unresolved": [
+        "147 shrink/colour policy",
+        "59 button readiness/mount policy",
+        "108 originaltag1 empty-background admission",
+        "108 originaltag2 App-theme vs advertisement-atmosphere oracle scope"
+      ]
+    },
+    "androidNativeRequestDomainRepair": {
+      "state": "installed_new_immutable_receipts_actual_recording_report_retained",
+      "buildId": "b0b67e9ddb6544c1a069137df9c656ef",
+      "sourceTreeSha256": "0c4d448961b9e8414d7ec33d1853e2c11c70b38ce2bdd6759ec3abbfca29d26e",
+      "parentReviewed": true,
+      "artifactReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/bili-current-androidsim/first-source-matcher-attribution-repair/parent-package-review.json",
+      "runId": "run_cafdb139ab49c6bb35dc4ccec9e64b82",
+      "actualBranchQualified": false,
+      "oldEvidenceBackfilled": false,
+      "actualResult": {
+        "pass": 2,
+        "undetermined": 1,
+        "nativeInputs": 19,
+        "allSettledOK": true,
+        "evidenceIssues": [],
+        "newImmutableNativeReceiptsInReport": 3,
+        "allBusinessPassed": false,
+        "strictNonmatchBranchQualified": false
+      }
+    },
+    "oldRuntimeRecordCleanup": {
+      "state": "completed_authorized_history_discard",
+      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/event-codec-original-source-acceptance/offline-discard-result-current.json.completed.json",
+      "keptAssets": 4011,
+      "keptByteHashesEqual": true,
+      "remainingHistoryDocumentsAtCleanup": 0,
+      "unknownConvertedToSuccess": false,
+      "newCompatibilityOrMigrationAdded": false,
+      "freshDeviceInventory": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/post-discard-fresh-devices.json"
+    },
+    "inactiveInstalledRuntimePayloadCleanup": {
+      "deletedCount": 517,
+      "backupCreated": false,
+      "freeDiskBeforeGiB": 13,
+      "freeDiskAfterGiB": 127,
+      "scope": "inactive generated runtime payloads; current and live referenced versions retained; authored cases/config/CA/state untouched",
+      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/obsolete-installed-runtime-payload-result.json"
+    },
+    "currentSourceCarrierUnification": {
+      "sourceParentReviewed": true,
+      "productionBuildPassed": true,
+      "runtimeAcceptancePassed": false,
+      "approvalModel": "exact original configured Android process source, independent live control carrier; no grant backfill or migration",
+      "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/androidsim-run-reattach-review/continuity-design/implementation/parent-review.json",
+      "harmonyCurrentCarrier": "parent reviewed, production built and installed; fresh reset selected canonical USB and proved exact package/process retirement; replacement preparation blocked on original route closure"
+    },
+    "obsoleteIOSManualProxyRemoval": {
+      "sourceParentReviewed": true,
+      "currentAutomaticPhysicalAndSharedHostPreserved": true,
+      "oldManualMigration": false,
+      "generatedSchemaHash": "cb5e91d2560ab0e18f0216f4fc600d8f8c373dfb407fb838176b52f8bc75302b",
+      "installed": false,
+      "runtimeAccepted": false,
+      "review": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/global-no-legacy-audit/ios-manual-removal/parent-review.json"
+    },
+    "currentSimulatorUIRegression": {
+      "runId": "run_f54a46d19b98f42d1c1c38e0166b13b6",
+      "requiredCells": 39,
+      "passed": 39,
+      "undetermined": 0,
+      "perTarget": {
+        "androidSimulator": "13/13 passed",
+        "iosSimulator": "13/13 passed",
+        "harmonySimulator": "13/13 passed"
+      },
+      "sealedReportSha256": "d2097d46e6d45f234be2f80b0f90071ad4e5f4910ffb7cf194fc6e5c149e1ca0",
+      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/fresh-final-ui-parent-acceptance.json",
+      "evidenceIssues": [],
+      "boundary": "原UI十三用例三模拟器39/39实测通过；不推出全部Lab、六端网络或B站业务通过。原38/39报告及其长列表失败作为历史保留。",
+      "historicalOriginal": {
+        "runId": "run_cf27274e1585685af59c098e64cf6d39",
+        "definitionHash": "ea498c1e239de6d26e9ffcfa319a14627d1e900cb6f945fcffff45127b691893",
+        "requiredCells": 39,
+        "passed": 38,
+        "undetermined": 1,
+        "perTarget": {
+          "iosSimulator": "13/13 passed",
+          "harmonySimulator": "13/13 passed",
+          "androidSimulator": "12/13 passed; long list scrollUntil999 exceeded original 200s"
+        },
+        "sealedReportSha256": "29e114651667497287b4308d8e85361325c0c6f4342644ad644755dd612acca0",
+        "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/current-full-ui-three-sim-parent-acceptance.json",
+        "allThreePreparationResourcesClosed": true,
+        "boundary": "仅原始UI十三用例三模拟器，不能推出全部Lab、六端网络或B站业务通过。原长列表失败保留，通用contact准入优化已完成父审和生产构建，尚未安装复验。"
+      }
+    },
+    "currentParallelLabResumption": {
+      "updatedAt": "2026-11-14T20:35:04.810840+00:00",
+      "state": "user_restarting_no_new_dispatch",
+      "completed": [
+        "R4 simulator network24 passed and closed",
+        "R4 simulator Hybrid18 passed and closed",
+        "R4 vivo network8 passed and closed",
+        "R4 Vivo/Harmony/iOS original50 each49pass1undetermined; two exact one-case supplements passed"
+      ],
+      "running": [],
+      "vivo": "connected_and_R4_current_native_source_qualified_Lab_network8_and_original50_plus_exact_model_supplement",
+      "parentSummary": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r5-transport-owner-diagnostics/restart-handoff.json",
+      "doesNotProveGoalComplete": true
+    },
+    "currentSourceCarrierUnificationQualification": {
+      "replacementId": "replace_harmony_3abe0feff6e34512b6fb2cbabcb2ecfb",
+      "oldPreparationId": "prepare_45afbf505e942b7ad6641b039263f8f8",
+      "oldResourcesState": "resources_closed",
+      "newPreparationId": "prepare_34be599a74ef1f9f2dbf7cb6139c6222",
+      "replacementState": "completed",
+      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/harmony-closure-carrier-connected-continuation.json",
+      "boundary": "原Stop/未知输入保留原事实；经实际原package退休证明和当前同硬件carrier完成资源关闭，没有迁移、兼容或数据库改写。"
+    },
+    "physicalControlReadback": {
+      "state": "prepared_sources_later_lost_carrier_control",
+      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/physical-debug-failure-present-readback.json",
+      "vivo": "same native session explicitly returned restart_required after USB turnover; wireless discovery/connect qualification in progress",
+      "harmony": "HDC carrier became unavailable after successful preparation; new network run not yet admitted",
+      "preparationReadinessIsHistoricalSnapshot": true
+    },
+    "iphoneAgentPacketTunnelImplementation": {
+      "state": "source_parent_reviewed_production_builds_passed_signing_and_device_acceptance_pending",
+      "updatedAt": "2026-11-14T19:49:56.403162+00:00",
+      "signingAndPhysicalAcceptance": "deferred_by_user_apple_login_unavailable",
+      "teamId": "3J5HG8H4G8",
+      "requiredAppIds": [
+        "dev.vilox.agent",
+        "dev.vilox.agent.packet-tunnel",
+        "dev.vilox.automation.xctrunner"
+      ],
+      "appGroup": "group.dev.vilox.agent",
+      "newCertificatesCreated": false,
+      "appleAccountMutated": false,
+      "packetDeviceAccepted": false,
+      "profileReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-agent-tunnel-implementation/current-profile-capability-review.json",
+      "boundary": "Current-source physical packet Agent/extension production products exist but physical signing/installation/traffic acceptance remain deferred by user because Apple login is unavailable. R4 simulator ad-hoc products installed and actual simulator Lab network/hybrid passed; simulator capture uses scoped Mac capture and does not validate phone PacketTunnel.",
+      "nativeSourceHash": "61ea02e8d3a1071f42bf93db3caaa1ba6161da5eb828a6c5621690627aeb4de8",
+      "unsignedPhysicalManifestSHA256": "16c315171847ca2a24a5383a55f29ab425fb65f33c3831f1b1048eadc3acecc8",
+      "unsignedSimulatorManifestSHA256": "434f04640b55ae249ea1f66d73f1888423351254f99f237346002a16497a8441",
+      "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-parent-integration/parent-final-source-review.json"
+    },
+    "currentLocalGPTThreeSimulatorHybridRegression": {
+      "state": "qualified_for_exact_installed_candidate",
+      "updatedAt": "2026-11-14T19:49:56.403162+00:00",
+      "installedBuildId": "959e9064015f4a17bb69d80f39bd27d7",
+      "runs": [
+        {
+          "name": "android-simulator",
+          "runId": "run_fd83cb4baf69cf59a12479ac6e4ba035",
+          "manifestHash": "25a78cbfc520753ebe81ab07b0378a69120c5a7980062b656030202165de8198",
+          "cases": {
+            "pass": 6
+          },
+          "requiredChecks": {
+            "pass": 32
+          },
+          "nativeInputSettlements": {
+            "settled_ok": 59
+          },
+          "requiredResourceClosures": 56,
+          "routesClosed": true,
+          "evidenceIssues": []
+        },
+        {
+          "name": "ios-simulator",
+          "runId": "run_70ccd590047cf7543c81d4b458fff143",
+          "manifestHash": "9640392aa25e53f085ec6e3f7de12d0ed03271d61e5109bb1af9c0f97bad8275",
+          "cases": {
+            "pass": 6
+          },
+          "requiredChecks": {
+            "pass": 32
+          },
+          "nativeInputSettlements": {
+            "settled_ok": 59
+          },
+          "requiredResourceClosures": 68,
+          "routesClosed": true,
+          "evidenceIssues": []
+        },
+        {
+          "name": "harmony-simulator",
+          "runId": "run_77a0d3f9c19fb758045979f1f04c1ca6",
+          "manifestHash": "9a8f5915dff905febac79f339ce134c94f9520785407c0073b374cb9e4061d73",
+          "cases": {
+            "pass": 6
+          },
+          "requiredChecks": {
+            "pass": 32
+          },
+          "nativeInputSettlements": {
+            "settled_ok": 60
+          },
+          "requiredResourceClosures": 56,
+          "routesClosed": true,
+          "evidenceIssues": []
+        }
+      ],
+      "pass": 18,
+      "requiredChecks": 96,
+      "nativeInputs": 178,
+      "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-parent-integration/r4-hybrid-actual-parent-review.json",
+      "boundary": "R4 current-source Lab Hybrid18/18; six required model goals passed via current local GPT. Does not prove new iPhone VPN or whole-goal acceptance."
+    },
+    "currentInstalledCandidate": {
+      "buildId": "672e44f3d09a47ddb13f378d4ffdf2e7",
+      "sourceTreeSha256": "5432053b9d27e12f5054b590214ba09194d0224a61c7ae7a83ff1e5d05df84d4",
+      "runtimeId": "runtime_3094dedfe3f5ff16b0e519f19be9fa26",
+      "installed": true,
+      "wholeGoalAccepted": false,
+      "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r5-transport-owner-diagnostics/candidate-parent-review.json",
+      "installationReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r5-transport-owner-diagnostics/after-codex-restart-install.stdout.json",
+      "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r5-resumption/engine-status.stdout.json",
+      "boundary": "R5 installed and Engine started. R6 worktree changes are not installed; iPhone PacketTunnel physical signing remains deferred by user. Studio UI and whole-six-target/business acceptance are separate.",
+      "activeRuntimeReplacedByMaintenance": true
+    },
+    "currentDiagnosticCandidate": {
+      "checkedAt": "2026-11-14T20:31:49.852364+00:00",
+      "parentReviewPerformed": true,
+      "buildId": "672e44f3d09a47ddb13f378d4ffdf2e7",
+      "sourceTreeSha256": "5432053b9d27e12f5054b590214ba09194d0224a61c7ae7a83ff1e5d05df84d4",
+      "sourceMatchesCheckout": false,
+      "cli": {
+        "protocolVersion": "2.0.0",
+        "schemaHash": "884f26f81dacd0e5abfb698d9ac3350dfff85e66c0dfc75399bca6df6283d41f",
+        "sourceTreeSha256": "5432053b9d27e12f5054b590214ba09194d0224a61c7ae7a83ff1e5d05df84d4",
+        "version": "1.1.1"
+      },
+      "studioDeepStrictSignatureVerified": true,
+      "onlyChangeSinceR4": "18 fixed diagnostic suffixes at existing NETWORK_TRANSPORT_OWNER_CHANGED guard returns; no guard, error code, input or capture behavior changes",
+      "sourceReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r5-transport-owner-diagnostics/parent-source-review.json",
+      "iosPhysicalSigningDeferredByUser": true,
+      "runtimeInstalled": true,
+      "state": "installed_and_engine_started_original_failure_localized",
+      "handoff": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r5-transport-owner-diagnostics/restart-handoff.json",
+      "noAutomaticRestartDuringUserReboot": true,
+      "currentSourceDivergence": "R6 explicit source-kind, Mac TCP evidence chain, registry serialization continuation, wireless stages and shared source availability corrections are source-reviewed but not installed.",
+      "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r5-resumption/engine-status.stdout.json",
+      "activeRuntimeReplacedByMaintenance": true
+    },
+    "r6CurrentImplementation": {
+      "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r6-parent-review/unified-candidate-parent-review.json",
+      "runtimeParentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r6-parent-review/r5-runtime-actual-parent-review.json",
+      "installed": false,
+      "wholeGoalAccepted": false,
+      "oldRecordCompatibility": false,
+      "pending": "Use a source-contract-matching closure maintenance runtime to settle original Android source before authorized offline history cleanup. R6 final candidate is built and signature-reviewed, not installed or runtime-accepted.",
+      "buildId": "055ec3d5777c49c7adbaabef8e7ddc52",
+      "sourceTreeSha256": "62f42d1be233ce991905e533b184414bd6f08e5cffa1f505c225977e4b0ff219",
+      "built": true,
+      "androidVersionCode": 53,
+      "macCaptureVersion": "5000.0.11"
+    },
+    "currentSourceClosureMaintenance": {
+      "installed": true,
+      "activeRuntimeBuildId": "83bbacfb07474a68945e3dd422f65fb7",
+      "activeRuntimeSourceTreeSha256": "d4bd1ff8ec50f8682367838bdc62443583de9a27e15476f30131ca9cf36d31c6",
+      "activeRuntimeId": "runtime_95c1b61d1a7b1cc04ff9651bfb3d9985",
+      "activePayloadId": "install_610cb38a8a07637ecc5c9eb2d5dfbab8",
+      "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r5-source-closure-maintenance/parent-candidate-review.json",
+      "androidOriginalClosure": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r5-source-closure-maintenance/original-android-final-closure-parent-review.json",
+      "boundary": "Temporary source-contract-matching runtime for actual source close and authorized history cleanup; final R6 candidate055ec3d5 remains built, not installed. Existing Studio host/provider5000.0.10 is reused, not a new App or account change.",
+      "remainingBlockers": [
+        "Vivo current ADB carrier became unavailable after sealed Lab run; original owned process resources cannot yet close.",
+        "Harmony USB hardware is present but HDC current carrier is unconfirmed; original remote Agent source remains unretired.",
+        "iPhone old Settings restore phase remains unconfirmed and original unknown input retains its owner. New PacketTunnel physical signing remains deferred."
+      ],
+      "historyCleanupPerformed": false,
+      "wholeGoalAccepted": false
     }
   },
-  "updatedAt": "2026-11-12T12:10:00Z"
+  "updatedAt": "2026-11-15T00:44:13.749594+00:00"
 }

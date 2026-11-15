@@ -114,7 +114,7 @@ func TestIOSNativeRuntimeRequiresActualKindAndSelectedSimulatorIdentity(t *testi
 }
 
 func TestIOSInventoryUsesPhysicalHardwareAndActualCarrier(t *testing.T) {
-	for _, tc := range []struct{ transport, kind string }{{"wired", "usb"}, {"wireless", "wifi"}, {"unspecified", "platform"}} {
+	for _, tc := range []struct{ transport, kind string }{{"wired", "usb"}, {"localNetwork", "wifi"}, {"unspecified", "platform"}} {
 		t.Run(tc.transport, func(t *testing.T) {
 			devices := []any{coreDeviceFixture("physical-id", "physical", "connected", "paired", tc.transport, ""), coreDeviceFixture("sim-id", "simulated", "connected", "paired", "wired", ""), coreDeviceFixture("offline-id", "physical", "disconnected", "paired", "wired", "")}
 			tool, args := coreDeviceTool(t, map[string]any{"devices": devices})

@@ -17,6 +17,12 @@ import (
 )
 
 type Config struct {
+	// GatewayTCP delegates classification to the authenticated host ingress.
+	// Device-native and legacy carriers retain their client-first inspection.
+	GatewayTCP bool
+	// MTU is the actual remote IP link budget. Zero retains the legacy 1500.
+	MTU int
+
 	// OpenTCP receives the original IP destination separately from observed
 	// Host/SNI. Its returned stream must preserve that destination and support
 	// CloseWrite() error, retaining TCP half-close through any carrier wrapper.
@@ -110,7 +116,14 @@ func New(ctx context.Context, packets io.ReadWriteCloser, config Config) (*Tunne
 	if err := validateDNSService(config); err != nil {
 		return nil, t.constructionFailure(err, retirementConstructionFailed)
 	}
-	link, err := iobased.New(observed, 1500, 0)
+	mtu := config.MTU
+	if mtu == 0 {
+		mtu = 1500
+	}
+	if mtu < 1280 || mtu > 1500 {
+		return nil, t.constructionFailure(errors.New("VPN_LINK_MTU_UNSUPPORTED"), retirementConstructionFailed)
+	}
+	link, err := iobased.New(observed, uint32(mtu), 0)
 	if err != nil {
 		return nil, t.constructionFailure(err, retirementConstructionFailed)
 	}
@@ -262,7 +275,11 @@ func (t *Tunnel) HandleTCP(conn adapter.TCPConn) {
 				client.BeforeLocalClose()
 			}
 			t.mu.Unlock()
-			destination, prefix, err = inspectTCP(t.ctx, &observedTCPConn{TCPConn: conn, observer: client})
+			if t.config.GatewayTCP {
+				destination, prefix = transportDestination(id, "unclassified"), &observedTCPConn{TCPConn: conn, observer: client}
+			} else {
+				destination, prefix, err = inspectTCP(t.ctx, &observedTCPConn{TCPConn: conn, observer: client})
+			}
 		}
 		destination.NativeConnectionID = nativeConnectionID
 		t.mu.Lock()

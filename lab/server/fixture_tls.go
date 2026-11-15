@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -123,34 +125,55 @@ func fixtureCertificates(directory, instance string, ips []string, httpPort, tls
 	return receipt, nil
 }
 
-func serveFixture(lab *Lab, address, tlsAddress, directory string, ips []string) error {
-	host, err := net.Listen("tcp", address)
+func serveFixture(ctx context.Context, lab *Lab, addresses, tlsAddresses []string, directory string, ips []string) (err error) {
+	httpPlan, err := parseListenAddresses(addresses)
 	if err != nil {
 		return err
 	}
-	defer host.Close()
-	secure, err := net.Listen("tcp", tlsAddress)
+	tlsPlan, err := parseListenAddresses(tlsAddresses)
 	if err != nil {
 		return err
 	}
-	defer secure.Close()
-	_, hostPort, _ := net.SplitHostPort(host.Addr().String())
-	_, tlsPort, _ := net.SplitHostPort(secure.Addr().String())
+	for _, plan := range []listenPlan{httpPlan, tlsPlan} {
+		if len(plan.hosts) != len(ips) {
+			return errors.New("fixture IPs must exactly match HTTP and TLS listener IPs")
+		}
+		for _, host := range plan.hosts {
+			ip := net.ParseIP(host)
+			if ip == nil || ip.IsUnspecified() || ip.IsMulticast() {
+				return errors.New("fixture listeners require explicit IPs")
+			}
+		}
+		for _, host := range ips {
+			found := false
+			for _, listenerHost := range plan.hosts {
+				found = found || net.ParseIP(listenerHost).Equal(net.ParseIP(host))
+			}
+			if !found {
+				return errors.New("fixture IPs must exactly match HTTP and TLS listener IPs")
+			}
+		}
+	}
+	host, hostPort, err := httpPlan.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, closeListeners(host)) }()
+	secure, tlsPort, err := tlsPlan.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, closeListeners(secure)) }()
 	receipt, err := fixtureCertificates(directory, lab.instance, ips, hostPort, tlsPort)
 	if err != nil {
 		return err
 	}
 	lab.tlsFixture = receipt
-	httpServer, tlsServer := newServer("", lab), newServer("", lab)
-	defer httpServer.Close()
-	defer tlsServer.Close()
-	results := make(chan error, 2)
-	go func() { results <- httpServer.Serve(host) }()
-	go func() {
-		results <- tlsServer.ServeTLS(secure, filepath.Join(directory, "server.pem"), filepath.Join(directory, "server-key.pem"))
-	}()
-	if err := json.NewEncoder(os.Stdout).Encode(receipt); err != nil {
+	certificate, err := tls.LoadX509KeyPair(filepath.Join(directory, "server.pem"), filepath.Join(directory, "server-key.pem"))
+	if err != nil {
 		return err
 	}
-	return <-results
+	return serveListeners(ctx, lab, host, secure, &certificate, func() error {
+		return json.NewEncoder(os.Stdout).Encode(receipt)
+	})
 }

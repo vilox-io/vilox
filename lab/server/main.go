@@ -1,14 +1,20 @@
 // Command lab-server is the deterministic backend for Vilox Lab.
 //
-// One listener serves HTTP/1.1 and HTTP/2. Supply an explicitly trusted TLS
+// Each listener serves HTTP/1.1 and HTTP/2. Supply an explicitly trusted TLS
 // certificate/key for URLSession clients, or use cleartext prior knowledge.
 package main
 
 import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
 	"flag"
-	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"golang.org/x/net/http2"
@@ -16,10 +22,17 @@ import (
 )
 
 func main() {
-	addr := flag.String("addr", ":8787", "listen address")
+	var addresses, fixtureAddresses []string
+	flag.Func("addr", "listen address; repeat for loopback/LAN (default :8787)", func(value string) error {
+		addresses = append(addresses, value)
+		return nil
+	})
 	cert := flag.String("tls-cert", "", "PEM certificate trusted by each prepared client")
 	key := flag.String("tls-key", "", "matching PEM private key")
-	fixtureAddr := flag.String("fixture-tls-addr", "", "explicit additional TLS listener; owns a fresh per-process fixture CA")
+	flag.Func("fixture-tls-addr", "explicit additional TLS IP:port; repeat for loopback/LAN", func(value string) error {
+		fixtureAddresses = append(fixtureAddresses, value)
+		return nil
+	})
 	fixtureDirectory := flag.String("fixture-tls-directory", "", "new private material directory; existing paths are never overwritten")
 	var fixtureIPs []string
 	flag.Func("fixture-tls-ip", "explicit certificate IP and advertised origin; repeat for loopback/LAN", func(value string) error {
@@ -27,23 +40,52 @@ func main() {
 		return nil
 	})
 	flag.Parse()
+	if len(addresses) == 0 {
+		addresses = []string{":8787"}
+	}
 	if (*cert == "") != (*key == "") {
 		log.Fatal("tls-cert and tls-key must be supplied together")
 	}
 	lab := NewLab()
-	if *fixtureAddr != "" || *fixtureDirectory != "" || len(fixtureIPs) > 0 {
-		if *fixtureAddr == "" || *fixtureDirectory == "" || len(fixtureIPs) == 0 || *cert != "" || *key != "" {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	var err error
+	if len(fixtureAddresses) > 0 || *fixtureDirectory != "" || len(fixtureIPs) > 0 {
+		if len(fixtureAddresses) == 0 || *fixtureDirectory == "" || len(fixtureIPs) == 0 || *cert != "" || *key != "" {
 			log.Fatal("fixture TLS requires addr, new directory and IPs; do not mix external tls-cert/key")
 		}
-		log.Fatal(serveFixture(lab, *addr, *fixtureAddr, *fixtureDirectory, fixtureIPs))
+		err = serveFixture(ctx, lab, addresses, fixtureAddresses, *fixtureDirectory, fixtureIPs)
+	} else {
+		err = serveOrdinary(ctx, lab, addresses, *cert, *key)
 	}
-	srv := newServer(*addr, lab)
-	fmt.Printf("{\"instance\":%q}\n", lab.instance)
-	log.Printf("vilox lab server listening on %s", *addr)
-	if *cert != "" {
-		log.Fatal(srv.ListenAndServeTLS(*cert, *key))
+	if err != nil {
+		log.Fatal(err)
 	}
-	log.Fatal(srv.ListenAndServe())
+}
+
+func serveOrdinary(ctx context.Context, lab *Lab, addresses []string, cert, key string) (err error) {
+	plan, err := parseListenAddresses(addresses)
+	if err != nil {
+		return err
+	}
+	listeners, _, err := plan.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, closeListeners(listeners)) }()
+	var certificate *tls.Certificate
+	plain, secure := listeners, []*ownedListener(nil)
+	if cert != "" {
+		var pair tls.Certificate
+		pair, err = tls.LoadX509KeyPair(cert, key)
+		if err != nil {
+			return err
+		}
+		certificate, plain, secure = &pair, nil, listeners
+	}
+	return serveListeners(ctx, lab, plain, secure, certificate, func() error {
+		return json.NewEncoder(os.Stdout).Encode(map[string]string{"instance": lab.instance})
+	})
 }
 
 func newServer(addr string, lab *Lab) *http.Server {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"net"
+	"net/netip"
 	"strconv"
 )
 
@@ -30,9 +31,16 @@ type WirelessDebugConnection struct {
 func WirelessNetworkAddress(address string) bool {
 	host, port, err := net.SplitHostPort(address)
 	n, numberErr := strconv.ParseUint(port, 10, 16)
-	ip := net.ParseIP(host)
-	return err == nil && numberErr == nil && n != 0 && strconv.FormatUint(n, 10) == port &&
-		ip != nil && !ip.IsUnspecified() && !ip.IsLoopback() && !ip.IsMulticast()
+	ip, addressErr := netip.ParseAddr(host)
+	if err != nil || numberErr != nil || n == 0 || strconv.FormatUint(n, 10) != port || addressErr != nil {
+		return false
+	}
+	// A zone selects the interface for a link-local IPv6 endpoint.
+	if ip.Zone() != "" && (ip.Is4In6() || !ip.IsLinkLocalUnicast()) {
+		return false
+	}
+	ip = ip.Unmap()
+	return !ip.IsUnspecified() && !ip.IsLoopback() && !ip.IsMulticast()
 }
 
 // WirelessDebugError never includes command output or the ephemeral pair code.

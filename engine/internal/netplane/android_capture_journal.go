@@ -4,12 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"maps"
 	"strconv"
 	"unicode/utf8"
 
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
+	"dev.vilox/engine/internal/evidence"
+	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/vpntunnel"
 )
@@ -71,6 +75,15 @@ func (s *AndroidCaptureService) receive(ctx context.Context, dispatched androidC
 		return r.Capture, errors.Join(callErr, err)
 	}
 	if callErr != nil {
+		// Retain diagnostics at the owning boundary, including adapter failures
+		// before HTTP dispatch. These logs do not acknowledge or replay Stop.
+		attributes := []any{"deviceId", r.Device.DeviceID, "captureId", r.Capture.CaptureID,
+			"nativeRequestId", r.LastRequestID, "kind", r.LastKind, "causes", providers.FailureCauses(callErr)}
+		var transport *providers.TransportError
+		if errors.As(callErr, &transport) {
+			attributes = append(attributes, "transportWritten", transport.Written)
+		}
+		slog.WarnContext(persist, "Android native capture result unconfirmed", attributes...)
 		return r.Capture, &androidCaptureUncertainty{cause: callErr}
 	}
 	return s.drain(ctx, r.Capture.WorkspaceID, r.Capture.CaptureID, r.Capture.EventHigh)
@@ -166,6 +179,11 @@ func (s *AndroidCaptureService) commitLocked(ctx context.Context, r androidCaptu
 			return nil
 		}}}
 	if closed {
+		rootDocs, e := s.n.retireCaptureRootDocs(ctx, c.WorkspaceID, c.CaptureID, c.Owner.Generation)
+		if e != nil {
+			return e
+		}
+		docs = append(docs, rootDocs...)
 		ownerDoc.Value = owner
 	}
 	docs = append(docs, store.Doc{Kind: "android_capture", ID: c.CaptureID, Workspace: c.WorkspaceID, Value: r, Expected: &revision}, store.Doc{Kind: "closure", ID: c.ResourceID, Workspace: c.WorkspaceID, Value: resource, Expected: &cr}, ownerDoc)
@@ -186,7 +204,7 @@ func (s *AndroidCaptureService) commitLocked(ctx context.Context, r androidCaptu
 		}
 	}
 	if len(nativeProofs) != 0 {
-		return s.n.publishNativePreapplicationGap(ctx, c.WorkspaceID, c.BindingID, docs, data, nativeProofs)
+		return s.publishNativePage(ctx, r, docs, event, data, nativeProofs)
 	}
 	return s.n.DB.Batch(ctx, docs, event, c.BindingID, data)
 }
@@ -211,7 +229,7 @@ func (s *AndroidCaptureService) waitStatus(ctx context.Context, workspace, id, o
 	return s.observeStatus(ctx, workspace, id, originalRequestID, true)
 }
 
-func (s *AndroidCaptureService) observeStatus(ctx context.Context, workspace, id, originalRequestID string, wait bool) (contracts.AndroidNetworkCapture, error) {
+func (s *AndroidCaptureService) observeStatus(ctx context.Context, workspace, id, originalRequestID string, wait bool) (capture contracts.AndroidNetworkCapture, resultErr error) {
 	s.n.mu.Lock()
 	r, rev, err := s.record(ctx, workspace, id)
 	if err == nil && originalRequestID != r.LastRequestID {
@@ -221,7 +239,27 @@ func (s *AndroidCaptureService) observeStatus(ctx context.Context, workspace, id
 	if err != nil || r.Capture.State == "closed" {
 		return r.Capture, err
 	}
-	result, callErr := s.config.Adapter.NetworkCaptureStatus(ctx, r.Device, r.Plan, contracts.NativeNetworkCaptureStatusRequest{ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, RequestID: originalRequestID, WaitForSettlement: wait})
+	ctx, closeObserver, err := s.sourceObservation(ctx, r)
+	if err != nil {
+		if _, nativeUnavailable := err.(*androidCaptureNativeReadError); nativeUnavailable {
+			if wait && ctx.Err() != nil {
+				return r.Capture, ctx.Err()
+			}
+			if wait && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+				return r.Capture, err
+			}
+			// The source could not be read, just like an unavailable retained
+			// carrier. Persist uncertainty without changing its last native facts.
+			return s.receive(ctx, r, rev, contracts.NativeNetworkCaptureResult{}, err)
+		}
+		return r.Capture, err
+	}
+	defer func() {
+		if closeErr := closeObserver(); closeErr != nil {
+			resultErr = errors.Join(resultErr, closeErr)
+		}
+	}()
+	result, callErr := s.captureReader(ctx).NetworkCaptureStatus(ctx, captureReadDevice(ctx, r.Device), r.Plan, contracts.NativeNetworkCaptureStatusRequest{ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, RequestID: originalRequestID, WaitForSettlement: wait})
 	if wait && ctx.Err() != nil {
 		return r.Capture, ctx.Err()
 	}
@@ -244,7 +282,7 @@ func (s *AndroidCaptureService) Events(ctx context.Context, p authz.Principal, w
 	return page, err
 }
 
-func (s *AndroidCaptureService) events(ctx context.Context, workspace, id string, limit int64) (contracts.NativeNetworkCaptureEventsResult, error) {
+func (s *AndroidCaptureService) events(ctx context.Context, workspace, id string, limit int64) (result contracts.NativeNetworkCaptureEventsResult, resultErr error) {
 	s.n.mu.Lock()
 	r, rev, err := s.record(ctx, workspace, id)
 	s.n.mu.Unlock()
@@ -258,7 +296,16 @@ func (s *AndroidCaptureService) events(ctx context.Context, workspace, id string
 	if r.Capture.State == "closed" {
 		return contracts.NativeNetworkCaptureEventsResult{ProtocolVersion: q.ProtocolVersion, Owner: q.Owner, EventHighWatermark: r.Capture.EventHigh, NextAfter: r.Capture.EventAfter, Events: []contracts.NativeNetworkCaptureEvent{}}, nil
 	}
-	page, err := s.config.Adapter.NetworkCaptureEvents(ctx, r.Device, q)
+	ctx, closeObserver, err := s.sourceObservation(ctx, r)
+	if err != nil {
+		return contracts.NativeNetworkCaptureEventsResult{}, err
+	}
+	defer func() {
+		if closeErr := closeObserver(); closeErr != nil {
+			resultErr = errors.Join(resultErr, closeErr)
+		}
+	}()
+	page, err := s.captureReader(ctx).NetworkCaptureEvents(ctx, captureReadDevice(ctx, r.Device), q)
 	if err != nil {
 		return page, &androidCaptureNativeReadError{cause: err}
 	}
@@ -314,10 +361,11 @@ func (s *AndroidCaptureService) events(ctx context.Context, workspace, id string
 				}
 			}
 			gaps = append(gaps, fact)
-			var native vpntunnel.Event
-			if json.Unmarshal([]byte(event.EventJson), &native) == nil && nativePreapplicationRetainable(native) {
-				nativeProofs = append(nativeProofs, event)
-			}
+		}
+		var native vpntunnel.Event
+		if json.Unmarshal([]byte(event.EventJson), &native) == nil &&
+			(captureNativeGap(event.EventJson) != "" && nativePreapplicationRetainable(native) || nativeNaturalTCPRetirement(native)) {
+			nativeProofs = append(nativeProofs, event)
 		}
 	}
 	var gap map[string]any
@@ -398,4 +446,118 @@ func (s *AndroidCaptureService) journalUnconfirmed(ctx context.Context, workspac
 		return r.Capture, &androidCaptureUncertainty{cause: cause}
 	}
 	return r.Capture, errors.Join(cause, err)
+}
+
+// This is a directional source frontier, not a successful HTTP response. Both
+// copy owners must finish before retirement, and the original client must reach
+// natural EOF before any local close. Stop/cancel and write failures cannot qualify.
+func nativeNaturalTCPRetirement(e vpntunnel.Event) bool {
+	if e.Kind != "tcp_retired" || e.Error != "" || !e.RetainableClientStream() || e.Relay == nil ||
+		!e.ClientStream.ReadEOF || !e.ClientStream.ReadEOFBeforeLocalClose || e.ClientStream.ReadError != "" ||
+		e.Relay.Cancelled || e.Relay.RetirementReason != "none" {
+		return false
+	}
+	for _, direction := range []struct {
+		facts vpntunnel.TCPRelayDirectionFacts
+		name  string
+	}{
+		{e.Relay.DeviceToCarrier, "device_to_carrier"}, {e.Relay.CarrierToDevice, "carrier_to_device"},
+	} {
+		f := direction.facts
+		if f.Direction != direction.name || f.Bytes < 0 || !f.CopyCompletionBeforeRetirement || !f.EOF || f.CopyError != "" ||
+			!f.ShutdownAttempted || f.ShutdownError != "" || f.ShutdownDisposition != "completed" {
+			return false
+		}
+	}
+	return e.Relay.DeviceToCarrier.Bytes == e.ClientStream.ReadBytes
+}
+
+type nativeTCPRetirementEvidence struct {
+	store.NetworkTransportIdentity
+	Owner        contracts.NativeNetworkCaptureOwner   `json:"owner"`
+	Ownership    androidCaptureOwnership               `json:"ownership"`
+	PlanHash     string                                `json:"planHash"`
+	NativeEvents []contracts.NativeNetworkCaptureEvent `json:"nativeEvents"`
+}
+
+// Journal rows, cursor, original gap and successful directional receipts share
+// one import transaction. No later reader manufactures proof for an older row.
+func (s *AndroidCaptureService) publishNativePage(ctx context.Context, r androidCaptureRecord, docs []store.Doc, event string, data map[string]any, nativeEvents []contracts.NativeNetworkCaptureEvent) error {
+	c := r.Capture
+	var gapEvents, retired []contracts.NativeNetworkCaptureEvent
+	for _, raw := range nativeEvents {
+		var native vpntunnel.Event
+		if err := contracts.DecodeJSON([]byte(raw.EventJson), &native); err != nil {
+			return err
+		}
+		if captureNativeGap(raw.EventJson) != "" && nativePreapplicationRetainable(native) {
+			gapEvents = append(gapEvents, raw)
+		}
+		if nativeNaturalTCPRetirement(native) {
+			retired = append(retired, raw)
+		}
+	}
+	if len(retired) == 0 {
+		return s.n.publishNativePreapplicationGap(ctx, c.WorkspaceID, c.BindingID, docs, data, gapEvents)
+	}
+	failure := func(cause error) error {
+		gap := maps.Clone(data)
+		if event != "network.capture_gap" {
+			gap = captureGap(r, "android_native_retirement_publication_unconfirmed")
+		}
+		gap["nativePreapplicationPublicationError"] = cause.Error()
+		return errors.Join(cause, s.n.DB.Batch(ctx, docs, "network.capture_gap", c.BindingID, gap))
+	}
+	var binding contracts.Binding
+	if _, err := s.n.DB.GetInWorkspace(ctx, "binding", c.BindingID, c.WorkspaceID, &binding); err != nil {
+		return failure(err)
+	}
+	if binding.SessionID != c.SessionID || binding.DeviceID != c.Owner.DeviceID || binding.BindingID != c.BindingID ||
+		r.Ownership.BindingID != c.BindingID || binding.OwnerScope == "run" && (r.Ownership.Kind != "attempt" || binding.OwnerID != r.Ownership.RunID || binding.AttemptID != r.Ownership.AttemptID) ||
+		binding.OwnerScope == "manual" && r.Ownership.Kind != "manual" {
+		return failure(errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: android_capture_journal.publishNativePage.1"))
+	}
+	identity := store.NetworkTransportIdentity{WorkspaceID: c.WorkspaceID, SessionID: c.SessionID, BindingID: c.BindingID,
+		DeviceID: c.Owner.DeviceID, Generation: binding.Revision, OwnerScope: binding.OwnerScope, OwnerID: binding.OwnerID, AttemptID: binding.AttemptID}
+	raw, err := json.Marshal(nativeTCPRetirementEvidence{NetworkTransportIdentity: identity, Owner: c.Owner, Ownership: r.Ownership, PlanHash: r.Plan.PlanHash, NativeEvents: retired})
+	if err != nil {
+		return failure(err)
+	}
+	writes := []evidence.StageWrite{{Kind: "network_native_tcp_retirement", Body: raw}}
+	published := maps.Clone(data)
+	if len(gapEvents) != 0 {
+		published["bindingRevision"] = binding.Revision
+		gap, err := json.Marshal(published)
+		if err != nil {
+			return failure(err)
+		}
+		body, err := json.Marshal(nativePreapplicationEvidence{Gap: gap, NativeEvents: gapEvents})
+		if err != nil {
+			return failure(err)
+		}
+		writes = append(writes, evidence.StageWrite{Kind: "network_native_preapplication_gap", Body: body})
+	}
+	_, release, err := s.n.Evidence.PutStagePinned(ctx, c.WorkspaceID, writes, func(items []contracts.EvidenceItem) ([]store.Doc, []store.EventData, error) {
+		if len(gapEvents) != 0 {
+			published["nativePreapplicationEvidenceRef"], published["nativePreapplicationSha256"] = items[1].EvidenceID, items[1].Hash
+		}
+		events := []store.EventData{{Workspace: c.WorkspaceID, Kind: event, Subject: c.BindingID, Data: published}}
+		for _, raw := range retired {
+			var native vpntunnel.Event
+			if err := contracts.DecodeJSON([]byte(raw.EventJson), &native); err != nil {
+				return nil, nil, err
+			}
+			record := store.NetworkTransportEvidenceRecord{NetworkTransportIdentity: identity, Kind: "native_tcp_retirement", StreamLayer: transportLayerTCP,
+				MetadataHash: items[0].Hash, EvidenceRefs: []string{items[0].EvidenceID}, ExpiresAt: items[0].ExpiresAt,
+				CaptureID: c.CaptureID, CaptureGeneration: c.Owner.Generation, NativeEventSequence: raw.Sequence}
+			record.NativeConnectionID = native.Destination.NativeConnectionID
+			events = append(events, store.EventData{Workspace: c.WorkspaceID, Kind: store.NetworkTCPNativeRetiredEvent, Subject: c.BindingID, Data: record})
+		}
+		return append(docs, preapplicationBindingGuard(c.WorkspaceID, binding)), events, nil
+	})
+	if err != nil {
+		return failure(err)
+	}
+	release()
+	return nil
 }
