@@ -1146,7 +1146,7 @@
       "boundary": "不盲改全局代理/防火墙；不把TCP端口可连当抓包已验收。",
       "checks": "换LAN后不再使用旧IP；三模拟器实际请求进入各自会话，关闭后无遗留改写。；控制通而业务不通时报告明确；一端系统授权待处理不阻塞其他端。；Harmony模拟器不再进入VPN授权；官方代理下实际HTTP/HTTPS捕获、作用范围、原配置归还各有证据，不以Check Connection成功代替App请求。；同一设备接入连续运行不同录制窗口，不要求重复手填IP/端口；保留旧连接与新运行隔离，系统CA信任和目标App TLS接受分别实证。",
       "nextAction": "保留原卡及CA/路由独立边界；R16选定三模拟器network8已封存父审通过，继续核对独立范围/TLS隔离/断连、真机network及无线条款；iPhone新签名/真机验收延后。",
-      "actualChanges": "R81纠正iOS模拟器的能力投影：当前实现不能独立接入普通App代理，不能把Mac共享代理冒充独立能力。新准备/批准/运行接入在效果前拒绝；旧结果和收尾继续保留。源码父审及Go/TS编译通过，联合候选正在构建，独立HTTP(S)/Mock能力仍未完成。\nR93 Android原B站HTTPS/gRPC SearchAll在owned ADB reverse路由完成实际搜索/Mock/评分和完整录制；App PID4713未启动替换，未修改App URL/Host或Mac网络。仅该App/端/路径已证实。\nR140修正Android SDK已知空label/hint在JSON序列化时丢失而被误当未知事实，原Load URL标签选择器不变，普通WebView Browser真实点击成功；普通HTTPS请求经现有CA完成TLS解密，精确Mock响应哈希与交付哈希一致，原生树显示唯一token。仅限该普通Android App路径，不推广到任意App/三端；capture配置事实布尔仍为false，结论来源是封闭L4 exchange和页面内容。\nR174正常Xcode/UIScene只读探针已在原iOS27模拟器真实启动：无relay entitlement对照loadAll返回空管理器且无错；声明relay的对照返回NERelayErrorDomain1（ConfigurationInvalid）。两进程正常终止，未保存NE配置/修改CA/Mac网络/App请求。旧探针未启动不能用于判定路由不支持；本次也没有证明独立流量路由。\nR180核对Apple官方WWDC和本机simctl keychain帮助：iOS模拟器支持add-root-cert。证书信任与实际流量路由分别验收；本轮未安装CA、未更改Mac网络，独立HTTPS路由仍未证明。\nR215当前核对在线iOS模拟器的native executor仍needs_setup，并复查现有独立捕获边界；没有把route、CA、共享Mac代理或Lab结果提升为App HTTPS/UID证据，也没有增加Mac网络或系统特例。\nR216已实际准备在线iOS模拟器，native executor/control均ready；随后对同设备正式NetworkSession读取environment，返回IOS_SIMULATOR_INDEPENDENT_PROXY_UNSUPPORTED（system-proxy、captureAvailable=false、hostRouteAvailable=false）。会话已关闭，Mac网络未修改，未把UI准备或route事实升级为App HTTPS/UID捕获。\nR273/R274当前已签名网络扩展实际捕获B站iOS模拟器独立HTTPS：splash完整91245字节、SearchAll HTTP2/gRPC0完整48711字节，原请求/转发及原响应/送达hash相等，精确native连接匹配已验证签名的目标模拟器进程；未改Mac全局代理或App请求。原会话正式关闭。provider诊断环曾丢事件，不能据此宣称整个窗口完整或Mock变体验收完成。\nR281小流量确取得目标B站HTTPS/raw闭合样本，但第二次采集再次影响Mac联网。R282日志和实际MachO UUID/hash核对发现OS仍运行R279同步Security旧Provider（85ED3C90…/faa3148b…），磁盘R280新版27E82B80…未实际装载；本地Controller身份不是运行Provider身份，旧版回调573秒/362秒阻塞。新身份/版本与OS实际bundle、Provider回包核对正在修复；此前R281不能作为新版安全性能验收。\nR285/R287已修复并实际换装OS注册版本选择、连接后的Provider完整身份核验和透明回调异步校验；OS启用4668.94.52而非旧207.11.96。R285限定Lab期间216次Mac既有代理联网探测全成功，原代理未改；原三请求在iOS导航后scrollUntil事实拒绝前结束，未发业务请求，不记抓包通过。R286拥有层修正presentation等待顺序，R287新native identity同源打包并换装，待原项实际结果。\nR287当前iOS原有限序列实跑通过：first/second/third、完整window、原版本归属及backend0六项必需检查pass，三条原请求/送达body逐字节一致，ordinal1/2/3、目的/Host/URL不变；10输入全部正常结算，20封存payload及sealed manifest由父验真，全部必需资源和App源关闭，journal4/4无丢失。58次同步Mac联网探测全成功（加R285共274次）；不改Mac代理，组件保留而本次会话正常关闭。 结合已有Android按App通道、Harmony正式代理及LAN变化证据、R273原iOS HTTPS实际字节证据和本次修复组件的目标请求/宿主联网/收尾，闭合本卡原本地条款；本次三请求是HTTP，不冒称新跑了HTTPS。\nR288父补齐单端授权不阻塞其他端的精确历史映射：Harmony capture在21:44:34.764567Z仍authorization_required/system permission unknown，该时刻落在Android launch和iOS terminate的实际调用区间内，两输入settled_ok且所属两attempt均pass。不是用同快照其他sessions ended推断；原两Run整体失败仍保留。当前三模拟器reverse/direct强制loopback及连接代际检查避免旧LAN地址，不新增人为修改Mac网络的门槛。\n2026-11-14新增iPhone Agent真正远端IP隧道实现、完整delivery与独立配置lease；入口校验和Session借还正在最终集成。新签名与实际VPN验收因Apple登录不可用按用户要求延后；unsigned构建不作为实际抓包通过。\n\n历史时间快照（2026-11-15 R16，截止17:05，不作现行状态）：当前R16已安装、三模拟器network8 running；六端network、无线与B站原70业务未闭合，iPhone签名/真机验收按用户要求延后。新包封存和父审结果由父线程后续更新，旧失败保留。\n\n历史R16网络父审时间快照（2026-11-15，截止17:05，不作现行状态）：R16三模拟器network8已分别封存并父审：Android run_27c7a045c42ebfc9f3a6b109142eeb27、iOS run_b52d59954dc23aa0afadf14889395c49、Harmony run_a628fc93360cfe54032eba210692e488，各8pass/56检查/156输入settled_ok，必需资源254/246/246全部closed；capture和服务routes均实际关闭。仅证明本次选定Lab网络组，不代表core42、真机network、无线或原70业务完成。 本次正式device.app.install的IPA hash及可执行文件回读匹配signed manifest，当前FixtureTLS源码hash匹配。仅绑定R16本次iOS模拟器Lab包；不回填此前12份报告的devicePackageBytes，也不据安装推定仍运行的core42通过。\n\nR17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三sim和Android5及原业务sealed结论见上方总投影，原70仍未完成。\n\n2026-11-15 R19阶段快照（历史）：Android31仍running；iOS原1已sealed launch interrupted、37检查未执行，资源与原网络关闭；Harmony真实两条HTTPS200响应头只作有界取证，长流未完结，type明确拒绝且manual/network已关闭。安装/Studio有界验收及原R18失败保留，详见上方总投影。\n\n2026-11-15 R22现行进度：paired三sim及当前Studio报告有界父审通过；Android5仍未sealed，details-5首项83pass、第二81pass/2未跑。Harmony旧CA指纹不同，当前材料QR交用户但安装/Bili TLS未证；manual闭而listener/reverse按授权保留。Vivo和原43/70未完成边界保持，详见总投影。",
+      "actualChanges": "R81纠正iOS模拟器的能力投影：当前实现不能独立接入普通App代理，不能把Mac共享代理冒充独立能力。新准备/批准/运行接入在效果前拒绝；旧结果和收尾继续保留。源码父审及Go/TS编译通过，联合候选正在构建，独立HTTP(S)/Mock能力仍未完成。\nR93 Android原B站HTTPS/gRPC SearchAll在owned ADB reverse路由完成实际搜索/Mock/评分和完整录制；App PID4713未启动替换，未修改App URL/Host或Mac网络。仅该App/端/路径已证实。\nR140修正Android SDK已知空label/hint在JSON序列化时丢失而被误当未知事实，原Load URL标签选择器不变，普通WebView Browser真实点击成功；普通HTTPS请求经现有CA完成TLS解密，精确Mock响应哈希与交付哈希一致，原生树显示唯一token。仅限该普通Android App路径，不推广到任意App/三端；capture配置事实布尔仍为false，结论来源是封闭L4 exchange和页面内容。\nR174正常Xcode/UIScene只读探针已在原iOS27模拟器真实启动：无relay entitlement对照loadAll返回空管理器且无错；声明relay的对照返回NERelayErrorDomain1（ConfigurationInvalid）。两进程正常终止，未保存NE配置/修改CA/Mac网络/App请求。旧探针未启动不能用于判定路由不支持；本次也没有证明独立流量路由。\nR180核对Apple官方WWDC和本机simctl keychain帮助：iOS模拟器支持add-root-cert。证书信任与实际流量路由分别验收；本轮未安装CA、未更改Mac网络，独立HTTPS路由仍未证明。\nR215当前核对在线iOS模拟器的native executor仍needs_setup，并复查现有独立捕获边界；没有把route、CA、共享Mac代理或Lab结果提升为App HTTPS/UID证据，也没有增加Mac网络或系统特例。\nR216已实际准备在线iOS模拟器，native executor/control均ready；随后对同设备正式NetworkSession读取environment，返回IOS_SIMULATOR_INDEPENDENT_PROXY_UNSUPPORTED（system-proxy、captureAvailable=false、hostRouteAvailable=false）。会话已关闭，Mac网络未修改，未把UI准备或route事实升级为App HTTPS/UID捕获。\nR273/R274当前已签名网络扩展实际捕获B站iOS模拟器独立HTTPS：splash完整91245字节、SearchAll HTTP2/gRPC0完整48711字节，原请求/转发及原响应/送达hash相等，精确native连接匹配已验证签名的目标模拟器进程；未改Mac全局代理或App请求。原会话正式关闭。provider诊断环曾丢事件，不能据此宣称整个窗口完整或Mock变体验收完成。\nR281小流量确取得目标B站HTTPS/raw闭合样本，但第二次采集再次影响Mac联网。R282日志和实际MachO UUID/hash核对发现OS仍运行R279同步Security旧Provider（85ED3C90…/faa3148b…），磁盘R280新版27E82B80…未实际装载；本地Controller身份不是运行Provider身份，旧版回调573秒/362秒阻塞。新身份/版本与OS实际bundle、Provider回包核对正在修复；此前R281不能作为新版安全性能验收。\nR285/R287已修复并实际换装OS注册版本选择、连接后的Provider完整身份核验和透明回调异步校验；OS启用4668.94.52而非旧207.11.96。R285限定Lab期间216次Mac既有代理联网探测全成功，原代理未改；原三请求在iOS导航后scrollUntil事实拒绝前结束，未发业务请求，不记抓包通过。R286拥有层修正presentation等待顺序，R287新native identity同源打包并换装，待原项实际结果。\nR287当前iOS原有限序列实跑通过：first/second/third、完整window、原版本归属及backend0六项必需检查pass，三条原请求/送达body逐字节一致，ordinal1/2/3、目的/Host/URL不变；10输入全部正常结算，20封存payload及sealed manifest由父验真，全部必需资源和App源关闭，journal4/4无丢失。58次同步Mac联网探测全成功（加R285共274次）；不改Mac代理，组件保留而本次会话正常关闭。 结合已有Android按App通道、Harmony正式代理及LAN变化证据、R273原iOS HTTPS实际字节证据和本次修复组件的目标请求/宿主联网/收尾，闭合本卡原本地条款；本次三请求是HTTP，不冒称新跑了HTTPS。\nR288父补齐单端授权不阻塞其他端的精确历史映射：Harmony capture在21:44:34.764567Z仍authorization_required/system permission unknown，该时刻落在Android launch和iOS terminate的实际调用区间内，两输入settled_ok且所属两attempt均pass。不是用同快照其他sessions ended推断；原两Run整体失败仍保留。当前三模拟器reverse/direct强制loopback及连接代际检查避免旧LAN地址，不新增人为修改Mac网络的门槛。\n2026-11-14新增iPhone Agent真正远端IP隧道实现、完整delivery与独立配置lease；入口校验和Session借还正在最终集成。新签名与实际VPN验收因Apple登录不可用按用户要求延后；unsigned构建不作为实际抓包通过。\n\n历史时间快照（2026-11-15 R16，截止17:05，不作现行状态）：当前R16已安装、三模拟器network8 running；六端network、无线与B站原70业务未闭合，iPhone签名/真机验收按用户要求延后。新包封存和父审结果由父线程后续更新，旧失败保留。\n\n历史R16网络父审时间快照（2026-11-15，截止17:05，不作现行状态）：R16三模拟器network8已分别封存并父审：Android run_27c7a045c42ebfc9f3a6b109142eeb27、iOS run_b52d59954dc23aa0afadf14889395c49、Harmony run_a628fc93360cfe54032eba210692e488，各8pass/56检查/156输入settled_ok，必需资源254/246/246全部closed；capture和服务routes均实际关闭。仅证明本次选定Lab网络组，不代表core42、真机network、无线或原70业务完成。 本次正式device.app.install的IPA hash及可执行文件回读匹配signed manifest，当前FixtureTLS源码hash匹配。仅绑定R16本次iOS模拟器Lab包；不回填此前12份报告的devicePackageBytes，也不据安装推定仍运行的core42通过。\n\nR17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三sim和Android5及原业务sealed结论见上方总投影，原70仍未完成。\n\n2026-11-15 R19阶段快照（历史）：Android31仍running；iOS原1已sealed launch interrupted、37检查未执行，资源与原网络关闭；Harmony真实两条HTTPS200响应头只作有界取证，长流未完结，type明确拒绝且manual/network已关闭。安装/Studio有界验收及原R18失败保留，详见上方总投影。\n\n2026-11-15 R22运行时现行进度：paired三sim与Android原5项有界父审通过；原70按ID为40pass/12fail/16undetermined/2incomplete，新iOS原58仍fail（recording incomplete，单流200不替代窗口）。Vivo原源正常闭合、fresh控制/Lab准备成功，当前keyguard待本人解锁；无新network8 Run。R23 built未装，MCP fresh成功而当前host待用户reload；Harmony当前CA安装/BiliTLS未证、材料listener/reverse保留，iPhone延期及整体未完成保持。详情见上方总投影。",
       "remaining": "历史R16进度快照（截至2026-11-15T17:05:08Z）：新iPhone Agent签名/Profile与真机packet/HTTP/TLS/Mock和恢复延后；R16三模拟器network8已通过，core42仍运行；当前六端整体网络/无线与完整业务尚未通过。历史失败/未知保持。\nR17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三sim和Android5及原业务sealed结论见上方总投影，原70仍未完成。",
       "currentR16ProgressBoundary": "三模拟器network8已封存并父审通过；core42仍running，六端/真机network、无线与原70业务未闭合。"
     },
@@ -2566,7 +2566,7 @@
       "boundary": "当前使用三台模拟器与 iPhone 真机；Android、鸿蒙真机已按用户要求暂停使用。没有把旧 Demo 或旧版本通过计入 Lab 新用例。",
       "checks": "原35条逐端报告完整，补充case单列；故意异常与基础设施异常准确区分。；Lab不含使底座特判通过的接口；至少一个独立App复核。",
       "nextAction": "原卡历史有界迁移结论保留；核对R16当前网络组和受影响行为，按单Run/跨轮case投影分别登记，不外推新包全部Lab、六端或原70业务通过。",
-      "actualChanges": "r17 iOS与鸿蒙原35条均全部派发封存，均为34pass，iOS剩1undetermined、鸿蒙剩1fail；iOS原遮挡通过，未知输入为0，后端路由已关闭。 新增独立临时遮罩正常等待样本，原35条及旧断言保留；新样本单列，不修改历史分母。 r19新增临时遮罩三端均实测通过；iOS原输入及遮挡等5个样本11断言通过。鸿蒙真实布局证明旧mask尺寸错误，已修Lab布局，原counted/untouched通过、refused仍失败。 当前原36完整集合已按端父审：Android33pass/1fail/2undetermined，iOS36pass，Harmony此前35pass/1fail；原断言和原失败证据均保留。 R58鸿蒙原十项HTTP/2协议编辑与Android跨attempt工作流实际通过并独立父审，准备与运行资源正常归还。\nR108r2实际复跑iOS原13项UI固定定义：13/13、30检查全通过，85输入settled_ok及1条遮挡预期rejected_before_effect，所有必需资源关闭。完整运行212571.638ms；同定义R91为311162ms，负载/初态未受控，不据此宣称整体性能因果改善。\nR110三端原表单各5/5；原10条业务流程Android/iOS各10/10，Harmony首次9pass/1undetermined。R112未修改断言/超时的计时复跑10/10，32检查及78输入全部结算；原偶发超时未被宣称修复，WebView owner阶段计时已保留。\nR114当前候选重新运行三端未改源的原flows，各10/10、32/32检查和78/78输入settled_ok；逐份封存hash与资源关闭已父审。三端合计30用例/96检查/234输入；原forms的R110历史通过保留，未冒称本次重新运行。\nR128保留真实AI锁原生导航/Unicode输入/恢复样本及错误文字断言、期限边界和视觉差异样本；期望失败按实际失败封存，不以改断言或基线跑绿。仅Android模拟器局部验收，不冒称三端完整集合已重跑。\nR150父审修复Android native-selector准入错误：FrameStats是可空窗口性能数据，改由统一native身份/facts/安全geometry与最终live/hit guard准入，纯坐标仍保留presentation保护，不添加私有反射/假ACK/重试。当前同源候选30226476已换装，原冻结弹层定义三模拟器12/12、39检查、57输入settled_ok；Android原两个9.6秒等待超时目标本轮wait为46/51ms，分别实际派发且业务检查通过，不据此宣称整体受控性能提升。额外原动画/重名/长按双击断言块在UI-only基线三端9/9、24检查、66输入settled_ok，必需资源关闭；两份原失败历史不变。\nR191首次Harmony网络页因labServer缺失发生真实Lab JS崩溃，未发送REST输入；R192仅加不输出参数内容的配置事实日志并真实安装，冷启动、存活进程terminate→launch及同Ability onNewWant均收到五参数且存储相等、服务器label实际匹配。原崩溃根因仍未证实，未改成通过；诊断不是默认值/重试修复。\nR194复用原3MiB端点补齐iOS/Harmony原字节校验，三端生产构建与安装完成。Android/Harmony实际4份3MiB及2份100tick长SSE的原响应、送达body、chunk和manifest由父逐字节核验（148份证据）；iOS仅客户端四case的原事实另审（23证据），不冒充独立代理。Android binary结果屏外未及时观测、长流取消遇零等待网络查询10s陈旧事实；原失败保留，修复与新作者验收未完成。\nR198统一安装观察分离候选并实跑Android/Harmony原协议资产：Android WS/gRPC窗口通过；Harmony WS/gRPC窗口仍incomplete。新httpRetirement事实明确记录drain阶段、read error、字节数与EOF，保留gap，不以Flow status0或UI成功豁免。\nR281父线程逐份重验原三端35条/95检查的完整封存报告，hash与原manifest一致，所有原失败/无法判定保留；另实读Harmony普通Browser资格及冻结回归、Android WebView Shell独立App证据。原验收要求报告完整及正反例分类，不要求将每个历史失败改写成绿色。M1当前定向修复与新反例证据另有R280父审绑定，不声称本次重跑105项。\n本轮全部249格实际执行，3884份证据完整载荷逐hash核对，2441个当前选定输入均有终态（2440 settled_ok、1 rejected_before_effect）。真实失败和持续阻挡预期失败分列，全部原断言保留，AI9用例仍在lab/tests/generated中。\n历史本Goal记录（2026-11-11T00:24:27.992678+00:00）: 本Goal固定480适用格（sim261、iPhone/Harmonyphysical146、vivo安装skip73）；最新实际结果376 raw pass，7/10可运行预期负例行为确认，24未闭合。预期负例保留原fail/incomplete，不计raw pass；证据为r15/r16/r17/r19/r20/r21/r22混合版本，非同一最终构建全量通过。\n此前本Goal边界（历史，不作当前障碍）:  本Goal有效源为Lab42、Demo37按平台31、AI9sim-only、extension1/benchmark4sim-only；旧Lab35/旧Goal249/B站70轴均不代替当前分母。\n本Goal当前投影（2026-11-11T06:38:25.196239+00:00）: 固定480格全部为执行目标（sim261、三物理219）；468 raw pass、12项预期负例行为确认，共480行为确认；0待证据（无），current skip=0。原始fail/timeout保留，不并入raw pass。固定480格行为已全部确认，并经本次精确投影父审；当前资源已有独立父审，正式文档收尾另行登记。r58smoke更新已有10格，不扩480。\n本轮Lab收敛最终父审（2026-11-11T12:44:17.076530+00:00）: Lab是唯一维护的自有靶场；原Demo有效断言分入表单、列表、就绪、Hybrid、账号和网络。三模拟器各57/57、三真机各55/55，共336格通过；保存AI两条在原适用模拟器执行，扩展三端各1项通过。独立Settings原11项断言全部通过，五份UI树文本由父线程逐字核对。\n\n历史时间快照（2026-11-15 R16，截止17:05，不作现行状态）：已核验12份sealed报告的封存内容及manifestHash SHA256。核心42项：Android模拟器、Harmony模拟器、Harmony真机各自单Run42pass；iOS由原39pass/3undetermined及3项补跑投影为42pass，vivo由四个Run投影为42pass，不能称整轮42项全绿。原失败/未知及原必需资源未闭合状态保持。 上一阶段网络8项：Android run_eded0b544e9e121952b824ff6a0ed27e为8pass/56检查（r12b时间窗）；r18 iOS run_66a460c5dd049500dea026a380006c11为8pass/56检查，Harmony run_0bc6481a25b71628af0bac995173df16为7pass/1incomplete（premium准备失败，8检查not_run），两者在r15时间窗。报告本身不含宿主build字段，时间窗归属不冒充精确运行包证明。\n\n历史R16网络父审时间快照（2026-11-15，截止17:05，不作现行状态）：R16三模拟器network8已分别封存并父审：Android run_27c7a045c42ebfc9f3a6b109142eeb27、iOS run_b52d59954dc23aa0afadf14889395c49、Harmony run_a628fc93360cfe54032eba210692e488，各8pass/56检查/156输入settled_ok，必需资源254/246/246全部closed；capture和服务routes均实际关闭。仅证明本次选定Lab网络组，不代表core42、真机network、无线或原70业务完成。 当前gpt-r16b三模拟器core42仍running：Android run_819b6fcaea3994ca1022479fdf92da75、iOS run_2889b9b48e178bcd7a611b48bc445f25、Harmony run_ff9dee348e07535f49f84e46fc86c322；未标通过。iOS core42按apps抓包，正式device.app.install已精确安装本轮新Lab TLS包，安装/二进制回读与运行结果分别记账。\n\nR17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三sim和Android5及原业务sealed结论见上方总投影，原70仍未完成。\n\n2026-11-15 R19阶段快照（历史）：Android31仍running；iOS原1已sealed launch interrupted、37检查未执行，资源与原网络关闭；Harmony真实两条HTTPS200响应头只作有界取证，长流未完结，type明确拒绝且manual/network已关闭。安装/Studio有界验收及原R18失败保留，详见上方总投影。\n\n2026-11-15 R22现行进度：paired三sim及当前Studio报告有界父审通过；Android5仍未sealed，details-5首项83pass、第二81pass/2未跑。Harmony旧CA指纹不同，当前材料QR交用户但安装/Bili TLS未证；manual闭而listener/reverse按授权保留。Vivo和原43/70未完成边界保持，详见总投影。",
+      "actualChanges": "r17 iOS与鸿蒙原35条均全部派发封存，均为34pass，iOS剩1undetermined、鸿蒙剩1fail；iOS原遮挡通过，未知输入为0，后端路由已关闭。 新增独立临时遮罩正常等待样本，原35条及旧断言保留；新样本单列，不修改历史分母。 r19新增临时遮罩三端均实测通过；iOS原输入及遮挡等5个样本11断言通过。鸿蒙真实布局证明旧mask尺寸错误，已修Lab布局，原counted/untouched通过、refused仍失败。 当前原36完整集合已按端父审：Android33pass/1fail/2undetermined，iOS36pass，Harmony此前35pass/1fail；原断言和原失败证据均保留。 R58鸿蒙原十项HTTP/2协议编辑与Android跨attempt工作流实际通过并独立父审，准备与运行资源正常归还。\nR108r2实际复跑iOS原13项UI固定定义：13/13、30检查全通过，85输入settled_ok及1条遮挡预期rejected_before_effect，所有必需资源关闭。完整运行212571.638ms；同定义R91为311162ms，负载/初态未受控，不据此宣称整体性能因果改善。\nR110三端原表单各5/5；原10条业务流程Android/iOS各10/10，Harmony首次9pass/1undetermined。R112未修改断言/超时的计时复跑10/10，32检查及78输入全部结算；原偶发超时未被宣称修复，WebView owner阶段计时已保留。\nR114当前候选重新运行三端未改源的原flows，各10/10、32/32检查和78/78输入settled_ok；逐份封存hash与资源关闭已父审。三端合计30用例/96检查/234输入；原forms的R110历史通过保留，未冒称本次重新运行。\nR128保留真实AI锁原生导航/Unicode输入/恢复样本及错误文字断言、期限边界和视觉差异样本；期望失败按实际失败封存，不以改断言或基线跑绿。仅Android模拟器局部验收，不冒称三端完整集合已重跑。\nR150父审修复Android native-selector准入错误：FrameStats是可空窗口性能数据，改由统一native身份/facts/安全geometry与最终live/hit guard准入，纯坐标仍保留presentation保护，不添加私有反射/假ACK/重试。当前同源候选30226476已换装，原冻结弹层定义三模拟器12/12、39检查、57输入settled_ok；Android原两个9.6秒等待超时目标本轮wait为46/51ms，分别实际派发且业务检查通过，不据此宣称整体受控性能提升。额外原动画/重名/长按双击断言块在UI-only基线三端9/9、24检查、66输入settled_ok，必需资源关闭；两份原失败历史不变。\nR191首次Harmony网络页因labServer缺失发生真实Lab JS崩溃，未发送REST输入；R192仅加不输出参数内容的配置事实日志并真实安装，冷启动、存活进程terminate→launch及同Ability onNewWant均收到五参数且存储相等、服务器label实际匹配。原崩溃根因仍未证实，未改成通过；诊断不是默认值/重试修复。\nR194复用原3MiB端点补齐iOS/Harmony原字节校验，三端生产构建与安装完成。Android/Harmony实际4份3MiB及2份100tick长SSE的原响应、送达body、chunk和manifest由父逐字节核验（148份证据）；iOS仅客户端四case的原事实另审（23证据），不冒充独立代理。Android binary结果屏外未及时观测、长流取消遇零等待网络查询10s陈旧事实；原失败保留，修复与新作者验收未完成。\nR198统一安装观察分离候选并实跑Android/Harmony原协议资产：Android WS/gRPC窗口通过；Harmony WS/gRPC窗口仍incomplete。新httpRetirement事实明确记录drain阶段、read error、字节数与EOF，保留gap，不以Flow status0或UI成功豁免。\nR281父线程逐份重验原三端35条/95检查的完整封存报告，hash与原manifest一致，所有原失败/无法判定保留；另实读Harmony普通Browser资格及冻结回归、Android WebView Shell独立App证据。原验收要求报告完整及正反例分类，不要求将每个历史失败改写成绿色。M1当前定向修复与新反例证据另有R280父审绑定，不声称本次重跑105项。\n本轮全部249格实际执行，3884份证据完整载荷逐hash核对，2441个当前选定输入均有终态（2440 settled_ok、1 rejected_before_effect）。真实失败和持续阻挡预期失败分列，全部原断言保留，AI9用例仍在lab/tests/generated中。\n历史本Goal记录（2026-11-11T00:24:27.992678+00:00）: 本Goal固定480适用格（sim261、iPhone/Harmonyphysical146、vivo安装skip73）；最新实际结果376 raw pass，7/10可运行预期负例行为确认，24未闭合。预期负例保留原fail/incomplete，不计raw pass；证据为r15/r16/r17/r19/r20/r21/r22混合版本，非同一最终构建全量通过。\n此前本Goal边界（历史，不作当前障碍）:  本Goal有效源为Lab42、Demo37按平台31、AI9sim-only、extension1/benchmark4sim-only；旧Lab35/旧Goal249/B站70轴均不代替当前分母。\n本Goal当前投影（2026-11-11T06:38:25.196239+00:00）: 固定480格全部为执行目标（sim261、三物理219）；468 raw pass、12项预期负例行为确认，共480行为确认；0待证据（无），current skip=0。原始fail/timeout保留，不并入raw pass。固定480格行为已全部确认，并经本次精确投影父审；当前资源已有独立父审，正式文档收尾另行登记。r58smoke更新已有10格，不扩480。\n本轮Lab收敛最终父审（2026-11-11T12:44:17.076530+00:00）: Lab是唯一维护的自有靶场；原Demo有效断言分入表单、列表、就绪、Hybrid、账号和网络。三模拟器各57/57、三真机各55/55，共336格通过；保存AI两条在原适用模拟器执行，扩展三端各1项通过。独立Settings原11项断言全部通过，五份UI树文本由父线程逐字核对。\n\n历史时间快照（2026-11-15 R16，截止17:05，不作现行状态）：已核验12份sealed报告的封存内容及manifestHash SHA256。核心42项：Android模拟器、Harmony模拟器、Harmony真机各自单Run42pass；iOS由原39pass/3undetermined及3项补跑投影为42pass，vivo由四个Run投影为42pass，不能称整轮42项全绿。原失败/未知及原必需资源未闭合状态保持。 上一阶段网络8项：Android run_eded0b544e9e121952b824ff6a0ed27e为8pass/56检查（r12b时间窗）；r18 iOS run_66a460c5dd049500dea026a380006c11为8pass/56检查，Harmony run_0bc6481a25b71628af0bac995173df16为7pass/1incomplete（premium准备失败，8检查not_run），两者在r15时间窗。报告本身不含宿主build字段，时间窗归属不冒充精确运行包证明。\n\n历史R16网络父审时间快照（2026-11-15，截止17:05，不作现行状态）：R16三模拟器network8已分别封存并父审：Android run_27c7a045c42ebfc9f3a6b109142eeb27、iOS run_b52d59954dc23aa0afadf14889395c49、Harmony run_a628fc93360cfe54032eba210692e488，各8pass/56检查/156输入settled_ok，必需资源254/246/246全部closed；capture和服务routes均实际关闭。仅证明本次选定Lab网络组，不代表core42、真机network、无线或原70业务完成。 当前gpt-r16b三模拟器core42仍running：Android run_819b6fcaea3994ca1022479fdf92da75、iOS run_2889b9b48e178bcd7a611b48bc445f25、Harmony run_ff9dee348e07535f49f84e46fc86c322；未标通过。iOS core42按apps抓包，正式device.app.install已精确安装本轮新Lab TLS包，安装/二进制回读与运行结果分别记账。\n\nR17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三sim和Android5及原业务sealed结论见上方总投影，原70仍未完成。\n\n2026-11-15 R19阶段快照（历史）：Android31仍running；iOS原1已sealed launch interrupted、37检查未执行，资源与原网络关闭；Harmony真实两条HTTPS200响应头只作有界取证，长流未完结，type明确拒绝且manual/network已关闭。安装/Studio有界验收及原R18失败保留，详见上方总投影。\n\n2026-11-15 R22运行时现行进度：paired三sim与Android原5项有界父审通过；原70按ID为40pass/12fail/16undetermined/2incomplete，新iOS原58仍fail（recording incomplete，单流200不替代窗口）。Vivo原源正常闭合、fresh控制/Lab准备成功，当前keyguard待本人解锁；无新network8 Run。R23 built未装，MCP fresh成功而当前host待用户reload；Harmony当前CA安装/BiliTLS未证、材料listener/reverse保留，iPhone延期及整体未完成保持。详情见上方总投影。",
       "remaining": "历史R16进度快照（截至2026-11-15T17:05:08Z）：R16三模拟器network8各8/8并父审，core42仍running待封存。历史单Run42项与跨轮42投影分开；真机network、无线及原70业务未闭合，iPhone新签名/真机验收延后。\nR17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三sim和Android5及原业务sealed结论见上方总投影，原70仍未完成。",
       "actual": "R281父审：原3份35条/95检查报告与2份独立Browser报告的封存payload/hash重算一致；真实异常与故意负例分列，未改旧verdict。",
       "currentR16ProgressBoundary": "三模拟器network8已封存并父审通过；core42仍running，六端/真机network、无线与原70业务未闭合。"
@@ -2672,7 +2672,7 @@
       "boundary": "设计v3不自动发3.0，不把文档变化当设备代码必须重装；不擅自推送/发布。",
       "checks": "实际安装物完成打开→更新→再次运行；不同入口未启动多套Engine。；清理后已封存报告可读、可用产物存在；没有不断增长的重复构建副本。",
       "nextAction": "R16同源Engine/CLI/Studio已安装、三模拟器network8父审通过、iOS Lab新TLS包已精确正式安装；继续core42封存、实际Studio UI及新恢复分支对应验收。",
-      "actualChanges": "R81联合候选一次纳入Android读取优化、旧路由退休修复、iOS能力纠正及Skill说明；当前构建未完成/未换装，不视为当前运行时验收。6GiB原模拟器保留数据，临时六场景源在原报告封存后按哈希清除，不创建备份。 R100构建临时工作树由生命周期统一回收；两轮生产构建成功后均无持久build副本，最终安装包、日志和来源/签名收据保留。清理本轮被替代候选约661MiB逻辑大小，无新源码备份。\nR110显式--format app已实际签名构建并本机安装；保留同源/清单/签名检查，默认DMG路径未改，未把DMG Resource busy改写为发行成功。App与CLI复用同一ready Engine，Studio实际在线。\nR135统一实装并在线；删除三处已替换的生成插件/App副本约0.87GB逻辑量，保留原收据/当前候选/原生依赖，清理后正式report.get读取封存payload并独立SHA一致。\nR139按原验收条款收口：实际安装物更新/打开、统一Engine复用、生命周期生成物回收、无备份清理及清理后原报告可读已逐条复核；R135运行物经R137正式故障恢复仍是同payload/store。\nR206以父/子冻结规则图共享取代compileState重复JSON clone/整图计费，仅rule_plan.go和mock_state.go必要改动；原64MiB准入上限、验证、规则版本、计数及退休语义保留。父独立源/消费者审查并统一构建安装后，原3MiB ASCII与gRPC捕获资产回放、既有有限序列→临时编辑→继续第三项3case全通过（19检查含18必需）；32输入正常结算，53封存证据hash及全送达body/trailer/Mock状态逐项核对，三个唯一业务run的原端点请求均0，本轮网络/路线关闭。原R205预算失败未改写，不宣称其他平台或完整产品完成。\n历史本Goal记录（2026-11-11T00:24:27.992678+00:00）: r15/r16/r17/r19/r20/r21混合证据的定义/Run/文件SHA均保留；r21已有build/install/runtime启动正式收据和部分sealed原场景结果，仍不是同一最终候选全量通过。\n此前本Goal边界（历史，不作当前障碍）:  vivo安装skip73；Harmonyphysical当前Demo4probe缺匹配私钥凭据；最终同一交付候选全量通过未证实。\n本Goal当前投影（2026-11-11T06:38:25.196239+00:00）: r73本机同源CLI/Studio安装及Engine启动已有真实收据；vivo旧skip授权已撤销且安装已实际完成，仍只按原用例结果计数；Harmony Demo签名安装及原probe已执行，不再以旧缺签名作当前障碍。固定480格全部为执行目标（sim261、三物理219）；468 raw pass、12项预期负例行为确认，共480行为确认；0待证据（无），current skip=0。原始fail/timeout保留，不并入raw pass。固定480格行为已全部确认，并经本次精确投影父审；当前资源已有独立父审，正式文档收尾另行登记。\n本轮Lab收敛最终父审（2026-11-11T12:44:17.076530+00:00）: 新运行包和Studio已统一换装、实际打开，六设备继续执行成功。正式归并Demo及旧扩展工作区；报告归档ZIP通过哈希/CRC与Studio实际只读查看。保留可用安装物及必要准备文件，删除本轮多余构建副本；无第二套Engine。\n\n历史时间快照（2026-11-15 R16，截止17:05，不作现行状态）：当前安装R16：Engine/CLI/Studio build50bb92c480b648918538e7e241bde7d9、source9385065577650620f83e9d2e82f83a4e56728a5b5d46f877a691d1326e6cffe3；保存安装收据与16:52:06Z启动收据runtime_73626d8a9b8587701c4b8e2a0e3f37a7对应。三模拟器gpt-r16b网络8项仅登记running，未宣告通过或父审完成。之前12份报告属于各自原时间窗，不能升级为R16整轮验收。Studio安装器未启动界面，既有host/provider组件复用，不从磁盘推定OS已加载版本；真机network、无线与原70业务未完成，iPhone新签名/真机验收按用户要求延后。\n\n历史R16网络父审时间快照（2026-11-15，截止17:05，不作现行状态）：R16三模拟器network8已分别封存并父审：Android run_27c7a045c42ebfc9f3a6b109142eeb27、iOS run_b52d59954dc23aa0afadf14889395c49、Harmony run_a628fc93360cfe54032eba210692e488，各8pass/56检查/156输入settled_ok，必需资源254/246/246全部closed；capture和服务routes均实际关闭。仅证明本次选定Lab网络组，不代表core42、真机network、无线或原70业务完成。 本次正式device.app.install的IPA hash及可执行文件回读匹配signed manifest，当前FixtureTLS源码hash匹配。仅绑定R16本次iOS模拟器Lab包；不回填此前12份报告的devicePackageBytes，也不据安装推定仍运行的core42通过。\n\nR17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三sim和Android5及原业务sealed结论见上方总投影，原70仍未完成。\n\n2026-11-15 R19阶段快照（历史）：Android31仍running；iOS原1已sealed launch interrupted、37检查未执行，资源与原网络关闭；Harmony真实两条HTTPS200响应头只作有界取证，长流未完结，type明确拒绝且manual/network已关闭。安装/Studio有界验收及原R18失败保留，详见上方总投影。\n\n2026-11-15 R22现行进度：paired三sim及当前Studio报告有界父审通过；Android5仍未sealed，details-5首项83pass、第二81pass/2未跑。Harmony旧CA指纹不同，当前材料QR交用户但安装/Bili TLS未证；manual闭而listener/reverse按授权保留。Vivo和原43/70未完成边界保持，详见总投影。",
+      "actualChanges": "R81联合候选一次纳入Android读取优化、旧路由退休修复、iOS能力纠正及Skill说明；当前构建未完成/未换装，不视为当前运行时验收。6GiB原模拟器保留数据，临时六场景源在原报告封存后按哈希清除，不创建备份。 R100构建临时工作树由生命周期统一回收；两轮生产构建成功后均无持久build副本，最终安装包、日志和来源/签名收据保留。清理本轮被替代候选约661MiB逻辑大小，无新源码备份。\nR110显式--format app已实际签名构建并本机安装；保留同源/清单/签名检查，默认DMG路径未改，未把DMG Resource busy改写为发行成功。App与CLI复用同一ready Engine，Studio实际在线。\nR135统一实装并在线；删除三处已替换的生成插件/App副本约0.87GB逻辑量，保留原收据/当前候选/原生依赖，清理后正式report.get读取封存payload并独立SHA一致。\nR139按原验收条款收口：实际安装物更新/打开、统一Engine复用、生命周期生成物回收、无备份清理及清理后原报告可读已逐条复核；R135运行物经R137正式故障恢复仍是同payload/store。\nR206以父/子冻结规则图共享取代compileState重复JSON clone/整图计费，仅rule_plan.go和mock_state.go必要改动；原64MiB准入上限、验证、规则版本、计数及退休语义保留。父独立源/消费者审查并统一构建安装后，原3MiB ASCII与gRPC捕获资产回放、既有有限序列→临时编辑→继续第三项3case全通过（19检查含18必需）；32输入正常结算，53封存证据hash及全送达body/trailer/Mock状态逐项核对，三个唯一业务run的原端点请求均0，本轮网络/路线关闭。原R205预算失败未改写，不宣称其他平台或完整产品完成。\n历史本Goal记录（2026-11-11T00:24:27.992678+00:00）: r15/r16/r17/r19/r20/r21混合证据的定义/Run/文件SHA均保留；r21已有build/install/runtime启动正式收据和部分sealed原场景结果，仍不是同一最终候选全量通过。\n此前本Goal边界（历史，不作当前障碍）:  vivo安装skip73；Harmonyphysical当前Demo4probe缺匹配私钥凭据；最终同一交付候选全量通过未证实。\n本Goal当前投影（2026-11-11T06:38:25.196239+00:00）: r73本机同源CLI/Studio安装及Engine启动已有真实收据；vivo旧skip授权已撤销且安装已实际完成，仍只按原用例结果计数；Harmony Demo签名安装及原probe已执行，不再以旧缺签名作当前障碍。固定480格全部为执行目标（sim261、三物理219）；468 raw pass、12项预期负例行为确认，共480行为确认；0待证据（无），current skip=0。原始fail/timeout保留，不并入raw pass。固定480格行为已全部确认，并经本次精确投影父审；当前资源已有独立父审，正式文档收尾另行登记。\n本轮Lab收敛最终父审（2026-11-11T12:44:17.076530+00:00）: 新运行包和Studio已统一换装、实际打开，六设备继续执行成功。正式归并Demo及旧扩展工作区；报告归档ZIP通过哈希/CRC与Studio实际只读查看。保留可用安装物及必要准备文件，删除本轮多余构建副本；无第二套Engine。\n\n历史时间快照（2026-11-15 R16，截止17:05，不作现行状态）：当前安装R16：Engine/CLI/Studio build50bb92c480b648918538e7e241bde7d9、source9385065577650620f83e9d2e82f83a4e56728a5b5d46f877a691d1326e6cffe3；保存安装收据与16:52:06Z启动收据runtime_73626d8a9b8587701c4b8e2a0e3f37a7对应。三模拟器gpt-r16b网络8项仅登记running，未宣告通过或父审完成。之前12份报告属于各自原时间窗，不能升级为R16整轮验收。Studio安装器未启动界面，既有host/provider组件复用，不从磁盘推定OS已加载版本；真机network、无线与原70业务未完成，iPhone新签名/真机验收按用户要求延后。\n\n历史R16网络父审时间快照（2026-11-15，截止17:05，不作现行状态）：R16三模拟器network8已分别封存并父审：Android run_27c7a045c42ebfc9f3a6b109142eeb27、iOS run_b52d59954dc23aa0afadf14889395c49、Harmony run_a628fc93360cfe54032eba210692e488，各8pass/56检查/156输入settled_ok，必需资源254/246/246全部closed；capture和服务routes均实际关闭。仅证明本次选定Lab网络组，不代表core42、真机network、无线或原70业务完成。 本次正式device.app.install的IPA hash及可执行文件回读匹配signed manifest，当前FixtureTLS源码hash匹配。仅绑定R16本次iOS模拟器Lab包；不回填此前12份报告的devicePackageBytes，也不据安装推定仍运行的core42通过。\n\nR17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三sim和Android5及原业务sealed结论见上方总投影，原70仍未完成。\n\n2026-11-15 R19阶段快照（历史）：Android31仍running；iOS原1已sealed launch interrupted、37检查未执行，资源与原网络关闭；Harmony真实两条HTTPS200响应头只作有界取证，长流未完结，type明确拒绝且manual/network已关闭。安装/Studio有界验收及原R18失败保留，详见上方总投影。\n\n2026-11-15 R22运行时现行进度：paired三sim与Android原5项有界父审通过；原70按ID为40pass/12fail/16undetermined/2incomplete，新iOS原58仍fail（recording incomplete，单流200不替代窗口）。Vivo原源正常闭合、fresh控制/Lab准备成功，当前keyguard待本人解锁；无新network8 Run。R23 built未装，MCP fresh成功而当前host待用户reload；Harmony当前CA安装/BiliTLS未证、材料listener/reverse保留，iPhone延期及整体未完成保持。详情见上方总投影。",
       "remaining": "历史R16进度快照（截至2026-11-15T17:05:08Z）：R16本次network8已封存父审通过；core42仍running。正式iOS Lab安装证明不回填历史12份报告包字节身份；安装器未启动Studio，实际重置UI及新恢复分支仍需相应实证。\nR17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三sim和Android5及原业务sealed结论见上方总投影，原70仍未完成。",
       "currentR16ProgressBoundary": "三模拟器network8已封存并父审通过；core42仍running，六端/真机network、无线与原70业务未闭合。"
     },
@@ -2804,7 +2804,7 @@
       "boundary": "不通过删case、放宽断言、隐式重试或大量新单测制造“成熟”。",
       "checks": "每个承诺有对应case/证据/安装身份和明确结果；没有用单测/旧包替代当前实际执行。；报告给出各端剩余项而非总百分比；所有目标验收项闭合才宣称对应交付层完成。",
       "nextAction": "父线程按当前真实任务、各自安装包与原断言复核；保留12份原sealed判定和原资源欠项，后续只把已封存且核对完成的当前结果写为通过。",
-      "actualChanges": "\nR108公开保留首候选实际失败、作者跨App范围缺失及value-only未定报告；新候选/作者修订的成功分别记录，不覆盖失败或夸大全产品完成。\nR166同源Engine/CLI/Worker/Studio已统一本机换装，build 7ba24a28/source 0c2f1b7a；R166/R167三端原生子集、Android真实网络边界和Studio实际Mock闭环父审及证据完整，保持按端和工作流分组。iOS独立抓包、B站业务判据、滚动终止与旋转及其他未闭合项不因这些通过被清零。\nR192当前统一安装包完成原三模拟器6/6各端定向回归及inactive-hold实际反例；Studio实际打开同Run封存报告。其余原卡、原B站70格与外部服务/样本缺口不删分母，Goal仍active。\nR213/R214/R215/R216更新总验收入口：当前37卡为24 verified_local、12 partial、1 pending_current_verification；已纳入B站Release录制完整性根因、M6-05通用性边界、iOS执行器准备与独立捕获不可用回执。总Goal保持active，未把局部通过、静态检查或旧Run结果清零。\nR218/R219/R216接入最新拥有层改动与外部边界：B站补样本工具、Harmony终止可靠性修复、iOS独立捕获能力拒绝与材料说明均由主线程核对；仍保留业务、平台和协议未决项，不宣称总Goal完成。\nR220主线程集成复核当前v2候选：矩阵/链接/diff/目标包构建检查通过；Harmony终止、B站补样本、iOS能力边界和当前未闭合卡均与唯一清单一致。未提交、未推送、未发布、未合main。\nR221真实Release采集已接入总验收：App启动成功但没有产生search/recommend，仅观察到resolver和未结束broadcast长连接；会话已关闭，不把其他协议流替代缺失业务样本。\nM6-05本地验收已由R227动态搜索业务链与R132独立Settings App链闭合；总Goal仍保留其他场景和平台边界，不做全产品推断。\nR287同源Engine/CLI/Studio联合候选与新iOS runner已打包换装；主线程独立复核scroll readiness和未启动cell再入场的producer/consumer合同。后者保留同device原hold，仅在正式释放及精确closure证明后追加新hold，报告/安装历史按holdId精确关联。两项静态构建成功不代替实际复验，Goal保持active。\nR287原iOS有限序列6必需检查pass，10输入结算、20证据父验真；同Run从准备待处理、零attempt经原cell再分配进入唯一attempt并封存pass，nativeScope保留正式释放的旧hold和新hold，原等待deviceFailure不删。两项拥有层修复实际通过；新版Studio已实际打开并显示执行引擎在线。\nR288当前同一R287运行包完成原两项准备修正后的真实复验，2pass/14checks/7正常结算；126份证据与原封存SHA独立父核，像素和实际送达字节均符合原判据，正常释放网络。并行审计确认搜索交互/落地及所需版本对照不能由本六项视觉子批次或Popular样本替代；总Goal仍active，M6-04保持partial，本卡待最终交付。\nR289实际执行原58按钮点击→上报→返回：9pass/2fail/1unverified，6个原生输入全部settled_ok，142份封存payload由父核验hash/size，必需资源与网络会话正常关闭。SearchAll唯一原Mock、按钮唯一、client click/top_button字段精确且完整窗口count1、返回原query均通过；百度目标请求为0且实际像素仅加载，不能判落地通过。原VPN原始记录有201条DNS query而无response，当前选择[fec0::3]:53且native protected UDP原写入成功；仅作为DNS回程线索，所属层调查中，不改目标URL/请求/原判据，不以重试跑绿。\nR291同源Engine/CLI/Studio及Android平台DNS执行器已换装。R292原冻结58定义实际5pass/7not_run，SearchAll原Mock和query通过，但在完整录制检查处终止，未执行点击/落地；46份封存证据父核hash/size、4输入全部settled_ok、必需资源和网络会话关闭。原始80事件包含14个DNS查询、零回答，均在0.27–8.05秒内由关闭取消，不能据此判上游不可用或Java死锁。新平台DNS事件与归档消费者未同步正在修复；不改变原URL/原义务/70分母。\nR293平台DNS事件与请求域消费者同源换装；R294原58仍8pass/2unverified/2not_run，实际平台DNS超时和加载像素保留。正式关闭全部自有捕获/准备后，原Android模拟器以已验证当前DNS正常重启。R296同一冻结定义5pass/7not_run，4输入全部settled_ok，92份证据父核hash/size、必需资源与外层会话全部关闭；22个原DNS查询收到21条逐项精确匹配的完整响应（19–164ms），无超时，不能独立分离各环境设置贡献。当前在录制完整性处停止，未执行点击；原生DNS读通知与取消的TCP尾部证明仍在拥有层修复，原失败/70格分母及未执行轴保留。最终只读审计未发现原58之外新增必需运行时缺口，交付卡仍待本链实际通过。 R298同源换装、R299原定义完整执行：10通过/1失败/1未验证，录制完整与精确一次客户端上报已通过；TCP连接成功后上游失败仍待定位，父审139载荷/6已结算输入和资源关闭。\nR305在既有Android按App批准的VPN声明标准HTTP代理，普通CONNECT复用同一数据面，真实路由事实不伪装原生连接归属；iOS/Harmony执行器与Mac扩展未换新或启用，Mac代理前后相同。R306原定义真实HTTP200、11pass/1视觉未验证，证明旧IPv6 TLS失败已绕开而非重试该原始请求；截图先于响应，原用例缺少内容等待。R307/R309只增加原网址页面内容就绪条件，依据真实树限定命名WebView；原12项断言、6次输入、Mock与URL字节均未改，原失败定义及R308歧义失败保留。R310修正后真实业务链12/12pass、6输入settled_ok、80封存载荷由主线程逐一核验，实际像素显示百度标识与搜索框，客户端click/top_button完整窗口恰好1次且字段精确；不冒称Mock ACK证明后端计费。必需运行资源关闭；外层端口首次清理明确未派发，核对同boot/carrier后经正式关闭入口归还。\nR311主线程完成最终只读交付审计：37卡ID未改变、735个源码/证据路径全部存在，R305实际安装身份与当前运行Engine一致，当前产品源码仍匹配构建快照。R310与R306六次原输入payload及Mock set/revision逐项相同，12条原义务未改；唯一作者差异是网页内容就绪等待。80载荷、真实像素、6输入结算、资源关闭与Mac代理未变均已独立核对。本轮三模拟器、选定业务样本和本地交付层闭合，不外推为原70格全过、真机全过或通用扩展联网绝无影响。\n本轮固定89注册/249适用格，实际244pass/5fail/0undetermined/0pending。3fail为持续阻挡预期失败行为，2fail为尚未实现的严格能力；每个选定格均关联真实Run/定义/构建，旧失败保留，Studio可见当前记录。\n最新用户明确撤下旧严格专项，修订清单仍为89注册/249格：246实际pass、3预期超时行为资格、0未确定/未执行。最终45格在build 6f25dc9a实跑，204格保持原构建来源；Studio显示本轮运行且三端占用正式关闭。\n非真机最终收尾：主线程独立核对18类工作流的86条原条款映射及13份封存报告，重新核验模型链121份载荷和离线报告21份载荷。最新四条三端业务Run共15次attempt、90项检查通过、156输入正常结算，105载荷已父审；录制资产r5三端各两次禁模型资格后人工冻结，固定调试和Dev/Test引用同一冻结定义。W09原草稿/版本/增量/CAS/结果映射证据与本轮r5→r6导入核对一致。旧18/0审计及本轮未新生成草稿只描述各次审查范围，不再误写为产品阻塞。运行资源关闭、原生准备保留ready；未触及真机、Mac网络或新增单测。\n历史本Goal记录（2026-11-11T00:24:27.992678+00:00）: 本Goal固定480适用格（sim261、iPhone/Harmonyphysical146、vivo安装skip73）；最新实际结果376 raw pass，7/10可运行预期负例行为确认，24未闭合。预期负例保留原fail/incomplete，不计raw pass；证据为r15/r16/r17/r19/r20/r21/r22混合版本，非同一最终构建全量通过。\n此前本Goal边界（历史，不作当前障碍）:  旧非真机Goal accepted为历史独立范围；当前新Goal未闭合，不能沿用旧currentAcceptance.overall或以单测/旧包替代实际新结果。\n本Goal当前投影（2026-11-11T06:38:25.196239+00:00）: 固定480格全部为执行目标（sim261、三物理219）；468 raw pass、12项预期负例行为确认，共480行为确认；0待证据（无），current skip=0。原始fail/timeout保留，不并入raw pass。固定480格行为已全部确认，并经本次精确投影父审；当前资源已有独立父审，正式文档收尾另行登记。\n本轮Lab收敛最终父审（2026-11-11T12:44:17.076530+00:00）: 本轮主矩阵、预期负例、独立App、扩展、入口、安装身份和资源各有父审收据；十卡按原条款复核完成。336格为明确的首轮与修正补验并集，新最终包另有66项定向回归及独立App复验，不宣称同一最终包336项全量重跑。\n\n历史时间快照（2026-11-15 R16，截止17:05，不作现行状态）：当前R16已安装、三模拟器network8 running；六端network、无线与B站原70业务未闭合，iPhone签名/真机验收按用户要求延后。新包封存和父审结果由父线程后续更新，旧失败保留。\n\n历史R16网络父审时间快照（2026-11-15，截止17:05，不作现行状态）：R16三模拟器network8已分别封存并父审：Android run_27c7a045c42ebfc9f3a6b109142eeb27、iOS run_b52d59954dc23aa0afadf14889395c49、Harmony run_a628fc93360cfe54032eba210692e488，各8pass/56检查/156输入settled_ok，必需资源254/246/246全部closed；capture和服务routes均实际关闭。仅证明本次选定Lab网络组，不代表core42、真机network、无线或原70业务完成。 当前gpt-r16b三模拟器core42仍running：Android run_819b6fcaea3994ca1022479fdf92da75、iOS run_2889b9b48e178bcd7a611b48bc445f25、Harmony run_ff9dee348e07535f49f84e46fc86c322；未标通过。iOS core42按apps抓包，正式device.app.install已精确安装本轮新Lab TLS包，安装/二进制回读与运行结果分别记账。\n\nR17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三sim和Android5及原业务sealed结论见上方总投影，原70仍未完成。\n\n2026-11-15 R19阶段快照（历史）：Android31仍running；iOS原1已sealed launch interrupted、37检查未执行，资源与原网络关闭；Harmony真实两条HTTPS200响应头只作有界取证，长流未完结，type明确拒绝且manual/network已关闭。安装/Studio有界验收及原R18失败保留，详见上方总投影。\n\n2026-11-15 R22现行进度：paired三sim及当前Studio报告有界父审通过；Android5仍未sealed，details-5首项83pass、第二81pass/2未跑。Harmony旧CA指纹不同，当前材料QR交用户但安装/Bili TLS未证；manual闭而listener/reverse按授权保留。Vivo和原43/70未完成边界保持，详见总投影。",
+      "actualChanges": "\nR108公开保留首候选实际失败、作者跨App范围缺失及value-only未定报告；新候选/作者修订的成功分别记录，不覆盖失败或夸大全产品完成。\nR166同源Engine/CLI/Worker/Studio已统一本机换装，build 7ba24a28/source 0c2f1b7a；R166/R167三端原生子集、Android真实网络边界和Studio实际Mock闭环父审及证据完整，保持按端和工作流分组。iOS独立抓包、B站业务判据、滚动终止与旋转及其他未闭合项不因这些通过被清零。\nR192当前统一安装包完成原三模拟器6/6各端定向回归及inactive-hold实际反例；Studio实际打开同Run封存报告。其余原卡、原B站70格与外部服务/样本缺口不删分母，Goal仍active。\nR213/R214/R215/R216更新总验收入口：当前37卡为24 verified_local、12 partial、1 pending_current_verification；已纳入B站Release录制完整性根因、M6-05通用性边界、iOS执行器准备与独立捕获不可用回执。总Goal保持active，未把局部通过、静态检查或旧Run结果清零。\nR218/R219/R216接入最新拥有层改动与外部边界：B站补样本工具、Harmony终止可靠性修复、iOS独立捕获能力拒绝与材料说明均由主线程核对；仍保留业务、平台和协议未决项，不宣称总Goal完成。\nR220主线程集成复核当前v2候选：矩阵/链接/diff/目标包构建检查通过；Harmony终止、B站补样本、iOS能力边界和当前未闭合卡均与唯一清单一致。未提交、未推送、未发布、未合main。\nR221真实Release采集已接入总验收：App启动成功但没有产生search/recommend，仅观察到resolver和未结束broadcast长连接；会话已关闭，不把其他协议流替代缺失业务样本。\nM6-05本地验收已由R227动态搜索业务链与R132独立Settings App链闭合；总Goal仍保留其他场景和平台边界，不做全产品推断。\nR287同源Engine/CLI/Studio联合候选与新iOS runner已打包换装；主线程独立复核scroll readiness和未启动cell再入场的producer/consumer合同。后者保留同device原hold，仅在正式释放及精确closure证明后追加新hold，报告/安装历史按holdId精确关联。两项静态构建成功不代替实际复验，Goal保持active。\nR287原iOS有限序列6必需检查pass，10输入结算、20证据父验真；同Run从准备待处理、零attempt经原cell再分配进入唯一attempt并封存pass，nativeScope保留正式释放的旧hold和新hold，原等待deviceFailure不删。两项拥有层修复实际通过；新版Studio已实际打开并显示执行引擎在线。\nR288当前同一R287运行包完成原两项准备修正后的真实复验，2pass/14checks/7正常结算；126份证据与原封存SHA独立父核，像素和实际送达字节均符合原判据，正常释放网络。并行审计确认搜索交互/落地及所需版本对照不能由本六项视觉子批次或Popular样本替代；总Goal仍active，M6-04保持partial，本卡待最终交付。\nR289实际执行原58按钮点击→上报→返回：9pass/2fail/1unverified，6个原生输入全部settled_ok，142份封存payload由父核验hash/size，必需资源与网络会话正常关闭。SearchAll唯一原Mock、按钮唯一、client click/top_button字段精确且完整窗口count1、返回原query均通过；百度目标请求为0且实际像素仅加载，不能判落地通过。原VPN原始记录有201条DNS query而无response，当前选择[fec0::3]:53且native protected UDP原写入成功；仅作为DNS回程线索，所属层调查中，不改目标URL/请求/原判据，不以重试跑绿。\nR291同源Engine/CLI/Studio及Android平台DNS执行器已换装。R292原冻结58定义实际5pass/7not_run，SearchAll原Mock和query通过，但在完整录制检查处终止，未执行点击/落地；46份封存证据父核hash/size、4输入全部settled_ok、必需资源和网络会话关闭。原始80事件包含14个DNS查询、零回答，均在0.27–8.05秒内由关闭取消，不能据此判上游不可用或Java死锁。新平台DNS事件与归档消费者未同步正在修复；不改变原URL/原义务/70分母。\nR293平台DNS事件与请求域消费者同源换装；R294原58仍8pass/2unverified/2not_run，实际平台DNS超时和加载像素保留。正式关闭全部自有捕获/准备后，原Android模拟器以已验证当前DNS正常重启。R296同一冻结定义5pass/7not_run，4输入全部settled_ok，92份证据父核hash/size、必需资源与外层会话全部关闭；22个原DNS查询收到21条逐项精确匹配的完整响应（19–164ms），无超时，不能独立分离各环境设置贡献。当前在录制完整性处停止，未执行点击；原生DNS读通知与取消的TCP尾部证明仍在拥有层修复，原失败/70格分母及未执行轴保留。最终只读审计未发现原58之外新增必需运行时缺口，交付卡仍待本链实际通过。 R298同源换装、R299原定义完整执行：10通过/1失败/1未验证，录制完整与精确一次客户端上报已通过；TCP连接成功后上游失败仍待定位，父审139载荷/6已结算输入和资源关闭。\nR305在既有Android按App批准的VPN声明标准HTTP代理，普通CONNECT复用同一数据面，真实路由事实不伪装原生连接归属；iOS/Harmony执行器与Mac扩展未换新或启用，Mac代理前后相同。R306原定义真实HTTP200、11pass/1视觉未验证，证明旧IPv6 TLS失败已绕开而非重试该原始请求；截图先于响应，原用例缺少内容等待。R307/R309只增加原网址页面内容就绪条件，依据真实树限定命名WebView；原12项断言、6次输入、Mock与URL字节均未改，原失败定义及R308歧义失败保留。R310修正后真实业务链12/12pass、6输入settled_ok、80封存载荷由主线程逐一核验，实际像素显示百度标识与搜索框，客户端click/top_button完整窗口恰好1次且字段精确；不冒称Mock ACK证明后端计费。必需运行资源关闭；外层端口首次清理明确未派发，核对同boot/carrier后经正式关闭入口归还。\nR311主线程完成最终只读交付审计：37卡ID未改变、735个源码/证据路径全部存在，R305实际安装身份与当前运行Engine一致，当前产品源码仍匹配构建快照。R310与R306六次原输入payload及Mock set/revision逐项相同，12条原义务未改；唯一作者差异是网页内容就绪等待。80载荷、真实像素、6输入结算、资源关闭与Mac代理未变均已独立核对。本轮三模拟器、选定业务样本和本地交付层闭合，不外推为原70格全过、真机全过或通用扩展联网绝无影响。\n本轮固定89注册/249适用格，实际244pass/5fail/0undetermined/0pending。3fail为持续阻挡预期失败行为，2fail为尚未实现的严格能力；每个选定格均关联真实Run/定义/构建，旧失败保留，Studio可见当前记录。\n最新用户明确撤下旧严格专项，修订清单仍为89注册/249格：246实际pass、3预期超时行为资格、0未确定/未执行。最终45格在build 6f25dc9a实跑，204格保持原构建来源；Studio显示本轮运行且三端占用正式关闭。\n非真机最终收尾：主线程独立核对18类工作流的86条原条款映射及13份封存报告，重新核验模型链121份载荷和离线报告21份载荷。最新四条三端业务Run共15次attempt、90项检查通过、156输入正常结算，105载荷已父审；录制资产r5三端各两次禁模型资格后人工冻结，固定调试和Dev/Test引用同一冻结定义。W09原草稿/版本/增量/CAS/结果映射证据与本轮r5→r6导入核对一致。旧18/0审计及本轮未新生成草稿只描述各次审查范围，不再误写为产品阻塞。运行资源关闭、原生准备保留ready；未触及真机、Mac网络或新增单测。\n历史本Goal记录（2026-11-11T00:24:27.992678+00:00）: 本Goal固定480适用格（sim261、iPhone/Harmonyphysical146、vivo安装skip73）；最新实际结果376 raw pass，7/10可运行预期负例行为确认，24未闭合。预期负例保留原fail/incomplete，不计raw pass；证据为r15/r16/r17/r19/r20/r21/r22混合版本，非同一最终构建全量通过。\n此前本Goal边界（历史，不作当前障碍）:  旧非真机Goal accepted为历史独立范围；当前新Goal未闭合，不能沿用旧currentAcceptance.overall或以单测/旧包替代实际新结果。\n本Goal当前投影（2026-11-11T06:38:25.196239+00:00）: 固定480格全部为执行目标（sim261、三物理219）；468 raw pass、12项预期负例行为确认，共480行为确认；0待证据（无），current skip=0。原始fail/timeout保留，不并入raw pass。固定480格行为已全部确认，并经本次精确投影父审；当前资源已有独立父审，正式文档收尾另行登记。\n本轮Lab收敛最终父审（2026-11-11T12:44:17.076530+00:00）: 本轮主矩阵、预期负例、独立App、扩展、入口、安装身份和资源各有父审收据；十卡按原条款复核完成。336格为明确的首轮与修正补验并集，新最终包另有66项定向回归及独立App复验，不宣称同一最终包336项全量重跑。\n\n历史时间快照（2026-11-15 R16，截止17:05，不作现行状态）：当前R16已安装、三模拟器network8 running；六端network、无线与B站原70业务未闭合，iPhone签名/真机验收按用户要求延后。新包封存和父审结果由父线程后续更新，旧失败保留。\n\n历史R16网络父审时间快照（2026-11-15，截止17:05，不作现行状态）：R16三模拟器network8已分别封存并父审：Android run_27c7a045c42ebfc9f3a6b109142eeb27、iOS run_b52d59954dc23aa0afadf14889395c49、Harmony run_a628fc93360cfe54032eba210692e488，各8pass/56检查/156输入settled_ok，必需资源254/246/246全部closed；capture和服务routes均实际关闭。仅证明本次选定Lab网络组，不代表core42、真机network、无线或原70业务完成。 当前gpt-r16b三模拟器core42仍running：Android run_819b6fcaea3994ca1022479fdf92da75、iOS run_2889b9b48e178bcd7a611b48bc445f25、Harmony run_ff9dee348e07535f49f84e46fc86c322；未标通过。iOS core42按apps抓包，正式device.app.install已精确安装本轮新Lab TLS包，安装/二进制回读与运行结果分别记账。\n\nR17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三sim和Android5及原业务sealed结论见上方总投影，原70仍未完成。\n\n2026-11-15 R19阶段快照（历史）：Android31仍running；iOS原1已sealed launch interrupted、37检查未执行，资源与原网络关闭；Harmony真实两条HTTPS200响应头只作有界取证，长流未完结，type明确拒绝且manual/network已关闭。安装/Studio有界验收及原R18失败保留，详见上方总投影。\n\n2026-11-15 R22运行时现行进度：paired三sim与Android原5项有界父审通过；原70按ID为40pass/12fail/16undetermined/2incomplete，新iOS原58仍fail（recording incomplete，单流200不替代窗口）。Vivo原源正常闭合、fresh控制/Lab准备成功，当前keyguard待本人解锁；无新network8 Run。R23 built未装，MCP fresh成功而当前host待用户reload；Harmony当前CA安装/BiliTLS未证、材料listener/reverse保留，iPhone延期及整体未完成保持。详情见上方总投影。",
       "remaining": "历史R16进度快照（截至2026-11-15T17:05:08Z）：六个整体完成标志均false；R16 network24已父审，core126仍运行；原70业务、真机network及无线未闭合，iPhone新签名/真机验收推迟。\nR17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三sim和Android5及原业务sealed结论见上方总投影，原70仍未完成。",
       "currentR16ProgressBoundary": "三模拟器network8已封存并父审通过；core42仍running，六端/真机network、无线与原70业务未闭合。"
     }
@@ -2818,25 +2818,31 @@
     "M2-05"
   ],
   "delivery": {
-    "updatedAt": "2026-11-15T22:21:50.449834+00:00",
+    "updatedAt": "2026-11-15T23:11:56.906640+00:00",
     "designRevision": "v3-consolidated-on-v2",
     "branch": "main",
-    "head": "ed944e75db64bc7069c3f4c64aabb78a29274b03",
-    "main": "ed944e75db64bc7069c3f4c64aabb78a29274b03",
-    "mode": "R22 paired三sim及当前Studio报告有界通过；Android5未sealed，Harmony当前CA材料已交用户但未证安装/TLS，原70未完成",
+    "head": "578951d9f23ba4fb41c8745f616d55dc59405184",
+    "main": "578951d9f23ba4fb41c8745f616d55dc59405184",
+    "mode": "R22 paired三sim及Android原5项有界通过；原70逐ID40pass/30未通过，Vivo已恢复但锁屏，iOS原58窗口失败，R23未安装/MCP host待reload，整体未完成",
     "overall": "in_progress",
-    "next": "父线程继续核对Android5未sealed运行；Harmony进入用户扫码/系统安装授权阶段，材料listener/reverse明确保留，待后续独立安装指纹及实际Bili TLS验证。当前Studio只认已保存UI范围，Vivo/原70/延期与旧unknown边界保持。",
+    "next": "保持R22及用户CA材料listener/reverse；Vivo本人解锁后继续既定Lab前台/network8，iOS当前window gap只读归因待父审。原70输入合同/未知按原证据处理。R23未安装，用户CA阶段结束后再按授权换装；当前Codex host需用户正常reload。",
     "scope": [
       "R22 Engine/CLI/Studio已正式安装，Engine已启动：build cc35aeda329d43f0b7f4f8a36cedbcc7、source 069f941a0aa66edbdfa69c06144b4bcd3e662c82dc4d39745492576420287ff1、runtime runtime_5b23a37b44b140dc2735bd98d6538131、PID81114、payload install_d8a96233801d6510cde83e5795216f75、root schema 1ff88078e09e9c242242862e9064e9f128f046e7dc949d1a3a53fe3cdf6f5e37。R21经正常stop结束，未决iPhone/Harmony资源保留，R22未使用force；候选文件的installed:false只属前安装快照。",
       "paired API commit233bf93与Lab既有components样本接通同attempt current/reference快照；三模拟器新run_95019e2ab879c82ab455391d746ab80e父审3pass/9checks/15settled_ok，15attempt required+6run required全部closed、helper routes closed。先前run_33023584f2436fa86b0618d35a5b1ffc因Lab缺vision保持undetermined；按用户同配置要求复用Bili已有GPT vision连接补齐Lab配置，新Run独立通过，不改旧判或将该样本扩大成全部业务完成。",
       "当前安装/Applications/Vilox Studio.app已通过CUA实际打开（PID92928），Engine在线、Lab工作区及run95019三sim pass报告/paired current-reference证据/15native时间线/attempt5cleanupclosed显示一致；这是只读导航和报告展示的有界证明，不是整体UX或全设备验收。",
-      "Android5 run_fda6c10c176919ee66884dc19d7682a8仍running未sealed；保存details-5（asOf7263443）第一项完整83checks pass，第二项81pass/2not_run且当时running。较新current-status登记3个attemptId但无终态；后续逐项检查仍待更新，不把中间结果当5项整组通过。 原作者不变量、原43/70分母和历史原判保持。",
-      "Vivo R22 fresh prepare后immediate observe失败OBSERVATION_NATIVE_CAPTURE_FAILED、原reset失败NATIVE_TRANSPORT_FAILED；manual原native_session记录仍closing，manual.close返回CRITICAL_RESOURCE_UNRESOLVED。preclose unavailable仅记录ANDROID_LIFECYCLE_TRANSPORT_UNCONFIRMED，不是进程冻结证据；最新scoped inventory为presence unknown/ANDROID_RUNTIME_KIND_UNCONFIRMED、control needs_attention，不推物理掉线或已解决。",
+      "R22 Android原5项row75颜色run_fda6c10c176919ee66884dc19d7682a8已sealed并完成实际父审：5pass、各83项/共415required checks pass、260native settled_ok、33required cleanup全closed且有proof、evidenceIssues[]，seal a4b53d6b965c1f746bca811590e1765efb87e4f2dcf5d33e190fa5aff870487c已核。正式network.status读回原session net_267d6d1fd0b3ed791f922939741b1aea为ended、capture closed、restoreVerified true。只验收原5项，不推全43/原70/六端或全部目标App TLS通过；旧失败、取消与未定原判保持。 原作者不变量、原43/70分母和历史原判保持。",
+      "Vivo旧R22 observe/reset失败保留为历史；本轮正式reset续闭原prepare_72d80596c09363038359702d07bb8e8f的5项资源均closed且有proof，原native source闭合、原hold及自有qualification hold已released。fresh prepare_22e173c87dba547828809579f254b07c仅verify_installation未重装，tree/screenshot读取成功；随后Lab正式prepare_bf55f64233cffc17f9194323d2876a68成功，app.launch settled_ok及combined读取成功，但23:04:03–05Z appContext为SystemUI、keyguard可见，尚需本人解锁并验证Lab前台。网络8项尚未启动Run；两次helper NOT_FOUND为Bili preparation用于Lab的workspace guard失败，network/route均closed，不计8项失败或产品新bug；当前源控制恢复不等于网络/Mock验收。",
       "Harmony旧native source正常关闭后fresh prepare_41b30b20e8189db5964fffffb023a71b已connected；真实Settings用户证书tab观察到的旧Vilox CA enabled，SHA256 2bf527af08efcb83e157262da1d6a57bc1427742bd0e07a331f6c1ad468acaa2与当前87ebccb7d767b398626eacf482b6ede29f6a5a76c7cf50ea265481aba46cd0b1不符。新materials net_fed71e1c2702effe67094c792ff69581的387字节CA已宿主HTTP200/hash核验并交QR供用户扫码；当前CA未验证安装，实际Bili TLS未通过。自有manual已closed，material listener/reverse与ready preparation按授权保留，不宣称资源全清或手机已下载/信任。",
       "full6/原70/全Goal均未完成；R21/R20原失败、取消、unknown及有界结果保留，iPhone deferred与旧代理unknown不改。",
-      "最新收据：[R22安装](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/install.stdout.json)、[启动](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/engine-start.stdout.json)、[paired三sim父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/paired-three-simulators-parent-actual-review.json)、[Lab vision配置](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/lab-vision-configure-receipt.json)、[Android5作者父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-paired-author-parent-review.json)、[Vivo当前scoped事实](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/vivo-control-current-audit/device-list-refresh-facts.json)。",
+      "最新收据：[R22安装](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/install.stdout.json)、[启动](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/engine-start.stdout.json)、[paired三sim父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/paired-three-simulators-parent-actual-review.json)、[Lab vision配置](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/lab-vision-configure-receipt.json)、[Android5作者父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-paired-author-parent-review.json)、[Vivo R22历史scoped事实](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/vivo-control-current-audit/device-list-refresh-facts.json)。",
       "此前R16至R21段落均为原时点快照；本次不新增大段previous快照，静态定义、原43manifest及70身份保持，只更新mutable台账。",
-      "补充收据：[Harmony当前CA交接](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/harmony-ca-current-ui/handoff-summary.json)、[宿主材料HTTP/hash](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/harmony-ca-current-ui/60-material-host-download-check.json)、[当前Studio UI父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/studio-current-ui-parent-review.json)。"
+      "补充收据：[Harmony当前CA交接](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/harmony-ca-current-ui/handoff-summary.json)、[宿主材料HTTP/hash](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/harmony-ca-current-ui/60-material-host-download-check.json)、[当前Studio UI父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/studio-current-ui-parent-review.json)。",
+      "R23只读model.review重审候选已父审构建：build0bcb0ccf1d60428c871dd977a34c23ba、source848d6a890d6c3d8ef3c13bd1064ce04502959ef1a897f73bec6dcdc5cd827905，要求两图并cite both；与R22同schema/native/capture，尚未安装。当前运行与用户CA材料页仍使用R22，不能为换装中断live QR/listener/reverse；不以候选源码宣称R23运行已验收。",
+      "R22包已通过正常plugin.py install更新MCP cache（exit0），fresh真实MCP workspace.list成功；当前Codex长驻connector仍报IOS_SIMULATOR_CAPTURE_PAYLOAD_INVALID，需用户正常host reload。CUA明确禁止控制Codex自身，本轮未reload、不绕过UI限制、不杀进程、不加旧类型兼容；fresh成功不等于当前host连接已刷新。",
+      "最终有界收据：[Android5实际父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color-parent-actual-review.json)、[原网络正式读回](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/parent-network-readback.json)、[R23候选父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/parent-candidate-review.json)、[当前MCP宿主边界](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/mcp-installed-entry-audit/current-host-connector-boundary.json)。",
+      "R22运行时上的新iOS原58单格run_255541653b4e2f92cb319de5da166c96已sealed并完成父审：原testId6d6fc7e6aae940129c1af3c099b25a06，3checks pass/1fail/21not_run、4native settled_ok、8required cleanup全closed、evidenceIssues[]、network closed:true；seal328f2e832ef6251050918797bab903094f6eeb27ffa3cbfde79a953f2c70c667已核。精确SearchAll HTTP200/gRPC0、requestComplete、flow closed并delivered29299B，但recording incomplete使p0_search_window_complete fail，不能把单流成功当全窗口/整格业务pass。",
+      "原70按唯一testId及实际finishedAt归并：Android业务27为24pass/3undetermined，iOS27为0pass/12fail/13undetermined/2incomplete，Compose16为16pass；共40pass/12fail/16undetermined/2incomplete。R21 noncolor23实际由Compose16加Android7组成，与R22颜色5的testId交集为空；70均有attempt不等于原检查均执行，iOS首76938最新37not_run，最近有检查为R19恢复2pass/35not_run。新iOS原58仍fail不改变总数，历史原判保留。",
+      "本轮收据：[Vivo闭源与当前控制父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/vivo-current-carrier-parent-review.json)、[锁屏前台父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/vivo-lab-foreground/screen-state-parent-review.json)、[iOS原58父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/ios-one-current-business-parent-review.json)、[原70逐ID汇总](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/original70-current-inventory.md)、[Android两项原输入审计](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G23/android-two-unverified-audit/review.md)。"
     ],
     "historicalMatrix": [
       {
@@ -2887,14 +2893,19 @@
         "exit": "只归同attempt current/reference现有Lab样本，不推全业务"
       },
       {
-        "name": "Android5颜色运行",
-        "tasks": "Android5 run_fda6c10c176919ee66884dc19d7682a8仍running未sealed；保存details-5（asOf7263443）第一项完整83checks pass，第二项81pass/2not_run且当时running。较新current-status登记3个attemptId但无终态；后续逐项检查仍待更新，不把中间结果当5项整组通过。",
-        "exit": "待真实sealed及原断言/资源父审，原70不清零"
+        "name": "Android原5项有界封存验收",
+        "tasks": "原5项5pass/415checks/260settled/33closed，原network ended/captureclosed/restoreVerifiedtrue已父审",
+        "exit": "仅对应原5Android颜色unit，不外推原70或全6"
       },
       {
         "name": "Vivo/Harmony当前推进",
-        "tasks": "Vivo本轮读取/reset与closing边界保持；Harmony当前CA与旧enabled指纹不同，QR已交用户、安装/TLS未证，自有manual闭而listener/reverse保留",
-        "exit": "以当前正式事实和本轮结果核对，不沿用旧pending或预写成功；iPhone延期保持"
+        "tasks": "Vivo旧源5资源正常闭合、holds释放，fresh verify无重装与tree/screenshot及Lab prepare成功；当前SystemUI keyguard、需本人解锁，network8尚未启动Run。Harmony当前CA QR已交用户，安装/TLS未证，listener/reverse保留。",
+        "exit": "真机当前阻断与用户CA安装/TLS未证保持；材料listener/reverse明确保留，iPhone延期保持，非全清"
+      },
+      {
+        "name": "R23及当前MCP宿主边界",
+        "tasks": "R23 built未安装；fresh真实MCP成功，当前Codex长驻仍旧错误",
+        "exit": "保留live CA材料，用户正常host reload；不绕过CUA自身控制限制、不杀进程/旧兼容"
       }
     ],
     "handoff": [
@@ -2959,7 +2970,7 @@
       "actualFullSixTargetAccepted": false,
       "runtimeAcceptancePassed": false,
       "targetedRuntimeAcceptancePassed": true,
-      "targetedRuntimeAcceptanceScope": "same-attempt paired Lab components on3simulators only; newRun95019e2a",
+      "targetedRuntimeAcceptanceScope": "paired existing Lab components on3simulators and original5Android row75color units only, each original Run parent reviewed",
       "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r22-runtime/build-receipt.json",
       "installationReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/install.stdout.json",
       "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/engine-start.stdout.json",
@@ -3018,8 +3029,8 @@
     }
   },
   "currentAcceptance": {
-    "state": "R22_paired3sim_pass_Studio_report_UI_bounded_Android5_running_Harmony_CA_QR_user_phase_uninstalled_goal_pending",
-    "updatedAt": "2026-11-15T22:21:50.449834+00:00",
+    "state": "R22_bounded_pass_R23_built_uninstalled_original70_40pass30nonpass_vivo_recovered_locked_iOS58_window_fail_goal_pending",
+    "updatedAt": "2026-11-15T23:11:56.906640+00:00",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,
     "currentNonphysicalDeliveryAccepted": false,
@@ -3148,7 +3159,7 @@
       }
     },
     "auditRoot": ".checks/lab-closeout",
-    "acceptanceScope": "R22 Engine/CLI/Studio已正式安装，Engine已启动：build cc35aeda329d43f0b7f4f8a36cedbcc7、source 069f941a0aa66edbdfa69c06144b4bcd3e662c82dc4d39745492576420287ff1、runtime runtime_5b23a37b44b140dc2735bd98d6538131、PID81114、payload install_d8a96233801d6510cde83e5795216f75、root schema 1ff88078e09e9c242242862e9064e9f128f046e7dc949d1a3a53fe3cdf6f5e37。R21经正常stop结束，未决iPhone/Harmony资源保留，R22未使用force；候选文件的installed:false只属前安装快照。 paired API commit233bf93与Lab既有components样本接通同attempt current/reference快照；三模拟器新run_95019e2ab879c82ab455391d746ab80e父审3pass/9checks/15settled_ok，15attempt required+6run required全部closed、helper routes closed。先前run_33023584f2436fa86b0618d35a5b1ffc因Lab缺vision保持undetermined；按用户同配置要求复用Bili已有GPT vision连接补齐Lab配置，新Run独立通过，不改旧判或将该样本扩大成全部业务完成。 Android5 run_fda6c10c176919ee66884dc19d7682a8仍running未sealed；保存details-5（asOf7263443）第一项完整83checks pass，第二项81pass/2not_run且当时running。较新current-status登记3个attemptId但无终态；后续逐项检查仍待更新，不把中间结果当5项整组通过。 原作者不变量、原43/70分母及历史原判保持。 Vivo R22 fresh prepare后immediate observe失败OBSERVATION_NATIVE_CAPTURE_FAILED、原reset失败NATIVE_TRANSPORT_FAILED；manual原native_session记录仍closing，manual.close返回CRITICAL_RESOURCE_UNRESOLVED。preclose unavailable仅记录ANDROID_LIFECYCLE_TRANSPORT_UNCONFIRMED，不是进程冻结证据；最新scoped inventory为presence unknown/ANDROID_RUNTIME_KIND_UNCONFIRMED、control needs_attention，不推物理掉线或已解决。 Harmony旧native source正常关闭后fresh prepare_41b30b20e8189db5964fffffb023a71b已connected；真实Settings用户证书tab观察到的旧Vilox CA enabled，SHA256 2bf527af08efcb83e157262da1d6a57bc1427742bd0e07a331f6c1ad468acaa2与当前87ebccb7d767b398626eacf482b6ede29f6a5a76c7cf50ea265481aba46cd0b1不符。新materials net_fed71e1c2702effe67094c792ff69581的387字节CA已宿主HTTP200/hash核验并交QR供用户扫码；当前CA未验证安装，实际Bili TLS未通过。自有manual已closed，material listener/reverse与ready preparation按授权保留，不宣称资源全清或手机已下载/信任。 full6/原70/全Goal均false，iPhone延期和旧代理unknown保持。 当前安装/Applications/Vilox Studio.app已通过CUA实际打开（PID92928），Engine在线、Lab工作区及run95019三sim pass报告/paired current-reference证据/15native时间线/attempt5cleanupclosed显示一致；这是只读导航和报告展示的有界证明，不是整体UX或全设备验收。",
+    "acceptanceScope": "R22 Engine/CLI/Studio已正式安装，Engine已启动：build cc35aeda329d43f0b7f4f8a36cedbcc7、source 069f941a0aa66edbdfa69c06144b4bcd3e662c82dc4d39745492576420287ff1、runtime runtime_5b23a37b44b140dc2735bd98d6538131、PID81114、payload install_d8a96233801d6510cde83e5795216f75、root schema 1ff88078e09e9c242242862e9064e9f128f046e7dc949d1a3a53fe3cdf6f5e37。R21经正常stop结束，未决iPhone/Harmony资源保留，R22未使用force；候选文件的installed:false只属前安装快照。 paired API commit233bf93与Lab既有components样本接通同attempt current/reference快照；三模拟器新run_95019e2ab879c82ab455391d746ab80e父审3pass/9checks/15settled_ok，15attempt required+6run required全部closed、helper routes closed。先前run_33023584f2436fa86b0618d35a5b1ffc因Lab缺vision保持undetermined；按用户同配置要求复用Bili已有GPT vision连接补齐Lab配置，新Run独立通过，不改旧判或将该样本扩大成全部业务完成。 R22 Android原5项row75颜色run_fda6c10c176919ee66884dc19d7682a8已sealed并完成实际父审：5pass、各83项/共415required checks pass、260native settled_ok、33required cleanup全closed且有proof、evidenceIssues[]，seal a4b53d6b965c1f746bca811590e1765efb87e4f2dcf5d33e190fa5aff870487c已核。正式network.status读回原session net_267d6d1fd0b3ed791f922939741b1aea为ended、capture closed、restoreVerified true。只验收原5项，不推全43/原70/六端或全部目标App TLS通过；旧失败、取消与未定原判保持。 原作者不变量、原43/70分母及历史原判保持。 Vivo旧R22 observe/reset失败保留为历史；本轮正式reset续闭原prepare_72d80596c09363038359702d07bb8e8f的5项资源均closed且有proof，原native source闭合、原hold及自有qualification hold已released。fresh prepare_22e173c87dba547828809579f254b07c仅verify_installation未重装，tree/screenshot读取成功；随后Lab正式prepare_bf55f64233cffc17f9194323d2876a68成功，app.launch settled_ok及combined读取成功，但23:04:03–05Z appContext为SystemUI、keyguard可见，尚需本人解锁并验证Lab前台。网络8项尚未启动Run；两次helper NOT_FOUND为Bili preparation用于Lab的workspace guard失败，network/route均closed，不计8项失败或产品新bug；当前源控制恢复不等于网络/Mock验收。 Harmony旧native source正常关闭后fresh prepare_41b30b20e8189db5964fffffb023a71b已connected；真实Settings用户证书tab观察到的旧Vilox CA enabled，SHA256 2bf527af08efcb83e157262da1d6a57bc1427742bd0e07a331f6c1ad468acaa2与当前87ebccb7d767b398626eacf482b6ede29f6a5a76c7cf50ea265481aba46cd0b1不符。新materials net_fed71e1c2702effe67094c792ff69581的387字节CA已宿主HTTP200/hash核验并交QR供用户扫码；当前CA未验证安装，实际Bili TLS未通过。自有manual已closed，material listener/reverse与ready preparation按授权保留，不宣称资源全清或手机已下载/信任。 full6/原70/全Goal均false，iPhone延期和旧代理unknown保持。 当前安装/Applications/Vilox Studio.app已通过CUA实际打开（PID92928），Engine在线、Lab工作区及run95019三sim pass报告/paired current-reference证据/15native时间线/attempt5cleanupclosed显示一致；这是只读导航和报告展示的有界证明，不是整体UX或全设备验收。 R23只读model.review重审候选已父审构建：build0bcb0ccf1d60428c871dd977a34c23ba、source848d6a890d6c3d8ef3c13bd1064ce04502959ef1a897f73bec6dcdc5cd827905，要求两图并cite both；与R22同schema/native/capture，尚未安装。当前运行与用户CA材料页仍使用R22，不能为换装中断live QR/listener/reverse；不以候选源码宣称R23运行已验收。 R22包已通过正常plugin.py install更新MCP cache（exit0），fresh真实MCP workspace.list成功；当前Codex长驻connector仍报IOS_SIMULATOR_CAPTURE_PAYLOAD_INVALID，需用户正常host reload。CUA明确禁止控制Codex自身，本轮未reload、不绕过UI限制、不杀进程、不加旧类型兼容；fresh成功不等于当前host连接已刷新。 R22运行时上的新iOS原58单格run_255541653b4e2f92cb319de5da166c96已sealed并完成父审：原testId6d6fc7e6aae940129c1af3c099b25a06，3checks pass/1fail/21not_run、4native settled_ok、8required cleanup全closed、evidenceIssues[]、network closed:true；seal328f2e832ef6251050918797bab903094f6eeb27ffa3cbfde79a953f2c70c667已核。精确SearchAll HTTP200/gRPC0、requestComplete、flow closed并delivered29299B，但recording incomplete使p0_search_window_complete fail，不能把单流成功当全窗口/整格业务pass。 原70按唯一testId及实际finishedAt归并：Android业务27为24pass/3undetermined，iOS27为0pass/12fail/13undetermined/2incomplete，Compose16为16pass；共40pass/12fail/16undetermined/2incomplete。R21 noncolor23实际由Compose16加Android7组成，与R22颜色5的testId交集为空；70均有attempt不等于原检查均执行，iOS首76938最新37not_run，最近有检查为R19恢复2pass/35not_run。新iOS原58仍fail不改变总数，历史原判保留。",
     "wholeProductClaimBoundary": "37卡的历史review=verified_local与旧运行证据不能外推当前连接/代理改造Goal；本轮六端网络、Mock、无线、B站业务与交付仍未整体闭合。保留实际未通过项、未知原操作和原sealed结果，不回填成功，不新增旧数据迁移/兼容。",
     "latestInstalledCandidate": {
       "buildId": "cc35aeda329d43f0b7f4f8a36cedbcc7",
@@ -3163,7 +3174,7 @@
       "actualFullSixTargetAccepted": false,
       "runtimeAcceptancePassed": false,
       "targetedRuntimeAcceptancePassed": true,
-      "targetedRuntimeAcceptanceScope": "same-attempt paired Lab components on3simulators only; newRun95019e2a",
+      "targetedRuntimeAcceptanceScope": "paired existing Lab components on3simulators and original5Android row75color units only, each original Run parent reviewed",
       "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r22-runtime/build-receipt.json",
       "installationReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/install.stdout.json",
       "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/engine-start.stdout.json",
@@ -3882,7 +3893,7 @@
       "currentR20Boundary": "R19 Android31原39必需资源closed、原helper网络closed:true；Harmony USB2原25必需closed/helper route closed；Vivo本次未开Run，原新网络session finally closed。R20 Android34/iOS1仍运行，不宣称全局无活动资源或清零原历史unknown。",
       "currentR20IOSBoundary": "R20 iOS原1已sealed undetermined/interrupted，8required closed、networkClosed true；这不改判launch或37未执行检查。独立无capture正式launch成功，manual observe待结果；Android34仍运行，非全局零活动证明。",
       "currentR21Boundary": "R21Android29原27required closed；Android23-noncolor原141required closed/helpernetworktrue；Harmony finitecapture manual/networkclosed。以上仅对应原运行/会话收据，不清零其他原unknown或宣称全局零资源；本次未调用Engine查询。",
-      "currentR22Boundary": "paired3sim原15attempt+6runrequired及helperroutesclosed范围保持。当前Studio显示busy不冒充idle；Harmony自有manual已closed，materials net_fed71与listener/reverse明确保留、ready prep保留供复用，非全资源清空；Vivo原closing及其他原unknown不改。"
+      "currentR22Boundary": "R22 paired3sim原15attempt+6run及helperroutes closed；Android5原33required closed、正式network.status ended/capture closed/restoreVerified true；新iOS原58的8required及network closed。Vivo原prepare72d的5资源与native source已正常closed、原hold/qualification hold已released；Lab前台preflight manual正常closed，当前锁屏待本人解锁，两次helper network/routes已closed且未启动Run。Harmony用户CA材料listener/reverse与ready prep保留，iPhone旧unknown保持，不宣称全资源清空。"
     },
     "interruptionAcceptance": {
       "decision": {
@@ -3905,54 +3916,7 @@
       "supplementaryRuntimeReview": ".checks/lab-closeout/final-run-parent-review.json",
       "supplementaryState": "six_devices_original_flow_qualified"
     },
-    "newRunsAwaitingSealedReports": [
-      {
-        "name": "android5-paired-color",
-        "runId": "run_fda6c10c176919ee66884dc19d7682a8",
-        "definitionHash": "0176bad9af0f5d36740584c6fb3c13f67ad48be7845712da07450d9e406596ef",
-        "plannedCases": 5,
-        "state": "running_at_saved_snapshot",
-        "savedLifecycle": "running",
-        "accepted": false,
-        "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/current-status.json",
-        "installedBuildId": "cc35aeda329d43f0b7f4f8a36cedbcc7",
-        "authorParentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-paired-author-parent-review.json",
-        "boundary": "Android5 run_fda6c10c176919ee66884dc19d7682a8仍running未sealed；保存details-5（asOf7263443）第一项完整83checks pass，第二项81pass/2not_run且当时running。较新current-status登记3个attemptId但无终态；后续逐项检查仍待更新，不把中间结果当5项整组通过。",
-        "partialProgress": {
-          "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/parent-progress-details-5.json",
-          "asOf": "7263443",
-          "attempts": [
-            {
-              "attemptId": "attempt_6e48e78e46452749a80b7731d3fe85b7",
-              "lifecycle": "completed",
-              "verdict": {
-                "headline": "pass",
-                "exitCode": 0,
-                "reasons": [],
-                "flags": []
-              },
-              "checkCounts": {
-                "pass": 83
-              }
-            },
-            {
-              "attemptId": "attempt_cc51b46cb2727f0eeac6092a5f12a80b",
-              "lifecycle": "running",
-              "verdict": null,
-              "checkCounts": {
-                "not_run": 2,
-                "pass": 81
-              }
-            }
-          ],
-          "latestRunStatusReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/current-status.json",
-          "latestRunLifecycle": "running",
-          "latestRunAttemptIdCount": 3,
-          "wholeGroupAccepted": false,
-          "boundary": "Android5 run_fda6c10c176919ee66884dc19d7682a8仍running未sealed；保存details-5（asOf7263443）第一项完整83checks pass，第二项81pass/2not_run且当时running。较新current-status登记3个attemptId但无终态；后续逐项检查仍待更新，不把中间结果当5项整组通过。"
-        }
-      }
-    ],
+    "newRunsAwaitingSealedReports": [],
     "iphonePreparation": {
       "state": "historical_ready_receipt_current_executor_not_ready",
       "review": ".checks/lab-closeout/final-resources-public-parent-review.json",
@@ -5138,7 +5102,7 @@
       "actualFullSixTargetAccepted": false,
       "runtimeAcceptancePassed": false,
       "targetedRuntimeAcceptancePassed": true,
-      "targetedRuntimeAcceptanceScope": "same-attempt paired Lab components on3simulators only; newRun95019e2a",
+      "targetedRuntimeAcceptanceScope": "paired existing Lab components on3simulators and original5Android row75color units only, each original Run parent reviewed",
       "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r22-runtime/build-receipt.json",
       "installationReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/install.stdout.json",
       "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/engine-start.stdout.json",
@@ -5160,7 +5124,7 @@
       "boundary": "R22 Engine/CLI/Studio已正式安装，Engine已启动：build cc35aeda329d43f0b7f4f8a36cedbcc7、source 069f941a0aa66edbdfa69c06144b4bcd3e662c82dc4d39745492576420287ff1、runtime runtime_5b23a37b44b140dc2735bd98d6538131、PID81114、payload install_d8a96233801d6510cde83e5795216f75、root schema 1ff88078e09e9c242242862e9064e9f128f046e7dc949d1a3a53fe3cdf6f5e37。R21经正常stop结束，未决iPhone/Harmony资源保留，R22未使用force；候选文件的installed:false只属前安装快照。 paired API commit233bf93与Lab既有components样本接通同attempt current/reference快照；三模拟器新run_95019e2ab879c82ab455391d746ab80e父审3pass/9checks/15settled_ok，15attempt required+6run required全部closed、helper routes closed。先前run_33023584f2436fa86b0618d35a5b1ffc因Lab缺vision保持undetermined；按用户同配置要求复用Bili已有GPT vision连接补齐Lab配置，新Run独立通过，不改旧判或将该样本扩大成全部业务完成。"
     },
     "currentLabRegression": {
-      "updatedAt": "2026-11-15T22:21:50.449834+00:00",
+      "updatedAt": "2026-11-15T22:52:46.701831+00:00",
       "installedBuildId": "cc35aeda329d43f0b7f4f8a36cedbcc7",
       "sourceTreeSha256": "069f941a0aa66edbdfa69c06144b4bcd3e662c82dc4d39745492576420287ff1",
       "completedOnCurrentCandidate": [
@@ -5189,56 +5153,50 @@
           "evidenceIssues": [],
           "scope": "same-attempt current/reference on existing Lab components,3sim only",
           "accepted": true
-        }
-      ],
-      "running": [
+        },
         {
-          "name": "android5-paired-color",
+          "name": "R22-Android-original5-row75-paired-color",
           "runId": "run_fda6c10c176919ee66884dc19d7682a8",
+          "sourceTreeSha256": "069f941a0aa66edbdfa69c06144b4bcd3e662c82dc4d39745492576420287ff1",
           "definitionHash": "0176bad9af0f5d36740584c6fb3c13f67ad48be7845712da07450d9e406596ef",
-          "plannedCases": 5,
-          "state": "running_at_saved_snapshot",
-          "savedLifecycle": "running",
-          "accepted": false,
-          "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/current-status.json",
-          "installedBuildId": "cc35aeda329d43f0b7f4f8a36cedbcc7",
-          "authorParentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-paired-author-parent-review.json",
-          "boundary": "Android5 run_fda6c10c176919ee66884dc19d7682a8仍running未sealed；保存details-5（asOf7263443）第一项完整83checks pass，第二项81pass/2not_run且当时running。较新current-status登记3个attemptId但无终态；后续逐项检查仍待更新，不把中间结果当5项整组通过。",
-          "partialProgress": {
-            "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/parent-progress-details-5.json",
-            "asOf": "7263443",
-            "attempts": [
-              {
-                "attemptId": "attempt_6e48e78e46452749a80b7731d3fe85b7",
-                "lifecycle": "completed",
-                "verdict": {
-                  "headline": "pass",
-                  "exitCode": 0,
-                  "reasons": [],
-                  "flags": []
-                },
-                "checkCounts": {
-                  "pass": 83
-                }
-              },
-              {
-                "attemptId": "attempt_cc51b46cb2727f0eeac6092a5f12a80b",
-                "lifecycle": "running",
-                "verdict": null,
-                "checkCounts": {
-                  "not_run": 2,
-                  "pass": 81
-                }
-              }
-            ],
-            "latestRunStatusReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/current-status.json",
-            "latestRunLifecycle": "running",
-            "latestRunAttemptIdCount": 3,
-            "wholeGroupAccepted": false,
-            "boundary": "Android5 run_fda6c10c176919ee66884dc19d7682a8仍running未sealed；保存details-5（asOf7263443）第一项完整83checks pass，第二项81pass/2not_run且当时running。较新current-status登记3个attemptId但无终态；后续逐项检查仍待更新，不把中间结果当5项整组通过。"
-          }
+          "state": "sealed_pass_actual_parent_reviewed",
+          "lifecycle": "finished",
+          "verdict": {
+            "exitCode": 0,
+            "flags": [],
+            "headline": "pass",
+            "reasons": []
+          },
+          "parentActualReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color-parent-actual-review.json",
+          "sealedReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/sealed-report.json",
+          "manifestHash": "a4b53d6b965c1f746bca811590e1765efb87e4f2dcf5d33e190fa5aff870487c",
+          "payloadHashVerified": true,
+          "cases": {
+            "pass": 5
+          },
+          "checks": {
+            "pass": 415
+          },
+          "nativeInputs": {
+            "settled_ok": 260
+          },
+          "requiredCleanupCount": 33,
+          "requiredCleanupStatus": {
+            "closed": 33
+          },
+          "evidenceIssues": [],
+          "networkCloseReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/008-network.json",
+          "networkReadbackReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/parent-network-readback.json",
+          "networkSessionId": "net_267d6d1fd0b3ed791f922939741b1aea",
+          "networkState": "ended",
+          "captureState": "closed",
+          "restoreVerified": true,
+          "accepted": true,
+          "acceptanceScope": "only original5Android color units; not full43/original70/full6/wholeGoal",
+          "boundary": "R22 Android原5项row75颜色run_fda6c10c176919ee66884dc19d7682a8已sealed并完成实际父审：5pass、各83项/共415required checks pass、260native settled_ok、33required cleanup全closed且有proof、evidenceIssues[]，seal a4b53d6b965c1f746bca811590e1765efb87e4f2dcf5d33e190fa5aff870487c已核。正式network.status读回原session net_267d6d1fd0b3ed791f922939741b1aea为ended、capture closed、restoreVerified true。只验收原5项，不推全43/原70/六端或全部目标App TLS通过；旧失败、取消与未定原判保持。"
         }
       ],
+      "running": [],
       "priorCandidateCompleted": [
         {
           "name": "ios-region5",
@@ -5701,7 +5659,7 @@
         "sha256": "41cb801e1058ac3a0bf2814e675ebc0657a742b8be02ec85df9ef3fefd5de6c5",
         "boundary": "R19对应时点的原运行与关闭事实；当前安装/回归改由R20收据登记，不改写历史判定。"
       },
-      "boundary": "paired API commit233bf93与Lab既有components样本接通同attempt current/reference快照；三模拟器新run_95019e2ab879c82ab455391d746ab80e父审3pass/9checks/15settled_ok，15attempt required+6run required全部closed、helper routes closed。先前run_33023584f2436fa86b0618d35a5b1ffc因Lab缺vision保持undetermined；按用户同配置要求复用Bili已有GPT vision连接补齐Lab配置，新Run独立通过，不改旧判或将该样本扩大成全部业务完成。 R22 Android5颜色run_fda6c10c176919ee66884dc19d7682a8仍running，新author已父审且原不变量保持，当前不计5项整组通过。R21 Android29取消原判、Android23-noncolor22pass/1未定和原43/70分母均保留。",
+      "boundary": "R22 paired3sim及原Android5均仅按各自父审范围验收；Android5已sealed，不再running。原43/70、其他平台和真机边界仍未整体完成。",
       "doesNotProveGoalComplete": true,
       "parentReviewPending": true,
       "currentCandidateSealedNotPassed": []
@@ -5805,56 +5763,9 @@
       {
         "id": "M5",
         "scope": "原70业务/有效正常oracle/实际断言",
-        "state": "original70_incomplete_R22_Android5_running",
+        "state": "original70_ID_inventory40pass30_nonpass_iOS58_current_window_fail",
         "all70BusinessCellsPassed": false,
-        "currentRuns": [
-          {
-            "name": "android5-paired-color",
-            "runId": "run_fda6c10c176919ee66884dc19d7682a8",
-            "definitionHash": "0176bad9af0f5d36740584c6fb3c13f67ad48be7845712da07450d9e406596ef",
-            "plannedCases": 5,
-            "state": "running_at_saved_snapshot",
-            "savedLifecycle": "running",
-            "accepted": false,
-            "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/current-status.json",
-            "installedBuildId": "cc35aeda329d43f0b7f4f8a36cedbcc7",
-            "authorParentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-paired-author-parent-review.json",
-            "boundary": "Android5 run_fda6c10c176919ee66884dc19d7682a8仍running未sealed；保存details-5（asOf7263443）第一项完整83checks pass，第二项81pass/2not_run且当时running。较新current-status登记3个attemptId但无终态；后续逐项检查仍待更新，不把中间结果当5项整组通过。",
-            "partialProgress": {
-              "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/parent-progress-details-5.json",
-              "asOf": "7263443",
-              "attempts": [
-                {
-                  "attemptId": "attempt_6e48e78e46452749a80b7731d3fe85b7",
-                  "lifecycle": "completed",
-                  "verdict": {
-                    "headline": "pass",
-                    "exitCode": 0,
-                    "reasons": [],
-                    "flags": []
-                  },
-                  "checkCounts": {
-                    "pass": 83
-                  }
-                },
-                {
-                  "attemptId": "attempt_cc51b46cb2727f0eeac6092a5f12a80b",
-                  "lifecycle": "running",
-                  "verdict": null,
-                  "checkCounts": {
-                    "not_run": 2,
-                    "pass": 81
-                  }
-                }
-              ],
-              "latestRunStatusReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/current-status.json",
-              "latestRunLifecycle": "running",
-              "latestRunAttemptIdCount": 3,
-              "wholeGroupAccepted": false,
-              "boundary": "Android5 run_fda6c10c176919ee66884dc19d7682a8仍running未sealed；保存details-5（asOf7263443）第一项完整83checks pass，第二项81pass/2not_run且当时running。较新current-status登记3个attemptId但无终态；后续逐项检查仍待更新，不把中间结果当5项整组通过。"
-            }
-          }
-        ],
+        "currentRuns": [],
         "authorCorrectionReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-paired-author-parent-review.json",
         "iosOriginal1PreviousR19Result": {
           "runId": "run_95f1f6db3fe365f95581d252c105e591",
@@ -5939,22 +5850,37 @@
           "captureClosedManualObserveAccepted": false
         },
         "latestBoundedRun": {
-          "runId": "run_10eb4959dc4a67d2dc417ac155a44f98",
-          "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r21/bili-android23-noncolor/sealed-report.json",
-          "attemptVerdicts": {
-            "undetermined": 1,
-            "pass": 22
+          "runId": "run_fda6c10c176919ee66884dc19d7682a8",
+          "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color-parent-actual-review.json",
+          "cases": {
+            "pass": 5
           },
-          "wholeGroupPassed": false
+          "checks": {
+            "pass": 415
+          },
+          "acceptedScope": "original5Android color units only",
+          "all70BusinessCellsPassed": false
+        },
+        "original70CurrentInventory": {
+          "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/original70-current-inventory.json",
+          "readable": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/original70-current-inventory.md",
+          "counts": "40pass/12fail/16undetermined/2incomplete; exact original70 IDs, no denominator change",
+          "currentDetail": "currentR23EvidenceFollowup.original70CurrentInventory"
+        },
+        "latestIOSOriginal58One": {
+          "runId": "run_255541653b4e2f92cb319de5da166c96",
+          "verdict": "fail",
+          "parentActualReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/ios-one-current-business-parent-review.json",
+          "currentDetail": "currentR23EvidenceFollowup.iosOriginal58One"
         }
       },
       {
         "id": "M6",
         "scope": "当前六目标最终父审及选定iOS模拟器接入交付，复用有效原证据",
-        "state": "R22_installed_paired3sim_bounded_pass_Android5_running_Vivo_Harmony_current_pending",
+        "state": "R22_bounded_pass_R23_uninstalled_vivo_recovered_keyguard_iOS_window_fail_host_reload_pending",
         "installedBuildId": "cc35aeda329d43f0b7f4f8a36cedbcc7",
         "installedSourceTreeSha256": "069f941a0aa66edbdfa69c06144b4bcd3e662c82dc4d39745492576420287ff1",
-        "boundary": "R22 Engine/CLI/Studio已正式安装，Engine已启动：build cc35aeda329d43f0b7f4f8a36cedbcc7、source 069f941a0aa66edbdfa69c06144b4bcd3e662c82dc4d39745492576420287ff1、runtime runtime_5b23a37b44b140dc2735bd98d6538131、PID81114、payload install_d8a96233801d6510cde83e5795216f75、root schema 1ff88078e09e9c242242862e9064e9f128f046e7dc949d1a3a53fe3cdf6f5e37。R21经正常stop结束，未决iPhone/Harmony资源保留，R22未使用force；候选文件的installed:false只属前安装快照。 paired API commit233bf93与Lab既有components样本接通同attempt current/reference快照；三模拟器新run_95019e2ab879c82ab455391d746ab80e父审3pass/9checks/15settled_ok，15attempt required+6run required全部closed、helper routes closed。先前run_33023584f2436fa86b0618d35a5b1ffc因Lab缺vision保持undetermined；按用户同配置要求复用Bili已有GPT vision连接补齐Lab配置，新Run独立通过，不改旧判或将该样本扩大成全部业务完成。 Android5 run_fda6c10c176919ee66884dc19d7682a8仍running未sealed；保存details-5（asOf7263443）第一项完整83checks pass，第二项81pass/2not_run且当时running。较新current-status登记3个attemptId但无终态；后续逐项检查仍待更新，不把中间结果当5项整组通过。 Vivo R22 fresh prepare后immediate observe失败OBSERVATION_NATIVE_CAPTURE_FAILED、原reset失败NATIVE_TRANSPORT_FAILED；manual原native_session记录仍closing，manual.close返回CRITICAL_RESOURCE_UNRESOLVED。preclose unavailable仅记录ANDROID_LIFECYCLE_TRANSPORT_UNCONFIRMED，不是进程冻结证据；最新scoped inventory为presence unknown/ANDROID_RUNTIME_KIND_UNCONFIRMED、control needs_attention，不推物理掉线或已解决。 Harmony旧native source正常关闭后fresh prepare_41b30b20e8189db5964fffffb023a71b已connected；真实Settings用户证书tab观察到的旧Vilox CA enabled，SHA256 2bf527af08efcb83e157262da1d6a57bc1427742bd0e07a331f6c1ad468acaa2与当前87ebccb7d767b398626eacf482b6ede29f6a5a76c7cf50ea265481aba46cd0b1不符。新materials net_fed71e1c2702effe67094c792ff69581的387字节CA已宿主HTTP200/hash核验并交QR供用户扫码；当前CA未验证安装，实际Bili TLS未通过。自有manual已closed，material listener/reverse与ready preparation按授权保留，不宣称资源全清或手机已下载/信任。 当前安装/Applications/Vilox Studio.app已通过CUA实际打开（PID92928），Engine在线、Lab工作区及run95019三sim pass报告/paired current-reference证据/15native时间线/attempt5cleanupclosed显示一致；这是只读导航和报告展示的有界证明，不是整体UX或全设备验收。",
+        "boundary": "R22 Engine/CLI/Studio已正式安装，Engine已启动：build cc35aeda329d43f0b7f4f8a36cedbcc7、source 069f941a0aa66edbdfa69c06144b4bcd3e662c82dc4d39745492576420287ff1、runtime runtime_5b23a37b44b140dc2735bd98d6538131、PID81114、payload install_d8a96233801d6510cde83e5795216f75、root schema 1ff88078e09e9c242242862e9064e9f128f046e7dc949d1a3a53fe3cdf6f5e37。R21经正常stop结束，未决iPhone/Harmony资源保留，R22未使用force；候选文件的installed:false只属前安装快照。 paired API commit233bf93与Lab既有components样本接通同attempt current/reference快照；三模拟器新run_95019e2ab879c82ab455391d746ab80e父审3pass/9checks/15settled_ok，15attempt required+6run required全部closed、helper routes closed。先前run_33023584f2436fa86b0618d35a5b1ffc因Lab缺vision保持undetermined；按用户同配置要求复用Bili已有GPT vision连接补齐Lab配置，新Run独立通过，不改旧判或将该样本扩大成全部业务完成。 R22 Android原5项row75颜色run_fda6c10c176919ee66884dc19d7682a8已sealed并完成实际父审：5pass、各83项/共415required checks pass、260native settled_ok、33required cleanup全closed且有proof、evidenceIssues[]，seal a4b53d6b965c1f746bca811590e1765efb87e4f2dcf5d33e190fa5aff870487c已核。正式network.status读回原session net_267d6d1fd0b3ed791f922939741b1aea为ended、capture closed、restoreVerified true。只验收原5项，不推全43/原70/六端或全部目标App TLS通过；旧失败、取消与未定原判保持。 Vivo旧R22 observe/reset失败保留为历史；本轮正式reset续闭原prepare_72d80596c09363038359702d07bb8e8f的5项资源均closed且有proof，原native source闭合、原hold及自有qualification hold已released。fresh prepare_22e173c87dba547828809579f254b07c仅verify_installation未重装，tree/screenshot读取成功；随后Lab正式prepare_bf55f64233cffc17f9194323d2876a68成功，app.launch settled_ok及combined读取成功，但23:04:03–05Z appContext为SystemUI、keyguard可见，尚需本人解锁并验证Lab前台。网络8项尚未启动Run；两次helper NOT_FOUND为Bili preparation用于Lab的workspace guard失败，network/route均closed，不计8项失败或产品新bug；当前源控制恢复不等于网络/Mock验收。 Harmony旧native source正常关闭后fresh prepare_41b30b20e8189db5964fffffb023a71b已connected；真实Settings用户证书tab观察到的旧Vilox CA enabled，SHA256 2bf527af08efcb83e157262da1d6a57bc1427742bd0e07a331f6c1ad468acaa2与当前87ebccb7d767b398626eacf482b6ede29f6a5a76c7cf50ea265481aba46cd0b1不符。新materials net_fed71e1c2702effe67094c792ff69581的387字节CA已宿主HTTP200/hash核验并交QR供用户扫码；当前CA未验证安装，实际Bili TLS未通过。自有manual已closed，material listener/reverse与ready preparation按授权保留，不宣称资源全清或手机已下载/信任。 当前安装/Applications/Vilox Studio.app已通过CUA实际打开（PID92928），Engine在线、Lab工作区及run95019三sim pass报告/paired current-reference证据/15native时间线/attempt5cleanupclosed显示一致；这是只读导航和报告展示的有界证明，不是整体UX或全设备验收。 R23只读model.review重审候选已父审构建：build0bcb0ccf1d60428c871dd977a34c23ba、source848d6a890d6c3d8ef3c13bd1064ce04502959ef1a897f73bec6dcdc5cd827905，要求两图并cite both；与R22同schema/native/capture，尚未安装。当前运行与用户CA材料页仍使用R22，不能为换装中断live QR/listener/reverse；不以候选源码宣称R23运行已验收。 R22包已通过正常plugin.py install更新MCP cache（exit0），fresh真实MCP workspace.list成功；当前Codex长驻connector仍报IOS_SIMULATOR_CAPTURE_PAYLOAD_INVALID，需用户正常host reload。CUA明确禁止控制Codex自身，本轮未reload、不绕过UI限制、不杀进程、不加旧类型兼容；fresh成功不等于当前host连接已刷新。 R22运行时上的新iOS原58单格run_255541653b4e2f92cb319de5da166c96已sealed并完成父审：原testId6d6fc7e6aae940129c1af3c099b25a06，3checks pass/1fail/21not_run、4native settled_ok、8required cleanup全closed、evidenceIssues[]、network closed:true；seal328f2e832ef6251050918797bab903094f6eeb27ffa3cbfde79a953f2c70c667已核。精确SearchAll HTTP200/gRPC0、requestComplete、flow closed并delivered29299B，但recording incomplete使p0_search_window_complete fail，不能把单流成功当全窗口/整格业务pass。 原70按唯一testId及实际finishedAt归并：Android业务27为24pass/3undetermined，iOS27为0pass/12fail/13undetermined/2incomplete，Compose16为16pass；共40pass/12fail/16undetermined/2incomplete。R21 noncolor23实际由Compose16加Android7组成，与R22颜色5的testId交集为空；70均有attempt不等于原检查均执行，iOS首76938最新37not_run，最近有检查为R19恢复2pass/35not_run。新iOS原58仍fail不改变总数，历史原判保留。",
         "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/engine-start.stdout.json",
         "previousStateBeforeR16": "历史原状态：R5_installed_runtime_partial_R6_source_reviewed_not_installed",
         "currentNetworkParentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/paired-three-simulators-parent-actual-review.json"
@@ -6896,8 +6822,8 @@
       }
     },
     "currentParallelLabResumption": {
-      "updatedAt": "2026-11-15T22:21:50.449834+00:00",
-      "state": "R22_installed_paired3sim_pass_Android5_running_Vivo_observe_reset_failed_Harmony_CA_UI_in_progress_goal_pending",
+      "updatedAt": "2026-11-15T22:52:46.701831+00:00",
+      "state": "R22_Android5_sealed5pass_parent_reviewed_paired3sim_pass_R23_built_uninstalled_MCP_fresh_pass_host_reload_pending_goal_pending",
       "completed": [
         {
           "name": "Lab-existing-components-paired3sim",
@@ -6924,56 +6850,50 @@
           "evidenceIssues": [],
           "scope": "same-attempt current/reference on existing Lab components,3sim only",
           "accepted": true
-        }
-      ],
-      "running": [
+        },
         {
-          "name": "android5-paired-color",
+          "name": "R22-Android-original5-row75-paired-color",
           "runId": "run_fda6c10c176919ee66884dc19d7682a8",
+          "sourceTreeSha256": "069f941a0aa66edbdfa69c06144b4bcd3e662c82dc4d39745492576420287ff1",
           "definitionHash": "0176bad9af0f5d36740584c6fb3c13f67ad48be7845712da07450d9e406596ef",
-          "plannedCases": 5,
-          "state": "running_at_saved_snapshot",
-          "savedLifecycle": "running",
-          "accepted": false,
-          "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/current-status.json",
-          "installedBuildId": "cc35aeda329d43f0b7f4f8a36cedbcc7",
-          "authorParentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-paired-author-parent-review.json",
-          "boundary": "Android5 run_fda6c10c176919ee66884dc19d7682a8仍running未sealed；保存details-5（asOf7263443）第一项完整83checks pass，第二项81pass/2not_run且当时running。较新current-status登记3个attemptId但无终态；后续逐项检查仍待更新，不把中间结果当5项整组通过。",
-          "partialProgress": {
-            "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/parent-progress-details-5.json",
-            "asOf": "7263443",
-            "attempts": [
-              {
-                "attemptId": "attempt_6e48e78e46452749a80b7731d3fe85b7",
-                "lifecycle": "completed",
-                "verdict": {
-                  "headline": "pass",
-                  "exitCode": 0,
-                  "reasons": [],
-                  "flags": []
-                },
-                "checkCounts": {
-                  "pass": 83
-                }
-              },
-              {
-                "attemptId": "attempt_cc51b46cb2727f0eeac6092a5f12a80b",
-                "lifecycle": "running",
-                "verdict": null,
-                "checkCounts": {
-                  "not_run": 2,
-                  "pass": 81
-                }
-              }
-            ],
-            "latestRunStatusReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/current-status.json",
-            "latestRunLifecycle": "running",
-            "latestRunAttemptIdCount": 3,
-            "wholeGroupAccepted": false,
-            "boundary": "Android5 run_fda6c10c176919ee66884dc19d7682a8仍running未sealed；保存details-5（asOf7263443）第一项完整83checks pass，第二项81pass/2not_run且当时running。较新current-status登记3个attemptId但无终态；后续逐项检查仍待更新，不把中间结果当5项整组通过。"
-          }
+          "state": "sealed_pass_actual_parent_reviewed",
+          "lifecycle": "finished",
+          "verdict": {
+            "exitCode": 0,
+            "flags": [],
+            "headline": "pass",
+            "reasons": []
+          },
+          "parentActualReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color-parent-actual-review.json",
+          "sealedReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/sealed-report.json",
+          "manifestHash": "a4b53d6b965c1f746bca811590e1765efb87e4f2dcf5d33e190fa5aff870487c",
+          "payloadHashVerified": true,
+          "cases": {
+            "pass": 5
+          },
+          "checks": {
+            "pass": 415
+          },
+          "nativeInputs": {
+            "settled_ok": 260
+          },
+          "requiredCleanupCount": 33,
+          "requiredCleanupStatus": {
+            "closed": 33
+          },
+          "evidenceIssues": [],
+          "networkCloseReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/008-network.json",
+          "networkReadbackReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/parent-network-readback.json",
+          "networkSessionId": "net_267d6d1fd0b3ed791f922939741b1aea",
+          "networkState": "ended",
+          "captureState": "closed",
+          "restoreVerified": true,
+          "accepted": true,
+          "acceptanceScope": "only original5Android color units; not full43/original70/full6/wholeGoal",
+          "boundary": "R22 Android原5项row75颜色run_fda6c10c176919ee66884dc19d7682a8已sealed并完成实际父审：5pass、各83项/共415required checks pass、260native settled_ok、33required cleanup全closed且有proof、evidenceIssues[]，seal a4b53d6b965c1f746bca811590e1765efb87e4f2dcf5d33e190fa5aff870487c已核。正式network.status读回原session net_267d6d1fd0b3ed791f922939741b1aea为ended、capture closed、restoreVerified true。只验收原5项，不推全43/原70/六端或全部目标App TLS通过；旧失败、取消与未定原判保持。"
         }
       ],
+      "running": [],
       "physicalNetworkAccepted": false,
       "all70BusinessCellsPassed": false,
       "iphoneSigningAndPhysicalAcceptance": "deferred_by_user",
@@ -7132,7 +7052,7 @@
       "actualFullSixTargetAccepted": false,
       "runtimeAcceptancePassed": false,
       "targetedRuntimeAcceptancePassed": true,
-      "targetedRuntimeAcceptanceScope": "same-attempt paired Lab components on3simulators only; newRun95019e2a",
+      "targetedRuntimeAcceptanceScope": "paired existing Lab components on3simulators and original5Android row75color units only, each original Run parent reviewed",
       "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r22-runtime/build-receipt.json",
       "installationReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/install.stdout.json",
       "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/engine-start.stdout.json",
@@ -7977,54 +7897,7 @@
       "sha256": "0b67024de493fb7bcff392abf98c5910e369582dc3db54af0e0f1bb4d0cbd32c",
       "boundary": "17:05 R16进度原快照，running仅表示当时状态；现行R18以当前安装与父审条目为准，所有原失败/未知不改判。"
     },
-    "currentBusinessRuns": [
-      {
-        "name": "android5-paired-color",
-        "runId": "run_fda6c10c176919ee66884dc19d7682a8",
-        "definitionHash": "0176bad9af0f5d36740584c6fb3c13f67ad48be7845712da07450d9e406596ef",
-        "plannedCases": 5,
-        "state": "running_at_saved_snapshot",
-        "savedLifecycle": "running",
-        "accepted": false,
-        "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/current-status.json",
-        "installedBuildId": "cc35aeda329d43f0b7f4f8a36cedbcc7",
-        "authorParentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-paired-author-parent-review.json",
-        "boundary": "Android5 run_fda6c10c176919ee66884dc19d7682a8仍running未sealed；保存details-5（asOf7263443）第一项完整83checks pass，第二项81pass/2not_run且当时running。较新current-status登记3个attemptId但无终态；后续逐项检查仍待更新，不把中间结果当5项整组通过。",
-        "partialProgress": {
-          "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/parent-progress-details-5.json",
-          "asOf": "7263443",
-          "attempts": [
-            {
-              "attemptId": "attempt_6e48e78e46452749a80b7731d3fe85b7",
-              "lifecycle": "completed",
-              "verdict": {
-                "headline": "pass",
-                "exitCode": 0,
-                "reasons": [],
-                "flags": []
-              },
-              "checkCounts": {
-                "pass": 83
-              }
-            },
-            {
-              "attemptId": "attempt_cc51b46cb2727f0eeac6092a5f12a80b",
-              "lifecycle": "running",
-              "verdict": null,
-              "checkCounts": {
-                "not_run": 2,
-                "pass": 81
-              }
-            }
-          ],
-          "latestRunStatusReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/current-status.json",
-          "latestRunLifecycle": "running",
-          "latestRunAttemptIdCount": 3,
-          "wholeGroupAccepted": false,
-          "boundary": "Android5 run_fda6c10c176919ee66884dc19d7682a8仍running未sealed；保存details-5（asOf7263443）第一项完整83checks pass，第二项81pass/2not_run且当时running。较新current-status登记3个attemptId但无终态；后续逐项检查仍待更新，不把中间结果当5项整组通过。"
-        }
-      }
-    ],
+    "currentBusinessRuns": [],
     "currentR18Followup": {
       "sourceBoundary": "安装身份仅证明R18构建快照；随后新增Lab Harmony独立诊断label源码尚未签名安装/验收，不声称整个当前工作树均已实装。安装器未启动Studio或激活扩展，不能由安装推定UI已运行或OS已加载新版本。",
       "harmonyPhysicalNetwork": {
@@ -8985,7 +8858,7 @@
       "currentStateBoundary": "保留R21各原Run/诊断边界，当前安装/业务运行及Vivo/Harmony进展见currentR22Followup。"
     },
     "currentR22Followup": {
-      "updatedAt": "2026-11-15T22:21:50.449834+00:00",
+      "updatedAt": "2026-11-15T22:52:46.701831+00:00",
       "pairedAPI": {
         "commit": "233bf93",
         "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/paired-api-parent-review.json",
@@ -9036,43 +8909,52 @@
       },
       "android5Color": {
         "runId": "run_fda6c10c176919ee66884dc19d7682a8",
-        "state": "running_unsealed_partial_checks_only",
+        "state": "sealed_pass_actual_parent_reviewed",
         "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/current-status.json",
         "authorReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-paired-author-parent-review.json",
         "invariantsReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-paired-author/static-invariants-before-after.json",
-        "wholeGroupAccepted": false,
-        "partialProgress": {
-          "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/parent-progress-details-5.json",
-          "asOf": "7263443",
-          "attempts": [
-            {
-              "attemptId": "attempt_6e48e78e46452749a80b7731d3fe85b7",
-              "lifecycle": "completed",
-              "verdict": {
-                "headline": "pass",
-                "exitCode": 0,
-                "reasons": [],
-                "flags": []
-              },
-              "checkCounts": {
-                "pass": 83
-              }
-            },
-            {
-              "attemptId": "attempt_cc51b46cb2727f0eeac6092a5f12a80b",
-              "lifecycle": "running",
-              "verdict": null,
-              "checkCounts": {
-                "not_run": 2,
-                "pass": 81
-              }
-            }
-          ],
-          "latestRunStatusReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/current-status.json",
-          "latestRunLifecycle": "running",
-          "latestRunAttemptIdCount": 3,
-          "wholeGroupAccepted": false,
-          "boundary": "Android5 run_fda6c10c176919ee66884dc19d7682a8仍running未sealed；保存details-5（asOf7263443）第一项完整83checks pass，第二项81pass/2not_run且当时running。较新current-status登记3个attemptId但无终态；后续逐项检查仍待更新，不把中间结果当5项整组通过。"
+        "wholeGroupAccepted": true,
+        "wholeGroupScope": "only original5Android color units",
+        "result": {
+          "name": "R22-Android-original5-row75-paired-color",
+          "runId": "run_fda6c10c176919ee66884dc19d7682a8",
+          "sourceTreeSha256": "069f941a0aa66edbdfa69c06144b4bcd3e662c82dc4d39745492576420287ff1",
+          "definitionHash": "0176bad9af0f5d36740584c6fb3c13f67ad48be7845712da07450d9e406596ef",
+          "state": "sealed_pass_actual_parent_reviewed",
+          "lifecycle": "finished",
+          "verdict": {
+            "exitCode": 0,
+            "flags": [],
+            "headline": "pass",
+            "reasons": []
+          },
+          "parentActualReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color-parent-actual-review.json",
+          "sealedReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/sealed-report.json",
+          "manifestHash": "a4b53d6b965c1f746bca811590e1765efb87e4f2dcf5d33e190fa5aff870487c",
+          "payloadHashVerified": true,
+          "cases": {
+            "pass": 5
+          },
+          "checks": {
+            "pass": 415
+          },
+          "nativeInputs": {
+            "settled_ok": 260
+          },
+          "requiredCleanupCount": 33,
+          "requiredCleanupStatus": {
+            "closed": 33
+          },
+          "evidenceIssues": [],
+          "networkCloseReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/008-network.json",
+          "networkReadbackReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/parent-network-readback.json",
+          "networkSessionId": "net_267d6d1fd0b3ed791f922939741b1aea",
+          "networkState": "ended",
+          "captureState": "closed",
+          "restoreVerified": true,
+          "accepted": true,
+          "acceptanceScope": "only original5Android color units; not full43/original70/full6/wholeGoal",
+          "boundary": "R22 Android原5项row75颜色run_fda6c10c176919ee66884dc19d7682a8已sealed并完成实际父审：5pass、各83项/共415required checks pass、260native settled_ok、33required cleanup全closed且有proof、evidenceIssues[]，seal a4b53d6b965c1f746bca811590e1765efb87e4f2dcf5d33e190fa5aff870487c已核。正式network.status读回原session net_267d6d1fd0b3ed791f922939741b1aea为ended、capture closed、restoreVerified true。只验收原5项，不推全43/原70/六端或全部目标App TLS通过；旧失败、取消与未定原判保持。"
         }
       },
       "R21NormalStop": {
@@ -9109,7 +8991,10 @@
           "basis": "native preparation connection has been retired"
         },
         "physicalDisconnectOrSolvedProven": false,
-        "boundary": "Vivo R22 fresh prepare后immediate observe失败OBSERVATION_NATIVE_CAPTURE_FAILED、原reset失败NATIVE_TRANSPORT_FAILED；manual原native_session记录仍closing，manual.close返回CRITICAL_RESOURCE_UNRESOLVED。preclose unavailable仅记录ANDROID_LIFECYCLE_TRANSPORT_UNCONFIRMED，不是进程冻结证据；最新scoped inventory为presence unknown/ANDROID_RUNTIME_KIND_UNCONFIRMED、control needs_attention，不推物理掉线或已解决。"
+        "boundary": "历史R22失败及当时closing/unknown字段保留；现行已正常闭源、控制恢复且Lab准备成功但锁屏，见currentR23EvidenceFollowup.vivoCurrentCarrier。",
+        "historicalSnapshotOnly": true,
+        "snapshotAt": "2026-11-15T22:04:15.090109Z",
+        "supersededBy": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/vivo-current-carrier-parent-review.json"
       },
       "harmonyCAUI": {
         "state": "current_materials_QR_handed_to_user_installation_and_Bili_TLS_unverified",
@@ -9153,8 +9038,165 @@
         ],
         "wholeUXAccepted": false,
         "boundary": "当前安装/Applications/Vilox Studio.app已通过CUA实际打开（PID92928），Engine在线、Lab工作区及run95019三sim pass报告/paired current-reference证据/15native时间线/attempt5cleanupclosed显示一致；这是只读导航和报告展示的有界证明，不是整体UX或全设备验收。"
+      },
+      "R23BuiltUninstalled": {
+        "parentReviewReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/parent-candidate-review.json",
+        "buildId": "0bcb0ccf1d60428c871dd977a34c23ba",
+        "sourceTreeSha256": "848d6a890d6c3d8ef3c13bd1064ce04502959ef1a897f73bec6dcdc5cd827905",
+        "installed": false,
+        "scope": "readonly model.review re-review requires2images and cites both",
+        "schemaUnchanged": true,
+        "nativeAndCaptureUnchanged": true,
+        "deferredUntil": "current Android batch and user CA materials handoff have finished; do not invalidate live QR endpoint",
+        "runtimeAcceptance": false,
+        "boundary": "R23只读model.review重审候选已父审构建：build0bcb0ccf1d60428c871dd977a34c23ba、source848d6a890d6c3d8ef3c13bd1064ce04502959ef1a897f73bec6dcdc5cd827905，要求两图并cite both；与R22同schema/native/capture，尚未安装。当前运行与用户CA材料页仍使用R22，不能为换装中断live QR/listener/reverse；不以候选源码宣称R23运行已验收。"
+      },
+      "MCPInstalledEntryBoundary": {
+        "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/mcp-installed-entry-audit/current-host-connector-boundary.json",
+        "freshActualMCPResponsesReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/mcp-installed-entry-audit/fresh-mcp-responses.json",
+        "normalPluginInstallExit": 0,
+        "installedEntryBuildId": "cc35aeda329d43f0b7f4f8a36cedbcc7",
+        "freshActualMCPWorkspaceList": "passed",
+        "existingCodexConnectorAfterUpdate": "IOS_SIMULATOR_CAPTURE_PAYLOAD_INVALID",
+        "normalHostReloadStillRequired": true,
+        "hostReloadPerformed": false,
+        "cuaSelfControlProhibited": true,
+        "forceTerminatedProcesses": false,
+        "runtimeCompatibilityReaderAdded": false,
+        "boundary": "R22包已通过正常plugin.py install更新MCP cache（exit0），fresh真实MCP workspace.list成功；当前Codex长驻connector仍报IOS_SIMULATOR_CAPTURE_PAYLOAD_INVALID，需用户正常host reload。CUA明确禁止控制Codex自身，本轮未reload、不绕过UI限制、不杀进程、不加旧类型兼容；fresh成功不等于当前host连接已刷新。"
       }
+    },
+    "currentR23EvidenceFollowup": {
+      "updatedAt": "2026-11-15T23:11:56.906640+00:00",
+      "installedRuntime": "R22 unchanged; R23 candidate built but not installed",
+      "vivoCurrentCarrier": {
+        "parentActualReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/vivo-current-carrier-parent-review.json",
+        "oldPreparationId": "prepare_72d80596c09363038359702d07bb8e8f",
+        "originalResourcesClosed": 5,
+        "originalNativeSourceClosed": true,
+        "originalAndWorkerHoldsReleased": true,
+        "freshRecoveryPreparationId": "prepare_22e173c87dba547828809579f254b07c",
+        "recoveryInstallation": "verify_installation; no install",
+        "treeAndScreenshotQualified": true,
+        "treeScreenshotEvidenceChecks": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/vivo-current-carrier-closure/qualification-evidence-checks.json",
+        "labPreparationId": "prepare_bf55f64233cffc17f9194323d2876a68",
+        "labAppLaunch": "settled_ok",
+        "screenStateParentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/vivo-lab-foreground/screen-state-parent-review.json",
+        "appContext": "com.android.systemui",
+        "keyguardVisible": true,
+        "manualClosed": true,
+        "network8RunStarted": false,
+        "priorHelperFailures": {
+          "code": "NOT_FOUND",
+          "reason": "Bili preparation outside Lab workspace",
+          "networkAndRouteClosed": true,
+          "formalRunsStarted": 0
+        },
+        "currentSourceUnresolved": false,
+        "networkBusinessAccepted": false,
+        "next": "本人解锁后继续既定Lab前台与network8有限验收；本轮不新开任务。",
+        "boundary": "Vivo旧R22 observe/reset失败保留为历史；本轮正式reset续闭原prepare_72d80596c09363038359702d07bb8e8f的5项资源均closed且有proof，原native source闭合、原hold及自有qualification hold已released。fresh prepare_22e173c87dba547828809579f254b07c仅verify_installation未重装，tree/screenshot读取成功；随后Lab正式prepare_bf55f64233cffc17f9194323d2876a68成功，app.launch settled_ok及combined读取成功，但23:04:03–05Z appContext为SystemUI、keyguard可见，尚需本人解锁并验证Lab前台。网络8项尚未启动Run；两次helper NOT_FOUND为Bili preparation用于Lab的workspace guard失败，network/route均closed，不计8项失败或产品新bug；当前源控制恢复不等于网络/Mock验收。"
+      },
+      "iosOriginal58One": {
+        "testId": "6d6fc7e6aae940129c1af3c099b25a06",
+        "runId": "run_255541653b4e2f92cb319de5da166c96",
+        "state": "sealed_fail_parent_reviewed",
+        "parentActualReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/ios-one-current-business-parent-review.json",
+        "sealedReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/ios-one-current-business/sealed-report.json",
+        "manifestHash": "328f2e832ef6251050918797bab903094f6eeb27ffa3cbfde79a953f2c70c667",
+        "payloadHashVerified": true,
+        "finishedAt": "2026-11-15T23:06:08.748541Z",
+        "verdict": {
+          "exitCode": 1,
+          "flags": [],
+          "headline": "fail",
+          "reasons": [
+            "required_check_failed"
+          ]
+        },
+        "checks": {
+          "not_run": 21,
+          "pass": 3,
+          "fail": 1
+        },
+        "nativeInputs": {
+          "settled_ok": 4
+        },
+        "requiredCleanup": {
+          "closed": 8
+        },
+        "evidenceIssues": [],
+        "networkClosed": true,
+        "networkCloseReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/ios-one-current-business/009-network.json",
+        "matchedFlowFacts": {
+          "flowId": "flow_b66aca4649f7e54f58682b1e8cde0b99",
+          "lifecycle": "closed",
+          "requestComplete": true,
+          "status": 200,
+          "grpcStatus": "0",
+          "deliveredResponseSize": "29299",
+          "deliveredResponseHash": "36ebfb2eac3355405a85643c6b44cd1d22e4f0428b826d88e823a5b45a9935e8"
+        },
+        "recordingState": "incomplete",
+        "accepted": false,
+        "boundary": "R22运行时上的新iOS原58单格run_255541653b4e2f92cb319de5da166c96已sealed并完成父审：原testId6d6fc7e6aae940129c1af3c099b25a06，3checks pass/1fail/21not_run、4native settled_ok、8required cleanup全closed、evidenceIssues[]、network closed:true；seal328f2e832ef6251050918797bab903094f6eeb27ffa3cbfde79a953f2c70c667已核。精确SearchAll HTTP200/gRPC0、requestComplete、flow closed并delivered29299B，但recording incomplete使p0_search_window_complete fail，不能把单流成功当全窗口/整格业务pass。"
+      },
+      "original70CurrentInventory": {
+        "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/original70-current-inventory.json",
+        "readable": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/original70-current-inventory.md",
+        "selection": "exact original testId and maximum actual attempt.finishedAt; separate latest check-bearing axis",
+        "projection": {
+          "Android27": {
+            "total": 27,
+            "pass": 24,
+            "fail": 0,
+            "undetermined": 3,
+            "incomplete": 0,
+            "not_run": 0
+          },
+          "iOS27": {
+            "total": 27,
+            "pass": 0,
+            "fail": 12,
+            "undetermined": 13,
+            "incomplete": 2,
+            "not_run": 0
+          },
+          "Compose16": {
+            "total": 16,
+            "pass": 16,
+            "fail": 0,
+            "undetermined": 0,
+            "incomplete": 0,
+            "not_run": 0
+          },
+          "all70": {
+            "total": 70,
+            "pass": 40,
+            "fail": 12,
+            "undetermined": 16,
+            "incomplete": 2,
+            "not_run": 0
+          }
+        },
+        "threeAndroidUndeterminedIds": [
+          "fcb14e80af09d507f86a06a15e5511d7",
+          "bf41a7dad882cdfe8f970c59000310ff",
+          "9ad92b5faa57f0fde26401092f8226a9"
+        ],
+        "r21NoncolorComposition": "Compose16pass + Android7(6pass/1undetermined)",
+        "r21NoncolorR22ColorIntersection": [],
+        "all70BusinessCellsPassed": false,
+        "boundary": "原70按唯一testId及实际finishedAt归并：Android业务27为24pass/3undetermined，iOS27为0pass/12fail/13undetermined/2incomplete，Compose16为16pass；共40pass/12fail/16undetermined/2incomplete。R21 noncolor23实际由Compose16加Android7组成，与R22颜色5的testId交集为空；70均有attempt不等于原检查均执行，iOS首76938最新37not_run，最近有检查为R19恢复2pass/35not_run。新iOS原58仍fail不改变总数，历史原判保留。"
+      },
+      "androidTwoUnverifiedAudit": {
+        "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G23/android-two-unverified-audit/review.md",
+        "readOnly": true,
+        "newBusinessPasses": 0,
+        "boundary": "59购买/底部按钮未由原输入触发；108原SOLID缺bg前置，prepared邻居保留原未知。仅定位输入合同及旧视觉上下文，不改原断言/输入/判定，不新增验收任务。"
+      },
+      "wholeGoalAccepted": false
     }
   },
-  "updatedAt": "2026-11-15T17:05:08.126774+00:00"
+  "updatedAt": "2026-11-15T23:11:56.906640+00:00"
 }
