@@ -71,7 +71,7 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 		current, currentErr := o.Authority.Device(ctx, device)
 		if currentErr != nil {
 			networkErr = currentErr
-		} else if r.SealedAt != "" && current.Platform == "android" && current.Fenced && current.Control.Status != "ready" {
+		} else if r.SealedAt != "" && (current.Platform == "android" || current.Platform == "harmony") && current.Fenced && current.Control.Status != "ready" {
 			// A failed original preparation retirement can already have closed
 			// its control transport. Finish only that owned close before asking
 			// StopOwned to consume the real closed-source proof.

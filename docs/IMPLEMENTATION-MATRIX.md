@@ -81,9 +81,9 @@ B站业务与六端连接、抓包、无线功能闭环进行中；Goal active
 
 工作流复核记录：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)。
 
-R5 installed and Engine started. R6 worktree changes are not installed; iPhone PacketTunnel physical signing remains deferred by user. Studio UI and whole-six-target/business acceptance are separate.
+R8 已安装并启动。三台模拟器（Android/iOS/Harmony）在 R8 上封存通过：Android Lab41 41/41 与 network8 8/8、iOS Lab41 41/41 与 network8 8/8、Harmony network8 8/8（VM connection 范围）、Hybrid6 与生成 UI7，输入全部 settled_ok、证据问题 0、路由与抓包资源已关闭；iOS 与 Harmony network8 并发通过，验证抓包注册表并发修复。R8 修复尚未提交；真机（vivo、Harmony 手机、iPhone）、iPhone PacketTunnel 签名与验收、Bilibili 原 70 项、Bili 工作区旧 active source 清理仍未完成，不能宣称整体或六端完成。
 
-当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-current-runtime-r5/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-current-runtime-r5/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-current-studio-r5/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-current-studio-r5/build-receipt.json)。
+当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/unified-runtime-r8/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/unified-runtime-r8/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/unified-studio-r8/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/unified-studio-r8/build-receipt.json)。
 
 既有固定性能样本及归因父审保留原构建，本轮未重复性能轮次；功能回归不证明整套提速。迁移和App条件目标修复未降低正确性断言。
 

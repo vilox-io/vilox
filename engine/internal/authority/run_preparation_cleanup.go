@@ -9,8 +9,10 @@ import (
 )
 
 // ContinueRunPreparationClose can only finish an already-started retirement of
-// the sealed run's original executor. It never starts retiring a shared live
-// preparation, opens a session, or changes the original input outcome.
+// the sealed run's original executor. A closing preparation proves the holder
+// began it, even when carrier resolution failed before any resource closed. It
+// never starts retiring a shared live preparation, opens a session, or changes
+// the original input outcome.
 func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, runID string, expected contracts.Hold, observed contracts.Device) error {
 	lane := a.lane(observed.DeviceID)
 	if err := lane.LockContext(ctx); err != nil {
@@ -26,7 +28,7 @@ func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, 
 			return "", false, err
 		}
 		if !sameControlIdentity(current, observed) || !sameNativeBindingIdentity(current, observed) ||
-			current.Platform != "android" || !current.Fenced || current.BootIdentity == "" || current.BootIdentity != observed.BootIdentity || current.ConnectionGeneration != observed.ConnectionGeneration ||
+			current.Platform != "android" && current.Platform != "harmony" || !current.Fenced || current.BootIdentity == "" || current.BootIdentity != observed.BootIdentity || current.ConnectionGeneration != observed.ConnectionGeneration ||
 			expected.OwnerKind != "run" || expected.OwnerID != runID || expected.WorkspaceID != workspace ||
 			hold.HoldID != expected.HoldID || hold.OwnerKind != expected.OwnerKind || hold.OwnerID != expected.OwnerID || hold.DeviceID != expected.DeviceID ||
 			hold.Epoch != expected.Epoch || hold.PrincipalID != expected.PrincipalID || hold.SessionID != expected.SessionID ||
@@ -80,13 +82,13 @@ func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, 
 				transportClosed = resource.Status == "closed" && resource.ProofRef != ""
 			case "native_launcher":
 				launcherClosed = resource.Status == "closed" && resource.ProofRef != ""
-			case "android_native_process":
+			case "android_native_process", "harmony_native_process":
 				// Host-only shutdown leaves this source pending. Its unresolved
 				// or closed closure proves remote retirement already began.
 				processRetirement = resource.Status == "unresolved" || resource.Status == "closed" && resource.ProofRef != ""
 			}
 		}
-		if !transportClosed || !launcherClosed || !processRetirement {
+		if preparation.State != "closing" && (!transportClosed || !launcherClosed || !processRetirement) {
 			return preparation.PreparationID, false, nil
 		}
 		if current.ActiveInputID != "" {
