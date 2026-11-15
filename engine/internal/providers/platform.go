@@ -5,7 +5,10 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
 	"errors"
+	"log/slog"
+	"net"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -167,8 +170,36 @@ func (p *PlatformProvider) ProbeControl(ctx context.Context, d contracts.Device)
 
 // CurrentHello reads the retained prepared source. It never reconnects or opens
 // an execution session to obtain device facts.
-func (p *PlatformProvider) CurrentHello(ctx context.Context, d contracts.Device) (contracts.NativeHello, error) {
-	var hello contracts.NativeHello
+func (p *PlatformProvider) CurrentHello(ctx context.Context, d contracts.Device) (hello contracts.NativeHello, resultErr error) {
+	defer func() {
+		if resultErr == nil {
+			return
+		}
+		contextError := "none"
+		switch ctx.Err() {
+		case context.Canceled:
+			contextError = "canceled"
+		case context.DeadlineExceeded:
+			contextError = "deadline_exceeded"
+		}
+		attributes := []any{"deviceId", d.DeviceID, "platform", d.Platform,
+			"preparationId", d.PreparationID, "sessionId", d.SessionID,
+			"connectionGeneration", d.ConnectionGeneration, "method", "hello",
+			"causes", FailureCodes(resultErr), "contextError", contextError}
+		var transport *TransportError
+		if errors.As(resultErr, &transport) {
+			attributes = append(attributes, "transportWritten", transport.Written)
+		}
+		var network net.Error
+		if errors.As(resultErr, &network) {
+			attributes = append(attributes, "timeout", network.Timeout())
+		}
+		var errno syscall.Errno
+		if errors.As(resultErr, &errno) {
+			attributes = append(attributes, "systemErrno", uint64(errno))
+		}
+		slog.WarnContext(ctx, "Native control hello failed", attributes...)
+	}()
 	if p.Registry == nil {
 		return hello, errors.New("NATIVE_TRANSPORT_NOT_PREPARED")
 	}
