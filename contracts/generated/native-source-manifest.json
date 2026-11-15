@@ -245,7 +245,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "3bf07deb537528caed301b7564ef8a08b464951d0e90420855b843f40caf9daa",
+    "sourceHash": "7b67e2c83b96126ee28dae868c459239431e2993e879d423190acc959c580746",
     "files": [
       {
         "path": "device/ios/AgentApp/Agent.entitlements",
@@ -309,7 +309,7 @@
       },
       {
         "path": "device/ios/Runner/NativeEvents.m",
-        "sha256": "ca196e6ea8737a31384feba0c9231a809b8f9ffd48b48c09af0e77de38ec53d9"
+        "sha256": "ac1e1afce37c0f16330ca051294828dbab4f9c91ff2959b26f833ce26f994559"
       },
       {
         "path": "device/ios/Runner/NativeExecutor.swift",
@@ -321,7 +321,7 @@
       },
       {
         "path": "device/ios/Runner/NativeReadError.swift",
-        "sha256": "1d10fe689fe8d05b2882bc5f4a85fe1b67abb5c71f420cf2882fa94b3fc49f06"
+        "sha256": "a58b1c6969529011318bdf2e6574fbc7ecb58453ddaee920f814493033a2595f"
       },
       {
         "path": "device/ios/Runner/NativeSelector.swift",

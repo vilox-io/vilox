@@ -889,7 +889,15 @@ static id<XCUIElementSnapshot> ViloxStandardApplicationSnapshot(XCUIApplication 
         NSError *nativeError = nil;
         id<XCUIElementSnapshot> snapshot = [query snapshotForElement:rootElement attributes:attributes.allObjects
             parameters:nil timeoutControls:timeoutControls error:&nativeError];
-        if (!snapshot) ViloxCaptureReject(error, @"XCTest standard application snapshot unavailable");
+        if (!snapshot) {
+            ViloxCaptureReject(error, @"XCTest standard application snapshot unavailable");
+            if (error && nativeError) {
+                NSError *failure = *error;
+                NSMutableDictionary *info = [failure.userInfo mutableCopy];
+                info[NSUnderlyingErrorKey] = nativeError;
+                *error = [NSError errorWithDomain:failure.domain code:failure.code userInfo:info];
+            }
+        }
         return snapshot;
     } @catch (NSException *exception) {
         ViloxCaptureReject(error, @"XCTest standard application snapshot exception"); return nil;

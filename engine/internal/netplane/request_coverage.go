@@ -41,6 +41,10 @@ type tcpHostReceipt struct {
 	Terminal             string                    `json:"terminal,omitempty"`
 	CloseError           string                    `json:"closeError,omitempty"`
 	Connect              *httpConnectRequestFacts  `json:"connect,omitempty"`
+
+	// Set only at the original evidence boundary; zero-valued fields cannot be
+	// inferred from a historical object which omitted the current contract.
+	emptyTLSFieldsPresent bool
 }
 
 func (t *transparentIngress) publishTCPHostReceipt(terminal string, cancelled bool, closeErr error) error {
@@ -132,6 +136,7 @@ func (n *Netplane) verifyTCPHostReceipt(ctx context.Context, workspace string, r
 		!receipt.Wire.Valid(wireProducer) || !endpointValid {
 		return nil, errors.New("NETWORK_TCP_HOST_REFERENCE_INVALID")
 	}
+	receipt.emptyTLSFieldsPresent = requiredJSONFields(body, "version", "protocol", "wire", "tlsHandshakeComplete", "tlsRecordBoundaries", "httpRetirement", "decodedRequests", "cancelled", "terminal")
 	return &receipt, nil
 }
 
@@ -242,6 +247,12 @@ func (r *tcpHostReceipt) excludes(native vpntunnel.Event) bool {
 		!native.ClientStream.PrefixComplete || !r.Wire.PrefixComplete || !r.Wire.ReadEOF || r.Wire.ReadError != "" {
 		return false
 	}
+	return r.emptyTLSApplicationDomain()
+}
+
+// This predicate describes only the fully drained TLS application domain.
+// Each frontend must independently prove its original source byte frontier.
+func (r *tcpHostReceipt) emptyTLSApplicationDomain() bool {
 	var http struct {
 		ApplicationReadBytes      int64  `json:"applicationReadBytes"`
 		ApplicationReadEOF        bool   `json:"applicationReadEOF"`
@@ -263,6 +274,40 @@ func (r *tcpHostReceipt) excludes(native vpntunnel.Event) bool {
 		http.ApplicationTailBytes == 0 && http.ApplicationHandoffBytes == 0 &&
 		http.ApplicationDrainAttempted && http.ApplicationDrainEOF && http.RawDrainAttempted && http.RawDrainEOF && http.RawTailBytes == 0 &&
 		http.DrainError == "" && http.ActualCloseError == "" && http.CloseContextError == "" && http.CarrierRetirementError == ""
+}
+
+// Called only after the Mac source journal and hostWireMatches have proved
+// natural original EOF, complete delivery and the exact physical source tuple.
+// Cancellation remains the original transport outcome; it supplies no EOF.
+func (r *tcpHostReceipt) emptyTLSApplicationForHostTerminal() bool {
+	if !r.emptyTLSFieldsPresent || r.Connect != nil || r.Protocol != "tls" || r.ApplicationEndpoint == "" || r.OriginalDestination != "" ||
+		!r.TLSHandshakeComplete || !r.TLSRecordBoundaries || r.DecodedRequests != 0 || !r.Cancelled || r.Terminal != "tunnel_cancelled" || r.CloseError != "" ||
+		!r.Wire.ReadEOF || r.Wire.ReadError != "" {
+		return false
+	}
+	if !requiredJSONFields(r.HTTPRetirement,
+		"sourceIOFenced", "sourceCloseAttempted", "sourceCloseCompleted", "sourceCancellationRetired", "sourceHandlersRetired",
+		"applicationReadBytes", "applicationReadEOF", "protocolReadBytes", "protocolReadEOF", "protocolReadEOFBeforeLocalClose",
+		"applicationHandoffBytes", "applicationDrainBytes", "applicationDrainAttempted", "applicationDrainEOF", "applicationTailBytes", "rawTailBytes", "rawDrainAttempted", "rawDrainEOF") {
+		return false
+	}
+	var source struct {
+		IOFenced                        bool            `json:"sourceIOFenced"`
+		CloseAttempted                  bool            `json:"sourceCloseAttempted"`
+		CloseCompleted                  bool            `json:"sourceCloseCompleted"`
+		CancellationRetired             bool            `json:"sourceCancellationRetired"`
+		HandlersRetired                 bool            `json:"sourceHandlersRetired"`
+		ProtocolReadBytes               int64           `json:"protocolReadBytes"`
+		ProtocolReadEOF                 bool            `json:"protocolReadEOF"`
+		ProtocolReadEOFBeforeLocalClose bool            `json:"protocolReadEOFBeforeLocalClose"`
+		ApplicationDrainBytes           int64           `json:"applicationDrainBytes"`
+		ApplicationHandoffError         string          `json:"applicationHandoffError"`
+		ConnectProtocol                 json.RawMessage `json:"httpConnectRetirement"`
+	}
+	return contracts.DecodeJSON(r.HTTPRetirement, &source) == nil && len(source.ConnectProtocol) == 0 &&
+		source.IOFenced && source.CloseAttempted && source.CloseCompleted && source.CancellationRetired && source.HandlersRetired &&
+		source.ProtocolReadBytes == 0 && source.ProtocolReadEOF && source.ProtocolReadEOFBeforeLocalClose &&
+		source.ApplicationDrainBytes == 0 && source.ApplicationHandoffError == "" && r.emptyTLSApplicationDomain()
 }
 
 // Resolve only explicit capture-root associations of this source's original
@@ -1226,7 +1271,11 @@ func (n *Netplane) nativeRequestDomainPrefixExclusions(ctx context.Context, work
 
 func (n *Netplane) verifyHostCaptureCancelledRequestDomain(ctx context.Context, workspace string, receipt *tcpHostReceipt, plan *rulePlan) (bool, []string, error) {
 	var admitted int64
-	if prefix := receipt.http2RequestPrefixForHostTerminal(); prefix != nil {
+	if receipt.emptyTLSApplicationForHostTerminal() {
+		// Zero publication is a consistency check after the independent empty
+		// application proof, never a substitute for that positive byte/EOF proof.
+		admitted = 0
+	} else if prefix := receipt.http2RequestPrefixForHostTerminal(); prefix != nil {
 		admitted = prefix.http1Requests + prefix.AdmittedRequestStreams
 	} else if prefix := receipt.http1RequestPrefixForHostTerminal(); prefix != nil {
 		admitted = prefix.AdmittedRequests
