@@ -636,6 +636,11 @@ func (o *Orchestrator) ModelReview(ctx context.Context, workspace, attemptID, ob
 		}
 	}
 	adequate := assertion.UI != nil && (kinds["tree"] || kinds["native-condition"]) || assertion.Network != nil && kinds["network_flow"] || assertion.Backend != nil && kinds["backend_response"] || assertion.Agent != nil && kinds["screenshot"] || assertion.Visual != nil && baseline && actualFrame
+	var paired *contracts.ExecutedAgentObservationEvidenceRoles
+	if assertion.Agent != nil && assertion.Agent.Observations.Current.ObservationID != "" {
+		paired = &assertion.Agent.EvidenceRoles
+		adequate = contains(refs, paired.Current.ScreenshotRef) && contains(refs, paired.Reference.ScreenshotRef)
+	}
 	if !adequate {
 		return nil, errors.New("REVIEW_CONTEXT_UNAVAILABLE")
 	}
@@ -655,6 +660,9 @@ func (o *Orchestrator) ModelReview(ctx context.Context, workspace, attemptID, ob
 	}
 	rawAssertion, _ := json.Marshal(assertion)
 	goal := "Read-only review of this exact executed author assertion, not an inferred or collection-time static expectation. Judge only its declared semantics against the supplied evidence. A visual assertion identifies the expected frozen screenshot by evidenceId/hash; other screenshots are actual observations. A network assertion requires a completed non-incomplete flow matching its rule and required sourceStrength (target-app requires verified App identity). Do not replace an expected value with observations or a prior verdict. If the evidence cannot establish the assertion, return unverified. Executed assertion: " + string(rawAssertion)
+	if paired != nil {
+		goal += " The agent assertion's evidenceRoles identify CURRENT and historical REFERENCE screenshots. Compare those exact roles and cite both screenshot refs for pass or fail; neither image alone establishes the paired assertion."
+	}
 	result, e := gateway.Review(ctx, workspace, attemptID, config, session, refs, goal)
 	if e != nil {
 		return nil, e
@@ -662,6 +670,10 @@ func (o *Orchestrator) ModelReview(ctx context.Context, workspace, attemptID, ob
 	var review contracts.ModelReview
 	raw, err := json.Marshal(result)
 	if err != nil || contracts.DecodeJSON(raw, &review) != nil || len(review.EvidenceRefs) == 0 {
+		return nil, errors.New("MODEL_REVIEW_OUTPUT_UNVERIFIED")
+	}
+	if paired != nil && (review.Status == "pass" || review.Status == "fail") &&
+		(!contains(review.EvidenceRefs, paired.Current.ScreenshotRef) || !contains(review.EvidenceRefs, paired.Reference.ScreenshotRef)) {
 		return nil, errors.New("MODEL_REVIEW_OUTPUT_UNVERIFIED")
 	}
 	_, currentGuard, e := o.workspaceBoundary(ctx, workspace)
