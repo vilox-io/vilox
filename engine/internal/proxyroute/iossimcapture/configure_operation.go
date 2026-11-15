@@ -157,6 +157,11 @@ func writeConfigureReceipt(path string, value any) error {
 // LaunchRegistry returns after dispatch. As with iospreparation transactions,
 // the child has no RPC timeout: human permission may outlive the requesting RPC.
 // Wait owns/reaps that exact process and publishes exit only after outputs close.
+// The child's provider IPC happens after this function returns, so a writer
+// holds the host-wide provider IPC token until its child is reaped. A bootstrap
+// writer takes no token: it may wait for human authorization before its first
+// IPC, no entry of its registry exists for a read to reach the provider with,
+// and the registry gate admits no other writer.
 func (c Component) LaunchRegistry(ctx context.Context, request RegistryRequest, operation ConfigureOperation, admit func(ConfigureOperation) error) error {
 	if err := c.validate(ctx); err != nil {
 		return &ConfigureLaunchError{Cause: err}
@@ -170,22 +175,31 @@ func (c Component) LaunchRegistry(ctx context.Context, request RegistryRequest, 
 		return &ConfigureLaunchError{Cause: errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_OWNER_CHANGED")}
 	}
 	command := exec.Command(c.Executable, HostMode, "registry-operation", operation.ReceiptPath, operation.ID, operation.ConfigurationHash)
+	if !request.Bootstrap {
+		if err = acquireProviderIPC(ctx); err != nil {
+			return &ConfigureLaunchError{Cause: err}
+		}
+	}
 	input, err := command.StdinPipe()
 	if err != nil {
+		releaseWriterIPC(request)
 		return &ConfigureLaunchError{Cause: err}
 	}
 	// Controller stages and terminal results go to the fsynced receipt. Output is
 	// retained separately, never folded into public errors (it may contain OS data).
 	stdout, err := os.OpenFile(operation.ReceiptPath+".stdout", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
+		releaseWriterIPC(request)
 		return &ConfigureLaunchError{Cause: errors.Join(err, input.Close())}
 	}
 	stderr, err := os.OpenFile(operation.ReceiptPath+".stderr", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
+		releaseWriterIPC(request)
 		return &ConfigureLaunchError{Cause: errors.Join(err, input.Close(), stdout.Close())}
 	}
 	command.Stdout, command.Stderr = stdout, stderr
 	if err = command.Start(); err != nil {
+		releaseWriterIPC(request)
 		return &ConfigureLaunchError{Cause: errors.Join(err, input.Close(), stdout.Close(), stderr.Close())}
 	}
 	identity, alive, identityErr := providers.ReadRuntimeProcess(command.Process.Pid)
@@ -206,6 +220,7 @@ func (c Component) LaunchRegistry(ctx context.Context, request RegistryRequest, 
 	configureObservers.Unlock()
 	go func() {
 		waitErr := command.Wait()
+		releaseWriterIPC(request)
 		code := -1
 		if command.ProcessState != nil {
 			code = command.ProcessState.ExitCode()

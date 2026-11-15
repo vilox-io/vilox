@@ -46,7 +46,7 @@ func (s *AndroidCaptureService) prepareLocked(ctx context.Context, p authz.Princ
 		}
 	}
 	var device contracts.Device
-	dr, err := s.n.DB.Get(ctx, "device", session.DeviceID, &device)
+	_, err = s.n.DB.Get(ctx, "device", session.DeviceID, &device)
 	if err != nil {
 		return r, nil, err
 	}
@@ -124,7 +124,7 @@ func (s *AndroidCaptureService) prepareLocked(ctx context.Context, p authz.Princ
 		ownerDoc.Expected = &or
 	}
 	session.Capture.Facts.NativeCaptureID = id
-	docs := append(previous, store.Doc{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &wr, ReadOnly: true}, store.Doc{Kind: "device", ID: device.DeviceID, Expected: &dr, ReadOnly: true}, store.Doc{Kind: "binding", ID: binding.BindingID, Workspace: workspace, Expected: &br, ReadOnly: true}, store.Doc{Kind: "proxy_route", ID: route.RouteID, Workspace: workspace, Expected: &rr, ReadOnly: true}, store.Doc{Kind: "closure", ID: route.ResourceID, Workspace: workspace, Expected: &cr, ReadOnly: true}, store.Doc{Kind: "network_session", ID: sessionID, Workspace: workspace, Expected: &sr, Value: session}, store.Doc{Kind: "android_capture", ID: id, Workspace: workspace, Value: r, CreateOnly: true}, store.Doc{Kind: "closure", ID: r.Capture.ResourceID, Workspace: workspace, Value: captureResource(r), CreateOnly: true}, ownerDoc)
+	docs := append(previous, store.Doc{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &wr, ReadOnly: true}, store.DeviceBindingGuard(device), store.Doc{Kind: "binding", ID: binding.BindingID, Workspace: workspace, Expected: &br, ReadOnly: true}, store.Doc{Kind: "proxy_route", ID: route.RouteID, Workspace: workspace, Expected: &rr, ReadOnly: true}, store.Doc{Kind: "closure", ID: route.ResourceID, Workspace: workspace, Expected: &cr, ReadOnly: true}, store.Doc{Kind: "network_session", ID: sessionID, Workspace: workspace, Expected: &sr, Value: session}, store.Doc{Kind: "android_capture", ID: id, Workspace: workspace, Value: r, CreateOnly: true}, store.Doc{Kind: "closure", ID: r.Capture.ResourceID, Workspace: workspace, Value: captureResource(r), CreateOnly: true}, ownerDoc)
 	docs = append(docs, sourceGuards...)
 	docs = append(docs, captureRootSourceDoc(session, binding, id, owner.Generation, store.NetworkSourceAndroidNative))
 	return r, docs, nil
@@ -229,7 +229,7 @@ func (s *AndroidCaptureService) operationGuardsLocked(ctx context.Context, r and
 		return nil, errors.New("ANDROID_CAPTURE_ACTIVE_OWNED_MANUAL_SESSION_REQUIRED")
 	}
 	var device contracts.Device
-	dr, err := s.n.DB.Get(ctx, "device", c.Owner.DeviceID, &device)
+	_, err = s.n.DB.Get(ctx, "device", c.Owner.DeviceID, &device)
 	if err != nil {
 		return nil, err
 	}
@@ -256,6 +256,6 @@ func (s *AndroidCaptureService) operationGuardsLocked(ctx context.Context, r and
 		return nil, err
 	}
 	docs = append(docs, routeGuards...)
-	docs = append(docs, store.Doc{Kind: "device", ID: device.DeviceID, Expected: &dr, ReadOnly: true}, store.Doc{Kind: "workspace", ID: c.WorkspaceID, Workspace: c.WorkspaceID, Expected: &wr, ReadOnly: true})
+	docs = append(docs, store.DeviceBindingGuard(device), store.Doc{Kind: "workspace", ID: c.WorkspaceID, Workspace: c.WorkspaceID, Expected: &wr, ReadOnly: true})
 	return docs, nil
 }

@@ -27,7 +27,7 @@ import {
   names,
 } from "../components/ui";
 import { DevicePreparation } from "./DevicePreparation";
-import { deviceState, canObserve, canInput, deviceCarriers, deviceOccupancyLabel } from "../device-state";
+import { deviceState, canObserve, canInput, canResetExecution, deviceCarriers, deviceOccupancyLabel } from "../device-state";
 import { Preview } from "../Preview";
 import { createCanvasGesture, type CanvasCancellation, type CanvasPointer, type CanvasSurface } from "../canvas-gesture";
 import { recordingClient, type RecordingView } from "../recording-client";
@@ -775,6 +775,17 @@ export function DeviceCard({
         {state.status === "attention" && (
           <button className="attention-button" onClick={attention}>
             处理未确认操作
+          </button>
+        )}
+        {canResetExecution(d, preparation, hold) && !hasUnknown && !acting && (
+          <button
+            disabled={!online}
+            onClick={() => void perform(
+              () => call("device.resetExecution", workspace, { deviceId: d.deviceId }),
+              "执行会话重置请求已完成，请核对更新后的连接状态。",
+            )}
+          >
+            重置执行会话
           </button>
         )}
         <button disabled={!online} onClick={() => setSetup(!setup)}>

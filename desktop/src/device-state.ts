@@ -31,6 +31,21 @@ export function canInput(device: Device, operation: string) {
   return !device.fenced && !device.activeInputId && canObserve(device) && device.capabilities[operation]?.status === "available";
 }
 
+// The Engine publishes needs_attention with this device's own session id only
+// when that execution session was stopped or must be replaced; capture and
+// replacement fences carry no session id. An input still awaiting its result
+// keeps its original recovery path.
+function executionSessionEnded(device: Device) {
+  return device.control?.status === "needs_attention" && !!device.control.sessionId &&
+    device.control.sessionId === device.sessionId && !device.activeInputId;
+}
+
+export function canResetExecution(device: Device, preparation?: PreparationSummary, manualHold?: Hold | null) {
+  return executionSessionEnded(device) && preparation?.state === "completed" &&
+    preparation.preparationId === device.preparationId &&
+    (!device.holdId || (manualHold?.holdId === device.holdId && manualHold.state === "active"));
+}
+
 export function deviceState(
   device: Device,
   preparation?: PreparationSummary,
@@ -48,6 +63,9 @@ export function deviceState(
     return { status: "unprepared", badge: "needs_setup", label: "未接入", detail: "执行连接已关闭，重新准备后即可使用。" };
   }
   if (device.fenced) {
+    if (executionSessionEnded(device)) {
+      return { status: "attention", badge: "undetermined", label: "需重置执行会话", detail: "手机上的执行会话已结束，需要替换为新会话，无需重启手机。核对原记录后重置执行会话，原操作不会重放。" };
+    }
     return { status: "attention", badge: "undetermined", label: "需处理", detail: "后续输入已阻断，请先核对原记录。" };
   }
   if (device.control?.status === "reconnecting") {

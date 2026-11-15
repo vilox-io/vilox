@@ -14,8 +14,9 @@ import (
 // never waits for a provider child: external authorization completes after the
 // dispatch admission. Where present, the lock order is the exact capture lock,
 // this gate, the registry mutex, then the listener mutex. The one exception is
-// waitHostCaptureRegistryIdle, which takes the exited predecessor's capture lock
-// while holding neither the gate nor the registry mutex.
+// waitHostCaptureRegistryIdle, which snapshots dispatch admission under the gate
+// and registry mutex, then takes the exited predecessor's capture lock after
+// releasing both.
 type hostCaptureRegistryGate struct {
 	mu      sync.Mutex
 	held    bool
@@ -92,34 +93,53 @@ func (n *Netplane) waitHostCaptureRegistryIdle(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		var registry hostCaptureRegistry
-		n.hostCaptureRegistryMu.Lock()
-		_, err := n.DB.Get(ctx, "host_capture_registry", hostCaptureRegistryID, &registry)
-		n.hostCaptureRegistryMu.Unlock()
-		if errors.Is(err, store.ErrNotFound) {
-			return nil
-		}
+		// Join dispatch admission before reading its descriptor. The durable
+		// intent precedes the child's process identity and exit observer.
+		// Release the gate before joining that child or locking its capture.
+		release, err := n.hostCaptureRegistryGate.acquire(ctx)
 		if err != nil {
 			return err
 		}
+		var registry hostCaptureRegistry
+		n.hostCaptureRegistryMu.Lock()
+		_, err = n.DB.Get(ctx, "host_capture_registry", hostCaptureRegistryID, &registry)
+		if errors.Is(err, store.ErrNotFound) {
+			n.hostCaptureRegistryMu.Unlock()
+			release()
+			return nil
+		}
+		if err != nil {
+			n.hostCaptureRegistryMu.Unlock()
+			release()
+			return err
+		}
 		if registry.MutationID == "" && registry.MutationCaptureID == "" {
+			n.hostCaptureRegistryMu.Unlock()
+			release()
 			if registry.State == "stopping" {
 				return errHostCaptureRegistryMutationPending
 			}
 			return nil
 		}
 		if registry.MutationID == "" || registry.MutationCaptureID == "" {
+			n.hostCaptureRegistryMu.Unlock()
+			release()
 			return errHostCaptureRegistryMutationPending
 		}
 		// Shutdown and source retirement are settled by their owning capture's
 		// close path, which also owns the final source/evidence settlement.
 		if registry.State == "stopping" {
+			n.hostCaptureRegistryMu.Unlock()
+			release()
 			return errHostCaptureRegistryMutationPending
 		}
 
 		captureID, operationID := registry.MutationCaptureID, registry.MutationID
 		var owner hostCaptureRecord
-		if _, err = n.DB.Get(ctx, "host_capture", captureID, &owner); err != nil {
+		_, err = n.DB.Get(ctx, "host_capture", captureID, &owner)
+		n.hostCaptureRegistryMu.Unlock()
+		release()
+		if err != nil {
 			return err
 		}
 		if owner.ID != captureID || owner.Pending == "" || owner.ConfigureOperation == nil || owner.OperationRequest == nil ||

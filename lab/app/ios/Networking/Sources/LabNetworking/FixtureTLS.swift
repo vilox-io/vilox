@@ -17,7 +17,10 @@ public enum LabFixtureTLSError: Error, LocalizedError {
 }
 
 /// An explicitly prepared Lab fixture anchor, scoped to one HTTPS origin.
-/// This never changes a keychain, system trust setting or another origin's trust.
+/// For that origin only, the fixture CA is trusted in addition to the system
+/// store, matching the Android Lab (system + user CAs), so a capture CA the
+/// tester installed in the simulator keychain is accepted. It never changes a
+/// keychain, system trust setting or another origin's trust.
 public final class LabFixtureTLS: @unchecked Sendable {
     public let origin: URL
     private let certificate: SecCertificate
@@ -56,10 +59,11 @@ public final class LabFixtureTLS: @unchecked Sendable {
 
     private func evaluate(_ trust: SecTrust, hostname: String) -> Bool {
         // SSL policy still verifies the actual requested hostname, server EKU,
-        // validity and chain signatures. Only this fixture CA is an anchor.
+        // validity and chain signatures. Anchors are this fixture CA plus the
+        // device's installed roots; nothing is trust-all.
         guard SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, hostname as CFString)) == errSecSuccess,
               SecTrustSetAnchorCertificates(trust, [certificate] as CFArray) == errSecSuccess,
-              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess else { return false }
+              SecTrustSetAnchorCertificatesOnly(trust, false) == errSecSuccess else { return false }
         return SecTrustEvaluateWithError(trust, nil)
     }
 

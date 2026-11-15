@@ -388,7 +388,7 @@ func (a *Authority) probeControlWithRecovery(ctx context.Context, observed contr
 			probeFailure = err
 			next = contracts.DeviceControl{Status: "disconnected", CheckedAt: store.Now(), Basis: "pinned native executor did not return a matching control response", SessionID: observed.SessionID}
 			if errors.Is(err, ErrExecutorRestartRequired) {
-				next.Status, next.Basis = "needs_attention", "the pinned native executor requires explicit recovery; capture was not prepared"
+				next.Status, next.Basis = "needs_attention", "the pinned native execution session must be reset; capture was not prepared"
 			}
 		} else {
 			workspace := ""
@@ -411,7 +411,9 @@ func (a *Authority) probeControlWithRecovery(ctx context.Context, observed contr
 			}
 			probeFailure = errors.Join(err, reconnectErr)
 			next = contracts.DeviceControl{Status: "disconnected", CheckedAt: store.Now(), Basis: "pinned native executor did not return a matching control response", SessionID: observed.SessionID}
-			if errors.Is(reconnectErr, providers.ErrNativeExecutionStopped) || errors.Is(reconnectErr, ErrExecutorRestartRequired) {
+			if errors.Is(reconnectErr, ErrExecutorRestartRequired) {
+				next.Status, next.Basis = "needs_attention", "the native execution session must be reset; unresolved work is preserved"
+			} else if errors.Is(reconnectErr, providers.ErrNativeExecutionStopped) {
 				next.Status, next.Basis = "needs_attention", "native execution is stopped; unresolved work is preserved"
 			}
 		}

@@ -205,7 +205,7 @@ func (n *Netplane) ReclaimRunEndpoints(ctx context.Context, workspace, run, devi
 					return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
 				}
 				var current contracts.Device
-				dr, err := n.DB.Get(ctx, "device", device, &current)
+				_, err = n.DB.Get(ctx, "device", device, &current)
 				if err != nil || current.HoldID != input.HoldID || current.ActiveInputID != "" {
 					return errors.New("NETWORK_APP_RETIREMENT_OWNER_CHANGED")
 				}
@@ -214,7 +214,7 @@ func (n *Netplane) ReclaimRunEndpoints(ctx context.Context, workspace, run, devi
 				if err != nil || hold.OwnerKind != "run" || hold.OwnerID != run || hold.DeviceID != device || hold.State == "released" {
 					return errors.New("NETWORK_APP_RETIREMENT_OWNER_CHANGED")
 				}
-				docs = append(docs, store.Doc{Kind: "device", ID: device, Expected: &dr, ReadOnly: true}, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: workspace, Expected: &hr, ReadOnly: true})
+				docs = append(docs, store.DeviceBindingGuard(current), store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: workspace, Expected: &hr, ReadOnly: true})
 				docs = append(docs, store.Doc{Kind: "input", ID: input.InputID, Workspace: workspace, Expected: &ir, ReadOnly: true})
 			}
 			docs = append(docs, store.Doc{Kind: "closure", ID: worker.ResourceID, Workspace: workspace, Expected: &wr, ReadOnly: true}, store.Doc{Kind: "closure", ID: gate.ResourceID, Workspace: workspace, Expected: &gr, ReadOnly: true})
