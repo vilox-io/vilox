@@ -872,9 +872,13 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 			capture.fail(w, 503, "request_capture_unavailable", "Vilox request capture could not be persisted")
 			return
 		}
-		ingress, _ := r.Context().Value(transparentRequestKey{}).(*transparentIngress)
 		proxyForm, _ := r.Context().Value(transparentProxyFormKey{}).(bool)
-		if ingress != nil && ingress.connectChannel == nil && c.explicitProxy == nil && !proxyForm && r.Method != http.MethodConnect {
+		// Only a registered explicit proxy (iOS simulator, Harmony VM) or a
+		// proxy-form request to a transparent ingress is a real proxy client that
+		// should receive 502. Every other captured request, including Android's
+		// system-proxy loopback traffic that bypasses the TUN, must observe the
+		// origin failure exactly as it would without capture.
+		if c.explicitProxy == nil && !proxyForm && r.Method != http.MethodConnect {
 			// An origin transport failure has no HTTP response to deliver. Let
 			// the protocol owner close H1 or reset only this H2 stream; persist
 			// the real failure without manufacturing status, headers or a body.

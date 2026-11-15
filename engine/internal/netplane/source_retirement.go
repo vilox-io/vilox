@@ -315,14 +315,14 @@ func (s *HarmonyCaptureService) updateSource(ctx context.Context, workspace, id,
 		guards = append(guards, nextGuards...)
 	}
 	var current contracts.Device
-	dr, err := s.n.DB.Get(ctx, "device", controller.DeviceID, &current)
+	_, err = s.n.DB.Get(ctx, "device", controller.DeviceID, &current)
 	if err != nil {
 		return r, err
 	}
 	if current.DeviceID != controller.DeviceID || current.Platform != controller.Platform || current.Kind != controller.Kind || current.PreparationID != controller.PreparationID || current.PlatformIdentityRef != controller.PlatformIdentityRef || current.BootIdentity != controller.BootIdentity || current.SessionID != controller.SessionID || current.ConnectionGeneration != controller.ConnectionGeneration || current.DebugTarget != controller.DebugTarget || current.Fenced != controller.Fenced || current.HoldID != controller.HoldID || current.ActiveInputID != "" || current.Presence.Status != "present" {
 		return r, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
 	}
-	guards = append(guards, store.Doc{Kind: "device", ID: current.DeviceID, Expected: &dr, ReadOnly: true}, store.Doc{Kind: "harmony_capture", ID: id, Workspace: workspace, Expected: &rev, Value: r})
+	guards = append(guards, store.DeviceBindingGuard(current), store.Doc{Kind: "harmony_capture", ID: id, Workspace: workspace, Expected: &rev, Value: r})
 	persist, cancel := capturePersistence(ctx)
 	defer cancel()
 	err = s.n.DB.Batch(persist, guards, "network.capture_source_retirement", r.BindingID, harmonyCaptureEvent(r))
@@ -1088,7 +1088,7 @@ func (n *Netplane) closeAndroidSessionSource(ctx context.Context, p authz.Princi
 		r, rev, loadErr := n.AndroidCapture.record(ctx, workspace, r.Capture.CaptureID)
 		sr, sessionErr := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session)
 		var fenced contracts.Device
-		dr, deviceErr := n.DB.Get(ctx, "device", current.DeviceID, &fenced)
+		_, deviceErr := n.DB.Get(ctx, "device", current.DeviceID, &fenced)
 		err = errors.Join(loadErr, sessionErr, deviceErr)
 		if err == nil && captureHash(fenced) != captureHash(current) {
 			err = store.ErrConflict
@@ -1122,7 +1122,7 @@ func (n *Netplane) closeAndroidSessionSource(ctx context.Context, p authz.Princi
 					guards[i] = store.Doc{Kind: "network_session", ID: sessionID, Workspace: workspace, Expected: &sr, Value: session}
 				}
 			}
-			guards = append(guards, store.Doc{Kind: "device", ID: current.DeviceID, Expected: &dr, ReadOnly: true}, store.Doc{Kind: "preparation", ID: prep.PreparationID, Workspace: prep.WorkspaceID, Expected: &pr, ReadOnly: true}, store.Doc{Kind: "android_capture", ID: r.Capture.CaptureID, Workspace: workspace, Expected: &rev, Value: r})
+			guards = append(guards, store.DeviceBindingGuard(current), store.Doc{Kind: "preparation", ID: prep.PreparationID, Workspace: prep.WorkspaceID, Expected: &pr, ReadOnly: true}, store.Doc{Kind: "android_capture", ID: r.Capture.CaptureID, Workspace: workspace, Expected: &rev, Value: r})
 			err = n.DB.Batch(ctx, guards, "network.android_capture_source_intent", r.Capture.BindingID, map[string]any{"captureId": r.Capture.CaptureID, "sourceRequestId": requestID})
 			if err == nil && n.listeners[sessionID] != nil {
 				n.listeners[sessionID].session = session
@@ -1158,7 +1158,7 @@ func (n *Netplane) admitAndroidSourceTermination(ctx context.Context, prep contr
 		return err
 	}
 	var current contracts.Device
-	dr, err := n.DB.Get(ctx, "device", r.Device.DeviceID, &current)
+	_, err = n.DB.Get(ctx, "device", r.Device.DeviceID, &current)
 	if err != nil {
 		return err
 	}
@@ -1180,7 +1180,7 @@ func (n *Netplane) admitAndroidSourceTermination(ctx context.Context, prep contr
 	if err != nil {
 		return err
 	}
-	docs = append(docs, store.Doc{Kind: "device", ID: current.DeviceID, Expected: &dr, ReadOnly: true})
+	docs = append(docs, store.DeviceBindingGuard(current))
 	// The selected source is the exact record passed by Authority; its revision
 	// is also retained by the source guard above.
 	if q := r.SourceRetirement; q.Hold.HoldID != "" {
@@ -1257,13 +1257,18 @@ func (n *Netplane) commitAndroidSourceTermination(ctx context.Context, prep cont
 	if closure.Kind != want.Kind || closure.OwnerScope != want.OwnerScope || closure.OwnerID != want.OwnerID || closure.DeviceID != want.DeviceID || captureHash(closure.Metadata) != captureHash(want.Metadata) || closure.Status == "closed" {
 		return errors.New("ANDROID_CAPTURE_CLOSURE_OWNER_CHANGED")
 	}
+	docs, err := n.retireCaptureRootDocs(ctx, r.Capture.WorkspaceID, r.Capture.CaptureID, r.Plan.Owner.Generation)
+	if err != nil {
+		return err
+	}
 	r.SourceRetirement.ProofRef, r.SourceRetirement.ProofBasis = source.ProofRef, facts.Basis
 	r.Capture.State, r.Capture.ProofRef, r.Capture.UpdatedAt, r.Pending = "closed", source.ProofRef, store.Now(), false
 	closure.Status, closure.ProofRef, closure.Reason = "closed", source.ProofRef, "independent owned Android process/VPN/interface retirement; native Stop and journal unchanged"
 	owner.CaptureID, owner.WorkspaceID = "", ""
 	gap := captureGap(r, "native_journal_unavailable_after_source_retirement")
 	gap["sourceTerminationProofRef"] = source.ProofRef
-	return n.DB.Batch(ctx, []store.Doc{{Kind: "android_capture", ID: r.Capture.CaptureID, Workspace: r.Capture.WorkspaceID, Expected: &rev, Value: r}, {Kind: "closure", ID: closure.ResourceID, Workspace: r.Capture.WorkspaceID, Expected: &cr, Value: closure}, {Kind: "android_capture_owner", ID: owner.DeviceID, Expected: &or, Value: owner}}, "network.capture_gap", r.Capture.BindingID, gap)
+	docs = append(docs, store.Doc{Kind: "android_capture", ID: r.Capture.CaptureID, Workspace: r.Capture.WorkspaceID, Expected: &rev, Value: r}, store.Doc{Kind: "closure", ID: closure.ResourceID, Workspace: r.Capture.WorkspaceID, Expected: &cr, Value: closure}, store.Doc{Kind: "android_capture_owner", ID: owner.DeviceID, Expected: &or, Value: owner})
+	return n.DB.Batch(ctx, docs, "network.capture_gap", r.Capture.BindingID, gap)
 }
 
 // This explicit package-reset owner fences only the current host capture. It

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/devicehostroute"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/vpntunnel"
 )
@@ -115,6 +116,26 @@ func (t *transparentIngress) destination(authority string) (string, string) {
 		return net.JoinHostPort(replacement.String(), t.endpointPort()), strings.ToLower(host)
 	}
 	return t.endpoint(), ""
+}
+
+// A scoped capture re-originates TLS from the Mac. When the device owns a ready
+// direct host route for this exact stream endpoint, that route's declared
+// upstream CA is the Mac-side trust, the same material host-route capture uses.
+func (n *Netplane) upstreamRouteTLS(c *boundConn, endpoint string) (*tls.Config, error) {
+	if n.HostRoutes == nil || c.sourceGrant.CaptureScope == "" {
+		return nil, nil
+	}
+	routes, err := n.HostRoutes.List(c.sourceContext, c.sourceGrant.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	for _, route := range routes {
+		if route.State == "ready" && route.Kind == "direct" && route.DeviceID == c.sourceGrant.DeviceID &&
+			route.DeviceAddress == endpoint && route.UpstreamTls.CaDer != "" {
+			return devicehostroute.UpstreamTLSConfig(route.HostOrigin, &route.UpstreamTls)
+		}
+	}
+	return nil, nil
 }
 
 func (t *transparentIngress) facts(authority string) *contracts.NativeStreamTransportFacts {
@@ -615,7 +636,20 @@ func (n *Netplane) connectStream(l *listener, c *boundConn, w http.ResponseWrite
 	}
 	defer raw.Close()
 	t := newTransparentIngress(n, l, c, protocol, original)
+	defer t.close()
 	t.applicationEndpoint = applicationEndpoint
+	var upstreamTLS *tls.Config
+	if protocol == "tls" {
+		if upstreamTLS, err = n.upstreamRouteTLS(c, t.endpoint()); err != nil {
+			c.recordSourceFailure(err)
+			return
+		}
+	}
+	if upstreamTLS != nil {
+		config := t.transport.TLSClientConfig.Clone()
+		config.RootCAs = upstreamTLS.RootCAs
+		t.transport.TLSClientConfig = config
+	}
 	t.nativeConnectionID = identities[0]
 	if err = n.identifySource(c, t.id, t.nativeConnectionID); err != nil {
 		c.recordSourceFailure(err)
@@ -624,7 +658,6 @@ func (n *Netplane) connectStream(l *listener, c *boundConn, w http.ResponseWrite
 	// Only this fresh original carrier owns offset-zero TCP observations.
 	// Nested HTTP CONNECT children retain the native ID but a different layer.
 	t.wire = vpntunnel.NewTCPStreamObserver(tcpHostStreamProducer, false)
-	defer t.close()
 	cancelDone := make(chan struct{})
 	stop := context.AfterFunc(t.ctx, func() {
 		defer close(cancelDone)

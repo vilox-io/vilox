@@ -190,6 +190,30 @@ def write_receipt(path, receipt):
     os.replace(temporary, path)
 
 
+def create_route(engine, output, receipt, request):
+    intent = {'routeId': request['routeId'], 'deviceId': request['deviceId'],
+              'createRequestId': f'{time.time_ns() // 1_000_000}:{uuid.uuid4().hex}', 'create': 'pending'}
+    receipt['lifecycle']['routes'].append(intent)
+    write_receipt(output, receipt)
+    try:
+        route = engine.call('device.route.create', request, intent['createRequestId'])
+        intent['create'] = 'response_received'
+    except RPCError as error:
+        intent['create'] = 'unknown' if error.unknown else 'failed'
+        intent['createError'] = error.code
+        write_receipt(output, receipt)
+        raise
+    if (not isinstance(route, dict) or route.get('routeId') != request['routeId']
+            or route.get('workspaceId') != engine.workspace or route.get('deviceId') != request['deviceId']
+            or route.get('hostOrigin') != request['hostOrigin'] or route.get('kind') != request['kind']
+            or route.get('state') != 'ready' or not route.get('proofRef')):
+        raise ValueError('Engine did not return the exact ready route owner')
+    if urlsplit(origin(route['deviceOrigin'])).scheme != urlsplit(request['hostOrigin']).scheme:
+        raise ValueError('Engine route changed the service TLS scheme')
+    intent['route'] = route
+    return route
+
+
 def prepared(engine, host_origin, devices, lan_origins, device_ports, output, consumer,
              read_instance=server_instance, settle_timeout=30, tls_fixture_receipt=None):
     host_origin = origin(host_origin)
@@ -261,32 +285,21 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
                 tls_endpoint = probe_tls_fixture(fixture, tls_context, selected_origin)
                 if not all(value in workspace.get('backendOrigins', []) for value in (selected_origin, tls_endpoint)):
                     raise ValueError('TLS fixture origins are not authorized by the workspace')
-            intent = {'routeId': request['routeId'], 'deviceId': device_id,
-                      'createRequestId': f'{time.time_ns() // 1_000_000}:{uuid.uuid4().hex}', 'create': 'pending'}
-            receipt['lifecycle']['routes'].append(intent)
-            write_receipt(output, receipt)
-            try:
-                route = engine.call('device.route.create', request, intent['createRequestId'])
-                intent['create'] = 'response_received'
-            except RPCError as error:
-                intent['create'] = 'unknown' if error.unknown else 'failed'
-                intent['createError'] = error.code
-                write_receipt(output, receipt)
-                raise
-            if (not isinstance(route, dict) or route.get('routeId') != request['routeId']
-                    or route.get('workspaceId') != engine.workspace or route.get('deviceId') != device_id
-                    or route.get('hostOrigin') != selected_origin or route.get('kind') != request['kind']
-                    or route.get('state') != 'ready' or not route.get('proofRef')):
-                raise ValueError('Engine did not return the exact ready route owner')
+            route = create_route(engine, output, receipt, request)
             endpoint = origin(route['deviceOrigin'])
-            if urlsplit(endpoint).scheme != urlsplit(selected_origin).scheme:
-                raise ValueError('Engine route changed the service TLS scheme')
-            intent['route'] = route
             receipt['collectionConfig']['labPreparation']['devices'][device_id] = {
                 'routeId': route['routeId'], 'deviceOrigin': endpoint, 'hostOrigin': selected_origin,
                 'transport': 'tls' if endpoint.startswith('https:') else 'h2c',
                 'kind': route['kind'], 'proofRef': route['proofRef']}
             if tls_endpoint is not None:
+                # Scoped capture re-originates TLS from the Mac. This route's
+                # device address is the app's original destination and carries
+                # the fixture CA as the Mac-side upstream trust.
+                tls_route = create_route(engine, output, receipt, {
+                    'routeId': 'lab-route-' + uuid.uuid4().hex, 'deviceId': device_id, 'kind': 'direct',
+                    'hostOrigin': tls_endpoint, 'upstreamTls': {'caDer': fixture['caDerBase64']}})
+                if tls_route.get('deviceOrigin') != tls_endpoint:
+                    raise ValueError('Engine TLS fixture route does not expose the original fixture origin')
                 receipt['collectionConfig']['tlsFixture']['devices'][device_id] = {
                     'origin': tls_endpoint, 'controlOrigin': selected_origin,
                     'routeId': route['routeId'], 'routeProofRef': route['proofRef']}

@@ -397,6 +397,10 @@ func (c Component) RunRegistry(ctx context.Context, request RegistryRequest) (St
 	if err != nil {
 		return Status{}, err
 	}
+	if err = acquireProviderIPC(ctx); err != nil {
+		return Status{}, err
+	}
+	defer releaseProviderIPC()
 	return c.runCommand(ctx, data, "registry-read")
 }
 

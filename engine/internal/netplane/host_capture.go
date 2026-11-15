@@ -493,18 +493,108 @@ func (n *Netplane) reconcileHostCaptureOperation(ctx context.Context, r *hostCap
 		query := *r.OperationRequest
 		query.Action, query.Configuration, query.Bootstrap = "operation-status", nil, false
 		status, readErr := r.Component.RunRegistry(ctx, query)
-		if readErr != nil {
-			return readErr
+		if readErr == nil && status.OperationID == r.ConfigureOperation.ID && status.OperationState == "completed" {
+			return n.completeHostCaptureOperation(ctx, r, status)
 		}
-		if status.OperationID != r.ConfigureOperation.ID || status.OperationState != "completed" {
-			return errors.New("HOST_CAPTURE_OPERATION_UNCONFIRMED")
-		}
-		return n.completeHostCaptureOperation(ctx, r, status)
+		// The provider keeps no "never applied" receipt for a request it did not
+		// admit, so the owner settles only from the provider's current state.
+		return n.settleHostCaptureUnconfirmedOperation(ctx, r, observation)
 	}
 	if observation.ExitCode != nil && *observation.ExitCode != 0 {
 		return errors.New("HOST_CAPTURE_OPERATION_EXIT_UNCONFIRMED")
 	}
 	return n.completeHostCaptureOperation(ctx, r, *receipt.Result)
+}
+
+// A terminal child without a completed provider receipt settles only from a
+// read-only observation of the provider that proves what the original request
+// did. Remove, and an add whose own readback was lost, stay unconfirmed: their
+// effect cannot be told apart from a committed one.
+func (n *Netplane) settleHostCaptureUnconfirmedOperation(ctx context.Context, r *hostCaptureRecord, observation iossimcapture.ConfigureObservation) error {
+	switch r.Pending {
+	case "add":
+		return n.settleRejectedHostCaptureAdd(ctx, r, observation)
+	case "drain", "stop":
+		return n.settleHostCaptureSourceStop(ctx, r)
+	}
+	return errors.New("HOST_CAPTURE_OPERATION_UNCONFIRMED")
+}
+
+// Drain and stop are idempotent and target one entry, so the entry's own status
+// proves the outcome. The provider admits a drain on its serial queue and moves
+// the entry out of "active" in that same block, so no status read can observe an
+// admitted drain on an active entry. Drained is the effect either operation
+// produces, a draining entry is still being settled by the provider, and an
+// active, enabled entry that is neither draining nor drained, still on the
+// journal the owner recorded, never admitted the request. The journal sequence
+// is no evidence: live traffic advances it regardless of a drain.
+func (n *Netplane) settleHostCaptureSourceStop(ctx context.Context, r *hostCaptureRecord) error {
+	if err := n.loadHostCaptureCursor(ctx, r); err != nil {
+		return err
+	}
+	journalID := r.SourceCursor.JournalID
+	status, err := n.collectHostCaptureEvents(ctx, r, "status")
+	if err != nil {
+		return err
+	}
+	page := status.Provider
+	switch {
+	case page == nil || !status.EntryPresent:
+	case status.EntryState == "detached" && page.Drained && page.CallbacksJoined && page.ActiveFlows == 0:
+		r.State = "detached"
+		if r.Pending == "drain" {
+			r.State = "drained"
+		}
+		r.Registry = status.Registry
+		return n.commitHostCaptureOperation(ctx, r, status)
+	case page.Draining:
+		return iossimcapture.ErrConfigurePending
+	case status.EntryState == "active" && status.Enabled && status.Status == 3 && journalID != "" && page.JournalID == journalID && !page.Draining && !page.Drained && !page.EventsLost && page.JournalError == "":
+		return n.releaseHostCaptureUnappliedOperation(ctx, r)
+	}
+	return errors.New("HOST_CAPTURE_OPERATION_UNCONFIRMED")
+}
+
+// The provider rejected this add before changing the registry when it reports a
+// rejection other than a lost readback, the registry revision and membership
+// are those the request was built against, and no entry of this capture exists.
+// A committed add always advances the revision.
+func (n *Netplane) settleRejectedHostCaptureAdd(ctx context.Context, r *hostCaptureRecord, observation iossimcapture.ConfigureObservation) error {
+	receipt, request := observation.Receipt, r.OperationRequest
+	if receipt.LastStage != "dispatching_registry_operation" || receipt.ErrorDomain == "" || receipt.ErrorDomain == "REGISTRY_OPERATION_READBACK_UNCONFIRMED" || request.Registry.ProviderEpoch == "" {
+		return errors.New("HOST_CAPTURE_OPERATION_UNCONFIRMED")
+	}
+	var registry hostCaptureRegistry
+	if _, err := n.DB.Get(ctx, "host_capture_registry", hostCaptureRegistryID, &registry); err != nil {
+		return err
+	}
+	// A registry entry is reserved at prepare time; the provider holds only the
+	// members that completed their add.
+	held := 0
+	for id := range registry.Entries {
+		if id == r.ID {
+			continue
+		}
+		var member hostCaptureRecord
+		if _, err := n.DB.Get(ctx, "host_capture", id, &member); err != nil {
+			return err
+		}
+		if member.State == "active" || member.State == "drained" || member.State == "detached" {
+			held++
+		}
+	}
+	status, err := r.Component.RunRegistry(ctx, iossimcapture.RegistryRequest{Action: "status", Registry: request.Registry})
+	if err != nil {
+		return err
+	}
+	if status.Registry != request.Registry || status.EntryCount != held {
+		return errors.New("HOST_CAPTURE_OPERATION_UNCONFIRMED")
+	}
+	observation.BeforeEffectsFailure = &iossimcapture.ConfigureBeforeEffectsError{Domain: receipt.ErrorDomain, Code: receipt.ErrorCode}
+	if err = n.rejectHostCaptureBeforeEffects(ctx, *r, observation); err != nil {
+		return err
+	}
+	return observation.BeforeEffectsFailure
 }
 
 func (n *Netplane) hostCaptureConfigurePending(ctx context.Context, s Session, r hostCaptureRecord) (Session, error) {
@@ -559,7 +649,7 @@ func (n *Netplane) operateHostCaptureLocked(ctx context.Context, s Session, acti
 		if pending == "add" && action == "configure" && configuration != nil && sameHostCapturePublicConfiguration(*configuration, r.Configuration) && (len(upstream) == 0 || upstream[0] == r.EndpointAddress) {
 			return r, nil
 		}
-		if pending == "stop" && action == "stop" || pending == "remove" && action == "remove" {
+		if pending == "stop" && action == "stop" && r.State == "detached" || pending == "remove" && action == "remove" && r.State == "removed" {
 			return r, nil
 		}
 	}

@@ -276,7 +276,7 @@ func (n *Netplane) ReclaimSourceClients(ctx context.Context, w, run, device, inp
 			return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
 		}
 		var current contracts.Device
-		dr, e := n.DB.Get(ctx, "device", device, &current)
+		_, e = n.DB.Get(ctx, "device", device, &current)
 		if e != nil {
 			return e
 		}
@@ -291,7 +291,7 @@ func (n *Netplane) ReclaimSourceClients(ctx context.Context, w, run, device, inp
 		if hold.OwnerKind != "run" || hold.OwnerID != run || hold.DeviceID != device || hold.State == "released" {
 			return errors.New("NETWORK_APP_RETIREMENT_OWNER_CHANGED")
 		}
-		docs = append(docs, store.Doc{Kind: "device", ID: device, Expected: &dr, ReadOnly: true}, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: w, Expected: &hr, ReadOnly: true})
+		docs = append(docs, store.DeviceBindingGuard(current), store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: w, Expected: &hr, ReadOnly: true})
 		for _, proof := range []struct{ id, kind string }{{r.SourceID, "host_route_attempt"}, {r.AttemptID + ":worker", "worker_context"}, {r.AttemptID + ":operations", "attempt_operations"}} {
 			var c contracts.ResourceClosure
 			cr, e := n.DB.GetInWorkspace(ctx, "closure", proof.id, w, &c)
@@ -662,7 +662,7 @@ func (n *Netplane) resumeHostRouteRun(ctx context.Context, w string, expected Se
 		}
 	}
 	var device contracts.Device
-	dr, err := n.DB.Get(ctx, "device", s.DeviceID, &device)
+	_, err = n.DB.Get(ctx, "device", s.DeviceID, &device)
 	if err != nil {
 		return s, err
 	}
@@ -703,7 +703,7 @@ func (n *Netplane) resumeHostRouteRun(ctx context.Context, w string, expected Se
 		next.BindingID = binding.BindingID
 		next.MockSetID, next.MockRevision = binding.MockSetID, binding.MockRevision
 		next.RuleRevision, next.MockStates = binding.RuleRevision, binding.MockStates
-		docs := append(n.HostRoutes.CaptureLeaseGuards(lease.Selection, lease.ID), store.Doc{Kind: "network_session", ID: next.SessionID, Workspace: w, Value: next, Expected: &rev}, store.Doc{Kind: "principal", ID: principal.ID, Expected: &pr, ReadOnly: true}, store.Doc{Kind: "device", ID: device.DeviceID, Expected: &dr, ReadOnly: true})
+		docs := append(n.HostRoutes.CaptureLeaseGuards(lease.Selection, lease.ID), store.Doc{Kind: "network_session", ID: next.SessionID, Workspace: w, Value: next, Expected: &rev}, store.Doc{Kind: "principal", ID: principal.ID, Expected: &pr, ReadOnly: true}, store.DeviceBindingGuard(device))
 		if restore {
 			docs = append(docs, store.Doc{Kind: "host_route_capture", ID: capture.ID, Workspace: w, Value: capture, CreateOnly: true}, store.Doc{Kind: "closure", ID: capture.ID, Workspace: w, Value: hostRouteResource(capture), CreateOnly: true})
 		}

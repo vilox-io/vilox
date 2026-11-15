@@ -304,7 +304,7 @@ func (s *AndroidCaptureService) attemptGuardsLocked(ctx context.Context, r andro
 		return nil, errors.New("ANDROID_CAPTURE_ACTIVE_ATTEMPT_REQUIRED")
 	}
 	var device contracts.Device
-	dr, err := s.n.DB.Get(ctx, "device", c.Owner.DeviceID, &device)
+	_, err = s.n.DB.Get(ctx, "device", c.Owner.DeviceID, &device)
 	if err != nil {
 		return nil, err
 	}
@@ -337,5 +337,5 @@ func (s *AndroidCaptureService) attemptGuardsLocked(ctx context.Context, r andro
 		return nil, errors.New("ANDROID_CAPTURE_EXACT_ATTEMPT_ROUTE_REQUIRED")
 	}
 	guards, err := s.captureRouteGuards(ctx, r)
-	return append(docs, append(guards, store.Doc{Kind: "device", ID: device.DeviceID, Expected: &dr, ReadOnly: true}, store.Doc{Kind: "preparation", ID: device.PreparationID, Workspace: c.WorkspaceID, Expected: &pr, ReadOnly: true}, store.Doc{Kind: "workspace", ID: c.WorkspaceID, Workspace: c.WorkspaceID, Expected: &wr, ReadOnly: true})...), err
+	return append(docs, append(guards, store.DeviceBindingGuard(device), store.Doc{Kind: "preparation", ID: device.PreparationID, Workspace: c.WorkspaceID, Expected: &pr, ReadOnly: true}, store.Doc{Kind: "workspace", ID: c.WorkspaceID, Workspace: c.WorkspaceID, Expected: &wr, ReadOnly: true})...), err
 }

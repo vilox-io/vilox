@@ -561,12 +561,12 @@ export function App() {
           title={attention.alias ?? attention.model ?? "设备需要处理"}
           close={() => setAttention(null)}
         >
-          <p>先核对原操作与连接，再决定是否恢复设备。历史输入不会重放。</p>
+          <p>先核对原操作与连接，再决定是否重置执行会话。重置只替换手机上的执行会话，不重启手机，历史输入不会重放。</p>
           <InputRecovery key={workspace + ":" + attention.deviceId} device={attention} />
           <button disabled={!online} onClick={() => void perform(
             () => call("device.resetExecution", workspace, { deviceId: attention.deviceId }),
-            "设备恢复请求已完成，请核对更新后的连接与占用状态。",
-          )}>恢复设备连接</button>
+            "执行会话重置请求已完成，请核对更新后的连接与占用状态。",
+          )}>重置执行会话</button>
           <details>
             <summary>诊断详情</summary>
             <pre>

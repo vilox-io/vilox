@@ -331,6 +331,13 @@ func (n *Netplane) completeHostCaptureOperation(ctx context.Context, r *hostCapt
 	if request.Action == "remove" && (r.SourceCursor == nil || !r.SourceCursor.Drained || r.SourceCursor.After != page.Sequence || page.CommittedAfter != page.Sequence) {
 		return errors.New("HOST_CAPTURE_FINAL_CURSOR_UNCONFIRMED")
 	}
+	return n.commitHostCaptureOperation(ctx, r, status)
+}
+
+// Publishes a settled operation. The caller holds the capture's lock and has
+// already applied the provider's journal page to r.
+func (n *Netplane) commitHostCaptureOperation(ctx context.Context, r *hostCaptureRecord, status iossimcapture.Status) error {
+	request := r.OperationRequest
 	n.hostCaptureRegistryMu.Lock()
 	defer n.hostCaptureRegistryMu.Unlock()
 	var current hostCaptureRecord
@@ -382,6 +389,29 @@ func (n *Netplane) completeHostCaptureOperation(ctx context.Context, r *hostCapt
 	return nil
 }
 
+// An entry operation the provider provably never applied releases only its
+// pending intent. The original descriptor stays on the record until the next
+// operation moves it into ConfigureHistory.
+func (n *Netplane) releaseHostCaptureUnappliedOperation(ctx context.Context, r *hostCaptureRecord) error {
+	n.hostCaptureRegistryMu.Lock()
+	defer n.hostCaptureRegistryMu.Unlock()
+	var current hostCaptureRecord
+	revision, err := n.DB.GetInWorkspace(ctx, "host_capture", r.ID, r.WorkspaceID, &current)
+	if err != nil {
+		return err
+	}
+	if current.ConfigureOperation == nil || r.ConfigureOperation == nil || current.ConfigureOperation.ID != r.ConfigureOperation.ID || current.Pending != r.Pending || hostCaptureMembershipAction(current.Pending) || current.OperationRequest == nil || captureHash(*current.OperationRequest) != captureHash(*r.OperationRequest) {
+		return errors.New("HOST_CAPTURE_OPERATION_OWNER_CHANGED")
+	}
+	_, lr, err := n.hostCaptureLease(ctx, current)
+	if err != nil {
+		return err
+	}
+	operationID, action := r.ConfigureOperation.ID, r.Pending
+	r.Pending = ""
+	return n.DB.Batch(ctx, []store.Doc{{Kind: "host_capture", ID: r.ID, Workspace: r.WorkspaceID, Value: *r, Expected: &revision}, {Kind: "host_capture_lease", ID: r.ID, Workspace: r.WorkspaceID, Value: newHostCaptureLease(*r), Expected: &lr}}, "network.host_capture_operation_not_applied", r.ID, map[string]any{"operationId": operationID, "action": action, "registryId": r.Registry.RegistryID})
+}
+
 // Start failed before a child existed; no writer reached configuration input.
 func (n *Netplane) rejectHostCaptureLaunch(ctx context.Context, previous, dispatched hostCaptureRecord) error {
 	return n.rejectHostCaptureUnstarted(ctx, previous, dispatched, nil)
@@ -391,8 +421,9 @@ func (n *Netplane) rejectHostCaptureBeforeEffects(ctx context.Context, dispatche
 	return n.rejectHostCaptureUnstarted(ctx, dispatched, dispatched, &observation)
 }
 
-// A joined child may also prove rejection in the controller's read-only prefix.
-// Both cases roll back only the unconsumed birth reservation, never a live entry.
+// A joined child may also prove rejection in the controller's read-only prefix,
+// or the owner may prove from the provider's registry that an add was rejected.
+// All cases roll back only the unconsumed birth reservation, never a live entry.
 func (n *Netplane) rejectHostCaptureUnstarted(ctx context.Context, previous, dispatched hostCaptureRecord, beforeEffects *iossimcapture.ConfigureObservation) error {
 	n.hostCaptureRegistryMu.Lock()
 	defer n.hostCaptureRegistryMu.Unlock()
@@ -413,10 +444,10 @@ func (n *Netplane) rejectHostCaptureUnstarted(ctx context.Context, previous, dis
 			return errors.New("HOST_CAPTURE_BEFORE_EFFECT_OWNER_CHANGED")
 		}
 		request := current.OperationRequest
-		if request == nil || captureHash(request) != captureHash(dispatched.OperationRequest) || captureHash(request) != current.ConfigureOperation.ConfigurationHash || !request.Bootstrap || request.Action != "add" || request.OperationID != current.ConfigureOperation.ID || current.SourceOperationID != current.ConfigureOperation.ID {
+		if request == nil || captureHash(request) != captureHash(dispatched.OperationRequest) || captureHash(request) != current.ConfigureOperation.ConfigurationHash || request.Action != "add" || request.Registry != current.Registry || request.OperationID != current.ConfigureOperation.ID || current.SourceOperationID != current.ConfigureOperation.ID {
 			return errors.New("HOST_CAPTURE_BEFORE_EFFECT_OWNER_CHANGED")
 		}
-		if current.Pending != "add" || current.State != "prepared" || current.Registry.ProviderEpoch != "" || current.Registry.RegistryRevision != 0 || captureHash(current.Configuration) != captureHash(dispatched.Configuration) || current.After != 0 || len(current.Connections) != 0 || current.LostEvents {
+		if current.Pending != "add" || current.State != "prepared" || captureHash(current.Configuration) != captureHash(dispatched.Configuration) || current.After != 0 || len(current.Connections) != 0 || current.LostEvents {
 			return errors.New("HOST_CAPTURE_BEFORE_EFFECT_OWNER_CHANGED")
 		}
 		var cursor hostCaptureSourceCursor
@@ -490,8 +521,13 @@ func (n *Netplane) rejectHostCaptureUnstarted(ctx context.Context, previous, dis
 			return errors.New("HOST_CAPTURE_REGISTRY_RECEIPT_CHANGED")
 		}
 		if beforeEffects != nil {
+			// A bootstrap add owns the reservation; any later add runs on a live registry.
+			registryState := "running"
+			if current.OperationRequest.Bootstrap {
+				registryState = "reserved"
+			}
 			member, ok := registry.Entries[current.ID]
-			if !ok || member.WorkspaceID != current.WorkspaceID || member.SessionID != current.SessionID || member.DeviceID != current.DeviceID || registry.Identity != current.Registry || registry.Identity != current.OperationRequest.Registry || registry.State != "reserved" {
+			if !ok || member.WorkspaceID != current.WorkspaceID || member.SessionID != current.SessionID || member.DeviceID != current.DeviceID || registry.Identity != current.Registry || registry.Identity != current.OperationRequest.Registry || registry.State != registryState {
 				return errors.New("HOST_CAPTURE_BEFORE_EFFECT_REGISTRY_CHANGED")
 			}
 		}
