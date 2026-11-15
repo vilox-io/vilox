@@ -190,7 +190,7 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 			if captureSynchronized && !memberChanged {
 				break
 			}
-			_, coverage, hostChanged, err := n.syncAttemptCaptureWindowFacts(readCtx, workspace, binding, recording.AfterSeq, after, *recording.ThroughSeq)
+			_, coverage, hostChanged, err := n.syncAttemptCaptureWindowRequestFacts(readCtx, workspace, binding, recording.AfterSeq, after, *recording.ThroughSeq, plan)
 			if err != nil {
 				return recording.NetworkRecording, err
 			}

@@ -25,6 +25,8 @@ type http2Retirement struct {
 	streams                     map[uint32]http2RetirementStream
 	failed                      bool
 	errors                      map[string]int
+	requestErrors               map[string]int
+	responseErrors              map[string]int
 	peerAway                    bool
 	localAway                   bool
 	cutoff                      uint32
@@ -62,7 +64,12 @@ type http2RequestPrefixFacts struct {
 	UnfinishedStreams         []http2RequestStreamFacts `json:"unfinishedStreams"`
 	ProtocolError             bool                      `json:"protocolError"`
 	ProtocolErrors            map[string]int            `json:"protocolErrors"`
-	UpgradeRequest            *http2UpgradeRequestFacts `json:"upgradeRequest,omitempty"`
+	RequestProtocolErrors     map[string]int            `json:"requestProtocolErrors"`
+	ResponseProtocolErrors    map[string]int            `json:"responseProtocolErrors"`
+	// The IO owner fills this only after joining its reads, writes and close
+	// handoff. Nil is not proof that the framing failure was the only error.
+	RequestSourceError *string                   `json:"requestSourceError"`
+	UpgradeRequest     *http2UpgradeRequestFacts `json:"upgradeRequest,omitempty"`
 }
 
 // Stream 1 is delivered by ServeConn from the fully consumed H1 Upgrade
@@ -112,14 +119,36 @@ type http2RetirementFrames struct {
 }
 
 func newHTTP2Retirement() *http2Retirement {
-	return &http2Retirement{incoming: http2RetirementFrames{preface: len(http2.ClientPreface)}, streams: map[uint32]http2RetirementStream{}, errors: map[string]int{}, incomingDigest: sha256.New()}
+	return &http2Retirement{incoming: http2RetirementFrames{preface: len(http2.ClientPreface)}, streams: map[uint32]http2RetirementStream{}, errors: map[string]int{}, requestErrors: map[string]int{}, responseErrors: map[string]int{}, incomingDigest: sha256.New()}
 }
 
 func (h *http2Retirement) countError(kind string) {
 	h.mu.Lock()
 	h.failed = true
 	h.errors[kind]++
+	// x/net CountError and callers without a known direction cannot prove
+	// that the error leaves the original request domain intact.
+	h.requestErrors[kind]++
 	h.mu.Unlock()
+}
+
+func (h *http2Retirement) responseWriteError() {
+	h.mu.Lock()
+	h.failed = true
+	h.errors["write_failed"]++
+	h.responseErrors["write_failed"]++
+	h.mu.Unlock()
+}
+
+// Called under h.mu. The merged transport failure remains unchanged; only
+// errors with positively known direction can qualify a request-only receipt.
+func (h *http2Retirement) frameError(requestAffected bool, kind string) {
+	h.failed = true
+	if requestAffected {
+		h.requestErrors[kind]++
+	} else {
+		h.responseErrors[kind]++
+	}
 }
 
 func (h *http2Retirement) readLimit(size int) int {
@@ -155,7 +184,7 @@ func (h *http2Retirement) observe(bytes []byte, incoming bool) {
 			n := min(len(bytes), f.preface)
 			start := len(http2.ClientPreface) - f.preface
 			if string(bytes[:n]) != http2.ClientPreface[start:start+n] {
-				h.failed = true
+				h.frameError(true, "client_preface")
 			}
 			f.preface -= n
 			bytes = bytes[n:]
@@ -192,12 +221,12 @@ func (h *http2Retirement) frame(f *http2RetirementFrames, incoming bool) {
 	kind, flags := http2.FrameType(f.header[3]), http2.Flags(f.header[4])
 	id := binary.BigEndian.Uint32(f.header[5:]) & 0x7fffffff
 	if f.continuation != 0 && (kind != http2.FrameContinuation || id != f.continuation) {
-		h.failed = true
+		h.frameError(incoming, "continuation_order")
 	}
 	switch kind {
 	case http2.FrameGoAway:
 		if id != 0 || f.copied < 8 || binary.BigEndian.Uint32(f.prefix[4:]) != uint32(http2.ErrCodeNo) {
-			h.failed = true
+			h.frameError(incoming, "goaway")
 			return
 		}
 		if incoming {
@@ -206,21 +235,32 @@ func (h *http2Retirement) frame(f *http2RetirementFrames, incoming bool) {
 			h.localAway = true
 			h.cutoff = binary.BigEndian.Uint32(f.prefix[:4]) & 0x7fffffff
 		}
-	case http2.FrameRSTStream, http2.FramePushPromise:
-		// A reset is an interrupted stream. Server push requires separate
-		// admission accounting and cannot authorize this closure basis.
-		h.failed = true
+	case http2.FrameRSTStream:
+		// A reset never completes a response. Only a known stream whose
+		// request already carried END_STREAM can retain its request proof.
+		stream, exists := h.streams[id]
+		length := uint32(f.header[0])<<16 | uint32(f.header[1])<<8 | uint32(f.header[2])
+		if id != 0 && id%2 == 1 && length == 4 && exists && stream.requestEnd {
+			h.frameError(false, "stream_reset_after_request_end")
+		} else {
+			h.frameError(true, "stream_reset_request_unconfirmed")
+		}
+	case http2.FramePushPromise:
+		// Push needs separate admission accounting. Its direction alone does
+		// not establish a complete original client request inventory.
+		h.frameError(true, "push_admission_unconfirmed")
 	case http2.FrameHeaders:
 		stream, exists := h.streams[id]
 		if id == 0 || id%2 == 0 || incoming && h.localAway && (!exists || id > h.cutoff) || !incoming && !exists {
-			h.failed = true
+			// An unknown outgoing stream also lacks request admission proof.
+			h.frameError(incoming || !exists, "headers_stream")
 			return
 		}
 		if incoming && !exists {
 			// The server caps concurrent streams at 32. Retain unfinished
 			// streams only; an unbounded malicious stream list is not admitted.
 			if len(h.streams) >= 32 {
-				h.failed = true
+				h.frameError(true, "request_stream_limit")
 				h.requestAccountingIncomplete = true
 				return
 			}
@@ -243,7 +283,7 @@ func (h *http2Retirement) frame(f *http2RetirementFrames, incoming bool) {
 		}
 	case http2.FrameContinuation:
 		if f.continuation != id || id == 0 {
-			h.failed = true
+			h.frameError(incoming, "continuation_stream")
 			return
 		}
 		if flags.Has(http2.FlagContinuationEndHeaders) {
@@ -263,7 +303,7 @@ func (h *http2Retirement) frame(f *http2RetirementFrames, incoming bool) {
 func (h *http2Retirement) endStream(id uint32, incoming bool) {
 	stream, exists := h.streams[id]
 	if !exists {
-		h.failed = true
+		h.frameError(incoming, "end_stream_unknown")
 		return
 	}
 	if incoming {
@@ -313,11 +353,19 @@ func (h *http2Retirement) terminal() (bool, map[string]any, error) {
 	for kind, count := range h.errors {
 		protocolErrors[kind] = count
 	}
+	requestErrors := make(map[string]int, len(h.requestErrors))
+	for kind, count := range h.requestErrors {
+		requestErrors[kind] = count
+	}
+	responseErrors := make(map[string]int, len(h.responseErrors))
+	for kind, count := range h.responseErrors {
+		responseErrors[kind] = count
+	}
 	// Keep the request direction independent of the merged response/transport
 	// verdict. Every still-active stream is represented; completed streams are
 	// folded into cumulative counts rather than dropped from the request proof.
 	requestPrefix := http2RequestPrefixFacts{
-		Producer: "go_http2_client_request_prefix_v1", ClientBytes: h.incomingBytes,
+		Producer: "go_http2_client_request_prefix_v2", ClientBytes: h.incomingBytes,
 		ClientSHA256:           hex.EncodeToString(h.incomingDigest.Sum(nil)),
 		ClientPrefaceBytes:     len(http2.ClientPreface) - h.incoming.preface,
 		IncomingFrames:         h.incoming.count,
@@ -326,7 +374,8 @@ func (h *http2Retirement) terminal() (bool, map[string]any, error) {
 		AdmittedRequestStreams: h.admittedRequests, CompletedRequestStreams: h.completedRequests,
 		LastAdmittedStreamID: h.lastAdmittedStreamID, StreamFactsComplete: !h.requestAccountingIncomplete,
 		UnfinishedStreams: []http2RequestStreamFacts{}, ProtocolError: h.failed || h.requestAccountingIncomplete,
-		ProtocolErrors: protocolErrors,
+		ProtocolErrors:        protocolErrors,
+		RequestProtocolErrors: requestErrors, ResponseProtocolErrors: responseErrors,
 	}
 	if h.upgrade != nil {
 		upgrade := *h.upgrade

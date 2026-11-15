@@ -488,8 +488,8 @@ func (n *Netplane) syncAttemptCaptureWindowFacts(ctx context.Context, workspace 
 	return n.syncAttemptCaptureWindowRequestFacts(ctx, workspace, binding, from, cursor, coverageThrough, nil)
 }
 
-// Request queries supply their exact original matcher; ordinary observations
-// and exchange recording continue to require coverage of the whole HTTP domain.
+// Request queries and filtered recordings use their exact original matcher.
+// Unfiltered observations and recordings require the whole HTTP domain.
 func (n *Netplane) syncAttemptCaptureWindowRequestFacts(ctx context.Context, workspace string, binding *runtimeBinding, from, cursor, coverageThrough int64, plan *rulePlan) (wake <-chan struct{}, coverage requestCoverage, hostChanged bool, err error) {
 	if err = n.SyncAttemptCapture(ctx, workspace, binding.Info.BindingID); err != nil {
 		return nil, coverage, false, err
