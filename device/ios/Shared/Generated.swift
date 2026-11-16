@@ -44,6 +44,7 @@ struct IOSForegroundHandoffFacts: Codable {
   var `activationConfirmed`: Bool?
   var `restoreDispatched`: Bool?
   var `restoreConfirmed`: Bool?
+  var `controlQuiescent`: Bool?
   var `returnState`: String
   var `observedAt`: String
 }

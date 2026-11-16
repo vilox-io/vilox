@@ -41,8 +41,11 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
 + (nullable NSNumber *)targetHitTestForElement:(XCUIElement *)element application:(XCUIApplication *)app point:(CGPoint)point expectedIdentity:(NSString *)expectedIdentity error:(NSError **)error;
 // A scroll container need not itself be an AX activation target. The actual
 // gesture start must hit this same native region or one unique real descendant.
+// validateState synchronously compares this admission's fresh before snapshot
+// to the captured source; it must not fetch/retain a snapshot or dispatch input.
 + (nullable NSNumber *)scrollHitTestForElement:(XCUIElement *)element application:(XCUIApplication *)app point:(CGPoint)point
-                            expectedIdentity:(NSString *)expectedIdentity expectedFrame:(CGRect)expectedFrame error:(NSError **)error;
+                            expectedIdentity:(NSString *)expectedIdentity fields:(NSSet<NSString *> *)fields
+                               validateState:(BOOL (NS_NOESCAPE ^)(NSDictionary *, NSError **))validateState error:(NSError **)error;
 + (nullable NSNumber *)keyboardFocusForElement:(XCUIElement *)element application:(XCUIApplication *)app expectedIdentity:(NSString *)expectedIdentity error:(NSError **)error;
 + (nullable NSDictionary *)textStateForElement:(XCUIElement *)element application:(XCUIApplication *)app expectedValue:(nullable NSString *)expectedValue latestValue:(BOOL)latestValue error:(NSError **)error;
 // Converts user-oriented capture points to the same snapshot display's native

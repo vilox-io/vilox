@@ -2,6 +2,7 @@ package harmony
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"dev.vilox/engine/internal/contracts"
@@ -113,6 +114,42 @@ func hapMetadata(path string) (hapManifest, error) {
 	return manifest, errors.New("HAP_MODULE_MANIFEST_MISSING")
 }
 func hapIdentity(path string) (string, error) { m, e := hapMetadata(path); return m.App.BundleName, e }
+
+// The public-api26 runner validates bootstrap identity before backend selection.
+// Check the selected runner as well as the bridge preflight for older APIs.
+func validateCaptureControllerRunner(path, sourceHash string) error {
+	archive, err := zip.OpenReader(path)
+	if err != nil {
+		return err
+	}
+	defer archive.Close()
+	var runner *zip.File
+	for _, file := range archive.File {
+		if file.Name == "ets/modules.abc" {
+			if runner != nil {
+				return errors.New("HARMONY_CAPTURE_CONTROLLER_RUNNER_INVALID")
+			}
+			runner = file
+		}
+	}
+	if runner == nil || runner.UncompressedSize64 == 0 || runner.UncompressedSize64 > 32<<20 {
+		return errors.New("HARMONY_CAPTURE_CONTROLLER_RUNNER_INVALID")
+	}
+	reader, err := runner.Open()
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(io.LimitReader(reader, (32<<20)+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > 32<<20 || !bytes.Contains(data, []byte(sourceHash)) || !bytes.Contains(data, []byte(contracts.NativeSchemaHash)) {
+		return errors.New("HARMONY_CAPTURE_CONTROLLER_SOURCE_MISMATCH")
+	}
+	return nil
+}
+
 func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, prep providers.Preparation) (contracts.PreparationRecord, error) {
 	if r.Kind == "wireless" {
 		if e := p.verifyDeviceIdentity(ctx, r.BaseDevice); e != nil {
@@ -135,6 +172,14 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	testInfo, e := hapMetadata(testArtifact)
 	if e != nil || testInfo.App.BundleName != "dev.vilox.mobile" || testInfo.Module.Name != "entry_test" || testInfo.Module.Type != "feature" {
 		return r, &providers.PrepareError{Code: "HARMONY_TEST_MODULE_MISMATCH", BeforeEffect: true}
+	}
+	if identity := providers.Parameter(r, "captureSourceControllerHash"); identity != "" {
+		if identity != contracts.NativeSourceHashes["harmony"] {
+			return r, errors.New("HARMONY_CAPTURE_CONTROLLER_SOURCE_MISMATCH")
+		}
+		if err := validateCaptureControllerRunner(testArtifact, identity); err != nil {
+			return r, err
+		}
 	}
 	testHash, e := providers.ArtifactHash(testArtifact)
 	if e != nil {

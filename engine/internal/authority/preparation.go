@@ -74,15 +74,33 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 			delete(parameters, "binding")
 		}
 	}
-	// Preflight may inspect artifacts/tools, but cannot create credentials, forwards, processes or device effects.
-	record, err = adapter.PlanPreparation(ctx, record, p)
-	if err != nil {
-		return zero, err
+	if planned, ok := ctx.Value(captureSourceControllerPlanKey{}).(*contracts.PreparationRecord); ok {
+		birth := planned.BaseDevice
+		if kind != "executor" || replacement != nil || planned.WorkspaceID != p.WorkspaceID || planned.DeviceID != id || planned.Kind != kind || planned.State != "preparing" || !planned.KeepFenced || planned.StudioInstance != host || providers.Parameter(*planned, "artifact") != p.Artifact || providers.Parameter(*planned, "testArtifact") != p.TestArtifact || providers.Parameter(*planned, "captureSourceControllerHash") != contracts.NativeSourceHashes["harmony"] ||
+			birth.PreparationID != d.PreparationID || birth.SessionID != d.SessionID || birth.HoldID != d.HoldID || birth.Epoch != d.Epoch || birth.ConnectionGeneration != d.ConnectionGeneration || birth.BootIdentity != d.BootIdentity || birth.PlatformIdentityRef != d.PlatformIdentityRef || birth.Platform != d.Platform || birth.Kind != d.Kind || d.ActiveInputID != "" || !d.Fenced {
+			return zero, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PLAN_CHANGED")
+		}
+		record, err = lifecycle.Copy(*planned)
+		if err != nil {
+			return zero, err
+		}
+		if _, err := replacementProducts(record); err != nil {
+			return zero, err
+		}
+		// The original source's closure released the uncertain input lane.
+		// Claim still verifies that source's complete resource chain below.
+		record.BaseDevice = d
+	} else {
+		// Preflight may inspect artifacts/tools, but cannot create credentials, forwards, processes or device effects.
+		record, err = adapter.PlanPreparation(ctx, record, p)
+		if err != nil {
+			return zero, err
+		}
+		providers.AddStep(&record, "native_session")
 	}
 	if replacement != nil && !replacement.matchesProducts(record) {
 		return zero, errors.New("EXECUTOR_REPLACEMENT_ARTIFACT_CHANGED")
 	}
-	providers.AddStep(&record, "native_session")
 	if err = lifecycle.Validate(record); err != nil {
 		return zero, err
 	}

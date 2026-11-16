@@ -438,10 +438,19 @@ func (n *Netplane) collectHostCaptureEvents(ctx context.Context, r *hostCaptureR
 	if action != "status" {
 		return iossimcapture.Status{}, errors.New("HOST_CAPTURE_READ_ONLY_QUERY_REQUIRED")
 	}
+	return n.collectHostCaptureEventPages(ctx, r, 0)
+}
+
+// A checkpoint already identifies its immutable seal frontier. Reading it
+// must not select a later watermark containing unrelated post-cut traffic.
+func (n *Netplane) collectHostCaptureEventPages(ctx context.Context, r *hostCaptureRecord, through uint64) (iossimcapture.Status, error) {
 	if err := n.loadHostCaptureCursor(ctx, r); err != nil {
 		return iossimcapture.Status{}, err
 	}
-	var high uint64
+	if through != 0 && r.After >= through {
+		return iossimcapture.Status{}, nil
+	}
+	high := through
 	for {
 		if err := ctx.Err(); err != nil {
 			return iossimcapture.Status{}, err
@@ -467,7 +476,7 @@ func (n *Netplane) collectHostCaptureEvents(ctx context.Context, r *hostCaptureR
 			return status, err
 		}
 		high = page.HighWatermark
-		if page.EventsLost || page.JournalError != "" || !page.More && before == r.After {
+		if page.EventsLost || page.JournalError != "" || !page.More && (through != 0 || before == r.After) {
 			return status, nil
 		}
 	}

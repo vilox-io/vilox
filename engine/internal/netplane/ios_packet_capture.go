@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -88,7 +89,7 @@ func (s *IOSPacketCaptureService) lock(id string) func() {
 }
 func (s *IOSPacketCaptureService) record(ctx context.Context, workspace, id string) (r iosPacketCaptureRecord, revision int64, err error) {
 	revision, err = s.n.DB.GetInWorkspace(ctx, "ios_packet_capture", id, workspace, &r)
-	if err == nil && (r.WorkspaceID != workspace || r.Plan.Platform != "ios" || r.Plan.Owner.CaptureID != id || r.Plan.Owner.DeviceID != r.Device.DeviceID || contracts.Validate("NativeNetworkCaptureOwner", r.Plan.Owner) != nil || r.Plan.Owner.RouteID != r.Route.RouteID || r.Route.SessionID != r.Plan.Owner.NetworkSessionID || r.Route.DeviceID != r.Device.DeviceID || r.Route.ProxyAddress != r.Plan.ProxyAddress || r.Plan.UnderlyingNetworkHandle != "" || r.EngineInstance == "") {
+	if err == nil && (r.WorkspaceID != workspace || r.Plan.Platform != "ios" || r.Plan.Owner.CaptureID != id || r.Plan.Owner.DeviceID != r.Device.DeviceID || contracts.Validate("NativeNetworkCaptureOwner", r.Plan.Owner) != nil || r.Plan.Owner.RouteID != r.Route.RouteID || r.Route.SessionID != r.Plan.Owner.NetworkSessionID || r.Route.DeviceID != r.Device.DeviceID || r.Plan.ProxyAddress != "" || r.Plan.UnderlyingNetworkHandle != "" || r.EngineInstance == "") {
 		err = errors.New("IOS_PACKET_CAPTURE_STORED_OWNER_MISMATCH")
 	}
 	return
@@ -137,13 +138,12 @@ func (s *IOSPacketCaptureService) routingOwner(ctx context.Context, r iosPacketC
 	request := contracts.NativeNetworkCaptureRoutingRequest{ProtocolVersion: contracts.NativeProtocolVersion, Platform: "ios", DeviceID: r.Device.DeviceID, PreparationID: owner.PreparationID, ObservationKind: "vpn-configuration", Owner: &owner, RequestID: r.ObservationRequestID, QueryOnly: &queryOnly, IosPacketTunnelDeliveryIdentity: identity.IOSPacketTunnel.Delivery}
 	result, err = adapter.NetworkCaptureRouting(ctx, r.Device, request)
 	if err != nil {
+		slog.WarnContext(ctx, "iOS packet routing observation failed", "deviceId", r.Device.DeviceID, "preparationId", owner.PreparationID,
+			"captureId", owner.CaptureID, "nativeRequestId", r.ObservationRequestID, "queryOnly", queryOnly, "causes", providers.FailureCauses(err))
 		return result, err
 	}
 	if contracts.Validate("NativeNetworkCaptureRoutingResult", result) != nil || result.ObservationKind != "vpn-configuration" || result.Owner == nil || *result.Owner != owner || result.RequestID != r.ObservationRequestID || result.Platform != "ios" || result.DeviceID != owner.DeviceID || result.PreparationID != owner.PreparationID {
 		return result, errors.New("IOS_PACKET_CAPTURE_ROUTING_RECEIPT_MISMATCH")
-	}
-	if result.IosPacketTunnel == nil || !result.IosPacketTunnel.Supported {
-		return result, errors.New("IOS_PACKET_CAPTURE_ROUTING_UNSETTLED")
 	}
 	return result, nil
 }
@@ -156,9 +156,23 @@ func (s *IOSPacketCaptureService) settleObservation(ctx context.Context, r iosPa
 	if err != nil {
 		return r, err
 	}
-	r.ObservationPending = false
 	r.ObservationResult = &result
-	return r, s.save(ctx, r, "network.ios_packet_capture_routing_observed", nil)
+	r.ObservationPending = !iosPacketForegroundQuiescent(r)
+	if err = s.save(ctx, r, "network.ios_packet_capture_routing_observed", nil); err != nil {
+		return r, err
+	}
+	if r.ObservationPending {
+		return r, errors.New("IOS_PACKET_CAPTURE_ROUTING_UNSETTLED")
+	}
+	return r, nil
+}
+
+func iosPacketForegroundQuiescent(r iosPacketCaptureRecord) bool {
+	if r.ObservationResult == nil || r.ObservationResult.IosForegroundHandoff == nil {
+		return false
+	}
+	facts := r.ObservationResult.IosForegroundHandoff
+	return facts.RequestID == r.ObservationRequestID && facts.ControlQuiescent != nil && *facts.ControlQuiescent
 }
 
 // Prepare records the sole device owner before reserving a route or admitting
@@ -228,7 +242,9 @@ func (s *IOSPacketCaptureService) prepare(ctx context.Context, session Session, 
 	}
 	id := store.ID("ios_packet_capture")
 	owner := contracts.NativeNetworkCaptureOwner{DeviceID: d.DeviceID, PreparationID: source.PreparationID, NetworkSessionID: session.SessionID, RouteID: route.RouteID, CaptureID: id, Generation: store.ID("capture_generation")}
-	r = iosPacketCaptureRecord{ManualReturn: manualReturn, WorkspaceID: session.WorkspaceID, BindingID: b.BindingID, EndpointID: b.EndpointID, AttemptID: b.AttemptID, PrincipalID: sessionPrincipal(session), EngineInstance: s.config.EngineInstance, Device: d, Route: route, HostProxyAddress: route.HostAddress, Plan: providers.NetworkCapturePlan{Platform: "ios", Owner: owner, ProxyAddress: route.ProxyAddress, CarrierToken: token}, EventAfter: "0", EventHigh: "0"}
+	// The host proxy belongs to the route. PacketTunnel uses the separately
+	// frozen TLS packet carrier, not the other platforms' native proxy field.
+	r = iosPacketCaptureRecord{ManualReturn: manualReturn, WorkspaceID: session.WorkspaceID, BindingID: b.BindingID, EndpointID: b.EndpointID, AttemptID: b.AttemptID, PrincipalID: sessionPrincipal(session), EngineInstance: s.config.EngineInstance, Device: d, Route: route, HostProxyAddress: route.HostAddress, Plan: providers.NetworkCapturePlan{Platform: "ios", Owner: owner, CarrierToken: token}, EventAfter: "0", EventHigh: "0"}
 	if b.OwnerScope == "run" {
 		r.RunID = b.OwnerID
 	}
@@ -303,11 +319,20 @@ func (s *IOSPacketCaptureService) prepare(ctx context.Context, session Session, 
 	// installed preparation; the native read adds configuration/AppGroup epoch.
 	routing, err := s.routingOwner(ctx, r, false)
 	if err != nil {
+		r.ErrorCode = err.Error()
+		return r, errors.Join(err, s.save(ctx, r, "network.ios_packet_capture_routing_failed", nil))
+	}
+	r.ObservationResult = &routing
+	r.ObservationPending = !iosPacketForegroundQuiescent(r)
+	if err = s.save(ctx, r, "network.ios_packet_capture_routing_observed", nil); err != nil {
 		return r, err
 	}
 	facts := routing.IosPacketTunnel
 	if facts == nil || !facts.Supported || facts.ConfigurationBaselineHash == "" || facts.OSStatusObservedAt == "" {
 		return r, errors.New("IOS_PACKET_CAPTURE_ROUTING_UNAVAILABLE")
+	}
+	if r.ObservationPending {
+		return r, errors.New("IOS_PACKET_CAPTURE_ROUTING_UNSETTLED")
 	}
 	if facts.SystemVPNStatus != "invalid" && facts.SystemVPNStatus != "disconnected" {
 		return r, errors.New("IOS_PACKET_CAPTURE_EXISTING_VPN_CONFLICT")

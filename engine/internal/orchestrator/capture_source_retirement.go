@@ -6,6 +6,7 @@ import (
 
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/netplane"
 )
 
 // Source retirement shares the original finalizer's gate. It does not retire
@@ -65,5 +66,46 @@ func (o *Orchestrator) closeRunCaptureSource(ctx context.Context, principal auth
 	if hold.OwnerKind != "run" || hold.OwnerID != run.RunID || hold.DeviceID != session.DeviceID || hold.SessionID != device.SessionID || hold.Epoch != device.Epoch || (hold.State != "active" && hold.State != "needs_attention") {
 		return errors.New("RUN_DEVICE_OWNER_CHANGED")
 	}
-	return o.Net.CloseRunCaptureSource(ctx, principal, workspace, sessionID, requestID, input, hold)
+	err = o.Net.CloseRunCaptureSource(ctx, principal, workspace, sessionID, requestID, input, hold, nil)
+	var products *netplane.RunCaptureSourceProductsRequired
+	if errors.As(err, &products) {
+		plan, planErr := o.Authority.PlanCaptureSourceController(ctx, workspace, products.Device, input.ControllerArtifact, input.ControllerTestArtifact)
+		if planErr != nil {
+			return planErr
+		}
+		err = o.Net.CloseRunCaptureSource(ctx, principal, workspace, sessionID, requestID, input, hold, &plan)
+	}
+	var controller *netplane.RunCaptureSourceControllerRequired
+	if !errors.As(err, &controller) {
+		return err
+	}
+	if !controller.ResetAdmitted || session.Capture.Facts.Platform != "harmony" {
+		return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_UNCONFIRMED")
+	}
+	device, err = o.Authority.Device(ctx, session.DeviceID)
+	if err != nil {
+		return err
+	}
+	original := controller.Device
+	if device.DeviceID != original.DeviceID || device.PreparationID != original.PreparationID || device.SessionID != original.SessionID || device.HoldID != original.HoldID || device.Epoch != original.Epoch || device.ConnectionGeneration != original.ConnectionGeneration || device.BootIdentity != original.BootIdentity || device.PlatformIdentityRef != original.PlatformIdentityRef || device.ActiveInputID != original.ActiveInputID || !device.Fenced {
+		return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
+	}
+	// The original source is already proved closed. Authority consumes that
+	// proof before replacing its execution session; no original input is sent.
+	// Do not enter ResetDeviceExecution: this callback already owns its gate.
+	if _, err = o.Authority.ResetCaptureSourceController(ctx, workspace, device, controller.Preparation); err != nil {
+		return err
+	}
+	device, err = o.Authority.Device(ctx, session.DeviceID)
+	if err != nil {
+		return err
+	}
+	continued, err := o.Authority.Hold(ctx, hold.HoldID, workspace)
+	if err != nil {
+		return err
+	}
+	if continued.OwnerKind != hold.OwnerKind || continued.OwnerID != hold.OwnerID || continued.DeviceID != hold.DeviceID || continued.WorkspaceID != hold.WorkspaceID || continued.PrincipalID != hold.PrincipalID || continued.Epoch != hold.Epoch || continued.SessionID != device.SessionID || device.HoldID != hold.HoldID || (continued.State != "active" && continued.State != "needs_attention") {
+		return errors.New("RUN_DEVICE_OWNER_CHANGED")
+	}
+	return o.Net.CloseRunCaptureSource(ctx, principal, workspace, sessionID, requestID, input, continued, nil)
 }

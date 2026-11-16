@@ -572,8 +572,8 @@ final class NativeServer {
           try journal.saveForeground(record) // durable original input identity before SDK dispatch
           try current.session.checkCaptureControl(task)
           let effect = try ViloxNativeEvents.lifecycle("activateApp", application: XCUIApplication(bundleIdentifier: PacketCapture.agentBundle), timeout: 10)
-          record.activationDispatched = effect["dispatched"] as? Bool == true
-          record.activationConfirmed = effect["confirmed"] as? Bool == true
+          record.activationDispatched = effect["dispatched"] as? Bool
+          record.activationConfirmed = effect["confirmed"] as? Bool
           record.stage = record.activationConfirmed == true ? "activated" : "activation_unresolved"
           record.observedAt = PacketCapture.now()
           try journal.saveForeground(record)
@@ -581,51 +581,70 @@ final class NativeServer {
           journal.signalForegroundCommand()
           completion(.success(record.restoreBundleId))
         } catch {
-          current.session.finishCaptureControl(task); self.captureLane = nil
-          self.runtimeLock.lock(); self.captureControlInFlight = false; self.runtimeLock.unlock()
+          do { try self.finishCaptureForegroundControl(handoff, current: current, task: task) }
+          catch { NSLog("Vilox native diagnostic: IOS_PACKET_FOREGROUND_FINALIZATION_FAILED %@", String(describing: error)) }
           throw error
         }
       } catch { completion(.failure(error)) }
     }
   }
 
+  private func finishCaptureForegroundControl(_ handoff: PacketCaptureHandoff, current: Runtime, task: ExecutionSession.Task) throws {
+    guard let (owner, active) = captureLane, owner.session === current.session, active === task, task.requestId == handoff.id else {
+      throw ViloxError.invalid("IOS_PACKET_FOREGROUND_LANE_LOST")
+    }
+    try current.session.checkCaptureControl(task)
+    current.session.finishCaptureControl(task); captureLane = nil
+    runtimeLock.lock(); captureControlInFlight = false; runtimeLock.unlock()
+    defer {
+      if !pendingCaptureForeground.isEmpty {
+        let next = pendingCaptureForeground.removeFirst()
+        captureForeground(next.0, completion: next.1)
+      }
+    }
+    guard !pendingCaptureForeground.contains(where: { $0.0.id == handoff.id }) else {
+      throw ViloxError.invalid("IOS_PACKET_FOREGROUND_REQUEST_UNSETTLED")
+    }
+    try CaptureJournal().finishForegroundControl(handoff)
+  }
+
   private func captureRestore(_ handoff: PacketCaptureHandoff, previous: String?, completion: @escaping (Error?) -> Void) {
     DispatchQueue.main.async {
-      guard let (current, task) = self.captureLane else { completion(ViloxError.invalid("IOS_PACKET_FOREGROUND_LANE_LOST")); return }
-      defer {
-        current.session.finishCaptureControl(task); self.captureLane = nil
-        self.runtimeLock.lock(); self.captureControlInFlight = false; self.runtimeLock.unlock()
-        if !self.pendingCaptureForeground.isEmpty {
-          let next = self.pendingCaptureForeground.removeFirst()
-          self.captureForeground(next.0, completion: next.1)
-        }
-      }
+      guard let (current, task) = self.captureLane, task.requestId == handoff.id else { completion(ViloxError.invalid("IOS_PACKET_FOREGROUND_LANE_LOST")); return }
+      var failure: Error?
       do {
         let journal = try CaptureJournal()
         guard var record = try journal.foregroundRecord(handoff.id), record.restoreBundleId == previous else {
           throw ViloxError.invalid("IOS_PACKET_FOREGROUND_RESTORE_TARGET_CHANGED")
         }
-        guard let previous else {
+        if let previous {
+          record.stage = "restoring"; record.observedAt = PacketCapture.now(); try journal.saveForeground(record)
+          try current.session.checkCaptureControl(task)
+          if previous == PacketCapture.agentBundle {
+            record.restoreConfirmed = try ViloxNativeEvents.foreground(for: XCUIApplication(bundleIdentifier: previous)).boolValue
+          } else {
+            let application = XCUIApplication(bundleIdentifier: previous)
+            guard application.state == .runningBackground || application.state == .runningForeground else { throw ViloxError.invalid("IOS_PACKET_RESTORE_APP_NOT_RUNNING") }
+            let effect = try ViloxNativeEvents.lifecycle("activateApp", application: application, timeout: 10)
+            record.restoreDispatched = effect["dispatched"] as? Bool
+            record.restoreConfirmed = effect["confirmed"] as? Bool
+          }
+          record.stage = record.restoreConfirmed == true ? "restored" : "restore_unresolved"
+          record.observedAt = PacketCapture.now(); try journal.saveForeground(record)
+          guard record.restoreConfirmed == true else { throw ViloxError.invalid("IOS_PACKET_FOREGROUND_RESTORE_UNCONFIRMED") }
+        } else {
           record.stage = "return_unknown"; record.observedAt = PacketCapture.now()
           try journal.saveForeground(record)
-          completion(nil); return
         }
-        record.stage = "restoring"; record.observedAt = PacketCapture.now(); try journal.saveForeground(record)
-        try current.session.checkCaptureControl(task)
-        if previous == PacketCapture.agentBundle {
-          record.restoreConfirmed = try ViloxNativeEvents.foreground(for: XCUIApplication(bundleIdentifier: previous)).boolValue
-        } else {
-          let application = XCUIApplication(bundleIdentifier: previous)
-          guard application.state == .runningBackground || application.state == .runningForeground else { throw ViloxError.invalid("IOS_PACKET_RESTORE_APP_NOT_RUNNING") }
-          let effect = try ViloxNativeEvents.lifecycle("activateApp", application: application, timeout: 10)
-          record.restoreDispatched = effect["dispatched"] as? Bool == true
-          record.restoreConfirmed = effect["confirmed"] as? Bool == true
-        }
-        record.stage = record.restoreConfirmed == true ? "restored" : "restore_unresolved"
-        record.observedAt = PacketCapture.now(); try journal.saveForeground(record)
-        guard record.restoreConfirmed == true else { throw ViloxError.invalid("IOS_PACKET_FOREGROUND_RESTORE_UNCONFIRMED") }
-        completion(nil)
-      } catch { completion(error) }
+      } catch { failure = error }
+      // NativePacketCapture joins its watcher before invoking restore. Release
+      // this exact input lane and persist its terminal fact before replying.
+      do { try self.finishCaptureForegroundControl(handoff, current: current, task: task) }
+      catch {
+        NSLog("Vilox native diagnostic: IOS_PACKET_FOREGROUND_FINALIZATION_FAILED %@", String(describing: error))
+        if failure == nil { failure = error }
+      }
+      completion(failure)
     }
   }
 

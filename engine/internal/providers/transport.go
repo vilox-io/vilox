@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -252,7 +253,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	}
 	defer resp.Body.Close()
 	limit := int64(8 << 20)
-	if read && resp.StatusCode != http.StatusOK {
+	if (read || captureRequest != "") && resp.StatusCode != http.StatusOK {
 		limit = 4096
 	}
 	readBody := executiontrace.Stage(ctx, "native.response_body")
@@ -262,6 +263,11 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		return fail(observationTransportFailed, &TransportError{Written: true, Cause: e})
 	}
 	if int64(len(body)) > limit {
+		if captureRequest != "" && resp.StatusCode != http.StatusOK {
+			slog.WarnContext(ctx, "Native capture HTTP response rejected", "deviceId", a.DeviceID,
+				"method", method, "httpStatus", resp.StatusCode, "responseCode", "NATIVE_RESPONSE_TOO_LARGE")
+			return &ProtocolError{Code: "NATIVE_RESPONSE_TOO_LARGE", Cause: fmt.Errorf("native %s: status %d", method, resp.StatusCode)}
+		}
 		return fail(observationResponseInvalid, &ProtocolError{Code: "NATIVE_RESPONSE_TOO_LARGE"})
 	}
 	if resp.StatusCode != 200 {
@@ -274,7 +280,16 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 				return &ProtocolError{Code: failure.Code}
 			}
 		}
-		return &ProtocolError{Code: "NATIVE_HTTP_RESPONSE_INVALID", Cause: fmt.Errorf("native %s: status %d", method, resp.StatusCode)}
+		var cause error = fmt.Errorf("native %s: status %d", method, resp.StatusCode)
+		if captureRequest != "" {
+			code := nativeCaptureFailureCode(resp, body)
+			if code != "" {
+				cause = &CodedCause{Code: code, Cause: cause}
+			}
+			slog.WarnContext(ctx, "Native capture HTTP response rejected", "deviceId", a.DeviceID,
+				"method", method, "httpStatus", resp.StatusCode, "nativeCode", code)
+		}
+		return &ProtocolError{Code: "NATIVE_HTTP_RESPONSE_INVALID", Cause: cause}
 	}
 	shape := map[string]string{
 		"hello": "NativeHello", "session/open": "NativeHello", "session/status": "NativeExecutionStatus",
@@ -300,6 +315,35 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		return fail(observationDecodeFailed, &ProtocolError{Code: "NATIVE_RESPONSE_TRAILING_DATA"})
 	}
 	return nil
+}
+
+// Capture already returns a small {code} failure. Retain only that bounded
+// typed diagnostic and the observed status, never arbitrary response content.
+func nativeCaptureFailureCode(response *http.Response, body []byte) string {
+	media, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	if err != nil || media != "application/json" {
+		return ""
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	token, err := decoder.Token()
+	if err != nil || token != json.Delim('{') {
+		return ""
+	}
+	key, err := decoder.Token()
+	if err != nil || key != "code" {
+		return ""
+	}
+	var code string
+	if decoder.Decode(&code) != nil || !publicCauseCode.MatchString(code) || decoder.More() {
+		return ""
+	}
+	if token, err = decoder.Token(); err != nil || token != json.Delim('}') {
+		return ""
+	}
+	if _, err = decoder.Token(); err != io.EOF {
+		return ""
+	}
+	return code
 }
 
 type Command struct {

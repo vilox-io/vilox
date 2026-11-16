@@ -639,7 +639,10 @@ func (m *Manager) CloseOwned(ctx context.Context) error {
 			failures = append(failures, err, r.forceStop(ctx))
 			continue
 		}
-		failures = append(failures, r.stop(ctx))
+		// Remote absence and local producer retirement are independent facts.
+		// Preserve the original owner's actual join even when the route must
+		// remain unresolved until its carrier can be inspected again.
+		failures = append(failures, m.retireOwnedRelay(ctx, r))
 		unlock()
 	}
 	m.mu.Lock()

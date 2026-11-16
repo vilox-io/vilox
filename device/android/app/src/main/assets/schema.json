@@ -287,6 +287,11 @@
           "x-preserve-presence": true,
           "description": "Present only when this dispatch/observation is actually known; absence preserves uncertain side effects."
         },
+        "controlQuiescent": {
+          "type": "boolean",
+          "x-preserve-presence": true,
+          "description": "Present only from the original Runner control finalizer. True proves that this exact handoff has no remaining capture task, lane, queued activation or watcher that can restore an App. It does not prove activation, foreground restoration, VPN state or operation success. Absence preserves unknown source lifetime."
+        },
         "returnState": {
           "type": "string",
           "enum": [
