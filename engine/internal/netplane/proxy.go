@@ -610,14 +610,25 @@ func (s *httpConnectSource) request(in *http.Request) *http.Request {
 	var err error
 	if retiring, ok := in.Context().Value(tunnelHTTPRetirementKey{}).(*retiringTunnelHTTPConn); ok {
 		retiring.mu.Lock()
-		if in.ProtoMajor != 1 || retiring.http1 == nil || retiring.http1.failure != "" || retiring.http1Upgraded {
+		switch in.ProtoMajor {
+		case 1:
+			if retiring.http1 == nil || retiring.http1.failure != "" || retiring.http1Upgraded {
+				err = errors.New("HTTP_CONNECT_REQUEST_PREFIX_UNCONFIRMED")
+			}
+		case 2:
+			// H2's framing owner supplies its own stream/prefix receipt. Keep
+			// the handler-to-Flow association without inventing an H1 digest.
+			if retiring.http2 == nil {
+				err = errors.New("HTTP_CONNECT_REQUEST_PREFIX_UNCONFIRMED")
+			}
+		default:
 			err = errors.New("HTTP_CONNECT_REQUEST_PREFIX_UNCONFIRMED")
 		}
 		retiring.mu.Unlock()
 	} else {
 		err = errors.New("HTTP_CONNECT_REQUEST_OWNER_UNCONFIRMED")
 	}
-	if err == nil {
+	if err == nil && in.ProtoMajor == 1 {
 		err = http1RequestAcknowledgment(in, &metadata)
 	}
 	if err != nil {

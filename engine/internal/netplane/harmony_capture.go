@@ -356,12 +356,24 @@ func (s *HarmonyCaptureService) observationDevice(ctx context.Context, r harmony
 	if err != nil {
 		return current, err
 	}
-	if current.DeviceID != r.Device.DeviceID || current.Platform != "harmony" || current.Kind != r.Device.Kind || r.Device.PlatformIdentityRef == "" || current.PlatformIdentityRef != r.Device.PlatformIdentityRef || r.Device.BootIdentity == "" || current.BootIdentity != r.Device.BootIdentity {
+	expectedBoot := r.Device.BootIdentity
+	sourceRequest, _ := ctx.Value(sourceCaptureObservationKey{}).(string)
+	if q := r.SourceRetirement; q != nil && q.OSRetirement != nil && sourceRequest == q.RequestID && current.PreparationID != q.Controller.PreparationID {
+		if q.OSRetirement.FenceController == nil || q.RetirementController == nil || !sameHarmonyRetirementController(*q.OSRetirement.FenceController, *q.RetirementController) || !sameHarmonyRetirementController(*q.OSRetirement.FenceController, current) {
+			return current, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
+		}
+		// A completed current controller is admitted only after the original OS
+		// producers and preparation retired. Its hello boot is not the old boot.
+		if _, err := s.n.harmonyRunRetirementControllerGuards(ctx, r, current); err != nil {
+			return current, err
+		}
+		expectedBoot = q.OSRetirement.FenceController.BootIdentity
+	}
+	if current.DeviceID != r.Device.DeviceID || current.Platform != "harmony" || current.Kind != r.Device.Kind || r.Device.PlatformIdentityRef == "" || current.PlatformIdentityRef != r.Device.PlatformIdentityRef || expectedBoot == "" || current.BootIdentity != expectedBoot {
 		return current, errors.New("HARMONY_CAPTURE_OBSERVATION_IDENTITY_CHANGED")
 	}
 	cleanup, cleanupOK := ctx.Value(preparationCaptureObservationKey{}).(preparationCaptureObservation)
 	cleanupOK = cleanupOK && cleanup.Record.PreparationID == current.PreparationID && cleanup.Record.DeviceID == current.DeviceID && cleanup.Record.State == "closing" && cleanup.Device.ConnectionGeneration == current.ConnectionGeneration && cleanup.Device.SessionID == current.SessionID && cleanup.Device.PlatformIdentityRef == current.PlatformIdentityRef && cleanup.Device.BootIdentity == current.BootIdentity
-	sourceRequest, _ := ctx.Value(sourceCaptureObservationKey{}).(string)
 	sourceOK := false
 	if q := r.SourceRetirement; q != nil && sourceRequest == q.RequestID {
 		matches := func(d contracts.Device) bool {
