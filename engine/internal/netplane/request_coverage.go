@@ -28,19 +28,23 @@ const tcpHostStreamProducer = "go_transparent_tcp_source"
 
 type tcpHostReceipt struct {
 	store.NetworkTransportIdentity
-	Version              int                       `json:"version"`
-	Protocol             string                    `json:"protocol"`
-	ApplicationEndpoint  string                    `json:"applicationEndpoint,omitempty"`
-	OriginalDestination  string                    `json:"originalDestination,omitempty"`
-	Wire                 *vpntunnel.TCPStreamFacts `json:"wire"`
-	TLSHandshakeComplete bool                      `json:"tlsHandshakeComplete"`
-	TLSRecordBoundaries  bool                      `json:"tlsRecordBoundaries"`
-	HTTPRetirement       json.RawMessage           `json:"httpRetirement,omitempty"`
-	DecodedRequests      int64                     `json:"decodedRequests"`
-	Cancelled            bool                      `json:"cancelled"`
-	Terminal             string                    `json:"terminal,omitempty"`
-	CloseError           string                    `json:"closeError,omitempty"`
-	Connect              *httpConnectRequestFacts  `json:"connect,omitempty"`
+	Version             int                       `json:"version"`
+	Protocol            string                    `json:"protocol"`
+	ApplicationEndpoint string                    `json:"applicationEndpoint,omitempty"`
+	OriginalDestination string                    `json:"originalDestination,omitempty"`
+	Wire                *vpntunnel.TCPStreamFacts `json:"wire"`
+	// V2 counts the original Read errors without changing Wire.ReadError.
+	// Ownership is matched to actual errors in this same H1 retirement.
+	WireReadErrors               int64                    `json:"wireReadErrors"`
+	HTTP1ReadInterruptWireErrors int64                    `json:"http1ReadInterruptWireErrors"`
+	TLSHandshakeComplete         bool                     `json:"tlsHandshakeComplete"`
+	TLSRecordBoundaries          bool                     `json:"tlsRecordBoundaries"`
+	HTTPRetirement               json.RawMessage          `json:"httpRetirement,omitempty"`
+	DecodedRequests              int64                    `json:"decodedRequests"`
+	Cancelled                    bool                     `json:"cancelled"`
+	Terminal                     string                   `json:"terminal,omitempty"`
+	CloseError                   string                   `json:"closeError,omitempty"`
+	Connect                      *httpConnectRequestFacts `json:"connect,omitempty"`
 
 	// Set only at the original evidence boundary; zero-valued fields cannot be
 	// inferred from a historical object which omitted the current contract.
@@ -49,13 +53,19 @@ type tcpHostReceipt struct {
 
 func (t *transparentIngress) publishTCPHostReceipt(terminal string, cancelled bool, closeErr error) error {
 	publisher := newOpaqueCapture(t)
-	receipt := tcpHostReceipt{NetworkTransportIdentity: publisher.identity, Version: 1, Protocol: t.protocol,
+	receipt := tcpHostReceipt{NetworkTransportIdentity: publisher.identity, Version: 2, Protocol: t.protocol,
 		OriginalDestination: t.originalDestination(), ApplicationEndpoint: t.applicationEndpoint, Wire: t.wire.Snapshot(), DecodedRequests: t.requests.Load(),
 		Cancelled: cancelled, Terminal: terminal}
 	t.mu.Lock()
+	receipt.WireReadErrors = int64(len(t.wireReadErrors))
 	receipt.TLSHandshakeComplete, receipt.TLSRecordBoundaries = t.tlsHandshakeComplete, t.tlsRecordBoundaries
 	var err error
 	if t.httpRetirement != nil {
+		for _, readErr := range t.wireReadErrors {
+			if errors.Is(t.httpRetirement.http1ReadInterruptErr, readErr) {
+				receipt.HTTP1ReadInterruptWireErrors++
+			}
+		}
 		receipt.HTTPRetirement, err = json.Marshal(t.httpRetirement.facts())
 	}
 	t.mu.Unlock()
@@ -112,6 +122,9 @@ func (n *Netplane) verifyTCPHostReceipt(ctx context.Context, workspace string, r
 	if contracts.DecodeJSON(body, &receipt) != nil {
 		return nil, errors.New("NETWORK_TCP_HOST_REFERENCE_INVALID")
 	}
+	if !requiredJSONFields(body, "wireReadErrors", "http1ReadInterruptWireErrors") {
+		return nil, errors.New("NETWORK_TCP_HOST_REFERENCE_INVALID")
+	}
 	wireProducer := tcpHostStreamProducer
 	endpointValid := validStreamEndpoint(receipt.OriginalDestination, receipt.ApplicationEndpoint)
 	if connect := receipt.Connect; connect != nil {
@@ -126,14 +139,19 @@ func (n *Netplane) verifyTCPHostReceipt(ctx context.Context, workspace string, r
 				return nil, errors.New("NETWORK_TCP_HOST_REFERENCE_INVALID")
 			}
 		}
+		if connect.WireReadErrors != receipt.WireReadErrors || connect.OwnedWireReadErrors < receipt.HTTP1ReadInterruptWireErrors {
+			return nil, errors.New("NETWORK_TCP_HOST_REFERENCE_INVALID")
+		}
 		wireProducer = httpConnectWireProducer
 		host, port, err := net.SplitHostPort(connect.Authority)
 		endpointValid = err == nil && host != "" && port != "" && connect.Producer == "go_http_connect_requests_v1" &&
 			receipt.NativeConnectionID == "" && receipt.OriginalDestination == "" && receipt.ApplicationEndpoint == ""
 	}
 	if item.Kind != "network_tcp_host_retirement" || item.Hash != record.MetadataHash || digest.Hash(body) != item.Hash ||
-		receipt.Version != 1 || receipt.NetworkTransportIdentity != record.NetworkTransportIdentity ||
-		!receipt.Wire.Valid(wireProducer) || !endpointValid {
+		receipt.Version != 2 || receipt.NetworkTransportIdentity != record.NetworkTransportIdentity ||
+		!receipt.Wire.Valid(wireProducer) || !endpointValid || receipt.WireReadErrors < 0 ||
+		receipt.HTTP1ReadInterruptWireErrors < 0 || receipt.HTTP1ReadInterruptWireErrors > receipt.WireReadErrors ||
+		(receipt.Wire.ReadError == "") != (receipt.WireReadErrors == 0) {
 		return nil, errors.New("NETWORK_TCP_HOST_REFERENCE_INVALID")
 	}
 	receipt.emptyTLSFieldsPresent = requiredJSONFields(body, "version", "protocol", "wire", "tlsHandshakeComplete", "tlsRecordBoundaries", "httpRetirement", "decodedRequests", "cancelled", "terminal")

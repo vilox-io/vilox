@@ -60,6 +60,7 @@ type transparentIngress struct {
 	readBytes           atomic.Int64
 	writeBytes          atomic.Int64
 	wire                *vpntunnel.TCPStreamObserver
+	wireReadErrors      []error
 	gateway             *gatewayTCP
 
 	tlsHandshakeError          string
@@ -428,6 +429,11 @@ func (c *transparentSourceConn) Read(b []byte) (int, error) {
 	c.owner.readBytes.Add(int64(n))
 	if c.owner.wire != nil {
 		c.owner.wire.Observe(b[:n], err)
+		if err != nil && err != io.EOF {
+			c.owner.mu.Lock()
+			c.owner.wireReadErrors = append(c.owner.wireReadErrors, err)
+			c.owner.mu.Unlock()
+		}
 	}
 	return n, err
 }

@@ -42,7 +42,7 @@ func (r *tcpHostReceipt) http1RequestPrefixBounded(native *vpntunnel.Event, requ
 		requestBounded && (!r.Cancelled || r.Terminal != "tunnel_cancelled") || r.CloseError != "" ||
 		(r.Protocol != "http" && r.Protocol != "tls") || !r.Wire.ReadEOF ||
 		!requestBounded && r.Connect == nil && r.Wire.ReadError != "" ||
-		requestBounded && native == nil && r.Wire.ReadError != "" ||
+		requestBounded && native == nil && !r.http1HostReadErrorsOwned() ||
 		r.Protocol == "tls" && (!r.TLSHandshakeComplete || !r.TLSRecordBoundaries) {
 		return nil
 	}
@@ -54,8 +54,23 @@ func (r *tcpHostReceipt) http1RequestPrefixBounded(native *vpntunnel.Event, requ
 	return r.requestScope().http1RequestPrefix(requestBounded, r.Connect)
 }
 
-// The physical-source gate above is unchanged. A CONNECT child supplies its
-// independently observed application input frontier to this same framing check.
+// The original source counts every actual error. Only the same retirement's
+// confirmed net/http background abort may explain all of them for a host
+// request frontier; the full framing and retirement proof is still required.
+func (r *tcpHostReceipt) http1HostReadErrorsOwned() bool {
+	if r.WireReadErrors < 0 || r.WireReadErrors != r.HTTP1ReadInterruptWireErrors ||
+		(r.Wire.ReadError == "") != (r.WireReadErrors == 0) ||
+		!requiredJSONFields(r.HTTPRetirement, "http1ReadInterruptCount") {
+		return false
+	}
+	var owner struct {
+		HTTP1ReadInterruptCount int64 `json:"http1ReadInterruptCount"`
+	}
+	return contracts.DecodeJSON(r.HTTPRetirement, &owner) == nil && owner.HTTP1ReadInterruptCount == r.HTTP1ReadInterruptWireErrors
+}
+
+// A CONNECT child supplies its independently observed application input
+// frontier to this same framing check.
 func (scope requestProtocolScope) http1RequestPrefix(requestBounded bool, connect *httpConnectRequestFacts) *http1RequestPrefixFacts {
 	var http struct {
 		SourceIOFenced            bool            `json:"sourceIOFenced"`

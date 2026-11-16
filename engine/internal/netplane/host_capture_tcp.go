@@ -323,7 +323,7 @@ func (t *hostCaptureTCPTerminal) hostWireMatches(receipt *tcpHostReceipt) bool {
 		receipt.ApplicationEndpoint != t.ApplicationEndpoint || receipt.OriginalDestination != "" ||
 		receipt.NativeConnectionID != t.ConnectionID || receipt.Protocol != t.Protocol || receipt.Connect != nil ||
 		receipt.Wire == nil || !receipt.Wire.Valid(tcpHostStreamProducer) ||
-		!receipt.Wire.ReadEOF || receipt.Wire.ReadError != "" ||
+		!receipt.Wire.ReadEOF || receipt.Wire.ReadError != "" && receipt.http1RequestPrefixForHostTerminal() == nil ||
 		receipt.Wire.ReadBytes != t.ClientSendCompletedBytes ||
 		receipt.Wire.ReadSHA256 != t.ClientSendCompletedSHA256 ||
 		t.InitialPrefixBytes <= 0 || t.InitialPrefixBytes > receipt.Wire.ReadBytes ||
