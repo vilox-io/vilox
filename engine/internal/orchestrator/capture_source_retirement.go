@@ -93,7 +93,12 @@ func (o *Orchestrator) closeRunCaptureSource(ctx context.Context, principal auth
 	// The original source is already proved closed. Authority consumes that
 	// proof before replacing its execution session; no original input is sent.
 	// Do not enter ResetDeviceExecution: this callback already owns its gate.
-	if _, err = o.Authority.ResetCaptureSourceController(ctx, workspace, device, controller.Preparation); err != nil {
+	if controller.ResumeOnly {
+		_, err = o.Authority.ResumeCaptureSourceController(ctx, workspace, device, controller.Preparation)
+	} else {
+		_, err = o.Authority.ResetCaptureSourceController(ctx, workspace, device, controller.Preparation)
+	}
+	if err != nil {
 		return err
 	}
 	device, err = o.Authority.Device(ctx, session.DeviceID)

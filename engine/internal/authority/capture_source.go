@@ -72,6 +72,71 @@ func (a *Authority) ResetCaptureSourceController(ctx context.Context, workspace 
 	return a.ResetExecution(context.WithValue(ctx, captureSourceControllerPlanKey{}, &plan), workspace, expected)
 }
 
+// Resume only an admitted reset which closed the original session but never
+// claimed its new preparation. No Stop/Drain or existing setup step is replayed.
+func (a *Authority) ResumeCaptureSourceController(ctx context.Context, workspace string, expected contracts.Device, plan contracts.PreparationRecord) (contracts.Device, error) {
+	if expected.Platform != "harmony" || expected.ActiveInputID != "" || !expected.Fenced || plan.WorkspaceID != workspace || plan.DeviceID != expected.DeviceID || plan.Kind != "executor" || !plan.KeepFenced || providers.Parameter(plan, "captureSourceControllerHash") != contracts.NativeSourceHashes["harmony"] {
+		return expected, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PLAN_CHANGED")
+	}
+	if err := lifecycle.Validate(plan); err != nil {
+		return expected, err
+	}
+	if _, err := replacementProducts(plan); err != nil {
+		return expected, err
+	}
+	lock := a.lane(expected.DeviceID)
+	lock.Lock()
+	current, err := a.Device(ctx, expected.DeviceID)
+	if err == nil && (!sameControlIdentity(expected, current) || expected.ConnectionGeneration != current.ConnectionGeneration || expected.BootIdentity != current.BootIdentity || expected.Epoch != current.Epoch || expected.Kind != current.Kind) {
+		err = errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
+	}
+	if err == nil {
+		var original contracts.PreparationRecord
+		var closed bool
+		original, closed, err = a.closedExecutorSource(ctx, current)
+		if err == nil && !closed {
+			err = errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED")
+		}
+		if err == nil {
+			var session contracts.ResourceClosure
+			_, err = a.Store.GetInWorkspace(ctx, "closure", sessionResourceID(current.DeviceID, current.SessionID), workspace, &session)
+			if err == nil && (!nativeSessionClosed(session, current.DeviceID, current.SessionID) || session.ProofRef != "native-session-source-closed:"+original.PreparationID+":"+current.SessionID) {
+				err = errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED")
+			}
+		}
+	}
+	if err == nil {
+		var claimed contracts.PreparationRecord
+		_, err = a.Store.Get(ctx, "preparation", plan.PreparationID, &claimed)
+		if errors.Is(err, store.ErrNotFound) {
+			err = nil
+		} else if err == nil {
+			err = errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_UNCONFIRMED")
+		}
+	}
+	if err == nil {
+		for _, resource := range plan.Resources {
+			var existing contracts.ResourceClosure
+			_, found := a.Store.Get(ctx, "closure", resource.ResourceID, &existing)
+			if errors.Is(found, store.ErrNotFound) {
+				continue
+			}
+			if found == nil {
+				found = errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_UNCONFIRMED")
+			}
+			err = found
+			break
+		}
+	}
+	lock.Unlock()
+	if err != nil {
+		return expected, err
+	}
+	// Initial claim and all closure rows are CreateOnly in one transaction.
+	// A competing/lost successful claim therefore cannot redispatch setup.
+	return a.ResumeExecution(context.WithValue(ctx, captureSourceControllerPlanKey{}, &plan), workspace, current)
+}
+
 // Source termination reserves the same device lane used by Hold acquisition.
 // No native IO occurs here; a later failure leaves an explicit cleanup fence,
 // never a window in which an input can race the shared Mobile source stop.

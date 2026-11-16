@@ -1463,6 +1463,7 @@ type RunCaptureSourceControllerRequired struct {
 	Preparation   contracts.PreparationRecord
 	Device        contracts.Device
 	ResetAdmitted bool
+	ResumeOnly    bool
 }
 
 // Cancellation is a separate fact about an unstarted product plan, never a
@@ -1798,7 +1799,7 @@ func (n *Netplane) harmonyClosedRunSourceProof(ctx context.Context, r harmonyCap
 
 func (s *HarmonyCaptureService) admitRunSourceControllerReset(ctx context.Context, r harmonyCaptureRecord) error {
 	if r.SourceRetirement.ControllerResetDispatched {
-		return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_UNCONFIRMED")
+		return s.resumeUnclaimedSourceController(ctx, r)
 	}
 	admitted := false
 	r, err := s.updateSource(ctx, r.WorkspaceID, r.Plan.Owner.CaptureID, r.SourceRetirement.RequestID, func(current *harmonyCaptureRecord) error {
@@ -1831,6 +1832,69 @@ func (s *HarmonyCaptureService) admitRunSourceControllerReset(ctx context.Contex
 		return err
 	}
 	return &RunCaptureSourceControllerRequired{Device: r.SourceRetirement.Controller, Preparation: *harmonySelectedControllerPlan(r.SourceRetirement), ResetAdmitted: admitted}
+}
+
+func (s *HarmonyCaptureService) resumeUnclaimedSourceController(ctx context.Context, r harmonyCaptureRecord) error {
+	q := r.SourceRetirement
+	plan := harmonySelectedControllerPlan(q)
+	if q.Hold == nil || plan == nil || q.Proof == nil && (q.OSRetirement == nil || q.OSRetirement.ProofRef == "") {
+		return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_UNCONFIRMED")
+	}
+	var current contracts.Device
+	if _, err := s.n.DB.Get(ctx, "device", r.Device.DeviceID, &current); err != nil {
+		return err
+	}
+	birth := q.Controller
+	if current.DeviceID != birth.DeviceID || current.PreparationID != birth.PreparationID || current.SessionID != birth.SessionID || current.HoldID != birth.HoldID || current.Epoch != birth.Epoch || current.ConnectionGeneration != birth.ConnectionGeneration || current.BootIdentity != birth.BootIdentity || current.PlatformIdentityRef != birth.PlatformIdentityRef || current.Platform != birth.Platform || current.Kind != birth.Kind || current.DebugTarget != birth.DebugTarget || current.ActiveInputID != "" || !current.Fenced {
+		return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
+	}
+	// Validate the original interrupted input as well. Only the device's lane
+	// changed to empty after the independently proved source/session closure.
+	if _, err := s.n.harmonyRunSourceGuards(ctx, r, birth); err != nil {
+		return err
+	}
+	for _, carrier := range q.ControlCarriers {
+		if carrier.State != "closed" || carrier.ReceiptRef == "" {
+			return errors.New("HARMONY_SOURCE_CARRIER_CLOSURE_UNCONFIRMED")
+		}
+	}
+	var original contracts.PreparationRecord
+	if _, err := s.n.DB.GetInWorkspace(ctx, "preparation", q.Input.PreparationID, r.WorkspaceID, &original); err != nil {
+		return err
+	}
+	if original.State != "resources_closed" {
+		return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_UNCONFIRMED")
+	}
+	for _, resource := range original.Resources {
+		if resource.OwnerID != original.PreparationID || resource.DeviceID != current.DeviceID || resource.Status != "closed" || resource.ProofRef == "" {
+			return errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED")
+		}
+	}
+	var session contracts.ResourceClosure
+	id := "execution-session:" + current.DeviceID + ":" + current.SessionID
+	if _, err := s.n.DB.GetInWorkspace(ctx, "closure", id, r.WorkspaceID, &session); err != nil {
+		return err
+	}
+	if session.ResourceID != id || session.Kind != "native_session" || session.DeviceID != current.DeviceID || session.Status != "closed" || session.ProofRef != "native-session-source-closed:"+original.PreparationID+":"+current.SessionID {
+		return errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED")
+	}
+	var preparation contracts.PreparationRecord
+	if _, err := s.n.DB.Get(ctx, "preparation", plan.PreparationID, &preparation); !errors.Is(err, store.ErrNotFound) {
+		if err != nil {
+			return err
+		}
+		return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_UNCONFIRMED")
+	}
+	for _, resource := range plan.Resources {
+		var existing contracts.ResourceClosure
+		if _, err := s.n.DB.Get(ctx, "closure", resource.ResourceID, &existing); !errors.Is(err, store.ErrNotFound) {
+			if err != nil {
+				return err
+			}
+			return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_UNCONFIRMED")
+		}
+	}
+	return &RunCaptureSourceControllerRequired{Device: current, Preparation: *plan, ResetAdmitted: true, ResumeOnly: true}
 }
 
 func (n *Netplane) harmonyRunRetirementControllerGuards(ctx context.Context, r harmonyCaptureRecord, current contracts.Device) ([]store.Doc, error) {
