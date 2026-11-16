@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"encoding/json"
 
 	"dev.vilox/engine/internal/contracts"
 )
@@ -134,6 +135,7 @@ type SourceRetirementAuthorization struct {
 	ConnectionGeneration string
 	SourceResourceID     string
 	FenceProofRef        string
+	OSRetirement         bool
 	HoldID               string
 	RunID                string
 }
@@ -176,8 +178,19 @@ type SourceTerminationReceipt struct {
 	PlatformState       string                                `json:"platformState"`
 	PlatformOutput      string                                `json:"platformOutput"`
 	ObservedAt          string                                `json:"observedAt"`
+	Harmony             *HarmonyCaptureSourceFacts            `json:"harmony,omitempty"`
 	Android             *AndroidCaptureSourceFacts            `json:"android,omitempty"`
 	IOSPacketTunnel     *contracts.IOSPacketTunnelSourceFacts `json:"iosPacketTunnel,omitempty"`
+}
+
+// Harmony OS retirement is independent of a native generation tombstone.
+// BootIdentity in the outer receipt identifies the original source, not a fresh
+// boot observation. A current cleanup controller must measure boot before fence.
+type HarmonyCaptureSourceFacts struct {
+	Basis       string          `json:"basis"`
+	Proof       string          `json:"proof"`
+	Intent      json.RawMessage `json:"intent"`
+	Observation json.RawMessage `json:"observation"`
 }
 
 // Android source closure is an independent platform fact. It does not certify

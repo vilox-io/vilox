@@ -1975,7 +1975,6 @@ static NSDictionary *ViloxScrollVisibility(XCUIApplication *app, XCUIElementQuer
     // do not mix a truncated editable channel into a scoped progress read.
     for (NSDictionary *node in before) if (ViloxEditableType([node[@"type"] unsignedIntegerValue])) return complete(@"editable", NSNotFound);
     NSDictionary *counts = ViloxIdentityCounts(before);
-    for (NSNumber *count in counts.allValues) if (count.unsignedIntegerValue != 1) return complete(@"native_identity_alias", NSNotFound);
     NSDictionary *plan = planner(ViloxCandidatePlanInput(before, children, geometry), error);
     if (!plan) return nil;
     if ([plan[@"scope"] isEqual:@"app"]) return complete(plan[@"reason"], NSNotFound);
@@ -2023,13 +2022,11 @@ static NSDictionary *ViloxScrollVisibility(XCUIApplication *app, XCUIElementQuer
     id rootElement = [(id)beforeSnapshots[0] accessibilityElement];
     if (!ViloxHasTypedGetter(rootElement, @selector(processIdentifier), @encode(int))) return complete(@"source_root_abi", needed.count);
     int rootPID = [rootElement processIdentifier];
-    NSMutableDictionary<NSString *, NSNumber *> *indices = [NSMutableDictionary new];
     NSMutableArray *elements = [NSMutableArray new];
     for (NSUInteger index = 0; index < before.count; index++) {
         id element = [(id)beforeSnapshots[index] accessibilityElement];
         if (!ViloxHasTypedGetter(element, @selector(processIdentifier), @encode(int)) ||
             [element processIdentifier] != rootPID || ![ViloxAXIdentity(element) isEqual:before[index][@"identity"]]) return complete(@"source_identity_or_domain", needed.count);
-        indices[before[index][@"identity"]] = @(index);
         [elements addObject:element];
     }
     // One shallow App stem supplies every ancestor and context peer. The full
@@ -2040,6 +2037,14 @@ static NSDictionary *ViloxScrollVisibility(XCUIApplication *app, XCUIElementQuer
         BOOL covered = depths[index].unsignedIntegerValue <= stemDepth;
         for (NSNumber *subtree in subtrees) covered |= ViloxBelowScopedRoot(index, subtree.unsignedIntegerValue, parents);
         if (!covered) [roots addObject:@{@"index": @(index), @"depth": @0}];
+    }
+    // App is the explicit native process root, not an AX query selected by
+    // identity. Every independently requested subtree must identify one B
+    // occurrence; unrelated wrappers elsewhere may share their own AX IDs.
+    for (NSDictionary *read in roots) {
+        NSUInteger index = [read[@"index"] unsignedIntegerValue];
+        if (index != 0 && [counts[before[index][@"identity"]] unsignedIntegerValue] != 1)
+            return complete(@"requested_root_alias", needed.count);
     }
     ViloxRecordScrollReadPlan(@"scoped", nil, before.count, needed.count, roots.count);
     id source = ViloxSnapshotAttributeDataSource(query, rootElement, error);
@@ -2060,17 +2065,31 @@ static NSDictionary *ViloxScrollVisibility(XCUIApplication *app, XCUIElementQuer
             if (error) *error = ViloxNativeError(@"XCTest scroll visibility root changed", ViloxNativeErrorCodeCaptureChanged);
             return nil;
         }
-        for (NSUInteger part = 0; part < facts.count; part++) {
-            NSDictionary *node = facts[part]; NSNumber *mapped = indices[node[@"identity"]];
-            if (!mapped) {
-                if (error) *error = ViloxNativeError(@"XCTest scroll visibility structure changed", ViloxNativeErrorCodeCaptureChanged);
+        // Match occurrences by the selected root's ordered structural path.
+        // Native identity alone cannot distinguish real wrapper aliases.
+        NSMutableArray<NSArray<NSNumber *> *> *pairs = [NSMutableArray arrayWithObject:@[@0, @(index)]];
+        for (NSUInteger cursor = 0; cursor < pairs.count; cursor++) {
+            NSUInteger part = pairs[cursor][0].unsignedIntegerValue;
+            NSUInteger target = pairs[cursor][1].unsignedIntegerValue;
+            NSDictionary *node = facts[part], *expected = before[target];
+            if (![node[@"identity"] isEqual:expected[@"identity"]] || ![node[@"type"] isEqual:expected[@"type"]]) {
+                if (error) *error = ViloxNativeError(@"XCTest scroll visibility occurrence changed", ViloxNativeErrorCodeCaptureChanged);
                 return nil;
             }
-            NSUInteger target = mapped.unsignedIntegerValue;
-            if (![needed containsIndex:target]) continue;
-            // Stem leaves intentionally stop at the region's level. Their
-            // complete children remain frozen by B/A, not invented from V.
+            // Stem leaves can have deliberately truncated children. If V
+            // actually returns children, their entire ordered sequence must
+            // agree before any descendant occurrence is paired or published.
             BOOL fullChildren = index != 0 || depths[target].unsignedIntegerValue < stemDepth;
+            NSArray<NSNumber *> *actualChildren = partChildren[part], *expectedChildren = children[target];
+            if (fullChildren || actualChildren.count != 0) {
+                if (actualChildren.count != expectedChildren.count || ![node[@"children"] isEqual:expected[@"children"]]) {
+                    if (error) *error = ViloxNativeError(@"XCTest scroll visibility child occurrences changed", ViloxNativeErrorCodeCaptureChanged);
+                    return nil;
+                }
+                for (NSUInteger child = 0; child < actualChildren.count; child++)
+                    [pairs addObject:@[actualChildren[child], expectedChildren[child]]];
+            }
+            if (![needed containsIndex:target]) continue;
             if (!ViloxScopedFactsEqual(before[target], node, geometry, fullChildren) ||
                 ([observed containsIndex:target] && ![merged[target][@"visible"] isEqual:node[@"visible"]])) {
                 if (error) *error = ViloxNativeError(@"XCTest scroll visibility facts changed", ViloxNativeErrorCodeCaptureChanged);

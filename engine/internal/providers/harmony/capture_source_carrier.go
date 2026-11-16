@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"log/slog"
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
@@ -133,6 +134,14 @@ func (p *Provider) WithNetworkCaptureSourceCarrier(ctx context.Context, d contra
 		resultErr = errors.Join(resultErr, closeErr)
 	}()
 	if err := p.verifyOwnedNativeSourceHello(ctx, source, d, agent); err != nil {
+		attributes := []any{"deviceId", d.DeviceID, "preparationId", source.PreparationID,
+			"carrierId", authorization.CarrierID, "sessionId", d.SessionID,
+			"endpoint", agent.BaseURL, "causes", providers.FailureCauses(err)}
+		var transport *providers.TransportError
+		if errors.As(err, &transport) {
+			attributes = append(attributes, "transportWritten", transport.Written)
+		}
+		slog.WarnContext(ctx, "Harmony owned capture source hello failed", attributes...)
 		return receipt, err
 	}
 	observation := providers.NetworkCaptureSourceCarrierObservation{CarrierID: authorization.CarrierID,
