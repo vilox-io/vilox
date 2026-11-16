@@ -603,6 +603,9 @@ func (n *Netplane) reconcileHostCaptureOperation(ctx context.Context, r *hostCap
 		return observation.BeforeEffectsFailure
 	}
 	if receipt.Outcome != "completed" || receipt.Result == nil {
+		if r.Pending == "checkpoint-release" && receipt.Outcome == "failed" && receipt.ErrorDomain == "CHECKPOINT_DEADLINE_EXCEEDED" {
+			return n.settleHostCaptureFailedCheckpoint(ctx, r, observation)
+		}
 		// A terminal child failure is still not proof that its provider request did
 		// not commit. Query only that original provider operation; never resend it.
 		query := *r.OperationRequest

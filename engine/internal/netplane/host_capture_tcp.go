@@ -381,6 +381,17 @@ func decodeHostCaptureTCPTerminal(record hostCaptureReadOwner, cursor hostCaptur
 // It intentionally proves only the directional source frontier. The existing
 // HTTP parser proof must still establish request framing and publication.
 func (t *hostCaptureTCPTerminal) hostWireMatches(receipt *tcpHostReceipt) bool {
+	if !t.hostDeliveredPrefixMatches(receipt) ||
+		!receipt.Wire.ReadEOF || receipt.Wire.ReadError != "" && receipt.http1RequestPrefixForHostTerminal() == nil {
+		return false
+	}
+	return t.Protocol != "tls" || receipt.TLSHandshakeComplete && receipt.TLSRecordBoundaries
+}
+
+// A naturally ended native producer and the joined host receipt agree on every
+// delivered byte. Protocol acceptance (HTTP framing or an initial TLS alert)
+// remains a separate proof; matching bytes alone cannot exclude a request.
+func (t *hostCaptureTCPTerminal) hostDeliveredPrefixMatches(receipt *tcpHostReceipt) bool {
 	if t == nil || receipt == nil || t.LostEvents || !t.CallbacksJoined ||
 		t.RequestStreamTerminal != hostCaptureTCPRequestEOF || t.ClientTerminalSend != hostCaptureTCPTerminalSendCompleted ||
 		t.ClientReadErrorDomain != "" || t.ClientReadErrorCode != 0 ||
@@ -394,14 +405,13 @@ func (t *hostCaptureTCPTerminal) hostWireMatches(receipt *tcpHostReceipt) bool {
 		receipt.ApplicationEndpoint != t.ApplicationEndpoint || receipt.OriginalDestination != "" ||
 		receipt.NativeConnectionID != t.ConnectionID || receipt.Protocol != t.Protocol || receipt.Connect != nil ||
 		receipt.Wire == nil || !receipt.Wire.Valid(tcpHostStreamProducer) ||
-		!receipt.Wire.ReadEOF || receipt.Wire.ReadError != "" && receipt.http1RequestPrefixForHostTerminal() == nil ||
 		receipt.Wire.ReadBytes != t.ClientSendCompletedBytes ||
 		receipt.Wire.ReadSHA256 != t.ClientSendCompletedSHA256 ||
 		t.InitialPrefixBytes <= 0 || t.InitialPrefixBytes > receipt.Wire.ReadBytes ||
 		!validLowerSHA256(t.ClientSendCompletedSHA256) || !validLowerSHA256(t.InitialPrefixSHA256) {
 		return false
 	}
-	return t.Protocol != "tls" || receipt.TLSHandshakeComplete && receipt.TLSRecordBoundaries
+	return true
 }
 
 func hostCaptureString(data map[string]any, name string) (string, bool) {

@@ -14,21 +14,25 @@ func isIOSPacketCapture(s Session) bool {
 }
 
 func projectIOSPacketCapture(c *contracts.NetworkSessionCapture, r iosPacketCaptureRecord) {
+	result := r.Result
+	if iosPacketSourceRetirementComplete(r) {
+		result = *r.SourceRetirement.Result
+	}
 	if c.Facts.NativeCaptureID != r.Plan.Owner.CaptureID {
 		c.Facts.TrafficVerified, c.Facts.AppTlsVerified = false, false
 		c.Facts.Permission = "unknown"
 	}
 	c.Facts.NativeCaptureID = r.Plan.Owner.CaptureID
 	c.Facts.CarrierID = r.CarrierID
-	if r.Result.ProtocolVersion != "" {
-		c.Facts.Permission = r.Result.Permission
+	if result.ProtocolVersion != "" {
+		c.Facts.Permission = result.Permission
 	}
 	c.Facts.SourceStrength = "route-only"
-	c.Facts.IosPacketTunnel = r.Result.IosPacketTunnel
+	c.Facts.IosPacketTunnel = result.IosPacketTunnel
 	c.Facts.IosPacketTunnelPlan = nil
 	c.Facts.IosPacketTunnelPlanHash = ""
-	c.Facts.AdmissionProof = r.Result.AdmissionProof
-	c.Facts.SystemConsent = r.Result.SystemConsent
+	c.Facts.AdmissionProof = result.AdmissionProof
+	c.Facts.SystemConsent = result.SystemConsent
 	c.Facts.ResourceIDs = []string{iosPacketCaptureResource(r).ResourceID}
 	if r.RootAdmitted {
 		c.Facts.IosPacketTunnelPlan = r.Plan.IOSPacketTunnelPlan
@@ -47,8 +51,8 @@ func projectIOSPacketCapture(c *contracts.NetworkSessionCapture, r iosPacketCapt
 	c.Facts.RestoreVerified = false
 	c.Facts.IosPacketTunnelConfigurationRestore = nil
 	c.Facts.IosPacketTunnelConfigurationLease = nil
-	if r.Result.IosPacketTunnel != nil {
-		lease := r.Result.IosPacketTunnel.ConfigurationLease
+	if result.IosPacketTunnel != nil {
+		lease := result.IosPacketTunnel.ConfigurationLease
 		c.Facts.IosPacketTunnelConfigurationLease = &lease
 	}
 	c.Facts.ConfiguredScope = contracts.NetworkCaptureScope{}

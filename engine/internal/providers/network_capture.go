@@ -187,3 +187,12 @@ type NetworkCaptureSourceAdapter interface {
 	NetworkCaptureSourceFence(context.Context, contracts.Device, NetworkCapturePlan, contracts.NativeNetworkCaptureSourceFenceRequest, func() error) (contracts.NativeNetworkCaptureSourceFenceResult, error)
 	NetworkCaptureSourceRetirement(context.Context, contracts.Device, NetworkCapturePlan, contracts.NativeNetworkCaptureSourceRetirementRequest, func() error) (contracts.NativeNetworkCaptureResult, error)
 }
+
+// IOSPacketSourceAdapter separates the persistent PacketTunnel owner from a
+// replaceable Runner. Observation never dispatches the original capture Stop.
+type IOSPacketSourceAdapter interface {
+	IOSPacketSourceFence(context.Context, contracts.Device, NetworkCapturePlan, contracts.NativeIOSPacketSourceFenceRequest, func() error) (contracts.NativeIOSPacketSourceFenceResult, error)
+	IOSPacketSourceObserve(context.Context, contracts.Device, NetworkCapturePlan, contracts.NativeIOSPacketSourceObserveRequest) (contracts.NativeIOSPacketSourceObserveResult, error)
+	IOSPacketSourceEvents(context.Context, contracts.Device, contracts.NativeIOSPacketSourceEventsRequest) (contracts.NativeNetworkCaptureEventsResult, error)
+	IOSPacketSourceRetirement(context.Context, contracts.Device, NetworkCapturePlan, contracts.NativeIOSPacketSourceRetirementRequest, func() error) (contracts.NativeNetworkCaptureResult, error)
+}

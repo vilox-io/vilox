@@ -366,7 +366,15 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
                 } else {
                     if DispatchTime.now().uptimeNanoseconds >= checkpoint.deadline {
                         failCheckpoint(entry, reason: "CHECKPOINT_DEADLINE_EXCEEDED")
-                        throw failure("CHECKPOINT_DEADLINE_EXCEEDED")
+                        guard checkpoint.state == "incomplete", checkpoint.failure == "CHECKPOINT_DEADLINE_EXCEEDED",
+                              checkpoint.releaseState == "released", checkpoint.heldBytes == 0,
+                              checkpoint.gatedSources.isEmpty, entry.journalError.isEmpty else {
+                            throw failure("CHECKPOINT_RELEASE_UNCONFIRMED")
+                        }
+                        // The original control request has finished handling an
+                        // expired gate. It did not accept the requested commit.
+                        finish(request, checkpointResult(entry, checkpoint), completion)
+                        return
                     }
                     guard checkpoint.releaseState == "held", checkpoint.state == "producer_ready",
                           let expected = request.checkpoint!.expected, expected.cutEpoch == checkpoint.cutEpoch,

@@ -19,6 +19,7 @@ const val PROTOCOL_VERSION = "2.0.0"
   val `stopRequestId`: String? = null,
   val `basis`: String,
   val `sourceTermination`: CaptureSourceTerminationProof? = null,
+  val `iosSourceRetirement`: IOSPacketSourceRetirementProof? = null,
 )
 @Serializable data class CaptureSourceTerminationProof(
   val `requestId`: String,
@@ -49,6 +50,38 @@ const val PROTOCOL_VERSION = "2.0.0"
   val `controlQuiescent`: Boolean? = null,
   val `returnState`: String,
   val `observedAt`: String,
+)
+@Serializable data class IOSPacketSourceFrontierInventory(
+  val `owner`: NativeNetworkCaptureOwner,
+  val `planHash`: String,
+  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
+  val `fenceRequestId`: String,
+  val `hostStopRequestId`: String? = null,
+  val `eventHighWatermark`: String,
+  val `generationFenced`: Boolean,
+  val `operations`: List<IOSPacketSourceFrontierOperation>,
+)
+@Serializable data class IOSPacketSourceFrontierOperation(
+  val `requestId`: String,
+  val `kind`: String,
+  val `state`: String,
+  val `fingerprint`: String,
+)
+@Serializable data class IOSPacketSourceRetirementProof(
+  val `requestId`: String,
+  val `sourceResourceId`: String,
+  val `originalPreparationId`: String,
+  val `originalConnectionGeneration`: String,
+  val `controllerPreparationId`: String,
+  val `controllerConnectionGeneration`: String,
+  val `fenceRequestId`: String,
+  val `fenceProofRef`: String,
+  val `packetSourceProofRef`: String,
+  val `frontierSHA256`: String,
+  val `originalControlState`: String,
+  val `controlProofRefs`: List<String>,
+  val `hostCarrierProofRef`: String? = null,
+  val `providerRunId`: String? = null,
 )
 @Serializable data class IOSPacketTunnelCaptureScope(
   val `kind`: String,
@@ -355,6 +388,7 @@ typealias NativeActFailure = String
   val `leaseId`: String,
   val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
   val `baselineHash`: String,
+  val `controllerPreparationId`: String,
 )
 @Serializable data class NativeIOSConfigurationRestoreResult(
   val `protocolVersion`: String,
@@ -375,6 +409,64 @@ typealias NativeActFailure = String
   val `configurationRestoredHash`: String? = null,
   val `iosForegroundHandoff`: IOSForegroundHandoffFacts? = null,
   val `error`: String? = null,
+)
+@Serializable data class NativeIOSPacketSourceEventsRequest(
+  val `protocolVersion`: String,
+  val `owner`: NativeNetworkCaptureOwner,
+  val `planHash`: String,
+  val `controllerPreparationId`: String,
+  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
+  val `after`: String,
+  val `limit`: Long,
+)
+@Serializable data class NativeIOSPacketSourceFenceRequest(
+  val `protocolVersion`: String,
+  val `owner`: NativeNetworkCaptureOwner,
+  val `planHash`: String,
+  val `controllerPreparationId`: String,
+  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
+  val `requestId`: String,
+  val `hostStopRequestId`: String? = null,
+)
+@Serializable data class NativeIOSPacketSourceFenceResult(
+  val `protocolVersion`: String,
+  val `owner`: NativeNetworkCaptureOwner,
+  val `planHash`: String,
+  val `controllerPreparationId`: String,
+  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
+  val `operation`: NativeNetworkCaptureOperation,
+  val `frontierJson`: String,
+  val `frontierSHA256`: String,
+  val `eventHighWatermark`: String,
+  val `systemConsent`: CaptureSystemConsent,
+  val `iosForegroundHandoff`: IOSForegroundHandoffFacts? = null,
+)
+@Serializable data class NativeIOSPacketSourceObserveRequest(
+  val `protocolVersion`: String,
+  val `owner`: NativeNetworkCaptureOwner,
+  val `planHash`: String,
+  val `controllerPreparationId`: String,
+  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
+  val `requestId`: String,
+)
+@Serializable data class NativeIOSPacketSourceObserveResult(
+  val `protocolVersion`: String,
+  val `owner`: NativeNetworkCaptureOwner,
+  val `planHash`: String,
+  val `controllerPreparationId`: String,
+  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
+  val `requestId`: String,
+  val `capture`: NativeNetworkCaptureResult,
+  val `fence`: NativeIOSPacketSourceFenceResult? = null,
+)
+@Serializable data class NativeIOSPacketSourceRetirementRequest(
+  val `protocolVersion`: String,
+  val `owner`: NativeNetworkCaptureOwner,
+  val `planHash`: String,
+  val `controllerPreparationId`: String,
+  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
+  val `requestId`: String,
+  val `proof`: IOSPacketSourceRetirementProof,
 )
 @Serializable data class NativeNetworkCaptureApp(
   val `appId`: String,

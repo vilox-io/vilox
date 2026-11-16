@@ -185,7 +185,7 @@ func (p *PlatformProvider) CurrentHello(ctx context.Context, d contracts.Device)
 		attributes := []any{"deviceId", d.DeviceID, "platform", d.Platform,
 			"preparationId", d.PreparationID, "sessionId", d.SessionID,
 			"connectionGeneration", d.ConnectionGeneration, "method", "hello",
-			"causes", FailureCodes(resultErr), "contextError", contextError}
+			"causes", FailureCodes(resultErr), "diagnosticCauses", FailureCauses(resultErr), "contextError", contextError}
 		var transport *TransportError
 		if errors.As(resultErr, &transport) {
 			attributes = append(attributes, "transportWritten", transport.Written)

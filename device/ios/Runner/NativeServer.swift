@@ -434,7 +434,7 @@ final class NativeServer {
           switch result {
           case .success(let value):
             do {
-              let output = method == "configuration-restore" ? "NativeIOSConfigurationRestoreResult" : method == "routing" ? "NativeNetworkCaptureRoutingResult" : method == "events" ? "NativeNetworkCaptureEventsResult" : method == "source-fence" ? "NativeNetworkCaptureSourceFenceResult" : "NativeNetworkCaptureResult"
+              let output = method == "configuration-restore" ? "NativeIOSConfigurationRestoreResult" : method == "routing" ? "NativeNetworkCaptureRoutingResult" : (method == "events" || method == "source-events") ? "NativeNetworkCaptureEventsResult" : method == "source-observe" ? "NativeIOSPacketSourceObserveResult" : method == "source-fence" ? "NativeIOSPacketSourceFenceResult" : "NativeNetworkCaptureResult"
               try self.validator.validate(output, value)
               self.respond(connection, value: value)
             } catch { self.respond(connection, value: ["code": "IOS_PACKET_RESULT_CONTRACT_INVALID"], status: 409) }

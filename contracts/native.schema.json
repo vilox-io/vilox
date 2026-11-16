@@ -467,23 +467,61 @@
     "NativePreparationDisposeRequest": {
       "type": "object",
       "properties": {
-        "deviceId": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "preparationId": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "sessionId": { "type": "string", "minLength": 1, "maxLength": 200 }
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "preparationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
       },
-      "required": ["deviceId", "preparationId", "sessionId"],
+      "required": [
+        "deviceId",
+        "preparationId",
+        "sessionId"
+      ],
       "additionalProperties": false
     },
     "NativePreparationDisposeResult": {
       "type": "object",
       "description": "Receipt that the exact preparation dispose request was accepted. This does not prove resource closure.",
       "properties": {
-        "deviceId": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "preparationId": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "sessionId": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "state": { "type": "string", "enum": ["accepted"] }
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "preparationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "accepted"
+          ]
+        }
       },
-      "required": ["deviceId", "preparationId", "sessionId", "state"],
+      "required": [
+        "deviceId",
+        "preparationId",
+        "sessionId",
+        "state"
+      ],
       "additionalProperties": false
     },
     "NativeQualificationError": {
@@ -1748,32 +1786,124 @@
       "type": "object",
       "description": "Actual last InputSequence FSM snapshot after its original cleanup. Omitted when no InputSequence result was observed; counters include accepted cleanup events and never infer admission from an error code.",
       "properties": {
-        "mutationsStarted": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
-        "acceptedEvents": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
-        "contactOpen": { "type": "boolean" },
-        "keysOpen": { "type": "boolean" },
-        "completedTouchContacts": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
-        "cleanupConfirmed": { "type": "boolean" },
-        "status": { "type": "string", "enum": ["completed", "failed", "interrupted", "rejected"] },
-        "code": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[A-Z][A-Z0-9_]*$" },
-        "effect": { "type": "string", "enum": ["not_applied", "applied", "unknown"] }
+        "mutationsStarted": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "acceptedEvents": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "contactOpen": {
+          "type": "boolean"
+        },
+        "keysOpen": {
+          "type": "boolean"
+        },
+        "completedTouchContacts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "cleanupConfirmed": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "completed",
+            "failed",
+            "interrupted",
+            "rejected"
+          ]
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "effect": {
+          "type": "string",
+          "enum": [
+            "not_applied",
+            "applied",
+            "unknown"
+          ]
+        }
       },
-      "required": ["mutationsStarted", "acceptedEvents", "contactOpen", "keysOpen", "completedTouchContacts", "cleanupConfirmed", "status", "code", "effect"],
+      "required": [
+        "mutationsStarted",
+        "acceptedEvents",
+        "contactOpen",
+        "keysOpen",
+        "completedTouchContacts",
+        "cleanupConfirmed",
+        "status",
+        "code",
+        "effect"
+      ],
       "additionalProperties": false
     },
     "NativeActDiagnostics": {
       "type": "object",
       "description": "Bounded native action facts only. Missing exception/preflight/InputSequence facts remain absent; no entered text, request bodies or exception messages.",
       "properties": {
-        "phase": { "type": "string", "enum": ["resolve", "wait", "act", "verify", "capture"] },
-        "failureOrigin": { "type": "string", "enum": ["native_act", "scroll_cycle_check", "scroll_cycle_input", "scroll_cycle_input_down_guard", "input", "input_down_guard"] },
-        "exceptionType": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Observed exception class name, bounded to its first 200 characters; never an exception message." },
-        "preflightCode": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[A-Z][A-Z0-9_]*$", "description": "Only the code of an actually caught NativePreflight.Rejected." },
-        "scrollInputAttempts": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
-        "scrollInputsCompleted": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
-        "lastInput": { "$ref": "#/$defs/NativeActInputDiagnostics" }
+        "phase": {
+          "type": "string",
+          "enum": [
+            "resolve",
+            "wait",
+            "act",
+            "verify",
+            "capture"
+          ]
+        },
+        "failureOrigin": {
+          "type": "string",
+          "enum": [
+            "native_act",
+            "scroll_cycle_check",
+            "scroll_cycle_input",
+            "scroll_cycle_input_down_guard",
+            "input",
+            "input_down_guard"
+          ]
+        },
+        "exceptionType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Observed exception class name, bounded to its first 200 characters; never an exception message."
+        },
+        "preflightCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "description": "Only the code of an actually caught NativePreflight.Rejected."
+        },
+        "scrollInputAttempts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "scrollInputsCompleted": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "lastInput": {
+          "$ref": "#/$defs/NativeActInputDiagnostics"
+        }
       },
-      "required": ["phase", "scrollInputAttempts", "scrollInputsCompleted"],
+      "required": [
+        "phase",
+        "scrollInputAttempts",
+        "scrollInputsCompleted"
+      ],
       "additionalProperties": false
     },
     "NativeActResult": {
@@ -4488,6 +4618,11 @@
         "baselineHash": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
+        },
+        "controllerPreparationId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact current prepared Runner used for dispatch or read-only observation. preparationId remains the original restore operation owner across controller changes."
         }
       },
       "required": [
@@ -4499,7 +4634,8 @@
         "networkSessionId",
         "leaseId",
         "sourceIdentity",
-        "baselineHash"
+        "baselineHash",
+        "controllerPreparationId"
       ],
       "additionalProperties": false,
       "description": "Independent final Session lease restoration at /v2/network-capture/configuration-restore. All captures using the lease must already be fenced and closed. The exact original request has its own durable lease intent/operation journal, separate from capture stop/results/event watermarks. queryOnly true reads that original request only and cannot activate Agent or repeat an unknown restoration. The current prepared control carrier does not replace the original lease/source identity or grant. Native verifies exact session/lease/source/baseline ownership before any preference mutation."
@@ -4711,6 +4847,358 @@
           }
         }
       ]
+    },
+    "IOSPacketSourceFrontierOperation": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "prepare",
+            "consent",
+            "start",
+            "stop"
+          ]
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "admitted",
+            "applying",
+            "completed",
+            "failed"
+          ]
+        },
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "requestId",
+        "kind",
+        "state",
+        "fingerprint"
+      ],
+      "additionalProperties": false,
+      "description": "Complete original native capture operation inventory at generation fencing, including unfinished and failed original operations unchanged."
+    },
+    "IOSPacketSourceFrontierInventory": {
+      "type": "object",
+      "properties": {
+        "owner": {
+          "$ref": "#/$defs/NativeNetworkCaptureOwner"
+        },
+        "planHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "sourceIdentity": {
+          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
+        },
+        "fenceRequestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hostStopRequestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "eventHighWatermark": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$"
+        },
+        "generationFenced": {
+          "type": "boolean",
+          "const": true
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/IOSPacketSourceFrontierOperation"
+          }
+        }
+      },
+      "required": [
+        "owner",
+        "planHash",
+        "sourceIdentity",
+        "fenceRequestId",
+        "eventHighWatermark",
+        "generationFenced",
+        "operations"
+      ],
+      "additionalProperties": false,
+      "description": "Atomically sealed complete operation frontier before the independent fence operation. Generation fencing prevents new consent/start/Stop admission; an absent host Stop here is a bounded inventory fact, not a successful Stop or a general absence-of-effects claim."
+    },
+    "NativeIOSPacketSourceFenceRequest": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "owner": {
+          "$ref": "#/$defs/NativeNetworkCaptureOwner"
+        },
+        "planHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "controllerPreparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceIdentity": {
+          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hostStopRequestId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "owner",
+        "planHash",
+        "controllerPreparationId",
+        "sourceIdentity",
+        "requestId"
+      ],
+      "additionalProperties": false,
+      "description": "Independently fence the exact iOS source generation through a proven current Runner. hostStopRequestId preserves the Host intent even when never admitted natively; it is not required to exist in the sealed native inventory."
+    },
+    "NativeIOSPacketSourceFenceResult": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "owner": {
+          "$ref": "#/$defs/NativeNetworkCaptureOwner"
+        },
+        "planHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "controllerPreparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceIdentity": {
+          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
+        },
+        "operation": {
+          "$ref": "#/$defs/NativeNetworkCaptureOperation"
+        },
+        "frontierJson": {
+          "type": "string",
+          "minLength": 1
+        },
+        "frontierSHA256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "eventHighWatermark": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$"
+        },
+        "systemConsent": {
+          "$ref": "shared.schema.json#/$defs/CaptureSystemConsent"
+        },
+        "iosForegroundHandoff": {
+          "$ref": "#/$defs/IOSForegroundHandoffFacts",
+          "x-preserve-presence": true
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "owner",
+        "planHash",
+        "controllerPreparationId",
+        "sourceIdentity",
+        "operation",
+        "frontierJson",
+        "frontierSHA256",
+        "eventHighWatermark",
+        "systemConsent"
+      ],
+      "additionalProperties": false,
+      "description": "Exact fence operation plus the sealed full original operation frontier. frontierSHA256 hashes frontierJson bytes. Foreground facts, when present, retain independent current Runner quiescence."
+    },
+    "NativeIOSPacketSourceObserveRequest": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "owner": {
+          "$ref": "#/$defs/NativeNetworkCaptureOwner"
+        },
+        "planHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "controllerPreparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceIdentity": {
+          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "owner",
+        "planHash",
+        "controllerPreparationId",
+        "sourceIdentity",
+        "requestId"
+      ],
+      "additionalProperties": false,
+      "description": "Read an original iOS source journal through an explicitly proven current controller; never dispatch a capture mutation or infer completion from a missing operation."
+    },
+    "NativeIOSPacketSourceObserveResult": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "owner": {
+          "$ref": "#/$defs/NativeNetworkCaptureOwner"
+        },
+        "planHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "controllerPreparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceIdentity": {
+          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "capture": {
+          "$ref": "#/$defs/NativeNetworkCaptureResult"
+        },
+        "fence": {
+          "$ref": "#/$defs/NativeIOSPacketSourceFenceResult"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "owner",
+        "planHash",
+        "controllerPreparationId",
+        "sourceIdentity",
+        "requestId",
+        "capture"
+      ],
+      "additionalProperties": false,
+      "description": "Read-only current-controller observation of the exact requested operation and independent original source fence."
+    },
+    "NativeIOSPacketSourceEventsRequest": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "owner": {
+          "$ref": "#/$defs/NativeNetworkCaptureOwner"
+        },
+        "planHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "controllerPreparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceIdentity": {
+          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
+        },
+        "after": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "owner",
+        "planHash",
+        "controllerPreparationId",
+        "sourceIdentity",
+        "after",
+        "limit"
+      ],
+      "additionalProperties": false,
+      "description": "Read original source events with current controller identity; source owner and finite final watermark remain unchanged."
+    },
+    "NativeIOSPacketSourceRetirementRequest": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "owner": {
+          "$ref": "#/$defs/NativeNetworkCaptureOwner"
+        },
+        "planHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "controllerPreparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceIdentity": {
+          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "proof": {
+          "$ref": "shared.schema.json#/$defs/IOSPacketSourceRetirementProof"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "owner",
+        "planHash",
+        "controllerPreparationId",
+        "sourceIdentity",
+        "requestId",
+        "proof"
+      ],
+      "additionalProperties": false,
+      "description": "Record independent iOS source retirement after actual packet producers are retired, preserving the original Stop and complete sealed operation frontier."
     }
   },
   "x-input-operations": {

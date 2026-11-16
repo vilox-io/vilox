@@ -14,7 +14,7 @@ import (
 
 var _ providers.NetworkCaptureAdapter = (*Provider)(nil)
 var _ providers.NetworkCaptureRoutingAdapter = (*Provider)(nil)
-var _ providers.NetworkCaptureSourceAdapter = (*Provider)(nil)
+var _ providers.IOSPacketSourceAdapter = (*Provider)(nil)
 
 func captureProtocol(code string) error { return &providers.ProtocolError{Code: code} }
 
@@ -53,9 +53,20 @@ func (p *Provider) captureCall(ctx context.Context, d contracts.Device, owner co
 	return agent.Call(ctx, "network-capture/"+method, q, result)
 }
 
-func capturePlanRequest(plan providers.NetworkCapturePlan, owner contracts.NativeNetworkCaptureOwner, hash string) error {
+func captureOwnedPlan(plan providers.NetworkCapturePlan, owner contracts.NativeNetworkCaptureOwner, hash string) error {
 	if plan.Platform != "ios" || plan.Owner != owner || plan.PlanHash == "" || plan.PlanHash != hash ||
-		plan.IOSPacketTunnelPlan == nil || len(plan.AppIDs) != 0 || len(plan.ActualApps) != 0 ||
+		plan.IOSPacketTunnelPlan == nil || contracts.Validate("IOSPacketTunnelPlan", plan.IOSPacketTunnelPlan) != nil ||
+		plan.IOSPacketTunnelPlan.ConfigurationLeaseID != owner.NetworkSessionID {
+		return captureProtocol("NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH")
+	}
+	return nil
+}
+
+func capturePlanRequest(plan providers.NetworkCapturePlan, owner contracts.NativeNetworkCaptureOwner, hash string) error {
+	if err := captureOwnedPlan(plan, owner, hash); err != nil {
+		return err
+	}
+	if len(plan.AppIDs) != 0 || len(plan.ActualApps) != 0 ||
 		plan.ProxyAddress != "" || plan.DNSAddress != "" || plan.NetworkID != 0 || plan.UnderlyingNetworkHandle != "" {
 		return captureProtocol("NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH")
 	}
@@ -87,10 +98,8 @@ func captureResult(r contracts.NativeNetworkCaptureResult, plan providers.Networ
 		return captureProtocol("IOS_CAPTURE_FOREGROUND_REQUEST_MISMATCH")
 	}
 	if kind == "status" {
-		if operation == (contracts.NativeNetworkCaptureOperation{}) && plan.PlanHash != "" {
-			return nil
-		}
-		if requestID == "" || operation.RequestID != requestID || plan.PlanHash == "" && operation.Kind != "prepare" {
+		if (operation != (contracts.NativeNetworkCaptureOperation{}) || plan.PlanHash == "") &&
+			(requestID == "" || operation.RequestID != requestID || plan.PlanHash == "" && operation.Kind != "prepare") {
 			return captureProtocol("NETWORK_CAPTURE_REPLY_OPERATION_MISMATCH")
 		}
 	} else if operation.RequestID != requestID || operation.Kind != kind {
@@ -101,18 +110,47 @@ func captureResult(r contracts.NativeNetworkCaptureResult, plan providers.Networ
 	}
 	if r.State == "closed" {
 		proof := r.AdmissionProof
+		facts, nativePlan := r.IosPacketTunnel, plan.IOSPacketTunnelPlan
 		if proof == nil || proof.Generation != plan.Owner.Generation || proof.PlanHash != r.PlanHash ||
-			r.IosPacketTunnel.ConfigurationRestoredHash != plan.IOSPacketTunnelPlan.ConfigurationBaselineHash {
+			!r.TunClosed || !r.ProducersRetired || facts.PacketPumpState != "retired" || facts.CarrierState != "closed" ||
+			facts.OSStatusObservedAt == "" || facts.ConfigurationObservedAt == "" || facts.ConfigurationRestored || facts.ConfigurationRestoredHash != "" {
 			return captureProtocol("NETWORK_CAPTURE_REPLY_ADMISSION_INVALID")
+		}
+		// Capture Stop retires traffic while the independent Session owns its
+		// configuration. Only configuration-restore can prove final restoration.
+		lease := facts.ConfigurationLease
+		if lease.LeaseID != plan.Owner.NetworkSessionID || lease.LeaseID != nativePlan.ConfigurationLeaseID ||
+			lease.NetworkSessionID != plan.Owner.NetworkSessionID || lease.ConfigurationID != nativePlan.SourceIdentity.ConfigurationID ||
+			lease.BaselineHash != nativePlan.ConfigurationBaselineHash || lease.ConfigurationHash == "" || lease.ObservedAt == "" {
+			return captureProtocol("IOS_CAPTURE_CONFIGURATION_LEASE_INVALID")
+		}
+		switch lease.State {
+		case "retained-inactive":
+			if facts.SystemVPNStatus != "disconnected" || facts.ConfigurationPresence != "present" {
+				return captureProtocol("IOS_CAPTURE_CONFIGURATION_LEASE_INVALID")
+			}
+		case "not-acquired":
+			if lease.ConfigurationHash != nativePlan.ConfigurationBaselineHash ||
+				!((facts.SystemVPNStatus == "disconnected" && facts.ConfigurationPresence == "present") ||
+					(facts.SystemVPNStatus == "invalid" && facts.ConfigurationPresence == "absent")) {
+				return captureProtocol("IOS_CAPTURE_CONFIGURATION_LEASE_INVALID")
+			}
+		default:
+			return captureProtocol("IOS_CAPTURE_CONFIGURATION_LEASE_INVALID")
 		}
 		switch proof.Basis {
 		case "fenced_before_admission", "admitted_producers_drained":
-			if proof.StopRequestID == "" || operation.Kind == "stop" && (operation.State != "completed" || operation.RequestID != proof.StopRequestID) {
+			if proof.StopRequestID == "" || operation.Kind == "stop" && (operation.State != "completed" || operation.RequestID != proof.StopRequestID) ||
+				(proof.Basis == "fenced_before_admission") != (facts.ProviderRunID == "") {
 				return captureProtocol("NETWORK_CAPTURE_REPLY_ADMISSION_INVALID")
 			}
-		case "source_terminated_and_generation_fenced":
-			if proof.SourceTermination == nil || contracts.Validate("CaptureSourceTerminationProof", proof.SourceTermination) != nil {
-				return captureProtocol("NETWORK_CAPTURE_REPLY_ADMISSION_INVALID")
+		case "ios_packet_source_retired_and_generation_fenced":
+			proof := proof.IosSourceRetirement
+			if proof == nil || contracts.Validate("IOSPacketSourceRetirementProof", proof) != nil ||
+				proof.OriginalPreparationID != plan.Owner.PreparationID || proof.SourceResourceID != plan.Owner.CaptureID+":vpn" ||
+				proof.ProviderRunID != facts.ProviderRunID ||
+				operation.Kind == "source_retirement" && proof.RequestID != operation.RequestID {
+				return captureProtocol("NETWORK_CAPTURE_REPLY_SOURCE_PROOF_INVALID")
 			}
 		default:
 			return captureProtocol("NETWORK_CAPTURE_REPLY_ADMISSION_INVALID")
@@ -154,7 +192,7 @@ func (p *Provider) NetworkCaptureStart(ctx context.Context, d contracts.Device, 
 	return p.captureMutation(ctx, d, plan, q, "start")
 }
 func (p *Provider) NetworkCaptureStop(ctx context.Context, d contracts.Device, plan providers.NetworkCapturePlan, q contracts.NativeNetworkCaptureStopRequest) (r contracts.NativeNetworkCaptureResult, err error) {
-	if err = capturePlanRequest(plan, q.Owner, q.PlanHash); err != nil {
+	if err = captureOwnedPlan(plan, q.Owner, q.PlanHash); err != nil {
 		return r, err
 	}
 	if contracts.Validate("NativeNetworkCaptureStopRequest", q) != nil {
@@ -182,34 +220,41 @@ func (p *Provider) NetworkCaptureEvents(ctx context.Context, d contracts.Device,
 	if err = p.captureCall(ctx, d, q.Owner, "events", q, &r); err != nil {
 		return r, err
 	}
-	after, _ := strconv.ParseInt(q.After, 10, 64)
+	return r, validateCaptureEvents(q.Owner, q.After, q.Limit, r)
+}
+
+func validateCaptureEvents(owner contracts.NativeNetworkCaptureOwner, afterValue string, limit int64, r contracts.NativeNetworkCaptureEventsResult) error {
+	after, _ := strconv.ParseInt(afterValue, 10, 64)
 	high, highErr := strconv.ParseInt(r.EventHighWatermark, 10, 64)
-	if contracts.Validate("NativeNetworkCaptureEventsResult", r) != nil || r.Owner != q.Owner || highErr != nil || high < after || int64(len(r.Events)) > q.Limit {
-		return r, captureProtocol("NETWORK_CAPTURE_EVENT_PAGE_INVALID")
+	if contracts.Validate("NativeNetworkCaptureEventsResult", r) != nil || r.Owner != owner || highErr != nil || high < after || int64(len(r.Events)) > limit {
+		return captureProtocol("NETWORK_CAPTURE_EVENT_PAGE_INVALID")
 	}
 	previous := after
 	for _, event := range r.Events {
 		sequence, err := strconv.ParseInt(event.Sequence, 10, 64)
 		hash := sha256.Sum256([]byte(event.EventJson))
 		if err != nil || previous == 1<<63-1 || sequence != previous+1 || sequence > high || hex.EncodeToString(hash[:]) != event.Sha256 {
-			return r, captureProtocol("NETWORK_CAPTURE_EVENT_SEQUENCE_INVALID")
+			return captureProtocol("NETWORK_CAPTURE_EVENT_SEQUENCE_INVALID")
 		}
 		previous = sequence
 	}
 	if r.NextAfter != strconv.FormatInt(previous, 10) || previous == after && high > after {
-		return r, captureProtocol("NETWORK_CAPTURE_EVENT_PAGE_INVALID")
+		return captureProtocol("NETWORK_CAPTURE_EVENT_PAGE_INVALID")
 	}
-	return r, nil
+	return nil
 }
 
 func (p *Provider) NetworkCaptureRouting(ctx context.Context, d contracts.Device, q contracts.NativeNetworkCaptureRoutingRequest) (r contracts.NativeNetworkCaptureRoutingResult, err error) {
-	if q.Platform != "ios" || q.DeviceID != d.DeviceID || q.PreparationID != d.PreparationID ||
+	if q.Platform != "ios" || q.DeviceID != d.DeviceID ||
 		contracts.Validate("NativeNetworkCaptureRoutingRequest", q) != nil {
 		return r, captureProtocol("NETWORK_CAPTURE_ROUTING_OWNER_MISMATCH")
 	}
 	agent, err := p.captureAgent(ctx, d)
 	if err != nil {
 		return r, err
+	}
+	if q.PreparationID != agent.ConfigurationPreparationID {
+		return r, captureProtocol("IOS_PACKET_SOURCE_CONTROLLER_MISMATCH")
 	}
 	if err = agent.Call(ctx, "network-capture/routing", q, &r); err != nil {
 		return r, err
@@ -247,33 +292,4 @@ func (p *Provider) captureSourceController(ctx context.Context, d contracts.Devi
 		return err
 	}
 	return agent.Call(ctx, "network-capture/"+method, q, result)
-}
-func (p *Provider) NetworkCaptureSourceFence(ctx context.Context, d contracts.Device, plan providers.NetworkCapturePlan, q contracts.NativeNetworkCaptureSourceFenceRequest, admit func() error) (r contracts.NativeNetworkCaptureSourceFenceResult, err error) {
-	if contracts.Validate("NativeNetworkCaptureSourceFenceRequest", q) != nil || d.DeviceID != q.Owner.DeviceID {
-		return r, captureProtocol("NATIVE_REQUEST_SHAPE_INVALID")
-	}
-	if err = capturePlanRequest(plan, q.Owner, q.PlanHash); err != nil {
-		return r, err
-	}
-	if err = p.captureSourceController(ctx, d, q.ControllerPreparationID, "fence", q, &r, admit); err != nil {
-		return r, err
-	}
-	if contracts.Validate("NativeNetworkCaptureSourceFenceResult", r) != nil || r.Owner != q.Owner || r.PlanHash != q.PlanHash ||
-		r.StopRequestID != q.StopRequestID || r.ControllerPreparationID != q.ControllerPreparationID ||
-		r.Operation.RequestID != q.RequestID || r.Operation.Kind != "source_fence" || r.Operation.State != "completed" {
-		return r, captureProtocol("NETWORK_CAPTURE_SOURCE_FENCE_INVALID")
-	}
-	return r, nil
-}
-func (p *Provider) NetworkCaptureSourceRetirement(ctx context.Context, d contracts.Device, plan providers.NetworkCapturePlan, q contracts.NativeNetworkCaptureSourceRetirementRequest, admit func() error) (r contracts.NativeNetworkCaptureResult, err error) {
-	if contracts.Validate("NativeNetworkCaptureSourceRetirementRequest", q) != nil || q.RequestID != q.SourceTermination.RequestID || d.DeviceID != q.Owner.DeviceID {
-		return r, captureProtocol("NATIVE_REQUEST_SHAPE_INVALID")
-	}
-	if err = capturePlanRequest(plan, q.Owner, q.PlanHash); err != nil {
-		return r, err
-	}
-	if err = p.captureSourceController(ctx, d, q.ControllerPreparationID, "retire-source", q, &r, admit); err != nil {
-		return r, err
-	}
-	return r, captureResult(r, plan, q.RequestID, "source_retirement")
 }

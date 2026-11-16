@@ -122,7 +122,7 @@ func (n *Netplane) verifyTCPHostReceipt(ctx context.Context, workspace string, r
 	if contracts.DecodeJSON(body, &receipt) != nil {
 		return nil, errors.New("NETWORK_TCP_HOST_REFERENCE_INVALID")
 	}
-	if !requiredJSONFields(body, "wireReadErrors", "http1ReadInterruptWireErrors") {
+	if !requiredJSONFields(body, "wireReadErrors", "http1ReadInterruptWireErrors", "tlsHandshakeComplete", "tlsRecordBoundaries", "decodedRequests", "cancelled") {
 		return nil, errors.New("NETWORK_TCP_HOST_REFERENCE_INVALID")
 	}
 	wireProducer := tcpHostStreamProducer

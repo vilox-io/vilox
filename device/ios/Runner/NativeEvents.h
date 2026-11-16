@@ -24,6 +24,12 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
                                      bindingIndices:(NSIndexSet * _Nullable (^)(NSDictionary *, NSError **))bindingIndices
                                             current:(BOOL (^)(NSError **))current error:(NSError **)error;
 + (nullable NSDictionary *)candidateForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error;
+// A scroll read plan over complete standard B/A structure. It selects only
+// the visibility domain; all global selector occurrences remain observable.
++ (nullable NSDictionary *)actionSampleForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields
+                                     bindingIndices:(NSIndexSet * _Nullable (^)(NSDictionary *, NSError **))bindingIndices
+                                     visibilityPlan:(NSDictionary * _Nullable (^)(NSDictionary *, NSError **))visibilityPlan
+                                            current:(BOOL (^)(NSError **))current error:(NSError **)error;
 // One synchronous read: each pure query plan has matches/certain index sets
 // over this capture's frozen nodes. Unknown matches remain in matches.
 // The same planner is called independently on A before publishing the read.
