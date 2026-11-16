@@ -9961,7 +9961,7 @@
       "supersededForCurrentProgressBy": "currentR29Followup"
     },
     "currentR29Followup": {
-      "updatedAt": "2026-11-16T05:11:55.087490+00:00",
+      "updatedAt": "2026-11-16T05:26:07.840755+00:00",
       "installedRuntimeRemains": "R27 runtime0504/PID24225 verified through formal engine status; G29 source not installed",
       "sourceCheckpoint": {
         "stage": "Stage B original Mac checkpoint operation/journal validation, actual H1 admission-to-initial Flow mapping, guarded typed recording boundary and reference retention implemented; Start/Stop coordinator and coverage consumers pending",
@@ -10031,10 +10031,31 @@
         "control": "connected",
         "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G29/vivo-returned/agent-prepare.result.json",
         "labForms8RunId": "run_6142fad2bbb2caf3fc2ff04b13df9cad",
-        "labForms8Status": "running; no verdict claimed",
-        "bilibiliAllowed": false
+        "labForms8Status": "sealed:7pass/1undetermined;24checks pass/2not_run;70settled_ok/1rejected_before_effect;unknown0;50required closures closed;USB reverse route closed",
+        "bilibiliAllowed": false,
+        "labForms8ParentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G29/vivo-returned/lab-forms8-parent-review.json",
+        "otherLabRunId": "run_153bc5e681a4bf497c7207ed89bdc881",
+        "otherLabStatus": "sealed:35/35pass;118checks pass;273settled_ok;120critical/196required closures closed;reverse route closed",
+        "otherLabParentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G29/vivo-returned/lab-other-parent-review.json",
+        "labCoreAggregate": {
+          "cases": 43,
+          "pass": 42,
+          "undetermined": 1,
+          "checksPass": 142,
+          "checksNotRun": 2,
+          "nativeSettledOK": 343,
+          "nativeRejectedBeforeEffect": 1,
+          "nativeUnknown": 0,
+          "criticalClosuresClosed": 147,
+          "requiredClosuresClosed": 246,
+          "allOwnRoutesClosed": true,
+          "evidenceIssues": 0,
+          "runtime": "installed R27; current G29 source not runtime accepted"
+        },
+        "currentFailure": "Login correct-password next submit scrollUntil returned TARGET_NOT_STABLE/not_applied in441ms with45965ms remaining. Actual subbranch not proven; source has post-admit guard gap but native result lacks original phase/preflight/mutation/contact facts. No input replay or weakened checks.",
+        "failureRootReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G29/vivo-returned/target-not-stable-root-review.md"
       }
     }
   },
-  "updatedAt": "2026-11-16T05:11:55.087490+00:00"
+  "updatedAt": "2026-11-16T05:26:07.840755+00:00"
 }
