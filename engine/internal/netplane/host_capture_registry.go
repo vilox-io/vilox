@@ -614,3 +614,56 @@ func (n *Netplane) rejectHostCaptureUnstarted(ctx context.Context, previous, dis
 	}
 	return n.DB.Batch(ctx, docs, "network.host_capture_not_dispatched", previous.ID, evidence)
 }
+
+// Clear only the host scheduling slot after a positive failed-and-released
+// observation. The original descriptor, failed writer and native running fact
+// remain durable; this transaction creates no successful release proof.
+func (n *Netplane) commitHostCaptureKnownFailedCheckpoint(ctx context.Context, r *hostCaptureRecord, failed hostCaptureCheckpointControlReceipt) error {
+	n.hostCaptureRegistryMu.Lock()
+	defer n.hostCaptureRegistryMu.Unlock()
+	var current hostCaptureRecord
+	revision, err := n.DB.GetInWorkspace(ctx, "host_capture", r.ID, r.WorkspaceID, &current)
+	if err != nil {
+		return err
+	}
+	if current.State != "active" || current.Pending != "checkpoint-release" || current.ConfigureOperation == nil || r.ConfigureOperation == nil || captureHash(*current.ConfigureOperation) != captureHash(*r.ConfigureOperation) || current.OperationRequest == nil || captureHash(*current.OperationRequest) != captureHash(failed.Request) || current.SourceOperationID != r.SourceOperationID || current.Configuration.Generation != r.Configuration.Generation || current.Registry != r.Registry {
+		return errors.New("HOST_CAPTURE_OPERATION_OWNER_CHANGED")
+	}
+	lease, lr, err := n.hostCaptureLease(ctx, current)
+	if err != nil {
+		return err
+	}
+	if lease.State != "active" {
+		return errors.New("HOST_CAPTURE_CHECKPOINT_LEASE_CHANGED")
+	}
+	id := hostCaptureCheckpointOperationID(r, failed.Request.Checkpoint.CheckpointID, failed.Request.Action)
+	var pending hostCaptureCheckpointControlReceipt
+	receiptRevision, err := n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", id, r.WorkspaceID, &pending)
+	if err != nil {
+		return err
+	}
+	if pending.Outcome != "pending" || pending.Operation.ID != failed.Operation.ID || captureHash(pending.Request) != captureHash(failed.Request) {
+		return errors.New("HOST_CAPTURE_CHECKPOINT_ORIGINAL_INTENT_CHANGED")
+	}
+	if err = validateHostCaptureCheckpointControl(hostCaptureLiveReadOwner(r), failed); err != nil {
+		return err
+	}
+	var cursor hostCaptureSourceCursor
+	cursorRevision, err := n.DB.GetInWorkspace(ctx, "host_capture_source_cursor", hostCaptureCursorID(r), r.WorkspaceID, &cursor)
+	if err != nil {
+		return err
+	}
+	if captureHash(cursor) != captureHash(*r.SourceCursor) {
+		return errors.New("HOST_CAPTURE_CHECKPOINT_SOURCE_HISTORY_CHANGED")
+	}
+	r.Pending = ""
+	r.ConfigureStage = failed.WriterReceipt.Stage
+	r.LastResult = &failed.KnownFailure.CurrentStatus
+	r.Registry = failed.KnownFailure.CurrentStatus.Registry
+	return n.DB.Batch(ctx, []store.Doc{
+		{Kind: "host_capture_source_cursor", ID: hostCaptureCursorID(r), Workspace: r.WorkspaceID, Expected: &cursorRevision, ReadOnly: true},
+		{Kind: "host_capture_checkpoint_operation", ID: id, Workspace: r.WorkspaceID, Value: failed, Expected: &receiptRevision},
+		{Kind: "host_capture", ID: r.ID, Workspace: r.WorkspaceID, Value: *r, Expected: &revision},
+		{Kind: "host_capture_lease", ID: r.ID, Workspace: r.WorkspaceID, Value: newHostCaptureLease(*r), Expected: &lr},
+	}, "network.host_capture_operation_known_failed", r.ID, map[string]any{"operationId": failed.Operation.ID, "action": failed.Request.Action, "errorCode": failed.ErrorCode, "registryId": r.Registry.RegistryID})
+}

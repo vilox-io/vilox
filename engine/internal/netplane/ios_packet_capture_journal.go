@@ -165,11 +165,17 @@ func (s *IOSPacketCaptureService) retireCapture(ctx context.Context, workspace, 
 }
 
 func (s *IOSPacketCaptureService) settleNativeCapture(ctx context.Context, r iosPacketCaptureRecord) (iosPacketCaptureRecord, error) {
+	if r.SourceRetirement != nil {
+		if !iosPacketSourceRetirementComplete(r) {
+			return r, errors.New("IOS_PACKET_SOURCE_RETIREMENT_UNCONFIRMED")
+		}
+		return r, nil
+	}
 	if iosPacketPreflightNotAdmitted(r) {
 		// A fully closed original Runner process chain is an independent source
 		// terminal fact. It needs no response from that now absent endpoint and
 		// does not settle the original observation or its unknown App effects.
-		_, _, closed, err := s.preflightControlSourceClosed(ctx, r)
+		_, _, closed, err := s.controlSourceClosed(ctx, r)
 		if err != nil || closed {
 			return r, err
 		}
@@ -278,7 +284,7 @@ func (s *IOSPacketCaptureService) checkPreflightConfigurationNotAdmitted(ctx con
 	return nil
 }
 
-func (s *IOSPacketCaptureService) preflightControlSourceClosed(ctx context.Context, r iosPacketCaptureRecord) ([]store.Doc, []string, bool, error) {
+func (s *IOSPacketCaptureService) controlSourceClosed(ctx context.Context, r iosPacketCaptureRecord) ([]store.Doc, []string, bool, error) {
 	var prep contracts.PreparationRecord
 	pr, err := s.n.DB.GetInWorkspace(ctx, "preparation", r.Plan.Owner.PreparationID, r.WorkspaceID, &prep)
 	if err != nil {
@@ -366,7 +372,7 @@ func (s *IOSPacketCaptureService) retireCaptureSlot(ctx context.Context, r iosPa
 		if err := s.checkPreflightConfigurationNotAdmitted(persist, r); err != nil {
 			return err
 		}
-		sourceGuards, sourceProofs, sourceClosed, err := s.preflightControlSourceClosed(persist, r)
+		sourceGuards, sourceProofs, sourceClosed, err := s.controlSourceClosed(persist, r)
 		if err != nil {
 			return err
 		}
@@ -401,7 +407,7 @@ func (s *IOSPacketCaptureService) retireCaptureSlot(ctx context.Context, r iosPa
 			store.Doc{Kind: "closure", ID: hostClosure.ResourceID, Workspace: workspace, Expected: &hostRevision, ReadOnly: true})
 		proofs = append(proofs, hostClosure.ProofRef)
 	}
-	r.Closed, r.ProofRef = true, "ios-packet-vpn-retired:"+id+":"+captureHash([]any{r.Plan.Owner, r.Plan.PlanHash, r.Result, r.EventAfter, proofs})
+	r.Closed, r.ProofRef = true, "ios-packet-vpn-retired:"+id+":"+captureHash([]any{r.Plan.Owner, r.Plan.PlanHash, r.Result, r.EventAfter, r.SourceRetirement, proofs})
 	if iosPacketPreflightNotAdmitted(r) {
 		r.ProofRef = "ios-packet-preflight-retired:" + id + ":" + captureHash([]any{basis, r.Plan.Owner, r.ObservationRequestID, r.ObservationResult, r.ObservationPending, r.ErrorCode, proofs})
 		resource.Reason = "native capture/configuration mutation not admitted; original foreground and observation outcomes remain unchanged"

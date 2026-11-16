@@ -132,8 +132,9 @@ struct PacketCaptureRecord: Codable {
   var configurationAppliedHash: String?
   var error: String?
   var generationFenced: Bool = false
-  var sourceFence: NativeNetworkCaptureSourceFenceRequest?
-  var sourceTermination: CaptureSourceTerminationProof?
+  var sourceFence: NativeIOSPacketSourceFenceRequest?
+  var sourceFrontierJson: String?
+  var sourceTermination: IOSPacketSourceRetirementProof?
   var closureStopRequestId: String?
   var configurationPresence: String = "unknown"
   var configurationObservedAt: String?
@@ -176,8 +177,8 @@ struct PacketCaptureRecord: Codable {
     }
     if state == "closed", let sourceTermination {
       var proof: [String: Any] = ["generation": owner.generation, "planHash": planHash,
-        "basis": "source_terminated_and_generation_fenced", "sourceTermination": try jsonObject(PacketCapture.bytes(sourceTermination))]
-      if let stopRequestId = sourceFence?.stopRequestId { proof["stopRequestId"] = stopRequestId }
+        "basis": "ios_packet_source_retired_and_generation_fenced", "iosSourceRetirement": try jsonObject(PacketCapture.bytes(sourceTermination))]
+      if let stopRequestId = sourceFence?.hostStopRequestId { proof["stopRequestId"] = stopRequestId }
       value["admissionProof"] = proof
     }
     if let error { value["error"] = error }

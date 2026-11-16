@@ -70,7 +70,7 @@ func (p *Provider) VerifyNetworkCaptureSource(ctx context.Context, d contracts.D
 	}
 	delivery := identity.IOSPacketTunnel.Delivery
 	result, err := p.NetworkCaptureRouting(ctx, d, contracts.NativeNetworkCaptureRoutingRequest{
-		ProtocolVersion: "2.0.0", DeviceID: d.DeviceID, PreparationID: d.PreparationID, Platform: "ios", ObservationKind: "source-identity",
+		ProtocolVersion: "2.0.0", DeviceID: d.DeviceID, PreparationID: providers.BindingString(carrier, "configurationPreparationId"), Platform: "ios", ObservationKind: "source-identity",
 		IosPacketTunnelDeliveryIdentity: delivery,
 	})
 	if err != nil {

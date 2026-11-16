@@ -85,7 +85,7 @@ func (a *Authority) FencePreparationCaptureSource(ctx context.Context, workspace
 	if err != nil {
 		return d, err
 	}
-	if (d.Platform != "harmony" && d.Platform != "android") || d.PreparationID != preparation || d.ConnectionGeneration != generation || generation == "" || d.BootIdentity == "" || d.HoldID != expected.HoldID || d.ActiveInputID != "" && (d.Platform != "harmony" || expected.HoldID == "") {
+	if (d.Platform != "harmony" && d.Platform != "android" && d.Platform != "ios") || d.PreparationID != preparation || d.ConnectionGeneration != generation || generation == "" || d.BootIdentity == "" || d.HoldID != expected.HoldID || d.ActiveInputID != "" && (d.Platform != "harmony" || expected.HoldID == "") {
 		return d, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
 	}
 	if expected.HoldID != "" {

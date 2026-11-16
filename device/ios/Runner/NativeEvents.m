@@ -1895,6 +1895,200 @@ static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray
     return [result copy];
 }
 
+// These two channels can represent an unchanged native rectangle with a double
+// ULP difference. Compare the exact outward physical pixels, never a tolerance.
+static BOOL ViloxSameScopedFrame(NSArray *first, NSArray *last, NSDictionary *geometry) {
+    if (first.count != 4 || last.count != 4) return NO;
+    double width = [geometry[@"width"] doubleValue], height = [geometry[@"height"] doubleValue];
+    if (width <= 0 || height <= 0) return NO;
+    double scale = UIScreen.mainScreen.scale;
+    double scaleX = llround(width * scale) / width, scaleY = llround(height * scale) / height;
+    CGRect a = CGRectMake([first[0] doubleValue], [first[1] doubleValue], [first[2] doubleValue], [first[3] doubleValue]);
+    CGRect b = CGRectMake([last[0] doubleValue], [last[1] doubleValue], [last[2] doubleValue], [last[3] doubleValue]);
+    return floor(CGRectGetMinX(a) * scaleX) == floor(CGRectGetMinX(b) * scaleX) &&
+        floor(CGRectGetMinY(a) * scaleY) == floor(CGRectGetMinY(b) * scaleY) &&
+        ceil(CGRectGetMaxX(a) * scaleX) == ceil(CGRectGetMaxX(b) * scaleX) &&
+        ceil(CGRectGetMaxY(a) * scaleY) == ceil(CGRectGetMaxY(b) * scaleY);
+}
+
+static BOOL ViloxScopedFactsEqual(NSDictionary *first, NSDictionary *last, NSDictionary *geometry, BOOL children) {
+    NSMutableSet *keys = [NSMutableSet setWithArray:first.allKeys];
+    [keys addObjectsFromArray:last.allKeys];
+    [keys minusSet:[NSSet setWithArray:@[@"visible", @"hittable", @"hitPoint", @"activationCandidates"]]];
+    if (!children) [keys removeObject:@"children"];
+    for (NSString *key in keys) {
+        if ([key isEqualToString:@"frame"]) {
+            if (!ViloxSameScopedFrame(first[key], last[key], geometry)) return NO;
+        } else if (first[key] != last[key] && ![first[key] isEqual:last[key]]) return NO;
+    }
+    return YES;
+}
+
+static BOOL ViloxBelowScopedRoot(NSUInteger index, NSUInteger root, NSArray<NSNumber *> *parents) {
+    while (index != NSNotFound) {
+        if (index == root) return YES;
+        index = parents[index].unsignedIntegerValue;
+    }
+    return NO;
+}
+
+// All selection and structural facts come from one complete standard B. The
+// result explicitly selects the complete plan before any V request when this
+// native domain cannot be represented. A failed scoped request never falls back.
+static NSDictionary *ViloxScrollVisibility(XCUIApplication *app, XCUIElementQuery *query,
+    NSArray<NSDictionary *> *before, NSArray *beforeSnapshots, NSArray *children, NSDictionary *geometry,
+    NSSet<NSString *> *fields, NSDictionary *(^planner)(NSDictionary *, NSError **),
+    BOOL (^current)(NSError **), NSError **error) {
+    NSDictionary *completePlan = @{@"scope": @"app"};
+    // Editable values require their original standard B/V/A canonicalization;
+    // do not mix a truncated editable channel into a scoped progress read.
+    for (NSDictionary *node in before) if (ViloxEditableType([node[@"type"] unsignedIntegerValue])) return completePlan;
+    NSDictionary *counts = ViloxIdentityCounts(before);
+    for (NSNumber *count in counts.allValues) if (count.unsignedIntegerValue != 1) return completePlan;
+    NSDictionary *plan = planner(ViloxCandidatePlanInput(before, children, geometry), error);
+    if (!plan) return nil;
+    if ([plan[@"scope"] isEqual:@"app"]) return completePlan;
+    NSNumber *regionValue = plan[@"region"];
+    NSIndexSet *predicates = plan[@"predicateMatches"];
+    if (![plan[@"scope"] isEqual:@"scroll"] || ![regionValue isKindOfClass:NSNumber.class] ||
+        ![predicates isKindOfClass:NSIndexSet.class] || regionValue.unsignedIntegerValue >= before.count ||
+        (predicates.count && predicates.lastIndex >= before.count)) {
+        ViloxCaptureReject(error, @"XCTest scroll visibility plan invalid"); return nil;
+    }
+    NSUInteger region = regionValue.unsignedIntegerValue;
+    NSMutableArray<NSNumber *> *parents = [NSMutableArray new], *depths = [NSMutableArray new];
+    for (NSUInteger index = 0; index < before.count; index++) { [parents addObject:@(NSNotFound)]; [depths addObject:@0]; }
+    for (NSUInteger index = 0; index < before.count; index++) {
+        for (NSNumber *childValue in children[index]) {
+            NSUInteger child = childValue.unsignedIntegerValue;
+            if (child <= index || child >= before.count || parents[child].unsignedIntegerValue != NSNotFound) {
+                ViloxCaptureReject(error, @"XCTest scroll standard structure invalid"); return nil;
+            }
+            parents[child] = @(index); depths[child] = @(depths[index].unsignedIntegerValue + 1);
+        }
+    }
+    NSUInteger stemDepth = depths[region].unsignedIntegerValue;
+    for (NSUInteger index = predicates.firstIndex; index != NSNotFound; index = [predicates indexGreaterThanIndex:index])
+        stemDepth = MAX(stemDepth, depths[index].unsignedIntegerValue);
+    // A root region has no smaller visibility domain than the complete App.
+    if (stemDepth == 0 || stemDepth >= 64) return completePlan;
+    NSMutableIndexSet *needed = [NSMutableIndexSet new];
+    NSMutableArray<NSNumber *> *subtrees = [NSMutableArray arrayWithObject:@(region)];
+    for (NSUInteger index = 0; index < before.count; index++) {
+        if ([before[index][@"type"] unsignedIntegerValue] == XCUIElementTypeKeyboard &&
+            !ViloxBelowScopedRoot(index, region, parents)) [subtrees addObject:@(index)];
+    }
+    for (NSUInteger index = 0; index < before.count; index++) {
+        BOOL included = depths[index].unsignedIntegerValue <= stemDepth;
+        for (NSNumber *root in subtrees) included |= ViloxBelowScopedRoot(index, root.unsignedIntegerValue, parents);
+        if (included || [predicates containsIndex:index]) [needed addIndex:index];
+    }
+    if (needed.count == before.count) return completePlan;
+    // Keep the original complete visibility request's depth domain. Do not
+    // claim a complete selected subtree after truncating required descendants.
+    for (NSUInteger index = needed.firstIndex; index != NSNotFound; index = [needed indexGreaterThanIndex:index])
+        if (depths[index].unsignedIntegerValue >= 64) return completePlan;
+    id rootElement = [(id)beforeSnapshots[0] accessibilityElement];
+    if (!ViloxHasTypedGetter(rootElement, @selector(processIdentifier), @encode(int))) return completePlan;
+    int rootPID = [rootElement processIdentifier];
+    NSMutableDictionary<NSString *, NSNumber *> *indices = [NSMutableDictionary new];
+    NSMutableArray *elements = [NSMutableArray new];
+    for (NSUInteger index = 0; index < before.count; index++) {
+        id element = [(id)beforeSnapshots[index] accessibilityElement];
+        if (!ViloxHasTypedGetter(element, @selector(processIdentifier), @encode(int)) ||
+            [element processIdentifier] != rootPID || ![ViloxAXIdentity(element) isEqual:before[index][@"identity"]]) return completePlan;
+        indices[before[index][@"identity"]] = @(index);
+        [elements addObject:element];
+    }
+    // One shallow App stem supplies every ancestor and context peer. The full
+    // selected subtree is independent, as are keyboards outside that region.
+    NSMutableArray *roots = [NSMutableArray arrayWithObject:@{@"index": @0, @"depth": @(stemDepth)}];
+    for (NSNumber *index in subtrees) [roots addObject:@{@"index": index, @"depth": @(64 - depths[index.unsignedIntegerValue].unsignedIntegerValue)}];
+    for (NSUInteger index = predicates.firstIndex; index != NSNotFound; index = [predicates indexGreaterThanIndex:index]) {
+        BOOL covered = depths[index].unsignedIntegerValue <= stemDepth;
+        for (NSNumber *subtree in subtrees) covered |= ViloxBelowScopedRoot(index, subtree.unsignedIntegerValue, parents);
+        if (!covered) [roots addObject:@{@"index": @(index), @"depth": @0}];
+    }
+    id source = ViloxSnapshotAttributeDataSource(query, rootElement, error);
+    NSDictionary *visibility = source ? ViloxVisibilityAttributes(error) : nil;
+    visibility = visibility ? ViloxCandidateVisibilityAttributes(fields, visibility, error) : nil;
+    if (!visibility) return nil;
+    NSMutableArray *merged = [before mutableCopy], *snapshots = [beforeSnapshots mutableCopy];
+    NSMutableIndexSet *observed = [NSMutableIndexSet new];
+    for (NSDictionary *read in roots) {
+        if (current && !current(error)) return nil;
+        NSUInteger index = [read[@"index"] unsignedIntegerValue], depth = [read[@"depth"] unsignedIntegerValue];
+        id<XCUIElementSnapshot> root = ViloxVisibleSnapshot(elements[index], visibility, source, app, depth, error);
+        NSMutableArray *parts = [NSMutableArray new], *partChildren = [NSMutableArray new];
+        NSArray *facts = root ? ViloxCaptureFacts(root, visibility, ViloxHierarchyReadiness, parts, partChildren,
+            [NSMutableDictionary new], fields, error) : nil;
+        if (!facts) return nil;
+        if (![facts[0][@"identity"] isEqual:before[index][@"identity"]]) {
+            if (error) *error = ViloxNativeError(@"XCTest scroll visibility root changed", ViloxNativeErrorCodeCaptureChanged);
+            return nil;
+        }
+        for (NSUInteger part = 0; part < facts.count; part++) {
+            NSDictionary *node = facts[part]; NSNumber *mapped = indices[node[@"identity"]];
+            if (!mapped) {
+                if (error) *error = ViloxNativeError(@"XCTest scroll visibility structure changed", ViloxNativeErrorCodeCaptureChanged);
+                return nil;
+            }
+            NSUInteger target = mapped.unsignedIntegerValue;
+            if (![needed containsIndex:target]) continue;
+            // Stem leaves intentionally stop at the region's level. Their
+            // complete children remain frozen by B/A, not invented from V.
+            BOOL fullChildren = index != 0 || depths[target].unsignedIntegerValue < stemDepth;
+            if (!ViloxScopedFactsEqual(before[target], node, geometry, fullChildren) ||
+                ([observed containsIndex:target] && ![merged[target][@"visible"] isEqual:node[@"visible"]])) {
+                if (error) *error = ViloxNativeError(@"XCTest scroll visibility facts changed", ViloxNativeErrorCodeCaptureChanged);
+                return nil;
+            }
+            NSMutableDictionary *combined = [node mutableCopy];
+            combined[@"children"] = before[target][@"children"];
+            merged[target] = [combined copy]; snapshots[target] = parts[part];
+            [observed addIndex:target];
+        }
+    }
+    if (![observed isEqual:needed]) {
+        if (error) *error = ViloxNativeError(@"XCTest scroll visibility domain changed", ViloxNativeErrorCodeCaptureChanged);
+        return nil;
+    }
+    NSLog(@"Vilox native diagnostic: event=scroll_visibility_plan requestId=%@ scope=scroll node_count=%lu visible_count=%lu roots=%lu stem_depth=%lu",
+        NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"", (unsigned long)before.count,
+        (unsigned long)needed.count, (unsigned long)roots.count, (unsigned long)stemDepth);
+    return @{@"scope": @"scroll", @"facts": [merged copy], @"snapshots": [snapshots copy], @"before": before,
+        @"children": children, @"plan": plan, @"needed": needed, @"source": source};
+}
+
+static BOOL ViloxScrollVisibilityBookend(NSDictionary *scoped, NSArray *after, NSArray *children,
+    NSDictionary *geometry, NSDictionary *(^planner)(NSDictionary *, NSError **), NSError **error) {
+    NSArray *before = scoped[@"before"];
+    if (before.count != after.count || ![scoped[@"children"] isEqual:children]) {
+        if (error) *error = ViloxNativeError(@"XCTest scroll query structure changed", ViloxNativeErrorCodeCaptureChanged);
+        return NO;
+    }
+    NSDictionary *plan = planner(ViloxCandidatePlanInput(after, children, geometry), error);
+    if (!plan) return NO;
+    if (![scoped[@"plan"] isEqual:plan]) {
+        if (error) *error = ViloxNativeError(@"XCTest scroll query occurrences changed", ViloxNativeErrorCodeCaptureChanged);
+        return NO;
+    }
+    NSIndexSet *needed = scoped[@"needed"];
+    for (NSUInteger index = 0; index < before.count; index++) {
+        for (NSString *key in @[@"identity", @"type", @"id", @"children"]) {
+            if (![before[index][key] isEqual:after[index][key]]) {
+                if (error) *error = ViloxNativeError(@"XCTest scroll standard structure changed", ViloxNativeErrorCodeCaptureChanged);
+                return NO;
+            }
+        }
+        if ([needed containsIndex:index] && !ViloxScopedFactsEqual(before[index], after[index], geometry, YES)) {
+            if (error) *error = ViloxNativeError(@"XCTest scroll standard facts changed", ViloxNativeErrorCodeCaptureChanged);
+            return NO;
+        }
+    }
+    return YES;
+}
+
 // Both bookends inspect the retained target. A changed target can be sampled
 // again before any record; an unreadable snapshot supplies no such evidence.
 static BOOL ViloxValidateScrollTarget(id<XCUIElementSnapshot> target,
@@ -2095,26 +2289,33 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
     }
 }
 + (NSDictionary *)candidateForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error {
-    return [self sampleForApplication:app fields:fields bindTargets:NO matchingIndices:nil bindingIndices:nil current:nil error:error];
+    return [self sampleForApplication:app fields:fields bindTargets:NO matchingIndices:nil bindingIndices:nil visibilityPlan:nil current:nil error:error];
 }
 + (NSDictionary *)candidateForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields
                          matchingIndices:(NSArray<NSDictionary<NSString *, NSIndexSet *> *> *(^)(NSDictionary *, NSError **))matchingIndices
                                  current:(BOOL (^)(NSError **))current error:(NSError **)error {
-    return [self sampleForApplication:app fields:fields bindTargets:NO matchingIndices:matchingIndices bindingIndices:nil current:current error:error];
+    return [self sampleForApplication:app fields:fields bindTargets:NO matchingIndices:matchingIndices bindingIndices:nil visibilityPlan:nil current:current error:error];
 }
 + (NSDictionary *)actionSampleForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error {
-    return [self sampleForApplication:app fields:fields bindTargets:YES matchingIndices:nil bindingIndices:nil current:nil error:error];
+    return [self sampleForApplication:app fields:fields bindTargets:YES matchingIndices:nil bindingIndices:nil visibilityPlan:nil current:nil error:error];
 }
 + (NSDictionary *)actionSampleForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields
                              bindingIndices:(NSIndexSet *(^)(NSDictionary *, NSError **))bindingIndices
                                     current:(BOOL (^)(NSError **))current error:(NSError **)error {
-    return [self sampleForApplication:app fields:fields bindTargets:YES matchingIndices:nil bindingIndices:bindingIndices current:current error:error];
+    return [self sampleForApplication:app fields:fields bindTargets:YES matchingIndices:nil bindingIndices:bindingIndices visibilityPlan:nil current:current error:error];
+}
++ (NSDictionary *)actionSampleForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields
+                             bindingIndices:(NSIndexSet *(^)(NSDictionary *, NSError **))bindingIndices
+                             visibilityPlan:(NSDictionary *(^)(NSDictionary *, NSError **))visibilityPlan
+                                    current:(BOOL (^)(NSError **))current error:(NSError **)error {
+    return [self sampleForApplication:app fields:fields bindTargets:YES matchingIndices:nil bindingIndices:bindingIndices visibilityPlan:visibilityPlan current:current error:error];
 }
 // Selection consumes only the requested facts. AX bindings retain this exact
 // hierarchy; action admission reads a hit point only for each selected target.
 + (NSDictionary *)sampleForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields bindTargets:(BOOL)bindTargets
                       matchingIndices:(NSArray<NSDictionary<NSString *, NSIndexSet *> *> *(^)(NSDictionary *, NSError **))matchingIndices
                        bindingIndices:(NSIndexSet *(^)(NSDictionary *, NSError **))bindingIndices
+                       visibilityPlan:(NSDictionary *(^)(NSDictionary *, NSError **))visibilityPlan
                               current:(BOOL (^)(NSError **))current error:(NSError **)error {
     BOOL includeVisibility = [fields containsObject:@"visible"] || [fields containsObject:@"keyboardVisible"];
     BOOL wantsText = [fields containsObject:@"text"];
@@ -2152,6 +2353,7 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         BOOL keyboardVisible = NO;
         NSUInteger keyboardCount = 0;
         NSArray *queryFacts = nil;
+        NSDictionary *scopedVisibility = nil;
         if (foreground) {
             NSMutableDictionary *beforeFields = [NSMutableDictionary new], *afterFields = [NSMutableDictionary new];
             NSMutableArray *snapshots = [NSMutableArray new], *children = [NSMutableArray new];
@@ -2160,7 +2362,7 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             NSMutableIndexSet *selected = [NSMutableIndexSet new];
             NSMutableArray *selectedElements = [NSMutableArray new];
             id<XCUIElementSnapshot> standard = nil;
-            if (!includeVisibility || wantsText || targeted) {
+            if (!includeVisibility || wantsText || targeted || visibilityPlan) {
                 // Text consumes the standard raw-value bookend. Without visibility,
                 // the standard hierarchy also supplies the actual node facts.
                 ViloxCapturePhase(&timing, "candidate-standard-before-request");
@@ -2206,9 +2408,24 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                         (unsigned long)queries.count, (unsigned long)selected.count);
                 }
             }
+            if (visibilityPlan && includeVisibility && bindingIndices && ![fields containsObject:@"clickable"]) {
+                NSMutableArray *standardSnapshots = [NSMutableArray new], *standardChildren = [NSMutableArray new];
+                NSArray *standardFacts = ViloxCaptureFacts(standard, nil, ViloxHierarchyReadiness,
+                    standardSnapshots, standardChildren, [NSMutableDictionary new], fields, error);
+                if (!standardFacts) return nil;
+                ViloxCapturePhase(&timing, "scroll-visibility");
+                scopedVisibility = ViloxScrollVisibility(app, query, standardFacts, standardSnapshots, standardChildren,
+                    geometry, fields, visibilityPlan, current, error);
+                if (!scopedVisibility) return nil;
+                if ([scopedVisibility[@"scope"] isEqual:@"app"]) scopedVisibility = nil;
+                else {
+                    [snapshots addObjectsFromArray:scopedVisibility[@"snapshots"]];
+                    [children addObjectsFromArray:scopedVisibility[@"children"]];
+                }
+            }
             NSDictionary *visibility = nil;
             id<XCUIElementSnapshot> root = standard;
-            if (includeVisibility && !targeted) {
+            if (includeVisibility && !targeted && !scopedVisibility) {
                 ViloxCapturePhase(&timing, "candidate-visibility-context");
                 id rootElement = nil;
                 NSString *requestedIdentity = nil;
@@ -2246,7 +2463,7 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             ViloxCapturePhase(&timing, "candidate-materialize");
             ViloxHierarchyProjection projection = bindTargets && [fields containsObject:@"clickable"]
                 ? ViloxHierarchyComplete : ViloxHierarchyReadiness;
-            NSArray *facts = targeted ? plannedFacts : root ? ViloxCaptureFacts(root, visibility, projection,
+            NSArray *facts = scopedVisibility ? scopedVisibility[@"facts"] : targeted ? plannedFacts : root ? ViloxCaptureFacts(root, visibility, projection,
                 snapshots, children, [NSMutableDictionary new], fields, error) : nil;
             if (!facts) return nil;
             if (targeted && selected.count) {
@@ -2436,6 +2653,13 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                 if (current && !current(error)) return nil;
                 after = ViloxStandardApplicationSnapshot(app, query, error);
                 if (!after) return nil;
+            }
+            if (scopedVisibility) {
+                ViloxCapturePhase(&timing, "scroll-standard-after-materialize");
+                NSMutableArray *afterSnapshots = [NSMutableArray new], *afterChildren = [NSMutableArray new];
+                NSArray *afterFacts = ViloxCaptureFacts(after, nil, ViloxHierarchyReadiness,
+                    afterSnapshots, afterChildren, [NSMutableDictionary new], fields, error);
+                if (!afterFacts || !ViloxScrollVisibilityBookend(scopedVisibility, afterFacts, afterChildren, geometry, visibilityPlan, error)) return nil;
             }
             if (targeted) {
                 ViloxCapturePhase(&timing, "candidate-query-after-materialize");

@@ -130,6 +130,8 @@ func NewAgentWithDialer(endpoint string, dial func(context.Context, string, stri
 
 func networkCaptureShapes(method string) (request, response string) {
 	switch method {
+	case "network-capture/configuration-restore":
+		return "NativeIOSConfigurationRestoreRequest", "NativeIOSConfigurationRestoreResult"
 	case "network-capture/routing":
 		return "NativeNetworkCaptureRoutingRequest", "NativeNetworkCaptureRoutingResult"
 	case "network-capture/prepare":
@@ -142,10 +144,19 @@ func networkCaptureShapes(method string) (request, response string) {
 		return "NativeNetworkCaptureStatusRequest", "NativeNetworkCaptureResult"
 	case "network-capture/events":
 		return "NativeNetworkCaptureEventsRequest", "NativeNetworkCaptureEventsResult"
+	// Harmony and iOS expose these distinct current canonical source paths.
 	case "network-capture/fence":
 		return "NativeNetworkCaptureSourceFenceRequest", "NativeNetworkCaptureSourceFenceResult"
 	case "network-capture/retire-source":
 		return "NativeNetworkCaptureSourceRetirementRequest", "NativeNetworkCaptureResult"
+	case "network-capture/source-fence":
+		return "NativeIOSPacketSourceFenceRequest", "NativeIOSPacketSourceFenceResult"
+	case "network-capture/source-observe":
+		return "NativeIOSPacketSourceObserveRequest", "NativeIOSPacketSourceObserveResult"
+	case "network-capture/source-events":
+		return "NativeIOSPacketSourceEventsRequest", "NativeNetworkCaptureEventsResult"
+	case "network-capture/source-retirement":
+		return "NativeIOSPacketSourceRetirementRequest", "NativeNetworkCaptureResult"
 	}
 	return "", ""
 }

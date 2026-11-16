@@ -137,6 +137,9 @@ func (s *Store) protected(ctx context.Context, workspace string, now time.Time) 
 	if err := s.protectAndroidSourceRetirement(ctx, workspace, protected); err != nil {
 		return nil, err
 	}
+	if err := s.protectIOSPacketSourceRetirement(ctx, workspace, protected); err != nil {
+		return nil, err
+	}
 	if err := s.protectTransportEvidence(ctx, workspace, activeRuns, protected); err != nil {
 		return nil, err
 	}
@@ -668,6 +671,48 @@ func (s *Store) protectAndroidSourceRetirement(ctx context.Context, workspace st
 		if q.ProofRef != "" {
 			protected[q.ProofRef] = true
 		}
+	}
+	return nil
+}
+
+// Independent source closure can continue after its birth Run was sealed. Its
+// exact proofs stay reachable until the source and Session configuration close.
+func (s *Store) protectIOSPacketSourceRetirement(ctx context.Context, workspace string, protected map[string]bool) error {
+	rows, err := s.DB.List(ctx, "ios_packet_capture", workspace)
+	if err != nil {
+		return err
+	}
+	for _, raw := range rows {
+		var record struct {
+			WorkspaceID string           `json:"workspaceId"`
+			Device      contracts.Device `json:"device"`
+			Closed      bool             `json:"closed"`
+			Plan        struct {
+				Owner contracts.NativeNetworkCaptureOwner `json:"Owner"`
+			} `json:"plan"`
+			SourceRetirement *json.RawMessage `json:"sourceRetirement"`
+		}
+		if err := contracts.DecodeJSON(raw, &record); err != nil {
+			return err
+		}
+		if record.SourceRetirement == nil {
+			continue
+		}
+		var session contracts.NetworkSession
+		if _, err := s.DB.GetInWorkspace(ctx, "network_session", record.Plan.Owner.NetworkSessionID, workspace, &session); err != nil {
+			return err
+		}
+		if record.WorkspaceID != workspace || record.Plan.Owner.DeviceID != record.Device.DeviceID || session.DeviceID != record.Device.DeviceID {
+			return errors.New("IOS_PACKET_SOURCE_RETENTION_OWNER_CHANGED")
+		}
+		if record.Closed && session.State == "ended" {
+			continue
+		}
+		var proof any
+		if err := json.Unmarshal(*record.SourceRetirement, &proof); err != nil {
+			return err
+		}
+		findRefs(proof, protected)
 	}
 	return nil
 }

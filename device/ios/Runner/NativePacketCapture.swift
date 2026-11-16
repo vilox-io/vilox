@@ -28,8 +28,10 @@ final class NativePacketCapture {
     case "stop": return "NativeNetworkCaptureStopRequest"
     case "status": return "NativeNetworkCaptureStatusRequest"
     case "events": return "NativeNetworkCaptureEventsRequest"
-    case "source-fence": return "NativeNetworkCaptureSourceFenceRequest"
-    case "source-retirement": return "NativeNetworkCaptureSourceRetirementRequest"
+    case "source-fence": return "NativeIOSPacketSourceFenceRequest"
+    case "source-observe": return "NativeIOSPacketSourceObserveRequest"
+    case "source-events": return "NativeIOSPacketSourceEventsRequest"
+    case "source-retirement": return "NativeIOSPacketSourceRetirementRequest"
     default: return nil
     }
   }
@@ -39,8 +41,8 @@ final class NativePacketCapture {
     let data = try jsonBytes(params)
     if method == "configuration-restore" {
       let request = try JSONDecoder().decode(NativeIOSConfigurationRestoreRequest.self, from: data)
-      guard request.deviceId == deviceId, request.preparationId == preparationId,
-            request.leaseId == request.networkSessionId else { throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_LEASE_IDENTITY_CHANGED") }
+      guard request.deviceId == deviceId, request.controllerPreparationId == preparationId,
+            (request.queryOnly || request.preparationId == preparationId), request.leaseId == request.networkSessionId else { throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_LEASE_IDENTITY_CHANGED") }
       let admitted = try journal.admitConfigurationRestore(request)
       guard admitted else { completion(.success(try journal.configurationRestoreResult(request))); return }
       let handoff = PacketCaptureHandoff(id: request.requestId, kind: "configuration-restore", captureKey: nil,
@@ -151,19 +153,42 @@ final class NativePacketCapture {
         "eventHighWatermark": String(record.events.count), "events": events, "nextAfter": String(selected.last?.sequence ?? after)]))
       return
     }
-    if method == "source-fence" || method == "source-retirement" {
+    if method.hasPrefix("source-") {
       let owner = try JSONDecoder().decode(NativeNetworkCaptureOwner.self, from: jsonBytes(params["owner"]!))
-      guard owner.deviceId == deviceId, params["controllerPreparationId"] as? String == preparationId else {
+      let identity = try JSONDecoder().decode(IOSPacketTunnelSourceIdentity.self, from: jsonBytes(params["sourceIdentity"]!))
+      guard owner.deviceId == deviceId, params["controllerPreparationId"] as? String == preparationId,
+            let planHash = params["planHash"] as? String else {
         throw ViloxError.invalid("IOS_PACKET_CONTROLLER_PREPARATION_CHANGED")
       }
       let key = try PacketCapture.ownerKey(owner)
-      if method == "source-retirement" {
-        let request = try JSONDecoder().decode(NativeNetworkCaptureSourceRetirementRequest.self, from: data)
-        let record = try journal.retireSource(request)
-        completion(.success(try record.result(requestId: request.requestId, journalOnly: true)))
-        return
+      let original = try journal.sourceRecord(owner: owner, planHash: planHash, identity: identity)
+      if method == "source-observe" {
+        let request = try JSONDecoder().decode(NativeIOSPacketSourceObserveRequest.self, from: data)
+        var capture = try original.result(requestId: request.requestId, journalOnly: false)
+        if let facts = try journal.foregroundFacts(request.requestId) { capture["iosForegroundHandoff"] = facts }
+        var value: [String: Any] = ["protocolVersion": "2.0.0", "owner": try jsonObject(PacketCapture.bytes(owner)),
+          "planHash": planHash, "controllerPreparationId": preparationId, "sourceIdentity": try jsonObject(PacketCapture.bytes(identity)),
+          "requestId": request.requestId, "capture": capture]
+        if original.sourceFence != nil { value["fence"] = try journal.fenceResult(key) }
+        completion(.success(value)); return
       }
-      let request = try JSONDecoder().decode(NativeNetworkCaptureSourceFenceRequest.self, from: data)
+      if method == "source-events" {
+        let request = try JSONDecoder().decode(NativeIOSPacketSourceEventsRequest.self, from: data)
+        guard let after = Int(request.after), after >= 0 else { throw ViloxError.invalid("IOS_PACKET_EVENT_WATERMARK_INVALID") }
+        let selected = original.events.filter { $0.sequence > after }.prefix(Int(request.limit))
+        let events: [[String: Any]] = try selected.map { event in
+          let bytes = try PacketCapture.bytes(event)
+          return ["sequence": String(event.sequence), "eventJson": String(decoding: bytes, as: UTF8.self), "sha256": PacketCapture.sha256(bytes)]
+        }
+        completion(.success(["protocolVersion": "2.0.0", "owner": try jsonObject(PacketCapture.bytes(owner)),
+          "eventHighWatermark": String(original.events.count), "events": events, "nextAfter": String(selected.last?.sequence ?? after)])); return
+      }
+      if method == "source-retirement" {
+        let request = try JSONDecoder().decode(NativeIOSPacketSourceRetirementRequest.self, from: data)
+        let record = try journal.retireSource(request)
+        completion(.success(try record.result(requestId: request.requestId, journalOnly: true))); return
+      }
+      let request = try JSONDecoder().decode(NativeIOSPacketSourceFenceRequest.self, from: data)
       guard try journal.admitFence(request) else { completion(.success(try journal.fenceResult(key))); return }
       let handoff = PacketCaptureHandoff(id: request.requestId, kind: "source_fence", captureKey: key, requestId: request.requestId, routingRequest: nil)
       try journal.enqueue(handoff)
@@ -235,7 +260,7 @@ final class NativePacketCapture {
                   do {
                     if let error { throw error }
                     var final = value
-                    if handoff.kind != "source_fence", let facts = try self.journal.foregroundFacts(handoff.id) { final["iosForegroundHandoff"] = facts }
+                    if let facts = try self.journal.foregroundFacts(handoff.id) { final["iosForegroundHandoff"] = facts }
                     if let request = handoff.configurationRestoreRequest {
                       try self.journal.updateLease(request.leaseId) { lease in
                         lease.restoreResult = try JSONDecoder().decode(JSONValue.self, from: jsonBytes(final))

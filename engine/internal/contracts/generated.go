@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "3a402c46c57e083b3fedfc97fb3bb9bd65344ab2c25280d488ce13fd1b0cade0"
-const NativeSchemaHash = "dc65d9b31a68f98301c5f0ef58f450cb87f5fbaa830edeb482c139aac048bdf8"
+const SchemaHash = "dfb7d97df8e490049ab19d58a98cb772f1bd128da19cfadc71e046b73b5e1844"
+const NativeSchemaHash = "bc7850b5e1922b4b49f2b758bef8aa8100f97ea4be57c772cfb0d3ce2eb7831d"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -1182,11 +1182,12 @@ type Capability struct {
 	ActSupport      *NativeActSupport `json:"actSupport,omitempty,omitzero"`
 }
 type CaptureAdmissionProof struct {
-	Generation        string                         `json:"generation"`
-	PlanHash          string                         `json:"planHash"`
-	StopRequestID     string                         `json:"stopRequestId,omitempty,omitzero"`
-	Basis             string                         `json:"basis"`
-	SourceTermination *CaptureSourceTerminationProof `json:"sourceTermination,omitempty,omitzero"`
+	Generation          string                          `json:"generation"`
+	PlanHash            string                          `json:"planHash"`
+	StopRequestID       string                          `json:"stopRequestId,omitempty,omitzero"`
+	Basis               string                          `json:"basis"`
+	SourceTermination   *CaptureSourceTerminationProof  `json:"sourceTermination,omitempty,omitzero"`
+	IosSourceRetirement *IOSPacketSourceRetirementProof `json:"iosSourceRetirement,omitempty,omitzero"`
 }
 type CaptureSourceTerminationProof struct {
 	RequestID             string `json:"requestId"`
@@ -2004,6 +2005,38 @@ type IOSNetworkConfiguration struct {
 	RestoreProofRef  string                    `json:"restoreProofRef,omitempty,omitzero"`
 	ErrorCode        string                    `json:"errorCode,omitempty,omitzero"`
 }
+type IOSPacketSourceFrontierInventory struct {
+	Owner              NativeNetworkCaptureOwner          `json:"owner"`
+	PlanHash           string                             `json:"planHash"`
+	SourceIdentity     IOSPacketTunnelSourceIdentity      `json:"sourceIdentity"`
+	FenceRequestID     string                             `json:"fenceRequestId"`
+	HostStopRequestID  string                             `json:"hostStopRequestId,omitempty,omitzero"`
+	EventHighWatermark string                             `json:"eventHighWatermark"`
+	GenerationFenced   bool                               `json:"generationFenced"`
+	Operations         []IOSPacketSourceFrontierOperation `json:"operations"`
+}
+type IOSPacketSourceFrontierOperation struct {
+	RequestID   string `json:"requestId"`
+	Kind        string `json:"kind"`
+	State       string `json:"state"`
+	Fingerprint string `json:"fingerprint"`
+}
+type IOSPacketSourceRetirementProof struct {
+	RequestID                      string   `json:"requestId"`
+	SourceResourceID               string   `json:"sourceResourceId"`
+	OriginalPreparationID          string   `json:"originalPreparationId"`
+	OriginalConnectionGeneration   string   `json:"originalConnectionGeneration"`
+	ControllerPreparationID        string   `json:"controllerPreparationId"`
+	ControllerConnectionGeneration string   `json:"controllerConnectionGeneration"`
+	FenceRequestID                 string   `json:"fenceRequestId"`
+	FenceProofRef                  string   `json:"fenceProofRef"`
+	PacketSourceProofRef           string   `json:"packetSourceProofRef"`
+	FrontierSHA256                 string   `json:"frontierSHA256"`
+	OriginalControlState           string   `json:"originalControlState"`
+	ControlProofRefs               []string `json:"controlProofRefs"`
+	HostCarrierProofRef            string   `json:"hostCarrierProofRef,omitempty,omitzero"`
+	ProviderRunID                  string   `json:"providerRunId,omitempty,omitzero"`
+}
 type IOSPacketTunnelCaptureScope struct {
 	Kind string `json:"kind"`
 }
@@ -2553,15 +2586,16 @@ type NativeIOSConfigurationRestoreOperation struct {
 	State     string `json:"state"`
 }
 type NativeIOSConfigurationRestoreRequest struct {
-	ProtocolVersion  string                        `json:"protocolVersion"`
-	DeviceID         string                        `json:"deviceId"`
-	PreparationID    string                        `json:"preparationId"`
-	RequestID        string                        `json:"requestId"`
-	QueryOnly        bool                          `json:"queryOnly"`
-	NetworkSessionID string                        `json:"networkSessionId"`
-	LeaseID          string                        `json:"leaseId"`
-	SourceIdentity   IOSPacketTunnelSourceIdentity `json:"sourceIdentity"`
-	BaselineHash     string                        `json:"baselineHash"`
+	ProtocolVersion         string                        `json:"protocolVersion"`
+	DeviceID                string                        `json:"deviceId"`
+	PreparationID           string                        `json:"preparationId"`
+	RequestID               string                        `json:"requestId"`
+	QueryOnly               bool                          `json:"queryOnly"`
+	NetworkSessionID        string                        `json:"networkSessionId"`
+	LeaseID                 string                        `json:"leaseId"`
+	SourceIdentity          IOSPacketTunnelSourceIdentity `json:"sourceIdentity"`
+	BaselineHash            string                        `json:"baselineHash"`
+	ControllerPreparationID string                        `json:"controllerPreparationId"`
 }
 type NativeIOSConfigurationRestoreResult struct {
 	ProtocolVersion           string                                  `json:"protocolVersion"`
@@ -2582,6 +2616,64 @@ type NativeIOSConfigurationRestoreResult struct {
 	ConfigurationRestoredHash string                                  `json:"configurationRestoredHash,omitempty,omitzero"`
 	IosForegroundHandoff      *IOSForegroundHandoffFacts              `json:"iosForegroundHandoff,omitempty,omitzero"`
 	Error                     string                                  `json:"error,omitempty,omitzero"`
+}
+type NativeIOSPacketSourceEventsRequest struct {
+	ProtocolVersion         string                        `json:"protocolVersion"`
+	Owner                   NativeNetworkCaptureOwner     `json:"owner"`
+	PlanHash                string                        `json:"planHash"`
+	ControllerPreparationID string                        `json:"controllerPreparationId"`
+	SourceIdentity          IOSPacketTunnelSourceIdentity `json:"sourceIdentity"`
+	After                   string                        `json:"after"`
+	Limit                   int64                         `json:"limit"`
+}
+type NativeIOSPacketSourceFenceRequest struct {
+	ProtocolVersion         string                        `json:"protocolVersion"`
+	Owner                   NativeNetworkCaptureOwner     `json:"owner"`
+	PlanHash                string                        `json:"planHash"`
+	ControllerPreparationID string                        `json:"controllerPreparationId"`
+	SourceIdentity          IOSPacketTunnelSourceIdentity `json:"sourceIdentity"`
+	RequestID               string                        `json:"requestId"`
+	HostStopRequestID       string                        `json:"hostStopRequestId,omitempty,omitzero"`
+}
+type NativeIOSPacketSourceFenceResult struct {
+	ProtocolVersion         string                        `json:"protocolVersion"`
+	Owner                   NativeNetworkCaptureOwner     `json:"owner"`
+	PlanHash                string                        `json:"planHash"`
+	ControllerPreparationID string                        `json:"controllerPreparationId"`
+	SourceIdentity          IOSPacketTunnelSourceIdentity `json:"sourceIdentity"`
+	Operation               NativeNetworkCaptureOperation `json:"operation"`
+	FrontierJson            string                        `json:"frontierJson"`
+	FrontierSHA256          string                        `json:"frontierSHA256"`
+	EventHighWatermark      string                        `json:"eventHighWatermark"`
+	SystemConsent           CaptureSystemConsent          `json:"systemConsent"`
+	IosForegroundHandoff    *IOSForegroundHandoffFacts    `json:"iosForegroundHandoff,omitempty,omitzero"`
+}
+type NativeIOSPacketSourceObserveRequest struct {
+	ProtocolVersion         string                        `json:"protocolVersion"`
+	Owner                   NativeNetworkCaptureOwner     `json:"owner"`
+	PlanHash                string                        `json:"planHash"`
+	ControllerPreparationID string                        `json:"controllerPreparationId"`
+	SourceIdentity          IOSPacketTunnelSourceIdentity `json:"sourceIdentity"`
+	RequestID               string                        `json:"requestId"`
+}
+type NativeIOSPacketSourceObserveResult struct {
+	ProtocolVersion         string                           `json:"protocolVersion"`
+	Owner                   NativeNetworkCaptureOwner        `json:"owner"`
+	PlanHash                string                           `json:"planHash"`
+	ControllerPreparationID string                           `json:"controllerPreparationId"`
+	SourceIdentity          IOSPacketTunnelSourceIdentity    `json:"sourceIdentity"`
+	RequestID               string                           `json:"requestId"`
+	Capture                 NativeNetworkCaptureResult       `json:"capture"`
+	Fence                   NativeIOSPacketSourceFenceResult `json:"fence,omitempty,omitzero"`
+}
+type NativeIOSPacketSourceRetirementRequest struct {
+	ProtocolVersion         string                         `json:"protocolVersion"`
+	Owner                   NativeNetworkCaptureOwner      `json:"owner"`
+	PlanHash                string                         `json:"planHash"`
+	ControllerPreparationID string                         `json:"controllerPreparationId"`
+	SourceIdentity          IOSPacketTunnelSourceIdentity  `json:"sourceIdentity"`
+	RequestID               string                         `json:"requestId"`
+	Proof                   IOSPacketSourceRetirementProof `json:"proof"`
 }
 type NativeInput struct {
 	InputID             string                `json:"inputId"`
@@ -4757,4 +4849,4 @@ var Methods = map[string]MethodInfo{
 	"device.connection.switchWireless":   {"control.manual", true, true, "required", "devices connection switch-wireless", "", "", "Switch an already prepared Android or Harmony native execution session to an explicitly supplied network carrier while preserving its native identity, ownership, closure obligations and unknown-input fence. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "e4f8401db3578c136fde09547bbf7f50ad41d5249513ad7232419c756adf421e", "ios": "b8a111b31dc15e7428adff8e6589d7e3d28c5a8c07c633feff934b637416b2d3", "harmony": "e8a9ba880322553d1e016c4c058eec7a0d325f5b8464a2d5ff3ceb6f074533e9"}
+var NativeSourceHashes = map[string]string{"android": "1e99b44b4effcba041da55e28385663a5b453b017f78603d5bd245ea8247724c", "ios": "279ff8d9d25e570340dc4140b0065bb2efe6cf007bc6c99758eee70dc4f53848", "harmony": "7af58287a2ac7614fc3e0ca9c65686f31a6e49dcde1baa262aed3b5d0080f8a5"}

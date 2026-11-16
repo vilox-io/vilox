@@ -37,6 +37,7 @@ const admissionProofs: Record<CaptureAdmissionProof["basis"], string> = {
   fenced_before_admission: "采集启动前已取消，后续授权不会启动它",
   admitted_producers_drained: "采集已停止，相关资源已关闭",
   source_terminated_and_generation_fenced: "采集源已终止，原采集已确认不会重新启动",
+  ios_packet_source_retired_and_generation_fenced: "iPhone 采集已停止，原采集已确认不会重新启动；会话配置另行恢复",
 };
 
 function IOSPacketConfigurationDetails({ capture }: { capture: NetworkSessionCapture }) {

@@ -80,28 +80,50 @@ final class CaptureJournal {
       return (key, value)
     }
   }
-  func admitFence(_ request: NativeNetworkCaptureSourceFenceRequest) throws -> Bool {
+  private func checkSource(_ value: PacketCaptureRecord, owner: NativeNetworkCaptureOwner,
+                           planHash: String, identity: IOSPacketTunnelSourceIdentity) throws {
+    guard try PacketCapture.same(value.owner, owner), value.planHash == planHash,
+          try PacketCapture.same(value.plan.sourceIdentity, identity),
+          let installation = try read("installation.json", as: PacketInstallationIdentity.self),
+          installation.configurationId == identity.configurationId, installation.ownerEpoch == identity.ownerEpoch,
+          identity.appGroupId == PacketCapture.group else {
+      throw ViloxError.invalid("IOS_PACKET_SOURCE_IDENTITY_CHANGED")
+    }
+  }
+  func sourceRecord(owner: NativeNetworkCaptureOwner, planHash: String,
+                    identity: IOSPacketTunnelSourceIdentity) throws -> PacketCaptureRecord {
+    try locked {
+      guard let value = try read(try recordName(PacketCapture.ownerKey(owner)), as: PacketCaptureRecord.self) else {
+        throw ViloxError.invalid("IOS_PACKET_SOURCE_UNKNOWN")
+      }
+      try checkSource(value, owner: owner, planHash: planHash, identity: identity)
+      return value
+    }
+  }
+  func admitFence(_ request: NativeIOSPacketSourceFenceRequest) throws -> Bool {
     let key = try PacketCapture.ownerKey(request.owner)
     return try update(key) { value in
-      guard try PacketCapture.same(value.owner, request.owner), value.planHash == request.planHash else {
-        throw ViloxError.invalid("IOS_PACKET_OWNER_PLAN_CHANGED")
-      }
+      try checkSource(value, owner: request.owner, planHash: request.planHash, identity: request.sourceIdentity)
       if let original = value.sourceFence {
         guard try PacketCapture.same(original, request) else { throw ViloxError.invalid("IOS_PACKET_SOURCE_FENCE_CHANGED") }
         return false
       }
-      let stops = value.operations.values.filter { $0.kind == "stop" }
-      guard (request.stopRequestId != nil && stops.contains(where: { $0.requestId == request.stopRequestId })) || (request.stopRequestId == nil && stops.isEmpty) else {
-        throw ViloxError.invalid("IOS_PACKET_ORIGINAL_STOP_CHANGED")
+      // Freeze the entire original inventory before appending this independent
+      // operation. A Host-only Stop remains in the request, not a fake native row.
+      let operations = value.operations.values.sorted { $0.requestId < $1.requestId }.map { operation in
+        ["requestId": operation.requestId, "kind": operation.kind, "state": operation.stage, "fingerprint": operation.fingerprint]
       }
+      var frontier: [String: Any] = ["owner": try jsonObject(PacketCapture.bytes(value.owner)),
+        "planHash": value.planHash, "sourceIdentity": try jsonObject(PacketCapture.bytes(value.plan.sourceIdentity)),
+        "fenceRequestId": request.requestId, "eventHighWatermark": String(value.events.count),
+        "generationFenced": true, "operations": operations]
+      if let id = request.hostStopRequestId { frontier["hostStopRequestId"] = id }
+      guard value.operations[request.requestId] == nil else { throw ViloxError.invalid("IOS_PACKET_REQUEST_ID_REUSE") }
       let alreadyClosed = value.state == "closed"
-      value.generationFenced = true
-      value.sourceFence = request
-      for (id, var operation) in value.operations where !["completed", "failed"].contains(operation.stage) {
-        if operation.stage == "admitted" { operation.stage = "failed" }
-        operation.error = "IOS_PACKET_GENERATION_FENCED"
-        value.operations[id] = operation
-      }
+      value.generationFenced = true; value.sourceFence = request
+      value.sourceFrontierJson = String(decoding: try jsonBytes(frontier), as: UTF8.self)
+      // Existing operation outcomes are immutable. The generation fence revokes
+      // future consent/start/Stop admission, not the original journal history.
       value.operations[request.requestId] = PacketCaptureOperation(requestId: request.requestId, kind: "source_fence",
         fingerprint: PacketCapture.sha256(try PacketCapture.bytes(request)), stage: alreadyClosed ? "completed" : "admitted")
       if !alreadyClosed { value.event("source_generation_fenced") }
@@ -110,25 +132,30 @@ final class CaptureJournal {
   }
   func fenceResult(_ key: String) throws -> [String: Any] {
     let value = try record(key)
-    guard let request = value.sourceFence, let operation = value.operations[request.requestId] else {
-      throw ViloxError.invalid("IOS_PACKET_SOURCE_FENCE_UNKNOWN")
-    }
+    guard let request = value.sourceFence, let operation = value.operations[request.requestId],
+          let frontier = value.sourceFrontierJson else { throw ViloxError.invalid("IOS_PACKET_SOURCE_FENCE_UNKNOWN") }
     var result: [String: Any] = ["protocolVersion": "2.0.0", "owner": try jsonObject(PacketCapture.bytes(request.owner)),
       "planHash": request.planHash, "controllerPreparationId": request.controllerPreparationId,
+      "sourceIdentity": try jsonObject(PacketCapture.bytes(request.sourceIdentity)),
       "operation": ["requestId": request.requestId, "kind": "source_fence", "state": ["completed", "failed"].contains(operation.stage) ? operation.stage : "running"],
-      "fenceSha256": PacketCapture.sha256(try PacketCapture.bytes(request)), "eventHighWatermark": String(value.events.count),
-      "systemConsent": (try value.result())["systemConsent"]!]
-    if let stopRequestId = request.stopRequestId { result["stopRequestId"] = stopRequestId }
+      "frontierJson": frontier, "frontierSHA256": PacketCapture.sha256(Data(frontier.utf8)),
+      "eventHighWatermark": String(value.events.count), "systemConsent": (try value.result())["systemConsent"]!]
+    if let facts = try foregroundFacts(request.requestId) { result["iosForegroundHandoff"] = facts }
     return result
   }
-  func retireSource(_ request: NativeNetworkCaptureSourceRetirementRequest) throws -> PacketCaptureRecord {
+  func retireSource(_ request: NativeIOSPacketSourceRetirementRequest) throws -> PacketCaptureRecord {
     let key = try PacketCapture.ownerKey(request.owner)
     return try update(key) { value in
-      guard try PacketCapture.same(value.owner, request.owner), value.planHash == request.planHash,
-            let fence = value.sourceFence, fence.controllerPreparationId == request.controllerPreparationId,
-            fence.stopRequestId == request.stopRequestId,
-            request.sourceTermination.fenceSha256 == PacketCapture.sha256(try PacketCapture.bytes(fence)),
-            request.sourceTermination.preparationId == value.owner.preparationId,
+      try checkSource(value, owner: request.owner, planHash: request.planHash, identity: request.sourceIdentity)
+      guard let fence = value.sourceFence,
+            let frontier = value.sourceFrontierJson,
+            request.proof.frontierSHA256 == PacketCapture.sha256(Data(frontier.utf8)),
+            request.proof.fenceRequestId == fence.requestId, request.proof.requestId == request.requestId,
+            request.proof.originalPreparationId == value.owner.preparationId,
+            request.proof.controllerPreparationId == request.controllerPreparationId,
+            request.proof.sourceResourceId == value.owner.captureId + ":vpn",
+            request.proof.providerRunId == value.providerRunId,
+            value.operations[fence.requestId]?.stage == "completed",
             value.generationFenced, value.packetPumpState == "retired", value.carrierState == "closed", !value.configurationRestored,
             (value.systemVPNStatus == "disconnected" && value.configurationPresence == "present") ||
               (value.systemVPNStatus == "invalid" && value.configurationPresence == "absent") else {
@@ -139,10 +166,9 @@ final class CaptureJournal {
         guard previous.fingerprint == fingerprint else { throw ViloxError.invalid("IOS_PACKET_REQUEST_ID_REUSE") }
         return value
       }
-      let alreadyClosed = value.state == "closed"
-      if !alreadyClosed { value.sourceTermination = request.sourceTermination; value.state = "closed" }
+      value.sourceTermination = request.proof; value.state = "closed"
       value.operations[request.requestId] = PacketCaptureOperation(requestId: request.requestId, kind: "source_retirement", fingerprint: fingerprint, stage: "completed")
-      if !alreadyClosed { value.event("source_retirement_observed") }
+      value.event("source_retirement_observed")
       return value
     }
   }
@@ -194,6 +220,7 @@ final class CaptureJournal {
             try PacketCapture.same(lease.sourceIdentity, request.sourceIdentity) else { throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_LEASE_CHANGED") }
       if let original = lease.restoreRequest {
         var original = original; original.queryOnly = request.queryOnly
+        original.controllerPreparationId = request.controllerPreparationId
         guard try PacketCapture.same(original, request) else { throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_RESTORE_REQUEST_REUSE") }
         return false
       }
@@ -217,6 +244,7 @@ final class CaptureJournal {
     }
     if let original = lease.restoreRequest {
       var comparable = original; comparable.queryOnly = request.queryOnly
+      comparable.controllerPreparationId = request.controllerPreparationId
       guard try PacketCapture.same(comparable, request) else { throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_RESTORE_REQUEST_REUSE") }
     }
     if let result = lease.restoreResult {
@@ -308,7 +336,7 @@ final class CaptureJournal {
       guard !value.operations.values.contains(where: { !["completed", "failed"].contains($0.stage) }) else {
         throw ViloxError.invalid("IOS_PACKET_OPERATION_UNSETTLED")
       }
-      if kind == "consent" || kind == "start", value.generationFenced {
+      if value.generationFenced {
         throw ViloxError.invalid("IOS_PACKET_GENERATION_FENCED")
       }
       if kind == "consent" {

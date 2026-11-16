@@ -13,21 +13,23 @@ import (
 // The saved VPN profile outlives individual packet producers. Its original
 // baseline and restore request never become a later capture's Stop receipt.
 type iosPacketConfigurationLease struct {
-	WorkspaceID      string                                         `json:"workspaceId"`
-	SessionID        string                                         `json:"sessionId"`
-	PrincipalID      string                                         `json:"principalId"`
-	Device           contracts.Device                               `json:"device"`
-	SourceIdentity   contracts.IOSPacketTunnelSourceIdentity        `json:"sourceIdentity"`
-	BaselineHash     string                                         `json:"baselineHash"`
-	PolicyHash       string                                         `json:"policyHash"`
-	EngineInstance   string                                         `json:"engineInstance"`
-	ApprovedGrant    contracts.NetworkCaptureGrant                  `json:"approvedGrant"`
-	LastCaptureID    string                                         `json:"lastCaptureId"`
-	RestoreRequestID string                                         `json:"restoreRequestId,omitempty"`
-	RestorePending   bool                                           `json:"restorePending"`
-	RestoreResult    *contracts.NativeIOSConfigurationRestoreResult `json:"restoreResult,omitempty"`
-	Closed           bool                                           `json:"closed"`
-	ProofRef         string                                         `json:"proofRef,omitempty"`
+	WorkspaceID                 string                                         `json:"workspaceId"`
+	SessionID                   string                                         `json:"sessionId"`
+	PrincipalID                 string                                         `json:"principalId"`
+	Device                      contracts.Device                               `json:"device"`
+	SourceIdentity              contracts.IOSPacketTunnelSourceIdentity        `json:"sourceIdentity"`
+	BaselineHash                string                                         `json:"baselineHash"`
+	PolicyHash                  string                                         `json:"policyHash"`
+	EngineInstance              string                                         `json:"engineInstance"`
+	ApprovedGrant               contracts.NetworkCaptureGrant                  `json:"approvedGrant"`
+	LastCaptureID               string                                         `json:"lastCaptureId"`
+	RestoreRequestID            string                                         `json:"restoreRequestId,omitempty"`
+	RestorePreparationID        string                                         `json:"restorePreparationId,omitempty"`
+	RestoreConnectionGeneration string                                         `json:"restoreConnectionGeneration,omitempty"`
+	RestorePending              bool                                           `json:"restorePending"`
+	RestoreResult               *contracts.NativeIOSConfigurationRestoreResult `json:"restoreResult,omitempty"`
+	Closed                      bool                                           `json:"closed"`
+	ProofRef                    string                                         `json:"proofRef,omitempty"`
 }
 
 func iosPacketLeaseResource(lease iosPacketConfigurationLease) contracts.ResourceClosure {
@@ -134,7 +136,7 @@ func (s *IOSPacketCaptureService) RestoreSession(ctx context.Context, workspace,
 	if !ok {
 		return errors.New("IOS_PACKET_CONFIGURATION_RESTORE_UNAVAILABLE")
 	}
-	device, err := s.n.captureControlDevice(ctx, lease.Device)
+	device, nativeController, restoreGuards, err := s.configurationController(ctx, lease, session)
 	if err != nil {
 		return err
 	}
@@ -142,12 +144,16 @@ func (s *IOSPacketCaptureService) RestoreSession(ctx context.Context, workspace,
 	if !queryOnly {
 		lease.RestoreRequestID = store.ID("ios_configuration_restore")
 		lease.RestorePending = true
-		err = s.n.DB.Batch(ctx, []store.Doc{{Kind: "network_session", ID: sessionID, Workspace: workspace, Expected: &sessionRevision, ReadOnly: true}, {Kind: "ios_packet_configuration_lease", ID: sessionID, Workspace: workspace, Expected: &revision, Value: lease}}, "network.ios_packet_configuration_restore_intent", sessionID, map[string]any{"leaseId": sessionID, "requestId": lease.RestoreRequestID, "baselineHash": lease.BaselineHash})
+		lease.RestorePreparationID, lease.RestoreConnectionGeneration = nativeController, device.ConnectionGeneration
+		err = s.n.DB.Batch(ctx, append(restoreGuards, store.Doc{Kind: "network_session", ID: sessionID, Workspace: workspace, Expected: &sessionRevision, ReadOnly: true}, store.DeviceBindingGuard(device), store.Doc{Kind: "ios_packet_configuration_lease", ID: sessionID, Workspace: workspace, Expected: &revision, Value: lease}), "network.ios_packet_configuration_restore_intent", sessionID, map[string]any{"leaseId": sessionID, "requestId": lease.RestoreRequestID, "baselineHash": lease.BaselineHash})
 		if err != nil {
 			return err
 		}
 	}
-	request := contracts.NativeIOSConfigurationRestoreRequest{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: device.DeviceID, PreparationID: device.PreparationID, RequestID: lease.RestoreRequestID, QueryOnly: queryOnly, NetworkSessionID: sessionID, LeaseID: sessionID, SourceIdentity: lease.SourceIdentity, BaselineHash: lease.BaselineHash}
+	if lease.RestorePreparationID == "" || lease.RestoreConnectionGeneration == "" {
+		return errors.New("IOS_PACKET_CONFIGURATION_RESTORE_OWNER_UNCONFIRMED")
+	}
+	request := contracts.NativeIOSConfigurationRestoreRequest{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: device.DeviceID, PreparationID: lease.RestorePreparationID, ControllerPreparationID: nativeController, RequestID: lease.RestoreRequestID, QueryOnly: queryOnly, NetworkSessionID: sessionID, LeaseID: sessionID, SourceIdentity: lease.SourceIdentity, BaselineHash: lease.BaselineHash}
 	result, callErr := adapter.NetworkCaptureConfigurationRestore(ctx, device, request)
 	if callErr != nil {
 		return callErr
@@ -169,7 +175,7 @@ func (s *IOSPacketCaptureService) RestoreSession(ctx context.Context, workspace,
 	}
 	current.RestoreResult = &result
 	current.RestorePending = result.Operation.State != "completed" && result.Operation.State != "failed"
-	if err = s.n.DB.Batch(persist, []store.Doc{{Kind: "ios_packet_configuration_lease", ID: sessionID, Workspace: workspace, Expected: &currentRevision, Value: current}}, "network.ios_packet_configuration_restore_observed", sessionID, map[string]any{"leaseId": sessionID, "requestId": lease.RestoreRequestID, "result": result}); err != nil {
+	if err = s.n.DB.Batch(persist, append(restoreGuards, store.DeviceBindingGuard(device), store.Doc{Kind: "ios_packet_configuration_lease", ID: sessionID, Workspace: workspace, Expected: &currentRevision, Value: current}), "network.ios_packet_configuration_restore_observed", sessionID, map[string]any{"leaseId": sessionID, "requestId": lease.RestoreRequestID, "result": result}); err != nil {
 		return err
 	}
 	if result.Operation.State != "completed" || result.ConfigurationLease == nil || !result.ConfigurationRestored || result.ConfigurationRestoredHash != lease.BaselineHash || result.ConfigurationLease.State != "restored" || result.ConfigurationLease.ConfigurationHash != lease.BaselineHash || result.ConfigurationLease.ObservedAt == "" || result.ConfigurationObservedAt == "" || result.OSStatusObservedAt == "" || !((result.ConfigurationPresence == "absent" && result.SystemVPNStatus == "invalid") || (result.ConfigurationPresence == "present" && result.SystemVPNStatus == "disconnected")) {
@@ -215,4 +221,48 @@ func (s *IOSPacketCaptureService) closeRestoredLease(ctx context.Context, lease 
 		s.identities.Delete(lease.SessionID)
 	}
 	return err
+}
+
+// The last source still binds the persistent Agent/extension and original
+// configuration epoch after its control Runner has been replaced. All capture
+// sources must already be closed before this independently approved effect.
+func (s *IOSPacketCaptureService) configurationController(ctx context.Context, lease iosPacketConfigurationLease, session Session) (contracts.Device, string, []store.Doc, error) {
+	r, _, err := s.record(ctx, lease.WorkspaceID, lease.LastCaptureID)
+	if err != nil {
+		return contracts.Device{}, "", nil, err
+	}
+	if !r.Closed || r.Plan.Owner.NetworkSessionID != lease.SessionID || r.Plan.IOSPacketTunnelPlan == nil ||
+		captureHash(r.Plan.IOSPacketTunnelPlan.SourceIdentity) != captureHash(lease.SourceIdentity) {
+		return contracts.Device{}, "", nil, errors.New("IOS_PACKET_CONFIGURATION_CAPTURE_STILL_LIVE")
+	}
+	current, nativeController, docs, err := s.sourceController(ctx, r)
+	if err != nil {
+		return current, "", nil, err
+	}
+	if current.ActiveInputID != "" {
+		return current, "", nil, errors.New("DEVICE_BUSY")
+	}
+	if current.HoldID != "" {
+		var hold contracts.Hold
+		hr, err := s.n.DB.GetInWorkspace(ctx, "hold", current.HoldID, lease.WorkspaceID, &hold)
+		if err != nil {
+			return current, "", nil, err
+		}
+		if session.Owner.Kind != "run" || hold.OwnerKind != "run" || hold.OwnerID != session.Owner.RunID || hold.DeviceID != current.DeviceID ||
+			hold.SessionID != current.SessionID || hold.Epoch != current.Epoch || (hold.State != "active" && hold.State != "needs_attention") {
+			return current, "", nil, errors.New("DEVICE_BUSY")
+		}
+		docs = append(docs, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: lease.WorkspaceID, Expected: &hr, ReadOnly: true})
+	}
+	if nativeController != r.Plan.Owner.PreparationID {
+		closedDocs, _, closed, closeErr := s.controlSourceClosed(ctx, r)
+		if closeErr != nil {
+			return current, "", nil, closeErr
+		}
+		if !closed {
+			return current, "", nil, errors.New("IOS_PACKET_ORIGINAL_CONTROL_SOURCE_NOT_CLOSED")
+		}
+		docs = append(docs, closedDocs...)
+	}
+	return current, nativeController, docs, nil
 }

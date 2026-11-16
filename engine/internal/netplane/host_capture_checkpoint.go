@@ -16,6 +16,8 @@ import (
 	"dev.vilox/engine/internal/store"
 )
 
+var errHostCaptureCheckpointProducerIncomplete = errors.New("HOST_CAPTURE_CHECKPOINT_PRODUCER_INCOMPLETE")
+
 // This is a history/index of the existing supervised operation, not another
 // dispatcher. Pending and failed original intents cannot be silently replayed.
 type hostCaptureCheckpointControlReceipt struct {
@@ -26,6 +28,17 @@ type hostCaptureCheckpointControlReceipt struct {
 	Result                                                  *iossimcapture.Status
 	WriterReceipt                                           *iossimcapture.ConfigureReceipt
 	WriterExitCode                                          *int
+	KnownFailure                                            *hostCaptureCheckpointKnownFailure
+}
+
+// A host observation of an exited failed writer and its released native gate.
+// It does not change the provider's original operation ledger or prove a cut.
+type hostCaptureCheckpointKnownFailure struct {
+	NativeOperationStatus iossimcapture.Status
+	CurrentStatus         iossimcapture.Status
+	Released              hostCaptureTCPEventRef
+	SourceReleases        []hostCaptureTCPEventRef
+	EvidenceRefs          []string
 }
 
 func hostCaptureCheckpointWriter(action string) bool {
@@ -106,6 +119,9 @@ func validateHostCaptureCheckpointControl(r hostCaptureReadOwner, receipt hostCa
 		}
 		return validateHostCaptureCheckpointResult(r, request, *receipt.Result)
 	}
+	if receipt.Outcome == "known_failed" {
+		return validateHostCaptureCheckpointKnownFailure(r, receipt)
+	}
 	if receipt.Outcome != "pending" && receipt.Outcome != "not_applied" && receipt.Outcome != "not_dispatched" {
 		return errors.New("HOST_CAPTURE_CHECKPOINT_ORIGINAL_OUTCOME_INVALID")
 	}
@@ -168,7 +184,10 @@ func (n *Netplane) operateHostCaptureCheckpoint(ctx context.Context, s Session, 
 			if original.Result == nil {
 				return original, errors.New("HOST_CAPTURE_CHECKPOINT_RESULT_MISSING")
 			}
-			return original, nil
+			return original, hostCaptureCheckpointControlFailure(original)
+		}
+		if original.Outcome == "known_failed" {
+			return original, hostCaptureCheckpointControlFailure(original)
 		}
 		if original.Outcome != "pending" {
 			return original, errors.New("HOST_CAPTURE_CHECKPOINT_ORIGINAL_OPERATION_NOT_APPLIED")
@@ -180,7 +199,7 @@ func (n *Netplane) operateHostCaptureCheckpoint(ctx context.Context, s Session, 
 			return original, err
 		}
 		_, err = n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", id, r.WorkspaceID, &original)
-		return original, err
+		return original, errors.Join(err, hostCaptureCheckpointControlFailure(original))
 	}
 	if !errors.Is(readErr, store.ErrNotFound) {
 		return original, readErr
@@ -216,7 +235,7 @@ func (n *Netplane) operateHostCaptureCheckpoint(ctx context.Context, s Session, 
 	}
 	r, err = n.launchHostCaptureOperation(ctx, s, r, action, &checkpoint, true)
 	_, receiptErr := n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", id, r.WorkspaceID, &original)
-	return original, errors.Join(err, receiptErr)
+	return original, errors.Join(err, receiptErr, hostCaptureCheckpointControlFailure(original))
 }
 
 func (n *Netplane) hostCaptureCheckpointStatus(ctx context.Context, s Session, checkpointID string) (iossimcapture.Status, error) {
@@ -885,7 +904,7 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 		receipt.HostCommitReceiptSHA256 = native.HostCommitReceiptSHA256
 	}
 	if native == nil || native.CheckpointState != "producer_ready" || native.ReleaseState != "held" && native.ReleaseState != "released" {
-		return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_PRODUCER_INCOMPLETE")
+		return receipt, errHostCaptureCheckpointProducerIncomplete
 	}
 	// Include natural callback terminals known at this exact status observation,
 	// without chasing a newer journal watermark during the held source window.
@@ -1085,4 +1104,116 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 		return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_RELEASE_CHANGED_DURING_READ")
 	}
 	return receipt, nil
+}
+
+// Operation completion is not prefix readiness. Keep the producer's precise
+// deadline failure visible to the recording caller after its intent settles.
+func hostCaptureCheckpointControlFailure(receipt hostCaptureCheckpointControlReceipt) error {
+	if receipt.Outcome == "known_failed" {
+		return errors.New(receipt.ErrorCode)
+	}
+	if receipt.Outcome == "completed" && receipt.Request.Action != "checkpoint-cancel" && receipt.Result != nil && receipt.Result.Checkpoint != nil && receipt.Result.Checkpoint.CheckpointState == "incomplete" {
+		return errors.New(receipt.Result.Checkpoint.FailureReason)
+	}
+	return nil
+}
+
+func validateHostCaptureCheckpointKnownFailure(r hostCaptureReadOwner, receipt hostCaptureCheckpointControlReceipt) error {
+	failed, writer, operation := receipt.KnownFailure, receipt.WriterReceipt, receipt.Operation
+	request := receipt.Request
+	if failed == nil || writer == nil || receipt.WriterExitCode == nil || *receipt.WriterExitCode == 0 || operation.Process == nil || request.Action != "checkpoint-release" || request.Checkpoint == nil || request.Checkpoint.Expected == nil || receipt.Result != nil || receipt.ErrorCode != "CHECKPOINT_DEADLINE_EXCEEDED" ||
+		!writer.Terminal || writer.Stage != "failed" || writer.Outcome != "failed" || writer.LastStage != "dispatching_registry_operation" || writer.ErrorDomain != receipt.ErrorCode || writer.ErrorCode != 1 || writer.Result != nil ||
+		writer.OperationID != operation.ID || writer.OperationAction != operation.Action || writer.ConfigurationHash != operation.ConfigurationHash || writer.BuildIdentity != operation.BuildIdentity || writer.SessionID != operation.SessionID || writer.CaptureID != operation.CaptureID || writer.Generation != operation.Generation || writer.PID != operation.Process.PID {
+		return errors.New("HOST_CAPTURE_CHECKPOINT_FAILED_WRITER_UNCONFIRMED")
+	}
+	native := failed.NativeOperationStatus
+	if native.OperationID != operation.ID || native.OperationState != "running" || native.BuildIdentity != r.BuildIdentity || native.Registry.RegistryID != r.Registry.RegistryID || native.Registry.RegistryEpoch != r.Registry.RegistryEpoch || native.Registry.ProviderEpoch != r.Registry.ProviderEpoch {
+		return errors.New("HOST_CAPTURE_CHECKPOINT_ORIGINAL_OPERATION_CHANGED")
+	}
+	if err := hostCaptureReadStatusOwner(r, failed.CurrentStatus); err != nil {
+		return err
+	}
+	current := failed.CurrentStatus
+	checkpoint := current.Checkpoint
+	expected := request.Checkpoint.Expected
+	if checkpoint == nil || checkpoint.Contract != iossimcapture.CheckpointContract || checkpoint.CheckpointID != request.Checkpoint.CheckpointID || checkpoint.CheckpointState != "incomplete" || checkpoint.FailureReason != receipt.ErrorCode || checkpoint.ReleaseState != "released" || checkpoint.HeldBytes != 0 || checkpoint.HeldSources != 0 || checkpoint.HostCommitReceiptSHA256 != "" ||
+		checkpoint.CutEpoch != expected.CutEpoch || checkpoint.RosterSHA256 != expected.RosterSHA256 || checkpoint.ProducerReceiptSHA256 != expected.ProducerReceiptSHA256 || request.Checkpoint.HostCommitReceiptSHA256 == "" ||
+		current.BuildIdentity != r.BuildIdentity || !current.EntryPresent || current.EntryState != "active" || !current.Enabled || current.Status != 3 || r.SourceCursor == nil || r.SourceCursor.LostEvents || r.SourceCursor.BuildIdentity != r.BuildIdentity || request.JournalID != r.SourceCursor.JournalID {
+		return errors.New("HOST_CAPTURE_CHECKPOINT_FAILED_GATE_UNCONFIRMED")
+	}
+	refs, ok := r.SourceCursor.Checkpoints[checkpoint.CheckpointID]
+	if !ok || refs.Started.EventID == "" || refs.Sealed.Sequence != checkpoint.SealSequence || failed.Released.EventID == "" || refs.Released != failed.Released || failed.Released.Sequence <= checkpoint.SealSequence || failed.Released.Sequence > r.SourceCursor.After || failed.Released.Sequence > checkpoint.JournalThrough || uint64(len(refs.Sources)) != checkpoint.SourceCount || uint64(len(refs.SourceReleases)) < checkpoint.SourceCount || captureHash(refs.SourceReleases) != captureHash(failed.SourceReleases) || len(failed.EvidenceRefs) == 0 {
+		return errors.New("HOST_CAPTURE_CHECKPOINT_FAILED_RELEASE_EVIDENCE_MISSING")
+	}
+	return nil
+}
+
+// Reconcile only this admitted deadline failure. No writer, cancel or release
+// is dispatched; the current native ledger is retained exactly as observed.
+func (n *Netplane) settleHostCaptureFailedCheckpoint(ctx context.Context, r *hostCaptureRecord, observation iossimcapture.ConfigureObservation) error {
+	if r.Pending != "checkpoint-release" || r.State != "active" || r.LostEvents || r.OperationRequest == nil || r.OperationRequest.Checkpoint == nil || r.OperationRequest.Checkpoint.Expected == nil || r.ConfigureOperation == nil || observation.Receipt == nil || !observation.Exited || observation.ExitCode == nil || *observation.ExitCode == 0 || observation.Receipt.Outcome != "failed" || observation.Receipt.ErrorDomain != "CHECKPOINT_DEADLINE_EXCEEDED" {
+		return errors.New("HOST_CAPTURE_OPERATION_UNCONFIRMED")
+	}
+	request := *r.OperationRequest
+	var original hostCaptureCheckpointControlReceipt
+	id := hostCaptureCheckpointOperationID(r, request.Checkpoint.CheckpointID, request.Action)
+	if _, err := n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", id, r.WorkspaceID, &original); err != nil {
+		return err
+	}
+	if err := validateHostCaptureCheckpointControl(hostCaptureLiveReadOwner(r), original); err != nil {
+		return err
+	}
+	if original.Outcome != "pending" || original.Operation.ID != r.ConfigureOperation.ID || captureHash(original.Request) != captureHash(request) || original.Operation.Process != nil && captureHash(original.Operation) != captureHash(*r.ConfigureOperation) {
+		return errors.New("HOST_CAPTURE_CHECKPOINT_ORIGINAL_INTENT_CHANGED")
+	}
+	query := request
+	query.Action, query.Configuration, query.Bootstrap, query.Checkpoint = "operation-status", nil, false, nil
+	native, err := r.Component.RunRegistry(ctx, query)
+	if err != nil {
+		return err
+	}
+	query.Action = "checkpoint-status"
+	query.Checkpoint = &iossimcapture.CheckpointRequest{Contract: iossimcapture.CheckpointContract, CheckpointID: request.Checkpoint.CheckpointID}
+	current, err := r.Component.RunRegistry(ctx, query)
+	if err != nil {
+		return err
+	}
+	if current.Checkpoint == nil {
+		return errors.New("HOST_CAPTURE_CHECKPOINT_FAILED_GATE_UNCONFIRMED")
+	}
+	if _, err = n.collectHostCaptureEventPages(ctx, r, current.Checkpoint.JournalThrough); err != nil {
+		return err
+	}
+	refs := r.SourceCursor.Checkpoints[request.Checkpoint.CheckpointID]
+	released, err := n.loadHostCaptureCheckpointEvent(ctx, hostCaptureLiveReadOwner(r), refs.Released, request.Checkpoint.CheckpointID, "checkpoint_released")
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(released.Data["checkpoint"])
+	if err != nil {
+		return err
+	}
+	var releasedState iossimcapture.CheckpointStatus
+	if contracts.DecodeJSON(raw, &releasedState) != nil || releasedState.JournalThrough != refs.Released.Sequence || !sameHostCaptureCheckpointStatus(releasedState, *current.Checkpoint) {
+		return errors.New("HOST_CAPTURE_CHECKPOINT_FAILED_RELEASE_CHANGED")
+	}
+	evidenceRefs := []string{refs.Released.EvidenceID, refs.Sealed.EvidenceID}
+	for _, ref := range refs.SourceReleases {
+		event, err := n.loadHostCaptureCheckpointEvent(ctx, hostCaptureLiveReadOwner(r), ref, request.Checkpoint.CheckpointID, "checkpoint_source_released")
+		if err != nil {
+			return err
+		}
+		disposition, _ := event.Data["disposition"].(string)
+		if ref.Sequence <= refs.Sealed.Sequence || ref.Sequence >= refs.Released.Sequence || disposition != "original_operation_continues" && disposition != "read_resumed" && disposition != "handed_to_pump" && disposition != "already_terminal" && disposition != "pending_identity_continues" {
+			return errors.New("HOST_CAPTURE_CHECKPOINT_FAILED_SOURCE_RELEASE_UNCONFIRMED")
+		}
+		evidenceRefs = append(evidenceRefs, ref.EvidenceID)
+	}
+	original.Operation, original.Outcome, original.ErrorCode = *r.ConfigureOperation, "known_failed", observation.Receipt.ErrorDomain
+	original.Result, original.WriterReceipt, original.WriterExitCode = nil, observation.Receipt, observation.ExitCode
+	original.KnownFailure = &hostCaptureCheckpointKnownFailure{NativeOperationStatus: native, CurrentStatus: current, Released: refs.Released, SourceReleases: append([]hostCaptureTCPEventRef(nil), refs.SourceReleases...), EvidenceRefs: evidenceRefs}
+	if err = validateHostCaptureCheckpointControl(hostCaptureLiveReadOwner(r), original); err != nil {
+		return err
+	}
+	return n.commitHostCaptureKnownFailedCheckpoint(ctx, r, original)
 }

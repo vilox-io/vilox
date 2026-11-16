@@ -298,12 +298,23 @@ func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace str
 		if err != nil {
 			return false, err
 		}
-		if captureHash(host) != captureHash(domain.Terminal) || !host.MatchesBinding(workspace, binding) || host.TunnelID != d.SourceID || !domain.Native.Terminal.hostWireMatches(host) || !recordingRefsContain(domain.EvidenceRefs, record.EvidenceRefs) {
+		if captureHash(host) != captureHash(domain.Terminal) || !host.MatchesBinding(workspace, binding) || host.TunnelID != d.SourceID || !recordingRefsContain(domain.EvidenceRefs, record.EvidenceRefs) {
 			return false, recordingPrefixError("original terminal host")
 		}
 		native := domain.Native.Terminal
 		if d.Observed != (inputCheckpointPrefix{Bytes: native.ClientReadBytes, SHA256: native.ClientObservedSHA256}) || d.Sent != (inputCheckpointPrefix{Bytes: native.ClientSendCompletedBytes, SHA256: native.ClientSendCompletedSHA256}) || d.HostWire != (inputCheckpointPrefix{Bytes: host.Wire.ReadBytes, SHA256: host.Wire.ReadSHA256}) {
 			return false, recordingPrefixError("terminal B/C/W")
+		}
+		if domain.TLSPreapplication != nil {
+			original, err := n.recordingTLSPreapplication(ctx, workspace, binding, host, native, boundary)
+			if err != nil {
+				return false, err
+			}
+			return original != nil && reflect.DeepEqual(original, domain.TLSPreapplication) &&
+				recordingRefsContain(domain.EvidenceRefs, []string{original.TLSPreapplicationEvidenceRef}) && len(domain.Publications) == 0, nil
+		}
+		if !native.hostWireMatches(host) {
+			return false, recordingPrefixError("original terminal wire")
 		}
 		var empty bool
 		h1, empty = recordingTerminalRequestPrefix(host)

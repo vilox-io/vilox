@@ -30,6 +30,7 @@ type recordingHostInputDomain struct {
 	Cut                          inputCheckpointCut                `json:"cut"`
 	Live                         *liveInputCheckpointFacts         `json:"live,omitempty"`
 	Terminal                     *tcpHostReceipt                   `json:"terminal,omitempty"`
+	TLSPreapplication            *requestSourceGap                 `json:"tlsPreapplication,omitempty"`
 	Publications                 []store.NetworkRequestPublication `json:"publications"`
 	EvidenceRefs                 []string                          `json:"evidenceRefs"`
 	WireReadError                string                            `json:"wireReadError,omitempty"`
@@ -170,12 +171,17 @@ func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session
 	if err != nil {
 		return err
 	}
-	if !domain.Native.Terminal.hostWireMatches(host) || host.Connect != nil || host.BindingID != binding.BindingID {
+	if host.Connect != nil || host.BindingID != binding.BindingID {
 		return errors.New("NETWORK_RECORDING_TERMINAL_WIRE_UNCONFIRMED")
 	}
-	prefix, empty := recordingTerminalRequestPrefix(host)
-	if prefix == nil && !empty {
-		return errors.New("NETWORK_RECORDING_TERMINAL_REQUEST_DOMAIN_UNCONFIRMED")
+	if !domain.Native.Terminal.hostWireMatches(host) {
+		domain.TLSPreapplication, err = n.recordingTLSPreapplication(ctx, s.WorkspaceID, binding, host, domain.Native.Terminal, through)
+		if err != nil {
+			return err
+		}
+		if domain.TLSPreapplication == nil {
+			return errors.New("NETWORK_RECORDING_TERMINAL_WIRE_UNCONFIRMED")
+		}
 	}
 	domain.Terminal = host
 	domain.Cut = inputCheckpointCut{SourceID: host.TunnelID,
@@ -183,6 +189,14 @@ func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session
 		Sent:     inputCheckpointPrefix{Bytes: domain.Native.Terminal.ClientSendCompletedBytes, SHA256: domain.Native.Terminal.ClientSendCompletedSHA256},
 		HostWire: inputCheckpointPrefix{Bytes: host.Wire.ReadBytes, SHA256: host.Wire.ReadSHA256}}
 	domain.EvidenceRefs = append(domain.EvidenceRefs, record.EvidenceRefs...)
+	if domain.TLSPreapplication != nil {
+		domain.EvidenceRefs = append(domain.EvidenceRefs, domain.TLSPreapplication.TLSPreapplicationEvidenceRef)
+		return nil
+	}
+	prefix, empty := recordingTerminalRequestPrefix(host)
+	if prefix == nil && !empty {
+		return errors.New("NETWORK_RECORDING_TERMINAL_REQUEST_DOMAIN_UNCONFIRMED")
+	}
 	if empty {
 		return nil
 	}
@@ -390,12 +404,15 @@ func recordingHostPublications(prefix recordingHostPrefix) ([]store.NetworkReque
 // or writer operation is retried; its bounded native timer owns gate expiry.
 func (n *Netplane) awaitRecordingHostProducer(ctx context.Context, s Session, checkpointID string) (hostCaptureCheckpointReceipt, error) {
 	for {
-		status, err := n.hostCaptureCheckpointStatus(ctx, s, checkpointID)
-		if err != nil {
-			return hostCaptureCheckpointReceipt{}, err
+		// The receipt reader already observes the exact native checkpoint and
+		// validates its owner. Reuse that observation rather than spawning a
+		// second status client inside the producer's bounded hold.
+		receipt, err := n.readHostCaptureCheckpointReceipt(ctx, s, checkpointID)
+		if err == nil {
+			return receipt, nil
 		}
-		if status.Checkpoint.CheckpointState != "settling" {
-			return n.readHostCaptureCheckpointReceipt(ctx, s, checkpointID)
+		if !errors.Is(err, errHostCaptureCheckpointProducerIncomplete) || receipt.CurrentStatus.Checkpoint == nil || receipt.CurrentStatus.Checkpoint.CheckpointState != "settling" {
+			return receipt, err
 		}
 		timer := time.NewTimer(25 * time.Millisecond)
 		select {

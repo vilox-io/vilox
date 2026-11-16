@@ -17,6 +17,7 @@ struct CaptureAdmissionProof: Codable {
   var `stopRequestId`: String?
   var `basis`: String
   var `sourceTermination`: CaptureSourceTerminationProof?
+  var `iosSourceRetirement`: IOSPacketSourceRetirementProof?
 }
 struct CaptureSourceTerminationProof: Codable {
   var `requestId`: String
@@ -47,6 +48,38 @@ struct IOSForegroundHandoffFacts: Codable {
   var `controlQuiescent`: Bool?
   var `returnState`: String
   var `observedAt`: String
+}
+struct IOSPacketSourceFrontierInventory: Codable {
+  var `owner`: NativeNetworkCaptureOwner
+  var `planHash`: String
+  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
+  var `fenceRequestId`: String
+  var `hostStopRequestId`: String?
+  var `eventHighWatermark`: String
+  var `generationFenced`: Bool
+  var `operations`: [IOSPacketSourceFrontierOperation]
+}
+struct IOSPacketSourceFrontierOperation: Codable {
+  var `requestId`: String
+  var `kind`: String
+  var `state`: String
+  var `fingerprint`: String
+}
+struct IOSPacketSourceRetirementProof: Codable {
+  var `requestId`: String
+  var `sourceResourceId`: String
+  var `originalPreparationId`: String
+  var `originalConnectionGeneration`: String
+  var `controllerPreparationId`: String
+  var `controllerConnectionGeneration`: String
+  var `fenceRequestId`: String
+  var `fenceProofRef`: String
+  var `packetSourceProofRef`: String
+  var `frontierSHA256`: String
+  var `originalControlState`: String
+  var `controlProofRefs`: [String]
+  var `hostCarrierProofRef`: String?
+  var `providerRunId`: String?
 }
 struct IOSPacketTunnelCaptureScope: Codable {
   var `kind`: String
@@ -353,6 +386,7 @@ struct NativeIOSConfigurationRestoreRequest: Codable {
   var `leaseId`: String
   var `sourceIdentity`: IOSPacketTunnelSourceIdentity
   var `baselineHash`: String
+  var `controllerPreparationId`: String
 }
 struct NativeIOSConfigurationRestoreResult: Codable {
   var `protocolVersion`: String
@@ -373,6 +407,64 @@ struct NativeIOSConfigurationRestoreResult: Codable {
   var `configurationRestoredHash`: String?
   var `iosForegroundHandoff`: IOSForegroundHandoffFacts?
   var `error`: String?
+}
+struct NativeIOSPacketSourceEventsRequest: Codable {
+  var `protocolVersion`: String
+  var `owner`: NativeNetworkCaptureOwner
+  var `planHash`: String
+  var `controllerPreparationId`: String
+  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
+  var `after`: String
+  var `limit`: Int64
+}
+struct NativeIOSPacketSourceFenceRequest: Codable {
+  var `protocolVersion`: String
+  var `owner`: NativeNetworkCaptureOwner
+  var `planHash`: String
+  var `controllerPreparationId`: String
+  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
+  var `requestId`: String
+  var `hostStopRequestId`: String?
+}
+struct NativeIOSPacketSourceFenceResult: Codable {
+  var `protocolVersion`: String
+  var `owner`: NativeNetworkCaptureOwner
+  var `planHash`: String
+  var `controllerPreparationId`: String
+  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
+  var `operation`: NativeNetworkCaptureOperation
+  var `frontierJson`: String
+  var `frontierSHA256`: String
+  var `eventHighWatermark`: String
+  var `systemConsent`: CaptureSystemConsent
+  var `iosForegroundHandoff`: IOSForegroundHandoffFacts?
+}
+struct NativeIOSPacketSourceObserveRequest: Codable {
+  var `protocolVersion`: String
+  var `owner`: NativeNetworkCaptureOwner
+  var `planHash`: String
+  var `controllerPreparationId`: String
+  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
+  var `requestId`: String
+}
+struct NativeIOSPacketSourceObserveResult: Codable {
+  var `protocolVersion`: String
+  var `owner`: NativeNetworkCaptureOwner
+  var `planHash`: String
+  var `controllerPreparationId`: String
+  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
+  var `requestId`: String
+  var `capture`: NativeNetworkCaptureResult
+  var `fence`: NativeIOSPacketSourceFenceResult?
+}
+struct NativeIOSPacketSourceRetirementRequest: Codable {
+  var `protocolVersion`: String
+  var `owner`: NativeNetworkCaptureOwner
+  var `planHash`: String
+  var `controllerPreparationId`: String
+  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
+  var `requestId`: String
+  var `proof`: IOSPacketSourceRetirementProof
 }
 struct NativeNetworkCaptureApp: Codable {
   var `appId`: String

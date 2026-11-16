@@ -641,7 +641,7 @@ func (n *Netplane) CloseSessionSource(ctx context.Context, p authz.Principal, wo
 	if sessionPrincipal(session) != p.ID {
 		return errors.New("NETWORK_SESSION_OWNER_CHANGED")
 	}
-	if (session.Capture.Facts.Platform == "android" || session.Capture.Facts.Platform == "harmony") && session.Owner.Kind == "run" {
+	if (session.Capture.Facts.Platform == "android" || session.Capture.Facts.Platform == "harmony" || isIOSPacketCapture(session)) && session.Owner.Kind == "run" {
 		if n.RunCaptureSourceRetirement == nil {
 			return errors.New("NETWORK_CAPTURE_FINALIZATION_REQUIRED")
 		}
@@ -649,6 +649,9 @@ func (n *Netplane) CloseSessionSource(ctx context.Context, p authz.Principal, wo
 	}
 	if session.Owner.Kind != "manual" {
 		return errors.New("NETWORK_SESSION_OWNER_CHANGED")
+	}
+	if isIOSPacketCapture(session) {
+		return n.closeIOSPacketSessionSource(ctx, p, session, requestID, input, contracts.Hold{})
 	}
 	if session.Capture.Facts.Platform == "android" {
 		if input.ControllerArtifact != "" || input.ControllerTestArtifact != "" {
@@ -1337,6 +1340,12 @@ func (n *Netplane) CloseRunCaptureSource(ctx context.Context, p authz.Principal,
 	var session Session
 	if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session); err != nil {
 		return err
+	}
+	if isIOSPacketCapture(session) {
+		if controllerPlan != nil {
+			return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PRODUCTS_SCOPE_INVALID")
+		}
+		return n.closeIOSPacketSessionSource(ctx, p, session, requestID, input, hold)
 	}
 	if session.Capture.Facts.Platform == "harmony" {
 		if sessionPrincipal(session) != p.ID || session.Owner.Kind != "run" || session.Owner.RunID != hold.OwnerID || session.DeviceID != hold.DeviceID || hold.OwnerKind != "run" || hold.WorkspaceID != workspace || hold.HoldID == "" || requestID == "" {

@@ -196,7 +196,8 @@ final class NativeExecutor {
     private func capture(_ app: String, projection: String, fields: Set<String>? = nil,
                          observationFields: Set<String> = [],
                          readMethod: NativeReadMethod? = nil,
-                         bindingPlan: (([[String: Any]], [[String: Any]]) throws -> IndexSet)? = nil) throws -> (Capture, Data, [[String: Any]]?) {
+                         bindingPlan: (([[String: Any]], [[String: Any]]) throws -> IndexSet)? = nil,
+                         visibilityPlan: (([[String: Any]], [[String: Any]]) throws -> [String: Any])? = nil) throws -> (Capture, Data, [[String: Any]]?) {
         try checkReadable()
         let sessionId = session.id
         let value: [AnyHashable: Any]
@@ -216,6 +217,25 @@ final class NativeExecutor {
                         let projected = try NativeCaptureTree.project(nodes, sequence: "bindings", app: app,
                             width: width, height: height, scaleX: Double(width) / logicalWidth, scaleY: Double(height) / logicalHeight)
                         return try bindingPlan(projected.tree, projected.nodes)
+                    } catch let failure {
+                        callbackFailure = failure
+                        error?.pointee = failure as NSError
+                        return nil
+                    }
+                }, visibilityPlan: { input, error in
+                    do {
+                        try self.checkReadable()
+                        guard let visibilityPlan else { return ["scope": "app"] }
+                        guard let nodes = input["nodes"] as? [[String: Any]],
+                              let geometry = input["geometry"] as? [String: Any],
+                              let logicalWidth = geometry["width"] as? Double, let logicalHeight = geometry["height"] as? Double,
+                              let width = input["width"] as? Int, let height = input["height"] as? Int,
+                              logicalWidth > 0, logicalHeight > 0, width > 0, height > 0 else {
+                            throw NativeObservationFailure.captureShapeInvalid
+                        }
+                        let projected = try NativeCaptureTree.project(nodes, sequence: "visibility-plan", app: app,
+                            width: width, height: height, scaleX: Double(width) / logicalWidth, scaleY: Double(height) / logicalHeight)
+                        return try visibilityPlan(projected.tree, projected.nodes)
                     } catch let failure {
                         callbackFailure = failure
                         error?.pointee = failure as NSError
@@ -1426,7 +1446,11 @@ extension NativeExecutor {
                     let bindingPlan: (([[String: Any]], [[String: Any]]) throws -> IndexSet)? = request.action.kind == "scrollUntil" ? { tree, nodes in
                         try self.scrollBindingIndices(tree, nodes: nodes)
                     } : nil
-                    frame = try executor.capture(request.app, projection: "tree", fields: requested, bindingPlan: bindingPlan).0
+                    let visibilityPlan: (([[String: Any]], [[String: Any]]) throws -> [String: Any])? = request.action.kind == "scrollUntil" ? { tree, nodes in
+                        try self.scrollVisibilityPlan(tree, nodes: nodes)
+                    } : nil
+                    frame = try executor.capture(request.app, projection: "tree", fields: requested,
+                        bindingPlan: bindingPlan, visibilityPlan: visibilityPlan).0
                 }
             }
             catch { try check(); throw error }
@@ -1574,6 +1598,33 @@ extension NativeExecutor {
             }
             guard regions.count == 1 else { throw NativeActFailureError.code(regions.isEmpty ? "TARGET_REQUIRED" : "AMBIGUOUS") }
             return regions[0]
+        }
+        private func scrollVisibilityPlan(_ tree: [[String: Any]], nodes: [[String: Any]]) throws -> [String: Any] {
+            // Resolve every selector over the complete global standard tree.
+            // Visibility-dependent selection needs the complete V plan instead.
+            for selector in try selectors() {
+                let plan = NativeSelector.readPlan(selector)
+                if plan.requiresHostEvaluation || !plan.nativeFields.isDisjoint(with: ["visible", "clickable"]) {
+                    return ["scope": "app"]
+                }
+            }
+            let bindings = try scrollBindingIndices(tree, nodes: nodes)
+            guard bindings.count == 1, let region = bindings.first, request.action.until != nil else {
+                return ["scope": "app"]
+            }
+            var predicates = IndexSet()
+            do {
+                for selector in [request.target?.selector, request.action.to?.selector, request.action.until, request.verify?.selector].compactMap({ $0 }) {
+                    predicates.formUnion(IndexSet(try matches(tree, nodes: nodes, selector)))
+                }
+            } catch let failure as NativeActFailureError where failure.code == "TARGET_FACT_UNAVAILABLE" {
+                // The standard domain cannot decide this selector. Choose its
+                // complete acquisition before requesting any scoped V source.
+                return ["scope": "app"]
+            }
+            // Until and optional verification may resolve outside the gesture
+            // region. Their complete ancestor visibility must be in this read.
+            return ["scope": "scroll", "region": region, "predicateMatches": predicates]
         }
         private func scrollBindingIndices(_ tree: [[String: Any]], nodes: [[String: Any]]) throws -> IndexSet {
             let selected: Result<Int, NativeActFailureError>

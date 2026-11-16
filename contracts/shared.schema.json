@@ -650,11 +650,16 @@
           "enum": [
             "fenced_before_admission",
             "admitted_producers_drained",
-            "source_terminated_and_generation_fenced"
+            "source_terminated_and_generation_fenced",
+            "ios_packet_source_retired_and_generation_fenced"
           ]
         },
         "sourceTermination": {
           "$ref": "#/$defs/CaptureSourceTerminationProof",
+          "x-preserve-presence": true
+        },
+        "iosSourceRetirement": {
+          "$ref": "#/$defs/IOSPacketSourceRetirementProof",
           "x-preserve-presence": true
         }
       },
@@ -667,28 +672,64 @@
       "allOf": [
         {
           "if": {
-            "required": [
-              "basis"
-            ],
             "properties": {
               "basis": {
                 "const": "source_terminated_and_generation_fenced"
               }
-            }
+            },
+            "required": [
+              "basis"
+            ]
           },
           "then": {
             "required": [
               "sourceTermination"
-            ]
-          },
-          "else": {
-            "required": [
-              "stopRequestId"
             ],
             "not": {
               "required": [
-                "sourceTermination"
+                "iosSourceRetirement"
               ]
+            }
+          },
+          "else": {
+            "if": {
+              "properties": {
+                "basis": {
+                  "const": "ios_packet_source_retired_and_generation_fenced"
+                }
+              },
+              "required": [
+                "basis"
+              ]
+            },
+            "then": {
+              "required": [
+                "iosSourceRetirement"
+              ],
+              "not": {
+                "required": [
+                  "sourceTermination"
+                ]
+              }
+            },
+            "else": {
+              "required": [
+                "stopRequestId"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "sourceTermination"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "iosSourceRetirement"
+                    ]
+                  }
+                ]
+              }
             }
           }
         }
@@ -806,6 +847,90 @@
       ],
       "additionalProperties": false,
       "description": "Independent source retirement, not completion of the original uncertain capture operation. Host references bind the exact owned source termination and complete exit, original generation fence receipt, and a separate platform observation; unavailable platform state remains unavailable. requestId identifies the distinct source_retirement operation, and preparationId/connectionGeneration identify the terminated control source."
+    },
+    "IOSPacketSourceRetirementProof": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceResourceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "originalPreparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "originalConnectionGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "controllerPreparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "controllerConnectionGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fenceRequestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fenceProofRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "packetSourceProofRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "frontierSHA256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "originalControlState": {
+          "type": "string",
+          "enum": [
+            "closed",
+            "current_quiescent"
+          ]
+        },
+        "controlProofRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "hostCarrierProofRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "providerRunId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "requestId",
+        "sourceResourceId",
+        "originalPreparationId",
+        "originalConnectionGeneration",
+        "controllerPreparationId",
+        "controllerConnectionGeneration",
+        "fenceRequestId",
+        "fenceProofRef",
+        "packetSourceProofRef",
+        "frontierSHA256",
+        "originalControlState",
+        "controlProofRefs"
+      ],
+      "additionalProperties": false,
+      "description": "Independent retirement of the exact iOS PacketTunnel generation. Original Runner control closure or current quiescence, native generation fence, actual packet pump/carrier retirement, and joined Host carrier are separate facts. Does not assert that a Runner exit terminated the extension process, complete an original Stop, or restore the Session VPN configuration."
     }
   }
 }

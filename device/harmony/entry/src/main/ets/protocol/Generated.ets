@@ -16,6 +16,7 @@ export interface CaptureAdmissionProof {
   stopRequestId?: string;
   basis: string;
   sourceTermination?: CaptureSourceTerminationProof;
+  iosSourceRetirement?: IOSPacketSourceRetirementProof;
 }
 export interface CaptureSourceTerminationProof {
   requestId: string;
@@ -46,6 +47,38 @@ export interface IOSForegroundHandoffFacts {
   controlQuiescent?: boolean;
   returnState: string;
   observedAt: string;
+}
+export interface IOSPacketSourceFrontierInventory {
+  owner: NativeNetworkCaptureOwner;
+  planHash: string;
+  sourceIdentity: IOSPacketTunnelSourceIdentity;
+  fenceRequestId: string;
+  hostStopRequestId?: string;
+  eventHighWatermark: string;
+  generationFenced: boolean;
+  operations: Array<IOSPacketSourceFrontierOperation>;
+}
+export interface IOSPacketSourceFrontierOperation {
+  requestId: string;
+  kind: string;
+  state: string;
+  fingerprint: string;
+}
+export interface IOSPacketSourceRetirementProof {
+  requestId: string;
+  sourceResourceId: string;
+  originalPreparationId: string;
+  originalConnectionGeneration: string;
+  controllerPreparationId: string;
+  controllerConnectionGeneration: string;
+  fenceRequestId: string;
+  fenceProofRef: string;
+  packetSourceProofRef: string;
+  frontierSHA256: string;
+  originalControlState: string;
+  controlProofRefs: Array<string>;
+  hostCarrierProofRef?: string;
+  providerRunId?: string;
 }
 export interface IOSPacketTunnelCaptureScope {
   kind: string;
@@ -352,6 +385,7 @@ export interface NativeIOSConfigurationRestoreRequest {
   leaseId: string;
   sourceIdentity: IOSPacketTunnelSourceIdentity;
   baselineHash: string;
+  controllerPreparationId: string;
 }
 export interface NativeIOSConfigurationRestoreResult {
   protocolVersion: string;
@@ -372,6 +406,64 @@ export interface NativeIOSConfigurationRestoreResult {
   configurationRestoredHash?: string;
   iosForegroundHandoff?: IOSForegroundHandoffFacts;
   error?: string;
+}
+export interface NativeIOSPacketSourceEventsRequest {
+  protocolVersion: string;
+  owner: NativeNetworkCaptureOwner;
+  planHash: string;
+  controllerPreparationId: string;
+  sourceIdentity: IOSPacketTunnelSourceIdentity;
+  after: string;
+  limit: number;
+}
+export interface NativeIOSPacketSourceFenceRequest {
+  protocolVersion: string;
+  owner: NativeNetworkCaptureOwner;
+  planHash: string;
+  controllerPreparationId: string;
+  sourceIdentity: IOSPacketTunnelSourceIdentity;
+  requestId: string;
+  hostStopRequestId?: string;
+}
+export interface NativeIOSPacketSourceFenceResult {
+  protocolVersion: string;
+  owner: NativeNetworkCaptureOwner;
+  planHash: string;
+  controllerPreparationId: string;
+  sourceIdentity: IOSPacketTunnelSourceIdentity;
+  operation: NativeNetworkCaptureOperation;
+  frontierJson: string;
+  frontierSHA256: string;
+  eventHighWatermark: string;
+  systemConsent: CaptureSystemConsent;
+  iosForegroundHandoff?: IOSForegroundHandoffFacts;
+}
+export interface NativeIOSPacketSourceObserveRequest {
+  protocolVersion: string;
+  owner: NativeNetworkCaptureOwner;
+  planHash: string;
+  controllerPreparationId: string;
+  sourceIdentity: IOSPacketTunnelSourceIdentity;
+  requestId: string;
+}
+export interface NativeIOSPacketSourceObserveResult {
+  protocolVersion: string;
+  owner: NativeNetworkCaptureOwner;
+  planHash: string;
+  controllerPreparationId: string;
+  sourceIdentity: IOSPacketTunnelSourceIdentity;
+  requestId: string;
+  capture: NativeNetworkCaptureResult;
+  fence?: NativeIOSPacketSourceFenceResult;
+}
+export interface NativeIOSPacketSourceRetirementRequest {
+  protocolVersion: string;
+  owner: NativeNetworkCaptureOwner;
+  planHash: string;
+  controllerPreparationId: string;
+  sourceIdentity: IOSPacketTunnelSourceIdentity;
+  requestId: string;
+  proof: IOSPacketSourceRetirementProof;
 }
 export interface NativeNetworkCaptureApp {
   appId: string;

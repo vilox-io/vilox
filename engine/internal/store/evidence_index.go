@@ -134,6 +134,17 @@ END;
 CREATE TRIGGER IF NOT EXISTS capture_source_evidence_delete AFTER DELETE ON docs WHEN OLD.kind IN ('android_capture','network_session') AND OLD.workspace!='' BEGIN
  INSERT INTO evidence_reference_revision VALUES(OLD.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
 END;
+-- The current iOS source journal owns its independent retirement proofs.
+CREATE TRIGGER IF NOT EXISTS ios_packet_source_evidence_insert AFTER INSERT ON docs WHEN NEW.kind='ios_packet_capture' AND NEW.workspace!='' BEGIN
+ INSERT INTO evidence_reference_revision VALUES(NEW.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS ios_packet_source_evidence_update AFTER UPDATE ON docs WHEN NEW.kind='ios_packet_capture' AND NEW.workspace!='' BEGIN
+ INSERT INTO evidence_reference_revision VALUES(NEW.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+ INSERT INTO evidence_reference_revision SELECT OLD.workspace,1 WHERE OLD.workspace!='' AND OLD.workspace!=NEW.workspace ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS ios_packet_source_evidence_delete AFTER DELETE ON docs WHEN OLD.kind='ios_packet_capture' AND OLD.workspace!='' BEGIN
+ INSERT INTO evidence_reference_revision VALUES(OLD.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+END;
 CREATE TRIGGER IF NOT EXISTS capture_source_preparation_insert AFTER INSERT ON docs WHEN NEW.kind='preparation' BEGIN
  INSERT INTO evidence_reference_revision SELECT DISTINCT workspace,1 FROM docs WHERE kind='android_capture' AND workspace!='' AND json_extract(body,'$.sourceRetirement.input.preparationId')=NEW.id ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
 END;
