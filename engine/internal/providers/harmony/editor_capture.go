@@ -287,14 +287,14 @@ func persistEditorJob(path string, raw []byte) error {
 }
 func deadlineOf(ctx context.Context) time.Time { deadline, _ := ctx.Deadline(); return deadline }
 func (p *Provider) editorJobExit(ctx context.Context, r contracts.PreparationRecord, job editorCaptureJob) (int, error) {
-	raw, err := p.shell(ctx, r.BaseDevice, []string{"cat", editorJobRoot(job) + "/done"})
+	raw, err := p.installationShell(ctx, r.BaseDevice, "cat "+word(editorJobRoot(job)+"/done")+" 2>&1")
 	if err != nil {
-		return 0, err
+		return 0, &editorExitReadError{Code: "HARMONY_EDITOR_EXIT_UNCONFIRMED", Output: raw, Cause: err}
 	}
 	text := strings.TrimSpace(string(raw))
 	value, err := strconv.Atoi(text)
 	if err != nil || value < 0 || value > 255 || strconv.Itoa(value) != text {
-		return 0, errors.New("HARMONY_EDITOR_EXIT_UNCONFIRMED")
+		return 0, &editorExitReadError{Code: "HARMONY_EDITOR_EXIT_UNCONFIRMED", Output: raw}
 	}
 	return value, nil
 }
@@ -402,6 +402,28 @@ func (p *Provider) closeEditorJobs(ctx context.Context, r contracts.PreparationR
 		}
 		if job.ExitCode != nil && (*job.ExitCode < 0 || *job.ExitCode > 255) {
 			return "", errors.New("HARMONY_EDITOR_EXIT_INVALID")
+		}
+		if job.ExitCode == nil {
+			// An existing retirement never reads/recreates done or removes its
+			// dispatch gate. A terminal exit and a retired unknown read differ.
+			retired, err := p.editorJobRetirementExists(r, job)
+			if err != nil {
+				return "", err
+			}
+			if retired {
+				if err := p.retireEditorJob(ctx, transportRecord, job, nil); err != nil {
+					return "", err
+				}
+				continue
+			}
+			status, exitErr := p.editorJobExit(ctx, transportRecord, job)
+			if exitErr != nil {
+				if err := p.retireEditorJob(ctx, transportRecord, job, exitErr); err != nil {
+					return "", err
+				}
+				continue
+			}
+			job.ExitCode = &status
 		}
 		if err := p.settleEditorJob(ctx, transportRecord, job, filepath.Join(editorJobsDir(p, r), name)); err != nil {
 			return "", err

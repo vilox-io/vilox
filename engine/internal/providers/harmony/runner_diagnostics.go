@@ -265,6 +265,11 @@ func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contract
 	} else if !errors.Is(intentErr, os.ErrNotExist) {
 		return result, intentErr
 	}
+	editorItems, err := p.editorRetirementDiagnostics(r, metadata)
+	if err != nil {
+		return result, err
+	}
+	result.Items = append(result.Items, editorItems...)
 	raw, err = json.Marshal(diagnostic)
 	if err != nil {
 		return result, err
