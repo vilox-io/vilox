@@ -171,6 +171,15 @@ struct NativeActCandidate: Codable {
   var `class`: String?
   var `nodeRef`: String?
 }
+struct NativeActDiagnostics: Codable {
+  var `phase`: String
+  var `failureOrigin`: String?
+  var `exceptionType`: String?
+  var `preflightCode`: String?
+  var `scrollInputAttempts`: Int64
+  var `scrollInputsCompleted`: Int64
+  var `lastInput`: NativeActInputDiagnostics?
+}
 struct NativeActDiffEntry: Codable {
   var `change`: String
   var `nodeRef`: String
@@ -180,6 +189,17 @@ struct NativeActDiffEntry: Codable {
   var `bounds`: [Int64]?
 }
 typealias NativeActFailure = String
+struct NativeActInputDiagnostics: Codable {
+  var `mutationsStarted`: Int64
+  var `acceptedEvents`: Int64
+  var `contactOpen`: Bool
+  var `keysOpen`: Bool
+  var `completedTouchContacts`: Int64
+  var `cleanupConfirmed`: Bool
+  var `status`: String
+  var `code`: String
+  var `effect`: String
+}
 struct NativeActQuery: Codable {
   var `sessionId`: String
   var `actionId`: String
@@ -211,6 +231,7 @@ struct NativeActResult: Codable {
   var `candidates`: [NativeActCandidate]?
   var `timing`: NativeActTiming
   var `after`: NativeActAfter?
+  var `diagnostics`: NativeActDiagnostics?
 }
 struct NativeActSupport: Codable {
   var `actions`: [String]
@@ -517,6 +538,17 @@ struct NativeObservationRequest: Codable {
   var `fields`: [String]?
   var `sessionId`: String
   var `projection`: ObservationProjection
+}
+struct NativePreparationDisposeRequest: Codable {
+  var `deviceId`: String
+  var `preparationId`: String
+  var `sessionId`: String
+}
+struct NativePreparationDisposeResult: Codable {
+  var `deviceId`: String
+  var `preparationId`: String
+  var `sessionId`: String
+  var `state`: String
 }
 struct NativeQualificationError: Codable {
   var `method`: String

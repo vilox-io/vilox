@@ -1,5 +1,10 @@
 package dev.vilox.mobile
 
+import dev.vilox.mobile.protocol.NativeActInputDiagnostics
+
+internal fun nativeDiagnosticExceptionType(error: Exception): String = error.javaClass.name.take(200)
+internal enum class InputFailureOrigin { DOWN_GUARD }
+
 /** An admitted input owns every event and every closing event in its sequence. */
 data class TouchPoint(val id: Int, val x: Float, val y: Float)
 data class NativeEvent(val kind: String, val action: String, val code: Int = 0, val x: Float = 0f, val y: Float = 0f, val down: Long = 0, val time: Long = 0, val metaState: Int = 0, val scanCode: Int = 0, val repeatCount: Int = 0, val flags: Int = 0, val deviceId: Int = -1, val source: Int = 257, val pointers: List<TouchPoint> = emptyList(), val actionIndex: Int = 0)
@@ -12,13 +17,18 @@ interface InputSink {
 }
 /** One operation's temporary event ownership; nothing is written to disk. */
 internal data class InputCompletion(val status: String, val code: String, val partial: Boolean,
-    val effect: String = if (partial) "unknown" else if (status == "completed") "applied" else "not_applied")
+    val effect: String = if (partial) "unknown" else if (status == "completed") "applied" else "not_applied",
+    val diagnostics: NativeActInputDiagnostics? = null, val failureOrigin: InputFailureOrigin? = null,
+    val exceptionType: String? = null, val preflightCode: String? = null)
 
 class InputSequence(private val sink: InputSink, private val checkActive: () -> Unit) {
     private var contact: NativeEvent? = null
     private val keys = linkedMapOf<Int, NativeEvent>()
     private var events = 0
+    private var acceptedEvents = 0
     private var mutationsStarted = 0
+    private var exceptionType: String? = null
+    private var preflightCode: String? = null
     private var completionUnavailable = false
     private var rejectedMutation = false
     private var failed = false
@@ -29,11 +39,18 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
     var completedTouchContacts = 0
         private set
 
+    private fun recordFailure(error: Exception) {
+        if (exceptionType == null) {
+            exceptionType = nativeDiagnosticExceptionType(error)
+            preflightCode = (error as? NativePreflight.Rejected)?.code?.name
+        }
+    }
+
     fun verify(read: () -> Boolean): Boolean {
         check(!closed && contact == null && keys.isEmpty()) { "readback requires closed contacts" }
         checkActive()
         val matches = try { read() } catch (stopped: ExecutionSession.Stopped) { throw stopped }
-            catch (aborted: NativeActAbort) { throw aborted } catch (_: Exception) { false }
+            catch (aborted: NativeActAbort) { throw aborted } catch (error: Exception) { recordFailure(error); false }
         if (!matches) failed = true
         return matches
     }
@@ -42,8 +59,9 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
         check(!closed) { "sequence already closed" }
         checkActive()
         mutationsStarted++
-        val accepted = try { action() } catch (error: Exception) { completionUnavailable = true; throw error }
+        val accepted = try { action() } catch (error: Exception) { recordFailure(error); completionUnavailable = true; throw error }
         events++
+        if (accepted) acceptedEvents++
         if (!accepted) { failed = true; rejectedMutation = true }
         return accepted
     }
@@ -75,6 +93,7 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
             accepted = result
             if (result) {
                 events++
+                acceptedEvents++
                 if (event.kind == "touch" && event.action in listOf("up", "cancel")) {
                     contact = null
                     if (event.action == "up") completedTouchContacts++
@@ -84,7 +103,7 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
                 if (event.kind == "key" && event.action == "up") keys.remove(event.code)
             }
             return result
-        } catch (error: Exception) { failure = error; throw error }
+        } catch (error: Exception) { recordFailure(error); failure = error; throw error }
         finally { sink.afterInject(event, accepted, contactOpen, failure) }
     }
 
@@ -95,12 +114,12 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
         contact?.let { active ->
             try {
                 if (!injectOwned(active.copy(action = "cancel", time = 0))) confirmed = false
-            } catch (_: Exception) { confirmed = false }
+            } catch (error: Exception) { recordFailure(error); confirmed = false }
         }
         for (key in keys.values.toList()) {
             try {
                 if (!injectOwned(key.copy(action = "up", repeatCount = 0))) confirmed = false
-            } catch (_: Exception) { confirmed = false }
+            } catch (error: Exception) { recordFailure(error); confirmed = false }
         }
         return confirmed && contact == null && keys.isEmpty()
     }
@@ -111,9 +130,9 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
         var stopped = false
         var aborted: String? = null
         try { returned = body(this) }
-        catch (_: ExecutionSession.Stopped) { stopped = true }
-        catch (error: NativeActAbort) { aborted = error.code }
-        catch (_: Exception) { completionUnavailable = true }
+        catch (error: ExecutionSession.Stopped) { recordFailure(error); stopped = true }
+        catch (error: NativeActAbort) { recordFailure(error); aborted = error.code }
+        catch (error: Exception) { recordFailure(error); completionUnavailable = true }
         finally {
             cleanupConfirmed = closeContacts()
             closed = true
@@ -143,6 +162,9 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
             events > 0 -> "applied"
             else -> "unknown"
         }
-        return InputCompletion(status, code, status != "completed" && mutationsStarted > 0, effect)
+        val diagnostics = NativeActInputDiagnostics(mutationsStarted.toLong(), acceptedEvents.toLong(),
+            contactOpen, keys.isNotEmpty(), completedTouchContacts.toLong(), cleanupConfirmed, status, code, effect)
+        return InputCompletion(status, code, status != "completed" && mutationsStarted > 0, effect,
+            diagnostics = diagnostics, exceptionType = exceptionType, preflightCode = preflightCode)
     }
 }

@@ -20,8 +20,13 @@ func (s *Store) PutNetworkRecordingBoundaryPinned(ctx context.Context, workspace
 	if err != nil {
 		return zero, nil, err
 	}
-	if len(guards) == 0 || len(guards) > contracts.MaxEvidenceStageWrites {
+	if len(guards) == 0 {
 		return zero, nil, errors.New("NETWORK_RECORDING_BOUNDARY_GUARDS_REQUIRED")
+	}
+	// Read guards consume bounded metadata, not evidence-object write slots.
+	// One source needs attempt/run, device/hold, carrier and producer guards.
+	if _, err := stageMetadataBudget(guards, nil); err != nil {
+		return zero, nil, err
 	}
 	owned := append([]store.Doc(nil), guards...)
 	for i := range owned {

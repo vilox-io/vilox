@@ -639,8 +639,8 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
                 "markerOrdinal": marker, "journalHistoryThrough": checkpoint.historyThrough,
                 "deadlineMonotonicNanos": deadline, "budgets": ["heldBytes": checkpointRequest.budgets!.heldBytes,
                     "sources": checkpointRequest.budgets!.sources, "durationNanos": checkpointRequest.budgets!.durationNanos]])
-            if entry.state != "active" || checkpoint.sourceCount == 0 {
-                self.failCheckpoint(entry, reason: entry.state == "active" ? "CHECKPOINT_NO_SOURCES" : "CHECKPOINT_ENTRY_NOT_ACTIVE")
+            if entry.state != "active" {
+                self.failCheckpoint(entry, reason: "CHECKPOINT_ENTRY_NOT_ACTIVE")
             } else if checkpoint.sourceCount > checkpointRequest.budgets!.sources {
                 self.failCheckpoint(entry, reason: "CHECKPOINT_SOURCE_CAPACITY_EXCEEDED")
             } else if checkpoint.releaseState == "held" {

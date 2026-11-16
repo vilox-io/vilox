@@ -13,11 +13,7 @@ import (
 	"dev.vilox/engine/internal/store"
 )
 
-type attemptRecording struct {
-	contracts.NetworkRecording
-	WorkspaceID string                        `json:"workspaceId"`
-	Match       contracts.NetworkRequestMatch `json:"match"`
-}
+type attemptRecording = store.NetworkRecordingDocument
 
 // Start fixes its first-publication boundary before returning the durable
 // handle. A recording owns no listener and never borrows another attempt.
@@ -31,6 +27,17 @@ func (n *Netplane) StartAttemptRecording(ctx context.Context, workspace, binding
 		return contracts.NetworkRecording{}, err
 	}
 	defer plan.close()
+	initial, _, err := n.lockAttemptBinding(ctx, workspace, bindingID)
+	if err != nil {
+		return contracts.NetworkRecording{}, err
+	}
+	initialInfo := initial.Info
+	initial.admission.Unlock()
+	proposed := attemptRecording{NetworkRecording: contracts.NetworkRecording{RecordingID: store.ID("recording"), BindingID: bindingID,
+		AttemptID: initialInfo.AttemptID, State: "recording", StartedAt: store.Now(), EvidenceRefs: []string{}}, WorkspaceID: workspace, Match: match}
+	if receipt, handled, checkpointErr := n.checkpointHostAttemptRecording(ctx, workspace, bindingID, "start", proposed, nil); handled || checkpointErr != nil {
+		return receipt.Recording.NetworkRecording, checkpointErr
+	}
 	// Drain the native journal's observed finite prefix before fixing the
 	// first host publication boundary, just as Stop does for the last one.
 	// Native IO holds no binding admission lock; lockAttemptBinding below
@@ -81,8 +88,17 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 		// the host publication boundary. Native IO cannot hold admission;
 		// reacquire the owner and recording revision before publishing it.
 		binding.admission.Unlock()
-		if err := n.SyncAttemptCapture(ctx, workspace, bindingID); err != nil {
-			return recording.NetworkRecording, err
+		receipt, handled, checkpointErr := n.checkpointHostAttemptRecording(ctx, workspace, bindingID, "stop", recording, &revision)
+		if checkpointErr != nil {
+			if receipt.Recording.RecordingID != "" {
+				return receipt.Recording.NetworkRecording, checkpointErr
+			}
+			return recording.NetworkRecording, checkpointErr
+		}
+		if !handled {
+			if err := n.SyncAttemptCapture(ctx, workspace, bindingID); err != nil {
+				return recording.NetworkRecording, err
+			}
 		}
 		binding, guards, err = n.lockAttemptBinding(ctx, workspace, bindingID)
 		if err != nil {
@@ -190,7 +206,7 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 			if captureSynchronized && !memberChanged {
 				break
 			}
-			_, coverage, hostChanged, err := n.syncAttemptCaptureWindowRequestFacts(readCtx, workspace, binding, recording.AfterSeq, after, *recording.ThroughSeq, plan)
+			_, coverage, hostChanged, err := n.syncAttemptRecordingRequestFacts(readCtx, workspace, binding, recording, after, plan)
 			if err != nil {
 				return recording.NetworkRecording, err
 			}

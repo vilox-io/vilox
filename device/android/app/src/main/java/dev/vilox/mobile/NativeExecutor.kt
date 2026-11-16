@@ -407,6 +407,9 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         var changed = false
         var geometryUnavailable = false
         var eventIndex = 0
+        var downGuardRejected = false
+        var downGuardExceptionType: String? = null
+        var downGuardPreflightCode: String? = null
         lateinit var sequence: InputSequence
         fun record(phase: String, event: NativeEvent? = null, guardActive: Boolean = true,
             accepted: Boolean? = null, contactOpen: Boolean = sequence.contactOpen, failure: Exception? = null) {
@@ -430,9 +433,16 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                 if (event.kind == "touch" && event.action == "down" && (checkFirstContact || sequence.completedTouchContacts > 0)) {
                     try { checkNextContact() }
                     catch (error: NativePreflight.Rejected) {
+                        downGuardRejected = true
+                        downGuardExceptionType = nativeDiagnosticExceptionType(error)
+                        downGuardPreflightCode = error.code.name
                         android.util.Log.i("ViloxTiming", JSONObject(evidence.toString())
                             .put("event", "act_next_contact_rejected").put("preflightCode", error.code.name).toString())
                         throw NativeActAbort("TARGET_NOT_STABLE")
+                    } catch (error: Exception) {
+                        downGuardRejected = true
+                        downGuardExceptionType = nativeDiagnosticExceptionType(error)
+                        throw error
                     }
                 }
                 record("before_dispatch", event)
@@ -485,7 +495,8 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                 .put("admittedGeometry", expected.json()).put("effect", result.effect)
                 .put("completionCode", result.code).put("targetConsumption", "unavailable").toString())
         }
-        return result
+        return if (downGuardRejected) result.copy(failureOrigin = InputFailureOrigin.DOWN_GUARD,
+            exceptionType = downGuardExceptionType, preflightCode = downGuardPreflightCode) else result
     }
 
     private fun waitInputUntil(deadline: Long, checkpoint: () -> Unit) {

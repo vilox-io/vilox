@@ -1,0 +1,819 @@
+package netplane
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"reflect"
+	"slices"
+	"sort"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
+	"dev.vilox/engine/internal/proxyroute/iossimcapture"
+	"dev.vilox/engine/internal/store"
+)
+
+type recordingPrefixBoundary struct {
+	Event   store.NetworkRecordingBoundaryEvent
+	Proof   store.NetworkRecordingBoundaryProof
+	Prefix  recordingHostPrefix
+	Release recordingHostBoundaryRelease
+}
+
+type recordingPrefixWindow struct {
+	Start, Stop  recordingPrefixBoundary
+	EvidenceRefs []string
+	Complete     bool
+}
+
+// Both boundaries are mandatory, including their later durable releases. A
+// ThroughSeq left by an interrupted Stop is not permission to archive without
+// the corresponding release proof. Current knowledge remains independently
+// authoritative; this first overlay never removes an existing capture gap.
+func (n *Netplane) requestRecordingWindowCoverage(ctx context.Context, workspace string, recording store.NetworkRecordingDocument, knowledgeThrough int64, original *rulePlan) (requestCoverage, error) {
+	window, release, err := n.readRecordingPrefixWindow(ctx, workspace, recording, knowledgeThrough)
+	if err != nil {
+		return requestCoverage{}, err
+	}
+	defer release()
+	result, err := n.requestCaptureWindowCoverage(ctx, workspace, recording.BindingID, recording.AfterSeq, *recording.ThroughSeq, knowledgeThrough, original)
+	if err != nil {
+		return requestCoverage{}, err
+	}
+	result.Gap = result.Gap || !window.Complete
+	result.EvidenceRefs = append(result.EvidenceRefs, window.EvidenceRefs...)
+	sort.Strings(result.EvidenceRefs)
+	result.EvidenceRefs = slices.Compact(result.EvidenceRefs)
+	return result, nil
+}
+
+func recordingPrefixError(detail string) error {
+	return errors.New("NETWORK_RECORDING_PREFIX_REFERENCE_INVALID: " + detail)
+}
+
+// The returned release owns decoded evidence until the caller finishes using
+// the window. All helpers below read historical DB/evidence; none arm or query
+// a live native/TLS/parser owner.
+func (n *Netplane) readRecordingPrefixWindow(ctx context.Context, workspace string, recording store.NetworkRecordingDocument, knowledge int64) (window recordingPrefixWindow, release func(), err error) {
+	releases := []func(){}
+	release = func() {
+		for _, done := range releases {
+			done()
+		}
+	}
+	defer func() {
+		if err != nil {
+			release()
+		}
+	}()
+	if workspace == "" || recording.WorkspaceID != workspace || recording.ThroughSeq == nil || *recording.ThroughSeq < recording.AfterSeq || knowledge < *recording.ThroughSeq {
+		return window, release, recordingPrefixError("recording window")
+	}
+	var binding contracts.Binding
+	if _, err = n.DB.GetInWorkspace(ctx, "binding", recording.BindingID, workspace, &binding); err != nil {
+		return
+	}
+	if binding.BindingID != recording.BindingID || binding.AttemptID != recording.AttemptID {
+		err = recordingPrefixError("binding")
+		return
+	}
+	events, readErr := n.DB.NetworkRecordingBoundaryEvents(ctx, workspace, recording.RecordingID, knowledge)
+	if readErr != nil {
+		err = readErr
+		return
+	}
+	boundaries, released := map[string]store.NetworkRecordingBoundaryEvent{}, map[string]store.NetworkRecordingBoundaryEvent{}
+	for _, event := range events {
+		target := boundaries
+		if event.ReleaseEvidenceID != "" {
+			target = released
+		}
+		if _, exists := target[event.Phase]; exists {
+			err = recordingPrefixError("duplicate event")
+			return
+		}
+		target[event.Phase] = event
+	}
+	if len(boundaries) != 2 || len(released) != 2 {
+		err = errors.New("NETWORK_RECORDING_BOUNDARY_OR_RELEASE_PROOF_MISSING")
+		return
+	}
+	window.Complete = true
+	for _, phase := range []string{"start", "stop"} {
+		b := &window.Start
+		expectedSeq := recording.AfterSeq
+		if phase == "stop" {
+			b, expectedSeq = &window.Stop, *recording.ThroughSeq
+		}
+		event, ok := boundaries[phase]
+		re, releaseOK := released[phase]
+		if !ok || !releaseOK || event.BoundarySeq != expectedSeq || event.CheckpointID != re.CheckpointID || re.Sequence <= event.Sequence {
+			err = recordingPrefixError("boundary/release event")
+			return
+		}
+		b.Event = event
+		read := func(id, kind string, value any) error {
+			if !slices.Contains(recording.EvidenceRefs, id) {
+				return recordingPrefixError("unretained evidence")
+			}
+			raw, item, done, e := n.Evidence.ReadOwned(ctx, id, workspace)
+			if e != nil {
+				return e
+			}
+			releases = append(releases, done)
+			if item.Kind != kind || item.Hash != digest.Hash(raw) || contracts.DecodeJSON(raw, value) != nil {
+				return recordingPrefixError(kind)
+			}
+			window.EvidenceRefs = append(window.EvidenceRefs, id)
+			return nil
+		}
+		if err = read(event.ProofEvidenceID, "network_recording_boundary", &b.Proof); err != nil {
+			return
+		}
+		p := b.Proof
+		if p.Contract != store.RecordingBoundaryContract || p.Phase != phase || p.CheckpointID != event.CheckpointID || p.WorkspaceID != workspace || p.RecordingID != recording.RecordingID || p.BindingID != binding.BindingID || p.AttemptID != binding.AttemptID || p.SessionID != binding.SessionID || len(p.SourceEvidenceRefs) == 0 {
+			err = recordingPrefixError("boundary proof owner")
+			return
+		}
+		if err = read(re.ReleaseEvidenceID, "network_recording_boundary_release", &b.Release); err != nil {
+			return
+		}
+		r := b.Release
+		hash, hashErr := recordingHostReceiptHash(r.Boundary)
+		if hashErr != nil {
+			err = hashErr
+			return
+		}
+		if r.Contract != recordingHostPrefixContract || r.Phase != phase || r.PrefixEvidenceID == "" || r.Boundary.CheckpointID != event.CheckpointID || r.Boundary.BoundarySeq != expectedSeq || r.BoundarySHA256 != hash || !recordingBoundarySnapshotMatches(recording, r.Boundary.Recording, phase) || !slices.Contains(r.Boundary.Recording.EvidenceRefs, event.ProofEvidenceID) || !slices.Contains(p.SourceEvidenceRefs, r.PrefixEvidenceID) {
+			err = recordingPrefixError("immutable boundary release receipt")
+			return
+		}
+		if err = read(r.PrefixEvidenceID, "network_recording_input_prefix", &b.Prefix); err != nil {
+			return
+		}
+		prefix := b.Prefix
+		if prefix.Contract != recordingHostPrefixContract || prefix.Phase != phase || prefix.RecordingID != recording.RecordingID || prefix.BindingID != binding.BindingID || prefix.Producer.CheckpointID != event.CheckpointID {
+			err = recordingPrefixError("input prefix owner")
+			return
+		}
+		publications, sourceRefs := recordingHostPublications(prefix)
+		sourceRefs = append(sourceRefs, r.PrefixEvidenceID)
+		if !reflect.DeepEqual(publications, p.Publications) || !reflect.DeepEqual(sourceRefs, p.SourceEvidenceRefs) {
+			err = recordingPrefixError("publication/reference closure")
+			return
+		}
+		seenRefs := map[string]bool{}
+		for _, id := range append(append([]string{}, p.SourceEvidenceRefs...), r.Released.EvidenceRefs...) {
+			if id == "" {
+				err = recordingPrefixError("empty evidence reference")
+				return
+			}
+			if seenRefs[id] {
+				continue
+			}
+			seenRefs[id] = true
+			var item contracts.EvidenceItem
+			if _, err = n.DB.GetInWorkspace(ctx, "evidence", id, workspace, &item); err != nil {
+				return
+			}
+			if item.WorkspaceID != workspace || item.Availability != "available" || !slices.Contains(recording.EvidenceRefs, id) {
+				err = recordingPrefixError("source evidence availability")
+				return
+			}
+			window.EvidenceRefs = append(window.EvidenceRefs, id)
+		}
+		for _, id := range p.SourceEvidenceRefs {
+			if !slices.Contains(r.Boundary.Recording.EvidenceRefs, id) {
+				err = recordingPrefixError("boundary evidence closure")
+				return
+			}
+		}
+		positive, e := n.verifyRecordingHostProducer(ctx, workspace, binding, prefix, r, &window.EvidenceRefs, &releases)
+		if e != nil {
+			err = e
+			return
+		}
+		window.Complete = window.Complete && positive
+		for _, domain := range prefix.Domains {
+			positive, e = n.verifyRecordingInputDomain(ctx, workspace, binding, prefix.Producer, domain, event.BoundarySeq)
+			if e != nil {
+				err = e
+				return
+			}
+			window.Complete = window.Complete && positive
+		}
+	}
+	if window.Start.Event.Sequence >= window.Stop.Event.Sequence || window.Start.Release.Boundary.CheckpointID == window.Stop.Release.Boundary.CheckpointID || window.Start.Release.Released.Released.Sequence >= window.Stop.Prefix.Producer.Started.Sequence {
+		err = recordingPrefixError("start/stop order")
+		return
+	}
+	positive, e := n.verifyRecordingPublicationWindow(ctx, workspace, recording, window)
+	if e != nil {
+		err = e
+		return
+	}
+	window.Complete = window.Complete && positive
+	sort.Strings(window.EvidenceRefs)
+	window.EvidenceRefs = slices.Compact(window.EvidenceRefs)
+	return
+}
+
+func recordingBoundarySnapshotMatches(current, saved store.NetworkRecordingDocument, phase string) bool {
+	if saved.WorkspaceID != current.WorkspaceID || saved.RecordingID != current.RecordingID || saved.BindingID != current.BindingID || saved.AttemptID != current.AttemptID || !reflect.DeepEqual(saved.Match, current.Match) || saved.AfterSeq != current.AfterSeq || saved.StartedAt != current.StartedAt || saved.State != "recording" || saved.Count != 0 || saved.ArchiveEvidenceID != "" || saved.ArchiveHash != "" || saved.Replay != nil {
+		return false
+	}
+	if phase == "start" {
+		return saved.ThroughSeq == nil && saved.StoppedAt == ""
+	}
+	return reflect.DeepEqual(saved.ThroughSeq, current.ThroughSeq) && saved.StoppedAt == current.StoppedAt && saved.StoppedAt != ""
+}
+
+func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace string, binding contracts.Binding, cut hostCaptureCheckpointReceipt, domain recordingHostInputDomain, boundary int64) (bool, error) {
+	d := domain.Cut
+	if d.SourceID == "" || d.Observed.Bytes < 0 || !validLowerSHA256(d.Observed.SHA256) || d.Observed != d.Sent || d.Sent != d.HostWire || (domain.Live == nil) == (domain.Terminal == nil) {
+		return false, recordingPrefixError("input domain")
+	}
+	var h1 *http1RequestPrefixFacts
+	var admissions []store.NetworkRequestAdmission
+	if domain.Live != nil {
+		if err := validateInputCheckpointCut(d, d.SourceID); err != nil {
+			return false, err
+		}
+		if d.CheckpointID != cut.CheckpointID {
+			return false, recordingPrefixError("live checkpoint identity")
+		}
+		native, live := domain.Native.Current, domain.Live
+		if native == nil || domain.Native.Terminal != nil || native.ObservedOffset > math.MaxInt64 || native.SendCompletedOffset > math.MaxInt64 || d.Observed != (inputCheckpointPrefix{Bytes: int64(native.ObservedOffset), SHA256: native.ObservedSHA256}) || d.Sent != (inputCheckpointPrefix{Bytes: int64(native.SendCompletedOffset), SHA256: native.SendCompletedSHA256}) || live.DomainID != d.SourceID {
+			return false, recordingPrefixError("native/live frontier")
+		}
+		if live.Status != "acknowledged" || live.Reason != "" {
+			return false, nil
+		}
+		if live.TLS != nil {
+			a := live.TLS
+			if !recordingTLSApplicationPrefix(a, d) || live.Plaintext != nil || live.TerminalInput != a.TerminalInput {
+				return false, nil
+			}
+			if live.EmptyApplicationPrefix {
+				return !a.TerminalInput && a.ApplicationReader == "protocol_probe" && a.Application == (inputCheckpointPrefix{Bytes: 0, SHA256: digest.Hash(nil)}) && live.HTTP1 == nil && len(live.Admissions) == 0 && len(domain.Publications) == 0, nil
+			}
+			if live.HTTP1 == nil || a.Application != (inputCheckpointPrefix{Bytes: live.HTTP1.ClientBytes, SHA256: live.HTTP1.ClientSHA256}) || !a.TerminalInput && a.ApplicationReader != "http" || a.TerminalInput && a.InputEOF.ApplicationReader != "http" {
+				return false, nil
+			}
+		} else if live.Plaintext == nil || *live.Plaintext != d.HostWire || live.TerminalInput || live.EmptyApplicationPrefix {
+			return false, nil
+		}
+		h1, admissions = live.HTTP1, live.Admissions
+		if h1 == nil || h1.Producer != "go_http1_live_request_prefix_v1" || !h1.ParserAcknowledged || !h1.RetainedComplete || !h1.RequestBoundary || h1.Error != "" || h1.ClientBytes < 0 || !validLowerSHA256(h1.ClientSHA256) || h1.ParserConsumedBytes != h1.ClientBytes || h1.ParsedRequests != h1.AdmittedRequests || h1.AdmittedRequests < 0 || h1.UpgradedRequests != 0 || !validLowerSHA256(h1.ParsedSHA256) || h1.ParsedSHA256 != h1.AcknowledgedSHA256 {
+			return false, nil
+		}
+		if live.TLS == nil && (inputCheckpointPrefix{Bytes: h1.ClientBytes, SHA256: h1.ClientSHA256}) != d.HostWire {
+			return false, recordingPrefixError("plaintext parser frontier")
+		}
+	} else {
+		if d.CheckpointID != "" {
+			return false, recordingPrefixError("terminal checkpoint identity")
+		}
+		if domain.Native.Current != nil || domain.Native.Terminal == nil {
+			return false, recordingPrefixError("native terminal")
+		}
+		record, err := n.DB.NetworkTCPHostReceipt(ctx, workspace, binding.BindingID, domain.Native.ConnectionID, boundary)
+		if err != nil {
+			return false, err
+		}
+		if record == nil || len(record.EvidenceRefs) == 0 {
+			return false, errors.New("NETWORK_RECORDING_TERMINAL_HOST_RECEIPT_MISSING")
+		}
+		host, err := n.verifyTCPHostReceipt(ctx, workspace, *record)
+		if err != nil {
+			return false, err
+		}
+		if captureHash(host) != captureHash(domain.Terminal) || !host.MatchesBinding(workspace, binding) || host.TunnelID != d.SourceID || !domain.Native.Terminal.hostWireMatches(host) || !recordingRefsContain(domain.EvidenceRefs, record.EvidenceRefs) {
+			return false, recordingPrefixError("original terminal host")
+		}
+		native := domain.Native.Terminal
+		if d.Observed != (inputCheckpointPrefix{Bytes: native.ClientReadBytes, SHA256: native.ClientObservedSHA256}) || d.Sent != (inputCheckpointPrefix{Bytes: native.ClientSendCompletedBytes, SHA256: native.ClientSendCompletedSHA256}) || d.HostWire != (inputCheckpointPrefix{Bytes: host.Wire.ReadBytes, SHA256: host.Wire.ReadSHA256}) {
+			return false, recordingPrefixError("terminal B/C/W")
+		}
+		var empty bool
+		h1, empty = recordingTerminalRequestPrefix(host)
+		if empty {
+			return len(domain.Publications) == 0, nil
+		}
+		if h1 == nil {
+			return false, nil
+		}
+		for _, publication := range domain.Publications {
+			admissions = append(admissions, publication.Admission)
+		}
+	}
+	if int64(len(admissions)) != h1.AdmittedRequests || len(admissions) != len(domain.Publications) {
+		return false, nil
+	}
+	for index, admission := range admissions {
+		publication := domain.Publications[index]
+		if admission.DomainID != d.SourceID || admission.Ordinal != uint64(index+1) || admission.FlowID == "" || admission != publication.Admission || publication.Source.NativeConnectionID != domain.Native.ConnectionID || publication.Source.TunnelID != d.SourceID || publication.Source.CaptureID != cut.CaptureID {
+			return false, recordingPrefixError("domain admission/publication")
+		}
+	}
+	return true, nil
+}
+
+func recordingTLSApplicationPrefix(a *tlsApplicationPrefixAck, cut inputCheckpointCut) bool {
+	if a.Contract != "go_tls_application_prefix_checkpoint_v1" || a.Status != "acknowledged" || a.Reason != "" || a.CheckpointID != cut.CheckpointID || a.SourceID != cut.SourceID || a.Toolchain != tlsApplicationCheckpointToolchain || !a.HandshakeVerified || a.Wire != cut.HostWire || a.Application.Bytes < 0 || !validLowerSHA256(a.Application.SHA256) || a.WireNonEOFError != "" || a.ApplicationNonEOFError != "" || a.OwnerError != "" {
+		return false
+	}
+	if !a.TerminalInput {
+		return a.InputEOF == nil && a.WireReadError == "" && a.ApplicationError == "" && a.ApplicationRead != 0 && a.WireRead != 0 && a.NextHeaderDemand
+	}
+	eof := a.InputEOF
+	return eof != nil && a.ApplicationRead == 0 && a.WireRead == 0 && !a.NextHeaderDemand && !a.Parked && a.WireReadError == io.EOF.Error() && a.ApplicationError == io.EOF.Error() && eof.WireAtRecordHeader && eof.WireRead.Ticket != 0 && eof.WireRead.Bytes == 0 && eof.WireRead.Error == io.EOF.Error() && eof.Wire == a.Wire && eof.OwnedApplicationRead != 0 && eof.ApplicationEOFObserved && eof.ApplicationRead.Ticket == eof.OwnedApplicationRead && eof.ApplicationRead.Bytes == 0 && eof.ApplicationRead.Error == io.EOF.Error() && eof.Application == a.Application && eof.WireRead == a.LastWireRead && eof.ApplicationRead == a.LastApplicationRead
+}
+
+func recordingRefsContain(refs, required []string) bool {
+	for _, ref := range required {
+		if ref == "" || !slices.Contains(refs, ref) {
+			return false
+		}
+	}
+	return true
+}
+
+// Historical verification uses stored operation results and raw journal rows.
+// It neither observes today's held state nor invokes a component/IPC helper.
+func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace string, binding contracts.Binding, prefix recordingHostPrefix, release recordingHostBoundaryRelease, evidenceRefs *[]string, releases *[]func()) (bool, error) {
+	cut, resumed := prefix.Producer, release.Released
+	invalid := errors.New("NETWORK_RECORDING_NATIVE_PREFIX_REFERENCE_INVALID")
+	var r hostCaptureRecord
+	if _, err := n.DB.GetInWorkspace(ctx, "host_capture", cut.CaptureID, workspace, &r); err != nil {
+		return false, err
+	}
+	var cursor hostCaptureSourceCursor
+	if _, err := n.DB.GetInWorkspace(ctx, "host_capture_source_cursor", cut.SourceCursorID, workspace, &cursor); err != nil {
+		return false, err
+	}
+	r.SourceCursor = &cursor
+	if cut.WorkspaceID != workspace || cut.WorkspaceID != r.WorkspaceID || cut.CaptureID != r.ID || cut.SessionID != binding.SessionID || cut.SessionID != r.SessionID || cut.DeviceID != binding.DeviceID || cut.DeviceID != r.DeviceID || cut.Generation != r.Configuration.Generation || cut.SourceOperationID != r.SourceOperationID || cut.SourceCursorID != hostCaptureCursorID(&r) || cut.JournalID == "" || cut.JournalID != cursor.JournalID || cursor.SessionID != r.SessionID || cursor.CaptureID != r.ID || cursor.Generation != cut.Generation || cut.BuildIdentity != r.Component.Identity || cursor.BuildIdentity != cut.BuildIdentity || (cut.Registry.RegistryID != r.Registry.RegistryID || cut.Registry.RegistryEpoch != r.Registry.RegistryEpoch || cut.Registry.ProviderEpoch != r.Registry.ProviderEpoch || cut.Registry.RegistryRevision > r.Registry.RegistryRevision) || cursor.After < cut.SealSequence || cut.CutEpoch == 0 || cut.NextEpoch != cut.CutEpoch+1 || cut.MarkerOrdinal == 0 || cut.HistoryThrough+1 != cut.Started.Sequence || cut.Started.Sequence >= cut.SealSequence || cut.Sealed.Sequence != cut.SealSequence || cut.ReleaseState != "held" || cut.Released.EventID != "" || len(cut.SourceReleases) != 0 || cut.HostCommitReceiptSHA256 != "" {
+		return false, invalid
+	}
+	birth, err := n.hostCaptureBirthBinding(ctx, &r)
+	if err != nil {
+		return false, err
+	}
+	if birth.BindingID != cut.BindingID || birth.Revision != cut.RulesGeneration {
+		return false, invalid
+	}
+	original := append([]iossimcapture.ConfigureOperation{}, r.ConfigureHistory...)
+	if r.ConfigureOperation != nil {
+		original = append(original, *r.ConfigureOperation)
+	}
+	found := 0
+	for _, operation := range original {
+		if operation.ID == cut.SourceOperationID {
+			found++
+			if captureHash(operation) != captureHash(cut.SourceOperation) {
+				return false, invalid
+			}
+		}
+	}
+	if found != 1 || cut.SourceOperation.Action != "add" || cut.SourceOperation.Process == nil {
+		return false, invalid
+	}
+	for _, action := range []string{"checkpoint-begin", "checkpoint-release"} {
+		var control hostCaptureCheckpointControlReceipt
+		if _, err = n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", hostCaptureCheckpointOperationID(&r, cut.CheckpointID, action), r.WorkspaceID, &control); err != nil {
+			return false, err
+		}
+		if err = validateHostCaptureCheckpointControl(r, control); err != nil {
+			return false, err
+		}
+		if control.Outcome != "completed" || control.Request.Action != action || control.Request.Checkpoint.CheckpointID != cut.CheckpointID {
+			return false, invalid
+		}
+		if action == "checkpoint-begin" {
+			if captureHash(control) != captureHash(cut.Begin) || control.Result.Checkpoint.CutEpoch != cut.CutEpoch || control.Result.Checkpoint.NextEpoch != cut.NextEpoch || control.Result.Checkpoint.MarkerOrdinal != cut.MarkerOrdinal || control.Result.Checkpoint.DeadlineMonotonicNanos != cut.DeadlineMonotonicNanos {
+				return false, invalid
+			}
+		} else {
+			expected := control.Request.Checkpoint.Expected
+			if expected == nil || expected.CutEpoch != cut.CutEpoch || expected.RosterSHA256 != cut.RosterSHA256 || expected.ProducerReceiptSHA256 != cut.ProducerReceiptSHA256 || control.Request.Checkpoint.HostCommitReceiptSHA256 != release.BoundarySHA256 || !recordingCheckpointStatusMatches(cut, control.Result.Checkpoint, "released", release.BoundarySHA256) {
+				return false, invalid
+			}
+		}
+	}
+	if err = hostCaptureStatusOwner(r, cut.CurrentStatus); err != nil {
+		return false, err
+	}
+	if err = hostCaptureStatusOwner(r, resumed.CurrentStatus); err != nil {
+		return false, err
+	}
+	if !recordingCheckpointStatusMatches(cut, cut.CurrentStatus.Checkpoint, "held", "") || !recordingCheckpointStatusMatches(cut, resumed.CurrentStatus.Checkpoint, "released", release.BoundarySHA256) || resumed.ReleaseState != "released" || resumed.HostCommitReceiptSHA256 != release.BoundarySHA256 {
+		return false, invalid
+	}
+	immutable := resumed
+	immutable.ReleaseState, immutable.HostCommitReceiptSHA256 = cut.ReleaseState, cut.HostCommitReceiptSHA256
+	immutable.Released, immutable.SourceReleases, immutable.EvidenceRefs, immutable.CurrentStatus = cut.Released, cut.SourceReleases, cut.EvidenceRefs, cut.CurrentStatus
+	if captureHash(immutable) != captureHash(cut) {
+		return false, invalid
+	}
+	refs, ok := cursor.Checkpoints[cut.CheckpointID]
+	if !ok || refs.Started != cut.Started || refs.Sealed != cut.Sealed || refs.Released != resumed.Released || !reflect.DeepEqual(refs.SourceReleases, resumed.SourceReleases) || len(refs.Roster) != len(cut.Sources) || len(refs.Sources) != len(cut.Sources) {
+		return false, invalid
+	}
+	started, err := n.loadHostCaptureCheckpointEvent(ctx, &r, cut.Started, cut.CheckpointID, "checkpoint_started")
+	if err != nil {
+		return false, err
+	}
+	sealed, err := n.loadHostCaptureCheckpointEvent(ctx, &r, cut.Sealed, cut.CheckpointID, "checkpoint_sealed")
+	if err != nil {
+		return false, err
+	}
+	for key, expected := range map[string]uint64{"cutEpoch": cut.CutEpoch, "nextEpoch": cut.NextEpoch, "markerOrdinal": cut.MarkerOrdinal, "journalHistoryThrough": cut.HistoryThrough, "deadlineMonotonicNanos": cut.DeadlineMonotonicNanos} {
+		for _, event := range []iossimcapture.Event{started, sealed} {
+			value, e := nativeCheckpointUint(event, key)
+			if e != nil || value != expected {
+				return false, invalid
+			}
+		}
+	}
+	count, err := nativeCheckpointUint(sealed, "sourceCount")
+	if err != nil || count != uint64(len(cut.Sources)) {
+		return false, invalid
+	}
+	if captureHash(started.Data["budgets"]) != captureHash(cut.Begin.Request.Checkpoint.Budgets) {
+		return false, invalid
+	}
+	markers, settled := append([]hostCaptureTCPEventRef{}, refs.Roster...), append([]hostCaptureTCPEventRef{}, refs.Sources...)
+	sort.Slice(markers, func(i, j int) bool { return markers[i].Sequence < markers[j].Sequence })
+	sort.Slice(settled, func(i, j int) bool { return settled[i].Sequence < settled[j].Sequence })
+	roster := map[string]hostCaptureCheckpointSource{}
+	reservations := map[string]bool{}
+	descriptors := []map[string]any{}
+	var previous uint64
+	for index, expected := range cut.Sources {
+		actual, descriptor, e := n.decodeHostCaptureCheckpointSource(ctx, &r, cut.CheckpointID, cut.CutEpoch, cut.MarkerOrdinal, markers[index], settled[index], uint64(index))
+		if e != nil {
+			return false, e
+		}
+		if actual != expected || actual.Marker.Sequence <= cut.Started.Sequence || actual.Marker.Sequence >= actual.Settled.Sequence || actual.Settled.Sequence >= cut.SealSequence || actual.Selected.Sequence > cut.HistoryThrough || actual.AdmissionOrdinal <= previous || reservations[actual.ReservationID] {
+			return false, invalid
+		}
+		if _, duplicate := roster[actual.ConnectionID]; duplicate {
+			return false, invalid
+		}
+		roster[actual.ConnectionID], reservations[actual.ReservationID], previous = actual, true, actual.AdmissionOrdinal
+		descriptors = append(descriptors, descriptor)
+	}
+	raw, err := checkpointCanonical(descriptors)
+	if err != nil {
+		return false, err
+	}
+	if digest.Hash(raw) != cut.RosterSHA256 || sealed.Data["rosterSha256"] != cut.RosterSHA256 {
+		return false, invalid
+	}
+	seal := map[string]any{}
+	for _, key := range []string{"checkpointContract", "checkpointID", "cutEpoch", "nextEpoch", "markerOrdinal", "rosterSha256", "sourceCount", "journalHistoryThrough", "deadlineMonotonicNanos"} {
+		value, exists := sealed.Data[key]
+		if !exists {
+			return false, invalid
+		}
+		seal[key] = value
+	}
+	raw, err = checkpointCanonical(seal)
+	if err != nil {
+		return false, err
+	}
+	if digest.Hash(raw) != cut.ProducerReceiptSHA256 || sealed.Data["producerReceiptSha256"] != cut.ProducerReceiptSHA256 {
+		return false, invalid
+	}
+	releasedSources := map[string]bool{}
+	releaseScopeComplete := true
+	var futureBirths map[string]iossimcapture.Event
+	seenFutureReleases := map[string]bool{}
+	for _, ref := range resumed.SourceReleases {
+		event, e := n.loadHostCaptureCheckpointEvent(ctx, &r, ref, cut.CheckpointID, "checkpoint_source_released")
+		if e != nil {
+			return false, e
+		}
+		id, _ := event.Data["connectionID"].(string)
+		disposition, _ := event.Data["disposition"].(string)
+		if ref.Sequence <= cut.SealSequence || ref.Sequence >= resumed.Released.Sequence {
+			return false, invalid
+		}
+		if _, exists := roster[id]; exists {
+			if releasedSources[id] || (disposition != "handed_to_pump" && disposition != "read_resumed" && disposition != "original_operation_continues") {
+				return false, invalid
+			}
+			releasedSources[id] = true
+			continue
+		}
+		// Release also revokes gates for sources admitted in the next epoch.
+		// Their original reservation, rather than a UUID conversion or count,
+		// establishes that they cannot carry this cut's request prefix.
+		if futureBirths == nil {
+			futureBirths, err = n.recordingFutureNativeBirths(ctx, &r, cut, resumed.Released.Sequence, evidenceRefs, releases)
+			if err != nil {
+				return false, err
+			}
+		}
+		reservation, _ := event.Data["reservationID"].(string)
+		key := "connection:" + id
+		if id == "" {
+			key = "reservation:" + reservation
+		}
+		birthEvent, exists := futureBirths[key]
+		birthFacts, birthErr := hostRecordingBirth(birthEvent)
+		allowed := disposition == "handed_to_pump" || disposition == "read_resumed" || disposition == "original_operation_continues" || disposition == "already_terminal"
+		if id == "" {
+			allowed = reservation != "" && disposition == "pending_identity_continues"
+		}
+		if !exists || birthErr != nil || birthEvent.Sequence >= ref.Sequence || !allowed || seenFutureReleases[birthFacts.reservation] || reservation != "" && reservation != birthFacts.reservation {
+			releaseScopeComplete = false
+			continue
+		}
+		seenFutureReleases[birthFacts.reservation] = true
+	}
+	if len(releasedSources) != len(roster) || resumed.Released.Sequence <= cut.SealSequence {
+		return false, invalid
+	}
+	releasedEvent, err := n.loadHostCaptureCheckpointEvent(ctx, &r, resumed.Released, cut.CheckpointID, "checkpoint_released")
+	if err != nil {
+		return false, err
+	}
+	raw, err = json.Marshal(releasedEvent.Data["checkpoint"])
+	if err != nil {
+		return false, err
+	}
+	var releaseStatus iossimcapture.CheckpointStatus
+	if contracts.DecodeJSON(raw, &releaseStatus) != nil || !recordingCheckpointStatusMatches(cut, &releaseStatus, "released", release.BoundarySHA256) || captureHash(releaseStatus) != captureHash(*resumed.CurrentStatus.Checkpoint) {
+		return false, invalid
+	}
+	historical := cut
+	historical.EvidenceRefs = append([]string{}, cut.EvidenceRefs...)
+	if err = n.verifyHostCaptureCheckpointHistory(ctx, &r, &historical); err != nil {
+		return false, err
+	}
+	*evidenceRefs = append(*evidenceRefs, historical.EvidenceRefs...)
+	if !recordingRefsContain(cut.EvidenceRefs, historical.EvidenceRefs) {
+		return false, invalid
+	}
+	// A current unscoped loss is never reinterpreted as post-cut input.
+	if r.LostEvents || cursor.LostEvents {
+		return false, nil
+	}
+	selected, err := n.hostRecordingNativeSelected(ctx, &r, cut)
+	if err != nil {
+		return false, err
+	}
+	domains := map[string]recordingHostInputDomain{}
+	for _, domain := range prefix.Domains {
+		id := domain.Native.ConnectionID
+		if _, exists := domains[id]; exists {
+			return false, invalid
+		}
+		domains[id] = domain
+	}
+	seen := 0
+	for id, event := range selected {
+		birthFacts, e := hostRecordingBirth(event)
+		if e != nil {
+			return false, e
+		}
+		if birthFacts.epoch >= cut.NextEpoch && birthFacts.ordinal > cut.MarkerOrdinal {
+			continue
+		}
+		domain, exists := domains[id]
+		native := domain.Native
+		if !exists || birthFacts.epoch > cut.CutEpoch || birthFacts.ordinal >= cut.MarkerOrdinal || native.ReservationID != birthFacts.reservation || native.SourceEpoch != birthFacts.epoch || native.AdmissionOrdinal != birthFacts.ordinal {
+			return false, invalid
+		}
+		indexed := cursor.TCPConnections[id]
+		localRefs := []string{native.Selected.EvidenceID, native.Connected.EvidenceID}
+		if native.Closed.EvidenceID != "" {
+			localRefs = append(localRefs, native.Closed.EvidenceID)
+		}
+		if native.Current != nil {
+			localRefs = append(localRefs, native.Current.Marker.EvidenceID, native.Current.Settled.EvidenceID)
+		}
+		if native.Selected != indexed.Selected || native.Connected != indexed.Connected || !recordingRefsContain(native.EvidenceRefs, localRefs) {
+			return false, invalid
+		}
+		if current, held := roster[id]; held {
+			if native.Current == nil || *native.Current != current || native.Terminal != nil || native.Closed.EventID != "" || indexed.Closed.EventID != "" && indexed.Closed.Sequence <= cut.SealSequence {
+				return false, invalid
+			}
+		} else {
+			if native.Current != nil || native.Terminal == nil || native.Closed != indexed.Closed || native.Connected.EventID == "" || native.Closed.EventID == "" || native.Selected.Sequence >= native.Connected.Sequence || native.Connected.Sequence >= native.Closed.Sequence || native.Closed.Sequence > cut.HistoryThrough {
+				return false, invalid
+			}
+			connected, e := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, &r, cursor.JournalID, native.Connected)
+			if e != nil {
+				return false, e
+			}
+			closed, e := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, &r, cursor.JournalID, native.Closed)
+			if e != nil {
+				return false, e
+			}
+			terminal, e := decodeHostCaptureTCPTerminal(r, cursor, birth, id, event, connected, closed)
+			if e != nil {
+				return false, e
+			}
+			if !reflect.DeepEqual(terminal, native.Terminal) || !terminal.CallbacksJoined {
+				return false, invalid
+			}
+		}
+		seen++
+	}
+	return seen == len(domains) && releaseScopeComplete, nil
+}
+
+func recordingCheckpointStatusMatches(cut hostCaptureCheckpointReceipt, status *iossimcapture.CheckpointStatus, state, commit string) bool {
+	return status != nil && status.Contract == iossimcapture.CheckpointContract && status.CheckpointID == cut.CheckpointID && status.CheckpointState == "producer_ready" && status.ReleaseState == state && status.CutEpoch == cut.CutEpoch && status.NextEpoch == cut.NextEpoch && status.MarkerOrdinal == cut.MarkerOrdinal && status.SealSequence == cut.SealSequence && status.DeadlineMonotonicNanos == cut.DeadlineMonotonicNanos && status.SourceCount == uint64(len(cut.Sources)) && status.RosterSHA256 == cut.RosterSHA256 && status.ProducerReceiptSHA256 == cut.ProducerReceiptSHA256 && status.HostCommitReceiptSHA256 == commit
+}
+
+// Inventory compares immutable initial publication IDs, independently of the
+// matcher and of the responses which continue through their existing owners.
+func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspace string, recording store.NetworkRecordingDocument, window recordingPrefixWindow) (bool, error) {
+	actual, err := n.DB.NetworkFlowFirstPublications(ctx, workspace, recording.BindingID, *recording.ThroughSeq)
+	if err != nil {
+		return false, err
+	}
+	sequences := map[string]int64{}
+	for _, publication := range actual {
+		sequences[publication.FlowID] = publication.Sequence
+	}
+	sets := []map[string]store.NetworkRequestPublication{{}, {}}
+	for index, boundary := range []recordingPrefixBoundary{window.Start, window.Stop} {
+		for _, publication := range boundary.Proof.Publications {
+			a, source := publication.Admission, publication.Source
+			if a.FlowID == "" || a.DomainID == "" || a.Ordinal == 0 || source.Admission == nil || *source.Admission != a || source.FlowID != a.FlowID {
+				return false, recordingPrefixError("original publication admission")
+			}
+			if source.BindingID != recording.BindingID {
+				return false, nil
+			}
+			if source.WorkspaceID != workspace || source.AttemptID != recording.AttemptID || publication.FirstPublicationSeq <= 0 || publication.FirstPublicationSeq > boundary.Event.BoundarySeq {
+				return false, recordingPrefixError("original publication owner/sequence")
+			}
+			if _, duplicate := sets[index][a.FlowID]; duplicate {
+				return false, recordingPrefixError("duplicate publication")
+			}
+			original, e := n.DB.GetNetworkFlowSource(ctx, workspace, a.FlowID)
+			if e != nil {
+				return false, e
+			}
+			if !reflect.DeepEqual(original, source) || sequences[a.FlowID] != publication.FirstPublicationSeq {
+				return false, recordingPrefixError("original NFS/first publication")
+			}
+			var flow contracts.Flow
+			if _, e = n.DB.GetInWorkspace(ctx, "flow", a.FlowID, workspace, &flow); e != nil {
+				return false, e
+			}
+			var birth contracts.Binding
+			if _, e = n.DB.GetInWorkspace(ctx, "binding", source.SourceBindingID, workspace, &birth); e != nil {
+				return false, e
+			}
+			linked, e := n.verifyFlowSource(ctx, workspace, flow, birth, a.DomainID, source.NativeConnectionID)
+			if e != nil {
+				return false, e
+			}
+			captureID, hostRoot, e := n.hostCaptureSourceForTransport(ctx, workspace, birth, nil, a.DomainID, source.NativeConnectionID)
+			if e != nil {
+				return false, e
+			}
+			if !linked || source.SourceKind != store.NetworkSourceIngress || !hostRoot || captureID != boundary.Prefix.Producer.CaptureID || source.SourceGeneration != boundary.Prefix.Producer.Generation || flow.SessionID != source.SessionID || flow.DeviceID != source.DeviceID || flow.Generation != source.RulesGeneration {
+				return false, recordingPrefixError("publication source association")
+			}
+			sets[index][a.FlowID] = publication
+		}
+		// Cumulative domain prefixes also account for publications preceding
+		// AfterSeq. They are parser dependencies, even when outside membership.
+		domains := map[string]recordingHostInputDomain{}
+		for _, domain := range boundary.Prefix.Domains {
+			domains[domain.Native.ConnectionID] = domain
+		}
+		for id, sequence := range sequences {
+			if sequence > boundary.Event.BoundarySeq {
+				continue
+			}
+			source, e := n.DB.GetNetworkFlowSource(ctx, workspace, id)
+			if errors.Is(e, store.ErrNotFound) {
+				return false, nil
+			}
+			if e != nil {
+				return false, e
+			}
+			if source.CaptureID != boundary.Prefix.Producer.CaptureID {
+				continue
+			}
+			domain, exists := domains[source.NativeConnectionID]
+			if !exists || source.TunnelID != domain.Cut.SourceID {
+				return false, nil
+			}
+			if _, exists = sets[index][id]; !exists {
+				return false, nil
+			}
+		}
+	}
+	for id, publication := range sets[0] {
+		if later, exists := sets[1][id]; !exists || !reflect.DeepEqual(publication, later) {
+			return false, recordingPrefixError("start admission changed or absent at stop")
+		}
+	}
+	start, stop := window.Start.Prefix, window.Stop.Prefix
+	if start.Producer.CaptureID != stop.Producer.CaptureID || start.Producer.Generation != stop.Producer.Generation || start.Producer.SourceOperationID != stop.Producer.SourceOperationID || start.Producer.JournalID != stop.Producer.JournalID || (start.Producer.Registry.RegistryID != stop.Producer.Registry.RegistryID || start.Producer.Registry.RegistryEpoch != stop.Producer.Registry.RegistryEpoch || start.Producer.Registry.ProviderEpoch != stop.Producer.Registry.ProviderEpoch || start.Producer.Registry.RegistryRevision > stop.Producer.Registry.RegistryRevision) || start.Producer.BuildIdentity != stop.Producer.BuildIdentity {
+		return false, recordingPrefixError("source generation changed")
+	}
+	if start.Producer.CutEpoch >= stop.Producer.CutEpoch || start.Producer.MarkerOrdinal >= stop.Producer.MarkerOrdinal {
+		return false, recordingPrefixError("source cut order")
+	}
+	domains := map[string]recordingHostInputDomain{}
+	for _, d := range stop.Domains {
+		domains[d.Native.ConnectionID] = d
+	}
+	for _, old := range start.Domains {
+		later, exists := domains[old.Native.ConnectionID]
+		if !exists || old.Native.ReservationID != later.Native.ReservationID || old.Native.SourceEpoch != later.Native.SourceEpoch || old.Native.AdmissionOrdinal != later.Native.AdmissionOrdinal || old.Cut.SourceID != later.Cut.SourceID || old.Cut.Observed.Bytes > later.Cut.Observed.Bytes || old.Cut.Observed.Bytes == later.Cut.Observed.Bytes && old.Cut.Observed.SHA256 != later.Cut.Observed.SHA256 || old.Terminal != nil && captureHash(old.Terminal) != captureHash(later.Terminal) {
+			return false, recordingPrefixError("source/domain prefix changed")
+		}
+		if len(old.Publications) > len(later.Publications) || !reflect.DeepEqual(old.Publications, later.Publications[:len(old.Publications)]) {
+			return false, recordingPrefixError("domain publication prefix changed")
+		}
+		delete(domains, old.Native.ConnectionID)
+	}
+	for _, added := range domains {
+		if added.Native.SourceEpoch < start.Producer.NextEpoch || added.Native.AdmissionOrdinal <= start.Producer.MarkerOrdinal {
+			return false, recordingPrefixError("new source lacks post-start admission")
+		}
+	}
+	for id, sequence := range sequences {
+		if sequence > recording.AfterSeq {
+			publication, exists := sets[1][id]
+			if !exists || publication.FirstPublicationSeq != sequence {
+				return false, nil
+			}
+			if _, before := sets[0][id]; before {
+				return false, recordingPrefixError("member already before start")
+			}
+		}
+	}
+	return true, nil
+}
+
+// Extra released gates may belong to positively admitted next-epoch sources,
+// including identity work which has no selected carrier yet. Read the original
+// reservation rows; a release disposition alone supplies no admission scope.
+func (n *Netplane) recordingFutureNativeBirths(ctx context.Context, r *hostCaptureRecord, cut hostCaptureCheckpointReceipt, releasedThrough uint64, refs *[]string, releases *[]func()) (map[string]iossimcapture.Event, error) {
+	result := map[string]iossimcapture.Event{}
+	for _, page := range r.SourceCursor.SourcePages {
+		if page.Through <= cut.HistoryThrough {
+			continue
+		}
+		if page.First >= releasedThrough {
+			break
+		}
+		raw, item, done, err := n.Evidence.ReadOwned(ctx, page.EvidenceID, r.WorkspaceID)
+		if err != nil {
+			return nil, err
+		}
+		*releases = append(*releases, done)
+		var events []iossimcapture.Event
+		decodeErr := contracts.DecodeJSON(raw, &events)
+		if decodeErr != nil || item.Kind != hostCaptureSourceEventEvidenceKind || item.Hash != page.SHA256 || digest.Hash(raw) != page.SHA256 || len(events) == 0 || len(events) > 128 || events[0].Sequence != page.First || events[len(events)-1].Sequence != page.Through {
+			return nil, recordingPrefixError("future admission page")
+		}
+		for _, event := range events {
+			if event.Sequence <= cut.HistoryThrough || event.Sequence >= releasedThrough || event.Data["event"] != "source_reserved" {
+				continue
+			}
+			birth, err := hostRecordingBirth(event)
+			if err != nil {
+				return nil, err
+			}
+			id, _ := event.Data["connectionID"].(string)
+			if !nativeCaptureConnectionIDValid(id) || birth.epoch < cut.NextEpoch || birth.ordinal <= cut.MarkerOrdinal {
+				continue
+			}
+			eventID := fmt.Sprintf("%s:%s:%s:%d", r.ID, r.Configuration.Generation, r.SourceCursor.JournalID, event.Sequence)
+			original, _, err := n.loadHostCaptureSourceEvent(ctx, r.WorkspaceID, r, r.SourceCursor.JournalID, event.Sequence, eventID, page.EvidenceID)
+			if err != nil {
+				return nil, err
+			}
+			if original.Data["checkpointContract"] != iossimcapture.CheckpointContract || captureHash(original) != captureHash(event) {
+				return nil, recordingPrefixError("future admission row")
+			}
+			for _, key := range []string{"connection:" + id, "reservation:" + birth.reservation} {
+				if _, exists := result[key]; exists {
+					return nil, recordingPrefixError("duplicate future admission")
+				}
+				result[key] = event
+			}
+		}
+		*refs = append(*refs, page.EvidenceID)
+	}
+	return result, nil
+}

@@ -84,6 +84,30 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
         var foregroundResolveWaitMs = 0L
         var phase = "resolve"
         var phaseStarted = start
+        var failureBoundaryObserved = false
+        var failureOrigin: String? = null
+        var exceptionType: String? = null
+        var preflightCode: String? = null
+        var lastInput: NativeActInputDiagnostics? = null
+        fun recordFailure(origin: String, error: Exception) {
+            failureBoundaryObserved = true
+            failureOrigin = origin
+            exceptionType = nativeDiagnosticExceptionType(error)
+            preflightCode = (error as? NativePreflight.Rejected)?.code?.name
+        }
+        fun recordInput(completion: InputCompletion, origin: String) {
+            completion.diagnostics?.let { lastInput = it }
+            if (completion.status != "completed") {
+                failureBoundaryObserved = true
+                failureOrigin = if (completion.failureOrigin == InputFailureOrigin.DOWN_GUARD) origin + "_down_guard" else origin
+                exceptionType = completion.exceptionType
+                preflightCode = completion.preflightCode
+            }
+        }
+        fun diagnostics() = NativeActDiagnostics(phase = phase, failureOrigin = failureOrigin,
+            exceptionType = exceptionType, preflightCode = preflightCode,
+            scrollInputAttempts = scrollInputAttempts, scrollInputsCompleted = scrollInputsCompleted,
+            lastInput = lastInput)
         fun check() {
             try { current() } catch (_: ExecutionSession.Stopped) { throw NativeActAbort("CANCELLED") }
                 catch (_: ReadAbandoned) { throw NativeActAbort("CANCELLED") }
@@ -615,11 +639,14 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                         var stageStarted = cycleStarted
                         try {
                             try { driver.check(chosen!!, ::check) }
+                            catch (error: Exception) { recordFailure("scroll_cycle_check", error); throw error }
                             finally { checkNs = SystemClock.elapsedRealtimeNanos() - stageStarted }
                             scrollInputAttempts++
                             stageStarted = SystemClock.elapsedRealtimeNanos()
                             val completion = try { driver.input(request.action, chosen, null, ::check) }
+                                catch (error: Exception) { recordFailure("scroll_cycle_input", error); throw error }
                                 finally { inputNs = SystemClock.elapsedRealtimeNanos() - stageStarted }
+                            recordInput(completion, "scroll_cycle_input")
                             inputStatus = completion.status
                             if (completion.effect != "not_applied") effect = completion.effect
                             if (completion.status != "completed") throw NativeActAbort(inputFailure(completion))
@@ -647,6 +674,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                         chosen = admit(sample(true, waitForForeground = true), request.target!!, true).target
                     }
                     val completion = driver.input(request.action, chosen, destination, ::check)
+                    recordInput(completion, "input")
                     effect = completion.effect
                     if (completion.status != "completed") throw NativeActAbort(inputFailure(completion))
                 }
@@ -735,8 +763,9 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     catch (_: Exception) { throw NativeActAbort("CAPTURE_FAILED") }
             }
             return NativeActResult(request.actionId, request.sessionId, effect, target = targetInfo,
-                timing = timing(), after = after)
+                timing = timing(), after = after, diagnostics = diagnostics())
         } catch (error: Exception) {
+            if (!failureBoundaryObserved) recordFailure("native_act", error)
             when (phase) {
                 "resolve" -> resolveMs = now() - phaseStarted
                 "wait" -> waitMs = now() - phaseStarted
@@ -759,7 +788,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                 .put("preflightCode", (error as? NativePreflight.Rejected)?.code?.name ?: JSONObject.NULL)
                 .put("effect", effect).put("inputAttemptCount", scrollInputAttempts).put("inputCount", scrollInputsCompleted).toString())
             return NativeActResult(request.actionId, request.sessionId, effect, failure, targetInfo, candidates,
-                timing(), after)
+                timing(), after, diagnostics())
         } finally {
             lastScrollFrame?.let { original ->
                 // Reuse the last actual predicate frame; a terminal failure must not manufacture a new observation.

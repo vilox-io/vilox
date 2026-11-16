@@ -3,7 +3,6 @@ package harmony
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
@@ -13,33 +12,26 @@ func (p *Provider) closeOwnedNativeProcess(ctx context.Context, r contracts.Prep
 	return p.closeOwnedNativeProcessOn(ctx, r, r.BaseDevice)
 }
 
-// Normal preparation closure owns this dedicated executor bundle. Its control
-// server need not be healthy to stop it. Capture retirement separately requires
-// the exact native actor and does not consume this bundle-closure proof.
+// Final preparation disposal is separate from reusable session.stop/open.
+// Its original Runner must finish before its host launcher can be retired.
 func (p *Provider) closeOwnedNativeProcessOn(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) (string, error) {
 	if err := p.validateOwnedNativeSource(ctx, r, carrier); err != nil {
+		return "", err
+	}
+	if err := confirmedNativeSourceStartup(r); err != nil {
+		return "", err
+	}
+	disposed, err := p.disposePreparedNativeSource(ctx, r, carrier)
+	if err != nil {
 		return "", err
 	}
 	launcher, err := p.closeNativeSourceLauncher(ctx, r)
 	if err != nil {
 		return "", err
 	}
-	if err := confirmedNativeSourceStartup(r); err != nil {
-		return "", err
-	}
 	rows, err := p.nativeSourceProcessTable(ctx, carrier)
 	if err != nil {
 		return "", err
-	}
-	if nativeSourceAppPresent(rows) {
-		out, err := p.shell(ctx, carrier, []string{"aa", "force-stop", "dev.vilox.mobile"})
-		if err != nil || strings.ToLower(strings.TrimSpace(string(out))) != "force stop process successfully." {
-			return "", errors.New("HARMONY_OWNED_RUNNER_STOP_UNCONFIRMED")
-		}
-		rows, err = p.nativeSourceProcessTable(ctx, carrier)
-		if err != nil {
-			return "", err
-		}
 	}
 	if nativeSourceAppPresent(rows) {
 		return "", errors.New("HARMONY_OWNED_RUNNER_PROCESS_STILL_PRESENT")
@@ -66,5 +58,5 @@ func (p *Provider) closeOwnedNativeProcessOn(ctx context.Context, r contracts.Pr
 	if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
 		return "", err
 	}
-	return "owned-harmony-executor-bundle-closed:" + r.PreparationID + ":" + launcher, nil
+	return "owned-harmony-executor-bundle-closed:" + r.PreparationID + ":" + disposed + ":" + launcher, nil
 }

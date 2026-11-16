@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "1ff88078e09e9c242242862e9064e9f128f046e7dc949d1a3a53fe3cdf6f5e37"
-const NativeSchemaHash = "2cf8ec1c6dd219aa36dd7ffef0bd78b43262deb5d52d9dc06dcee2c854155501"
+const SchemaHash = "465fedb3330e77bfabf98d5d8175f88158e668485726d3635be45ecc67e79e21"
+const NativeSchemaHash = "4f540807bfd460ecb8f05cb00ffb7e13443aaddd54def6283a1466ba2eec71b5"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -2328,6 +2328,15 @@ type NativeActCandidate struct {
 	Class   string  `json:"class,omitempty,omitzero"`
 	NodeRef string  `json:"nodeRef,omitempty,omitzero"`
 }
+type NativeActDiagnostics struct {
+	Phase                 string                    `json:"phase"`
+	FailureOrigin         string                    `json:"failureOrigin,omitempty,omitzero"`
+	ExceptionType         string                    `json:"exceptionType,omitempty,omitzero"`
+	PreflightCode         string                    `json:"preflightCode,omitempty,omitzero"`
+	ScrollInputAttempts   int64                     `json:"scrollInputAttempts"`
+	ScrollInputsCompleted int64                     `json:"scrollInputsCompleted"`
+	LastInput             NativeActInputDiagnostics `json:"lastInput,omitempty,omitzero"`
+}
 type NativeActDiffEntry struct {
 	Change  string  `json:"change"`
 	NodeRef string  `json:"nodeRef"`
@@ -2337,6 +2346,17 @@ type NativeActDiffEntry struct {
 	Bounds  []int64 `json:"bounds,omitempty,omitzero"`
 }
 type NativeActFailure = string
+type NativeActInputDiagnostics struct {
+	MutationsStarted       int64  `json:"mutationsStarted"`
+	AcceptedEvents         int64  `json:"acceptedEvents"`
+	ContactOpen            bool   `json:"contactOpen"`
+	KeysOpen               bool   `json:"keysOpen"`
+	CompletedTouchContacts int64  `json:"completedTouchContacts"`
+	CleanupConfirmed       bool   `json:"cleanupConfirmed"`
+	Status                 string `json:"status"`
+	Code                   string `json:"code"`
+	Effect                 string `json:"effect"`
+}
 type NativeActQuery struct {
 	SessionID string `json:"sessionId"`
 	ActionID  string `json:"actionId"`
@@ -2360,14 +2380,15 @@ type NativeActRequest struct {
 	Capture         string          `json:"capture,omitempty,omitzero"`
 }
 type NativeActResult struct {
-	ActionID   string               `json:"actionId"`
-	SessionID  string               `json:"sessionId"`
-	Effect     string               `json:"effect"`
-	Failure    NativeActFailure     `json:"failure,omitempty,omitzero"`
-	Target     NativeActTargetInfo  `json:"target,omitempty,omitzero"`
-	Candidates []NativeActCandidate `json:"candidates,omitempty,omitzero"`
-	Timing     NativeActTiming      `json:"timing"`
-	After      NativeActAfter       `json:"after,omitempty,omitzero"`
+	ActionID    string               `json:"actionId"`
+	SessionID   string               `json:"sessionId"`
+	Effect      string               `json:"effect"`
+	Failure     NativeActFailure     `json:"failure,omitempty,omitzero"`
+	Target      NativeActTargetInfo  `json:"target,omitempty,omitzero"`
+	Candidates  []NativeActCandidate `json:"candidates,omitempty,omitzero"`
+	Timing      NativeActTiming      `json:"timing"`
+	After       NativeActAfter       `json:"after,omitempty,omitzero"`
+	Diagnostics NativeActDiagnostics `json:"diagnostics,omitempty,omitzero"`
 }
 type NativeActSupport struct {
 	Actions           []string `json:"actions"`
@@ -2789,6 +2810,17 @@ type NativeOperationOutcome struct {
 	Act             *NativeActResult    `json:"act,omitempty,omitzero"`
 }
 type NativeOperationRequest = any
+type NativePreparationDisposeRequest struct {
+	DeviceID      string `json:"deviceId"`
+	PreparationID string `json:"preparationId"`
+	SessionID     string `json:"sessionId"`
+}
+type NativePreparationDisposeResult struct {
+	DeviceID      string `json:"deviceId"`
+	PreparationID string `json:"preparationId"`
+	SessionID     string `json:"sessionId"`
+	State         string `json:"state"`
+}
 type NativeQualificationError struct {
 	Method string `json:"method"`
 	Code   string `json:"code"`
@@ -4722,4 +4754,4 @@ var Methods = map[string]MethodInfo{
 	"device.connection.switchWireless":   {"control.manual", true, true, "required", "devices connection switch-wireless", "", "", "Switch an already prepared Android or Harmony native execution session to an explicitly supplied network carrier while preserving its native identity, ownership, closure obligations and unknown-input fence. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "37cb8f5fd24772c3c8faab8283d9e8861f91954d4f19ade4eebac5414642aeba", "ios": "7b67e2c83b96126ee28dae868c459239431e2993e879d423190acc959c580746", "harmony": "c98fa133872e92e6d070aa4eb9985dcb476c16ca50f34147aa3ad346e3531565"}
+var NativeSourceHashes = map[string]string{"android": "fe6ebaabcf15e9366891d3270f5473c82692bbd27902f2c9b16ff77c18ff5b3f", "ios": "c378b8186e9d7612a8a94583f4c2f8b2ac87d06a24666372d9cdda029bca2ad8", "harmony": "1aa55c06155c70f27903f730b9bf782206367fd07ce9bc3397243481ca44d83a"}

@@ -1,7 +1,8 @@
 import util from '@ohos.util';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { NativeCommand, NativeExecutionReply, NativeExecutionStatus, NativeSessionStopResult, NativeHello, NativeCandidate, NativeAppContext,
-  NativeActRequest, NativeActResult, NativeActQuery, NativeActQueryResult } from '../protocol/Generated';
+  NativeActRequest, NativeActResult, NativeActQuery, NativeActQueryResult,
+  NativePreparationDisposeRequest, NativePreparationDisposeResult } from '../protocol/Generated';
 import { ExecutionSession, ExecutionTask, ExecutionAdmissionFailure } from './ExecutionSession';
 import { Bootstrap } from './Connection';
 import { NativeExecutor, Capture } from './NativeExecutor';
@@ -31,6 +32,7 @@ export class NativeRuntime {
   private config: Bootstrap;
   private driver: UiTestBackend;
   private opening: boolean = false;
+  private disposing: boolean = false;
   private network: CaptureClient;
   private output: (message: string) => void;
   // Receipts live for this entire session. Opening a new session discards the
@@ -47,6 +49,7 @@ export class NativeRuntime {
     this.executor = new NativeExecutor(this.session, config.allowedApps, driver, output);
   }
   async networkCapture(method: string, request: Object, lifetime?: CaptureStatusLifetime): Promise<Object> {
+    if (this.disposing) { throw new ExecutionAdmissionFailure('NATIVE_PREPARATION_DISPOSING'); }
     try {
       if (method === 'routing') { return await this.network.routing(request as NativeNetworkCaptureRoutingRequest); }
       if (method === 'prepare') { return await this.network.prepare(request as NativeNetworkCapturePrepareRequest); }
@@ -97,9 +100,29 @@ export class NativeRuntime {
   }
   status(id: string): NativeExecutionStatus { this.session.requireSession(id); return this.session.status(); }
   stop(id: string): NativeSessionStopResult { return this.session.stop(id); }
+  prepareDispose(request: NativePreparationDisposeRequest): NativePreparationDisposeResult {
+    if (request.deviceId !== this.config.deviceId || request.preparationId !== this.config.preparationId) {
+      throw new ExecutionAdmissionFailure('NATIVE_PREPARATION_OWNER_CHANGED');
+    }
+    this.session.requireSession(request.sessionId);
+    if (this.disposing || this.opening) { throw new ExecutionAdmissionFailure('NATIVE_PREPARATION_DISPOSING'); }
+    const status = this.session.status();
+    if (status.state !== 'idle' && status.state !== 'stopped') {
+      throw new ExecutionAdmissionFailure('NATIVE_PREPARATION_NOT_SETTLED');
+    }
+    this.disposing = true;
+    this.session.stop(request.sessionId);
+    return { deviceId: request.deviceId, preparationId: request.preparationId, sessionId: request.sessionId, state: 'accepted' };
+  }
+  async dispose(): Promise<void> {
+    if (!this.disposing || this.session.status().state !== 'stopped') {
+      throw new ExecutionAdmissionFailure('NATIVE_PREPARATION_NOT_SETTLED');
+    }
+    await this.executor.close();
+  }
   async open(id: string): Promise<NativeHello> {
     this.session.requireSession(id);
-    if (this.opening || this.session.status().state !== 'stopped') {
+    if (this.disposing || this.opening || this.session.status().state !== 'stopped') {
       throw new ExecutionAdmissionFailure('NATIVE_SESSION_NOT_STOPPED');
     }
     this.opening = true;

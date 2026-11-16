@@ -3014,8 +3014,8 @@
     }
   },
   "currentAcceptance": {
-    "state": "R27prevision_gate_fixed_source_window_and_business_pending",
-    "updatedAt": "2026-11-16T04:24:12.836959+00:00",
+    "state": "R30_source_integration_runtime_and_scoped_coverage_pending",
+    "updatedAt": "2026-11-16T06:22:32.045049+00:00",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,
     "currentNonphysicalDeliveryAccepted": false,
@@ -9896,7 +9896,7 @@
       "historicalSnapshotOnly": true,
       "supersededForCurrentProgressBy": "currentR28Followup"
     },
-    "currentProgressKey": "currentR29Followup",
+    "currentProgressKey": "currentR30Followup",
     "currentR28Followup": {
       "updatedAt": "2026-11-16T04:24:12.836959+00:00",
       "installedRuntimeRemains": "R27 build6d1995aa/source1c844eb9/runtime0504/PID24225; G28 source is not installed",
@@ -10055,6 +10055,51 @@
         "currentFailure": "Login correct-password next submit scrollUntil returned TARGET_NOT_STABLE/not_applied in441ms with45965ms remaining. Actual subbranch not proven; source has post-admit guard gap but native result lacks original phase/preflight/mutation/contact facts. No input replay or weakened checks.",
         "failureRootReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G29/vivo-returned/target-not-stable-root-review.md"
       }
+    },
+    "currentR30Followup": {
+      "updatedAt": "2026-11-16T06:22:32.045049+00:00",
+      "installedRuntimeRemains": "R27 build 6d1995aaad9345c19b3664c453dd06ed / source 1c844eb933b4bc076993153ee9c6658ae865be0c30f808dd3774a3e115b1a674; live CLI engine status independently confirmed runtime_0504e771358ee2c5f9f305764937a8b7, PID24225.",
+      "implementedSource": [
+        "Host recording Start/Stop now coordinate original native checkpoint, actual host wire/TLS/H1 input owners and original first-publication tickets, then commit a guarded atomic boundary and separately retain actual release proof.",
+        "Stop and recording getter share the current proof reader; a committed ThroughSeq without its exact release proof remains unconfirmed. The current coverage scanner is overlaid conservatively, not cleared by the new proof.",
+        "Parent review repaired natural-terminal selection, independently observed B hash, empty sealed roster, post-commit lease revalidation, source-local references and bounded metadata/inventory. Read guards use metadata capacity rather than evidence-write count.",
+        "Android records actual action/preflight/InputSequence diagnostics without guard, retry, timeout or effect changes. Current-source APK build77 is independently checked by parent; build76 is superseded.",
+        "Harmony final preparation/dispose is independent from reusable session.stop/open; original once-only dispatch, response send, listener/runtime disposal and Runner finishTest remain separately proved."
+      ],
+      "buildArtifacts": {
+        "android": {
+          "apkSha256": "ea061b20e953ac778cd955398f1319e74005fca6a987fa288bfb479834af049f",
+          "sourceHash": "fe6ebaabcf15e9366891d3270f5473c82692bbd27902f2c9b16ff77c18ff5b3f",
+          "schemaHash": "4f540807bfd460ecb8f05cb00ffb7e13443aaddd54def6283a1466ba2eec71b5",
+          "basis": "Compiled debug DEX constants and exact bundled schema bytes",
+          "nativeQualificationAccepted": false
+        },
+        "harmonySourceHash": "1aa55c06155c70f27903f730b9bf782206367fd07ce9bc3397243481ca44d83a",
+        "harmonyProductionCompilation": "Go, SDK26 main/runner HAP and two ABI bridges compiled; artifacts unsigned and not installed.",
+        "sourceRuntimeBoundary": "No R30 Engine/Studio installation or R30 device/runtime acceptance has occurred."
+      },
+      "parentReview": {
+        "coordinator": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G30/coordinator-parent-independent-review.md",
+        "consumer": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G30/coverage-consumer/implementation.md",
+        "android": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G30/android-build77-parent-verification.json",
+        "harmony": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r30/harmony-dispose/implementation-review.md"
+      },
+      "deviceFacts": {
+        "vivo": "Present, control connected, no hold/input/fence in formal fresh inventory. Only Lab/capability acceptance; no Bilibili physical Android. Existing R27 42pass/1undetermined of43 retained, not R30 acceptance.",
+        "simulators": "Three present and control connected; no new R30 runs.",
+        "harmonyPhone": "Present but original preparation closure pending; no new accepted runtime.",
+        "iphone": "Present; signing/profiles already configured, but original proxy/input owner unresolved. Signing does not settle old owner."
+      },
+      "remaining": [
+        "Consume proved finite scope per individual coverage fact; retain actual late loss/error. Conservative overlay alone does not resolve the original Bilibili completeness failure.",
+        "Nonempty H2 and nested CONNECT input-domain admission remain unresolved; do not infer stream mapping, downgrade protocol or fabricate EOF.",
+        "Build/sign/package current source including Mac capture version5000.0.14, then formally update and perform affected simulator/Lab and allowed physical acceptance.",
+        "Resolve original Harmony/iPhone source ownership through actual formal closure evidence; no migration/compatibility or unknown-input replay.",
+        "Complete original70 business requirements on allowed devices, final documents and whole-goal delivery."
+      ],
+      "wholeGoalAccepted": false,
+      "fullSixAccepted": false,
+      "all70BusinessCellsPassed": false
     }
   },
   "updatedAt": "2026-11-16T05:26:07.840755+00:00"

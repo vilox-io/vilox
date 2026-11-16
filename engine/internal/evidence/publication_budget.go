@@ -19,6 +19,13 @@ func stageMetadataBudget(docs []store.Doc, events []store.EventData) (int64, err
 	return metadataBudget(docs, events, false)
 }
 
+// MetadataSizeBound lets a multi-step producer charge the same bounded metadata
+// graph before allocating its serialized evidence body. It does not reserve or
+// publish anything; the caller owns its normal capture-memory reservation.
+func MetadataSizeBound(value any) (int64, error) {
+	return stageMetadataBudget([]store.Doc{{Value: value}}, nil)
+}
+
 func metadataBudget(docs []store.Doc, events []store.EventData, freeze bool) (int64, error) {
 	limit := int64(contracts.MaxWorkspaceEvidencePublishMemoryBytes)
 	var total int64

@@ -173,6 +173,15 @@ const val PROTOCOL_VERSION = "2.0.0"
   val `class`: String? = null,
   val `nodeRef`: String? = null,
 )
+@Serializable data class NativeActDiagnostics(
+  val `phase`: String,
+  val `failureOrigin`: String? = null,
+  val `exceptionType`: String? = null,
+  val `preflightCode`: String? = null,
+  val `scrollInputAttempts`: Long,
+  val `scrollInputsCompleted`: Long,
+  val `lastInput`: NativeActInputDiagnostics? = null,
+)
 @Serializable data class NativeActDiffEntry(
   val `change`: String,
   val `nodeRef`: String,
@@ -182,6 +191,17 @@ const val PROTOCOL_VERSION = "2.0.0"
   val `bounds`: List<Long>? = null,
 )
 typealias NativeActFailure = String
+@Serializable data class NativeActInputDiagnostics(
+  val `mutationsStarted`: Long,
+  val `acceptedEvents`: Long,
+  val `contactOpen`: Boolean,
+  val `keysOpen`: Boolean,
+  val `completedTouchContacts`: Long,
+  val `cleanupConfirmed`: Boolean,
+  val `status`: String,
+  val `code`: String,
+  val `effect`: String,
+)
 @Serializable data class NativeActQuery(
   val `sessionId`: String,
   val `actionId`: String,
@@ -213,6 +233,7 @@ typealias NativeActFailure = String
   val `candidates`: List<NativeActCandidate>? = null,
   val `timing`: NativeActTiming,
   val `after`: NativeActAfter? = null,
+  val `diagnostics`: NativeActDiagnostics? = null,
 )
 @Serializable data class NativeActSupport(
   val `actions`: List<String>,
@@ -519,6 +540,17 @@ typealias NativeActFailure = String
   val `fields`: List<String>? = null,
   val `sessionId`: String,
   val `projection`: ObservationProjection,
+)
+@Serializable data class NativePreparationDisposeRequest(
+  val `deviceId`: String,
+  val `preparationId`: String,
+  val `sessionId`: String,
+)
+@Serializable data class NativePreparationDisposeResult(
+  val `deviceId`: String,
+  val `preparationId`: String,
+  val `sessionId`: String,
+  val `state`: String,
 )
 @Serializable data class NativeQualificationError(
   val `method`: String,

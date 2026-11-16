@@ -72,6 +72,7 @@ type hostCaptureTCPTerminal struct {
 	InitialPrefixBytes            int64
 	InitialPrefixSHA256           string
 	ClientReadBytes               int64
+	ClientObservedSHA256          string
 	ClientSendCompletedBytes      int64
 	ClientSendCompletedSHA256     string
 	RequestStreamTerminal         string
@@ -314,6 +315,10 @@ func decodeHostCaptureTCPTerminal(record hostCaptureRecord, cursor hostCaptureSo
 	if !ok || readBytes < initialBytes {
 		return nil, errors.New("HOST_CAPTURE_TCP_READ_BYTES_INVALID")
 	}
+	observedSHA, ok := hostCaptureString(closed.Data, "clientObservedSha256")
+	if !ok || !validLowerSHA256(observedSHA) {
+		return nil, errors.New("HOST_CAPTURE_TCP_OBSERVED_HASH_MISSING")
+	}
 	sentBytes, ok := hostCaptureInt64(closed.Data, "clientSendCompletedBytes")
 	if !ok || sentBytes < 0 || sentBytes > readBytes {
 		return nil, errors.New("HOST_CAPTURE_TCP_SEND_BYTES_INVALID")
@@ -364,7 +369,7 @@ func decodeHostCaptureTCPTerminal(record hostCaptureRecord, cursor hostCaptureSo
 		Connected:          cursor.TCPConnections[connectionID].Connected,
 		Closed:             cursor.TCPConnections[connectionID].Closed,
 		InitialPrefixBytes: initialBytes, InitialPrefixSHA256: initialSHA,
-		ClientReadBytes: readBytes, ClientSendCompletedBytes: sentBytes, ClientSendCompletedSHA256: sentSHA,
+		ClientReadBytes: readBytes, ClientObservedSHA256: observedSHA, ClientSendCompletedBytes: sentBytes, ClientSendCompletedSHA256: sentSHA,
 		RequestStreamTerminal: terminal, ClientTerminalSend: sendTerminal,
 		ClientReadErrorDomain: readErrorDomain, ClientReadErrorCode: readErrorCode,
 		ClientTerminalSendErrorDomain: sendErrorDomain, ClientTerminalSendErrorCode: sendErrorCode,
@@ -381,6 +386,7 @@ func (t *hostCaptureTCPTerminal) hostWireMatches(receipt *tcpHostReceipt) bool {
 		t.ClientReadErrorDomain != "" || t.ClientReadErrorCode != 0 ||
 		t.ClientTerminalSendErrorDomain != "" || t.ClientTerminalSendErrorCode != 0 ||
 		t.ClientReadBytes <= 0 || t.ClientReadBytes != t.ClientSendCompletedBytes ||
+		!validLowerSHA256(t.ClientObservedSHA256) || t.ClientObservedSHA256 != t.ClientSendCompletedSHA256 ||
 		receipt.WorkspaceID != t.WorkspaceID || receipt.SessionID != t.SessionID ||
 		receipt.BindingID != t.BindingID || receipt.DeviceID != t.DeviceID ||
 		receipt.Generation != t.Generation || receipt.OwnerScope != t.OwnerScope ||

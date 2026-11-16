@@ -53,6 +53,7 @@ type boundConn struct {
 	sourceTunnelID       string
 	sourceNativeID       string
 	sourceErr            error
+	liveInputOwners      map[string]*transparentIngress // mu; actual protocol owners, never inferred from Flow
 	active               atomic.Int64
 	upgraded             atomic.Bool
 	mu                   sync.Mutex

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"hash"
+	"io"
 	"net"
 	"net/http"
 	"runtime"
@@ -43,27 +44,45 @@ type inputCheckpointReadResult struct {
 	Error  string `json:"error,omitempty"`
 }
 
+// These facts are recorded only at the actual adapter/application Read returns.
+// A raw EOF must be a zero-byte read for a new record header, inside the exact
+// application ticket that subsequently returned its own strict zero-byte EOF.
+type tlsInputEOFFacts struct {
+	WireRead               inputCheckpointReadResult `json:"wireRead"`
+	Wire                   inputCheckpointPrefix     `json:"wire"`
+	WireAtRecordHeader     bool                      `json:"wireAtRecordHeader"`
+	OwnedApplicationRead   uint64                    `json:"ownedApplicationRead"`
+	ApplicationEOFObserved bool                      `json:"applicationEOFObserved"`
+	ApplicationRead        inputCheckpointReadResult `json:"applicationRead"`
+	Application            inputCheckpointPrefix     `json:"application"`
+	ApplicationReader      string                    `json:"applicationReader"`
+}
+
 type tlsApplicationPrefixAck struct {
-	Contract            string                    `json:"contract"`
-	Status              string                    `json:"status"`
-	Reason              string                    `json:"reason,omitempty"`
-	CheckpointID        string                    `json:"checkpointId"`
-	SourceID            string                    `json:"sourceId"`
-	Toolchain           string                    `json:"toolchain"`
-	HandshakeVerified   bool                      `json:"handshakeVerified"`
-	Wire                inputCheckpointPrefix     `json:"wire"`
-	Application         inputCheckpointPrefix     `json:"application"`
-	ApplicationRead     uint64                    `json:"applicationReadTicket"`
-	ApplicationReader   string                    `json:"applicationReader"`
-	WireRead            uint64                    `json:"wireReadTicket"`
-	RecordSequence      uint64                    `json:"recordSequence"`
-	NextHeaderDemand    bool                      `json:"nextHeaderDemand"`
-	Parked              bool                      `json:"parked"`
-	WireReadError       string                    `json:"wireReadError,omitempty"`
-	ApplicationError    string                    `json:"applicationReadError,omitempty"`
-	OwnerError          string                    `json:"ownerError,omitempty"`
-	LastWireRead        inputCheckpointReadResult `json:"lastWireRead"`
-	LastApplicationRead inputCheckpointReadResult `json:"lastApplicationRead"`
+	Contract               string                    `json:"contract"`
+	Status                 string                    `json:"status"`
+	Reason                 string                    `json:"reason,omitempty"`
+	CheckpointID           string                    `json:"checkpointId"`
+	SourceID               string                    `json:"sourceId"`
+	Toolchain              string                    `json:"toolchain"`
+	HandshakeVerified      bool                      `json:"handshakeVerified"`
+	Wire                   inputCheckpointPrefix     `json:"wire"`
+	Application            inputCheckpointPrefix     `json:"application"`
+	ApplicationRead        uint64                    `json:"applicationReadTicket"`
+	ApplicationReader      string                    `json:"applicationReader"`
+	WireRead               uint64                    `json:"wireReadTicket"`
+	RecordSequence         uint64                    `json:"recordSequence"`
+	NextHeaderDemand       bool                      `json:"nextHeaderDemand"`
+	Parked                 bool                      `json:"parked"`
+	WireReadError          string                    `json:"wireReadError,omitempty"`
+	ApplicationError       string                    `json:"applicationReadError,omitempty"`
+	WireNonEOFError        string                    `json:"wireNonEofError,omitempty"`
+	ApplicationNonEOFError string                    `json:"applicationNonEofError,omitempty"`
+	OwnerError             string                    `json:"ownerError,omitempty"`
+	LastWireRead           inputCheckpointReadResult `json:"lastWireRead"`
+	LastApplicationRead    inputCheckpointReadResult `json:"lastApplicationRead"`
+	TerminalInput          bool                      `json:"terminalInput"`
+	InputEOF               *tlsInputEOFFacts         `json:"inputEof,omitempty"`
 }
 
 // tlsInputCheckpoint owns observations at the record adapter and immediately
@@ -71,29 +90,31 @@ type tlsApplicationPrefixAck struct {
 // of TLS control messages: a fragmented post-handshake message may remain in
 // crypto/tls's hand buffer and cannot contain HTTP plaintext.
 type tlsInputCheckpoint struct {
-	mu                        sync.Mutex
-	sourceID                  string
-	toolchain                 string
-	handshakeVerified         bool
-	wire, application         hash.Hash
-	wireBytes, appBytes       int64
-	nextApp, nextWire         uint64
-	activeApp                 uint64
-	applicationReader         string
-	activeApplicationReader   string
-	activeWire                uint64
-	newHeader                 bool
-	parked                    bool
-	recordSequence            uint64
-	wireErr, appErr           error
-	closed                    bool
-	readDeadline              time.Time
-	lease                     *tlsInputCheckpointLease
-	ctx                       context.Context
-	lastWireRead, lastAppRead inputCheckpointReadResult
-	stopContext               func() bool
-	deadlineChanges           int
-	ownerErr                  error
+	mu                          sync.Mutex
+	sourceID                    string
+	toolchain                   string
+	handshakeVerified           bool
+	wire, application           hash.Hash
+	wireBytes, appBytes         int64
+	nextApp, nextWire           uint64
+	activeApp                   uint64
+	applicationReader           string
+	activeApplicationReader     string
+	activeWire                  uint64
+	newHeader                   bool
+	parked                      bool
+	recordSequence              uint64
+	wireErr, appErr             error
+	wireNonEOFErr, appNonEOFErr error
+	inputEOF                    *tlsInputEOFFacts
+	closed                      bool
+	readDeadline                time.Time
+	lease                       *tlsInputCheckpointLease
+	ctx                         context.Context
+	lastWireRead, lastAppRead   inputCheckpointReadResult
+	stopContext                 func() bool
+	deadlineChanges             int
+	ownerErr                    error
 }
 
 type tlsInputCheckpointLease struct {
@@ -138,7 +159,16 @@ func (o *tlsInputCheckpoint) endApplicationRead(ticket uint64, b []byte, err err
 	if o.appErr == nil {
 		o.appErr = err
 	}
+	if err != nil && err != io.EOF && o.appNonEOFErr == nil {
+		o.appNonEOFErr = err
+	}
 	o.lastAppRead = checkpointReadResult(ticket, len(b), err)
+	if err == io.EOF && len(b) == 0 && o.inputEOF != nil && o.inputEOF.OwnedApplicationRead == ticket {
+		o.inputEOF.ApplicationEOFObserved = true
+		o.inputEOF.ApplicationRead = o.lastAppRead
+		o.inputEOF.Application = checkpointPrefix(o.appBytes, o.application)
+		o.inputEOF.ApplicationReader = o.activeApplicationReader
+	}
 	if o.activeApp == ticket {
 		o.activeApp = 0
 		o.activeApplicationReader = ""
@@ -176,7 +206,13 @@ func (o *tlsInputCheckpoint) endWireRead(ticket uint64, b []byte, err error, rec
 	if o.wireErr == nil {
 		o.wireErr = err
 	}
+	if err != nil && err != io.EOF && o.wireNonEOFErr == nil {
+		o.wireNonEOFErr = err
+	}
 	o.lastWireRead = checkpointReadResult(ticket, len(b), err)
+	if err == io.EOF && len(b) == 0 && o.newHeader && o.activeWire == ticket {
+		o.inputEOF = &tlsInputEOFFacts{WireRead: o.lastWireRead, Wire: checkpointPrefix(o.wireBytes, o.wire), WireAtRecordHeader: o.newHeader, OwnedApplicationRead: o.activeApp}
+	}
 	if recordComplete {
 		o.recordSequence++
 	}
@@ -200,18 +236,36 @@ func (o *tlsInputCheckpoint) armVerifiedCut(cut inputCheckpointCut) (*tlsInputCh
 	if o.lease != nil {
 		return nil, errors.New("TLS_CHECKPOINT_ALREADY_ARMED")
 	}
-	if cut.CheckpointID == "" || cut.SourceID == "" || cut.SourceID != o.sourceID || cut.Observed.Bytes < 0 ||
-		cut.Observed != cut.Sent || cut.Sent != cut.HostWire {
-		return nil, errors.New("TLS_CHECKPOINT_SOURCE_PREFIX_MISMATCH")
-	}
-	decoded, err := hex.DecodeString(cut.HostWire.SHA256)
-	if err != nil || len(decoded) != sha256.Size {
-		return nil, errors.New("TLS_CHECKPOINT_DIGEST_INVALID")
+	if err := validateInputCheckpointCut(cut, o.sourceID); err != nil {
+		return nil, err
 	}
 	l := &tlsInputCheckpointLease{owner: o, cut: cut, ready: make(chan struct{}), release: make(chan struct{})}
 	o.lease = l
 	o.notifyLocked()
 	return l, nil
+}
+
+func validateInputCheckpointCut(cut inputCheckpointCut, sourceID string) error {
+	if cut.CheckpointID == "" || cut.SourceID == "" || cut.SourceID != sourceID || cut.Observed.Bytes < 0 || cut.Observed != cut.Sent || cut.Sent != cut.HostWire {
+		return errors.New("INPUT_CHECKPOINT_SOURCE_PREFIX_MISMATCH")
+	}
+	decoded, err := hex.DecodeString(cut.HostWire.SHA256)
+	if err != nil || len(decoded) != sha256.Size {
+		return errors.New("INPUT_CHECKPOINT_DIGEST_INVALID")
+	}
+	return nil
+}
+
+func (o *tlsInputCheckpoint) inputEOFStateLocked(cut inputCheckpointCut) (complete, awaitingApplication bool) {
+	eof := o.inputEOF
+	if eof == nil || o.wireNonEOFErr != nil || o.appNonEOFErr != nil || !o.handshakeVerified || eof.OwnedApplicationRead == 0 ||
+		eof.Wire != cut.HostWire || checkpointPrefix(o.wireBytes, o.wire) != cut.HostWire || o.activeWire != 0 {
+		return false, false
+	}
+	if eof.ApplicationEOFObserved && o.activeApp == 0 && eof.Application == checkpointPrefix(o.appBytes, o.application) {
+		return true, false
+	}
+	return false, !eof.ApplicationEOFObserved && o.activeApp == eof.OwnedApplicationRead && o.appErr == nil
 }
 
 func (o *tlsInputCheckpoint) ackLocked(l *tlsInputCheckpointLease) tlsApplicationPrefixAck {
@@ -222,11 +276,21 @@ func (o *tlsInputCheckpoint) ackLocked(l *tlsInputCheckpointLease) tlsApplicatio
 		ApplicationReader: o.activeApplicationReader,
 		NextHeaderDemand:  o.newHeader && o.activeWire != 0, Parked: o.parked,
 		LastWireRead: o.lastWireRead, LastApplicationRead: o.lastAppRead}
+	if o.inputEOF != nil {
+		eof := *o.inputEOF
+		a.InputEOF = &eof
+	}
 	if o.wireErr != nil {
 		a.WireReadError = o.wireErr.Error()
 	}
 	if o.appErr != nil {
 		a.ApplicationError = o.appErr.Error()
+	}
+	if o.wireNonEOFErr != nil {
+		a.WireNonEOFError = o.wireNonEOFErr.Error()
+	}
+	if o.appNonEOFErr != nil {
+		a.ApplicationNonEOFError = o.appNonEOFErr.Error()
 	}
 	if o.ownerErr != nil {
 		a.OwnerError = o.ownerErr.Error()
@@ -247,7 +311,13 @@ func (o *tlsInputCheckpoint) ackLocked(l *tlsInputCheckpointLease) tlsApplicatio
 	case o.deadlineChanges != 0:
 		a.Reason = "TLS_CHECKPOINT_READ_DEADLINE_CHANGING"
 	case o.wireErr != nil || o.appErr != nil:
-		a.Reason = "TLS_CHECKPOINT_READ_ERROR"
+		if complete, awaiting := o.inputEOFStateLocked(l.cut); complete {
+			a.Status, a.TerminalInput = "acknowledged", true
+		} else if awaiting {
+			a.Reason = "TLS_CHECKPOINT_AWAITING_APPLICATION_EOF"
+		} else {
+			a.Reason = "TLS_CHECKPOINT_READ_ERROR"
+		}
 	case !o.handshakeVerified:
 		a.Reason = "TLS_CHECKPOINT_HANDSHAKE_UNVERIFIED"
 	case a.Wire.Bytes > l.cut.HostWire.Bytes:
@@ -270,7 +340,7 @@ func (o *tlsInputCheckpoint) notifyLocked() {
 		return
 	}
 	a := o.ackLocked(l)
-	if a.Reason == "TLS_CHECKPOINT_AWAITING_WIRE" || a.Reason == "TLS_CHECKPOINT_AWAITING_OWNED_HEADER_DEMAND" {
+	if a.Reason == "TLS_CHECKPOINT_AWAITING_WIRE" || a.Reason == "TLS_CHECKPOINT_AWAITING_OWNED_HEADER_DEMAND" || a.Reason == "TLS_CHECKPOINT_AWAITING_APPLICATION_EOF" {
 		return
 	}
 	l.notified = true
@@ -394,7 +464,9 @@ type liveInputCheckpointFacts struct {
 	Status                 string                          `json:"status"`
 	Reason                 string                          `json:"reason,omitempty"`
 	DomainID               string                          `json:"domainId"`
-	TLS                    tlsApplicationPrefixAck         `json:"tls"`
+	TLS                    *tlsApplicationPrefixAck        `json:"tls,omitempty"`
+	Plaintext              *inputCheckpointPrefix          `json:"plaintext,omitempty"`
+	TerminalInput          bool                            `json:"terminalInput"`
 	EmptyApplicationPrefix bool                            `json:"emptyApplicationPrefix"`
 	HTTP1                  *http1RequestPrefixFacts        `json:"http1,omitempty"`
 	Admissions             []store.NetworkRequestAdmission `json:"admissions"`
@@ -428,14 +500,27 @@ func (t *transparentIngress) liveInputCheckpoint(lease *tlsInputCheckpointLease)
 		// not a joined live receipt. The final publication fence remains the
 		// caller's responsibility under its producer hold.
 		latest := lease.snapshot()
-		_, _, closed := t.liveInputOwners()
-		if closed || latest.Status != "acknowledged" || latest.ApplicationRead != facts.TLS.ApplicationRead || latest.WireRead != facts.TLS.WireRead {
-			facts.Status, facts.Reason = "unresolved", "LIVE_INPUT_FRONTIER_CHANGED"
-			facts.EmptyApplicationPrefix = false
+		currentTLS, currentHTTP, closed := t.liveInputOwners()
+		var parserErr error
+		if httpOwner != nil {
+			parserErr = httpOwner.revalidateHTTP1Checkpoint(facts.HTTP1, facts.tickets, t.id)
 		}
-		facts.TLS = latest
+		switch {
+		case parserErr != nil:
+			facts.Status, facts.Reason = "unresolved", parserErr.Error()
+		case latest.Status != "acknowledged":
+			facts.Status, facts.Reason = "unresolved", latest.Reason
+		case closed || currentTLS != tlsOwner || currentHTTP != httpOwner || !sameTLSInputFrontier(latest, *facts.TLS):
+			facts.Status, facts.Reason = "unresolved", "LIVE_INPUT_FRONTIER_CHANGED"
+		}
+		if facts.Status != "acknowledged" {
+			facts.EmptyApplicationPrefix = false
+			facts.TerminalInput = false
+		}
+		facts.TLS = &latest
 	}()
-	facts.TLS = lease.snapshot()
+	tlsFacts := lease.snapshot()
+	facts.TLS = &tlsFacts
 	if facts.TLS.Status != "acknowledged" {
 		facts.Reason = facts.TLS.Reason
 		return facts
@@ -444,7 +529,7 @@ func (t *transparentIngress) liveInputCheckpoint(lease *tlsInputCheckpointLease)
 		// The active reader identity is frozen at the actual tls.Conn.Read
 		// entry. With no returned plaintext, the real probe/replay cannot hold
 		// any application bytes; a nil HTTP owner alone proves nothing.
-		if facts.TLS.ApplicationReader == "protocol_probe" && facts.TLS.Application.Bytes == 0 {
+		if !facts.TLS.TerminalInput && facts.TLS.ApplicationReader == "protocol_probe" && facts.TLS.Application.Bytes == 0 {
 			facts.Status, facts.EmptyApplicationPrefix = "acknowledged", true
 		} else {
 			facts.Reason = "LIVE_INPUT_APPLICATION_PREFIX_UNOWNED"
@@ -463,8 +548,119 @@ func (t *transparentIngress) liveInputCheckpoint(lease *tlsInputCheckpointLease)
 		facts.Reason = "LIVE_INPUT_APPLICATION_PREFIX_UNOWNED"
 	} else {
 		facts.Status = "acknowledged"
+		facts.TerminalInput = facts.TLS.TerminalInput
 	}
 	return facts
+}
+
+func sameTLSInputFrontier(a, b tlsApplicationPrefixAck) bool {
+	if a.Wire != b.Wire || a.Application != b.Application || a.ApplicationRead != b.ApplicationRead || a.WireRead != b.WireRead || a.TerminalInput != b.TerminalInput {
+		return false
+	}
+	if a.InputEOF == nil || b.InputEOF == nil {
+		return a.InputEOF == nil && b.InputEOF == nil
+	}
+	return *a.InputEOF == *b.InputEOF
+}
+
+func (t *transparentIngress) recordingInputOwners(cut inputCheckpointCut) (*tlsInputCheckpoint, *retiringTunnelHTTPConn, error) {
+	if err := validateInputCheckpointCut(cut, t.id); err != nil {
+		return nil, nil, err
+	}
+	t.mu.Lock()
+	child, closed := t.parentTunnelID != "", t.closed
+	tlsOwner, httpOwner := t.liveTLS, t.liveHTTP
+	t.mu.Unlock()
+	if child {
+		return nil, nil, errors.New("RECORDING_INPUT_CONNECT_DOMAIN_UNSUPPORTED")
+	}
+	if closed || t.ctx.Err() != nil {
+		return nil, nil, errors.New("RECORDING_INPUT_SOURCE_NOT_LIVE")
+	}
+	return tlsOwner, httpOwner, nil
+}
+
+// The caller verified and continues to hold the producer cut. A returned lease
+// belongs to that coordinator even on failure; no defer here ends source IO.
+func (t *transparentIngress) recordingInputCheckpoint(ctx context.Context, cut inputCheckpointCut) (liveInputCheckpointFacts, *tlsInputCheckpointLease, error) {
+	facts := liveInputCheckpointFacts{Status: "unresolved", DomainID: t.id}
+	if err := ctx.Err(); err != nil {
+		facts.Reason = err.Error()
+		return facts, nil, err
+	}
+	tlsOwner, _, err := t.recordingInputOwners(cut)
+	if err != nil {
+		facts.Reason = err.Error()
+		return facts, nil, err
+	}
+	var lease *tlsInputCheckpointLease
+	if tlsOwner != nil {
+		lease, err = tlsOwner.armVerifiedCut(cut)
+		if err != nil {
+			facts.Reason = err.Error()
+			return facts, nil, err
+		}
+		ack := lease.await(ctx)
+		if ack.Status != "acknowledged" {
+			facts.TLS, facts.Reason = &ack, ack.Reason
+			if err := ctx.Err(); err != nil {
+				return facts, lease, err
+			}
+			return facts, lease, errors.New(ack.Reason)
+		}
+	}
+	facts, err = t.revalidateRecordingInputCheckpoint(cut, lease)
+	if err == nil && ctx.Err() != nil {
+		err = ctx.Err()
+		facts.Status, facts.Reason, facts.TerminalInput = "unresolved", err.Error(), false
+	}
+	return facts, lease, err
+}
+
+func (t *transparentIngress) revalidateRecordingInputCheckpoint(cut inputCheckpointCut, lease *tlsInputCheckpointLease) (liveInputCheckpointFacts, error) {
+	facts := liveInputCheckpointFacts{Status: "unresolved", DomainID: t.id}
+	tlsOwner, httpOwner, err := t.recordingInputOwners(cut)
+	if err != nil {
+		facts.Reason = err.Error()
+		return facts, err
+	}
+	if tlsOwner != nil {
+		if lease == nil || lease.owner != tlsOwner || lease.cut != cut {
+			facts.Reason = "RECORDING_INPUT_TLS_LEASE_CHANGED"
+		} else {
+			facts = t.liveInputCheckpoint(lease)
+		}
+	} else if lease != nil || httpOwner == nil {
+		facts.Reason = "RECORDING_INPUT_OWNER_UNAVAILABLE"
+	} else {
+		prefix, admissions, tickets, readErr := httpOwner.http1CheckpointAdmissions()
+		facts.HTTP1, facts.Admissions, facts.tickets = prefix, admissions, tickets
+		if readErr != nil {
+			facts.Reason = readErr.Error()
+		} else {
+			plaintext := inputCheckpointPrefix{Bytes: prefix.ClientBytes, SHA256: prefix.ClientSHA256}
+			facts.Plaintext = &plaintext
+			if !prefix.ParserAcknowledged || !prefix.RetainedComplete || prefix.Error != "" {
+				facts.Reason = "RECORDING_INPUT_HTTP1_PREFIX_UNCONFIRMED"
+			} else if plaintext != cut.HostWire {
+				facts.Reason = "RECORDING_INPUT_PLAINTEXT_CUT_MISMATCH"
+			} else if err := httpOwner.revalidateHTTP1Checkpoint(prefix, tickets, t.id); err != nil {
+				facts.Reason = err.Error()
+			} else {
+				facts.Status = "acknowledged"
+			}
+		}
+	}
+	currentTLS, currentHTTP, currentErr := t.recordingInputOwners(cut)
+	if currentErr != nil {
+		facts.Status, facts.Reason, facts.TerminalInput = "unresolved", currentErr.Error(), false
+	} else if currentTLS != tlsOwner || currentHTTP != httpOwner {
+		facts.Status, facts.Reason, facts.TerminalInput = "unresolved", "RECORDING_INPUT_OWNER_CHANGED", false
+	}
+	if facts.Status != "acknowledged" {
+		return facts, errors.New(facts.Reason)
+	}
+	return facts, nil
 }
 
 // Call only after the explicit original handshake owner returned success.

@@ -1,0 +1,193 @@
+package harmony
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
+	"dev.vilox/engine/internal/providers"
+)
+
+type preparationDisposeIntent struct {
+	Owner   runnerDiagnosticOwner                     `json:"owner"`
+	Request contracts.NativePreparationDisposeRequest `json:"request"`
+}
+
+type preparationDisposeResponse struct {
+	State                string                                    `json:"state"`
+	RequestWriteObserved *bool                                     `json:"requestWriteObserved,omitempty"`
+	Response             *contracts.NativePreparationDisposeResult `json:"response,omitempty"`
+	Error                string                                    `json:"error,omitempty"`
+}
+
+// A private once-only intent belongs to this exact preparation's original
+// launcher. It precedes the write; its existence alone never means dispatched.
+func createPreparationDisposeIntent(path string, intent preparationDisposeIntent) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	err = json.NewEncoder(f).Encode(intent)
+	if err == nil {
+		err = f.Sync()
+	}
+	err = errors.Join(err, f.Close())
+	if err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
+}
+
+func (p *Provider) disposePreparedNativeSource(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) (proof string, resultErr error) {
+	request := contracts.NativePreparationDisposeRequest{DeviceID: r.DeviceID, PreparationID: r.PreparationID, SessionID: r.CandidateDevice.SessionID}
+	intent := preparationDisposeIntent{Owner: diagnosticOwner(r), Request: request}
+	dir := p.runnerDiagnosticDir(r)
+	intentPath, responsePath := filepath.Join(dir, "dispose-intent.json"), filepath.Join(dir, "dispose-response.json")
+	prior, err := os.ReadFile(intentPath)
+	if err == nil {
+		var recorded preparationDisposeIntent
+		if err := contracts.DecodeJSON(prior, &recorded); err != nil || recorded != intent {
+			return "", errors.New("HARMONY_PREPARATION_DISPOSE_OWNER_CHANGED")
+		}
+		// Observe only the original source and reply. Never resend an intent,
+		// including after an unknown write or an Engine/process restart.
+		return p.observePreparationDispose(ctx, r, responsePath)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	// A missing retained host child cannot regain the old aa-test observer.
+	// This is a current-source lifecycle, not migration of an installed source.
+	exited := p.Registry.Processes.ExitSignal(providers.ProcessKey(r))
+	select {
+	case <-exited:
+		return "", errors.New("HARMONY_PREPARATION_DISPOSE_ORIGINAL_LAUNCHER_REQUIRED")
+	default:
+	}
+	if err := nativeForwardBinding(r.CandidateDevice, r); err != nil {
+		return "", err
+	}
+	if err := p.restoreForwardMapping(ctx, carrier, providers.BindingInt(r, "forwardPort"), "tcp:37191"); err != nil {
+		return "", err
+	}
+	agent, err := providers.NewAgent(providers.BindingString(r, "endpoint"))
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		closed, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		resultErr = errors.Join(resultErr, agent.Close(closed))
+	}()
+	if err := p.verifyOwnedNativeSourceHello(ctx, r, carrier, agent); err != nil {
+		return "", err
+	}
+	if err := contracts.Validate("NativePreparationDisposeRequest", request); err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := createPreparationDisposeIntent(intentPath, intent); err != nil {
+		return "", err
+	}
+	var response contracts.NativePreparationDisposeResult
+	callErr := agent.Call(ctx, "preparation/dispose", request, &response)
+	result := preparationDisposeResponse{State: "unknown"}
+	if callErr == nil && response.DeviceID == request.DeviceID && response.PreparationID == request.PreparationID && response.SessionID == request.SessionID && response.State == "accepted" {
+		result.State, result.Response = "accepted", &response
+		written := true
+		result.RequestWriteObserved = &written
+	} else {
+		if callErr == nil {
+			callErr = errors.New("HARMONY_PREPARATION_DISPOSE_RESPONSE_OWNER_CHANGED")
+		}
+		var transport *providers.TransportError
+		if errors.As(callErr, &transport) {
+			result.RequestWriteObserved = &transport.Written
+			if !transport.Written {
+				result.State = "not_dispatched"
+			}
+		}
+		result.Error = callErr.Error()
+	}
+	if err := writeRunnerReceipt(responsePath, result); err != nil {
+		return "", errors.Join(callErr, err)
+	}
+	if result.State == "not_dispatched" {
+		return "", callErr
+	}
+	// An unknown HTTP reply stays unknown. Independent original Runner output
+	// and process retirement may still prove source closure without a replay.
+	proof, err = p.observePreparationDispose(ctx, r, responsePath)
+	if err != nil {
+		return "", errors.Join(callErr, err)
+	}
+	return proof, nil
+}
+
+func (p *Provider) observePreparationDispose(ctx context.Context, r contracts.PreparationRecord, responsePath string) (string, error) {
+	raw, err := os.ReadFile(responsePath)
+	if err != nil {
+		return "", errors.Join(errors.New("HARMONY_PREPARATION_DISPOSE_REPLY_UNRECORDED"), err)
+	}
+	var reply preparationDisposeResponse
+	if err := contracts.DecodeJSON(raw, &reply); err != nil {
+		return "", err
+	}
+	if reply.State != "accepted" && reply.State != "unknown" {
+		return "", errors.New("HARMONY_PREPARATION_DISPOSE_NOT_DISPATCHED")
+	}
+	select {
+	case <-p.Registry.Processes.ExitSignal(providers.ProcessKey(r)):
+	case <-ctx.Done():
+		return "", errors.Join(errors.New("HARMONY_PREPARATION_DISPOSE_UNCONFIRMED"), ctx.Err())
+	}
+	dir := p.runnerDiagnosticDir(r)
+	raw, err = os.ReadFile(filepath.Join(dir, "terminal.json"))
+	if err != nil {
+		return "", err
+	}
+	var terminal runnerTerminal
+	if err := contracts.DecodeJSON(raw, &terminal); err != nil {
+		return "", err
+	}
+	if terminal.Owner != diagnosticOwner(r) || terminal.Version != "1" || terminal.State != "exited" || !terminal.ProducerClosed || terminal.Error != "" || terminal.StdoutCloseError != "" || terminal.StderrCloseError != "" {
+		return "", errors.New("HARMONY_PREPARATION_DISPOSE_RUNNER_UNCONFIRMED")
+	}
+	raw, err = os.ReadFile(filepath.Join(dir, "stdout.log"))
+	if err != nil {
+		return "", err
+	}
+	stages := []string{"response_sent", "listener_closed", "runtime_disposed"}
+	stage, finished, success := 0, false, false
+	for _, line := range strings.Split(string(raw), "\n") {
+		if stage < len(stages) && line == "VILOX_PREPARATION_DISPOSE "+r.PreparationID+" "+stages[stage] {
+			stage++
+		}
+		if stage == len(stages) && line == "TestFinished-ResultCode: 0" {
+			success = true
+		}
+		fields := strings.Fields(line)
+		if success && len(fields) == 7 && fields[0] == "TestFinished-ResultMsg:" && fields[1] == "VILOX_CLOSED" && fields[2] == r.PreparationID && fields[3] == "outputDrained=true" && strings.HasPrefix(fields[4], "outputQueued=") && strings.HasPrefix(fields[5], "outputPrinted=") && fields[6] == "outputFailed=0" {
+			queued, qErr := strconv.ParseUint(strings.TrimPrefix(fields[4], "outputQueued="), 10, 64)
+			printed, pErr := strconv.ParseUint(strings.TrimPrefix(fields[5], "outputPrinted="), 10, 64)
+			finished = qErr == nil && pErr == nil && queued == printed
+		}
+	}
+	if stage != len(stages) || !finished || !success {
+		return "", errors.New("HARMONY_PREPARATION_DISPOSE_FINISH_TEST_UNCONFIRMED")
+	}
+	return "runner-preparation-disposed:" + r.PreparationID + ":" + digest.Hash(raw), nil
+}

@@ -777,7 +777,7 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 		receipt.ReleaseState = native.ReleaseState
 		receipt.HostCommitReceiptSHA256 = native.HostCommitReceiptSHA256
 	}
-	if native == nil || native.CheckpointState != "producer_ready" || native.SourceCount == 0 || native.ReleaseState != "held" && native.ReleaseState != "released" {
+	if native == nil || native.CheckpointState != "producer_ready" || native.ReleaseState != "held" && native.ReleaseState != "released" {
 		return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_PRODUCER_INCOMPLETE")
 	}
 	if r.SourceCursor.LostEvents || r.LostEvents || r.SourceCursor.BuildIdentity != r.Component.Identity {
@@ -825,7 +825,7 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 	if contracts.DecodeJSON(budgetBytes, &actualBudgets) != nil || begin.Request.Checkpoint.Budgets == nil || captureHash(actualBudgets) != captureHash(*begin.Request.Checkpoint.Budgets) {
 		return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_ORIGINAL_BUDGET_CHANGED")
 	}
-	if receipt.HistoryThrough+1 != refs.Started.Sequence || refs.Started.Sequence >= refs.Sealed.Sequence || count == 0 || uint64(len(refs.Roster)) != count || uint64(len(refs.Sources)) != count || native.SourceCount != count ||
+	if receipt.HistoryThrough+1 != refs.Started.Sequence || refs.Started.Sequence >= refs.Sealed.Sequence || uint64(len(refs.Roster)) != count || uint64(len(refs.Sources)) != count || native.SourceCount != count ||
 		native.CutEpoch != receipt.CutEpoch || native.NextEpoch != receipt.NextEpoch || native.MarkerOrdinal != receipt.MarkerOrdinal || native.SealSequence != receipt.SealSequence || native.DeadlineMonotonicNanos != receipt.DeadlineMonotonicNanos ||
 		begin.Result.Checkpoint.CutEpoch != receipt.CutEpoch || begin.Result.Checkpoint.NextEpoch != receipt.NextEpoch || begin.Result.Checkpoint.MarkerOrdinal != receipt.MarkerOrdinal || begin.Result.Checkpoint.DeadlineMonotonicNanos != receipt.DeadlineMonotonicNanos {
 		return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_SEALED_FRONTIER_CHANGED")
