@@ -8,30 +8,24 @@
 
 in_progress
 
-R22 paired三sim及Android原5项有界通过；原70逐ID40pass/30未通过，Vivo已恢复但锁屏，iOS原58窗口失败，R23未安装/MCP host待reload，整体未完成
+R25已正式安装且Android/HarmonyVM network16父审通过；iOS原58 source已complete但read完整性失败待修，整体/六端/原70未完成
 
-源码接续基线：分支 main，快照 578951d9f23ba4fb41c8745f616d55dc59405184；main 578951d9f23ba4fb41c8745f616d55dc59405184。更新时间 2026-11-15T23:11:56.906640+00:00。R22 Engine/CLI/Studio已正式安装，Engine已启动：build cc35aeda329d43f0b7f4f8a36cedbcc7、source 069f941a0aa66edbdfa69c06144b4bcd3e662c82dc4d39745492576420287ff1、runtime runtime_5b23a37b44b140dc2735bd98d6538131、PID81114、payload install_d8a96233801d6510cde83e5795216f75、root schema 1ff88078e09e9c242242862e9064e9f128f046e7dc949d1a3a53fe3cdf6f5e37。R21经正常stop结束，未决iPhone/Harmony资源保留，R22未使用force；候选文件的installed:false只属前安装快照。
+源码接续基线：分支 main，快照 69939cf65f1919588e82a3d631480f0026b1ca52；main 69939cf65f1919588e82a3d631480f0026b1ca52。更新时间 2026-11-16T00:19:33.398829+00:00。R25 Engine/CLI/Studio候选已父审构建并正式安装、Engine启动exit0：build 988d32adc9fb4e57bd3eeb704a3d94d5、source acfb541562dc64a776b5273dcb66eb4d621f2ade7250f2512bda6bb2f62fbc40、runtime runtime_93167f5db70bf2a517397c654de50cc9、PID53976、payload install_b6b362fa63f78d88c50e35c56d8368f8，schema 1ff88078e09e9c242242862e9064e9f128f046e7dc949d1a3a53fe3cdf6f5e37。HEAD69939cf的H1原错误计数/精确owned-read证明修复已源审及生产构建；当前三sim正式prepare与runtime有界验收进行中，尚无R25业务通过结论。
 
 设计修订沿用现有 v2 工程；下列任务是收口与验收，不是新开一个 v3 产品。
 
 ### 当前边界
 
-- R22 Engine/CLI/Studio已正式安装，Engine已启动：build cc35aeda329d43f0b7f4f8a36cedbcc7、source 069f941a0aa66edbdfa69c06144b4bcd3e662c82dc4d39745492576420287ff1、runtime runtime_5b23a37b44b140dc2735bd98d6538131、PID81114、payload install_d8a96233801d6510cde83e5795216f75、root schema 1ff88078e09e9c242242862e9064e9f128f046e7dc949d1a3a53fe3cdf6f5e37。R21经正常stop结束，未决iPhone/Harmony资源保留，R22未使用force；候选文件的installed:false只属前安装快照。
-- paired API commit233bf93与Lab既有components样本接通同attempt current/reference快照；三模拟器新run_95019e2ab879c82ab455391d746ab80e父审3pass/9checks/15settled_ok，15attempt required+6run required全部closed、helper routes closed。先前run_33023584f2436fa86b0618d35a5b1ffc因Lab缺vision保持undetermined；按用户同配置要求复用Bili已有GPT vision连接补齐Lab配置，新Run独立通过，不改旧判或将该样本扩大成全部业务完成。
-- 当前安装/Applications/Vilox Studio.app已通过CUA实际打开（PID92928），Engine在线、Lab工作区及run95019三sim pass报告/paired current-reference证据/15native时间线/attempt5cleanupclosed显示一致；这是只读导航和报告展示的有界证明，不是整体UX或全设备验收。
-- R22 Android原5项row75颜色run_fda6c10c176919ee66884dc19d7682a8已sealed并完成实际父审：5pass、各83项/共415required checks pass、260native settled_ok、33required cleanup全closed且有proof、evidenceIssues[]，seal a4b53d6b965c1f746bca811590e1765efb87e4f2dcf5d33e190fa5aff870487c已核。正式network.status读回原session net_267d6d1fd0b3ed791f922939741b1aea为ended、capture closed、restoreVerified true。只验收原5项，不推全43/原70/六端或全部目标App TLS通过；旧失败、取消与未定原判保持。 原作者不变量、原43/70分母和历史原判保持。
-- Vivo旧R22 observe/reset失败保留为历史；本轮正式reset续闭原prepare_72d80596c09363038359702d07bb8e8f的5项资源均closed且有proof，原native source闭合、原hold及自有qualification hold已released。fresh prepare_22e173c87dba547828809579f254b07c仅verify_installation未重装，tree/screenshot读取成功；随后Lab正式prepare_bf55f64233cffc17f9194323d2876a68成功，app.launch settled_ok及combined读取成功，但23:04:03–05Z appContext为SystemUI、keyguard可见，尚需本人解锁并验证Lab前台。网络8项尚未启动Run；两次helper NOT_FOUND为Bili preparation用于Lab的workspace guard失败，network/route均closed，不计8项失败或产品新bug；当前源控制恢复不等于网络/Mock验收。
-- Harmony旧native source正常关闭后fresh prepare_41b30b20e8189db5964fffffb023a71b已connected；真实Settings用户证书tab观察到的旧Vilox CA enabled，SHA256 2bf527af08efcb83e157262da1d6a57bc1427742bd0e07a331f6c1ad468acaa2与当前87ebccb7d767b398626eacf482b6ede29f6a5a76c7cf50ea265481aba46cd0b1不符。新materials net_fed71e1c2702effe67094c792ff69581的387字节CA已宿主HTTP200/hash核验并交QR供用户扫码；当前CA未验证安装，实际Bili TLS未通过。自有manual已closed，material listener/reverse与ready preparation按授权保留，不宣称资源全清或手机已下载/信任。
-- full6/原70/全Goal均未完成；R21/R20原失败、取消、unknown及有界结果保留，iPhone deferred与旧代理unknown不改。
-- 最新收据：[R22安装](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/install.stdout.json)、[启动](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/engine-start.stdout.json)、[paired三sim父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/paired-three-simulators-parent-actual-review.json)、[Lab vision配置](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/lab-vision-configure-receipt.json)、[Android5作者父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-paired-author-parent-review.json)、[Vivo R22历史scoped事实](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/vivo-control-current-audit/device-list-refresh-facts.json)。
-- 此前R16至R21段落均为原时点快照；本次不新增大段previous快照，静态定义、原43manifest及70身份保持，只更新mutable台账。
-- 补充收据：[Harmony当前CA交接](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/harmony-ca-current-ui/handoff-summary.json)、[宿主材料HTTP/hash](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/harmony-ca-current-ui/60-material-host-download-check.json)、[当前Studio UI父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/studio-current-ui-parent-review.json)。
-- R23只读model.review重审候选已父审构建：build0bcb0ccf1d60428c871dd977a34c23ba、source848d6a890d6c3d8ef3c13bd1064ce04502959ef1a897f73bec6dcdc5cd827905，要求两图并cite both；与R22同schema/native/capture，尚未安装。当前运行与用户CA材料页仍使用R22，不能为换装中断live QR/listener/reverse；不以候选源码宣称R23运行已验收。
-- R22包已通过正常plugin.py install更新MCP cache（exit0），fresh真实MCP workspace.list成功；当前Codex长驻connector仍报IOS_SIMULATOR_CAPTURE_PAYLOAD_INVALID，需用户正常host reload。CUA明确禁止控制Codex自身，本轮未reload、不绕过UI限制、不杀进程、不加旧类型兼容；fresh成功不等于当前host连接已刷新。
-- 最终有界收据：[Android5实际父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color-parent-actual-review.json)、[原网络正式读回](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-android5-paired-color/parent-network-readback.json)、[R23候选父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/parent-candidate-review.json)、[当前MCP宿主边界](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/mcp-installed-entry-audit/current-host-connector-boundary.json)。
-- R22运行时上的新iOS原58单格run_255541653b4e2f92cb319de5da166c96已sealed并完成父审：原testId6d6fc7e6aae940129c1af3c099b25a06，3checks pass/1fail/21not_run、4native settled_ok、8required cleanup全closed、evidenceIssues[]、network closed:true；seal328f2e832ef6251050918797bab903094f6eeb27ffa3cbfde79a953f2c70c667已核。精确SearchAll HTTP200/gRPC0、requestComplete、flow closed并delivered29299B，但recording incomplete使p0_search_window_complete fail，不能把单流成功当全窗口/整格业务pass。
-- 原70按唯一testId及实际finishedAt归并：Android业务27为24pass/3undetermined，iOS27为0pass/12fail/13undetermined/2incomplete，Compose16为16pass；共40pass/12fail/16undetermined/2incomplete。R21 noncolor23实际由Compose16加Android7组成，与R22颜色5的testId交集为空；70均有attempt不等于原检查均执行，iOS首76938最新37not_run，最近有检查为R19恢复2pass/35not_run。新iOS原58仍fail不改变总数，历史原判保留。
-- 本轮收据：[Vivo闭源与当前控制父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/vivo-current-carrier-parent-review.json)、[锁屏前台父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/vivo-lab-foreground/screen-state-parent-review.json)、[iOS原58父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/ios-one-current-business-parent-review.json)、[原70逐ID汇总](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r23/original70-current-inventory.md)、[Android两项原输入审计](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G23/android-two-unverified-audit/review.md)。
+- R25 Engine/CLI/Studio候选已父审构建并正式安装、Engine启动exit0：build 988d32adc9fb4e57bd3eeb704a3d94d5、source acfb541562dc64a776b5273dcb66eb4d621f2ade7250f2512bda6bb2f62fbc40、runtime runtime_93167f5db70bf2a517397c654de50cc9、PID53976、payload install_b6b362fa63f78d88c50e35c56d8368f8，schema 1ff88078e09e9c242242862e9064e9f128f046e7dc949d1a3a53fe3cdf6f5e37。HEAD69939cf的H1原错误计数/精确owned-read证明修复已源审及生产构建；当前三sim正式prepare与runtime有界验收进行中，尚无R25业务通过结论。
+- R24正式安装/启动exit0，build21af7f6fad5645a9be114f6b2791cd30/source3e3c7d6f4f383e81ffed5a3c550870f3fc557c8246dc5ddb906c93a81b460584。Android/Harmony模拟器network8各8项/56checks/156settled_ok，254/246required全部closed，network及helperroutes closed；R24两图只读model.review引用两原图、原seal不变，均已父审。只证明这16个Lab网络case和单个sidecar断言，不推六端/原70。
+- R25原iOS58 run_37166212e90c8726040acb61d4ad545a已sealed fail：3checks pass/1fail/21not_run，4native settled_ok、8required closed、network closed。原source recording_778b99616f9e9e5aa8fff212913745d3.state=complete，H1修复已使source完整；但recording.read顶层complete=false，3个host-capture-source-event合成refs unavailable且required:false，p0_search_window_complete仍fail。当前只读定界/缺陷修复由父线程继续，不能说recording本身incomplete，也不改原判或用单流送达替代闭窗完整。
+- Vivo旧5资源/native source与原hold/selfhold已正常closed；R25 fresh prepare_b99068224c6fb3910a821ec278846cc9仅verify既有artifact、未重装，tree/pixels成功且树确认SystemUI keyguard仍在，自有manual已closed，需本人解锁才验Lab前台/network8。Harmony先前prepare440747已正常resources_closed，当前R25 fresh prepare_19fcbf2233cd5340d79fc2e661ed86a1与net_11d8aaa622ff986423e8a3e2859f0b66材料listener/reverse保留；authorization_required、grant无、VPN未启动，当前CA安装/目标BiliTLS仍未验。iPhone新签名/PacketTunnel真机继续用户延期，旧代理恢复unknown独立保留。
+- 原70分母保持Android业务27+iOS27+Compose16；按最新正式testId/finishedAt为40pass/12fail/16undetermined/2incomplete。Android3未定：59/108原输入合同不足，86缺稳定idle状态证据；iOS27无pass。R24新原58仍fail不改变汇总；R21noncolor23是Compose16+Android7，与R22颜色5无重复。
+- 父线程已对当前host实际MCP workspace.list探测，仍在选择workspace前报IOS_SIMULATOR_CAPTURE_PAYLOAD_INVALID；需要用户正常host reload，不无限重试或杀进程。当前CLI/R25 Engine已实际运行测试，Android/HarmonyVM network16通过；当前host connector失败不代表R25payload构建或CLI/Engine失败。37卡/18工作流及既有有界Agent/Mac UX不重新开整族。
+- 证据：[R25源审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r25/source-parent-review.json)、[候选核验](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r25/candidate-review.json)、[安装exit0](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r25/install.result.json)、[启动](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r25/engine-start.stdout.json)、[R24两sim网络父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r24/lab-two-simulators-network8-parent-review.json)、[R24两图父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r24/paired-model-review-parent-review.json)、[剩余有限清单](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r25/remaining-audit.md)。
+- R25 Android/HarmonyVM network8已各8/8、各56checks/156settled_ok，254/246required全部closed、evidenceIssues[]、原network及helperroutesclosed，已由父线程核seal/原回执。只证明16个既定Lab网络case，不推iOS原业务窗口或全部六端/70。
+- 本轮最新收据：[R25网络16父审](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r25/lab-two-simulators-network8-parent-review.json)、[Vivo当前锁屏](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r25/vivo-current-state/summary.json)、[Harmony当前材料交接](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r25/harmony-ca-current-ui/handoff-summary.json)。
+- 当前MCP实测：[workspace.list选择前失败](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r25/current-host-mcp-workspace-probe.json)，正常host reload待用户；不将该长驻host失败归成R25payload构建失败。
 
 ### 当前 Lab 迁移验收
 
@@ -84,9 +78,9 @@ R22 paired三sim及Android原5项有界通过；原70逐ID40pass/30未通过，V
 
 工作流复核记录：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)。
 
-R22 Engine/CLI/Studio已正式安装，Engine已启动：build cc35aeda329d43f0b7f4f8a36cedbcc7、source 069f941a0aa66edbdfa69c06144b4bcd3e662c82dc4d39745492576420287ff1、runtime runtime_5b23a37b44b140dc2735bd98d6538131、PID81114、payload install_d8a96233801d6510cde83e5795216f75、root schema 1ff88078e09e9c242242862e9064e9f128f046e7dc949d1a3a53fe3cdf6f5e37。R21经正常stop结束，未决iPhone/Harmony资源保留，R22未使用force；候选文件的installed:false只属前安装快照。 paired API commit233bf93与Lab既有components样本接通同attempt current/reference快照；三模拟器新run_95019e2ab879c82ab455391d746ab80e父审3pass/9checks/15settled_ok，15attempt required+6run required全部closed、helper routes closed。先前run_33023584f2436fa86b0618d35a5b1ffc因Lab缺vision保持undetermined；按用户同配置要求复用Bili已有GPT vision连接补齐Lab配置，新Run独立通过，不改旧判或将该样本扩大成全部业务完成。
+R25 Engine/CLI/Studio候选已父审构建并正式安装、Engine启动exit0：build 988d32adc9fb4e57bd3eeb704a3d94d5、source acfb541562dc64a776b5273dcb66eb4d621f2ade7250f2512bda6bb2f62fbc40、runtime runtime_93167f5db70bf2a517397c654de50cc9、PID53976、payload install_b6b362fa63f78d88c50e35c56d8368f8，schema 1ff88078e09e9c242242862e9064e9f128f046e7dc949d1a3a53fe3cdf6f5e37。HEAD69939cf的H1原错误计数/精确owned-read证明修复已源审及生产构建；当前三sim正式prepare与runtime有界验收进行中，尚无R25业务通过结论。
 
-当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r22-runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r22-runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r22-studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r22-studio/build-receipt.json)。
+当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r25-runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r25-runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r25-studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r25-studio/build-receipt.json)。
 
 既有固定性能样本及归因父审保留原构建，本轮未重复性能轮次；功能回归不证明整套提速。迁移和App条件目标修复未降低正确性断言。
 
@@ -117,14 +111,13 @@ R22 Engine/CLI/Studio已正式安装，Engine已启动：build cc35aeda329d43f0b
 
 ## 执行顺序
 
-保持R22及用户CA材料listener/reverse；Vivo本人解锁后继续既定Lab前台/network8，iOS当前window gap只读归因待父审。原70输入合同/未知按原证据处理。R23未安装，用户CA阶段结束后再按授权换装；当前Codex host需用户正常reload。
+父线程继续修source已complete但recording.read顶层false/3个required:false合成refs不可用的当前缺陷，再按原iOS业务断言实测；R25两sim网络16已通过无需重跑。Vivo本人解锁、Harmony当前net11d8材料需系统安装/授权、iPhone延期；原70分母与全部旧判保持。
 
 | 批次 | 任务 | 出口条件 |
 |---|---|---|
-| R22安装与paired有界验收 | paired新Run3sim3pass；此前缺visionRun保持undetermined，配置复用已有GPT连接 | 只归同attempt current/reference现有Lab样本，不推全业务 |
-| Android原5项有界封存验收 | 原5项5pass/415checks/260settled/33closed，原network ended/captureclosed/restoreVerifiedtrue已父审 | 仅对应原5Android颜色unit，不外推原70或全6 |
-| Vivo/Harmony当前推进 | Vivo旧源5资源正常闭合、holds释放，fresh verify无重装与tree/screenshot及Lab prepare成功；当前SystemUI keyguard、需本人解锁，network8尚未启动Run。Harmony当前CA QR已交用户，安装/TLS未证，listener/reverse保留。 | 真机当前阻断与用户CA安装/TLS未证保持；材料listener/reverse明确保留，iPhone延期保持，非全清 |
-| R23及当前MCP宿主边界 | R23 built未安装；fresh真实MCP成功，当前Codex长驻仍旧错误 | 保留live CA材料，用户正常host reload；不绕过CUA自身控制限制、不杀进程/旧兼容 |
+| R24有界验收已完成 | 两sim network16及原两图sidecar均父审通过 | 原候选/原断言范围，不推全6/70 |
+| R25当前runtime验收 | 正式安装/启动exit0，三sim准备与有界验收进行中 | 需要新Run sealed及原断言/资源实际父审，不由生产构建代替 |
+| 真机和业务前置 | Vivo本人解锁；Harmony当前CA/系统授权；iPhone延期；Android原59/108输入合同及86idle场景 | 原分母/原判不变，按既定范围逐项实际取证 |
 
 批次不是互相等待全部完成的瀑布。优先使用已有实现，数据准备和独立界面工作可并行；同一条设备调用链与公共 schema 由明确 owner 集成。
 
@@ -710,7 +703,7 @@ R17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三s
 
 2026-11-15 R19阶段快照（历史）：Android31仍running；iOS原1已sealed launch interrupted、37检查未执行，资源与原网络关闭；Harmony真实两条HTTPS200响应头只作有界取证，长流未完结，type明确拒绝且manual/network已关闭。安装/Studio有界验收及原R18失败保留，详见上方总投影。
 
-2026-11-15 R22运行时现行进度：paired三sim与Android原5项有界父审通过；原70按ID为40pass/12fail/16undetermined/2incomplete，新iOS原58仍fail（recording incomplete，单流200不替代窗口）。Vivo原源正常闭合、fresh控制/Lab准备成功，当前keyguard待本人解锁；无新network8 Run。R23 built未装，MCP fresh成功而当前host待用户reload；Harmony当前CA安装/BiliTLS未证、材料listener/reverse保留，iPhone延期及整体未完成保持。详情见上方总投影。
+2026-11-16 R25现行进度：正式安装/启动exit0，三sim准备与runtime有界验收进行中；R24两simnetwork16及两图只读重审已父审通过。最新R25原iOS58已sealed fail：source recording complete但recording.read顶层complete=false（3个required:false合成refs不可用），父线程继续定界修复；R25 Android/HarmonyVM network8各8/8已父审通过（56checks/156settled/254或246closed、network/routesclosed）；原70为40pass/12fail/16undetermined/2incomplete。Vivo旧源已closed但当前keyguard待本人解锁；Harmony旧prep440747已closed，当前net11d8材料授权/安装/BiliTLS未证且listener/reverse保留；iPhone延期。当前MCP workspace.list已实际报IOS_SIMULATOR_CAPTURE_PAYLOAD_INVALID（workspace选择前），host正常reload待用户；CLI/R25 Engine实际运行通过，不归为payload构建失败。详见currentR25总投影。
 
 **尚缺：**历史R16进度快照（截至2026-11-15T17:05:08Z）：新iPhone Agent签名/Profile与真机packet/HTTP/TLS/Mock和恢复延后；R16三模拟器network8已通过，core42仍运行；当前六端整体网络/无线与完整业务尚未通过。历史失败/未知保持。
 R17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三sim和Android5及原业务sealed结论见上方总投影，原70仍未完成。
@@ -1486,7 +1479,7 @@ R17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三s
 
 2026-11-15 R19阶段快照（历史）：Android31仍running；iOS原1已sealed launch interrupted、37检查未执行，资源与原网络关闭；Harmony真实两条HTTPS200响应头只作有界取证，长流未完结，type明确拒绝且manual/network已关闭。安装/Studio有界验收及原R18失败保留，详见上方总投影。
 
-2026-11-15 R22运行时现行进度：paired三sim与Android原5项有界父审通过；原70按ID为40pass/12fail/16undetermined/2incomplete，新iOS原58仍fail（recording incomplete，单流200不替代窗口）。Vivo原源正常闭合、fresh控制/Lab准备成功，当前keyguard待本人解锁；无新network8 Run。R23 built未装，MCP fresh成功而当前host待用户reload；Harmony当前CA安装/BiliTLS未证、材料listener/reverse保留，iPhone延期及整体未完成保持。详情见上方总投影。
+2026-11-16 R25现行进度：正式安装/启动exit0，三sim准备与runtime有界验收进行中；R24两simnetwork16及两图只读重审已父审通过。最新R25原iOS58已sealed fail：source recording complete但recording.read顶层complete=false（3个required:false合成refs不可用），父线程继续定界修复；R25 Android/HarmonyVM network8各8/8已父审通过（56checks/156settled/254或246closed、network/routesclosed）；原70为40pass/12fail/16undetermined/2incomplete。Vivo旧源已closed但当前keyguard待本人解锁；Harmony旧prep440747已closed，当前net11d8材料授权/安装/BiliTLS未证且listener/reverse保留；iPhone延期。当前MCP workspace.list已实际报IOS_SIMULATOR_CAPTURE_PAYLOAD_INVALID（workspace选择前），host正常reload待用户；CLI/R25 Engine实际运行通过，不归为payload构建失败。详见currentR25总投影。
 
 **尚缺：**历史R16进度快照（截至2026-11-15T17:05:08Z）：R16三模拟器network8各8/8并父审，core42仍running待封存。历史单Run42项与跨轮42投影分开；真机network、无线及原70业务未闭合，iPhone新签名/真机验收延后。
 R17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三sim和Android5及原业务sealed结论见上方总投影，原70仍未完成。
@@ -1533,7 +1526,7 @@ R17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三s
 
 2026-11-15 R19阶段快照（历史）：Android31仍running；iOS原1已sealed launch interrupted、37检查未执行，资源与原网络关闭；Harmony真实两条HTTPS200响应头只作有界取证，长流未完结，type明确拒绝且manual/network已关闭。安装/Studio有界验收及原R18失败保留，详见上方总投影。
 
-2026-11-15 R22运行时现行进度：paired三sim与Android原5项有界父审通过；原70按ID为40pass/12fail/16undetermined/2incomplete，新iOS原58仍fail（recording incomplete，单流200不替代窗口）。Vivo原源正常闭合、fresh控制/Lab准备成功，当前keyguard待本人解锁；无新network8 Run。R23 built未装，MCP fresh成功而当前host待用户reload；Harmony当前CA安装/BiliTLS未证、材料listener/reverse保留，iPhone延期及整体未完成保持。详情见上方总投影。
+2026-11-16 R25现行进度：正式安装/启动exit0，三sim准备与runtime有界验收进行中；R24两simnetwork16及两图只读重审已父审通过。最新R25原iOS58已sealed fail：source recording complete但recording.read顶层complete=false（3个required:false合成refs不可用），父线程继续定界修复；R25 Android/HarmonyVM network8各8/8已父审通过（56checks/156settled/254或246closed、network/routesclosed）；原70为40pass/12fail/16undetermined/2incomplete。Vivo旧源已closed但当前keyguard待本人解锁；Harmony旧prep440747已closed，当前net11d8材料授权/安装/BiliTLS未证且listener/reverse保留；iPhone延期。当前MCP workspace.list已实际报IOS_SIMULATOR_CAPTURE_PAYLOAD_INVALID（workspace选择前），host正常reload待用户；CLI/R25 Engine实际运行通过，不归为payload构建失败。详见currentR25总投影。
 
 **尚缺：**历史R16进度快照（截至2026-11-15T17:05:08Z）：R16本次network8已封存父审通过；core42仍running。正式iOS Lab安装证明不回填历史12份报告包字节身份；安装器未启动Studio，实际重置UI及新恢复分支仍需相应实证。
 R17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三sim和Android5及原业务sealed结论见上方总投影，原70仍未完成。
@@ -1594,7 +1587,7 @@ R17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三s
 
 2026-11-15 R19阶段快照（历史）：Android31仍running；iOS原1已sealed launch interrupted、37检查未执行，资源与原网络关闭；Harmony真实两条HTTPS200响应头只作有界取证，长流未完结，type明确拒绝且manual/network已关闭。安装/Studio有界验收及原R18失败保留，详见上方总投影。
 
-2026-11-15 R22运行时现行进度：paired三sim与Android原5项有界父审通过；原70按ID为40pass/12fail/16undetermined/2incomplete，新iOS原58仍fail（recording incomplete，单流200不替代窗口）。Vivo原源正常闭合、fresh控制/Lab准备成功，当前keyguard待本人解锁；无新network8 Run。R23 built未装，MCP fresh成功而当前host待用户reload；Harmony当前CA安装/BiliTLS未证、材料listener/reverse保留，iPhone延期及整体未完成保持。详情见上方总投影。
+2026-11-16 R25现行进度：正式安装/启动exit0，三sim准备与runtime有界验收进行中；R24两simnetwork16及两图只读重审已父审通过。最新R25原iOS58已sealed fail：source recording complete但recording.read顶层complete=false（3个required:false合成refs不可用），父线程继续定界修复；R25 Android/HarmonyVM network8各8/8已父审通过（56checks/156settled/254或246closed、network/routesclosed）；原70为40pass/12fail/16undetermined/2incomplete。Vivo旧源已closed但当前keyguard待本人解锁；Harmony旧prep440747已closed，当前net11d8材料授权/安装/BiliTLS未证且listener/reverse保留；iPhone延期。当前MCP workspace.list已实际报IOS_SIMULATOR_CAPTURE_PAYLOAD_INVALID（workspace选择前），host正常reload待用户；CLI/R25 Engine实际运行通过，不归为payload构建失败。详见currentR25总投影。
 
 **尚缺：**历史R16进度快照（截至2026-11-15T17:05:08Z）：六个整体完成标志均false；R16 network24已父审，core126仍运行；原70业务、真机network及无线未闭合，iPhone新签名/真机验收推迟。
 R17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三sim和Android5及原业务sealed结论见上方总投影，原70仍未完成。
