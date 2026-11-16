@@ -141,7 +141,7 @@ def execute(args, engine):
 
     receipt_path = output / 'lifecycle.json'
     exit_code = prepare.prepared(engine, args.host_origin, device_ids,
-                                prepare.assignments(args.lan_origin, prepare.origin),
+                                prepare.assignments(args.lan_origin, prepare.lan_origin),
                                 prepare.assignments(args.device_port, int), receipt_path, consume,
                                 settle_timeout=args.settle_timeout)
     receipt = json.loads(receipt_path.read_text())
@@ -167,7 +167,7 @@ def main():
     for flag in ('engine-socket', 'workspace', 'host-origin', 'label'):
         parser.add_argument('--' + flag, required=True)
     parser.add_argument('--device', required=True, help='one exact device per invocation; never auto-selects another device')
-    parser.add_argument('--lan-origin', action='append', default=[], metavar='DEVICE_ID=ORIGIN')
+    parser.add_argument('--lan-origin', action='append', default=[], metavar='DEVICE_ID=ORIGIN|auto')
     parser.add_argument('--device-port', action='append', default=[], metavar='DEVICE_ID=PORT')
     parser.add_argument('--metric', action='append', choices=METRICS, required=True)
     parser.add_argument('--iterations', type=int, required=True)
