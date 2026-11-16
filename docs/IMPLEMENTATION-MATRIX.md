@@ -8,15 +8,15 @@
 
 in_progress
 
-G46已安装，Android原HTTPS/CONNECT/H2局部父审通过；Harmony OS阶段退役但editor job仍阻塞恢复，G47未build，整体未完成
+G48已安装；Harmony原editor与旧prep13项关闭，但controller preclaim/完整capture恢复未完成，G49未build；iPhone独立控制/CA与整体仍待完成
 
-源码接续基线：分支 main，快照 3da25a63c8f809e3d5c5caff5504864335e4c71d；main 3da25a63c8f809e3d5c5caff5504864335e4c71d。更新时间 2026-11-16T21:03:35.314403+00:00。现装G46 buildb9cc346aad7f4c999b774463e4cd4e37/sourcefbec86230857cd3ea93dc09e513a86e5b4481e7e0dd3be7bdf9733c11e8f221a/runtime_2cbc9169c14d0c6d7903279da324e1cc，PID9963，payload install_7afc0b8d9f65c136d40ea0d08441a391，交付APK95；父审候选与后续实际安装/启动收据分列。G47 editor job生产者退出修复仍在实现、未构建安装。
+源码接续基线：分支 main，快照 caba73891d362be042a5f8e93debdfaa413636f1；main caba73891d362be042a5f8e93debdfaa413636f1。更新时间 2026-11-16T21:39:08.858446+00:00。现装G48 buildc00bc86ab5e54c2091e997f321e045c3/sourcec6cc1ffd9719bbfe3998f3d646e6eed00a7dbdf05cc9738eddc4339a35a96c9a/runtime_62ad204912b06b3ef05bba174e83c476，PID57605，payload install_1a4d12ffc5f8cadef05f65b745556679；交付APK97，不宣称Vivo已装。G49未claim接管阶段修复中、尚未build/install。
 
 设计修订沿用现有 v2 工程；下列任务是收口与验收，不是新开一个 v3 产品。
 
 ### 当前边界
 
-- G46已正式安装（buildb9cc346aad7f4c999b774463e4cd4e37/sourcefbec86230857cd3ea93dc09e513a86e5b4481e7e0dd3be7bdf9733c11e8f221a/runtime_2cbc9169c14d0c6d7903279da324e1cc，PID9963，交付APK95）。Android模拟器HTTPS profile1 run_76ae0cf21b5155e76618879dd74c5ca2已完整父审pass：4checks、14settled_ok、21证据现场hash核验；原CONNECT error现为空且关联3flows，H2完成3requests、无unfinished request/response和protocol error，34必需资源、network及helper routes关闭。此为当前单项有界证明，G45原prefix_unconfirmed历史不重写，不外推其他入口/真机/六端/原70。Harmony原OS source生产者退役阶段已实际通过，但旧editor job的HARMONY_EDITOR_EXIT_UNCONFIRMED阻止原prep完整关闭，尚未新controller/sourceFence/retire/hold释放；不能称接入恢复成功。G47 editor job正式生产者退出修复在实现、未build/install；iPhone/Vivo/CA原阻点不变，六端/原70/最终全量及整体仍false。
+- G48已正式安装（buildc00bc86ab5e54c2091e997f321e045c3/sourcec6cc1ffd9719bbfe3998f3d646e6eed00a7dbdf05cc9738eddc4339a35a96c9a/runtime_62ad204912b06b3ef05bba174e83c476，PID57605，payload install_1a4d12ffc5f8cadef05f65b745556679，交付APK97而非Vivo已装）。原Harmony editor正式producer_closed/exit_code_unknown已实测并父审，6证据现场独立hash核验，原prep13/13资源closed；G47 macOSUID=-2导致的原失败保留，不回填原CLI退出码。但全capture/newcontroller/hold释放仍未完成：后续controller claim前因预计划StudioInstance为旧Engine号被拒绝，已证新prep和13planned closure文档全absent；G49未claim接管阶段修复中、尚未构建安装，不能称完整恢复。Android G46 HTTPS1只保留历史有界pass，不冒充G48全量。CA闭环未完成；iPhone审查明确缺少独立于XCTest的认证Agent控制/配置状态链，原VPN/配置/旧Wi-Fi三类义务独立保留，不能用Agent普通launch或Runner退出替代关闭证明。其余真机原阻点保留，整体/full6/full70/finalfull保持false。
 
 ### 当前 Lab 迁移验收
 
@@ -33,7 +33,7 @@ G41当前为定向验收，详见g41CurrentProgress；下表保留此前迁移�
 
 期限/遮挡42格：30原始pass、6fail、6incomplete；12个负例独立核对并保留原判。扩展三模拟器3/3通过；独立Settings原11检查通过。另一个纯value范围诊断4检查符合预期，原Run仍为undetermined，不计业务通过。
 
-现行安装G46 b9cc346aad7f4c999b774463e4cd4e37/fbec86230857cd3ea93dc09e513a86e5b4481e7e0dd3be7bdf9733c11e8f221a；表格与旧运行仅保留各自历史证明，不是当前六端或全量通过。
+现行产品安装G48 c00bc86ab5e54c2091e997f321e045c3/c6cc1ffd9719bbfe3998f3d646e6eed00a7dbdf05cc9738eddc4339a35a96c9a、交付APK97；既有迁移表/G46 HTTPS1/G44scroll3只保留历史有界结果，不是G48全量或Vivo安装证明。
 
 当前迁移证据：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)<br>[.checks/lab-closeout/final-run-parent-review.json](../.checks/lab-closeout/final-run-parent-review.json)<br>[.checks/lab-closeout/independent-app-final-parent-review.json](../.checks/lab-closeout/independent-app-final-parent-review.json)<br>[.checks/lab-closeout/final-resources-public-parent-review.json](../.checks/lab-closeout/final-resources-public-parent-review.json)<br>[.checks/lab-closeout/demo-retirement-parent-review.json](../.checks/lab-closeout/demo-retirement-parent-review.json)<br>[.checks/lab-consolidation/deleted-demo-sources.json](../.checks/lab-consolidation/deleted-demo-sources.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-closeout-audit/audit.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-closeout-audit/audit.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-closeout-audit/audit.md](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-closeout-audit/audit.md)。
 
@@ -69,15 +69,15 @@ G41当前为定向验收，详见g41CurrentProgress；下表保留此前迁移�
 
 工作流复核记录：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)。
 
-现装G46 buildb9cc346aad7f4c999b774463e4cd4e37/sourcefbec86230857cd3ea93dc09e513a86e5b4481e7e0dd3be7bdf9733c11e8f221a/runtime_2cbc9169c14d0c6d7903279da324e1cc，PID9963，payload install_7afc0b8d9f65c136d40ea0d08441a391，交付APK95；父审候选与后续实际安装/启动收据分列。G47 editor job生产者退出修复仍在实现、未构建安装。
+现装G48 buildc00bc86ab5e54c2091e997f321e045c3/sourcec6cc1ffd9719bbfe3998f3d646e6eed00a7dbdf05cc9738eddc4339a35a96c9a/runtime_62ad204912b06b3ef05bba174e83c476，PID57605，payload install_1a4d12ffc5f8cadef05f65b745556679；交付APK97，不宣称Vivo已装。G49未claim接管阶段修复中、尚未build/install。
 
-当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G46-targeted-candidate/runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G46-targeted-candidate/runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G46-targeted-candidate/studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G46-targeted-candidate/studio/build-receipt.json)。
+当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/studio/build-receipt.json)。
 
 既有固定性能样本及归因父审保留原构建，本轮未重复性能轮次；功能回归不证明整套提速。迁移和App条件目标修复未降低正确性断言。
 
 基准依赖与样本证据：[.checks/full-acceptance-20261110/parent-coverage-audit/goal-current-coverage.md](../.checks/full-acceptance-20261110/parent-coverage-audit/goal-current-coverage.md)。
 
-G46 Android HTTPS profile1的34必需资源、network和helper routes均闭合且父审；Harmony仅OS生产者退役已证，旧editor job EXIT_UNCONFIRMED仍阻塞旧prep完整关闭/新controller/native fence与hold释放，不宣称原capture session闭合。iPhone/Vivo/CA原独立义务未改判。
+G48原Harmony editor生产者退出边界与原prep13/13资源关闭已父审；原CLI结果exit_code_unknown和G47失败保留。新controller plan在claim前拒绝且新prep/13planned closure文档缺席，不代表capture source/native fence/hold已释放。iPhone原VPN/configuration/Wi-Fi三类义务独立保留，不能以Runner或host carrier关闭推定。
 
 
 ### 最近完整模拟器记录（历史候选，非当前通过声明）
@@ -102,7 +102,7 @@ G46 Android HTTPS profile1的34必需资源、network和helper routes均闭合�
 
 ## 执行顺序
 
-完成G47正式editor job生产者退出修复与构建/安装，再核对Harmony旧prep完整关闭、新controller/native fence/retire及hold释放；iPhone/Vivo/CA原阻点和完整六端/原70验收继续保留。不得把OS退役阶段通过写成接入恢复或整体完成。
+完成G49未claim controller计划接管修复及正式构建安装后核对新controller/fence/capture/hold闭环；继续CA证书完整流程与iPhone独立Agent认证控制/配置状态链，保留原失败与三类独立远程义务，不以历史局部pass外推整体。
 
 | 批次 | 任务 | 出口条件 |
 |---|---|---|
