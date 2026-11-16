@@ -624,7 +624,6 @@ func (s *httpConnectSource) request(in *http.Request) *http.Request {
 			s.flowErr = err
 		}
 		s.flowIDs = nil
-		s.readErrors = nil
 		s.mu.Unlock()
 	}
 	return in.WithContext(context.WithValue(in.Context(), httpConnectSourceKey{}, httpConnectRequest{source: s, metadata: metadata.Bytes()}))
@@ -662,11 +661,9 @@ type httpConnectSourceConn struct {
 func (c *httpConnectSourceConn) Read(raw []byte) (int, error) {
 	n, err := c.Conn.Read(raw)
 	c.source.wire.Observe(raw[:n], err)
-	if err != nil && !errors.Is(err, io.EOF) {
+	if err != nil && err != io.EOF {
 		c.source.mu.Lock()
-		if c.source.flowErr == nil {
-			c.source.readErrors = append(c.source.readErrors, err)
-		}
+		c.source.readErrors = append(c.source.readErrors, err)
 		c.source.mu.Unlock()
 	}
 	return n, err
@@ -846,9 +843,17 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 			WorkspaceID: l.workspaceID, SessionID: c.binding.Info.SessionID, BindingID: c.binding.Info.BindingID,
 			DeviceID: c.binding.Info.DeviceID, Generation: c.binding.Info.Revision, OwnerScope: c.binding.Info.OwnerScope,
 			OwnerID: c.binding.Info.OwnerID, AttemptID: c.binding.Info.AttemptID, TunnelID: tunnelID},
-			Version: 1, Protocol: protocol, Wire: owner.wire.Snapshot(), TLSHandshakeComplete: tunnelTLS != nil && tunnelTLS.ConnectionState().HandshakeComplete,
+			Version: 2, Protocol: protocol, Wire: owner.wire.Snapshot(), TLSHandshakeComplete: tunnelTLS != nil && tunnelTLS.ConnectionState().HandshakeComplete,
 			TLSRecordBoundaries: protocol == "tls", HTTPRetirement: httpFacts, Cancelled: tunnelCtx.Err() != nil,
 			Connect: owner.facts(retirement)}
+		receipt.WireReadErrors = receipt.Connect.WireReadErrors
+		owner.mu.Lock()
+		for _, readErr := range owner.readErrors {
+			if errors.Is(retirement.http1ReadInterruptErr, readErr) {
+				receipt.HTTP1ReadInterruptWireErrors++
+			}
+		}
+		owner.mu.Unlock()
 		receipt.DecodedRequests = int64(len(receipt.Connect.RequestFlowIDs))
 		if retirement.actualCloseErr != nil {
 			receipt.CloseError = retirement.actualCloseErr.Error()
