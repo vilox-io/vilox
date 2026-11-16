@@ -76,7 +76,7 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 	}
 	if planned, ok := ctx.Value(captureSourceControllerPlanKey{}).(*contracts.PreparationRecord); ok {
 		birth := planned.BaseDevice
-		if kind != "executor" || replacement != nil || planned.WorkspaceID != p.WorkspaceID || planned.DeviceID != id || planned.Kind != kind || planned.State != "preparing" || !planned.KeepFenced || planned.StudioInstance != host || providers.Parameter(*planned, "artifact") != p.Artifact || providers.Parameter(*planned, "testArtifact") != p.TestArtifact || providers.Parameter(*planned, "captureSourceControllerHash") != contracts.NativeSourceHashes["harmony"] ||
+		if kind != "executor" || replacement != nil || planned.WorkspaceID != p.WorkspaceID || planned.DeviceID != id || planned.Kind != kind || planned.State != "preparing" || !planned.KeepFenced || planned.StudioInstance == "" || providers.Parameter(*planned, "artifact") != p.Artifact || providers.Parameter(*planned, "testArtifact") != p.TestArtifact || providers.Parameter(*planned, "captureSourceControllerHash") != contracts.NativeSourceHashes["harmony"] ||
 			birth.PreparationID != d.PreparationID || birth.SessionID != d.SessionID || birth.HoldID != d.HoldID || birth.Epoch != d.Epoch || birth.ConnectionGeneration != d.ConnectionGeneration || birth.BootIdentity != d.BootIdentity || birth.PlatformIdentityRef != d.PlatformIdentityRef || birth.Platform != d.Platform || birth.Kind != d.Kind || d.ActiveInputID != "" || !d.Fenced {
 			return zero, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PLAN_CHANGED")
 		}
@@ -86,6 +86,19 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 		}
 		if _, err := replacementProducts(record); err != nil {
 			return zero, err
+		}
+		// The immutable plan owns products, not an unstarted host process.
+		// Bind only this new claim's copy to the provider executing its steps.
+		if providers.BindingString(record, "studioInstance") != planned.StudioInstance {
+			return zero, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PLAN_CHANGED")
+		}
+		record.StudioInstance = host
+		record.BindingProof["studioInstance"] = host
+		for i := range record.Resources {
+			if record.Resources[i].Metadata["studioInstance"] != planned.StudioInstance {
+				return zero, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PLAN_CHANGED")
+			}
+			record.Resources[i].Metadata["studioInstance"] = host
 		}
 		// The original source's closure released the uncertain input lane.
 		// Claim still verifies that source's complete resource chain below.
@@ -284,6 +297,9 @@ func (a *Authority) finishPreparation(id string, call *preparationCall) {
 }
 func (a *Authority) commitPreparation(ctx context.Context, r contracts.PreparationRecord, revision int64, d *contracts.Device, event string) error {
 	doc := store.Doc{Kind: "preparation", ID: r.PreparationID, Workspace: r.WorkspaceID, Value: r}
+	controllerPlan, sourceController := ctx.Value(captureSourceControllerPlanKey{}).(*contracts.PreparationRecord)
+	claim := sourceController && revision == 0
+	doc.CreateOnly = claim
 	if revision > 0 {
 		doc.Expected = &revision
 	}
@@ -294,14 +310,22 @@ func (a *Authority) commitPreparation(ctx context.Context, r contracts.Preparati
 	}
 	docs = append(docs, guards...)
 	for _, v := range r.Resources {
-		docs = append(docs, store.Doc{Kind: "closure", ID: v.ResourceID, Workspace: r.WorkspaceID, Value: v})
+		docs = append(docs, store.Doc{Kind: "closure", ID: v.ResourceID, Workspace: r.WorkspaceID, Value: v, CreateOnly: claim})
 	}
 	if d != nil {
 		deviceDoc := store.Doc{Kind: "device", ID: d.DeviceID, Value: *d}
-		if len(guards) != 0 {
-			revision, err := a.Store.Get(ctx, "device", d.DeviceID, &contracts.Device{})
+		if len(guards) != 0 || claim {
+			var actual contracts.Device
+			revision, err := a.Store.Get(ctx, "device", d.DeviceID, &actual)
 			if err != nil {
 				return err
+			}
+			if claim {
+				before := *d
+				before.PreparationID = controllerPlan.BaseDevice.PreparationID
+				if !sameControlIdentity(before, actual) || before.ConnectionGeneration != actual.ConnectionGeneration || before.BootIdentity != actual.BootIdentity || before.Kind != actual.Kind || before.DebugTarget != actual.DebugTarget {
+					return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
+				}
 			}
 			deviceDoc.Expected = &revision
 		}

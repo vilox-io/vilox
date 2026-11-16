@@ -2867,16 +2867,16 @@
     "M2-05"
   ],
   "delivery": {
-    "updatedAt": "2026-11-16T21:39:08.858446+00:00",
+    "updatedAt": "2026-11-16T21:58:48.543932+00:00",
     "designRevision": "v3-consolidated-on-v2",
     "branch": "main",
-    "head": "caba73891d362be042a5f8e93debdfaa413636f1",
-    "main": "caba73891d362be042a5f8e93debdfaa413636f1",
-    "mode": "G48已安装；Harmony原editor与旧prep13项关闭，但controller preclaim/完整capture恢复未完成，G49未build；iPhone独立控制/CA与整体仍待完成",
+    "head": "97fe98382c56d9bfd077c4a6333e6ea48219b52b",
+    "main": "97fe98382c56d9bfd077c4a6333e6ea48219b52b",
+    "mode": "G49已安装，Harmony原source关闭且readiness1父审通过；原取消错误/OS unknown保留，有界恢复父审完成，manual session restore/HTTPS/CA/iPhone独立控制/整体未完成",
     "overall": "in_progress",
-    "next": "完成G49未claim controller计划接管修复及正式构建安装后核对新controller/fence/capture/hold闭环；继续CA证书完整流程与iPhone独立Agent认证控制/配置状态链，保留原失败与三类独立远程义务，不以历史局部pass外推整体。",
+    "next": "继续原manual session restore未闭合和原cancel API错误的收尾，保留原OS unknown；继续Harmony HTTPS/CA及iPhone独立认证Agent控制和原远程义务，原六端/原70/最后全量均未完成，不新增卡。",
     "scope": [
-      "G48已正式安装（buildc00bc86ab5e54c2091e997f321e045c3/sourcec6cc1ffd9719bbfe3998f3d646e6eed00a7dbdf05cc9738eddc4339a35a96c9a/runtime_62ad204912b06b3ef05bba174e83c476，PID57605，payload install_1a4d12ffc5f8cadef05f65b745556679，交付APK97而非Vivo已装）。原Harmony editor正式producer_closed/exit_code_unknown已实测并父审，6证据现场独立hash核验，原prep13/13资源closed；G47 macOSUID=-2导致的原失败保留，不回填原CLI退出码。但全capture/newcontroller/hold释放仍未完成：后续controller claim前因预计划StudioInstance为旧Engine号被拒绝，已证新prep和13planned closure文档全absent；G49未claim接管阶段修复中、尚未构建安装，不能称完整恢复。Android G46 HTTPS1只保留历史有界pass，不冒充G48全量。CA闭环未完成；iPhone审查明确缺少独立于XCTest的认证Agent控制/配置状态链，原VPN/配置/旧Wi-Fi三类义务独立保留，不能用Agent普通launch或Runner退出替代关闭证明。其余真机原阻点保留，整体/full6/full70/finalfull保持false。"
+      "G49已正式安装（build2ac7018b9be7497eb5937d0103d9a105/source40702a7a1c6e4767b94775a3de7099e85d6bac6600edaea0b64b60f9b34213d2/runtime_3b773c37d813ba68316a9356bfb59822，PID83566，payload install_a923ec3d114d1a61b7cf18873b76d280，交付APK98非Vivo已装）。Harmony原source close真实返回closed:true；原boot43、新controller实际boot45，prepare_765f6f9029dfc53e479177bdc46956dc handshake connected。新claim三个host位置实际同步、原plan未变已完成有界父审；原manual session仍unresolved/capture closing，canonical restore仍unresolved且restoreVerified=false，不是所有会话收尾完成。原held run取消API保留OPERATION_FAILED，但live hold已released、device free；不能写所有收尾无错误。最终native CaptureResult为closed/tunClosed=true/producersRetired=true；原OS platformState proof仍unknown，不外推OS全局状态。原readiness单项run_c6ecad1b350864a1cbdfd8507427bfb3已父审pass：4checks、9settled_ok、5现场证据hash、7requiredclosures全closed、helper route closed。此为原source恢复后的有界readiness，不是Harmony HTTPS/CA通过，更不是六端/原70全过。G48阶段和原错误保留，iPhone独立控制缺口仍未实现，整体/full6/full70/finalfull保持false。"
     ],
     "historicalMatrix": [
       {
@@ -2946,7 +2946,7 @@
       "iPhone新VPN已恢复为本goal必需，profiles/signing材料齐备且G42完整签名产物已父审；旧source及current包更新待执行，不沿用早期延期描述。"
     ],
     "completeRule": "只有固定目标原断言/负例行为有真实封存证据并完成精确父审，才声明相应有界范围闭合；最终资源、附加工作流及交付结论各依其收据，不由480格外推无限产品完成。",
-    "snapshotNote": "现装G48 buildc00bc86ab5e54c2091e997f321e045c3/sourcec6cc1ffd9719bbfe3998f3d646e6eed00a7dbdf05cc9738eddc4339a35a96c9a/runtime_62ad204912b06b3ef05bba174e83c476，PID57605，payload install_1a4d12ffc5f8cadef05f65b745556679；交付APK97，不宣称Vivo已装。G49未claim接管阶段修复中、尚未build/install。",
+    "snapshotNote": "现装G49 build2ac7018b9be7497eb5937d0103d9a105/source40702a7a1c6e4767b94775a3de7099e85d6bac6600edaea0b64b60f9b34213d2/runtime_3b773c37d813ba68316a9356bfb59822，PID83566，payload install_a923ec3d114d1a61b7cf18873b76d280，交付APK98；候选父审、安装和有界运行结果分别保留，不外推全部设备已安装或全量通过。",
     "localDeliverySigning": {
       "identity": "Apple Development: yang weng (4ATYX43L6N)",
       "productIdentifier": "dev.vilox.studio",
@@ -2966,33 +2966,32 @@
       "boundary": "Original six-hour deadline elapsed; user subsequently explicitly resumed completion. This receipt records later completion rather than backdating acceptance."
     },
     "currentEngineCliCandidate": {
-      "runtimeId": "runtime_62ad204912b06b3ef05bba174e83c476",
+      "runtimeId": "runtime_3b773c37d813ba68316a9356bfb59822",
       "storeId": "store_b530fa308d94b2ea08d714c137c29ffd",
       "stateRoot": "/Users/aeatho/Library/Application Support/dev.vilox.studio",
       "socket": "/tmp/dev.vilox.runtime-503/60b058016dcaffec.sock",
       "operatorSocket": "/tmp/dev.vilox.runtime-503/60b058016dcaffec.sock.operator",
-      "pid": 57605,
-      "startedAt": "2026-11-16T21:29:06.939969Z",
+      "pid": 83566,
+      "startedAt": "2026-11-16T21:49:14.413127Z",
       "protocolVersion": "2.0.0",
       "schemaHash": "dfb7d97df8e490049ab19d58a98cb772f1bd128da19cfadc71e046b73b5e1844",
-      "payloadId": "install_1a4d12ffc5f8cadef05f65b745556679",
+      "payloadId": "install_a923ec3d114d1a61b7cf18873b76d280",
       "phase": "ready",
       "webURL": "http://127.0.0.1:54243",
-      "buildId": "c00bc86ab5e54c2091e997f321e045c3",
-      "sourceTreeSha256": "c6cc1ffd9719bbfe3998f3d646e6eed00a7dbdf05cc9738eddc4339a35a96c9a",
-      "packagedAndroidAgentVersionCode": 97,
+      "buildId": "2ac7018b9be7497eb5937d0103d9a105",
+      "sourceTreeSha256": "40702a7a1c6e4767b94775a3de7099e85d6bac6600edaea0b64b60f9b34213d2",
+      "packagedAndroidAgentVersionCode": 98,
       "vivoInstalledVersionProven": false,
-      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/runtime/build-receipt.json",
-      "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/engine-start.stdout.json",
-      "installedReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/product-install.stdout.json",
-      "parentSourceReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/parent-source-review.json",
-      "parentCandidateReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/parent-candidate-review.json",
+      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/runtime/build-receipt.json",
+      "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/engine-start.stdout.json",
+      "installedReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/product-install.stdout.json",
+      "parentCandidateReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/parent-candidate-review.json",
       "studio": {
-        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/studio/build-receipt.json",
-        "installedReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/product-install.stdout.json",
-        "boundary": "G48父审1273runtime文件、Studio严格签名和模拟器签名，正式安装启动；APK97为产品交付，不是Vivo已安装证明。"
+        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/studio/build-receipt.json",
+        "installedReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/product-install.stdout.json",
+        "boundary": "G49父审1273内嵌runtime/Studio严格签名与模拟器签名，正式产品安装启动；交付APK98不代表Vivo已安装。"
       },
-      "boundary": "现装G48 buildc00bc86ab5e54c2091e997f321e045c3/sourcec6cc1ffd9719bbfe3998f3d646e6eed00a7dbdf05cc9738eddc4339a35a96c9a/runtime_62ad204912b06b3ef05bba174e83c476，PID57605，payload install_1a4d12ffc5f8cadef05f65b745556679；交付APK97，不宣称Vivo已装。G49未claim接管阶段修复中、尚未build/install。"
+      "boundary": "现装G49 build2ac7018b9be7497eb5937d0103d9a105/source40702a7a1c6e4767b94775a3de7099e85d6bac6600edaea0b64b60f9b34213d2/runtime_3b773c37d813ba68316a9356bfb59822，PID83566，payload install_a923ec3d114d1a61b7cf18873b76d280，交付APK98；候选父审、安装和有界运行结果分别保留，不外推全部设备已安装或全量通过。"
     },
     "previousScopeBeforeR16": [
       "验收范围仍为六端连接、执行、抓包、Mock、USB与无线及原产品37项、完整Lab和B站业务；网络8项不替代全部。",
@@ -3128,8 +3127,8 @@
     }
   },
   "currentAcceptance": {
-    "state": "G48_installed_Harmony_editor_producer_closed_oldprep13_closed_preclaim_hostinstance_blocked_G49_not_built_iPhone_control_CA_pending_goal_false",
-    "updatedAt": "2026-11-16T21:39:08.858446+00:00",
+    "state": "G49_installed_Harmony_source_closed_readiness1_parent_pass_cancel_error_preserved_full_recovery_audit_pending_CA_iPhone_control_full_goal_false",
+    "updatedAt": "2026-11-16T21:58:48.543932+00:00",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,
     "currentNonphysicalDeliveryAccepted": false,
@@ -3258,36 +3257,35 @@
       }
     },
     "auditRoot": ".checks/lab-closeout",
-    "acceptanceScope": "G48已正式安装（buildc00bc86ab5e54c2091e997f321e045c3/sourcec6cc1ffd9719bbfe3998f3d646e6eed00a7dbdf05cc9738eddc4339a35a96c9a/runtime_62ad204912b06b3ef05bba174e83c476，PID57605，payload install_1a4d12ffc5f8cadef05f65b745556679，交付APK97而非Vivo已装）。原Harmony editor正式producer_closed/exit_code_unknown已实测并父审，6证据现场独立hash核验，原prep13/13资源closed；G47 macOSUID=-2导致的原失败保留，不回填原CLI退出码。但全capture/newcontroller/hold释放仍未完成：后续controller claim前因预计划StudioInstance为旧Engine号被拒绝，已证新prep和13planned closure文档全absent；G49未claim接管阶段修复中、尚未构建安装，不能称完整恢复。Android G46 HTTPS1只保留历史有界pass，不冒充G48全量。CA闭环未完成；iPhone审查明确缺少独立于XCTest的认证Agent控制/配置状态链，原VPN/配置/旧Wi-Fi三类义务独立保留，不能用Agent普通launch或Runner退出替代关闭证明。其余真机原阻点保留，整体/full6/full70/finalfull保持false。",
-    "wholeProductClaimBoundary": "G48已正式安装（buildc00bc86ab5e54c2091e997f321e045c3/sourcec6cc1ffd9719bbfe3998f3d646e6eed00a7dbdf05cc9738eddc4339a35a96c9a/runtime_62ad204912b06b3ef05bba174e83c476，PID57605，payload install_1a4d12ffc5f8cadef05f65b745556679，交付APK97而非Vivo已装）。原Harmony editor正式producer_closed/exit_code_unknown已实测并父审，6证据现场独立hash核验，原prep13/13资源closed；G47 macOSUID=-2导致的原失败保留，不回填原CLI退出码。但全capture/newcontroller/hold释放仍未完成：后续controller claim前因预计划StudioInstance为旧Engine号被拒绝，已证新prep和13planned closure文档全absent；G49未claim接管阶段修复中、尚未构建安装，不能称完整恢复。Android G46 HTTPS1只保留历史有界pass，不冒充G48全量。CA闭环未完成；iPhone审查明确缺少独立于XCTest的认证Agent控制/配置状态链，原VPN/配置/旧Wi-Fi三类义务独立保留，不能用Agent普通launch或Runner退出替代关闭证明。其余真机原阻点保留，整体/full6/full70/finalfull保持false。",
+    "acceptanceScope": "G49已正式安装（build2ac7018b9be7497eb5937d0103d9a105/source40702a7a1c6e4767b94775a3de7099e85d6bac6600edaea0b64b60f9b34213d2/runtime_3b773c37d813ba68316a9356bfb59822，PID83566，payload install_a923ec3d114d1a61b7cf18873b76d280，交付APK98非Vivo已装）。Harmony原source close真实返回closed:true；原boot43、新controller实际boot45，prepare_765f6f9029dfc53e479177bdc46956dc handshake connected。新claim三个host位置实际同步、原plan未变已完成有界父审；原manual session仍unresolved/capture closing，canonical restore仍unresolved且restoreVerified=false，不是所有会话收尾完成。原held run取消API保留OPERATION_FAILED，但live hold已released、device free；不能写所有收尾无错误。最终native CaptureResult为closed/tunClosed=true/producersRetired=true；原OS platformState proof仍unknown，不外推OS全局状态。原readiness单项run_c6ecad1b350864a1cbdfd8507427bfb3已父审pass：4checks、9settled_ok、5现场证据hash、7requiredclosures全closed、helper route closed。此为原source恢复后的有界readiness，不是Harmony HTTPS/CA通过，更不是六端/原70全过。G48阶段和原错误保留，iPhone独立控制缺口仍未实现，整体/full6/full70/finalfull保持false。",
+    "wholeProductClaimBoundary": "G49已正式安装（build2ac7018b9be7497eb5937d0103d9a105/source40702a7a1c6e4767b94775a3de7099e85d6bac6600edaea0b64b60f9b34213d2/runtime_3b773c37d813ba68316a9356bfb59822，PID83566，payload install_a923ec3d114d1a61b7cf18873b76d280，交付APK98非Vivo已装）。Harmony原source close真实返回closed:true；原boot43、新controller实际boot45，prepare_765f6f9029dfc53e479177bdc46956dc handshake connected。新claim三个host位置实际同步、原plan未变已完成有界父审；原manual session仍unresolved/capture closing，canonical restore仍unresolved且restoreVerified=false，不是所有会话收尾完成。原held run取消API保留OPERATION_FAILED，但live hold已released、device free；不能写所有收尾无错误。最终native CaptureResult为closed/tunClosed=true/producersRetired=true；原OS platformState proof仍unknown，不外推OS全局状态。原readiness单项run_c6ecad1b350864a1cbdfd8507427bfb3已父审pass：4checks、9settled_ok、5现场证据hash、7requiredclosures全closed、helper route closed。此为原source恢复后的有界readiness，不是Harmony HTTPS/CA通过，更不是六端/原70全过。G48阶段和原错误保留，iPhone独立控制缺口仍未实现，整体/full6/full70/finalfull保持false。",
     "latestInstalledCandidate": {
-      "runtimeId": "runtime_62ad204912b06b3ef05bba174e83c476",
+      "runtimeId": "runtime_3b773c37d813ba68316a9356bfb59822",
       "storeId": "store_b530fa308d94b2ea08d714c137c29ffd",
       "stateRoot": "/Users/aeatho/Library/Application Support/dev.vilox.studio",
       "socket": "/tmp/dev.vilox.runtime-503/60b058016dcaffec.sock",
       "operatorSocket": "/tmp/dev.vilox.runtime-503/60b058016dcaffec.sock.operator",
-      "pid": 57605,
-      "startedAt": "2026-11-16T21:29:06.939969Z",
+      "pid": 83566,
+      "startedAt": "2026-11-16T21:49:14.413127Z",
       "protocolVersion": "2.0.0",
       "schemaHash": "dfb7d97df8e490049ab19d58a98cb772f1bd128da19cfadc71e046b73b5e1844",
-      "payloadId": "install_1a4d12ffc5f8cadef05f65b745556679",
+      "payloadId": "install_a923ec3d114d1a61b7cf18873b76d280",
       "phase": "ready",
       "webURL": "http://127.0.0.1:54243",
-      "buildId": "c00bc86ab5e54c2091e997f321e045c3",
-      "sourceTreeSha256": "c6cc1ffd9719bbfe3998f3d646e6eed00a7dbdf05cc9738eddc4339a35a96c9a",
-      "packagedAndroidAgentVersionCode": 97,
+      "buildId": "2ac7018b9be7497eb5937d0103d9a105",
+      "sourceTreeSha256": "40702a7a1c6e4767b94775a3de7099e85d6bac6600edaea0b64b60f9b34213d2",
+      "packagedAndroidAgentVersionCode": 98,
       "vivoInstalledVersionProven": false,
-      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/runtime/build-receipt.json",
-      "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/engine-start.stdout.json",
-      "installedReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/product-install.stdout.json",
-      "parentSourceReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/parent-source-review.json",
-      "parentCandidateReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/parent-candidate-review.json",
+      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/runtime/build-receipt.json",
+      "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/engine-start.stdout.json",
+      "installedReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/product-install.stdout.json",
+      "parentCandidateReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/parent-candidate-review.json",
       "studio": {
-        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/studio/build-receipt.json",
-        "installedReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/product-install.stdout.json",
-        "boundary": "G48父审1273runtime文件、Studio严格签名和模拟器签名，正式安装启动；APK97为产品交付，不是Vivo已安装证明。"
+        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/studio/build-receipt.json",
+        "installedReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/product-install.stdout.json",
+        "boundary": "G49父审1273内嵌runtime/Studio严格签名与模拟器签名，正式产品安装启动；交付APK98不代表Vivo已安装。"
       },
-      "boundary": "现装G48 buildc00bc86ab5e54c2091e997f321e045c3/sourcec6cc1ffd9719bbfe3998f3d646e6eed00a7dbdf05cc9738eddc4339a35a96c9a/runtime_62ad204912b06b3ef05bba174e83c476，PID57605，payload install_1a4d12ffc5f8cadef05f65b745556679；交付APK97，不宣称Vivo已装。G49未claim接管阶段修复中、尚未build/install。"
+      "boundary": "现装G49 build2ac7018b9be7497eb5937d0103d9a105/source40702a7a1c6e4767b94775a3de7099e85d6bac6600edaea0b64b60f9b34213d2/runtime_3b773c37d813ba68316a9356bfb59822，PID83566，payload install_a923ec3d114d1a61b7cf18873b76d280，交付APK98；候选父审、安装和有界运行结果分别保留，不外推全部设备已安装或全量通过。"
     },
     "runtimeFactsReadFromSavedReceiptsOnly": true,
     "workflowAcceptance": {
@@ -3975,7 +3973,7 @@
     },
     "resourceLedger": {
       "review": ".checks/lab-closeout/final-resources-public-parent-review.json",
-      "boundary": "G48原Harmony editor生产者退出边界与原prep13/13资源关闭已父审；原CLI结果exit_code_unknown和G47失败保留。新controller plan在claim前拒绝且新prep/13planned closure文档缺席，不代表capture source/native fence/hold已释放。iPhone原VPN/configuration/Wi-Fi三类义务独立保留，不能以Runner或host carrier关闭推定。",
+      "boundary": "G49原Harmony source.close closed:true，最终native CaptureResult closed/tunClosed/producersRetired；原hold live released/device free，原run.cancel API OPERATION_FAILED继续保留。原OS platformState unknown不回填。新readiness原run7requiredclosures及helper route closed。完整claim/recovery审计进行中；不能由局部关闭清零iPhone旧VPN/configuration/Wi-Fi等独立义务。",
       "intentionalPreparationResources": 44,
       "historicalNoncriticalUnresolvedReceipts": 9,
       "activeInputCount": 0,
@@ -4000,7 +3998,8 @@
       "currentG44Boundary": "G44 iOS模拟器scroll3的17required closures及两条helper route均闭合；iPhone本次beforehello失败的原准备resources_closed只关闭本次准备，不清零旧VPN/source/代理义务；Harmony OS-first保护拒绝后原hold/source保留，未stop/fence/reset/retirement。HTTPS profile1具体流与关闭证据审计中，不据启动或UI推定网络通过。",
       "currentG45Boundary": "G45 Android原HTTPS profile1的34required closures、network.close=true及两条route关闭；不清零Harmony原hold/capture，fresh boot未证明；iPhone/Vivo原远程义务保留。CONNECT prefix_unconfirmed原字段继续保留，局部业务通过不回填其他未知。",
       "currentG46Boundary": "G46 Android HTTPS profile1的34必需资源、network和helper routes均闭合且父审；Harmony仅OS生产者退役已证，旧editor job EXIT_UNCONFIRMED仍阻塞旧prep完整关闭/新controller/native fence与hold释放，不宣称原capture session闭合。iPhone/Vivo/CA原独立义务未改判。",
-      "currentG48Boundary": "G48原Harmony editor生产者退出边界与原prep13/13资源关闭已父审；原CLI结果exit_code_unknown和G47失败保留。新controller plan在claim前拒绝且新prep/13planned closure文档缺席，不代表capture source/native fence/hold已释放。iPhone原VPN/configuration/Wi-Fi三类义务独立保留，不能以Runner或host carrier关闭推定。"
+      "currentG48Boundary": "G48原Harmony editor生产者退出边界与原prep13/13资源关闭已父审；原CLI结果exit_code_unknown和G47失败保留。新controller plan在claim前拒绝且新prep/13planned closure文档缺席，不代表capture source/native fence/hold已释放。iPhone原VPN/configuration/Wi-Fi三类义务独立保留，不能以Runner或host carrier关闭推定。",
+      "currentG49Boundary": "G49原Harmony source.close closed:true，最终native CaptureResult closed/tunClosed/producersRetired；原hold live released/device free，原run.cancel API OPERATION_FAILED继续保留。原OS platformState unknown不回填。新readiness原run7requiredclosures及helper route closed。完整claim/recovery审计进行中；不能由局部关闭清零iPhone旧VPN/configuration/Wi-Fi等独立义务。"
     },
     "interruptionAcceptance": {
       "decision": {
@@ -4039,7 +4038,7 @@
       "historicalSnapshotOnly": true,
       "currentStateBoundary": "原时点事实，仅追溯；现行安装和设备阻断见currentR26Followup。"
     },
-    "currentGoalScopeClosureBoundary": "G48已正式安装（buildc00bc86ab5e54c2091e997f321e045c3/sourcec6cc1ffd9719bbfe3998f3d646e6eed00a7dbdf05cc9738eddc4339a35a96c9a/runtime_62ad204912b06b3ef05bba174e83c476，PID57605，payload install_1a4d12ffc5f8cadef05f65b745556679，交付APK97而非Vivo已装）。原Harmony editor正式producer_closed/exit_code_unknown已实测并父审，6证据现场独立hash核验，原prep13/13资源closed；G47 macOSUID=-2导致的原失败保留，不回填原CLI退出码。但全capture/newcontroller/hold释放仍未完成：后续controller claim前因预计划StudioInstance为旧Engine号被拒绝，已证新prep和13planned closure文档全absent；G49未claim接管阶段修复中、尚未构建安装，不能称完整恢复。Android G46 HTTPS1只保留历史有界pass，不冒充G48全量。CA闭环未完成；iPhone审查明确缺少独立于XCTest的认证Agent控制/配置状态链，原VPN/配置/旧Wi-Fi三类义务独立保留，不能用Agent普通launch或Runner退出替代关闭证明。其余真机原阻点保留，整体/full6/full70/finalfull保持false。",
+    "currentGoalScopeClosureBoundary": "G49已正式安装（build2ac7018b9be7497eb5937d0103d9a105/source40702a7a1c6e4767b94775a3de7099e85d6bac6600edaea0b64b60f9b34213d2/runtime_3b773c37d813ba68316a9356bfb59822，PID83566，payload install_a923ec3d114d1a61b7cf18873b76d280，交付APK98非Vivo已装）。Harmony原source close真实返回closed:true；原boot43、新controller实际boot45，prepare_765f6f9029dfc53e479177bdc46956dc handshake connected。新claim三个host位置实际同步、原plan未变已完成有界父审；原manual session仍unresolved/capture closing，canonical restore仍unresolved且restoreVerified=false，不是所有会话收尾完成。原held run取消API保留OPERATION_FAILED，但live hold已released、device free；不能写所有收尾无错误。最终native CaptureResult为closed/tunClosed=true/producersRetired=true；原OS platformState proof仍unknown，不外推OS全局状态。原readiness单项run_c6ecad1b350864a1cbdfd8507427bfb3已父审pass：4checks、9settled_ok、5现场证据hash、7requiredclosures全closed、helper route closed。此为原source恢复后的有界readiness，不是Harmony HTTPS/CA通过，更不是六端/原70全过。G48阶段和原错误保留，iPhone独立控制缺口仍未实现，整体/full6/full70/finalfull保持false。",
     "historicalAwaitingRunReconciliation": {
       "boundary": "原历史资源审计快照：历史未知/失败仍保留原记录，当前没有因此占用设备的hold、activeInput或fence。",
       "review": ".checks/lab-closeout/final-resources-public-parent-review.json"
@@ -4155,7 +4154,7 @@
       },
       "boundary": "G41当前为定向验收，详见g41CurrentProgress；下表保留此前迁移候选的历史并集，不是G41完整回归或全量通过。",
       "negativeBoundary": "期限/遮挡42格：30原始pass、6fail、6incomplete；12个负例独立核对并保留原判。扩展三模拟器3/3通过；独立Settings原11检查通过。另一个纯value范围诊断4检查符合预期，原Run仍为undetermined，不计业务通过。",
-      "deliveryBoundary": "现行产品安装G48 c00bc86ab5e54c2091e997f321e045c3/c6cc1ffd9719bbfe3998f3d646e6eed00a7dbdf05cc9738eddc4339a35a96c9a、交付APK97；既有迁移表/G46 HTTPS1/G44scroll3只保留历史有界结果，不是G48全量或Vivo安装证明。",
+      "deliveryBoundary": "现行产品G49 2ac7018b9be7497eb5937d0103d9a105/40702a7a1c6e4767b94775a3de7099e85d6bac6600edaea0b64b60f9b34213d2，交付APK98非Vivo已装；历史迁移表/G46 HTTPS1等各自保留，不是G49六端/原70全量。",
       "evidence": [
         ".checks/lab-closeout/ten-card-final-parent-review.json",
         ".checks/lab-closeout/final-run-parent-review.json",
@@ -5201,33 +5200,32 @@
       "currentR4BusinessBoundary": "Android original43 cancelled after14 attempts9pass5undetermined and native/control carrier loss;142 inputs settled_ok, original hold/capture closures unresolved. iOS original27 cancelled after6 attempts2undetermined3fail1incomplete;22 inputs settled_ok and session closed. Original70 not accepted. See restart handoff."
     },
     "currentEngineCliCandidate": {
-      "runtimeId": "runtime_62ad204912b06b3ef05bba174e83c476",
+      "runtimeId": "runtime_3b773c37d813ba68316a9356bfb59822",
       "storeId": "store_b530fa308d94b2ea08d714c137c29ffd",
       "stateRoot": "/Users/aeatho/Library/Application Support/dev.vilox.studio",
       "socket": "/tmp/dev.vilox.runtime-503/60b058016dcaffec.sock",
       "operatorSocket": "/tmp/dev.vilox.runtime-503/60b058016dcaffec.sock.operator",
-      "pid": 57605,
-      "startedAt": "2026-11-16T21:29:06.939969Z",
+      "pid": 83566,
+      "startedAt": "2026-11-16T21:49:14.413127Z",
       "protocolVersion": "2.0.0",
       "schemaHash": "dfb7d97df8e490049ab19d58a98cb772f1bd128da19cfadc71e046b73b5e1844",
-      "payloadId": "install_1a4d12ffc5f8cadef05f65b745556679",
+      "payloadId": "install_a923ec3d114d1a61b7cf18873b76d280",
       "phase": "ready",
       "webURL": "http://127.0.0.1:54243",
-      "buildId": "c00bc86ab5e54c2091e997f321e045c3",
-      "sourceTreeSha256": "c6cc1ffd9719bbfe3998f3d646e6eed00a7dbdf05cc9738eddc4339a35a96c9a",
-      "packagedAndroidAgentVersionCode": 97,
+      "buildId": "2ac7018b9be7497eb5937d0103d9a105",
+      "sourceTreeSha256": "40702a7a1c6e4767b94775a3de7099e85d6bac6600edaea0b64b60f9b34213d2",
+      "packagedAndroidAgentVersionCode": 98,
       "vivoInstalledVersionProven": false,
-      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/runtime/build-receipt.json",
-      "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/engine-start.stdout.json",
-      "installedReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/product-install.stdout.json",
-      "parentSourceReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/parent-source-review.json",
-      "parentCandidateReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/parent-candidate-review.json",
+      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/runtime/build-receipt.json",
+      "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/engine-start.stdout.json",
+      "installedReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/product-install.stdout.json",
+      "parentCandidateReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/parent-candidate-review.json",
       "studio": {
-        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/studio/build-receipt.json",
-        "installedReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G48-targeted-candidate/product-install.stdout.json",
-        "boundary": "G48父审1273runtime文件、Studio严格签名和模拟器签名，正式安装启动；APK97为产品交付，不是Vivo已安装证明。"
+        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/studio/build-receipt.json",
+        "installedReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/product-install.stdout.json",
+        "boundary": "G49父审1273内嵌runtime/Studio严格签名与模拟器签名，正式产品安装启动；交付APK98不代表Vivo已安装。"
       },
-      "boundary": "现装G48 buildc00bc86ab5e54c2091e997f321e045c3/sourcec6cc1ffd9719bbfe3998f3d646e6eed00a7dbdf05cc9738eddc4339a35a96c9a/runtime_62ad204912b06b3ef05bba174e83c476，PID57605，payload install_1a4d12ffc5f8cadef05f65b745556679；交付APK97，不宣称Vivo已装。G49未claim接管阶段修复中、尚未build/install。"
+      "boundary": "现装G49 build2ac7018b9be7497eb5937d0103d9a105/source40702a7a1c6e4767b94775a3de7099e85d6bac6600edaea0b64b60f9b34213d2/runtime_3b773c37d813ba68316a9356bfb59822，PID83566，payload install_a923ec3d114d1a61b7cf18873b76d280，交付APK98；候选父审、安装和有界运行结果分别保留，不外推全部设备已安装或全量通过。"
     },
     "currentLabRegression": {
       "updatedAt": "2026-11-16T00:57:52.839596+00:00",
@@ -10351,7 +10349,7 @@
       "historicalSnapshotOnly": true,
       "supersededForCurrentProgressBy": "currentR28Followup"
     },
-    "currentProgressKey": "g48CurrentProgress",
+    "currentProgressKey": "g49CurrentProgress",
     "currentR28Followup": {
       "updatedAt": "2026-11-16T04:24:12.836959+00:00",
       "installedRuntimeRemains": "R27 build6d1995aa/source1c844eb9/runtime0504/PID24225; G28 source is not installed",
@@ -13410,8 +13408,107 @@
       "fullSixTargetsAccepted": false,
       "all70BusinessCellsPassed": false,
       "finalFullAcceptanceCompleted": false,
-      "boundary": "G48已正式安装（buildc00bc86ab5e54c2091e997f321e045c3/sourcec6cc1ffd9719bbfe3998f3d646e6eed00a7dbdf05cc9738eddc4339a35a96c9a/runtime_62ad204912b06b3ef05bba174e83c476，PID57605，payload install_1a4d12ffc5f8cadef05f65b745556679，交付APK97而非Vivo已装）。原Harmony editor正式producer_closed/exit_code_unknown已实测并父审，6证据现场独立hash核验，原prep13/13资源closed；G47 macOSUID=-2导致的原失败保留，不回填原CLI退出码。但全capture/newcontroller/hold释放仍未完成：后续controller claim前因预计划StudioInstance为旧Engine号被拒绝，已证新prep和13planned closure文档全absent；G49未claim接管阶段修复中、尚未构建安装，不能称完整恢复。Android G46 HTTPS1只保留历史有界pass，不冒充G48全量。CA闭环未完成；iPhone审查明确缺少独立于XCTest的认证Agent控制/配置状态链，原VPN/配置/旧Wi-Fi三类义务独立保留，不能用Agent普通launch或Runner退出替代关闭证明。其余真机原阻点保留，整体/full6/full70/finalfull保持false。"
+      "boundary": "G48已正式安装（buildc00bc86ab5e54c2091e997f321e045c3/sourcec6cc1ffd9719bbfe3998f3d646e6eed00a7dbdf05cc9738eddc4339a35a96c9a/runtime_62ad204912b06b3ef05bba174e83c476，PID57605，payload install_1a4d12ffc5f8cadef05f65b745556679，交付APK97而非Vivo已装）。原Harmony editor正式producer_closed/exit_code_unknown已实测并父审，6证据现场独立hash核验，原prep13/13资源closed；G47 macOSUID=-2导致的原失败保留，不回填原CLI退出码。但全capture/newcontroller/hold释放仍未完成：后续controller claim前因预计划StudioInstance为旧Engine号被拒绝，已证新prep和13planned closure文档全absent；G49未claim接管阶段修复中、尚未构建安装，不能称完整恢复。Android G46 HTTPS1只保留历史有界pass，不冒充G48全量。CA闭环未完成；iPhone审查明确缺少独立于XCTest的认证Agent控制/配置状态链，原VPN/配置/旧Wi-Fi三类义务独立保留，不能用Agent普通launch或Runner退出替代关闭证明。其余真机原阻点保留，整体/full6/full70/finalfull保持false。",
+      "historicalSnapshotOnly": true,
+      "supersededByCurrentProgressKey": "g49CurrentProgress"
+    },
+    "g49CurrentProgress": {
+      "snapshotAt": "2026-11-16T21:58:48.543932+00:00",
+      "snapshotHead": "97fe98382c56d9bfd077c4a6333e6ea48219b52b",
+      "installedRuntime": {
+        "runtimeId": "runtime_3b773c37d813ba68316a9356bfb59822",
+        "storeId": "store_b530fa308d94b2ea08d714c137c29ffd",
+        "stateRoot": "/Users/aeatho/Library/Application Support/dev.vilox.studio",
+        "socket": "/tmp/dev.vilox.runtime-503/60b058016dcaffec.sock",
+        "operatorSocket": "/tmp/dev.vilox.runtime-503/60b058016dcaffec.sock.operator",
+        "pid": 83566,
+        "startedAt": "2026-11-16T21:49:14.413127Z",
+        "protocolVersion": "2.0.0",
+        "schemaHash": "dfb7d97df8e490049ab19d58a98cb772f1bd128da19cfadc71e046b73b5e1844",
+        "payloadId": "install_a923ec3d114d1a61b7cf18873b76d280",
+        "phase": "ready",
+        "webURL": "http://127.0.0.1:54243",
+        "buildId": "2ac7018b9be7497eb5937d0103d9a105",
+        "sourceTreeSha256": "40702a7a1c6e4767b94775a3de7099e85d6bac6600edaea0b64b60f9b34213d2",
+        "packagedAndroidAgentVersionCode": 98,
+        "vivoInstalledVersionProven": false,
+        "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/runtime/build-receipt.json",
+        "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/engine-start.stdout.json",
+        "installedReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/product-install.stdout.json",
+        "parentCandidateReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/parent-candidate-review.json",
+        "studio": {
+          "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/studio/build-receipt.json",
+          "installedReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/product-install.stdout.json",
+          "boundary": "G49父审1273内嵌runtime/Studio严格签名与模拟器签名，正式产品安装启动；交付APK98不代表Vivo已安装。"
+        },
+        "boundary": "现装G49 build2ac7018b9be7497eb5937d0103d9a105/source40702a7a1c6e4767b94775a3de7099e85d6bac6600edaea0b64b60f9b34213d2/runtime_3b773c37d813ba68316a9356bfb59822，PID83566，payload install_a923ec3d114d1a61b7cf18873b76d280，交付APK98；候选父审、安装和有界运行结果分别保留，不外推全部设备已安装或全量通过。"
+      },
+      "harmonyOriginalSourceRecovery": {
+        "sourceCloseReturnedClosed": true,
+        "sourceCloseReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/harmony-original-source-close.json",
+        "finalRecord": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/harmony-original-source-final-record.json",
+        "originalBootCount": 43,
+        "newControllerActualBootCount": 45,
+        "newControllerPreparationId": "prepare_765f6f9029dfc53e479177bdc46956dc",
+        "newControllerControlStatus": "connected",
+        "liveHoldState": "released",
+        "deviceFreeObserved": true,
+        "deviceFenced": false,
+        "deviceReadback": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/harmony-after-finalize-device.json",
+        "originalHeldRunCancelAPIError": "OPERATION_FAILED",
+        "cancelErrorPreserved": true,
+        "cancelStatusReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/harmony-old-sealed-run-finalize-status.json",
+        "allCloseOperationsSucceededWithoutError": false,
+        "finalNativeCaptureResult": {
+          "state": "closed",
+          "tunClosed": true,
+          "producersRetired": true
+        },
+        "originalOSPlatformStateProof": "unknown_preserved",
+        "OSGlobalStateProven": false,
+        "sourceProofParentReadCount": 3,
+        "sourceProofParentRead": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/harmony-source-native-proof-parent-read.json",
+        "newClaimHostLocationsSynchronizedObserved": 3,
+        "originalControllerPlanUnchangedObserved": true,
+        "comprehensiveRecoveryAuditState": "completed_bounded_source_controller_and_UI_review_manual_session_restore_pending",
+        "comprehensiveRecoveryAuditParentReviewComplete": true,
+        "boundary": "原native source退役、新controller接入与原readiness单项均已父审。原manual session仍unresolved/capture closing，canonical restore unresolved且restoreVerified=false；原run.cancel OPERATION_FAILED保留。实际hold released、canonical hold closure closed与旧sealed run行/原判不一致的历史状态分别记录，不把旧报告回填成功。此不证明HTTPS、Mock、无线、六端或原70通过。",
+        "comprehensiveRecoveryAuditParentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/harmony-recovery-actual-audit/parent-review.json",
+        "parentHandoffReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/parent-recovery-handoff-review.json",
+        "originalManualSessionState": "unresolved",
+        "originalManualCaptureState": "closing",
+        "originalManualRestoreVerified": false,
+        "canonicalOriginalRestoreStatus": "unresolved"
+      },
+      "harmonyReadiness1": {
+        "runId": "run_c6ecad1b350864a1cbdfd8507427bfb3",
+        "manifestHash": "a38301b0632175ff928965929d7038c66e95346a3deb5ad1e94ae75df41e4b65",
+        "cases": {
+          "pass": 1
+        },
+        "requiredChecks": {
+          "pass": 4
+        },
+        "nativeInputs": {
+          "settled_ok": 9
+        },
+        "liveEvidenceReadHashVerified": 5,
+        "requiredClosuresClosed": 7,
+        "helperRouteLifecycle": "closed",
+        "parentReviewed": true,
+        "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G49-targeted-candidate/harmony-targeted/parent-readiness-review.json",
+        "HTTPSAccepted": false,
+        "CAWorkflowAccepted": false,
+        "sixTargetOrOriginal70Accepted": false
+      },
+      "iphoneIndependentAuthenticatedControlImplemented": false,
+      "otherVivoCAAndBusinessBlockersUnchanged": true,
+      "wholeGoalAccepted": false,
+      "fullSixTargetsAccepted": false,
+      "all70BusinessCellsPassed": false,
+      "finalFullAcceptanceCompleted": false,
+      "boundary": "当前仅证明原Harmony source退役、跨boot的controller恢复和readiness1，parent有界审计完成；原manual session restore仍未闭合，六端和原70整体未完成。"
     }
   },
-  "updatedAt": "2026-11-16T21:39:08.858446+00:00"
+  "updatedAt": "2026-11-16T21:58:48.543932+00:00"
 }
