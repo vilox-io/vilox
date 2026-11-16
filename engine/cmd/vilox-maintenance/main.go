@@ -92,9 +92,21 @@ func run() error {
 	planPath := flag.String("plan", "", "new plan receipt path; plan only")
 	applyPath := flag.String("apply", "", "existing reviewed plan path; execute exact plan")
 	receipt := flag.String("receipt", "", "new result receipt path, required for apply")
+	discardSource := flag.Bool("discard-network-binding-source", false, "discard exactly one reviewed invalid source association; preserve all other state")
+	discardWorkspace := flag.String("workspace", "", "exact source-discard workspace ID")
+	discardID := flag.String("document-id", "", "exact network_binding_source document ID")
+	discardRevision := flag.Int64("revision", 0, "exact source-discard storage revision")
+	discardSHA256 := flag.String("body-sha256", "", "exact source-discard body SHA-256")
 	flag.Parse()
 	if flag.NArg() != 0 || (*planPath == "") == (*applyPath == "") {
 		return errors.New("choose --plan or --apply, with --state and --runtime; apply also requires --receipt")
+	}
+	discardTarget := store.OfflineTransportDiscardTarget{WorkspaceID: *discardWorkspace, DocumentID: *discardID, Revision: *discardRevision, BodySHA256: *discardSHA256}
+	if !*discardSource && (*discardWorkspace != "" || *discardID != "" || *discardRevision != 0 || *discardSHA256 != "") {
+		return errors.New("source-discard target flags require --discard-network-binding-source")
+	}
+	if *discardSource && (*discardWorkspace == "" || *discardID == "" || *discardRevision < 1 || *discardSHA256 == "") {
+		return errors.New("source discard requires exact --workspace, --document-id, --revision and --body-sha256")
 	}
 	root, err := canonical(*state)
 	if err != nil {
@@ -147,6 +159,9 @@ func run() error {
 	instanceRaw, err := os.ReadFile(filepath.Join(runtimeRoot, "instance.json"))
 	if err != nil {
 		return err
+	}
+	if *discardSource {
+		return runTransportDiscard(ctx, root, runtimeRoot, stopped, instanceRaw, discardTarget, *planPath, *applyPath, *receipt)
 	}
 	inventory, err := store.OfflineCleanupInventory(ctx, root, probeIdentity)
 	if err != nil {

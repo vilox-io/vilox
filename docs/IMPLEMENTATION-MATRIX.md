@@ -8,15 +8,15 @@
 
 in_progress
 
-G51已安装，原Harmony Session关闭/facts14项父审通过；新prepare/readiness尚无结果，CA/iPhone控制/六端原70与最终全量未完成
+G51清理后已正常重启；G52一条失效历史来源文档已删除并完成保存核对，新iPhone控制链路构建/验收待完成
 
-源码接续基线：分支 main，快照 d0f6bb9e67a50ecbd189beef19a49b74c933435b；main d0f6bb9e67a50ecbd189beef19a49b74c933435b。更新时间 2026-11-16T22:42:00.716001+00:00。现装G51 build313a1ee2f15443b38fecddf025d03b7d/source04e90d3cf257a17f0e79b12892754fafd0f5078f822b14891c3b751a73ab34d2（2346files）/runtime_c50e3ecc580b8407bb1ee60e73a2694b，PID41982，payload install_a328b0defc19de54163d4062aebd090d，交付APK100、Mac16不变。安装、原Session事实关闭回归与新的业务验收分列。
+源码接续基线：分支 main，快照 d0f6bb9e67a50ecbd189beef19a49b74c933435b；main d0f6bb9e67a50ecbd189beef19a49b74c933435b。更新时间 2026-11-16T23:26:00.920314+00:00。最后安装产品仍为G51 build313a1ee2f15443b38fecddf025d03b7d/source04e90d3cf257a17f0e79b12892754fafd0f5078f822b14891c3b751a73ab34d2；G52只在其正常停机后完成一条exact历史文档删除与其余状态保存核对，无新产品安装声明。 清理后G51已正常重启，runtime runtime_a415534eed9f0a508595a719a386539b，PID87678。
 
 设计修订沿用现有 v2 工程；下列任务是收口与验收，不是新开一个 v3 产品。
 
 ### 当前边界
 
-- G51已正式安装（build313a1ee2f15443b38fecddf025d03b7d/source04e90d3cf257a17f0e79b12892754fafd0f5078f822b14891c3b751a73ab34d2/2346files，runtime_c50e3ecc580b8407bb1ee60e73a2694b，PID41982，payload install_a328b0defc19de54163d4062aebd090d；APK100仅交付非Vivo已装，Mac16不变）。父独立复核plugin、1273runtime文件与五项签名，正常stop/install/start均0。G50原run.cancel已实际success/canonical restore closed，但startup paused路径的facts投影遗漏由G51在所属层修复。G51正式network.close返回closed:true，parent-actual-review的14checks全true：原net455 ended、manual/capture closed、restoreVerified=true、error清空且无traffic pass声明、canonical restore closed、原hold released/closed；原capture两行SHA、SourceTermination、manifest和sealed payload均不变。仅原Harmony Session关闭/facts回归，未重放原native Stop或输入，不声称新HTTPS/Mock/wireless/fullsix/full70或未测unresolved-only分支通过。新prepare+原readiness1将运行，尚无结果，不提前登记通过；G49历史对象与原错误不改。其余CA/iPhone独立控制/Vivo及最终全量阻点保留，整体完成标志全部false。
+- G52仅完成停机下的一条失效network_binding_source历史文档精确删除：workspace_73e75ad4bc8296dbeda5b41232844df3/document c90dbef8a540751602ccf418092b78774d7bf584b903212c04b15471d677be25/revision1/bodySHA f4199cfde3a166e47a6717a2c0849e30996630bf2b8912534dece4ab61f9f641；父审source/SQL、独立构建、正常停止G51后，exact plan/apply exit0且completed。actual-parent-review确认目标缺席，其余1876960文档SHA完全不变，events数量/head、requests数量、evidence对象数量/大小、停止实例及pending资源均不变；仅既有DELETE trigger使该workspace evidence_reference_revision845121→845122。所有原报告/封印、远程义务和G51历史保留。这是本地历史删除，不是source退休、未知外部效果成功结算或业务通过，也不是G52产品安装。最近产品仍为G51，清理后已正常重启（runtime runtime_a415534eed9f0a508595a719a386539b，PID87678）；全goal/full6/full70/finalfull均false。
 
 ### 当前 Lab 迁移验收
 
@@ -69,7 +69,7 @@ G41当前为定向验收，详见g41CurrentProgress；下表保留此前迁移�
 
 工作流复核记录：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)。
 
-现装G51 build313a1ee2f15443b38fecddf025d03b7d/source04e90d3cf257a17f0e79b12892754fafd0f5078f822b14891c3b751a73ab34d2（2346files）/runtime_c50e3ecc580b8407bb1ee60e73a2694b，PID41982，payload install_a328b0defc19de54163d4062aebd090d，交付APK100、Mac16不变。安装、原Session事实关闭回归与新的业务验收分列。
+最后安装产品仍为G51；G52阶段只正常停止该runtime后精确清理一条本地历史文档，未安装新产品。G51原安装/启动收据保留，不作为清理期间runtime仍运行证明。
 
 当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G51-targeted-candidate/runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G51-targeted-candidate/runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G51-targeted-candidate/studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G51-targeted-candidate/studio/build-receipt.json)。
 
@@ -77,7 +77,7 @@ G41当前为定向验收，详见g41CurrentProgress；下表保留此前迁移�
 
 基准依赖与样本证据：[.checks/full-acceptance-20261110/parent-coverage-audit/goal-current-coverage.md](../.checks/full-acceptance-20261110/parent-coverage-audit/goal-current-coverage.md)。
 
-G51原Harmony Session/facts关闭14项父审通过：net ended/manual-capture closed/restoreVerified true/errorclear/canonical restore closed/hold released+closed；原两capture行SHA/SourceTermination/封印与manifest保持原样。G49原错误和历史状态保留；这是后续原owner关闭事实，不重写旧业务结果。新接入connected、原readiness点击1/1与4checks通过，9原生操作有成功回执、7必需资源及route关闭，也不清零iPhone等其他独立远程义务。
+G52只删除exact reviewed失效network_binding_source本地文档；allOtherDocuments SHA、pending远程资源与停机实例不变。不能把文档删除当来源退休、hold释放、未知输入结算或原报告改判；G51原Session关闭和readiness已验事实保留其原身份。
 
 
 ### 最近完整模拟器记录（历史候选，非当前通过声明）
@@ -102,7 +102,7 @@ G51原Harmony Session/facts关闭14项父审通过：net ended/manual-capture cl
 
 ## 执行顺序
 
-原Harmony会话关闭及接入点击回归已通过；接着处理Harmony HTTPS/CA、iPhone独立Agent控制及六端/原70未闭合项，修复后定向复验、最后完整回归。
+在保留原报告和全部远程义务的边界下继续已有授权工作；一条失效本地文档删除不等于source退休或业务通过，六端/原70及整体完成仍未闭合。
 
 | 批次 | 任务 | 出口条件 |
 |---|---|---|
