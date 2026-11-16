@@ -102,6 +102,46 @@ def origin(value):
     return value
 
 
+def lan_origin(value):
+    return value if value == 'auto' else origin(value)
+
+
+def fixture_network(preparation):
+    network = preparation.get('network')
+    if not isinstance(network, dict) or network.get('state') not in ('ready', 'changed', 'unavailable'):
+        raise ValueError('LAB_FIXTURE_NETWORK_INVALID: server did not declare its current network state')
+    if isinstance(preparation.get('tlsFixture'), dict) and network['state'] != 'ready':
+        raise ValueError('LAB_FIXTURE_NETWORK_' + network['state'].upper() +
+                         ': the backend LAN binding is no longer current; its owner must restart the fixture before preparing devices')
+    for name in ('lanOrigins', 'unavailableOrigins'):
+        entries = network.get(name)
+        if (not isinstance(entries, list) or any(not isinstance(entry, str) for entry in entries)
+                or len(set(entries)) != len(entries)):
+            raise ValueError('LAB_FIXTURE_NETWORK_INVALID: invalid ' + name)
+        for entry in entries:
+            parsed = urlsplit(origin(entry))
+            if ipaddress.ip_address(parsed.hostname).is_loopback:
+                raise ValueError('LAB_FIXTURE_NETWORK_INVALID: LAN origins cannot be loopback')
+    if network['state'] == 'ready' and network['unavailableOrigins']:
+        raise ValueError('LAB_FIXTURE_NETWORK_INVALID: ready server advertises unavailable origins')
+    return network
+
+
+def selected_lan_origin(value, host_origin, declaration, network):
+    if value == 'auto':
+        if not isinstance(declaration.get('tlsFixture'), dict):
+            raise ValueError('LAB_FIXTURE_AUTO_REQUIRES_TLS: start the backend with automatic fixture TLS or select an explicit LAN origin')
+        candidates = [entry for entry in network['lanOrigins']
+                      if urlsplit(entry).scheme == urlsplit(host_origin).scheme]
+        if len(candidates) != 1:
+            raise ValueError('LAB_FIXTURE_LAN_UNAVAILABLE_OR_AMBIGUOUS: the fixture must advertise one current LAN origin for this protocol')
+        value = candidates[0]
+    selected = origin(value)
+    if ipaddress.ip_address(urlsplit(selected).hostname).is_loopback:
+        raise ValueError('direct LAN origin cannot be loopback')
+    return selected
+
+
 def server_preparation(address):
     # Preserve normal system TLS verification and do not inherit a proxy route.
     class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -221,7 +261,9 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
         raise ValueError('each selected device must occur exactly once')
     if set(lan_origins) - set(devices) or set(device_ports) - set(devices):
         raise ValueError('per-device route settings must name selected devices')
-    instance = read_instance(host_origin)
+    declaration = server_preparation(host_origin)
+    network = fixture_network(declaration)
+    instance = declaration['instance']
     fixture = tls_context = None
     if tls_fixture_receipt is not None:
         fixture, tls_context, fixture_hash = read_tls_fixture(tls_fixture_receipt, host_origin, instance)
@@ -237,54 +279,59 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
         receipt['collectionConfig']['tlsFixture'].update({'receiptSha256': fixture_hash, 'devices': {}})
     if output.exists():
         raise ValueError('preparation output already exists; retain the previous ownership receipt')
+    # Plan every selected device before creating any route. A stale fixture
+    # declaration or invalid later device must not dispatch earlier carriers.
+    plans = []
+    for device_id in devices:
+        device = engine.call('device.readiness', {'deviceId': device_id})
+        if not isinstance(device, dict) or device.get('deviceId') != device_id:
+            raise ValueError('Engine did not return the selected device identity')
+        platform, kind = device.get('platform'), device.get('kind')
+        selected_origin = host_origin
+        request = {'routeId': 'lab-route-' + uuid.uuid4().hex, 'deviceId': device_id}
+        if platform in ('android', 'harmony'):
+            if device_id in lan_origins:
+                if device_id in device_ports:
+                    raise ValueError('direct LAN routes do not take a reverse port')
+                request['kind'] = 'direct'
+                selected_origin = selected_lan_origin(lan_origins[device_id], host_origin, declaration, network)
+                if read_instance(selected_origin) != instance:
+                    raise ValueError('the selected LAN origin is a different Lab server process')
+            else:
+                request['kind'] = 'reverse'
+                request['devicePort'] = device_ports.get(device_id, urlsplit(host_origin).port or
+                                                       (443 if host_origin.startswith('https:') else 80))
+                if not isinstance(request['devicePort'], int) or isinstance(request['devicePort'], bool) or not 1025 <= request['devicePort'] <= 65535:
+                    raise ValueError('reverse device port must be explicitly selected in 1025..65535')
+        elif platform == 'ios' and kind in ('simulator', 'physical'):
+            if device_id in device_ports:
+                raise ValueError('iOS direct routes do not take a reverse port')
+            request['kind'] = 'direct'
+            if kind == 'physical':
+                selected_origin = selected_lan_origin(lan_origins.get(device_id, 'auto'), host_origin,
+                                                      declaration, network)
+                if read_instance(selected_origin) != instance:
+                    raise ValueError('the selected LAN origin is a different Lab server process')
+            elif device_id in lan_origins:
+                raise ValueError('iOS simulator uses the explicit host origin, not a per-device LAN override')
+        else:
+            raise ValueError('selected device platform/runtime cannot express the route')
+        request['hostOrigin'] = selected_origin
+        tls_endpoint = None
+        if fixture is not None and platform == 'ios':
+            tls_endpoint = probe_tls_fixture(fixture, tls_context, selected_origin)
+            if not all(value in workspace.get('backendOrigins', []) for value in (selected_origin, tls_endpoint)):
+                raise ValueError('TLS fixture origins are not authorized by the workspace')
+        plans.append((device_id, selected_origin, request, tls_endpoint))
+    # Recheck the declaration after LAN/TLS probes, before the first device effect.
+    current = server_preparation(host_origin)
+    fixture_network(current)
+    if current['instance'] != instance or current.get('network') != network:
+        raise ValueError('Lab server process/network changed during route preflight')
     write_receipt(output, receipt)
     cleanup_errors = []
     try:
-        for device_id in devices:
-            device = engine.call('device.readiness', {'deviceId': device_id})
-            if not isinstance(device, dict) or device.get('deviceId') != device_id:
-                raise ValueError('Engine did not return the selected device identity')
-            platform, kind = device.get('platform'), device.get('kind')
-            selected_origin = host_origin
-            request = {'routeId': 'lab-route-' + uuid.uuid4().hex, 'deviceId': device_id}
-            if platform in ('android', 'harmony'):
-                if device_id in lan_origins:
-                    if device_id in device_ports:
-                        raise ValueError('direct LAN routes do not take a reverse port')
-                    request['kind'] = 'direct'
-                    selected_origin = origin(lan_origins[device_id])
-                    if ipaddress.ip_address(urlsplit(selected_origin).hostname).is_loopback:
-                        raise ValueError('Android/Harmony direct LAN origin cannot be loopback')
-                    if read_instance(selected_origin) != instance:
-                        raise ValueError('the explicit LAN origin is a different Lab server process')
-                else:
-                    request['kind'] = 'reverse'
-                    request['devicePort'] = device_ports.get(device_id, urlsplit(host_origin).port or
-                                                           (443 if host_origin.startswith('https:') else 80))
-                    if not isinstance(request['devicePort'], int) or isinstance(request['devicePort'], bool) or not 1025 <= request['devicePort'] <= 65535:
-                        raise ValueError('reverse device port must be explicitly selected in 1025..65535')
-            elif platform == 'ios' and kind in ('simulator', 'physical'):
-                if device_id in device_ports:
-                    raise ValueError('iOS direct routes do not take a reverse port')
-                request['kind'] = 'direct'
-                if kind == 'physical':
-                    if device_id not in lan_origins:
-                        raise ValueError('iOS physical requires an explicit LAN origin')
-                    selected_origin = origin(lan_origins[device_id])
-                    if ipaddress.ip_address(urlsplit(selected_origin).hostname).is_loopback:
-                        raise ValueError('iOS physical LAN origin cannot be loopback')
-                    if read_instance(selected_origin) != instance:
-                        raise ValueError('the explicit LAN origin is a different Lab server process')
-                elif device_id in lan_origins:
-                    raise ValueError('iOS simulator uses the explicit host origin, not a per-device LAN override')
-            else:
-                raise ValueError('selected device platform/runtime cannot express the route')
-            request['hostOrigin'] = selected_origin
-            tls_endpoint = None
-            if fixture is not None and platform == 'ios':
-                tls_endpoint = probe_tls_fixture(fixture, tls_context, selected_origin)
-                if not all(value in workspace.get('backendOrigins', []) for value in (selected_origin, tls_endpoint)):
-                    raise ValueError('TLS fixture origins are not authorized by the workspace')
+        for device_id, selected_origin, request, tls_endpoint in plans:
             route = create_route(engine, output, receipt, request)
             endpoint = origin(route['deviceOrigin'])
             receipt['collectionConfig']['labPreparation']['devices'][device_id] = {
@@ -477,7 +524,8 @@ def main():
     parser.add_argument('--workspace', required=True)
     parser.add_argument('--host-origin', required=True)
     parser.add_argument('--device', required=True, action='append')
-    parser.add_argument('--lan-origin', action='append', default=[], metavar='DEVICE_ID=ORIGIN')
+    parser.add_argument('--lan-origin', action='append', default=[], metavar='DEVICE_ID=ORIGIN|auto',
+                        help='explicit LAN origin, or auto from the live TLS fixture declaration; iOS physical defaults to auto')
     parser.add_argument('--device-port', action='append', default=[], metavar='DEVICE_ID=PORT')
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--entry-point', required=True, action='append',
@@ -495,7 +543,7 @@ def main():
         output = args.output.resolve()
         engine = Engine(args.engine_socket, args.workspace)
         return prepared(engine, args.host_origin, args.device,
-                        assignments(args.lan_origin, origin), assignments(args.device_port, int), output,
+                        assignments(args.lan_origin, lan_origin), assignments(args.device_port, int), output,
                         lambda path, config, receipt: collect_and_run(engine, args.entry_point, args.device, path, config, receipt),
                         settle_timeout=args.settle_timeout, tls_fixture_receipt=args.tls_fixture_receipt)
     except (ValueError, RPCError, RuntimeError, OSError) as error:

@@ -1,4 +1,4 @@
-# Lab backend with explicit fixture TLS
+# Lab backend with fixture TLS
 
 Each `--addr` listener supports HTTP/1.1, HTTP/2 prior knowledge and
 HTTP/1.1 `Upgrade: h2c`. Harmony's system `HttpProtocol.HTTP2` selects libcurl
@@ -7,7 +7,9 @@ A prior-knowledge-only listener lets that client remain on HTTP/1.1; it cannot
 satisfy either the actual-protocol assertion or the gRPC endpoint.
 `--addr` and `--fixture-tls-addr` accept repeated listen addresses.
 Ordinary mode retains its `:8787` default and normal hostname/wildcard binding.
-Fixture mode requires explicit IP:port values for every HTTP and TLS listener.
+Fixture mode can select the current primary LAN interface automatically. Supplying
+explicit listener flags instead retains explicit IP:port selection for every HTTP
+and TLS listener.
 `--tls-cert` and `--tls-key` apply the same external certificate to all ordinary
 listeners and cannot be mixed with fixture TLS.
 Neither path installs certificates or changes a host/device trust store.
@@ -27,15 +29,30 @@ documents its deprecation and the standard-library prior-knowledge replacement.
 
 The optional fixture mode starts HTTP and TLS listener groups in **one new
 process**, sharing the exact same Lab instance, request journal and state.
-Each protocol has one canonical port across its explicit IPs. All configured
+Each protocol has one canonical port across its selected IPs. All configured
 ports for one protocol must agree, including `0`: the first `:0` bind chooses
 the system-assigned port and the remaining IPs bind exactly that port. A later
 bind failure closes all already opened listeners; it does not choose a new port.
 The HTTP and TLS IP sets must each exactly match `--fixture-tls-ip`.
 It creates an ECDSA P-256 CA and server certificate valid for 12 hours, with SANs
-limited to explicitly supplied IPs. It never changes an already running backend.
+limited to the selected listener IPs. It never changes an already running backend.
 
-Example recipe, to be run only by the owner coordinating the backend:
+The normal fixture command selects loopback plus the current primary LAN address:
+
+```sh
+go -C lab/server build -o /absolute/new-output/lab-server .
+/absolute/new-output/lab-server \
+  --fixture-tls-directory /absolute/new-output/fresh-tls-material
+```
+
+HTTP and TLS default to ports 8787 and 9443. `--http-port` and `--https-port`
+select other ports, including `0` for ephemeral ports. `--lan-interface en0`
+selects that interface explicitly; otherwise Darwin reads the current primary
+network service. Selection requires one usable address, preferring IPv4. Ambiguous
+or unavailable interfaces fail instead of choosing an arbitrary address. Interface
+selection cannot be mixed with explicit listener flags.
+
+Explicit-address recipe, to be run only by the owner coordinating the backend:
 
 ```sh
 go -C lab/server build -o /absolute/new-output/lab-server .
@@ -69,6 +86,16 @@ advertised HTTP/TLS IP origins, process PID, random Lab instance, expiry and CA/
 leaf SHA256. All listeners expose the same public `tlsFixture` declaration at
 `GET /qa/preparation`. That declaration contains no private key.
 
+The endpoint also exposes `network.state`, `network.lanOrigins` and
+`network.unavailableOrigins`. Automatic fixture mode checks whether its selected
+LAN address is still assigned and its primary interface is still current. An
+explicit `--lan-interface` follows only that interface. A changed or unavailable
+binding is reported before a new preparation can create device routes. The owner
+must start a fresh fixture and collect a new definition; neither the backend nor
+the preparation client silently moves an existing run or regenerates its CA.
+Ordinary server mode retains explicit-address preparation; automatic per-device
+LAN selection requires fixture TLS mode.
+
 Authorize the selected actual HTTP and HTTPS origins in a dedicated workspace.
 Use the HTTP origin for Engine backend assertions and formal `device.route`
 preparation. For example:
@@ -82,9 +109,14 @@ python3 lab/prepare.py \
   --entry-point flows.vilox.ts
 ```
 
-Physical iOS also requires an explicit `--lan-origin DEVICE_ID=ACTUAL_HTTP_LAN_ORIGIN`.
-Use a workspace rooted at `lab/tests` for these entries. The receipt must advertise
-the corresponding LAN TLS origin and its certificate SAN must include that IP.
+Physical iOS automatically selects the unique current HTTP LAN origin advertised
+by this fixture. Android/Harmony use `--lan-origin DEVICE_ID=auto` to deliberately
+select direct LAN routing; their default remains the pinned reverse carrier. An
+explicit `--lan-origin DEVICE_ID=ACTUAL_HTTP_LAN_ORIGIN` remains an explicit
+selection and is not replaced automatically. Use a workspace rooted at `lab/tests`
+for these entries. Authorize the selected LAN origins in that workspace. The
+receipt must advertise the corresponding LAN TLS origin and its certificate SAN
+must include that IP.
 
 Preparation compares the local fixture receipt with the live HTTP instance,
 verifies complete CA bytes/hash, then probes the exact advertised HTTPS origin
