@@ -38,7 +38,7 @@ func TestInitialFlowGroupSharesStateAndIsolatesQuotaAndOwnerFailure(t *testing.T
 	if err != nil || len(results) != 4 || results[0].Err != nil || !errors.Is(results[1].Err, ErrEvidenceQuota) || !errors.Is(results[2].Err, ErrConflict) || results[3].Err != nil {
 		t.Fatal(results, err)
 	}
-	if results[0].Flow.MockState.Ordinal != "1" || results[3].Flow.MockState.Ordinal != "2" || results[1].Flow != nil || results[2].Flow != nil {
+	if results[0].FlowStart.Flow.MockState.Ordinal != "1" || results[3].FlowStart.Flow.MockState.Ordinal != "2" || results[1].FlowStart != nil || results[2].FlowStart != nil {
 		t.Fatal("failed savepoint consumed ordinal or returned decision", results)
 	}
 	view, err := s.MockState(ctx, "w", "state", "1")
@@ -99,7 +99,7 @@ func TestInitialFlowDuplicateNeverReopensOriginalTerminalFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := *result.Flow
+	original := result.FlowStart.Flow
 	original.Lifecycle = "closed"
 	original.Status = 201
 	if err = s.Put(context.Background(), "flow", original.FlowID, "w", original); err != nil {

@@ -254,15 +254,17 @@ func (t *transparentIngress) serveHTTP(source net.Conn) (terminal string) {
 			t.mu.Unlock()
 			return t.l.CA.Leaf(name)
 		}}
-		if t.wire != nil {
+		checkpoint := tlsCheckpointOwner(source)
+		if checkpoint == nil {
 			// Go TLS may read ahead beyond the current record. Keep unconsumed
 			// records in the original replay/source so retirement's raw drain
 			// can observe them even after TLS has accepted close_notify.
-			source = &tlsRecordBoundaryConn{Conn: source}
-			t.mu.Lock()
-			t.tlsRecordBoundaries = true
-			t.mu.Unlock()
+			source = newTLSRecordBoundaryConn(source, t.id)
+			checkpoint = tlsCheckpointOwner(source)
 		}
+		t.mu.Lock()
+		t.tlsRecordBoundaries = true
+		t.mu.Unlock()
 		tlsConn := tls.Server(source, config)
 		if err := tlsConn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
 			return
@@ -291,12 +293,13 @@ func (t *transparentIngress) serveHTTP(source net.Conn) (terminal string) {
 		if err := t.event("network.tls_completed", "open", ""); err != nil {
 			return
 		}
-		conn, useH2 = tlsConn, tlsConn.ConnectionState().NegotiatedProtocol == "h2"
+		application := newTLSApplicationConn(t.ctx, tlsConn, checkpoint)
+		conn, useH2 = application, tlsConn.ConnectionState().NegotiatedProtocol == "h2"
 		if t.nativeConnectionID != "" && tlsConn.ConnectionState().NegotiatedProtocol == "" {
 			prefix := t.protocolPrefix()
 			defer prefix.close()
 			var httpProtocol bool
-			conn, httpProtocol, useH2 = t.inspectTLSApplication(tlsConn, prefix)
+			conn, httpProtocol, useH2 = t.inspectTLSApplication(application, prefix)
 			if !httpProtocol {
 				return t.relayOpaque(conn, transportLayerTLSApplication, tlsConn)
 			}
@@ -344,16 +347,27 @@ func (t *transparentIngress) serveHTTP(source net.Conn) (terminal string) {
 // the standard TLS owner still validates every header and decrypted record.
 type tlsRecordBoundaryConn struct {
 	net.Conn
-	header    [5]byte
-	headerN   int
-	remaining int
+	checkpoint *tlsInputCheckpoint
+	header     [5]byte
+	headerN    int
+	remaining  int
+}
+
+func newTLSRecordBoundaryConn(conn net.Conn, sourceID string) *tlsRecordBoundaryConn {
+	return &tlsRecordBoundaryConn{Conn: conn, checkpoint: newTLSInputCheckpoint(sourceID)}
 }
 
 func (c *tlsRecordBoundaryConn) Read(raw []byte) (int, error) {
+	// A zero-size Read is not an input demand and cannot acknowledge a cut.
+	if len(raw) == 0 {
+		return c.Conn.Read(raw)
+	}
 	limit := c.remaining
 	if c.headerN < len(c.header) {
 		limit = len(c.header) - c.headerN
 	}
+	ticket, gate, deadline := c.checkpoint.beginWireRead(c.headerN == 0 && c.remaining == 0)
+	waitTLSInputGate(gate, deadline)
 	n, err := c.Conn.Read(raw[:min(len(raw), limit)])
 	if c.headerN < len(c.header) {
 		c.headerN += copy(c.header[c.headerN:], raw[:n])
@@ -363,8 +377,23 @@ func (c *tlsRecordBoundaryConn) Read(raw []byte) (int, error) {
 	} else {
 		c.remaining -= n
 	}
-	if c.headerN == len(c.header) && c.remaining == 0 {
+	complete := c.headerN == len(c.header) && c.remaining == 0
+	if complete {
 		c.headerN = 0
 	}
+	c.checkpoint.endWireRead(ticket, raw[:n], err, complete)
 	return n, err
+}
+
+func (c *tlsRecordBoundaryConn) SetReadDeadline(deadline time.Time) error {
+	return c.checkpoint.changeReadDeadline(deadline, func() error { return c.Conn.SetReadDeadline(deadline) })
+}
+
+func (c *tlsRecordBoundaryConn) SetDeadline(deadline time.Time) error {
+	return c.checkpoint.changeReadDeadline(deadline, func() error { return c.Conn.SetDeadline(deadline) })
+}
+
+func (c *tlsRecordBoundaryConn) Close() error {
+	c.checkpoint.invalidate("TLS_CHECKPOINT_SOURCE_CLOSED", true)
+	return c.Conn.Close()
 }

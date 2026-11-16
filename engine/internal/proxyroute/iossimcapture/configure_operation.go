@@ -103,7 +103,7 @@ func (c Component) NewRegistryOperation(root, id string, request RegistryRequest
 	if err := request.validate(); err != nil {
 		return ConfigureOperation{}, err
 	}
-	if request.OperationID != id || request.Action == "status" || request.Action == "operation-status" {
+	if request.OperationID != id || request.Action == "status" || request.Action == "operation-status" || request.Action == "checkpoint-status" {
 		return ConfigureOperation{}, errors.New("HOST_CAPTURE_REGISTRY_WRITER_REQUIRED")
 	}
 	boot, err := providers.ReadHostRuntimeBoot()

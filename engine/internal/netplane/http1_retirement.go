@@ -109,12 +109,42 @@ func (h *http1Retirement) admittedRequest(r *http.Request) {
 // parser never reads the device/socket or substitutes its EOF for source EOF.
 func (h *http1Retirement) finish(hijacked bool) *http1RequestPrefixFacts {
 	defer h.prefix.close()
+	return parseHTTP1Prefix(h.prefixFacts(), h.prefix.Bytes(), hijacked, true)
+}
+
+func (h *http1Retirement) prefixFacts() *http1RequestPrefixFacts {
 	facts := &http1RequestPrefixFacts{Producer: "go_http1_client_request_prefix_v1",
 		ClientBytes: h.bytes, ClientSHA256: hex.EncodeToString(h.digest.Sum(nil)),
 		AdmittedRequests: h.admitted, ReturnedRequests: h.returned,
 		AbortedRequests: h.aborted, UpgradedRequests: h.upgraded, UpgradeRequestSHA256: h.upgradeRequestSHA256,
 		AcknowledgedSHA256: hex.EncodeToString(h.acknowledgments.Sum(nil)),
 		RetainedComplete:   h.failure == "" && int64(h.prefix.Len()) == h.bytes, Error: h.failure}
+	return facts
+}
+
+// Copy under the original owner's lock, parse after releasing that lock. This
+// neither retires the live reader nor releases its original prefix retention.
+type http1CheckpointSnapshot struct {
+	prefix captureBuffer
+	facts  *http1RequestPrefixFacts
+}
+
+func (h *http1Retirement) checkpointSnapshot() *http1CheckpointSnapshot {
+	s := &http1CheckpointSnapshot{prefix: captureBuffer{pool: h.prefix.pool, workspace: h.prefix.workspace}, facts: h.prefixFacts()}
+	s.facts.Producer = "go_http1_live_request_prefix_v1"
+	if s.facts.RetainedComplete && !s.prefix.append(h.prefix.Bytes()) {
+		s.facts.RetainedComplete = false
+		s.facts.Error = "HTTP1_CHECKPOINT_RETENTION_UNCONFIRMED"
+	}
+	return s
+}
+
+func (s *http1CheckpointSnapshot) parse() *http1RequestPrefixFacts {
+	defer s.prefix.close()
+	return parseHTTP1Prefix(s.facts, s.prefix.Bytes(), false, false)
+}
+
+func parseHTTP1Prefix(facts *http1RequestPrefixFacts, prefix []byte, hijacked, terminal bool) *http1RequestPrefixFacts {
 	parsed := sha256.New()
 	defer func() { facts.ParsedSHA256 = hex.EncodeToString(parsed.Sum(nil)) }()
 	if !facts.RetainedComplete {
@@ -124,7 +154,7 @@ func (h *http1Retirement) finish(hijacked bool) *http1RequestPrefixFacts {
 		facts.Error = "HTTP1_PREFIX_OWNER_TRANSFERRED"
 		return facts
 	}
-	source := bytes.NewReader(h.prefix.Bytes())
+	source := bytes.NewReader(prefix)
 	reader := bufio.NewReader(source)
 	for facts.ParserConsumedBytes < facts.ClientBytes {
 		request, err := http.ReadRequest(reader)
@@ -152,8 +182,12 @@ func (h *http1Retirement) finish(hijacked bool) *http1RequestPrefixFacts {
 		facts.ParserConsumedBytes = facts.ClientBytes - int64(source.Len()) - int64(reader.Buffered())
 	}
 	facts.RequestBoundary = facts.ParserConsumedBytes == facts.ClientBytes
-	facts.ParserAcknowledged = facts.RequestBoundary && facts.AdmittedRequests > 0 && facts.ParsedRequests == facts.AdmittedRequests &&
-		facts.AdmittedRequests == facts.ReturnedRequests+facts.AbortedRequests+facts.UpgradedRequests && hex.EncodeToString(parsed.Sum(nil)) == facts.AcknowledgedSHA256
+	// Terminal retirement keeps its existing handler-return requirement. A
+	// live snapshot only inventories the finite original request prefix; its
+	// caller separately needs upstream exhaustion and durable admission proof.
+	facts.ParserAcknowledged = facts.RequestBoundary && facts.ParsedRequests == facts.AdmittedRequests &&
+		hex.EncodeToString(parsed.Sum(nil)) == facts.AcknowledgedSHA256 &&
+		(!terminal || facts.AdmittedRequests > 0 && facts.AdmittedRequests == facts.ReturnedRequests+facts.AbortedRequests+facts.UpgradedRequests)
 	if !facts.ParserAcknowledged && facts.ClientBytes > 0 {
 		facts.Error = "HTTP1_REQUEST_ACK_UNCONFIRMED"
 	}

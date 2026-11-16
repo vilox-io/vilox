@@ -67,18 +67,19 @@ type RegistryIdentity struct {
 	RegistryRevision uint64 `json:"registryRevision"`
 }
 type RegistryRequest struct {
-	Action            string           `json:"action"`
-	OperationID       string           `json:"operationID"`
-	Registry          RegistryIdentity `json:"registry"`
-	Configuration     *Configuration   `json:"configuration,omitempty"`
-	SessionID         string           `json:"sessionID"`
-	CaptureID         string           `json:"captureID"`
-	Generation        string           `json:"generation"`
-	ConfigurationHash string           `json:"configurationHash"`
-	After             uint64           `json:"after"`
-	HighWatermark     uint64           `json:"highWatermark"`
-	JournalID         string           `json:"journalID"`
-	Bootstrap         bool             `json:"bootstrap"`
+	Action            string             `json:"action"`
+	OperationID       string             `json:"operationID"`
+	Registry          RegistryIdentity   `json:"registry"`
+	Configuration     *Configuration     `json:"configuration,omitempty"`
+	SessionID         string             `json:"sessionID"`
+	CaptureID         string             `json:"captureID"`
+	Generation        string             `json:"generation"`
+	ConfigurationHash string             `json:"configurationHash"`
+	After             uint64             `json:"after"`
+	HighWatermark     uint64             `json:"highWatermark"`
+	JournalID         string             `json:"journalID"`
+	Bootstrap         bool               `json:"bootstrap"`
+	Checkpoint        *CheckpointRequest `json:"checkpoint,omitempty"`
 }
 
 // ConfigurationIdentity agrees with Swift's sorted-key, unescaped JSON. The
@@ -100,11 +101,11 @@ func (r RegistryRequest) validate() error {
 		return errors.New("HOST_CAPTURE_REGISTRY_IDENTITY_REQUIRED")
 	}
 	switch r.Action {
-	case "add", "drain", "stop", "remove", "shutdown", "status", "operation-status":
+	case "add", "drain", "stop", "remove", "shutdown", "status", "operation-status", "checkpoint-begin", "checkpoint-status", "checkpoint-release", "checkpoint-cancel":
 	default:
 		return errors.New("HOST_CAPTURE_REGISTRY_ACTION_INVALID")
 	}
-	if r.Action != "status" && r.OperationID == "" {
+	if r.Action != "status" && r.Action != "checkpoint-status" && r.OperationID == "" {
 		return errors.New("HOST_CAPTURE_REGISTRY_OPERATION_REQUIRED")
 	}
 	if r.Action == "add" {
@@ -116,6 +117,9 @@ func (r RegistryRequest) validate() error {
 	}
 	if r.Bootstrap && (r.Action != "add" || r.Registry.ProviderEpoch != "" || r.Registry.RegistryRevision != 0) {
 		return errors.New("HOST_CAPTURE_REGISTRY_BOOTSTRAP_INVALID")
+	}
+	if err := r.validateCheckpoint(); err != nil {
+		return err
 	}
 	return nil
 }
@@ -194,17 +198,18 @@ type Status struct {
 	ErrorCode                   string           `json:"errorCode"`
 	configurationObserved       bool
 	configurationStateObserved  bool
-	BuildIdentity               string           `json:"buildIdentity"`
-	InstalledConfiguration      bool             `json:"installedConfiguration"`
-	Enabled                     bool             `json:"enabled"`
-	Status                      int              `json:"status"`
-	RoutingMethod               string           `json:"routingMethod"`
-	SourceScopeVerified         bool             `json:"sourceScopeVerified"`
-	ConfigurationState          string           `json:"configurationState,omitempty"`
-	ManagementConfigurationHash string           `json:"managementConfigurationHash,omitempty"`
-	RetiredRegistry             *RetiredRegistry `json:"retiredRegistry,omitempty"`
-	Configuration               Configuration    `json:"configuration"`
-	Provider                    *ProviderStatus  `json:"provider"`
+	BuildIdentity               string            `json:"buildIdentity"`
+	InstalledConfiguration      bool              `json:"installedConfiguration"`
+	Enabled                     bool              `json:"enabled"`
+	Status                      int               `json:"status"`
+	RoutingMethod               string            `json:"routingMethod"`
+	SourceScopeVerified         bool              `json:"sourceScopeVerified"`
+	ConfigurationState          string            `json:"configurationState,omitempty"`
+	ManagementConfigurationHash string            `json:"managementConfigurationHash,omitempty"`
+	RetiredRegistry             *RetiredRegistry  `json:"retiredRegistry,omitempty"`
+	Configuration               Configuration     `json:"configuration"`
+	Provider                    *ProviderStatus   `json:"provider"`
+	Checkpoint                  *CheckpointStatus `json:"checkpoint,omitempty"`
 	Properties                  []struct {
 		BundleID         string `json:"bundleID"`
 		Enabled          bool   `json:"enabled"`
@@ -390,7 +395,7 @@ func (c Component) RunRegistry(ctx context.Context, request RegistryRequest) (St
 	if err := request.validate(); err != nil {
 		return Status{}, err
 	}
-	if request.Action != "status" && request.Action != "operation-status" {
+	if request.Action != "status" && request.Action != "operation-status" && request.Action != "checkpoint-status" {
 		return Status{}, errors.New("HOST_CAPTURE_REGISTRY_READ_ONLY_ACTION_REQUIRED")
 	}
 	data, err := json.Marshal(request)
@@ -401,7 +406,11 @@ func (c Component) RunRegistry(ctx context.Context, request RegistryRequest) (St
 		return Status{}, err
 	}
 	defer releaseProviderIPC()
-	return c.runCommand(ctx, data, "registry-read")
+	status, err := c.runCommand(ctx, data, "registry-read")
+	if err == nil && request.Action == "checkpoint-status" && (status.Checkpoint == nil || status.Checkpoint.CheckpointID != request.Checkpoint.CheckpointID || status.ConfigurationHash != request.ConfigurationHash || status.Configuration.SessionID != request.SessionID || status.Configuration.CaptureID != request.CaptureID || status.Configuration.Generation != request.Generation || status.Registry.RegistryID != request.Registry.RegistryID || status.Registry.RegistryEpoch != request.Registry.RegistryEpoch || status.Registry.ProviderEpoch != request.Registry.ProviderEpoch) {
+		return status, errors.New("HOST_CAPTURE_CHECKPOINT_READBACK_UNCONFIRMED")
+	}
+	return status, err
 }
 
 func (c Component) runCommand(ctx context.Context, input []byte, args ...string) (Status, error) {

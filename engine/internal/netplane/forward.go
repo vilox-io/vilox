@@ -26,6 +26,7 @@ type flowCapture struct {
 	ctx                                              context.Context
 	cancel                                           context.CancelFunc
 	flow                                             contracts.Flow
+	firstPublicationSeq                              int64
 	exchange                                         contracts.NetworkExchange
 	request, outgoing                                *http.Request
 	response                                         *http.Response
@@ -198,11 +199,12 @@ func (record *flowCapture) start(allocation *store.MockAllocation) error {
 	} else {
 		view.Error = "exchange_memory_budget_exhausted"
 	}
-	flow, release, err := record.n.Evidence.PutNetworkFlowStartPinned(record.ctx, record.l.workspaceID, store.InitialNetworkFlow{Flow: view, Mock: allocation, Source: &record.source}, exchange)
+	receipt, release, err := record.n.Evidence.PutNetworkFlowStartPinned(record.ctx, record.l.workspaceID, store.InitialNetworkFlow{Flow: view, Mock: allocation, Source: &record.source}, exchange)
 	if err != nil {
 		return err
 	}
-	record.flow.ExchangeRef, record.flow.MockState = flow.ExchangeRef, flow.MockState
+	record.flow.ExchangeRef, record.flow.MockState = receipt.Flow.ExchangeRef, receipt.Flow.MockState
+	record.firstPublicationSeq = receipt.FirstPublicationSeq
 	record.pins = append(record.pins, release)
 	return nil
 }

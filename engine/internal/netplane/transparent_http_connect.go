@@ -253,7 +253,7 @@ func (record *flowCapture) serveTransparentConnect(w http.ResponseWriter) bool {
 	} else {
 		var protocolSource net.Conn = bufferedSource
 		if child.protocol == "tls" {
-			protocolSource = &tlsRecordBoundaryConn{Conn: bufferedSource}
+			protocolSource = newTLSRecordBoundaryConn(bufferedSource, child.id)
 			child.mu.Lock()
 			child.tlsRecordBoundaries = true
 			child.mu.Unlock()
