@@ -225,7 +225,7 @@ final class NativeExecutor {
                 }, visibilityPlan: { input, error in
                     do {
                         try self.checkReadable()
-                        guard let visibilityPlan else { return ["scope": "app"] }
+                        guard let visibilityPlan else { return ["scope": "app", "reason": "visibility_plan_absent"] }
                         guard let nodes = input["nodes"] as? [[String: Any]],
                               let geometry = input["geometry"] as? [String: Any],
                               let logicalWidth = geometry["width"] as? Double, let logicalHeight = geometry["height"] as? Double,
@@ -1317,6 +1317,9 @@ extension NativeExecutor {
         private var dispatchReturns = 0
         private var dispatchThrows = 0
         private var nativeAckSuccesses = 0
+        // Only fixed plan tags and bounded numeric aggregates are retained.
+        // This action owns the dictionary across successful and failed samples.
+        private let scrollReadPlans = NSMutableDictionary()
 
         // Synchronous/nested scopes charge only their own time. SDK input
         // spans below retain their actual callback boundaries separately.
@@ -1354,7 +1357,7 @@ extension NativeExecutor {
             await Task.yield()
         }
         private func emitMeasurements(started: UInt64) {
-            let summary: [String: Any] = ["actionId": request.actionId, "sessionId": request.sessionId,
+            var summary: [String: Any] = ["actionId": request.actionId, "sessionId": request.sessionId,
                 "sequence": request.sequence, "action": request.action.kind,
                 "firstCaptureSeq": firstMeasuredCapture.map { $0 as Any } ?? NSNull(),
                 "captureSeq": lastMeasuredCapture.map { $0 as Any } ?? NSNull(), "captureReturnedCount": measuredCaptures,
@@ -1364,6 +1367,7 @@ extension NativeExecutor {
                 "nativeAckReceivedCount": measurements["input_to_ack"]?.count ?? 0,
                 "nativeAckSuccessCount": nativeAckSuccesses, "effect": result.effect,
                 "failure": result.failure.map { $0 as Any } ?? NSNull()]
+            if request.action.kind == "scrollUntil" { summary["scrollReadPlans"] = scrollReadPlans }
             let data = try! JSONSerialization.data(withJSONObject: summary, options: [.sortedKeys])
             NativeExecutor.logActTiming(String(decoding: data, as: UTF8.self))
         }
@@ -1425,10 +1429,18 @@ extension NativeExecutor {
             defer { endMeasurement(previous) }
             try check()
             let previousTrace = Thread.current.threadDictionary["ViloxExecutionTrace"]
+            let previousReadPlans = Thread.current.threadDictionary["ViloxScrollReadPlans"]
             Thread.current.threadDictionary["ViloxExecutionTrace"] = request.actionId
+            if request.action.kind == "scrollUntil" {
+                // Native acquisition is synchronous. Bind only this sample;
+                // an asynchronous input wait cannot leak counters to a peer read.
+                Thread.current.threadDictionary["ViloxScrollReadPlans"] = scrollReadPlans
+            }
             defer {
                 if let previousTrace { Thread.current.threadDictionary["ViloxExecutionTrace"] = previousTrace }
                 else { Thread.current.threadDictionary.removeObject(forKey: "ViloxExecutionTrace") }
+                if let previousReadPlans { Thread.current.threadDictionary["ViloxScrollReadPlans"] = previousReadPlans }
+                else { Thread.current.threadDictionary.removeObject(forKey: "ViloxScrollReadPlans") }
             }
             let frame: Capture
             do {
@@ -1604,13 +1616,14 @@ extension NativeExecutor {
             // Visibility-dependent selection needs the complete V plan instead.
             for selector in try selectors() {
                 let plan = NativeSelector.readPlan(selector)
-                if plan.requiresHostEvaluation || !plan.nativeFields.isDisjoint(with: ["visible", "clickable"]) {
-                    return ["scope": "app"]
+                if plan.requiresHostEvaluation { return ["scope": "app", "reason": "selector_host_evaluation"] }
+                if !plan.nativeFields.isDisjoint(with: ["visible", "clickable"]) {
+                    return ["scope": "app", "reason": "selector_visibility_dependency"]
                 }
             }
             let bindings = try scrollBindingIndices(tree, nodes: nodes)
             guard bindings.count == 1, let region = bindings.first, request.action.until != nil else {
-                return ["scope": "app"]
+                return ["scope": "app", "reason": "region_unresolved"]
             }
             var predicates = IndexSet()
             do {
@@ -1620,7 +1633,7 @@ extension NativeExecutor {
             } catch let failure as NativeActFailureError where failure.code == "TARGET_FACT_UNAVAILABLE" {
                 // The standard domain cannot decide this selector. Choose its
                 // complete acquisition before requesting any scoped V source.
-                return ["scope": "app"]
+                return ["scope": "app", "reason": "predicate_unavailable"]
             }
             // Until and optional verification may resolve outside the gesture
             // region. Their complete ancestor visibility must be in this read.
