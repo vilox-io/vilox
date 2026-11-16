@@ -52,28 +52,63 @@ type preparationOSCloseObservation struct {
 }
 
 func createPreparationOSCloseIntent(path string, intent preparationOSCloseIntent) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	err = json.NewEncoder(f).Encode(intent)
-	if err == nil {
-		err = f.Sync()
-	}
-	if err = errors.Join(err, f.Close()); err != nil {
-		return err
-	}
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	return errors.Join(dir.Sync(), dir.Close())
+	return createRunnerReceipt(path, intent)
+}
+
+type preparationOSClosePreflightStage struct {
+	Attempted bool   `json:"attempted"`
+	Complete  bool   `json:"complete"`
+	Error     string `json:"error,omitempty"`
+}
+type preparationOSClosePreflight struct {
+	SourceRequestID      string                                      `json:"sourceRequestId,omitempty"`
+	CaptureID            string                                      `json:"captureId,omitempty"`
+	RunID                string                                      `json:"runId,omitempty"`
+	HoldID               string                                      `json:"holdId,omitempty"`
+	DiagnosticID         string                                      `json:"diagnosticId"`
+	Owner                runnerDiagnosticOwner                       `json:"owner"`
+	Carrier              contracts.Device                            `json:"carrier"`
+	SourceResourceID     string                                      `json:"sourceResourceId"`
+	ConnectionGeneration string                                      `json:"connectionGeneration"`
+	OriginalBootIdentity string                                      `json:"originalBootIdentity"`
+	OriginalSource       *publicUiTestSession                        `json:"originalSource,omitempty"`
+	Installed            *harmonyInstalledIdentityObservation        `json:"installed,omitempty"`
+	App                  *harmonyPackageProcessesObservation         `json:"app,omitempty"`
+	SDK                  *harmonySDKProcessesObservation             `json:"sdk,omitempty"`
+	ObservedSDK          []uiTestProcess                             `json:"observedSdk,omitempty"`
+	Stages               map[string]preparationOSClosePreflightStage `json:"stages"`
+	Error                string                                      `json:"error,omitempty"`
+	ObservedAt           string                                      `json:"observedAt"`
 }
 
 // This shares the replacement adapter's OS identities, census and durable
 // command receipts. It does not admit a replacement or uninstall the package.
-func (p *Provider) prepareNativeOSClose(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) (preparationOSCloseIntent, error) {
-	var intent preparationOSCloseIntent
+func (p *Provider) prepareNativeOSClose(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) (intent preparationOSCloseIntent, resultErr error) {
+	preflight := preparationOSClosePreflight{DiagnosticID: store.ID("os_preflight"), Owner: diagnosticOwner(r), Carrier: carrier, SourceResourceID: r.PreparationID + ":harmony_native_process", ConnectionGeneration: r.CandidateDevice.ConnectionGeneration, OriginalBootIdentity: providers.BindingString(r, "bootIdentity"), Stages: map[string]preparationOSClosePreflightStage{"original": {}, "installed": {}, "app": {}, "sdk": {}, "sdkIdentity": {}, "hardware": {}}}
+	if authorization, ok := providers.SourceRetirementAuthorizationFrom(ctx); ok {
+		preflight.SourceRequestID, preflight.CaptureID, preflight.RunID, preflight.HoldID = authorization.RequestID, authorization.CaptureID, authorization.RunID, authorization.HoldID
+	}
+	currentStage := "original"
+	defer func() {
+		preflight.ObservedAt = store.Now()
+		if resultErr != nil {
+			preflight.Error = resultErr.Error()
+			stage := preflight.Stages[currentStage]
+			stage.Error = resultErr.Error()
+			preflight.Stages[currentStage] = stage
+		}
+		body, marshalErr := json.Marshal(preflight)
+		if marshalErr != nil {
+			resultErr = errors.Join(resultErr, marshalErr)
+			return
+		}
+		writeErr := createRunnerReceipt(filepath.Join(p.runnerDiagnosticDir(r), preflight.DiagnosticID+".json"), preflight)
+		if resultErr != nil || writeErr != nil {
+			resultErr = &providers.CaptureSourceDiagnosticError{Cause: errors.Join(resultErr, writeErr), Diagnostic: providers.PreparationDiagnostic{Kind: "harmony-os-close-preflight", Bytes: body, Metadata: map[string]string{"diagnosticId": preflight.DiagnosticID, "preparationId": r.PreparationID, "deviceId": r.DeviceID, "processKey": providers.ProcessKey(r)}}}
+		}
+	}()
+	currentStage = "original"
+	preflight.Stages["original"] = preparationOSClosePreflightStage{Attempted: true}
 	saved, exists := r.BindingProof["harmonyPublicSession"]
 	if !exists {
 		return intent, errors.New("HARMONY_OS_CLOSE_ORIGINAL_SOURCE_REQUIRED")
@@ -83,21 +118,46 @@ func (p *Provider) prepareNativeOSClose(ctx context.Context, r contracts.Prepara
 	if err != nil || contracts.DecodeJSON(raw, &original) != nil || original.AppPID < 1 || original.AppStart == "" || original.PID < 1 || original.Start == "" || original.Arguments == "" || original.Token == "" {
 		return intent, errors.New("HARMONY_OS_CLOSE_ORIGINAL_SOURCE_REQUIRED")
 	}
+	preflight.OriginalSource = &original
 	boot := providers.BindingString(r, "bootIdentity")
 	if !validBootIdentity(boot) || r.CandidateDevice.BootIdentity != boot {
 		return intent, errors.New("HARMONY_NATIVE_SOURCE_BOOT_UNCONFIRMED")
 	}
-	facts, user, err := p.replacementInstalledIdentity(ctx, carrier)
+	preflight.Stages["original"] = preparationOSClosePreflightStage{Attempted: true, Complete: true}
+	currentStage = "installed"
+	preflight.Stages["installed"] = preparationOSClosePreflightStage{Attempted: true}
+	installed, err := p.observeReplacementInstalledIdentity(ctx, carrier)
+	preflight.Installed = &installed
 	if err != nil {
 		return intent, err
 	}
+	facts, user := *installed.Facts, *installed.UserID
 	if strconv.Itoa(facts.UID) != original.AppUID {
 		return intent, errors.New("HARMONY_OS_CLOSE_PACKAGE_OWNER_CHANGED")
 	}
-	processes, err := p.replacementPackageProcesses(ctx, carrier, facts.UID)
-	if err != nil {
-		return intent, err
+	preflight.Stages["installed"] = preparationOSClosePreflightStage{Attempted: true, Complete: true}
+	// Both censuses are read-only and independently retained after package UID
+	// qualification. Preserve the original App error priority while retaining
+	// the SDK facts needed to inspect a changed current incarnation.
+	app, appErr := p.observeReplacementPackageProcesses(ctx, carrier, facts.UID)
+	preflight.App = &app
+	appStage := preparationOSClosePreflightStage{Attempted: true, Complete: appErr == nil}
+	if appErr != nil {
+		appStage.Error = appErr.Error()
 	}
+	preflight.Stages["app"] = appStage
+	sdkObservation, sdkErr := p.observeReplacementSDKProcesses(ctx, carrier, facts.UID)
+	preflight.SDK = &sdkObservation
+	sdkStage := preparationOSClosePreflightStage{Attempted: true, Complete: sdkErr == nil}
+	if sdkErr != nil {
+		sdkStage.Error = sdkErr.Error()
+	}
+	preflight.Stages["sdk"] = sdkStage
+	currentStage = "app"
+	if appErr != nil {
+		return intent, appErr
+	}
+	processes := app.Processes
 	if len(processes) != 0 {
 		matched := false
 		for _, process := range processes {
@@ -109,10 +169,13 @@ func (p *Provider) prepareNativeOSClose(ctx context.Context, r contracts.Prepara
 			return intent, errors.New("HARMONY_OS_CLOSE_APP_SOURCE_CHANGED")
 		}
 	}
-	sdk, err := p.replacementSDKProcesses(ctx, carrier, facts.UID)
-	if err != nil {
-		return intent, err
+	currentStage = "sdk"
+	if sdkErr != nil {
+		return intent, sdkErr
 	}
+	sdk := sdkObservation.Processes
+	currentStage = "sdkIdentity"
+	preflight.Stages["sdkIdentity"] = preparationOSClosePreflightStage{Attempted: true}
 	for _, process := range sdk {
 		if process.PID != original.PID || process.Start != original.Start || process.Token != original.Token {
 			return intent, errors.New("HARMONY_OS_CLOSE_SDK_SOURCE_CHANGED")
@@ -121,11 +184,13 @@ func (p *Provider) prepareNativeOSClose(ctx context.Context, r contracts.Prepara
 		if err != nil {
 			return intent, err
 		}
+		preflight.ObservedSDK = append(preflight.ObservedSDK, identity)
 		if identity.Start != original.Start || identity.Arguments != original.Arguments {
 			return intent, errors.New("HARMONY_OS_CLOSE_SDK_SOURCE_CHANGED")
 		}
 		intent.ObservedSDK = &identity
 	}
+	preflight.Stages["sdkIdentity"] = preparationOSClosePreflightStage{Attempted: true, Complete: true}
 	facts.PackageProcesses, facts.ProcessInventoryComplete = processes, true
 	facts.SDKProcesses, facts.SDKInventoryComplete = sdk, true
 	observedSDK := intent.ObservedSDK
@@ -138,7 +203,13 @@ func (p *Provider) prepareNativeOSClose(ctx context.Context, r contracts.Prepara
 		Scope:        providers.ExecutorReplacementScope{Device: carrier, PreparationID: r.PreparationID, Hardware: carrier.PlatformIdentityRef, UserID: user, TransportID: carrier.DebugTarget, PackageID: "dev.vilox.mobile", Harmony: &facts},
 		StopRequired: len(processes) != 0,
 	}
-	return intent, p.verifyDeviceIdentity(ctx, carrier)
+	currentStage = "hardware"
+	preflight.Stages["hardware"] = preparationOSClosePreflightStage{Attempted: true}
+	resultErr = p.verifyDeviceIdentity(ctx, carrier)
+	if resultErr == nil {
+		preflight.Stages["hardware"] = preparationOSClosePreflightStage{Attempted: true, Complete: true}
+	}
+	return intent, resultErr
 }
 
 func validatePreparationOSCloseIntent(r contracts.PreparationRecord, carrier contracts.Device, intent preparationOSCloseIntent) error {

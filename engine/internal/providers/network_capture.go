@@ -183,6 +183,16 @@ type SourceTerminationReceipt struct {
 	IOSPacketTunnel     *contracts.IOSPacketTunnelSourceFacts `json:"iosPacketTunnel,omitempty"`
 }
 
+// CaptureSourceDiagnosticError carries a private observation from a failed
+// source operation. It preserves the original error and grants no closure proof.
+type CaptureSourceDiagnosticError struct {
+	Cause      error
+	Diagnostic PreparationDiagnostic
+}
+
+func (e *CaptureSourceDiagnosticError) Error() string { return e.Cause.Error() }
+func (e *CaptureSourceDiagnosticError) Unwrap() error { return e.Cause }
+
 // Harmony OS retirement is independent of a native generation tombstone.
 // BootIdentity in the outer receipt identifies the original source, not a fresh
 // boot observation. A current cleanup controller must measure boot before fence.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
@@ -46,6 +47,27 @@ func (p *Provider) runnerDiagnosticDir(r contracts.PreparationRecord) string {
 }
 
 // Match the preparation diagnostic receipt/checkpoint used by the iOS runner.
+// Exclusive creation keeps each observed preflight independent. It is never
+// a mutable stop intent or a replacement for an earlier diagnostic.
+func createRunnerReceipt(path string, value any) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	err = json.NewEncoder(f).Encode(value)
+	if err == nil {
+		err = f.Sync()
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
+}
+
 func writeRunnerReceipt(path string, value any) error {
 	raw, err := json.Marshal(value)
 	if err != nil {
@@ -190,6 +212,27 @@ func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contract
 				result.Items = append(result.Items, providers.PreparationDiagnostic{Kind: "harmony-runner-" + stream, Bytes: raw, Metadata: metadata})
 			}
 		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return result, err
+	}
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), "os_preflight_") || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		body, readErr := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if readErr != nil {
+			return result, readErr
+		}
+		var preflight preparationOSClosePreflight
+		if err = contracts.DecodeJSON(body, &preflight); err != nil {
+			return result, err
+		}
+		if preflight.Owner != owner || entry.Name() != preflight.DiagnosticID+".json" {
+			return result, errors.New("HARMONY_OS_CLOSE_OWNER_CHANGED")
+		}
+		result.Items = append(result.Items, providers.PreparationDiagnostic{Kind: "harmony-os-close-preflight", Bytes: body, Metadata: metadata})
 	}
 	// Archive the actual OS retirement records through the existing evidence
 	// checkpoint before private_material removes their original directory.
