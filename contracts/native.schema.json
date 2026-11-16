@@ -464,6 +464,28 @@
       ],
       "additionalProperties": false
     },
+    "NativePreparationDisposeRequest": {
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "preparationId": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 200 }
+      },
+      "required": ["deviceId", "preparationId", "sessionId"],
+      "additionalProperties": false
+    },
+    "NativePreparationDisposeResult": {
+      "type": "object",
+      "description": "Receipt that the exact preparation dispose request was accepted. This does not prove resource closure.",
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "preparationId": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "state": { "type": "string", "enum": ["accepted"] }
+      },
+      "required": ["deviceId", "preparationId", "sessionId", "state"],
+      "additionalProperties": false
+    },
     "NativeQualificationError": {
       "type": "object",
       "properties": {
@@ -1722,6 +1744,38 @@
         }
       ]
     },
+    "NativeActInputDiagnostics": {
+      "type": "object",
+      "description": "Actual last InputSequence FSM snapshot after its original cleanup. Omitted when no InputSequence result was observed; counters include accepted cleanup events and never infer admission from an error code.",
+      "properties": {
+        "mutationsStarted": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+        "acceptedEvents": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+        "contactOpen": { "type": "boolean" },
+        "keysOpen": { "type": "boolean" },
+        "completedTouchContacts": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+        "cleanupConfirmed": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["completed", "failed", "interrupted", "rejected"] },
+        "code": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[A-Z][A-Z0-9_]*$" },
+        "effect": { "type": "string", "enum": ["not_applied", "applied", "unknown"] }
+      },
+      "required": ["mutationsStarted", "acceptedEvents", "contactOpen", "keysOpen", "completedTouchContacts", "cleanupConfirmed", "status", "code", "effect"],
+      "additionalProperties": false
+    },
+    "NativeActDiagnostics": {
+      "type": "object",
+      "description": "Bounded native action facts only. Missing exception/preflight/InputSequence facts remain absent; no entered text, request bodies or exception messages.",
+      "properties": {
+        "phase": { "type": "string", "enum": ["resolve", "wait", "act", "verify", "capture"] },
+        "failureOrigin": { "type": "string", "enum": ["native_act", "scroll_cycle_check", "scroll_cycle_input", "scroll_cycle_input_down_guard", "input", "input_down_guard"] },
+        "exceptionType": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Observed exception class name, bounded to its first 200 characters; never an exception message." },
+        "preflightCode": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[A-Z][A-Z0-9_]*$", "description": "Only the code of an actually caught NativePreflight.Rejected." },
+        "scrollInputAttempts": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "scrollInputsCompleted": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "lastInput": { "$ref": "#/$defs/NativeActInputDiagnostics" }
+      },
+      "required": ["phase", "scrollInputAttempts", "scrollInputsCompleted"],
+      "additionalProperties": false
+    },
     "NativeActResult": {
       "type": "object",
       "properties": {
@@ -1761,6 +1815,9 @@
         },
         "after": {
           "$ref": "#/$defs/NativeActAfter"
+        },
+        "diagnostics": {
+          "$ref": "#/$defs/NativeActDiagnostics"
         }
       },
       "required": [

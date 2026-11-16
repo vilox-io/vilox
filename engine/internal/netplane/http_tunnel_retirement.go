@@ -442,10 +442,41 @@ func (c *retiringTunnelHTTPConn) http1HandlerStarted(request *http.Request) *htt
 func (c *retiringTunnelHTTPConn) snapshotHTTP1Checkpoint() (*http1CheckpointSnapshot, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closing || c.http1 == nil || c.http1Upgraded || c.result.httpHijackCompleted || c.http2 != nil {
-		return nil, errors.New("HTTP1_CHECKPOINT_OWNER_UNAVAILABLE")
+	if err := c.http1CheckpointOwnerError(); err != nil {
+		return nil, err
 	}
 	return c.http1.checkpointSnapshot(), nil
+}
+
+// Caller holds mu. These are live-prefix checks, not the terminal finish path.
+func (c *retiringTunnelHTTPConn) http1CheckpointOwnerError() error {
+	if c.closing || c.localCloseStarted || c.ctx.Err() != nil || c.http1 == nil || c.http1Upgraded || c.httpHijacking || c.result.httpHijackCompleted || c.http2 != nil {
+		return errors.New("HTTP1_CHECKPOINT_OWNER_UNAVAILABLE")
+	}
+	if err := errors.Join(c.result.applicationReadErr, c.http1ReadAbortErr, c.httpHijackReadErr); err != nil {
+		return errors.Join(errors.New("HTTP1_CHECKPOINT_READ_ERROR"), err)
+	}
+	return nil
+}
+
+func (c *retiringTunnelHTTPConn) revalidateHTTP1Checkpoint(prefix *http1RequestPrefixFacts, tickets []*requestAdmissionTicket, domainID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.http1CheckpointOwnerError(); err != nil {
+		return err
+	}
+	h := c.http1
+	if h.domainID != domainID || h.failure != "" || h.bytes != prefix.ClientBytes || int64(h.prefix.Len()) != h.bytes ||
+		hex.EncodeToString(h.digest.Sum(nil)) != prefix.ClientSHA256 || h.admitted != prefix.AdmittedRequests ||
+		hex.EncodeToString(h.acknowledgments.Sum(nil)) != prefix.AcknowledgedSHA256 || len(h.admissionTickets) != len(tickets) {
+		return errors.New("HTTP1_CHECKPOINT_FRONTIER_CHANGED")
+	}
+	for i, ticket := range tickets {
+		if h.admissionTickets[i] != ticket {
+			return errors.New("HTTP1_CHECKPOINT_ADMISSION_CHANGED")
+		}
+	}
+	return nil
 }
 
 func (c *retiringTunnelHTTPConn) http1CheckpointAdmissions() (*http1RequestPrefixFacts, []store.NetworkRequestAdmission, []*requestAdmissionTicket, error) {

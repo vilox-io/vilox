@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
 )
 
@@ -28,12 +29,31 @@ func awaitInputCheckpointPublications(ctx context.Context, input liveInputCheckp
 	return publications, nil
 }
 
+// Each capture frontend supplies its current recording contract. Host capture
+// requires both finite-prefix/release proofs; native VPN and host-route capture
+// retain their own request-coverage producers. Proof presence is never used to
+// select an older recording format.
+func (n *Netplane) requestClosedRecordingCoverage(ctx context.Context, workspace string, recording attemptRecording, knowledge int64, plan *rulePlan) (requestCoverage, error) {
+	var binding contracts.Binding
+	if _, err := n.DB.GetInWorkspace(ctx, "binding", recording.BindingID, workspace, &binding); err != nil {
+		return requestCoverage{}, err
+	}
+	session, err := captureCurrentSession(ctx, n, workspace, binding.SessionID)
+	if err != nil {
+		return requestCoverage{}, err
+	}
+	if isHostCapture(session) {
+		return n.requestRecordingWindowCoverage(ctx, workspace, recording, knowledge, plan)
+	}
+	return n.requestCaptureWindowCoverage(ctx, workspace, recording.BindingID, recording.AfterSeq, *recording.ThroughSeq, knowledge, plan)
+}
+
 // All input owners must already have acknowledged and their original tickets
 // settled before this call. Reacquire the ordinary admission fence only for
 // the guarded publication: waiting for tickets with it held would deadlock the
 // original forward handlers. IO owners must be released by the coordinator
 // after this actual receipt and before it waits for matching responses.
-func (n *Netplane) commitAttemptRecordingCheckpoint(ctx context.Context, workspace string, boundary store.NetworkRecordingBoundary, proof store.NetworkRecordingBoundaryProof) (store.NetworkRecordingBoundaryReceipt, func(), error) {
+func (n *Netplane) commitAttemptRecordingCheckpoint(ctx context.Context, workspace string, boundary store.NetworkRecordingBoundary, proof store.NetworkRecordingBoundaryProof, sourceGuards []store.Doc) (store.NetworkRecordingBoundaryReceipt, func(), error) {
 	var zero store.NetworkRecordingBoundaryReceipt
 	if proof.WorkspaceID != workspace || proof.Phase != boundary.Phase || proof.CheckpointID != boundary.CheckpointID || proof.BindingID != boundary.Recording.BindingID || proof.RecordingID != boundary.Recording.RecordingID {
 		return zero, nil, errors.New("NETWORK_CHECKPOINT_RECORDING_OWNER_CHANGED")
@@ -46,7 +66,7 @@ func (n *Netplane) commitAttemptRecordingCheckpoint(ctx context.Context, workspa
 	if proof.AttemptID != binding.Info.AttemptID || proof.SessionID != binding.Info.SessionID {
 		return zero, nil, errors.New("NETWORK_CHECKPOINT_RECORDING_OWNER_CHANGED")
 	}
-	receipt, release, err := n.Evidence.PutNetworkRecordingBoundaryPinned(ctx, workspace, boundary, proof, guards)
+	receipt, release, err := n.Evidence.PutNetworkRecordingBoundaryPinned(ctx, workspace, boundary, proof, append(guards, sourceGuards...))
 	if err != nil {
 		return zero, nil, err
 	}

@@ -455,6 +455,7 @@ func (n *Netplane) serveHostRouteHTTP(l *listener, c *boundConn, route contracts
 		c.recordSourceFailure(err)
 		return
 	}
+	c.registerLiveInputOwner(t)
 	t.upstreamAddress = route.HostAddress
 	if tlsConfig != nil {
 		config := t.transport.TLSClientConfig.Clone()

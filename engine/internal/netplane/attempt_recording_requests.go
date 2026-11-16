@@ -154,7 +154,7 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 		if err != nil {
 			return nil, err
 		}
-		coverage, err := n.requestCaptureWindowCoverage(read, workspace, bindingID, recording.AfterSeq, *recording.ThroughSeq, knowledgeThrough, original)
+		coverage, err := n.requestClosedRecordingCoverage(read, workspace, recording, knowledgeThrough, original)
 		if err != nil {
 			return nil, err
 		}

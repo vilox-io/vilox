@@ -170,6 +170,15 @@ export interface NativeActCandidate {
   class?: string;
   nodeRef?: string;
 }
+export interface NativeActDiagnostics {
+  phase: string;
+  failureOrigin?: string;
+  exceptionType?: string;
+  preflightCode?: string;
+  scrollInputAttempts: number;
+  scrollInputsCompleted: number;
+  lastInput?: NativeActInputDiagnostics;
+}
 export interface NativeActDiffEntry {
   change: string;
   nodeRef: string;
@@ -179,6 +188,17 @@ export interface NativeActDiffEntry {
   bounds?: Array<number>;
 }
 export type NativeActFailure = string;
+export interface NativeActInputDiagnostics {
+  mutationsStarted: number;
+  acceptedEvents: number;
+  contactOpen: boolean;
+  keysOpen: boolean;
+  completedTouchContacts: number;
+  cleanupConfirmed: boolean;
+  status: string;
+  code: string;
+  effect: string;
+}
 export interface NativeActQuery {
   sessionId: string;
   actionId: string;
@@ -210,6 +230,7 @@ export interface NativeActResult {
   candidates?: Array<NativeActCandidate>;
   timing: NativeActTiming;
   after?: NativeActAfter;
+  diagnostics?: NativeActDiagnostics;
 }
 export interface NativeActSupport {
   actions: Array<string>;
@@ -516,6 +537,17 @@ export interface NativeObservationRequest {
   fields?: Array<string>;
   sessionId: string;
   projection: ObservationProjection;
+}
+export interface NativePreparationDisposeRequest {
+  deviceId: string;
+  preparationId: string;
+  sessionId: string;
+}
+export interface NativePreparationDisposeResult {
+  deviceId: string;
+  preparationId: string;
+  sessionId: string;
+  state: string;
 }
 export interface NativeQualificationError {
   method: string;

@@ -1,0 +1,372 @@
+package netplane
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
+	"dev.vilox/engine/internal/proxyroute/iossimcapture"
+)
+
+// Native termination describes the original callback lifecycle only. In
+// particular, Terminal may retain read_error, local_cancel or unfinished; it
+// does not assert that TLS, an HTTP request, or its capture is complete.
+type hostRecordingNativeSource struct {
+	ConnectionID, ReservationID   string
+	SourceEpoch, AdmissionOrdinal uint64
+	Selected, Connected, Closed   hostCaptureTCPEventRef
+	Current                       *hostCaptureCheckpointSource
+	Terminal                      *hostCaptureTCPTerminal
+	EvidenceRefs                  []string
+}
+
+type hostRecordingNativeBirth struct {
+	reservation string
+	epoch       uint64
+	ordinal     uint64
+	sequence    uint64
+}
+
+func hostRecordingBirth(event iossimcapture.Event) (hostRecordingNativeBirth, error) {
+	reservation, err := nativeCheckpointString(event, "reservationID")
+	if err != nil {
+		return hostRecordingNativeBirth{}, err
+	}
+	epoch, err := nativeCheckpointUint(event, "sourceEpoch")
+	if err != nil {
+		return hostRecordingNativeBirth{}, err
+	}
+	ordinal, err := nativeCheckpointUint(event, "admissionOrdinal")
+	if err != nil {
+		return hostRecordingNativeBirth{}, err
+	}
+	if reservation == "" || epoch == 0 || ordinal == 0 {
+		return hostRecordingNativeBirth{}, errors.New("HOST_RECORDING_NATIVE_BIRTH_MISSING")
+	}
+	return hostRecordingNativeBirth{reservation: reservation, epoch: epoch, ordinal: ordinal, sequence: event.Sequence}, nil
+}
+
+func (b hostRecordingNativeBirth) matches(other hostRecordingNativeBirth) bool {
+	return b.reservation == other.reservation && b.epoch == other.epoch && b.ordinal == other.ordinal
+}
+
+// The caller owns the recording boundary and must check native held status
+// again before publishing it. This reader takes no IPC/control action: its
+// current view is the supplied held receipt plus the locked original cursor.
+func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, cut hostCaptureCheckpointReceipt) ([]hostRecordingNativeSource, error) {
+	unlock := n.lockHostCapture(s.Capture.Facts.HostCaptureID)
+	defer unlock()
+	r, err := n.hostCaptureCheckpointRecordLocked(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	cursor := r.SourceCursor
+	if len(cursor.TCPConnections) > recordingCheckpointSourceLimit || len(cut.Sources) > recordingCheckpointSourceLimit {
+		return nil, errors.New("HOST_RECORDING_NATIVE_SOURCE_INVENTORY_CAPACITY")
+	}
+	if cut.WorkspaceID != r.WorkspaceID || cut.CaptureID != r.ID || cut.SessionID != r.SessionID || cut.DeviceID != r.DeviceID || cut.Generation != r.Configuration.Generation ||
+		cut.SourceOperationID != r.SourceOperationID || cut.SourceCursorID != hostCaptureCursorID(&r) || cut.JournalID != cursor.JournalID || cut.BuildIdentity != r.Component.Identity || cut.Registry != r.Registry ||
+		cursor.BuildIdentity != r.Component.Identity || cursor.LostEvents || r.LostEvents || cursor.After < cut.SealSequence || cut.CutEpoch == 0 || cut.NextEpoch != cut.CutEpoch+1 || cut.MarkerOrdinal == 0 ||
+		cut.HistoryThrough >= cut.Started.Sequence || cut.HistoryThrough+1 != cut.Started.Sequence || cut.Started.Sequence >= cut.SealSequence || cut.SealSequence != cut.Sealed.Sequence ||
+		cut.ReleaseState != "held" || cut.Released.EventID != "" || len(cut.SourceReleases) != 0 || r.Pending != "" {
+		return nil, errors.New("HOST_RECORDING_NATIVE_CUT_OWNER_OR_HOLD_CHANGED")
+	}
+	if err = hostCaptureStatusOwner(r, cut.CurrentStatus); err != nil {
+		return nil, err
+	}
+	status := cut.CurrentStatus.Checkpoint
+	if status == nil || status.Contract != iossimcapture.CheckpointContract || status.CheckpointID != cut.CheckpointID || status.CheckpointState != "producer_ready" || status.ReleaseState != "held" || status.CutEpoch != cut.CutEpoch || status.NextEpoch != cut.NextEpoch ||
+		status.MarkerOrdinal != cut.MarkerOrdinal || status.SealSequence != cut.SealSequence || status.DeadlineMonotonicNanos != cut.DeadlineMonotonicNanos || status.RosterSHA256 != cut.RosterSHA256 || status.ProducerReceiptSHA256 != cut.ProducerReceiptSHA256 || status.SourceCount != uint64(len(cut.Sources)) ||
+		cut.CurrentStatus.BuildIdentity != r.Component.Identity || !cut.CurrentStatus.EntryPresent || cut.CurrentStatus.EntryState != "active" || !cut.CurrentStatus.Enabled || cut.CurrentStatus.Status != 3 {
+		return nil, errors.New("HOST_RECORDING_NATIVE_HELD_RECEIPT_REQUIRED")
+	}
+	binding, err := n.hostCaptureBirthBinding(ctx, &r)
+	if err != nil {
+		return nil, err
+	}
+	if binding.BindingID != cut.BindingID || binding.Revision != cut.RulesGeneration {
+		return nil, errors.New("HOST_RECORDING_NATIVE_BIRTH_BINDING_CHANGED")
+	}
+	add, err := n.hostCaptureOriginalAddReceipt(&r)
+	if err != nil {
+		return nil, err
+	}
+	if captureHash(add) != captureHash(cut.SourceOperation) {
+		return nil, errors.New("HOST_RECORDING_NATIVE_ORIGINAL_ADD_CHANGED")
+	}
+	var begin hostCaptureCheckpointControlReceipt
+	if _, err = n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", hostCaptureCheckpointOperationID(&r, cut.CheckpointID, "checkpoint-begin"), r.WorkspaceID, &begin); err != nil {
+		return nil, err
+	}
+	if err = validateHostCaptureCheckpointControl(r, begin); err != nil {
+		return nil, err
+	}
+	if begin.Outcome != "completed" || captureHash(begin) != captureHash(cut.Begin) {
+		return nil, errors.New("HOST_RECORDING_NATIVE_ORIGINAL_BEGIN_CHANGED")
+	}
+	roster, err := n.hostRecordingNativeRoster(ctx, &r, cut)
+	if err != nil {
+		return nil, err
+	}
+	// Reprove pending read/send ownership and the precise marker-time native
+	// roster from the raw journal, independently of the cursor's TCP index.
+	proof := cut
+	proof.EvidenceRefs = append([]string(nil), cut.EvidenceRefs...)
+	if err = n.verifyHostCaptureCheckpointHistory(ctx, &r, &proof); err != nil {
+		return nil, err
+	}
+	selected, err := n.hostRecordingNativeSelected(ctx, &r, cut)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]hostRecordingNativeSource, 0, len(selected))
+	seen := make(map[string]bool, len(roster))
+	for connectionID, event := range selected {
+		birth, err := hostRecordingBirth(event)
+		if err != nil {
+			return nil, err
+		}
+		precut := birth.epoch <= cut.CutEpoch && birth.ordinal < cut.MarkerOrdinal
+		future := birth.epoch >= cut.NextEpoch && birth.ordinal > cut.MarkerOrdinal
+		if !precut && !future || precut && event.Sequence > cut.SealSequence || future && event.Sequence <= cut.HistoryThrough {
+			return nil, errors.New("HOST_RECORDING_NATIVE_ADMISSION_CUT_CONTRADICTION")
+		}
+		if future {
+			continue // positively identified next-epoch admission, not an ID heuristic
+		}
+		refs := cursor.TCPConnections[connectionID]
+		entry := hostRecordingNativeSource{ConnectionID: connectionID, ReservationID: birth.reservation, SourceEpoch: birth.epoch, AdmissionOrdinal: birth.ordinal,
+			Selected: refs.Selected, Connected: refs.Connected, Closed: refs.Closed}
+		for _, ref := range []hostCaptureTCPEventRef{refs.Selected, refs.Connected, refs.Closed} {
+			if ref.EvidenceID != "" {
+				entry.EvidenceRefs = append(entry.EvidenceRefs, ref.EvidenceID)
+			}
+		}
+		if source, ok := roster[connectionID]; ok {
+			if source.ReservationID != birth.reservation || source.SourceEpoch != birth.epoch || source.AdmissionOrdinal != birth.ordinal || source.Selected != refs.Selected || source.Connected != refs.Connected || refs.Closed.EventID != "" {
+				return nil, errors.New("HOST_RECORDING_NATIVE_HELD_SOURCE_CHANGED")
+			}
+			entry.Current = &source
+			entry.EvidenceRefs = append(entry.EvidenceRefs, source.Marker.EvidenceID, source.Settled.EvidenceID)
+			seen[connectionID] = true
+		} else {
+			// Only a real joined callback terminal before the marker can explain
+			// absence from its roster. Disappearance or sourceState cannot.
+			if refs.Connected.EventID == "" || refs.Closed.EventID == "" || refs.Selected.Sequence >= refs.Connected.Sequence || refs.Connected.Sequence >= refs.Closed.Sequence || refs.Closed.Sequence > cut.HistoryThrough {
+				return nil, errors.New("HOST_RECORDING_NATIVE_ORIGINAL_TERMINAL_REQUIRED")
+			}
+			connected, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, &r, cursor.JournalID, refs.Connected)
+			if err != nil {
+				return nil, err
+			}
+			closed, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, &r, cursor.JournalID, refs.Closed)
+			if err != nil {
+				return nil, err
+			}
+			terminal, err := decodeHostCaptureTCPTerminal(r, *cursor, binding, connectionID, event, connected, closed)
+			if err != nil {
+				return nil, err
+			}
+			if !terminal.CallbacksJoined || terminal.LostEvents {
+				return nil, errors.New("HOST_RECORDING_NATIVE_CALLBACK_TERMINAL_UNCONFIRMED")
+			}
+			entry.Terminal = terminal
+		}
+		sort.Strings(entry.EvidenceRefs)
+		entry.EvidenceRefs = slices.Compact(entry.EvidenceRefs)
+		result = append(result, entry)
+	}
+	if len(seen) != len(roster) {
+		return nil, errors.New("HOST_RECORDING_NATIVE_ROSTER_BIRTH_MISSING")
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].AdmissionOrdinal < result[j].AdmissionOrdinal })
+	return result, nil
+}
+
+func (n *Netplane) hostRecordingNativeRoster(ctx context.Context, r *hostCaptureRecord, cut hostCaptureCheckpointReceipt) (map[string]hostCaptureCheckpointSource, error) {
+	refs, ok := r.SourceCursor.Checkpoints[cut.CheckpointID]
+	if !ok || refs.Started != cut.Started || refs.Sealed != cut.Sealed || refs.Released.EventID != "" || len(refs.SourceReleases) != 0 || len(refs.Roster) != len(cut.Sources) || len(refs.Sources) != len(cut.Sources) {
+		return nil, errors.New("HOST_RECORDING_NATIVE_SEAL_INDEX_CHANGED")
+	}
+	started, err := n.loadHostCaptureCheckpointEvent(ctx, r, cut.Started, cut.CheckpointID, "checkpoint_started")
+	if err != nil {
+		return nil, err
+	}
+	sealed, err := n.loadHostCaptureCheckpointEvent(ctx, r, cut.Sealed, cut.CheckpointID, "checkpoint_sealed")
+	if err != nil {
+		return nil, err
+	}
+	for key, expected := range map[string]uint64{"cutEpoch": cut.CutEpoch, "nextEpoch": cut.NextEpoch, "markerOrdinal": cut.MarkerOrdinal, "journalHistoryThrough": cut.HistoryThrough, "deadlineMonotonicNanos": cut.DeadlineMonotonicNanos} {
+		for _, event := range []iossimcapture.Event{started, sealed} {
+			value, err := nativeCheckpointUint(event, key)
+			if err != nil || value != expected {
+				return nil, fmt.Errorf("HOST_RECORDING_NATIVE_SEAL_FIELD_CHANGED:%s", key)
+			}
+		}
+	}
+	count, err := nativeCheckpointUint(sealed, "sourceCount")
+	if err != nil || count != uint64(len(cut.Sources)) {
+		return nil, errors.New("HOST_RECORDING_NATIVE_SEAL_COUNT_CHANGED")
+	}
+	markers := append([]hostCaptureTCPEventRef(nil), refs.Roster...)
+	settled := append([]hostCaptureTCPEventRef(nil), refs.Sources...)
+	sort.Slice(markers, func(i, j int) bool { return markers[i].Sequence < markers[j].Sequence })
+	sort.Slice(settled, func(i, j int) bool { return settled[i].Sequence < settled[j].Sequence })
+	roster := make(map[string]hostCaptureCheckpointSource, len(cut.Sources))
+	reservations := make(map[string]bool, len(cut.Sources))
+	descriptors := make([]map[string]any, 0, len(cut.Sources))
+	var previous uint64
+	for i, original := range cut.Sources {
+		source, descriptor, err := n.decodeHostCaptureCheckpointSource(ctx, r, cut.CheckpointID, cut.CutEpoch, cut.MarkerOrdinal, markers[i], settled[i], uint64(i))
+		if err != nil {
+			return nil, err
+		}
+		if source != original || source.AdmissionOrdinal <= previous || reservations[source.ReservationID] || source.Marker.Sequence <= cut.Started.Sequence || source.Settled.Sequence >= cut.SealSequence {
+			return nil, errors.New("HOST_RECORDING_NATIVE_SEALED_ROSTER_CHANGED")
+		}
+		if _, exists := roster[source.ConnectionID]; exists {
+			return nil, errors.New("HOST_RECORDING_NATIVE_SEALED_SOURCE_DUPLICATE")
+		}
+		previous = source.AdmissionOrdinal
+		reservations[source.ReservationID] = true
+		roster[source.ConnectionID] = source
+		descriptors = append(descriptors, descriptor)
+	}
+	raw, err := checkpointCanonical(descriptors)
+	if err != nil {
+		return nil, err
+	}
+	if digest.Hash(raw) != cut.RosterSHA256 || sealed.Data["rosterSha256"] != cut.RosterSHA256 {
+		return nil, errors.New("HOST_RECORDING_NATIVE_ROSTER_HASH_CHANGED")
+	}
+	body := make(map[string]any)
+	for _, key := range []string{"checkpointContract", "checkpointID", "cutEpoch", "nextEpoch", "markerOrdinal", "journalHistoryThrough", "sourceCount", "deadlineMonotonicNanos", "rosterSha256"} {
+		value, ok := sealed.Data[key]
+		if !ok {
+			return nil, errors.New("HOST_RECORDING_NATIVE_SEAL_FIELD_MISSING")
+		}
+		body[key] = value
+	}
+	raw, err = checkpointCanonical(body)
+	if err != nil {
+		return nil, err
+	}
+	if digest.Hash(raw) != cut.ProducerReceiptSHA256 || sealed.Data["producerReceiptSha256"] != cut.ProducerReceiptSHA256 {
+		return nil, errors.New("HOST_RECORDING_NATIVE_SEAL_HASH_CHANGED")
+	}
+	return roster, nil
+}
+
+// Enumerate the entire fixed original cursor, not just its active roster or
+// TCP index. Every lifecycle index entry must point to its actual raw row.
+func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r *hostCaptureRecord, cut hostCaptureCheckpointReceipt) (map[string]iossimcapture.Event, error) {
+	if len(r.SourceCursor.TCPConnections) > recordingCheckpointSourceLimit {
+		return nil, errors.New("HOST_RECORDING_NATIVE_SOURCE_INVENTORY_CAPACITY")
+	}
+	selected := make(map[string]iossimcapture.Event)
+	reserved := make(map[string]hostRecordingNativeBirth)
+	reservations := make(map[string]string)
+	ordinals := make(map[uint64]string)
+	lifecycle := make(map[string]hostCaptureTCPConnectionRefs)
+	var next uint64 = 1
+	for _, page := range r.SourceCursor.SourcePages {
+		if page.First != next || page.Through < page.First || page.Through > r.SourceCursor.After || page.EvidenceID == "" || !validLowerSHA256(page.SHA256) {
+			return nil, errors.New("HOST_RECORDING_NATIVE_HISTORY_PAGE_MISSING")
+		}
+		raw, item, release, err := n.Evidence.ReadOwned(ctx, page.EvidenceID, r.WorkspaceID)
+		if err != nil {
+			return nil, err
+		}
+		var events []iossimcapture.Event
+		decodeErr := contracts.DecodeJSON(raw, &events)
+		release()
+		if decodeErr != nil || item.Kind != hostCaptureSourceEventEvidenceKind || item.Hash != page.SHA256 || digest.Hash(raw) != page.SHA256 || len(events) == 0 || len(events) > 128 || events[0].Sequence != page.First || events[len(events)-1].Sequence != page.Through {
+			return nil, errors.New("HOST_RECORDING_NATIVE_HISTORY_PAGE_CHANGED")
+		}
+		for _, event := range events {
+			if event.Sequence != next || event.Data["sessionID"] != r.SessionID || event.Data["captureID"] != r.ID || event.Data["generation"] != r.Configuration.Generation || event.Data["journalID"] != r.SourceCursor.JournalID ||
+				event.Data["registryID"] != r.Registry.RegistryID || event.Data["registryEpoch"] != r.Registry.RegistryEpoch || event.Data["providerEpoch"] != r.Registry.ProviderEpoch || event.Data["buildIdentity"] != r.Component.Identity ||
+				event.Data["configurationHash"] != iossimcapture.ConfigurationIdentity(r.Configuration) || event.Data["checkpointContract"] != iossimcapture.CheckpointContract {
+				return nil, errors.New("HOST_RECORDING_NATIVE_HISTORY_OWNER_CHANGED")
+			}
+			next++
+			name, _ := event.Data["event"].(string)
+			if name != "source_reserved" && name != "flow_selected" && name != "ingress_connected" && name != "flow_closed" {
+				continue
+			}
+			connectionID, _ := event.Data["connectionID"].(string)
+			if !nativeCaptureConnectionIDValid(connectionID) || event.Data["transport"] != "tcp" {
+				return nil, errors.New("HOST_RECORDING_NATIVE_SOURCE_IDENTITY_MISSING")
+			}
+			birth, err := hostRecordingBirth(event)
+			if err != nil {
+				return nil, err
+			}
+			if name == "source_reserved" {
+				if _, exists := reserved[connectionID]; exists {
+					return nil, errors.New("HOST_RECORDING_NATIVE_RESERVATION_DUPLICATE")
+				}
+				if reservations[birth.reservation] != "" || ordinals[birth.ordinal] != "" {
+					return nil, errors.New("HOST_RECORDING_NATIVE_ADMISSION_DUPLICATE")
+				}
+				if len(reserved) >= recordingCheckpointSourceLimit {
+					return nil, errors.New("HOST_RECORDING_NATIVE_SOURCE_INVENTORY_CAPACITY")
+				}
+				reserved[connectionID], reservations[birth.reservation], ordinals[birth.ordinal] = birth, connectionID, connectionID
+				continue
+			}
+			original, ok := reserved[connectionID]
+			if !ok || !original.matches(birth) || original.sequence >= event.Sequence {
+				return nil, errors.New("HOST_RECORDING_NATIVE_SOURCE_BIRTH_CHANGED")
+			}
+			eventID := fmt.Sprintf("%s:%s:%s:%d", r.ID, r.Configuration.Generation, r.SourceCursor.JournalID, event.Sequence)
+			if err = indexHostCaptureTCPEvent(&hostCaptureSourceCursor{TCPConnections: lifecycle}, connectionID, eventID, event, item); err != nil {
+				return nil, err
+			}
+			if name == "flow_selected" {
+				if err = hostCaptureFlowTarget(r.Configuration, event.Data); err != nil {
+					return nil, err
+				}
+				selected[connectionID] = event
+			}
+		}
+	}
+	if next-1 != r.SourceCursor.After || len(lifecycle) != len(r.SourceCursor.TCPConnections) {
+		return nil, errors.New("HOST_RECORDING_NATIVE_HISTORY_INCOMPLETE")
+	}
+	for connectionID, birth := range reserved {
+		precut := birth.epoch <= cut.CutEpoch && birth.ordinal < cut.MarkerOrdinal
+		future := birth.epoch >= cut.NextEpoch && birth.ordinal > cut.MarkerOrdinal
+		if !precut && !future || precut && birth.sequence > cut.SealSequence || future && birth.sequence <= cut.HistoryThrough {
+			return nil, errors.New("HOST_RECORDING_NATIVE_RESERVATION_CUT_CONTRADICTION")
+		}
+		if _, ok := selected[connectionID]; precut && !ok {
+			// A reservation with no selected carrier cannot be represented by a
+			// TCP terminal. Keep the inventory unresolved, even if identity was
+			// later rejected, rather than erasing that original admission.
+			return nil, fmt.Errorf("HOST_RECORDING_NATIVE_RESERVED_SOURCE_UNRESOLVED:%s", connectionID)
+		}
+	}
+	for connectionID, actual := range lifecycle {
+		if indexed, ok := r.SourceCursor.TCPConnections[connectionID]; !ok || indexed != actual {
+			return nil, errors.New("HOST_RECORDING_NATIVE_LIFECYCLE_INDEX_CHANGED")
+		}
+		if actual.Connected.EventID != "" && actual.Connected.Sequence <= actual.Selected.Sequence ||
+			actual.Closed.EventID != "" && (actual.Closed.Sequence <= actual.Selected.Sequence || actual.Connected.EventID != "" && actual.Closed.Sequence <= actual.Connected.Sequence) {
+			return nil, errors.New("HOST_RECORDING_NATIVE_LIFECYCLE_ORDER_CHANGED")
+		}
+		// Reuse the typed original reader, including the stored event row check.
+		for _, ref := range []hostCaptureTCPEventRef{actual.Selected, actual.Connected, actual.Closed} {
+			if ref.EventID != "" {
+				if _, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, r, r.SourceCursor.JournalID, ref); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	return selected, nil
+}

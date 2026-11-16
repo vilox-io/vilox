@@ -491,6 +491,14 @@ func (n *Netplane) syncAttemptCaptureWindowFacts(ctx context.Context, workspace 
 // Request queries and filtered recordings use their exact original matcher.
 // Unfiltered observations and recordings require the whole HTTP domain.
 func (n *Netplane) syncAttemptCaptureWindowRequestFacts(ctx context.Context, workspace string, binding *runtimeBinding, from, cursor, coverageThrough int64, plan *rulePlan) (wake <-chan struct{}, coverage requestCoverage, hostChanged bool, err error) {
+	return n.syncAttemptCaptureRequestFacts(ctx, workspace, binding, from, cursor, coverageThrough, plan, nil)
+}
+
+func (n *Netplane) syncAttemptRecordingRequestFacts(ctx context.Context, workspace string, binding *runtimeBinding, recording attemptRecording, cursor int64, plan *rulePlan) (wake <-chan struct{}, coverage requestCoverage, hostChanged bool, err error) {
+	return n.syncAttemptCaptureRequestFacts(ctx, workspace, binding, recording.AfterSeq, cursor, *recording.ThroughSeq, plan, &recording)
+}
+
+func (n *Netplane) syncAttemptCaptureRequestFacts(ctx context.Context, workspace string, binding *runtimeBinding, from, cursor, coverageThrough int64, plan *rulePlan, recording *attemptRecording) (wake <-chan struct{}, coverage requestCoverage, hostChanged bool, err error) {
 	if err = n.SyncAttemptCapture(ctx, workspace, binding.Info.BindingID); err != nil {
 		return nil, coverage, false, err
 	}
@@ -520,7 +528,11 @@ func (n *Netplane) syncAttemptCaptureWindowRequestFacts(ctx context.Context, wor
 		if err != nil {
 			return nil, err
 		}
-		coverage, err = n.requestCaptureWindowCoverage(read, workspace, binding.Info.BindingID, from, coverageThrough, through, plan)
+		if recording != nil {
+			coverage, err = n.requestClosedRecordingCoverage(read, workspace, *recording, through, plan)
+		} else {
+			coverage, err = n.requestCaptureWindowCoverage(read, workspace, binding.Info.BindingID, from, coverageThrough, through, plan)
+		}
 		if err != nil {
 			return nil, err
 		}

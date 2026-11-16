@@ -2,7 +2,7 @@ import socket from '@ohos.net.socket';
 import util from '@ohos.util';
 import systemDateTime from '@ohos.systemDateTime';
 import { BusinessError } from '@ohos.base';
-import { NativeCommand, NativeActRequest, NativeActQuery } from '../protocol/Generated';
+import { NativeCommand, NativeActRequest, NativeActQuery, NativePreparationDisposeRequest } from '../protocol/Generated';
 import { CaptureConsentPresenter } from '../networkcapture/CaptureClient';
 import { NativeRuntime } from './NativeRuntime';
 import { ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
@@ -15,7 +15,7 @@ import { NativeReadAbandoned } from './NativeUiTest';
 import { CaptureStatusLifetime, CaptureReadAbandoned } from '../networkcapture/Journal';
 interface ResponseError { code: string; method: string; }
 interface RequestFields { deviceId: string; sessionId: string; projection: string; fields: Array<string>; verifySDK?: boolean; }
-enum RequestStage { Handle = 'HANDLE', Send = 'RESPONSE_SEND' }
+enum RequestStage { Handle = 'HANDLE', Send = 'RESPONSE_SEND', Dispose = 'PREPARATION_DISPOSE' }
 function requestMethod(path: string): string {
   if (path.startsWith('/v2/network-capture/')) {
     const method = path.substring('/v2/network-capture/'.length);
@@ -27,6 +27,7 @@ function requestMethod(path: string): string {
     case '/v2/session/open': return 'session/open';
     case '/v2/session/status': return 'session_status';
     case '/v2/session/stop': return 'session_stop';
+    case '/v2/preparation/dispose': return 'preparation/dispose';
     case '/v2/observe': return 'observe';
     case '/v2/candidate': return 'candidate';
     case '/v2/app-context': return 'app-context';
@@ -38,10 +39,12 @@ function requestMethod(path: string): string {
 }
 export class NativeServer {
   private stopped?: () => void;
+  private stopFailed?: (error: Error) => void;
+  private closed: Promise<void>;
   private captureReadsClosed: boolean = false;
   private connectionSequence: number = 0;
   private captureReadClosers: Set<() => void> = new Set<() => void>();
-  async waitUntilClosed(): Promise<void> { await new Promise<void>((resolve) => { this.stopped = resolve; }); }
+  async waitUntilClosed(): Promise<void> { await this.closed; }
   private server: socket.TCPSocketServer = socket.constructTCPSocketServerInstance();
   private runtime: NativeRuntime;
   private config: Bootstrap;
@@ -51,6 +54,9 @@ export class NativeServer {
   constructor(config: Bootstrap, files: string, schema: string, driver: UiTestBackend,
     output: (message: string) => void, presentConsent: CaptureConsentPresenter) {
     this.config = config;
+    this.closed = new Promise<void>((resolve: () => void, reject: (error: Error) => void) => {
+      this.stopped = resolve; this.stopFailed = reject;
+    });
     this.files = files;
     this.output = output;
     this.validator = new SchemaValidator(schema);
@@ -193,7 +199,8 @@ export class NativeServer {
         sendStarted = false; sendCompleted = false; diagnostic('request_received');
         const pureRead = method === 'observe' || method === 'candidate' || method === 'app-context';
         const captureRead = method === 'network-capture/status' && readLifetime === 'connection';
-        const keep = !connectionClose && !pureRead && !captureRead;
+        const dispose = method === 'preparation/dispose';
+        const keep = !connectionClose && !pureRead && !captureRead && !dispose;
         const current = pureRead && readLifetime === 'connection' ? (): void => {
           if (unavailable) { throw new NativeReadAbandoned(); }
         } : undefined;
@@ -204,6 +211,13 @@ export class NativeServer {
           stage = RequestStage.Send;
           await respond('200 OK', result, keep);
           if (!keep || unavailable) { await close(); }
+          // SDK send completion is not proof that the client received the reply.
+          // A failed write cannot enter final disposal or be replaced by EOF.
+          if (dispose) {
+            stage = RequestStage.Dispose;
+            this.output('VILOX_PREPARATION_DISPOSE ' + this.config.preparationId + ' response_sent');
+            await this.close();
+          }
         }).catch(async (error: Error) => {
           if (error instanceof NativeReadAbandoned || error instanceof CaptureReadAbandoned) { await close(); return; }
           const failedStage = stage;
@@ -247,6 +261,11 @@ export class NativeServer {
     });
   }
   private async handle(path: string, body: string, current?: () => void, captureLifetime?: CaptureStatusLifetime): Promise<Object> {
+    if (path === '/v2/preparation/dispose') {
+      const dispose = JSON.parse(body) as NativePreparationDisposeRequest;
+      this.validator.validate('NativePreparationDisposeRequest', dispose);
+      return this.runtime.prepareDispose(dispose);
+    }
     const readSchema: string | undefined = path === '/v2/observe' ? 'NativeObservationRequest' :
       path === '/v2/candidate' ? 'NativeCandidateRequest' : path === '/v2/app-context' ? 'NativeSessionRequest' : undefined;
     let request: RequestFields;
@@ -305,11 +324,19 @@ export class NativeServer {
     throw new ExecutionAdmissionFailure('NATIVE_METHOD_UNSUPPORTED');
   }
   async close(): Promise<void> {
-    this.captureReadsClosed = true;
-    Array.from(this.captureReadClosers).forEach((listener: () => void): void => { listener(); });
-    await this.server.close();
-    LocalRuntime.record(this.files, 'closed');
-    if (this.stopped) { this.stopped(); }
+    try {
+      this.captureReadsClosed = true;
+      Array.from(this.captureReadClosers).forEach((listener: () => void): void => { listener(); });
+      await this.server.close();
+      this.output('VILOX_PREPARATION_DISPOSE ' + this.config.preparationId + ' listener_closed');
+      await this.runtime.dispose();
+      this.output('VILOX_PREPARATION_DISPOSE ' + this.config.preparationId + ' runtime_disposed');
+      LocalRuntime.record(this.files, 'closed');
+      if (this.stopped) { this.stopped(); }
+    } catch (error) {
+      if (this.stopFailed) { this.stopFailed(error as Error); }
+      throw error as Error;
+    }
   }
 
 }

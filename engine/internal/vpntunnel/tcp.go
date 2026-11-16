@@ -101,6 +101,7 @@ type TCPStreamObserver struct {
 	digest      hash.Hash
 	localClosed bool
 	tracksClose bool
+	changed     chan struct{}
 }
 
 func NewTCPStreamObserver(producer string, tracksClose bool) *TCPStreamObserver {
@@ -112,6 +113,7 @@ func NewTCPStreamObserver(producer string, tracksClose bool) *TCPStreamObserver 
 func (o *TCPStreamObserver) Observe(raw []byte, err error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	defer o.notifyReadLocked()
 	o.facts.ReadBytes += int64(len(raw))
 	_, _ = o.digest.Write(raw)
 	if remaining := TCPStreamPrefixBytes - len(o.facts.Prefix); remaining > 0 {
@@ -132,12 +134,59 @@ func (o *TCPStreamObserver) Observe(raw []byte, err error) {
 func (o *TCPStreamObserver) BeforeLocalClose() {
 	o.mu.Lock()
 	o.localClosed = true
+	o.notifyReadLocked()
 	o.mu.Unlock()
+}
+
+func (o *TCPStreamObserver) notifyReadLocked() {
+	if o.changed != nil {
+		close(o.changed)
+		o.changed = nil
+	}
+}
+
+// AwaitReadPrefix joins only this observer's original Read results. It neither
+// reads the socket nor changes its deadline, and never substitutes a producer's
+// send completion for bytes actually returned to the host reader.
+func (o *TCPStreamObserver) AwaitReadPrefix(ctx context.Context, size int64, sha256 string) (*TCPStreamFacts, error) {
+	for {
+		o.mu.Lock()
+		if o.changed == nil {
+			o.changed = make(chan struct{})
+		}
+		facts := o.snapshotLocked()
+		wake, closed := o.changed, o.localClosed
+		o.mu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return facts, err
+		}
+		if closed || facts.ReadError != "" {
+			return facts, errors.New("TCP_INPUT_CHECKPOINT_SOURCE_ENDED")
+		}
+		if facts.ReadBytes >= size {
+			if facts.ReadBytes != size || facts.ReadSHA256 != sha256 {
+				return facts, errors.New("TCP_INPUT_CHECKPOINT_PREFIX_MISMATCH")
+			}
+			return facts, nil
+		}
+		if facts.ReadEOF {
+			return facts, errors.New("TCP_INPUT_CHECKPOINT_PREFIX_NOT_DELIVERED")
+		}
+		select {
+		case <-ctx.Done():
+			return facts, ctx.Err()
+		case <-wake:
+		}
+	}
 }
 
 func (o *TCPStreamObserver) Snapshot() *TCPStreamFacts {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	return o.snapshotLocked()
+}
+
+func (o *TCPStreamObserver) snapshotLocked() *TCPStreamFacts {
 	facts := o.facts
 	facts.Prefix = bytes.Clone(facts.Prefix)
 	facts.ReadSHA256 = hex.EncodeToString(o.digest.Sum(nil))

@@ -279,7 +279,8 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	shape := map[string]string{
 		"hello": "NativeHello", "session/open": "NativeHello", "session/status": "NativeExecutionStatus",
 		"session/stop": "NativeSessionStopResult", "execute": "NativeExecutionReply",
-		"act": "NativeActResult", "act/query": "NativeActQueryResult",
+		"preparation/dispose": "NativePreparationDisposeResult",
+		"act":                 "NativeActResult", "act/query": "NativeActQueryResult",
 		"candidate": "NativeCandidate", "app-context": "NativeAppContext",
 	}[method]
 	if captureResponse != "" {

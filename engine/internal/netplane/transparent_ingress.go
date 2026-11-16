@@ -585,6 +585,7 @@ func (t *transparentIngress) appendGap(reason string, proof *tlsPreapplicationFa
 }
 
 func (t *transparentIngress) retire(source net.Conn, terminal string, cancelled bool) {
+	defer t.c.unregisterLiveInputOwner(t)
 	if cancelled && terminal == "" {
 		terminal = "tunnel_cancelled"
 	}
@@ -693,6 +694,7 @@ func (n *Netplane) connectStream(l *listener, c *boundConn, w http.ResponseWrite
 		c.recordSourceFailure(err)
 		return
 	}
+	c.registerLiveInputOwner(t)
 	// Only this fresh original carrier owns offset-zero TCP observations.
 	// Nested HTTP CONNECT children retain the native ID but a different layer.
 	t.wire = vpntunnel.NewTCPStreamObserver(tcpHostStreamProducer, false)

@@ -136,7 +136,7 @@ func (s *CheckpointStatus) UnmarshalJSON(data []byte) error {
 			return errors.New("HOST_CAPTURE_CHECKPOINT_SETTLING_INVALID")
 		}
 	case "producer_ready":
-		if value.SourceCount == 0 || value.SealSequence == 0 || value.FailureReason != "" || !checkpointDigestValid(value.RosterSHA256) || !checkpointDigestValid(value.ProducerReceiptSHA256) || value.ReleaseState == "unresolved" || (value.ReleaseState == "released" && !checkpointDigestValid(value.HostCommitReceiptSHA256)) {
+		if value.SealSequence == 0 || value.FailureReason != "" || !checkpointDigestValid(value.RosterSHA256) || !checkpointDigestValid(value.ProducerReceiptSHA256) || value.ReleaseState == "unresolved" || (value.ReleaseState == "released" && !checkpointDigestValid(value.HostCommitReceiptSHA256)) {
 			return errors.New("HOST_CAPTURE_CHECKPOINT_PREFIX_INVALID")
 		}
 	case "incomplete":
