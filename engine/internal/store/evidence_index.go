@@ -90,6 +90,16 @@ END;
 CREATE TRIGGER IF NOT EXISTS recording_evidence_revision_delete AFTER DELETE ON docs WHEN OLD.kind='network_recording' AND OLD.workspace!='' BEGIN
  INSERT INTO evidence_reference_revision VALUES(OLD.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
 END;
+CREATE TRIGGER IF NOT EXISTS host_capture_cursor_evidence_revision_insert AFTER INSERT ON docs WHEN NEW.kind='host_capture_source_cursor' AND NEW.workspace!='' BEGIN
+ INSERT INTO evidence_reference_revision VALUES(NEW.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS host_capture_cursor_evidence_revision_update AFTER UPDATE ON docs WHEN NEW.kind='host_capture_source_cursor' AND NEW.workspace!='' BEGIN
+ INSERT INTO evidence_reference_revision VALUES(NEW.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+ INSERT INTO evidence_reference_revision SELECT OLD.workspace,1 WHERE OLD.workspace!='' AND OLD.workspace!=NEW.workspace ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS host_capture_cursor_evidence_revision_delete AFTER DELETE ON docs WHEN OLD.kind='host_capture_source_cursor' AND OLD.workspace!='' BEGIN
+ INSERT INTO evidence_reference_revision VALUES(OLD.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
+END;
 CREATE TRIGGER IF NOT EXISTS decoder_context_evidence_revision_insert AFTER INSERT ON docs WHEN NEW.kind='network_decoder_context' AND NEW.workspace!='' BEGIN
  INSERT INTO evidence_reference_revision VALUES(NEW.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
 END;

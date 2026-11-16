@@ -9,12 +9,14 @@ import (
 	"strings"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/proxyroute/iossimcapture"
 	"dev.vilox/engine/internal/store"
 )
 
 const (
-	hostCaptureTCPTerminalContract = "mac_app_proxy_tcp_terminal_v1"
+	hostCaptureTCPTerminalContract     = "mac_app_proxy_tcp_terminal_v1"
+	hostCaptureSourceEventEvidenceKind = "host_capture_source_events"
 
 	hostCaptureTCPRequestEOF         = "eof"
 	hostCaptureTCPRequestReadError   = "read_error"
@@ -29,8 +31,11 @@ const (
 // These refs index the original provider journal rows. The rows remain the
 // source of truth; the cursor never duplicates an outcome or byte fact.
 type hostCaptureTCPEventRef struct {
-	Sequence uint64 `json:"sequence"`
-	EventID  string `json:"eventID"`
+	Sequence    uint64 `json:"sequence"`
+	EventID     string `json:"eventID"`
+	EvidenceID  string `json:"evidenceId"`
+	SHA256      string `json:"sha256"`
+	EventSHA256 string `json:"eventSha256"`
 }
 
 type hostCaptureTCPConnectionRefs struct {
@@ -83,7 +88,7 @@ type hostCaptureTCPTerminal struct {
 // checks and adds immutable journal references. Current TCP lifecycle rows
 // must carry the exact contract; old rows are source-invalid rather than a
 // compatibility path. Unrelated or non-TCP events bypass this TCP index.
-func indexHostCaptureTCPEvent(cursor *hostCaptureSourceCursor, connectionID, eventID string, event iossimcapture.Event) error {
+func indexHostCaptureTCPEvent(cursor *hostCaptureSourceCursor, connectionID, eventID string, event iossimcapture.Event, item contracts.EvidenceItem) error {
 	if cursor == nil || !nativeCaptureConnectionIDValid(connectionID) || eventID == "" {
 		return errors.New("HOST_CAPTURE_TCP_EVENT_IDENTITY_INVALID")
 	}
@@ -101,11 +106,18 @@ func indexHostCaptureTCPEvent(cursor *hostCaptureSourceCursor, connectionID, eve
 	if event.Data["tcpTerminalContract"] != hostCaptureTCPTerminalContract {
 		return errors.New("HOST_CAPTURE_TCP_CONTRACT_INVALID")
 	}
+	if item.WorkspaceID == "" || item.Kind != hostCaptureSourceEventEvidenceKind || item.EvidenceID == "" || !validLowerSHA256(item.Hash) {
+		return errors.New("HOST_CAPTURE_TCP_EVENT_EVIDENCE_INVALID")
+	}
+	raw, err := event.MarshalJSON()
+	if err != nil {
+		return err
+	}
 	if cursor.TCPConnections == nil {
 		cursor.TCPConnections = map[string]hostCaptureTCPConnectionRefs{}
 	}
 	refs := cursor.TCPConnections[connectionID]
-	ref := hostCaptureTCPEventRef{Sequence: event.Sequence, EventID: eventID}
+	ref := hostCaptureTCPEventRef{Sequence: event.Sequence, EventID: eventID, EvidenceID: item.EvidenceID, SHA256: item.Hash, EventSHA256: digest.Hash(raw)}
 	switch name {
 	case "flow_selected":
 		if refs.Selected.EventID != "" {
@@ -176,18 +188,71 @@ func (n *Netplane) hostCaptureTCPTerminalForBinding(ctx context.Context, workspa
 }
 
 func (n *Netplane) loadHostCaptureTCPEvent(ctx context.Context, workspace string, record *hostCaptureRecord, journalID string, ref hostCaptureTCPEventRef) (iossimcapture.Event, error) {
-	eventID := fmt.Sprintf("%s:%s:%s:%d", record.ID, record.Configuration.Generation, journalID, ref.Sequence)
-	if eventID != ref.EventID {
+	if !validLowerSHA256(ref.SHA256) || !validLowerSHA256(ref.EventSHA256) {
 		return iossimcapture.Event{}, errors.New("HOST_CAPTURE_TCP_EVENT_REFERENCE_CHANGED")
 	}
-	var event iossimcapture.Event
-	if _, err := n.DB.GetInWorkspace(ctx, "host_capture_event", eventID, workspace, &event); err != nil {
+	event, item, err := n.loadHostCaptureSourceEvent(ctx, workspace, record, journalID, ref.Sequence, ref.EventID, ref.EvidenceID)
+	if err != nil {
 		return event, err
 	}
-	if event.Sequence != ref.Sequence {
-		return event, errors.New("HOST_CAPTURE_TCP_EVENT_SEQUENCE_CHANGED")
+	raw, err := event.MarshalJSON()
+	if err != nil {
+		return event, err
+	}
+	if item.Hash != ref.SHA256 || digest.Hash(raw) != ref.EventSHA256 || event.Data["transport"] != "tcp" ||
+		event.Data["tcpTerminalContract"] != hostCaptureTCPTerminalContract {
+		return event, errors.New("HOST_CAPTURE_TCP_EVENT_EVIDENCE_INVALID")
 	}
 	return event, nil
+}
+
+// One evidence object owns the exact native event array from a provider page.
+// A reference selects its unique original sequence, never an inferred outcome.
+func (n *Netplane) loadHostCaptureSourceEvent(ctx context.Context, workspace string, record *hostCaptureRecord, journalID string, sequence uint64, eventID, evidenceID string) (iossimcapture.Event, contracts.EvidenceItem, error) {
+	var event iossimcapture.Event
+	if eventID != fmt.Sprintf("%s:%s:%s:%d", record.ID, record.Configuration.Generation, journalID, sequence) || evidenceID == "" {
+		return event, contracts.EvidenceItem{}, errors.New("HOST_CAPTURE_EVENT_REFERENCE_CHANGED")
+	}
+	raw, item, release, err := n.Evidence.ReadOwned(ctx, evidenceID, workspace)
+	if err != nil {
+		return event, item, err
+	}
+	defer release()
+	var page []json.RawMessage
+	if item.Kind != hostCaptureSourceEventEvidenceKind || digest.Hash(raw) != item.Hash || contracts.DecodeJSON(raw, &page) != nil || len(page) == 0 || len(page) > 128 {
+		return event, item, errors.New("HOST_CAPTURE_EVENT_EVIDENCE_INVALID")
+	}
+	found := false
+	for _, original := range page {
+		var header struct {
+			Sequence uint64 `json:"sequence"`
+		}
+		if err := contracts.DecodeJSON(original, &header); err != nil {
+			return event, item, err
+		}
+		if header.Sequence != sequence {
+			continue
+		}
+		if found || contracts.DecodeJSON(original, &event) != nil {
+			return event, item, errors.New("HOST_CAPTURE_EVENT_EVIDENCE_INVALID")
+		}
+		found = true
+	}
+	if !found || event.Data["captureID"] != record.ID || event.Data["sessionID"] != record.SessionID ||
+		event.Data["generation"] != record.Configuration.Generation || event.Data["journalID"] != journalID ||
+		event.Data["registryID"] != record.Registry.RegistryID || event.Data["registryEpoch"] != record.Registry.RegistryEpoch ||
+		event.Data["providerEpoch"] != record.Registry.ProviderEpoch || event.Data["buildIdentity"] != record.Component.Identity ||
+		event.Data["configurationHash"] != iossimcapture.ConfigurationIdentity(record.Configuration) {
+		return event, item, errors.New("HOST_CAPTURE_EVENT_EVIDENCE_INVALID")
+	}
+	var stored iossimcapture.Event
+	if _, err := n.DB.GetInWorkspace(ctx, "host_capture_event", eventID, workspace, &stored); err != nil {
+		return event, item, err
+	}
+	if captureHash(stored.Data) != captureHash(event.Data) {
+		return event, item, errors.New("HOST_CAPTURE_EVENT_CHANGED")
+	}
+	return event, item, nil
 }
 
 func decodeHostCaptureTCPTerminal(record hostCaptureRecord, cursor hostCaptureSourceCursor, binding contracts.Binding, connectionID string, selected, connected, closed iossimcapture.Event) (*hostCaptureTCPTerminal, error) {
@@ -295,9 +360,9 @@ func decodeHostCaptureTCPTerminal(record hostCaptureRecord, cursor hostCaptureSo
 		RegistryEpoch: record.Registry.RegistryEpoch, ProviderEpoch: record.Registry.ProviderEpoch,
 		JournalID: cursor.JournalID, BuildIdentity: buildIdentity, ConnectionID: connectionID,
 		ApplicationEndpoint: endpoint, Protocol: protocol,
-		Selected:           hostCaptureTCPEventRef{Sequence: selected.Sequence, EventID: fmt.Sprintf("%s:%s:%s:%d", record.ID, record.Configuration.Generation, cursor.JournalID, selected.Sequence)},
-		Connected:          hostCaptureTCPEventRef{Sequence: connected.Sequence, EventID: fmt.Sprintf("%s:%s:%s:%d", record.ID, record.Configuration.Generation, cursor.JournalID, connected.Sequence)},
-		Closed:             hostCaptureTCPEventRef{Sequence: closed.Sequence, EventID: fmt.Sprintf("%s:%s:%s:%d", record.ID, record.Configuration.Generation, cursor.JournalID, closed.Sequence)},
+		Selected:           cursor.TCPConnections[connectionID].Selected,
+		Connected:          cursor.TCPConnections[connectionID].Connected,
+		Closed:             cursor.TCPConnections[connectionID].Closed,
 		InitialPrefixBytes: initialBytes, InitialPrefixSHA256: initialSHA,
 		ClientReadBytes: readBytes, ClientSendCompletedBytes: sentBytes, ClientSendCompletedSHA256: sentSHA,
 		RequestStreamTerminal: terminal, ClientTerminalSend: sendTerminal,
