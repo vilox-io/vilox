@@ -35,7 +35,18 @@ type harmonySourceRetirement struct {
 	ControllerPreparation     *contracts.PreparationRecord                     `json:"controllerPreparation,omitempty"`
 	ControllerResetDispatched bool                                             `json:"controllerResetDispatched,omitempty"`
 	ControlCarriers           []harmonySourceControlCarrier                    `json:"controlCarriers,omitempty"`
+	OSRetirement              *harmonySourceOSRetirement                       `json:"osRetirement,omitempty"`
 	ControllerPlanReplacement *harmonyControllerPlanReplacement                `json:"controllerPlanReplacement,omitempty"`
+}
+
+// OS retirement precedes a new cleanup controller; its proof is not a native
+// fence or an acknowledgement of the interrupted original operation.
+type harmonySourceOSRetirement struct {
+	Admitted        bool              `json:"admitted"`
+	ProofRef        string            `json:"proofRef,omitempty"`
+	FenceRequestID  string            `json:"fenceRequestId"`
+	FenceDispatched bool              `json:"fenceDispatched"`
+	FenceController *contracts.Device `json:"fenceController,omitempty"`
 }
 
 type harmonyControllerPlanReplacement struct {
@@ -318,6 +329,16 @@ func (n *Netplane) AfterExecutorRetirement(ctx context.Context, prep contracts.P
 }
 
 func sourceRetirementComplete(r harmonyCaptureRecord) bool {
+	if q := r.SourceRetirement; q != nil {
+		for _, carrier := range q.ControlCarriers {
+			if carrier.State != "closed" || carrier.ReceiptRef == "" {
+				return false
+			}
+		}
+		if phase := q.OSRetirement; phase != nil && (phase.ProofRef == "" || !phase.FenceDispatched || phase.FenceController == nil || q.Fence == nil || q.Fence.Operation.RequestID != phase.FenceRequestID || q.Fence.ControllerPreparationID != phase.FenceController.PreparationID || q.Proof == nil || q.Proof.TerminationProofRef != phase.ProofRef) {
+			return false
+		}
+	}
 	proof := r.Result.AdmissionProof
 	return r.SourceRetirement != nil && r.SourceRetirement.Proof != nil &&
 		!r.Pending && r.Result.State == "closed" && r.Result.TunClosed && r.Result.ProducersRetired && r.Result.SystemConsent != nil &&
@@ -451,7 +472,7 @@ func (n *Netplane) BeforePreparationClose(ctx context.Context, prep contracts.Pr
 		return n.HarmonyCapture.retireCapture(cleanup, r.WorkspaceID, r.Plan.Owner.CaptureID)
 	}
 	q := r.SourceRetirement
-	if q == nil || q.RequestID != authorization.RequestID || q.Input.PreparationID != configured || q.Controller.PreparationID != device.PreparationID || q.Input.ConnectionGeneration != device.ConnectionGeneration || authorization.PreparationID != q.Input.PreparationID || authorization.ConnectionGeneration != q.Input.ConnectionGeneration || authorization.SourceResourceID != q.SourceResourceID || authorization.CaptureID != r.Plan.Owner.CaptureID || authorization.Generation != r.Plan.Owner.Generation || authorization.PlanHash != r.Plan.PlanHash || authorization.StopRequestID != r.StopRequestID || authorization.SessionID != r.Plan.Owner.NetworkSessionID || authorization.WorkspaceID != r.WorkspaceID || authorization.FenceProofRef != q.FenceProofRef || q.Fence == nil {
+	if q == nil || q.RequestID != authorization.RequestID || q.Input.PreparationID != configured || q.Controller.PreparationID != device.PreparationID || q.Input.ConnectionGeneration != device.ConnectionGeneration || authorization.PreparationID != q.Input.PreparationID || authorization.ConnectionGeneration != q.Input.ConnectionGeneration || authorization.SourceResourceID != q.SourceResourceID || authorization.CaptureID != r.Plan.Owner.CaptureID || authorization.Generation != r.Plan.Owner.Generation || authorization.PlanHash != r.Plan.PlanHash || authorization.StopRequestID != r.StopRequestID || authorization.SessionID != r.Plan.Owner.NetworkSessionID || authorization.WorkspaceID != r.WorkspaceID || authorization.FenceProofRef != q.FenceProofRef || (q.Fence == nil && (!authorization.OSRetirement || q.OSRetirement == nil)) || authorization.OSRetirement != (q.OSRetirement != nil) {
 		return errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
 	}
 	if q.Hold != nil {
@@ -482,10 +503,20 @@ func (n *Netplane) BeforePreparationSourceClose(ctx context.Context, prep contra
 	}
 	_, err := n.HarmonyCapture.updateSource(ctx, authorization.WorkspaceID, authorization.CaptureID, authorization.RequestID, func(current *harmonyCaptureRecord) error {
 		q := current.SourceRetirement
-		if q.Input.PreparationID != prep.PreparationID || q.SourceResourceID != resource.ResourceID || q.Fence == nil || q.FenceProofRef != authorization.FenceProofRef {
+		if q.Input.PreparationID != prep.PreparationID || q.SourceResourceID != resource.ResourceID || q.FenceProofRef != authorization.FenceProofRef {
 			return errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
 		}
 		if q.Hold != nil && (authorization.HoldID != q.Hold.HoldID || authorization.RunID != q.Hold.OwnerID) {
+			return errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
+		}
+		if authorization.OSRetirement {
+			if q.OSRetirement == nil || q.Fence != nil || q.FenceDispatched || q.TerminationDispatched {
+				return errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
+			}
+			q.OSRetirement.Admitted = true
+			return nil
+		}
+		if q.Fence == nil || q.OSRetirement != nil {
 			return errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
 		}
 		if q.TerminationDispatched {
@@ -532,21 +563,50 @@ func (n *Netplane) AfterPreparationSourceClose(ctx context.Context, prep contrac
 	if contracts.DecodeJSON(raw, &receipt) != nil || !receipt.ProcessExited || receipt.SourceResourceID != resource.ResourceID || receipt.PreparationID != prep.PreparationID {
 		return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID")
 	}
-	platform, err := json.Marshal(map[string]any{"scope": "system_single_vpn", "state": receipt.PlatformState, "raw": receipt.PlatformOutput, "observedAt": receipt.ObservedAt})
+	if authorization.OSRetirement {
+		facts := receipt.Harmony
+		if current.SourceRetirement.OSRetirement == nil || !current.SourceRetirement.OSRetirement.Admitted || facts == nil || facts.Proof == "" || len(facts.Intent) == 0 || len(facts.Observation) == 0 ||
+			receipt.DeviceID != current.Device.DeviceID || receipt.PlatformIdentityRef != current.Device.PlatformIdentityRef || receipt.BootIdentity != current.Device.BootIdentity || receipt.ObservedAt == "" ||
+			(facts.Basis != "already_exited" && facts.Basis != "owned_os_producers_retired") {
+			return errors.New("HARMONY_OS_CLOSE_PROOF_UNCONFIRMED")
+		}
+		_, err := n.HarmonyCapture.updateSource(ctx, authorization.WorkspaceID, authorization.CaptureID, authorization.RequestID, func(r *harmonyCaptureRecord) error {
+			phase := r.SourceRetirement.OSRetirement
+			if phase == nil || !phase.Admitted || (phase.ProofRef != "" && phase.ProofRef != resource.ProofRef) {
+				return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_CHANGED")
+			}
+			phase.ProofRef = resource.ProofRef
+			return nil
+		})
+		return err
+	}
+	return n.completeHarmonySourceTermination(ctx, current, receipt, resource.ProofRef)
+}
+
+func (n *Netplane) completeHarmonySourceTermination(ctx context.Context, current harmonyCaptureRecord, receipt providers.SourceTerminationReceipt, terminationRef string) error {
+	workspace := current.WorkspaceID
+	scope := "system_single_vpn"
+	if current.SourceRetirement.OSRetirement != nil {
+		scope = "owned_source"
+	}
+	platform, err := json.Marshal(map[string]any{"scope": scope, "state": receipt.PlatformState, "raw": receipt.PlatformOutput, "observedAt": receipt.ObservedAt})
 	if err != nil {
 		return err
 	}
-	item, unpin, err := n.Evidence.PutPinned(ctx, authorization.WorkspaceID, "capture-platform-state", platform)
+	item, unpin, err := n.Evidence.PutPinned(ctx, workspace, "capture-platform-state", platform)
 	if err != nil {
 		return err
 	}
 	defer unpin()
-	r, err := n.HarmonyCapture.updateSource(ctx, authorization.WorkspaceID, authorization.CaptureID, authorization.RequestID, func(r *harmonyCaptureRecord) error {
+	r, err := n.HarmonyCapture.updateSource(ctx, workspace, current.Plan.Owner.CaptureID, current.SourceRetirement.RequestID, func(r *harmonyCaptureRecord) error {
 		q := r.SourceRetirement
-		if receipt.DeviceID != r.Device.DeviceID || receipt.PlatformIdentityRef != r.Device.PlatformIdentityRef || receipt.BootIdentity != r.Device.BootIdentity || q.Fence == nil {
+		if receipt.DeviceID != r.Device.DeviceID || receipt.PlatformIdentityRef != r.Device.PlatformIdentityRef || receipt.BootIdentity != r.Device.BootIdentity || q.Fence == nil || q.FenceProofRef == "" || !receipt.ProcessExited || receipt.PreparationID != q.Input.PreparationID || receipt.SourceResourceID != q.SourceResourceID {
 			return errors.New("NETWORK_CAPTURE_SOURCE_IDENTITY_CHANGED")
 		}
-		proof := contracts.CaptureSourceTerminationProof{RequestID: q.RequestID, SourceResourceID: q.SourceResourceID, PreparationID: q.Input.PreparationID, ConnectionGeneration: q.Input.ConnectionGeneration, FenceSha256: q.Fence.FenceSha256, FenceProofRef: q.FenceProofRef, TerminationProofRef: resource.ProofRef, PlatformStateProofRef: item.EvidenceID}
+		if q.OSRetirement != nil && (q.OSRetirement.ProofRef != terminationRef || !q.OSRetirement.FenceDispatched || q.OSRetirement.FenceController == nil || q.Fence.Operation.RequestID != q.OSRetirement.FenceRequestID || q.Fence.ControllerPreparationID != q.OSRetirement.FenceController.PreparationID) {
+			return errors.New("NETWORK_CAPTURE_SOURCE_FENCE_INVALID")
+		}
+		proof := contracts.CaptureSourceTerminationProof{RequestID: q.RequestID, SourceResourceID: q.SourceResourceID, PreparationID: q.Input.PreparationID, ConnectionGeneration: q.Input.ConnectionGeneration, FenceSha256: q.Fence.FenceSha256, FenceProofRef: q.FenceProofRef, TerminationProofRef: terminationRef, PlatformStateProofRef: item.EvidenceID}
 		if q.Proof != nil {
 			if q.Proof.TerminationProofRef != proof.TerminationProofRef {
 				return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_CHANGED")
@@ -576,7 +636,11 @@ func (n *Netplane) projectSourceRetirement(ctx context.Context, r harmonyCapture
 	var guards []store.Doc
 	if r.SourceRetirement != nil && r.SourceRetirement.Hold != nil {
 		var err error
-		guards, err = n.harmonyRunSourceGuards(ctx, r, r.SourceRetirement.Controller)
+		if r.SourceRetirement.RetirementController != nil {
+			guards, err = n.harmonyRunRetirementControllerGuards(ctx, r, *r.SourceRetirement.RetirementController)
+		} else {
+			guards, err = n.harmonyRunSourceGuards(ctx, r, r.SourceRetirement.Controller)
+		}
 		if err != nil {
 			return err
 		}
@@ -819,29 +883,40 @@ func (n *Netplane) closeHarmonySessionSource(ctx context.Context, p authz.Princi
 		// native proof without requiring another preparation or mutation.
 		return finish()
 	}
-	r, err = service.sourceFenceOnOwnedCarrier(ctx, r)
-	if err != nil {
-		return err
-	}
-	q = r.SourceRetirement
-	var sourcePreparation contracts.PreparationRecord
-	if _, err = n.DB.GetInWorkspace(ctx, "preparation", q.Input.PreparationID, workspace, &sourcePreparation); err != nil {
-		return err
-	}
-	if q.Proof == nil || sourcePreparation.State != "resources_closed" {
-		auth := providers.SourceRetirementAuthorization{WorkspaceID: workspace, SessionID: sessionID, CaptureID: id, Generation: r.Plan.Owner.Generation, PlanHash: r.Plan.PlanHash, StopRequestID: r.StopRequestID, RequestID: q.RequestID, PreparationID: q.Input.PreparationID, ConnectionGeneration: q.Input.ConnectionGeneration, SourceResourceID: q.SourceResourceID, FenceProofRef: q.FenceProofRef}
-		if q.Hold != nil {
-			auth.HoldID, auth.RunID = q.Hold.HoldID, q.Hold.OwnerID
-		}
-		_, err = n.CloseCaptureSource(ctx, workspace, q.Controller.PreparationID, auth)
-		if err != nil {
-			return err
-		}
-		r, _, err = service.record(ctx, workspace, id)
+	if q.OSRetirement != nil || (q.Hold != nil && q.Fence == nil && !q.FenceDispatched) {
+		r, err = n.closeHarmonySourceOSFirst(ctx, r)
 		if err != nil {
 			return err
 		}
 		q = r.SourceRetirement
+	} else {
+		r, err = service.sourceFenceOnOwnedCarrier(ctx, r)
+		if err != nil {
+			return err
+		}
+		q = r.SourceRetirement
+		var sourcePreparation contracts.PreparationRecord
+		if _, err = n.DB.GetInWorkspace(ctx, "preparation", q.Input.PreparationID, workspace, &sourcePreparation); err != nil {
+			return err
+		}
+		if q.Proof == nil || sourcePreparation.State != "resources_closed" {
+			auth := providers.SourceRetirementAuthorization{WorkspaceID: workspace, SessionID: sessionID, CaptureID: id, Generation: r.Plan.Owner.Generation, PlanHash: r.Plan.PlanHash, StopRequestID: r.StopRequestID, RequestID: q.RequestID, PreparationID: q.Input.PreparationID, ConnectionGeneration: q.Input.ConnectionGeneration, SourceResourceID: q.SourceResourceID, FenceProofRef: q.FenceProofRef}
+			if q.Hold != nil {
+				auth.HoldID, auth.RunID = q.Hold.HoldID, q.Hold.OwnerID
+			}
+			_, err = n.CloseCaptureSource(ctx, workspace, q.Controller.PreparationID, auth)
+			if err != nil {
+				return err
+			}
+			r, _, err = service.record(ctx, workspace, id)
+			if err != nil {
+				return err
+			}
+			q = r.SourceRetirement
+		}
+		if q.Proof == nil {
+			return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_UNCONFIRMED")
+		}
 	}
 	if q.Proof == nil {
 		return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_UNCONFIRMED")
@@ -908,22 +983,156 @@ func (n *Netplane) closeHarmonySessionSource(ctx context.Context, p authz.Princi
 	return finish()
 }
 
+// The OS phase owns its own fence identity; the original request is never
+// rewritten or replayed through a different native controller.
+func harmonyFenceRequestID(q *harmonySourceRetirement) string {
+	if q.OSRetirement != nil {
+		return q.OSRetirement.FenceRequestID
+	}
+	return q.FenceRequestID
+}
+func harmonyFenceController(q *harmonySourceRetirement) contracts.Device {
+	if q.OSRetirement != nil && q.OSRetirement.FenceController != nil {
+		return *q.OSRetirement.FenceController
+	}
+	return q.Controller
+}
+func harmonyFencePreparationID(q *harmonySourceRetirement) string {
+	if q.OSRetirement != nil && q.OSRetirement.FenceController != nil {
+		return q.OSRetirement.FenceController.PreparationID
+	}
+	return q.Input.PreparationID
+}
+func harmonyFenceDispatched(q *harmonySourceRetirement) bool {
+	if q.OSRetirement != nil {
+		return q.OSRetirement.FenceDispatched
+	}
+	return q.FenceDispatched
+}
+
+func (n *Netplane) closeHarmonySourceOSFirst(ctx context.Context, r harmonyCaptureRecord) (harmonyCaptureRecord, error) {
+	s := n.HarmonyCapture
+	q := r.SourceRetirement
+	if q == nil || q.Hold == nil {
+		return r, errors.New("HARMONY_OS_CLOSE_AUTHORITY_REQUIRED")
+	}
+	var err error
+	if q.OSRetirement == nil {
+		r, err = s.updateSource(ctx, r.WorkspaceID, r.Plan.Owner.CaptureID, q.RequestID, func(current *harmonyCaptureRecord) error {
+			phase := current.SourceRetirement
+			if phase.Hold == nil || phase.Fence != nil || phase.FenceDispatched || phase.TerminationDispatched || phase.Proof != nil || phase.ControllerResetDispatched {
+				return errors.New("HARMONY_OS_CLOSE_AUTHORITY_REQUIRED")
+			}
+			for _, carrier := range phase.ControlCarriers {
+				if carrier.State != "closed" || carrier.ReceiptRef == "" {
+					return errors.New("HARMONY_SOURCE_CARRIER_CLOSURE_UNCONFIRMED")
+				}
+			}
+			phase.OSRetirement = &harmonySourceOSRetirement{FenceRequestID: store.ID("capture_source_os_fence")}
+			return nil
+		})
+		if err != nil {
+			return r, err
+		}
+		q = r.SourceRetirement
+	}
+	// Complete original preparation closure before resetting its execution
+	// session, including transport, launcher, installation and private producers.
+	var original contracts.PreparationRecord
+	if _, err = n.DB.GetInWorkspace(ctx, "preparation", q.Controller.PreparationID, r.WorkspaceID, &original); err != nil {
+		return r, err
+	}
+	if q.OSRetirement.ProofRef == "" || original.State != "resources_closed" {
+		auth := providers.SourceRetirementAuthorization{WorkspaceID: r.WorkspaceID, SessionID: r.Plan.Owner.NetworkSessionID, CaptureID: r.Plan.Owner.CaptureID, Generation: r.Plan.Owner.Generation, PlanHash: r.Plan.PlanHash, StopRequestID: r.StopRequestID, RequestID: q.RequestID, PreparationID: q.Input.PreparationID, ConnectionGeneration: q.Input.ConnectionGeneration, SourceResourceID: q.SourceResourceID, OSRetirement: true, HoldID: q.Hold.HoldID, RunID: q.Hold.OwnerID}
+		if _, err = n.CloseCaptureSource(ctx, r.WorkspaceID, q.Controller.PreparationID, auth); err != nil {
+			return r, err
+		}
+		r, _, err = s.record(ctx, r.WorkspaceID, r.Plan.Owner.CaptureID)
+		if err != nil {
+			return r, err
+		}
+		q = r.SourceRetirement
+	}
+	if q.OSRetirement.ProofRef == "" {
+		return r, errors.New("HARMONY_OS_CLOSE_PROOF_UNCONFIRMED")
+	}
+	var current contracts.Device
+	if _, err = n.DB.Get(ctx, "device", r.Device.DeviceID, &current); err != nil {
+		return r, err
+	}
+	if current.PreparationID == q.Controller.PreparationID {
+		return r, s.admitRunSourceControllerReset(ctx, r)
+	}
+	if _, err = n.harmonyRunRetirementControllerGuards(ctx, r, current); err != nil {
+		return r, err
+	}
+	if current.BootIdentity != r.Device.BootIdentity || current.PlatformIdentityRef != r.Device.PlatformIdentityRef {
+		return r, errors.New("NETWORK_CAPTURE_SOURCE_IDENTITY_CHANGED")
+	}
+	if q.OSRetirement.FenceController == nil {
+		r, err = s.updateSource(ctx, r.WorkspaceID, r.Plan.Owner.CaptureID, q.RequestID, func(record *harmonyCaptureRecord) error {
+			phase := record.SourceRetirement.OSRetirement
+			if phase == nil || phase.ProofRef == "" || phase.FenceDispatched || phase.FenceController != nil || record.SourceRetirement.FenceDispatched {
+				return errors.New("NETWORK_CAPTURE_SOURCE_FENCE_INVALID")
+			}
+			phase.FenceController = &current
+			record.SourceRetirement.RetirementController = &current
+			return nil
+		})
+		if err != nil {
+			return r, err
+		}
+		q = r.SourceRetirement
+	}
+	ctx = context.WithValue(ctx, sourceCaptureObservationKey{}, q.RequestID)
+	if q.Fence == nil {
+		r, err = s.sourceFence(ctx, r)
+		if err != nil {
+			return r, err
+		}
+		q = r.SourceRetirement
+	}
+	if q.Proof == nil {
+		raw, _, release, readErr := n.Evidence.ReadOwned(ctx, q.OSRetirement.ProofRef, r.WorkspaceID)
+		if readErr != nil {
+			return r, readErr
+		}
+		defer release()
+		var receipt providers.SourceTerminationReceipt
+		if contracts.DecodeJSON(raw, &receipt) != nil || receipt.Harmony == nil {
+			return r, errors.New("HARMONY_OS_CLOSE_PROOF_UNCONFIRMED")
+		}
+		if err = n.completeHarmonySourceTermination(ctx, r, receipt, q.OSRetirement.ProofRef); err != nil {
+			return r, err
+		}
+		r, _, err = s.record(ctx, r.WorkspaceID, r.Plan.Owner.CaptureID)
+	}
+	return r, err
+}
+
 func (s *HarmonyCaptureService) sourceFence(ctx context.Context, r harmonyCaptureRecord) (harmonyCaptureRecord, error) {
 	q := r.SourceRetirement
 	adapter, ok := s.config.Adapter.(providers.NetworkCaptureSourceAdapter)
 	if !ok {
 		return r, errors.New("NETWORK_CAPTURE_SOURCE_UNSUPPORTED")
 	}
-	if q.FenceDispatched {
+	if q.OSRetirement != nil && (q.OSRetirement.ProofRef == "" || q.OSRetirement.FenceController == nil || q.OSRetirement.FenceRequestID == "") {
+		return r, errors.New("NETWORK_CAPTURE_SOURCE_FENCE_INVALID")
+	}
+	if harmonyFenceDispatched(q) {
 		return s.observeSourceFence(ctx, r)
 	}
-	result, err := adapter.NetworkCaptureSourceFence(ctx, q.Controller, r.Plan, contracts.NativeNetworkCaptureSourceFenceRequest{ProtocolVersion: contracts.NativeProtocolVersion, RequestID: q.FenceRequestID, Owner: r.Plan.Owner, PlanHash: r.Plan.PlanHash, StopRequestID: r.StopRequestID, ControllerPreparationID: q.Input.PreparationID}, func() error {
+	result, err := adapter.NetworkCaptureSourceFence(ctx, harmonyFenceController(q), r.Plan, contracts.NativeNetworkCaptureSourceFenceRequest{ProtocolVersion: contracts.NativeProtocolVersion, RequestID: harmonyFenceRequestID(q), Owner: r.Plan.Owner, PlanHash: r.Plan.PlanHash, StopRequestID: r.StopRequestID, ControllerPreparationID: harmonyFencePreparationID(q)}, func() error {
 		var admissionErr error
 		r, admissionErr = s.updateSource(ctx, r.WorkspaceID, r.Plan.Owner.CaptureID, q.RequestID, func(r *harmonyCaptureRecord) error {
-			if r.SourceRetirement.FenceDispatched {
+			if harmonyFenceDispatched(r.SourceRetirement) {
 				return errSourceAlreadyAdmitted
 			}
-			r.SourceRetirement.FenceDispatched = true
+			if phase := r.SourceRetirement.OSRetirement; phase != nil {
+				phase.FenceDispatched = true
+			} else {
+				r.SourceRetirement.FenceDispatched = true
+			}
 			return nil
 		})
 		return admissionErr
@@ -1127,7 +1336,7 @@ func (s *HarmonyCaptureService) sourceFenceOnOwnedCarrier(ctx context.Context, r
 
 func (s *HarmonyCaptureService) saveSourceFence(ctx context.Context, r harmonyCaptureRecord, result contracts.NativeNetworkCaptureSourceFenceResult) (harmonyCaptureRecord, error) {
 	q := r.SourceRetirement
-	if result.Owner != r.Plan.Owner || result.PlanHash != r.Plan.PlanHash || result.StopRequestID != r.StopRequestID || result.ControllerPreparationID != q.Input.PreparationID || result.Operation.RequestID != q.FenceRequestID || result.Operation.Kind != "source_fence" || result.Operation.State != "completed" || contracts.Validate("NativeNetworkCaptureSourceFenceResult", result) != nil {
+	if result.Owner != r.Plan.Owner || result.PlanHash != r.Plan.PlanHash || result.StopRequestID != r.StopRequestID || result.ControllerPreparationID != harmonyFencePreparationID(q) || result.Operation.RequestID != harmonyFenceRequestID(q) || result.Operation.Kind != "source_fence" || result.Operation.State != "completed" || contracts.Validate("NativeNetworkCaptureSourceFenceResult", result) != nil {
 		return r, errors.New("NETWORK_CAPTURE_SOURCE_FENCE_INVALID")
 	}
 	body, err := json.Marshal(result)
@@ -1153,11 +1362,11 @@ func (s *HarmonyCaptureService) observeSourceFence(ctx context.Context, r harmon
 	if err != nil {
 		return r, err
 	}
-	status, err := s.config.Adapter.NetworkCaptureStatus(ctx, current, r.Plan, contracts.NativeNetworkCaptureStatusRequest{ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, RequestID: q.FenceRequestID})
+	status, err := s.config.Adapter.NetworkCaptureStatus(ctx, current, r.Plan, contracts.NativeNetworkCaptureStatusRequest{ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, RequestID: harmonyFenceRequestID(q)})
 	if err != nil {
 		return r, err
 	}
-	if status.Operation.RequestID != q.FenceRequestID || status.Operation.Kind != "source_fence" || status.Operation.State != "completed" {
+	if status.Operation.RequestID != harmonyFenceRequestID(q) || status.Operation.Kind != "source_fence" || status.Operation.State != "completed" {
 		return r, errors.New("NETWORK_CAPTURE_SOURCE_FENCE_UNCONFIRMED")
 	}
 	target, err := captureSequence(status.EventHighWatermark)
@@ -1199,7 +1408,7 @@ func (s *HarmonyCaptureService) observeSourceFence(ctx context.Context, r harmon
 				return r, errors.New("NETWORK_CAPTURE_SOURCE_FENCE_INVALID")
 			}
 			f := e.Facts
-			if f.Event == "source_generation_fenced" && f.RequestID == q.FenceRequestID {
+			if f.Event == "source_generation_fenced" && f.RequestID == harmonyFenceRequestID(q) {
 				return s.saveSourceFence(ctx, r, contracts.NativeNetworkCaptureSourceFenceResult{ProtocolVersion: contracts.NativeProtocolVersion, Owner: f.Owner, PlanHash: f.PlanHash, StopRequestID: f.StopRequestID, ControllerPreparationID: f.ControllerPreparationID, FenceSha256: f.FenceSha256, Operation: status.Operation, EventHighWatermark: status.EventHighWatermark, SystemConsent: f.SystemConsent})
 			}
 		}
@@ -1581,8 +1790,13 @@ func (s *HarmonyCaptureService) admitRunSourceControllerReset(ctx context.Contex
 	admitted := false
 	r, err := s.updateSource(ctx, r.WorkspaceID, r.Plan.Owner.CaptureID, r.SourceRetirement.RequestID, func(current *harmonyCaptureRecord) error {
 		q := current.SourceRetirement
-		if q.Hold == nil || q.Proof == nil || q.ControllerResetDispatched || harmonySelectedControllerPlan(q) == nil {
+		if q.Hold == nil || (q.Proof == nil && (q.OSRetirement == nil || q.OSRetirement.ProofRef == "")) || q.ControllerResetDispatched || harmonySelectedControllerPlan(q) == nil {
 			return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_UNCONFIRMED")
+		}
+		for _, carrier := range q.ControlCarriers {
+			if carrier.State != "closed" || carrier.ReceiptRef == "" {
+				return errors.New("HARMONY_SOURCE_CARRIER_CLOSURE_UNCONFIRMED")
+			}
 		}
 		var preparation contracts.PreparationRecord
 		if _, err := s.n.DB.GetInWorkspace(ctx, "preparation", q.Input.PreparationID, current.WorkspaceID, &preparation); err != nil {
@@ -1608,7 +1822,7 @@ func (s *HarmonyCaptureService) admitRunSourceControllerReset(ctx context.Contex
 
 func (n *Netplane) harmonyRunRetirementControllerGuards(ctx context.Context, r harmonyCaptureRecord, current contracts.Device) ([]store.Doc, error) {
 	q := r.SourceRetirement
-	if q == nil || q.Hold == nil || !q.ControllerResetDispatched || q.Proof == nil || harmonySelectedControllerPlan(q) == nil || current.PreparationID != harmonySelectedControllerPlan(q).PreparationID || current.PreparationID == q.Controller.PreparationID || current.SessionID == "" || current.SessionID == q.Controller.SessionID || current.ActiveInputID != "" || current.Fenced {
+	if q == nil || q.Hold == nil || !q.ControllerResetDispatched || (q.Proof == nil && (q.OSRetirement == nil || q.OSRetirement.ProofRef == "")) || harmonySelectedControllerPlan(q) == nil || current.PreparationID != harmonySelectedControllerPlan(q).PreparationID || current.PreparationID == q.Controller.PreparationID || current.SessionID == "" || current.SessionID == q.Controller.SessionID || current.ActiveInputID != "" || current.Fenced {
 		return nil, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_UNCONFIRMED")
 	}
 	docs, err := n.harmonyRunSourceGuards(ctx, r, current)

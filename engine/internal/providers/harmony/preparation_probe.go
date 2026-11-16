@@ -5,7 +5,10 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -49,6 +52,22 @@ func (p *Provider) terminateOwnedNativeProcess(ctx context.Context, r contracts.
 	if err := p.validateOwnedNativeSource(ctx, r, carrier); err != nil {
 		return receipt, err
 	}
+	if authorization, ok := providers.SourceRetirementAuthorizationFrom(ctx); ok && authorization.OSRetirement {
+		if authorization.PreparationID != r.PreparationID || authorization.SourceResourceID != sourceID || authorization.FenceProofRef != "" || admit == nil {
+			return receipt, errors.New("HARMONY_OS_CLOSE_AUTHORITY_REQUIRED")
+		}
+		if err := confirmedNativeSourceStartup(r); err != nil {
+			return receipt, err
+		}
+		if err := admit(); err != nil {
+			return receipt, err
+		}
+		proof, err := p.closePreparedNativeSourceOS(ctx, r, carrier)
+		if err != nil {
+			return receipt, err
+		}
+		return p.sourceOSRetirementReceipt(r, carrier, sourceID, proof)
+	}
 	if err := p.observeLiveNativeSource(ctx, r, carrier); err != nil {
 		return receipt, err
 	}
@@ -71,6 +90,16 @@ func (p *Provider) terminateOwnedNativeProcess(ctx context.Context, r contracts.
 func (p *Provider) ObservePreparationCaptureSource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device, receipt providers.SourceTerminationReceipt) (providers.SourceTerminationReceipt, error) {
 	if resource.Kind != "harmony_native_process" || resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID || receipt.SourceResourceID != resource.ResourceID {
 		return receipt, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
+	}
+	if receipt.Harmony != nil {
+		if authorization, ok := providers.SourceRetirementAuthorizationFrom(ctx); !ok || !authorization.OSRetirement {
+			return receipt, errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
+		}
+		proof, err := p.closePreparedNativeSourceOS(ctx, r, carrier)
+		if err != nil {
+			return receipt, err
+		}
+		return p.sourceOSRetirementReceipt(r, carrier, resource.ResourceID, proof)
 	}
 	return p.observeOwnedNativeProcess(ctx, r, carrier, receipt)
 }
@@ -312,4 +341,47 @@ func (p *Provider) verifyOwnedNativeSourceHello(ctx context.Context, r contracts
 		return errors.New("HARMONY_NATIVE_SOURCE_IDENTITY_CHANGED")
 	}
 	return p.verifyDeviceIdentity(ctx, carrier)
+}
+
+// Only complete independent OS observations produce this receipt. The original
+// interrupted native request has no acknowledgement added by this operation.
+func (p *Provider) sourceOSRetirementReceipt(r contracts.PreparationRecord, carrier contracts.Device, resourceID, proof string) (providers.SourceTerminationReceipt, error) {
+	var receipt providers.SourceTerminationReceipt
+	intentRaw, err := os.ReadFile(filepath.Join(p.runnerDiagnosticDir(r), "os-close-intent.json"))
+	if err != nil {
+		return receipt, err
+	}
+	observationRaw, err := os.ReadFile(filepath.Join(p.runnerDiagnosticDir(r), "os-close-observation.json"))
+	if err != nil {
+		return receipt, err
+	}
+	var intent preparationOSCloseIntent
+	var observation preparationOSCloseObservation
+	if contracts.DecodeJSON(intentRaw, &intent) != nil || contracts.DecodeJSON(observationRaw, &observation) != nil ||
+		validatePreparationOSCloseIntent(r, carrier, intent) != nil || observation.Error != "" ||
+		!observation.CommandProducersClosed ||
+		validateHarmonyReplacementSource(intent.Scope, observation.Source, false) != nil {
+		return receipt, errors.New("HARMONY_OS_CLOSE_PROOF_UNCONFIRMED")
+	}
+	// Intent was written by json.Encoder (with a newline); the OS observation
+	// hashes the canonical marshalled intent, not its file framing.
+	canonical, err := json.Marshal(intent)
+	if err != nil {
+		return receipt, err
+	}
+	sealed, err := json.Marshal(observation)
+	if err != nil {
+		return receipt, err
+	}
+	if observation.IntentHash != sourceHash(canonical) || observation.ObservedAt == "" || proof != "harmony-preparation-os-source-retired:"+r.PreparationID+":"+sourceHash(sealed) {
+		return receipt, errors.New("HARMONY_OS_CLOSE_PROOF_UNCONFIRMED")
+	}
+	basis := "already_exited"
+	if intent.StopRequired {
+		basis = "owned_os_producers_retired"
+	}
+	return providers.SourceTerminationReceipt{PreparationID: r.PreparationID, SourceResourceID: resourceID, DeviceID: r.DeviceID,
+		PlatformIdentityRef: carrier.PlatformIdentityRef, BootIdentity: providers.BindingString(r, "bootIdentity"), BundleID: "dev.vilox.mobile",
+		ProcessInventory: observation.Source.Processes, ProcessExited: true, PlatformState: "unknown", ObservedAt: observation.ObservedAt,
+		Harmony: &providers.HarmonyCaptureSourceFacts{Basis: basis, Proof: proof, Intent: json.RawMessage(intentRaw), Observation: json.RawMessage(observationRaw)}}, nil
 }

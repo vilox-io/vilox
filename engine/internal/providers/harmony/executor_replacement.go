@@ -230,6 +230,15 @@ func (p *Provider) replacementScope(ctx context.Context, s providers.ExecutorRep
 	if s.Device.Platform != "harmony" || s.Hardware != s.Device.PlatformIdentityRef || s.PreparationID == "" || s.ReplacementID == "" || s.PackageID != "dev.vilox.mobile" || s.Harmony == nil || !s.Harmony.SDKInventoryComplete || !s.Harmony.ProcessInventoryComplete || s.Boot != "" || s.Harmony.UID <= 0 || s.UserID == "" {
 		return errors.New("EXECUTOR_REPLACEMENT_SCOPE_INVALID")
 	}
+	return p.replacementPackageScope(ctx, s, installed)
+}
+
+// Package OS retirement and explicit replacement share platform identity reads;
+// replacement authorization remains exclusively in replacementScope.
+func (p *Provider) replacementPackageScope(ctx context.Context, s providers.ExecutorReplacementScope, installed bool) error {
+	if s.Device.Platform != "harmony" || s.Hardware != s.Device.PlatformIdentityRef || s.PreparationID == "" || s.PackageID != "dev.vilox.mobile" || s.Harmony == nil || !s.Harmony.SDKInventoryComplete || !s.Harmony.ProcessInventoryComplete || s.Boot != "" || s.Harmony.UID <= 0 || s.UserID == "" {
+		return errors.New("EXECUTOR_PACKAGE_SCOPE_INVALID")
+	}
 	if err := p.verifyDeviceIdentity(ctx, s.Device); err != nil {
 		return err
 	}

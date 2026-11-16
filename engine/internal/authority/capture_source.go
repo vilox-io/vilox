@@ -13,6 +13,7 @@ import (
 )
 
 const sourceAcknowledgementKey = "sourceTerminationAcknowledgementRef"
+const sourceOSObservationKey = "sourceOSRetirementObservationRef"
 
 type captureSourceControllerPlanKey struct{}
 
@@ -163,7 +164,11 @@ func (a *Authority) FencePreparationCaptureSource(ctx context.Context, workspace
 // The formal source stop is admitted once. Its acknowledgement is checkpointed
 // before the separate exit read so a failed read can resume without a new stop.
 func (a *Authority) closeCaptureSourceResource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device, closer providers.PreparationCaptureSourceCloser, authorization providers.SourceRetirementAuthorization) (contracts.PreparationRecord, contracts.ResourceClosure, string, func(), error) {
-	ref, _ := resource.Metadata[sourceAcknowledgementKey].(string)
+	receiptKey, receiptKind, receiptEvent := sourceAcknowledgementKey, "capture-source-stop", "device.capture_source_stop_acknowledged"
+	if authorization.OSRetirement {
+		receiptKey, receiptKind, receiptEvent = sourceOSObservationKey, "capture-source-os-retirement", "device.capture_source_os_retired"
+	}
+	ref, _ := resource.Metadata[receiptKey].(string)
 	var receipt providers.SourceTerminationReceipt
 	if ref == "" {
 		var err error
@@ -181,7 +186,7 @@ func (a *Authority) closeCaptureSourceResource(ctx context.Context, r contracts.
 				return r, resource, "", nil, err
 			}
 			persist, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			item, unpin, err := a.Evidence.PutPinned(persist, authorization.WorkspaceID, "capture-source-stop", body)
+			item, unpin, err := a.Evidence.PutPinned(persist, authorization.WorkspaceID, receiptKind, body)
 			if err == nil {
 				lock := a.lane(r.DeviceID)
 				lock.Lock()
@@ -194,14 +199,14 @@ func (a *Authority) closeCaptureSourceResource(ctx context.Context, r contracts.
 						if value.ResourceID != resource.ResourceID {
 							continue
 						}
-						if value.Kind != resource.Kind || value.OwnerID != resource.OwnerID || value.DeviceID != resource.DeviceID || value.Status == "closed" || value.Metadata[sourceAcknowledgementKey] != nil {
+						if value.Kind != resource.Kind || value.OwnerID != resource.OwnerID || value.DeviceID != resource.DeviceID || value.Status == "closed" || value.Metadata[receiptKey] != nil {
 							err = errors.New("NETWORK_CAPTURE_SOURCE_OWNER_CHANGED")
 							break
 						}
 						if value.Metadata == nil {
 							value.Metadata = map[string]any{}
 						}
-						value.Metadata[sourceAcknowledgementKey] = item.EvidenceID
+						value.Metadata[receiptKey] = item.EvidenceID
 						value.Metadata["captureSourceCaptureId"] = authorization.CaptureID
 						current.Resources[i], resource, found = value, value, true
 					}
@@ -209,7 +214,7 @@ func (a *Authority) closeCaptureSourceResource(ctx context.Context, r contracts.
 						err = errors.New("NETWORK_CAPTURE_SOURCE_RESOURCE_REQUIRED")
 					}
 					if err == nil {
-						err = a.commitPreparation(persist, current, revision, nil, "device.capture_source_stop_acknowledged")
+						err = a.commitPreparation(persist, current, revision, nil, receiptEvent)
 						r = current
 					}
 				}
@@ -222,7 +227,7 @@ func (a *Authority) closeCaptureSourceResource(ctx context.Context, r contracts.
 			}
 		}
 	} else {
-		if r.BaseDevice.Platform == "android" && resource.Metadata["captureSourceCaptureId"] != authorization.CaptureID {
+		if (r.BaseDevice.Platform == "android" || authorization.OSRetirement) && resource.Metadata["captureSourceCaptureId"] != authorization.CaptureID {
 			return r, resource, "", nil, errors.New("NETWORK_CAPTURE_SOURCE_OWNER_CHANGED")
 		}
 		raw, _, release, err := a.Evidence.ReadOwned(ctx, ref, authorization.WorkspaceID)

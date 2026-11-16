@@ -156,7 +156,7 @@ func validatePreparationOSCloseIntent(r contracts.PreparationRecord, carrier con
 func (p *Provider) dispatchPreparationOSClose(ctx context.Context, intent preparationOSCloseIntent) (string, error) {
 	// Revalidate the exact qualified processes immediately before admitting the
 	// bundle stop. The platform command is package scoped, never a PID signal.
-	if err := p.replacementScope(ctx, intent.Scope, true); err != nil {
+	if err := p.replacementPackageScope(ctx, intent.Scope, true); err != nil {
 		return "not_dispatched", err
 	}
 	current, err := p.replacementPackageProcesses(ctx, intent.Scope.Device, intent.Scope.Harmony.UID)
@@ -315,6 +315,9 @@ func (p *Provider) closePreparedNativeSourceOS(ctx context.Context, r contracts.
 	}
 	if observeErr == nil {
 		observeErr = validateHarmonyReplacementSource(intent.Scope, source, false)
+	}
+	if observeErr == nil {
+		observeErr = p.replacementPackageScope(ctx, intent.Scope, true)
 	}
 	observation.Source = source
 	observation.ObservedAt = store.Now()

@@ -730,13 +730,22 @@ func (s *Store) protectHarmonySourceRetirement(ctx context.Context, workspace st
 	}
 	for _, raw := range rows {
 		var record struct {
-			WorkspaceID string           `json:"workspaceId"`
-			Device      contracts.Device `json:"device"`
-			Closed      bool             `json:"closed"`
+			WorkspaceID string                               `json:"workspaceId"`
+			Device      contracts.Device                     `json:"device"`
+			Closed      bool                                 `json:"closed"`
+			Pending     bool                                 `json:"pending"`
+			Result      contracts.NativeNetworkCaptureResult `json:"result"`
 			Plan        struct {
 				Owner contracts.NativeNetworkCaptureOwner `json:"Owner"`
 			} `json:"plan"`
 			Source *struct {
+				Proof        *contracts.CaptureSourceTerminationProof         `json:"proof"`
+				Fence        *contracts.NativeNetworkCaptureSourceFenceResult `json:"fence"`
+				OSRetirement *struct {
+					ProofRef        string `json:"proofRef"`
+					FenceRequestID  string `json:"fenceRequestId"`
+					FenceDispatched bool   `json:"fenceDispatched"`
+				} `json:"osRetirement"`
 				RequestID        string                                           `json:"requestId"`
 				Input            contracts.NetworkCaptureSourceTerminationRequest `json:"input"`
 				SourceResourceID string                                           `json:"sourceResourceId"`
@@ -788,7 +797,14 @@ func (s *Store) protectHarmonySourceRetirement(ctx context.Context, workspace st
 			}
 			carriersClosed = carriersClosed && carrier.State == "closed" && carrier.ReceiptRef != "" && closure.Status == "closed" && closure.ProofRef == carrier.ReceiptRef
 		}
-		if record.Closed && session.State == "ended" && ownerClosed && carriersClosed {
+		phasesClosed := q.Proof != nil && q.Fence != nil && q.Fence.Operation.State == "completed" && q.Proof.FenceSha256 == q.Fence.FenceSha256 &&
+			!record.Pending && record.Result.State == "closed" && record.Result.TunClosed && record.Result.ProducersRetired && record.Result.SystemConsent != nil &&
+			record.Result.Operation.RequestID == q.RequestID && record.Result.Operation.Kind == "source_retirement" && record.Result.Operation.State == "completed" &&
+			record.Result.AdmissionProof != nil && record.Result.AdmissionProof.SourceTermination != nil && *record.Result.AdmissionProof.SourceTermination == *q.Proof
+		if phase := q.OSRetirement; phase != nil {
+			phasesClosed = phasesClosed && phase.ProofRef != "" && phase.FenceDispatched && q.Fence != nil && q.Fence.Operation.RequestID == phase.FenceRequestID && q.Proof != nil && q.Proof.TerminationProofRef == phase.ProofRef
+		}
+		if record.Closed && session.State == "ended" && ownerClosed && carriersClosed && phasesClosed {
 			continue
 		}
 		var value struct {
