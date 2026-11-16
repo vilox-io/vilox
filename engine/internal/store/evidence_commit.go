@@ -19,15 +19,17 @@ type EventData struct {
 	Data                     any
 }
 type EvidenceCommitResult struct {
-	Err       error
-	FlowStart *NetworkFlowStartReceipt
+	Err               error
+	FlowStart         *NetworkFlowStartReceipt
+	RecordingBoundary *NetworkRecordingBoundaryReceipt
 }
 type EvidenceCommit struct {
-	InitialFlow *InitialNetworkFlow
-	Docs        []Doc
-	Events      []EventData
-	Guard       EvidenceGuard
-	Objects     []EvidenceObject
+	InitialFlow       *InitialNetworkFlow
+	RecordingBoundary *NetworkRecordingBoundary
+	Docs              []Doc
+	Events            []EventData
+	Guard             EvidenceGuard
+	Objects           []EvidenceObject
 }
 
 func (s *Store) writeDocuments(ctx context.Context, tx *sql.Tx, docs []Doc) (string, error) {
@@ -231,11 +233,21 @@ func (s *Store) CommitEvidenceGroups(ctx context.Context, groups []EvidenceCommi
 				return err
 			}
 			if group.InitialFlow != nil {
+				if group.RecordingBoundary != nil {
+					return ErrConflict
+				}
 				receipt, e := s.writeInitialNetworkFlow(ctx, tx, group.Guard.Workspace, *group.InitialFlow)
 				if e != nil {
 					return e
 				}
 				results[index].FlowStart = &receipt
+			}
+			if group.RecordingBoundary != nil {
+				receipt, e := s.writeNetworkRecordingBoundary(ctx, tx, group.Guard.Workspace, *group.RecordingBoundary)
+				if e != nil {
+					return e
+				}
+				results[index].RecordingBoundary = &receipt
 			}
 			if group.Guard.QuotaBytes != nil {
 				var usage int64

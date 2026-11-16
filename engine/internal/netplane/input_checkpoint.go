@@ -8,9 +8,12 @@ import (
 	"errors"
 	"hash"
 	"net"
+	"net/http"
 	"runtime"
 	"sync"
 	"time"
+
+	"dev.vilox/engine/internal/store"
 )
 
 // This control-flow proof was reviewed against this exact crypto/tls version.
@@ -51,6 +54,7 @@ type tlsApplicationPrefixAck struct {
 	Wire                inputCheckpointPrefix     `json:"wire"`
 	Application         inputCheckpointPrefix     `json:"application"`
 	ApplicationRead     uint64                    `json:"applicationReadTicket"`
+	ApplicationReader   string                    `json:"applicationReader"`
 	WireRead            uint64                    `json:"wireReadTicket"`
 	RecordSequence      uint64                    `json:"recordSequence"`
 	NextHeaderDemand    bool                      `json:"nextHeaderDemand"`
@@ -75,6 +79,8 @@ type tlsInputCheckpoint struct {
 	wireBytes, appBytes       int64
 	nextApp, nextWire         uint64
 	activeApp                 uint64
+	applicationReader         string
+	activeApplicationReader   string
 	activeWire                uint64
 	newHeader                 bool
 	parked                    bool
@@ -120,6 +126,7 @@ func (o *tlsInputCheckpoint) beginApplicationRead() uint64 {
 	defer o.mu.Unlock()
 	o.nextApp++
 	o.activeApp = o.nextApp
+	o.activeApplicationReader = o.applicationReader
 	return o.activeApp
 }
 
@@ -134,8 +141,15 @@ func (o *tlsInputCheckpoint) endApplicationRead(ticket uint64, b []byte, err err
 	o.lastAppRead = checkpointReadResult(ticket, len(b), err)
 	if o.activeApp == ticket {
 		o.activeApp = 0
+		o.activeApplicationReader = ""
 	}
 	o.notifyLocked()
+}
+
+func (o *tlsInputCheckpoint) setApplicationReader(reader string) {
+	o.mu.Lock()
+	o.applicationReader = reader
+	o.mu.Unlock()
 }
 
 // Called only by the actual record reader, before its original underlying
@@ -205,7 +219,8 @@ func (o *tlsInputCheckpoint) ackLocked(l *tlsInputCheckpointLease) tlsApplicatio
 		Toolchain: o.toolchain, HandshakeVerified: o.handshakeVerified,
 		Wire: checkpointPrefix(o.wireBytes, o.wire), Application: checkpointPrefix(o.appBytes, o.application),
 		ApplicationRead: o.activeApp, WireRead: o.activeWire, RecordSequence: o.recordSequence,
-		NextHeaderDemand: o.newHeader && o.activeWire != 0, Parked: o.parked,
+		ApplicationReader: o.activeApplicationReader,
+		NextHeaderDemand:  o.newHeader && o.activeWire != 0, Parked: o.parked,
 		LastWireRead: o.lastWireRead, LastApplicationRead: o.lastAppRead}
 	if o.wireErr != nil {
 		a.WireReadError = o.wireErr.Error()
@@ -367,9 +382,95 @@ type tlsApplicationConn struct {
 	readMu     sync.Mutex
 }
 
+// This context names the actual parser input domain. A missing domain leaves
+// generic/H2 callers uninstrumented; it never invents an admission identity.
+type tunnelHTTPInputOwnerKey struct{}
+type tunnelHTTPInputOwner struct {
+	domainID string
+	ingress  *transparentIngress
+}
+
+type liveInputCheckpointFacts struct {
+	Status                 string                          `json:"status"`
+	Reason                 string                          `json:"reason,omitempty"`
+	DomainID               string                          `json:"domainId"`
+	TLS                    tlsApplicationPrefixAck         `json:"tls"`
+	EmptyApplicationPrefix bool                            `json:"emptyApplicationPrefix"`
+	HTTP1                  *http1RequestPrefixFacts        `json:"http1,omitempty"`
+	Admissions             []store.NetworkRequestAdmission `json:"admissions"`
+	tickets                []*requestAdmissionTicket
+}
+
+func failUnpublishedHTTP1Admission(r *http.Request) {
+	if ticket := requestPublicationAdmission(r); ticket != nil {
+		// The publisher settles before response work. This only fills the
+		// otherwise-unsettled early-return/panic path, under the ticket's own
+		// short lock; a real committed/failed publication remains immutable.
+		_ = ticket.fail(errors.New("HTTP1_HANDLER_RETURNED_BEFORE_INITIAL_PUBLICATION"))
+	}
+}
+
+// This is input inventory, not a recording/completeness decision. The caller
+// still owns producer/domain verification and each ticket's durable result.
+func (t *transparentIngress) liveInputCheckpoint(lease *tlsInputCheckpointLease) (facts liveInputCheckpointFacts) {
+	tlsOwner, httpOwner, closed := t.liveInputOwners()
+	facts = liveInputCheckpointFacts{Status: "unresolved", DomainID: t.id}
+	if closed || tlsOwner == nil || lease == nil || lease.owner != tlsOwner || tlsOwner.sourceID != t.id {
+		facts.Reason = "LIVE_INPUT_OWNER_UNAVAILABLE"
+		return facts
+	}
+	defer func() {
+		if facts.Status != "acknowledged" {
+			return
+		}
+		// Parsing a retained copy takes place outside IO locks. If the source
+		// closed, errored, or left this actual demand meanwhile, that copy is
+		// not a joined live receipt. The final publication fence remains the
+		// caller's responsibility under its producer hold.
+		latest := lease.snapshot()
+		_, _, closed := t.liveInputOwners()
+		if closed || latest.Status != "acknowledged" || latest.ApplicationRead != facts.TLS.ApplicationRead || latest.WireRead != facts.TLS.WireRead {
+			facts.Status, facts.Reason = "unresolved", "LIVE_INPUT_FRONTIER_CHANGED"
+			facts.EmptyApplicationPrefix = false
+		}
+		facts.TLS = latest
+	}()
+	facts.TLS = lease.snapshot()
+	if facts.TLS.Status != "acknowledged" {
+		facts.Reason = facts.TLS.Reason
+		return facts
+	}
+	if httpOwner == nil {
+		// The active reader identity is frozen at the actual tls.Conn.Read
+		// entry. With no returned plaintext, the real probe/replay cannot hold
+		// any application bytes; a nil HTTP owner alone proves nothing.
+		if facts.TLS.ApplicationReader == "protocol_probe" && facts.TLS.Application.Bytes == 0 {
+			facts.Status, facts.EmptyApplicationPrefix = "acknowledged", true
+		} else {
+			facts.Reason = "LIVE_INPUT_APPLICATION_PREFIX_UNOWNED"
+		}
+		return facts
+	}
+	prefix, admissions, tickets, err := httpOwner.http1CheckpointAdmissions()
+	facts.HTTP1, facts.Admissions, facts.tickets = prefix, admissions, tickets
+	if err != nil {
+		facts.Reason = err.Error()
+		return facts
+	}
+	if !prefix.ParserAcknowledged || !prefix.RetainedComplete || prefix.Error != "" {
+		facts.Reason = "LIVE_INPUT_HTTP1_PREFIX_UNCONFIRMED"
+	} else if prefix.ClientBytes != facts.TLS.Application.Bytes || prefix.ClientSHA256 != facts.TLS.Application.SHA256 {
+		facts.Reason = "LIVE_INPUT_APPLICATION_PREFIX_UNOWNED"
+	} else {
+		facts.Status = "acknowledged"
+	}
+	return facts
+}
+
 // Call only after the explicit original handshake owner returned success.
 func newTLSApplicationConn(ctx context.Context, conn *tls.Conn, checkpoint *tlsInputCheckpoint) *tlsApplicationConn {
 	checkpoint.verifiedHandshake(ctx)
+	checkpoint.setApplicationReader("http")
 	// Existing cancellation can close a socket below the record adapter,
 	// including while a protocol probe owns Read. Observe that owner ending
 	// so a parked checkpoint cannot hide the original close from its reader.

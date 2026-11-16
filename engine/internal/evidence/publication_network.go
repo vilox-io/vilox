@@ -19,7 +19,7 @@ func (s *Store) PutNetworkFlowStartPinned(ctx context.Context, workspace string,
 	if len(exchange) > 0 {
 		writes = append(writes, publicationWrite{StageWrite: StageWrite{Kind: "network_exchange", Body: exchange}})
 	}
-	job, err := s.publisher.submit(ctx, s, workspace, writes, revision, true, nil, &start)
+	job, err := s.publisher.submit(ctx, s, workspace, writes, revision, true, nil, &start, nil)
 	if err != nil {
 		return store.NetworkFlowStartReceipt{}, nil, err
 	}

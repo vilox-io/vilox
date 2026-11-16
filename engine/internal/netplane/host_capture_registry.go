@@ -107,7 +107,7 @@ func hostCaptureMembershipAction(action string) bool { return action == "add" ||
 // release the exact request. Unknown children retain that reservation. The gate
 // covers only the short reserve-and-dispatch admission; waiting for or
 // reconciling a different capture's original child stays outside every mutex.
-func (n *Netplane) launchHostCaptureOperation(ctx context.Context, s Session, r hostCaptureRecord, action string, wait bool) (hostCaptureRecord, error) {
+func (n *Netplane) launchHostCaptureOperation(ctx context.Context, s Session, r hostCaptureRecord, action string, checkpoint *iossimcapture.CheckpointRequest, wait bool) (hostCaptureRecord, error) {
 	membership := hostCaptureMembershipAction(action)
 	for {
 		if membership {
@@ -163,6 +163,11 @@ func (n *Netplane) launchHostCaptureOperation(ctx context.Context, s Session, r 
 			release()
 			return r, err
 		}
+		if hostCaptureCheckpointWriter(action) && (lease.State != "active" || current.State != "active" || current.SourceOperationID != r.SourceOperationID || captureHash(current.Configuration) != captureHash(r.Configuration) || current.Registry.ProviderEpoch != r.Registry.ProviderEpoch) {
+			n.hostCaptureRegistryMu.Unlock()
+			release()
+			return r, errors.New("HOST_CAPTURE_CHECKPOINT_SOURCE_OWNER_CHANGED")
+		}
 		var session Session
 		sr, err := n.DB.GetInWorkspace(ctx, "network_session", s.SessionID, s.WorkspaceID, &session)
 		if err != nil {
@@ -176,6 +181,7 @@ func (n *Netplane) launchHostCaptureOperation(ctx context.Context, s Session, r 
 			return r, errors.New("HOST_CAPTURE_SESSION_OWNER_CHANGED")
 		}
 		request := n.hostCaptureRequest(r, action)
+		request.Checkpoint = checkpoint
 		request.OperationID = store.ID("host_capture_" + action)
 		if r.SourceCursor != nil {
 			request.After, request.HighWatermark, request.JournalID = r.After, r.SourceCursor.HighWatermark, r.SourceCursor.JournalID
@@ -231,7 +237,16 @@ func (n *Netplane) launchHostCaptureOperation(ctx context.Context, s Session, r 
 			r.Connections = nil
 		}
 		lease = newHostCaptureLease(r)
-		lease.State = action + "_pending"
+		if !hostCaptureCheckpointWriter(action) {
+			lease.State = action + "_pending"
+		} else {
+			if r.State != "active" || r.SourceOperationID == "" || r.SourceCursor == nil || r.SourceCursor.JournalID == "" || checkpoint == nil {
+				n.hostCaptureRegistryMu.Unlock()
+				release()
+				return r, errors.New("HOST_CAPTURE_CHECKPOINT_ACTIVE_SOURCE_REQUIRED")
+			}
+			docs = append(docs, store.Doc{Kind: "host_capture_checkpoint_operation", ID: hostCaptureCheckpointOperationID(&r, checkpoint.CheckpointID, action), Workspace: r.WorkspaceID, Value: hostCaptureCheckpointIntent(&r), CreateOnly: true})
+		}
 		docs = append(docs, store.Doc{Kind: "host_capture", ID: r.ID, Workspace: r.WorkspaceID, Value: r, Expected: &revision}, store.Doc{Kind: "host_capture_lease", ID: r.ID, Workspace: r.WorkspaceID, Value: lease, Expected: &lr})
 		err = n.DB.Batch(ctx, docs, "network.host_capture_operation_intent", r.ID, map[string]any{"operationId": operation.ID, "action": action, "registryId": r.Registry.RegistryID})
 		n.hostCaptureRegistryMu.Unlock()
@@ -250,12 +265,22 @@ func (n *Netplane) launchHostCaptureOperation(ctx context.Context, s Session, r 
 				return errors.New("HOST_CAPTURE_SESSION_OWNER_CHANGED")
 			}
 			expected := revision + 1
-			return n.DB.Batch(ctx, []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: s.WorkspaceID, Expected: &sessionRevision, ReadOnly: true}, {Kind: "host_capture", ID: r.ID, Workspace: r.WorkspaceID, Value: r, Expected: &expected}}, "network.host_capture_writer_admitted", r.ID, nil)
+			admittedDocs := []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: s.WorkspaceID, Expected: &sessionRevision, ReadOnly: true}, {Kind: "host_capture", ID: r.ID, Workspace: r.WorkspaceID, Value: r, Expected: &expected}}
+			if hostCaptureCheckpointWriter(action) {
+				doc, err := n.hostCaptureCheckpointOperationDoc(ctx, &r, "pending", nil)
+				if err != nil {
+					return err
+				}
+				admittedDocs = append(admittedDocs, doc)
+			}
+			return n.DB.Batch(ctx, admittedDocs, "network.host_capture_writer_admitted", r.ID, nil)
 		})
 		if err != nil {
 			var launch *iossimcapture.ConfigureLaunchError
 			if errors.As(err, &launch) {
-				n.fenceHostCaptureBridge(r.ID)
+				if !hostCaptureCheckpointWriter(action) {
+					n.fenceHostCaptureBridge(r.ID)
+				}
 				persistCtx, cancel := capturePersistence(ctx)
 				persistErr := n.rejectHostCaptureLaunch(persistCtx, current, r)
 				cancel()
@@ -311,6 +336,24 @@ func (n *Netplane) completeHostCaptureOperation(ctx context.Context, r *hostCapt
 			return errors.New("HOST_CAPTURE_REMOVE_UNCONFIRMED")
 		}
 		r.State = "removed"
+	case "checkpoint-begin", "checkpoint-cancel", "checkpoint-release":
+		if err := validateHostCaptureCheckpointResult(*r, *request, status); err != nil {
+			return err
+		}
+		if r.State != "active" {
+			return errors.New("HOST_CAPTURE_CHECKPOINT_ACTIVE_SOURCE_REQUIRED")
+		}
+		// Checkpoint IPC deliberately has no Provider page. Observe the original
+		// live journal through the existing finite cursor collector instead.
+		live, err := n.collectHostCaptureEvents(ctx, r, "status")
+		if err != nil {
+			return err
+		}
+		if !live.EntryPresent || live.EntryState != "active" || !live.Enabled || live.Status != 3 {
+			return errors.New("HOST_CAPTURE_CHECKPOINT_SOURCE_NOT_ACTIVE")
+		}
+		r.Registry = status.Registry
+		return n.commitHostCaptureOperation(ctx, r, status)
 	default:
 		return errors.New("HOST_CAPTURE_OPERATION_INVALID")
 	}
@@ -353,6 +396,13 @@ func (n *Netplane) commitHostCaptureOperation(ctx context.Context, r *hostCaptur
 		return err
 	}
 	docs := []store.Doc{}
+	if hostCaptureCheckpointWriter(request.Action) {
+		doc, err := n.hostCaptureCheckpointOperationDoc(ctx, r, "completed", &status)
+		if err != nil {
+			return err
+		}
+		docs = append(docs, doc)
+	}
 	if request.Action == "stop" {
 		rootDocs, err := n.retireCaptureRootDocs(ctx, r.WorkspaceID, r.ID, r.Configuration.Generation)
 		if err != nil {
@@ -408,8 +458,17 @@ func (n *Netplane) releaseHostCaptureUnappliedOperation(ctx context.Context, r *
 		return err
 	}
 	operationID, action := r.ConfigureOperation.ID, r.Pending
+	docs := []store.Doc{}
+	if hostCaptureCheckpointWriter(action) {
+		doc, err := n.hostCaptureCheckpointOperationDoc(ctx, r, "not_applied", nil)
+		if err != nil {
+			return err
+		}
+		docs = append(docs, doc)
+	}
 	r.Pending = ""
-	return n.DB.Batch(ctx, []store.Doc{{Kind: "host_capture", ID: r.ID, Workspace: r.WorkspaceID, Value: *r, Expected: &revision}, {Kind: "host_capture_lease", ID: r.ID, Workspace: r.WorkspaceID, Value: newHostCaptureLease(*r), Expected: &lr}}, "network.host_capture_operation_not_applied", r.ID, map[string]any{"operationId": operationID, "action": action, "registryId": r.Registry.RegistryID})
+	docs = append(docs, store.Doc{Kind: "host_capture", ID: r.ID, Workspace: r.WorkspaceID, Value: *r, Expected: &revision}, store.Doc{Kind: "host_capture_lease", ID: r.ID, Workspace: r.WorkspaceID, Value: newHostCaptureLease(*r), Expected: &lr})
+	return n.DB.Batch(ctx, docs, "network.host_capture_operation_not_applied", r.ID, map[string]any{"operationId": operationID, "action": action, "registryId": r.Registry.RegistryID})
 }
 
 // Start failed before a child existed; no writer reached configuration input.
@@ -469,6 +528,13 @@ func (n *Netplane) rejectHostCaptureUnstarted(ctx context.Context, previous, dis
 		return errors.New("HOST_CAPTURE_BEFORE_EFFECT_LEASE_CHANGED")
 	}
 	docs := []store.Doc{}
+	if hostCaptureCheckpointWriter(dispatched.Pending) {
+		doc, err := n.hostCaptureCheckpointOperationDoc(ctx, &current, "not_dispatched", nil)
+		if err != nil {
+			return err
+		}
+		docs = append(docs, doc)
+	}
 	if dispatched.Pending == "add" {
 		// Keep rules publication out of this exact reservation rollback;
 		// neither admitted proof permits deletion of a live source.
@@ -537,7 +603,9 @@ func (n *Netplane) rejectHostCaptureUnstarted(ctx context.Context, previous, dis
 	// Retain the rejected descriptor for diagnosis without claiming it ran.
 	if beforeEffects == nil {
 		previous.ConfigureHistory = append(previous.ConfigureHistory, *dispatched.ConfigureOperation)
-		previous.ErrorCode = "HOST_CAPTURE_OPERATION_NOT_DISPATCHED"
+		if !hostCaptureCheckpointWriter(dispatched.Pending) {
+			previous.ErrorCode = "HOST_CAPTURE_OPERATION_NOT_DISPATCHED"
+		}
 	}
 	docs = append(docs, store.Doc{Kind: "host_capture", ID: previous.ID, Workspace: previous.WorkspaceID, Value: previous, Expected: &revision}, store.Doc{Kind: "host_capture_lease", ID: previous.ID, Workspace: previous.WorkspaceID, Value: newHostCaptureLease(previous), Expected: &lr})
 	var evidence map[string]any

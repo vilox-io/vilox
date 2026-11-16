@@ -64,24 +64,25 @@ type NetworkBindingSource struct {
 // NetworkFlowSource is immutable and is published with its Flow transaction.
 // Its owner is the selected rules binding, not a rewritten transport receipt.
 type NetworkFlowSource struct {
-	FlowID                string            `json:"flowId"`
-	WorkspaceID           string            `json:"workspaceId"`
-	BindingID             string            `json:"bindingId"`
-	SessionID             string            `json:"sessionId"`
-	DeviceID              string            `json:"deviceId"`
-	RulesGeneration       string            `json:"rulesGeneration"`
-	OwnerScope            string            `json:"ownerScope"`
-	OwnerID               string            `json:"ownerId"`
-	AttemptID             string            `json:"attemptId"`
-	SourceID              string            `json:"sourceId"`
-	SourceBindingID       string            `json:"sourceBindingId"`
-	SourceRulesGeneration string            `json:"sourceRulesGeneration"`
-	SourceGeneration      string            `json:"sourceGeneration"`
-	GrantHash             string            `json:"grantHash"`
-	SourceKind            NetworkSourceKind `json:"sourceKind"`
-	CaptureID             string            `json:"captureId"`
-	TunnelID              string            `json:"tunnelId"`
-	NativeConnectionID    string            `json:"nativeConnectionId"`
+	FlowID                string                   `json:"flowId"`
+	WorkspaceID           string                   `json:"workspaceId"`
+	BindingID             string                   `json:"bindingId"`
+	SessionID             string                   `json:"sessionId"`
+	DeviceID              string                   `json:"deviceId"`
+	RulesGeneration       string                   `json:"rulesGeneration"`
+	OwnerScope            string                   `json:"ownerScope"`
+	OwnerID               string                   `json:"ownerId"`
+	AttemptID             string                   `json:"attemptId"`
+	SourceID              string                   `json:"sourceId"`
+	SourceBindingID       string                   `json:"sourceBindingId"`
+	SourceRulesGeneration string                   `json:"sourceRulesGeneration"`
+	SourceGeneration      string                   `json:"sourceGeneration"`
+	GrantHash             string                   `json:"grantHash"`
+	SourceKind            NetworkSourceKind        `json:"sourceKind"`
+	CaptureID             string                   `json:"captureId"`
+	TunnelID              string                   `json:"tunnelId"`
+	NativeConnectionID    string                   `json:"nativeConnectionId"`
+	Admission             *NetworkRequestAdmission `json:"admission,omitempty"`
 }
 
 func NetworkBindingSourceID(workspace, binding, source string) string {

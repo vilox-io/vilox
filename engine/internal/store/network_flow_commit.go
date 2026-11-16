@@ -22,6 +22,14 @@ type NetworkFlowStartReceipt struct {
 	FirstPublicationSeq int64
 }
 
+// NetworkRequestAdmission is the original protocol owner's handoff identity.
+// The selected binding is carried by NetworkFlowSource, not guessed at admission.
+type NetworkRequestAdmission struct {
+	FlowID   string `json:"flowId"`
+	DomainID string `json:"domainId"`
+	Ordinal  uint64 `json:"ordinal"`
+}
+
 func (s *Store) writeInitialNetworkFlow(ctx context.Context, tx *sql.Tx, workspace string, start InitialNetworkFlow) (NetworkFlowStartReceipt, error) {
 	flow := start.Flow
 	if flow.FlowID == "" || flow.BindingID == "" || flow.SessionID == "" || flow.Lifecycle != "open" || !flow.Incomplete || flow.MockState != nil {
@@ -29,6 +37,10 @@ func (s *Store) writeInitialNetworkFlow(ctx context.Context, tx *sql.Tx, workspa
 	}
 	docs := []Doc{{Kind: "flow", ID: flow.FlowID, Workspace: workspace, CreateOnly: true}}
 	if source := start.Source; source != nil {
+		if admission := source.Admission; admission != nil &&
+			(admission.FlowID != flow.FlowID || admission.DomainID == "" || admission.Ordinal == 0) {
+			return NetworkFlowStartReceipt{}, ErrConflict
+		}
 		if source.WorkspaceID != workspace || source.FlowID != flow.FlowID || source.BindingID != flow.BindingID ||
 			source.SessionID != flow.SessionID || source.DeviceID != flow.DeviceID || source.RulesGeneration != flow.Generation ||
 			!validNetworkSourceOwner(source.WorkspaceID, source.BindingID, source.SessionID, source.DeviceID, source.RulesGeneration, source.OwnerScope, source.OwnerID, source.AttemptID, source.SourceID, source.SourceBindingID, source.SourceRulesGeneration, source.GrantHash) ||

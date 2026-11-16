@@ -164,6 +164,8 @@ type hostCaptureSourceCursor struct {
 	Drained, LostEvents                                            bool
 	Connections                                                    map[string]string
 	TCPConnections                                                 map[string]hostCaptureTCPConnectionRefs
+	Checkpoints                                                    map[string]hostCaptureCheckpointEventRefs
+	SourcePages                                                    []hostCaptureSourcePageRef
 }
 
 type hostCaptureEventPublication struct {
@@ -202,6 +204,8 @@ func (n *Netplane) hostCaptureEvents(ctx context.Context, r *hostCaptureRecord, 
 	cursor := *r.SourceCursor
 	cursor.Connections = maps.Clone(cursor.Connections)
 	cursor.TCPConnections = maps.Clone(cursor.TCPConnections)
+	cursor.Checkpoints = cloneHostCaptureCheckpointRefs(cursor.Checkpoints)
+	cursor.SourcePages = append([]hostCaptureSourcePageRef(nil), cursor.SourcePages...)
 	if status.BuildIdentity == "" {
 		return errors.Join(errors.New("HOST_CAPTURE_BUILD_IDENTITY_REQUIRED"), n.hostCaptureSourceGap(ctx, r, "host_capture_source_owner_changed"))
 	}
@@ -341,14 +345,18 @@ func (n *Netplane) saveHostCaptureCursor(ctx context.Context, r *hostCaptureReco
 		return err
 	}
 	data["bindingId"], data["generation"] = birth.BindingID, r.Configuration.Generation
-	if len(publications) == 0 {
+	if len(wirePage) <= 2 {
 		err = n.DB.Batch(ctx, append(docs, doc), kind, birth.BindingID, data)
 	} else {
 		// One original page fits the stage-write bound while event docs and the
 		// complete cursor still publish in the same guarded transaction.
 		writes := []evidence.StageWrite{{Kind: hostCaptureSourceEventEvidenceKind, Body: wirePage}}
 		var indexErr error
+		indexReason := "host_capture_tcp_connection_index_invalid"
 		_, release, publishErr := n.Evidence.PutStagePinned(ctx, r.WorkspaceID, writes, func(items []contracts.EvidenceItem) ([]store.Doc, []store.EventData, error) {
+			if len(items) != 1 || items[0].WorkspaceID != r.WorkspaceID || items[0].Kind != hostCaptureSourceEventEvidenceKind || items[0].Hash != digest.Hash(wirePage) {
+				return nil, nil, errors.New("HOST_CAPTURE_SOURCE_PAGE_EVIDENCE_CHANGED")
+			}
 			for _, publication := range publications {
 				if indexErr = indexHostCaptureTCPEvent(&cursor, publication.connectionID, publication.eventID, publication.event, items[0]); indexErr != nil {
 					return nil, nil, indexErr
@@ -360,13 +368,27 @@ func (n *Netplane) saveHostCaptureCursor(ctx context.Context, r *hostCaptureReco
 					cursor.Connections[publication.connectionID] = items[0].EvidenceID
 				}
 			}
+			var originals []iossimcapture.Event
+			if err := contracts.DecodeJSON(wirePage, &originals); err != nil {
+				return nil, nil, err
+			}
+			if len(originals) == 0 || originals[0].Sequence != r.After+1 || originals[len(originals)-1].Sequence != cursor.After {
+				return nil, nil, errors.New("HOST_CAPTURE_SOURCE_PAGE_RANGE_CHANGED")
+			}
+			for _, original := range originals {
+				if indexErr = indexHostCaptureCheckpointEvent(&cursor, r, original, items[0]); indexErr != nil {
+					indexReason = "host_capture_checkpoint_index_invalid"
+					return nil, nil, indexErr
+				}
+			}
+			cursor.SourcePages = append(cursor.SourcePages, hostCaptureSourcePageRef{First: originals[0].Sequence, Through: cursor.After, EvidenceID: items[0].EvidenceID, SHA256: items[0].Hash})
 			doc.Value = cursor
 			return append(docs, doc), []store.EventData{{Workspace: r.WorkspaceID, Kind: kind, Subject: birth.BindingID, Data: data}}, nil
 		})
 		if publishErr == nil {
 			release()
 		} else if indexErr != nil {
-			return errors.Join(publishErr, n.hostCaptureSourceGap(ctx, r, "host_capture_tcp_connection_index_invalid"))
+			return errors.Join(publishErr, n.hostCaptureSourceGap(ctx, r, indexReason))
 		}
 		err = publishErr
 	}
@@ -559,6 +581,12 @@ func (n *Netplane) reconcileHostCaptureOperation(ctx context.Context, r *hostCap
 		return errors.New("HOST_CAPTURE_OPERATION_EXIT_UNCONFIRMED")
 	}
 	receipt := observation.Receipt
+	if observation.BeforeEffectsFailure != nil && hostCaptureCheckpointWriter(r.Pending) {
+		if err := n.rejectHostCaptureCheckpointBeforeEffects(ctx, r, observation); err != nil {
+			return err
+		}
+		return observation.BeforeEffectsFailure
+	}
 	if observation.BeforeEffectsFailure != nil && r.Pending == "add" && r.OperationRequest.Bootstrap && r.Registry.ProviderEpoch == "" && r.Registry.RegistryRevision == 0 && r.State == "prepared" {
 		if err := n.rejectHostCaptureBeforeEffects(ctx, *r, observation); err != nil {
 			return err
@@ -569,7 +597,7 @@ func (n *Netplane) reconcileHostCaptureOperation(ctx context.Context, r *hostCap
 		// A terminal child failure is still not proof that its provider request did
 		// not commit. Query only that original provider operation; never resend it.
 		query := *r.OperationRequest
-		query.Action, query.Configuration, query.Bootstrap = "operation-status", nil, false
+		query.Action, query.Configuration, query.Bootstrap, query.Checkpoint = "operation-status", nil, false, nil
 		status, readErr := r.Component.RunRegistry(ctx, query)
 		if readErr == nil && status.OperationID == r.ConfigureOperation.ID && status.OperationState == "completed" {
 			return n.completeHostCaptureOperation(ctx, r, status)
@@ -763,7 +791,7 @@ func (n *Netplane) operateHostCaptureLocked(ctx context.Context, s Session, acti
 			return r, bridgeErr
 		}
 		r.Configuration.ProxyPort = port
-		return n.launchHostCaptureOperation(ctx, s, r, "add", false)
+		return n.launchHostCaptureOperation(ctx, s, r, "add", nil, false)
 	}
 	if action == "stop" {
 		if len(upstream) > 0 && r.Configuration.Generation != upstream[0] {
@@ -774,7 +802,7 @@ func (n *Netplane) operateHostCaptureLocked(ctx context.Context, s Session, acti
 		}
 		n.fenceHostCaptureBridge(r.ID)
 		if r.State != "drained" {
-			r, err = n.launchHostCaptureOperation(ctx, s, r, "drain", true)
+			r, err = n.launchHostCaptureOperation(ctx, s, r, "drain", nil, true)
 			if err != nil {
 				return r, err
 			}
@@ -785,13 +813,13 @@ func (n *Netplane) operateHostCaptureLocked(ctx context.Context, s Session, acti
 		if r.SourceCursor == nil || !r.SourceCursor.Drained {
 			return r, errors.New("HOST_CAPTURE_DRAIN_UNCONFIRMED")
 		}
-		return n.launchHostCaptureOperation(ctx, s, r, "stop", true)
+		return n.launchHostCaptureOperation(ctx, s, r, "stop", nil, true)
 	}
 	if action == "remove" {
 		if r.State != "detached" {
 			return r, errors.New("HOST_CAPTURE_DETACH_REQUIRED")
 		}
-		return n.launchHostCaptureOperation(ctx, s, r, "remove", true)
+		return n.launchHostCaptureOperation(ctx, s, r, "remove", nil, true)
 	}
 	return r, errors.New("HOST_CAPTURE_OPERATION_INVALID")
 }
