@@ -1061,7 +1061,13 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 	if !sameSessionControl(s, expected) {
 		return Session{}, store.ErrConflict
 	}
-	if s.State != "paused" {
+	retiredHarmony := !hasListener && s.State == "unresolved" && s.Owner.Kind == "run" && s.Capture.Facts.Platform == "harmony" && s.Capture.Facts.SourceTermination != nil
+	if retiredHarmony {
+		if _, _, err := n.retiredHarmonyResumeFacts(ctx, s); err != nil {
+			return s, err
+		}
+	}
+	if s.State != "paused" && !retiredHarmony {
 		return s, errors.New("SESSION_NOT_PAUSED")
 	}
 	if !listenerMatches {
@@ -1092,6 +1098,11 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 		if e = n.closeIOSPacketSessionCapture(ctx, workspace, s.SessionID, true); e != nil {
 			return s, e
 		}
+		if retiredHarmony {
+			if e = n.closeRetiredSessionRoute(ctx, original); e != nil {
+				return s, e
+			}
+		}
 		n.mu.Lock()
 		defer n.mu.Unlock()
 		rev, e = n.DB.GetInWorkspace(ctx, "network_session", s.SessionID, workspace, &s)
@@ -1099,10 +1110,16 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 			return s, e
 		}
 		original.State = s.State
-		if (s.State != "paused" && s.State != "unresolved") || !sameSessionControl(s, original) {
+		if n.listeners[s.SessionID] != nil || (s.State != "paused" && s.State != "unresolved") || !sameSessionControl(s, original) {
 			return s, store.ErrConflict
 		}
-		if isIOSPacketCapture(s) {
+		var closureGuards []store.Doc
+		if retiredHarmony {
+			s.Capture, closureGuards, e = n.retiredHarmonyResumeFacts(ctx, s)
+			if e != nil {
+				return s, e
+			}
+		} else {
 			s.Capture, e = n.captureClosureFacts(ctx, s)
 			if e != nil {
 				return s, e
@@ -1113,7 +1130,7 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 		s.Capture.State = "closed"
 		s.Capture.GrantedRunID = ""
 		s.Owner = contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: principal}
-		e = n.DB.Batch(ctx, []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: workspace, Value: s, Expected: &rev}}, "network.original_environment_restored", s.SessionID, nil)
+		e = n.DB.Batch(ctx, append(closureGuards, store.Doc{Kind: "network_session", ID: s.SessionID, Workspace: workspace, Value: s, Expected: &rev}), "network.original_environment_restored", s.SessionID, nil)
 		return s, e
 	}
 	var final Session
