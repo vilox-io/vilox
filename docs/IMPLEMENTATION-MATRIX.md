@@ -8,9 +8,9 @@
 
 in_progress
 
-R26已正式安装、network16及宿主HTTP排除有界父审通过；iOS证据问题修复已验证但原完整性fail，新27running，整体未完成
+R27已正式安装；旧vision前置阻断已实际验证消除，原iOS27和定向补验封存非通过；有限窗口源证明仍待实现，真机暂由用户拔走，整体未完成
 
-源码接续基线：分支 main，快照 b7ae04068d8de835517b20f71e359b034ec27b5e；main b7ae04068d8de835517b20f71e359b034ec27b5e。更新时间 2026-11-16T03:06:34.974479+00:00。R26 Engine/CLI/Studio已父审构建、正式安装/启动exit0：HEADaedbf8e、build 90370dd6b6004779a28807321f0c43c6、source 8276ff3b3dfc6c402a3500e5d033b832b0a6fb141f792c0f5df0b9baf6e0f2d6、runtime runtime_4e4b5d42b951cac39bf82eff5922b4ec、PID73669、payload install_4404fca558875bf9527cc6074484eddd、schema 1ff88078e09e9c242242862e9064e9f128f046e7dc949d1a3a53fe3cdf6f5e37。source-event原页/原事件证据与有限reader同步修复已安装；实际有界验收以下列原Run为准，不从构建外推。
+源码接续基线：分支 main，快照 b7ae04068d8de835517b20f71e359b034ec27b5e；main b7ae04068d8de835517b20f71e359b034ec27b5e。更新时间 2026-11-16T03:06:34.974479+00:00。R27 build6d1995aa/source1c844eb9已父审、正常install/start/cache更新exit0。vision策略旧整树误阻断已被真实变化AX→freshpixels证据验证消除；定位not_found不发送视觉输入。原3补验2fail/1undet保留，独立诊断undet不加原70，完整窗口及主题业务仍未获证明。
 
 设计修订沿用现有 v2 工程；下列任务是收口与验收，不是新开一个 v3 产品。
 
@@ -700,7 +700,7 @@ R17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三s
 
 2026-11-15 R19阶段快照（历史）：Android31仍running；iOS原1已sealed launch interrupted、37检查未执行，资源与原网络关闭；Harmony真实两条HTTPS200响应头只作有界取证，长流未完结，type明确拒绝且manual/network已关闭。安装/Studio有界验收及原R18失败保留，详见上方总投影。
 
-2026-11-16 R26现行进度：已正式安装，network16有界父审通过；iOS单项fail且evidenceIssues0，source此次incomplete/6TLS真实localcancel缺自然closed，完整性不放宽。原27新freeze并running，author保留全部必需断言/IDs/Mock且只继续独立取证；未记整组pass。真机前置与MCPhost正常reload待用户，详见currentR26总投影。
+2026-11-16 R26阶段快照（历史，按当时时点）：已正式安装，network16有界父审通过；iOS单项fail且evidenceIssues0，source此次incomplete/6TLS真实localcancel缺自然closed，完整性不放宽。原27新freeze并running，author保留全部必需断言/IDs/Mock且只继续独立取证；未记整组pass。真机前置与MCPhost正常reload待用户，最新现况见currentR27总投影；本段保留R26时点原事实。
 
 **尚缺：**历史R16进度快照（截至2026-11-15T17:05:08Z）：新iPhone Agent签名/Profile与真机packet/HTTP/TLS/Mock和恢复延后；R16三模拟器network8已通过，core42仍运行；当前六端整体网络/无线与完整业务尚未通过。历史失败/未知保持。
 R17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三sim和Android5及原业务sealed结论见上方总投影，原70仍未完成。
@@ -1476,7 +1476,7 @@ R17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三s
 
 2026-11-15 R19阶段快照（历史）：Android31仍running；iOS原1已sealed launch interrupted、37检查未执行，资源与原网络关闭；Harmony真实两条HTTPS200响应头只作有界取证，长流未完结，type明确拒绝且manual/network已关闭。安装/Studio有界验收及原R18失败保留，详见上方总投影。
 
-2026-11-16 R26现行进度：已正式安装，network16有界父审通过；iOS单项fail且evidenceIssues0，source此次incomplete/6TLS真实localcancel缺自然closed，完整性不放宽。原27新freeze并running，author保留全部必需断言/IDs/Mock且只继续独立取证；未记整组pass。真机前置与MCPhost正常reload待用户，详见currentR26总投影。
+2026-11-16 R26阶段快照（历史，按当时时点）：已正式安装，network16有界父审通过；iOS单项fail且evidenceIssues0，source此次incomplete/6TLS真实localcancel缺自然closed，完整性不放宽。原27新freeze并running，author保留全部必需断言/IDs/Mock且只继续独立取证；未记整组pass。真机前置与MCPhost正常reload待用户，最新现况见currentR27总投影；本段保留R26时点原事实。
 
 **尚缺：**历史R16进度快照（截至2026-11-15T17:05:08Z）：R16三模拟器network8各8/8并父审，core42仍running待封存。历史单Run42项与跨轮42投影分开；真机network、无线及原70业务未闭合，iPhone新签名/真机验收延后。
 R17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三sim和Android5及原业务sealed结论见上方总投影，原70仍未完成。
@@ -1523,7 +1523,7 @@ R17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三s
 
 2026-11-15 R19阶段快照（历史）：Android31仍running；iOS原1已sealed launch interrupted、37检查未执行，资源与原网络关闭；Harmony真实两条HTTPS200响应头只作有界取证，长流未完结，type明确拒绝且manual/network已关闭。安装/Studio有界验收及原R18失败保留，详见上方总投影。
 
-2026-11-16 R26现行进度：已正式安装，network16有界父审通过；iOS单项fail且evidenceIssues0，source此次incomplete/6TLS真实localcancel缺自然closed，完整性不放宽。原27新freeze并running，author保留全部必需断言/IDs/Mock且只继续独立取证；未记整组pass。真机前置与MCPhost正常reload待用户，详见currentR26总投影。
+2026-11-16 R26阶段快照（历史，按当时时点）：已正式安装，network16有界父审通过；iOS单项fail且evidenceIssues0，source此次incomplete/6TLS真实localcancel缺自然closed，完整性不放宽。原27新freeze并running，author保留全部必需断言/IDs/Mock且只继续独立取证；未记整组pass。真机前置与MCPhost正常reload待用户，最新现况见currentR27总投影；本段保留R26时点原事实。
 
 **尚缺：**历史R16进度快照（截至2026-11-15T17:05:08Z）：R16本次network8已封存父审通过；core42仍running。正式iOS Lab安装证明不回填历史12份报告包字节身份；安装器未启动Studio，实际重置UI及新恢复分支仍需相应实证。
 R17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三sim和Android5及原业务sealed结论见上方总投影，原70仍未完成。
@@ -1584,7 +1584,7 @@ R17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三s
 
 2026-11-15 R19阶段快照（历史）：Android31仍running；iOS原1已sealed launch interrupted、37检查未执行，资源与原网络关闭；Harmony真实两条HTTPS200响应头只作有界取证，长流未完结，type明确拒绝且manual/network已关闭。安装/Studio有界验收及原R18失败保留，详见上方总投影。
 
-2026-11-16 R26现行进度：已正式安装，network16有界父审通过；iOS单项fail且evidenceIssues0，source此次incomplete/6TLS真实localcancel缺自然closed，完整性不放宽。原27新freeze并running，author保留全部必需断言/IDs/Mock且只继续独立取证；未记整组pass。真机前置与MCPhost正常reload待用户，详见currentR26总投影。
+2026-11-16 R26阶段快照（历史，按当时时点）：已正式安装，network16有界父审通过；iOS单项fail且evidenceIssues0，source此次incomplete/6TLS真实localcancel缺自然closed，完整性不放宽。原27新freeze并running，author保留全部必需断言/IDs/Mock且只继续独立取证；未记整组pass。真机前置与MCPhost正常reload待用户，最新现况见currentR27总投影；本段保留R26时点原事实。
 
 **尚缺：**历史R16进度快照（截至2026-11-15T17:05:08Z）：六个整体完成标志均false；R16 network24已父审，core126仍运行；原70业务、真机network及无线未闭合，iPhone新签名/真机验收推迟。
 R17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三sim和Android5及原业务sealed结论见上方总投影，原70仍未完成。
