@@ -307,7 +307,11 @@ func (s *Store) protectTransportEvidence(ctx context.Context, workspace string, 
 		if err != nil {
 			return err
 		}
-		if len(page) == 0 && len(gapRefs) == 0 {
+		hostRefs, err := s.hostCaptureCursorEvidenceRefs(ctx, workspace, binding)
+		if err != nil {
+			return err
+		}
+		if len(page) == 0 && len(gapRefs) == 0 && len(hostRefs) == 0 {
 			continue // Unrelated bindings introduce no new retention prerequisite.
 		}
 		if manual {
@@ -321,6 +325,9 @@ func (s *Store) protectTransportEvidence(ctx context.Context, workspace string, 
 			continue
 		}
 		for _, ref := range gapRefs {
+			protected[ref] = true
+		}
+		for _, ref := range hostRefs {
 			protected[ref] = true
 		}
 		var after int64
@@ -347,6 +354,59 @@ func (s *Store) protectTransportEvidence(ctx context.Context, workspace string, 
 		}
 	}
 	return nil
+}
+
+// Source events precede any recording or complete TCP terminal. Their cursor
+// is a retention root only while its existing binding/source/run is protected.
+func (s *Store) hostCaptureCursorEvidenceRefs(ctx context.Context, workspace string, binding contracts.Binding) ([]string, error) {
+	sources, err := s.DB.NetworkBindingSources(ctx, workspace, binding.BindingID)
+	if err != nil {
+		return nil, err
+	}
+	roots := map[string]bool{}
+	for _, source := range sources {
+		if source.SourceKind != store.NetworkSourceHostCapture {
+			continue
+		}
+		if source.SessionID != binding.SessionID || source.DeviceID != binding.DeviceID || source.RulesGeneration != binding.Revision ||
+			source.OwnerScope != binding.OwnerScope || source.OwnerID != binding.OwnerID || source.AttemptID != binding.AttemptID ||
+			source.CaptureID == "" || source.SourceGeneration == "" {
+			return nil, errors.New("HOST_CAPTURE_CURSOR_RETENTION_OWNER_CHANGED")
+		}
+		roots[source.CaptureID+":"+source.SourceGeneration] = true
+	}
+	if len(roots) == 0 {
+		return nil, nil
+	}
+	cursors, err := s.DB.List(ctx, "host_capture_source_cursor", workspace)
+	if err != nil {
+		return nil, err
+	}
+	refs := map[string]bool{}
+	for _, raw := range cursors {
+		var cursor struct {
+			SessionID, CaptureID, Generation string
+		}
+		if err := contracts.DecodeJSON(raw, &cursor); err != nil {
+			return nil, err
+		}
+		if !roots[cursor.CaptureID+":"+cursor.Generation] {
+			continue
+		}
+		if cursor.SessionID != binding.SessionID {
+			return nil, errors.New("HOST_CAPTURE_CURSOR_RETENTION_OWNER_CHANGED")
+		}
+		var value any
+		if err := contracts.DecodeJSON(raw, &value); err != nil {
+			return nil, err
+		}
+		findRefs(value, refs)
+	}
+	result := make([]string, 0, len(refs))
+	for ref := range refs {
+		result = append(result, ref)
+	}
+	return result, nil
 }
 
 // A live binding must retain its original phase facts until a closed recording

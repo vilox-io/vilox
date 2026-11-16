@@ -24,11 +24,38 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 	if err != nil {
 		return result, err
 	}
+	var admitted attemptRecording
+	_, err = n.DB.GetInWorkspace(ctx, "network_recording", recordingID, workspace, &admitted)
+	if err == nil && (admitted.RecordingID != recordingID || admitted.WorkspaceID != workspace || admitted.BindingID != bindingID || admitted.AttemptID != binding.Info.AttemptID) {
+		err = errors.New("NETWORK_RECORDING_OWNER_MISMATCH")
+	}
+	if err == nil && admitted.State != "cancelled" && ((admitted.State != "complete" && admitted.State != "incomplete") || admitted.ThroughSeq == nil) {
+		err = errors.New("NETWORK_RECORDING_NOT_CLOSED")
+	}
 	binding.admission.Unlock()
+	if err != nil {
+		return result, err
+	}
 	readCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(binding.ctx, cancel)
 	defer stop()
+	// Membership stays closed, but source retirement facts can arrive after
+	// Stop. Import the original producer's finite journal before evaluating
+	// those facts at the new read snapshot; a later concurrent gap stays a gap.
+	if admitted.State != "cancelled" {
+		if err := n.SyncAttemptCapture(readCtx, workspace, bindingID); err != nil {
+			return result, err
+		}
+	}
+	live, _, err := n.lockAttemptBinding(readCtx, workspace, bindingID)
+	if err != nil {
+		return result, err
+	}
+	live.admission.Unlock()
+	if live != binding {
+		return result, errors.New("NETWORK_FACT_BINDING_MISMATCH")
+	}
 	_, _, err = n.DB.Snapshot(readCtx, func(read context.Context) (any, error) {
 		if _, err := n.attemptScopeGuards(read, workspace, binding); err != nil {
 			return nil, err

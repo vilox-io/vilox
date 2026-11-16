@@ -200,9 +200,9 @@ func hostCaptureTCPTerminalEvidenceRefs(terminal *hostCaptureTCPTerminal) []stri
 		return nil
 	}
 	return []string{
-		"host-capture-source-event:" + terminal.Selected.EventID,
-		"host-capture-source-event:" + terminal.Connected.EventID,
-		"host-capture-source-event:" + terminal.Closed.EventID,
+		terminal.Selected.EvidenceID,
+		terminal.Connected.EvidenceID,
+		terminal.Closed.EvidenceID,
 	}
 }
 
