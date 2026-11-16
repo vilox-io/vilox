@@ -1205,6 +1205,8 @@ func (n *Netplane) captureClosureFacts(ctx context.Context, s Session) (contract
 			return c, errors.New("HARMONY_CAPTURE_STOP_UNCONFIRMED")
 		}
 		c.Facts.RestoreVerified = true
+		c.Facts.ErrorCode = ""
+		c.Facts.TrafficVerified = false
 		c.Facts.AdmissionProof, c.Facts.SystemConsent = r.Result.AdmissionProof, r.Result.SystemConsent
 		c.Facts.ConfiguredScope = contracts.NetworkCaptureScope{}
 		c.Facts.EvidenceRefs = append(c.Facts.EvidenceRefs, r.ProofRef)
