@@ -31,25 +31,36 @@ The native suite consumes the frozen
 No preparation command invokes ADB/HDC, creates a NetworkSession, changes a system
 proxy, starts a device or replaces a shared runtime.
 
-Run the backend on an explicitly selected address. For iOS HTTP/2, start it with
-`--tls-cert` and `--tls-key` and a certificate trusted by the host and the device.
-TLS and cleartext modes use the same handlers. TLS verification is never disabled.
+For local acceptance, start the backend with automatic fixture TLS:
+`lab-server --fixture-tls-directory /absolute/new-material-directory`.
+It selects the current primary LAN interface and advertises the actual loopback
+and LAN HTTP/TLS origins in `/qa/preparation`. See [server/README.md](server/README.md)
+for ports and explicit-interface selection. Ordinary server mode still uses an
+explicit address; iOS HTTP/2 in that mode requires `--tls-cert` and `--tls-key`
+and a certificate trusted by the host and device. TLS and cleartext modes use the
+same handlers. TLS verification is never disabled.
 
 Use an already running Engine and already selected devices. Configure the workspace's
-`backendOrigins` with the actual host origin and, for physical iOS, its explicit
-LAN origin. An iOS simulator can use loopback or a current host interface address;
-choose the address explicitly for the network route under test. The backend must
-listen on those addresses. Both addresses must return the
-same live `/qa/preparation` process instance; equal ports alone prove no relationship.
-Origins use explicit local IP addresses. Physical iOS has no loopback/LAN fallback.
+`backendOrigins` with the actual host and selected LAN origins. Physical iOS
+selects the live fixture's LAN declaration automatically; Android/Harmony can
+select it with `--lan-origin DEVICE_ID=auto` when a direct LAN route is required.
+Automatic LAN selection requires fixture TLS mode and exactly one advertised
+non-loopback origin matching the control protocol. Ordinary server mode requires
+an explicit per-device LAN origin. An iOS simulator uses the selected host origin.
+The backend must listen on the selected addresses and both must return the same
+live `/qa/preparation` process instance; equal ports alone prove no relationship.
+Explicit addresses are never silently replaced. In fixture TLS mode, preparation
+rejects a changed or unavailable network declaration before creating any device route. Restarting the
+fixture and collecting a new definition are required after its LAN binding changes;
+an existing run retains its frozen endpoint and ownership.
 Workspace root for this example is `lab/tests`:
 
 ```sh
 python3 lab/prepare.py \
   --engine-socket /absolute/path/engine.sock.operator --workspace WORKSPACE_ID \
-  --host-origin https://127.0.0.1:8787 \
+  --host-origin http://127.0.0.1:8787 \
   --device ANDROID_ID --device HARMONY_ID --device IOS_SIM_ID --device IOS_PHYSICAL_ID \
-  --lan-origin IOS_PHYSICAL_ID=https://192.168.1.10:8787 \
+  --tls-fixture-receipt /absolute/new-material-directory/receipt.json \
   --output /absolute/path/new-route-receipt.json \
   --entry-point forms.vilox.ts --entry-point ui.vilox.ts --entry-point readiness.vilox.ts \
   --entry-point network.vilox.ts --entry-point hybrid.vilox.ts \
@@ -96,9 +107,12 @@ Android/Harmony default to the existing pinned reverse carrier. The device port 
 host service's explicit port unless `--device-port DEVICE_ID=PORT` selects another
 port; occupied ports fail without trying another address. An explicit
 `--lan-origin DEVICE_ID=ORIGIN` selects a direct route instead, using a non-loopback
-Mac interface address for the same Lab server instance; it cannot be combined with
-`--device-port` for that device. iOS simulator uses the
-explicit host origin as a direct descriptor; physical iOS requires `--lan-origin`.
+Mac interface address for the same Lab server instance; `DEVICE_ID=auto` selects
+that address from the live TLS fixture declaration. Neither can be combined with
+`--device-port` for that device. iOS simulator uses the explicit host origin as a
+direct descriptor; physical iOS defaults to automatic fixture LAN selection, with
+an explicit `--lan-origin` available for ordinary server mode or a deliberately
+selected network route.
 The Engine checks
 the actual host socket and normal HTTPS certificate trust. A direct receipt declares
 the address and host facts, not phone connectivity or an application request.

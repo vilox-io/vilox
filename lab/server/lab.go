@@ -55,10 +55,12 @@ type Order struct {
 // Lab holds all backend state. Everything is deterministic: the only inputs
 // are requests, and POST /qa/reset returns to the initial state.
 type Lab struct {
-	mux        *http.ServeMux
-	instance   string
-	tlsFixture *FixtureTLS
-	products   []Product
+	mux           *http.ServeMux
+	instance      string
+	tlsFixture    *FixtureTLS
+	lanInterface  string
+	followPrimary bool
+	products      []Product
 
 	mu         sync.Mutex
 	requests   []*Request
@@ -81,8 +83,8 @@ func NewLab() *Lab {
 	}
 	l.reset()
 	m := l.mux
-	m.HandleFunc("GET /qa/preparation", func(w http.ResponseWriter, _ *http.Request) {
-		value := map[string]any{"instance": l.instance}
+	m.HandleFunc("GET /qa/preparation", func(w http.ResponseWriter, request *http.Request) {
+		value := map[string]any{"instance": l.instance, "network": l.fixtureNetwork(request.Context())}
 		if l.tlsFixture != nil {
 			value["tlsFixture"] = l.tlsFixture
 		}
