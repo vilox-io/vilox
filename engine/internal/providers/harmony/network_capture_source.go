@@ -9,6 +9,12 @@ import (
 // This is an explicitly scoped mutation admission, not a relaxed status path.
 // The current prepared controller is independent from the old capture owner.
 func (p *Provider) captureSourceController(ctx context.Context, d contracts.Device, owner contracts.NativeNetworkCaptureOwner, controller string, method string, q, result any, admit func() error) error {
+	if scope, ok := ctx.Value(sourceCarrierKey{}).(*sourceCarrier); ok {
+		if controller != scope.source.PreparationID || method != "fence" {
+			return captureProtocol("HARMONY_SOURCE_CARRIER_METHOD_DENIED")
+		}
+		return p.callSourceCarrier(ctx, scope, d, owner, method, q, result, admit)
+	}
 	if d.Platform != "harmony" || d.DeviceID != owner.DeviceID || controller == "" || d.PreparationID == "" || d.ConnectionGeneration == "" || d.BootIdentity == "" || admit == nil {
 		return captureProtocol("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
 	}

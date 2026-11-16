@@ -1932,6 +1932,33 @@ static BOOL ViloxBelowScopedRoot(NSUInteger index, NSUInteger root, NSArray<NSNu
     return NO;
 }
 
+// The owning synchronous scroll sample lends one action-local dictionary.
+// Record the selected plan before its first V request, including failed reads.
+// Unknown sizes have no numeric sample; zero remains an actual observed zero.
+static void ViloxRecordScrollReadPlan(NSString *kind, NSString *reason, NSUInteger nodes, NSUInteger needed, NSUInteger roots) {
+    NSMutableDictionary *all = NSThread.currentThread.threadDictionary[@"ViloxScrollReadPlans"];
+    if (!all) return;
+    NSMutableDictionary *plan = all[kind];
+    if (!plan) { plan = [NSMutableDictionary new]; all[kind] = plan; }
+    plan[@"selectedCount"] = @([plan[@"selectedCount"] unsignedLongLongValue] + 1);
+    if ([kind isEqualToString:@"full"]) {
+        NSMutableDictionary *reasons = plan[@"reasons"];
+        if (!reasons) { reasons = [NSMutableDictionary new]; plan[@"reasons"] = reasons; }
+        // Callers supply only fixed local branch tags, never node content.
+        reasons[reason] = @([reasons[reason] unsignedLongLongValue] + 1);
+    }
+    NSArray *names = @[@"nodes", @"needed", @"plannedRoots"];
+    NSUInteger values[] = {nodes, needed, roots};
+    for (NSUInteger index = 0; index < names.count; index++) {
+        if (values[index] == NSNotFound) continue;
+        NSMutableDictionary *size = plan[names[index]];
+        if (!size) { size = [NSMutableDictionary new]; plan[names[index]] = size; }
+        size[@"knownCount"] = @([size[@"knownCount"] unsignedLongLongValue] + 1);
+        size[@"total"] = @([size[@"total"] unsignedLongLongValue] + values[index]);
+        size[@"max"] = @(MAX([size[@"max"] unsignedLongLongValue], values[index]));
+    }
+}
+
 // All selection and structural facts come from one complete standard B. The
 // result explicitly selects the complete plan before any V request when this
 // native domain cannot be represented. A failed scoped request never falls back.
@@ -1940,14 +1967,18 @@ static NSDictionary *ViloxScrollVisibility(XCUIApplication *app, XCUIElementQuer
     NSSet<NSString *> *fields, NSDictionary *(^planner)(NSDictionary *, NSError **),
     BOOL (^current)(NSError **), NSError **error) {
     NSDictionary *completePlan = @{@"scope": @"app"};
+    NSDictionary *(^complete)(NSString *, NSUInteger) = ^NSDictionary *(NSString *reason, NSUInteger needed) {
+        ViloxRecordScrollReadPlan(@"full", reason, before.count, needed, 1);
+        return completePlan;
+    };
     // Editable values require their original standard B/V/A canonicalization;
     // do not mix a truncated editable channel into a scoped progress read.
-    for (NSDictionary *node in before) if (ViloxEditableType([node[@"type"] unsignedIntegerValue])) return completePlan;
+    for (NSDictionary *node in before) if (ViloxEditableType([node[@"type"] unsignedIntegerValue])) return complete(@"editable", NSNotFound);
     NSDictionary *counts = ViloxIdentityCounts(before);
-    for (NSNumber *count in counts.allValues) if (count.unsignedIntegerValue != 1) return completePlan;
+    for (NSNumber *count in counts.allValues) if (count.unsignedIntegerValue != 1) return complete(@"native_identity_alias", NSNotFound);
     NSDictionary *plan = planner(ViloxCandidatePlanInput(before, children, geometry), error);
     if (!plan) return nil;
-    if ([plan[@"scope"] isEqual:@"app"]) return completePlan;
+    if ([plan[@"scope"] isEqual:@"app"]) return complete(plan[@"reason"], NSNotFound);
     NSNumber *regionValue = plan[@"region"];
     NSIndexSet *predicates = plan[@"predicateMatches"];
     if (![plan[@"scope"] isEqual:@"scroll"] || ![regionValue isKindOfClass:NSNumber.class] ||
@@ -1971,7 +2002,8 @@ static NSDictionary *ViloxScrollVisibility(XCUIApplication *app, XCUIElementQuer
     for (NSUInteger index = predicates.firstIndex; index != NSNotFound; index = [predicates indexGreaterThanIndex:index])
         stemDepth = MAX(stemDepth, depths[index].unsignedIntegerValue);
     // A root region has no smaller visibility domain than the complete App.
-    if (stemDepth == 0 || stemDepth >= 64) return completePlan;
+    if (stemDepth == 0) return complete(@"root_region", NSNotFound);
+    if (stemDepth >= 64) return complete(@"scope_depth_limit", NSNotFound);
     NSMutableIndexSet *needed = [NSMutableIndexSet new];
     NSMutableArray<NSNumber *> *subtrees = [NSMutableArray arrayWithObject:@(region)];
     for (NSUInteger index = 0; index < before.count; index++) {
@@ -1983,20 +2015,20 @@ static NSDictionary *ViloxScrollVisibility(XCUIApplication *app, XCUIElementQuer
         for (NSNumber *root in subtrees) included |= ViloxBelowScopedRoot(index, root.unsignedIntegerValue, parents);
         if (included || [predicates containsIndex:index]) [needed addIndex:index];
     }
-    if (needed.count == before.count) return completePlan;
+    if (needed.count == before.count) return complete(@"required_all", needed.count);
     // Keep the original complete visibility request's depth domain. Do not
     // claim a complete selected subtree after truncating required descendants.
     for (NSUInteger index = needed.firstIndex; index != NSNotFound; index = [needed indexGreaterThanIndex:index])
-        if (depths[index].unsignedIntegerValue >= 64) return completePlan;
+        if (depths[index].unsignedIntegerValue >= 64) return complete(@"required_depth_limit", needed.count);
     id rootElement = [(id)beforeSnapshots[0] accessibilityElement];
-    if (!ViloxHasTypedGetter(rootElement, @selector(processIdentifier), @encode(int))) return completePlan;
+    if (!ViloxHasTypedGetter(rootElement, @selector(processIdentifier), @encode(int))) return complete(@"source_root_abi", needed.count);
     int rootPID = [rootElement processIdentifier];
     NSMutableDictionary<NSString *, NSNumber *> *indices = [NSMutableDictionary new];
     NSMutableArray *elements = [NSMutableArray new];
     for (NSUInteger index = 0; index < before.count; index++) {
         id element = [(id)beforeSnapshots[index] accessibilityElement];
         if (!ViloxHasTypedGetter(element, @selector(processIdentifier), @encode(int)) ||
-            [element processIdentifier] != rootPID || ![ViloxAXIdentity(element) isEqual:before[index][@"identity"]]) return completePlan;
+            [element processIdentifier] != rootPID || ![ViloxAXIdentity(element) isEqual:before[index][@"identity"]]) return complete(@"source_identity_or_domain", needed.count);
         indices[before[index][@"identity"]] = @(index);
         [elements addObject:element];
     }
@@ -2009,6 +2041,7 @@ static NSDictionary *ViloxScrollVisibility(XCUIApplication *app, XCUIElementQuer
         for (NSNumber *subtree in subtrees) covered |= ViloxBelowScopedRoot(index, subtree.unsignedIntegerValue, parents);
         if (!covered) [roots addObject:@{@"index": @(index), @"depth": @0}];
     }
+    ViloxRecordScrollReadPlan(@"scoped", nil, before.count, needed.count, roots.count);
     id source = ViloxSnapshotAttributeDataSource(query, rootElement, error);
     NSDictionary *visibility = source ? ViloxVisibilityAttributes(error) : nil;
     visibility = visibility ? ViloxCandidateVisibilityAttributes(fields, visibility, error) : nil;
@@ -2426,6 +2459,8 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             NSDictionary *visibility = nil;
             id<XCUIElementSnapshot> root = standard;
             if (includeVisibility && !targeted && !scopedVisibility) {
+                if (!visibilityPlan || !bindingIndices || [fields containsObject:@"clickable"])
+                    ViloxRecordScrollReadPlan(@"full", @"complete_projection", NSNotFound, NSNotFound, 1);
                 ViloxCapturePhase(&timing, "candidate-visibility-context");
                 id rootElement = nil;
                 NSString *requestedIdentity = nil;
@@ -2770,6 +2805,7 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                 return nil;
             }
             geometry = @{@"orientation": @(treeOrientation), @"width": frame[2], @"height": frame[3], @"foreground": @YES};
+            ViloxRecordScrollReadPlan(@"full", @"tree_projection", beforeFacts.count, NSNotFound, 1);
             ViloxCapturePhase(&timing, "visible-before-context");
             id rootElement = [(id)before accessibilityElement];
             __attribute__((objc_precise_lifetime)) id attributeSource = rootElement ? ViloxSnapshotAttributeDataSource(rootQuery, rootElement, &visibilityError) : nil;

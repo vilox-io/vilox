@@ -5,6 +5,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"errors"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -70,7 +71,11 @@ func (p *Provider) selectHardwareTransport(ctx context.Context, d contracts.Devi
 	}
 	raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"devices", "-l"}, Timeout: 5 * time.Second})
 	if err != nil {
-		return nil, errors.New("ANDROID_LIFECYCLE_TRANSPORT_UNCONFIRMED")
+		failure := &providers.CodedCause{Code: "ANDROID_LIFECYCLE_TRANSPORT_UNCONFIRMED", Cause: err}
+		slog.WarnContext(ctx, "Android lifecycle transport inventory failed", "deviceId", d.DeviceID,
+			"preparationId", d.PreparationID, "sessionId", d.SessionID,
+			"causes", providers.FailureCodes(failure), "diagnosticCauses", providers.FailureCauses(failure))
+		return nil, failure
 	}
 	return p.resolveHardwareTransport(ctx, d, expectedBoot, raw, verify)
 }
@@ -86,7 +91,11 @@ func (p *Provider) resolveHardwareTransport(ctx context.Context, d contracts.Dev
 	targets := []string{d.DebugTarget}
 	seen := map[string]bool{d.DebugTarget: true}
 	aliases := []string{}
+	selectedState := "absent"
 	for _, row := range rows {
+		if row.target == d.DebugTarget {
+			selectedState = row.state
+		}
 		if row.state != "device" || seen[row.target] {
 			continue
 		}
@@ -96,6 +105,7 @@ func (p *Provider) resolveHardwareTransport(ctx context.Context, d contracts.Dev
 	sort.Strings(aliases)
 	targets = append(targets, aliases...)
 	var first error
+	var selectedFailure error
 	for _, target := range targets {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -111,6 +121,9 @@ func (p *Provider) resolveHardwareTransport(ctx context.Context, d contracts.Dev
 		if err = verify(transport, ctx); err == nil {
 			return transport, nil
 		}
+		if target == d.DebugTarget {
+			selectedFailure = err
+		}
 		if first == nil {
 			first = err
 		}
@@ -118,6 +131,17 @@ func (p *Provider) resolveHardwareTransport(ctx context.Context, d contracts.Dev
 	if first == nil {
 		first = errors.New("ANDROID_LIFECYCLE_TRANSPORT_UNCONFIRMED")
 	}
+	// Retain only the selected alias's state and verification failure. The
+	// complete inventory and unrelated aliases are not diagnostic output.
+	verification := "not_attempted"
+	attributes := []any{"deviceId", d.DeviceID, "preparationId", d.PreparationID,
+		"sessionId", d.SessionID, "selectedAliasState", selectedState, "causes", providers.FailureCodes(first)}
+	if selectedFailure != nil {
+		verification = "failed"
+		attributes = append(attributes, "selectedDiagnosticCauses", providers.FailureCauses(selectedFailure))
+	}
+	attributes = append(attributes, "selectedVerification", verification)
+	slog.WarnContext(ctx, "Android lifecycle transport selection unconfirmed", attributes...)
 	return nil, first
 }
 

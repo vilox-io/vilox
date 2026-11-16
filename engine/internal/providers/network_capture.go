@@ -77,6 +77,34 @@ type NetworkCaptureSourceObserverProvider interface {
 	OpenNetworkCaptureSourceObserver(context.Context, contracts.Device, contracts.PreparationRecord, NetworkCapturePlan) (NetworkCaptureSourceObserver, error)
 }
 
+// A source-fence carrier is private to one admitted source retirement. It is
+// not a replacement execution binding and cannot open sessions or execute input.
+type NetworkCaptureSourceCarrierAuthorization struct {
+	CarrierID, RequestID, FenceRequestID, SourceResourceID string
+	Owner                                                  contracts.NativeNetworkCaptureOwner
+	PlanHash                                               string
+}
+
+type NetworkCaptureSourceCarrierObservation struct {
+	CarrierID, PreparationID, DeviceID, SessionID, BootIdentity string
+	Endpoint, ArtifactHash, TestArtifactHash                    string
+	NativeSchemaHash, NativeSourceHash                          string
+	ForwardPort                                                 int
+}
+
+type NetworkCaptureSourceCarrierReceipt struct {
+	CarrierID    string
+	AgentCreated bool
+	Closed       bool
+	Observation  *NetworkCaptureSourceCarrierObservation
+}
+
+type NetworkCaptureSourceCarrierProvider interface {
+	WithNetworkCaptureSourceCarrier(context.Context, contracts.Device, contracts.PreparationRecord, NetworkCapturePlan,
+		NetworkCaptureSourceCarrierAuthorization, func(NetworkCaptureSourceCarrierObservation) error,
+		func(context.Context) error) (NetworkCaptureSourceCarrierReceipt, error)
+}
+
 // NetworkCaptureRoutingAdapter is independent so manual capture adapters need
 // not discover routes. iOS source-identity is a pure shared-source read, while
 // vpn-configuration admits the exact owner's separately journaled foreground

@@ -245,7 +245,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "279ff8d9d25e570340dc4140b0065bb2efe6cf007bc6c99758eee70dc4f53848",
+    "sourceHash": "ac96ec95e7aa405cfbe2941856c60455f71c0da4c8fb3c6b1b73aa6d3e1ed700",
     "files": [
       {
         "path": "device/ios/AgentApp/Agent.entitlements",
@@ -309,11 +309,11 @@
       },
       {
         "path": "device/ios/Runner/NativeEvents.m",
-        "sha256": "893758c16091e36a7d1586018c6e6c34d81dee49833e177fb4dc00c2d572a226"
+        "sha256": "9fda96db2b7e2b025ed318aa0845e6e39752ea44bf3ef555275ec67c855a8cd7"
       },
       {
         "path": "device/ios/Runner/NativeExecutor.swift",
-        "sha256": "bb524f828f95a448e6b9ed0fec3b45b5b0a696e5ad9b1f203adc43378738b9b8"
+        "sha256": "3bf1c081663474d8adf92a50e52a3849e8020f940ae379611df1cf45e1bb1d9d"
       },
       {
         "path": "device/ios/Runner/NativePacketCapture.swift",

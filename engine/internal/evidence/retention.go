@@ -140,6 +140,9 @@ func (s *Store) protected(ctx context.Context, workspace string, now time.Time) 
 	if err := s.protectIOSPacketSourceRetirement(ctx, workspace, protected); err != nil {
 		return nil, err
 	}
+	if err := s.protectHarmonySourceRetirement(ctx, workspace, protected); err != nil {
+		return nil, err
+	}
 	if err := s.protectTransportEvidence(ctx, workspace, activeRuns, protected); err != nil {
 		return nil, err
 	}
@@ -713,6 +716,114 @@ func (s *Store) protectIOSPacketSourceRetirement(ctx context.Context, workspace 
 			return err
 		}
 		findRefs(proof, protected)
+	}
+	return nil
+}
+
+// A sealed Harmony run may still own its interrupted source and private
+// cleanup carrier. Keep their exact proofs until the source, Session and hold
+// close, then leave them to ordinary history/report retention.
+func (s *Store) protectHarmonySourceRetirement(ctx context.Context, workspace string, protected map[string]bool) error {
+	rows, err := s.DB.List(ctx, "harmony_capture", workspace)
+	if err != nil {
+		return err
+	}
+	for _, raw := range rows {
+		var record struct {
+			WorkspaceID string           `json:"workspaceId"`
+			Device      contracts.Device `json:"device"`
+			Closed      bool             `json:"closed"`
+			Plan        struct {
+				Owner contracts.NativeNetworkCaptureOwner `json:"Owner"`
+			} `json:"plan"`
+			Source *struct {
+				RequestID        string                                           `json:"requestId"`
+				Input            contracts.NetworkCaptureSourceTerminationRequest `json:"input"`
+				SourceResourceID string                                           `json:"sourceResourceId"`
+				Hold             *contracts.Hold                                  `json:"hold"`
+				ControlCarriers  []struct {
+					CarrierID  string `json:"carrierId"`
+					ResourceID string `json:"resourceId"`
+					ReceiptRef string `json:"receiptRef"`
+					State      string `json:"state"`
+				} `json:"controlCarriers"`
+			} `json:"sourceRetirement"`
+		}
+		if err := contracts.DecodeJSON(raw, &record); err != nil {
+			return err
+		}
+		if record.Source == nil {
+			continue
+		}
+		q := record.Source
+		var session contracts.NetworkSession
+		if _, err := s.DB.GetInWorkspace(ctx, "network_session", record.Plan.Owner.NetworkSessionID, workspace, &session); err != nil {
+			return err
+		}
+		if record.WorkspaceID != workspace || q.RequestID == "" || q.Input.PreparationID != record.Plan.Owner.PreparationID ||
+			record.Plan.Owner.DeviceID != record.Device.DeviceID || session.DeviceID != record.Device.DeviceID {
+			return errors.New("HARMONY_SOURCE_RETENTION_OWNER_CHANGED")
+		}
+		ownerClosed := true
+		if q.Hold != nil {
+			var hold contracts.Hold
+			if _, err := s.DB.GetInWorkspace(ctx, "hold", q.Hold.HoldID, workspace, &hold); err != nil {
+				return err
+			}
+			if hold.OwnerKind != "run" || hold.OwnerID != q.Hold.OwnerID || hold.DeviceID != record.Device.DeviceID {
+				return errors.New("HARMONY_SOURCE_RETENTION_OWNER_CHANGED")
+			}
+			ownerClosed = hold.State == "released"
+		}
+		carriersClosed := true
+		for _, carrier := range q.ControlCarriers {
+			var closure contracts.ResourceClosure
+			if _, err := s.DB.GetInWorkspace(ctx, "closure", carrier.ResourceID, workspace, &closure); err != nil {
+				return err
+			}
+			if carrier.ResourceID != carrier.CarrierID+":control" || closure.ResourceID != carrier.ResourceID ||
+				closure.Kind != "capture_source_control_carrier" || closure.OwnerScope != "network_session" ||
+				closure.OwnerID != session.SessionID || closure.DeviceID != record.Device.DeviceID {
+				return errors.New("HARMONY_SOURCE_RETENTION_OWNER_CHANGED")
+			}
+			carriersClosed = carriersClosed && carrier.State == "closed" && carrier.ReceiptRef != "" && closure.Status == "closed" && closure.ProofRef == carrier.ReceiptRef
+		}
+		if record.Closed && session.State == "ended" && ownerClosed && carriersClosed {
+			continue
+		}
+		var value struct {
+			Source any `json:"sourceRetirement"`
+		}
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return err
+		}
+		findRefs(value.Source, protected)
+		var preparation contracts.PreparationRecord
+		if _, err := s.DB.GetInWorkspace(ctx, "preparation", q.Input.PreparationID, workspace, &preparation); err != nil {
+			return err
+		}
+		found := false
+		for _, resource := range preparation.Resources {
+			if resource.ResourceID != q.SourceResourceID {
+				continue
+			}
+			if resource.Kind != "harmony_native_process" || resource.OwnerID != preparation.PreparationID || resource.DeviceID != record.Device.DeviceID {
+				return errors.New("HARMONY_SOURCE_RETENTION_OWNER_CHANGED")
+			}
+			body, err := json.Marshal(resource)
+			if err != nil {
+				return err
+			}
+			var value any
+			if err := json.Unmarshal(body, &value); err != nil {
+				return err
+			}
+			findRefs(value, protected)
+			found = true
+		}
+		if !found {
+			return errors.New("HARMONY_SOURCE_RETENTION_RESOURCE_MISSING")
+		}
 	}
 	return nil
 }
