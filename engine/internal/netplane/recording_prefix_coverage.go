@@ -234,6 +234,12 @@ func recordingBoundarySnapshotMatches(current, saved store.NetworkRecordingDocum
 
 func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace string, binding contracts.Binding, cut hostCaptureCheckpointReceipt, domain recordingHostInputDomain, boundary int64) (bool, error) {
 	d := domain.Cut
+	if source := domain.Native.Current; source != nil && source.unissuedInputPrefix() {
+		empty := inputCheckpointPrefix{Bytes: 0, SHA256: digest.Hash(nil)}
+		return d == (inputCheckpointCut{CheckpointID: cut.CheckpointID, SourceID: source.ConnectionID, Observed: empty, Sent: empty}) &&
+			domain.Live == nil && domain.Terminal == nil && domain.Native.Terminal == nil && domain.Native.Closed.EventID == "" &&
+			len(domain.Publications) == 0 && domain.WireReadError == "" && domain.HTTP1ReadInterruptWireErrors == 0, nil
+	}
 	if d.SourceID == "" || d.Observed.Bytes < 0 || !validLowerSHA256(d.Observed.SHA256) || d.Observed != d.Sent || d.Sent != d.HostWire || (domain.Live == nil) == (domain.Terminal == nil) {
 		return false, recordingPrefixError("input domain")
 	}
@@ -278,7 +284,7 @@ func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace str
 		if d.CheckpointID != "" {
 			return false, recordingPrefixError("terminal checkpoint identity")
 		}
-		if domain.Native.Current != nil || domain.Native.Terminal == nil {
+		if domain.Native.Terminal == nil || domain.Native.Current != nil && !domain.Native.Current.naturalTerminal(domain.Native.Terminal) {
 			return false, recordingPrefixError("native terminal")
 		}
 		record, err := n.DB.NetworkTCPHostReceipt(ctx, workspace, binding.BindingID, domain.Native.ConnectionID, boundary)
@@ -587,8 +593,13 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 			return false, invalid
 		}
 		if _, exists := roster[id]; exists {
-			if releasedSources[id] || (disposition != "handed_to_pump" && disposition != "read_resumed" && disposition != "original_operation_continues") {
+			if releasedSources[id] || (disposition != "handed_to_pump" && disposition != "read_resumed" && disposition != "original_operation_continues" && disposition != "already_terminal") {
 				return false, invalid
+			}
+			if disposition == "already_terminal" {
+				if err = n.verifyHostCaptureCheckpointNaturalTerminal(ctx, r, birth, cut, id, ref.Sequence); err != nil {
+					return false, err
+				}
 			}
 			releasedSources[id] = true
 			continue
@@ -631,7 +642,7 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 		return false, err
 	}
 	var releaseStatus iossimcapture.CheckpointStatus
-	if contracts.DecodeJSON(raw, &releaseStatus) != nil || !recordingCheckpointStatusMatches(cut, &releaseStatus, "released", release.BoundarySHA256) || captureHash(releaseStatus) != captureHash(*resumed.CurrentStatus.Checkpoint) {
+	if contracts.DecodeJSON(raw, &releaseStatus) != nil || releaseStatus.JournalThrough != resumed.Released.Sequence || releaseStatus.JournalThrough > resumed.CurrentStatus.Checkpoint.JournalThrough || !recordingCheckpointStatusMatches(cut, &releaseStatus, "released", release.BoundarySHA256) || !sameHostCaptureCheckpointStatus(releaseStatus, *resumed.CurrentStatus.Checkpoint) {
 		return false, invalid
 	}
 	historical := cut
@@ -674,18 +685,33 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 			return false, invalid
 		}
 		indexed := cursor.TCPConnections[id]
-		localRefs := []string{native.Selected.EvidenceID, native.Connected.EvidenceID}
+		localRefs := []string{native.Selected.EvidenceID}
+		if native.Connected.EvidenceID != "" {
+			localRefs = append(localRefs, native.Connected.EvidenceID)
+		}
 		if native.Closed.EvidenceID != "" {
 			localRefs = append(localRefs, native.Closed.EvidenceID)
 		}
 		if native.Current != nil {
 			localRefs = append(localRefs, native.Current.Marker.EvidenceID, native.Current.Settled.EvidenceID)
 		}
-		if native.Selected != indexed.Selected || native.Connected != indexed.Connected || !recordingRefsContain(native.EvidenceRefs, localRefs) {
+		zeroInput := native.Current != nil && native.Current.unissuedInputPrefix()
+		if native.Selected != indexed.Selected || native.Connected != indexed.Connected && (!zeroInput || indexed.Connected.Sequence <= resumed.Released.Sequence) || !recordingRefsContain(native.EvidenceRefs, localRefs) {
 			return false, invalid
 		}
 		if current, held := roster[id]; held {
-			if native.Current == nil || *native.Current != current || native.Terminal != nil || native.Closed.EventID != "" || indexed.Closed.EventID != "" && indexed.Closed.Sequence <= cut.SealSequence {
+			if native.Current == nil || *native.Current != current || indexed.Closed.EventID != "" && indexed.Closed.Sequence <= cut.SealSequence {
+				return false, invalid
+			}
+			if native.Terminal != nil {
+				terminal, e := n.hostCaptureCheckpointNaturalTerminal(ctx, r, birth, current, cut.SealSequence)
+				if e != nil {
+					return false, e
+				}
+				if native.Closed != indexed.Closed || !reflect.DeepEqual(terminal, native.Terminal) {
+					return false, invalid
+				}
+			} else if native.Closed.EventID != "" {
 				return false, invalid
 			}
 		} else {
@@ -819,7 +845,11 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 	}
 	for _, old := range start.Domains {
 		later, exists := domains[old.Native.ConnectionID]
-		if !exists || old.Native.ReservationID != later.Native.ReservationID || old.Native.SourceEpoch != later.Native.SourceEpoch || old.Native.AdmissionOrdinal != later.Native.AdmissionOrdinal || old.Cut.SourceID != later.Cut.SourceID || old.Cut.Observed.Bytes > later.Cut.Observed.Bytes || old.Cut.Observed.Bytes == later.Cut.Observed.Bytes && old.Cut.Observed.SHA256 != later.Cut.Observed.SHA256 || old.Terminal != nil && captureHash(old.Terminal) != captureHash(later.Terminal) {
+		// An original unissued native source gains its first real host domain
+		// after start release. Both boundary readers prove that same birth;
+		// the empty start prefix supplies no later publications or wire facts.
+		unissuedAtStart := old.Native.Current != nil && old.Native.Current.unissuedInputPrefix()
+		if !exists || old.Native.ReservationID != later.Native.ReservationID || old.Native.SourceEpoch != later.Native.SourceEpoch || old.Native.AdmissionOrdinal != later.Native.AdmissionOrdinal || old.Cut.SourceID != later.Cut.SourceID && !unissuedAtStart || old.Cut.Observed.Bytes > later.Cut.Observed.Bytes || old.Cut.Observed.Bytes == later.Cut.Observed.Bytes && old.Cut.Observed.SHA256 != later.Cut.Observed.SHA256 || old.Terminal != nil && captureHash(old.Terminal) != captureHash(later.Terminal) {
 			return false, recordingPrefixError("source/domain prefix changed")
 		}
 		if len(old.Publications) > len(later.Publications) || !reflect.DeepEqual(old.Publications, later.Publications[:len(old.Publications)]) {

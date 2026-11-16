@@ -7,11 +7,67 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 )
 
 const sourceAcknowledgementKey = "sourceTerminationAcknowledgementRef"
+
+type captureSourceControllerPlanKey struct{}
+
+// Plan with the ordinary provider before retiring the old source. The source
+// intent retains this exact plan; its snapshot steps later freeze these hashes.
+func (a *Authority) PlanCaptureSourceController(ctx context.Context, workspace string, expected contracts.Device, artifact, testArtifact string) (contracts.PreparationRecord, error) {
+	var zero contracts.PreparationRecord
+	if expected.Platform != "harmony" || expected.HoldID == "" || artifact == "" || testArtifact == "" {
+		return zero, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PRODUCTS_REQUIRED")
+	}
+	lock := a.lane(expected.DeviceID)
+	lock.Lock()
+	current, err := a.Device(ctx, expected.DeviceID)
+	lock.Unlock()
+	if err != nil {
+		return zero, err
+	}
+	if !sameControlIdentity(expected, current) || expected.ConnectionGeneration != current.ConnectionGeneration || expected.BootIdentity != current.BootIdentity || expected.PlatformIdentityRef != current.PlatformIdentityRef {
+		return zero, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
+	}
+	adapter := a.providers[current.Platform]
+	if adapter == nil {
+		return zero, errors.New("PROVIDER_UNAVAILABLE")
+	}
+	host := a.studioInstance
+	if provider, ok := adapter.(interface{ StudioInstance() string }); ok {
+		host = provider.StudioInstance()
+	}
+	record := contracts.PreparationRecord{PreparationID: store.ID("prepare"), WorkspaceID: workspace, DeviceID: current.DeviceID, Kind: "executor", State: "preparing", BaseDevice: current,
+		Parameters: map[string]any{"captureSourceControllerHash": contracts.NativeSourceHashes["harmony"]}, Resources: []contracts.ResourceClosure{}, Steps: []contracts.PreparationStep{}, Dependencies: []string{}, StudioInstance: host, KeepFenced: true, CreatedAt: store.Now(), UpdatedAt: store.Now()}
+	record, err = adapter.PlanPreparation(ctx, record, providers.Preparation{WorkspaceID: workspace, Artifact: artifact, TestArtifact: testArtifact})
+	if err != nil {
+		return zero, err
+	}
+	if _, err := replacementProducts(record); err != nil {
+		return zero, err
+	}
+	providers.AddStep(&record, "native_session")
+	if err := lifecycle.Validate(record); err != nil {
+		return zero, err
+	}
+	return record, nil
+}
+
+// This is the existing reset with an admitted current product plan, not a new
+// recovery effect. The caller owns the original run/device completion gate.
+func (a *Authority) ResetCaptureSourceController(ctx context.Context, workspace string, expected contracts.Device, plan contracts.PreparationRecord) (contracts.Device, error) {
+	if expected.Platform != "harmony" || plan.WorkspaceID != workspace || plan.DeviceID != expected.DeviceID || plan.Kind != "executor" || !plan.KeepFenced || providers.Parameter(plan, "captureSourceControllerHash") != contracts.NativeSourceHashes["harmony"] {
+		return expected, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PLAN_CHANGED")
+	}
+	if _, err := replacementProducts(plan); err != nil {
+		return expected, err
+	}
+	return a.ResetExecution(context.WithValue(ctx, captureSourceControllerPlanKey{}, &plan), workspace, expected)
+}
 
 // Source termination reserves the same device lane used by Hold acquisition.
 // No native IO occurs here; a later failure leaves an explicit cleanup fence,
@@ -29,7 +85,7 @@ func (a *Authority) FencePreparationCaptureSource(ctx context.Context, workspace
 	if err != nil {
 		return d, err
 	}
-	if (d.Platform != "harmony" && d.Platform != "android") || d.PreparationID != preparation || d.ConnectionGeneration != generation || generation == "" || d.BootIdentity == "" || d.HoldID != expected.HoldID || d.ActiveInputID != "" {
+	if (d.Platform != "harmony" && d.Platform != "android") || d.PreparationID != preparation || d.ConnectionGeneration != generation || generation == "" || d.BootIdentity == "" || d.HoldID != expected.HoldID || d.ActiveInputID != "" && (d.Platform != "harmony" || expected.HoldID == "") {
 		return d, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
 	}
 	if expected.HoldID != "" {
@@ -55,6 +111,33 @@ func (a *Authority) FencePreparationCaptureSource(ctx context.Context, workspace
 		}
 		if state.Pending {
 			return d, errors.New("NATIVE_INPUT_UNSETTLED")
+		}
+		if d.Platform == "harmony" {
+			if run.RunID != actual.OwnerID || run.WorkspaceID != workspace || !containsString(run.DeviceIDs, device) {
+				return d, errors.New("NETWORK_CAPTURE_SOURCE_OWNER_CHANGED")
+			}
+			var execution contracts.ResourceClosure
+			er, err := a.Store.GetInWorkspace(ctx, "closure", actual.HoldID+":execution", workspace, &execution)
+			if err != nil {
+				return d, err
+			}
+			if execution.ResourceID != actual.HoldID+":execution" || execution.Kind != "device_execution" || execution.OwnerScope != "run" || execution.OwnerID != run.RunID || execution.DeviceID != device || execution.Status != "closed" || execution.ProofRef == "" {
+				return d, errors.New("RUN_EXECUTION_NOT_CLOSED")
+			}
+			guards = append(guards, store.Doc{Kind: "closure", ID: execution.ResourceID, Workspace: workspace, Expected: &er, ReadOnly: true})
+			if d.ActiveInputID != "" {
+				var input contracts.NativeInput
+				ir, err := a.Store.GetInWorkspace(ctx, "input", d.ActiveInputID, workspace, &input)
+				if err != nil {
+					return d, err
+				}
+				if input.InputID != d.ActiveInputID || input.OwnerID != run.RunID || input.HoldID != actual.HoldID || input.DeviceID != device || input.SessionID != actual.SessionID || input.Epoch != actual.Epoch || input.CertaintyMode != "native_rpc" || input.Settlement != "interrupted" || !containsString(run.AttemptIDs, input.AttemptID) {
+					return d, errors.New("NATIVE_INPUT_UNSETTLED")
+				}
+				// Retire the original producer while its uncertain input retains the
+				// lane. Only a real session/source closure may release that lane.
+				guards = append(guards, store.Doc{Kind: "input", ID: input.InputID, Workspace: workspace, Expected: &ir, ReadOnly: true})
+			}
 		}
 		guards = append(guards, store.Doc{Kind: "hold", ID: actual.HoldID, Workspace: workspace, Expected: &hr, ReadOnly: true})
 		guards = append(guards, store.Doc{Kind: "run", ID: run.RunID, Workspace: workspace, Expected: &rr, ReadOnly: true})

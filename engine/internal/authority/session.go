@@ -512,6 +512,9 @@ func (a *Authority) restartExecutor(ctx context.Context, workspace string, expec
 	}
 	expected = stopped
 	prep := providers.Preparation{WorkspaceID: workspace, Artifact: providers.Parameter(record, "artifact"), TestArtifact: providers.Parameter(record, "testArtifact"), TeamID: providers.Parameter(record, "teamId")}
+	if plan, ok := ctx.Value(captureSourceControllerPlanKey{}).(*contracts.PreparationRecord); ok {
+		prep.Artifact, prep.TestArtifact, prep.TeamID = providers.Parameter(*plan, "artifact"), providers.Parameter(*plan, "testArtifact"), providers.Parameter(*plan, "teamId")
+	}
 	fresh, err := a.runPreparation(ctx, expected.DeviceID, prep, "executor", nil, true, &expected)
 	if err != nil {
 		return fresh.CandidateDevice, err

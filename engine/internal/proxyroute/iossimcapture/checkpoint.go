@@ -98,6 +98,7 @@ type CheckpointStatus struct {
 	ProducerReceiptSHA256   string `json:"producerReceiptSha256"`
 	HostCommitReceiptSHA256 string `json:"hostCommitReceiptSha256"`
 	SealSequence            uint64 `json:"sealSequence"`
+	JournalThrough          uint64 `json:"journalThrough"`
 	FailureReason           string `json:"failureReason"`
 }
 
@@ -111,12 +112,12 @@ func (s *CheckpointStatus) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return err
 	}
-	for _, key := range []string{"contract", "checkpointID", "checkpointState", "releaseState", "revision", "cutEpoch", "nextEpoch", "markerOrdinal", "sourceCount", "heldBytes", "heldSources", "deadlineMonotonicNanos", "rosterSha256", "producerReceiptSha256", "hostCommitReceiptSha256", "sealSequence", "failureReason"} {
+	for _, key := range []string{"contract", "checkpointID", "checkpointState", "releaseState", "revision", "cutEpoch", "nextEpoch", "markerOrdinal", "sourceCount", "heldBytes", "heldSources", "deadlineMonotonicNanos", "rosterSha256", "producerReceiptSha256", "hostCommitReceiptSha256", "sealSequence", "journalThrough", "failureReason"} {
 		if raw, ok := fields[key]; !ok || string(raw) == "null" {
 			return errors.New("HOST_CAPTURE_CHECKPOINT_CURRENT_FIELDS_REQUIRED")
 		}
 	}
-	if value.Contract != CheckpointContract || !checkpointIDValid(value.CheckpointID) || value.Revision == 0 || value.CutEpoch == 0 || value.NextEpoch <= value.CutEpoch || value.NextEpoch != value.CutEpoch+1 || value.MarkerOrdinal == 0 || value.DeadlineMonotonicNanos == 0 {
+	if value.Contract != CheckpointContract || !checkpointIDValid(value.CheckpointID) || value.Revision == 0 || value.CutEpoch == 0 || value.NextEpoch <= value.CutEpoch || value.NextEpoch != value.CutEpoch+1 || value.MarkerOrdinal == 0 || value.DeadlineMonotonicNanos == 0 || value.JournalThrough == 0 || value.JournalThrough < value.SealSequence {
 		return errors.New("HOST_CAPTURE_CHECKPOINT_RECEIPT_INVALID")
 	}
 	if value.ReleaseState != "held" && value.ReleaseState != "released" && value.ReleaseState != "unresolved" {

@@ -38,6 +38,8 @@ private final class SourceCheckpoint {
     var releaseState = "held"
     var revision: UInt64 = 1
     var sources: [UUID: NativeSourceFrontier] = [:]
+    var retiredSources: [UUID: TCPRelay] = [:]
+    var journalThrough: UInt64 = 0
     var sourceCount: UInt64 = 0
     var gatedSources: Set<UUID> = []
     var heldBytes: UInt64 = 0
@@ -59,7 +61,7 @@ private final class SourceCheckpoint {
          "sourceCount": sourceCount, "heldBytes": heldBytes, "heldSources": gatedSources.count,
          "deadlineMonotonicNanos": deadline, "rosterSha256": rosterSHA256,
          "producerReceiptSha256": receiptSHA256, "hostCommitReceiptSha256": hostCommitSHA256,
-         "sealSequence": sealSequence, "failureReason": failure]
+         "sealSequence": sealSequence, "failureReason": failure, "journalThrough": journalThrough]
     }
 }
 
@@ -271,7 +273,13 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
                             checkpointChanged: { self.evaluateCheckpoint(entry) },
                             checkpointFailed: { reason in self.failCheckpoint(entry, reason: reason) },
                             event: { self.record(entry, frozen.merging($0, uniquingKeysWith: { _, new in new })) },
-                            closed: { entry.relays.removeValue(forKey: id); self.completeDrain(entry) })
+                            closed: {
+                                if let checkpoint = entry.checkpoint, checkpoint.releaseState == "held",
+                                   let relay = entry.relays[id], relay.preservesCheckpointPrefix {
+                                    checkpoint.retiredSources[id] = relay
+                                }
+                                entry.relays.removeValue(forKey: id); self.completeDrain(entry)
+                            })
                         entry.relays[id] = relay
                         if let checkpoint = entry.checkpoint, checkpoint.releaseState == "held" { relay.gateCheckpoint(checkpoint) }
                         relay.start()
@@ -606,6 +614,7 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
 
     private func checkpointResult(_ entry: Entry, _ checkpoint: SourceCheckpoint) -> [String: Any] {
         var facts = checkpoint.facts
+        facts["journalThrough"] = entry.sequence
         if checkpoint.releaseState == "held", DispatchTime.now().uptimeNanoseconds >= checkpoint.deadline {
             // A status read cannot mutate the gate. It can still report that
             // an expired proof is incomplete before the timer's queue turn.
@@ -714,6 +723,10 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
             relay.updateCheckpoint(source)
             guard !relay.finished else { failCheckpoint(entry, reason: "CHECKPOINT_SOURCE_TERMINAL"); return }
             if source.hostAssociation != "connected" {
+                // The real selected source remains in the roster. With no
+                // issued input operation its held application prefix is empty;
+                // opening the flow does not establish a carrier or consume it.
+                if relay.hasUnissuedCheckpointInput { continue }
                 if relay.connection == nil { failCheckpoint(entry, reason: "CHECKPOINT_NO_CARRIER_ASSOCIATION") }
                 return
             }
@@ -760,13 +773,14 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
         var releases: [[String: Any]] = []
         for id in checkpoint.gatedSources {
             var facts: [String: Any]
-            if let relay = entry.relays[id] { facts = relay.releaseCheckpoint(checkpoint.request.checkpointID) }
+            if let relay = entry.relays[id] ?? checkpoint.retiredSources[id] { facts = relay.releaseCheckpoint(checkpoint.request.checkpointID) }
             else if entry.pending[id] != nil { facts = ["reservationID": id.uuidString, "disposition": "pending_identity_continues"] }
             else { facts = ["reservationID": id.uuidString, "disposition": "unresolved"]; unresolved = true }
             if facts["disposition"] as? String == "unresolved" { unresolved = true }
             releases.append(facts)
         }
         checkpoint.gatedSources.removeAll(); checkpoint.heldBytes = 0; checkpoint.revision += 1
+        checkpoint.retiredSources.removeAll()
         // Every gate is revoked and every envelope is owned by its queued normal
         // pump before journal IO can fail or block the release evidence.
         for facts in releases {
@@ -775,6 +789,7 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
         }
         if unresolved { checkpoint.releaseState = "unresolved"; checkpoint.state = "incomplete"; checkpoint.failure = "CHECKPOINT_RELEASE_OWNER_UNCONFIRMED" }
         if !entry.journalError.isEmpty { checkpoint.state = "incomplete"; checkpoint.failure = "CHECKPOINT_RELEASE_EVIDENCE_UNCONFIRMED" }
+        checkpoint.journalThrough = entry.sequence + 1
         record(entry, ["event": "checkpoint_released", "checkpointContract": captureCheckpointContract,
             "checkpointID": checkpoint.request.checkpointID, "checkpoint": checkpoint.facts])
         if !entry.journalError.isEmpty { checkpoint.state = "incomplete"; checkpoint.failure = "CHECKPOINT_RELEASE_EVIDENCE_UNCONFIRMED" }
@@ -1036,6 +1051,29 @@ private final class TCPRelay {
     private var cancelledWriteContinuations = 0
     private var connectionCancelled = false
     private var carrierStarted = false
+    private var clientReadIssued = false
+
+    var hasUnissuedCheckpointInput: Bool {
+        guard let checkpoint = checkpointGate, checkpoint.releaseState == "held",
+              let frontier = checkpointFrontier else { return false }
+        return !finished && !clientReadIssued && connection == nil && !ingressReady &&
+            !hasPendingClientSend && flowContinuations.isEmpty && heldRead == nil && firstData.isEmpty &&
+            readBytes == 0 && clientSendCompletedBytes == 0 && requestStreamTerminal == "unfinished" &&
+            frontier.pendingReadID.isEmpty && frontier.precutSendID.isEmpty &&
+            frontier.observedOffset == 0 && frontier.sendCompletedOffset == 0 &&
+            frontier.observedSHA256 == captureSHA256(Data()) && frontier.sendCompletedSHA256 == frontier.observedSHA256
+    }
+
+    var preservesCheckpointPrefix: Bool {
+        guard let checkpoint = checkpointGate, checkpoint.releaseState == "held", checkpoint.state == "producer_ready",
+              let frontier = checkpointFrontier else { return false }
+        return closeError == nil && drainReason == nil && requestStreamTerminal == "eof" &&
+            clientTerminalSend == "completed" && clientReadErrorDomain.isEmpty && clientReadErrorCode == 0 &&
+            clientTerminalSendErrorDomain.isEmpty && clientTerminalSendErrorCode == 0 && !hasPendingClientSend &&
+            UInt64(readBytes) == frontier.observedOffset && UInt64(clientSendCompletedBytes) == frontier.observedOffset &&
+            observedSHA256() == frontier.observedSHA256 && sentSHA256() == frontier.observedSHA256 &&
+            frontier.sendCompletedOffset == frontier.observedOffset && frontier.sendCompletedSHA256 == frontier.observedSHA256
+    }
 
     init(flow: NEAppProxyTCPFlow, configuration: CaptureConfiguration, destination: String, connectionID: String,
          queue: DispatchQueue, admission: SourceAdmission, readEpoch: @escaping () -> UInt64,
@@ -1055,6 +1093,7 @@ private final class TCPRelay {
         flowContinuations[continuation.id] = continuation
         begin()
         if kind == .read {
+            clientReadIssued = true
             event(["event": "client_read_issued", "checkpointContract": captureCheckpointContract,
                 "readID": continuation.id.uuidString, "issuedEpoch": continuation.issuedEpoch, "issuedAfterOffset": readBytes])
         }
@@ -1361,7 +1400,7 @@ private final class TCPRelay {
         guard !finished else { return }
         finished = true
         closeError = error
-        if checkpointGate != nil { checkpointFailed("CHECKPOINT_SOURCE_TERMINAL") }
+        if checkpointGate != nil && !preservesCheckpointPrefix { checkpointFailed("CHECKPOINT_SOURCE_TERMINAL") }
         closeFlow(error)
         if let connection { connection.cancel() } else { retire() }
     }

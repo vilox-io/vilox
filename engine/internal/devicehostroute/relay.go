@@ -424,7 +424,8 @@ func (m *Manager) fenceRelay(ctx context.Context, route record) error {
 }
 
 // stop closes the actual local producers even when their durable metadata could
-// not be read or updated. Only retireRelay may publish a route retirement proof.
+// not be read or updated. Publishing their terminal receipt additionally needs
+// checkStopped and the original durable owner in retireOwnedRelay.
 func (r *relay) stop(ctx context.Context) error {
 	return r.stopHost(ctx, true)
 }
@@ -504,26 +505,44 @@ func (m *Manager) retireRelay(ctx context.Context, route record) error {
 	if route.RelayID == "" {
 		return nil
 	}
-	receipt, revision, receiptErr := m.relayReceipt(ctx, route)
 	m.mu.Lock()
 	live := m.relays[route.RouteID]
 	m.mu.Unlock()
 	if live == nil {
-		if receiptErr == nil && receipt.State == "closed" && receipt.ProofRef == relayRetirementProof(route.RelayID, routeOwner(route)) {
-			return nil
-		}
-		return errors.Join(receiptErr, errors.New("HOST_ROUTE_RELAY_RETIREMENT_UNCONFIRMED"))
+		return m.relayRetired(ctx, route)
 	}
 	if live.id != route.RelayID || live.selection.OwnerHash != routeOwner(route) {
 		return errors.New("HOST_ROUTE_RELAY_OWNER_CHANGED")
 	}
-	result := errors.Join(receiptErr, live.stop(ctx))
-	if result != nil {
-		return result
+	return m.retireOwnedRelay(ctx, live)
+}
+
+// The caller holds this original relay's route lane. A successful actual stop
+// and callback join is durable independently of remote mapping absence; it
+// cannot release the route's port or close its resource by itself.
+func (m *Manager) retireOwnedRelay(ctx context.Context, live *relay) error {
+	if err := errors.Join(live.stop(ctx), live.checkStopped()); err != nil {
+		return err
+	}
+	selected := live.selection
+	route, resource, routeRevision, closureRevision, err := m.load(ctx, selected.Route.WorkspaceID, selected.Route.RouteID)
+	if err != nil {
+		return err
+	}
+	if selected.Route.StudioInstance != m.studio || route.StudioInstance != m.studio || live.id != route.RelayID || selected.OwnerHash != routeOwner(route) {
+		return errors.New("HOST_ROUTE_RELAY_OWNER_CHANGED")
+	}
+	receipt, revision, err := m.relayReceipt(ctx, route)
+	if err != nil {
+		return err
 	}
 	if receipt.State == "closed" && receipt.ProofRef == relayRetirementProof(route.RelayID, routeOwner(route)) {
 		return nil
 	}
 	receipt.State, receipt.ProofRef = "closed", relayRetirementProof(route.RelayID, receipt.OwnerHash)
-	return m.db.Batch(ctx, []store.Doc{{Kind: "host_route_relay", ID: route.RelayID, Workspace: route.WorkspaceID, Value: receipt, Expected: &revision}}, "device.route_relay_retired", route.RouteID, receipt)
+	return m.db.Batch(ctx, []store.Doc{
+		{Kind: "host_service_route", ID: route.RouteID, Workspace: route.WorkspaceID, Expected: &routeRevision, ReadOnly: true},
+		{Kind: "closure", ID: resource.ResourceID, Workspace: route.WorkspaceID, Expected: &closureRevision, ReadOnly: true},
+		{Kind: "host_route_relay", ID: route.RelayID, Workspace: route.WorkspaceID, Value: receipt, Expected: &revision},
+	}, "device.route_relay_retired", route.RouteID, receipt)
 }

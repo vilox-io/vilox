@@ -199,6 +199,20 @@ func (n *Netplane) operateHostCaptureCheckpoint(ctx context.Context, s Session, 
 		if begin.Outcome != "completed" || begin.Result == nil {
 			return original, errors.New("HOST_CAPTURE_CHECKPOINT_BEGIN_UNCONFIRMED")
 		}
+	} else {
+		// Historical pages belong to the original add, but do not need a native
+		// input hold. Catch up their fixed watermark before starting its timer.
+		if _, err = n.collectHostCaptureEvents(ctx, &r, "status"); err != nil {
+			return original, err
+		}
+		current, readErr := n.hostCaptureCheckpointRecordLocked(ctx, s)
+		if readErr != nil {
+			return original, readErr
+		}
+		if current.SourceOperationID != r.SourceOperationID || current.Configuration.Generation != r.Configuration.Generation || current.Registry != r.Registry || current.SourceCursor.JournalID != r.SourceCursor.JournalID || current.Component.Identity != r.Component.Identity || current.Pending != "" || current.LostEvents || current.SourceCursor.LostEvents {
+			return original, errors.New("HOST_CAPTURE_CHECKPOINT_PREFLIGHT_SOURCE_CHANGED")
+		}
+		r = current
 	}
 	r, err = n.launchHostCaptureOperation(ctx, s, r, action, &checkpoint, true)
 	_, receiptErr := n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", id, r.WorkspaceID, &original)
@@ -223,11 +237,6 @@ func (n *Netplane) hostCaptureCheckpointStatus(ctx context.Context, s Session, c
 }
 
 func (n *Netplane) readHostCaptureCheckpointStatusLocked(ctx context.Context, r *hostCaptureRecord, begin hostCaptureCheckpointControlReceipt) (iossimcapture.Status, error) {
-	// Collect first, then read current native state. A release whose journal page
-	// is not durable yet remains missing evidence, never an inferred held state.
-	if _, err := n.collectHostCaptureEvents(ctx, r, "status"); err != nil {
-		return iossimcapture.Status{}, err
-	}
 	return n.queryHostCaptureCheckpointStatus(ctx, r, begin)
 }
 
@@ -356,6 +365,7 @@ func (n *Netplane) rejectHostCaptureCheckpointBeforeEffects(ctx context.Context,
 
 type hostCaptureCheckpointSource struct {
 	ConnectionID, ReservationID                         string
+	HostAssociation                                     string
 	SourceEpoch, AdmissionOrdinal, RosterIndex          uint64
 	ObservedOffset, SendCompletedOffset                 uint64
 	ObservedSHA256, SendCompletedSHA256                 string
@@ -363,6 +373,84 @@ type hostCaptureCheckpointSource struct {
 	PendingReadIssuedEpoch                              uint64
 	Selected, Connected                                 hostCaptureTCPEventRef
 	Marker, Settled                                     hostCaptureTCPEventRef
+}
+
+func (s hostCaptureCheckpointSource) unissuedInputPrefix() bool {
+	return s.HostAssociation == "pending" && s.ObservedOffset == 0 && s.SendCompletedOffset == 0 &&
+		s.ObservedSHA256 == digest.Hash(nil) && s.SendCompletedSHA256 == s.ObservedSHA256 &&
+		s.PendingReadID == "" && s.PendingReadIssuedEpoch == 0 && s.PendingReadDisposition == "none" && s.PrecutSendID == "" && s.Connected.EventID == ""
+}
+
+// The same sealed source may subsequently retire naturally. This preserves
+// its original prefix only; the host parser/publication proof remains separate.
+func (s hostCaptureCheckpointSource) naturalTerminal(t *hostCaptureTCPTerminal) bool {
+	return t != nil && t.ConnectionID == s.ConnectionID && t.Selected == s.Selected && t.Connected == s.Connected &&
+		t.CallbacksJoined && !t.LostEvents && t.RequestStreamTerminal == hostCaptureTCPRequestEOF && t.ClientTerminalSend == hostCaptureTCPTerminalSendCompleted &&
+		t.ClientReadErrorDomain == "" && t.ClientReadErrorCode == 0 && t.ClientTerminalSendErrorDomain == "" && t.ClientTerminalSendErrorCode == 0 &&
+		t.ClientReadBytes >= 0 && uint64(t.ClientReadBytes) == s.ObservedOffset && t.ClientObservedSHA256 == s.ObservedSHA256 &&
+		t.ClientSendCompletedBytes >= 0 && uint64(t.ClientSendCompletedBytes) == s.SendCompletedOffset && t.ClientSendCompletedSHA256 == s.SendCompletedSHA256 &&
+		s.ObservedOffset == s.SendCompletedOffset && s.ObservedSHA256 == s.SendCompletedSHA256
+}
+
+func sameHostCaptureCheckpointStatus(a, b iossimcapture.CheckpointStatus) bool {
+	a.JournalThrough, b.JournalThrough = 0, 0
+	return a == b
+}
+
+func (n *Netplane) hostCaptureCheckpointNaturalTerminal(ctx context.Context, r hostCaptureReadOwner, binding contracts.Binding, source hostCaptureCheckpointSource, seal uint64) (*hostCaptureTCPTerminal, error) {
+	refs := r.SourceCursor.TCPConnections[source.ConnectionID]
+	if refs.Selected != source.Selected || refs.Connected != source.Connected || refs.Closed.EventID == "" || refs.Closed.Sequence <= seal {
+		return nil, errors.New("HOST_CAPTURE_CHECKPOINT_NATURAL_TERMINAL_ORDER_CHANGED")
+	}
+	selected, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, r, r.SourceCursor.JournalID, refs.Selected)
+	if err != nil {
+		return nil, err
+	}
+	connected, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, r, r.SourceCursor.JournalID, refs.Connected)
+	if err != nil {
+		return nil, err
+	}
+	closed, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, r, r.SourceCursor.JournalID, refs.Closed)
+	if err != nil {
+		return nil, err
+	}
+	birth, err := hostRecordingBirth(closed)
+	if err != nil {
+		return nil, err
+	}
+	if birth.reservation != source.ReservationID || birth.epoch != source.SourceEpoch || birth.ordinal != source.AdmissionOrdinal || closed.Data["error"] != "" || closed.Data["drainReason"] != nil {
+		return nil, errors.New("HOST_CAPTURE_CHECKPOINT_NATURAL_TERMINAL_CHANGED")
+	}
+	for _, key := range []string{"cancelledReadContinuations", "cancelledWriteContinuations"} {
+		count, err := nativeCheckpointUint(closed, key)
+		if err != nil || count != 0 {
+			return nil, errors.New("HOST_CAPTURE_CHECKPOINT_NATURAL_TERMINAL_CANCELLED")
+		}
+	}
+	terminal, err := decodeHostCaptureTCPTerminal(r, *r.SourceCursor, binding, source.ConnectionID, selected, connected, closed)
+	if err != nil {
+		return nil, err
+	}
+	if !source.naturalTerminal(terminal) {
+		return nil, errors.New("HOST_CAPTURE_CHECKPOINT_NATURAL_TERMINAL_PREFIX_CHANGED")
+	}
+	return terminal, nil
+}
+
+func (n *Netplane) verifyHostCaptureCheckpointNaturalTerminal(ctx context.Context, r hostCaptureReadOwner, binding contracts.Binding, receipt hostCaptureCheckpointReceipt, connectionID string, releaseSequence uint64) error {
+	for _, source := range receipt.Sources {
+		if source.ConnectionID == connectionID {
+			terminal, err := n.hostCaptureCheckpointNaturalTerminal(ctx, r, binding, source, receipt.SealSequence)
+			if err != nil {
+				return err
+			}
+			if terminal.Closed.Sequence >= releaseSequence {
+				return errors.New("HOST_CAPTURE_CHECKPOINT_TERMINAL_RELEASE_ORDER_CHANGED")
+			}
+			return nil
+		}
+	}
+	return errors.New("HOST_CAPTURE_CHECKPOINT_TERMINAL_SOURCE_MISSING")
 }
 
 type hostCaptureCheckpointReceipt struct {
@@ -521,7 +609,7 @@ func (n *Netplane) decodeHostCaptureCheckpointSource(ctx context.Context, r host
 	for _, field := range []struct {
 		key   string
 		value *string
-	}{{"connectionID", &source.ConnectionID}, {"reservationID", &source.ReservationID}, {"observedSha256", &source.ObservedSHA256}, {"sendCompletedSha256", &source.SendCompletedSHA256}, {"pendingReadID", &source.PendingReadID}, {"pendingReadDisposition", &source.PendingReadDisposition}, {"precutSendID", &source.PrecutSendID}} {
+	}{{"connectionID", &source.ConnectionID}, {"reservationID", &source.ReservationID}, {"hostAssociation", &source.HostAssociation}, {"observedSha256", &source.ObservedSHA256}, {"sendCompletedSha256", &source.SendCompletedSHA256}, {"pendingReadID", &source.PendingReadID}, {"pendingReadDisposition", &source.PendingReadDisposition}, {"precutSendID", &source.PrecutSendID}} {
 		if err = readString(field.key, field.value); err != nil {
 			return source, nil, err
 		}
@@ -531,7 +619,7 @@ func (n *Netplane) decodeHostCaptureCheckpointSource(ctx context.Context, r host
 		return source, nil, err
 	}
 	if sourceCut != cut || source.RosterIndex != index || source.SourceEpoch == 0 || source.SourceEpoch > cut || source.AdmissionOrdinal == 0 || source.AdmissionOrdinal >= marker || !nativeCaptureConnectionIDValid(source.ConnectionID) || source.ReservationID == "" ||
-		settled.Data["identityState"] != "verified" || settled.Data["hostAssociation"] != "connected" || source.ObservedOffset != source.SendCompletedOffset || !validLowerSHA256(source.ObservedSHA256) || source.ObservedSHA256 != source.SendCompletedSHA256 ||
+		settled.Data["identityState"] != "verified" || source.HostAssociation != "connected" && !source.unissuedInputPrefix() || source.ObservedOffset != source.SendCompletedOffset || !validLowerSHA256(source.ObservedSHA256) || source.ObservedSHA256 != source.SendCompletedSHA256 ||
 		source.PendingReadID == "" && (source.PendingReadIssuedEpoch != 0 || source.PendingReadDisposition != "none") || source.PendingReadID != "" && (source.PendingReadIssuedEpoch == 0 || source.PendingReadIssuedEpoch > cut+1 || source.PendingReadDisposition != "pending_read_to_next_observation_epoch") {
 		return source, nil, errors.New("HOST_CAPTURE_CHECKPOINT_SOURCE_FRONTIER_INVALID")
 	}
@@ -554,7 +642,17 @@ func (n *Netplane) decodeHostCaptureCheckpointSource(ctx context.Context, r host
 	if selected.Data["reservationID"] != source.ReservationID || selected.Data["sourceEpoch"] != settled.Data["sourceEpoch"] || selected.Data["admissionOrdinal"] != settled.Data["admissionOrdinal"] || selected.Sequence >= markerRef.Sequence {
 		return source, nil, errors.New("HOST_CAPTURE_CHECKPOINT_SOURCE_BIRTH_CHANGED")
 	}
-	if selected.Data["event"] != "flow_selected" || selected.Data["connectionID"] != source.ConnectionID || refs.Connected.EventID == "" {
+	if selected.Data["event"] != "flow_selected" || selected.Data["connectionID"] != source.ConnectionID {
+		return source, nil, errors.New("HOST_CAPTURE_CHECKPOINT_SOURCE_ASSOCIATION_MISSING")
+	}
+	if source.unissuedInputPrefix() {
+		if initial.Data["hostAssociation"] != "pending" || initial.Data["sendCompletedOffset"] != settled.Data["sendCompletedOffset"] || initial.Data["sendCompletedSha256"] != settled.Data["sendCompletedSha256"] || refs.Connected.EventID != "" && refs.Connected.Sequence <= settledRef.Sequence {
+			return source, nil, errors.New("HOST_CAPTURE_CHECKPOINT_UNISSUED_INPUT_CHANGED")
+		}
+		source.Selected, source.Marker, source.Settled = refs.Selected, markerRef, settledRef
+		return source, descriptor, nil
+	}
+	if refs.Connected.EventID == "" {
 		return source, nil, errors.New("HOST_CAPTURE_CHECKPOINT_SOURCE_ASSOCIATION_MISSING")
 	}
 	connected, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, r, r.SourceCursor.JournalID, refs.Connected)
@@ -650,6 +748,12 @@ func (n *Netplane) verifyHostCaptureCheckpointHistory(ctx context.Context, r hos
 				}
 			}
 			source, ok := sources[connectionID]
+			if ok && source.unissuedInputPrefix() && event.Sequence <= receipt.SealSequence {
+				switch name {
+				case "client_read_issued", "client_read_observed", "client_payload_send_issued", "client_payload_send_completed", "client_payload_send_failed", "client_terminal_send_issued", "client_terminal_send_completed", "client_terminal_send_failed", "ingress_connected", "flow_closed":
+					return errors.New("HOST_CAPTURE_CHECKPOINT_UNISSUED_INPUT_OPERATION_PRESENT")
+				}
+			}
 			if !ok || event.Sequence >= source.Settled.Sequence {
 				continue
 			}
@@ -720,6 +824,9 @@ func (n *Netplane) verifyHostCaptureCheckpointHistory(ctx context.Context, r hos
 		if !activeSources[source.ConnectionID] {
 			return errors.New("HOST_CAPTURE_CHECKPOINT_SOURCE_NOT_ACTIVE_AT_CUT")
 		}
+		if source.unissuedInputPrefix() {
+			continue // the complete original history positively excludes input operations
+		}
 		read, ok := observed[source.ConnectionID]
 		if !ok {
 			return errors.New("HOST_CAPTURE_CHECKPOINT_OBSERVED_PREFIX_MISSING")
@@ -779,6 +886,12 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 	}
 	if native == nil || native.CheckpointState != "producer_ready" || native.ReleaseState != "held" && native.ReleaseState != "released" {
 		return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_PRODUCER_INCOMPLETE")
+	}
+	// Include natural callback terminals known at this exact status observation,
+	// without chasing a newer journal watermark during the held source window.
+	_, err = n.collectHostCaptureEventPages(ctx, &r, native.JournalThrough)
+	if err != nil {
+		return receipt, err
 	}
 	if r.SourceCursor.LostEvents || r.LostEvents || r.SourceCursor.BuildIdentity != r.Component.Identity {
 		return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_SOURCE_HISTORY_INCOMPLETE")
@@ -912,8 +1025,13 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 					return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_SOURCE_RELEASE_DUPLICATE")
 				}
 				disposition, _ := event.Data["disposition"].(string)
-				if disposition != "handed_to_pump" && disposition != "read_resumed" && disposition != "original_operation_continues" {
+				if disposition != "handed_to_pump" && disposition != "read_resumed" && disposition != "original_operation_continues" && disposition != "already_terminal" {
 					return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_SOURCE_RELEASE_UNRESOLVED")
+				}
+				if disposition == "already_terminal" {
+					if err = n.verifyHostCaptureCheckpointNaturalTerminal(ctx, hostCaptureLiveReadOwner(&r), birth, receipt, connectionID, ref.Sequence); err != nil {
+						return receipt, err
+					}
 				}
 				releasedSources[connectionID] = true
 			}
@@ -935,7 +1053,7 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 		if err = contracts.DecodeJSON(raw, &releaseStatus); err != nil {
 			return receipt, err
 		}
-		if refs.Released.Sequence <= refs.Sealed.Sequence || releaseStatus.CheckpointState != "producer_ready" || releaseStatus.ReleaseState != "released" || captureHash(releaseStatus) != captureHash(*native) {
+		if refs.Released.Sequence <= refs.Sealed.Sequence || releaseStatus.JournalThrough != refs.Released.Sequence || releaseStatus.JournalThrough > native.JournalThrough || releaseStatus.CheckpointState != "producer_ready" || releaseStatus.ReleaseState != "released" || !sameHostCaptureCheckpointStatus(releaseStatus, *native) {
 			return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_RELEASE_RECEIPT_CHANGED")
 		}
 		var control hostCaptureCheckpointControlReceipt

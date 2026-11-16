@@ -89,7 +89,15 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 	}
 	for _, source := range native {
 		domain := recordingHostInputDomain{Native: source, Publications: []store.NetworkRequestPublication{}, EvidenceRefs: append([]string{}, source.EvidenceRefs...)}
-		if source.Current != nil {
+		if source.Current != nil && source.Current.unissuedInputPrefix() {
+			if owners[source.ConnectionID] != nil || source.Terminal != nil || source.Closed.EventID != "" {
+				return prefix, leases, errors.New("NETWORK_RECORDING_UNISSUED_INPUT_OWNER_CHANGED")
+			}
+			// No wire/parser owner exists yet. The native gate proves precisely
+			// this empty application input, without inventing a carrier or W.
+			empty := inputCheckpointPrefix{Bytes: 0, SHA256: digest.Hash(nil)}
+			domain.Cut = inputCheckpointCut{CheckpointID: cut.CheckpointID, SourceID: source.ConnectionID, Observed: empty, Sent: empty}
+		} else if source.Current != nil && source.Terminal == nil {
 			owner := owners[source.ConnectionID]
 			if owner == nil || owner.wire == nil || source.Current.ObservedOffset > math.MaxInt64 {
 				return prefix, leases, errors.New("NETWORK_RECORDING_LIVE_INPUT_OWNER_MISSING")
@@ -440,7 +448,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	if begin.Outcome != "completed" {
 		return result, true, errors.New("NETWORK_RECORDING_CHECKPOINT_BEGIN_UNCONFIRMED")
 	}
-	// Component verification and begin admission precede the native IO hold.
+	// Historical journal catch-up, verification and begin admission precede the native IO hold.
 	// Bound local held work separately; the native five-second deadline and
 	// the current-hold and release checks still enforce the actual source window.
 	holdCtx, stopHold := context.WithTimeout(ctx, 5*time.Second)

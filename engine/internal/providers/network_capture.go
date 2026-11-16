@@ -156,23 +156,26 @@ type SourceTerminationReceipt struct {
 // a native Stop, a final event watermark, or a graceful Go producer drain.
 type AndroidCaptureSourceFacts struct {
 	Basis string `json:"basis"`
-	// Required for force_stopped: active_owned or inactive_kernel_absent.
-	VPNStateAtStop    string            `json:"vpnStateAtStop"`
-	KernelTUNAbsent   bool              `json:"kernelTunAbsent"`
-	NetworkSessionID  string            `json:"networkSessionId"`
-	UserID            string            `json:"userId"`
-	UID               string            `json:"uid"`
-	PID               string            `json:"pid"`
-	ProcessStartTicks string            `json:"processStartTicks"`
-	ArtifactHash      string            `json:"artifactHash"`
-	SignerSHA256      string            `json:"signerSha256"`
-	VPNNetworkID      string            `json:"vpnNetworkId"`
-	VPNInterface      string            `json:"vpnInterface"`
-	StopAcknowledged  bool              `json:"stopAcknowledged"`
-	VPNDisconnected   bool              `json:"vpnDisconnected"`
-	NetworkAbsent     bool              `json:"networkAbsent"`
-	InterfaceAbsent   bool              `json:"interfaceAbsent"`
-	InventoryHashes   map[string]string `json:"inventoryHashes"`
+	// Required for force_stopped: active_owned or inactive_owned_process.
+	VPNStateAtStop string `json:"vpnStateAtStop"`
+	// Scope is the original source's interface, never every TUN on the device.
+	InterfaceRetirementBasis string            `json:"interfaceRetirementBasis"`
+	UIDProcessesAbsent       bool              `json:"uidProcessesAbsent"`
+	KernelTUNAbsent          bool              `json:"kernelTunAbsent"`
+	NetworkSessionID         string            `json:"networkSessionId"`
+	UserID                   string            `json:"userId"`
+	UID                      string            `json:"uid"`
+	PID                      string            `json:"pid"`
+	ProcessStartTicks        string            `json:"processStartTicks"`
+	ArtifactHash             string            `json:"artifactHash"`
+	SignerSHA256             string            `json:"signerSha256"`
+	VPNNetworkID             string            `json:"vpnNetworkId"`
+	VPNInterface             string            `json:"vpnInterface"`
+	StopAcknowledged         bool              `json:"stopAcknowledged"`
+	VPNDisconnected          bool              `json:"vpnDisconnected"`
+	NetworkAbsent            bool              `json:"networkAbsent"`
+	InterfaceAbsent          bool              `json:"interfaceAbsent"`
+	InventoryHashes          map[string]string `json:"inventoryHashes"`
 }
 
 type PreparationCaptureSourceCloser interface {

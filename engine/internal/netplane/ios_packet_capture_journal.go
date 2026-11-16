@@ -165,6 +165,15 @@ func (s *IOSPacketCaptureService) retireCapture(ctx context.Context, workspace, 
 }
 
 func (s *IOSPacketCaptureService) settleNativeCapture(ctx context.Context, r iosPacketCaptureRecord) (iosPacketCaptureRecord, error) {
+	if iosPacketPreflightNotAdmitted(r) {
+		// A fully closed original Runner process chain is an independent source
+		// terminal fact. It needs no response from that now absent endpoint and
+		// does not settle the original observation or its unknown App effects.
+		_, _, closed, err := s.preflightControlSourceClosed(ctx, r)
+		if err != nil || closed {
+			return r, err
+		}
+	}
 	var err error
 	r, err = s.settleObservation(ctx, r)
 	if err != nil {
@@ -239,6 +248,86 @@ func (s *IOSPacketCaptureService) settleNativeCapture(ctx context.Context, r ios
 	return r, nil
 }
 
+func iosPacketPreflightNotAdmitted(r iosPacketCaptureRecord) bool {
+	return !r.RootAdmitted && r.Plan.PlanHash == "" && r.Plan.IOSPacketTunnelPlan == nil && r.LastRequestID == "" &&
+		r.LastKind == "" && !r.Pending && r.StopRequestID == "" && r.CarrierID == ""
+}
+
+func (s *IOSPacketCaptureService) checkPreflightConfigurationNotAdmitted(ctx context.Context, r iosPacketCaptureRecord) error {
+	if !iosPacketPreflightNotAdmitted(r) {
+		return errors.New("IOS_PACKET_CAPTURE_PREFLIGHT_ADMISSION_CHANGED")
+	}
+	// Their only creation joins RootAdmitted in the native Prepare capture CAS.
+	// retireCaptureSlot guards that capture revision and the device owner: an
+	// earlier admission invalidates retirement; earlier retirement invalidates
+	// admission's owner guard. Another capture cannot admit before owner release.
+	// Store read-only revision guards require existing rows, not revision zero.
+	for _, key := range []struct{ kind, id string }{
+		{"ios_packet_configuration_lease", r.Plan.Owner.NetworkSessionID},
+		{"closure", r.Plan.Owner.NetworkSessionID + ":ios-packet-configuration"},
+	} {
+		var value json.RawMessage
+		_, err := s.n.DB.GetInWorkspace(ctx, key.kind, key.id, r.WorkspaceID, &value)
+		if !errors.Is(err, store.ErrNotFound) {
+			if err != nil {
+				return err
+			}
+			return errors.New("IOS_PACKET_CAPTURE_PREFLIGHT_CONFIGURATION_ADMITTED")
+		}
+	}
+	return nil
+}
+
+func (s *IOSPacketCaptureService) preflightControlSourceClosed(ctx context.Context, r iosPacketCaptureRecord) ([]store.Doc, []string, bool, error) {
+	var prep contracts.PreparationRecord
+	pr, err := s.n.DB.GetInWorkspace(ctx, "preparation", r.Plan.Owner.PreparationID, r.WorkspaceID, &prep)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if prep.State != "resources_closed" {
+		return nil, nil, false, nil
+	}
+	device := prep.CandidateDevice
+	if prep.PreparationID != r.Plan.Owner.PreparationID || prep.WorkspaceID != r.WorkspaceID || prep.DeviceID != r.Device.DeviceID ||
+		device.PreparationID != prep.PreparationID || device.DeviceID != r.Device.DeviceID || device.Platform != "ios" || device.Kind != r.Device.Kind ||
+		device.PlatformIdentityRef != r.Device.PlatformIdentityRef || device.BootIdentity == "" || device.BootIdentity != r.Device.BootIdentity {
+		return nil, nil, false, errors.New("IOS_PACKET_CAPTURE_PREFLIGHT_SOURCE_OWNER_CHANGED")
+	}
+	sourceKind := "ios_simulator_process"
+	if device.Kind == "physical" {
+		sourceKind = "ios_physical_process"
+	}
+	required := map[string]bool{sourceKind: false, "native_launcher": false, "native_transport": false}
+	docs := []store.Doc{{Kind: "preparation", ID: prep.PreparationID, Workspace: r.WorkspaceID, Expected: &pr, ReadOnly: true}}
+	proofs := []string{}
+	for _, resource := range prep.Resources {
+		if resource.OwnerID != prep.PreparationID || resource.DeviceID != prep.DeviceID || resource.Status != "closed" || resource.ProofRef == "" {
+			return nil, nil, false, errors.New("IOS_PACKET_CAPTURE_PREFLIGHT_SOURCE_UNCONFIRMED")
+		}
+		seen, needed := required[resource.Kind]
+		if !needed {
+			continue
+		}
+		if seen || resource.ResourceID != prep.PreparationID+":"+resource.Kind || resource.OwnerScope != "studio" || resource.ProofRef == "not_dispatched" {
+			return nil, nil, false, errors.New("IOS_PACKET_CAPTURE_PREFLIGHT_SOURCE_UNCONFIRMED")
+		}
+		var closed contracts.ResourceClosure
+		cr, err := s.n.DB.GetInWorkspace(ctx, "closure", resource.ResourceID, r.WorkspaceID, &closed)
+		if err != nil || captureHash(closed) != captureHash(resource) {
+			return nil, nil, false, errors.Join(err, errors.New("IOS_PACKET_CAPTURE_PREFLIGHT_SOURCE_UNCONFIRMED"))
+		}
+		required[resource.Kind] = true
+		docs = append(docs, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: r.WorkspaceID, Expected: &cr, ReadOnly: true})
+		proofs = append(proofs, closed.ProofRef)
+	}
+	for _, closed := range required {
+		if !closed {
+			return nil, nil, false, errors.New("IOS_PACKET_CAPTURE_PREFLIGHT_SOURCE_UNCONFIRMED")
+		}
+	}
+	return docs, proofs, true, nil
+}
+
 // Publish only retirement of the exact capture source and its joined host
 // packet producers. A separate route's pending cleanup cannot retain the whole
 // device's capture slot, and closing it later cannot clear a subsequent owner.
@@ -272,6 +361,25 @@ func (s *IOSPacketCaptureService) retireCaptureSlot(ctx context.Context, r iosPa
 	}
 	proofs := []string{}
 	docs := []store.Doc{}
+	basis := "native-capture-retired"
+	if iosPacketPreflightNotAdmitted(r) {
+		if err := s.checkPreflightConfigurationNotAdmitted(persist, r); err != nil {
+			return err
+		}
+		sourceGuards, sourceProofs, sourceClosed, err := s.preflightControlSourceClosed(persist, r)
+		if err != nil {
+			return err
+		}
+		if sourceClosed {
+			docs = append(docs, sourceGuards...)
+			proofs = append(proofs, sourceProofs...)
+			basis = "preflight-not-admitted-source-closed"
+		} else if iosPacketForegroundQuiescent(r) {
+			basis = "preflight-not-admitted-control-quiescent"
+		} else {
+			return errors.New("IOS_PACKET_CAPTURE_ROUTING_UNSETTLED")
+		}
+	}
 	if r.CarrierID != "" {
 		var carrier contracts.NetworkCaptureCarrier
 		carrierRevision, readErr := s.n.DB.GetInWorkspace(persist, "network_capture_carrier", r.CarrierID, workspace, &carrier)
@@ -294,11 +402,16 @@ func (s *IOSPacketCaptureService) retireCaptureSlot(ctx context.Context, r iosPa
 		proofs = append(proofs, hostClosure.ProofRef)
 	}
 	r.Closed, r.ProofRef = true, "ios-packet-vpn-retired:"+id+":"+captureHash([]any{r.Plan.Owner, r.Plan.PlanHash, r.Result, r.EventAfter, proofs})
+	if iosPacketPreflightNotAdmitted(r) {
+		r.ProofRef = "ios-packet-preflight-retired:" + id + ":" + captureHash([]any{basis, r.Plan.Owner, r.ObservationRequestID, r.ObservationResult, r.ObservationPending, r.ErrorCode, proofs})
+		resource.Reason = "native capture/configuration mutation not admitted; original foreground and observation outcomes remain unchanged"
+	}
 	owner.CaptureID, owner.WorkspaceID = "", ""
 	resource.Status, resource.ProofRef = "closed", r.ProofRef
 	data := iosPacketCaptureEvent(r)
 	data["captureSourceRetired"], data["proofRef"] = true, r.ProofRef
 	data["platformProofRefs"], data["nativeAdmitted"] = proofs, r.LastRequestID != ""
+	data["retirementBasis"] = basis
 	docs = append(docs, store.Doc{Kind: "ios_packet_capture", ID: id, Workspace: workspace, Expected: &revision, Value: r}, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Expected: &cr, Value: resource}, store.Doc{Kind: "ios_packet_capture_owner", ID: r.Device.DeviceID, Expected: &or, Value: owner})
 	if r.RootAdmitted {
 		rootDocs, e := s.n.retireCaptureRootDocs(persist, workspace, id, r.Plan.Owner.Generation)

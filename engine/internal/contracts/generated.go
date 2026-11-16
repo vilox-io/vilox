@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "465fedb3330e77bfabf98d5d8175f88158e668485726d3635be45ecc67e79e21"
-const NativeSchemaHash = "4f540807bfd460ecb8f05cb00ffb7e13443aaddd54def6283a1466ba2eec71b5"
+const SchemaHash = "3a402c46c57e083b3fedfc97fb3bb9bd65344ab2c25280d488ce13fd1b0cade0"
+const NativeSchemaHash = "dc65d9b31a68f98301c5f0ef58f450cb87f5fbaa830edeb482c139aac048bdf8"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -1989,6 +1989,7 @@ type IOSForegroundHandoffFacts struct {
 	ActivationConfirmed  *bool  `json:"activationConfirmed,omitempty,omitzero"`
 	RestoreDispatched    *bool  `json:"restoreDispatched,omitempty,omitzero"`
 	RestoreConfirmed     *bool  `json:"restoreConfirmed,omitempty,omitzero"`
+	ControlQuiescent     *bool  `json:"controlQuiescent,omitempty,omitzero"`
 	ReturnState          string `json:"returnState"`
 	ObservedAt           string `json:"observedAt"`
 }
@@ -3097,8 +3098,10 @@ type NetworkCaptureSessionParams struct {
 	SessionID string `json:"sessionId"`
 }
 type NetworkCaptureSourceTerminationRequest struct {
-	PreparationID        string `json:"preparationId"`
-	ConnectionGeneration string `json:"connectionGeneration"`
+	PreparationID          string `json:"preparationId"`
+	ConnectionGeneration   string `json:"connectionGeneration"`
+	ControllerArtifact     string `json:"controllerArtifact,omitempty,omitzero"`
+	ControllerTestArtifact string `json:"controllerTestArtifact,omitempty,omitzero"`
 }
 type NetworkCapturedRequest struct {
 	Flow         NetworkFlowFact     `json:"flow"`
@@ -4754,4 +4757,4 @@ var Methods = map[string]MethodInfo{
 	"device.connection.switchWireless":   {"control.manual", true, true, "required", "devices connection switch-wireless", "", "", "Switch an already prepared Android or Harmony native execution session to an explicitly supplied network carrier while preserving its native identity, ownership, closure obligations and unknown-input fence. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "cdcdc29f477c574b57cb206ca38d4da083e2aafe93eda7e48a5e9ed888e53c81", "ios": "7640b861a229ab960e7a6b00992d51ed75e27549d596b97d207a22f45b466005", "harmony": "1aa55c06155c70f27903f730b9bf782206367fd07ce9bc3397243481ca44d83a"}
+var NativeSourceHashes = map[string]string{"android": "e4f8401db3578c136fde09547bbf7f50ad41d5249513ad7232419c756adf421e", "ios": "b8a111b31dc15e7428adff8e6589d7e3d28c5a8c07c633feff934b637416b2d3", "harmony": "e8a9ba880322553d1e016c4c058eec7a0d325f5b8464a2d5ff3ceb6f074533e9"}

@@ -43,6 +43,7 @@ export interface IOSForegroundHandoffFacts {
   activationConfirmed?: boolean;
   restoreDispatched?: boolean;
   restoreConfirmed?: boolean;
+  controlQuiescent?: boolean;
   returnState: string;
   observedAt: string;
 }

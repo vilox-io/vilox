@@ -75,18 +75,34 @@ final class NativePacketCapture {
       guard let requestId = request.requestId, let owner = request.owner else { throw ViloxError.invalid("IOS_PACKET_OBSERVATION_OWNER_REQUIRED") }
       try checkOwner(owner)
       let handoff = PacketCaptureHandoff(id: requestId, kind: "routing", captureKey: nil, requestId: requestId, routingRequest: request)
-      if let original = try journal.routingResult(requestId), original["iosForegroundHandoff"] != nil {
-        guard let originalOwner = original["owner"], try jsonBytes(originalOwner) == jsonBytes(params["owner"]!) else {
-          throw ViloxError.invalid("IOS_PACKET_OBSERVATION_REQUEST_ID_REUSE")
-        }
-        completion(.success(original)); return
-      }
+      let original = try journal.routingResult(requestId)
       let priorForeground = try journal.foregroundRecord(requestId)
-      if request.queryOnly == true || priorForeground != nil {
-        completion(.success(["deviceId": deviceId, "preparationId": preparationId, "platform": "ios", "permission": "unknown",
-          "observationKind": "vpn-configuration", "owner": try jsonObject(PacketCapture.bytes(owner)), "requestId": requestId,
-          "iosPacketTunnel": ["supported": false, "minimumOSVersion": "17.4", "systemVPNStatus": "unknown",
-            "unavailableReason": "IOS_PACKET_OBSERVATION_UNSETTLED"]]))
+      if request.queryOnly == true || priorForeground != nil || original != nil {
+        if let priorForeground {
+          guard priorForeground.handoff.kind == "routing", let prior = priorForeground.handoff.routingRequest,
+                prior.deviceId == request.deviceId, prior.preparationId == request.preparationId, prior.requestId == requestId,
+                try PacketCapture.same(prior.owner, request.owner),
+                try PacketCapture.same(prior.iosPacketTunnelDeliveryIdentity, request.iosPacketTunnelDeliveryIdentity) else {
+            throw ViloxError.invalid("IOS_PACKET_OBSERVATION_REQUEST_ID_REUSE")
+          }
+        }
+        var value: [String: Any]
+        if let original { value = original }
+        else {
+          value = ["deviceId": deviceId, "preparationId": preparationId, "platform": "ios", "permission": "unknown",
+            "observationKind": "vpn-configuration", "owner": try jsonObject(PacketCapture.bytes(owner)), "requestId": requestId,
+            "iosPacketTunnel": ["supported": false, "minimumOSVersion": "17.4", "systemVPNStatus": "unknown",
+              "unavailableReason": "IOS_PACKET_OBSERVATION_UNSETTLED"]]
+        }
+        guard value["deviceId"] as? String == deviceId, value["preparationId"] as? String == preparationId,
+              value["platform"] as? String == "ios" else { throw ViloxError.invalid("IOS_PACKET_OBSERVATION_REQUEST_ID_REUSE") }
+        if let originalOwner = value["owner"] {
+          guard try jsonBytes(originalOwner) == jsonBytes(params["owner"]!) else { throw ViloxError.invalid("IOS_PACKET_OBSERVATION_REQUEST_ID_REUSE") }
+        } else if original != nil && priorForeground == nil { throw ViloxError.invalid("IOS_PACKET_OBSERVATION_REQUEST_ID_REUSE") }
+        if let originalId = value["requestId"] as? String, originalId != requestId { throw ViloxError.invalid("IOS_PACKET_OBSERVATION_REQUEST_ID_REUSE") }
+        value["observationKind"] = "vpn-configuration"; value["owner"] = try jsonObject(PacketCapture.bytes(owner)); value["requestId"] = requestId
+        if let facts = try journal.foregroundFacts(requestId) { value["iosForegroundHandoff"] = facts }
+        completion(.success(value))
         return
       }
       try journal.enqueue(handoff)
@@ -209,27 +225,33 @@ final class NativePacketCapture {
           do {
             guard let value = try settled() else { return }
             settling = true
-            source.cancel()
-            self.restore(handoff, previous) { error in
-              queue.async {
-                do {
-                  if let error { throw error }
-                  var final = value
-                  if handoff.kind != "source_fence", let facts = try self.journal.foregroundFacts(handoff.id) { final["iosForegroundHandoff"] = facts }
-                  if let request = handoff.configurationRestoreRequest {
-                    try self.journal.updateLease(request.leaseId) { lease in
-                      lease.restoreResult = try JSONDecoder().decode(JSONValue.self, from: jsonBytes(final))
+            // The cancellation handler runs after all original source handlers.
+            // Only then may restore release the final control task and publish
+            // controlQuiescent; cancel() alone is not a joined watcher.
+            source.setCancelHandler {
+              Darwin.close(fd)
+              self.restore(handoff, previous) { error in
+                queue.async {
+                  do {
+                    if let error { throw error }
+                    var final = value
+                    if handoff.kind != "source_fence", let facts = try self.journal.foregroundFacts(handoff.id) { final["iosForegroundHandoff"] = facts }
+                    if let request = handoff.configurationRestoreRequest {
+                      try self.journal.updateLease(request.leaseId) { lease in
+                        lease.restoreResult = try JSONDecoder().decode(JSONValue.self, from: jsonBytes(final))
+                      }
                     }
-                  }
-                  if let request = handoff.routingRequest {
-                    final["observationKind"] = "vpn-configuration"; final["requestId"] = request.requestId
-                    if let owner = request.owner { final["owner"] = try jsonObject(PacketCapture.bytes(owner)) }
-                    _ = try self.journal.routingResult(handoff.id, value: final)
-                  }
-                  deliver(.success(final))
-                } catch { deliver(.failure(error)) }
+                    if let request = handoff.routingRequest {
+                      final["observationKind"] = "vpn-configuration"; final["requestId"] = request.requestId
+                      if let owner = request.owner { final["owner"] = try jsonObject(PacketCapture.bytes(owner)) }
+                      _ = try self.journal.routingResult(handoff.id, value: final)
+                    }
+                    deliver(.success(final))
+                  } catch { deliver(.failure(error)) }
+                }
               }
             }
+            source.cancel()
           } catch {
             // A journal/read failure does not prove the App's effect finished.
             // Keep the original lane and durable handoff unresolved for query.

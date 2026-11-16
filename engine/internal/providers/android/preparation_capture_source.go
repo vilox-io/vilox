@@ -324,12 +324,16 @@ func (p *Provider) TerminatePreparationCaptureSource(ctx context.Context, r cont
 		return receipt, errors.Join(errors.New("ANDROID_CAPTURE_SOURCE_VPN_OWNER_UNCONFIRMED"), err)
 	}
 	if typeID == "-1" {
-		facts.VPNStateAtStop = "inactive_kernel_absent"
-		if _, err = p.captureAbsentNetworkFrontier(ctx, t, facts, before, "Before"); err != nil {
+		facts.VPNStateAtStop = "inactive_owned_process"
+		facts.InterfaceRetirementBasis = "owned_process_fd_release"
+		before["processesBeforeStop"] = before["processesBefore"]
+		delete(before, "processesBefore")
+		if _, err = p.captureAbsentOwnedNetworkFrontier(ctx, t, facts, before, "BeforeStop"); err != nil {
 			return receipt, err
 		}
 	} else {
 		facts.VPNStateAtStop = "active_owned"
+		facts.InterfaceRetirementBasis = "observed_owned_interface_absent"
 		if !strings.Contains(block, session) || !strings.Contains(block, uidFact) {
 			return receipt, errors.New("ANDROID_CAPTURE_SOURCE_VPN_OWNER_UNCONFIRMED")
 		}
@@ -419,11 +423,11 @@ func (p *Provider) ObservePreparationCaptureSource(ctx context.Context, r contra
 	}
 	switch f.VPNStateAtStop {
 	case "active_owned":
-		if !captureInterface.MatchString(f.VPNInterface) || !canonicalDecimal(f.VPNNetworkID, 32, true) || f.KernelTUNAbsent {
+		if !captureInterface.MatchString(f.VPNInterface) || !canonicalDecimal(f.VPNNetworkID, 32, true) || f.KernelTUNAbsent || f.InterfaceRetirementBasis != "observed_owned_interface_absent" {
 			return receipt, errors.New("ANDROID_CAPTURE_SOURCE_RECEIPT_INVALID")
 		}
-	case "inactive_kernel_absent":
-		if f.VPNNetworkID != "" || f.VPNInterface != "" {
+	case "inactive_owned_process":
+		if f.VPNNetworkID != "" || f.VPNInterface != "" || f.KernelTUNAbsent || f.InterfaceRetirementBasis != "owned_process_fd_release" {
 			return receipt, errors.New("ANDROID_CAPTURE_SOURCE_RECEIPT_INVALID")
 		}
 	default:
@@ -444,26 +448,27 @@ func (p *Provider) ObservePreparationCaptureSource(ctx context.Context, r contra
 	}
 	// Never query the package ContentProvider after force-stop: doing so may
 	// launch a new process under the very UID whose absence is being proved.
-	processes, err := nativeProcessInventory(ctx, t)
-	if err != nil {
-		return receipt, err
-	}
-	for _, process := range processes {
-		if process.uid == f.UID || process.pid == f.PID {
-			return receipt, errors.New("ANDROID_CAPTURE_SOURCE_PROCESS_STILL_PRESENT")
+	if f.VPNStateAtStop == "inactive_owned_process" {
+		if err = p.observeOwnedFDRelease(ctx, r, t, f, observations); err != nil {
+			return receipt, err
 		}
-	}
-	if f.VPNStateAtStop == "inactive_kernel_absent" {
-		after, err := p.captureAbsentNetworkFrontier(ctx, t, f, observations, "After")
+	} else {
+		processes, err := nativeProcessInventory(ctx, t)
 		if err != nil {
 			return receipt, err
 		}
-		var before []string
-		if json.Unmarshal([]byte(observations["networkFrontierBefore"]), &before) != nil || !slices.Equal(before, after) {
-			return receipt, errors.New("ANDROID_CAPTURE_SOURCE_INTERFACE_FRONTIER_CHANGED")
+		canonicalProcesses := make([]map[string]string, 0, len(processes))
+		for _, process := range processes {
+			if process.uid == f.UID || process.pid == f.PID {
+				return receipt, errors.New("ANDROID_CAPTURE_SOURCE_PROCESS_STILL_PRESENT")
+			}
+			canonicalProcesses = append(canonicalProcesses, map[string]string{"uid": process.uid, "pid": process.pid, "name": process.name})
 		}
-		f.KernelTUNAbsent = true
-	} else {
+		processJSON, err := json.Marshal(canonicalProcesses)
+		if err != nil {
+			return receipt, err
+		}
+		observations["processesAfter"] = string(processJSON)
 		vpn, err := t.shell(ctx, []string{"dumpsys", "vpn_management"})
 		if err != nil {
 			return receipt, err
@@ -507,19 +512,11 @@ func (p *Provider) ObservePreparationCaptureSource(ctx context.Context, r contra
 		}
 		observations["vpnAfter"], observations["connectivityAfter"] = string(vpn), string(connectivity)
 		observations["interfacesAfter"], observations["interfaceCountersAfter"] = string(names), string(counters)
+		f.UIDProcessesAbsent = true
 	}
 	if err = p.verifyNativeReadScope(ctx, r, t); err != nil {
 		return receipt, err
 	}
-	canonicalProcesses := make([]map[string]string, 0, len(processes))
-	for _, process := range processes {
-		canonicalProcesses = append(canonicalProcesses, map[string]string{"uid": process.uid, "pid": process.pid, "name": process.name})
-	}
-	processJSON, err := json.Marshal(canonicalProcesses)
-	if err != nil {
-		return receipt, err
-	}
-	observations["processesAfter"] = string(processJSON)
 	for key, value := range observations {
 		f.InventoryHashes[key] = digest.Hash([]byte(value))
 	}
@@ -530,7 +527,7 @@ func (p *Provider) ObservePreparationCaptureSource(ctx context.Context, r contra
 	if err != nil {
 		return receipt, err
 	}
-	receipt.ProcessInventory, receipt.PlatformOutput = string(processJSON), string(summary)
+	receipt.ProcessInventory, receipt.PlatformOutput = observations["processesAfter"], string(summary)
 	return receipt, nil
 }
 
@@ -549,17 +546,17 @@ func (p *Provider) observeAlreadyExitedCaptureSource(ctx context.Context, r cont
 	if terminal.Owner != intent || !terminal.HostExited || uidErr != nil || userErr != nil || !canonicalDecimal(terminal.UID, 32, true) || uid/100000 != user {
 		return receipt, errors.New("ANDROID_CAPTURE_SOURCE_OWNER_UNCONFIRMED")
 	}
-	if process != nil && (process.PreparationID != r.PreparationID || process.DeviceID != r.DeviceID ||
+	if process == nil || !canonicalDecimal(process.StartTicks, 64, true) || process.PreparationID != r.PreparationID || process.DeviceID != r.DeviceID ||
 		process.PlatformIdentityRef != r.BaseDevice.PlatformIdentityRef || process.BootIdentity != intent.BootIdentity ||
 		process.UserID != intent.UserID || process.PID != pid || process.UID != terminal.UID ||
-		process.SessionID == "" || process.Endpoint != providers.BindingString(r, "endpoint")) {
+		process.SessionID == "" || process.Endpoint != providers.BindingString(r, "endpoint") {
 		return receipt, errors.New("ANDROID_CAPTURE_SOURCE_PROCESS_BINDING_UNCONFIRMED")
 	}
 	auth, ok := providers.SourceRetirementAuthorizationFrom(ctx)
 	if !ok {
 		return receipt, errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
 	}
-	facts := &providers.AndroidCaptureSourceFacts{Basis: "already_exited", NetworkSessionID: auth.SessionID, UserID: intent.UserID, UID: terminal.UID, PID: pid, ArtifactHash: providers.Parameter(r, "artifactHash"), SignerSHA256: providers.Parameter(r, "artifactSignerSha256"), InventoryHashes: map[string]string{}}
+	facts := &providers.AndroidCaptureSourceFacts{Basis: "already_exited", InterfaceRetirementBasis: "owned_process_fd_release", NetworkSessionID: auth.SessionID, UserID: intent.UserID, UID: terminal.UID, PID: pid, ProcessStartTicks: process.StartTicks, ArtifactHash: providers.Parameter(r, "artifactHash"), SignerSHA256: providers.Parameter(r, "artifactSignerSha256"), InventoryHashes: map[string]string{}}
 	ownerJSON, err := json.Marshal(intent)
 	if err != nil {
 		return receipt, err
@@ -570,38 +567,18 @@ func (p *Provider) observeAlreadyExitedCaptureSource(ctx context.Context, r cont
 	}
 	observations := map[string]string{"diagnostic": string(diagnostic), "originalOwner": string(ownerJSON), "launcherTerminal": string(terminalJSON),
 		"sourceBoot": intent.BootIdentity, "observedBoot": t.boot}
-	if process != nil {
-		processJSON, err := json.Marshal(process)
-		if err != nil {
-			return receipt, err
-		}
-		observations["originalProcess"] = string(processJSON)
-	}
-	requireUIDAbsent := t.boot != intent.BootIdentity
-	before, err := p.captureAbsentSourceFrontier(ctx, t, facts, observations, "Before", requireUIDAbsent)
+	processJSON, err := json.Marshal(process)
 	if err != nil {
 		return receipt, err
 	}
-	if err = p.verifyNativeReadScope(ctx, r, t); err != nil {
-		return receipt, err
-	}
-	if err = p.verifyOwnedInstallation(ctx, r, t); err != nil {
-		return receipt, err
-	}
-	after, err := p.captureAbsentSourceFrontier(ctx, t, facts, observations, "After", requireUIDAbsent)
-	if err != nil {
-		return receipt, err
-	}
-	if !slices.Equal(before, after) {
-		return receipt, errors.New("ANDROID_CAPTURE_SOURCE_INTERFACE_FRONTIER_CHANGED")
-	}
-	if err = p.verifyNativeReadScope(ctx, r, t); err != nil {
+	observations["originalProcess"] = string(processJSON)
+	if err = p.observeOwnedFDRelease(ctx, r, t, facts, observations); err != nil {
 		return receipt, err
 	}
 	for key, value := range observations {
 		facts.InventoryHashes[key] = digest.Hash([]byte(value))
 	}
-	facts.VPNDisconnected, facts.NetworkAbsent, facts.InterfaceAbsent, facts.KernelTUNAbsent = true, true, true, true
+	facts.VPNDisconnected, facts.NetworkAbsent, facts.InterfaceAbsent = true, true, true
 	receipt.Android, receipt.ProcessExited, receipt.PlatformState, receipt.ObservedAt = facts, true, "disconnected", store.Now()
 	receipt.ProcessInventory = observations["processesAfter"]
 	encoded, err := json.Marshal(observations)
@@ -612,9 +589,42 @@ func (p *Provider) observeAlreadyExitedCaptureSource(ctx context.Context, r cont
 	return receipt, nil
 }
 
+// The owned Mobile executor's Builder.establish FD is nonpersistent and stays
+// within its process/UID (Kotlin -> JNI -> Go). The existing trusted artifact
+// selection and exact installed APK binding apply to this contract just as to
+// Bootstrap and native Stop. Complete UID exit releases its last TUN holder;
+// inactive VPN/NAI state alone does not establish interface retirement.
+func (p *Provider) observeOwnedFDRelease(ctx context.Context, r contracts.PreparationRecord, t *lifecycleTransport, facts *providers.AndroidCaptureSourceFacts, observations map[string]string) error {
+	before, err := p.captureAbsentSourceFrontier(ctx, t, facts, observations, "Before")
+	if err != nil {
+		return err
+	}
+	if err = p.verifyNativeReadScope(ctx, r, t); err != nil {
+		return err
+	}
+	if err = p.verifyOwnedInstallation(ctx, r, t); err != nil {
+		return err
+	}
+	after, err := p.captureAbsentSourceFrontier(ctx, t, facts, observations, "After")
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(before, after) {
+		return errors.New("ANDROID_CAPTURE_SOURCE_OWNED_FRONTIER_CHANGED")
+	}
+	if err = p.verifyNativeReadScope(ctx, r, t); err != nil {
+		return err
+	}
+	if err = p.verifyOwnedInstallation(ctx, r, t); err != nil {
+		return err
+	}
+	facts.UIDProcessesAbsent = true
+	return nil
+}
+
 // A finite pair of complete OS inventories bounds this observation. No idle
 // delay or local EOF stands in for a kernel interface or process absence.
-func (p *Provider) captureAbsentSourceFrontier(ctx context.Context, t *lifecycleTransport, facts *providers.AndroidCaptureSourceFacts, observations map[string]string, phase string, requireUIDAbsent bool) ([]string, error) {
+func (p *Provider) captureAbsentSourceFrontier(ctx context.Context, t *lifecycleTransport, facts *providers.AndroidCaptureSourceFacts, observations map[string]string, phase string) ([]string, error) {
 	processes, err := nativeProcessInventory(ctx, t)
 	if err != nil {
 		return nil, err
@@ -624,9 +634,7 @@ func (p *Provider) captureAbsentSourceFrontier(ctx context.Context, t *lifecycle
 		if process.pid == facts.PID {
 			return nil, errors.New("ANDROID_CAPTURE_SOURCE_PROCESS_CHANGED")
 		}
-		// A same-boot diagnostics query may start a new process under the
-		// original UID. UID absence is extra evidence only for a changed boot.
-		if requireUIDAbsent && process.uid == facts.UID {
+		if process.uid == facts.UID {
 			return nil, errors.New("ANDROID_CAPTURE_SOURCE_PROCESS_STILL_PRESENT")
 		}
 		canonical = append(canonical, map[string]string{"uid": process.uid, "pid": process.pid, "name": process.name})
@@ -636,12 +644,13 @@ func (p *Provider) captureAbsentSourceFrontier(ctx context.Context, t *lifecycle
 		return nil, err
 	}
 	observations["processes"+phase] = string(encoded)
-	return p.captureAbsentNetworkFrontier(ctx, t, facts, observations, phase)
+	return p.captureAbsentOwnedNetworkFrontier(ctx, t, facts, observations, phase)
 }
 
-// The process can be present before an owned stop or absent after it; network
-// and kernel interface absence has the same complete OS evidence in both cases.
-func (p *Provider) captureAbsentNetworkFrontier(ctx context.Context, t *lifecycleTransport, facts *providers.AndroidCaptureSourceFacts, observations map[string]string, phase string) ([]string, error) {
+// This frontier concerns the original source's VPN/NAI owner. Interface
+// retirement additionally requires observeOwnedFDRelease's complete UID exit;
+// unrelated interfaces and global no-TUN state are outside that proof.
+func (p *Provider) captureAbsentOwnedNetworkFrontier(ctx context.Context, t *lifecycleTransport, facts *providers.AndroidCaptureSourceFacts, observations map[string]string, phase string) ([]string, error) {
 	vpn, err := t.shell(ctx, []string{"dumpsys", "vpn_management"})
 	if err != nil {
 		return nil, err
@@ -706,80 +715,12 @@ func (p *Provider) captureAbsentNetworkFrontier(ctx context.Context, t *lifecycl
 			}
 		}
 	}
-	names, err := t.shell(ctx, []string{"ls", "-1", "/sys/class/net"})
-	if err != nil {
-		return nil, err
-	}
-	counters, err := t.shell(ctx, []string{"cat", "/proc/net/dev"})
-	if err != nil {
-		return nil, err
-	}
-	interfaces, err := captureInterfaces(names, counters)
-	if err != nil {
-		return nil, err
-	}
-	ordered := make([]string, 0, len(interfaces))
-	for name := range interfaces {
-		ordered = append(ordered, name)
-	}
-	slices.Sort(ordered)
-	frontier := make([]string, 0, len(ordered))
-	for _, name := range ordered {
-		attributes, err := t.shell(ctx, []string{"ls", "-1", "/sys/class/net/" + name})
-		if err != nil {
-			return nil, err
-		}
-		if !sourceDump(attributes) {
-			return nil, errors.New("ANDROID_CAPTURE_SOURCE_INTERFACE_INVENTORY_INCOMPLETE")
-		}
-		seen := map[string]bool{}
-		for _, attribute := range strings.Split(strings.TrimSuffix(string(attributes), "\n"), "\n") {
-			if !captureInterface.MatchString(attribute) || seen[attribute] {
-				return nil, errors.New("ANDROID_CAPTURE_SOURCE_INTERFACE_INVENTORY_INVALID")
-			}
-			seen[attribute] = true
-		}
-		// TUN's registered sysfs attribute group contains tun_flags. This
-		// checks directory entries, not unreadable type values or name guesses.
-		if seen["tun_flags"] {
-			return nil, errors.New("ANDROID_CAPTURE_SOURCE_TUN_STILL_PRESENT")
-		}
-		if !seen["type"] || !seen["ifindex"] || !seen["flags"] {
-			return nil, errors.New("ANDROID_CAPTURE_SOURCE_INTERFACE_INVENTORY_INCOMPLETE")
-		}
-		observations["interfaceAttributes"+phase+":"+name] = string(attributes)
-		index, err := t.shell(ctx, []string{"cat", "/sys/class/net/" + name + "/ifindex"})
-		if err != nil {
-			return nil, err
-		}
-		if !sourceDump(index) || !canonicalDecimal(strings.TrimSuffix(string(index), "\n"), 32, true) {
-			return nil, errors.New("ANDROID_CAPTURE_SOURCE_INTERFACE_INVENTORY_INVALID")
-		}
-		observations["interfaceIndex"+phase+":"+name] = string(index)
-		frontier = append(frontier, name+":"+strings.TrimSuffix(string(index), "\n"))
-	}
-	finalNames, err := t.shell(ctx, []string{"ls", "-1", "/sys/class/net"})
-	if err != nil {
-		return nil, err
-	}
-	if string(finalNames) != string(names) {
-		return nil, errors.New("ANDROID_CAPTURE_SOURCE_INTERFACE_FRONTIER_CHANGED")
-	}
-	for _, name := range ordered {
-		index, err := t.shell(ctx, []string{"cat", "/sys/class/net/" + name + "/ifindex"})
-		if err != nil {
-			return nil, err
-		}
-		if string(index) != observations["interfaceIndex"+phase+":"+name] {
-			return nil, errors.New("ANDROID_CAPTURE_SOURCE_INTERFACE_FRONTIER_CHANGED")
-		}
-	}
+	frontier := []string{"user:" + facts.UserID, "uid:" + facts.UID, "vpnType:" + typeID, "ownedVPNAgent:absent"}
 	encoded, err := json.Marshal(frontier)
 	if err != nil {
 		return nil, err
 	}
-	observations["networkFrontier"+phase] = string(encoded)
+	observations["ownedNetworkFrontier"+phase] = string(encoded)
 	observations["vpn"+phase], observations["connectivity"+phase] = string(vpn), string(connectivity)
-	observations["interfaces"+phase], observations["interfaceCounters"+phase] = string(names), string(counters)
 	return frontier, nil
 }

@@ -20950,6 +20950,16 @@
         "connectionGeneration": {
           "type": "string",
           "minLength": 1
+        },
+        "controllerArtifact": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Explicit current main HAP for a Harmony run source-retirement controller. Required together with controllerTestArtifact for that lifecycle; never inferred from the old preparation or a build directory."
+        },
+        "controllerTestArtifact": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Explicit current test runner HAP paired with controllerArtifact. Its planned role, content hash and current native source identity are frozen before source retirement."
         }
       },
       "required": [

@@ -206,6 +206,7 @@ struct PacketForegroundRecord: Codable {
   var activationConfirmed: Bool?
   var restoreDispatched: Bool?
   var restoreConfirmed: Bool?
+  var controlQuiescent: Bool? = nil
   var observedAt: String
 }
 

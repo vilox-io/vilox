@@ -4,29 +4,34 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"slices"
 
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 )
 
 type harmonySourceRetirement struct {
-	RequestID             string                                           `json:"requestId"`
-	CloseRequestID        string                                           `json:"closeRequestId"`
-	FenceRequestID        string                                           `json:"fenceRequestId"`
-	Input                 contracts.NetworkCaptureSourceTerminationRequest `json:"input"`
-	Controller            contracts.Device                                 `json:"controller"`
-	SourceResourceID      string                                           `json:"sourceResourceId"`
-	FenceDispatched       bool                                             `json:"fenceDispatched"`
-	Fence                 *contracts.NativeNetworkCaptureSourceFenceResult `json:"fence,omitempty"`
-	FenceProofRef         string                                           `json:"fenceProofRef,omitempty"`
-	TerminationDispatched bool                                             `json:"terminationDispatched"`
-	Proof                 *contracts.CaptureSourceTerminationProof         `json:"proof,omitempty"`
-	RetirementDispatched  bool                                             `json:"retirementDispatched"`
-	RetirementController  *contracts.Device                                `json:"retirementController,omitempty"`
-	OriginalResult        contracts.NativeNetworkCaptureResult             `json:"originalResult"`
+	RequestID                 string                                           `json:"requestId"`
+	CloseRequestID            string                                           `json:"closeRequestId"`
+	FenceRequestID            string                                           `json:"fenceRequestId"`
+	Input                     contracts.NetworkCaptureSourceTerminationRequest `json:"input"`
+	Controller                contracts.Device                                 `json:"controller"`
+	SourceResourceID          string                                           `json:"sourceResourceId"`
+	FenceDispatched           bool                                             `json:"fenceDispatched"`
+	Fence                     *contracts.NativeNetworkCaptureSourceFenceResult `json:"fence,omitempty"`
+	FenceProofRef             string                                           `json:"fenceProofRef,omitempty"`
+	TerminationDispatched     bool                                             `json:"terminationDispatched"`
+	Proof                     *contracts.CaptureSourceTerminationProof         `json:"proof,omitempty"`
+	RetirementDispatched      bool                                             `json:"retirementDispatched"`
+	RetirementController      *contracts.Device                                `json:"retirementController,omitempty"`
+	OriginalResult            contracts.NativeNetworkCaptureResult             `json:"originalResult"`
+	Hold                      *contracts.Hold                                  `json:"hold,omitempty"`
+	ControllerPreparation     *contracts.PreparationRecord                     `json:"controllerPreparation,omitempty"`
+	ControllerResetDispatched bool                                             `json:"controllerResetDispatched,omitempty"`
 }
 
 type preparationCaptureObservation struct {
@@ -314,12 +319,28 @@ func (s *HarmonyCaptureService) updateSource(ctx context.Context, workspace, id,
 		}
 		guards = append(guards, nextGuards...)
 	}
+	if r.SourceRetirement.Hold != nil {
+		var runGuards []store.Doc
+		if r.SourceRetirement.RetirementController != nil {
+			runGuards, err = s.n.harmonyRunRetirementControllerGuards(ctx, r, controller)
+		} else {
+			runGuards, err = s.n.harmonyRunSourceGuards(ctx, r, controller)
+		}
+		if err != nil {
+			return r, err
+		}
+		guards = append(guards, runGuards...)
+	}
 	var current contracts.Device
 	_, err = s.n.DB.Get(ctx, "device", controller.DeviceID, &current)
 	if err != nil {
 		return r, err
 	}
-	if current.DeviceID != controller.DeviceID || current.Platform != controller.Platform || current.Kind != controller.Kind || current.PreparationID != controller.PreparationID || current.PlatformIdentityRef != controller.PlatformIdentityRef || current.BootIdentity != controller.BootIdentity || current.SessionID != controller.SessionID || current.ConnectionGeneration != controller.ConnectionGeneration || current.DebugTarget != controller.DebugTarget || current.Fenced != controller.Fenced || current.HoldID != controller.HoldID || current.ActiveInputID != "" || current.Presence.Status != "present" {
+	expectedInput := ""
+	if r.SourceRetirement.Hold != nil {
+		expectedInput = controller.ActiveInputID
+	}
+	if current.DeviceID != controller.DeviceID || current.Platform != controller.Platform || current.Kind != controller.Kind || current.PreparationID != controller.PreparationID || current.PlatformIdentityRef != controller.PlatformIdentityRef || current.BootIdentity != controller.BootIdentity || current.SessionID != controller.SessionID || current.ConnectionGeneration != controller.ConnectionGeneration || current.DebugTarget != controller.DebugTarget || current.Fenced != controller.Fenced || current.HoldID != controller.HoldID || current.ActiveInputID != expectedInput || current.Presence.Status != "present" {
 		return r, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
 	}
 	guards = append(guards, store.DeviceBindingGuard(current), store.Doc{Kind: "harmony_capture", ID: id, Workspace: workspace, Expected: &rev, Value: r})
@@ -392,6 +413,14 @@ func (n *Netplane) BeforePreparationClose(ctx context.Context, prep contracts.Pr
 	if q == nil || q.RequestID != authorization.RequestID || q.Input.PreparationID != configured || q.Controller.PreparationID != device.PreparationID || q.Input.ConnectionGeneration != device.ConnectionGeneration || authorization.PreparationID != q.Input.PreparationID || authorization.ConnectionGeneration != q.Input.ConnectionGeneration || authorization.SourceResourceID != q.SourceResourceID || authorization.CaptureID != r.Plan.Owner.CaptureID || authorization.Generation != r.Plan.Owner.Generation || authorization.PlanHash != r.Plan.PlanHash || authorization.StopRequestID != r.StopRequestID || authorization.SessionID != r.Plan.Owner.NetworkSessionID || authorization.WorkspaceID != r.WorkspaceID || authorization.FenceProofRef != q.FenceProofRef || q.Fence == nil {
 		return errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
 	}
+	if q.Hold != nil {
+		if authorization.HoldID != q.Hold.HoldID || authorization.RunID != q.Hold.OwnerID || device.ActiveInputID != q.Controller.ActiveInputID || !device.Fenced {
+			return errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
+		}
+		if _, err := n.harmonyRunSourceGuards(ctx, r, device); err != nil {
+			return err
+		}
+	}
 	if prep.Kind == "wireless" {
 		return nil // Its existing dependency closure owns the source process.
 	}
@@ -413,6 +442,9 @@ func (n *Netplane) BeforePreparationSourceClose(ctx context.Context, prep contra
 	_, err := n.HarmonyCapture.updateSource(ctx, authorization.WorkspaceID, authorization.CaptureID, authorization.RequestID, func(current *harmonyCaptureRecord) error {
 		q := current.SourceRetirement
 		if q.Input.PreparationID != prep.PreparationID || q.SourceResourceID != resource.ResourceID || q.Fence == nil || q.FenceProofRef != authorization.FenceProofRef {
+			return errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
+		}
+		if q.Hold != nil && (authorization.HoldID != q.Hold.HoldID || authorization.RunID != q.Hold.OwnerID) {
 			return errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
 		}
 		if q.TerminationDispatched {
@@ -440,6 +472,9 @@ func (n *Netplane) AfterPreparationSourceClose(ctx context.Context, prep contrac
 	}
 	if current.SourceRetirement == nil || current.SourceRetirement.RequestID != authorization.RequestID {
 		return errors.New("NETWORK_CAPTURE_SOURCE_OWNER_CHANGED")
+	}
+	if q := current.SourceRetirement; q.Hold != nil && (authorization.HoldID != q.Hold.HoldID || authorization.RunID != q.Hold.OwnerID) {
+		return errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
 	}
 	if current.SourceRetirement.Proof != nil {
 		if current.SourceRetirement.Proof.TerminationProofRef != resource.ProofRef {
@@ -497,6 +532,14 @@ func (n *Netplane) projectSourceRetirement(ctx context.Context, r harmonyCapture
 	if session.Capture.Facts.NativeCaptureID != r.Plan.Owner.CaptureID {
 		return errors.New("NETWORK_CAPTURE_SOURCE_OWNER_CHANGED")
 	}
+	var guards []store.Doc
+	if r.SourceRetirement != nil && r.SourceRetirement.Hold != nil {
+		var err error
+		guards, err = n.harmonyRunSourceGuards(ctx, r, r.SourceRetirement.Controller)
+		if err != nil {
+			return err
+		}
+	}
 	session.Capture.State = "closing"
 	session.Capture.Facts.ErrorCode = "NETWORK_CAPTURE_SOURCE_PREPARATION_REQUIRED"
 	session.State = "unresolved"
@@ -510,7 +553,7 @@ func (n *Netplane) projectSourceRetirement(ctx context.Context, r harmonyCapture
 	}
 	persist, cancel := capturePersistence(ctx)
 	defer cancel()
-	err = n.DB.Batch(persist, []store.Doc{{Kind: "network_session", ID: session.SessionID, Workspace: r.WorkspaceID, Expected: &rev, Value: session}}, "network.capture_source_continuation", session.SessionID, nil)
+	err = n.DB.Batch(persist, append(guards, store.Doc{Kind: "network_session", ID: session.SessionID, Workspace: r.WorkspaceID, Expected: &rev, Value: session}), "network.capture_source_continuation", session.SessionID, nil)
 	if err == nil && n.listeners[session.SessionID] != nil {
 		n.listeners[session.SessionID].session = session
 	}
@@ -519,7 +562,7 @@ func (n *Netplane) projectSourceRetirement(ctx context.Context, r harmonyCapture
 
 // Capture intent and Session no-admission are one durable transition. A Run
 // cannot borrow the shared source after its explicit termination was admitted.
-func (s *HarmonyCaptureService) admitSourceRetirement(ctx context.Context, workspace, id, sessionID, principal, requestID, source string, input contracts.NetworkCaptureSourceTerminationRequest, controller contracts.Device) (harmonyCaptureRecord, error) {
+func (s *HarmonyCaptureService) admitSourceRetirement(ctx context.Context, workspace, id, sessionID, principal, requestID, source string, input contracts.NetworkCaptureSourceTerminationRequest, controller contracts.Device, hold contracts.Hold, controllerPlan *contracts.PreparationRecord) (harmonyCaptureRecord, error) {
 	unlock := s.lock(id)
 	defer unlock()
 	s.n.mu.Lock()
@@ -533,7 +576,7 @@ func (s *HarmonyCaptureService) admitSourceRetirement(ctx context.Context, works
 	if err != nil {
 		return r, err
 	}
-	if r.Closed || session.Owner.Kind != "manual" || sessionPrincipal(session) != principal || session.Capture.Facts.NativeCaptureID != id || session.DeviceID != controller.DeviceID {
+	if r.Closed || sessionPrincipal(session) != principal || session.DeviceID != controller.DeviceID || hold.HoldID == "" && (session.Owner.Kind != "manual" || session.Capture.Facts.NativeCaptureID != id) || hold.HoldID != "" && (session.Owner.Kind != "run" || session.Owner.RunID != hold.OwnerID) {
 		return r, errors.New("NETWORK_CAPTURE_SOURCE_OWNER_CHANGED")
 	}
 	prep, sourceGuards, err := s.n.captureNativeSource(ctx, workspace, controller)
@@ -546,10 +589,19 @@ func (s *HarmonyCaptureService) admitSourceRetirement(ctx context.Context, works
 			found = true
 		}
 	}
-	if !found || prep.DeviceID != controller.DeviceID || prep.PreparationID != input.PreparationID || input.PreparationID != r.Plan.Owner.PreparationID || controller.PreparationID != r.Device.PreparationID || controller.ConnectionGeneration != input.ConnectionGeneration || controller.PlatformIdentityRef != r.Device.PlatformIdentityRef || controller.BootIdentity == "" || controller.BootIdentity != r.Device.BootIdentity {
+	if !found || prep.DeviceID != controller.DeviceID || prep.PreparationID != input.PreparationID || input.PreparationID != r.Plan.Owner.PreparationID || controller.PreparationID != r.Device.PreparationID || controller.ConnectionGeneration != input.ConnectionGeneration || controller.PlatformIdentityRef != r.Device.PlatformIdentityRef || controller.Kind != r.Device.Kind || controller.BootIdentity == "" || controller.BootIdentity != r.Device.BootIdentity {
 		return r, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
 	}
 	r.SourceRetirement = &harmonySourceRetirement{RequestID: store.ID("capture_source_retirement"), CloseRequestID: requestID, FenceRequestID: store.ID("capture_source_fence"), Input: input, Controller: controller, SourceResourceID: source, OriginalResult: r.Result}
+	if hold.HoldID != "" {
+		r.SourceRetirement.Hold = &hold
+		r.SourceRetirement.ControllerPreparation = controllerPlan
+		guards, err := s.n.harmonyRunSourceGuards(ctx, r, controller)
+		if err != nil {
+			return r, err
+		}
+		sourceGuards = append(sourceGuards, guards...)
+	}
 	r.Closing = true
 	session.State, session.Capture.State = "unresolved", "closing"
 	session.Capture.Facts.ErrorCode = "NETWORK_CAPTURE_SOURCE_TERMINATION_UNCONFIRMED"
@@ -563,7 +615,7 @@ func (s *HarmonyCaptureService) admitSourceRetirement(ctx context.Context, works
 		if current.DeviceID != controller.DeviceID || current.Platform != "harmony" || current.Kind != controller.Kind || current.PreparationID != controller.PreparationID || current.SessionID != controller.SessionID || current.ConnectionGeneration != controller.ConnectionGeneration || current.BootIdentity != controller.BootIdentity || current.PlatformIdentityRef != controller.PlatformIdentityRef || current.DebugTarget != controller.DebugTarget || current.Fenced != controller.Fenced || current.Presence.Status != "present" {
 			return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
 		}
-		if current.HoldID != "" || current.ActiveInputID != "" {
+		if current.HoldID != hold.HoldID || current.ActiveInputID != controller.ActiveInputID || hold.HoldID == "" && current.ActiveInputID != "" {
 			return errors.New("DEVICE_BUSY")
 		}
 		return nil
@@ -589,7 +641,7 @@ func (n *Netplane) CloseSessionSource(ctx context.Context, p authz.Principal, wo
 	if sessionPrincipal(session) != p.ID {
 		return errors.New("NETWORK_SESSION_OWNER_CHANGED")
 	}
-	if session.Capture.Facts.Platform == "android" && session.Owner.Kind == "run" {
+	if (session.Capture.Facts.Platform == "android" || session.Capture.Facts.Platform == "harmony") && session.Owner.Kind == "run" {
 		if n.RunCaptureSourceRetirement == nil {
 			return errors.New("NETWORK_CAPTURE_FINALIZATION_REQUIRED")
 		}
@@ -599,7 +651,25 @@ func (n *Netplane) CloseSessionSource(ctx context.Context, p authz.Principal, wo
 		return errors.New("NETWORK_SESSION_OWNER_CHANGED")
 	}
 	if session.Capture.Facts.Platform == "android" {
+		if input.ControllerArtifact != "" || input.ControllerTestArtifact != "" {
+			return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PRODUCTS_SCOPE_INVALID")
+		}
 		if err := n.closeAndroidSessionSource(ctx, p, workspace, sessionID, requestID, input, contracts.Hold{}); err != nil {
+			return err
+		}
+		return n.CloseSession(ctx, workspace, sessionID)
+	}
+	return n.closeHarmonySessionSource(ctx, p, session, requestID, input, contracts.Hold{}, nil)
+}
+
+func (n *Netplane) closeHarmonySessionSource(ctx context.Context, p authz.Principal, session Session, requestID string, input contracts.NetworkCaptureSourceTerminationRequest, hold contracts.Hold, controllerPlan *contracts.PreparationRecord) error {
+	workspace, sessionID := session.WorkspaceID, session.SessionID
+	if hold.HoldID == "" && (input.ControllerArtifact != "" || input.ControllerTestArtifact != "") {
+		return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PRODUCTS_SCOPE_INVALID")
+	}
+	finish := func() error {
+		if hold.HoldID != "" {
+			_, err := n.CloseRun(ctx, workspace, sessionID, hold.DeviceID, hold.OwnerID)
 			return err
 		}
 		return n.CloseSession(ctx, workspace, sessionID)
@@ -613,11 +683,17 @@ func (n *Netplane) CloseSessionSource(ctx context.Context, p authz.Principal, wo
 	service := n.HarmonyCapture
 	id := session.Capture.Facts.NativeCaptureID
 	r, _, err := service.record(ctx, workspace, id)
+	if hold.HoldID != "" {
+		n.mu.Lock()
+		r, err = n.harmonyRunSourceRecordLocked(ctx, session, input, hold)
+		n.mu.Unlock()
+		id = r.Plan.Owner.CaptureID
+	}
 	if err != nil {
 		return err
 	}
-	if r.Closed {
-		return n.CloseSession(ctx, workspace, sessionID)
+	if id == "" || r.Closed {
+		return finish()
 	}
 	if r.SourceRetirement == nil {
 		// Source retirement is an independent cleanup operation. An absent
@@ -635,7 +711,7 @@ func (n *Netplane) CloseSessionSource(ctx context.Context, p authz.Principal, wo
 		if _, err = n.DB.Get(ctx, "device", r.Device.DeviceID, &current); err != nil {
 			return err
 		}
-		if current.PreparationID != r.Device.PreparationID || input.PreparationID != r.Plan.Owner.PreparationID || current.ConnectionGeneration != input.ConnectionGeneration || current.PlatformIdentityRef != r.Device.PlatformIdentityRef || current.BootIdentity == "" || current.BootIdentity != r.Device.BootIdentity || current.HoldID != "" || current.ActiveInputID != "" {
+		if current.PreparationID != r.Device.PreparationID || input.PreparationID != r.Plan.Owner.PreparationID || current.ConnectionGeneration != input.ConnectionGeneration || current.PlatformIdentityRef != r.Device.PlatformIdentityRef || current.BootIdentity == "" || current.BootIdentity != r.Device.BootIdentity || current.HoldID != hold.HoldID || current.ActiveInputID != "" && hold.HoldID == "" {
 			return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
 		}
 		prep, _, sourceErr := n.captureNativeSource(ctx, workspace, current)
@@ -657,23 +733,42 @@ func (n *Netplane) CloseSessionSource(ctx context.Context, p authz.Principal, wo
 		if source == "" {
 			return errors.New("NETWORK_CAPTURE_SOURCE_RESOURCE_REQUIRED")
 		}
-		current, err = n.FenceCaptureSource(ctx, workspace, current.DeviceID, current.PreparationID, input.ConnectionGeneration, contracts.Hold{})
+		if hold.HoldID != "" {
+			if input.ControllerArtifact == "" || input.ControllerTestArtifact == "" {
+				return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PRODUCTS_REQUIRED")
+			}
+			if controllerPlan == nil {
+				return &RunCaptureSourceProductsRequired{Device: current}
+			}
+			if err := validateHarmonySourceControllerPlan(*controllerPlan, workspace, current, input); err != nil {
+				return err
+			}
+		}
+		current, err = n.FenceCaptureSource(ctx, workspace, current.DeviceID, current.PreparationID, input.ConnectionGeneration, hold)
 		if err != nil {
 			return err
 		}
-		r, err = service.admitSourceRetirement(ctx, workspace, id, sessionID, p.ID, requestID, source, input, current)
+		r, err = service.admitSourceRetirement(ctx, workspace, id, sessionID, p.ID, requestID, source, input, current, hold, controllerPlan)
 		if err != nil {
 			return err
 		}
 	}
 	q := r.SourceRetirement
-	if q.Input != input {
+	if q.Hold != nil {
+		if q.ControllerPreparation == nil {
+			return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PLAN_REQUIRED")
+		}
+		if err := validateHarmonySourceControllerPlan(*q.ControllerPreparation, workspace, q.Controller, q.Input); err != nil {
+			return err
+		}
+	}
+	if q.Input != input || hold.HoldID != "" && (q.Hold == nil || !sameHarmonySourceHold(*q.Hold, hold)) || hold.HoldID == "" && q.Hold != nil {
 		return errors.New("NETWORK_CAPTURE_SOURCE_INTENT_CHANGED")
 	}
 	if sourceRetirementComplete(r) {
 		// Continue the original Session's route cleanup from its durable final
 		// native proof without requiring another preparation or mutation.
-		return n.CloseSession(ctx, workspace, sessionID)
+		return finish()
 	}
 	if q.Fence == nil {
 		r, err = service.sourceFence(ctx, r)
@@ -688,6 +783,9 @@ func (n *Netplane) CloseSessionSource(ctx context.Context, p authz.Principal, wo
 	}
 	if q.Proof == nil || sourcePreparation.State != "resources_closed" {
 		auth := providers.SourceRetirementAuthorization{WorkspaceID: workspace, SessionID: sessionID, CaptureID: id, Generation: r.Plan.Owner.Generation, PlanHash: r.Plan.PlanHash, StopRequestID: r.StopRequestID, RequestID: q.RequestID, PreparationID: q.Input.PreparationID, ConnectionGeneration: q.Input.ConnectionGeneration, SourceResourceID: q.SourceResourceID, FenceProofRef: q.FenceProofRef}
+		if q.Hold != nil {
+			auth.HoldID, auth.RunID = q.Hold.HoldID, q.Hold.OwnerID
+		}
 		_, err = n.CloseCaptureSource(ctx, workspace, q.Controller.PreparationID, auth)
 		if err != nil {
 			return err
@@ -708,6 +806,14 @@ func (n *Netplane) CloseSessionSource(ctx context.Context, p authz.Principal, wo
 	controllerSource, _, sourceErr := n.captureNativeSource(ctx, workspace, current)
 	if sourceErr != nil {
 		return sourceErr
+	}
+	if q.Hold != nil {
+		if controllerSource.PreparationID == q.Input.PreparationID {
+			return service.admitRunSourceControllerReset(ctx, r)
+		}
+		if _, err := n.harmonyRunRetirementControllerGuards(ctx, r, current); err != nil {
+			return err
+		}
 	}
 	if controllerSource.PreparationID == q.Input.PreparationID || current.ConnectionGeneration == "" || current.Fenced && !q.RetirementDispatched {
 		return errors.New("NETWORK_CAPTURE_SOURCE_PREPARATION_REQUIRED")
@@ -752,7 +858,7 @@ func (n *Netplane) CloseSessionSource(ctx context.Context, p authz.Principal, wo
 	if err = service.Close(ctx, workspace, id); err != nil {
 		return err
 	}
-	return n.CloseSession(ctx, workspace, sessionID)
+	return finish()
 }
 
 func (s *HarmonyCaptureService) sourceFence(ctx context.Context, r harmonyCaptureRecord) (harmonyCaptureRecord, error) {
@@ -887,8 +993,360 @@ func androidSourceRetirementComplete(r androidCaptureRecord) bool {
 	return q != nil && (q.ProofBasis == "force_stopped" && q.TerminationDispatched || q.ProofBasis == "already_exited" && !q.TerminationDispatched) && q.ProofRef != "" && q.ProofRef == r.Capture.ProofRef && r.Capture.State == "closed" && q.Input.PreparationID == r.Capture.Owner.PreparationID && q.Input.ConnectionGeneration == q.Controller.ConnectionGeneration && q.Controller.BootIdentity == r.Device.BootIdentity
 }
 
+// RunCaptureSourceControllerRequired is internal progress under the existing
+// run finalization gate. ResetAdmitted grants this caller the one reset; a lost
+// result may only be recovered from the original durable preparation facts.
+type RunCaptureSourceProductsRequired struct{ Device contracts.Device }
+
+func (*RunCaptureSourceProductsRequired) Error() string {
+	return "NETWORK_CAPTURE_SOURCE_CONTROLLER_PRODUCTS_REQUIRED"
+}
+
+type RunCaptureSourceControllerRequired struct {
+	Preparation   contracts.PreparationRecord
+	Device        contracts.Device
+	ResetAdmitted bool
+}
+
+func (*RunCaptureSourceControllerRequired) Error() string {
+	return "NETWORK_CAPTURE_SOURCE_CONTROLLER_REQUIRED"
+}
+
+func validateHarmonySourceControllerPlan(plan contracts.PreparationRecord, workspace string, controller contracts.Device, input contracts.NetworkCaptureSourceTerminationRequest) error {
+	birth := plan.BaseDevice
+	artifact, err := filepath.Abs(input.ControllerArtifact)
+	if err != nil {
+		return err
+	}
+	testArtifact, err := filepath.Abs(input.ControllerTestArtifact)
+	if err != nil {
+		return err
+	}
+	if input.ControllerArtifact == "" || input.ControllerTestArtifact == "" || plan.PreparationID == "" || plan.PreparationID == controller.PreparationID || plan.Kind != "executor" || plan.State != "preparing" || !plan.KeepFenced || plan.WorkspaceID != workspace || plan.DeviceID != controller.DeviceID || plan.StudioInstance == "" ||
+		birth.DeviceID != controller.DeviceID || birth.Platform != "harmony" || birth.Kind != controller.Kind || birth.PreparationID != controller.PreparationID || birth.SessionID != controller.SessionID || birth.HoldID != controller.HoldID || birth.Epoch != controller.Epoch || birth.ConnectionGeneration != controller.ConnectionGeneration || birth.BootIdentity != controller.BootIdentity || birth.PlatformIdentityRef != controller.PlatformIdentityRef || birth.DebugTarget != controller.DebugTarget || birth.ActiveInputID != controller.ActiveInputID ||
+		providers.Parameter(plan, "artifact") != artifact || providers.Parameter(plan, "testArtifact") != testArtifact || providers.Parameter(plan, "captureSourceControllerHash") != contracts.NativeSourceHashes["harmony"] {
+		return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PLAN_CHANGED")
+	}
+	var products []providers.ProductEntry
+	raw, err := json.Marshal(plan.Parameters["productEntries"])
+	if err != nil || contracts.DecodeJSON(raw, &products) != nil || len(products) != 2 {
+		return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PRODUCTS_INVALID")
+	}
+	for i, role := range []string{"artifact.hap", "test-artifact.hap"} {
+		key := "artifactHash"
+		if i == 1 {
+			key = "testArtifactHash"
+		}
+		if products[i].Path != role || products[i].Directory || products[i].Link != "" || products[i].Hash == "" || products[i].Hash != providers.Parameter(plan, key) {
+			return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PRODUCTS_INVALID")
+		}
+	}
+	return nil
+}
+
+func sameHarmonySourceHold(original, current contracts.Hold) bool {
+	return original.HoldID != "" && original.OwnerKind == "run" && current.HoldID == original.HoldID && current.OwnerKind == "run" && current.OwnerID == original.OwnerID && current.WorkspaceID == original.WorkspaceID && current.DeviceID == original.DeviceID && current.Epoch == original.Epoch && current.PrincipalID == original.PrincipalID && (current.State == "active" || current.State == "needs_attention")
+}
+
+func (n *Netplane) harmonyRunSourceGuards(ctx context.Context, r harmonyCaptureRecord, controller contracts.Device) ([]store.Doc, error) {
+	q := r.SourceRetirement
+	if q == nil || q.Hold == nil {
+		return nil, errors.New("NETWORK_CAPTURE_SOURCE_OWNER_CHANGED")
+	}
+	original := *q.Hold
+	var hold contracts.Hold
+	hr, err := n.DB.GetInWorkspace(ctx, "hold", original.HoldID, r.WorkspaceID, &hold)
+	if err != nil {
+		return nil, err
+	}
+	if !sameHarmonySourceHold(original, hold) || original.OwnerID != r.RunID || controller.HoldID != hold.HoldID || controller.Epoch != hold.Epoch || controller.SessionID != hold.SessionID || controller.DeviceID != hold.DeviceID {
+		return nil, errors.New("RUN_DEVICE_OWNER_CHANGED")
+	}
+	var session Session
+	sr, err := n.DB.GetInWorkspace(ctx, "network_session", r.Plan.Owner.NetworkSessionID, r.WorkspaceID, &session)
+	if err != nil {
+		return nil, err
+	}
+	var run contracts.Run
+	rr, err := n.DB.GetInWorkspace(ctx, "run", original.OwnerID, r.WorkspaceID, &run)
+	if err != nil {
+		return nil, err
+	}
+	if run.RunID != r.RunID || run.WorkspaceID != r.WorkspaceID || run.SealedAt == "" || !slices.Contains(run.DeviceIDs, r.Device.DeviceID) || !slices.Contains(run.AttemptIDs, r.AttemptID) || run.NetworkSessions[r.Device.DeviceID] != session.SessionID || session.Owner.Kind != "run" || session.Owner.RunID != run.RunID || session.Owner.DefinitionHash != run.DefinitionHash || sessionPrincipal(session) != r.PrincipalID || session.DeviceID != r.Device.DeviceID || original.SessionID != q.Controller.SessionID || original.Epoch != q.Controller.Epoch || original.HoldID != q.Controller.HoldID {
+		return nil, errors.New("NETWORK_CAPTURE_SOURCE_OWNER_CHANGED")
+	}
+	docs := []store.Doc{{Kind: "hold", ID: hold.HoldID, Workspace: r.WorkspaceID, Expected: &hr, ReadOnly: true}, {Kind: "run", ID: run.RunID, Workspace: r.WorkspaceID, Expected: &rr, ReadOnly: true}, {Kind: "network_session", ID: session.SessionID, Workspace: r.WorkspaceID, Expected: &sr, ReadOnly: true}}
+	var index struct {
+		CaptureID string `json:"captureId"`
+		BindingID string `json:"bindingId"`
+		RunID     string `json:"runId"`
+	}
+	ir, err := n.DB.GetInWorkspace(ctx, "harmony_attempt_capture", r.AttemptID, r.WorkspaceID, &index)
+	if err != nil {
+		return nil, err
+	}
+	var binding contracts.Binding
+	br, err := n.DB.GetInWorkspace(ctx, "binding", r.BindingID, r.WorkspaceID, &binding)
+	if err != nil {
+		return nil, err
+	}
+	var endpoint contracts.NetworkAttemptEndpoint
+	er, err := n.DB.GetInWorkspace(ctx, "network_endpoint", r.EndpointID, r.WorkspaceID, &endpoint)
+	if err != nil {
+		return nil, err
+	}
+	if index.CaptureID != r.Plan.Owner.CaptureID || index.BindingID != r.BindingID || index.RunID != run.RunID || binding.BindingID != r.BindingID || binding.SessionID != session.SessionID || binding.DeviceID != controller.DeviceID || binding.OwnerScope != "run" || binding.OwnerID != run.RunID || binding.AttemptID != r.AttemptID || binding.EndpointID != r.EndpointID || endpoint.EndpointID != r.EndpointID || endpoint.RunID != run.RunID || endpoint.AttemptID != r.AttemptID || endpoint.DeviceID != controller.DeviceID || endpoint.SessionID != session.SessionID || endpoint.DefinitionHash != run.DefinitionHash || endpoint.RouteID != r.Plan.Owner.RouteID {
+		return nil, errors.New("HARMONY_CAPTURE_ATTEMPT_OWNER_CHANGED")
+	}
+	docs = append(docs, store.Doc{Kind: "harmony_attempt_capture", ID: r.AttemptID, Workspace: r.WorkspaceID, Expected: &ir, ReadOnly: true}, store.Doc{Kind: "binding", ID: r.BindingID, Workspace: r.WorkspaceID, Expected: &br, ReadOnly: true}, store.Doc{Kind: "network_endpoint", ID: r.EndpointID, Workspace: r.WorkspaceID, Expected: &er, ReadOnly: true})
+	for _, id := range run.AttemptIDs {
+		var attempt contracts.Attempt
+		ar, err := n.DB.GetInWorkspace(ctx, "attempt", id, r.WorkspaceID, &attempt)
+		if err != nil {
+			return nil, err
+		}
+		if attempt.AttemptID != id || attempt.RunID != run.RunID || attempt.DefinitionHash != run.DefinitionHash {
+			return nil, errors.New("RUN_ATTEMPT_OWNER_CHANGED")
+		}
+		if attempt.DeviceID != r.Device.DeviceID {
+			continue
+		}
+		docs = append(docs, store.Doc{Kind: "attempt", ID: id, Workspace: r.WorkspaceID, Expected: &ar, ReadOnly: true})
+		for suffix, kind := range map[string]string{":operations": "attempt_operations", ":worker": "worker_context"} {
+			var closure contracts.ResourceClosure
+			cr, err := n.DB.GetInWorkspace(ctx, "closure", id+suffix, r.WorkspaceID, &closure)
+			if err != nil {
+				return nil, err
+			}
+			if closure.ResourceID != id+suffix || closure.OwnerScope != "attempt" || closure.OwnerID != id || closure.DeviceID != controller.DeviceID || closure.Kind != kind || closure.Status != "closed" || closure.ProofRef == "" {
+				return nil, errors.New("RUN_EXECUTION_NOT_CLOSED")
+			}
+			docs = append(docs, store.Doc{Kind: "closure", ID: closure.ResourceID, Workspace: r.WorkspaceID, Expected: &cr, ReadOnly: true})
+		}
+	}
+	var execution contracts.ResourceClosure
+	executionRevision, err := n.DB.GetInWorkspace(ctx, "closure", hold.HoldID+":execution", r.WorkspaceID, &execution)
+	if err != nil {
+		return nil, err
+	}
+	if execution.ResourceID != hold.HoldID+":execution" || execution.Kind != "device_execution" || execution.OwnerScope != "run" || execution.OwnerID != run.RunID || execution.DeviceID != controller.DeviceID || execution.Status != "closed" || execution.ProofRef == "" {
+		return nil, errors.New("RUN_EXECUTION_NOT_CLOSED")
+	}
+	docs = append(docs, store.Doc{Kind: "closure", ID: execution.ResourceID, Workspace: r.WorkspaceID, Expected: &executionRevision, ReadOnly: true})
+	state, err := n.DB.InputState(ctx, run.RunID, controller.DeviceID)
+	if err != nil {
+		return nil, err
+	}
+	if state.Pending {
+		return nil, errors.New("NATIVE_INPUT_UNSETTLED")
+	}
+	if controller.ActiveInputID != "" {
+		var input contracts.NativeInput
+		ir, err := n.DB.GetInWorkspace(ctx, "input", controller.ActiveInputID, r.WorkspaceID, &input)
+		if err != nil {
+			return nil, err
+		}
+		if controller.PreparationID != q.Controller.PreparationID || controller.SessionID != q.Controller.SessionID || controller.ActiveInputID != q.Controller.ActiveInputID || input.InputID != controller.ActiveInputID || input.OwnerID != run.RunID || input.HoldID != hold.HoldID || input.DeviceID != controller.DeviceID || input.SessionID != controller.SessionID || input.Epoch != hold.Epoch || input.CertaintyMode != "native_rpc" || input.Settlement != "interrupted" || !slices.Contains(run.AttemptIDs, input.AttemptID) {
+			return nil, errors.New("NATIVE_INPUT_UNSETTLED")
+		}
+		docs = append(docs, store.Doc{Kind: "input", ID: input.InputID, Workspace: r.WorkspaceID, Expected: &ir, ReadOnly: true})
+	}
+	return docs, nil
+}
+
+func (n *Netplane) harmonyRunSourceRecordLocked(ctx context.Context, session Session, input contracts.NetworkCaptureSourceTerminationRequest, hold contracts.Hold) (harmonyCaptureRecord, error) {
+	var run contracts.Run
+	if _, err := n.DB.GetInWorkspace(ctx, "run", hold.OwnerID, session.WorkspaceID, &run); err != nil {
+		return harmonyCaptureRecord{}, err
+	}
+	if run.RunID != session.Owner.RunID || run.SealedAt == "" || run.DefinitionHash != session.Owner.DefinitionHash || run.NetworkSessions[session.DeviceID] != session.SessionID {
+		return harmonyCaptureRecord{}, errors.New("NETWORK_CAPTURE_SOURCE_OWNER_CHANGED")
+	}
+	var selected harmonyCaptureRecord
+	for _, id := range run.AttemptIDs {
+		var attempt contracts.Attempt
+		if _, err := n.DB.GetInWorkspace(ctx, "attempt", id, session.WorkspaceID, &attempt); err != nil {
+			return selected, err
+		}
+		if attempt.AttemptID != id || attempt.RunID != run.RunID || attempt.DefinitionHash != run.DefinitionHash {
+			return selected, errors.New("RUN_ATTEMPT_OWNER_CHANGED")
+		}
+		if attempt.DeviceID != session.DeviceID {
+			continue
+		}
+		var index struct {
+			CaptureID string `json:"captureId"`
+			BindingID string `json:"bindingId"`
+			RunID     string `json:"runId"`
+		}
+		_, err := n.DB.GetInWorkspace(ctx, "harmony_attempt_capture", id, session.WorkspaceID, &index)
+		if errors.Is(err, store.ErrNotFound) {
+			// The index and original native Prepare admission are atomic.
+			continue
+		}
+		if err != nil {
+			return selected, err
+		}
+		r, err := n.HarmonyCapture.attemptRecord(ctx, session.WorkspaceID, index.BindingID, id)
+		if err != nil {
+			return selected, err
+		}
+		var binding contracts.Binding
+		if _, err := n.DB.GetInWorkspace(ctx, "binding", r.BindingID, session.WorkspaceID, &binding); err != nil {
+			return selected, err
+		}
+		var endpoint contracts.NetworkAttemptEndpoint
+		if _, err := n.DB.GetInWorkspace(ctx, "network_endpoint", r.EndpointID, session.WorkspaceID, &endpoint); err != nil {
+			return selected, err
+		}
+		if index.RunID != run.RunID || r.RunID != run.RunID || r.Plan.Owner.NetworkSessionID != session.SessionID || r.Device.DeviceID != session.DeviceID || r.PrincipalID != sessionPrincipal(session) || binding.BindingID != r.BindingID || binding.SessionID != session.SessionID || binding.DeviceID != session.DeviceID || binding.OwnerScope != "run" || binding.OwnerID != run.RunID || binding.AttemptID != id || binding.EndpointID != r.EndpointID || endpoint.EndpointID != r.EndpointID || endpoint.RunID != run.RunID || endpoint.AttemptID != id || endpoint.DeviceID != session.DeviceID || endpoint.SessionID != session.SessionID || endpoint.DefinitionHash != run.DefinitionHash || endpoint.RouteID != r.Plan.Owner.RouteID {
+			return selected, errors.New("HARMONY_CAPTURE_ATTEMPT_OWNER_CHANGED")
+		}
+		if r.Closed {
+			if err := n.harmonyClosedRunSourceProof(ctx, r); err != nil {
+				return selected, err
+			}
+			if r.SourceRetirement == nil || r.SourceRetirement.Input != input {
+				continue
+			}
+		} else if r.Plan.Owner.PreparationID != input.PreparationID {
+			return selected, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
+		}
+		if selected.Plan.Owner.CaptureID != "" {
+			return selected, errors.New("NETWORK_CAPTURE_SOURCE_OWNER_CHANGED")
+		}
+		selected = r
+	}
+	return selected, nil
+}
+
+func (n *Netplane) harmonyClosedRunSourceProof(ctx context.Context, r harmonyCaptureRecord) error {
+	var closure contracts.ResourceClosure
+	if _, err := n.DB.GetInWorkspace(ctx, "closure", harmonyCaptureResource(r).ResourceID, r.WorkspaceID, &closure); err != nil {
+		return err
+	}
+	want := harmonyCaptureResource(r)
+	if !r.Closed || r.ProofRef == "" || closure.Status != "closed" || closure.ProofRef != r.ProofRef || closure.Kind != want.Kind || closure.OwnerScope != want.OwnerScope || closure.OwnerID != want.OwnerID || closure.DeviceID != want.DeviceID || captureHash(closure.Metadata) != captureHash(want.Metadata) {
+		return errors.New("HARMONY_CAPTURE_CLOSURE_OWNER_CHANGED")
+	}
+	if r.LastRequestID != "" && (r.Pending || r.Result.State != "closed" || !r.Result.TunClosed || !r.Result.ProducersRetired || r.Result.SystemConsent == nil || r.EventAfter != r.EventHigh || r.EventHigh != r.Result.EventHighWatermark) {
+		return errors.New("HARMONY_CAPTURE_STOP_UNCONFIRMED")
+	}
+	if r.SourceRetirement != nil && !sourceRetirementComplete(r) {
+		return errors.New("NETWORK_CAPTURE_SOURCE_RETIREMENT_IN_PROGRESS")
+	}
+	if r.LastRequestID != "" && r.SourceRetirement == nil {
+		proof := r.Result.AdmissionProof
+		if r.StopRequestID == "" || r.Result.Operation.RequestID != r.StopRequestID || r.Result.Operation.Kind != "stop" || r.Result.Operation.State != "completed" || proof == nil || proof.Generation != r.Plan.Owner.Generation || proof.PlanHash != r.Plan.PlanHash || proof.StopRequestID != r.StopRequestID || proof.Basis != "fenced_before_admission" && proof.Basis != "admitted_producers_drained" {
+			return errors.New("HARMONY_CAPTURE_STOP_UNCONFIRMED")
+		}
+	}
+	return nil
+}
+
+func (s *HarmonyCaptureService) admitRunSourceControllerReset(ctx context.Context, r harmonyCaptureRecord) error {
+	if r.SourceRetirement.ControllerResetDispatched {
+		return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_UNCONFIRMED")
+	}
+	admitted := false
+	r, err := s.updateSource(ctx, r.WorkspaceID, r.Plan.Owner.CaptureID, r.SourceRetirement.RequestID, func(current *harmonyCaptureRecord) error {
+		q := current.SourceRetirement
+		if q.Hold == nil || q.Proof == nil || q.ControllerResetDispatched || q.ControllerPreparation == nil {
+			return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_UNCONFIRMED")
+		}
+		var preparation contracts.PreparationRecord
+		if _, err := s.n.DB.GetInWorkspace(ctx, "preparation", q.Input.PreparationID, current.WorkspaceID, &preparation); err != nil {
+			return err
+		}
+		if preparation.State != "resources_closed" {
+			return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_UNCONFIRMED")
+		}
+		for _, resource := range preparation.Resources {
+			if resource.OwnerID != preparation.PreparationID || resource.DeviceID != current.Device.DeviceID || resource.Status != "closed" || resource.ProofRef == "" {
+				return errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED")
+			}
+		}
+		q.ControllerResetDispatched = true
+		admitted = true
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return &RunCaptureSourceControllerRequired{Device: r.SourceRetirement.Controller, Preparation: *r.SourceRetirement.ControllerPreparation, ResetAdmitted: admitted}
+}
+
+func (n *Netplane) harmonyRunRetirementControllerGuards(ctx context.Context, r harmonyCaptureRecord, current contracts.Device) ([]store.Doc, error) {
+	q := r.SourceRetirement
+	if q == nil || q.Hold == nil || !q.ControllerResetDispatched || q.Proof == nil || q.ControllerPreparation == nil || current.PreparationID != q.ControllerPreparation.PreparationID || current.PreparationID == q.Controller.PreparationID || current.SessionID == "" || current.SessionID == q.Controller.SessionID || current.ActiveInputID != "" || current.Fenced {
+		return nil, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_UNCONFIRMED")
+	}
+	docs, err := n.harmonyRunSourceGuards(ctx, r, current)
+	if err != nil {
+		return nil, err
+	}
+	var original contracts.PreparationRecord
+	or, err := n.DB.GetInWorkspace(ctx, "preparation", q.Input.PreparationID, r.WorkspaceID, &original)
+	if err != nil {
+		return nil, err
+	}
+	if original.State != "resources_closed" {
+		return nil, errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_UNCONFIRMED")
+	}
+	for _, resource := range original.Resources {
+		if resource.OwnerID != original.PreparationID || resource.DeviceID != current.DeviceID || resource.Status != "closed" || resource.ProofRef == "" {
+			return nil, errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED")
+		}
+	}
+	var closed contracts.ResourceClosure
+	id := "execution-session:" + current.DeviceID + ":" + q.Controller.SessionID
+	cr, err := n.DB.GetInWorkspace(ctx, "closure", id, r.WorkspaceID, &closed)
+	if err != nil {
+		return nil, err
+	}
+	if closed.ResourceID != id || closed.Kind != "native_session" || closed.DeviceID != current.DeviceID || closed.Status != "closed" || closed.ProofRef != "native-session-source-closed:"+original.PreparationID+":"+q.Controller.SessionID {
+		return nil, errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED")
+	}
+	var preparation contracts.PreparationRecord
+	pr, err := n.DB.GetInWorkspace(ctx, "preparation", current.PreparationID, r.WorkspaceID, &preparation)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range []string{"artifact", "testArtifact", "artifactHash", "testArtifactHash", "captureSourceControllerHash"} {
+		if providers.Parameter(preparation, key) != providers.Parameter(*q.ControllerPreparation, key) {
+			return nil, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PRODUCTS_CHANGED")
+		}
+	}
+	if captureHash(preparation.Parameters["productEntries"]) != captureHash(q.ControllerPreparation.Parameters["productEntries"]) {
+		return nil, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PRODUCTS_CHANGED")
+	}
+	base, birth := preparation.BaseDevice, q.Controller
+	// Claim records the new preparation ID in BaseDevice; its retained original
+	// session/hold/boot and the old source's closure establish this handoff.
+	if preparation.Kind != "executor" || preparation.State != "completed" || preparation.WorkspaceID != r.WorkspaceID || preparation.DeviceID != current.DeviceID || base.PreparationID != preparation.PreparationID || base.SessionID != birth.SessionID || base.HoldID != birth.HoldID || base.Epoch != birth.Epoch || base.BootIdentity != birth.BootIdentity || base.PlatformIdentityRef != birth.PlatformIdentityRef || base.Platform != birth.Platform || base.Kind != birth.Kind || base.ActiveInputID != "" || !base.Fenced || preparation.CandidateDevice.PreparationID != current.PreparationID || preparation.CandidateDevice.SessionID != current.SessionID || preparation.CandidateDevice.ConnectionGeneration != current.ConnectionGeneration || preparation.CandidateDevice.HoldID != current.HoldID || preparation.CandidateDevice.BootIdentity != current.BootIdentity || providers.BindingString(preparation, "configurationPreparationId") != current.PreparationID || providers.BindingString(preparation, "sessionId") != current.SessionID || providers.BindingString(preparation, "connectionGeneration") != current.ConnectionGeneration || current.BootIdentity != birth.BootIdentity || current.PlatformIdentityRef != birth.PlatformIdentityRef {
+		return nil, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
+	}
+	return append(docs, store.Doc{Kind: "preparation", ID: original.PreparationID, Workspace: r.WorkspaceID, Expected: &or, ReadOnly: true}, store.Doc{Kind: "preparation", ID: preparation.PreparationID, Workspace: r.WorkspaceID, Expected: &pr, ReadOnly: true}, store.Doc{Kind: "closure", ID: id, Workspace: r.WorkspaceID, Expected: &cr, ReadOnly: true}), nil
+}
+
 // Called only while the Orchestrator owns the run/device finalization gate.
-func (n *Netplane) CloseRunCaptureSource(ctx context.Context, p authz.Principal, workspace, sessionID, requestID string, input contracts.NetworkCaptureSourceTerminationRequest, hold contracts.Hold) error {
+func (n *Netplane) CloseRunCaptureSource(ctx context.Context, p authz.Principal, workspace, sessionID, requestID string, input contracts.NetworkCaptureSourceTerminationRequest, hold contracts.Hold, controllerPlan *contracts.PreparationRecord) error {
+	if err := p.Require("network.manual", workspace, true); err != nil {
+		return err
+	}
+	var session Session
+	if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session); err != nil {
+		return err
+	}
+	if session.Capture.Facts.Platform == "harmony" {
+		if sessionPrincipal(session) != p.ID || session.Owner.Kind != "run" || session.Owner.RunID != hold.OwnerID || session.DeviceID != hold.DeviceID || hold.OwnerKind != "run" || hold.WorkspaceID != workspace || hold.HoldID == "" || requestID == "" {
+			return errors.New("NETWORK_SESSION_OWNER_CHANGED")
+		}
+		return n.closeHarmonySessionSource(ctx, p, session, requestID, input, hold, controllerPlan)
+	}
+	if input.ControllerArtifact != "" || input.ControllerTestArtifact != "" || controllerPlan != nil {
+		return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PRODUCTS_SCOPE_INVALID")
+	}
 	if err := n.closeAndroidSessionSource(ctx, p, workspace, sessionID, requestID, input, hold); err != nil {
 		return err
 	}
@@ -1222,37 +1680,72 @@ func (n *Netplane) commitAndroidSourceTermination(ctx context.Context, prep cont
 		return errors.New("NETWORK_CAPTURE_SOURCE_OWNER_CHANGED")
 	}
 	facts := proof.Android
+	if facts.KernelTUNAbsent || !facts.UIDProcessesAbsent {
+		return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID")
+	}
+	provider, ok := n.AndroidCapture.config.Adapter.(providers.NetworkCaptureSourceProvider)
+	if !ok {
+		return errors.New("ANDROID_CAPTURE_SOURCE_PROOF_UNAVAILABLE")
+	}
+	identity, err := provider.NetworkCaptureSourceIdentity(prep)
+	if err != nil || identity.PreparationID != proof.PreparationID || identity.DeviceID != proof.DeviceID || identity.Hardware != proof.PlatformIdentityRef || identity.Boot != proof.BootIdentity || identity.UserID != facts.UserID || identity.UID != facts.UID || identity.PID != facts.PID || identity.StartTicks != facts.ProcessStartTicks || identity.ArtifactHash != facts.ArtifactHash || identity.SignerHash != facts.SignerSHA256 {
+		return errors.Join(errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID"), err)
+	}
 	switch facts.Basis {
 	case "force_stopped":
-		if !r.SourceRetirement.TerminationDispatched || !facts.StopAcknowledged || facts.ProcessStartTicks == "" {
+		if !r.SourceRetirement.TerminationDispatched || !facts.StopAcknowledged {
 			return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID")
-		}
-		provider, ok := n.AndroidCapture.config.Adapter.(providers.NetworkCaptureSourceProvider)
-		if !ok {
-			return errors.New("ANDROID_CAPTURE_SOURCE_PROOF_UNAVAILABLE")
-		}
-		identity, err := provider.NetworkCaptureSourceIdentity(prep)
-		if err != nil || identity.PreparationID != proof.PreparationID || identity.DeviceID != proof.DeviceID || identity.Hardware != proof.PlatformIdentityRef || identity.Boot != proof.BootIdentity || identity.UserID != facts.UserID || identity.UID != facts.UID || identity.PID != facts.PID || identity.StartTicks != facts.ProcessStartTicks || identity.ArtifactHash != facts.ArtifactHash || identity.SignerHash != facts.SignerSHA256 {
-			return errors.Join(errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID"), err)
 		}
 		switch facts.VPNStateAtStop {
 		case "active_owned":
-			if facts.KernelTUNAbsent || facts.VPNNetworkID == "" || facts.VPNInterface == "" {
+			if facts.InterfaceRetirementBasis != "observed_owned_interface_absent" || facts.VPNNetworkID == "" || facts.VPNInterface == "" {
 				return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID")
 			}
-		case "inactive_kernel_absent":
-			if !facts.KernelTUNAbsent || facts.VPNNetworkID != "" || facts.VPNInterface != "" {
+		case "inactive_owned_process":
+			if facts.InterfaceRetirementBasis != "owned_process_fd_release" || facts.VPNNetworkID != "" || facts.VPNInterface != "" {
 				return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID")
 			}
 		default:
 			return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID")
 		}
 	case "already_exited":
-		if r.SourceRetirement.TerminationDispatched || facts.StopAcknowledged || !facts.KernelTUNAbsent || facts.PID == "" || facts.UID == "" || facts.ProcessStartTicks != "" || facts.VPNNetworkID != "" || facts.VPNInterface != "" {
+		if r.SourceRetirement.TerminationDispatched || facts.StopAcknowledged || facts.VPNStateAtStop != "" || facts.InterfaceRetirementBasis != "owned_process_fd_release" || facts.VPNNetworkID != "" || facts.VPNInterface != "" {
 			return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID")
 		}
 	default:
 		return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID")
+	}
+	var observations map[string]string
+	if contracts.DecodeJSON([]byte(proof.PlatformOutput), &observations) != nil || len(observations) == 0 || len(observations) != len(facts.InventoryHashes) || proof.ProcessInventory != observations["processesAfter"] {
+		return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID")
+	}
+	for key, value := range observations {
+		if facts.InventoryHashes[key] != digest.Hash([]byte(value)) {
+			return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID")
+		}
+	}
+	if facts.InterfaceRetirementBasis == "owned_process_fd_release" {
+		for _, key := range []string{"originalProcess", "processesBefore", "processesAfter", "vpnBefore", "vpnAfter", "connectivityBefore", "connectivityAfter", "ownedNetworkFrontierBefore", "ownedNetworkFrontierAfter"} {
+			if observations[key] == "" {
+				return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID")
+			}
+		}
+		if observations["ownedNetworkFrontierBefore"] != observations["ownedNetworkFrontierAfter"] {
+			return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID")
+		}
+		if facts.Basis == "already_exited" {
+			for _, key := range []string{"originalOwner", "launcherTerminal", "sourceBoot", "observedBoot"} {
+				if observations[key] == "" {
+					return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID")
+				}
+			}
+		} else {
+			for _, key := range []string{"processesBeforeStop", "vpnBeforeStop", "connectivityBeforeStop", "ownedNetworkFrontierBeforeStop"} {
+				if observations[key] == "" {
+					return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID")
+				}
+			}
+		}
 	}
 	if androidSourceRetirementComplete(r) {
 		if r.Capture.ProofRef != source.ProofRef {

@@ -2930,7 +2930,8 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
     }
 }
 + (NSNumber *)scrollHitTestForElement:(XCUIElement *)element application:(XCUIApplication *)app point:(CGPoint)point
-                    expectedIdentity:(NSString *)expectedIdentity expectedFrame:(CGRect)expectedFrame error:(NSError **)error {
+                    expectedIdentity:(NSString *)expectedIdentity fields:(NSSet<NSString *> *)fields
+                       validateState:(BOOL (NS_NOESCAPE ^)(NSDictionary *, NSError **))validateState error:(NSError **)error {
     // This is gesture routing, not AX activation ownership. A native scroll
     // container may be non-visible as an AX element while its cells are visible.
     // Only a real daemon hit on the same unique region/subtree admits DOWN.
@@ -2949,8 +2950,24 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         if (![geometry[@"foreground"] boolValue]) return changed(@"XCTest scroll hit-test application changed");
         __attribute__((objc_precise_lifetime)) id source = nil;
         id<XCUIElementSnapshot> target = ViloxVisibleScrollTarget(element, app, expectedIdentity, @"before", &source, error);
-        if (!target || !ViloxValidateScrollTarget(target, expectedIdentity, expectedFrame, point,
-                                                XCUIElementTypeAny, @"before", error)) return nil;
+        NSDictionary *visibility = target ? ViloxVisibilityAttributes(error) : nil;
+        NSDictionary *facts = visibility ? ViloxSnapshotFacts(target, visibility,
+            ViloxWantsField(fields, @"clickable"), fields, error) : nil;
+        if (!facts || ![expectedIdentity isEqual:facts[@"identity"]] || app.state != XCUIApplicationStateRunningForeground) {
+            if (error && !*error) *error = ViloxEventError(@"Captured native target identity changed");
+            return nil;
+        }
+        // The source projection and hit-before consume this same fresh target.
+        // The caller only compares frozen facts, so no extra target RPC can
+        // mutate the snapshot between state validation and native routing.
+        NSDictionary *state = @{@"node": ViloxSerializeCaptureNode(facts, @[], nil),
+                                @"nativeFrame": facts[@"frame"], @"nativeIdentity": facts[@"identity"]};
+        if (!validateState(state, error)) return nil;
+        NSArray *frame = facts[@"frame"];
+        CGRect expectedFrame = CGRectMake([frame[0] doubleValue], [frame[1] doubleValue],
+                                          [frame[2] doubleValue], [frame[3] doubleValue]);
+        if (!ViloxValidateScrollTarget(target, expectedIdentity, expectedFrame, point,
+                                       XCUIElementTypeAny, @"before", error)) return nil;
         id nativeElement = [(id)target accessibilityElement];
         id client = [(id)XCUIDevice.sharedDevice accessibilityInterface];
         SEL selector = @selector(hitTestElement:withPoint:error:);

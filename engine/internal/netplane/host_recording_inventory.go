@@ -147,10 +147,16 @@ func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, 
 			}
 		}
 		if source, ok := roster[connectionID]; ok {
-			if source.ReservationID != birth.reservation || source.SourceEpoch != birth.epoch || source.AdmissionOrdinal != birth.ordinal || source.Selected != refs.Selected || source.Connected != refs.Connected || refs.Closed.EventID != "" {
+			if source.ReservationID != birth.reservation || source.SourceEpoch != birth.epoch || source.AdmissionOrdinal != birth.ordinal || source.Selected != refs.Selected || source.Connected != refs.Connected {
 				return nil, errors.New("HOST_RECORDING_NATIVE_HELD_SOURCE_CHANGED")
 			}
 			entry.Current = &source
+			if refs.Closed.EventID != "" {
+				entry.Terminal, err = n.hostCaptureCheckpointNaturalTerminal(ctx, hostCaptureLiveReadOwner(&r), binding, source, cut.SealSequence)
+				if err != nil {
+					return nil, err
+				}
+			}
 			entry.EvidenceRefs = append(entry.EvidenceRefs, source.Marker.EvidenceID, source.Settled.EvidenceID)
 			seen[connectionID] = true
 		} else {

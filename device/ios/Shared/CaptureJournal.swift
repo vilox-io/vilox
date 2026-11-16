@@ -51,10 +51,28 @@ final class CaptureJournal {
     if let field = value.activationConfirmed { facts["activationConfirmed"] = field }
     if let field = value.restoreDispatched { facts["restoreDispatched"] = field }
     if let field = value.restoreConfirmed { facts["restoreConfirmed"] = field }
+    if let field = value.controlQuiescent { facts["controlQuiescent"] = field }
     return facts
   }
   func saveForeground(_ value: PacketForegroundRecord) throws {
     try locked { try write("foreground-" + PacketCapture.sha256(Data(value.handoff.id.utf8)) + ".json", value) }
+  }
+  // Only the original Runner finalizer calls this after its task, queue and
+  // watcher have stopped producing foreground effects. Effect replies remain
+  // unchanged, including an unknown return to the original App.
+  func finishForegroundControl(_ handoff: PacketCaptureHandoff) throws {
+    try locked {
+      let name = "foreground-" + PacketCapture.sha256(Data(handoff.id.utf8)) + ".json"
+      guard var value = try read(name, as: PacketForegroundRecord.self), try PacketCapture.same(value.handoff, handoff) else {
+        throw ViloxError.invalid("IOS_PACKET_FOREGROUND_FINALIZER_OWNER_CHANGED")
+      }
+      if let pending = try read("handoff.json", as: PacketCaptureHandoff.self), pending.id == handoff.id {
+        guard try PacketCapture.same(pending, handoff) else { throw ViloxError.invalid("IOS_PACKET_FOREGROUND_FINALIZER_OWNER_CHANGED") }
+        try FileManager.default.removeItem(at: root.appendingPathComponent("handoff.json"))
+      }
+      value.controlQuiescent = true; value.observedAt = PacketCapture.now()
+      try write(name, value)
+    }
   }
   func activeRecord() throws -> (String, PacketCaptureRecord)? {
     try locked {
@@ -327,13 +345,19 @@ final class CaptureJournal {
   func claim(_ handoff: PacketCaptureHandoff) throws -> Bool {
     // A durable command alone is not an input grant. Runner first owns its
     // XCTest slot and confirms foreground activation; only then signal/claim.
-    guard var foreground = try foregroundRecord(handoff.id), foreground.activationConfirmed == true,
-          foreground.stage == "activated" else { return false }
     if handoff.kind == "routing" {
-      foreground.stage = "observing"
-      try saveForeground(foreground)
-      return true
+      return try locked {
+        let name = "foreground-" + PacketCapture.sha256(Data(handoff.id.utf8)) + ".json"
+        guard let pending = try read("handoff.json", as: PacketCaptureHandoff.self), try PacketCapture.same(pending, handoff),
+              var foreground = try read(name, as: PacketForegroundRecord.self), try PacketCapture.same(foreground.handoff, handoff),
+              foreground.controlQuiescent != true, foreground.activationConfirmed == true, foreground.stage == "activated" else { return false }
+        foreground.stage = "observing"
+        try write(name, foreground)
+        return true
+      }
     }
+    guard let foreground = try foregroundRecord(handoff.id), foreground.activationConfirmed == true,
+          foreground.controlQuiescent != true, foreground.stage == "activated" else { return false }
     if let request = handoff.configurationRestoreRequest {
       return try updateLease(request.leaseId) { lease in
         guard lease.operations[request.requestId]?.stage == "admitted" else { return false }

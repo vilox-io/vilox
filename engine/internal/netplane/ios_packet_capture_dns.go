@@ -35,10 +35,11 @@ func readIOSPacketDNSPolicy(ctx context.Context) (contracts.IOSPacketTunnelDNSPo
 	services := map[string]bool{}
 	interfaces := map[string]bool{}
 	for _, line := range strings.Split(global, "\n") {
-		key, value, ok := strings.Cut(strings.TrimSpace(line), " : ")
+		key, value, ok := strings.Cut(line, ":")
 		if !ok {
 			continue
 		}
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
 		if key == "PrimaryService" {
 			services[value] = true
 		}
@@ -91,7 +92,9 @@ func iosPrimaryDNSServers(raw string) ([]string, error) {
 	inside := false
 	for _, line := range strings.Split(raw, "\n") {
 		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "ServerAddresses : <array>") {
+		key, value, ok := strings.Cut(line, ":")
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if ok && key == "ServerAddresses" && strings.HasPrefix(value, "<array>") {
 			inside = true
 			continue
 		}
@@ -102,7 +105,6 @@ func iosPrimaryDNSServers(raw string) ([]string, error) {
 			inside = false
 			continue
 		}
-		key, value, ok := strings.Cut(line, " : ")
 		if !ok {
 			return nil, errors.New("IOS_PACKET_DNS_SERVICE_INVALID")
 		}
@@ -139,10 +141,11 @@ func verifyIOSPrimaryDNS(raw string, servers []string, iface string) error {
 		interfaceName := ""
 		scanner := bufio.NewScanner(strings.NewReader(block))
 		for scanner.Scan() {
-			key, value, ok := strings.Cut(strings.TrimSpace(scanner.Text()), " : ")
+			key, value, ok := strings.Cut(scanner.Text(), ":")
 			if !ok {
 				continue
 			}
+			key, value = strings.TrimSpace(key), strings.TrimSpace(value)
 			switch {
 			case key == "options":
 				if value == "mdns" {

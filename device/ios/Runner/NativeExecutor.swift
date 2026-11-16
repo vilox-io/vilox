@@ -497,15 +497,20 @@ final class NativeExecutor {
     // Visibility/clickability describe AX activation, not whether a scroll
     // region's visible descendants can receive a drag. Preserve those facts,
     // but prove this retained region and all selector-consumed facts separately.
-    private func scrollSurfaceFrame(_ source: Capture, index: Int, fields: [String]) throws -> CGRect {
+    private func scrollSurfaceFields(_ source: Capture, index: Int, fields: [String]) throws -> Set<String> {
         guard source.sessionId == session.id, isNativeScrollSurface(source, index: index),
-              let target = source.targets[index],
+              source.targets[index] != nil,
               let size = source.viewport["physicalSize"] as? [Int], size.count == 2,
               let transform = source.viewport["transform"] as? [Double], transform.count == 6 else {
             throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
         }
-        let required = Set(fields).union(["id", "class", "package", "bounds", "inputProtection", "enabled", "visible", "editable", "scrollable"])
-        let value = try readTargetState(target, app: source.app, fields: required)
+        return Set(fields).union(["id", "class", "package", "bounds", "inputProtection", "enabled", "visible", "editable", "scrollable"])
+    }
+
+    // This compares only the fresh native facts supplied by the current
+    // synchronous admission. It neither fetches nor retains another snapshot.
+    private func checkedScrollSurfaceFrame(_ value: [AnyHashable: Any], source: Capture, index: Int,
+                                           required: Set<String>) throws -> CGRect {
         guard let raw = value["node"] as? [String: Any],
               value["nativeIdentity"] as? String == source.nativeIdentities[index] else {
             throw NativeTargetValidation.Failure.changed
@@ -514,6 +519,9 @@ final class NativeExecutor {
               nativeFrame.allSatisfy(\.isFinite), nativeFrame[2] >= 0, nativeFrame[3] >= 0 else {
             throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
         }
+        // scrollSurfaceFields validated these dimensions for this admission.
+        let size = source.viewport["physicalSize"] as! [Int]
+        let transform = source.viewport["transform"] as! [Double]
         let live = try NativeCaptureTree.project([raw], sequence: source.sequence, app: source.app,
             width: size[0], height: size[1], scaleX: transform[0], scaleY: transform[3]).nodes[0]
         let before = source.nodes[index]
@@ -528,6 +536,12 @@ final class NativeExecutor {
         return CGRect(x: nativeFrame[0], y: nativeFrame[1], width: nativeFrame[2], height: nativeFrame[3])
     }
 
+    private func scrollSurfaceFrame(_ source: Capture, index: Int, fields: [String]) throws -> CGRect {
+        let required = try scrollSurfaceFields(source, index: index, fields: fields)
+        let value = try readTargetState(source.targets[index]!, app: source.app, fields: required)
+        return try checkedScrollSurfaceFrame(value, source: source, index: index, required: required)
+    }
+
     private func validateScrollStart(_ source: Capture, index: Int, fields: [String], point: [Double], requestId: String) throws {
         let previousTrace = Thread.current.threadDictionary["ViloxExecutionTrace"]
         Thread.current.threadDictionary["ViloxExecutionTrace"] = requestId
@@ -535,15 +549,26 @@ final class NativeExecutor {
             if let previousTrace { Thread.current.threadDictionary["ViloxExecutionTrace"] = previousTrace }
             else { Thread.current.threadDictionary.removeObject(forKey: "ViloxExecutionTrace") }
         }
-        let frame = try scrollSurfaceFrame(source, index: index, fields: fields)
+        let required = try scrollSurfaceFields(source, index: index, fields: fields)
         try validateForeground(source)
         let start = try logicalPoint(point, source)
         let owned: Bool
+        var callbackFailure: Error?
         do {
             owned = try ViloxNativeEvents.scrollHitTest(for: source.targets[index]!,
                 application: XCUIApplication(bundleIdentifier: source.app), point: start,
-                expectedIdentity: source.nativeIdentities[index], expectedFrame: frame).boolValue
+                expectedIdentity: source.nativeIdentities[index], fields: required, validateState: { value, error in
+                    do {
+                        _ = try self.checkedScrollSurfaceFrame(value, source: source, index: index, required: required)
+                        return true
+                    } catch let failure {
+                        callbackFailure = failure
+                        error?.pointee = failure as NSError
+                        return false
+                    }
+                }).boolValue
         } catch {
+            if let callbackFailure { throw callbackFailure }
             let failure = error as NSError
             if failure.domain == ViloxNativeErrorDomain && failure.code == ViloxNativeErrorCode.captureChanged.rawValue {
                 throw NativeTargetValidation.Failure.changed
@@ -1892,7 +1917,12 @@ extension NativeExecutor {
             let scrollSurface = (request.action.kind == "scrollUntil" || request.action.kind == "swipe" && request.action.direction != nil && request.action.to == nil) &&
                 executor.isNativeScrollSurface(frame, index: index)
             if requiresInput && scrollSurface {
-                _ = try executor.scrollSurfaceFrame(frame, index: index, fields: selectionFields)
+                // Scroll search constructs from this complete Capture. Its
+                // current batch rechecks all target facts next to submission;
+                // an earlier remote read here supplied no retained result.
+                if request.action.kind != "scrollUntil" {
+                    _ = try executor.scrollSurfaceFrame(frame, index: index, fields: selectionFields)
+                }
             } else if requiresInput {
                 frame = try executor.actionTarget(frame, index: index, requestId: request.actionId, fields: selectionFields)
             }

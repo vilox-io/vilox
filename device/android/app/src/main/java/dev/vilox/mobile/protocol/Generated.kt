@@ -46,6 +46,7 @@ const val PROTOCOL_VERSION = "2.0.0"
   val `activationConfirmed`: Boolean? = null,
   val `restoreDispatched`: Boolean? = null,
   val `restoreConfirmed`: Boolean? = null,
+  val `controlQuiescent`: Boolean? = null,
   val `returnState`: String,
   val `observedAt`: String,
 )
