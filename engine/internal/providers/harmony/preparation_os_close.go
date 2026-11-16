@@ -16,16 +16,28 @@ import (
 	"dev.vilox/engine/internal/store"
 )
 
+type preparationOSCloseScopeBasis string
+
+const (
+	osCloseOriginalIncarnation preparationOSCloseScopeBasis = "original_incarnation"
+	osCloseIdleSamePackage     preparationOSCloseScopeBasis = "idle_same_package"
+	osCloseAlreadyExited       preparationOSCloseScopeBasis = "already_exited"
+)
+
 type preparationOSCloseIntent struct {
-	Owner                runnerDiagnosticOwner              `json:"owner"`
-	OperationID          string                             `json:"operationId"`
-	SourceResourceID     string                             `json:"sourceResourceId"`
-	ConnectionGeneration string                             `json:"connectionGeneration"`
-	OriginalBootIdentity string                             `json:"originalBootIdentity"`
-	OriginalSource       publicUiTestSession                `json:"originalSource"`
-	ObservedSDK          *uiTestProcess                     `json:"observedSdk,omitempty"`
-	Scope                providers.ExecutorReplacementScope `json:"scope"`
-	StopRequired         bool                               `json:"stopRequired"`
+	SDKInventory         []uiTestArguments                        `json:"sdkInventory"`
+	SDKInventoryComplete bool                                     `json:"sdkInventoryComplete"`
+	ScopeBasis           preparationOSCloseScopeBasis             `json:"scopeBasis"`
+	ScopeAuthorization   *providers.SourceRetirementAuthorization `json:"scopeAuthorization,omitempty"`
+	Owner                runnerDiagnosticOwner                    `json:"owner"`
+	OperationID          string                                   `json:"operationId"`
+	SourceResourceID     string                                   `json:"sourceResourceId"`
+	ConnectionGeneration string                                   `json:"connectionGeneration"`
+	OriginalBootIdentity string                                   `json:"originalBootIdentity"`
+	OriginalSource       publicUiTestSession                      `json:"originalSource"`
+	ObservedSDK          *uiTestProcess                           `json:"observedSdk,omitempty"`
+	Scope                providers.ExecutorReplacementScope       `json:"scope"`
+	StopRequired         bool                                     `json:"stopRequired"`
 }
 
 type preparationOSCloseDispatch struct {
@@ -35,6 +47,8 @@ type preparationOSCloseDispatch struct {
 }
 
 type preparationOSCloseObservation struct {
+	SDKInventory           []uiTestArguments           `json:"sdkInventory,omitempty"`
+	SDKInventoryComplete   bool                        `json:"sdkInventoryComplete"`
 	IntentHash             string                      `json:"intentHash"`
 	Source                 harmonyReplacementSource    `json:"source"`
 	Stop                   *harmonyReplacementCommand  `json:"stop,omitempty"`
@@ -158,15 +172,39 @@ func (p *Provider) prepareNativeOSClose(ctx context.Context, r contracts.Prepara
 		return intent, appErr
 	}
 	processes := app.Processes
-	if len(processes) != 0 {
-		matched := false
-		for _, process := range processes {
-			if process.PID == original.AppPID && process.Start == original.AppStart && process.Name == "dev.vilox.mobile" {
-				matched = true
-			}
+	matched, originalPresent := false, false
+	for _, process := range processes {
+		if process.PID == original.AppPID && process.Start == original.AppStart {
+			originalPresent = true
 		}
+		if process.PID == original.AppPID && process.Start == original.AppStart && process.Name == "dev.vilox.mobile" {
+			matched = true
+		}
+	}
+	basis := osCloseAlreadyExited
+	var scopeAuthorization *providers.SourceRetirementAuthorization
+	if len(processes) != 0 {
+		basis = osCloseOriginalIncarnation
 		if !matched {
-			return intent, errors.New("HARMONY_OS_CLOSE_APP_SOURCE_CHANGED")
+			if originalPresent {
+				return intent, errors.New("HARMONY_OS_CLOSE_APP_SOURCE_CHANGED")
+			}
+			authorization, ok := providers.SourceRetirementAuthorizationFrom(ctx)
+			if !ok || !validOSCloseRunAuthorization(r, carrier, authorization) {
+				return intent, errors.New("HARMONY_OS_CLOSE_APP_SOURCE_CHANGED")
+			}
+			for _, process := range processes {
+				if process.Name != "dev.vilox.mobile" && !strings.HasPrefix(process.Name, "dev.vilox.mobile:") {
+					return intent, errors.New("HARMONY_OS_CLOSE_APP_SOURCE_CHANGED")
+				}
+			}
+			if sdkErr != nil {
+				return intent, sdkErr
+			}
+			if len(sdkObservation.Inventory) != 0 || len(sdkObservation.Processes) != 0 {
+				return intent, errors.New("HARMONY_OS_CLOSE_SDK_SOURCE_CHANGED")
+			}
+			basis, scopeAuthorization = osCloseIdleSamePackage, &authorization
 		}
 	}
 	currentStage = "sdk"
@@ -174,6 +212,9 @@ func (p *Provider) prepareNativeOSClose(ctx context.Context, r contracts.Prepara
 		return intent, sdkErr
 	}
 	sdk := sdkObservation.Processes
+	if basis == osCloseAlreadyExited && len(sdk) != 0 {
+		return intent, errors.New("HARMONY_OS_CLOSE_SDK_SOURCE_CHANGED")
+	}
 	currentStage = "sdkIdentity"
 	preflight.Stages["sdkIdentity"] = preparationOSClosePreflightStage{Attempted: true}
 	for _, process := range sdk {
@@ -195,6 +236,8 @@ func (p *Provider) prepareNativeOSClose(ctx context.Context, r contracts.Prepara
 	facts.SDKProcesses, facts.SDKInventoryComplete = sdk, true
 	observedSDK := intent.ObservedSDK
 	intent = preparationOSCloseIntent{
+		ScopeBasis: basis, ScopeAuthorization: scopeAuthorization,
+		SDKInventory: sdkObservation.Inventory, SDKInventoryComplete: sdkObservation.InventoryComplete,
 		Owner: diagnosticOwner(r), OperationID: store.ID("source_close"),
 		SourceResourceID:     r.PreparationID + ":harmony_native_process",
 		ConnectionGeneration: r.CandidateDevice.ConnectionGeneration,
@@ -212,14 +255,58 @@ func (p *Provider) prepareNativeOSClose(ctx context.Context, r contracts.Prepara
 	return intent, resultErr
 }
 
+// Only the already admitted original run/hold cleanup may normally stop a
+// newer Agent incarnation. An absent SDK source defines this narrow idle scope.
+func validOSCloseRunAuthorization(r contracts.PreparationRecord, carrier contracts.Device, a providers.SourceRetirementAuthorization) bool {
+	return a.OSRetirement && a.RunID != "" && a.HoldID != "" && a.HoldID == carrier.HoldID && carrier.Fenced &&
+		carrier.DeviceID == r.DeviceID && carrier.Platform == "harmony" && a.WorkspaceID == r.WorkspaceID &&
+		a.PreparationID == r.PreparationID && a.SourceResourceID == r.PreparationID+":harmony_native_process" && a.ConnectionGeneration == carrier.ConnectionGeneration &&
+		a.RequestID != "" && a.CaptureID != "" && a.SessionID != "" && a.Generation != "" && a.PlanHash != "" && a.FenceProofRef == ""
+}
+
 func validatePreparationOSCloseIntent(r contracts.PreparationRecord, carrier contracts.Device, intent preparationOSCloseIntent) error {
-	if intent.Owner != diagnosticOwner(r) || intent.OperationID == "" || intent.SourceResourceID != r.PreparationID+":harmony_native_process" || intent.ConnectionGeneration != r.CandidateDevice.ConnectionGeneration || intent.OriginalBootIdentity != providers.BindingString(r, "bootIdentity") || intent.Scope.PreparationID != r.PreparationID || intent.Scope.Hardware != carrier.PlatformIdentityRef || intent.Scope.Device.DeviceID != r.DeviceID || intent.Scope.Device.DebugTarget != carrier.DebugTarget || intent.Scope.PackageID != "dev.vilox.mobile" || intent.Scope.Harmony == nil || !intent.Scope.Harmony.ProcessInventoryComplete || !intent.Scope.Harmony.SDKInventoryComplete {
+	if !intent.SDKInventoryComplete || intent.Owner != diagnosticOwner(r) || intent.OperationID == "" || intent.SourceResourceID != r.PreparationID+":harmony_native_process" || intent.ConnectionGeneration != r.CandidateDevice.ConnectionGeneration || intent.OriginalBootIdentity != providers.BindingString(r, "bootIdentity") || intent.Scope.PreparationID != r.PreparationID || intent.Scope.Hardware != carrier.PlatformIdentityRef || intent.Scope.Device.DeviceID != r.DeviceID || intent.Scope.Device.DebugTarget != carrier.DebugTarget || intent.Scope.PackageID != "dev.vilox.mobile" || intent.Scope.Harmony == nil || !intent.Scope.Harmony.ProcessInventoryComplete || !intent.Scope.Harmony.SDKInventoryComplete {
 		return errors.New("HARMONY_OS_CLOSE_OWNER_CHANGED")
 	}
 	saved, err := json.Marshal(r.BindingProof["harmonyPublicSession"])
 	var original publicUiTestSession
 	if err != nil || contracts.DecodeJSON(saved, &original) != nil || original != intent.OriginalSource || original.AppUID != strconv.Itoa(intent.Scope.Harmony.UID) || intent.StopRequired != (len(intent.Scope.Harmony.PackageProcesses) != 0) {
 		return errors.New("HARMONY_OS_CLOSE_OWNER_CHANGED")
+	}
+	matched, originalPresent := false, false
+	for _, process := range intent.Scope.Harmony.PackageProcesses {
+		if process.PID == original.AppPID && process.Start == original.AppStart {
+			originalPresent = true
+		}
+		if process.PID == original.AppPID && process.Start == original.AppStart && process.Name == "dev.vilox.mobile" {
+			matched = true
+		}
+	}
+	switch intent.ScopeBasis {
+	case osCloseOriginalIncarnation:
+		if !intent.StopRequired || !matched || intent.ScopeAuthorization != nil {
+			return errors.New("HARMONY_OS_CLOSE_OWNER_CHANGED")
+		}
+		for _, process := range intent.Scope.Harmony.SDKProcesses {
+			if process.PID != original.PID || process.Start != original.Start || process.Token != original.Token {
+				return errors.New("HARMONY_OS_CLOSE_SDK_SOURCE_CHANGED")
+			}
+		}
+	case osCloseIdleSamePackage:
+		if !intent.StopRequired || originalPresent || len(intent.SDKInventory) != 0 || len(intent.Scope.Harmony.SDKProcesses) != 0 || intent.ScopeAuthorization == nil || !validOSCloseRunAuthorization(r, intent.Scope.Device, *intent.ScopeAuthorization) {
+			return errors.New("HARMONY_OS_CLOSE_OWNER_CHANGED")
+		}
+		for _, process := range intent.Scope.Harmony.PackageProcesses {
+			if process.Name != "dev.vilox.mobile" && !strings.HasPrefix(process.Name, "dev.vilox.mobile:") {
+				return errors.New("HARMONY_OS_CLOSE_OWNER_CHANGED")
+			}
+		}
+	case osCloseAlreadyExited:
+		if intent.StopRequired || len(intent.Scope.Harmony.SDKProcesses) != 0 || intent.ScopeAuthorization != nil {
+			return errors.New("HARMONY_OS_CLOSE_OWNER_CHANGED")
+		}
+	default:
+		return errors.New("HARMONY_OS_CLOSE_SCOPE_BASIS_REQUIRED")
 	}
 	return nil
 }
@@ -239,6 +326,15 @@ func (p *Provider) dispatchPreparationOSClose(ctx context.Context, intent prepar
 	}
 	if err = p.verifyDeviceIdentity(ctx, intent.Scope.Device); err != nil {
 		return "not_dispatched", err
+	}
+	if intent.ScopeBasis == osCloseIdleSamePackage {
+		sdk, err := p.uiTestProcesses(ctx, intent.Scope.Device)
+		if err != nil {
+			return "not_dispatched", err
+		}
+		if len(sdk) != 0 {
+			return "not_dispatched", errors.New("HARMONY_OS_CLOSE_SDK_SOURCE_CHANGED")
+		}
 	}
 	if err = ctx.Err(); err != nil {
 		return "not_dispatched", err
@@ -335,6 +431,12 @@ func (p *Provider) closePreparedNativeSourceOS(ctx context.Context, r contracts.
 	if err = validatePreparationOSCloseIntent(r, carrier, intent); err != nil {
 		return "", err
 	}
+	if intent.ScopeBasis == osCloseIdleSamePackage {
+		authorization, ok := providers.SourceRetirementAuthorizationFrom(ctx)
+		if !ok || intent.ScopeAuthorization == nil || *intent.ScopeAuthorization != authorization || !validOSCloseRunAuthorization(r, carrier, authorization) {
+			return "", errors.New("HARMONY_OS_CLOSE_AUTHORITY_REQUIRED")
+		}
+	}
 	if fresh && intent.StopRequired {
 		state, callErr := p.dispatchPreparationOSClose(ctx, intent)
 		dispatch := preparationOSCloseDispatch{OperationID: intent.OperationID, State: state}
@@ -389,6 +491,15 @@ func (p *Provider) closePreparedNativeSourceOS(ctx context.Context, r contracts.
 	}
 	if observeErr == nil {
 		observeErr = p.replacementPackageScope(ctx, intent.Scope, true)
+	}
+	if observeErr == nil && intent.ScopeBasis == osCloseIdleSamePackage {
+		observation.SDKInventory, observeErr = p.uiTestProcesses(ctx, intent.Scope.Device)
+		if observeErr == nil {
+			observation.SDKInventoryComplete = true
+			if len(observation.SDKInventory) != 0 {
+				observeErr = errors.New("HARMONY_OS_CLOSE_SDK_SOURCE_CHANGED")
+			}
+		}
 	}
 	observation.Source = source
 	observation.ObservedAt = store.Now()

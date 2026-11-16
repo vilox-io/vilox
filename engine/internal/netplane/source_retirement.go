@@ -940,7 +940,7 @@ func (n *Netplane) closeHarmonySessionSource(ctx context.Context, p authz.Princi
 	if controllerSource.PreparationID == q.Input.PreparationID || current.ConnectionGeneration == "" || current.Fenced && !q.RetirementDispatched {
 		return errors.New("NETWORK_CAPTURE_SOURCE_PREPARATION_REQUIRED")
 	}
-	if current.PlatformIdentityRef != r.Device.PlatformIdentityRef || current.BootIdentity != r.Device.BootIdentity {
+	if current.PlatformIdentityRef != r.Device.PlatformIdentityRef || !harmonyRetirementBootMatches(r, current) {
 		return errors.New("NETWORK_CAPTURE_SOURCE_IDENTITY_CHANGED")
 	}
 	adapter, ok := service.config.Adapter.(providers.NetworkCaptureSourceAdapter)
@@ -981,6 +981,19 @@ func (n *Netplane) closeHarmonySessionSource(ctx context.Context, p authz.Princi
 		return err
 	}
 	return finish()
+}
+
+func sameHarmonyRetirementController(a, b contracts.Device) bool {
+	return a.DeviceID == b.DeviceID && a.Platform == b.Platform && a.Kind == b.Kind && a.PlatformIdentityRef == b.PlatformIdentityRef && a.PreparationID == b.PreparationID && a.ConnectionGeneration == b.ConnectionGeneration && a.SessionID == b.SessionID && a.BootIdentity != "" && a.BootIdentity == b.BootIdentity && a.DebugTarget == b.DebugTarget && a.HoldID == b.HoldID && a.Epoch == b.Epoch && a.ActiveInputID == b.ActiveInputID && a.Fenced == b.Fenced
+}
+
+func harmonyRetirementBootMatches(r harmonyCaptureRecord, current contracts.Device) bool {
+	q := r.SourceRetirement
+	if q != nil && q.OSRetirement != nil {
+		phase := q.OSRetirement
+		return phase.Admitted && phase.ProofRef != "" && phase.FenceController != nil && sameHarmonyRetirementController(*phase.FenceController, current)
+	}
+	return current.BootIdentity == r.Device.BootIdentity
 }
 
 // The OS phase owns its own fence identity; the original request is never
@@ -1066,7 +1079,7 @@ func (n *Netplane) closeHarmonySourceOSFirst(ctx context.Context, r harmonyCaptu
 	if _, err = n.harmonyRunRetirementControllerGuards(ctx, r, current); err != nil {
 		return r, err
 	}
-	if current.BootIdentity != r.Device.BootIdentity || current.PlatformIdentityRef != r.Device.PlatformIdentityRef {
+	if current.BootIdentity == "" || current.PlatformIdentityRef != r.Device.PlatformIdentityRef {
 		return r, errors.New("NETWORK_CAPTURE_SOURCE_IDENTITY_CHANGED")
 	}
 	if q.OSRetirement.FenceController == nil {
@@ -1867,7 +1880,32 @@ func (n *Netplane) harmonyRunRetirementControllerGuards(ctx context.Context, r h
 	base, birth := preparation.BaseDevice, q.Controller
 	// Claim records the new preparation ID in BaseDevice; its retained original
 	// session/hold/boot and the old source's closure establish this handoff.
-	if preparation.Kind != "executor" || preparation.State != "completed" || preparation.WorkspaceID != r.WorkspaceID || preparation.DeviceID != current.DeviceID || base.PreparationID != preparation.PreparationID || base.SessionID != birth.SessionID || base.HoldID != birth.HoldID || base.Epoch != birth.Epoch || base.BootIdentity != birth.BootIdentity || base.PlatformIdentityRef != birth.PlatformIdentityRef || base.Platform != birth.Platform || base.Kind != birth.Kind || base.ActiveInputID != "" || !base.Fenced || preparation.CandidateDevice.PreparationID != current.PreparationID || preparation.CandidateDevice.SessionID != current.SessionID || preparation.CandidateDevice.ConnectionGeneration != current.ConnectionGeneration || preparation.CandidateDevice.HoldID != current.HoldID || preparation.CandidateDevice.BootIdentity != current.BootIdentity || providers.BindingString(preparation, "configurationPreparationId") != current.PreparationID || providers.BindingString(preparation, "sessionId") != current.SessionID || providers.BindingString(preparation, "connectionGeneration") != current.ConnectionGeneration || current.BootIdentity != birth.BootIdentity || current.PlatformIdentityRef != birth.PlatformIdentityRef {
+	if preparation.Kind != "executor" || preparation.State != "completed" || preparation.WorkspaceID != r.WorkspaceID || preparation.DeviceID != current.DeviceID || base.PreparationID != preparation.PreparationID || base.SessionID != birth.SessionID || base.HoldID != birth.HoldID || base.Epoch != birth.Epoch || base.BootIdentity != birth.BootIdentity || base.PlatformIdentityRef != birth.PlatformIdentityRef || base.Platform != birth.Platform || base.Kind != birth.Kind || base.ActiveInputID != "" || !base.Fenced || preparation.CandidateDevice.PreparationID != current.PreparationID || preparation.CandidateDevice.SessionID != current.SessionID || preparation.CandidateDevice.ConnectionGeneration != current.ConnectionGeneration || preparation.CandidateDevice.HoldID != current.HoldID || preparation.CandidateDevice.BootIdentity != current.BootIdentity || providers.BindingString(preparation, "configurationPreparationId") != current.PreparationID || providers.BindingString(preparation, "sessionId") != current.SessionID || providers.BindingString(preparation, "connectionGeneration") != current.ConnectionGeneration || current.PlatformIdentityRef != birth.PlatformIdentityRef {
+		return nil, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
+	}
+	if phase := q.OSRetirement; phase != nil {
+		// The original receipt binds its historical source boot. This completed
+		// preparation binds the current controller's independently measured boot.
+		if !phase.Admitted || phase.ProofRef == "" || current.BootIdentity == "" || providers.BindingString(preparation, "bootIdentity") != current.BootIdentity || providers.BindingString(preparation, "bootIdentitySource") == "" || providers.BindingString(preparation, "bootIdentityError") != "" {
+			return nil, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
+		}
+		if phase.FenceController != nil && !sameHarmonyRetirementController(*phase.FenceController, current) {
+			return nil, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
+		}
+		if q.RetirementController != nil && !sameHarmonyRetirementController(*q.RetirementController, current) {
+			return nil, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
+		}
+		for _, resource := range original.Resources {
+			if resource.ResourceID == q.SourceResourceID && resource.ProofRef != phase.ProofRef {
+				return nil, errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_CHANGED")
+			}
+		}
+		for _, carrier := range q.ControlCarriers {
+			if carrier.State != "closed" || carrier.ReceiptRef == "" {
+				return nil, errors.New("HARMONY_SOURCE_CARRIER_CLOSURE_UNCONFIRMED")
+			}
+		}
+	} else if current.BootIdentity != birth.BootIdentity {
 		return nil, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
 	}
 	return append(docs, store.Doc{Kind: "preparation", ID: original.PreparationID, Workspace: r.WorkspaceID, Expected: &or, ReadOnly: true}, store.Doc{Kind: "preparation", ID: preparation.PreparationID, Workspace: r.WorkspaceID, Expected: &pr, ReadOnly: true}, store.Doc{Kind: "closure", ID: id, Workspace: r.WorkspaceID, Expected: &cr, ReadOnly: true}), nil
