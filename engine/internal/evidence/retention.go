@@ -173,9 +173,10 @@ func (s *Store) protected(ctx context.Context, workspace string, now time.Time) 
 			findRefs(value, protected)
 		}
 	}
-	// Publication of a replay archive and its source references is atomic.
-	// Keep those sources reachable until that archive's ordinary retention
-	// expires, including the handoff before the caller links it to an attempt.
+	// A recording owns its boundary proofs before any archive exists. Keep
+	// them through a live/stopping recording and the ordinary retention of a
+	// terminal boundary or archive, including incomplete/cancelled recordings.
+	// Otherwise quota collection can erase the cut while Stop awaits responses.
 	recordings, err := s.DB.List(ctx, "network_recording", workspace)
 	if err != nil {
 		return nil, err
@@ -185,7 +186,34 @@ func (s *Store) protected(ctx context.Context, workspace string, now time.Time) 
 		if err := json.Unmarshal(raw, &recording); err != nil {
 			return nil, err
 		}
+		if recording.State == "recording" {
+			for _, ref := range recording.EvidenceRefs {
+				protected[ref] = true
+			}
+			continue
+		}
 		if recording.ArchiveEvidenceID == "" {
+			for _, ref := range recording.EvidenceRefs {
+				var item contracts.EvidenceItem
+				if _, err := s.DB.GetInWorkspace(ctx, "evidence", ref, workspace, &item); errors.Is(err, store.ErrNotFound) {
+					continue
+				} else if err != nil {
+					return nil, err
+				}
+				if item.Kind != "network_recording_boundary" || item.Availability != "available" {
+					continue
+				}
+				expires, err := time.Parse(time.RFC3339Nano, item.ExpiresAt)
+				if err != nil {
+					return nil, err
+				}
+				if expires.After(now) {
+					for _, id := range recording.EvidenceRefs {
+						protected[id] = true
+					}
+					break
+				}
+			}
 			continue
 		}
 		var archive contracts.EvidenceItem

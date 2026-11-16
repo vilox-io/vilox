@@ -74,8 +74,13 @@ func tunnelHTTP2PriorKnowledge(reader *bufio.Reader) (bool, error) {
 // Both explicit and transparent CONNECT use the same protocol/drain owner.
 func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.Conn, handler http.Handler, useH2 bool) (result tunnelHTTPRetirement) {
 	retiring := newRetiringTunnelHTTPConn(ctx, conn)
+	inputOwner, _ := ctx.Value(tunnelHTTPInputOwnerKey{}).(tunnelHTTPInputOwner)
 	if !useH2 {
 		retiring.http1 = newHTTP1Retirement(n.captureMemory, c.listener.workspaceID)
+		retiring.http1.domainID = inputOwner.domainID
+	}
+	if inputOwner.ingress != nil {
+		inputOwner.ingress.setLiveHTTPOwner(retiring)
 	}
 	conn = retiring
 	var protocolErr error
@@ -98,7 +103,8 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 		admission.Unlock()
 		defer handlers.Done()
 		if in.ProtoMajor == 1 {
-			retiring.http1HandlerStarted(in)
+			in = retiring.http1HandlerStarted(in)
+			defer failUnpublishedHTTP1Admission(in)
 			defer func() {
 				if cause := recover(); cause != nil {
 					if cause == http.ErrAbortHandler {
@@ -192,7 +198,8 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 		admission.Unlock()
 		defer protocolHandlers.Done()
 		if isTunnelH2CUpgrade(in) && c.explicitProxy == nil && tunnelHTTPUnderlyingTLS(retiring.Conn) == nil {
-			retiring.http1HandlerStarted(in)
+			in = retiring.http1HandlerStarted(in)
+			defer failUnpublishedHTTP1Admission(in)
 			if err := n.serveH2CUpgrade(c, retiring, out, in, serveH2); err != nil {
 				retiring.httpUpgradeFailed(err)
 			}
@@ -262,6 +269,7 @@ func (t *transparentIngress) serveHTTP(source net.Conn) (terminal string) {
 			source = newTLSRecordBoundaryConn(source, t.id)
 			checkpoint = tlsCheckpointOwner(source)
 		}
+		t.setLiveTLSOwner(checkpoint)
 		t.mu.Lock()
 		t.tlsRecordBoundaries = true
 		t.mu.Unlock()
@@ -299,10 +307,13 @@ func (t *transparentIngress) serveHTTP(source net.Conn) (terminal string) {
 			prefix := t.protocolPrefix()
 			defer prefix.close()
 			var httpProtocol bool
+			checkpoint.setApplicationReader("protocol_probe")
 			conn, httpProtocol, useH2 = t.inspectTLSApplication(application, prefix)
 			if !httpProtocol {
+				checkpoint.setApplicationReader("opaque")
 				return t.relayOpaque(conn, transportLayerTLSApplication, tlsConn)
 			}
+			checkpoint.setApplicationReader("http")
 		}
 	} else {
 		if err := source.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
@@ -328,7 +339,8 @@ func (t *transparentIngress) serveHTTP(source net.Conn) (terminal string) {
 	}
 	terminal = ""
 	handler := t.transparentHTTPHandler(useH2)
-	retirement := t.n.serveTunnelHTTP(t.c, t.ctx, conn, handler, useH2)
+	httpContext := context.WithValue(t.ctx, tunnelHTTPInputOwnerKey{}, tunnelHTTPInputOwner{domainID: t.id, ingress: t})
+	retirement := t.n.serveTunnelHTTP(t.c, httpContext, conn, handler, useH2)
 	t.mu.Lock()
 	t.httpRetirement = &retirement
 	t.mu.Unlock()

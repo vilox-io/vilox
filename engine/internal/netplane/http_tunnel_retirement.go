@@ -16,6 +16,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"dev.vilox/engine/internal/store"
 )
 
 // Produced only by the HTTP/1 server's idle reader, after StateIdle and its
@@ -425,27 +427,44 @@ func (c *retiringTunnelHTTPConn) http1ConnectionState(state http.ConnState) {
 	}
 }
 
-func (c *retiringTunnelHTTPConn) http1HandlerStarted(request *http.Request) {
+func (c *retiringTunnelHTTPConn) http1HandlerStarted(request *http.Request) *http.Request {
 	c.mu.Lock()
 	c.settleHTTP1ReadAbortLocked(false)
 	c.http1HandlerEnded = false
 	c.http1Idle, c.http1IdleDeadline = false, false
 	if c.http1 != nil {
-		c.http1.admittedRequest(request)
+		request = c.http1.admittedRequest(request)
 	}
 	c.mu.Unlock()
+	return request
+}
+
+func (c *retiringTunnelHTTPConn) snapshotHTTP1Checkpoint() (*http1CheckpointSnapshot, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closing || c.http1 == nil || c.http1Upgraded || c.result.httpHijackCompleted || c.http2 != nil {
+		return nil, errors.New("HTTP1_CHECKPOINT_OWNER_UNAVAILABLE")
+	}
+	return c.http1.checkpointSnapshot(), nil
+}
+
+func (c *retiringTunnelHTTPConn) http1CheckpointAdmissions() (*http1RequestPrefixFacts, []store.NetworkRequestAdmission, []*requestAdmissionTicket, error) {
+	snapshot, err := c.snapshotHTTP1Checkpoint()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	prefix := snapshot.parse()
+	admissions, tickets, err := snapshot.admissions()
+	return prefix, admissions, tickets, err
 }
 
 // A live parser-prefix receipt does not close/join IO or wait for responses.
 // It cannot by itself establish upstream exhaustion or first publication.
 func (c *retiringTunnelHTTPConn) http1Checkpoint() (*http1RequestPrefixFacts, error) {
-	c.mu.Lock()
-	if c.closing || c.http1 == nil || c.http1Upgraded || c.result.httpHijackCompleted || c.http2 != nil {
-		c.mu.Unlock()
-		return nil, errors.New("HTTP1_CHECKPOINT_OWNER_UNAVAILABLE")
+	snapshot, err := c.snapshotHTTP1Checkpoint()
+	if err != nil {
+		return nil, err
 	}
-	snapshot := c.http1.checkpointSnapshot()
-	c.mu.Unlock()
 	return snapshot.parse(), nil
 }
 

@@ -68,26 +68,28 @@ type preparedEvidence struct {
 	data  []byte
 }
 type publicationJob struct {
-	owner           *Store
-	workspace       string
-	writes          []publicationWrite
-	revision        int64
-	pinned          bool
-	build           StageBuilder
-	initialFlow     *store.InitialNetworkFlow
-	initialBytes    int64
-	metadataOnly    bool
-	resultFlowStart *store.NetworkFlowStartReceipt
-	ctx             context.Context
-	bytes           int64
-	slots           int
-	done            chan struct{}
-	prepared        []preparedEvidence
-	commit          store.EvidenceCommit
-	reserved        int
-	result          []contracts.EvidenceItem
-	release         func()
-	err             error
+	owner                   *Store
+	workspace               string
+	writes                  []publicationWrite
+	revision                int64
+	pinned                  bool
+	build                   StageBuilder
+	initialFlow             *store.InitialNetworkFlow
+	initialBytes            int64
+	metadataOnly            bool
+	resultFlowStart         *store.NetworkFlowStartReceipt
+	recordingBoundary       *store.NetworkRecordingBoundary
+	resultRecordingBoundary *store.NetworkRecordingBoundaryReceipt
+	ctx                     context.Context
+	bytes                   int64
+	slots                   int
+	done                    chan struct{}
+	prepared                []preparedEvidence
+	commit                  store.EvidenceCommit
+	reserved                int
+	result                  []contracts.EvidenceItem
+	release                 func()
+	err                     error
 }
 type publisher struct {
 	db              *store.Store
@@ -219,14 +221,14 @@ func publicationBudget(writes []publicationWrite) (int64, error) {
 	return max(bytes+driverBytes, 64<<10), nil
 }
 func (p *publisher) publish(ctx context.Context, owner *Store, workspace string, writes []publicationWrite, revision int64, pinned bool, build StageBuilder) ([]contracts.EvidenceItem, func(), error) {
-	job, err := p.submit(ctx, owner, workspace, writes, revision, pinned, build, nil)
+	job, err := p.submit(ctx, owner, workspace, writes, revision, pinned, build, nil, nil)
 	if err != nil {
 		return nil, nil, err
 	}
 	return job.result, job.release, nil
 }
 
-func (p *publisher) submit(ctx context.Context, owner *Store, workspace string, writes []publicationWrite, revision int64, pinned bool, build StageBuilder, initial *store.InitialNetworkFlow) (*publicationJob, error) {
+func (p *publisher) submit(ctx context.Context, owner *Store, workspace string, writes []publicationWrite, revision int64, pinned bool, build StageBuilder, initial *store.InitialNetworkFlow, boundary *store.NetworkRecordingBoundary) (*publicationJob, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -234,7 +236,7 @@ func (p *publisher) submit(ctx context.Context, owner *Store, workspace string, 
 		return nil, err
 	}
 	slots := 1
-	if len(writes) > contracts.MaxEvidenceStageWrites || len(writes) == 0 && build == nil && initial == nil {
+	if len(writes) > contracts.MaxEvidenceStageWrites || len(writes) == 0 && build == nil && initial == nil && boundary == nil {
 		return nil, errors.New("EVIDENCE_STAGE_BUDGET")
 	}
 	bytes, err := publicationBudget(writes)
@@ -245,6 +247,14 @@ func (p *publisher) submit(ctx context.Context, owner *Store, workspace string, 
 	if err != nil {
 		return nil, err
 	}
+	if initial != nil && boundary != nil {
+		return nil, errors.New("EVIDENCE_TYPED_STAGE_CONFLICT")
+	}
+	boundary, boundaryBytes, err := snapshotRecordingBoundary(boundary)
+	if err != nil {
+		return nil, err
+	}
+	initialBytes += boundaryBytes
 	bytes += initialBytes
 	if initial != nil {
 		// Snapshot every mutable field before admission. From this point the
@@ -260,6 +270,10 @@ func (p *publisher) submit(ctx context.Context, owner *Store, workspace string, 
 		copied.Flow.StreamEvidenceRefs = append([]string(nil), initial.Flow.StreamEvidenceRefs...)
 		if initial.Source != nil {
 			source := *initial.Source
+			if source.Admission != nil {
+				admission := *source.Admission
+				source.Admission = &admission
+			}
 			copied.Source = &source
 		}
 		if initial.Mock != nil {
@@ -275,7 +289,15 @@ func (p *publisher) submit(ctx context.Context, owner *Store, workspace string, 
 		}
 		writes = ownedWrites
 	}
-	job := &publicationJob{owner: owner, workspace: workspace, writes: writes, revision: revision, pinned: pinned, build: build, initialFlow: initial, initialBytes: initialBytes, ctx: ctx, bytes: bytes, slots: slots, done: make(chan struct{})}
+	if boundary != nil {
+		owned := make([]publicationWrite, len(writes))
+		for i, write := range writes {
+			owned[i] = write
+			owned[i].Body = bytecopy.Clone(write.Body)
+		}
+		writes = owned
+	}
+	job := &publicationJob{owner: owner, workspace: workspace, writes: writes, revision: revision, pinned: pinned, build: build, initialFlow: initial, recordingBoundary: boundary, initialBytes: initialBytes, ctx: ctx, bytes: bytes, slots: slots, done: make(chan struct{})}
 	p.mu.Lock()
 	err = p.reserveAdmissionLocked(ctx, job, true)
 	if err == nil {

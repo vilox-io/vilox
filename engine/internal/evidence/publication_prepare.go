@@ -91,6 +91,17 @@ func (p *publisher) prepare(job *publicationJob) (result error) {
 			return errors.Join(store.ErrConflict, err)
 		}
 	}
+	if job.recordingBoundary != nil {
+		if job.initialFlow != nil || len(job.prepared) != 1 || job.prepared[0].item.Kind != "network_recording_boundary" || len(extraDocs) == 0 || len(extraEvents) != 0 {
+			return errors.New("NETWORK_RECORDING_BOUNDARY_STAGE_INVALID")
+		}
+		for _, guard := range extraDocs {
+			if !guard.ReadOnly || guard.Value != nil || guard.CreateOnly || guard.Delete {
+				return errors.New("NETWORK_RECORDING_BOUNDARY_GUARD_INVALID")
+			}
+		}
+		job.recordingBoundary.ProofEvidenceID = job.prepared[0].item.EvidenceID
+	}
 	metadataBytes, err := stageMetadataBudget(extraDocs, extraEvents)
 	if err != nil {
 		return err
@@ -102,7 +113,7 @@ func (p *publisher) prepare(job *publicationJob) (result error) {
 	if err = p.grow(job, actualBytes+metadataBytes+driverBytes); err != nil {
 		return err
 	}
-	job.commit = store.EvidenceCommit{InitialFlow: job.initialFlow, Guard: store.EvidenceGuard{Workspace: job.workspace, QuotaBytes: &limits.Quota}}
+	job.commit = store.EvidenceCommit{InitialFlow: job.initialFlow, RecordingBoundary: job.recordingBoundary, Guard: store.EvidenceGuard{Workspace: job.workspace, QuotaBytes: &limits.Quota}}
 	job.commit.Docs = append(job.commit.Docs, store.Doc{Kind: "workspace", ID: job.workspace, Workspace: job.workspace, Expected: &job.revision, ReadOnly: true})
 	for _, value := range job.prepared {
 		job.commit.Objects = append(job.commit.Objects, store.EvidenceObject{Hash: value.item.Hash, Data: value.data})
@@ -273,7 +284,7 @@ func (p *publisher) commitJobs(jobs []*publicationJob) {
 			}
 		} else {
 			for i, index := range indices {
-				jobs[index].err, jobs[index].resultFlowStart = results[i].Err, results[i].FlowStart
+				jobs[index].err, jobs[index].resultFlowStart, jobs[index].resultRecordingBoundary = results[i].Err, results[i].FlowStart, results[i].RecordingBoundary
 			}
 		}
 	}

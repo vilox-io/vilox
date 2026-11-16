@@ -835,7 +835,8 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 		}
 		n.forward(l, c, out, in)
 	})
-	retirement := n.serveTunnelHTTP(c, tunnelCtx, conn, handler, useH2)
+	httpContext := context.WithValue(tunnelCtx, tunnelHTTPInputOwnerKey{}, tunnelHTTPInputOwner{domainID: tunnelID})
+	retirement := n.serveTunnelHTTP(c, httpContext, conn, handler, useH2)
 	httpFacts, marshalErr := json.Marshal(retirement.facts())
 	publicationErr := marshalErr
 	if publicationErr == nil {

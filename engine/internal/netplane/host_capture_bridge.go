@@ -275,7 +275,10 @@ func (n *Netplane) hostCaptureRequestAdmissionLocked(l *listener, source capture
 	if _, err := n.DB.GetInWorkspace(context.Background(), "host_capture", source.Owner.CaptureID, s.WorkspaceID, &r); err != nil {
 		return err
 	}
-	if r.ID != source.Owner.CaptureID || r.WorkspaceID != s.WorkspaceID || r.SessionID != s.SessionID || r.DeviceID != s.DeviceID || r.ScopeHash != s.Capture.ScopeHash || r.Configuration.Generation != source.Owner.Generation || r.Configuration.CaptureID != r.ID || r.Configuration.SessionID != s.SessionID || r.SourceOperationID == "" || r.State != "active" || r.Pending != "" || r.Registry.ProviderEpoch == "" {
+	// Checkpoint control keeps the same active source/lease. Requests already
+	// delivered before its marker must still reach their real Flow publisher;
+	// rejecting them while the short writer runs would create a capture gap.
+	if r.ID != source.Owner.CaptureID || r.WorkspaceID != s.WorkspaceID || r.SessionID != s.SessionID || r.DeviceID != s.DeviceID || r.ScopeHash != s.Capture.ScopeHash || r.Configuration.Generation != source.Owner.Generation || r.Configuration.CaptureID != r.ID || r.Configuration.SessionID != s.SessionID || r.SourceOperationID == "" || r.State != "active" || r.Pending != "" && !hostCaptureCheckpointWriter(r.Pending) || r.Registry.ProviderEpoch == "" {
 		return errors.New("HOST_CAPTURE_SOURCE_OWNER_CHANGED")
 	}
 	lease, _, err := n.hostCaptureLease(context.Background(), r)

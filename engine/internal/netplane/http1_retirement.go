@@ -10,6 +10,8 @@ import (
 	"hash"
 	"io"
 	"net/http"
+
+	"dev.vilox/engine/internal/store"
 )
 
 // HTTP/1's bufio reader is private to net/http. Independently parse the exact
@@ -43,6 +45,8 @@ type http1Retirement struct {
 	admitted, returned, aborted, upgraded   int64
 	failure                                 string
 	lastRequestSHA256, upgradeRequestSHA256 string
+	domainID                                string
+	admissionTickets                        []*requestAdmissionTicket
 }
 
 func newHTTP1Retirement(pool *captureMemory, workspace string) *http1Retirement {
@@ -89,7 +93,7 @@ func http1RequestAcknowledgment(r *http.Request, digest io.Writer) error {
 	return nil
 }
 
-func (h *http1Retirement) admittedRequest(r *http.Request) {
+func (h *http1Retirement) admittedRequest(r *http.Request) *http.Request {
 	h.admitted++
 	var writer io.Writer = h.acknowledgments
 	var upgradeHash hash.Hash
@@ -103,6 +107,15 @@ func (h *http1Retirement) admittedRequest(r *http.Request) {
 	if upgradeHash != nil {
 		h.lastRequestSHA256 = hex.EncodeToString(upgradeHash.Sum(nil))
 	}
+	if h.domainID != "" {
+		r = admitRequestPublication(r, h.domainID, uint64(h.admitted))
+		// Prefix retention failure already makes the live inventory unknown;
+		// do not grow an unbounded ticket roster after losing that prefix.
+		if h.failure == "" {
+			h.admissionTickets = append(h.admissionTickets, requestPublicationAdmission(r))
+		}
+	}
+	return r
 }
 
 // Called only after the original protocol reader is joined. The in-memory
@@ -125,18 +138,37 @@ func (h *http1Retirement) prefixFacts() *http1RequestPrefixFacts {
 // Copy under the original owner's lock, parse after releasing that lock. This
 // neither retires the live reader nor releases its original prefix retention.
 type http1CheckpointSnapshot struct {
-	prefix captureBuffer
-	facts  *http1RequestPrefixFacts
+	prefix   captureBuffer
+	facts    *http1RequestPrefixFacts
+	domainID string
+	tickets  []*requestAdmissionTicket
 }
 
 func (h *http1Retirement) checkpointSnapshot() *http1CheckpointSnapshot {
 	s := &http1CheckpointSnapshot{prefix: captureBuffer{pool: h.prefix.pool, workspace: h.prefix.workspace}, facts: h.prefixFacts()}
+	s.domainID = h.domainID
+	s.tickets = append([]*requestAdmissionTicket(nil), h.admissionTickets...)
 	s.facts.Producer = "go_http1_live_request_prefix_v1"
 	if s.facts.RetainedComplete && !s.prefix.append(h.prefix.Bytes()) {
 		s.facts.RetainedComplete = false
 		s.facts.Error = "HTTP1_CHECKPOINT_RETENTION_UNCONFIRMED"
 	}
 	return s
+}
+
+func (s *http1CheckpointSnapshot) admissions() ([]store.NetworkRequestAdmission, []*requestAdmissionTicket, error) {
+	facts := make([]store.NetworkRequestAdmission, 0, len(s.tickets))
+	if s.domainID == "" || int64(len(s.tickets)) != s.facts.AdmittedRequests {
+		return facts, s.tickets, errors.New("HTTP1_CHECKPOINT_ADMISSION_MAPPING_UNCONFIRMED")
+	}
+	for i, ticket := range s.tickets {
+		admission := ticket.facts()
+		if admission.DomainID != s.domainID || admission.Ordinal != uint64(i+1) || admission.FlowID == "" {
+			return facts, s.tickets, errors.New("HTTP1_CHECKPOINT_ADMISSION_MAPPING_UNCONFIRMED")
+		}
+		facts = append(facts, admission)
+	}
+	return facts, s.tickets, nil
 }
 
 func (s *http1CheckpointSnapshot) parse() *http1RequestPrefixFacts {

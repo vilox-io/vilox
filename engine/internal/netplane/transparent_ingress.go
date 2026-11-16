@@ -68,6 +68,8 @@ type transparentIngress struct {
 	tlsRecordBoundaries        bool
 	tlsPreapplicationPublished bool
 	httpRetirement             *tunnelHTTPRetirement
+	liveTLS                    *tlsInputCheckpoint
+	liveHTTP                   *retiringTunnelHTTPConn
 	opaqueLayer                string
 	opaqueTLS                  *opaqueTLSLayer
 	lastDialDestination        string
@@ -75,6 +77,26 @@ type transparentIngress struct {
 	dialFallbackReason         string
 	dialFallbackHost           string
 	dialFallbackSelected       string
+}
+
+func (t *transparentIngress) setLiveTLSOwner(owner *tlsInputCheckpoint) {
+	t.mu.Lock()
+	t.liveTLS = owner
+	t.mu.Unlock()
+}
+
+func (t *transparentIngress) setLiveHTTPOwner(owner *retiringTunnelHTTPConn) {
+	t.mu.Lock()
+	t.liveHTTP = owner
+	t.mu.Unlock()
+}
+
+// Copy pointers under the ingress lock; callers must release it before taking
+// a TLS/parser/ticket lock or waiting for an admission result.
+func (t *transparentIngress) liveInputOwners() (*tlsInputCheckpoint, *retiringTunnelHTTPConn, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.liveTLS, t.liveHTTP, t.closed
 }
 
 func transparentTarget(r *http.Request) (string, netip.AddrPort, error) {

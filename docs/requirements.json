@@ -9896,7 +9896,7 @@
       "historicalSnapshotOnly": true,
       "supersededForCurrentProgressBy": "currentR28Followup"
     },
-    "currentProgressKey": "currentR28Followup",
+    "currentProgressKey": "currentR29Followup",
     "currentR28Followup": {
       "updatedAt": "2026-11-16T04:24:12.836959+00:00",
       "installedRuntimeRemains": "R27 build6d1995aa/source1c844eb9/runtime0504/PID24225; G28 source is not installed",
@@ -9956,8 +9956,85 @@
       "wholeGoalAccepted": false,
       "fullSixAccepted": false,
       "all70BusinessCellsPassed": false,
-      "original70": "R27 projection remains40pass/9fail/20undetermined/1incomplete; no new Bilibili runs this stage"
+      "original70": "R27 projection remains40pass/9fail/20undetermined/1incomplete; no new Bilibili runs this stage",
+      "historicalSnapshotOnly": true,
+      "supersededForCurrentProgressBy": "currentR29Followup"
+    },
+    "currentR29Followup": {
+      "updatedAt": "2026-11-16T05:11:55.087490+00:00",
+      "installedRuntimeRemains": "R27 runtime0504/PID24225 verified through formal engine status; G29 source not installed",
+      "sourceCheckpoint": {
+        "stage": "Stage B original Mac checkpoint operation/journal validation, actual H1 admission-to-initial Flow mapping, guarded typed recording boundary and reference retention implemented; Start/Stop coordinator and coverage consumers pending",
+        "sourceTreeSha256": "d72a36c07a0e739da4494030ef88284e699e8c49ca0de3e9e24f374a37136ecf",
+        "sourceFileCount": 2328,
+        "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G29/stage-b-parent-review.json",
+        "independentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G29/typed-boundary-independent-review.md",
+        "productionGoBuildPassed": true,
+        "runtimeAccepted": false,
+        "remaining": "Actual live/terminal source inventory and native→wire→TLS/parser/ticket cut composition, Start/Stop coordinator, current-knowledge coverage proof, nonempty H2 protocol-owner admission hook, component5000.0.14 packaging and affected runtime acceptance"
+      },
+      "physicalBoundary": "Android真机已按用户最新指令从ANA_AN00换回vivo V2183A，USB正式发现并重新准备接入；Android真机仍只跑Lab/能力验证，禁止Bilibili。Apple Profile/signing blocker已解除，但iPhone原owner未结算。",
+      "iphoneSigning": {
+        "profiles": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G28/iphone-profiles/final/validated-profiles.json",
+        "profileNames": [
+          "Vilox Agent",
+          "Vilox Automation",
+          "Vilox Packet Tunnel",
+          "Vilox Studio"
+        ],
+        "parentSignedArtifactReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G28/iphone-signed-delivery-work/final-profile-signing/parent-signature-review.json",
+        "signingBlockerResolved": true,
+        "newAgentInstalled": false,
+        "vpnRuntimeAccepted": false,
+        "prepareRequest": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G28/iphone-current/signed-agent-prepare.request.json",
+        "prepareStatus": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G28/iphone-current/signed-agent-prepare.status.json",
+        "currentBlocker": "DEVICE_BINDING_MUST_CLOSE_OR_IS_BUSY before preparation; original old proxy restore/input owner remains unresolved. No repeat, migration or fabricated closure."
+      },
+      "androidPhoneLab": {
+        "deviceId": "device_b6fd7ca03bc9b893aeb860320bd8de76",
+        "model": "ANA_AN00",
+        "runId": "run_97481f240e6c5d0222b0d6e88ea3401f",
+        "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G28/android-phone-parent-review.json",
+        "cases": {
+          "pass": 5,
+          "incomplete": 3
+        },
+        "checks": {
+          "pass": 38,
+          "not_run": 18
+        },
+        "nativeInputs": {
+          "settled_ok": 137,
+          "rejected_before_effect": 3
+        },
+        "criticalClosuresClosed": 99,
+        "requiredFixtureClosuresPending": 3,
+        "networkSessionEnded": true,
+        "reverseRouteClosed": true,
+        "bilibiliExecuted": false,
+        "boundary": "Historical ANA_AN00 run remains5pass/3incomplete; user replaced this phone with vivo. No new Bilibili run or assertion/deadline change.",
+        "historicalHardwareRun": true
+      },
+      "harmonyPhone": {
+        "lastCurrentAttempt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r28/harmony-current/blocked-summary.json",
+        "blocker": "Original preparation normal close returned HARMONY_NATIVE_LAUNCHER_STILL_PRESENT; current final native dispose chain investigation pending, no replay/source kill or new preparation."
+      },
+      "wholeGoalAccepted": false,
+      "fullSixAccepted": false,
+      "all70BusinessCellsPassed": false,
+      "original70": "R27 projection remains40pass/9fail/20undetermined/1incomplete; no new Bilibili runs this stage",
+      "currentAndroidPhone": {
+        "deviceId": "device_17672c4d1a1949e618c2bb3f7326f6f0",
+        "model": "V2183A",
+        "preparationId": "prepare_f5c588dea57810aa54feabf55adf8c57",
+        "sessionId": "1906a689640844c7a461bab2d392fb45",
+        "control": "connected",
+        "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G29/vivo-returned/agent-prepare.result.json",
+        "labForms8RunId": "run_6142fad2bbb2caf3fc2ff04b13df9cad",
+        "labForms8Status": "running; no verdict claimed",
+        "bilibiliAllowed": false
+      }
     }
   },
-  "updatedAt": "2026-11-16T04:24:12.836959+00:00"
+  "updatedAt": "2026-11-16T05:11:55.087490+00:00"
 }
