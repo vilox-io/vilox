@@ -84,7 +84,7 @@ func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, 
 		cut.CurrentStatus.BuildIdentity != r.Component.Identity || !cut.CurrentStatus.EntryPresent || cut.CurrentStatus.EntryState != "active" || !cut.CurrentStatus.Enabled || cut.CurrentStatus.Status != 3 {
 		return nil, errors.New("HOST_RECORDING_NATIVE_HELD_RECEIPT_REQUIRED")
 	}
-	binding, err := n.hostCaptureBirthBinding(ctx, &r)
+	binding, err := n.hostCaptureBirthBinding(ctx, hostCaptureLiveReadOwner(&r))
 	if err != nil {
 		return nil, err
 	}
@@ -102,13 +102,13 @@ func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, 
 	if _, err = n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", hostCaptureCheckpointOperationID(&r, cut.CheckpointID, "checkpoint-begin"), r.WorkspaceID, &begin); err != nil {
 		return nil, err
 	}
-	if err = validateHostCaptureCheckpointControl(r, begin); err != nil {
+	if err = validateHostCaptureCheckpointControl(hostCaptureLiveReadOwner(&r), begin); err != nil {
 		return nil, err
 	}
 	if begin.Outcome != "completed" || captureHash(begin) != captureHash(cut.Begin) {
 		return nil, errors.New("HOST_RECORDING_NATIVE_ORIGINAL_BEGIN_CHANGED")
 	}
-	roster, err := n.hostRecordingNativeRoster(ctx, &r, cut)
+	roster, err := n.hostRecordingNativeRoster(ctx, hostCaptureLiveReadOwner(&r), cut)
 	if err != nil {
 		return nil, err
 	}
@@ -116,10 +116,10 @@ func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, 
 	// roster from the raw journal, independently of the cursor's TCP index.
 	proof := cut
 	proof.EvidenceRefs = append([]string(nil), cut.EvidenceRefs...)
-	if err = n.verifyHostCaptureCheckpointHistory(ctx, &r, &proof); err != nil {
+	if err = n.verifyHostCaptureCheckpointHistory(ctx, hostCaptureLiveReadOwner(&r), &proof); err != nil {
 		return nil, err
 	}
-	selected, err := n.hostRecordingNativeSelected(ctx, &r, cut)
+	selected, err := n.hostRecordingNativeSelected(ctx, hostCaptureLiveReadOwner(&r), cut)
 	if err != nil {
 		return nil, err
 	}
@@ -159,15 +159,15 @@ func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, 
 			if refs.Connected.EventID == "" || refs.Closed.EventID == "" || refs.Selected.Sequence >= refs.Connected.Sequence || refs.Connected.Sequence >= refs.Closed.Sequence || refs.Closed.Sequence > cut.HistoryThrough {
 				return nil, errors.New("HOST_RECORDING_NATIVE_ORIGINAL_TERMINAL_REQUIRED")
 			}
-			connected, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, &r, cursor.JournalID, refs.Connected)
+			connected, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, hostCaptureLiveReadOwner(&r), cursor.JournalID, refs.Connected)
 			if err != nil {
 				return nil, err
 			}
-			closed, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, &r, cursor.JournalID, refs.Closed)
+			closed, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, hostCaptureLiveReadOwner(&r), cursor.JournalID, refs.Closed)
 			if err != nil {
 				return nil, err
 			}
-			terminal, err := decodeHostCaptureTCPTerminal(r, *cursor, binding, connectionID, event, connected, closed)
+			terminal, err := decodeHostCaptureTCPTerminal(hostCaptureLiveReadOwner(&r), *cursor, binding, connectionID, event, connected, closed)
 			if err != nil {
 				return nil, err
 			}
@@ -187,7 +187,7 @@ func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, 
 	return result, nil
 }
 
-func (n *Netplane) hostRecordingNativeRoster(ctx context.Context, r *hostCaptureRecord, cut hostCaptureCheckpointReceipt) (map[string]hostCaptureCheckpointSource, error) {
+func (n *Netplane) hostRecordingNativeRoster(ctx context.Context, r hostCaptureReadOwner, cut hostCaptureCheckpointReceipt) (map[string]hostCaptureCheckpointSource, error) {
 	refs, ok := r.SourceCursor.Checkpoints[cut.CheckpointID]
 	if !ok || refs.Started != cut.Started || refs.Sealed != cut.Sealed || refs.Released.EventID != "" || len(refs.SourceReleases) != 0 || len(refs.Roster) != len(cut.Sources) || len(refs.Sources) != len(cut.Sources) {
 		return nil, errors.New("HOST_RECORDING_NATIVE_SEAL_INDEX_CHANGED")
@@ -263,7 +263,7 @@ func (n *Netplane) hostRecordingNativeRoster(ctx context.Context, r *hostCapture
 
 // Enumerate the entire fixed original cursor, not just its active roster or
 // TCP index. Every lifecycle index entry must point to its actual raw row.
-func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r *hostCaptureRecord, cut hostCaptureCheckpointReceipt) (map[string]iossimcapture.Event, error) {
+func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptureReadOwner, cut hostCaptureCheckpointReceipt) (map[string]iossimcapture.Event, error) {
 	if len(r.SourceCursor.TCPConnections) > recordingCheckpointSourceLimit {
 		return nil, errors.New("HOST_RECORDING_NATIVE_SOURCE_INVENTORY_CAPACITY")
 	}
@@ -289,8 +289,8 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r *hostCaptu
 		}
 		for _, event := range events {
 			if event.Sequence != next || event.Data["sessionID"] != r.SessionID || event.Data["captureID"] != r.ID || event.Data["generation"] != r.Configuration.Generation || event.Data["journalID"] != r.SourceCursor.JournalID ||
-				event.Data["registryID"] != r.Registry.RegistryID || event.Data["registryEpoch"] != r.Registry.RegistryEpoch || event.Data["providerEpoch"] != r.Registry.ProviderEpoch || event.Data["buildIdentity"] != r.Component.Identity ||
-				event.Data["configurationHash"] != iossimcapture.ConfigurationIdentity(r.Configuration) || event.Data["checkpointContract"] != iossimcapture.CheckpointContract {
+				event.Data["registryID"] != r.Registry.RegistryID || event.Data["registryEpoch"] != r.Registry.RegistryEpoch || event.Data["providerEpoch"] != r.Registry.ProviderEpoch || event.Data["buildIdentity"] != r.BuildIdentity ||
+				event.Data["configurationHash"] != r.ConfigurationHash || event.Data["checkpointContract"] != iossimcapture.CheckpointContract {
 				return nil, errors.New("HOST_RECORDING_NATIVE_HISTORY_OWNER_CHANGED")
 			}
 			next++

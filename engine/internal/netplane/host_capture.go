@@ -265,7 +265,7 @@ func (n *Netplane) hostCaptureEvents(ctx context.Context, r *hostCaptureRecord, 
 		if name == "flow_selected" || tcp && (name == "ingress_connected" || name == "flow_closed") {
 			if readErr == nil {
 				if !tcp {
-					original, _, err := n.loadHostCaptureSourceEvent(ctx, r.WorkspaceID, r, status.JournalID, event.Sequence, eventID, cursor.Connections[connectionID])
+					original, _, err := n.loadHostCaptureSourceEvent(ctx, r.WorkspaceID, hostCaptureLiveReadOwner(r), status.JournalID, event.Sequence, eventID, cursor.Connections[connectionID])
 					if err != nil {
 						return err
 					}
@@ -282,7 +282,7 @@ func (n *Netplane) hostCaptureEvents(ctx context.Context, r *hostCaptureRecord, 
 				} else if name == "flow_closed" {
 					ref = refs.Closed
 				}
-				original, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, r, status.JournalID, ref)
+				original, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, hostCaptureLiveReadOwner(r), status.JournalID, ref)
 				if err != nil {
 					return err
 				}
@@ -340,7 +340,7 @@ func (n *Netplane) saveHostCaptureCursor(ctx context.Context, r *hostCaptureReco
 		}
 		doc.Expected = &revision
 	}
-	birth, err := n.hostCaptureBirthBinding(ctx, r)
+	birth, err := n.hostCaptureBirthBinding(ctx, hostCaptureLiveReadOwner(r))
 	if err != nil {
 		return err
 	}
@@ -401,7 +401,7 @@ func (n *Netplane) saveHostCaptureCursor(ctx context.Context, r *hostCaptureReco
 
 // The producer's immutable birth is recorded before dispatch. Later rule heads
 // add associations but cannot relabel this journal or its original gaps.
-func (n *Netplane) hostCaptureBirthBinding(ctx context.Context, r *hostCaptureRecord) (contracts.Binding, error) {
+func (n *Netplane) hostCaptureBirthBinding(ctx context.Context, r hostCaptureReadOwner) (contracts.Binding, error) {
 	rows, err := n.DB.NetworkSourceBindings(ctx, r.WorkspaceID, captureRootSourceID(r.ID, r.Configuration.Generation))
 	if err != nil {
 		return contracts.Binding{}, err

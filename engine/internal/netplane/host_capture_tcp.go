@@ -173,22 +173,22 @@ func (n *Netplane) hostCaptureTCPTerminalForBinding(ctx context.Context, workspa
 	if refs.Selected.Sequence >= refs.Connected.Sequence || refs.Connected.Sequence >= refs.Closed.Sequence || refs.Closed.Sequence > cursor.After {
 		return nil, errors.New("HOST_CAPTURE_TCP_TERMINAL_ORDER_INVALID")
 	}
-	selected, err := n.loadHostCaptureTCPEvent(ctx, workspace, &record, cursor.JournalID, refs.Selected)
+	selected, err := n.loadHostCaptureTCPEvent(ctx, workspace, hostCaptureLiveReadOwner(&record), cursor.JournalID, refs.Selected)
 	if err != nil {
 		return nil, err
 	}
-	connected, err := n.loadHostCaptureTCPEvent(ctx, workspace, &record, cursor.JournalID, refs.Connected)
+	connected, err := n.loadHostCaptureTCPEvent(ctx, workspace, hostCaptureLiveReadOwner(&record), cursor.JournalID, refs.Connected)
 	if err != nil {
 		return nil, err
 	}
-	closed, err := n.loadHostCaptureTCPEvent(ctx, workspace, &record, cursor.JournalID, refs.Closed)
+	closed, err := n.loadHostCaptureTCPEvent(ctx, workspace, hostCaptureLiveReadOwner(&record), cursor.JournalID, refs.Closed)
 	if err != nil {
 		return nil, err
 	}
-	return decodeHostCaptureTCPTerminal(record, cursor, binding, connectionID, selected, connected, closed)
+	return decodeHostCaptureTCPTerminal(hostCaptureLiveReadOwner(&record), cursor, binding, connectionID, selected, connected, closed)
 }
 
-func (n *Netplane) loadHostCaptureTCPEvent(ctx context.Context, workspace string, record *hostCaptureRecord, journalID string, ref hostCaptureTCPEventRef) (iossimcapture.Event, error) {
+func (n *Netplane) loadHostCaptureTCPEvent(ctx context.Context, workspace string, record hostCaptureReadOwner, journalID string, ref hostCaptureTCPEventRef) (iossimcapture.Event, error) {
 	if !validLowerSHA256(ref.SHA256) || !validLowerSHA256(ref.EventSHA256) {
 		return iossimcapture.Event{}, errors.New("HOST_CAPTURE_TCP_EVENT_REFERENCE_CHANGED")
 	}
@@ -209,7 +209,7 @@ func (n *Netplane) loadHostCaptureTCPEvent(ctx context.Context, workspace string
 
 // One evidence object owns the exact native event array from a provider page.
 // A reference selects its unique original sequence, never an inferred outcome.
-func (n *Netplane) loadHostCaptureSourceEvent(ctx context.Context, workspace string, record *hostCaptureRecord, journalID string, sequence uint64, eventID, evidenceID string) (iossimcapture.Event, contracts.EvidenceItem, error) {
+func (n *Netplane) loadHostCaptureSourceEvent(ctx context.Context, workspace string, record hostCaptureReadOwner, journalID string, sequence uint64, eventID, evidenceID string) (iossimcapture.Event, contracts.EvidenceItem, error) {
 	var event iossimcapture.Event
 	if eventID != fmt.Sprintf("%s:%s:%s:%d", record.ID, record.Configuration.Generation, journalID, sequence) || evidenceID == "" {
 		return event, contracts.EvidenceItem{}, errors.New("HOST_CAPTURE_EVENT_REFERENCE_CHANGED")
@@ -242,8 +242,8 @@ func (n *Netplane) loadHostCaptureSourceEvent(ctx context.Context, workspace str
 	if !found || event.Data["captureID"] != record.ID || event.Data["sessionID"] != record.SessionID ||
 		event.Data["generation"] != record.Configuration.Generation || event.Data["journalID"] != journalID ||
 		event.Data["registryID"] != record.Registry.RegistryID || event.Data["registryEpoch"] != record.Registry.RegistryEpoch ||
-		event.Data["providerEpoch"] != record.Registry.ProviderEpoch || event.Data["buildIdentity"] != record.Component.Identity ||
-		event.Data["configurationHash"] != iossimcapture.ConfigurationIdentity(record.Configuration) {
+		event.Data["providerEpoch"] != record.Registry.ProviderEpoch || event.Data["buildIdentity"] != record.BuildIdentity ||
+		event.Data["configurationHash"] != record.ConfigurationHash {
 		return event, item, errors.New("HOST_CAPTURE_EVENT_EVIDENCE_INVALID")
 	}
 	var stored iossimcapture.Event
@@ -256,14 +256,14 @@ func (n *Netplane) loadHostCaptureSourceEvent(ctx context.Context, workspace str
 	return event, item, nil
 }
 
-func decodeHostCaptureTCPTerminal(record hostCaptureRecord, cursor hostCaptureSourceCursor, binding contracts.Binding, connectionID string, selected, connected, closed iossimcapture.Event) (*hostCaptureTCPTerminal, error) {
+func decodeHostCaptureTCPTerminal(record hostCaptureReadOwner, cursor hostCaptureSourceCursor, binding contracts.Binding, connectionID string, selected, connected, closed iossimcapture.Event) (*hostCaptureTCPTerminal, error) {
 	common := func(event iossimcapture.Event, name string) error {
 		if event.Data["event"] != name || event.Data["connectionID"] != connectionID ||
 			event.Data["sessionID"] != record.SessionID || event.Data["captureID"] != record.ID ||
 			event.Data["generation"] != record.Configuration.Generation || event.Data["journalID"] != cursor.JournalID ||
 			event.Data["registryID"] != record.Registry.RegistryID || event.Data["registryEpoch"] != record.Registry.RegistryEpoch ||
 			event.Data["providerEpoch"] != record.Registry.ProviderEpoch ||
-			event.Data["configurationHash"] != iossimcapture.ConfigurationIdentity(record.Configuration) ||
+			event.Data["configurationHash"] != record.ConfigurationHash ||
 			event.Data["tcpTerminalContract"] != hostCaptureTCPTerminalContract {
 			return errors.New("HOST_CAPTURE_TCP_TERMINAL_IDENTITY_INVALID")
 		}
@@ -279,7 +279,7 @@ func decodeHostCaptureTCPTerminal(record hostCaptureRecord, cursor hostCaptureSo
 		return nil, err
 	}
 	buildIdentity, ok := hostCaptureString(selected.Data, "buildIdentity")
-	if !ok || buildIdentity == "" || buildIdentity != record.Component.Identity {
+	if !ok || buildIdentity == "" || buildIdentity != record.BuildIdentity {
 		return nil, errors.New("HOST_CAPTURE_TCP_BUILD_IDENTITY_MISSING")
 	}
 	if cursor.BuildIdentity == "" || cursor.BuildIdentity != buildIdentity {

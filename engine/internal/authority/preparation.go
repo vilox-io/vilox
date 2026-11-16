@@ -162,11 +162,22 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 		}
 		var result providers.PreparationResult
 		var effectErr error
-		if record.Steps[index].Kind == "native_session" {
-			result, effectErr = a.alignPreparation(bound, record)
-		} else {
-			result, effectErr = adapter.ExecutePreparation(bound, snapshot, index)
+		effectCtx, finishEffect := bound, func() {}
+		if record.Steps[index].Kind == "install_agent" {
+			started, err := time.Parse(time.RFC3339Nano, record.Steps[index].StartedAt)
+			if err != nil {
+				return record, err
+			}
+			// Agent deployment owns the same installation budget as ordinary
+			// App deployment, measured from its durable dispatch admission.
+			effectCtx, finishEffect = context.WithDeadline(bound, started.Add(appInstallTimeout))
 		}
+		if record.Steps[index].Kind == "native_session" {
+			result, effectErr = a.alignPreparation(effectCtx, record)
+		} else {
+			result, effectErr = adapter.ExecutePreparation(effectCtx, snapshot, index)
+		}
+		finishEffect()
 		// Receipt writes use a bounded independent context, so cancellation cannot discard an actual late effect.
 		persist, done := context.WithTimeout(context.WithoutCancel(bound), 5*time.Second)
 		lock.Lock()

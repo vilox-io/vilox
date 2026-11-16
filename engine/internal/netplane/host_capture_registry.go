@@ -337,7 +337,7 @@ func (n *Netplane) completeHostCaptureOperation(ctx context.Context, r *hostCapt
 		}
 		r.State = "removed"
 	case "checkpoint-begin", "checkpoint-cancel", "checkpoint-release":
-		if err := validateHostCaptureCheckpointResult(*r, *request, status); err != nil {
+		if err := validateHostCaptureCheckpointResult(hostCaptureLiveReadOwner(r), *request, status); err != nil {
 			return err
 		}
 		if r.State != "active" {

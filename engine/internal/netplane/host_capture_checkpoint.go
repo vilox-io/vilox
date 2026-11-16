@@ -53,7 +53,7 @@ func (n *Netplane) hostCaptureCheckpointOperationDoc(ctx context.Context, r *hos
 	if err != nil {
 		return store.Doc{}, err
 	}
-	if err = validateHostCaptureCheckpointControl(*r, receipt); err != nil {
+	if err = validateHostCaptureCheckpointControl(hostCaptureLiveReadOwner(r), receipt); err != nil {
 		return store.Doc{}, err
 	}
 	if receipt.Operation.ID != r.ConfigureOperation.ID || captureHash(receipt.Request) != captureHash(*request) || receipt.Outcome != "pending" {
@@ -82,13 +82,13 @@ func (n *Netplane) hostCaptureCheckpointOperationDoc(ctx context.Context, r *hos
 	return store.Doc{Kind: "host_capture_checkpoint_operation", ID: id, Workspace: r.WorkspaceID, Value: receipt, Expected: &revision}, nil
 }
 
-func validateHostCaptureCheckpointControl(r hostCaptureRecord, receipt hostCaptureCheckpointControlReceipt) error {
+func validateHostCaptureCheckpointControl(r hostCaptureReadOwner, receipt hostCaptureCheckpointControlReceipt) error {
 	request, operation := receipt.Request, receipt.Operation
 	if receipt.WorkspaceID != r.WorkspaceID || receipt.CaptureID != r.ID || receipt.SessionID != r.SessionID || receipt.DeviceID != r.DeviceID || receipt.Generation != r.Configuration.Generation ||
-		receipt.SourceOperationID != r.SourceOperationID || receipt.SourceCursorID != hostCaptureCursorID(&r) || !hostCaptureCheckpointWriter(request.Action) || request.Checkpoint == nil ||
-		request.SessionID != r.SessionID || request.CaptureID != r.ID || request.Generation != r.Configuration.Generation || request.ConfigurationHash != iossimcapture.ConfigurationIdentity(r.Configuration) ||
+		receipt.SourceOperationID != r.SourceOperationID || receipt.SourceCursorID != r.cursorID() || !hostCaptureCheckpointWriter(request.Action) || request.Checkpoint == nil ||
+		request.SessionID != r.SessionID || request.CaptureID != r.ID || request.Generation != r.Configuration.Generation || request.ConfigurationHash != r.ConfigurationHash ||
 		request.Registry.RegistryID != r.Registry.RegistryID || request.Registry.RegistryEpoch != r.Registry.RegistryEpoch || request.Registry.ProviderEpoch != r.Registry.ProviderEpoch ||
-		operation.ID != request.OperationID || operation.Action != request.Action || operation.Registry != request.Registry || operation.ConfigurationHash != captureHash(request) || operation.BuildIdentity != r.Component.Identity ||
+		operation.ID != request.OperationID || operation.Action != request.Action || operation.Registry != request.Registry || operation.ConfigurationHash != captureHash(request) || operation.BuildIdentity != r.BuildIdentity ||
 		operation.SessionID != r.SessionID || operation.CaptureID != r.ID || operation.Generation != r.Configuration.Generation || r.SourceCursor == nil || request.JournalID == "" || request.JournalID != r.SourceCursor.JournalID {
 		return errors.New("HOST_CAPTURE_CHECKPOINT_OPERATION_OWNER_CHANGED")
 	}
@@ -131,7 +131,7 @@ func (n *Netplane) hostCaptureCheckpointRecordLocked(ctx context.Context, s Sess
 	if r.State != "active" || lease.State != "active" || r.SourceRetirement != nil || r.SourceOperationID == "" || r.SourceCursor == nil || r.SourceCursor.JournalID == "" || !n.hostCaptureBridgeAdmitted(r) {
 		return r, errors.New("HOST_CAPTURE_CHECKPOINT_ACTIVE_SOURCE_REQUIRED")
 	}
-	if _, err = n.hostCaptureBirthBinding(ctx, &r); err != nil {
+	if _, err = n.hostCaptureBirthBinding(ctx, hostCaptureLiveReadOwner(&r)); err != nil {
 		return r, err
 	}
 	return r, nil
@@ -158,7 +158,7 @@ func (n *Netplane) operateHostCaptureCheckpoint(ctx context.Context, s Session, 
 	var original hostCaptureCheckpointControlReceipt
 	_, readErr := n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", id, r.WorkspaceID, &original)
 	if readErr == nil {
-		if err = validateHostCaptureCheckpointControl(r, original); err != nil {
+		if err = validateHostCaptureCheckpointControl(hostCaptureLiveReadOwner(&r), original); err != nil {
 			return original, err
 		}
 		if captureHash(original.Request.Checkpoint) != captureHash(checkpoint) {
@@ -193,7 +193,7 @@ func (n *Netplane) operateHostCaptureCheckpoint(ctx context.Context, s Session, 
 		if _, err = n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", hostCaptureCheckpointOperationID(&r, checkpoint.CheckpointID, "checkpoint-begin"), r.WorkspaceID, &begin); err != nil {
 			return original, err
 		}
-		if err = validateHostCaptureCheckpointControl(r, begin); err != nil {
+		if err = validateHostCaptureCheckpointControl(hostCaptureLiveReadOwner(&r), begin); err != nil {
 			return original, err
 		}
 		if begin.Outcome != "completed" || begin.Result == nil {
@@ -216,7 +216,7 @@ func (n *Netplane) hostCaptureCheckpointStatus(ctx context.Context, s Session, c
 	if _, err = n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", hostCaptureCheckpointOperationID(&r, checkpointID, "checkpoint-begin"), r.WorkspaceID, &begin); err != nil {
 		return iossimcapture.Status{}, err
 	}
-	if err = validateHostCaptureCheckpointControl(r, begin); err != nil {
+	if err = validateHostCaptureCheckpointControl(hostCaptureLiveReadOwner(&r), begin); err != nil {
 		return iossimcapture.Status{}, err
 	}
 	return n.readHostCaptureCheckpointStatusLocked(ctx, &r, begin)
@@ -325,12 +325,12 @@ func indexHostCaptureCheckpointEvent(cursor *hostCaptureSourceCursor, r *hostCap
 	return nil
 }
 
-func validateHostCaptureCheckpointResult(r hostCaptureRecord, request iossimcapture.RegistryRequest, status iossimcapture.Status) error {
-	if err := hostCaptureStatusOwner(r, status); err != nil {
+func validateHostCaptureCheckpointResult(r hostCaptureReadOwner, request iossimcapture.RegistryRequest, status iossimcapture.Status) error {
+	if err := hostCaptureReadStatusOwner(r, status); err != nil {
 		return err
 	}
 	if request.Checkpoint == nil || status.Checkpoint == nil || status.Checkpoint.Contract != iossimcapture.CheckpointContract || status.Checkpoint.CheckpointID != request.Checkpoint.CheckpointID ||
-		status.OperationID != request.OperationID || status.OperationAction != request.Action || status.OperationState != "completed" || status.BuildIdentity != r.Component.Identity ||
+		status.OperationID != request.OperationID || status.OperationAction != request.Action || status.OperationState != "completed" || status.BuildIdentity != r.BuildIdentity ||
 		!status.EntryPresent || status.EntryState != "active" || !status.Enabled || status.Status != 3 {
 		return errors.New("HOST_CAPTURE_CHECKPOINT_OPERATION_RECEIPT_CHANGED")
 	}
@@ -409,7 +409,7 @@ func checkpointCanonical(value any) ([]byte, error) {
 	return bytes.TrimSuffix(buf.Bytes(), []byte{'\n'}), nil
 }
 
-func (n *Netplane) loadHostCaptureCheckpointEvent(ctx context.Context, r *hostCaptureRecord, ref hostCaptureTCPEventRef, checkpointID, name string) (iossimcapture.Event, error) {
+func (n *Netplane) loadHostCaptureCheckpointEvent(ctx context.Context, r hostCaptureReadOwner, ref hostCaptureTCPEventRef, checkpointID, name string) (iossimcapture.Event, error) {
 	if ref.EventID == "" || !validLowerSHA256(ref.SHA256) || !validLowerSHA256(ref.EventSHA256) {
 		return iossimcapture.Event{}, errors.New("HOST_CAPTURE_CHECKPOINT_REFERENCE_MISSING")
 	}
@@ -486,7 +486,7 @@ func checkpointSourceDescriptor(event iossimcapture.Event) (map[string]any, erro
 	return value, nil
 }
 
-func (n *Netplane) decodeHostCaptureCheckpointSource(ctx context.Context, r *hostCaptureRecord, checkpointID string, cut, marker uint64, markerRef, settledRef hostCaptureTCPEventRef, index uint64) (hostCaptureCheckpointSource, map[string]any, error) {
+func (n *Netplane) decodeHostCaptureCheckpointSource(ctx context.Context, r hostCaptureReadOwner, checkpointID string, cut, marker uint64, markerRef, settledRef hostCaptureTCPEventRef, index uint64) (hostCaptureCheckpointSource, map[string]any, error) {
 	var source hostCaptureCheckpointSource
 	settled, err := n.loadHostCaptureCheckpointEvent(ctx, r, settledRef, checkpointID, "checkpoint_source")
 	if err != nil {
@@ -589,7 +589,7 @@ func (n *Netplane) decodeHostCaptureCheckpointSource(ctx context.Context, r *hos
 
 // verifyHostCaptureCheckpointHistory proves the exact original page chain and
 // operation observations, not that terminal sources contain no unknown traffic.
-func (n *Netplane) verifyHostCaptureCheckpointHistory(ctx context.Context, r *hostCaptureRecord, receipt *hostCaptureCheckpointReceipt) error {
+func (n *Netplane) verifyHostCaptureCheckpointHistory(ctx context.Context, r hostCaptureReadOwner, receipt *hostCaptureCheckpointReceipt) error {
 	sources := map[string]hostCaptureCheckpointSource{}
 	for _, source := range receipt.Sources {
 		sources[source.ConnectionID] = source
@@ -621,8 +621,8 @@ func (n *Netplane) verifyHostCaptureCheckpointHistory(ctx context.Context, r *ho
 		receipt.EvidenceRefs = append(receipt.EvidenceRefs, ref.EvidenceID)
 		for _, event := range events {
 			if event.Sequence != next || event.Data["sessionID"] != r.SessionID || event.Data["captureID"] != r.ID || event.Data["generation"] != r.Configuration.Generation || event.Data["journalID"] != r.SourceCursor.JournalID ||
-				event.Data["registryID"] != r.Registry.RegistryID || event.Data["registryEpoch"] != r.Registry.RegistryEpoch || event.Data["providerEpoch"] != r.Registry.ProviderEpoch || event.Data["buildIdentity"] != r.Component.Identity ||
-				event.Data["configurationHash"] != iossimcapture.ConfigurationIdentity(r.Configuration) || event.Data["checkpointContract"] != iossimcapture.CheckpointContract {
+				event.Data["registryID"] != r.Registry.RegistryID || event.Data["registryEpoch"] != r.Registry.RegistryEpoch || event.Data["providerEpoch"] != r.Registry.ProviderEpoch || event.Data["buildIdentity"] != r.BuildIdentity ||
+				event.Data["configurationHash"] != r.ConfigurationHash || event.Data["checkpointContract"] != iossimcapture.CheckpointContract {
 				return errors.New("HOST_CAPTURE_CHECKPOINT_HISTORY_OWNER_CHANGED")
 			}
 			next++
@@ -761,7 +761,7 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 	if _, err = n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", hostCaptureCheckpointOperationID(&r, checkpointID, "checkpoint-begin"), r.WorkspaceID, &begin); err != nil {
 		return receipt, err
 	}
-	if err = validateHostCaptureCheckpointControl(r, begin); err != nil {
+	if err = validateHostCaptureCheckpointControl(hostCaptureLiveReadOwner(&r), begin); err != nil {
 		return receipt, err
 	}
 	if begin.Outcome != "completed" || begin.Result == nil {
@@ -787,11 +787,11 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 	if !ok || refs.Started.EventID == "" || refs.Sealed.EventID == "" || refs.Sealed.Sequence > r.SourceCursor.After {
 		return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_SEAL_EVIDENCE_MISSING")
 	}
-	started, err := n.loadHostCaptureCheckpointEvent(ctx, &r, refs.Started, checkpointID, "checkpoint_started")
+	started, err := n.loadHostCaptureCheckpointEvent(ctx, hostCaptureLiveReadOwner(&r), refs.Started, checkpointID, "checkpoint_started")
 	if err != nil {
 		return receipt, err
 	}
-	sealed, err := n.loadHostCaptureCheckpointEvent(ctx, &r, refs.Sealed, checkpointID, "checkpoint_sealed")
+	sealed, err := n.loadHostCaptureCheckpointEvent(ctx, hostCaptureLiveReadOwner(&r), refs.Sealed, checkpointID, "checkpoint_sealed")
 	if err != nil {
 		return receipt, err
 	}
@@ -830,7 +830,7 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 		begin.Result.Checkpoint.CutEpoch != receipt.CutEpoch || begin.Result.Checkpoint.NextEpoch != receipt.NextEpoch || begin.Result.Checkpoint.MarkerOrdinal != receipt.MarkerOrdinal || begin.Result.Checkpoint.DeadlineMonotonicNanos != receipt.DeadlineMonotonicNanos {
 		return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_SEALED_FRONTIER_CHANGED")
 	}
-	birth, err := n.hostCaptureBirthBinding(ctx, &r)
+	birth, err := n.hostCaptureBirthBinding(ctx, hostCaptureLiveReadOwner(&r))
 	if err != nil {
 		return receipt, err
 	}
@@ -851,7 +851,7 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 		if markers[i].Sequence <= refs.Started.Sequence || markers[i].Sequence >= settled[i].Sequence || settled[i].Sequence >= refs.Sealed.Sequence {
 			return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_SOURCE_ORDER_CHANGED")
 		}
-		source, descriptor, err := n.decodeHostCaptureCheckpointSource(ctx, &r, checkpointID, receipt.CutEpoch, receipt.MarkerOrdinal, markers[i], settled[i], uint64(i))
+		source, descriptor, err := n.decodeHostCaptureCheckpointSource(ctx, hostCaptureLiveReadOwner(&r), checkpointID, receipt.CutEpoch, receipt.MarkerOrdinal, markers[i], settled[i], uint64(i))
 		if err != nil {
 			return receipt, err
 		}
@@ -885,7 +885,7 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 	if sealed.Data["rosterSha256"] != receipt.RosterSHA256 || native.RosterSHA256 != receipt.RosterSHA256 || sealed.Data["producerReceiptSha256"] != receipt.ProducerReceiptSHA256 || native.ProducerReceiptSHA256 != receipt.ProducerReceiptSHA256 {
 		return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_SEAL_HASH_CHANGED")
 	}
-	if err = n.verifyHostCaptureCheckpointHistory(ctx, &r, &receipt); err != nil {
+	if err = n.verifyHostCaptureCheckpointHistory(ctx, hostCaptureLiveReadOwner(&r), &receipt); err != nil {
 		return receipt, err
 	}
 	receipt.ReleaseState = native.ReleaseState
@@ -899,7 +899,7 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 		}
 		releasedSources := map[string]bool{}
 		for _, ref := range refs.SourceReleases {
-			event, err := n.loadHostCaptureCheckpointEvent(ctx, &r, ref, checkpointID, "checkpoint_source_released")
+			event, err := n.loadHostCaptureCheckpointEvent(ctx, hostCaptureLiveReadOwner(&r), ref, checkpointID, "checkpoint_source_released")
 			if err != nil {
 				return receipt, err
 			}
@@ -923,7 +923,7 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 		if len(releasedSources) != len(receipt.Sources) {
 			return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_SOURCE_RELEASE_MISSING")
 		}
-		released, err := n.loadHostCaptureCheckpointEvent(ctx, &r, refs.Released, checkpointID, "checkpoint_released")
+		released, err := n.loadHostCaptureCheckpointEvent(ctx, hostCaptureLiveReadOwner(&r), refs.Released, checkpointID, "checkpoint_released")
 		if err != nil {
 			return receipt, err
 		}
@@ -942,7 +942,7 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 		if _, err = n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", hostCaptureCheckpointOperationID(&r, checkpointID, "checkpoint-release"), r.WorkspaceID, &control); err != nil {
 			return receipt, err
 		}
-		if err = validateHostCaptureCheckpointControl(r, control); err != nil {
+		if err = validateHostCaptureCheckpointControl(hostCaptureLiveReadOwner(&r), control); err != nil {
 			return receipt, err
 		}
 		if control.Outcome != "completed" || control.Request.Checkpoint.Expected == nil || control.Request.Checkpoint.Expected.CutEpoch != receipt.CutEpoch || control.Request.Checkpoint.Expected.RosterSHA256 != receipt.RosterSHA256 || control.Request.Checkpoint.Expected.ProducerReceiptSHA256 != receipt.ProducerReceiptSHA256 || control.Request.Checkpoint.HostCommitReceiptSHA256 != native.HostCommitReceiptSHA256 {

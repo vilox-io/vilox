@@ -37,7 +37,33 @@ def read(bundle):
 
 def actual_entitlements(bundle):
     result = subprocess.run(['codesign', '-d', '--entitlements', ':-', str(bundle)], capture_output=True, check=True)
-    return plistlib.loads(result.stdout)
+    return plistlib.loads(result.stdout) if result.stdout.strip() else {}
+
+def code_type(bundle, expected):
+    executable = bundle / read(bundle)['CFBundleExecutable']
+    headers = subprocess.run(['xcrun', 'otool', '-hv', str(executable)],
+                             capture_output=True, text=True, check=True).stdout
+    types = {line.split()[4] for line in headers.splitlines() if line.startswith('MH_MAGIC')}
+    if types != {expected}:
+        raise SystemExit('XCTest wrapper/loadable bundle Mach-O role differs: ' + str(bundle))
+
+def test_code(bundle):
+    test = bundle / 'PlugIns' / 'ViloxAutomation.xctest'
+    if read(test).get('CFBundleIdentifier') != 'dev.vilox.automation':
+        raise SystemExit('XCTest loadable bundle identity differs')
+    code_type(test, 'BUNDLE')
+    if (test / 'embedded.mobileprovision').exists():
+        raise SystemExit('XCTest loadable code must not carry a process provisioning profile')
+    return test
+
+def sign_test_code(bundle, identity):
+    # The Runner process owns App Group access. Its loaded MH_BUNDLE receives
+    # a code signature from the same identity, without process entitlements.
+    test = test_code(bundle)
+    subprocess.run(['codesign', '--force', '--sign', identity, '--timestamp=none', str(test)],
+                   check=True, capture_output=True)
+    if actual_entitlements(test):
+        raise SystemExit('XCTest loadable code must not claim process entitlements')
 
 def profile(path):
     result = subprocess.run(['security', 'cms', '-D', '-i', str(path)], capture_output=True, check=True)
@@ -55,6 +81,8 @@ def profile(path):
 
 def checked(bundle):
     info = read(bundle)
+    code_type(bundle, 'EXECUTE')
+    test = test_code(bundle)
     if (info.get('CFBundleIdentifier') != RUNNER_ID or info.get('CFBundleDisplayName') != DISPLAY_NAME
             or info.get('CFBundleName') != DISPLAY_NAME):
         raise SystemExit('Runner product identity/display name does not identify the automation component')
@@ -62,6 +90,8 @@ def checked(bundle):
         raise SystemExit('Runner execution component is missing its compiled icon')
     if list(bundle.glob('PlugIns/*.appex')):
         raise SystemExit('A VPN extension belongs in the authored Agent app, never the XCTest wrapper')
+    if not unsigned and actual_entitlements(test):
+        raise SystemExit('XCTest loadable code must not claim process entitlements')
     if simulator_adhoc:
         if info.get('CFBundleSupportedPlatforms') != ['iPhoneSimulator'] or info.get('DTPlatformName') != 'iphonesimulator':
             raise SystemExit('Simulator ad-hoc branding cannot sign an iPhoneOS product')
@@ -74,6 +104,10 @@ def checked(bundle):
                                    capture_output=True, text=True, check=True)
         if 'Signature=adhoc' not in signature.stderr or (bundle / 'embedded.mobileprovision').exists():
             raise SystemExit('Simulator Runner must have a complete ad-hoc signature without a phone profile')
+        test_signature = subprocess.run(['codesign', '-dvv', str(test)],
+                                        capture_output=True, text=True, check=True)
+        if 'Signature=adhoc' not in test_signature.stderr:
+            raise SystemExit('Simulator XCTest loadable code must use the same ad-hoc signing mode')
         if actual_entitlements(bundle).get('com.apple.security.application-groups') != [APP_GROUP]:
             raise SystemExit('Actual simulator Runner executable lacks its exact App Group entitlement')
         subprocess.run(['codesign', '--verify', '--deep', '--strict', str(bundle)], check=True, capture_output=True)
@@ -92,6 +126,10 @@ def checked(bundle):
             leaf = Path(prefix + '0').read_bytes()
             if leaf not in authorized.get('DeveloperCertificates', []):
                 raise SystemExit('Actual Runner signing certificate is not authorized by its embedded profile')
+            test_prefix = str(Path(temporary) / 'test-certificate')
+            subprocess.run(['codesign', '-d', '--extract-certificates=' + test_prefix, str(test)], check=True, capture_output=True)
+            if Path(test_prefix + '0').read_bytes() != leaf:
+                raise SystemExit('XCTest loadable code and Runner must use the same signing certificate')
         subprocess.run(['codesign', '--verify', '--deep', '--strict', str(bundle)], check=True, capture_output=True)
     return info
 
@@ -133,6 +171,7 @@ with tempfile.TemporaryDirectory(prefix='.vilox-runner-brand-', dir=products) as
         if signature.returncode == 0:
             subprocess.run(['codesign', '--remove-signature', str(candidate)], check=True, capture_output=True)
     elif simulator_adhoc:
+        sign_test_code(candidate, '-')
         old = actual_entitlements(runner)
         old['com.apple.security.application-groups'] = [APP_GROUP]
         entitlement_path = staging / 'wrapper.entitlements'
@@ -140,6 +179,7 @@ with tempfile.TemporaryDirectory(prefix='.vilox-runner-brand-', dir=products) as
         subprocess.run(['codesign', '--force', '--sign', '-', '--entitlements', str(entitlement_path),
                         str(candidate)], check=True, capture_output=True)
     else:
+        sign_test_code(candidate, args.signing_identity)
         authorized = profile(Path(args.runner_profile).resolve())
         old = actual_entitlements(runner)
         old['application-identifier'] = authorized['Entitlements']['application-identifier']

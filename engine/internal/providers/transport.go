@@ -316,6 +316,8 @@ var ErrCommandOutputLimit = errors.New("PLATFORM_COMMAND_OUTPUT_LIMIT_EXCEEDED")
 // CommandError retains process diagnostics for scoped internal inspection.
 // Its public text never includes command arguments or process output.
 type CommandError struct {
+	Tool       string
+	Args       []string
 	ExitCode   int
 	Signal     os.Signal
 	ContextErr error
@@ -381,7 +383,10 @@ func Run(ctx context.Context, c Command) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, c.Tool, c.Args...)
+	// Own the argv used by this execution, including when the caller reuses
+	// its command slice after Run returns. Public errors never render it.
+	tool, args := c.Tool, append([]string(nil), c.Args...)
+	cmd := exec.CommandContext(ctx, tool, args...)
 	cmd.Stdin = bytes.NewReader(c.Stdin)
 	var out limitedBuffer
 	out.limit = c.OutputLimit
@@ -397,7 +402,7 @@ func Run(ctx context.Context, c Command) ([]byte, error) {
 		cmd.Env = append(cmd.Env, v)
 	}
 	if e := cmd.Run(); e != nil {
-		failure := &CommandError{ExitCode: -1, ContextErr: ctx.Err(), Stdout: out.data.Bytes(), Stderr: diagnostic.data.Bytes(), OutputComplete: !out.overflow && !diagnostic.overflow, cause: e}
+		failure := &CommandError{Tool: tool, Args: args, ExitCode: -1, ContextErr: ctx.Err(), Stdout: out.data.Bytes(), Stderr: diagnostic.data.Bytes(), OutputComplete: !out.overflow && !diagnostic.overflow, cause: e}
 		if cmd.ProcessState != nil {
 			failure.ExitCode = cmd.ProcessState.ExitCode()
 			if status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
@@ -407,10 +412,10 @@ func Run(ctx context.Context, c Command) ([]byte, error) {
 		return nil, failure
 	}
 	if out.overflow {
-		return nil, &CommandError{ExitCode: 0, Stdout: out.data.Bytes(), Stderr: diagnostic.data.Bytes(), OutputComplete: false, cause: ErrCommandOutputLimit}
+		return nil, &CommandError{Tool: tool, Args: args, ExitCode: 0, Stdout: out.data.Bytes(), Stderr: diagnostic.data.Bytes(), OutputComplete: false, cause: ErrCommandOutputLimit}
 	}
 	if c.RequireEmptyStderr && diagnostic.data.Len() != 0 {
-		return nil, &CommandError{ExitCode: 0, Stdout: out.data.Bytes(), Stderr: diagnostic.data.Bytes(), OutputComplete: !diagnostic.overflow}
+		return nil, &CommandError{Tool: tool, Args: args, ExitCode: 0, Stdout: out.data.Bytes(), Stderr: diagnostic.data.Bytes(), OutputComplete: !diagnostic.overflow}
 	}
 	return out.data.Bytes(), nil
 }

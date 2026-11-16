@@ -343,49 +343,116 @@ func recordingRefsContain(refs, required []string) bool {
 	return true
 }
 
-// Historical verification uses stored operation results and raw journal rows.
-// It neither observes today's held state nor invokes a component/IPC helper.
-func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace string, binding contracts.Binding, prefix recordingHostPrefix, release recordingHostBoundaryRelease, evidenceRefs *[]string, releases *[]func()) (bool, error) {
-	cut, resumed := prefix.Producer, release.Released
-	invalid := errors.New("NETWORK_RECORDING_NATIVE_PREFIX_REFERENCE_INVALID")
-	var r hostCaptureRecord
-	if _, err := n.DB.GetInWorkspace(ctx, "host_capture", cut.CaptureID, workspace, &r); err != nil {
-		return false, err
+// A capture record may already describe a later add operation. Its retained
+// descriptor proves membership only; the successful original control supplies
+// the historical configuration used by the pure journal/receipt validators.
+func (n *Netplane) recordingHistoricalHostOwner(ctx context.Context, workspace string, cut hostCaptureCheckpointReceipt) (hostCaptureReadOwner, error) {
+	var zero hostCaptureReadOwner
+	invalid := errors.New("NETWORK_RECORDING_HISTORICAL_SOURCE_REFERENCE_INVALID")
+	var current struct {
+		ID, WorkspaceID    string
+		ConfigureHistory   []iossimcapture.ConfigureOperation
+		ConfigureOperation *iossimcapture.ConfigureOperation
 	}
-	var cursor hostCaptureSourceCursor
-	if _, err := n.DB.GetInWorkspace(ctx, "host_capture_source_cursor", cut.SourceCursorID, workspace, &cursor); err != nil {
-		return false, err
+	if _, err := n.DB.GetInWorkspace(ctx, "host_capture", cut.CaptureID, workspace, &current); err != nil {
+		return zero, err
 	}
-	r.SourceCursor = &cursor
-	if cut.WorkspaceID != workspace || cut.WorkspaceID != r.WorkspaceID || cut.CaptureID != r.ID || cut.SessionID != binding.SessionID || cut.SessionID != r.SessionID || cut.DeviceID != binding.DeviceID || cut.DeviceID != r.DeviceID || cut.Generation != r.Configuration.Generation || cut.SourceOperationID != r.SourceOperationID || cut.SourceCursorID != hostCaptureCursorID(&r) || cut.JournalID == "" || cut.JournalID != cursor.JournalID || cursor.SessionID != r.SessionID || cursor.CaptureID != r.ID || cursor.Generation != cut.Generation || cut.BuildIdentity != r.Component.Identity || cursor.BuildIdentity != cut.BuildIdentity || (cut.Registry.RegistryID != r.Registry.RegistryID || cut.Registry.RegistryEpoch != r.Registry.RegistryEpoch || cut.Registry.ProviderEpoch != r.Registry.ProviderEpoch || cut.Registry.RegistryRevision > r.Registry.RegistryRevision) || cursor.After < cut.SealSequence || cut.CutEpoch == 0 || cut.NextEpoch != cut.CutEpoch+1 || cut.MarkerOrdinal == 0 || cut.HistoryThrough+1 != cut.Started.Sequence || cut.Started.Sequence >= cut.SealSequence || cut.Sealed.Sequence != cut.SealSequence || cut.ReleaseState != "held" || cut.Released.EventID != "" || len(cut.SourceReleases) != 0 || cut.HostCommitReceiptSHA256 != "" {
-		return false, invalid
+	if current.ID != cut.CaptureID || current.WorkspaceID != workspace || cut.WorkspaceID != workspace {
+		return zero, invalid
 	}
-	birth, err := n.hostCaptureBirthBinding(ctx, &r)
-	if err != nil {
-		return false, err
-	}
-	if birth.BindingID != cut.BindingID || birth.Revision != cut.RulesGeneration {
-		return false, invalid
-	}
-	original := append([]iossimcapture.ConfigureOperation{}, r.ConfigureHistory...)
-	if r.ConfigureOperation != nil {
-		original = append(original, *r.ConfigureOperation)
+	original := append([]iossimcapture.ConfigureOperation{}, current.ConfigureHistory...)
+	if current.ConfigureOperation != nil {
+		original = append(original, *current.ConfigureOperation)
 	}
 	found := 0
 	for _, operation := range original {
 		if operation.ID == cut.SourceOperationID {
 			found++
 			if captureHash(operation) != captureHash(cut.SourceOperation) {
-				return false, invalid
+				return zero, invalid
 			}
 		}
 	}
-	if found != 1 || cut.SourceOperation.Action != "add" || cut.SourceOperation.Process == nil {
+	source := cut.SourceOperation
+	if found != 1 || source.ID == "" || source.Action != "add" || source.Process == nil || source.SessionID != cut.SessionID || source.CaptureID != cut.CaptureID || source.Generation != cut.Generation || source.BuildIdentity != cut.BuildIdentity ||
+		source.Registry.RegistryID != cut.Registry.RegistryID || source.Registry.RegistryEpoch != cut.Registry.RegistryEpoch || source.Registry.ProviderEpoch != "" && source.Registry.ProviderEpoch != cut.Registry.ProviderEpoch || source.Registry.RegistryRevision > cut.Registry.RegistryRevision {
+		return zero, invalid
+	}
+	var begin hostCaptureCheckpointControlReceipt
+	if _, err := n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", cut.SourceCursorID+":"+cut.CheckpointID+":checkpoint-begin", workspace, &begin); err != nil {
+		return zero, err
+	}
+	if begin.Outcome != "completed" || begin.Result == nil || captureHash(begin) != captureHash(cut.Begin) {
+		return zero, errors.New("NETWORK_RECORDING_HISTORICAL_CONFIGURATION_UNCONFIRMED")
+	}
+	configuration := begin.Result.Configuration
+	identity := begin.Request.ConfigurationHash
+	if configuration.SessionID != cut.SessionID || configuration.CaptureID != cut.CaptureID || configuration.Generation != cut.Generation || !validLowerSHA256(identity) || identity != begin.Result.ConfigurationHash || identity != cut.CurrentStatus.ConfigurationHash ||
+		captureHash(configuration) != captureHash(cut.CurrentStatus.Configuration) {
+		return zero, errors.New("NETWORK_RECORDING_HISTORICAL_CONFIGURATION_UNCONFIRMED")
+	}
+	r := hostCaptureReadOwner{ID: cut.CaptureID, WorkspaceID: workspace, SessionID: cut.SessionID, DeviceID: cut.DeviceID,
+		Configuration: configuration, ConfigurationHash: identity, Registry: cut.Registry, BuildIdentity: cut.BuildIdentity, SourceOperationID: cut.SourceOperationID}
+	if cut.SourceCursorID != r.cursorID() {
+		return zero, invalid
+	}
+	var cursor hostCaptureSourceCursor
+	if _, err := n.DB.GetInWorkspace(ctx, "host_capture_source_cursor", cut.SourceCursorID, workspace, &cursor); err != nil {
+		return zero, err
+	}
+	if cursor.SessionID != r.SessionID || cursor.CaptureID != r.ID || cursor.Generation != configuration.Generation || cursor.JournalID != cut.JournalID || cursor.BuildIdentity != cut.BuildIdentity {
+		return zero, invalid
+	}
+	r.SourceCursor, r.LostEvents = &cursor, cursor.LostEvents
+	// The original add descriptor is checked byte-for-byte above. Its opaque
+	// request hash cannot be recreated from the deliberately public config.
+	// Bind the original successful control's configuration hash to the actual
+	// first native journal row under this independently stored source cursor.
+	if !validLowerSHA256(source.ConfigurationHash) || len(cursor.SourcePages) == 0 || cursor.SourcePages[0].First != 1 {
+		return zero, errors.New("NETWORK_RECORDING_HISTORICAL_CONFIGURATION_UNCONFIRMED")
+	}
+	page := cursor.SourcePages[0]
+	eventID := fmt.Sprintf("%s:%s:%s:1", r.ID, r.Configuration.Generation, cursor.JournalID)
+	started, item, err := n.loadHostCaptureSourceEvent(ctx, workspace, r, cursor.JournalID, 1, eventID, page.EvidenceID)
+	if err != nil {
+		return zero, err
+	}
+	if started.Data["event"] != "source_started" || started.Data["checkpointContract"] != iossimcapture.CheckpointContract || item.Hash != page.SHA256 || !slices.Contains(cut.EvidenceRefs, page.EvidenceID) {
+		return zero, errors.New("NETWORK_RECORDING_HISTORICAL_CONFIGURATION_UNCONFIRMED")
+	}
+	if err := validateHostCaptureCheckpointControl(r, begin); err != nil {
+		return zero, err
+	}
+	return r, nil
+}
+
+// Historical verification uses stored operation results and raw journal rows.
+// It neither observes today's held state nor invokes a component/IPC helper.
+func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace string, binding contracts.Binding, prefix recordingHostPrefix, release recordingHostBoundaryRelease, evidenceRefs *[]string, releases *[]func()) (bool, error) {
+	cut, resumed := prefix.Producer, release.Released
+	invalid := errors.New("NETWORK_RECORDING_NATIVE_PREFIX_REFERENCE_INVALID")
+	r, err := n.recordingHistoricalHostOwner(ctx, workspace, cut)
+	if err != nil {
+		return false, err
+	}
+	cursor := *r.SourceCursor
+	if cut.WorkspaceID != workspace || cut.WorkspaceID != r.WorkspaceID || cut.CaptureID != r.ID || cut.SessionID != binding.SessionID || cut.SessionID != r.SessionID || cut.DeviceID != binding.DeviceID || cut.DeviceID != r.DeviceID || cut.Generation != r.Configuration.Generation || cut.SourceOperationID != r.SourceOperationID || cut.SourceCursorID != r.cursorID() || cut.JournalID == "" || cut.JournalID != cursor.JournalID || cursor.SessionID != r.SessionID || cursor.CaptureID != r.ID || cursor.Generation != cut.Generation || cut.BuildIdentity != r.BuildIdentity || cursor.BuildIdentity != cut.BuildIdentity || (cut.Registry.RegistryID != r.Registry.RegistryID || cut.Registry.RegistryEpoch != r.Registry.RegistryEpoch || cut.Registry.ProviderEpoch != r.Registry.ProviderEpoch || cut.Registry.RegistryRevision > r.Registry.RegistryRevision) || cursor.After < cut.SealSequence || cut.CutEpoch == 0 || cut.NextEpoch != cut.CutEpoch+1 || cut.MarkerOrdinal == 0 || cut.HistoryThrough+1 != cut.Started.Sequence || cut.Started.Sequence >= cut.SealSequence || cut.Sealed.Sequence != cut.SealSequence || cut.ReleaseState != "held" || cut.Released.EventID != "" || len(cut.SourceReleases) != 0 || cut.HostCommitReceiptSHA256 != "" {
 		return false, invalid
 	}
+	birth, err := n.hostCaptureBirthBinding(ctx, r)
+	if err != nil {
+		return false, err
+	}
+	if birth.BindingID != cut.BindingID || birth.Revision != cut.RulesGeneration {
+		return false, invalid
+	}
+	registryFollows := func(previous, current iossimcapture.RegistryIdentity) bool {
+		return current.RegistryID == previous.RegistryID && current.RegistryEpoch == previous.RegistryEpoch && current.ProviderEpoch == previous.ProviderEpoch && current.RegistryRevision >= previous.RegistryRevision
+	}
+	var releaseRegistry iossimcapture.RegistryIdentity
 	for _, action := range []string{"checkpoint-begin", "checkpoint-release"} {
 		var control hostCaptureCheckpointControlReceipt
-		if _, err = n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", hostCaptureCheckpointOperationID(&r, cut.CheckpointID, action), r.WorkspaceID, &control); err != nil {
+		if _, err = n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", r.cursorID()+":"+cut.CheckpointID+":"+action, r.WorkspaceID, &control); err != nil {
 			return false, err
 		}
 		if err = validateHostCaptureCheckpointControl(r, control); err != nil {
@@ -403,20 +470,30 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 			if expected == nil || expected.CutEpoch != cut.CutEpoch || expected.RosterSHA256 != cut.RosterSHA256 || expected.ProducerReceiptSHA256 != cut.ProducerReceiptSHA256 || control.Request.Checkpoint.HostCommitReceiptSHA256 != release.BoundarySHA256 || !recordingCheckpointStatusMatches(cut, control.Result.Checkpoint, "released", release.BoundarySHA256) {
 				return false, invalid
 			}
+			if control.Request.Registry != cut.Registry || control.Operation.Registry != cut.Registry || !registryFollows(cut.Registry, cut.CurrentStatus.Registry) || !registryFollows(cut.CurrentStatus.Registry, control.Result.Registry) {
+				return false, invalid
+			}
+			releaseRegistry = control.Result.Registry
 		}
 	}
-	if err = hostCaptureStatusOwner(r, cut.CurrentStatus); err != nil {
+	if err = hostCaptureReadStatusOwner(r, cut.CurrentStatus); err != nil {
 		return false, err
 	}
-	if err = hostCaptureStatusOwner(r, resumed.CurrentStatus); err != nil {
+	if err = hostCaptureReadStatusOwner(r, resumed.CurrentStatus); err != nil {
 		return false, err
 	}
 	if !recordingCheckpointStatusMatches(cut, cut.CurrentStatus.Checkpoint, "held", "") || !recordingCheckpointStatusMatches(cut, resumed.CurrentStatus.Checkpoint, "released", release.BoundarySHA256) || resumed.ReleaseState != "released" || resumed.HostCommitReceiptSHA256 != release.BoundarySHA256 {
 		return false, invalid
 	}
+	if resumed.Registry != releaseRegistry || !registryFollows(releaseRegistry, resumed.CurrentStatus.Registry) {
+		return false, invalid
+	}
 	immutable := resumed
 	immutable.ReleaseState, immutable.HostCommitReceiptSHA256 = cut.ReleaseState, cut.HostCommitReceiptSHA256
 	immutable.Released, immutable.SourceReleases, immutable.EvidenceRefs, immutable.CurrentStatus = cut.Released, cut.SourceReleases, cut.EvidenceRefs, cut.CurrentStatus
+	// The original successful release result witnesses this observation. Its
+	// membership revision may advance while the source checkpoint stays fixed.
+	immutable.Registry.RegistryRevision = cut.Registry.RegistryRevision
 	if captureHash(immutable) != captureHash(cut) {
 		return false, invalid
 	}
@@ -424,11 +501,11 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 	if !ok || refs.Started != cut.Started || refs.Sealed != cut.Sealed || refs.Released != resumed.Released || !reflect.DeepEqual(refs.SourceReleases, resumed.SourceReleases) || len(refs.Roster) != len(cut.Sources) || len(refs.Sources) != len(cut.Sources) {
 		return false, invalid
 	}
-	started, err := n.loadHostCaptureCheckpointEvent(ctx, &r, cut.Started, cut.CheckpointID, "checkpoint_started")
+	started, err := n.loadHostCaptureCheckpointEvent(ctx, r, cut.Started, cut.CheckpointID, "checkpoint_started")
 	if err != nil {
 		return false, err
 	}
-	sealed, err := n.loadHostCaptureCheckpointEvent(ctx, &r, cut.Sealed, cut.CheckpointID, "checkpoint_sealed")
+	sealed, err := n.loadHostCaptureCheckpointEvent(ctx, r, cut.Sealed, cut.CheckpointID, "checkpoint_sealed")
 	if err != nil {
 		return false, err
 	}
@@ -444,7 +521,12 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 	if err != nil || count != uint64(len(cut.Sources)) {
 		return false, invalid
 	}
-	if captureHash(started.Data["budgets"]) != captureHash(cut.Begin.Request.Checkpoint.Budgets) {
+	budgetBytes, err := json.Marshal(started.Data["budgets"])
+	if err != nil {
+		return false, err
+	}
+	var actualBudgets iossimcapture.CheckpointBudgets
+	if contracts.DecodeJSON(budgetBytes, &actualBudgets) != nil || cut.Begin.Request.Checkpoint.Budgets == nil || actualBudgets != *cut.Begin.Request.Checkpoint.Budgets {
 		return false, invalid
 	}
 	markers, settled := append([]hostCaptureTCPEventRef{}, refs.Roster...), append([]hostCaptureTCPEventRef{}, refs.Sources...)
@@ -455,7 +537,7 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 	descriptors := []map[string]any{}
 	var previous uint64
 	for index, expected := range cut.Sources {
-		actual, descriptor, e := n.decodeHostCaptureCheckpointSource(ctx, &r, cut.CheckpointID, cut.CutEpoch, cut.MarkerOrdinal, markers[index], settled[index], uint64(index))
+		actual, descriptor, e := n.decodeHostCaptureCheckpointSource(ctx, r, cut.CheckpointID, cut.CutEpoch, cut.MarkerOrdinal, markers[index], settled[index], uint64(index))
 		if e != nil {
 			return false, e
 		}
@@ -495,7 +577,7 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 	var futureBirths map[string]iossimcapture.Event
 	seenFutureReleases := map[string]bool{}
 	for _, ref := range resumed.SourceReleases {
-		event, e := n.loadHostCaptureCheckpointEvent(ctx, &r, ref, cut.CheckpointID, "checkpoint_source_released")
+		event, e := n.loadHostCaptureCheckpointEvent(ctx, r, ref, cut.CheckpointID, "checkpoint_source_released")
 		if e != nil {
 			return false, e
 		}
@@ -515,7 +597,7 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 		// Their original reservation, rather than a UUID conversion or count,
 		// establishes that they cannot carry this cut's request prefix.
 		if futureBirths == nil {
-			futureBirths, err = n.recordingFutureNativeBirths(ctx, &r, cut, resumed.Released.Sequence, evidenceRefs, releases)
+			futureBirths, err = n.recordingFutureNativeBirths(ctx, r, cut, resumed.Released.Sequence, evidenceRefs, releases)
 			if err != nil {
 				return false, err
 			}
@@ -540,7 +622,7 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 	if len(releasedSources) != len(roster) || resumed.Released.Sequence <= cut.SealSequence {
 		return false, invalid
 	}
-	releasedEvent, err := n.loadHostCaptureCheckpointEvent(ctx, &r, resumed.Released, cut.CheckpointID, "checkpoint_released")
+	releasedEvent, err := n.loadHostCaptureCheckpointEvent(ctx, r, resumed.Released, cut.CheckpointID, "checkpoint_released")
 	if err != nil {
 		return false, err
 	}
@@ -554,7 +636,7 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 	}
 	historical := cut
 	historical.EvidenceRefs = append([]string{}, cut.EvidenceRefs...)
-	if err = n.verifyHostCaptureCheckpointHistory(ctx, &r, &historical); err != nil {
+	if err = n.verifyHostCaptureCheckpointHistory(ctx, r, &historical); err != nil {
 		return false, err
 	}
 	*evidenceRefs = append(*evidenceRefs, historical.EvidenceRefs...)
@@ -565,7 +647,7 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 	if r.LostEvents || cursor.LostEvents {
 		return false, nil
 	}
-	selected, err := n.hostRecordingNativeSelected(ctx, &r, cut)
+	selected, err := n.hostRecordingNativeSelected(ctx, r, cut)
 	if err != nil {
 		return false, err
 	}
@@ -610,11 +692,11 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 			if native.Current != nil || native.Terminal == nil || native.Closed != indexed.Closed || native.Connected.EventID == "" || native.Closed.EventID == "" || native.Selected.Sequence >= native.Connected.Sequence || native.Connected.Sequence >= native.Closed.Sequence || native.Closed.Sequence > cut.HistoryThrough {
 				return false, invalid
 			}
-			connected, e := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, &r, cursor.JournalID, native.Connected)
+			connected, e := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, r, cursor.JournalID, native.Connected)
 			if e != nil {
 				return false, e
 			}
-			closed, e := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, &r, cursor.JournalID, native.Closed)
+			closed, e := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, r, cursor.JournalID, native.Closed)
 			if e != nil {
 				return false, e
 			}
@@ -767,7 +849,7 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 // Extra released gates may belong to positively admitted next-epoch sources,
 // including identity work which has no selected carrier yet. Read the original
 // reservation rows; a release disposition alone supplies no admission scope.
-func (n *Netplane) recordingFutureNativeBirths(ctx context.Context, r *hostCaptureRecord, cut hostCaptureCheckpointReceipt, releasedThrough uint64, refs *[]string, releases *[]func()) (map[string]iossimcapture.Event, error) {
+func (n *Netplane) recordingFutureNativeBirths(ctx context.Context, r hostCaptureReadOwner, cut hostCaptureCheckpointReceipt, releasedThrough uint64, refs *[]string, releases *[]func()) (map[string]iossimcapture.Event, error) {
 	result := map[string]iossimcapture.Event{}
 	for _, page := range r.SourceCursor.SourcePages {
 		if page.Through <= cut.HistoryThrough {

@@ -75,9 +75,9 @@ R27已正式安装；旧vision前置阻断已实际验证消除，原iOS27和定
 
 工作流复核记录：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)。
 
-R27 build6d1995aa/source1c844eb9已父审、正常install/start/cache更新exit0。vision策略旧整树误阻断已被真实变化AX→freshpixels证据验证消除；定位not_found不发送视觉输入。原3补验2fail/1undet保留，独立诊断undet不加原70，完整窗口及主题业务仍未获证明。
+G33已正式安装。三模拟器network8：Android8/8、iOS7pass1undetermined、HarmonyVM7pass1undetermined，原PREFIX_REFERENCE本轮未重现；两项未确定为抓包持有窗口与本地deadline时序错误，G34修复尚未安装。鸿蒙真机G32 core43/network8及G33 protocol5已全部通过，分别保留原报告，不冒称同一包六端全量通过。iPhone当前Agent已实际安装，Runner也安装并启动，但嵌套XCTest遭dyld code signature invalid拒绝，原preparation已resources_closed；新的library/process签名合同修复待交付。vivo原源关闭在admit之前PLATFORM_COMMAND_FAILED，terminationDispatched仍false；G34仅补原命令诊断，尚未证明关闭。三模拟器与鸿蒙本轮测试及helper已正常关闭；全Goal、iPhone VPN与原70仍未全部验收。
 
-当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r27-runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r27-runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r27-studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r27-studio/build-receipt.json)。
+当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r33-runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r33-runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r33-studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/r33-studio/build-receipt.json)。
 
 既有固定性能样本及归因父审保留原构建，本轮未重复性能轮次；功能回归不证明整套提速。迁移和App条件目标修复未降低正确性断言。
 

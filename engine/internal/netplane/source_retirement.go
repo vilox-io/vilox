@@ -1224,7 +1224,27 @@ func (n *Netplane) commitAndroidSourceTermination(ctx context.Context, prep cont
 	facts := proof.Android
 	switch facts.Basis {
 	case "force_stopped":
-		if !r.SourceRetirement.TerminationDispatched || !facts.StopAcknowledged || facts.ProcessStartTicks == "" || facts.VPNNetworkID == "" || facts.VPNInterface == "" {
+		if !r.SourceRetirement.TerminationDispatched || !facts.StopAcknowledged || facts.ProcessStartTicks == "" {
+			return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID")
+		}
+		provider, ok := n.AndroidCapture.config.Adapter.(providers.NetworkCaptureSourceProvider)
+		if !ok {
+			return errors.New("ANDROID_CAPTURE_SOURCE_PROOF_UNAVAILABLE")
+		}
+		identity, err := provider.NetworkCaptureSourceIdentity(prep)
+		if err != nil || identity.PreparationID != proof.PreparationID || identity.DeviceID != proof.DeviceID || identity.Hardware != proof.PlatformIdentityRef || identity.Boot != proof.BootIdentity || identity.UserID != facts.UserID || identity.UID != facts.UID || identity.PID != facts.PID || identity.StartTicks != facts.ProcessStartTicks || identity.ArtifactHash != facts.ArtifactHash || identity.SignerHash != facts.SignerSHA256 {
+			return errors.Join(errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID"), err)
+		}
+		switch facts.VPNStateAtStop {
+		case "active_owned":
+			if facts.KernelTUNAbsent || facts.VPNNetworkID == "" || facts.VPNInterface == "" {
+				return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID")
+			}
+		case "inactive_kernel_absent":
+			if !facts.KernelTUNAbsent || facts.VPNNetworkID != "" || facts.VPNInterface != "" {
+				return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID")
+			}
+		default:
 			return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_INVALID")
 		}
 	case "already_exited":

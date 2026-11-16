@@ -199,6 +199,11 @@ func (p *Provider) confirmNativeLaunchersAbsent(ctx context.Context, r contracts
 	if !uiTestPreparationID.MatchString(r.PreparationID) {
 		return errors.New("HARMONY_NATIVE_LAUNCHER_OWNER_UNCONFIRMED")
 	}
+	return p.confirmNativeCommandsAbsent(ctx, carrier, rows, r.PreparationID, "HARMONY_NATIVE_LAUNCHER_STILL_PRESENT")
+}
+
+// A marker is only an absence fence, never authority to signal a process.
+func (p *Provider) confirmNativeCommandsAbsent(ctx context.Context, carrier contracts.Device, rows map[int]string, marker, presentError string) error {
 	for pid, name := range rows {
 		if name != "aa" && name != "sh" {
 			continue
@@ -219,8 +224,8 @@ func (p *Provider) confirmNativeLaunchersAbsent(ctx context.Context, r contracts
 			continue
 		}
 		for _, arg := range args {
-			if strings.Contains(arg, r.PreparationID) {
-				return errors.New("HARMONY_NATIVE_LAUNCHER_STILL_PRESENT")
+			if strings.Contains(arg, marker) {
+				return errors.New(presentError)
 			}
 		}
 	}

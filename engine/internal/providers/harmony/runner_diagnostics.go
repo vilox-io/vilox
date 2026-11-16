@@ -191,6 +191,37 @@ func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contract
 			}
 		}
 	}
+	// Archive the actual OS retirement records through the existing evidence
+	// checkpoint before private_material removes their original directory.
+	osIntent, intentErr := os.ReadFile(filepath.Join(dir, "os-close-intent.json"))
+	if intentErr == nil {
+		var intent preparationOSCloseIntent
+		if err = contracts.DecodeJSON(osIntent, &intent); err != nil {
+			return result, err
+		}
+		if intent.Owner != owner {
+			return result, errors.New("HARMONY_OS_CLOSE_OWNER_CHANGED")
+		}
+		files, missing := []string{}, []string{}
+		for _, name := range []string{"intent", "dispatch", "stop", "observation"} {
+			filename := "os-close-" + name + ".json"
+			body, readErr := os.ReadFile(filepath.Join(dir, filename))
+			if errors.Is(readErr, os.ErrNotExist) && name != "intent" && name != "observation" {
+				// No ack is an evidence gap, not a fabricated successful command.
+				missing = append(missing, filename)
+				continue
+			}
+			if readErr != nil {
+				return result, readErr
+			}
+			result.Items = append(result.Items, providers.PreparationDiagnostic{Kind: "harmony-os-close-" + name, Bytes: body, Metadata: metadata})
+			files = append(files, filename)
+		}
+		diagnostic["osCloseOperationId"] = intent.OperationID
+		diagnostic["osCloseFiles"], diagnostic["osCloseMissingFiles"] = files, missing
+	} else if !errors.Is(intentErr, os.ErrNotExist) {
+		return result, intentErr
+	}
 	raw, err = json.Marshal(diagnostic)
 	if err != nil {
 		return result, err

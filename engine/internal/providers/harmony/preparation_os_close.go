@@ -1,0 +1,335 @@
+package harmony
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
+	"dev.vilox/engine/internal/providers"
+	"dev.vilox/engine/internal/store"
+)
+
+type preparationOSCloseIntent struct {
+	Owner                runnerDiagnosticOwner              `json:"owner"`
+	OperationID          string                             `json:"operationId"`
+	SourceResourceID     string                             `json:"sourceResourceId"`
+	ConnectionGeneration string                             `json:"connectionGeneration"`
+	OriginalBootIdentity string                             `json:"originalBootIdentity"`
+	OriginalSource       publicUiTestSession                `json:"originalSource"`
+	ObservedSDK          *uiTestProcess                     `json:"observedSdk,omitempty"`
+	Scope                providers.ExecutorReplacementScope `json:"scope"`
+	StopRequired         bool                               `json:"stopRequired"`
+}
+
+type preparationOSCloseDispatch struct {
+	OperationID string `json:"operationId"`
+	State       string `json:"state"`
+	Error       string `json:"error,omitempty"`
+}
+
+type preparationOSCloseObservation struct {
+	IntentHash             string                      `json:"intentHash"`
+	Source                 harmonyReplacementSource    `json:"source"`
+	Stop                   *harmonyReplacementCommand  `json:"stop,omitempty"`
+	StopState              string                      `json:"stopState"`
+	StopError              string                      `json:"stopError,omitempty"`
+	Dispatch               *preparationOSCloseDispatch `json:"dispatch,omitempty"`
+	DispatchReceiptError   string                      `json:"dispatchReceiptError,omitempty"`
+	CommandGateReceipt     string                      `json:"commandGateReceipt"`
+	CommandGateFenced      bool                        `json:"commandGateFenced"`
+	CommandHostInventory   string                      `json:"commandHostInventory"`
+	CommandRemoteInventory string                      `json:"commandRemoteInventory"`
+	CommandProducersClosed bool                        `json:"commandProducersClosed"`
+	ObservedAt             string                      `json:"observedAt"`
+	Error                  string                      `json:"error,omitempty"`
+}
+
+func createPreparationOSCloseIntent(path string, intent preparationOSCloseIntent) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	err = json.NewEncoder(f).Encode(intent)
+	if err == nil {
+		err = f.Sync()
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
+}
+
+// This shares the replacement adapter's OS identities, census and durable
+// command receipts. It does not admit a replacement or uninstall the package.
+func (p *Provider) prepareNativeOSClose(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) (preparationOSCloseIntent, error) {
+	var intent preparationOSCloseIntent
+	saved, exists := r.BindingProof["harmonyPublicSession"]
+	if !exists {
+		return intent, errors.New("HARMONY_OS_CLOSE_ORIGINAL_SOURCE_REQUIRED")
+	}
+	raw, err := json.Marshal(saved)
+	var original publicUiTestSession
+	if err != nil || contracts.DecodeJSON(raw, &original) != nil || original.AppPID < 1 || original.AppStart == "" || original.PID < 1 || original.Start == "" || original.Arguments == "" || original.Token == "" {
+		return intent, errors.New("HARMONY_OS_CLOSE_ORIGINAL_SOURCE_REQUIRED")
+	}
+	boot := providers.BindingString(r, "bootIdentity")
+	if !validBootIdentity(boot) || r.CandidateDevice.BootIdentity != boot {
+		return intent, errors.New("HARMONY_NATIVE_SOURCE_BOOT_UNCONFIRMED")
+	}
+	facts, user, err := p.replacementInstalledIdentity(ctx, carrier)
+	if err != nil {
+		return intent, err
+	}
+	if strconv.Itoa(facts.UID) != original.AppUID {
+		return intent, errors.New("HARMONY_OS_CLOSE_PACKAGE_OWNER_CHANGED")
+	}
+	processes, err := p.replacementPackageProcesses(ctx, carrier, facts.UID)
+	if err != nil {
+		return intent, err
+	}
+	if len(processes) != 0 {
+		matched := false
+		for _, process := range processes {
+			if process.PID == original.AppPID && process.Start == original.AppStart && process.Name == "dev.vilox.mobile" {
+				matched = true
+			}
+		}
+		if !matched {
+			return intent, errors.New("HARMONY_OS_CLOSE_APP_SOURCE_CHANGED")
+		}
+	}
+	sdk, err := p.replacementSDKProcesses(ctx, carrier, facts.UID)
+	if err != nil {
+		return intent, err
+	}
+	for _, process := range sdk {
+		if process.PID != original.PID || process.Start != original.Start || process.Token != original.Token {
+			return intent, errors.New("HARMONY_OS_CLOSE_SDK_SOURCE_CHANGED")
+		}
+		identity, err := p.uiTestProcessIdentity(ctx, carrier, process.PID)
+		if err != nil {
+			return intent, err
+		}
+		if identity.Start != original.Start || identity.Arguments != original.Arguments {
+			return intent, errors.New("HARMONY_OS_CLOSE_SDK_SOURCE_CHANGED")
+		}
+		intent.ObservedSDK = &identity
+	}
+	facts.PackageProcesses, facts.ProcessInventoryComplete = processes, true
+	facts.SDKProcesses, facts.SDKInventoryComplete = sdk, true
+	observedSDK := intent.ObservedSDK
+	intent = preparationOSCloseIntent{
+		Owner: diagnosticOwner(r), OperationID: store.ID("source_close"),
+		SourceResourceID:     r.PreparationID + ":harmony_native_process",
+		ConnectionGeneration: r.CandidateDevice.ConnectionGeneration,
+		OriginalBootIdentity: boot, OriginalSource: original,
+		ObservedSDK:  observedSDK,
+		Scope:        providers.ExecutorReplacementScope{Device: carrier, PreparationID: r.PreparationID, Hardware: carrier.PlatformIdentityRef, UserID: user, TransportID: carrier.DebugTarget, PackageID: "dev.vilox.mobile", Harmony: &facts},
+		StopRequired: len(processes) != 0,
+	}
+	return intent, p.verifyDeviceIdentity(ctx, carrier)
+}
+
+func validatePreparationOSCloseIntent(r contracts.PreparationRecord, carrier contracts.Device, intent preparationOSCloseIntent) error {
+	if intent.Owner != diagnosticOwner(r) || intent.OperationID == "" || intent.SourceResourceID != r.PreparationID+":harmony_native_process" || intent.ConnectionGeneration != r.CandidateDevice.ConnectionGeneration || intent.OriginalBootIdentity != providers.BindingString(r, "bootIdentity") || intent.Scope.PreparationID != r.PreparationID || intent.Scope.Hardware != carrier.PlatformIdentityRef || intent.Scope.Device.DeviceID != r.DeviceID || intent.Scope.Device.DebugTarget != carrier.DebugTarget || intent.Scope.PackageID != "dev.vilox.mobile" || intent.Scope.Harmony == nil || !intent.Scope.Harmony.ProcessInventoryComplete || !intent.Scope.Harmony.SDKInventoryComplete {
+		return errors.New("HARMONY_OS_CLOSE_OWNER_CHANGED")
+	}
+	saved, err := json.Marshal(r.BindingProof["harmonyPublicSession"])
+	var original publicUiTestSession
+	if err != nil || contracts.DecodeJSON(saved, &original) != nil || original != intent.OriginalSource || original.AppUID != strconv.Itoa(intent.Scope.Harmony.UID) || intent.StopRequired != (len(intent.Scope.Harmony.PackageProcesses) != 0) {
+		return errors.New("HARMONY_OS_CLOSE_OWNER_CHANGED")
+	}
+	return nil
+}
+
+func (p *Provider) dispatchPreparationOSClose(ctx context.Context, intent preparationOSCloseIntent) (string, error) {
+	// Revalidate the exact qualified processes immediately before admitting the
+	// bundle stop. The platform command is package scoped, never a PID signal.
+	if err := p.replacementScope(ctx, intent.Scope, true); err != nil {
+		return "not_dispatched", err
+	}
+	current, err := p.replacementPackageProcesses(ctx, intent.Scope.Device, intent.Scope.Harmony.UID)
+	if err != nil {
+		return "not_dispatched", err
+	}
+	if !reflect.DeepEqual(current, intent.Scope.Harmony.PackageProcesses) {
+		return "not_dispatched", errors.New("HARMONY_OS_CLOSE_APP_SOURCE_CHANGED")
+	}
+	if err = p.verifyDeviceIdentity(ctx, intent.Scope.Device); err != nil {
+		return "not_dispatched", err
+	}
+	if err = ctx.Err(); err != nil {
+		return "not_dispatched", err
+	}
+	dir := word(harmonyReplacementDirectory(intent.Scope))
+	owner := word(harmonyReplacementHash(intent.Scope))
+	// The gate and original stop files use the existing OS command protocol.
+	// A lost command reply can only be inspected, never dispatched again.
+	script := "umask 077\nmkdir " + dir + " || exit 72\nprintf '%s' " + owner + " > " + dir + "/owner || exit 73\naa force-stop dev.vilox.mobile > " + dir + "/stop.out 2>&1\nprintf '%s' \"$?\" > " + dir + "/stop.exit.tmp || exit 73\nmv " + dir + "/stop.exit.tmp " + dir + "/stop.exit || exit 73\nprintf 'VILOX_PREPARATION_STOP_RECORDED\\n'"
+	raw, err := p.shell(ctx, intent.Scope.Device, []string{"sh", "-c", script})
+	if err != nil || string(raw) != "VILOX_PREPARATION_STOP_RECORDED\n" {
+		return "unknown", errors.Join(errors.New("HARMONY_OS_CLOSE_STOP_UNCONFIRMED"), err)
+	}
+	return "dispatched", nil
+}
+
+// A lost HDC reply can leave both a host sender and a remote command alive.
+// Prove host senders absent first, then remote scripts absent, before reading
+// native source exit. Otherwise a delayed command could stop a future source.
+func (p *Provider) confirmOSCloseCommandProducers(ctx context.Context, intent preparationOSCloseIntent, observation *preparationOSCloseObservation) error {
+	marker := harmonyReplacementDirectory(intent.Scope)
+	if intent.StopRequired {
+		// Claim the same gate if the original sender has not reached it. A late
+		// original request then fails mkdir before stop. An existing gate must
+		// carry the original owner; it is never removed or opened again.
+		dir, owner := word(marker), word(harmonyReplacementHash(intent.Scope))
+		script := "umask 077\nif mkdir " + dir + " 2>/dev/null; then\n  printf '%s' " + owner + " > " + dir + "/owner || exit 73\n  printf 'retired_before_effect\\n' > " + dir + "/dispatch-fenced || exit 73\nfi\n[ -d " + dir + " ] && [ \"$(cat " + dir + "/owner)\" = " + owner + " ] || exit 74\nprintf 'VILOX_PREPARATION_STOP_GATE_FENCED\\n'"
+		raw, err := p.shell(ctx, intent.Scope.Device, []string{"sh", "-c", script})
+		observation.CommandGateReceipt = string(raw)
+		if err != nil || string(raw) != "VILOX_PREPARATION_STOP_GATE_FENCED\n" {
+			return errors.Join(errors.New("HARMONY_OS_CLOSE_COMMAND_GATE_UNCONFIRMED"), err)
+		}
+		observation.CommandGateFenced = true
+	}
+	raw, err := providers.Run(ctx, providers.Command{Tool: "/bin/ps", Args: []string{"-axww", "-o", "uid=,pid=,command="}, RequireEmptyStderr: true})
+	if err != nil {
+		return err
+	}
+	observation.CommandHostInventory = string(raw)
+	if len(raw) == 0 || len(raw) >= 4<<20 || raw[len(raw)-1] != '\n' {
+		return errors.New("HARMONY_OS_CLOSE_HOST_INVENTORY_UNCONFIRMED")
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			return errors.New("HARMONY_OS_CLOSE_HOST_INVENTORY_UNCONFIRMED")
+		}
+		if _, err := strconv.ParseInt(fields[0], 10, 64); err != nil {
+			return errors.New("HARMONY_OS_CLOSE_HOST_INVENTORY_UNCONFIRMED")
+		}
+		pid, err := strconv.Atoi(fields[1])
+		if err != nil || pid < 1 {
+			return errors.New("HARMONY_OS_CLOSE_HOST_INVENTORY_UNCONFIRMED")
+		}
+		if strings.Contains(strings.Join(fields[2:], " "), marker) {
+			return errors.New("HARMONY_OS_CLOSE_HOST_COMMAND_STILL_PRESENT")
+		}
+	}
+	raw, err = p.shell(ctx, intent.Scope.Device, []string{"ps", "-A", "-o", "PID,NAME"})
+	if err != nil {
+		return err
+	}
+	observation.CommandRemoteInventory = string(raw)
+	rows, err := completeProcessTable(raw)
+	if err != nil {
+		return err
+	}
+	if err = p.confirmNativeCommandsAbsent(ctx, intent.Scope.Device, rows, marker, "HARMONY_OS_CLOSE_REMOTE_COMMAND_STILL_PRESENT"); err != nil {
+		return err
+	}
+	observation.CommandProducersClosed = true
+	return nil
+}
+
+func (p *Provider) closePreparedNativeSourceOS(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) (string, error) {
+	dir := p.runnerDiagnosticDir(r)
+	path := filepath.Join(dir, "os-close-intent.json")
+	var intent preparationOSCloseIntent
+	raw, err := os.ReadFile(path)
+	fresh := errors.Is(err, os.ErrNotExist)
+	if fresh {
+		intent, err = p.prepareNativeOSClose(ctx, r, carrier)
+		if err != nil {
+			return "", err
+		}
+		if err = createPreparationOSCloseIntent(path, intent); err != nil {
+			return "", err
+		}
+	} else if err != nil {
+		return "", err
+	} else if err = contracts.DecodeJSON(raw, &intent); err != nil {
+		return "", err
+	}
+	if err = validatePreparationOSCloseIntent(r, carrier, intent); err != nil {
+		return "", err
+	}
+	if fresh && intent.StopRequired {
+		state, callErr := p.dispatchPreparationOSClose(ctx, intent)
+		dispatch := preparationOSCloseDispatch{OperationID: intent.OperationID, State: state}
+		if callErr != nil {
+			dispatch.Error = callErr.Error()
+		}
+		if saveErr := writeRunnerReceipt(filepath.Join(dir, "os-close-dispatch.json"), dispatch); saveErr != nil {
+			return "", errors.Join(callErr, saveErr)
+		}
+	}
+	body, err := json.Marshal(intent)
+	if err != nil {
+		return "", err
+	}
+	observation := preparationOSCloseObservation{IntentHash: digest.Hash(body), StopState: "not_required"}
+	if intent.StopRequired {
+		dispatchRaw, readErr := os.ReadFile(filepath.Join(dir, "os-close-dispatch.json"))
+		if readErr != nil {
+			observation.DispatchReceiptError = readErr.Error()
+		} else {
+			var dispatch preparationOSCloseDispatch
+			if err := contracts.DecodeJSON(dispatchRaw, &dispatch); err != nil {
+				return "", err
+			}
+			if dispatch.OperationID != intent.OperationID || dispatch.State != "not_dispatched" && dispatch.State != "dispatched" && dispatch.State != "unknown" {
+				return "", errors.New("HARMONY_OS_CLOSE_DISPATCH_OWNER_CHANGED")
+			}
+			observation.Dispatch = &dispatch
+		}
+		stop, stopErr := p.replacementCommand(ctx, intent.Scope, "stop")
+		if stopErr != nil {
+			observation.StopState, observation.StopError = "unknown", stopErr.Error()
+		} else {
+			observation.Stop, observation.StopState = &stop, "acknowledged"
+			if stop.Exit != 0 || strings.ToLower(strings.TrimSpace(string(stop.Output))) != "force stop process successfully." {
+				observation.StopState, observation.StopError = "failed", "HARMONY_OS_CLOSE_STOP_FAILED"
+			}
+			if err = writeRunnerReceipt(filepath.Join(dir, "os-close-stop.json"), stop); err != nil {
+				return "", err
+			}
+		}
+	}
+	// This census independently requires App/UID, SDK and original aa/sh exit.
+	// A bundle stop acknowledgement or a disconnected host is not its proof.
+	observeErr := p.confirmOSCloseCommandProducers(ctx, intent, &observation)
+	var source harmonyReplacementSource
+	if observeErr == nil {
+		source, observeErr = p.replacementSource(ctx, intent.Scope)
+	}
+	if observeErr == nil {
+		observeErr = validateHarmonyReplacementSource(intent.Scope, source, false)
+	}
+	observation.Source = source
+	observation.ObservedAt = store.Now()
+	if observeErr != nil {
+		observation.Error = observeErr.Error()
+	}
+	if err = writeRunnerReceipt(filepath.Join(dir, "os-close-observation.json"), observation); err != nil {
+		return "", errors.Join(observeErr, err)
+	}
+	if observeErr != nil {
+		return "", observeErr
+	}
+	sealed, err := json.Marshal(observation)
+	if err != nil {
+		return "", err
+	}
+	return "harmony-preparation-os-source-retired:" + r.PreparationID + ":" + digest.Hash(sealed), nil
+}
