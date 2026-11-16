@@ -596,6 +596,7 @@ type httpConnectRequestFacts struct {
 // its original handler still owns the request metadata.
 type httpConnectSource struct {
 	mu              sync.Mutex
+	transport       *http.Transport
 	wire            *vpntunnel.TCPStreamObserver
 	authority       string
 	flowIDs         []string
@@ -725,6 +726,11 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 		return
 	}
 	owner := &httpConnectSource{authority: r.Host, wire: vpntunnel.NewTCPStreamObserver(httpConnectWireProducer, true), acknowledgments: sha256.New()}
+	defer func() {
+		if owner.transport != nil {
+			owner.transport.CloseIdleConnections()
+		}
+	}()
 	protocol := "http"
 	var tlsPreapplication *tlsPreapplicationFailure
 	var clientHelloSeen bool
@@ -774,6 +780,17 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 	}
 	conn, scheme, useH2 := source, "http", false
 	if first[0] == 0x16 { // TLS handshake record; crypto/tls validates the rest.
+		upstreamTLS, err := n.upstreamRouteTLS(c, net.JoinHostPort(host, port))
+		if err != nil {
+			recordGap("http_tunnel_upstream_tls_configuration_failed", err)
+			return
+		}
+		if upstreamTLS != nil {
+			// This CONNECT owns one declared service endpoint. Its CA must not
+			// change the binding transport used by other concurrent origins.
+			owner.transport = c.binding.Transport.Clone()
+			owner.transport.TLSClientConfig = upstreamTLS
+		}
 		leaf, err := l.CA.Leaf(host)
 		if err != nil {
 			recordGap("http_tunnel_certificate_unavailable", err)

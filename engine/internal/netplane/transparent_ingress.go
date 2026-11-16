@@ -190,6 +190,9 @@ func transparentRequestFacts(r *http.Request) *contracts.NativeStreamTransportFa
 }
 
 func transparentRoundTrip(fallback *http.Transport, original, outgoing *http.Request) (*http.Response, error) {
+	if request, ok := original.Context().Value(httpConnectSourceKey{}).(httpConnectRequest); ok && request.source.transport != nil {
+		return request.source.transport.RoundTrip(outgoing)
+	}
 	if p, ok := original.Context().Value(proxyHTTP2IngressKey{}).(*proxyHTTP2Ingress); ok {
 		return p.transport.RoundTrip(outgoing)
 	}
@@ -677,12 +680,13 @@ func (n *Netplane) connectStream(l *listener, c *boundConn, w http.ResponseWrite
 	t := newTransparentIngress(n, l, c, protocol, original)
 	defer t.close()
 	t.applicationEndpoint = applicationEndpoint
-	var upstreamTLS *tls.Config
-	if protocol == "tls" {
-		if upstreamTLS, err = n.upstreamRouteTLS(c, t.endpoint()); err != nil {
-			c.recordSourceFailure(err)
-			return
-		}
+	// A native stream can arrive unclassified and reveal TLS only after its
+	// first client byte. Endpoint trust belongs to this transport regardless
+	// of when its application protocol becomes known.
+	upstreamTLS, err := n.upstreamRouteTLS(c, t.endpoint())
+	if err != nil {
+		c.recordSourceFailure(err)
+		return
 	}
 	if upstreamTLS != nil {
 		config := t.transport.TLSClientConfig.Clone()

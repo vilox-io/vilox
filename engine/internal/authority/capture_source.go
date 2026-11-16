@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
@@ -177,7 +179,7 @@ func (a *Authority) closeCaptureSourceResource(ctx context.Context, r contracts.
 			return a.PreparationSources.BeforePreparationSourceClose(ctx, r, resource, authorization)
 		})
 		if err != nil {
-			resource, release, failure := a.captureSourceCommandDiagnostic(ctx, r, resource, authorization, "terminate", err)
+			resource, release, failure := a.captureSourceFailureDiagnostic(ctx, r, resource, authorization, "terminate", err)
 			return r, resource, "", release, failure
 		}
 		if receipt.Android == nil || receipt.Android.Basis != "already_exited" {
@@ -250,7 +252,7 @@ func (a *Authority) closeCaptureSourceResource(ctx context.Context, r contracts.
 		var err error
 		result, err = closer.ObservePreparationCaptureSource(ctx, r, resource, carrier, receipt)
 		if err != nil {
-			resource, release, failure := a.captureSourceCommandDiagnostic(ctx, r, resource, authorization, "observe", err)
+			resource, release, failure := a.captureSourceFailureDiagnostic(ctx, r, resource, authorization, "observe", err)
 			return r, resource, "", release, failure
 		}
 	}
@@ -264,4 +266,51 @@ func (a *Authority) closeCaptureSourceResource(ctx context.Context, r contracts.
 	// committed. The active capture then owns retention of this exact receipt.
 	item, release, err := a.Evidence.PutPinned(persist, authorization.WorkspaceID, "capture-source-termination", body)
 	return r, resource, item.EvidenceID, release, err
+}
+
+// Unlike the final runner archive, a refused preflight is checkpointed while
+// producers remain owned. The caller transfers this pin through its existing
+// unresolved-resource CAS and releases it on either commit or failure.
+func (a *Authority) captureSourceFailureDiagnostic(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, authorization providers.SourceRetirementAuthorization, phase string, original error) (contracts.ResourceClosure, func(), error) {
+	var failure *providers.CaptureSourceDiagnosticError
+	if !errors.As(original, &failure) {
+		return a.captureSourceCommandDiagnostic(ctx, r, resource, authorization, phase, original)
+	}
+	resource, releaseCommand, original := a.captureSourceCommandDiagnostic(ctx, r, resource, authorization, phase, original)
+	diagnostic := failure.Diagnostic
+	var refs []any
+	switch existing := resource.Metadata["diagnosticEvidence"].(type) {
+	case nil:
+	case []any:
+		refs = existing
+	case []providers.PreparationDiagnosticReference:
+		for _, ref := range existing {
+			refs = append(refs, ref)
+		}
+	default:
+		return resource, releaseCommand, errors.Join(original, errors.New("PREPARATION_DIAGNOSTICS_REFERENCE_INVALID"))
+	}
+	if _, err := evidence.MetadataSizeBound([]any{json.RawMessage(diagnostic.Bytes), refs}); err != nil {
+		return resource, releaseCommand, errors.Join(original, err)
+	}
+	persist, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer done()
+	item, release, err := a.Evidence.PutPinned(persist, r.WorkspaceID, diagnostic.Kind, diagnostic.Bytes)
+	if err != nil {
+		return resource, releaseCommand, errors.Join(original, err)
+	}
+	metadata := maps.Clone(diagnostic.Metadata)
+	metadata["preparationId"], metadata["resourceId"], metadata["captureId"], metadata["sourceRequestId"], metadata["phase"] = r.PreparationID, resource.ResourceID, authorization.CaptureID, authorization.RequestID, phase
+	ref := providers.PreparationDiagnosticReference{EvidenceID: item.EvidenceID, Kind: item.Kind, SHA256: item.Hash, Metadata: metadata}
+	resource.Metadata = maps.Clone(resource.Metadata)
+	if resource.Metadata == nil {
+		resource.Metadata = map[string]any{}
+	}
+	resource.Metadata["diagnosticEvidence"] = append(append([]any(nil), refs...), ref)
+	return resource, func() {
+		release()
+		if releaseCommand != nil {
+			releaseCommand()
+		}
+	}, original
 }

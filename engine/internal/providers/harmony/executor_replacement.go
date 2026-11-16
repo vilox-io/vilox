@@ -55,24 +55,41 @@ func (p *Provider) PlanExecutorReplacement(ctx context.Context, r contracts.Prep
 	return s, nil
 }
 
+type harmonyInstalledIdentityObservation struct {
+	Apps     []byte                                     `json:"apps,omitempty"`
+	UserID   *string                                    `json:"userId,omitempty"`
+	Bundle   []byte                                     `json:"bundle,omitempty"`
+	Facts    *providers.HarmonyExecutorReplacementFacts `json:"facts,omitempty"`
+	Complete bool                                       `json:"complete"`
+}
+
 func (p *Provider) replacementInstalledIdentity(ctx context.Context, d contracts.Device) (providers.HarmonyExecutorReplacementFacts, string, error) {
-	var facts providers.HarmonyExecutorReplacementFacts
+	observed, err := p.observeReplacementInstalledIdentity(ctx, d)
+	if err != nil {
+		return providers.HarmonyExecutorReplacementFacts{}, "", err
+	}
+	return *observed.Facts, *observed.UserID, nil
+}
+func (p *Provider) observeReplacementInstalledIdentity(ctx context.Context, d contracts.Device) (observed harmonyInstalledIdentityObservation, err error) {
 	apps, err := p.shell(ctx, d, []string{"bm", "dump", "-a"})
 	if err != nil {
-		return facts, "", err
+		return observed, err
 	}
+	observed.Apps = apps
 	user, _, err := replacementApps(apps)
 	if err != nil {
-		return facts, "", err
+		return observed, err
 	}
+	observed.UserID = &user
 	raw, err := p.shell(ctx, d, []string{"bm", "dump", "-n", "dev.vilox.mobile"})
 	if err != nil {
-		return facts, "", err
+		return observed, err
 	}
+	observed.Bundle = raw
 	const prefix = "dev.vilox.mobile:\n"
 	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	if !strings.HasPrefix(text, prefix) || len(raw) >= 4<<20 {
-		return facts, "", errors.New("HARMONY_REPLACEMENT_BUNDLE_IDENTITY_UNCONFIRMED")
+		return observed, errors.New("HARMONY_REPLACEMENT_BUNDLE_IDENTITY_UNCONFIRMED")
 	}
 	var bundle struct {
 		AppID         string `json:"appId"`
@@ -87,10 +104,11 @@ func (p *Provider) replacementInstalledIdentity(ctx context.Context, d contracts
 		} `json:"userInfo"`
 	}
 	if json.Unmarshal([]byte(strings.TrimPrefix(text, prefix)), &bundle) != nil || !strings.HasPrefix(bundle.AppID, "dev.vilox.mobile_") || bundle.AppIdentifier == "" || bundle.UID <= 0 || len(bundle.UserInfo) != 1 || bundle.UserInfo[0].BundleName != "dev.vilox.mobile" || bundle.UserInfo[0].UID != bundle.UID || strconv.Itoa(bundle.UserInfo[0].BundleUserInfo.UserID) != user {
-		return facts, "", errors.New("HARMONY_REPLACEMENT_BUNDLE_IDENTITY_UNCONFIRMED")
+		return observed, errors.New("HARMONY_REPLACEMENT_BUNDLE_IDENTITY_UNCONFIRMED")
 	}
-	facts.AppID, facts.AppIdentifier, facts.UID = bundle.AppID, bundle.AppIdentifier, bundle.UID
-	return facts, user, nil
+	observed.Facts = &providers.HarmonyExecutorReplacementFacts{AppID: bundle.AppID, AppIdentifier: bundle.AppIdentifier, UID: bundle.UID}
+	observed.Complete = true
+	return observed, nil
 }
 func replacementApps(raw []byte) (string, bool, error) {
 	if len(raw) >= 4<<20 {
@@ -112,12 +130,28 @@ func replacementApps(raw []byte) (string, bool, error) {
 	}
 	return user, present, nil
 }
+
+type harmonySDKProcessesObservation struct {
+	Inventory         []uiTestArguments                     `json:"inventory,omitempty"`
+	InventoryComplete bool                                  `json:"inventoryComplete"`
+	Processes         []providers.HarmonyExecutorSDKProcess `json:"processes,omitempty"`
+	Complete          bool                                  `json:"complete"`
+}
+
 func (p *Provider) replacementSDKProcesses(ctx context.Context, d contracts.Device, uid int) ([]providers.HarmonyExecutorSDKProcess, error) {
-	all, err := p.uiTestProcesses(ctx, d)
+	observed, err := p.observeReplacementSDKProcesses(ctx, d, uid)
 	if err != nil {
 		return nil, err
 	}
-	result := []providers.HarmonyExecutorSDKProcess{}
+	return observed.Processes, nil
+}
+func (p *Provider) observeReplacementSDKProcesses(ctx context.Context, d contracts.Device, uid int) (observed harmonySDKProcessesObservation, err error) {
+	all, err := p.uiTestProcesses(ctx, d)
+	if err != nil {
+		return observed, err
+	}
+	observed.Inventory, observed.InventoryComplete = all, true
+	observed.Processes = []providers.HarmonyExecutorSDKProcess{}
 	for _, process := range all {
 		if len(process.Args) != 3 || process.Args[1] != "start-daemon" {
 			continue
@@ -127,64 +161,105 @@ func (p *Provider) replacementSDKProcesses(ctx context.Context, d contracts.Devi
 			continue
 		}
 		if len(token) != 4 || token[2] != strconv.Itoa(uid) {
-			return nil, errors.New("HARMONY_REPLACEMENT_SDK_OWNER_UNCONFIRMED")
+			return observed, errors.New("HARMONY_REPLACEMENT_SDK_OWNER_UNCONFIRMED")
 		}
 		appPID, appErr := strconv.ParseUint(token[1], 10, 32)
 		area, areaErr := strconv.ParseUint(token[3], 10, 8)
 		if appErr != nil || appPID == 0 || strconv.FormatUint(appPID, 10) != token[1] || areaErr != nil || area > 4 || strconv.FormatUint(area, 10) != token[3] {
-			return nil, errors.New("HARMONY_REPLACEMENT_SDK_OWNER_UNCONFIRMED")
+			return observed, errors.New("HARMONY_REPLACEMENT_SDK_OWNER_UNCONFIRMED")
 		}
 		identity, err := p.uiTestProcessIdentity(ctx, d, process.PID)
 		if err != nil {
-			return nil, err
+			return observed, err
 		}
-		result = append(result, providers.HarmonyExecutorSDKProcess{PID: process.PID, Start: identity.Start, Token: process.Args[2]})
+		observed.Processes = append(observed.Processes, providers.HarmonyExecutorSDKProcess{PID: process.PID, Start: identity.Start, Token: process.Args[2]})
 	}
-	sort.Slice(result, func(i, j int) bool { return result[i].PID < result[j].PID })
-	return result, nil
+	sort.Slice(observed.Processes, func(i, j int) bool { return observed.Processes[i].PID < observed.Processes[j].PID })
+	observed.Complete = true
+	return observed, nil
 }
 
 // The complete official census establishes either exact current package
 // processes or absence. Per-process UID and start identity must remain stable
 // while qualifying each selected row; unreadable proc facts are uncertainty.
+type harmonyPackageProcessObservation struct {
+	PID          int     `json:"pid"`
+	UID          int     `json:"uid"`
+	Name         string  `json:"name"`
+	Start        *string `json:"start,omitempty"`
+	Status       []byte  `json:"status,omitempty"`
+	ConfirmedUID *string `json:"confirmedUid,omitempty"`
+	AfterStart   *string `json:"afterStart,omitempty"`
+	Complete     bool    `json:"complete"`
+}
+type harmonyPackageProcessesObservation struct {
+	Inventory         []byte                                    `json:"inventory,omitempty"`
+	Rows              map[int]harmonyReplacementUIDProcess      `json:"rows,omitempty"`
+	InventoryComplete bool                                      `json:"inventoryComplete"`
+	Observations      []harmonyPackageProcessObservation        `json:"observations,omitempty"`
+	Processes         []providers.HarmonyExecutorPackageProcess `json:"processes,omitempty"`
+	Complete          bool                                      `json:"complete"`
+}
+
 func (p *Provider) replacementPackageProcesses(ctx context.Context, d contracts.Device, uid int) ([]providers.HarmonyExecutorPackageProcess, error) {
+	observed, err := p.observeReplacementPackageProcesses(ctx, d, uid)
+	if err != nil {
+		return nil, err
+	}
+	return observed.Processes, nil
+}
+func (p *Provider) observeReplacementPackageProcesses(ctx context.Context, d contracts.Device, uid int) (observed harmonyPackageProcessesObservation, err error) {
 	raw, err := p.shell(ctx, d, []string{"ps", "-A", "-o", "PID,UID,NAME"})
 	if err != nil {
-		return nil, err
+		return observed, err
 	}
+	observed.Inventory = raw
 	rows, err := replacementUIDProcessTable(raw)
 	if err != nil {
-		return nil, err
+		return observed, err
 	}
-	result := []providers.HarmonyExecutorPackageProcess{}
+	observed.Rows, observed.InventoryComplete = rows, true
+	observed.Processes = []providers.HarmonyExecutorPackageProcess{}
 	for pid, row := range rows {
 		ownedName := row.Name == "dev.vilox.mobile" || strings.HasPrefix(row.Name, "dev.vilox.mobile:")
 		if ownedName && row.UID != uid {
-			return nil, errors.New("HARMONY_REPLACEMENT_PROCESS_OWNER_CHANGED")
+			return observed, errors.New("HARMONY_REPLACEMENT_PROCESS_OWNER_CHANGED")
 		}
 		if row.UID != uid {
 			continue
 		}
+		observed.Observations = append(observed.Observations, harmonyPackageProcessObservation{PID: pid, UID: row.UID, Name: row.Name})
+		process := &observed.Observations[len(observed.Observations)-1]
 		start, err := p.uiTestProcessStart(ctx, d, pid)
 		if err != nil {
-			return nil, err
+			return observed, err
 		}
+		process.Start = &start
 		status, err := p.shell(ctx, d, []string{"cat", "/proc/" + strconv.Itoa(pid) + "/status"})
 		if err != nil {
-			return nil, err
+			return observed, err
 		}
+		process.Status = status
 		actualUID, err := webview.ProcessUID(status)
+		if err == nil {
+			process.ConfirmedUID = &actualUID
+		}
 		if err != nil || actualUID != strconv.Itoa(row.UID) {
-			return nil, errors.New("HARMONY_REPLACEMENT_PROCESS_OWNER_CHANGED")
+			return observed, errors.New("HARMONY_REPLACEMENT_PROCESS_OWNER_CHANGED")
 		}
 		after, err := p.uiTestProcessStart(ctx, d, pid)
-		if err != nil || after != start {
-			return nil, errors.New("HARMONY_REPLACEMENT_PROCESS_OWNER_CHANGED")
+		if err == nil {
+			process.AfterStart = &after
 		}
-		result = append(result, providers.HarmonyExecutorPackageProcess{PID: pid, UID: uid, Name: row.Name, Start: start})
+		if err != nil || after != start {
+			return observed, errors.New("HARMONY_REPLACEMENT_PROCESS_OWNER_CHANGED")
+		}
+		process.Complete = true
+		observed.Processes = append(observed.Processes, providers.HarmonyExecutorPackageProcess{PID: pid, UID: uid, Name: row.Name, Start: start})
 	}
-	sort.Slice(result, func(i, j int) bool { return result[i].PID < result[j].PID })
-	return result, nil
+	sort.Slice(observed.Processes, func(i, j int) bool { return observed.Processes[i].PID < observed.Processes[j].PID })
+	observed.Complete = true
+	return observed, nil
 }
 
 // Keep the complete UID census in source evidence: a differently named child
