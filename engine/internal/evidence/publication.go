@@ -68,26 +68,26 @@ type preparedEvidence struct {
 	data  []byte
 }
 type publicationJob struct {
-	owner        *Store
-	workspace    string
-	writes       []publicationWrite
-	revision     int64
-	pinned       bool
-	build        StageBuilder
-	initialFlow  *store.InitialNetworkFlow
-	initialBytes int64
-	metadataOnly bool
-	resultFlow   *contracts.Flow
-	ctx          context.Context
-	bytes        int64
-	slots        int
-	done         chan struct{}
-	prepared     []preparedEvidence
-	commit       store.EvidenceCommit
-	reserved     int
-	result       []contracts.EvidenceItem
-	release      func()
-	err          error
+	owner           *Store
+	workspace       string
+	writes          []publicationWrite
+	revision        int64
+	pinned          bool
+	build           StageBuilder
+	initialFlow     *store.InitialNetworkFlow
+	initialBytes    int64
+	metadataOnly    bool
+	resultFlowStart *store.NetworkFlowStartReceipt
+	ctx             context.Context
+	bytes           int64
+	slots           int
+	done            chan struct{}
+	prepared        []preparedEvidence
+	commit          store.EvidenceCommit
+	reserved        int
+	result          []contracts.EvidenceItem
+	release         func()
+	err             error
 }
 type publisher struct {
 	db              *store.Store

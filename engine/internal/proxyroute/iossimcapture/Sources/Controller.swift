@@ -617,6 +617,18 @@ final class Controller: NSObject, OSSystemExtensionRequestDelegate {
                     self.fail(NSError(domain: "REGISTRY_OPERATION_READBACK_UNCONFIRMED", code: 1))
                 }
                 if let error = result["errorCode"] as? String { self.fail(NSError(domain: error, code: 1)) }
+                if let checkpoint = request.checkpoint {
+                    guard let actual = result["checkpoint"] as? [String: Any],
+                          actual["contract"] as? String == captureCheckpointContract,
+                          actual["checkpointID"] as? String == checkpoint.checkpointID,
+                          result["configurationHash"] as? String == request.configurationHash,
+                          let configuration = result["configuration"] as? [String: Any],
+                          configuration["sessionID"] as? String == request.sessionID,
+                          configuration["captureID"] as? String == request.captureID,
+                          configuration["generation"] as? String == request.generation else {
+                        self.fail(NSError(domain: "CHECKPOINT_OPERATION_READBACK_UNCONFIRMED", code: 1))
+                    }
+                }
                 result["enabled"] = manager.isEnabled
                 result["status"] = manager.connection.status.rawValue
                 if request.readOnly { output(result); exit(0) }

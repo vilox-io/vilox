@@ -3015,7 +3015,7 @@
   },
   "currentAcceptance": {
     "state": "R27prevision_gate_fixed_source_window_and_business_pending",
-    "updatedAt": "2026-11-16T03:06:34.974479+00:00",
+    "updatedAt": "2026-11-16T04:24:12.836959+00:00",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,
     "currentNonphysicalDeliveryAccepted": false,
@@ -9892,8 +9892,72 @@
         "receiptRoot": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r27/finite-window-source-contract-review",
         "state": "read_only_owning_layer_design_in_progress",
         "boundary": "Natural EOF not logically required by documented finite first-publication window, but current producer lacks cross-layer positive cut proof. Existing six sources still incomplete; do not relax getter. Freeze plan before implementation."
-      }
+      },
+      "historicalSnapshotOnly": true,
+      "supersededForCurrentProgressBy": "currentR28Followup"
+    },
+    "currentProgressKey": "currentR28Followup",
+    "currentR28Followup": {
+      "updatedAt": "2026-11-16T04:24:12.836959+00:00",
+      "installedRuntimeRemains": "R27 build6d1995aa/source1c844eb9/runtime0504/PID24225; G28 source is not installed",
+      "sourceCheckpoint": {
+        "stage": "producer, TLS/H1 observations, initial Flow commit sequence implemented; full chain integration pending",
+        "sourceTreeSha256": "335de3b02c70bc88d8b32cefe502855f0f949e0f325bf27db481618917d03a5b",
+        "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G28/stage-a-parent-review.json",
+        "productionGoBuildPassed": true,
+        "runtimeAccepted": false,
+        "remaining": "host source/journal and protocol-domain mapping, parser admission→Flow mapping, atomic recording boundary, current-knowledge coverage and retention, component5000.0.14 packaging and actual runtime acceptance; nonempty H2 remains unresolved without exact admission hook"
+      },
+      "physicalBoundary": "用户已重新接回三台真机；正式发现Android ANA_AN00、Harmony真机、iPhone12。vivo此时不在列表。所有Android真机禁止Bilibili；只Lab及能力验证。Apple延期已解除，账号登录及能力/Profile配置已完成。",
+      "iphoneSigning": {
+        "profiles": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G28/iphone-profiles/final/validated-profiles.json",
+        "profileNames": [
+          "Vilox Agent",
+          "Vilox Automation",
+          "Vilox Packet Tunnel",
+          "Vilox Studio"
+        ],
+        "parentSignedArtifactReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G28/iphone-signed-delivery-work/final-profile-signing/parent-signature-review.json",
+        "signingBlockerResolved": true,
+        "newAgentInstalled": false,
+        "vpnRuntimeAccepted": false,
+        "prepareRequest": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G28/iphone-current/signed-agent-prepare.request.json",
+        "prepareStatus": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G28/iphone-current/signed-agent-prepare.status.json",
+        "currentBlocker": "DEVICE_BINDING_MUST_CLOSE_OR_IS_BUSY before preparation; original old proxy restore/input owner remains unresolved. No repeat, migration or fabricated closure."
+      },
+      "androidPhoneLab": {
+        "deviceId": "device_b6fd7ca03bc9b893aeb860320bd8de76",
+        "model": "ANA_AN00",
+        "runId": "run_97481f240e6c5d0222b0d6e88ea3401f",
+        "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G28/android-phone-parent-review.json",
+        "cases": {
+          "pass": 5,
+          "incomplete": 3
+        },
+        "checks": {
+          "pass": 38,
+          "not_run": 18
+        },
+        "nativeInputs": {
+          "settled_ok": 137,
+          "rejected_before_effect": 3
+        },
+        "criticalClosuresClosed": 99,
+        "requiredFixtureClosuresPending": 3,
+        "networkSessionEnded": true,
+        "reverseRouteClosed": true,
+        "bilibiliExecuted": false,
+        "boundary": "Run remains incomplete. Measured successful scrollUntil22–27s consumes original budget; exact native slow cause unproven. No timeout/assertion changes or retry."
+      },
+      "harmonyPhone": {
+        "lastCurrentAttempt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r28/harmony-current/blocked-summary.json",
+        "blocker": "Original preparation normal close returned HARMONY_NATIVE_LAUNCHER_STILL_PRESENT; current final native dispose chain investigation pending, no replay/source kill or new preparation."
+      },
+      "wholeGoalAccepted": false,
+      "fullSixAccepted": false,
+      "all70BusinessCellsPassed": false,
+      "original70": "R27 projection remains40pass/9fail/20undetermined/1incomplete; no new Bilibili runs this stage"
     }
   },
-  "updatedAt": "2026-11-16T03:06:34.974479+00:00"
+  "updatedAt": "2026-11-16T04:24:12.836959+00:00"
 }

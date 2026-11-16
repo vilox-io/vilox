@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"dev.vilox/engine/internal/contracts"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,8 +19,8 @@ type EventData struct {
 	Data                     any
 }
 type EvidenceCommitResult struct {
-	Err  error
-	Flow *contracts.Flow
+	Err       error
+	FlowStart *NetworkFlowStartReceipt
 }
 type EvidenceCommit struct {
 	InitialFlow *InitialNetworkFlow
@@ -232,11 +231,11 @@ func (s *Store) CommitEvidenceGroups(ctx context.Context, groups []EvidenceCommi
 				return err
 			}
 			if group.InitialFlow != nil {
-				flow, e := s.writeInitialNetworkFlow(ctx, tx, group.Guard.Workspace, *group.InitialFlow)
+				receipt, e := s.writeInitialNetworkFlow(ctx, tx, group.Guard.Workspace, *group.InitialFlow)
 				if e != nil {
 					return e
 				}
-				results[index].Flow = &flow
+				results[index].FlowStart = &receipt
 			}
 			if group.Guard.QuotaBytes != nil {
 				var usage int64

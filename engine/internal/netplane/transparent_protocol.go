@@ -174,7 +174,7 @@ func inspectApplicationHTTP(reader *bufio.Reader) (httpProtocol bool, useH2 bool
 	}
 }
 
-func (t *transparentIngress) inspectTLSApplication(source *tls.Conn, prefix *captureBuffer) (net.Conn, bool, bool) {
+func (t *transparentIngress) inspectTLSApplication(source net.Conn, prefix *captureBuffer) (net.Conn, bool, bool) {
 	if !prefix.reserve(contracts.NetworkStreamChunkBytes) {
 		return source, false, false
 	}

@@ -779,7 +779,7 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 			return
 		}
 		protocol = "tls"
-		source = &tlsRecordBoundaryConn{Conn: source}
+		source = newTLSRecordBoundaryConn(source, tunnelID)
 		tunnelTLS = tls.Server(source, &tls.Config{
 			MinVersion:   tls.VersionTLS12,
 			Certificates: []tls.Certificate{*leaf},
@@ -797,7 +797,7 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 			recordGap("http_tunnel_tls_handshake_failed", e)
 			return
 		}
-		conn, scheme, useH2 = tunnelTLS, "https", tunnelTLS.ConnectionState().NegotiatedProtocol == "h2"
+		conn, scheme, useH2 = newTLSApplicationConn(tunnelCtx, tunnelTLS, tlsCheckpointOwner(source)), "https", tunnelTLS.ConnectionState().NegotiatedProtocol == "h2"
 	} else if !httpguts.ValidHeaderFieldName(string(first)) {
 		// An HTTP method starts with a token character. net/http validates the
 		// complete request; other tunnel protocols are never passed through.

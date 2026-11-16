@@ -15,10 +15,17 @@ type InitialNetworkFlow struct {
 	Source *NetworkFlowSource
 }
 
-func (s *Store) writeInitialNetworkFlow(ctx context.Context, tx *sql.Tx, workspace string, start InitialNetworkFlow) (contracts.Flow, error) {
+// NetworkFlowStartReceipt identifies the original Flow publication. It becomes
+// available to the publisher only after the containing transaction commits.
+type NetworkFlowStartReceipt struct {
+	Flow                contracts.Flow
+	FirstPublicationSeq int64
+}
+
+func (s *Store) writeInitialNetworkFlow(ctx context.Context, tx *sql.Tx, workspace string, start InitialNetworkFlow) (NetworkFlowStartReceipt, error) {
 	flow := start.Flow
 	if flow.FlowID == "" || flow.BindingID == "" || flow.SessionID == "" || flow.Lifecycle != "open" || !flow.Incomplete || flow.MockState != nil {
-		return contracts.Flow{}, ErrConflict
+		return NetworkFlowStartReceipt{}, ErrConflict
 	}
 	docs := []Doc{{Kind: "flow", ID: flow.FlowID, Workspace: workspace, CreateOnly: true}}
 	if source := start.Source; source != nil {
@@ -26,19 +33,19 @@ func (s *Store) writeInitialNetworkFlow(ctx context.Context, tx *sql.Tx, workspa
 			source.SessionID != flow.SessionID || source.DeviceID != flow.DeviceID || source.RulesGeneration != flow.Generation ||
 			!validNetworkSourceOwner(source.WorkspaceID, source.BindingID, source.SessionID, source.DeviceID, source.RulesGeneration, source.OwnerScope, source.OwnerID, source.AttemptID, source.SourceID, source.SourceBindingID, source.SourceRulesGeneration, source.GrantHash) ||
 			!source.SourceKind.valid() {
-			return contracts.Flow{}, ErrConflict
+			return NetworkFlowStartReceipt{}, ErrConflict
 		}
 		var binding contracts.Binding
 		if _, err := mockRead(ctx, tx, "binding", source.BindingID, workspace, &binding); err != nil {
-			return contracts.Flow{}, err
+			return NetworkFlowStartReceipt{}, err
 		}
 		if binding.BindingID != source.BindingID || binding.SessionID != source.SessionID || binding.DeviceID != source.DeviceID ||
 			binding.Revision != source.RulesGeneration || binding.OwnerScope != source.OwnerScope || binding.OwnerID != source.OwnerID || binding.AttemptID != source.AttemptID {
-			return contracts.Flow{}, ErrConflict
+			return NetworkFlowStartReceipt{}, ErrConflict
 		}
 		var association NetworkBindingSource
 		if _, err := mockRead(ctx, tx, "network_binding_source", NetworkBindingSourceID(workspace, source.BindingID, source.SourceID), workspace, &association); err != nil {
-			return contracts.Flow{}, err
+			return NetworkFlowStartReceipt{}, err
 		}
 		expected := NetworkBindingSource{
 			WorkspaceID: source.WorkspaceID, BindingID: source.BindingID, SessionID: source.SessionID, DeviceID: source.DeviceID,
@@ -48,30 +55,37 @@ func (s *Store) writeInitialNetworkFlow(ctx context.Context, tx *sql.Tx, workspa
 			TunnelID: source.TunnelID, NativeConnectionID: source.NativeConnectionID, State: "active",
 		}
 		if association != expected {
-			return contracts.Flow{}, ErrConflict
+			return NetworkFlowStartReceipt{}, ErrConflict
 		}
 		docs = append(docs, Doc{Kind: "network_flow_source", ID: flow.FlowID, Workspace: workspace, Value: *source, CreateOnly: true})
 	}
 	if start.Mock != nil {
 		request := *start.Mock
 		if request.Workspace != workspace || request.FlowID != flow.FlowID || request.BindingID != flow.BindingID || request.RuleRevision != flow.RuleRevision || request.Pin.RuleID != flow.RuleID {
-			return contracts.Flow{}, ErrConflict
+			return NetworkFlowStartReceipt{}, ErrConflict
 		}
 		decision, err := s.allocateNetworkFlowState(ctx, tx, request)
 		if errors.Is(err, ErrMockState) || errors.Is(err, ErrNotFound) {
-			return contracts.Flow{}, errors.Join(ErrConflict, ErrMockState)
+			return NetworkFlowStartReceipt{}, errors.Join(ErrConflict, ErrMockState)
 		}
 		if err != nil {
-			return contracts.Flow{}, err
+			return NetworkFlowStartReceipt{}, err
 		}
 		flow.MockState = &decision
 	}
 	docs[0].Value = flow
-	_, err := s.writeDocuments(ctx, tx, docs)
-	if err == nil {
-		err = writeEvents(ctx, tx, []EventData{{Workspace: workspace, Kind: "flow.updated", Subject: flow.FlowID}})
+	if _, err := s.writeDocuments(ctx, tx, docs); err != nil {
+		return NetworkFlowStartReceipt{}, err
 	}
-	return flow, err
+	event, err := tx.ExecContext(ctx, "INSERT INTO events(workspace,kind,subject,body,at) VALUES(?,?,?,?,?)", workspace, "flow.updated", flow.FlowID, []byte("{}"), Now())
+	if err != nil {
+		return NetworkFlowStartReceipt{}, err
+	}
+	seq, err := event.LastInsertId()
+	if err != nil {
+		return NetworkFlowStartReceipt{}, err
+	}
+	return NetworkFlowStartReceipt{Flow: flow, FirstPublicationSeq: seq}, nil
 }
 
 // AssignNetworkFlowState is the one selection commit for a body-matched Flow.

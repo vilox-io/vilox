@@ -273,7 +273,7 @@ func (p *publisher) commitJobs(jobs []*publicationJob) {
 			}
 		} else {
 			for i, index := range indices {
-				jobs[index].err, jobs[index].resultFlow = results[i].Err, results[i].Flow
+				jobs[index].err, jobs[index].resultFlowStart = results[i].Err, results[i].FlowStart
 			}
 		}
 	}

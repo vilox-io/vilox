@@ -145,6 +145,52 @@ func output(_ value: Any) {
 }
 
 // Private host/provider protocol. Registry identity is independent of any entry.
+let captureCheckpointContract = "mac_app_proxy_source_prefix_v1"
+
+struct CaptureCheckpointBudgets: Codable {
+    let heldBytes: UInt64
+    let sources: UInt64
+    let durationNanos: UInt64
+}
+struct CaptureCheckpointExpected: Codable {
+    let cutEpoch: UInt64
+    let rosterSha256: String
+    let producerReceiptSha256: String
+}
+struct CaptureCheckpointRequest: Codable {
+    let contract: String
+    let checkpointID: String
+    let budgets: CaptureCheckpointBudgets?
+    let expected: CaptureCheckpointExpected?
+    let hostCommitReceiptSha256: String?
+    let reason: String?
+
+    func validate(_ action: String) throws {
+        guard contract == captureCheckpointContract, captureCheckpointIDValid(checkpointID) else {
+            throw NSError(domain: "CHECKPOINT_IDENTITY_REQUIRED", code: 1)
+        }
+        let valid: Bool
+        switch action {
+        case "checkpoint-begin":
+            valid = budgets.map { $0.heldBytes > 0 && $0.sources > 0 && $0.durationNanos > 0 && $0.durationNanos <= UInt64(Int64.max) } == true &&
+                expected == nil && hostCommitReceiptSha256 == nil && reason == nil
+        case "checkpoint-status": valid = budgets == nil && expected == nil && hostCommitReceiptSha256 == nil && reason == nil
+        case "checkpoint-release":
+            valid = budgets == nil && expected.map { $0.cutEpoch > 0 && captureCheckpointDigestValid($0.rosterSha256) && captureCheckpointDigestValid($0.producerReceiptSha256) } == true &&
+                hostCommitReceiptSha256.map(captureCheckpointDigestValid) == true && reason == nil
+        case "checkpoint-cancel": valid = budgets == nil && expected == nil && hostCommitReceiptSha256 == nil && reason.map { !$0.isEmpty && $0.utf8.count <= 512 } == true
+        default: valid = false
+        }
+        guard valid else { throw NSError(domain: "CHECKPOINT_REQUEST_INVALID", code: 1) }
+    }
+}
+func captureCheckpointDigestValid(_ value: String) -> Bool {
+    value.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
+}
+func captureCheckpointIDValid(_ value: String) -> Bool {
+    !value.isEmpty && value.utf8.count <= 128 && value.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil
+}
+
 struct CaptureRegistryIdentity: Codable, Equatable {
     let registryID: String
     let registryEpoch: String
@@ -196,15 +242,16 @@ struct CaptureRegistryRequest: Codable {
     let highWatermark: UInt64
     let journalID: String
     let bootstrap: Bool
+    let checkpoint: CaptureCheckpointRequest?
 
-    var readOnly: Bool { action == "status" || action == "operation-status" }
+    var readOnly: Bool { action == "status" || action == "operation-status" || action == "checkpoint-status" }
     func prepared(_ configuration: CaptureConfiguration) -> CaptureRegistryRequest {
         CaptureRegistryRequest(action: action, operationID: operationID, registry: registry, configuration: configuration,
             sessionID: sessionID, captureID: captureID, generation: generation, configurationHash: configurationHash,
-            after: after, highWatermark: highWatermark, journalID: journalID, bootstrap: bootstrap)
+            after: after, highWatermark: highWatermark, journalID: journalID, bootstrap: bootstrap, checkpoint: checkpoint)
     }
     func validate() throws {
-        guard registry.valid, ["add", "drain", "stop", "remove", "shutdown", "status", "operation-status"].contains(action),
+        guard registry.valid, ["add", "drain", "stop", "remove", "shutdown", "status", "operation-status", "checkpoint-begin", "checkpoint-status", "checkpoint-release", "checkpoint-cancel"].contains(action),
               readOnly || captureSafeID(operationID),
               !bootstrap || (action == "add" && registry.providerEpoch.isEmpty && registry.registryRevision == 0) else {
             throw NSError(domain: "REGISTRY_REQUEST_INVALID", code: 1)
@@ -216,6 +263,12 @@ struct CaptureRegistryRequest: Codable {
             }
             try configuration.validate()
         } else if configuration != nil { throw NSError(domain: "REGISTRY_CONFIGURATION_NOT_ALLOWED", code: 1) }
+        if action.hasPrefix("checkpoint-") {
+            guard let checkpoint, captureSafeID(registry.providerEpoch), captureCheckpointIDValid(journalID), captureCheckpointDigestValid(configurationHash) else {
+                throw NSError(domain: "CHECKPOINT_IDENTITY_REQUIRED", code: 1)
+            }
+            try checkpoint.validate(action)
+        } else if checkpoint != nil { throw NSError(domain: "CHECKPOINT_NOT_ALLOWED", code: 1) }
         if action != "shutdown" && !(action == "status" && captureID.isEmpty) {
             guard !sessionID.isEmpty, !captureID.isEmpty, !generation.isEmpty, configurationHash.count == 64 else {
                 throw NSError(domain: "REGISTRY_ENTRY_IDENTITY_REQUIRED", code: 1)

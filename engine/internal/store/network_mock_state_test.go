@@ -47,11 +47,11 @@ func TestMockAllocationReadbackIsImmutableAndRepeatedInitialFlowRejects(t *testi
 		t.Fatal(err)
 	}
 	repeated, err := commitInitialFixture(s, start)
-	if !errors.Is(err, ErrConflict) || repeated.Flow != nil {
+	if !errors.Is(err, ErrConflict) || repeated.FlowStart != nil {
 		t.Fatal("duplicate initial publication accepted", repeated, err)
 	}
 	var original contracts.NetworkMockDecision
-	if _, err = s.Get(ctx, "network_mock_allocation", "flow", &original); err != nil || !reflect.DeepEqual(&original, first.Flow.MockState) {
+	if _, err = s.Get(ctx, "network_mock_allocation", "flow", &original); err != nil || !reflect.DeepEqual(&original, first.FlowStart.Flow.MockState) {
 		t.Fatal(original, err)
 	}
 	view, err := s.MockState(ctx, "w", "state", "1")

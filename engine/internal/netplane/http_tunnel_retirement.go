@@ -212,6 +212,8 @@ func tunnelHTTPUnderlyingTLS(conn net.Conn) *tls.Conn {
 			conn = typed.Conn
 		case *tls.Conn:
 			return typed
+		case *tlsApplicationConn:
+			return typed.Conn
 		default:
 			return nil
 		}
@@ -432,6 +434,19 @@ func (c *retiringTunnelHTTPConn) http1HandlerStarted(request *http.Request) {
 		c.http1.admittedRequest(request)
 	}
 	c.mu.Unlock()
+}
+
+// A live parser-prefix receipt does not close/join IO or wait for responses.
+// It cannot by itself establish upstream exhaustion or first publication.
+func (c *retiringTunnelHTTPConn) http1Checkpoint() (*http1RequestPrefixFacts, error) {
+	c.mu.Lock()
+	if c.closing || c.http1 == nil || c.http1Upgraded || c.result.httpHijackCompleted || c.http2 != nil {
+		c.mu.Unlock()
+		return nil, errors.New("HTTP1_CHECKPOINT_OWNER_UNAVAILABLE")
+	}
+	snapshot := c.http1.checkpointSnapshot()
+	c.mu.Unlock()
+	return snapshot.parse(), nil
 }
 
 func (c *retiringTunnelHTTPConn) http1HandlerReturned() {

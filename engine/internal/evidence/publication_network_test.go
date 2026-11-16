@@ -30,10 +30,11 @@ func TestInitialNetworkPublicationAtomicallyPinsExchangeAndDecision(t *testing.T
 	start := initialNetworkFixture(t, ev)
 	ctx := context.Background()
 	exchange := []byte(`{"original":"exchange"}`)
-	flow, release, err := ev.PutNetworkFlowStartPinned(ctx, "w", start, exchange)
+	receipt, release, err := ev.PutNetworkFlowStartPinned(ctx, "w", start, exchange)
 	if err != nil {
 		t.Fatal(err)
 	}
+	flow := receipt.Flow
 	defer release()
 	if flow.MockState == nil || flow.MockState.Ordinal != "1" || len(flow.ExchangeRef) != 35 {
 		t.Fatal(flow)
@@ -146,7 +147,8 @@ func TestInitialNetworkPublicationAcceptedCommitWaitsDespiteCancelAndClose(t *te
 	waits := ev.DB.DB.Stats().WaitCount
 	done := make(chan error, 1)
 	go func() {
-		flow, release, err := ev.PutNetworkFlowStartPinned(ctx, "w", start, []byte("exchange"))
+		receipt, release, err := ev.PutNetworkFlowStartPinned(ctx, "w", start, []byte("exchange"))
+		flow := receipt.Flow
 		if release != nil {
 			release()
 		}
@@ -216,7 +218,8 @@ func TestInitialNetworkAdmittedDataOwnsMapsCountsPinAndExchange(t *testing.T) {
 	defer unblock()
 	done := make(chan error, 1)
 	go func() {
-		flow, release, err := ev.PutNetworkFlowStartPinned(context.Background(), "w", start, exchange)
+		receipt, release, err := ev.PutNetworkFlowStartPinned(context.Background(), "w", start, exchange)
+		flow := receipt.Flow
 		if release != nil {
 			defer release()
 		}
@@ -256,10 +259,11 @@ func TestInitialNetworkDecisionBudgetIncludesLargestOrdinalAndRejectsOverflow(t 
 	if err := ev.DB.Put(ctx, "network_mock_generation", "state/1", "w", generation); err != nil {
 		t.Fatal(err)
 	}
-	flow, release, err := ev.PutNetworkFlowStartPinned(ctx, "w", start, []byte("exchange"))
+	receipt, release, err := ev.PutNetworkFlowStartPinned(ctx, "w", start, []byte("exchange"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	flow := receipt.Flow
 	release()
 	if flow.MockState.Ordinal != "9223372036854775807" || len(flow.ExchangeRef) != 35 {
 		t.Fatal(flow)
