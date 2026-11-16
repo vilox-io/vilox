@@ -260,6 +260,14 @@ func (a *Authority) iosProxyInput(ctx context.Context, workspace, attempt, id, o
 
 func (p *iosProxyPlatform) RunPhase(ctx context.Context, request iospreparation.PhysicalPhaseRequest) (iospreparation.PhysicalPhaseResult, error) {
 	a := p.authority
+	// One lifecycle lane per device joins an original phase producer before a
+	// query may finish it. It is separate from the nested device state/native
+	// lanes; the lock order is phase lifecycle, then device state.
+	lifecycle := a.lane(iosProxyPhaseKind + ":" + request.Binding.DeviceID)
+	if err := lifecycle.LockContext(ctx); err != nil {
+		return iospreparation.PhysicalPhaseResult{}, err
+	}
+	defer lifecycle.Unlock()
 	var prior iosProxyPhase
 	if revision, err := a.Store.GetInWorkspace(ctx, iosProxyPhaseKind, request.PhaseID, request.Binding.WorkspaceID, &prior); err == nil {
 		if !reflect.DeepEqual(prior.Request, request) {
@@ -273,9 +281,17 @@ func (p *iosProxyPlatform) RunPhase(ctx context.Context, request iospreparation.
 				if err := runner.reconcileChildren(); err != nil {
 					return *prior.Result, err
 				}
-				return runner.finish(prior.Result.Snapshot, iosProxyFailure(prior.Result.ErrorCode))
+				return runner.finish(prior.Result.Snapshot, iosProxyFailure(prior.Result.ErrorCode), false)
 			}
 			return *prior.Result, nil
+		}
+		runner := &iosProxyRunner{a: a, phase: prior, revision: revision, ctx: ctx}
+		closed, err := runner.orphanedSourceClosed()
+		if err != nil {
+			return iosProxyPhaseResult(prior, "unknown", "IOS_PROXY_CONFIGURATION_PHASE_UNCONFIRMED"), err
+		}
+		if closed {
+			return runner.finish(nil, iosProxyFailure("IOS_PROXY_CONFIGURATION_PHASE_UNCONFIRMED"), true)
 		}
 		return iosProxyPhaseResult(prior, "unknown", "IOS_PROXY_CONFIGURATION_PHASE_UNCONFIRMED"), nil
 	} else if !errors.Is(err, store.ErrNotFound) {
@@ -302,7 +318,7 @@ func (p *iosProxyPlatform) RunPhase(ctx context.Context, request iospreparation.
 		return runner.rejectAdmission(ctx, err)
 	}
 	snapshot, runErr := runner.execute()
-	return runner.finish(snapshot, runErr)
+	return runner.finish(snapshot, runErr, false)
 }
 
 type iosProxyRunner struct {
@@ -312,6 +328,87 @@ type iosProxyRunner struct {
 	ctx      context.Context
 	observed contracts.Observation
 	network  string
+}
+
+// The lifecycle lane has joined any local RunPhase caller. A persisted nil
+// result alone says nothing about a lost producer: require the original
+// executor's closed process chain and native-session closure before finishing
+// only its journal. The source fence and original input-scope guards also
+// prevent a late host caller from admitting another Settings input.
+func (r *iosProxyRunner) orphanedSourceClosed() (bool, error) {
+	phase, b := r.phase, r.phase.Request.Binding
+	if !phase.OwnHold || phase.HoldID == "" || phase.Result != nil || phase.Quiescent || phase.FinishedAt != "" ||
+		phase.Request.AttemptID != "" || phase.Request.EndpointID != "" || phase.Native.Platform != "ios" ||
+		phase.Native.Kind != "physical" || phase.Native.PreparationID == "" || phase.Native.SessionID == "" {
+		return false, nil
+	}
+	lane := r.a.lane(b.DeviceID)
+	if err := lane.LockContext(r.ctx); err != nil {
+		return false, err
+	}
+	defer lane.Unlock()
+	closed, err := r.a.nativeSessionClosure(r.ctx, phase.Native)
+	if err != nil || !nativeSessionClosed(closed, phase.Native.DeviceID, phase.Native.SessionID) {
+		return false, err
+	}
+	original := phase.Native
+	original.Fenced = true
+	if _, retired, err := r.a.closedExecutorSource(r.ctx, original); err != nil || !retired {
+		return false, err
+	}
+	device, err := r.a.Device(r.ctx, b.DeviceID)
+	if err != nil {
+		return false, err
+	}
+	hold, err := r.a.Hold(r.ctx, phase.HoldID, b.WorkspaceID)
+	if err != nil {
+		return false, err
+	}
+	if phase.Native.DeviceID != b.DeviceID || phase.Native.PlatformIdentityRef != b.PlatformIdentity ||
+		phase.Native.DebugTarget != b.DebugTarget || phase.Native.BootIdentity != b.BootIdentity || phase.Native.ConnectionGeneration != b.ConnectionGeneration ||
+		!samePinnedControlConnection(phase.Native, device) || phase.Native.Epoch != device.Epoch || !device.Fenced || device.ActiveInputID != "" ||
+		hold.HoldID != phase.HoldID || hold.WorkspaceID != b.WorkspaceID || hold.DeviceID != b.DeviceID ||
+		hold.OwnerKind != "management" || hold.OwnerID != phase.Request.PhaseID || hold.SessionID != phase.Native.SessionID || hold.Epoch != phase.Native.Epoch ||
+		(hold.State != "active" && hold.State != "needs_attention" && hold.State != "offline_hold" && hold.State != "released") ||
+		(hold.State == "released" && (hold.ReleaseProof == "" || device.HoldID != "")) || (hold.State != "released" && device.HoldID != hold.HoldID) {
+		return false, iosProxyFailure("IOS_PROXY_CONFIGURATION_PHASE_OWNER_CHANGED")
+	}
+	if _, err := r.a.iosProxyPreparationGuard(r.ctx, phase.Request); err != nil {
+		return false, err
+	}
+	var active iosProxyActive
+	if _, err := r.a.Store.Get(r.ctx, iosProxyActiveKind, b.DeviceID, &active); err != nil {
+		return false, err
+	}
+	if !active.Active || active.PhaseID != phase.Request.PhaseID || active.WorkspaceID != b.WorkspaceID {
+		return false, iosProxyFailure("IOS_PROXY_CONFIGURATION_PHASE_OWNER_CHANGED")
+	}
+	for index, step := range phase.Steps {
+		id := "ios_proxy_step_" + digest.Hash([]byte(phase.Request.PhaseID+":"+strconv.Itoa(index)))
+		inputID, operation := id, "activate"
+		if step.Kind == "action" || step.Kind == "scroll" {
+			inputID, operation = "native_child_"+digest.Hash([]byte(id+":0")), "act"
+		} else if step.Kind != "activate" {
+			return false, iosProxyFailure("IOS_PROXY_CONFIGURATION_CHILD_CHANGED")
+		}
+		if step.ID != id || step.InputID != inputID {
+			return false, iosProxyFailure("IOS_PROXY_CONFIGURATION_CHILD_CHANGED")
+		}
+		var input contracts.NativeInput
+		_, err := r.a.Store.GetInWorkspace(r.ctx, "input", step.InputID, b.WorkspaceID, &input)
+		if errors.Is(err, store.ErrNotFound) && !step.Finished {
+			continue // The reserved child was never admitted; do not create it.
+		}
+		if err != nil {
+			return false, err
+		}
+		if input.InputID != inputID || input.OwnerID != hold.OwnerID || input.HoldID != phase.HoldID || input.DeviceID != b.DeviceID ||
+			input.AttemptID != "" || input.SessionID != phase.Native.SessionID || input.Epoch != phase.Native.Epoch || input.Operation != operation ||
+			!r.a.releaseResolved(r.ctx, input) {
+			return false, iosProxyFailure("IOS_PROXY_CONFIGURATION_INPUT_UNCONFIRMED")
+		}
+	}
+	return true, nil
 }
 
 // Only an exited phase producer may query its recorded children. A closed
@@ -619,7 +716,7 @@ func (r *iosProxyRunner) rejectAdmission(ctx context.Context, cause error) (iosp
 	}
 	return result, nil
 }
-func (r *iosProxyRunner) finish(snapshot *iospreparation.PhysicalWiFiSnapshot, cause error) (iospreparation.PhysicalPhaseResult, error) {
+func (r *iosProxyRunner) finish(snapshot *iospreparation.PhysicalWiFiSnapshot, cause error, forceUnknown bool) (iospreparation.PhysicalPhaseResult, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), 5*time.Second)
 	defer cancel()
 	state, code := "completed", ""
@@ -628,6 +725,9 @@ func (r *iosProxyRunner) finish(snapshot *iospreparation.PhysicalWiFiSnapshot, c
 		if r.phase.SavedWritePossible || r.phase.Result != nil && r.phase.Result.State == "unknown" {
 			state = "unknown"
 		}
+	}
+	if forceUnknown {
+		state = "unknown"
 	}
 	quiescent := true
 	r.phase.InputRefs = []string{}
@@ -665,7 +765,7 @@ func (r *iosProxyRunner) finish(snapshot *iospreparation.PhysicalWiFiSnapshot, c
 	if state == "completed" {
 		result.ProofRef = "ios-proxy-phase-readback:" + r.phase.Request.PhaseID
 	}
-	if quiescent && !r.phase.SavedWritePossible && (state == "rejected" || state == "unknown" && r.phase.Request.Kind == "inspect") {
+	if !forceUnknown && quiescent && !r.phase.SavedWritePossible && (state == "rejected" || state == "unknown" && r.phase.Request.Kind == "inspect") {
 		result.ProofRef = "ios-proxy-phase-no-save:" + r.phase.Request.PhaseID
 	}
 	r.phase.Result = &result
@@ -679,7 +779,7 @@ func (r *iosProxyRunner) finish(snapshot *iospreparation.PhysicalWiFiSnapshot, c
 		if err != nil {
 			return iosProxyPhaseResult(r.phase, "unknown", "IOS_PROXY_CONFIGURATION_TERMINAL_UNCONFIRMED"), err
 		}
-		if active.PhaseID != r.phase.Request.PhaseID || !active.Active {
+		if active.PhaseID != r.phase.Request.PhaseID || active.WorkspaceID != r.phase.Request.Binding.WorkspaceID || !active.Active {
 			return iosProxyPhaseResult(r.phase, "unknown", "IOS_PROXY_CONFIGURATION_PHASE_OWNER_CHANGED"), iosProxyFailure("IOS_PROXY_CONFIGURATION_PHASE_OWNER_CHANGED")
 		}
 		active.Active = false

@@ -459,6 +459,25 @@ func (c *retiringTunnelHTTPConn) http1CheckpointOwnerError() error {
 	return nil
 }
 
+// Raw wire errors remain evidence. Only the same live HTTP/1 response owner
+// can acknowledge its joined one-byte reader after restoring the deadline.
+func (c *retiringTunnelHTTPConn) checkpointHTTP1WireReadErrors(readErrors []error) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.http1CheckpointOwnerError(); err != nil {
+		return err
+	}
+	if c.http1ReadAbort || int64(len(readErrors)) != c.result.http1ReadInterruptCount {
+		return errors.New("HTTP1_CHECKPOINT_WIRE_INTERRUPTS_UNCONFIRMED")
+	}
+	for _, err := range readErrors {
+		if !errors.Is(c.result.http1ReadInterruptErr, err) {
+			return errors.New("HTTP1_CHECKPOINT_WIRE_ERROR_UNOWNED")
+		}
+	}
+	return nil
+}
+
 func (c *retiringTunnelHTTPConn) revalidateHTTP1Checkpoint(prefix *http1RequestPrefixFacts, tickets []*requestAdmissionTicket, domainID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

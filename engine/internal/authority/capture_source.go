@@ -89,7 +89,8 @@ func (a *Authority) closeCaptureSourceResource(ctx context.Context, r contracts.
 			return a.PreparationSources.BeforePreparationSourceClose(ctx, r, resource, authorization)
 		})
 		if err != nil {
-			return r, resource, "", nil, err
+			resource, release, failure := a.captureSourceCommandDiagnostic(ctx, r, resource, authorization, "terminate", err)
+			return r, resource, "", release, failure
 		}
 		if receipt.Android == nil || receipt.Android.Basis != "already_exited" {
 			body, err := json.Marshal(receipt)
@@ -161,7 +162,8 @@ func (a *Authority) closeCaptureSourceResource(ctx context.Context, r contracts.
 		var err error
 		result, err = closer.ObservePreparationCaptureSource(ctx, r, resource, carrier, receipt)
 		if err != nil {
-			return r, resource, "", nil, err
+			resource, release, failure := a.captureSourceCommandDiagnostic(ctx, r, resource, authorization, "observe", err)
+			return r, resource, "", release, failure
 		}
 	}
 	body, err := json.Marshal(result)

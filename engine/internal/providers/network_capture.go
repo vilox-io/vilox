@@ -155,7 +155,9 @@ type SourceTerminationReceipt struct {
 // Android source closure is an independent platform fact. It does not certify
 // a native Stop, a final event watermark, or a graceful Go producer drain.
 type AndroidCaptureSourceFacts struct {
-	Basis             string            `json:"basis"`
+	Basis string `json:"basis"`
+	// Required for force_stopped: active_owned or inactive_kernel_absent.
+	VPNStateAtStop    string            `json:"vpnStateAtStop"`
 	KernelTUNAbsent   bool              `json:"kernelTunAbsent"`
 	NetworkSessionID  string            `json:"networkSessionId"`
 	UserID            string            `json:"userId"`

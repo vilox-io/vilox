@@ -2,10 +2,12 @@
 """Build and freeze the real iOS Agent delivery; never access developer accounts."""
 from pathlib import Path
 import argparse
+import datetime
 import hashlib
 import json
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -18,6 +20,7 @@ COMPONENTS = (
     ('runner', 'dev.vilox.automation.xctrunner', 'ViloxAutomation-Runner.app'),
     ('automation-test', 'dev.vilox.automation', 'ViloxAutomation-Runner.app/PlugIns/ViloxAutomation.xctest'),
 )
+APP_GROUP = 'group.dev.vilox.agent'
 
 
 def digest(path):
@@ -57,7 +60,66 @@ def validate_source_inputs(source):
             'targets': ['ViloxAgent', 'ViloxPacketTunnel', 'ViloxAutomation']}
 
 
-def signature(bundle, *, unsigned_build=False):
+def component_code_role(bundle, role):
+    info = plistlib.loads((bundle / 'Info.plist').read_bytes())
+    executable = bundle / info['CFBundleExecutable']
+    headers = subprocess.run(['xcrun', 'otool', '-hv', str(executable)],
+                             check=True, capture_output=True, text=True).stdout
+    types = {line.split()[4] for line in headers.splitlines() if line.startswith('MH_MAGIC')}
+    expected = 'BUNDLE' if role == 'automation-test' else 'EXECUTE'
+    if types != {expected}:
+        raise RuntimeError('iOS delivery Mach-O role differs: ' + role)
+    if role == 'automation-test' and (bundle / 'embedded.mobileprovision').exists():
+        raise RuntimeError('XCTest loadable code must not carry a process provisioning profile')
+
+
+def actual_entitlements(bundle):
+    result = subprocess.run(['codesign', '-d', '--entitlements', ':-', str(bundle)],
+                            check=True, capture_output=True)
+    return plistlib.loads(result.stdout) if result.stdout.strip() else {}
+
+
+def process_entitlements(bundle, role, mode, certificate):
+    entitlement = actual_entitlements(bundle)
+    if role == 'automation-test':
+        # XCTest runs inside the Runner process. Giving its MH_BUNDLE a
+        # separate application identity/capability claim is not provisioning it.
+        if entitlement:
+            raise RuntimeError('XCTest loadable code must not claim process entitlements')
+        return
+    if entitlement.get('com.apple.security.application-groups') != [APP_GROUP]:
+        raise RuntimeError('iOS process lacks its actual App Group entitlement: ' + role)
+    network = entitlement.get('com.apple.developer.networking.networkextension', [])
+    if network != ([] if role == 'runner' else ['packet-tunnel-provider']):
+        raise RuntimeError('iOS process Network Extension entitlement differs: ' + role)
+    profile_path = bundle / 'embedded.mobileprovision'
+    if mode == 'ad-hoc':
+        if profile_path.exists():
+            raise RuntimeError('Ad-hoc iOS process must not borrow a phone profile: ' + role)
+        return
+    if not profile_path.is_file():
+        raise RuntimeError('Certificate-signed iOS process requires its profile: ' + role)
+    decoded = subprocess.run(['security', 'cms', '-D', '-i', str(profile_path)],
+                             check=True, capture_output=True).stdout
+    profile = plistlib.loads(decoded)
+    teams = profile.get('TeamIdentifier', [])
+    authorized = profile.get('Entitlements', {})
+    bundle_id = plistlib.loads((bundle / 'Info.plist').read_bytes())['CFBundleIdentifier']
+    if (len(teams) != 1 or authorized.get('application-identifier') != teams[0] + '.' + bundle_id
+            or entitlement.get('application-identifier') != authorized['application-identifier']
+            or entitlement.get('com.apple.developer.team-identifier') != teams[0]
+            or certificate not in profile.get('DeveloperCertificates', [])
+            or profile['ExpirationDate'].replace(tzinfo=datetime.timezone.utc) <= datetime.datetime.now(datetime.timezone.utc)):
+        raise RuntimeError('iOS process signature/profile ownership differs: ' + role)
+    for key, claim in entitlement.items():
+        allowed = authorized.get(key)
+        if (isinstance(claim, list) and (not isinstance(allowed, list) or any(item not in allowed for item in claim))
+                or not isinstance(claim, list) and claim != allowed):
+            raise RuntimeError('iOS process entitlement is not authorized: ' + role + ':' + key)
+
+
+def signature(bundle, role, *, unsigned_build=False):
+    component_code_role(bundle, role)
     result = subprocess.run(['codesign', '-dvv', str(bundle)], capture_output=True, text=True)
     if result.returncode:
         if 'code object is not signed at all' not in result.stderr:
@@ -76,12 +138,25 @@ def signature(bundle, *, unsigned_build=False):
     subprocess.run(['codesign', '--verify', '--deep', '--strict', str(bundle)], check=True,
                    capture_output=True)
     signer = ''
+    certificate = None
     if mode == 'certificate':
         with tempfile.TemporaryDirectory(prefix='vilox-agent-signer-') as temporary:
             prefix = str(Path(temporary) / 'certificate')
             subprocess.run(['codesign', '-d', '--extract-certificates=' + prefix, str(bundle)],
                            check=True, capture_output=True)
-            signer = digest(Path(prefix + '0'))
+            certificate = Path(prefix + '0').read_bytes()
+
+            signer = hashlib.sha256(certificate).hexdigest()
+            subject = subprocess.run(['openssl', 'x509', '-inform', 'DER', '-noout', '-subject',
+                                      '-nameopt', 'RFC2253'], input=certificate,
+                                     check=True, capture_output=True).stdout.decode()
+            teams = re.findall(r'(?:^|,)OU=([^,\r\n]+)', subject.removeprefix('subject=').strip())
+            directory_teams = re.findall(r'^TeamIdentifier=(.+)$', result.stderr, re.MULTILINE)
+            if len(teams) != 1 or directory_teams != teams:
+                raise RuntimeError('Actual CodeDirectory Team differs from signing certificate: ' + role)
+    elif re.findall(r'^TeamIdentifier=(.+)$', result.stderr, re.MULTILINE) != ['not set']:
+        raise RuntimeError('Ad-hoc iOS code must not claim a signing Team: ' + role)
+    process_entitlements(bundle, role, mode, certificate)
     profile = bundle / 'embedded.mobileprovision'
     return {'signatureMode': mode, 'signerSHA256': signer,
             'profileSHA256': digest(profile) if profile.is_file() else ''}
@@ -116,7 +191,7 @@ def freeze(source, products, destination, kind, *, source_build_verified=False, 
         component = {'role': role, 'bundleId': bundle_id,
                      'path': bundle.relative_to(destination).as_posix(),
                      'executableSHA256': digest(bundle / executable),
-                     **signature(bundle, unsigned_build=signing_intent == 'unsigned')}
+                     **signature(bundle, role, unsigned_build=signing_intent == 'unsigned')}
         components.append(component)
     modes = {c['signatureMode'] for c in components}
     state = 'signed' if modes == {'certificate'} else 'ad-hoc' if modes == {'ad-hoc'} else 'unsigned'
@@ -124,6 +199,8 @@ def freeze(source, products, destination, kind, *, source_build_verified=False, 
         raise RuntimeError('Simulator delivery requires four fully signed ad-hoc components')
     if signing_intent == 'unsigned' and state != 'unsigned':
         raise RuntimeError('Explicitly unsigned build unexpectedly produced a signed delivery')
+    if state == 'signed' and len({c['signerSHA256'] for c in components}) != 1:
+        raise RuntimeError('iOS process and loadable XCTest must use the same signing certificate')
     value = {'format': FORMAT, 'descriptor': descriptors[0].name, 'signingState': state,
              'sourceSHA256': source_identity(source), 'components': components,
              'buildProvenance': {'mode': 'current-source-build' if source_build_verified
@@ -155,7 +232,7 @@ def verify(root):
             raise RuntimeError('Invalid iOS Agent component path or bundle')
         bundle = root / relative
         info = plistlib.loads((bundle / 'Info.plist').read_bytes())
-        observed_signature = signature(bundle, unsigned_build=unsigned_build)
+        observed_signature = signature(bundle, role, unsigned_build=unsigned_build)
         if (info['CFBundleIdentifier'] != bundle_id
                 or digest(bundle / info['CFBundleExecutable']) != component['executableSHA256']
                 or observed_signature != {k: component.get(k) for k in observed_signature}):
@@ -174,6 +251,8 @@ def verify(root):
             or provenance['signingIntent'] == 'simulator-ad-hoc' and state != 'ad-hoc'
             or unsigned_build and state != 'unsigned'):
         raise RuntimeError('iOS Agent delivery signing state differs from actual components')
+    if state == 'signed' and len({c['signerSHA256'] for c in value['components']}) != 1:
+        raise RuntimeError('iOS process and loadable XCTest must use the same signing certificate')
     return value
 
 
@@ -199,6 +278,17 @@ def build(source, destination, *, kind='physical', derived=None):
         # Compilation does not run XCTest or install/launch an application.
         for scheme, action in [('ViloxAgent', 'build'), ('ViloxAutomation', 'build-for-testing')]:
             subprocess.run(command + ['-scheme', scheme, action], check=True, env=environment)
+        if kind == 'simulator':
+            # Xcode's simulator signing may omit these authored capabilities.
+            # Sign the actual extension process first, then its containing app;
+            # brand-runner owns the distinct Runner process and loadable test.
+            for role, relative, entitlements in (
+                    ('packet-tunnel', COMPONENTS[1][2], 'PacketTunnel/PacketTunnel.entitlements'),
+                    ('agent', COMPONENTS[0][2], 'AgentApp/Agent.entitlements')):
+                bundle = derived / 'Build/Products/Debug-iphonesimulator' / relative
+                component_code_role(bundle, role)
+                subprocess.run(['codesign', '--force', '--sign', '-', '--entitlements',
+                                str(source / entitlements), str(bundle)], check=True)
         if source_identity(source) != before:
             raise RuntimeError('Authoritative iOS source changed during delivery build')
         return freeze(source, derived / 'Build/Products', destination, kind, source_build_verified=True,

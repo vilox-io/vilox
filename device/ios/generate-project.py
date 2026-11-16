@@ -64,7 +64,7 @@ for target, typ, bundle, sources, minimum in target_specs:
                     'SWIFT_OPTIMIZATION_LEVEL': '-Onone' if name == 'Debug' else '-O'}
         if typ == 'bundle.ui-testing':
             settings.update(GENERATE_INFOPLIST_FILE='YES', INFOPLIST_KEY_CFBundleDisplayName='Vilox Automation',
-                            ASSETCATALOG_COMPILER_APPICON_NAME='AppIcon', CODE_SIGN_ENTITLEMENTS='Runner/AppGroup.entitlements',
+                            ASSETCATALOG_COMPILER_APPICON_NAME='AppIcon',
                             SWIFT_OBJC_BRIDGING_HEADER='Runner/Bridging.h', CLANG_ENABLE_OBJC_ARC='YES')
         elif typ == 'application':
             settings.update(GENERATE_INFOPLIST_FILE='NO', INFOPLIST_FILE='AgentApp/Info.plist',

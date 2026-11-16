@@ -57,6 +57,10 @@ func machoPlatform(file *macho.File, kind string) (string, error) {
 	if !platformFound {
 		return "", errors.New("IOS_MACHO_PLATFORM_REQUIRED")
 	}
+	return machoArchitecture(file)
+}
+
+func machoArchitecture(file *macho.File) (string, error) {
 	switch file.Cpu {
 	case macho.CpuArm64:
 		if file.SubCpu&0x00ffffff == 2 {
@@ -73,31 +77,42 @@ func machoPlatform(file *macho.File, kind string) (string, error) {
 	}
 }
 
+type machoImage struct {
+	file   *macho.File
+	offset int64
+}
+
+func openMachOImages(path string) ([]machoImage, func(), error) {
+	fat, err := macho.OpenFat(path)
+	if err == nil {
+		images := make([]machoImage, 0, len(fat.Arches))
+		for _, arch := range fat.Arches {
+			images = append(images, machoImage{file: arch.File, offset: int64(arch.Offset)})
+		}
+		return images, func() { _ = fat.Close() }, nil
+	}
+	if !errors.Is(err, macho.ErrNotFat) {
+		return nil, nil, errors.New("IOS_MACHO_INVALID")
+	}
+	thin, err := macho.Open(path)
+	if err != nil {
+		return nil, nil, errors.New("IOS_MACHO_INVALID")
+	}
+	return []machoImage{{file: thin}}, func() { _ = thin.Close() }, nil
+}
+
 func validateMachO(path, kind string, architectures []string) error {
 	if len(architectures) == 0 {
 		return errors.New("IOS_TARGET_ABI_UNCONFIRMED")
 	}
-	files := []*macho.File{}
-	fat, err := macho.OpenFat(path)
-	if err == nil {
-		defer fat.Close()
-		for _, arch := range fat.Arches {
-			files = append(files, arch.File)
-		}
-	} else {
-		if !errors.Is(err, macho.ErrNotFat) {
-			return errors.New("IOS_MACHO_INVALID")
-		}
-		thin, e := macho.Open(path)
-		if e != nil {
-			return errors.New("IOS_MACHO_INVALID")
-		}
-		defer thin.Close()
-		files = append(files, thin)
+	images, closeImages, err := openMachOImages(path)
+	if err != nil {
+		return err
 	}
+	defer closeImages()
 	matched := false
-	for _, file := range files {
-		abi, err := machoPlatform(file, kind)
+	for _, image := range images {
+		abi, err := machoPlatform(image.file, kind)
 		if err != nil {
 			return err
 		}
@@ -109,6 +124,33 @@ func validateMachO(path, kind string, architectures []string) error {
 	}
 	if !matched {
 		return errors.New("IOS_ARTIFACT_ABI_MISMATCH")
+	}
+	return nil
+}
+
+func validateBundleMachORole(path, bundle string) error {
+	var expected macho.Type
+	switch filepath.Ext(bundle) {
+	case ".app", ".appex":
+		expected = macho.TypeExec
+	case ".xctest":
+		expected = macho.TypeBundle
+	default:
+		return nil // Other embedded frameworks and dylibs have their own code roles.
+	}
+	return validateMachORole(path, expected)
+}
+
+func validateMachORole(path string, expected macho.Type) error {
+	images, closeImages, err := openMachOImages(path)
+	if err != nil {
+		return err
+	}
+	defer closeImages()
+	for _, image := range images {
+		if image.file.Type != expected {
+			return errors.New("IOS_BUNDLE_MACHO_ROLE_MISMATCH")
+		}
 	}
 	return nil
 }
@@ -134,11 +176,26 @@ func (p *Provider) validateBundle(ctx context.Context, d contracts.Device, bundl
 	if err := validateMachO(filepath.Join(bundle, info.Executable), d.Kind, d.Architectures); err != nil {
 		return err
 	}
+	if err := validateBundleMachORole(filepath.Join(bundle, info.Executable), bundle); err != nil {
+		return err
+	}
 	if _, err := providers.Run(ctx, providers.Command{Tool: p.signTool, Args: []string{"--verify", "--deep", "--strict", bundle}}); err != nil {
 		if d.Kind == "simulator" {
 			return errors.New("IOS_SIMULATOR_SIGNATURE_UNVERIFIED")
 		}
 		return errors.New("IOS_DEVELOPMENT_SIGNATURE_UNVERIFIED")
+	}
+	if filepath.Ext(bundle) == ".xctest" {
+		claims, _, err := p.deliveryEntitlementClaims(ctx, bundle)
+		if err != nil {
+			return err
+		}
+		if len(claims) != 0 {
+			return errors.New("IOS_XCTEST_PROCESS_ENTITLEMENTS_FORBIDDEN")
+		}
+		if _, err := os.Lstat(filepath.Join(bundle, "embedded.mobileprovision")); !os.IsNotExist(err) {
+			return errors.New("IOS_XCTEST_PROCESS_PROFILE_FORBIDDEN")
+		}
 	}
 	if d.Kind == "physical" {
 		certificateDir, err := os.MkdirTemp("", "vilox-signature-")
@@ -222,6 +279,17 @@ func (p *Provider) validateTestProducts(ctx context.Context, d contracts.Device,
 	}
 	if testPath != filepath.Join(runnerPath, "PlugIns", "ViloxAutomation.xctest") {
 		return "", errors.New("IOS_RUNNER_EMBEDDED_TEST_REQUIRED")
+	}
+	runnerSignature, err := p.deliverySignatureIdentity(ctx, runnerPath)
+	if err != nil {
+		return "", err
+	}
+	testSignature, err := p.deliverySignatureIdentity(ctx, testPath)
+	if err != nil {
+		return "", err
+	}
+	if runnerSignature != testSignature {
+		return "", errors.New("IOS_XCTEST_RUNNER_SIGNER_MISMATCH")
 	}
 	return runnerHash, nil
 }

@@ -16,6 +16,7 @@ import (
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/proxyroute/iossimcapture"
 	"dev.vilox/engine/internal/store"
+	"dev.vilox/engine/internal/vpntunnel"
 )
 
 const recordingHostPrefixContract = "network_host_recording_input_prefix_v1"
@@ -25,12 +26,14 @@ const recordingHostPrefixContract = "network_host_recording_input_prefix_v1"
 const recordingCheckpointSourceLimit = 1024
 
 type recordingHostInputDomain struct {
-	Native       hostRecordingNativeSource         `json:"native"`
-	Cut          inputCheckpointCut                `json:"cut"`
-	Live         *liveInputCheckpointFacts         `json:"live,omitempty"`
-	Terminal     *tcpHostReceipt                   `json:"terminal,omitempty"`
-	Publications []store.NetworkRequestPublication `json:"publications"`
-	EvidenceRefs []string                          `json:"evidenceRefs"`
+	Native                       hostRecordingNativeSource         `json:"native"`
+	Cut                          inputCheckpointCut                `json:"cut"`
+	Live                         *liveInputCheckpointFacts         `json:"live,omitempty"`
+	Terminal                     *tcpHostReceipt                   `json:"terminal,omitempty"`
+	Publications                 []store.NetworkRequestPublication `json:"publications"`
+	EvidenceRefs                 []string                          `json:"evidenceRefs"`
+	WireReadError                string                            `json:"wireReadError,omitempty"`
+	HTTP1ReadInterruptWireErrors int64                             `json:"http1ReadInterruptWireErrors,omitempty"`
 }
 
 type recordingHostPrefix struct {
@@ -43,10 +46,11 @@ type recordingHostPrefix struct {
 }
 
 type recordingHostInputLease struct {
-	owner *transparentIngress
-	cut   inputCheckpointCut
-	lease *tlsInputCheckpointLease
-	facts liveInputCheckpointFacts
+	owner          *transparentIngress
+	cut            inputCheckpointCut
+	lease          *tlsInputCheckpointLease
+	facts          liveInputCheckpointFacts
+	wireReadErrors []error
 }
 
 // The caller owns all returned leases, including on an error. Waiting here
@@ -94,12 +98,21 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 			sent := inputCheckpointPrefix{Bytes: int64(source.Current.SendCompletedOffset), SHA256: source.Current.SendCompletedSHA256}
 			wire, waitErr := owner.wire.AwaitReadPrefix(ctx, sent.Bytes, sent.SHA256)
 			if waitErr != nil {
-				return prefix, leases, waitErr
+				var ended *vpntunnel.TCPInputCheckpointSourceEndedError
+				if owner.protocol != "http" || owner.parentTunnelID != "" || !errors.As(waitErr, &ended) || ended.LocalClosed || wire.ReadBytes != sent.Bytes || wire.ReadSHA256 != sent.SHA256 {
+					return prefix, leases, waitErr
+				}
 			}
+			wireReadErrors, wireErr := recordingHostWireReadErrors(owner, wire)
+			if wireErr != nil {
+				return prefix, leases, errors.Join(waitErr, wireErr)
+			}
+			domain.WireReadError = wire.ReadError
+			domain.HTTP1ReadInterruptWireErrors = int64(len(wireReadErrors))
 			domain.Cut = inputCheckpointCut{CheckpointID: cut.CheckpointID, SourceID: owner.id, Observed: observed, Sent: sent,
 				HostWire: inputCheckpointPrefix{Bytes: wire.ReadBytes, SHA256: wire.ReadSHA256}}
 			facts, lease, checkpointErr := owner.recordingInputCheckpoint(ctx, domain.Cut)
-			leases = append(leases, recordingHostInputLease{owner: owner, cut: domain.Cut, lease: lease, facts: facts})
+			leases = append(leases, recordingHostInputLease{owner: owner, cut: domain.Cut, lease: lease, facts: facts, wireReadErrors: wireReadErrors})
 			if checkpointErr != nil {
 				return prefix, leases, checkpointErr
 			}
@@ -228,11 +241,55 @@ func recordingTerminalRequestPrefix(host *tcpHostReceipt) (*http1RequestPrefixFa
 	return nil, empty
 }
 
+// Join this physical source's original wire error objects with the same live
+// plain HTTP/1 owner. String equality only binds the cumulative observer and
+// error inventory; protocol ownership is proved by errors.Is, never by text.
+func recordingHostWireReadErrors(owner *transparentIngress, wire *vpntunnel.TCPStreamFacts) ([]error, error) {
+	owner.mu.Lock()
+	readErrors := append([]error(nil), owner.wireReadErrors...)
+	tlsOwner, httpOwner, closed := owner.liveTLS, owner.liveHTTP, owner.closed
+	owner.mu.Unlock()
+	var errorText string
+	if err := errors.Join(readErrors...); err != nil {
+		errorText = err.Error()
+	}
+	if errorText != wire.ReadError {
+		return nil, errors.New("NETWORK_RECORDING_WIRE_ERROR_INVENTORY_CHANGED")
+	}
+	if len(readErrors) == 0 {
+		return nil, nil
+	}
+	if owner.protocol != "http" || owner.parentTunnelID != "" || tlsOwner != nil || httpOwner == nil || closed || owner.ctx.Err() != nil {
+		return nil, errors.New("NETWORK_RECORDING_WIRE_ERROR_OWNER_UNAVAILABLE")
+	}
+	if err := httpOwner.checkpointHTTP1WireReadErrors(readErrors); err != nil {
+		return nil, err
+	}
+	currentTLS, currentHTTP, currentClosed := owner.liveInputOwners()
+	if currentTLS != tlsOwner || currentHTTP != httpOwner || currentClosed || owner.ctx.Err() != nil {
+		return nil, errors.New("NETWORK_RECORDING_WIRE_ERROR_OWNER_CHANGED")
+	}
+	return readErrors, nil
+}
+
 func revalidateRecordingHostInputs(leases []recordingHostInputLease) error {
 	for _, input := range leases {
 		wire := input.owner.wire.Snapshot()
-		if wire.ReadBytes != input.cut.HostWire.Bytes || wire.ReadSHA256 != input.cut.HostWire.SHA256 || wire.ReadError != "" {
+		if wire.ReadBytes != input.cut.HostWire.Bytes || wire.ReadSHA256 != input.cut.HostWire.SHA256 ||
+			wire.ReadError != "" && (input.owner.protocol != "http" || input.owner.parentTunnelID != "") {
 			return errors.New("NETWORK_RECORDING_HOST_WIRE_FRONTIER_CHANGED")
+		}
+		readErrors, err := recordingHostWireReadErrors(input.owner, wire)
+		if err != nil {
+			return err
+		}
+		if len(readErrors) != len(input.wireReadErrors) {
+			return errors.New("NETWORK_RECORDING_WIRE_ERROR_INVENTORY_CHANGED")
+		}
+		for i, readErr := range readErrors {
+			if readErr != input.wireReadErrors[i] {
+				return errors.New("NETWORK_RECORDING_WIRE_ERROR_INVENTORY_CHANGED")
+			}
 		}
 		facts, err := input.owner.revalidateRecordingInputCheckpoint(input.cut, input.lease)
 		if err != nil {
@@ -286,7 +343,7 @@ func (n *Netplane) recordingHostSourceGuards(ctx context.Context, s Session, bin
 		{Kind: "host_capture", ID: r.ID, Workspace: s.WorkspaceID, Expected: &revision, ReadOnly: true},
 		{Kind: "host_capture_lease", ID: r.ID, Workspace: s.WorkspaceID, Expected: &leaseRevision, ReadOnly: true},
 		store.DeviceBindingGuard(device),
-		{Kind: "hold", ID: hold.HoldID, ReadOnly: true, Check: func(raw json.RawMessage) error {
+		{Kind: "hold", ID: hold.HoldID, Workspace: s.WorkspaceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
 			var current contracts.Hold
 			if contracts.DecodeJSON(raw, &current) != nil || current.HoldID != hold.HoldID || current.WorkspaceID != hold.WorkspaceID || current.DeviceID != hold.DeviceID || current.State != "active" || current.OwnerKind != hold.OwnerKind || current.OwnerID != hold.OwnerID || current.Epoch != hold.Epoch || current.SessionID != hold.SessionID {
 				return errors.New("NETWORK_RECORDING_HOLD_OWNER_CHANGED")
@@ -374,19 +431,20 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 		return result, false, err
 	}
 	handled = true
-	// This is a temporary source IO hold, not the test/request timeout. Use
-	// the existing persistence safety interval, bounded further by the caller.
-	holdCtx, stopHold := context.WithTimeout(ctx, 5*time.Second)
-	defer stopHold()
 	checkpointID := store.ID("checkpoint")
 	budgets := iossimcapture.CheckpointBudgets{HeldBytes: uint64(n.captureMemory.workspaceLimit), Sources: recordingCheckpointSourceLimit, DurationNanos: uint64(5 * time.Second)}
-	begin, err := n.beginHostCaptureCheckpoint(holdCtx, s, checkpointID, budgets)
+	begin, err := n.beginHostCaptureCheckpoint(ctx, s, checkpointID, budgets)
 	if err != nil {
 		return result, true, err
 	}
 	if begin.Outcome != "completed" {
 		return result, true, errors.New("NETWORK_RECORDING_CHECKPOINT_BEGIN_UNCONFIRMED")
 	}
+	// Component verification and begin admission precede the native IO hold.
+	// Bound local held work separately; the native five-second deadline and
+	// the current-hold and release checks still enforce the actual source window.
+	holdCtx, stopHold := context.WithTimeout(ctx, 5*time.Second)
+	defer stopHold()
 	var leases []recordingHostInputLease
 	releaseDispatched := false
 	defer func() {

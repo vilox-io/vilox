@@ -13,7 +13,8 @@ func (p *Provider) closeOwnedNativeProcess(ctx context.Context, r contracts.Prep
 }
 
 // Final preparation disposal is separate from reusable session.stop/open.
-// Its original Runner must finish before its host launcher can be retired.
+// A retained Runner can finish gracefully. After host loss, independent OS
+// retirement must prove each remote producer exited before releasing its owner.
 func (p *Provider) closeOwnedNativeProcessOn(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) (string, error) {
 	if err := p.validateOwnedNativeSource(ctx, r, carrier); err != nil {
 		return "", err
@@ -21,7 +22,14 @@ func (p *Provider) closeOwnedNativeProcessOn(ctx context.Context, r contracts.Pr
 	if err := confirmedNativeSourceStartup(r); err != nil {
 		return "", err
 	}
-	disposed, err := p.disposePreparedNativeSource(ctx, r, carrier)
+	var disposed string
+	var err error
+	select {
+	case <-p.Registry.Processes.ExitSignal(providers.ProcessKey(r)):
+		disposed, err = p.closePreparedNativeSourceOS(ctx, r, carrier)
+	default:
+		disposed, err = p.disposePreparedNativeSource(ctx, r, carrier)
+	}
 	if err != nil {
 		return "", err
 	}

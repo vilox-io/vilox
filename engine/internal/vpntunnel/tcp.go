@@ -145,6 +145,16 @@ func (o *TCPStreamObserver) notifyReadLocked() {
 	}
 }
 
+// A protocol owner may explain a raw Read error, but cannot explain away this
+// observer's actual local-close fence. Preserve both facts for that decision.
+type TCPInputCheckpointSourceEndedError struct {
+	LocalClosed bool
+}
+
+func (*TCPInputCheckpointSourceEndedError) Error() string {
+	return "TCP_INPUT_CHECKPOINT_SOURCE_ENDED"
+}
+
 // AwaitReadPrefix joins only this observer's original Read results. It neither
 // reads the socket nor changes its deadline, and never substitutes a producer's
 // send completion for bytes actually returned to the host reader.
@@ -161,7 +171,7 @@ func (o *TCPStreamObserver) AwaitReadPrefix(ctx context.Context, size int64, sha
 			return facts, err
 		}
 		if closed || facts.ReadError != "" {
-			return facts, errors.New("TCP_INPUT_CHECKPOINT_SOURCE_ENDED")
+			return facts, &TCPInputCheckpointSourceEndedError{LocalClosed: closed}
 		}
 		if facts.ReadBytes >= size {
 			if facts.ReadBytes != size || facts.ReadSHA256 != sha256 {
