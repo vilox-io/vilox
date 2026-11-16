@@ -551,6 +551,12 @@ func (o *Orchestrator) rebindGoalTarget(ctx context.Context, workspace string, o
 	for key, value := range params {
 		actual[key] = value
 	}
+	// Vision selects fresh grounding, not a target from the decision's tree.
+	// executeGoalVision captures current pixels and verifies the grounded
+	// region again before input; unrelated AX changes must not block that work.
+	if operation == "vision" {
+		return current, actual, nil
+	}
 	// Native node IDs are capture-local. Prove leaf identity and the complete
 	// query again; an unchanged leaf does not imply unchanged ancestry/children.
 	nodeIdentity := func(node contracts.UINode) contracts.UINode { node.NodeID = ""; node.Children = nil; return node }
