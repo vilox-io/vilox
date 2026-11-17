@@ -15651,6 +15651,21 @@
         "remaining": "p0 录制和 Mock 仍完成，原 p1 录制开始在同一五秒预算中处理 395/836 个来源后超时。该边界执行 825 次来源查询，扫描 690949 行，其中查询累计 1.72 秒，逐来源域校验阶段共 4.01 秒。下一步减少原绑定与抓包来源的重复整批读取，保持确切归属、授权、封存和时限。",
         "finalSimulatorAccepted": false
       },
+      "indexedRecordingSourceLookups": {
+        "installedBuild": "4cd6682fff10446d83c8611533eec7a4",
+        "captureConfigurationPreserved": true,
+        "iosTargetedRun": "run_99c23642b845379af4129f1fd875d499",
+        "iosReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-indexed-ios-bili-original-one/sealed-report.json",
+        "iosChecks": {"pass": 14, "unverified": 1, "notRun": 22},
+        "iosCaptureClosed": true,
+        "iosResult": "p0 录制、Mock 交付与封存读取完成。p1 开始在 2.22 秒内完成全部 778 个来源的核对，817 次关联查询读取 869 行。原关联读取超时未再出现；随后写入录制前缀触发 NETWORK_RECORDING_PREFIX_MEMORY_BUDGET，p1 未能启动。该阶段仍缺完整通过证据。",
+        "androidTargetedRun": "run_45047b6318e99e217b0021b6c771237a",
+        "androidReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-indexed-android-bili-booking-cover/sealed-report.json",
+        "androidChecks": {"pass": 10, "unverified": 1},
+        "androidCaptureClosed": true,
+        "androidResult": "原卡 86 的日期和白色电视形播放图标可见；同一次搜索的两张实际画面仍未证明稳定未起播状态，保留未核验。",
+        "finalSimulatorAccepted": false
+      },
       "androidRow69DescriptionAttribution": {
         "caseId": "e9f0bd604a7fbf6a3c3cd90ac0a72f61",
         "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-finish-android-two/sealed-report.json",

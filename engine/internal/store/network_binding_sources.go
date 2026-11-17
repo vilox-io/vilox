@@ -122,6 +122,8 @@ CREATE INDEX IF NOT EXISTS docs_network_binding_source_binding ON docs(workspace
 CREATE INDEX IF NOT EXISTS docs_network_binding_source_source ON docs(workspace,json_extract(body,'$.sourceId'),json_extract(body,'$.state'),id) WHERE kind='network_binding_source';
 CREATE INDEX IF NOT EXISTS docs_network_binding_source_capture ON docs(workspace,json_extract(body,'$.captureId'),json_extract(body,'$.state'),id) WHERE kind='network_binding_source';
 CREATE INDEX IF NOT EXISTS docs_network_binding_source_state ON docs(workspace,json_extract(body,'$.state'),id) WHERE kind='network_binding_source';
+CREATE INDEX IF NOT EXISTS docs_network_binding_source_native ON docs(workspace,json_extract(body,'$.nativeConnectionId')) WHERE kind='network_binding_source' AND json_extract(body,'$.nativeConnectionId')!='';
+CREATE INDEX IF NOT EXISTS docs_network_binding_source_roots ON docs(workspace,json_extract(body,'$.bindingId')) WHERE kind='network_binding_source' AND json_extract(body,'$.sourceKind')!='ingress';
 CREATE TRIGGER IF NOT EXISTS network_source_evidence_revision_insert AFTER INSERT ON docs WHEN NEW.kind IN ('network_binding_source','network_flow_source') AND NEW.workspace!='' BEGIN
  INSERT INTO evidence_reference_revision VALUES(NEW.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
 END;
@@ -219,6 +221,38 @@ func (s *Store) NetworkCaptureBindings(ctx context.Context, workspace, capture s
 	return s.networkBindingSources(ctx, workspace, "captureId", capture, "docs_network_binding_source_capture")
 }
 
+// Resolve only rows that can own this native connection. An explicitly linked
+// capture can have admitted the transport under another rules binding.
+func (s *Store) NetworkNativeTransportSources(ctx context.Context, workspace, binding, native string) ([]NetworkBindingSource, error) {
+	if workspace == "" || binding == "" || native == "" {
+		return nil, errors.New("NETWORK_SOURCE_QUERY_INVALID")
+	}
+	return s.readNetworkBindingSources(ctx, workspace, `SELECT source.id, source.body
+ FROM docs AS source INDEXED BY docs_network_binding_source_native
+ WHERE source.kind='network_binding_source' AND source.workspace=? AND json_extract(source.body,'$.nativeConnectionId')!=''
+ AND json_extract(source.body,'$.nativeConnectionId')=? AND json_extract(source.body,'$.tunnelId')!=''
+ AND (json_extract(source.body,'$.bindingId')=? OR (json_extract(source.body,'$.captureId')!='' AND EXISTS (
+   SELECT 1 FROM docs AS link INDEXED BY docs_network_binding_source_binding
+   WHERE link.kind='network_binding_source' AND link.workspace=source.workspace
+   AND json_extract(link.body,'$.bindingId')=? AND json_extract(link.body,'$.captureId')=json_extract(source.body,'$.captureId')
+ ))) ORDER BY json_extract(source.body,'$.state'),source.id`, workspace, native, binding, binding)
+}
+
+// Host-source classification needs the original roots and this exact ingress.
+// Other ingress rows on the same attempt cannot classify this connection.
+func (s *Store) NetworkNativeSourceAndRoots(ctx context.Context, workspace, binding, native string) ([]NetworkBindingSource, error) {
+	if workspace == "" || binding == "" || native == "" {
+		return nil, errors.New("NETWORK_SOURCE_QUERY_INVALID")
+	}
+	return s.readNetworkBindingSources(ctx, workspace, `SELECT id,body FROM docs INDEXED BY docs_network_binding_source_roots
+ WHERE kind='network_binding_source' AND workspace=? AND json_extract(body,'$.bindingId')=? AND json_extract(body,'$.sourceKind')!='ingress'
+ UNION ALL
+ SELECT id,body FROM docs INDEXED BY docs_network_binding_source_native
+ WHERE kind='network_binding_source' AND workspace=? AND json_extract(body,'$.nativeConnectionId')!=''
+ AND json_extract(body,'$.nativeConnectionId')=? AND json_extract(body,'$.bindingId')=? AND json_extract(body,'$.sourceKind')='ingress'`,
+		workspace, binding, workspace, native, binding)
+}
+
 // Retention reads only explicit active associations via the workspace/state
 // index. Absence never creates a relationship or changes a source's state.
 func (s *Store) ActiveNetworkBindingSources(ctx context.Context, workspace string) ([]NetworkBindingSource, error) {
@@ -228,6 +262,13 @@ func (s *Store) networkBindingSources(ctx context.Context, workspace, field, val
 	if workspace == "" || value == "" {
 		return nil, errors.New("NETWORK_SOURCE_QUERY_INVALID")
 	}
+	// field/index are fixed by the owning methods, never caller-supplied SQL.
+	return s.readNetworkBindingSources(ctx, workspace, `SELECT id,body FROM docs INDEXED BY `+index+`
+ WHERE kind='network_binding_source' AND workspace=? AND json_extract(body,'$.`+field+`')=?
+ ORDER BY json_extract(body,'$.state'),id`, workspace, value)
+}
+
+func (s *Store) readNetworkBindingSources(ctx context.Context, workspace, query string, args ...any) ([]NetworkBindingSource, error) {
 	reuse, _ := ctx.Value(networkBindingSourceReadReuseKey{}).(*NetworkBindingSourceReadReuse)
 	if reuse != nil {
 		if reuse.workspace != workspace {
@@ -238,10 +279,7 @@ func (s *Store) networkBindingSources(ctx context.Context, workspace, field, val
 		// Inclusive query time contains SQL, scanning and any decode misses.
 		defer func() { reuse.stats.QueryNanos += time.Since(started).Nanoseconds() }()
 	}
-	// field/index are fixed by the owning methods, never caller-supplied SQL.
-	rows, err := s.reader(ctx).QueryContext(ctx, `SELECT id,body FROM docs INDEXED BY `+index+`
- WHERE kind='network_binding_source' AND workspace=? AND json_extract(body,'$.`+field+`')=?
- ORDER BY json_extract(body,'$.state'),id`, workspace, value)
+	rows, err := s.reader(ctx).QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -2,9 +2,10 @@ package netplane
 
 import (
 	"context"
+	"errors"
+
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
-	"errors"
 )
 
 // A root is created only in the original source admission transaction. It is
@@ -109,7 +110,11 @@ func (n *Netplane) hostCaptureSourceForTransport(ctx context.Context, workspace 
 	rows := association
 	if rows == nil {
 		var err error
-		rows, err = n.DB.NetworkBindingSources(ctx, workspace, birth.BindingID)
+		if native != "" {
+			rows, err = n.DB.NetworkNativeSourceAndRoots(ctx, workspace, birth.BindingID, native)
+		} else {
+			rows, err = n.DB.NetworkBindingSources(ctx, workspace, birth.BindingID)
+		}
 		if err != nil {
 			return "", false, err
 		}
@@ -270,22 +275,31 @@ func (n *Netplane) verifyFlowSource(ctx context.Context, w string, flow contract
 // Native journal ownership may predate a host TCP admitted after a rules edit.
 // Follow exact capture/source relations to its original host receipt owner.
 func (n *Netplane) transportSourceBinding(ctx context.Context, w string, birth contracts.Binding, native, tunnel string) (contracts.Binding, error) {
-	rows, err := n.DB.NetworkBindingSources(ctx, w, birth.BindingID)
-	if err != nil {
-		return birth, err
-	}
-	all := append([]store.NetworkBindingSource{}, rows...)
-	seenCapture := map[string]bool{}
-	for _, row := range rows {
-		if row.CaptureID == "" || seenCapture[row.CaptureID] {
-			continue
+	var all []store.NetworkBindingSource
+	if native != "" {
+		rows, err := n.DB.NetworkNativeTransportSources(ctx, w, birth.BindingID, native)
+		if err != nil {
+			return birth, err
 		}
-		seenCapture[row.CaptureID] = true
-		linked, e := n.DB.NetworkCaptureBindings(ctx, w, row.CaptureID)
-		if e != nil {
-			return birth, e
+		all = rows
+	} else {
+		rows, err := n.DB.NetworkBindingSources(ctx, w, birth.BindingID)
+		if err != nil {
+			return birth, err
 		}
-		all = append(all, linked...)
+		all = append([]store.NetworkBindingSource{}, rows...)
+		seenCapture := map[string]bool{}
+		for _, row := range rows {
+			if row.CaptureID == "" || seenCapture[row.CaptureID] {
+				continue
+			}
+			seenCapture[row.CaptureID] = true
+			linked, err := n.DB.NetworkCaptureBindings(ctx, w, row.CaptureID)
+			if err != nil {
+				return birth, err
+			}
+			all = append(all, linked...)
+		}
 	}
 	var found *store.NetworkBindingSource
 	for _, row := range all {
@@ -305,7 +319,7 @@ func (n *Netplane) transportSourceBinding(ctx context.Context, w string, birth c
 		return birth, nil
 	}
 	var owner contracts.Binding
-	if _, err = n.DB.GetInWorkspace(ctx, "binding", found.SourceBindingID, w, &owner); err != nil {
+	if _, err := n.DB.GetInWorkspace(ctx, "binding", found.SourceBindingID, w, &owner); err != nil {
 		return owner, err
 	}
 	if owner.SessionID != birth.SessionID || owner.DeviceID != birth.DeviceID || owner.Revision != found.SourceRulesGeneration || owner.OwnerScope != birth.OwnerScope || owner.OwnerID != birth.OwnerID || owner.AttemptID != birth.AttemptID {
