@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"sort"
@@ -180,11 +181,8 @@ func parseHTTP2FiniteStreams(raw []byte) (map[uint32]bool, error) {
 			return nil, errors.New("HTTP2_LIVE_PUSH_UNCONFIRMED")
 		}
 	}
-	for _, end := range streams {
-		if !end {
-			return nil, errors.New("HTTP2_LIVE_REQUEST_BODY_INCOMPLETE")
-		}
-	}
+	// A complete frame boundary need not end the request body. Keep that
+	// original stream active; only a real END_STREAM can change its end flag.
 	return streams, nil
 }
 
@@ -204,55 +202,113 @@ func http2StreamInventorySHA(streams []http2LiveRequestStream) string {
 	return hex.EncodeToString(d.Sum(nil))
 }
 
+// Caller holds c.mu and, when h is supplied, h.mu. These are the actual
+// rejected observations, carried by the existing operation error receipt;
+// no retained bytes, headers, request metadata or credentials are included.
+func (c *retiringTunnelHTTPConn) http2CheckpointRejection(cut inputCheckpointCut, family, reason string, h *http2Retirement, tlsAck *tlsApplicationPrefixAck) error {
+	detail := fmt.Sprintf("reason=%s checkpoint=%s domain=%s owner=%s parserRead=%d cutBytes=%d applicationBytes=%d protocolBytes=%d closing=%t localClose=%t contextEnded=%t readError=%t hasHTTP2=%t hasHTTP1=%t upgradeReplay=%t ingressGate=%t",
+		reason, cut.CheckpointID, cut.SourceID, c.inputDomainID, c.activeParserRead, cut.HostWire.Bytes, c.result.applicationReadBytes, c.result.protocolReadBytes,
+		c.closing, c.localCloseStarted, c.ctx.Err() != nil, errors.Join(c.result.applicationReadErr, c.result.httpHijackReadErr) != nil,
+		c.http2 != nil, c.http1 != nil, c.http2Replay != nil, c.http2Gate != nil)
+	if h != nil {
+		detail += fmt.Sprintf(" incomingBytes=%d frames=%d prefaceRemaining=%d frameHeaderBytes=%d framePayloadRemaining=%d continuation=%d framePending=%t frameAck=%t admitted=%d completed=%d accountingIncomplete=%t requestErrors=%d",
+			h.incomingBytes, h.incoming.count, h.incoming.preface, h.incoming.used, h.incoming.left, h.incoming.continuation, h.pending, h.readAck, h.admittedRequests, h.completedRequests, h.requestAccountingIncomplete, len(h.requestErrors))
+		if live := h.live; live != nil {
+			detail += fmt.Sprintf(" retainedBytes=%d hookStreams=%d tickets=%d retentionFailure=%s", live.prefix.Len(), len(live.streams), len(live.tickets), live.failure)
+		}
+	}
+	if tlsAck != nil {
+		detail += fmt.Sprintf(" tlsStatus=%s tlsReason=%s tlsParserRead=%d tlsApplicationRead=%d tlsWireRead=%d tlsApplicationBytes=%d tlsWireBytes=%d tlsHeaderDemand=%t tlsTerminal=%t tlsParked=%t",
+			tlsAck.Status, tlsAck.Reason, tlsAck.ParserRead, tlsAck.ApplicationRead, tlsAck.WireRead, tlsAck.Application.Bytes, tlsAck.Wire.Bytes, tlsAck.NextHeaderDemand, tlsAck.TerminalInput, tlsAck.Parked)
+	}
+	return fmt.Errorf("HTTP2_LIVE_PREFIX_%s: %s", family, detail)
+}
+
 func (c *retiringTunnelHTTPConn) checkpointHTTP2Admissions(cut inputCheckpointCut, tlsAck *tlsApplicationPrefixAck) (*http2LiveRequestPrefixFacts, []store.NetworkRequestAdmission, []*requestAdmissionTicket, error) {
-	invalid := errors.New("HTTP2_LIVE_PREFIX_NOT_OWNED")
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.inputDomainID != cut.SourceID || cut.CheckpointID == "" || c.closing || c.localCloseStarted || c.ctx.Err() != nil || c.http2 == nil || c.http1 != nil || c.http2Replay != nil || c.http2Gate != nil || c.activeParserRead == 0 || errors.Join(c.result.applicationReadErr, c.result.httpHijackReadErr) != nil {
-		return nil, nil, nil, invalid
+		return nil, nil, nil, c.http2CheckpointRejection(cut, "OWNER", "original_read_owner", nil, tlsAck)
 	}
 	// terminal snapshots are still actual observations, including response facts.
 	// Only request-frontier equality is required by later live revalidation.
 	_, terminal, _ := c.http2.terminal()
 	frames, ok := terminal["requestPrefix"].(http2RequestPrefixFacts)
 	if !ok {
-		return nil, nil, nil, invalid
+		return nil, nil, nil, c.http2CheckpointRejection(cut, "FRAME", "request_inventory_missing", nil, tlsAck)
 	}
 	h := c.http2
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	live := h.live
-	if live == nil || live.failure != "" || h.upgrade != nil || len(h.requestErrors) != 0 || h.requestAccountingIncomplete || h.incoming.preface != 0 || h.incoming.used != 0 || h.incoming.left != 0 || h.incoming.continuation != 0 || h.pending || !h.readAck || h.admittedRequests != h.completedRequests || int64(len(live.streams)) != h.admittedRequests || h.incomingBytes != int64(live.prefix.Len()) || c.result.applicationReadBytes != h.incomingBytes || c.result.protocolReadBytes != h.incomingBytes {
-		return nil, nil, nil, invalid
+	if live == nil || live.failure != "" || h.incomingBytes != int64(live.prefix.Len()) {
+		family := "RETENTION"
+		if live != nil && (live.failure == "HTTP2_ORIGINAL_STREAM_ADMISSION_UNCONFIRMED" || live.failure == "HTTP2_ORIGINAL_STREAM_ADMISSION_CONFLICT") {
+			family = "TICKET"
+		}
+		return nil, nil, nil, c.http2CheckpointRejection(cut, family, "original_retained_prefix", h, tlsAck)
+	}
+	if h.upgrade != nil {
+		return nil, nil, nil, c.http2CheckpointRejection(cut, "OWNER", "upgrade_has_independent_contract", h, tlsAck)
+	}
+	if len(h.requestErrors) != 0 || h.requestAccountingIncomplete || h.incoming.preface != 0 || h.incoming.used != 0 || h.incoming.left != 0 || h.incoming.continuation != 0 || h.pending || !h.readAck || c.result.applicationReadBytes != h.incomingBytes || c.result.protocolReadBytes != h.incomingBytes {
+		return nil, nil, nil, c.http2CheckpointRejection(cut, "FRAME", "acknowledged_frame_frontier", h, tlsAck)
+	}
+	if len(live.streams) == 0 || int64(len(live.streams)) != h.admittedRequests || len(live.tickets) != len(live.streams) {
+		return nil, nil, nil, c.http2CheckpointRejection(cut, "TICKET", "original_hook_inventory", h, tlsAck)
 	}
 	client := inputCheckpointPrefix{Bytes: h.incomingBytes, SHA256: hex.EncodeToString(h.incomingDigest.Sum(nil))}
 	facts := &http2LiveRequestPrefixFacts{Contract: http2LivePrefixContract, CheckpointID: cut.CheckpointID, DomainID: cut.SourceID, Client: client, ParserReadTicket: c.activeParserRead, Frames: frames, RetainedComplete: true, Streams: append([]http2LiveRequestStream{}, live.streams...)}
 	if tlsAck != nil {
-		if !recordingTLSApplicationPrefix(tlsAck, cut) || tlsAck.TerminalInput || tlsAck.ParserRead != c.activeParserRead || tlsAck.Application != client || tlsAck.ApplicationReader != "http" || !tlsAck.Parked {
-			return nil, nil, nil, invalid
+		// The verified native cut also bounds a header Read already in flight.
+		// Parked only describes a later Read entering our local lease gate;
+		// it is not required by the TLS owner's acknowledged prefix contract.
+		if !recordingTLSApplicationPrefix(tlsAck, cut) || tlsAck.TerminalInput || tlsAck.ParserRead != c.activeParserRead || tlsAck.Application != client || tlsAck.ApplicationReader != "http" {
+			return nil, nil, nil, c.http2CheckpointRejection(cut, "TLS", "original_application_demand", h, tlsAck)
 		}
 		facts.TLSApplicationReadTicket, facts.TLSWireReadTicket = tlsAck.ApplicationRead, tlsAck.WireRead
 	} else {
 		if tlsCheckpointOwner(c.Conn) != nil || client != cut.HostWire {
-			return nil, nil, nil, invalid
+			return nil, nil, nil, c.http2CheckpointRejection(cut, "OWNER", "plaintext_input_domain", h, nil)
 		}
 		facts.PlaintextReadTicket = c.activeParserRead
 	}
 	parsed, err := parseHTTP2FiniteStreams(live.prefix.Bytes())
 	if err != nil {
-		return nil, nil, nil, err
+		// Preserve the parser's rejection family without printing its possible
+		// header or HPACK payload text into an operation error.
+		reason := fmt.Sprintf("finite_framer_rejected_%T", err)
+		switch err.Error() {
+		case "HTTP2_LIVE_PREFACE_INCOMPLETE", "HTTP2_LIVE_HEADERS_INCOMPLETE", "HTTP2_LIVE_STREAM_ORDER_UNCONFIRMED", "HTTP2_LIVE_TRAILER_INCOMPLETE", "HTTP2_LIVE_BODY_UNCONFIRMED", "HTTP2_LIVE_REQUEST_RESET", "HTTP2_LIVE_PUSH_UNCONFIRMED":
+			reason = err.Error()
+		}
+		return nil, nil, nil, c.http2CheckpointRejection(cut, "FRAME", reason, h, tlsAck)
 	}
 	if len(parsed) != len(facts.Streams) {
-		return nil, nil, nil, invalid
+		return nil, nil, nil, c.http2CheckpointRejection(cut, "TICKET", "parsed_stream_inventory", h, tlsAck)
 	}
 	var admissions []store.NetworkRequestAdmission
+	var completed int64
 	for i := range facts.Streams {
 		s := &facts.Streams[i]
-		if !parsed[s.StreamID] || s.Admission != live.tickets[i].facts() {
-			return nil, nil, nil, invalid
+		ended, exists := parsed[s.StreamID]
+		if !exists || s.Admission != live.tickets[i].facts() {
+			return nil, nil, nil, c.http2CheckpointRejection(cut, "TICKET", "original_stream_ticket", h, tlsAck)
 		}
-		s.RequestEndStream = true
+		// The IO observer retains unfinished streams even after their response
+		// ends. A fully retired pair may leave its active map only after the
+		// request's real END_STREAM, never because a snapshot wants completion.
+		if active, present := h.streams[s.StreamID]; present && active.requestEnd != ended || !present && !ended {
+			return nil, nil, nil, c.http2CheckpointRejection(cut, "FRAME", "stream_end_observer_mismatch", h, tlsAck)
+		}
+		s.RequestEndStream = ended
+		if ended {
+			completed++
+		}
 		admissions = append(admissions, s.Admission)
+	}
+	if h.completedRequests != completed || frames.CompletedRequestStreams != completed || frames.UnfinishedRequestStreams != len(facts.Streams)-int(completed) {
+		return nil, nil, nil, c.http2CheckpointRejection(cut, "FRAME", "stream_end_counts", h, tlsAck)
 	}
 	parsedStreams := make([]http2LiveRequestStream, 0, len(parsed))
 	for id, end := range parsed {
@@ -263,7 +319,7 @@ func (c *retiringTunnelHTTPConn) checkpointHTTP2Admissions(cut inputCheckpointCu
 	facts.AcknowledgedSHA256 = http2StreamInventorySHA(facts.Streams)
 	if cached := live.cached; cached != nil && cached.CheckpointID == cut.CheckpointID {
 		if !sameHTTP2RequestFrontier(*cached, *facts) {
-			return nil, nil, nil, errors.New("HTTP2_LIVE_FRONTIER_CHANGED")
+			return nil, nil, nil, c.http2CheckpointRejection(cut, "FRAME", "held_request_frontier_changed", h, tlsAck)
 		}
 		copy := *cached
 		facts = &copy
@@ -290,24 +346,51 @@ func verifyHTTP2LivePrefix(cut inputCheckpointCut, live liveInputCheckpointFacts
 	}
 	if live.TLS != nil {
 		a := live.TLS
-		if live.Plaintext != nil || !recordingTLSApplicationPrefix(a, cut) || a.TerminalInput || !a.Parked || a.ApplicationReader != "http" || a.Application != h.Client || a.ParserRead != h.ParserReadTicket || a.ApplicationRead != h.TLSApplicationReadTicket || a.WireRead != h.TLSWireReadTicket || h.PlaintextReadTicket != 0 {
+		if live.Plaintext != nil || !recordingTLSApplicationPrefix(a, cut) || a.TerminalInput || a.ApplicationReader != "http" || a.Application != h.Client || a.ParserRead != h.ParserReadTicket || a.ApplicationRead != h.TLSApplicationReadTicket || a.WireRead != h.TLSWireReadTicket || h.PlaintextReadTicket != 0 {
 			return false
 		}
 	} else if live.Plaintext == nil || *live.Plaintext != cut.HostWire || h.Client != cut.HostWire || h.PlaintextReadTicket != h.ParserReadTicket || h.TLSApplicationReadTicket != 0 || h.TLSWireReadTicket != 0 {
 		return false
 	}
 	f := h.Frames
-	if f.Producer != "go_http2_client_request_prefix_v2" || f.ClientBytes != h.Client.Bytes || f.ClientSHA256 != h.Client.SHA256 || f.ClientPrefaceBytes != len(http2.ClientPreface) || f.IncomingFrames == 0 || !f.ClientFrameBoundary || !f.LastFrameAcknowledged || !f.StreamFactsComplete || len(f.RequestProtocolErrors) != 0 || f.UpgradeRequest != nil || f.UnfinishedRequestStreams != 0 || f.AdmittedRequestStreams != int64(len(h.Streams)) || f.CompletedRequestStreams != f.AdmittedRequestStreams {
+	if f.Producer != "go_http2_client_request_prefix_v2" || f.ClientBytes != h.Client.Bytes || f.ClientSHA256 != h.Client.SHA256 || f.ClientPrefaceBytes != len(http2.ClientPreface) || f.IncomingFrames == 0 || !f.ClientFrameBoundary || !f.LastFrameAcknowledged || !f.StreamFactsComplete || len(f.RequestProtocolErrors) != 0 || f.UpgradeRequest != nil || f.AdmittedRequestStreams != int64(len(h.Streams)) {
 		return false
 	}
 	seen := map[string]bool{}
+	streamEnds := map[uint32]bool{}
+	var completed int64
 	var last uint32
 	for i, s := range h.Streams {
-		if s.StreamID <= last || s.StreamID%2 == 0 || s.Origin != "http2_headers" || !s.RequestEndStream || !validLowerSHA256(s.RequestSHA256) || s.Admission.DomainID != h.DomainID || s.Admission.Ordinal != uint64(i+1) || s.Admission.FlowID == "" || seen[s.Admission.FlowID] || s.Admission != live.Admissions[i] {
+		if s.StreamID <= last || s.StreamID%2 == 0 || s.Origin != "http2_headers" || !validLowerSHA256(s.RequestSHA256) || s.Admission.DomainID != h.DomainID || s.Admission.Ordinal != uint64(i+1) || s.Admission.FlowID == "" || seen[s.Admission.FlowID] || s.Admission != live.Admissions[i] {
 			return false
 		}
 		last = s.StreamID
 		seen[s.Admission.FlowID] = true
+		streamEnds[s.StreamID] = s.RequestEndStream
+		if s.RequestEndStream {
+			completed++
+		}
+	}
+	if f.CompletedRequestStreams != completed || f.UnfinishedRequestStreams != len(h.Streams)-int(completed) {
+		return false
+	}
+	unfinishedSeen := map[uint32]bool{}
+	unfinishedRequests, unfinishedResponses := 0, 0
+	for _, s := range f.UnfinishedStreams {
+		ended, exists := streamEnds[s.StreamID]
+		if !exists || unfinishedSeen[s.StreamID] || ended != s.RequestEndStream || s.RequestEndStream && s.ResponseEndStream {
+			return false
+		}
+		unfinishedSeen[s.StreamID] = true
+		if !s.RequestEndStream {
+			unfinishedRequests++
+		}
+		if !s.ResponseEndStream {
+			unfinishedResponses++
+		}
+	}
+	if unfinishedRequests != f.UnfinishedRequestStreams || unfinishedResponses != f.UnfinishedResponseStreams {
+		return false
 	}
 	return last == f.LastAdmittedStreamID && validLowerSHA256(h.ParsedSHA256) && h.ParsedSHA256 == http2StreamInventorySHA(h.Streams) && h.AcknowledgedSHA256 == h.ParsedSHA256
 }

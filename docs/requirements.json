@@ -6049,19 +6049,20 @@
       {
         "id": "M5",
         "scope": "原70业务/有效正常oracle/实际断言",
-        "state": "original70_incomplete_R26iOS27running_prior_sealed_fail_retained",
+        "state": "original70_attempted_not_accepted_G60_ios_three_undetermined_H2_finite_prefix_repair_in_progress",
         "all70BusinessCellsPassed": false,
         "currentRuns": [
           {
-            "name": "R26-iOS-original27",
-            "runId": "run_cd9e79bfdc9f3047a12b08e3ee1de6a0",
-            "definitionHash": "127a27b6d563e87ef3ef0bc382f3128b7ff21771ae8e69208c0f38e00f984b72",
-            "networkSessionId": "net_e1d2af916ff1eb06a323e77d022a74ce",
-            "lifecycle": "running",
-            "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r26/ios27-original-business/current-status.json",
-            "cases": 27,
+            "name": "G60-iOS-original-three",
+            "runId": "run_aaf2de5a1179ec55822ff5a536162f9b",
+            "lifecycle": "finished",
+            "cases": 3,
             "accepted": false,
-            "boundary": "running_not_sealed_not_pass"
+            "verdicts": {
+              "undetermined": 3
+            },
+            "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G60-current-signed/actual-acceptance.json",
+            "boundary": "原70均有尝试记录，历史曾通过不等于当前版本验收。G60定点三条已封存，均受Vilox H2前缀阻断；原失败和未执行业务步骤保留，正在统一修复。Vivo已获运行B站的最新授权，原新安装提交尚未确认。"
           }
         ],
         "authorCorrectionReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r22/bili-paired-author-parent-review.json",
@@ -6176,10 +6177,10 @@
       {
         "id": "M6",
         "scope": "当前六目标最终父审及选定iOS模拟器接入交付，复用有效原证据",
-        "state": "G41_current_installed_targeted_acceptance_partial_original_phone_source_obligations_pending",
+        "state": "G60_installed_targeted_failed_unified_H2_prefix_and_query_coverage_repair_in_progress",
         "installedBuildId": "90370dd6b6004779a28807321f0c43c6",
         "installedSourceTreeSha256": "8276ff3b3dfc6c402a3500e5d033b832b0a6fb141f792c0f5df0b9baf6e0f2d6",
-        "boundary": "R26 Engine/CLI/Studio已父审构建、正式安装/启动exit0：HEADaedbf8e、build 90370dd6b6004779a28807321f0c43c6、source 8276ff3b3dfc6c402a3500e5d033b832b0a6fb141f792c0f5df0b9baf6e0f2d6、runtime runtime_4e4b5d42b951cac39bf82eff5922b4ec、PID73669、payload install_4404fca558875bf9527cc6074484eddd、schema 1ff88078e09e9c242242862e9064e9f128f046e7dc949d1a3a53fe3cdf6f5e37。source-event原页/原事件证据与有限reader同步修复已安装；实际有界验收以下列原Run为准，不从构建外推。 R26 Android/HarmonyVM network8各8/8，均56checks/156settled_ok、254/246required closed、evidenceIssues[]、原network与helperroutes closed，已父审。仅当前16个Lab网络case，不推六端/原70。 Vivo最新G25实际树仍keyguard，原source/holds正常closed且当前manualclosed；需本人解锁后才验Lab前台/network8，不重复审旧occupancy。Harmony当前R26 prepare_551b7cc99a0253ea5be0e45796c03fba/net_8ce61ae637c2bef7ad2b5f440179f104材料listener/reverse按交接保留，authorization_required、grant无、VPN未启动，当前CA安装/目标BiliTLS未证；旧preparations已正常resources_closed。iPhone新签名/PacketTunnel真机继续用户延期，旧代理恢复unknown独立保留。 R26 MCP缓存正常plugin更新exit0、existingHostReloaded:false。当前长驻host最后实际workspace.list仍在选择前报IOS_SIMULATOR_CAPTURE_PAYLOAD_INVALID，正常reload待用户，不无限重试。CLI/当前R26 Engine已实际运行测试，不把host connector错误归为payload构建失败。37卡/18工作流及既有有界Agent/Mac UX不重开整族。 R26宿主HTTP排除负例已主线程独立父审：同一active generation内宿主真实单dispatch/HTTP200/backend exact1，hostPID未被选择；33 selected均VMtuple，6flows页/36canonicalFlows与143evidence逐哈希、9journals contiguous/noLoss，捕获对应VM正向HTTP200/nativeconnection；network/routes正常关闭另已父审。A3本次缺项闭合，仅这一宿主HTTP请求排除与选定VM阳性范围，不推任意process/protocol或VM内App隔离。",
+        "boundary": "当前安装与原3条实际结果见currentAcceptance.latestInstalledCandidate/g60CurrentProgress。新H2前缀及查询覆盖修复尚未交付；不计为通过。仍需当前六端收敛与最后全量，iPhone签名已齐备但最新设备枚举absent；Vivo原安装提交未确认、Harmony证书信任待实测。",
         "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r26/engine-start.stdout.json",
         "previousStateBeforeR16": "历史原状态：R5_installed_runtime_partial_R6_source_reviewed_not_installed",
         "currentNetworkParentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-r26/lab-two-simulators-network8-parent-review.json",

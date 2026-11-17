@@ -47,7 +47,7 @@ func (n *Netplane) retireCaptureRootDocs(ctx context.Context, w, captureID, gene
 
 // Read original gaps under their immutable birth binding. An association adds
 // applicability, never a rewritten event sequence, owner or metadata hash.
-func (n *Netplane) requestSourceCoverage(ctx context.Context, w string, target contracts.Binding, after, through, knowledge int64, plan *rulePlan) (requestCoverage, error) {
+func (n *Netplane) requestSourceCoverage(ctx context.Context, w string, target contracts.Binding, after, through, knowledge int64, plan *rulePlan, recording *recordingPrefixWindow) (requestCoverage, error) {
 	rows, err := n.DB.NetworkBindingSources(ctx, w, target.BindingID)
 	if err != nil {
 		return requestCoverage{}, err
@@ -64,7 +64,7 @@ func (n *Netplane) requestSourceCoverage(ctx context.Context, w string, target c
 	result := requestCoverage{}
 	refs := map[string]bool{}
 	for id, scope := range byBirth {
-		v, e := n.requestCaptureSourceWindowCoverage(ctx, w, id, after, through, knowledge, plan, scope)
+		v, e := n.requestCaptureSourceWindowCoverage(ctx, w, id, after, through, knowledge, plan, scope, recording)
 		if e != nil {
 			return result, e
 		}

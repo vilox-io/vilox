@@ -22,8 +22,11 @@ type requestEvaluation struct {
 	request contracts.NetworkCapturedRequest
 	matched bool
 	pending bool
-	order   int64
-	bytes   int
+	// Only original method/URL/query/headers predicates can establish this;
+	// a body-derived nonmatch cannot exclude an unfinished recording stream.
+	metadataNonmatch bool
+	order            int64
+	bytes            int
 }
 
 func requestMatchRule(match contracts.NetworkRequestMatch) Rule {
@@ -49,6 +52,7 @@ func (n *Netplane) evaluateRequest(ctx context.Context, workspace string, flow c
 	metadataRule := plan.rules[0]
 	metadataRule.RequestHeaders = nil
 	if matched, _ := ruleMatch(metadataRule, match); !matched {
+		result.metadataNonmatch = true
 		return result, nil
 	}
 	if flow.ExchangeRef == "" {
@@ -69,6 +73,8 @@ func (n *Netplane) evaluateRequest(ctx context.Context, workspace string, flow c
 	}
 	request.Header = http.Header(exchange.Request.Headers)
 	if matched, _ := ruleMatch(plan.rules[0], match); !matched {
+		result.metadataNonmatch = true
+		result.request.EvidenceRefs = append(result.request.EvidenceRefs, flow.ExchangeRef)
 		return result, nil
 	}
 	u, err := url.Parse(flow.URL)
