@@ -33,14 +33,23 @@ type recordingPrefixWindow struct {
 // Both boundaries are mandatory, including their later durable releases. A
 // ThroughSeq left by an interrupted Stop is not permission to archive without
 // the corresponding release proof. Current knowledge remains independently
-// authoritative; this first overlay never removes an existing capture gap.
+// authoritative. A verified finite domain can resolve only its exact source
+// interval; unrelated source and loss gaps still follow the original reader.
 func (n *Netplane) requestRecordingWindowCoverage(ctx context.Context, workspace string, recording store.NetworkRecordingDocument, knowledgeThrough int64, original *rulePlan) (requestCoverage, error) {
 	window, release, err := n.readRecordingPrefixWindow(ctx, workspace, recording, knowledgeThrough)
 	if err != nil {
 		return requestCoverage{}, err
 	}
 	defer release()
-	result, err := n.requestCaptureWindowCoverage(ctx, workspace, recording.BindingID, recording.AfterSeq, *recording.ThroughSeq, knowledgeThrough, original)
+	var binding contracts.Binding
+	if _, err := n.DB.GetInWorkspace(ctx, "binding", recording.BindingID, workspace, &binding); err != nil {
+		return requestCoverage{}, err
+	}
+	var verified *recordingPrefixWindow
+	if window.Complete {
+		verified = &window
+	}
+	result, err := n.requestSourceCoverage(ctx, workspace, binding, recording.AfterSeq, *recording.ThroughSeq, knowledgeThrough, original, verified)
 	if err != nil {
 		return requestCoverage{}, err
 	}
@@ -49,6 +58,107 @@ func (n *Netplane) requestRecordingWindowCoverage(ctx context.Context, workspace
 	sort.Strings(result.EvidenceRefs)
 	result.EvidenceRefs = slices.Compact(result.EvidenceRefs)
 	return result, nil
+}
+
+func recordingProtocolInput(domain recordingHostInputDomain) *liveInputCheckpointFacts {
+	if domain.Connect != nil {
+		return &domain.Connect.Live
+	}
+	return domain.Live
+}
+
+func recordingHTTP2PrefixContinues(first, next recordingHostInputDomain) bool {
+	before := recordingProtocolInput(first)
+	if before == nil || before.HTTP2 == nil {
+		return true
+	}
+	after := recordingProtocolInput(next)
+	if after == nil || after.HTTP2 == nil || (before.TLS == nil) != (after.TLS == nil) {
+		return false
+	}
+	a, b := before.HTTP2, after.HTTP2
+	if a.DomainID != b.DomainID || a.Client.Bytes > b.Client.Bytes || a.Frames.IncomingFrames > b.Frames.IncomingFrames || a.Client.Bytes == b.Client.Bytes && (a.Client.SHA256 != b.Client.SHA256 || a.ParsedSHA256 != b.ParsedSHA256 || a.Frames.IncomingFrames != b.Frames.IncomingFrames) || len(a.Streams) > len(b.Streams) {
+		return false
+	}
+	for index, stream := range a.Streams {
+		later := b.Streams[index]
+		if stream.StreamID != later.StreamID || stream.Origin != later.Origin || stream.Admission != later.Admission || stream.RequestSHA256 != later.RequestSHA256 || stream.RequestEndStream && !later.RequestEndStream {
+			return false
+		}
+	}
+	return true
+}
+
+// This resolves request coverage only inside the already verified window. It
+// does not prove source retirement or consume any bytes/publications after stop.
+func (n *Netplane) recordingSourceRequestCoverage(ctx context.Context, workspace string, binding contracts.Binding, source requestSourceGap, after, through int64, plan *rulePlan, window *recordingPrefixWindow) (handled, complete bool, refs []string, err error) {
+	if window == nil || source.Reason != "transparent_http_capture_incomplete" && source.Reason != "transparent_tunnel_cancelled" {
+		return
+	}
+	if !window.Complete || window.Start.Event.BoundarySeq != after || window.Stop.Event.BoundarySeq != through {
+		err = recordingPrefixError("source coverage window")
+		return
+	}
+	for _, domain := range window.Stop.Prefix.Domains {
+		if domain.Native.ConnectionID != source.NativeConnectionID || source.CaptureSourceID != source.TunnelID {
+			continue
+		}
+		live := recordingProtocolInput(domain)
+		if live == nil || live.HTTP2 == nil {
+			continue
+		}
+		h2 := live.HTTP2
+		protocol := "http"
+		if live.TLS != nil {
+			protocol = "tls"
+		}
+		if p := domain.Connect; p != nil {
+			parent := source.TunnelID == p.ParentTunnelID && source.Protocol == "http" && source.ParentTunnelID == "" && source.ProtocolLayer == ""
+			child := source.TunnelID == p.TunnelID && source.Protocol == protocol && source.ParentTunnelID == p.ParentTunnelID && source.ProtocolLayer == connectProtocolLayer
+			if !parent && !child {
+				continue
+			}
+		} else if source.TunnelID != domain.Cut.SourceID || source.Protocol != protocol || source.ParentTunnelID != "" || source.ProtocolLayer != "" {
+			continue
+		}
+		// The immutable publication identifies the birth binding as well as
+		// physical ingress; a current rules head cannot relabel an old gap.
+		birth := domain.Publications[0].Source
+		if source.BindingID != birth.SourceBindingID || source.Generation != birth.SourceRulesGeneration || source.SessionID != birth.SessionID || source.DeviceID != birth.DeviceID || binding.BindingID != birth.SourceBindingID || binding.Revision != birth.SourceRulesGeneration || source.CaptureID != "" && source.CaptureID != birth.CaptureID {
+			continue
+		}
+		handled = true
+		// A nil matcher is the existing unfiltered request domain. Use the
+		// same match-all plan as the ordinary publication coverage reader.
+		if plan == nil {
+			plan, err = compileRulePlan(ctx, n.ruleMemory, workspace, []Rule{requestMatchRule(contracts.NetworkRequestMatch{})})
+			if err != nil {
+				return
+			}
+			defer plan.close()
+		}
+		ends := map[store.NetworkRequestAdmission]bool{}
+		for _, stream := range h2.Streams {
+			ends[stream.Admission] = stream.RequestEndStream
+		}
+		for _, publication := range domain.Publications {
+			var flow contracts.Flow
+			if _, err = n.DB.GetInWorkspace(ctx, "flow", publication.Admission.FlowID, workspace, &flow); err != nil {
+				return
+			}
+			value, evaluateErr := n.evaluateRequest(ctx, workspace, flow, plan, &contracts.NetworkCaptureDecode{Format: "base64"}, true)
+			if evaluateErr != nil {
+				err = evaluateErr
+				return
+			}
+			if ended, isH2 := ends[publication.Admission]; isH2 && !ended && !value.metadataNonmatch || value.pending {
+				return
+			}
+			refs = append(refs, value.request.EvidenceRefs...)
+		}
+		return true, true, append(refs, window.EvidenceRefs...), nil
+	}
+	return
 }
 
 func recordingPrefixError(detail string) error {
@@ -979,6 +1089,9 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 			if b == nil || a.PhysicalSource != b.PhysicalSource || a.ParentTunnelID != b.ParentTunnelID || a.TunnelID != b.TunnelID || a.Authority != b.Authority || a.Status != b.Status || a.Handoff != b.Handoff || !reflect.DeepEqual(a.HeaderAdmissions, b.HeaderAdmissions) || a.Input.Input.Bytes > b.Input.Input.Bytes || a.Input.Input.Bytes == b.Input.Input.Bytes && a.Input.Input.SHA256 != b.Input.Input.SHA256 {
 				return false, recordingPrefixError("CONNECT domain prefix changed")
 			}
+		}
+		if !recordingHTTP2PrefixContinues(old, later) {
+			return false, recordingPrefixError("HTTP/2 stream prefix changed")
 		}
 		if first := old.Native.Current; first != nil && first.pendingFirstReadPrefix() {
 			if next := later.Native.Current; next != nil && next.pendingFirstReadPrefix() && (next.PendingReadID != first.PendingReadID || next.PendingReadIssuedEpoch != first.PendingReadIssuedEpoch) {

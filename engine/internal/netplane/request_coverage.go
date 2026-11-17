@@ -633,9 +633,9 @@ func (n *Netplane) requestCaptureWindowCoverage(ctx context.Context, workspace, 
 	if _, err := n.DB.GetInWorkspace(ctx, "binding", bindingID, workspace, &target); err != nil {
 		return requestCoverage{}, err
 	}
-	return n.requestSourceCoverage(ctx, workspace, target, after, through, knowledgeThrough, plan)
+	return n.requestSourceCoverage(ctx, workspace, target, after, through, knowledgeThrough, plan, nil)
 }
-func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, workspace, bindingID string, after, through, knowledgeThrough int64, plan *rulePlan, association []store.NetworkBindingSource) (requestCoverage, error) {
+func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, workspace, bindingID string, after, through, knowledgeThrough int64, plan *rulePlan, association []store.NetworkBindingSource, recording *recordingPrefixWindow) (requestCoverage, error) {
 	result := requestCoverage{}
 	gap, err := n.DB.NetworkCaptureGap(ctx, workspace, bindingID, after, knowledgeThrough)
 	if err != nil || !gap {
@@ -899,6 +899,20 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 				if admittedAfter {
 					continue
 				}
+			}
+			handled, valid, recordingRefs, err := n.recordingSourceRequestCoverage(ctx, workspace, binding, source, after, through, plan, recording)
+			if err != nil {
+				return result, err
+			}
+			if handled {
+				if !valid {
+					result.Gap = true
+					return result, nil
+				}
+				for _, ref := range recordingRefs {
+					refs[ref] = true
+				}
+				continue
 			}
 			switch source.Reason {
 			case "http_tunnel_drain_failed":
