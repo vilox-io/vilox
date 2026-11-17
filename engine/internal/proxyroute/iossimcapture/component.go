@@ -396,6 +396,7 @@ type RegistryReadTiming struct {
 	RequestMarshalNs  int64 `json:"requestMarshalNs"`
 	ProviderIPCWaitNs int64 `json:"providerIPCWaitNs"`
 	ValidationNs      int64 `json:"validationNs"`
+	ValidationCount   int   `json:"validationCount"`
 	ControllerExecNs  int64 `json:"controllerExecNs"`
 	DecodeValidateNs  int64 `json:"decodeValidateNs"`
 }
@@ -408,9 +409,52 @@ func WithRegistryReadTiming(ctx context.Context, timing *RegistryReadTiming) con
 	return context.WithValue(ctx, registryReadTimingKey{}, timing)
 }
 
+// A reader belongs to one finite collector and one copied component/scope. It
+// cannot configure the provider or select a new artifact between page reads.
+type registryReader struct {
+	component Component
+	scope     RegistryRequest
+}
+
+// NewRegistryReader verifies the complete signed component once for a finite
+// journal collection. Product installation requires idle mapped executables and
+// exact source close for capture payload changes; this is not a global cache.
+func (c Component) NewRegistryReader(ctx context.Context, scope RegistryRequest) (*registryReader, error) {
+	if err := scope.validate(); err != nil {
+		return nil, err
+	}
+	if scope.Action != "status" {
+		return nil, errors.New("HOST_CAPTURE_REGISTRY_PAGE_READ_REQUIRED")
+	}
+	if err := acquireRegistryReadIPC(ctx); err != nil {
+		return nil, err
+	}
+	defer releaseProviderIPC()
+	if err := c.validateCommand(ctx); err != nil {
+		return nil, err
+	}
+	scope.After, scope.HighWatermark, scope.JournalID = 0, 0, ""
+	return &registryReader{component: c, scope: scope}, nil
+}
+
+func (r *registryReader) Read(ctx context.Context, request RegistryRequest) (Status, error) {
+	scope := request
+	// Cursor continuity and journal identity still belong to the original page
+	// validation. The signed component, entry owner and selected scope stay fixed.
+	scope.After, scope.HighWatermark, scope.JournalID = 0, 0, ""
+	if scope != r.scope {
+		return Status{}, errors.New("HOST_CAPTURE_REGISTRY_READER_SCOPE_CHANGED")
+	}
+	return r.component.runRegistry(ctx, request, r.component.runValidatedCommand)
+}
+
 // RunRegistry reads only the exact entry/original operation. All source mutations
 // use the supervised RegistryOperation child and its pre-dispatch admission.
 func (c Component) RunRegistry(ctx context.Context, request RegistryRequest) (Status, error) {
+	return c.runRegistry(ctx, request, c.runCommand)
+}
+
+func (c Component) runRegistry(ctx context.Context, request RegistryRequest, run func(context.Context, []byte, ...string) (Status, error)) (Status, error) {
 	if err := request.validate(); err != nil {
 		return Status{}, err
 	}
@@ -426,40 +470,53 @@ func (c Component) RunRegistry(ctx context.Context, request RegistryRequest) (St
 	if err != nil {
 		return Status{}, err
 	}
-	started = time.Now()
-	err = acquireProviderIPC(ctx)
-	if timing != nil {
-		timing.ProviderIPCWaitNs = time.Since(started).Nanoseconds()
-	}
-	if err != nil {
+	if err = acquireRegistryReadIPC(ctx); err != nil {
 		return Status{}, err
 	}
 	defer releaseProviderIPC()
-	status, err := c.runCommand(ctx, data, "registry-read")
+	status, err := run(ctx, data, "registry-read")
 	if err == nil && request.Action == "checkpoint-status" && (status.Checkpoint == nil || status.Checkpoint.CheckpointID != request.Checkpoint.CheckpointID || status.ConfigurationHash != request.ConfigurationHash || status.Configuration.SessionID != request.SessionID || status.Configuration.CaptureID != request.CaptureID || status.Configuration.Generation != request.Generation || status.Registry.RegistryID != request.Registry.RegistryID || status.Registry.RegistryEpoch != request.Registry.RegistryEpoch || status.Registry.ProviderEpoch != request.Registry.ProviderEpoch) {
 		return status, errors.New("HOST_CAPTURE_CHECKPOINT_READBACK_UNCONFIRMED")
 	}
 	return status, err
 }
 
-func (c Component) runCommand(ctx context.Context, input []byte, args ...string) (Status, error) {
+func acquireRegistryReadIPC(ctx context.Context) error {
+	started := time.Now()
+	err := acquireProviderIPC(ctx)
+	if timing, _ := ctx.Value(registryReadTimingKey{}).(*RegistryReadTiming); timing != nil {
+		timing.ProviderIPCWaitNs = time.Since(started).Nanoseconds()
+	}
+	return err
+}
+
+func (c Component) validateCommand(ctx context.Context) error {
 	timing, _ := ctx.Value(registryReadTimingKey{}).(*RegistryReadTiming)
 	started := time.Now()
 	validationErr := c.validate(ctx)
 	if timing != nil {
 		timing.ValidationNs = time.Since(started).Nanoseconds()
+		timing.ValidationCount++
 	}
-	if validationErr != nil {
-		return Status{}, validationErr
-	}
+	return validationErr
+}
 
+func (c Component) runCommand(ctx context.Context, input []byte, args ...string) (Status, error) {
+	if err := c.validateCommand(ctx); err != nil {
+		return Status{}, err
+	}
+	return c.runValidatedCommand(ctx, input, args...)
+}
+
+func (c Component) runValidatedCommand(ctx context.Context, input []byte, args ...string) (Status, error) {
+	timing, _ := ctx.Value(registryReadTimingKey{}).(*RegistryReadTiming)
 	timeout, cancel := context.WithTimeout(context.WithoutCancel(ctx), 40*time.Second)
 	defer cancel()
 	command := exec.CommandContext(timeout, c.Executable, append([]string{HostMode}, args...)...)
 	if input != nil {
 		command.Stdin = bytes.NewReader(input)
 	}
-	started = time.Now()
+	started := time.Now()
 	data, err := command.Output()
 	if timing != nil {
 		timing.ControllerExecNs = time.Since(started).Nanoseconds()
