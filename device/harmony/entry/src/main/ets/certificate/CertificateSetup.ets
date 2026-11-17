@@ -96,6 +96,11 @@ async function validateRoot(request: CertificateSetupRequest): Promise<Certifica
 export function certificateActionPending(record: CertificateSetupRecord): boolean {
   return record.actions.some((action: CertificateUIAction): boolean => action.state === 'dispatched' || action.state === 'unknown');
 }
+export function certificateInstallAwaitingTrust(record: CertificateSetupRecord): boolean {
+  return ['enabled', 'disabled', 'absent'].indexOf(record.trust.state) < 0 &&
+    record.actions.some((action: CertificateUIAction): boolean => action.kind === 'manager' && action.state === 'opened' &&
+      action.uri !== undefined && action.uri.length > 0);
+}
 export class CertificateSetup {
   private files: string;
   constructor(files: string) { this.files = files; }
@@ -229,13 +234,13 @@ export class CertificateSetup {
     if (!foreground()) { fail('HARMONY_CERTIFICATE_FOREGROUND_REQUIRED'); }
     const observed = await this.query(request);
     if (observed.trust.state === 'enabled') { fail('HARMONY_CERTIFICATE_ALREADY_ENABLED'); }
-    if (observed.trust.state !== 'absent' && observed.trust.state !== 'disabled') { fail('HARMONY_CERTIFICATE_TRUST_QUERY_REQUIRED'); }
     if (!foreground()) { fail('HARMONY_CERTIFICATE_FOREGROUND_REQUIRED'); }
     const action: CertificateUIAction = { actionId: util.generateRandomUUID(true), kind: kind, stage: kind === 'export' ? 'file_dialog' : 'manager_page', state: 'dispatched', admittedAt: now() };
     this.update(request, (record: CertificateSetupRecord): void => {
       const selected = this.current();
       if (!selected || selected.request.operationId !== request.operationId) { fail('HARMONY_CERTIFICATE_OPERATION_NOT_CURRENT'); }
       if (certificateActionPending(record)) { fail('HARMONY_CERTIFICATE_ORIGINAL_UI_UNCONFIRMED'); }
+      if (kind === 'manager' && certificateInstallAwaitingTrust(record)) { fail('HARMONY_CERTIFICATE_INSTALL_TRUST_UNCONFIRMED'); }
       record.actions.push(action);
     });
     return action;
@@ -291,18 +296,18 @@ export class CertificateSetup {
     return this.finish(request, action);
   }
   async openManager(context: common.UIAbilityContext, request: CertificateSetupRequest, foreground: () => boolean): Promise<CertificateSetupRecord> {
-    const active = this.read(request.operationId);
-    if (!active.actions.some((action: CertificateUIAction): boolean => action.kind === 'export' && action.state === 'saved')) { fail('HARMONY_CERTIFICATE_PUBLIC_FILE_REQUIRED'); }
     const action = await this.begin(request, 'manager', foreground);
     if (!canIUse('SystemCapability.Security.CertificateManagerDialog')) {
       action.state = 'unsupported'; action.error = 'HARMONY_CERTIFICATE_SYSTEM_MANAGER_UNSUPPORTED';
       return this.finish(request, action);
     }
     try {
-      await certificateManagerDialog.openCertificateManagerDialog(context, certificateManagerDialog.CertificateDialogPageType.PAGE_INSTALL_CERTIFICATE);
-      // Promise<void> proves only that the system page opened. Only query()
-      // can publish an installed/enabled certificate, including its actual URI.
-      action.state = 'opened';
+      const uri = await certificateManagerDialog.openInstallCertificateDialog(context,
+        certificateManagerDialog.CertificateType.CA_CERT, certificateManagerDialog.CertificateScope.CURRENT_USER, incomingDER(request));
+      if (typeof uri !== 'string' || uri.length === 0) { fail('HARMONY_CERTIFICATE_INSTALL_URI_UNCONFIRMED'); }
+      // The returned installation URI does not replace an independent read of
+      // the exact certificate and its enabled state from the system store.
+      action.uri = uri; action.state = 'opened';
     } catch (error) { this.uiError(action, error as Error); }
     return this.finish(request, action);
   }

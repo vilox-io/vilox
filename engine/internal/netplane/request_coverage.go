@@ -1733,6 +1733,15 @@ func retiredInputFieldsPresent(body []byte) bool {
 		if !retiredReadInterruptFieldsPresent(fields) {
 			return false
 		}
+		if idle := fields["idleRead"]; len(idle) != 0 {
+			if !requiredJSONFields(idle, "contract", "domainId", "read", "client", "deadlineUnixNano", "observedUnixNano", "readJoined", "deadlineRestored", "sourceDrained") {
+				return false
+			}
+			var q map[string]json.RawMessage
+			if json.Unmarshal(idle, &q) != nil || !requiredJSONFields(q["read"], "ticket", "bytes", "error") || !requiredJSONFields(q["client"], "bytes", "sha256") {
+				return false
+			}
+		}
 		if !requiredJSONFields(fields["wire"], "bytes", "sha256") || !requiredJSONFields(fields["client"], "bytes", "sha256") || !requiredJSONFields(fields["read"], "ticket", "bytes") {
 			return false
 		}

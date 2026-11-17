@@ -19,6 +19,56 @@ type retiredReadInterrupt struct {
 	DeadlineRestored bool                      `json:"deadlineRestored"`
 }
 
+// This qualification belongs to the original server idle read. Its deadline
+// and zero-byte ticket are frozen before Close joins and restores that reader.
+// It bounds parser input; it never supplies a peer EOF.
+type http1IdleReadQualification struct {
+	Contract         string                    `json:"contract"`
+	DomainID         string                    `json:"domainId"`
+	Read             inputCheckpointReadResult `json:"read"`
+	Client           inputCheckpointPrefix     `json:"client"`
+	DeadlineUnixNano int64                     `json:"deadlineUnixNano"`
+	ObservedUnixNano int64                     `json:"observedUnixNano"`
+	ReadJoined       bool                      `json:"readJoined"`
+	DeadlineRestored bool                      `json:"deadlineRestored"`
+	SourceDrained    bool                      `json:"sourceDrained"`
+}
+
+func (c *retiringTunnelHTTPConn) observeHTTP1IdleRead(now int64) {
+	if tlsCheckpointOwner(c.Conn) != nil || c.inputDomainID == "" || c.http1 == nil || c.http1.failure != "" {
+		return
+	}
+	q := &http1IdleReadQualification{Contract: "go_http1_original_idle_read_v1", DomainID: c.inputDomainID,
+		Read:             c.result.lastOriginalRead,
+		Client:           inputCheckpointPrefix{Bytes: c.result.applicationReadBytes, SHA256: hex.EncodeToString(c.http1ApplicationDigest.Sum(nil))},
+		DeadlineUnixNano: c.readDeadline.UnixNano(), ObservedUnixNano: now}
+	raw, err := json.Marshal(q)
+	if err != nil || !c.http1.prefix.pool.acquire(c.http1.prefix.workspace, len(raw)) {
+		return
+	}
+	c.readInterruptCharge += len(raw)
+	c.result.http1IdleQualification = q
+}
+
+func verifyHTTP1IdleRead(p *retiredProtocolInputFacts) bool {
+	q := p.IdleRead
+	if q == nil {
+		return p.ReadEnd != "http1_idle_deadline"
+	}
+	if p.TLS != nil || p.Connect != nil || p.HTTP1 == nil || p.HTTP2 != nil || p.ReadEnd != "http1_idle_deadline" || p.OwnedReadInterrupt ||
+		q.Contract != "go_http1_original_idle_read_v1" || q.DomainID != p.DomainID || q.Read != p.Read || q.Client != p.Client ||
+		q.Read.Ticket == 0 || q.Read.Bytes != 0 || q.Read.Error == "" || q.DeadlineUnixNano <= 0 || q.ObservedUnixNano < q.DeadlineUnixNano ||
+		!q.ReadJoined || !q.DeadlineRestored || !q.SourceDrained {
+		return false
+	}
+	for _, f := range p.ReadInterrupts {
+		if f.Read.Ticket >= q.Read.Ticket {
+			return false
+		}
+	}
+	return true
+}
+
 // Caller holds c.mu and supplies the actual confirmed error object. TLS H1
 // keeps its existing record/application/wire interrupt inventory instead.
 func (c *retiringTunnelHTTPConn) recordPlainReadInterrupt(kind string, original error) {
@@ -39,6 +89,7 @@ func (c *retiringTunnelHTTPConn) recordPlainReadInterrupt(kind string, original 
 	}
 	c.readInterruptCharge += len(raw)
 	c.result.readInterrupts = append(c.result.readInterrupts, fact)
+	c.result.readInterruptOriginals = append(c.result.readInterruptOriginals, c.result.lastOriginalReadErr)
 }
 
 func verifyRetiredReadInterrupts(p *retiredProtocolInputFacts) bool {
@@ -84,6 +135,9 @@ func retiredReadInterruptErrors(p *retiredProtocolInputFacts) []error {
 	for _, f := range p.ReadInterrupts {
 		out = append(out, errors.New(f.Read.Error))
 	}
+	if p.IdleRead != nil {
+		out = append(out, errors.New(p.IdleRead.Read.Error))
+	}
 	if p.Connect != nil {
 		out = append(out, retiredReadInterruptErrors(p.Connect.Child)...)
 	} else if p.TLS != nil {
@@ -110,7 +164,7 @@ func retiredReadInterruptErrorText(p *retiredProtocolInputFacts) (int64, string)
 }
 
 func hasRetiredReadInterrupts(p *retiredProtocolInputFacts) bool {
-	return p != nil && (len(p.ReadInterrupts) != 0 || p.Connect != nil && hasRetiredReadInterrupts(p.Connect.Child))
+	return p != nil && (p.IdleRead != nil || len(p.ReadInterrupts) != 0 || p.Connect != nil && hasRetiredReadInterrupts(p.Connect.Child))
 }
 
 func retiredReadInterruptFieldsPresent(raw map[string]json.RawMessage) bool {

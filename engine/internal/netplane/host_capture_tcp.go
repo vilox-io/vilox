@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
@@ -207,6 +208,78 @@ func (n *Netplane) loadHostCaptureTCPEvent(ctx context.Context, workspace string
 	return event, nil
 }
 
+// Scoped to one synchronous checkpoint receipt under its existing capture
+// lock. Immutable pages are decoded once; individual reference and original
+// event-document checks still run at every use.
+type hostCaptureReceiptPagesKey struct{}
+
+type hostCaptureReceiptPage struct {
+	item   contracts.EvidenceItem
+	events []iossimcapture.Event
+}
+
+type hostCaptureReceiptPages struct {
+	pool                                  *captureMemory
+	workspace                             string
+	pages                                 map[string]hostCaptureReceiptPage
+	charge, uniquePages, eventLoads, hits int
+	readNs, decodeNs                      int64
+}
+
+func (p *hostCaptureReceiptPages) close() {
+	p.pool.release(p.workspace, p.charge)
+	p.charge = 0
+	p.pages = nil
+}
+
+func (n *Netplane) readHostCaptureSourcePage(ctx context.Context, workspace, evidenceID string) (hostCaptureReceiptPage, error) {
+	if err := ctx.Err(); err != nil {
+		return hostCaptureReceiptPage{}, err
+	}
+	pages, _ := ctx.Value(hostCaptureReceiptPagesKey{}).(*hostCaptureReceiptPages)
+	if pages != nil {
+		if pages.workspace != workspace {
+			return hostCaptureReceiptPage{}, errors.New("HOST_CAPTURE_CHECKPOINT_PAGE_OWNER_CHANGED")
+		}
+		if page, ok := pages.pages[evidenceID]; ok {
+			pages.hits++
+			return page, nil
+		}
+	}
+	started := time.Now()
+	raw, item, release, err := n.Evidence.ReadOwned(ctx, evidenceID, workspace)
+	if pages != nil {
+		pages.readNs += time.Since(started).Nanoseconds()
+	}
+	if err != nil {
+		return hostCaptureReceiptPage{}, err
+	}
+	defer release()
+	charge := len(raw)
+	if pages != nil && !pages.pool.acquire(workspace, charge) {
+		return hostCaptureReceiptPage{}, errors.New("HOST_CAPTURE_CHECKPOINT_PAGE_MEMORY_BUDGET")
+	}
+	page := hostCaptureReceiptPage{item: item}
+	started = time.Now()
+	decodeErr := contracts.DecodeJSON(raw, &page.events)
+	if pages != nil {
+		pages.decodeNs += time.Since(started).Nanoseconds()
+	}
+	valid := item.Kind == hostCaptureSourceEventEvidenceKind && digest.Hash(raw) == item.Hash && decodeErr == nil && len(page.events) > 0 && len(page.events) <= 128
+	if !valid {
+		if pages != nil {
+			pages.pool.release(workspace, charge)
+		}
+		return hostCaptureReceiptPage{}, errors.New("HOST_CAPTURE_EVENT_EVIDENCE_INVALID")
+	}
+	if pages != nil {
+		pages.charge += charge
+		pages.uniquePages++
+		pages.pages[evidenceID] = page
+	}
+	return page, nil
+}
+
 // One evidence object owns the exact native event array from a provider page.
 // A reference selects its unique original sequence, never an inferred outcome.
 func (n *Netplane) loadHostCaptureSourceEvent(ctx context.Context, workspace string, record hostCaptureReadOwner, journalID string, sequence uint64, eventID, evidenceID string) (iossimcapture.Event, contracts.EvidenceItem, error) {
@@ -214,30 +287,23 @@ func (n *Netplane) loadHostCaptureSourceEvent(ctx context.Context, workspace str
 	if eventID != fmt.Sprintf("%s:%s:%s:%d", record.ID, record.Configuration.Generation, journalID, sequence) || evidenceID == "" {
 		return event, contracts.EvidenceItem{}, errors.New("HOST_CAPTURE_EVENT_REFERENCE_CHANGED")
 	}
-	raw, item, release, err := n.Evidence.ReadOwned(ctx, evidenceID, workspace)
+	if pages, _ := ctx.Value(hostCaptureReceiptPagesKey{}).(*hostCaptureReceiptPages); pages != nil {
+		pages.eventLoads++
+	}
+	page, err := n.readHostCaptureSourcePage(ctx, workspace, evidenceID)
+	item := page.item
 	if err != nil {
 		return event, item, err
 	}
-	defer release()
-	var page []json.RawMessage
-	if item.Kind != hostCaptureSourceEventEvidenceKind || digest.Hash(raw) != item.Hash || contracts.DecodeJSON(raw, &page) != nil || len(page) == 0 || len(page) > 128 {
-		return event, item, errors.New("HOST_CAPTURE_EVENT_EVIDENCE_INVALID")
-	}
 	found := false
-	for _, original := range page {
-		var header struct {
-			Sequence uint64 `json:"sequence"`
-		}
-		if err := contracts.DecodeJSON(original, &header); err != nil {
-			return event, item, err
-		}
-		if header.Sequence != sequence {
+	for _, original := range page.events {
+		if original.Sequence != sequence {
 			continue
 		}
-		if found || contracts.DecodeJSON(original, &event) != nil {
+		if found {
 			return event, item, errors.New("HOST_CAPTURE_EVENT_EVIDENCE_INVALID")
 		}
-		found = true
+		event, found = original, true
 	}
 	if !found || event.Data["captureID"] != record.ID || event.Data["sessionID"] != record.SessionID ||
 		event.Data["generation"] != record.Configuration.Generation || event.Data["journalID"] != journalID ||

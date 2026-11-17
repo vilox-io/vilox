@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"sort"
 	"strconv"
+	"time"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
@@ -747,14 +749,12 @@ func (n *Netplane) verifyHostCaptureCheckpointHistory(ctx context.Context, r hos
 		if ref.First != next || ref.Through < ref.First || ref.EvidenceID == "" || !validLowerSHA256(ref.SHA256) {
 			return errors.New("HOST_CAPTURE_CHECKPOINT_HISTORY_PAGE_MISSING")
 		}
-		raw, item, release, err := n.Evidence.ReadOwned(ctx, ref.EvidenceID, r.WorkspaceID)
+		page, err := n.readHostCaptureSourcePage(ctx, r.WorkspaceID, ref.EvidenceID)
 		if err != nil {
 			return err
 		}
-		var events []iossimcapture.Event
-		decodeErr := contracts.DecodeJSON(raw, &events)
-		release()
-		if decodeErr != nil || item.Kind != hostCaptureSourceEventEvidenceKind || item.Hash != ref.SHA256 || digest.Hash(raw) != ref.SHA256 || len(events) == 0 || len(events) > 128 || events[0].Sequence != ref.First || events[len(events)-1].Sequence != ref.Through {
+		events := page.events
+		if page.item.Hash != ref.SHA256 || events[0].Sequence != ref.First || events[len(events)-1].Sequence != ref.Through {
 			return errors.New("HOST_CAPTURE_CHECKPOINT_HISTORY_PAGE_CHANGED")
 		}
 		receipt.EvidenceRefs = append(receipt.EvidenceRefs, ref.EvidenceID)
@@ -947,6 +947,18 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 	if err != nil {
 		return receipt, err
 	}
+	started := time.Now()
+	stage := "original_begin"
+	pages := &hostCaptureReceiptPages{pool: n.captureMemory, workspace: r.WorkspaceID, pages: map[string]hostCaptureReceiptPage{}}
+	ctx = context.WithValue(ctx, hostCaptureReceiptPagesKey{}, pages)
+	defer func() {
+		retainedBytes := pages.charge
+		pages.close()
+		slog.Info("Host capture checkpoint receipt timing", "captureId", r.ID, "checkpointId", checkpointID,
+			"stage", stage, "elapsedNs", time.Since(started).Nanoseconds(), "contextDone", ctx.Err() != nil,
+			"uniquePages", pages.uniquePages, "eventLoads", pages.eventLoads, "pageReuseHits", pages.hits,
+			"retainedBytes", retainedBytes, "pageReadNs", pages.readNs, "pageDecodeNs", pages.decodeNs)
+	}()
 	var begin hostCaptureCheckpointControlReceipt
 	if _, err = n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", hostCaptureCheckpointOperationID(&r, checkpointID, "checkpoint-begin"), r.WorkspaceID, &begin); err != nil {
 		return receipt, err
@@ -957,6 +969,7 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 	if begin.Outcome != "completed" || begin.Result == nil {
 		return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_BEGIN_UNCONFIRMED")
 	}
+	stage = "native_status"
 	current, err := n.readHostCaptureCheckpointStatusLocked(ctx, &r, begin)
 	receipt.CurrentStatus = current
 	if err != nil {
@@ -972,6 +985,7 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 	}
 	// Include natural callback terminals known at this exact status observation,
 	// without chasing a newer journal watermark during the held source window.
+	stage = "journal_catchup"
 	_, err = n.collectHostCaptureEventPages(ctx, &r, native.JournalThrough)
 	if err != nil {
 		return receipt, err
@@ -983,7 +997,8 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 	if !ok || refs.Started.EventID == "" || refs.Sealed.EventID == "" || refs.Sealed.Sequence > r.SourceCursor.After {
 		return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_SEAL_EVIDENCE_MISSING")
 	}
-	started, err := n.loadHostCaptureCheckpointEvent(ctx, hostCaptureLiveReadOwner(&r), refs.Started, checkpointID, "checkpoint_started")
+	stage = "original_sources"
+	startedEvent, err := n.loadHostCaptureCheckpointEvent(ctx, hostCaptureLiveReadOwner(&r), refs.Started, checkpointID, "checkpoint_started")
 	if err != nil {
 		return receipt, err
 	}
@@ -1004,7 +1019,7 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 			return receipt, err
 		}
 		*field.value = value
-		original, err := nativeCheckpointUint(started, field.key)
+		original, err := nativeCheckpointUint(startedEvent, field.key)
 		if err != nil || original != value {
 			return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_STARTED_SEAL_CHANGED")
 		}
@@ -1013,7 +1028,7 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 	if err != nil {
 		return receipt, err
 	}
-	budgetBytes, err := json.Marshal(started.Data["budgets"])
+	budgetBytes, err := json.Marshal(startedEvent.Data["budgets"])
 	if err != nil {
 		return receipt, err
 	}
@@ -1084,9 +1099,11 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 	if sealed.Data["rosterSha256"] != receipt.RosterSHA256 || native.RosterSHA256 != receipt.RosterSHA256 || sealed.Data["producerReceiptSha256"] != receipt.ProducerReceiptSHA256 || native.ProducerReceiptSHA256 != receipt.ProducerReceiptSHA256 {
 		return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_SEAL_HASH_CHANGED")
 	}
+	stage = "original_history"
 	if err = n.verifyHostCaptureCheckpointHistory(ctx, hostCaptureLiveReadOwner(&r), &receipt); err != nil {
 		return receipt, err
 	}
+	stage = "release_proof"
 	receipt.ReleaseState = native.ReleaseState
 	if native.ReleaseState == "held" {
 		if refs.Released.EventID != "" {
@@ -1170,6 +1187,7 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 	if final.Checkpoint.ReleaseState != native.ReleaseState {
 		return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_RELEASE_CHANGED_DURING_READ")
 	}
+	stage = "complete"
 	return receipt, nil
 }
 
