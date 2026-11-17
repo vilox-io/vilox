@@ -20,6 +20,7 @@ import (
 // parser acknowledgement.
 type http2Retirement struct {
 	mu                          sync.Mutex
+	live                        *http2LiveInputOwner
 	incoming                    http2RetirementFrames
 	outgoing                    http2RetirementFrames
 	streams                     map[uint32]http2RetirementStream
@@ -176,6 +177,9 @@ func (h *http2Retirement) observe(bytes []byte, incoming bool) {
 	f := &h.outgoing
 	if incoming {
 		f = &h.incoming
+		if h.live != nil {
+			h.live.observe(bytes)
+		}
 		h.incomingBytes += int64(len(bytes))
 		_, _ = h.incomingDigest.Write(bytes)
 	}

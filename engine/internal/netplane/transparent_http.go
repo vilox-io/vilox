@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"golang.org/x/net/http2"
+	h2server "golang.org/x/net/viloxhttp2server"
 )
 
 type transparentProxyFormKey struct{}
@@ -104,7 +105,7 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 		defer handlers.Done()
 		if in.ProtoMajor == 1 {
 			in = retiring.http1HandlerStarted(in)
-			defer failUnpublishedHTTP1Admission(in)
+			defer failUnpublishedRequestAdmission(in)
 			defer func() {
 				if cause := recover(); cause != nil {
 					if cause == http.ErrAbortHandler {
@@ -113,6 +114,9 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 					panic(cause)
 				}
 			}()
+		}
+		if in.ProtoMajor == 2 {
+			defer failUnpublishedRequestAdmission(in)
 		}
 		handler.ServeHTTP(out, in.WithContext(context.WithValue(in.Context(), tunnelHTTPRetirementKey{}, retiring)))
 		if in.ProtoMajor == 1 {
@@ -136,15 +140,17 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 			protocolErr = errors.New("HTTP_TUNNEL_ADMISSION_CLOSED")
 			return
 		}
+		retiring.configureHTTP2Input(n.captureMemory, c.listener.workspaceID)
+		defer retiring.closeHTTP2Input()
 		locked := &writeConn{Conn: h2conn}
 		base := &http.Server{ConnState: func(_ net.Conn, state http.ConnState) { c.connectionState(state) }}
-		h2 := &http2.Server{MaxConcurrentStreams: 32, MaxReadFrameSize: 1 << 20, IdleTimeout: 60 * time.Second, CountError: retiring.http2.countError}
+		h2 := &h2server.Server{MaxConcurrentStreams: 32, MaxReadFrameSize: 1 << 20, IdleTimeout: 60 * time.Second, CountError: retiring.http2.countError, RequestContext: retiring.http2RequestContext}
 		if _, direct := ctx.Value(proxyHTTP2IngressKey{}).(*proxyHTTP2Ingress); direct {
 			base.MaxHeaderBytes, base.ReadHeaderTimeout = http.DefaultMaxHeaderBytes, 10*time.Second
 			h2.MaxDecoderHeaderTableSize = 4096
 			retiring.http2Gate = newHTTP2IngressGate(retiring, n.captureMemory, c.listener.workspaceID, base, h2)
 		}
-		if err := http2.ConfigureServer(base, h2); err != nil {
+		if err := h2server.ConfigureServer(base, h2); err != nil {
 			protocolErr = errors.New("HTTP_TUNNEL_PROTOCOL_SETUP_FAILED")
 			return
 		}
@@ -176,7 +182,7 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 		})
 		// Use the configured server. x/net's Go1.27 adapter copies BaseConfig
 		// into a separate server, which would detach our shutdown owner.
-		h2.ServeConn(locked, &http2.ServeConnOpts{Context: ctx, Handler: h2Handler, UpgradeRequest: upgrade, Settings: settings})
+		h2.ServeConn(locked, &h2server.ServeConnOpts{Context: ctx, Handler: h2Handler, UpgradeRequest: upgrade, Settings: settings})
 		// ServeConn may return while a cancelled handler is still unwinding.
 		// Join it before the Upgrade body owner releases its retained bytes.
 		admission.Lock()
@@ -199,7 +205,7 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 		defer protocolHandlers.Done()
 		if isTunnelH2CUpgrade(in) && c.explicitProxy == nil && tunnelHTTPUnderlyingTLS(retiring.Conn) == nil {
 			in = retiring.http1HandlerStarted(in)
-			defer failUnpublishedHTTP1Admission(in)
+			defer failUnpublishedRequestAdmission(in)
 			if err := n.serveH2CUpgrade(c, retiring, out, in, serveH2); err != nil {
 				retiring.httpUpgradeFailed(err)
 			}

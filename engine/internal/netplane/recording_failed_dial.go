@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net"
 	"net/netip"
 	"reflect"
@@ -159,11 +160,18 @@ func (n *Netplane) recordingFailedDial(ctx context.Context, workspace string, bi
 	if !validFailedDialHost(host) || !native.hostDeliveredPrefixMatches(host) || native.Closed.Sequence > historyThrough {
 		return nil, nil, nil
 	}
+	return n.recordingFailedDialPrefix(ctx, workspace, binding, host, native.ConnectionID, through)
+}
+
+// The finite offset-zero proof is shared by two distinct lifecycle phases.
+// Its caller must separately prove either native pre-cut closure or the exact
+// current native hold. A later Native EOF never supplies that phase authority.
+func (n *Netplane) recordingFailedDialPrefix(ctx context.Context, workspace string, binding contracts.Binding, host *tcpHostReceipt, connectionID string, through int64) (*recordingFailedDialDomain, []string, error) {
 	// Both callers already loaded and verified the exact original host
 	// receipt under their own knowledge boundary. Do not read it twice while
 	// the producer hold is running.
 	p := host.FailedDial
-	initial, err := n.DB.NetworkTransportInitialChunk(ctx, workspace, binding.BindingID, native.ConnectionID, through)
+	initial, err := n.DB.NetworkTransportInitialChunk(ctx, workspace, binding.BindingID, connectionID, through)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -204,4 +212,77 @@ func failedDialFieldsPresent(body []byte) bool {
 	_ = json.Unmarshal(envelope["failedDial"], &failed)
 	_ = json.Unmarshal(envelope["dialLifecycle"], &lifecycle)
 	return requiredJSONFields(failed["pump"], "dialTicket", "returned", "failedDialWithoutRelay", "relayStarted", "relayJoined") && requiredJSONFields(lifecycle["first"], "ticket", "network", "destination", "directReturned", "connectRefused", "contextLiveAtResult", "fallbackStarted", "connectionReturned", "returned", "result", "resultPublished")
+}
+
+// Native remains a current, gated source in this phase. Host has irrevocably
+// ended its original reader, joined its actual dial and pump, and published the
+// finite unrelayed domain. No Native EOF or opaque parser lease is invented.
+type recordingHeldFailedDialDomain struct {
+	Contract    string                               `json:"contract"`
+	Cut         inputCheckpointCut                   `json:"cut"`
+	HostReceipt store.NetworkTransportEvidenceRecord `json:"hostReceipt"`
+	Host        *tcpHostReceipt                      `json:"host"`
+	Finite      recordingFailedDialDomain            `json:"finite"`
+}
+
+func (n *Netplane) recordingHeldFailedDial(ctx context.Context, workspace string, binding contracts.Binding, native hostRecordingNativeSource, cut inputCheckpointCut, through int64) (*recordingHeldFailedDialDomain, []string, error) {
+	current := native.Current
+	if cut.CheckpointID == "" || through <= 0 || current == nil || native.Terminal != nil || native.PreCarrier != nil || current.ConnectionID != native.ConnectionID || current.ReservationID != native.ReservationID || current.SourceEpoch != native.SourceEpoch || current.AdmissionOrdinal != native.AdmissionOrdinal || current.Selected != native.Selected || current.Connected != native.Connected || current.InputPrefixState != "carrier" || current.HostAssociation != "connected" || current.ObservedOffset == 0 || current.ObservedOffset > math.MaxInt64 || current.ObservedOffset != current.SendCompletedOffset || current.ObservedSHA256 != current.SendCompletedSHA256 || !validLowerSHA256(current.ObservedSHA256) || current.Marker.EventID == "" || current.Settled.EventID == "" {
+		return nil, nil, nil
+	}
+	record, err := n.DB.NetworkTCPHostReceipt(ctx, workspace, binding.BindingID, native.ConnectionID, through)
+	if err != nil || record == nil {
+		return nil, nil, err
+	}
+	host, err := n.verifyTCPHostReceipt(ctx, workspace, *record)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !host.MatchesBinding(workspace, binding) || host.NativeConnectionID != native.ConnectionID || host.TunnelID == "" || !validFailedDialHost(host) {
+		return nil, nil, nil
+	}
+	observed := inputCheckpointPrefix{Bytes: int64(current.ObservedOffset), SHA256: current.ObservedSHA256}
+	actual := inputCheckpointCut{CheckpointID: cut.CheckpointID, SourceID: host.TunnelID, Observed: observed, Sent: observed, HostWire: inputCheckpointPrefix{Bytes: host.Wire.ReadBytes, SHA256: host.Wire.ReadSHA256}}
+	if actual.HostWire != observed || cut.SourceID != "" && cut != actual {
+		return nil, nil, nil
+	}
+	finite, refs, err := n.recordingFailedDialPrefix(ctx, workspace, binding, host, native.ConnectionID, through)
+	if err != nil || finite == nil {
+		return nil, nil, err
+	}
+	refs = append(refs, record.EvidenceRefs...)
+	return &recordingHeldFailedDialDomain{Contract: "network_recording_held_failed_dial_v1", Cut: actual, HostReceipt: *record, Host: host, Finite: *finite}, refs, nil
+}
+
+func (n *Netplane) verifyRecordingHeldFailedDial(ctx context.Context, workspace string, binding contracts.Binding, producer hostCaptureCheckpointReceipt, native hostRecordingNativeSource, proof *recordingHeldFailedDialDomain, through int64) (bool, error) {
+	if proof == nil || proof.Contract != "network_recording_held_failed_dial_v1" || producer.WorkspaceID != workspace || producer.BindingID != binding.BindingID || producer.SessionID != binding.SessionID || producer.DeviceID != binding.DeviceID || proof.Cut.CheckpointID != producer.CheckpointID || producer.ReleaseState != "held" || producer.Released.EventID != "" || len(producer.SourceReleases) != 0 || native.Current == nil || native.Terminal != nil || proof.Host == nil {
+		return false, nil
+	}
+	matched := false
+	for _, source := range producer.Sources {
+		if source.ConnectionID == native.ConnectionID {
+			if matched || !reflect.DeepEqual(source, *native.Current) {
+				return false, nil
+			}
+			matched = true
+		}
+	}
+	if !matched || native.SourceEpoch > producer.CutEpoch || native.AdmissionOrdinal >= producer.MarkerOrdinal || producer.NextEpoch != producer.CutEpoch+1 || producer.HistoryThrough >= producer.Started.Sequence || native.Current.Marker.Sequence < producer.Started.Sequence || native.Current.Settled.Sequence > producer.SealSequence {
+		return false, nil
+	}
+	original, _, err := n.recordingHeldFailedDial(ctx, workspace, binding, native, proof.Cut, through)
+	if err != nil {
+		return false, err
+	}
+	// Lookup at the actual committed boundary excludes later Host terminal
+	// publications. The separately verified native release must join this same
+	// checkpoint and boundary; post-cancel EOF is neither read nor accepted here.
+	if original == nil || captureHash(original.Host) != captureHash(proof.Host) {
+		return false, nil
+	}
+	// Host JSON presence was just independently reverified. Its private
+	// derived flag is intentionally not serialized into the saved proof.
+	actual, saved := *original, *proof
+	actual.Host, saved.Host = nil, nil
+	return reflect.DeepEqual(actual, saved), nil
 }

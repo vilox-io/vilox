@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"reflect"
 	"runtime"
 	"sync"
 	"time"
@@ -480,18 +481,19 @@ type liveInputCheckpointFacts struct {
 	Plaintext              *inputCheckpointPrefix          `json:"plaintext,omitempty"`
 	TerminalInput          bool                            `json:"terminalInput"`
 	EmptyApplicationPrefix bool                            `json:"emptyApplicationPrefix"`
+	HTTP2                  *http2LiveRequestPrefixFacts    `json:"http2,omitempty"`
 	HTTP2Unstarted         *http2UnstartedPrefixAck        `json:"http2Unstarted,omitempty"`
 	HTTP1                  *http1RequestPrefixFacts        `json:"http1,omitempty"`
 	Admissions             []store.NetworkRequestAdmission `json:"admissions"`
 	tickets                []*requestAdmissionTicket
 }
 
-func failUnpublishedHTTP1Admission(r *http.Request) {
+func failUnpublishedRequestAdmission(r *http.Request) {
 	if ticket := requestPublicationAdmission(r); ticket != nil {
 		// The publisher settles before response work. This only fills the
 		// otherwise-unsettled early-return/panic path, under the ticket's own
 		// short lock; a real committed/failed publication remains immutable.
-		_ = ticket.fail(errors.New("HTTP1_HANDLER_RETURNED_BEFORE_INITIAL_PUBLICATION"))
+		_ = ticket.fail(errors.New("NETWORK_HANDLER_RETURNED_BEFORE_INITIAL_PUBLICATION"))
 	}
 }
 
@@ -516,7 +518,13 @@ func (t *transparentIngress) liveInputCheckpoint(lease *tlsInputCheckpointLease)
 		currentTLS, currentHTTP, closed := t.liveInputOwners()
 		var parserErr error
 		if httpOwner != nil {
-			if facts.HTTP2Unstarted != nil {
+			if facts.HTTP2 != nil {
+				current, _, _, e := httpOwner.checkpointHTTP2Admissions(lease.cut, &latest)
+				parserErr = e
+				if e == nil && !reflect.DeepEqual(current, facts.HTTP2) {
+					parserErr = errors.New("HTTP2_LIVE_FRONTIER_CHANGED")
+				}
+			} else if facts.HTTP2Unstarted != nil {
 				current, e := httpOwner.checkpointUnstartedHTTP2(t.id, tlsOwner, latest)
 				parserErr = e
 				if e == nil && *current != *facts.HTTP2Unstarted {
@@ -560,6 +568,16 @@ func (t *transparentIngress) liveInputCheckpoint(lease *tlsInputCheckpointLease)
 	httpOwner.mu.Lock()
 	isH2 := httpOwner.http2 != nil
 	httpOwner.mu.Unlock()
+	if isH2 && tlsFacts.Application.Bytes != 0 {
+		prefix, admissions, tickets, err := httpOwner.checkpointHTTP2Admissions(lease.cut, &tlsFacts)
+		facts.HTTP2, facts.Admissions, facts.tickets = prefix, admissions, tickets
+		if err != nil {
+			facts.Reason = err.Error()
+		} else {
+			facts.Status = "acknowledged"
+		}
+		return facts
+	}
 	if isH2 {
 		ack, err := httpOwner.checkpointUnstartedHTTP2(t.id, tlsOwner, tlsFacts)
 		facts.HTTP2Unstarted = ack
@@ -687,21 +705,36 @@ func (t *transparentIngress) revalidateRecordingInputCheckpoint(cut inputCheckpo
 	} else if lease != nil || httpOwner == nil {
 		facts.Reason = "RECORDING_INPUT_OWNER_UNAVAILABLE"
 	} else {
-		prefix, admissions, tickets, readErr := httpOwner.http1CheckpointAdmissions()
-		facts.HTTP1, facts.Admissions, facts.tickets = prefix, admissions, tickets
-		if readErr != nil {
-			facts.Reason = readErr.Error()
-		} else {
-			plaintext := inputCheckpointPrefix{Bytes: prefix.ClientBytes, SHA256: prefix.ClientSHA256}
-			facts.Plaintext = &plaintext
-			if !prefix.ParserAcknowledged || !prefix.RetainedComplete || prefix.Error != "" {
-				facts.Reason = "RECORDING_INPUT_HTTP1_PREFIX_UNCONFIRMED"
-			} else if plaintext != cut.HostWire {
-				facts.Reason = "RECORDING_INPUT_PLAINTEXT_CUT_MISMATCH"
-			} else if err := httpOwner.revalidateHTTP1Checkpoint(prefix, tickets, t.id); err != nil {
-				facts.Reason = err.Error()
+		httpOwner.mu.Lock()
+		isH2 := httpOwner.http2 != nil
+		httpOwner.mu.Unlock()
+		if isH2 {
+			prefix, admissions, tickets, readErr := httpOwner.checkpointHTTP2Admissions(cut, nil)
+			facts.HTTP2, facts.Admissions, facts.tickets = prefix, admissions, tickets
+			if readErr != nil {
+				facts.Reason = readErr.Error()
 			} else {
+				plaintext := prefix.Client
+				facts.Plaintext = &plaintext
 				facts.Status = "acknowledged"
+			}
+		} else {
+			prefix, admissions, tickets, readErr := httpOwner.http1CheckpointAdmissions()
+			facts.HTTP1, facts.Admissions, facts.tickets = prefix, admissions, tickets
+			if readErr != nil {
+				facts.Reason = readErr.Error()
+			} else {
+				plaintext := inputCheckpointPrefix{Bytes: prefix.ClientBytes, SHA256: prefix.ClientSHA256}
+				facts.Plaintext = &plaintext
+				if !prefix.ParserAcknowledged || !prefix.RetainedComplete || prefix.Error != "" {
+					facts.Reason = "RECORDING_INPUT_HTTP1_PREFIX_UNCONFIRMED"
+				} else if plaintext != cut.HostWire {
+					facts.Reason = "RECORDING_INPUT_PLAINTEXT_CUT_MISMATCH"
+				} else if err := httpOwner.revalidateHTTP1Checkpoint(prefix, tickets, t.id); err != nil {
+					facts.Reason = err.Error()
+				} else {
+					facts.Status = "acknowledged"
+				}
 			}
 		}
 	}
