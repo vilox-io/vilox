@@ -328,10 +328,16 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
                             event: { self.record(entry, frozen.merging($0, uniquingKeysWith: { _, new in new })) },
                             closed: {
                                 if let checkpoint = entry.checkpoint, checkpoint.releaseState == "held",
-                                   let relay = entry.relays[id], relay.preservesCheckpointPrefix {
-                                    checkpoint.retiredSources[id] = relay
+                                   checkpoint.gatedSources.contains(id), let relay = entry.relays[id] {
+                                    if relay.preservesCheckpointPrefix {
+                                        checkpoint.retiredSources[id] = relay
+                                    } else {
+                                        self.failCheckpoint(entry, reason: "CHECKPOINT_SOURCE_TERMINAL")
+                                    }
                                 }
-                                entry.relays.removeValue(forKey: id); self.completeDrain(entry)
+                                entry.relays.removeValue(forKey: id)
+                                self.evaluateCheckpoint(entry)
+                                self.completeDrain(entry)
                             })
                         entry.relays[id] = relay
                         if let checkpoint = entry.checkpoint, checkpoint.releaseState == "held" {
@@ -885,9 +891,16 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
                 }
                 return // The original identity task still owns this exact source.
             }
-            guard source.identityState == "verified", let relay = entry.relays[id] else { failCheckpoint(entry, reason: "CHECKPOINT_SOURCE_IDENTITY_CHANGED"); return }
+            guard source.identityState == "verified", let relay = entry.relays[id] ?? checkpoint.retiredSources[id] else { failCheckpoint(entry, reason: "CHECKPOINT_SOURCE_IDENTITY_CHANGED"); return }
             relay.updateCheckpoint(source)
-            guard !relay.finished else { failCheckpoint(entry, reason: "CHECKPOINT_SOURCE_TERMINAL"); return }
+            if relay.finished {
+                // A naturally completed relay can finish while another source
+                // still settles. Keep its original frontier, but wait for its
+                // joined close record before sealing the roster.
+                guard relay.preservesCheckpointPrefix else { failCheckpoint(entry, reason: "CHECKPOINT_SOURCE_TERMINAL"); return }
+                guard relay.retired else { return }
+                continue
+            }
             if source.hostAssociation != "connected" {
                 // The real selected source remains in the roster. With no
                 // issued input operation its held application prefix is empty;
@@ -1271,11 +1284,13 @@ private final class TCPRelay {
     }
 
     var preservesCheckpointPrefix: Bool {
-        guard let checkpoint = checkpointGate, checkpoint.releaseState == "held", checkpoint.state == "producer_ready",
-              let frontier = checkpointFrontier else { return false }
+        guard let checkpoint = checkpointGate, checkpoint.releaseState == "held",
+              checkpoint.state == "settling" || checkpoint.state == "producer_ready",
+              let frontier = checkpointFrontier, frontier.hostAssociation == "connected", frontier.inputPrefixState == "carrier" else { return false }
         return closeError == nil && drainReason == nil && requestStreamTerminal == "eof" &&
             clientTerminalSend == "completed" && clientReadErrorDomain.isEmpty && clientReadErrorCode == 0 &&
             clientTerminalSendErrorDomain.isEmpty && clientTerminalSendErrorCode == 0 && !hasPendingClientSend &&
+            cancelledReadContinuations == 0 && cancelledWriteContinuations == 0 &&
             UInt64(readBytes) == frontier.observedOffset && UInt64(clientSendCompletedBytes) == frontier.observedOffset &&
             observedSHA256() == frontier.observedSHA256 && sentSHA256() == frontier.observedSHA256 &&
             frontier.sendCompletedOffset == frontier.observedOffset && frontier.sendCompletedSHA256 == frontier.observedSHA256

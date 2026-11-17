@@ -415,8 +415,9 @@ func (s hostCaptureCheckpointSource) emptyInputPrefix() bool {
 	return s.unissuedInputPrefix() || s.pendingFirstReadPrefix()
 }
 
-// The same sealed source may subsequently retire naturally. This preserves
-// its original prefix only; the host parser/publication proof remains separate.
+// A roster source may retire naturally after its marker, including while the
+// roster settles. This preserves its exact prefix only; the host parser and
+// publication proof remain separate.
 func (s hostCaptureCheckpointSource) naturalTerminal(t *hostCaptureTCPTerminal) bool {
 	return t != nil && t.ConnectionID == s.ConnectionID && t.Selected == s.Selected && t.Connected == s.Connected &&
 		t.CallbacksJoined && !t.LostEvents && t.RequestStreamTerminal == hostCaptureTCPRequestEOF && t.ClientTerminalSend == hostCaptureTCPTerminalSendCompleted &&
@@ -438,9 +439,9 @@ func sameHostCaptureCheckpointStatus(a, b iossimcapture.CheckpointStatus) bool {
 	return a == b
 }
 
-func (n *Netplane) hostCaptureCheckpointNaturalTerminal(ctx context.Context, r hostCaptureReadOwner, binding contracts.Binding, source hostCaptureCheckpointSource, seal uint64) (*hostCaptureTCPTerminal, error) {
+func (n *Netplane) hostCaptureCheckpointNaturalTerminal(ctx context.Context, r hostCaptureReadOwner, binding contracts.Binding, source hostCaptureCheckpointSource) (*hostCaptureTCPTerminal, error) {
 	refs := r.SourceCursor.TCPConnections[source.ConnectionID]
-	if refs.Selected != source.Selected || refs.Connected != source.Connected || refs.Closed.EventID == "" || refs.Closed.Sequence <= seal {
+	if refs.Selected != source.Selected || refs.Connected != source.Connected || refs.Closed.EventID == "" || refs.Closed.Sequence <= source.Marker.Sequence {
 		return nil, errors.New("HOST_CAPTURE_CHECKPOINT_NATURAL_TERMINAL_ORDER_CHANGED")
 	}
 	selected, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, r, r.SourceCursor.JournalID, refs.Selected)
@@ -481,7 +482,7 @@ func (n *Netplane) hostCaptureCheckpointNaturalTerminal(ctx context.Context, r h
 func (n *Netplane) verifyHostCaptureCheckpointNaturalTerminal(ctx context.Context, r hostCaptureReadOwner, binding contracts.Binding, receipt hostCaptureCheckpointReceipt, connectionID string, releaseSequence uint64) error {
 	for _, source := range receipt.Sources {
 		if source.ConnectionID == connectionID {
-			terminal, err := n.hostCaptureCheckpointNaturalTerminal(ctx, r, binding, source, receipt.SealSequence)
+			terminal, err := n.hostCaptureCheckpointNaturalTerminal(ctx, r, binding, source)
 			if err != nil {
 				return err
 			}
@@ -1146,6 +1147,10 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 				disposition, _ := event.Data["disposition"].(string)
 				if disposition != "handed_to_pump" && disposition != "read_resumed" && disposition != "original_operation_continues" && disposition != "already_terminal" {
 					return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_SOURCE_RELEASE_UNRESOLVED")
+				}
+				closed := r.SourceCursor.TCPConnections[connectionID].Closed
+				if closed.EventID != "" && closed.Sequence <= receipt.SealSequence && disposition != "already_terminal" {
+					return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_TERMINAL_RELEASE_CHANGED")
 				}
 				if disposition == "already_terminal" {
 					if err = n.verifyHostCaptureCheckpointNaturalTerminal(ctx, hostCaptureLiveReadOwner(&r), birth, receipt, connectionID, ref.Sequence); err != nil {

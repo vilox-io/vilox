@@ -32,6 +32,35 @@ type hostRecordingNativeBirth struct {
 	sequence    uint64
 }
 
+// History bookkeeping shares the capture memory pool with decoded journal
+// pages, which already own the event payloads. Reserve per admitted source
+// for the indexes, generated event references and derived native proof, not
+// a slot in the extension's live roster. The caller owns the reservation
+// until it finishes using these facts.
+type recordingNativeHistoryBudget struct {
+	pool      *captureMemory
+	workspace string
+	charged   int
+}
+
+func (b *recordingNativeHistoryBudget) reserveSource() error {
+	const sourceBookkeepingBytes = 4 << 10
+	if !b.pool.acquire(b.workspace, sourceBookkeepingBytes) {
+		return errors.New("HOST_RECORDING_NATIVE_HISTORY_MEMORY_BUDGET")
+	}
+	b.charged += sourceBookkeepingBytes
+	return nil
+}
+
+func (b *recordingNativeHistoryBudget) close() {
+	b.pool.release(b.workspace, b.charged)
+	b.charged = 0
+}
+
+type recordingNativeConnection struct {
+	selected, connected, closed iossimcapture.Event
+}
+
 func hostRecordingBirth(event iossimcapture.Event) (hostRecordingNativeBirth, error) {
 	reservation, err := nativeCheckpointString(event, "reservationID")
 	if err != nil {
@@ -58,7 +87,7 @@ func (b hostRecordingNativeBirth) matches(other hostRecordingNativeBirth) bool {
 // The caller owns the recording boundary and must check native held status
 // again before publishing it. This reader takes no IPC/control action: its
 // current view is the supplied held receipt plus the locked original cursor.
-func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, cut hostCaptureCheckpointReceipt) ([]hostRecordingNativeSource, error) {
+func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, cut hostCaptureCheckpointReceipt, history *recordingNativeHistoryBudget) ([]hostRecordingNativeSource, error) {
 	timing := recordingHostTiming(ctx)
 	timing.setInventoryStage("owner")
 	unlock := n.lockHostCapture(s.Capture.Facts.HostCaptureID)
@@ -68,8 +97,8 @@ func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, 
 		return nil, err
 	}
 	cursor := r.SourceCursor
-	if len(cut.Sources) > recordingCheckpointSourceLimit {
-		return nil, errors.New("HOST_RECORDING_NATIVE_SOURCE_INVENTORY_CAPACITY")
+	if len(cut.Sources) > recordingCheckpointHeldSourceLimit {
+		return nil, errors.New("HOST_RECORDING_NATIVE_HELD_SOURCE_CAPACITY")
 	}
 	if cut.WorkspaceID != r.WorkspaceID || cut.CaptureID != r.ID || cut.SessionID != r.SessionID || cut.DeviceID != r.DeviceID || cut.Generation != r.Configuration.Generation ||
 		cut.SourceOperationID != r.SourceOperationID || cut.SourceCursorID != hostCaptureCursorID(&r) || cut.JournalID != cursor.JournalID || cut.BuildIdentity != r.Component.Identity || cut.Registry != r.Registry ||
@@ -125,7 +154,7 @@ func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, 
 		return nil, err
 	}
 	timing.setInventoryStage("selected")
-	selected, preCarrier, reservationTerminals, err := n.hostRecordingNativeSelected(ctx, hostCaptureLiveReadOwner(&r), cut)
+	selected, preCarrier, reservationTerminals, err := n.hostRecordingNativeSelected(ctx, hostCaptureLiveReadOwner(&r), cut, history)
 	if err != nil {
 		return nil, err
 	}
@@ -135,17 +164,17 @@ func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, 
 	}
 	result := make([]hostRecordingNativeSource, 0, len(selected)+len(reservationTerminals))
 	seen := make(map[string]bool, len(roster))
-	for connectionID, event := range selected {
+	for connectionID, original := range selected {
 		if timing != nil {
 			timing.inventoryNativeID = connectionID
 		}
-		birth, err := hostRecordingBirth(event)
+		birth, err := hostRecordingBirth(original.selected)
 		if err != nil {
 			return nil, err
 		}
 		precut := birth.epoch <= cut.CutEpoch && birth.ordinal < cut.MarkerOrdinal
 		future := birth.epoch >= cut.NextEpoch && birth.ordinal > cut.MarkerOrdinal
-		if !precut && !future || precut && event.Sequence > cut.SealSequence || future && event.Sequence <= cut.HistoryThrough {
+		if !precut && !future || precut && original.selected.Sequence > cut.SealSequence || future && original.selected.Sequence <= cut.HistoryThrough {
 			return nil, errors.New("HOST_RECORDING_NATIVE_ADMISSION_CUT_CONTRADICTION")
 		}
 		if future {
@@ -168,7 +197,7 @@ func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, 
 			}
 			entry.Current = &source
 			if refs.Closed.EventID != "" {
-				entry.Terminal, err = n.hostCaptureCheckpointNaturalTerminal(ctx, hostCaptureLiveReadOwner(&r), binding, source, cut.SealSequence)
+				entry.Terminal, err = n.hostCaptureCheckpointNaturalTerminal(ctx, hostCaptureLiveReadOwner(&r), binding, source)
 				if err != nil {
 					return nil, err
 				}
@@ -187,15 +216,7 @@ func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, 
 			if refs.Connected.EventID == "" || refs.Closed.EventID == "" || refs.Selected.Sequence >= refs.Connected.Sequence || refs.Connected.Sequence >= refs.Closed.Sequence || refs.Closed.Sequence > cut.HistoryThrough {
 				return nil, errors.New("HOST_RECORDING_NATIVE_ORIGINAL_TERMINAL_REQUIRED")
 			}
-			connected, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, hostCaptureLiveReadOwner(&r), cursor.JournalID, refs.Connected)
-			if err != nil {
-				return nil, err
-			}
-			closed, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, hostCaptureLiveReadOwner(&r), cursor.JournalID, refs.Closed)
-			if err != nil {
-				return nil, err
-			}
-			terminal, err := decodeHostCaptureTCPTerminal(hostCaptureLiveReadOwner(&r), *cursor, binding, connectionID, event, connected, closed)
+			terminal, err := decodeHostCaptureTCPTerminal(hostCaptureLiveReadOwner(&r), *cursor, binding, connectionID, original.selected, original.connected, original.closed)
 			if err != nil {
 				return nil, err
 			}
@@ -319,8 +340,7 @@ func (n *Netplane) hostRecordingNativeRoster(ctx context.Context, r hostCaptureR
 // Enumerate the complete journal prefix at the sealed cut, not the later
 // cursor tail or just the active roster. Post-seal terminal/release proofs are
 // checked separately for the exact sources that use them.
-func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptureReadOwner, cut hostCaptureCheckpointReceipt) (map[string]iossimcapture.Event, map[string]*hostRecordingPreCarrierTerminal, map[string]*hostRecordingReservationTerminal, error) {
-	selected := make(map[string]iossimcapture.Event)
+func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptureReadOwner, cut hostCaptureCheckpointReceipt, history *recordingNativeHistoryBudget) (map[string]recordingNativeConnection, map[string]*hostRecordingPreCarrierTerminal, map[string]*hostRecordingReservationTerminal, error) {
 	preCarrier := hostRecordingPreCarrierHistory{}
 	reservationHistory := hostRecordingReservationHistory{}
 	reservationTerminals := map[string]*hostRecordingReservationTerminal{}
@@ -355,6 +375,11 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 			}
 			next++
 			name, _ := event.Data["event"].(string)
+			if name == "source_reserved" {
+				if err := history.reserveSource(); err != nil {
+					return nil, nil, nil, err
+				}
+			}
 			eventID := fmt.Sprintf("%s:%s:%s:%d", r.ID, r.Configuration.Generation, r.SourceCursor.JournalID, event.Sequence)
 			if err := reservationHistory.observe(event, eventID, item); err != nil {
 				return nil, nil, nil, err
@@ -380,9 +405,6 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 				if reservations[birth.reservation] != "" || ordinals[birth.ordinal] != "" {
 					return nil, nil, nil, errors.New("HOST_RECORDING_NATIVE_ADMISSION_DUPLICATE")
 				}
-				if len(reserved) >= recordingCheckpointSourceLimit {
-					return nil, nil, nil, errors.New("HOST_RECORDING_NATIVE_SOURCE_INVENTORY_CAPACITY")
-				}
 				reserved[connectionID], reservations[birth.reservation], ordinals[birth.ordinal] = birth, connectionID, connectionID
 				continue
 			}
@@ -397,7 +419,6 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 				if err = hostCaptureFlowTarget(r.Configuration, event.Data); err != nil {
 					return nil, nil, nil, err
 				}
-				selected[connectionID] = event
 			}
 		}
 	}
@@ -416,7 +437,7 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 		if !precut && !future || precut && birth.sequence > cut.SealSequence || future && birth.sequence <= cut.HistoryThrough {
 			return nil, nil, nil, errors.New("HOST_RECORDING_NATIVE_RESERVATION_CUT_CONTRADICTION")
 		}
-		if _, ok := selected[connectionID]; precut && !ok {
+		if precut && lifecycle[connectionID].Selected.EventID == "" {
 			terminal := reservationHistory.terminals[connectionID]
 			entry := hostRecordingNativeSource{ConnectionID: connectionID, ReservationID: birth.reservation, SourceEpoch: birth.epoch, AdmissionOrdinal: birth.ordinal, ReservationTerminal: terminal}
 			if terminal != nil {
@@ -436,6 +457,7 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 	if timing != nil {
 		timing.inventoryTotal = len(lifecycle)
 	}
+	selected := make(map[string]recordingNativeConnection, len(lifecycle))
 	for connectionID, actual := range lifecycle {
 		if timing != nil {
 			timing.inventoryNativeID = connectionID
@@ -454,14 +476,22 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 			actual.Closed.EventID != "" && (actual.Closed.Sequence <= actual.Selected.Sequence || actual.Connected.EventID != "" && actual.Closed.Sequence <= actual.Connected.Sequence) {
 			return nil, nil, nil, errors.New("HOST_RECORDING_NATIVE_LIFECYCLE_ORDER_CHANGED")
 		}
-		// Reuse the typed original reader, including the stored event row check.
-		for _, ref := range []hostCaptureTCPEventRef{actual.Selected, actual.Connected, actual.Closed} {
-			if ref.EventID != "" {
-				if _, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, r, r.SourceCursor.JournalID, ref); err != nil {
+		// Retain the rows already checked by the typed original reader. Proof
+		// consumers must use these exact cut rows, not load a second snapshot.
+		var original recordingNativeConnection
+		for _, row := range [...]struct {
+			ref   hostCaptureTCPEventRef
+			event *iossimcapture.Event
+		}{{actual.Selected, &original.selected}, {actual.Connected, &original.connected}, {actual.Closed, &original.closed}} {
+			if row.ref.EventID != "" {
+				event, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, r, r.SourceCursor.JournalID, row.ref)
+				if err != nil {
 					return nil, nil, nil, err
 				}
+				*row.event = event
 			}
 		}
+		selected[connectionID] = original
 		if timing != nil {
 			timing.inventoryCompleted++
 		}

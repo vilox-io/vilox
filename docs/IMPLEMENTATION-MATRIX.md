@@ -8,15 +8,15 @@
 
 in_progress
 
-统一修复已提交、签名构建及安装启动；Mac20已启用；vivo21检查通过2视觉未确认，iOS启动输入待收尾，整体未完成
+Mac 新抓包扩展已启用。iOS 第一段录制和 Mock 交付已完成；第二段因边界后的真实连接断开拒绝提交，整体尚未通过。
 
-源码接续基线：分支 main，快照 c5270337fcfd4f22d6ffbddad49875fa76103328；main c5270337fcfd4f22d6ffbddad49875fa76103328。更新时间 2026-11-17T20:44:42.113162+00:00。当前完整统一包已安装并运行，Mac20已启用；安装事实和运行结果分别记录，业务与整体未完成。
+源码接续基线：分支 main，快照 3f4cd4c2d407532a0cca633738ef9887975fa466；main 3f4cd4c2d407532a0cca633738ef9887975fa466。更新时间 2026-11-17T22:13:12.540976Z。当前发布候选以安装回执为准。签名、安装、业务实测和全量验收分别记账。
 
 设计修订沿用现有 v2 工程；下列任务是收口与验收，不是新开一个 v3 产品。
 
 ### 当前边界
 
-- 鸿蒙模拟器通过 Lab HTTPS/Mock 和账号网络定向 3/3，均关闭抓包和路由；Android 先前未启动的 B 站 19 条已补跑通过（16 条加载、3 条标题布局）。原 108 的 150 邻卡收到精确 Mock 后仍停在加载，渲染未通过。iOS 旧版已完成原例录制起止，历史读取的内存复用修复已安装；新复验在录制开始遇到另一条可证明的 TLS 结束情形，尚未运行到历史读取。已正常安装该修复。原例正在重新执行，尚未获得当前完整通过。六端最终全量、无线和原 70 个业务用例整体尚未验完；真机本轮未动。
+- 鸿蒙模拟器此前 Lab HTTPS/Mock 和账号网络定向 3/3；Android 此前补跑 B 站 19 格通过，仍有卡片状态、描述和相邻卡渲染需要证据。iOS 最新结果 14 检查通过、1 项画面未核验、22 项未执行。第二段原始边界已核对 727 个来源，提交前有 39 个后续字节未送达，第三段仍未验证。六端最终回归、无线和原 70 格尚未验完；本轮未操作真机。
 
 ### 当前 Lab 迁移验收
 
@@ -69,9 +69,9 @@ G41当前为定向验收，详见g41CurrentProgress；下表保留此前迁移�
 
 工作流复核记录：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)。
 
-本机签名 Engine/Studio 已安装 5f682f9b，沿用已启用的 Mac 5000.0.20 抓包扩展；同一包第一次因磁盘不足未完成 Studio 安装，释放旧构建副本后已走正式安装。
+当前正式安装包已运行，Mac 抓包扩展 5000.0.21 已由系统确认启用。两轮 iOS 复验均已封存并关闭抓包。第二轮不能证明第三阶段、六端或原业务全部通过。
 
-当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-preapplication-eof-runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-preapplication-eof-runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-preapplication-eof-studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-preapplication-eof-studio/build-receipt.json)。
+当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-joined-native-terminal-runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-joined-native-terminal-runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-joined-native-terminal-studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-joined-native-terminal-studio/build-receipt.json)。
 
 既有固定性能样本及归因父审保留原构建，本轮未重复性能轮次；功能回归不证明整套提速。迁移和App条件目标修复未降低正确性断言。
 
@@ -102,7 +102,7 @@ G59原三例18requiredcleanup及network全部closed，原case仍3undet，不以�
 
 ## 执行顺序
 
-读回正在执行的 iOS 原验证，确认录制起止、封存请求读回与业务断言。Android 150 按精确 Mock 已送达但未渲染的事实核查，候选稳定后跑一次最终模拟器回归。
+分别核对边界内原始前缀和边界后未送达的字节归属；保持缺失流量可见，不把丢包改判成功。以实测验证第三阶段超过 1024 个历史来源及封存读回，再跑最终模拟器矩阵。继续核对 Android 相邻卡渲染和播放器状态证据。
 
 | 批次 | 任务 | 出口条件 |
 |---|---|---|

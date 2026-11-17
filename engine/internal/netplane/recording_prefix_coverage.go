@@ -1098,6 +1098,10 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 			if releasedSources[id] || (disposition != "handed_to_pump" && disposition != "read_resumed" && disposition != "original_operation_continues" && disposition != "already_terminal") {
 				return false, invalid
 			}
+			closed := cursor.TCPConnections[id].Closed
+			if closed.EventID != "" && closed.Sequence <= cut.SealSequence && disposition != "already_terminal" {
+				return false, invalid
+			}
 			if disposition == "already_terminal" {
 				if err = n.verifyHostCaptureCheckpointNaturalTerminal(ctx, r, birth, cut, id, ref.Sequence); err != nil {
 					return false, err
@@ -1165,7 +1169,9 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 	if r.LostEvents || cursor.LostEvents {
 		return false, nil
 	}
-	selected, preCarrier, reservationTerminals, err := n.hostRecordingNativeSelected(ctx, r, cut)
+	history := recordingNativeHistoryBudget{pool: n.captureMemory, workspace: workspace}
+	defer history.close()
+	selected, preCarrier, reservationTerminals, err := n.hostRecordingNativeSelected(ctx, r, cut, &history)
 	if err != nil {
 		return false, err
 	}
@@ -1178,8 +1184,8 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 		domains[id] = domain
 	}
 	seen := 0
-	for id, event := range selected {
-		birthFacts, e := hostRecordingBirth(event)
+	for id, original := range selected {
+		birthFacts, e := hostRecordingBirth(original.selected)
 		if e != nil {
 			return false, e
 		}
@@ -1207,18 +1213,18 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 			return false, invalid
 		}
 		if current, held := roster[id]; held {
-			if native.PreCarrier != nil || native.Current == nil || *native.Current != current || indexed.Closed.EventID != "" && indexed.Closed.Sequence <= cut.SealSequence {
+			if native.PreCarrier != nil || native.Current == nil || *native.Current != current {
 				return false, invalid
 			}
 			if native.Terminal != nil {
-				terminal, e := n.hostCaptureCheckpointNaturalTerminal(ctx, r, birth, current, cut.SealSequence)
+				terminal, e := n.hostCaptureCheckpointNaturalTerminal(ctx, r, birth, current)
 				if e != nil {
 					return false, e
 				}
 				if native.Closed != indexed.Closed || !reflect.DeepEqual(terminal, native.Terminal) {
 					return false, invalid
 				}
-			} else if native.Closed.EventID != "" {
+			} else if native.Closed.EventID != "" || indexed.Closed.EventID != "" && indexed.Closed.Sequence <= cut.SealSequence {
 				return false, invalid
 			}
 		} else if terminal := preCarrier[id]; terminal != nil {
@@ -1229,15 +1235,7 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 			if native.PreCarrier != nil || native.Current != nil || native.Terminal == nil || native.Closed != indexed.Closed || native.Connected.EventID == "" || native.Closed.EventID == "" || native.Selected.Sequence >= native.Connected.Sequence || native.Connected.Sequence >= native.Closed.Sequence || native.Closed.Sequence > cut.HistoryThrough {
 				return false, invalid
 			}
-			connected, e := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, r, cursor.JournalID, native.Connected)
-			if e != nil {
-				return false, e
-			}
-			closed, e := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, r, cursor.JournalID, native.Closed)
-			if e != nil {
-				return false, e
-			}
-			terminal, e := decodeHostCaptureTCPTerminal(r, cursor, birth, id, event, connected, closed)
+			terminal, e := decodeHostCaptureTCPTerminal(r, cursor, birth, id, original.selected, original.connected, original.closed)
 			if e != nil {
 				return false, e
 			}
