@@ -71,5 +71,17 @@ export function captureReady(session: NetworkSession, authority: NetworkCaptureA
     capture.grant?.scopeHash === capture.scopeHash &&
       capture.scope.workspaceId === session.workspaceId && capture.scope.sessionId === session.sessionId &&
       capture.scope.deviceId === device.deviceId && capture.scope.deviceIdentity === device.platformIdentityRef &&
-      capture.scope.bootIdentity === device.bootIdentity && capture.scope.connectionGeneration === device.connectionGeneration;
+      (device.platform === "ios" && device.kind === "physical" && capture.scope.requested.kind === "connection"
+        ? !!device.iosAgentControl && device.iosAgentControl.state === "ready" &&
+          capture.scope.iosAgentControl?.controlPreparationId === device.iosAgentControl.controlPreparationId &&
+          capture.scope.iosAgentControl?.sourceIdentity.configurationId === device.iosAgentControl.sourceIdentity.configurationId &&
+          capture.scope.iosAgentControl?.sourceIdentity.ownerEpoch === device.iosAgentControl.sourceIdentity.ownerEpoch &&
+          capture.scope.iosAgentControl?.sourceIdentity.appGroupId === device.iosAgentControl.sourceIdentity.appGroupId &&
+          capture.scope.iosAgentControl?.sourceIdentity.delivery.agentBundleId === device.iosAgentControl.sourceIdentity.delivery.agentBundleId &&
+          capture.scope.iosAgentControl?.sourceIdentity.delivery.providerBundleId === device.iosAgentControl.sourceIdentity.delivery.providerBundleId &&
+          capture.scope.iosAgentControl?.sourceIdentity.delivery.agentExecutableSHA256 === device.iosAgentControl.sourceIdentity.delivery.agentExecutableSHA256 &&
+          capture.scope.iosAgentControl?.sourceIdentity.delivery.providerExecutableSHA256 === device.iosAgentControl.sourceIdentity.delivery.providerExecutableSHA256 &&
+          capture.scope.iosAgentControl?.sourceIdentity.delivery.agentSignerSHA256 === device.iosAgentControl.sourceIdentity.delivery.agentSignerSHA256 &&
+          capture.scope.iosAgentControl?.sourceIdentity.delivery.providerSignerSHA256 === device.iosAgentControl.sourceIdentity.delivery.providerSignerSHA256
+        : capture.scope.bootIdentity === device.bootIdentity && capture.scope.connectionGeneration === device.connectionGeneration);
 }

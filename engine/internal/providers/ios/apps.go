@@ -101,6 +101,9 @@ func (p *Provider) AppArtifactIdentity(ctx context.Context, d contracts.Device, 
 }
 
 func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r providers.AppRequest, commands providers.AppCommands) (string, error) {
+	if r.Action == "ios-agent-control" {
+		return p.executeAgentControlTool(ctx, d, r, commands)
+	}
 	if err := providers.ValidateAppRequest(r); err != nil {
 		return "", providers.RejectApp(err)
 	}

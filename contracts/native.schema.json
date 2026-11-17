@@ -5199,6 +5199,18 @@
       ],
       "additionalProperties": false,
       "description": "Record independent iOS source retirement after actual packet producers are retired, preserving the original Stop and complete sealed operation frontier."
+    },
+    "IOSAgentControlBootstrapReference": {
+      "$ref": "shared.schema.json#/$defs/IOSAgentControlBootstrap"
+    },
+    "IOSAgentControlBindingReference": {
+      "$ref": "shared.schema.json#/$defs/IOSAgentControlBinding"
+    },
+    "IOSAgentControlRequestReference": {
+      "$ref": "shared.schema.json#/$defs/IOSAgentControlRequest"
+    },
+    "IOSAgentControlResponseReference": {
+      "$ref": "shared.schema.json#/$defs/IOSAgentControlResponse"
     }
   },
   "x-input-operations": {

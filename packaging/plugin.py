@@ -397,7 +397,7 @@ def ios_capture_files(app):
     return result
 
 
-def build_ios_agent_delivery(runtime, work):
+def build_ios_agent_delivery(runtime, work, physical_signing=None):
     import ios_agent
     source = work / 'ios-agent-source'
     shutil.copytree(runtime / 'templates/ios', source)
@@ -405,7 +405,8 @@ def build_ios_agent_delivery(runtime, work):
     for kind in ('physical', 'simulator'):
         destination = runtime / 'native/ios-agent' / kind
         destination.parent.mkdir(parents=True, exist_ok=True)
-        value = ios_agent.build(source, destination, kind=kind)
+        value = ios_agent.build(source, destination, kind=kind,
+                                physical_signing=physical_signing if kind == 'physical' else None)
         deliveries[kind] = {'manifest': destination.relative_to(runtime).as_posix() + '/' + ios_agent.MANIFEST,
                             'manifestSHA256': digest(destination / ios_agent.MANIFEST),
                             'signingState': value['signingState'],
@@ -435,12 +436,21 @@ def verify_ios_agent_delivery(runtime):
     return receipt
 
 
-def build(output, sign_identity=None, include_hub=False, unsigned=False, ios_capture_host_profile=None, ios_capture_provider_profile=None, ios_capture_component=None, ios_capture_bundle_version=None):
+def build(output, sign_identity=None, include_hub=False, unsigned=False, ios_capture_host_profile=None, ios_capture_provider_profile=None, ios_capture_component=None, ios_capture_bundle_version=None,
+          ios_agent_profile=None, ios_packet_tunnel_profile=None, ios_runner_profile=None, ios_agent_device_udids=()):
     selection = signing_selection(sign_identity, unsigned)
     if (ios_capture_host_profile or ios_capture_provider_profile) and not sign_identity or ios_capture_host_profile and not ios_capture_provider_profile:
         raise SystemExit('Simulator capture signing requires --sign-identity and the exact --ios-capture-provider-profile')
     if ios_capture_component and not ios_capture_provider_profile:
         raise SystemExit('--ios-capture-component requires --sign-identity and the exact --ios-capture-provider-profile')
+    import ios_agent
+    physical_signing = None
+    if any((ios_agent_profile, ios_packet_tunnel_profile, ios_runner_profile, ios_agent_device_udids)):
+        try:
+            physical_signing = ios_agent.physical_signing_inputs(sign_identity, ios_agent_profile,
+                ios_packet_tunnel_profile, ios_runner_profile, ios_agent_device_udids)
+        except (ValueError, OSError) as error:
+            raise SystemExit(str(error)) from error
     output = output.resolve()
     if output.exists():
         raise SystemExit('Refusing to overwrite an earlier build/evidence directory: ' + str(output))
@@ -456,10 +466,10 @@ def build(output, sign_identity=None, include_hub=False, unsigned=False, ios_cap
     # Frozen compile inputs and intermediate outputs belong to this build only;
     # final payloads, logs and provenance stay in the caller's candidate root.
     with tempfile.TemporaryDirectory(prefix='vilox-plugin-build-') as temporary:
-        _build_plugin(output, Path(temporary), before, build_id, selection, sign_identity, include_hub, ios_capture_host_profile, ios_capture_provider_profile, ios_capture_component, ios_capture_bundle_version)
+        _build_plugin(output, Path(temporary), before, build_id, selection, sign_identity, include_hub, ios_capture_host_profile, ios_capture_provider_profile, ios_capture_component, ios_capture_bundle_version, physical_signing)
 
 
-def _build_plugin(output, work, before, build_id, selection, sign_identity, include_hub, ios_capture_host_profile=None, ios_capture_provider_profile=None, ios_capture_component=None, ios_capture_bundle_version=None):
+def _build_plugin(output, work, before, build_id, selection, sign_identity, include_hub, ios_capture_host_profile=None, ios_capture_provider_profile=None, ios_capture_component=None, ios_capture_bundle_version=None, physical_signing=None):
     plugin = output / 'plugin'
     runtime = plugin / 'runtime'
     plugin.mkdir()
@@ -525,7 +535,7 @@ def _build_plugin(output, work, before, build_id, selection, sign_identity, incl
         shutil.copytree(ROOT / 'device' / platform, runtime / 'templates' / platform, ignore=IGNORED)
     native = runtime / 'native'
     native.mkdir()
-    ios_agent_delivery = build_ios_agent_delivery(runtime, work)
+    ios_agent_delivery = build_ios_agent_delivery(runtime, work, physical_signing)
     build_ios_proxy_component(host, runtime)
     ios_capture = build_ios_simulator_capture_component(host, runtime, sign_identity, ios_capture_host_profile, ios_capture_provider_profile, ios_capture_component, ios_capture_bundle_version)
     # Build the executor from this runtime's frozen source copy. Lab is a
@@ -921,6 +931,10 @@ def main():
     item.add_argument('--ios-capture-host-profile', type=Path, help='exact dev.vilox.studio macOS host profile; never the former companion profile')
     item.add_argument('--ios-capture-provider-profile', type=Path, help='exact existing macOS app-proxy provider profile; omitted profile leaves signing pending')
     item.add_argument('--ios-capture-component', type=Path, help='reuse the exact single-host component from this explicit completed plugin build directory; requires unchanged recipe/Swift, signing identity and exact provider profile')
+    item.add_argument('--ios-agent-profile', type=Path, help='exact physical Agent development profile; requires all three iOS profiles, device UDIDs and the existing --sign-identity')
+    item.add_argument('--ios-packet-tunnel-profile', type=Path, help='exact physical embedded PacketTunnel development profile')
+    item.add_argument('--ios-runner-profile', type=Path, help='exact physical XCTest Runner development profile')
+    item.add_argument('--ios-agent-device-udid', action='append', default=[], help='iPhone UDID covered by all three profiles; repeat for each intended device')
     for name in ['verify', 'install', 'install-cli']:
         item = sub.add_parser(name); item.add_argument('--plugin', type=Path, required=True)
         if name == 'install':
@@ -935,7 +949,9 @@ def main():
             parser.error('--ios-capture-component requires --sign-identity and the exact --ios-capture-provider-profile')
         output_existed = args.output.exists()
         try:
-            build(args.output, args.sign_identity, include_hub=args.include_hub, unsigned=args.unsigned, ios_capture_host_profile=args.ios_capture_host_profile, ios_capture_provider_profile=args.ios_capture_provider_profile, ios_capture_component=args.ios_capture_component, ios_capture_bundle_version=args.ios_capture_bundle_version)
+            build(args.output, args.sign_identity, include_hub=args.include_hub, unsigned=args.unsigned, ios_capture_host_profile=args.ios_capture_host_profile, ios_capture_provider_profile=args.ios_capture_provider_profile, ios_capture_component=args.ios_capture_component, ios_capture_bundle_version=args.ios_capture_bundle_version,
+                  ios_agent_profile=args.ios_agent_profile, ios_packet_tunnel_profile=args.ios_packet_tunnel_profile,
+                  ios_runner_profile=args.ios_runner_profile, ios_agent_device_udids=args.ios_agent_device_udid)
         except BaseException as error:
             # Preserve failed compilation and changed-source attempts as well
             # as successful builds; never repurpose their output directory.

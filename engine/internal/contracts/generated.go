@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "dfb7d97df8e490049ab19d58a98cb772f1bd128da19cfadc71e046b73b5e1844"
-const NativeSchemaHash = "bc7850b5e1922b4b49f2b758bef8aa8100f97ea4be57c772cfb0d3ce2eb7831d"
+const SchemaHash = "6aa29f5ac78538f34c07cc207705e40b5202015f5cac5f43ee0b7fb6bb9f43d1"
+const NativeSchemaHash = "89bef29d1da3e31400bc08cda350280d760a0580d9a60c10a81a3dab32b64270"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -1485,28 +1485,29 @@ type DebugStatus struct {
 	Checkpoints []DebugCheckpoint `json:"checkpoints"`
 }
 type Device struct {
-	DeviceID             string                `json:"deviceId"`
-	PlatformIdentityRef  string                `json:"platformIdentityRef"`
-	Platform             string                `json:"platform"`
-	Model                string                `json:"model,omitempty,omitzero"`
-	OSVersion            string                `json:"osVersion,omitempty,omitzero"`
-	Alias                string                `json:"alias,omitempty,omitzero"`
-	BootIdentity         string                `json:"bootIdentity,omitempty,omitzero"`
-	Epoch                string                `json:"epoch"`
-	Fenced               bool                  `json:"fenced"`
-	HoldID               string                `json:"holdId,omitempty,omitzero"`
-	ConnectionGeneration string                `json:"connectionGeneration,omitempty,omitzero"`
-	Readiness            map[string]Readiness  `json:"readiness"`
-	Capabilities         map[string]Capability `json:"capabilities"`
-	ActiveInputID        string                `json:"activeInputId,omitempty,omitzero"`
-	DebugTarget          string                `json:"debugTarget,omitempty,omitzero"`
-	PreparationID        string                `json:"preparationId,omitempty,omitzero"`
-	Presence             DevicePresence        `json:"presence,omitempty,omitzero"`
-	Control              DeviceControl         `json:"control,omitempty,omitzero"`
-	Kind                 string                `json:"kind"`
-	Architectures        []string              `json:"architectures,omitempty,omitzero"`
-	NativeSequence       int64                 `json:"nativeSequence,omitempty,omitzero"`
-	SessionID            string                `json:"sessionId,omitempty,omitzero"`
+	DeviceID             string                 `json:"deviceId"`
+	PlatformIdentityRef  string                 `json:"platformIdentityRef"`
+	Platform             string                 `json:"platform"`
+	Model                string                 `json:"model,omitempty,omitzero"`
+	OSVersion            string                 `json:"osVersion,omitempty,omitzero"`
+	Alias                string                 `json:"alias,omitempty,omitzero"`
+	BootIdentity         string                 `json:"bootIdentity,omitempty,omitzero"`
+	Epoch                string                 `json:"epoch"`
+	Fenced               bool                   `json:"fenced"`
+	HoldID               string                 `json:"holdId,omitempty,omitzero"`
+	ConnectionGeneration string                 `json:"connectionGeneration,omitempty,omitzero"`
+	Readiness            map[string]Readiness   `json:"readiness"`
+	Capabilities         map[string]Capability  `json:"capabilities"`
+	ActiveInputID        string                 `json:"activeInputId,omitempty,omitzero"`
+	DebugTarget          string                 `json:"debugTarget,omitempty,omitzero"`
+	PreparationID        string                 `json:"preparationId,omitempty,omitzero"`
+	Presence             DevicePresence         `json:"presence,omitempty,omitzero"`
+	Control              DeviceControl          `json:"control,omitempty,omitzero"`
+	Kind                 string                 `json:"kind"`
+	Architectures        []string               `json:"architectures,omitempty,omitzero"`
+	NativeSequence       int64                  `json:"nativeSequence,omitempty,omitzero"`
+	SessionID            string                 `json:"sessionId,omitempty,omitzero"`
+	IosAgentControl      IOSAgentControlBinding `json:"iosAgentControl,omitempty,omitzero"`
 }
 type DeviceCarrier struct {
 	DebugTarget string `json:"debugTarget"`
@@ -1978,6 +1979,65 @@ type HostServiceRoute struct {
 type HostServiceTLS struct {
 	CaDer string `json:"caDer"`
 }
+type IOSAgentControlBinding struct {
+	ControlPreparationID string                        `json:"controlPreparationId"`
+	DeviceID             string                        `json:"deviceId"`
+	WorkspaceID          string                        `json:"workspaceId"`
+	NetworkSessionID     string                        `json:"networkSessionId"`
+	EngineIdentity       string                        `json:"engineIdentity"`
+	BootstrapSHA256      string                        `json:"bootstrapSHA256"`
+	AgentIncarnationID   string                        `json:"agentIncarnationId"`
+	SourceIdentity       IOSPacketTunnelSourceIdentity `json:"sourceIdentity"`
+	State                string                        `json:"state"`
+	ObservedAt           string                        `json:"observedAt"`
+	ActiveOperationID    string                        `json:"activeOperationId,omitempty,omitzero"`
+}
+type IOSAgentControlBindingReference = IOSAgentControlBinding
+type IOSAgentControlBootstrap struct {
+	ProtocolVersion      string                          `json:"protocolVersion"`
+	ControlPreparationID string                          `json:"controlPreparationId"`
+	DeviceID             string                          `json:"deviceId"`
+	HardwareIdentity     string                          `json:"hardwareIdentity"`
+	WorkspaceID          string                          `json:"workspaceId"`
+	PrincipalID          string                          `json:"principalId"`
+	EngineIdentity       string                          `json:"engineIdentity"`
+	Nonce                string                          `json:"nonce"`
+	Delivery             IOSPacketTunnelDeliveryIdentity `json:"delivery"`
+	NetworkSessionID     string                          `json:"networkSessionId"`
+}
+type IOSAgentControlBootstrapReference = IOSAgentControlBootstrap
+type IOSAgentControlRequest struct {
+	ProtocolVersion string                   `json:"protocolVersion"`
+	Bootstrap       IOSAgentControlBootstrap `json:"bootstrap"`
+	BootstrapSHA256 string                   `json:"bootstrapSHA256"`
+	RequestID       string                   `json:"requestId"`
+	Nonce           string                   `json:"nonce"`
+	Method          string                   `json:"method"`
+	PayloadSHA256   string                   `json:"payloadSHA256"`
+	PayloadJson     string                   `json:"payloadJson"`
+}
+type IOSAgentControlRequestReference = IOSAgentControlRequest
+type IOSAgentControlResponse struct {
+	ProtocolVersion      string                        `json:"protocolVersion"`
+	ControlPreparationID string                        `json:"controlPreparationId"`
+	DeviceID             string                        `json:"deviceId"`
+	BootstrapSHA256      string                        `json:"bootstrapSHA256"`
+	RequestID            string                        `json:"requestId"`
+	Nonce                string                        `json:"nonce"`
+	PayloadSHA256        string                        `json:"payloadSHA256"`
+	AgentIncarnationID   string                        `json:"agentIncarnationId"`
+	SourceIdentity       IOSPacketTunnelSourceIdentity `json:"sourceIdentity"`
+	State                string                        `json:"state"`
+	Quiescent            bool                          `json:"quiescent"`
+	ObservedAt           string                        `json:"observedAt"`
+	ResultJson           string                        `json:"resultJson"`
+	ErrorCode            string                        `json:"errorCode"`
+}
+type IOSAgentControlResponseReference = IOSAgentControlResponse
+type IOSAgentControlScope struct {
+	ControlPreparationID string                        `json:"controlPreparationId"`
+	SourceIdentity       IOSPacketTunnelSourceIdentity `json:"sourceIdentity"`
+}
 type IOSConnectionAuthorization struct {
 	ScopeHash   string `json:"scopeHash"`
 	EvidenceRef string `json:"evidenceRef"`
@@ -2022,20 +2082,21 @@ type IOSPacketSourceFrontierOperation struct {
 	Fingerprint string `json:"fingerprint"`
 }
 type IOSPacketSourceRetirementProof struct {
-	RequestID                      string   `json:"requestId"`
-	SourceResourceID               string   `json:"sourceResourceId"`
-	OriginalPreparationID          string   `json:"originalPreparationId"`
-	OriginalConnectionGeneration   string   `json:"originalConnectionGeneration"`
-	ControllerPreparationID        string   `json:"controllerPreparationId"`
-	ControllerConnectionGeneration string   `json:"controllerConnectionGeneration"`
-	FenceRequestID                 string   `json:"fenceRequestId"`
-	FenceProofRef                  string   `json:"fenceProofRef"`
-	PacketSourceProofRef           string   `json:"packetSourceProofRef"`
-	FrontierSHA256                 string   `json:"frontierSHA256"`
-	OriginalControlState           string   `json:"originalControlState"`
-	ControlProofRefs               []string `json:"controlProofRefs"`
-	HostCarrierProofRef            string   `json:"hostCarrierProofRef,omitempty,omitzero"`
-	ProviderRunID                  string   `json:"providerRunId,omitempty,omitzero"`
+	RequestID                        string   `json:"requestId"`
+	SourceResourceID                 string   `json:"sourceResourceId"`
+	OriginalPreparationID            string   `json:"originalPreparationId"`
+	ControllerPreparationID          string   `json:"controllerPreparationId"`
+	FenceRequestID                   string   `json:"fenceRequestId"`
+	FenceProofRef                    string   `json:"fenceProofRef"`
+	PacketSourceProofRef             string   `json:"packetSourceProofRef"`
+	FrontierSHA256                   string   `json:"frontierSHA256"`
+	OriginalControlState             string   `json:"originalControlState"`
+	ControlProofRefs                 []string `json:"controlProofRefs"`
+	HostCarrierProofRef              string   `json:"hostCarrierProofRef,omitempty,omitzero"`
+	ProviderRunID                    string   `json:"providerRunId,omitempty,omitzero"`
+	OriginalControlBootstrapSHA256   string   `json:"originalControlBootstrapSHA256"`
+	ControllerControlBootstrapSHA256 string   `json:"controllerControlBootstrapSHA256"`
+	ControlKind                      string   `json:"controlKind"`
 }
 type IOSPacketTunnelCaptureScope struct {
 	Kind string `json:"kind"`
@@ -3078,6 +3139,7 @@ type NetworkCaptureAuthorityScope struct {
 	Operations           []string                `json:"operations"`
 	ServiceIDs           []string                `json:"serviceIds"`
 	Authority            NetworkCaptureAuthority `json:"authority"`
+	IosAgentControl      IOSAgentControlScope    `json:"iosAgentControl,omitempty,omitzero"`
 }
 type NetworkCaptureAuthorizeParams struct {
 	SessionID             string `json:"sessionId"`
@@ -3190,10 +3252,11 @@ type NetworkCaptureSessionParams struct {
 	SessionID string `json:"sessionId"`
 }
 type NetworkCaptureSourceTerminationRequest struct {
-	PreparationID          string `json:"preparationId"`
-	ConnectionGeneration   string `json:"connectionGeneration"`
-	ControllerArtifact     string `json:"controllerArtifact,omitempty,omitzero"`
-	ControllerTestArtifact string `json:"controllerTestArtifact,omitempty,omitzero"`
+	PreparationID                  string `json:"preparationId"`
+	ConnectionGeneration           string `json:"connectionGeneration,omitempty,omitzero"`
+	ControllerArtifact             string `json:"controllerArtifact,omitempty,omitzero"`
+	ControllerTestArtifact         string `json:"controllerTestArtifact,omitempty,omitzero"`
+	IosAgentControlBootstrapSHA256 string `json:"iosAgentControlBootstrapSHA256,omitempty,omitzero"`
 }
 type NetworkCapturedRequest struct {
 	Flow         NetworkFlowFact     `json:"flow"`
@@ -4849,4 +4912,4 @@ var Methods = map[string]MethodInfo{
 	"device.connection.switchWireless":   {"control.manual", true, true, "required", "devices connection switch-wireless", "", "", "Switch an already prepared Android or Harmony native execution session to an explicitly supplied network carrier while preserving its native identity, ownership, closure obligations and unknown-input fence. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "1e99b44b4effcba041da55e28385663a5b453b017f78603d5bd245ea8247724c", "ios": "cc40660869f8a1af48ff4844228ae421999ce5660e9e696ea9c2e3a5cb1fabbd", "harmony": "7af58287a2ac7614fc3e0ca9c65686f31a6e49dcde1baa262aed3b5d0080f8a5"}
+var NativeSourceHashes = map[string]string{"android": "2ca5670b6f748ddb5e206dde6be51b2fbbfca7ef839b8b7b730fccd2a12da446", "ios": "567049a483e218b30090eb97597e7f63066b4b7acae29fa2332ad922b7e4b20b", "harmony": "cf8fd56e50353a3125f93e633f213cac74b349ca737f5fd6e3596eab5af7da7b"}

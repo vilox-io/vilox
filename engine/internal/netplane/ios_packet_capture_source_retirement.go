@@ -45,8 +45,7 @@ func (s *IOSPacketCaptureService) sourceController(ctx context.Context, r iosPac
 		return current, "", nil, err
 	}
 	if current.Platform != "ios" || current.Kind != "physical" || current.DeviceID != r.Device.DeviceID ||
-		current.PlatformIdentityRef != r.Device.PlatformIdentityRef || current.BootIdentity == "" ||
-		current.PreparationID == "" || current.ConnectionGeneration == "" || current.Presence.Status != "present" || r.Plan.IOSPacketTunnelPlan == nil {
+		current.PlatformIdentityRef != r.Device.PlatformIdentityRef || current.IosAgentControl.ControlPreparationID == "" || current.IosAgentControl.State != "ready" || current.Presence.Status != "present" || r.Plan.IOSPacketTunnelPlan == nil {
 		return current, "", nil, errors.New("IOS_PACKET_SOURCE_CONTROLLER_MISMATCH")
 	}
 	var original, carrier contracts.PreparationRecord
@@ -54,7 +53,7 @@ func (s *IOSPacketCaptureService) sourceController(ctx context.Context, r iosPac
 	if err != nil {
 		return current, "", nil, err
 	}
-	cr, err := s.n.DB.GetInWorkspace(ctx, "preparation", current.PreparationID, r.WorkspaceID, &carrier)
+	cr, err := s.n.DB.GetInWorkspace(ctx, "preparation", current.IosAgentControl.ControlPreparationID, r.WorkspaceID, &carrier)
 	if err != nil {
 		return current, "", nil, err
 	}
@@ -111,7 +110,7 @@ func (n *Netplane) closeIOSPacketSessionSource(ctx context.Context, p authz.Prin
 	if err := p.Require("control.manual", session.WorkspaceID, true); err != nil {
 		return err
 	}
-	if n.IOSPacketCapture == nil || n.FenceCaptureSource == nil || !isIOSPacketCapture(session) || sessionPrincipal(session) != p.ID || requestID == "" || input.ControllerArtifact != "" || input.ControllerTestArtifact != "" {
+	if n.IOSPacketCapture == nil || !isIOSPacketCapture(session) || sessionPrincipal(session) != p.ID || requestID == "" || input.ControllerArtifact != "" || input.ControllerTestArtifact != "" {
 		return errors.New("NETWORK_CAPTURE_SOURCE_UNSUPPORTED")
 	}
 	if hold.HoldID != "" {
@@ -134,7 +133,7 @@ func (n *Netplane) closeIOSPacketSessionSource(ctx context.Context, p authz.Prin
 		if r.Plan.Owner.NetworkSessionID != session.SessionID || r.Plan.Owner.PreparationID != input.PreparationID {
 			continue
 		}
-		if r.Device.DeviceID != session.DeviceID || r.PrincipalID != p.ID || r.Device.ConnectionGeneration != input.ConnectionGeneration {
+		if r.Device.DeviceID != session.DeviceID || r.PrincipalID != p.ID || r.Device.IosAgentControl.ControlPreparationID != input.PreparationID || r.Device.IosAgentControl.BootstrapSHA256 != input.IosAgentControlBootstrapSHA256 {
 			return errors.New("IOS_PACKET_SOURCE_OWNER_CHANGED")
 		}
 		if r.AttemptID != "" && (hold.HoldID == "" || r.RunID != hold.OwnerID) {
@@ -176,10 +175,9 @@ func (s *IOSPacketCaptureService) admitSourceRetirement(ctx context.Context, ses
 	if current.HoldID != hold.HoldID || current.ActiveInputID != "" {
 		return r, errors.New("DEVICE_BUSY")
 	}
-	current, err = s.n.FenceCaptureSource(ctx, r.WorkspaceID, current.DeviceID, current.PreparationID, current.ConnectionGeneration, hold)
-	if err != nil {
-		return r, err
-	}
+	// This source has an Agent-control owner, not a Runner execution slot.
+	// The Session closing CAS below fences Host admission; the native source
+	// fence seals the exact generation before any independent stop effect.
 	state, proofs := "current_quiescent", []string{}
 	if nativeController != r.Plan.Owner.PreparationID {
 		closedDocs, closedProofs, closed, closeErr := s.controlSourceClosed(ctx, r)
@@ -338,7 +336,7 @@ func (s *IOSPacketCaptureService) retireSource(ctx context.Context, session Sess
 			defer releaseControl()
 			proofs = []string{controlRef}
 		}
-		proof := contracts.IOSPacketSourceRetirementProof{RequestID: q.RequestID, SourceResourceID: iosPacketCaptureResource(r).ResourceID, OriginalPreparationID: input.PreparationID, OriginalConnectionGeneration: input.ConnectionGeneration, ControllerPreparationID: nativeController, ControllerConnectionGeneration: current.ConnectionGeneration, FenceRequestID: q.FenceRequestID, FenceProofRef: fenceRef, PacketSourceProofRef: packetRef, FrontierSHA256: fence.FrontierSHA256, OriginalControlState: q.OriginalControlState, ControlProofRefs: proofs, HostCarrierProofRef: hostRef, ProviderRunID: observation.Capture.IosPacketTunnel.ProviderRunID}
+		proof := contracts.IOSPacketSourceRetirementProof{RequestID: q.RequestID, SourceResourceID: iosPacketCaptureResource(r).ResourceID, OriginalPreparationID: input.PreparationID, OriginalControlBootstrapSHA256: input.IosAgentControlBootstrapSHA256, ControllerPreparationID: nativeController, ControllerControlBootstrapSHA256: current.IosAgentControl.BootstrapSHA256, ControlKind: "ios_agent_control", FenceRequestID: q.FenceRequestID, FenceProofRef: fenceRef, PacketSourceProofRef: packetRef, FrontierSHA256: fence.FrontierSHA256, OriginalControlState: q.OriginalControlState, ControlProofRefs: proofs, HostCarrierProofRef: hostRef, ProviderRunID: observation.Capture.IosPacketTunnel.ProviderRunID}
 		request := contracts.NativeIOSPacketSourceRetirementRequest{ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, PlanHash: r.Plan.PlanHash, ControllerPreparationID: nativeController, SourceIdentity: r.Plan.IOSPacketTunnelPlan.SourceIdentity, RequestID: q.RequestID, Proof: proof}
 		result, retireErr := adapter.IOSPacketSourceRetirement(ctx, current, r.Plan, request, func() error {
 			var admissionErr error

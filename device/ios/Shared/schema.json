@@ -272,6 +272,282 @@
         }
       ]
     },
+    "IOSAgentControlBinding": {
+      "type": "object",
+      "properties": {
+        "controlPreparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "networkSessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "engineIdentity": {
+          "type": "string",
+          "minLength": 1
+        },
+        "bootstrapSHA256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "agentIncarnationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceIdentity": {
+          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "ready",
+            "needs_attention",
+            "closed"
+          ]
+        },
+        "observedAt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "activeOperationId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "controlPreparationId",
+        "deviceId",
+        "workspaceId",
+        "networkSessionId",
+        "engineIdentity",
+        "bootstrapSHA256",
+        "agentIncarnationId",
+        "sourceIdentity",
+        "state",
+        "observedAt"
+      ],
+      "additionalProperties": false
+    },
+    "IOSAgentControlBindingReference": {
+      "$ref": "#/$defs/IOSAgentControlBinding"
+    },
+    "IOSAgentControlBootstrap": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "const": "1",
+          "type": "string"
+        },
+        "controlPreparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hardwareIdentity": {
+          "type": "string",
+          "minLength": 1
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "principalId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "engineIdentity": {
+          "type": "string",
+          "minLength": 1
+        },
+        "nonce": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "delivery": {
+          "$ref": "#/$defs/IOSPacketTunnelDeliveryIdentity"
+        },
+        "networkSessionId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "controlPreparationId",
+        "deviceId",
+        "hardwareIdentity",
+        "workspaceId",
+        "principalId",
+        "engineIdentity",
+        "nonce",
+        "delivery",
+        "networkSessionId"
+      ],
+      "additionalProperties": false
+    },
+    "IOSAgentControlBootstrapReference": {
+      "$ref": "#/$defs/IOSAgentControlBootstrap"
+    },
+    "IOSAgentControlRequest": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "const": "1",
+          "type": "string"
+        },
+        "bootstrap": {
+          "$ref": "#/$defs/IOSAgentControlBootstrap"
+        },
+        "bootstrapSHA256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "nonce": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "hello",
+            "close",
+            "routing",
+            "prepare",
+            "consent",
+            "start",
+            "stop",
+            "status",
+            "events",
+            "source-fence",
+            "source-observe",
+            "source-events",
+            "source-retirement",
+            "configuration-restore"
+          ]
+        },
+        "payloadSHA256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "payloadJson": {
+          "type": "string",
+          "minLength": 0
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "bootstrap",
+        "bootstrapSHA256",
+        "requestId",
+        "nonce",
+        "method",
+        "payloadSHA256",
+        "payloadJson"
+      ],
+      "additionalProperties": false
+    },
+    "IOSAgentControlRequestReference": {
+      "$ref": "#/$defs/IOSAgentControlRequest"
+    },
+    "IOSAgentControlResponse": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "const": "1",
+          "type": "string"
+        },
+        "controlPreparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "bootstrapSHA256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "nonce": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "payloadSHA256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "agentIncarnationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceIdentity": {
+          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "completed",
+            "failed",
+            "unknown"
+          ]
+        },
+        "quiescent": {
+          "type": "boolean"
+        },
+        "observedAt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resultJson": {
+          "type": "string",
+          "minLength": 0
+        },
+        "errorCode": {
+          "type": "string",
+          "minLength": 0
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "controlPreparationId",
+        "deviceId",
+        "bootstrapSHA256",
+        "requestId",
+        "nonce",
+        "payloadSHA256",
+        "agentIncarnationId",
+        "sourceIdentity",
+        "state",
+        "quiescent",
+        "observedAt",
+        "resultJson",
+        "errorCode"
+      ],
+      "additionalProperties": false
+    },
+    "IOSAgentControlResponseReference": {
+      "$ref": "#/$defs/IOSAgentControlResponse"
+    },
     "IOSConnectionAuthorization": {
       "type": "object",
       "properties": {
@@ -481,15 +757,7 @@
           "type": "string",
           "minLength": 1
         },
-        "originalConnectionGeneration": {
-          "type": "string",
-          "minLength": 1
-        },
         "controllerPreparationId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "controllerConnectionGeneration": {
           "type": "string",
           "minLength": 1
         },
@@ -531,24 +799,37 @@
         "providerRunId": {
           "type": "string",
           "minLength": 1
+        },
+        "originalControlBootstrapSHA256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "controllerControlBootstrapSHA256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "controlKind": {
+          "type": "string",
+          "const": "ios_agent_control"
         }
       },
       "required": [
         "requestId",
         "sourceResourceId",
         "originalPreparationId",
-        "originalConnectionGeneration",
+        "originalControlBootstrapSHA256",
         "controllerPreparationId",
-        "controllerConnectionGeneration",
+        "controllerControlBootstrapSHA256",
         "fenceRequestId",
         "fenceProofRef",
         "packetSourceProofRef",
         "frontierSHA256",
         "originalControlState",
-        "controlProofRefs"
+        "controlProofRefs",
+        "controlKind"
       ],
       "additionalProperties": false,
-      "description": "Independent retirement of the exact iOS PacketTunnel generation. Original Runner control closure or current quiescence, native generation fence, actual packet pump/carrier retirement, and joined Host carrier are separate facts. Does not assert that a Runner exit terminated the extension process, complete an original Stop, or restore the Session VPN configuration."
+      "description": "Independent retirement of the exact current iOS PacketTunnel source. Agent-control bootstrap/incarnation ownership and quiescence are separate from actual extension packet producers, joined Host carrier and Session configuration baseline restoration. Does not settle an original unknown Stop or infer a kernel boot from a process UUID."
     },
     "IOSPacketTunnelCaptureScope": {
       "type": "object",

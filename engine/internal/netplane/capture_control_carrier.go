@@ -28,6 +28,15 @@ func (n *Netplane) captureControlDevice(ctx context.Context, source contracts.De
 	if _, err := n.DB.Get(ctx, "device", source.DeviceID, &current); err != nil {
 		return current, err
 	}
+	if source.Platform == "ios" && source.Kind == "physical" {
+		if !sameIOSAgentControl(source, current) {
+			return current, errCaptureControlSourceIdentityChanged
+		}
+		if current.Presence.Status != "present" {
+			return current, errCaptureControlSourceUnavailable
+		}
+		return current, nil
+	}
 	if source.PreparationID == "" || source.BootIdentity == "" || source.PlatformIdentityRef == "" ||
 		current.DeviceID != source.DeviceID || current.Platform != source.Platform || current.Kind != source.Kind || current.PlatformIdentityRef != source.PlatformIdentityRef || current.BootIdentity != source.BootIdentity || current.ConnectionGeneration == "" {
 		return current, errCaptureControlSourceIdentityChanged

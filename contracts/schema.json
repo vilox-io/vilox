@@ -125,6 +125,9 @@
         },
         "sessionId": {
           "type": "string"
+        },
+        "iosAgentControl": {
+          "$ref": "shared.schema.json#/$defs/IOSAgentControlBinding"
         }
       },
       "required": [
@@ -2344,7 +2347,8 @@
           "enum": [
             "native",
             "wireless",
-            "boot"
+            "boot",
+            "agent_control"
           ]
         },
         "state": {
@@ -20043,6 +20047,9 @@
         },
         "authority": {
           "$ref": "#/$defs/NetworkCaptureAuthority"
+        },
+        "iosAgentControl": {
+          "$ref": "shared.schema.json#/$defs/IOSAgentControlScope"
         }
       },
       "required": [
@@ -20097,7 +20104,45 @@
             "requested",
             "bootIdentity",
             "connectionGeneration"
-          ]
+          ],
+          "not": {
+            "required": [
+              "iosAgentControl"
+            ]
+          }
+        },
+        {
+          "properties": {
+            "requested": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "connection"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            }
+          },
+          "required": [
+            "requested",
+            "iosAgentControl"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "bootIdentity"
+                ]
+              },
+              {
+                "required": [
+                  "connectionGeneration"
+                ]
+              }
+            ]
+          }
         }
       ]
     },
@@ -20960,14 +21005,39 @@
           "type": "string",
           "minLength": 1,
           "description": "Explicit current test runner HAP paired with controllerArtifact. Its planned role, content hash and current native source identity are frozen before source retirement."
+        },
+        "iosAgentControlBootstrapSHA256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
         }
       },
       "required": [
-        "preparationId",
-        "connectionGeneration"
+        "preparationId"
       ],
       "additionalProperties": false,
-      "description": "Explicit human request to terminate the owned Vilox capture/control source. On continuation these retain the original terminated source identity, never the new prepared controller."
+      "description": "Explicit human request to terminate the owned Vilox capture/control source. On continuation these retain the original terminated source identity, never the new prepared controller.",
+      "oneOf": [
+        {
+          "required": [
+            "connectionGeneration"
+          ],
+          "not": {
+            "required": [
+              "iosAgentControlBootstrapSHA256"
+            ]
+          }
+        },
+        {
+          "required": [
+            "iosAgentControlBootstrapSHA256"
+          ],
+          "not": {
+            "required": [
+              "connectionGeneration"
+            ]
+          }
+        }
+      ]
     },
     "ProxyRouteCloseIntent": {
       "type": "object",

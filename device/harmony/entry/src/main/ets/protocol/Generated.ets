@@ -32,6 +32,61 @@ export interface CaptureSystemConsent {
   requestId?: string;
   state: string;
 }
+export interface IOSAgentControlBinding {
+  controlPreparationId: string;
+  deviceId: string;
+  workspaceId: string;
+  networkSessionId: string;
+  engineIdentity: string;
+  bootstrapSHA256: string;
+  agentIncarnationId: string;
+  sourceIdentity: IOSPacketTunnelSourceIdentity;
+  state: string;
+  observedAt: string;
+  activeOperationId?: string;
+}
+export type IOSAgentControlBindingReference = IOSAgentControlBinding;
+export interface IOSAgentControlBootstrap {
+  protocolVersion: string;
+  controlPreparationId: string;
+  deviceId: string;
+  hardwareIdentity: string;
+  workspaceId: string;
+  principalId: string;
+  engineIdentity: string;
+  nonce: string;
+  delivery: IOSPacketTunnelDeliveryIdentity;
+  networkSessionId: string;
+}
+export type IOSAgentControlBootstrapReference = IOSAgentControlBootstrap;
+export interface IOSAgentControlRequest {
+  protocolVersion: string;
+  bootstrap: IOSAgentControlBootstrap;
+  bootstrapSHA256: string;
+  requestId: string;
+  nonce: string;
+  method: string;
+  payloadSHA256: string;
+  payloadJson: string;
+}
+export type IOSAgentControlRequestReference = IOSAgentControlRequest;
+export interface IOSAgentControlResponse {
+  protocolVersion: string;
+  controlPreparationId: string;
+  deviceId: string;
+  bootstrapSHA256: string;
+  requestId: string;
+  nonce: string;
+  payloadSHA256: string;
+  agentIncarnationId: string;
+  sourceIdentity: IOSPacketTunnelSourceIdentity;
+  state: string;
+  quiescent: boolean;
+  observedAt: string;
+  resultJson: string;
+  errorCode: string;
+}
+export type IOSAgentControlResponseReference = IOSAgentControlResponse;
 export interface IOSConnectionAuthorization {
   scopeHash: string;
   evidenceRef: string;
@@ -68,9 +123,7 @@ export interface IOSPacketSourceRetirementProof {
   requestId: string;
   sourceResourceId: string;
   originalPreparationId: string;
-  originalConnectionGeneration: string;
   controllerPreparationId: string;
-  controllerConnectionGeneration: string;
   fenceRequestId: string;
   fenceProofRef: string;
   packetSourceProofRef: string;
@@ -79,6 +132,9 @@ export interface IOSPacketSourceRetirementProof {
   controlProofRefs: Array<string>;
   hostCarrierProofRef?: string;
   providerRunId?: string;
+  originalControlBootstrapSHA256: string;
+  controllerControlBootstrapSHA256: string;
+  controlKind: string;
 }
 export interface IOSPacketTunnelCaptureScope {
   kind: string;

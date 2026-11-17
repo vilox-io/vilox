@@ -111,6 +111,7 @@ struct PacketCaptureEvent: Codable {
 }
 
 struct PacketCaptureRecord: Codable {
+  let controlBootstrapSHA256: String
   let owner: NativeNetworkCaptureOwner
   let plan: IOSPacketTunnelPlan
   let planHash: String

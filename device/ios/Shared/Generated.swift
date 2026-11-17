@@ -33,6 +33,61 @@ struct CaptureSystemConsent: Codable {
   var `requestId`: String?
   var `state`: String
 }
+struct IOSAgentControlBinding: Codable {
+  var `controlPreparationId`: String
+  var `deviceId`: String
+  var `workspaceId`: String
+  var `networkSessionId`: String
+  var `engineIdentity`: String
+  var `bootstrapSHA256`: String
+  var `agentIncarnationId`: String
+  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
+  var `state`: String
+  var `observedAt`: String
+  var `activeOperationId`: String?
+}
+typealias IOSAgentControlBindingReference = IOSAgentControlBinding
+struct IOSAgentControlBootstrap: Codable {
+  var `protocolVersion`: String
+  var `controlPreparationId`: String
+  var `deviceId`: String
+  var `hardwareIdentity`: String
+  var `workspaceId`: String
+  var `principalId`: String
+  var `engineIdentity`: String
+  var `nonce`: String
+  var `delivery`: IOSPacketTunnelDeliveryIdentity
+  var `networkSessionId`: String
+}
+typealias IOSAgentControlBootstrapReference = IOSAgentControlBootstrap
+struct IOSAgentControlRequest: Codable {
+  var `protocolVersion`: String
+  var `bootstrap`: IOSAgentControlBootstrap
+  var `bootstrapSHA256`: String
+  var `requestId`: String
+  var `nonce`: String
+  var `method`: String
+  var `payloadSHA256`: String
+  var `payloadJson`: String
+}
+typealias IOSAgentControlRequestReference = IOSAgentControlRequest
+struct IOSAgentControlResponse: Codable {
+  var `protocolVersion`: String
+  var `controlPreparationId`: String
+  var `deviceId`: String
+  var `bootstrapSHA256`: String
+  var `requestId`: String
+  var `nonce`: String
+  var `payloadSHA256`: String
+  var `agentIncarnationId`: String
+  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
+  var `state`: String
+  var `quiescent`: Bool
+  var `observedAt`: String
+  var `resultJson`: String
+  var `errorCode`: String
+}
+typealias IOSAgentControlResponseReference = IOSAgentControlResponse
 struct IOSConnectionAuthorization: Codable {
   var `scopeHash`: String
   var `evidenceRef`: String
@@ -69,9 +124,7 @@ struct IOSPacketSourceRetirementProof: Codable {
   var `requestId`: String
   var `sourceResourceId`: String
   var `originalPreparationId`: String
-  var `originalConnectionGeneration`: String
   var `controllerPreparationId`: String
-  var `controllerConnectionGeneration`: String
   var `fenceRequestId`: String
   var `fenceProofRef`: String
   var `packetSourceProofRef`: String
@@ -80,6 +133,9 @@ struct IOSPacketSourceRetirementProof: Codable {
   var `controlProofRefs`: [String]
   var `hostCarrierProofRef`: String?
   var `providerRunId`: String?
+  var `originalControlBootstrapSHA256`: String
+  var `controllerControlBootstrapSHA256`: String
+  var `controlKind`: String
 }
 struct IOSPacketTunnelCaptureScope: Codable {
   var `kind`: String

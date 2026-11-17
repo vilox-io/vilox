@@ -10,11 +10,21 @@ final class TunnelController: ObservableObject {
   @Published var canStop = false
   private var signal: CaptureSignal?
   private var busy = false
+  private var foregroundGrant: String?
+  func admitForeground(_ handoff: PacketCaptureHandoff) throws {
+    guard foregroundGrant == nil || foregroundGrant == handoff.id else { throw ViloxError.invalid("IOS_PACKET_FOREGROUND_HANDOFF_BUSY") }
+    foregroundGrant = handoff.id
+    becameActive()
+  }
   private var statusObserver: NSObjectProtocol?
   private var selectedManager: NETunnelProviderManager?
   private var selectedKey: String?
+  private lazy var controlMailbox = AgentControlMailbox(controller: self)
+  func openControlURL(_ url: URL) { controlMailbox.open(url) }
+  func controlFailure(_ error: Error) { summary = "Agent control needs attention: " + String(describing: error) }
 
   init() {
+    do { _ = try AgentControlMailbox.directory() } catch { summary = "Agent control storage unavailable" }
     signal = CaptureSignal { [weak self] in self?.becameActive() }
     statusObserver = NotificationCenter.default.addObserver(forName: .NEVPNStatusDidChange, object: nil, queue: .main) { [weak self] _ in
       Task { @MainActor in self?.updateDisplay() }
@@ -22,12 +32,13 @@ final class TunnelController: ObservableObject {
   }
   deinit { if let statusObserver { NotificationCenter.default.removeObserver(statusObserver) } }
   func becameActive() {
+    controlMailbox.becameActive()
     guard UIApplication.shared.applicationState == .active, !busy else { return }
     Task {
       guard !busy else { return }
       do {
         let journal = try CaptureJournal()
-        guard let handoff = try journal.pending() else {
+        guard let handoff = try journal.pending(), handoff.id == foregroundGrant else {
           if let (key, record) = try journal.activeRecord() {
             selectedKey = key; engine = record.plan.engineIdentity
             selectedManager = try await manager(record.plan.sourceIdentity.configurationId)
@@ -36,7 +47,7 @@ final class TunnelController: ObservableObject {
         }
         guard try journal.claim(handoff) else { return } // applying/unknown is query-only, including after App restart.
         busy = true
-        defer { busy = false; DispatchQueue.main.async { self.becameActive() } }
+        defer { busy = false; foregroundGrant = nil; DispatchQueue.main.async { self.becameActive() } }
         do {
           if handoff.kind == "routing" { try await route(handoff, journal: journal) }
           else if let request = handoff.configurationRestoreRequest { try await restoreSession(request, journal: journal) }
@@ -430,7 +441,7 @@ final class TunnelController: ObservableObject {
       try journal.saveForeground(PacketForegroundRecord(handoff: handoff, restoreBundleId: PacketCapture.agentBundle,
         stage: "activated", activationDispatched: false, activationConfirmed: true, restoreDispatched: nil, restoreConfirmed: nil, observedAt: PacketCapture.now()))
       try journal.enqueue(handoff)
-      becameActive()
+      try admitForeground(handoff)
     } catch { summary = "Stop is unresolved; check the original connection on the computer" }
   }
   private func status(_ value: NEVPNStatus) -> String {

@@ -172,7 +172,7 @@ func (s *IOSPacketCaptureService) settleNativeCapture(ctx context.Context, r ios
 		return r, nil
 	}
 	if iosPacketPreflightNotAdmitted(r) {
-		// A fully closed original Runner process chain is an independent source
+		// A fully closed original Agent-control admission chain is an independent source
 		// terminal fact. It needs no response from that now absent endpoint and
 		// does not settle the original observation or its unknown App effects.
 		_, _, closed, err := s.controlSourceClosed(ctx, r)
@@ -213,7 +213,7 @@ func (s *IOSPacketCaptureService) settleNativeCapture(ctx context.Context, r ios
 			r.Result.Operation.RequestID == r.StopRequestID && r.Result.Operation.Kind == "stop" && r.Result.Operation.State == "running" &&
 			(r.Result.State == "stopping" || r.Result.State == "retiring") {
 			// The original Stop was dispatched once. Observe its journal-driven
-			// settlement on the Runner using this same remaining caller deadline;
+			// settlement in the Agent journal using this same remaining caller deadline;
 			// no actor handler, new request ID or repeated mutation participates.
 			r, err = s.captureStatus(ctx, r, true)
 			if err != nil {
@@ -286,50 +286,39 @@ func (s *IOSPacketCaptureService) checkPreflightConfigurationNotAdmitted(ctx con
 
 func (s *IOSPacketCaptureService) controlSourceClosed(ctx context.Context, r iosPacketCaptureRecord) ([]store.Doc, []string, bool, error) {
 	var prep contracts.PreparationRecord
-	pr, err := s.n.DB.GetInWorkspace(ctx, "preparation", r.Plan.Owner.PreparationID, r.WorkspaceID, &prep)
+	revision, err := s.n.DB.GetInWorkspace(ctx, "preparation", r.Plan.Owner.PreparationID, r.WorkspaceID, &prep)
 	if err != nil {
 		return nil, nil, false, err
+	}
+	if prep.Kind != "agent_control" {
+		return nil, nil, false, errors.New("IOS_AGENT_CONTROL_SOURCE_REQUIRED")
 	}
 	if prep.State != "resources_closed" {
 		return nil, nil, false, nil
 	}
-	device := prep.CandidateDevice
-	if prep.PreparationID != r.Plan.Owner.PreparationID || prep.WorkspaceID != r.WorkspaceID || prep.DeviceID != r.Device.DeviceID ||
-		device.PreparationID != prep.PreparationID || device.DeviceID != r.Device.DeviceID || device.Platform != "ios" || device.Kind != r.Device.Kind ||
-		device.PlatformIdentityRef != r.Device.PlatformIdentityRef || device.BootIdentity == "" || device.BootIdentity != r.Device.BootIdentity {
-		return nil, nil, false, errors.New("IOS_PACKET_CAPTURE_PREFLIGHT_SOURCE_OWNER_CHANGED")
+	binding := prep.CandidateDevice.IosAgentControl
+	if binding.ControlPreparationID != prep.PreparationID || binding.BootstrapSHA256 != r.Device.IosAgentControl.BootstrapSHA256 || captureHash(binding.SourceIdentity) != captureHash(r.Device.IosAgentControl.SourceIdentity) {
+		return nil, nil, false, errors.New("IOS_AGENT_CONTROL_SOURCE_IDENTITY_CHANGED")
 	}
-	sourceKind := "ios_simulator_process"
-	if device.Kind == "physical" {
-		sourceKind = "ios_physical_process"
-	}
-	required := map[string]bool{sourceKind: false, "native_launcher": false, "native_transport": false}
-	docs := []store.Doc{{Kind: "preparation", ID: prep.PreparationID, Workspace: r.WorkspaceID, Expected: &pr, ReadOnly: true}}
-	proofs := []string{}
+	docs := []store.Doc{{Kind: "preparation", ID: prep.PreparationID, Workspace: r.WorkspaceID, Expected: &revision, ReadOnly: true}}
+	var proofs []string
 	for _, resource := range prep.Resources {
-		if resource.OwnerID != prep.PreparationID || resource.DeviceID != prep.DeviceID || resource.Status != "closed" || resource.ProofRef == "" {
-			return nil, nil, false, errors.New("IOS_PACKET_CAPTURE_PREFLIGHT_SOURCE_UNCONFIRMED")
+		if resource.Status != "closed" || resource.ProofRef == "" {
+			return nil, nil, false, errors.New("IOS_AGENT_CONTROL_SOURCE_UNCONFIRMED")
 		}
-		seen, needed := required[resource.Kind]
-		if !needed {
+		if resource.Kind != "ios_agent_control" {
 			continue
 		}
-		if seen || resource.ResourceID != prep.PreparationID+":"+resource.Kind || resource.OwnerScope != "studio" || resource.ProofRef == "not_dispatched" {
-			return nil, nil, false, errors.New("IOS_PACKET_CAPTURE_PREFLIGHT_SOURCE_UNCONFIRMED")
-		}
 		var closed contracts.ResourceClosure
-		cr, err := s.n.DB.GetInWorkspace(ctx, "closure", resource.ResourceID, r.WorkspaceID, &closed)
-		if err != nil || captureHash(closed) != captureHash(resource) {
-			return nil, nil, false, errors.Join(err, errors.New("IOS_PACKET_CAPTURE_PREFLIGHT_SOURCE_UNCONFIRMED"))
+		cr, e := s.n.DB.GetInWorkspace(ctx, "closure", resource.ResourceID, r.WorkspaceID, &closed)
+		if e != nil || captureHash(closed) != captureHash(resource) {
+			return nil, nil, false, errors.Join(e, errors.New("IOS_AGENT_CONTROL_SOURCE_UNCONFIRMED"))
 		}
-		required[resource.Kind] = true
-		docs = append(docs, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: r.WorkspaceID, Expected: &cr, ReadOnly: true})
 		proofs = append(proofs, closed.ProofRef)
+		docs = append(docs, store.Doc{Kind: "closure", ID: closed.ResourceID, Workspace: r.WorkspaceID, Expected: &cr, ReadOnly: true})
 	}
-	for _, closed := range required {
-		if !closed {
-			return nil, nil, false, errors.New("IOS_PACKET_CAPTURE_PREFLIGHT_SOURCE_UNCONFIRMED")
-		}
+	if len(proofs) != 1 {
+		return nil, nil, false, errors.New("IOS_AGENT_CONTROL_SOURCE_UNCONFIRMED")
 	}
 	return docs, proofs, true, nil
 }

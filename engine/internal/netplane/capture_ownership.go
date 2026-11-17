@@ -25,6 +25,9 @@ func (n *Netplane) captureAdmissionLocked(ctx context.Context, session Session) 
 	if _, err := n.DB.Get(ctx, "device", session.DeviceID, &d); err != nil {
 		return nil, err
 	}
+	if d.Platform == "ios" && d.Kind == "physical" {
+		return n.iosPacketCaptureAdmissionLocked(ctx, session)
+	}
 	if d.Platform != "harmony" {
 		return n.androidCaptureAdmissionLocked(ctx, session)
 	}

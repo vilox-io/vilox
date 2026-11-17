@@ -19,6 +19,8 @@ import (
 )
 
 type IOSPacketCaptureConfig struct {
+	EnsureControl  func(context.Context, string, string, string) (contracts.Device, error)
+	CloseControl   func(context.Context, string, string) error
 	Adapter        providers.NetworkCaptureAdapter
 	EngineInstance string
 }
@@ -194,7 +196,7 @@ func (s *IOSPacketCaptureService) prepare(ctx context.Context, session Session, 
 	if _, err = s.n.DB.Get(ctx, "device", session.DeviceID, &d); err != nil {
 		return r, err
 	}
-	if d.Platform != "ios" || d.Kind != "physical" || d.PreparationID == "" || d.Fenced || !capturePresenceAllowsControlProof(d) || d.PlatformIdentityRef != effective.Scope.DeviceIdentity || d.BootIdentity != effective.Scope.BootIdentity || d.ConnectionGeneration != effective.Scope.ConnectionGeneration {
+	if d.Platform != "ios" || d.Kind != "physical" || !capturePresenceAllowsControlProof(d) || !iosAgentScopeMatches(d, effective.Scope) {
 		return r, errors.New("IOS_PACKET_CAPTURE_DEVICE_IDENTITY_CHANGED")
 	}
 	if effective.Scope.Requested.Kind != "connection" {
@@ -296,7 +298,7 @@ func (s *IOSPacketCaptureService) prepare(ctx context.Context, session Session, 
 		}
 		c.UpdatedAt = store.Now()
 		setIOSPacketEffectiveCapture(&current, c, manualReturn)
-		docs := []store.Doc{captureDeviceGuard(d), od, {Kind: "network_session", ID: session.SessionID, Workspace: r.WorkspaceID, Expected: &sr, Value: current}, {Kind: "ios_packet_capture", ID: id, Workspace: r.WorkspaceID, CreateOnly: true, Value: r}, {Kind: "closure", ID: iosPacketCaptureResource(r).ResourceID, Workspace: r.WorkspaceID, CreateOnly: true, Value: iosPacketCaptureResource(r)}}
+		docs := []store.Doc{iosAgentControlGuard(d), od, {Kind: "network_session", ID: session.SessionID, Workspace: r.WorkspaceID, Expected: &sr, Value: current}, {Kind: "ios_packet_capture", ID: id, Workspace: r.WorkspaceID, CreateOnly: true, Value: r}, {Kind: "closure", ID: iosPacketCaptureResource(r).ResourceID, Workspace: r.WorkspaceID, CreateOnly: true, Value: iosPacketCaptureResource(r)}}
 		docs = append(docs, sourceGuards...)
 		docs = append(docs, leaseGuard...)
 		if r.AttemptID != "" {

@@ -126,11 +126,7 @@ final class NativeServer {
   private let lifetimeLock = NSLock()
   private var stopped = false
   private var stopWaiter: CheckedContinuation<Void, Never>?
-  private let packetCaptureLock = NSLock()
-  private var packetCapture: NativePacketCapture?
-  private var captureControlInFlight = false
-  private var captureLane: (Runtime, ExecutionSession.Task)?
-  private var pendingCaptureForeground: [(PacketCaptureHandoff, (Result<String?, Error>) -> Void)] = []
+
 
   init(config: [String: Any], schema: URL) throws {
     // XCTest owns its main run loop. The async test entry starts us there;
@@ -328,77 +324,8 @@ final class NativeServer {
     try jsonObject(JSONEncoder().encode(value))
   }
 
-  private enum NetworkInterfacesUnavailable: Error { case unavailable }
-
-  private func networkInterfaces() throws -> [[String: Any]] {
-    var head: UnsafeMutablePointer<ifaddrs>?
-    guard getifaddrs(&head) == 0 else { throw NetworkInterfacesUnavailable.unavailable }
-    defer { if let head { freeifaddrs(head) } }
-    var result: [[String: Any]] = []
-    var cursor = head
-    while let entry = cursor {
-      let interface = entry.pointee
-      cursor = interface.ifa_next
-      guard interface.ifa_flags & UInt32(IFF_UP) != 0,
-            interface.ifa_flags & UInt32(IFF_LOOPBACK) == 0,
-            let address = interface.ifa_addr else { continue }
-      let family = Int32(address.pointee.sa_family)
-      guard family == AF_INET || family == AF_INET6 else { continue }
-      let bytes: [UInt8]
-      if family == AF_INET {
-        var value = UnsafeRawPointer(address).assumingMemoryBound(to: sockaddr_in.self).pointee.sin_addr
-        bytes = withUnsafeBytes(of: &value) { Array($0) }
-        guard !bytes.allSatisfy({ $0 == 0 }), bytes[0] != 127,
-              bytes[0] & 0xf0 != 0xe0, !(bytes[0] == 169 && bytes[1] == 254) else { continue }
-      } else {
-        let value = UnsafeRawPointer(address).assumingMemoryBound(to: sockaddr_in6.self).pointee
-        var raw = value.sin6_addr
-        bytes = withUnsafeBytes(of: &raw) { Array($0) }
-        // The public address has no zone identifier. Scoped/link-local addresses
-        // cannot authorize an endpoint on an unexpressed interface scope.
-        guard value.sin6_scope_id == 0, !bytes.allSatisfy({ $0 == 0 }), bytes[0] != 0xff,
-              !(bytes[0] == 0xfe && bytes[1] & 0xc0 == 0x80),
-              !(bytes.dropLast().allSatisfy({ $0 == 0 }) && bytes.last == 1) else { continue }
-      }
-      guard let name = interface.ifa_name, let mask = interface.ifa_netmask else { throw NetworkInterfacesUnavailable.unavailable }
-      let maskBytes: [UInt8]
-      if family == AF_INET {
-        var value = UnsafeRawPointer(mask).assumingMemoryBound(to: sockaddr_in.self).pointee.sin_addr
-        maskBytes = withUnsafeBytes(of: &value) { Array($0) }
-      } else {
-        var value = UnsafeRawPointer(mask).assumingMemoryBound(to: sockaddr_in6.self).pointee.sin6_addr
-        maskBytes = withUnsafeBytes(of: &value) { Array($0) }
-      }
-      var prefixLength = 0
-      var sawZero = false
-      for byte in maskBytes {
-        for shift in (0..<8).reversed() {
-          if byte & (UInt8(1) << shift) == 0 { sawZero = true }
-          else {
-            guard !sawZero else { throw NetworkInterfacesUnavailable.unavailable }
-            prefixLength += 1
-          }
-        }
-      }
-      let textCapacity = Int(INET6_ADDRSTRLEN)
-      var text = [CChar](repeating: 0, count: textCapacity)
-      let converted = bytes.withUnsafeBytes { raw in
-        inet_ntop(family, raw.baseAddress, &text, socklen_t(textCapacity)) != nil
-      }
-      guard converted else { throw NetworkInterfacesUnavailable.unavailable }
-      result.append(["name": String(cString: name), "address": String(cString: text), "prefixLength": prefixLength])
-    }
-    return result
-  }
-
   private func hello(_ current: Runtime) throws -> [String: Any] {
-    let networkFacts: [String: Any]
-    do {
-      networkFacts = ["status": "available", "interfaces": try networkInterfaces()]
-    } catch is NetworkInterfacesUnavailable {
-      networkFacts = ["status": "unavailable", "interfaces": [],
-        "errorCode": "NATIVE_NETWORK_INTERFACES_UNAVAILABLE"]
-    }
+    let networkFacts = NativeNetworkFacts.interfaces()
     var value: [String: Any] = ["protocolVersion": "2.0.0", "deviceId": deviceId, "platform": "ios",
       "session": try object(current.session.status()), "capabilities": current.capabilities,
       "networkInterfaces": networkFacts]
@@ -427,20 +354,6 @@ final class NativeServer {
   private func route(_ connection: Session, request: Request, requestStreamComplete: Bool) throws {
     do {
       switch request.path {
-      case let path where path.hasPrefix("/v2/network-capture/"):
-        let capture = try captureController()
-        let method = String(path.dropFirst("/v2/network-capture/".count))
-        try capture.handle(method, params: request.params) { result in
-          switch result {
-          case .success(let value):
-            do {
-              let output = method == "configuration-restore" ? "NativeIOSConfigurationRestoreResult" : method == "routing" ? "NativeNetworkCaptureRoutingResult" : (method == "events" || method == "source-events") ? "NativeNetworkCaptureEventsResult" : method == "source-observe" ? "NativeIOSPacketSourceObserveResult" : method == "source-fence" ? "NativeIOSPacketSourceFenceResult" : "NativeNetworkCaptureResult"
-              try self.validator.validate(output, value)
-              self.respond(connection, value: value)
-            } catch { self.respond(connection, value: ["code": "IOS_PACKET_RESULT_CONTRACT_INVALID"], status: 409) }
-          case .failure(let error): self.respond(connection, value: ["code": self.captureErrorCode(error)], status: 409)
-          }
-        }
       case "/v2/hello":
         try validator.validate("NativeHelloRequest", request.params)
         guard try required(request.params, "deviceId") == deviceId else {
@@ -513,9 +426,7 @@ final class NativeServer {
         respond(connection, value: ["code": controlCode], status: 400)
       }
     } catch {
-      if request.path.hasPrefix("/v2/network-capture/") {
-        respond(connection, value: ["code": captureErrorCode(error)], status: 409)
-      } else if let method = NativeReadMethod(rawValue: String(request.path.split(separator: "/").last ?? "")) {
+      if let method = NativeReadMethod(rawValue: String(request.path.split(separator: "/").last ?? "")) {
         respond(connection, value: ["code": "NATIVE_OBSERVATION_REQUEST_INVALID", "method": method.rawValue], status: 400)
       } else {
         respond(connection, value: ["code": "NATIVE_REQUEST_INVALID"], status: 400)
@@ -523,134 +434,9 @@ final class NativeServer {
     }
   }
 
-  private func captureErrorCode(_ error: Error) -> String {
-    if case ViloxError.invalid(let code) = error { return code }
-    return "IOS_PACKET_CAPTURE_UNRESOLVED"
-  }
-
-  private func captureController() throws -> NativePacketCapture {
-    packetCaptureLock.lock()
-    defer { packetCaptureLock.unlock() }
-    if let packetCapture { return packetCapture }
-    let value = try NativePacketCapture(config: config, validator: validator, foreground: captureForeground, restore: captureRestore)
-    packetCapture = value
-    return value
-  }
-
-  private func captureForeground(_ handoff: PacketCaptureHandoff, completion: @escaping (Result<String?, Error>) -> Void) {
-    DispatchQueue.main.async {
-      if self.captureLane != nil {
-        self.pendingCaptureForeground.append((handoff, completion)); return
-      }
-      do {
-        self.runtimeLock.lock()
-        let current = self.runtime
-        let opening = self.opening || self.captureControlInFlight
-        self.runtimeLock.unlock()
-        guard !opening, self.captureLane == nil else { throw ExecutionSession.Failure.busy }
-        let task = try current.session.beginCaptureControl(requestId: handoff.id)
-        self.captureLane = (current, task)
-        self.runtimeLock.lock(); self.captureControlInFlight = true; self.runtimeLock.unlock()
-        do {
-          let journal = try CaptureJournal()
-          guard try journal.foregroundRecord(handoff.id) == nil else { throw ViloxError.invalid("IOS_PACKET_FOREGROUND_REQUEST_UNSETTLED") }
-          var candidates = (self.config["allowedApps"] as? [String] ?? []) + (self.config["systemConfigurationApps"] as? [String] ?? []) + [PacketCapture.agentBundle, "com.apple.Preferences"]
-          candidates = Array(Set(candidates))
-          var previous: [String] = []
-          for candidate in candidates {
-            do { if try ViloxNativeEvents.foreground(for: XCUIApplication(bundleIdentifier: candidate)).boolValue { previous.append(candidate) } }
-            catch { NSLog("Vilox native diagnostic: IOS_PACKET_FOREGROUND_CONTEXT_PARTIAL") }
-          }
-          if previous.isEmpty {
-            do {
-              if try ViloxNativeEvents.foreground(for: XCUIApplication(bundleIdentifier: "com.apple.springboard")).boolValue { previous = ["com.apple.springboard"] }
-            } catch { NSLog("Vilox native diagnostic: IOS_PACKET_FOREGROUND_CONTEXT_UNKNOWN") }
-          }
-          let restoreBundle = previous.count == 1 ? previous[0] : nil
-          var record = PacketForegroundRecord(handoff: handoff, restoreBundleId: restoreBundle, stage: "activating",
-            activationDispatched: nil, activationConfirmed: nil, restoreDispatched: nil, restoreConfirmed: nil, observedAt: PacketCapture.now())
-          try journal.saveForeground(record) // durable original input identity before SDK dispatch
-          try current.session.checkCaptureControl(task)
-          let effect = try ViloxNativeEvents.lifecycle("activateApp", application: XCUIApplication(bundleIdentifier: PacketCapture.agentBundle), timeout: 10)
-          record.activationDispatched = effect["dispatched"] as? Bool
-          record.activationConfirmed = effect["confirmed"] as? Bool
-          record.stage = record.activationConfirmed == true ? "activated" : "activation_unresolved"
-          record.observedAt = PacketCapture.now()
-          try journal.saveForeground(record)
-          guard record.activationDispatched == true, record.activationConfirmed == true else { throw ViloxError.invalid("IOS_PACKET_AGENT_FOREGROUND_UNCONFIRMED") }
-          journal.signalForegroundCommand()
-          completion(.success(record.restoreBundleId))
-        } catch {
-          do { try self.finishCaptureForegroundControl(handoff, current: current, task: task) }
-          catch { NSLog("Vilox native diagnostic: IOS_PACKET_FOREGROUND_FINALIZATION_FAILED %@", String(describing: error)) }
-          throw error
-        }
-      } catch { completion(.failure(error)) }
-    }
-  }
-
-  private func finishCaptureForegroundControl(_ handoff: PacketCaptureHandoff, current: Runtime, task: ExecutionSession.Task) throws {
-    guard let (owner, active) = captureLane, owner.session === current.session, active === task, task.requestId == handoff.id else {
-      throw ViloxError.invalid("IOS_PACKET_FOREGROUND_LANE_LOST")
-    }
-    try current.session.checkCaptureControl(task)
-    current.session.finishCaptureControl(task); captureLane = nil
-    runtimeLock.lock(); captureControlInFlight = false; runtimeLock.unlock()
-    defer {
-      if !pendingCaptureForeground.isEmpty {
-        let next = pendingCaptureForeground.removeFirst()
-        captureForeground(next.0, completion: next.1)
-      }
-    }
-    guard !pendingCaptureForeground.contains(where: { $0.0.id == handoff.id }) else {
-      throw ViloxError.invalid("IOS_PACKET_FOREGROUND_REQUEST_UNSETTLED")
-    }
-    try CaptureJournal().finishForegroundControl(handoff)
-  }
-
-  private func captureRestore(_ handoff: PacketCaptureHandoff, previous: String?, completion: @escaping (Error?) -> Void) {
-    DispatchQueue.main.async {
-      guard let (current, task) = self.captureLane, task.requestId == handoff.id else { completion(ViloxError.invalid("IOS_PACKET_FOREGROUND_LANE_LOST")); return }
-      var failure: Error?
-      do {
-        let journal = try CaptureJournal()
-        guard var record = try journal.foregroundRecord(handoff.id), record.restoreBundleId == previous else {
-          throw ViloxError.invalid("IOS_PACKET_FOREGROUND_RESTORE_TARGET_CHANGED")
-        }
-        if let previous {
-          record.stage = "restoring"; record.observedAt = PacketCapture.now(); try journal.saveForeground(record)
-          try current.session.checkCaptureControl(task)
-          if previous == PacketCapture.agentBundle {
-            record.restoreConfirmed = try ViloxNativeEvents.foreground(for: XCUIApplication(bundleIdentifier: previous)).boolValue
-          } else {
-            let application = XCUIApplication(bundleIdentifier: previous)
-            guard application.state == .runningBackground || application.state == .runningForeground else { throw ViloxError.invalid("IOS_PACKET_RESTORE_APP_NOT_RUNNING") }
-            let effect = try ViloxNativeEvents.lifecycle("activateApp", application: application, timeout: 10)
-            record.restoreDispatched = effect["dispatched"] as? Bool
-            record.restoreConfirmed = effect["confirmed"] as? Bool
-          }
-          record.stage = record.restoreConfirmed == true ? "restored" : "restore_unresolved"
-          record.observedAt = PacketCapture.now(); try journal.saveForeground(record)
-          guard record.restoreConfirmed == true else { throw ViloxError.invalid("IOS_PACKET_FOREGROUND_RESTORE_UNCONFIRMED") }
-        } else {
-          record.stage = "return_unknown"; record.observedAt = PacketCapture.now()
-          try journal.saveForeground(record)
-        }
-      } catch { failure = error }
-      // NativePacketCapture joins its watcher before invoking restore. Release
-      // this exact input lane and persist its terminal fact before replying.
-      do { try self.finishCaptureForegroundControl(handoff, current: current, task: task) }
-      catch {
-        NSLog("Vilox native diagnostic: IOS_PACKET_FOREGROUND_FINALIZATION_FAILED %@", String(describing: error))
-        if failure == nil { failure = error }
-      }
-      completion(failure)
-    }
-  }
-
   private func open(_ connection: Session, replacing sessionId: String) throws {
     runtimeLock.lock()
-    guard !opening, !captureControlInFlight, runtime.session.id == sessionId, runtime.session.status().state == "stopped" else {
+    guard !opening, runtime.session.id == sessionId, runtime.session.status().state == "stopped" else {
       runtimeLock.unlock()
       respond(connection, value: ["code": "NATIVE_SESSION_NOT_STOPPED"], status: 400)
       return

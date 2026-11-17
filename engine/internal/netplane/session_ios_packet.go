@@ -274,8 +274,17 @@ func (n *Netplane) detachIOSPacketAttemptCapture(ctx context.Context, workspace 
 
 func (n *Netplane) closeIOSPacketSessionCapture(ctx context.Context, workspace, sessionID string, shutdown bool) error {
 	s, err := captureCurrentSession(ctx, n, workspace, sessionID)
-	if err != nil || !isIOSPacketCapture(s) {
+	if err != nil {
 		return err
+	}
+	if !isIOSPacketCapture(s) {
+		if !shutdown && s.Owner.RunID != "" {
+			return nil
+		} // The common borrowed-session gate closes no subordinate.
+		if n.IOSPacketCapture == nil || n.IOSPacketCapture.config.CloseControl == nil {
+			return nil
+		}
+		return n.IOSPacketCapture.config.CloseControl(ctx, workspace, sessionID)
 	}
 	if !shutdown && s.Owner.RunID != "" {
 		return errors.New("SESSION_BORROWED")
@@ -288,7 +297,13 @@ func (n *Netplane) closeIOSPacketSessionCapture(ctx context.Context, workspace, 
 			return err
 		}
 	}
-	return n.IOSPacketCapture.RestoreSession(ctx, workspace, sessionID)
+	if err = n.IOSPacketCapture.RestoreSession(ctx, workspace, sessionID); err != nil {
+		return err
+	}
+	if n.IOSPacketCapture.config.CloseControl == nil {
+		return errors.New("IOS_AGENT_CONTROL_CLOSURE_UNAVAILABLE")
+	}
+	return n.IOSPacketCapture.config.CloseControl(ctx, workspace, sessionID)
 }
 
 func (n *Netplane) iosPacketSessionClosureFacts(ctx context.Context, s Session, c contracts.NetworkSessionCapture) (contracts.NetworkSessionCapture, error) {

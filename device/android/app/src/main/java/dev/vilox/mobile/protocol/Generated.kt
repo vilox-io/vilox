@@ -35,6 +35,61 @@ const val PROTOCOL_VERSION = "2.0.0"
   val `requestId`: String? = null,
   val `state`: String,
 )
+@Serializable data class IOSAgentControlBinding(
+  val `controlPreparationId`: String,
+  val `deviceId`: String,
+  val `workspaceId`: String,
+  val `networkSessionId`: String,
+  val `engineIdentity`: String,
+  val `bootstrapSHA256`: String,
+  val `agentIncarnationId`: String,
+  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
+  val `state`: String,
+  val `observedAt`: String,
+  val `activeOperationId`: String? = null,
+)
+typealias IOSAgentControlBindingReference = IOSAgentControlBinding
+@Serializable data class IOSAgentControlBootstrap(
+  val `protocolVersion`: String,
+  val `controlPreparationId`: String,
+  val `deviceId`: String,
+  val `hardwareIdentity`: String,
+  val `workspaceId`: String,
+  val `principalId`: String,
+  val `engineIdentity`: String,
+  val `nonce`: String,
+  val `delivery`: IOSPacketTunnelDeliveryIdentity,
+  val `networkSessionId`: String,
+)
+typealias IOSAgentControlBootstrapReference = IOSAgentControlBootstrap
+@Serializable data class IOSAgentControlRequest(
+  val `protocolVersion`: String,
+  val `bootstrap`: IOSAgentControlBootstrap,
+  val `bootstrapSHA256`: String,
+  val `requestId`: String,
+  val `nonce`: String,
+  val `method`: String,
+  val `payloadSHA256`: String,
+  val `payloadJson`: String,
+)
+typealias IOSAgentControlRequestReference = IOSAgentControlRequest
+@Serializable data class IOSAgentControlResponse(
+  val `protocolVersion`: String,
+  val `controlPreparationId`: String,
+  val `deviceId`: String,
+  val `bootstrapSHA256`: String,
+  val `requestId`: String,
+  val `nonce`: String,
+  val `payloadSHA256`: String,
+  val `agentIncarnationId`: String,
+  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
+  val `state`: String,
+  val `quiescent`: Boolean,
+  val `observedAt`: String,
+  val `resultJson`: String,
+  val `errorCode`: String,
+)
+typealias IOSAgentControlResponseReference = IOSAgentControlResponse
 @Serializable data class IOSConnectionAuthorization(
   val `scopeHash`: String,
   val `evidenceRef`: String,
@@ -71,9 +126,7 @@ const val PROTOCOL_VERSION = "2.0.0"
   val `requestId`: String,
   val `sourceResourceId`: String,
   val `originalPreparationId`: String,
-  val `originalConnectionGeneration`: String,
   val `controllerPreparationId`: String,
-  val `controllerConnectionGeneration`: String,
   val `fenceRequestId`: String,
   val `fenceProofRef`: String,
   val `packetSourceProofRef`: String,
@@ -82,6 +135,9 @@ const val PROTOCOL_VERSION = "2.0.0"
   val `controlProofRefs`: List<String>,
   val `hostCarrierProofRef`: String? = null,
   val `providerRunId`: String? = null,
+  val `originalControlBootstrapSHA256`: String,
+  val `controllerControlBootstrapSHA256`: String,
+  val `controlKind`: String,
 )
 @Serializable data class IOSPacketTunnelCaptureScope(
   val `kind`: String,

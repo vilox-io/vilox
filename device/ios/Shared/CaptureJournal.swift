@@ -33,6 +33,32 @@ final class CaptureJournal {
     let path = root.appendingPathComponent(name)
     try PacketCapture.bytes(value).write(to: path, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     guard chmod(path.path, S_IRUSR | S_IWUSR) == 0 else { throw POSIXError(.EIO) }
+    if let capture = value as? PacketCaptureRecord {
+      // A complete immutable projection is read through the paired App Group
+      // file service. Status/event polling never activates the Agent App.
+      var operations: [String: Any] = [:]
+      for (id, operation) in capture.operations {
+        operations[id] = ["requestId": id, "kind": operation.kind,
+          "state": ["completed", "failed"].contains(operation.stage) ? operation.stage : "running"]
+      }
+      let events: [[String: Any]] = try capture.events.map { event in
+        let bytes = try PacketCapture.bytes(event)
+        return ["sequence": String(event.sequence), "eventJson": String(decoding: bytes, as: UTF8.self), "sha256": PacketCapture.sha256(bytes)]
+      }
+      var snapshot: [String: Any] = ["version": "1", "controlBootstrapSHA256": capture.controlBootstrapSHA256,
+        "owner": try jsonObject(PacketCapture.bytes(capture.owner)), "sourceIdentity": try jsonObject(PacketCapture.bytes(capture.plan.sourceIdentity)),
+        "planHash": capture.planHash, "result": try capture.result(journalOnly: true), "sourceResult": try capture.result(),
+        "operations": operations, "events": events]
+      if let fence = capture.sourceFence, let operation = capture.operations[fence.requestId], let frontier = capture.sourceFrontierJson {
+        snapshot["fence"] = ["protocolVersion": "2.0.0", "owner": try jsonObject(PacketCapture.bytes(fence.owner)),
+          "planHash": fence.planHash, "controllerPreparationId": fence.controllerPreparationId,
+          "sourceIdentity": try jsonObject(PacketCapture.bytes(fence.sourceIdentity)),
+          "operation": ["requestId": fence.requestId, "kind": "source_fence", "state": ["completed", "failed"].contains(operation.stage) ? operation.stage : "running"],
+          "frontierJson": frontier, "frontierSHA256": PacketCapture.sha256(Data(frontier.utf8)),
+          "eventHighWatermark": String(capture.events.count), "systemConsent": (try capture.result())["systemConsent"]!]
+      }
+      try write("observation-" + PacketCapture.ownerKey(capture.owner) + ".json", try JSONDecoder().decode(JSONValue.self, from: jsonBytes(snapshot)))
+    }
   }
   private func recordName(_ key: String) throws -> String {
     guard key.count == 64, key.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else {
@@ -72,6 +98,25 @@ final class CaptureJournal {
       }
       value.controlQuiescent = true; value.observedAt = PacketCapture.now()
       try write(name, value)
+    }
+  }
+  // Exact current journal census: absence of active-owner alone cannot hide
+  // a saved configuration lease or an independently pending foreground task.
+  func controlClosureFrontier() throws -> [[String: String]] {
+    try locked {
+      var frontier: [[String: String]] = []
+      for file in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+        let name = file.lastPathComponent
+        if name.hasPrefix("lease-") && name.hasSuffix(".json") {
+          guard let lease = try read(name, as: PacketConfigurationLease.self), lease.state == "restored", lease.activeCaptureKey == nil else { throw ViloxError.invalid("IOS_AGENT_CONTROL_CONFIGURATION_STILL_OWNED") }
+          frontier.append(["kind": "configuration", "id": lease.leaseId, "state": lease.state, "sha256": PacketCapture.sha256(try Data(contentsOf: file))])
+        } else if name.hasPrefix("capture-") && name.hasSuffix(".json") {
+          guard let capture = try read(name, as: PacketCaptureRecord.self), capture.state == "closed", capture.packetPumpState == "retired", capture.carrierState == "closed" else { throw ViloxError.invalid("IOS_AGENT_CONTROL_SOURCE_STILL_OWNED") }
+          frontier.append(["kind": "capture", "id": capture.owner.captureId, "state": capture.state, "eventHighWatermark": String(capture.events.count), "sha256": PacketCapture.sha256(try Data(contentsOf: file))])
+        }
+      }
+      guard try read("handoff.json", as: PacketCaptureHandoff.self) == nil else { throw ViloxError.invalid("IOS_AGENT_CONTROL_FOREGROUND_STILL_OWNED") }
+      return frontier
     }
   }
   func activeRecord() throws -> (String, PacketCaptureRecord)? {
@@ -152,6 +197,7 @@ final class CaptureJournal {
             request.proof.frontierSHA256 == PacketCapture.sha256(Data(frontier.utf8)),
             request.proof.fenceRequestId == fence.requestId, request.proof.requestId == request.requestId,
             request.proof.originalPreparationId == value.owner.preparationId,
+            request.proof.controlKind == "ios_agent_control", request.proof.originalControlBootstrapSHA256 == value.controlBootstrapSHA256,
             request.proof.controllerPreparationId == request.controllerPreparationId,
             request.proof.sourceResourceId == value.owner.captureId + ":vpn",
             request.proof.providerRunId == value.providerRunId,
@@ -282,7 +328,7 @@ final class CaptureJournal {
       return result
     }
   }
-  func prepare(_ request: NativeNetworkCapturePrepareRequest) throws -> PacketCaptureRecord {
+  func prepare(_ request: NativeNetworkCapturePrepareRequest, controlBootstrapSHA256: String) throws -> PacketCaptureRecord {
     guard let plan = request.iosPacketTunnelPlan, let token = request.carrierToken,
           token.count == 64, token.allSatisfy({ $0.isHexDigit && !$0.isUppercase }),
           PacketCapture.sha256(Data(token.utf8)) == plan.carrierTokenSHA256,
@@ -308,7 +354,7 @@ final class CaptureJournal {
         throw ViloxError.invalid("IOS_PACKET_OTHER_OWNER_ACTIVE")
       }
       let hash = try PacketCapture.planHash(owner: request.owner, plan: plan)
-      var value = PacketCaptureRecord(owner: request.owner, plan: plan, planHash: hash, token: token,
+      var value = PacketCaptureRecord(controlBootstrapSHA256: controlBootstrapSHA256, owner: request.owner, plan: plan, planHash: hash, token: token,
         state: "prepared", permission: "unknown", operations: [:], events: [], packetPumpState: "not-started",
         carrierState: "not-connected", systemVPNStatus: "unknown", journalObservedAt: PacketCapture.now(), configurationRestored: false)
       if let lease = try read(leaseName(plan.configurationLeaseId), as: PacketConfigurationLease.self), lease.state != "restored" {

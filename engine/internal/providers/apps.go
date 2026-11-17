@@ -87,6 +87,7 @@ type AppTerminalError struct {
 func (e *AppTerminalError) Error() string { return e.Code }
 
 type AppRequest struct {
+	IOSAgentControl                               *IOSAgentControlTool `json:"iosAgentControl,omitempty"`
 	Action, AppID, Artifact, Ability, Module, URL string
 }
 
@@ -107,6 +108,11 @@ func ValidateAppRequest(r AppRequest) error {
 		return errors.New("APP_ID_INVALID")
 	}
 	switch r.Action {
+	case "ios-agent-control":
+		if r.IOSAgentControl == nil {
+			return errors.New("IOS_AGENT_CONTROL_TOOL_REQUIRED")
+		}
+		return nil
 	case "install", "uninstall", "launch", "terminate":
 		return nil
 	case "open-url":

@@ -1,10 +1,10 @@
 import Foundation
-import XCTest
 import Darwin
 
-// The Runner controls foreground handoffs only. Its process/session lifetime
-// never substitutes for the PacketTunnel extension's independent incarnation.
-final class NativePacketCapture {
+// Agent owns network control. UI execution and the PacketTunnel extension's
+// incarnation remain independent of this foreground controller.
+final class PacketCaptureControl {
+  private let bootstrapSHA256: String
   private let deviceId: String
   private let preparationId: String
   private let validator: SchemaValidator
@@ -15,6 +15,7 @@ final class NativePacketCapture {
   init(config: [String: Any], validator: SchemaValidator,
        foreground: @escaping (PacketCaptureHandoff, @escaping (Result<String?, Error>) -> Void) -> Void,
        restore: @escaping (PacketCaptureHandoff, String?, @escaping (Error?) -> Void) -> Void) throws {
+    bootstrapSHA256 = try required(config, "controlBootstrapSHA256")
     deviceId = try required(config, "deviceId"); preparationId = try required(config, "preparationId")
     self.validator = validator; journal = try CaptureJournal()
     self.foreground = foreground; self.restore = restore
@@ -115,7 +116,7 @@ final class NativePacketCapture {
       let request = try JSONDecoder().decode(NativeNetworkCapturePrepareRequest.self, from: data)
       try checkOwner(request.owner)
       guard request.platform == "ios" else { throw ViloxError.invalid("IOS_PACKET_PLATFORM_REQUIRED") }
-      let record = try journal.prepare(request)
+      let record = try journal.prepare(request, controlBootstrapSHA256: bootstrapSHA256)
       completion(.success(try record.result(requestId: request.requestId, journalOnly: true)))
       return
     }
@@ -185,6 +186,7 @@ final class NativePacketCapture {
       }
       if method == "source-retirement" {
         let request = try JSONDecoder().decode(NativeIOSPacketSourceRetirementRequest.self, from: data)
+        guard request.proof.controllerControlBootstrapSHA256 == bootstrapSHA256 else { throw ViloxError.invalid("IOS_AGENT_CONTROL_SOURCE_CHANGED") }
         let record = try journal.retireSource(request)
         completion(.success(try record.result(requestId: request.requestId, journalOnly: true))); return
       }
@@ -230,8 +232,8 @@ final class NativePacketCapture {
   private func handoffToAgent(_ handoff: PacketCaptureHandoff, budget: TimeInterval,
                               settled: @escaping () throws -> [String: Any]?,
                               completion: @escaping (Result<[String: Any], Error>) -> Void) {
-    // Intent is durable before the first foreground effect. An HTTP budget
-    // can return pending, but never releases the actual XCTest input slot.
+    // Intent is durable before the Agent foreground effect. The Host may stop
+    // waiting; only actual SDK settlement releases this control operation.
     foreground(handoff) { result in
       switch result {
       case .failure(let error): completion(.failure(error))
@@ -287,19 +289,7 @@ final class NativePacketCapture {
         source.setEventHandler(handler: inspect)
         source.activate()
         queue.async(execute: inspect)
-        queue.asyncAfter(deadline: .now() + budget) {
-          guard !settling, !responded else { return }
-          do {
-            if let key = handoff.captureKey {
-              if handoff.kind == "source_fence" { deliver(.success(try self.journal.fenceResult(key))) }
-              else { deliver(.success(try self.journal.record(key).result(requestId: handoff.requestId, journalOnly: true))) }
-            } else if let request = handoff.configurationRestoreRequest {
-              deliver(.success(try self.journal.configurationRestoreResult(request)))
-            } else { deliver(.failure(ViloxError.invalid("IOS_PACKET_ROUTING_OBSERVATION_UNRESOLVED"))) }
-          } catch { deliver(.failure(error)) }
-          // The event source remains active. Actual settlement, not this
-          // deadline or peer disconnect, later restores the original App.
-        }
+
       }
     }
   }
