@@ -3135,7 +3135,7 @@
   },
   "currentAcceptance": {
     "state": "runtime_recovered_unified_capture_repairs_building_goal_false",
-    "updatedAt": "2026-11-17T09:04:50.145008+00:00",
+    "updatedAt": "2026-11-17T09:15:12.158088+00:00",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,
     "currentNonphysicalDeliveryAccepted": false,
@@ -14782,7 +14782,7 @@
       "unifiedCandidate": {
         "directory": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery",
         "sourceParentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/parent-source-review.md",
-        "state": "signed_production_build_passed_not_installed_not_runtime_accepted",
+        "state": "signed_build_passed_waiting_old_mac_configuration_removal_authorization",
         "legacySourceRetrofit": false,
         "buildResults": {
           "plugin": {
@@ -14793,9 +14793,21 @@
             "exitCode": 0,
             "seconds": 47.28
           }
-        }
+        },
+        "sourceCommit": "d5a43bb"
+      },
+      "harmonyTargetedBeforeUpdate": {
+        "runId": "run_0e0194518b0b46e55deeac14b6eef971",
+        "casesPassed": 2,
+        "requiredChecksPassed": 16,
+        "settledInputs": 28,
+        "requiredCleanupClosed": 66,
+        "networkClosed": true,
+        "routesClosed": true,
+        "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-targeted-parent-review.json",
+        "scope": "已安装G63上的鸿蒙真机Lab basic/premium两条HTTP账号网络失败项；不外推HTTPS信任、Mock、无线、新候选或六端完整验收"
       }
     }
   },
-  "updatedAt": "2026-11-17T09:04:50.145008+00:00"
+  "updatedAt": "2026-11-17T09:15:12.158088+00:00"
 }
