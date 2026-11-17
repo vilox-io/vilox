@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"reflect"
 	"runtime"
 	"sync"
@@ -57,6 +58,27 @@ type tlsInputEOFFacts struct {
 	ApplicationRead        inputCheckpointReadResult `json:"applicationRead"`
 	Application            inputCheckpointPrefix     `json:"application"`
 	ApplicationReader      string                    `json:"applicationReader"`
+}
+
+// A finite retired reader is not an EOF or a live checkpoint. These cursors
+// are captured at the original raw/application Read returns, before teardown.
+type tlsRetiredInputPrefix struct {
+	Contract              string                    `json:"contract"`
+	DomainID              string                    `json:"domainId"`
+	Toolchain             string                    `json:"toolchain"`
+	HandshakeVerified     bool                      `json:"handshakeVerified"`
+	Wire                  inputCheckpointPrefix     `json:"wire"`
+	Application           inputCheckpointPrefix     `json:"application"`
+	WireRead              inputCheckpointReadResult `json:"wireRead"`
+	ApplicationRead       inputCheckpointReadResult `json:"applicationRead"`
+	ParserRead            uint64                    `json:"parserReadTicket"`
+	ApplicationReader     string                    `json:"applicationReader"`
+	RecordSequence        uint64                    `json:"recordSequence"`
+	WireAtRecordHeader    bool                      `json:"wireAtRecordHeader"`
+	ApplicationReturned   bool                      `json:"applicationReturned"`
+	ReadEnd               string                    `json:"readEnd"`
+	OwnedReadInterrupt    bool                      `json:"ownedReadInterrupt"`
+	PriorReadErrorsAbsent bool                      `json:"priorReadErrorsAbsent"`
 }
 
 type tlsApplicationPrefixAck struct {
@@ -118,6 +140,9 @@ type tlsInputCheckpoint struct {
 	stopContext                  func() bool
 	deadlineChanges              int
 	ownerErr                     error
+	retiredRead                  *tlsRetiredInputPrefix
+	retiredReadError             error
+	retiredApplicationTicket     uint64
 }
 
 type tlsInputCheckpointLease struct {
@@ -167,6 +192,17 @@ func (o *tlsInputCheckpoint) endApplicationRead(ticket uint64, b []byte, err err
 		o.appNonEOFErr = err
 	}
 	o.lastAppRead = checkpointReadResult(ticket, len(b), err)
+	if p := o.retiredRead; p != nil && ticket == o.retiredApplicationTicket {
+		if len(b) == 0 && err != nil && errors.Is(err, o.retiredReadError) {
+			p.ApplicationRead, p.ApplicationReturned = o.lastAppRead, true
+			p.Application = checkpointPrefix(o.appBytes, o.application)
+		} else {
+			o.retiredRead = nil
+		}
+	}
+	if len(b) != 0 {
+		o.retiredRead = nil
+	}
 	if err == io.EOF && len(b) == 0 && o.inputEOF != nil && o.inputEOF.OwnedApplicationRead == ticket {
 		o.inputEOF.ApplicationEOFObserved = true
 		o.inputEOF.ApplicationRead = o.lastAppRead
@@ -214,6 +250,10 @@ func (o *tlsInputCheckpoint) beginWireRead(newHeader bool) (uint64, *tlsInputChe
 func (o *tlsInputCheckpoint) endWireRead(ticket uint64, b []byte, err error, recordComplete bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	priorErrorsAbsent := o.wireNonEOFErr == nil && o.appNonEOFErr == nil
+	if len(b) != 0 || o.activeApp != 0 {
+		o.retiredRead = nil
+	}
 	o.wireBytes += int64(len(b))
 	_, _ = o.wire.Write(b)
 	if o.wireErr == nil {
@@ -223,6 +263,17 @@ func (o *tlsInputCheckpoint) endWireRead(ticket uint64, b []byte, err error, rec
 		o.wireNonEOFErr = err
 	}
 	o.lastWireRead = checkpointReadResult(ticket, len(b), err)
+	if len(b) == 0 && err != nil && o.newHeader && o.activeWire == ticket && o.activeApp != 0 && priorErrorsAbsent && (errors.Is(err, io.EOF) || errors.Is(err, os.ErrDeadlineExceeded)) {
+		end := "eof"
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			end = "deadline"
+		}
+		o.retiredRead = &tlsRetiredInputPrefix{Contract: "go_tls_retired_input_prefix_v1", DomainID: o.sourceID, Toolchain: o.toolchain,
+			HandshakeVerified: o.handshakeVerified, Wire: checkpointPrefix(o.wireBytes, o.wire), WireRead: o.lastWireRead,
+			ParserRead: o.activeParserRead, ApplicationReader: o.activeApplicationReader, RecordSequence: o.recordSequence,
+			WireAtRecordHeader: true, ReadEnd: end, PriorReadErrorsAbsent: true}
+		o.retiredReadError, o.retiredApplicationTicket = err, o.activeApp
+	}
 	if err == io.EOF && len(b) == 0 && o.newHeader && o.activeWire == ticket {
 		o.inputEOF = &tlsInputEOFFacts{WireRead: o.lastWireRead, Wire: checkpointPrefix(o.wireBytes, o.wire), WireAtRecordHeader: o.newHeader, OwnedApplicationRead: o.activeApp}
 	}
@@ -233,6 +284,28 @@ func (o *tlsInputCheckpoint) endWireRead(ticket uint64, b []byte, err error, rec
 		o.activeWire, o.newHeader, o.parked = 0, false, false
 	}
 	o.notifyLocked()
+}
+
+func (o *tlsInputCheckpoint) retiredInput(interrupted bool, handoff error) *tlsRetiredInputPrefix {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	p := o.retiredRead
+	if p == nil || !p.ApplicationReturned || o.activeApp != 0 || o.activeWire != 0 || o.deadlineChanges != 0 || p.Wire != checkpointPrefix(o.wireBytes, o.wire) || p.Application != checkpointPrefix(o.appBytes, o.application) {
+		return nil
+	}
+	copy := *p
+	copy.OwnedReadInterrupt = interrupted && handoff != nil && errors.Is(handoff, o.retiredReadError) && errors.Is(handoff, os.ErrDeadlineExceeded)
+	if !verifyTLSRetiredInput(&copy) {
+		return nil
+	}
+	return &copy
+}
+
+func verifyTLSRetiredInput(p *tlsRetiredInputPrefix) bool {
+	// In the reviewed TLS reader, a zero-byte application return which owned
+	// this original new-record-header read cannot retain decrypted plaintext.
+	// Close/drain's subsequent synthetic EOF is not used for this invariant.
+	return p != nil && p.Contract == "go_tls_retired_input_prefix_v1" && p.DomainID != "" && p.Toolchain == tlsApplicationCheckpointToolchain && p.HandshakeVerified && p.RecordSequence != 0 && p.Wire.Bytes >= 0 && validLowerSHA256(p.Wire.SHA256) && p.Application.Bytes >= 0 && validLowerSHA256(p.Application.SHA256) && p.WireRead.Ticket != 0 && p.WireRead.Bytes == 0 && p.ApplicationRead.Ticket != 0 && p.ApplicationRead.Bytes == 0 && p.ApplicationReturned && p.ParserRead != 0 && p.ApplicationReader == "http" && p.WireAtRecordHeader && p.PriorReadErrorsAbsent && (p.ReadEnd == "eof" && p.WireRead.Error == io.EOF.Error() && p.ApplicationRead.Error == io.EOF.Error() || p.ReadEnd == "deadline" && p.WireRead.Error != "" && p.ApplicationRead.Error != "")
 }
 
 func checkpointReadResult(ticket uint64, size int, err error) inputCheckpointReadResult {

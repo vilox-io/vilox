@@ -37,16 +37,18 @@ type tcpHostReceipt struct {
 	Wire                *vpntunnel.TCPStreamFacts `json:"wire"`
 	// V2 counts the original Read errors without changing Wire.ReadError.
 	// Ownership is matched to actual errors in this same H1 retirement.
-	WireReadErrors               int64                    `json:"wireReadErrors"`
-	HTTP1ReadInterruptWireErrors int64                    `json:"http1ReadInterruptWireErrors"`
-	TLSHandshakeComplete         bool                     `json:"tlsHandshakeComplete"`
-	TLSRecordBoundaries          bool                     `json:"tlsRecordBoundaries"`
-	HTTPRetirement               json.RawMessage          `json:"httpRetirement,omitempty"`
-	DecodedRequests              int64                    `json:"decodedRequests"`
-	Cancelled                    bool                     `json:"cancelled"`
-	Terminal                     string                   `json:"terminal,omitempty"`
-	CloseError                   string                   `json:"closeError,omitempty"`
-	Connect                      *httpConnectRequestFacts `json:"connect,omitempty"`
+	WireReadErrors               int64                      `json:"wireReadErrors"`
+	HTTP1ReadInterruptWireErrors int64                      `json:"http1ReadInterruptWireErrors"`
+	TLSHandshakeComplete         bool                       `json:"tlsHandshakeComplete"`
+	TLSRecordBoundaries          bool                       `json:"tlsRecordBoundaries"`
+	HTTPRetirement               json.RawMessage            `json:"httpRetirement,omitempty"`
+	DecodedRequests              int64                      `json:"decodedRequests"`
+	Cancelled                    bool                       `json:"cancelled"`
+	Terminal                     string                     `json:"terminal,omitempty"`
+	CloseError                   string                     `json:"closeError,omitempty"`
+	Connect                      *httpConnectRequestFacts   `json:"connect,omitempty"`
+	RetiredInput                 *retiredProtocolInputFacts `json:"retiredInput,omitempty"`
+	RetiredInputWireErrorsOwned  bool                       `json:"retiredInputWireErrorsOwned"`
 
 	// Set only at the original evidence boundary; zero-valued fields cannot be
 	// inferred from a historical object which omitted the current contract.
@@ -69,6 +71,13 @@ func (t *transparentIngress) publishTCPHostReceipt(terminal string, cancelled bo
 			}
 		}
 		receipt.HTTPRetirement, err = json.Marshal(t.httpRetirement.facts())
+		receipt.RetiredInput = t.httpRetirement.retiredInput
+		if receipt.RetiredInput != nil {
+			receipt.RetiredInputWireErrorsOwned = receipt.RetiredInput.ownsWireErrors(t.wireReadErrors)
+			if !receipt.RetiredInputWireErrorsOwned {
+				receipt.RetiredInput = nil
+			}
+		}
 	}
 	t.mu.Unlock()
 	if err != nil {
@@ -161,6 +170,19 @@ func (n *Netplane) verifyTCPHostReceipt(ctx context.Context, workspace string, r
 	}
 	if receipt.FailedDial != nil && (!failedDialFieldsPresent(body) || !validFailedDialHost(&receipt)) {
 		return nil, errors.New("NETWORK_TCP_HOST_FAILED_DIAL_REFERENCE_INVALID")
+	}
+	if receipt.RetiredInput != nil && (!receipt.RetiredInputWireErrorsOwned || !requiredJSONFields(body, "retiredInput", "retiredInputWireErrorsOwned") || !retiredInputFieldsPresent(body) || !verifyRetiredProtocolInput(receipt.RetiredInput, receipt.TunnelID) || receipt.RetiredInput.DomainID != receipt.TunnelID || receipt.RetiredInput.Wire != (inputCheckpointPrefix{Bytes: receipt.Wire.ReadBytes, SHA256: receipt.Wire.ReadSHA256})) {
+		return nil, errors.New("NETWORK_TCP_HOST_RETIRED_INPUT_REFERENCE_INVALID")
+	}
+	if p := receipt.RetiredInput; p != nil {
+		if p.Connect != nil && p.Connect.PhysicalSource != receipt.NetworkTransportIdentity {
+			return nil, errors.New("NETWORK_TCP_HOST_RETIRED_INPUT_OWNER_CHANGED")
+		}
+		for _, pub := range p.Publications {
+			if pub.Source.WorkspaceID != workspace || pub.Source.SessionID != receipt.SessionID || pub.Source.DeviceID != receipt.DeviceID || pub.Source.NativeConnectionID != receipt.NativeConnectionID {
+				return nil, errors.New("NETWORK_TCP_HOST_RETIRED_PUBLICATION_OWNER_CHANGED")
+			}
+		}
 	}
 	receipt.emptyTLSFieldsPresent = requiredJSONFields(body, "version", "protocol", "wire", "tlsHandshakeComplete", "tlsRecordBoundaries", "httpRetirement", "decodedRequests", "cancelled", "terminal")
 	return &receipt, nil
@@ -1476,4 +1498,50 @@ func (n *Netplane) verifyRequestDomainExclusion(ctx context.Context, workspace s
 		return false, errors.New("NETWORK_TRANSPORT_REFERENCE_INVALID")
 	}
 	return true, nil
+}
+
+func retiredInputFieldsPresent(body []byte) bool {
+	var envelope map[string]json.RawMessage
+	if json.Unmarshal(body, &envelope) != nil {
+		return false
+	}
+	var verify func(json.RawMessage) bool
+	verify = func(raw json.RawMessage) bool {
+		if !requiredJSONFields(raw, "contract", "domainId", "wire", "client", "read", "readEnd", "ownedReadInterrupt", "ioJoined", "handlersJoined", "sourceClosed", "cancellationJoined", "publications") {
+			return false
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil {
+			return false
+		}
+		if !requiredJSONFields(fields["wire"], "bytes", "sha256") || !requiredJSONFields(fields["client"], "bytes", "sha256") || !requiredJSONFields(fields["read"], "ticket", "bytes") {
+			return false
+		}
+		if tls := fields["tls"]; len(tls) != 0 {
+			if !requiredJSONFields(tls, "contract", "domainId", "toolchain", "handshakeVerified", "wire", "application", "wireRead", "applicationRead", "parserReadTicket", "applicationReader", "recordSequence", "wireAtRecordHeader", "applicationReturned", "readEnd", "ownedReadInterrupt", "priorReadErrorsAbsent") {
+				return false
+			}
+			var t map[string]json.RawMessage
+			if json.Unmarshal(tls, &t) != nil || !requiredJSONFields(t["wireRead"], "ticket", "bytes", "error") || !requiredJSONFields(t["applicationRead"], "ticket", "bytes", "error") || !requiredJSONFields(t["wire"], "bytes", "sha256") || !requiredJSONFields(t["application"], "bytes", "sha256") {
+				return false
+			}
+		}
+		if h1 := fields["http1"]; len(h1) != 0 && !requiredJSONFields(h1, "producer", "clientBytes", "clientSha256", "parserConsumedBytes", "requestBoundary", "parserAcknowledged", "admittedRequests", "returnedRequests", "abortedRequests", "upgradedRequests", "parsedRequests", "acknowledgedSha256", "parsedSha256", "retainedComplete", "error") {
+			return false
+		}
+		if h2 := fields["http2"]; len(h2) != 0 && !requiredJSONFields(h2, "contract", "domainId", "client", "frames", "retainedComplete", "prefaceUnstarted", "parsedSha256", "acknowledgedSha256", "streams") {
+			return false
+		}
+		if child := fields["connect"]; len(child) != 0 {
+			if !requiredJSONFields(child, "physicalSource", "parentTunnelId", "tunnelId", "authority", "status", "handoff", "input", "headerPublications", "child") {
+				return false
+			}
+			var c map[string]json.RawMessage
+			if json.Unmarshal(child, &c) != nil || !verify(c["child"]) {
+				return false
+			}
+		}
+		return true
+	}
+	return verify(envelope["retiredInput"])
 }

@@ -27,6 +27,19 @@ private struct SourceAdmission {
     let ordinal: UInt64
 }
 
+// Carries the actual failing validation stage and API result. A diagnostic
+// domain string alone cannot establish a rejected reservation's lifecycle.
+private struct SourceIdentityRejection: Error {
+    let stage: String
+    let nativeError: NSError
+    let hasOSStatus: Bool
+    init(_ stage: String, _ domain: String, _ code: Int, hasOSStatus: Bool = true) {
+        self.stage = stage
+        nativeError = NSError(domain: domain, code: code)
+        self.hasOSStatus = hasOSStatus
+    }
+}
+
 private final class SourceCheckpoint {
     let request: CaptureCheckpointRequest
     let cutEpoch: UInt64
@@ -132,6 +145,7 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
         let flow: NEAppProxyFlow
         let source: [String: Any]
         let admission: SourceAdmission
+        let identityOperationID: String
         var cancelled = false
     }
     private var published: [String: Entry] = [:] // admissionLock only
@@ -222,10 +236,12 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
         }
         guard matches.count == 1, let (entry, executable) = matches.first else { return false }
         let id = UUID()
+        let identityOperationID = UUID().uuidString
         var source: [String: Any] = ["sessionID": entry.configuration.sessionID, "captureID": entry.configuration.captureID,
             "generation": entry.configuration.generation, "signingID": signingID, "auditToken": token.base64EncodedString(),
             "pid": identity.pid, "executablePath": identity.path, "applicationEndpoint": endpointText,
-            "connectionID": id.uuidString.replacingOccurrences(of: "-", with: "").lowercased(), "captured": true, "transport": "tcp", "targetKind": executable.kind]
+            "connectionID": id.uuidString.replacingOccurrences(of: "-", with: "").lowercased(), "captured": true, "transport": "tcp", "targetKind": executable.kind,
+            "providerAccepted": true, "identityOperationID": identityOperationID]
         if let vm = executable.vmProcess { source["vmProcess"] = vm.facts; source["pidVersion"] = identity.pidVersion }
         else { source["simulatorID"] = executable.simulatorID! }
         admissionLock.lock()
@@ -250,7 +266,7 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
                 self.completeDrain(entry)
                 return
             }
-            entry.pending[id] = PendingFlow(flow: flow, source: frozen, admission: admission)
+            entry.pending[id] = PendingFlow(flow: flow, source: frozen, admission: admission, identityOperationID: identityOperationID)
             self.record(entry, frozen.merging(["event": "source_reserved"], uniquingKeysWith: { _, new in new }))
             self.gateSource(entry, id: id)
             self.identityQueue.async {
@@ -260,8 +276,33 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
                     if pending.cancelled { self.completeDrain(entry); return }
                     switch result {
                     case .failure(let error):
-                        pending.flow.closeReadWithError(error); pending.flow.closeWriteWithError(error)
-                        self.record(entry, frozen.merging(["event": "source_not_captured", "captured": false, "reason": (error as NSError).domain], uniquingKeysWith: { _, new in new }))
+                        let rejection = error as? SourceIdentityRejection
+                        let nativeError = rejection?.nativeError ?? (error as NSError)
+                        pending.flow.closeReadWithError(nativeError)
+                        let closeReadReturned = true
+                        pending.flow.closeWriteWithError(nativeError)
+                        let closeWriteReturned = true
+                        var terminal: [String: Any] = ["event": "source_not_captured", "captured": false, "reason": nativeError.domain]
+                        if let rejection, pending.identityOperationID == identityOperationID, entry.relays[id] == nil {
+                            // admit has committed to returning true; an async
+                            // rejection never returns this flow to OS passthrough.
+                            // PendingFlow has never entered TCPRelay.start/open or
+                            // issued flow IO. Both close APIs returned, and neither
+                            // has a completion callback or an invented OS EOF ACK.
+                            terminal.merge([
+                                "reservationTerminalContract": "mac_app_proxy_reservation_terminal_v1",
+                                "reservationTerminalKind": "identity_rejected_before_selection",
+                                "identityOperationID": pending.identityOperationID,
+                                "identityStage": rejection.stage, "identityErrorDomain": nativeError.domain,
+                                "identityErrorCode": nativeError.code, "identityHasOSStatus": rejection.hasOSStatus,
+                                "providerAccepted": true, "identityTaskReturned": true,
+                                "closeReadReturned": closeReadReturned, "closeWriteReturned": closeWriteReturned,
+                                "selectionIssued": false, "relayCreated": false, "flowOpenIssued": false,
+                                "carrierCreated": false, "readIssuedCount": 0, "readObservedCount": 0,
+                                "writeIssuedCount": 0, "sendIssuedCount": 0
+                            ], uniquingKeysWith: { _, new in new })
+                        }
+                        self.record(entry, frozen.merging(terminal, uniquingKeysWith: { _, new in new }))
                         self.failCheckpoint(entry, reason: "CHECKPOINT_SOURCE_IDENTITY_FAILED")
                         self.completeDrain(entry)
                     case .success:
@@ -959,16 +1000,16 @@ private func kernelSourceIdentity(_ data: Data) -> (pid: pid_t, pidVersion: UInt
 // prepared hash and recheck dynamic validity before opening the flow.
 private func validateSourceIdentity(_ data: Data, executable: CaptureExecutable) throws {
     if let vm = executable.vmProcess {
-        guard kernelSourceIdentity(data)?.pid == vm.pid, captureVMProcessMatches(vm), kernelSourceIdentity(data)?.path == vm.executablePath else { throw NSError(domain: "VM_PROCESS_IDENTITY_CHANGED", code: 1) }
+        guard kernelSourceIdentity(data)?.pid == vm.pid, captureVMProcessMatches(vm), kernelSourceIdentity(data)?.path == vm.executablePath else { throw SourceIdentityRejection("vm_precheck", "VM_PROCESS_IDENTITY_CHANGED", 1, hasOSStatus: false) }
     }
     var code: SecCode?
     let copied = SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributeAudit: data] as CFDictionary, [], &code)
-    guard copied == errSecSuccess, let code else { throw NSError(domain: "SOURCE_AUDIT_CODE_UNAVAILABLE", code: Int(copied)) }
+    guard copied == errSecSuccess, let code else { throw SourceIdentityRejection("audit_guest_code", "SOURCE_AUDIT_CODE_UNAVAILABLE", Int(copied)) }
     let valid = SecCodeCheckValidity(code, [], nil)
-    guard valid == errSecSuccess else { throw NSError(domain: "SOURCE_CODE_INVALID", code: Int(valid)) }
+    guard valid == errSecSuccess else { throw SourceIdentityRejection("dynamic_validity", "SOURCE_CODE_INVALID", Int(valid)) }
     var staticCode: SecStaticCode?
     let staticResult = SecCodeCopyStaticCode(code, [], &staticCode)
-    guard staticResult == errSecSuccess, let staticCode else { throw NSError(domain: "SOURCE_STATIC_CODE_UNAVAILABLE", code: Int(staticResult)) }
+    guard staticResult == errSecSuccess, let staticCode else { throw SourceIdentityRejection("static_code", "SOURCE_STATIC_CODE_UNAVAILABLE", Int(staticResult)) }
     var raw: CFDictionary?
     let information = SecCodeCopySigningInformation(staticCode, [], &raw)
     guard information == errSecSuccess, let info = raw as? [String: Any],
@@ -976,12 +1017,12 @@ private func validateSourceIdentity(_ data: Data, executable: CaptureExecutable)
           path.resolvingSymlinksInPath().path == executable.path,
           info[kSecCodeInfoIdentifier as String] as? String == executable.signingID,
           let hash = info[kSecCodeInfoUnique as String] as? Data, executable.codeHashes.contains(hash) else {
-        throw NSError(domain: "SOURCE_PREPARED_CODE_IDENTITY_CHANGED", code: Int(information))
+        throw SourceIdentityRejection("prepared_identity", "SOURCE_PREPARED_CODE_IDENTITY_CHANGED", Int(information))
     }
     let revalidated = SecCodeCheckValidity(code, [], nil)
-    guard revalidated == errSecSuccess else { throw NSError(domain: "SOURCE_CODE_REVALIDATION_FAILED", code: Int(revalidated)) }
+    guard revalidated == errSecSuccess else { throw SourceIdentityRejection("dynamic_revalidation", "SOURCE_CODE_REVALIDATION_FAILED", Int(revalidated)) }
     if let vm = executable.vmProcess {
-        guard captureVMProcessMatches(vm), kernelSourceIdentity(data)?.path == vm.executablePath else { throw NSError(domain: "VM_PROCESS_IDENTITY_CHANGED", code: 1) }
+        guard captureVMProcessMatches(vm), kernelSourceIdentity(data)?.path == vm.executablePath else { throw SourceIdentityRejection("vm_postcheck", "VM_PROCESS_IDENTITY_CHANGED", 1, hasOSStatus: false) }
     }
 }
 

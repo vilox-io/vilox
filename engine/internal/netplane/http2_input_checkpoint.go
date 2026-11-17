@@ -75,6 +75,9 @@ func (c *retiringTunnelHTTPConn) configureHTTP2Input(pool *captureMemory, worksp
 func (c *retiringTunnelHTTPConn) closeHTTP2Input() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.http2 == nil {
+		return
+	}
 	c.http2.mu.Lock()
 	defer c.http2.mu.Unlock()
 	if h := c.http2.live; h != nil {
@@ -352,16 +355,22 @@ func verifyHTTP2LivePrefix(cut inputCheckpointCut, live liveInputCheckpointFacts
 	} else if live.Plaintext == nil || *live.Plaintext != cut.HostWire || h.Client != cut.HostWire || h.PlaintextReadTicket != h.ParserReadTicket || h.TLSApplicationReadTicket != 0 || h.TLSWireReadTicket != 0 {
 		return false
 	}
-	f := h.Frames
-	if f.Producer != "go_http2_client_request_prefix_v2" || f.ClientBytes != h.Client.Bytes || f.ClientSHA256 != h.Client.SHA256 || f.ClientPrefaceBytes != len(http2.ClientPreface) || f.IncomingFrames == 0 || !f.ClientFrameBoundary || !f.LastFrameAcknowledged || !f.StreamFactsComplete || len(f.RequestProtocolErrors) != 0 || f.UpgradeRequest != nil || f.AdmittedRequestStreams != int64(len(h.Streams)) {
+	return verifyHTTP2RequestInventory(h.DomainID, h.Client, h.Frames, h.Streams, h.ParsedSHA256, h.AcknowledgedSHA256, live.Admissions)
+}
+
+func verifyHTTP2RequestInventory(domain string, client inputCheckpointPrefix, f http2RequestPrefixFacts, streams []http2LiveRequestStream, parsedSHA, acknowledgedSHA string, admissions []store.NetworkRequestAdmission) bool {
+	if len(streams) == 0 || len(streams) != len(admissions) {
+		return false
+	}
+	if f.Producer != "go_http2_client_request_prefix_v2" || f.ClientBytes != client.Bytes || f.ClientSHA256 != client.SHA256 || f.ClientPrefaceBytes != len(http2.ClientPreface) || f.IncomingFrames == 0 || !f.ClientFrameBoundary || !f.LastFrameAcknowledged || !f.StreamFactsComplete || len(f.RequestProtocolErrors) != 0 || f.UpgradeRequest != nil || f.AdmittedRequestStreams != int64(len(streams)) {
 		return false
 	}
 	seen := map[string]bool{}
 	streamEnds := map[uint32]bool{}
 	var completed int64
 	var last uint32
-	for i, s := range h.Streams {
-		if s.StreamID <= last || s.StreamID%2 == 0 || s.Origin != "http2_headers" || !validLowerSHA256(s.RequestSHA256) || s.Admission.DomainID != h.DomainID || s.Admission.Ordinal != uint64(i+1) || s.Admission.FlowID == "" || seen[s.Admission.FlowID] || s.Admission != live.Admissions[i] {
+	for i, s := range streams {
+		if s.StreamID <= last || s.StreamID%2 == 0 || s.Origin != "http2_headers" || !validLowerSHA256(s.RequestSHA256) || s.Admission.DomainID != domain || s.Admission.Ordinal != uint64(i+1) || s.Admission.FlowID == "" || seen[s.Admission.FlowID] || s.Admission != admissions[i] {
 			return false
 		}
 		last = s.StreamID
@@ -371,7 +380,7 @@ func verifyHTTP2LivePrefix(cut inputCheckpointCut, live liveInputCheckpointFacts
 			completed++
 		}
 	}
-	if f.CompletedRequestStreams != completed || f.UnfinishedRequestStreams != len(h.Streams)-int(completed) {
+	if f.CompletedRequestStreams != completed || f.UnfinishedRequestStreams != len(streams)-int(completed) {
 		return false
 	}
 	unfinishedSeen := map[uint32]bool{}
@@ -392,5 +401,83 @@ func verifyHTTP2LivePrefix(cut inputCheckpointCut, live liveInputCheckpointFacts
 	if unfinishedRequests != f.UnfinishedRequestStreams || unfinishedResponses != f.UnfinishedResponseStreams {
 		return false
 	}
-	return last == f.LastAdmittedStreamID && validLowerSHA256(h.ParsedSHA256) && h.ParsedSHA256 == http2StreamInventorySHA(h.Streams) && h.AcknowledgedSHA256 == h.ParsedSHA256
+	return last == f.LastAdmittedStreamID && validLowerSHA256(parsedSHA) && parsedSHA == http2StreamInventorySHA(streams) && acknowledgedSHA == parsedSHA
+}
+
+// Retired facts retain the real stream inventory without inventing a future
+// checkpoint or requiring a still-live parser Read after the owner joined.
+type http2RetiredRequestPrefixFacts struct {
+	Contract           string                   `json:"contract"`
+	DomainID           string                   `json:"domainId"`
+	Client             inputCheckpointPrefix    `json:"client"`
+	Frames             http2RequestPrefixFacts  `json:"frames"`
+	RetainedComplete   bool                     `json:"retainedComplete"`
+	PrefaceUnstarted   bool                     `json:"prefaceUnstarted"`
+	ParsedSHA256       string                   `json:"parsedSha256"`
+	AcknowledgedSHA256 string                   `json:"acknowledgedSha256"`
+	Streams            []http2LiveRequestStream `json:"streams"`
+}
+
+func (c *retiringTunnelHTTPConn) retiredHTTP2Prefix() (*http2RetiredRequestPrefixFacts, []*requestAdmissionTicket) {
+	_, terminal, _ := c.http2.terminal()
+	frames := terminal["requestPrefix"].(http2RequestPrefixFacts)
+	h := c.http2
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	live := h.live
+	if live == nil || live.failure != "" || h.upgrade != nil || c.http1 != nil || c.http2Replay != nil || c.http2Gate != nil || h.requestAccountingIncomplete || len(h.requestErrors) != 0 || h.incomingBytes != int64(live.prefix.Len()) || h.incomingBytes != c.result.protocolReadBytes || h.incomingBytes != c.result.applicationReadBytes {
+		return nil, nil
+	}
+	p := &http2RetiredRequestPrefixFacts{Contract: "go_http2_retired_request_prefix_v1", DomainID: c.inputDomainID, Client: checkpointPrefix(h.incomingBytes, h.incomingDigest), Frames: frames, RetainedComplete: true, Streams: append([]http2LiveRequestStream{}, live.streams...)}
+	if h.incomingBytes == 0 {
+		p.PrefaceUnstarted = h.incoming.preface == len(http2.ClientPreface) && h.incoming.used == 0 && h.incoming.left == 0 && h.incoming.continuation == 0 && h.incoming.count == 0 && !h.pending && !h.readAck && len(h.streams) == 0 && h.admittedRequests == 0 && h.completedRequests == 0 && len(live.streams) == 0 && len(live.tickets) == 0
+		if !verifyHTTP2RetiredPrefix(p, nil) {
+			return nil, nil
+		}
+		return p, nil
+	}
+	if h.incoming.preface != 0 || h.incoming.used != 0 || h.incoming.left != 0 || h.incoming.continuation != 0 || h.pending || !h.readAck || len(live.streams) != len(live.tickets) {
+		return nil, nil
+	}
+	parsed, err := parseHTTP2FiniteStreams(live.prefix.Bytes())
+	if err != nil || len(parsed) != len(p.Streams) {
+		return nil, nil
+	}
+	admissions := make([]store.NetworkRequestAdmission, 0, len(p.Streams))
+	for i := range p.Streams {
+		s := &p.Streams[i]
+		ended, ok := parsed[s.StreamID]
+		if !ok || s.Admission != live.tickets[i].facts() {
+			return nil, nil
+		}
+		if active, present := h.streams[s.StreamID]; present && active.requestEnd != ended || !present && !ended {
+			return nil, nil
+		}
+		s.RequestEndStream = ended
+		admissions = append(admissions, s.Admission)
+	}
+	parsedStreams := make([]http2LiveRequestStream, 0, len(parsed))
+	for id, ended := range parsed {
+		parsedStreams = append(parsedStreams, http2LiveRequestStream{StreamID: id, RequestEndStream: ended})
+	}
+	sort.Slice(parsedStreams, func(i, j int) bool { return parsedStreams[i].StreamID < parsedStreams[j].StreamID })
+	p.ParsedSHA256, p.AcknowledgedSHA256 = http2StreamInventorySHA(parsedStreams), http2StreamInventorySHA(p.Streams)
+	if !verifyHTTP2RetiredPrefix(p, admissions) {
+		return nil, nil
+	}
+	return p, append([]*requestAdmissionTicket{}, live.tickets...)
+}
+
+func verifyHTTP2RetiredPrefix(p *http2RetiredRequestPrefixFacts, admissions []store.NetworkRequestAdmission) bool {
+	if p == nil || p.Contract != "go_http2_retired_request_prefix_v1" || p.DomainID == "" || !p.RetainedComplete {
+		return false
+	}
+	if p.PrefaceUnstarted {
+		f := p.Frames
+		return p.Client == (inputCheckpointPrefix{Bytes: 0, SHA256: hex.EncodeToString(sha256.New().Sum(nil))}) && f.Producer == "go_http2_client_request_prefix_v2" && f.ClientBytes == 0 && f.ClientSHA256 == p.Client.SHA256 && f.ClientPrefaceBytes == 0 && f.IncomingFrames == 0 && f.AdmittedRequestStreams == 0 && f.CompletedRequestStreams == 0 && f.UnfinishedRequestStreams == 0 && f.UnfinishedResponseStreams == 0 && f.LastAdmittedStreamID == 0 && f.StreamFactsComplete && len(f.RequestProtocolErrors) == 0 && f.UpgradeRequest == nil && len(f.UnfinishedStreams) == 0 && len(p.Streams) == 0 && len(admissions) == 0
+	}
+	if p.Client.Bytes <= int64(len(http2.ClientPreface)) || !validLowerSHA256(p.Client.SHA256) {
+		return false
+	}
+	return verifyHTTP2RequestInventory(p.DomainID, p.Client, p.Frames, p.Streams, p.ParsedSHA256, p.AcknowledgedSHA256, admissions)
 }
