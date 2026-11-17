@@ -229,6 +229,40 @@ struct CaptureRetiredRegistry: Codable {
         registry.registryID == configuration.registryID && registry.registryEpoch == configuration.registryEpoch
     }
 }
+// Resource lifecycle is independent from the incomplete source journal. This
+// current contract never acknowledges missing events or supplies an input EOF.
+struct CaptureJournalFailure: Codable, Equatable {
+    let contract: String
+    let operation: String
+    let errorDomain: String
+    let errorCode: Int
+    let observedSequence: UInt64
+    let appendedThrough: UInt64
+    let committedAfter: UInt64
+    let deliveredThrough: UInt64
+}
+struct CaptureStoppedLossTerminal: Codable, Equatable {
+    let contract: String
+    let stopOperationID: String
+    let registry: CaptureRegistryIdentity
+    let sessionID: String
+    let captureID: String
+    let generation: String
+    let configurationHash: String
+    let buildIdentity: String
+    let journalID: String
+    let failure: CaptureJournalFailure
+    let sequence: UInt64
+    let appendedThrough: UInt64
+    let committedAfter: UInt64
+    let deliveredThrough: UInt64
+    let drained: Bool
+    let callbacksJoined: Bool
+    let activeFlows: Int
+    let admissionFenced: Bool
+    let journalWriterClosed: Bool
+    let journalRetained: Bool
+}
 struct CaptureRegistryRequest: Codable {
     let action: String
     let operationID: String
@@ -243,12 +277,13 @@ struct CaptureRegistryRequest: Codable {
     let journalID: String
     let bootstrap: Bool
     let checkpoint: CaptureCheckpointRequest?
+    var lossRetirement: CaptureStoppedLossTerminal? = nil
 
     var readOnly: Bool { action == "status" || action == "operation-status" || action == "checkpoint-status" }
     func prepared(_ configuration: CaptureConfiguration) -> CaptureRegistryRequest {
         CaptureRegistryRequest(action: action, operationID: operationID, registry: registry, configuration: configuration,
             sessionID: sessionID, captureID: captureID, generation: generation, configurationHash: configurationHash,
-            after: after, highWatermark: highWatermark, journalID: journalID, bootstrap: bootstrap, checkpoint: checkpoint)
+            after: after, highWatermark: highWatermark, journalID: journalID, bootstrap: bootstrap, checkpoint: checkpoint, lossRetirement: lossRetirement)
     }
     func validate() throws {
         guard registry.valid, ["add", "drain", "stop", "remove", "shutdown", "status", "operation-status", "checkpoint-begin", "checkpoint-status", "checkpoint-release", "checkpoint-cancel"].contains(action),
@@ -263,6 +298,7 @@ struct CaptureRegistryRequest: Codable {
             }
             try configuration.validate()
         } else if configuration != nil { throw NSError(domain: "REGISTRY_CONFIGURATION_NOT_ALLOWED", code: 1) }
+        if lossRetirement != nil && action != "remove" { throw NSError(domain: "LOSS_RETIREMENT_NOT_ALLOWED", code: 1) }
         if action.hasPrefix("checkpoint-") {
             guard let checkpoint, captureSafeID(registry.providerEpoch), captureCheckpointIDValid(journalID), captureCheckpointDigestValid(configurationHash) else {
                 throw NSError(domain: "CHECKPOINT_IDENTITY_REQUIRED", code: 1)

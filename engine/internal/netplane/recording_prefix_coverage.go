@@ -1,6 +1,7 @@
 package netplane
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -308,6 +309,9 @@ func (n *Netplane) readRecordingPrefixWindow(ctx context.Context, workspace stri
 			if item.Kind != kind || item.Hash != digest.Hash(raw) || contracts.DecodeJSON(raw, value) != nil {
 				return recordingPrefixError(kind)
 			}
+			if kind == "network_recording_input_prefix" && !recordingHTTP1InterruptFieldsPresent(raw) {
+				return recordingPrefixError("TLS HTTP1 interrupt fields")
+			}
 			window.EvidenceRefs = append(window.EvidenceRefs, id)
 			return nil
 		}
@@ -484,6 +488,12 @@ func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace str
 		if native == nil || domain.Native.Terminal != nil || native.ObservedOffset > math.MaxInt64 || native.SendCompletedOffset > math.MaxInt64 || d.Observed != (inputCheckpointPrefix{Bytes: int64(native.ObservedOffset), SHA256: native.ObservedSHA256}) || d.Sent != (inputCheckpointPrefix{Bytes: int64(native.SendCompletedOffset), SHA256: native.SendCompletedSHA256}) || live.DomainID != d.SourceID {
 			return false, recordingPrefixError("native/live frontier")
 		}
+		if live.TLS != nil && live.TLS.HTTP1Interrupts != nil {
+			p := live.TLS.HTTP1Interrupts
+			if domain.HTTP1ReadInterruptWireErrors != int64(p.WireErrors) || domain.WireReadError != tlsHTTP1InterruptErrorText(p) {
+				return false, recordingPrefixError("TLS HTTP1 wire error inventory")
+			}
+		}
 		return verifyRecordingLiveInput(d, *live, domain.Publications, d.SourceID, domain.Native.ConnectionID, cut.CaptureID)
 	} else {
 		if d.CheckpointID != "" {
@@ -565,6 +575,9 @@ func verifyRecordingLiveInput(d inputCheckpointCut, live liveInputCheckpointFact
 		return false, nil
 	}
 	if live.HTTP2 != nil {
+		if live.TLS != nil && live.TLS.HTTP1Interrupts != nil {
+			return false, nil
+		}
 		if !verifyHTTP2LivePrefix(d, live) {
 			return false, nil
 		}
@@ -576,6 +589,9 @@ func verifyRecordingLiveInput(d inputCheckpointCut, live liveInputCheckpointFact
 			return false, nil
 		}
 		if live.EmptyApplicationPrefix {
+			if a.HTTP1Interrupts != nil {
+				return false, nil
+			}
 			empty := !a.TerminalInput && a.Application == (inputCheckpointPrefix{Bytes: 0, SHA256: digest.Hash(nil)}) && live.HTTP1 == nil && len(live.Admissions) == 0 && len(publications) == 0
 			if live.HTTP2Unstarted == nil {
 				return empty && a.ApplicationReader == "protocol_probe", nil
@@ -597,6 +613,9 @@ func verifyRecordingLiveInput(d inputCheckpointCut, live liveInputCheckpointFact
 		return false, recordingPrefixError("plaintext parser frontier")
 	}
 	if int64(len(admissions)) != h1.AdmittedRequests {
+		return false, nil
+	}
+	if live.TLS != nil && live.TLS.HTTP1Interrupts != nil && int64(len(live.TLS.HTTP1Interrupts.Entries)) > h1.AdmittedRequests {
 		return false, nil
 	}
 	return verifyRecordingDomainAdmissions(d.SourceID, physicalTunnelID, nativeID, captureID, admissions, publications)
@@ -636,14 +655,129 @@ func verifyRecordingConnectDomain(workspace string, binding contracts.Binding, p
 }
 
 func recordingTLSApplicationPrefix(a *tlsApplicationPrefixAck, cut inputCheckpointCut) bool {
-	if a.Contract != "go_tls_application_prefix_checkpoint_v2" || a.Status != "acknowledged" || a.Reason != "" || a.CheckpointID != cut.CheckpointID || a.SourceID != cut.SourceID || a.Toolchain != tlsApplicationCheckpointToolchain || !a.HandshakeVerified || a.Wire != cut.HostWire || a.Application.Bytes < 0 || !validLowerSHA256(a.Application.SHA256) || a.WireNonEOFError != "" || a.ApplicationNonEOFError != "" || a.OwnerError != "" {
+	if a.Contract != "go_tls_application_prefix_checkpoint_v2" || a.Status != "acknowledged" || a.Reason != "" || a.CheckpointID != cut.CheckpointID || a.SourceID != cut.SourceID || a.Toolchain != tlsApplicationCheckpointToolchain || !a.HandshakeVerified || a.Wire != cut.HostWire || a.Application.Bytes < 0 || !validLowerSHA256(a.Application.SHA256) || a.OwnerError != "" {
+		return false
+	}
+	qualified := false
+	if p := a.HTTP1Interrupts; p != nil {
+		if a.TerminalInput || p.DomainID != a.SourceID || a.ApplicationReader != "http" || !verifyTLSHTTP1InterruptInventory(p, a.Wire, a.Application) {
+			return false
+		}
+		first := p.Entries[0]
+		qualified = a.WireReadError == first.WireRead.Error && a.WireNonEOFError == first.WireRead.Error && a.ApplicationError == first.ApplicationRead.Error && a.ApplicationNonEOFError == first.ApplicationRead.Error &&
+			tlsHTTP1InterruptsPrecedeRead(p, a.SourceID, a.Wire, a.Application, a.ParserRead, a.ApplicationRead, a.WireRead, a.RecordSequence)
+		if !qualified {
+			return false
+		}
+	}
+	if !qualified && (a.WireNonEOFError != "" || a.ApplicationNonEOFError != "") {
 		return false
 	}
 	if !a.TerminalInput {
-		return a.InputEOF == nil && a.WireReadError == "" && a.ApplicationError == "" && a.ApplicationRead != 0 && a.WireRead != 0 && a.NextHeaderDemand
+		return a.InputEOF == nil && (qualified || a.WireReadError == "" && a.ApplicationError == "") && a.ApplicationRead != 0 && a.WireRead != 0 && a.NextHeaderDemand
 	}
 	eof := a.InputEOF
 	return eof != nil && a.ApplicationRead == 0 && a.WireRead == 0 && !a.NextHeaderDemand && !a.Parked && a.WireReadError == io.EOF.Error() && a.ApplicationError == io.EOF.Error() && eof.WireAtRecordHeader && eof.WireRead.Ticket != 0 && eof.WireRead.Bytes == 0 && eof.WireRead.Error == io.EOF.Error() && eof.Wire == a.Wire && eof.OwnedApplicationRead != 0 && eof.ApplicationEOFObserved && eof.ApplicationRead.Ticket == eof.OwnedApplicationRead && eof.ApplicationRead.Bytes == 0 && eof.ApplicationRead.Error == io.EOF.Error() && eof.Application == a.Application && eof.WireRead == a.LastWireRead && eof.ApplicationRead == a.LastApplicationRead
+}
+
+func tlsHTTP1InterruptErrorText(p *tlsHTTP1InterruptInventory) string {
+	var all []error
+	for _, e := range p.Entries {
+		all = append(all, errors.New(e.WireRead.Error))
+	}
+	if err := errors.Join(all...); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+func recordingHTTP1InterruptFieldsPresent(raw json.RawMessage) bool {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 {
+		return false
+	}
+	switch raw[0] {
+	case '{':
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil {
+			return false
+		}
+		for key, child := range fields {
+			if key == "http1Interrupts" || key == "http1TLSInterrupts" {
+				if !requiredJSONFields(child, "contract", "domainId", "wireErrors", "applicationErrors", "entries") {
+					return false
+				}
+				var p struct {
+					Entries []json.RawMessage `json:"entries"`
+				}
+				if json.Unmarshal(child, &p) != nil {
+					return false
+				}
+				for _, entry := range p.Entries {
+					if !requiredJSONFields(entry, "ordinal", "parserReadTicket", "applicationRead", "wireRead", "wire", "application", "recordSequence", "atRecordHeader", "readJoined", "deadlineRestored") {
+						return false
+					}
+					var e map[string]json.RawMessage
+					if json.Unmarshal(entry, &e) != nil || !requiredJSONFields(e["wireRead"], "ticket", "bytes", "error") || !requiredJSONFields(e["applicationRead"], "ticket", "bytes", "error") || !requiredJSONFields(e["wire"], "bytes", "sha256") || !requiredJSONFields(e["application"], "bytes", "sha256") {
+						return false
+					}
+				}
+			} else if !recordingHTTP1InterruptFieldsPresent(child) {
+				return false
+			}
+		}
+	case '[':
+		var children []json.RawMessage
+		if json.Unmarshal(raw, &children) != nil {
+			return false
+		}
+		for _, child := range children {
+			if !recordingHTTP1InterruptFieldsPresent(child) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func recordingHTTP1TLSInterrupts(domain recordingHostInputDomain) *tlsHTTP1InterruptInventory {
+	if domain.Live != nil && domain.Live.TLS != nil {
+		return domain.Live.TLS.HTTP1Interrupts
+	}
+	host := domain.Terminal
+	if domain.RetiredHost != nil {
+		host = domain.RetiredHost.Host
+		if host != nil && host.RetiredInput != nil && host.RetiredInput.TLS != nil && host.WireReadErrors != host.HTTP1ReadInterruptWireErrors {
+			retired := host.RetiredInput.TLS
+			prior := retired.HTTP1Interrupts
+			if !verifyTLSRetiredInput(retired) || prior == nil || retired.ReadEnd != "deadline" || host.WireReadErrors != int64(prior.WireErrors)+1 || host.HTTP1ReadInterruptWireErrors != int64(prior.WireErrors) {
+				return nil
+			}
+			return prior
+		}
+	}
+	if host == nil {
+		return nil
+	}
+	var http struct {
+		Inventory *tlsHTTP1InterruptInventory `json:"http1TLSInterrupts"`
+		Prefix    *http1RequestPrefixFacts    `json:"http1RequestPrefix"`
+	}
+	if json.Unmarshal(host.HTTPRetirement, &http) != nil || http.Prefix == nil || http.Inventory == nil || host.Protocol != "tls" || !host.TLSHandshakeComplete ||
+		http.Inventory.DomainID != domain.Cut.SourceID || http.Inventory.WireErrors != uint64(host.HTTP1ReadInterruptWireErrors) || host.HTTP1ReadInterruptWireErrors != host.WireReadErrors ||
+		!verifyTLSHTTP1InterruptInventory(http.Inventory, domain.Cut.HostWire, inputCheckpointPrefix{Bytes: http.Prefix.ClientBytes, SHA256: http.Prefix.ClientSHA256}) {
+		return nil
+	}
+	return http.Inventory
+}
+
+func recordingHTTP1InterruptsContinue(before, after recordingHostInputDomain) bool {
+	a := recordingHTTP1TLSInterrupts(before)
+	if a == nil {
+		return true
+	}
+	b := recordingHTTP1TLSInterrupts(after)
+	return b != nil && a.Contract == b.Contract && a.DomainID == b.DomainID && len(a.Entries) <= len(b.Entries) && reflect.DeepEqual(a.Entries, b.Entries[:len(a.Entries)])
 }
 
 func recordingRefsContain(refs, required []string) bool {
@@ -1213,6 +1347,9 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 		}
 		if !recordingHTTP2PrefixContinues(old, later) {
 			return false, recordingPrefixError("HTTP/2 stream prefix changed")
+		}
+		if !recordingHTTP1InterruptsContinue(old, later) {
+			return false, recordingPrefixError("TLS HTTP1 interrupt inventory changed")
 		}
 		if first := old.Native.Current; first != nil && first.pendingFirstReadPrefix() {
 			if next := later.Native.Current; next != nil && next.pendingFirstReadPrefix() && (next.PendingReadID != first.PendingReadID || next.PendingReadIssuedEpoch != first.PendingReadIssuedEpoch) {

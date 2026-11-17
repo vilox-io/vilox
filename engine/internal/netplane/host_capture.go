@@ -25,6 +25,7 @@ import (
 // One registry owns the manager; every capture retains an independent lease,
 // source journal and original operation. UI/device ownership is not shared.
 type hostCaptureRecord struct {
+	StoppedLoss                                     *hostCaptureStoppedLoss `json:",omitempty"`
 	Connections                                     map[string]string
 	ID, WorkspaceID, SessionID, DeviceID, ScopeHash string
 	Component                                       iossimcapture.Component
@@ -897,6 +898,9 @@ func (n *Netplane) operateHostCaptureLocked(ctx context.Context, s Session, acti
 		return r, errors.New("HOST_CAPTURE_CLOSED")
 	}
 	if action == "configure" {
+		if r.StoppedLoss != nil {
+			return r, errors.New("HOST_CAPTURE_LOSS_REMOVE_REQUIRED")
+		}
 		// A proved rejected add remains its original result. A new capture
 		// lifetime must not silently replay it after an extension update.
 		if r.ConfigureStage == "failed" && r.ErrorCode != "" {
@@ -941,11 +945,17 @@ func (n *Netplane) operateHostCaptureLocked(ctx context.Context, s Session, acti
 				return r, err
 			}
 		}
-		if _, err = n.collectHostCaptureEvents(ctx, &r, "status"); err != nil {
-			return r, err
+		status, collectErr := n.collectHostCaptureEvents(ctx, &r, "status")
+		if collectErr != nil {
+			return r, collectErr
 		}
-		if r.SourceCursor == nil || !r.SourceCursor.Drained {
+		if r.SourceCursor == nil {
 			return r, errors.New("HOST_CAPTURE_DRAIN_UNCONFIRMED")
+		}
+		if !r.SourceCursor.Drained {
+			if err = n.hostCaptureLossDrain(r, status); err != nil {
+				return r, err
+			}
 		}
 		return n.launchHostCaptureOperation(ctx, s, r, "stop", nil, true)
 	}

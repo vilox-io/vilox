@@ -199,6 +199,21 @@ func (n *Netplane) launchHostCaptureOperation(ctx context.Context, s Session, r 
 			registry.MutationID, registry.MutationCaptureID = request.OperationID, r.ID
 			docs = append(docs, store.Doc{Kind: "host_capture_registry", ID: hostCaptureRegistryID, Value: registry, Expected: &registryRevision})
 		}
+		if action == "remove" && current.StoppedLoss != nil {
+			terminal, cursorDoc, lossErr := n.hostCaptureLossRemoveAdmission(ctx, current)
+			if lossErr != nil {
+				n.hostCaptureRegistryMu.Unlock()
+				release()
+				return r, lossErr
+			}
+			if captureHash(r.StoppedLoss) != captureHash(current.StoppedLoss) {
+				n.hostCaptureRegistryMu.Unlock()
+				release()
+				return r, errors.New("HOST_CAPTURE_LOSS_STOP_CHANGED")
+			}
+			request.LossRetirement = terminal
+			docs = append(docs, cursorDoc)
+		}
 		if action == "add" {
 			birthID, owner := session.BindingID, session.SessionID
 			if session.Owner.Kind == "run" {
@@ -317,6 +332,9 @@ func (n *Netplane) completeHostCaptureOperation(ctx context.Context, r *hostCapt
 	}
 	if err := hostCaptureStatusOwner(*r, status); err != nil {
 		return err
+	}
+	if status.StoppedLossTerminal != nil || request.LossRetirement != nil {
+		return n.completeHostCaptureLossOperation(ctx, r, status)
 	}
 	switch request.Action {
 	case "add":

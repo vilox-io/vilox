@@ -31,6 +31,12 @@ func hostCaptureEntryRetired(r hostCaptureRecord) bool {
 		return false
 	}
 	status := q.Result
+	if r.StoppedLoss != nil {
+		return hostCaptureStoppedLossValid(r) && q.Request.LossRetirement != nil && status.StoppedLossTerminal != nil && *q.Request.LossRetirement == *r.StoppedLoss.Result.StoppedLossTerminal && *status.StoppedLossTerminal == *q.Request.LossRetirement && status.OperationID == q.Operation.ID && status.OperationAction == "remove" && status.OperationState == "completed" && hostCaptureStatusOwner(r, status) == nil && !status.EntryPresent && status.Removed && status.EntryState == "removed" && status.Provider == nil && status.EntryTerminal == nil
+	}
+	if q.Request.LossRetirement != nil || status.StoppedLossTerminal != nil {
+		return false
+	}
 	page := status.EntryTerminal
 	return status.OperationID == q.Operation.ID && status.OperationAction == "remove" && status.OperationState == "completed" &&
 		hostCaptureStatusOwner(r, status) == nil && !status.EntryPresent && status.Removed && status.EntryState == "removed" && page != nil &&

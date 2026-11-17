@@ -192,7 +192,7 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 				wire, waitErr := owner.wire.AwaitReadPrefix(ctx, sent.Bytes, sent.SHA256)
 				if waitErr != nil {
 					var ended *vpntunnel.TCPInputCheckpointSourceEndedError
-					if owner.protocol != "http" || owner.parentTunnelID != "" || !errors.As(waitErr, &ended) || ended.LocalClosed || wire.ReadBytes != sent.Bytes || wire.ReadSHA256 != sent.SHA256 {
+					if owner.parentTunnelID != "" || !errors.As(waitErr, &ended) || ended.LocalClosed || wire.ReadBytes != sent.Bytes || wire.ReadSHA256 != sent.SHA256 {
 						return prefix, leases, waitErr
 					}
 				}
@@ -404,12 +404,17 @@ func recordingHostWireReadErrors(owner *transparentIngress, wire *vpntunnel.TCPS
 	if len(readErrors) == 0 {
 		return nil, nil
 	}
-	if owner.protocol != "http" || owner.parentTunnelID != "" || tlsOwner != nil || httpOwner == nil || closed || owner.ctx.Err() != nil {
+	if owner.parentTunnelID != "" || httpOwner == nil || closed || owner.ctx.Err() != nil ||
+		owner.protocol == "http" && tlsOwner != nil || owner.protocol == "tls" && tlsOwner == nil || owner.protocol != "http" && owner.protocol != "tls" {
 		return nil, errors.New("NETWORK_RECORDING_WIRE_ERROR_OWNER_UNAVAILABLE")
 	}
 	httpOwner.mu.Lock()
 	transferred := httpOwner.connectLive
+	actualTLS := tlsCheckpointOwner(httpOwner.Conn)
 	httpOwner.mu.Unlock()
+	if actualTLS != tlsOwner || tlsOwner != nil && tlsOwner.sourceID != owner.id {
+		return nil, errors.New("NETWORK_RECORDING_TLS_HTTP1_OWNER_CHANGED")
+	}
 	if transferred != nil {
 		if transferred.parent != owner {
 			return nil, errors.New("NETWORK_RECORDING_CONNECT_OWNER_CHANGED")
@@ -438,8 +443,7 @@ func revalidateRecordingHostInputs(leases []recordingHostInputLease) error {
 		if input.connectFacts != nil {
 			physicalCut.HostWire = input.connectFacts.Input.Combined
 		}
-		if wire.ReadBytes != physicalCut.HostWire.Bytes || wire.ReadSHA256 != physicalCut.HostWire.SHA256 ||
-			wire.ReadError != "" && (root.protocol != "http" || root.parentTunnelID != "") {
+		if wire.ReadBytes != physicalCut.HostWire.Bytes || wire.ReadSHA256 != physicalCut.HostWire.SHA256 {
 			return errors.New("NETWORK_RECORDING_HOST_WIRE_FRONTIER_CHANGED")
 		}
 		readErrors, err := recordingHostWireReadErrors(root, wire)
@@ -476,10 +480,10 @@ func revalidateRecordingHostInputs(leases []recordingHostInputLease) error {
 		if err != nil {
 			return err
 		}
+		if (facts.TLS == nil) != (input.facts.TLS == nil) || facts.TLS != nil && !sameTLSInputFrontier(*facts.TLS, *input.facts.TLS) {
+			return errors.New("NETWORK_RECORDING_TLS_FRONTIER_CHANGED")
+		}
 		if input.connect != nil {
-			if (facts.TLS == nil) != (input.facts.TLS == nil) || facts.TLS != nil && !sameTLSInputFrontier(*facts.TLS, *input.facts.TLS) {
-				return errors.New("NETWORK_RECORDING_CONNECT_TLS_CONTINUATION_CHANGED")
-			}
 			if !reflect.DeepEqual(facts.Plaintext, input.facts.Plaintext) {
 				return errors.New("NETWORK_RECORDING_CONNECT_PLAINTEXT_CONTINUATION_CHANGED")
 			}

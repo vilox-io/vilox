@@ -77,6 +77,7 @@ type tunnelHTTPRetirement struct {
 	retiredConnectChild             *retiredProtocolInputFacts
 	lastOriginalRead                inputCheckpointReadResult
 	lastOriginalReadErr             error
+	http1TLSInterrupts              *tlsHTTP1InterruptInventory
 }
 
 // These are retirement observations, not a claim that HTTP parsed the bytes.
@@ -132,6 +133,9 @@ func (r tunnelHTTPRetirement) facts() map[string]any {
 	}
 	if r.retiredInput != nil {
 		facts["retiredInput"] = r.retiredInput
+	}
+	if r.http1TLSInterrupts != nil {
+		facts["http1TLSInterrupts"] = r.http1TLSInterrupts
 	}
 	if r.drainFailureStage != "" {
 		facts["drainFailureStage"] = r.drainFailureStage
@@ -439,6 +443,9 @@ func (c *retiringTunnelHTTPConn) observeReadDeadline(deadline time.Time) {
 func (c *retiringTunnelHTTPConn) settleHTTP1ReadAbortLocked(confirmed bool) {
 	if err := c.http1ReadAbortErr; err != nil {
 		if confirmed {
+			if owner := tlsCheckpointOwner(c.Conn); owner != nil && c.http1 != nil && c.http1.failure == "" {
+				owner.qualifyHTTP1ReadInterrupt(c.result.lastOriginalRead.Ticket, err, c.http1.admitted, c.http1.prefix.pool, c.http1.prefix.workspace)
+			}
 			c.result.http1ReadInterruptCount++
 			c.result.http1ReadInterruptErr = errors.Join(c.result.http1ReadInterruptErr, err)
 		} else {
@@ -510,6 +517,12 @@ func (c *retiringTunnelHTTPConn) checkpointHTTP1WireReadErrors(readErrors []erro
 	for _, err := range readErrors {
 		if !errors.Is(c.result.http1ReadInterruptErr, err) {
 			return errors.New("HTTP1_CHECKPOINT_WIRE_ERROR_UNOWNED")
+		}
+	}
+	if owner := tlsCheckpointOwner(c.Conn); owner != nil {
+		proof := owner.http1InterruptInventory()
+		if proof == nil || proof.DomainID != c.inputDomainID || proof.WireErrors != uint64(len(readErrors)) {
+			return errors.New("TLS_HTTP1_CHECKPOINT_INTERRUPTS_UNCONFIRMED")
 		}
 	}
 	return nil
@@ -833,6 +846,9 @@ func (c *retiringTunnelHTTPConn) Close() error {
 	c.once.Do(func() {
 		defer func() {
 			c.mu.Lock()
+			if owner := tlsCheckpointOwner(c.Conn); owner != nil {
+				owner.releaseHTTP1Interrupts()
+			}
 			if c.http1 != nil {
 				if !c.result.httpHijackCompleted && !c.http1Upgraded {
 					c.result.retiredHTTP1 = parseHTTP1Prefix(c.http1.prefixFacts(), c.http1.prefix.Bytes(), false, false)
@@ -846,6 +862,9 @@ func (c *retiringTunnelHTTPConn) Close() error {
 			c.mu.Unlock()
 		}()
 		c.mu.Lock()
+		if owner := tlsCheckpointOwner(c.Conn); owner != nil && c.http1 != nil && c.http2 == nil {
+			c.result.http1TLSInterrupts = owner.http1InterruptInventory()
+		}
 		c.closing = true
 		c.settleHTTP1ReadAbortLocked(false)
 		transferred := c.httpConnectDone
@@ -1171,6 +1190,24 @@ func (c *retiringTunnelHTTPConn) freezeRetiredInput() {
 				return
 			}
 			p.Wire, p.Client = p.TLS.Wire, p.TLS.Application
+			if history := p.TLS.HTTP1Interrupts; history != nil {
+				if c.http1 == nil || c.http2 != nil || r.http1ReadInterruptCount < int64(history.WireErrors) || r.http1ReadInterruptCount > int64(history.WireErrors)+1 {
+					return
+				}
+				if r.http1ReadInterruptCount == int64(history.WireErrors)+1 {
+					// The final original return may itself have been qualified by
+					// H1 before Close. It must be that exact ticket, not another abort.
+					full := r.http1TLSInterrupts
+					if full == nil || full.DomainID != p.DomainID || full.WireErrors != uint64(r.http1ReadInterruptCount) || !verifyTLSHTTP1InterruptInventory(full, p.Wire, p.Client) {
+						return
+					}
+					last := full.Entries[len(full.Entries)-1]
+					if last.ParserRead != p.TLS.ParserRead || last.WireRead != p.TLS.WireRead || last.ApplicationRead != p.TLS.ApplicationRead || last.Wire != p.Wire || last.Application != p.Client {
+						return
+					}
+				}
+				p.readErrorIdentity = errors.Join(p.readErrorIdentity, r.http1ReadInterruptErr)
+			}
 		} else if r.applicationReadErr != nil || !r.applicationDrainAttempted || !r.applicationDrainEOF || c.physical != c.Conn && (!r.rawDrainAttempted || !r.rawDrainEOF) || p.ReadEnd == "deadline" && !p.OwnedReadInterrupt {
 			return
 		}
@@ -1254,7 +1291,7 @@ func verifyRetiredProtocolInput(p *retiredProtocolInputFacts, physical string) b
 		return false
 	}
 	if p.TLS != nil {
-		if !verifyTLSRetiredInput(p.TLS) || p.TLS.DomainID != p.DomainID || p.TLS.Wire != p.Wire || p.TLS.Application != p.Client || p.TLS.ParserRead != p.Read.Ticket || p.TLS.ReadEnd != p.ReadEnd {
+		if !verifyTLSRetiredInput(p.TLS) || p.TLS.DomainID != p.DomainID || p.TLS.Wire != p.Wire || p.TLS.Application != p.Client || p.TLS.ParserRead != p.Read.Ticket || p.TLS.ReadEnd != p.ReadEnd || p.TLS.HTTP1Interrupts != nil && p.HTTP1 == nil {
 			return false
 		}
 	} else if p.Wire != p.Client {

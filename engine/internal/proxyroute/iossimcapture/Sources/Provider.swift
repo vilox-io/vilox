@@ -128,6 +128,8 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
         var relays: [UUID: TCPRelay] = [:]
         var sequence: UInt64 = 0
         var journalError = ""
+        var journalFailure: CaptureJournalFailure?
+        var stoppedLoss: CaptureStoppedLossTerminal?
         var state = "active"
         var drained = false
         var terminalPage: [String: Any]?
@@ -274,6 +276,15 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
                 self.enqueueIdentity {
                     guard let pending = entry.pending.removeValue(forKey: id) else { return }
                     if pending.cancelled { self.completeDrain(entry); return }
+                    self.admissionLock.lock()
+                    let retiring = entry.retiring || self.stopping
+                    self.admissionLock.unlock()
+                    if retiring {
+                        let error = self.failure("SOURCE_RETIRED_BEFORE_IDENTITY_CONFIRMED")
+                        pending.flow.closeReadWithError(error); pending.flow.closeWriteWithError(error)
+                        self.completeDrain(entry)
+                        return
+                    }
                     switch result {
                     case .failure(let error):
                         let rejection = error as? SourceIdentityRejection
@@ -484,8 +495,37 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
                 finish(request, base().merging(["shutdownReady": true], uniquingKeysWith: { _, new in new }), completion)
             } else {
                 let entry = try exactEntry(request)
+                if request.action == "remove", let accepted = request.lossRetirement {
+                    guard let frozen = entry.stoppedLoss, accepted == frozen,
+                          entry.state == "detached", entry.drained, entry.pending.isEmpty, entry.relays.isEmpty, reservations(entry) == 0,
+                          request.journalID == frozen.journalID, request.after <= frozen.deliveredThrough,
+                          request.highWatermark >= request.after, request.highWatermark <= frozen.sequence else { throw failure("SOURCE_LOSS_RETIREMENT_CHANGED") }
+                    // Re-read the independently fsynced stop receipt. An in-memory
+                    // failure snapshot or an unconfirmed stop cannot admit removal.
+                    let original = try journal.read(frozen.stopOperationID)
+                    guard original["operationState"] as? String == "completed",
+                          let result = original["result"] as? [String: Any],
+                          result["operationID"] as? String == frozen.stopOperationID,
+                          result["operationAction"] as? String == "stop",
+                          let terminal = result["stoppedLossTerminal"],
+                          try JSONDecoder().decode(CaptureStoppedLossTerminal.self, from: JSONSerialization.data(withJSONObject: terminal)) == frozen else {
+                        throw failure("SOURCE_LOSS_STOP_RECEIPT_UNCONFIRMED")
+                    }
+                    try journal.admit(request); admitted = true
+                    entry.state = "removed"
+                    entries.removeValue(forKey: request.captureID)
+                    removed[request.captureID + ":" + request.generation] = entry
+                    admissionLock.lock()
+                    published.removeValue(forKey: request.captureID)
+                    rebuildIngress()
+                    admissionLock.unlock()
+                    revision += 1
+                    finish(request, try status(entry, request), completion)
+                    return
+                }
                 if request.action == "remove" {
-                    guard entry.state == "detached", entry.drained, entry.pending.isEmpty, entry.relays.isEmpty, reservations(entry) == 0,
+                    guard entry.stoppedLoss == nil,
+                          entry.state == "detached", entry.drained, entry.pending.isEmpty, entry.relays.isEmpty, reservations(entry) == 0,
                           request.journalID == entry.journal.id, request.after == entry.sequence, request.highWatermark == entry.sequence else { throw failure("REGISTRY_ENTRY_DRAIN_UNCOMMITTED") }
                     let _ = try page(entry, request)
                     guard entry.journalError.isEmpty && entry.journal.committed == entry.sequence else { throw failure("REGISTRY_ENTRY_DRAIN_UNCOMMITTED") }
@@ -505,6 +545,11 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
                     guard request.action == "drain" || request.action == "stop", entry.drain == nil else { throw failure("REGISTRY_ENTRY_OPERATION_PENDING") }
                     try journal.admit(request)
                     admitted = true
+                    if request.action == "stop", entry.journalFailure != nil {
+                        try freezeStoppedLoss(entry, request)
+                        finish(request, try status(entry, request), completion)
+                        return
+                    }
                     if entry.drained { finish(request, try status(entry, request), completion); return }
                     admissionLock.lock()
                     entry.accepting = false; entry.retiring = true
@@ -557,6 +602,12 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
          "networkSettingsApplied": networkSettingsApplied, "entryCount": entries.count]
     }
     private func status(_ entry: Entry, _ request: CaptureRegistryRequest) throws -> [String: Any] {
+        if let terminal = entry.stoppedLoss {
+            return base().merging(["entryPresent": entry.state != "removed", "entryState": entry.state,
+                "removed": entry.state == "removed", "configurationHash": entry.configuration.identity,
+                "configuration": entry.configuration.publicFacts,
+                "stoppedLossTerminal": try JSONSerialization.jsonObject(with: captureEncode(terminal))], uniquingKeysWith: { _, new in new })
+        }
         let provider = try page(entry, request)
         var result = base().merging(["entryPresent": entry.state != "removed", "entryState": entry.state,
             "configurationHash": entry.configuration.identity, "configuration": entry.configuration.publicFacts, "provider": provider], uniquingKeysWith: { _, new in new })
@@ -573,10 +624,12 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
         let high = request.highWatermark == 0 ? entry.sequence : request.highWatermark
         guard high <= entry.sequence else { throw failure("SOURCE_JOURNAL_HIGH_WATERMARK_INVALID") }
         var events: [[String: Any]] = []
-        do { try entry.journal.acknowledge(request.after); events = try entry.journal.page(after: request.after, high: high) }
-        catch { entry.journalError = (error as NSError).domain }
+        if entry.journalFailure == nil {
+            do { try entry.journal.acknowledge(request.after); events = try entry.journal.page(after: request.after, high: high) }
+            catch { latchJournalFailure(entry, error: error, operation: "page") }
+        }
         let through = (events.last?["sequence"] as? NSNumber)?.uint64Value ?? request.after
-        return ["buildIdentity": buildIdentity, "registry": (try? JSONSerialization.jsonObject(with: captureEncode(registry))) ?? [:],
+        var result: [String: Any] = ["buildIdentity": buildIdentity, "registry": (try? JSONSerialization.jsonObject(with: captureEncode(registry))) ?? [:],
             "sessionID": entry.configuration.sessionID, "captureID": entry.configuration.captureID, "generation": entry.configuration.generation,
             "configurationHash": entry.configuration.identity, "entryState": entry.state,
             "journalID": entry.journal.id, "activeFlows": entry.relays.count + entry.pending.count + reservations(entry), "sequence": entry.sequence,
@@ -585,12 +638,35 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
             "callbacksJoined": entry.pending.isEmpty && entry.relays.isEmpty && reservations(entry) == 0,
             "eventsLost": !entry.journalError.isEmpty, "journalError": entry.journalError, "events": events,
             "routingMethod": "transparent", "networkSettingsApplied": networkSettingsApplied, "udpCaptured": false]
+        if let failure = entry.journalFailure { result["journalFailure"] = try JSONSerialization.jsonObject(with: captureEncode(failure)) }
+        return result
+    }
+    private func freezeStoppedLoss(_ entry: Entry, _ request: CaptureRegistryRequest) throws {
+        guard request.action == "stop", entry.stoppedLoss == nil, let failure = entry.journalFailure,
+              entry.state == "detached", entry.drained, entry.pending.isEmpty, entry.relays.isEmpty, reservations(entry) == 0 else {
+            throw self.failure("SOURCE_LOSS_STOP_UNCONFIRMED")
+        }
+        admissionLock.lock()
+        let fenced = !entry.accepting && entry.retiring
+        admissionLock.unlock()
+        guard fenced else { throw self.failure("SOURCE_LOSS_ADMISSION_UNCONFIRMED") }
+        // No ACK, repair or deletion: surviving segments remain exactly as they
+        // were at the first failure, including a possible partial final write.
+        try entry.journal.closePreserving()
+        entry.stoppedLoss = CaptureStoppedLossTerminal(contract: "mac_app_proxy_stopped_loss_v1",
+            stopOperationID: request.operationID, registry: registry, sessionID: entry.configuration.sessionID,
+            captureID: entry.configuration.captureID, generation: entry.configuration.generation,
+            configurationHash: entry.configuration.identity, buildIdentity: buildIdentity, journalID: entry.journal.id,
+            failure: failure, sequence: entry.sequence, appendedThrough: entry.journal.appendedThrough,
+            committedAfter: entry.journal.committed, deliveredThrough: entry.journal.delivered,
+            drained: entry.drained, callbacksJoined: true, activeFlows: 0, admissionFenced: fenced,
+            journalWriterClosed: true, journalRetained: true)
     }
     private func finish(_ request: CaptureRegistryRequest, _ result: [String: Any], _ completion: @escaping (Data?) -> Void) {
         let value = result.merging(["operationID": request.operationID, "operationAction": request.action, "operationState": "completed"], uniquingKeysWith: { _, new in new })
         do {
             try registryJournal!.finish(request, value)
-            if let entry = removed[request.captureID + ":" + request.generation], entry.journal.committed == entry.sequence {
+            if let entry = removed[request.captureID + ":" + request.generation], entry.stoppedLoss == nil, entry.journal.committed == entry.sequence {
                 do { try entry.journal.closeAndRemove() } catch { NSLog("Vilox committed source journal cleanup failed %@", error as NSError) }
             }
             reply(value, completion)
@@ -633,22 +709,39 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
         completion()
     }
     private func record(_ entry: Entry, _ data: [String: Any]) {
+        // The failed attempt remains a gap. Later cleanup callbacks cannot turn
+        // a sticky failure into an ever-growing fictitious journal watermark.
+        guard entry.journalFailure == nil else { return }
         entry.sequence += 1
-        guard entry.journalError.isEmpty else { return }
         let identity: [String: Any] = ["sequence": entry.sequence, "time": Date().timeIntervalSince1970,
             "sessionID": entry.configuration.sessionID, "captureID": entry.configuration.captureID, "generation": entry.configuration.generation, "journalID": entry.journal.id,
             "registryID": registry.registryID, "registryEpoch": registry.registryEpoch, "providerEpoch": registry.providerEpoch,
             "configurationHash": entry.configuration.identity, "buildIdentity": buildIdentity, "tcpTerminalContract": tcpTerminalContract,
             "checkpointContract": captureCheckpointContract]
         do { try entry.journal.append(data.merging(identity, uniquingKeysWith: { _, new in new }), sequence: entry.sequence) }
-        catch {
-            entry.journalError = (error as NSError).domain
-            if let checkpoint = entry.checkpoint, checkpoint.releaseState == "held" {
-                checkpoint.state = "incomplete"; checkpoint.failure = "CHECKPOINT_JOURNAL_UNCONFIRMED"; checkpoint.revision += 1
-            }
-            // A journal failure can happen inside a relay transition. Release
-            // on the next queue turn, after that transition owns a stable pump.
-            queue.async { self.failCheckpoint(entry, reason: "CHECKPOINT_JOURNAL_UNCONFIRMED") }
+        catch { latchJournalFailure(entry, error: error, operation: "append") }
+    }
+
+    private func latchJournalFailure(_ entry: Entry, error: Error, operation: String) {
+        guard entry.journalFailure == nil else { return }
+        let original = error as NSError
+        entry.journalError = original.domain
+        entry.journalFailure = CaptureJournalFailure(contract: "mac_app_proxy_journal_failure_v1", operation: operation,
+            errorDomain: original.domain, errorCode: original.code, observedSequence: entry.sequence,
+            appendedThrough: entry.journal.appendedThrough, committedAfter: entry.journal.committed,
+            deliveredThrough: entry.journal.delivered)
+        admissionLock.lock()
+        entry.accepting = false; entry.retiring = true
+        admissionLock.unlock()
+        if let checkpoint = entry.checkpoint, checkpoint.releaseState == "held" {
+            checkpoint.state = "incomplete"; checkpoint.failure = "CHECKPOINT_JOURNAL_UNCONFIRMED"; checkpoint.revision += 1
+        }
+        // A failure can occur inside a relay transition. Fence admission now,
+        // then let its original pump own the close and callback joins next turn.
+        queue.async {
+            self.failCheckpoint(entry, reason: "CHECKPOINT_JOURNAL_UNCONFIRMED")
+            if entry.state == "active" { entry.state = "draining" }
+            self.closeEntry(entry, reason: "SOURCE_JOURNAL_FAILED")
         }
     }
 
@@ -890,6 +983,7 @@ private final class EventJournal {
     private(set) var failed = false
     private(set) var committed: UInt64 = 0
     private(set) var delivered: UInt64 = 0
+    private(set) var appendedThrough: UInt64 = 0
 
     init() throws {
         let identifier = UUID().uuidString
@@ -923,6 +1017,7 @@ private final class EventJournal {
         // claimed here; durable evidence belongs to the host DB commit + ACK.
         segments[segments.count - 1].last = sequence
         segments[segments.count - 1].bytes += data.count
+        appendedThrough = sequence
     }
 
     func acknowledge(_ after: UInt64) throws {
@@ -965,6 +1060,13 @@ private final class EventJournal {
         }
     }
 
+    func closePreserving() throws {
+        if writer >= 0 {
+            let descriptor = writer
+            writer = -1
+            guard Darwin.close(descriptor) == 0 else { throw failure("SOURCE_JOURNAL_CLOSE") }
+        }
+    }
     func closeAndRemove() throws {
         if writer >= 0 {
             let descriptor = writer
