@@ -186,6 +186,8 @@ type retiringTunnelHTTPConn struct {
 	inputPhysicalID                  string
 	connectLive                      *connectLiveInputOwner
 	nextParserRead, activeParserRead uint64
+	activeWireOwner                  *transparentIngress
+	activeWireErrorStart             int
 	http1HandlerEnded                bool
 	http1ReadAbort                   bool
 	http1ReadAbortErr                error
@@ -256,12 +258,15 @@ func (c *retiringTunnelHTTPConn) Read(b []byte) (int, error) {
 	c.nextParserRead++
 	parserTicket := c.nextParserRead
 	c.activeParserRead = parserTicket
+	c.beginOriginalWireReadLocked()
 	c.mu.Unlock()
 	defer func() {
 		c.mu.Lock()
 		if c.activeParserRead == parserTicket {
 			c.activeParserRead = 0
+			c.activeWireOwner = nil
 		}
+		c.signalOriginalWireLocked()
 		c.mu.Unlock()
 	}()
 	if closing {
@@ -320,6 +325,7 @@ func (c *retiringTunnelHTTPConn) Read(b []byte) (int, error) {
 			// restoring the deadline. Keep this candidate separate until
 			// that actual restoration confirms the server-owned handoff.
 			c.http1ReadAbortErr = errors.Join(c.http1ReadAbortErr, err)
+			c.signalOriginalWireLocked()
 		} else if n == 0 && c.httpHijacking && c.httpHijackAbort && errors.As(err, &timeout) && timeout.Timeout() {
 			// net/http joins its speculative reader before handing the socket
 			// to Hijack. Keep the observed abort separate until Hijack succeeds
@@ -327,6 +333,7 @@ func (c *retiringTunnelHTTPConn) Read(b []byte) (int, error) {
 			c.httpHijackReadErr = errors.Join(c.httpHijackReadErr, err)
 			c.httpHijackAbort = false
 			c.result.httpHijackReadInterrupted = true
+			c.signalOriginalWireLocked()
 		} else {
 			if c.http1 != nil && !c.http1Upgraded && c.http2 == nil && c.http1Idle && c.http1IdleDeadline &&
 				n == 0 && c.result.protocolReadBytes == c.http1IdleBytes && c.result.applicationReadErr == nil &&
@@ -376,6 +383,7 @@ func tunnelHTTPHijack(ctx context.Context, hijacker http.Hijacker) (net.Conn, *b
 	}
 	c.httpHijackReadErr = nil
 	c.httpHijackAbort = false
+	c.signalOriginalWireLocked()
 	c.mu.Unlock()
 	return conn, buffered, err
 }
@@ -459,6 +467,7 @@ func (c *retiringTunnelHTTPConn) settleHTTP1ReadAbortLocked(confirmed bool) {
 	}
 	c.http1ReadAbort, c.http1ReadAbortErr = false, nil
 	c.http1HandlerEnded = false
+	c.signalOriginalWireLocked()
 }
 
 // net/http publishes StateIdle only after finishRequest has joined the

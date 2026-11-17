@@ -1,0 +1,283 @@
+package netplane
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/store"
+	"os"
+
+	"dev.vilox/engine/internal/vpntunnel"
+)
+
+func (t *transparentIngress) physicalInputOwner() *transparentIngress {
+	if t.parentTunnelID != "" && t.connectChannel != nil && t.connectChannel.owner != nil {
+		return t.connectChannel.owner.parent
+	}
+	return t
+}
+
+// Called with the protocol lock. No caller takes that lock while holding the
+// ingress lock; source snapshots take ingress -> wire, then release both.
+func (c *retiringTunnelHTTPConn) beginOriginalWireReadLocked() {
+	input, _ := c.ctx.Value(tunnelHTTPInputOwnerKey{}).(tunnelHTTPInputOwner)
+	if input.ingress == nil {
+		return
+	}
+	root := input.ingress.physicalInputOwner()
+	root.mu.Lock()
+	c.activeWireOwner, c.activeWireErrorStart = root, len(root.wireReadErrors)
+	root.mu.Unlock()
+}
+
+func (c *retiringTunnelHTTPConn) signalOriginalWireLocked() {
+	input, _ := c.ctx.Value(tunnelHTTPInputOwnerKey{}).(tunnelHTTPInputOwner)
+	if input.ingress != nil {
+		input.ingress.physicalInputOwner().signalWireChanged()
+	}
+}
+
+func (t *transparentIngress) signalWireChanged() {
+	t.mu.Lock()
+	t.wireVersion++
+	if t.wireChanged != nil {
+		close(t.wireChanged)
+		t.wireChanged = nil
+	}
+	t.mu.Unlock()
+}
+
+// This recognizes pending ownership only for the original read's error range
+// and typed deadline-abort transaction. It does not accept that error: after
+// its join/restoration notification the full existing owner verifier must run.
+func recordingReadQualification(root *transparentIngress, raw []error) (pending, ending bool) {
+	_, parent, closed := root.liveInputOwners()
+	ending = closed
+	if parent == nil {
+		return false, ending
+	}
+	scopes := []*retiringTunnelHTTPConn{parent}
+	parent.mu.Lock()
+	transferred := parent.connectLive
+	parent.mu.Unlock()
+	if transferred != nil && transferred.parent == root {
+		_, child, _ := transferred.child.liveInputOwners()
+		if child != nil {
+			scopes = append(scopes, child)
+		}
+	}
+	known := make([]bool, len(raw))
+	waiting := make([]bool, len(raw))
+	for _, scope := range scopes {
+		scope.mu.Lock()
+		ending = ending || scope.closing || scope.localCloseStarted
+		// An issued abort can precede Source.Read's return. Its actual
+		// reader must join and restore the deadline before a parser lease
+		// is requested, even when the raw error inventory is still empty.
+		if scope.ctx.Err() == nil && !scope.closing && !scope.localCloseStarted {
+			pending = pending || scope.http1ReadAbort || scope.httpHijacking
+		}
+		confirmed := scope.result.http1ReadInterruptErr
+		if !scope.httpHijacking && scope.result.httpHijackCompleted && scope.result.applicationReadErr == nil {
+			confirmed = errors.Join(confirmed, scope.result.httpHijackReadErr)
+		}
+		for index, e := range raw {
+			known[index] = known[index] || errors.Is(confirmed, e)
+			if scope.ctx.Err() != nil || scope.closing || scope.localCloseStarted {
+				continue
+			}
+			candidate := scope.http1ReadAbort && errors.Is(scope.http1ReadAbortErr, e) || scope.httpHijacking && errors.Is(scope.httpHijackReadErr, e)
+			active := scope.activeWireOwner == root && scope.activeParserRead != 0 && index >= scope.activeWireErrorStart && errors.Is(e, os.ErrDeadlineExceeded) &&
+				(scope.http1ReadAbort || scope.httpHijacking && scope.httpHijackAbort)
+			waiting[index] = waiting[index] || candidate || active
+		}
+		scope.mu.Unlock()
+	}
+	for index := range raw {
+		if !known[index] && !waiting[index] {
+			return false, ending // an unknown error cannot borrow another read
+		}
+		pending = pending || !known[index] && waiting[index]
+	}
+	return pending, ending
+}
+
+// Join only the original source reads and qualification callbacks. A prior
+// owned Hijack/H1 interruption is not a source terminal while later original
+// reads are still delivering this fixed Native prefix.
+func awaitRecordingSourceWire(ctx context.Context, owner *transparentIngress, sent inputCheckpointPrefix) (*vpntunnel.TCPStreamFacts, bool, error) {
+	for {
+		owner.mu.Lock()
+		if owner.wireChanged == nil {
+			owner.wireChanged = make(chan struct{})
+		}
+		wake, version := owner.wireChanged, owner.wireVersion
+		wire := owner.wire.Snapshot()
+		raw := append([]error(nil), owner.wireReadErrors...)
+		ending := owner.closed || owner.retirementStarted
+		owner.mu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return wire, false, err
+		}
+		if wire.ReadBytes > sent.Bytes || wire.ReadBytes == sent.Bytes && wire.ReadSHA256 != sent.SHA256 {
+			return wire, false, errors.New("TCP_INPUT_CHECKPOINT_PREFIX_MISMATCH")
+		}
+		if ending {
+			return wire, true, nil
+		}
+		_, ownershipErr := recordingHostWireReadErrors(owner, wire)
+		pending, closing := recordingReadQualification(owner, raw)
+		owner.mu.Lock()
+		changed := owner.wireVersion != version
+		owner.mu.Unlock()
+		if changed {
+			continue // the same original read/join notification changed state
+		}
+		if closing {
+			return wire, true, nil
+		}
+		if ownershipErr != nil && !pending {
+			return wire, false, ownershipErr
+		}
+		if wire.ReadEOF && !pending {
+			return wire, true, nil
+		}
+		if ownershipErr == nil && !pending && wire.ReadBytes == sent.Bytes {
+			return wire, false, nil
+		}
+		select {
+		case <-ctx.Done():
+			return wire, false, ctx.Err()
+		case <-owner.retirementDone:
+			return wire, true, nil
+		case <-wake:
+		}
+	}
+}
+
+// Retirement completion includes the original durable receipt publication, not
+// merely socket Close. Both the initially closed and naturally ending paths
+// consume this same held Native prefix; no Native EOF is manufactured here.
+func (n *Netplane) prepareRecordingJoinedSource(ctx context.Context, s Session, binding contracts.Binding, producer hostCaptureCheckpointReceipt, original recordingHostInputDomain, owner *transparentIngress) (recordingHostInputDomain, error) {
+	if owner != nil {
+		select {
+		case <-ctx.Done():
+			return original, ctx.Err()
+		case <-owner.retirementDone:
+		}
+	}
+	domain := recordingHostInputDomain{Native: original.Native, Publications: []store.NetworkRequestPublication{}, EvidenceRefs: append([]string{}, original.Native.EvidenceRefs...)}
+	sequence, err := n.DB.Seq(ctx)
+	if err != nil {
+		return domain, err
+	}
+	through, err := strconv.ParseInt(sequence, 10, 64)
+	if err != nil {
+		return domain, err
+	}
+	var refs []string
+	domain.HeldFailedDial, refs, err = n.recordingHeldFailedDial(ctx, s.WorkspaceID, binding, domain.Native, inputCheckpointCut{CheckpointID: producer.CheckpointID}, through)
+	if err != nil {
+		return domain, err
+	}
+	if domain.HeldFailedDial != nil {
+		domain.Cut = domain.HeldFailedDial.Cut
+		domain.EvidenceRefs = append(domain.EvidenceRefs, refs...)
+	} else {
+		if err := n.prepareRecordingRetiredHost(ctx, s, binding, producer, &domain, through); err != nil {
+			return domain, err
+		}
+		if domain.RetiredHost == nil {
+			return domain, errors.New("NETWORK_RECORDING_LIVE_INPUT_OWNER_MISSING")
+		}
+	}
+	if owner != nil && domain.Cut.SourceID != owner.id {
+		return domain, errors.New("NETWORK_RECORDING_RETIRED_SOURCE_OWNER_CHANGED")
+	}
+	return domain, nil
+}
+
+func recordingSourceEnding(owner *transparentIngress) bool {
+	owner.mu.Lock()
+	ending := owner.closed || owner.retirementStarted || owner.wire != nil && owner.wire.Snapshot().ReadEOF
+	owner.mu.Unlock()
+	_, closing := recordingReadQualification(owner, nil)
+	return ending || closing
+}
+
+func (n *Netplane) prepareRecordingCurrentSource(ctx context.Context, s Session, binding contracts.Binding, producer hostCaptureCheckpointReceipt, domain recordingHostInputDomain, owner, child *transparentIngress) (recordingHostInputDomain, *recordingHostInputLease, error) {
+	if owner == nil || recordingSourceEnding(owner) {
+		joined, err := n.prepareRecordingJoinedSource(ctx, s, binding, producer, domain, owner)
+		return joined, nil, err
+	}
+	if owner.wire == nil || domain.Native.Current.ObservedOffset > math.MaxInt64 || domain.Native.Current.SendCompletedOffset > math.MaxInt64 {
+		return domain, nil, errors.New("NETWORK_RECORDING_LIVE_INPUT_OWNER_MISSING")
+	}
+	observed := inputCheckpointPrefix{Bytes: int64(domain.Native.Current.ObservedOffset), SHA256: domain.Native.Current.ObservedSHA256}
+	sent := inputCheckpointPrefix{Bytes: int64(domain.Native.Current.SendCompletedOffset), SHA256: domain.Native.Current.SendCompletedSHA256}
+	wire, ending, err := awaitRecordingSourceWire(ctx, owner, sent)
+	if err != nil {
+		// Keep the domain code first: API and authored-step boundaries
+		// deliberately retain only that code, never arbitrary error text.
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = fmt.Errorf("NETWORK_RECORDING_SOURCE_READ_DEADLINE: %w", err)
+		} else if errors.Is(err, context.Canceled) {
+			err = fmt.Errorf("NETWORK_RECORDING_SOURCE_READ_CANCELLED: %w", err)
+		}
+		// Authored steps retain only the public code. Preserve this original
+		// source frontier in its existing event stream before returning it.
+		failure := fmt.Errorf("%w: checkpoint=%s native=%s source=%s W=%d C=%d", err, producer.CheckpointID, domain.Native.ConnectionID, owner.id, wire.ReadBytes, sent.Bytes)
+		diagnosticErr := owner.event("network.recording_input_checkpoint_failed", "failed", failure.Error())
+		return domain, nil, errors.Join(failure, diagnosticErr)
+	}
+	if ending {
+		joined, err := n.prepareRecordingJoinedSource(ctx, s, binding, producer, domain, owner)
+		return joined, nil, err
+	}
+	readErrors, err := recordingHostWireReadErrors(owner, wire)
+	var input *recordingHostInputLease
+	if err == nil {
+		domain.WireReadError = wire.ReadError
+		domain.HTTP1ReadInterruptWireErrors = int64(len(readErrors))
+		domain.Cut = inputCheckpointCut{CheckpointID: producer.CheckpointID, SourceID: owner.id, Observed: observed, Sent: sent, HostWire: inputCheckpointPrefix{Bytes: wire.ReadBytes, SHA256: wire.ReadSHA256}}
+		// A handoff can have completed since the initial inventory. Only the
+		// actual child of this already selected parent may supply its domain.
+		if child == nil {
+			_, httpOwner, _ := owner.liveInputOwners()
+			if httpOwner != nil {
+				httpOwner.mu.Lock()
+				if transfer := httpOwner.connectLive; transfer != nil && transfer.parent == owner {
+					child = transfer.child
+				}
+				httpOwner.mu.Unlock()
+			}
+		}
+		if child != nil {
+			owned, checkpointErr := prepareRecordingConnectPrefix(ctx, owner, child, &domain, readErrors)
+			input, err = &owned, checkpointErr
+		} else {
+			facts, lease, checkpointErr := owner.recordingInputCheckpoint(ctx, domain.Cut)
+			input = &recordingHostInputLease{owner: owner, cut: domain.Cut, lease: lease, facts: facts, wireReadErrors: readErrors}
+			err = checkpointErr
+			if err == nil {
+				domain.Live = &facts
+				domain.Publications, err = awaitInputCheckpointPublications(ctx, facts)
+			}
+		}
+	}
+	// This is an owner lifecycle transition, never an error-code fallback.
+	// Release only gates issued for this source before joining that same
+	// owner's publisher. The coordinator retains the original Native hold.
+	if recordingSourceEnding(owner) {
+		if input != nil {
+			input.releaseCut()
+		}
+		joined, joinErr := n.prepareRecordingJoinedSource(ctx, s, binding, producer, domain, owner)
+		return joined, nil, joinErr
+	}
+	return domain, input, err
+}

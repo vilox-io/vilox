@@ -561,6 +561,17 @@ func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.Preparatio
 	if d.ActiveInputID != "" {
 		return zero, errors.New("DEVICE_BUSY")
 	}
+	// A matching owner terminal may have settled this exact close before its
+	// operation publication was readable. Do not dispatch another close wake.
+	if method == "close" && operation.Response != nil {
+		response := *operation.Response
+		q := operation.Request
+		if contracts.Validate("IOSAgentControlResponse", response) != nil || response.ControlPreparationID != r.PreparationID || response.DeviceID != d.DeviceID || response.BootstrapSHA256 != q.BootstrapSHA256 || response.RequestID != q.RequestID || response.Nonce != q.Nonce || response.PayloadSHA256 != q.PayloadSHA256 || !reflect.DeepEqual(response.SourceIdentity.Delivery, bootstrap.Delivery) || response.SourceIdentity.AppGroupID != "group.dev.vilox.agent" || response.State != "completed" || !response.Quiescent {
+			return zero, errors.New("IOS_AGENT_CONTROL_CLOSURE_UNCONFIRMED")
+		}
+		callSettled = true
+		return response, nil
+	}
 	{
 		dir := filepath.Join(a.Store.Root, "ios-agent-control", r.PreparationID)
 		if err = os.MkdirAll(dir, 0700); err != nil {
@@ -827,8 +838,8 @@ func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contr
 	controlProof := "ios-agent-control-not-dispatched:" + r.PreparationID + ":" + digest.Hash([]byte(strings.Join(closedTools, "\n")))
 	if !unstarted || bootstrap != nil {
 		if bootstrap != nil {
-			// The original hello is now independently settled. Close using its
-			// exact bootstrap without publishing an input/network-ready binding.
+			// The original owner is independently confirmed. Close its exact
+			// bootstrap without changing hello or publishing a ready binding.
 			if _, err = a.agentMailboxCall(ctx, r, *bootstrap, "close", map[string]any{}, ""); err != nil {
 				return r, err
 			}

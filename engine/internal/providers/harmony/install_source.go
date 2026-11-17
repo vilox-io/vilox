@@ -497,6 +497,13 @@ if [ ! -e "$root/job" ] && [ ! -L "$root/job" ]; then printf 'missing-job\n'; ex
 		return s, err
 	}
 	s, err = parseInstallationSnapshot(b, records)
+	evidence, evidenceErr := installationEvidence(records)
+	if evidenceErr != nil {
+		return s, evidenceErr
+	}
+	// Unknown is an observed state too. Preserve its original records before
+	// any decision gate can be retired or an effect-completion guard can fail.
+	s.Evidence = evidence
 	if err != nil {
 		return s, err
 	}

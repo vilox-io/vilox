@@ -1,6 +1,7 @@
 package ios
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -56,11 +57,7 @@ func (e *agentControlReadError) IOSAgentControlReadDiagnostic() map[string]any {
 		d["outputComplete"] = command.OutputComplete
 		d["signaled"] = command.Signal != nil
 		// Inspect structured error envelopes only, never response/result values.
-		codes := agentControlPlatformCodes(command.Stdout)
-		if len(codes) == 0 {
-			codes = agentControlPlatformCodes(command.Stderr)
-		}
-		d["platformErrors"] = codes
+		d["platformErrors"] = mergeAgentControlPlatformCodes(agentControlPlatformCodes(command.Stdout), agentControlPlatformCodes(command.Stderr))
 	}
 	return d
 }
@@ -72,26 +69,70 @@ type agentControlPlatformCode struct {
 
 func agentControlPlatformCodes(raw []byte) []agentControlPlatformCode {
 	result := []agentControlPlatformCode{}
+	walkAgentControlNSError(raw, func(code agentControlPlatformCode) bool {
+		for _, old := range result {
+			if old == code {
+				return false
+			}
+		}
+		result = append(result, code)
+		return len(result) >= 8
+	})
+	return result
+}
+
+// Inspect both command channels before bounded merging. Interleave them so an
+// outer stdout envelope cannot hide a separate stderr error tree.
+func mergeAgentControlPlatformCodes(stdout, stderr []agentControlPlatformCode) []agentControlPlatformCode {
+	result := []agentControlPlatformCode{}
+	seen := map[agentControlPlatformCode]bool{}
+	for i := 0; (i < len(stdout) || i < len(stderr)) && len(result) < 8; i++ {
+		for _, channel := range [][]agentControlPlatformCode{stdout, stderr} {
+			if i < len(channel) && !seen[channel[i]] && len(result) < 8 {
+				seen[channel[i]] = true
+				result = append(result, channel[i])
+			}
+		}
+	}
+	return result
+}
+
+// CoreDevice encodes NSError causes as either objects or arrays. Traverse only
+// the error envelope and standard underlying-error/userInfo links, never an
+// arbitrary result/payload object. Returning true stops at a consumed fact.
+func walkAgentControlNSError(raw []byte, visit func(agentControlPlatformCode) bool) {
 	if len(raw) > 64<<10 {
-		return result
+		return
 	}
-	var envelope map[string]json.RawMessage
-	if json.Unmarshal(raw, &envelope) != nil {
-		return result
+	if !json.Valid(raw) {
+		return
 	}
-	var walk func(json.RawMessage, int)
-	walk = func(raw json.RawMessage, depth int) {
-		if depth > 8 || len(result) >= 8 {
-			return
+	var walk func(json.RawMessage, int) bool
+	walk = func(raw json.RawMessage, depth int) bool {
+		if depth > 8 {
+			return false
+		}
+		raw = bytes.TrimSpace(raw)
+		if len(raw) != 0 && raw[0] == '[' {
+			var children []json.RawMessage
+			if json.Unmarshal(raw, &children) != nil {
+				return false
+			}
+			for _, child := range children {
+				if walk(child, depth+1) {
+					return true
+				}
+			}
+			return false
 		}
 		var object map[string]json.RawMessage
 		if json.Unmarshal(raw, &object) != nil {
-			return
+			return false
 		}
 		var domain string
 		var code int64
 		if json.Unmarshal(object["domain"], &domain) == nil && json.Unmarshal(object["code"], &code) == nil && len(domain) <= 128 &&
-			(domain == "NSPOSIXErrorDomain" || domain == "NSCocoaErrorDomain" || strings.HasPrefix(domain, "com.apple.")) {
+			(domain == "NSPOSIXErrorDomain" || domain == "NSCocoaErrorDomain" || domain == "NSOSStatusErrorDomain" || domain == "NSMachErrorDomain" || domain == "NSURLErrorDomain" || strings.HasPrefix(domain, "com.apple.")) {
 			valid := true
 			for _, c := range domain {
 				if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') {
@@ -99,18 +140,18 @@ func agentControlPlatformCodes(raw []byte) []agentControlPlatformCode {
 					break
 				}
 			}
-			if valid {
-				result = append(result, agentControlPlatformCode{domain, code})
+			if valid && visit(agentControlPlatformCode{domain, code}) {
+				return true
 			}
 		}
-		for _, key := range []string{"error", "underlyingError", "NSUnderlyingError", "userInfo"} {
+		for _, key := range []string{"error", "underlyingError", "underlyingErrors", "NSUnderlyingError", "NSMultipleUnderlyingErrors", "userInfo"} {
 			if child := object[key]; len(child) != 0 {
-				walk(child, depth+1)
+				if walk(child, depth+1) {
+					return true
+				}
 			}
 		}
+		return false
 	}
-	if root := envelope["error"]; len(root) != 0 {
-		walk(root, 0)
-	}
-	return result
+	walk(raw, 0)
 }
