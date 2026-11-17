@@ -274,7 +274,7 @@ func (s *Store) NetworkTCPHostTunnelReceipt(ctx context.Context, workspace, bind
 // The original client prefix of this native connection, not the most recent
 // chunk of a reused socket. Multiple owners for one native ID are conflicting.
 func (s *Store) NetworkTransportInitialChunk(ctx context.Context, workspace, binding, connection string, through int64) (*NetworkTransportEvidenceRecord, error) {
-	rows, err := s.reader(ctx).QueryContext(ctx, `SELECT body FROM events INDEXED BY network_flow_events
+	rows, err := s.reader(ctx).QueryContext(ctx, `SELECT body FROM events INDEXED BY network_transport_initial_native
  WHERE workspace=? AND kind='network.transport_chunk_committed' AND subject=? AND seq<=?
  AND json_extract(body,'$.nativeConnectionId')=? AND json_extract(body,'$.direction')='device_to_upstream'
  AND json_extract(body,'$.sequence')=1 ORDER BY seq LIMIT 2`, workspace, binding, through, connection)

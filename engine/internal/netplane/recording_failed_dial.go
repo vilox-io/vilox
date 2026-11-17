@@ -156,16 +156,32 @@ func validFailedDialHost(host *tcpHostReceipt) bool {
 
 // The current producer keeps the original committed records, not a new prefix
 // copied out of a later terminal. Absence of this contract remains unresolved.
-func (n *Netplane) recordingFailedDial(ctx context.Context, workspace string, binding contracts.Binding, host *tcpHostReceipt, native *hostCaptureTCPTerminal, through int64, historyThrough uint64) (*recordingFailedDialDomain, []string, error) {
-	if !validFailedDialHost(host) || !native.hostDeliveredPrefixMatches(host) || native.Closed.Sequence > historyThrough {
+func (n *Netplane) recordingFailedDial(ctx context.Context, workspace string, binding contracts.Binding, host *tcpHostReceipt, source hostRecordingNativeSource, cut hostCaptureCheckpointReceipt, through int64) (*recordingFailedDialDomain, []string, error) {
+	native := source.Terminal
+	if !validFailedDialHost(host) || !native.hostDeliveredPrefixMatches(host) || source.Closed != native.Closed {
 		return nil, nil, nil
+	}
+	if current := source.Current; current == nil {
+		if native.Closed.Sequence > cut.HistoryThrough {
+			return nil, nil, nil
+		}
+	} else {
+		// A roster member can finish naturally while settling. Its original
+		// joined terminal must already belong to the verified held cut and
+		// have the same observed and sent prefix. A later close as a result
+		// of release or cancellation cannot supply this terminal proof.
+		status := cut.CurrentStatus.Checkpoint
+		if !recordingCheckpointStatusMatches(cut, status, "held", "") || native.Closed.Sequence <= current.Marker.Sequence ||
+			native.Closed.Sequence > status.JournalThrough || !current.naturalTerminal(native) {
+			return nil, nil, nil
+		}
 	}
 	return n.recordingFailedDialPrefix(ctx, workspace, binding, host, native.ConnectionID, through)
 }
 
 // The finite offset-zero proof is shared by two distinct lifecycle phases.
-// Its caller must separately prove either native pre-cut closure or the exact
-// current native hold. A later Native EOF never supplies that phase authority.
+// Its caller must separately prove an original native terminal at the cut or
+// the exact current native hold. A later EOF cannot supply phase authority.
 func (n *Netplane) recordingFailedDialPrefix(ctx context.Context, workspace string, binding contracts.Binding, host *tcpHostReceipt, connectionID string, through int64) (*recordingFailedDialDomain, []string, error) {
 	// Both callers already loaded and verified the exact original host
 	// receipt under their own knowledge boundary. Do not read it twice while

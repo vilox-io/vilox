@@ -273,7 +273,6 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 // A source absent from the held roster is not empty. Join its actual native
 // terminal to the original host receipt, parser prefix and first publications.
 func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session, binding contracts.Binding, domain *recordingHostInputDomain, producer hostCaptureCheckpointReceipt) error {
-	historyThrough := producer.HistoryThrough
 	sequence, err := n.DB.Seq(ctx)
 	if err != nil {
 		return err
@@ -313,11 +312,9 @@ func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session
 		}
 		return attachRecordingRetiredHost(s.WorkspaceID, binding, producer, domain, *record, host)
 	}
-	// Only the original pre-cut closed producer may supply this finite domain.
-	// Current/roster sources cannot acquire terminal status from a later dial.
-	if host.FailedDial != nil && domain.Native.Current == nil {
+	if host.FailedDial != nil {
 		var refs []string
-		domain.FailedDial, refs, err = n.recordingFailedDial(ctx, s.WorkspaceID, binding, host, domain.Native.Terminal, through, historyThrough)
+		domain.FailedDial, refs, err = n.recordingFailedDial(ctx, s.WorkspaceID, binding, host, domain.Native, producer, through)
 		if err != nil {
 			return err
 		}
@@ -835,6 +832,10 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	if err != nil {
 		return result, true, err
 	}
+	// The completed prefix owns typed facts and immutable evidence references,
+	// never the decoded journal pages. Free that phase's scratch before output
+	// allocation. The full release proof reads its original pages after resume.
+	pages.releasePages()
 	timing.setPhase("prefix_publication")
 	prefix.Phase, prefix.RecordingID = phase, recording.RecordingID
 	item, releasePrefix, err := n.publishRecordingHostPrefix(holdCtx, workspace, prefix)
@@ -852,8 +853,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	// Read actual native hold after publication waits; the earlier held copy
 	// is insufficient if its bounded timer has since released the producer.
 	timing.setPhase("same_cut_receipt")
-	current, err := n.readHostCaptureCheckpointReceipt(holdCtx, s, checkpointID)
-	if err != nil || current.ReleaseState != "held" || current.ProducerReceiptSHA256 != cut.ProducerReceiptSHA256 {
+	if err = n.revalidateHostCaptureCheckpointHold(holdCtx, s, cut); err != nil {
 		return result, true, errors.Join(err, errors.New("NETWORK_RECORDING_NATIVE_HOLD_CHANGED"))
 	}
 	timing.setPhase("input_revalidation")
