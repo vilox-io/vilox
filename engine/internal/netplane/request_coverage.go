@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"net"
 	"reflect"
@@ -484,10 +486,11 @@ func preapplicationBindingGuard(workspace string, binding contracts.Binding) sto
 // before it exposes the connection to any HTTP or application protocol reader.
 // It does not assert that the peer intended no request or that TLS was captured.
 type tlsPreapplicationFailure struct {
-	Producer           string `json:"producer"`
-	CaptureSourceID    string `json:"captureSourceId"`
-	AlertOperation     string `json:"alertOperation"`
-	ApplicationIngress string `json:"applicationIngress"`
+	Producer           string                  `json:"producer"`
+	CaptureSourceID    string                  `json:"captureSourceId"`
+	AlertOperation     string                  `json:"alertOperation"`
+	ApplicationIngress string                  `json:"applicationIngress"`
+	InitialEOF         *tlsInitialHandshakeEOF `json:"initialEOF,omitempty"`
 }
 
 // Call only on a fresh tls.Server connection with no concurrent application
@@ -509,9 +512,109 @@ func handshakeTLSBeforeHTTP(ctx context.Context, conn *tls.Conn, sourceID string
 }
 
 func (f *tlsPreapplicationFailure) matches(source requestSourceGap) bool {
-	return f != nil && f.Producer == "go_tls_tcp_server_initial_handshake" &&
-		f.CaptureSourceID != "" && f.CaptureSourceID == source.CaptureSourceID &&
-		(f.AlertOperation == "local error" || f.AlertOperation == "remote error") && f.ApplicationIngress == "not_started"
+	if f == nil || f.Producer != "go_tls_tcp_server_initial_handshake" || f.CaptureSourceID == "" || f.CaptureSourceID != source.CaptureSourceID || f.ApplicationIngress != "not_started" {
+		return false
+	}
+	if f.InitialEOF != nil {
+		return f.AlertOperation == "" && f.InitialEOF.DomainID == f.CaptureSourceID && verifyTLSInitialHandshakeEOF(f.InitialEOF)
+	}
+	return f.AlertOperation == "local error" || f.AlertOperation == "remote error"
+}
+
+func (t *transparentIngress) initialTLSHandshakeEOF(conn *tls.Conn, err error) *tlsPreapplicationFailure {
+	if t.ctx.Err() != nil || conn.ConnectionState().HandshakeComplete || t.wire == nil {
+		return nil
+	}
+	t.mu.Lock()
+	closed := t.closed
+	t.mu.Unlock()
+	if closed {
+		return nil
+	}
+	owner := tlsCheckpointOwner(conn.NetConn())
+	if owner == nil || owner.sourceID != t.id {
+		return nil
+	}
+	p := owner.initialHandshakeEOF(err)
+	if p == nil {
+		return nil
+	}
+	wire := t.wire.Snapshot()
+	if !wire.Valid(tcpHostStreamProducer) || !wire.PrefixComplete || !wire.ReadEOF || wire.ReadError != "" || p.Wire != (inputCheckpointPrefix{Bytes: wire.ReadBytes, SHA256: wire.ReadSHA256}) {
+		return nil
+	}
+	p.Input = wire.Prefix
+	if !verifyTLSInitialHandshakeEOF(p) {
+		return nil
+	}
+	return &tlsPreapplicationFailure{Producer: "go_tls_tcp_server_initial_handshake", CaptureSourceID: t.id, ApplicationIngress: "not_started", InitialEOF: p}
+}
+
+func verifyTLSInitialHandshakeEOF(p *tlsInitialHandshakeEOF) bool {
+	return p != nil && p.Contract == "go_tls_initial_client_hello_eof_v1" && p.DomainID != "" && p.Toolchain == tlsApplicationCheckpointToolchain &&
+		p.HandshakeReturned && p.AtRecordHeader && p.RecordSequence == 1 && p.Read.Ticket != 0 && p.Read.Bytes == 0 && p.Read.Error == io.EOF.Error() &&
+		p.ApplicationReads == 0 && p.ApplicationBytes == 0 && p.Wire.Bytes == int64(len(p.Input)) && p.Wire.SHA256 == digest.Hash(p.Input) && tlsClientHelloOnly(p.Input)
+}
+
+// The original retained input must be exactly one complete handshake record
+// containing one ClientHello. The public Go parser independently validates it;
+// no application record, early-data offer, trailing byte or real IO is allowed.
+func tlsClientHelloOnly(raw []byte) bool {
+	if len(raw) < 9 || raw[0] != 22 || int(binary.BigEndian.Uint16(raw[3:5])) != len(raw)-5 || raw[5] != 1 || int(raw[6])<<16|int(raw[7])<<8|int(raw[8]) != len(raw)-9 {
+		return false
+	}
+	b, offset := raw[9:], 34
+	take := func(n int) ([]byte, bool) {
+		if n < 0 || offset > len(b) || n > len(b)-offset {
+			return nil, false
+		}
+		value := b[offset : offset+n]
+		offset += n
+		return value, true
+	}
+	session, ok := take(1)
+	if !ok || session[0] > 32 {
+		return false
+	}
+	if _, ok = take(int(session[0])); !ok {
+		return false
+	}
+	ciphers, ok := take(2)
+	if !ok || binary.BigEndian.Uint16(ciphers) == 0 || binary.BigEndian.Uint16(ciphers)%2 != 0 {
+		return false
+	}
+	if _, ok = take(int(binary.BigEndian.Uint16(ciphers))); !ok {
+		return false
+	}
+	compression, ok := take(1)
+	if !ok || compression[0] == 0 {
+		return false
+	}
+	if _, ok = take(int(compression[0])); !ok {
+		return false
+	}
+	extensions, ok := take(2)
+	if !ok || int(binary.BigEndian.Uint16(extensions)) != len(b)-offset {
+		return false
+	}
+	seen := map[uint16]bool{}
+	for offset < len(b) {
+		header, ok := take(4)
+		if !ok {
+			return false
+		}
+		kind := binary.BigEndian.Uint16(header[:2])
+		if kind == 42 || seen[kind] {
+			return false
+		}
+		seen[kind] = true
+		if _, ok = take(int(binary.BigEndian.Uint16(header[2:]))); !ok {
+			return false
+		}
+	}
+	parsed := errors.New("TLS_INITIAL_CLIENT_HELLO_VALIDATED")
+	probe := tls.Server(&transparentHelloProbe{reader: bytes.NewReader(raw)}, &tls.Config{GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) { return nil, parsed }})
+	return errors.Is(probe.Handshake(), parsed)
 }
 
 // The immutable object and its raw gap reference commit together. A failed
@@ -1458,8 +1561,16 @@ func (n *Netplane) verifyTLSPreapplicationGap(ctx context.Context, workspace str
 		original.CaptureID != source.CaptureID || original.TunnelID != source.TunnelID || original.NativeConnectionID != source.NativeConnectionID ||
 		original.SessionID != source.SessionID || original.BindingID != source.BindingID || original.DeviceID != source.DeviceID ||
 		original.Generation != source.Generation || original.Protocol != source.Protocol || len(original.NativeEventGaps) != 0 || len(source.NativeEventGaps) != 0 ||
-		original.TLSPreapplication == nil || *original.TLSPreapplication != *source.TLSPreapplication {
+		original.TLSPreapplication == nil || !reflect.DeepEqual(original.TLSPreapplication, source.TLSPreapplication) || !original.TLSPreapplication.matches(original) {
 		return false, errors.New("NETWORK_TLS_PREAPPLICATION_REFERENCE_INVALID")
+	}
+	if original.TLSPreapplication.InitialEOF != nil {
+		var envelope, proof, eof map[string]json.RawMessage
+		if json.Unmarshal(body, &envelope) != nil || json.Unmarshal(envelope["tlsPreapplication"], &proof) != nil || json.Unmarshal(proof["initialEOF"], &eof) != nil ||
+			!requiredJSONFields(proof["initialEOF"], "contract", "domainId", "toolchain", "wire", "read", "recordSequence", "atRecordHeader", "handshakeReturned", "applicationReads", "applicationBytes", "input") ||
+			!requiredJSONFields(eof["wire"], "bytes", "sha256") || !requiredJSONFields(eof["read"], "ticket", "bytes", "error") {
+			return false, errors.New("NETWORK_TLS_PREAPPLICATION_REFERENCE_INVALID")
+		}
 	}
 	return true, nil
 }

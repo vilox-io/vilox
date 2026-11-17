@@ -10,8 +10,9 @@ import (
 
 // The TLS owner can reject the initial handshake before handing the connection
 // to any application reader. Reuse its immutable protocol-alert proof, as
-// request coverage already does. An EOF, timeout, cancellation, empty Flow list
-// or failed handshake by itself cannot establish this domain.
+// request coverage already does. The separate initial EOF contract additionally
+// proves the exact complete ClientHello and absence of any application reader;
+// an EOF or failed handshake by itself cannot establish this domain.
 func (n *Netplane) recordingTLSPreapplication(ctx context.Context, workspace string, binding contracts.Binding, host *tcpHostReceipt, native *hostCaptureTCPTerminal, through int64) (*requestSourceGap, error) {
 	if !native.hostDeliveredPrefixMatches(host) || host.Protocol != "tls" ||
 		host.Terminal != "transparent_tls_handshake_failed" || host.TLSHandshakeComplete || !host.TLSRecordBoundaries ||
@@ -45,6 +46,9 @@ func (n *Netplane) recordingTLSPreapplication(ctx context.Context, workspace str
 			}
 			if !valid {
 				return nil, errors.New("NETWORK_RECORDING_TLS_PREAPPLICATION_UNCONFIRMED")
+			}
+			if p := source.TLSPreapplication.InitialEOF; p != nil && (p.Wire != (inputCheckpointPrefix{Bytes: host.Wire.ReadBytes, SHA256: host.Wire.ReadSHA256}) || !host.Wire.ReadEOF) {
+				return nil, errors.New("NETWORK_RECORDING_TLS_PREAPPLICATION_INPUT_CHANGED")
 			}
 			if result != nil && !reflect.DeepEqual(*result, source) {
 				return nil, errors.New("NETWORK_RECORDING_TLS_PREAPPLICATION_CHANGED")

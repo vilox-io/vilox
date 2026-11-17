@@ -81,6 +81,22 @@ type tlsRetiredInputPrefix struct {
 	PriorReadErrorsAbsent bool                      `json:"priorReadErrorsAbsent"`
 }
 
+// Produced at the failed initial handshake's original return, before an
+// application adapter exists. Input is the already retained source prefix.
+type tlsInitialHandshakeEOF struct {
+	Contract          string                    `json:"contract"`
+	DomainID          string                    `json:"domainId"`
+	Toolchain         string                    `json:"toolchain"`
+	Wire              inputCheckpointPrefix     `json:"wire"`
+	Read              inputCheckpointReadResult `json:"read"`
+	RecordSequence    uint64                    `json:"recordSequence"`
+	AtRecordHeader    bool                      `json:"atRecordHeader"`
+	HandshakeReturned bool                      `json:"handshakeReturned"`
+	ApplicationReads  uint64                    `json:"applicationReads"`
+	ApplicationBytes  int64                     `json:"applicationBytes"`
+	Input             []byte                    `json:"input"`
+}
+
 type tlsApplicationPrefixAck struct {
 	Contract               string                    `json:"contract"`
 	Status                 string                    `json:"status"`
@@ -177,6 +193,10 @@ func (o *tlsInputCheckpoint) beginApplicationRead() uint64 {
 	o.activeApp = o.nextApp
 	o.activeApplicationReader = o.applicationReader
 	o.activeParserRead = o.parserRead
+	if p := o.retiredRead; p != nil && p.ApplicationReturned && o.activeParserRead != 0 {
+		// A new parser demand cannot inherit an earlier reader's finite proof.
+		o.retiredRead = nil
+	}
 	return o.activeApp
 }
 
@@ -199,6 +219,8 @@ func (o *tlsInputCheckpoint) endApplicationRead(ticket uint64, b []byte, err err
 		} else {
 			o.retiredRead = nil
 		}
+	} else if p != nil && p.ApplicationReturned && err != nil && !errors.Is(err, io.EOF) && !errors.Is(o.retiredReadError, err) {
+		o.retiredRead = nil
 	}
 	if len(b) != 0 {
 		o.retiredRead = nil
@@ -251,7 +273,11 @@ func (o *tlsInputCheckpoint) endWireRead(ticket uint64, b []byte, err error, rec
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	priorErrorsAbsent := o.wireNonEOFErr == nil && o.appNonEOFErr == nil
-	if len(b) != 0 || o.activeApp != 0 {
+	// Close's zero-byte drain may observe a later EOF after the original
+	// deadline return. Keep that original ticket/cursor; EOF does not replace
+	// it or upgrade its readEnd. Any byte or unexplained failure invalidates it.
+	retained := o.retiredRead != nil && o.retiredRead.ApplicationReturned && o.activeParserRead == 0
+	if len(b) != 0 || !retained && o.activeApp != 0 || retained && err != nil && !errors.Is(err, io.EOF) && !errors.Is(o.retiredReadError, err) {
 		o.retiredRead = nil
 	}
 	o.wireBytes += int64(len(b))
@@ -263,7 +289,7 @@ func (o *tlsInputCheckpoint) endWireRead(ticket uint64, b []byte, err error, rec
 		o.wireNonEOFErr = err
 	}
 	o.lastWireRead = checkpointReadResult(ticket, len(b), err)
-	if len(b) == 0 && err != nil && o.newHeader && o.activeWire == ticket && o.activeApp != 0 && priorErrorsAbsent && (errors.Is(err, io.EOF) || errors.Is(err, os.ErrDeadlineExceeded)) {
+	if !retained && len(b) == 0 && err != nil && o.newHeader && o.activeWire == ticket && o.activeApp != 0 && priorErrorsAbsent && (errors.Is(err, io.EOF) || errors.Is(err, os.ErrDeadlineExceeded)) {
 		end := "eof"
 		if errors.Is(err, os.ErrDeadlineExceeded) {
 			end = "deadline"
@@ -299,6 +325,21 @@ func (o *tlsInputCheckpoint) retiredInput(interrupted bool, handoff error) *tlsR
 		return nil
 	}
 	return &copy
+}
+
+func (o *tlsInputCheckpoint) initialHandshakeEOF(err error) *tlsInitialHandshakeEOF {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if err != io.EOF || o.handshakeVerified || o.closed || o.ownerErr != nil || o.deadlineChanges != 0 ||
+		o.nextApp != 0 || o.activeApp != 0 || o.appBytes != 0 || o.activeWire != 0 || o.recordSequence != 1 ||
+		o.wireNonEOFErr != nil || o.appNonEOFErr != nil || o.inputEOF == nil || !o.inputEOF.WireAtRecordHeader || o.inputEOF.OwnedApplicationRead != 0 ||
+		o.lastWireRead.Ticket == 0 || o.lastWireRead.Bytes != 0 || o.lastWireRead.Error != io.EOF.Error() || !errors.Is(o.wireErr, io.EOF) ||
+		o.inputEOF.WireRead != o.lastWireRead || o.inputEOF.Wire != checkpointPrefix(o.wireBytes, o.wire) {
+		return nil
+	}
+	return &tlsInitialHandshakeEOF{Contract: "go_tls_initial_client_hello_eof_v1", DomainID: o.sourceID, Toolchain: o.toolchain,
+		Wire: checkpointPrefix(o.wireBytes, o.wire), Read: o.lastWireRead, RecordSequence: o.recordSequence, AtRecordHeader: true,
+		HandshakeReturned: true, ApplicationReads: o.nextApp, ApplicationBytes: o.appBytes}
 }
 
 func verifyTLSRetiredInput(p *tlsRetiredInputPrefix) bool {
