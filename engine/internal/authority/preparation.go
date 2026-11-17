@@ -597,6 +597,15 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 				if checkpointErr != nil {
 					return r, checkpointErr
 				}
+				if retirer, ok := adapter.(providers.PreparationInstallationRetirer); ok {
+					retired, retireErr := retirer.RetirePreparationInstallation(bound, r, resource, selected)
+					persist, cancelPersist := context.WithTimeout(context.WithoutCancel(bound), 5*time.Second)
+					r, checkpointErr = a.checkpointPreparationInstallation(persist, r, resource, retired)
+					cancelPersist()
+					if err := errors.Join(retireErr, checkpointErr); err != nil {
+						return r, err
+					}
+				}
 			}
 			remote := resource.Kind == "android_native_process" || resource.Kind == "harmony_key_probe" || resource.Kind == "harmony_native_process" || resource.Kind == "harmony_uitest_process" || resource.Kind == "harmony_uitest_material" || resource.Kind == "harmony_editor_jobs" || resource.Kind == "harmony_main_installation" || resource.Kind == "harmony_test_installation" || resource.Kind == "harmony_main_install_source" || resource.Kind == "harmony_test_install_source"
 			if owner.sourceTermination != nil && resource.ResourceID == owner.sourceTermination.SourceResourceID {

@@ -66,6 +66,10 @@ type transparentIngress struct {
 	writeBytes             atomic.Int64
 	wire                   *vpntunnel.TCPStreamObserver
 	wireReadErrors         []error
+	wireChanged            chan struct{}
+	wireVersion            uint64
+	retirementStarted      bool
+	retirementDone         chan struct{}
 	gateway                *gatewayTCP
 
 	tlsHandshakeError          string
@@ -119,7 +123,7 @@ func transparentTarget(r *http.Request) (string, netip.AddrPort, error) {
 func newTransparentIngress(n *Netplane, l *listener, c *boundConn, protocol string, target netip.AddrPort) *transparentIngress {
 	ctx, cancel := context.WithCancel(c.sourceContext)
 	t := &transparentIngress{n: n, l: l, c: c, id: store.ID("tunnel"), protocol: protocol, original: target,
-		ctx: ctx, cancel: cancel, upstream: map[*transparentUpstreamConn]bool{}, closeDone: make(chan struct{})}
+		ctx: ctx, cancel: cancel, upstream: map[*transparentUpstreamConn]bool{}, closeDone: make(chan struct{}), retirementDone: make(chan struct{})}
 	t.transport = c.binding.Transport.Clone()
 	t.transport.Proxy = nil
 	t.transport.DialContext = t.dial
@@ -426,6 +430,7 @@ func (t *transparentIngress) close() error {
 		t.mu.Lock()
 		t.closed = true
 		t.mu.Unlock()
+		t.signalWireChanged()
 		t.cancel()
 		t.mu.Lock()
 		gateway := t.gateway
@@ -480,12 +485,17 @@ func (c *transparentSourceConn) Read(b []byte) (int, error) {
 	n, err := c.Conn.Read(b)
 	c.owner.readBytes.Add(int64(n))
 	if c.owner.wire != nil {
+		c.owner.mu.Lock()
 		c.owner.wire.Observe(b[:n], err)
 		if err != nil && err != io.EOF {
-			c.owner.mu.Lock()
 			c.owner.wireReadErrors = append(c.owner.wireReadErrors, err)
-			c.owner.mu.Unlock()
 		}
+		c.owner.wireVersion++
+		if c.owner.wireChanged != nil {
+			close(c.owner.wireChanged)
+			c.owner.wireChanged = nil
+		}
+		c.owner.mu.Unlock()
 	}
 	return n, err
 }
@@ -615,15 +625,18 @@ func (t *transparentIngress) appendGap(reason string, proof *tlsPreapplicationFa
 }
 
 func (t *transparentIngress) retire(source net.Conn, terminal string, cancelled bool) {
+	defer close(t.retirementDone)
 	defer t.c.unregisterLiveInputOwner(t)
 	if cancelled && terminal == "" {
 		terminal = "tunnel_cancelled"
 	}
 	t.mu.Lock()
+	t.retirementStarted = true
 	retirement := t.httpRetirement
 	opaque := t.protocol == "opaque" || t.opaqueLayer != ""
 	preapplicationPublished := t.tlsPreapplicationPublished
 	t.mu.Unlock()
+	t.signalWireChanged()
 	cleanEmpty := retirement != nil && retirement.cleanEmpty()
 	if cancelled && !opaque {
 		_ = t.gap("transparent_tunnel_cancelled")

@@ -423,14 +423,14 @@ func (p *Provider) ClosePreparationResourceVia(ctx context.Context, r contracts.
 	if resource.Kind != "harmony_native_process" && resource.Kind != "harmony_uitest_process" && resource.Kind != "harmony_uitest_material" && resource.Kind != "harmony_editor_jobs" && resource.Kind != "harmony_main_installation" && resource.Kind != "harmony_test_installation" && resource.Kind != "harmony_main_install_source" && resource.Kind != "harmony_test_install_source" {
 		return "", errors.New("PREPARATION_RESOURCE_CARRIER_UNSUPPORTED")
 	}
+	if resource.Kind == "harmony_main_installation" || resource.Kind == "harmony_test_installation" || resource.Kind == "harmony_main_install_source" || resource.Kind == "harmony_test_install_source" {
+		return p.closePreparationInstallationOn(ctx, r, resource, carrier)
+	}
 	if err := providers.ValidatePreparationCarrier(r, carrier); err != nil {
 		return "", err
 	}
 	if resource.Kind == "harmony_editor_jobs" {
 		return p.closeEditorJobs(ctx, r, carrier)
-	}
-	if resource.Kind == "harmony_main_installation" || resource.Kind == "harmony_test_installation" || resource.Kind == "harmony_main_install_source" || resource.Kind == "harmony_test_install_source" {
-		return p.closePreparationInstallationOn(ctx, r, resource, carrier)
 	}
 	if resource.Kind != "harmony_native_process" {
 		return p.closeUiTestBridgeResourceOn(ctx, r, resource, carrier)

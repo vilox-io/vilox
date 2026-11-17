@@ -93,8 +93,8 @@ final class AgentControlMailbox {
       }
       // A later process can report the original uncertainty, never run it again.
       if original.state == "applying", original.incarnation != incarnation {
-        try respond(request, locator: locator, source: source, state: "unknown", quiescent: false,
-          error: "IOS_AGENT_CONTROL_ORIGINAL_PROCESS_UNCONFIRMED")
+        try fail(request, locator: locator, source: source,
+          error: ViloxError.invalid("IOS_AGENT_CONTROL_ORIGINAL_PROCESS_UNCONFIRMED"))
       }
       return
     }

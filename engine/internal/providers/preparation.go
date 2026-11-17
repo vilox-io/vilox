@@ -117,6 +117,14 @@ type PreparationInstallationInspector interface {
 	InspectPreparationInstallation(context.Context, contracts.PreparationRecord, contracts.ResourceClosure, contracts.Device) (PreparationResult, error)
 }
 
+// Retire only the original installation source after Inspector's observation
+// has been checkpointed. This cannot dispatch installation or return resource
+// closure. Authority checkpoints the returned observation even on error before
+// allowing effect settlement or material removal.
+type PreparationInstallationRetirer interface {
+	RetirePreparationInstallation(context.Context, contracts.PreparationRecord, contracts.ResourceClosure, contracts.Device) (PreparationResult, error)
+}
+
 // Diagnostics are original producer bytes, never an effect receipt. Authority
 // publishes them through Evidence and checkpoints only their references before
 // allowing the exact preparation's private material to be deleted.

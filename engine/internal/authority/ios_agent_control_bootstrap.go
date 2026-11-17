@@ -114,9 +114,100 @@ func (a *Authority) readAgentControlResponse(ctx context.Context, r contracts.Pr
 	return response, nil
 }
 
-// Reconcile only a dispatched current bootstrap's original hello. This does not
-// call agentMailboxCall or any original tool dispatcher, publish ready, rewrite
-// the unknown preparation step, or release its hold before normal Agent close.
+type iosAgentOwnerReadback struct {
+	Contract         string         `json:"contract"`
+	PreparationID    string         `json:"preparationId"`
+	DeviceID         string         `json:"deviceId"`
+	ObservedAt       string         `json:"observedAt"`
+	BootstrapSHA256  string         `json:"bootstrapSha256"`
+	OwnerVerified    bool           `json:"ownerVerified"`
+	Closed           bool           `json:"closed"`
+	CloseOperationID string         `json:"closeOperationId,omitempty"`
+	ResponseSHA256   string         `json:"responseSha256,omitempty"`
+	CauseCodes       []string       `json:"causeCodes,omitempty"`
+	Diagnostic       map[string]any `json:"diagnostic,omitempty"`
+}
+
+// A matching open admission authorizes only its own close, not hello success.
+// Persist even an unsuccessful read without changing the original hello.
+func (a *Authority) readAgentBootstrapOwner(ctx context.Context, r contracts.PreparationRecord, d contracts.Device, bootstrap contracts.IOSAgentControlBootstrap, originalID string, original iosAgentOperation) error {
+	provider, ok := a.providers["ios"].(providers.IOSAgentControlOwnerProvider)
+	if !ok {
+		return errors.New("IOS_AGENT_CONTROL_OWNER_READER_REQUIRED")
+	}
+	owner, readErr := provider.ReadIOSAgentControlOwner(ctx, d, bootstrap)
+	readback := iosAgentOwnerReadback{Contract: "ios_agent_control_owner_readback_v1", PreparationID: r.PreparationID, DeviceID: r.DeviceID, ObservedAt: store.Now(), BootstrapSHA256: original.Request.BootstrapSHA256}
+	docs := []store.Doc{}
+	if readErr == nil && owner.BootstrapSHA256 != original.Request.BootstrapSHA256 {
+		readErr = errors.New("IOS_AGENT_CONTROL_OWNER_CHANGED")
+	}
+	if readErr == nil && owner.Closed {
+		id := "agent_request_" + digest.Hash([]byte(r.PreparationID+":close:"))
+		var closeOperation iosAgentOperation
+		revision, err := a.Store.GetInWorkspace(ctx, "ios_agent_control_operation", id, r.WorkspaceID, &closeOperation)
+		q := closeOperation.Request
+		response := owner.TerminalResponse
+		if err != nil {
+			readErr = err
+		} else if contracts.Validate("IOSAgentControlRequest", q) != nil || q.Method != "close" || q.RequestID != id || !reflect.DeepEqual(q.Bootstrap, bootstrap) || q.BootstrapSHA256 != original.Request.BootstrapSHA256 || q.PayloadJson != "{}" || q.PayloadSHA256 != digest.Hash([]byte("{}")) || closeOperation.ReturnApp != "" || closeOperation.HoldID != original.HoldID || response == nil || response.RequestID != q.RequestID || response.Nonce != q.Nonce || response.PayloadSHA256 != q.PayloadSHA256 || closeOperation.Response != nil && !reflect.DeepEqual(closeOperation.Response, response) {
+			readErr = errors.New("IOS_AGENT_CONTROL_OWNER_CLOSE_IDENTITY_CHANGED")
+		} else {
+			readback.CloseOperationID = id
+			readback.ResponseSHA256, readErr = agentHash(response)
+			if readErr == nil {
+				closeOperation.Response = response
+				docs = append(docs, store.Doc{Kind: "ios_agent_control_operation", ID: id, Workspace: r.WorkspaceID, Value: closeOperation, Expected: &revision})
+			}
+		}
+	}
+	if readErr != nil {
+		readback.CauseCodes = providers.FailureCodes(readErr)
+		var diagnostic interface{ IOSAgentControlReadDiagnostic() map[string]any }
+		if errors.As(readErr, &diagnostic) {
+			readback.Diagnostic = diagnostic.IOSAgentControlReadDiagnostic()
+		}
+	} else {
+		readback.OwnerVerified, readback.Closed = true, owner.Closed
+	}
+	readbackID := store.ID("agent_owner_readback")
+	docs = append(docs,
+		store.Doc{Kind: "device", ID: d.DeviceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
+			var current contracts.Device
+			if err := contracts.DecodeJSON(raw, &current); err != nil {
+				return err
+			}
+			if current.DeviceID != d.DeviceID || current.Platform != d.Platform || current.Kind != d.Kind || current.PlatformIdentityRef != d.PlatformIdentityRef || current.Epoch != d.Epoch || current.HoldID != original.HoldID || current.ActiveInputID != "" || !reflect.DeepEqual(current.IosAgentControl, d.IosAgentControl) {
+				return errors.New("IOS_AGENT_CONTROL_RESPONSE_OWNER_CHANGED")
+			}
+			return nil
+		}},
+		store.Doc{Kind: "ios_agent_control_owner", ID: r.DeviceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
+			var current iosAgentOwner
+			if contracts.DecodeJSON(raw, &current) != nil || current.PreparationID != r.PreparationID || current.SessionID != bootstrap.NetworkSessionID || current.WorkspaceID != r.WorkspaceID {
+				return errors.New("IOS_AGENT_CONTROL_OWNER_CHANGED")
+			}
+			return nil
+		}},
+		store.Doc{Kind: "ios_agent_control_operation", ID: originalID, Workspace: r.WorkspaceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
+			var current iosAgentOperation
+			if contracts.DecodeJSON(raw, &current) != nil || !reflect.DeepEqual(current, original) {
+				return errors.New("IOS_AGENT_CONTROL_ORIGINAL_OPERATION_CHANGED")
+			}
+			return nil
+		}},
+		store.Doc{Kind: "ios_agent_control_owner_readback", ID: readbackID, Workspace: r.WorkspaceID, Value: readback, CreateOnly: true},
+	)
+	if err := a.Store.Batch(context.WithoutCancel(ctx), docs, "device.agent_control_owner_read", r.PreparationID, map[string]any{"readbackId": readbackID, "readFailed": readErr != nil}); err != nil {
+		return errors.Join(readErr, err)
+	}
+	if readErr != nil {
+		return &iosAgentResponseReadError{readErr, readbackID}
+	}
+	return nil
+}
+
+// Reconcile a dispatched bootstrap's own admission only after all original
+// platform children joined. Never replay hello or upgrade its unknown step.
 func (a *Authority) reconcileIOSAgentBootstrap(ctx context.Context, r contracts.PreparationRecord, d contracts.Device) (contracts.IOSAgentControlBootstrap, error) {
 	var bootstrap contracts.IOSAgentControlBootstrap
 	raw, err := json.Marshal(r.BindingProof["iosAgentControlBootstrap"])
@@ -187,14 +278,10 @@ func (a *Authority) reconcileIOSAgentBootstrap(ctx context.Context, r contracts.
 			return bootstrap, errors.New("IOS_AGENT_CONTROL_BOOTSTRAP_TOOL_UNCONFIRMED")
 		}
 	}
-	response, err := a.readAgentControlResponse(ctx, r, d, id, &operation)
-	if err != nil {
+	if err = a.readAgentBootstrapOwner(ctx, r, d, bootstrap, id, operation); err != nil {
 		return bootstrap, err
 	}
-	if response.State != "completed" || !response.Quiescent {
-		return bootstrap, errors.New("IOS_AGENT_CONTROL_ORIGINAL_OPERATION_UNCONFIRMED")
-	}
-	// The exact original hello and platform children have settled. Reactivate
-	// this same hold only for the already-authorized close lifecycle.
+	// The actual owner and platform children are independently confirmed.
+	// Reactivate this same hold solely for the authorized close lifecycle.
 	return bootstrap, a.settleAgentControlHold(ctx, r, hold, false, true)
 }

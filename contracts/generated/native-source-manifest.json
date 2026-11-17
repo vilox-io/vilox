@@ -245,7 +245,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "eba4490ba11cce86de53f9e531d3b82b16a120a52f5722c9b0d19ad77179fddd",
+    "sourceHash": "3dc355444a6fefb2a4422957ce00d10e4be24557925f3da0bb89b4ea9be30da7",
     "files": [
       {
         "path": "device/ios/AgentApp/Agent.entitlements",
@@ -253,7 +253,7 @@
       },
       {
         "path": "device/ios/AgentApp/AgentControlMailbox.swift",
-        "sha256": "e858e1aa84403e8c5b0f9d9587a827d8d829dbc294ecf9d561be743b1312d9ac"
+        "sha256": "7f17a6cbefecab99c7f87f79266750f0e02fa540e63659cf3d10b6d792cb624c"
       },
       {
         "path": "device/ios/AgentApp/Info.plist",

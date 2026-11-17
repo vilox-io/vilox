@@ -208,67 +208,93 @@ func (p *Provider) copyAgentPrivateFile(ctx context.Context, d contracts.Device,
 	return data, nil
 }
 func (p *Provider) ReadIOSAgentControl(ctx context.Context, d contracts.Device, q contracts.IOSAgentControlRequest) (response contracts.IOSAgentControlResponse, readErr error) {
-	stage := "output_response"
+	stage := "original_operation"
 	defer func() { readErr = agentControlReadFailure(stage, readErr) }()
 	locator := agentControlLocator(q.Bootstrap.ControlPreparationID, q.RequestID)
-	data, err := p.copyAgentControlFile(ctx, d, "out-"+locator+".json")
-	if err == nil && contracts.DecodeJSON(data, &response) != nil {
-		return response, errors.New("IOS_AGENT_CONTROL_RESPONSE_INVALID")
+	// Swift durably commits the original operation response before publishing
+	// out-*.json. The publication copy is not an admission or completion source.
+	data, err := p.copyAgentControlFile(ctx, d, "op-"+locator+".json")
+	if err != nil {
+		return response, err
 	}
-	if err != nil || response.State == "pending" {
-		var pending *providers.IOSAgentControlResponsePending
-		if err != nil && !errors.As(err, &pending) {
-			return response, err
-		}
-		// The durable operation owns the exact final response. Reading it is the
-		// publication-loss path; no URL wake or native mutation is redispatched.
-		stage = "original_operation"
-		data, err = p.copyAgentControlFile(ctx, d, "op-"+locator+".json")
+	var operation struct {
+		Request     contracts.IOSAgentControlRequest   `json:"request"`
+		Fingerprint string                             `json:"fingerprint"`
+		Response    *contracts.IOSAgentControlResponse `json:"response"`
+	}
+	if contracts.DecodeJSON(data, &operation) != nil || !reflect.DeepEqual(operation.Request, q) {
+		return response, errors.New("IOS_AGENT_CONTROL_ORIGINAL_OPERATION_CHANGED")
+	}
+	fingerprint, err := IOSAgentControlSHA(q)
+	if err != nil || operation.Fingerprint != fingerprint {
+		return response, errors.New("IOS_AGENT_CONTROL_ORIGINAL_OPERATION_CHANGED")
+	}
+	if operation.Response != nil {
+		response = *operation.Response
+	} else if q.Method == "close" {
+		// Close revokes owner admission before committing the operation result.
+		// Its original matching owner terminal is the other authoritative proof.
+		stage = "original_owner"
+		data, err = p.copyAgentControlFile(ctx, d, "owner.json")
 		if err != nil {
 			return response, err
 		}
-		var operation struct {
-			Request     contracts.IOSAgentControlRequest   `json:"request"`
-			Fingerprint string                             `json:"fingerprint"`
-			Response    *contracts.IOSAgentControlResponse `json:"response"`
+		var owner struct {
+			Bootstrap        contracts.IOSAgentControlBootstrap `json:"bootstrap"`
+			Hash             string                             `json:"hash"`
+			Closed           bool                               `json:"closed"`
+			TerminalResponse *contracts.IOSAgentControlResponse `json:"terminalResponse"`
 		}
-		if contracts.DecodeJSON(data, &operation) != nil || !reflect.DeepEqual(operation.Request, q) {
-			return response, errors.New("IOS_AGENT_CONTROL_ORIGINAL_OPERATION_CHANGED")
+		if contracts.DecodeJSON(data, &owner) != nil || !reflect.DeepEqual(owner.Bootstrap, q.Bootstrap) || owner.Hash != q.BootstrapSHA256 {
+			return response, errors.New("IOS_AGENT_CONTROL_OWNER_CHANGED")
 		}
-		fingerprint, e := IOSAgentControlSHA(q)
-		if e != nil || operation.Fingerprint != fingerprint {
-			return response, errors.New("IOS_AGENT_CONTROL_ORIGINAL_OPERATION_CHANGED")
-		}
-		if operation.Response != nil {
-			response = *operation.Response
-		} else if q.Method == "close" {
-			stage = "original_owner"
-			data, err = p.copyAgentControlFile(ctx, d, "owner.json")
-			if err != nil {
-				return response, err
-			}
-			var owner struct {
-				Bootstrap        contracts.IOSAgentControlBootstrap `json:"bootstrap"`
-				Hash             string                             `json:"hash"`
-				Closed           bool                               `json:"closed"`
-				TerminalResponse *contracts.IOSAgentControlResponse `json:"terminalResponse"`
-			}
-			if contracts.DecodeJSON(data, &owner) != nil || !reflect.DeepEqual(owner.Bootstrap, q.Bootstrap) || owner.Hash != q.BootstrapSHA256 {
-				return response, errors.New("IOS_AGENT_CONTROL_OWNER_CHANGED")
-			}
-			if !owner.Closed || owner.TerminalResponse == nil {
-				return response, &providers.IOSAgentControlResponsePending{}
-			}
-			response = *owner.TerminalResponse
-		} else {
+		if !owner.Closed || owner.TerminalResponse == nil {
 			return response, &providers.IOSAgentControlResponsePending{}
 		}
+		response = *owner.TerminalResponse
+	} else {
+		return response, &providers.IOSAgentControlResponsePending{}
 	}
 	stage = "response_identity"
 	if contracts.Validate("IOSAgentControlResponse", response) != nil || response.ControlPreparationID != q.Bootstrap.ControlPreparationID || response.DeviceID != d.DeviceID || response.BootstrapSHA256 != q.BootstrapSHA256 || response.RequestID != q.RequestID || response.Nonce != q.Nonce || response.PayloadSHA256 != q.PayloadSHA256 || !reflect.DeepEqual(response.SourceIdentity.Delivery, q.Bootstrap.Delivery) || response.SourceIdentity.AppGroupID != agentAppGroup {
 		return response, errors.New("IOS_AGENT_CONTROL_RESPONSE_IDENTITY_CHANGED")
 	}
 	return response, nil
+}
+
+// Read the admission independently of hello publication. CoreDevice brackets
+// this read with physical-device identity checks just like operation reads.
+func (p *Provider) ReadIOSAgentControlOwner(ctx context.Context, d contracts.Device, bootstrap contracts.IOSAgentControlBootstrap) (result providers.IOSAgentControlOwner, readErr error) {
+	defer func() { readErr = agentControlReadFailure("original_owner", readErr) }()
+	if contracts.Validate("IOSAgentControlBootstrap", bootstrap) != nil || d.Platform != "ios" || d.Kind != "physical" || bootstrap.DeviceID != d.DeviceID || bootstrap.HardwareIdentity != d.PlatformIdentityRef {
+		return result, errors.New("IOS_AGENT_CONTROL_OWNER_CHANGED")
+	}
+	hash, err := IOSAgentControlSHA(bootstrap)
+	if err != nil {
+		return result, err
+	}
+	data, err := p.copyAgentControlFile(ctx, d, "owner.json")
+	if err != nil {
+		return result, err
+	}
+	var owner struct {
+		Bootstrap        contracts.IOSAgentControlBootstrap `json:"bootstrap"`
+		Hash             string                             `json:"hash"`
+		Closed           *bool                              `json:"closed"`
+		TerminalResponse *contracts.IOSAgentControlResponse `json:"terminalResponse"`
+	}
+	if contracts.DecodeJSON(data, &owner) != nil || !reflect.DeepEqual(owner.Bootstrap, bootstrap) || owner.Hash != hash || owner.Closed == nil {
+		return result, errors.New("IOS_AGENT_CONTROL_OWNER_CHANGED")
+	}
+	if *owner.Closed {
+		response := owner.TerminalResponse
+		if response == nil || contracts.Validate("IOSAgentControlResponse", *response) != nil || response.ControlPreparationID != bootstrap.ControlPreparationID || response.DeviceID != d.DeviceID || response.BootstrapSHA256 != hash || !reflect.DeepEqual(response.SourceIdentity.Delivery, bootstrap.Delivery) || response.SourceIdentity.AppGroupID != agentAppGroup || response.State != "completed" || !response.Quiescent {
+			return result, errors.New("IOS_AGENT_CONTROL_OWNER_TERMINAL_UNCONFIRMED")
+		}
+	} else if owner.TerminalResponse != nil {
+		return result, errors.New("IOS_AGENT_CONTROL_OWNER_TERMINAL_UNCONFIRMED")
+	}
+	return providers.IOSAgentControlOwner{BootstrapSHA256: hash, Closed: *owner.Closed, TerminalResponse: owner.TerminalResponse}, nil
 }
 
 // Bootstrap hashing is canonical across Go and Swift. Payload hashing instead
@@ -302,28 +328,12 @@ func IOSAgentControlSHA(value any) (string, error) {
 // Only a structured platform file-not-found is publication pending. Permission,
 // domain, device identity and unrecognized tool errors are returned unchanged.
 func agentControlFileAbsent(raw []byte) bool {
-	var value any
-	if json.Unmarshal(raw, &value) != nil {
-		return false
-	}
-	var inspect func(any) bool
-	inspect = func(v any) bool {
-		switch x := v.(type) {
-		case map[string]any:
-			domain, _ := x["domain"].(string)
-			code, _ := x["code"].(float64)
-			if domain == "NSPOSIXErrorDomain" && code == 2 || domain == "NSCocoaErrorDomain" && code == 260 {
-				return true
-			}
-			for _, key := range []string{"error", "underlyingError", "NSUnderlyingError", "userInfo"} {
-				if nested, ok := x[key]; ok && inspect(nested) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	return inspect(value)
+	absent := false
+	walkAgentControlNSError(raw, func(code agentControlPlatformCode) bool {
+		absent = code.Domain == "NSPOSIXErrorDomain" && code.Code == 2 || code.Domain == "NSCocoaErrorDomain" && code.Code == 260
+		return absent
+	})
+	return absent
 }
 
 func (p *Provider) CloseIOSAgentControlMaterial(ctx context.Context, r contracts.PreparationRecord, c contracts.ResourceClosure) (string, error) {

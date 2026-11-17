@@ -129,14 +129,14 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 			owners[owner.nativeConnectionID] = owner
 		}
 	}
-	for id, child := range children {
-		root := owners[id]
-		if _, err := recordingConnectOwners(root, child); err != nil {
-			return prefix, leases, err
-		}
-	}
 	for _, source := range native {
 		domain := recordingHostInputDomain{Native: source, Publications: []store.NetworkRequestPublication{}, EvidenceRefs: append([]string{}, source.EvidenceRefs...)}
+		// Native-only and pre-cut terminal domains cannot inherit a live
+		// CONNECT child. Active carriers validate the original child at the
+		// live handoff, or in the same owner's joined composite receipt.
+		if children[source.ConnectionID] != nil && (source.Current == nil || source.Terminal != nil || source.PreCarrier != nil || source.Current.emptyInputPrefix()) {
+			return prefix, leases, errors.New("NETWORK_RECORDING_CONNECT_INPUT_DOMAIN_UNRESOLVED")
+		}
 		if source.ReservationTerminal != nil {
 			if !verifyHostRecordingReservationTerminal(source, cut) || ingressPresent[source.ConnectionID] || owners[source.ConnectionID] != nil || children[source.ConnectionID] != nil {
 				return prefix, leases, errors.New("NETWORK_RECORDING_RESERVATION_TERMINAL_CHANGED")
@@ -153,72 +153,10 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 			empty := inputCheckpointPrefix{Bytes: 0, SHA256: digest.Hash(nil)}
 			domain.Cut = inputCheckpointCut{CheckpointID: cut.CheckpointID, SourceID: source.ConnectionID, Observed: empty, Sent: empty}
 		} else if source.Current != nil && source.Terminal == nil {
-			owner := owners[source.ConnectionID]
-			closed := false
-			if owner != nil {
-				_, _, closed = owner.liveInputOwners()
-			}
-			if owner == nil || closed {
-				sequence, readErr := n.DB.Seq(ctx)
-				if readErr != nil {
-					return prefix, leases, readErr
-				}
-				through, parseErr := strconv.ParseInt(sequence, 10, 64)
-				if parseErr != nil {
-					return prefix, leases, parseErr
-				}
-				var refs []string
-				domain.HeldFailedDial, refs, err = n.recordingHeldFailedDial(ctx, s.WorkspaceID, binding, source, inputCheckpointCut{CheckpointID: cut.CheckpointID}, through)
-				if err != nil {
-					return prefix, leases, err
-				}
-				if domain.HeldFailedDial == nil {
-					if err = n.prepareRecordingRetiredHost(ctx, s, binding, cut, &domain, through); err != nil {
-						return prefix, leases, err
-					}
-					if domain.RetiredHost == nil {
-						return prefix, leases, errors.New("NETWORK_RECORDING_LIVE_INPUT_OWNER_MISSING")
-					}
-				} else {
-					domain.Cut = domain.HeldFailedDial.Cut
-					domain.EvidenceRefs = append(domain.EvidenceRefs, refs...)
-				}
-			} else {
-				if owner.wire == nil || source.Current.ObservedOffset > math.MaxInt64 {
-					return prefix, leases, errors.New("NETWORK_RECORDING_LIVE_INPUT_OWNER_MISSING")
-				}
-				observed := inputCheckpointPrefix{Bytes: int64(source.Current.ObservedOffset), SHA256: source.Current.ObservedSHA256}
-				sent := inputCheckpointPrefix{Bytes: int64(source.Current.SendCompletedOffset), SHA256: source.Current.SendCompletedSHA256}
-				wire, waitErr := owner.wire.AwaitReadPrefix(ctx, sent.Bytes, sent.SHA256)
-				if waitErr != nil {
-					var ended *vpntunnel.TCPInputCheckpointSourceEndedError
-					if owner.parentTunnelID != "" || !errors.As(waitErr, &ended) || ended.LocalClosed || wire.ReadBytes != sent.Bytes || wire.ReadSHA256 != sent.SHA256 {
-						return prefix, leases, waitErr
-					}
-				}
-				wireReadErrors, wireErr := recordingHostWireReadErrors(owner, wire)
-				if wireErr != nil {
-					return prefix, leases, errors.Join(waitErr, wireErr)
-				}
-				domain.WireReadError = wire.ReadError
-				domain.HTTP1ReadInterruptWireErrors = int64(len(wireReadErrors))
-				domain.Cut = inputCheckpointCut{CheckpointID: cut.CheckpointID, SourceID: owner.id, Observed: observed, Sent: sent,
-					HostWire: inputCheckpointPrefix{Bytes: wire.ReadBytes, SHA256: wire.ReadSHA256}}
-				if child := children[source.ConnectionID]; child != nil {
-					input, checkpointErr := prepareRecordingConnectPrefix(ctx, owner, child, &domain, wireReadErrors)
-					leases = append(leases, input)
-					if checkpointErr != nil {
-						return prefix, leases, checkpointErr
-					}
-				} else {
-					facts, lease, checkpointErr := owner.recordingInputCheckpoint(ctx, domain.Cut)
-					leases = append(leases, recordingHostInputLease{owner: owner, cut: domain.Cut, lease: lease, facts: facts, wireReadErrors: wireReadErrors})
-					if checkpointErr != nil {
-						return prefix, leases, checkpointErr
-					}
-					domain.Live = &facts
-					domain.Publications, err = awaitInputCheckpointPublications(ctx, facts)
-				}
+			var input *recordingHostInputLease
+			domain, input, err = n.prepareRecordingCurrentSource(ctx, s, binding, cut, domain, owners[source.ConnectionID], children[source.ConnectionID])
+			if input != nil {
+				leases = append(leases, *input)
 			}
 		} else {
 			err = n.prepareRecordingTerminalDomain(ctx, s, binding, &domain, cut)

@@ -21,7 +21,7 @@ var installRejection = regexp.MustCompile(`^Failure \[(INSTALL_FAILED_[A-Z0-9_]+
 // to skip closing the recorded session. Truncated or interrupted output cannot
 // establish even this narrower fact.
 func installCommitFailure(out []byte, err error) (providers.PreparationResult, error) {
-	result := providers.PreparationResult{}
+	result := providers.PreparationResult{Binding: map[string]any{"installCommitDiagnostic": installCommitDiagnostic(out, err)}}
 	code := "ANDROID_INSTALL_SESSION_COMMIT_UNCONFIRMED"
 	raw := strings.TrimSpace(string(out))
 	complete := err == nil
@@ -35,7 +35,7 @@ func installCommitFailure(out []byte, err error) (providers.PreparationResult, e
 	}
 	if match := installRejection.FindStringSubmatch(raw); complete && len(match) == 2 {
 		code = "ANDROID_" + match[1]
-		result.Binding = map[string]any{"installCommitFailure": match[1]}
+		result.Binding["installCommitFailure"] = match[1]
 	}
 	return result, &providers.PrepareError{Code: code, Cause: err}
 }
@@ -211,32 +211,38 @@ func (p *Provider) finalInstallSessionOnCurrentCarrier(ctx context.Context, r co
 // Pin the recorded hardware/boot/user on both sides of the exact session read;
 // this carrier never gains authority to mutate or resume the old transaction.
 func (p *Provider) readFinalInstallSession(ctx context.Context, device contracts.Device, boot, user, session string) (string, error) {
+	dump, _, err := p.readInstallSessions(ctx, device, boot, user, session)
+	if err != nil {
+		return "", err
+	}
+	return finalizedInstallSession(string(dump), session)
+}
+
+// The observation remains bound to the recorded hardware, boot and user even
+// when the requested session is absent or its platform output is unrecognized.
+func (p *Provider) readInstallSessions(ctx context.Context, device contracts.Device, boot, user, session string) ([]byte, *lifecycleTransport, error) {
 	if id, err := strconv.ParseUint(session, 10, 32); err != nil || id == 0 || strconv.FormatUint(id, 10) != session {
-		return "", errors.New("ANDROID_INSTALL_SESSION_RECEIPT_REQUIRED")
+		return nil, nil, errors.New("ANDROID_INSTALL_SESSION_RECEIPT_REQUIRED")
 	}
 	if id, err := strconv.ParseUint(user, 10, 32); err != nil || strconv.FormatUint(id, 10) != user || !bootUUID.MatchString(boot) {
-		return "", errors.New("APP_INSTALL_TRANSACTION_BINDING_INVALID")
+		return nil, nil, errors.New("APP_INSTALL_TRANSACTION_BINDING_INVALID")
 	}
 	transport, err := p.pinTransport(ctx, device, boot)
 	if err != nil {
-		return "", err
+		return nil, nil, err
 	}
 	if current, err := p.currentUser(ctx, transport); err != nil || current != user {
-		return "", errors.New("APP_INSTALL_TRANSACTION_USER_CHANGED")
+		return nil, nil, errors.New("APP_INSTALL_TRANSACTION_USER_CHANGED")
 	}
 	dump, err := transport.shell(ctx, []string{"dumpsys", "package", "installs"})
 	if err != nil {
-		return "", err
-	}
-	proof, err := finalizedInstallSession(string(dump), session)
-	if err != nil {
-		return "", err
+		return nil, nil, err
 	}
 	if err := transport.verify(ctx); err != nil {
-		return "", err
+		return nil, nil, err
 	}
 	if current, err := p.currentUser(ctx, transport); err != nil || current != user {
-		return "", errors.New("APP_INSTALL_TRANSACTION_USER_CHANGED")
+		return nil, nil, errors.New("APP_INSTALL_TRANSACTION_USER_CHANGED")
 	}
-	return proof, nil
+	return dump, transport, nil
 }
