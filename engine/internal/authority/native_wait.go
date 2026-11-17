@@ -596,6 +596,13 @@ func (a *Authority) WaitNative(ctx context.Context, workspace, hold, attempt str
 	if err != nil {
 		return result, err
 	}
+	// A condition consumes selector dependencies and its requested property,
+	// not input stability or hit-point facts. Snapshot queries retain their
+	// complete capture plan.
+	if !policy.snapshot {
+		policy.capture.Fields = append([]string(nil), policy.readFields...)
+		policy.fields = append([]string(nil), policy.readFields...)
+	}
 	policy.capture.Keyboard = condition == "keyboardVisible"
 	observation, err := scope.waitCapture(bounded, false, policy, func(obs contracts.Observation) (string, bool, error) {
 		matched, err := NativeCondition(obs, request)

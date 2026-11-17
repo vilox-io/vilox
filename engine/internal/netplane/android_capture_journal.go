@@ -457,19 +457,10 @@ func nativeNaturalTCPRetirement(e vpntunnel.Event) bool {
 		e.Relay.Cancelled || e.Relay.RetirementReason != "none" {
 		return false
 	}
-	for _, direction := range []struct {
-		facts vpntunnel.TCPRelayDirectionFacts
-		name  string
-	}{
-		{e.Relay.DeviceToCarrier, "device_to_carrier"}, {e.Relay.CarrierToDevice, "carrier_to_device"},
-	} {
-		f := direction.facts
-		if f.Direction != direction.name || f.Bytes < 0 || !f.CopyCompletionBeforeRetirement || !f.EOF || f.CopyError != "" ||
-			!f.ShutdownAttempted || f.ShutdownError != "" || f.ShutdownDisposition != "completed" {
-			return false
-		}
-	}
-	return e.Relay.DeviceToCarrier.Bytes == e.ClientStream.ReadBytes
+	// The producer normalizes ENOTCONN only after both original copies reached
+	// EOF and joined. Keep its peer_already_closed outcome and original error;
+	// this proves a directional frontier, never a remote ACK or HTTP success.
+	return nativeTCPRetirementComplete(e.Relay) && e.Relay.DeviceToCarrier.Bytes == e.ClientStream.ReadBytes
 }
 
 type nativeTCPRetirementEvidence struct {

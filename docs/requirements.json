@@ -2867,16 +2867,16 @@
     "M2-05"
   ],
   "delivery": {
-    "updatedAt": "2026-11-17T09:04:50.145008+00:00",
+    "updatedAt": "2026-11-17T09:50:38.487031+00:00",
     "designRevision": "v3-consolidated-on-v2",
     "branch": "main",
     "head": "c5270337fcfd4f22d6ffbddad49875fa76103328",
     "main": "c5270337fcfd4f22d6ffbddad49875fa76103328",
-    "mode": "Engine已恢复；磁盘清理完成；通用TLS/H1与journal-loss修复已父审、完整签名构建通过，待安装实测；整体未完成",
+    "mode": "统一修复已提交、签名构建及安装启动；Mac20已启用；vivo21检查通过2视觉未确认，iOS启动输入待收尾，整体未完成",
     "overall": "in_progress",
-    "next": "正常退出旧Mac19有损source并更新已构建产品；先跑原iOS三例和vivo原108故障项，收敛后一次最终全量。",
+    "next": "收尾当前iOS原输入并按实际诊断修启动链路；iPhone完成本次系统UI自动化确认后重新正式接入；收敛后一次最终全量。",
     "scope": [
-      "G63同版本Engine已在用户授权下仅正常退出一次，并通过正式recover恢复运行，当前PID18286、持久化可用。磁盘清理43.38GiB，仅删除过时产品副本和一次性编译缓存，当前产品、原生准备引用包、源码、报告及签名材料保留；后续不保留逐轮完整副本。vivo原108导航修复已实际推进到网络检查：run_f2cef470a2db2bd0d33034cd5cc9e532为8checks pass/15not_run、14inputs settled_ok、6必需cleanup closed、network.close=true，body为SEARCH_WINDOW_INCOMPLETE，不能计业务通过。TLS/H1中断归属与Mac journal loss资源退役两处通用修复已分别实施并经主线程复核，current-delivery完整签名构建通过、尚未安装实测；原Mac19有损source退出仍待处理，原iOS中断结果不改写。六端/无线/原70/最终全量及整体均未完成。"
+      "统一修复已本地提交d5a43bb并完成签名生产构建f50db948；旧Mac19配置经用户明确授权移除，扩展正常停用，原source以独立退出证明退役，原loss不改写。正式stop/install/start已成功，当前payload install_02ce30aca78805c598d488f6fab30a3f，Mac20系统注册enabled且无待审批。iOS模拟器旧执行会话经正式reset释放原hold并建立新会话。vivo原108 run_de54f35cad1d1fb9e5d707c16c7a5ca3完整执行：21checks pass、2原广告标视觉项unverified、19inputs settled_ok、6必需cleanup closed、network.close true；不计业务通过。iOS原三例首例卡在启动skip native tap，已停止后续派发，原输入不重放，结果待收尾。iPhone已检测到USB、Agent安装成功，本次XCTest在启用UI自动化时超时；失败preparation已正常关闭且原诊断归档。鸿蒙真机两条账号网络补跑2/2通过。六端、无线、原70和最终全量及整体仍未完成；新typed journal-loss路径尚无当前故障注入运行证据。"
     ],
     "historicalMatrix": [
       {
@@ -2946,7 +2946,7 @@
       "iPhone新VPN已恢复为本goal必需，profiles/signing材料齐备且G42完整签名产物已父审；旧source及current包更新待执行，不沿用早期延期描述。"
     ],
     "completeRule": "只有固定目标原断言/负例行为有真实封存证据并完成精确父审，才声明相应有界范围闭合；最终资源、附加工作流及交付结论各依其收据，不由480格外推无限产品完成。",
-    "snapshotNote": "G63同版本Engine已正式recover，PID18286；当前统一修复源码已主线程审查，完整签名构建已通过，未安装与实测。",
+    "snapshotNote": "当前完整统一包已安装并运行，Mac20已启用；安装事实和运行结果分别记录，业务与整体未完成。",
     "localDeliverySigning": {
       "identity": "Apple Development: yang weng (4ATYX43L6N)",
       "productIdentifier": "dev.vilox.studio",
@@ -3134,8 +3134,8 @@
     }
   },
   "currentAcceptance": {
-    "state": "runtime_recovered_unified_capture_repairs_building_goal_false",
-    "updatedAt": "2026-11-17T09:15:12.158088+00:00",
+    "state": "unified_repairs_installed_mac20_enabled_vivo_visual_unverified_ios_startup_blocked",
+    "updatedAt": "2026-11-17T09:50:38.487031+00:00",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,
     "currentNonphysicalDeliveryAccepted": false,
@@ -3264,33 +3264,33 @@
       }
     },
     "auditRoot": ".checks/lab-closeout",
-    "acceptanceScope": "G63同版本Engine已在用户授权下仅正常退出一次，并通过正式recover恢复运行，当前PID18286、持久化可用。磁盘清理43.38GiB，仅删除过时产品副本和一次性编译缓存，当前产品、原生准备引用包、源码、报告及签名材料保留；后续不保留逐轮完整副本。vivo原108导航修复已实际推进到网络检查：run_f2cef470a2db2bd0d33034cd5cc9e532为8checks pass/15not_run、14inputs settled_ok、6必需cleanup closed、network.close=true，body为SEARCH_WINDOW_INCOMPLETE，不能计业务通过。TLS/H1中断归属与Mac journal loss资源退役两处通用修复已分别实施并经主线程复核，current-delivery完整签名构建通过、尚未安装实测；原Mac19有损source退出仍待处理，原iOS中断结果不改写。六端/无线/原70/最终全量及整体均未完成。",
-    "wholeProductClaimBoundary": "G63同版本Engine已在用户授权下仅正常退出一次，并通过正式recover恢复运行，当前PID18286、持久化可用。磁盘清理43.38GiB，仅删除过时产品副本和一次性编译缓存，当前产品、原生准备引用包、源码、报告及签名材料保留；后续不保留逐轮完整副本。vivo原108导航修复已实际推进到网络检查：run_f2cef470a2db2bd0d33034cd5cc9e532为8checks pass/15not_run、14inputs settled_ok、6必需cleanup closed、network.close=true，body为SEARCH_WINDOW_INCOMPLETE，不能计业务通过。TLS/H1中断归属与Mac journal loss资源退役两处通用修复已分别实施并经主线程复核，current-delivery完整签名构建通过、尚未安装实测；原Mac19有损source退出仍待处理，原iOS中断结果不改写。六端/无线/原70/最终全量及整体均未完成。",
+    "acceptanceScope": "统一修复已本地提交d5a43bb并完成签名生产构建f50db948；旧Mac19配置经用户明确授权移除，扩展正常停用，原source以独立退出证明退役，原loss不改写。正式stop/install/start已成功，当前payload install_02ce30aca78805c598d488f6fab30a3f，Mac20系统注册enabled且无待审批。iOS模拟器旧执行会话经正式reset释放原hold并建立新会话。vivo原108 run_de54f35cad1d1fb9e5d707c16c7a5ca3完整执行：21checks pass、2原广告标视觉项unverified、19inputs settled_ok、6必需cleanup closed、network.close true；不计业务通过。iOS原三例首例卡在启动skip native tap，已停止后续派发，原输入不重放，结果待收尾。iPhone已检测到USB、Agent安装成功，本次XCTest在启用UI自动化时超时；失败preparation已正常关闭且原诊断归档。鸿蒙真机两条账号网络补跑2/2通过。六端、无线、原70和最终全量及整体仍未完成；新typed journal-loss路径尚无当前故障注入运行证据。",
+    "wholeProductClaimBoundary": "统一修复已本地提交d5a43bb并完成签名生产构建f50db948；旧Mac19配置经用户明确授权移除，扩展正常停用，原source以独立退出证明退役，原loss不改写。正式stop/install/start已成功，当前payload install_02ce30aca78805c598d488f6fab30a3f，Mac20系统注册enabled且无待审批。iOS模拟器旧执行会话经正式reset释放原hold并建立新会话。vivo原108 run_de54f35cad1d1fb9e5d707c16c7a5ca3完整执行：21checks pass、2原广告标视觉项unverified、19inputs settled_ok、6必需cleanup closed、network.close true；不计业务通过。iOS原三例首例卡在启动skip native tap，已停止后续派发，原输入不重放，结果待收尾。iPhone已检测到USB、Agent安装成功，本次XCTest在启用UI自动化时超时；失败preparation已正常关闭且原诊断归档。鸿蒙真机两条账号网络补跑2/2通过。六端、无线、原70和最终全量及整体仍未完成；新typed journal-loss路径尚无当前故障注入运行证据。",
     "latestInstalledCandidate": {
-      "runtimeId": "runtime_812423b7fbc839f1b1ce1c4e67c8210e",
+      "runtimeId": "runtime_11aba4cacc2abed2a6a066e6be947df6",
       "storeId": "store_b530fa308d94b2ea08d714c137c29ffd",
       "stateRoot": "/Users/aeatho/Library/Application Support/dev.vilox.studio",
       "socket": "/tmp/dev.vilox.runtime-503/60b058016dcaffec.sock",
       "operatorSocket": "/tmp/dev.vilox.runtime-503/60b058016dcaffec.sock.operator",
-      "pid": 18286,
-      "startedAt": "2026-11-17T08:21:05.245635Z",
+      "pid": 81834,
+      "startedAt": "2026-11-17T09:28:58.299527Z",
       "protocolVersion": "2.0.0",
       "schemaHash": "c64fd796c1ad79227afc742bf28fa0bbf7a6e1e37b506be2fc43a5e66951d6f6",
-      "payloadId": "install_40ad58834b29d0a7697d0252724b4081",
+      "payloadId": "install_02ce30aca78805c598d488f6fab30a3f",
       "phase": "ready",
       "webURL": "http://127.0.0.1:54243",
-      "buildId": "e7820c343d984f3380c8329c5cc40d3f",
-      "sourceTreeSha256": "5f9d26ad9c13a5787338baf84196b43ed98bb2de2c84ca541eec0cd1dcf0ce8a",
-      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/runtime/build-receipt.json",
-      "productInstallReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/product-install.result.json",
-      "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/disk-recovery-exact-runtime.stdout.json",
-      "sourceParentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G62-retired-input-audit/parent-review.json",
+      "buildId": "f50db948e2cf4dd8b8f3d067aba9bf27",
+      "sourceTreeSha256": "e7488599871fc131bfe32aa67a97974b1068fc7ae24e7af59edfc5f20b35779c",
+      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/runtime/build-receipt.json",
+      "productInstallReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/install.result.json",
+      "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/engine-start.stdout.json",
+      "sourceParentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/parent-source-review.md",
       "studio": {
-        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/studio/build-receipt.json",
-        "installedReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/product-install.result.json"
+        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/studio/build-receipt.json",
+        "installedReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/install.stdout.json"
       },
-      "boundary": "G63同版本Engine已在用户授权下仅正常退出一次，并通过正式recover恢复运行，当前PID18286、持久化可用。磁盘清理43.38GiB，仅删除过时产品副本和一次性编译缓存，当前产品、原生准备引用包、源码、报告及签名材料保留；后续不保留逐轮完整副本。vivo原108导航修复已实际推进到网络检查：run_f2cef470a2db2bd0d33034cd5cc9e532为8checks pass/15not_run、14inputs settled_ok、6必需cleanup closed、network.close=true，body为SEARCH_WINDOW_INCOMPLETE，不能计业务通过。TLS/H1中断归属与Mac journal loss资源退役两处通用修复已分别实施并经主线程复核，current-delivery完整签名构建通过、尚未安装实测；原Mac19有损source退出仍待处理，原iOS中断结果不改写。六端/无线/原70/最终全量及整体均未完成。",
-      "durabilityState": "recovered_same_payload_writable"
+      "boundary": "统一修复已本地提交d5a43bb并完成签名生产构建f50db948；旧Mac19配置经用户明确授权移除，扩展正常停用，原source以独立退出证明退役，原loss不改写。正式stop/install/start已成功，当前payload install_02ce30aca78805c598d488f6fab30a3f，Mac20系统注册enabled且无待审批。iOS模拟器旧执行会话经正式reset释放原hold并建立新会话。vivo原108 run_de54f35cad1d1fb9e5d707c16c7a5ca3完整执行：21checks pass、2原广告标视觉项unverified、19inputs settled_ok、6必需cleanup closed、network.close true；不计业务通过。iOS原三例首例卡在启动skip native tap，已停止后续派发，原输入不重放，结果待收尾。iPhone已检测到USB、Agent安装成功，本次XCTest在启用UI自动化时超时；失败preparation已正常关闭且原诊断归档。鸿蒙真机两条账号网络补跑2/2通过。六端、无线、原70和最终全量及整体仍未完成；新typed journal-loss路径尚无当前故障注入运行证据。",
+      "durabilityState": "writable"
     },
     "runtimeFactsReadFromSavedReceiptsOnly": true,
     "workflowAcceptance": {
@@ -4051,7 +4051,7 @@
       "historicalSnapshotOnly": true,
       "currentStateBoundary": "原时点事实，仅追溯；现行安装和设备阻断见currentR26Followup。"
     },
-    "currentGoalScopeClosureBoundary": "G63同版本Engine已在用户授权下仅正常退出一次，并通过正式recover恢复运行，当前PID18286、持久化可用。磁盘清理43.38GiB，仅删除过时产品副本和一次性编译缓存，当前产品、原生准备引用包、源码、报告及签名材料保留；后续不保留逐轮完整副本。vivo原108导航修复已实际推进到网络检查：run_f2cef470a2db2bd0d33034cd5cc9e532为8checks pass/15not_run、14inputs settled_ok、6必需cleanup closed、network.close=true，body为SEARCH_WINDOW_INCOMPLETE，不能计业务通过。TLS/H1中断归属与Mac journal loss资源退役两处通用修复已分别实施并经主线程复核，current-delivery完整签名构建通过、尚未安装实测；原Mac19有损source退出仍待处理，原iOS中断结果不改写。六端/无线/原70/最终全量及整体均未完成。",
+    "currentGoalScopeClosureBoundary": "统一修复已本地提交d5a43bb并完成签名生产构建f50db948；旧Mac19配置经用户明确授权移除，扩展正常停用，原source以独立退出证明退役，原loss不改写。正式stop/install/start已成功，当前payload install_02ce30aca78805c598d488f6fab30a3f，Mac20系统注册enabled且无待审批。iOS模拟器旧执行会话经正式reset释放原hold并建立新会话。vivo原108 run_de54f35cad1d1fb9e5d707c16c7a5ca3完整执行：21checks pass、2原广告标视觉项unverified、19inputs settled_ok、6必需cleanup closed、network.close true；不计业务通过。iOS原三例首例卡在启动skip native tap，已停止后续派发，原输入不重放，结果待收尾。iPhone已检测到USB、Agent安装成功，本次XCTest在启用UI自动化时超时；失败preparation已正常关闭且原诊断归档。鸿蒙真机两条账号网络补跑2/2通过。六端、无线、原70和最终全量及整体仍未完成；新typed journal-loss路径尚无当前故障注入运行证据。",
     "historicalAwaitingRunReconciliation": {
       "boundary": "原历史资源审计快照：历史未知/失败仍保留原记录，当前没有因此占用设备的hold、activeInput或fence。",
       "review": ".checks/lab-closeout/final-resources-public-parent-review.json"
@@ -14755,7 +14755,7 @@
       ]
     },
     "g63CurrentProgress": {
-      "state": "runtime_recovered_vivo_navigation_runtime_confirmed_capture_candidate_building",
+      "state": "unified_repairs_installed_mac20_enabled_targeted_runtime_results_pending",
       "sourceCommit": "c5270337fcfd4f22d6ffbddad49875fa76103328",
       "iosRunId": "run_7a1d344310c0a47186ea6dada8d90ae2",
       "iosState": "host_interrupted",
@@ -14769,20 +14769,21 @@
       "allGoalAccepted": false,
       "signalCount": 1,
       "runtimeRecoveryReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/disk-recovery-exact-runtime.stdout.json",
-      "latestVivoRunId": "run_f2cef470a2db2bd0d33034cd5cc9e532",
+      "latestVivoRunId": "run_de54f35cad1d1fb9e5d707c16c7a5ca3",
       "latestVivoResult": {
-        "checksPassed": 8,
-        "checksNotRun": 15,
-        "settledInputs": 14,
+        "checksPassed": 21,
+        "checksUnverified": 2,
+        "settledInputs": 19,
         "requiredCleanupClosed": 6,
         "networkClosed": true,
-        "error": "BILIBILI_BUSINESS_SEARCH_WINDOW_INCOMPLETE",
-        "accepted": false
+        "authorFailures": [],
+        "accepted": false,
+        "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/vivo-current-parent-review.json"
       },
       "unifiedCandidate": {
         "directory": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery",
         "sourceParentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/parent-source-review.md",
-        "state": "signed_build_passed_waiting_old_mac_configuration_removal_authorization",
+        "state": "installed_mac20_enabled_runtime_acceptance_in_progress",
         "legacySourceRetrofit": false,
         "buildResults": {
           "plugin": {
@@ -14794,7 +14795,12 @@
             "seconds": 47.28
           }
         },
-        "sourceCommit": "d5a43bb"
+        "sourceCommit": "d5a43bb",
+        "installationReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/install.stdout.json",
+        "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/engine-start.stdout.json",
+        "nativeActivationReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/new-provider-activation-status.stdout.json",
+        "oldResourcesReadback": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/old-resource-closure-readback.json",
+        "journalLossNewBranchRuntimeAccepted": false
       },
       "harmonyTargetedBeforeUpdate": {
         "runId": "run_0e0194518b0b46e55deeac14b6eef971",
@@ -14806,8 +14812,88 @@
         "routesClosed": true,
         "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-targeted-parent-review.json",
         "scope": "已安装G63上的鸿蒙真机Lab basic/premium两条HTTP账号网络失败项；不外推HTTPS信任、Mock、无线、新候选或六端完整验收"
+      },
+      "iosCurrentRun": {
+        "runId": "run_faa5d55d42f1924d99d4bdbf2690a200",
+        "state": "sealed_undetermined_startup_hidden_wait_timeout",
+        "previousRunId": "run_4c1181d948ef5946c807ad9d803390a6",
+        "previousFailure": "NATIVE_TARGET_CHANGED_before_effect_then_skip_still_visible",
+        "authorNavigation": "await startup countdown hidden, then verify unique supported search state; no retap or error swallow",
+        "currentFailure": "OBSERVATION_WAIT_TIMEOUT",
+        "captureAndNetworkClosed": true,
+        "originalInputReplayed": false,
+        "runtimeSourceChanged": false,
+        "retainedCaptureNotAllTransientSamples": true
+      },
+      "iphoneCurrent": {
+        "state": "usb_control_connected_readiness4_pass_capture_blocked_by_prior_source",
+        "preparationId": "prepare_673cd0e367ed8ff7a151c70affe6b159",
+        "runId": "run_e388b416cc1051f8b2a960abba6d3725",
+        "casesPassed": 4,
+        "checksPassed": 16,
+        "settledInputs": 36,
+        "requiredCleanupClosed": 20,
+        "serviceRoutesClosed": true,
+        "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/iphone-readiness4-parent-review.json",
+        "captureOpenFailure": "IOS_AGENT_CONTROL_ORIGINAL_SOURCE_STILL_OWNED",
+        "originalCaptureCloseFailure": "NETWORK_CAPTURE_CONTROL_SOURCE_IDENTITY_CHANGED",
+        "originalSourceId": "ios_packet_capture_1b14a331c0c0fa9286d3abc4200431e8",
+        "originalSourceControlOwnerMissing": true,
+        "legacyAdaptationAdded": false,
+        "captureAccepted": false,
+        "originalStartupDiagnosticEvidence": "ev_6a294233a77c76781231ee9cf693d480"
+      },
+      "androidSimulatorCurrent": {
+        "state": "sealed_cancelled_after_three_pass_one_undetermined",
+        "runId": "run_9702503ed7e6ffdb8a2d04fbe07545a8",
+        "preparationId": "prepare_a3176339a13f5f8d045c5c86e1f3749f",
+        "currentDeliveryArtifact": true,
+        "earlierOlderApkAttemptRejectedForDowngrade": true,
+        "earlierPreparationResourcesClosed": true,
+        "casesPassed": 3,
+        "casesUndetermined": 1,
+        "casesNotStarted": 4,
+        "checksPassed": 24,
+        "checksUnverified": 1,
+        "checksNotRun": 4,
+        "settledInputs": 76,
+        "sealedReportCleanupUnresolved": true,
+        "liveResourcesSubsequentlyClosed": true,
+        "manualNetworkClosed": true,
+        "liveClosureReadback": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/android-canonical-live-closure-readback.json",
+        "normalSessionReset": true,
+        "phoneOrSimulatorReboot": false,
+        "rootCause": "原条件读取timeout后正式drain/resume；同期间枚举runtime-kind不可确认使presence=unknown，被误报为preparation变化，未证原capture identity改变",
+        "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/android-network8-actual-parent-review.json"
+      },
+      "harmonyCurrentPreparation": {
+        "preparationId": "prepare_d1cb0d17c8875e1d3e96406642cd3925",
+        "state": "original_install_outcome_unconfirmed",
+        "failure": "HARMONY_INSTALL_SOURCE_REMOTE_EXIT_UNCONFIRMED",
+        "normalCloseFailure": "HARMONY_CURRENT_CARRIER_UNCONFIRMED",
+        "installReplayed": false
+      },
+      "latestVivoOriginal43": {
+        "runId": "run_a88e59c0e6dbff05eda69fbab1621682",
+        "state": "sealed_cancelled_after_shared_recording_gap",
+        "attemptsExecuted": 2,
+        "checksPassed": 30,
+        "checksNotRun": 32,
+        "settledInputs": 13,
+        "requiredCleanupClosed": 12,
+        "networkClosed": true,
+        "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/vivo-original43-actual-parent-review.json",
+        "cause": "原TLS空应用请求域遇到双EOF/peer_already_closed，当前native自然终态及消费者协议域未接通；已停止后续派发，修复中",
+        "accepted": false
+      },
+      "pureConditionWaitRepair": {
+        "state": "source_parent_reviewed_not_yet_packaged_or_runtime_accepted",
+        "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/pure-condition-wait-parent-review.md",
+        "noTimeoutOrAssertionChanges": true,
+        "actionAndCollectPlansUnchanged": true,
+        "originalNativeDiagnostic": "ev_7e3d55ba72a1010db284d9feb23add4e"
       }
     }
   },
-  "updatedAt": "2026-11-17T09:15:12.158088+00:00"
+  "updatedAt": "2026-11-17T10:33:01.592314+00:00"
 }

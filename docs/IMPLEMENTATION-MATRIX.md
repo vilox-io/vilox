@@ -8,15 +8,15 @@
 
 in_progress
 
-Engine已恢复；磁盘清理完成；通用TLS/H1与journal-loss修复已父审、完整签名构建通过，待安装实测；整体未完成
+统一修复已提交、签名构建及安装启动；Mac20已启用；vivo21检查通过2视觉未确认，iOS启动输入待收尾，整体未完成
 
-源码接续基线：分支 main，快照 c5270337fcfd4f22d6ffbddad49875fa76103328；main c5270337fcfd4f22d6ffbddad49875fa76103328。更新时间 2026-11-17T09:04:50.145008+00:00。G63同版本Engine已正式recover，PID18286；当前统一修复源码已主线程审查，完整签名构建已通过，未安装与实测。
+源码接续基线：分支 main，快照 c5270337fcfd4f22d6ffbddad49875fa76103328；main c5270337fcfd4f22d6ffbddad49875fa76103328。更新时间 2026-11-17T09:50:38.487031+00:00。当前完整统一包已安装并运行，Mac20已启用；安装事实和运行结果分别记录，业务与整体未完成。
 
 设计修订沿用现有 v2 工程；下列任务是收口与验收，不是新开一个 v3 产品。
 
 ### 当前边界
 
-- G63同版本Engine已在用户授权下仅正常退出一次，并通过正式recover恢复运行，当前PID18286、持久化可用。磁盘清理43.38GiB，仅删除过时产品副本和一次性编译缓存，当前产品、原生准备引用包、源码、报告及签名材料保留；后续不保留逐轮完整副本。vivo原108导航修复已实际推进到网络检查：run_f2cef470a2db2bd0d33034cd5cc9e532为8checks pass/15not_run、14inputs settled_ok、6必需cleanup closed、network.close=true，body为SEARCH_WINDOW_INCOMPLETE，不能计业务通过。TLS/H1中断归属与Mac journal loss资源退役两处通用修复已分别实施并经主线程复核，current-delivery完整签名构建通过、尚未安装实测；原Mac19有损source退出仍待处理，原iOS中断结果不改写。六端/无线/原70/最终全量及整体均未完成。
+- 统一修复已本地提交d5a43bb并完成签名生产构建f50db948；旧Mac19配置经用户明确授权移除，扩展正常停用，原source以独立退出证明退役，原loss不改写。正式stop/install/start已成功，当前payload install_02ce30aca78805c598d488f6fab30a3f，Mac20系统注册enabled且无待审批。iOS模拟器旧执行会话经正式reset释放原hold并建立新会话。vivo原108 run_de54f35cad1d1fb9e5d707c16c7a5ca3完整执行：21checks pass、2原广告标视觉项unverified、19inputs settled_ok、6必需cleanup closed、network.close true；不计业务通过。iOS原三例首例卡在启动skip native tap，已停止后续派发，原输入不重放，结果待收尾。iPhone已检测到USB、Agent安装成功，本次XCTest在启用UI自动化时超时；失败preparation已正常关闭且原诊断归档。鸿蒙真机两条账号网络补跑2/2通过。六端、无线、原70和最终全量及整体仍未完成；新typed journal-loss路径尚无当前故障注入运行证据。
 
 ### 当前 Lab 迁移验收
 
@@ -69,9 +69,9 @@ G41当前为定向验收，详见g41CurrentProgress；下表保留此前迁移�
 
 工作流复核记录：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)。
 
-G63同版本Engine已在用户授权下仅正常退出一次，并通过正式recover恢复运行，当前PID18286、持久化可用。磁盘清理43.38GiB，仅删除过时产品副本和一次性编译缓存，当前产品、原生准备引用包、源码、报告及签名材料保留；后续不保留逐轮完整副本。vivo原108导航修复已实际推进到网络检查：run_f2cef470a2db2bd0d33034cd5cc9e532为8checks pass/15not_run、14inputs settled_ok、6必需cleanup closed、network.close=true，body为SEARCH_WINDOW_INCOMPLETE，不能计业务通过。TLS/H1中断归属与Mac journal loss资源退役两处通用修复已分别实施并经主线程复核，current-delivery完整签名构建通过、尚未安装实测；原Mac19有损source退出仍待处理，原iOS中断结果不改写。六端/无线/原70/最终全量及整体均未完成。
+统一修复已本地提交d5a43bb并完成签名生产构建f50db948；旧Mac19配置经用户明确授权移除，扩展正常停用，原source以独立退出证明退役，原loss不改写。正式stop/install/start已成功，当前payload install_02ce30aca78805c598d488f6fab30a3f，Mac20系统注册enabled且无待审批。iOS模拟器旧执行会话经正式reset释放原hold并建立新会话。vivo原108 run_de54f35cad1d1fb9e5d707c16c7a5ca3完整执行：21checks pass、2原广告标视觉项unverified、19inputs settled_ok、6必需cleanup closed、network.close true；不计业务通过。iOS原三例首例卡在启动skip native tap，已停止后续派发，原输入不重放，结果待收尾。iPhone已检测到USB、Agent安装成功，本次XCTest在启用UI自动化时超时；失败preparation已正常关闭且原诊断归档。鸿蒙真机两条账号网络补跑2/2通过。六端、无线、原70和最终全量及整体仍未完成；新typed journal-loss路径尚无当前故障注入运行证据。
 
-当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/studio/build-receipt.json)。
+当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/studio/build-receipt.json)。
 
 既有固定性能样本及归因父审保留原构建，本轮未重复性能轮次；功能回归不证明整套提速。迁移和App条件目标修复未降低正确性断言。
 
@@ -102,7 +102,7 @@ G59原三例18requiredcleanup及network全部closed，原case仍3undet，不以�
 
 ## 执行顺序
 
-正常退出旧Mac19有损source并更新已构建产品；先跑原iOS三例和vivo原108故障项，收敛后一次最终全量。
+收尾当前iOS原输入并按实际诊断修启动链路；iPhone完成本次系统UI自动化确认后重新正式接入；收敛后一次最终全量。
 
 | 批次 | 任务 | 出口条件 |
 |---|---|---|
