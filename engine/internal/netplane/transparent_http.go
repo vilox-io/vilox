@@ -290,6 +290,9 @@ func (t *transparentIngress) serveHTTP(source net.Conn) (terminal string) {
 			t.tlsHandshakeError, t.tlsHandshakeComplete = err.Error(), state.HandshakeComplete
 			t.mu.Unlock()
 			terminal = "transparent_tls_handshake_failed"
+			if proof == nil {
+				proof = t.initialTLSHandshakeEOF(tlsConn, err)
+			}
 			// Publish at the failed handshake owner, without consuming gapOnce:
 			// subsequent capture cancellation or cleanup loss remains effective.
 			if proof != nil && t.appendGap("transparent_http_capture_incomplete", proof) == nil {
