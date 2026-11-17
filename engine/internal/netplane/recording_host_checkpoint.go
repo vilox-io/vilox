@@ -43,6 +43,7 @@ type recordingConnectInputPrefix struct {
 
 type recordingHostInputDomain struct {
 	FailedDial                   *recordingFailedDialDomain        `json:"failedDial,omitempty"`
+	HeldFailedDial               *recordingHeldFailedDialDomain    `json:"heldFailedDial,omitempty"`
 	Connect                      *recordingConnectInputPrefix      `json:"connect,omitempty"`
 	Native                       hostRecordingNativeSource         `json:"native"`
 	Cut                          inputCheckpointCut                `json:"cut"`
@@ -98,9 +99,12 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 		knownNative[source.ConnectionID] = true
 	}
 	for _, ingress := range live {
-		if ingress.Source.NativeConnectionID == "" || len(ingress.Owners) == 0 {
+		if ingress.Source.NativeConnectionID == "" || !knownNative[ingress.Source.NativeConnectionID] {
 			return prefix, leases, errors.New("NETWORK_RECORDING_BUFFERED_INPUT_OWNER_UNRESOLVED")
 		}
+		// Retirement unregisters the host owner before its bound connection
+		// leaves the listener. The original native source still needs its full
+		// finite-domain proof below; an absent pointer grants no empty prefix.
 		for _, owner := range ingress.Owners {
 			if owner.parentTunnelID != "" {
 				if !knownNative[owner.nativeConnectionID] || children[owner.nativeConnectionID] != nil {
@@ -134,40 +138,65 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 			domain.Cut = inputCheckpointCut{CheckpointID: cut.CheckpointID, SourceID: source.ConnectionID, Observed: empty, Sent: empty}
 		} else if source.Current != nil && source.Terminal == nil {
 			owner := owners[source.ConnectionID]
-			if owner == nil || owner.wire == nil || source.Current.ObservedOffset > math.MaxInt64 {
-				return prefix, leases, errors.New("NETWORK_RECORDING_LIVE_INPUT_OWNER_MISSING")
+			closed := false
+			if owner != nil {
+				_, _, closed = owner.liveInputOwners()
 			}
-			observed := inputCheckpointPrefix{Bytes: int64(source.Current.ObservedOffset), SHA256: source.Current.ObservedSHA256}
-			sent := inputCheckpointPrefix{Bytes: int64(source.Current.SendCompletedOffset), SHA256: source.Current.SendCompletedSHA256}
-			wire, waitErr := owner.wire.AwaitReadPrefix(ctx, sent.Bytes, sent.SHA256)
-			if waitErr != nil {
-				var ended *vpntunnel.TCPInputCheckpointSourceEndedError
-				if owner.protocol != "http" || owner.parentTunnelID != "" || !errors.As(waitErr, &ended) || ended.LocalClosed || wire.ReadBytes != sent.Bytes || wire.ReadSHA256 != sent.SHA256 {
-					return prefix, leases, waitErr
+			if owner == nil || closed {
+				sequence, readErr := n.DB.Seq(ctx)
+				if readErr != nil {
+					return prefix, leases, readErr
 				}
-			}
-			wireReadErrors, wireErr := recordingHostWireReadErrors(owner, wire)
-			if wireErr != nil {
-				return prefix, leases, errors.Join(waitErr, wireErr)
-			}
-			domain.WireReadError = wire.ReadError
-			domain.HTTP1ReadInterruptWireErrors = int64(len(wireReadErrors))
-			domain.Cut = inputCheckpointCut{CheckpointID: cut.CheckpointID, SourceID: owner.id, Observed: observed, Sent: sent,
-				HostWire: inputCheckpointPrefix{Bytes: wire.ReadBytes, SHA256: wire.ReadSHA256}}
-			if child := children[source.ConnectionID]; child != nil {
-				input, checkpointErr := prepareRecordingConnectPrefix(ctx, owner, child, &domain, wireReadErrors)
-				leases = append(leases, input)
-				if checkpointErr != nil {
-					return prefix, leases, checkpointErr
+				through, parseErr := strconv.ParseInt(sequence, 10, 64)
+				if parseErr != nil {
+					return prefix, leases, parseErr
 				}
+				var refs []string
+				domain.HeldFailedDial, refs, err = n.recordingHeldFailedDial(ctx, s.WorkspaceID, binding, source, inputCheckpointCut{CheckpointID: cut.CheckpointID}, through)
+				if err != nil {
+					return prefix, leases, err
+				}
+				if domain.HeldFailedDial == nil {
+					return prefix, leases, errors.New("NETWORK_RECORDING_LIVE_INPUT_OWNER_MISSING")
+				}
+				domain.Cut = domain.HeldFailedDial.Cut
+				domain.EvidenceRefs = append(domain.EvidenceRefs, refs...)
 			} else {
-				facts, lease, checkpointErr := owner.recordingInputCheckpoint(ctx, domain.Cut)
-				leases = append(leases, recordingHostInputLease{owner: owner, cut: domain.Cut, lease: lease, facts: facts, wireReadErrors: wireReadErrors})
-				if checkpointErr != nil {
-					return prefix, leases, checkpointErr
+				if owner.wire == nil || source.Current.ObservedOffset > math.MaxInt64 {
+					return prefix, leases, errors.New("NETWORK_RECORDING_LIVE_INPUT_OWNER_MISSING")
 				}
-				domain.Live = &facts
-				domain.Publications, err = awaitInputCheckpointPublications(ctx, facts)
+				observed := inputCheckpointPrefix{Bytes: int64(source.Current.ObservedOffset), SHA256: source.Current.ObservedSHA256}
+				sent := inputCheckpointPrefix{Bytes: int64(source.Current.SendCompletedOffset), SHA256: source.Current.SendCompletedSHA256}
+				wire, waitErr := owner.wire.AwaitReadPrefix(ctx, sent.Bytes, sent.SHA256)
+				if waitErr != nil {
+					var ended *vpntunnel.TCPInputCheckpointSourceEndedError
+					if owner.protocol != "http" || owner.parentTunnelID != "" || !errors.As(waitErr, &ended) || ended.LocalClosed || wire.ReadBytes != sent.Bytes || wire.ReadSHA256 != sent.SHA256 {
+						return prefix, leases, waitErr
+					}
+				}
+				wireReadErrors, wireErr := recordingHostWireReadErrors(owner, wire)
+				if wireErr != nil {
+					return prefix, leases, errors.Join(waitErr, wireErr)
+				}
+				domain.WireReadError = wire.ReadError
+				domain.HTTP1ReadInterruptWireErrors = int64(len(wireReadErrors))
+				domain.Cut = inputCheckpointCut{CheckpointID: cut.CheckpointID, SourceID: owner.id, Observed: observed, Sent: sent,
+					HostWire: inputCheckpointPrefix{Bytes: wire.ReadBytes, SHA256: wire.ReadSHA256}}
+				if child := children[source.ConnectionID]; child != nil {
+					input, checkpointErr := prepareRecordingConnectPrefix(ctx, owner, child, &domain, wireReadErrors)
+					leases = append(leases, input)
+					if checkpointErr != nil {
+						return prefix, leases, checkpointErr
+					}
+				} else {
+					facts, lease, checkpointErr := owner.recordingInputCheckpoint(ctx, domain.Cut)
+					leases = append(leases, recordingHostInputLease{owner: owner, cut: domain.Cut, lease: lease, facts: facts, wireReadErrors: wireReadErrors})
+					if checkpointErr != nil {
+						return prefix, leases, checkpointErr
+					}
+					domain.Live = &facts
+					domain.Publications, err = awaitInputCheckpointPublications(ctx, facts)
+				}
 			}
 		} else {
 			err = n.prepareRecordingTerminalDomain(ctx, s, binding, &domain, cut.HistoryThrough)
@@ -178,7 +207,7 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 		// A rules-head change cannot relabel the original admission. Cross-head
 		// envelopes require their own full roster mapping and remain unresolved.
 		for _, publication := range domain.Publications {
-			if publication.Source.BindingID != binding.BindingID || publication.Source.NativeConnectionID != source.ConnectionID || !recordingDomainOwnsTunnel(domain, publication.Admission.DomainID) {
+			if publication.Source.BindingID != binding.BindingID || publication.Source.NativeConnectionID != source.ConnectionID || publication.Source.TunnelID != domain.Cut.SourceID || !recordingDomainOwnsTunnel(domain, publication.Admission.DomainID) {
 				return prefix, leases, errors.New("NETWORK_RECORDING_PUBLICATION_SOURCE_CHANGED")
 			}
 		}
@@ -414,10 +443,15 @@ func revalidateRecordingHostInputs(leases []recordingHostInputLease) error {
 		if err != nil {
 			return err
 		}
-		if input.connect != nil && (facts.TLS == nil || input.facts.TLS == nil || !sameTLSInputFrontier(*facts.TLS, *input.facts.TLS)) {
-			return errors.New("NETWORK_RECORDING_CONNECT_TLS_CONTINUATION_CHANGED")
+		if input.connect != nil {
+			if (facts.TLS == nil) != (input.facts.TLS == nil) || facts.TLS != nil && !sameTLSInputFrontier(*facts.TLS, *input.facts.TLS) {
+				return errors.New("NETWORK_RECORDING_CONNECT_TLS_CONTINUATION_CHANGED")
+			}
+			if !reflect.DeepEqual(facts.Plaintext, input.facts.Plaintext) {
+				return errors.New("NETWORK_RECORDING_CONNECT_PLAINTEXT_CONTINUATION_CHANGED")
+			}
 		}
-		if !reflect.DeepEqual(facts.Admissions, input.facts.Admissions) || facts.DomainID != input.facts.DomainID || !reflect.DeepEqual(facts.HTTP2Unstarted, input.facts.HTTP2Unstarted) {
+		if !reflect.DeepEqual(facts.Admissions, input.facts.Admissions) || facts.DomainID != input.facts.DomainID || !reflect.DeepEqual(facts.HTTP2Unstarted, input.facts.HTTP2Unstarted) || !reflect.DeepEqual(facts.HTTP2, input.facts.HTTP2) {
 			return errors.New("NETWORK_RECORDING_HOST_ADMISSION_FRONTIER_CHANGED")
 		}
 	}

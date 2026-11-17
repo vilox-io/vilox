@@ -237,8 +237,15 @@ func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace str
 	if native := domain.Native; native.PreCarrier != nil || native.Current != nil && native.Current.emptyInputPrefix() {
 		empty := inputCheckpointPrefix{Bytes: 0, SHA256: digest.Hash(nil)}
 		return d == (inputCheckpointCut{CheckpointID: cut.CheckpointID, SourceID: native.ConnectionID, Observed: empty, Sent: empty}) &&
-			domain.Connect == nil && domain.FailedDial == nil && domain.TLSPreapplication == nil && domain.Live == nil && domain.Terminal == nil && native.Terminal == nil && (native.PreCarrier == nil && native.Closed.EventID == "" || native.PreCarrier != nil && native.Current == nil && native.Closed == native.PreCarrier.Closed && native.Connected.EventID == "") &&
+			domain.Connect == nil && domain.FailedDial == nil && domain.HeldFailedDial == nil && domain.TLSPreapplication == nil && domain.Live == nil && domain.Terminal == nil && native.Terminal == nil && (native.PreCarrier == nil && native.Closed.EventID == "" || native.PreCarrier != nil && native.Current == nil && native.Closed == native.PreCarrier.Closed && native.Connected.EventID == "") &&
 			len(domain.Publications) == 0 && domain.WireReadError == "" && domain.HTTP1ReadInterruptWireErrors == 0, nil
+	}
+	if domain.HeldFailedDial != nil {
+		p := domain.HeldFailedDial
+		if domain.FailedDial != nil || domain.Connect != nil || domain.Live != nil || domain.Terminal != nil || domain.TLSPreapplication != nil || d != p.Cut || len(domain.Publications) != 0 || domain.WireReadError != "" || domain.HTTP1ReadInterruptWireErrors != 0 || !recordingRefsContain(domain.EvidenceRefs, p.HostReceipt.EvidenceRefs) || p.Host == nil || p.Host.FailedDial == nil || !recordingRefsContain(domain.EvidenceRefs, p.Host.FailedDial.Initial.EvidenceRefs) || !recordingRefsContain(domain.EvidenceRefs, p.Host.FailedDial.Retirement.EvidenceRefs) {
+			return false, recordingPrefixError("held failed dial domain owner")
+		}
+		return n.verifyRecordingHeldFailedDial(ctx, workspace, binding, cut, domain.Native, p, boundary)
 	}
 	if domain.FailedDial != nil && (domain.Connect != nil || domain.Live != nil || domain.TLSPreapplication != nil) {
 		return false, recordingPrefixError("failed dial domain owner")
@@ -262,7 +269,7 @@ func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace str
 		if native == nil || domain.Native.Terminal != nil || native.ObservedOffset > math.MaxInt64 || native.SendCompletedOffset > math.MaxInt64 || d.Observed != (inputCheckpointPrefix{Bytes: int64(native.ObservedOffset), SHA256: native.ObservedSHA256}) || d.Sent != (inputCheckpointPrefix{Bytes: int64(native.SendCompletedOffset), SHA256: native.SendCompletedSHA256}) || live.DomainID != d.SourceID {
 			return false, recordingPrefixError("native/live frontier")
 		}
-		return verifyRecordingLiveInput(d, *live, domain.Publications, domain.Native.ConnectionID, cut.CaptureID)
+		return verifyRecordingLiveInput(d, *live, domain.Publications, d.SourceID, domain.Native.ConnectionID, cut.CaptureID)
 	} else {
 		if d.CheckpointID != "" {
 			return false, recordingPrefixError("terminal checkpoint identity")
@@ -335,12 +342,18 @@ func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace str
 
 // Application facts are checked in their own owner domain, after the caller
 // has independently joined that domain to the physical native cut.
-func verifyRecordingLiveInput(d inputCheckpointCut, live liveInputCheckpointFacts, publications []store.NetworkRequestPublication, nativeID, captureID string) (bool, error) {
+func verifyRecordingLiveInput(d inputCheckpointCut, live liveInputCheckpointFacts, publications []store.NetworkRequestPublication, physicalTunnelID, nativeID, captureID string) (bool, error) {
 	if live.DomainID != d.SourceID || validateInputCheckpointCut(d, d.SourceID) != nil {
 		return false, recordingPrefixError("application domain cut")
 	}
 	if live.Status != "acknowledged" || live.Reason != "" {
 		return false, nil
+	}
+	if live.HTTP2 != nil {
+		if !verifyHTTP2LivePrefix(d, live) {
+			return false, nil
+		}
+		return verifyRecordingDomainAdmissions(d.SourceID, physicalTunnelID, nativeID, captureID, live.Admissions, publications)
 	}
 	if live.TLS != nil {
 		a := live.TLS
@@ -371,16 +384,16 @@ func verifyRecordingLiveInput(d inputCheckpointCut, live liveInputCheckpointFact
 	if int64(len(admissions)) != h1.AdmittedRequests {
 		return false, nil
 	}
-	return verifyRecordingDomainAdmissions(d.SourceID, nativeID, captureID, admissions, publications)
+	return verifyRecordingDomainAdmissions(d.SourceID, physicalTunnelID, nativeID, captureID, admissions, publications)
 }
 
-func verifyRecordingDomainAdmissions(domainID, nativeID, captureID string, admissions []store.NetworkRequestAdmission, publications []store.NetworkRequestPublication) (bool, error) {
+func verifyRecordingDomainAdmissions(domainID, physicalTunnelID, nativeID, captureID string, admissions []store.NetworkRequestAdmission, publications []store.NetworkRequestPublication) (bool, error) {
 	if len(admissions) != len(publications) {
 		return false, nil
 	}
 	for index, a := range admissions {
 		p := publications[index]
-		if a.DomainID != domainID || a.Ordinal != uint64(index+1) || a.FlowID == "" || a != p.Admission || p.Source.Admission == nil || *p.Source.Admission != a || p.Source.NativeConnectionID != nativeID || p.Source.TunnelID != domainID || p.Source.CaptureID != captureID {
+		if a.DomainID != domainID || a.Ordinal != uint64(index+1) || a.FlowID == "" || a != p.Admission || p.Source.Admission == nil || *p.Source.Admission != a || p.Source.NativeConnectionID != nativeID || p.Source.TunnelID != physicalTunnelID || p.Source.CaptureID != captureID {
 			return false, recordingPrefixError("domain admission/publication")
 		}
 	}
@@ -393,18 +406,18 @@ func verifyRecordingConnectDomain(workspace string, binding contracts.Binding, p
 		return false, recordingPrefixError("CONNECT physical domain")
 	}
 	h, i := p.Handoff, p.Input
-	if !h.OwnerTransferred || h.Error != "" || h.HeaderBytes <= 0 || h.ReadAheadBytes < 0 || h.ParentReadBytes != h.HeaderBytes+h.ReadAheadBytes || h.ParsedRequests <= 0 || !validLowerSHA256(h.HeaderSHA256) || !validLowerSHA256(h.ReadAheadSHA256) || !validLowerSHA256(h.ParsedSHA256) || h.ParsedSHA256 != h.AcknowledgedSHA256 || i.Contract != "go_connect_live_input_prefix_v1" || i.CheckpointID != producer.CheckpointID || i.ParentTunnelID != p.ParentTunnelID || i.TunnelID != p.TunnelID || i.Input.Bytes < 0 || !validLowerSHA256(i.Input.SHA256) || i.Input.Bytes < h.ReadAheadBytes || i.Combined.Bytes < h.HeaderBytes || i.Combined.Bytes-h.HeaderBytes != i.Input.Bytes || i.Combined != d.HostWire || p.Cut != (inputCheckpointCut{CheckpointID: d.CheckpointID, SourceID: p.TunnelID, Observed: i.Input, Sent: i.Input, HostWire: i.Input}) || p.Live.TLS == nil || p.Live.TerminalInput {
+	if !h.OwnerTransferred || h.Error != "" || h.HeaderBytes <= 0 || h.ReadAheadBytes < 0 || h.ParentReadBytes != h.HeaderBytes+h.ReadAheadBytes || h.ParsedRequests <= 0 || !validLowerSHA256(h.HeaderSHA256) || !validLowerSHA256(h.ReadAheadSHA256) || !validLowerSHA256(h.ParsedSHA256) || h.ParsedSHA256 != h.AcknowledgedSHA256 || i.Contract != "go_connect_live_input_prefix_v1" || i.CheckpointID != producer.CheckpointID || i.ParentTunnelID != p.ParentTunnelID || i.TunnelID != p.TunnelID || i.Input.Bytes < 0 || !validLowerSHA256(i.Input.SHA256) || i.Input.Bytes < h.ReadAheadBytes || i.Combined.Bytes < h.HeaderBytes || i.Combined.Bytes-h.HeaderBytes != i.Input.Bytes || i.Combined != d.HostWire || p.Cut != (inputCheckpointCut{CheckpointID: d.CheckpointID, SourceID: p.TunnelID, Observed: i.Input, Sent: i.Input, HostWire: i.Input}) || p.Live.TerminalInput {
 		return false, recordingPrefixError("CONNECT header/child prefix")
 	}
 	count := len(p.HeaderAdmissions)
 	if int64(count) != h.ParsedRequests || count == 0 || count > len(domain.Publications) {
 		return false, recordingPrefixError("CONNECT header publication count")
 	}
-	valid, err := verifyRecordingDomainAdmissions(p.ParentTunnelID, domain.Native.ConnectionID, producer.CaptureID, p.HeaderAdmissions, domain.Publications[:count])
+	valid, err := verifyRecordingDomainAdmissions(p.ParentTunnelID, p.ParentTunnelID, domain.Native.ConnectionID, producer.CaptureID, p.HeaderAdmissions, domain.Publications[:count])
 	if err != nil || !valid {
 		return valid, err
 	}
-	return verifyRecordingLiveInput(p.Cut, p.Live, domain.Publications[count:], domain.Native.ConnectionID, producer.CaptureID)
+	return verifyRecordingLiveInput(p.Cut, p.Live, domain.Publications[count:], p.ParentTunnelID, domain.Native.ConnectionID, producer.CaptureID)
 }
 
 func recordingTLSApplicationPrefix(a *tlsApplicationPrefixAck, cut inputCheckpointCut) bool {
@@ -843,6 +856,10 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 	}
 	sets := []map[string]store.NetworkRequestPublication{{}, {}}
 	for index, boundary := range []recordingPrefixBoundary{window.Start, window.Stop} {
+		domains := map[string]recordingHostInputDomain{}
+		for _, domain := range boundary.Prefix.Domains {
+			domains[domain.Native.ConnectionID] = domain
+		}
 		for _, publication := range boundary.Proof.Publications {
 			a, source := publication.Admission, publication.Source
 			if a.FlowID == "" || a.DomainID == "" || a.Ordinal == 0 || source.Admission == nil || *source.Admission != a || source.FlowID != a.FlowID {
@@ -864,19 +881,28 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 			if !reflect.DeepEqual(original, source) || sequences[a.FlowID] != publication.FirstPublicationSeq {
 				return false, recordingPrefixError("original NFS/first publication")
 			}
+			// The composite prefix binds protocol admissions to their physical
+			// ingress. NFS keeps that original root even for child HTTP requests.
+			domain, exists := domains[source.NativeConnectionID]
+			if !exists || !recordingDomainOwnsTunnel(domain, a.DomainID) || source.TunnelID != domain.Cut.SourceID {
+				return false, recordingPrefixError("publication physical/protocol domain")
+			}
 			var flow contracts.Flow
 			if _, e = n.DB.GetInWorkspace(ctx, "flow", a.FlowID, workspace, &flow); e != nil {
 				return false, e
+			}
+			if flow.TransportFacts == nil || flow.TransportFacts.TunnelID != a.DomainID || flow.TransportFacts.NativeConnectionID != source.NativeConnectionID {
+				return false, recordingPrefixError("publication protocol source")
 			}
 			var birth contracts.Binding
 			if _, e = n.DB.GetInWorkspace(ctx, "binding", source.SourceBindingID, workspace, &birth); e != nil {
 				return false, e
 			}
-			linked, e := n.verifyFlowSource(ctx, workspace, flow, birth, a.DomainID, source.NativeConnectionID)
+			linked, e := n.verifyFlowSource(ctx, workspace, flow, birth, domain.Cut.SourceID, source.NativeConnectionID)
 			if e != nil {
 				return false, e
 			}
-			captureID, hostRoot, e := n.hostCaptureSourceForTransport(ctx, workspace, birth, nil, a.DomainID, source.NativeConnectionID)
+			captureID, hostRoot, e := n.hostCaptureSourceForTransport(ctx, workspace, birth, nil, domain.Cut.SourceID, source.NativeConnectionID)
 			if e != nil {
 				return false, e
 			}
@@ -887,10 +913,6 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 		}
 		// Cumulative domain prefixes also account for publications preceding
 		// AfterSeq. They are parser dependencies, even when outside membership.
-		domains := map[string]recordingHostInputDomain{}
-		for _, domain := range boundary.Prefix.Domains {
-			domains[domain.Native.ConnectionID] = domain
-		}
 		for id, sequence := range sequences {
 			if sequence > boundary.Event.BoundarySeq {
 				continue
@@ -906,7 +928,7 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 				continue
 			}
 			domain, exists := domains[source.NativeConnectionID]
-			if !exists || !recordingDomainOwnsTunnel(domain, source.TunnelID) {
+			if !exists || source.TunnelID != domain.Cut.SourceID {
 				return false, nil
 			}
 			if _, exists = sets[index][id]; !exists {
@@ -941,6 +963,16 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 		}
 		if old.FailedDial != nil && !reflect.DeepEqual(old.FailedDial, later.FailedDial) {
 			return false, recordingPrefixError("failed dial terminal domain changed")
+		}
+		if old.HeldFailedDial != nil {
+			a := old.HeldFailedDial
+			if b := later.HeldFailedDial; b != nil {
+				if !reflect.DeepEqual(a.HostReceipt, b.HostReceipt) || captureHash(a.Host) != captureHash(b.Host) || !reflect.DeepEqual(a.Finite, b.Finite) || a.Cut.SourceID != b.Cut.SourceID || a.Cut.Observed != b.Cut.Observed || a.Cut.Sent != b.Cut.Sent || a.Cut.HostWire != b.Cut.HostWire {
+					return false, recordingPrefixError("held failed dial finite domain changed")
+				}
+			} else if !reflect.DeepEqual(&a.Finite, later.FailedDial) || captureHash(a.Host) != captureHash(later.Terminal) {
+				return false, recordingPrefixError("held failed dial terminal domain changed")
+			}
 		}
 		if old.Connect != nil {
 			a, b := old.Connect, later.Connect

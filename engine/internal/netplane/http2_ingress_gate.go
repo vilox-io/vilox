@@ -8,6 +8,7 @@ import (
 
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
+	h2server "golang.org/x/net/viloxhttp2server"
 )
 
 // Only direct prior-knowledge HTTP origins use this gate. Go's public Request
@@ -27,7 +28,7 @@ type http2IngressGate struct {
 	failure     error
 }
 
-func newHTTP2IngressGate(owner *retiringTunnelHTTPConn, memory *captureMemory, workspace string, base *http.Server, server *http2.Server) *http2IngressGate {
+func newHTTP2IngressGate(owner *retiringTunnelHTTPConn, memory *captureMemory, workspace string, base *http.Server, server *h2server.Server) *http2IngressGate {
 	g := &http2IngressGate{owner: owner, raw: captureBuffer{pool: memory, workspace: workspace},
 		prefaceLeft: len(proxyHTTP2Preface), encodedMax: 2 * base.MaxHeaderBytes, headerTime: base.ReadHeaderTimeout}
 	g.framer = http2.NewFramer(nil, http2IngressReader{gate: g})
