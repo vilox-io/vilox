@@ -16,6 +16,8 @@ import (
 )
 
 type Provider struct {
+	AgentControlDelivery string
+	AgentControlCall     func(context.Context, contracts.Device, string, any, any) error
 	*providers.PlatformProvider
 	WebInspectorHelper                          string
 	plistTool, signTool, processTool, xcodeTool string

@@ -14,11 +14,12 @@ def add(key, body):
     return ID(key)
 
 shared = ['Shared/JSONValue.swift', 'Shared/Generated.swift', 'Shared/NativeIdentity.swift',
-          'Shared/PacketCapturePlan.swift', 'Shared/CaptureJournal.swift']
+          'Shared/PacketCapturePlan.swift', 'Shared/CaptureJournal.swift', 'Shared/NativeNetworkFacts.swift']
 runner = ['Runner/ExecutionSession.swift', 'Runner/NativeSelector.swift', 'Runner/NativeEvents.m',
           'Runner/NativeReadError.swift', 'Runner/NativeExecutor.swift', 'Runner/NativeServer.swift',
-          'Runner/NativePacketCapture.swift', 'Runner/ViloxAutomationTests.swift']
-agent = ['AgentApp/ViloxAgentApp.swift', 'AgentApp/TunnelController.swift']
+          'Runner/ViloxAutomationTests.swift']
+agent = ['AgentApp/ViloxAgentApp.swift', 'AgentApp/TunnelController.swift',
+         'AgentApp/AgentControlMailbox.swift', 'AgentApp/PacketCaptureControl.swift']
 provider = ['PacketTunnel/PacketTunnelProvider.swift', 'PacketTunnel/PacketCarrier.swift']
 target_specs = [
     ('ViloxAutomation', 'bundle.ui-testing', 'dev.vilox.automation', shared + runner, '16.0'),

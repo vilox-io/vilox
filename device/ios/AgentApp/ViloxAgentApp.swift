@@ -22,6 +22,7 @@ struct ViloxAgentApp: App {
       }
       .padding(28)
       .onAppear { controller.becameActive() }
+      .onOpenURL { controller.openControlURL($0) }
       .onChange(of: scenePhase) { phase in if phase == .active { controller.becameActive() } }
     }
   }

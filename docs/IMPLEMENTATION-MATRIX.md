@@ -8,15 +8,15 @@
 
 in_progress
 
-G51清理后已正常重启；G52一条失效历史来源文档已删除并完成保存核对，新iPhone控制链路构建/验收待完成
+G53签名产品已安装运行；iPhone独立gate仍旧source占用，Android B站单项真实业务失败，iOSsim business3未开Run，整体未完成
 
-源码接续基线：分支 main，快照 d0f6bb9e67a50ecbd189beef19a49b74c933435b；main d0f6bb9e67a50ecbd189beef19a49b74c933435b。更新时间 2026-11-16T23:26:00.920314+00:00。最后安装产品仍为G51 build313a1ee2f15443b38fecddf025d03b7d/source04e90d3cf257a17f0e79b12892754fafd0f5078f822b14891c3b751a73ab34d2；G52只在其正常停机后完成一条exact历史文档删除与其余状态保存核对，无新产品安装声明。 清理后G51已正常重启，runtime runtime_a415534eed9f0a508595a719a386539b，PID87678。
+源码接续基线：分支 main，快照 715f601326594a560ca9cfb544fd51e6210395f0；main 715f601326594a560ca9cfb544fd51e6210395f0。更新时间 2026-11-17T00:20:57.829724+00:00。当前已安装并启动G53 build5abd0fcabc15458cb7667d66ee8bd7e7/sourcef9193d55f81195dfeb5d9af9469f1b6cd991ba939e9b0a60b1a405578d4a2aec（2356files）/schema6aa29f5ac78538f34c07cc207705e40b5202015f5cac5f43ee0b7fb6bb9f43d1/runtime_33f5ec4d6b0281842aa98bc7f0386635，PID50216，payload install_1ecdf0425e1ec3e1b0f3e1765a728577。G51停机只属G52历史清理快照，不是当前状态。APK102仅交付非Vivo已装，手机四组件签名齐备非缺Profile，新Agent尚未安装iPhone。
 
 设计修订沿用现有 v2 工程；下列任务是收口与验收，不是新开一个 v3 产品。
 
 ### 当前边界
 
-- G52仅完成停机下的一条失效network_binding_source历史文档精确删除：workspace_73e75ad4bc8296dbeda5b41232844df3/document c90dbef8a540751602ccf418092b78774d7bf584b903212c04b15471d677be25/revision1/bodySHA f4199cfde3a166e47a6717a2c0849e30996630bf2b8912534dece4ab61f9f641；父审source/SQL、独立构建、正常停止G51后，exact plan/apply exit0且completed。actual-parent-review确认目标缺席，其余1876960文档SHA完全不变，events数量/head、requests数量、evidence对象数量/大小、停止实例及pending资源均不变；仅既有DELETE trigger使该workspace evidence_reference_revision845121→845122。所有原报告/封印、远程义务和G51历史保留。这是本地历史删除，不是source退休、未知外部效果成功结算或业务通过，也不是G52产品安装。最近产品仍为G51，清理后已正常重启（runtime runtime_a415534eed9f0a508595a719a386539b，PID87678）；全goal/full6/full70/finalfull均false。
+- G53已真实正常stop/install/start，当前runtime_33f5ec4d6b0281842aa98bc7f0386635/PID50216/build5abd0fcabc15458cb7667d66ee8bd7e7/sourcef9193d55f81195dfeb5d9af9469f1b6cd991ba939e9b0a60b1a405578d4a2aec/2356files，payload install_1ecdf0425e1ec3e1b0f3e1765a728577。APK102仅产品交付非Vivo已装；手机四组件正确签名，非缺Profile，新Agent未装iPhone。G53真实独立Agent gate已从G52原NETWORK_ROUTE_PREPARED_SOURCE_REQUIRED前进到IOS_AGENT_CONTROL_ORIGINAL_SOURCE_STILL_OWNED；原错误保留，新opening net_3a18f5f93ab7fd1de1d31145d83e51da正式close:true，无重放/无强制源覆盖，旧VPN/配置租约/旧Wi-Fi三义务保留，不能宣称新Agent物理控制或VPN通过。G52 Android模拟器B站单case run_f70bd5dca4c981fe55b37132de3c8794已父审fail：11checks pass/1fail、13settled_ok、9requiredclosures全closed/netclose true；本次真实截图中卡108长App标签左侧越界被裁切，父已看图，为目标App布局业务失败，不是Vilox网络故障或旧golden，Vivo未跑B站。iOS模拟器business3未启动Run；抓包准备network.verify/close原请求terminal failed，Hostadd/bridge准入时序问题分析中，不宣称通过。G51/G52全部历史保留，整体/full6/full70/finalfull均false。
 
 ### 当前 Lab 迁移验收
 
@@ -33,7 +33,7 @@ G41当前为定向验收，详见g41CurrentProgress；下表保留此前迁移�
 
 期限/遮挡42格：30原始pass、6fail、6incomplete；12个负例独立核对并保留原判。扩展三模拟器3/3通过；独立Settings原11检查通过。另一个纯value范围诊断4检查符合预期，原Run仍为undetermined，不计业务通过。
 
-现装G51 313a1ee2f15443b38fecddf025d03b7d/04e90d3cf257a17f0e79b12892754fafd0f5078f822b14891c3b751a73ab34d2，交付APK100非Vivo安装；仅原Session关闭回归父审，历史迁移表/原case不作G51新全量证明。
+当前产品G53已安装运行，APK102仅交付；历史Lab迁移表与G51/G52历史收据不外推G53六端/原70验收。
 
 当前迁移证据：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)<br>[.checks/lab-closeout/final-run-parent-review.json](../.checks/lab-closeout/final-run-parent-review.json)<br>[.checks/lab-closeout/independent-app-final-parent-review.json](../.checks/lab-closeout/independent-app-final-parent-review.json)<br>[.checks/lab-closeout/final-resources-public-parent-review.json](../.checks/lab-closeout/final-resources-public-parent-review.json)<br>[.checks/lab-closeout/demo-retirement-parent-review.json](../.checks/lab-closeout/demo-retirement-parent-review.json)<br>[.checks/lab-consolidation/deleted-demo-sources.json](../.checks/lab-consolidation/deleted-demo-sources.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-closeout-audit/audit.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-closeout-audit/audit.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-closeout-audit/audit.md](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-closeout-audit/audit.md)。
 
@@ -69,15 +69,15 @@ G41当前为定向验收，详见g41CurrentProgress；下表保留此前迁移�
 
 工作流复核记录：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)。
 
-最后安装产品仍为G51；G52阶段只正常停止该runtime后精确清理一条本地历史文档，未安装新产品。G51原安装/启动收据保留，不作为清理期间runtime仍运行证明。
+当前已安装并启动G53 build5abd0fcabc15458cb7667d66ee8bd7e7/sourcef9193d55f81195dfeb5d9af9469f1b6cd991ba939e9b0a60b1a405578d4a2aec（2356files）/schema6aa29f5ac78538f34c07cc207705e40b5202015f5cac5f43ee0b7fb6bb9f43d1/runtime_33f5ec4d6b0281842aa98bc7f0386635，PID50216，payload install_1ecdf0425e1ec3e1b0f3e1765a728577。G51停机只属G52历史清理快照，不是当前状态。APK102仅交付非Vivo已装，手机四组件签名齐备非缺Profile，新Agent尚未安装iPhone。
 
-当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G51-targeted-candidate/runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G51-targeted-candidate/runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G51-targeted-candidate/studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G51-targeted-candidate/studio/build-receipt.json)。
+当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G53-current-signed/runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G53-current-signed/runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G53-current-signed/studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G53-current-signed/studio/build-receipt.json)。
 
 既有固定性能样本及归因父审保留原构建，本轮未重复性能轮次；功能回归不证明整套提速。迁移和App条件目标修复未降低正确性断言。
 
 基准依赖与样本证据：[.checks/full-acceptance-20261110/parent-coverage-audit/goal-current-coverage.md](../.checks/full-acceptance-20261110/parent-coverage-audit/goal-current-coverage.md)。
 
-G52只删除exact reviewed失效network_binding_source本地文档；allOtherDocuments SHA、pending远程资源与停机实例不变。不能把文档删除当来源退休、hold释放、未知输入结算或原报告改判；G51原Session关闭和readiness已验事实保留其原身份。
+G53新opening Session已正式close:true，无旧source强制覆盖；旧VPN/配置租约/Wi-Fi三义务继续保留。G52 Android B站单项9requiredclosures与network close成功不改判其真实像素业务失败；iOSsim business3未开Run，原verify/close terminal失败保留。G51原关闭及G52精确清理的历史各自不变。
 
 
 ### 最近完整模拟器记录（历史候选，非当前通过声明）
@@ -102,7 +102,7 @@ G52只删除exact reviewed失效network_binding_source本地文档；allOtherDoc
 
 ## 执行顺序
 
-在保留原报告和全部远程义务的边界下继续已有授权工作；一条失效本地文档删除不等于source退休或业务通过，六端/原70及整体完成仍未闭合。
+保留旧三项义务并处理iPhone原source gate与新Agent实际安装/独立控制验收；继续iOS模拟器Hostadd/bridge准备时序分析和原B站业务验收。保留真实像素失败，不改旧报告或扩大为Vilox网络故障；整体未闭合。
 
 | 批次 | 任务 | 出口条件 |
 |---|---|---|

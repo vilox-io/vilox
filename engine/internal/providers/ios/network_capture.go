@@ -7,6 +7,7 @@ import (
 	"errors"
 	"reflect"
 	"strconv"
+	"strings"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
@@ -18,25 +19,24 @@ var _ providers.IOSPacketSourceAdapter = (*Provider)(nil)
 
 func captureProtocol(code string) error { return &providers.ProtocolError{Code: code} }
 
-func (p *Provider) captureAgent(ctx context.Context, d contracts.Device) (*providers.Agent, error) {
-	if d.Platform != "ios" || d.PreparationID == "" || d.ConnectionGeneration == "" {
-		return nil, captureProtocol("IOS_CAPTURE_CONTROL_NOT_PREPARED")
+type iosAgentControlClient struct {
+	ConfigurationPreparationID string
+	provider                   *Provider
+	device                     contracts.Device
+}
+
+func (c *iosAgentControlClient) Call(ctx context.Context, method string, input, output any) error {
+	if !strings.HasPrefix(method, "network-capture/") {
+		return captureProtocol("IOS_AGENT_CONTROL_METHOD_INVALID")
 	}
-	agent, err := p.Registry.Get(d)
-	if err != nil {
-		return nil, err
+	return c.provider.AgentControlCall(ctx, c.device, strings.TrimPrefix(method, "network-capture/"), input, output)
+}
+func (p *Provider) captureAgent(ctx context.Context, d contracts.Device) (*iosAgentControlClient, error) {
+	binding := d.IosAgentControl
+	if d.Platform != "ios" || d.Kind != "physical" || binding.ControlPreparationID == "" || binding.State != "ready" || binding.DeviceID != d.DeviceID || p.AgentControlCall == nil {
+		return nil, captureProtocol("IOS_AGENT_CONTROL_NOT_PREPARED")
 	}
-	if agent.ConnectionGeneration() != d.ConnectionGeneration {
-		return nil, providers.ErrNativeControlIdentityChanged
-	}
-	var hello contracts.NativeHello
-	if err = agent.Call(ctx, "hello", contracts.NativeHelloRequest{DeviceID: d.DeviceID}, &hello); err != nil {
-		return nil, err
-	}
-	if providers.ValidateHello(hello, d) != nil || hello.Session.SessionID != d.SessionID {
-		return nil, providers.ErrNativeControlIdentityChanged
-	}
-	return agent, nil
+	return &iosAgentControlClient{ConfigurationPreparationID: binding.ControlPreparationID, provider: p, device: d}, nil
 }
 
 func (p *Provider) captureCall(ctx context.Context, d contracts.Device, owner contracts.NativeNetworkCaptureOwner, method string, q, result any) error {

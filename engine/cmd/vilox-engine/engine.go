@@ -94,6 +94,10 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	ps := []providers.Provider{android.New(providers.InstalledTool("adb"), registry), iosProvider, harmony.New(providers.InstalledTool("hdc"), registry)}
 	providersFinished(nil)
 	a := authority.New(db, ev, ps)
+	iosProvider.AgentControlCall = a.IOSAgentControlCall
+	if c.payloadManifest != "" {
+		iosProvider.AgentControlDelivery = filepath.Join(filepath.Dir(c.payloadManifest), "native", "ios-agent", "physical", "vilox-ios-agent-delivery.json")
+	}
 	executable, err := os.Executable()
 	if err != nil {
 		return err
@@ -134,7 +138,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 			case "harmony":
 				err = n.ConfigureHarmonyCapture(netplane.HarmonyCaptureConfig{Adapter: adapter, EngineInstance: registry.InstanceID})
 			case "ios":
-				err = n.ConfigureIOSPacketCapture(netplane.IOSPacketCaptureConfig{Adapter: adapter, EngineInstance: registry.InstanceID})
+				err = n.ConfigureIOSPacketCapture(netplane.IOSPacketCaptureConfig{Adapter: adapter, EngineInstance: registry.InstanceID, EnsureControl: a.PrepareIOSAgentControl, CloseControl: a.CloseIOSAgentControl})
 			}
 			if err != nil {
 				return err

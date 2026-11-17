@@ -75,6 +75,7 @@ func (s *Server) openAutomaticNetwork(ctx context.Context, principal authz.Princ
 	}
 	listen, source := "127.0.0.1:0", "127.0.0.1"
 	request := contracts.ProxyRouteRequest{}
+	var intent netplane.Session
 	switch device.Platform {
 	case "android":
 		request.Kind = "reverse"
@@ -90,13 +91,22 @@ func (s *Server) openAutomaticNetwork(ctx context.Context, principal authz.Princ
 	case "ios":
 		request.Kind = "direct"
 		if device.Kind == "physical" {
-			facts, err := s.Authority.NetworkInterfaces(ctx, device)
+			if err := principal.Require("control.manual", workspace, true); err != nil {
+				return nil, err
+			}
+			var err error
+			intent, err = s.Net.BeginAutomaticOpen(ctx, netplane.Session{WorkspaceID: workspace, Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: principal.ID}, DeviceID: device.DeviceID, Rules: rules})
 			if err != nil {
 				return nil, err
 			}
+			var facts []contracts.NativeNetworkInterface
+			device, facts, err = s.Authority.NetworkInterfaces(ctx, device, workspace, intent.SessionID, principal.ID)
+			if err != nil {
+				return nil, &routePreparationError{sessionID: intent.SessionID, cause: err}
+			}
 			pair, err := sharedNetworkAddress(facts)
 			if err != nil {
-				return nil, err
+				return nil, &routePreparationError{sessionID: intent.SessionID, cause: err}
 			}
 			listen, source = net.JoinHostPort(pair.host.String(), "0"), pair.device.String()
 		} else if device.Kind != "simulator" {
@@ -105,9 +115,18 @@ func (s *Server) openAutomaticNetwork(ctx context.Context, principal authz.Princ
 	default:
 		return nil, errors.New("NETWORK_ROUTE_PLATFORM_UNSUPPORTED")
 	}
-	session, err := s.Net.Open(ctx, netplane.Session{WorkspaceID: workspace, Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: principal.ID}, DeviceID: device.DeviceID, Address: listen, SourceAddress: source, Rules: rules})
-	if err != nil {
-		return nil, err
+	var session netplane.Session
+	var err error
+	if intent.SessionID != "" {
+		session, err = s.Net.CompleteAutomaticOpen(ctx, intent, listen, source)
+		if err != nil {
+			return nil, &routePreparationError{sessionID: intent.SessionID, cause: err}
+		}
+	} else {
+		session, err = s.Net.Open(ctx, netplane.Session{WorkspaceID: workspace, Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: principal.ID}, DeviceID: device.DeviceID, Address: listen, SourceAddress: source, Rules: rules})
+		if err != nil {
+			return nil, err
+		}
 	}
 	if request.Kind == "reverse" {
 		// Use this listener's system-assigned port as the device port. The

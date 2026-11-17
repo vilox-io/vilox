@@ -25,7 +25,7 @@ func iosPacketEffectiveCapture(s Session, manualReturn bool) (contracts.NetworkS
 		scope.Authority.PrincipalID != s.Owner.PrincipalID || scope.WorkspaceID != s.WorkspaceID ||
 		scope.SessionID != s.SessionID || scope.DeviceID != s.DeviceID ||
 		scope.DeviceIdentity != s.Capture.Scope.DeviceIdentity || scope.BootIdentity != s.Capture.Scope.BootIdentity ||
-		scope.ConnectionGeneration != s.Capture.Scope.ConnectionGeneration || c.ScopeHash == "" ||
+		scope.ConnectionGeneration != s.Capture.Scope.ConnectionGeneration || captureHash(scope.IosAgentControl) != captureHash(s.Capture.Scope.IosAgentControl) || c.ScopeHash == "" ||
 		captureHash(scope) != c.ScopeHash || c.Grant.ScopeHash != c.ScopeHash ||
 		captureHash(c.Grant.Scope) != c.ScopeHash || c.Grant.ApprovedBy != s.Owner.PrincipalID ||
 		!slices.Contains(scope.Operations, "attach") || !slices.Contains(scope.Operations, "restore") {

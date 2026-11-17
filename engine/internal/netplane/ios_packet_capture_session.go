@@ -51,14 +51,14 @@ func (s *IOSPacketCaptureService) guards(ctx context.Context, r iosPacketCapture
 		}
 		docs = append(docs, guard)
 	}
-	if effective.Scope.DeviceIdentity != r.Device.PlatformIdentityRef || effective.Scope.BootIdentity != r.Device.BootIdentity {
+	if !iosAgentScopeMatches(r.Device, effective.Scope) {
 		return nil, errors.New("NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED")
 	}
 	carrier, err := s.n.captureControlDevice(ctx, r.Device)
 	if err != nil {
 		return nil, err
 	}
-	docs = append(docs, captureDeviceGuard(carrier))
+	docs = append(docs, iosAgentControlGuard(carrier))
 	var packetCarrier contracts.NetworkCaptureCarrier
 	carrierRevision, err := s.n.DB.GetInWorkspace(ctx, "network_capture_carrier", r.CarrierID, r.WorkspaceID, &packetCarrier)
 	if err != nil {
@@ -70,7 +70,7 @@ func (s *IOSPacketCaptureService) guards(ctx context.Context, r iosPacketCapture
 	docs = append(docs, store.Doc{Kind: "network_capture_carrier", ID: r.CarrierID, Workspace: r.WorkspaceID, ReadOnly: true, Expected: &carrierRevision})
 
 	var preparation contracts.PreparationRecord
-	if _, err = s.n.DB.GetInWorkspace(ctx, "preparation", carrier.PreparationID, r.WorkspaceID, &preparation); err != nil {
+	if _, err = s.n.DB.GetInWorkspace(ctx, "preparation", carrier.IosAgentControl.ControlPreparationID, r.WorkspaceID, &preparation); err != nil {
 		return nil, err
 	}
 	source, _, err := s.n.captureNativeSource(ctx, r.WorkspaceID, carrier)

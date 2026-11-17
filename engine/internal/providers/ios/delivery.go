@@ -79,8 +79,9 @@ func readDelivery(artifact string) (agentDelivery, error) {
 		return value, errors.New("IOS_DELIVERY_BUILD_PROVENANCE_INVALID")
 	}
 	if provenance.SourceBuildVerified {
-		if provenance.SigningIntent != "unsigned" && provenance.SigningIntent != "simulator-ad-hoc" ||
+		if provenance.SigningIntent != "unsigned" && provenance.SigningIntent != "simulator-ad-hoc" && provenance.SigningIntent != "physical-certificate" ||
 			provenance.SigningIntent == "unsigned" && value.SigningState != "unsigned" ||
+			provenance.SigningIntent == "physical-certificate" && value.SigningState != "signed" ||
 			provenance.SigningIntent == "simulator-ad-hoc" && value.SigningState != "ad-hoc" {
 			return value, errors.New("IOS_DELIVERY_BUILD_PROVENANCE_INVALID")
 		}

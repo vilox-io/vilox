@@ -413,6 +413,9 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 	if r.WorkspaceID != workspace {
 		return r, errors.New("FORBIDDEN")
 	}
+	if r.Kind == "agent_control" {
+		return a.closeIOSAgentControlPreparation(ctx, r)
+	}
 	if _, err := a.replacementGuard(ctx, r.DeviceID); err != nil {
 		return r, err
 	}

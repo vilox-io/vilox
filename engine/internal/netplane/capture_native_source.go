@@ -51,6 +51,9 @@ func captureNativeProcess(preparation contracts.PreparationRecord) (contracts.Re
 // revisions in the caller's transaction. The process resource is inside the
 // source preparation, so that same read guard protects its current ownership.
 func (n *Netplane) captureNativeSource(ctx context.Context, workspace string, device contracts.Device) (contracts.PreparationRecord, []store.Doc, error) {
+	if device.Platform == "ios" && device.Kind == "physical" {
+		return n.iosAgentPreparation(ctx, workspace, device)
+	}
 	var carrier contracts.PreparationRecord
 	cr, err := n.DB.GetInWorkspace(ctx, "preparation", device.PreparationID, workspace, &carrier)
 	if err != nil {

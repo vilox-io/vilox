@@ -65,7 +65,7 @@ func (n *Netplane) captureScope(ctx context.Context, s Session, params contracts
 		return
 	}
 	// An independently owned host route does not require a Native execution session.
-	nativeIdentityRequired := params.CaptureScope.Kind != "host-route"
+	nativeIdentityRequired := params.CaptureScope.Kind != "host-route" && !(device.Platform == "ios" && device.Kind == "physical" && params.CaptureScope.Kind == "connection")
 	if device.DeviceID != s.DeviceID || device.PlatformIdentityRef == "" || device.Presence.Status != "present" || nativeIdentityRequired && (device.BootIdentity == "" || device.ConnectionGeneration == "") {
 		err = errors.New("NETWORK_CAPTURE_DEVICE_IDENTITY_REQUIRED")
 		return
@@ -137,6 +137,15 @@ func (n *Netplane) captureScope(ctx context.Context, s Session, params contracts
 			return
 		}
 	}
+	if device.Platform == "ios" && device.Kind == "physical" && params.CaptureScope.Kind == "connection" {
+		if n.IOSPacketCapture == nil || n.IOSPacketCapture.config.EnsureControl == nil {
+			return scope, device, errors.New("IOS_AGENT_CONTROL_PREPARATION_UNAVAILABLE")
+		}
+		device, err = n.IOSPacketCapture.config.EnsureControl(ctx, s.WorkspaceID, s.SessionID, sessionPrincipal(s))
+		if err != nil {
+			return scope, device, err
+		}
+	}
 	if nativeCaptureNeedsControl(device, params.CaptureScope) {
 		if n.ConfirmCaptureControl == nil || n.CaptureControlFailure == nil {
 			return scope, device, errors.New("NETWORK_CAPTURE_CONTROL_UNAVAILABLE")
@@ -165,6 +174,11 @@ func (n *Netplane) captureScope(ctx context.Context, s Session, params contracts
 	services := slices.Clone(params.ServiceIDs)
 	slices.Sort(services)
 	scope = contracts.NetworkCaptureAuthorityScope{Authority: params.Authority, WorkspaceID: s.WorkspaceID, SessionID: s.SessionID, DeviceID: s.DeviceID, DeviceIdentity: device.PlatformIdentityRef, BootIdentity: device.BootIdentity, ConnectionGeneration: device.ConnectionGeneration, Requested: requested, ResourceKeys: resources, Operations: []string{"attach", "switch", "detach", "restore"}, ServiceIDs: services}
+	if device.Platform == "ios" && device.Kind == "physical" && requested.Kind == "connection" {
+		scope.BootIdentity = ""
+		scope.ConnectionGeneration = ""
+		scope.IosAgentControl = contracts.IOSAgentControlScope{ControlPreparationID: device.IosAgentControl.ControlPreparationID, SourceIdentity: device.IosAgentControl.SourceIdentity}
+	}
 	if device.Platform == "android" && requested.Kind == "apps" {
 		key, source, _, sourceErr := n.androidCaptureSourceKey(ctx, s.WorkspaceID, device)
 		if sourceErr != nil {
@@ -849,7 +863,7 @@ func (n *Netplane) nativeAppCaptureMaterials(ctx context.Context, s Session) (co
 	}
 	if s.Owner.Kind != "manual" || principalID != sessionPrincipal(s) ||
 		plan.Platform != platform || plan.Owner.CaptureID != s.Capture.Facts.NativeCaptureID || plan.Owner.NetworkSessionID != s.SessionID || plan.Owner.DeviceID != s.DeviceID || plan.Owner.RouteID != s.RouteID ||
-		device.Platform != platform || device.PlatformIdentityRef != s.Capture.Scope.DeviceIdentity || device.BootIdentity != s.Capture.Scope.BootIdentity || platform != "android" && device.ConnectionGeneration != s.Capture.Scope.ConnectionGeneration ||
+		device.Platform != platform || device.PlatformIdentityRef != s.Capture.Scope.DeviceIdentity || platform != "ios" && (device.BootIdentity != s.Capture.Scope.BootIdentity || platform != "android" && device.ConnectionGeneration != s.Capture.Scope.ConnectionGeneration) || platform == "ios" && !iosAgentScopeMatches(device, s.Capture.Scope) ||
 		route.WorkspaceID != s.WorkspaceID || route.SessionID != s.SessionID || route.DeviceID != s.DeviceID || route.RouteID != s.RouteID || route.Platform != platform || route.HostAddress != s.Address || route.ProxyAddress != plan.ProxyAddress || route.RunID != "" || route.AttemptID != "" || route.EndpointID != "" ||
 		!slices.Equal(plan.AppIDs, s.Capture.Scope.Requested.AppIDs) {
 		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIAL_OWNER_CHANGED")
@@ -973,7 +987,7 @@ func (n *Netplane) CaptureEnvironment(ctx context.Context, p authz.Principal, wo
 			out.CaptureErrorCode = "IOS_PACKET_CAPTURE_SOURCE_IDENTITY_UNAVAILABLE"
 		} else {
 			var carrier contracts.PreparationRecord
-			if _, sourceErr := n.DB.GetInWorkspace(ctx, "preparation", device.PreparationID, workspace, &carrier); sourceErr != nil {
+			if _, sourceErr := n.DB.GetInWorkspace(ctx, "preparation", device.IosAgentControl.ControlPreparationID, workspace, &carrier); sourceErr != nil {
 				out.CaptureErrorCode = sourceErr.Error()
 			} else if _, sourceErr := adapter.VerifyNetworkCaptureSource(ctx, device, carrier, source); sourceErr != nil {
 				out.CaptureErrorCode = sourceErr.Error()

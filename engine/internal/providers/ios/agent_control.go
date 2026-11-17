@@ -1,0 +1,328 @@
+package ios
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
+	"dev.vilox/engine/internal/providers"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+)
+
+const agentControlContainer = "Library/Application Support/ViloxControl"
+
+func agentControlHash(value string) string { return digest.Hash([]byte(value)) }
+func agentControlLocator(preparation, request string) string {
+	return agentControlHash(preparation) + "-" + agentControlHash(request)
+}
+func (p *Provider) PlanIOSAgentControl(ctx context.Context, r contracts.PreparationRecord, principal string) (contracts.PreparationRecord, error) {
+	if r.BaseDevice.Platform != "ios" || r.BaseDevice.Kind != "physical" || r.Kind != "agent_control" || p.AgentControlDelivery == "" {
+		return r, errors.New("IOS_AGENT_CONTROL_DELIVERY_REQUIRED")
+	}
+	artifact, err := filepath.Abs(p.AgentControlDelivery)
+	if err != nil {
+		return r, err
+	}
+	delivery, _, entries, err := p.deliveryProducts(ctx, artifact)
+	if err != nil {
+		return r, err
+	}
+	if err = p.validateDelivery(ctx, r.BaseDevice, artifact, delivery); err != nil {
+		return r, err
+	}
+	if err = p.SetupParameters(ctx, &r, providers.Preparation{WorkspaceID: r.WorkspaceID}, artifact); err != nil {
+		return r, err
+	}
+	hash, err := providers.ArtifactHash(artifact)
+	if err != nil {
+		return r, err
+	}
+	r.Parameters["artifactHash"] = hash
+	r.Parameters["productEntries"] = entries
+	r.Parameters["iosAgentDelivery"] = delivery
+	r.Parameters["principalId"] = principal
+	providers.AddStep(&r, "agent_material", "private_material")
+	providers.AddStep(&r, "agent_install")
+	providers.AddStep(&r, "agent_bootstrap", "ios_agent_control")
+	return r, nil
+}
+func (p *Provider) IOSAgentControlMaterial(r contracts.PreparationRecord) string {
+	return filepath.Join(providers.PreparationDir(p.Registry, r), "products", "vilox-ios-agent-delivery.json")
+}
+func (p *Provider) InitializeIOSAgentControl(ctx context.Context, r contracts.PreparationRecord) (contracts.IOSAgentControlBootstrap, error) {
+	var bootstrap contracts.IOSAgentControlBootstrap
+	if _, _, err := providers.FreezeTestProducts(p.Registry, r); err != nil {
+		return bootstrap, err
+	}
+	delivery, err := deliveryFromRecord(r)
+	if err != nil {
+		return bootstrap, err
+	}
+	var identity contracts.IOSPacketTunnelDeliveryIdentity
+	raw, _ := json.Marshal(deliveryIdentityFromRecord(r))
+	if err = contracts.DecodeJSON(raw, &identity); err != nil {
+		return bootstrap, err
+	}
+	if err = p.validateDelivery(ctx, r.BaseDevice, providers.Parameter(r, "artifact"), delivery); err != nil {
+		return bootstrap, err
+	}
+	nonce := make([]byte, 32)
+	if _, err = rand.Read(nonce); err != nil {
+		return bootstrap, err
+	}
+	bootstrap = contracts.IOSAgentControlBootstrap{ProtocolVersion: "1", ControlPreparationID: r.PreparationID, DeviceID: r.DeviceID, HardwareIdentity: r.BaseDevice.PlatformIdentityRef, WorkspaceID: r.WorkspaceID, PrincipalID: providers.Parameter(r, "principalId"), EngineIdentity: r.StudioInstance, NetworkSessionID: providers.Parameter(r, "networkSessionId"), Nonce: hex.EncodeToString(nonce), Delivery: identity}
+	return bootstrap, contracts.Validate("IOSAgentControlBootstrap", bootstrap)
+}
+func (p *Provider) executeAgentControlTool(ctx context.Context, d contracts.Device, r providers.AppRequest, c providers.AppCommands) (string, error) {
+	q := r.IOSAgentControl
+	if d.Platform != "ios" || d.Kind != "physical" || q == nil || q.ControlPreparationID == "" || q.RequestID == "" {
+		return "", providers.RejectApp(errors.New("IOS_AGENT_CONTROL_TOOL_INVALID"))
+	}
+	udid, _, err := iosTarget(d)
+	if err != nil {
+		return "", providers.RejectApp(err)
+	}
+	core, err := p.physicalCoreDevice(ctx, udid)
+	if err != nil {
+		return "", providers.RejectApp(err)
+	}
+	if _, _, err = providers.IOSControlRoute(ctx, p.Tool, udid); err != nil {
+		return "", providers.RejectApp(err)
+	}
+	args := []string{"devicectl", "device"}
+	switch q.Stage {
+	case "install":
+		if r.AppID != agentBundleID || !filepath.IsAbs(q.Source) {
+			return "", providers.RejectApp(errors.New("IOS_AGENT_CONTROL_INSTALL_MATERIAL_REQUIRED"))
+		}
+		bytes, e := os.ReadFile(q.Source)
+		if e != nil || digest.Hash(bytes) != q.SHA256 {
+			return "", providers.RejectApp(errors.New("IOS_AGENT_CONTROL_MATERIAL_CHANGED"))
+		}
+		delivery, e := readDelivery(q.Source)
+		if e != nil {
+			return "", providers.RejectApp(e)
+		}
+		if e = p.validateDelivery(ctx, d, q.Source, delivery); e != nil {
+			return "", providers.RejectApp(e)
+		}
+		bundle, e := deliveryPath(filepath.Dir(q.Source), componentByRole(delivery, "agent").Path)
+		if e != nil {
+			return "", providers.RejectApp(e)
+		}
+		return p.installBundle(ctx, d, agentBundleID, bundle, c.Run)
+	case "deliver":
+		if r.AppID != agentBundleID || !filepath.IsAbs(q.Source) || !deliveryHash.MatchString(q.SHA256) {
+			return "", providers.RejectApp(errors.New("IOS_AGENT_CONTROL_MATERIAL_INVALID"))
+		}
+		bytes, e := os.ReadFile(q.Source)
+		if e != nil || digest.Hash(bytes) != q.SHA256 {
+			return "", providers.RejectApp(errors.New("IOS_AGENT_CONTROL_MATERIAL_CHANGED"))
+		}
+		var envelope contracts.IOSAgentControlRequest
+		if contracts.DecodeJSON(bytes, &envelope) != nil || contracts.Validate("IOSAgentControlRequest", envelope) != nil || envelope.Bootstrap.ControlPreparationID != q.ControlPreparationID || envelope.RequestID != q.RequestID || envelope.Bootstrap.DeviceID != d.DeviceID || envelope.Bootstrap.HardwareIdentity != d.PlatformIdentityRef {
+			return "", providers.RejectApp(errors.New("IOS_AGENT_CONTROL_ENVELOPE_INVALID"))
+		}
+		args = append(args, "copy", "to", "--device", udid, "--source", q.Source, "--domain-type", "appDataContainer", "--domain-identifier", agentBundleID, "--destination", agentControlContainer+"/in-"+agentControlLocator(q.ControlPreparationID, q.RequestID)+".json")
+	case "initialize", "wake", "return":
+		if q.Stage != "return" && r.AppID != agentBundleID {
+			return "", providers.RejectApp(errors.New("IOS_AGENT_CONTROL_TARGET_INVALID"))
+		}
+		args = append(args, "process", "launch", "--device", udid, "--activate", r.AppID)
+		if q.Stage == "wake" {
+			args = append(args, "--payload-url", "vilox-agent-control://wake/"+agentControlHash(q.ControlPreparationID)+"/"+agentControlHash(q.RequestID))
+		}
+	default:
+		return "", providers.RejectApp(errors.New("IOS_AGENT_CONTROL_STAGE_INVALID"))
+	}
+	args = append(args, "--json-output", "/dev/stdout", "--omit-deprecated-fields-in-json")
+	raw, err := c.Run(ctx, providers.Command{Tool: p.Tool, Args: args})
+	if err != nil {
+		return "", err
+	}
+	var result struct {
+		Info struct{ Outcome string } `json:"info"`
+	}
+	if contracts.DecodeJSON(raw, &result) != nil || result.Info.Outcome != "success" {
+		return "", errors.New("IOS_AGENT_CONTROL_TOOL_RECEIPT_UNCONFIRMED")
+	}
+	if after, e := p.physicalCoreDevice(ctx, udid); e != nil || after != core {
+		return "", errors.New("IOS_AGENT_CONTROL_DEVICE_CHANGED")
+	}
+	return "paired-agent-control-" + q.Stage + ":" + q.RequestID + ":" + digest.Hash(raw), nil
+}
+func (p *Provider) copyAgentControlFile(ctx context.Context, d contracts.Device, name string) ([]byte, error) {
+	return p.copyAgentPrivateFile(ctx, d, "appDataContainer", agentBundleID, agentControlContainer+"/"+name)
+}
+func (p *Provider) copyAgentPrivateFile(ctx context.Context, d contracts.Device, domain, identifier, path string) ([]byte, error) {
+	udid, _, err := iosTarget(d)
+	if err != nil {
+		return nil, err
+	}
+	core, err := p.physicalCoreDevice(ctx, udid)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp("", "vilox-agent-control-read-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	dst := filepath.Join(dir, "response.json")
+	_, err = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"devicectl", "device", "copy", "from", "--device", udid, "--domain-type", domain, "--domain-identifier", identifier, "--source", path, "--destination", dst, "--json-output", "/dev/stdout", "--omit-deprecated-fields-in-json"}})
+	if err != nil {
+		var command *providers.CommandError
+		if errors.As(err, &command) && agentControlFileAbsent(command.Stdout) {
+			return nil, &providers.IOSAgentControlResponsePending{}
+		}
+		return nil, err
+	}
+	data, err := os.ReadFile(dst)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > 8<<20 {
+		return nil, errors.New("IOS_AGENT_CONTROL_RESPONSE_TOO_LARGE")
+	}
+	if after, e := p.physicalCoreDevice(ctx, udid); e != nil || after != core {
+		return nil, errors.New("IOS_AGENT_CONTROL_DEVICE_CHANGED")
+	}
+	return data, nil
+}
+func (p *Provider) ReadIOSAgentControl(ctx context.Context, d contracts.Device, q contracts.IOSAgentControlRequest) (contracts.IOSAgentControlResponse, error) {
+	var response contracts.IOSAgentControlResponse
+	locator := agentControlLocator(q.Bootstrap.ControlPreparationID, q.RequestID)
+	data, err := p.copyAgentControlFile(ctx, d, "out-"+locator+".json")
+	if err == nil && contracts.DecodeJSON(data, &response) != nil {
+		return response, errors.New("IOS_AGENT_CONTROL_RESPONSE_INVALID")
+	}
+	if err != nil || response.State == "pending" {
+		var pending *providers.IOSAgentControlResponsePending
+		if err != nil && !errors.As(err, &pending) {
+			return response, err
+		}
+		// The durable operation owns the exact final response. Reading it is the
+		// publication-loss path; no URL wake or native mutation is redispatched.
+		data, err = p.copyAgentControlFile(ctx, d, "op-"+locator+".json")
+		if err != nil {
+			return response, err
+		}
+		var operation struct {
+			Request     contracts.IOSAgentControlRequest   `json:"request"`
+			Fingerprint string                             `json:"fingerprint"`
+			Response    *contracts.IOSAgentControlResponse `json:"response"`
+		}
+		if contracts.DecodeJSON(data, &operation) != nil || !reflect.DeepEqual(operation.Request, q) {
+			return response, errors.New("IOS_AGENT_CONTROL_ORIGINAL_OPERATION_CHANGED")
+		}
+		fingerprint, e := IOSAgentControlSHA(q)
+		if e != nil || operation.Fingerprint != fingerprint {
+			return response, errors.New("IOS_AGENT_CONTROL_ORIGINAL_OPERATION_CHANGED")
+		}
+		if operation.Response != nil {
+			response = *operation.Response
+		} else if q.Method == "close" {
+			data, err = p.copyAgentControlFile(ctx, d, "owner.json")
+			if err != nil {
+				return response, err
+			}
+			var owner struct {
+				Bootstrap        contracts.IOSAgentControlBootstrap `json:"bootstrap"`
+				Hash             string                             `json:"hash"`
+				Closed           bool                               `json:"closed"`
+				TerminalResponse *contracts.IOSAgentControlResponse `json:"terminalResponse"`
+			}
+			if contracts.DecodeJSON(data, &owner) != nil || !reflect.DeepEqual(owner.Bootstrap, q.Bootstrap) || owner.Hash != q.BootstrapSHA256 {
+				return response, errors.New("IOS_AGENT_CONTROL_OWNER_CHANGED")
+			}
+			if !owner.Closed || owner.TerminalResponse == nil {
+				return response, &providers.IOSAgentControlResponsePending{}
+			}
+			response = *owner.TerminalResponse
+		} else {
+			return response, &providers.IOSAgentControlResponsePending{}
+		}
+	}
+	if contracts.Validate("IOSAgentControlResponse", response) != nil || response.ControlPreparationID != q.Bootstrap.ControlPreparationID || response.DeviceID != d.DeviceID || response.BootstrapSHA256 != q.BootstrapSHA256 || response.RequestID != q.RequestID || response.Nonce != q.Nonce || response.PayloadSHA256 != q.PayloadSHA256 || !reflect.DeepEqual(response.SourceIdentity.Delivery, q.Bootstrap.Delivery) || response.SourceIdentity.AppGroupID != agentAppGroup {
+		return response, errors.New("IOS_AGENT_CONTROL_RESPONSE_IDENTITY_CHANGED")
+	}
+	return response, nil
+}
+
+// Bootstrap hashing is canonical across Go and Swift. Payload hashing instead
+// uses the exact admitted payloadJson bytes; neither is inferred from an ID.
+func IOSAgentControlCanonical(value any) ([]byte, error) {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var v any
+	if err = json.Unmarshal(raw, &v); err != nil {
+		return nil, err
+	}
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err = enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return []byte(strings.TrimSuffix(b.String(), "\n")), nil
+}
+func IOSAgentControlSHA(value any) (string, error) {
+	b, err := IOSAgentControlCanonical(value)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// Only a structured platform file-not-found is publication pending. Permission,
+// domain, device identity and unrecognized tool errors are returned unchanged.
+func agentControlFileAbsent(raw []byte) bool {
+	var value any
+	if json.Unmarshal(raw, &value) != nil {
+		return false
+	}
+	var inspect func(any) bool
+	inspect = func(v any) bool {
+		switch x := v.(type) {
+		case map[string]any:
+			domain, _ := x["domain"].(string)
+			code, _ := x["code"].(float64)
+			if domain == "NSPOSIXErrorDomain" && code == 2 || domain == "NSCocoaErrorDomain" && code == 260 {
+				return true
+			}
+			for _, key := range []string{"error", "underlyingError", "NSUnderlyingError", "userInfo"} {
+				if nested, ok := x[key]; ok && inspect(nested) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return inspect(value)
+}
+
+func (p *Provider) CloseIOSAgentControlMaterial(ctx context.Context, r contracts.PreparationRecord, c contracts.ResourceClosure) (string, error) {
+	if r.Kind != "agent_control" || c.Kind != "private_material" {
+		return "", errors.New("IOS_AGENT_CONTROL_MATERIAL_OWNER_CHANGED")
+	}
+	closed := false
+	for _, resource := range r.Resources {
+		if resource.Kind == "ios_agent_control" && resource.Status == "closed" && resource.ProofRef != "" {
+			closed = true
+		}
+	}
+	if !closed {
+		return "", errors.New("IOS_AGENT_CONTROL_ADMISSION_STILL_OPEN")
+	}
+	return p.PlatformProvider.ClosePreparationResource(ctx, r, c)
+}
