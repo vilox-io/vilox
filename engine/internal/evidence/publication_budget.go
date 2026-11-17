@@ -26,6 +26,20 @@ func MetadataSizeBound(value any) (int64, error) {
 	return metadataBudget([]store.Doc{{Value: value}}, nil, true)
 }
 
+// Printable ASCII without JSON or HTML escape characters encodes at its
+// original length. The fixed allowance still covers quotes, field separators
+// and the extra quoting of a Go `json:",string"` field. Keep the worst-case
+// charge for anything else, including invalid UTF-8 and control characters.
+func metadataStringBound(value string) int64 {
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if c < ' ' || c > '~' || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' {
+			return int64(len(value))*6 + 16
+		}
+	}
+	return int64(len(value)) + 16
+}
+
 func metadataBudget(docs []store.Doc, events []store.EventData, freeze bool) (int64, error) {
 	limit := int64(contracts.MaxWorkspaceEvidencePublishMemoryBytes)
 	var total int64
@@ -100,7 +114,7 @@ func metadataBudget(docs []store.Doc, events []store.EventData, freeze bool) (in
 			}
 			return walk(value.Elem(), depth+1)
 		case reflect.String:
-			return consume(int64(value.Len())*6 + 16)
+			return consume(metadataStringBound(value.String()))
 		case reflect.Bool:
 			return consume(8)
 		case reflect.Float32, reflect.Float64:
@@ -184,7 +198,7 @@ func metadataBudget(docs []store.Doc, events []store.EventData, freeze bool) (in
 				if name == "" {
 					name = field.Name
 				}
-				if err := consume(int64(len(name))*6 + 16); err != nil {
+				if err := consume(metadataStringBound(name)); err != nil {
 					return err
 				}
 				if err := walk(value.Field(i), depth+1); err != nil {
