@@ -23,9 +23,9 @@ import (
 
 const recordingHostPrefixContract = "network_host_recording_input_prefix_v3"
 
-// Bounds the complete source inventory, including terminal history. Native
-// hold capacity and evidence-write count are different resource dimensions.
-const recordingCheckpointSourceLimit = 1024
+// Only pending identities and live relays occupy native checkpoint gates.
+// Previously closed sources still need proof, but do not occupy those gates.
+const recordingCheckpointHeldSourceLimit = 1024
 
 // One physical source, with the transferred header and child prefix in their
 // original domains. No child offset is presented as another native TCP cut.
@@ -146,16 +146,13 @@ func (t *recordingHostBoundaryTiming) setWait(kind string) {
 
 // The caller owns all returned leases, including on an error. Waiting here
 // holds no binding admission, capture-entry lock or database transaction.
-func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, binding contracts.Binding, cut hostCaptureCheckpointReceipt) (prefix recordingHostPrefix, leases []recordingHostInputLease, err error) {
+func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, binding contracts.Binding, cut hostCaptureCheckpointReceipt, history *recordingNativeHistoryBudget) (prefix recordingHostPrefix, leases []recordingHostInputLease, err error) {
 	prefix = recordingHostPrefix{recordingHostPrefixHeader: recordingHostPrefixHeader{Contract: recordingHostPrefixContract, BindingID: binding.BindingID, Producer: cut}, Domains: []recordingHostInputDomain{}}
 	timing := recordingHostTiming(ctx)
 	timing.setPhase("native_inventory")
-	native, err := n.hostRecordingSourceInventory(ctx, s, cut)
+	native, err := n.hostRecordingSourceInventory(ctx, s, cut, history)
 	if err != nil {
 		return prefix, leases, err
-	}
-	if len(native) > recordingCheckpointSourceLimit {
-		return prefix, leases, errors.New("NETWORK_RECORDING_SOURCE_INVENTORY_CAPACITY")
 	}
 	timing.setPhase("live_owner_inventory")
 	live, err := n.liveCaptureInputInventory(s, binding)
@@ -765,7 +762,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	}
 	handled = true
 	checkpointID := store.ID("checkpoint")
-	budgets := iossimcapture.CheckpointBudgets{HeldBytes: uint64(n.captureMemory.workspaceLimit), Sources: recordingCheckpointSourceLimit, DurationNanos: uint64(5 * time.Second)}
+	budgets := iossimcapture.CheckpointBudgets{HeldBytes: uint64(n.captureMemory.workspaceLimit), Sources: recordingCheckpointHeldSourceLimit, DurationNanos: uint64(5 * time.Second)}
 	begin, err := n.beginHostCaptureCheckpoint(ctx, s, checkpointID, budgets)
 	if err != nil {
 		return result, true, err
@@ -831,7 +828,9 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	if err != nil {
 		return result, true, err
 	}
-	prefix, owned, err := n.prepareRecordingHostPrefix(holdCtx, s, info, cut)
+	history := recordingNativeHistoryBudget{pool: n.captureMemory, workspace: workspace}
+	defer history.close()
+	prefix, owned, err := n.prepareRecordingHostPrefix(holdCtx, s, info, cut, &history)
 	leases = owned
 	if err != nil {
 		return result, true, err

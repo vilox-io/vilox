@@ -2875,16 +2875,16 @@
     "M2-05"
   ],
   "delivery": {
-    "updatedAt": "2026-11-17T20:44:42.113162+00:00",
+    "updatedAt": "2026-11-17T22:13:12.540976Z",
     "designRevision": "v3-consolidated-on-v2",
     "branch": "main",
-    "head": "c5270337fcfd4f22d6ffbddad49875fa76103328",
-    "main": "c5270337fcfd4f22d6ffbddad49875fa76103328",
-    "mode": "统一修复已提交、签名构建及安装启动；Mac20已启用；vivo21检查通过2视觉未确认，iOS启动输入待收尾，整体未完成",
+    "head": "3f4cd4c2d407532a0cca633738ef9887975fa466",
+    "main": "3f4cd4c2d407532a0cca633738ef9887975fa466",
+    "mode": "Mac 新抓包扩展已启用。iOS 第一段录制和 Mock 交付已完成；第二段因边界后的真实连接断开拒绝提交，整体尚未通过。",
     "overall": "in_progress",
-    "next": "读回正在执行的 iOS 原验证，确认录制起止、封存请求读回与业务断言。Android 150 按精确 Mock 已送达但未渲染的事实核查，候选稳定后跑一次最终模拟器回归。",
+    "next": "分别核对边界内原始前缀和边界后未送达的字节归属；保持缺失流量可见，不把丢包改判成功。以实测验证第三阶段超过 1024 个历史来源及封存读回，再跑最终模拟器矩阵。继续核对 Android 相邻卡渲染和播放器状态证据。",
     "scope": [
-      "鸿蒙模拟器通过 Lab HTTPS/Mock 和账号网络定向 3/3，均关闭抓包和路由；Android 先前未启动的 B 站 19 条已补跑通过（16 条加载、3 条标题布局）。原 108 的 150 邻卡收到精确 Mock 后仍停在加载，渲染未通过。iOS 旧版已完成原例录制起止，历史读取的内存复用修复已安装；新复验在录制开始遇到另一条可证明的 TLS 结束情形，尚未运行到历史读取。已正常安装该修复。原例正在重新执行，尚未获得当前完整通过。六端最终全量、无线和原 70 个业务用例整体尚未验完；真机本轮未动。"
+      "鸿蒙模拟器此前 Lab HTTPS/Mock 和账号网络定向 3/3；Android 此前补跑 B 站 19 格通过，仍有卡片状态、描述和相邻卡渲染需要证据。iOS 最新结果 14 检查通过、1 项画面未核验、22 项未执行。第二段原始边界已核对 727 个来源，提交前有 39 个后续字节未送达，第三段仍未验证。六端最终回归、无线和原 70 格尚未验完；本轮未操作真机。"
     ],
     "historicalMatrix": [
       {
@@ -2954,7 +2954,7 @@
       "iPhone新VPN已恢复为本goal必需，profiles/signing材料齐备且G42完整签名产物已父审；旧source及current包更新待执行，不沿用早期延期描述。"
     ],
     "completeRule": "只有固定目标原断言/负例行为有真实封存证据并完成精确父审，才声明相应有界范围闭合；最终资源、附加工作流及交付结论各依其收据，不由480格外推无限产品完成。",
-    "snapshotNote": "当前完整统一包已安装并运行，Mac20已启用；安装事实和运行结果分别记录，业务与整体未完成。",
+    "snapshotNote": "当前发布候选以安装回执为准。签名、安装、业务实测和全量验收分别记账。",
     "localDeliverySigning": {
       "identity": "Apple Development: yang weng (4ATYX43L6N)",
       "productIdentifier": "dev.vilox.studio",
@@ -3114,7 +3114,7 @@
     }
   },
   "currentAcceptance": {
-    "state": "simulator_targeted_ios_read_regression_in_progress",
+    "state": "simulator_targeted_native_terminal_followup",
     "updatedAt": "2026-11-17T20:44:42.113162+00:00",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,
@@ -3244,22 +3244,22 @@
       }
     },
     "auditRoot": ".checks/lab-closeout",
-    "acceptanceScope": "鸿蒙模拟器通过 Lab HTTPS/Mock 和账号网络定向 3/3，均关闭抓包和路由；Android 先前未启动的 B 站 19 条已补跑通过（16 条加载、3 条标题布局）。原 108 的 150 邻卡收到精确 Mock 后仍停在加载，渲染未通过。iOS 旧版已完成原例录制起止，历史读取的内存复用修复已安装；新复验在录制开始遇到另一条可证明的 TLS 结束情形，尚未运行到历史读取。已正常安装该修复。原例正在重新执行，尚未获得当前完整通过。六端最终全量、无线和原 70 个业务用例整体尚未验完；真机本轮未动。",
-    "wholeProductClaimBoundary": "鸿蒙模拟器通过 Lab HTTPS/Mock 和账号网络定向 3/3，均关闭抓包和路由；Android 先前未启动的 B 站 19 条已补跑通过（16 条加载、3 条标题布局）。原 108 的 150 邻卡收到精确 Mock 后仍停在加载，渲染未通过。iOS 旧版已完成原例录制起止，历史读取的内存复用修复已安装；新复验在录制开始遇到另一条可证明的 TLS 结束情形，尚未运行到历史读取。已正常安装该修复。原例正在重新执行，尚未获得当前完整通过。六端最终全量、无线和原 70 个业务用例整体尚未验完；真机本轮未动。",
+    "acceptanceScope": "鸿蒙模拟器此前 Lab HTTPS/Mock 和账号网络定向 3/3；Android 此前补跑 B 站 19 格通过，仍有卡片状态、描述和相邻卡渲染需要证据。iOS 最新结果 14 检查通过、1 项画面未核验、22 项未执行。第二段原始边界已核对 727 个来源，提交前有 39 个后续字节未送达，第三段仍未验证。六端最终回归、无线和原 70 格尚未验完；本轮未操作真机。",
+    "wholeProductClaimBoundary": "鸿蒙模拟器此前 Lab HTTPS/Mock 和账号网络定向 3/3；Android 此前补跑 B 站 19 格通过，仍有卡片状态、描述和相邻卡渲染需要证据。iOS 最新结果 14 检查通过、1 项画面未核验、22 项未执行。第二段原始边界已核对 727 个来源，提交前有 39 个后续字节未送达，第三段仍未验证。六端最终回归、无线和原 70 格尚未验完；本轮未操作真机。",
     "latestInstalledCandidate": {
-      "runtimeId": "runtime_dd729d7bfe4eaa0ca7b93d0a7824e093",
-      "pid": 21360,
-      "payloadId": "install_388c842eebc9ddbd24f1f788c5aae421",
+      "runtimeId": "runtime_2278c7d489f4c14524da5361afa8c86b",
+      "pid": 63156,
+      "payloadId": "install_1f8f6383cd8595324826f0aa0f4468e3",
       "phase": "ready",
-      "startedAt": "2026-11-17T20:43:34.87195Z",
+      "startedAt": "2026-11-17T22:13:12.540976Z",
       "protocolVersion": "2.0.0",
       "schemaHash": "c64fd796c1ad79227afc742bf28fa0bbf7a6e1e37b506be2fc43a5e66951d6f6",
-      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-preapplication-eof-build/engine-start.json",
-      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-preapplication-eof-runtime/build-receipt.json",
+      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-joined-native-terminal-build/ready-runtime.json",
+      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-joined-native-terminal-runtime/build-receipt.json",
       "studio": {
-        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-preapplication-eof-studio/build-receipt.json"
+        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-joined-native-terminal-studio/build-receipt.json"
       },
-      "boundary": "本机签名 Engine/Studio 已安装 5f682f9b，沿用已启用的 Mac 5000.0.20 抓包扩展；同一包第一次因磁盘不足未完成 Studio 安装，释放旧构建副本后已走正式安装。"
+      "boundary": "当前正式安装包已运行，Mac 抓包扩展 5000.0.21 已由系统确认启用。两轮 iOS 复验均已封存并关闭抓包。第二轮不能证明第三阶段、六端或原业务全部通过。"
     },
     "runtimeFactsReadFromSavedReceiptsOnly": true,
     "workflowAcceptance": {
@@ -4020,7 +4020,7 @@
       "historicalSnapshotOnly": true,
       "currentStateBoundary": "原时点事实，仅追溯；现行安装和设备阻断见currentR26Followup。"
     },
-    "currentGoalScopeClosureBoundary": "鸿蒙模拟器通过 Lab HTTPS/Mock 和账号网络定向 3/3，均关闭抓包和路由；Android 先前未启动的 B 站 19 条已补跑通过（16 条加载、3 条标题布局）。原 108 的 150 邻卡收到精确 Mock 后仍停在加载，渲染未通过。iOS 旧版已完成原例录制起止，历史读取的内存复用修复已安装；新复验在录制开始遇到另一条可证明的 TLS 结束情形，尚未运行到历史读取。已正常安装该修复。原例正在重新执行，尚未获得当前完整通过。六端最终全量、无线和原 70 个业务用例整体尚未验完；真机本轮未动。",
+    "currentGoalScopeClosureBoundary": "鸿蒙模拟器此前 Lab HTTPS/Mock 和账号网络定向 3/3；Android 此前补跑 B 站 19 格通过，仍有卡片状态、描述和相邻卡渲染需要证据。iOS 最新结果 14 检查通过、1 项画面未核验、22 项未执行。第二段原始边界已核对 727 个来源，提交前有 39 个后续字节未送达，第三段仍未验证。六端最终回归、无线和原 70 格尚未验完；本轮未操作真机。",
     "historicalAwaitingRunReconciliation": {
       "boundary": "原历史资源审计快照：历史未知/失败仍保留原记录，当前没有因此占用设备的hold、activeInput或fence。",
       "review": ".checks/lab-closeout/final-resources-public-parent-review.json"
@@ -15678,6 +15678,37 @@
         "remaining": "p2 开始时历史来源盘点触发 HOST_RECORDING_NATIVE_SOURCE_INVENTORY_CAPACITY；当前实现把累积的已结束来源和活跃来源共用 1024 计数，后者才是扩展暂停预算。应将已闭合历史的核对与需实时持有的 roster 分开，保留无缺口的已核对历史和精确水位；不可提高计数或丢弃旧来源来通过。p1 的图像也未证实当前 iOS 布局必显槽位；与抓包故障分开。",
         "finalSimulatorAccepted": false
       },
+      "recordingHistoryAndNativeTerminal": {
+        "installedBuild": "fc4743fd630349299d3c3e74238aeae0",
+        "iosTargetedRun": "run_72e332430493a16597c74ac289a36c5e",
+        "iosReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-recording-history-ios-original-one/sealed-report.json",
+        "nativeBoundary": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-recording-history-ios-original-one/parent-native-terminal-boundary.json",
+        "iosChecks": {
+          "pass": 15,
+          "notRun": 22
+        },
+        "iosCaptureClosed": true,
+        "implemented": "实时 roster 仍受 1024 限制，历史按捕获内存计费；复用当前边界已验证的事件行，独立封存读回也核对原始行。",
+        "verified": "p0 完成全阶段，5 个输入均已结算，无证据问题。p1 启动经原始系统扩展日志确认是 CHECKPOINT_SOURCE_TERMINAL；这次未到 p2，未证明超过 1024 的同一录制完整运行。",
+        "nextSourceChange": "将 EOF、发送完成且前缀相同的自然关闭纳入 settling，等待原回调收口后再封存；Go 的写入和封存读回核对 marker、原始关闭和释放回执。新扩展待安装验证。"
+      },
+      "joinedNativeTerminalRuntime": {
+        "installedBuild": "9b4ae9d0fe7e4205b9004b27909594f8",
+        "extensionVersion": "5000.0.21",
+        "extensionOSStatus": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-joined-native-terminal-build/capture-extension-os-status.txt",
+        "iosRun": "run_3892c023397e131870779464f12399e5",
+        "iosReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-joined-native-terminal-ios-original-one/sealed-report.json",
+        "nativeLossBoundary": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-joined-native-terminal-ios-original-one/parent-cut-loss-facts.json",
+        "iosChecks": {
+          "pass": 14,
+          "unverified": 1,
+          "notRun": 22
+        },
+        "iosCaptureClosed": true,
+        "verified": "p0 开始和结束、原 Mock 交付与封存读回通过。p1 到达 sealed 并校验全部 727 个来源，未重现上轮 begin 阶段的直接拒绝；没有观察到在 sealed 前已经正常关闭的 roster 来源，不能独立声明该竞态已通过实测。",
+        "remaining": "p1 在再次读取同一边界时关闭：cutEpoch=3，原读回 seq10918 在 observationEpoch=4 读到 39 新字节，seq10937 证实读取 13771、发送完成 13732、flow is not connected。这不是正常 EOF，也未通过 p1。p2 和超过 1024 历史来源的完整运行仍未验证。",
+        "verificationScope": "5 个输入均结算，5 项资源关闭，实际 network.close true，未操作真机。"
+      },
       "androidRow69DescriptionAttribution": {
         "caseId": "e9f0bd604a7fbf6a3c3cd90ac0a72f61",
         "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-finish-android-two/sealed-report.json",
@@ -15721,5 +15752,5 @@
       }
     }
   },
-  "updatedAt": "2026-11-17T20:44:42.113162+00:00"
+  "updatedAt": "2026-11-17T22:13:12.540976Z"
 }
