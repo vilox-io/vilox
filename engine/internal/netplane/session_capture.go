@@ -300,8 +300,8 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 	}
 	if s.Capture.ScopeHash != "" {
 		if s.Capture.ScopeHash == captureHash(scope) {
-			if platform == "harmony" && scope.Requested.Kind == "apps" {
-				material, materialErr := n.nativeAppCaptureMaterials(ctx, s)
+			if platform == "harmony" && (scope.Requested.Kind == "apps" || isHostCapture(s)) {
+				material, materialErr := n.captureMaterials(ctx, s)
 				if materialErr != nil {
 					return s, materialErr
 				}
@@ -407,7 +407,11 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 				return s, err
 			}
 		}
-		return n.prepareHostCapture(ctx, s, scope, device)
+		s, err = n.prepareHostCapture(ctx, s, scope, device)
+		if err == nil && platform == "harmony" {
+			err = n.prepareHarmonyCertificate(ctx, s)
+		}
+		return s, err
 	}
 	if platform == "ios" && device.Kind == "simulator" && isHostCapture(s) {
 		if err = n.closeHostCaptureSessionCapture(ctx, workspace, s.SessionID, false); err != nil {
@@ -795,7 +799,7 @@ func (n *Netplane) CaptureMaterials(ctx context.Context, p authz.Principal, work
 	if err != nil {
 		return material, err
 	}
-	if s.Capture.Facts.Platform == "harmony" && s.Capture.Scope.Requested.Kind == "apps" {
+	if s.Capture.Facts.Platform == "harmony" && (s.Capture.Scope.Requested.Kind == "apps" || isHostCapture(s)) {
 		material.CaMaterial, err = n.harmonyCertificateFacts(ctx, s, material)
 		if err != nil {
 			return material, err

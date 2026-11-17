@@ -166,14 +166,30 @@ func (s *AndroidCaptureService) SyncAttempt(ctx context.Context, workspace, bind
 	if c.State != "running" || c.NativeResult.State != "active" || c.NativeResult.Operation.RequestID != r.LastRequestID || c.NativeResult.Operation.State != "completed" || c.ErrorCode != "" || c.NativeResult.Error != "" {
 		return errors.New("ANDROID_CAPTURE_NOT_RUNNING")
 	}
-	if c.EventAfter != c.EventHigh {
-		// A page may announce a newer watermark than the first receipt. Drain
-		// that finite observed watermark too, without polling for future IO.
-		c, err = s.drain(ctx, workspace, c.CaptureID, c.EventHigh)
+	// This observation owns one finite native prefix. Pagination can report
+	// later producer events; those do not move this original status target.
+	target := c.EventHigh
+	targetHigh, err := captureSequence(target)
+	if err != nil {
+		return err
+	}
+	after, err := captureSequence(c.EventAfter)
+	if err != nil {
+		return err
+	}
+	if after > targetHigh {
+		return errors.New("ANDROID_CAPTURE_EVENT_HIGH_REGRESSED")
+	}
+	if after < targetHigh {
+		c, err = s.drain(ctx, workspace, c.CaptureID, target)
 		if err != nil {
 			return err
 		}
-		if c.EventAfter != c.EventHigh {
+		after, err = captureSequence(c.EventAfter)
+		if err != nil {
+			return err
+		}
+		if after < targetHigh {
 			return errors.New("ANDROID_CAPTURE_JOURNAL_UNCONFIRMED")
 		}
 	}
