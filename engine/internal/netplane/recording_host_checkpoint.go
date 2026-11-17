@@ -67,13 +67,17 @@ type recordingRetiredHostDomain struct {
 	Host        *tcpHostReceipt                      `json:"host"`
 }
 
-type recordingHostPrefix struct {
+type recordingHostPrefixHeader struct {
 	Contract    string                       `json:"contract"`
 	Phase       string                       `json:"phase"`
 	RecordingID string                       `json:"recordingId"`
 	BindingID   string                       `json:"bindingId"`
 	Producer    hostCaptureCheckpointReceipt `json:"producer"`
-	Domains     []recordingHostInputDomain   `json:"domains"`
+}
+
+type recordingHostPrefix struct {
+	recordingHostPrefixHeader
+	Domains []recordingHostInputDomain `json:"domains"`
 }
 
 type recordingHostInputLease struct {
@@ -143,7 +147,7 @@ func (t *recordingHostBoundaryTiming) setWait(kind string) {
 // The caller owns all returned leases, including on an error. Waiting here
 // holds no binding admission, capture-entry lock or database transaction.
 func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, binding contracts.Binding, cut hostCaptureCheckpointReceipt) (prefix recordingHostPrefix, leases []recordingHostInputLease, err error) {
-	prefix = recordingHostPrefix{Contract: recordingHostPrefixContract, BindingID: binding.BindingID, Producer: cut, Domains: []recordingHostInputDomain{}}
+	prefix = recordingHostPrefix{recordingHostPrefixHeader: recordingHostPrefixHeader{Contract: recordingHostPrefixContract, BindingID: binding.BindingID, Producer: cut}, Domains: []recordingHostInputDomain{}}
 	timing := recordingHostTiming(ctx)
 	timing.setPhase("native_inventory")
 	native, err := n.hostRecordingSourceInventory(ctx, s, cut)
@@ -834,19 +838,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	}
 	timing.setPhase("prefix_publication")
 	prefix.Phase, prefix.RecordingID = phase, recording.RecordingID
-	bound, err := evidence.MetadataSizeBound(prefix)
-	if err != nil {
-		return result, true, err
-	}
-	if !n.captureMemory.acquire(workspace, int(bound)) {
-		return result, true, errors.New("NETWORK_RECORDING_PREFIX_MEMORY_BUDGET")
-	}
-	defer n.captureMemory.release(workspace, int(bound))
-	raw, err := json.Marshal(prefix)
-	if err != nil {
-		return result, true, err
-	}
-	item, releasePrefix, err := n.Evidence.PutPinned(holdCtx, workspace, "network_recording_input_prefix", raw)
+	item, releasePrefix, err := n.publishRecordingHostPrefix(holdCtx, workspace, prefix)
 	if err != nil {
 		return result, true, err
 	}
@@ -922,6 +914,61 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 		timing.setPhase("complete")
 	}
 	return result, handled, err
+}
+
+// Keep one complete immutable prefix, but marshal only one owned domain at a
+// time. Charging worst-case JSON scratch for all retired sources together
+// competes with the page and live input leases, even though the actual bytes
+// fit comfortably. The output buffer is charged for its full capacity, and no
+// partial prefix reaches the publisher.
+func (n *Netplane) publishRecordingHostPrefix(ctx context.Context, workspace string, prefix recordingHostPrefix) (contracts.EvidenceItem, func(), error) {
+	var item contracts.EvidenceItem
+	budget := errors.New("NETWORK_RECORDING_PREFIX_MEMORY_BUDGET")
+	out := captureBuffer{pool: n.captureMemory, workspace: workspace}
+	defer out.close()
+	appendJSON := func(value any) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		bound, err := evidence.MetadataSizeBound(value)
+		if err != nil {
+			return err
+		}
+		// Marshal retains encoder scratch and returns an independent copy.
+		scratch := int(bound) * 3
+		if !n.captureMemory.acquire(workspace, scratch) {
+			return budget
+		}
+		defer n.captureMemory.release(workspace, scratch)
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		if int64(len(encoded)) > bound || !out.append(encoded) {
+			return budget
+		}
+		return nil
+	}
+	if err := appendJSON(prefix.recordingHostPrefixHeader); err != nil {
+		return item, nil, err
+	}
+	// The header is a JSON object. Its final field is the ordered domain list.
+	out.data = out.data[:out.Len()-1]
+	if !out.append([]byte(`,"domains":[`)) {
+		return item, nil, budget
+	}
+	for i := range prefix.Domains {
+		if i != 0 && !out.append([]byte{','}) {
+			return item, nil, budget
+		}
+		if err := appendJSON(&prefix.Domains[i]); err != nil {
+			return item, nil, err
+		}
+	}
+	if !out.append([]byte{']', '}'}) {
+		return item, nil, budget
+	}
+	return n.Evidence.PutPinned(ctx, workspace, "network_recording_input_prefix", out.Bytes())
 }
 
 func (n *Netplane) publishRecordingHostRelease(ctx context.Context, workspace, bindingID, prefixID, phase string, boundary store.NetworkRecordingBoundaryReceipt, hash string, released hostCaptureCheckpointReceipt) (store.NetworkRecordingBoundaryReceipt, bool, error) {

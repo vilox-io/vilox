@@ -19,11 +19,11 @@ func stageMetadataBudget(docs []store.Doc, events []store.EventData) (int64, err
 	return metadataBudget(docs, events, false)
 }
 
-// MetadataSizeBound lets a multi-step producer charge the same bounded metadata
-// graph before allocating its serialized evidence body. It does not reserve or
-// publish anything; the caller owns its normal capture-memory reservation.
+// MetadataSizeBound lets a multi-step producer charge metadata before calling
+// json.Marshal, including the escaping of embedded RawMessages. It does not
+// reserve or publish anything; the caller owns its capture-memory reservation.
 func MetadataSizeBound(value any) (int64, error) {
-	return stageMetadataBudget([]store.Doc{{Value: value}}, nil)
+	return metadataBudget([]store.Doc{{Value: value}}, nil, true)
 }
 
 func metadataBudget(docs []store.Doc, events []store.EventData, freeze bool) (int64, error) {

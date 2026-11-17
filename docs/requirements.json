@@ -15664,6 +15664,18 @@
         "androidChecks": {"pass": 10, "unverified": 1},
         "androidCaptureClosed": true,
         "androidResult": "原卡 86 的日期和白色电视形播放图标可见；同一次搜索的两张实际画面仍未证明稳定未起播状态，保留未核验。",
+        "androidPlaybackSourceFinding": "KNTR 919cd771c82：AdSearchInlinePlayback.kt 的 LIVE idleContent 使用 AdSearchPlayableIdleCover，白色图标为 brandtv_play_fill_100。AdLivePlayCard.kt 同时将同一 idleContent 用于 replayOverlay，InlineLivePlayablePlayerView.kt 在未出首帧、卡顿、播放完成、错误或禁播时也可显示该封面。需要同一实际卡片的播放器状态证据，且当前装包来源仍未证实；不再以多拍同样画面重判。",
+        "finalSimulatorAccepted": false
+      },
+      "boundedRecordingPrefixEncoding": {
+        "installedBuild": "fa15fb3692c846cab2e5c4b2f1a43c08",
+        "iosTargetedRun": "run_bae725d6994693db6e8a722995c42857",
+        "iosReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-bounded-prefix-ios-bili-original-one/sealed-report.json",
+        "iosChecks": {"pass": 26, "unverified": 1, "notRun": 10},
+        "iosCaptureClosed": true,
+        "implemented": "逐来源序列化证据，预算覆盖当前编码暂存和完整输出，原读取格式、归属核对、内存上限和持有时限不变。",
+        "verified": "p0、p1 的录制开始、结束、封存读取和原 Mock 交付均完成。上次失败的 p1 开始本次完成 672 个来源，结束完成 869 个来源；两个输入前缀为 7530544、9390386 字节。8 个输入全部 settled_ok，5 项尝试资源全关闭，network.close 为 true。",
+        "remaining": "p2 开始时历史来源盘点触发 HOST_RECORDING_NATIVE_SOURCE_INVENTORY_CAPACITY；当前实现把累积的已结束来源和活跃来源共用 1024 计数，后者才是扩展暂停预算。应将已闭合历史的核对与需实时持有的 roster 分开，保留无缺口的已核对历史和精确水位；不可提高计数或丢弃旧来源来通过。p1 的图像也未证实当前 iOS 布局必显槽位；与抓包故障分开。",
         "finalSimulatorAccepted": false
       },
       "androidRow69DescriptionAttribution": {
