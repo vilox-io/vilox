@@ -237,8 +237,11 @@ func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace str
 	if native := domain.Native; native.PreCarrier != nil || native.Current != nil && native.Current.emptyInputPrefix() {
 		empty := inputCheckpointPrefix{Bytes: 0, SHA256: digest.Hash(nil)}
 		return d == (inputCheckpointCut{CheckpointID: cut.CheckpointID, SourceID: native.ConnectionID, Observed: empty, Sent: empty}) &&
-			domain.Connect == nil && domain.TLSPreapplication == nil && domain.Live == nil && domain.Terminal == nil && native.Terminal == nil && (native.PreCarrier == nil && native.Closed.EventID == "" || native.PreCarrier != nil && native.Current == nil && native.Closed == native.PreCarrier.Closed && native.Connected.EventID == "") &&
+			domain.Connect == nil && domain.FailedDial == nil && domain.TLSPreapplication == nil && domain.Live == nil && domain.Terminal == nil && native.Terminal == nil && (native.PreCarrier == nil && native.Closed.EventID == "" || native.PreCarrier != nil && native.Current == nil && native.Closed == native.PreCarrier.Closed && native.Connected.EventID == "") &&
 			len(domain.Publications) == 0 && domain.WireReadError == "" && domain.HTTP1ReadInterruptWireErrors == 0, nil
+	}
+	if domain.FailedDial != nil && (domain.Connect != nil || domain.Live != nil || domain.TLSPreapplication != nil) {
+		return false, recordingPrefixError("failed dial domain owner")
 	}
 	if domain.Connect != nil {
 		return verifyRecordingConnectDomain(workspace, binding, cut, domain)
@@ -284,6 +287,16 @@ func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace str
 		native := domain.Native.Terminal
 		if d.Observed != (inputCheckpointPrefix{Bytes: native.ClientReadBytes, SHA256: native.ClientObservedSHA256}) || d.Sent != (inputCheckpointPrefix{Bytes: native.ClientSendCompletedBytes, SHA256: native.ClientSendCompletedSHA256}) || d.HostWire != (inputCheckpointPrefix{Bytes: host.Wire.ReadBytes, SHA256: host.Wire.ReadSHA256}) {
 			return false, recordingPrefixError("terminal B/C/W")
+		}
+		if domain.FailedDial != nil {
+			if domain.Native.Current != nil || native.Closed.Sequence > cut.HistoryThrough {
+				return false, recordingPrefixError("failed dial source not terminal before cut")
+			}
+			original, refs, err := n.recordingFailedDial(ctx, workspace, binding, host, native, boundary, cut.HistoryThrough)
+			if err != nil {
+				return false, err
+			}
+			return original != nil && reflect.DeepEqual(original, domain.FailedDial) && recordingRefsContain(domain.EvidenceRefs, refs) && domain.FailedDial.Input == d.HostWire && len(domain.Publications) == 0, nil
 		}
 		if domain.TLSPreapplication != nil {
 			original, err := n.recordingTLSPreapplication(ctx, workspace, binding, host, native, boundary)
@@ -925,6 +938,9 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 		emptyAtStart := old.Native.Current != nil && old.Native.Current.emptyInputPrefix()
 		if !exists || old.Native.ReservationID != later.Native.ReservationID || old.Native.SourceEpoch != later.Native.SourceEpoch || old.Native.AdmissionOrdinal != later.Native.AdmissionOrdinal || old.Cut.SourceID != later.Cut.SourceID && !emptyAtStart || old.Cut.Observed.Bytes > later.Cut.Observed.Bytes || old.Cut.Observed.Bytes == later.Cut.Observed.Bytes && old.Cut.Observed.SHA256 != later.Cut.Observed.SHA256 || old.Terminal != nil && captureHash(old.Terminal) != captureHash(later.Terminal) || old.Native.PreCarrier != nil && !reflect.DeepEqual(old.Native.PreCarrier, later.Native.PreCarrier) {
 			return false, recordingPrefixError("source/domain prefix changed")
+		}
+		if old.FailedDial != nil && !reflect.DeepEqual(old.FailedDial, later.FailedDial) {
+			return false, recordingPrefixError("failed dial terminal domain changed")
 		}
 		if old.Connect != nil {
 			a, b := old.Connect, later.Connect
