@@ -87,8 +87,10 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 	var protocolErr error
 	defer func() {
 		_ = retiring.Close()
+		retiring.freezeRetiredInput()
 		result = retiring.retirement()
 		result.drainErr = errors.Join(protocolErr, result.drainErr)
+		retiring.closeHTTP2Input()
 	}()
 	var admission sync.Mutex
 	var handlers sync.WaitGroup
@@ -141,7 +143,6 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 			return
 		}
 		retiring.configureHTTP2Input(n.captureMemory, c.listener.workspaceID)
-		defer retiring.closeHTTP2Input()
 		locked := &writeConn{Conn: h2conn}
 		base := &http.Server{ConnState: func(_ net.Conn, state http.ConnState) { c.connectionState(state) }}
 		h2 := &h2server.Server{MaxConcurrentStreams: 32, MaxReadFrameSize: 1 << 20, IdleTimeout: 60 * time.Second, CountError: retiring.http2.countError, RequestContext: retiring.http2RequestContext}

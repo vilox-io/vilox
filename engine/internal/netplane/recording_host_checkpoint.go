@@ -44,6 +44,7 @@ type recordingConnectInputPrefix struct {
 type recordingHostInputDomain struct {
 	FailedDial                   *recordingFailedDialDomain        `json:"failedDial,omitempty"`
 	HeldFailedDial               *recordingHeldFailedDialDomain    `json:"heldFailedDial,omitempty"`
+	RetiredHost                  *recordingRetiredHostDomain       `json:"retiredHost,omitempty"`
 	Connect                      *recordingConnectInputPrefix      `json:"connect,omitempty"`
 	Native                       hostRecordingNativeSource         `json:"native"`
 	Cut                          inputCheckpointCut                `json:"cut"`
@@ -54,6 +55,13 @@ type recordingHostInputDomain struct {
 	EvidenceRefs                 []string                          `json:"evidenceRefs"`
 	WireReadError                string                            `json:"wireReadError,omitempty"`
 	HTTP1ReadInterruptWireErrors int64                             `json:"http1ReadInterruptWireErrors,omitempty"`
+}
+
+type recordingRetiredHostDomain struct {
+	Contract    string                               `json:"contract"`
+	Cut         inputCheckpointCut                   `json:"cut"`
+	HostReceipt store.NetworkTransportEvidenceRecord `json:"hostReceipt"`
+	Host        *tcpHostReceipt                      `json:"host"`
 }
 
 type recordingHostPrefix struct {
@@ -95,6 +103,7 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 	owners := map[string]*transparentIngress{}
 	children := map[string]*transparentIngress{}
 	knownNative := map[string]bool{}
+	ingressPresent := map[string]bool{}
 	for _, source := range native {
 		knownNative[source.ConnectionID] = true
 	}
@@ -102,6 +111,7 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 		if ingress.Source.NativeConnectionID == "" || !knownNative[ingress.Source.NativeConnectionID] {
 			return prefix, leases, errors.New("NETWORK_RECORDING_BUFFERED_INPUT_OWNER_UNRESOLVED")
 		}
+		ingressPresent[ingress.Source.NativeConnectionID] = true
 		// Retirement unregisters the host owner before its bound connection
 		// leaves the listener. The original native source still needs its full
 		// finite-domain proof below; an absent pointer grants no empty prefix.
@@ -127,7 +137,13 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 	}
 	for _, source := range native {
 		domain := recordingHostInputDomain{Native: source, Publications: []store.NetworkRequestPublication{}, EvidenceRefs: append([]string{}, source.EvidenceRefs...)}
-		if source.PreCarrier != nil || source.Current != nil && source.Current.emptyInputPrefix() {
+		if source.ReservationTerminal != nil {
+			if !verifyHostRecordingReservationTerminal(source, cut) || ingressPresent[source.ConnectionID] || owners[source.ConnectionID] != nil || children[source.ConnectionID] != nil {
+				return prefix, leases, errors.New("NETWORK_RECORDING_RESERVATION_TERMINAL_CHANGED")
+			}
+			empty := inputCheckpointPrefix{Bytes: 0, SHA256: digest.Hash(nil)}
+			domain.Cut = inputCheckpointCut{CheckpointID: cut.CheckpointID, SourceID: source.ConnectionID, Observed: empty, Sent: empty}
+		} else if source.PreCarrier != nil || source.Current != nil && source.Current.emptyInputPrefix() {
 			if owners[source.ConnectionID] != nil || source.Terminal != nil || source.PreCarrier == nil && source.Closed.EventID != "" || source.PreCarrier != nil && (source.Current != nil || source.Closed != source.PreCarrier.Closed || source.Connected.EventID != "") {
 				return prefix, leases, errors.New("NETWORK_RECORDING_UNISSUED_INPUT_OWNER_CHANGED")
 			}
@@ -157,10 +173,16 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 					return prefix, leases, err
 				}
 				if domain.HeldFailedDial == nil {
-					return prefix, leases, errors.New("NETWORK_RECORDING_LIVE_INPUT_OWNER_MISSING")
+					if err = n.prepareRecordingRetiredHost(ctx, s, binding, cut, &domain, through); err != nil {
+						return prefix, leases, err
+					}
+					if domain.RetiredHost == nil {
+						return prefix, leases, errors.New("NETWORK_RECORDING_LIVE_INPUT_OWNER_MISSING")
+					}
+				} else {
+					domain.Cut = domain.HeldFailedDial.Cut
+					domain.EvidenceRefs = append(domain.EvidenceRefs, refs...)
 				}
-				domain.Cut = domain.HeldFailedDial.Cut
-				domain.EvidenceRefs = append(domain.EvidenceRefs, refs...)
 			} else {
 				if owner.wire == nil || source.Current.ObservedOffset > math.MaxInt64 {
 					return prefix, leases, errors.New("NETWORK_RECORDING_LIVE_INPUT_OWNER_MISSING")
@@ -199,7 +221,7 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 				}
 			}
 		} else {
-			err = n.prepareRecordingTerminalDomain(ctx, s, binding, &domain, cut.HistoryThrough)
+			err = n.prepareRecordingTerminalDomain(ctx, s, binding, &domain, cut)
 		}
 		if err != nil {
 			return prefix, leases, err
@@ -224,7 +246,8 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 
 // A source absent from the held roster is not empty. Join its actual native
 // terminal to the original host receipt, parser prefix and first publications.
-func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session, binding contracts.Binding, domain *recordingHostInputDomain, historyThrough uint64) error {
+func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session, binding contracts.Binding, domain *recordingHostInputDomain, producer hostCaptureCheckpointReceipt) error {
+	historyThrough := producer.HistoryThrough
 	sequence, err := n.DB.Seq(ctx)
 	if err != nil {
 		return err
@@ -250,6 +273,16 @@ func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session
 	}
 	if host.Connect != nil || host.BindingID != binding.BindingID {
 		return errors.New("NETWORK_RECORDING_TERMINAL_WIRE_UNCONFIRMED")
+	}
+	if host.RetiredInput != nil {
+		capture, owned, err := n.hostCaptureSourceForTransport(ctx, s.WorkspaceID, binding, nil, host.TunnelID, domain.Native.ConnectionID)
+		if err != nil {
+			return err
+		}
+		if !owned || capture != producer.CaptureID {
+			return errors.New("NETWORK_RECORDING_RETIRED_SOURCE_ASSOCIATION_CHANGED")
+		}
+		return attachRecordingRetiredHost(s.WorkspaceID, binding, producer, domain, *record, host)
 	}
 	// Only the original pre-cut closed producer may supply this finite domain.
 	// Current/roster sources cannot acquire terminal status from a later dial.
@@ -470,7 +503,11 @@ func (input recordingHostInputLease) releaseCut() {
 }
 
 func recordingDomainOwnsTunnel(domain recordingHostInputDomain, id string) bool {
-	return id == domain.Cut.SourceID || domain.Connect != nil && id == domain.Connect.TunnelID
+	if id == domain.Cut.SourceID || domain.Connect != nil && id == domain.Connect.TunnelID {
+		return true
+	}
+	p := recordingRetiredInput(domain)
+	return p != nil && p.Connect != nil && id == p.Connect.TunnelID
 }
 
 func recordingConnectOwners(root, child *transparentIngress) (*connectLiveInputOwner, error) {
@@ -826,4 +863,59 @@ func (n *Netplane) publishRecordingHostRelease(ctx context.Context, workspace, b
 	}
 	_ = items
 	return boundary, true, err
+}
+
+func (n *Netplane) prepareRecordingRetiredHost(ctx context.Context, s Session, binding contracts.Binding, producer hostCaptureCheckpointReceipt, domain *recordingHostInputDomain, through int64) error {
+	record, err := n.DB.NetworkTCPHostReceipt(ctx, s.WorkspaceID, binding.BindingID, domain.Native.ConnectionID, through)
+	if err != nil || record == nil {
+		return err
+	}
+	host, err := n.verifyTCPHostReceipt(ctx, s.WorkspaceID, *record)
+	if err != nil || host.RetiredInput == nil {
+		return err
+	}
+	capture, owned, err := n.hostCaptureSourceForTransport(ctx, s.WorkspaceID, binding, nil, host.TunnelID, domain.Native.ConnectionID)
+	if err != nil {
+		return err
+	}
+	if !owned || capture != producer.CaptureID {
+		return errors.New("NETWORK_RECORDING_RETIRED_SOURCE_ASSOCIATION_CHANGED")
+	}
+	return attachRecordingRetiredHost(s.WorkspaceID, binding, producer, domain, *record, host)
+}
+
+func retiredHostNativePrefix(native hostRecordingNativeSource, producer hostCaptureCheckpointReceipt) (inputCheckpointPrefix, inputCheckpointPrefix, bool) {
+	if native.ReservationTerminal != nil || native.PreCarrier != nil {
+		return inputCheckpointPrefix{}, inputCheckpointPrefix{}, false
+	}
+	if c := native.Current; c != nil {
+		if c.ConnectionID != native.ConnectionID || c.ReservationID != native.ReservationID || c.SourceEpoch != native.SourceEpoch || c.AdmissionOrdinal != native.AdmissionOrdinal || c.HostAssociation != "connected" || c.InputPrefixState != "carrier" || c.ObservedOffset > math.MaxInt64 || c.SendCompletedOffset > math.MaxInt64 {
+			return inputCheckpointPrefix{}, inputCheckpointPrefix{}, false
+		}
+		return inputCheckpointPrefix{Bytes: int64(c.ObservedOffset), SHA256: c.ObservedSHA256}, inputCheckpointPrefix{Bytes: int64(c.SendCompletedOffset), SHA256: c.SendCompletedSHA256}, true
+	}
+	if t := native.Terminal; t != nil && t.CallbacksJoined && native.Closed.EventID != "" && native.Closed.Sequence <= producer.HistoryThrough {
+		return inputCheckpointPrefix{Bytes: t.ClientReadBytes, SHA256: t.ClientObservedSHA256}, inputCheckpointPrefix{Bytes: t.ClientSendCompletedBytes, SHA256: t.ClientSendCompletedSHA256}, true
+	}
+	return inputCheckpointPrefix{}, inputCheckpointPrefix{}, false
+}
+
+func attachRecordingRetiredHost(workspace string, binding contracts.Binding, producer hostCaptureCheckpointReceipt, domain *recordingHostInputDomain, record store.NetworkTransportEvidenceRecord, host *tcpHostReceipt) error {
+	observed, sent, valid := retiredHostNativePrefix(domain.Native, producer)
+	if !valid || host == nil || host.Connect != nil || host.RetiredInput == nil || !host.RetiredInputWireErrorsOwned || !host.MatchesBinding(workspace, binding) || host.NativeConnectionID != domain.Native.ConnectionID || host.TunnelID == "" || observed != sent || host.RetiredInput.Wire != observed || (inputCheckpointPrefix{Bytes: host.Wire.ReadBytes, SHA256: host.Wire.ReadSHA256}) != observed || !verifyRetiredProtocolInput(host.RetiredInput, host.TunnelID) {
+		return errors.New("NETWORK_RECORDING_RETIRED_INPUT_UNCONFIRMED")
+	}
+	cut := inputCheckpointCut{CheckpointID: producer.CheckpointID, SourceID: host.TunnelID, Observed: observed, Sent: sent, HostWire: observed}
+	domain.Cut = cut
+	domain.RetiredHost = &recordingRetiredHostDomain{Contract: "network_recording_retired_host_v1", Cut: cut, HostReceipt: record, Host: host}
+	domain.Publications = append([]store.NetworkRequestPublication{}, host.RetiredInput.Publications...)
+	domain.EvidenceRefs = append(domain.EvidenceRefs, record.EvidenceRefs...)
+	return nil
+}
+
+func recordingRetiredInput(domain recordingHostInputDomain) *retiredProtocolInputFacts {
+	if p := domain.RetiredHost; p != nil && p.Host != nil {
+		return p.Host.RetiredInput
+	}
+	return nil
 }
