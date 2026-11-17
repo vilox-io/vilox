@@ -10,7 +10,7 @@ in_progress
 
 G59已安装并本地提交；原三例全undet HTTP2 frontier，当前只读原cut完整链分析，不重复跑/不启动G60，整体未完成
 
-源码接续基线：分支 main，快照 072ae2971e4ca04813507b7f8a8abe639ecd1137；main 072ae2971e4ca04813507b7f8a8abe639ecd1137。更新时间 2026-11-17T04:39:15.235882+00:00。当前G59已父审正式安装启动：build77ac3a748426407890f76011a65b9433/source3946e675aaebb1ce916c8785c6fc205a77d57bb2bea34d63f3d08f5c8d8f22b3（2363files）/runtime_34365e752b1372e959d584afeac68c5c，PID53006，payload install_89ade27a3c88c27d5e6102f93c1542ee；Mac18同组件enabled/noapproval，APK108仅交付未更新Vivo。本地源码提交072ae2971e4ca04813507b7f8a8abe639ecd1137。
+源码接续基线：分支 main，快照 67b91ccb20dc34390be278d34c580d9568f03ca2；main 67b91ccb20dc34390be278d34c580d9568f03ca2。更新时间 2026-11-17T05:36:04.100166+00:00。当前G59已父审正式安装启动：build77ac3a748426407890f76011a65b9433/source3946e675aaebb1ce916c8785c6fc205a77d57bb2bea34d63f3d08f5c8d8f22b3（2363files）/runtime_34365e752b1372e959d584afeac68c5c，PID53006，payload install_89ade27a3c88c27d5e6102f93c1542ee；Mac18同组件enabled/noapproval，APK108仅交付未更新Vivo。本地源码提交072ae2971e4ca04813507b7f8a8abe639ecd1137。
 
 设计修订沿用现有 v2 工程；下列任务是收口与验收，不是新开一个 v3 产品。
 
@@ -69,9 +69,9 @@ G41当前为定向验收，详见g41CurrentProgress；下表保留此前迁移�
 
 工作流复核记录：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)。
 
-当前G59已父审正式安装启动：build77ac3a748426407890f76011a65b9433/source3946e675aaebb1ce916c8785c6fc205a77d57bb2bea34d63f3d08f5c8d8f22b3（2363files）/runtime_34365e752b1372e959d584afeac68c5c，PID53006，payload install_89ade27a3c88c27d5e6102f93c1542ee；Mac18同组件enabled/noapproval，APK108仅交付未更新Vivo。本地源码提交072ae2971e4ca04813507b7f8a8abe639ecd1137。
+G60已父审、本地提交、生产构建并正常stop/install/start。Mac18复用；iOS模拟器已用当前delivery接入。原3条定点仍全undetermined/HTTP2_LIVE_PREFIX_NOT_OWNED，业务未通过；6输入settled_ok、18required cleanup closed、network.close=true。Vivo B站已获最新授权，新prepare原安装提交未确认，未重发。
 
-当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G59-current-signed/runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G59-current-signed/runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G59-current-signed/studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G59-current-signed/studio/build-receipt.json)。
+当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G60-current-signed/runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G60-current-signed/runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G60-current-signed/studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G60-current-signed/studio/build-receipt.json)。
 
 既有固定性能样本及归因父审保留原构建，本轮未重复性能轮次；功能回归不证明整套提速。迁移和App条件目标修复未降低正确性断言。
 
@@ -102,7 +102,7 @@ G59原三例18requiredcleanup及network全部closed，原case仍3undet，不以�
 
 ## 执行顺序
 
-完成同原cut完整链路只读分析，暂不重复运行、不启动G60；区分Vilox底座undet/未执行与已确认目标App缺陷，保留原断言/verdict，不以B站全部pass作为Goal出口。iPhone/CA及其他必需链路仍按原证据待办。
+一次定位三条同类H2实时前缀守卫失败；保留原失败，不重复全量。确认Vivo原安装结果后接入，不重发未知安装。
 
 | 批次 | 任务 | 出口条件 |
 |---|---|---|
