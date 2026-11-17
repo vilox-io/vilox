@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -76,11 +77,16 @@ func tunnelHTTP2PriorKnowledge(reader *bufio.Reader) (bool, error) {
 func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.Conn, handler http.Handler, useH2 bool) (result tunnelHTTPRetirement) {
 	retiring := newRetiringTunnelHTTPConn(ctx, conn)
 	inputOwner, _ := ctx.Value(tunnelHTTPInputOwnerKey{}).(tunnelHTTPInputOwner)
+	application, nativeTLS := conn.(*tlsApplicationConn)
+	// Only the untouched ALPN=h2 application reader needs this gate. Plain
+	// prior knowledge and the already inspected no-ALPN replay keep their
+	// existing handoff, parser ownership and byte inventory.
+	nativeH2Probe := useH2 && nativeTLS && application.Conn.ConnectionState().NegotiatedProtocol == "h2" && inputOwner.ingress != nil && inputOwner.ingress.protocol == "tls" && inputOwner.ingress.nativeConnectionID != ""
 	if !useH2 {
 		retiring.http1 = newHTTP1Retirement(n.captureMemory, c.listener.workspaceID)
 		retiring.http1.domainID = inputOwner.domainID
 	}
-	if inputOwner.ingress != nil {
+	if inputOwner.ingress != nil && !nativeH2Probe {
 		inputOwner.ingress.setLiveHTTPOwner(retiring)
 	}
 	conn = retiring
@@ -143,6 +149,25 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 			return
 		}
 		retiring.configureHTTP2Input(n.captureMemory, c.listener.workspaceID)
+		if nativeH2Probe {
+			// ALPN is protocol selection, not an application request. Keep an
+			// unused native TLS preconnection in its original probe/lease until
+			// it supplies plaintext; ServeConn's preface timer starts at handoff.
+			tlsOwner := application.checkpoint
+			tlsOwner.setApplicationReader("protocol_probe")
+			prefix := inputOwner.ingress.protocolPrefix()
+			defer prefix.close()
+			var err error
+			h2conn, err = probeNativeHTTP2Application(retiring, prefix)
+			inputOwner.ingress.setLiveHTTPOwner(retiring)
+			tlsOwner.setApplicationReader("http")
+			if err != nil {
+				if !errors.Is(err, io.EOF) {
+					protocolErr = err
+				}
+				return // the same retirement owner joins the original EOF/error
+			}
+		}
 		locked := &writeConn{Conn: h2conn}
 		base := &http.Server{ConnState: func(_ net.Conn, state http.ConnState) { c.connectionState(state) }}
 		h2 := &h2server.Server{MaxConcurrentStreams: 32, MaxReadFrameSize: 1 << 20, IdleTimeout: 60 * time.Second, CountError: retiring.http2.countError, RequestContext: retiring.http2RequestContext}

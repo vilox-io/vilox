@@ -515,7 +515,11 @@ func verifyTLSRetiredInput(p *tlsRetiredInputPrefix) bool {
 	// In the reviewed TLS reader, a zero-byte application return which owned
 	// this original new-record-header read cannot retain decrypted plaintext.
 	// Close/drain's subsequent synthetic EOF is not used for this invariant.
-	return p != nil && p.Contract == "go_tls_retired_input_prefix_v1" && p.DomainID != "" && p.Toolchain == tlsApplicationCheckpointToolchain && p.HandshakeVerified && p.RecordSequence != 0 && p.Wire.Bytes >= 0 && validLowerSHA256(p.Wire.SHA256) && p.Application.Bytes >= 0 && validLowerSHA256(p.Application.SHA256) && p.WireRead.Ticket != 0 && p.WireRead.Bytes == 0 && p.ApplicationRead.Ticket != 0 && p.ApplicationRead.Bytes == 0 && p.ApplicationReturned && p.ParserRead != 0 && p.ApplicationReader == "http" && p.WireAtRecordHeader &&
+	// A native H2 preconnection's original probe can reach real EOF before
+	// ServeConn starts. Only that zero-plaintext EOF may retire as a probe;
+	// an interrupted/deadline probe never acquires HTTP reader authority.
+	probeEOF := p != nil && p.ApplicationReader == "protocol_probe" && p.ReadEnd == "eof" && !p.OwnedReadInterrupt && p.PriorReadErrorsAbsent && p.HTTP1Interrupts == nil && p.Application == checkpointPrefix(0, sha256.New())
+	return p != nil && p.Contract == "go_tls_retired_input_prefix_v1" && p.DomainID != "" && p.Toolchain == tlsApplicationCheckpointToolchain && p.HandshakeVerified && p.RecordSequence != 0 && p.Wire.Bytes >= 0 && validLowerSHA256(p.Wire.SHA256) && p.Application.Bytes >= 0 && validLowerSHA256(p.Application.SHA256) && p.WireRead.Ticket != 0 && p.WireRead.Bytes == 0 && p.ApplicationRead.Ticket != 0 && p.ApplicationRead.Bytes == 0 && p.ApplicationReturned && p.ParserRead != 0 && (p.ApplicationReader == "http" || probeEOF) && p.WireAtRecordHeader &&
 		(p.PriorReadErrorsAbsent && p.HTTP1Interrupts == nil || !p.PriorReadErrorsAbsent && tlsHTTP1InterruptsPrecedeRead(p.HTTP1Interrupts, p.DomainID, p.Wire, p.Application, p.ParserRead, p.ApplicationRead.Ticket, p.WireRead.Ticket, p.RecordSequence)) &&
 		(p.ReadEnd == "eof" && p.WireRead.Error == io.EOF.Error() && p.ApplicationRead.Error == io.EOF.Error() || p.ReadEnd == "deadline" && p.WireRead.Error != "" && p.ApplicationRead.Error != "")
 }
