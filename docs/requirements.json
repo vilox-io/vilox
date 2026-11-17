@@ -3107,7 +3107,7 @@
   },
   "currentAcceptance": {
     "state": "current_repairs_installed_vivo_original_first_pass_iphone_reset_applied_current_bootstrap_pending",
-    "updatedAt": "2026-11-17T11:38:34.412695+00:00",
+    "updatedAt": "2026-11-17T11:55:22.826673+00:00",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,
     "currentNonphysicalDeliveryAccepted": false,
@@ -14943,6 +14943,14 @@
         "evidenceIssues": []
       },
       "iosCurrentFailure": "NETWORK_RECORDING_TERMINAL_WIRE_UNCONFIRMED; original startup resolved; current CONNECT request-domain proof under review"
+    },
+    "latestPreparedReplacement": {
+      "buildId": "2a5f3ebb85f844a9a6a261f16aa2cd13",
+      "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/connect-candidate-parent-review.json",
+      "state": "built_signed_parent_reviewed_not_installed",
+      "blockingRuntimeId": "runtime_1c136318ce868c1f70a8c1a8b6c5ff2e",
+      "formalStopError": "RESOURCE_CLOSURE_REQUIRED",
+      "replacementRuntimeAccepted": false
     }
   },
   "updatedAt": "2026-11-17T11:38:34.412695+00:00"

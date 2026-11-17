@@ -176,6 +176,12 @@ func (n *Netplane) verifyTCPHostReceipt(ctx context.Context, workspace string, r
 	if receipt.RetiredInput != nil && (!receipt.RetiredInputWireErrorsOwned || !requiredJSONFields(body, "retiredInput", "retiredInputWireErrorsOwned") || !retiredInputFieldsPresent(body) || !verifyRetiredProtocolInput(receipt.RetiredInput, receipt.TunnelID) || receipt.RetiredInput.DomainID != receipt.TunnelID || receipt.RetiredInput.Wire != (inputCheckpointPrefix{Bytes: receipt.Wire.ReadBytes, SHA256: receipt.Wire.ReadSHA256})) {
 		return nil, errors.New("NETWORK_TCP_HOST_RETIRED_INPUT_REFERENCE_INVALID")
 	}
+	if hasRetiredReadInterrupts(receipt.RetiredInput) {
+		count, text := retiredReadInterruptErrorText(receipt.RetiredInput)
+		if count != receipt.WireReadErrors || text != receipt.Wire.ReadError {
+			return nil, errors.New("NETWORK_TCP_HOST_RETIRED_READ_ERROR_PARTITION_INVALID")
+		}
+	}
 	if p := receipt.RetiredInput; p != nil {
 		if p.Connect != nil && p.Connect.PhysicalSource != receipt.NetworkTransportIdentity {
 			return nil, errors.New("NETWORK_TCP_HOST_RETIRED_INPUT_OWNER_CHANGED")
@@ -1627,6 +1633,9 @@ func retiredInputFieldsPresent(body []byte) bool {
 		}
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(raw, &fields) != nil {
+			return false
+		}
+		if !retiredReadInterruptFieldsPresent(fields) {
 			return false
 		}
 		if !requiredJSONFields(fields["wire"], "bytes", "sha256") || !requiredJSONFields(fields["client"], "bytes", "sha256") || !requiredJSONFields(fields["read"], "ticket", "bytes") {

@@ -73,6 +73,7 @@ type tunnelHTTPRetirement struct {
 	http1RequestPrefix              *http1RequestPrefixFacts
 	h2cUpgrade                      *httpH2CUpgradeFacts
 	retiredInput                    *retiredProtocolInputFacts
+	readInterrupts                  []retiredReadInterrupt
 	retiredHTTP1                    *http1RequestPrefixFacts
 	retiredConnectChild             *retiredProtocolInputFacts
 	lastOriginalRead                inputCheckpointReadResult
@@ -206,6 +207,7 @@ type retiringTunnelHTTPConn struct {
 	cancelled                        chan struct{}
 
 	http1ApplicationDigest hash.Hash
+	readInterruptCharge    int
 }
 
 func newRetiringTunnelHTTPConn(ctx context.Context, conn net.Conn) *retiringTunnelHTTPConn {
@@ -369,6 +371,8 @@ func tunnelHTTPHijack(ctx context.Context, hijacker http.Hijacker) (net.Conn, *b
 	c.result.httpHijackReadErr = errors.Join(c.result.httpHijackReadErr, c.httpHijackReadErr)
 	if err != nil || !c.readDeadline.IsZero() || ctx.Err() != nil || c.ctx.Err() != nil {
 		c.result.applicationReadErr = errors.Join(c.result.applicationReadErr, c.httpHijackReadErr)
+	} else {
+		c.recordPlainReadInterrupt("hijack", c.httpHijackReadErr)
 	}
 	c.httpHijackReadErr = nil
 	c.httpHijackAbort = false
@@ -448,6 +452,7 @@ func (c *retiringTunnelHTTPConn) settleHTTP1ReadAbortLocked(confirmed bool) {
 			}
 			c.result.http1ReadInterruptCount++
 			c.result.http1ReadInterruptErr = errors.Join(c.result.http1ReadInterruptErr, err)
+			c.recordPlainReadInterrupt("http1_background_abort", err)
 		} else {
 			c.result.applicationReadErr = errors.Join(c.result.applicationReadErr, err)
 		}
@@ -1113,6 +1118,7 @@ type retiredProtocolInputFacts struct {
 	HTTP2              *http2RetiredRequestPrefixFacts   `json:"http2,omitempty"`
 	Publications       []store.NetworkRequestPublication `json:"publications"`
 	Connect            *retiredConnectInputFacts         `json:"connect,omitempty"`
+	ReadInterrupts     []retiredReadInterrupt            `json:"readInterrupts,omitempty"`
 	readErrorIdentity  error
 }
 
@@ -1145,11 +1151,28 @@ func retiredTicketPublications(tickets []*requestAdmissionTicket) ([]store.Netwo
 func (c *retiringTunnelHTTPConn) freezeRetiredInput() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	defer func() {
+		if c.readInterruptCharge != 0 {
+			c.http1.prefix.pool.release(c.http1.prefix.workspace, c.readInterruptCharge)
+			c.readInterruptCharge = 0
+			c.result.readInterrupts = nil
+		}
+	}()
 	r := &c.result
 	if !r.sourceHandlersRetired || r.actualCloseErr != nil || c.inputDomainID == "" {
 		return
 	}
-	p := &retiredProtocolInputFacts{Contract: "go_retired_protocol_input_v1", DomainID: c.inputDomainID, Publications: []store.NetworkRequestPublication{}, HandlersJoined: true}
+	p := &retiredProtocolInputFacts{Contract: "go_retired_protocol_input_v1", DomainID: c.inputDomainID, Publications: []store.NetworkRequestPublication{}, HandlersJoined: true,
+		ReadInterrupts: append([]retiredReadInterrupt(nil), r.readInterrupts...)}
+	if tlsCheckpointOwner(c.Conn) == nil {
+		interrupts := r.http1ReadInterruptCount
+		if r.httpHijackReadInterrupted {
+			interrupts++
+		}
+		if int64(len(p.ReadInterrupts)) != interrupts {
+			return
+		}
+	}
 	if o := c.connectLive; o != nil {
 		child := r.retiredConnectChild
 		protocol := r.httpConnectRetirement
@@ -1208,7 +1231,7 @@ func (c *retiringTunnelHTTPConn) freezeRetiredInput() {
 				}
 				p.readErrorIdentity = errors.Join(p.readErrorIdentity, r.http1ReadInterruptErr)
 			}
-		} else if r.applicationReadErr != nil || !r.applicationDrainAttempted || !r.applicationDrainEOF || c.physical != c.Conn && (!r.rawDrainAttempted || !r.rawDrainEOF) || p.ReadEnd == "deadline" && !p.OwnedReadInterrupt {
+		} else if r.applicationReadErr != nil || !r.applicationDrainAttempted || !r.applicationDrainEOF || c.physical != c.Conn && (!r.rawDrainAttempted || !r.rawDrainEOF) {
 			return
 		}
 		var tickets []*requestAdmissionTicket
@@ -1225,11 +1248,20 @@ func (c *retiringTunnelHTTPConn) freezeRetiredInput() {
 			}
 			p.Client = inputCheckpointPrefix{Bytes: p.HTTP1.ClientBytes, SHA256: p.HTTP1.ClientSHA256}
 			tickets = c.http1.admissionTickets
+			if p.TLS == nil {
+				if p.lastReadIsHTTP1Abort() {
+					p.ReadEnd = "http1_background_abort"
+				}
+				p.readErrorIdentity = errors.Join(p.readErrorIdentity, r.http1ReadInterruptErr)
+			}
 		} else {
 			return
 		}
 		if p.TLS == nil {
 			p.Wire = p.Client
+			if p.ReadEnd == "deadline" && !p.OwnedReadInterrupt {
+				return
+			}
 		}
 		var ok bool
 		p.Publications, ok = retiredTicketPublications(tickets)
@@ -1269,12 +1301,15 @@ func retiredReadErrorsOwned(original, observed error) bool {
 }
 
 func verifyRetiredProtocolInput(p *retiredProtocolInputFacts, physical string) bool {
-	if p == nil || p.Contract != "go_retired_protocol_input_v1" || p.DomainID == "" || !p.IOJoined || !p.HandlersJoined || !p.SourceClosed || !p.CancellationJoined || p.Wire.Bytes < 0 || !validLowerSHA256(p.Wire.SHA256) || p.Client.Bytes < 0 || !validLowerSHA256(p.Client.SHA256) {
+	if p == nil || p.Contract != "go_retired_protocol_input_v1" || p.DomainID == "" || !p.IOJoined || !p.HandlersJoined || !p.SourceClosed || !p.CancellationJoined || p.Wire.Bytes < 0 || !validLowerSHA256(p.Wire.SHA256) || p.Client.Bytes < 0 || !validLowerSHA256(p.Client.SHA256) || !verifyRetiredReadInterrupts(p) {
 		return false
 	}
 	if c := p.Connect; c != nil {
 		h, i := c.Handoff, c.Input
 		if p.TLS != nil || p.HTTP1 != nil || p.HTTP2 != nil || c.ParentTunnelID != p.DomainID || c.PhysicalSource.TunnelID != physical || c.TunnelID == "" || c.TunnelID == p.DomainID || c.Authority == "" || c.Status < 200 || c.Status >= 300 || !h.OwnerTransferred || h.Error != "" || h.HeaderBytes <= 0 || h.ReadAheadBytes < 0 || h.ParentReadBytes != h.HeaderBytes+h.ReadAheadBytes || h.ParsedRequests != int64(len(c.HeaderPublications)) || len(c.HeaderPublications) == 0 || !validLowerSHA256(h.HeaderSHA256) || !validLowerSHA256(h.ReadAheadSHA256) || !validLowerSHA256(h.ParsedSHA256) || h.ParsedSHA256 != h.AcknowledgedSHA256 || i.Producer != "go_connect_tunnel_input_v1" || i.ReadBytes < h.ReadAheadBytes || !validLowerSHA256(i.ReadSHA256) || i.CombinedBytes != h.HeaderBytes+i.ReadBytes || p.Wire != (inputCheckpointPrefix{Bytes: i.CombinedBytes, SHA256: i.CombinedSHA256}) || p.Client != p.Wire || !i.LocalCloseStarted || !i.SourceClosed || i.SourceCloseError != "" || c.Child == nil || c.Child.DomainID != c.TunnelID || c.Child.Wire != (inputCheckpointPrefix{Bytes: i.ReadBytes, SHA256: i.ReadSHA256}) || !verifyRetiredProtocolInput(c.Child, physical) {
+			return false
+		}
+		if !verifyRetiredConnectReadErrors(p) {
 			return false
 		}
 		if len(p.Publications) != len(c.HeaderPublications)+len(c.Child.Publications) {
@@ -1287,7 +1322,7 @@ func verifyRetiredProtocolInput(p *retiredProtocolInputFacts, physical string) b
 		}
 		return validRetiredPublications(p.DomainID, physical, c.HeaderPublications)
 	}
-	if p.Read.Ticket == 0 || p.Read.Bytes != 0 || !(p.ReadEnd == "eof" && p.Read.Error == io.EOF.Error() || p.ReadEnd == "deadline" && (p.TLS != nil || p.OwnedReadInterrupt) && p.Read.Error != "") || (p.HTTP1 == nil) == (p.HTTP2 == nil) {
+	if p.Read.Ticket == 0 || p.Read.Bytes != 0 || !(p.ReadEnd == "eof" && p.Read.Error == io.EOF.Error() || p.ReadEnd == "deadline" && (p.TLS != nil || p.OwnedReadInterrupt) && p.Read.Error != "" || p.ReadEnd == "http1_background_abort" && !p.OwnedReadInterrupt && p.lastReadIsHTTP1Abort()) || (p.HTTP1 == nil) == (p.HTTP2 == nil) {
 		return false
 	}
 	if p.TLS != nil {

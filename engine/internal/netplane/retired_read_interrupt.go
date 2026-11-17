@@ -1,0 +1,135 @@
+package netplane
+
+import (
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+)
+
+// These facts are emitted only when the original net/http owner has joined
+// its actual zero-byte read and restored its deadline. The domain and kind
+// distinguish a CONNECT parent's Hijack from its child's response cleanup.
+type retiredReadInterrupt struct {
+	Contract         string                    `json:"contract"`
+	DomainID         string                    `json:"domainId"`
+	Kind             string                    `json:"kind"`
+	Read             inputCheckpointReadResult `json:"read"`
+	Client           inputCheckpointPrefix     `json:"client"`
+	ReadJoined       bool                      `json:"readJoined"`
+	DeadlineRestored bool                      `json:"deadlineRestored"`
+}
+
+// Caller holds c.mu and supplies the actual confirmed error object. TLS H1
+// keeps its existing record/application/wire interrupt inventory instead.
+func (c *retiringTunnelHTTPConn) recordPlainReadInterrupt(kind string, original error) {
+	if tlsCheckpointOwner(c.Conn) != nil || c.http1 == nil || c.http1.failure != "" || c.inputDomainID == "" || original == nil ||
+		c.result.lastOriginalRead.Ticket == 0 || c.result.lastOriginalRead.Bytes != 0 ||
+		!errors.Is(original, c.result.lastOriginalReadErr) {
+		return
+	}
+	fact := retiredReadInterrupt{
+		Contract: "go_http_owned_read_interrupt_v1", DomainID: c.inputDomainID, Kind: kind,
+		Read:       c.result.lastOriginalRead,
+		Client:     inputCheckpointPrefix{Bytes: c.result.applicationReadBytes, SHA256: hex.EncodeToString(c.http1ApplicationDigest.Sum(nil))},
+		ReadJoined: true, DeadlineRestored: true,
+	}
+	raw, err := json.Marshal(fact)
+	if err != nil || !c.http1.prefix.pool.acquire(c.http1.prefix.workspace, len(raw)) {
+		return // the full interrupt-count check refuses an incomplete inventory
+	}
+	c.readInterruptCharge += len(raw)
+	c.result.readInterrupts = append(c.result.readInterrupts, fact)
+}
+
+func verifyRetiredReadInterrupts(p *retiredProtocolInputFacts) bool {
+	var ticket uint64
+	var size int64
+	for index, f := range p.ReadInterrupts {
+		if f.Contract != "go_http_owned_read_interrupt_v1" || f.DomainID != p.DomainID || !f.ReadJoined || !f.DeadlineRestored ||
+			f.Read.Ticket <= ticket || f.Read.Bytes != 0 || f.Read.Error == "" || f.Client.Bytes < size ||
+			f.Client.Bytes > p.Client.Bytes || !validLowerSHA256(f.Client.SHA256) ||
+			f.Client.Bytes == p.Client.Bytes && f.Client.SHA256 != p.Client.SHA256 {
+			return false
+		}
+		if p.Connect != nil {
+			header := inputCheckpointPrefix{Bytes: p.Connect.Handoff.HeaderBytes, SHA256: p.Connect.Handoff.HeaderSHA256}
+			if f.Client.Bytes > header.Bytes || f.Kind != "hijack" && f.Kind != "http1_background_abort" ||
+				f.Kind == "hijack" && (index != len(p.ReadInterrupts)-1 || f.Client != header) ||
+				f.Kind == "http1_background_abort" && index >= len(p.Connect.HeaderPublications) {
+				return false
+			}
+		} else if f.Kind != "http1_background_abort" || p.TLS != nil || p.HTTP1 == nil || int64(len(p.ReadInterrupts)) > p.HTTP1.AdmittedRequests || f.Read.Ticket > p.Read.Ticket {
+			return false
+		}
+		ticket, size = f.Read.Ticket, f.Client.Bytes
+	}
+	return true
+}
+
+func (p *retiredProtocolInputFacts) lastReadIsHTTP1Abort() bool {
+	if p == nil || p.TLS != nil || p.HTTP1 == nil || len(p.ReadInterrupts) == 0 {
+		return false
+	}
+	f := p.ReadInterrupts[len(p.ReadInterrupts)-1]
+	return f.Kind == "http1_background_abort" && f.DomainID == p.DomainID && f.Read == p.Read && f.Client == p.Client
+}
+
+// Ordered raw errors are compared only after their producers proved error
+// object ownership. Text/count consistency cannot establish that ownership.
+func retiredReadInterruptErrors(p *retiredProtocolInputFacts) []error {
+	if p == nil {
+		return nil
+	}
+	var out []error
+	for _, f := range p.ReadInterrupts {
+		out = append(out, errors.New(f.Read.Error))
+	}
+	if p.Connect != nil {
+		out = append(out, retiredReadInterruptErrors(p.Connect.Child)...)
+	} else if p.TLS != nil {
+		if history := p.TLS.HTTP1Interrupts; history != nil {
+			for _, entry := range history.Entries {
+				out = append(out, errors.New(entry.WireRead.Error))
+			}
+		}
+		if p.ReadEnd == "deadline" {
+			out = append(out, errors.New(p.TLS.WireRead.Error))
+		}
+	} else if p.ReadEnd == "deadline" {
+		out = append(out, errors.New(p.Read.Error))
+	}
+	return out
+}
+
+func retiredReadInterruptErrorText(p *retiredProtocolInputFacts) (int64, string) {
+	all := retiredReadInterruptErrors(p)
+	if joined := errors.Join(all...); joined != nil {
+		return int64(len(all)), joined.Error()
+	}
+	return 0, ""
+}
+
+func hasRetiredReadInterrupts(p *retiredProtocolInputFacts) bool {
+	return p != nil && (len(p.ReadInterrupts) != 0 || p.Connect != nil && hasRetiredReadInterrupts(p.Connect.Child))
+}
+
+func retiredReadInterruptFieldsPresent(raw map[string]json.RawMessage) bool {
+	value, exists := raw["readInterrupts"]
+	if !exists {
+		return true
+	}
+	var entries []json.RawMessage
+	if json.Unmarshal(value, &entries) != nil || len(entries) == 0 {
+		return false
+	}
+	for _, entry := range entries {
+		if !requiredJSONFields(entry, "contract", "domainId", "kind", "read", "client", "readJoined", "deadlineRestored") {
+			return false
+		}
+		var f map[string]json.RawMessage
+		if json.Unmarshal(entry, &f) != nil || !requiredJSONFields(f["read"], "ticket", "bytes", "error") || !requiredJSONFields(f["client"], "bytes", "sha256") {
+			return false
+		}
+	}
+	return true
+}
