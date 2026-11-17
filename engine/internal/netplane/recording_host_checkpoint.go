@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"reflect"
 	"slices"
@@ -28,6 +29,7 @@ const recordingCheckpointSourceLimit = 1024
 // One physical source, with the transferred header and child prefix in their
 // original domains. No child offset is presented as another native TCP cut.
 type recordingConnectInputPrefix struct {
+	ReadPartition    *connectReadErrorPartition      `json:"readPartition"`
 	Contract         string                          `json:"contract"`
 	PhysicalSource   store.NetworkTransportIdentity  `json:"physicalSource"`
 	ParentTunnelID   string                          `json:"parentTunnelId"`
@@ -357,7 +359,7 @@ func recordingHostWireReadErrors(owner *transparentIngress, wire *vpntunnel.TCPS
 		if transferred.parent != owner {
 			return nil, errors.New("NETWORK_RECORDING_CONNECT_OWNER_CHANGED")
 		}
-		if _, err := transferred.headerCheckpoint(readErrors); err != nil {
+		if _, _, err := transferred.checkpointReadOwners(readErrors); err != nil {
 			return nil, err
 		}
 	} else if err := httpOwner.checkpointHTTP1WireReadErrors(readErrors); err != nil {
@@ -370,17 +372,30 @@ func recordingHostWireReadErrors(owner *transparentIngress, wire *vpntunnel.TCPS
 	return readErrors, nil
 }
 
-func revalidateRecordingHostInputs(leases []recordingHostInputLease) error {
+func revalidateRecordingHostInputs(leases []recordingHostInputLease) (err error) {
+	var failedRoot *transparentIngress
+	var failedCut inputCheckpointCut
+	defer func() {
+		var failure *connectCheckpointError
+		if err != nil && failedRoot != nil && errors.As(err, &failure) {
+			wire := failedRoot.wire.Snapshot()
+			detail := fmt.Sprintf("%s checkpoint=%s native=%s source=%s W=%d C=%d", failure.Error(), failedCut.CheckpointID, failedRoot.nativeConnectionID, failedRoot.id, wire.ReadBytes, failedCut.HostWire.Bytes)
+			err = errors.Join(err, failedRoot.event("network.recording_input_checkpoint_failed", "failed", detail))
+		}
+	}()
+
 	for _, input := range leases {
 		root := input.owner
 		if input.root != nil {
 			root = input.root
 		}
+		failedRoot = root
 		wire := root.wire.Snapshot()
 		physicalCut := input.cut
 		if input.connectFacts != nil {
 			physicalCut.HostWire = input.connectFacts.Input.Combined
 		}
+		failedCut = physicalCut
 		if wire.ReadBytes != physicalCut.HostWire.Bytes || wire.ReadSHA256 != physicalCut.HostWire.SHA256 {
 			return errors.New("NETWORK_RECORDING_HOST_WIRE_FRONTIER_CHANGED")
 		}
@@ -401,7 +416,7 @@ func revalidateRecordingHostInputs(leases []recordingHostInputLease) error {
 			if err != nil || owner != input.connect {
 				return errors.Join(err, errors.New("NETWORK_RECORDING_CONNECT_OWNER_CHANGED"))
 			}
-			header, err := owner.headerCheckpoint(readErrors)
+			header, partition, err := owner.checkpointReadOwners(readErrors)
 			if err != nil {
 				return err
 			}
@@ -410,7 +425,7 @@ func revalidateRecordingHostInputs(leases []recordingHostInputLease) error {
 				return err
 			}
 			saved := input.connectFacts
-			if !reflect.DeepEqual(header.Admissions, saved.HeaderAdmissions) || ack.Input != saved.Input.Input || ack.Combined != saved.Input.Combined || ack.CheckpointID != saved.Input.CheckpointID || ack.ParentTunnelID != saved.ParentTunnelID || ack.TunnelID != saved.TunnelID {
+			if !reflect.DeepEqual(ack.ReadQualification, saved.Input.ReadQualification) || !reflect.DeepEqual(partition, saved.ReadPartition) || !reflect.DeepEqual(header.Admissions, saved.HeaderAdmissions) || ack.Input != saved.Input.Input || ack.Combined != saved.Input.Combined || ack.CheckpointID != saved.Input.CheckpointID || ack.ParentTunnelID != saved.ParentTunnelID || ack.TunnelID != saved.TunnelID {
 				return errors.New("NETWORK_RECORDING_CONNECT_FRONTIER_CHANGED")
 			}
 		}
@@ -480,11 +495,11 @@ func prepareRecordingConnectPrefix(ctx context.Context, root, child *transparent
 		return owned, err
 	}
 	owned.connect = owner
-	header, err := owner.headerCheckpoint(readErrors)
+	header, partition, err := owner.checkpointReadOwners(readErrors)
 	if err != nil {
 		return owned, err
 	}
-	owned.connectLease, err = owner.input.armCheckpoint(ctx, domain.Cut.CheckpointID, root.id, child.id, domain.Cut.HostWire)
+	owned.connectLease, err = owner.input.armCheckpoint(ctx, domain.Cut.CheckpointID, root.id, child.id, domain.Cut.HostWire, partition)
 	if err != nil {
 		return owned, err
 	}
@@ -512,7 +527,7 @@ func prepareRecordingConnectPrefix(ctx context.Context, root, child *transparent
 	if err != nil {
 		return owned, err
 	}
-	proof := &recordingConnectInputPrefix{Contract: "go_connect_composite_input_prefix_v1", PhysicalSource: owner.physical, ParentTunnelID: root.id, TunnelID: child.id, Authority: owner.authority, Status: owner.status, Handoff: owner.handoff, HeaderAdmissions: header.Admissions, Input: ack, Cut: childCut, Live: facts}
+	proof := &recordingConnectInputPrefix{ReadPartition: partition, Contract: "go_connect_composite_input_prefix_v3", PhysicalSource: owner.physical, ParentTunnelID: root.id, TunnelID: child.id, Authority: owner.authority, Status: owner.status, Handoff: owner.handoff, HeaderAdmissions: header.Admissions, Input: ack, Cut: childCut, Live: facts}
 	owned.connectFacts = proof
 	domain.Connect = proof
 	domain.Publications = append(headerPubs, childPubs...)
@@ -860,4 +875,165 @@ func recordingRetiredInput(domain recordingHostInputDomain) *retiredProtocolInpu
 		return p.Host.RetiredInput
 	}
 	return nil
+}
+
+// This error contains only owner identities, counters and boolean states.
+// The source event preserves the exact rejection without retaining traffic.
+type connectCheckpointError struct{ Code, Reason, Details string }
+
+func (e *connectCheckpointError) Error() string {
+	return e.Code + ": reason=" + e.Reason + " " + e.Details
+}
+
+type connectReadErrorSlot struct {
+	Owner string `json:"owner"`
+	Index int    `json:"index"`
+}
+type connectReadErrorPartition struct {
+	childErrors    []error
+	Contract       string                      `json:"contract"`
+	ParentDomainID string                      `json:"parentDomainId"`
+	ChildDomainID  string                      `json:"childDomainId"`
+	PhysicalErrors int                         `json:"physicalErrors"`
+	ParentCount    int                         `json:"parentCount"`
+	ChildCount     int                         `json:"childCount"`
+	Slots          []connectReadErrorSlot      `json:"slots"`
+	Parent         []retiredReadInterrupt      `json:"parent"`
+	Child          []retiredReadInterrupt      `json:"child"`
+	ChildTLS       *tlsHTTP1InterruptInventory `json:"childTls,omitempty"`
+}
+
+func (p *connectReadErrorPartition) UnmarshalJSON(raw []byte) error {
+	if !requiredJSONFields(raw, "contract", "parentDomainId", "childDomainId", "physicalErrors", "parentCount", "childCount", "slots", "parent", "child") {
+		return errors.New("NETWORK_RECORDING_CONNECT_READ_PARTITION_FIELDS_MISSING")
+	}
+	type current connectReadErrorPartition
+	var decoded current
+	if err := contracts.DecodeJSON(raw, &decoded); err != nil {
+		return err
+	}
+	*p = connectReadErrorPartition(decoded)
+	return nil
+}
+
+type connectReadOwnerSnapshot struct {
+	joined                                  error
+	plain                                   []retiredReadInterrupt
+	tls                                     *tlsHTTP1InterruptInventory
+	expected                                int64
+	pending, ending, readError, deadlineSet bool
+}
+
+func snapshotConnectReadOwner(c *retiringTunnelHTTPConn, parent bool) connectReadOwnerSnapshot {
+	if c == nil {
+		return connectReadOwnerSnapshot{plain: []retiredReadInterrupt{}}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := connectReadOwnerSnapshot{joined: c.result.http1ReadInterruptErr, expected: c.result.http1ReadInterruptCount, plain: append([]retiredReadInterrupt{}, c.result.readInterrupts...), pending: c.http1ReadAbort || c.httpHijacking || c.http1ReadAbortErr != nil || c.httpHijackReadErr != nil, ending: c.closing || c.localCloseStarted || c.ctx.Err() != nil, readError: c.result.applicationReadErr != nil, deadlineSet: !c.readDeadline.IsZero()}
+	if parent && c.result.httpHijackReadErr != nil {
+		s.joined = errors.Join(s.joined, c.result.httpHijackReadErr)
+		s.expected++
+	}
+	if owner := tlsCheckpointOwner(c.Conn); owner != nil {
+		s.tls = owner.http1InterruptInventory()
+	}
+	return s
+}
+
+// Every original physical error has exactly one qualified protocol owner.
+// The ordered slots bind local read tickets to the physical error order; equal
+// text or equal local ticket numbers across domains never establish ownership.
+func (o *connectLiveInputOwner) checkpointReadOwners(raw []error) (liveInputCheckpointFacts, *connectReadErrorPartition, error) {
+	var zero liveInputCheckpointFacts
+	actualOwner, ownerErr := recordingConnectOwners(o.parent, o.child)
+	_, childHTTP, childClosed := o.child.liveInputOwners()
+	parent := snapshotConnectReadOwner(o.http, true)
+	child := snapshotConnectReadOwner(childHTTP, false)
+	partition := &connectReadErrorPartition{Contract: "go_connect_original_read_partition_v1", ParentDomainID: o.parent.id, ChildDomainID: o.child.id, PhysicalErrors: len(raw), Parent: parent.plain, Child: child.plain, ChildTLS: child.tls, Slots: []connectReadErrorSlot{}}
+	var parentErrors, childErrors []error
+	masks := make([]uint8, len(raw))
+	for i, e := range raw {
+		if errors.Is(parent.joined, e) {
+			masks[i] |= 1
+		}
+		if errors.Is(child.joined, e) {
+			masks[i] |= 2
+		}
+		switch masks[i] {
+		case 1:
+			partition.Slots = append(partition.Slots, connectReadErrorSlot{Owner: "parent", Index: len(parentErrors)})
+			parentErrors = append(parentErrors, e)
+		case 2:
+			partition.Slots = append(partition.Slots, connectReadErrorSlot{Owner: "child", Index: len(childErrors)})
+			childErrors = append(childErrors, e)
+		}
+	}
+	partition.ParentCount, partition.ChildCount = len(parentErrors), len(childErrors)
+	reject := func(reason string) (liveInputCheckpointFacts, *connectReadErrorPartition, error) {
+		return zero, nil, &connectCheckpointError{Code: "NETWORK_RECORDING_CONNECT_READ_SCOPE_UNRESOLVED", Reason: reason, Details: fmt.Sprintf("parent=%s child=%s physicalErrors=%d parentErrors=%d childErrors=%d parentExpected=%d childExpected=%d masks=%v parentPending=%t childPending=%t parentEnding=%t childEnding=%t childClosed=%t parentReadError=%t childReadError=%t parentDeadlineSet=%t childDeadlineSet=%t parentProvenance=%d childProvenance=%d childTls=%t", o.parent.id, o.child.id, len(raw), len(parentErrors), len(childErrors), parent.expected, child.expected, masks, parent.pending, child.pending, parent.ending, child.ending, childClosed, parent.readError, child.readError, parent.deadlineSet, child.deadlineSet, len(parent.plain), len(child.plain), child.tls != nil)}
+	}
+	if ownerErr != nil || actualOwner != o {
+		return reject("connect_owner_changed")
+	}
+	for _, mask := range masks {
+		if mask == 0 {
+			return reject("physical_error_unowned")
+		}
+		if mask == 3 {
+			return reject("physical_error_multiple_owners")
+		}
+	}
+	if parent.pending || child.pending {
+		return reject("original_qualification_pending")
+	}
+	if parent.ending || child.ending || childClosed {
+		return reject("original_owner_ending")
+	}
+	if parent.readError || child.readError || parent.deadlineSet {
+		return reject("original_read_or_deadline_error")
+	}
+	if int64(len(parentErrors)) != parent.expected || int64(len(childErrors)) != child.expected {
+		return reject("qualified_count_changed")
+	}
+	if len(parent.plain) != len(parentErrors) || parent.tls != nil {
+		return reject("parent_original_provenance")
+	}
+	if child.tls != nil {
+		if len(child.plain) != 0 || int(child.tls.WireErrors) != len(childErrors) {
+			return reject("child_tls_provenance")
+		}
+	} else if len(child.plain) != len(childErrors) {
+		return reject("child_plain_provenance")
+	}
+	if len(childErrors) > 0 {
+		if childHTTP == nil {
+			return reject("child_reader_unavailable")
+		}
+		if err := childHTTP.checkpointHTTP1WireReadErrors(childErrors); err != nil {
+			return reject("child_original_interrupt_unconfirmed")
+		}
+	}
+	header, err := o.headerCheckpoint(parentErrors)
+	if err != nil {
+		var failure *connectCheckpointError
+		if errors.As(err, &failure) {
+			_, _, scopeErr := reject(failure.Reason)
+			var scopeFailure *connectCheckpointError
+			if errors.As(scopeErr, &scopeFailure) {
+				failure.Details += " " + scopeFailure.Details
+			}
+		}
+		return zero, nil, err
+	}
+	// Readers may advance while the two owner locks were observed. A fresh
+	// snapshot must preserve this exact ownership and provenance transaction.
+	nowParent := snapshotConnectReadOwner(o.http, true)
+	nowChild := snapshotConnectReadOwner(childHTTP, false)
+	_, currentChild, closed := o.child.liveInputOwners()
+	if closed || currentChild != childHTTP || !reflect.DeepEqual(parent, nowParent) || !reflect.DeepEqual(child, nowChild) {
+		return reject("partition_owner_frontier_changed")
+	}
+	partition.childErrors = append([]error{}, childErrors...)
+	return header, partition, nil
 }

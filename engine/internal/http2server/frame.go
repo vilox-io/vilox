@@ -156,7 +156,9 @@ func typeFrameParser(t FrameType) frameParser {
 //
 // See https://httpwg.org/specs/rfc7540.html#FrameHeader
 type FrameHeader struct {
-	valid bool // caller can access []byte fields in the Frame
+	// StartOffset is the original frame header offset after the client preface.
+	StartOffset int64
+	valid       bool // caller can access []byte fields in the Frame
 
 	// Type is the 1 byte frame type. There are ten standard frame
 	// types, but extension frame types may be written by WriteRawFrame
@@ -176,6 +178,8 @@ type FrameHeader struct {
 	// are not stream-specific, in which case this field is 0.
 	StreamID uint32
 }
+
+func (h FrameHeader) withoutOffset() FrameHeader { h.StartOffset = 0; return h }
 
 // Header returns h. It exists so FrameHeaders can be embedded in other
 // specific frame types and implement the Frame interface.
@@ -276,9 +280,10 @@ type Frame interface {
 
 // A Framer reads and writes Frames.
 type Framer struct {
-	r         io.Reader
-	lastFrame Frame
-	errDetail error
+	readOffset int64
+	r          io.Reader
+	lastFrame  Frame
+	errDetail  error
 
 	// countError is a non-nil func that's called on a frame parse
 	// error with some unique error path token. It's initialized
@@ -510,12 +515,17 @@ func terminalReadFrameError(err error) bool {
 // responsible for the error.
 func (fr *Framer) ReadFrameHeader() (FrameHeader, error) {
 	fr.errDetail = nil
+	start := fr.readOffset
 	fh, err := readFrameHeader(fr.headerBuf[:], fr.r)
+	if err == nil {
+		fr.readOffset += frameHeaderLen
+		fh.StartOffset = start
+	}
 	if err != nil {
 		return fh, err
 	}
 	if fh.Length > fr.maxReadSize {
-		if fh == invalidHTTP1LookingFrameHeader() {
+		if fh.withoutOffset() == invalidHTTP1LookingFrameHeader() {
 			return fh, fmt.Errorf("http2: failed reading the frame payload: %w, note that the frame header looked like an HTTP/1.1 header", ErrFrameTooLarge)
 		}
 		return fh, ErrFrameTooLarge
@@ -535,12 +545,14 @@ func (fr *Framer) ReadFrameForHeader(fh FrameHeader) (Frame, error) {
 		fr.lastFrame.invalidate()
 	}
 	payload := fr.getReadBuf(fh.Length)
-	if _, err := io.ReadFull(fr.r, payload); err != nil {
-		if fh == invalidHTTP1LookingFrameHeader() {
+	if n, err := io.ReadFull(fr.r, payload); err != nil {
+		fr.readOffset += int64(n)
+		if fh.withoutOffset() == invalidHTTP1LookingFrameHeader() {
 			return nil, fmt.Errorf("http2: failed reading the frame payload: %w, note that the frame header looked like an HTTP/1.1 header", err)
 		}
 		return nil, err
 	}
+	fr.readOffset += int64(len(payload))
 	f, err := typeFrameParser(fh.Type)(fr.frameCache, fh, fr.countError, payload)
 	if err != nil {
 		if ce, ok := err.(connError); ok {
@@ -575,6 +587,9 @@ func (fr *Framer) ReadFrame() (Frame, error) {
 	}
 	return fr.ReadFrameForHeader(fh)
 }
+
+// InputOffset returns the number of original frame bytes consumed.
+func (fr *Framer) InputOffset() int64 { return fr.readOffset }
 
 // connError returns ConnectionError(code) but first
 // stashes away a public reason to the caller can optionally relay it

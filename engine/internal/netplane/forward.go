@@ -189,6 +189,35 @@ func (record *flowCapture) publicationFailed(err error) {
 // start is the sole initial Flow publisher. A selected state program is data
 // in that same accepted job; no second writer transaction runs on the handler.
 func (record *flowCapture) start(allocation *store.MockAllocation) error {
+	if ticket := record.admission; ticket != nil && ticket.http2Resolution != nil {
+		proof, release, err := ticket.http2Resolution()
+		if err != nil {
+			return err
+		}
+		defer release()
+		if proof != nil {
+			bound, boundErr := evidence.MetadataSizeBound(proof)
+			if boundErr != nil {
+				return boundErr
+			}
+			if !record.n.captureMemory.acquire(record.l.workspaceID, int(bound)) {
+				return errors.New("HTTP2_ADMISSION_RESOLUTION_MEMORY_BUDGET")
+			}
+			defer record.n.captureMemory.release(record.l.workspaceID, int(bound))
+			raw, err := json.Marshal(proof)
+			if err != nil {
+				return err
+			}
+			item, pin, err := record.n.Evidence.PutPinned(record.ctx, record.l.workspaceID, "network_http2_original_admission_resolution", raw)
+			if err != nil {
+				return err
+			}
+			record.pins = append(record.pins, pin)
+			record.source.HTTP2OriginEvidenceRef = item.EvidenceID
+		}
+		ticket.http2Resolution = nil
+	}
+
 	view := record.flow
 	view.Lifecycle, view.Incomplete = "open", true
 	scope := &rewriteScope{pool: record.n.captureMemory, workspace: record.l.workspaceID}

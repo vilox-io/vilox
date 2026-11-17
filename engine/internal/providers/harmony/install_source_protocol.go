@@ -189,13 +189,17 @@ func validateInstallSourceBinding(binding installSourceBinding) error {
 // script emits bounded hex records with exact length and SHA; partial output is
 // never a successful receipt. Missing records express absence of proof only.
 func parseInstallSourceRecords(raw []byte) (map[string][]byte, error) {
+	allowed := map[string]bool{"job": true, "prepared": true, "ready": true, "claim/owner": true, "claim/decision": true, "claim/retired": true, "phase0.intent": true, "phase0.not-dispatched": true, "phase0.result": true, "phase0.stdout": true, "phase0.stderr": true, "phase1.intent": true, "phase1.not-dispatched": true, "phase1.result": true, "phase1.stdout": true, "phase1.stderr": true, "done": true}
+	return parseInstallSourceRecordSet(raw, allowed)
+}
+
+func parseInstallSourceRecordSet(raw []byte, allowed map[string]bool) (map[string][]byte, error) {
 	if len(raw) > installSourceRecordLimit || len(raw) == 0 || raw[len(raw)-1] != '\n' {
 		return nil, errors.New("HARMONY_INSTALL_SOURCE_CAPTURE_INCOMPLETE")
 	}
 	raw = bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
 	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
 	records := map[string][]byte{}
-	allowed := map[string]bool{"job": true, "prepared": true, "ready": true, "claim/owner": true, "claim/decision": true, "claim/retired": true, "phase0.intent": true, "phase0.not-dispatched": true, "phase0.result": true, "phase0.stdout": true, "phase0.stderr": true, "phase1.intent": true, "phase1.not-dispatched": true, "phase1.result": true, "phase1.stdout": true, "phase1.stderr": true, "done": true}
 	for index := 0; index < len(lines); index++ {
 		fields := strings.Fields(lines[index])
 		if len(fields) < 2 || !allowed[fields[1]] {

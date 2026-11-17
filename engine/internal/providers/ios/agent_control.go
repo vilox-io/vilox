@@ -275,7 +275,16 @@ func (p *Provider) ReadIOSAgentControlOwner(ctx context.Context, d contracts.Dev
 	}
 	data, err := p.copyAgentControlFile(ctx, d, "owner.json")
 	if err != nil {
-		return result, err
+		// Diagnose this failed read once; directory metadata cannot settle the
+		// owner or replace the original copy error.
+		failure := agentControlReadFailure("original_owner", err)
+		var diagnostic *agentControlReadError
+		if !errors.As(failure, &diagnostic) {
+			diagnostic = &agentControlReadError{stage: "original_owner", cause: failure}
+			failure = diagnostic
+		}
+		diagnostic.directory = p.agentControlDirectoryDiagnostic(ctx, d)
+		return result, failure
 	}
 	var owner struct {
 		Bootstrap        contracts.IOSAgentControlBootstrap `json:"bootstrap"`

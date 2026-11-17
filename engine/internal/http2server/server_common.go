@@ -53,8 +53,10 @@ func ConfigureServer(s *http.Server, conf *Server) error {
 // "headers" for wire HEADERS, or "upgrade" for the original HTTP/1 upgrade.
 // Server push and internally rejected requests do not call RequestContext.
 type RequestInfo struct {
-	StreamID uint32
-	Origin   string
+	StreamID           uint32
+	Origin             string
+	HeadersEndOffset   int64
+	HeadersStartOffset int64
 }
 
 type Server struct {
@@ -62,6 +64,9 @@ type Server struct {
 	// It must derive the returned context from r.Context(), retaining cancellation.
 	// It runs on the original serve goroutine before handler scheduling.
 	RequestContext func(r *http.Request, info RequestInfo) context.Context
+	// FrameRead and FrameProcessed distinguish Framer delivery from serve-loop acceptance.
+	FrameRead      func(endOffset int64)
+	FrameProcessed func(endOffset int64)
 
 	// MaxHandlers limits the number of http.Handler ServeHTTP goroutines
 	// which may run at a time over all connections.

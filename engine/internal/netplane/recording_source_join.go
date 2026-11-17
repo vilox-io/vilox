@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
@@ -278,6 +279,26 @@ func (n *Netplane) prepareRecordingCurrentSource(ctx context.Context, s Session,
 		}
 		joined, joinErr := n.prepareRecordingJoinedSource(ctx, s, binding, producer, domain, owner)
 		return joined, nil, joinErr
+	}
+	if err != nil {
+		code := strings.SplitN(err.Error(), ":", 2)[0]
+		diagnostic := fmt.Sprintf("checkpoint=%s native=%s source=%s W=%d C=%d code=%s", producer.CheckpointID, domain.Native.ConnectionID, owner.id, wire.ReadBytes, sent.Bytes, code)
+		var scopeFailure *connectCheckpointError
+		if errors.As(err, &scopeFailure) {
+			diagnostic += " " + scopeFailure.Error()
+		}
+
+		_, httpOwner, _ := owner.liveInputOwners()
+		if httpOwner != nil {
+			httpOwner.mu.Lock()
+			if h := httpOwner.http2; h != nil {
+				h.mu.Lock()
+				diagnostic += fmt.Sprintf(" parser=%d application=%d incoming=%d framer=%d serverAck=%d preface=%d header=%d payload=%d continuation=%d pending=%t ack=%t", httpOwner.activeParserRead, httpOwner.result.applicationReadBytes, h.incomingBytes, h.framerReadBytes, h.serverAckBytes, h.incoming.preface, h.incoming.used, h.incoming.left, h.incoming.continuation, h.pending, h.readAck)
+				h.mu.Unlock()
+			}
+			httpOwner.mu.Unlock()
+		}
+		err = errors.Join(err, owner.event("network.recording_input_checkpoint_failed", "failed", diagnostic))
 	}
 	return domain, input, err
 }

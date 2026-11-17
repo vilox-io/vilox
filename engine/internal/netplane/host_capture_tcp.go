@@ -392,10 +392,17 @@ func (t *hostCaptureTCPTerminal) hostWireMatches(receipt *tcpHostReceipt) bool {
 // delivered byte. Protocol acceptance (HTTP framing or an initial TLS alert)
 // remains a separate proof; matching bytes alone cannot exclude a request.
 func (t *hostCaptureTCPTerminal) hostDeliveredPrefixMatches(receipt *tcpHostReceipt) bool {
+	return t.hostPayloadPrefixMatches(receipt) && t.ClientTerminalSend == hostCaptureTCPTerminalSendCompleted &&
+		t.ClientTerminalSendErrorDomain == "" && t.ClientTerminalSendErrorCode == 0
+}
+
+// Payload completion and the later zero-byte finalMessage are separate facts.
+// This proves the complete naturally ended App byte domain reached the exact
+// host reader; it proves neither host EOF nor a successful TCP half-close.
+func (t *hostCaptureTCPTerminal) hostPayloadPrefixMatches(receipt *tcpHostReceipt) bool {
 	if t == nil || receipt == nil || t.LostEvents || !t.CallbacksJoined ||
-		t.RequestStreamTerminal != hostCaptureTCPRequestEOF || t.ClientTerminalSend != hostCaptureTCPTerminalSendCompleted ||
+		t.RequestStreamTerminal != hostCaptureTCPRequestEOF ||
 		t.ClientReadErrorDomain != "" || t.ClientReadErrorCode != 0 ||
-		t.ClientTerminalSendErrorDomain != "" || t.ClientTerminalSendErrorCode != 0 ||
 		t.ClientReadBytes <= 0 || t.ClientReadBytes != t.ClientSendCompletedBytes ||
 		!validLowerSHA256(t.ClientObservedSHA256) || t.ClientObservedSHA256 != t.ClientSendCompletedSHA256 ||
 		receipt.WorkspaceID != t.WorkspaceID || receipt.SessionID != t.SessionID ||

@@ -10,12 +10,13 @@ import (
 	"dev.vilox/engine/internal/providers"
 )
 
-// This wrapper preserves the original cause. Only fixed stages, numeric
-// statuses and platform error domains leave the read boundary as diagnostics.
+// Preserve the original cause with structured statuses and, for an owner read
+// failure, the separately bounded directory metadata. Never retain contents.
 type agentControlReadError struct {
-	stage    string
-	readKind string
-	cause    error
+	stage     string
+	readKind  string
+	cause     error
+	directory map[string]any
 }
 
 func (e *agentControlReadError) Error() string { return e.cause.Error() }
@@ -38,6 +39,9 @@ func agentControlReadFailure(stage string, cause error) error {
 
 func (e *agentControlReadError) IOSAgentControlReadDiagnostic() map[string]any {
 	d := map[string]any{"stage": e.stage, "causeCodes": providers.FailureCodes(e.cause)}
+	if e.directory != nil {
+		d["directory"] = e.directory
+	}
 	if e.readKind != "" {
 		d["readKind"] = e.readKind
 	}

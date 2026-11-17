@@ -33,6 +33,8 @@ type http2Retirement struct {
 	cutoff                      uint32
 	pending                     bool
 	readAck                     bool
+	framerReadBytes             int64
+	serverAckBytes              int64
 	incomingBytes               int64
 	incomingDigest              hash.Hash
 	admittedRequests            int64
@@ -163,22 +165,30 @@ func (h *http2Retirement) readLimit(size int) int {
 		return min(size, f.preface)
 	}
 	if f.used < len(f.header) {
-		if f.used == 0 && h.pending {
-			h.pending, h.readAck = false, true
-		}
 		return min(size, len(f.header)-f.used)
 	}
 	return min(size, int(f.left))
 }
 
-func (h *http2Retirement) observe(bytes []byte, incoming bool) {
+func (h *http2Retirement) observe(bytes []byte, incoming bool, readTicket ...uint64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	f := &h.outgoing
 	if incoming {
 		f = &h.incoming
 		if h.live != nil {
+			if f.preface == 0 && f.used == 0 && len(bytes) != 0 && len(readTicket) == 1 {
+				if h.live.prefix.pool.acquire(h.live.prefix.workspace, 64) {
+					h.live.rosterCharge += 64
+					h.live.readOrigins[h.incomingBytes] = readTicket[0]
+				} else {
+					h.live.failure = "HTTP2_READ_ORIGIN_RETENTION_UNCONFIRMED"
+				}
+			}
 			h.live.observe(bytes)
+		}
+		if len(bytes) != 0 {
+			h.pending, h.readAck = true, false
 		}
 		h.incomingBytes += int64(len(bytes))
 		_, _ = h.incomingDigest.Write(bytes)
@@ -405,4 +415,18 @@ func (h *http2Retirement) terminal() (bool, map[string]any, error) {
 		"unfinishedStreams": len(h.streams), "frameBoundary": boundary, "lastFrameAcknowledged": !h.pending && h.readAck,
 		"clientPrefaceBytes": len(http2.ClientPreface) - h.incoming.preface, "clientPrefaceUnstarted": unstarted,
 		"protocolError": h.failed, "protocolErrors": protocolErrors, "incomingFrames": h.incoming.count, "outgoingFrames": h.outgoing.count}, err
+}
+
+// Framer completion can precede serve-loop acceptance, especially for HEADERS.
+func (h *http2Retirement) frameRead(end int64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.framerReadBytes = end
+}
+func (h *http2Retirement) frameProcessed(end int64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.serverAckBytes = end
+	h.pending = h.serverAckBytes != h.incomingBytes
+	h.readAck = h.serverAckBytes == h.incomingBytes
 }

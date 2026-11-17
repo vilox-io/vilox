@@ -358,6 +358,33 @@ func (s *Store) protectTransportEvidence(ctx context.Context, workspace string, 
 		if !active {
 			continue
 		}
+		var flowCursor int64
+		for {
+			changes, next, more, err := s.DB.NetworkFlowChanges(ctx, workspace, binding.BindingID, flowCursor, 100)
+			if err != nil {
+				return err
+			}
+			for _, change := range changes {
+				var flow contracts.Flow
+				if err := contracts.DecodeJSON(change.Body, &flow); err != nil {
+					return err
+				}
+				source, err := s.DB.GetNetworkFlowSource(ctx, workspace, flow.FlowID)
+				if errors.Is(err, store.ErrNotFound) {
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				if source.HTTP2OriginEvidenceRef != "" {
+					protected[source.HTTP2OriginEvidenceRef] = true
+				}
+			}
+			flowCursor = next
+			if !more {
+				break
+			}
+		}
 		for _, ref := range gapRefs {
 			protected[ref] = true
 		}

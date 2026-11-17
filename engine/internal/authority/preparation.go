@@ -589,13 +589,12 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 					selected = *carrier
 				}
 				inspected, inspectErr := inspector.InspectPreparationInstallation(bound, r, resource, selected)
-				if inspectErr != nil {
-					return r, inspectErr
-				}
 				var checkpointErr error
-				r, checkpointErr = a.checkpointPreparationInstallation(bound, r, resource, inspected)
-				if checkpointErr != nil {
-					return r, checkpointErr
+				persist, cancelPersist := context.WithTimeout(context.WithoutCancel(bound), 5*time.Second)
+				r, checkpointErr = a.checkpointPreparationInstallation(persist, r, resource, inspected)
+				cancelPersist()
+				if err := errors.Join(inspectErr, checkpointErr); err != nil {
+					return r, err
 				}
 				if retirer, ok := adapter.(providers.PreparationInstallationRetirer); ok {
 					retired, retireErr := retirer.RetirePreparationInstallation(bound, r, resource, selected)

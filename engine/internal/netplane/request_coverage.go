@@ -3,8 +3,10 @@ package netplane
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -160,7 +162,7 @@ func (n *Netplane) verifyTCPHostReceipt(ctx context.Context, workspace string, r
 		}
 		wireProducer = httpConnectWireProducer
 		host, port, err := net.SplitHostPort(connect.Authority)
-		endpointValid = err == nil && host != "" && port != "" && connect.Producer == "go_http_connect_requests_v1" &&
+		endpointValid = err == nil && host != "" && port != "" && (connect.Producer == "go_http_connect_requests_v1" || connect.Producer == "go_http_connect_http2_requests_v2") &&
 			receipt.NativeConnectionID == "" && receipt.OriginalDestination == "" && receipt.ApplicationEndpoint == ""
 	}
 	if item.Kind != "network_tcp_host_retirement" || item.Hash != record.MetadataHash || digest.Hash(body) != item.Hash ||
@@ -198,7 +200,7 @@ func (n *Netplane) verifyTCPHostReceipt(ctx context.Context, workspace string, r
 
 // Ordinary CONNECT's source owns the ordered association, because no kernel
 // destination/native ID exists to put in public NativeStreamTransportFacts.
-func (n *Netplane) verifyConnectRequestDomain(ctx context.Context, workspace string, binding contracts.Binding, receipt *tcpHostReceipt, prefix *http1RequestPrefixFacts, plan *rulePlan) (bool, []string, error) {
+func (n *Netplane) verifyConnectRequestDomain(ctx context.Context, workspace string, binding contracts.Binding, receipt *tcpHostReceipt, plan *rulePlan) (bool, []string, error) {
 	if plan == nil {
 		var err error
 		plan, err = compileRulePlan(ctx, n.ruleMemory, workspace, []Rule{requestMatchRule(contracts.NetworkRequestMatch{})})
@@ -208,8 +210,25 @@ func (n *Netplane) verifyConnectRequestDomain(ctx context.Context, workspace str
 		defer plan.close()
 	}
 	connect := receipt.Connect
-	if connect == nil || connect.Error != "" || len(connect.RequestFlowIDs) == 0 ||
-		int64(len(connect.RequestFlowIDs)) != prefix.AdmittedRequests || connect.AcknowledgedSHA256 != prefix.AcknowledgedSHA256 {
+	if connect == nil || connect.Error != "" || len(connect.RequestFlowIDs) == 0 {
+		return false, nil, nil
+	}
+	h2 := connect.Producer == "go_http_connect_http2_requests_v2"
+	var admitted int64
+	if h2 {
+		prefix := receipt.connectHTTP2RequestPrefix()
+		if prefix == nil {
+			return false, nil, nil
+		}
+		admitted = prefix.AdmittedRequestStreams
+	} else {
+		prefix := receipt.http1RequestPrefix()
+		if prefix == nil || connect.Producer != "go_http_connect_requests_v1" || connect.AcknowledgedSHA256 != prefix.AcknowledgedSHA256 {
+			return false, nil, nil
+		}
+		admitted = prefix.AdmittedRequests
+	}
+	if int64(len(connect.RequestFlowIDs)) != admitted {
 		return false, nil, nil
 	}
 	positions := map[string]int{}
@@ -223,6 +242,7 @@ func (n *Netplane) verifyConnectRequestDomain(ctx context.Context, workspace str
 		positions[id] = index
 	}
 	sequences := make([]int64, len(connect.RequestFlowIDs))
+	metadataAcknowledgments := make([][]byte, len(connect.RequestFlowIDs))
 	refs := []string{}
 	bindings, err := n.receiptRuleBindings(ctx, workspace, binding, receipt.TunnelID, "")
 	if err != nil {
@@ -257,8 +277,26 @@ func (n *Netplane) verifyConnectRequestDomain(ctx context.Context, workspace str
 				if err != nil || !linked {
 					return false, nil, err
 				}
+				if h2 {
+					raw, complete, release, readErr := n.recordingEvidence(ctx, workspace, flow.ExchangeRef)
+					if readErr != nil || !complete {
+						return false, nil, readErr
+					}
+					var exchange contracts.NetworkExchange
+					decodeErr := contracts.DecodeJSON(raw, &exchange)
+					release()
+					if decodeErr != nil || exchange.FlowID != flow.FlowID || exchange.Request.Method != flow.Method || exchange.Request.URL != flow.URL {
+						return false, nil, errors.New("NETWORK_FACT_EXCHANGE_MISMATCH")
+					}
+					acknowledgment, ackErr := httpConnectHTTP2Acknowledgment(exchange.Request)
+					if ackErr != nil {
+						return false, nil, ackErr
+					}
+					metadataAcknowledgments[position] = acknowledgment
+					refs = append(refs, flow.ExchangeRef)
+				}
 				value, err := n.evaluateRequest(ctx, workspace, flow, plan, &contracts.NetworkCaptureDecode{Format: "base64"}, true)
-				if err != nil || value.pending {
+				if err != nil || value.pending || h2 && value.matched {
 					return false, nil, err
 				}
 				sequences[position] = change.StartedSequence
@@ -271,12 +309,56 @@ func (n *Netplane) verifyConnectRequestDomain(ctx context.Context, workspace str
 			}
 		}
 	}
+	acknowledgments := sha256.New()
 	for index, sequence := range sequences {
-		if sequence == 0 || index > 0 && sequence <= sequences[index-1] {
+		if sequence == 0 || !h2 && index > 0 && sequence <= sequences[index-1] {
 			return false, nil, nil
 		}
+		if h2 {
+			if len(metadataAcknowledgments[index]) != sha256.Size {
+				return false, nil, nil
+			}
+			_, _ = acknowledgments.Write(metadataAcknowledgments[index])
+		}
+	}
+	// H2 handlers may publish concurrently. Retain the owner's original
+	// FlowID/metadata order, without inventing stream IDs or sorting by the
+	// later publication sequence. H1 keeps its existing sequential check.
+	if h2 && hex.EncodeToString(acknowledgments.Sum(nil)) != connect.AcknowledgedSHA256 {
+		return false, nil, nil
 	}
 	return count == len(connect.RequestFlowIDs), refs, nil
+}
+
+// Ordinary CONNECT has no native TCP identity. Its own reader must prove
+// natural source EOF before local close, while the original H2 producer proves
+// every request ended. Response failures remain failures; only complete known
+// nonmatches can be excluded by verifyConnectRequestDomain.
+func (r *tcpHostReceipt) connectHTTP2RequestPrefix() *http2RequestPrefixFacts {
+	if r.Connect == nil || r.Connect.Producer != "go_http_connect_http2_requests_v2" || r.Connect.Error != "" ||
+		r.Connect.WireReadErrors != 0 || r.Connect.OwnedWireReadErrors != 0 || r.WireReadErrors != 0 || r.Wire.ReadError != "" ||
+		r.NativeConnectionID != "" || r.OriginalDestination != "" || r.ApplicationEndpoint != "" || r.Protocol != "tls" ||
+		!r.TLSHandshakeComplete || !r.TLSRecordBoundaries || r.CloseError != "" || !r.Wire.ReadEOF || !r.Wire.ReadEOFBeforeLocalClose {
+		return nil
+	}
+	if !requiredJSONFields(r.HTTPRetirement, "sourceIOFenced", "sourceCloseAttempted", "sourceCloseCompleted", "sourceCancellationRetired", "sourceHandlersRetired") {
+		return nil
+	}
+	var joined struct {
+		IOFenced            bool `json:"sourceIOFenced"`
+		CloseAttempted      bool `json:"sourceCloseAttempted"`
+		CloseCompleted      bool `json:"sourceCloseCompleted"`
+		CancellationRetired bool `json:"sourceCancellationRetired"`
+		HandlersRetired     bool `json:"sourceHandlersRetired"`
+	}
+	if contracts.DecodeJSON(r.HTTPRetirement, &joined) != nil || !joined.IOFenced || !joined.CloseAttempted || !joined.CloseCompleted || !joined.CancellationRetired || !joined.HandlersRetired {
+		return nil
+	}
+	prefix := r.requestScope().http2RequestPrefix(true)
+	if prefix == nil || prefix.http1Requests != 0 {
+		return nil
+	}
+	return prefix
 }
 
 // Every byte observed in this finite native prefix must have reached the same
@@ -824,6 +906,33 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 		}
 		return terminal, true, nil
 	}
+	// Both the host cancellation gap and its original native journal gap
+	// consume this same verified directional frontier. Cancellation never
+	// becomes source EOF; the independently indexed natural native receipt
+	// supplies that fact at this read's existing knowledge boundary.
+	cancelledNativeDomain := func(receipt *tcpHostReceipt, observed *vpntunnel.Event) (bool, []string, error) {
+		native, nativeRefs, err := n.nativeTCPRetirementForHost(ctx, workspace, binding, receipt, knowledgeThrough)
+		if err != nil || native == nil {
+			return false, nil, err
+		}
+		if observed != nil && !reflect.DeepEqual(*observed, *native) {
+			return false, nil, nil
+		}
+		var admitted int64
+		if !receipt.emptyTLSRequestDomainWithNative(native) {
+			prefix := receipt.http1RequestPrefixWithNative(native)
+			if prefix == nil {
+				return false, nil, nil
+			}
+			admitted = prefix.AdmittedRequests
+		}
+		var birth contracts.Binding
+		if _, err := n.DB.GetInWorkspace(ctx, "binding", receipt.BindingID, workspace, &birth); err != nil {
+			return false, nil, err
+		}
+		valid, requestRefs, err := n.verifyPublishedRequestDomain(ctx, workspace, birth, receipt, admitted, plan, true)
+		return valid, append(requestRefs, nativeRefs...), err
+	}
 	emptyTLS := func(native vpntunnel.Event) (bool, error) {
 		if !native.RetainableClientStream() || native.Relay == nil {
 			return false, nil
@@ -888,6 +997,18 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 		}
 		if hostSource && terminal == nil {
 			return false, nil
+		}
+		if receipt.Cancelled && !hostSource {
+			valid, requestRefs, err := cancelledNativeDomain(receipt, native)
+			if err != nil {
+				return false, err
+			}
+			if valid {
+				for _, ref := range append(requestRefs, hostRecords[connection].EvidenceRefs...) {
+					refs[ref] = true
+				}
+			}
+			return valid, nil
 		}
 		if valid, known := httpRequests[connection]; known {
 			return valid, nil
@@ -1070,12 +1191,7 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 					result.Gap = true
 					return result, nil
 				}
-				prefix := receipt.http1RequestPrefix()
-				if prefix == nil {
-					result.Gap = true
-					return result, nil
-				}
-				valid, requestRefs, err := n.verifyConnectRequestDomain(ctx, workspace, binding, receipt, prefix, plan)
+				valid, requestRefs, err := n.verifyConnectRequestDomain(ctx, workspace, binding, receipt, plan)
 				if err != nil {
 					return result, err
 				}
@@ -1132,28 +1248,7 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 					}
 					continue
 				}
-				native, nativeRefs, err := n.nativeTCPRetirementForHost(ctx, workspace, binding, receipt, knowledgeThrough)
-				if err != nil {
-					return result, err
-				}
-				if native == nil {
-					result.Gap = true
-					return result, nil
-				}
-				var admitted int64
-				if !receipt.emptyTLSRequestDomainWithNative(native) {
-					prefix := receipt.http1RequestPrefixWithNative(native)
-					if prefix == nil {
-						result.Gap = true
-						return result, nil
-					}
-					admitted = prefix.AdmittedRequests
-				}
-				var receiptBinding contracts.Binding
-				if _, err := n.DB.GetInWorkspace(ctx, "binding", receipt.BindingID, workspace, &receiptBinding); err != nil {
-					return result, err
-				}
-				valid, requestRefs, err := n.verifyPublishedRequestDomain(ctx, workspace, receiptBinding, receipt, admitted, plan, true)
+				valid, requestRefs, err := cancelledNativeDomain(receipt, nil)
 				if err != nil {
 					return result, err
 				}
@@ -1161,7 +1256,7 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 					result.Gap = true
 					return result, nil
 				}
-				for _, ref := range append(append(requestRefs, nativeRefs...), hostRecords[source.NativeConnectionID].EvidenceRefs...) {
+				for _, ref := range append(requestRefs, hostRecords[source.NativeConnectionID].EvidenceRefs...) {
 					refs[ref] = true
 				}
 			case "http_tunnel_tls_handshake_failed", "transparent_http_capture_incomplete":

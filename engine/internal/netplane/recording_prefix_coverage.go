@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
@@ -26,9 +27,13 @@ type recordingPrefixBoundary struct {
 }
 
 type recordingPrefixWindow struct {
-	Start, Stop  recordingPrefixBoundary
-	EvidenceRefs []string
-	Complete     bool
+	FutureBirths     map[string]iossimcapture.Event
+	LatePublications []store.NetworkRequestPublication
+	LateStreams      map[store.NetworkRequestAdmission]http2LiveRequestStream
+	KnowledgeThrough int64
+	Start, Stop      recordingPrefixBoundary
+	EvidenceRefs     []string
+	Complete         bool
 }
 
 // Both boundaries are mandatory, including their later durable releases. A
@@ -63,13 +68,19 @@ func (n *Netplane) requestRecordingWindowCoverage(ctx context.Context, workspace
 
 // A comparison/matching view, never a producer receipt or a fabricated cut.
 type recordingProtocolView struct {
-	DomainID     string
-	Client       inputCheckpointPrefix
-	Secure       bool
-	HTTP2        bool
-	Frames       http2RequestPrefixFacts
-	Streams      []http2LiveRequestStream
-	ParsedSHA256 string
+	Retired        bool
+	Retained       []byte
+	Pending        *http2PendingPrefix
+	CheckpointID   string
+	ServerAckBytes int64
+	Resolutions    []http2PrefixResolution
+	DomainID       string
+	Client         inputCheckpointPrefix
+	Secure         bool
+	HTTP2          bool
+	Frames         http2RequestPrefixFacts
+	Streams        []http2LiveRequestStream
+	ParsedSHA256   string
 }
 
 func recordingProtocolInput(domain recordingHostInputDomain) *recordingProtocolView {
@@ -81,6 +92,7 @@ func recordingProtocolInput(domain recordingHostInputDomain) *recordingProtocolV
 		v := &recordingProtocolView{DomainID: live.DomainID, Secure: live.TLS != nil}
 		if h := live.HTTP2; h != nil {
 			v.HTTP2 = true
+			v.Retained, v.Pending, v.ServerAckBytes, v.Resolutions, v.CheckpointID = h.Retained, h.Pending, h.ServerAckBytes, h.Resolutions, h.CheckpointID
 			v.Client = h.Client
 			v.Frames = h.Frames
 			v.Streams = h.Streams
@@ -98,6 +110,8 @@ func recordingProtocolInput(domain recordingHostInputDomain) *recordingProtocolV
 		v := &recordingProtocolView{DomainID: p.DomainID, Client: p.Client, Secure: p.TLS != nil}
 		if h := p.HTTP2; h != nil {
 			v.HTTP2 = true
+			v.Retired = true
+			v.ServerAckBytes, v.Resolutions = h.ServerAckBytes, h.Resolutions
 			v.Frames = h.Frames
 			v.Streams = h.Streams
 			v.ParsedSHA256 = h.ParsedSHA256
@@ -141,12 +155,26 @@ func recordingHTTP2PrefixContinues(first, next recordingHostInputDomain) bool {
 		return false
 	}
 	a, b := before, after
+	if !b.Retired && (len(a.Retained) > len(b.Retained) || !bytes.Equal(a.Retained, b.Retained[:len(a.Retained)])) {
+		return false
+	}
+	if a.Pending != nil && b.ServerAckBytes >= a.Pending.EndOffset {
+		resolved := false
+		for _, r := range b.Resolutions {
+			if r.CheckpointID == a.CheckpointID && r.Client == a.Client && r.Pending == *a.Pending && r.ResolvedThrough >= a.Pending.EndOffset && r.ResolvedThrough <= b.ServerAckBytes {
+				resolved = true
+			}
+		}
+		if !resolved {
+			return false
+		}
+	}
 	if a.DomainID != b.DomainID || a.Client.Bytes > b.Client.Bytes || a.Frames.IncomingFrames > b.Frames.IncomingFrames || a.Client.Bytes == b.Client.Bytes && (a.Client.SHA256 != b.Client.SHA256 || a.ParsedSHA256 != b.ParsedSHA256 || a.Frames.IncomingFrames != b.Frames.IncomingFrames) || len(a.Streams) > len(b.Streams) {
 		return false
 	}
 	for index, stream := range a.Streams {
 		later := b.Streams[index]
-		if stream.StreamID != later.StreamID || stream.Origin != later.Origin || stream.Admission != later.Admission || stream.RequestSHA256 != later.RequestSHA256 || stream.RequestEndStream && !later.RequestEndStream {
+		if stream.HeadersStartOffset != later.HeadersStartOffset || stream.HeadersReadTicket != later.HeadersReadTicket || stream.StreamID != later.StreamID || stream.Origin != later.Origin || stream.Admission != later.Admission || stream.RequestSHA256 != later.RequestSHA256 || stream.RequestEndStream && !later.RequestEndStream {
 			return false
 		}
 	}
@@ -212,7 +240,16 @@ func (n *Netplane) recordingSourceRequestCoverage(ctx context.Context, workspace
 		for _, stream := range h2.Streams {
 			ends[stream.Admission] = stream.RequestEndStream
 		}
-		for _, publication := range domain.Publications {
+		publications := append([]store.NetworkRequestPublication{}, domain.Publications...)
+		for _, pub := range window.LatePublications {
+			if pub.Admission.DomainID == h2.DomainID {
+				publications = append(publications, pub)
+				if stream, ok := window.LateStreams[pub.Admission]; ok {
+					ends[pub.Admission] = stream.RequestEndStream
+				}
+			}
+		}
+		for _, publication := range publications {
 			var flow contracts.Flow
 			if _, err = n.DB.GetInWorkspace(ctx, "flow", publication.Admission.FlowID, workspace, &flow); err != nil {
 				return
@@ -284,6 +321,7 @@ func (n *Netplane) readRecordingPrefixWindow(ctx context.Context, workspace stri
 		return
 	}
 	window.Complete = true
+	window.KnowledgeThrough = knowledge
 	for _, phase := range []string{"start", "stop"} {
 		b := &window.Start
 		expectedSeq := recording.AfterSeq
@@ -395,12 +433,24 @@ func (n *Netplane) readRecordingPrefixWindow(ctx context.Context, workspace stri
 		err = recordingPrefixError("start/stop order")
 		return
 	}
+	if err = n.resolveRecordingHTTP2Pending(ctx, workspace, recording, &window, &releases); err != nil {
+		return
+	}
 	positive, e := n.verifyRecordingPublicationWindow(ctx, workspace, recording, window)
 	if e != nil {
 		err = e
 		return
 	}
 	window.Complete = window.Complete && positive
+	owner, e := n.recordingHistoricalHostOwner(ctx, workspace, window.Stop.Prefix.Producer)
+	if e != nil {
+		err = e
+		return
+	}
+	window.FutureBirths, err = n.recordingFutureNativeBirths(ctx, owner, window.Stop.Prefix.Producer, owner.SourceCursor.After+1, &window.EvidenceRefs, &releases)
+	if err != nil {
+		return
+	}
 	sort.Strings(window.EvidenceRefs)
 	window.EvidenceRefs = slices.Compact(window.EvidenceRefs)
 	return
@@ -636,11 +686,14 @@ func verifyRecordingDomainAdmissions(domainID, physicalTunnelID, nativeID, captu
 
 func verifyRecordingConnectDomain(workspace string, binding contracts.Binding, producer hostCaptureCheckpointReceipt, domain recordingHostInputDomain) (bool, error) {
 	p, d, native := domain.Connect, domain.Cut, domain.Native.Current
-	if p.Contract != "go_connect_composite_input_prefix_v1" || domain.Live != nil || domain.Terminal != nil || domain.TLSPreapplication != nil || domain.Native.Terminal != nil || domain.Native.PreCarrier != nil || native == nil || !p.PhysicalSource.MatchesBinding(workspace, binding) || p.PhysicalSource.NativeConnectionID != domain.Native.ConnectionID || p.PhysicalSource.TunnelID != d.SourceID || p.ParentTunnelID != d.SourceID || p.TunnelID == "" || p.TunnelID == p.ParentTunnelID || p.Authority == "" || p.Status < 200 || p.Status >= 300 || d.CheckpointID != producer.CheckpointID || validateInputCheckpointCut(d, d.SourceID) != nil || native.ObservedOffset > math.MaxInt64 || native.SendCompletedOffset > math.MaxInt64 || d.Observed != (inputCheckpointPrefix{Bytes: int64(native.ObservedOffset), SHA256: native.ObservedSHA256}) || d.Sent != (inputCheckpointPrefix{Bytes: int64(native.SendCompletedOffset), SHA256: native.SendCompletedSHA256}) {
+	if p.Contract != "go_connect_composite_input_prefix_v3" || domain.Live != nil || domain.Terminal != nil || domain.TLSPreapplication != nil || domain.Native.Terminal != nil || domain.Native.PreCarrier != nil || native == nil || !p.PhysicalSource.MatchesBinding(workspace, binding) || p.PhysicalSource.NativeConnectionID != domain.Native.ConnectionID || p.PhysicalSource.TunnelID != d.SourceID || p.ParentTunnelID != d.SourceID || p.TunnelID == "" || p.TunnelID == p.ParentTunnelID || p.Authority == "" || p.Status < 200 || p.Status >= 300 || d.CheckpointID != producer.CheckpointID || validateInputCheckpointCut(d, d.SourceID) != nil || native.ObservedOffset > math.MaxInt64 || native.SendCompletedOffset > math.MaxInt64 || d.Observed != (inputCheckpointPrefix{Bytes: int64(native.ObservedOffset), SHA256: native.ObservedSHA256}) || d.Sent != (inputCheckpointPrefix{Bytes: int64(native.SendCompletedOffset), SHA256: native.SendCompletedSHA256}) {
 		return false, recordingPrefixError("CONNECT physical domain")
 	}
+	if !verifyRecordingConnectReadPartition(p, domain) {
+		return false, recordingPrefixError("CONNECT original read partition")
+	}
 	h, i := p.Handoff, p.Input
-	if !h.OwnerTransferred || h.Error != "" || h.HeaderBytes <= 0 || h.ReadAheadBytes < 0 || h.ParentReadBytes != h.HeaderBytes+h.ReadAheadBytes || h.ParsedRequests <= 0 || !validLowerSHA256(h.HeaderSHA256) || !validLowerSHA256(h.ReadAheadSHA256) || !validLowerSHA256(h.ParsedSHA256) || h.ParsedSHA256 != h.AcknowledgedSHA256 || i.Contract != "go_connect_live_input_prefix_v1" || i.CheckpointID != producer.CheckpointID || i.ParentTunnelID != p.ParentTunnelID || i.TunnelID != p.TunnelID || i.Input.Bytes < 0 || !validLowerSHA256(i.Input.SHA256) || i.Input.Bytes < h.ReadAheadBytes || i.Combined.Bytes < h.HeaderBytes || i.Combined.Bytes-h.HeaderBytes != i.Input.Bytes || i.Combined != d.HostWire || p.Cut != (inputCheckpointCut{CheckpointID: d.CheckpointID, SourceID: p.TunnelID, Observed: i.Input, Sent: i.Input, HostWire: i.Input}) || p.Live.TerminalInput {
+	if !h.OwnerTransferred || h.Error != "" || h.HeaderBytes <= 0 || h.ReadAheadBytes < 0 || h.ParentReadBytes != h.HeaderBytes+h.ReadAheadBytes || h.ParsedRequests <= 0 || !validLowerSHA256(h.HeaderSHA256) || !validLowerSHA256(h.ReadAheadSHA256) || !validLowerSHA256(h.ParsedSHA256) || h.ParsedSHA256 != h.AcknowledgedSHA256 || i.Contract != "go_connect_live_input_prefix_v2" || i.CheckpointID != producer.CheckpointID || i.ParentTunnelID != p.ParentTunnelID || i.TunnelID != p.TunnelID || i.Input.Bytes < 0 || !validLowerSHA256(i.Input.SHA256) || i.Input.Bytes < h.ReadAheadBytes || i.Combined.Bytes < h.HeaderBytes || i.Combined.Bytes-h.HeaderBytes != i.Input.Bytes || i.Combined != d.HostWire || p.Cut != (inputCheckpointCut{CheckpointID: d.CheckpointID, SourceID: p.TunnelID, Observed: i.Input, Sent: i.Input, HostWire: i.Input}) || p.Live.TerminalInput {
 		return false, recordingPrefixError("CONNECT header/child prefix")
 	}
 	count := len(p.HeaderAdmissions)
@@ -1202,7 +1255,7 @@ func recordingCheckpointStatusMatches(cut hostCaptureCheckpointReceipt, status *
 // Inventory compares immutable initial publication IDs, independently of the
 // matcher and of the responses which continue through their existing owners.
 func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspace string, recording store.NetworkRecordingDocument, window recordingPrefixWindow) (bool, error) {
-	actual, err := n.DB.NetworkFlowFirstPublications(ctx, workspace, recording.BindingID, *recording.ThroughSeq)
+	actual, err := n.DB.NetworkFlowFirstPublications(ctx, workspace, recording.BindingID, window.KnowledgeThrough)
 	if err != nil {
 		return false, err
 	}
@@ -1292,6 +1345,9 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 			}
 		}
 	}
+	for _, publication := range window.LatePublications {
+		sets[1][publication.Admission.FlowID] = publication
+	}
 	for id, publication := range sets[0] {
 		if later, exists := sets[1][id]; !exists || !reflect.DeepEqual(publication, later) {
 			return false, recordingPrefixError("start admission changed or absent at stop")
@@ -1370,6 +1426,11 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 		}
 	}
 	for id, sequence := range sequences {
+		if sequence > *recording.ThroughSeq {
+			if _, ok := sets[1][id]; !ok {
+				continue
+			}
+		}
 		if sequence > recording.AfterSeq {
 			publication, exists := sets[1][id]
 			if !exists || publication.FirstPublicationSeq != sequence {
@@ -1435,4 +1496,348 @@ func (n *Netplane) recordingFutureNativeBirths(ctx context.Context, r hostCaptur
 		*refs = append(*refs, page.EvidenceID)
 	}
 	return result, nil
+}
+
+// Both product selection and coverage consume these same immutable proofs.
+// A late publication never moves an original HEADERS start across a byte cut.
+func (n *Netplane) recordingMembershipWindow(ctx context.Context, workspace string, recording attemptRecording) (*recordingPrefixWindow, func(), error) {
+	var binding contracts.Binding
+	if _, err := n.DB.GetInWorkspace(ctx, "binding", recording.BindingID, workspace, &binding); err != nil {
+		return nil, func() {}, err
+	}
+	session, err := captureCurrentSession(ctx, n, workspace, binding.SessionID)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	if !isHostCapture(session) {
+		return nil, func() {}, nil
+	}
+	seq, err := n.DB.Seq(ctx)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	knowledge, err := strconv.ParseInt(seq, 10, 64)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	window, release, err := n.readRecordingPrefixWindow(ctx, workspace, recording, knowledge)
+	return &window, release, err
+}
+
+func (n *Netplane) recordingFlowMembership(ctx context.Context, workspace string, recording attemptRecording, window *recordingPrefixWindow, flow contracts.Flow, firstPublication int64) (member, known bool, err error) {
+	if window == nil || flow.Protocol != "HTTP/2.0" {
+		return firstPublication > recording.AfterSeq && firstPublication <= *recording.ThroughSeq, true, nil
+	}
+	source, e := n.DB.GetNetworkFlowSource(ctx, workspace, flow.FlowID)
+	if e != nil {
+		return false, false, e
+	}
+	admission := source.Admission
+	if admission == nil || admission.Protocol != "http2" || admission.HeadersReadTicket == 0 || flow.TransportFacts == nil || admission.DomainID != flow.TransportFacts.TunnelID {
+		return false, false, nil
+	}
+	if firstPublication > *recording.ThroughSeq {
+		_, outside := window.FutureBirths["connection:"+source.NativeConnectionID]
+		for _, domain := range window.Stop.Prefix.Domains {
+			if domain.Native.ConnectionID != source.NativeConnectionID || domain.Cut.SourceID != source.TunnelID {
+				continue
+			}
+			if domain.Live != nil && domain.Live.DomainID == admission.DomainID && domain.Live.EmptyApplicationPrefix ||
+				domain.Connect != nil && domain.Connect.Live.DomainID == admission.DomainID && domain.Connect.Live.EmptyApplicationPrefix {
+				outside = true
+			}
+		}
+		// A later host publication alone cannot exclude buffered pre-cut input.
+		// Require the original next-epoch Native reservation or a proven empty
+		// application prefix, and its exact current source association.
+		if outside && source.CaptureID == window.Stop.Prefix.Producer.CaptureID && source.SourceGeneration == window.Stop.Prefix.Producer.Generation &&
+			source.SourceKind == store.NetworkSourceIngress && source.BindingID == recording.BindingID && source.AttemptID == recording.AttemptID &&
+			source.WorkspaceID == workspace && source.NativeConnectionID == flow.TransportFacts.NativeConnectionID {
+			var birth contracts.Binding
+			if _, err := n.DB.GetInWorkspace(ctx, "binding", source.SourceBindingID, workspace, &birth); err != nil {
+				return false, false, err
+			}
+			linked, err := n.verifyFlowSource(ctx, workspace, flow, birth, source.TunnelID, source.NativeConnectionID)
+			return false, linked, err
+		}
+	}
+	for _, domain := range window.Stop.Prefix.Domains {
+		stop := recordingProtocolInput(domain)
+		if stop == nil || !stop.HTTP2 || stop.DomainID != admission.DomainID || domain.Native.ConnectionID != source.NativeConnectionID {
+			continue
+		}
+		if admission.HeadersStartOffset >= stop.Client.Bytes {
+			return false, true, nil
+		}
+		var startBytes int64
+		for _, old := range window.Start.Prefix.Domains {
+			if old.Native.ConnectionID != domain.Native.ConnectionID {
+				continue
+			}
+			start := recordingProtocolInput(old)
+			if start != nil && start.HTTP2 && start.DomainID == stop.DomainID {
+				startBytes = start.Client.Bytes
+			} else if old.Live != nil && old.Live.EmptyApplicationPrefix || old.Connect != nil && old.Connect.Live.EmptyApplicationPrefix {
+				startBytes = 0
+			} else {
+				return false, false, nil
+			}
+		}
+		for _, stream := range stop.Streams {
+			if stream.Admission == *admission && stream.HeadersStartOffset == admission.HeadersStartOffset && stream.HeadersReadTicket == admission.HeadersReadTicket {
+				return stream.HeadersStartOffset >= startBytes, true, nil
+			}
+		}
+		if stream, ok := window.LateStreams[*admission]; ok {
+			return stream.HeadersStartOffset >= startBytes, true, nil
+		}
+		// An actual publication may arrive after stop. Without an immutable parser
+		// resolution its original pending obligation still prevents completeness.
+		return false, false, nil
+	}
+	return false, false, nil
+}
+
+func http2ResolutionBindsPrefix(proof *http2AdmissionResolution, v *recordingProtocolView) bool {
+	if proof == nil || v == nil || !v.HTTP2 || v.Pending == nil || proof.DomainID != v.DomainID || len(proof.Retained) < len(v.Retained) || !bytes.Equal(proof.Retained[:len(v.Retained)], v.Retained) {
+		return false
+	}
+	for _, claim := range proof.Claims {
+		if claim.CheckpointID == v.CheckpointID && claim.Client == v.Client && claim.Pending == *v.Pending && claim.ResolvedThrough >= v.Client.Bytes && claim.ResolvedThrough <= proof.Client.Bytes {
+			return true
+		}
+	}
+	return false
+}
+
+// Resolutions are immutable publications of the original parser, read at the
+// knowledge cursor. They explain a frozen pending cut without extending it.
+func (n *Netplane) resolveRecordingHTTP2Pending(ctx context.Context, workspace string, recording attemptRecording, window *recordingPrefixWindow, releases *[]func()) error {
+	window.LateStreams = map[store.NetworkRequestAdmission]http2LiveRequestStream{}
+	domains := map[string]recordingHostInputDomain{}
+	pending := map[string]*recordingProtocolView{}
+	for _, domain := range window.Stop.Prefix.Domains {
+		v := recordingProtocolInput(domain)
+		if v != nil && v.HTTP2 {
+			domains[v.DomainID] = domain
+			if v.Pending != nil {
+				pending[v.DomainID] = v
+			}
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	publications, err := n.DB.NetworkFlowFirstPublications(ctx, workspace, recording.BindingID, window.KnowledgeThrough)
+	if err != nil {
+		return err
+	}
+	type original struct {
+		source   store.NetworkFlowSource
+		sequence int64
+	}
+	originals := map[string][]original{}
+	resolved := map[string]*http2AdmissionResolution{}
+	for _, publication := range publications {
+		source, err := n.DB.GetNetworkFlowSource(ctx, workspace, publication.FlowID)
+		if err != nil {
+			return err
+		}
+		a := source.Admission
+		if a == nil || a.Protocol != "http2" {
+			continue
+		}
+		domain, exists := domains[a.DomainID]
+		if !exists || source.NativeConnectionID != domain.Native.ConnectionID || source.CaptureID != window.Stop.Prefix.Producer.CaptureID || source.SourceGeneration != window.Stop.Prefix.Producer.Generation || source.BindingID != recording.BindingID || source.AttemptID != recording.AttemptID || source.WorkspaceID != workspace || source.TunnelID != domain.Cut.SourceID {
+			continue
+		}
+		if source.SourceKind != store.NetworkSourceIngress {
+			return recordingPrefixError("late admission source kind")
+		}
+		var flow contracts.Flow
+		if _, err := n.DB.GetInWorkspace(ctx, "flow", source.FlowID, workspace, &flow); err != nil {
+			return err
+		}
+		if flow.TransportFacts == nil || flow.TransportFacts.TunnelID != a.DomainID || flow.TransportFacts.NativeConnectionID != source.NativeConnectionID || flow.Protocol != "HTTP/2.0" || flow.SessionID != source.SessionID || flow.DeviceID != source.DeviceID || flow.Generation != source.RulesGeneration {
+			return recordingPrefixError("late admission flow source")
+		}
+		var birth contracts.Binding
+		if _, err := n.DB.GetInWorkspace(ctx, "binding", source.SourceBindingID, workspace, &birth); err != nil {
+			return err
+		}
+		linked, err := n.verifyFlowSource(ctx, workspace, flow, birth, domain.Cut.SourceID, source.NativeConnectionID)
+		if err != nil {
+			return err
+		}
+		if !linked {
+			return recordingPrefixError("late admission source association")
+		}
+		originals[a.DomainID] = append(originals[a.DomainID], original{source: source, sequence: publication.Sequence})
+		proof, ref, release, err := n.readHTTP2AdmissionResolution(ctx, workspace, source)
+		if err != nil {
+			return err
+		}
+		*releases = append(*releases, release)
+		if !http2ResolutionBindsPrefix(proof, recordingProtocolInput(domain)) {
+			continue
+		}
+		if old := resolved[a.DomainID]; old == nil || old.Client.Bytes < proof.Client.Bytes {
+			resolved[a.DomainID] = proof
+		}
+		window.EvidenceRefs = append(window.EvidenceRefs, ref)
+	}
+	for domainID, v := range pending {
+		proof := resolved[domainID]
+		if proof == nil {
+			window.Complete = false
+			continue
+		}
+		_, parsed, origins, err := parseHTTP2FrozenPrefix(proof.Retained, proof.Client.Bytes, proof.Client.Bytes)
+		if err != nil {
+			return err
+		}
+		domain := domains[domainID]
+		accounted := map[uint32]bool{}
+		for _, stream := range v.Streams {
+			accounted[stream.StreamID] = true
+		}
+		for _, row := range originals[domainID] {
+			a := row.source.Admission
+			if a.HeadersStartOffset >= v.Client.Bytes {
+				continue
+			}
+			for streamID, origin := range origins {
+				if origin != a.HeadersStartOffset || a.HeadersReadTicket == 0 || !validLowerSHA256(a.RequestSHA256) {
+					continue
+				}
+				accounted[streamID] = true
+				already := false
+				for _, old := range domain.Publications {
+					if old.Admission == *a {
+						already = true
+					}
+				}
+				if already {
+					continue
+				}
+				// A later resolution never changes the frozen stop END_STREAM fact.
+				window.LateStreams[*a] = http2LiveRequestStream{HeadersStartOffset: origin, HeadersReadTicket: a.HeadersReadTicket, StreamID: streamID, Origin: "http2_headers", Admission: *a, RequestEndStream: false, RequestSHA256: a.RequestSHA256}
+				window.LatePublications = append(window.LatePublications, store.NetworkRequestPublication{Admission: *a, Source: row.source, FirstPublicationSeq: row.sequence})
+			}
+		}
+		for streamID := range parsed {
+			if origins[streamID] < v.Client.Bytes && !accounted[streamID] {
+				window.Complete = false
+			}
+		}
+	}
+	return nil
+}
+
+// The serialized proof records the original cut's identity partition. It is
+// never reconstructed from later terminal errors or from equal timeout text.
+func verifyRecordingConnectReadPartition(p *recordingConnectInputPrefix, domain recordingHostInputDomain) bool {
+	q := p.ReadPartition
+	if q == nil || q.Contract != "go_connect_original_read_partition_v1" || q.ParentDomainID != p.ParentTunnelID || q.ChildDomainID != p.TunnelID || q.ParentCount < 0 || q.ChildCount < 0 || q.PhysicalErrors != q.ParentCount+q.ChildCount || len(q.Slots) != q.PhysicalErrors || int64(q.PhysicalErrors) != domain.HTTP1ReadInterruptWireErrors || len(q.Parent) != q.ParentCount {
+		return false
+	}
+	parentLimit := inputCheckpointPrefix{Bytes: p.Handoff.HeaderBytes, SHA256: p.Handoff.HeaderSHA256}
+	plain := func(entries []retiredReadInterrupt, domainID string, limit inputCheckpointPrefix, allowHijack bool) bool {
+		var ticket uint64
+		var size int64
+		for i, e := range entries {
+			if e.Contract != "go_http_owned_read_interrupt_v1" || e.DomainID != domainID || !e.ReadJoined || !e.DeadlineRestored || e.Read.Ticket <= ticket || e.Read.Bytes != 0 || e.Read.Error == "" || e.Client.Bytes < size || e.Client.Bytes > limit.Bytes || !validLowerSHA256(e.Client.SHA256) || e.Client.Bytes == limit.Bytes && e.Client.SHA256 != limit.SHA256 {
+				return false
+			}
+			if e.Kind == "hijack" {
+				if !allowHijack || i != len(entries)-1 || e.Client != limit {
+					return false
+				}
+			} else if e.Kind != "http1_background_abort" {
+				return false
+			}
+			ticket, size = e.Read.Ticket, e.Client.Bytes
+		}
+		return true
+	}
+	if !plain(q.Parent, q.ParentDomainID, parentLimit, true) || len(q.Parent) > len(p.HeaderAdmissions) {
+		return false
+	}
+	childErrors := []string{}
+	if p.Live.TLS != nil {
+		if len(q.Child) != 0 || !reflect.DeepEqual(q.ChildTLS, p.Live.TLS.HTTP1Interrupts) {
+			return false
+		}
+		if q.ChildTLS != nil {
+			if q.ChildTLS.DomainID != p.TunnelID || !verifyTLSHTTP1InterruptInventory(q.ChildTLS, p.Live.TLS.Wire, p.Live.TLS.Application) {
+				return false
+			}
+			for _, e := range q.ChildTLS.Entries {
+				childErrors = append(childErrors, e.WireRead.Error)
+			}
+		}
+	} else {
+		if q.ChildTLS != nil || !plain(q.Child, p.TunnelID, p.Input.Input, false) || len(q.Child) > len(p.Live.Admissions) {
+			return false
+		}
+		for _, e := range q.Child {
+			childErrors = append(childErrors, e.Read.Error)
+		}
+	}
+	if len(childErrors) != q.ChildCount {
+		return false
+	}
+	qualified := p.Input.ReadQualification
+	if qualified == nil || qualified.Contract != "go_connect_original_input_read_qualification_v1" || qualified.CheckpointID != p.Input.CheckpointID || qualified.ParentTunnelID != p.ParentTunnelID || qualified.TunnelID != p.TunnelID || qualified.Cut != p.Input.Combined || len(qualified.Reads) != q.ChildCount {
+		return false
+	}
+	var inputTicket uint64
+	var previousBytes int64
+	var childOrdered []error
+	for index, read := range qualified.Reads {
+		if read.ChildIndex != index || read.Read.Ticket <= inputTicket || read.Read.Bytes != 0 || read.Read.Error != childErrors[index] || read.Input.Bytes < previousBytes || read.Input.Bytes > p.Input.Input.Bytes || read.Combined.Bytes != p.Handoff.HeaderBytes+read.Input.Bytes || read.Combined.Bytes > p.Input.Combined.Bytes || !validLowerSHA256(read.Input.SHA256) || !validLowerSHA256(read.Combined.SHA256) || read.Input.Bytes == p.Input.Input.Bytes && read.Input != p.Input.Input || read.Combined.Bytes == p.Input.Combined.Bytes && read.Combined != p.Input.Combined {
+			return false
+		}
+		if q.ChildTLS != nil {
+			if read.Input != q.ChildTLS.Entries[index].Wire {
+				return false
+			}
+		} else if read.Input != q.Child[index].Client {
+			return false
+		}
+		inputTicket, previousBytes = read.Read.Ticket, read.Input.Bytes
+		childOrdered = append(childOrdered, errors.New(read.Read.Error))
+	}
+	childText := ""
+	if err := errors.Join(childOrdered...); err != nil {
+		childText = err.Error()
+	}
+	if qualified.ReadError != childText {
+		return false
+	}
+	nextParent, nextChild := 0, 0
+	var ordered []error
+	for _, slot := range q.Slots {
+		switch slot.Owner {
+		case "parent":
+			if slot.Index != nextParent || slot.Index >= len(q.Parent) {
+				return false
+			}
+			ordered = append(ordered, errors.New(q.Parent[slot.Index].Read.Error))
+			nextParent++
+		case "child":
+			if slot.Index != nextChild || slot.Index >= len(childErrors) {
+				return false
+			}
+			ordered = append(ordered, errors.New(childErrors[slot.Index]))
+			nextChild++
+		default:
+			return false
+		}
+	}
+	text := ""
+	if err := errors.Join(ordered...); err != nil {
+		text = err.Error()
+	}
+	return nextParent == q.ParentCount && nextChild == q.ChildCount && text == domain.WireReadError
 }

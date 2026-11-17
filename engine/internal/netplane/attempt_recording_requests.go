@@ -92,6 +92,11 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 			request contracts.NetworkCapturedRequest
 			order   int64
 		}
+		membershipWindow, releaseMembership, membershipErr := n.recordingMembershipWindow(read, workspace, recording)
+		if membershipErr != nil {
+			return nil, membershipErr
+		}
+		defer releaseMembership()
 		members := []member{}
 		retainedBytes := 0
 		pending := false
@@ -102,13 +107,20 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 				return nil, err
 			}
 			for _, change := range changes {
-				if change.StartedSequence <= recording.AfterSeq || change.StartedSequence > *recording.ThroughSeq {
-					continue
-				}
+
 				var flow contracts.Flow
 				if err := contracts.DecodeJSON(change.Body, &flow); err != nil {
 					return nil, err
 				}
+				includedMember, membershipKnown, membershipErr := n.recordingFlowMembership(read, workspace, recording, membershipWindow, flow, change.StartedSequence)
+				if membershipErr != nil {
+					return nil, membershipErr
+				}
+				pending = pending || !membershipKnown
+				if !includedMember {
+					continue
+				}
+
 				if flow.BindingID != bindingID || flow.SessionID != binding.Info.SessionID || flow.DeviceID != binding.Info.DeviceID || flow.Generation != binding.Info.Revision {
 					return nil, errors.New("NETWORK_FACT_BINDING_MISMATCH")
 				}
