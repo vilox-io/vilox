@@ -3,15 +3,16 @@ package harmony
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"reflect"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
@@ -456,37 +457,85 @@ func (p *Provider) replacementCommand(ctx context.Context, s providers.ExecutorR
 	return command, nil
 }
 
-// These files belong to the original replacement operation, as on Android.
-// Chunking transfers a bounded immutable observation; it never retries a tool
-// effect or advances a missing/unconfirmed stop/uninstall command.
+// These files belong to the original replacement operation. Send the bounded
+// source observation through HDC's file transport; the remote receipt becomes
+// visible only after its bytes and owner have both been confirmed.
 func (p *Provider) writeReplacementReceipt(ctx context.Context, s providers.ExecutorReplacementScope, name string, body []byte) error {
-	if len(body) > 4<<20 {
+	if len(body) == 0 || len(body) > 4<<20 {
 		return errors.New("EXECUTOR_RETIREMENT_EVIDENCE_BUDGET")
 	}
-	dir := word(harmonyReplacementDirectory(s))
-	guard := "[ \"$(cat " + dir + "/owner)\" = " + word(harmonyReplacementHash(s)) + " ] || exit 71\n"
-	encoded := base64.StdEncoding.EncodeToString(body)
-	for offset := 0; offset < len(encoded); offset += 16384 {
-		end := offset + 16384
-		if end > len(encoded) {
-			end = len(encoded)
-		}
-		redir := ">>"
-		if offset == 0 {
-			redir = ">"
-		}
-		script := guard + "printf '%s' " + word(encoded[offset:end]) + " " + redir + " " + dir + "/" + name + ".encoded\nprintf 'VILOX_RECEIPT_CHUNK\\n'"
-		raw, err := p.shell(ctx, s.Device, []string{"sh", "-c", script})
-		if err != nil || string(raw) != "VILOX_RECEIPT_CHUNK\n" {
-			return errors.Join(errors.New("EXECUTOR_RETIREMENT_RECEIPT_UNCONFIRMED"), err)
-		}
+	if name != "source.json" && name != "failed.json" {
+		return errors.New("EXECUTOR_RETIREMENT_RECEIPT_KIND_INVALID")
 	}
-	script := guard + "base64 -d < " + dir + "/" + name + ".encoded > " + dir + "/" + name + ".tmp && mv " + dir + "/" + name + ".tmp " + dir + "/" + name + " && printf 'VILOX_RECEIPT_SAVED\\n'"
-	raw, err := p.shell(ctx, s.Device, []string{"sh", "-c", script})
+	local, err := os.CreateTemp("", "vilox-harmony-retirement-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(local.Name())
+	_, writeErr := local.Write(body)
+	if err = errors.Join(writeErr, local.Close()); err != nil {
+		return err
+	}
+	dir := harmonyReplacementDirectory(s)
+	incoming := dir + "/" + name + ".incoming"
+	guard := "[ \"$(cat " + word(dir+"/owner") + ")\" = " + word(harmonyReplacementHash(s)) + " ] || exit 71\n"
+	if err = p.verifyDeviceIdentity(ctx, s.Device); err != nil {
+		return err
+	}
+	raw, err := p.shell(ctx, s.Device, []string{"sh", "-c", guard + "[ ! -e " + word(incoming) + " ] && printf 'VILOX_RECEIPT_READY\\n'"})
+	if err != nil || string(raw) != "VILOX_RECEIPT_READY\n" {
+		return errors.Join(errors.New("EXECUTOR_RETIREMENT_RECEIPT_UNCONFIRMED"), err)
+	}
+	if _, err = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", s.Device.DebugTarget, "file", "send", local.Name(), incoming}, Timeout: time.Minute}); err != nil {
+		return err
+	}
+	script := guard + "actual=$(sha256sum " + word(incoming) + ") || exit 73\n" +
+		"[ \"${actual%% *}\" = " + word(digest.Hash(body)) + " ] && mv " + word(incoming) + " " + word(dir+"/"+name) + " && printf 'VILOX_RECEIPT_SAVED\\n'"
+	raw, err = p.shell(ctx, s.Device, []string{"sh", "-c", script})
 	if err != nil || string(raw) != "VILOX_RECEIPT_SAVED\n" {
 		return errors.Join(errors.New("EXECUTOR_RETIREMENT_RECEIPT_UNCONFIRMED"), err)
 	}
 	return nil
+}
+
+func (p *Provider) FenceExecutorUninstall(ctx context.Context, s providers.ExecutorReplacementScope) (providers.ExecutorRetirement, error) {
+	var noProof providers.ExecutorRetirement
+	if err := p.replacementScope(ctx, s, false); err != nil {
+		return noProof, err
+	}
+	stop, err := p.replacementCommand(ctx, s, "stop")
+	if err != nil || stop.Exit != 0 {
+		return noProof, errors.Join(errors.New("HARMONY_EXECUTOR_STOP_RECEIPT_REQUIRED"), err)
+	}
+	path := harmonyReplacementDirectory(s)
+	owner := harmonyReplacementHash(s)
+	gate := word(path + "/uninstall-dispatched")
+	marker := word(path + "/uninstall-dispatched/retired-before-effect")
+	// The original uninstall writer must mkdir this same gate before bm.
+	// A gate already held by that writer is never touched. A gate held by
+	// this observer can be read again after a lost acknowledgement.
+	owned := "[ \"$(cat " + word(path+"/owner") + ")\" = " + word(owner) + " ] || exit 71\n"
+	noCommand := "[ ! -e " + word(path+"/uninstall.out") + " ] && [ ! -e " + word(path+"/uninstall.exit.tmp") + " ] && [ ! -e " + word(path+"/uninstall.exit") + " ] || exit 74\n"
+	script := "umask 077\n" + owned + noCommand + "if mkdir " + gate + " 2>/dev/null; then\n" +
+		"  printf '%s' " + word(owner) + " > " + marker + " || exit 75\nfi\n" +
+		"[ \"$(cat " + marker + ")\" = " + word(owner) + " ] || exit 76\n" + owned + noCommand +
+		"printf 'VILOX_EXECUTOR_UNINSTALL_FENCED:%s\\n' " + word(owner)
+	receipt, err := p.shell(ctx, s.Device, []string{"sh", "-c", script})
+	if err != nil || string(receipt) != "VILOX_EXECUTOR_UNINSTALL_FENCED:"+owner+"\n" {
+		return noProof, errors.Join(errors.New("HARMONY_EXECUTOR_UNINSTALL_FENCE_UNCONFIRMED"), err)
+	}
+	if err := p.verifyDeviceIdentity(ctx, s.Device); err != nil {
+		return noProof, err
+	}
+	evidence, err := json.Marshal(struct {
+		Scope string                    `json:"scope"`
+		Stop  harmonyReplacementCommand `json:"stop"`
+		Gate  string                    `json:"gateReceipt"`
+	}{owner, stop, string(receipt)})
+	if err != nil {
+		return noProof, err
+	}
+	return providers.ExecutorRetirement{Terminal: true, ErrorCode: "HARMONY_EXECUTOR_UNINSTALL_NOT_DISPATCHED", Evidence: evidence}, nil
 }
 func (p *Provider) readReplacementReceipt(ctx context.Context, s providers.ExecutorReplacementScope, name string) ([]byte, error) {
 	script := "[ \"$(cat " + word(harmonyReplacementDirectory(s)) + "/owner)\" = " + word(harmonyReplacementHash(s)) + " ] || exit 71\ncat " + word(harmonyReplacementDirectory(s)+"/"+name)

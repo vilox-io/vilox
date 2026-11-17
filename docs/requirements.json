@@ -1,5 +1,5 @@
 {
-  "planSha256": "d20826b2cd57a528b5eebcd399bc6357a7081594f42ee7c9ccc4e8eb37183536",
+  "planSha256": "4bf45011c7ff0878d62d95d710788412d3ef334a482e53668811aa1f6fb45692",
   "deliveryRevision": "2026-11-01-consolidated-v3",
   "areas": {
     "M0": {
@@ -583,7 +583,8 @@
         ".checks/full-acceptance-resume-20261110/r82-current-coverage/parent-projection-review.json",
         ".checks/lab-consolidation/parent-current-review.json",
         ".checks/lab-consolidation/ten-card-current-review.json",
-        ".checks/lab-closeout/ten-card-final-parent-review.json"
+        ".checks/lab-closeout/ten-card-final-parent-review.json",
+        ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-control-domain-build/actual-targeted-parent-review.json"
       ],
       "existing": "已有持久派发、查询、closure和人工释放接口；旧占用与实际执行源经常混淆。",
       "changes": [
@@ -599,7 +600,7 @@
       "boundary": "不以TTL、包不存在或新设备世代证明旧任务结束；不默认重启手机/清数据。",
       "checks": "实际断连/回执丢失/执行器退出后查询原ID且零重发；恢复后下一独立case可执行。；未结束的原任务仍拒绝输入；一台离线时其他两台继续，历史unknown不变。；显式reset控制丢失时，先关闭并核对该device/session绑定的原执行源再开放新会话；原未知/中断保留，不重放输入；空闲自动重连优先接回原会话。",
       "nextAction": "本轮Lab迁移及原条款当前版本复核已闭合；后续改动只复验受影响条款，不把本地验收外推为未经验证的范围。",
-      "actualChanges": "已修复取消read后SDK未排空却让后续输入进入的生命周期问题；原超时保留，旧session停止后才新会话接手，Resume与auto-reopen共享native lane，Stop独立控制。父线程复核并要求修复并发Resume交接。 r22鸿蒙旧采集源/原准备资源及反向路由通过正式接口关闭，未知输入历史保留，新准备建立后r23原35全部继续执行，未重放未知输入。 r25把谓词自身期限与原生I/O/调用方取消分开；仅有有效未匹配样本、无capture失效且native安全排空时，给出not-observed-before-deadline。历史样本不发布为当前观察或输入依据。严格负例正确失败，后续网络窗口case实际可执行，输入与资源全部结算。\nR78重启后旧capture已通过正式close与既有只读缺失证明关闭。另补齐Android另一载体准入分支调用相同严格缺失读取的源码，父审/编译通过，尚未安装，不能用此前关闭结果代替新分支实际验收。\nR106新增workspace范围内只读input.get；已安装CLI实际读回原生及SDK输入，重复SDK查询与原身份/结算不变，跨workspace和缺失ID均NOT_FOUND。Studio按输入类型区分只读诊断与原生Act核对，不再对SDK/平台操作误调用input.reconcile；并未新增未知占用释放或SDK效果证明。\nR107已统一换装并实际验证：真实B站SDK发现/读取/受控写，生产bridge收到原App终态后丢失Engine回执；原写只转发1次。Studio点击查询原SDK结束回执后形成独立resolved证明；恢复进程仅lookup，无connect/call，原interrupted输入保持逐字段不变。剪贴板通过新scope与正式B站扩展恢复原值，SDK/manual与两端准备资源全部正式关闭。当前R107的iOS系统Settings独立回归7/7、5次输入settled_ok，无App SDK调用。\nR108 Android launch仅按原ActivityManager精确成功回执结算，移除冗余前台包相等等待；正常恢复另一已声明App页面不会把已完成启动拖成超时。原unknown输入不重放；新的独立run另发新请求，原失败保留。\nR145真实Hub原生进行中取消后保留未知输入、完成正式源关闭及设备释放；原报告/Trace归档逐对象核验，随后新独立Settings用例7/7通过。新通过不改写原unknown。\nR182一次获批Android执行器真实退出及正式新连接恢复已验证，原读取失败和原5输入完整记录不变，两存活端继续且后续独立case通过；恢复Android原基线10/10。该次停机发生在只读等待、无未知输入，不推广为其他故障组合。\nR184父线程按原两条验收复核R107实际SDK回执丢失/零重发/隔离拒绝、R137真实原生输入中Engine退出及正式源关闭、R145进行中原生取消和后续独立Settings 7/7，以及R182执行器退出后三端隔离与Android恢复10/10。当前R183运行包只读查询三条原输入，与各自故障后完整记录逐字段相等，旧interrupted/unknown不变；当前准入/查询/关闭源码绑定R183源码冻结。闭合本卡原条款，不增加每平台每故障组合的未约定完成门槛，不由后续成功推定旧业务效果。\n历史本Goal记录（2026-11-11T00:24:27.992678+00:00）: closure predicate按精确device/session资源、kind、closed及非空终态proof判断；原结果不改写、不自动重放。r21 iOSsim崩溃恢复/后续正常期限6pass+45s预期incomplete并独立续跑；iPhone旧4not_sent保留。\n此前本Goal边界（历史，不作当前障碍）:  全终态不等于业务成功。iPhone当前automation mode初始化超时未进入宿主；Harmonyphysical9act在USB Dialog前拒绝，不能推定恢复成功。新增readDrain closure精确分支仍按父审正式收据限定。\n本Goal当前投影（2026-11-11T06:38:25.196239+00:00）: 原unknown与后续source恢复分别保留；新负例均按原终态/目标零输入及后继独立pass核对，不继续把旧not_sent当最新结果。\n本轮Lab收敛最终父审（2026-11-11T12:44:17.076530+00:00）: 正式资源关闭与当前六设备状态已核对：hold、activeInput、fence均为0。独立Settings旧输入仍为原未知/中断，原执行源关闭后新session接续，session_changed核对未重放。原受控掉线/失回执证据保留原构建；本次未重复故障注入。",
+      "actualChanges": "已修复取消read后SDK未排空却让后续输入进入的生命周期问题；原超时保留，旧session停止后才新会话接手，Resume与auto-reopen共享native lane，Stop独立控制。父线程复核并要求修复并发Resume交接。 r22鸿蒙旧采集源/原准备资源及反向路由通过正式接口关闭，未知输入历史保留，新准备建立后r23原35全部继续执行，未重放未知输入。 r25把谓词自身期限与原生I/O/调用方取消分开；仅有有效未匹配样本、无capture失效且native安全排空时，给出not-observed-before-deadline。历史样本不发布为当前观察或输入依据。严格负例正确失败，后续网络窗口case实际可执行，输入与资源全部结算。\nR78重启后旧capture已通过正式close与既有只读缺失证明关闭。另补齐Android另一载体准入分支调用相同严格缺失读取的源码，父审/编译通过，尚未安装，不能用此前关闭结果代替新分支实际验收。\nR106新增workspace范围内只读input.get；已安装CLI实际读回原生及SDK输入，重复SDK查询与原身份/结算不变，跨workspace和缺失ID均NOT_FOUND。Studio按输入类型区分只读诊断与原生Act核对，不再对SDK/平台操作误调用input.reconcile；并未新增未知占用释放或SDK效果证明。\nR107已统一换装并实际验证：真实B站SDK发现/读取/受控写，生产bridge收到原App终态后丢失Engine回执；原写只转发1次。Studio点击查询原SDK结束回执后形成独立resolved证明；恢复进程仅lookup，无connect/call，原interrupted输入保持逐字段不变。剪贴板通过新scope与正式B站扩展恢复原值，SDK/manual与两端准备资源全部正式关闭。当前R107的iOS系统Settings独立回归7/7、5次输入settled_ok，无App SDK调用。\nR108 Android launch仅按原ActivityManager精确成功回执结算，移除冗余前台包相等等待；正常恢复另一已声明App页面不会把已完成启动拖成超时。原unknown输入不重放；新的独立run另发新请求，原失败保留。\nR145真实Hub原生进行中取消后保留未知输入、完成正式源关闭及设备释放；原报告/Trace归档逐对象核验，随后新独立Settings用例7/7通过。新通过不改写原unknown。\nR182一次获批Android执行器真实退出及正式新连接恢复已验证，原读取失败和原5输入完整记录不变，两存活端继续且后续独立case通过；恢复Android原基线10/10。该次停机发生在只读等待、无未知输入，不推广为其他故障组合。\nR184父线程按原两条验收复核R107实际SDK回执丢失/零重发/隔离拒绝、R137真实原生输入中Engine退出及正式源关闭、R145进行中原生取消和后续独立Settings 7/7，以及R182执行器退出后三端隔离与Android恢复10/10。当前R183运行包只读查询三条原输入，与各自故障后完整记录逐字段相等，旧interrupted/unknown不变；当前准入/查询/关闭源码绑定R183源码冻结。闭合本卡原条款，不增加每平台每故障组合的未约定完成门槛，不由后续成功推定旧业务效果。\n历史本Goal记录（2026-11-11T00:24:27.992678+00:00）: closure predicate按精确device/session资源、kind、closed及非空终态proof判断；原结果不改写、不自动重放。r21 iOSsim崩溃恢复/后续正常期限6pass+45s预期incomplete并独立续跑；iPhone旧4not_sent保留。\n此前本Goal边界（历史，不作当前障碍）:  全终态不等于业务成功。iPhone当前automation mode初始化超时未进入宿主；Harmonyphysical9act在USB Dialog前拒绝，不能推定恢复成功。新增readDrain closure精确分支仍按父审正式收据限定。\n本Goal当前投影（2026-11-11T06:38:25.196239+00:00）: 原unknown与后续source恢复分别保留；新负例均按原终态/目标零输入及后继独立pass核对，不继续把旧not_sent当最新结果。\n本轮Lab收敛最终父审（2026-11-11T12:44:17.076530+00:00）: 正式资源关闭与当前六设备状态已核对：hold、activeInput、fence均为0。独立Settings旧输入仍为原未知/中断，原执行源关闭后新session接续，session_changed核对未重放。原受控掉线/失回执证据保留原构建；本次未重复故障注入。\n鸿蒙原替换仍未知，已有退出成功回执，缺的是卸载前设备清单。源码维持原查询只读；同一替换的明确操作可认领平台原唯一卸载准入锁，只有真正阻断未派发原动作并确认文件归属时才记录未派发。未重复停止、卸载或安装；待实际安装复验。",
       "remaining": ""
     },
     {
@@ -1224,7 +1225,8 @@
         ".checks/lab-closeout/ten-card-final-parent-review.json",
         ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-owned-publication-build/post-recover-simulator-review.json",
         ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-ingress-receipt-build/targeted-parent-review.json",
-        ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-terminal-domains-build/targeted-parent-review.json"
+        ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-terminal-domains-build/targeted-parent-review.json",
+        ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-control-domain-build/actual-targeted-parent-review.json"
       ],
       "existing": "已有HTTP/TLS/H2/gRPC/WS/SSE处理、透明通道与流式decoder，协议之间证据不等价。",
       "changes": [
@@ -1239,7 +1241,7 @@
       "boundary": "不新建第二代理、不加任意记录条数上限、不伪造gRPC trailer。",
       "checks": "真实App产生HTTP、gRPC及长连接消息，原文长度/内容和终态一致；大body无截断假完整。；不可解密或不支持协议可见，零记录不自动证明无请求。",
       "nextAction": "本轮Lab迁移及原条款当前版本复核已闭合；后续改动只复验受影响条款，不把本地验收外推为未经验证的范围。",
-      "actualChanges": "保留原gRPC error与随后读超时两个事实；当前鸿蒙模拟器API23，Lab现路径依赖官方API24只读header observer。 R45在实际Studio触发原Lab明文HTTP/2 gRPC请求，App显示error且流量为空；源码确认h2c分类与carrier允许值断链，通用透明链修复中，原App请求未改。 R46修复明文HTTP/2 prior-knowledge原字节接入，上游只用H2；真实Android原App gRPC流完整捕获并结束，终态0，原目标/authority/请求体不变。 R58 Harmony十项h2c原字段编辑及原请求严格对照通过，Android A→B两条请求精确按各自binding/attachment/window关联；保留route-only来源强度。\nR93区分原始传输完整性与HTTP请求域完整性：仅新连接offset0原字节可证明排除，首块同事务保留bytes/metadata/parser；原始opaque和native关闭缺口保留，HTTP/TLS候选与捕获全局丢失仍不完整。真实原搜索7/7包含完整封闭录制与精确次数1，ZIP证明可独立核查。\nR103通用虚拟DNS服务与TLS协议边界修复已同源部署并运行；虚拟解析器853不再被误送HTTPS代理，非HTTP/TLS排除必须持有原始层/offset0/回读证明，未知缺口不放宽。原精确录制网络检查在后续完整业务attempt通过，完整协议/平台组合仍未由本样本证明。\nR172真实App SSE两请求各120字节，raw/delivered和完整journal chunk逐字节及SHA一致；发现两个chunk未入sealed manifest，严格离线审计保留失败。R173在原Flow聚合链补入StreamEvidenceRefs，父审及生产build通过，待新包实际封存/导出验证。\nR173同源真实SSE原7检查全部通过；父独立核对两个120字节完整chunk同时进入attempt refs/封存manifest/真实152222字节ZIP，与原始及送达body逐字节相同。独立审计75份原记录exit0，原R172遗漏报告保留。\nR194复用原3MiB端点补齐iOS/Harmony原字节校验，三端生产构建与安装完成。Android/Harmony实际4份3MiB及2份100tick长SSE的原响应、送达body、chunk和manifest由父逐字节核验（148份证据）；iOS仅客户端四case的原事实另审（23证据），不冒充独立代理。Android binary结果屏外未及时观测、长流取消遇零等待网络查询10s陈旧事实；原失败保留，修复与新作者验收未完成。\nR195父独立审查并统一安装10d038候选后，原三模拟器实跑。Android/Harmony全部3MiB与长流完整bytes再次核验，两个取消都实际成功且times0/1仍unverified；零等待返回事实年龄分别0.67ms/0.28ms，旧10155.405ms样本保留，不据两样本宣称整体性能。iOS客户端4/4，原132输入均正常结算，316证据hash核对、所属资源关闭。新WS捕获帧完整但recordedEntry因Mock不支持101而误判观察不完整；HarmonygRPC原Flow/status0与另一个transparent_http_drain_failed读缺口同时保留，正在分别重构和增加真实诊断，不能抹gap。\nR198统一安装观察分离候选并实跑Android/Harmony原协议资产：Android WS/gRPC窗口通过；Harmony WS/gRPC窗口仍incomplete。新httpRetirement事实明确记录drain阶段、read error、字节数与EOF，保留gap，不以Flow status0或UI成功豁免。\nR204父实际验证Android原捕获gRPC ReplayArchive作为冻结资产，原App回放6检查通过、10输入正常结算、后端原端点0请求。原58字节/PB计数6/presence/oneof/HTTP2/trailer逐字节与源资产一致，两类归档均封存且16证据hash核对，资源关闭。R205原3MiB资产回放注册出现真实规则图重复clone/计费预算失败，未修改资产/断言/上限；拥有层修复已父审，当前运行包验收待R206。\nR206以父/子冻结规则图共享取代compileState重复JSON clone/整图计费，仅rule_plan.go和mock_state.go必要改动；原64MiB准入上限、验证、规则版本、计数及退休语义保留。父独立源/消费者审查并统一构建安装后，原3MiB ASCII与gRPC捕获资产回放、既有有限序列→临时编辑→继续第三项3case全通过（19检查含18必需）；32输入正常结算，53封存证据hash及全送达body/trailer/Mock状态逐项核对，三个唯一业务run的原端点请求均0，本轮网络/路线关闭。原R205预算失败未改写，不宣称其他平台或完整产品完成。\nR219修复Harmony拥有层终止：HDC fport rm错误不再吞掉，同原始tuple归属核对后才接受absence；native队列Abandon/失败会发布retired事实，避免registry残留。gofmt、Go package build和diff检查通过；HDC本身无FIN/half-close仍保留为runtime限制，未伪造完整协议通过。\nR271当前鸿蒙原WS资产实际复验：UI/backend/closed-window三检查通过，8输入正常结算；父逐项核对10份原证据的hash/size、ping/echo:ping及双向1000 normal关闭帧，状态101与录制单成员均完整。观察完整而WS replay明确unsupported，源网络与backend route已正常关闭。仍不以此替代原gRPC未闭合样本。\nR272仅选择原R195 grpc case（语句、断言与retry未改），当前鸿蒙App实际UI/backend/window全通过；父核对14份封存证据、12字节原请求与转发请求一致、58字节原响应与送达响应逐字节一致、单帧长度53及双端HTTP/2 trailer grpc-status0，单成员录制complete；所有所属资源和手工network/backend route正常关闭。结合原R173 SSE离线完整性、R195 Android/Harmony 3MiB原字节、R206捕获资产回放/不可支持边界及R271 WS帧证据，本卡原两条本地验收已闭合。\n历史本Goal记录（2026-11-11T00:24:27.992678+00:00）: r20两鸿蒙端原H2/gRPC raw fail保留；最新Harmonysim:r21/pass; Harmonyphysical:r21/undetermined。Harmonysim修复后原h2/backend/grpc通过；Harmonyphysical被USB Dialog在act前阻挡，本次未验到H2。\n此前本Goal边界（历史，不作当前障碍）:  physical未到达H2不能视为新协议退化或通过；无HTTP/2记录不能证明没有请求，也不以grpc pass代替h2。\n本Goal当前投影（2026-11-11T06:38:25.196239+00:00）: r39/r45原网络场景实际修复后通过保留版本归属；不扩大到未运行协议组合。\n本轮Lab收敛最终父审（2026-11-11T12:44:17.076530+00:00）: 当前六设备30项网络主用例实际通过，覆盖REST、WS、SSE、HTTP/2和gRPC应用结果。原始协议/大body完整性及不支持WebSocket重放的收据仍保留其原构建；迁移前后netplane/proxyroute字节一致，不把当前App输出当作新原文完整性证明。\n当前已安装候选定向回归证实：响应后续阶段不会补造没有原始来源的流量，7 次实际首笔缺失均留在原抓包绑定；原 iOS 搜索仍因录制首边界证据不足未通过，Android 原搜索录制窗口仍不完整，两个抓包均实际关闭。已在源码区分已接收请求的初始证据和响应取消边界，保留状态 Mock 和原终态判据，尚待安装复验。\n候选 257c3dfc 的原 iOS 用例首笔缺失由 7 个变为 0，录制实际启动；停止失败定位为 TLS 解密后 HTTP 字节与密文的比较跨错层。源码分开核对原密文终态、解密后 HTTP 摘要与原有读取中断凭证，待下一候选实测。安卓原搜索 5 段筛选窗口均完整且恰好一次，4 个原录制仍保留其他未完整覆盖；业务仍卡视觉判据。\n候选 adb65d23：iOS 原录制越过 TLS 密文/明文比较，stop 卡在实测正常终止的 HTTP/2 控制域（87 字节、3 帧有解析确认、0 个已准入请求）。已在同一验证器加入严格空请求域判定，仍需原物理字节边界和完整 parser 回执；下一安装实测未做。",
+      "actualChanges": "保留原gRPC error与随后读超时两个事实；当前鸿蒙模拟器API23，Lab现路径依赖官方API24只读header observer。 R45在实际Studio触发原Lab明文HTTP/2 gRPC请求，App显示error且流量为空；源码确认h2c分类与carrier允许值断链，通用透明链修复中，原App请求未改。 R46修复明文HTTP/2 prior-knowledge原字节接入，上游只用H2；真实Android原App gRPC流完整捕获并结束，终态0，原目标/authority/请求体不变。 R58 Harmony十项h2c原字段编辑及原请求严格对照通过，Android A→B两条请求精确按各自binding/attachment/window关联；保留route-only来源强度。\nR93区分原始传输完整性与HTTP请求域完整性：仅新连接offset0原字节可证明排除，首块同事务保留bytes/metadata/parser；原始opaque和native关闭缺口保留，HTTP/TLS候选与捕获全局丢失仍不完整。真实原搜索7/7包含完整封闭录制与精确次数1，ZIP证明可独立核查。\nR103通用虚拟DNS服务与TLS协议边界修复已同源部署并运行；虚拟解析器853不再被误送HTTPS代理，非HTTP/TLS排除必须持有原始层/offset0/回读证明，未知缺口不放宽。原精确录制网络检查在后续完整业务attempt通过，完整协议/平台组合仍未由本样本证明。\nR172真实App SSE两请求各120字节，raw/delivered和完整journal chunk逐字节及SHA一致；发现两个chunk未入sealed manifest，严格离线审计保留失败。R173在原Flow聚合链补入StreamEvidenceRefs，父审及生产build通过，待新包实际封存/导出验证。\nR173同源真实SSE原7检查全部通过；父独立核对两个120字节完整chunk同时进入attempt refs/封存manifest/真实152222字节ZIP，与原始及送达body逐字节相同。独立审计75份原记录exit0，原R172遗漏报告保留。\nR194复用原3MiB端点补齐iOS/Harmony原字节校验，三端生产构建与安装完成。Android/Harmony实际4份3MiB及2份100tick长SSE的原响应、送达body、chunk和manifest由父逐字节核验（148份证据）；iOS仅客户端四case的原事实另审（23证据），不冒充独立代理。Android binary结果屏外未及时观测、长流取消遇零等待网络查询10s陈旧事实；原失败保留，修复与新作者验收未完成。\nR195父独立审查并统一安装10d038候选后，原三模拟器实跑。Android/Harmony全部3MiB与长流完整bytes再次核验，两个取消都实际成功且times0/1仍unverified；零等待返回事实年龄分别0.67ms/0.28ms，旧10155.405ms样本保留，不据两样本宣称整体性能。iOS客户端4/4，原132输入均正常结算，316证据hash核对、所属资源关闭。新WS捕获帧完整但recordedEntry因Mock不支持101而误判观察不完整；HarmonygRPC原Flow/status0与另一个transparent_http_drain_failed读缺口同时保留，正在分别重构和增加真实诊断，不能抹gap。\nR198统一安装观察分离候选并实跑Android/Harmony原协议资产：Android WS/gRPC窗口通过；Harmony WS/gRPC窗口仍incomplete。新httpRetirement事实明确记录drain阶段、read error、字节数与EOF，保留gap，不以Flow status0或UI成功豁免。\nR204父实际验证Android原捕获gRPC ReplayArchive作为冻结资产，原App回放6检查通过、10输入正常结算、后端原端点0请求。原58字节/PB计数6/presence/oneof/HTTP2/trailer逐字节与源资产一致，两类归档均封存且16证据hash核对，资源关闭。R205原3MiB资产回放注册出现真实规则图重复clone/计费预算失败，未修改资产/断言/上限；拥有层修复已父审，当前运行包验收待R206。\nR206以父/子冻结规则图共享取代compileState重复JSON clone/整图计费，仅rule_plan.go和mock_state.go必要改动；原64MiB准入上限、验证、规则版本、计数及退休语义保留。父独立源/消费者审查并统一构建安装后，原3MiB ASCII与gRPC捕获资产回放、既有有限序列→临时编辑→继续第三项3case全通过（19检查含18必需）；32输入正常结算，53封存证据hash及全送达body/trailer/Mock状态逐项核对，三个唯一业务run的原端点请求均0，本轮网络/路线关闭。原R205预算失败未改写，不宣称其他平台或完整产品完成。\nR219修复Harmony拥有层终止：HDC fport rm错误不再吞掉，同原始tuple归属核对后才接受absence；native队列Abandon/失败会发布retired事实，避免registry残留。gofmt、Go package build和diff检查通过；HDC本身无FIN/half-close仍保留为runtime限制，未伪造完整协议通过。\nR271当前鸿蒙原WS资产实际复验：UI/backend/closed-window三检查通过，8输入正常结算；父逐项核对10份原证据的hash/size、ping/echo:ping及双向1000 normal关闭帧，状态101与录制单成员均完整。观察完整而WS replay明确unsupported，源网络与backend route已正常关闭。仍不以此替代原gRPC未闭合样本。\nR272仅选择原R195 grpc case（语句、断言与retry未改），当前鸿蒙App实际UI/backend/window全通过；父核对14份封存证据、12字节原请求与转发请求一致、58字节原响应与送达响应逐字节一致、单帧长度53及双端HTTP/2 trailer grpc-status0，单成员录制complete；所有所属资源和手工network/backend route正常关闭。结合原R173 SSE离线完整性、R195 Android/Harmony 3MiB原字节、R206捕获资产回放/不可支持边界及R271 WS帧证据，本卡原两条本地验收已闭合。\n历史本Goal记录（2026-11-11T00:24:27.992678+00:00）: r20两鸿蒙端原H2/gRPC raw fail保留；最新Harmonysim:r21/pass; Harmonyphysical:r21/undetermined。Harmonysim修复后原h2/backend/grpc通过；Harmonyphysical被USB Dialog在act前阻挡，本次未验到H2。\n此前本Goal边界（历史，不作当前障碍）:  physical未到达H2不能视为新协议退化或通过；无HTTP/2记录不能证明没有请求，也不以grpc pass代替h2。\n本Goal当前投影（2026-11-11T06:38:25.196239+00:00）: r39/r45原网络场景实际修复后通过保留版本归属；不扩大到未运行协议组合。\n本轮Lab收敛最终父审（2026-11-11T12:44:17.076530+00:00）: 当前六设备30项网络主用例实际通过，覆盖REST、WS、SSE、HTTP/2和gRPC应用结果。原始协议/大body完整性及不支持WebSocket重放的收据仍保留其原构建；迁移前后netplane/proxyroute字节一致，不把当前App输出当作新原文完整性证明。\n当前已安装候选定向回归证实：响应后续阶段不会补造没有原始来源的流量，7 次实际首笔缺失均留在原抓包绑定；原 iOS 搜索仍因录制首边界证据不足未通过，Android 原搜索录制窗口仍不完整，两个抓包均实际关闭。已在源码区分已接收请求的初始证据和响应取消边界，保留状态 Mock 和原终态判据，尚待安装复验。\n候选 257c3dfc 的原 iOS 用例首笔缺失由 7 个变为 0，录制实际启动；停止失败定位为 TLS 解密后 HTTP 字节与密文的比较跨错层。源码分开核对原密文终态、解密后 HTTP 摘要与原有读取中断凭证，待下一候选实测。安卓原搜索 5 段筛选窗口均完整且恰好一次，4 个原录制仍保留其他未完整覆盖；业务仍卡视觉判据。\n候选 adb65d23：iOS 原录制越过 TLS 密文/明文比较，stop 卡在实测正常终止的 HTTP/2 控制域（87 字节、3 帧有解析确认、0 个已准入请求）。已在同一验证器加入严格空请求域判定，仍需原物理字节边界和完整 parser 回执；下一安装实测未做。\n候选 519bf5b0 实测原 iOS 录制开始 246、停止 390 个连接域均核对通过；之后读同一个已存窗口时，会话总表达到 1172，旧验证器以当前总表而非封存前缀计容量。源码将验证固定到原封存序号，保留容量上限和独立的迟到关闭/释放证明；未安装复验。",
       "remaining": ""
     },
     {
@@ -2873,16 +2875,16 @@
     "M2-05"
   ],
   "delivery": {
-    "updatedAt": "2026-11-17T09:50:38.487031+00:00",
+    "updatedAt": "2026-11-17T20:44:42.113162+00:00",
     "designRevision": "v3-consolidated-on-v2",
     "branch": "main",
     "head": "c5270337fcfd4f22d6ffbddad49875fa76103328",
     "main": "c5270337fcfd4f22d6ffbddad49875fa76103328",
     "mode": "统一修复已提交、签名构建及安装启动；Mac20已启用；vivo21检查通过2视觉未确认，iOS启动输入待收尾，整体未完成",
     "overall": "in_progress",
-    "next": "收尾当前iOS原输入并按实际诊断修启动链路；iPhone完成本次系统UI自动化确认后重新正式接入；收敛后一次最终全量。",
+    "next": "读回正在执行的 iOS 原验证，确认录制起止、封存请求读回与业务断言。Android 150 按精确 Mock 已送达但未渲染的事实核查，候选稳定后跑一次最终模拟器回归。",
     "scope": [
-      "统一修复已本地提交d5a43bb并完成签名生产构建f50db948；旧Mac19配置经用户明确授权移除，扩展正常停用，原source以独立退出证明退役，原loss不改写。正式stop/install/start已成功，当前payload install_02ce30aca78805c598d488f6fab30a3f，Mac20系统注册enabled且无待审批。iOS模拟器旧执行会话经正式reset释放原hold并建立新会话。vivo原108 run_de54f35cad1d1fb9e5d707c16c7a5ca3完整执行：21checks pass、2原广告标视觉项unverified、19inputs settled_ok、6必需cleanup closed、network.close true；不计业务通过。iOS原三例首例卡在启动skip native tap，已停止后续派发，原输入不重放，结果待收尾。iPhone已检测到USB、Agent安装成功，本次XCTest在启用UI自动化时超时；失败preparation已正常关闭且原诊断归档。鸿蒙真机两条账号网络补跑2/2通过。六端、无线、原70和最终全量及整体仍未完成；新typed journal-loss路径尚无当前故障注入运行证据。"
+      "鸿蒙模拟器通过 Lab HTTPS/Mock 和账号网络定向 3/3，均关闭抓包和路由；Android 先前未启动的 B 站 19 条已补跑通过（16 条加载、3 条标题布局）。原 108 的 150 邻卡收到精确 Mock 后仍停在加载，渲染未通过。iOS 旧版已完成原例录制起止，历史读取的内存复用修复已安装；新复验在录制开始遇到另一条可证明的 TLS 结束情形，尚未运行到历史读取。已正常安装该修复。原例正在重新执行，尚未获得当前完整通过。六端最终全量、无线和原 70 个业务用例整体尚未验完；真机本轮未动。"
     ],
     "historicalMatrix": [
       {
@@ -3112,8 +3114,8 @@
     }
   },
   "currentAcceptance": {
-    "state": "simulator_targeted_not_passed_harmony_replacement_unconfirmed_physical_devices_unplugged",
-    "updatedAt": "2026-11-17T16:14:29.823113+00:00",
+    "state": "simulator_targeted_ios_read_regression_in_progress",
+    "updatedAt": "2026-11-17T20:44:42.113162+00:00",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,
     "currentNonphysicalDeliveryAccepted": false,
@@ -3242,22 +3244,22 @@
       }
     },
     "auditRoot": ".checks/lab-closeout",
-    "acceptanceScope": "统一修复已本地提交d5a43bb并完成签名生产构建f50db948；旧Mac19配置经用户明确授权移除，扩展正常停用，原source以独立退出证明退役，原loss不改写。正式stop/install/start已成功，当前payload install_02ce30aca78805c598d488f6fab30a3f，Mac20系统注册enabled且无待审批。iOS模拟器旧执行会话经正式reset释放原hold并建立新会话。vivo原108 run_de54f35cad1d1fb9e5d707c16c7a5ca3完整执行：21checks pass、2原广告标视觉项unverified、19inputs settled_ok、6必需cleanup closed、network.close true；不计业务通过。iOS原三例首例卡在启动skip native tap，已停止后续派发，原输入不重放，结果待收尾。iPhone已检测到USB、Agent安装成功，本次XCTest在启用UI自动化时超时；失败preparation已正常关闭且原诊断归档。鸿蒙真机两条账号网络补跑2/2通过。六端、无线、原70和最终全量及整体仍未完成；新typed journal-loss路径尚无当前故障注入运行证据。",
-    "wholeProductClaimBoundary": "当前签名生产构建5254fea已正式安装；Mac20组件复用，无新扩展审批。用户授权的iPhone Agent及Runner卸载/重装已完成，正式offline维护仅撤销精确旧packet owner admission，原capture/lease/route/closure及unknown不改；新接入已越过旧owner，当前卡在新Agent hello读回，不能计VPN/HTTPS通过。Native H2预连接计时修复经父审：vivo原first用例三阶段31检查、10原生输入、9必需cleanup全部通过；iOS原startup已过，新定向仍被独立CONNECT terminal wire证明阻断。旧失败不改写。六端最终全量、无线及原70业务整体仍未完成。",
+    "acceptanceScope": "鸿蒙模拟器通过 Lab HTTPS/Mock 和账号网络定向 3/3，均关闭抓包和路由；Android 先前未启动的 B 站 19 条已补跑通过（16 条加载、3 条标题布局）。原 108 的 150 邻卡收到精确 Mock 后仍停在加载，渲染未通过。iOS 旧版已完成原例录制起止，历史读取的内存复用修复已安装；新复验在录制开始遇到另一条可证明的 TLS 结束情形，尚未运行到历史读取。已正常安装该修复。原例正在重新执行，尚未获得当前完整通过。六端最终全量、无线和原 70 个业务用例整体尚未验完；真机本轮未动。",
+    "wholeProductClaimBoundary": "鸿蒙模拟器通过 Lab HTTPS/Mock 和账号网络定向 3/3，均关闭抓包和路由；Android 先前未启动的 B 站 19 条已补跑通过（16 条加载、3 条标题布局）。原 108 的 150 邻卡收到精确 Mock 后仍停在加载，渲染未通过。iOS 旧版已完成原例录制起止，历史读取的内存复用修复已安装；新复验在录制开始遇到另一条可证明的 TLS 结束情形，尚未运行到历史读取。已正常安装该修复。原例正在重新执行，尚未获得当前完整通过。六端最终全量、无线和原 70 个业务用例整体尚未验完；真机本轮未动。",
     "latestInstalledCandidate": {
+      "runtimeId": "runtime_dd729d7bfe4eaa0ca7b93d0a7824e093",
+      "pid": 21360,
+      "payloadId": "install_388c842eebc9ddbd24f1f788c5aae421",
       "phase": "ready",
-      "runtimeId": "runtime_54bccf9d78ac24a413b9abd23aeaa0fb",
-      "pid": 5328,
-      "payloadId": "install_3578dcd9720df6c4f8f8eafb848962df",
-      "startedAt": "2026-11-17T19:33:49.026628Z",
+      "startedAt": "2026-11-17T20:43:34.87195Z",
       "protocolVersion": "2.0.0",
       "schemaHash": "c64fd796c1ad79227afc742bf28fa0bbf7a6e1e37b506be2fc43a5e66951d6f6",
-      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-terminal-domains-build/engine-start.stdout.json",
-      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-terminal-domains-runtime/build-receipt.json",
+      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-preapplication-eof-build/engine-start.json",
+      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-preapplication-eof-runtime/build-receipt.json",
       "studio": {
-        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-terminal-domains-studio/build-receipt.json"
+        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-preapplication-eof-studio/build-receipt.json"
       },
-      "boundary": "本机安装候选 adb65d23。iOS 原搜索录制启动成功，停止卡在正常终止且零请求的 HTTP/2 控制流；Android 原搜索本轮在模型引用校验处未通过。两条实际抓包均关闭。Studio 已实测鸿蒙旧替换显示需处理，原操作仍待确认。更后源码补上空请求证明和模型引用提示，尚未安装。真机未动。"
+      "boundary": "本机签名 Engine/Studio 已安装 5f682f9b，沿用已启用的 Mac 5000.0.20 抓包扩展；同一包第一次因磁盘不足未完成 Studio 安装，释放旧构建副本后已走正式安装。"
     },
     "runtimeFactsReadFromSavedReceiptsOnly": true,
     "workflowAcceptance": {
@@ -4018,7 +4020,7 @@
       "historicalSnapshotOnly": true,
       "currentStateBoundary": "原时点事实，仅追溯；现行安装和设备阻断见currentR26Followup。"
     },
-    "currentGoalScopeClosureBoundary": "统一修复已本地提交d5a43bb并完成签名生产构建f50db948；旧Mac19配置经用户明确授权移除，扩展正常停用，原source以独立退出证明退役，原loss不改写。正式stop/install/start已成功，当前payload install_02ce30aca78805c598d488f6fab30a3f，Mac20系统注册enabled且无待审批。iOS模拟器旧执行会话经正式reset释放原hold并建立新会话。vivo原108 run_de54f35cad1d1fb9e5d707c16c7a5ca3完整执行：21checks pass、2原广告标视觉项unverified、19inputs settled_ok、6必需cleanup closed、network.close true；不计业务通过。iOS原三例首例卡在启动skip native tap，已停止后续派发，原输入不重放，结果待收尾。iPhone已检测到USB、Agent安装成功，本次XCTest在启用UI自动化时超时；失败preparation已正常关闭且原诊断归档。鸿蒙真机两条账号网络补跑2/2通过。六端、无线、原70和最终全量及整体仍未完成；新typed journal-loss路径尚无当前故障注入运行证据。",
+    "currentGoalScopeClosureBoundary": "鸿蒙模拟器通过 Lab HTTPS/Mock 和账号网络定向 3/3，均关闭抓包和路由；Android 先前未启动的 B 站 19 条已补跑通过（16 条加载、3 条标题布局）。原 108 的 150 邻卡收到精确 Mock 后仍停在加载，渲染未通过。iOS 旧版已完成原例录制起止，历史读取的内存复用修复已安装；新复验在录制开始遇到另一条可证明的 TLS 结束情形，尚未运行到历史读取。已正常安装该修复。原例正在重新执行，尚未获得当前完整通过。六端最终全量、无线和原 70 个业务用例整体尚未验完；真机本轮未动。",
     "historicalAwaitingRunReconciliation": {
       "boundary": "原历史资源审计快照：历史未知/失败仍保留原记录，当前没有因此占用设备的hold、activeInput或fence。",
       "review": ".checks/lab-closeout/final-resources-public-parent-review.json"
@@ -10191,7 +10193,7 @@
       "historicalSnapshotOnly": true,
       "supersededForCurrentProgressBy": "currentR28Followup"
     },
-    "currentProgressKey": "g63CurrentProgress",
+    "currentProgressKey": "latestTargetedResults",
     "currentR28Followup": {
       "updatedAt": "2026-11-16T04:24:12.836959+00:00",
       "installedRuntimeRemains": "R27 build6d1995aa/source1c844eb9/runtime0504/PID24225; G28 source is not installed",
@@ -14862,11 +14864,11 @@
       }
     },
     "latestInstalledDelivery": {
-      "buildId": "adb65d231cc9438592f2ab3d8a2323d9",
-      "sourceTreeSha256": "92c8cc8be411cf51f41fbc7561f0b95e14ce61230bd1a7398b83d616903db888",
-      "runtimeId": "runtime_54bccf9d78ac24a413b9abd23aeaa0fb",
-      "payloadId": "install_3578dcd9720df6c4f8f8eafb848962df",
-      "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-terminal-domains-build/targeted-parent-review.json",
+      "buildId": "5f682f9bb26d48e9aff07cd590153118",
+      "sourceTreeSha256": "56f5faaaf4293f0913dce054594b9c6e2bfcfd238d456acb788c990b861847ed",
+      "runtimeId": "runtime_dd729d7bfe4eaa0ca7b93d0a7824e093",
+      "payloadId": "install_388c842eebc9ddbd24f1f788c5aae421",
+      "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-single-window-build/actual-targeted-results.json",
       "installed": true
     },
     "latestIphoneReset": {
@@ -15439,6 +15441,176 @@
           "replacementReplayed": false
         },
         "review": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-terminal-domains-build/targeted-parent-review.json"
+      },
+      "controlDomain": {
+        "android": {
+          "runId": "run_e4dfd614e945fe85a94d5b7e7f822b91",
+          "testId": "408f7fdb2f668329841511bcb788e6ea",
+          "lifecycle": "finished",
+          "verdict": {
+            "headline": "undetermined",
+            "exitCode": 2,
+            "reasons": [
+              "required_check_missing_or_unverified"
+            ],
+            "flags": []
+          },
+          "checks": {
+            "pass": 73,
+            "unverified": 10
+          },
+          "failures": [],
+          "captureClosed": true,
+          "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/control-domain-android/sealed-report.json"
+        },
+        "ios": {
+          "runId": "run_5fb068224342ae9f631e098f1a24f0dd",
+          "testId": "76938a2fa1bd24426b89cb7a6d15c2db",
+          "lifecycle": "finished",
+          "verdict": {
+            "headline": "undetermined",
+            "exitCode": 2,
+            "reasons": [
+              "author_execution_not_completed"
+            ],
+            "flags": []
+          },
+          "checks": {
+            "not_run": 34,
+            "pass": 3
+          },
+          "failures": [
+            {
+              "code": "HOST_RECORDING_NATIVE_SOURCE_INVENTORY_CAPACITY",
+              "message": "HOST_RECORDING_NATIVE_SOURCE_INVENTORY_CAPACITY",
+              "stage": "body"
+            }
+          ],
+          "captureClosed": true,
+          "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/control-domain-ios/sealed-report.json",
+          "closedCheckpointProof": {
+            "startProcessedDomains": 246,
+            "stopProcessedDomains": 390,
+            "allTerminalDomainsVerifiedAtStop": true,
+            "latestCaptureConnectionsAtInspection": 1172,
+            "unscopedJournalLoss": false,
+            "lateReadRejectedByLimit": 1024
+          }
+        },
+        "harmony": {
+          "replacement": {
+            "replacementId": "replace_bdde8881c18441a2a558bbff2fadbd7f",
+            "workspaceId": "workspace_de7938b503b6977486cb872e25328a6d",
+            "deviceId": "device_502d63c7b3d08ea3d3617b337cb40fcb",
+            "preparationId": "prepare_be7663bc02ff221c5837d01b2faec6b6",
+            "preparationRevision": "40",
+            "principalId": "operator_503",
+            "platformIdentityRef": "harmony:454D5504D4143041524D0034CA51D47FF48E18E403264FDAA07FE00000000000",
+            "userId": "100",
+            "artifactHash": "d92886b19a82d31b68a2c918f3aa99af33c996f41e0ad75b9778c18a3fdd9787",
+            "newPreparationId": "prepare_38d9585de65e71f2d171fbdd0f4b2277",
+            "createdAt": "2026-11-17T19:06:19.492036Z",
+            "updatedAt": "2026-11-17T19:10:32.415499Z",
+            "packageIds": [
+              "dev.vilox.mobile"
+            ],
+            "state": "unknown",
+            "stage": "uninstall",
+            "errorCode": "EXECUTOR_RETIREMENT_UNCONFIRMED",
+            "testArtifactHash": "e94b8b374a22a818a24ca7eba6d2ae5685c28f30011dc759d7c57d5d38a4f833"
+          },
+          "preparationState": "needs_attention"
+        },
+        "review": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-control-domain-build/actual-targeted-parent-review.json"
+      },
+      "sharedRecordingBoundary": {
+        "previousInstalledOutcomes": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-frozen-boundary-build/actual-targeted-results.json",
+        "androidDeferredLoad": {
+          "caseCount": 16,
+          "pass": 16,
+          "checkPass": 96,
+          "captureClosed": true
+        },
+        "harmonyHTTPSMock": {
+          "runId": "run_fc11af6a976f223ef0b5fb182004c524",
+          "pass": 1,
+          "checkPass": 4,
+          "routeCountClosed": 2,
+          "captureClosed": true
+        },
+        "iosPriorFailure": {
+          "operation": "net.record.stop",
+          "code": "NETWORK_RECORDING_NATIVE_PREFIX_REFERENCE_INVALID",
+          "seq": 9491919,
+          "startBoundaryDomains": 165,
+          "stopBoundaryDomains": 309,
+          "originalPendingIdentity": {
+            "connectionId": "4ed6a5afbb0249b5bd6ddf4381e38212",
+            "historyThrough": 2644,
+            "rosterMarker": 2686,
+            "selection": 2687,
+            "startSeal": 2729
+          },
+          "witness": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-frozen-boundary-build/ios-prefix-witness.log"
+        },
+        "currentTargetedRuns": {
+          "ios": {
+            "runId": "run_665a91a2c26463e0459deb2e5e5f9c3c",
+            "state": "sealed"
+          },
+          "android": {
+            "runId": "run_0ecfb9c7da9aa924cbc11e4690c1d09b",
+            "state": "sealed"
+          }
+        },
+        "finalSimulatorAccepted": false,
+        "runEvidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-shared-boundary-build/actual-targeted-results.json"
+      },
+      "singleWindow": {
+        "installedBuild": "3427b5e3c9ee424f81262a792c632891",
+        "priorRuntimeResults": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-shared-boundary-build/actual-targeted-results.json",
+        "sourceChanges": "同一 DB 快照的请求归属与覆盖共用验证后的窗口。从同一窗口已验证的页读取未来登记，不再持有重复原始页的证据预算；同样核对原事件、身份与完整性，不扩大上限。",
+        "currentState": "ios_old_case_blocked_before_read_android_harmony_targeted_pass",
+        "finalSimulatorAccepted": false,
+        "results": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-single-window-build/actual-targeted-results.json",
+        "iosCaptureFailure": {
+          "phase": "net.record.start",
+          "code": "NETWORK_RECORDING_TERMINAL_WIRE_UNCONFIRMED",
+          "connectionId": "5d707e0535b34936bf5b593ffe8bcf9f",
+          "hostReceipt": "ev_56da7ec263c801566a1dc38e7013c4a8",
+          "proof": "ev_4aed909dd41d7c043ae34347461b7cd6",
+          "wireBytes": 517,
+          "sameNativeAndHostBytes": true,
+          "nativeAppEOF": true,
+          "nativeZeroByteHalfClose": "failed",
+          "hostEOF": true,
+          "proofKind": "complete_ClientHello_only_before_TLS_app_reader",
+          "hostApplicationReads": 0,
+          "hostApplicationBytes": 0,
+          "newWindowMemoryCodeExercised": false
+        },
+        "androidDeferredBusiness": {
+          "runId": "run_c3ebcaf6fb6ea93f4027cd080eaacd78",
+          "casesPassed": 3,
+          "checksPassed": 93,
+          "captureClosed": true
+        },
+        "harmonyAccount": {
+          "runId": "run_e3d895164afc576c4e783f157d25e7d7",
+          "casesPassed": 2,
+          "checksPassed": 16,
+          "routesClosed": true,
+          "captureClosed": true
+        },
+        "nextSourceChange": "仅在原宿主证明完整 ClientHello 后实际 EOF、应用读取为零且原生已完成的负载完全一致时，接受这个非业务域；零字节半关闭失败保持原事实，不扩大普通 TLS 失败或未知的允许范围。"
+      },
+      "preapplicationEOF": {
+        "installedBuild": "5f682f9bb26d48e9aff07cd590153118",
+        "sourceReusesExistingPreapplicationProof": true,
+        "precedingResults": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-single-window-build/actual-targeted-results.json",
+        "iosCurrentEvidenceDirectory": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-eof-ios-original-one",
+        "currentState": "targeted_in_progress",
+        "captureConfigurationPreserved": true
       }
     },
     "latestPreparedReplacement": {
@@ -15476,5 +15648,5 @@
       }
     }
   },
-  "updatedAt": "2026-11-17T16:14:29.823113+00:00"
+  "updatedAt": "2026-11-17T20:44:42.113162+00:00"
 }

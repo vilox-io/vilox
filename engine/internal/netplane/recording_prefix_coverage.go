@@ -47,15 +47,21 @@ func (n *Netplane) requestRecordingWindowCoverage(ctx context.Context, workspace
 		return requestCoverage{}, err
 	}
 	defer release()
+	return n.requestVerifiedRecordingWindowCoverage(ctx, workspace, recording, &window, original)
+}
+
+// Membership and coverage may share this proof only within the snapshot that
+// verified it. A different read must still establish its own knowledge cut.
+func (n *Netplane) requestVerifiedRecordingWindowCoverage(ctx context.Context, workspace string, recording store.NetworkRecordingDocument, window *recordingPrefixWindow, original *rulePlan) (requestCoverage, error) {
 	var binding contracts.Binding
 	if _, err := n.DB.GetInWorkspace(ctx, "binding", recording.BindingID, workspace, &binding); err != nil {
 		return requestCoverage{}, err
 	}
 	var verified *recordingPrefixWindow
 	if window.Complete {
-		verified = &window
+		verified = window
 	}
-	result, err := n.requestSourceCoverage(ctx, workspace, binding, recording.AfterSeq, *recording.ThroughSeq, knowledgeThrough, original, verified)
+	result, err := n.requestSourceCoverage(ctx, workspace, binding, recording.AfterSeq, *recording.ThroughSeq, window.KnowledgeThrough, original, verified)
 	if err != nil {
 		return requestCoverage{}, err
 	}
@@ -278,10 +284,13 @@ func recordingPrefixError(detail string) error {
 // a live native/TLS/parser owner.
 func (n *Netplane) readRecordingPrefixWindow(ctx context.Context, workspace string, recording store.NetworkRecordingDocument, knowledge int64) (window recordingPrefixWindow, release func(), err error) {
 	releases := []func(){}
+	pages := &hostCaptureReceiptPages{pool: n.captureMemory, workspace: workspace, pages: map[string]hostCaptureReceiptPage{}}
+	ctx = context.WithValue(ctx, hostCaptureReceiptPagesKey{}, pages)
 	release = func() {
 		for _, done := range releases {
 			done()
 		}
+		pages.close()
 	}
 	defer func() {
 		if err != nil {
@@ -414,7 +423,7 @@ func (n *Netplane) readRecordingPrefixWindow(ctx context.Context, workspace stri
 				return
 			}
 		}
-		positive, e := n.verifyRecordingHostProducer(ctx, workspace, binding, prefix, r, &window.EvidenceRefs, &releases)
+		positive, e := n.verifyRecordingHostProducer(ctx, workspace, binding, prefix, r, &window.EvidenceRefs)
 		if e != nil {
 			err = e
 			return
@@ -447,7 +456,7 @@ func (n *Netplane) readRecordingPrefixWindow(ctx context.Context, workspace stri
 		err = e
 		return
 	}
-	window.FutureBirths, err = n.recordingFutureNativeBirths(ctx, owner, window.Stop.Prefix.Producer, owner.SourceCursor.After+1, &window.EvidenceRefs, &releases)
+	window.FutureBirths, err = n.recordingFutureNativeBirths(ctx, owner, window.Stop.Prefix.Producer, owner.SourceCursor.After+1, &window.EvidenceRefs)
 	if err != nil {
 		return
 	}
@@ -927,7 +936,7 @@ func (n *Netplane) recordingHistoricalHostOwner(ctx context.Context, workspace s
 
 // Historical verification uses stored operation results and raw journal rows.
 // It neither observes today's held state nor invokes a component/IPC helper.
-func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace string, binding contracts.Binding, prefix recordingHostPrefix, release recordingHostBoundaryRelease, evidenceRefs *[]string, releases *[]func()) (bool, error) {
+func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace string, binding contracts.Binding, prefix recordingHostPrefix, release recordingHostBoundaryRelease, evidenceRefs *[]string) (bool, error) {
 	cut, resumed := prefix.Producer, release.Released
 	invalid := errors.New("NETWORK_RECORDING_NATIVE_PREFIX_REFERENCE_INVALID")
 	r, err := n.recordingHistoricalHostOwner(ctx, workspace, cut)
@@ -1040,7 +1049,7 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 		if e != nil {
 			return false, e
 		}
-		if actual != expected || actual.Marker.Sequence <= cut.Started.Sequence || actual.Marker.Sequence >= actual.Settled.Sequence || actual.Settled.Sequence >= cut.SealSequence || actual.Selected.Sequence > cut.HistoryThrough || actual.AdmissionOrdinal <= previous || reservations[actual.ReservationID] {
+		if actual != expected || actual.Marker.Sequence <= cut.Started.Sequence || actual.Marker.Sequence >= actual.Settled.Sequence || actual.Settled.Sequence >= cut.SealSequence || !actual.selectionAtCut(cut.HistoryThrough) || actual.AdmissionOrdinal <= previous || reservations[actual.ReservationID] {
 			return false, invalid
 		}
 		if _, duplicate := roster[actual.ConnectionID]; duplicate {
@@ -1106,7 +1115,7 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 		// Their original reservation, rather than a UUID conversion or count,
 		// establishes that they cannot carry this cut's request prefix.
 		if futureBirths == nil {
-			futureBirths, err = n.recordingFutureNativeBirths(ctx, r, cut, resumed.Released.Sequence, evidenceRefs, releases)
+			futureBirths, err = n.recordingFutureNativeBirths(ctx, r, cut, resumed.Released.Sequence, evidenceRefs)
 			if err != nil {
 				return false, err
 			}
@@ -1447,7 +1456,7 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 // Extra released gates may belong to positively admitted next-epoch sources,
 // including identity work which has no selected carrier yet. Read the original
 // reservation rows; a release disposition alone supplies no admission scope.
-func (n *Netplane) recordingFutureNativeBirths(ctx context.Context, r hostCaptureReadOwner, cut hostCaptureCheckpointReceipt, releasedThrough uint64, refs *[]string, releases *[]func()) (map[string]iossimcapture.Event, error) {
+func (n *Netplane) recordingFutureNativeBirths(ctx context.Context, r hostCaptureReadOwner, cut hostCaptureCheckpointReceipt, releasedThrough uint64, refs *[]string) (map[string]iossimcapture.Event, error) {
 	result := map[string]iossimcapture.Event{}
 	for _, page := range r.SourceCursor.SourcePages {
 		if page.Through <= cut.HistoryThrough {
@@ -1456,14 +1465,12 @@ func (n *Netplane) recordingFutureNativeBirths(ctx context.Context, r hostCaptur
 		if page.First >= releasedThrough {
 			break
 		}
-		raw, item, done, err := n.Evidence.ReadOwned(ctx, page.EvidenceID, r.WorkspaceID)
+		loaded, err := n.readHostCaptureSourcePage(ctx, r.WorkspaceID, page.EvidenceID)
 		if err != nil {
 			return nil, err
 		}
-		*releases = append(*releases, done)
-		var events []iossimcapture.Event
-		decodeErr := contracts.DecodeJSON(raw, &events)
-		if decodeErr != nil || item.Kind != hostCaptureSourceEventEvidenceKind || item.Hash != page.SHA256 || digest.Hash(raw) != page.SHA256 || len(events) == 0 || len(events) > 128 || events[0].Sequence != page.First || events[len(events)-1].Sequence != page.Through {
+		events := loaded.events
+		if loaded.item.Hash != page.SHA256 || events[0].Sequence != page.First || events[len(events)-1].Sequence != page.Through {
 			return nil, recordingPrefixError("future admission page")
 		}
 		for _, event := range events {

@@ -426,6 +426,13 @@ func (s hostCaptureCheckpointSource) naturalTerminal(t *hostCaptureTCPTerminal) 
 		s.ObservedOffset == s.SendCompletedOffset && s.ObservedSHA256 == s.SendCompletedSHA256
 }
 
+// A selection after the cut belongs to the held prefix only if it resolves
+// the original pending identity after its marker, before any input is issued.
+// The source decoder and raw history then prove that reservation and target.
+func (s hostCaptureCheckpointSource) selectionAtCut(historyThrough uint64) bool {
+	return s.Selected.Sequence <= historyThrough || s.Selected.Sequence > s.Marker.Sequence && s.unissuedInputPrefix()
+}
+
 func sameHostCaptureCheckpointStatus(a, b iossimcapture.CheckpointStatus) bool {
 	a.JournalThrough, b.JournalThrough = 0, 0
 	return a == b
@@ -1078,7 +1085,7 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 		// Decode admits a post-marker selection only for the original pending
 		// identity's verified, still-unissued frontier. History below must also
 		// prove its same reservation and target were already owned at the cut.
-		if source.Selected.Sequence > receipt.HistoryThrough && source.Selected.Sequence <= source.Marker.Sequence || source.AdmissionOrdinal <= priorOrdinal || connections[source.ConnectionID] || reservations[source.ReservationID] {
+		if !source.selectionAtCut(receipt.HistoryThrough) || source.AdmissionOrdinal <= priorOrdinal || connections[source.ConnectionID] || reservations[source.ReservationID] {
 			return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_SOURCE_ROSTER_CHANGED")
 		}
 		priorOrdinal = source.AdmissionOrdinal

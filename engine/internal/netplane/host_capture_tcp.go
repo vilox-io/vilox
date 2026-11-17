@@ -208,10 +208,9 @@ func (n *Netplane) loadHostCaptureTCPEvent(ctx context.Context, workspace string
 	return event, nil
 }
 
-// Scoped to one synchronous recording boundary (or standalone receipt).
-// The coordinator owns its lifetime; each receipt retains its capture lock.
-// Immutable pages are decoded once; individual reference and original
-// event-document checks still run at every use.
+// Scoped to one synchronous recording boundary, standalone receipt or
+// historical window snapshot. Immutable pages are decoded once; individual
+// reference and original event-document checks still run at every use.
 type hostCaptureReceiptPagesKey struct{}
 
 type hostCaptureReceiptPage struct {

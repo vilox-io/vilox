@@ -62,6 +62,8 @@ func (p *Provider) ProbeControl(ctx context.Context, d contracts.Device) error {
 }
 
 func word(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
+
+const extensionRunnerPreparationKey = "vilox_preparation"
 func (p *Provider) shell(ctx context.Context, d contracts.Device, args []string) ([]byte, error) {
 	if d.Platform != "harmony" || d.DebugTarget == "" || strings.ContainsAny(d.DebugTarget, " \t\r\n") {
 		return nil, errors.New("HARMONY_EXPLICIT_DEBUG_TARGET_REQUIRED")
@@ -378,7 +380,7 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		if e != nil {
 			return providers.PreparationResult{}, e
 		}
-		args := []string{"aa", "test", "-b", "dev.vilox.mobile", "-m", "entry_test", "-s", "unittest", "OpenHarmonyTestRunner", "-s", "vilox_action", "serve", "-s", "vilox_preparation", r.PreparationID, "-s", "vilox_connection", base64.StdEncoding.EncodeToString(raw)}
+		args := []string{"aa", "test", "-b", "dev.vilox.mobile", "-m", "entry_test", "-s", "unittest", "OpenHarmonyTestRunner", "-s", "vilox_action", "serve", "-s", extensionRunnerPreparationKey, r.PreparationID, "-s", "vilox_connection", base64.StdEncoding.EncodeToString(raw)}
 		words := []string{}
 		for _, arg := range args {
 			words = append(words, word(arg))
