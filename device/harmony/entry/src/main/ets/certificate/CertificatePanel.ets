@@ -49,12 +49,31 @@ export struct CertificatePanel {
     if (!this.record || this.record.actions.length === 0) { return ''; }
     const action = this.record.actions[this.record.actions.length - 1];
     const name = action.kind === 'export' ? '保存证书' : '证书安装';
-    if (action.state === 'saved') { return '公开证书文件已保存并核对。安装当前证书无需先保存文件。'; }
-    if (action.state === 'opened') { return '系统安装流程已结束。证书是否启用以实际查询结果为准，应用 HTTPS 仍需检查。'; }
+    if (action.state === 'dispatched') { return action.kind === 'export' ? '正在保存证书，请完成系统文件选择与保存。' : '正在打开系统证书页面，请完成系统提示。'; }
+    if (action.state === 'saved') { return '公开证书文件已保存并核对，可继续安装当前证书。'; }
+    if (action.state === 'opened') {
+      return action.uri ? '系统安装流程已结束。证书是否启用以实际查询结果为准，应用 HTTPS 仍需检查。' :
+        '已打开系统证书安装页，请选择保存的 Vilox Capture CA.crt。打开页面不代表安装或信任已确认。';
+    }
     if (action.state === 'cancelled') { return name + '已取消，没有据此记录安装成功。'; }
     if (action.state === 'unsupported') { return name + '不受当前系统支持，尚未安装。'; }
     if (action.state === 'permission_denied') { return name + '权限不足，尚未确认安装。'; }
     if (action.state === 'blocked') { return '系统安全策略拒绝了操作，尚未确认安装。'; }
+    if (action.kind === 'export') {
+      const code = action.sdkCode === undefined ? '' : ' 系统错误码：' + action.sdkCode + '。';
+      if (action.error === 'HARMONY_CERTIFICATE_EXPORT_FILE_DIALOG_UNCONFIRMED' || action.error === 'HARMONY_CERTIFICATE_EXPORT_URI_UNCONFIRMED') {
+        return '证书文件选择结果未能确认，请核对原保存界面；不会自动重试。' + code;
+      }
+      if (action.error === 'HARMONY_CERTIFICATE_EXPORT_FILE_WRITE_UNCONFIRMED' || action.error === 'HARMONY_CERTIFICATE_EXPORT_SHORT_WRITE') {
+        return '证书文件写入未能确认，请核对保存位置；不会自动重试。' + code;
+      }
+      if (action.error === 'HARMONY_CERTIFICATE_EXPORT_FILE_SYNC_UNCONFIRMED' || action.error === 'HARMONY_CERTIFICATE_EXPORT_FILE_CLOSE_UNCONFIRMED') {
+        return '证书文件保存收尾未能确认，不会自动重试。' + code;
+      }
+      if (action.error === 'HARMONY_CERTIFICATE_EXPORT_READBACK_UNCONFIRMED') {
+        return '证书文件已选择，但读回核对未能确认；不会打开安装页或自动重试。' + code;
+      }
+    }
     return '前次' + name + '的结果尚未确认，请核对原系统界面；不会自动重试。';
   }
   private canAct(kind: 'export' | 'manager'): boolean {

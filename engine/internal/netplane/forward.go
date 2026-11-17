@@ -49,6 +49,7 @@ type flowCapture struct {
 	stream                                           *streamCapture
 	stageWrites                                      []evidence.StageWrite
 	stageRefs                                        []func(*contracts.Flow, string)
+	initialPublicationError                          error
 }
 
 func (record *flowCapture) requestComplete() bool {
@@ -131,32 +132,34 @@ func (record *flowCapture) publishStage(ctx context.Context, view contracts.Flow
 	writes, assign := record.stageWrites, record.stageRefs
 	defer func() { record.stageWrites = nil; record.stageRefs = nil }()
 	var current contracts.Flow
-	if _, err := record.n.DB.GetInWorkspace(ctx, "flow", view.FlowID, record.l.workspaceID, &current); err == nil {
-		if current.BindingID != view.BindingID || current.SessionID != view.SessionID || current.DeviceID != view.DeviceID {
-			return errors.New("NETWORK_FLOW_OWNER_CHANGED")
-		}
-		view.StreamEvidenceRefs = current.StreamEvidenceRefs
-		view.StreamChunkCount = current.StreamChunkCount
-		view.RequestComplete = view.RequestComplete || current.RequestComplete
-		if current.RequestBodyRef != "" {
-			view.RequestBodyRef, view.RequestHash, view.RequestSize = current.RequestBodyRef, current.RequestHash, current.RequestSize
-		}
-		if current.MockState != nil {
-			if view.MockState != nil && *view.MockState != *current.MockState {
-				return errors.New("NETWORK_MOCK_ALLOCATION_CHANGED")
-			}
-			// A commit receipt can be lost after the durable allocation. A later
-			// capture failure must not overwrite that original decision with nil.
-			view.MockState, record.flow.MockState = current.MockState, current.MockState
-			view.RuleID, record.flow.RuleID = current.RuleID, current.RuleID
-		}
-		view.Truncated = view.Truncated || current.Truncated
-		if current.Truncated && view.Error == "" {
-			view.Error = current.Error
-			view.Incomplete = true
-		}
-	} else if !errors.Is(err, store.ErrNotFound) {
+	// An initial Flow is published atomically with its source. A later
+	// response or diagnostic must never create that Flow on its own.
+	revision, err := record.n.DB.GetInWorkspace(ctx, "flow", view.FlowID, record.l.workspaceID, &current)
+	if err != nil {
 		return err
+	}
+	if current.BindingID != view.BindingID || current.SessionID != view.SessionID || current.DeviceID != view.DeviceID {
+		return errors.New("NETWORK_FLOW_OWNER_CHANGED")
+	}
+	view.StreamEvidenceRefs = current.StreamEvidenceRefs
+	view.StreamChunkCount = current.StreamChunkCount
+	view.RequestComplete = view.RequestComplete || current.RequestComplete
+	if current.RequestBodyRef != "" {
+		view.RequestBodyRef, view.RequestHash, view.RequestSize = current.RequestBodyRef, current.RequestHash, current.RequestSize
+	}
+	if current.MockState != nil {
+		if view.MockState != nil && *view.MockState != *current.MockState {
+			return errors.New("NETWORK_MOCK_ALLOCATION_CHANGED")
+		}
+		// A commit receipt can be lost after the durable allocation. A later
+		// capture failure must not overwrite that original decision with nil.
+		view.MockState, record.flow.MockState = current.MockState, current.MockState
+		view.RuleID, record.flow.RuleID = current.RuleID, current.RuleID
+	}
+	view.Truncated = view.Truncated || current.Truncated
+	if current.Truncated && view.Error == "" {
+		view.Error = current.Error
+		view.Incomplete = true
 	}
 	items, release, err := record.n.Evidence.PutStagePinned(ctx, record.l.workspaceID, writes, func(items []contracts.EvidenceItem) ([]store.Doc, []store.EventData, error) {
 		next := view
@@ -166,7 +169,7 @@ func (record *flowCapture) publishStage(ctx context.Context, view contracts.Flow
 		if err := contracts.Validate("Flow", next); err != nil {
 			return nil, nil, err
 		}
-		return []store.Doc{{Kind: "flow", ID: next.FlowID, Workspace: record.l.workspaceID, Value: next}}, []store.EventData{{Workspace: record.l.workspaceID, Kind: "flow.updated", Subject: next.FlowID}}, nil
+		return []store.Doc{{Kind: "flow", ID: next.FlowID, Workspace: record.l.workspaceID, Expected: &revision, Value: next}}, []store.EventData{{Workspace: record.l.workspaceID, Kind: "flow.updated", Subject: next.FlowID}}, nil
 	})
 	if err != nil {
 		return err
@@ -188,7 +191,8 @@ func (record *flowCapture) publicationFailed(err error) {
 
 // start is the sole initial Flow publisher. A selected state program is data
 // in that same accepted job; no second writer transaction runs on the handler.
-func (record *flowCapture) start(allocation *store.MockAllocation) error {
+func (record *flowCapture) start(allocation *store.MockAllocation) (result error) {
+	defer func() { record.initialPublicationError = result }()
 	if ticket := record.admission; ticket != nil && ticket.http2Resolution != nil {
 		proof, release, err := ticket.http2Resolution()
 		if err != nil {
@@ -229,7 +233,15 @@ func (record *flowCapture) start(allocation *store.MockAllocation) error {
 	} else {
 		view.Error = "exchange_memory_budget_exhausted"
 	}
-	receipt, release, err := record.n.Evidence.PutNetworkFlowStartPinned(record.ctx, record.l.workspaceID, store.InitialNetworkFlow{Flow: view, Mock: allocation, Source: &record.source}, exchange)
+	publication := record.ctx
+	if allocation == nil {
+		// The parser already admitted these headers. A client abandoning its
+		// response does not erase that request from the capture owner's evidence.
+		// This owns only the initial publication; request I/O and stateful Mock
+		// allocation still use the request's original cancellation boundary.
+		publication = record.binding.ctx
+	}
+	receipt, release, err := record.n.Evidence.PutNetworkFlowStartPinned(publication, record.l.workspaceID, store.InitialNetworkFlow{Flow: view, Mock: allocation, Source: &record.source}, exchange)
 	if err != nil {
 		if record.admission != nil {
 			record.admission.fail(err)
@@ -467,7 +479,32 @@ func (record *flowCapture) persist(w http.ResponseWriter) {
 			gap.Error = reason
 			gapErr = record.n.DB.Batch(context.Background(), []store.Doc{{Kind: "flow", ID: gap.FlowID, Workspace: record.l.workspaceID, Expected: &revision, Value: gap}}, "flow.updated", gap.FlowID, nil)
 		} else if errors.Is(readErr, store.ErrNotFound) {
-			gapErr = record.n.DB.Append(context.Background(), record.l.workspaceID, "network.capture_gap", record.flow.FlowID, map[string]any{"reason": reason})
+			// Record the missing request on the original binding, where
+			// coverage readers will see it. It has no Flow publication.
+			source := record.source
+			captureSourceID := source.CaptureID
+			if source.TunnelID != "" {
+				captureSourceID = source.TunnelID
+			}
+			cause := err
+			if record.initialPublicationError != nil {
+				cause = record.initialPublicationError
+			}
+			failure := "unconfirmed"
+			switch {
+			case errors.Is(cause, evidence.ErrPublicationCapacity):
+				failure = "capacity"
+			case errors.Is(cause, context.Canceled), errors.Is(cause, context.DeadlineExceeded):
+				failure = "cancelled"
+			case errors.Is(cause, store.ErrConflict), errors.Is(cause, store.ErrNotFound):
+				failure = "storage_state"
+			}
+			gapErr = record.n.DB.Append(context.Background(), record.l.workspaceID, "network.capture_gap", source.BindingID, map[string]any{
+				"reason": "request_initial_publication_missing", "publicationFailure": failure, "flowId": source.FlowID, "sourceId": source.SourceID,
+				"sessionId": source.SessionID, "bindingId": source.BindingID, "deviceId": source.DeviceID, "generation": source.RulesGeneration,
+				"captureSourceId": captureSourceID, "captureId": source.CaptureID, "tunnelId": source.TunnelID, "nativeConnectionId": source.NativeConnectionID,
+			})
+			err = cause
 		}
 		record.commitGate.Unlock()
 		if gapErr != nil {

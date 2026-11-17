@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"reflect"
 	"slices"
@@ -87,10 +88,64 @@ type recordingHostInputLease struct {
 	connectFacts   *recordingConnectInputPrefix
 }
 
+// One bounded diagnostic summary follows the same synchronous boundary as
+// its verified pages. It carries only phase names, owner IDs and counters.
+type recordingHostBoundaryTiming struct {
+	phase, inventoryStage, nativeID, sourceID, domainKind, waitKind    string
+	lastCompletedNativeID, inventoryNativeID                           string
+	phaseStarted, inventoryStarted, domainStarted, waitStarted         time.Time
+	phases, inventoryPhases                                            map[string]int64
+	domainsTotal, domainsCompleted, inventoryTotal, inventoryCompleted int
+	cleanupNs                                                          int64
+	finishedAt                                                         time.Time
+}
+
+func recordingHostTiming(ctx context.Context) *recordingHostBoundaryTiming {
+	pages, _ := ctx.Value(hostCaptureReceiptPagesKey{}).(*hostCaptureReceiptPages)
+	if pages == nil {
+		return nil
+	}
+	return pages.boundary
+}
+
+func (t *recordingHostBoundaryTiming) setPhase(phase string) {
+	if t == nil {
+		return
+	}
+	now := time.Now()
+	if t.phase != "" {
+		t.phases[t.phase] += now.Sub(t.phaseStarted).Nanoseconds()
+	}
+	t.phase, t.phaseStarted = phase, now
+}
+
+func (t *recordingHostBoundaryTiming) setInventoryStage(stage string) {
+	if t == nil {
+		return
+	}
+	now := time.Now()
+	if t.inventoryStage != "" {
+		t.inventoryPhases[t.inventoryStage] += now.Sub(t.inventoryStarted).Nanoseconds()
+	}
+	t.inventoryStage, t.inventoryStarted, t.inventoryNativeID = stage, now, ""
+	if stage != "complete" {
+		t.inventoryTotal, t.inventoryCompleted = 0, 0
+	}
+}
+
+func (t *recordingHostBoundaryTiming) setWait(kind string) {
+	if t == nil {
+		return
+	}
+	t.waitKind, t.waitStarted = kind, time.Now()
+}
+
 // The caller owns all returned leases, including on an error. Waiting here
 // holds no binding admission, capture-entry lock or database transaction.
 func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, binding contracts.Binding, cut hostCaptureCheckpointReceipt) (prefix recordingHostPrefix, leases []recordingHostInputLease, err error) {
 	prefix = recordingHostPrefix{Contract: recordingHostPrefixContract, BindingID: binding.BindingID, Producer: cut, Domains: []recordingHostInputDomain{}}
+	timing := recordingHostTiming(ctx)
+	timing.setPhase("native_inventory")
 	native, err := n.hostRecordingSourceInventory(ctx, s, cut)
 	if err != nil {
 		return prefix, leases, err
@@ -98,6 +153,7 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 	if len(native) > recordingCheckpointSourceLimit {
 		return prefix, leases, errors.New("NETWORK_RECORDING_SOURCE_INVENTORY_CAPACITY")
 	}
+	timing.setPhase("live_owner_inventory")
 	live, err := n.liveCaptureInputInventory(s, binding)
 	if err != nil {
 		return prefix, leases, err
@@ -131,7 +187,31 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 			owners[owner.nativeConnectionID] = owner
 		}
 	}
+	timing.setPhase("domain_prefixes")
+	if timing != nil {
+		timing.domainsTotal = len(native)
+	}
 	for _, source := range native {
+		if timing != nil {
+			timing.nativeID, timing.sourceID = source.ConnectionID, ""
+			timing.domainStarted = time.Now()
+			timing.waitKind = ""
+			switch {
+			case source.ReservationTerminal != nil:
+				timing.domainKind = "reservation_terminal"
+			case source.PreCarrier != nil:
+				timing.domainKind = "precarrier"
+			case source.Current != nil && source.Current.emptyInputPrefix():
+				timing.domainKind = "empty_current"
+			case source.Current != nil && source.Terminal == nil:
+				timing.domainKind = "current"
+			default:
+				timing.domainKind = "terminal"
+			}
+			if owner := owners[source.ConnectionID]; owner != nil {
+				timing.sourceID = owner.id
+			}
+		}
 		domain := recordingHostInputDomain{Native: source, Publications: []store.NetworkRequestPublication{}, EvidenceRefs: append([]string{}, source.EvidenceRefs...)}
 		// Native-only and pre-cut terminal domains cannot inherit a live
 		// CONNECT child. Active carriers validate the original child at the
@@ -180,6 +260,11 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 			}
 		}
 		prefix.Domains = append(prefix.Domains, domain)
+		if timing != nil {
+			timing.domainsCompleted++
+			timing.lastCompletedNativeID = source.ConnectionID
+			timing.nativeID, timing.sourceID, timing.domainKind, timing.waitKind = "", "", "", ""
+		}
 	}
 	return prefix, leases, nil
 }
@@ -210,6 +295,9 @@ func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session
 	host, err := n.verifyTCPHostReceipt(ctx, s.WorkspaceID, *record)
 	if err != nil {
 		return err
+	}
+	if timing := recordingHostTiming(ctx); timing != nil {
+		timing.sourceID = host.TunnelID
 	}
 	if host.Connect != nil || host.BindingID != binding.BindingID {
 		return errors.New("NETWORK_RECORDING_TERMINAL_WIRE_UNCONFIRMED")
@@ -319,7 +407,7 @@ func recordingTerminalRequestPrefix(host *tcpHostReceipt) (*http1RequestPrefixFa
 	// The original joined native terminal and hostWireMatches must be checked
 	// by the caller. This predicate adds the complete empty application domain;
 	// it never derives emptiness from the number of published Flows alone.
-	empty := host.emptyTLSApplicationForHostTerminal() ||
+	empty := host.tlsHostTerminalHasNoRequests() ||
 		host.emptyTLSFieldsPresent && host.Protocol == "tls" && host.TLSHandshakeComplete && host.TLSRecordBoundaries &&
 			!host.Cancelled && host.Terminal == "" && host.CloseError == "" && host.DecodedRequests == 0 &&
 			host.Wire.ReadEOF && host.Wire.ReadError == "" && host.emptyTLSApplicationDomain()
@@ -499,6 +587,8 @@ func prepareRecordingConnectPrefix(ctx context.Context, root, child *transparent
 	if err != nil {
 		return owned, err
 	}
+	timing := recordingHostTiming(ctx)
+	timing.setWait("connect_input_checkpoint")
 	owned.connectLease, err = owner.input.armCheckpoint(ctx, domain.Cut.CheckpointID, root.id, child.id, domain.Cut.HostWire, partition)
 	if err != nil {
 		return owned, err
@@ -509,6 +599,7 @@ func prepareRecordingConnectPrefix(ctx context.Context, root, child *transparent
 	}
 	childCut := inputCheckpointCut{CheckpointID: domain.Cut.CheckpointID, SourceID: child.id, Observed: ack.Input, Sent: ack.Input, HostWire: ack.Input}
 	owned.cut = childCut
+	timing.setWait("connect_child_parser_checkpoint")
 	facts, lease, err := child.recordingInputCheckpoint(ctx, childCut)
 	owned.lease, owned.facts = lease, facts
 	if err != nil {
@@ -519,14 +610,17 @@ func prepareRecordingConnectPrefix(ctx context.Context, root, child *transparent
 	if err != nil {
 		return owned, err
 	}
+	timing.setWait("connect_header_publications")
 	headerPubs, err := awaitInputCheckpointPublications(ctx, header)
 	if err != nil {
 		return owned, err
 	}
+	timing.setWait("connect_child_publications")
 	childPubs, err := awaitInputCheckpointPublications(ctx, facts)
 	if err != nil {
 		return owned, err
 	}
+	timing.setWait("")
 	proof := &recordingConnectInputPrefix{ReadPartition: partition, Contract: "go_connect_composite_input_prefix_v3", PhysicalSource: owner.physical, ParentTunnelID: root.id, TunnelID: child.id, Authority: owner.authority, Status: owner.status, Handoff: owner.handoff, HeaderAdmissions: header.Admissions, Input: ack, Cut: childCut, Live: facts}
 	owned.connectFacts = proof
 	domain.Connect = proof
@@ -678,11 +772,47 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	// Historical journal catch-up, verification and begin admission precede the native IO hold.
 	// Bound local held work separately; the native five-second deadline and
 	// the current-hold and release checks still enforce the actual source window.
+	timing := &recordingHostBoundaryTiming{phases: map[string]int64{}, inventoryPhases: map[string]int64{}}
+	pages := &hostCaptureReceiptPages{pool: n.captureMemory, workspace: workspace, captureID: begin.CaptureID, checkpointID: checkpointID, sourceCursorID: begin.SourceCursorID, pages: map[string]hostCaptureReceiptPage{}, boundary: timing}
+	ctx = context.WithValue(ctx, hostCaptureReceiptPagesKey{}, pages)
+	ctx, sourceReads := store.WithNetworkBindingSourceReadReuse(ctx, workspace,
+		func(size int) bool { return n.captureMemory.acquire(workspace, size) },
+		func(size int) { n.captureMemory.release(workspace, size) })
+	// These first defers run after all later lease/evidence/cleanup releases.
+	defer sourceReads.Close()
+	defer pages.close()
 	holdCtx, stopHold := context.WithTimeout(ctx, 5*time.Second)
 	defer stopHold()
+	started := time.Now()
+	timing.setPhase("producer_receipt")
+	// Summarize after deferred cleanup, before cancelling the held context
+	// and releasing the shared page charge.
+	defer func() {
+		now := timing.finishedAt
+		timing.phases[timing.phase] += now.Sub(timing.phaseStarted).Nanoseconds()
+		if timing.inventoryStage != "" && timing.inventoryStage != "complete" {
+			timing.inventoryPhases[timing.inventoryStage] += now.Sub(timing.inventoryStarted).Nanoseconds()
+		}
+		domainNs, waitNs := int64(0), int64(0)
+		if timing.nativeID != "" {
+			domainNs = now.Sub(timing.domainStarted).Nanoseconds()
+		}
+		if timing.waitKind != "" {
+			waitNs = now.Sub(timing.waitStarted).Nanoseconds()
+		}
+		slog.Info("Host recording boundary timing", "captureId", pages.captureID, "checkpointId", checkpointID, "bindingId", bindingID, "boundaryPhase", phase,
+			"stage", timing.phase, "failed", err != nil, "elapsedNs", time.Since(started).Nanoseconds(), "workElapsedNs", now.Sub(started).Nanoseconds(), "phaseNs", timing.phases,
+			"inventoryStage", timing.inventoryStage, "inventoryPhaseNs", timing.inventoryPhases, "inventoryCurrentNativeId", timing.inventoryNativeID, "inventoryTotal", timing.inventoryTotal, "inventoryCompleted", timing.inventoryCompleted,
+			"domainsTotal", timing.domainsTotal, "domainsCompleted", timing.domainsCompleted, "currentNativeId", timing.nativeID, "currentSourceId", timing.sourceID, "domainKind", timing.domainKind, "domainElapsedNs", domainNs,
+			"lastCompletedNativeId", timing.lastCompletedNativeID, "waitKind", timing.waitKind, "waitElapsedNs", waitNs, "cleanupNs", timing.cleanupNs,
+			"uniquePages", pages.uniquePages, "eventLoads", pages.eventLoads, "pageReuseHits", pages.hits, "retainedBytes", pages.charge, "pageReadNs", pages.readNs, "pageDecodeNs", pages.decodeNs, "sourceRowReads", sourceReads.Stats())
+	}()
 	var leases []recordingHostInputLease
 	releaseDispatched := false
 	defer func() {
+		cleanupStarted := time.Now()
+		timing.finishedAt = cleanupStarted
+		defer func() { timing.cleanupNs = time.Since(cleanupStarted).Nanoseconds() }()
 		for _, input := range leases {
 			input.releaseCut()
 		}
@@ -702,6 +832,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	if err != nil {
 		return result, true, err
 	}
+	timing.setPhase("prefix_publication")
 	prefix.Phase, prefix.RecordingID = phase, recording.RecordingID
 	bound, err := evidence.MetadataSizeBound(prefix)
 	if err != nil {
@@ -729,17 +860,21 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 		SourceEvidenceRefs: refs, Publications: publications}
 	// Read actual native hold after publication waits; the earlier held copy
 	// is insufficient if its bounded timer has since released the producer.
+	timing.setPhase("same_cut_receipt")
 	current, err := n.readHostCaptureCheckpointReceipt(holdCtx, s, checkpointID)
 	if err != nil || current.ReleaseState != "held" || current.ProducerReceiptSHA256 != cut.ProducerReceiptSHA256 {
 		return result, true, errors.Join(err, errors.New("NETWORK_RECORDING_NATIVE_HOLD_CHANGED"))
 	}
+	timing.setPhase("input_revalidation")
 	if err = revalidateRecordingHostInputs(leases); err != nil {
 		return result, true, err
 	}
+	timing.setPhase("source_guards")
 	unlock := n.lockHostCapture(cut.CaptureID)
 	guards, guardErr := n.recordingHostSourceGuards(holdCtx, s, info, cut)
 	if guardErr == nil {
 		var releaseBoundary func()
+		timing.setPhase("boundary_commit")
 		result, releaseBoundary, err = n.commitAttemptRecordingCheckpoint(holdCtx, workspace, boundary, proof, guards)
 		if releaseBoundary != nil {
 			defer releaseBoundary()
@@ -754,6 +889,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	// The actual publication may have queued behind another writer. A second
 	// owner observation proves these same leases remained valid across commit;
 	// an expired/invalidated lease leaves the committed boundary unconfirmed.
+	timing.setPhase("committed_input_revalidation")
 	if err = revalidateRecordingHostInputs(leases); err != nil {
 		return result, true, err
 	}
@@ -764,6 +900,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	releaseCtx, cancelRelease := capturePersistence(ctx)
 	defer cancelRelease()
 	releaseDispatched = true
+	timing.setPhase("native_release")
 	_, err = n.releaseHostCaptureCheckpoint(releaseCtx, s, checkpointID, iossimcapture.CheckpointExpected{
 		CutEpoch: cut.CutEpoch, RosterSHA256: cut.RosterSHA256, ProducerReceiptSHA256: cut.ProducerReceiptSHA256}, commitHash)
 	// Resume TLS input before any later operation can await responses. Native
@@ -774,11 +911,17 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	if err != nil {
 		return result, true, err
 	}
+	timing.setPhase("released_receipt")
 	released, err := n.readHostCaptureCheckpointReceipt(releaseCtx, s, checkpointID)
 	if err != nil || released.ReleaseState != "released" || released.HostCommitReceiptSHA256 != commitHash {
 		return result, true, errors.Join(err, errors.New("NETWORK_RECORDING_CHECKPOINT_RELEASE_UNCONFIRMED"))
 	}
-	return n.publishRecordingHostRelease(releaseCtx, workspace, bindingID, item.EvidenceID, phase, result, commitHash, released)
+	timing.setPhase("release_publication")
+	result, handled, err = n.publishRecordingHostRelease(releaseCtx, workspace, bindingID, item.EvidenceID, phase, result, commitHash, released)
+	if err == nil {
+		timing.setPhase("complete")
+	}
+	return result, handled, err
 }
 
 func (n *Netplane) publishRecordingHostRelease(ctx context.Context, workspace, bindingID, prefixID, phase string, boundary store.NetworkRecordingBoundaryReceipt, hash string, released hostCaptureCheckpointReceipt) (store.NetworkRecordingBoundaryReceipt, bool, error) {

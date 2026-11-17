@@ -369,29 +369,10 @@ func (p *Provider) confirmOSCloseCommandProducers(ctx context.Context, intent pr
 		}
 		observation.CommandGateFenced = true
 	}
-	raw, err := providers.Run(ctx, providers.Command{Tool: "/bin/ps", Args: []string{"-axww", "-o", "uid=,pid=,command="}, RequireEmptyStderr: true})
+	raw, err := observeHostCommandsAbsent(ctx, marker)
+	observation.CommandHostInventory = string(raw)
 	if err != nil {
 		return err
-	}
-	observation.CommandHostInventory = string(raw)
-	if len(raw) == 0 || len(raw) >= 4<<20 || raw[len(raw)-1] != '\n' {
-		return errors.New("HARMONY_OS_CLOSE_HOST_INVENTORY_UNCONFIRMED")
-	}
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 3 {
-			return errors.New("HARMONY_OS_CLOSE_HOST_INVENTORY_UNCONFIRMED")
-		}
-		if _, err := strconv.ParseInt(fields[0], 10, 64); err != nil {
-			return errors.New("HARMONY_OS_CLOSE_HOST_INVENTORY_UNCONFIRMED")
-		}
-		pid, err := strconv.Atoi(fields[1])
-		if err != nil || pid < 1 {
-			return errors.New("HARMONY_OS_CLOSE_HOST_INVENTORY_UNCONFIRMED")
-		}
-		if strings.Contains(strings.Join(fields[2:], " "), marker) {
-			return errors.New("HARMONY_OS_CLOSE_HOST_COMMAND_STILL_PRESENT")
-		}
 	}
 	raw, err = p.shell(ctx, intent.Scope.Device, []string{"ps", "-A", "-o", "PID,NAME"})
 	if err != nil {
@@ -407,6 +388,33 @@ func (p *Provider) confirmOSCloseCommandProducers(ctx context.Context, intent pr
 	}
 	observation.CommandProducersClosed = true
 	return nil
+}
+
+func observeHostCommandsAbsent(ctx context.Context, marker string) ([]byte, error) {
+	raw, err := providers.Run(ctx, providers.Command{Tool: "/bin/ps", Args: []string{"-axww", "-o", "uid=,pid=,command="}, RequireEmptyStderr: true})
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 || len(raw) >= 4<<20 || raw[len(raw)-1] != '\n' {
+		return raw, errors.New("HARMONY_OS_CLOSE_HOST_INVENTORY_UNCONFIRMED")
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			return raw, errors.New("HARMONY_OS_CLOSE_HOST_INVENTORY_UNCONFIRMED")
+		}
+		if _, err := strconv.ParseInt(fields[0], 10, 64); err != nil {
+			return raw, errors.New("HARMONY_OS_CLOSE_HOST_INVENTORY_UNCONFIRMED")
+		}
+		pid, err := strconv.Atoi(fields[1])
+		if err != nil || pid < 1 {
+			return raw, errors.New("HARMONY_OS_CLOSE_HOST_INVENTORY_UNCONFIRMED")
+		}
+		if strings.Contains(strings.Join(fields[2:], " "), marker) {
+			return raw, errors.New("HARMONY_OS_CLOSE_HOST_COMMAND_STILL_PRESENT")
+		}
+	}
+	return raw, nil
 }
 
 func (p *Provider) closePreparedNativeSourceOS(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) (string, error) {

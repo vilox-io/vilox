@@ -17,7 +17,16 @@ export function HistoryCleanup({ workspace, documents, disabled, perform, reload
   const [checking, setChecking] = useState(false);
   const [review, setReview] = useState<StudioHistoryDeletion[] | null>(null);
   const deletable = documents.filter(document => document.deletable).slice(0, 100);
-  return <>
+  return <section aria-label="无法读取的历史记录">
+    <h3>无法读取的历史记录</h3>
+    <p>已载入 {documents.length} 条不符合当前格式的历史记录。仅可清理已停止且未占用本地资源的记录；未解决的外部资源保留在资源账本中。</p>
+    <details>
+      <summary>查看记录 ID 与错误码</summary>
+      <ul>{documents.map(document => <li key={document.collection + ":" + document.documentId}>
+        {labels[document.collection]} · <code>{document.documentId}</code> · <code>{document.code}</code>
+        {document.blockedReason && <> · <code>{document.blockedReason}</code></>}
+      </li>)}</ul>
+    </details>
     <button disabled={disabled || checking || !deletable.length} onClick={() => setReview(deletable.map(({ collection, documentId, revision }) => ({ collection, documentId, revision })))}>
       清理已载入的不兼容记录（{deletable.length} 条）
     </button>
@@ -44,7 +53,7 @@ export function HistoryCleanup({ workspace, documents, disabled, perform, reload
       ).then(result => { if (result) setReview(null); })}>确认永久删除这 {review.length} 条记录</button>
       <button disabled={disabled} onClick={() => setReview(null)}>取消</button>
     </Modal>}
-  </>;
+  </section>;
 }
 
 function HistoryBlockerView({ workspace, document, close }: { workspace: string; document: Rejected; close: () => void }) {

@@ -235,16 +235,25 @@ func (a *Authority) replacementFailure(ctx context.Context, r executorReplacemen
 	}
 	latest.Public.ErrorCode = code
 	var guards []store.Doc
-	if !unknown && latest.Public.Stage == "uninstall" {
-		_, dr, _, pr, owned, e := a.replacementOwner(persist, latest)
+	if latest.Public.Stage == "uninstall" {
+		_, dr, prior, pr, owned, e := a.replacementOwner(persist, latest)
 		if e != nil {
 			return latest.Public, e
 		}
-		owned[0].ReadOnly, owned[0].Delete = false, true
-		guards = append(owned, store.Doc{Kind: "device", ID: latest.Public.DeviceID, Expected: &dr, ReadOnly: true}, store.Doc{Kind: "preparation", ID: latest.Public.PreparationID, Workspace: latest.Public.WorkspaceID, Expected: &pr, ReadOnly: true})
-		latest.Public.ReleasedAt = store.Now()
+		if !unknown {
+			owned[0].ReadOnly, owned[0].Delete = false, true
+			latest.Public.ReleasedAt = store.Now()
+		}
+		guards = append(owned, store.Doc{Kind: "device", ID: latest.Public.DeviceID, Expected: &dr, ReadOnly: true}, replacementAttention(prior, pr, code))
 	}
 	return latest.Public, a.saveReplacement(persist, latest, rev, guards, "device.executor_replacement_unconfirmed")
+}
+
+func replacementAttention(prior contracts.PreparationRecord, revision int64, code string) store.Doc {
+	// The replacement writer ended. Keep its resource ledger and any unknown
+	// effect intact, but stop presenting the retired preparation as in flight.
+	prior.State, prior.ErrorCode, prior.UpdatedAt = "needs_attention", code, store.Now()
+	return store.Doc{Kind: "preparation", ID: prior.PreparationID, Workspace: prior.WorkspaceID, Value: prior, Expected: &revision}
 }
 
 func (a *Authority) ExecuteExecutorReplacement(ctx context.Context, workspace, principal, id string) (contracts.ExecutorReplacement, error) {
@@ -523,7 +532,7 @@ func (a *Authority) acceptExecutorRetirement(ctx context.Context, r executorRepl
 		// fenced, but allow a new, explicitly reviewed plan for this generation.
 		guards[0].ReadOnly, guards[0].Delete = false, true
 		current.Public.ReleasedAt = store.Now()
-		guards = append(guards, store.Doc{Kind: "preparation", ID: prior.PreparationID, Workspace: prior.WorkspaceID, Expected: &pr, ReadOnly: true})
+		guards = append(guards, replacementAttention(prior, pr, current.Public.ErrorCode))
 		return a.saveReplacement(persist, current, rev, guards, "device.executor_replacement_failed")
 	}
 	found := false

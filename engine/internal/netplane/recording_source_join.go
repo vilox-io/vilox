@@ -150,12 +150,16 @@ func awaitRecordingSourceWire(ctx context.Context, owner *transparentIngress, se
 		if ownershipErr == nil && !pending && wire.ReadBytes == sent.Bytes {
 			return wire, false, nil
 		}
+		timing := recordingHostTiming(ctx)
+		timing.setWait("source_wire")
 		select {
 		case <-ctx.Done():
 			return wire, false, ctx.Err()
 		case <-owner.retirementDone:
+			timing.setWait("")
 			return wire, true, nil
 		case <-wake:
+			timing.setWait("")
 		}
 	}
 }
@@ -165,10 +169,13 @@ func awaitRecordingSourceWire(ctx context.Context, owner *transparentIngress, se
 // consume this same held Native prefix; no Native EOF is manufactured here.
 func (n *Netplane) prepareRecordingJoinedSource(ctx context.Context, s Session, binding contracts.Binding, producer hostCaptureCheckpointReceipt, original recordingHostInputDomain, owner *transparentIngress) (recordingHostInputDomain, error) {
 	if owner != nil {
+		timing := recordingHostTiming(ctx)
+		timing.setWait("source_retirement")
 		select {
 		case <-ctx.Done():
 			return original, ctx.Err()
 		case <-owner.retirementDone:
+			timing.setWait("")
 		}
 	}
 	domain := recordingHostInputDomain{Native: original.Native, Publications: []store.NetworkRequestPublication{}, EvidenceRefs: append([]string{}, original.Native.EvidenceRefs...)}
@@ -261,12 +268,18 @@ func (n *Netplane) prepareRecordingCurrentSource(ctx context.Context, s Session,
 			owned, checkpointErr := prepareRecordingConnectPrefix(ctx, owner, child, &domain, readErrors)
 			input, err = &owned, checkpointErr
 		} else {
+			timing := recordingHostTiming(ctx)
+			timing.setWait("parser_checkpoint")
 			facts, lease, checkpointErr := owner.recordingInputCheckpoint(ctx, domain.Cut)
 			input = &recordingHostInputLease{owner: owner, cut: domain.Cut, lease: lease, facts: facts, wireReadErrors: readErrors}
 			err = checkpointErr
 			if err == nil {
 				domain.Live = &facts
+				timing.setWait("initial_publications")
 				domain.Publications, err = awaitInputCheckpointPublications(ctx, facts)
+				if err == nil {
+					timing.setWait("")
+				}
 			}
 		}
 	}

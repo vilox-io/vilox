@@ -378,7 +378,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "e3c6fe9c4bed2c63dce57263a5489c4a6390549e134aa367ee92581cdf191bb1",
+    "sourceHash": "310161b55ce966defe5bb02a91d97a0951d72c572662a4aeebec3b52f04e36e5",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -422,11 +422,11 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/certificate/CertificatePanel.ets",
-        "sha256": "793732a54b443bf1ec170da4602aea3912dc8ee16ef037c258569f37f76dbfab"
+        "sha256": "07a46682fc7475fd972e404cbefd22b7b087ea4b868842644a724246db7089a4"
       },
       {
         "path": "device/harmony/entry/src/main/ets/certificate/CertificateSetup.ets",
-        "sha256": "a1a7f1f91032dea8ddb1a9b289499545c9d74f5f810ab45715770fe04396cbfd"
+        "sha256": "10a3aa37142fe2e5373f034b055d45c50a6b4bf6a8aaf75a8e7ce42adc943b0f"
       },
       {
         "path": "device/harmony/entry/src/main/ets/entryability/EntryAbility.ets",

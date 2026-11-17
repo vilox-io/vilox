@@ -22,7 +22,6 @@ import { PAGES, MAIN_PAGES, CONTEXT_PAGES, routeTarget } from "./navigation";
 import { STUDIO_COLLECTIONS, type StudioCollection } from "./snapshot-refresh";
 import { StudioContext, useStudioController } from "./StudioContext";
 export { openCurrentReport } from "./studio-state";
-const collectionLabels: Record<StudioCollection, string> = { runs: "运行", drafts: "草稿", versions: "冻结版本", sessions: "网络会话" };
 
 export function App() {
   const [archive, setArchive] = useState<ReportArchiveSource | null>(null);
@@ -283,17 +282,11 @@ export function App() {
           </div>
         )}
         {historyError && <div className="error-banner" role="alert">{historyError}</div>}
-        {rejectedDocuments.length > 0 && <section className="notice notice-block" role="status" aria-label="无法读取的历史记录">
-          <p>已载入 {rejectedDocuments.length} 条不符合当前数据格式的历史记录。可清理已停止且没有本地资源占用的不兼容运行历史；外部资源的未解决事实保留在资源账本中。清理不会归还资源或改变原未知结果。</p>
-          <details>
-            <summary>查看记录 ID 与错误码</summary>
-            <ul>{rejectedDocuments.map(document => <li key={document.collection + ":" + document.documentId}>
-              {collectionLabels[document.collection]} · <code>{document.documentId}</code> · <code>{document.code}</code>
-              {document.blockedReason && <> · <code>{document.blockedReason}</code></>}
-            </li>)}</ul>
-          </details>
-          <HistoryCleanup key={workspace} workspace={workspace} documents={rejectedDocuments} disabled={!online || busy || !!archive} perform={perform} reload={studio.refreshHistoryEligibility} />
-        </section>}
+        {!archive && rejectedDocuments.length > 0 && !(page === "settings" && target.settingsTab === "permissions") &&
+          <div className="notice" role="status">
+            有 {rejectedDocuments.length} 条历史记录无法读取。
+            <a href="#/settings?tab=permissions">前往权限与存储查看</a>
+          </div>}
         {notice && (
           <div className="notice" role="status">
             {notice}
@@ -491,7 +484,10 @@ export function App() {
               current={activeWorkspace}
               online={online}
               perform={perform}
-            />
+            >
+              {!archive && rejectedDocuments.length > 0 &&
+                <HistoryCleanup workspace={workspace} documents={rejectedDocuments} disabled={!online || busy} perform={perform} reload={studio.refreshHistoryEligibility} />}
+            </Settings>
           )}
         </main>
         <footer>

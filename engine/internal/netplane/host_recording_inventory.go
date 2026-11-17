@@ -7,7 +7,6 @@ import (
 	"slices"
 	"sort"
 
-	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/proxyroute/iossimcapture"
 )
@@ -60,6 +59,8 @@ func (b hostRecordingNativeBirth) matches(other hostRecordingNativeBirth) bool {
 // again before publishing it. This reader takes no IPC/control action: its
 // current view is the supplied held receipt plus the locked original cursor.
 func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, cut hostCaptureCheckpointReceipt) ([]hostRecordingNativeSource, error) {
+	timing := recordingHostTiming(ctx)
+	timing.setInventoryStage("owner")
 	unlock := n.lockHostCapture(s.Capture.Facts.HostCaptureID)
 	defer unlock()
 	r, err := n.hostCaptureCheckpointRecordLocked(ctx, s)
@@ -110,6 +111,7 @@ func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, 
 	if begin.Outcome != "completed" || captureHash(begin) != captureHash(cut.Begin) {
 		return nil, errors.New("HOST_RECORDING_NATIVE_ORIGINAL_BEGIN_CHANGED")
 	}
+	timing.setInventoryStage("roster")
 	roster, err := n.hostRecordingNativeRoster(ctx, hostCaptureLiveReadOwner(&r), cut)
 	if err != nil {
 		return nil, err
@@ -118,16 +120,25 @@ func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, 
 	// roster from the raw journal, independently of the cursor's TCP index.
 	proof := cut
 	proof.EvidenceRefs = append([]string(nil), cut.EvidenceRefs...)
+	timing.setInventoryStage("history")
 	if err = n.verifyHostCaptureCheckpointHistory(ctx, hostCaptureLiveReadOwner(&r), &proof); err != nil {
 		return nil, err
 	}
+	timing.setInventoryStage("selected")
 	selected, preCarrier, reservationTerminals, err := n.hostRecordingNativeSelected(ctx, hostCaptureLiveReadOwner(&r), cut)
 	if err != nil {
 		return nil, err
 	}
+	timing.setInventoryStage("terminal_domains")
+	if timing != nil {
+		timing.inventoryTotal = len(selected) + len(reservationTerminals)
+	}
 	result := make([]hostRecordingNativeSource, 0, len(selected)+len(reservationTerminals))
 	seen := make(map[string]bool, len(roster))
 	for connectionID, event := range selected {
+		if timing != nil {
+			timing.inventoryNativeID = connectionID
+		}
 		birth, err := hostRecordingBirth(event)
 		if err != nil {
 			return nil, err
@@ -138,6 +149,9 @@ func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, 
 			return nil, errors.New("HOST_RECORDING_NATIVE_ADMISSION_CUT_CONTRADICTION")
 		}
 		if future {
+			if timing != nil {
+				timing.inventoryCompleted++
+			}
 			continue // positively identified next-epoch admission, not an ID heuristic
 		}
 		refs := cursor.TCPConnections[connectionID]
@@ -193,18 +207,28 @@ func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, 
 		sort.Strings(entry.EvidenceRefs)
 		entry.EvidenceRefs = slices.Compact(entry.EvidenceRefs)
 		result = append(result, entry)
+		if timing != nil {
+			timing.inventoryCompleted++
+		}
 	}
 	for connectionID, terminal := range reservationTerminals {
+		if timing != nil {
+			timing.inventoryNativeID = connectionID
+		}
 		entry := hostRecordingNativeSource{ConnectionID: connectionID, ReservationID: terminal.ReservationID, SourceEpoch: terminal.SourceEpoch, AdmissionOrdinal: terminal.AdmissionOrdinal, ReservationTerminal: terminal, EvidenceRefs: []string{terminal.Reserved.EvidenceID, terminal.Settled.EvidenceID}}
 		if !verifyHostRecordingReservationTerminal(entry, cut) {
 			return nil, errors.New("HOST_RECORDING_RESERVATION_CUT_CHANGED")
 		}
 		result = append(result, entry)
+		if timing != nil {
+			timing.inventoryCompleted++
+		}
 	}
 	if len(seen) != len(roster) {
 		return nil, errors.New("HOST_RECORDING_NATIVE_ROSTER_BIRTH_MISSING")
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].AdmissionOrdinal < result[j].AdmissionOrdinal })
+	timing.setInventoryStage("complete")
 	return result, nil
 }
 
@@ -241,7 +265,14 @@ func (n *Netplane) hostRecordingNativeRoster(ctx context.Context, r hostCaptureR
 	reservations := make(map[string]bool, len(cut.Sources))
 	descriptors := make([]map[string]any, 0, len(cut.Sources))
 	var previous uint64
+	timing := recordingHostTiming(ctx)
+	if timing != nil {
+		timing.inventoryTotal = len(cut.Sources)
+	}
 	for i, original := range cut.Sources {
+		if timing != nil {
+			timing.inventoryNativeID = original.ConnectionID
+		}
 		source, descriptor, err := n.decodeHostCaptureCheckpointSource(ctx, r, cut.CheckpointID, cut.CutEpoch, cut.MarkerOrdinal, markers[i], settled[i], uint64(i))
 		if err != nil {
 			return nil, err
@@ -256,6 +287,9 @@ func (n *Netplane) hostRecordingNativeRoster(ctx context.Context, r hostCaptureR
 		reservations[source.ReservationID] = true
 		roster[source.ConnectionID] = source
 		descriptors = append(descriptors, descriptor)
+		if timing != nil {
+			timing.inventoryCompleted++
+		}
 	}
 	raw, err := checkpointCanonical(descriptors)
 	if err != nil {
@@ -301,14 +335,12 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 		if page.First != next || page.Through < page.First || page.Through > r.SourceCursor.After || page.EvidenceID == "" || !validLowerSHA256(page.SHA256) {
 			return nil, nil, nil, errors.New("HOST_RECORDING_NATIVE_HISTORY_PAGE_MISSING")
 		}
-		raw, item, release, err := n.Evidence.ReadOwned(ctx, page.EvidenceID, r.WorkspaceID)
+		verified, err := n.readHostCaptureSourcePage(ctx, r.WorkspaceID, page.EvidenceID)
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		var events []iossimcapture.Event
-		decodeErr := contracts.DecodeJSON(raw, &events)
-		release()
-		if decodeErr != nil || item.Kind != hostCaptureSourceEventEvidenceKind || item.Hash != page.SHA256 || digest.Hash(raw) != page.SHA256 || len(events) == 0 || len(events) > 128 || events[0].Sequence != page.First || events[len(events)-1].Sequence != page.Through {
+		events, item := verified.events, verified.item
+		if item.Hash != page.SHA256 || events[0].Sequence != page.First || events[len(events)-1].Sequence != page.Through {
 			return nil, nil, nil, errors.New("HOST_RECORDING_NATIVE_HISTORY_PAGE_CHANGED")
 		}
 		for _, event := range events {
@@ -389,7 +421,15 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 			reservationTerminals[connectionID] = terminal
 		}
 	}
+	timing := recordingHostTiming(ctx)
+	timing.setInventoryStage("selected_original_rows")
+	if timing != nil {
+		timing.inventoryTotal = len(lifecycle)
+	}
 	for connectionID, actual := range lifecycle {
+		if timing != nil {
+			timing.inventoryNativeID = connectionID
+		}
 		if indexed, ok := r.SourceCursor.TCPConnections[connectionID]; !ok || indexed != actual {
 			return nil, nil, nil, errors.New("HOST_RECORDING_NATIVE_LIFECYCLE_INDEX_CHANGED")
 		}
@@ -404,6 +444,9 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 					return nil, nil, nil, err
 				}
 			}
+		}
+		if timing != nil {
+			timing.inventoryCompleted++
 		}
 	}
 	return selected, preCarrier.terminals, reservationTerminals, nil

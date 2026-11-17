@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { call } from "../bridge";
 import { EngineSettings } from "./EngineSettings";
 import { ModelSettings } from "./ModelSettings";
@@ -15,12 +15,14 @@ export function Settings({
   current,
   online,
   perform,
+  children,
 }: {
   workspace: string;
   settingsTab?: SettingsTab;
   current?: Workspace;
   online: boolean;
   perform: Perform;
+  children?: ReactNode;
 }) {
   const tab = settingsTab && (workspace || settingsTab === "engine") ? settingsTab : workspace ? "project" : "engine";
   const [policy, setPolicy] = useState("{}");
@@ -156,6 +158,7 @@ export function Settings({
           </form>
         )}
 
+        {tab === "permissions" && children}
       </section>
     </div>
   );

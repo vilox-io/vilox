@@ -24,9 +24,18 @@ func (p *Provider) closeOwnedNativeProcessOn(ctx context.Context, r contracts.Pr
 	}
 	var disposed string
 	var err error
+	backend := providers.BindingString(r, "harmonyUiTestBackend")
 	select {
 	case <-p.Registry.Processes.ExitSignal(providers.ProcessKey(r)):
-		disposed, err = p.closePreparedNativeSourceOS(ctx, r, carrier)
+		switch backend {
+		case "public-api26":
+			disposed, err = p.closePreparedNativeSourceOS(ctx, r, carrier)
+		case "extension":
+			err = p.observeExitedExtensionRunner(ctx, r, carrier)
+			disposed = "extension-runner-already-exited:" + r.PreparationID
+		default:
+			return "", errors.New("HARMONY_UITEST_BACKEND_UNCONFIRMED")
+		}
 	default:
 		disposed, err = p.disposePreparedNativeSource(ctx, r, carrier)
 	}
@@ -48,7 +57,7 @@ func (p *Provider) closeOwnedNativeProcessOn(ctx context.Context, r contracts.Pr
 	if err := p.confirmNativeLaunchersAbsent(ctx, r, carrier, rows); err != nil {
 		return "", err
 	}
-	if providers.BindingString(r, "harmonyUiTestBackend") == "public-api26" {
+	if backend == "public-api26" {
 		if err := p.confirmPublicUiTestClosed(ctx, r, carrier); err != nil {
 			return "", err
 		}
@@ -67,4 +76,25 @@ func (p *Provider) closeOwnedNativeProcessOn(ctx context.Context, r contracts.Pr
 		return "", err
 	}
 	return "owned-harmony-executor-bundle-closed:" + r.PreparationID + ":" + disposed + ":" + launcher, nil
+}
+
+func (p *Provider) observeExitedExtensionRunner(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) error {
+	if !uiTestPreparationID.MatchString(r.PreparationID) {
+		return errors.New("HARMONY_NATIVE_LAUNCHER_OWNER_UNCONFIRMED")
+	}
+	if _, err := observeHostCommandsAbsent(ctx, r.PreparationID); err != nil {
+		return err
+	}
+	installed, _, err := p.replacementInstalledIdentity(ctx, carrier)
+	if err != nil {
+		return err
+	}
+	processes, err := p.replacementPackageProcesses(ctx, carrier, installed.UID)
+	if err != nil {
+		return err
+	}
+	if len(processes) != 0 {
+		return errors.New("HARMONY_OWNED_RUNNER_PROCESS_STILL_PRESENT")
+	}
+	return nil
 }

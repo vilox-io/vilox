@@ -35,6 +35,10 @@ func (r *tcpHostReceipt) http2RequestPrefixBounded(requestBounded bool) *http2Re
 }
 
 func (scope requestProtocolScope) http2RequestPrefix(requestBounded bool) *http2RequestPrefixFacts {
+	return scope.verifiedHTTP2RequestPrefix(requestBounded, false)
+}
+
+func (scope requestProtocolScope) verifiedHTTP2RequestPrefix(requestBounded, controlOnly bool) *http2RequestPrefixFacts {
 	var http struct {
 		ApplicationReadBytes            int64           `json:"applicationReadBytes"`
 		ApplicationReadEOF              bool            `json:"applicationReadEOF"`
@@ -80,7 +84,7 @@ func (scope requestProtocolScope) http2RequestPrefix(requestBounded bool) *http2
 		prefix.AdmittedRequestStreams < 0 || prefix.CompletedRequestStreams < 0 || prefix.CompletedRequestStreams > prefix.AdmittedRequestStreams ||
 		prefix.UnfinishedRequestStreams < 0 || requestBounded && prefix.UnfinishedRequestStreams != 0 ||
 		prefix.AdmittedRequestStreams-prefix.CompletedRequestStreams != int64(prefix.UnfinishedRequestStreams) ||
-		prefix.UnfinishedResponseStreams < 0 || len(prefix.UnfinishedStreams) == 0 {
+		prefix.UnfinishedResponseStreams < 0 || !controlOnly && len(prefix.UnfinishedStreams) == 0 {
 		return nil
 	}
 	// The merged failure is retained. Every reported protocol error must have
@@ -95,6 +99,18 @@ func (scope requestProtocolScope) http2RequestPrefix(requestBounded bool) *http2
 		if count <= 0 {
 			return nil
 		}
+	}
+	if controlOnly {
+		// The original, fully parsed HTTP/2 prefix may contain settings and
+		// other control bytes without ever admitting an HTTP request. Keep
+		// this proof separate from excluding an unfinished response stream.
+		if len(http.HTTP1RequestPrefix) != 0 || len(http.H2CUpgrade) != 0 || prefix.UpgradeRequest != nil ||
+			prefix.ClientBytes != http.ProtocolReadBytes || prefix.ClientBytes != http.ApplicationReadBytes ||
+			scope.DecodedRequests != 0 || prefix.AdmittedRequestStreams != 0 || prefix.LastAdmittedStreamID != 0 ||
+			prefix.UnfinishedResponseStreams != 0 || len(prefix.UnfinishedStreams) != 0 || prefix.ProtocolError || len(prefix.ProtocolErrors) != 0 {
+			return nil
+		}
+		return &prefix
 	}
 	if len(http.HTTP1RequestPrefix) == 0 {
 		// Keep the pure-H2 domain strict: no synthetic Upgrade stream or H1

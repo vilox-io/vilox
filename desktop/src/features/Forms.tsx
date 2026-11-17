@@ -49,7 +49,7 @@ export function CoverageTargetChoices({ targets, onChange, devices, candidateIds
         <input type="checkbox" checked={selected} disabled={disabled} onChange={event => onChange(event.target.checked
           ? [...targets, target]
           : targets.filter(item => item.platform !== platform || item.runtimeKind !== runtimeKind))} />
-        {coverageTargetLabel(target)} · 当前候选 {candidates} 台
+        {coverageTargetLabel(target)} · 已选 {candidates} 台候选设备
       </label>;
     }))}</div>
     <p>已选 {targets.length} 个覆盖目标。每个适用用例按这些目标统计；没有匹配候选的目标仍保留在本次覆盖范围中。</p>

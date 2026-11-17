@@ -3,6 +3,7 @@ import fs from '@ohos.file.fs';
 import util from '@ohos.util';
 import picker from '@ohos.file.picker';
 import cryptoFramework from '@ohos.security.cryptoFramework';
+import deviceInfo from '@ohos.deviceInfo';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { cert, certificateManager, certificateManagerDialog } from '@kit.DeviceCertificateKit';
 
@@ -177,11 +178,15 @@ export class CertificateSetup {
         result = original; return;
       }
       const active = this.current();
-      if (active && certificateActionPending(active)) { fail('HARMONY_CERTIFICATE_PREVIOUS_UI_UNCONFIRMED'); }
       const record: CertificateSetupRecord = { version: 1, request: request, material: material,
         trust: { state: 'not_queried', scope: 'current_user', observedAt: '', matches: [] }, querySequence: 0, actions: [], updatedAt: now() };
       this.write(this.path(request.operationId), record);
-      this.write(this.pointer(), { operationId: request.operationId } as CertificateCurrent); result = record;
+      // Passive material can be queried independently; it cannot take the UI
+      // pointer from an original operation whose system action is unresolved.
+      if (!active || !certificateActionPending(active)) {
+        this.write(this.pointer(), { operationId: request.operationId } as CertificateCurrent);
+      }
+      result = record;
     });
     if (!result) { fail('HARMONY_CERTIFICATE_JOURNAL_WRITE_UNCONFIRMED'); }
     AppStorage.setOrCreate('viloxCertificateRevision', util.generateRandomUUID(true));
@@ -252,11 +257,11 @@ export class CertificateSetup {
       action.observedAt = now(); record.actions[index] = action;
     });
   }
-  private uiError(action: CertificateUIAction, error: Error): void {
+  private uiError(action: CertificateUIAction, error: Error, operationError: string): void {
     const code = sdkCode(error); action.sdkCode = code;
     action.state = code === 801 || code === 29700004 ? 'unsupported' : code === 201 ? 'permission_denied' :
       code === 29700005 ? 'blocked' : action.kind === 'manager' && code === 29700002 ? 'cancelled' : 'unknown';
-    action.error = error instanceof CertificateSetupError ? (error as CertificateSetupError).reason : 'HARMONY_CERTIFICATE_SYSTEM_UI_UNCONFIRMED';
+    action.error = error instanceof CertificateSetupError ? (error as CertificateSetupError).reason : operationError;
   }
   async exportFile(context: common.UIAbilityContext, request: CertificateSetupRequest, foreground: () => boolean): Promise<CertificateSetupRecord> {
     const action = await this.begin(request, 'export', foreground);
@@ -264,6 +269,7 @@ export class CertificateSetup {
       action.state = 'unsupported'; action.error = 'HARMONY_CERTIFICATE_FILE_PICKER_UNSUPPORTED';
       return this.finish(request, action);
     }
+    let exportError = 'HARMONY_CERTIFICATE_EXPORT_FILE_DIALOG_UNCONFIRMED';
     try {
       const document = new picker.DocumentViewPicker(context);
       const uris = await document.save({ newFileNames: ['Vilox Capture CA.crt'] });
@@ -278,6 +284,7 @@ export class CertificateSetup {
         });
         const body = pem(incomingDER(request));
         const bytes = utf8(body);
+        exportError = 'HARMONY_CERTIFICATE_EXPORT_FILE_WRITE_UNCONFIRMED';
         const file = fs.openSync(action.uri, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE);
         try {
           let offset = 0;
@@ -286,29 +293,65 @@ export class CertificateSetup {
             if (count <= 0) { fail('HARMONY_CERTIFICATE_EXPORT_SHORT_WRITE'); }
             offset += count;
           }
+          exportError = 'HARMONY_CERTIFICATE_EXPORT_FILE_SYNC_UNCONFIRMED';
           fs.fsyncSync(file.fd);
-        } finally { fs.closeSync(file); }
-        if (fs.readTextSync(action.uri) !== body) { fail('HARMONY_CERTIFICATE_EXPORT_READBACK_UNCONFIRMED'); }
+          exportError = 'HARMONY_CERTIFICATE_EXPORT_READBACK_UNCONFIRMED';
+          // Picker results are public URIs. Read through the same supported FD,
+          // including one extra byte to reject a longer, nonmatching file.
+          const actual = new Uint8Array(bytes.length + 1);
+          let read = 0;
+          while (read < actual.length) {
+            const chunk = new Uint8Array(actual.length - read);
+            if (fs.lseek(file.fd, read, fs.WhenceType.SEEK_SET) !== read) { fail('HARMONY_CERTIFICATE_EXPORT_READBACK_UNCONFIRMED'); }
+            const count = fs.readSync(file.fd, chunk.buffer, { offset: 0, length: chunk.length });
+            if (count === 0) { break; }
+            actual.set(chunk.subarray(0, count), read);
+            read += count;
+          }
+          if (read !== bytes.length || !sameBytes(actual.subarray(0, read), bytes)) { fail('HARMONY_CERTIFICATE_EXPORT_READBACK_UNCONFIRMED'); }
+        } finally {
+          try { fs.closeSync(file); }
+          catch (error) { exportError = 'HARMONY_CERTIFICATE_EXPORT_FILE_CLOSE_UNCONFIRMED'; throw error as Error; }
+        }
         action.state = 'saved'; action.fileSha256 = hashBytes(bytes);
       }
-    } catch (error) { this.uiError(action, error as Error); }
+    } catch (error) { this.uiError(action, error as Error, exportError); }
     // Persistence errors are not UI errors and never trigger a second finish.
     return this.finish(request, action);
   }
   async openManager(context: common.UIAbilityContext, request: CertificateSetupRequest, foreground: () => boolean): Promise<CertificateSetupRecord> {
+    // The direct CA dialog is documented for PC/2in1. Other device forms use
+    // the system file-install page, with a separately settled exact export.
+    const direct = deviceInfo.deviceType === '2in1';
+    if (!direct) {
+      let record = this.read(request.operationId);
+      if (!record.actions.some((action: CertificateUIAction): boolean => action.kind === 'export' && action.state === 'saved')) {
+        record = await this.exportFile(context, request, foreground);
+        if (!record.actions.some((action: CertificateUIAction): boolean => action.kind === 'export' && action.state === 'saved')) {
+          return record;
+        }
+      }
+    }
+    // begin rechecks foreground/current ownership after a file picker returns;
+    // an unconfirmed or cancelled export never opens another system page.
     const action = await this.begin(request, 'manager', foreground);
     if (!canIUse('SystemCapability.Security.CertificateManagerDialog')) {
       action.state = 'unsupported'; action.error = 'HARMONY_CERTIFICATE_SYSTEM_MANAGER_UNSUPPORTED';
       return this.finish(request, action);
     }
     try {
-      const uri = await certificateManagerDialog.openInstallCertificateDialog(context,
-        certificateManagerDialog.CertificateType.CA_CERT, certificateManagerDialog.CertificateScope.CURRENT_USER, incomingDER(request));
-      if (typeof uri !== 'string' || uri.length === 0) { fail('HARMONY_CERTIFICATE_INSTALL_URI_UNCONFIRMED'); }
-      // The returned installation URI does not replace an independent read of
-      // the exact certificate and its enabled state from the system store.
-      action.uri = uri; action.state = 'opened';
-    } catch (error) { this.uiError(action, error as Error); }
+      if (direct) {
+        const uri = await certificateManagerDialog.openInstallCertificateDialog(context,
+          certificateManagerDialog.CertificateType.CA_CERT, certificateManagerDialog.CertificateScope.CURRENT_USER, incomingDER(request));
+        if (typeof uri !== 'string' || uri.length === 0) { fail('HARMONY_CERTIFICATE_INSTALL_URI_UNCONFIRMED'); }
+        // The returned URI is not an independent read of the enabled root.
+        action.uri = uri;
+      } else {
+        await certificateManagerDialog.openCertificateManagerDialog(context,
+          certificateManagerDialog.CertificateDialogPageType.PAGE_INSTALL_CERTIFICATE);
+      }
+      action.state = 'opened';
+    } catch (error) { this.uiError(action, error as Error, 'HARMONY_CERTIFICATE_SYSTEM_UI_UNCONFIRMED'); }
     return this.finish(request, action);
   }
 }

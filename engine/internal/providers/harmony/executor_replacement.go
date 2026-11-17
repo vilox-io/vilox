@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"sort"
 	"strconv"
@@ -547,12 +548,22 @@ func (p *Provider) replacementFailure(ctx context.Context, s providers.ExecutorR
 	}
 	return result, nil
 }
-func (p *Provider) InspectExecutorRetirement(ctx context.Context, s providers.ExecutorReplacementScope) (providers.ExecutorRetirement, error) {
+func (p *Provider) InspectExecutorRetirement(ctx context.Context, s providers.ExecutorReplacementScope) (_ providers.ExecutorRetirement, resultErr error) {
+	stage := "device_identity"
+	defer func() {
+		if resultErr != nil {
+			// The operator still sees the original unknown transaction. Retain
+			// the specific read that could not settle it, without logging output.
+			slog.WarnContext(ctx, "Harmony executor retirement observation incomplete", "deviceId", s.Device.DeviceID,
+				"replacementId", s.ReplacementID, "stage", stage, "cause", resultErr.Error())
+		}
+	}()
 	if err := p.replacementScope(ctx, s, false); err != nil {
 		return providers.ExecutorRetirement{}, err
 	}
 	// A complete failed platform outcome remains that original outcome, even if
 	// a later observation changes. A missing file is never a missing-effect proof.
+	stage = "failure_receipt"
 	failed, err := p.readReplacementReceipt(ctx, s, "failed.json")
 	var failure providers.ExecutorRetirement
 	if err != nil || contracts.DecodeJSON(failed, &failure) != nil {
@@ -564,6 +575,7 @@ func (p *Provider) InspectExecutorRetirement(ctx context.Context, s providers.Ex
 		}
 		return failure, nil
 	}
+	stage = "stop_receipt"
 	stop, err := p.replacementCommand(ctx, s, "stop")
 	if err != nil {
 		return providers.ExecutorRetirement{}, err
@@ -572,6 +584,7 @@ func (p *Provider) InspectExecutorRetirement(ctx context.Context, s providers.Ex
 		evidence, _ := json.Marshal(stop)
 		return providers.ExecutorRetirement{Terminal: true, ErrorCode: "HARMONY_EXECUTOR_FORCE_STOP_FAILED", Evidence: evidence}, nil
 	}
+	stage = "original_source_receipt"
 	raw, err := p.readReplacementReceipt(ctx, s, "source.json")
 	var before harmonyReplacementSource
 	if err != nil || contracts.DecodeJSON(raw, &before) != nil {
@@ -580,6 +593,7 @@ func (p *Provider) InspectExecutorRetirement(ctx context.Context, s providers.Ex
 	if err = validateHarmonyReplacementSource(s, before, false); err != nil {
 		return providers.ExecutorRetirement{}, err
 	}
+	stage = "uninstall_receipt"
 	uninstall, err := p.replacementCommand(ctx, s, "uninstall")
 	if err != nil {
 		return providers.ExecutorRetirement{}, err
@@ -588,6 +602,7 @@ func (p *Provider) InspectExecutorRetirement(ctx context.Context, s providers.Ex
 		evidence, _ := json.Marshal(uninstall)
 		return providers.ExecutorRetirement{Terminal: true, ErrorCode: "HARMONY_EXECUTOR_UNINSTALL_FAILED", Evidence: evidence}, nil
 	}
+	stage = "current_source_inventory"
 	after, err := p.replacementSource(ctx, s)
 	if err != nil {
 		return providers.ExecutorRetirement{}, err
