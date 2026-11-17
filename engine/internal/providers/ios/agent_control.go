@@ -161,21 +161,26 @@ func (p *Provider) executeAgentControlTool(ctx context.Context, d contracts.Devi
 func (p *Provider) copyAgentControlFile(ctx context.Context, d contracts.Device, name string) ([]byte, error) {
 	return p.copyAgentPrivateFile(ctx, d, "appDataContainer", agentBundleID, agentControlContainer+"/"+name)
 }
-func (p *Provider) copyAgentPrivateFile(ctx context.Context, d contracts.Device, domain, identifier, path string) ([]byte, error) {
+func (p *Provider) copyAgentPrivateFile(ctx context.Context, d contracts.Device, domain, identifier, path string) (data []byte, readErr error) {
+	stage := "target_identity"
+	defer func() { readErr = agentControlReadFailure(stage, readErr) }()
 	udid, _, err := iosTarget(d)
 	if err != nil {
 		return nil, err
 	}
+	stage = "device_identity_before"
 	core, err := p.physicalCoreDevice(ctx, udid)
 	if err != nil {
 		return nil, err
 	}
+	stage = "local_material"
 	dir, err := os.MkdirTemp("", "vilox-agent-control-read-")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
 	dst := filepath.Join(dir, "response.json")
+	stage = "copy_from"
 	_, err = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"devicectl", "device", "copy", "from", "--device", udid, "--domain-type", domain, "--domain-identifier", identifier, "--source", path, "--destination", dst, "--json-output", "/dev/stdout", "--omit-deprecated-fields-in-json"}})
 	if err != nil {
 		var command *providers.CommandError
@@ -184,20 +189,27 @@ func (p *Provider) copyAgentPrivateFile(ctx context.Context, d contracts.Device,
 		}
 		return nil, err
 	}
-	data, err := os.ReadFile(dst)
+	stage = "local_file_read"
+	data, err = os.ReadFile(dst)
 	if err != nil {
 		return nil, err
 	}
 	if len(data) > 8<<20 {
 		return nil, errors.New("IOS_AGENT_CONTROL_RESPONSE_TOO_LARGE")
 	}
-	if after, e := p.physicalCoreDevice(ctx, udid); e != nil || after != core {
+	stage = "device_identity_after"
+	after, err := p.physicalCoreDevice(ctx, udid)
+	if err != nil {
+		return nil, err
+	}
+	if after != core {
 		return nil, errors.New("IOS_AGENT_CONTROL_DEVICE_CHANGED")
 	}
 	return data, nil
 }
-func (p *Provider) ReadIOSAgentControl(ctx context.Context, d contracts.Device, q contracts.IOSAgentControlRequest) (contracts.IOSAgentControlResponse, error) {
-	var response contracts.IOSAgentControlResponse
+func (p *Provider) ReadIOSAgentControl(ctx context.Context, d contracts.Device, q contracts.IOSAgentControlRequest) (response contracts.IOSAgentControlResponse, readErr error) {
+	stage := "output_response"
+	defer func() { readErr = agentControlReadFailure(stage, readErr) }()
 	locator := agentControlLocator(q.Bootstrap.ControlPreparationID, q.RequestID)
 	data, err := p.copyAgentControlFile(ctx, d, "out-"+locator+".json")
 	if err == nil && contracts.DecodeJSON(data, &response) != nil {
@@ -210,6 +222,7 @@ func (p *Provider) ReadIOSAgentControl(ctx context.Context, d contracts.Device, 
 		}
 		// The durable operation owns the exact final response. Reading it is the
 		// publication-loss path; no URL wake or native mutation is redispatched.
+		stage = "original_operation"
 		data, err = p.copyAgentControlFile(ctx, d, "op-"+locator+".json")
 		if err != nil {
 			return response, err
@@ -229,6 +242,7 @@ func (p *Provider) ReadIOSAgentControl(ctx context.Context, d contracts.Device, 
 		if operation.Response != nil {
 			response = *operation.Response
 		} else if q.Method == "close" {
+			stage = "original_owner"
 			data, err = p.copyAgentControlFile(ctx, d, "owner.json")
 			if err != nil {
 				return response, err
@@ -250,6 +264,7 @@ func (p *Provider) ReadIOSAgentControl(ctx context.Context, d contracts.Device, 
 			return response, &providers.IOSAgentControlResponsePending{}
 		}
 	}
+	stage = "response_identity"
 	if contracts.Validate("IOSAgentControlResponse", response) != nil || response.ControlPreparationID != q.Bootstrap.ControlPreparationID || response.DeviceID != d.DeviceID || response.BootstrapSHA256 != q.BootstrapSHA256 || response.RequestID != q.RequestID || response.Nonce != q.Nonce || response.PayloadSHA256 != q.PayloadSHA256 || !reflect.DeepEqual(response.SourceIdentity.Delivery, q.Bootstrap.Delivery) || response.SourceIdentity.AppGroupID != agentAppGroup {
 		return response, errors.New("IOS_AGENT_CONTROL_RESPONSE_IDENTITY_CHANGED")
 	}

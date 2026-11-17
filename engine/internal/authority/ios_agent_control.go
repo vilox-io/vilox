@@ -24,10 +24,11 @@ type iosAgentClosingKey struct{}
 
 type iosAgentOwner struct{ PreparationID, SessionID, WorkspaceID string }
 type iosAgentOperation struct {
-	Request   contracts.IOSAgentControlRequest   `json:"request"`
-	Response  *contracts.IOSAgentControlResponse `json:"response,omitempty"`
-	ReturnApp string                             `json:"returnApp"`
-	HoldID    string                             `json:"holdId"`
+	Request    contracts.IOSAgentControlRequest   `json:"request"`
+	Response   *contracts.IOSAgentControlResponse `json:"response,omitempty"`
+	ReturnApp  string                             `json:"returnApp"`
+	HoldID     string                             `json:"holdId"`
+	ReadbackID string                             `json:"readbackId,omitempty"`
 }
 type iosAgentTool struct {
 	Binding    appsource.Binding `json:"binding"`
@@ -200,11 +201,13 @@ func (a *Authority) PrepareIOSAgentControl(ctx context.Context, workspace, sessi
 		if e != nil {
 			return nil, e
 		}
+		// The shared response reader validated the hello interface schema before
+		// persisting its independent readback and original operation response.
 		var hello struct {
 			NetworkInterfaces contracts.NativeNetworkInterfaces `json:"networkInterfaces"`
 		}
-		if contracts.DecodeJSON([]byte(response.ResultJson), &hello) != nil || contracts.Validate("NativeNetworkInterfaces", hello.NetworkInterfaces) != nil {
-			return nil, errors.New("IOS_AGENT_CONTROL_INTERFACE_FACTS_INVALID")
+		if e = contracts.DecodeJSON([]byte(response.ResultJson), &hello); e != nil {
+			return nil, e
 		}
 		binding := contracts.IOSAgentControlBinding{ControlPreparationID: r.PreparationID, DeviceID: device, WorkspaceID: workspace, NetworkSessionID: session, EngineIdentity: r.StudioInstance, BootstrapSHA256: response.BootstrapSHA256, AgentIncarnationID: response.AgentIncarnationID, SourceIdentity: response.SourceIdentity, State: "ready", ObservedAt: response.ObservedAt}
 		return map[string]any{"iosAgentControl": binding, "iosPacketTunnelSourceIdentity": response.SourceIdentity, "iosAgentNetworkInterfaces": hello.NetworkInterfaces, "iosAgentHelloRequestId": response.RequestID}, nil
@@ -260,6 +263,11 @@ func (a *Authority) agentPreparationStep(ctx context.Context, r contracts.Prepar
 	var failure *lifecycle.StepFailure
 	if effectErr != nil {
 		failure = &lifecycle.StepFailure{Code: "IOS_AGENT_CONTROL_PREPARATION_UNCONFIRMED"}
+		var readFailure *iosAgentResponseReadError
+		if errors.As(effectErr, &readFailure) {
+			failure.Code = "IOS_AGENT_CONTROL_RESPONSE_READ_FAILED"
+			r.BindingProof["iosAgentControlReadbackId"] = readFailure.readbackID
+		}
 	}
 	r, err = lifecycle.Receipt(r, index, nil, contracts.Device{}, binding, failure, store.Now())
 	if err == nil {
@@ -588,10 +596,9 @@ func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.Preparatio
 			return zero, err
 		}
 	}
-	provider := a.providers["ios"].(providers.IOSAgentControlProvider)
 	var response contracts.IOSAgentControlResponse
 	for {
-		response, err = provider.ReadIOSAgentControl(ctx, d, operation.Request)
+		response, err = a.readAgentControlResponse(ctx, r, d, operationID, &operation)
 		if err != nil {
 			var pending *providers.IOSAgentControlResponsePending
 			if !errors.As(err, &pending) {
@@ -608,10 +615,6 @@ func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.Preparatio
 			return response, errors.Join(ctx.Err(), err, errors.New("IOS_AGENT_CONTROL_RESPONSE_UNCONFIRMED"))
 		case <-time.After(250 * time.Millisecond):
 		}
-	}
-	operation.Response = &response
-	if err = a.Store.Put(context.WithoutCancel(ctx), "ios_agent_control_operation", operationID, r.WorkspaceID, operation); err != nil {
-		return response, err
 	}
 	if response.State != "completed" || !response.Quiescent {
 		return response, errors.New("IOS_AGENT_CONTROL_ORIGINAL_OPERATION_UNCONFIRMED")
@@ -797,8 +800,13 @@ func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contr
 		return r, err
 	}
 	unstarted := d.IosAgentControl.ControlPreparationID != r.PreparationID
+	var bootstrap *contracts.IOSAgentControlBootstrap
 	if unstarted && !neverDispatched {
-		return r, errors.New("IOS_AGENT_CONTROL_PREPARATION_UNCONFIRMED")
+		original, err := a.reconcileIOSAgentBootstrap(ctx, r, d)
+		if err != nil {
+			return r, err
+		}
+		bootstrap = &original
 	}
 
 	// No capture/configuration resource is released based on a control receipt.
@@ -817,10 +825,18 @@ func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contr
 		}
 	}
 	controlProof := "ios-agent-control-not-dispatched:" + r.PreparationID + ":" + digest.Hash([]byte(strings.Join(closedTools, "\n")))
-	if !unstarted {
-		var closed map[string]any
-		if err = a.IOSAgentControlCall(ctx, d, "close", map[string]any{}, &closed); err != nil {
-			return r, err
+	if !unstarted || bootstrap != nil {
+		if bootstrap != nil {
+			// The original hello is now independently settled. Close using its
+			// exact bootstrap without publishing an input/network-ready binding.
+			if _, err = a.agentMailboxCall(ctx, r, *bootstrap, "close", map[string]any{}, ""); err != nil {
+				return r, err
+			}
+		} else {
+			var closed map[string]any
+			if err = a.IOSAgentControlCall(ctx, d, "close", map[string]any{}, &closed); err != nil {
+				return r, err
+			}
 		}
 		operationID := "agent_request_" + digest.Hash([]byte(r.PreparationID+":close:"))
 		var operation iosAgentOperation
@@ -955,12 +971,11 @@ func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contr
 }
 
 func (a *Authority) refreshAgentOriginal(ctx context.Context, r contracts.PreparationRecord, id string, operation iosAgentOperation) (contracts.IOSAgentControlResponse, error) {
-	provider := a.providers["ios"].(providers.IOSAgentControlProvider)
 	d, err := a.Device(ctx, r.DeviceID)
 	if err != nil {
 		return contracts.IOSAgentControlResponse{}, err
 	}
-	response, err := provider.ReadIOSAgentControl(ctx, d, operation.Request)
+	response, err := a.readAgentControlResponse(ctx, r, d, id, &operation)
 	if err != nil {
 		return response, err
 	}
@@ -1007,10 +1022,6 @@ func (a *Authority) refreshAgentOriginal(ctx context.Context, r contracts.Prepar
 		if err = a.agentToolCall(ctx, r, operation.Request.Bootstrap.PrincipalID, "return", providers.AppRequest{Action: "ios-agent-control", AppID: operation.ReturnApp, IOSAgentControl: &providers.IOSAgentControlTool{Stage: "return", ControlPreparationID: r.PreparationID, RequestID: id}}); err != nil {
 			return response, err
 		}
-	}
-	operation.Response = &response
-	if err = a.Store.Put(ctx, "ios_agent_control_operation", id, r.WorkspaceID, operation); err != nil {
-		return response, err
 	}
 	return response, a.settleAgentControlHold(ctx, r, h, temporary, true)
 }

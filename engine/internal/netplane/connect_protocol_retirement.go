@@ -73,6 +73,24 @@ type connectProtocolInputFacts struct {
 	SourceCloseError        string `json:"sourceCloseError"`
 }
 
+// A child's raw read failures belong to that child. The parent's independent
+// Hijack interruption cannot explain this input reader, even when both errors
+// have the same diagnostic text on the same physical socket.
+func verifyRetiredConnectReadErrors(p *retiredProtocolInputFacts) bool {
+	c := p.Connect
+	if !hasRetiredReadInterrupts(p) {
+		return true
+	}
+	_, childErrors := retiredReadInterruptErrorText(c.Child)
+	if c.Input.ReadError != childErrors {
+		return false
+	}
+	if c.Child.ReadEnd == "http1_background_abort" && (!c.Input.ReadEOF || !c.Input.ReadEOFBeforeLocalClose) {
+		return false
+	}
+	return true
+}
+
 // The existing request-prefix owner retains the exact bytes read by net/http.
 // Hijack has joined its background reader. Parse only the header side of the
 // actual handoff, leaving every buffered tunnel byte for the child reader.
