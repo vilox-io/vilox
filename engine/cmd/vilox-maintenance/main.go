@@ -93,20 +93,33 @@ func run() error {
 	applyPath := flag.String("apply", "", "existing reviewed plan path; execute exact plan")
 	receipt := flag.String("receipt", "", "new result receipt path, required for apply")
 	discardSource := flag.Bool("discard-network-binding-source", false, "discard exactly one reviewed invalid source association; preserve all other state")
-	discardWorkspace := flag.String("workspace", "", "exact source-discard workspace ID")
+	resetIOSAgent := flag.Bool("reset-ios-agent-admission", false, "revoke one reviewed packet-capture admission after recorded Agent/Runner uninstalls; preserve all closure obligations")
+	resetDevice := flag.String("device", "", "exact iOS Agent admission owner device ID")
+	resetAgentOperation := flag.String("agent-uninstall-operation", "", "exact settled Agent uninstall operation ID")
+	resetRunnerOperation := flag.String("runner-uninstall-operation", "", "exact settled Runner uninstall operation ID")
+	discardWorkspace := flag.String("workspace", "", "exact admission-reset/source-discard workspace ID")
 	discardID := flag.String("document-id", "", "exact network_binding_source document ID")
-	discardRevision := flag.Int64("revision", 0, "exact source-discard storage revision")
-	discardSHA256 := flag.String("body-sha256", "", "exact source-discard body SHA-256")
+	discardRevision := flag.Int64("revision", 0, "exact admission-reset/source-discard storage revision")
+	discardSHA256 := flag.String("body-sha256", "", "exact admission-reset/source-discard body SHA-256")
 	flag.Parse()
 	if flag.NArg() != 0 || (*planPath == "") == (*applyPath == "") {
 		return errors.New("choose --plan or --apply, with --state and --runtime; apply also requires --receipt")
 	}
 	discardTarget := store.OfflineTransportDiscardTarget{WorkspaceID: *discardWorkspace, DocumentID: *discardID, Revision: *discardRevision, BodySHA256: *discardSHA256}
-	if !*discardSource && (*discardWorkspace != "" || *discardID != "" || *discardRevision != 0 || *discardSHA256 != "") {
-		return errors.New("source-discard target flags require --discard-network-binding-source")
+	if *discardSource && *resetIOSAgent {
+		return errors.New("choose exactly one maintenance operation")
+	}
+	if !*discardSource && !*resetIOSAgent && (*discardWorkspace != "" || *discardID != "" || *discardRevision != 0 || *discardSHA256 != "") {
+		return errors.New("target flags require --discard-network-binding-source or --reset-ios-agent-admission")
 	}
 	if *discardSource && (*discardWorkspace == "" || *discardID == "" || *discardRevision < 1 || *discardSHA256 == "") {
 		return errors.New("source discard requires exact --workspace, --document-id, --revision and --body-sha256")
+	}
+	if !*resetIOSAgent && (*resetDevice != "" || *resetAgentOperation != "" || *resetRunnerOperation != "") {
+		return errors.New("Agent reset target flags require --reset-ios-agent-admission")
+	}
+	if *resetIOSAgent && (*resetDevice == "" || *discardWorkspace == "" || *discardRevision < 1 || *discardSHA256 == "" || *resetAgentOperation == "" || *resetRunnerOperation == "" || *discardID != "") {
+		return errors.New("Agent reset requires exact --device, --workspace, --revision, --body-sha256, --agent-uninstall-operation and --runner-uninstall-operation; no --document-id")
 	}
 	root, err := canonical(*state)
 	if err != nil {
@@ -162,6 +175,10 @@ func run() error {
 	}
 	if *discardSource {
 		return runTransportDiscard(ctx, root, runtimeRoot, stopped, instanceRaw, discardTarget, *planPath, *applyPath, *receipt)
+	}
+	if *resetIOSAgent {
+		target := store.OfflineIOSAgentResetTarget{DeviceID: *resetDevice, WorkspaceID: *discardWorkspace, Revision: *discardRevision, BodySHA256: *discardSHA256, AgentOperationID: *resetAgentOperation, RunnerOperationID: *resetRunnerOperation}
+		return runIOSAgentReset(ctx, root, runtimeRoot, stopped, instanceRaw, target, *planPath, *applyPath, *receipt)
 	}
 	inventory, err := store.OfflineCleanupInventory(ctx, root, probeIdentity)
 	if err != nil {

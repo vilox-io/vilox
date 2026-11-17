@@ -2966,39 +2966,11 @@
       "boundary": "Original six-hour deadline elapsed; user subsequently explicitly resumed completion. This receipt records later completion rather than backdating acceptance."
     },
     "currentEngineCliCandidate": {
-      "runtimeId": "runtime_34365e752b1372e959d584afeac68c5c",
-      "storeId": "store_b530fa308d94b2ea08d714c137c29ffd",
-      "stateRoot": "/Users/aeatho/Library/Application Support/dev.vilox.studio",
-      "socket": "/tmp/dev.vilox.runtime-503/60b058016dcaffec.sock",
-      "operatorSocket": "/tmp/dev.vilox.runtime-503/60b058016dcaffec.sock.operator",
-      "pid": 53006,
-      "startedAt": "2026-11-17T04:30:41.916563Z",
-      "protocolVersion": "2.0.0",
-      "schemaHash": "c64fd796c1ad79227afc742bf28fa0bbf7a6e1e37b506be2fc43a5e66951d6f6",
-      "payloadId": "install_89ade27a3c88c27d5e6102f93c1542ee",
+      "runtimeId": "runtime_1c136318ce868c1f70a8c1a8b6c5ff2e",
+      "pid": 86429,
+      "payloadId": "install_9a8b367e6fe7bc74dc97bd9a976bb39e",
       "phase": "ready",
-      "webURL": "http://127.0.0.1:54243",
-      "buildId": "77ac3a748426407890f76011a65b9433",
-      "sourceTreeSha256": "3946e675aaebb1ce916c8785c6fc205a77d57bb2bea34d63f3d08f5c8d8f22b3",
-      "sourceFiles": 2363,
-      "packagedAndroidAgentVersionCode": 108,
-      "vivoInstalledVersionProven": false,
-      "MacCaptureBundleVersion": "5000.0.18",
-      "MacOSActivated": true,
-      "MacAwaitingUserApproval": false,
-      "Mac18BytesIdenticalToG58": true,
-      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G59-current-signed/runtime/build-receipt.json",
-      "productInstallReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G59-parent-review/product-install.result.json",
-      "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G59-parent-review/engine-start.stdout.json",
-      "parentCandidateReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G59-parent-review/parent-candidate-review.json",
-      "sourceParentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G59-parent-review/source-parent-review.json",
-      "installedCLIVersionReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G59-parent-review/installed-cli-version.json",
-      "studio": {
-        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G59-current-signed/studio/build-receipt.json",
-        "installedReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G59-parent-review/product-install.result.json",
-        "extensionActivationReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G59-parent-review/mac18-activation-status.json"
-      },
-      "boundary": "当前G59已父审正式安装启动：build77ac3a748426407890f76011a65b9433/source3946e675aaebb1ce916c8785c6fc205a77d57bb2bea34d63f3d08f5c8d8f22b3（2363files）/runtime_34365e752b1372e959d584afeac68c5c，PID53006，payload install_89ade27a3c88c27d5e6102f93c1542ee；Mac18同组件enabled/noapproval，APK108仅交付未更新Vivo。本地源码提交072ae2971e4ca04813507b7f8a8abe639ecd1137。"
+      "schemaHash": "c64fd796c1ad79227afc742bf28fa0bbf7a6e1e37b506be2fc43a5e66951d6f6"
     },
     "previousScopeBeforeR16": [
       "验收范围仍为六端连接、执行、抓包、Mock、USB与无线及原产品37项、完整Lab和B站业务；网络8项不替代全部。",
@@ -3134,8 +3106,8 @@
     }
   },
   "currentAcceptance": {
-    "state": "unified_repairs_installed_mac20_enabled_vivo_visual_unverified_ios_startup_blocked",
-    "updatedAt": "2026-11-17T09:50:38.487031+00:00",
+    "state": "current_repairs_installed_vivo_original_first_pass_iphone_reset_applied_current_bootstrap_pending",
+    "updatedAt": "2026-11-17T11:38:34.412695+00:00",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,
     "currentNonphysicalDeliveryAccepted": false,
@@ -3265,7 +3237,7 @@
     },
     "auditRoot": ".checks/lab-closeout",
     "acceptanceScope": "统一修复已本地提交d5a43bb并完成签名生产构建f50db948；旧Mac19配置经用户明确授权移除，扩展正常停用，原source以独立退出证明退役，原loss不改写。正式stop/install/start已成功，当前payload install_02ce30aca78805c598d488f6fab30a3f，Mac20系统注册enabled且无待审批。iOS模拟器旧执行会话经正式reset释放原hold并建立新会话。vivo原108 run_de54f35cad1d1fb9e5d707c16c7a5ca3完整执行：21checks pass、2原广告标视觉项unverified、19inputs settled_ok、6必需cleanup closed、network.close true；不计业务通过。iOS原三例首例卡在启动skip native tap，已停止后续派发，原输入不重放，结果待收尾。iPhone已检测到USB、Agent安装成功，本次XCTest在启用UI自动化时超时；失败preparation已正常关闭且原诊断归档。鸿蒙真机两条账号网络补跑2/2通过。六端、无线、原70和最终全量及整体仍未完成；新typed journal-loss路径尚无当前故障注入运行证据。",
-    "wholeProductClaimBoundary": "统一修复已本地提交d5a43bb并完成签名生产构建f50db948；旧Mac19配置经用户明确授权移除，扩展正常停用，原source以独立退出证明退役，原loss不改写。正式stop/install/start已成功，当前payload install_02ce30aca78805c598d488f6fab30a3f，Mac20系统注册enabled且无待审批。iOS模拟器旧执行会话经正式reset释放原hold并建立新会话。vivo原108 run_de54f35cad1d1fb9e5d707c16c7a5ca3完整执行：21checks pass、2原广告标视觉项unverified、19inputs settled_ok、6必需cleanup closed、network.close true；不计业务通过。iOS原三例首例卡在启动skip native tap，已停止后续派发，原输入不重放，结果待收尾。iPhone已检测到USB、Agent安装成功，本次XCTest在启用UI自动化时超时；失败preparation已正常关闭且原诊断归档。鸿蒙真机两条账号网络补跑2/2通过。六端、无线、原70和最终全量及整体仍未完成；新typed journal-loss路径尚无当前故障注入运行证据。",
+    "wholeProductClaimBoundary": "当前签名生产构建5254fea已正式安装；Mac20组件复用，无新扩展审批。用户授权的iPhone Agent及Runner卸载/重装已完成，正式offline维护仅撤销精确旧packet owner admission，原capture/lease/route/closure及unknown不改；新接入已越过旧owner，当前卡在新Agent hello读回，不能计VPN/HTTPS通过。Native H2预连接计时修复经父审：vivo原first用例三阶段31检查、10原生输入、9必需cleanup全部通过；iOS原startup已过，新定向仍被独立CONNECT terminal wire证明阻断。旧失败不改写。六端最终全量、无线及原70业务整体仍未完成。",
     "latestInstalledCandidate": {
       "runtimeId": "runtime_11aba4cacc2abed2a6a066e6be947df6",
       "storeId": "store_b530fa308d94b2ea08d714c137c29ffd",
@@ -14893,7 +14865,85 @@
         "actionAndCollectPlansUnchanged": true,
         "originalNativeDiagnostic": "ev_7e3d55ba72a1010db284d9feb23add4e"
       }
+    },
+    "latestInstalledDelivery": {
+      "buildId": "5254fea6499045cd99d5b2f4a37feb45",
+      "sourceTreeSha256": "f471355bcddba5cfc79d5c1ffa5bb5e4379db6eb73f0f06e2f8874432c3718b3",
+      "runtimeId": "runtime_1c136318ce868c1f70a8c1a8b6c5ff2e",
+      "payloadId": "install_9a8b367e6fe7bc74dc97bd9a976bb39e",
+      "parentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/probe-candidate-parent-review.json",
+      "macComponent": "5000.0.20 reused",
+      "wholeGoalAccepted": false
+    },
+    "latestIphoneReset": {
+      "authorized": true,
+      "agentUninstall": "app_d61b3dfa17a3b11881b43c5c5bde9fc7",
+      "runnerUninstall": "app_464b08cf4b9a555990b762c0dc58dfc8",
+      "uninstallState": "settled_ok",
+      "reinstalled": true,
+      "resetReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/iphone-reset-admission-apply.json.completed.json",
+      "ownerReadback": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/iphone-reset-admission-readback.json",
+      "originalUnknownStopPreserved": true,
+      "configurationRestoreProven": false,
+      "newAgentControlPreparationId": "prepare_861de66b5a376ebd8e9822964a0a202c",
+      "newAgentControlState": "hello_response_unconfirmed",
+      "newNetworkSessionId": "net_1cb5fe5422f20517d2a9fb1262a3caa4",
+      "vpnAccepted": false
+    },
+    "latestTargetedResults": {
+      "vivoOriginalFirst": {
+        "runId": "run_4b5e78818c98c9f3bb3555f22d5edd3c",
+        "verdict": [
+          {
+            "exitCode": 0,
+            "flags": [],
+            "headline": "pass",
+            "reasons": []
+          }
+        ],
+        "checks": {
+          "pass": 31
+        },
+        "nativeSettlements": {
+          "settled_ok": 10
+        },
+        "requiredClosureStates": {
+          "closed": 9
+        },
+        "allClosureStates": {
+          "closed": 9
+        },
+        "evidenceIssues": []
+      },
+      "iosSimulatorStartup": {
+        "runId": "run_ddcd49d5b91e33663cec4bedf9c0c537",
+        "verdict": [
+          {
+            "exitCode": 2,
+            "flags": [],
+            "headline": "undetermined",
+            "reasons": [
+              "author_execution_not_completed"
+            ]
+          }
+        ],
+        "checks": {
+          "not_run": 34,
+          "pass": 3
+        },
+        "nativeSettlements": {
+          "settled_ok": 2
+        },
+        "requiredClosureStates": {
+          "closed": 8
+        },
+        "allClosureStates": {
+          "closed": 8
+        },
+        "evidenceIssues": []
+      },
+      "iosCurrentFailure": "NETWORK_RECORDING_TERMINAL_WIRE_UNCONFIRMED; original startup resolved; current CONNECT request-domain proof under review"
     }
   },
-  "updatedAt": "2026-11-17T10:33:01.592314+00:00"
+  "updatedAt": "2026-11-17T11:38:34.412695+00:00"
 }
