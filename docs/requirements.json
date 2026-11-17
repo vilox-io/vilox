@@ -3247,20 +3247,20 @@
     "acceptanceScope": "鸿蒙模拟器此前 Lab HTTPS/Mock 和账号网络定向 3/3；Android 此前补跑 B 站 19 格通过，仍有卡片状态、描述和相邻卡渲染需要证据。iOS 原搜索第一、二段录制、读回和 Mock 已通过；第三段开始 1482 个来源核验完成，停止核验 1679 个来源并写入边界，但原生拒绝释放。最新报告为 26 检查通过、1 项画面未核验、10 项未执行。六端最终回归、无线和原 70 格尚未验完；本轮未操作真机。",
     "wholeProductClaimBoundary": "iOS 原搜索第三段仍未通过。证据证明原零字节 EOF 可在不扩张请求边界时正常完成发送半关闭；另一个连接在封存后读到 108 个新字节，并以响应写入错误关闭，不能将未交付字节记为完整请求或成功。Android、鸿蒙既有通过仍对应各自运行。全量模拟器回归、真机与无线、B 站原 70 格仍待完成。",
     "latestInstalledCandidate": {
-      "buildId": "d20adedd833843588f83a7477c233f31",
-      "runtimeId": "runtime_53e0af73be57c22589b77ef99c0a2056",
-      "pid": 78116,
-      "payloadId": "install_0a50482627c90109a064b80ab003ccd0",
+      "runtimeId": "runtime_7ed30386e3ef70d0f2fbe0b7bbae549c",
+      "pid": 10158,
+      "payloadId": "install_f37c0a0831a18cb245f3a0c466a7fdf9",
       "phase": "ready",
-      "startedAt": "2026-11-17T23:24:35.372043Z",
+      "startedAt": "2026-11-17T23:44:12.652139Z",
       "protocolVersion": "2.0.0",
       "schemaHash": "c64fd796c1ad79227afc742bf28fa0bbf7a6e1e37b506be2fc43a5e66951d6f6",
-      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-rejected-release-build/ready-runtime.json",
-      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-rejected-release-runtime/build-receipt.json",
+      "buildId": "1e69a211fe454a0fab0edb1c0a209535",
+      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-journal-metadata-build/ready-runtime.json",
+      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-journal-metadata-runtime-final/build-receipt.json",
       "studio": {
-        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-rejected-release-studio/build-receipt.json"
+        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-journal-metadata-studio/build-receipt.json"
       },
-      "boundary": "当前 Engine 正式安装并运行，复用已启用的 Mac 抓包扩展 5000.0.22。实际验证了录制期间原零字节 EOF 的正常半关闭，并以原操作及日志将第三段拒绝释放结算为已知失败。该结算不代表第三段录制通过。"
+      "boundary": "当前 Engine 正式安装并运行，继续复用 Mac 抓包扩展 5000.0.22。证据发布对无需转义的 ASCII 元数据按实际字符串长度计费，128 MiB 上限保持不变。已实测导入原抓包全部 225948 条日志并关闭抓包源、路由和设备占用。原第三段录制仍未通过。"
     },
     "runtimeFactsReadFromSavedReceiptsOnly": true,
     "workflowAcceptance": {
@@ -15726,6 +15726,14 @@
         "queryPlan": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-initial-chunk-index-build/live-query-plan.json",
         "verified": "维持原 5 秒持有期限。第三段开始的 1469 条来源全部核验完毕，前缀处理为 713ms；证据输出时仍持有 33640169 字节的已核验页面配额，原错误 NETWORK_RECORDING_PREFIX_MEMORY_BUDGET。报告为 25 检查通过、2 项画面未核验、10 项未执行；8 输入已结算且 5 资源和实际抓包均关闭。"
       },
+      "recordingJournalMetadataBudget": {
+        "installedBuild": "1e69a211fe454a0fab0edb1c0a209535",
+        "measurement": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-journal-metadata-build/cursor-metadata-budget.json",
+        "previousCapacityFailure": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-request-half-close-ios-original-one/drained-original-continuation-run.cancel.error.json",
+        "change": "将无需 JSON/HTML 转义的 ASCII 字段和值按实际长度计费，保留对象开销、其他字符串最坏计费及总上限。对原 22,189,617 字节索引，预算由 132,093,812 降到 35,092,422 字节。",
+        "closureReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-request-half-close-ios-original-one/parent-metadata-budget-original-closure.json",
+        "acceptance": "已构建并安装；原清理跨过此前 187752 的停点，225948/225948 条日志导入并获原生确认，无日志丢失。原抓包源和路由已关闭、设备占用已释放、会话已结束。"
+      },
       "recordingOriginalHalfCloseAndRejectedRelease": {
         "installedBuild": "d20adedd833843588f83a7477c233f31",
         "iosRun": "run_e668400c04373a447bd02e68bb3da926",
@@ -15741,7 +15749,7 @@
           "settled_ok": 10
         },
         "verified": "第二段停止：同一个原生读观察为零字节 EOF，关联原 finalMessage 发出与完成，随后取得正向释放。第三段开始 1482/1482；第三段停止 1679/1679 且主机边界已写入，但未获原生接受。同一原释放经日志结算为 known_failed，无重发。",
-        "remaining": "第三段封存后跨 epoch 的 108 字节未交付，响应写入返回 NEAppProxyFlowErrorDomain 1。原始失败仍为未通过。抓包已停止接收新流量；清理已导入 187752/225948 条日志，未发现日志丢失，随后被 EVIDENCE_PUBLISH_CAPACITY 拒绝。绑定已封存，抓包和设备占用尚未关闭。"
+        "remaining": "第三段封存后跨 epoch 的 108 字节未交付，响应写入返回 NEAppProxyFlowErrorDomain 1。原始失败仍为未通过。抓包已停止接收新流量；清理已导入 187752/225948 条日志，未发现日志丢失，随后被 EVIDENCE_PUBLISH_CAPACITY 拒绝。后续计费修复和原资源关闭读回见 recordingJournalMetadataBudget；不重放录制或改写封存报告。"
       },
       "recordingProofScratchRuntime": {
         "installedBuild": "bb43a695ff6d4cd7bad31ac2cb1dd0d8",
