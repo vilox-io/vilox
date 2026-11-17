@@ -19,6 +19,7 @@ import (
 type opaqueCapture struct {
 	t        *transparentIngress
 	identity store.NetworkTransportIdentity
+	initial  *store.NetworkTransportEvidenceRecord
 }
 
 type opaqueChunkMetadata struct {
@@ -141,10 +142,14 @@ func (r *opaqueCaptureReader) flush() {
 		StreamLayer: metadata.StreamLayer, Direction: metadata.Direction, Sequence: metadata.Sequence, Offset: metadata.Offset,
 		Size: metadata.Size, PayloadHash: metadata.PayloadHash, MetadataHash: digest.Hash(raw), PreviousHash: metadata.PreviousHash,
 		RequestDomainExclusion: metadata.RequestDomainExclusion}
-	if err := c.publish(record, store.NetworkTransportChunkEvent,
-		[]evidence.StageWrite{{Kind: "network_transport_bytes", Body: r.body.Bytes()}, {Kind: "network_transport_chunk", Body: raw}}); err != nil {
+	committed, err := c.publish(record, store.NetworkTransportChunkEvent,
+		[]evidence.StageWrite{{Kind: "network_transport_bytes", Body: r.body.Bytes()}, {Kind: "network_transport_chunk", Body: raw}})
+	if err != nil {
 		r.facts.CaptureError = "transport_evidence_publication_failed"
 		return
+	}
+	if metadata.Direction == "device_to_upstream" && metadata.Sequence == 1 {
+		c.initial = &committed
 	}
 	r.facts.CommittedBytes += metadata.Size
 	r.facts.ChunkCount++
@@ -163,7 +168,7 @@ func (r *opaqueCaptureReader) finish(written int64, copyErr error) opaqueDirecti
 	return r.facts
 }
 
-func (c *opaqueCapture) publish(record store.NetworkTransportEvidenceRecord, kind string, writes []evidence.StageWrite) error {
+func (c *opaqueCapture) publish(record store.NetworkTransportEvidenceRecord, kind string, writes []evidence.StageWrite) (store.NetworkTransportEvidenceRecord, error) {
 	// Stop closes sockets but does not discard already observed bytes. Accepted
 	// evidence retains the publisher's normal real-commit/drain semantics.
 	_, release, err := c.t.n.Evidence.PutStagePinned(context.Background(), c.identity.WorkspaceID, writes,
@@ -197,28 +202,36 @@ func (c *opaqueCapture) publish(record store.NetworkTransportEvidenceRecord, kin
 		// retention's revision; a permanent in-memory pin is unnecessary.
 		release()
 	}
-	return err
+	return record, err
+}
+
+type opaqueRetirementMetadata struct {
+	store.NetworkTransportIdentity
+	Version             int                  `json:"version"`
+	OriginalDestination string               `json:"originalDestination,omitempty"`
+	ApplicationEndpoint string               `json:"applicationEndpoint,omitempty"`
+	StreamLayer         string               `json:"streamLayer"`
+	TLSApplication      *opaqueTLSLayer      `json:"tlsApplication,omitempty"`
+	At                  string               `json:"at"`
+	DeviceToUpstream    opaqueDirectionFacts `json:"deviceToUpstream"`
+	UpstreamToDevice    opaqueDirectionFacts `json:"upstreamToDevice"`
+	Cancelled           bool                 `json:"cancelled"`
+	ProtocolDecoded     bool                 `json:"protocolDecoded"`
+	RelayTerminal       string               `json:"relayTerminal,omitempty"`
 }
 
 func (c *opaqueCapture) retire(outbound, inbound opaqueDirectionFacts, terminal string) {
-	metadata := struct {
-		store.NetworkTransportIdentity
-		Version             int                  `json:"version"`
-		OriginalDestination string               `json:"originalDestination,omitempty"`
-		ApplicationEndpoint string               `json:"applicationEndpoint,omitempty"`
-		StreamLayer         string               `json:"streamLayer"`
-		TLSApplication      *opaqueTLSLayer      `json:"tlsApplication,omitempty"`
-		At                  string               `json:"at"`
-		DeviceToUpstream    opaqueDirectionFacts `json:"deviceToUpstream"`
-		UpstreamToDevice    opaqueDirectionFacts `json:"upstreamToDevice"`
-		Cancelled           bool                 `json:"cancelled"`
-		ProtocolDecoded     bool                 `json:"protocolDecoded"`
-		RelayTerminal       string               `json:"relayTerminal,omitempty"`
-	}{c.identity, 1, c.t.originalDestination(), c.t.applicationEndpoint, c.t.opaqueLayer, c.t.opaqueTLS, store.Now(), outbound, inbound, c.t.ctx.Err() != nil, false, terminal}
+	metadata := opaqueRetirementMetadata{c.identity, 1, c.t.originalDestination(), c.t.applicationEndpoint, c.t.opaqueLayer, c.t.opaqueTLS, store.Now(), outbound, inbound, c.t.ctx.Err() != nil, false, terminal}
 	raw, err := json.Marshal(metadata)
 	if err == nil {
-		err = c.publish(store.NetworkTransportEvidenceRecord{NetworkTransportIdentity: c.identity, Kind: "retirement", StreamLayer: c.t.opaqueLayer, MetadataHash: digest.Hash(raw)},
+		var committed store.NetworkTransportEvidenceRecord
+		committed, err = c.publish(store.NetworkTransportEvidenceRecord{NetworkTransportIdentity: c.identity, Kind: "retirement", StreamLayer: c.t.opaqueLayer, MetadataHash: digest.Hash(raw)},
 			store.NetworkTransportRetiredEvent, []evidence.StageWrite{{Kind: "network_transport_retirement", Body: raw}})
+		if err == nil && c.initial != nil && outbound.CaptureError == "" && inbound.CaptureError == "" {
+			c.t.mu.Lock()
+			c.t.opaqueArchive = &opaqueRetirementArchive{Initial: *c.initial, Retirement: committed}
+			c.t.mu.Unlock()
+		}
 	}
 	if err != nil || outbound.CaptureError != "" || inbound.CaptureError != "" {
 		// The opaque coverage gap already exists. This separate fixed diagnostic

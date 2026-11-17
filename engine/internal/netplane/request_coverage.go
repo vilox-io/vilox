@@ -28,6 +28,8 @@ const tcpHostStreamProducer = "go_transparent_tcp_source"
 
 type tcpHostReceipt struct {
 	store.NetworkTransportIdentity
+	DialLifecycle       *transparentDialLifecycle `json:"dialLifecycle,omitempty"`
+	FailedDial          *hostFailedDialRetirement `json:"failedDial,omitempty"`
 	Version             int                       `json:"version"`
 	Protocol            string                    `json:"protocol"`
 	ApplicationEndpoint string                    `json:"applicationEndpoint,omitempty"`
@@ -75,6 +77,9 @@ func (t *transparentIngress) publishTCPHostReceipt(terminal string, cancelled bo
 	if closeErr != nil {
 		receipt.CloseError = closeErr.Error()
 	}
+	lifecycle := t.dialLifecycleSnapshot()
+	receipt.DialLifecycle = &lifecycle
+	receipt.FailedDial = t.failedDialSnapshot(&receipt)
 	return t.n.publishTCPHostReceipt(t.c.binding.Info, receipt)
 }
 
@@ -153,6 +158,9 @@ func (n *Netplane) verifyTCPHostReceipt(ctx context.Context, workspace string, r
 		receipt.HTTP1ReadInterruptWireErrors < 0 || receipt.HTTP1ReadInterruptWireErrors > receipt.WireReadErrors ||
 		(receipt.Wire.ReadError == "") != (receipt.WireReadErrors == 0) {
 		return nil, errors.New("NETWORK_TCP_HOST_REFERENCE_INVALID")
+	}
+	if receipt.FailedDial != nil && (!failedDialFieldsPresent(body) || !validFailedDialHost(&receipt)) {
+		return nil, errors.New("NETWORK_TCP_HOST_FAILED_DIAL_REFERENCE_INVALID")
 	}
 	receipt.emptyTLSFieldsPresent = requiredJSONFields(body, "version", "protocol", "wire", "tlsHandshakeComplete", "tlsRecordBoundaries", "httpRetirement", "decodedRequests", "cancelled", "terminal")
 	return &receipt, nil

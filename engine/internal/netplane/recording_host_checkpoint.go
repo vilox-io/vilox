@@ -42,6 +42,7 @@ type recordingConnectInputPrefix struct {
 }
 
 type recordingHostInputDomain struct {
+	FailedDial                   *recordingFailedDialDomain        `json:"failedDial,omitempty"`
 	Connect                      *recordingConnectInputPrefix      `json:"connect,omitempty"`
 	Native                       hostRecordingNativeSource         `json:"native"`
 	Cut                          inputCheckpointCut                `json:"cut"`
@@ -169,7 +170,7 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 				domain.Publications, err = awaitInputCheckpointPublications(ctx, facts)
 			}
 		} else {
-			err = n.prepareRecordingTerminalDomain(ctx, s, binding, &domain)
+			err = n.prepareRecordingTerminalDomain(ctx, s, binding, &domain, cut.HistoryThrough)
 		}
 		if err != nil {
 			return prefix, leases, err
@@ -194,7 +195,7 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 
 // A source absent from the held roster is not empty. Join its actual native
 // terminal to the original host receipt, parser prefix and first publications.
-func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session, binding contracts.Binding, domain *recordingHostInputDomain) error {
+func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session, binding contracts.Binding, domain *recordingHostInputDomain, historyThrough uint64) error {
 	sequence, err := n.DB.Seq(ctx)
 	if err != nil {
 		return err
@@ -221,7 +222,17 @@ func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session
 	if host.Connect != nil || host.BindingID != binding.BindingID {
 		return errors.New("NETWORK_RECORDING_TERMINAL_WIRE_UNCONFIRMED")
 	}
-	if !domain.Native.Terminal.hostWireMatches(host) {
+	// Only the original pre-cut closed producer may supply this finite domain.
+	// Current/roster sources cannot acquire terminal status from a later dial.
+	if host.FailedDial != nil && domain.Native.Current == nil {
+		var refs []string
+		domain.FailedDial, refs, err = n.recordingFailedDial(ctx, s.WorkspaceID, binding, host, domain.Native.Terminal, through, historyThrough)
+		if err != nil {
+			return err
+		}
+		domain.EvidenceRefs = append(domain.EvidenceRefs, refs...)
+	}
+	if domain.FailedDial == nil && !domain.Native.Terminal.hostWireMatches(host) {
 		domain.TLSPreapplication, err = n.recordingTLSPreapplication(ctx, s.WorkspaceID, binding, host, domain.Native.Terminal, through)
 		if err != nil {
 			return err
@@ -236,6 +247,9 @@ func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session
 		Sent:     inputCheckpointPrefix{Bytes: domain.Native.Terminal.ClientSendCompletedBytes, SHA256: domain.Native.Terminal.ClientSendCompletedSHA256},
 		HostWire: inputCheckpointPrefix{Bytes: host.Wire.ReadBytes, SHA256: host.Wire.ReadSHA256}}
 	domain.EvidenceRefs = append(domain.EvidenceRefs, record.EvidenceRefs...)
+	if domain.FailedDial != nil {
+		return nil
+	}
 	if domain.TLSPreapplication != nil {
 		domain.EvidenceRefs = append(domain.EvidenceRefs, domain.TLSPreapplication.TLSPreapplicationEvidenceRef)
 		return nil
