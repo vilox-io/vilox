@@ -237,8 +237,11 @@ func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace str
 	if native := domain.Native; native.PreCarrier != nil || native.Current != nil && native.Current.emptyInputPrefix() {
 		empty := inputCheckpointPrefix{Bytes: 0, SHA256: digest.Hash(nil)}
 		return d == (inputCheckpointCut{CheckpointID: cut.CheckpointID, SourceID: native.ConnectionID, Observed: empty, Sent: empty}) &&
-			domain.TLSPreapplication == nil && domain.Live == nil && domain.Terminal == nil && native.Terminal == nil && (native.PreCarrier == nil && native.Closed.EventID == "" || native.PreCarrier != nil && native.Current == nil && native.Closed == native.PreCarrier.Closed && native.Connected.EventID == "") &&
+			domain.Connect == nil && domain.TLSPreapplication == nil && domain.Live == nil && domain.Terminal == nil && native.Terminal == nil && (native.PreCarrier == nil && native.Closed.EventID == "" || native.PreCarrier != nil && native.Current == nil && native.Closed == native.PreCarrier.Closed && native.Connected.EventID == "") &&
 			len(domain.Publications) == 0 && domain.WireReadError == "" && domain.HTTP1ReadInterruptWireErrors == 0, nil
+	}
+	if domain.Connect != nil {
+		return verifyRecordingConnectDomain(workspace, binding, cut, domain)
 	}
 	if d.SourceID == "" || d.Observed.Bytes < 0 || !validLowerSHA256(d.Observed.SHA256) || d.Observed != d.Sent || d.Sent != d.HostWire || (domain.Live == nil) == (domain.Terminal == nil) {
 		return false, recordingPrefixError("input domain")
@@ -256,30 +259,7 @@ func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace str
 		if native == nil || domain.Native.Terminal != nil || native.ObservedOffset > math.MaxInt64 || native.SendCompletedOffset > math.MaxInt64 || d.Observed != (inputCheckpointPrefix{Bytes: int64(native.ObservedOffset), SHA256: native.ObservedSHA256}) || d.Sent != (inputCheckpointPrefix{Bytes: int64(native.SendCompletedOffset), SHA256: native.SendCompletedSHA256}) || live.DomainID != d.SourceID {
 			return false, recordingPrefixError("native/live frontier")
 		}
-		if live.Status != "acknowledged" || live.Reason != "" {
-			return false, nil
-		}
-		if live.TLS != nil {
-			a := live.TLS
-			if !recordingTLSApplicationPrefix(a, d) || live.Plaintext != nil || live.TerminalInput != a.TerminalInput {
-				return false, nil
-			}
-			if live.EmptyApplicationPrefix {
-				return !a.TerminalInput && a.ApplicationReader == "protocol_probe" && a.Application == (inputCheckpointPrefix{Bytes: 0, SHA256: digest.Hash(nil)}) && live.HTTP1 == nil && len(live.Admissions) == 0 && len(domain.Publications) == 0, nil
-			}
-			if live.HTTP1 == nil || a.Application != (inputCheckpointPrefix{Bytes: live.HTTP1.ClientBytes, SHA256: live.HTTP1.ClientSHA256}) || !a.TerminalInput && a.ApplicationReader != "http" || a.TerminalInput && a.InputEOF.ApplicationReader != "http" {
-				return false, nil
-			}
-		} else if live.Plaintext == nil || *live.Plaintext != d.HostWire || live.TerminalInput || live.EmptyApplicationPrefix {
-			return false, nil
-		}
-		h1, admissions = live.HTTP1, live.Admissions
-		if h1 == nil || h1.Producer != "go_http1_live_request_prefix_v1" || !h1.ParserAcknowledged || !h1.RetainedComplete || !h1.RequestBoundary || h1.Error != "" || h1.ClientBytes < 0 || !validLowerSHA256(h1.ClientSHA256) || h1.ParserConsumedBytes != h1.ClientBytes || h1.ParsedRequests != h1.AdmittedRequests || h1.AdmittedRequests < 0 || h1.UpgradedRequests != 0 || !validLowerSHA256(h1.ParsedSHA256) || h1.ParsedSHA256 != h1.AcknowledgedSHA256 {
-			return false, nil
-		}
-		if live.TLS == nil && (inputCheckpointPrefix{Bytes: h1.ClientBytes, SHA256: h1.ClientSHA256}) != d.HostWire {
-			return false, recordingPrefixError("plaintext parser frontier")
-		}
+		return verifyRecordingLiveInput(d, *live, domain.Publications, domain.Native.ConnectionID, cut.CaptureID)
 	} else {
 		if d.CheckpointID != "" {
 			return false, recordingPrefixError("terminal checkpoint identity")
@@ -340,8 +320,82 @@ func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace str
 	return true, nil
 }
 
+// Application facts are checked in their own owner domain, after the caller
+// has independently joined that domain to the physical native cut.
+func verifyRecordingLiveInput(d inputCheckpointCut, live liveInputCheckpointFacts, publications []store.NetworkRequestPublication, nativeID, captureID string) (bool, error) {
+	if live.DomainID != d.SourceID || validateInputCheckpointCut(d, d.SourceID) != nil {
+		return false, recordingPrefixError("application domain cut")
+	}
+	if live.Status != "acknowledged" || live.Reason != "" {
+		return false, nil
+	}
+	if live.TLS != nil {
+		a := live.TLS
+		if !recordingTLSApplicationPrefix(a, d) || live.Plaintext != nil || live.TerminalInput != a.TerminalInput {
+			return false, nil
+		}
+		if live.EmptyApplicationPrefix {
+			empty := !a.TerminalInput && a.Application == (inputCheckpointPrefix{Bytes: 0, SHA256: digest.Hash(nil)}) && live.HTTP1 == nil && len(live.Admissions) == 0 && len(publications) == 0
+			if live.HTTP2Unstarted == nil {
+				return empty && a.ApplicationReader == "protocol_probe", nil
+			}
+			h := live.HTTP2Unstarted
+			return empty && a.ApplicationReader == "http" && h.Contract == "go_http2_unstarted_preface_checkpoint_v1" && h.DomainID == d.SourceID && h.ParserReadTicket != 0 && h.ParserReadTicket == a.ParserRead && h.TLSApplicationReadTicket == a.ApplicationRead && h.TLSWireReadTicket == a.WireRead && h.ClientPrefaceUnstarted, nil
+		}
+		if live.HTTP2Unstarted != nil || live.HTTP1 == nil || a.Application != (inputCheckpointPrefix{Bytes: live.HTTP1.ClientBytes, SHA256: live.HTTP1.ClientSHA256}) || !a.TerminalInput && a.ApplicationReader != "http" || a.TerminalInput && a.InputEOF.ApplicationReader != "http" {
+			return false, nil
+		}
+	} else if live.HTTP2Unstarted != nil || live.Plaintext == nil || *live.Plaintext != d.HostWire || live.TerminalInput || live.EmptyApplicationPrefix {
+		return false, nil
+	}
+	h1, admissions := live.HTTP1, live.Admissions
+	if h1 == nil || h1.Producer != "go_http1_live_request_prefix_v1" || !h1.ParserAcknowledged || !h1.RetainedComplete || !h1.RequestBoundary || h1.Error != "" || h1.ClientBytes < 0 || !validLowerSHA256(h1.ClientSHA256) || h1.ParserConsumedBytes != h1.ClientBytes || h1.ParsedRequests != h1.AdmittedRequests || h1.AdmittedRequests < 0 || h1.UpgradedRequests != 0 || !validLowerSHA256(h1.ParsedSHA256) || h1.ParsedSHA256 != h1.AcknowledgedSHA256 {
+		return false, nil
+	}
+	if live.TLS == nil && (inputCheckpointPrefix{Bytes: h1.ClientBytes, SHA256: h1.ClientSHA256}) != d.HostWire {
+		return false, recordingPrefixError("plaintext parser frontier")
+	}
+	if int64(len(admissions)) != h1.AdmittedRequests {
+		return false, nil
+	}
+	return verifyRecordingDomainAdmissions(d.SourceID, nativeID, captureID, admissions, publications)
+}
+
+func verifyRecordingDomainAdmissions(domainID, nativeID, captureID string, admissions []store.NetworkRequestAdmission, publications []store.NetworkRequestPublication) (bool, error) {
+	if len(admissions) != len(publications) {
+		return false, nil
+	}
+	for index, a := range admissions {
+		p := publications[index]
+		if a.DomainID != domainID || a.Ordinal != uint64(index+1) || a.FlowID == "" || a != p.Admission || p.Source.Admission == nil || *p.Source.Admission != a || p.Source.NativeConnectionID != nativeID || p.Source.TunnelID != domainID || p.Source.CaptureID != captureID {
+			return false, recordingPrefixError("domain admission/publication")
+		}
+	}
+	return true, nil
+}
+
+func verifyRecordingConnectDomain(workspace string, binding contracts.Binding, producer hostCaptureCheckpointReceipt, domain recordingHostInputDomain) (bool, error) {
+	p, d, native := domain.Connect, domain.Cut, domain.Native.Current
+	if p.Contract != "go_connect_composite_input_prefix_v1" || domain.Live != nil || domain.Terminal != nil || domain.TLSPreapplication != nil || domain.Native.Terminal != nil || domain.Native.PreCarrier != nil || native == nil || !p.PhysicalSource.MatchesBinding(workspace, binding) || p.PhysicalSource.NativeConnectionID != domain.Native.ConnectionID || p.PhysicalSource.TunnelID != d.SourceID || p.ParentTunnelID != d.SourceID || p.TunnelID == "" || p.TunnelID == p.ParentTunnelID || p.Authority == "" || p.Status < 200 || p.Status >= 300 || d.CheckpointID != producer.CheckpointID || validateInputCheckpointCut(d, d.SourceID) != nil || native.ObservedOffset > math.MaxInt64 || native.SendCompletedOffset > math.MaxInt64 || d.Observed != (inputCheckpointPrefix{Bytes: int64(native.ObservedOffset), SHA256: native.ObservedSHA256}) || d.Sent != (inputCheckpointPrefix{Bytes: int64(native.SendCompletedOffset), SHA256: native.SendCompletedSHA256}) {
+		return false, recordingPrefixError("CONNECT physical domain")
+	}
+	h, i := p.Handoff, p.Input
+	if !h.OwnerTransferred || h.Error != "" || h.HeaderBytes <= 0 || h.ReadAheadBytes < 0 || h.ParentReadBytes != h.HeaderBytes+h.ReadAheadBytes || h.ParsedRequests <= 0 || !validLowerSHA256(h.HeaderSHA256) || !validLowerSHA256(h.ReadAheadSHA256) || !validLowerSHA256(h.ParsedSHA256) || h.ParsedSHA256 != h.AcknowledgedSHA256 || i.Contract != "go_connect_live_input_prefix_v1" || i.CheckpointID != producer.CheckpointID || i.ParentTunnelID != p.ParentTunnelID || i.TunnelID != p.TunnelID || i.Input.Bytes < 0 || !validLowerSHA256(i.Input.SHA256) || i.Input.Bytes < h.ReadAheadBytes || i.Combined.Bytes < h.HeaderBytes || i.Combined.Bytes-h.HeaderBytes != i.Input.Bytes || i.Combined != d.HostWire || p.Cut != (inputCheckpointCut{CheckpointID: d.CheckpointID, SourceID: p.TunnelID, Observed: i.Input, Sent: i.Input, HostWire: i.Input}) || p.Live.TLS == nil || p.Live.TerminalInput {
+		return false, recordingPrefixError("CONNECT header/child prefix")
+	}
+	count := len(p.HeaderAdmissions)
+	if int64(count) != h.ParsedRequests || count == 0 || count > len(domain.Publications) {
+		return false, recordingPrefixError("CONNECT header publication count")
+	}
+	valid, err := verifyRecordingDomainAdmissions(p.ParentTunnelID, domain.Native.ConnectionID, producer.CaptureID, p.HeaderAdmissions, domain.Publications[:count])
+	if err != nil || !valid {
+		return valid, err
+	}
+	return verifyRecordingLiveInput(p.Cut, p.Live, domain.Publications[count:], domain.Native.ConnectionID, producer.CaptureID)
+}
+
 func recordingTLSApplicationPrefix(a *tlsApplicationPrefixAck, cut inputCheckpointCut) bool {
-	if a.Contract != "go_tls_application_prefix_checkpoint_v1" || a.Status != "acknowledged" || a.Reason != "" || a.CheckpointID != cut.CheckpointID || a.SourceID != cut.SourceID || a.Toolchain != tlsApplicationCheckpointToolchain || !a.HandshakeVerified || a.Wire != cut.HostWire || a.Application.Bytes < 0 || !validLowerSHA256(a.Application.SHA256) || a.WireNonEOFError != "" || a.ApplicationNonEOFError != "" || a.OwnerError != "" {
+	if a.Contract != "go_tls_application_prefix_checkpoint_v2" || a.Status != "acknowledged" || a.Reason != "" || a.CheckpointID != cut.CheckpointID || a.SourceID != cut.SourceID || a.Toolchain != tlsApplicationCheckpointToolchain || !a.HandshakeVerified || a.Wire != cut.HostWire || a.Application.Bytes < 0 || !validLowerSHA256(a.Application.SHA256) || a.WireNonEOFError != "" || a.ApplicationNonEOFError != "" || a.OwnerError != "" {
 		return false
 	}
 	if !a.TerminalInput {
@@ -839,7 +893,7 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 				continue
 			}
 			domain, exists := domains[source.NativeConnectionID]
-			if !exists || source.TunnelID != domain.Cut.SourceID {
+			if !exists || !recordingDomainOwnsTunnel(domain, source.TunnelID) {
 				return false, nil
 			}
 			if _, exists = sets[index][id]; !exists {
@@ -871,6 +925,12 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 		emptyAtStart := old.Native.Current != nil && old.Native.Current.emptyInputPrefix()
 		if !exists || old.Native.ReservationID != later.Native.ReservationID || old.Native.SourceEpoch != later.Native.SourceEpoch || old.Native.AdmissionOrdinal != later.Native.AdmissionOrdinal || old.Cut.SourceID != later.Cut.SourceID && !emptyAtStart || old.Cut.Observed.Bytes > later.Cut.Observed.Bytes || old.Cut.Observed.Bytes == later.Cut.Observed.Bytes && old.Cut.Observed.SHA256 != later.Cut.Observed.SHA256 || old.Terminal != nil && captureHash(old.Terminal) != captureHash(later.Terminal) || old.Native.PreCarrier != nil && !reflect.DeepEqual(old.Native.PreCarrier, later.Native.PreCarrier) {
 			return false, recordingPrefixError("source/domain prefix changed")
+		}
+		if old.Connect != nil {
+			a, b := old.Connect, later.Connect
+			if b == nil || a.PhysicalSource != b.PhysicalSource || a.ParentTunnelID != b.ParentTunnelID || a.TunnelID != b.TunnelID || a.Authority != b.Authority || a.Status != b.Status || a.Handoff != b.Handoff || !reflect.DeepEqual(a.HeaderAdmissions, b.HeaderAdmissions) || a.Input.Input.Bytes > b.Input.Input.Bytes || a.Input.Input.Bytes == b.Input.Input.Bytes && a.Input.Input.SHA256 != b.Input.Input.SHA256 {
+				return false, recordingPrefixError("CONNECT domain prefix changed")
+			}
 		}
 		if first := old.Native.Current; first != nil && first.pendingFirstReadPrefix() {
 			if next := later.Native.Current; next != nil && next.pendingFirstReadPrefix() && (next.PendingReadID != first.PendingReadID || next.PendingReadIssuedEpoch != first.PendingReadIssuedEpoch) {

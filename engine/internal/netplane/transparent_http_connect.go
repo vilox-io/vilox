@@ -23,6 +23,7 @@ type transparentConnectChannel struct {
 	conn        net.Conn
 	destination string
 	host        string
+	owner       *connectLiveInputOwner
 }
 
 func (c *transparentConnectChannel) take() (net.Conn, error) {
@@ -184,14 +185,14 @@ func (record *flowCapture) serveTransparentConnect(w http.ResponseWriter) bool {
 	child.nativeConnectionID = t.nativeConnectionID
 	child.applicationEndpoint = t.applicationEndpoint
 	protocol := &connectProtocolRetirement{Contract: connectProtocolContract, PhysicalSource: newOpaqueCapture(t).identity, ParentTunnelID: t.id, TunnelID: child.id, Layer: connectProtocolLayer, Authority: record.request.Host}
-	input, finish, err := retiring.transferHTTPConnect(buffered.Reader, t, child, protocol)
+	input, finish, err := retiring.transferHTTPConnect(buffered.Reader, t, child, protocol, requestPublicationAdmission(record.request), record.deliveredStatus)
 	if err != nil {
 		_ = child.close()
 		record.flow.Incomplete = true
 		record.flow.Error = "transparent_connect_owner_transfer_failed"
 		return true
 	}
-	child.connectChannel = &transparentConnectChannel{conn: upstream, destination: upstream.RemoteAddr().String(), host: record.request.URL.Hostname()}
+	child.connectChannel = &transparentConnectChannel{conn: upstream, destination: upstream.RemoteAddr().String(), host: record.request.URL.Hostname(), owner: retiring.connectLive}
 	t.c.registerLiveInputOwner(child)
 	child.transport.MaxConnsPerHost = 1
 	source := net.Conn(&transparentSourceConn{Conn: input, owner: child})

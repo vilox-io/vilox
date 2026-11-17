@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net"
 	"slices"
@@ -173,6 +174,37 @@ type hostCaptureEventPublication struct {
 	event                 iossimcapture.Event
 }
 
+type hostCapturePageTiming struct {
+	Read                   iossimcapture.RegistryReadTiming `json:"read"`
+	After                  uint64                           `json:"after"`
+	HighWatermark          uint64                           `json:"highWatermark"`
+	Through                uint64                           `json:"through"`
+	EventCount             int                              `json:"eventCount"`
+	WireBytes              int                              `json:"wireBytes"`
+	RunRegistryTotalNs     int64                            `json:"runRegistryTotalNs"`
+	EventMaterializationNs int64                            `json:"eventMaterializationNs"`
+	PagePublicationNs      int64                            `json:"pagePublicationNs"`
+	Outcome                string                           `json:"outcome"`
+}
+
+type hostCapturePageTimingKey struct{}
+
+type hostCaptureCollectionTiming struct {
+	CaptureID         string                  `json:"captureId"`
+	Generation        string                  `json:"generation"`
+	SourceOperationID string                  `json:"sourceOperationId"`
+	JournalID         string                  `json:"journalId"`
+	AfterBefore       uint64                  `json:"afterBefore"`
+	After             uint64                  `json:"after"`
+	Through           uint64                  `json:"through"`
+	CollectorTotalNs  int64                   `json:"collectorTotalNs"`
+	Outcome           string                  `json:"outcome"`
+	ReadCount         int                     `json:"readCount"`
+	EventCount        int                     `json:"eventCount"`
+	DroppedSpans      int                     `json:"droppedSpans"`
+	Spans             []hostCapturePageTiming `json:"spans"`
+}
+
 func hostCaptureCursorID(r *hostCaptureRecord) string {
 	return r.ID + ":" + r.Configuration.Generation + ":" + r.SourceOperationID
 }
@@ -195,6 +227,7 @@ func (n *Netplane) loadHostCaptureCursor(ctx context.Context, r *hostCaptureReco
 }
 
 func (n *Netplane) hostCaptureEvents(ctx context.Context, r *hostCaptureRecord, status *iossimcapture.ProviderStatus) error {
+	timing, _ := ctx.Value(hostCapturePageTimingKey{}).(*hostCapturePageTiming)
 	if status == nil {
 		return nil
 	}
@@ -297,6 +330,9 @@ func (n *Netplane) hostCaptureEvents(ctx context.Context, r *hostCaptureRecord, 
 		through = event.Sequence
 	}
 	wirePage.WriteByte(']')
+	if timing != nil {
+		timing.WireBytes = wirePage.Len()
+	}
 	if through != status.Through || (!lost && status.More && through == cursor.After) {
 		return errors.Join(errors.New("HOST_CAPTURE_EVENT_PAGE_INVALID"), n.hostCaptureSourceGap(ctx, r, "host_capture_source_page_invalid"))
 	}
@@ -326,6 +362,7 @@ func (n *Netplane) hostCaptureEvents(ctx context.Context, r *hostCaptureRecord, 
 }
 
 func (n *Netplane) saveHostCaptureCursor(ctx context.Context, r *hostCaptureRecord, cursor hostCaptureSourceCursor, docs []store.Doc, kind string, data map[string]any, publications []hostCaptureEventPublication, wirePage []byte) error {
+	timing, _ := ctx.Value(hostCapturePageTimingKey{}).(*hostCapturePageTiming)
 	var prior hostCaptureSourceCursor
 	id := hostCaptureCursorID(r)
 	revision, err := n.DB.GetInWorkspace(ctx, "host_capture_source_cursor", id, r.WorkspaceID, &prior)
@@ -346,13 +383,18 @@ func (n *Netplane) saveHostCaptureCursor(ctx context.Context, r *hostCaptureReco
 	}
 	data["bindingId"], data["generation"] = birth.BindingID, r.Configuration.Generation
 	if len(wirePage) <= 2 {
+		started := time.Now()
 		err = n.DB.Batch(ctx, append(docs, doc), kind, birth.BindingID, data)
+		if timing != nil {
+			timing.PagePublicationNs += time.Since(started).Nanoseconds()
+		}
 	} else {
 		// One original page fits the stage-write bound while event docs and the
 		// complete cursor still publish in the same guarded transaction.
 		writes := []evidence.StageWrite{{Kind: hostCaptureSourceEventEvidenceKind, Body: wirePage}}
 		var indexErr error
 		indexReason := "host_capture_tcp_connection_index_invalid"
+		started := time.Now()
 		_, release, publishErr := n.Evidence.PutStagePinned(ctx, r.WorkspaceID, writes, func(items []contracts.EvidenceItem) ([]store.Doc, []store.EventData, error) {
 			if len(items) != 1 || items[0].WorkspaceID != r.WorkspaceID || items[0].Kind != hostCaptureSourceEventEvidenceKind || items[0].Hash != digest.Hash(wirePage) {
 				return nil, nil, errors.New("HOST_CAPTURE_SOURCE_PAGE_EVIDENCE_CHANGED")
@@ -385,6 +427,9 @@ func (n *Netplane) saveHostCaptureCursor(ctx context.Context, r *hostCaptureReco
 			doc.Value = cursor
 			return append(docs, doc), []store.EventData{{Workspace: r.WorkspaceID, Kind: kind, Subject: birth.BindingID, Data: data}}, nil
 		})
+		if timing != nil {
+			timing.PagePublicationNs += time.Since(started).Nanoseconds()
+		}
 		if publishErr == nil {
 			release()
 		} else if indexErr != nil {
@@ -443,7 +488,39 @@ func (n *Netplane) collectHostCaptureEvents(ctx context.Context, r *hostCaptureR
 
 // A checkpoint already identifies its immutable seal frontier. Reading it
 // must not select a later watermark containing unrelated post-cut traffic.
-func (n *Netplane) collectHostCaptureEventPages(ctx context.Context, r *hostCaptureRecord, through uint64) (iossimcapture.Status, error) {
+func (n *Netplane) collectHostCaptureEventPages(ctx context.Context, r *hostCaptureRecord, through uint64) (result iossimcapture.Status, collectErr error) {
+	started := time.Now()
+	var spans [32]hostCapturePageTiming
+	readCount, eventCount := 0, 0
+	afterBefore := r.After
+	defer func() {
+		outcome := "completed"
+		if collectErr != nil {
+			outcome = "failed"
+		}
+		journalID := ""
+		if r.SourceCursor != nil {
+			journalID = r.SourceCursor.JournalID
+		}
+		// Inclusive spans are nested. Publication includes its queue and DB work;
+		// controller execution includes startup, preferences, IPC and output.
+		// No per-event logging or persistence is added to the measured path.
+		summary := hostCaptureCollectionTiming{
+			CaptureID: r.ID, Generation: r.Configuration.Generation,
+			SourceOperationID: r.SourceOperationID, JournalID: journalID,
+			AfterBefore: afterBefore, After: r.After, Through: through,
+			CollectorTotalNs: time.Since(started).Nanoseconds(), Outcome: outcome,
+			ReadCount: readCount, EventCount: eventCount,
+			DroppedSpans: max(0, readCount-len(spans)),
+			Spans:        spans[:min(readCount, len(spans))],
+		}
+		raw, err := json.Marshal(summary)
+		if err != nil {
+			slog.Warn("Host capture journal collection timing unavailable", "reason", "metadata_encode_failed")
+			return
+		}
+		slog.Info("Host capture journal collection timing", "summary", string(raw))
+	}()
 	if err := n.loadHostCaptureCursor(ctx, r); err != nil {
 		return iossimcapture.Status{}, err
 	}
@@ -457,9 +534,25 @@ func (n *Netplane) collectHostCaptureEventPages(ctx context.Context, r *hostCapt
 		}
 		request := n.hostCaptureRequest(*r, "status")
 		request.After, request.HighWatermark, request.JournalID = r.After, high, r.SourceCursor.JournalID
-		status, err := r.Component.RunRegistry(ctx, request)
+		pageCtx := ctx
+		var timing *hostCapturePageTiming
+		if readCount < len(spans) {
+			timing = &spans[readCount]
+			timing.After, timing.HighWatermark, timing.Outcome = r.After, high, "read_failed"
+			pageCtx = context.WithValue(ctx, hostCapturePageTimingKey{}, timing)
+			pageCtx = iossimcapture.WithRegistryReadTiming(pageCtx, &timing.Read)
+		}
+		readCount++
+		readStarted := time.Now()
+		status, err := r.Component.RunRegistry(pageCtx, request)
+		if timing != nil {
+			timing.RunRegistryTotalNs = time.Since(readStarted).Nanoseconds()
+		}
 		if err != nil {
 			return status, err
+		}
+		if timing != nil {
+			timing.Outcome = "readback_validation_failed"
 		}
 		if err = hostCaptureStatusOwner(*r, status); err != nil {
 			return status, err
@@ -472,8 +565,21 @@ func (n *Netplane) collectHostCaptureEventPages(ctx context.Context, r *hostCapt
 			return status, errors.New("HOST_CAPTURE_HIGH_WATERMARK_CHANGED")
 		}
 		before := r.After
-		if err = n.hostCaptureEvents(ctx, r, page); err != nil {
+		eventCount += len(page.Events)
+		if timing != nil {
+			timing.HighWatermark, timing.Through = page.HighWatermark, page.Through
+			timing.EventCount, timing.Outcome = len(page.Events), "materialization_failed"
+		}
+		materializationStarted := time.Now()
+		err = n.hostCaptureEvents(pageCtx, r, page)
+		if timing != nil {
+			timing.EventMaterializationNs = time.Since(materializationStarted).Nanoseconds()
+		}
+		if err != nil {
 			return status, err
+		}
+		if timing != nil {
+			timing.Outcome = "completed"
 		}
 		high = page.HighWatermark
 		if page.EventsLost || page.JournalError != "" || !page.More && (through != 0 || before == r.After) {

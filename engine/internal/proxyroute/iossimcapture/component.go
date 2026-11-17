@@ -389,8 +389,27 @@ func (c Component) Run(ctx context.Context, input *Configuration, args ...string
 	return c.runCommand(ctx, nil, args...)
 }
 
-// Reads only the exact entry/original operation. All source mutations use the
-// supervised RegistryOperation child and its pre-dispatch durable admission.
+// RegistryReadTiming observes the original read without retaining its input or
+// output. Controller execution includes startup, preferences, IPC and output;
+// validation includes the complete codesign verification.
+type RegistryReadTiming struct {
+	RequestMarshalNs  int64 `json:"requestMarshalNs"`
+	ProviderIPCWaitNs int64 `json:"providerIPCWaitNs"`
+	ValidationNs      int64 `json:"validationNs"`
+	ControllerExecNs  int64 `json:"controllerExecNs"`
+	DecodeValidateNs  int64 `json:"decodeValidateNs"`
+}
+
+type registryReadTimingKey struct{}
+
+// WithRegistryReadTiming attaches caller-owned timing storage to one synchronous
+// read. It is not part of the registry request, persisted status or proof.
+func WithRegistryReadTiming(ctx context.Context, timing *RegistryReadTiming) context.Context {
+	return context.WithValue(ctx, registryReadTimingKey{}, timing)
+}
+
+// RunRegistry reads only the exact entry/original operation. All source mutations
+// use the supervised RegistryOperation child and its pre-dispatch admission.
 func (c Component) RunRegistry(ctx context.Context, request RegistryRequest) (Status, error) {
 	if err := request.validate(); err != nil {
 		return Status{}, err
@@ -398,11 +417,21 @@ func (c Component) RunRegistry(ctx context.Context, request RegistryRequest) (St
 	if request.Action != "status" && request.Action != "operation-status" && request.Action != "checkpoint-status" {
 		return Status{}, errors.New("HOST_CAPTURE_REGISTRY_READ_ONLY_ACTION_REQUIRED")
 	}
+	timing, _ := ctx.Value(registryReadTimingKey{}).(*RegistryReadTiming)
+	started := time.Now()
 	data, err := json.Marshal(request)
+	if timing != nil {
+		timing.RequestMarshalNs = time.Since(started).Nanoseconds()
+	}
 	if err != nil {
 		return Status{}, err
 	}
-	if err = acquireProviderIPC(ctx); err != nil {
+	started = time.Now()
+	err = acquireProviderIPC(ctx)
+	if timing != nil {
+		timing.ProviderIPCWaitNs = time.Since(started).Nanoseconds()
+	}
+	if err != nil {
 		return Status{}, err
 	}
 	defer releaseProviderIPC()
@@ -414,8 +443,14 @@ func (c Component) RunRegistry(ctx context.Context, request RegistryRequest) (St
 }
 
 func (c Component) runCommand(ctx context.Context, input []byte, args ...string) (Status, error) {
-	if err := c.validate(ctx); err != nil {
-		return Status{}, err
+	timing, _ := ctx.Value(registryReadTimingKey{}).(*RegistryReadTiming)
+	started := time.Now()
+	validationErr := c.validate(ctx)
+	if timing != nil {
+		timing.ValidationNs = time.Since(started).Nanoseconds()
+	}
+	if validationErr != nil {
+		return Status{}, validationErr
 	}
 
 	timeout, cancel := context.WithTimeout(context.WithoutCancel(ctx), 40*time.Second)
@@ -424,7 +459,15 @@ func (c Component) runCommand(ctx context.Context, input []byte, args ...string)
 	if input != nil {
 		command.Stdin = bytes.NewReader(input)
 	}
+	started = time.Now()
 	data, err := command.Output()
+	if timing != nil {
+		timing.ControllerExecNs = time.Since(started).Nanoseconds()
+	}
+	started = time.Now()
+	if timing != nil {
+		defer func() { timing.DecodeValidateNs = time.Since(started).Nanoseconds() }()
+	}
 	var status Status
 	lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
 	if len(lines) > 0 && len(lines[len(lines)-1]) > 0 {

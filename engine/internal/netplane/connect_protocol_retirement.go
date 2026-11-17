@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"time"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
@@ -125,23 +126,56 @@ func (c *retiringTunnelHTTPConn) connectHandoff(prefix []byte, authority string,
 // hashes or retaining the whole connection.
 type connectProtocolInputConn struct {
 	net.Conn
-	ctx             context.Context
-	mu              sync.Mutex
-	facts           connectProtocolInputFacts
-	input, combined hash.Hash
-	headerBytes     int64
+	readMu               sync.Mutex
+	nextRead, activeRead uint64
+	parked               bool
+	readDeadline         time.Time
+	wake                 chan struct{}
+	lease                *connectInputCheckpointLease
+	ctx                  context.Context
+	mu                   sync.Mutex
+	facts                connectProtocolInputFacts
+	input, combined      hash.Hash
+	headerBytes          int64
 }
 
 func newConnectProtocolInput(conn net.Conn, ctx context.Context, header []byte) *connectProtocolInputConn {
-	c := &connectProtocolInputConn{Conn: conn, ctx: ctx, input: sha256.New(), combined: sha256.New(), headerBytes: int64(len(header))}
+	c := &connectProtocolInputConn{Conn: conn, ctx: ctx, input: sha256.New(), combined: sha256.New(), headerBytes: int64(len(header)), wake: make(chan struct{})}
 	c.facts.Producer = "go_connect_tunnel_input_v1"
 	_, _ = c.combined.Write(header)
 	return c
 }
 func (c *connectProtocolInputConn) Read(raw []byte) (int, error) {
+	c.readMu.Lock()
+	defer c.readMu.Unlock()
+	c.mu.Lock()
+	c.nextRead++
+	c.activeRead = c.nextRead
+	gate, deadline := c.lease, c.readDeadline
+	if gate != nil {
+		c.parked = true
+	}
+	c.mu.Unlock()
+	c.waitCheckpointGate(gate, deadline)
 	n, err := c.Conn.Read(raw)
+	// A read already in flight when the cut was armed keeps this original
+	// buffer/ticket until release. No future octet enters TLS/parser early.
+	c.mu.Lock()
+	if err != nil && c.lease != nil {
+		// A real source result invalidates the held live proof immediately, even
+		// when its original Read cannot yet deliver the future buffer to TLS.
+		c.releaseCheckpointLocked(c.lease, "CONNECT_INPUT_SOURCE_READ_ENDED")
+	}
+	gate, deadline = c.lease, c.readDeadline
+	if gate != nil {
+		c.parked = true
+	}
+	c.mu.Unlock()
+	c.waitCheckpointGate(gate, deadline)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.activeRead, c.parked = 0, false
+	defer c.notifyCheckpointLocked()
 	c.facts.ReadBytes += int64(n)
 	_, _ = c.input.Write(raw[:n])
 	_, _ = c.combined.Write(raw[:n])
@@ -156,6 +190,10 @@ func (c *connectProtocolInputConn) Read(raw []byte) (int, error) {
 func (c *connectProtocolInputConn) Close() error {
 	c.mu.Lock()
 	c.facts.LocalCloseStarted = true
+	if c.lease != nil {
+		c.releaseCheckpointLocked(c.lease, "CONNECT_INPUT_SOURCE_CLOSED")
+	}
+	c.notifyCheckpointLocked()
 	c.mu.Unlock()
 	err := c.Conn.Close()
 	c.mu.Lock()
@@ -182,6 +220,136 @@ func (c *connectProtocolInputConn) snapshot() connectProtocolInputFacts {
 	f.CombinedBytes = c.headerBytes + f.ReadBytes
 	return f
 }
+
+// This prefix belongs only to the child protocol input. Combined is seeded
+// with the original parent headers; it is not a second physical TCP observer.
+type connectInputPrefixAck struct {
+	Contract         string                `json:"contract"`
+	CheckpointID     string                `json:"checkpointId"`
+	ParentTunnelID   string                `json:"parentTunnelId"`
+	TunnelID         string                `json:"tunnelId"`
+	Input            inputCheckpointPrefix `json:"input"`
+	Combined         inputCheckpointPrefix `json:"combined"`
+	ActiveReadTicket uint64                `json:"activeReadTicket"`
+	Parked           bool                  `json:"parked"`
+}
+
+type connectInputCheckpointLease struct {
+	owner                           *connectProtocolInputConn
+	checkpointID, parentID, childID string
+	combined                        inputCheckpointPrefix
+	release                         chan struct{}
+	released                        bool
+	failure                         string
+}
+
+func (c *connectProtocolInputConn) notifyCheckpointLocked() {
+	close(c.wake)
+	c.wake = make(chan struct{})
+}
+func (c *connectProtocolInputConn) releaseCheckpointLocked(l *connectInputCheckpointLease, failure string) {
+	if l.released {
+		return
+	}
+	l.released, l.failure = true, failure
+	if c.lease == l {
+		c.lease = nil
+	}
+	close(l.release)
+}
+func (l *connectInputCheckpointLease) releaseCut() {
+	l.owner.mu.Lock()
+	defer l.owner.mu.Unlock()
+	l.owner.releaseCheckpointLocked(l, "")
+}
+func (c *connectProtocolInputConn) waitCheckpointGate(l *connectInputCheckpointLease, deadline time.Time) {
+	if l == nil {
+		return
+	}
+	var timer *time.Timer
+	var expired <-chan time.Time
+	if !deadline.IsZero() {
+		timer = time.NewTimer(time.Until(deadline))
+		expired = timer.C
+		defer timer.Stop()
+	}
+	var failure string
+	select {
+	case <-l.release:
+	case <-c.ctx.Done():
+		failure = "CONNECT_INPUT_SOURCE_CONTEXT_ENDED"
+	case <-expired:
+		failure = "CONNECT_INPUT_SOURCE_READ_DEADLINE"
+	}
+	c.mu.Lock()
+	if failure != "" {
+		c.releaseCheckpointLocked(l, failure)
+	}
+	c.parked = false
+	c.mu.Unlock()
+}
+func (c *connectProtocolInputConn) SetReadDeadline(deadline time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	err := c.Conn.SetReadDeadline(deadline)
+	if err == nil {
+		c.readDeadline = deadline
+		if c.lease != nil {
+			c.releaseCheckpointLocked(c.lease, "CONNECT_INPUT_READ_DEADLINE_CHANGED")
+		}
+	}
+	return err
+}
+func (c *connectProtocolInputConn) SetDeadline(deadline time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	err := c.Conn.SetDeadline(deadline)
+	if err == nil {
+		c.readDeadline = deadline
+		if c.lease != nil {
+			c.releaseCheckpointLocked(c.lease, "CONNECT_INPUT_READ_DEADLINE_CHANGED")
+		}
+	}
+	return err
+}
+func (l *connectInputCheckpointLease) snapshot() (connectInputPrefixAck, error) {
+	c := l.owner
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.checkpointSnapshotLocked(l)
+}
+func (c *connectProtocolInputConn) checkpointSnapshotLocked(l *connectInputCheckpointLease) (connectInputPrefixAck, error) {
+	ack := connectInputPrefixAck{Contract: "go_connect_live_input_prefix_v1", CheckpointID: l.checkpointID, ParentTunnelID: l.parentID, TunnelID: l.childID,
+		Input: checkpointPrefix(c.facts.ReadBytes, c.input), Combined: checkpointPrefix(c.headerBytes+c.facts.ReadBytes, c.combined), ActiveReadTicket: c.activeRead, Parked: c.parked}
+	if l.released || c.lease != l || l.failure != "" || c.ctx.Err() != nil || c.facts.LocalCloseStarted || c.facts.SourceClosed || c.facts.ReadError != "" || c.facts.ReadEOF || ack.Combined != l.combined {
+		return ack, errors.New("CONNECT_INPUT_PREFIX_NOT_HELD")
+	}
+	return ack, nil
+}
+func (c *connectProtocolInputConn) armCheckpoint(ctx context.Context, checkpointID, parentID, childID string, combined inputCheckpointPrefix) (*connectInputCheckpointLease, error) {
+	for {
+		c.mu.Lock()
+		current := checkpointPrefix(c.headerBytes+c.facts.ReadBytes, c.combined)
+		if c.lease != nil || c.ctx.Err() != nil || c.facts.LocalCloseStarted || c.facts.SourceClosed || c.facts.ReadError != "" || c.facts.ReadEOF || current.Bytes > combined.Bytes || current.Bytes == combined.Bytes && current.SHA256 != combined.SHA256 {
+			c.mu.Unlock()
+			return nil, errors.New("CONNECT_INPUT_PREFIX_UNRESOLVED")
+		}
+		if current == combined {
+			l := &connectInputCheckpointLease{owner: c, checkpointID: checkpointID, parentID: parentID, childID: childID, combined: combined, release: make(chan struct{})}
+			c.lease = l
+			c.mu.Unlock()
+			return l, nil
+		}
+		wake := c.wake
+		c.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-wake:
+		}
+	}
+}
+
 func stringError(s string) error {
 	if s == "" {
 		return nil

@@ -282,8 +282,22 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
                                 entry.relays.removeValue(forKey: id); self.completeDrain(entry)
                             })
                         entry.relays[id] = relay
-                        if let checkpoint = entry.checkpoint, checkpoint.releaseState == "held" { relay.gateCheckpoint(checkpoint) }
+                        if let checkpoint = entry.checkpoint, checkpoint.releaseState == "held" {
+                            relay.gateCheckpoint(checkpoint)
+                            if DispatchTime.now().uptimeNanoseconds >= checkpoint.deadline {
+                                self.failCheckpoint(entry, reason: "CHECKPOINT_DEADLINE_EXCEEDED")
+                            } else if let frontier = checkpoint.sources[id] {
+                                // The original identity task has completed. Attach its
+                                // same roster frontier before start can issue any input.
+                                if relay.settleCheckpointIdentity(checkpoint, frontier: frontier) {
+                                    checkpoint.revision += 1
+                                } else {
+                                    self.failCheckpoint(entry, reason: "CHECKPOINT_SOURCE_IDENTITY_CHANGED")
+                                }
+                            }
+                        }
                         relay.start()
+                        self.evaluateCheckpoint(entry)
                     }
                 }
             }
@@ -728,7 +742,16 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
         guard entry.journalError.isEmpty else { failCheckpoint(entry, reason: "CHECKPOINT_JOURNAL_UNCONFIRMED"); return }
         guard DispatchTime.now().uptimeNanoseconds < checkpoint.deadline else { failCheckpoint(entry, reason: "CHECKPOINT_DEADLINE_EXCEEDED"); return }
         for (id, source) in checkpoint.sources {
-            guard source.identityState == "verified", let relay = entry.relays[id] else { failCheckpoint(entry, reason: "CHECKPOINT_SOURCE_IDENTITY_PENDING"); return }
+            if source.identityState == "pending" {
+                guard let pending = entry.pending[id], !pending.cancelled,
+                      pending.admission.id == source.admission.id,
+                      pending.admission.sourceEpoch == source.admission.sourceEpoch,
+                      pending.admission.ordinal == source.admission.ordinal else {
+                    failCheckpoint(entry, reason: "CHECKPOINT_SOURCE_IDENTITY_CHANGED"); return
+                }
+                return // The original identity task still owns this exact source.
+            }
+            guard source.identityState == "verified", let relay = entry.relays[id] else { failCheckpoint(entry, reason: "CHECKPOINT_SOURCE_IDENTITY_CHANGED"); return }
             relay.updateCheckpoint(source)
             guard !relay.finished else { failCheckpoint(entry, reason: "CHECKPOINT_SOURCE_TERMINAL"); return }
             if source.hostAssociation != "connected" {
@@ -1206,6 +1229,20 @@ private final class TCPRelay {
     }
 
     func gateCheckpoint(_ checkpoint: SourceCheckpoint) { checkpointGate = checkpoint }
+    func settleCheckpointIdentity(_ checkpoint: SourceCheckpoint, frontier: NativeSourceFrontier) -> Bool {
+        guard checkpoint.releaseState == "held", checkpoint.state == "settling",
+              frontier.identityState == "pending", frontier.inputPrefixState == "unresolved",
+              frontier.admission.id == admission.id, frontier.admission.sourceEpoch == admission.sourceEpoch,
+              frontier.admission.ordinal == admission.ordinal, admission.sourceEpoch <= checkpoint.cutEpoch,
+              admission.ordinal < checkpoint.markerOrdinal, hasUnissuedInputAtMarker,
+              frontier.observedOffset == 0, frontier.sendCompletedOffset == 0,
+              frontier.observedSHA256 == observedSHA256(), frontier.sendCompletedSHA256 == sentSHA256(),
+              frontier.pendingReadID.isEmpty, frontier.pendingReadIssuedEpoch == 0, frontier.precutSendID.isEmpty else { return false }
+        gateCheckpoint(checkpoint)
+        checkpointFrontier = frontier
+        frontier.identityState = "verified"; frontier.inputPrefixState = "unissued"
+        return true
+    }
     func freezeCheckpoint(_ checkpoint: SourceCheckpoint) -> NativeSourceFrontier {
         gateCheckpoint(checkpoint)
         let pending = flowContinuations.values.first { $0.kind == .read }
