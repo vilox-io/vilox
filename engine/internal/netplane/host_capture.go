@@ -492,6 +492,12 @@ func (n *Netplane) collectHostCaptureEvents(ctx context.Context, r *hostCaptureR
 // A checkpoint already identifies its immutable seal frontier. Reading it
 // must not select a later watermark containing unrelated post-cut traffic.
 func (n *Netplane) collectHostCaptureEventPages(ctx context.Context, r *hostCaptureRecord, through uint64) (result iossimcapture.Status, collectErr error) {
+	return n.collectHostCaptureJournal(ctx, r, through, "")
+}
+
+// During failed-release settlement we only need to import through the
+// original release record, not the unrelated traffic accumulated since then.
+func (n *Netplane) collectHostCaptureJournal(ctx context.Context, r *hostCaptureRecord, through uint64, releasedCheckpoint string) (result iossimcapture.Status, collectErr error) {
 	started := time.Now()
 	var spans [32]hostCapturePageTiming
 	readCount, eventCount := 0, 0
@@ -530,7 +536,7 @@ func (n *Netplane) collectHostCaptureEventPages(ctx context.Context, r *hostCapt
 	if err := n.loadHostCaptureCursor(ctx, r); err != nil {
 		return iossimcapture.Status{}, err
 	}
-	if through != 0 && r.After >= through {
+	if through != 0 && r.After >= through || releasedCheckpoint != "" && r.SourceCursor.Checkpoints[releasedCheckpoint].Released.EventID != "" {
 		return iossimcapture.Status{}, nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -599,7 +605,7 @@ func (n *Netplane) collectHostCaptureEventPages(ctx context.Context, r *hostCapt
 			timing.Outcome = "completed"
 		}
 		high = page.HighWatermark
-		if page.EventsLost || page.JournalError != "" || !page.More && (through != 0 || before == r.After) {
+		if page.EventsLost || page.JournalError != "" || !page.More && (through != 0 || before == r.After) || releasedCheckpoint != "" && r.SourceCursor.Checkpoints[releasedCheckpoint].Released.EventID != "" {
 			return status, nil
 		}
 	}
@@ -726,7 +732,7 @@ func (n *Netplane) reconcileHostCaptureOperation(ctx context.Context, r *hostCap
 		return observation.BeforeEffectsFailure
 	}
 	if receipt.Outcome != "completed" || receipt.Result == nil {
-		if r.Pending == "checkpoint-release" && receipt.Outcome == "failed" && receipt.ErrorDomain == "CHECKPOINT_DEADLINE_EXCEEDED" {
+		if r.Pending == "checkpoint-release" && receipt.Outcome == "failed" && hostCaptureCheckpointReleaseRejection(receipt.ErrorDomain) {
 			return n.settleHostCaptureFailedCheckpoint(ctx, r, observation)
 		}
 		// A terminal child failure is still not proof that its provider request did

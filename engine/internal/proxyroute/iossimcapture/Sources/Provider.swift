@@ -1198,7 +1198,6 @@ private final class TCPRelay {
     let checkpointFailed: (String) -> Void
     var connection: NWConnection?
     var finished = false
-    var appEOF = false
     var proxyEOF = false
     var readBytes = 0
     var writtenBytes = 0
@@ -1464,7 +1463,7 @@ private final class TCPRelay {
         if let error { let failure = captureErrorFacts(error); facts["errorDomain"] = failure.domain; facts["errorCode"] = failure.code }
         event(facts)
         let input = ClientRead(readID: ticket.id.uuidString, issuedEpoch: ticket.issuedEpoch, observationEpoch: epoch, observationOrdinal: ordinal, data: data, error: error, first: first)
-        if let gate = checkpointGate, epoch > gate.cutEpoch {
+        if let gate = checkpointGate, epoch > gate.cutEpoch, !canFinishCheckpointRequest(input, gate: gate) {
             if error != nil { checkpointFailed("CHECKPOINT_UNSCOPED_READ_ERROR") }
             if checkpointGate != nil && holdBytes(UInt64(data?.count ?? 0)) {
                 precondition(heldRead == nil)
@@ -1476,14 +1475,32 @@ private final class TCPRelay {
         applyClientRead(input)
     }
 
+    // The gate holds new payload. The original pending read of an already
+    // settled carrier can report EOF without extending its byte frontier.
+    // Let that read finish the existing send half instead of leaving it open
+    // until release. A failed send or abnormal close still invalidates the cut.
+    private func canFinishCheckpointRequest(_ input: ClientRead, gate: SourceCheckpoint) -> Bool {
+        guard gate.releaseState == "held", gate.state == "settling" || gate.state == "producer_ready",
+              let frontier = checkpointFrontier, frontier.inputPrefixState == "carrier", frontier.hostAssociation == "connected",
+              !input.first, input.error == nil, input.data?.isEmpty ?? true,
+              input.readID == frontier.pendingReadID, input.issuedEpoch == frontier.pendingReadIssuedEpoch,
+              input.issuedEpoch > 0, input.issuedEpoch <= gate.cutEpoch, input.observationEpoch == gate.nextEpoch,
+              input.observationOrdinal > gate.markerOrdinal, heldRead == nil, !hasPendingClientSend,
+              connection != nil, ingressReady, requestStreamTerminal == "unfinished" else { return false }
+        return UInt64(readBytes) == frontier.observedOffset && UInt64(clientSendCompletedBytes) == frontier.observedOffset &&
+            observedSHA256() == frontier.observedSHA256 && sentSHA256() == frontier.observedSHA256 &&
+            frontier.sendCompletedOffset == frontier.observedOffset && frontier.sendCompletedSHA256 == frontier.observedSHA256
+    }
+
     private func applyClientRead(_ input: ClientRead) {
         if let error = input.error { markReadError(error); close(error); return }
         guard let data = input.data, !data.isEmpty else {
             markRequestTerminal("eof")
             if input.first { close(nil); return }
-            appEOF = true; terminalSendID = UUID().uuidString
+            terminalSendID = UUID().uuidString
             event(["event": "client_terminal_send_issued", "sendID": terminalSendID,
-                "byteOffset": clientSendCompletedBytes, "requestStreamTerminal": requestStreamTerminal])
+                "byteOffset": clientSendCompletedBytes, "requestStreamTerminal": requestStreamTerminal,
+                "readID": input.readID, "observationEpoch": input.observationEpoch, "observationOrdinal": input.observationOrdinal])
             begin()
             connection?.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { error in
                 defer { self.joined() }
@@ -1498,7 +1515,7 @@ private final class TCPRelay {
                     self.clientTerminalSend = "completed"
                     self.event(["event": "client_terminal_send_completed", "sendID": sendID, "byteOffset": self.clientSendCompletedBytes])
                     self.checkpointChanged()
-                    if self.proxyEOF { self.close(nil) }
+                    self.finishAfterHalfCloses()
                 }
             })
             return
@@ -1652,18 +1669,29 @@ private final class TCPRelay {
             let next: (TCPRelay) -> Void = { relay in
                 if complete {
                     relay.proxyEOF = true; relay.flow.closeWriteWithError(nil)
-                    if relay.appEOF { relay.close(nil) }
+                    relay.finishAfterHalfCloses()
                 } else { relay.receiveProxy() }
             }
             if let data, !data.isEmpty { self.write(data, next) } else { next(self) }
         }
+    }
+    private func finishAfterHalfCloses() {
+        // A read EOF does not mean the carrier has finished its zero-byte
+        // final send. Closing here earlier can cancel that exact send.
+        if proxyEOF && clientTerminalSend == "completed" { close(nil) }
     }
     func write(_ data: Data, _ next: @escaping (TCPRelay) -> Void) {
         let continuation = beginFlow(.write)
         flow.write(data) { error in
             continuation.resume { relay in
                 if relay.finished { return }
-                if let error { relay.close(error); return }
+                if let error {
+                    let failure = captureErrorFacts(error)
+                    relay.event(["event": "response_write_failed", "writeID": continuation.id.uuidString,
+                        "errorDomain": failure.domain, "errorCode": failure.code, "responseBytes": data.count])
+                    relay.close(error)
+                    return
+                }
                 relay.writtenBytes += data.count; next(relay)
             }
         }

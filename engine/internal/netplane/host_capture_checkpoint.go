@@ -1232,10 +1232,14 @@ func hostCaptureCheckpointControlFailure(receipt hostCaptureCheckpointControlRec
 	return nil
 }
 
+func hostCaptureCheckpointReleaseRejection(code string) bool {
+	return code == "CHECKPOINT_DEADLINE_EXCEEDED" || code == "CHECKPOINT_RELEASE_PROOF_CHANGED"
+}
+
 func validateHostCaptureCheckpointKnownFailure(r hostCaptureReadOwner, receipt hostCaptureCheckpointControlReceipt) error {
 	failed, writer, operation := receipt.KnownFailure, receipt.WriterReceipt, receipt.Operation
 	request := receipt.Request
-	if failed == nil || writer == nil || receipt.WriterExitCode == nil || *receipt.WriterExitCode == 0 || operation.Process == nil || request.Action != "checkpoint-release" || request.Checkpoint == nil || request.Checkpoint.Expected == nil || receipt.Result != nil || receipt.ErrorCode != "CHECKPOINT_DEADLINE_EXCEEDED" ||
+	if failed == nil || writer == nil || receipt.WriterExitCode == nil || *receipt.WriterExitCode == 0 || operation.Process == nil || request.Action != "checkpoint-release" || request.Checkpoint == nil || request.Checkpoint.Expected == nil || receipt.Result != nil || !hostCaptureCheckpointReleaseRejection(receipt.ErrorCode) ||
 		!writer.Terminal || writer.Stage != "failed" || writer.Outcome != "failed" || writer.LastStage != "dispatching_registry_operation" || writer.ErrorDomain != receipt.ErrorCode || writer.ErrorCode != 1 || writer.Result != nil ||
 		writer.OperationID != operation.ID || writer.OperationAction != operation.Action || writer.ConfigurationHash != operation.ConfigurationHash || writer.BuildIdentity != operation.BuildIdentity || writer.SessionID != operation.SessionID || writer.CaptureID != operation.CaptureID || writer.Generation != operation.Generation || writer.PID != operation.Process.PID {
 		return errors.New("HOST_CAPTURE_CHECKPOINT_FAILED_WRITER_UNCONFIRMED")
@@ -1250,7 +1254,7 @@ func validateHostCaptureCheckpointKnownFailure(r hostCaptureReadOwner, receipt h
 	current := failed.CurrentStatus
 	checkpoint := current.Checkpoint
 	expected := request.Checkpoint.Expected
-	if checkpoint == nil || checkpoint.Contract != iossimcapture.CheckpointContract || checkpoint.CheckpointID != request.Checkpoint.CheckpointID || checkpoint.CheckpointState != "incomplete" || checkpoint.FailureReason != receipt.ErrorCode || checkpoint.ReleaseState != "released" || checkpoint.HeldBytes != 0 || checkpoint.HeldSources != 0 || checkpoint.HostCommitReceiptSHA256 != "" ||
+	if checkpoint == nil || checkpoint.Contract != iossimcapture.CheckpointContract || checkpoint.CheckpointID != request.Checkpoint.CheckpointID || checkpoint.CheckpointState != "incomplete" || checkpoint.FailureReason == "" || receipt.ErrorCode == "CHECKPOINT_DEADLINE_EXCEEDED" && checkpoint.FailureReason != receipt.ErrorCode || checkpoint.ReleaseState != "released" || checkpoint.HeldBytes != 0 || checkpoint.HeldSources != 0 || checkpoint.HostCommitReceiptSHA256 != "" ||
 		checkpoint.CutEpoch != expected.CutEpoch || checkpoint.RosterSHA256 != expected.RosterSHA256 || checkpoint.ProducerReceiptSHA256 != expected.ProducerReceiptSHA256 || request.Checkpoint.HostCommitReceiptSHA256 == "" ||
 		current.BuildIdentity != r.BuildIdentity || !current.EntryPresent || current.EntryState != "active" || !current.Enabled || current.Status != 3 || r.SourceCursor == nil || r.SourceCursor.LostEvents || r.SourceCursor.BuildIdentity != r.BuildIdentity || request.JournalID != r.SourceCursor.JournalID {
 		return errors.New("HOST_CAPTURE_CHECKPOINT_FAILED_GATE_UNCONFIRMED")
@@ -1262,10 +1266,11 @@ func validateHostCaptureCheckpointKnownFailure(r hostCaptureReadOwner, receipt h
 	return nil
 }
 
-// Reconcile only this admitted deadline failure. No writer, cancel or release
-// is dispatched; the current native ledger is retained exactly as observed.
+// Reconcile a rejected release only when the original native journal proves
+// this same cut was revoked without accepting the host commit. A writer exit
+// alone does not settle an unknown release. Nothing is redispatched.
 func (n *Netplane) settleHostCaptureFailedCheckpoint(ctx context.Context, r *hostCaptureRecord, observation iossimcapture.ConfigureObservation) error {
-	if r.Pending != "checkpoint-release" || r.State != "active" || r.LostEvents || r.OperationRequest == nil || r.OperationRequest.Checkpoint == nil || r.OperationRequest.Checkpoint.Expected == nil || r.ConfigureOperation == nil || observation.Receipt == nil || !observation.Exited || observation.ExitCode == nil || *observation.ExitCode == 0 || observation.Receipt.Outcome != "failed" || observation.Receipt.ErrorDomain != "CHECKPOINT_DEADLINE_EXCEEDED" {
+	if r.Pending != "checkpoint-release" || r.State != "active" || r.LostEvents || r.OperationRequest == nil || r.OperationRequest.Checkpoint == nil || r.OperationRequest.Checkpoint.Expected == nil || r.ConfigureOperation == nil || observation.Receipt == nil || !observation.Exited || observation.ExitCode == nil || *observation.ExitCode == 0 || observation.Receipt.Outcome != "failed" || !hostCaptureCheckpointReleaseRejection(observation.Receipt.ErrorDomain) {
 		return errors.New("HOST_CAPTURE_OPERATION_UNCONFIRMED")
 	}
 	request := *r.OperationRequest
@@ -1292,10 +1297,10 @@ func (n *Netplane) settleHostCaptureFailedCheckpoint(ctx context.Context, r *hos
 	if err != nil {
 		return err
 	}
-	if current.Checkpoint == nil {
+	if current.Checkpoint == nil || current.Checkpoint.CheckpointState != "incomplete" || current.Checkpoint.ReleaseState != "released" || current.Checkpoint.HostCommitReceiptSHA256 != "" {
 		return errors.New("HOST_CAPTURE_CHECKPOINT_FAILED_GATE_UNCONFIRMED")
 	}
-	if _, err = n.collectHostCaptureEventPages(ctx, r, current.Checkpoint.JournalThrough); err != nil {
+	if _, err = n.collectHostCaptureJournal(ctx, r, current.Checkpoint.JournalThrough, request.Checkpoint.CheckpointID); err != nil {
 		return err
 	}
 	refs := r.SourceCursor.Checkpoints[request.Checkpoint.CheckpointID]
