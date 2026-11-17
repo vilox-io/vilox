@@ -1289,6 +1289,9 @@ func (c *retiringTunnelHTTPConn) freezeRetiredInput() {
 			if p.TLS == nil || p.TLS.ParserRead != p.Read.Ticket {
 				return
 			}
+			if p.TLS.ApplicationEOFRecord != nil && (!r.protocolReadEOFBeforeLocalClose || !r.applicationDrainAttempted || !r.applicationDrainEOF || !r.rawDrainAttempted || !r.rawDrainEOF) {
+				return
+			}
 			p.Wire, p.Client = p.TLS.Wire, p.TLS.Application
 			if history := p.TLS.HTTP1Interrupts; history != nil {
 				if c.http1 == nil || c.http2 != nil || r.http1ReadInterruptCount < int64(history.WireErrors) || r.http1ReadInterruptCount > int64(history.WireErrors)+1 {
