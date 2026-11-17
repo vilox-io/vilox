@@ -77,6 +77,7 @@ export default class ViloxTestRunner implements TestRunner {
       // The test module supplies resources. ApplicationContext storage is shared
       // with the local preparation UI; module-scoped filesDir is a different sandbox.
       const appContext = delegator.getAppContext().getApplicationContext();
+      if (appContext.applicationInfo.name !== 'dev.vilox.mobile') { throw new Error('native application storage owner changed'); }
       const testContext = await application.createModuleContext(appContext, 'entry_test');
       const context = appContext;
       if (!context.filesDir || !context.cacheDir) { throw new Error('entry module storage unavailable'); }
@@ -86,10 +87,10 @@ export default class ViloxTestRunner implements TestRunner {
       const bytes = new util.Base64Helper().decodeSync(value);
       const config = JSON.parse(util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(bytes)) as Bootstrap;
       if (config.preparationId !== preparation || config.listenHost !== '127.0.0.1' ||
-          !config.deviceId || !Number.isInteger(config.port) || config.port < 1 || config.port > 65535 ||
+          !/^[0-9a-f]{64}$/.test(config.harmonyCaSha256) || !config.deviceId || !Number.isInteger(config.port) || config.port < 1 || config.port > 65535 ||
           !Number.isInteger(config.editorPort) || config.editorPort < 1024 || config.editorPort > 65535 ||
           config.editorSourceHash !== NativeIdentity.sourceHash || !Array.isArray(config.allowedApps) || config.allowedApps.length === 0 ||
-          Object.keys(config).some((key: string) => !['deviceId','preparationId','listenHost','port','allowedApps','editorPort','editorSourceHash'].includes(key))) {
+          Object.keys(config).some((key: string) => !['deviceId','preparationId','listenHost','port','allowedApps','editorPort','editorSourceHash','harmonyCaSha256'].includes(key))) {
         throw new Error('native bootstrap invalid');
       }
       report('schema');

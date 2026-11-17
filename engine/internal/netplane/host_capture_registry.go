@@ -273,6 +273,9 @@ func (n *Netplane) launchHostCaptureOperation(ctx context.Context, s Session, r 
 				}
 				admittedDocs = append(admittedDocs, doc)
 			}
+			if action == "add" {
+				return n.admitHostCaptureAddServing(ctx, s, r, admittedDocs)
+			}
 			return n.DB.Batch(ctx, admittedDocs, "network.host_capture_writer_admitted", r.ID, nil)
 		})
 		if err != nil {
@@ -430,11 +433,15 @@ func (n *Netplane) commitHostCaptureOperation(ctx context.Context, r *hostCaptur
 		r.Retirement = &hostCaptureEntryRetirement{Operation: *r.ConfigureOperation, Request: *request, Result: status}
 	}
 	docs = append(docs, store.Doc{Kind: "host_capture", ID: r.ID, Workspace: r.WorkspaceID, Value: *r, Expected: &revision}, store.Doc{Kind: "host_capture_lease", ID: r.ID, Workspace: r.WorkspaceID, Value: newHostCaptureLease(*r), Expected: &lr})
+	if request.Action == "add" {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+	}
 	if err = n.DB.Batch(ctx, docs, "network.host_capture_operation_completed", r.ID, map[string]any{"operationId": request.OperationID, "action": request.Action, "registryId": r.Registry.RegistryID}); err != nil {
 		return err
 	}
 	if request.Action == "add" {
-		return n.activateHostCaptureBridge(*r)
+		return n.activateHostCaptureBridgeLocked(*r)
 	}
 	return nil
 }
@@ -540,6 +547,9 @@ func (n *Netplane) rejectHostCaptureUnstarted(ctx context.Context, previous, dis
 		// neither admitted proof permits deletion of a live source.
 		n.mu.Lock()
 		defer n.mu.Unlock()
+		if bridge := n.hostCaptureBridges[current.ID]; bridge != nil {
+			bridge.addServing = nil
+		}
 		if beforeEffects != nil {
 			if bridge := n.hostCaptureBridges[current.ID]; bridge != nil && (bridge.generation != "" || len(bridge.connections) != 0) {
 				return errors.New("HOST_CAPTURE_BRIDGE_ALREADY_ADMITTED")

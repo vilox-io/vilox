@@ -91,7 +91,15 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	providersFinished := startup.begin("providers.assemble")
 	iosProvider := ios.New(providers.InstalledTool("xcrun"), registry)
 	iosProvider.WebInspectorHelper = c.iosWebInspectorHelper
-	ps := []providers.Provider{android.New(providers.InstalledTool("adb"), registry), iosProvider, harmony.New(providers.InstalledTool("hdc"), registry)}
+	harmonyProvider := harmony.New(providers.InstalledTool("hdc"), registry)
+	harmonyProvider.CertificateCAHash = func(context.Context) (string, error) {
+		ca, err := netplane.EnsureHostCA(db)
+		if err != nil {
+			return "", err
+		}
+		return digest.Hash(ca.Cert.Raw), nil
+	}
+	ps := []providers.Provider{android.New(providers.InstalledTool("adb"), registry), iosProvider, harmonyProvider}
 	providersFinished(nil)
 	a := authority.New(db, ev, ps)
 	iosProvider.AgentControlCall = a.IOSAgentControlCall

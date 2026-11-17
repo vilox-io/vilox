@@ -300,6 +300,15 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 	}
 	if s.Capture.ScopeHash != "" {
 		if s.Capture.ScopeHash == captureHash(scope) {
+			if platform == "harmony" && scope.Requested.Kind == "apps" {
+				material, materialErr := n.nativeAppCaptureMaterials(ctx, s)
+				if materialErr != nil {
+					return s, materialErr
+				}
+				if _, materialErr = n.harmonyCertificateFacts(ctx, s, material); materialErr != nil {
+					return s, materialErr
+				}
+			}
 			return n.VerifyCapture(ctx, p, workspace, contracts.NetworkCaptureSessionParams{SessionID: s.SessionID})
 		}
 		if s.Capture.State != "ready" && s.Capture.State != "active" && s.Capture.State != "authorization_required" {
@@ -485,6 +494,9 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 		_, err = n.HarmonyCapture.Prepare(ctx, s, binding, scope.Requested.AppIDs)
 		if _, readErr := n.DB.GetInWorkspace(ctx, "network_session", s.SessionID, workspace, &s); readErr != nil {
 			return s, errors.Join(err, readErr)
+		}
+		if err == nil {
+			err = n.prepareHarmonyCertificate(ctx, s)
 		}
 		if err == nil {
 			return n.VerifyCapture(ctx, p, workspace, contracts.NetworkCaptureSessionParams{SessionID: s.SessionID})
@@ -782,6 +794,12 @@ func (n *Netplane) CaptureMaterials(ctx context.Context, p authz.Principal, work
 	material, err := n.captureMaterials(ctx, s)
 	if err != nil {
 		return material, err
+	}
+	if s.Capture.Facts.Platform == "harmony" && s.Capture.Scope.Requested.Kind == "apps" {
+		material.CaMaterial, err = n.harmonyCertificateFacts(ctx, s, material)
+		if err != nil {
+			return material, err
+		}
 	}
 	return n.publishCaptureMaterials(ctx, s, material)
 }

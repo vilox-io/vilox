@@ -35,6 +35,64 @@ const val PROTOCOL_VERSION = "2.0.0"
   val `requestId`: String? = null,
   val `state`: String,
 )
+@Serializable data class HarmonyCertificateMaterial(
+  val `operationId`: String,
+  val `deviceId`: String,
+  val `preparationId`: String,
+  val `networkSessionId`: String,
+  val `caDer`: String,
+  val `caSha256`: String,
+)
+@Serializable data class HarmonyCertificateOperation(
+  val `operationId`: String,
+  val `currentOperationId`: String,
+  val `record`: HarmonyCertificateRecord,
+)
+@Serializable data class HarmonyCertificateRecord(
+  val `version`: Long,
+  val `request`: HarmonyCertificateMaterial,
+  val `material`: HarmonyCertificateValidation,
+  val `trust`: HarmonyCertificateTrust,
+  val `lastCompleteTrust`: HarmonyCertificateTrust? = null,
+  val `querySequence`: Long,
+  val `actions`: List<HarmonyCertificateUIAction>,
+  val `updatedAt`: String,
+)
+@Serializable data class HarmonyCertificateTrust(
+  val `state`: String,
+  val `scope`: String,
+  val `observedAt`: String,
+  val `matches`: List<HarmonyCertificateTrustMatch>,
+  val `sdkCode`: Long? = null,
+  val `error`: String? = null,
+)
+@Serializable data class HarmonyCertificateTrustMatch(
+  val `uri`: String,
+  val `enabled`: Boolean,
+  val `systemCaDer`: String,
+  val `derSha256`: String,
+  val `fingerprintSha256`: String,
+  val `subjectName`: String,
+)
+@Serializable data class HarmonyCertificateUIAction(
+  val `actionId`: String,
+  val `kind`: String,
+  val `stage`: String,
+  val `state`: String,
+  val `admittedAt`: String,
+  val `observedAt`: String? = null,
+  val `uri`: String? = null,
+  val `fileSha256`: String? = null,
+  val `sdkCode`: Long? = null,
+  val `error`: String? = null,
+)
+@Serializable data class HarmonyCertificateValidation(
+  val `derBytes`: Long,
+  val `selfSignedCA`: Boolean,
+  val `checkedAt`: String,
+  val `notBefore`: String,
+  val `notAfter`: String,
+)
 @Serializable data class IOSAgentControlBinding(
   val `controlPreparationId`: String,
   val `deviceId`: String,
@@ -415,6 +473,27 @@ typealias NativeActFailure = String
   val `sessionId`: String,
   val `state`: String,
   val `activeRequestId`: String? = null,
+)
+@Serializable data class NativeHarmonyCertificateMaterialRequest(
+  val `protocolVersion`: String,
+  val `deviceId`: String,
+  val `preparationId`: String,
+  val `sessionId`: String,
+  val `caMaterial`: HarmonyCertificateMaterial,
+)
+@Serializable data class NativeHarmonyCertificateReadRequest(
+  val `protocolVersion`: String,
+  val `deviceId`: String,
+  val `preparationId`: String,
+  val `sessionId`: String,
+  val `operationId`: String,
+)
+@Serializable data class NativeHarmonyCertificateResult(
+  val `protocolVersion`: String,
+  val `deviceId`: String,
+  val `preparationId`: String,
+  val `sessionId`: String,
+  val `caMaterial`: HarmonyCertificateOperation,
 )
 @Serializable data class NativeHello(
   val `protocolVersion`: String,

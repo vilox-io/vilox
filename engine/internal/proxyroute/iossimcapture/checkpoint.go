@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-const CheckpointContract = "mac_app_proxy_source_prefix_v1"
+const CheckpointContract = "mac_app_proxy_source_prefix_v2"
 
 type CheckpointBudgets struct {
 	HeldBytes     uint64 `json:"heldBytes"`

@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "6aa29f5ac78538f34c07cc207705e40b5202015f5cac5f43ee0b7fb6bb9f43d1"
-const NativeSchemaHash = "89bef29d1da3e31400bc08cda350280d760a0580d9a60c10a81a3dab32b64270"
+const SchemaHash = "c64fd796c1ad79227afc742bf28fa0bbf7a6e1e37b506be2fc43a5e66951d6f6"
+const NativeSchemaHash = "0a7a2676a29e77330577be659c9e080ca18500447c85fa88bbdccf57446816b2"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -1930,6 +1930,64 @@ type GoalWebScope struct {
 	Until     []GoalWebCondition `json:"until,omitempty,omitzero"`
 	DebugPort int64              `json:"debugPort,omitempty,omitzero"`
 }
+type HarmonyCertificateMaterial struct {
+	OperationID      string `json:"operationId"`
+	DeviceID         string `json:"deviceId"`
+	PreparationID    string `json:"preparationId"`
+	NetworkSessionID string `json:"networkSessionId"`
+	CaDer            string `json:"caDer"`
+	CaSha256         string `json:"caSha256"`
+}
+type HarmonyCertificateOperation struct {
+	OperationID        string                   `json:"operationId"`
+	CurrentOperationID string                   `json:"currentOperationId"`
+	Record             HarmonyCertificateRecord `json:"record"`
+}
+type HarmonyCertificateRecord struct {
+	Version           int64                        `json:"version"`
+	Request           HarmonyCertificateMaterial   `json:"request"`
+	Material          HarmonyCertificateValidation `json:"material"`
+	Trust             HarmonyCertificateTrust      `json:"trust"`
+	LastCompleteTrust *HarmonyCertificateTrust     `json:"lastCompleteTrust,omitempty,omitzero"`
+	QuerySequence     int64                        `json:"querySequence"`
+	Actions           []HarmonyCertificateUIAction `json:"actions"`
+	UpdatedAt         string                       `json:"updatedAt"`
+}
+type HarmonyCertificateTrust struct {
+	State      string                         `json:"state"`
+	Scope      string                         `json:"scope"`
+	ObservedAt string                         `json:"observedAt"`
+	Matches    []HarmonyCertificateTrustMatch `json:"matches"`
+	SdkCode    *int64                         `json:"sdkCode,omitempty,omitzero"`
+	Error      string                         `json:"error,omitempty,omitzero"`
+}
+type HarmonyCertificateTrustMatch struct {
+	Uri               string `json:"uri"`
+	Enabled           bool   `json:"enabled"`
+	SystemCaDer       string `json:"systemCaDer"`
+	DerSha256         string `json:"derSha256"`
+	FingerprintSha256 string `json:"fingerprintSha256"`
+	SubjectName       string `json:"subjectName"`
+}
+type HarmonyCertificateUIAction struct {
+	ActionID   string `json:"actionId"`
+	Kind       string `json:"kind"`
+	Stage      string `json:"stage"`
+	State      string `json:"state"`
+	AdmittedAt string `json:"admittedAt"`
+	ObservedAt string `json:"observedAt,omitempty,omitzero"`
+	Uri        string `json:"uri,omitempty,omitzero"`
+	FileSha256 string `json:"fileSha256,omitempty,omitzero"`
+	SdkCode    *int64 `json:"sdkCode,omitempty,omitzero"`
+	Error      string `json:"error,omitempty,omitzero"`
+}
+type HarmonyCertificateValidation struct {
+	DerBytes     int64  `json:"derBytes"`
+	SelfSignedCA bool   `json:"selfSignedCA"`
+	CheckedAt    string `json:"checkedAt"`
+	NotBefore    string `json:"notBefore"`
+	NotAfter     string `json:"notAfter"`
+}
 type Hold struct {
 	HoldID       string `json:"holdId"`
 	DeviceID     string `json:"deviceId"`
@@ -2628,6 +2686,27 @@ type NativeExecutionStatus struct {
 	State           string `json:"state"`
 	ActiveRequestID string `json:"activeRequestId,omitempty,omitzero"`
 }
+type NativeHarmonyCertificateMaterialRequest struct {
+	ProtocolVersion string                     `json:"protocolVersion"`
+	DeviceID        string                     `json:"deviceId"`
+	PreparationID   string                     `json:"preparationId"`
+	SessionID       string                     `json:"sessionId"`
+	CaMaterial      HarmonyCertificateMaterial `json:"caMaterial"`
+}
+type NativeHarmonyCertificateReadRequest struct {
+	ProtocolVersion string `json:"protocolVersion"`
+	DeviceID        string `json:"deviceId"`
+	PreparationID   string `json:"preparationId"`
+	SessionID       string `json:"sessionId"`
+	OperationID     string `json:"operationId"`
+}
+type NativeHarmonyCertificateResult struct {
+	ProtocolVersion string                      `json:"protocolVersion"`
+	DeviceID        string                      `json:"deviceId"`
+	PreparationID   string                      `json:"preparationId"`
+	SessionID       string                      `json:"sessionId"`
+	CaMaterial      HarmonyCertificateOperation `json:"caMaterial"`
+}
 type NativeHello struct {
 	ProtocolVersion   string                  `json:"protocolVersion"`
 	DeviceID          string                  `json:"deviceId"`
@@ -3225,16 +3304,17 @@ type NetworkCaptureGrant struct {
 	ApprovedAt string                       `json:"approvedAt"`
 }
 type NetworkCaptureMaterials struct {
-	CaDer         string            `json:"caDer"`
-	Profile       string            `json:"profile,omitempty,omitzero"`
-	GuideHtml     string            `json:"guideHtml"`
-	QrPng         string            `json:"qrPng,omitempty,omitzero"`
-	QrURL         string            `json:"qrUrl,omitempty,omitzero"`
-	Sha256        map[string]string `json:"sha256"`
-	ProfileSigned bool              `json:"profileSigned"`
-	Installed     bool              `json:"installed"`
-	TrustVerified bool              `json:"trustVerified"`
-	Platform      string            `json:"platform"`
+	CaDer         string                       `json:"caDer"`
+	Profile       string                       `json:"profile,omitempty,omitzero"`
+	GuideHtml     string                       `json:"guideHtml"`
+	QrPng         string                       `json:"qrPng,omitempty,omitzero"`
+	QrURL         string                       `json:"qrUrl,omitempty,omitzero"`
+	Sha256        map[string]string            `json:"sha256"`
+	ProfileSigned bool                         `json:"profileSigned"`
+	Installed     bool                         `json:"installed"`
+	TrustVerified bool                         `json:"trustVerified"`
+	Platform      string                       `json:"platform"`
+	CaMaterial    *HarmonyCertificateOperation `json:"caMaterial,omitempty,omitzero"`
 }
 type NetworkCapturePrepareParams struct {
 	SessionID          string                  `json:"sessionId"`
@@ -4912,4 +4992,4 @@ var Methods = map[string]MethodInfo{
 	"device.connection.switchWireless":   {"control.manual", true, true, "required", "devices connection switch-wireless", "", "", "Switch an already prepared Android or Harmony native execution session to an explicitly supplied network carrier while preserving its native identity, ownership, closure obligations and unknown-input fence. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "2ca5670b6f748ddb5e206dde6be51b2fbbfca7ef839b8b7b730fccd2a12da446", "ios": "567049a483e218b30090eb97597e7f63066b4b7acae29fa2332ad922b7e4b20b", "harmony": "cf8fd56e50353a3125f93e633f213cac74b349ca737f5fd6e3596eab5af7da7b"}
+var NativeSourceHashes = map[string]string{"android": "679c5ba59afdd12a405b645694e5065a59f52d979a4521e3306ceb85b4db5946", "ios": "eba4490ba11cce86de53f9e531d3b82b16a120a52f5722c9b0d19ad77179fddd", "harmony": "df2e439e4f26049eff9ca22415033fcd62fb695e312ac5a74d571cfcedcce861"}

@@ -19,7 +19,7 @@ import (
 	"dev.vilox/engine/internal/vpntunnel"
 )
 
-const recordingHostPrefixContract = "network_host_recording_input_prefix_v1"
+const recordingHostPrefixContract = "network_host_recording_input_prefix_v2"
 
 // Bounds the complete source inventory, including terminal history. Native
 // hold capacity and evidence-write count are different resource dimensions.
@@ -90,12 +90,13 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 	}
 	for _, source := range native {
 		domain := recordingHostInputDomain{Native: source, Publications: []store.NetworkRequestPublication{}, EvidenceRefs: append([]string{}, source.EvidenceRefs...)}
-		if source.Current != nil && source.Current.unissuedInputPrefix() {
-			if owners[source.ConnectionID] != nil || source.Terminal != nil || source.Closed.EventID != "" {
+		if source.PreCarrier != nil || source.Current != nil && source.Current.emptyInputPrefix() {
+			if owners[source.ConnectionID] != nil || source.Terminal != nil || source.PreCarrier == nil && source.Closed.EventID != "" || source.PreCarrier != nil && (source.Current != nil || source.Closed != source.PreCarrier.Closed || source.Connected.EventID != "") {
 				return prefix, leases, errors.New("NETWORK_RECORDING_UNISSUED_INPUT_OWNER_CHANGED")
 			}
-			// No wire/parser owner exists yet. The native gate proves precisely
-			// this empty application input, without inventing a carrier or W.
+			// The native-only proof supplies an empty prefix: either a joined
+			// never-carried lifecycle or an active, gated original first read.
+			// Neither creates wire/parser/publication authority.
 			empty := inputCheckpointPrefix{Bytes: 0, SHA256: digest.Hash(nil)}
 			domain.Cut = inputCheckpointCut{CheckpointID: cut.CheckpointID, SourceID: source.ConnectionID, Observed: empty, Sent: empty}
 		} else if source.Current != nil && source.Terminal == nil {

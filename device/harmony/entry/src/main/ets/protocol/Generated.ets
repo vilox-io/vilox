@@ -32,6 +32,64 @@ export interface CaptureSystemConsent {
   requestId?: string;
   state: string;
 }
+export interface HarmonyCertificateMaterial {
+  operationId: string;
+  deviceId: string;
+  preparationId: string;
+  networkSessionId: string;
+  caDer: string;
+  caSha256: string;
+}
+export interface HarmonyCertificateOperation {
+  operationId: string;
+  currentOperationId: string;
+  record: HarmonyCertificateRecord;
+}
+export interface HarmonyCertificateRecord {
+  version: number;
+  request: HarmonyCertificateMaterial;
+  material: HarmonyCertificateValidation;
+  trust: HarmonyCertificateTrust;
+  lastCompleteTrust?: HarmonyCertificateTrust;
+  querySequence: number;
+  actions: Array<HarmonyCertificateUIAction>;
+  updatedAt: string;
+}
+export interface HarmonyCertificateTrust {
+  state: string;
+  scope: string;
+  observedAt: string;
+  matches: Array<HarmonyCertificateTrustMatch>;
+  sdkCode?: number;
+  error?: string;
+}
+export interface HarmonyCertificateTrustMatch {
+  uri: string;
+  enabled: boolean;
+  systemCaDer: string;
+  derSha256: string;
+  fingerprintSha256: string;
+  subjectName: string;
+}
+export interface HarmonyCertificateUIAction {
+  actionId: string;
+  kind: string;
+  stage: string;
+  state: string;
+  admittedAt: string;
+  observedAt?: string;
+  uri?: string;
+  fileSha256?: string;
+  sdkCode?: number;
+  error?: string;
+}
+export interface HarmonyCertificateValidation {
+  derBytes: number;
+  selfSignedCA: boolean;
+  checkedAt: string;
+  notBefore: string;
+  notAfter: string;
+}
 export interface IOSAgentControlBinding {
   controlPreparationId: string;
   deviceId: string;
@@ -412,6 +470,27 @@ export interface NativeExecutionStatus {
   sessionId: string;
   state: string;
   activeRequestId?: string;
+}
+export interface NativeHarmonyCertificateMaterialRequest {
+  protocolVersion: string;
+  deviceId: string;
+  preparationId: string;
+  sessionId: string;
+  caMaterial: HarmonyCertificateMaterial;
+}
+export interface NativeHarmonyCertificateReadRequest {
+  protocolVersion: string;
+  deviceId: string;
+  preparationId: string;
+  sessionId: string;
+  operationId: string;
+}
+export interface NativeHarmonyCertificateResult {
+  protocolVersion: string;
+  deviceId: string;
+  preparationId: string;
+  sessionId: string;
+  caMaterial: HarmonyCertificateOperation;
 }
 export interface NativeHello {
   protocolVersion: string;

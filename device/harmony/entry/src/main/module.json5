@@ -13,6 +13,9 @@
     "pages": "$profile:main_pages",
     "requestPermissions": [
       {
+        "name": "ohos.permission.ACCESS_CERT_MANAGER"
+      },
+      {
         "name": "ohos.permission.INTERNET"
       },
       {

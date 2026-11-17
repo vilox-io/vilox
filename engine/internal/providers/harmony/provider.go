@@ -8,6 +8,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 )
 
 type Provider struct {
+	CertificateCAHash func(context.Context) (string, error)
 	*providers.PlatformProvider
 	emulatorTool   string
 	processTool    string
@@ -334,6 +336,18 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		return p.startUiTestBridge(ctx, r, index)
 	case "configure":
 		bootstrap := providers.NewBootstrap(r.DeviceID, r.PreparationID, "127.0.0.1", 37191, providers.AllowedApps(r))
+		if p.CertificateCAHash == nil {
+			return providers.PreparationResult{}, errors.New("HARMONY_CERTIFICATE_CA_SOURCE_REQUIRED")
+		}
+		caHash, e := p.CertificateCAHash(ctx)
+		if e != nil {
+			return providers.PreparationResult{}, e
+		}
+		decoded, e := hex.DecodeString(caHash)
+		if e != nil || len(decoded) != sha256.Size || strings.ToLower(caHash) != caHash {
+			return providers.PreparationResult{}, errors.New("HARMONY_CERTIFICATE_CA_HASH_INVALID")
+		}
+		bootstrap.HarmonyCASHA256 = &caHash
 		editorBinding, e := p.configureEditor(ctx, r, bootstrap)
 		if e != nil {
 			return providers.PreparationResult{}, e

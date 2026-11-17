@@ -130,6 +130,10 @@ func NewAgentWithDialer(endpoint string, dial func(context.Context, string, stri
 
 func networkCaptureShapes(method string) (request, response string) {
 	switch method {
+	case "network-capture/certificate-material":
+		return "NativeHarmonyCertificateMaterialRequest", "NativeHarmonyCertificateResult"
+	case "network-capture/certificate-read", "network-capture/certificate-query":
+		return "NativeHarmonyCertificateReadRequest", "NativeHarmonyCertificateResult"
 	case "network-capture/configuration-restore":
 		return "NativeIOSConfigurationRestoreRequest", "NativeIOSConfigurationRestoreResult"
 	case "network-capture/routing":
@@ -293,7 +297,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		}
 		var cause error = fmt.Errorf("native %s: status %d", method, resp.StatusCode)
 		if captureRequest != "" {
-			code := nativeCaptureFailureCode(resp, body)
+			code := nativeCaptureFailureCode(resp, body, method)
 			if code != "" {
 				cause = &CodedCause{Code: code, Cause: cause}
 			}
@@ -328,9 +332,10 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	return nil
 }
 
-// Capture already returns a small {code} failure. Retain only that bounded
-// typed diagnostic and the observed status, never arbitrary response content.
-func nativeCaptureFailureCode(response *http.Response, body []byte) string {
+// Current capture producers return either {code} or {code, method}. A method
+// supplied by the native peer must identify this exact call. Retain only the
+// bounded diagnostic, never arbitrary response fields or content.
+func nativeCaptureFailureCode(response *http.Response, body []byte, expectedMethod string) string {
 	media, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if err != nil || media != "application/json" {
 		return ""
@@ -340,12 +345,30 @@ func nativeCaptureFailureCode(response *http.Response, body []byte) string {
 	if err != nil || token != json.Delim('{') {
 		return ""
 	}
-	key, err := decoder.Token()
-	if err != nil || key != "code" {
-		return ""
-	}
 	var code string
-	if decoder.Decode(&code) != nil || !publicCauseCode.MatchString(code) || decoder.More() {
+	seenCode, seenMethod := false, false
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return ""
+		}
+		switch key {
+		case "code":
+			if seenCode || decoder.Decode(&code) != nil || !publicCauseCode.MatchString(code) {
+				return ""
+			}
+			seenCode = true
+		case "method":
+			var method string
+			if seenMethod || decoder.Decode(&method) != nil || method != expectedMethod {
+				return ""
+			}
+			seenMethod = true
+		default:
+			return ""
+		}
+	}
+	if !seenCode {
 		return ""
 	}
 	if token, err = decoder.Token(); err != nil || token != json.Delim('}') {

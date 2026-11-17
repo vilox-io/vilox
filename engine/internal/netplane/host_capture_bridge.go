@@ -24,6 +24,7 @@ type hostCaptureBridge struct {
 	captureID   string
 	token       string
 	generation  string // n.mu protects source admission and endpoint selection.
+	addServing  *hostCaptureAddAdmission
 	upstream    string
 	sessionID   string
 	workspaceID string
@@ -86,6 +87,9 @@ func (n *Netplane) serveHostCaptureBridge(b *hostCaptureBridge, conn net.Conn) {
 	}
 	n.mu.Lock()
 	generation, upstream := b.generation, b.upstream
+	if generation == "" && b.addServing != nil {
+		generation = b.addServing.generation
+	}
 	l := n.listeners[b.sessionID]
 	manual := listenerLive(l) && l.session.Owner.Kind == "manual"
 	source := captureIngressSource{Owner: contracts.NativeNetworkCaptureOwner{NetworkSessionID: b.sessionID, DeviceID: b.deviceID, CaptureID: b.captureID, Generation: generation}, PlanHash: b.captureID, Manual: manual}
@@ -149,9 +153,10 @@ func (n *Netplane) configureHostCaptureBridge(r hostCaptureRecord, upstream stri
 	if b == nil {
 		return 0, errors.New("HOST_CAPTURE_ENGINE_LIFETIME_CHANGED")
 	}
-	// Source admission remains fenced until the exact add receipt and own lease
-	// commit. Preparing a request must not publish a new ingress generation.
+	// Preparing alone grants no ingress. The original writer's admission may
+	// serve its exact source before native completion publishes generation.
 	b.generation, b.upstream = "", upstream
+	b.addServing = nil
 	port := b.listener.Addr().(*net.TCPAddr).Port
 	return uint16(port), nil
 }
@@ -160,6 +165,7 @@ func (n *Netplane) fenceHostCaptureBridge(id string) {
 	defer n.mu.Unlock()
 	if b := n.hostCaptureBridges[id]; b != nil {
 		b.generation = ""
+		b.addServing = nil
 	}
 }
 
@@ -173,6 +179,7 @@ func (n *Netplane) closeHostCaptureBridge(ctx context.Context, id string) error 
 		return errors.New("HOST_CAPTURE_ENGINE_LIFETIME_CHANGED")
 	}
 	b.generation, b.closing = "", true
+	b.addServing = nil
 	connections := make([]net.Conn, 0, 2*len(b.connections))
 	for conn, engine := range b.connections {
 		connections = append(connections, conn)
@@ -243,14 +250,14 @@ func (n *Netplane) closeHostCaptureSocket(b *hostCaptureBridge, closer io.Closer
 	}
 }
 
-func (n *Netplane) activateHostCaptureBridge(r hostCaptureRecord) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
+// The caller holds n.mu across the completed add CAS and this promotion.
+func (n *Netplane) activateHostCaptureBridgeLocked(r hostCaptureRecord) error {
 	b := n.hostCaptureBridges[r.ID]
 	if b == nil || b.closing || b.sessionID != r.SessionID || b.workspaceID != r.WorkspaceID || b.deviceID != r.DeviceID || b.upstream != r.EndpointAddress || b.token != r.Configuration.IngressToken || uint16(b.listener.Addr().(*net.TCPAddr).Port) != r.Configuration.ProxyPort {
 		return errors.New("HOST_CAPTURE_BRIDGE_OWNER_CHANGED")
 	}
 	b.generation = r.Configuration.Generation
+	b.addServing = nil
 	return nil
 }
 func (n *Netplane) hostCaptureBridgeAdmitted(r hostCaptureRecord) bool {
@@ -264,6 +271,25 @@ func (n *Netplane) hostCaptureBridgeAdmitted(r hostCaptureRecord) bool {
 // for each request's rules lease. Source generation identifies the producer;
 // the listener's current rules binding may advance without replacing it.
 func (n *Netplane) hostCaptureRequestAdmissionLocked(l *listener, source captureIngressSource) error {
+	return n.hostCaptureSourceAdmissionLocked(l, source, true)
+}
+
+// Control/readiness consumers require native completion and ProviderEpoch;
+// the private pending-add permission belongs only to the data path.
+func (n *Netplane) hostCaptureActiveRequestAdmissionLocked(l *listener, source captureIngressSource) error {
+	return n.hostCaptureSourceAdmissionLocked(l, source, false)
+}
+
+func (n *Netplane) hostCaptureSourceAdmissionLocked(l *listener, source captureIngressSource, allowAdd bool) (err error) {
+	if allowAdd {
+		defer func() {
+			if err != nil {
+				if b := n.hostCaptureBridges[source.Owner.CaptureID]; b != nil && b.addServing != nil && b.addServing.generation == source.Owner.Generation {
+					b.addServing = nil
+				}
+			}
+		}()
+	}
 	if !listenerLive(l) || l.current == nil || l.closing || l.retiring || n.shuttingDown {
 		return errors.New("HOST_CAPTURE_SOURCE_NOT_ACTIVE")
 	}
@@ -275,19 +301,34 @@ func (n *Netplane) hostCaptureRequestAdmissionLocked(l *listener, source capture
 	if _, err := n.DB.GetInWorkspace(context.Background(), "host_capture", source.Owner.CaptureID, s.WorkspaceID, &r); err != nil {
 		return err
 	}
-	// Checkpoint control keeps the same active source/lease. Requests already
-	// delivered before its marker must still reach their real Flow publisher;
-	// rejecting them while the short writer runs would create a capture gap.
-	if r.ID != source.Owner.CaptureID || r.WorkspaceID != s.WorkspaceID || r.SessionID != s.SessionID || r.DeviceID != s.DeviceID || r.ScopeHash != s.Capture.ScopeHash || r.Configuration.Generation != source.Owner.Generation || r.Configuration.CaptureID != r.ID || r.Configuration.SessionID != s.SessionID || r.SourceOperationID == "" || r.State != "active" || r.Pending != "" && !hostCaptureCheckpointWriter(r.Pending) || r.Registry.ProviderEpoch == "" {
+	if r.ID != source.Owner.CaptureID || r.WorkspaceID != s.WorkspaceID || r.SessionID != s.SessionID || r.DeviceID != s.DeviceID || r.ScopeHash != s.Capture.ScopeHash || r.Configuration.Generation != source.Owner.Generation || r.Configuration.CaptureID != r.ID || r.Configuration.SessionID != s.SessionID || r.SourceOperationID == "" {
 		return errors.New("HOST_CAPTURE_SOURCE_OWNER_CHANGED")
 	}
 	lease, _, err := n.hostCaptureLease(context.Background(), r)
 	if err != nil {
 		return err
 	}
+	if err := n.hostCaptureRequestOwnerLocked(l, r, lease); err != nil {
+		return err
+	}
+	b := n.hostCaptureBridges[r.ID]
+	// A checkpoint writer preserves the same completed active source/lease.
+	if r.State == "active" && (r.Pending == "" || hostCaptureCheckpointWriter(r.Pending)) && r.Registry.ProviderEpoch != "" && lease.State == "active" && b.generation == r.Configuration.Generation {
+		return nil
+	}
+	if allowAdd {
+		return n.validateHostCaptureAddAdmissionLocked(context.Background(), l, r, lease)
+	}
+	return errors.New("HOST_CAPTURE_SOURCE_NOT_ACTIVE")
+}
+
+// Shared identity, approved scope, credentials and endpoint checks apply to
+// both native-completed activation and the original pending add writer.
+func (n *Netplane) hostCaptureRequestOwnerLocked(l *listener, r hostCaptureRecord, lease hostCaptureLease) error {
+	s := l.session
 	principal := sessionPrincipal(s)
 	scope := s.Capture.Scope
-	if lease.State != "active" || lease.ConfigurationHash != iossimcapture.ConfigurationIdentity(r.Configuration) || principal == "" || s.Capture.Grant.ScopeHash != r.ScopeHash || captureHash(s.Capture.Grant.Scope) != r.ScopeHash || captureHash(scope) != r.ScopeHash || scope.WorkspaceID != s.WorkspaceID || scope.SessionID != s.SessionID || scope.DeviceID != s.DeviceID || s.Capture.Grant.ApprovedBy != principal {
+	if lease.ConfigurationHash != iossimcapture.ConfigurationIdentity(r.Configuration) || principal == "" || s.Capture.Grant.ScopeHash != r.ScopeHash || captureHash(s.Capture.Grant.Scope) != r.ScopeHash || captureHash(scope) != r.ScopeHash || scope.WorkspaceID != s.WorkspaceID || scope.SessionID != s.SessionID || scope.DeviceID != s.DeviceID || s.Capture.Grant.ApprovedBy != principal {
 		return errors.New("HOST_CAPTURE_SOURCE_GRANT_CHANGED")
 	}
 	switch s.Owner.Kind {
@@ -311,7 +352,7 @@ func (n *Netplane) hostCaptureRequestAdmissionLocked(l *listener, source capture
 		endpoint = e.info.HostAddress
 	}
 	b := n.hostCaptureBridges[r.ID]
-	if b == nil || b.closing || b.sessionID != s.SessionID || b.workspaceID != s.WorkspaceID || b.deviceID != s.DeviceID || b.generation != r.Configuration.Generation || b.token != r.Configuration.IngressToken || b.upstream != r.EndpointAddress || r.EndpointAddress != endpoint || uint16(b.listener.Addr().(*net.TCPAddr).Port) != r.Configuration.ProxyPort {
+	if b == nil || b.closing || b.sessionID != s.SessionID || b.workspaceID != s.WorkspaceID || b.deviceID != s.DeviceID || b.token != r.Configuration.IngressToken || b.upstream != r.EndpointAddress || r.EndpointAddress != endpoint || uint16(b.listener.Addr().(*net.TCPAddr).Port) != r.Configuration.ProxyPort {
 		return errors.New("HOST_CAPTURE_SOURCE_ENDPOINT_CHANGED")
 	}
 	return nil

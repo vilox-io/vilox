@@ -384,7 +384,7 @@ func (n *Netplane) rejectHostCaptureCheckpointBeforeEffects(ctx context.Context,
 
 type hostCaptureCheckpointSource struct {
 	ConnectionID, ReservationID                         string
-	HostAssociation                                     string
+	HostAssociation, InputPrefixState                   string
 	SourceEpoch, AdmissionOrdinal, RosterIndex          uint64
 	ObservedOffset, SendCompletedOffset                 uint64
 	ObservedSHA256, SendCompletedSHA256                 string
@@ -395,9 +395,22 @@ type hostCaptureCheckpointSource struct {
 }
 
 func (s hostCaptureCheckpointSource) unissuedInputPrefix() bool {
-	return s.HostAssociation == "pending" && s.ObservedOffset == 0 && s.SendCompletedOffset == 0 &&
+	return s.InputPrefixState == "unissued" && s.HostAssociation == "pending" && s.ObservedOffset == 0 && s.SendCompletedOffset == 0 &&
 		s.ObservedSHA256 == digest.Hash(nil) && s.SendCompletedSHA256 == s.ObservedSHA256 &&
 		s.PendingReadID == "" && s.PendingReadIssuedEpoch == 0 && s.PendingReadDisposition == "none" && s.PrecutSendID == "" && s.Connected.EventID == ""
+}
+
+// An issued first read remains live. Its future observation belongs to the
+// next epoch and must remain held; this describes only the empty cut prefix.
+func (s hostCaptureCheckpointSource) pendingFirstReadPrefix() bool {
+	return s.InputPrefixState == "first_read_pending" && s.HostAssociation == "pending" &&
+		s.ObservedOffset == 0 && s.SendCompletedOffset == 0 && s.ObservedSHA256 == digest.Hash(nil) &&
+		s.SendCompletedSHA256 == s.ObservedSHA256 && s.PendingReadID != "" && s.PendingReadIssuedEpoch > 0 &&
+		s.PendingReadDisposition == "pending_read_to_next_observation_epoch" && s.PrecutSendID == "" && s.Connected.EventID == ""
+}
+
+func (s hostCaptureCheckpointSource) emptyInputPrefix() bool {
+	return s.unissuedInputPrefix() || s.pendingFirstReadPrefix()
 }
 
 // The same sealed source may subsequently retire naturally. This preserves
@@ -579,7 +592,7 @@ func (n *Netplane) hostCaptureOriginalAddReceipt(r *hostCaptureRecord) (iossimca
 	return *source, nil
 }
 
-var nativeCheckpointSourceFields = []string{"checkpointContract", "checkpointID", "cutEpoch", "rosterIndex", "connectionID", "reservationID", "sourceEpoch", "admissionOrdinal", "identityState", "hostAssociation", "observedOffset", "observedSha256", "sendCompletedOffset", "sendCompletedSha256", "pendingReadID", "pendingReadIssuedEpoch", "pendingReadDisposition", "precutSendID"}
+var nativeCheckpointSourceFields = []string{"checkpointContract", "checkpointID", "cutEpoch", "rosterIndex", "connectionID", "reservationID", "sourceEpoch", "admissionOrdinal", "identityState", "hostAssociation", "inputPrefixState", "observedOffset", "observedSha256", "sendCompletedOffset", "sendCompletedSha256", "pendingReadID", "pendingReadIssuedEpoch", "pendingReadDisposition", "precutSendID"}
 
 func checkpointSourceDescriptor(event iossimcapture.Event) (map[string]any, error) {
 	value := make(map[string]any, len(nativeCheckpointSourceFields))
@@ -628,7 +641,7 @@ func (n *Netplane) decodeHostCaptureCheckpointSource(ctx context.Context, r host
 	for _, field := range []struct {
 		key   string
 		value *string
-	}{{"connectionID", &source.ConnectionID}, {"reservationID", &source.ReservationID}, {"hostAssociation", &source.HostAssociation}, {"observedSha256", &source.ObservedSHA256}, {"sendCompletedSha256", &source.SendCompletedSHA256}, {"pendingReadID", &source.PendingReadID}, {"pendingReadDisposition", &source.PendingReadDisposition}, {"precutSendID", &source.PrecutSendID}} {
+	}{{"connectionID", &source.ConnectionID}, {"reservationID", &source.ReservationID}, {"hostAssociation", &source.HostAssociation}, {"inputPrefixState", &source.InputPrefixState}, {"observedSha256", &source.ObservedSHA256}, {"sendCompletedSha256", &source.SendCompletedSHA256}, {"pendingReadID", &source.PendingReadID}, {"pendingReadDisposition", &source.PendingReadDisposition}, {"precutSendID", &source.PrecutSendID}} {
 		if err = readString(field.key, field.value); err != nil {
 			return source, nil, err
 		}
@@ -638,11 +651,11 @@ func (n *Netplane) decodeHostCaptureCheckpointSource(ctx context.Context, r host
 		return source, nil, err
 	}
 	if sourceCut != cut || source.RosterIndex != index || source.SourceEpoch == 0 || source.SourceEpoch > cut || source.AdmissionOrdinal == 0 || source.AdmissionOrdinal >= marker || !nativeCaptureConnectionIDValid(source.ConnectionID) || source.ReservationID == "" ||
-		settled.Data["identityState"] != "verified" || source.HostAssociation != "connected" && !source.unissuedInputPrefix() || source.ObservedOffset != source.SendCompletedOffset || !validLowerSHA256(source.ObservedSHA256) || source.ObservedSHA256 != source.SendCompletedSHA256 ||
+		settled.Data["identityState"] != "verified" || source.InputPrefixState != "carrier" && !source.emptyInputPrefix() || source.HostAssociation != "connected" && !source.emptyInputPrefix() || source.pendingFirstReadPrefix() && source.PendingReadIssuedEpoch > cut || source.ObservedOffset != source.SendCompletedOffset || !validLowerSHA256(source.ObservedSHA256) || source.ObservedSHA256 != source.SendCompletedSHA256 ||
 		source.PendingReadID == "" && (source.PendingReadIssuedEpoch != 0 || source.PendingReadDisposition != "none") || source.PendingReadID != "" && (source.PendingReadIssuedEpoch == 0 || source.PendingReadIssuedEpoch > cut+1 || source.PendingReadDisposition != "pending_read_to_next_observation_epoch") {
 		return source, nil, errors.New("HOST_CAPTURE_CHECKPOINT_SOURCE_FRONTIER_INVALID")
 	}
-	for _, key := range []string{"checkpointContract", "checkpointID", "cutEpoch", "rosterIndex", "connectionID", "reservationID", "sourceEpoch", "admissionOrdinal", "identityState", "observedOffset", "observedSha256", "pendingReadID", "pendingReadIssuedEpoch", "pendingReadDisposition", "precutSendID"} {
+	for _, key := range []string{"checkpointContract", "checkpointID", "cutEpoch", "rosterIndex", "connectionID", "reservationID", "sourceEpoch", "admissionOrdinal", "identityState", "inputPrefixState", "observedOffset", "observedSha256", "pendingReadID", "pendingReadIssuedEpoch", "pendingReadDisposition", "precutSendID"} {
 		if captureHash(initial.Data[key]) != captureHash(settled.Data[key]) {
 			return source, nil, fmt.Errorf("HOST_CAPTURE_CHECKPOINT_MARKER_CHANGED:%s", key)
 		}
@@ -664,7 +677,7 @@ func (n *Netplane) decodeHostCaptureCheckpointSource(ctx context.Context, r host
 	if selected.Data["event"] != "flow_selected" || selected.Data["connectionID"] != source.ConnectionID {
 		return source, nil, errors.New("HOST_CAPTURE_CHECKPOINT_SOURCE_ASSOCIATION_MISSING")
 	}
-	if source.unissuedInputPrefix() {
+	if source.emptyInputPrefix() {
 		if initial.Data["hostAssociation"] != "pending" || initial.Data["sendCompletedOffset"] != settled.Data["sendCompletedOffset"] || initial.Data["sendCompletedSha256"] != settled.Data["sendCompletedSha256"] || refs.Connected.EventID != "" && refs.Connected.Sequence <= settledRef.Sequence {
 			return source, nil, errors.New("HOST_CAPTURE_CHECKPOINT_UNISSUED_INPUT_CHANGED")
 		}
@@ -712,6 +725,7 @@ func (n *Netplane) verifyHostCaptureCheckpointHistory(ctx context.Context, r hos
 		sources[source.ConnectionID] = source
 	}
 	readIssued := map[string]bool{}
+	pendingObserved := map[string]bool{}
 	sendIssued := map[string]string{}
 	sendCompleted := map[string]bool{}
 	observed := map[string]iossimcapture.Event{}
@@ -771,6 +785,25 @@ func (n *Netplane) verifyHostCaptureCheckpointHistory(ctx context.Context, r hos
 				switch name {
 				case "client_read_issued", "client_read_observed", "client_payload_send_issued", "client_payload_send_completed", "client_payload_send_failed", "client_terminal_send_issued", "client_terminal_send_completed", "client_terminal_send_failed", "ingress_connected", "flow_closed":
 					return errors.New("HOST_CAPTURE_CHECKPOINT_UNISSUED_INPUT_OPERATION_PRESENT")
+				}
+			}
+			if ok && source.pendingFirstReadPrefix() && event.Sequence <= receipt.SealSequence {
+				switch name {
+				case "client_read_issued":
+					if event.Data["readID"] != source.PendingReadID || event.Sequence > receipt.HistoryThrough {
+						return errors.New("HOST_CAPTURE_CHECKPOINT_FIRST_READ_CHANGED")
+					}
+				case "client_read_observed":
+					epoch, e := nativeCheckpointUint(event, "observationEpoch")
+					ordinal, oe := nativeCheckpointUint(event, "observationOrdinal")
+					issued, ie := nativeCheckpointUint(event, "issuedEpoch")
+					start, se := nativeCheckpointUint(event, "byteStart")
+					if e != nil || oe != nil || ie != nil || se != nil || !readIssued[connectionID] || pendingObserved[connectionID] || event.Data["readID"] != source.PendingReadID || issued != source.PendingReadIssuedEpoch || event.Sequence <= receipt.HistoryThrough || epoch != receipt.NextEpoch || ordinal <= receipt.MarkerOrdinal || start != 0 || event.Data["errorDomain"] != nil || event.Data["errorCode"] != nil {
+						return errors.New("HOST_CAPTURE_CHECKPOINT_FIRST_READ_OBSERVATION_CHANGED")
+					}
+					pendingObserved[connectionID] = true
+				case "client_payload_send_issued", "client_payload_send_completed", "client_payload_send_failed", "client_terminal_send_issued", "client_terminal_send_completed", "client_terminal_send_failed", "ingress_connected", "flow_closed":
+					return errors.New("HOST_CAPTURE_CHECKPOINT_FIRST_READ_ESCAPED_GATE")
 				}
 			}
 			if !ok || event.Sequence >= source.Settled.Sequence {
@@ -845,6 +878,12 @@ func (n *Netplane) verifyHostCaptureCheckpointHistory(ctx context.Context, r hos
 		}
 		if source.unissuedInputPrefix() {
 			continue // the complete original history positively excludes input operations
+		}
+		if source.pendingFirstReadPrefix() {
+			if !readIssued[source.ConnectionID] {
+				return errors.New("HOST_CAPTURE_CHECKPOINT_FIRST_READ_ISSUE_MISSING")
+			}
+			continue // the original read is outstanding or its next-epoch envelope is held
 		}
 		read, ok := observed[source.ConnectionID]
 		if !ok {

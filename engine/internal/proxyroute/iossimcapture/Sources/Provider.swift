@@ -76,6 +76,7 @@ private final class NativeSourceFrontier {
     var sendCompletedSHA256: String
     var hostAssociation: String
     var identityState = "verified"
+    var inputPrefixState = "unresolved"
     init(_ admission: SourceAdmission, observed: UInt64, observedSHA256: String, sent: UInt64, sentSHA256: String,
          pendingReadID: String, pendingReadIssuedEpoch: UInt64, sendID: String, hostAssociation: String) {
         self.admission = admission; observedOffset = observed; self.observedSHA256 = observedSHA256
@@ -86,7 +87,7 @@ private final class NativeSourceFrontier {
         ["checkpointContract": captureCheckpointContract, "checkpointID": checkpoint.request.checkpointID,
          "cutEpoch": checkpoint.cutEpoch, "rosterIndex": index, "connectionID": admission.source["connectionID"]!,
          "reservationID": admission.id.uuidString, "sourceEpoch": admission.sourceEpoch, "admissionOrdinal": admission.ordinal,
-         "identityState": identityState, "hostAssociation": hostAssociation,
+         "identityState": identityState, "hostAssociation": hostAssociation, "inputPrefixState": inputPrefixState,
          "observedOffset": observedOffset, "observedSha256": observedSHA256,
          "sendCompletedOffset": sendCompletedOffset, "sendCompletedSha256": sendCompletedSHA256,
          "pendingReadID": pendingReadID, "pendingReadIssuedEpoch": pendingReadIssuedEpoch,
@@ -734,7 +735,7 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
                 // The real selected source remains in the roster. With no
                 // issued input operation its held application prefix is empty;
                 // opening the flow does not establish a carrier or consume it.
-                if relay.hasUnissuedCheckpointInput { continue }
+                if relay.hasUnissuedCheckpointInput || relay.hasPendingFirstReadCheckpointInput { continue }
                 if relay.connection == nil { failCheckpoint(entry, reason: "CHECKPOINT_NO_CARRIER_ASSOCIATION") }
                 return
             }
@@ -1046,6 +1047,8 @@ private final class TCPRelay {
     private var checkpointGate: SourceCheckpoint?
     private var checkpointFrontier: NativeSourceFrontier?
     private struct ClientRead {
+        let readID: String
+        let issuedEpoch, observationEpoch, observationOrdinal: UInt64
         let data: Data?
         let error: Error?
         let first: Bool
@@ -1060,16 +1063,45 @@ private final class TCPRelay {
     private var connectionCancelled = false
     private var carrierStarted = false
     private var clientReadIssued = false
+    private var clientReadIssuedCount = 0
+    private var clientReadObservedCount = 0
+    private var firstReadID = ""
+    private var nativeOpenState = "opening"
+    private var nativeOpenErrorDomain = ""
+    private var nativeOpenErrorCode: Int64 = 0
+    private var carrierCreated = false
 
     var hasUnissuedCheckpointInput: Bool {
         guard let checkpoint = checkpointGate, checkpoint.releaseState == "held",
               let frontier = checkpointFrontier else { return false }
-        return !finished && !clientReadIssued && connection == nil && !ingressReady &&
+        return frontier.inputPrefixState == "unissued" && !finished && !clientReadIssued && connection == nil && !ingressReady &&
             !hasPendingClientSend && flowContinuations.isEmpty && heldRead == nil && firstData.isEmpty &&
             readBytes == 0 && clientSendCompletedBytes == 0 && requestStreamTerminal == "unfinished" &&
             frontier.pendingReadID.isEmpty && frontier.precutSendID.isEmpty &&
             frontier.observedOffset == 0 && frontier.sendCompletedOffset == 0 &&
             frontier.observedSHA256 == captureSHA256(Data()) && frontier.sendCompletedSHA256 == frontier.observedSHA256
+    }
+
+    // The marker owns this exact first read, even after its callback has become
+    // a next-epoch held envelope. Empty cut prefix is not a terminal/no-request.
+    var hasPendingFirstReadCheckpointInput: Bool {
+        guard let checkpoint = checkpointGate, checkpoint.releaseState == "held",
+              let frontier = checkpointFrontier, frontier.inputPrefixState == "first_read_pending",
+              !finished, nativeOpenState == "opened", !carrierCreated, connection == nil, !ingressReady,
+              !hasPendingClientSend, firstData.isEmpty, clientSendCompletedBytes == 0,
+              requestStreamTerminal == "unfinished", frontier.observedOffset == 0, frontier.sendCompletedOffset == 0,
+              frontier.observedSHA256 == captureSHA256(Data()), frontier.sendCompletedSHA256 == frontier.observedSHA256,
+              frontier.precutSendID.isEmpty, frontier.pendingReadID == firstReadID,
+              frontier.pendingReadIssuedEpoch > 0, frontier.pendingReadIssuedEpoch <= checkpoint.cutEpoch,
+              clientReadIssuedCount == 1 else { return false }
+        if let held = heldRead {
+            return held.first && held.error == nil && held.readID == firstReadID &&
+                held.issuedEpoch == frontier.pendingReadIssuedEpoch && held.observationEpoch == checkpoint.nextEpoch &&
+                held.observationOrdinal > checkpoint.markerOrdinal && flowContinuations.isEmpty &&
+                clientReadObservedCount == 1 && readBytes == (held.data?.count ?? 0)
+        }
+        return clientReadObservedCount == 0 && readBytes == 0 && flowContinuations.count == 1 &&
+            flowContinuations.values.contains { $0.kind == .read && $0.id.uuidString == firstReadID && $0.issuedEpoch == frontier.pendingReadIssuedEpoch }
     }
 
     var preservesCheckpointPrefix: Bool {
@@ -1102,6 +1134,7 @@ private final class TCPRelay {
         begin()
         if kind == .read {
             clientReadIssued = true
+            clientReadIssuedCount += 1
             event(["event": "client_read_issued", "checkpointContract": captureCheckpointContract,
                 "readID": continuation.id.uuidString, "issuedEpoch": continuation.issuedEpoch, "issuedAfterOffset": readBytes])
         }
@@ -1166,6 +1199,12 @@ private final class TCPRelay {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
+    private var hasUnissuedInputAtMarker: Bool {
+        !finished && !clientReadIssued && !carrierCreated && connection == nil && !ingressReady &&
+            !hasPendingClientSend && flowContinuations.isEmpty && heldRead == nil && firstData.isEmpty &&
+            readBytes == 0 && clientSendCompletedBytes == 0 && requestStreamTerminal == "unfinished"
+    }
+
     func gateCheckpoint(_ checkpoint: SourceCheckpoint) { checkpointGate = checkpoint }
     func freezeCheckpoint(_ checkpoint: SourceCheckpoint) -> NativeSourceFrontier {
         gateCheckpoint(checkpoint)
@@ -1174,6 +1213,12 @@ private final class TCPRelay {
             sent: UInt64(clientSendCompletedBytes), sentSHA256: sentSHA256(), pendingReadID: pending?.id.uuidString ?? "",
             pendingReadIssuedEpoch: pending?.issuedEpoch ?? 0, sendID: activeSendID.isEmpty ? terminalSendID : activeSendID,
             hostAssociation: ingressReady ? "connected" : "pending")
+        if hasUnissuedInputAtMarker { frontier.inputPrefixState = "unissued" }
+        else if let pending, pending.id.uuidString == firstReadID, nativeOpenState == "opened", !carrierCreated,
+                clientReadIssuedCount == 1, clientReadObservedCount == 0, readBytes == 0,
+                clientSendCompletedBytes == 0, !hasPendingClientSend, firstData.isEmpty, heldRead == nil {
+            frontier.inputPrefixState = "first_read_pending"
+        } else { frontier.inputPrefixState = "carrier" }
         checkpointFrontier = frontier
         return frontier
     }
@@ -1186,8 +1231,20 @@ private final class TCPRelay {
         guard checkpointGate?.request.checkpointID == id else {
             return ["connectionID": connectionID, "disposition": "unresolved"]
         }
-        checkpointGate = nil; checkpointFrontier = nil
+        let frontier = checkpointFrontier
         let held = heldRead, paused = pausedReadFirst
+        // Preserve release provenance before revoking this one gate. The normal
+        // pump receives the same envelope once; an outstanding SDK read stays owned.
+        var release: [String: Any] = ["connectionID": connectionID,
+            "disposition": held != nil ? "handed_to_pump" : paused != nil ? "read_resumed" : "original_operation_continues"]
+        if let frontier, frontier.inputPrefixState == "first_read_pending" {
+            release["readID"] = frontier.pendingReadID
+            release["issuedEpoch"] = frontier.pendingReadIssuedEpoch
+            release["readDisposition"] = held == nil ? "pending" : "held"
+            release["observationEpoch"] = held?.observationEpoch ?? 0
+            release["observationOrdinal"] = held?.observationOrdinal ?? 0
+        }
+        checkpointGate = nil; checkpointFrontier = nil
         heldRead = nil; pausedReadFirst = nil
         if finished { return ["connectionID": connectionID, "disposition": "already_terminal"] }
         if held != nil || paused != nil {
@@ -1197,11 +1254,12 @@ private final class TCPRelay {
                 else if let paused { if paused { self.readFirst() } else { self.readNext() } }
             }
         }
-        return ["connectionID": connectionID, "disposition": held != nil ? "handed_to_pump" : paused != nil ? "read_resumed" : "original_operation_continues"]
+        return release
     }
 
     private func observeClientRead(_ data: Data?, error: Error?, first: Bool, ticket: FlowContinuation, epoch: UInt64, ordinal: UInt64) {
         guard !finished else { return }
+        clientReadObservedCount += 1
         let start = readBytes
         if let data, !data.isEmpty { readBytes += data.count; clientObservedHasher.update(data: data) }
         var facts: [String: Any] = ["event": "client_read_observed", "checkpointContract": captureCheckpointContract,
@@ -1210,12 +1268,13 @@ private final class TCPRelay {
             "observedSha256": observedSHA256(), "nativeEOF": error == nil && (data?.isEmpty ?? true)]
         if let error { let failure = captureErrorFacts(error); facts["errorDomain"] = failure.domain; facts["errorCode"] = failure.code }
         event(facts)
-        let input = ClientRead(data: data, error: error, first: first)
+        let input = ClientRead(readID: ticket.id.uuidString, issuedEpoch: ticket.issuedEpoch, observationEpoch: epoch, observationOrdinal: ordinal, data: data, error: error, first: first)
         if let gate = checkpointGate, epoch > gate.cutEpoch {
             if error != nil { checkpointFailed("CHECKPOINT_UNSCOPED_READ_ERROR") }
             if checkpointGate != nil && holdBytes(UInt64(data?.count ?? 0)) {
                 precondition(heldRead == nil)
                 heldRead = input
+                checkpointChanged()
                 return
             }
         }
@@ -1274,7 +1333,15 @@ private final class TCPRelay {
                     self.closeFlow(captureFlowAbortError())
                     return
                 }
-                if let error { self.close(error); return }
+                if let error {
+                    let failure = captureErrorFacts(error)
+                    self.nativeOpenState = "open_failed"
+                    self.nativeOpenErrorDomain = failure.domain; self.nativeOpenErrorCode = failure.code
+                    self.event(["event": "flow_open_failed", "errorDomain": failure.domain, "errorCode": failure.code])
+                    self.close(error); return
+                }
+                self.nativeOpenState = "opened"
+                self.event(["event": "flow_opened"])
                 self.readFirst()
             }
         }
@@ -1283,6 +1350,7 @@ private final class TCPRelay {
         guard !finished else { return }
         if checkpointGate != nil { pausedReadFirst = true; return }
         let continuation = beginFlow(.read)
+        firstReadID = continuation.id.uuidString
         flow.readData { data, error in
             continuation.resumeRead { relay, epoch, ordinal in
                 relay.observeClientRead(data, error: error, first: true, ticket: continuation, epoch: epoch, ordinal: ordinal)
@@ -1292,6 +1360,7 @@ private final class TCPRelay {
     func connect(_ proto: String) {
         guard !finished else { return }
         let c = NWConnection(host: Network.NWEndpoint.Host(configuration.proxyHost), port: Network.NWEndpoint.Port(rawValue: configuration.proxyPort)!, using: .tcp)
+        carrierCreated = true
         connection = c
         c.stateUpdateHandler = { state in
             switch state {
@@ -1437,6 +1506,22 @@ private final class TCPRelay {
             "clientSendCompletedSha256": clientSendHasher.finalize().map { String(format: "%02x", $0) }.joined(),
             "clientReadErrorDomain": clientReadErrorDomain, "clientReadErrorCode": clientReadErrorCode,
             "clientTerminalSendErrorDomain": clientTerminalSendErrorDomain, "clientTerminalSendErrorCode": clientTerminalSendErrorCode]
+        var preCarrierKind = "unresolved"
+        if !carrierCreated && !carrierStarted && !ingressReady && !hasPendingClientSend &&
+            readBytes == 0 && writtenBytes == 0 && clientSendCompletedBytes == 0 &&
+            cancelledReadContinuations == 0 && cancelledWriteContinuations == 0 && drainReason == nil {
+            if nativeOpenState == "open_failed" && clientReadIssuedCount == 0 && clientReadObservedCount == 0 {
+                preCarrierKind = "open_failed_before_carrier"
+            } else if nativeOpenState == "opened" && requestStreamTerminal == "eof" && closeError == nil &&
+                        clientReadIssuedCount == 1 && clientReadObservedCount == 1 {
+                preCarrierKind = "eof_before_carrier"
+            }
+        }
+        facts.merge(["preCarrierTerminalContract": "mac_app_proxy_pre_carrier_terminal_v1",
+            "preCarrierTerminalKind": preCarrierKind, "carrierCreated": carrierCreated,
+            "nativeOpenState": nativeOpenState, "nativeOpenErrorDomain": nativeOpenErrorDomain,
+            "nativeOpenErrorCode": nativeOpenErrorCode, "clientReadIssuedCount": clientReadIssuedCount,
+            "clientReadObservedCount": clientReadObservedCount, "firstReadID": firstReadID], uniquingKeysWith: { _, new in new })
         if let drainReason { facts["drainReason"] = drainReason }
         event(facts)
         closed()
