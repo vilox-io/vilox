@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"hash"
 	"io"
 	"net"
@@ -142,7 +143,46 @@ func (c *retiringTunnelHTTPConn) connectHandoff(prefix []byte, authority string,
 // read-ahead. Seeding Combined with the actual parent headers permits a final
 // digest comparison with the one original TCP wire, without concatenating
 // hashes or retaining the whole connection.
+type connectInputReadObservation struct {
+	Read            inputCheckpointReadResult
+	Input, Combined inputCheckpointPrefix
+	original        error
+}
+type connectInputQualifiedRead struct {
+	Read       inputCheckpointReadResult `json:"read"`
+	Input      inputCheckpointPrefix     `json:"input"`
+	Combined   inputCheckpointPrefix     `json:"combined"`
+	ChildIndex int                       `json:"childIndex"`
+}
+type connectInputReadQualification struct {
+	Contract       string                      `json:"contract"`
+	CheckpointID   string                      `json:"checkpointId"`
+	ParentTunnelID string                      `json:"parentTunnelId"`
+	TunnelID       string                      `json:"tunnelId"`
+	Cut            inputCheckpointPrefix       `json:"cut"`
+	ReadError      string                      `json:"readError"`
+	Reads          []connectInputQualifiedRead `json:"reads"`
+}
+
+func (q *connectInputReadQualification) UnmarshalJSON(raw []byte) error {
+	if !requiredJSONFields(raw, "contract", "checkpointId", "parentTunnelId", "tunnelId", "cut", "readError", "reads") {
+		return errors.New("CONNECT_INPUT_READ_QUALIFICATION_FIELDS_MISSING")
+	}
+	type current connectInputReadQualification
+	var v current
+	if err := contracts.DecodeJSON(raw, &v); err != nil {
+		return err
+	}
+	*q = connectInputReadQualification(v)
+	return nil
+}
+
 type connectProtocolInputConn struct {
+	pool                     *captureMemory
+	workspace                string
+	readErrors               []connectInputReadObservation
+	readErrorCharge          int
+	readProvenanceIncomplete bool
 	net.Conn
 	readMu               sync.Mutex
 	nextRead, activeRead uint64
@@ -157,8 +197,8 @@ type connectProtocolInputConn struct {
 	headerBytes          int64
 }
 
-func newConnectProtocolInput(conn net.Conn, ctx context.Context, header []byte) *connectProtocolInputConn {
-	c := &connectProtocolInputConn{Conn: conn, ctx: ctx, input: sha256.New(), combined: sha256.New(), headerBytes: int64(len(header)), wake: make(chan struct{})}
+func newConnectProtocolInput(conn net.Conn, ctx context.Context, header []byte, pool *captureMemory, workspace string) *connectProtocolInputConn {
+	c := &connectProtocolInputConn{pool: pool, workspace: workspace, Conn: conn, ctx: ctx, input: sha256.New(), combined: sha256.New(), headerBytes: int64(len(header)), wake: make(chan struct{})}
 	c.facts.Producer = "go_connect_tunnel_input_v1"
 	_, _ = c.combined.Write(header)
 	return c
@@ -192,6 +232,11 @@ func (c *connectProtocolInputConn) Read(raw []byte) (int, error) {
 	c.waitCheckpointGate(gate, deadline)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// A lease can be armed between the read's first result observation and
+	// this final return. That new lease must reject the same original error.
+	if err != nil && c.lease != nil {
+		c.releaseCheckpointLocked(c.lease, "CONNECT_INPUT_SOURCE_READ_ENDED")
+	}
 	c.activeRead, c.parked = 0, false
 	defer c.notifyCheckpointLocked()
 	c.facts.ReadBytes += int64(n)
@@ -202,6 +247,13 @@ func (c *connectProtocolInputConn) Read(raw []byte) (int, error) {
 		c.facts.ReadEOFBeforeLocalClose = c.facts.ReadEOFBeforeLocalClose || !c.facts.LocalCloseStarted && c.ctx.Err() == nil
 	} else if err != nil {
 		c.facts.ReadError = errors.Join(stringError(c.facts.ReadError), err).Error()
+		charge := 256 + len(err.Error())
+		if c.facts.LocalCloseStarted || c.facts.SourceClosed || !c.pool.acquire(c.workspace, charge) {
+			c.readProvenanceIncomplete = true
+		} else {
+			c.readErrorCharge += charge
+			c.readErrors = append(c.readErrors, connectInputReadObservation{Read: checkpointReadResult(c.nextRead, n, err), Input: checkpointPrefix(c.facts.ReadBytes, c.input), Combined: checkpointPrefix(c.headerBytes+c.facts.ReadBytes, c.combined), original: err})
+		}
 	}
 	return n, err
 }
@@ -216,6 +268,9 @@ func (c *connectProtocolInputConn) Close() error {
 	err := c.Conn.Close()
 	c.mu.Lock()
 	c.facts.SourceClosed = true
+	c.pool.release(c.workspace, c.readErrorCharge)
+	c.readErrorCharge = 0
+	c.readErrors = nil
 	if err != nil && !errors.Is(err, net.ErrClosed) {
 		c.facts.SourceCloseError = errors.Join(stringError(c.facts.SourceCloseError), err).Error()
 	}
@@ -242,17 +297,20 @@ func (c *connectProtocolInputConn) snapshot() connectProtocolInputFacts {
 // This prefix belongs only to the child protocol input. Combined is seeded
 // with the original parent headers; it is not a second physical TCP observer.
 type connectInputPrefixAck struct {
-	Contract         string                `json:"contract"`
-	CheckpointID     string                `json:"checkpointId"`
-	ParentTunnelID   string                `json:"parentTunnelId"`
-	TunnelID         string                `json:"tunnelId"`
-	Input            inputCheckpointPrefix `json:"input"`
-	Combined         inputCheckpointPrefix `json:"combined"`
-	ActiveReadTicket uint64                `json:"activeReadTicket"`
-	Parked           bool                  `json:"parked"`
+	ReadQualification *connectInputReadQualification `json:"readQualification"`
+	Contract          string                         `json:"contract"`
+	CheckpointID      string                         `json:"checkpointId"`
+	ParentTunnelID    string                         `json:"parentTunnelId"`
+	TunnelID          string                         `json:"tunnelId"`
+	Input             inputCheckpointPrefix          `json:"input"`
+	Combined          inputCheckpointPrefix          `json:"combined"`
+	ActiveReadTicket  uint64                         `json:"activeReadTicket"`
+	Parked            bool                           `json:"parked"`
 }
 
 type connectInputCheckpointLease struct {
+	qualification                   connectInputReadQualification
+	originalErrors                  []error
 	owner                           *connectProtocolInputConn
 	checkpointID, parentID, childID string
 	combined                        inputCheckpointPrefix
@@ -336,24 +394,119 @@ func (l *connectInputCheckpointLease) snapshot() (connectInputPrefixAck, error) 
 	defer c.mu.Unlock()
 	return c.checkpointSnapshotLocked(l)
 }
+func (c *connectProtocolInputConn) checkpointFailureLocked(code, reason string, combined inputCheckpointPrefix, qualified int) error {
+	current := checkpointPrefix(c.headerBytes+c.facts.ReadBytes, c.combined)
+	return &connectCheckpointError{Code: code, Reason: reason, Details: fmt.Sprintf("currentBytes=%d cutBytes=%d sameDigest=%t headerBytes=%d inputBytes=%d actualErrors=%d qualifiedErrors=%d provenanceIncomplete=%t activeRead=%d parked=%t hasLease=%t contextEnded=%t localClose=%t sourceClosed=%t sourceEOF=%t readError=%t", current.Bytes, combined.Bytes, current.SHA256 == combined.SHA256, c.headerBytes, c.facts.ReadBytes, len(c.readErrors), qualified, c.readProvenanceIncomplete, c.activeRead, c.parked, c.lease != nil, c.ctx.Err() != nil, c.facts.LocalCloseStarted, c.facts.SourceClosed, c.facts.ReadEOF, c.facts.ReadError != "")}
+}
+
+// Only already observed zero-byte reads may be explained by the original
+// child owner. This returns a frozen mapping, never a source error rewrite.
+func (c *connectProtocolInputConn) qualifyCheckpointReadsLocked(checkpointID, parentID, childID string, combined inputCheckpointPrefix, partition *connectReadErrorPartition) (connectInputReadQualification, []error, string) {
+	q := connectInputReadQualification{Contract: "go_connect_original_input_read_qualification_v1", CheckpointID: checkpointID, ParentTunnelID: parentID, TunnelID: childID, Cut: combined, ReadError: c.facts.ReadError, Reads: []connectInputQualifiedRead{}}
+	if partition == nil || partition.Contract != "go_connect_original_read_partition_v1" || partition.ParentDomainID != parentID || partition.ChildDomainID != childID || len(partition.childErrors) != partition.ChildCount {
+		return q, nil, "child_partition_unavailable"
+	}
+	if c.readProvenanceIncomplete || len(c.readErrors) != partition.ChildCount {
+		return q, nil, "original_error_inventory_unconfirmed"
+	}
+	originals := make([]error, 0, len(c.readErrors))
+	var joined []error
+	var ticket uint64
+	for index, observation := range c.readErrors {
+		if observation.Read.Ticket <= ticket || observation.Read.Bytes != 0 || observation.Read.Error == "" || observation.original == nil || observation.Read.Error != observation.original.Error() || observation.Input.Bytes > combined.Bytes-c.headerBytes || observation.Combined.Bytes != c.headerBytes+observation.Input.Bytes || observation.Combined.Bytes > combined.Bytes || observation.Combined.Bytes == combined.Bytes && observation.Combined.SHA256 != combined.SHA256 {
+			return q, nil, "original_read_not_zero_or_outside_cut"
+		}
+		matches, childIndex := 0, -1
+		for i, owned := range partition.childErrors {
+			if errors.Is(observation.original, owned) {
+				matches++
+				childIndex = i
+			}
+		}
+		if matches != 1 || childIndex != index {
+			return q, nil, "original_read_child_identity_unconfirmed"
+		}
+		if partition.ChildTLS != nil {
+			if index >= len(partition.ChildTLS.Entries) || observation.Input != partition.ChildTLS.Entries[index].Wire {
+				return q, nil, "original_read_child_tls_prefix_changed"
+			}
+		} else if index >= len(partition.Child) || observation.Input != partition.Child[index].Client {
+			return q, nil, "original_read_child_plain_prefix_changed"
+		}
+		ticket = observation.Read.Ticket
+		q.Reads = append(q.Reads, connectInputQualifiedRead{Read: observation.Read, Input: observation.Input, Combined: observation.Combined, ChildIndex: childIndex})
+		originals = append(originals, observation.original)
+		joined = append(joined, observation.original)
+	}
+	text := ""
+	if err := errors.Join(joined...); err != nil {
+		text = err.Error()
+	}
+	if text != c.facts.ReadError {
+		return q, nil, "original_error_text_inventory_changed"
+	}
+	return q, originals, ""
+}
 func (c *connectProtocolInputConn) checkpointSnapshotLocked(l *connectInputCheckpointLease) (connectInputPrefixAck, error) {
-	ack := connectInputPrefixAck{Contract: "go_connect_live_input_prefix_v1", CheckpointID: l.checkpointID, ParentTunnelID: l.parentID, TunnelID: l.childID,
-		Input: checkpointPrefix(c.facts.ReadBytes, c.input), Combined: checkpointPrefix(c.headerBytes+c.facts.ReadBytes, c.combined), ActiveReadTicket: c.activeRead, Parked: c.parked}
-	if l.released || c.lease != l || l.failure != "" || c.ctx.Err() != nil || c.facts.LocalCloseStarted || c.facts.SourceClosed || c.facts.ReadError != "" || c.facts.ReadEOF || ack.Combined != l.combined {
-		return ack, errors.New("CONNECT_INPUT_PREFIX_NOT_HELD")
+	q := l.qualification
+	q.Reads = append([]connectInputQualifiedRead{}, q.Reads...)
+	ack := connectInputPrefixAck{ReadQualification: &q, Contract: "go_connect_live_input_prefix_v2", CheckpointID: l.checkpointID, ParentTunnelID: l.parentID, TunnelID: l.childID, Input: checkpointPrefix(c.facts.ReadBytes, c.input), Combined: checkpointPrefix(c.headerBytes+c.facts.ReadBytes, c.combined), ActiveReadTicket: c.activeRead, Parked: c.parked}
+	reject := func(reason string) (connectInputPrefixAck, error) {
+		return ack, c.checkpointFailureLocked("CONNECT_INPUT_PREFIX_NOT_HELD", reason, l.combined, len(l.originalErrors))
+	}
+	switch {
+	case l.released || c.lease != l || l.failure != "":
+		return reject("lease_invalidated_" + l.failure)
+	case c.ctx.Err() != nil || c.facts.LocalCloseStarted || c.facts.SourceClosed:
+		return reject("original_source_ended")
+	case c.readProvenanceIncomplete || len(c.readErrors) != len(l.originalErrors) || c.facts.ReadError != l.qualification.ReadError:
+		return reject("original_error_inventory_changed")
+	case c.facts.ReadEOF:
+		return reject("original_source_eof")
+	case ack.Combined != l.combined:
+		return reject("original_prefix_changed")
+	}
+	for i, observation := range c.readErrors {
+		saved := l.qualification.Reads[i]
+		if observation.original != l.originalErrors[i] || observation.Read != saved.Read || observation.Input != saved.Input || observation.Combined != saved.Combined {
+			return reject("original_read_provenance_changed")
+		}
 	}
 	return ack, nil
 }
-func (c *connectProtocolInputConn) armCheckpoint(ctx context.Context, checkpointID, parentID, childID string, combined inputCheckpointPrefix) (*connectInputCheckpointLease, error) {
+func (c *connectProtocolInputConn) armCheckpoint(ctx context.Context, checkpointID, parentID, childID string, combined inputCheckpointPrefix, partition *connectReadErrorPartition) (*connectInputCheckpointLease, error) {
 	for {
 		c.mu.Lock()
 		current := checkpointPrefix(c.headerBytes+c.facts.ReadBytes, c.combined)
-		if c.lease != nil || c.ctx.Err() != nil || c.facts.LocalCloseStarted || c.facts.SourceClosed || c.facts.ReadError != "" || c.facts.ReadEOF || current.Bytes > combined.Bytes || current.Bytes == combined.Bytes && current.SHA256 != combined.SHA256 {
+		reason := ""
+		switch {
+		case c.lease != nil:
+			reason = "input_lease_already_owned"
+		case c.ctx.Err() != nil || c.facts.LocalCloseStarted || c.facts.SourceClosed:
+			reason = "original_source_ended"
+		case c.facts.ReadEOF:
+			reason = "original_source_eof"
+		case current.Bytes > combined.Bytes:
+			reason = "input_passed_cut"
+		case current.Bytes == combined.Bytes && current.SHA256 != combined.SHA256:
+			reason = "input_cut_digest_mismatch"
+		}
+		var qualification connectInputReadQualification
+		var originals []error
+		if reason == "" {
+			qualification, originals, reason = c.qualifyCheckpointReadsLocked(checkpointID, parentID, childID, combined, partition)
+		}
+		if reason != "" {
+			qualifiedCount := 0
+			if partition != nil {
+				qualifiedCount = len(partition.childErrors)
+			}
+			err := c.checkpointFailureLocked("CONNECT_INPUT_PREFIX_UNRESOLVED", reason, combined, qualifiedCount)
 			c.mu.Unlock()
-			return nil, errors.New("CONNECT_INPUT_PREFIX_UNRESOLVED")
+			return nil, err
 		}
 		if current == combined {
-			l := &connectInputCheckpointLease{owner: c, checkpointID: checkpointID, parentID: parentID, childID: childID, combined: combined, release: make(chan struct{})}
+			l := &connectInputCheckpointLease{owner: c, checkpointID: checkpointID, parentID: parentID, childID: childID, combined: combined, release: make(chan struct{}), qualification: qualification, originalErrors: originals}
 			c.lease = l
 			c.mu.Unlock()
 			return l, nil

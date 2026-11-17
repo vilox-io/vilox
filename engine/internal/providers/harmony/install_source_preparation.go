@@ -176,10 +176,10 @@ func (p *Provider) InspectPreparationInstallation(ctx context.Context, r contrac
 	if err != nil {
 		return providers.PreparationResult{}, err
 	}
-	s, err := p.inspectInstallationOn(ctx, b, carrier)
+	s, err := p.inspectPreparationInstallationSource(ctx, b, carrier)
 	if err != nil {
 		if !incompleteInstallation(err) || !sourceDirectoryIdentity(s.Binding.RootIdentity) || s.Binding.Root != sourceRoot(b.Plan) || sourceBaseHash(s.Binding.Plan) != sourceBaseHash(b.Plan) {
-			return providers.PreparationResult{}, err
+			return providers.PreparationResult{Binding: map[string]any{key + "InspectionObservation": s, key + "TerminalUnavailable": err.Error()}}, err
 		}
 		return providers.PreparationResult{Binding: map[string]any{key + "Evidence": s, key + "TerminalUnavailable": err.Error()}}, nil
 	}
@@ -215,6 +215,13 @@ func (p *Provider) RetirePreparationInstallation(ctx context.Context, r contract
 	// can only acquire its unclaimed gate; it cannot dispatch a package command.
 	retired, retireErr := p.retireInstallationOn(ctx, checkpoint.Binding, carrier, providers.Run)
 	result := providers.PreparationResult{Binding: map[string]any{key + "RetirementObservation": retired}}
+	if retireErr == nil && checkpoint.Binding.Stage == "ready" {
+		var receipt []byte
+		receipt, retireErr = p.retireUnreservedInstallationPhase(ctx, checkpoint, carrier)
+		if receipt != nil {
+			result.Binding[key+"PhaseRetirementReceipt"] = receipt
+		}
+	}
 	checkpointObservation := func(s installSourceSnapshot, observationErr error) bool {
 		if (observationErr == nil || incompleteInstallation(observationErr)) && len(s.Evidence) > 0 &&
 			validateInstallSourceBinding(s.Binding) == nil && sourceDirectoryIdentity(s.Binding.RootIdentity) &&
@@ -226,14 +233,16 @@ func (p *Provider) RetirePreparationInstallation(ctx context.Context, r contract
 		}
 		return false
 	}
-	checkpointObservation(retired, retireErr)
+	if checkpoint.Binding.Stage != "ready" {
+		checkpointObservation(retired, retireErr)
+	}
 	// This is a separate observation after the retirement phase, never a
 	// repeated retirement dispatch, including when that phase returned an
 	// error. A cancelled owner preserves existing observations without new IO.
 	inspectErr := ctx.Err()
 	if inspectErr == nil {
 		var observed installSourceSnapshot
-		observed, inspectErr = p.inspectInstallationOn(ctx, checkpoint.Binding, carrier)
+		observed, inspectErr = p.inspectPreparationInstallationSource(ctx, checkpoint.Binding, carrier)
 		if !checkpointObservation(observed, inspectErr) && inspectErr == nil {
 			inspectErr = errors.New("HARMONY_INSTALL_SOURCE_EVIDENCE_NOT_CHECKPOINTED")
 		}

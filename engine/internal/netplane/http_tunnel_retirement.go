@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"hash"
 	"io"
 	"net"
@@ -285,7 +286,7 @@ func (c *retiringTunnelHTTPConn) Read(b []byte) (int, error) {
 		if c.http2Replay != nil && c.http2ReplayOffset < c.http2Replay.Len() {
 			n := copy(b, c.http2Replay.Bytes()[c.http2ReplayOffset:])
 			c.http2ReplayOffset += n
-			c.http2.observe(b[:n], true)
+			c.http2.observe(b[:n], true, parserTicket)
 			c.mu.Lock()
 			c.result.h2cUpgrade.ReplayedBytes += int64(n)
 			_, _ = c.http2ReplayDigest.Write(b[:n])
@@ -298,7 +299,7 @@ func (c *retiringTunnelHTTPConn) Read(b []byte) (int, error) {
 	}
 	n, err := c.Conn.Read(b)
 	if c.http2 != nil && n != 0 {
-		c.http2.observe(b[:n], true)
+		c.http2.observe(b[:n], true, parserTicket)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -625,47 +626,84 @@ func (o *connectLiveInputOwner) headerCheckpoint(readErrors []error) (liveInputC
 	c := o.http
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	invalid := errors.New("NETWORK_RECORDING_CONNECT_HEADER_UNRESOLVED")
 	f := liveInputCheckpointFacts{Status: "unresolved", DomainID: o.parent.id}
-	// The pending candidate and the completed Hijack receipt have different
-	// owners. Only tunnelHTTPHijack archives the latter after the original
-	// reader joined and the real deadline was restored; any pending candidate
-	// or ordinary application/HTTP1 error still invalidates this cut.
-	pendingReadError := errors.Join(c.result.applicationReadErr, c.http1ReadAbortErr, c.httpHijackReadErr)
-	joinedHijackError := c.result.httpHijackReadErr
 	h := c.http1
-	if c.connectLive != o || c.closing || c.localCloseStarted || c.ctx.Err() != nil || !c.result.httpHijackCompleted || c.httpHijacking || !c.readDeadline.IsZero() || h == nil || h.domainID != o.parent.id || h.failure != "" || o.handoff.Error != "" || !o.handoff.OwnerTransferred || o.handoff.HeaderBytes <= 0 || o.handoff.ParentReadBytes != o.handoff.HeaderBytes+o.handoff.ReadAheadBytes || o.handoff.ParsedRequests != h.admitted || h.bytes != o.handoff.ParentReadBytes || int64(h.prefix.Len()) != h.bytes || hex.EncodeToString(h.acknowledgments.Sum(nil)) != o.handoff.AcknowledgedSHA256 || o.handoff.ParsedSHA256 != o.handoff.AcknowledgedSHA256 || int64(h.prefix.Len()) < o.handoff.HeaderBytes || connectHeaderDigest(h.prefix.Bytes()[:o.handoff.HeaderBytes]) != o.handoff.HeaderSHA256 || connectHeaderDigest(h.prefix.Bytes()[o.handoff.HeaderBytes:]) != o.handoff.ReadAheadSHA256 || o.status < 200 || o.status >= 300 || o.admission == nil || len(o.tickets) != len(h.admissionTickets) || pendingReadError != nil {
-		return f, invalid
+	reject := func(reason string) (liveInputCheckpointFacts, error) {
+		prefixBytes, admitted, tickets := 0, int64(0), 0
+		if h != nil {
+			prefixBytes = h.prefix.Len()
+			admitted = h.admitted
+			tickets = len(h.admissionTickets)
+		}
+		return f, &connectCheckpointError{Code: "NETWORK_RECORDING_CONNECT_HEADER_UNRESOLVED", Reason: reason, Details: fmt.Sprintf("parent=%s child=%s parentErrors=%d hijackCompleted=%t hijacking=%t hijackInterrupted=%t hijackJoinedError=%t hijackCandidate=%t h1Pending=%t h1Candidate=%t applicationError=%t deadlineClear=%t closing=%t localClose=%t contextEnded=%t headerBytes=%d readAheadBytes=%d parentReadBytes=%d retainedBytes=%d parsed=%d admitted=%d headerTickets=%d tickets=%d", o.parent.id, o.child.id, len(readErrors), c.result.httpHijackCompleted, c.httpHijacking, c.result.httpHijackReadInterrupted, c.result.httpHijackReadErr != nil, c.httpHijackReadErr != nil, c.http1ReadAbort, c.http1ReadAbortErr != nil, c.result.applicationReadErr != nil, c.readDeadline.IsZero(), c.closing, c.localCloseStarted, c.ctx.Err() != nil, o.handoff.HeaderBytes, o.handoff.ReadAheadBytes, o.handoff.ParentReadBytes, prefixBytes, o.handoff.ParsedRequests, admitted, len(o.tickets), tickets)}
+	}
+	switch {
+	case c.connectLive != o:
+		return reject("connect_owner_changed")
+	case c.closing || c.localCloseStarted || c.ctx.Err() != nil:
+		return reject("parent_ending")
+	case !c.result.httpHijackCompleted || c.httpHijacking || !c.readDeadline.IsZero():
+		return reject("hijack_join_or_deadline")
+	case h == nil || h.domainID != o.parent.id:
+		return reject("header_domain")
+	case h.failure != "":
+		return reject("header_retention")
+	case errors.Join(c.result.applicationReadErr, c.http1ReadAbortErr, c.httpHijackReadErr) != nil || c.http1ReadAbort:
+		return reject("pending_or_application_read_error")
+	case o.handoff.Error != "" || !o.handoff.OwnerTransferred:
+		return reject("handoff_unconfirmed")
+	case o.handoff.HeaderBytes <= 0 || o.handoff.ParentReadBytes != o.handoff.HeaderBytes+o.handoff.ReadAheadBytes:
+		return reject("handoff_byte_ranges")
+	case o.handoff.ParsedRequests != h.admitted || h.bytes != o.handoff.ParentReadBytes || int64(h.prefix.Len()) != h.bytes:
+		return reject("header_prefix_inventory")
+	case hex.EncodeToString(h.acknowledgments.Sum(nil)) != o.handoff.AcknowledgedSHA256 || o.handoff.ParsedSHA256 != o.handoff.AcknowledgedSHA256:
+		return reject("header_metadata_ack")
+	case int64(h.prefix.Len()) < o.handoff.HeaderBytes:
+		return reject("header_range")
+	case connectHeaderDigest(h.prefix.Bytes()[:o.handoff.HeaderBytes]) != o.handoff.HeaderSHA256:
+		return reject("header_digest")
+	case connectHeaderDigest(h.prefix.Bytes()[o.handoff.HeaderBytes:]) != o.handoff.ReadAheadSHA256:
+		return reject("readahead_digest")
+	case o.status < 200 || o.status >= 300 || o.admission == nil:
+		return reject("connect_admission")
+	case len(o.tickets) != len(h.admissionTickets):
+		return reject("header_ticket_count")
 	}
 	select {
 	case <-c.httpConnectDone:
-		return f, invalid
+		return reject("child_already_retired")
 	default:
 	}
-	if len(readErrors) > 0 && (!c.result.httpHijackReadInterrupted || joinedHijackError == nil) {
-		return f, invalid
+	// These are only this original parent domain's qualified errors. The
+	// physical inventory is partitioned before entering this header verifier.
+	joined := errors.Join(c.result.http1ReadInterruptErr, c.result.httpHijackReadErr)
+	expected := c.result.http1ReadInterruptCount
+	if c.result.httpHijackReadErr != nil {
+		if !c.result.httpHijackReadInterrupted {
+			return reject("hijack_interruption_unconfirmed")
+		}
+		expected++
+	}
+	if int64(len(readErrors)) != expected {
+		return reject("parent_interrupt_count")
 	}
 	for _, e := range readErrors {
-		if !errors.Is(joinedHijackError, e) {
-			return f, invalid
+		if !errors.Is(joined, e) {
+			return reject("parent_error_unowned")
 		}
-	}
-	// At this live handoff no other read failure may borrow the Hijack receipt.
-	if len(readErrors) == 0 && joinedHijackError != nil {
-		return f, invalid
 	}
 	for i, t := range o.tickets {
 		if h.admissionTickets[i] != t {
-			return f, invalid
+			return reject("header_ticket_identity")
 		}
 		a := t.facts()
 		if a.DomainID != o.parent.id || a.Ordinal != uint64(i+1) || a.FlowID == "" {
-			return f, invalid
+			return reject("header_admission_identity")
 		}
 		f.Admissions = append(f.Admissions, a)
 	}
 	if len(f.Admissions) == 0 || f.Admissions[len(f.Admissions)-1] != o.admission.facts() || int64(len(f.Admissions)) != o.handoff.ParsedRequests {
-		return f, invalid
+		return reject("connect_last_admission")
 	}
 	f.tickets = append([]*requestAdmissionTicket(nil), o.tickets...)
 	f.Status = "acknowledged"
@@ -720,7 +758,7 @@ func (c *retiringTunnelHTTPConn) transferHTTPConnect(reader *bufio.Reader, paren
 	c.httpConnectDone = make(chan struct{})
 	done := c.httpConnectDone
 	c.mu.Unlock()
-	source := newConnectProtocolInput(&bufferedConn{Conn: c.Conn, reader: bufio.NewReader(io.MultiReader(bytes.NewReader(prefix), c.Conn))}, child.ctx, header)
+	source := newConnectProtocolInput(&bufferedConn{Conn: c.Conn, reader: bufio.NewReader(io.MultiReader(bytes.NewReader(prefix), c.Conn))}, child.ctx, header, parent.n.captureMemory, parent.l.workspaceID)
 	c.mu.Lock()
 	live := &connectLiveInputOwner{http: c, parent: parent, child: child, input: source, handoff: protocol.Handoff, authority: protocol.Authority, status: status, admission: admission, physical: protocol.PhysicalSource}
 	if c.http1 != nil {

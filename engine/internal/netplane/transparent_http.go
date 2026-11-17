@@ -170,7 +170,7 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 		}
 		locked := &writeConn{Conn: h2conn}
 		base := &http.Server{ConnState: func(_ net.Conn, state http.ConnState) { c.connectionState(state) }}
-		h2 := &h2server.Server{MaxConcurrentStreams: 32, MaxReadFrameSize: 1 << 20, IdleTimeout: 60 * time.Second, CountError: retiring.http2.countError, RequestContext: retiring.http2RequestContext}
+		h2 := &h2server.Server{MaxConcurrentStreams: 32, MaxReadFrameSize: 1 << 20, IdleTimeout: 60 * time.Second, CountError: retiring.http2.countError, RequestContext: retiring.http2RequestContext, FrameRead: retiring.http2.frameRead, FrameProcessed: retiring.http2.frameProcessed}
 		if _, direct := ctx.Value(proxyHTTP2IngressKey{}).(*proxyHTTP2Ingress); direct {
 			base.MaxHeaderBytes, base.ReadHeaderTimeout = http.DefaultMaxHeaderBytes, 10*time.Second
 			h2.MaxDecoderHeaderTableSize = 4096

@@ -56,11 +56,11 @@ func (p *Provider) installationShellVia(ctx context.Context, d contracts.Device,
 	raw = bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
 	index := bytes.LastIndex(raw, []byte("\n"+marker))
 	if index < 0 || !bytes.HasSuffix(raw, []byte("\n")) {
-		return nil, errors.New("HARMONY_INSTALL_SOURCE_REMOTE_EXIT_UNCONFIRMED")
+		return raw, errors.New("HARMONY_INSTALL_SOURCE_REMOTE_EXIT_UNCONFIRMED")
 	}
 	code := string(raw[index+1+len(marker) : len(raw)-1])
 	if !sourceDecimal(code, false) {
-		return nil, errors.New("HARMONY_INSTALL_SOURCE_REMOTE_EXIT_INVALID")
+		return raw, errors.New("HARMONY_INSTALL_SOURCE_REMOTE_EXIT_INVALID")
 	}
 	if code != "0" {
 		return raw[:index], fmt.Errorf("HARMONY_INSTALL_SOURCE_REMOTE_EXIT_%s", code)
@@ -490,6 +490,7 @@ if [ ! -e "$root/job" ] && [ ! -L "$root/job" ]; then printf 'missing-job\n'; ex
 	}
 	raw, err := p.sourceCommandViaOn(ctx, b, carrier, "inspect", providers.Run)
 	if err != nil {
+		s.Evidence = map[string][]byte{"source.inspect.raw": raw}
 		return s, err
 	}
 	records, err := parseInstallSourceRecords(raw)
@@ -537,9 +538,15 @@ if [ ! -e "$root/job" ] && [ ! -L "$root/job" ]; then printf 'missing-job\n'; ex
 }
 
 func (p *Provider) inspectInstallationProducerOn(ctx context.Context, b installSourceBinding, carrier contracts.Device) ([]byte, bool, error) {
-	raw, err := p.installationShell(ctx, carrier, "set -eu; if [ -d /proc/"+b.PID+" ]; then /bin/toybox cat /proc/"+b.PID+"/stat; else printf 'absent\\n'; fi")
+	raw, err := p.installationShell(ctx, carrier, "set -eu; [ -d /proc ] && [ -r /proc ] && [ -x /proc ]; if [ -d /proc/"+b.PID+" ]; then /bin/toybox cat /proc/"+b.PID+"/stat; else printf 'absent\\n'; fi")
 	if err != nil {
-		return nil, false, err
+		var command *providers.CommandError
+		if errors.As(err, &command) {
+			// Run keeps failed-command output on its typed error, not its
+			// successful-result return. Preserve those original bytes too.
+			raw = command.Stdout
+		}
+		return raw, false, err
 	}
 	if string(raw) == "absent\n" {
 		return raw, true, nil
@@ -547,11 +554,11 @@ func (p *Provider) inspectInstallationProducerOn(ctx context.Context, b installS
 	text := strings.TrimSpace(string(raw))
 	after := strings.LastIndex(text, ") ")
 	if !strings.HasPrefix(text, b.PID+" (") || after < 0 {
-		return nil, false, sourceRecordMismatch("process")
+		return raw, false, sourceRecordMismatch("process")
 	}
 	fields := strings.Fields(text[after+2:])
 	if len(fields) < 20 || !sourceDecimal(fields[19], true) {
-		return nil, false, sourceRecordMismatch("process")
+		return raw, false, sourceRecordMismatch("process")
 	}
 	// A reused PID cannot be signalled. It proves only that the old birth ended.
 	return raw, fields[19] != b.Birth, nil
@@ -652,6 +659,9 @@ func (p *Provider) closeInstallationMaterialOn(ctx context.Context, s installSou
 	}
 	b := s.Binding
 	terminal, terminalHash := "done", s.DoneHash
+	if terminalHash == "" {
+		terminal, terminalHash = installationPhaseTerminal(s)
+	}
 	if terminalHash == "" && s.Decision == "dispatch" && (s.Outcome == "settled_ok" || s.Outcome == "settled_error") &&
 		len(s.Evidence["producer.closed"]) > 0 && s.Proof == installationHostProof(s) {
 		// The source worker ended before it could publish done. Its original

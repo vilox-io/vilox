@@ -321,7 +321,12 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		if e = os.Chmod(xmlFile, 0600); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		return providers.PreparationResult{Binding: map[string]any{"endpoint": endpointText}, Resources: providers.FinishedResources(r, index, "scoped-xctestrun:"+r.PreparationID, true)}, nil
+		binding := map[string]any{"endpoint": endpointText}
+		if simulator {
+			// This is the configured UI carrier; Mac capture owns its separate source.
+			binding["configurationPreparationId"] = r.PreparationID
+		}
+		return providers.PreparationResult{Binding: binding, Resources: providers.FinishedResources(r, index, "scoped-xctestrun:"+r.PreparationID, true)}, nil
 	case "install_agent":
 		return p.installAgentDelivery(ctx, r, index)
 	case "launch":

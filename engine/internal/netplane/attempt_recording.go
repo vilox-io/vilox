@@ -154,20 +154,33 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 			if _, err := n.attemptScopeGuards(read, workspace, binding); err != nil {
 				return nil, err
 			}
+			membershipWindow, releaseMembership, membershipErr := n.recordingMembershipWindow(read, workspace, recording)
+			if membershipErr != nil {
+				return nil, membershipErr
+			}
+			defer releaseMembership()
+
 			for {
 				changes, cursor, more, err := n.DB.NetworkFlowChanges(read, workspace, bindingID, after, 100)
 				if err != nil {
 					return nil, err
 				}
 				for _, change := range changes {
-					if change.StartedSequence <= recording.AfterSeq || change.StartedSequence > *recording.ThroughSeq {
-						continue
-					}
-					memberChanged = true
 					var flow contracts.Flow
 					if err := contracts.DecodeJSON(change.Body, &flow); err != nil {
 						return nil, err
 					}
+					includedMember, membershipKnown, membershipErr := n.recordingFlowMembership(read, workspace, recording, membershipWindow, flow, change.StartedSequence)
+					if membershipErr != nil {
+						return nil, membershipErr
+					}
+					if !membershipKnown {
+						coverageGap = true
+					}
+					if !includedMember {
+						continue
+					}
+					memberChanged = true
 					value, err := n.evaluateRequest(read, workspace, flow, plan, nil, false)
 					if err != nil {
 						return nil, err

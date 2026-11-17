@@ -25,9 +25,13 @@ type NetworkFlowStartReceipt struct {
 // NetworkRequestAdmission is the original protocol owner's handoff identity.
 // The selected binding is carried by NetworkFlowSource, not guessed at admission.
 type NetworkRequestAdmission struct {
-	FlowID   string `json:"flowId"`
-	DomainID string `json:"domainId"`
-	Ordinal  uint64 `json:"ordinal"`
+	RequestSHA256      string `json:"requestSha256"`
+	Protocol           string `json:"protocol"`
+	HeadersStartOffset int64  `json:"headersStartOffset"`
+	HeadersReadTicket  uint64 `json:"headersReadTicket"`
+	FlowID             string `json:"flowId"`
+	DomainID           string `json:"domainId"`
+	Ordinal            uint64 `json:"ordinal"`
 }
 
 func (s *Store) writeInitialNetworkFlow(ctx context.Context, tx *sql.Tx, workspace string, start InitialNetworkFlow) (NetworkFlowStartReceipt, error) {
@@ -37,6 +41,16 @@ func (s *Store) writeInitialNetworkFlow(ctx context.Context, tx *sql.Tx, workspa
 	}
 	docs := []Doc{{Kind: "flow", ID: flow.FlowID, Workspace: workspace, CreateOnly: true}}
 	if source := start.Source; source != nil {
+		if a := source.Admission; a != nil {
+			if a.Protocol == "http2" {
+				if a.HeadersReadTicket == 0 || a.HeadersStartOffset < 24 || len(a.RequestSHA256) != 64 {
+					return NetworkFlowStartReceipt{}, ErrConflict
+				}
+			} else if a.Protocol != "" || a.RequestSHA256 != "" || a.HeadersReadTicket != 0 || a.HeadersStartOffset != 0 || source.HTTP2OriginEvidenceRef != "" {
+				return NetworkFlowStartReceipt{}, ErrConflict
+			}
+		}
+
 		if admission := source.Admission; admission != nil &&
 			(admission.FlowID != flow.FlowID || admission.DomainID == "" || admission.Ordinal == 0) {
 			return NetworkFlowStartReceipt{}, ErrConflict

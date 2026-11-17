@@ -14,7 +14,14 @@ import (
 // proves the exact complete ClientHello and absence of any application reader;
 // an EOF or failed handshake by itself cannot establish this domain.
 func (n *Netplane) recordingTLSPreapplication(ctx context.Context, workspace string, binding contracts.Binding, host *tcpHostReceipt, native *hostCaptureTCPTerminal, through int64) (*requestSourceGap, error) {
-	if !native.hostDeliveredPrefixMatches(host) || host.Protocol != "tls" ||
+	delivered := native.hostDeliveredPrefixMatches(host)
+	// A TLS alert can close the host before the relay's zero-byte half-close
+	// completes. Its failure does not undo completed payload sends. Only the
+	// original protocol-alert proof below can exclude this finite byte domain;
+	// ordinary HTTP, initial-EOF and failed-dial contracts remain unchanged.
+	alertPayload := native.hostPayloadPrefixMatches(host) && native.ClientTerminalSend == hostCaptureTCPTerminalSendFailed &&
+		(native.ClientTerminalSendErrorDomain != "" || native.ClientTerminalSendErrorCode != 0)
+	if (!delivered && !alertPayload) || host.Protocol != "tls" ||
 		host.Terminal != "transparent_tls_handshake_failed" || host.TLSHandshakeComplete || !host.TLSRecordBoundaries ||
 		host.Cancelled || host.CloseError != "" || host.Wire.ReadError != "" || host.DecodedRequests != 0 || len(host.HTTPRetirement) != 0 {
 		return nil, nil
@@ -46,6 +53,9 @@ func (n *Netplane) recordingTLSPreapplication(ctx context.Context, workspace str
 			}
 			if !valid {
 				return nil, errors.New("NETWORK_RECORDING_TLS_PREAPPLICATION_UNCONFIRMED")
+			}
+			if !delivered && source.TLSPreapplication.InitialEOF != nil {
+				return nil, nil
 			}
 			if p := source.TLSPreapplication.InitialEOF; p != nil && (p.Wire != (inputCheckpointPrefix{Bytes: host.Wire.ReadBytes, SHA256: host.Wire.ReadSHA256}) || !host.Wire.ReadEOF) {
 				return nil, errors.New("NETWORK_RECORDING_TLS_PREAPPLICATION_INPUT_CHANGED")

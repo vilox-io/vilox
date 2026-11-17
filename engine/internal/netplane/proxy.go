@@ -603,6 +603,7 @@ type httpConnectSource struct {
 	acknowledgments hash.Hash
 	flowErr         error
 	readErrors      []error
+	requestProtocol int
 }
 
 func (s *httpConnectSource) request(in *http.Request) *http.Request {
@@ -616,8 +617,8 @@ func (s *httpConnectSource) request(in *http.Request) *http.Request {
 				err = errors.New("HTTP_CONNECT_REQUEST_PREFIX_UNCONFIRMED")
 			}
 		case 2:
-			// H2's framing owner supplies its own stream/prefix receipt. Keep
-			// the handler-to-Flow association without inventing an H1 digest.
+			// The original H2 framing owner bounds the complete request set;
+			// this handler owns its separate canonical metadata acknowledgment.
 			if retiring.http2 == nil {
 				err = errors.New("HTTP_CONNECT_REQUEST_PREFIX_UNCONFIRMED")
 			}
@@ -631,6 +632,19 @@ func (s *httpConnectSource) request(in *http.Request) *http.Request {
 	if err == nil && in.ProtoMajor == 1 {
 		err = http1RequestAcknowledgment(in, &metadata)
 	}
+	if err == nil && in.ProtoMajor == 2 {
+		var acknowledgment []byte
+		acknowledgment, err = httpConnectHTTP2Acknowledgment(requestMetadata(in))
+		if err == nil {
+			_, _ = metadata.Write(acknowledgment)
+		}
+	}
+	s.mu.Lock()
+	if s.requestProtocol != 0 && s.requestProtocol != in.ProtoMajor {
+		err = errors.New("HTTP_CONNECT_REQUEST_PROTOCOL_CHANGED")
+	}
+	s.requestProtocol = in.ProtoMajor
+	s.mu.Unlock()
 	if err != nil {
 		s.mu.Lock()
 		if s.flowErr == nil {
@@ -642,12 +656,40 @@ func (s *httpConnectSource) request(in *http.Request) *http.Request {
 	return in.WithContext(context.WithValue(in.Context(), httpConnectSourceKey{}, httpConnectRequest{source: s, metadata: metadata.Bytes()}))
 }
 
+// H2 has no HTTP/1 wire metadata digest. Bind each original handler's
+// persisted request projection instead, then fold these fixed-size digests in
+// the same owner order as RequestFlowIDs. Trailers are intentionally excluded:
+// they are not present at admission. The source and exchange use the same
+// existing private-header projection; no credential is added to diagnostics.
+func httpConnectHTTP2Acknowledgment(request contracts.NetworkRequestMetadata) ([]byte, error) {
+	parsed, err := url.Parse(request.URL)
+	if err != nil || request.Method == "" || request.Protocol != "HTTP/2.0" {
+		return nil, errors.New("HTTP_CONNECT_HTTP2_METADATA_INVALID")
+	}
+	headers := http.Header(exchangeHeaders(http.Header(request.Headers)))
+	headers.Del("Host")
+	metadata := struct {
+		Method, RequestURI, Proto, Host, ContentLength string
+		TransferEncoding                               []string
+		Headers                                        http.Header
+	}{request.Method, parsed.RequestURI(), request.Protocol, request.Host, request.ContentLength, append([]string(nil), request.TransferEncoding...), headers}
+	raw, err := json.Marshal(metadata)
+	if err != nil {
+		return nil, err
+	}
+	acknowledgment := sha256.Sum256(raw)
+	return acknowledgment[:], nil
+}
+
 func (s *httpConnectSource) facts(retirement tunnelHTTPRetirement) *httpConnectRequestFacts {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	facts := &httpConnectRequestFacts{Producer: "go_http_connect_requests_v1", Authority: s.authority,
 		RequestFlowIDs: append([]string{}, s.flowIDs...), AcknowledgedSHA256: hex.EncodeToString(s.acknowledgments.Sum(nil)),
 		WireReadErrors: int64(len(s.readErrors))}
+	if s.requestProtocol == 2 {
+		facts.Producer = "go_http_connect_http2_requests_v2"
+	}
 	if s.flowErr != nil {
 		facts.Error = s.flowErr.Error()
 	}
@@ -856,11 +898,18 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 			http.Error(out, "HTTP_TUNNEL_H2C_UNSUPPORTED", http.StatusHTTPVersionNotSupported)
 			return
 		}
-		in = owner.request(in)
+		if in.ProtoMajor != 2 {
+			in = owner.request(in)
+		}
 		in.URL.Scheme = scheme
 		in.URL.Host = r.Host
 		if in.Host == "" {
 			in.Host = r.Host
+		}
+		if in.ProtoMajor == 2 {
+			// Acknowledge the same canonical URL/authority that the existing
+			// forwarding path will persist in this original exchange.
+			in = owner.request(in)
 		}
 		n.forward(l, c, out, in)
 	})

@@ -20,11 +20,13 @@ type requestAdmissionKey struct{}
 // The parser owns domain and ordinal. Admission allocates the existing FlowID,
 // but cannot select a binding or claim a durable publication.
 type requestAdmissionTicket struct {
-	admission store.NetworkRequestAdmission
-	done      chan struct{}
-	mu        sync.Mutex
-	settled   bool
-	result    requestAdmissionResult
+	http2ResolutionCommitted func()
+	http2Resolution          func() (*http2AdmissionResolution, func(), error)
+	admission                store.NetworkRequestAdmission
+	done                     chan struct{}
+	mu                       sync.Mutex
+	settled                  bool
+	result                   requestAdmissionResult
 }
 
 type requestAdmissionResult struct {
@@ -109,6 +111,10 @@ func (t *requestAdmissionTicket) committed(receipt store.NetworkFlowStartReceipt
 		source.BindingID != receipt.Flow.BindingID || source.Admission == nil || *source.Admission != t.admission {
 		t.fail(errRequestAdmissionMismatch)
 		return errRequestAdmissionMismatch
+	}
+	if t.http2ResolutionCommitted != nil {
+		t.http2ResolutionCommitted()
+		t.http2ResolutionCommitted = nil
 	}
 	return t.settle(requestAdmissionResult{Admission: t.admission, Source: source, FirstPublicationSeq: receipt.FirstPublicationSeq})
 }

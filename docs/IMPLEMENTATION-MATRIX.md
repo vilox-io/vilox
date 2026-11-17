@@ -69,9 +69,9 @@ G41当前为定向验收，详见g41CurrentProgress；下表保留此前迁移�
 
 工作流复核记录：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)。
 
-当前已签名并安装生产包e9e992，复用Mac20组件。三模拟器和三真机均被平台发现；不代表全部执行器或网络就绪。鸿蒙模拟器基础就绪4/4通过，36原生输入settled_ok、22必需资源关闭；Android模拟器原43业务已实际启动后因同一搜索入口识别错误停止后续派发：25条已启动，5pass、19undetermined、1incomplete，81inputs settled_ok、149必需closure closed、network.close true；未运行其余条目，不计43通过。row69描述槽位视觉判据仍不确定。iOS模拟器原失败项重跑仍undetermined，首个net.record.start未完成，错误上下文被通用OPERATION_FAILED覆盖，诊断修复待安装。鸿蒙真机安装关闭顺序死结、iPhone原bootstrap独立owner关闭、vivo原Session诊断已实现，父审/交付及原操作实际结算仍在推进。iPhone签名/Profile齐备，未完成VPN实测。原未知结果不重放、不改判。完整六端、无线、原70及最终全量尚未通过。
+Installed and running; simulator core43 per platform passed on prior6b032, iOS six capture failures now6/6 pass on1469. Harmony real HTTPS and complete Bili43+27 remain pending. Physical devices unplugged at user request.
 
-当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/join-runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/join-runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/join-studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/join-studio/build-receipt.json)。
+当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-current-runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-current-runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-current-studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-current-studio/build-receipt.json)。
 
 既有固定性能样本及归因父审保留原构建，本轮未重复性能轮次；功能回归不证明整套提速。迁移和App条件目标修复未降低正确性断言。
 

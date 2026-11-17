@@ -683,7 +683,8 @@ type readFrameResult struct {
 	// readMore should be called once the consumer no longer needs or
 	// retains f. After readMore, f is invalid and more frames can be
 	// read.
-	readMore func()
+	readMore  func()
+	endOffset int64
 }
 
 // readFrames is the loop that reads incoming frames.
@@ -695,8 +696,12 @@ func (sc *serverConn) readFrames() {
 	gateDone := func() { gate <- struct{}{} }
 	for {
 		f, err := sc.framer.ReadFrame()
+		end := int64(len(ClientPreface)) + sc.framer.InputOffset()
+		if err == nil && sc.srv.FrameRead != nil {
+			sc.srv.FrameRead(end)
+		}
 		select {
-		case sc.readFrameCh <- readFrameResult{f, err, gateDone}:
+		case sc.readFrameCh <- readFrameResult{f: f, err: err, readMore: gateDone, endOffset: end}:
 		case <-sc.doneServing:
 			return
 		}
@@ -1394,6 +1399,9 @@ func (sc *serverConn) processFrameFromReader(res readFrameResult) bool {
 		}
 		err = sc.processFrame(f)
 		if err == nil {
+			if sc.srv.FrameProcessed != nil {
+				sc.srv.FrameProcessed(res.endOffset)
+			}
 			return true
 		}
 	}
@@ -1991,7 +1999,7 @@ func (sc *serverConn) processHeaders(f *MetaHeadersFrame) error {
 	}
 
 	if validRequest && sc.srv.RequestContext != nil {
-		req = req.WithContext(sc.srv.RequestContext(req, RequestInfo{StreamID: st.id, Origin: "headers"}))
+		req = req.WithContext(sc.srv.RequestContext(req, RequestInfo{StreamID: st.id, Origin: "headers", HeadersStartOffset: int64(len(ClientPreface)) + f.StartOffset, HeadersEndOffset: int64(len(ClientPreface)) + sc.framer.InputOffset()}))
 	}
 	return sc.scheduleHandler(id, rw, req, handler)
 }

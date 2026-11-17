@@ -255,7 +255,7 @@ func installationHostProof(s installSourceSnapshot) string {
 	}
 	immutable := map[string][]byte{}
 	for name, raw := range s.Evidence {
-		if name != "producer.closed" {
+		if name != "producer.closed" && !installationSupplementalRecord(name) {
 			immutable[name] = raw
 		}
 	}
