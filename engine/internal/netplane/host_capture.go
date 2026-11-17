@@ -190,19 +190,21 @@ type hostCapturePageTiming struct {
 type hostCapturePageTimingKey struct{}
 
 type hostCaptureCollectionTiming struct {
-	CaptureID         string                  `json:"captureId"`
-	Generation        string                  `json:"generation"`
-	SourceOperationID string                  `json:"sourceOperationId"`
-	JournalID         string                  `json:"journalId"`
-	AfterBefore       uint64                  `json:"afterBefore"`
-	After             uint64                  `json:"after"`
-	Through           uint64                  `json:"through"`
-	CollectorTotalNs  int64                   `json:"collectorTotalNs"`
-	Outcome           string                  `json:"outcome"`
-	ReadCount         int                     `json:"readCount"`
-	EventCount        int                     `json:"eventCount"`
-	DroppedSpans      int                     `json:"droppedSpans"`
-	Spans             []hostCapturePageTiming `json:"spans"`
+	CaptureID              string                           `json:"captureId"`
+	Generation             string                           `json:"generation"`
+	SourceOperationID      string                           `json:"sourceOperationId"`
+	JournalID              string                           `json:"journalId"`
+	AfterBefore            uint64                           `json:"afterBefore"`
+	After                  uint64                           `json:"after"`
+	Through                uint64                           `json:"through"`
+	CollectorTotalNs       int64                            `json:"collectorTotalNs"`
+	ReaderInitializationNs int64                            `json:"readerInitializationNs"`
+	ReaderInitialization   iossimcapture.RegistryReadTiming `json:"readerInitialization"`
+	Outcome                string                           `json:"outcome"`
+	ReadCount              int                              `json:"readCount"`
+	EventCount             int                              `json:"eventCount"`
+	DroppedSpans           int                              `json:"droppedSpans"`
+	Spans                  []hostCapturePageTiming          `json:"spans"`
 }
 
 func hostCaptureCursorID(r *hostCaptureRecord) string {
@@ -492,6 +494,8 @@ func (n *Netplane) collectHostCaptureEventPages(ctx context.Context, r *hostCapt
 	started := time.Now()
 	var spans [32]hostCapturePageTiming
 	readCount, eventCount := 0, 0
+	var readerInitializationNs int64
+	var readerInitialization iossimcapture.RegistryReadTiming
 	afterBefore := r.After
 	defer func() {
 		outcome := "completed"
@@ -510,6 +514,7 @@ func (n *Netplane) collectHostCaptureEventPages(ctx context.Context, r *hostCapt
 			SourceOperationID: r.SourceOperationID, JournalID: journalID,
 			AfterBefore: afterBefore, After: r.After, Through: through,
 			CollectorTotalNs: time.Since(started).Nanoseconds(), Outcome: outcome,
+			ReaderInitializationNs: readerInitializationNs, ReaderInitialization: readerInitialization,
 			ReadCount: readCount, EventCount: eventCount,
 			DroppedSpans: max(0, readCount-len(spans)),
 			Spans:        spans[:min(readCount, len(spans))],
@@ -526,6 +531,17 @@ func (n *Netplane) collectHostCaptureEventPages(ctx context.Context, r *hostCapt
 	}
 	if through != 0 && r.After >= through {
 		return iossimcapture.Status{}, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return iossimcapture.Status{}, err
+	}
+	initialRequest := n.hostCaptureRequest(*r, "status")
+	initialRequest.JournalID = r.SourceCursor.JournalID
+	initializationStarted := time.Now()
+	reader, err := r.Component.NewRegistryReader(iossimcapture.WithRegistryReadTiming(ctx, &readerInitialization), initialRequest)
+	readerInitializationNs = time.Since(initializationStarted).Nanoseconds()
+	if err != nil {
+		return iossimcapture.Status{}, err
 	}
 	high := through
 	for {
@@ -544,7 +560,7 @@ func (n *Netplane) collectHostCaptureEventPages(ctx context.Context, r *hostCapt
 		}
 		readCount++
 		readStarted := time.Now()
-		status, err := r.Component.RunRegistry(pageCtx, request)
+		status, err := reader.Read(pageCtx, request)
 		if timing != nil {
 			timing.RunRegistryTotalNs = time.Since(readStarted).Nanoseconds()
 		}
