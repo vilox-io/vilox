@@ -3244,22 +3244,22 @@
       }
     },
     "auditRoot": ".checks/lab-closeout",
-    "acceptanceScope": "鸿蒙模拟器此前 Lab HTTPS/Mock 和账号网络定向 3/3；Android 此前补跑 B 站 19 格通过，仍有卡片状态、描述和相邻卡渲染需要证据。iOS 最新结果 14 检查通过、1 项画面未核验、22 项未执行。第二段原始边界已核对 727 个来源，提交前有 39 个后续字节未送达，第三段仍未验证。六端最终回归、无线和原 70 格尚未验完；本轮未操作真机。",
-    "wholeProductClaimBoundary": "鸿蒙模拟器此前 Lab HTTPS/Mock 和账号网络定向 3/3；Android 此前补跑 B 站 19 格通过，仍有卡片状态、描述和相邻卡渲染需要证据。iOS 最新结果 14 检查通过、1 项画面未核验、22 项未执行。第二段原始边界已核对 727 个来源，提交前有 39 个后续字节未送达，第三段仍未验证。六端最终回归、无线和原 70 格尚未验完；本轮未操作真机。",
+    "acceptanceScope": "鸿蒙模拟器此前 Lab HTTPS/Mock 和账号网络定向 3/3；Android 此前补跑 B 站 19 格通过，仍有卡片状态、描述和相邻卡渲染需要证据。iOS 原搜索第一、二段录制、读回和 Mock 已通过，当前第二段停止的 1035 个来源已正式写入并释放。第三段仍未通过；最新报告为 25 检查通过、2 项画面未核验、10 项未执行，抓包实际已关闭。六端最终回归、无线和原 70 格尚未验完；本轮未操作真机。",
+    "wholeProductClaimBoundary": "iOS 第二段已经验证超过 1024 条历史来源的证据写入与释放；第三段停止于原生连接关闭，尚未证明完整三段。Android、鸿蒙的既有通过保留在各自原运行下。全量模拟器回归、真机与无线、B 站原 70 格仍待完成。",
     "latestInstalledCandidate": {
-      "runtimeId": "runtime_2278c7d489f4c14524da5361afa8c86b",
-      "pid": 63156,
-      "payloadId": "install_1f8f6383cd8595324826f0aa0f4468e3",
+      "runtimeId": "runtime_a1af33975a8088a07b7fd2f7049e6e07",
+      "pid": 38058,
+      "payloadId": "install_63d95f827b151a861f4ba77f86e4c1ba",
       "phase": "ready",
-      "startedAt": "2026-11-17T22:13:12.540976Z",
+      "startedAt": "2026-11-17T22:58:58.500567Z",
       "protocolVersion": "2.0.0",
       "schemaHash": "c64fd796c1ad79227afc742bf28fa0bbf7a6e1e37b506be2fc43a5e66951d6f6",
-      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-joined-native-terminal-build/ready-runtime.json",
-      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-joined-native-terminal-runtime/build-receipt.json",
+      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-release-proof-scratch-build/ready-runtime.json",
+      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-release-proof-scratch-runtime/build-receipt.json",
       "studio": {
-        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-joined-native-terminal-studio/build-receipt.json"
+        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-release-proof-scratch-studio/build-receipt.json"
       },
-      "boundary": "当前正式安装包已运行，Mac 抓包扩展 5000.0.21 已由系统确认启用。两轮 iOS 复验均已封存并关闭抓包。第二轮不能证明第三阶段、六端或原业务全部通过。"
+      "boundary": "当前正式安装包已运行，复用已启用的 Mac 抓包扩展 5000.0.21；首块证据索引已由前一同合同 Engine 建成，本次正常启动。安装后仅保留正式组件和核对记录。"
     },
     "runtimeFactsReadFromSavedReceiptsOnly": true,
     "workflowAcceptance": {
@@ -15708,6 +15708,30 @@
         "verified": "p0 开始和结束、原 Mock 交付与封存读回通过。p1 到达 sealed 并校验全部 727 个来源，未重现上轮 begin 阶段的直接拒绝；没有观察到在 sealed 前已经正常关闭的 roster 来源，不能独立声明该竞态已通过实测。",
         "remaining": "p1 在再次读取同一边界时关闭：cutEpoch=3，原读回 seq10918 在 observationEpoch=4 读到 39 新字节，seq10937 证实读取 13771、发送完成 13732、flow is not connected。这不是正常 EOF，也未通过 p1。p2 和超过 1024 历史来源的完整运行仍未验证。",
         "verificationScope": "5 个输入均结算，5 项资源关闭，实际 network.close true，未操作真机。"
+      },
+      "recordingLiveHoldAndJoinedFailedDial": {
+        "liveHoldRun": "run_f75ba279882ac7af844410e949586184",
+        "liveHoldReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-current-hold-ios-original-one/parent-current-hold-review.json",
+        "joinedFailedDialRun": "run_065afb06a1ed525c6f76f4b31e4ca6dd",
+        "joinedFailedDialReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-joined-failed-dial-ios-original-one/parent-current-run-review.json",
+        "implemented": "首次封存与最终释放仍完整核对；提交前仅重新确认相同封存的实时持有状态。写入和封存读回共用未建立上游连接的有限前缀判定，覆盖原始持有范围内已证实的自然关闭；不把丢失数据、释放后才出现的 EOF 或普通连接失败当成证明。",
+        "verified": "首次运行确认提交前状态查询约 219–224ms。第二次运行第一、二段录制和释放、读回、原 Mock 交付通过，共 27 检查通过、10 未执行；8 输入结算、5 资源关闭。第二次没有恰在 roster 内自然关闭且未连上游的新样本。第三段盘点 1519 条来源，前缀核对 872 条后达到原 5 秒时限。",
+        "initialChunkLookupReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-joined-failed-dial-ios-original-one/parent-initial-chunk-lookup.json"
+      },
+      "recordingInitialChunkIndexRuntime": {
+        "installedBuild": "62f6af9e6e6842b69fee5b9d90017117",
+        "iosRun": "run_35e6b4ea674a36a55885d14fe4499ac7",
+        "review": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-initial-chunk-index-ios-original-one/parent-current-index-review.json",
+        "queryPlan": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-initial-chunk-index-build/live-query-plan.json",
+        "verified": "维持原 5 秒持有期限。第三段开始的 1469 条来源全部核验完毕，前缀处理为 713ms；证据输出时仍持有 33640169 字节的已核验页面配额，原错误 NETWORK_RECORDING_PREFIX_MEMORY_BUDGET。报告为 25 检查通过、2 项画面未核验、10 项未执行；8 输入已结算且 5 资源和实际抓包均关闭。"
+      },
+      "recordingProofScratchRuntime": {
+        "installedBuild": "bb43a695ff6d4cd7bad31ac2cb1dd0d8",
+        "iosRun": "run_862bcdb34d626ccd34cbd7dc46c1491c",
+        "review": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-release-proof-scratch-ios-original-one/parent-current-release-scratch-review.json",
+        "implementation": "组装前缀后主动释放只供核验使用的已解码日志页；写入保持原配额，最终释放仍核对原始日志。",
+        "verified": "第一、二段各自开始与停止均正式写入和释放；第二段停止为 1035/1035 来源，超过历史来源原 1024 限制。全部 8 个输入已结算，5 项资源和抓包实际已关闭。最新为 25 检查通过、2 项画面未核验、10 未执行；未重现恰在 roster 内自然关闭且未连上游的样本。",
+        "remaining": "第三段在输出前已失败：seq22172 封存；seq22177 原始读在 nextEpoch=6 返回零字节 EOF，主机收到的 1030 字节与原生读/发送及封存一致；seq22188 CHECKPOINT_SOURCE_TERMINAL，seq22191 本地取消、未启动 finalMessage。没有新字节丢失证据，也没有正常结束证明。核对零字节 EOF 持有、双向管道关闭与冻结 HTTP 请求边界；保留前一轮实际 39 字节丢失失败和这轮独立结果。第三段的高历史规模证据输出未复验到。"
       },
       "androidRow69DescriptionAttribution": {
         "caseId": "e9f0bd604a7fbf6a3c3cd90ac0a72f61",

@@ -209,8 +209,8 @@ func (n *Netplane) loadHostCaptureTCPEvent(ctx context.Context, workspace string
 }
 
 // Scoped to one synchronous recording boundary, standalone receipt or
-// historical window snapshot. Immutable pages are decoded once; individual
-// reference and original event-document checks still run at every use.
+// historical window snapshot. Reuse decoded pages within a proof phase;
+// individual reference and original event-document checks run at every use.
 type hostCaptureReceiptPagesKey struct{}
 
 type hostCaptureReceiptPage struct {
@@ -229,9 +229,14 @@ type hostCaptureReceiptPages struct {
 }
 
 func (p *hostCaptureReceiptPages) close() {
+	p.releasePages()
+	p.pages = nil
+}
+
+func (p *hostCaptureReceiptPages) releasePages() {
+	clear(p.pages)
 	p.pool.release(p.workspace, p.charge)
 	p.charge = 0
-	p.pages = nil
 }
 
 func (n *Netplane) readHostCaptureSourcePage(ctx context.Context, workspace, evidenceID string) (hostCaptureReceiptPage, error) {

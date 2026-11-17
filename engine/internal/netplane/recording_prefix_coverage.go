@@ -580,10 +580,7 @@ func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace str
 			return false, recordingPrefixError("terminal B/C/W")
 		}
 		if domain.FailedDial != nil {
-			if domain.Native.Current != nil || native.Closed.Sequence > cut.HistoryThrough {
-				return false, recordingPrefixError("failed dial source not terminal before cut")
-			}
-			original, refs, err := n.recordingFailedDial(ctx, workspace, binding, host, native, boundary, cut.HistoryThrough)
+			original, refs, err := n.recordingFailedDial(ctx, workspace, binding, host, domain.Native, cut, boundary)
 			if err != nil {
 				return false, err
 			}

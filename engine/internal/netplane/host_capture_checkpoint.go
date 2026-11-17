@@ -240,25 +240,33 @@ func (n *Netplane) operateHostCaptureCheckpoint(ctx context.Context, s Session, 
 	return original, errors.Join(err, receiptErr, hostCaptureCheckpointControlFailure(original))
 }
 
-func (n *Netplane) hostCaptureCheckpointStatus(ctx context.Context, s Session, checkpointID string) (iossimcapture.Status, error) {
+// Reobserve a previously verified cut after the host has assembled its prefix.
+// The provider's sealed roster is immutable while held. Journal import and
+// full proof validation still run on the initial cut and the actual release.
+func (n *Netplane) revalidateHostCaptureCheckpointHold(ctx context.Context, s Session, cut hostCaptureCheckpointReceipt) error {
 	unlock := n.lockHostCapture(s.Capture.Facts.HostCaptureID)
 	defer unlock()
 	r, err := n.hostCaptureCheckpointRecordLocked(ctx, s)
 	if err != nil {
-		return iossimcapture.Status{}, err
+		return err
 	}
-	var begin hostCaptureCheckpointControlReceipt
-	if _, err = n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", hostCaptureCheckpointOperationID(&r, checkpointID, "checkpoint-begin"), r.WorkspaceID, &begin); err != nil {
-		return iossimcapture.Status{}, err
+	cursor := r.SourceCursor
+	refs := cursor.Checkpoints[cut.CheckpointID]
+	if r.Pending != "" || cut.CaptureID != r.ID || cut.SourceOperationID != r.SourceOperationID || cut.SourceCursorID != hostCaptureCursorID(&r) || cut.JournalID != cursor.JournalID || cut.Registry != r.Registry || cut.BuildIdentity != r.Component.Identity ||
+		cursor.BuildIdentity != cut.BuildIdentity || r.LostEvents || cursor.LostEvents || refs.Started != cut.Started || refs.Sealed != cut.Sealed || refs.Released.EventID != "" || len(refs.SourceReleases) != 0 {
+		return errors.New("HOST_CAPTURE_CHECKPOINT_CURRENT_OWNER_CHANGED")
 	}
-	if err = validateHostCaptureCheckpointControl(hostCaptureLiveReadOwner(&r), begin); err != nil {
-		return iossimcapture.Status{}, err
+	current, err := n.queryHostCaptureCheckpointStatus(ctx, &r, cut.Begin)
+	if err != nil {
+		return err
 	}
-	return n.readHostCaptureCheckpointStatusLocked(ctx, &r, begin)
-}
-
-func (n *Netplane) readHostCaptureCheckpointStatusLocked(ctx context.Context, r *hostCaptureRecord, begin hostCaptureCheckpointControlReceipt) (iossimcapture.Status, error) {
-	return n.queryHostCaptureCheckpointStatus(ctx, r, begin)
+	if current.Checkpoint.CheckpointState == "incomplete" {
+		return errors.New(current.Checkpoint.FailureReason)
+	}
+	if !recordingCheckpointStatusMatches(cut, current.Checkpoint, "held", "") || current.Checkpoint.JournalThrough < cut.CurrentStatus.Checkpoint.JournalThrough || current.Checkpoint.Revision < cut.CurrentStatus.Checkpoint.Revision {
+		return errors.New("HOST_CAPTURE_CHECKPOINT_CURRENT_PROOF_CHANGED")
+	}
+	return nil
 }
 
 func (n *Netplane) queryHostCaptureCheckpointStatus(ctx context.Context, r *hostCaptureRecord, begin hostCaptureCheckpointControlReceipt) (iossimcapture.Status, error) {
@@ -987,7 +995,7 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 		return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_BEGIN_UNCONFIRMED")
 	}
 	stage = "native_status"
-	current, err := n.readHostCaptureCheckpointStatusLocked(ctx, &r, begin)
+	current, err := n.queryHostCaptureCheckpointStatus(ctx, &r, begin)
 	receipt.CurrentStatus = current
 	if err != nil {
 		return receipt, err
