@@ -10,7 +10,7 @@ in_progress
 
 G59已安装并本地提交；原三例全undet HTTP2 frontier，当前只读原cut完整链分析，不重复跑/不启动G60，整体未完成
 
-源码接续基线：分支 main，快照 67b91ccb20dc34390be278d34c580d9568f03ca2；main 67b91ccb20dc34390be278d34c580d9568f03ca2。更新时间 2026-11-17T05:36:04.100166+00:00。当前G59已父审正式安装启动：build77ac3a748426407890f76011a65b9433/source3946e675aaebb1ce916c8785c6fc205a77d57bb2bea34d63f3d08f5c8d8f22b3（2363files）/runtime_34365e752b1372e959d584afeac68c5c，PID53006，payload install_89ade27a3c88c27d5e6102f93c1542ee；Mac18同组件enabled/noapproval，APK108仅交付未更新Vivo。本地源码提交072ae2971e4ca04813507b7f8a8abe639ecd1137。
+源码接续基线：分支 main，快照 a715849019c9dd1f383a12fb40351d9368a509c4；main a715849019c9dd1f383a12fb40351d9368a509c4。更新时间 2026-11-17T06:11:42.577243+00:00。当前G59已父审正式安装启动：build77ac3a748426407890f76011a65b9433/source3946e675aaebb1ce916c8785c6fc205a77d57bb2bea34d63f3d08f5c8d8f22b3（2363files）/runtime_34365e752b1372e959d584afeac68c5c，PID53006，payload install_89ade27a3c88c27d5e6102f93c1542ee；Mac18同组件enabled/noapproval，APK108仅交付未更新Vivo。本地源码提交072ae2971e4ca04813507b7f8a8abe639ecd1137。
 
 设计修订沿用现有 v2 工程；下列任务是收口与验收，不是新开一个 v3 产品。
 
@@ -69,9 +69,9 @@ G41当前为定向验收，详见g41CurrentProgress；下表保留此前迁移�
 
 工作流复核记录：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)。
 
-G60已父审、本地提交、生产构建并正常stop/install/start。Mac18复用；iOS模拟器已用当前delivery接入。原3条定点仍全undetermined/HTTP2_LIVE_PREFIX_NOT_OWNED，业务未通过；6输入settled_ok、18required cleanup closed、network.close=true。Vivo B站已获最新授权，新prepare原安装提交未确认，未重发。
+G61已父审、本地提交a715849、生产构建并正常安装启动。Studio首轮磁盘空间失败，原失败保留，临时staging自动清理后仅重做Studio成功。iOS原3条全undetermined：2个LIVE_INPUT_OWNER_MISSING、1个NATIVE_RESERVED_SOURCE_UNRESOLVED；6输入settled_ok、18必需cleanup closed、network.close=true。Android模拟器原3项已completed但全undetermined：51检查pass/4视觉unverified，30输入settled_ok、21必需cleanup closed/netclose true；Vivo安装原提交仍unconfirmed，未重发。
 
-当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G60-current-signed/runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G60-current-signed/runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G60-current-signed/studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G60-current-signed/studio/build-receipt.json)。
+当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G61-current-signed/runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G61-current-signed/runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G61-current-signed/studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G61-current-signed/studio/build-receipt.json)。
 
 既有固定性能样本及归因父审保留原构建，本轮未重复性能轮次；功能回归不证明整套提速。迁移和App条件目标修复未降低正确性断言。
 
@@ -102,7 +102,7 @@ G59原三例18requiredcleanup及network全部closed，原case仍3undet，不以�
 
 ## 执行顺序
 
-一次定位三条同类H2实时前缀守卫失败；保留原失败，不重复全量。确认Vivo原安装结果后接入，不重发未知安装。
+g40/maintenance核对全部owner-retirement/reserved终态后形成一起修复方案；fixture线程核对Android三条当前像素/输入与截图时机。无重跑/新安装。
 
 | 批次 | 任务 | 出口条件 |
 |---|---|---|
