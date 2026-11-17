@@ -10,7 +10,7 @@ import (
 // Certificate traffic uses the retained, qualified native carrier. It never
 // discovers a new endpoint or reconnects an unconfirmed material dispatch.
 func (p *Provider) certificateCall(ctx context.Context, d contracts.Device, preparation, session, method string, request any) (r contracts.NativeHarmonyCertificateResult, err error) {
-	if d.Platform != "harmony" || d.Kind != "physical" || session == "" || session != d.SessionID {
+	if d.Platform != "harmony" || (d.Kind != "physical" && d.Kind != "simulator") || session == "" || session != d.SessionID {
 		return r, errors.New("HARMONY_CERTIFICATE_CONTROL_IDENTITY_CHANGED")
 	}
 	agent, err := p.captureAgent(ctx, d)

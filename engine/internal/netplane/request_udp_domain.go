@@ -56,7 +56,7 @@ func nativeOutsideHTTPRequestDomain(event vpntunnel.Event) bool {
 	if udp == nil {
 		return false
 	}
-	if stunBindingDatagram(udp[8:]) {
+	if stunBindingDatagram(udp[8:]) || rtcpReceiverReportDatagram(udp[8:]) {
 		return true
 	}
 	// The existing DNS service contract is additionally checked against the
@@ -290,4 +290,28 @@ func stunBindingDatagram(raw []byte) bool {
 		offset = next
 	}
 	return true
+}
+
+// RFC 3550 section 6.4.2: one complete RTCP Receiver Report contains the
+// common header, reporter SSRC and exactly RC 24-byte reception reports.
+// Only this finite datagram is excluded; profile extensions, compound packets,
+// SRTCP index/authentication trailers and arbitrary UDP remain unresolved.
+// The caller separately validates the original complete IP/UDP envelope.
+func rtcpReceiverReportDatagram(raw []byte) bool {
+	if len(raw) < 8 || raw[0]>>6 != 2 || raw[1] != 201 ||
+		(int(binary.BigEndian.Uint16(raw[2:4]))+1)*4 != len(raw) {
+		return false
+	}
+	bodyEnd := len(raw)
+	if raw[0]&0x20 != 0 {
+		// P applies only to the final packet (this entire datagram). The last
+		// octet counts all padding, including itself; padding values need not
+		// be zero. Padding cannot replace the reporter or any report block.
+		padding := int(raw[len(raw)-1])
+		if padding == 0 || padding > len(raw)-8 {
+			return false
+		}
+		bodyEnd -= padding
+	}
+	return bodyEnd == 8+24*int(raw[0]&0x1f)
 }

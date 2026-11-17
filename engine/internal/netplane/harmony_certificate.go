@@ -27,7 +27,58 @@ type harmonyCertificateRecord struct {
 }
 
 func harmonyCertificateID(s Session) string {
+	if isHostCapture(s) {
+		return s.SessionID + ":" + s.Capture.Facts.HostCaptureID
+	}
 	return s.SessionID + ":" + s.Capture.Facts.NativeCaptureID
+}
+
+// Certificate ownership follows the selected capture and its prepared control
+// carrier. A VM's Mac capture does not imply that it can start a native VPN.
+func (n *Netplane) harmonyCertificateOwner(ctx context.Context, s Session) (device contracts.Device, captureID, preparationID string, guards []store.Doc, err error) {
+	if isHostCapture(s) {
+		var capture hostCaptureRecord
+		var revision int64
+		capture, revision, err = n.hostCaptureRecord(ctx, s)
+		if err != nil {
+			return
+		}
+		_, err = n.DB.Get(ctx, "device", s.DeviceID, &device)
+		if err != nil {
+			return
+		}
+		if device.Platform != "harmony" || device.Kind != "simulator" || device.PreparationID == "" || device.Fenced {
+			err = errors.New("HARMONY_CERTIFICATE_PREPARED_VM_REQUIRED")
+			return
+		}
+		if err = n.validateHostCaptureTarget(ctx, device, s.Capture.Scope, capture.Configuration); err != nil {
+			return
+		}
+		var source contracts.PreparationRecord
+		source, guards, err = n.captureNativeSource(ctx, s.WorkspaceID, device)
+		if err != nil {
+			return
+		}
+		var process contracts.ResourceClosure
+		process, err = captureNativeProcess(source)
+		if err != nil {
+			return
+		}
+		if source.State != "completed" || process.Status == "closed" {
+			err = errors.New("HARMONY_CERTIFICATE_PREPARATION_NOT_READY")
+			return
+		}
+		guards = append(guards, store.Doc{Kind: "host_capture", ID: capture.ID, Workspace: s.WorkspaceID, Expected: &revision, ReadOnly: true})
+		return device, capture.ID, source.PreparationID, guards, nil
+	}
+	var capture harmonyCaptureRecord
+	var revision int64
+	capture, revision, err = n.HarmonyCapture.record(ctx, s.WorkspaceID, s.Capture.Facts.NativeCaptureID)
+	if err != nil {
+		return
+	}
+	return capture.Device, capture.Plan.Owner.CaptureID, capture.Plan.Owner.PreparationID,
+		[]store.Doc{{Kind: "harmony_capture", ID: capture.Plan.Owner.CaptureID, Workspace: s.WorkspaceID, Expected: &revision, ReadOnly: true}}, nil
 }
 
 func (n *Netplane) certificateAdapter() (harmonyCertificateAdapter, error) {
@@ -41,7 +92,7 @@ func (n *Netplane) certificateAdapter() (harmonyCertificateAdapter, error) {
 	return adapter, nil
 }
 func (n *Netplane) prepareHarmonyCertificate(ctx context.Context, s Session) error {
-	material, err := n.nativeAppCaptureMaterials(ctx, s)
+	material, err := n.captureMaterials(ctx, s)
 	if err != nil {
 		return err
 	}
@@ -49,7 +100,7 @@ func (n *Netplane) prepareHarmonyCertificate(ctx context.Context, s Session) err
 	if err != nil {
 		return err
 	}
-	capture, _, err := n.HarmonyCapture.record(ctx, s.WorkspaceID, s.Capture.Facts.NativeCaptureID)
+	device, captureID, preparationID, guards, err := n.harmonyCertificateOwner(ctx, s)
 	if err != nil {
 		return err
 	}
@@ -61,10 +112,10 @@ func (n *Netplane) prepareHarmonyCertificate(ctx context.Context, s Session) err
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	r := harmonyCertificateRecord{Device: capture.Device, Request: contracts.HarmonyCertificateMaterial{
-		OperationID: store.ID("certificate"), DeviceID: s.DeviceID, PreparationID: capture.Plan.Owner.PreparationID,
+	r := harmonyCertificateRecord{Device: device, Request: contracts.HarmonyCertificateMaterial{
+		OperationID: store.ID("certificate"), DeviceID: s.DeviceID, PreparationID: preparationID,
 		NetworkSessionID: s.SessionID, CaDer: material.CaDer, CaSha256: material.Sha256["ca.cer"]},
-		CaptureID: capture.Plan.Owner.CaptureID, BindingID: s.BindingID, ScopeHash: s.Capture.ScopeHash, DispatchedAt: store.Now()}
+		CaptureID: captureID, BindingID: s.BindingID, ScopeHash: s.Capture.ScopeHash, DispatchedAt: store.Now()}
 	d, err := n.captureControlDevice(ctx, r.Device)
 	if err != nil {
 		return err
@@ -77,11 +128,12 @@ func (n *Netplane) prepareHarmonyCertificate(ctx context.Context, s Session) err
 		err = store.ErrConflict
 	}
 	if err == nil {
-		err = n.DB.Batch(ctx, []store.Doc{
+		docs := append(guards, []store.Doc{
 			captureDeviceGuard(d),
 			{Kind: "network_session", ID: s.SessionID, Workspace: s.WorkspaceID, Expected: &rev, ReadOnly: true},
 			{Kind: "harmony_certificate", ID: harmonyCertificateID(s), Workspace: s.WorkspaceID, Value: r, CreateOnly: true},
-		}, "network.harmony_certificate_dispatched", s.SessionID, map[string]string{"operationId": r.Request.OperationID, "caSha256": r.Request.CaSha256})
+		}...)
+		err = n.DB.Batch(ctx, docs, "network.harmony_certificate_dispatched", s.SessionID, map[string]string{"operationId": r.Request.OperationID, "caSha256": r.Request.CaSha256})
 	}
 	n.mu.Unlock()
 	if err != nil {
@@ -117,7 +169,11 @@ func (n *Netplane) harmonyCertificateFacts(ctx context.Context, s Session, mater
 	if _, err := n.DB.GetInWorkspace(ctx, "harmony_certificate", harmonyCertificateID(s), s.WorkspaceID, &r); err != nil {
 		return nil, err
 	}
-	if r.CaptureID != s.Capture.Facts.NativeCaptureID || r.Request.NetworkSessionID != s.SessionID || r.Request.DeviceID != s.DeviceID || r.ScopeHash != s.Capture.ScopeHash || r.Request.CaDer != material.CaDer || r.Request.CaSha256 != material.Sha256["ca.cer"] || r.DispatchedAt == "" {
+	_, captureID, preparationID, _, err := n.harmonyCertificateOwner(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	if r.CaptureID != captureID || r.Request.PreparationID != preparationID || r.Request.NetworkSessionID != s.SessionID || r.Request.DeviceID != s.DeviceID || r.ScopeHash != s.Capture.ScopeHash || r.Request.CaDer != material.CaDer || r.Request.CaSha256 != material.Sha256["ca.cer"] || r.DispatchedAt == "" {
 		return nil, errors.New("HARMONY_CERTIFICATE_SESSION_CHANGED")
 	}
 	d, err := n.captureControlDevice(ctx, r.Device)
