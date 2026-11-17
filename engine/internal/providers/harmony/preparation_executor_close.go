@@ -82,7 +82,10 @@ func (p *Provider) observeExitedExtensionRunner(ctx context.Context, r contracts
 	if !uiTestPreparationID.MatchString(r.PreparationID) {
 		return errors.New("HARMONY_NATIVE_LAUNCHER_OWNER_UNCONFIRMED")
 	}
-	if _, err := observeHostCommandsAbsent(ctx, r.PreparationID); err != nil {
+	// Match the quoted HDC launcher argument. The preparation ID alone is also
+	// present in the operator's agent stop command while this check runs.
+	marker := word("-s") + " " + word(extensionRunnerPreparationKey) + " " + word(r.PreparationID)
+	if _, err := observeHostCommandsAbsent(ctx, marker); err != nil {
 		return err
 	}
 	installed, _, err := p.replacementInstalledIdentity(ctx, carrier)

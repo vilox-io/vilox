@@ -58,3 +58,10 @@ type ExecutorReplacementAdapter interface {
 	RetireExecutor(context.Context, ExecutorReplacementScope) (ExecutorRetirement, error)
 	InspectExecutorRetirement(context.Context, ExecutorReplacementScope) (ExecutorRetirement, error)
 }
+
+// ExecutorUninstallFencer can settle the original operation before uninstall
+// only by claiming its existing, once-only platform dispatch gate. It never
+// issues another package command or treats an absent receipt as proof.
+type ExecutorUninstallFencer interface {
+	FenceExecutorUninstall(context.Context, ExecutorReplacementScope) (ExecutorRetirement, error)
+}

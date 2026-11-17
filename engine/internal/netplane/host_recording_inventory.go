@@ -68,7 +68,7 @@ func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, 
 		return nil, err
 	}
 	cursor := r.SourceCursor
-	if len(cursor.TCPConnections) > recordingCheckpointSourceLimit || len(cut.Sources) > recordingCheckpointSourceLimit {
+	if len(cut.Sources) > recordingCheckpointSourceLimit {
 		return nil, errors.New("HOST_RECORDING_NATIVE_SOURCE_INVENTORY_CAPACITY")
 	}
 	if cut.WorkspaceID != r.WorkspaceID || cut.CaptureID != r.ID || cut.SessionID != r.SessionID || cut.DeviceID != r.DeviceID || cut.Generation != r.Configuration.Generation ||
@@ -277,7 +277,7 @@ func (n *Netplane) hostRecordingNativeRoster(ctx context.Context, r hostCaptureR
 		if err != nil {
 			return nil, err
 		}
-		if source != original || source.AdmissionOrdinal <= previous || reservations[source.ReservationID] || source.Marker.Sequence <= cut.Started.Sequence || source.Settled.Sequence >= cut.SealSequence {
+		if source != original || !source.selectionAtCut(cut.HistoryThrough) || source.AdmissionOrdinal <= previous || reservations[source.ReservationID] || source.Marker.Sequence <= cut.Started.Sequence || source.Settled.Sequence >= cut.SealSequence {
 			return nil, errors.New("HOST_RECORDING_NATIVE_SEALED_ROSTER_CHANGED")
 		}
 		if _, exists := roster[source.ConnectionID]; exists {
@@ -316,12 +316,10 @@ func (n *Netplane) hostRecordingNativeRoster(ctx context.Context, r hostCaptureR
 	return roster, nil
 }
 
-// Enumerate the entire fixed original cursor, not just its active roster or
-// TCP index. Every lifecycle index entry must point to its actual raw row.
+// Enumerate the complete journal prefix at the sealed cut, not the later
+// cursor tail or just the active roster. Post-seal terminal/release proofs are
+// checked separately for the exact sources that use them.
 func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptureReadOwner, cut hostCaptureCheckpointReceipt) (map[string]iossimcapture.Event, map[string]*hostRecordingPreCarrierTerminal, map[string]*hostRecordingReservationTerminal, error) {
-	if len(r.SourceCursor.TCPConnections) > recordingCheckpointSourceLimit {
-		return nil, nil, nil, errors.New("HOST_RECORDING_NATIVE_SOURCE_INVENTORY_CAPACITY")
-	}
 	selected := make(map[string]iossimcapture.Event)
 	preCarrier := hostRecordingPreCarrierHistory{}
 	reservationHistory := hostRecordingReservationHistory{}
@@ -332,6 +330,9 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 	lifecycle := make(map[string]hostCaptureTCPConnectionRefs)
 	var next uint64 = 1
 	for _, page := range r.SourceCursor.SourcePages {
+		if next > cut.SealSequence {
+			break
+		}
 		if page.First != next || page.Through < page.First || page.Through > r.SourceCursor.After || page.EvidenceID == "" || !validLowerSHA256(page.SHA256) {
 			return nil, nil, nil, errors.New("HOST_RECORDING_NATIVE_HISTORY_PAGE_MISSING")
 		}
@@ -344,6 +345,9 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 			return nil, nil, nil, errors.New("HOST_RECORDING_NATIVE_HISTORY_PAGE_CHANGED")
 		}
 		for _, event := range events {
+			if next > cut.SealSequence {
+				break
+			}
 			if event.Sequence != next || event.Data["sessionID"] != r.SessionID || event.Data["captureID"] != r.ID || event.Data["generation"] != r.Configuration.Generation || event.Data["journalID"] != r.SourceCursor.JournalID ||
 				event.Data["registryID"] != r.Registry.RegistryID || event.Data["registryEpoch"] != r.Registry.RegistryEpoch || event.Data["providerEpoch"] != r.Registry.ProviderEpoch || event.Data["buildIdentity"] != r.BuildIdentity ||
 				event.Data["configurationHash"] != r.ConfigurationHash || event.Data["checkpointContract"] != iossimcapture.CheckpointContract {
@@ -397,7 +401,13 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 			}
 		}
 	}
-	if next-1 != r.SourceCursor.After || len(lifecycle) != len(r.SourceCursor.TCPConnections) {
+	indexedAtSeal := 0
+	for _, indexed := range r.SourceCursor.TCPConnections {
+		if indexed.Selected.EventID != "" && indexed.Selected.Sequence <= cut.SealSequence {
+			indexedAtSeal++
+		}
+	}
+	if next-1 != cut.SealSequence || len(lifecycle) != indexedAtSeal {
 		return nil, nil, nil, errors.New("HOST_RECORDING_NATIVE_HISTORY_INCOMPLETE")
 	}
 	for connectionID, birth := range reserved {
@@ -430,7 +440,14 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 		if timing != nil {
 			timing.inventoryNativeID = connectionID
 		}
-		if indexed, ok := r.SourceCursor.TCPConnections[connectionID]; !ok || indexed != actual {
+		indexed, ok := r.SourceCursor.TCPConnections[connectionID]
+		if indexed.Connected.Sequence > cut.SealSequence {
+			indexed.Connected = hostCaptureTCPEventRef{}
+		}
+		if indexed.Closed.Sequence > cut.SealSequence {
+			indexed.Closed = hostCaptureTCPEventRef{}
+		}
+		if !ok || indexed != actual {
 			return nil, nil, nil, errors.New("HOST_RECORDING_NATIVE_LIFECYCLE_INDEX_CHANGED")
 		}
 		if actual.Connected.EventID != "" && actual.Connected.Sequence <= actual.Selected.Sequence ||

@@ -158,15 +158,20 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 		for _, member := range members {
 			result.Requests = append(result.Requests, member.request)
 		}
-		seq, err := n.DB.Seq(read)
-		if err != nil {
-			return nil, err
+		var coverage requestCoverage
+		if membershipWindow != nil {
+			coverage, err = n.requestVerifiedRecordingWindowCoverage(read, workspace, recording, membershipWindow, original)
+		} else {
+			seq, seqErr := n.DB.Seq(read)
+			if seqErr != nil {
+				return nil, seqErr
+			}
+			knowledgeThrough, parseErr := strconv.ParseInt(seq, 10, 64)
+			if parseErr != nil {
+				return nil, parseErr
+			}
+			coverage, err = n.requestClosedRecordingCoverage(read, workspace, recording, knowledgeThrough, original)
 		}
-		knowledgeThrough, err := strconv.ParseInt(seq, 10, 64)
-		if err != nil {
-			return nil, err
-		}
-		coverage, err := n.requestClosedRecordingCoverage(read, workspace, recording, knowledgeThrough, original)
 		if err != nil {
 			return nil, err
 		}

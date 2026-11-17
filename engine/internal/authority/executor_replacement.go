@@ -261,8 +261,10 @@ func (a *Authority) ExecuteExecutorReplacement(ctx context.Context, workspace, p
 	if err != nil {
 		return r.Public, err
 	}
+	fencer, canFence := a.providers[r.Device.Platform].(providers.ExecutorUninstallFencer)
+	fenceUnknown := canFence && r.Public.State == "unknown" && r.Public.Stage == "uninstall" && r.Public.ReleasedAt == ""
 	resumable := r.Public.ReleasedAt == "" && (r.Public.State == "closing" || r.Public.State == "preparing" || r.Public.State == "failed" && (r.Public.Stage == "host" || r.Public.Stage == "resources" || r.Public.Stage == "prepare"))
-	if r.Public.State != "planned" && r.Public.State != "retired" && !resumable {
+	if r.Public.State != "planned" && r.Public.State != "retired" && !resumable && !fenceUnknown {
 		return a.ExecutorReplacement(ctx, workspace, principal, id)
 	}
 	if a.poisoned.Load() || a.Store.DispatchError() != nil {
@@ -324,9 +326,41 @@ func (a *Authority) ExecuteExecutorReplacement(ctx context.Context, workspace, p
 	lock.Unlock()
 	release, err := a.nativeTurn(bound, r.Public.DeviceID)
 	if err != nil {
+		if fenceUnknown {
+			return r.Public, err
+		}
 		return a.replacementFailure(ctx, r, "EXECUTOR_REPLACEMENT_LANE_UNCONFIRMED", false)
 	}
 	defer release()
+	if fenceUnknown {
+		// Only this explicit execution entry may claim the original gate. A
+		// status request remains read-only, and a completed command wins first.
+		observed, err := a.ExecutorReplacement(bound, workspace, principal, id)
+		if err != nil || observed.State != "unknown" {
+			return observed, err
+		}
+		lock.Lock()
+		current, _, err := a.loadReplacement(bound, workspace, principal, id)
+		if err == nil && current.Public.State == "unknown" {
+			if current.Public.Stage != "uninstall" || current.Public.ReleasedAt != "" {
+				err = errors.New("EXECUTOR_REPLACEMENT_STATE_CHANGED")
+			} else {
+				_, _, _, _, _, err = a.replacementOwner(bound, current)
+			}
+		}
+		lock.Unlock()
+		if err != nil || current.Public.State != "unknown" {
+			return current.Public, err
+		}
+		terminal, err := fencer.FenceExecutorUninstall(bound, current.Scope)
+		if err != nil {
+			return current.Public, err
+		}
+		if err := a.acceptExecutorRetirement(bound, current, terminal); err != nil {
+			return current.Public, err
+		}
+		return a.ExecutorReplacement(bound, workspace, principal, id)
+	}
 	if r.Public.Stage == "prepare" {
 		return a.resumeReplacementPreparation(bound, r)
 	}
