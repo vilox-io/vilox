@@ -190,7 +190,7 @@ func (s *Store) NetworkTCPHostReceipt(ctx context.Context, workspace, binding, c
 	if len(connection) != 32 || strings.Trim(connection, "0123456789abcdef") != "" {
 		return nil, errors.New("NETWORK_TRANSPORT_NATIVE_ID_INVALID")
 	}
-	rows, err := s.reader(ctx).QueryContext(ctx, `SELECT body FROM events INDEXED BY network_flow_events
+	rows, err := s.reader(ctx).QueryContext(ctx, `SELECT body FROM events INDEXED BY network_tcp_host_retirement_native
  WHERE workspace=? AND kind='network.tcp_host_retired' AND subject=? AND seq<=?
  AND json_extract(body,'$.nativeConnectionId')=? ORDER BY seq LIMIT 2`, workspace, binding, through, connection)
 	if err != nil {
