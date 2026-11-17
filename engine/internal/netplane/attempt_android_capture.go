@@ -308,8 +308,11 @@ func (s *AndroidCaptureService) attemptGuardsLocked(ctx context.Context, r andro
 	if err != nil {
 		return nil, err
 	}
-	if device.Platform != "android" || device.DeviceID != r.Device.DeviceID || device.PlatformIdentityRef != r.Device.PlatformIdentityRef || device.BootIdentity != r.Device.BootIdentity || device.Fenced || device.Presence.Status != "present" {
+	if device.Platform != "android" || device.DeviceID != r.Device.DeviceID || device.PlatformIdentityRef != r.Device.PlatformIdentityRef || device.BootIdentity != r.Device.BootIdentity || device.Fenced {
 		return nil, errors.New("ANDROID_CAPTURE_PREPARATION_CHANGED")
+	}
+	if device.Presence.Status != "present" {
+		return nil, errCaptureControlSourceUnavailable
 	}
 	var preparation contracts.PreparationRecord
 	pr, err := s.n.DB.GetInWorkspace(ctx, "preparation", device.PreparationID, c.WorkspaceID, &preparation)

@@ -1134,16 +1134,20 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 					result.Gap = true
 					return result, nil
 				}
-				prefix := receipt.http1RequestPrefixWithNative(native)
-				if prefix == nil {
-					result.Gap = true
-					return result, nil
+				var admitted int64
+				if !receipt.emptyTLSRequestDomainWithNative(native) {
+					prefix := receipt.http1RequestPrefixWithNative(native)
+					if prefix == nil {
+						result.Gap = true
+						return result, nil
+					}
+					admitted = prefix.AdmittedRequests
 				}
 				var receiptBinding contracts.Binding
 				if _, err := n.DB.GetInWorkspace(ctx, "binding", receipt.BindingID, workspace, &receiptBinding); err != nil {
 					return result, err
 				}
-				valid, requestRefs, err := n.verifyPublishedRequestDomain(ctx, workspace, receiptBinding, receipt, prefix.AdmittedRequests, plan, true)
+				valid, requestRefs, err := n.verifyPublishedRequestDomain(ctx, workspace, receiptBinding, receipt, admitted, plan, true)
 				if err != nil {
 					return result, err
 				}

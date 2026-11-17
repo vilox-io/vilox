@@ -233,8 +233,11 @@ func (s *AndroidCaptureService) operationGuardsLocked(ctx context.Context, r and
 	if err != nil {
 		return nil, err
 	}
-	if device.Platform != r.Device.Platform || device.Kind != r.Device.Kind || device.DeviceID != r.Device.DeviceID || device.PlatformIdentityRef != r.Device.PlatformIdentityRef || device.BootIdentity != r.Device.BootIdentity || device.Fenced || device.Presence.Status != "present" {
+	if device.Platform != r.Device.Platform || device.Kind != r.Device.Kind || device.DeviceID != r.Device.DeviceID || device.PlatformIdentityRef != r.Device.PlatformIdentityRef || device.BootIdentity != r.Device.BootIdentity || device.Fenced {
 		return nil, errors.New("ANDROID_CAPTURE_PREPARATION_CHANGED")
+	}
+	if device.Presence.Status != "present" {
+		return nil, errCaptureControlSourceUnavailable
 	}
 	sourceAdmission, err := s.n.androidCaptureSourceGuards(ctx, session, device)
 	if err != nil {
