@@ -70,6 +70,7 @@ type tlsApplicationPrefixAck struct {
 	Application            inputCheckpointPrefix     `json:"application"`
 	ApplicationRead        uint64                    `json:"applicationReadTicket"`
 	ApplicationReader      string                    `json:"applicationReader"`
+	ParserRead             uint64                    `json:"parserReadTicket"`
 	WireRead               uint64                    `json:"wireReadTicket"`
 	RecordSequence         uint64                    `json:"recordSequence"`
 	NextHeaderDemand       bool                      `json:"nextHeaderDemand"`
@@ -90,31 +91,32 @@ type tlsApplicationPrefixAck struct {
 // of TLS control messages: a fragmented post-handshake message may remain in
 // crypto/tls's hand buffer and cannot contain HTTP plaintext.
 type tlsInputCheckpoint struct {
-	mu                          sync.Mutex
-	sourceID                    string
-	toolchain                   string
-	handshakeVerified           bool
-	wire, application           hash.Hash
-	wireBytes, appBytes         int64
-	nextApp, nextWire           uint64
-	activeApp                   uint64
-	applicationReader           string
-	activeApplicationReader     string
-	activeWire                  uint64
-	newHeader                   bool
-	parked                      bool
-	recordSequence              uint64
-	wireErr, appErr             error
-	wireNonEOFErr, appNonEOFErr error
-	inputEOF                    *tlsInputEOFFacts
-	closed                      bool
-	readDeadline                time.Time
-	lease                       *tlsInputCheckpointLease
-	ctx                         context.Context
-	lastWireRead, lastAppRead   inputCheckpointReadResult
-	stopContext                 func() bool
-	deadlineChanges             int
-	ownerErr                    error
+	mu                           sync.Mutex
+	sourceID                     string
+	toolchain                    string
+	handshakeVerified            bool
+	wire, application            hash.Hash
+	wireBytes, appBytes          int64
+	nextApp, nextWire            uint64
+	activeApp                    uint64
+	parserRead, activeParserRead uint64
+	applicationReader            string
+	activeApplicationReader      string
+	activeWire                   uint64
+	newHeader                    bool
+	parked                       bool
+	recordSequence               uint64
+	wireErr, appErr              error
+	wireNonEOFErr, appNonEOFErr  error
+	inputEOF                     *tlsInputEOFFacts
+	closed                       bool
+	readDeadline                 time.Time
+	lease                        *tlsInputCheckpointLease
+	ctx                          context.Context
+	lastWireRead, lastAppRead    inputCheckpointReadResult
+	stopContext                  func() bool
+	deadlineChanges              int
+	ownerErr                     error
 }
 
 type tlsInputCheckpointLease struct {
@@ -148,6 +150,7 @@ func (o *tlsInputCheckpoint) beginApplicationRead() uint64 {
 	o.nextApp++
 	o.activeApp = o.nextApp
 	o.activeApplicationReader = o.applicationReader
+	o.activeParserRead = o.parserRead
 	return o.activeApp
 }
 
@@ -172,8 +175,17 @@ func (o *tlsInputCheckpoint) endApplicationRead(ticket uint64, b []byte, err err
 	if o.activeApp == ticket {
 		o.activeApp = 0
 		o.activeApplicationReader = ""
+		o.activeParserRead = 0
 	}
 	o.notifyLocked()
+}
+
+// The serialized original HTTP/2 caller names its pending Read before
+// invoking tls.Conn.Read. beginApplicationRead freezes this relationship.
+func (o *tlsInputCheckpoint) setParserRead(ticket uint64) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.parserRead = ticket
 }
 
 func (o *tlsInputCheckpoint) setApplicationReader(reader string) {
@@ -269,12 +281,12 @@ func (o *tlsInputCheckpoint) inputEOFStateLocked(cut inputCheckpointCut) (comple
 }
 
 func (o *tlsInputCheckpoint) ackLocked(l *tlsInputCheckpointLease) tlsApplicationPrefixAck {
-	a := tlsApplicationPrefixAck{Contract: "go_tls_application_prefix_checkpoint_v1", Status: "unresolved", CheckpointID: l.cut.CheckpointID, SourceID: o.sourceID,
+	a := tlsApplicationPrefixAck{Contract: "go_tls_application_prefix_checkpoint_v2", Status: "unresolved", CheckpointID: l.cut.CheckpointID, SourceID: o.sourceID,
 		Toolchain: o.toolchain, HandshakeVerified: o.handshakeVerified,
 		Wire: checkpointPrefix(o.wireBytes, o.wire), Application: checkpointPrefix(o.appBytes, o.application),
 		ApplicationRead: o.activeApp, WireRead: o.activeWire, RecordSequence: o.recordSequence,
-		ApplicationReader: o.activeApplicationReader,
-		NextHeaderDemand:  o.newHeader && o.activeWire != 0, Parked: o.parked,
+		ApplicationReader: o.activeApplicationReader, ParserRead: o.activeParserRead,
+		NextHeaderDemand: o.newHeader && o.activeWire != 0, Parked: o.parked,
 		LastWireRead: o.lastWireRead, LastApplicationRead: o.lastAppRead}
 	if o.inputEOF != nil {
 		eof := *o.inputEOF
@@ -468,6 +480,7 @@ type liveInputCheckpointFacts struct {
 	Plaintext              *inputCheckpointPrefix          `json:"plaintext,omitempty"`
 	TerminalInput          bool                            `json:"terminalInput"`
 	EmptyApplicationPrefix bool                            `json:"emptyApplicationPrefix"`
+	HTTP2Unstarted         *http2UnstartedPrefixAck        `json:"http2Unstarted,omitempty"`
 	HTTP1                  *http1RequestPrefixFacts        `json:"http1,omitempty"`
 	Admissions             []store.NetworkRequestAdmission `json:"admissions"`
 	tickets                []*requestAdmissionTicket
@@ -503,7 +516,15 @@ func (t *transparentIngress) liveInputCheckpoint(lease *tlsInputCheckpointLease)
 		currentTLS, currentHTTP, closed := t.liveInputOwners()
 		var parserErr error
 		if httpOwner != nil {
-			parserErr = httpOwner.revalidateHTTP1Checkpoint(facts.HTTP1, facts.tickets, t.id)
+			if facts.HTTP2Unstarted != nil {
+				current, e := httpOwner.checkpointUnstartedHTTP2(t.id, tlsOwner, latest)
+				parserErr = e
+				if e == nil && *current != *facts.HTTP2Unstarted {
+					parserErr = errors.New("HTTP2_UNSTARTED_PREFIX_FRONTIER_CHANGED")
+				}
+			} else {
+				parserErr = httpOwner.revalidateHTTP1Checkpoint(facts.HTTP1, facts.tickets, t.id)
+			}
 		}
 		switch {
 		case parserErr != nil:
@@ -536,6 +557,19 @@ func (t *transparentIngress) liveInputCheckpoint(lease *tlsInputCheckpointLease)
 		}
 		return facts
 	}
+	httpOwner.mu.Lock()
+	isH2 := httpOwner.http2 != nil
+	httpOwner.mu.Unlock()
+	if isH2 {
+		ack, err := httpOwner.checkpointUnstartedHTTP2(t.id, tlsOwner, tlsFacts)
+		facts.HTTP2Unstarted = ack
+		if err != nil {
+			facts.Reason = err.Error()
+		} else {
+			facts.Status, facts.EmptyApplicationPrefix = "acknowledged", true
+		}
+		return facts
+	}
 	prefix, admissions, tickets, err := httpOwner.http1CheckpointAdmissions()
 	facts.HTTP1, facts.Admissions, facts.tickets = prefix, admissions, tickets
 	if err != nil {
@@ -554,7 +588,7 @@ func (t *transparentIngress) liveInputCheckpoint(lease *tlsInputCheckpointLease)
 }
 
 func sameTLSInputFrontier(a, b tlsApplicationPrefixAck) bool {
-	if a.Wire != b.Wire || a.Application != b.Application || a.ApplicationRead != b.ApplicationRead || a.WireRead != b.WireRead || a.TerminalInput != b.TerminalInput {
+	if a.Wire != b.Wire || a.Application != b.Application || a.ApplicationRead != b.ApplicationRead || a.ParserRead != b.ParserRead || a.WireRead != b.WireRead || a.TerminalInput != b.TerminalInput {
 		return false
 	}
 	if a.InputEOF == nil || b.InputEOF == nil {
@@ -568,11 +602,31 @@ func (t *transparentIngress) recordingInputOwners(cut inputCheckpointCut) (*tlsI
 		return nil, nil, err
 	}
 	t.mu.Lock()
-	child, closed := t.parentTunnelID != "", t.closed
+	parentID, closed := t.parentTunnelID, t.closed
+	channel := t.connectChannel
 	tlsOwner, httpOwner := t.liveTLS, t.liveHTTP
 	t.mu.Unlock()
-	if child {
-		return nil, nil, errors.New("RECORDING_INPUT_CONNECT_DOMAIN_UNSUPPORTED")
+	if parentID != "" {
+		if channel == nil || channel.owner == nil || channel.owner.child != t || channel.owner.parent.id != parentID {
+			return nil, nil, errors.New("RECORDING_INPUT_CONNECT_DOMAIN_UNSUPPORTED")
+		}
+		input := channel.owner.input
+		input.mu.Lock()
+		l := input.lease
+		var ack connectInputPrefixAck
+		var err error
+		if l == nil {
+			err = errors.New("RECORDING_INPUT_CONNECT_CUT_NOT_HELD")
+		} else {
+			ack, err = input.checkpointSnapshotLocked(l)
+		}
+		input.mu.Unlock()
+		if err != nil {
+			return nil, nil, err
+		}
+		if ack.CheckpointID != cut.CheckpointID || ack.ParentTunnelID != parentID || ack.TunnelID != t.id || ack.Input != cut.HostWire {
+			return nil, nil, errors.New("RECORDING_INPUT_CONNECT_CUT_CHANGED")
+		}
 	}
 	if closed || t.ctx.Err() != nil {
 		return nil, nil, errors.New("RECORDING_INPUT_SOURCE_NOT_LIVE")

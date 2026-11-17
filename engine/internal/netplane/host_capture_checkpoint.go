@@ -655,7 +655,14 @@ func (n *Netplane) decodeHostCaptureCheckpointSource(ctx context.Context, r host
 		source.PendingReadID == "" && (source.PendingReadIssuedEpoch != 0 || source.PendingReadDisposition != "none") || source.PendingReadID != "" && (source.PendingReadIssuedEpoch == 0 || source.PendingReadIssuedEpoch > cut+1 || source.PendingReadDisposition != "pending_read_to_next_observation_epoch") {
 		return source, nil, errors.New("HOST_CAPTURE_CHECKPOINT_SOURCE_FRONTIER_INVALID")
 	}
+	pendingIdentity := initial.Data["identityState"] == "pending"
+	if pendingIdentity && (initial.Data["inputPrefixState"] != "unresolved" || !source.unissuedInputPrefix()) {
+		return source, nil, errors.New("HOST_CAPTURE_CHECKPOINT_PENDING_IDENTITY_FRONTIER_CHANGED")
+	}
 	for _, key := range []string{"checkpointContract", "checkpointID", "cutEpoch", "rosterIndex", "connectionID", "reservationID", "sourceEpoch", "admissionOrdinal", "identityState", "inputPrefixState", "observedOffset", "observedSha256", "pendingReadID", "pendingReadIssuedEpoch", "pendingReadDisposition", "precutSendID"} {
+		if pendingIdentity && (key == "identityState" || key == "inputPrefixState") {
+			continue
+		}
 		if captureHash(initial.Data[key]) != captureHash(settled.Data[key]) {
 			return source, nil, fmt.Errorf("HOST_CAPTURE_CHECKPOINT_MARKER_CHANGED:%s", key)
 		}
@@ -671,7 +678,8 @@ func (n *Netplane) decodeHostCaptureCheckpointSource(ctx context.Context, r host
 	if err = hostCaptureFlowTarget(r.Configuration, selected.Data); err != nil {
 		return source, nil, err
 	}
-	if selected.Data["reservationID"] != source.ReservationID || selected.Data["sourceEpoch"] != settled.Data["sourceEpoch"] || selected.Data["admissionOrdinal"] != settled.Data["admissionOrdinal"] || selected.Sequence >= markerRef.Sequence {
+	if selected.Data["reservationID"] != source.ReservationID || selected.Data["sourceEpoch"] != settled.Data["sourceEpoch"] || selected.Data["admissionOrdinal"] != settled.Data["admissionOrdinal"] || selected.Sequence >= settledRef.Sequence ||
+		!pendingIdentity && selected.Sequence >= markerRef.Sequence || pendingIdentity && selected.Sequence <= markerRef.Sequence {
 		return source, nil, errors.New("HOST_CAPTURE_CHECKPOINT_SOURCE_BIRTH_CHANGED")
 	}
 	if selected.Data["event"] != "flow_selected" || selected.Data["connectionID"] != source.ConnectionID {
@@ -774,6 +782,23 @@ func (n *Netplane) verifyHostCaptureCheckpointHistory(ctx context.Context, r hos
 						return errors.New("HOST_CAPTURE_CHECKPOINT_ADMISSION_ROSTER_CHANGED")
 					}
 					activeSources[connectionID] = true
+					if source, ok := sources[connectionID]; ok && source.Selected.Sequence > source.Marker.Sequence {
+						if !source.unissuedInputPrefix() || event.Data["reservationID"] != source.ReservationID || epoch != source.SourceEpoch || ordinal != source.AdmissionOrdinal {
+							return errors.New("HOST_CAPTURE_CHECKPOINT_PENDING_IDENTITY_ADMISSION_CHANGED")
+						}
+						selected, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, r, r.SourceCursor.JournalID, source.Selected)
+						if err != nil {
+							return err
+						}
+						if err = hostCaptureFlowTarget(r.Configuration, event.Data); err != nil {
+							return err
+						}
+						for _, key := range []string{"signingID", "auditToken", "pid", "executablePath", "applicationEndpoint", "connectionID", "targetKind", "simulatorID", "vmProcess", "pidVersion"} {
+							if captureHash(event.Data[key]) != captureHash(selected.Data[key]) {
+								return errors.New("HOST_CAPTURE_CHECKPOINT_PENDING_IDENTITY_TARGET_CHANGED")
+							}
+						}
+					}
 				case "flow_closed", "source_not_captured":
 					// This retires native ownership only. It does not prove any old
 					// terminal source's TLS, request or capture coverage complete.
@@ -1026,7 +1051,10 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 		if err != nil {
 			return receipt, err
 		}
-		if source.Selected.Sequence > receipt.HistoryThrough || source.AdmissionOrdinal <= priorOrdinal || connections[source.ConnectionID] || reservations[source.ReservationID] {
+		// Decode admits a post-marker selection only for the original pending
+		// identity's verified, still-unissued frontier. History below must also
+		// prove its same reservation and target were already owned at the cut.
+		if source.Selected.Sequence > receipt.HistoryThrough && source.Selected.Sequence <= source.Marker.Sequence || source.AdmissionOrdinal <= priorOrdinal || connections[source.ConnectionID] || reservations[source.ReservationID] {
 			return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_SOURCE_ROSTER_CHANGED")
 		}
 		priorOrdinal = source.AdmissionOrdinal

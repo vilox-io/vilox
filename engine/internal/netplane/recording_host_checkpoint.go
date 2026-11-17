@@ -19,13 +19,30 @@ import (
 	"dev.vilox/engine/internal/vpntunnel"
 )
 
-const recordingHostPrefixContract = "network_host_recording_input_prefix_v2"
+const recordingHostPrefixContract = "network_host_recording_input_prefix_v3"
 
 // Bounds the complete source inventory, including terminal history. Native
 // hold capacity and evidence-write count are different resource dimensions.
 const recordingCheckpointSourceLimit = 1024
 
+// One physical source, with the transferred header and child prefix in their
+// original domains. No child offset is presented as another native TCP cut.
+type recordingConnectInputPrefix struct {
+	Contract         string                          `json:"contract"`
+	PhysicalSource   store.NetworkTransportIdentity  `json:"physicalSource"`
+	ParentTunnelID   string                          `json:"parentTunnelId"`
+	TunnelID         string                          `json:"tunnelId"`
+	Authority        string                          `json:"authority"`
+	Status           int                             `json:"status"`
+	Handoff          connectProtocolHandoff          `json:"handoff"`
+	HeaderAdmissions []store.NetworkRequestAdmission `json:"headerAdmissions"`
+	Input            connectInputPrefixAck           `json:"input"`
+	Cut              inputCheckpointCut              `json:"cut"`
+	Live             liveInputCheckpointFacts        `json:"live"`
+}
+
 type recordingHostInputDomain struct {
+	Connect                      *recordingConnectInputPrefix      `json:"connect,omitempty"`
 	Native                       hostRecordingNativeSource         `json:"native"`
 	Cut                          inputCheckpointCut                `json:"cut"`
 	Live                         *liveInputCheckpointFacts         `json:"live,omitempty"`
@@ -52,6 +69,10 @@ type recordingHostInputLease struct {
 	lease          *tlsInputCheckpointLease
 	facts          liveInputCheckpointFacts
 	wireReadErrors []error
+	root           *transparentIngress
+	connect        *connectLiveInputOwner
+	connectLease   *connectInputCheckpointLease
+	connectFacts   *recordingConnectInputPrefix
 }
 
 // The caller owns all returned leases, including on an error. Waiting here
@@ -70,6 +91,7 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 		return prefix, leases, err
 	}
 	owners := map[string]*transparentIngress{}
+	children := map[string]*transparentIngress{}
 	knownNative := map[string]bool{}
 	for _, source := range native {
 		knownNative[source.ConnectionID] = true
@@ -80,12 +102,22 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 		}
 		for _, owner := range ingress.Owners {
 			if owner.parentTunnelID != "" {
-				return prefix, leases, errors.New("NETWORK_RECORDING_CONNECT_INPUT_DOMAIN_UNRESOLVED")
+				if !knownNative[owner.nativeConnectionID] || children[owner.nativeConnectionID] != nil {
+					return prefix, leases, errors.New("NETWORK_RECORDING_CONNECT_INPUT_DOMAIN_UNRESOLVED")
+				}
+				children[owner.nativeConnectionID] = owner
+				continue
 			}
 			if !knownNative[owner.nativeConnectionID] || owners[owner.nativeConnectionID] != nil {
 				return prefix, leases, errors.New("NETWORK_RECORDING_INPUT_OWNER_AMBIGUOUS")
 			}
 			owners[owner.nativeConnectionID] = owner
+		}
+	}
+	for id, child := range children {
+		root := owners[id]
+		if _, err := recordingConnectOwners(root, child); err != nil {
+			return prefix, leases, err
 		}
 	}
 	for _, source := range native {
@@ -121,13 +153,21 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 			domain.HTTP1ReadInterruptWireErrors = int64(len(wireReadErrors))
 			domain.Cut = inputCheckpointCut{CheckpointID: cut.CheckpointID, SourceID: owner.id, Observed: observed, Sent: sent,
 				HostWire: inputCheckpointPrefix{Bytes: wire.ReadBytes, SHA256: wire.ReadSHA256}}
-			facts, lease, checkpointErr := owner.recordingInputCheckpoint(ctx, domain.Cut)
-			leases = append(leases, recordingHostInputLease{owner: owner, cut: domain.Cut, lease: lease, facts: facts, wireReadErrors: wireReadErrors})
-			if checkpointErr != nil {
-				return prefix, leases, checkpointErr
+			if child := children[source.ConnectionID]; child != nil {
+				input, checkpointErr := prepareRecordingConnectPrefix(ctx, owner, child, &domain, wireReadErrors)
+				leases = append(leases, input)
+				if checkpointErr != nil {
+					return prefix, leases, checkpointErr
+				}
+			} else {
+				facts, lease, checkpointErr := owner.recordingInputCheckpoint(ctx, domain.Cut)
+				leases = append(leases, recordingHostInputLease{owner: owner, cut: domain.Cut, lease: lease, facts: facts, wireReadErrors: wireReadErrors})
+				if checkpointErr != nil {
+					return prefix, leases, checkpointErr
+				}
+				domain.Live = &facts
+				domain.Publications, err = awaitInputCheckpointPublications(ctx, facts)
 			}
-			domain.Live = &facts
-			domain.Publications, err = awaitInputCheckpointPublications(ctx, facts)
 		} else {
 			err = n.prepareRecordingTerminalDomain(ctx, s, binding, &domain)
 		}
@@ -137,8 +177,14 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 		// A rules-head change cannot relabel the original admission. Cross-head
 		// envelopes require their own full roster mapping and remain unresolved.
 		for _, publication := range domain.Publications {
-			if publication.Source.BindingID != binding.BindingID || publication.Source.NativeConnectionID != source.ConnectionID || publication.Admission.DomainID != domain.Cut.SourceID {
+			if publication.Source.BindingID != binding.BindingID || publication.Source.NativeConnectionID != source.ConnectionID || !recordingDomainOwnsTunnel(domain, publication.Admission.DomainID) {
 				return prefix, leases, errors.New("NETWORK_RECORDING_PUBLICATION_SOURCE_CHANGED")
+			}
+		}
+		if domain.Connect != nil {
+			complete, checkErr := verifyRecordingConnectDomain(s.WorkspaceID, binding, cut, domain)
+			if checkErr != nil || !complete {
+				return prefix, leases, errors.Join(checkErr, errors.New("NETWORK_RECORDING_CONNECT_PREFIX_UNCONFIRMED"))
 			}
 		}
 		prefix.Domains = append(prefix.Domains, domain)
@@ -285,7 +331,17 @@ func recordingHostWireReadErrors(owner *transparentIngress, wire *vpntunnel.TCPS
 	if owner.protocol != "http" || owner.parentTunnelID != "" || tlsOwner != nil || httpOwner == nil || closed || owner.ctx.Err() != nil {
 		return nil, errors.New("NETWORK_RECORDING_WIRE_ERROR_OWNER_UNAVAILABLE")
 	}
-	if err := httpOwner.checkpointHTTP1WireReadErrors(readErrors); err != nil {
+	httpOwner.mu.Lock()
+	transferred := httpOwner.connectLive
+	httpOwner.mu.Unlock()
+	if transferred != nil {
+		if transferred.parent != owner {
+			return nil, errors.New("NETWORK_RECORDING_CONNECT_OWNER_CHANGED")
+		}
+		if _, err := transferred.headerCheckpoint(readErrors); err != nil {
+			return nil, err
+		}
+	} else if err := httpOwner.checkpointHTTP1WireReadErrors(readErrors); err != nil {
 		return nil, err
 	}
 	currentTLS, currentHTTP, currentClosed := owner.liveInputOwners()
@@ -297,32 +353,143 @@ func recordingHostWireReadErrors(owner *transparentIngress, wire *vpntunnel.TCPS
 
 func revalidateRecordingHostInputs(leases []recordingHostInputLease) error {
 	for _, input := range leases {
-		wire := input.owner.wire.Snapshot()
-		if wire.ReadBytes != input.cut.HostWire.Bytes || wire.ReadSHA256 != input.cut.HostWire.SHA256 ||
-			wire.ReadError != "" && (input.owner.protocol != "http" || input.owner.parentTunnelID != "") {
+		root := input.owner
+		if input.root != nil {
+			root = input.root
+		}
+		wire := root.wire.Snapshot()
+		physicalCut := input.cut
+		if input.connectFacts != nil {
+			physicalCut.HostWire = input.connectFacts.Input.Combined
+		}
+		if wire.ReadBytes != physicalCut.HostWire.Bytes || wire.ReadSHA256 != physicalCut.HostWire.SHA256 ||
+			wire.ReadError != "" && (root.protocol != "http" || root.parentTunnelID != "") {
 			return errors.New("NETWORK_RECORDING_HOST_WIRE_FRONTIER_CHANGED")
 		}
-		readErrors, err := recordingHostWireReadErrors(input.owner, wire)
+		readErrors, err := recordingHostWireReadErrors(root, wire)
 		if err != nil {
 			return err
 		}
 		if len(readErrors) != len(input.wireReadErrors) {
 			return errors.New("NETWORK_RECORDING_WIRE_ERROR_INVENTORY_CHANGED")
 		}
-		for i, readErr := range readErrors {
-			if readErr != input.wireReadErrors[i] {
+		for i, e := range readErrors {
+			if e != input.wireReadErrors[i] {
 				return errors.New("NETWORK_RECORDING_WIRE_ERROR_INVENTORY_CHANGED")
+			}
+		}
+		if input.connect != nil {
+			owner, err := recordingConnectOwners(root, input.owner)
+			if err != nil || owner != input.connect {
+				return errors.Join(err, errors.New("NETWORK_RECORDING_CONNECT_OWNER_CHANGED"))
+			}
+			header, err := owner.headerCheckpoint(readErrors)
+			if err != nil {
+				return err
+			}
+			ack, err := input.connectLease.snapshot()
+			if err != nil {
+				return err
+			}
+			saved := input.connectFacts
+			if !reflect.DeepEqual(header.Admissions, saved.HeaderAdmissions) || ack.Input != saved.Input.Input || ack.Combined != saved.Input.Combined || ack.CheckpointID != saved.Input.CheckpointID || ack.ParentTunnelID != saved.ParentTunnelID || ack.TunnelID != saved.TunnelID {
+				return errors.New("NETWORK_RECORDING_CONNECT_FRONTIER_CHANGED")
 			}
 		}
 		facts, err := input.owner.revalidateRecordingInputCheckpoint(input.cut, input.lease)
 		if err != nil {
 			return err
 		}
-		if !reflect.DeepEqual(facts.Admissions, input.facts.Admissions) || facts.DomainID != input.facts.DomainID {
+		if input.connect != nil && (facts.TLS == nil || input.facts.TLS == nil || !sameTLSInputFrontier(*facts.TLS, *input.facts.TLS)) {
+			return errors.New("NETWORK_RECORDING_CONNECT_TLS_CONTINUATION_CHANGED")
+		}
+		if !reflect.DeepEqual(facts.Admissions, input.facts.Admissions) || facts.DomainID != input.facts.DomainID || !reflect.DeepEqual(facts.HTTP2Unstarted, input.facts.HTTP2Unstarted) {
 			return errors.New("NETWORK_RECORDING_HOST_ADMISSION_FRONTIER_CHANGED")
 		}
 	}
 	return nil
+}
+
+func (input recordingHostInputLease) releaseCut() {
+	// Keep the child input gate until TLS's own gate has been released. Any
+	// pending original Read resumes through the same buffer and ticket once.
+	if input.lease != nil {
+		input.lease.releaseCut()
+	}
+	if input.connectLease != nil {
+		input.connectLease.releaseCut()
+	}
+}
+
+func recordingDomainOwnsTunnel(domain recordingHostInputDomain, id string) bool {
+	return id == domain.Cut.SourceID || domain.Connect != nil && id == domain.Connect.TunnelID
+}
+
+func recordingConnectOwners(root, child *transparentIngress) (*connectLiveInputOwner, error) {
+	invalid := errors.New("NETWORK_RECORDING_CONNECT_INPUT_DOMAIN_UNRESOLVED")
+	if root == nil || child == nil {
+		return nil, invalid
+	}
+	root.mu.Lock()
+	rootHTTP, rootTLS, rootClosed := root.liveHTTP, root.liveTLS, root.closed
+	root.mu.Unlock()
+	child.mu.Lock()
+	channel, childClosed := child.connectChannel, child.closed
+	child.mu.Unlock()
+	if root.parentTunnelID != "" || child.parentTunnelID != root.id || root.c != child.c || root.nativeConnectionID != child.nativeConnectionID || root.protocol != "http" || root.wire == nil || child.wire != nil || rootHTTP == nil || rootTLS != nil || rootClosed || childClosed || root.ctx.Err() != nil || child.ctx.Err() != nil || channel == nil || channel.owner == nil {
+		return nil, invalid
+	}
+	owner := channel.owner
+	if owner.parent != root || owner.child != child || owner.http != rootHTTP || owner.input == nil || owner.physical != newOpaqueCapture(root).identity || owner.physical.NativeConnectionID != root.nativeConnectionID || owner.physical.TunnelID != root.id {
+		return nil, invalid
+	}
+	return owner, nil
+}
+
+func prepareRecordingConnectPrefix(ctx context.Context, root, child *transparentIngress, domain *recordingHostInputDomain, readErrors []error) (owned recordingHostInputLease, err error) {
+	owned = recordingHostInputLease{owner: child, root: root, wireReadErrors: readErrors}
+	owner, err := recordingConnectOwners(root, child)
+	if err != nil {
+		return owned, err
+	}
+	owned.connect = owner
+	header, err := owner.headerCheckpoint(readErrors)
+	if err != nil {
+		return owned, err
+	}
+	owned.connectLease, err = owner.input.armCheckpoint(ctx, domain.Cut.CheckpointID, root.id, child.id, domain.Cut.HostWire)
+	if err != nil {
+		return owned, err
+	}
+	ack, err := owned.connectLease.snapshot()
+	if err != nil {
+		return owned, err
+	}
+	childCut := inputCheckpointCut{CheckpointID: domain.Cut.CheckpointID, SourceID: child.id, Observed: ack.Input, Sent: ack.Input, HostWire: ack.Input}
+	owned.cut = childCut
+	facts, lease, err := child.recordingInputCheckpoint(ctx, childCut)
+	owned.lease, owned.facts = lease, facts
+	if err != nil {
+		return owned, err
+	}
+	// Re-read the continuation after the actual TLS/parser demand has joined.
+	ack, err = owned.connectLease.snapshot()
+	if err != nil {
+		return owned, err
+	}
+	headerPubs, err := awaitInputCheckpointPublications(ctx, header)
+	if err != nil {
+		return owned, err
+	}
+	childPubs, err := awaitInputCheckpointPublications(ctx, facts)
+	if err != nil {
+		return owned, err
+	}
+	proof := &recordingConnectInputPrefix{Contract: "go_connect_composite_input_prefix_v1", PhysicalSource: owner.physical, ParentTunnelID: root.id, TunnelID: child.id, Authority: owner.authority, Status: owner.status, Handoff: owner.handoff, HeaderAdmissions: header.Admissions, Input: ack, Cut: childCut, Live: facts}
+	owned.connectFacts = proof
+	domain.Connect = proof
+	domain.Publications = append(headerPubs, childPubs...)
+	return owned, nil
 }
 
 // Recheck current owner facts under the exact source lock before the ordinary
@@ -475,9 +642,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	releaseDispatched := false
 	defer func() {
 		for _, input := range leases {
-			if input.lease != nil {
-				input.lease.releaseCut()
-			}
+			input.releaseCut()
 		}
 		if !releaseDispatched {
 			cleanup, cancel := capturePersistence(ctx)
@@ -562,9 +727,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	// Resume TLS input before any later operation can await responses. Native
 	// release failures keep their original control owner; never send it again.
 	for _, input := range leases {
-		if input.lease != nil {
-			input.lease.releaseCut()
-		}
+		input.releaseCut()
 	}
 	if err != nil {
 		return result, true, err

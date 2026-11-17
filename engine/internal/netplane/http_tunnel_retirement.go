@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/store"
+	"golang.org/x/net/http2"
 )
 
 // Produced only by the HTTP/1 server's idle reader, after StateIdle and its
@@ -155,37 +156,40 @@ func (r tunnelHTTPRetirement) cleanEmpty() bool {
 // capture: unread application data and failed drains remain separate facts.
 type retiringTunnelHTTPConn struct {
 	net.Conn
-	ctx               context.Context
-	physical          net.Conn
-	readMu            sync.Mutex
-	writeMu           sync.Mutex
-	mu                sync.Mutex
-	closing           bool
-	localCloseStarted bool
-	readDeadline      time.Time
-	httpHijacking     bool
-	httpHijackAbort   bool
-	httpHijackReadErr error
-	httpConnectDone   chan struct{}
-	http1HandlerEnded bool
-	http1ReadAbort    bool
-	http1ReadAbortErr error
-	http1Idle         bool
-	http1IdleDeadline bool
-	http1IdleBytes    int64
-	result            tunnelHTTPRetirement
-	applicationTail   hash.Hash
-	http2             *http2Retirement
-	http2Gate         *http2IngressGate
-	http1             *http1Retirement
-	http1Upgraded     bool
-	http2Replay       *captureBuffer
-	http2ReplayOffset int
-	http2ReplayDigest hash.Hash
-	once              sync.Once
-	closeOnce         sync.Once
-	stopCancellation  func() bool
-	cancelled         chan struct{}
+	ctx                              context.Context
+	physical                         net.Conn
+	readMu                           sync.Mutex
+	writeMu                          sync.Mutex
+	mu                               sync.Mutex
+	closing                          bool
+	localCloseStarted                bool
+	readDeadline                     time.Time
+	httpHijacking                    bool
+	httpHijackAbort                  bool
+	httpHijackReadErr                error
+	httpConnectDone                  chan struct{}
+	inputDomainID                    string
+	connectLive                      *connectLiveInputOwner
+	nextParserRead, activeParserRead uint64
+	http1HandlerEnded                bool
+	http1ReadAbort                   bool
+	http1ReadAbortErr                error
+	http1Idle                        bool
+	http1IdleDeadline                bool
+	http1IdleBytes                   int64
+	result                           tunnelHTTPRetirement
+	applicationTail                  hash.Hash
+	http2                            *http2Retirement
+	http2Gate                        *http2IngressGate
+	http1                            *http1Retirement
+	http1Upgraded                    bool
+	http2Replay                      *captureBuffer
+	http2ReplayOffset                int
+	http2ReplayDigest                hash.Hash
+	once                             sync.Once
+	closeOnce                        sync.Once
+	stopCancellation                 func() bool
+	cancelled                        chan struct{}
 
 	http1ApplicationDigest hash.Hash
 }
@@ -196,6 +200,8 @@ func newRetiringTunnelHTTPConn(ctx context.Context, conn net.Conn) *retiringTunn
 		physical = secure.NetConn()
 	}
 	c := &retiringTunnelHTTPConn{Conn: conn, ctx: ctx, physical: physical, cancelled: make(chan struct{}), applicationTail: sha256.New(), http1ApplicationDigest: sha256.New()}
+	inputOwner, _ := ctx.Value(tunnelHTTPInputOwnerKey{}).(tunnelHTTPInputOwner)
+	c.inputDomainID = inputOwner.domainID
 	c.stopCancellation = context.AfterFunc(ctx, func() {
 		defer close(c.cancelled)
 		c.closeSocket()
@@ -227,11 +233,26 @@ func (c *retiringTunnelHTTPConn) Read(b []byte) (int, error) {
 	defer c.readMu.Unlock()
 	c.mu.Lock()
 	closing := c.closing
+	c.nextParserRead++
+	parserTicket := c.nextParserRead
+	c.activeParserRead = parserTicket
 	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		if c.activeParserRead == parserTicket {
+			c.activeParserRead = 0
+		}
+		c.mu.Unlock()
+	}()
 	if closing {
 		return 0, io.EOF
 	}
 	if c.http2 != nil {
+		if tlsOwner := tlsCheckpointOwner(c.Conn); tlsOwner != nil {
+			tlsOwner.setParserRead(parserTicket)
+			defer tlsOwner.setParserRead(0)
+		}
+
 		b = b[:c.http2.readLimit(len(b))]
 		if c.http2Gate != nil {
 			return c.readGatedHTTP2(b)
@@ -540,6 +561,101 @@ func (c *retiringTunnelHTTPConn) http1HandlerAborted() {
 	c.mu.Unlock()
 }
 
+func connectHeaderDigest(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+type connectLiveInputOwner struct {
+	http          *retiringTunnelHTTPConn
+	parent, child *transparentIngress
+	input         *connectProtocolInputConn
+	handoff       connectProtocolHandoff
+	authority     string
+	status        int
+	admission     *requestAdmissionTicket
+	physical      store.NetworkTransportIdentity
+	tickets       []*requestAdmissionTicket
+}
+
+func (o *connectLiveInputOwner) headerCheckpoint(readErrors []error) (liveInputCheckpointFacts, error) {
+	c := o.http
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	invalid := errors.New("NETWORK_RECORDING_CONNECT_HEADER_UNRESOLVED")
+	f := liveInputCheckpointFacts{Status: "unresolved", DomainID: o.parent.id}
+	// The pending candidate and the completed Hijack receipt have different
+	// owners. Only tunnelHTTPHijack archives the latter after the original
+	// reader joined and the real deadline was restored; any pending candidate
+	// or ordinary application/HTTP1 error still invalidates this cut.
+	pendingReadError := errors.Join(c.result.applicationReadErr, c.http1ReadAbortErr, c.httpHijackReadErr)
+	joinedHijackError := c.result.httpHijackReadErr
+	h := c.http1
+	if c.connectLive != o || c.closing || c.localCloseStarted || c.ctx.Err() != nil || !c.result.httpHijackCompleted || c.httpHijacking || !c.readDeadline.IsZero() || h == nil || h.domainID != o.parent.id || h.failure != "" || o.handoff.Error != "" || !o.handoff.OwnerTransferred || o.handoff.HeaderBytes <= 0 || o.handoff.ParentReadBytes != o.handoff.HeaderBytes+o.handoff.ReadAheadBytes || o.handoff.ParsedRequests != h.admitted || h.bytes != o.handoff.ParentReadBytes || int64(h.prefix.Len()) != h.bytes || hex.EncodeToString(h.acknowledgments.Sum(nil)) != o.handoff.AcknowledgedSHA256 || o.handoff.ParsedSHA256 != o.handoff.AcknowledgedSHA256 || int64(h.prefix.Len()) < o.handoff.HeaderBytes || connectHeaderDigest(h.prefix.Bytes()[:o.handoff.HeaderBytes]) != o.handoff.HeaderSHA256 || connectHeaderDigest(h.prefix.Bytes()[o.handoff.HeaderBytes:]) != o.handoff.ReadAheadSHA256 || o.status < 200 || o.status >= 300 || o.admission == nil || len(o.tickets) != len(h.admissionTickets) || pendingReadError != nil {
+		return f, invalid
+	}
+	select {
+	case <-c.httpConnectDone:
+		return f, invalid
+	default:
+	}
+	if len(readErrors) > 0 && (!c.result.httpHijackReadInterrupted || joinedHijackError == nil) {
+		return f, invalid
+	}
+	for _, e := range readErrors {
+		if !errors.Is(joinedHijackError, e) {
+			return f, invalid
+		}
+	}
+	// At this live handoff no other read failure may borrow the Hijack receipt.
+	if len(readErrors) == 0 && joinedHijackError != nil {
+		return f, invalid
+	}
+	for i, t := range o.tickets {
+		if h.admissionTickets[i] != t {
+			return f, invalid
+		}
+		a := t.facts()
+		if a.DomainID != o.parent.id || a.Ordinal != uint64(i+1) || a.FlowID == "" {
+			return f, invalid
+		}
+		f.Admissions = append(f.Admissions, a)
+	}
+	if len(f.Admissions) == 0 || f.Admissions[len(f.Admissions)-1] != o.admission.facts() || int64(len(f.Admissions)) != o.handoff.ParsedRequests {
+		return f, invalid
+	}
+	f.tickets = append([]*requestAdmissionTicket(nil), o.tickets...)
+	f.Status = "acknowledged"
+	return f, nil
+}
+
+// A finite empty H2 prefix is witnessed by the actual pending parser Read and
+// its owned TLS application/record demand. It is neither EOF nor an exclusion.
+type http2UnstartedPrefixAck struct {
+	Contract                 string `json:"contract"`
+	DomainID                 string `json:"domainId"`
+	ParserReadTicket         uint64 `json:"parserReadTicket"`
+	TLSApplicationReadTicket uint64 `json:"tlsApplicationReadTicket"`
+	TLSWireReadTicket        uint64 `json:"tlsWireReadTicket"`
+	ClientPrefaceUnstarted   bool   `json:"clientPrefaceUnstarted"`
+}
+
+func (c *retiringTunnelHTTPConn) checkpointUnstartedHTTP2(domain string, tlsOwner *tlsInputCheckpoint, a tlsApplicationPrefixAck) (*http2UnstartedPrefixAck, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	invalid := errors.New("HTTP2_UNSTARTED_PREFIX_NOT_OWNED")
+	if domain == "" || domain != c.inputDomainID || a.SourceID != domain || tlsOwner == nil || tlsCheckpointOwner(c.Conn) != tlsOwner || c.closing || c.localCloseStarted || c.ctx.Err() != nil || c.http2 == nil || c.http1 != nil || c.http2Replay != nil || c.http2Gate != nil || c.result.protocolReadBytes != 0 || c.result.applicationReadBytes != 0 || c.activeParserRead == 0 || errors.Join(c.result.applicationReadErr, c.result.httpHijackReadErr) != nil || a.Status != "acknowledged" || a.TerminalInput || a.ApplicationReader != "http" || a.Application != (inputCheckpointPrefix{Bytes: 0, SHA256: hex.EncodeToString(sha256.New().Sum(nil))}) || a.ApplicationRead == 0 || a.WireRead == 0 || a.ParserRead != c.activeParserRead || !a.NextHeaderDemand {
+		return nil, invalid
+	}
+	h := c.http2
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.incomingBytes != 0 || h.incoming.count != 0 || h.incoming.preface != len(http2.ClientPreface) || h.incoming.used != 0 || h.incoming.left != 0 || h.incoming.copied != 0 || h.incoming.continuation != 0 || h.incoming.endStream || h.readAck || len(h.errors) != 0 || h.failed || h.pending || h.admittedRequests != 0 || h.completedRequests != 0 || len(h.streams) != 0 || h.upgrade != nil || h.requestAccountingIncomplete {
+		return nil, invalid
+	}
+	return &http2UnstartedPrefixAck{Contract: "go_http2_unstarted_preface_checkpoint_v1", DomainID: domain, ParserReadTicket: c.activeParserRead, TLSApplicationReadTicket: a.ApplicationRead, TLSWireReadTicket: a.WireRead, ClientPrefaceUnstarted: true}, nil
+}
+
 type tunnelHTTPConnectRetirement struct {
 	protocol    *connectProtocolRetirement
 	terminal    string
@@ -550,7 +666,7 @@ type tunnelHTTPConnectRetirement struct {
 // CONNECT ends this HTTP parser's ownership, not the socket. Hijack has joined
 // its background reader; detach only its actual buffered bytes, then let the
 // nested protocol own all later reads, close and drain receipts.
-func (c *retiringTunnelHTTPConn) transferHTTPConnect(reader *bufio.Reader, parent, child *transparentIngress, protocol *connectProtocolRetirement) (*connectProtocolInputConn, func(tunnelHTTPConnectRetirement), error) {
+func (c *retiringTunnelHTTPConn) transferHTTPConnect(reader *bufio.Reader, parent, child *transparentIngress, protocol *connectProtocolRetirement, admission *requestAdmissionTicket, status int) (*connectProtocolInputConn, func(tunnelHTTPConnectRetirement), error) {
 	prefix := make([]byte, reader.Buffered())
 	if _, err := io.ReadFull(reader, prefix); err != nil {
 		return nil, nil, err
@@ -562,6 +678,13 @@ func (c *retiringTunnelHTTPConn) transferHTTPConnect(reader *bufio.Reader, paren
 	done := c.httpConnectDone
 	c.mu.Unlock()
 	source := newConnectProtocolInput(&bufferedConn{Conn: c.Conn, reader: bufio.NewReader(io.MultiReader(bytes.NewReader(prefix), c.Conn))}, child.ctx, header)
+	c.mu.Lock()
+	live := &connectLiveInputOwner{http: c, parent: parent, child: child, input: source, handoff: protocol.Handoff, authority: protocol.Authority, status: status, admission: admission, physical: protocol.PhysicalSource}
+	if c.http1 != nil {
+		live.tickets = append([]*requestAdmissionTicket(nil), c.http1.admissionTickets...)
+	}
+	c.connectLive = live
+	c.mu.Unlock()
 	return source, func(receipt tunnelHTTPConnectRetirement) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
