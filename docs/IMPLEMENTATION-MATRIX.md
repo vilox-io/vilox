@@ -8,15 +8,15 @@
 
 in_progress
 
-G62已安装并定向实测；导航修正已验证，抓包仍有两个原源证明缺口，整体未完成
+G63已安装；主机磁盘耗尽中断iOS运行，Engine持久化保护待恢复；vivo原108导航语义修正待复验；整体未完成
 
-源码接续基线：分支 main，快照 d146a8be0b67db366b79e7457286596e2736ef0b；main d146a8be0b67db366b79e7457286596e2736ef0b。更新时间 2026-11-17T07:13:09.219854+00:00。G62已通过正式产品安装启动，修复源码提交d146a8b；Mac抓包扩展5000.0.19已激活。构建、安装和当前定向实测分别见latestInstalledCandidate及g62CurrentProgress，不以旧版本通过代替当前验收。
+源码接续基线：分支 main，快照 c5270337fcfd4f22d6ffbddad49875fa76103328；main c5270337fcfd4f22d6ffbddad49875fa76103328。更新时间 2026-11-17T08:04:20.426549+00:00。G63已通过正式产品安装启动，源码提交c527033；Mac19沿用。当前Engine在磁盘耗尽后拒绝持久化操作，已释放空间，恢复待单独正常退出授权；安装不等于运行验收。
 
 设计修订沿用现有 v2 工程；下列任务是收口与验收，不是新开一个 v3 产品。
 
 ### 当前边界
 
-- G62修复已父审、本地提交d146a8b、生产构建并正常安装启动；Mac扩展5000.0.19已正式activate成功。原iOS三例全undetermined：2项开屏等待超时、1项TERMINAL_WIRE_UNCONFIRMED；4输入settled_ok、15必需cleanup closed、netclose true。导航已改为实际skip一次，原单例补跑成功进入搜索页、3输入settled_ok、5必需cleanup closed/netclose true，随后LIVE_INPUT_OWNER_MISSING，尚未业务通过。新retired proof已真实生成，但另有握手未完成EOF及未核清owner路径在定位。Android59交叉诊断6检查pass/2视觉not_run，目标59仍未建立，不回填原70。vivo B站限制已解除；原安装仍无成功回执，未重发。整体/六端/原70/最终全量均未完成。
+- G63源码c527033已父审、正式生产构建签名、正常stop/install/start；复用已激活Mac19。原iOS三例run_7a1d344310c0a47186ea6dada8d90ae2被主机磁盘耗尽打断，状态host_interrupted，不能计当前业务通过；正式cancel/stop均STUDIO_DURABILITY_UNAVAILABLE，原义务保留。已清本任务被替代的G58-G62 Studio.app打包副本恢复约2GB，保留源码/报告/收据/native/plugin/current产品。vivo原安装final1980539467:1已确认、正式接回，无重装；原108本轮run_c5fda184faa35d86e4caf996fb9728ac为2checks pass/21not_run、5inputs settled_ok、6必需cleanup closed，卡在当前夜间模式完整可访问名称，未fill/submit、SearchAll为0；共享语义selector已修并静态检查，待复验。用户已关闭vivo8888代理并要求保持关闭，不把旧失败归因为该变更。当前需恢复已安装Engine的持久化服务，六端/原70/最终全量/整体均未完成。
 
 ### 当前 Lab 迁移验收
 
@@ -69,9 +69,9 @@ G41当前为定向验收，详见g41CurrentProgress；下表保留此前迁移�
 
 工作流复核记录：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)。
 
-G62修复已父审、本地提交d146a8b、生产构建并正常安装启动；Mac扩展5000.0.19已正式activate成功。原iOS三例全undetermined：2项开屏等待超时、1项TERMINAL_WIRE_UNCONFIRMED；4输入settled_ok、15必需cleanup closed、netclose true。导航已改为实际skip一次，原单例补跑成功进入搜索页、3输入settled_ok、5必需cleanup closed/netclose true，随后LIVE_INPUT_OWNER_MISSING，尚未业务通过。新retired proof已真实生成，但另有握手未完成EOF及未核清owner路径在定位。Android59交叉诊断6检查pass/2视觉not_run，目标59仍未建立，不回填原70。vivo B站限制已解除；原安装仍无成功回执，未重发。整体/六端/原70/最终全量均未完成。
+G63源码c527033已父审、正式生产构建签名、正常stop/install/start；复用已激活Mac19。原iOS三例run_7a1d344310c0a47186ea6dada8d90ae2被主机磁盘耗尽打断，状态host_interrupted，不能计当前业务通过；正式cancel/stop均STUDIO_DURABILITY_UNAVAILABLE，原义务保留。已清本任务被替代的G58-G62 Studio.app打包副本恢复约2GB，保留源码/报告/收据/native/plugin/current产品。vivo原安装final1980539467:1已确认、正式接回，无重装；原108本轮run_c5fda184faa35d86e4caf996fb9728ac为2checks pass/21not_run、5inputs settled_ok、6必需cleanup closed，卡在当前夜间模式完整可访问名称，未fill/submit、SearchAll为0；共享语义selector已修并静态检查，待复验。用户已关闭vivo8888代理并要求保持关闭，不把旧失败归因为该变更。当前需恢复已安装Engine的持久化服务，六端/原70/最终全量/整体均未完成。
 
-当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G62-current-signed/runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G62-current-signed/runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G62-current-signed/studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G62-current-signed/studio/build-receipt.json)。
+当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/studio/build-receipt.json)。
 
 既有固定性能样本及归因父审保留原构建，本轮未重复性能轮次；功能回归不证明整套提速。迁移和App条件目标修复未降低正确性断言。
 
@@ -102,7 +102,7 @@ G59原三例18requiredcleanup及network全部closed，原case仍3undet，不以�
 
 ## 执行顺序
 
-先合并核清本轮握手EOF与缺owner两种原源，再处理所属层；原未知保留，不重复全量。
+获准后正常退出当前已卡住的Engine并启动同版本，正式核对原运行/资源；再于vivo代理关闭状态补跑原108与iOS受影响项，不重复全量。
 
 | 批次 | 任务 | 出口条件 |
 |---|---|---|
