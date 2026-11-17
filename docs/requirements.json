@@ -2867,16 +2867,16 @@
     "M2-05"
   ],
   "delivery": {
-    "updatedAt": "2026-11-17T08:04:20.426549+00:00",
+    "updatedAt": "2026-11-17T09:04:50.145008+00:00",
     "designRevision": "v3-consolidated-on-v2",
     "branch": "main",
     "head": "c5270337fcfd4f22d6ffbddad49875fa76103328",
     "main": "c5270337fcfd4f22d6ffbddad49875fa76103328",
-    "mode": "G63已安装；主机磁盘耗尽中断iOS运行，Engine持久化保护待恢复；vivo原108导航语义修正待复验；整体未完成",
+    "mode": "Engine已恢复；磁盘清理完成；通用TLS/H1与journal-loss修复已父审、完整签名构建通过，待安装实测；整体未完成",
     "overall": "in_progress",
-    "next": "获准后正常退出当前已卡住的Engine并启动同版本，正式核对原运行/资源；再于vivo代理关闭状态补跑原108与iOS受影响项，不重复全量。",
+    "next": "正常退出旧Mac19有损source并更新已构建产品；先跑原iOS三例和vivo原108故障项，收敛后一次最终全量。",
     "scope": [
-      "G63源码c527033已父审、正式生产构建签名、正常stop/install/start；复用已激活Mac19。原iOS三例run_7a1d344310c0a47186ea6dada8d90ae2被主机磁盘耗尽打断，状态host_interrupted，不能计当前业务通过；正式cancel/stop均STUDIO_DURABILITY_UNAVAILABLE，原义务保留。已清本任务被替代的G58-G62 Studio.app打包副本恢复约2GB，保留源码/报告/收据/native/plugin/current产品。vivo原安装final1980539467:1已确认、正式接回，无重装；原108本轮run_c5fda184faa35d86e4caf996fb9728ac为2checks pass/21not_run、5inputs settled_ok、6必需cleanup closed，卡在当前夜间模式完整可访问名称，未fill/submit、SearchAll为0；共享语义selector已修并静态检查，待复验。用户已关闭vivo8888代理并要求保持关闭，不把旧失败归因为该变更。当前需恢复已安装Engine的持久化服务，六端/原70/最终全量/整体均未完成。"
+      "G63同版本Engine已在用户授权下仅正常退出一次，并通过正式recover恢复运行，当前PID18286、持久化可用。磁盘清理43.38GiB，仅删除过时产品副本和一次性编译缓存，当前产品、原生准备引用包、源码、报告及签名材料保留；后续不保留逐轮完整副本。vivo原108导航修复已实际推进到网络检查：run_f2cef470a2db2bd0d33034cd5cc9e532为8checks pass/15not_run、14inputs settled_ok、6必需cleanup closed、network.close=true，body为SEARCH_WINDOW_INCOMPLETE，不能计业务通过。TLS/H1中断归属与Mac journal loss资源退役两处通用修复已分别实施并经主线程复核，current-delivery完整签名构建通过、尚未安装实测；原Mac19有损source退出仍待处理，原iOS中断结果不改写。六端/无线/原70/最终全量及整体均未完成。"
     ],
     "historicalMatrix": [
       {
@@ -2946,7 +2946,7 @@
       "iPhone新VPN已恢复为本goal必需，profiles/signing材料齐备且G42完整签名产物已父审；旧source及current包更新待执行，不沿用早期延期描述。"
     ],
     "completeRule": "只有固定目标原断言/负例行为有真实封存证据并完成精确父审，才声明相应有界范围闭合；最终资源、附加工作流及交付结论各依其收据，不由480格外推无限产品完成。",
-    "snapshotNote": "G63已通过正式产品安装启动，源码提交c527033；Mac19沿用。当前Engine在磁盘耗尽后拒绝持久化操作，已释放空间，恢复待单独正常退出授权；安装不等于运行验收。",
+    "snapshotNote": "G63同版本Engine已正式recover，PID18286；当前统一修复源码已主线程审查，完整签名构建已通过，未安装与实测。",
     "localDeliverySigning": {
       "identity": "Apple Development: yang weng (4ATYX43L6N)",
       "productIdentifier": "dev.vilox.studio",
@@ -3134,8 +3134,8 @@
     }
   },
   "currentAcceptance": {
-    "state": "G63_installed_host_disk_interrupted_runtime_recovery_pending_goal_false",
-    "updatedAt": "2026-11-17T08:04:20.426549+00:00",
+    "state": "runtime_recovered_unified_capture_repairs_building_goal_false",
+    "updatedAt": "2026-11-17T09:04:50.145008+00:00",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,
     "currentNonphysicalDeliveryAccepted": false,
@@ -3264,16 +3264,16 @@
       }
     },
     "auditRoot": ".checks/lab-closeout",
-    "acceptanceScope": "G63源码c527033已父审、正式生产构建签名、正常stop/install/start；复用已激活Mac19。原iOS三例run_7a1d344310c0a47186ea6dada8d90ae2被主机磁盘耗尽打断，状态host_interrupted，不能计当前业务通过；正式cancel/stop均STUDIO_DURABILITY_UNAVAILABLE，原义务保留。已清本任务被替代的G58-G62 Studio.app打包副本恢复约2GB，保留源码/报告/收据/native/plugin/current产品。vivo原安装final1980539467:1已确认、正式接回，无重装；原108本轮run_c5fda184faa35d86e4caf996fb9728ac为2checks pass/21not_run、5inputs settled_ok、6必需cleanup closed，卡在当前夜间模式完整可访问名称，未fill/submit、SearchAll为0；共享语义selector已修并静态检查，待复验。用户已关闭vivo8888代理并要求保持关闭，不把旧失败归因为该变更。当前需恢复已安装Engine的持久化服务，六端/原70/最终全量/整体均未完成。",
-    "wholeProductClaimBoundary": "G63源码c527033已父审、正式生产构建签名、正常stop/install/start；复用已激活Mac19。原iOS三例run_7a1d344310c0a47186ea6dada8d90ae2被主机磁盘耗尽打断，状态host_interrupted，不能计当前业务通过；正式cancel/stop均STUDIO_DURABILITY_UNAVAILABLE，原义务保留。已清本任务被替代的G58-G62 Studio.app打包副本恢复约2GB，保留源码/报告/收据/native/plugin/current产品。vivo原安装final1980539467:1已确认、正式接回，无重装；原108本轮run_c5fda184faa35d86e4caf996fb9728ac为2checks pass/21not_run、5inputs settled_ok、6必需cleanup closed，卡在当前夜间模式完整可访问名称，未fill/submit、SearchAll为0；共享语义selector已修并静态检查，待复验。用户已关闭vivo8888代理并要求保持关闭，不把旧失败归因为该变更。当前需恢复已安装Engine的持久化服务，六端/原70/最终全量/整体均未完成。",
+    "acceptanceScope": "G63同版本Engine已在用户授权下仅正常退出一次，并通过正式recover恢复运行，当前PID18286、持久化可用。磁盘清理43.38GiB，仅删除过时产品副本和一次性编译缓存，当前产品、原生准备引用包、源码、报告及签名材料保留；后续不保留逐轮完整副本。vivo原108导航修复已实际推进到网络检查：run_f2cef470a2db2bd0d33034cd5cc9e532为8checks pass/15not_run、14inputs settled_ok、6必需cleanup closed、network.close=true，body为SEARCH_WINDOW_INCOMPLETE，不能计业务通过。TLS/H1中断归属与Mac journal loss资源退役两处通用修复已分别实施并经主线程复核，current-delivery完整签名构建通过、尚未安装实测；原Mac19有损source退出仍待处理，原iOS中断结果不改写。六端/无线/原70/最终全量及整体均未完成。",
+    "wholeProductClaimBoundary": "G63同版本Engine已在用户授权下仅正常退出一次，并通过正式recover恢复运行，当前PID18286、持久化可用。磁盘清理43.38GiB，仅删除过时产品副本和一次性编译缓存，当前产品、原生准备引用包、源码、报告及签名材料保留；后续不保留逐轮完整副本。vivo原108导航修复已实际推进到网络检查：run_f2cef470a2db2bd0d33034cd5cc9e532为8checks pass/15not_run、14inputs settled_ok、6必需cleanup closed、network.close=true，body为SEARCH_WINDOW_INCOMPLETE，不能计业务通过。TLS/H1中断归属与Mac journal loss资源退役两处通用修复已分别实施并经主线程复核，current-delivery完整签名构建通过、尚未安装实测；原Mac19有损source退出仍待处理，原iOS中断结果不改写。六端/无线/原70/最终全量及整体均未完成。",
     "latestInstalledCandidate": {
-      "runtimeId": "runtime_ed78fd578c09368c2264bb3094fe381a",
+      "runtimeId": "runtime_812423b7fbc839f1b1ce1c4e67c8210e",
       "storeId": "store_b530fa308d94b2ea08d714c137c29ffd",
       "stateRoot": "/Users/aeatho/Library/Application Support/dev.vilox.studio",
       "socket": "/tmp/dev.vilox.runtime-503/60b058016dcaffec.sock",
       "operatorSocket": "/tmp/dev.vilox.runtime-503/60b058016dcaffec.sock.operator",
-      "pid": 81934,
-      "startedAt": "2026-11-17T07:43:12.51892Z",
+      "pid": 18286,
+      "startedAt": "2026-11-17T08:21:05.245635Z",
       "protocolVersion": "2.0.0",
       "schemaHash": "c64fd796c1ad79227afc742bf28fa0bbf7a6e1e37b506be2fc43a5e66951d6f6",
       "payloadId": "install_40ad58834b29d0a7697d0252724b4081",
@@ -3283,14 +3283,14 @@
       "sourceTreeSha256": "5f9d26ad9c13a5787338baf84196b43ed98bb2de2c84ca541eec0cd1dcf0ce8a",
       "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/runtime/build-receipt.json",
       "productInstallReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/product-install.result.json",
-      "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/engine-start.stdout.json",
+      "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/disk-recovery-exact-runtime.stdout.json",
       "sourceParentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G62-retired-input-audit/parent-review.json",
       "studio": {
         "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/studio/build-receipt.json",
         "installedReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/product-install.result.json"
       },
-      "boundary": "G63源码c527033已父审、正式生产构建签名、正常stop/install/start；复用已激活Mac19。原iOS三例run_7a1d344310c0a47186ea6dada8d90ae2被主机磁盘耗尽打断，状态host_interrupted，不能计当前业务通过；正式cancel/stop均STUDIO_DURABILITY_UNAVAILABLE，原义务保留。已清本任务被替代的G58-G62 Studio.app打包副本恢复约2GB，保留源码/报告/收据/native/plugin/current产品。vivo原安装final1980539467:1已确认、正式接回，无重装；原108本轮run_c5fda184faa35d86e4caf996fb9728ac为2checks pass/21not_run、5inputs settled_ok、6必需cleanup closed，卡在当前夜间模式完整可访问名称，未fill/submit、SearchAll为0；共享语义selector已修并静态检查，待复验。用户已关闭vivo8888代理并要求保持关闭，不把旧失败归因为该变更。当前需恢复已安装Engine的持久化服务，六端/原70/最终全量/整体均未完成。",
-      "durabilityState": "failed_after_disk_exhaustion"
+      "boundary": "G63同版本Engine已在用户授权下仅正常退出一次，并通过正式recover恢复运行，当前PID18286、持久化可用。磁盘清理43.38GiB，仅删除过时产品副本和一次性编译缓存，当前产品、原生准备引用包、源码、报告及签名材料保留；后续不保留逐轮完整副本。vivo原108导航修复已实际推进到网络检查：run_f2cef470a2db2bd0d33034cd5cc9e532为8checks pass/15not_run、14inputs settled_ok、6必需cleanup closed、network.close=true，body为SEARCH_WINDOW_INCOMPLETE，不能计业务通过。TLS/H1中断归属与Mac journal loss资源退役两处通用修复已分别实施并经主线程复核，current-delivery完整签名构建通过、尚未安装实测；原Mac19有损source退出仍待处理，原iOS中断结果不改写。六端/无线/原70/最终全量及整体均未完成。",
+      "durabilityState": "recovered_same_payload_writable"
     },
     "runtimeFactsReadFromSavedReceiptsOnly": true,
     "workflowAcceptance": {
@@ -4051,7 +4051,7 @@
       "historicalSnapshotOnly": true,
       "currentStateBoundary": "原时点事实，仅追溯；现行安装和设备阻断见currentR26Followup。"
     },
-    "currentGoalScopeClosureBoundary": "G63源码c527033已父审、正式生产构建签名、正常stop/install/start；复用已激活Mac19。原iOS三例run_7a1d344310c0a47186ea6dada8d90ae2被主机磁盘耗尽打断，状态host_interrupted，不能计当前业务通过；正式cancel/stop均STUDIO_DURABILITY_UNAVAILABLE，原义务保留。已清本任务被替代的G58-G62 Studio.app打包副本恢复约2GB，保留源码/报告/收据/native/plugin/current产品。vivo原安装final1980539467:1已确认、正式接回，无重装；原108本轮run_c5fda184faa35d86e4caf996fb9728ac为2checks pass/21not_run、5inputs settled_ok、6必需cleanup closed，卡在当前夜间模式完整可访问名称，未fill/submit、SearchAll为0；共享语义selector已修并静态检查，待复验。用户已关闭vivo8888代理并要求保持关闭，不把旧失败归因为该变更。当前需恢复已安装Engine的持久化服务，六端/原70/最终全量/整体均未完成。",
+    "currentGoalScopeClosureBoundary": "G63同版本Engine已在用户授权下仅正常退出一次，并通过正式recover恢复运行，当前PID18286、持久化可用。磁盘清理43.38GiB，仅删除过时产品副本和一次性编译缓存，当前产品、原生准备引用包、源码、报告及签名材料保留；后续不保留逐轮完整副本。vivo原108导航修复已实际推进到网络检查：run_f2cef470a2db2bd0d33034cd5cc9e532为8checks pass/15not_run、14inputs settled_ok、6必需cleanup closed、network.close=true，body为SEARCH_WINDOW_INCOMPLETE，不能计业务通过。TLS/H1中断归属与Mac journal loss资源退役两处通用修复已分别实施并经主线程复核，current-delivery完整签名构建通过、尚未安装实测；原Mac19有损source退出仍待处理，原iOS中断结果不改写。六端/无线/原70/最终全量及整体均未完成。",
     "historicalAwaitingRunReconciliation": {
       "boundary": "原历史资源审计快照：历史未知/失败仍保留原记录，当前没有因此占用设备的hold、activeInput或fence。",
       "review": ".checks/lab-closeout/final-resources-public-parent-review.json"
@@ -5998,6 +5998,12 @@
           ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/inactive-studio-payload-cleanup/receipt.json",
           ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/bootstrap-cancel-delivery/withdrawn-payload-cleanup.json"
         ]
+      },
+      "currentCleanup": {
+        "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/disk-cleanup-20261117/summary.json",
+        "removedAllocatedGiB": 43.38,
+        "backupsMade": false,
+        "policy": "不保留逐轮完整编译/打包副本；只保留当前交付及正在验证必需产物，被替代且不再使用后清理。"
       }
     },
     "remainingGoalChecklist": [
@@ -14749,7 +14755,7 @@
       ]
     },
     "g63CurrentProgress": {
-      "state": "runtime_recovery_pending_after_disk_exhaustion",
+      "state": "runtime_recovered_vivo_navigation_runtime_confirmed_capture_candidate_building",
       "sourceCommit": "c5270337fcfd4f22d6ffbddad49875fa76103328",
       "iosRunId": "run_7a1d344310c0a47186ea6dada8d90ae2",
       "iosState": "host_interrupted",
@@ -14759,9 +14765,37 @@
       "vivoInstalledAgentConfirmed": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G62-parent/vivo-original-preparation-close.stdout.json",
       "replacedBuildCopyCleanup": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/replaced-studio-copy-cleanup.json",
       "formalEngineStopFailure": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/disk-recovery-engine-stop.stderr.log",
-      "directSignalSent": false,
-      "allGoalAccepted": false
+      "directSignalSent": true,
+      "allGoalAccepted": false,
+      "signalCount": 1,
+      "runtimeRecoveryReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G63-current-signed/disk-recovery-exact-runtime.stdout.json",
+      "latestVivoRunId": "run_f2cef470a2db2bd0d33034cd5cc9e532",
+      "latestVivoResult": {
+        "checksPassed": 8,
+        "checksNotRun": 15,
+        "settledInputs": 14,
+        "requiredCleanupClosed": 6,
+        "networkClosed": true,
+        "error": "BILIBILI_BUSINESS_SEARCH_WINDOW_INCOMPLETE",
+        "accepted": false
+      },
+      "unifiedCandidate": {
+        "directory": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery",
+        "sourceParentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/parent-source-review.md",
+        "state": "signed_production_build_passed_not_installed_not_runtime_accepted",
+        "legacySourceRetrofit": false,
+        "buildResults": {
+          "plugin": {
+            "exitCode": 0,
+            "seconds": 167.24
+          },
+          "studio": {
+            "exitCode": 0,
+            "seconds": 47.28
+          }
+        }
+      }
     }
   },
-  "updatedAt": "2026-11-17T06:17:53.065300+00:00"
+  "updatedAt": "2026-11-17T09:04:50.145008+00:00"
 }

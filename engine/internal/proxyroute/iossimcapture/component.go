@@ -67,19 +67,20 @@ type RegistryIdentity struct {
 	RegistryRevision uint64 `json:"registryRevision"`
 }
 type RegistryRequest struct {
-	Action            string             `json:"action"`
-	OperationID       string             `json:"operationID"`
-	Registry          RegistryIdentity   `json:"registry"`
-	Configuration     *Configuration     `json:"configuration,omitempty"`
-	SessionID         string             `json:"sessionID"`
-	CaptureID         string             `json:"captureID"`
-	Generation        string             `json:"generation"`
-	ConfigurationHash string             `json:"configurationHash"`
-	After             uint64             `json:"after"`
-	HighWatermark     uint64             `json:"highWatermark"`
-	JournalID         string             `json:"journalID"`
-	Bootstrap         bool               `json:"bootstrap"`
-	Checkpoint        *CheckpointRequest `json:"checkpoint,omitempty"`
+	Action            string               `json:"action"`
+	OperationID       string               `json:"operationID"`
+	Registry          RegistryIdentity     `json:"registry"`
+	Configuration     *Configuration       `json:"configuration,omitempty"`
+	SessionID         string               `json:"sessionID"`
+	CaptureID         string               `json:"captureID"`
+	Generation        string               `json:"generation"`
+	ConfigurationHash string               `json:"configurationHash"`
+	After             uint64               `json:"after"`
+	HighWatermark     uint64               `json:"highWatermark"`
+	JournalID         string               `json:"journalID"`
+	Bootstrap         bool                 `json:"bootstrap"`
+	Checkpoint        *CheckpointRequest   `json:"checkpoint,omitempty"`
+	LossRetirement    *StoppedLossTerminal `json:"lossRetirement,omitempty"`
 }
 
 // ConfigurationIdentity agrees with Swift's sorted-key, unescaped JSON. The
@@ -117,6 +118,9 @@ func (r RegistryRequest) validate() error {
 	}
 	if r.Bootstrap && (r.Action != "add" || r.Registry.ProviderEpoch != "" || r.Registry.RegistryRevision != 0) {
 		return errors.New("HOST_CAPTURE_REGISTRY_BOOTSTRAP_INVALID")
+	}
+	if r.LossRetirement != nil && r.Action != "remove" {
+		return errors.New("HOST_CAPTURE_LOSS_RETIREMENT_NOT_ALLOWED")
 	}
 	if err := r.validateCheckpoint(); err != nil {
 		return err
@@ -160,7 +164,72 @@ func (e *Event) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+// JournalFailure is the producer's first sticky failure, before its fail-stop.
+// Frontiers are actual append/delivery/ACK observations, never repaired values.
+type JournalFailure struct {
+	Contract         string `json:"contract"`
+	Operation        string `json:"operation"`
+	ErrorDomain      string `json:"errorDomain"`
+	ErrorCode        int64  `json:"errorCode"`
+	ObservedSequence uint64 `json:"observedSequence"`
+	AppendedThrough  uint64 `json:"appendedThrough"`
+	CommittedAfter   uint64 `json:"committedAfter"`
+	DeliveredThrough uint64 `json:"deliveredThrough"`
+}
+type StoppedLossTerminal struct {
+	Contract            string           `json:"contract"`
+	StopOperationID     string           `json:"stopOperationID"`
+	Registry            RegistryIdentity `json:"registry"`
+	SessionID           string           `json:"sessionID"`
+	CaptureID           string           `json:"captureID"`
+	Generation          string           `json:"generation"`
+	ConfigurationHash   string           `json:"configurationHash"`
+	BuildIdentity       string           `json:"buildIdentity"`
+	JournalID           string           `json:"journalID"`
+	Failure             JournalFailure   `json:"failure"`
+	Sequence            uint64           `json:"sequence"`
+	AppendedThrough     uint64           `json:"appendedThrough"`
+	CommittedAfter      uint64           `json:"committedAfter"`
+	DeliveredThrough    uint64           `json:"deliveredThrough"`
+	Drained             bool             `json:"drained"`
+	CallbacksJoined     bool             `json:"callbacksJoined"`
+	ActiveFlows         int              `json:"activeFlows"`
+	AdmissionFenced     bool             `json:"admissionFenced"`
+	JournalWriterClosed bool             `json:"journalWriterClosed"`
+	JournalRetained     bool             `json:"journalRetained"`
+}
+
+// The new contract requires every zero-valued frontier/count to be present.
+// Old source statuses do not gain retirement authority from omitted fields.
+func decodeLossFields(raw []byte, value any, required ...string) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	for _, key := range required {
+		if len(fields[key]) == 0 || bytes.Equal(bytes.TrimSpace(fields[key]), []byte("null")) {
+			return errors.New("HOST_CAPTURE_LOSS_FIELD_REQUIRED:" + key)
+		}
+	}
+	return json.Unmarshal(raw, value)
+}
+func (f *JournalFailure) UnmarshalJSON(raw []byte) error {
+	type plain JournalFailure
+	return decodeLossFields(raw, (*plain)(f), "contract", "operation", "errorDomain", "errorCode", "observedSequence", "appendedThrough", "committedAfter", "deliveredThrough")
+}
+func (t *StoppedLossTerminal) UnmarshalJSON(raw []byte) error {
+	type plain StoppedLossTerminal
+	return decodeLossFields(raw, (*plain)(t), "contract", "stopOperationID", "registry", "sessionID", "captureID", "generation", "configurationHash", "buildIdentity", "journalID", "failure", "sequence", "appendedThrough", "committedAfter", "deliveredThrough", "drained", "callbacksJoined", "activeFlows", "admissionFenced", "journalWriterClosed", "journalRetained")
+}
+func (f JournalFailure) Valid() bool {
+	return f.Contract == "mac_app_proxy_journal_failure_v1" && (f.Operation == "append" || f.Operation == "page") && f.ErrorDomain != "" && f.CommittedAfter <= f.DeliveredThrough && f.DeliveredThrough <= f.AppendedThrough && f.AppendedThrough <= f.ObservedSequence
+}
+func (t StoppedLossTerminal) Valid() bool {
+	return t.Contract == "mac_app_proxy_stopped_loss_v1" && t.StopOperationID != "" && t.Registry.RegistryID != "" && t.Registry.RegistryEpoch != "" && t.Registry.ProviderEpoch != "" && t.SessionID != "" && t.CaptureID != "" && t.Generation != "" && t.ConfigurationHash != "" && t.BuildIdentity != "" && t.JournalID != "" && t.Failure.Valid() && t.Sequence == t.Failure.ObservedSequence && t.AppendedThrough == t.Failure.AppendedThrough && t.CommittedAfter == t.Failure.CommittedAfter && t.DeliveredThrough == t.Failure.DeliveredThrough && t.Drained && t.CallbacksJoined && t.ActiveFlows == 0 && t.AdmissionFenced && t.JournalWriterClosed && t.JournalRetained
+}
+
 type ProviderStatus struct {
+	JournalFailure    *JournalFailure  `json:"journalFailure,omitempty"`
 	Registry          RegistryIdentity `json:"registry"`
 	ConfigurationHash string           `json:"configurationHash"`
 	EntryState        string           `json:"entryState"`
@@ -185,17 +254,18 @@ type ProviderStatus struct {
 }
 
 type Status struct {
-	Registry                    RegistryIdentity `json:"registry"`
-	EntryPresent                bool             `json:"entryPresent"`
-	EntryState                  string           `json:"entryState"`
-	ConfigurationHash           string           `json:"configurationHash"`
-	OperationID                 string           `json:"operationID"`
-	OperationAction             string           `json:"operationAction"`
-	OperationState              string           `json:"operationState"`
-	Removed                     bool             `json:"removed"`
-	EntryTerminal               *ProviderStatus  `json:"entryTerminal"`
-	EntryCount                  int              `json:"entryCount"`
-	ErrorCode                   string           `json:"errorCode"`
+	StoppedLossTerminal         *StoppedLossTerminal `json:"stoppedLossTerminal,omitempty"`
+	Registry                    RegistryIdentity     `json:"registry"`
+	EntryPresent                bool                 `json:"entryPresent"`
+	EntryState                  string               `json:"entryState"`
+	ConfigurationHash           string               `json:"configurationHash"`
+	OperationID                 string               `json:"operationID"`
+	OperationAction             string               `json:"operationAction"`
+	OperationState              string               `json:"operationState"`
+	Removed                     bool                 `json:"removed"`
+	EntryTerminal               *ProviderStatus      `json:"entryTerminal"`
+	EntryCount                  int                  `json:"entryCount"`
+	ErrorCode                   string               `json:"errorCode"`
 	configurationObserved       bool
 	configurationStateObserved  bool
 	BuildIdentity               string            `json:"buildIdentity"`
