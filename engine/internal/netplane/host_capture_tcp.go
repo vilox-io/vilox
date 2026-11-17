@@ -208,8 +208,9 @@ func (n *Netplane) loadHostCaptureTCPEvent(ctx context.Context, workspace string
 	return event, nil
 }
 
-// Scoped to one synchronous checkpoint receipt under its existing capture
-// lock. Immutable pages are decoded once; individual reference and original
+// Scoped to one synchronous recording boundary (or standalone receipt).
+// The coordinator owns its lifetime; each receipt retains its capture lock.
+// Immutable pages are decoded once; individual reference and original
 // event-document checks still run at every use.
 type hostCaptureReceiptPagesKey struct{}
 
@@ -219,11 +220,13 @@ type hostCaptureReceiptPage struct {
 }
 
 type hostCaptureReceiptPages struct {
-	pool                                  *captureMemory
-	workspace                             string
-	pages                                 map[string]hostCaptureReceiptPage
-	charge, uniquePages, eventLoads, hits int
-	readNs, decodeNs                      int64
+	pool                                    *captureMemory
+	workspace                               string
+	captureID, checkpointID, sourceCursorID string
+	boundary                                *recordingHostBoundaryTiming
+	pages                                   map[string]hostCaptureReceiptPage
+	charge, uniquePages, eventLoads, hits   int
+	readNs, decodeNs                        int64
 }
 
 func (p *hostCaptureReceiptPages) close() {

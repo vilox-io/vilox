@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -132,6 +133,82 @@ CREATE TRIGGER IF NOT EXISTS network_source_evidence_revision_delete AFTER DELET
  INSERT INTO evidence_reference_revision VALUES(OLD.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
 END;`
 
+// One synchronous recording boundary may retain verified row decodes. Every
+// query still reads its complete current SQL result and compares the current
+// raw bytes; membership, retirement and owner decisions are never cached.
+type networkBindingSourceReadReuseKey struct{}
+
+type verifiedNetworkBindingSourceRow struct {
+	raw    []byte
+	source NetworkBindingSource
+	charge int
+}
+
+type NetworkBindingSourceReadReuseStats struct {
+	Queries, Rows, DecodeHits, Decodes, ChangedRows, RetainedBytes int
+	QueryNanos, DecodeNanos                                        int64
+}
+
+type NetworkBindingSourceReadReuse struct {
+	workspace string
+	acquire   func(int) bool
+	release   func(int)
+	rows      map[string]verifiedNetworkBindingSourceRow
+	stats     NetworkBindingSourceReadReuseStats
+}
+
+func WithNetworkBindingSourceReadReuse(ctx context.Context, workspace string, acquire func(int) bool, release func(int)) (context.Context, *NetworkBindingSourceReadReuse) {
+	reuse := &NetworkBindingSourceReadReuse{workspace: workspace, acquire: acquire, release: release, rows: map[string]verifiedNetworkBindingSourceRow{}}
+	return context.WithValue(ctx, networkBindingSourceReadReuseKey{}, reuse), reuse
+}
+
+func (r *NetworkBindingSourceReadReuse) Stats() NetworkBindingSourceReadReuseStats { return r.stats }
+
+func (r *NetworkBindingSourceReadReuse) Close() {
+	r.release(r.stats.RetainedBytes)
+	r.stats.RetainedBytes = 0
+	r.rows = nil
+}
+
+func (r *NetworkBindingSourceReadReuse) decode(workspace, id string, raw []byte) (NetworkBindingSource, error) {
+	if r != nil {
+		r.stats.Rows++
+		if original, ok := r.rows[id]; ok && bytes.Equal(original.raw, raw) {
+			r.stats.DecodeHits++
+			return original.source, nil
+		}
+	}
+	started := time.Now()
+	var source NetworkBindingSource
+	err := contracts.DecodeJSON(raw, &source)
+	if err == nil && (!source.valid() || source.WorkspaceID != workspace || id != NetworkBindingSourceID(workspace, source.BindingID, source.SourceID)) {
+		err = errors.New("NETWORK_BINDING_SOURCE_INVALID")
+	}
+	if r != nil {
+		r.stats.Decodes++
+		r.stats.DecodeNanos += time.Since(started).Nanoseconds()
+	}
+	if err != nil {
+		return source, err
+	}
+	if r != nil {
+		// Retain the raw copy and decoded strings, plus the fixed row/map entry.
+		charge := 2*len(raw) + 512
+		if !r.acquire(charge) {
+			return source, errors.New("NETWORK_BINDING_SOURCE_READ_MEMORY_BUDGET")
+		}
+		old, existed := r.rows[id]
+		r.rows[id] = verifiedNetworkBindingSourceRow{raw: bytes.Clone(raw), source: source, charge: charge}
+		r.stats.RetainedBytes += charge
+		if existed {
+			r.stats.ChangedRows++
+			r.release(old.charge)
+			r.stats.RetainedBytes -= old.charge
+		}
+	}
+	return source, nil
+}
+
 func (s *Store) NetworkBindingSources(ctx context.Context, workspace, binding string) ([]NetworkBindingSource, error) {
 	return s.networkBindingSources(ctx, workspace, "bindingId", binding, "docs_network_binding_source_binding")
 }
@@ -151,6 +228,16 @@ func (s *Store) networkBindingSources(ctx context.Context, workspace, field, val
 	if workspace == "" || value == "" {
 		return nil, errors.New("NETWORK_SOURCE_QUERY_INVALID")
 	}
+	reuse, _ := ctx.Value(networkBindingSourceReadReuseKey{}).(*NetworkBindingSourceReadReuse)
+	if reuse != nil {
+		if reuse.workspace != workspace {
+			return nil, errors.New("NETWORK_BINDING_SOURCE_READ_OWNER_CHANGED")
+		}
+		reuse.stats.Queries++
+		started := time.Now()
+		// Inclusive query time contains SQL, scanning and any decode misses.
+		defer func() { reuse.stats.QueryNanos += time.Since(started).Nanoseconds() }()
+	}
 	// field/index are fixed by the owning methods, never caller-supplied SQL.
 	rows, err := s.reader(ctx).QueryContext(ctx, `SELECT id,body FROM docs INDEXED BY `+index+`
  WHERE kind='network_binding_source' AND workspace=? AND json_extract(body,'$.`+field+`')=?
@@ -166,12 +253,9 @@ func (s *Store) networkBindingSources(ctx context.Context, workspace, field, val
 		if err := rows.Scan(&id, &raw); err != nil {
 			return nil, err
 		}
-		var source NetworkBindingSource
-		if err := contracts.DecodeJSON(raw, &source); err != nil {
+		source, err := reuse.decode(workspace, id, raw)
+		if err != nil {
 			return nil, err
-		}
-		if !source.valid() || source.WorkspaceID != workspace || id != NetworkBindingSourceID(workspace, source.BindingID, source.SourceID) {
-			return nil, errors.New("NETWORK_BINDING_SOURCE_INVALID")
 		}
 		result = append(result, source)
 	}

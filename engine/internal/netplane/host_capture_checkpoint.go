@@ -949,15 +949,24 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 	}
 	started := time.Now()
 	stage := "original_begin"
-	pages := &hostCaptureReceiptPages{pool: n.captureMemory, workspace: r.WorkspaceID, pages: map[string]hostCaptureReceiptPage{}}
-	ctx = context.WithValue(ctx, hostCaptureReceiptPagesKey{}, pages)
+	pages, _ := ctx.Value(hostCaptureReceiptPagesKey{}).(*hostCaptureReceiptPages)
+	localPages := pages == nil
+	if localPages {
+		pages = &hostCaptureReceiptPages{pool: n.captureMemory, workspace: r.WorkspaceID, captureID: r.ID, checkpointID: checkpointID, sourceCursorID: hostCaptureCursorID(&r), pages: map[string]hostCaptureReceiptPage{}}
+		ctx = context.WithValue(ctx, hostCaptureReceiptPagesKey{}, pages)
+	} else if pages.workspace != r.WorkspaceID || pages.captureID != r.ID || pages.checkpointID != checkpointID || pages.sourceCursorID != hostCaptureCursorID(&r) {
+		return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_PAGE_OWNER_CHANGED")
+	}
+	before := *pages
 	defer func() {
 		retainedBytes := pages.charge
-		pages.close()
+		if localPages {
+			pages.close()
+		}
 		slog.Info("Host capture checkpoint receipt timing", "captureId", r.ID, "checkpointId", checkpointID,
 			"stage", stage, "elapsedNs", time.Since(started).Nanoseconds(), "contextDone", ctx.Err() != nil,
-			"uniquePages", pages.uniquePages, "eventLoads", pages.eventLoads, "pageReuseHits", pages.hits,
-			"retainedBytes", retainedBytes, "pageReadNs", pages.readNs, "pageDecodeNs", pages.decodeNs)
+			"uniquePages", pages.uniquePages-before.uniquePages, "eventLoads", pages.eventLoads-before.eventLoads, "pageReuseHits", pages.hits-before.hits,
+			"retainedBytes", retainedBytes, "pageReadNs", pages.readNs-before.readNs, "pageDecodeNs", pages.decodeNs-before.decodeNs)
 	}()
 	var begin hostCaptureCheckpointControlReceipt
 	if _, err = n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", hostCaptureCheckpointOperationID(&r, checkpointID, "checkpoint-begin"), r.WorkspaceID, &begin); err != nil {

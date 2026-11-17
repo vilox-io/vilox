@@ -43,8 +43,19 @@ func (a *Authority) Recover(ctx context.Context) error {
 		}
 		if d.PreparationID != "" {
 			var preparation contracts.PreparationRecord
-			if _, err := a.Store.Get(ctx, "preparation", d.PreparationID, &preparation); err != nil {
+			revision, err := a.Store.Get(ctx, "preparation", d.PreparationID, &preparation)
+			if err != nil {
 				return err
+			}
+			// There is no surviving host closure call after this startup barrier.
+			// Remote effects and their resources still need their original proof.
+			if preparation.State == "closing" {
+				preparation.State, preparation.UpdatedAt = "needs_attention", store.Now()
+				if preparation.ErrorCode == "" {
+					preparation.ErrorCode = "PREPARATION_CLOSE_INTERRUPTED"
+				}
+				preparationDocs = append(preparationDocs, store.Doc{Kind: "preparation", ID: preparation.PreparationID, Workspace: preparation.WorkspaceID,
+					Value: preparation, Expected: &revision})
 			}
 			if retired, err := a.retirePreparationBinding(ctx, preparation, d, false); err != nil {
 				return err

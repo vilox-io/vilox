@@ -25,8 +25,8 @@ func (r *tcpHostReceipt) http1RequestPrefixWithNative(native *vpntunnel.Event) *
 }
 
 // A Mac host terminal can bound the request direction while the response owner
-// was cancelled. It supplies no native event and only relaxes the response
-// cancellation gate after hostWireMatches has proved the complete send frontier.
+// was cancelled. Its caller must separately prove the complete native send
+// frontier; this only qualifies the original HTTP parser's request domain.
 func (r *tcpHostReceipt) http1RequestPrefixForHostTerminal() *http1RequestPrefixFacts {
 	return r.http1RequestPrefixBounded(nil, true)
 }
@@ -59,7 +59,38 @@ func (r *tcpHostReceipt) http1RequestPrefixBounded(native *vpntunnel.Event, requ
 		(r.Wire.ReadError == "") != (connect.WireReadErrors == 0)) {
 		return nil
 	}
-	return r.requestScope().http1RequestPrefix(requestBounded, r.Connect)
+	scope := r.requestScope()
+	if requestBounded && scope.Protocol == "tls" {
+		// The host wire is encrypted and was bounded by the native carrier.
+		// HTTP framing must use the original decrypted application observer,
+		// not that wire's byte count or digest.
+		var application struct {
+			Bytes      int64                       `json:"applicationReadBytes"`
+			SHA256     string                      `json:"http1ApplicationReadSha256"`
+			NaturalEOF bool                        `json:"protocolReadEOFBeforeLocalClose"`
+			Interrupts *tlsHTTP1InterruptInventory `json:"http1TLSInterrupts"`
+		}
+		if contracts.DecodeJSON(scope.HTTPRetirement, &application) != nil || application.Bytes <= 0 || !validLowerSHA256(application.SHA256) || !application.NaturalEOF {
+			return nil
+		}
+		if r.WireReadErrors != 0 {
+			joined := application.Interrupts
+			if joined == nil || joined.DomainID != r.TunnelID || joined.WireErrors != uint64(r.WireReadErrors) ||
+				!verifyTLSHTTP1InterruptInventory(joined, inputCheckpointPrefix{Bytes: r.Wire.ReadBytes, SHA256: r.Wire.ReadSHA256},
+					inputCheckpointPrefix{Bytes: application.Bytes, SHA256: application.SHA256}) {
+				return nil
+			}
+			errors := make([]string, 0, len(joined.Entries))
+			for _, entry := range joined.Entries {
+				errors = append(errors, entry.WireRead.Error)
+			}
+			if strings.Join(errors, "\n") != r.Wire.ReadError {
+				return nil
+			}
+		}
+		scope.Input.ReadBytes, scope.Input.ReadSHA256 = application.Bytes, application.SHA256
+	}
+	return scope.http1RequestPrefix(requestBounded, r.Connect)
 }
 
 // Only the original retired-input producer can qualify an idle timeout.
