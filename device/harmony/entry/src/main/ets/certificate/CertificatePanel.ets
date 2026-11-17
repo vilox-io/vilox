@@ -1,6 +1,6 @@
 import fs, { WatchEvent } from '@ohos.file.fs';
 import common from '@ohos.app.ability.common';
-import { CertificateSetup, CertificateSetupError, CertificateSetupRecord, CertificateUIAction, certificateActionPending } from './CertificateSetup';
+import { CertificateSetup, CertificateSetupError, CertificateSetupRecord, certificateActionPending, certificateInstallAwaitingTrust } from './CertificateSetup';
 
 @Component
 export struct CertificatePanel {
@@ -38,30 +38,28 @@ export struct CertificatePanel {
     const trust = this.record.trust;
     if (trust.state === 'enabled') { return '同一证书已在当前用户的系统证书库启用，无需重复导入。应用是否接受 HTTPS 由电脑继续检查。'; }
     if (trust.state === 'disabled') { return '同一证书已存在但未启用，请在系统证书管理中确认。'; }
-    if (trust.state === 'absent') { return '当前用户证书库尚未找到这份证书。保存后，在系统安装页选择它并确认。'; }
-    if (trust.state === 'unsupported') { return '此系统暂不支持所需的证书查询能力；尚未确认安装或信任。'; }
-    if (trust.state === 'permission_denied') { return '系统未允许证书查询；请在电脑核对 Agent 权限和原操作。'; }
-    if (trust.state === 'unknown') { return '系统证书状态暂未确认，可刷新核对；不会重新发起安装。'; }
-    return '证书材料已核对；请先查询系统证书状态。';
+    if (trust.state === 'absent') { return '当前用户证书库尚未找到这份证书。可安装当前证书并确认系统提示。'; }
+    if (certificateInstallAwaitingTrust(this.record)) { return '系统安装流程已返回，但实际证书查询仍未确认。请刷新核对，不会重复发起安装。'; }
+    if (trust.state === 'unsupported') { return '此系统暂不支持证书查询，尚未确认信任。可明确安装当前证书，由系统决定是否允许。'; }
+    if (trust.state === 'permission_denied') { return '系统未允许证书查询，尚未确认信任。可明确安装当前证书，由系统决定是否允许。'; }
+    if (trust.state === 'unknown') { return '实际证书查询尚未确认。可明确安装当前证书，或刷新核对；不会自动安装。'; }
+    return '当前证书材料已核对。可明确安装，系统确认和应用 HTTPS 检查分别核对。';
   }
   private actionMessage(): string {
     if (!this.record || this.record.actions.length === 0) { return ''; }
     const action = this.record.actions[this.record.actions.length - 1];
-    const name = action.kind === 'export' ? '保存证书' : '系统安装页';
-    if (action.state === 'saved') { return '公开证书文件已保存并核对。安装页中请选择刚才保存的 Vilox Capture CA.crt。'; }
-    if (action.state === 'opened') { return '已打开系统证书页面；这不代表安装完成。返回后会重新查询系统证书库。'; }
+    const name = action.kind === 'export' ? '保存证书' : '证书安装';
+    if (action.state === 'saved') { return '公开证书文件已保存并核对。安装当前证书无需先保存文件。'; }
+    if (action.state === 'opened') { return '系统安装流程已结束。证书是否启用以实际查询结果为准，应用 HTTPS 仍需检查。'; }
     if (action.state === 'cancelled') { return name + '已取消，没有据此记录安装成功。'; }
     if (action.state === 'unsupported') { return name + '不受当前系统支持，尚未安装。'; }
     if (action.state === 'permission_denied') { return name + '权限不足，尚未确认安装。'; }
     if (action.state === 'blocked') { return '系统安全策略拒绝了操作，尚未确认安装。'; }
     return '前次' + name + '的结果尚未确认，请核对原系统界面；不会自动重试。';
   }
-  private canAct(): boolean {
+  private canAct(kind: 'export' | 'manager'): boolean {
     return !this.busy && !this.lifecycleError && this.foreground && this.record !== undefined && !certificateActionPending(this.record) &&
-      (this.record.trust.state === 'absent' || this.record.trust.state === 'disabled');
-  }
-  private hasFile(): boolean {
-    return this.record !== undefined && this.record.actions.some((action: CertificateUIAction): boolean => action.kind === 'export' && action.state === 'saved');
+      this.record.trust.state !== 'enabled' && (kind !== 'manager' || !certificateInstallAwaitingTrust(this.record));
   }
   private async refresh(): Promise<void> {
     const record = this.record;
@@ -73,7 +71,7 @@ export struct CertificatePanel {
   }
   private async operate(kind: 'export' | 'manager'): Promise<void> {
     const record = this.record;
-    if (!record || !this.canAct()) { return; }
+    if (!record || !this.canAct(kind)) { return; }
     this.busy = true; this.localError = '';
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     const current = (): boolean => this.appeared && this.foreground && this.record?.request.operationId === record.request.operationId;
@@ -93,11 +91,11 @@ export struct CertificatePanel {
       if (this.record) {
         Text('证书 SHA-256：' + this.record.request.caSha256).fontSize(12).width('100%');
         if (this.record.trust.observedAt) { Text('系统观察时间：' + this.record.trust.observedAt).fontSize(12).width('100%'); }
-        Text('只保存公开证书，不包含私钥；系统确认和应用 HTTPS 检查分别记录。').fontSize(14).width('100%');
+        Text('只使用当前公开证书，不包含私钥；系统确认和应用 HTTPS 检查分别记录。').fontSize(14).width('100%');
         Text(this.actionMessage()).fontSize(14).width('100%');
         Row({ space: 8 }) {
-          Button('保存证书文件').enabled(this.canAct()).onClick(() => { this.operate('export'); });
-          Button('打开系统安装页').enabled(this.canAct() && this.hasFile()).onClick(() => { this.operate('manager'); });
+          Button('安装当前证书').enabled(this.canAct('manager')).onClick(() => { this.operate('manager'); });
+          Button('保存证书文件').enabled(this.canAct('export')).onClick(() => { this.operate('export'); });
         }.width('100%');
         Button('刷新系统证书状态').enabled(!this.busy).onClick(() => { this.refresh(); });
       }

@@ -33,6 +33,14 @@ func (r *tcpHostReceipt) http1RequestPrefixForHostTerminal() *http1RequestPrefix
 
 func (r *tcpHostReceipt) http1RequestPrefixBounded(native *vpntunnel.Event, requestBounded bool) *http1RequestPrefixFacts {
 	nativeBound := native != nil
+	// This is a finite request-domain proof, independently bounded by the
+	// caller's natural Native or host direction. The idle error stays real.
+	if requestBounded && r != nil && r.RetiredInput != nil && r.RetiredInput.IdleRead != nil {
+		if nativeBound && (!nativeNaturalTCPRetirement(*native) || !r.nativeClientPrefixDelivered(*native)) {
+			return nil
+		}
+		return r.http1IdleRetiredRequestPrefix()
+	}
 	if nativeBound && (r == nil || r.Connect != nil || r.Protocol != "http" || !r.Cancelled || r.Terminal != "tunnel_cancelled" ||
 		!nativeNaturalTCPRetirement(*native) || !r.nativeClientPrefixDelivered(*native)) {
 		return nil
@@ -52,6 +60,28 @@ func (r *tcpHostReceipt) http1RequestPrefixBounded(native *vpntunnel.Event, requ
 		return nil
 	}
 	return r.requestScope().http1RequestPrefix(requestBounded, r.Connect)
+}
+
+// Only the original retired-input producer can qualify an idle timeout.
+// Diagnostic text and the old idle-reader receipt cannot create this proof.
+func (r *tcpHostReceipt) http1IdleRetiredRequestPrefix() *http1RequestPrefixFacts {
+	if r == nil || r.Connect != nil || r.Protocol != "http" || !r.Cancelled || r.Terminal != "transparent_http_drain_failed" ||
+		r.CloseError != "" || r.Wire == nil || !r.Wire.ReadEOF || !r.RetiredInputWireErrorsOwned {
+		return nil
+	}
+	p := r.RetiredInput
+	if p == nil || p.IdleRead == nil || !verifyRetiredProtocolInput(p, r.TunnelID) || p.DomainID != r.TunnelID ||
+		p.Wire != (inputCheckpointPrefix{Bytes: r.Wire.ReadBytes, SHA256: r.Wire.ReadSHA256}) ||
+		r.HTTP1ReadInterruptWireErrors != int64(len(p.ReadInterrupts)) {
+		return nil
+	}
+	count, text := retiredReadInterruptErrorText(p)
+	h := p.HTTP1
+	if count != r.WireReadErrors || text != r.Wire.ReadError || h.AdmittedRequests != r.DecodedRequests ||
+		h.ReturnedRequests < 0 || h.AbortedRequests < 0 || h.ReturnedRequests+h.AbortedRequests != h.AdmittedRequests {
+		return nil
+	}
+	return h
 }
 
 // The original source counts every actual error. Only the same retirement's
