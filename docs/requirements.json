@@ -15609,8 +15609,54 @@
         "sourceReusesExistingPreapplicationProof": true,
         "precedingResults": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-single-window-build/actual-targeted-results.json",
         "iosCurrentEvidenceDirectory": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-eof-ios-original-one",
-        "currentState": "targeted_in_progress",
+        "currentState": "p0_recording_mock_and_sealed_read_proved_p1_recording_start_unresolved",
+        "iosTargetedResult": {
+          "runId": "run_543db239fd12f2396804ae9bb2a7ae28",
+          "pass": 14,
+          "unverified": 1,
+          "notRun": 22,
+          "captureClosed": true,
+          "p0": "录制开始、停止与封存读取成功，Mock 实际交付字节已核对；画面完整槽位未证实。",
+          "p1": "录制开始报 NETWORK_RECORDING_TERMINAL_WIRE_UNCONFIRMED；原 CONNECT 的已完成 HTTP/2 子域缺少 TLS 应用 EOF 与其后原始 TCP EOF 的组合证明。",
+          "hostReceipt": "ev_89e6ec8824f7496106f5cbe036e86d22"
+        },
         "captureConfigurationPreserved": true
+      },
+      "tlsApplicationEOF": {
+        "installedBuild": "317c18543b4e4ec790573edb692d0c1b",
+        "iosTargetedRun": "run_7d3d546698640e62588c5cc9ac1ad11a",
+        "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-app-eof-ios-original-one/sealed-report.json",
+        "captureClosed": true,
+        "checks": {"pass": 14, "unverified": 1, "notRun": 22},
+        "verifiedProducer": "四份实际宿主凭据已记录 TLS 应用 EOF 和下一次原始读取 EOF，其中 ev_7145a8a267dcd7c9464f65ad1e79e1f7 同时验证了内外两层 CONNECT 的请求归属及原始读取异常归属。",
+        "remaining": "p1 开始仍未确定：第一条未确认连接 ev_9bdfc82fe855a2776f9460765cb2e838 含完整 H2 前言和 4 帧控制消息，解析确认且请求流为零，原封存校验拒绝空流清单。已在下列版本安装并验证此类来源。此次 p1 盘点 940 个来源，仍需全阶段验证。"
+      },
+      "http2ControlOnlyRetirement": {
+        "installedBuild": "bf67d56af248455ca3d0b2a86a9559c1",
+        "iosTargetedRun": "run_19e70afeddb490977d92e1e5a0427a3d",
+        "iosReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-h2-control-ios-original-one/sealed-report.json",
+        "verifiedZeroRequestSourceCount": 14,
+        "iosCaptureClosed": true,
+        "iosRemaining": "p1 第一处未确认变为 TLS HTTP/1.1：ev_950684236baf029f3782a8fe73d7bf0d 的六个请求均完整解析，六次中断均已归属 net/http，最后完整 TLS 记录后应用 EOF 和原始 EOF；ev_2eff4ef5d824c3cf4db64d14357e745c 证实原生 9496 字节完全匹配、自然结束、回调已收口，单独的零字节半关闭失败保留。复用原 HTTP/1 中断清单的修复已在下列版本实测。",
+        "harmonyTargetedRun": "run_c6a513062bd25d8f22887f13db363c2c",
+        "harmonyResult": "选中模拟器 VM 的 Lab HTTPS/Mock 1 case、4 checks 全过，抓包和夹具路由已关闭。",
+        "harmonyReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G45-targeted-candidate/simulator-targeted/harmony-h2-retirement-https-report.json"
+      },
+      "tlsApplicationEOFAfterHTTP1Interrupts": {
+        "installedBuild": "d7d4d5bdd6c44b2593d35ed3732d011d",
+        "iosTargetedRun": "run_34d024ecb715dabe9169ef2e912a7557",
+        "iosReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-tls-h1-eof-ios-original-one/sealed-report.json",
+        "iosCaptureClosed": true,
+        "verifiedProducer": "ev_79e24ffc82f80b3220b5ff704af42305 实际封存了七次同一原 TLS HTTP/1.1 读取中断和七个完整请求，最后的 TLS 应用 EOF 及其后原始 EOF 均具名，宿主异常归属验证为真。",
+        "remaining": "p0 录制和 Mock 仍完成，原 p1 录制开始在同一五秒预算中处理 395/836 个来源后超时。该边界执行 825 次来源查询，扫描 690949 行，其中查询累计 1.72 秒，逐来源域校验阶段共 4.01 秒。下一步减少原绑定与抓包来源的重复整批读取，保持确切归属、授权、封存和时限。",
+        "finalSimulatorAccepted": false
+      },
+      "androidRow69DescriptionAttribution": {
+        "caseId": "e9f0bd604a7fbf6a3c3cd90ac0a72f61",
+        "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-finish-android-two/sealed-report.json",
+        "observation": "原输入和短、长标题派生均有主卡和主动作画面，但均未证实 desc 槽位；原输入确有 desc、quality_infos 为空且无 watched_show，live_status=1 不等于 watched_show。",
+        "sourceFinding": "KNTR 919cd771c82 的 AdSearchSideCoverBottomInfo 调用 AdSearch96QualityOrDesc：只有 watched_show 存在才跳过描述和质量；无质量时取非空 desc。这是对应 Compose 分支的源码事实。",
+        "missing": "当前模拟器 B 站安装无可验证的包来源；需先证明实际包与上述代码及渲染分支的关系，再归因。原图仍非当前正向基准，不重判已有结果。"
       }
     },
     "latestPreparedReplacement": {

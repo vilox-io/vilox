@@ -1765,6 +1765,9 @@ func retiredInputFieldsPresent(body []byte) bool {
 			if json.Unmarshal(tls, &t) != nil || !requiredJSONFields(t["wireRead"], "ticket", "bytes", "error") || !requiredJSONFields(t["applicationRead"], "ticket", "bytes", "error") || !requiredJSONFields(t["wire"], "bytes", "sha256") || !requiredJSONFields(t["application"], "bytes", "sha256") {
 				return false
 			}
+			if record := t["applicationEofRecord"]; len(record) != 0 && !requiredJSONFields(record, "ticket", "bytes") {
+				return false
+			}
 		}
 		if h1 := fields["http1"]; len(h1) != 0 && !requiredJSONFields(h1, "producer", "clientBytes", "clientSha256", "parserConsumedBytes", "requestBoundary", "parserAcknowledged", "admittedRequests", "returnedRequests", "abortedRequests", "upgradedRequests", "parsedRequests", "acknowledgedSha256", "parsedSha256", "retainedComplete", "error") {
 			return false

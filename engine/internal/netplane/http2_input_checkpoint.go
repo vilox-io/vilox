@@ -441,7 +441,10 @@ func verifyHTTP2LivePrefix(cut inputCheckpointCut, live liveInputCheckpointFacts
 }
 
 func verifyHTTP2RequestInventory(domain string, client inputCheckpointPrefix, f http2RequestPrefixFacts, streams []http2LiveRequestStream, parsedSHA, acknowledgedSHA string, admissions []store.NetworkRequestAdmission) bool {
-	if len(streams) == 0 || len(streams) != len(admissions) {
+	// A fully parsed preface and control frames may contain no requests.
+	// The byte ACK, frame boundary, counts and both inventory digests below
+	// are still required; a missing or partially parsed inventory cannot pass.
+	if len(streams) != len(admissions) {
 		return false
 	}
 	if f.Producer != "go_http2_client_request_prefix_v2" || f.ClientBytes != client.Bytes || f.ClientSHA256 != client.SHA256 || f.ClientPrefaceBytes != len(http2.ClientPreface) || f.IncomingFrames == 0 || !f.ClientFrameBoundary || !f.LastFrameAcknowledged || !f.StreamFactsComplete || len(f.RequestProtocolErrors) != 0 || f.UpgradeRequest != nil || f.AdmittedRequestStreams != int64(len(streams)) {

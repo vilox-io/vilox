@@ -82,6 +82,7 @@ type tlsRetiredInputPrefix struct {
 	OwnedReadInterrupt    bool                        `json:"ownedReadInterrupt"`
 	PriorReadErrorsAbsent bool                        `json:"priorReadErrorsAbsent"`
 	HTTP1Interrupts       *tlsHTTP1InterruptInventory `json:"http1Interrupts,omitempty"`
+	ApplicationEOFRecord  *inputCheckpointReadResult  `json:"applicationEofRecord,omitempty"`
 }
 
 // Produced at the failed initial handshake's original return, before an
@@ -189,8 +190,10 @@ type tlsInputCheckpoint struct {
 	deadlineChanges               int
 	ownerErr                      error
 	retiredRead                   *tlsRetiredInputPrefix
+	pendingApplicationEOF         *tlsRetiredInputPrefix
 	retiredReadError              error
 	retiredApplicationTicket      uint64
+	lastRecordCompletedByApp      uint64
 	wireErrorCount, appErrorCount uint64
 	wireEOFSeen, appEOFSeen       bool
 	http1InterruptCount           uint64
@@ -235,6 +238,9 @@ func (o *tlsInputCheckpoint) beginApplicationRead() uint64 {
 		// A new parser demand cannot inherit an earlier reader's finite proof.
 		o.retiredRead = nil
 	}
+	if o.activeParserRead != 0 {
+		o.pendingApplicationEOF = nil
+	}
 	return o.activeApp
 }
 
@@ -271,6 +277,26 @@ func (o *tlsInputCheckpoint) endApplicationRead(ticket uint64, b []byte, err err
 	}
 	if len(b) != 0 {
 		o.retiredRead = nil
+	}
+	// The record adapter prevents crypto/tls from reading ahead. In the
+	// supported toolchain, strict EOF after a successful complete record
+	// consumed by this Read (without a raw EOF) is TLS's close_notify return.
+	// This is only a candidate until the original raw drain reaches EOF at
+	// the immediately following record boundary, without consuming a byte.
+	if err != io.EOF || len(b) != 0 {
+		o.pendingApplicationEOF = nil
+	} else if o.retiredRead == nil && o.handshakeVerified && o.activeApplicationReader == "http" && o.activeParserRead != 0 &&
+		o.lastRecordCompletedByApp == ticket && o.lastWireRead.Bytes > 0 && o.lastWireRead.Error == "" &&
+		!o.wireEOFSeen && !o.closed && o.ownerErr == nil && o.ctx != nil && o.ctx.Err() == nil {
+		priorErrorsAbsent := o.wireNonEOFErr == nil && o.appNonEOFErr == nil
+		history := o.http1InterruptInventoryLocked()
+		if priorErrorsAbsent || history != nil {
+			record := o.lastWireRead
+			o.pendingApplicationEOF = &tlsRetiredInputPrefix{Contract: "go_tls_retired_input_prefix_v1", DomainID: o.sourceID, Toolchain: o.toolchain,
+				HandshakeVerified: true, Wire: checkpointPrefix(o.wireBytes, o.wire), Application: checkpointPrefix(o.appBytes, o.application),
+				ApplicationRead: o.lastAppRead, ParserRead: o.activeParserRead, ApplicationReader: o.activeApplicationReader, RecordSequence: o.recordSequence,
+				ApplicationReturned: true, ReadEnd: "eof", PriorReadErrorsAbsent: priorErrorsAbsent, HTTP1Interrupts: history, ApplicationEOFRecord: &record}
+		}
 	}
 	if err == io.EOF && len(b) == 0 && o.inputEOF != nil && o.inputEOF.OwnedApplicationRead == ticket {
 		o.inputEOF.ApplicationEOFObserved = true
@@ -340,6 +366,19 @@ func (o *tlsInputCheckpoint) endWireRead(ticket uint64, b []byte, err error, rec
 		o.wireNonEOFErr = err
 	}
 	o.lastWireRead = checkpointReadResult(ticket, len(b), err)
+	o.lastRecordCompletedByApp = 0
+	if recordComplete && len(b) != 0 && err == nil {
+		o.lastRecordCompletedByApp = o.activeApp
+	}
+	if p := o.pendingApplicationEOF; p != nil {
+		o.pendingApplicationEOF = nil
+		if o.activeApp == 0 && o.activeWire == ticket && ticket == p.ApplicationEOFRecord.Ticket+1 && o.newHeader && len(b) == 0 && err == io.EOF &&
+			!o.closed && o.ownerErr == nil && o.ctx.Err() == nil && p.Wire == checkpointPrefix(o.wireBytes, o.wire) {
+			p.WireRead, p.WireAtRecordHeader = o.lastWireRead, true
+			o.retiredRead, o.retiredReadError = p, io.EOF
+			o.retiredApplicationTicket = p.ApplicationRead.Ticket
+		}
+	}
 	o.wireEOFSeen = o.wireEOFSeen || errors.Is(err, io.EOF)
 	if err != nil && !errors.Is(err, io.EOF) {
 		o.wireErrorCount++
@@ -519,6 +558,16 @@ func verifyTLSRetiredInput(p *tlsRetiredInputPrefix) bool {
 	// ServeConn starts. Only that zero-plaintext EOF may retire as a probe;
 	// an interrupted/deadline probe never acquires HTTP reader authority.
 	probeEOF := p != nil && p.ApplicationReader == "protocol_probe" && p.ReadEnd == "eof" && !p.OwnedReadInterrupt && p.PriorReadErrorsAbsent && p.HTTP1Interrupts == nil && p.Application == checkpointPrefix(0, sha256.New())
+	if p != nil && p.ApplicationEOFRecord != nil {
+		r := p.ApplicationEOFRecord
+		if p.ApplicationReader != "http" || p.ReadEnd != "eof" || p.OwnedReadInterrupt ||
+			r.Ticket == 0 || p.WireRead.Ticket != r.Ticket+1 || r.Bytes <= 0 || int64(r.Bytes) > p.Wire.Bytes || r.Error != "" {
+			return false
+		}
+		if h := p.HTTP1Interrupts; h != nil && !tlsHTTP1InterruptsPrecedeRead(h, p.DomainID, p.Wire, p.Application, p.ParserRead, p.ApplicationRead.Ticket, r.Ticket, p.RecordSequence) {
+			return false
+		}
+	}
 	return p != nil && p.Contract == "go_tls_retired_input_prefix_v1" && p.DomainID != "" && p.Toolchain == tlsApplicationCheckpointToolchain && p.HandshakeVerified && p.RecordSequence != 0 && p.Wire.Bytes >= 0 && validLowerSHA256(p.Wire.SHA256) && p.Application.Bytes >= 0 && validLowerSHA256(p.Application.SHA256) && p.WireRead.Ticket != 0 && p.WireRead.Bytes == 0 && p.ApplicationRead.Ticket != 0 && p.ApplicationRead.Bytes == 0 && p.ApplicationReturned && p.ParserRead != 0 && (p.ApplicationReader == "http" || probeEOF) && p.WireAtRecordHeader &&
 		(p.PriorReadErrorsAbsent && p.HTTP1Interrupts == nil || !p.PriorReadErrorsAbsent && tlsHTTP1InterruptsPrecedeRead(p.HTTP1Interrupts, p.DomainID, p.Wire, p.Application, p.ParserRead, p.ApplicationRead.Ticket, p.WireRead.Ticket, p.RecordSequence)) &&
 		(p.ReadEnd == "eof" && p.WireRead.Error == io.EOF.Error() && p.ApplicationRead.Error == io.EOF.Error() || p.ReadEnd == "deadline" && p.WireRead.Error != "" && p.ApplicationRead.Error != "")
