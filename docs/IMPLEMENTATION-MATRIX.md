@@ -8,15 +8,15 @@
 
 in_progress
 
-G53签名产品已安装运行；iPhone独立gate仍旧source占用，Android B站单项真实业务失败，iOSsim business3未开Run，整体未完成
+G54已安装，新iOSsim/Harmony真机已接入；iOS原business3已跑但author_error，Harmony材料HTTP400无Run，CA/HTTPS与整体仍未过
 
-源码接续基线：分支 main，快照 715f601326594a560ca9cfb544fd51e6210395f0；main 715f601326594a560ca9cfb544fd51e6210395f0。更新时间 2026-11-17T00:20:57.829724+00:00。当前已安装并启动G53 build5abd0fcabc15458cb7667d66ee8bd7e7/sourcef9193d55f81195dfeb5d9af9469f1b6cd991ba939e9b0a60b1a405578d4a2aec（2356files）/schema6aa29f5ac78538f34c07cc207705e40b5202015f5cac5f43ee0b7fb6bb9f43d1/runtime_33f5ec4d6b0281842aa98bc7f0386635，PID50216，payload install_1ecdf0425e1ec3e1b0f3e1765a728577。G51停机只属G52历史清理快照，不是当前状态。APK102仅交付非Vivo已装，手机四组件签名齐备非缺Profile，新Agent尚未安装iPhone。
+源码接续基线：分支 main，快照 05584d278c81c64e3d0c981e74f52227cf607472；main 05584d278c81c64e3d0c981e74f52227cf607472。更新时间 2026-11-17T01:06:53.479075+00:00。现行G54 buildf804e875342a4765a4920bfa7d07a998/source61b9d5d504991fee4e0b74b83165d02fc86bdbd0d915de3628a02586b95138d5（2361files）/schemac64fd796c1ad79227afc742bf28fa0bbf7a6e1e37b506be2fc43a5e66951d6f6/runtime_e73b7d9b03d1dd7fd51006dbb941bf5d，PID655，payload install_40cb0b2eea5f00c1df279b31154094c8。APK103 packaged非Vivo已装，Mac16复用；Harmony本轮新HAP确已安装接入，准备通过不外推CA/HTTPS业务通过。
 
 设计修订沿用现有 v2 工程；下列任务是收口与验收，不是新开一个 v3 产品。
 
 ### 当前边界
 
-- G53已真实正常stop/install/start，当前runtime_33f5ec4d6b0281842aa98bc7f0386635/PID50216/build5abd0fcabc15458cb7667d66ee8bd7e7/sourcef9193d55f81195dfeb5d9af9469f1b6cd991ba939e9b0a60b1a405578d4a2aec/2356files，payload install_1ecdf0425e1ec3e1b0f3e1765a728577。APK102仅产品交付非Vivo已装；手机四组件正确签名，非缺Profile，新Agent未装iPhone。G53真实独立Agent gate已从G52原NETWORK_ROUTE_PREPARED_SOURCE_REQUIRED前进到IOS_AGENT_CONTROL_ORIGINAL_SOURCE_STILL_OWNED；原错误保留，新opening net_3a18f5f93ab7fd1de1d31145d83e51da正式close:true，无重放/无强制源覆盖，旧VPN/配置租约/旧Wi-Fi三义务保留，不能宣称新Agent物理控制或VPN通过。G52 Android模拟器B站单case run_f70bd5dca4c981fe55b37132de3c8794已父审fail：11checks pass/1fail、13settled_ok、9requiredclosures全closed/netclose true；本次真实截图中卡108长App标签左侧越界被裁切，父已看图，为目标App布局业务失败，不是Vilox网络故障或旧golden，Vivo未跑B站。iOS模拟器business3未启动Run；抓包准备network.verify/close原请求terminal failed，Hostadd/bridge准入时序问题分析中，不宣称通过。G51/G52全部历史保留，整体/full6/full70/finalfull均false。
+- G54已父审正式stop/install/start（buildf804e875342a4765a4920bfa7d07a998/source61b9d5d504991fee4e0b74b83165d02fc86bdbd0d915de3628a02586b95138d5/2361files，runtime_e73b7d9b03d1dd7fd51006dbb941bf5d，PID655，payload install_40cb0b2eea5f00c1df279b31154094c8；APK103仅交付非Vivo安装，Mac16复用）。新iOS模拟器与Harmony真机正式device.prepare均connected，Harmony本轮新HAP已安装接入，不能继续称未接入。iOS原business3实际已启动run_5019c3e51dcd979a94c0902480aecbc3，父审3个author_error、9checks pass/102not_run、6settled_ok、18requiredcleanup closed/netclose true；两项HOST_RECORDING_NATIVE_ORIGINAL_TERMINAL_REQUIRED、一项CHECKPOINT_NO_CARRIER_ASSOCIATION，业务未通过。Harmony原account2在network.prepare的certificate-material收到HTTP400/NATIVE_HTTP_RESPONSE_INVALID，无Run，原helper network.close=true；缺失native code诊断由原worker修复中，CA/HTTPS trust未通过。原G53 iOS模拟器host source已真实closed，cursor/ACK读满127045且LostEvents=false；不等于iPhone旧VPN义务关闭。iPhone reset权限未获得，签名ready非缺Profile，原VPN/配置/旧Wi-Fi三义务仍保留；Vivo禁B站。G51/G52/G53历史保持，整体/full6/full70/finalfull全部false。
 
 ### 当前 Lab 迁移验收
 
@@ -33,7 +33,7 @@ G41当前为定向验收，详见g41CurrentProgress；下表保留此前迁移�
 
 期限/遮挡42格：30原始pass、6fail、6incomplete；12个负例独立核对并保留原判。扩展三模拟器3/3通过；独立Settings原11检查通过。另一个纯value范围诊断4检查符合预期，原Run仍为undetermined，不计业务通过。
 
-当前产品G53已安装运行，APK102仅交付；历史Lab迁移表与G51/G52历史收据不外推G53六端/原70验收。
+现行G54已安装并完成新iOSsim/Harmony真机准备，APK103仅交付；旧迁移表与G51/G52/G53历史保留，原3业务已启动但未通过，不能外推G54全量。
 
 当前迁移证据：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)<br>[.checks/lab-closeout/final-run-parent-review.json](../.checks/lab-closeout/final-run-parent-review.json)<br>[.checks/lab-closeout/independent-app-final-parent-review.json](../.checks/lab-closeout/independent-app-final-parent-review.json)<br>[.checks/lab-closeout/final-resources-public-parent-review.json](../.checks/lab-closeout/final-resources-public-parent-review.json)<br>[.checks/lab-closeout/demo-retirement-parent-review.json](../.checks/lab-closeout/demo-retirement-parent-review.json)<br>[.checks/lab-consolidation/deleted-demo-sources.json](../.checks/lab-consolidation/deleted-demo-sources.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-closeout-audit/audit.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-closeout-audit/audit.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-closeout-audit/audit.md](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/gpt-closeout-audit/audit.md)。
 
@@ -69,15 +69,15 @@ G41当前为定向验收，详见g41CurrentProgress；下表保留此前迁移�
 
 工作流复核记录：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)。
 
-当前已安装并启动G53 build5abd0fcabc15458cb7667d66ee8bd7e7/sourcef9193d55f81195dfeb5d9af9469f1b6cd991ba939e9b0a60b1a405578d4a2aec（2356files）/schema6aa29f5ac78538f34c07cc207705e40b5202015f5cac5f43ee0b7fb6bb9f43d1/runtime_33f5ec4d6b0281842aa98bc7f0386635，PID50216，payload install_1ecdf0425e1ec3e1b0f3e1765a728577。G51停机只属G52历史清理快照，不是当前状态。APK102仅交付非Vivo已装，手机四组件签名齐备非缺Profile，新Agent尚未安装iPhone。
+现行G54 buildf804e875342a4765a4920bfa7d07a998/source61b9d5d504991fee4e0b74b83165d02fc86bdbd0d915de3628a02586b95138d5（2361files）/schemac64fd796c1ad79227afc742bf28fa0bbf7a6e1e37b506be2fc43a5e66951d6f6/runtime_e73b7d9b03d1dd7fd51006dbb941bf5d，PID655，payload install_40cb0b2eea5f00c1df279b31154094c8。APK103 packaged非Vivo已装，Mac16复用；Harmony本轮新HAP确已安装接入，准备通过不外推CA/HTTPS业务通过。
 
-当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G53-current-signed/runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G53-current-signed/runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G53-current-signed/studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G53-current-signed/studio/build-receipt.json)。
+当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G54-current-signed/runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G54-current-signed/runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G54-current-signed/studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G54-current-signed/studio/build-receipt.json)。
 
 既有固定性能样本及归因父审保留原构建，本轮未重复性能轮次；功能回归不证明整套提速。迁移和App条件目标修复未降低正确性断言。
 
 基准依赖与样本证据：[.checks/full-acceptance-20261110/parent-coverage-audit/goal-current-coverage.md](../.checks/full-acceptance-20261110/parent-coverage-audit/goal-current-coverage.md)。
 
-G53新opening Session已正式close:true，无旧source强制覆盖；旧VPN/配置租约/Wi-Fi三义务继续保留。G52 Android B站单项9requiredclosures与network close成功不改判其真实像素业务失败；iOSsim business3未开Run，原verify/close terminal失败保留。G51原关闭及G52精确清理的历史各自不变。
+G54 iOS原business3的18required cleanup及net.close全部closed；原G53 iOS模拟器host source读满/ACK127045且无LostEvents后真实closed。Harmony新prepare connected/newHAP installed，但account2 network.prepare HTTP400且无Run，helper netclose true。iPhone旧三义务独立保留，reset未授权；局部资源闭合不改判原业务或CA信任通过。
 
 
 ### 最近完整模拟器记录（历史候选，非当前通过声明）
@@ -102,7 +102,7 @@ G53新opening Session已正式close:true，无旧source强制覆盖；旧VPN/配
 
 ## 执行顺序
 
-保留旧三项义务并处理iPhone原source gate与新Agent实际安装/独立控制验收；继续iOS模拟器Hostadd/bridge准备时序分析和原B站业务验收。保留真实像素失败，不改旧报告或扩大为Vilox网络故障；整体未闭合。
+根据原错误处理iOS录制terminal证据与CHECKPOINT carrier association，以及Harmony certificate-material HTTP400缺失native code诊断；保留iPhone未授权reset与旧三义务，继续CA/HTTPS及原业务验收，不以准备成功或局部关闭宣称全量通过。
 
 | 批次 | 任务 | 出口条件 |
 |---|---|---|

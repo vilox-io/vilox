@@ -5211,6 +5211,103 @@
     },
     "IOSAgentControlResponseReference": {
       "$ref": "shared.schema.json#/$defs/IOSAgentControlResponse"
+    },
+    "NativeHarmonyCertificateMaterialRequest": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "preparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "caMaterial": {
+          "$ref": "shared.schema.json#/$defs/HarmonyCertificateMaterial"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "deviceId",
+        "preparationId",
+        "sessionId",
+        "caMaterial"
+      ],
+      "additionalProperties": false
+    },
+    "NativeHarmonyCertificateReadRequest": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "preparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operationId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "deviceId",
+        "preparationId",
+        "sessionId",
+        "operationId"
+      ],
+      "additionalProperties": false
+    },
+    "NativeHarmonyCertificateResult": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "preparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "caMaterial": {
+          "$ref": "shared.schema.json#/$defs/HarmonyCertificateOperation"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "deviceId",
+        "preparationId",
+        "sessionId",
+        "caMaterial"
+      ],
+      "additionalProperties": false
     }
   },
   "x-input-operations": {

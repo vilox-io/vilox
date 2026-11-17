@@ -20666,6 +20666,10 @@
             "ios",
             "harmony"
           ]
+        },
+        "caMaterial": {
+          "$ref": "shared.schema.json#/$defs/HarmonyCertificateOperation",
+          "x-preserve-presence": true
         }
       },
       "required": [

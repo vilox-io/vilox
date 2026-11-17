@@ -1,6 +1,7 @@
 import common from '@ohos.app.ability.common';
 import { LocalRuntime } from '../native/LocalRuntime';
 import { CapturePanel } from '../networkcapture/CapturePanel';
+import { CertificatePanel } from '../certificate/CertificatePanel';
 
 @Entry
 @Component
@@ -28,6 +29,7 @@ struct Index {
         Text('电脑端负责检查执行器，网络捕获需按系统提示授权。').fontSize(16).width('100%');
         Text('测试执行由电脑管理；网络捕获也可在本机停止。').fontSize(14).fontColor('#4F5662').width('100%');
         CapturePanel();
+        CertificatePanel();
         Button('本机诊断').type(ButtonType.Normal).backgroundColor(Color.Transparent).fontColor('#176B83')
           .onClick(() => { this.diagnostics = !this.diagnostics; this.refreshDiagnostic(); });
         if (this.diagnostics) { Text(this.localDiagnostic).fontSize(14).width('100%'); }

@@ -1,0 +1,107 @@
+import fs, { WatchEvent } from '@ohos.file.fs';
+import common from '@ohos.app.ability.common';
+import { CertificateSetup, CertificateSetupError, CertificateSetupRecord, CertificateUIAction, certificateActionPending } from './CertificateSetup';
+
+@Component
+export struct CertificatePanel {
+  @State record: CertificateSetupRecord | undefined = undefined;
+  @State busy: boolean = false;
+  @State localError: string = '';
+  @StorageLink('viloxCertificateRevision') @Watch('recordChanged') revision: string = '';
+  @StorageLink('viloxCertificateForeground') foreground: boolean = false;
+  @StorageLink('viloxCertificateLocalError') lifecycleError: string = '';
+  private files: string = '';
+  private watcher?: fs.Watcher;
+  private appeared: boolean = false;
+  aboutToAppear(): void {
+    this.appeared = true;
+    this.files = (this.getUIContext().getHostContext() as common.UIAbilityContext).getApplicationContext().filesDir;
+    // AppStorage is process-local. The ordinary Agent observes the shared
+    // application directory, including atomic writes by the test process.
+    try {
+      this.watcher = fs.createWatcher(this.files, 0x80, (event: WatchEvent): void => {
+        if (event.fileName.includes('vilox-certificate-') && event.fileName.endsWith('.json') && this.appeared) { this.load(); }
+      });
+      this.watcher.start();
+    } catch (error) { this.localError = '证书记录观察未能建立，请返回前台或明确刷新核对。'; }
+    this.load(false);
+  }
+  aboutToDisappear(): void { this.appeared = false; this.watcher?.stop(); this.watcher = undefined; }
+  private recordChanged(): void { if (this.appeared) { this.load(); } }
+  private load(clearError: boolean = true): void {
+    try { this.record = new CertificateSetup(this.files).current(); if (clearError) { this.localError = ''; } }
+    catch (error) { this.record = undefined; this.localError = '证书准备记录暂时无法读取，请在电脑核对原操作。'; }
+  }
+  private message(): string {
+    if (this.lifecycleError) { return '这次系统证书查询未能确认或保存，旧观察不能代替当前状态。请刷新核对原操作。'; }
+    if (!this.record) { return '电脑准备 HTTPS 检查时，会将本次公开证书送到这里。'; }
+    const trust = this.record.trust;
+    if (trust.state === 'enabled') { return '同一证书已在当前用户的系统证书库启用，无需重复导入。应用是否接受 HTTPS 由电脑继续检查。'; }
+    if (trust.state === 'disabled') { return '同一证书已存在但未启用，请在系统证书管理中确认。'; }
+    if (trust.state === 'absent') { return '当前用户证书库尚未找到这份证书。保存后，在系统安装页选择它并确认。'; }
+    if (trust.state === 'unsupported') { return '此系统暂不支持所需的证书查询能力；尚未确认安装或信任。'; }
+    if (trust.state === 'permission_denied') { return '系统未允许证书查询；请在电脑核对 Agent 权限和原操作。'; }
+    if (trust.state === 'unknown') { return '系统证书状态暂未确认，可刷新核对；不会重新发起安装。'; }
+    return '证书材料已核对；请先查询系统证书状态。';
+  }
+  private actionMessage(): string {
+    if (!this.record || this.record.actions.length === 0) { return ''; }
+    const action = this.record.actions[this.record.actions.length - 1];
+    const name = action.kind === 'export' ? '保存证书' : '系统安装页';
+    if (action.state === 'saved') { return '公开证书文件已保存并核对。安装页中请选择刚才保存的 Vilox Capture CA.crt。'; }
+    if (action.state === 'opened') { return '已打开系统证书页面；这不代表安装完成。返回后会重新查询系统证书库。'; }
+    if (action.state === 'cancelled') { return name + '已取消，没有据此记录安装成功。'; }
+    if (action.state === 'unsupported') { return name + '不受当前系统支持，尚未安装。'; }
+    if (action.state === 'permission_denied') { return name + '权限不足，尚未确认安装。'; }
+    if (action.state === 'blocked') { return '系统安全策略拒绝了操作，尚未确认安装。'; }
+    return '前次' + name + '的结果尚未确认，请核对原系统界面；不会自动重试。';
+  }
+  private canAct(): boolean {
+    return !this.busy && !this.lifecycleError && this.foreground && this.record !== undefined && !certificateActionPending(this.record) &&
+      (this.record.trust.state === 'absent' || this.record.trust.state === 'disabled');
+  }
+  private hasFile(): boolean {
+    return this.record !== undefined && this.record.actions.some((action: CertificateUIAction): boolean => action.kind === 'export' && action.state === 'saved');
+  }
+  private async refresh(): Promise<void> {
+    const record = this.record;
+    if (!record || this.busy) { return; }
+    this.busy = true;
+    try { await new CertificateSetup(this.files).query(record.request); AppStorage.setOrCreate('viloxCertificateLocalError', ''); }
+    catch (error) { this.localError = '系统查询结果未能保存，请在电脑核对原操作。'; }
+    finally { this.busy = false; if (this.appeared) { this.load(false); } }
+  }
+  private async operate(kind: 'export' | 'manager'): Promise<void> {
+    const record = this.record;
+    if (!record || !this.canAct()) { return; }
+    this.busy = true; this.localError = '';
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const current = (): boolean => this.appeared && this.foreground && this.record?.request.operationId === record.request.operationId;
+    try {
+      const setup = new CertificateSetup(this.files);
+      if (kind === 'export') { await setup.exportFile(context, record.request, current); }
+      else { await setup.openManager(context, record.request, current); }
+    } catch (error) {
+      this.localError = error instanceof CertificateSetupError && (error as CertificateSetupError).reason === 'HARMONY_CERTIFICATE_ALREADY_ENABLED' ?
+        '系统已查到同一证书启用，无需重复导入。' : '原操作的结果尚未确认，请在电脑核对；不会自动重试。';
+    } finally { this.busy = false; if (this.appeared) { this.load(false); } }
+  }
+  build() {
+    Column({ space: 10 }) {
+      Text('HTTPS 证书准备').fontSize(22).width('100%');
+      Text(this.message()).fontSize(16).width('100%');
+      if (this.record) {
+        Text('证书 SHA-256：' + this.record.request.caSha256).fontSize(12).width('100%');
+        if (this.record.trust.observedAt) { Text('系统观察时间：' + this.record.trust.observedAt).fontSize(12).width('100%'); }
+        Text('只保存公开证书，不包含私钥；系统确认和应用 HTTPS 检查分别记录。').fontSize(14).width('100%');
+        Text(this.actionMessage()).fontSize(14).width('100%');
+        Row({ space: 8 }) {
+          Button('保存证书文件').enabled(this.canAct()).onClick(() => { this.operate('export'); });
+          Button('打开系统安装页').enabled(this.canAct() && this.hasFile()).onClick(() => { this.operate('manager'); });
+        }.width('100%');
+        Button('刷新系统证书状态').enabled(!this.busy).onClick(() => { this.refresh(); });
+      }
+      if (this.localError) { Text(this.localError).fontColor('#A32121').fontSize(14).width('100%'); }
+    }.alignItems(HorizontalAlign.Start).width('100%');
+  }
+}

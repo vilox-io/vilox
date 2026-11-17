@@ -33,6 +33,64 @@ struct CaptureSystemConsent: Codable {
   var `requestId`: String?
   var `state`: String
 }
+struct HarmonyCertificateMaterial: Codable {
+  var `operationId`: String
+  var `deviceId`: String
+  var `preparationId`: String
+  var `networkSessionId`: String
+  var `caDer`: String
+  var `caSha256`: String
+}
+struct HarmonyCertificateOperation: Codable {
+  var `operationId`: String
+  var `currentOperationId`: String
+  var `record`: HarmonyCertificateRecord
+}
+struct HarmonyCertificateRecord: Codable {
+  var `version`: Int64
+  var `request`: HarmonyCertificateMaterial
+  var `material`: HarmonyCertificateValidation
+  var `trust`: HarmonyCertificateTrust
+  var `lastCompleteTrust`: HarmonyCertificateTrust?
+  var `querySequence`: Int64
+  var `actions`: [HarmonyCertificateUIAction]
+  var `updatedAt`: String
+}
+struct HarmonyCertificateTrust: Codable {
+  var `state`: String
+  var `scope`: String
+  var `observedAt`: String
+  var `matches`: [HarmonyCertificateTrustMatch]
+  var `sdkCode`: Int64?
+  var `error`: String?
+}
+struct HarmonyCertificateTrustMatch: Codable {
+  var `uri`: String
+  var `enabled`: Bool
+  var `systemCaDer`: String
+  var `derSha256`: String
+  var `fingerprintSha256`: String
+  var `subjectName`: String
+}
+struct HarmonyCertificateUIAction: Codable {
+  var `actionId`: String
+  var `kind`: String
+  var `stage`: String
+  var `state`: String
+  var `admittedAt`: String
+  var `observedAt`: String?
+  var `uri`: String?
+  var `fileSha256`: String?
+  var `sdkCode`: Int64?
+  var `error`: String?
+}
+struct HarmonyCertificateValidation: Codable {
+  var `derBytes`: Int64
+  var `selfSignedCA`: Bool
+  var `checkedAt`: String
+  var `notBefore`: String
+  var `notAfter`: String
+}
 struct IOSAgentControlBinding: Codable {
   var `controlPreparationId`: String
   var `deviceId`: String
@@ -413,6 +471,27 @@ struct NativeExecutionStatus: Codable {
   var `sessionId`: String
   var `state`: String
   var `activeRequestId`: String?
+}
+struct NativeHarmonyCertificateMaterialRequest: Codable {
+  var `protocolVersion`: String
+  var `deviceId`: String
+  var `preparationId`: String
+  var `sessionId`: String
+  var `caMaterial`: HarmonyCertificateMaterial
+}
+struct NativeHarmonyCertificateReadRequest: Codable {
+  var `protocolVersion`: String
+  var `deviceId`: String
+  var `preparationId`: String
+  var `sessionId`: String
+  var `operationId`: String
+}
+struct NativeHarmonyCertificateResult: Codable {
+  var `protocolVersion`: String
+  var `deviceId`: String
+  var `preparationId`: String
+  var `sessionId`: String
+  var `caMaterial`: HarmonyCertificateOperation
 }
 struct NativeHello: Codable {
   var `protocolVersion`: String

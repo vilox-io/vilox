@@ -516,7 +516,7 @@ func (n *Netplane) hostCaptureAttemptAdmission(ctx context.Context, workspace st
 	}
 	live := l.current
 	source := captureIngressSource{Owner: contracts.NativeNetworkCaptureOwner{NetworkSessionID: r.SessionID, DeviceID: r.DeviceID, CaptureID: r.ID, Generation: r.Configuration.Generation}, PlanHash: r.ID}
-	err := n.hostCaptureRequestAdmissionLocked(l, source)
+	err := n.hostCaptureActiveRequestAdmissionLocked(l, source)
 	n.mu.Unlock()
 	if err != nil {
 		return err
@@ -1009,6 +1009,7 @@ func (n *Netplane) closeHostCaptureSessionCapture(ctx context.Context, workspace
 	if err != nil || r.State == "closed" {
 		return err
 	}
+	n.revokeHostCaptureAddServing(r.ID)
 	if r.Pending == "add" && r.OperationRequest != nil && r.OperationRequest.Bootstrap {
 		operation, request := r.ConfigureOperation, r.OperationRequest
 		if operation == nil || operation.Action != "add" || request.Action != "add" || operation.ID != request.OperationID || operation.ID != r.SourceOperationID || operation.SessionID != r.SessionID || operation.CaptureID != r.ID || operation.Generation != r.Configuration.Generation || operation.Registry != r.Registry || request.Registry != r.Registry || operation.ConfigurationHash != captureHash(*request) {
@@ -1255,7 +1256,7 @@ func (n *Netplane) restoreHostCaptureManual(ctx context.Context, s Session) (Ses
 		// Admission checks the actual entry lease and endpoint, not the rule head.
 		source := captureIngressSource{Owner: contracts.NativeNetworkCaptureOwner{NetworkSessionID: s.SessionID, DeviceID: s.DeviceID, CaptureID: r.ID, Generation: r.Configuration.Generation}, PlanHash: r.ID, Manual: true}
 		n.mu.Lock()
-		err = n.hostCaptureRequestAdmissionLocked(n.listeners[s.SessionID], source)
+		err = n.hostCaptureActiveRequestAdmissionLocked(n.listeners[s.SessionID], source)
 		n.mu.Unlock()
 		if err != nil {
 			return s, err

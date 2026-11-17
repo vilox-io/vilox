@@ -11264,6 +11264,296 @@
       ],
       "additionalProperties": false
     },
+    "HarmonyCertificateMaterial": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "preparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "networkSessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "caDer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12000
+        },
+        "caSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "operationId",
+        "deviceId",
+        "preparationId",
+        "networkSessionId",
+        "caDer",
+        "caSha256"
+      ],
+      "additionalProperties": false
+    },
+    "HarmonyCertificateOperation": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "currentOperationId": {
+          "type": "string"
+        },
+        "record": {
+          "$ref": "#/$defs/HarmonyCertificateRecord"
+        }
+      },
+      "required": [
+        "operationId",
+        "currentOperationId",
+        "record"
+      ],
+      "additionalProperties": false
+    },
+    "HarmonyCertificateRecord": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "request": {
+          "$ref": "#/$defs/HarmonyCertificateMaterial"
+        },
+        "material": {
+          "$ref": "#/$defs/HarmonyCertificateValidation"
+        },
+        "trust": {
+          "$ref": "#/$defs/HarmonyCertificateTrust"
+        },
+        "lastCompleteTrust": {
+          "$ref": "#/$defs/HarmonyCertificateTrust",
+          "x-preserve-presence": true
+        },
+        "querySequence": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HarmonyCertificateUIAction"
+          }
+        },
+        "updatedAt": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "version",
+        "request",
+        "material",
+        "trust",
+        "querySequence",
+        "actions",
+        "updatedAt"
+      ],
+      "additionalProperties": false
+    },
+    "HarmonyCertificateTrust": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "not_queried",
+            "absent",
+            "enabled",
+            "disabled",
+            "unsupported",
+            "permission_denied",
+            "unknown"
+          ]
+        },
+        "scope": {
+          "type": "string",
+          "const": "current_user"
+        },
+        "observedAt": {
+          "type": "string"
+        },
+        "matches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HarmonyCertificateTrustMatch"
+          }
+        },
+        "sdkCode": {
+          "type": "integer",
+          "x-preserve-presence": true
+        },
+        "error": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "state",
+        "scope",
+        "observedAt",
+        "matches"
+      ],
+      "additionalProperties": false
+    },
+    "HarmonyCertificateTrustMatch": {
+      "type": "object",
+      "properties": {
+        "uri": {
+          "type": "string",
+          "minLength": 1
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "systemCaDer": {
+          "type": "string",
+          "minLength": 1
+        },
+        "derSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "fingerprintSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "subjectName": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "uri",
+        "enabled",
+        "systemCaDer",
+        "derSha256",
+        "fingerprintSha256",
+        "subjectName"
+      ],
+      "additionalProperties": false
+    },
+    "HarmonyCertificateUIAction": {
+      "type": "object",
+      "properties": {
+        "actionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "export",
+            "manager"
+          ]
+        },
+        "stage": {
+          "type": "string",
+          "enum": [
+            "file_dialog",
+            "file_write",
+            "manager_page"
+          ]
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "dispatched",
+            "saved",
+            "opened",
+            "cancelled",
+            "unsupported",
+            "permission_denied",
+            "blocked",
+            "unknown"
+          ]
+        },
+        "admittedAt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "observedAt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "uri": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fileSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "sdkCode": {
+          "type": "integer",
+          "x-preserve-presence": true
+        },
+        "error": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "actionId",
+        "kind",
+        "stage",
+        "state",
+        "admittedAt"
+      ],
+      "additionalProperties": false
+    },
+    "HarmonyCertificateValidation": {
+      "type": "object",
+      "properties": {
+        "derBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8196
+        },
+        "selfSignedCA": {
+          "type": "boolean",
+          "const": true
+        },
+        "checkedAt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "notBefore": {
+          "type": "string",
+          "minLength": 1
+        },
+        "notAfter": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "derBytes",
+        "selfSignedCA",
+        "checkedAt",
+        "notBefore",
+        "notAfter"
+      ],
+      "additionalProperties": false
+    },
     "Hold": {
       "type": "object",
       "properties": {
@@ -16530,6 +16820,103 @@
       ],
       "additionalProperties": false
     },
+    "NativeHarmonyCertificateMaterialRequest": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "preparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "caMaterial": {
+          "$ref": "#/$defs/HarmonyCertificateMaterial"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "deviceId",
+        "preparationId",
+        "sessionId",
+        "caMaterial"
+      ],
+      "additionalProperties": false
+    },
+    "NativeHarmonyCertificateReadRequest": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "preparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operationId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "deviceId",
+        "preparationId",
+        "sessionId",
+        "operationId"
+      ],
+      "additionalProperties": false
+    },
+    "NativeHarmonyCertificateResult": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "string",
+          "const": "2.0.0"
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "preparationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "caMaterial": {
+          "$ref": "#/$defs/HarmonyCertificateOperation"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "deviceId",
+        "preparationId",
+        "sessionId",
+        "caMaterial"
+      ],
+      "additionalProperties": false
+    },
     "NativeHello": {
       "type": "object",
       "properties": {
@@ -21473,6 +21860,10 @@
             "ios",
             "harmony"
           ]
+        },
+        "caMaterial": {
+          "$ref": "#/$defs/HarmonyCertificateOperation",
+          "x-preserve-presence": true
         }
       },
       "required": [

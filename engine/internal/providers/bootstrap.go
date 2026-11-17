@@ -26,12 +26,13 @@ func (e *PrepareError) Error() string { return e.Code }
 func (e *PrepareError) Unwrap() error { return e.Cause }
 
 type NativeBootstrap struct {
-	DeviceID      string   `json:"deviceId"`
-	PreparationID string   `json:"preparationId"`
-	Port          int      `json:"port"`
-	ListenHost    string   `json:"listenHost"`
-	AllowedApps   []string `json:"allowedApps"`
-	CommandScript string   `json:"commandScript,omitempty"`
+	HarmonyCASHA256 *string  `json:"harmonyCaSha256,omitempty"`
+	DeviceID        string   `json:"deviceId"`
+	PreparationID   string   `json:"preparationId"`
+	Port            int      `json:"port"`
+	ListenHost      string   `json:"listenHost"`
+	AllowedApps     []string `json:"allowedApps"`
+	CommandScript   string   `json:"commandScript,omitempty"`
 }
 
 func randomID() string {

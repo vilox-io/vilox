@@ -145,7 +145,7 @@ func output(_ value: Any) {
 }
 
 // Private host/provider protocol. Registry identity is independent of any entry.
-let captureCheckpointContract = "mac_app_proxy_source_prefix_v1"
+let captureCheckpointContract = "mac_app_proxy_source_prefix_v2"
 
 struct CaptureCheckpointBudgets: Codable {
     let heldBytes: UInt64

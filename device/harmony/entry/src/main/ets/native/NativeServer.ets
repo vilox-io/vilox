@@ -1,3 +1,4 @@
+import { NativeHarmonyCertificateMaterialRequest, NativeHarmonyCertificateReadRequest } from '../protocol/Generated';
 import socket from '@ohos.net.socket';
 import util from '@ohos.util';
 import systemDateTime from '@ohos.systemDateTime';
@@ -19,7 +20,7 @@ enum RequestStage { Handle = 'HANDLE', Send = 'RESPONSE_SEND', Dispose = 'PREPAR
 function requestMethod(path: string): string {
   if (path.startsWith('/v2/network-capture/')) {
     const method = path.substring('/v2/network-capture/'.length);
-    return ['routing', 'prepare', 'consent', 'start', 'stop', 'status', 'events', 'fence', 'retire-source'].includes(method) ?
+    return ['certificate-material', 'certificate-read', 'certificate-query', 'routing', 'prepare', 'consent', 'start', 'stop', 'status', 'events', 'fence', 'retire-source'].includes(method) ?
       'network-capture/' + method : 'unknown';
   }
   switch (path) {
@@ -261,6 +262,14 @@ export class NativeServer {
     });
   }
   private async handle(path: string, body: string, current?: () => void, captureLifetime?: CaptureStatusLifetime): Promise<Object> {
+    if (path === '/v2/network-capture/certificate-material' || path === '/v2/network-capture/certificate-read' || path === '/v2/network-capture/certificate-query') {
+      const material = path.endsWith('/certificate-material');
+      const request = JSON.parse(body) as NativeHarmonyCertificateMaterialRequest | NativeHarmonyCertificateReadRequest;
+      this.validator.validate(material ? 'NativeHarmonyCertificateMaterialRequest' : 'NativeHarmonyCertificateReadRequest', request);
+      const result = await this.runtime.certificate(material ? 'material' : path.endsWith('/certificate-query') ? 'query' : 'read', request);
+      this.validator.validate('NativeHarmonyCertificateResult', result);
+      return result;
+    }
     if (path === '/v2/preparation/dispose') {
       const dispose = JSON.parse(body) as NativePreparationDisposeRequest;
       this.validator.validate('NativePreparationDisposeRequest', dispose);
