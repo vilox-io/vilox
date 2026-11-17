@@ -8,15 +8,15 @@
 
 in_progress
 
-G59已安装并本地提交；原三例全undet HTTP2 frontier，当前只读原cut完整链分析，不重复跑/不启动G60，整体未完成
+G62已安装并定向实测；导航修正已验证，抓包仍有两个原源证明缺口，整体未完成
 
-源码接续基线：分支 main，快照 a715849019c9dd1f383a12fb40351d9368a509c4；main a715849019c9dd1f383a12fb40351d9368a509c4。更新时间 2026-11-17T06:11:42.577243+00:00。当前G59已父审正式安装启动：build77ac3a748426407890f76011a65b9433/source3946e675aaebb1ce916c8785c6fc205a77d57bb2bea34d63f3d08f5c8d8f22b3（2363files）/runtime_34365e752b1372e959d584afeac68c5c，PID53006，payload install_89ade27a3c88c27d5e6102f93c1542ee；Mac18同组件enabled/noapproval，APK108仅交付未更新Vivo。本地源码提交072ae2971e4ca04813507b7f8a8abe639ecd1137。
+源码接续基线：分支 main，快照 d146a8be0b67db366b79e7457286596e2736ef0b；main d146a8be0b67db366b79e7457286596e2736ef0b。更新时间 2026-11-17T07:13:09.219854+00:00。G62已通过正式产品安装启动，修复源码提交d146a8b；Mac抓包扩展5000.0.19已激活。构建、安装和当前定向实测分别见latestInstalledCandidate及g62CurrentProgress，不以旧版本通过代替当前验收。
 
 设计修订沿用现有 v2 工程；下列任务是收口与验收，不是新开一个 v3 产品。
 
 ### 当前边界
 
-- G59已父审并正常stop/install/start，本地提交072ae2971e4ca04813507b7f8a8abe639ecd1137；安装身份见当前收据。原三例合并run_8e7b1630128ca193f0c963b56b169d07已sealed，3项全undetermined/HTTP2_UNSTARTED_PREFIX_NOT_OWNED，各3checks pass/34not_run，6settled_ok，18requiredcleanup closed/netclose true/evidenceIssues=[]。旧TERMINAL_WIRE代码本次未见不代表业务通过。当前maintenance与g40对同原cut完整链路只读分析，暂不重复跑，未启动G60。iPhone当前枚举presence absent、profiles齐备非missing；Vivo/Harmony的G58结果仅作历史，不计G59验收。目标App已确认fail可算验收已执行/发现App缺陷，不要求修B站源码或把fail改pass；底座undet与未执行仍pending，whole/fullsix/full70/finalfull保持false。
+- G62修复已父审、本地提交d146a8b、生产构建并正常安装启动；Mac扩展5000.0.19已正式activate成功。原iOS三例全undetermined：2项开屏等待超时、1项TERMINAL_WIRE_UNCONFIRMED；4输入settled_ok、15必需cleanup closed、netclose true。导航已改为实际skip一次，原单例补跑成功进入搜索页、3输入settled_ok、5必需cleanup closed/netclose true，随后LIVE_INPUT_OWNER_MISSING，尚未业务通过。新retired proof已真实生成，但另有握手未完成EOF及未核清owner路径在定位。Android59交叉诊断6检查pass/2视觉not_run，目标59仍未建立，不回填原70。vivo B站限制已解除；原安装仍无成功回执，未重发。整体/六端/原70/最终全量均未完成。
 
 ### 当前 Lab 迁移验收
 
@@ -69,9 +69,9 @@ G41当前为定向验收，详见g41CurrentProgress；下表保留此前迁移�
 
 工作流复核记录：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)。
 
-G61已父审、本地提交a715849、生产构建并正常安装启动。Studio首轮磁盘空间失败，原失败保留，临时staging自动清理后仅重做Studio成功。iOS原3条全undetermined：2个LIVE_INPUT_OWNER_MISSING、1个NATIVE_RESERVED_SOURCE_UNRESOLVED；6输入settled_ok、18必需cleanup closed、network.close=true。Android模拟器原3项已completed但全undetermined：51检查pass/4视觉unverified，30输入settled_ok、21必需cleanup closed/netclose true；Vivo安装原提交仍unconfirmed，未重发。
+G62修复已父审、本地提交d146a8b、生产构建并正常安装启动；Mac扩展5000.0.19已正式activate成功。原iOS三例全undetermined：2项开屏等待超时、1项TERMINAL_WIRE_UNCONFIRMED；4输入settled_ok、15必需cleanup closed、netclose true。导航已改为实际skip一次，原单例补跑成功进入搜索页、3输入settled_ok、5必需cleanup closed/netclose true，随后LIVE_INPUT_OWNER_MISSING，尚未业务通过。新retired proof已真实生成，但另有握手未完成EOF及未核清owner路径在定位。Android59交叉诊断6检查pass/2视觉not_run，目标59仍未建立，不回填原70。vivo B站限制已解除；原安装仍无成功回执，未重发。整体/六端/原70/最终全量均未完成。
 
-当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G61-current-signed/runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G61-current-signed/runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G61-current-signed/studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G61-current-signed/studio/build-receipt.json)。
+当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G62-current-signed/runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G62-current-signed/runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G62-current-signed/studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G62-current-signed/studio/build-receipt.json)。
 
 既有固定性能样本及归因父审保留原构建，本轮未重复性能轮次；功能回归不证明整套提速。迁移和App条件目标修复未降低正确性断言。
 
@@ -102,7 +102,7 @@ G59原三例18requiredcleanup及network全部closed，原case仍3undet，不以�
 
 ## 执行顺序
 
-g40/maintenance核对全部owner-retirement/reserved终态后形成一起修复方案；fixture线程核对Android三条当前像素/输入与截图时机。无重跑/新安装。
+先合并核清本轮握手EOF与缺owner两种原源，再处理所属层；原未知保留，不重复全量。
 
 | 批次 | 任务 | 出口条件 |
 |---|---|---|
