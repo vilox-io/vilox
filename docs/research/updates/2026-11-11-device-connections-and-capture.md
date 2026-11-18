@@ -10,7 +10,9 @@ iPhone 新路径已有 Agent App、内嵌 PacketTunnel、独立 XCTest 控制组
 
 同一 NetworkSession 保留首次配置 baseline 和独立配置 lease，各用例使用独立 owner、token、完整计划及真实停止证明；同一批准策略内不反复要求系统添加 VPN。每条用例停止后可保留 inactive 配置，整轮结束再用独立恢复请求归还原配置，不能把单条 Stop 或电脑 socket 已关写成配置已恢复。计划同时约束电脑身份、公钥指纹、设备源、CA 指纹、MTU、DNS 和实际连接范围。公共证书材料入口不具备 VPN 流量源身份。
 
-当前安装版的 Android、iOS、Harmony 三个模拟器已分别通过 Lab 网络组 8/8，共 168 项检查。iOS 按 Lab App 捕获，Harmony 按选定 VM 捕获，三端抓包和夹具路由均已关闭。此结果不代表真机，也不代表原 B 站全量业务。前期 Mock 切换故障及旧 iPhone 代理事务保留原结论；安装和运行证据统一见[落实清单](../../requirements.json)。
+已交付版本曾在 Android、iOS、Harmony 三个模拟器分别通过 Lab 网络组 8/8，共 168 项检查。iOS 按 Lab App 捕获，Harmony 按选定 VM 捕获，三端抓包和夹具路由均已关闭。此结果不代表其他安装版本、真机或目标业务 App 的 HTTPS 信任。前期 Mock 切换故障及旧 iPhone 代理事务保留原结论；安装和运行证据统一见[落实清单](../../requirements.json)。
+
+鸿蒙模拟器的 B 站原生搜索实测再次验证了这条边界：抓包已取得 VM 来源，Agent 读回失败会话所用的同一 CA 已在当前用户证书库启用，但受测客户端仍在下游 TLS 握手拒绝该 CA。`grpc.biliapi.net` 和 `app.bilibili.com` 均有同类拒绝，未解密出 SearchAll。当前证据不能区分网络栈的信任库策略和其他证书限制，也不能证明卡片渲染有问题。先用目标包实际请求验证信任，再运行共享 Mock 业务组；不要求重复安装证书或绕开 App 校验。
 
 以下选型段落保留研究时序和原始失败，涉及“候选”“重新选型”“工具栏代理”的描述已被本节当前路线取代，不作为用户操作指南或当前验收结论。
 
