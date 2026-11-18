@@ -3115,7 +3115,7 @@
   },
   "currentAcceptance": {
     "state": "simulator_targeted_native_terminal_followup",
-    "updatedAt": "2026-11-17T20:44:42.113162+00:00",
+    "updatedAt": "2026-11-18T00:19:41Z",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,
     "currentNonphysicalDeliveryAccepted": false,
@@ -3244,23 +3244,25 @@
       }
     },
     "auditRoot": ".checks/lab-closeout",
-    "acceptanceScope": "鸿蒙模拟器此前 Lab HTTPS/Mock 和账号网络定向 3/3；Android 此前补跑 B 站 19 格通过，仍有卡片状态、描述和相邻卡渲染需要证据。iOS 本次原搜索定向验证前置读取，第一段完整录制及回放后第二段开始失败；15 检查通过、22 未执行，5 输入已结算、5 项资源已关闭。旧第三段失败记录仍保留。六端最终回归、无线和原 70 格尚未验完；本轮未操作真机。",
-    "wholeProductClaimBoundary": "历史页移到暂停前后的实际初段通过独立于整套验收。第二段开始时原请求读 EOF、2217 字节原生发送及 finalMessage 均完成；随后本地代理连接报告 Network is down 并撤销 1 笔响应写入。请求前缀和响应关闭须各有原始证明；之前第三段的 108 个未送达字节仍是不完整。全量模拟器回归、真机与无线、B 站原 70 格仍待完成。",
+    "acceptanceScope": "鸿蒙模拟器此前 Lab HTTPS/Mock 和账号网络定向 3/3；Android 此前补跑 B 站 19 格通过，仍有卡片状态、描述和相邻卡渲染需要证据。iOS 当前安装包原搜索用例第一段录制、Mock 和封存通过，第二段提交前主机连接复核失败：15 检查通过、22 未执行、5 输入结算、8 项必需资源关闭。旧第三段失败记录保留。",
+    "wholeProductClaimBoundary": "本次第二段已有切点证明，但校验时部分主机 TLS/H2 连接已退出，仍需核对同一连接的终止、字节及解析事实。上次的 EOF 后响应写入失败未确认重现，之前第三段的 108 个未送达字节仍为不完整。本轮没有操作真机；最终模拟器回归、真机、无线和 B 站原 70 格尚未完成。",
     "latestInstalledCandidate": {
-      "runtimeId": "runtime_b8be88b20c48f135079030cad8f82b62",
-      "pid": 26648,
-      "payloadId": "install_7a24061b29c99f21144f7bd21caf6610",
+      "runtimeId": "runtime_8e5bdb06bdbaeabd722dc307efe0c216",
+      "pid": 49212,
+      "payloadId": "install_3818ecf0bb863feb9021e2ccc4ed5ab6",
       "phase": "ready",
-      "startedAt": "2026-11-17T23:54:37.297714Z",
+      "startedAt": "2026-11-18T00:09:28.758509Z",
       "protocolVersion": "2.0.0",
       "schemaHash": "c64fd796c1ad79227afc742bf28fa0bbf7a6e1e37b506be2fc43a5e66951d6f6",
-      "buildId": "6b37ca6dc3e74bf883757342a6ecb520",
-      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-recording-preflight-build/ready-runtime.json",
-      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-recording-preflight-runtime/build-receipt.json",
+      "buildId": "a85288632c8249f88653314439a23d84",
+      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-request-prefix-terminal-build/ready-runtime.json",
+      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-request-prefix-terminal-runtime/build-receipt.json",
       "studio": {
-        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-recording-preflight-studio/build-receipt.json"
+        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-request-prefix-terminal-studio/build-receipt.json",
+        "activeExtensionVersion": "5000.0.23",
+        "extensionOSStatus": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-request-prefix-terminal-build/capture-extension-os-status.txt"
       },
-      "boundary": "当前 Engine 与 Studio 已正式安装，复用 Mac 抓包扩展 5000.0.22。iOS 实测将已提交的历史页放到 native hold 之前，第一段录制开始和停止均顺利释放。第二段开始因本地代理连接错误和一笔未完成响应写入使持有失效；抓包和设备占用实际已关闭。"
+      "boundary": "正式安装当前 Engine、CLI 和 Studio；系统实际启用随包交付的抓包扩展 5000.0.23。没有触碰真机。iOS 原用例第二段冻结原生来源并建立主机切点后，提交前主机连接复核仍失败，未接受该用例。"
     },
     "runtimeFactsReadFromSavedReceiptsOnly": true,
     "workflowAcceptance": {
@@ -15782,6 +15784,27 @@
         "observation": "原输入和短、长标题派生均有主卡和主动作画面，但均未证实 desc 槽位；原输入确有 desc、quality_infos 为空且无 watched_show，live_status=1 不等于 watched_show。",
         "sourceFinding": "KNTR 919cd771c82 的 AdSearchSideCoverBottomInfo 调用 AdSearch96QualityOrDesc：只有 watched_show 存在才跳过描述和质量；无质量时取非空 desc。这是对应 Compose 分支的源码事实。",
         "missing": "当前模拟器 B 站安装无可验证的包来源；需先证明实际包与上述代码及渲染分支的关系，再归因。原图仍非当前正向基准，不重判已有结果。"
+      },
+      "recordingRequestPrefixTerminalRuntime": {
+        "installedBuild": "a85288632c8249f88653314439a23d84",
+        "iosRun": "run_3b32684c4fcb5c18b7c4b6dab108e02f",
+        "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-request-prefix-terminal-ios-original-one/sealed-report.json",
+        "runtimeReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-request-prefix-terminal-ios-original-one/parent-request-prefix-terminal-runtime-review.json",
+        "checks": {
+          "not_run": 22,
+          "pass": 15
+        },
+        "nativeSettlements": {
+          "settled_ok": 5
+        },
+        "requiredCleanup": {
+          "closed": 8
+        },
+        "evidenceIssues": 0,
+        "captureClosed": true,
+        "deviceHoldReleased": true,
+        "verified": "第一段录制开始、停止、Mock 响应交付及封存读回通过。第二段完成 591 个来源的切点准备并写出前缀证明；没有再次报 CHECKPOINT_SOURCE_TERMINAL。",
+        "remaining": "第二段在提交前 input_revalidation 返回 RECORDING_INPUT_SOURCE_NOT_LIVE。5 个仍列作 live 的 TLS/H2 来源在复核附近退出；这些来源在原切点的读、发送与主机字节一致，已退出的主机原收据也对应同一 wire。原运行没有记录首个失败来源，仍需独立核对原生切点、TLS 解析和发布归属；此次未证明上一轮 typed close 典型故障实际触发，不接受第二或第三段。"
       }
     },
     "latestPreparedReplacement": {

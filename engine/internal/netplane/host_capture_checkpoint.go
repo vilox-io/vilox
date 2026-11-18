@@ -457,11 +457,12 @@ func (s hostCaptureCheckpointSource) emptyInputPrefix() bool {
 	return s.unissuedInputPrefix() || s.pendingFirstReadPrefix()
 }
 
-// A roster source may retire naturally after its marker, including while the
-// roster settles. This preserves its exact prefix only; the host parser and
-// publication proof remain separate.
-func (s hostCaptureCheckpointSource) naturalTerminal(t *hostCaptureTCPTerminal) bool {
-	return t != nil && t.ConnectionID == s.ConnectionID && t.Selected == s.Selected && t.Connected == s.Connected &&
+// A completed request side can preserve the cut even if its response did not
+// finish. This matches only the input bytes; it does not establish delivery to
+// the host parser, request publication or response success.
+func (s hostCaptureCheckpointSource) matchesTerminalRequestPrefix(t *hostCaptureTCPTerminal) bool {
+	return t != nil && s.InputPrefixState == "carrier" && s.HostAssociation == "connected" &&
+		t.ConnectionID == s.ConnectionID && t.Selected == s.Selected && t.Connected == s.Connected &&
 		t.CallbacksJoined && !t.LostEvents && t.RequestStreamTerminal == hostCaptureTCPRequestEOF && t.ClientTerminalSend == hostCaptureTCPTerminalSendCompleted &&
 		t.ClientReadErrorDomain == "" && t.ClientReadErrorCode == 0 && t.ClientTerminalSendErrorDomain == "" && t.ClientTerminalSendErrorCode == 0 &&
 		t.ClientReadBytes >= 0 && uint64(t.ClientReadBytes) == s.ObservedOffset && t.ClientObservedSHA256 == s.ObservedSHA256 &&
@@ -481,10 +482,10 @@ func sameHostCaptureCheckpointStatus(a, b iossimcapture.CheckpointStatus) bool {
 	return a == b
 }
 
-func (n *Netplane) hostCaptureCheckpointNaturalTerminal(ctx context.Context, r hostCaptureReadOwner, binding contracts.Binding, source hostCaptureCheckpointSource) (*hostCaptureTCPTerminal, error) {
+func (n *Netplane) hostCaptureCheckpointRequestTerminal(ctx context.Context, r hostCaptureReadOwner, binding contracts.Binding, source hostCaptureCheckpointSource) (*hostCaptureTCPTerminal, error) {
 	refs := r.SourceCursor.TCPConnections[source.ConnectionID]
 	if refs.Selected != source.Selected || refs.Connected != source.Connected || refs.Closed.EventID == "" || refs.Closed.Sequence <= source.Marker.Sequence {
-		return nil, errors.New("HOST_CAPTURE_CHECKPOINT_NATURAL_TERMINAL_ORDER_CHANGED")
+		return nil, errors.New("HOST_CAPTURE_CHECKPOINT_REQUEST_TERMINAL_ORDER_CHANGED")
 	}
 	selected, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, r, r.SourceCursor.JournalID, refs.Selected)
 	if err != nil {
@@ -502,29 +503,40 @@ func (n *Netplane) hostCaptureCheckpointNaturalTerminal(ctx context.Context, r h
 	if err != nil {
 		return nil, err
 	}
-	if birth.reservation != source.ReservationID || birth.epoch != source.SourceEpoch || birth.ordinal != source.AdmissionOrdinal || closed.Data["error"] != "" || closed.Data["drainReason"] != nil {
-		return nil, errors.New("HOST_CAPTURE_CHECKPOINT_NATURAL_TERMINAL_CHANGED")
+	if birth.reservation != source.ReservationID || birth.epoch != source.SourceEpoch || birth.ordinal != source.AdmissionOrdinal || closed.Data["drainReason"] != nil {
+		return nil, errors.New("HOST_CAPTURE_CHECKPOINT_REQUEST_TERMINAL_CHANGED")
 	}
-	for _, key := range []string{"cancelledReadContinuations", "cancelledWriteContinuations"} {
-		count, err := nativeCheckpointUint(closed, key)
-		if err != nil || count != 0 {
-			return nil, errors.New("HOST_CAPTURE_CHECKPOINT_NATURAL_TERMINAL_CANCELLED")
+	reads, readErr := nativeCheckpointUint(closed, "cancelledReadContinuations")
+	writes, writeErr := nativeCheckpointUint(closed, "cancelledWriteContinuations")
+	closeError, errorPresent := closed.Data["error"].(string)
+	if readErr != nil || writeErr != nil || !errorPresent || reads != 0 || closeError == "" && writes != 0 {
+		return nil, errors.New("HOST_CAPTURE_CHECKPOINT_REQUEST_TERMINAL_CANCELLED")
+	}
+	if closeError != "" {
+		// Only the original carrier/response failure's typed closure can use
+		// this proof. Neither an explanation string nor a locally cancelled
+		// read/write suffices to classify lost traffic as response-only.
+		origin := closed.Data["closeFailureOrigin"]
+		domain, _ := closed.Data["closeErrorDomain"].(string)
+		code, ok := hostCaptureInt64(closed.Data, "closeErrorCode")
+		if origin != "carrier_state" && origin != "carrier_receive" && origin != "app_response_write" || domain == "" || !ok || code == 0 {
+			return nil, errors.New("HOST_CAPTURE_CHECKPOINT_REQUEST_TERMINAL_FAILURE_UNCONFIRMED")
 		}
 	}
 	terminal, err := decodeHostCaptureTCPTerminal(r, *r.SourceCursor, binding, source.ConnectionID, selected, connected, closed)
 	if err != nil {
 		return nil, err
 	}
-	if !source.naturalTerminal(terminal) {
-		return nil, errors.New("HOST_CAPTURE_CHECKPOINT_NATURAL_TERMINAL_PREFIX_CHANGED")
+	if !source.matchesTerminalRequestPrefix(terminal) {
+		return nil, errors.New("HOST_CAPTURE_CHECKPOINT_REQUEST_TERMINAL_PREFIX_CHANGED")
 	}
 	return terminal, nil
 }
 
-func (n *Netplane) verifyHostCaptureCheckpointNaturalTerminal(ctx context.Context, r hostCaptureReadOwner, binding contracts.Binding, receipt hostCaptureCheckpointReceipt, connectionID string, releaseSequence uint64) error {
+func (n *Netplane) verifyHostCaptureCheckpointRequestTerminal(ctx context.Context, r hostCaptureReadOwner, binding contracts.Binding, receipt hostCaptureCheckpointReceipt, connectionID string, releaseSequence uint64) error {
 	for _, source := range receipt.Sources {
 		if source.ConnectionID == connectionID {
-			terminal, err := n.hostCaptureCheckpointNaturalTerminal(ctx, r, binding, source)
+			terminal, err := n.hostCaptureCheckpointRequestTerminal(ctx, r, binding, source)
 			if err != nil {
 				return err
 			}
@@ -1195,7 +1207,7 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 					return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_TERMINAL_RELEASE_CHANGED")
 				}
 				if disposition == "already_terminal" {
-					if err = n.verifyHostCaptureCheckpointNaturalTerminal(ctx, hostCaptureLiveReadOwner(&r), birth, receipt, connectionID, ref.Sequence); err != nil {
+					if err = n.verifyHostCaptureCheckpointRequestTerminal(ctx, hostCaptureLiveReadOwner(&r), birth, receipt, connectionID, ref.Sequence); err != nil {
 						return receipt, err
 					}
 				}

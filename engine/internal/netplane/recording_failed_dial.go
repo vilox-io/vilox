@@ -166,13 +166,13 @@ func (n *Netplane) recordingFailedDial(ctx context.Context, workspace string, bi
 			return nil, nil, nil
 		}
 	} else {
-		// A roster member can finish naturally while settling. Its original
+		// A roster member can finish its request side while settling. Its original
 		// joined terminal must already belong to the verified held cut and
 		// have the same observed and sent prefix. A later close as a result
 		// of release or cancellation cannot supply this terminal proof.
 		status := cut.CurrentStatus.Checkpoint
 		if !recordingCheckpointStatusMatches(cut, status, "held", "") || native.Closed.Sequence <= current.Marker.Sequence ||
-			native.Closed.Sequence > status.JournalThrough || !current.naturalTerminal(native) {
+			native.Closed.Sequence > status.JournalThrough || !current.matchesTerminalRequestPrefix(native) {
 			return nil, nil, nil
 		}
 	}

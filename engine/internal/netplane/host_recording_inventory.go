@@ -199,7 +199,7 @@ func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, 
 			}
 			entry.Current = &source
 			if refs.Closed.EventID != "" {
-				entry.Terminal, err = n.hostCaptureCheckpointNaturalTerminal(ctx, hostCaptureLiveReadOwner(&r), binding, source)
+				entry.Terminal, err = n.hostCaptureCheckpointRequestTerminal(ctx, hostCaptureLiveReadOwner(&r), binding, source)
 				if err != nil {
 					return nil, err
 				}
