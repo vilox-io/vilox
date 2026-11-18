@@ -3119,14 +3119,32 @@
     }
   },
   "currentAcceptance": {
-    "state": "simulator_targeted_native_terminal_followup",
-    "updatedAt": "2026-11-18T12:13:14.476343Z",
+    "state": "simulator_final_lab_batches",
+    "updatedAt": "2026-11-18T18:56:34Z",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,
     "currentNonphysicalDeliveryAccepted": false,
     "currentSimulatorBehaviorConfirmed": false,
     "physicalDevicesAcceptedThisGoal": false,
     "all70BusinessCellsPassed": false,
+    "simulatorLabFinalAcceptance": {
+      "installedBuildId": "9a3258307d684b719f69dff81346ba77",
+      "networkReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/installed-027-lab-final/network-final-review.json",
+      "networkCasesPassed": 24,
+      "networkRequiredChecksPassed": 168,
+      "networkNativeInputsSettledOk": 468,
+      "networkRequiredClosuresConfirmed": 746,
+      "networkSessionsEnded": 3,
+      "networkFixtureRoutesClosed": 4,
+      "coreCasesPerSimulator": 48,
+      "coreState": "running",
+      "coreRunIds": {
+        "android": "run_af4aaf371ee137a4531aaf4d417f8ed5",
+        "ios": "run_0cd970375a882516146486532a78ebf6",
+        "harmony": "run_35185ed128a4804f0fafad43d83df6cc"
+      },
+      "boundary": "当前安装版三模拟器并行，Android/iOS 按 Lab App 捕获，鸿蒙按实际 VM 捕获并从当前夹具自动选择 LAN 原点。网络组已封存；核心 43 条加独立协议 5 条已启动，不把运行中格子记为通过。该组仍不证明 B 站原生搜索、真机或整目标完成。"
+    },
     "previousAcceptedScope": {
       "state": "agreed_nonphysical_local_delivery_accepted",
       "updatedAt": "2026-11-10T15:02:24.092686+00:00",
