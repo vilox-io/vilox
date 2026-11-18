@@ -16856,12 +16856,17 @@
           "boundary": "录制仅可排除有原始发布、且请求元数据明确不匹配的 HTTP/2 重置流；不改变转发，也不把重置当完整请求。新版已构建安装，定向运行未出现此重置，未直接覆盖该修复分支。开始录制在输入复核处仍未完成：data.bilibili.com 的已接收字节保持 6824，HTTP/1 所属后台空读中断从 3 条增至 4 条，录制要求两次中断清单完全相同。原证据 ev_f1100afff3863cea83708b34d6ee5158 和事件 10701609、10701878；没有派发搜索，也没有把旧报错算作通过。"
         },
         "debugOverlayOffFollowup": {
-          "runIds": ["run_431168f97f8209e625fd13a2d1d38ffd", "run_331bdeb31a4ab7636c151d23987d23d4"],
-          "result": "undetermined",
-          "error": "OBSERVATION_WAIT_TIMEOUT",
+          "earlierSearchEntryTimeoutRuns": ["run_431168f97f8209e625fd13a2d1d38ffd", "run_331bdeb31a4ab7636c151d23987d23d4"],
+          "buildId": "87b49212d7de4dcb801c76e838538d64",
+          "runId": "run_5df8686ded0fb4d7d9f448bfb0ed97ba",
+          "result": "pass",
+          "passedChecks": 13,
+          "settledNativeInputs": 4,
+          "closedRequiredResources": 8,
           "captureClosed": true,
-          "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/ios-http1-owned-read-continuation/ios-108-debug-off-warm/sealed-report.json",
-          "boundary": "在有界面的原 iOS 模拟器中关闭 B 站 AD Debug 的本地开关。两次定向回归都在点击首页搜索入口后等待输入框超时，未执行到 Mock 与长标签截图。稍后正式手工观察可读到同一个可编辑输入框，独立条件等待通过；当前失败发生在从首页进入搜索的用例内过程，未证明长标签通过或标记关闭后画面正常。"
+          "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/ios-http1-owned-read-continuation/ios-108-debug-off-current-host/sealed-report.json",
+          "screenshot": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/ios-http1-owned-read-continuation/ios-108-debug-off-current-host/actual-long-tag-debug-off.png",
+          "boundary": "用 Device Hub 打开原 iOS 模拟器并关闭 B 站 AD Debug 本地开关。早先两次在搜索输入框等待超时，原报告保留；随后不抓包的首页进入搜索对照通过。新版正式回归命中 SearchAll Mock，实际截图 ev_2270c34e1e51ae9d233e481a35b3553d 的业务长标签无人为调试图层遮挡，末尾省略号可见。仅通过当前 108 长标签 type=1 用例；未证明之前的入口超时根因或其余 26 条。"
         },
         "ownedHTTP1ReadFollowup": {
           "buildId": "adb86f2cc4be46b5afa1e1d63e336682",
@@ -16883,9 +16888,15 @@
         "passedChecks": 6,
         "settledNativeInputs": 4,
         "sealedCleanupError": "ANDROID_CAPTURE_JOURNAL_UNCONFIRMED",
-        "captureClosedAfterSeal": true,
+        "captureClosedAfterAttemptSeal": true,
         "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-post-recovery-20261118/android-native-card96-warm/sealed-report.json",
-        "boundary": "Android AVD 经授权重启，原设备 ID 保留，原网络会话 net_a01bed21c158fab7d0490e3d974571a4 正式关闭后重新接入。现有 B 站包走旧原生搜索，96 卡实际命中 SearchAll Mock 且四项可见断言通过；报告密封时抓包日记收尾未确认，随后读回网络已结束、抓包已关闭、设备无占用或待结算输入。保留密封报告原判定，不计入 CMP 专项。"
+        "boundary": "Android AVD 经授权重启，原设备 ID 保留，原网络会话 net_a01bed21c158fab7d0490e3d974571a4 正式关闭后重新接入。现有 B 站包走旧原生搜索，96 卡实际命中 SearchAll Mock 且四项可见断言通过；17:11:50Z 用例密封前原始 capture journal 读取报 NATIVE_TRANSPORT_FAILED（ev_b9911b43e0dcf6501bf9d5ff799b8964），17:11:52Z 同一 Stop 请求回执与最终游标 98 已提交。随后读回网络已结束、抓包已关闭、设备无占用或待结算输入。保留用例密封时的原判定，不计入 CMP 专项。"
+      },
+      "androidInventoryAndDebugSeparation": {
+        "buildId": "87b49212d7de4dcb801c76e838538d64",
+        "sourceCommit": "b22a21db",
+        "freshInventory": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-post-recovery-20261118/host-current-simulator-inventory.json",
+        "boundary": "已构建并安装 Studio 和 Engine。正式刷新保留原 Android 模拟器设备 ID，宿主控制台报告 AVD 路径，ADB shell 独立报告调试就绪；没有修改执行器会话准入。旧 AVD 卡死同时影响宿主控制台及 ADB shell，已重启恢复；新版没有人为重现卡死。"
       },
       "harmonySearchEntry": {
         "runId": "run_5d8da87a4fa0c03477ec22de29629604",
