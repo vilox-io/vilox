@@ -3127,6 +3127,15 @@
     "currentSimulatorBehaviorConfirmed": false,
     "physicalDevicesAcceptedThisGoal": false,
     "all70BusinessCellsPassed": false,
+    "simulatorAutomaticServicePortAcceptance": {
+      "installedBuildId": "b6fa86023a494962953b2bfcf4c63389",
+      "sourceCommit": "73ea6b90",
+      "review": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/automatic-service-port-release/targeted-review.json",
+      "casesPassed": 3,
+      "requiredChecksPassed": 12,
+      "fixtureExited": true,
+      "boundary": "Android 和鸿蒙模拟器各在首选设备端口已被占用时拒绝显式冲突、自动使用下一可用端口并通过定向回归；iOS 模拟器验证未改动的直连路由。用例所需资源、夹具路由和 Android 抓包会话均已关闭。195 条全量结果仍属于下列原安装版；本轮未重跑 B 站或真机。"
+    },
     "simulatorLabFinalAcceptance": {
       "installedBuildId": "9a3258307d684b719f69dff81346ba77",
       "networkReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/installed-027-lab-final/network-final-review.json",
