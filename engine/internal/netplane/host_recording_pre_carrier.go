@@ -216,6 +216,49 @@ func (t *hostRecordingPreCarrierTerminal) evidenceRefs() []string {
 	return refs
 }
 
+// A next-epoch gate may already be retired at release, but only before any
+// original input. A current-roster terminal has a different wire proof.
+func (n *Netplane) verifyHostCaptureNextEpochOpenFailure(ctx context.Context, r hostCaptureReadOwner, cut hostCaptureCheckpointReceipt, id string, releaseSequence uint64) error {
+	invalid := errors.New("HOST_CAPTURE_CHECKPOINT_NEXT_EPOCH_TERMINAL_UNCONFIRMED")
+	refs, present := r.SourceCursor.TCPConnections[id]
+	if !present || refs.Selected.EventID == "" || refs.Closed.EventID == "" || refs.Connected.EventID != "" ||
+		refs.Selected.Sequence <= cut.Started.Sequence || refs.Selected.Sequence >= refs.Closed.Sequence || refs.Closed.Sequence >= releaseSequence {
+		return invalid
+	}
+	selected, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, r, r.SourceCursor.JournalID, refs.Selected)
+	if err != nil {
+		return err
+	}
+	closed, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, r, r.SourceCursor.JournalID, refs.Closed)
+	if err != nil {
+		return err
+	}
+	a, startErr := hostRecordingBirth(selected)
+	b, endErr := hostRecordingBirth(closed)
+	if startErr != nil || endErr != nil || !a.matches(b) || a.epoch != cut.NextEpoch || a.ordinal <= cut.MarkerOrdinal ||
+		selected.Data["event"] != "flow_selected" || selected.Data["connectionID"] != id || closed.Data["event"] != "flow_closed" || closed.Data["connectionID"] != id ||
+		closed.Data["preCarrierTerminalContract"] != hostRecordingPreCarrierContract || closed.Data["preCarrierTerminalKind"] != "open_failed_before_carrier" ||
+		closed.Data["nativeOpenState"] != "open_failed" || closed.Data["callbacksJoined"] != true || closed.Data["carrierCreated"] != false ||
+		closed.Data["drainReason"] != nil || closed.Data["requestStreamTerminal"] != "unfinished" || closed.Data["clientTerminalSend"] != "not_started" ||
+		closed.Data["firstReadID"] != "" || closed.Data["clientReadErrorDomain"] != "" || closed.Data["clientTerminalSendErrorDomain"] != "" {
+		return invalid
+	}
+	domain, domainErr := nativeCheckpointString(closed, "nativeOpenErrorDomain")
+	if _, ok := hostCaptureInt64(closed.Data, "nativeOpenErrorCode"); !ok || domainErr != nil || domain == "" {
+		return invalid
+	}
+	for _, key := range []string{"clientReadBytes", "clientWrittenBytes", "clientSendCompletedBytes", "cancelledReadContinuations", "cancelledWriteContinuations", "clientReadIssuedCount", "clientReadObservedCount", "clientReadErrorCode", "clientTerminalSendErrorCode"} {
+		if v, err := nativeCheckpointUint(closed, key); err != nil || v != 0 {
+			return invalid
+		}
+	}
+	empty := digest.Hash(nil)
+	if closed.Data["clientObservedSha256"] != empty || closed.Data["clientSendCompletedSha256"] != empty {
+		return invalid
+	}
+	return nil
+}
+
 // Reprove the outstanding first-read ticket through release. It remains an
 // active source: a next-epoch callback may carry real future application input.
 func (n *Netplane) verifyHostRecordingFirstReadRelease(ctx context.Context, r hostCaptureReadOwner, cut hostCaptureCheckpointReceipt, source hostCaptureCheckpointSource, release hostCaptureTCPEventRef, event iossimcapture.Event) error {

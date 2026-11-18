@@ -196,7 +196,7 @@ func (n *Netplane) prepareRecordingJoinedSource(ctx context.Context, s Session, 
 		domain.Cut = domain.HeldFailedDial.Cut
 		domain.EvidenceRefs = append(domain.EvidenceRefs, refs...)
 	} else {
-		if err := n.prepareRecordingRetiredHost(ctx, s, binding, producer, &domain, through); err != nil {
+		if err := n.prepareRecordingRetiredHost(ctx, s.WorkspaceID, binding, producer, &domain, through); err != nil {
 			return domain, err
 		}
 		if domain.RetiredHost == nil {
