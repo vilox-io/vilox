@@ -300,6 +300,10 @@ func (n *Netplane) prepareRecordingCurrentSource(ctx context.Context, s Session,
 		if errors.As(err, &scopeFailure) {
 			diagnostic += " " + scopeFailure.Error()
 		}
+		var h2Failure *http2CheckpointError
+		if errors.As(err, &h2Failure) {
+			diagnostic += " " + h2Failure.detail
+		}
 
 		_, httpOwner, _ := owner.liveInputOwners()
 		if httpOwner != nil {
