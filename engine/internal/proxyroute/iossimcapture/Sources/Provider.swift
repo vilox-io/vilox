@@ -62,6 +62,7 @@ private final class SourceCheckpoint {
     var sealSequence: UInt64 = 0
     var failure = ""
     var timer: DispatchSourceTimer?
+    var requestedRelease: (CaptureRegistryRequest, (Data?) -> Void)?
 
     init(_ request: CaptureCheckpointRequest, cutEpoch: UInt64, marker: UInt64, deadline: UInt64, historyThrough: UInt64) {
         self.request = request; self.cutEpoch = cutEpoch; nextEpoch = cutEpoch + 1
@@ -462,12 +463,14 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
                         return
                     }
                     guard checkpoint.releaseState == "held", checkpoint.state == "producer_ready",
+                          checkpoint.requestedRelease == nil,
                           let expected = request.checkpoint!.expected, expected.cutEpoch == checkpoint.cutEpoch,
                           expected.rosterSha256 == checkpoint.rosterSHA256, expected.producerReceiptSha256 == checkpoint.receiptSHA256 else {
                         throw failure("CHECKPOINT_RELEASE_PROOF_CHANGED")
                     }
-                    checkpoint.hostCommitSHA256 = request.checkpoint!.hostCommitReceiptSha256!
-                    releaseCheckpoint(entry, checkpoint)
+                    checkpoint.requestedRelease = (request, completion)
+                    completeCheckpointReleaseIfReady(entry, checkpoint)
+                    return
                 }
                 finish(request, checkpointResult(entry, checkpoint), completion)
                 return
@@ -890,7 +893,12 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
     }
 
     private func evaluateCheckpoint(_ entry: Entry) {
-        guard let checkpoint = entry.checkpoint, checkpoint.releaseState == "held", checkpoint.state == "settling" else { return }
+        guard let checkpoint = entry.checkpoint, checkpoint.releaseState == "held" else { return }
+        if checkpoint.state == "producer_ready" {
+            completeCheckpointReleaseIfReady(entry, checkpoint)
+            return
+        }
+        guard checkpoint.state == "settling" else { return }
         guard entry.journalError.isEmpty else { failCheckpoint(entry, reason: "CHECKPOINT_JOURNAL_UNCONFIRMED"); return }
         guard DispatchTime.now().uptimeNanoseconds < checkpoint.deadline else { failCheckpoint(entry, reason: "CHECKPOINT_DEADLINE_EXCEEDED"); return }
         for (id, source) in checkpoint.sources {
@@ -950,6 +958,17 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
         } catch { failCheckpoint(entry, reason: "CHECKPOINT_SEAL_ENCODING_FAILED") }
     }
 
+    private func completeCheckpointReleaseIfReady(_ entry: Entry, _ checkpoint: SourceCheckpoint) {
+        guard let (request, _) = checkpoint.requestedRelease, checkpoint.releaseState == "held" else { return }
+        guard entry.journalError.isEmpty else { failCheckpoint(entry, reason: "CHECKPOINT_JOURNAL_UNCONFIRMED"); return }
+        guard DispatchTime.now().uptimeNanoseconds < checkpoint.deadline else { failCheckpoint(entry, reason: "CHECKPOINT_DEADLINE_EXCEEDED"); return }
+        // This control operation joins the original relay retirement on the
+        // provider queue. The existing cut deadline still bounds the wait.
+        guard !checkpoint.gatedSources.contains(where: { entry.relays[$0]?.awaitingResponseFailureRetirement == true }) else { return }
+        checkpoint.hostCommitSHA256 = request.checkpoint!.hostCommitReceiptSha256!
+        releaseCheckpoint(entry, checkpoint)
+    }
+
     private func failCheckpoint(_ entry: Entry, reason: String) {
         guard let checkpoint = entry.checkpoint, checkpoint.releaseState == "held" else { return }
         checkpoint.state = "incomplete"; checkpoint.failure = reason; checkpoint.revision += 1
@@ -984,6 +1003,10 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
         record(entry, ["event": "checkpoint_released", "checkpointContract": captureCheckpointContract,
             "checkpointID": checkpoint.request.checkpointID, "checkpoint": checkpoint.facts])
         if !entry.journalError.isEmpty { checkpoint.state = "incomplete"; checkpoint.failure = "CHECKPOINT_RELEASE_EVIDENCE_UNCONFIRMED" }
+        if let (request, completion) = checkpoint.requestedRelease {
+            checkpoint.requestedRelease = nil
+            finish(request, checkpointResult(entry, checkpoint), completion)
+        }
     }
     private func failure(_ code: String) -> NSError { NSError(domain: code, code: 1) }
 }
@@ -1243,6 +1266,8 @@ private final class TCPRelay {
     var hasPendingClientSend: Bool { !activeSendID.isEmpty || !terminalSendID.isEmpty }
     private var checkpointGate: SourceCheckpoint?
     private var checkpointFrontier: NativeSourceFrontier?
+    private var responseWriteFailureAwaitingFinalSend: Error?
+    var awaitingResponseFailureRetirement: Bool { responseWriteFailureAwaitingFinalSend != nil && !retired }
     private struct ClientRead {
         let readID: String
         let issuedEpoch, observationEpoch, observationOrdinal: UInt64
@@ -1302,16 +1327,17 @@ private final class TCPRelay {
     }
 
     var preservesCheckpointPrefix: Bool {
+        guard preservesCheckpointRequestBytes, clientTerminalSend == "completed", !hasPendingClientSend else { return false }
+        return closeError == nil ? cancelledWriteContinuations == 0 : closeFailureOrigin != .other
+    }
+
+    private var preservesCheckpointRequestBytes: Bool {
         guard let checkpoint = checkpointGate, checkpoint.releaseState == "held",
               checkpoint.state == "settling" || checkpoint.state == "producer_ready",
               let frontier = checkpointFrontier, frontier.hostAssociation == "connected", frontier.inputPrefixState == "carrier" else { return false }
-        // A carrier or response-write failure is not a successful transfer.
-        // It can leave the request cut intact only after the original EOF
-        // and final send have joined, with no request bytes left behind.
-        let closeCanPreserveInput = closeError == nil ? cancelledWriteContinuations == 0 : closeFailureOrigin != .other
-        return closeCanPreserveInput && drainReason == nil && requestStreamTerminal == "eof" &&
-            clientTerminalSend == "completed" && clientReadErrorDomain.isEmpty && clientReadErrorCode == 0 &&
-            clientTerminalSendErrorDomain.isEmpty && clientTerminalSendErrorCode == 0 && !hasPendingClientSend &&
+        return drainReason == nil && requestStreamTerminal == "eof" && activeSendID.isEmpty &&
+            clientReadErrorDomain.isEmpty && clientReadErrorCode == 0 &&
+            clientTerminalSendErrorDomain.isEmpty && clientTerminalSendErrorCode == 0 &&
             cancelledReadContinuations == 0 && heldRead == nil && !flowContinuations.values.contains(where: { $0.kind == .read }) &&
             UInt64(readBytes) == frontier.observedOffset && UInt64(clientSendCompletedBytes) == frontier.observedOffset &&
             observedSHA256() == frontier.observedSHA256 && sentSHA256() == frontier.observedSHA256 &&
@@ -1476,6 +1502,11 @@ private final class TCPRelay {
         }
         checkpointGate = nil; checkpointFrontier = nil
         heldRead = nil; pausedReadFirst = nil
+        // This can only still be pending on failure, cancellation or expiry.
+        // Cancel the original carrier normally; do not certify its final send.
+        if let failure = responseWriteFailureAwaitingFinalSend, !finished {
+            closeAfterTransportFailure(failure, origin: .appResponseWrite)
+        }
         if finished { return ["connectionID": connectionID, "disposition": "already_terminal"] }
         if held != nil || paused != nil {
             queue.async {
@@ -1550,6 +1581,10 @@ private final class TCPRelay {
                 } else {
                     self.clientTerminalSend = "completed"
                     self.event(["event": "client_terminal_send_completed", "sendID": sendID, "byteOffset": self.clientSendCompletedBytes])
+                    if let failure = self.responseWriteFailureAwaitingFinalSend {
+                        self.closeAfterTransportFailure(failure, origin: .appResponseWrite)
+                        return
+                    }
                     self.checkpointChanged()
                     self.finishAfterHalfCloses()
                 }
@@ -1734,6 +1769,13 @@ private final class TCPRelay {
     }
     private func closeAfterTransportFailure(_ error: Error, origin: CloseFailureOrigin) {
         guard !finished else { return }
+        if origin == .appResponseWrite, !terminalSendID.isEmpty, preservesCheckpointRequestBytes {
+            // The last request send is already owned by Network.framework.
+            // A failure writing the response must not cancel that send first.
+            // Keep the original failure and retire from the send callback.
+            responseWriteFailureAwaitingFinalSend = error
+            return
+        }
         closeFailureOrigin = origin
         close(error)
     }

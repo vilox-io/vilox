@@ -3244,24 +3244,24 @@
       }
     },
     "auditRoot": ".checks/lab-closeout",
-    "acceptanceScope": "鸿蒙模拟器在上一安装包通过 Lab 录制与 Mock 2 项。iOS 模拟器在当前包验证了原生下一轮打开失败不会使旧切点失效，但原搜索仍被主机 HTTP/2 帧检查阻断。Android 上次预约卡搜索加载通过，播放器未起播状态仍缺证据。",
-    "wholeProductClaimBoundary": "iOS 原搜索仍需处理主机 HTTP/2 帧检查；本轮后续关闭收据不能代替当时的帧状态。旧第三段 108 个未送达字节仍为不完整。最终模拟器回归、真机、无线与原 B 站 70 格尚未完成。",
+    "acceptanceScope": "iOS 模拟器原搜索复跑已走过此前 HTTP/2 检查，后续在新的原生关闭顺序故障停住：14 项通过、1 项未验证、22 项未执行。鸿蒙模拟器上一安装包 Lab 录制与 Mock 2 项已通过；Android 预约卡播放器状态仍缺同次可判定的证据。",
+    "wholeProductClaimBoundary": "iOS 原搜索明确复现原生响应写入失败抢在原请求最终发送回执前关闭。同一原发送随后成功；修复只在原边界和原发送的可证条件下等待并结算，尚未安装验证。此前 HTTP/2 拒绝和实际未送达字节仍留原判；六端最终回归、无线和原 70 项未完成。",
     "latestInstalledCandidate": {
-      "runtimeId": "runtime_fd00ab8ca35a50f4882011dceb33f74d",
-      "pid": 5962,
-      "payloadId": "install_010498b1c3753632e5f0503d097a820b",
+      "runtimeId": "runtime_510344702711827391b74580968a8966",
+      "pid": 38729,
+      "payloadId": "install_259dc85a9398bd05ad2cb4bcc4b3a512",
       "phase": "ready",
-      "startedAt": "2026-11-18T00:47:41.921309Z",
+      "startedAt": "2026-11-18T01:10:37.641842Z",
       "protocolVersion": "2.0.0",
       "schemaHash": "c64fd796c1ad79227afc742bf28fa0bbf7a6e1e37b506be2fc43a5e66951d6f6",
-      "buildId": "a7cd7e341c1f4e989bc359ba69bb1486",
-      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-next-epoch-retirement-build/ready-runtime.json",
-      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-next-epoch-retirement-runtime/build-receipt.json",
+      "buildId": "e090c6c96ccd429c8b03daad21322c13",
+      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-h2-source-diagnostic-build/ready-runtime.json",
+      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-h2-source-diagnostic-runtime-2/build-receipt.json",
       "studio": {
-        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-next-epoch-retirement-studio/build-receipt.json",
+        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-h2-source-diagnostic-studio-2/build-receipt.json",
         "activeExtensionVersion": "5000.0.24"
       },
-      "boundary": "正式安装并读回 .24 扩展已启用。iOS 原搜索定向复现原生下一轮打开失败，原切点保持有效；随后主机子连接 HTTP/2 帧验证阻断。"
+      "boundary": "诊断版 Engine、CLI、Studio 已安装；宿主抓包扩展复用原签名与字节，.24 仍为实际启用版本。当前源内修复的响应写入与请求最终发送排序尚未入包。"
     },
     "runtimeFactsReadFromSavedReceiptsOnly": true,
     "workflowAcceptance": {
@@ -15990,6 +15990,34 @@
         },
         "boundary": "The earlier native failure recurred without invalidating the held cut. The host then cancelled that cut after a CONNECT child frame check failed; no successful recording release or business assertion is claimed.",
         "runtimeReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-next-epoch-retirement-build/targeted-runtime-review.json"
+      },
+      "recordingResponseWriteFinalSendRace": {
+        "installedBuild": "e090c6c96ccd429c8b03daad21322c13",
+        "runId": "run_697a905eb8d92f48e976a468d1e23960",
+        "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-h2-source-diagnostic-ios-original-one/sealed-report.json",
+        "verdict": "undetermined",
+        "checks": {
+          "not_run": 22,
+          "pass": 14,
+          "unverified": 1
+        },
+        "nativeSettlements": {
+          "settled_ok": 5
+        },
+        "requiredCleanup": {
+          "closed": 8
+        },
+        "captureClosed": true,
+        "holdReleased": true,
+        "authorFailure": "CHECKPOINT_SOURCE_TERMINAL",
+        "releaseFailure": {
+          "checkpointState": "incomplete",
+          "failureReason": "CHECKPOINT_SOURCE_TERMINAL",
+          "hostCommitReceiptSha256": "",
+          "releaseState": "released"
+        },
+        "actualRace": "Original next-epoch EOF on a held roster source issued a zero-byte final send. An App-facing response write failure invalidated the cut before that original send completed, even though its own callback then joined successfully at the exact same offset. Not the prior next-epoch open-failure case.",
+        "runtimeReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-h2-source-diagnostic-build/targeted-runtime-review.json"
       }
     },
     "latestPreparedReplacement": {
