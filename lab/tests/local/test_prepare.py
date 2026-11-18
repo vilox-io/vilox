@@ -69,7 +69,7 @@ class Fixture:
                     if result is None:
                         error = 'NOT_FOUND'
                 elif method == 'device.route.create':
-                    endpoint = params['hostOrigin'] if params['kind'] == 'direct' else f"http://127.0.0.1:{params['devicePort']}"
+                    endpoint = params['hostOrigin'] if params['kind'] == 'direct' else f"http://127.0.0.1:{params.get('devicePort', 49152)}"
                     result = {'routeId': params['routeId'], 'workspaceId': request['workspaceId'],
                               'deviceId': params['deviceId'], 'hostOrigin': params['hostOrigin'],
                               'deviceOrigin': endpoint, 'kind': params['kind'], 'state': 'ready',

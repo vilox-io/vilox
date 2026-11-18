@@ -299,10 +299,11 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
                     raise ValueError('the selected LAN origin is a different Lab server process')
             else:
                 request['kind'] = 'reverse'
-                request['devicePort'] = device_ports.get(device_id, urlsplit(host_origin).port or
-                                                       (443 if host_origin.startswith('https:') else 80))
-                if not isinstance(request['devicePort'], int) or isinstance(request['devicePort'], bool) or not 1025 <= request['devicePort'] <= 65535:
-                    raise ValueError('reverse device port must be explicitly selected in 1025..65535')
+                if device_id in device_ports:
+                    port = device_ports[device_id]
+                    if not isinstance(port, int) or isinstance(port, bool) or not 1025 <= port <= 65535:
+                        raise ValueError('explicit reverse device port must be in 1025..65535')
+                    request['devicePort'] = port
         elif platform == 'ios' and kind in ('simulator', 'physical'):
             if device_id in device_ports:
                 raise ValueError('iOS direct routes do not take a reverse port')
@@ -526,7 +527,8 @@ def main():
     parser.add_argument('--device', required=True, action='append')
     parser.add_argument('--lan-origin', action='append', default=[], metavar='DEVICE_ID=ORIGIN|auto',
                         help='explicit LAN origin, or auto from the live TLS fixture declaration; iOS physical defaults to auto')
-    parser.add_argument('--device-port', action='append', default=[], metavar='DEVICE_ID=PORT')
+    parser.add_argument('--device-port', action='append', default=[], metavar='DEVICE_ID=PORT',
+                        help='pin the device port for a reverse route; otherwise Engine selects an available port')
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--entry-point', required=True, action='append',
                         help='TypeScript entry to collect and execute as a draft; does not publish a case version')

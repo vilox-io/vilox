@@ -103,9 +103,12 @@ with `LAB_RUN_UNSETTLED`, retains its request/run locator and every route closur
 and reports the unfinished resource ownership in the receipt. It does not turn
 observer process exit into proof that the Engine run stopped.
 
-Android/Harmony default to the existing pinned reverse carrier. The device port is the
-host service's explicit port unless `--device-port DEVICE_ID=PORT` selects another
-port; occupied ports fail without trying another address. An explicit
+Android/Harmony default to a reverse carrier. Engine selects an available device
+port before dispatch, excluding occupied sockets and other active or unresolved
+route owners. The actual device origin is part of the route receipt and the
+frozen definition; it is independent of the backend's port. Specify
+`--device-port DEVICE_ID=PORT` only when the device port needs to be pinned;
+an occupied pinned port fails without trying another address. An explicit
 `--lan-origin DEVICE_ID=ORIGIN` selects a direct route instead, using a non-loopback
 Mac interface address for the same Lab server instance; `DEVICE_ID=auto` selects
 that address from the live TLS fixture declaration. Neither can be combined with

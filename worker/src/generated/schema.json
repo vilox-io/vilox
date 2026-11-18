@@ -34782,7 +34782,8 @@
           "devicePort": {
             "type": "integer",
             "minimum": 1025,
-            "maximum": 65535
+            "maximum": 65535,
+            "description": "Explicit reverse device port. Omit it to allocate an available device port before dispatch. Direct routes do not accept this field."
           },
           "upstreamTls": {
             "$ref": "#/$defs/HostServiceTLS"
@@ -34795,29 +34796,24 @@
           "kind"
         ],
         "additionalProperties": false,
-        "allOf": [
+        "oneOf": [
           {
-            "if": {
-              "properties": {
-                "kind": {
-                  "const": "reverse"
-                }
-              },
-              "required": [
-                "kind"
-              ]
+            "properties": {
+              "kind": {
+                "const": "reverse"
+              }
+            }
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "direct"
+              }
             },
-            "then": {
+            "not": {
               "required": [
                 "devicePort"
               ]
-            },
-            "else": {
-              "not": {
-                "required": [
-                  "devicePort"
-                ]
-              }
             }
           }
         ]
