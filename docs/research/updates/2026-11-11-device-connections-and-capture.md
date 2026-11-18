@@ -4,13 +4,13 @@
 
 ## 当前采用路线与验证边界
 
-截至 2026-11-14，本轮正在交付的路线是一个 Studio 内嵌宿主和同一 Engine：Android 两端及 Harmony 真机走 Agent VPN；iPhone 改为真正的 Agent PacketTunnel → 电脑加密 IP 隧道；iOS 模拟器按 App 来源、Harmony 模拟器按实际 VM 来源接入宿主捕获。iPhone 自动操作 Wi-Fi 代理不再是新默认接入。用户不手填电脑 IP／端口，不另开 Capture App。宿主来源保持，HTTP 请求分别选取当时有效的规则；不为旧记录增加接续逻辑。
+交付路线是一个 Studio 内嵌宿主和同一 Engine：Android 两端及 Harmony 真机走 Agent VPN；iPhone 改为 Agent PacketTunnel → 电脑加密 IP 隧道；iOS 模拟器按 App 来源、Harmony 模拟器按实际 VM 来源接入宿主捕获。iPhone 自动操作 Wi-Fi 代理不再是新默认接入。用户不手填电脑 IP／端口，不另开 Capture App。HTTP 请求分别选取当时有效的规则；不为旧记录增加接续逻辑。
 
-iPhone 新路径已有 Agent App、内嵌 PacketTunnel、独立 XCTest 控制组件、电脑载体与共同抓包／Mock 数据面的源码及生产构建证据；这不表示已安装或通过真机验收。真实 VPN 保存与启动、双向 packet、HTTP／HTTPS／Mock、断连与最终配置恢复仍待匹配签名包验证。已有 wildcard 调试 Profile 不含新 Network Extension／App Group 能力，不能拿旧 Runner 的签名事实替代新 App 和扩展的签名资格。
+iPhone 新路径已有 Agent App、内嵌 PacketTunnel、独立 XCTest 控制组件、电脑载体与共同抓包／Mock 数据面的源码。匹配的新调试 Profile 已用于当前 iPhone 产物签名；没有用旧 Runner 或 wildcard Profile 的签名代替。新真机产物的实际安装、VPN 保存与启动、双向 IP 流量、HTTP／HTTPS／Mock、断连和最终配置恢复仍待验收。
 
 同一 NetworkSession 保留首次配置 baseline 和独立配置 lease，各用例使用独立 owner、token、完整计划及真实停止证明；同一批准策略内不反复要求系统添加 VPN。每条用例停止后可保留 inactive 配置，整轮结束再用独立恢复请求归还原配置，不能把单条 Stop 或电脑 socket 已关写成配置已恢复。计划同时约束电脑身份、公钥指纹、设备源、CA 指纹、MTU、DNS 和实际连接范围。公共证书材料入口不具备 VPN 流量源身份。
 
-iOS 模拟器的上一安装阶段已实测 Lab HTTP、普通 HTTPS、初始精确 HTTPS Mock、正常关闭与归还，两个来源最终游标完整且无事件丢失。该阶段的运行中 Mock 切换失败保留；新 B 方案、多入口并发及其余五端尚须用匹配安装包验收。iPhone 最近一次自动读取设置在保存前超时，未写代理并已关闭会话。证据入口为 `.checks/proxy-research-20261111/lab-first-current/fresh-proxy-qualification/ios-simulator-parent-qualification.json`。
+当前安装版的 Android、iOS、Harmony 三个模拟器已分别通过 Lab 网络组 8/8，共 168 项检查。iOS 按 Lab App 捕获，Harmony 按选定 VM 捕获，三端抓包和夹具路由均已关闭。此结果不代表真机，也不代表原 B 站全量业务。前期 Mock 切换故障及旧 iPhone 代理事务保留原结论；安装和运行证据统一见[落实清单](../../requirements.json)。
 
 以下选型段落保留研究时序和原始失败，涉及“候选”“重新选型”“工具栏代理”的描述已被本节当前路线取代，不作为用户操作指南或当前验收结论。
 
@@ -235,7 +235,7 @@ TLS / 抓包 / Mock / 录制"]
 
 无线实测补充：父线程通过原执行器和已授权Settings范围读取Harmony真机的无线调试页，未切换开发者模式或无线开关，未调用可能重启设备的`tmode`，检查后恢复原B站前台并正常关闭手工占用。系统给出的真实端口用于一次正式`device.wireless.connect`，结果`HARMONY_WIRELESS_CONNECTION_UNCONFIRMED`；当前仍只有USB/local carrier，不能写成无线已通。官方[HDC指南](https://developer.huawei.com/consumer/en/doc/harmonyos-guides/hdc/)提供系统无线调试页流程；本次实际收据为`wireless-functional-closeout/harmony-current-readonly/parent-actual-wireless-inspection.json`。
 
-当前正式诊断安装以 `r5-transport-owner-diagnostics/after-codex-restart-install.stdout.json` 为准：build `672e44f3d09a47ddb13f378d4ffdf2e7`、source `5432053b9d27e12f5054b590214ba09194d0224a61c7ae7a83ff1e5d05df84d4`、runtime `1.1.1-install_5cb38f039a545202ff73c78caeb2d1e6`，App 为 `/Applications/Vilox Studio.app`。安装输出自身仍写 `studioStarted=false`；父线程明确 Engine 已启动，因此只登记正式安装与 Engine 启动完成。Studio UI 尚未打开，精确 iOS 诊断、选中 Harmony VM 流量和运行行为仍待验收。R4 build `959e9064…` 继续只支撑其原始 R4 收据，不再作为当前安装身份。
+历史 R5 诊断安装保存在 `r5-transport-owner-diagnostics/after-codex-restart-install.stdout.json`。该收据证明当时 Engine 已启动，不能证明 Studio UI 或设备行为。现用版本和实际测试结果见[落实清单](../../requirements.json)；R4、R5 收据只支撑各自历史结论。
 
 macOS作用域AppProxy组件 build8336708c85b3fbd148901f6361a57e6842386ead47a0171258d13e6de4e38632/version161.30.52已安装，OS注册enabled=true、awaitingUserApproval=false，activation返回finished，无需新approval；这只是注册元数据证明。首个capture `ios_simulator_capture_fa072471fde6843234153cdcf031841b`、configure `ios_simulator_configure_3ab0a08b1f0f9db92bde49a5ef3913ff` terminal failed，`PROVIDER_TRANSITION_UNCONFIRMED`，后续typed AppProxy status为installedConfiguration=false，仅表示该typed路径未找到匹配配置，不表示OS没有配置。`network-extension-configure.log`明确按packet-tunnel寻找provider、0 registrations并setup error；本轮误建generic packet manager仍未清理，UUID `18D233F2-AA2F-4760-AD79-3FE9670E0645` 仅来自日志，尚无严格typed持久读回或清理证明。当前没有capture、Mock、作用域隔离或关闭闭环通过证据。三条Mac canary HTTP200出现在capture未成功时，只证明当时基本联网。收据为上述目录的 `new-extension-activation-status.json`、`actual-configure-receipt.json`、`new-controller-after-configure-status.json` 和 `mac-internet-before-capture.json`。CONNECT proof及source-retirement/iOS factory仍在修查，未列实际验收完成。
 
@@ -267,7 +267,7 @@ Android旧net33cb的Stop/TUN/producers及173/173水位按原收据保留。`run_
 
 Apple 要求 Packet Tunnel 将匹配路由的数据送往远端隧道网络，不支持把它用作本地代理监听器或选择性接管后任意绕行代理。Vilox 当前新增的 iOS 设备隧道以 Engine 为真实网关并表达目的路由／连接范围，继续复用实际 CA、HTTP/TLS、Mock 与关闭所有权；不复制 Android 本地 TUN 转代理实现，也不把用户安装 CA 当成所有 App 已信任。[Packet Tunnel API](https://developer.apple.com/documentation/networkextension/nepackettunnelprovider)、[Apple 支持和不支持的用途](https://developer.apple.com/documentation/technotes/tn3120-expected-use-cases-for-network-extension-packet-tunnel-providers)
 
-功能统一按准备、必要系统授权、捕获／Mock、真实状态及停止归还验收，不要求三端采用同一种 VPN 或相同界面。Harmony 额外 Agent 内确认已由原请求前台交接实现替代；iPhone PacketTunnel 源码与构建已完成，自动 Wi-Fi 代理退出新默认路线，旧事务的未确认恢复义务保留；Harmony 模拟器当前按实际 VM 的宿主来源捕获。2026-11-14 用户因 Apple 账号无法登录，将新增能力／Profile 和新 iPhone VPN 真机验收延期；模拟器可使用独立的本地 ad-hoc 构建继续验收。源码、构建、签名、安装和运行事实分别记录，不从研究或编译推导六端业务通过。纯 UI 统一改动已按用户纠正撤回。官方正文、提取文本和 SHA 保存在 `.checks/proxy-research-20261111/ios-capture-alternatives/fetch-receipt.json`；未创建 MDM，也未用研究授权扩大抓包范围。
+功能统一按准备、必要系统授权、捕获／Mock、真实状态及停止归还验收，不要求三端采用同一种 VPN 或相同界面。Harmony 额外 Agent 内确认已由原请求前台交接实现替代；Harmony 模拟器按实际 VM 的宿主来源捕获。iPhone PacketTunnel 的签名资格与设备上的 VPN 验收分开记录；旧 Wi-Fi 代理事务未确认的恢复义务仍保留。纯 UI 统一改动已按用户纠正撤回。官方正文、提取文本和 SHA 保存在 `.checks/proxy-research-20261111/ios-capture-alternatives/fetch-receipt.json`；未创建 MDM，也未用研究授权扩大抓包范围。
 
 本轮是机制研究和独立材料修正，没有复制上述项目的实现代码。Droidline、iCTRL、libusbmuxd 的所选文件分别是 MIT、Apache-2.0、LGPL-2.1-or-later；TestSprite CLI 和本次读到的 tester-army 根目录、mobile、e2e 包均为 Apache-2.0；HTTP Toolkit Android/Server/UI 为 AGPL-3.0，公开 website 内容为 MIT。`ShawnPana/phone-harness` 的新 license 读取三次均失败，历史摘要只作历史证据；`mitmproxy_rs` 的 license 仍未知。具体引入代码时仍按所引文件及依赖核对通知和许可，源码开放范围也不能扩展到未公开的云服务。
 
