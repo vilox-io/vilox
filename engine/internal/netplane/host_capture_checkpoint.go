@@ -237,6 +237,9 @@ func (n *Netplane) operateHostCaptureCheckpoint(ctx context.Context, s Session, 
 		if err = n.preloadHostCaptureCheckpointPages(ctx, &r, checkpoint.CheckpointID); err != nil {
 			return original, err
 		}
+		if err = n.preflightRecordingTerminalReceipts(ctx, &r); err != nil {
+			return original, err
+		}
 	}
 	r, err = n.launchHostCaptureOperation(ctx, s, r, action, &checkpoint, true)
 	_, receiptErr := n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", id, r.WorkspaceID, &original)

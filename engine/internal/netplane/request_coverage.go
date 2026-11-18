@@ -138,6 +138,10 @@ func (n *Netplane) verifyTCPHostReceipt(ctx context.Context, workspace string, r
 		return nil, err
 	}
 	defer release()
+	return validateTCPHostReceipt(body, item, workspace, record)
+}
+
+func validateTCPHostReceipt(body []byte, item contracts.EvidenceItem, workspace string, record store.NetworkTransportEvidenceRecord) (*tcpHostReceipt, error) {
 	var receipt tcpHostReceipt
 	if contracts.DecodeJSON(body, &receipt) != nil {
 		return nil, errors.New("NETWORK_TCP_HOST_REFERENCE_INVALID")

@@ -16545,6 +16545,31 @@
           "result": "原任务和未开始的一项跨 Engine 更新保留。原关闭观察仍发现带该 preparation 标识的远端启动命令，原占用未释放；未重放中断输入，未重派未开始项。"
         },
         "boundary": "已通过正式恢复入口启动新版 Engine 并安装配套 CLI。此次更新在旧 Engine 未能正常退出后，仅对本会话原进程执行一次 SIGTERM；不把这次恢复当成新版正常停机的验收。Android 定向补跑通过，iOS 96 卡和鸿蒙真机仍待解决，六端全量未完成。"
+      },
+      "terminalPreflightFollowup": {
+        "buildId": "59f157f578d04c1e9cc6d1ce83783a33",
+        "shutdownReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/recording-terminal-preflight/engine-stop.json",
+        "shutdown": "在保留鸿蒙原设备围栏和待跑项的情况下，正式 drain 返回 stopped；未发退出信号。",
+        "ios96": {
+          "runId": "run_16a54bdaa4fe2f37078d6825b4121d50",
+          "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/closeout-59f157f5-ios96-terminal-preflight/sealed-report.json",
+          "result": "三段录制与精确 Mock 已结束，36 个断言通过、1 个未验证；10 个输入全部结算，原设备占用、执行与抓包会话均关闭。第三段停止时验证 1691 个连接，879 份已结束主机回执在原生冻结前完成读取与解析，冻结后的归属、原字节边界与发布检查均保留。未延长冻结时限。",
+          "remaining": "短标题像素断言未能核定动态文案的必显规则。现行 KNTR 搜索侧边封面质量行只消费前两条非空候选或 desc，但模拟器被测 App 无对应安装出处，不能将本机源码直接用于改判，也不以旧 Bug 图作为当前标准。"
+        },
+        "harmonyWaiter": {
+          "installedBuild": "e41cb2f83afc49ca830ebefcdbc37001",
+          "officialSource": "https://github.com/openharmony/ability_ability_runtime/blob/a0047a48162ef9b18dd403c14925058d506c3d0f/tools/aa/src/test_observer.cpp",
+          "resetReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-owned-shell-exit/harmony-original-reset.json",
+          "result": "原 App 和 SDK 已退出，系统 aa 测试观察者仍在等待。该手机未返回 /proc/PID/exe；新版实际用原准备凭据的完整参数、PID 出生时间、HDC 同一非特权用户及原来源退出检查确认工作归属。一次定向退出请求未收到回执，保留原意图，不重发。不宣称远端启动器或原占用已经关闭。",
+          "pendingRun": "run_84d428f61002b7c17c621bbfa981b65c"
+        },
+        "simulatorCore49": {
+          "buildId": "e41cb2f83afc49ca830ebefcdbc37001",
+          "android": "run_fcf411821d5b03df82cbd0334e4fddce",
+          "ios": "run_db86c94ab7963badcb26fa20d2433b57",
+          "harmony": "run_343a8ee38cf445716658edac0dba701b",
+          "boundary": "三台模拟器已用当前运行版并发启动各 49 条核心用例。抓包组各 8 条另跑；未将正在运行的用例计为通过。"
+        }
       }
     },
     "androidScopedURLRefusal": {
