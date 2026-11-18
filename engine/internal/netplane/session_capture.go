@@ -357,6 +357,12 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 				if scope.Requested.Kind != "connection" || len(scope.ServiceIDs) != 0 {
 					return s, errors.New("EMULATOR_PROXY_CONNECTION_SCOPE_REQUIRED")
 				}
+				if _, _, err = n.harmonyVMCertificatePreparation(ctx, workspace, device); err != nil {
+					return s, err
+				}
+				if _, err = n.certificateAdapter(); err != nil {
+					return s, err
+				}
 				if _, err = iossimcapture.Resolve(ctx); err != nil {
 					return s, err
 				}

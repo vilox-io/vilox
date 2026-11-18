@@ -16935,6 +16935,16 @@
           "downstreamUnknownCA": 342,
           "downstreamUnknownCAGrpcBiliapiNet": 156,
           "downstreamUnknownCAAppBilibiliCom": 36,
+          "standardClientControl": {
+            "runId": "run_d9b8be7f57b2006e10bd74c46035fc5f",
+            "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/native-search-58-89-96/harmony-standard-client-tls-control.json",
+            "passedRequiredChecks": 4,
+            "sameCaptureCA": true,
+            "capturedHTTPS200": 3,
+            "profileMockHit": true,
+            "networkAndBothFixtureRoutesClosed": true,
+            "boundary": "同一安装版 / 鸿蒙模拟器使用同一抓包 CA，Lab 经系统 HTTP 客户端得到真实登录、账号和 Mock 资料 HTTPS 200。夹具 CA 仅供 Engine 上游校验，不注入 App。该结果排除普遍的 VM HTTPS 抓包失效，不证明 B 站栈信任、具体信任库原因或原生搜索通过。初次对照在旧 B 站执行准备上被 Lab 的 network.prepare 返回 NOT_FOUND，无 Run、会话和两路由均关闭；同包正式接入 Lab 后独立对照通过。"
+          },
           "boundary": "原生入口和提交已执行，三个结果页停在加载中。下游客户端在 HTTP 前拒绝证书；Agent 随后读回失败会话的同一 CA 已在当前用户证书库启用，不能靠重复安装或将系统启用当作 App 信任。KNTR 919cd771c82d 的 MossService 实际在 grpc.biliapi.net 创建 RPC；已修正作者层 Mock 目标，实际 SearchAll 尚未看到，卡片和 Mock 未验证。HTTPDNS 32 条上游失败与 2 条 400 另计。"
         },
         "ios": {

@@ -33,6 +33,30 @@ func harmonyCertificateID(s Session) string {
 	return s.SessionID + ":" + s.Capture.Facts.NativeCaptureID
 }
 
+// The VM's Mac capture and the Agent's certificate control are separate. Check
+// the current workspace's Agent before creating or changing a capture source,
+// and keep its revision guards when admitting the actual certificate dispatch.
+func (n *Netplane) harmonyVMCertificatePreparation(ctx context.Context, workspace string, device contracts.Device) (contracts.PreparationRecord, []store.Doc, error) {
+	if device.Platform != "harmony" || device.Kind != "simulator" || device.PreparationID == "" || device.Fenced {
+		return contracts.PreparationRecord{}, nil, errors.New("CURRENT_PREPARATION_REQUIRED")
+	}
+	source, guards, err := n.captureNativeSource(ctx, workspace, device)
+	if errors.Is(err, store.ErrNotFound) {
+		return source, nil, errors.New("CURRENT_PREPARATION_REQUIRED")
+	}
+	if err != nil {
+		return source, nil, err
+	}
+	process, err := captureNativeProcess(source)
+	if err != nil {
+		return source, nil, err
+	}
+	if source.State != "completed" || process.Status == "closed" {
+		return source, nil, errors.New("CURRENT_PREPARATION_REQUIRED")
+	}
+	return source, guards, nil
+}
+
 // Certificate ownership follows the selected capture and its prepared control
 // carrier. A VM's Mac capture does not imply that it can start a native VPN.
 func (n *Netplane) harmonyCertificateOwner(ctx context.Context, s Session) (device contracts.Device, captureID, preparationID string, guards []store.Doc, err error) {
@@ -47,25 +71,12 @@ func (n *Netplane) harmonyCertificateOwner(ctx context.Context, s Session) (devi
 		if err != nil {
 			return
 		}
-		if device.Platform != "harmony" || device.Kind != "simulator" || device.PreparationID == "" || device.Fenced {
-			err = errors.New("HARMONY_CERTIFICATE_PREPARED_VM_REQUIRED")
-			return
-		}
 		if err = n.validateHostCaptureTarget(ctx, device, s.Capture.Scope, capture.Configuration); err != nil {
 			return
 		}
 		var source contracts.PreparationRecord
-		source, guards, err = n.captureNativeSource(ctx, s.WorkspaceID, device)
+		source, guards, err = n.harmonyVMCertificatePreparation(ctx, s.WorkspaceID, device)
 		if err != nil {
-			return
-		}
-		var process contracts.ResourceClosure
-		process, err = captureNativeProcess(source)
-		if err != nil {
-			return
-		}
-		if source.State != "completed" || process.Status == "closed" {
-			err = errors.New("HARMONY_CERTIFICATE_PREPARATION_NOT_READY")
 			return
 		}
 		guards = append(guards, store.Doc{Kind: "host_capture", ID: capture.ID, Workspace: s.WorkspaceID, Expected: &revision, ReadOnly: true})
