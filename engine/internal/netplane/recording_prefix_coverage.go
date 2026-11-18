@@ -184,7 +184,65 @@ func recordingHTTP2PrefixContinues(first, next recordingHostInputDomain) bool {
 			return false
 		}
 	}
+	for _, reset := range a.Frames.RequestResets {
+		if !slices.Contains(b.Frames.RequestResets, reset) {
+			return false
+		}
+	}
 	return true
+}
+
+// A reset is irrelevant to recording only when the original, durably
+// published request metadata rules it out. A missing body or exchange cannot
+// be used as negative evidence. This gate does not change request routing.
+func (n *Netplane) verifyRecordingResetExclusions(ctx context.Context, workspace string, recording store.NetworkRecordingDocument, prefix recordingHostPrefix) error {
+	var plan *rulePlan
+	for _, domain := range prefix.Domains {
+		view := recordingProtocolInput(domain)
+		if view == nil || !view.HTTP2 || len(view.Frames.RequestResets) == 0 {
+			continue
+		}
+		if plan == nil {
+			var err error
+			plan, err = compileRulePlan(ctx, n.ruleMemory, workspace, []Rule{requestMatchRule(recording.Match)})
+			if err != nil {
+				return err
+			}
+			defer plan.close()
+		}
+		pubs := make(map[store.NetworkRequestAdmission]store.NetworkRequestPublication, len(domain.Publications))
+		for _, pub := range domain.Publications {
+			pubs[pub.Admission] = pub
+		}
+		streams := make(map[uint32]http2LiveRequestStream, len(view.Streams))
+		for _, stream := range view.Streams {
+			streams[stream.StreamID] = stream
+		}
+		checked := map[uint32]bool{}
+		for _, reset := range view.Frames.RequestResets {
+			if checked[reset.StreamID] {
+				continue
+			}
+			stream, ok := streams[reset.StreamID]
+			pub, published := pubs[stream.Admission]
+			if !ok || stream.RequestEndStream || !published || pub.FirstPublicationSeq <= 0 || pub.Source.BindingID != recording.BindingID || pub.Source.AttemptID != recording.AttemptID || pub.Source.Admission == nil || *pub.Source.Admission != stream.Admission {
+				return errors.New("NETWORK_RECORDING_HTTP2_RESET_PUBLICATION_UNCONFIRMED")
+			}
+			var flow contracts.Flow
+			if _, err := n.DB.GetInWorkspace(ctx, "flow", pub.Admission.FlowID, workspace, &flow); err != nil {
+				return err
+			}
+			value, err := n.evaluateRequest(ctx, workspace, flow, plan, nil, false)
+			if err != nil {
+				return err
+			}
+			if !value.metadataNonmatch {
+				return errors.New("NETWORK_RECORDING_HTTP2_MATCHING_REQUEST_RESET")
+			}
+			checked[reset.StreamID] = true
+		}
+	}
+	return nil
 }
 
 // This resolves request coverage only inside the already verified window. It
@@ -1358,6 +1416,9 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 				return false, nil
 			}
 		}
+		if err := n.verifyRecordingResetExclusions(ctx, workspace, recording, boundary.Prefix); err != nil {
+			return false, err
+		}
 	}
 	for _, publication := range window.LatePublications {
 		sets[1][publication.Admission.FlowID] = publication
@@ -1704,7 +1765,7 @@ func (n *Netplane) resolveRecordingHTTP2Pending(ctx context.Context, workspace s
 			window.Complete = false
 			continue
 		}
-		_, parsed, origins, err := parseHTTP2FrozenPrefix(proof.Retained, proof.Client.Bytes, proof.Client.Bytes)
+		_, parsed, origins, _, err := parseHTTP2FrozenPrefix(proof.Retained, proof.Client.Bytes, proof.Client.Bytes)
 		if err != nil {
 			return err
 		}

@@ -16842,6 +16842,18 @@
           "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/ios-host-bridge-half-close/ios-108-valid-long-tag/sealed-report.json",
           "h2CheckpointEvidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/ios-host-bridge-half-close/ios-108-valid-long-tag/h2-checkpoint-original-facts.json",
           "boundary": "旧桥在响应方向正常 EOF 时也关闭仍承载请求方向的两个套接字；新版按方向转发半关闭，等待双方结束，真实错误或会话关闭仍中断并回收。已编译、正常安装并定向复跑，未再次遇到此前的 24 字节边界故障，尚未复现该尾部场景以直接验证。新运行在开始录制处因 HTTP2_LIVE_PREFIX_FRAME 停止；三个可关联的已发布流量均为聊天后台 gRPC，非 SearchAll，均发生 END_STREAM 未确认的 reset。原观察未证明 reset 方向或请求完整，不改判或放宽其他流的录制要求。"
+        },
+        "matcherScopedResetFollowup": {
+          "buildId": "da44037d977b437f8b13a22b24cbaed0",
+          "runId": "run_38ebb420d036e902b0b94eb848287fad",
+          "result": "undetermined",
+          "passedChecks": 3,
+          "notRunChecks": 10,
+          "settledNativeInputs": 2,
+          "closedRequiredResources": 8,
+          "captureClosed": true,
+          "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/ios-matcher-scoped-http2-reset/ios-108-valid-long-tag/sealed-report.json",
+          "boundary": "录制仅可排除有原始发布、且请求元数据明确不匹配的 HTTP/2 重置流；不改变转发，也不把重置当完整请求。新版已构建安装，定向运行未出现此重置，未直接覆盖该修复分支。开始录制在输入复核处仍未完成：data.bilibili.com 的已接收字节保持 6824，HTTP/1 所属后台空读中断从 3 条增至 4 条，录制要求两次中断清单完全相同。原证据 ev_f1100afff3863cea83708b34d6ee5158 和事件 10701609、10701878；没有派发搜索，也没有把旧报错算作通过。"
         }
       },
       "harmonySearchEntry": {
