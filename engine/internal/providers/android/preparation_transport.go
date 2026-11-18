@@ -33,15 +33,20 @@ func (p *Provider) preparationTransport(r contracts.PreparationRecord) (*lifecyc
 // Reattachment and preparation continuation resolve a current carrier for the
 // same hardware. ADB handles and boot cycles are not execution ownership.
 func (p *Provider) verifiedPreparationTransport(ctx context.Context, r contracts.PreparationRecord) (*lifecycleTransport, error) {
+	return p.verifiedPreparationTransportForBoot(ctx, r, "")
+}
+
+func (p *Provider) verifiedPreparationTransportForBoot(ctx context.Context, r contracts.PreparationRecord, boot string) (*lifecycleTransport, error) {
 	original, err := p.preparationTransport(r)
 	if err != nil {
 		return nil, err
 	}
+	original.boot = boot
 	transport := original
 	if err = transport.verify(ctx); err != nil {
 		selected := r.BaseDevice
 		selected.DebugTarget = original.target
-		transport, err = p.pinTransport(ctx, selected, "")
+		transport, err = p.pinTransport(ctx, selected, boot)
 		if err != nil {
 			return nil, err
 		}

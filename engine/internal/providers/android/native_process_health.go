@@ -95,6 +95,12 @@ func (p *Provider) verifyNativeProcess(ctx context.Context, r contracts.Preparat
 	if err := p.verifyNativeReadScope(ctx, r, &verified); err != nil {
 		return err
 	}
+	return readNativeProcessBirth(ctx, &verified, process)
+}
+
+// The caller has already validated the process binding and verified the
+// carrier's hardware, boot and Android user for this observation.
+func readNativeProcessBirth(ctx context.Context, verified *lifecycleTransport, process nativeProcessIdentity) error {
 	raw, err := verified.shell(ctx, []string{"cat", "/proc/" + process.PID + "/stat"})
 	if err != nil {
 		return err
