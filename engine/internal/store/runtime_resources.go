@@ -62,6 +62,30 @@ func (s *Store) HasUnsealedRuns(ctx context.Context) (bool, error) {
 	return active, err
 }
 
+// A parked queue must remain in the live inventory for startup recovery, but
+// it does not own an execution to drain. Scan every unsealed record; do not use
+// the bounded public resource inventory as a shutdown gate.
+func (s *Store) HasUnparkedRuns(ctx context.Context) (bool, error) {
+	rows, err := s.reader(ctx).QueryContext(ctx, `SELECT id,workspace,body FROM docs INDEXED BY docs_runtime_active WHERE (`+activeRuntimePredicate+`) AND kind='run'`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, workspace string
+		var raw json.RawMessage
+		if err := rows.Scan(&id, &workspace, &raw); err != nil {
+			return false, err
+		}
+		var run contracts.Run
+		if contracts.Validate("Run", raw) != nil || contracts.DecodeJSON(raw, &run) != nil ||
+			run.RunID != id || run.WorkspaceID != workspace || !contracts.RunParkedForEngineStop(run) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
 // ControlledDevices follows current ownership through the live-hold index.
 // Released history, App management and stale owners never activate observers.
 func (s *Store) ControlledDevices(ctx context.Context) ([]contracts.Device, error) {

@@ -19,7 +19,7 @@ var ErrShutdownUnresolved = errors.New("RUN_SHUTDOWN_UNRESOLVED")
 
 type managedRun struct {
 	workspace string
-	cancel    context.CancelFunc
+	cancel    context.CancelCauseFunc
 }
 
 // Admission itself belongs to the same run owner. Shutdown can cancel a slow
@@ -30,7 +30,7 @@ func (o *Orchestrator) admitRun(caller context.Context, workspace, id string) (c
 	if o.closing {
 		return nil, nil, nil, ErrStopping
 	}
-	runCtx, cancel := context.WithCancel(context.Background())
+	runCtx, cancel := context.WithCancelCause(context.Background())
 	admissionCtx, cancelAdmission := context.WithCancel(caller)
 	stopAdmission := context.AfterFunc(runCtx, cancelAdmission)
 	if o.active == nil {
@@ -42,7 +42,7 @@ func (o *Orchestrator) admitRun(caller context.Context, workspace, id string) (c
 		once.Do(func() {
 			stopAdmission()
 			cancelAdmission()
-			cancel()
+			cancel(nil)
 			o.runMu.Lock()
 			delete(o.active, id)
 			if o.closing && len(o.active) == 0 {
@@ -65,7 +65,7 @@ func (o *Orchestrator) StopAdmission() {
 	o.closing = true
 	o.drained = make(chan struct{})
 	o.closingRuns = make(map[string]managedRun, len(o.active))
-	cancels := make([]context.CancelFunc, 0, len(o.active))
+	cancels := make([]context.CancelCauseFunc, 0, len(o.active))
 	for id, run := range o.active {
 		o.closingRuns[id] = run
 		cancels = append(cancels, run.cancel)
@@ -75,11 +75,11 @@ func (o *Orchestrator) StopAdmission() {
 	}
 	o.runMu.Unlock()
 	for _, cancel := range cancels {
-		cancel()
+		cancel(ErrStopping)
 	}
 }
 
-// Cancellation belongs to the shutdown owner, not the first caller's wait.
+// Draining belongs to the shutdown owner, not the first caller's wait.
 // Every Close observes current completion facts; a caller timeout or a failed
 // observation is never cached as the shutdown's terminal result.
 func (o *Orchestrator) Close(ctx context.Context) error {
@@ -102,7 +102,17 @@ func (o *Orchestrator) Close(ctx context.Context) error {
 				group.Add(1)
 				go func(id string, run managedRun) {
 					defer group.Done()
-					_, err := o.Cancel(owner, run.workspace, id)
+					current, err := o.Status(owner, run.workspace, id)
+					if err == nil {
+						if current.Kind == "exploration" || current.CancelRequested || current.SealedAt != "" {
+							// An exploration has no resumable authored case queue.
+							_, err = o.Cancel(owner, run.workspace, id)
+						} else {
+							for _, device := range current.DeviceIDs {
+								o.stopOwnedDevice(owner, current, device)
+							}
+						}
+					}
 					// An admission canceled before publication has no persisted run.
 					if errors.Is(err, store.ErrNotFound) {
 						return
@@ -140,7 +150,7 @@ func (o *Orchestrator) Close(ctx context.Context) error {
 		if errors.Is(err, store.ErrNotFound) {
 			continue
 		}
-		if err != nil || current.SealedAt == "" {
+		if err != nil || current.SealedAt == "" && !contracts.RunParkedForEngineStop(current) {
 			result = errors.Join(result, errors.New("RUN_SHUTDOWN_UNSEALED"), err)
 			continue
 		}
@@ -152,6 +162,48 @@ func (o *Orchestrator) Close(ctx context.Context) error {
 	// A cancellation error is diagnostic until current closure facts establish
 	// completion. Returning it forever would discard later exact-owner recovery.
 	return nil
+}
+
+// No process is resumed from a saved stack. The original attempts must have
+// terminal records; only cells that have never acquired an attempt are parked.
+func (o *Orchestrator) parkRunForEngineStop(ctx context.Context, run contracts.Run, revision int64) (bool, error) {
+	if run.CancelRequested {
+		return false, nil
+	}
+	pending := false
+	for _, cell := range run.Assignments {
+		if cell.State == "started" {
+			return false, errors.New("RUN_SHUTDOWN_UNSEALED")
+		}
+		pending = pending || (cell.State == "pending" && len(cell.AttemptIDs) == 0)
+	}
+	if !pending {
+		return false, nil
+	}
+	for _, id := range run.AttemptIDs {
+		var attempt contracts.Attempt
+		if _, err := o.Store.GetInWorkspace(ctx, "attempt", id, run.WorkspaceID, &attempt); err != nil {
+			return false, err
+		}
+		if attempt.AttemptID != id || attempt.RunID != run.RunID || attempt.SealedAt == "" {
+			return false, errors.New("RUN_SHUTDOWN_UNSEALED")
+		}
+	}
+	run.AssignmentRevision++
+	for i := range run.Assignments {
+		cell := &run.Assignments[i]
+		if cell.State == "pending" {
+			cell.DeviceID = ""
+			cell.AssignmentRevision = run.AssignmentRevision
+			cell.Reason = contracts.EngineStoppedBeforeStart
+		}
+	}
+	run.Lifecycle = "waiting_for_devices"
+	if !contracts.RunParkedForEngineStop(run) {
+		return false, errors.New("RUN_SHUTDOWN_UNSEALED")
+	}
+	return true, o.Store.Batch(ctx, []store.Doc{{Kind: "run", ID: run.RunID, Workspace: run.WorkspaceID, Expected: &revision, Value: run}},
+		"run.parked", run.RunID, map[string]any{"assignmentRevision": run.AssignmentRevision})
 }
 
 func shutdownResourceClosed(resource contracts.ResourceClosure) bool {

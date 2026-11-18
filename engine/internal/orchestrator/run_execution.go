@@ -32,7 +32,7 @@ func (o *Orchestrator) executeAssignments(ctx context.Context, run contracts.Run
 	cancelled := ctx.Done()
 	fatal := false
 	for {
-		if fatal {
+		if fatal || errors.Is(context.Cause(ctx), ErrStopping) {
 			if len(active) == 0 {
 				return verdicts, failures
 			}
@@ -78,12 +78,18 @@ func (o *Orchestrator) executeAssignments(ctx context.Context, run contracts.Run
 			}
 			sort.Strings(ids)
 			for _, device := range ids {
+				if errors.Is(context.Cause(ctx), ErrStopping) {
+					break
+				}
 				minimum := int64(-1)
 				if previous, exists := blocked[device]; exists {
 					minimum = previous
 				}
 				snapshot, claimed, claimErr := o.claimRunLane(executionCtx, run, device, minimum)
 				if claimErr != nil {
+					if errors.Is(context.Cause(ctx), ErrStopping) && errors.Is(claimErr, context.Canceled) {
+						break
+					}
 					fatal = true
 					cancelExecution()
 					verdicts = append(verdicts, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"run_lane_claim_not_durable"}, Flags: []string{}})
@@ -99,7 +105,7 @@ func (o *Orchestrator) executeAssignments(ctx context.Context, run contracts.Run
 					done <- runLaneResult{device: device, revision: snapshot.AssignmentRevision, verdicts: values, failure: failure}
 				}(snapshot, device, minimum)
 			}
-			if fatal {
+			if fatal || errors.Is(context.Cause(ctx), ErrStopping) {
 				continue
 			}
 
@@ -130,6 +136,9 @@ func (o *Orchestrator) executeAssignments(ctx context.Context, run contracts.Run
 		case <-signal:
 		case <-cancelled:
 			cancelled = nil
+			if errors.Is(context.Cause(ctx), ErrStopping) {
+				continue
+			}
 			if _, err := o.transitionRun(context.Background(), run.WorkspaceID, run.RunID, lifecycle.RunEvent{Kind: "cancel"}); err != nil && !errors.Is(err, context.Canceled) {
 				verdicts = append(verdicts, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"run_cancellation_not_durable"}, Flags: []string{}})
 			}
