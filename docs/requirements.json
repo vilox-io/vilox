@@ -1,5 +1,5 @@
 {
-  "planSha256": "fa6daf878d5b7106af4a4e64cbb3552d4564e58d191cfcfc925b2954b621b549",
+  "planSha256": "a76ffab8291db1d8154293319ea62a2d655ba871747acfefabae8e2a72b977d6",
   "deliveryRevision": "2026-11-01-consolidated-v3",
   "areas": {
     "M0": {
@@ -887,11 +887,12 @@
       "acceptance": [
         "三端并发，第一条故意业务失败后第二条独立case执行；单端离线不拖停其他端。",
         "case×variant×platform的分母固定；加入设备不重复执行未知任务。",
-        "单台设备执行前半组后停止，再接回同一台继续余项。报告保持同一Run、原分母和原尝试归属；需要切换网络会话时，自有原会话已归还或关闭。"
+        "单台设备执行前半组后停止，再接回同一台继续余项。报告保持同一Run、原分母和原尝试归属；需要切换网络会话时，自有原会话已归还或关闭。",
+        "正常停止并重启 Engine 后原 Run 保留尚未开始的队列，不自动派发；明确取消整轮仍不恢复。"
       ],
       "boundary": "不得把continue解释为在未知输入仍运行时继续点击；不得默认遇错全停。",
       "checks": "三端并发、独立失败继续、固定覆盖、停止最后单台后同机续跑与已完成尝试不变、网络会话归还后再更换。",
-      "nextAction": "先定向验证单台执行部分用例后停止并在原设备续跑；保留原通过、失败和未知尝试，核对待执行项与网络会话切换。最后做单机全量，不以多台拼接代替。",
+      "nextAction": "先定向验证停设备和 Engine 正常重启后的原机续跑；保留原通过、失败和未知尝试，核对待执行项、明确取消及网络会话切换。最后做单机全量，不以多台拼接代替。",
       "actualChanges": "r3三端均完成原35条，无普通失败中断余下独立用例；route创建与device refresh同时发生时三端均成功。 Android R29原36在两条滚动超时及遮罩失败后继续执行后续独立项，36项全部封存、0notRun、0unknown；iOS R29和Harmony R28同样完成全部原36项。 R41三端首项实际并发，普通失败与worker退出后后续独立UI继续完成，封存失败原值且必要资源关闭。 R57新增host-route Run/attempt source接管与真实App retirement消费者；不伪造proxy endpoint，不把route强度当AppUID。 R57 actual A→B因真实Studio definition授权入口缺失而未派发；父线程未绕过批准。R58已同步消费者并保留精确scope/generation/owner绑定，待同原definition实际借用和归还。 R58真实Studio发起原r1的A→B试跑，两attempt六项原检查通过；父线程核对9个唯一输入均settled_ok、独立binding无重叠、真实App前置退休及所有required cleanup有proof。原unattended策略拒绝保持，未改policy；新增已批准baseline进入immutable config使实际definition变化，原source/规则均不变且新定义重新精确批准。 R103定位qualification把case失败误当作设备队列不可继续；已在拥有层修正，父审调用方与资格汇总通过，当前源码构建和实际混合结果运行待验。\nR103正式qualification已验证16组均派发，普通已封存失败不再阻塞独立项；成功仍需两次fresh pass。软件GPU26attempt与HostGPU31attempt均保留原结果，当前15组有两次pass，1组未合格。\nR153私有正式Hub HTTP实跑21调用：固定2任务，原dispatch checkpoint到期为unknown且保持lease/busy，新节点仅领取queued任务；父审闭合该Hub调度分支，没有native输入。\nR156已按产品7.3进入实质实现：显式coverageTargets与候选deviceIds分离、固定cellId、每批/每cell分配revision、never-started CAS分配及等待设备；资格/Hub精确设备要求以requiredDeviceId保留。CLI/MCP、Hub、Studio表单/队列与报告消费者已产出源码，Engine/Authority正在收敛。父审、统一构建和实际模拟器验收待完成，不算卡片通过。 R156已由父审并实际统一换装：空候选池保留9格等待，分两批显式加入原三模拟器，9/9、24检查及66输入通过；CAS过期/跨平台/已有Attempt改配均正式拒绝。Studio另以原冻结包完成空池18格与三批分配，Android6pass，其余12项源内未冻结相应路由而author_error；不削减分母，不当作三端业务通过。\nR159自包含普通UI资产经正式save/prepareDraft/qualify，每个原模拟器两次fresh attempt，6/6、24检查/48正常输入；通过交互CLI冻结v1后，显式三平台回归3/3、12检查/24正常输入，父审原封存哈希、完整双游标Trace及36份native证据哈希。\nR182掉线预检真实发现Harmony首个launch明确settled_error，后续独立case两项通过；iOS14项及后续2项通过。父在执行一次故障之前停止实验并只取消Android只读等待，未消耗已获授权的执行器掉线次数；全部资源正式关闭。M2-03掉线验收仍待。\nR182已用获批的一次真实Android执行器退出验证：iOS/鸿蒙原14项及下一独立2项均通过，原Android读取失败与5条完整输入记录不变；正式恢复后原基线10/10。R183三端固定12格空池零输入，原设备显式分配revision0→1；6条故意UI断言失败保持fail，后续6条独立case全部pass且模块/App状态fresh；78输入全部settled_ok、30份检查证据及封存哈希由父审，所有资源closed。与R156原CAS/错误平台/已开始格拒绝、R179实际离线缓存证据共同闭合本卡原验收。\n历史本Goal记录（2026-11-11T00:24:27.992678+00:00）: 本Goal固定480适用格（sim261、iPhone/Harmonyphysical146、vivo安装skip73）；最新实际结果376 raw pass，7/10可运行预期负例行为确认，24未闭合。预期负例保留原fail/incomplete，不计raw pass；证据为r15/r16/r17/r19/r20/r21/r22混合版本，非同一最终构建全量通过。r21正式收据：run_ea908e213f7d7c3927f37901c0c770e7{'fail': 1, 'incomplete': 2, 'pass': 39}; run_d46ad64c28b978de5ca9947073ac22fc{'fail': 1, 'incomplete': 1, 'pass': 8, 'undetermined': 10}; run_90bdb9a9304d6dff88e28018469df4a8{'incomplete': 1, 'pass': 6}; run_8987254806a5896a8f349e05b8b92afb{'pass': 1}; run_6617d7acbb39bfed7f9ab765241e4a55{'pass': 4}。Harmonyphysical两负例未进入目标业务，iPhone45s负例仍旧not_sent，不能借旧成功闭合。\n此前本Goal边界（历史，不作当前障碍）:  当前physical未确定按USB Dialog、iPhone初始化/旧not_sent分列；vivo安装skip。原network.activate revision conflict保留为准备失败，r22最小CAS修复定向canvas结果：Androidsim:r22/pass。USB Dialog未到业务阶段不判实现退化。\n本Goal当前投影（2026-11-11T06:38:25.196239+00:00）: 固定480格全部为执行目标（sim261、三物理219）；468 raw pass、12项预期负例行为确认，共480行为确认；0待证据（无），current skip=0。原始fail/timeout保留，不并入raw pass。固定480格行为已全部确认，并经本次精确投影父审；当前资源已有独立父审，正式文档收尾另行登记。\n本轮Lab收敛最终父审（2026-11-11T12:44:17.076530+00:00）: 固定主矩阵336格逐个关联真实test/device/attempt；五设备与独立Android App并行执行，六设备期限/遮挡流程全部封存。原始失败不覆盖，负例后各端独立用例继续；故障隔离原收据不改版本。",
       "remaining": ""
     },

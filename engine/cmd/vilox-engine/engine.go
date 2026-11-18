@@ -362,14 +362,14 @@ func shutdownEngine(ctx context.Context, orch *orchestrator.Orchestrator, a *aut
 	}
 	if err := a.CloseIdlePreparations(ctx); err != nil {
 		// Pending device resources stay in the store and the stopped instance
-		// receipt. Actual host producers and unsealed runs still prevent exit.
+		// receipt. Actual host producers and unparked runs still prevent exit.
 		log.Printf("Device cleanup remains pending during Engine shutdown: %v", err)
 	}
 	return errors.Join(runErr, sdkErr, a.CheckShutdown(), processes.CheckShutdown(), checkRunShutdown(ctx, db))
 }
 
 func checkRunShutdown(ctx context.Context, db *store.Store) error {
-	unsealed, err := db.HasUnsealedRuns(ctx)
+	unsealed, err := db.HasUnparkedRuns(ctx)
 	if err != nil {
 		return err
 	}

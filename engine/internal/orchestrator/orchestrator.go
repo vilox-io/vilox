@@ -488,7 +488,7 @@ func (o *Orchestrator) Cancel(ctx context.Context, workspace, id string) (contra
 	active, exists := o.active[id]
 	o.runMu.Unlock()
 	if exists {
-		active.cancel()
+		active.cancel(context.Canceled)
 	}
 	for _, device := range r.DeviceIDs {
 		o.stopOwnedDevice(ctx, r, device)
@@ -525,32 +525,47 @@ func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workers
 			}
 		}
 		o.mu.Lock()
-		current, err := o.Status(context.Background(), workspace, r.RunID)
+		current, revision, err := o.storedRun(context.Background(), workspace, r.RunID)
 		if err == nil {
-			current.Cleanup = append(current.Cleanup, cleanup...)
+			// The resource ledger supersedes earlier snapshots for the same owners.
+			for _, previous := range current.Cleanup {
+				if !known[previous.ResourceID] {
+					cleanup = append(cleanup, previous)
+					known[previous.ResourceID] = true
+				}
+			}
+			current.Cleanup = cleanup
 			if runCleanupUnresolved(current.Cleanup) {
 				final = append(final, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"run_critical_cleanup_unresolved"}, Flags: []string{}})
 			}
 			if len(final) > 0 {
 				current.Verdict = Aggregate(final)
 			}
-			current.Lifecycle = "finished"
-			current.SealedAt = store.Now()
 			o.StopDebugRun(current.RunID)
-			err = o.sealReport(context.Background(), current)
+			parked := false
+			if errors.Is(context.Cause(ctx), ErrStopping) {
+				parked, err = o.parkRunForEngineStop(context.Background(), current, revision)
+			}
+			if err == nil && !parked {
+				current.Lifecycle = "finished"
+				current.SealedAt = store.Now()
+				err = o.sealReport(context.Background(), current)
+			}
 		}
 		o.mu.Unlock()
 		if err != nil {
 			o.reportSealFailed(r, fmt.Errorf("seal execution report: %w", err))
 		}
 	}
-	current, err := o.transitionRun(context.Background(), workspace, r.RunID, lifecycle.RunEvent{Kind: "start"})
-	if err != nil {
-		final = append(final, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"run_start_not_durable"}, Flags: []string{}})
-		finish()
-		return
+	if r.Lifecycle != "waiting_for_devices" && !errors.Is(context.Cause(ctx), ErrStopping) {
+		current, err := o.transitionRun(context.Background(), workspace, r.RunID, lifecycle.RunEvent{Kind: "start"})
+		if err != nil {
+			final = append(final, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"run_start_not_durable"}, Flags: []string{}})
+			finish()
+			return
+		}
+		r = current
 	}
-	r = current
 	final, cleanupFailures = o.executeAssignments(ctx, r, def, plan)
 
 	finish()
@@ -898,6 +913,12 @@ func (o *Orchestrator) Recover(ctx context.Context) error {
 			}
 			continue
 		}
+		if contracts.RunParkedForEngineStop(r) {
+			if err := o.resumeRunQueue(ctx, r); err != nil {
+				return err
+			}
+			continue
+		}
 		r.Lifecycle = "host_interrupted"
 		r.SealedAt = store.Now()
 		verdicts := []contracts.Verdict{{Headline: "incomplete", ExitCode: 3, Reasons: []string{"host_interrupted"}, Flags: []string{}}}
@@ -1009,24 +1030,31 @@ func (o *Orchestrator) Recover(ctx context.Context) error {
 			if e = o.Store.Put(ctx, "run", r.RunID, r.WorkspaceID, r); e != nil {
 				return e
 			}
-			var definition workersup.Definition
-			if _, e = o.Store.GetInWorkspace(ctx, "definition", r.DefinitionHash, r.WorkspaceID, &definition); e != nil {
-				return e
-			}
-			_, runCtx, finish, err := o.admitRun(ctx, r.WorkspaceID, r.RunID)
-			if err != nil {
+			if err := o.resumeRunQueue(ctx, r); err != nil {
 				return err
 			}
-			go func(run contracts.Run, definition workersup.Definition) {
-				defer finish()
-				o.execute(runCtx, run, definition)
-			}(r, definition)
 			continue
 		}
 		if e = o.sealReport(ctx, r); e != nil {
 			return e
 		}
 	}
+	return nil
+}
+
+func (o *Orchestrator) resumeRunQueue(ctx context.Context, run contracts.Run) error {
+	var definition workersup.Definition
+	if _, err := o.Store.GetInWorkspace(ctx, "definition", run.DefinitionHash, run.WorkspaceID, &definition); err != nil {
+		return err
+	}
+	_, runCtx, finish, err := o.admitRun(ctx, run.WorkspaceID, run.RunID)
+	if err != nil {
+		return err
+	}
+	go func() {
+		defer finish()
+		o.execute(runCtx, run, definition)
+	}()
 	return nil
 }
 
