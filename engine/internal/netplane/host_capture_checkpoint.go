@@ -234,10 +234,44 @@ func (n *Netplane) operateHostCaptureCheckpoint(ctx context.Context, s Session, 
 			return original, errors.New("HOST_CAPTURE_CHECKPOINT_PREFLIGHT_SOURCE_CHANGED")
 		}
 		r = current
+		if err = n.preloadHostCaptureCheckpointPages(ctx, &r, checkpoint.CheckpointID); err != nil {
+			return original, err
+		}
 	}
 	r, err = n.launchHostCaptureOperation(ctx, s, r, action, &checkpoint, true)
 	_, receiptErr := n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", id, r.WorkspaceID, &original)
 	return original, errors.Join(err, receiptErr, hostCaptureCheckpointControlFailure(original))
+}
+
+// Decode the already committed journal while the app can still send traffic.
+// The cut reader still checks the exact prefix of original references and
+// event owners; the preflight has no authority to decide the cut membership.
+func (n *Netplane) preloadHostCaptureCheckpointPages(ctx context.Context, r *hostCaptureRecord, checkpointID string) error {
+	pages, _ := ctx.Value(hostCaptureReceiptPagesKey{}).(*hostCaptureReceiptPages)
+	cursorID := hostCaptureCursorID(r)
+	if pages == nil || pages.workspace != r.WorkspaceID || pages.captureID != r.ID || pages.checkpointID != checkpointID || pages.sourceCursorID != "" && pages.sourceCursorID != cursorID {
+		return errors.New("HOST_CAPTURE_CHECKPOINT_PAGE_OWNER_CHANGED")
+	}
+	pages.sourceCursorID = cursorID
+	cursor := r.SourceCursor
+	var through uint64
+	for _, ref := range cursor.SourcePages {
+		if ref.First != through+1 || ref.Through < ref.First || ref.Through > cursor.After || ref.EvidenceID == "" || !validLowerSHA256(ref.SHA256) {
+			return errors.New("HOST_CAPTURE_CHECKPOINT_HISTORY_PAGE_MISSING")
+		}
+		page, err := n.readHostCaptureSourcePage(ctx, r.WorkspaceID, ref.EvidenceID)
+		if err != nil {
+			return err
+		}
+		if page.item.Hash != ref.SHA256 || page.events[0].Sequence != ref.First || page.events[len(page.events)-1].Sequence != ref.Through {
+			return errors.New("HOST_CAPTURE_CHECKPOINT_HISTORY_PAGE_CHANGED")
+		}
+		through = ref.Through
+	}
+	if through != cursor.After {
+		return errors.New("HOST_CAPTURE_CHECKPOINT_HISTORY_INCOMPLETE")
+	}
+	return nil
 }
 
 // Reobserve a previously verified cut after the host has assembled its prefix.

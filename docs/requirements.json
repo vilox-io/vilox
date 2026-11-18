@@ -3244,23 +3244,23 @@
       }
     },
     "auditRoot": ".checks/lab-closeout",
-    "acceptanceScope": "鸿蒙模拟器此前 Lab HTTPS/Mock 和账号网络定向 3/3；Android 此前补跑 B 站 19 格通过，仍有卡片状态、描述和相邻卡渲染需要证据。iOS 原搜索第一、二段录制、读回和 Mock 已通过；第三段开始 1482 个来源核验完成，停止核验 1679 个来源并写入边界，但原生拒绝释放。最新报告为 26 检查通过、1 项画面未核验、10 项未执行。六端最终回归、无线和原 70 格尚未验完；本轮未操作真机。",
-    "wholeProductClaimBoundary": "iOS 原搜索第三段仍未通过。证据证明原零字节 EOF 可在不扩张请求边界时正常完成发送半关闭；另一个连接在封存后读到 108 个新字节，并以响应写入错误关闭，不能将未交付字节记为完整请求或成功。Android、鸿蒙既有通过仍对应各自运行。全量模拟器回归、真机与无线、B 站原 70 格仍待完成。",
+    "acceptanceScope": "鸿蒙模拟器此前 Lab HTTPS/Mock 和账号网络定向 3/3；Android 此前补跑 B 站 19 格通过，仍有卡片状态、描述和相邻卡渲染需要证据。iOS 本次原搜索定向验证前置读取，第一段完整录制及回放后第二段开始失败；15 检查通过、22 未执行，5 输入已结算、5 项资源已关闭。旧第三段失败记录仍保留。六端最终回归、无线和原 70 格尚未验完；本轮未操作真机。",
+    "wholeProductClaimBoundary": "历史页移到暂停前后的实际初段通过独立于整套验收。第二段开始时原请求读 EOF、2217 字节原生发送及 finalMessage 均完成；随后本地代理连接报告 Network is down 并撤销 1 笔响应写入。请求前缀和响应关闭须各有原始证明；之前第三段的 108 个未送达字节仍是不完整。全量模拟器回归、真机与无线、B 站原 70 格仍待完成。",
     "latestInstalledCandidate": {
-      "runtimeId": "runtime_7ed30386e3ef70d0f2fbe0b7bbae549c",
-      "pid": 10158,
-      "payloadId": "install_f37c0a0831a18cb245f3a0c466a7fdf9",
+      "runtimeId": "runtime_b8be88b20c48f135079030cad8f82b62",
+      "pid": 26648,
+      "payloadId": "install_7a24061b29c99f21144f7bd21caf6610",
       "phase": "ready",
-      "startedAt": "2026-11-17T23:44:12.652139Z",
+      "startedAt": "2026-11-17T23:54:37.297714Z",
       "protocolVersion": "2.0.0",
       "schemaHash": "c64fd796c1ad79227afc742bf28fa0bbf7a6e1e37b506be2fc43a5e66951d6f6",
-      "buildId": "1e69a211fe454a0fab0edb1c0a209535",
-      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-journal-metadata-build/ready-runtime.json",
-      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-journal-metadata-runtime-final/build-receipt.json",
+      "buildId": "6b37ca6dc3e74bf883757342a6ecb520",
+      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-recording-preflight-build/ready-runtime.json",
+      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-recording-preflight-runtime/build-receipt.json",
       "studio": {
-        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-journal-metadata-studio/build-receipt.json"
+        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-recording-preflight-studio/build-receipt.json"
       },
-      "boundary": "当前 Engine 正式安装并运行，继续复用 Mac 抓包扩展 5000.0.22。证据发布对无需转义的 ASCII 元数据按实际字符串长度计费，128 MiB 上限保持不变。已实测导入原抓包全部 225948 条日志并关闭抓包源、路由和设备占用。原第三段录制仍未通过。"
+      "boundary": "当前 Engine 与 Studio 已正式安装，复用 Mac 抓包扩展 5000.0.22。iOS 实测将已提交的历史页放到 native hold 之前，第一段录制开始和停止均顺利释放。第二段开始因本地代理连接错误和一笔未完成响应写入使持有失效；抓包和设备占用实际已关闭。"
     },
     "runtimeFactsReadFromSavedReceiptsOnly": true,
     "workflowAcceptance": {
@@ -15725,6 +15725,23 @@
         "review": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-initial-chunk-index-ios-original-one/parent-current-index-review.json",
         "queryPlan": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-initial-chunk-index-build/live-query-plan.json",
         "verified": "维持原 5 秒持有期限。第三段开始的 1469 条来源全部核验完毕，前缀处理为 713ms；证据输出时仍持有 33640169 字节的已核验页面配额，原错误 NETWORK_RECORDING_PREFIX_MEMORY_BUDGET。报告为 25 检查通过、2 项画面未核验、10 项未执行；8 输入已结算且 5 资源和实际抓包均关闭。"
+      },
+      "recordingHistoricalPagePreflight": {
+        "installedBuild": "6b37ca6dc3e74bf883757342a6ecb520",
+        "runId": "run_1f2be1ecad920c584d942ed34095fd62",
+        "review": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-recording-preflight-ios-original-one/parent-recording-preflight-runtime-review.json",
+        "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-recording-preflight-ios-original-one/sealed-report.json",
+        "checks": {
+          "not_run": 22,
+          "pass": 15
+        },
+        "nativeSettlements": {
+          "settled_ok": 5
+        },
+        "actualResources": "5 closed; capture closed; device hold released",
+        "change": "原捕获源与日志索引不变时，先在暂停前载入已提交的有界日志页；暂停后仍核对真实边界、源与请求发布，已完整校验的名单不重复解码。",
+        "verified": "第一段开始和停止分别在暂停前载入 31 和 49 页，正式核验 271 和 393 个来源并保存释放证据；第二段开始 83 页，676 个来源均已核验，但原生暂停在同一切点复核前被撤销。",
+        "remaining": "这次第二段中的原请求方向没有新增未发送字节；原生 EOF/最后发送完成，连接报 Network.NWError 50 并撤销一笔响应写入。下一处需以原生/TLS/HTTP 原始证据分别判断请求前缀和响应失败，不得改变序列、扩大截止窗口或把上一轮真实丢字节改判。"
       },
       "recordingJournalMetadataBudget": {
         "installedBuild": "1e69a211fe454a0fab0edb1c0a209535",

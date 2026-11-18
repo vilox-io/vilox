@@ -759,6 +759,14 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	}
 	handled = true
 	checkpointID := store.ID("checkpoint")
+	// Bind and warm this operation's immutable journal pages before opening
+	// the native gate. The same cache serves cut verification and inventory;
+	// new pages published after preflight are still verified at the cut.
+	timing := &recordingHostBoundaryTiming{phases: map[string]int64{}, inventoryPhases: map[string]int64{}}
+	pages := &hostCaptureReceiptPages{pool: n.captureMemory, workspace: workspace, captureID: s.Capture.Facts.HostCaptureID, checkpointID: checkpointID, pages: map[string]hostCaptureReceiptPage{}, boundary: timing}
+	ctx = context.WithValue(ctx, hostCaptureReceiptPagesKey{}, pages)
+	defer pages.close()
+	preflightStarted := time.Now()
 	budgets := iossimcapture.CheckpointBudgets{HeldBytes: uint64(n.captureMemory.workspaceLimit), Sources: recordingCheckpointHeldSourceLimit, DurationNanos: uint64(5 * time.Second)}
 	begin, err := n.beginHostCaptureCheckpoint(ctx, s, checkpointID, budgets)
 	if err != nil {
@@ -767,18 +775,15 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	if begin.Outcome != "completed" {
 		return result, true, errors.New("NETWORK_RECORDING_CHECKPOINT_BEGIN_UNCONFIRMED")
 	}
-	// Historical journal catch-up, verification and begin admission precede the native IO hold.
+	preflightNs, preflightPages := time.Since(preflightStarted).Nanoseconds(), pages.uniquePages
+	// Historical journal catch-up and page decoding precede native gate admission.
 	// Bound local held work separately; the native five-second deadline and
 	// the current-hold and release checks still enforce the actual source window.
-	timing := &recordingHostBoundaryTiming{phases: map[string]int64{}, inventoryPhases: map[string]int64{}}
-	pages := &hostCaptureReceiptPages{pool: n.captureMemory, workspace: workspace, captureID: begin.CaptureID, checkpointID: checkpointID, sourceCursorID: begin.SourceCursorID, pages: map[string]hostCaptureReceiptPage{}, boundary: timing}
-	ctx = context.WithValue(ctx, hostCaptureReceiptPagesKey{}, pages)
 	ctx, sourceReads := store.WithNetworkBindingSourceReadReuse(ctx, workspace,
 		func(size int) bool { return n.captureMemory.acquire(workspace, size) },
 		func(size int) { n.captureMemory.release(workspace, size) })
 	// These first defers run after all later lease/evidence/cleanup releases.
 	defer sourceReads.Close()
-	defer pages.close()
 	holdCtx, stopHold := context.WithTimeout(ctx, 5*time.Second)
 	defer stopHold()
 	started := time.Now()
@@ -799,6 +804,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 			waitNs = now.Sub(timing.waitStarted).Nanoseconds()
 		}
 		slog.Info("Host recording boundary timing", "captureId", pages.captureID, "checkpointId", checkpointID, "bindingId", bindingID, "boundaryPhase", phase,
+			"beginElapsedNs", preflightNs, "preflightPages", preflightPages,
 			"stage", timing.phase, "failed", err != nil, "elapsedNs", time.Since(started).Nanoseconds(), "workElapsedNs", now.Sub(started).Nanoseconds(), "phaseNs", timing.phases,
 			"inventoryStage", timing.inventoryStage, "inventoryPhaseNs", timing.inventoryPhases, "inventoryCurrentNativeId", timing.inventoryNativeID, "inventoryTotal", timing.inventoryTotal, "inventoryCompleted", timing.inventoryCompleted,
 			"domainsTotal", timing.domainsTotal, "domainsCompleted", timing.domainsCompleted, "currentNativeId", timing.nativeID, "currentSourceId", timing.sourceID, "domainKind", timing.domainKind, "domainElapsedNs", domainNs,
