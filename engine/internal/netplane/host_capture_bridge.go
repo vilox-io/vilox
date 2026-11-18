@@ -128,23 +128,33 @@ func (n *Netplane) serveHostCaptureBridge(b *hostCaptureBridge, conn net.Conn) {
 			return
 		}
 	}
-	copied := make(chan struct{})
-	go func() {
-		_, _ = io.Copy(engine, conn)
-		if c, ok := engine.(interface{ CloseWrite() error }); ok {
-			_ = c.CloseWrite()
-		} else {
+	var abortOnce sync.Once
+	abort := func() {
+		abortOnce.Do(func() {
+			n.closeHostCaptureSocket(b, conn)
 			n.closeHostCaptureSocket(b, engine)
-		}
-		close(copied)
-	}()
-	_, _ = io.Copy(conn, engine)
-	if c, ok := conn.(*net.TCPConn); ok {
-		_ = c.CloseWrite()
+		})
 	}
-	n.closeHostCaptureSocket(b, conn)
-	n.closeHostCaptureSocket(b, engine)
-	<-copied
+	copyDirection := func(dst, src net.Conn) {
+		if _, err := io.Copy(dst, src); err != nil {
+			abort()
+			return
+		}
+		writer, err := tunnelHTTPWriteCloser(dst)
+		if err != nil || writer.CloseWrite() != nil {
+			abort()
+		}
+	}
+	// Engine sends its FIN before draining the client's TLS and TCP tail.
+	// Forward that FIN without closing the socket the client still writes to.
+	// Session shutdown can still close both registered sockets and join us.
+	clientDone := make(chan struct{})
+	go func() {
+		defer close(clientDone)
+		copyDirection(engine, conn)
+	}()
+	copyDirection(conn, engine)
+	<-clientDone
 }
 func (n *Netplane) configureHostCaptureBridge(r hostCaptureRecord, upstream string) (uint16, error) {
 	n.mu.Lock()
