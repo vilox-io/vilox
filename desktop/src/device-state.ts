@@ -114,3 +114,12 @@ export function deviceCarriers(device: Device) {
     return name + (carrier.state === "needs_setup" ? " · 需要系统设置" : "");
   }))].join(" / ");
 }
+
+export function androidDebugIssue(device: Device) {
+  if (device.platform !== "android") return undefined;
+  const debug = device.readiness.debug;
+  if (debug?.status !== "unavailable") return undefined;
+  if (debug.basis === "ANDROID_DEBUG_COMMAND_TIMEOUT") return "ADB 调试探测超时";
+  if (debug.basis === "ANDROID_DEBUG_TARGET_NOT_READY") return "ADB 调试连接未就绪";
+  return "ADB 调试命令失败";
+}

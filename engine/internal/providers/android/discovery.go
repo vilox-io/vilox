@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -111,38 +112,37 @@ func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (
 			targets[carrier.DebugTarget][device.PlatformIdentityRef] = true
 		}
 	}
-	verified := []contracts.Device{}
-	found := map[string]bool{}
-	for _, d := range report.Devices {
+	// Keep each carrier's result within the same discovery deadline. An
+	// unresponsive guest must not use up the budget of healthy siblings.
+	type observation struct {
+		device  contracts.Device
+		failure string
+	}
+	results := make([]observation, len(report.Devices))
+	var probes sync.WaitGroup
+	for i, d := range report.Devices {
 		if len(selected) != 0 && targets[d.DebugTarget] == nil {
 			continue
 		}
-		if d.Readiness["debug"].Status == "needs_setup" {
-			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: d.Kind, DebugTarget: d.DebugTarget, Code: "ANDROID_DEBUG_TARGET_NOT_READY"})
-			continue
-		}
-		identity, kind, err := p.runtimeIdentity(ctx, "-s", d.DebugTarget)
-		if err != nil {
-			code := "ANDROID_IDENTITY_UNCONFIRMED"
-			if len(selected) != 0 {
-				if cause := providers.FailureCodes(err)[0]; cause != "CAUSE_UNAVAILABLE" {
-					code = cause
-				}
+		probes.Go(func() {
+			device, failure := p.discoverCarrier(ctx, d)
+			if failure == "" && len(selected) != 0 && !targets[d.DebugTarget][device.PlatformIdentityRef] {
+				failure = "ANDROID_SELECTED_IDENTITY_CHANGED"
 			}
-			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: d.Kind, DebugTarget: d.DebugTarget, Code: code})
-			continue
+			results[i] = observation{device: device, failure: failure}
+		})
+	}
+	probes.Wait()
+	verified := []contracts.Device{}
+	found := map[string]bool{}
+	for i, result := range results {
+		if result.failure != "" {
+			d := report.Devices[i]
+			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: d.Kind, DebugTarget: d.DebugTarget, Code: result.failure})
+		} else if d := result.device; d.PlatformIdentityRef != "" {
+			verified = append(verified, d)
+			found[d.PlatformIdentityRef] = true
 		}
-		if len(selected) != 0 && !targets[d.DebugTarget][identity] {
-			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: d.Kind, DebugTarget: d.DebugTarget, Code: "ANDROID_SELECTED_IDENTITY_CHANGED"})
-			continue
-		}
-		d.PlatformIdentityRef, d.Kind = identity, kind
-		abis, aerr := p.shell(ctx, d, []string{"getprop", "ro.product.cpu.abilist"})
-		if aerr == nil {
-			d.Architectures = androidABIs(string(abis))
-		}
-		verified = append(verified, d)
-		found[identity] = true
 	}
 	// Unprobed aliases cannot establish canonical hardware absence. Preserve
 	// uncertainty when none of a selected identity's recorded carriers verifies.
@@ -153,6 +153,51 @@ func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (
 	}
 	report.Devices = verified
 	return report, nil
+}
+
+func (p *Provider) discoverCarrier(ctx context.Context, d contracts.Device) (contracts.Device, string) {
+	if d.Readiness["debug"].Status == "needs_setup" && !emulatorCarrier.MatchString(d.DebugTarget) {
+		return d, "ANDROID_DEBUG_TARGET_NOT_READY"
+	}
+	if emulatorCarrier.MatchString(d.DebugTarget) {
+		// The host console can identify the AVD even if the guest cannot run
+		// a shell command. The alias alone supplies no identity evidence.
+		out, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-s", d.DebugTarget, "emu", "avd", "path"}})
+		if err != nil {
+			return d, androidDiscoveryFailure(err, "ANDROID_AVD_INSTANCE_PATH_UNCONFIRMED")
+		}
+		path, err := parseAVDPath(out)
+		if err != nil {
+			return d, "ANDROID_AVD_INSTANCE_PATH_UNCONFIRMED"
+		}
+		d.PlatformIdentityRef, d.Kind = simulatorIdentityPrefix+path, "simulator"
+		d.Presence.Basis = "Android emulator console confirmed the AVD instance path"
+	} else {
+		identity, kind, err := p.runtimeIdentity(ctx, "-s", d.DebugTarget)
+		if err != nil {
+			return d, androidDiscoveryFailure(err, providers.FailureCodes(err)[0])
+		}
+		d.PlatformIdentityRef, d.Kind = identity, kind
+	}
+	if d.Readiness["debug"].Status == "needs_setup" {
+		d.Readiness["debug"] = contracts.Readiness{Status: "unavailable", Basis: "ANDROID_DEBUG_TARGET_NOT_READY"}
+		return d, ""
+	}
+	abis, err := p.shell(ctx, d, []string{"getprop", "ro.product.cpu.abilist"})
+	if err != nil {
+		d.Readiness["debug"] = contracts.Readiness{Status: "unavailable", Basis: androidDiscoveryFailure(err, "ANDROID_DEBUG_COMMAND_FAILED")}
+		return d, ""
+	}
+	d.Architectures = androidABIs(string(abis))
+	d.Readiness["debug"] = contracts.Readiness{Status: "ready", Basis: "ADB shell responded on the observed carrier"}
+	return d, ""
+}
+
+func androidDiscoveryFailure(err error, fallback string) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "ANDROID_DEBUG_COMMAND_TIMEOUT"
+	}
+	return fallback
 }
 
 func (p *Provider) verifyDeviceIdentity(ctx context.Context, d contracts.Device) error {
