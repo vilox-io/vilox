@@ -180,6 +180,7 @@ func (a *Authority) publishInventory(ctx context.Context, result discoveryResult
 		if device.Readiness == nil {
 			device.Readiness = map[string]contracts.Readiness{}
 		}
+		updateAndroidDebugReadiness(&device, found, nil)
 		if device.Capabilities == nil {
 			device.Capabilities = map[string]contracts.Capability{}
 		}
@@ -259,6 +260,7 @@ func (a *Authority) updateInventoryDevice(ctx context.Context, id string, found 
 		}
 	}
 	current.Presence = presenceFor(found, discoveryErr)
+	updateAndroidDebugReadiness(&current, found, discoveryErr)
 	kind, kindErr := inventoryGroupKind(current.Kind, found)
 	if kindErr != nil {
 		current.Fenced = true
@@ -293,6 +295,38 @@ func (a *Authority) updateInventoryDevice(ctx context.Context, id string, found 
 	}
 	return a.saveDeviceFacts(ctx, current, &revision, "device.presence_changed")
 }
+
+// Android discovery reports debug-command health separately from the saved
+// identity and native session. An inventory failure supersedes stale debug
+// readiness but cannot select a new carrier or change input admission.
+func updateAndroidDebugReadiness(device *contracts.Device, found []contracts.Device, discoveryErr error) {
+	if device.Platform != "android" {
+		return
+	}
+	debug := contracts.Readiness{Status: "unknown", Basis: "registered ADB carrier was not confirmed during this refresh"}
+	switch {
+	case discoveryErr != nil:
+		debug.Basis = strings.Join(providers.FailureCodes(discoveryErr), ", ")
+		if debug.Basis == "ANDROID_DEBUG_COMMAND_TIMEOUT" || debug.Basis == "ANDROID_DEBUG_TARGET_NOT_READY" {
+			debug.Status = "unavailable"
+		}
+	case len(found) == 0:
+		debug.Status, debug.Basis = "offline", "ADB inventory did not contain this device"
+	default:
+		for _, observed := range found {
+			if observed.DebugTarget == device.DebugTarget && observed.Readiness["debug"].Status != "" {
+				debug = observed.Readiness["debug"]
+				break
+			}
+		}
+	}
+	debug.CheckedAt = device.Presence.CheckedAt
+	if device.Readiness == nil {
+		device.Readiness = map[string]contracts.Readiness{}
+	}
+	device.Readiness["debug"] = debug
+}
+
 func (a *Authority) saveDeviceFacts(ctx context.Context, device contracts.Device, revision *int64, event string) error {
 	rows, err := a.Store.List(ctx, "workspace", "")
 	if err != nil {
@@ -324,9 +358,13 @@ func inventoryUncertainty(device contracts.Device, result discoveryResult) error
 	if !complete {
 		return errors.New("RUNTIME_INVENTORY_UNCONFIRMED")
 	}
+	var possible error
 	for _, failure := range result.report.Failures {
 		if failure.DebugTarget == "" && (failure.Kind == device.Kind || failure.Kind == "unknown") {
-			return errors.New(failure.Code)
+			if possible == nil {
+				possible = errors.New(failure.Code)
+			}
+			continue
 		}
 		if failure.DebugTarget != "" {
 			if failure.DebugTarget == device.DebugTarget {
@@ -337,12 +375,12 @@ func inventoryUncertainty(device contracts.Device, result discoveryResult) error
 					return errors.New(failure.Code)
 				}
 			}
-			if failure.Kind == "unknown" {
-				return errors.New(failure.Code)
+			if failure.Kind == "unknown" && possible == nil {
+				possible = errors.New(failure.Code)
 			}
 		}
 	}
-	return nil
+	return possible
 }
 func (a *Authority) publishDiscoveryCandidates(ctx context.Context, result discoveryResult) error {
 	failures := result.report.Failures

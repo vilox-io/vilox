@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useStudio } from "../StudioContext";
 import { Preview } from "../Preview";
-import { canObserve, deviceCarriers, deviceLabel, deviceState, deviceOccupancyLabel } from "../device-state";
+import { androidDebugIssue, canObserve, deviceCarriers, deviceLabel, deviceState, deviceOccupancyLabel } from "../device-state";
 import { Badge, Empty, date } from "../components/ui";
 import { DeviceCard } from "./Devices";
 import { AppManagement } from "./AppManagement";
@@ -37,17 +37,18 @@ export function DeviceWorkspace({ deviceId = "", initialView = "control" }: { de
       !device.holdId && !device.activeInputId && !device.fenced &&
       device.control?.status !== "connected" && device.control?.status !== "reconnecting" &&
       !(device.control?.status === "needs_attention" && device.readiness.program?.status === "ready");
-    return { device, state, history };
+    return { device, state, history, debugIssue: androidDebugIssue(device) };
   });
   const present = inventory.filter(item => item.device.presence?.status === "present");
   const unresolved = inventory.filter(item => item.device.presence?.status !== "present" && !item.history);
   const history = inventory.filter(item => item.history);
   function tiles(items: typeof inventory) {
-    return <div className="device-wall">{items.map(({ device, state }) =>
+    return <div className="device-wall">{items.map(({ device, state, debugIssue }) =>
       <article className="device-tile panel" key={device.deviceId} data-device-id={device.deviceId} style={{ overflowWrap: "anywhere" }}>
         <div className="panel-heading"><h2>{platformNames[device.platform]} · {deviceKinds[device.kind]}</h2><Badge state={state.badge}>{state.label}</Badge></div>
         <p>{deviceLabel(device)} · {device.osVersion || "版本待确认"}</p>
         <p className="device-carriers">{deviceCarriers(device)}</p>
+        {debugIssue && <p className="warning-text">{debugIssue}</p>}
         {!!device.presence?.carriers.length && <ul className="muted" aria-label="当前发现的连接载体">{device.presence.carriers.map(carrier =>
           <li key={carrier.debugTarget}><code>{carrier.debugTarget}</code>{carrier.state === "needs_setup" ? " · 需要系统设置" : " · 已发现"}</li>)}</ul>}
         <div className="phone-frame wall-frame">{streams && online && workspace && canObserve(device) && !device.fenced

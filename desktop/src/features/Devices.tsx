@@ -27,7 +27,7 @@ import {
   names,
 } from "../components/ui";
 import { DevicePreparation } from "./DevicePreparation";
-import { deviceState, canObserve, canInput, canResetExecution, deviceCarriers, deviceOccupancyLabel } from "../device-state";
+import { androidDebugIssue, deviceState, canObserve, canInput, canResetExecution, deviceCarriers, deviceOccupancyLabel } from "../device-state";
 import { Preview } from "../Preview";
 import { createCanvasGesture, type CanvasCancellation, type CanvasPointer, type CanvasSurface } from "../canvas-gesture";
 import { recordingClient, type RecordingView } from "../recording-client";
@@ -96,6 +96,7 @@ export function DeviceCard({
   const latest = useRef({ key: sessionKey, owner: ownerKey, receiptScope, online, mounted: true, controllable: false, readable: false, activeInputId: d.activeInputId ?? "", observationId: "" });
   const hasUnknown = unknownKey === ownerKey;
   const state = deviceState(d, preparation, hold, hasUnknown);
+  const debugIssue = androidDebugIssue(d);
   const readable = !!hold && nativeReady && !d.fenced && hold.state !== "needs_attention" && !hasUnknown;
   const eligible = readable && !d.activeInputId;
   const visibleFrame = frame?.key === sessionKey && eligible ? frame : null;
@@ -600,6 +601,7 @@ export function DeviceCard({
       <p className="device-state-detail" role="status">{state.detail}</p>
       {d.holdId && <p role="status" aria-label="设备占用归属">{deviceOccupancyLabel(d, deviceOccupancies, workspaces, workspace)} · <code>{d.holdId}</code></p>}
       <p className="device-carriers">{deviceCarriers(d)}</p>
+      {debugIssue && <p className="warning-text">{debugIssue}</p>}
       <div
         ref={canvasFrame}
         className="phone-frame"
