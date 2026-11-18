@@ -16826,6 +16826,22 @@
             "validLongTag": "3 项通过，10 项未运行。开始录制时原生连接状态报 Network.NWError 54，原生回执为 local_cancel，记录 3016 字节发送完成，但同一连接主机只读到 2992 字节，未获完整请求方向证明。保留 NETWORK_RECORDING_RETIRED_INPUT_UNCONFIRMED；没有把发送回调算作主机已收到。",
             "retirementEvidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/ios-recording-request-eof/ios-108-remaining-two/retired-input-original-facts.json"
           }
+        },
+        "hostBridgeHalfCloseFollowup": {
+          "commit": "9b8e9125",
+          "buildId": "db4dab2ee585496389915ef92803fb68",
+          "runtimeId": "runtime_6651a7058c73975791c3161c314e09de",
+          "payloadId": "install_ef07e8550cfed9a2dd650bf7f184b96f",
+          "runId": "run_0d160e6e1bf483bd8cdad0ea9bb35948",
+          "result": "undetermined",
+          "passedChecks": 3,
+          "notRunChecks": 10,
+          "settledNativeInputs": 2,
+          "closedRequiredResources": 8,
+          "captureClosed": true,
+          "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/ios-host-bridge-half-close/ios-108-valid-long-tag/sealed-report.json",
+          "h2CheckpointEvidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/ios-host-bridge-half-close/ios-108-valid-long-tag/h2-checkpoint-original-facts.json",
+          "boundary": "旧桥在响应方向正常 EOF 时也关闭仍承载请求方向的两个套接字；新版按方向转发半关闭，等待双方结束，真实错误或会话关闭仍中断并回收。已编译、正常安装并定向复跑，未再次遇到此前的 24 字节边界故障，尚未复现该尾部场景以直接验证。新运行在开始录制处因 HTTP2_LIVE_PREFIX_FRAME 停止；三个可关联的已发布流量均为聊天后台 gRPC，非 SearchAll，均发生 END_STREAM 未确认的 reset。原观察未证明 reset 方向或请求完整，不改判或放宽其他流的录制要求。"
         }
       },
       "harmonySearchEntry": {
