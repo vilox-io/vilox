@@ -81,14 +81,12 @@ func (a *Authority) originalAppFailure(ctx context.Context, op contracts.AppOper
 	if err := a.validateAppRecoveryOwner(ctx, op, source); err != nil {
 		return zero, err
 	}
-	if !snapshot.Closed || snapshot.Alive || !reflect.DeepEqual(snapshot.Journal.Binding, source.Binding) || snapshot.Journal.Result == nil || snapshot.Journal.Result.Outcome != "unknown" || snapshot.Retirement != nil || source.Binding.Spec.Retire != nil || len(snapshot.Journal.Commands) != 1 || len(snapshot.Journal.Transactions) != 0 {
+	if !reflect.DeepEqual(snapshot.Journal.Binding, source.Binding) {
 		return zero, errors.New("APP_ORIGINAL_FAILURE_SOURCE_UNCONFIRMED")
 	}
-	command := snapshot.Journal.Commands[0]
-	intent, intentErr := time.Parse(time.RFC3339Nano, command.IntentAt)
-	finished, finishedErr := time.Parse(time.RFC3339Nano, command.FinishedAt)
-	if command.Number != 1 || !command.OutputComplete || !command.ChildrenClosed || command.ExitCode != 0 || command.Signal != "" || command.ErrorCode != "" || intentErr != nil || finishedErr != nil || finished.Before(intent) {
-		return zero, errors.New("APP_ORIGINAL_FAILURE_COMMAND_UNCONFIRMED")
+	command, err := appsource.OriginalFailureCommand(snapshot)
+	if err != nil {
+		return zero, err
 	}
 	spec := source.Binding.Spec
 	switch spec.Request.Action {
@@ -96,7 +94,7 @@ func (a *Authority) originalAppFailure(ctx context.Context, op contracts.AppOper
 		if source.Artifact == "" || !filepath.IsAbs(source.Artifact) || spec.Request.Artifact != source.Artifact {
 			return zero, errors.New("APP_ORIGINAL_FAILURE_INTERPRETATION_UNSUPPORTED")
 		}
-	case "launch":
+	case "launch", "open-url":
 		if source.Artifact != "" || spec.Request.Artifact != "" {
 			return zero, errors.New("APP_ORIGINAL_FAILURE_INTERPRETATION_UNSUPPORTED")
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -95,7 +96,7 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 	case "terminate":
 		args = []string{"am", "force-stop", "--user", user, r.AppID}
 	case "open-url":
-		args = []string{"am", "start", "-W", "--user", user, "-a", "android.intent.action.VIEW", "-d", r.URL, "-p", r.AppID}
+		args = openURLArgs(user, r)
 	case "launch":
 		raw, err := t.shell(ctx, []string{"cmd", "package", "resolve-activity", "--brief", "--user", user,
 			"-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", r.AppID})
@@ -120,8 +121,16 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		args = []string{"am", "start", "-W", "--user", user, "-a", "android.intent.action.MAIN",
 			"-c", "android.intent.category.LAUNCHER", "-f", "0x10200000", "-n", component}
 	}
-	raw, err := commands.Run(ctx, appShellCommand(t, args, 30*time.Second))
+	command := appShellCommand(t, args, 30*time.Second)
+	raw, err := commands.Run(ctx, command)
 	if err != nil {
+		var platformErr *providers.CommandError
+		if r.Action == "open-url" && errors.As(err, &platformErr) && platformErr.ContextErr == nil &&
+			platformErr.Signal == nil && platformErr.ExitCode == 1 && platformErr.OutputComplete {
+			if terminal, _ := p.InterpretAppFailure(d, r, command, platformErr.Stdout, platformErr.Stderr); terminal != nil {
+				return "", terminal
+			}
+		}
 		return "", err
 	}
 	if r.Action == "uninstall" && strings.TrimSpace(string(raw)) != "Success" || r.Action == "terminate" && strings.TrimSpace(string(raw)) != "" || (r.Action == "launch" || r.Action == "open-url") && !strings.Contains(string(raw), "Status: ok") {
@@ -131,4 +140,33 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		return "", err
 	}
 	return "adb-" + r.Action + ":" + r.AppID + ":" + sha(raw), nil
+}
+
+func openURLArgs(user string, r providers.AppRequest) []string {
+	return []string{"am", "start", "-W", "--user", user, "-a", "android.intent.action.VIEW", "-d", r.URL, "-p", r.AppID}
+}
+
+var openURLUser = regexp.MustCompile(`^'am' 'start' '-W' '--user' '([0-9]+)' `)
+var openURLIntent = regexp.MustCompile(`^Intent \{ act=android\.intent\.action\.VIEW dat=([^[:space:]{}]+) pkg=([a-zA-Z0-9_.-]+) \}$`)
+
+// The package-bound ActivityManager response can positively reject the exact
+// open before starting an Activity. A generic adb exit code cannot.
+func (p *Provider) InterpretAppFailure(d contracts.Device, r providers.AppRequest, c providers.Command, stdout, stderr []byte) (*providers.AppTerminalError, error) {
+	if d.Platform != "android" || r.Action != "open-url" || providers.ValidateAppRequest(r) != nil ||
+		c.Tool != p.Tool || len(c.Args) != 4 || c.Args[0] != "-t" || c.Args[2] != "shell" || len(c.Stdin) != 0 {
+		return nil, errors.New("ANDROID_APP_OPEN_URL_RECEIPT_BINDING_MISMATCH")
+	}
+	user := openURLUser.FindStringSubmatch(c.Args[3])
+	if len(user) != 2 || !slices.Equal(c.Args, appShellCommand(&lifecycleTransport{provider: p, id: c.Args[1]}, openURLArgs(user[1], r), 0).Args) {
+		return nil, errors.New("ANDROID_APP_OPEN_URL_RECEIPT_BINDING_MISMATCH")
+	}
+	lines := strings.Split(strings.TrimSuffix(strings.ReplaceAll(string(stdout), "\r\n", "\n"), "\n"), "\n")
+	if len(stderr) != 0 || len(lines) != 2 || !strings.HasPrefix(lines[0], "Starting: ") {
+		return nil, errors.New("ANDROID_APP_OPEN_URL_RECEIPT_UNCONFIRMED")
+	}
+	intent := openURLIntent.FindStringSubmatch(strings.TrimPrefix(lines[0], "Starting: "))
+	if len(intent) != 3 || intent[2] != r.AppID || lines[1] != "Error: Activity not started, unable to resolve Intent { act=android.intent.action.VIEW dat="+intent[1]+" flg=0x10000000 pkg="+r.AppID+" }" {
+		return nil, errors.New("ANDROID_APP_OPEN_URL_RECEIPT_UNCONFIRMED")
+	}
+	return &providers.AppTerminalError{Code: "ANDROID_APP_URL_NOT_RESOLVED", Proof: "adb-open-url-refusal:" + r.AppID + ":" + sha(stdout), Stdout: stdout, Stderr: stderr}, nil
 }
