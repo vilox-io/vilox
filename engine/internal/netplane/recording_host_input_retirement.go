@@ -2,6 +2,7 @@ package netplane
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -13,10 +14,95 @@ import (
 	"dev.vilox/engine/internal/store"
 )
 
+// The HTTP server can finish its speculative read while the native input cut
+// is still held. This proves that the original read ended without changing
+// the request prefix; it is neither a connection close nor a new cut.
+type recordingHTTP1ReadContinuation struct {
+	NativeID string                `json:"nativeId"`
+	SourceID string                `json:"sourceId"`
+	Read     tlsHTTP1ReadInterrupt `json:"read"`
+}
+
+func (p *recordingHTTP1ReadContinuation) UnmarshalJSON(raw []byte) error {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || !tlsHTTP1InterruptEntryFieldsPresent(fields["read"]) {
+		return recordingPrefixError("HTTP/1 read continuation fields")
+	}
+	type continuation recordingHTTP1ReadContinuation
+	return contracts.DecodeJSON(raw, (*continuation)(p))
+}
+
+func recordingHTTP1ContinuationEntries(d recordingHostInputDomain, p recordingHTTP1ReadContinuation) []tlsHTTP1ReadInterrupt {
+	if d.Connect != nil || d.Live == nil || d.Live.HTTP1 == nil || d.Live.HTTP2 != nil || d.Live.TerminalInput || d.Live.TLS == nil ||
+		p.NativeID != d.Native.ConnectionID || p.SourceID != d.Cut.SourceID || !recordingTLSApplicationPrefix(d.Live.TLS, d.Cut) {
+		return nil
+	}
+	a, e := d.Live.TLS, p.Read
+	if a.ApplicationReader != "http" || e.ParserRead != a.ParserRead || e.ApplicationRead.Ticket != a.ApplicationRead || e.WireRead.Ticket != a.WireRead || e.Wire != a.Wire || e.Application != a.Application || e.RecordSequence != a.RecordSequence {
+		return nil
+	}
+	var entries []tlsHTTP1ReadInterrupt
+	if a.HTTP1Interrupts != nil {
+		entries = a.HTTP1Interrupts.Entries
+	}
+	entries = append(slices.Clone(entries), e)
+	count := uint64(len(entries))
+	if int64(count) > d.Live.HTTP1.AdmittedRequests || !verifyTLSHTTP1InterruptInventory(&tlsHTTP1InterruptInventory{Contract: "go_tls_http1_joined_read_interrupts_v1", DomainID: p.SourceID, WireErrors: count, ApplicationErrors: count, Entries: entries}, a.Wire, a.Application) {
+		return nil
+	}
+	return entries
+}
+
+func confirmRecordingHTTP1ReadContinuation(ctx context.Context, d recordingHostInputDomain, input recordingHostInputLease) (*recordingHTTP1ReadContinuation, error) {
+	root := input.physicalOwner()
+	if input.connect != nil || root != input.owner || input.lease == nil || d.Live == nil || d.Live.HTTP1 == nil || d.Live.TLS == nil || d.Live.TerminalInput {
+		return nil, nil
+	}
+	tlsOwner, httpOwner, err := root.recordingInputOwners(input.cut)
+	if err != nil || tlsOwner != input.lease.owner || httpOwner == nil {
+		return nil, err
+	}
+	root.mu.Lock()
+	raw := append([]error(nil), root.wireReadErrors...)
+	root.mu.Unlock()
+	pending, ending := recordingReadQualification(root, raw)
+	if ending || !pending && len(raw) <= len(input.wireReadErrors) {
+		return nil, nil
+	}
+	_, readErrors, ending, err := awaitRecordingSourceWire(ctx, root, input.cut.HostWire)
+	if err != nil || ending || len(readErrors) != len(input.wireReadErrors)+1 || !slices.Equal(readErrors[:len(input.wireReadErrors)], input.wireReadErrors) {
+		return nil, err
+	}
+	tlsOwner.mu.Lock()
+	history := tlsOwner.http1InterruptInventoryLocked()
+	clean := !tlsOwner.closed && !tlsOwner.wireEOFSeen && !tlsOwner.appEOFSeen && tlsOwner.ownerErr == nil && tlsOwner.ctx != nil && tlsOwner.ctx.Err() == nil && tlsOwner.deadlineChanges == 0
+	unchanged := checkpointPrefix(tlsOwner.wireBytes, tlsOwner.wire) == d.Live.TLS.Wire && checkpointPrefix(tlsOwner.appBytes, tlsOwner.application) == d.Live.TLS.Application && tlsOwner.recordSequence == d.Live.TLS.RecordSequence
+	tlsOwner.mu.Unlock()
+	if !clean || !unchanged || history == nil || history.DomainID != d.Cut.SourceID || len(history.Entries) != len(readErrors) {
+		return nil, nil
+	}
+	proof := &recordingHTTP1ReadContinuation{NativeID: d.Native.ConnectionID, SourceID: d.Cut.SourceID, Read: history.Entries[len(history.Entries)-1]}
+	if !slices.Equal(recordingHTTP1ContinuationEntries(d, *proof), history.Entries) {
+		return nil, nil
+	}
+	if err = httpOwner.revalidateHTTP1Checkpoint(d.Live.HTTP1, input.facts.tickets, d.Cut.SourceID); err != nil {
+		return nil, err
+	}
+	// Nothing may be appended by a different reader while the joined
+	// continuation is being checked. The native cut is still held.
+	root.mu.Lock()
+	defer root.mu.Unlock()
+	wire := root.wire.Snapshot()
+	if root.closed || root.retirementStarted || root.liveTLS != tlsOwner || root.liveHTTP != httpOwner || wire.ReadEOF || wire.ReadBytes != input.cut.HostWire.Bytes || wire.ReadSHA256 != input.cut.HostWire.SHA256 || !slices.Equal(root.wireReadErrors, readErrors) {
+		return nil, nil
+	}
+	return proof, nil
+}
+
 // A host parser can close after acknowledging the native cut, including while
 // the boundary writer is queued. Join that owner's original EOF and retirement
 // publication; never take a new cut or treat close itself as input evidence.
-func (n *Netplane) revalidateRecordingHostInputs(ctx context.Context, binding contracts.Binding, prefix recordingHostPrefix, leases []recordingHostInputLease, retired map[string]store.NetworkTransportEvidenceRecord) error {
+func (n *Netplane) revalidateRecordingHostInputs(ctx context.Context, binding contracts.Binding, prefix recordingHostPrefix, leases []recordingHostInputLease, retired map[string]store.NetworkTransportEvidenceRecord, reads map[string]recordingHTTP1ReadContinuation) error {
 	for _, input := range leases {
 		domain := prefix.Domains[input.domainIndex]
 		id := domain.Native.ConnectionID
@@ -27,11 +113,21 @@ func (n *Netplane) revalidateRecordingHostInputs(ctx context.Context, binding co
 		if err == nil {
 			continue
 		}
+		if proof, continuationErr := confirmRecordingHTTP1ReadContinuation(ctx, domain, input); proof != nil {
+			if old, exists := reads[id]; exists && old != *proof {
+				return recordingPrefixError("HTTP/1 read continuation changed")
+			}
+			reads[id] = *proof
+			continue
+		} else if continuationErr != nil {
+			err = errors.Join(err, continuationErr)
+		}
 		root := input.physicalOwner()
 		if recordingSourceEnding(root) || input.owner != root && recordingSourceEnding(input.owner) {
 			record, joinErr := n.joinRecordingHostInputRetirement(ctx, binding, prefix.Producer, domain, input)
 			if joinErr == nil {
 				retired[id] = record
+				delete(reads, id)
 				continue
 			}
 			err = errors.Join(err, joinErr)
