@@ -6,13 +6,34 @@ import (
 	"reflect"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/lifecycle"
+	"dev.vilox/engine/internal/store"
 )
 
+// RunDeviceExecutionClosed checks the receipt for this exact hold, not the
+// terminal state of its run or of any other device lane.
+func (a *Authority) RunDeviceExecutionClosed(ctx context.Context, hold contracts.Hold) (bool, error) {
+	expected := lifecycle.DeviceExecutionResource(hold)
+	var actual contracts.ResourceClosure
+	if _, err := a.Store.GetInWorkspace(ctx, "closure", expected.ResourceID, hold.WorkspaceID, &actual); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if actual.ResourceID != expected.ResourceID || actual.Kind != expected.Kind || actual.OwnerScope != expected.OwnerScope ||
+		actual.OwnerID != expected.OwnerID || actual.DeviceID != expected.DeviceID {
+		return false, errors.New("RUN_EXECUTION_CLOSURE_OWNER_CHANGED")
+	}
+	return actual.Status == "closed" && actual.ProofRef != "", nil
+}
+
 // ContinueRunPreparationClose can only finish an already-started retirement of
-// the sealed run's original executor. A closing preparation proves the holder
-// began it, even when carrier resolution failed before any resource closed. It
-// never starts retiring a shared live preparation, opens a session, or changes
-// the original input outcome.
+// this device lane's original executor. The lane must have a durable execution
+// closure; the run may still be waiting for the same device to continue. A
+// closing preparation proves retirement began even if carrier resolution
+// failed before any resource closed. This never opens a session or changes the
+// original input outcome.
 func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, runID string, expected contracts.Hold, observed contracts.Device) error {
 	lane := a.lane(observed.DeviceID)
 	if err := lane.LockContext(ctx); err != nil {
@@ -36,23 +57,8 @@ func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, 
 			(hold.State != "active" && hold.State != "needs_attention" && hold.State != "offline_hold") {
 			return "", false, errors.New("NATIVE_EXECUTOR_SOURCE_OWNER_CHANGED")
 		}
-		var run contracts.Run
-		if _, err := a.Store.GetInWorkspace(ctx, "run", runID, workspace, &run); err != nil {
-			return "", false, err
-		}
-		if run.RunID != runID || run.WorkspaceID != workspace || run.SealedAt == "" || !containsString(run.DeviceIDs, current.DeviceID) {
-			return "", false, errors.New("RUN_EXECUTION_NOT_CLOSED")
-		}
-		var execution contracts.ResourceClosure
-		if _, err := a.Store.GetInWorkspace(ctx, "closure", hold.HoldID+":execution", workspace, &execution); err != nil {
-			return "", false, err
-		}
-		if execution.ResourceID != hold.HoldID+":execution" || execution.Kind != "device_execution" || execution.OwnerScope != "run" ||
-			execution.OwnerID != runID || execution.DeviceID != current.DeviceID || execution.Status != "closed" || execution.ProofRef == "" {
-			return "", false, errors.New("RUN_EXECUTION_NOT_CLOSED")
-		}
 		var preparation contracts.PreparationRecord
-		if _, err := a.Store.GetInWorkspace(ctx, "preparation", current.PreparationID, workspace, &preparation); err != nil {
+		if _, err := a.Store.Get(ctx, "preparation", current.PreparationID, &preparation); err != nil {
 			return "", false, err
 		}
 		if preparation.PreparationID != current.PreparationID || preparation.DeviceID != current.DeviceID ||
@@ -67,6 +73,9 @@ func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, 
 		}
 		if preparation.State != "closing" && preparation.State != "needs_attention" {
 			return preparation.PreparationID, false, nil
+		}
+		if preparation.WorkspaceID != workspace {
+			return "", false, errors.New("NATIVE_EXECUTOR_SOURCE_OWNER_CHANGED")
 		}
 		transportClosed, launcherClosed, processRetirement := false, false, false
 		for _, resource := range preparation.Resources {
@@ -90,6 +99,20 @@ func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, 
 		}
 		if preparation.State != "closing" && (!transportClosed || !launcherClosed || !processRetirement) {
 			return preparation.PreparationID, false, nil
+		}
+		var run contracts.Run
+		if _, err := a.Store.GetInWorkspace(ctx, "run", runID, workspace, &run); err != nil {
+			return "", false, err
+		}
+		if run.RunID != runID || run.WorkspaceID != workspace || !containsString(run.DeviceIDs, current.DeviceID) {
+			return "", false, errors.New("RUN_EXECUTION_NOT_CLOSED")
+		}
+		executionClosed, err := a.RunDeviceExecutionClosed(ctx, hold)
+		if err != nil {
+			return "", false, err
+		}
+		if !executionClosed {
+			return "", false, errors.New("RUN_EXECUTION_NOT_CLOSED")
 		}
 		if current.ActiveInputID != "" {
 			var input contracts.NativeInput

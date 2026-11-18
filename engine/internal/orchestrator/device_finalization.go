@@ -140,9 +140,6 @@ func (o *Orchestrator) ResetDeviceExecution(ctx context.Context, workspace strin
 	if hold.OwnerKind != "run" || hold.WorkspaceID != workspace || hold.DeviceID != expected.DeviceID || hold.HoldID != expected.HoldID {
 		return expected, errors.New("RUN_DEVICE_OWNER_REQUIRED")
 	}
-	if _, err := o.cancelDeviceExecution(ctx, workspace, hold.OwnerID, hold.DeviceID); err != nil {
-		return expected, err
-	}
 	leave, err := o.enterDeviceFinalization(ctx, workspace, hold.OwnerID, hold.DeviceID)
 	if err != nil {
 		return expected, err
@@ -155,8 +152,22 @@ func (o *Orchestrator) ResetDeviceExecution(ctx context.Context, workspace strin
 	if err != nil {
 		return current, err
 	}
-	if current.HoldID != "" && current.HoldID != hold.HoldID {
+	if current.HoldID != hold.HoldID {
 		return current, errors.New("RUN_DEVICE_OWNER_CHANGED")
+	}
+	// Only cancel the lane after validating its original hold behind the
+	// completion gate; an obsolete recovery request cannot cancel a new lane.
+	if _, err := o.cancelDeviceExecution(ctx, workspace, hold.OwnerID, hold.DeviceID); err != nil {
+		return current, err
+	}
+	if current.Fenced && current.PreparationID != "" && (current.Platform == "android" || current.Platform == "harmony") {
+		// A prior reset may have closed the control transport before it could
+		// retire the remote executor. Finish that same close under this device's
+		// completion gate so Drain can use its proof instead of requiring a reply
+		// from a retired transport. The run may still have pending cases.
+		if err = o.Authority.ContinueRunPreparationClose(ctx, workspace, hold.OwnerID, hold, current); err != nil {
+			return current, err
+		}
 	}
 	stopped, err := o.Authority.DrainExecution(ctx, workspace, current)
 	if err != nil {
@@ -169,15 +180,12 @@ func (o *Orchestrator) ResetDeviceExecution(ctx context.Context, workspace strin
 	if err != nil {
 		return current, err
 	}
-	if current.HoldID != "" && current.HoldID != hold.HoldID {
+	if current.HoldID != hold.HoldID {
 		return current, errors.New("RUN_DEVICE_OWNER_CHANGED")
 	}
-	if current.Fenced {
-		current, err = o.Authority.ResumeExecution(ctx, workspace, current)
-		if err != nil {
-			return current, err
-		}
-	}
+	// Finalization owns the choice between reopening a stopped source and
+	// releasing a proven retired source. Do not rebuild a retired executor
+	// from historical artifacts just to release this run's hold.
 	run, err := o.Status(ctx, workspace, hold.OwnerID)
 	if err != nil {
 		return current, err

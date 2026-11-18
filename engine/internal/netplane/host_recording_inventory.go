@@ -44,10 +44,14 @@ type recordingNativeHistoryBudget struct {
 
 func (b *recordingNativeHistoryBudget) reserveSource() error {
 	const sourceBookkeepingBytes = 4 << 10
-	if !b.pool.acquire(b.workspace, sourceBookkeepingBytes) {
+	return b.reserve(sourceBookkeepingBytes)
+}
+
+func (b *recordingNativeHistoryBudget) reserve(size int) error {
+	if !b.pool.acquire(b.workspace, size) {
 		return errors.New("HOST_RECORDING_NATIVE_HISTORY_MEMORY_BUDGET")
 	}
-	b.charged += sourceBookkeepingBytes
+	b.charged += size
 	return nil
 }
 

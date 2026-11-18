@@ -2,9 +2,12 @@ package orchestrator
 
 import (
 	"context"
-	"dev.vilox/engine/internal/contracts"
 	"encoding/json"
+	"errors"
 	"sort"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/store"
 )
 
 type CaseResult struct {
@@ -145,5 +148,49 @@ func (o *Orchestrator) details(ctx context.Context, workspace, runID string) (an
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"run": run, "attempts": attempts, "matrix": matrix, "goals": goals}, nil
+	recoveryTargets, err := o.runDeviceRecoveryTargets(ctx, run)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"run": run, "attempts": attempts, "matrix": matrix, "goals": goals, "deviceRecoveryTargets": recoveryTargets}, nil
+}
+
+// The snapshot only offers recovery for a present device with this run's
+// stopped lane still holding it. Reset checks the exact hold again on dispatch.
+func (o *Orchestrator) runDeviceRecoveryTargets(ctx context.Context, run contracts.Run) ([]contracts.RunDeviceRecoveryTarget, error) {
+	targets := []contracts.RunDeviceRecoveryTarget{}
+	if run.SealedAt != "" || run.CancelRequested || run.Kind == "exploration" {
+		return targets, nil
+	}
+	for _, id := range run.DeviceIDs {
+		device, err := o.Authority.Device(ctx, id)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !device.Fenced || device.HoldID == "" || device.PreparationID == "" || device.SessionID == "" || device.Presence.Status != "present" {
+			continue
+		}
+		var hold contracts.Hold
+		if _, err := o.Store.GetInWorkspace(ctx, "hold", device.HoldID, run.WorkspaceID, &hold); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			return nil, err
+		}
+		if hold.HoldID != device.HoldID || hold.DeviceID != id || hold.WorkspaceID != run.WorkspaceID || hold.OwnerKind != "run" ||
+			hold.OwnerID != run.RunID || hold.State == "released" || hold.SessionID != device.SessionID || hold.Epoch != device.Epoch {
+			continue
+		}
+		closed, err := o.Authority.RunDeviceExecutionClosed(ctx, hold)
+		if err != nil {
+			return nil, err
+		}
+		if closed {
+			targets = append(targets, contracts.RunDeviceRecoveryTarget{DeviceID: id, HoldID: hold.HoldID})
+		}
+	}
+	return targets, nil
 }

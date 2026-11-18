@@ -302,6 +302,7 @@ function fixture() {
         attempts: [],
         goals: [],
         matrix: [],
+        deviceRecoveryTargets: [],
       };
     else if (method === "run.cancel") value = { requested: true };
     else if (method === "report.get")

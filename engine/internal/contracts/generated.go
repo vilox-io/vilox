@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "c64fd796c1ad79227afc742bf28fa0bbf7a6e1e37b506be2fc43a5e66951d6f6"
+const SchemaHash = "8f6f3aae61783fe766f61503f6a2ed0e14ce685c60522c78b4d6c3d969366c2b"
 const NativeSchemaHash = "0a7a2676a29e77330577be659c9e080ca18500447c85fa88bbdccf57446816b2"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -4268,11 +4268,12 @@ type RunCoverageTarget struct {
 	RequiredDeviceID string `json:"requiredDeviceId,omitempty,omitzero"`
 }
 type RunDetails struct {
-	Run      Run          `json:"run"`
-	Attempts []Attempt    `json:"attempts"`
-	Matrix   []CaseResult `json:"matrix"`
-	Goals    []GoalView   `json:"goals"`
-	AsOf     string       `json:"asOf"`
+	Run                   Run                       `json:"run"`
+	Attempts              []Attempt                 `json:"attempts"`
+	Matrix                []CaseResult              `json:"matrix"`
+	Goals                 []GoalView                `json:"goals"`
+	DeviceRecoveryTargets []RunDeviceRecoveryTarget `json:"deviceRecoveryTargets"`
+	AsOf                  string                    `json:"asOf"`
 }
 type RunDeviceFailure struct {
 	DeviceID string   `json:"deviceId"`
@@ -4280,6 +4281,10 @@ type RunDeviceFailure struct {
 	Code     string   `json:"code"`
 	Causes   []string `json:"causes"`
 	At       string   `json:"at"`
+}
+type RunDeviceRecoveryTarget struct {
+	DeviceID string `json:"deviceId"`
+	HoldID   string `json:"holdId"`
 }
 type RunNativeScope struct {
 	RunID       string           `json:"runId"`
@@ -4920,7 +4925,7 @@ var Methods = map[string]MethodInfo{
 	"network.mockState.get":              {"view", false, false, "required", "net mock status", "vilox_net_mock", "view", "Read a pinned Mock state generation.", "rpc", false},
 	"network.mockState.reset":            {"network.manual", true, false, "required", "net mock reset", "vilox_net_mock", "network", "Create a new Mock state generation; existing bindings keep their pins until explicit apply.", "rpc", true},
 	"device.operation.get":               {"view", false, false, "optional", "app status", "vilox_app", "view", "Read the original device operation and its recorded outcome without dispatching or replaying effects.", "rpc", false},
-	"device.resetExecution":              {"control.manual", true, false, "required", "", "vilox_act", "device", "Stop the current execution session and open a fresh session without rebooting or clearing App data. Does not replay manual inputs.", "rpc", false},
+	"device.resetExecution":              {"control.manual", true, false, "required", "devices reset-execution", "vilox_act", "device", "Recover the specified execution session without rebooting, clearing App data or replaying inputs. Supply the exact holdId when the device is occupied.", "rpc", false},
 	"plugin.list":                        {"view", false, false, "optional", "plugin list", "vilox_config", "view", "Manage installed CLI and testing extension packages.", "rpc", false},
 	"plugin.install":                     {"policy.admin", true, false, "optional", "plugin install", "", "", "Manage installed CLI and testing extension packages.", "rpc", false},
 	"plugin.enable":                      {"policy.admin", true, false, "optional", "plugin enable", "", "", "Manage installed CLI and testing extension packages.", "rpc", false},

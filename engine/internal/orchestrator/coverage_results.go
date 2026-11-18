@@ -388,7 +388,7 @@ func coverageAttemptResult(cell contracts.CoverageCell, binding contracts.Covera
 		result.Reason = strings.Join(coverageSortedKeys(reasons), "; ")
 		return result
 	}
-	if attempt.Lifecycle != "completed" || !attempt.EvidenceComplete || attempt.Verdict.Headline != "pass" || attempt.Verdict.ExitCode != 0 || Verdict(attempt).Headline != "pass" || runCleanupUnresolved(run.run.Cleanup) || runCleanupUnresolved(attempt.Cleanup) {
+	if attempt.Lifecycle != "completed" || !attempt.EvidenceComplete || attempt.Verdict.Headline != "pass" || attempt.Verdict.ExitCode != 0 || Verdict(attempt).Headline != "pass" || runCleanupUnresolvedForDevice(run.run.Cleanup, attempt.DeviceID) || runCleanupUnresolved(attempt.Cleanup) {
 		result.Reason = "COVERAGE_ATTEMPT_VERDICT_OR_CLEANUP_INCOMPLETE"
 		return result
 	}

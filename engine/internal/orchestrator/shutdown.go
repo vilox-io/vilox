@@ -217,6 +217,7 @@ func (o *Orchestrator) checkShutdownResources(ctx context.Context, run contracts
 		return err
 	}
 	live := make(map[string]contracts.ResourceClosure, len(rows))
+	retained := map[string]bool{}
 	for _, raw := range rows {
 		var resource contracts.ResourceClosure
 		if err := json.Unmarshal(raw, &resource); err != nil {
@@ -224,7 +225,14 @@ func (o *Orchestrator) checkShutdownResources(ctx context.Context, run contracts
 		}
 		live[resource.ResourceID] = resource
 		if resource.Critical && !shutdownResourceClosed(resource) {
-			return errors.New("RUN_SHUTDOWN_CRITICAL_RESOURCE_UNRESOLVED")
+			if o.Authority == nil {
+				return errors.New("RUN_SHUTDOWN_CRITICAL_RESOURCE_UNRESOLVED")
+			}
+			keep, err := o.Authority.CanRetainParkedRunHold(ctx, run, resource)
+			if err != nil || !keep {
+				return errors.Join(errors.New("RUN_SHUTDOWN_CRITICAL_RESOURCE_UNRESOLVED"), err)
+			}
+			retained[resource.ResourceID] = true
 		}
 	}
 	for _, historical := range run.Cleanup {
@@ -232,7 +240,8 @@ func (o *Orchestrator) checkShutdownResources(ctx context.Context, run contracts
 			continue
 		}
 		current, ok := live[historical.ResourceID]
-		if !ok || current.Kind != historical.Kind || current.OwnerID != historical.OwnerID || current.OwnerScope != historical.OwnerScope || current.DeviceID != historical.DeviceID || !current.Critical || current.ProofRef == "" || !shutdownResourceClosed(current) {
+		if !ok || current.Kind != historical.Kind || current.OwnerID != historical.OwnerID || current.OwnerScope != historical.OwnerScope || current.DeviceID != historical.DeviceID || !current.Critical ||
+			(!retained[current.ResourceID] && (current.ProofRef == "" || !shutdownResourceClosed(current))) {
 			return errors.New("RUN_SHUTDOWN_CRITICAL_RESOURCE_UNRESOLVED")
 		}
 	}

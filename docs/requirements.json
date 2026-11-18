@@ -1,5 +1,5 @@
 {
-  "planSha256": "a76ffab8291db1d8154293319ea62a2d655ba871747acfefabae8e2a72b977d6",
+  "planSha256": "e14e03775d585660ffe4cceca0def45842f30ccddcf277866b133a0ee92d7b68",
   "deliveryRevision": "2026-11-01-consolidated-v3",
   "areas": {
     "M0": {
@@ -888,7 +888,8 @@
         "三端并发，第一条故意业务失败后第二条独立case执行；单端离线不拖停其他端。",
         "case×variant×platform的分母固定；加入设备不重复执行未知任务。",
         "单台设备执行前半组后停止，再接回同一台继续余项。报告保持同一Run、原分母和原尝试归属；需要切换网络会话时，自有原会话已归还或关闭。",
-        "正常停止并重启 Engine 后原 Run 保留尚未开始的队列，不自动派发；明确取消整轮仍不恢复。"
+        "正常停止并重启 Engine 后原 Run 保留尚未开始的队列，不自动派发；明确取消整轮仍不恢复。",
+        "一台设备留下受隔离的原占用时，已关闭的本机执行器、原中断记录与未开始队列分别保留；新 Engine 仍可启动，原占用核对前不重新派发。"
       ],
       "boundary": "不得把continue解释为在未知输入仍运行时继续点击；不得默认遇错全停。",
       "checks": "三端并发、独立失败继续、固定覆盖、停止最后单台后同机续跑与已完成尝试不变、网络会话归还后再更换。",
@@ -16279,21 +16280,293 @@
       }
     },
     "latestPreparedReplacement": {
-      "state": "built_not_installed",
-      "buildId": "202b6a36d65e4a30a7cc3fbf4c559631",
-      "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/same-device-resume-delivery/runtime/build-receipt.json",
-      "studioEvidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/same-device-resume-delivery/studio/build-receipt.json",
-      "boundary": "合并此前 CONNECT、鸿蒙接入修复与同机续跑；正常停机保存尚未开始的用例，重启不自动派发。候选构建并完成开发签名；尚未安装或做同机续跑、真实重启回归。",
+      "state": "engine_installed_studio_candidate",
+      "buildId": "dea611aceaac4972a4c947b4bfeed152",
+      "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/source-and-url-close-current/runtime/build-receipt.json",
+      "studioEvidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/source-and-url-close-current/studio/build-receipt.json",
+      "boundary": "包含 CONNECT、鸿蒙接入、同机续跑和按设备归属的报告修复，并补充 Android 指定 App 的 URL 被系统明确拒绝时的原操作结算。连接仍由原 Engine 管理时可以在确认本机关闭后补写超时回执；原 iOS 模拟器 B 站运行实际走的是跨 Engine 的正式恢复和原持有者的执行会话重置，未重发业务输入。两条路径的实测证据不可互换。Studio 签名已验证，此次仅更新了 Engine，未更换 Studio App。",
+      "normalStop": {
+        "runtimeId": "runtime_dbcf8d850ab48e693af454a0331c9a89",
+        "pid": 60118,
+        "phase": "needs_attention",
+        "error": "RESOURCE_CLOSURE_REQUIRED",
+        "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/source-and-url-close-current/normal-engine-stop.stderr"
+      },
+      "activeEngine": {
+        "runtimeId": "runtime_fb5319a040342887a27451c7bac2cb13",
+        "payloadId": "install_1813bbc681fe6cc19c4ebeaede094445",
+        "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/source-and-url-close-current/engine-recover.stdout.json"
+      },
+      "originalIOSSimulatorClose": {
+        "runId": "run_d2ec6c7a55bd38cd1c2839b32e250101",
+        "originalVerdict": "undetermined",
+        "sessionState": "ended",
+        "holdState": "released",
+        "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/source-and-url-close-current/original-ios-run-owned-reset.stdout.json"
+      },
+      "androidSimulatorPostRecovery": {
+        "runId": "run_628fcbfadac460e85a3b67805e60ad71",
+        "casesPassed": 4,
+        "checksPassed": 16,
+        "scope": "Lab 动作就绪，未抓包",
+        "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/recovered-dea611-android-sim-readiness-report.json"
+      },
+      "iosSimulatorBilibiliTargeted": {
+        "runId": "run_2a20839a6177b1ccc66f989074dde140",
+        "verdict": "undetermined",
+        "errorCode": "CHECKPOINT_SOURCE_TERMINAL",
+        "captureClosed": true,
+        "recordingCutFollowup": {
+          "state": "source_build_verified_not_installed",
+          "observed": "第二段 start 切点整理 927 个来源耗时 3.37 秒。已关闭来源原先逐个重复扫描同一绑定下的流量记录。",
+          "change": "切点只读取一次有界 SQLite 快照，按原 native connection 与 tunnel 对已有首发记录建立索引；仍逐来源核对请求归属、序号、发布完整性及原生切点。",
+          "readOnlyReplay": "对原绑定 181 条流量的 93 组原始连接与 tunnel 做离线对照，重扫与一次索引得到相同首发记录；未重新运行抓包，原未确定报告保留。"
+        },
+        "boundary": "重新接入后，真实 B 站用例已开始。第二段录制切点前已转发 4290 字节；切点后读到的新 108 字节仍在等待转发，此时向 App 写响应失败，代理取消了请求侧，未见 EOF 或最终发送。原报告仍为未确定，目标会话已正常关闭。",
+        "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/recovered-dea611-ios-startup-targeted/sealed-report.json"
+      },
+      "targetedLabAfterRecovery": {
+        "androidSimulator": {
+          "runId": "run_bad3013ade3bcd6a2983569b85df283a",
+          "casesPassed": 2,
+          "checksPassed": 16,
+          "scope": "实际登录与 Mock 登录；捕获和反向路由已关闭",
+          "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/recovered-dea611-android-sim-network-targeted-report.json"
+        },
+        "iosSimulator": {
+          "runId": "run_474c426e7c427e23c8d58409dd8e4528",
+          "casesPassed": 2,
+          "checksPassed": 16,
+          "scope": "重新按 Lab 范围接入后的实际登录与 Mock 登录；捕获和两条路由已关闭",
+          "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/recovered-dea611-ios-sim-lab-network-targeted-report.json"
+        },
+        "harmonyPhone": {
+          "runId": "run_b71dbefe2429a4758737cdfd790be5be",
+          "casesPassed": 2,
+          "checksPassed": 8,
+          "scope": "延迟启用与临时遮挡，未捕获；夹具路由已关闭",
+          "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/recovered-dea611-harmony-phone-readiness-focus-report.json"
+        },
+        "harmonySimulator": {
+          "runId": "run_2e1174cfd64b134ddaaff964f7c90b9f",
+          "casesPassed": 2,
+          "casesInterrupted": 1,
+          "casesPending": 1,
+          "resetRequestId": "1794981157891:request_7ac98c3fb0cd709b3177f295412992cb",
+          "state": "original_reset_failed_drain_repair_source_only",
+          "boundary": "原 run 未封存、执行器未结算结束。源码给原先无限等待的停止流程加已有生命周期时限，超时后仅按原拥有者核实和关闭执行器，保留原中断输入；尚未安装复验。"
+        }
+      },
       "replacementRuntimeAccepted": false,
       "previousBuildEvidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-connect-eof-host-isolation-build/candidate-and-original-evidence.json"
+    },
+    "boundedExecutorDrainDelivery": {
+      "commit": "7e6265cf",
+      "buildId": "a2d0cc6a43954132858c27db96e8563b",
+      "state": "signed_candidate_built_original_engine_normal_shutdown_unconfirmed",
+      "buildEvidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/bounded-native-drain/build-receipt.json",
+      "previousRuntimeId": "runtime_fb5319a040342887a27451c7bac2cb13",
+      "shutdownId": "shutdown_08ce5b930c168aabb79d4a9a142a8b7b",
+      "shutdownEvidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/bounded-native-drain/terminal-previous-engine-status.json",
+      "shutdownBudgetFollowup": {
+        "state": "included_in_closeout_candidate_not_installed",
+        "observed": "原 Engine 无在途请求，历史设备清理超时；鸿蒙原 Run 已停放，仍有一条未开始。腾出磁盘后原 Engine 的正式停机仍返回 STUDIO_DURABILITY_UNAVAILABLE，不能据此认为进程已退出。",
+        "contract": "远端空闲设备清理共用已有生命周期预算，最多使用剩余停机时间的一半；本机收尾与最终台账仍使用原停机上下文，超限或未知资源不记为已关闭。关闭设备准备在取设备锁时尊重上下文。"
+      },
+      "boundary": "新版运行包已完整构建、签名、验证，复用了未改动的 Mac 扩展。旧 Engine 的关闭底层返回 RESOURCE_CLOSURE_UNCONFIRMED，PID 94953 仍存活；尚未安装。原鸿蒙模拟器运行中已开始的三项不会重发；新 Engine 启动后核对夹具地址与最后一项的待运行状态，再派回同一台设备。"
+    },
+    "currentCloseoutDelivery": {
+      "buildId": "e1c30be5534348538a0fdc5ca3ed3b47",
+      "state": "installed_with_targeted_acceptance_pending",
+      "runtimeBuild": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/current-closeout/runtime/build-receipt.json",
+      "studioBuild": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/current-closeout/studio/build-receipt.json",
+      "androidVersionCode": 162,
+      "captureProviderVersion": "5000.0.26",
+      "deploymentBlocker": null,
+      "originalRuntimeId": "runtime_fb5319a040342887a27451c7bac2cb13",
+      "pendingHarmonyRun": "run_2e1174cfd64b134ddaaff964f7c90b9f",
+      "preInstallReview": {
+        "allSixDebugTargetsDiscovered": true,
+        "discoveryIsNotNativeControlOrCaptureAcceptance": true,
+        "lastRecordedNativeControl": {
+          "androidSimulator": "connected",
+          "iosSimulator": "connected",
+          "harmonySimulator": "reconnecting_with_original_hold",
+          "harmonyPhone": "connected",
+          "vivo": "disconnected",
+          "iphone": "disconnected_with_original_hold"
+        },
+        "harmonyContinuation": {
+          "assignmentRevisionAtReadback": 1,
+          "pendingCellId": "cell_511473f06eceb2666000c75c9fac8435828b1f1a1dd5f504d25db0031ca245a7",
+          "deviceId": "device_502d63c7b3d08ea3d3617b337cb40fcb",
+          "passed": 2,
+          "interrupted": 1,
+          "notStarted": 1,
+          "executionResourceClosed": true,
+          "originalHoldUnresolved": true
+        },
+        "iosRecordingRegression": {
+          "originalRunId": "run_2a20839a6177b1ccc66f989074dde140",
+          "originalVerdict": "undetermined",
+          "originalFailure": "CHECKPOINT_SOURCE_TERMINAL",
+          "passedChecks": 14,
+          "unverifiedChecks": 1,
+          "notRunChecks": 22,
+          "originalRunCleanupClosed": true
+        }
+      },
+      "boundary": "当前运行包已安装，Mac 扩展 5000.0.27 已启用。鸿蒙同设备续跑已经实证；原中断仍记中断。iOS 96 卡第二录制阶段未完成，六端和业务总验收未完成。",
+      "installedRuntimeId": "runtime_32fee3713b19fdd8684f6d7e0fc5fc70",
+      "installedPayloadId": "install_7eb8990a899e69e6ae6b05122dac5761",
+      "installedCaptureProviderActive": true,
+      "installReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/current-closeout/install.stdout.json",
+      "engineRecoverReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/current-closeout/engine-recover.stdout.json",
+      "captureActivationReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/current-closeout/capture-activate.stdout.json",
+      "harmonyContinuation": {
+        "state": "verified_same_simulator_pending_only",
+        "assignmentRevisionAtReadback": 4,
+        "passed": 3,
+        "interrupted": 1,
+        "notStarted": 0,
+        "resetObservedError": "HARMONY_EXECUTOR_BUNDLE_MISMATCH",
+        "resetReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/current-closeout/harmony-original-execution-reset.stdout.json",
+        "replacementBuildId": "afb9ebf849ff4b9294b4a22d8c25d3d0",
+        "replacementState": "installed_and_verified",
+        "boundary": "只在原鸿蒙模拟器续跑唯一未开始项，已通过，前两项通过及原中断项保持不变。报告仍残留停放时的清理警告；已从后续新报告的聚合逻辑修复，不重写此报告。",
+        "sealedReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/recording-response-cut-release/harmony-original-sealed-report.json",
+        "originalHoldReleased": true,
+        "runCleanupClosed": 4,
+        "resumedTestId": "e2de3efbf6b3bda49ddd5fb370e65109"
+      },
+      "iosRecordingRegression": {
+        "runId": "run_73e99c4ba5bc4d329b8448ba7dd6864c",
+        "caseId": "76938a2fa1bd24426b89cb7a6d15c2db",
+        "failure": "NETWORK_RECORDING_RETIRED_INPUT_UNCONFIRMED",
+        "passedChecks": 3,
+        "notRunChecks": 34,
+        "reportedVerdict": "undetermined",
+        "sealedReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/closeout-e1c30be-ios96-after-extension/sealed-report.json",
+        "fixState": "targeted_host_fix_installed_retest_in_progress",
+        "boundary": "实测录制成功开始。录制结束时另一个连接的响应写失败触发原生 CHECKPOINT_SOURCE_TERMINAL，提前解除输入切点；核对原始日志，所引用连接的切点为 1912 字节，解除后才发送到 1975 字节。按原切点保留后续输入，原响应写失败仍按原操作结算。未复跑。",
+        "currentRun": {
+          "runId": "run_79ce73ab7db2aed8749fd24ec4df873e",
+          "passedChecks": 15,
+          "notRunChecks": 22,
+          "startupAndFirstStopObserved": true,
+          "failure": "NETWORK_RECORDING_WIRE_ERROR_OWNER_UNAVAILABLE",
+          "failureOperation": "second net.record.start",
+          "sealedReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/closeout-afb9ebf-ios96-provider27/sealed-report.json",
+          "captureClosed": true,
+          "boundary": "原始活动切点与退役回执同源、41012 字节一致，22 条请求及 47 帧全部一致，关闭同一零字节 TLS 读后仍被错误拒绝。严格匹配同一 TLS 读和 HTTP/2 前缀的修复已落源码，待验。"
+        }
+      },
+      "currentEngineStop": {
+        "pid": 91907,
+        "phase": "needs_attention",
+        "inFlight": 0,
+        "error": "RESOURCE_CLOSURE_REQUIRED",
+        "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/run-retired-source-release/engine-stop.stderr",
+        "state": "exact_process_exited_and_recovered",
+        "recoveredRuntimeId": "runtime_98d55a75a0a4cbd52b407ea55feb9f3f"
+      },
+      "nextDelivery": {
+        "state": "installed_and_capture_provider_activated",
+        "buildId": "afb9ebf849ff4b9294b4a22d8c25d3d0",
+        "captureProviderVersion": "5000.0.27",
+        "runtimeBuild": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/recording-response-cut-release/runtime/build-receipt.json",
+        "studioBuild": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/recording-response-cut-release/studio/build-receipt.json",
+        "runtimeId": "runtime_98d55a75a0a4cbd52b407ea55feb9f3f",
+        "payloadId": "install_d8f20813f9c43e8ce211f3d76d68c9d1",
+        "installReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/recording-response-cut-release/install.stdout.json",
+        "activationReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/recording-response-cut-release/capture-activate.stdout.json"
+      },
+      "hostRetirementDelivery": {
+        "buildId": "30bcb9f274214b759e9d92857671d745",
+        "runtimeId": "runtime_ed49e37e5af73907df1dec34030a53e2",
+        "payloadId": "install_9875c748f960a19514ddb4f521532954",
+        "state": "engine_installed_and_running_studio_kept_open",
+        "runtimeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/recording-h2-idle-retirement/runtime-only-install.stdout.json",
+        "startReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/recording-h2-idle-retirement/engine-start.stdout.json",
+        "normalStopReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/recording-h2-idle-retirement/engine-stop.stdout.json",
+        "captureProviderVersion": "5000.0.27",
+        "pendingStudioUpdate": "Studio PID 69910 in use; same provider and protocol in current host",
+        "iosSimulatorConnected": true,
+        "androidSimulatorConnected": true
+      },
+      "exactFrontierDelivery": {
+        "state": "superseded_by_parked_run_shutdown_delivery",
+        "buildId": "a5376f9b87754efc970fa5f26a0e088b",
+        "runtimeBuild": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/recording-exact-frontier/runtime/build-receipt.json",
+        "previousRun": {
+          "runId": "run_22a787c27c67d20ec13eba9497b2b367",
+          "passedChecks": 15,
+          "notRunChecks": 22,
+          "failure": "CHECKPOINT_DEADLINE_EXCEEDED",
+          "failureOperation": "second net.record.start",
+          "sealedReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/closeout-30bcb9f-ios96-h2-idle/sealed-report.json",
+          "captureClosed": true
+        },
+        "boundary": "原生录制切点已开始计时后，控制回执重复触发通用日志收集；其中末页无新事件，游标确认写入耗时约 2.55 秒。新包按原控制回执结算，日志由录制证明按准确水位读取，五秒预算不变；尚未安装或复测。正式停机返回 RESOURCE_CLOSURE_REQUIRED，鸿蒙原运行的最后一项已保留待执行。",
+        "androidLabReadiness": {
+          "runId": "run_b0759c30a0a040e0ec3715aedc97f8a5",
+          "passedCases": 3,
+          "interruptedCases": 1,
+          "evaluation": "undetermined",
+          "routeClosed": false,
+          "sealedReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/recording-h2-idle-retirement/android-lab-readiness-sealed-report.json"
+        },
+        "harmonyLabReadiness": {
+          "runId": "run_84d428f61002b7c17c621bbfa981b65c",
+          "finishedCases": 3,
+          "pendingCases": 1,
+          "state": "waiting_for_devices",
+          "cleanup": "原执行通道已关闭，原占用仍未释放；不重放已中断的 terminate。"
+        }
+      },
+      "parkedRunShutdownDelivery": {
+        "buildId": "150c5715a9cb4c42a59dae18c39b7f16",
+        "state": "installed_targeted_validation_incomplete",
+        "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/parked-run-shutdown-and-recording/runtime/build-receipt.json",
+        "runtimeId": "runtime_35ffe078917eceda97dc08d8c83bdaac",
+        "recoveryReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/parked-run-shutdown-and-recording/engine-recover.json",
+        "androidReadiness": {
+          "runId": "run_480c9e212954d56203236315d11b11a0",
+          "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/closeout-150c5715-android-readiness-interrupted-report.json",
+          "result": "原中断项在同一模拟器独立补跑通过：4 个断言通过，9 个输入已结算，原执行占用、原路由和补跑路由已关闭。保留原中断报告。"
+        },
+        "ios96": {
+          "runId": "run_167dfcd316aaada6fc5bf97a33010ca5",
+          "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/closeout-150c5715-ios96-checkpoint/sealed-report.json",
+          "result": "25/37 断言通过，整例未通过。第二阶段开始成功；第三阶段停止录制时，1599 个连接的前缀工作跨过原生五秒冻结边界，提交后重验发现同一连接多读 176 字节，拒绝该录制结果。原抓包会话已关闭。本轮尚未验证第三阶段后续断言或提供视觉合格基准。"
+        },
+        "harmonyReadiness": {
+          "runId": "run_84d428f61002b7c17c621bbfa981b65c",
+          "result": "原任务和未开始的一项跨 Engine 更新保留。原关闭观察仍发现带该 preparation 标识的远端启动命令，原占用未释放；未重放中断输入，未重派未开始项。"
+        },
+        "boundary": "已通过正式恢复入口启动新版 Engine 并安装配套 CLI。此次更新在旧 Engine 未能正常退出后，仅对本会话原进程执行一次 SIGTERM；不把这次恢复当成新版正常停机的验收。Android 定向补跑通过，iOS 96 卡和鸿蒙真机仍待解决，六端全量未完成。"
+      }
+    },
+    "androidScopedURLRefusal": {
+      "state": "original_runtime_reconciled",
+      "operationId": "app_1c97a58a8de9c606308fc8ba5ce5d19f",
+      "runtimeResult": "unknown",
+      "observedPlatformResult": "ANDROID_APP_URL_NOT_RESOLVED",
+      "resolution": "terminal_error",
+      "holdState": "released",
+      "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/source-and-url-close-current/original-android-open-url-reconcile.stdout.json",
+      "boundary": "原 ActivityManager 命令明确拒绝启动指定 App 的 URL。安装版从原终端回执补充 terminal_error，保留原 unknown 和原错误码，未重发 URL 操作；原占用已释放。"
     },
     "latestPhysicalCloseProgress": {
       "harmony": {
         "preparationId": "prepare_d1cb0d17c8875e1d3e96406642cd3925",
-        "currentError": "HARMONY_INSTALL_EFFECT_COMPLETION_REQUIRED",
+        "currentError": null,
         "confirmedCause": "reverse resource order settles effect before original source inspect/retire/checkpoint",
         "orderedSettlementRepair": "installed_original_observation_now_checkpointed",
-        "currentEvidence": "original dispatch decision with phase0.intent but no proven phase terminal; process/gate diagnostics not yet complete"
+        "currentEvidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/source-and-url-close-current/original-harmony-phone-replacement-resume.stdout.json",
+        "replacementId": "replace_deeccbd166554a379603acb3fcced751",
+        "newPreparationId": "prepare_0cf97d7ec1ebc22743680710024a55ba",
+        "currentControl": "connected_after_original_replacement_completed"
       },
       "iphone": {
         "preparationId": "prepare_861de66b5a376ebd8e9822964a0a202c",
@@ -16321,9 +16594,9 @@
       "casesPerTarget": 57,
       "caseScope": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/lab-physical-current/scope-and-admission.json",
       "vivo": "Agent 155 已安装且接入；设备交还用户，本轮 Lab 0/57。",
-      "harmony": "最新版 Agent、Runner 和 Lab HAP 已签名构建。原 Agent 已确认卸载；接下来的编辑任务关闭错误要求已建立 Runner 会话。源码已改为核验原手机和编辑任务所有权，安装前核验 Runner 源和协议版本。新修复未安装，本轮 Lab 0/57。",
+      "harmony": "原换包流程从已确认卸载后的资源阶段继续，已完成 Agent 和 Runner 安装与接入。Lab 动作定向 2/2 通过。网络会话未触发系统 VPN 确认，未启动网络用例；原捕获和夹具路由均已关闭。57 条全量尚未验收。",
       "iphone": "新版 Agent、内嵌 Packet Tunnel、Runner 和 Lab 已签名构建。旧控制请求的文件投递和启动命令有回执，手机没有可核对的控制会话回执，仍阻止安装。本轮 Lab 0/57。"
     }
   },
-  "updatedAt": "2026-11-17T22:13:12.540976Z"
+  "updatedAt": "2026-11-18T08:09:22Z"
 }

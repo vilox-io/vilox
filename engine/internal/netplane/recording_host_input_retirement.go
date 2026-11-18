@@ -133,7 +133,22 @@ func (n *Netplane) verifyRecordingHostInputRetirements(ctx context.Context, work
 
 func recordingRetiredProtocolMatches(cut inputCheckpointCut, live liveInputCheckpointFacts, retired *retiredProtocolInputFacts) bool {
 	if live.Status != "acknowledged" || live.Reason != "" || live.DomainID != cut.SourceID || retired.DomainID != live.DomainID ||
-		retired.Wire != cut.HostWire || retired.ReadEnd != "eof" || retired.OwnedReadInterrupt || (live.TLS == nil) != (retired.TLS == nil) {
+		retired.Wire != cut.HostWire || (live.TLS == nil) != (retired.TLS == nil) {
+		return false
+	}
+	if retired.ReadEnd == "deadline" {
+		// A graceful HTTP/2 shutdown can interrupt the original idle TLS
+		// reader between the live acknowledgement and commit. Only its joined,
+		// zero-byte return at the same record header can confirm that cut.
+		before, after := live.TLS, retired.TLS
+		if live.HTTP2 == nil || retired.HTTP2 == nil || before == nil || after == nil ||
+			before.TerminalInput || !before.NextHeaderDemand || before.ApplicationReader != "http" ||
+			!retired.OwnedReadInterrupt || !after.OwnedReadInterrupt || !after.PriorReadErrorsAbsent || !verifyTLSRetiredInput(after) ||
+			after.ReadEnd != "deadline" || after.ApplicationRead != retired.Read || before.ParserRead != retired.Read.Ticket ||
+			after.WireRead.Error != retired.Read.Error {
+			return false
+		}
+	} else if retired.ReadEnd != "eof" || retired.OwnedReadInterrupt {
 		return false
 	}
 	if before, after := live.TLS, retired.TLS; before != nil {

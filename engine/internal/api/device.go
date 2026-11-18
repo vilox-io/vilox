@@ -164,17 +164,23 @@ func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contr
 		if err != nil {
 			return nil, err
 		}
+		requestedHold := str(x, "holdId")
 		if device.HoldID != "" {
 			hold, err := s.Authority.Hold(ctx, device.HoldID, ws)
 			if err != nil {
 				return nil, err
 			}
-			if hold.OwnerKind == "run" {
-				return s.Orchestrator.ResetDeviceExecution(ctx, ws, device, hold)
-			}
 			if hold.OwnerKind == "manual" && hold.PrincipalID != p.ID {
 				return nil, errors.New("FORBIDDEN")
 			}
+			if requestedHold != hold.HoldID {
+				return nil, errors.New("DEVICE_EXECUTION_OWNER_CHANGED")
+			}
+			if hold.OwnerKind == "run" {
+				return s.Orchestrator.ResetDeviceExecution(ctx, ws, device, hold)
+			}
+		} else if requestedHold != "" {
+			return nil, errors.New("DEVICE_EXECUTION_OWNER_CHANGED")
 		}
 		return s.Authority.ResetExecution(ctx, ws, device)
 	case "device.operation.get":

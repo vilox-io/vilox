@@ -261,7 +261,7 @@ func TestBlackBoxEngineWorkerAndFencing(t *testing.T) {
 	if !original.Fenced {
 		t.Fatal("interrupted execution remained admitted")
 	}
-	reset := rpcValue[contracts.Device](t, h.desktop, "device.resetExecution", w, map[string]any{"deviceId": ids[0]})
+	reset := rpcValue[contracts.Device](t, h.desktop, "device.resetExecution", w, map[string]any{"deviceId": ids[0], "holdId": manual.HoldID})
 	if reset.Fenced || reset.SessionID == original.SessionID {
 		t.Fatal("session was not replaced", reset)
 	}

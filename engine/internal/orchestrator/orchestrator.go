@@ -547,6 +547,12 @@ func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workers
 				parked, err = o.parkRunForEngineStop(context.Background(), current, revision)
 			}
 			if err == nil && !parked {
+				if len(final) == 0 {
+					// The report reduces the original sealed attempts and the
+					// current closure ledger. A previous parking checkpoint's
+					// provisional verdict is not a new execution failure.
+					current.Verdict = contracts.Verdict{}
+				}
 				current.Lifecycle = "finished"
 				current.SealedAt = store.Now()
 				err = o.sealReport(context.Background(), current)
@@ -1113,7 +1119,16 @@ func (o *Orchestrator) cancelDeviceExecution(ctx context.Context, workspace, id,
 }
 
 func runCleanupUnresolved(resources []contracts.ResourceClosure) bool {
+	return runCleanupUnresolvedForDevice(resources, "")
+}
+
+func runCleanupUnresolvedForDevice(resources []contracts.ResourceClosure, device string) bool {
 	for _, resource := range resources {
+		// A shared or unscoped receipt still applies to every device. Only a
+		// receipt explicitly attributed to another device can be excluded.
+		if device != "" && resource.DeviceID != "" && resource.DeviceID != device {
+			continue
+		}
 		if (resource.Critical || resource.RequiredForVerdict) && resource.Status != "closed" && (resource.Status != "superseded" || resource.ProofRef == "") {
 			return true
 		}
