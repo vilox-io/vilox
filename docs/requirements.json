@@ -16280,10 +16280,12 @@
     },
     "latestPreparedReplacement": {
       "state": "built_not_installed",
-      "buildId": "d93b744ee35a443d824b5309c7f694db",
-      "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-connect-eof-host-isolation-build/candidate-and-original-evidence.json",
-      "boundary": "复用原关闭/取证路径处理 CONNECT 成功后零隧道字节自然 EOF；带 Host 条件的查询仅排除由原 CONNECT 固定到其他主机的 H2 请求域。同主机、无过滤查询、真实丢失和响应失败不改判。构建完成，等待定向实测。",
-      "replacementRuntimeAccepted": false
+      "buildId": "202b6a36d65e4a30a7cc3fbf4c559631",
+      "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/same-device-resume-delivery/runtime/build-receipt.json",
+      "studioEvidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/same-device-resume-delivery/studio/build-receipt.json",
+      "boundary": "合并此前 CONNECT、鸿蒙接入修复与同机续跑；正常停机保存尚未开始的用例，重启不自动派发。候选构建并完成开发签名；尚未安装或做同机续跑、真实重启回归。",
+      "replacementRuntimeAccepted": false,
+      "previousBuildEvidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-connect-eof-host-isolation-build/candidate-and-original-evidence.json"
     },
     "latestPhysicalCloseProgress": {
       "harmony": {
