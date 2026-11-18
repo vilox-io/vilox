@@ -13,6 +13,8 @@ import (
 
 var ErrExecutorRestartRequired = providers.ErrNativeExecutorRestartRequired
 
+var errNativeSessionDrainUnconfirmed = errors.New("NATIVE_SESSION_DRAIN_UNCONFIRMED")
+
 func sameRecoveryGeneration(a, b contracts.Device) bool {
 	return a.DeviceID == b.DeviceID && a.PlatformIdentityRef == b.PlatformIdentityRef &&
 		a.Platform == b.Platform && a.PreparationID == b.PreparationID &&
@@ -116,6 +118,15 @@ func (a *Authority) beginStopLocked(ctx context.Context, workspace string, d con
 }
 
 func (a *Authority) finishStop(ctx context.Context, workspace string, d contracts.Device) (contracts.Device, error) {
+	// An abandoned SDK call may keep reporting stopping indefinitely. The
+	// transport caps each status request, not the drain. Give standalone
+	// cleanup the existing lifecycle budget so it cannot hold the device's
+	// completion gate forever. A run with a deadline keeps its own budget.
+	if _, bounded := ctx.Deadline(); !bounded {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, a.lifecycleSettle)
+		defer cancel()
+	}
 	if err := a.stopNativeLifecycleSources(ctx, workspace, d); err != nil {
 		return d, err
 	}
@@ -187,11 +198,14 @@ func (a *Authority) finishStop(ctx context.Context, workspace string, d contract
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return d, ctx.Err()
+			return d, errors.Join(errNativeSessionDrainUnconfirmed, ctx.Err())
 		case <-timer.C:
 		}
 		status, err := p.SessionStatus(ctx, d)
 		if err != nil {
+			if ctx.Err() != nil {
+				return d, errors.Join(errNativeSessionDrainUnconfirmed, ctx.Err(), err)
+			}
 			return d, err
 		}
 		if status.SessionID != d.SessionID {
@@ -331,10 +345,11 @@ func (a *Authority) DrainExecution(ctx context.Context, workspace string, expect
 	if err != nil {
 		var transport *providers.TransportError
 		var protocol *providers.ProtocolError
-		if ctx.Err() == nil && (errors.As(err, &transport) || errors.Is(err, providers.ErrNativeBindingUnavailable)) && !errors.As(err, &protocol) {
-			// This is an explicit execution reset, not idle reconnection.
-			// A lost control carrier cannot acknowledge Stop. Close only the
-			// verified original producer chain and preserve its unknown effects.
+		drainExpired := errors.Is(err, errNativeSessionDrainUnconfirmed) && errors.Is(err, context.DeadlineExceeded)
+		if ctx.Err() == nil && (drainExpired || errors.As(err, &transport) || errors.Is(err, providers.ErrNativeBindingUnavailable)) && !errors.As(err, &protocol) {
+			// The original session did not acknowledge a completed Stop. Reset
+			// can still retire its verified producer chain. That proof ends the
+			// lane, without settling the abandoned operation's business effect.
 			retired, closeErr := a.retireExecutorSource(ctx, workspace, stopped)
 			if closeErr != nil {
 				return retired, errors.Join(err, closeErr)
@@ -453,8 +468,15 @@ func (a *Authority) publishSessionForRead(ctx context.Context, workspace string,
 func (a *Authority) retireExecutorSource(ctx context.Context, workspace string, expected contracts.Device) (contracts.Device, error) {
 	// The platform adapter closes only this preparation's executor/test process.
 	// It does not reboot the operating system or clear App data.
+	if _, bounded := ctx.Deadline(); !bounded {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, a.lifecycleSettle)
+		defer cancel()
+	}
 	lane := a.lane(expected.DeviceID)
-	lane.Lock()
+	if err := lane.LockContext(ctx); err != nil {
+		return expected, err
+	}
 	record, err := func() (contracts.PreparationRecord, error) {
 		var record contracts.PreparationRecord
 		current, err := a.Device(ctx, expected.DeviceID)
