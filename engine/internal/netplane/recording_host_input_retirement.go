@@ -39,6 +39,10 @@ func (n *Netplane) revalidateRecordingHostInputs(ctx context.Context, binding co
 		code, _, _ := strings.Cut(err.Error(), "\n")
 		wire := root.wire.Snapshot()
 		detail := fmt.Sprintf("checkpoint=%s native=%s source=%s W=%d C=%d code=%s", prefix.Producer.CheckpointID, id, root.id, wire.ReadBytes, domain.Cut.HostWire.Bytes, code)
+		var h2Failure *http2CheckpointError
+		if errors.As(err, &h2Failure) {
+			detail += " " + h2Failure.detail
+		}
 		return errors.Join(err, root.event("network.recording_input_checkpoint_failed", "failed", detail))
 	}
 	return nil

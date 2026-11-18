@@ -3244,24 +3244,24 @@
       }
     },
     "auditRoot": ".checks/lab-closeout",
-    "acceptanceScope": "鸿蒙模拟器在当前包的两条 Lab 录制和 Mock 回归通过。Android 上次预约卡搜索加载通过，播放器未起播状态仍缺证据。iOS 原搜索定向被抓包扩展在第一段录制启动阻断，未执行此次主机修复路径。",
-    "wholeProductClaimBoundary": "iOS 原切点封好后，同一会话下一轮新连接打开失败且未读任何字节；已定位到扩展未区分旧切点来源与下一轮入口。修复完成编译后仍需安装复验。旧第三段 108 个未送达字节仍为不完整。最终模拟器回归、真机、无线与原 B 站 70 格未完成。",
+    "acceptanceScope": "鸿蒙模拟器在上一安装包通过 Lab 录制与 Mock 2 项。iOS 模拟器在当前包验证了原生下一轮打开失败不会使旧切点失效，但原搜索仍被主机 HTTP/2 帧检查阻断。Android 上次预约卡搜索加载通过，播放器未起播状态仍缺证据。",
+    "wholeProductClaimBoundary": "iOS 原搜索仍需处理主机 HTTP/2 帧检查；本轮后续关闭收据不能代替当时的帧状态。旧第三段 108 个未送达字节仍为不完整。最终模拟器回归、真机、无线与原 B 站 70 格尚未完成。",
     "latestInstalledCandidate": {
-      "runtimeId": "runtime_29879eea2797bcaf2a021a34f81bcbc3",
-      "pid": 85722,
-      "payloadId": "install_630213854727b7d51cc7a6fdab3478b0",
+      "runtimeId": "runtime_fd00ab8ca35a50f4882011dceb33f74d",
+      "pid": 5962,
+      "payloadId": "install_010498b1c3753632e5f0503d097a820b",
       "phase": "ready",
-      "startedAt": "2026-11-18T00:35:18.259625Z",
+      "startedAt": "2026-11-18T00:47:41.921309Z",
       "protocolVersion": "2.0.0",
       "schemaHash": "c64fd796c1ad79227afc742bf28fa0bbf7a6e1e37b506be2fc43a5e66951d6f6",
-      "buildId": "6260f085fada4a1787ab46ed02bd4b45",
-      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-host-retirement-build-2/ready-runtime.json",
-      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-host-retirement-runtime-2/build-receipt.json",
+      "buildId": "a7cd7e341c1f4e989bc359ba69bb1486",
+      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-next-epoch-retirement-build/ready-runtime.json",
+      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-next-epoch-retirement-runtime/build-receipt.json",
       "studio": {
-        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-host-retirement-studio-2/build-receipt.json",
-        "activeExtensionVersion": "5000.0.23"
+        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-next-epoch-retirement-studio/build-receipt.json",
+        "activeExtensionVersion": "5000.0.24"
       },
-      "boundary": "新 Engine/Studio 已安装，保存仍启用的 .23 扩展。鸿蒙模拟器 Lab 录制与 Mock 2/2；iOS 模拟器 p0 原生来源切点封好后被下一轮连接的未读取打开失败打断，未走到新主机终止收据路径。"
+      "boundary": "正式安装并读回 .24 扩展已启用。iOS 原搜索定向复现原生下一轮打开失败，原切点保持有效；随后主机子连接 HTTP/2 帧验证阻断。"
     },
     "runtimeFactsReadFromSavedReceiptsOnly": true,
     "workflowAcceptance": {
@@ -15629,7 +15629,11 @@
         "iosTargetedRun": "run_7d3d546698640e62588c5cc9ac1ad11a",
         "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-app-eof-ios-original-one/sealed-report.json",
         "captureClosed": true,
-        "checks": {"pass": 14, "unverified": 1, "notRun": 22},
+        "checks": {
+          "pass": 14,
+          "unverified": 1,
+          "notRun": 22
+        },
         "verifiedProducer": "四份实际宿主凭据已记录 TLS 应用 EOF 和下一次原始读取 EOF，其中 ev_7145a8a267dcd7c9464f65ad1e79e1f7 同时验证了内外两层 CONNECT 的请求归属及原始读取异常归属。",
         "remaining": "p1 开始仍未确定：第一条未确认连接 ev_9bdfc82fe855a2776f9460765cb2e838 含完整 H2 前言和 4 帧控制消息，解析确认且请求流为零，原封存校验拒绝空流清单。已在下列版本安装并验证此类来源。此次 p1 盘点 940 个来源，仍需全阶段验证。"
       },
@@ -15658,12 +15662,19 @@
         "captureConfigurationPreserved": true,
         "iosTargetedRun": "run_99c23642b845379af4129f1fd875d499",
         "iosReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-indexed-ios-bili-original-one/sealed-report.json",
-        "iosChecks": {"pass": 14, "unverified": 1, "notRun": 22},
+        "iosChecks": {
+          "pass": 14,
+          "unverified": 1,
+          "notRun": 22
+        },
         "iosCaptureClosed": true,
         "iosResult": "p0 录制、Mock 交付与封存读取完成。p1 开始在 2.22 秒内完成全部 778 个来源的核对，817 次关联查询读取 869 行。原关联读取超时未再出现；随后写入录制前缀触发 NETWORK_RECORDING_PREFIX_MEMORY_BUDGET，p1 未能启动。该阶段仍缺完整通过证据。",
         "androidTargetedRun": "run_45047b6318e99e217b0021b6c771237a",
         "androidReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-indexed-android-bili-booking-cover/sealed-report.json",
-        "androidChecks": {"pass": 10, "unverified": 1},
+        "androidChecks": {
+          "pass": 10,
+          "unverified": 1
+        },
         "androidCaptureClosed": true,
         "androidResult": "原卡 86 的日期和白色电视形播放图标可见；同一次搜索的两张实际画面仍未证明稳定未起播状态，保留未核验。",
         "androidPlaybackSourceFinding": "KNTR 919cd771c82：AdSearchInlinePlayback.kt 的 LIVE idleContent 使用 AdSearchPlayableIdleCover，白色图标为 brandtv_play_fill_100。AdLivePlayCard.kt 同时将同一 idleContent 用于 replayOverlay，InlineLivePlayablePlayerView.kt 在未出首帧、卡顿、播放完成、错误或禁播时也可显示该封面。需要同一实际卡片的播放器状态证据，且当前装包来源仍未证实；不再以多拍同样画面重判。",
@@ -15673,7 +15684,11 @@
         "installedBuild": "fa15fb3692c846cab2e5c4b2f1a43c08",
         "iosTargetedRun": "run_bae725d6994693db6e8a722995c42857",
         "iosReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-bounded-prefix-ios-bili-original-one/sealed-report.json",
-        "iosChecks": {"pass": 26, "unverified": 1, "notRun": 10},
+        "iosChecks": {
+          "pass": 26,
+          "unverified": 1,
+          "notRun": 10
+        },
         "iosCaptureClosed": true,
         "implemented": "逐来源序列化证据，预算覆盖当前编码暂存和完整输出，原读取格式、归属核对、内存上限和持有时限不变。",
         "verified": "p0、p1 的录制开始、结束、封存读取和原 Mock 交付均完成。上次失败的 p1 开始本次完成 672 个来源，结束完成 869 个来源；两个输入前缀为 7530544、9390386 字节。8 个输入全部 settled_ok，5 项尝试资源全关闭，network.close 为 true。",
@@ -15934,6 +15949,47 @@
           ]
         },
         "boundary": "主机提交时终止收据变更已安装，但 iOS 原失败序列未触发；鸿蒙正向验证不能代替 iOS 失败复现。采用新原生修复并安装前，不宣称 iOS 已修好。"
+      },
+      "recordingNativeNextEpochRuntime": {
+        "installedBuild": "a7cd7e341c1f4e989bc359ba69bb1486",
+        "runId": "run_c13c755feb36baf12605bab3a2194ded",
+        "verdict": "undetermined",
+        "checks": {
+          "not_run": 34,
+          "pass": 3
+        },
+        "nativeSettlements": {
+          "settled_ok": 2
+        },
+        "requiredCleanup": {
+          "closed": 8
+        },
+        "evidenceIssues": 0,
+        "captureClosed": true,
+        "holdReleased": true,
+        "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-next-epoch-retirement-ios-original-one/sealed-report.json",
+        "hostFailure": {
+          "eventSeq": 9866291,
+          "errorCode": "HTTP2_LIVE_PREFIX_FRAME",
+          "nativeConnectionId": "1c820cf12853448bb202c79362bf8ebb",
+          "parentTunnelId": "tunnel_fbaa534f85abc5e50d3c18aa90a2efbd",
+          "childTunnelId": "tunnel_f5d20de6e99551b981a59b4d7d27a25f",
+          "hostReadBytes": 2802,
+          "nativeSentBytes": 2802,
+          "laterRetirementEventSeq": 9866732,
+          "laterChildRequestFacts": {
+            "clientBytes": 2624,
+            "admittedRequestStreams": 2,
+            "completedRequestStreams": 0,
+            "unfinishedRequestStreams": 2,
+            "requestProtocolErrors": {
+              "stream_reset_request_unconfirmed": 2
+            }
+          },
+          "boundary": "Later retirement observes two unfinished request resets. It does not order those resets against the rejected cut or identify the exact failed frame guard."
+        },
+        "boundary": "The earlier native failure recurred without invalidating the held cut. The host then cancelled that cut after a CONNECT child frame check failed; no successful recording release or business assertion is claimed.",
+        "runtimeReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-next-epoch-retirement-build/targeted-runtime-review.json"
       }
     },
     "latestPreparedReplacement": {

@@ -267,17 +267,23 @@ func http2StreamInventorySHA(streams []http2LiveRequestStream) string {
 	return hex.EncodeToString(d.Sum(nil))
 }
 
+type http2CheckpointError struct {
+	code, detail string
+}
+
+func (e *http2CheckpointError) Error() string { return e.code }
+
 // Caller holds c.mu and, when h is supplied, h.mu. These are the actual
-// rejected observations, carried by the existing operation error receipt;
-// no retained bytes, headers, request metadata or credentials are included.
+// rejected observations. Keep them on the error for the source event without
+// including any retained bytes, headers, request metadata or credentials.
 func (c *retiringTunnelHTTPConn) http2CheckpointRejection(cut inputCheckpointCut, family, reason string, h *http2Retirement, tlsAck *tlsApplicationPrefixAck) error {
 	detail := fmt.Sprintf("reason=%s checkpoint=%s domain=%s owner=%s parserRead=%d cutBytes=%d applicationBytes=%d protocolBytes=%d closing=%t localClose=%t contextEnded=%t readError=%t hasHTTP2=%t hasHTTP1=%t upgradeReplay=%t ingressGate=%t",
 		reason, cut.CheckpointID, cut.SourceID, c.inputDomainID, c.activeParserRead, cut.HostWire.Bytes, c.result.applicationReadBytes, c.result.protocolReadBytes,
 		c.closing, c.localCloseStarted, c.ctx.Err() != nil, errors.Join(c.result.applicationReadErr, c.result.httpHijackReadErr) != nil,
 		c.http2 != nil, c.http1 != nil, c.http2Replay != nil, c.http2Gate != nil)
 	if h != nil {
-		detail += fmt.Sprintf(" incomingBytes=%d frames=%d prefaceRemaining=%d frameHeaderBytes=%d framePayloadRemaining=%d continuation=%d framePending=%t frameAck=%t admitted=%d completed=%d accountingIncomplete=%t requestErrors=%d",
-			h.incomingBytes, h.incoming.count, h.incoming.preface, h.incoming.used, h.incoming.left, h.incoming.continuation, h.pending, h.readAck, h.admittedRequests, h.completedRequests, h.requestAccountingIncomplete, len(h.requestErrors))
+		detail += fmt.Sprintf(" incomingBytes=%d frames=%d prefaceRemaining=%d frameHeaderBytes=%d framePayloadRemaining=%d continuation=%d framePending=%t frameAck=%t framerBytes=%d serverAckBytes=%d admitted=%d completed=%d accountingIncomplete=%t requestErrors=%v",
+			h.incomingBytes, h.incoming.count, h.incoming.preface, h.incoming.used, h.incoming.left, h.incoming.continuation, h.pending, h.readAck, h.framerReadBytes, h.serverAckBytes, h.admittedRequests, h.completedRequests, h.requestAccountingIncomplete, h.requestErrors)
 		if live := h.live; live != nil {
 			detail += fmt.Sprintf(" retainedBytes=%d hookStreams=%d tickets=%d retentionFailure=%s", live.prefix.Len(), len(live.streams), len(live.tickets), live.failure)
 		}
@@ -286,7 +292,7 @@ func (c *retiringTunnelHTTPConn) http2CheckpointRejection(cut inputCheckpointCut
 		detail += fmt.Sprintf(" tlsStatus=%s tlsReason=%s tlsParserRead=%d tlsApplicationRead=%d tlsWireRead=%d tlsApplicationBytes=%d tlsWireBytes=%d tlsHeaderDemand=%t tlsTerminal=%t tlsParked=%t",
 			tlsAck.Status, tlsAck.Reason, tlsAck.ParserRead, tlsAck.ApplicationRead, tlsAck.WireRead, tlsAck.Application.Bytes, tlsAck.Wire.Bytes, tlsAck.NextHeaderDemand, tlsAck.TerminalInput, tlsAck.Parked)
 	}
-	return fmt.Errorf("HTTP2_LIVE_PREFIX_%s: %s", family, detail)
+	return &http2CheckpointError{code: "HTTP2_LIVE_PREFIX_" + family, detail: detail}
 }
 
 func (c *retiringTunnelHTTPConn) checkpointHTTP2Admissions(cut inputCheckpointCut, tlsAck *tlsApplicationPrefixAck) (*http2LiveRequestPrefixFacts, []store.NetworkRequestAdmission, []*requestAdmissionTicket, error) {
@@ -351,7 +357,8 @@ func (c *retiringTunnelHTTPConn) checkpointHTTP2Admissions(cut inputCheckpointCu
 		// header or HPACK payload text into an operation error.
 		reason := fmt.Sprintf("finite_framer_rejected_%T", err)
 		switch err.Error() {
-		case "HTTP2_LIVE_PREFACE_INCOMPLETE", "HTTP2_LIVE_HEADERS_INCOMPLETE", "HTTP2_LIVE_STREAM_ORDER_UNCONFIRMED", "HTTP2_LIVE_TRAILER_INCOMPLETE", "HTTP2_LIVE_BODY_UNCONFIRMED", "HTTP2_LIVE_REQUEST_RESET", "HTTP2_LIVE_PUSH_UNCONFIRMED":
+		case "HTTP2_PREFIX_ACK_RANGE", "HTTP2_PREFACE_ACK_RANGE", "HTTP2_ORIGINAL_ACK_NOT_SEMANTIC_BOUNDARY", "HTTP2_FINITE_ORIGINAL_FRAMER_REJECTED",
+			"HTTP2_LIVE_PREFACE_INCOMPLETE", "HTTP2_LIVE_HEADERS_INCOMPLETE", "HTTP2_LIVE_STREAM_ORDER_UNCONFIRMED", "HTTP2_LIVE_TRAILER_INCOMPLETE", "HTTP2_LIVE_BODY_UNCONFIRMED", "HTTP2_LIVE_REQUEST_RESET", "HTTP2_LIVE_PUSH_UNCONFIRMED":
 			reason = err.Error()
 		}
 		return nil, nil, nil, c.http2CheckpointRejection(cut, "FRAME", reason, h, tlsAck)
