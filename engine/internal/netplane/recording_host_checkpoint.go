@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -81,6 +82,7 @@ type recordingHostPrefix struct {
 }
 
 type recordingHostInputLease struct {
+	domainIndex    int
 	owner          *transparentIngress
 	cut            inputCheckpointCut
 	lease          *tlsInputCheckpointLease
@@ -239,6 +241,7 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 			var input *recordingHostInputLease
 			domain, input, err = n.prepareRecordingCurrentSource(ctx, s, binding, cut, domain, owners[source.ConnectionID], children[source.ConnectionID])
 			if input != nil {
+				input.domainIndex = len(prefix.Domains)
 				leases = append(leases, *input)
 			}
 		} else {
@@ -458,78 +461,67 @@ func recordingHostWireReadErrors(owner *transparentIngress, wire *vpntunnel.TCPS
 	return readErrors, nil
 }
 
-func revalidateRecordingHostInputs(leases []recordingHostInputLease) (err error) {
-	var failedRoot *transparentIngress
-	var failedCut inputCheckpointCut
-	defer func() {
-		var failure *connectCheckpointError
-		if err != nil && failedRoot != nil && errors.As(err, &failure) {
-			wire := failedRoot.wire.Snapshot()
-			detail := fmt.Sprintf("%s checkpoint=%s native=%s source=%s W=%d C=%d", failure.Error(), failedCut.CheckpointID, failedRoot.nativeConnectionID, failedRoot.id, wire.ReadBytes, failedCut.HostWire.Bytes)
-			err = errors.Join(err, failedRoot.event("network.recording_input_checkpoint_failed", "failed", detail))
-		}
-	}()
+func (input recordingHostInputLease) physicalOwner() *transparentIngress {
+	if input.root != nil {
+		return input.root
+	}
+	return input.owner
+}
 
-	for _, input := range leases {
-		root := input.owner
-		if input.root != nil {
-			root = input.root
-		}
-		failedRoot = root
-		wire := root.wire.Snapshot()
-		physicalCut := input.cut
-		if input.connectFacts != nil {
-			physicalCut.HostWire = input.connectFacts.Input.Combined
-		}
-		failedCut = physicalCut
-		if wire.ReadBytes != physicalCut.HostWire.Bytes || wire.ReadSHA256 != physicalCut.HostWire.SHA256 {
-			return errors.New("NETWORK_RECORDING_HOST_WIRE_FRONTIER_CHANGED")
-		}
-		readErrors, err := recordingHostWireReadErrors(root, wire)
-		if err != nil {
-			return err
-		}
-		if len(readErrors) != len(input.wireReadErrors) {
+func revalidateRecordingLiveHostInput(input recordingHostInputLease) error {
+	root := input.physicalOwner()
+	wire := root.wire.Snapshot()
+	physicalCut := input.cut
+	if input.connectFacts != nil {
+		physicalCut.HostWire = input.connectFacts.Input.Combined
+	}
+	if wire.ReadBytes != physicalCut.HostWire.Bytes || wire.ReadSHA256 != physicalCut.HostWire.SHA256 {
+		return errors.New("NETWORK_RECORDING_HOST_WIRE_FRONTIER_CHANGED")
+	}
+	readErrors, err := recordingHostWireReadErrors(root, wire)
+	if err != nil {
+		return err
+	}
+	if len(readErrors) != len(input.wireReadErrors) {
+		return errors.New("NETWORK_RECORDING_WIRE_ERROR_INVENTORY_CHANGED")
+	}
+	for i, e := range readErrors {
+		if e != input.wireReadErrors[i] {
 			return errors.New("NETWORK_RECORDING_WIRE_ERROR_INVENTORY_CHANGED")
 		}
-		for i, e := range readErrors {
-			if e != input.wireReadErrors[i] {
-				return errors.New("NETWORK_RECORDING_WIRE_ERROR_INVENTORY_CHANGED")
-			}
+	}
+	if input.connect != nil {
+		owner, err := recordingConnectOwners(root, input.owner)
+		if err != nil || owner != input.connect {
+			return errors.Join(err, errors.New("NETWORK_RECORDING_CONNECT_OWNER_CHANGED"))
 		}
-		if input.connect != nil {
-			owner, err := recordingConnectOwners(root, input.owner)
-			if err != nil || owner != input.connect {
-				return errors.Join(err, errors.New("NETWORK_RECORDING_CONNECT_OWNER_CHANGED"))
-			}
-			header, partition, err := owner.checkpointReadOwners(readErrors)
-			if err != nil {
-				return err
-			}
-			ack, err := input.connectLease.snapshot()
-			if err != nil {
-				return err
-			}
-			saved := input.connectFacts
-			if !reflect.DeepEqual(ack.ReadQualification, saved.Input.ReadQualification) || !reflect.DeepEqual(partition, saved.ReadPartition) || !reflect.DeepEqual(header.Admissions, saved.HeaderAdmissions) || ack.Input != saved.Input.Input || ack.Combined != saved.Input.Combined || ack.CheckpointID != saved.Input.CheckpointID || ack.ParentTunnelID != saved.ParentTunnelID || ack.TunnelID != saved.TunnelID {
-				return errors.New("NETWORK_RECORDING_CONNECT_FRONTIER_CHANGED")
-			}
-		}
-		facts, err := input.owner.revalidateRecordingInputCheckpoint(input.cut, input.lease)
+		header, partition, err := owner.checkpointReadOwners(readErrors)
 		if err != nil {
 			return err
 		}
-		if (facts.TLS == nil) != (input.facts.TLS == nil) || facts.TLS != nil && !sameTLSInputFrontier(*facts.TLS, *input.facts.TLS) {
-			return errors.New("NETWORK_RECORDING_TLS_FRONTIER_CHANGED")
+		ack, err := input.connectLease.snapshot()
+		if err != nil {
+			return err
 		}
-		if input.connect != nil {
-			if !reflect.DeepEqual(facts.Plaintext, input.facts.Plaintext) {
-				return errors.New("NETWORK_RECORDING_CONNECT_PLAINTEXT_CONTINUATION_CHANGED")
-			}
+		saved := input.connectFacts
+		if !reflect.DeepEqual(ack.ReadQualification, saved.Input.ReadQualification) || !reflect.DeepEqual(partition, saved.ReadPartition) || !reflect.DeepEqual(header.Admissions, saved.HeaderAdmissions) || ack.Input != saved.Input.Input || ack.Combined != saved.Input.Combined || ack.CheckpointID != saved.Input.CheckpointID || ack.ParentTunnelID != saved.ParentTunnelID || ack.TunnelID != saved.TunnelID {
+			return errors.New("NETWORK_RECORDING_CONNECT_FRONTIER_CHANGED")
 		}
-		if !reflect.DeepEqual(facts.Admissions, input.facts.Admissions) || facts.DomainID != input.facts.DomainID || !reflect.DeepEqual(facts.HTTP2Unstarted, input.facts.HTTP2Unstarted) || !reflect.DeepEqual(facts.HTTP2, input.facts.HTTP2) {
-			return errors.New("NETWORK_RECORDING_HOST_ADMISSION_FRONTIER_CHANGED")
+	}
+	facts, err := input.owner.revalidateRecordingInputCheckpoint(input.cut, input.lease)
+	if err != nil {
+		return err
+	}
+	if (facts.TLS == nil) != (input.facts.TLS == nil) || facts.TLS != nil && !sameTLSInputFrontier(*facts.TLS, *input.facts.TLS) {
+		return errors.New("NETWORK_RECORDING_TLS_FRONTIER_CHANGED")
+	}
+	if input.connect != nil {
+		if !reflect.DeepEqual(facts.Plaintext, input.facts.Plaintext) {
+			return errors.New("NETWORK_RECORDING_CONNECT_PLAINTEXT_CONTINUATION_CHANGED")
 		}
+	}
+	if !reflect.DeepEqual(facts.Admissions, input.facts.Admissions) || facts.DomainID != input.facts.DomainID || !reflect.DeepEqual(facts.HTTP2Unstarted, input.facts.HTTP2Unstarted) || !reflect.DeepEqual(facts.HTTP2, input.facts.HTTP2) {
+		return errors.New("NETWORK_RECORDING_HOST_ADMISSION_FRONTIER_CHANGED")
 	}
 	return nil
 }
@@ -735,16 +727,18 @@ func recordingHostReceiptHash(receipt store.NetworkRecordingBoundaryReceipt) (st
 }
 
 type recordingHostBoundaryRelease struct {
-	Contract         string                                `json:"contract"`
-	Phase            string                                `json:"phase"`
-	PrefixEvidenceID string                                `json:"prefixEvidenceId"`
-	Boundary         store.NetworkRecordingBoundaryReceipt `json:"boundary"`
-	BoundarySHA256   string                                `json:"boundarySha256"`
-	Released         hostCaptureCheckpointReceipt          `json:"released"`
+	RetiredInputs    []store.NetworkTransportEvidenceRecord `json:"retiredInputs,omitempty"`
+	Contract         string                                 `json:"contract"`
+	Phase            string                                 `json:"phase"`
+	PrefixEvidenceID string                                 `json:"prefixEvidenceId"`
+	Boundary         store.NetworkRecordingBoundaryReceipt  `json:"boundary"`
+	BoundarySHA256   string                                 `json:"boundarySha256"`
+	Released         hostCaptureCheckpointReceipt           `json:"released"`
 }
 
 // Native hold, TLS/parser acknowledgments and the original publication tickets
-// stay owned through the actual boundary commit. Release is separately durable:
+// remain accountable across commit. A closed owner must prove the same cut with
+// its joined receipt. Release is separately durable:
 // an expired/cancelled/unknown gate can never turn this into a positive proof.
 func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace, bindingID, phase string, recording store.NetworkRecordingDocument, revision *int64) (result store.NetworkRecordingBoundaryReceipt, handled bool, err error) {
 	binding, _, err := n.lockAttemptBinding(ctx, workspace, bindingID)
@@ -812,6 +806,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 			"uniquePages", pages.uniquePages, "eventLoads", pages.eventLoads, "pageReuseHits", pages.hits, "retainedBytes", pages.charge, "pageReadNs", pages.readNs, "pageDecodeNs", pages.decodeNs, "sourceRowReads", sourceReads.Stats())
 	}()
 	var leases []recordingHostInputLease
+	retiredInputs := map[string]store.NetworkTransportEvidenceRecord{}
 	releaseDispatched := false
 	defer func() {
 		cleanupStarted := time.Now()
@@ -863,7 +858,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 		return result, true, errors.Join(err, errors.New("NETWORK_RECORDING_NATIVE_HOLD_CHANGED"))
 	}
 	timing.setPhase("input_revalidation")
-	if err = revalidateRecordingHostInputs(leases); err != nil {
+	if err = n.revalidateRecordingHostInputs(holdCtx, info, prefix, leases, retiredInputs); err != nil {
 		return result, true, err
 	}
 	timing.setPhase("source_guards")
@@ -884,10 +879,10 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 		return result, true, err
 	}
 	// The actual publication may have queued behind another writer. A second
-	// owner observation proves these same leases remained valid across commit;
-	// an expired/invalidated lease leaves the committed boundary unconfirmed.
+	// owner observation checks the same cuts across commit, including any
+	// original retirement that joined while the writer was queued.
 	timing.setPhase("committed_input_revalidation")
-	if err = revalidateRecordingHostInputs(leases); err != nil {
+	if err = n.revalidateRecordingHostInputs(holdCtx, info, prefix, leases, retiredInputs); err != nil {
 		return result, true, err
 	}
 	commitHash, err := recordingHostReceiptHash(result)
@@ -914,7 +909,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 		return result, true, errors.Join(err, errors.New("NETWORK_RECORDING_CHECKPOINT_RELEASE_UNCONFIRMED"))
 	}
 	timing.setPhase("release_publication")
-	result, handled, err = n.publishRecordingHostRelease(releaseCtx, workspace, bindingID, item.EvidenceID, phase, result, commitHash, released)
+	result, handled, err = n.publishRecordingHostRelease(releaseCtx, workspace, bindingID, item.EvidenceID, phase, result, commitHash, released, retiredInputs)
 	if err == nil {
 		timing.setPhase("complete")
 	}
@@ -976,8 +971,12 @@ func (n *Netplane) publishRecordingHostPrefix(ctx context.Context, workspace str
 	return n.Evidence.PutPinned(ctx, workspace, "network_recording_input_prefix", out.Bytes())
 }
 
-func (n *Netplane) publishRecordingHostRelease(ctx context.Context, workspace, bindingID, prefixID, phase string, boundary store.NetworkRecordingBoundaryReceipt, hash string, released hostCaptureCheckpointReceipt) (store.NetworkRecordingBoundaryReceipt, bool, error) {
-	proof := recordingHostBoundaryRelease{Contract: recordingHostPrefixContract, Phase: phase, PrefixEvidenceID: prefixID, Boundary: boundary, BoundarySHA256: hash, Released: released}
+func (n *Netplane) publishRecordingHostRelease(ctx context.Context, workspace, bindingID, prefixID, phase string, boundary store.NetworkRecordingBoundaryReceipt, hash string, released hostCaptureCheckpointReceipt, retiredInputs map[string]store.NetworkTransportEvidenceRecord) (store.NetworkRecordingBoundaryReceipt, bool, error) {
+	var retired []store.NetworkTransportEvidenceRecord
+	for _, id := range slices.Sorted(maps.Keys(retiredInputs)) {
+		retired = append(retired, retiredInputs[id])
+	}
+	proof := recordingHostBoundaryRelease{RetiredInputs: retired, Contract: recordingHostPrefixContract, Phase: phase, PrefixEvidenceID: prefixID, Boundary: boundary, BoundarySHA256: hash, Released: released}
 	bound, err := evidence.MetadataSizeBound(proof)
 	if err != nil {
 		return boundary, true, err
@@ -1000,10 +999,23 @@ func (n *Netplane) publishRecordingHostRelease(ctx context.Context, workspace, b
 	if err != nil || !reflect.DeepEqual(current, boundary.Recording) {
 		return boundary, true, errors.Join(err, errors.New("NETWORK_RECORDING_RELEASE_BOUNDARY_CHANGED"))
 	}
+	for _, record := range retired {
+		id := record.EvidenceRefs[0] // the verified original TCP host event has exactly one receipt
+		guards = append(guards, store.Doc{Kind: "evidence", ID: id, Workspace: workspace, ReadOnly: true, Check: func(raw json.RawMessage) error {
+			var item contracts.EvidenceItem
+			if contracts.DecodeJSON(raw, &item) != nil || item.EvidenceID != id || item.WorkspaceID != workspace || item.Kind != "network_tcp_host_retirement" || item.Availability != "available" || item.Hash != record.MetadataHash {
+				return recordingPrefixError("host input retirement evidence changed before release publication")
+			}
+			return nil
+		}})
+	}
 	items, release, err := n.Evidence.PutStagePinned(ctx, workspace, []evidence.StageWrite{{Kind: "network_recording_boundary_release", Body: raw}},
 		func(items []contracts.EvidenceItem) ([]store.Doc, []store.EventData, error) {
 			current.EvidenceRefs = append(current.EvidenceRefs, items[0].EvidenceID)
 			current.EvidenceRefs = append(current.EvidenceRefs, released.EvidenceRefs...)
+			for _, record := range retired {
+				current.EvidenceRefs = append(current.EvidenceRefs, record.EvidenceRefs...)
+			}
 			sort.Strings(current.EvidenceRefs)
 			current.EvidenceRefs = slices.Compact(current.EvidenceRefs)
 			return append(guards, store.Doc{Kind: "network_recording", ID: current.RecordingID, Workspace: workspace, Expected: &revision, Value: current}),
@@ -1017,23 +1029,23 @@ func (n *Netplane) publishRecordingHostRelease(ctx context.Context, workspace, b
 	return boundary, true, err
 }
 
-func (n *Netplane) prepareRecordingRetiredHost(ctx context.Context, s Session, binding contracts.Binding, producer hostCaptureCheckpointReceipt, domain *recordingHostInputDomain, through int64) error {
-	record, err := n.DB.NetworkTCPHostReceipt(ctx, s.WorkspaceID, binding.BindingID, domain.Native.ConnectionID, through)
+func (n *Netplane) prepareRecordingRetiredHost(ctx context.Context, workspace string, binding contracts.Binding, producer hostCaptureCheckpointReceipt, domain *recordingHostInputDomain, through int64) error {
+	record, err := n.DB.NetworkTCPHostReceipt(ctx, workspace, binding.BindingID, domain.Native.ConnectionID, through)
 	if err != nil || record == nil {
 		return err
 	}
-	host, err := n.verifyTCPHostReceipt(ctx, s.WorkspaceID, *record)
+	host, err := n.verifyTCPHostReceipt(ctx, workspace, *record)
 	if err != nil || host.RetiredInput == nil {
 		return err
 	}
-	capture, owned, err := n.hostCaptureSourceForTransport(ctx, s.WorkspaceID, binding, nil, host.TunnelID, domain.Native.ConnectionID)
+	capture, owned, err := n.hostCaptureSourceForTransport(ctx, workspace, binding, nil, host.TunnelID, domain.Native.ConnectionID)
 	if err != nil {
 		return err
 	}
 	if !owned || capture != producer.CaptureID {
 		return errors.New("NETWORK_RECORDING_RETIRED_SOURCE_ASSOCIATION_CHANGED")
 	}
-	return attachRecordingRetiredHost(s.WorkspaceID, binding, producer, domain, *record, host)
+	return attachRecordingRetiredHost(workspace, binding, producer, domain, *record, host)
 }
 
 func retiredHostNativePrefix(native hostRecordingNativeSource, producer hostCaptureCheckpointReceipt) (inputCheckpointPrefix, inputCheckpointPrefix, bool) {

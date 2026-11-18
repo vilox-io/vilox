@@ -67,6 +67,9 @@ private final class SourceCheckpoint {
         self.request = request; self.cutEpoch = cutEpoch; nextEpoch = cutEpoch + 1
         markerOrdinal = marker; self.deadline = deadline; self.historyThrough = historyThrough
     }
+    func admittedAfterMarker(_ admission: SourceAdmission) -> Bool {
+        admission.sourceEpoch == nextEpoch && admission.ordinal > markerOrdinal && sources[admission.id] == nil
+    }
     var facts: [String: Any] {
         ["contract": captureCheckpointContract, "checkpointID": request.checkpointID,
          "checkpointState": state, "releaseState": releaseState, "revision": revision,
@@ -314,7 +317,16 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
                             ], uniquingKeysWith: { _, new in new })
                         }
                         self.record(entry, frozen.merging(terminal, uniquingKeysWith: { _, new in new }))
-                        self.failCheckpoint(entry, reason: "CHECKPOINT_SOURCE_IDENTITY_FAILED")
+                        if let cut = entry.checkpoint, cut.releaseState == "held", rejection != nil,
+                           terminal["reservationTerminalKind"] as? String == "identity_rejected_before_selection",
+                           cut.admittedAfterMarker(pending.admission) {
+                            // No relay was created and both close calls have returned.
+                            // This is the next epoch's terminal reservation, not a
+                            // change to a source in the frozen roster.
+                            if cut.gatedSources.remove(id) != nil { cut.revision += 1 }
+                        } else {
+                            self.failCheckpoint(entry, reason: "CHECKPOINT_SOURCE_IDENTITY_FAILED")
+                        }
                         self.completeDrain(entry)
                     case .success:
                         let relay = TCPRelay(flow: pending.flow as! NEAppProxyTCPFlow, configuration: entry.configuration,
@@ -329,7 +341,7 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
                             closed: {
                                 if let checkpoint = entry.checkpoint, checkpoint.releaseState == "held",
                                    checkpoint.gatedSources.contains(id), let relay = entry.relays[id] {
-                                    if relay.preservesCheckpointPrefix {
+                                    if relay.preservesCheckpointPrefix || relay.nextEpochOpenFailureBeforeInput {
                                         checkpoint.retiredSources[id] = relay
                                     } else {
                                         self.failCheckpoint(entry, reason: "CHECKPOINT_SOURCE_TERMINAL")
@@ -1306,6 +1318,19 @@ private final class TCPRelay {
             frontier.sendCompletedOffset == frontier.observedOffset && frontier.sendCompletedSHA256 == frontier.observedSHA256
     }
 
+    // The gate also stops new sources from reading until the old cut is
+    // published. An open failure on that side of the marker owns no cut bytes
+    // and no input callback, so its normal joined retirement can release it.
+    var nextEpochOpenFailureBeforeInput: Bool {
+        guard let checkpoint = checkpointGate, checkpoint.releaseState == "held",
+              checkpointFrontier == nil, checkpoint.admittedAfterMarker(admission) else { return false }
+        return nativeOpenState == "open_failed" && !carrierCreated && !carrierStarted && !ingressReady &&
+            !hasPendingClientSend && !clientReadIssued && clientReadIssuedCount == 0 && clientReadObservedCount == 0 &&
+            flowContinuations.isEmpty && heldRead == nil && firstData.isEmpty && drainReason == nil &&
+            readBytes == 0 && writtenBytes == 0 && clientSendCompletedBytes == 0 &&
+            requestStreamTerminal == "unfinished" && clientTerminalSend == "not_started"
+    }
+
     init(flow: NEAppProxyTCPFlow, configuration: CaptureConfiguration, destination: String, connectionID: String,
          queue: DispatchQueue, admission: SourceAdmission, readEpoch: @escaping () -> UInt64,
          observeRead: @escaping (@escaping (UInt64, UInt64) -> Void) -> Void,
@@ -1716,7 +1741,9 @@ private final class TCPRelay {
         guard !finished else { return }
         finished = true
         closeError = error
-        if checkpointGate != nil && !preservesCheckpointPrefix { checkpointFailed("CHECKPOINT_SOURCE_TERMINAL") }
+        if checkpointGate != nil && !preservesCheckpointPrefix && !nextEpochOpenFailureBeforeInput {
+            checkpointFailed("CHECKPOINT_SOURCE_TERMINAL")
+        }
         closeFlow(error)
         if let connection { connection.cancel() } else { retire() }
     }

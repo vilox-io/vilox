@@ -1212,6 +1212,10 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 					}
 				}
 				releasedSources[connectionID] = true
+			} else if event.Data["disposition"] == "already_terminal" {
+				if err = n.verifyHostCaptureNextEpochOpenFailure(ctx, hostCaptureLiveReadOwner(&r), receipt, connectionID, ref.Sequence); err != nil {
+					return receipt, err
+				}
 			}
 			receipt.SourceReleases = append(receipt.SourceReleases, ref)
 			receipt.EvidenceRefs = append(receipt.EvidenceRefs, ref.EvidenceID)

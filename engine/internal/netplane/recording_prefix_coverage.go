@@ -397,8 +397,13 @@ func (n *Netplane) readRecordingPrefixWindow(ctx context.Context, workspace stri
 			err = recordingPrefixError("publication/reference closure")
 			return
 		}
+		retiredRefs, retirementErr := n.verifyRecordingHostInputRetirements(ctx, workspace, binding, prefix, r.RetiredInputs, re.Sequence-1)
+		if retirementErr != nil {
+			err = retirementErr
+			return
+		}
 		seenRefs := map[string]bool{}
-		for _, id := range append(append([]string{}, p.SourceEvidenceRefs...), r.Released.EvidenceRefs...) {
+		for _, id := range slices.Concat(p.SourceEvidenceRefs, r.Released.EvidenceRefs, retiredRefs) {
 			if id == "" {
 				err = recordingPrefixError("empty evidence reference")
 				return
@@ -1135,6 +1140,11 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 		if !exists || birthErr != nil || birthEvent.Sequence >= ref.Sequence || !allowed || seenFutureReleases[birthFacts.reservation] || reservation != "" && reservation != birthFacts.reservation {
 			releaseScopeComplete = false
 			continue
+		}
+		if disposition == "already_terminal" {
+			if err = n.verifyHostCaptureNextEpochOpenFailure(ctx, r, cut, id, ref.Sequence); err != nil {
+				return false, err
+			}
 		}
 		seenFutureReleases[birthFacts.reservation] = true
 	}
