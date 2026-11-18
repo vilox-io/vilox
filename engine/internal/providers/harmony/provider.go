@@ -64,6 +64,7 @@ func (p *Provider) ProbeControl(ctx context.Context, d contracts.Device) error {
 func word(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 
 const extensionRunnerPreparationKey = "vilox_preparation"
+
 func (p *Provider) shell(ctx context.Context, d contracts.Device, args []string) ([]byte, error) {
 	if d.Platform != "harmony" || d.DebugTarget == "" || strings.ContainsAny(d.DebugTarget, " \t\r\n") {
 		return nil, errors.New("HARMONY_EXPLICIT_DEBUG_TARGET_REQUIRED")
@@ -121,35 +122,41 @@ func hapIdentity(path string) (string, error) { m, e := hapMetadata(path); retur
 
 // The public-api26 runner validates bootstrap identity before backend selection.
 // Check the selected runner as well as the bridge preflight for older APIs.
-func validateCaptureControllerRunner(path, sourceHash string) error {
+func validateRunnerArtifact(path, sourceHash string) error {
+	invalid := func(cause error) error {
+		return &providers.PrepareError{Code: "HARMONY_RUNNER_ARTIFACT_INVALID", BeforeEffect: true, Cause: cause}
+	}
 	archive, err := zip.OpenReader(path)
 	if err != nil {
-		return err
+		return invalid(err)
 	}
 	defer archive.Close()
 	var runner *zip.File
 	for _, file := range archive.File {
 		if file.Name == "ets/modules.abc" {
 			if runner != nil {
-				return errors.New("HARMONY_CAPTURE_CONTROLLER_RUNNER_INVALID")
+				return invalid(nil)
 			}
 			runner = file
 		}
 	}
 	if runner == nil || runner.UncompressedSize64 == 0 || runner.UncompressedSize64 > 32<<20 {
-		return errors.New("HARMONY_CAPTURE_CONTROLLER_RUNNER_INVALID")
+		return invalid(nil)
 	}
 	reader, err := runner.Open()
 	if err != nil {
-		return err
+		return invalid(err)
 	}
 	defer reader.Close()
 	data, err := io.ReadAll(io.LimitReader(reader, (32<<20)+1))
 	if err != nil {
-		return err
+		return invalid(err)
 	}
-	if len(data) > 32<<20 || !bytes.Contains(data, []byte(sourceHash)) || !bytes.Contains(data, []byte(contracts.NativeSchemaHash)) {
-		return errors.New("HARMONY_CAPTURE_CONTROLLER_SOURCE_MISMATCH")
+	if len(data) > 32<<20 {
+		return invalid(nil)
+	}
+	if !bytes.Contains(data, []byte(sourceHash)) || !bytes.Contains(data, []byte(contracts.NativeSchemaHash)) {
+		return &providers.PrepareError{Code: "HARMONY_RUNNER_SOURCE_MISMATCH", BeforeEffect: true}
 	}
 	return nil
 }
@@ -177,13 +184,12 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	if e != nil || testInfo.App.BundleName != "dev.vilox.mobile" || testInfo.Module.Name != "entry_test" || testInfo.Module.Type != "feature" {
 		return r, &providers.PrepareError{Code: "HARMONY_TEST_MODULE_MISMATCH", BeforeEffect: true}
 	}
-	if identity := providers.Parameter(r, "captureSourceControllerHash"); identity != "" {
-		if identity != contracts.NativeSourceHashes["harmony"] {
-			return r, errors.New("HARMONY_CAPTURE_CONTROLLER_SOURCE_MISMATCH")
-		}
-		if err := validateCaptureControllerRunner(testArtifact, identity); err != nil {
-			return r, err
-		}
+	sourceHash := contracts.NativeSourceHashes["harmony"]
+	if identity := providers.Parameter(r, "captureSourceControllerHash"); identity != "" && identity != sourceHash {
+		return r, errors.New("HARMONY_CAPTURE_CONTROLLER_SOURCE_MISMATCH")
+	}
+	if err := validateRunnerArtifact(testArtifact, sourceHash); err != nil {
+		return r, err
 	}
 	testHash, e := providers.ArtifactHash(testArtifact)
 	if e != nil {
@@ -428,11 +434,11 @@ func (p *Provider) ClosePreparationResourceVia(ctx context.Context, r contracts.
 	if resource.Kind == "harmony_main_installation" || resource.Kind == "harmony_test_installation" || resource.Kind == "harmony_main_install_source" || resource.Kind == "harmony_test_install_source" {
 		return p.closePreparationInstallationOn(ctx, r, resource, carrier)
 	}
-	if err := providers.ValidatePreparationCarrier(r, carrier); err != nil {
-		return "", err
-	}
 	if resource.Kind == "harmony_editor_jobs" {
 		return p.closeEditorJobs(ctx, r, carrier)
+	}
+	if err := providers.ValidatePreparationCarrier(r, carrier); err != nil {
+		return "", err
 	}
 	if resource.Kind != "harmony_native_process" {
 		return p.closeUiTestBridgeResourceOn(ctx, r, resource, carrier)

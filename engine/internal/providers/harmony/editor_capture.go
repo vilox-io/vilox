@@ -359,6 +359,11 @@ func (p *Provider) closeEditorService(ctx context.Context, r contracts.Preparati
 }
 
 func (p *Provider) closeEditorJobs(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) (string, error) {
+	// The editor service and its jobs belong to the prepared hardware before
+	// the Runner connects; there may never have been a native session.
+	if err := validatePreparationHardwareCarrier(r, carrier); err != nil {
+		return "", err
+	}
 	if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
 		return "", err
 	}
