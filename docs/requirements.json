@@ -15785,6 +15785,30 @@
         "sourceFinding": "KNTR 919cd771c82 的 AdSearchSideCoverBottomInfo 调用 AdSearch96QualityOrDesc：只有 watched_show 存在才跳过描述和质量；无质量时取非空 desc。这是对应 Compose 分支的源码事实。",
         "missing": "当前模拟器 B 站安装无可验证的包来源；需先证明实际包与上述代码及渲染分支的关系，再归因。原图仍非当前正向基准，不重判已有结果。"
       },
+      "androidBookingOriginalReplay": {
+        "installedBuild": "a85288632c8249f88653314439a23d84",
+        "runId": "run_5c067003ac4c8a6d0070eb60eb069a94",
+        "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/request-cut-candidate-android-original-booking/sealed-report.json",
+        "verdicts": {
+          "9ad92b5faa57f0fde26401092f8226a9": "undetermined",
+          "eb1958b0fdac8c433a9eb2946b32959c": "pass"
+        },
+        "checks": {
+          "pass": 16,
+          "unverified": 1
+        },
+        "nativeSettlements": {
+          "settled_ok": 7
+        },
+        "requiredCleanup": {
+          "closed": 15
+        },
+        "evidenceIssues": 0,
+        "captureClosed": true,
+        "deviceHoldReleased": true,
+        "verified": "预约卡的原始搜索加载通过 6/6；卡片日期无占位符，业务用例 10 项通过。",
+        "remaining": "静态图已显示播放器图标，但不足以确认同一次目标卡持续稳定未起播；仍未取得对应的状态或已核对来源的 B 站 APK。该业务用例维持未确定。"
+      },
       "recordingRequestPrefixTerminalRuntime": {
         "installedBuild": "a85288632c8249f88653314439a23d84",
         "iosRun": "run_3b32684c4fcb5c18b7c4b6dab108e02f",
@@ -15804,7 +15828,7 @@
         "captureClosed": true,
         "deviceHoldReleased": true,
         "verified": "第一段录制开始、停止、Mock 响应交付及封存读回通过。第二段完成 591 个来源的切点准备并写出前缀证明；没有再次报 CHECKPOINT_SOURCE_TERMINAL。",
-        "remaining": "第二段在提交前 input_revalidation 返回 RECORDING_INPUT_SOURCE_NOT_LIVE。5 个仍列作 live 的 TLS/H2 来源在复核附近退出；这些来源在原切点的读、发送与主机字节一致，已退出的主机原收据也对应同一 wire。原运行没有记录首个失败来源，仍需独立核对原生切点、TLS 解析和发布归属；此次未证明上一轮 typed close 典型故障实际触发，不接受第二或第三段。"
+        "remaining": "第二段在提交前 input_revalidation 返回 RECORDING_INPUT_SOURCE_NOT_LIVE。5 个仍列作 live 的 TLS/H2 来源在复核附近退出；5 份原收据各自对应同一切点，主机 wire 和 TLS 明文一致，HTTP/2 解析均为同样的 4 帧、零请求，TLS 和解析器实读 EOF、原回调已结束。原运行没有记录首个失败来源，仍需独立核对原生切点、TLS 解析和发布归属；此次未证明上一轮 typed close 典型故障实际触发，不接受第二或第三段。"
       }
     },
     "latestPreparedReplacement": {
