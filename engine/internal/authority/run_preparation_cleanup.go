@@ -77,7 +77,7 @@ func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, 
 		if preparation.WorkspaceID != workspace {
 			return "", false, errors.New("NATIVE_EXECUTOR_SOURCE_OWNER_CHANGED")
 		}
-		transportClosed, launcherClosed, processRetirement := false, false, false
+		transportClosed, launcherClosed, processClosed, processCloseUnconfirmed := false, false, false, false
 		for _, resource := range preparation.Resources {
 			var original contracts.ResourceClosure
 			if _, err := a.Store.GetInWorkspace(ctx, "closure", resource.ResourceID, workspace, &original); err != nil {
@@ -92,12 +92,15 @@ func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, 
 			case "native_launcher":
 				launcherClosed = resource.Status == "closed" && resource.ProofRef != ""
 			case "android_native_process", "harmony_native_process":
-				// Host-only shutdown leaves this source pending. Its unresolved
-				// or closed closure proves remote retirement already began.
-				processRetirement = resource.Status == "unresolved" || resource.Status == "closed" && resource.ProofRef != ""
+				processClosed = resource.Status == "closed" && resource.ProofRef != ""
+				processCloseUnconfirmed = resource.Status == "unresolved" && resource.Reason == "closure_unconfirmed"
 			}
 		}
-		if preparation.State != "closing" && (!transportClosed || !launcherClosed || !processRetirement) {
+		// Reverse-order cleanup can stop at the native process before reaching
+		// the launcher. A recorded close failure already proves that retirement
+		// began; requiring the later launcher receipt makes it impossible to
+		// resume. Host-only shutdown without such a receipt is not enough.
+		if preparation.State != "closing" && !(transportClosed && (processCloseUnconfirmed || processClosed && launcherClosed)) {
 			return preparation.PreparationID, false, nil
 		}
 		var run contracts.Run
