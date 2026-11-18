@@ -460,6 +460,10 @@ func (n *Netplane) readRecordingPrefixWindow(ctx context.Context, workspace stri
 			err = retirementErr
 			return
 		}
+		if !verifyRecordingHTTP1ReadContinuations(prefix, r) {
+			err = recordingPrefixError("HTTP/1 read continuation owner")
+			return
+		}
 		seenRefs := map[string]bool{}
 		for _, id := range slices.Concat(p.SourceEvidenceRefs, r.Released.EvidenceRefs, retiredRefs) {
 			if id == "" {
@@ -813,6 +817,15 @@ func tlsHTTP1InterruptErrorText(p *tlsHTTP1InterruptInventory) string {
 	return ""
 }
 
+func tlsHTTP1InterruptEntryFieldsPresent(raw json.RawMessage) bool {
+	if !requiredJSONFields(raw, "ordinal", "parserReadTicket", "applicationRead", "wireRead", "wire", "application", "recordSequence", "atRecordHeader", "readJoined", "deadlineRestored") {
+		return false
+	}
+	var fields map[string]json.RawMessage
+	return json.Unmarshal(raw, &fields) == nil && requiredJSONFields(fields["wireRead"], "ticket", "bytes", "error") && requiredJSONFields(fields["applicationRead"], "ticket", "bytes", "error") &&
+		requiredJSONFields(fields["wire"], "bytes", "sha256") && requiredJSONFields(fields["application"], "bytes", "sha256")
+}
+
 func recordingHTTP1InterruptFieldsPresent(raw json.RawMessage) bool {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 {
@@ -836,11 +849,7 @@ func recordingHTTP1InterruptFieldsPresent(raw json.RawMessage) bool {
 					return false
 				}
 				for _, entry := range p.Entries {
-					if !requiredJSONFields(entry, "ordinal", "parserReadTicket", "applicationRead", "wireRead", "wire", "application", "recordSequence", "atRecordHeader", "readJoined", "deadlineRestored") {
-						return false
-					}
-					var e map[string]json.RawMessage
-					if json.Unmarshal(entry, &e) != nil || !requiredJSONFields(e["wireRead"], "ticket", "bytes", "error") || !requiredJSONFields(e["applicationRead"], "ticket", "bytes", "error") || !requiredJSONFields(e["wire"], "bytes", "sha256") || !requiredJSONFields(e["application"], "bytes", "sha256") {
+					if !tlsHTTP1InterruptEntryFieldsPresent(entry) {
 						return false
 					}
 				}
@@ -900,6 +909,27 @@ func recordingHTTP1InterruptsContinue(before, after recordingHostInputDomain) bo
 	}
 	b := recordingHTTP1TLSInterrupts(after)
 	return b != nil && a.Contract == b.Contract && a.DomainID == b.DomainID && len(a.Entries) <= len(b.Entries) && reflect.DeepEqual(a.Entries, b.Entries[:len(a.Entries)])
+}
+
+func verifyRecordingHTTP1ReadContinuations(prefix recordingHostPrefix, release recordingHostBoundaryRelease) bool {
+	if len(release.HTTP1Reads) == 0 {
+		return true
+	}
+	domains := make(map[string]recordingHostInputDomain, len(prefix.Domains))
+	for _, d := range prefix.Domains {
+		domains[d.Native.ConnectionID] = d
+	}
+	for _, retired := range release.RetiredInputs {
+		delete(domains, retired.NativeConnectionID)
+	}
+	for _, proof := range release.HTTP1Reads {
+		d, ok := domains[proof.NativeID]
+		if !ok || len(recordingHTTP1ContinuationEntries(d, proof)) == 0 {
+			return false
+		}
+		delete(domains, proof.NativeID)
+	}
+	return true
 }
 
 func recordingRefsContain(refs, required []string) bool {
@@ -1439,6 +1469,10 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 	for _, d := range stop.Domains {
 		domains[d.Native.ConnectionID] = d
 	}
+	startReads := make(map[string]recordingHTTP1ReadContinuation, len(window.Start.Release.HTTP1Reads))
+	for _, proof := range window.Start.Release.HTTP1Reads {
+		startReads[proof.NativeID] = proof
+	}
 	for _, old := range start.Domains {
 		later, exists := domains[old.Native.ConnectionID]
 		// An unissued or pending-first-read source gains its first host domain
@@ -1481,6 +1515,13 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 		}
 		if !recordingHTTP1InterruptsContinue(old, later) {
 			return false, recordingPrefixError("TLS HTTP1 interrupt inventory changed")
+		}
+		if proof, ok := startReads[old.Native.ConnectionID]; ok {
+			entries := recordingHTTP1ContinuationEntries(old, proof)
+			next := recordingHTTP1TLSInterrupts(later)
+			if next == nil || len(next.Entries) < len(entries) || !slices.Equal(entries, next.Entries[:len(entries)]) {
+				return false, recordingPrefixError("TLS HTTP1 joined read absent at stop")
+			}
 		}
 		if first := old.Native.Current; first != nil && first.pendingFirstReadPrefix() {
 			if next := later.Native.Current; next != nil && next.pendingFirstReadPrefix() && (next.PendingReadID != first.PendingReadID || next.PendingReadIssuedEpoch != first.PendingReadIssuedEpoch) {

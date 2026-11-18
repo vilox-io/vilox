@@ -792,6 +792,7 @@ func recordingHostReceiptHash(receipt store.NetworkRecordingBoundaryReceipt) (st
 
 type recordingHostBoundaryRelease struct {
 	RetiredInputs    []store.NetworkTransportEvidenceRecord `json:"retiredInputs,omitempty"`
+	HTTP1Reads       []recordingHTTP1ReadContinuation       `json:"http1ReadContinuations,omitempty"`
 	Contract         string                                 `json:"contract"`
 	Phase            string                                 `json:"phase"`
 	PrefixEvidenceID string                                 `json:"prefixEvidenceId"`
@@ -874,6 +875,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	}()
 	var leases []recordingHostInputLease
 	retiredInputs := map[string]store.NetworkTransportEvidenceRecord{}
+	readContinuations := map[string]recordingHTTP1ReadContinuation{}
 	releaseDispatched := false
 	defer func() {
 		cleanupStarted := time.Now()
@@ -928,7 +930,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 		return result, true, errors.Join(err, errors.New("NETWORK_RECORDING_NATIVE_HOLD_CHANGED"))
 	}
 	timing.setPhase("input_revalidation")
-	if err = n.revalidateRecordingHostInputs(holdCtx, info, prefix, leases, retiredInputs); err != nil {
+	if err = n.revalidateRecordingHostInputs(holdCtx, info, prefix, leases, retiredInputs, readContinuations); err != nil {
 		return result, true, err
 	}
 	timing.setPhase("source_guards")
@@ -952,7 +954,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	// owner observation checks the same cuts across commit, including any
 	// original retirement that joined while the writer was queued.
 	timing.setPhase("committed_input_revalidation")
-	if err = n.revalidateRecordingHostInputs(holdCtx, info, prefix, leases, retiredInputs); err != nil {
+	if err = n.revalidateRecordingHostInputs(holdCtx, info, prefix, leases, retiredInputs, readContinuations); err != nil {
 		return result, true, err
 	}
 	commitHash, err := recordingHostReceiptHash(result)
@@ -979,7 +981,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 		return result, true, errors.Join(err, errors.New("NETWORK_RECORDING_CHECKPOINT_RELEASE_UNCONFIRMED"))
 	}
 	timing.setPhase("release_publication")
-	result, handled, err = n.publishRecordingHostRelease(releaseCtx, workspace, bindingID, item.EvidenceID, phase, result, commitHash, released, retiredInputs)
+	result, handled, err = n.publishRecordingHostRelease(releaseCtx, workspace, bindingID, item.EvidenceID, phase, result, commitHash, released, retiredInputs, readContinuations)
 	if err == nil {
 		timing.setPhase("complete")
 	}
@@ -1041,12 +1043,15 @@ func (n *Netplane) publishRecordingHostPrefix(ctx context.Context, workspace str
 	return n.Evidence.PutPinned(ctx, workspace, "network_recording_input_prefix", out.Bytes())
 }
 
-func (n *Netplane) publishRecordingHostRelease(ctx context.Context, workspace, bindingID, prefixID, phase string, boundary store.NetworkRecordingBoundaryReceipt, hash string, released hostCaptureCheckpointReceipt, retiredInputs map[string]store.NetworkTransportEvidenceRecord) (store.NetworkRecordingBoundaryReceipt, bool, error) {
+func (n *Netplane) publishRecordingHostRelease(ctx context.Context, workspace, bindingID, prefixID, phase string, boundary store.NetworkRecordingBoundaryReceipt, hash string, released hostCaptureCheckpointReceipt, retiredInputs map[string]store.NetworkTransportEvidenceRecord, readContinuations map[string]recordingHTTP1ReadContinuation) (store.NetworkRecordingBoundaryReceipt, bool, error) {
 	var retired []store.NetworkTransportEvidenceRecord
 	for _, id := range slices.Sorted(maps.Keys(retiredInputs)) {
 		retired = append(retired, retiredInputs[id])
 	}
 	proof := recordingHostBoundaryRelease{RetiredInputs: retired, Contract: recordingHostPrefixContract, Phase: phase, PrefixEvidenceID: prefixID, Boundary: boundary, BoundarySHA256: hash, Released: released}
+	for _, id := range slices.Sorted(maps.Keys(readContinuations)) {
+		proof.HTTP1Reads = append(proof.HTTP1Reads, readContinuations[id])
+	}
 	bound, err := evidence.MetadataSizeBound(proof)
 	if err != nil {
 		return boundary, true, err

@@ -16854,6 +16854,19 @@
           "captureClosed": true,
           "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/ios-matcher-scoped-http2-reset/ios-108-valid-long-tag/sealed-report.json",
           "boundary": "录制仅可排除有原始发布、且请求元数据明确不匹配的 HTTP/2 重置流；不改变转发，也不把重置当完整请求。新版已构建安装，定向运行未出现此重置，未直接覆盖该修复分支。开始录制在输入复核处仍未完成：data.bilibili.com 的已接收字节保持 6824，HTTP/1 所属后台空读中断从 3 条增至 4 条，录制要求两次中断清单完全相同。原证据 ev_f1100afff3863cea83708b34d6ee5158 和事件 10701609、10701878；没有派发搜索，也没有把旧报错算作通过。"
+        },
+        "ownedHTTP1ReadFollowup": {
+          "buildId": "adb86f2cc4be46b5afa1e1d63e336682",
+          "runId": "run_b58761b41a9f5f7fd5fadf5954f2d623",
+          "result": "undetermined",
+          "passedChecks": 12,
+          "visualUnverified": 1,
+          "settledNativeInputs": 4,
+          "closedRequiredResources": 8,
+          "captureClosed": true,
+          "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/ios-http1-owned-read-continuation/ios-108-valid-long-tag/sealed-report.json",
+          "screenshot": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/ios-http1-owned-read-continuation/ios-108-valid-long-tag/actual-long-tag.png",
+          "boundary": "HTTP/1 持有窗口内的原始后台读只有证明 TLS 原票据零字节退出、所有旧中断保持一致且内容和请求登记不变，才允许随边界记录。新版定向运行完成录制开始、结束和搜索 Mock，未再观察到这次并发读变动：两份释放回执 ev_e6dc149942c4deb599bf23ccad5696a2、ev_754a1a84eab92ad72f8547039b592053 未携带补充读证明，不能宣称该分支已运行覆盖。当前截图有省略号，但彩色 Ad 覆盖标签左侧，保留视觉未验证。"
         }
       },
       "harmonySearchEntry": {
@@ -16882,7 +16895,12 @@
         "captureClosed": true,
         "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/cmp-existing-package-entry/harmony-real-network/report.get.json"
       },
-      "fullSimulatorBusinessAcceptance": false
+      "fullSimulatorBusinessAcceptance": false,
+      "androidDebugAvailability": {
+        "state": "command_unresponsive",
+        "target": "emulator-5584",
+        "basis": "正式设备刷新维持 ANDROID_RUNTIME_KIND_UNCONFIRMED。原 ADB 传输仍报告 device，但底层查询 ro.kernel.qemu 的 shell 命令出现 PLATFORM_COMMAND_DEADLINE_EXCEEDED；登记的 deviceId 和 AVD 记录没有丢。登记、可用调试通道及当前会话归属需独立显示；本轮未重启，也无新的 Android 业务验收。"
+      }
     },
     "physicalLabCurrentBuild": {
       "casesPerTarget": 57,
