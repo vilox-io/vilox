@@ -3244,24 +3244,24 @@
       }
     },
     "auditRoot": ".checks/lab-closeout",
-    "acceptanceScope": "iOS 模拟器原搜索复跑已走过此前 HTTP/2 检查，后续在新的原生关闭顺序故障停住：14 项通过、1 项未验证、22 项未执行。鸿蒙模拟器上一安装包 Lab 录制与 Mock 2 项已通过；Android 预约卡播放器状态仍缺同次可判定的证据。",
-    "wholeProductClaimBoundary": "iOS 原搜索明确复现原生响应写入失败抢在原请求最终发送回执前关闭。同一原发送随后成功；修复只在原边界和原发送的可证条件下等待并结算，尚未安装验证。此前 HTTP/2 拒绝和实际未送达字节仍留原判；六端最终回归、无线和原 70 项未完成。",
+    "acceptanceScope": "当前 .25 安装版上，iOS 模拟器一条原 B 站搜索用例 37/37 通过，10 次原生输入已结算，8 项必需资源已关闭。鸿蒙模拟器上一安装包 Lab 录制与 Mock 2 项已通过；Android 预约卡播放器状态仍缺同次可判定的证据。",
+    "wholeProductClaimBoundary": "iOS 原搜索三阶段单项通过；没有再次撞上“响应写入失败先于原请求最终发送完成”的精确时序，不代表该时序的正向回归已证明。此前 HTTP/2 拒绝和实际未送达字节继续保留。三模拟器 Lab 回归、真机、无线及原 B 站 70 项仍需独立接受。",
     "latestInstalledCandidate": {
-      "runtimeId": "runtime_510344702711827391b74580968a8966",
-      "pid": 38729,
-      "payloadId": "install_259dc85a9398bd05ad2cb4bcc4b3a512",
+      "runtimeId": "runtime_dbcf8d850ab48e693af454a0331c9a89",
+      "pid": 60118,
+      "payloadId": "install_f3d4867410d551f91c0ce897a6d96fd0",
       "phase": "ready",
-      "startedAt": "2026-11-18T01:10:37.641842Z",
+      "startedAt": "2026-11-18T01:25:10.382764Z",
       "protocolVersion": "2.0.0",
       "schemaHash": "c64fd796c1ad79227afc742bf28fa0bbf7a6e1e37b506be2fc43a5e66951d6f6",
-      "buildId": "e090c6c96ccd429c8b03daad21322c13",
-      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-h2-source-diagnostic-build/ready-runtime.json",
-      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-h2-source-diagnostic-runtime-2/build-receipt.json",
+      "buildId": "7653183525d447258fa8dd017b177d14",
+      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-response-failure-final-send-build/ready-runtime.json",
+      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-response-failure-final-send-runtime/build-receipt.json",
       "studio": {
-        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-h2-source-diagnostic-studio-2/build-receipt.json",
-        "activeExtensionVersion": "5000.0.24"
+        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-response-failure-final-send-studio/build-receipt.json",
+        "activeExtensionVersion": "5000.0.25"
       },
-      "boundary": "诊断版 Engine、CLI、Studio 已安装；宿主抓包扩展复用原签名与字节，.24 仍为实际启用版本。当前源内修复的响应写入与请求最终发送排序尚未入包。"
+      "boundary": "Engine、CLI、Studio 正式安装，系统回读 .25 activated enabled。iOS 模拟器原 B 站搜索三阶段 37/37；六处录制边界提交，原竞态本轮未触发。"
     },
     "runtimeFactsReadFromSavedReceiptsOnly": true,
     "workflowAcceptance": {
@@ -16018,6 +16018,67 @@
         },
         "actualRace": "Original next-epoch EOF on a held roster source issued a zero-byte final send. An App-facing response write failure invalidated the cut before that original send completed, even though its own callback then joined successfully at the exact same offset. Not the prior next-epoch open-failure case.",
         "runtimeReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-h2-source-diagnostic-build/targeted-runtime-review.json"
+      },
+      "recordingResponseWriteFinalSendRuntime": {
+        "installedBuild": "7653183525d447258fa8dd017b177d14",
+        "runId": "run_fec6f0f9148ee8de45ef3172708a29d7",
+        "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-targeted/sim-response-failure-final-send-ios-original-one/sealed-report.json",
+        "verdict": "pass",
+        "checks": {
+          "pass": 37
+        },
+        "nativeSettlements": {
+          "settled_ok": 10
+        },
+        "requiredCleanup": {
+          "closed": 8
+        },
+        "captureClosed": true,
+        "holdReleased": true,
+        "evidenceIssues": 0,
+        "authorFailures": [],
+        "matchedResponseFailureDuringOriginalFinalSend": [],
+        "nativeCutOutcomes": [
+          {
+            "checkpointId": "checkpoint_57d8d0ae1264858c109dc7d021b574e5",
+            "state": "producer_ready",
+            "reason": "",
+            "hostCommitPresent": true
+          },
+          {
+            "checkpointId": "checkpoint_3063929b7cc6fa46668b21dba97488f0",
+            "state": "producer_ready",
+            "reason": "",
+            "hostCommitPresent": true
+          },
+          {
+            "checkpointId": "checkpoint_253eea37bbc82d98b3e50ad2bd1ac136",
+            "state": "producer_ready",
+            "reason": "",
+            "hostCommitPresent": true
+          },
+          {
+            "checkpointId": "checkpoint_15493c0caa49256371e8cf547635e050",
+            "state": "producer_ready",
+            "reason": "",
+            "hostCommitPresent": true
+          },
+          {
+            "checkpointId": "checkpoint_5c6b36c776a5fb905fb3364b3d2e8bbd",
+            "state": "producer_ready",
+            "reason": "",
+            "hostCommitPresent": true
+          },
+          {
+            "checkpointId": "checkpoint_3d79dd4c8d2329d42439a3980de4f3fd",
+            "state": "producer_ready",
+            "reason": "",
+            "hostCommitPresent": true
+          }
+        ],
+        "checkpointSourceDiagnostics": [],
+        "runtimeReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-response-failure-final-send-build/targeted-runtime-review.json",
+        "boundary": "原用例 37/37 和全部六处发布可核查；精确竞态本轮未触发。"
       }
     },
     "latestPreparedReplacement": {
