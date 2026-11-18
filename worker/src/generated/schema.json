@@ -27646,6 +27646,12 @@
             "$ref": "#/$defs/GoalView"
           }
         },
+        "deviceRecoveryTargets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RunDeviceRecoveryTarget"
+          }
+        },
         "asOf": {
           "type": "string"
         }
@@ -27655,6 +27661,7 @@
         "attempts",
         "matrix",
         "goals",
+        "deviceRecoveryTargets",
         "asOf"
       ],
       "additionalProperties": false
@@ -27696,6 +27703,22 @@
         "code",
         "causes",
         "at"
+      ],
+      "additionalProperties": false
+    },
+    "RunDeviceRecoveryTarget": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "holdId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "deviceId",
+        "holdId"
       ],
       "additionalProperties": false
     },
@@ -34136,9 +34159,9 @@
       "scope": "control.manual",
       "human": false,
       "workspace": "required",
-      "cli": "",
+      "cli": "devices reset-execution",
       "mcp": "vilox_act",
-      "description": "Stop the current execution session and open a fresh session without rebooting or clearing App data. Does not replay manual inputs.",
+      "description": "Recover the specified execution session without rebooting, clearing App data or replaying inputs. Supply the exact holdId when the device is occupied.",
       "params": {
         "type": "object",
         "required": [
@@ -34149,11 +34172,18 @@
           "deviceId": {
             "type": "string",
             "minLength": 1
+          },
+          "holdId": {
+            "type": "string",
+            "minLength": 1
           }
         }
       },
       "mutates": true,
-      "mcpPolicy": "device"
+      "mcpPolicy": "device",
+      "result": {
+        "$ref": "#/$defs/Device"
+      }
     },
     "plugin.list": {
       "scope": "view",

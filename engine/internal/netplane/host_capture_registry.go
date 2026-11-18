@@ -358,21 +358,19 @@ func (n *Netplane) completeHostCaptureOperation(ctx context.Context, r *hostCapt
 		}
 		r.State = "removed"
 	case "checkpoint-begin", "checkpoint-cancel", "checkpoint-release":
+		if err := n.loadHostCaptureCursor(ctx, r); err != nil {
+			return err
+		}
 		if err := validateHostCaptureCheckpointResult(hostCaptureLiveReadOwner(r), *request, status); err != nil {
 			return err
 		}
-		if r.State != "active" {
+		if r.State != "active" || request.JournalID == "" || request.JournalID != r.SourceCursor.JournalID {
 			return errors.New("HOST_CAPTURE_CHECKPOINT_ACTIVE_SOURCE_REQUIRED")
 		}
-		// Checkpoint IPC deliberately has no Provider page. Observe the original
-		// live journal through the existing finite cursor collector instead.
-		live, err := n.collectHostCaptureEvents(ctx, r, "status")
-		if err != nil {
-			return err
-		}
-		if !live.EntryPresent || live.EntryState != "active" || !live.Enabled || live.Status != 3 {
-			return errors.New("HOST_CAPTURE_CHECKPOINT_SOURCE_NOT_ACTIVE")
-		}
+		// Settle the original control writer from its own receipt. The recording
+		// proof imports through the native checkpoint's exact journal frontier;
+		// a second general collection here spends the held source's time on
+		// unrelated traffic and cursor acknowledgement before proof can begin.
 		r.Registry = status.Registry
 		return n.commitHostCaptureOperation(ctx, r, status)
 	default:
@@ -399,7 +397,7 @@ func (n *Netplane) completeHostCaptureOperation(ctx context.Context, r *hostCapt
 }
 
 // Publishes a settled operation. The caller holds the capture's lock and has
-// already applied the provider's journal page to r.
+// already applied any journal page carried by the operation result.
 func (n *Netplane) commitHostCaptureOperation(ctx context.Context, r *hostCaptureRecord, status iossimcapture.Status) error {
 	request := r.OperationRequest
 	n.hostCaptureRegistryMu.Lock()

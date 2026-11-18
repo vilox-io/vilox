@@ -94,6 +94,60 @@ type recordingHostInputLease struct {
 	connectFacts   *recordingConnectInputPrefix
 }
 
+type recordingTerminalFlowKey struct{ nativeID, tunnelID string }
+
+type recordingTerminalFlowRef struct {
+	flowID   string
+	firstSeq int64
+}
+
+// Closed sources share one view of first publications. Keep only the original
+// transport and publication identities; request evidence is verified per owner.
+type recordingTerminalFlows struct {
+	connections map[string]bool
+	byTransport map[recordingTerminalFlowKey][]recordingTerminalFlowRef
+	budget      *recordingNativeHistoryBudget
+}
+
+func (f *recordingTerminalFlows) load(ctx context.Context, db *store.Store, workspace, bindingID string) error {
+	if f.byTransport != nil {
+		return nil
+	}
+	index := map[recordingTerminalFlowKey][]recordingTerminalFlowRef{}
+	_, _, err := db.Snapshot(ctx, func(read context.Context) (any, error) {
+		var cursor int64
+		for {
+			changes, next, more, err := db.NetworkFlowChanges(read, workspace, bindingID, cursor, 100)
+			if err != nil {
+				return nil, err
+			}
+			for _, change := range changes {
+				var flow contracts.Flow
+				if err := contracts.DecodeJSON(change.Body, &flow); err != nil {
+					return nil, err
+				}
+				facts := flow.TransportFacts
+				if facts == nil || !f.connections[facts.NativeConnectionID] {
+					continue
+				}
+				if err := f.budget.reserve(256 + len(flow.FlowID) + len(facts.NativeConnectionID) + len(facts.TunnelID)); err != nil {
+					return nil, err
+				}
+				key := recordingTerminalFlowKey{facts.NativeConnectionID, facts.TunnelID}
+				index[key] = append(index[key], recordingTerminalFlowRef{flow.FlowID, change.StartedSequence})
+			}
+			if !more {
+				return nil, nil
+			}
+			cursor = next
+		}
+	})
+	if err == nil {
+		f.byTransport = index
+	}
+	return err
+}
+
 // One bounded diagnostic summary follows the same synchronous boundary as
 // its verified pages. It carries only phase names, owner IDs and counters.
 type recordingHostBoundaryTiming struct {
@@ -155,6 +209,12 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 	native, err := n.hostRecordingSourceInventory(ctx, s, cut, history)
 	if err != nil {
 		return prefix, leases, err
+	}
+	terminalFlows := recordingTerminalFlows{connections: map[string]bool{}, budget: history}
+	for _, source := range native {
+		if source.Terminal != nil {
+			terminalFlows.connections[source.ConnectionID] = true
+		}
 	}
 	timing.setPhase("live_owner_inventory")
 	live, err := n.liveCaptureInputInventory(s, binding)
@@ -245,7 +305,7 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 				leases = append(leases, *input)
 			}
 		} else {
-			err = n.prepareRecordingTerminalDomain(ctx, s, binding, &domain, cut)
+			err = n.prepareRecordingTerminalDomain(ctx, s, binding, &domain, cut, &terminalFlows)
 		}
 		if err != nil {
 			return prefix, leases, err
@@ -275,7 +335,7 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 
 // A source absent from the held roster is not empty. Join its actual native
 // terminal to the original host receipt, parser prefix and first publications.
-func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session, binding contracts.Binding, domain *recordingHostInputDomain, producer hostCaptureCheckpointReceipt) error {
+func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session, binding contracts.Binding, domain *recordingHostInputDomain, producer hostCaptureCheckpointReceipt, flows *recordingTerminalFlows) error {
 	sequence, err := n.DB.Seq(ctx)
 	if err != nil {
 		return err
@@ -352,38 +412,24 @@ func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session
 	if empty {
 		return nil
 	}
-	var cursor int64
+	if err := flows.load(ctx, n.DB, s.WorkspaceID, binding.BindingID); err != nil {
+		return err
+	}
 	byOrdinal := map[uint64]store.NetworkRequestPublication{}
-	for {
-		changes, next, more, err := n.DB.NetworkFlowChanges(ctx, s.WorkspaceID, binding.BindingID, cursor, 100)
+	key := recordingTerminalFlowKey{domain.Native.ConnectionID, host.TunnelID}
+	for _, flow := range flows.byTransport[key] {
+		source, err := n.DB.GetNetworkFlowSource(ctx, s.WorkspaceID, flow.flowID)
 		if err != nil {
 			return err
 		}
-		for _, change := range changes {
-			var flow contracts.Flow
-			if err := contracts.DecodeJSON(change.Body, &flow); err != nil {
-				return err
-			}
-			if flow.TransportFacts == nil || flow.TransportFacts.TunnelID != host.TunnelID || flow.TransportFacts.NativeConnectionID != domain.Native.ConnectionID {
-				continue
-			}
-			source, err := n.DB.GetNetworkFlowSource(ctx, s.WorkspaceID, flow.FlowID)
-			if err != nil {
-				return err
-			}
-			if source.Admission == nil || source.Admission.DomainID != host.TunnelID || source.Admission.FlowID != flow.FlowID || source.Admission.Ordinal == 0 || change.StartedSequence <= 0 {
-				return errors.New("NETWORK_RECORDING_TERMINAL_ADMISSION_MISSING")
-			}
-			publication := store.NetworkRequestPublication{Admission: *source.Admission, Source: source, FirstPublicationSeq: change.StartedSequence}
-			if previous, exists := byOrdinal[source.Admission.Ordinal]; exists && !reflect.DeepEqual(previous, publication) {
-				return errors.New("NETWORK_RECORDING_TERMINAL_ADMISSION_CHANGED")
-			}
-			byOrdinal[source.Admission.Ordinal] = publication
+		if source.Admission == nil || source.Admission.DomainID != host.TunnelID || source.Admission.FlowID != flow.flowID || source.Admission.Ordinal == 0 || flow.firstSeq <= 0 {
+			return errors.New("NETWORK_RECORDING_TERMINAL_ADMISSION_MISSING")
 		}
-		cursor = next
-		if !more {
-			break
+		publication := store.NetworkRequestPublication{Admission: *source.Admission, Source: source, FirstPublicationSeq: flow.firstSeq}
+		if previous, exists := byOrdinal[source.Admission.Ordinal]; exists && !reflect.DeepEqual(previous, publication) {
+			return errors.New("NETWORK_RECORDING_TERMINAL_ADMISSION_CHANGED")
 		}
+		byOrdinal[source.Admission.Ordinal] = publication
 	}
 	if int64(len(byOrdinal)) != prefix.AdmittedRequests {
 		return errors.New("NETWORK_RECORDING_TERMINAL_ADMISSION_INCOMPLETE")

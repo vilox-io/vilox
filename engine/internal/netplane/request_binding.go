@@ -50,16 +50,22 @@ func (c *boundConn) enterSource() bool {
 
 func (c *boundConn) leaveSource() {
 	c.sourceWork.Add(-1)
-	c.finishSource()
+	c.finishSource(false)
 }
 
 // Physical close and every admitted protocol owner must both retire before
-// the source association is released. A rule-plan retirement is unrelated.
-func (c *boundConn) finishSource() {
+// the source association is released. Owned closure can resume a timed-out
+// publication from those same facts without repeating any network operation.
+func (c *boundConn) finishSource(reconcile bool) {
 	c.owner.mu.Lock()
 	defer c.owner.mu.Unlock()
 	c.mu.Lock()
 	ready := c.sourceClosed && c.sourceCloseConfirmed && !c.sourceRetired && c.sourceWork.Load() == 0
+	if c.sourceRetirementErr != nil {
+		ready = ready && reconcile && errors.Is(c.sourceRetirementErr, context.DeadlineExceeded)
+	} else if reconcile {
+		ready = false
+	}
 	c.mu.Unlock()
 	if !ready {
 		return
@@ -88,11 +94,12 @@ func (c *boundConn) finishSource() {
 	if err == nil {
 		err = c.owner.DB.Batch(ctx, docs, "network.ingress_retired", c.sourceID, nil)
 	}
+	c.mu.Lock()
+	c.sourceRetirementErr = err
 	if err != nil {
-		c.recordSourceFailure(err)
+		c.mu.Unlock()
 		return
 	}
-	c.mu.Lock()
 	c.sourceRetired = true
 	c.mu.Unlock()
 	c.sourceWork.retire()
@@ -221,7 +228,7 @@ func (c *boundConn) recordSourceFailure(err error) {
 func (c *boundConn) sourceFailure() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.sourceErr
+	return errors.Join(c.sourceErr, c.sourceRetirementErr)
 }
 
 // Selection and enter share the publisher's lock. Once admitted, the request

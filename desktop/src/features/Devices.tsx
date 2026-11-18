@@ -781,7 +781,7 @@ export function DeviceCard({
           <button
             disabled={!online}
             onClick={() => void perform(
-              () => call("device.resetExecution", workspace, { deviceId: d.deviceId }),
+              () => call("device.resetExecution", workspace, { deviceId: d.deviceId, holdId: d.holdId }),
               "执行会话重置请求已完成，请核对更新后的连接状态。",
             )}
           >

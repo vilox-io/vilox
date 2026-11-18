@@ -368,6 +368,7 @@ func (n *Netplane) closeSelectedBindings(ctx context.Context, l *listener, owner
 	}
 	for _, c := range connections {
 		c.closeOwnedResource()
+		c.finishSource(true)
 	}
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()

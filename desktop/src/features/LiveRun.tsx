@@ -424,6 +424,56 @@ function RunAssignmentEditor({ run, matrix, attempts, devices, sessions, workspa
   </section>;
 }
 
+function RecoverRunDevice({ target, device, workspace, perform, refresh }: {
+  target: RunDetails["deviceRecoveryTargets"][number]; device?: Device; workspace: string;
+  perform: Perform; refresh: () => void;
+}) {
+  const key = `vilox:device-recovery:${workspace}:${target.holdId}`;
+  const [pending, setPending] = useState(() => sessionStorage.getItem(key) ?? "");
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  async function recover() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      await perform(async () => {
+        const original = sessionStorage.getItem(key);
+        const reference = original
+          ? { method: "device.resetExecution", workspaceId: workspace, requestId: original }
+          : requestReference("device.resetExecution", workspace);
+        if (!original) {
+          sessionStorage.setItem(key, reference.requestId);
+          setPending(reference.requestId);
+        }
+        try {
+          if (original) {
+            const response = await readOriginalRequest(reference);
+            if (response.error) throw new StudioError(response.error.code, response.error.message);
+          } else {
+            await call("device.resetExecution", workspace, { deviceId: target.deviceId, holdId: target.holdId }, reference.requestId);
+          }
+        } catch (error) {
+          if (requestResultUnconfirmed(error)) throw error;
+          sessionStorage.removeItem(key);
+          setPending("");
+          throw error;
+        }
+        sessionStorage.removeItem(key);
+        setPending("");
+      }, "原执行任务已收尾。设备就绪后可继续本轮尚未开始的用例。");
+      refresh();
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+  return <div className="run-assignments-toolbar">
+    <p>{deviceLabel(device, target.deviceId)}：先完成原执行会话的收尾，再继续本轮。</p>
+    <button type="button" disabled={busy} onClick={() => void recover()}>{pending ? "核对原恢复结果" : "恢复原设备"}</button>
+  </div>;
+}
+
 export function LiveRun({
   run,
   activityRevision,
@@ -443,7 +493,8 @@ export function LiveRun({
   perform: Perform;
   openReport: (id: string) => void;
 }) {
-  const [details, setDetails] = useState<RunDetails | null>(null);
+  const [loadedDetails, setDetails] = useState<RunDetails | null>(null);
+  const details = loadedDetails?.run.runId === run.runId && loadedDetails.run.workspaceId === workspace ? loadedDetails : null;
   const [error, setError] = useState("");
   const [refreshRevision, setRefreshRevision] = useState(0);
   const refresh = () => setRefreshRevision(value => value + 1);
@@ -539,6 +590,9 @@ export function LiveRun({
           {details?.goals && <GoalTrace goals={details.goals} devices={devices} />}
           <RunQueueSummary run={current} devices={devices} />
           {details ? <>
+            {details.deviceRecoveryTargets.map(target => <RecoverRunDevice key={workspace + ":" + target.holdId}
+              target={target} device={devices.find(item => item.deviceId === target.deviceId)}
+              workspace={workspace} perform={perform} refresh={refresh} />)}
             <RunAssignmentEditor key={workspace + ":" + current.runId} run={current} matrix={details.matrix} attempts={details.attempts}
               devices={devices} sessions={sessions} workspace={workspace} online={online} perform={perform} refresh={refresh}
               updated={value => { setDetails(previous => previous ? { ...previous, run: value } : previous); refresh(); }} />

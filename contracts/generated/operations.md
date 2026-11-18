@@ -59,7 +59,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `device.prepare` | `vilox agent install` | `vilox_devices` | device | required | `control.manual` |
 | `device.readiness` | `vilox devices readiness` | `vilox_devices` | view | optional | `view` |
 | `device.reattach` | `vilox devices reattach` | `vilox_devices` | device | required | `control.manual` |
-| `device.resetExecution` | — | `vilox_act` | device | required | `control.manual` |
+| `device.resetExecution` | `vilox devices reset-execution` | `vilox_act` | device | required | `control.manual` |
 | `device.route.close` | `vilox devices route close` | `vilox_devices` | device | required | `device.manage` |
 | `device.route.create` | `vilox devices route create` | `vilox_devices` | device | required | `device.manage` |
 | `device.route.get` | `vilox devices route get` | `vilox_devices` | device | required | `device.manage` |

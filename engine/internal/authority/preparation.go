@@ -436,7 +436,9 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 		}
 	}
 	lock := a.lane(r.DeviceID)
-	lock.Lock()
+	if err := lock.LockContext(ctx); err != nil {
+		return r, err
+	}
 	revision, err := a.Store.Get(ctx, "preparation", id, &r)
 	if err != nil {
 		lock.Unlock()

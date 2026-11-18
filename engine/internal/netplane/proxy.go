@@ -53,6 +53,7 @@ type boundConn struct {
 	sourceTunnelID       string
 	sourceNativeID       string
 	sourceErr            error
+	sourceRetirementErr  error
 	liveInputOwners      map[string]*transparentIngress // mu; actual protocol owners, never inferred from Flow
 	active               atomic.Int64
 	upgraded             atomic.Bool
@@ -154,7 +155,7 @@ func (c *boundConn) Close() error {
 		c.closeErr = err
 		c.sourceCloseConfirmed = err == nil || errors.Is(err, net.ErrClosed)
 		c.mu.Unlock()
-		c.finishSource()
+		c.finishSource(false)
 	})
 	return c.closeErr
 }
