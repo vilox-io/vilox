@@ -55,6 +55,9 @@ func (g *Gateway) requestHTTP(ctx context.Context, c Config, req *http.Request, 
 	for name, value := range c.Headers {
 		req.Header.Set(name, value)
 	}
+	if _, configured := req.Header["User-Agent"]; !configured {
+		req.Header.Set("User-Agent", "Vilox")
+	}
 	if c.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.APIKey)
 	}
