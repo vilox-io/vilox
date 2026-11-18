@@ -3244,8 +3244,8 @@
       }
     },
     "auditRoot": ".checks/lab-closeout",
-    "acceptanceScope": "当前 .25 安装版上，iOS 模拟器一条原 B 站搜索用例 37/37 通过，10 次原生输入已结算，8 项必需资源已关闭。鸿蒙模拟器上一安装包 Lab 录制与 Mock 2 项已通过；Android 预约卡播放器状态仍缺同次可判定的证据。",
-    "wholeProductClaimBoundary": "iOS 原搜索三阶段单项通过；没有再次撞上“响应写入失败先于原请求最终发送完成”的精确时序，不代表该时序的正向回归已证明。此前 HTTP/2 拒绝和实际未送达字节继续保留。三模拟器 Lab 回归、真机、无线及原 B 站 70 项仍需独立接受。",
+    "acceptanceScope": "当前 .25 安装版上，iOS 模拟器原 B 站搜索用例 37/37。Android、iOS、鸿蒙模拟器 Lab 网络组各 8/8、56 项断言通过；三路抓包和夹具路由均已关闭。三端 Lab 核心组在同一版现场回归，Android 预约卡播放器状态仍缺同次可判定的证据。",
+    "wholeProductClaimBoundary": "一条 iOS 原搜索三阶段通过，精确响应写入／请求最终发送竞态未再次触发。三模拟器 Lab 网络组已验收，但不代替三模拟器核心组、真机、无线和原 B 站 70 项验收。原来的缺失字节和拒绝证据保留。",
     "latestInstalledCandidate": {
       "runtimeId": "runtime_dbcf8d850ab48e693af454a0331c9a89",
       "pid": 60118,
@@ -16079,6 +16079,100 @@
         "checkpointSourceDiagnostics": [],
         "runtimeReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-response-failure-final-send-build/targeted-runtime-review.json",
         "boundary": "原用例 37/37 和全部六处发布可核查；精确竞态本轮未触发。"
+      },
+      "simulatorCurrentLabNetworkGroup": {
+        "installedBuild": "7653183525d447258fa8dd017b177d14",
+        "passedCases": 24,
+        "passedChecks": 168,
+        "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-response-failure-final-send-build/simulator-final-lab-batches.json",
+        "targets": {
+          "network8-android": {
+            "runId": "run_f158876e5488d06891c705d1f05dc5fd",
+            "lifecycle": "finished",
+            "sealedAt": "2026-11-18T01:35:39.119959Z",
+            "observedAttempts": 8,
+            "fixtureReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-harmony-targeted/final-send-lab-network8-android.json",
+            "selectedCases": 8,
+            "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-harmony-targeted/final-send-lab-network8-android-report.json",
+            "verdict": "pass",
+            "checks": {
+              "pass": 56
+            },
+            "nativeSettlements": {
+              "settled_ok": 156
+            },
+            "requiredClosures": {
+              "closed": 254
+            },
+            "evidenceIssues": 0,
+            "routes": [
+              {
+                "routeId": "lab-route-82983e5469604ad8a9c0f287819c9037",
+                "actual": "closed"
+              }
+            ],
+            "captureClosed": true
+          },
+          "network8-harmony": {
+            "runId": "run_36cf16cb482e95aae987690c5dd2c8f8",
+            "lifecycle": "finished",
+            "sealedAt": "2026-11-18T01:38:10.112386Z",
+            "observedAttempts": 8,
+            "fixtureReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-harmony-targeted/final-send-lab-network8-harmony.json",
+            "selectedCases": 8,
+            "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-harmony-targeted/final-send-lab-network8-harmony-report.json",
+            "verdict": "pass",
+            "checks": {
+              "pass": 56
+            },
+            "nativeSettlements": {
+              "settled_ok": 156
+            },
+            "requiredClosures": {
+              "closed": 246
+            },
+            "evidenceIssues": 0,
+            "routes": [
+              {
+                "routeId": "lab-route-e141cb2672544309a6ad75ab15e7a74a",
+                "actual": "closed"
+              }
+            ],
+            "captureClosed": true
+          },
+          "network8-ios-prepared": {
+            "runId": "run_a5e913dc87481c4433a95f74224b38c6",
+            "lifecycle": "finished",
+            "sealedAt": "2026-11-18T01:40:04.916711Z",
+            "observedAttempts": 8,
+            "fixtureReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-harmony-targeted/final-send-lab-network8-ios-prepared.json",
+            "selectedCases": 8,
+            "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/G57-harmony-targeted/final-send-lab-network8-ios-prepared-report.json",
+            "verdict": "pass",
+            "checks": {
+              "pass": 56
+            },
+            "nativeSettlements": {
+              "settled_ok": 156
+            },
+            "requiredClosures": {
+              "closed": 246
+            },
+            "evidenceIssues": 0,
+            "routes": [
+              {
+                "routeId": "lab-route-8012f5b836b7412c9b31861f876f2a54",
+                "actual": "closed"
+              },
+              {
+                "routeId": "lab-route-bc79e6c4427d432fa7a76ebd42ab7ee6",
+                "actual": "closed"
+              }
+            ],
+            "captureClosed": true
+          }
+        },
+        "boundary": "三模拟器并行捕获和 Lab 网络、TLS、Mock 原用例证据；仅限本批准范围。"
       }
     },
     "latestPreparedReplacement": {
