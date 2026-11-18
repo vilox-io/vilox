@@ -44,7 +44,21 @@ type http2Retirement struct {
 	upgrade                     *http2UpgradeRequestFacts
 }
 
-type http2RetirementStream struct{ requestEnd, responseEnd bool }
+type http2RetirementStream struct {
+	requestEnd, responseEnd bool
+	peerReset, localReset   *http2RequestReset
+}
+
+const http2UnfinishedRequestReset = "stream_reset_request_unconfirmed"
+
+// A reset ends a stream, not its request body. The client offset identifies
+// the original RST_STREAM frame; a server reset is observed on the writer.
+type http2RequestReset struct {
+	StreamID  uint32 `json:"streamId"`
+	Code      uint32 `json:"code"`
+	Direction string `json:"direction"`
+	ClientEnd int64  `json:"clientEnd"`
+}
 
 // This receipt describes only the original client request prefix consumed at
 // the HTTP/2 reader boundary. It does not assert transport/response completion;
@@ -68,6 +82,7 @@ type http2RequestPrefixFacts struct {
 	ProtocolError             bool                      `json:"protocolError"`
 	ProtocolErrors            map[string]int            `json:"protocolErrors"`
 	RequestProtocolErrors     map[string]int            `json:"requestProtocolErrors"`
+	RequestResets             []http2RequestReset       `json:"requestResets"`
 	ResponseProtocolErrors    map[string]int            `json:"responseProtocolErrors"`
 	// The IO owner fills this only after joining its reads, writes and close
 	// handoff. Nil is not proof that the framing failure was the only error.
@@ -250,15 +265,27 @@ func (h *http2Retirement) frame(f *http2RetirementFrames, incoming bool) {
 			h.cutoff = binary.BigEndian.Uint32(f.prefix[:4]) & 0x7fffffff
 		}
 	case http2.FrameRSTStream:
-		// A reset never completes a response. Only a known stream whose
-		// request already carried END_STREAM can retain its request proof.
 		stream, exists := h.streams[id]
 		length := uint32(f.header[0])<<16 | uint32(f.header[1])<<8 | uint32(f.header[2])
-		if id != 0 && id%2 == 1 && length == 4 && exists && stream.requestEnd {
-			h.frameError(false, "stream_reset_after_request_end")
-		} else {
-			h.frameError(true, "stream_reset_request_unconfirmed")
+		if id == 0 || id%2 == 0 || length != 4 || !exists {
+			h.frameError(true, "stream_reset_unknown_or_malformed")
+			return
 		}
+		if stream.requestEnd {
+			h.frameError(false, "stream_reset_after_request_end")
+			return
+		}
+		// Preserve the transport failure. Only recording's matcher may
+		// exclude a proved original admission, never general retirement.
+		h.frameError(true, http2UnfinishedRequestReset)
+		reset := http2RequestReset{StreamID: id, Code: binary.BigEndian.Uint32(f.prefix[:4]), Direction: "server"}
+		if incoming {
+			reset.Direction, reset.ClientEnd = "client", h.incomingBytes
+			stream.peerReset = &reset
+		} else {
+			stream.localReset = &reset
+		}
+		h.streams[id] = stream
 	case http2.FramePushPromise:
 		// Push needs separate admission accounting. Its direction alone does
 		// not establish a complete original client request inventory.
@@ -396,6 +423,12 @@ func (h *http2Retirement) terminal() (bool, map[string]any, error) {
 		requestPrefix.UpgradeRequest = &upgrade
 	}
 	for id, stream := range h.streams {
+		if stream.peerReset != nil {
+			requestPrefix.RequestResets = append(requestPrefix.RequestResets, *stream.peerReset)
+		}
+		if stream.localReset != nil {
+			requestPrefix.RequestResets = append(requestPrefix.RequestResets, *stream.localReset)
+		}
 		if !stream.requestEnd {
 			requestPrefix.UnfinishedRequestStreams++
 		}
@@ -407,6 +440,10 @@ func (h *http2Retirement) terminal() (bool, map[string]any, error) {
 	}
 	sort.Slice(requestPrefix.UnfinishedStreams, func(i, j int) bool {
 		return requestPrefix.UnfinishedStreams[i].StreamID < requestPrefix.UnfinishedStreams[j].StreamID
+	})
+	sort.Slice(requestPrefix.RequestResets, func(i, j int) bool {
+		a, b := requestPrefix.RequestResets[i], requestPrefix.RequestResets[j]
+		return a.StreamID < b.StreamID || a.StreamID == b.StreamID && a.Direction < b.Direction
 	})
 	if h.admittedRequests-h.completedRequests != int64(requestPrefix.UnfinishedRequestStreams) || h.upgrade != nil && !h.upgrade.HandlerAdmitted {
 		requestPrefix.StreamFactsComplete, requestPrefix.ProtocolError = false, true

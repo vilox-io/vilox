@@ -173,6 +173,7 @@ func recordingRetiredProtocolMatches(cut inputCheckpointCut, live liveInputCheck
 		// request frames and admissions, including each request's END_STREAM.
 		return before.Pending == nil && before.Client == after.Client && before.ServerAckBytes == after.ServerAckBytes &&
 			before.Frames.IncomingFrames == after.Frames.IncomingFrames && before.ParsedSHA256 == after.ParsedSHA256 &&
+			slices.Equal(before.Frames.RequestResets, after.Frames.RequestResets) &&
 			before.AcknowledgedSHA256 == after.AcknowledgedSHA256 && slices.Equal(before.Streams, after.Streams) &&
 			(before.PlaintextReadTicket == 0 || before.PlaintextReadTicket == retired.Read.Ticket)
 	}

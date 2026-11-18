@@ -21,6 +21,60 @@ import (
 
 const http2LivePrefixContract = "go_http2_live_request_prefix_v2"
 
+// A recording can inspect exact resets of admitted streams. No other request
+// protocol error can be qualified by a matcher, and the transport verdict
+// still retains all of these errors.
+func recordingHTTP2ResetInventory(f http2RequestPrefixFacts, acknowledged int64) bool {
+	if len(f.RequestProtocolErrors) == 0 {
+		return len(f.RequestResets) == 0
+	}
+	if len(f.RequestProtocolErrors) != 1 || len(f.RequestResets) == 0 || f.RequestProtocolErrors[http2UnfinishedRequestReset] != len(f.RequestResets) {
+		return false
+	}
+	unfinished := map[uint32]bool{}
+	for _, stream := range f.UnfinishedStreams {
+		unfinished[stream.StreamID] = !stream.RequestEndStream
+	}
+	seen := map[[2]uint32]bool{}
+	for _, reset := range f.RequestResets {
+		if reset.StreamID == 0 || reset.StreamID%2 == 0 || !unfinished[reset.StreamID] {
+			return false
+		}
+		key := [2]uint32{reset.StreamID, 0}
+		switch reset.Direction {
+		case "client":
+			key[1] = 1
+			if reset.ClientEnd < int64(len(http2.ClientPreface)+13) || reset.ClientEnd > acknowledged {
+				return false
+			}
+		case "server":
+			if reset.ClientEnd != 0 {
+				return false
+			}
+		default:
+			return false
+		}
+		if seen[key] {
+			return false
+		}
+		seen[key] = true
+	}
+	return true
+}
+
+func http2PeerResetsMatch(f http2RequestPrefixFacts, parsed map[uint32]http2RequestReset) bool {
+	count := 0
+	for _, reset := range f.RequestResets {
+		if reset.Direction == "client" {
+			if parsed[reset.StreamID] != reset {
+				return false
+			}
+			count++
+		}
+	}
+	return count == len(parsed)
+}
+
 type http2LiveRequestStream struct {
 	HeadersStartOffset int64                         `json:"headersStartOffset"`
 	HeadersReadTicket  uint64                        `json:"headersReadTicket"`
@@ -197,60 +251,6 @@ func (c *retiringTunnelHTTPConn) http2RequestContext(r *http.Request, info h2ser
 	return r.Context()
 }
 
-// Use the upstream Framer and HPACK decoder on the retained finite original
-// prefix. This is an independent frame/stream inventory, not an HTTP parser or
-// a guessed association from request metadata. The validated server hook is
-// the authority relating an actual Request/ticket to that exact wire stream.
-func parseHTTP2FiniteStreams(raw []byte) (map[uint32]bool, error) {
-	if len(raw) < len(http2.ClientPreface) || string(raw[:len(http2.ClientPreface)]) != http2.ClientPreface {
-		return nil, errors.New("HTTP2_LIVE_PREFACE_INCOMPLETE")
-	}
-	source := bytes.NewReader(raw[len(http2.ClientPreface):])
-	framer := http2.NewFramer(nil, source)
-	framer.ReadMetaHeaders = hpack.NewDecoder(4096, nil)
-	streams := map[uint32]bool{}
-	var highest uint32
-	for source.Len() > 0 {
-		f, err := framer.ReadFrame()
-		if err != nil {
-			return nil, err
-		}
-		switch f := f.(type) {
-		case *http2.MetaHeadersFrame:
-			if f.Truncated || f.StreamID == 0 || f.StreamID%2 == 0 {
-				return nil, errors.New("HTTP2_LIVE_HEADERS_INCOMPLETE")
-			}
-			ended, exists := streams[f.StreamID]
-			if !exists {
-				if f.StreamID <= highest || f.PseudoValue("method") == "" {
-					return nil, errors.New("HTTP2_LIVE_STREAM_ORDER_UNCONFIRMED")
-				}
-				highest = f.StreamID
-			} else if ended || len(f.PseudoFields()) != 0 || !f.StreamEnded() {
-				return nil, errors.New("HTTP2_LIVE_TRAILER_INCOMPLETE")
-			}
-			streams[f.StreamID] = f.StreamEnded()
-		case *http2.DataFrame:
-			ended, exists := streams[f.StreamID]
-			if !exists || ended {
-				return nil, errors.New("HTTP2_LIVE_BODY_UNCONFIRMED")
-			}
-			if f.StreamEnded() {
-				streams[f.StreamID] = true
-			}
-		case *http2.RSTStreamFrame:
-			if !streams[f.StreamID] {
-				return nil, errors.New("HTTP2_LIVE_REQUEST_RESET")
-			}
-		case *http2.PushPromiseFrame:
-			return nil, errors.New("HTTP2_LIVE_PUSH_UNCONFIRMED")
-		}
-	}
-	// A complete frame boundary need not end the request body. Keep that
-	// original stream active; only a real END_STREAM can change its end flag.
-	return streams, nil
-}
-
 // Both summaries are over stream identity and request END_STREAM only. Request
 // metadata SHA belongs to the real server hook; it is never used to pair streams.
 func http2StreamInventorySHA(streams []http2LiveRequestStream) string {
@@ -322,7 +322,7 @@ func (c *retiringTunnelHTTPConn) checkpointHTTP2Admissions(cut inputCheckpointCu
 	if h.upgrade != nil {
 		return nil, nil, nil, c.http2CheckpointRejection(cut, "OWNER", "upgrade_has_independent_contract", h, tlsAck)
 	}
-	if len(h.requestErrors) != 0 || h.requestAccountingIncomplete || c.result.applicationReadBytes != h.incomingBytes || c.result.protocolReadBytes != h.incomingBytes {
+	if !recordingHTTP2ResetInventory(frames, h.serverAckBytes) || h.requestAccountingIncomplete || c.result.applicationReadBytes != h.incomingBytes || c.result.protocolReadBytes != h.incomingBytes {
 		return nil, nil, nil, c.http2CheckpointRejection(cut, "FRAME", "acknowledged_frame_frontier", h, tlsAck)
 	}
 	if len(live.tickets) != len(live.streams) {
@@ -344,7 +344,7 @@ func (c *retiringTunnelHTTPConn) checkpointHTTP2Admissions(cut inputCheckpointCu
 		}
 		facts.PlaintextReadTicket = c.activeParserRead
 	}
-	pending, parsed, origins, err := parseHTTP2FrozenPrefix(facts.Retained, facts.ServerAckBytes, facts.FramerReadBytes)
+	pending, parsed, origins, resets, err := parseHTTP2FrozenPrefix(facts.Retained, facts.ServerAckBytes, facts.FramerReadBytes)
 	facts.Pending = pending
 	for _, claim := range live.claims {
 		if h.serverAckBytes >= claim.Pending.EndOffset {
@@ -362,6 +362,9 @@ func (c *retiringTunnelHTTPConn) checkpointHTTP2Admissions(cut inputCheckpointCu
 			reason = err.Error()
 		}
 		return nil, nil, nil, c.http2CheckpointRejection(cut, "FRAME", reason, h, tlsAck)
+	}
+	if !http2PeerResetsMatch(frames, resets) {
+		return nil, nil, nil, c.http2CheckpointRejection(cut, "FRAME", "original_reset_inventory", h, tlsAck)
 	}
 	if len(parsed) != len(facts.Streams) {
 		return nil, nil, nil, c.http2CheckpointRejection(cut, "TICKET", "parsed_stream_inventory", h, tlsAck)
@@ -428,7 +431,7 @@ func sameHTTP2RequestFrontier(a, b http2LiveRequestPrefixFacts) bool {
 	af, bf := a.Frames, b.Frames
 	a.Frames = http2RequestPrefixFacts{}
 	b.Frames = http2RequestPrefixFacts{}
-	return reflect.DeepEqual(a, b) && af.ClientBytes == bf.ClientBytes && af.ClientSHA256 == bf.ClientSHA256 && af.ClientFrameBoundary == bf.ClientFrameBoundary && af.LastFrameAcknowledged == bf.LastFrameAcknowledged && af.AdmittedRequestStreams == bf.AdmittedRequestStreams && af.CompletedRequestStreams == bf.CompletedRequestStreams && af.UnfinishedRequestStreams == bf.UnfinishedRequestStreams && reflect.DeepEqual(af.RequestProtocolErrors, bf.RequestProtocolErrors)
+	return reflect.DeepEqual(a, b) && af.ClientBytes == bf.ClientBytes && af.ClientSHA256 == bf.ClientSHA256 && af.ClientFrameBoundary == bf.ClientFrameBoundary && af.LastFrameAcknowledged == bf.LastFrameAcknowledged && af.AdmittedRequestStreams == bf.AdmittedRequestStreams && af.CompletedRequestStreams == bf.CompletedRequestStreams && af.UnfinishedRequestStreams == bf.UnfinishedRequestStreams && reflect.DeepEqual(af.RequestProtocolErrors, bf.RequestProtocolErrors) && reflect.DeepEqual(af.RequestResets, bf.RequestResets)
 }
 
 func verifyHTTP2LivePrefix(cut inputCheckpointCut, live liveInputCheckpointFacts) bool {
@@ -454,7 +457,7 @@ func verifyHTTP2RequestInventory(domain string, client inputCheckpointPrefix, f 
 	if len(streams) != len(admissions) {
 		return false
 	}
-	if f.Producer != "go_http2_client_request_prefix_v2" || f.ClientBytes != client.Bytes || f.ClientSHA256 != client.SHA256 || f.ClientPrefaceBytes != len(http2.ClientPreface) || f.IncomingFrames == 0 || !f.ClientFrameBoundary || !f.LastFrameAcknowledged || !f.StreamFactsComplete || len(f.RequestProtocolErrors) != 0 || f.UpgradeRequest != nil || f.AdmittedRequestStreams != int64(len(streams)) {
+	if f.Producer != "go_http2_client_request_prefix_v2" || f.ClientBytes != client.Bytes || f.ClientSHA256 != client.SHA256 || f.ClientPrefaceBytes != len(http2.ClientPreface) || f.IncomingFrames == 0 || !f.ClientFrameBoundary || !f.LastFrameAcknowledged || !f.StreamFactsComplete || !recordingHTTP2ResetInventory(f, client.Bytes) || f.UpgradeRequest != nil || f.AdmittedRequestStreams != int64(len(streams)) {
 		return false
 	}
 	seen := map[string]bool{}
@@ -522,7 +525,7 @@ func (c *retiringTunnelHTTPConn) retiredHTTP2Prefix() (*http2RetiredRequestPrefi
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	live := h.live
-	if live == nil || live.failure != "" || h.upgrade != nil || c.http1 != nil || c.http2Replay != nil || c.http2Gate != nil || h.requestAccountingIncomplete || len(h.requestErrors) != 0 || h.incomingBytes != int64(live.prefix.Len()) || h.incomingBytes != c.result.protocolReadBytes || h.incomingBytes != c.result.applicationReadBytes {
+	if live == nil || live.failure != "" || h.upgrade != nil || c.http1 != nil || c.http2Replay != nil || c.http2Gate != nil || h.requestAccountingIncomplete || !recordingHTTP2ResetInventory(frames, h.serverAckBytes) || h.incomingBytes != int64(live.prefix.Len()) || h.incomingBytes != c.result.protocolReadBytes || h.incomingBytes != c.result.applicationReadBytes {
 		return nil, nil
 	}
 	p := &http2RetiredRequestPrefixFacts{ServerAckBytes: h.serverAckBytes, Contract: "go_http2_retired_request_prefix_v2", DomainID: c.inputDomainID, Client: checkpointPrefix(h.incomingBytes, h.incomingDigest), Frames: frames, RetainedComplete: true, Streams: append([]http2LiveRequestStream{}, live.streams...)}
@@ -542,15 +545,15 @@ func (c *retiringTunnelHTTPConn) retiredHTTP2Prefix() (*http2RetiredRequestPrefi
 	if h.incoming.preface != 0 || h.incoming.used != 0 || h.incoming.left != 0 || h.incoming.continuation != 0 || h.pending || !h.readAck || len(live.streams) != len(live.tickets) {
 		return nil, nil
 	}
-	parsed, err := parseHTTP2FiniteStreams(live.prefix.Bytes())
-	if err != nil || len(parsed) != len(p.Streams) {
+	pending, parsed, origins, resets, err := parseHTTP2FrozenPrefix(live.prefix.Bytes(), h.serverAckBytes, h.framerReadBytes)
+	if err != nil || pending != nil || !http2PeerResetsMatch(frames, resets) || len(parsed) != len(p.Streams) {
 		return nil, nil
 	}
 	admissions := make([]store.NetworkRequestAdmission, 0, len(p.Streams))
 	for i := range p.Streams {
 		s := &p.Streams[i]
 		ended, ok := parsed[s.StreamID]
-		if !ok || s.Admission != live.tickets[i].facts() {
+		if !ok || s.HeadersStartOffset != origins[s.StreamID] || s.Admission != live.tickets[i].facts() {
 			return nil, nil
 		}
 		if active, present := h.streams[s.StreamID]; present && active.requestEnd != ended || !present && !ended {
@@ -577,7 +580,7 @@ func verifyHTTP2RetiredPrefix(p *http2RetiredRequestPrefixFacts, admissions []st
 	}
 	if p.PrefaceUnstarted {
 		f := p.Frames
-		return p.Client == (inputCheckpointPrefix{Bytes: 0, SHA256: hex.EncodeToString(sha256.New().Sum(nil))}) && f.Producer == "go_http2_client_request_prefix_v2" && f.ClientBytes == 0 && f.ClientSHA256 == p.Client.SHA256 && f.ClientPrefaceBytes == 0 && f.IncomingFrames == 0 && f.AdmittedRequestStreams == 0 && f.CompletedRequestStreams == 0 && f.UnfinishedRequestStreams == 0 && f.UnfinishedResponseStreams == 0 && f.LastAdmittedStreamID == 0 && f.StreamFactsComplete && len(f.RequestProtocolErrors) == 0 && f.UpgradeRequest == nil && len(f.UnfinishedStreams) == 0 && len(p.Streams) == 0 && len(admissions) == 0
+		return p.Client == (inputCheckpointPrefix{Bytes: 0, SHA256: hex.EncodeToString(sha256.New().Sum(nil))}) && f.Producer == "go_http2_client_request_prefix_v2" && f.ClientBytes == 0 && f.ClientSHA256 == p.Client.SHA256 && f.ClientPrefaceBytes == 0 && f.IncomingFrames == 0 && f.AdmittedRequestStreams == 0 && f.CompletedRequestStreams == 0 && f.UnfinishedRequestStreams == 0 && f.UnfinishedResponseStreams == 0 && f.LastAdmittedStreamID == 0 && f.StreamFactsComplete && len(f.RequestProtocolErrors) == 0 && len(f.RequestResets) == 0 && f.UpgradeRequest == nil && len(f.UnfinishedStreams) == 0 && len(p.Streams) == 0 && len(admissions) == 0
 	}
 	if p.Client.Bytes <= int64(len(http2.ClientPreface)) || !validLowerSHA256(p.Client.SHA256) {
 		return false
@@ -620,15 +623,16 @@ type http2PendingPrefix struct {
 
 // The independent parser receives only retained bytes and the same HPACK
 // implementation as the server. The finite reader cannot fetch a future tail.
-func parseHTTP2FrozenPrefix(raw []byte, served, framed int64) (*http2PendingPrefix, map[uint32]bool, map[uint32]int64, error) {
+func parseHTTP2FrozenPrefix(raw []byte, served, framed int64) (*http2PendingPrefix, map[uint32]bool, map[uint32]int64, map[uint32]http2RequestReset, error) {
 	streams, origins := map[uint32]bool{}, map[uint32]int64{}
+	resets := map[uint32]http2RequestReset{}
 	if served < 0 || framed < served || framed > int64(len(raw)) {
-		return nil, nil, nil, errors.New("HTTP2_PREFIX_ACK_RANGE")
+		return nil, nil, nil, nil, errors.New("HTTP2_PREFIX_ACK_RANGE")
 	}
 	preface := []byte(http2.ClientPreface)
 	n := min(len(raw), len(preface))
 	if !bytes.Equal(raw[:n], preface[:n]) {
-		return nil, nil, nil, errors.New("HTTP2_LIVE_PREFACE_INCOMPLETE")
+		return nil, nil, nil, nil, errors.New("HTTP2_LIVE_PREFACE_INCOMPLETE")
 	}
 	var pending *http2PendingPrefix
 	if served != int64(len(raw)) {
@@ -668,9 +672,9 @@ func parseHTTP2FrozenPrefix(raw []byte, served, framed int64) (*http2PendingPref
 	}
 	if len(raw) < len(preface) {
 		if served != 0 || framed != 0 {
-			return nil, nil, nil, errors.New("HTTP2_PREFACE_ACK_RANGE")
+			return nil, nil, nil, nil, errors.New("HTTP2_PREFACE_ACK_RANGE")
 		}
-		return pending, streams, origins, nil
+		return pending, streams, origins, resets, nil
 	}
 	source := &http2FiniteReader{raw: raw[len(preface):]}
 	fr := h2server.NewFramer(nil, source)
@@ -682,7 +686,7 @@ func parseHTTP2FrozenPrefix(raw []byte, served, framed int64) (*http2PendingPref
 		frame, err := fr.ReadFrame()
 		if err != nil {
 			if !errors.Is(err, errHTTP2FinitePrefixBoundary) {
-				return nil, nil, nil, errors.New("HTTP2_FINITE_ORIGINAL_FRAMER_REJECTED")
+				return nil, nil, nil, nil, errors.New("HTTP2_FINITE_ORIGINAL_FRAMER_REJECTED")
 			}
 			break
 		}
@@ -697,39 +701,43 @@ func parseHTTP2FrozenPrefix(raw []byte, served, framed int64) (*http2PendingPref
 		switch f := frame.(type) {
 		case *h2server.MetaHeadersFrame:
 			if f.Truncated || f.StreamID == 0 || f.StreamID%2 == 0 {
-				return nil, nil, nil, errors.New("HTTP2_LIVE_HEADERS_INCOMPLETE")
+				return nil, nil, nil, nil, errors.New("HTTP2_LIVE_HEADERS_INCOMPLETE")
 			}
 			ended, exists := streams[f.StreamID]
 			if !exists {
 				if f.StreamID <= highest || f.PseudoValue("method") == "" {
-					return nil, nil, nil, errors.New("HTTP2_LIVE_STREAM_ORDER_UNCONFIRMED")
+					return nil, nil, nil, nil, errors.New("HTTP2_LIVE_STREAM_ORDER_UNCONFIRMED")
 				}
 				highest = f.StreamID
 				origins[f.StreamID] = int64(len(preface)) + f.StartOffset
-			} else if ended || len(f.PseudoFields()) != 0 || !f.StreamEnded() {
-				return nil, nil, nil, errors.New("HTTP2_LIVE_TRAILER_INCOMPLETE")
+			} else if ended || resets[f.StreamID].StreamID != 0 || len(f.PseudoFields()) != 0 || !f.StreamEnded() {
+				return nil, nil, nil, nil, errors.New("HTTP2_LIVE_TRAILER_INCOMPLETE")
 			}
 			streams[f.StreamID] = f.StreamEnded()
 		case *h2server.DataFrame:
 			ended, exists := streams[f.StreamID]
-			if !exists || ended {
-				return nil, nil, nil, errors.New("HTTP2_LIVE_BODY_UNCONFIRMED")
+			if !exists || ended || resets[f.StreamID].StreamID != 0 {
+				return nil, nil, nil, nil, errors.New("HTTP2_LIVE_BODY_UNCONFIRMED")
 			}
 			if f.StreamEnded() {
 				streams[f.StreamID] = true
 			}
 		case *h2server.RSTStreamFrame:
-			if !streams[f.StreamID] {
-				return nil, nil, nil, errors.New("HTTP2_LIVE_REQUEST_RESET")
+			ended, exists := streams[f.StreamID]
+			if !exists || resets[f.StreamID].StreamID != 0 {
+				return nil, nil, nil, nil, errors.New("HTTP2_LIVE_REQUEST_RESET")
+			}
+			if !ended {
+				resets[f.StreamID] = http2RequestReset{StreamID: f.StreamID, Code: uint32(f.ErrCode), Direction: "client", ClientEnd: end}
 			}
 		case *h2server.PushPromiseFrame:
-			return nil, nil, nil, errors.New("HTTP2_LIVE_PUSH_UNCONFIRMED")
+			return nil, nil, nil, nil, errors.New("HTTP2_LIVE_PUSH_UNCONFIRMED")
 		}
 	}
 	if served != lastServed || framed != lastFramed {
-		return nil, nil, nil, errors.New("HTTP2_ORIGINAL_ACK_NOT_SEMANTIC_BOUNDARY")
+		return nil, nil, nil, nil, errors.New("HTTP2_ORIGINAL_ACK_NOT_SEMANTIC_BOUNDARY")
 	}
-	return pending, streams, origins, nil
+	return pending, streams, origins, resets, nil
 }
 
 func verifyHTTP2FrozenInventory(h *http2LiveRequestPrefixFacts, admissions []store.NetworkRequestAdmission) bool {
@@ -740,11 +748,11 @@ func verifyHTTP2FrozenInventory(h *http2LiveRequestPrefixFacts, admissions []sto
 		return false
 	}
 	sum := sha256.Sum256(h.Retained)
-	if h.Client.SHA256 != hex.EncodeToString(sum[:]) || h.Frames.ClientBytes != h.Client.Bytes || h.Frames.ClientSHA256 != h.Client.SHA256 || len(h.Frames.RequestProtocolErrors) != 0 || !h.Frames.StreamFactsComplete || h.Frames.UpgradeRequest != nil {
+	if h.Client.SHA256 != hex.EncodeToString(sum[:]) || h.Frames.ClientBytes != h.Client.Bytes || h.Frames.ClientSHA256 != h.Client.SHA256 || !recordingHTTP2ResetInventory(h.Frames, h.ServerAckBytes) || !h.Frames.StreamFactsComplete || h.Frames.UpgradeRequest != nil {
 		return false
 	}
-	pending, parsed, origins, err := parseHTTP2FrozenPrefix(h.Retained, h.ServerAckBytes, h.FramerReadBytes)
-	if err != nil || !reflect.DeepEqual(pending, h.Pending) || len(parsed) != len(h.Streams) || len(admissions) != len(h.Streams) {
+	pending, parsed, origins, resets, err := parseHTTP2FrozenPrefix(h.Retained, h.ServerAckBytes, h.FramerReadBytes)
+	if err != nil || !http2PeerResetsMatch(h.Frames, resets) || !reflect.DeepEqual(pending, h.Pending) || len(parsed) != len(h.Streams) || len(admissions) != len(h.Streams) {
 		return false
 	}
 	var previous uint32
@@ -781,7 +789,7 @@ func verifyHTTP2AdmissionResolution(proof http2AdmissionResolution, admission st
 	if proof.Client.SHA256 != hex.EncodeToString(sum[:]) {
 		return false
 	}
-	pending, streams, origins, err := parseHTTP2FrozenPrefix(proof.Retained, proof.Client.Bytes, proof.Client.Bytes)
+	pending, streams, origins, _, err := parseHTTP2FrozenPrefix(proof.Retained, proof.Client.Bytes, proof.Client.Bytes)
 	_, exists := streams[proof.StreamID]
 	return err == nil && pending == nil && exists && origins[proof.StreamID] == admission.HeadersStartOffset
 }

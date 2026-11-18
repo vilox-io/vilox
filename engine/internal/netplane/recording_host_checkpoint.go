@@ -900,6 +900,9 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	if err != nil {
 		return result, true, err
 	}
+	if err = n.verifyRecordingResetExclusions(holdCtx, workspace, recording, prefix); err != nil {
+		return result, true, err
+	}
 	// The completed prefix owns typed facts and immutable evidence references,
 	// never the decoded journal pages. Free that phase's scratch before output
 	// allocation. The full release proof reads its original pages after resume.
