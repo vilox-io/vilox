@@ -565,20 +565,16 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 		return
 	}
 	defer c.leaveRequest()
-	select {
-	case <-binding.Ready:
-	case <-r.Context().Done():
-		failAdmission(r.Context().Err())
-		return
-	case <-binding.ctx.Done():
-		failAdmission(binding.ctx.Err())
-		http.Error(w, "binding sealed", 503)
-		return
-	}
+	// acquireRequestBinding already selected a ready binding and acquired its
+	// lease. Selecting again could drop an admitted request when both Ready
+	// and the peer's EOF cancellation are ready.
 	ctx, cancel := context.WithCancel(binding.ctx)
 	defer cancel()
 	stop := context.AfterFunc(r.Context(), cancel)
 	defer stop()
+	if r.Context().Err() != nil {
+		cancel() // AfterFunc may not have run yet.
+	}
 	rules, releaseRules, err := binding.acquireRules()
 	if err != nil {
 		failAdmission(err)
@@ -645,6 +641,17 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 		capture.requestBody.complete = capture.publishRequestBody
 	}
 	defer capture.persist(w)
+	if ctx.Err() != nil || r.Context().Err() != nil {
+		// The parser admitted these headers under this binding. Publish only
+		// their actual receipt; no upstream I/O, response or Mock allocation.
+		cancel()
+		if err := capture.start(nil); err != nil {
+			capture.publicationFailed(err)
+		}
+		// Returning normally would let net/http send an implicit 200, which
+		// would falsely acknowledge a CONNECT that never reached upstream.
+		panic(http.ErrAbortHandler)
+	}
 	// The handler owns this publisher before any body matcher or transport reads.
 	ensureStream := func() *streamCapture {
 		if capture.stream == nil {
