@@ -3127,6 +3127,17 @@
     "currentSimulatorBehaviorConfirmed": false,
     "physicalDevicesAcceptedThisGoal": false,
     "all70BusinessCellsPassed": false,
+    "installedAuthoringPreflightAcceptance": {
+      "installedBuildId": "41e5f8d7ca3f413b8c566efedc8ba29d",
+      "sourceCommit": "f4877767",
+      "review": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/author-preflight-delivery/final-review.json",
+      "biliNativeCasesCollectedPerPlatform": 3,
+      "labNetworkCasesCollected": 8,
+      "labSimulatorCasesPassed": 3,
+      "requiredChecksPassed": 12,
+      "nativeInputsSettled": 28,
+      "boundary": "已换装 Studio、CLI 和 Engine，保留原 Mac 抓包配置及原真机等待记录。正式 case.collect 拦截两个错误输入，告知缺失文件或用例和 Mock scope 名称，均无定义返回；正确输入收集通过。Android 模拟器实际通过 Lab 抓包和 Mock，iOS 与鸿蒙模拟器通过直连协议用例；三台均完成 App 启动，Android 抓包及三条夹具路由已结束。本轮未执行 B 站业务、真机或全量回归。"
+    },
     "simulatorAutomaticServicePortAcceptance": {
       "installedBuildId": "b6fa86023a494962953b2bfcf4c63389",
       "sourceCommit": "73ea6b90",
