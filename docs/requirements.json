@@ -16802,6 +16802,30 @@
             "boundary": "录制、Mock 命中和真实资料接口零请求通过。首次切换工作区时保留了 B 站执行器范围，run.start 准入拒绝且未派发；关闭该次会话和夹具路由后，按 Lab 范围重新准备才运行。此对照未复现 B 站的 CONNECT 发布缺口，不能作为 B 站验收。"
           },
           "physicalRunParked": true
+        },
+        "requestEOFFollowup": {
+          "commit": "d64f7beb",
+          "buildId": "c40bccf672e84a6db8b964bb6a246ef7",
+          "runtimeId": "runtime_0e81f862f13233b0fc4d405a3ff27e8a",
+          "payloadId": "install_4143b97e46316045de39366b27fd0aef",
+          "scope": "正式停机、安装并启动新 Engine/CLI，沿用 Mac 抓包组件；无真机操作。",
+          "runId": "run_b2e4a4625c8d9b89790b13ee30fd1201",
+          "passedChecks": 13,
+          "settledNativeInputs": 4,
+          "closedRequiredResources": 8,
+          "captureClosed": true,
+          "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/ios-recording-current-runtime-candidate/ios-108-short-eof-regression/sealed-report.json",
+          "boundary": "短标签定向通过。修复已就绪绑定的请求因对端取消而跳过首次抓包发布的竞争；仍保留原归属门槛，收到的头部可入账，已取消请求不转发、不分配 Mock 和不伪造 HTTP 200。本轮未观测同类中断 CONNECT；不能把用例通过本身当作该具体 EOF 分支的运行覆盖。",
+          "remainingTwo": {
+            "runId": "run_ed8ffc643428359367e8948eaff6a8c0",
+            "settledNativeInputs": 9,
+            "closedRequiredResources": 13,
+            "captureClosed": true,
+            "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/ios-recording-request-eof/ios-108-remaining-two/sealed-report.json",
+            "originalLongTag": "23 项通过，1 项视觉失败，1 项视觉未验证。亲自复核本次截图：原始输入未绘长标签；显式黑底派生输入可见省略号，但彩色 Ad 角标挡住标签左端。保留两项原判定，未使用旧图。",
+            "validLongTag": "3 项通过，10 项未运行。开始录制时原生连接状态报 Network.NWError 54，原生回执为 local_cancel，记录 3016 字节发送完成，但同一连接主机只读到 2992 字节，未获完整请求方向证明。保留 NETWORK_RECORDING_RETIRED_INPUT_UNCONFIRMED；没有把发送回调算作主机已收到。",
+            "retirementEvidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/ios-recording-request-eof/ios-108-remaining-two/retired-input-original-facts.json"
+          }
         }
       },
       "harmonySearchEntry": {
