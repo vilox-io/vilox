@@ -1260,6 +1260,9 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 	}
 	receipt.ReleaseState = final.Checkpoint.ReleaseState
 	receipt.HostCommitReceiptSHA256 = final.Checkpoint.HostCommitReceiptSHA256
+	if final.Checkpoint.CheckpointState == "incomplete" {
+		return receipt, errors.New(final.Checkpoint.FailureReason)
+	}
 	if final.Checkpoint.CheckpointState != "producer_ready" || final.Checkpoint.CutEpoch != receipt.CutEpoch || final.Checkpoint.RosterSHA256 != receipt.RosterSHA256 || final.Checkpoint.ProducerReceiptSHA256 != receipt.ProducerReceiptSHA256 {
 		return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_CURRENT_PROOF_CHANGED")
 	}

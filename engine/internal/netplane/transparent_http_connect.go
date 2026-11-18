@@ -234,23 +234,35 @@ func (record *flowCapture) serveTransparentConnect(w http.ResponseWriter) bool {
 	}
 	reader := bufio.NewReader(source)
 	first, err := reader.Peek(1)
+	emptyInput := false
 	if err != nil {
-		return true
+		// A client may close its write side immediately after CONNECT. Only
+		// the original child reader can prove EOF before any tunnel byte and
+		// before local close; the normal HTTP owner then joins its retirement.
+		observed := input.snapshot()
+		emptyInput = errors.Is(err, io.EOF) && observed.ReadEOFBeforeLocalClose && observed.ReadBytes == 0 && observed.ReadError == ""
+		if !emptyInput {
+			return true
+		}
 	}
 	if err = source.SetReadDeadline(time.Time{}); err != nil {
 		return true
 	}
-	if first[0] == 0x16 {
-		child.protocol = "tls"
-	} else if !httpguts.ValidHeaderFieldName(string(first)) {
-		child.protocol = "opaque"
+	if !emptyInput {
+		if first[0] == 0x16 {
+			child.protocol = "tls"
+		} else if !httpguts.ValidHeaderFieldName(string(first)) {
+			child.protocol = "opaque"
+		}
 	}
 	if err = child.event("network.tunnel_opened", "open", ""); err != nil {
 		terminal = "transparent_connect_publication_failed"
 		return true
 	}
 	bufferedSource := &bufferedConn{Conn: source, reader: reader}
-	if child.protocol == "opaque" {
+	if emptyInput {
+		terminal = child.serveHTTPInput(bufferedSource, false)
+	} else if child.protocol == "opaque" {
 		terminal = child.relayOpaque(bufferedSource, transportLayerTCP, nil)
 	} else {
 		var protocolSource net.Conn = bufferedSource
