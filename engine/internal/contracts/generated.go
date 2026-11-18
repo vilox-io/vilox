@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "8f6f3aae61783fe766f61503f6a2ed0e14ce685c60522c78b4d6c3d969366c2b"
+const SchemaHash = "bba1835b27cfabcc99b7fd13d4c30ecbd8333cf578e3e17f29b2a4437d88dcfd"
 const NativeSchemaHash = "0a7a2676a29e77330577be659c9e080ca18500447c85fa88bbdccf57446816b2"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864

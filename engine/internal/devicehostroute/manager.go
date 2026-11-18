@@ -108,14 +108,14 @@ func localAddress(ip net.IP) bool {
 	return false
 }
 
-func addresses(device contracts.Device, request Request) (string, string, string, error) {
+func hostAddress(device contracts.Device, request Request) (string, string, error) {
 	u, err := url.Parse(request.HostOrigin)
 	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
-		return "", "", "", Reject("DEVICE_ROUTE_ORIGIN_INVALID")
+		return "", "", Reject("DEVICE_ROUTE_ORIGIN_INVALID")
 	}
 	ip := net.ParseIP(u.Hostname())
 	if ip == nil || ip.IsUnspecified() || ip.IsMulticast() || !localAddress(ip) {
-		return "", "", "", Reject("DEVICE_ROUTE_EXPLICIT_LOCAL_IP_REQUIRED")
+		return "", "", Reject("DEVICE_ROUTE_EXPLICIT_LOCAL_IP_REQUIRED")
 	}
 	port := u.Port()
 	if port == "" {
@@ -127,16 +127,14 @@ func addresses(device contracts.Device, request Request) (string, string, string
 	}
 	value, err := strconv.Atoi(port)
 	if err != nil || value < 1 || value > 65535 || strconv.Itoa(value) != port {
-		return "", "", "", Reject("DEVICE_ROUTE_PORT_INVALID")
+		return "", "", Reject("DEVICE_ROUTE_PORT_INVALID")
 	}
 	host := net.JoinHostPort(ip.String(), port)
 	if request.Kind == "reverse" && (device.Platform == "android" || device.Platform == "harmony") {
-		if u.Hostname() != "127.0.0.1" || request.DevicePort < 1025 || request.DevicePort > 65535 {
-			return "", "", "", Reject("DEVICE_ROUTE_REVERSE_LOOPBACK_REQUIRED")
+		if u.Hostname() != "127.0.0.1" {
+			return "", "", Reject("DEVICE_ROUTE_REVERSE_LOOPBACK_REQUIRED")
 		}
-		deviceAddress := net.JoinHostPort("127.0.0.1", strconv.FormatInt(request.DevicePort, 10))
-		u.Host = deviceAddress
-		return host, deviceAddress, u.String(), nil
+		return host, u.Scheme, nil
 	}
 	// Direct routes use an actual host interface address. Only the iOS simulator
 	// shares host loopback; Android/Harmony guest loopback is a different host.
@@ -144,9 +142,42 @@ func addresses(device contracts.Device, request Request) (string, string, string
 		device.Platform != "android" && device.Platform != "harmony" && device.Platform != "ios" ||
 		device.Kind != "simulator" && device.Kind != "physical" ||
 		ip.IsLoopback() && (device.Platform != "ios" || device.Kind != "simulator") {
-		return "", "", "", Reject("DEVICE_ROUTE_RUNTIME_ADDRESS_MISMATCH")
+		return "", "", Reject("DEVICE_ROUTE_RUNTIME_ADDRESS_MISMATCH")
 	}
-	return host, host, request.HostOrigin, nil
+	return host, u.Scheme, nil
+}
+
+func deviceLoopback(port int64) string {
+	return net.JoinHostPort("127.0.0.1", strconv.FormatInt(port, 10))
+}
+
+func (m *Manager) planReversePort(ctx context.Context, device contracts.Device, adapter ReverseAdapter, requested int64) (int64, error) {
+	occupied, err := adapter.HostRoutePorts(ctx, device)
+	if err != nil {
+		return 0, err
+	}
+	if requested != 0 {
+		if occupied[int(requested)] {
+			return 0, Reject("DEVICE_ROUTE_PORT_BUSY")
+		}
+		return requested, nil
+	}
+	addresses, err := m.db.ReservedDeviceReverseAddresses(ctx, device.PlatformIdentityRef)
+	if err != nil {
+		return 0, err
+	}
+	reserved := make(map[string]bool, len(addresses))
+	for _, address := range addresses {
+		reserved[address] = true
+	}
+	// Choose before opening a relay or dispatching a platform operation. The
+	// shared route port index still decides admission if another owner races us.
+	for port := int64(49152); port <= 65535; port++ {
+		if !occupied[int(port)] && !reserved[deviceLoopback(port)] {
+			return port, nil
+		}
+	}
+	return 0, Reject("DEVICE_ROUTE_PORT_SPACE_EXHAUSTED")
 }
 
 // The host socket (and HTTPS trust) is checked. This cannot prove a phone has
@@ -272,10 +303,12 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 	if device.DeviceID != request.DeviceID || device.PlatformIdentityRef == "" || device.DebugTarget == "" {
 		return contracts.HostServiceRoute{}, Reject("DEVICE_ROUTE_DEVICE_IDENTITY_REQUIRED")
 	}
-	host, destination, origin, err := addresses(device, request)
+	host, scheme, err := hostAddress(device, request)
 	if err != nil {
 		return contracts.HostServiceRoute{}, err
 	}
+	destination, origin := host, request.HostOrigin
+	devicePort := request.DevicePort
 	adapter := m.adapters[device.Platform]
 	if adapter == nil {
 		return contracts.HostServiceRoute{}, Reject("DEVICE_ROUTE_ADAPTER_UNSUPPORTED")
@@ -288,13 +321,12 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 		if !ok {
 			return contracts.HostServiceRoute{}, Reject("DEVICE_ROUTE_PORT_INVENTORY_UNAVAILABLE")
 		}
-		ports, err := reverse.HostRoutePorts(ctx, device)
+		devicePort, err = m.planReversePort(ctx, device, reverse, devicePort)
 		if err != nil {
 			return contracts.HostServiceRoute{}, err
 		}
-		if ports[int(request.DevicePort)] {
-			return contracts.HostServiceRoute{}, Reject("DEVICE_ROUTE_PORT_BUSY")
-		}
+		destination = deviceLoopback(devicePort)
+		origin = scheme + "://" + destination
 	}
 	// The logical service destination stays immutable. Only the owned reverse
 	// carrier points at this relay; direct routes cannot be interposed here.
@@ -315,7 +347,7 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 			}
 		}
 	}()
-	metadata, err := adapter.PlanHostRoute(ctx, device, carrier, request.DevicePort)
+	metadata, err := adapter.PlanHostRoute(ctx, device, carrier, devicePort)
 	if err != nil {
 		return contracts.HostServiceRoute{}, err
 	}
