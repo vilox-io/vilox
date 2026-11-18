@@ -61,6 +61,7 @@ type preparationOSCloseObservation struct {
 	CommandHostInventory   string                      `json:"commandHostInventory"`
 	CommandRemoteInventory string                      `json:"commandRemoteInventory"`
 	CommandProducersClosed bool                        `json:"commandProducersClosed"`
+	LauncherRetirement     *aaObserverRetirement       `json:"launcherRetirement,omitempty"`
 	ObservedAt             string                      `json:"observedAt"`
 	Error                  string                      `json:"error,omitempty"`
 }
@@ -383,7 +384,7 @@ func (p *Provider) confirmOSCloseCommandProducers(ctx context.Context, intent pr
 	if err != nil {
 		return err
 	}
-	if err = p.confirmNativeCommandsAbsent(ctx, intent.Scope.Device, rows, marker, "HARMONY_OS_CLOSE_REMOTE_COMMAND_STILL_PRESENT"); err != nil {
+	if err = p.confirmNativeCommandsAbsent(ctx, intent.Scope.Device, rows, marker, errors.New("HARMONY_OS_CLOSE_REMOTE_COMMAND_STILL_PRESENT")); err != nil {
 		return err
 	}
 	observation.CommandProducersClosed = true
@@ -493,6 +494,12 @@ func (p *Provider) closePreparedNativeSourceOS(ctx context.Context, r contracts.
 	var source harmonyReplacementSource
 	if observeErr == nil {
 		source, observeErr = p.replacementSource(ctx, intent.Scope)
+		if errors.Is(observeErr, errHarmonyNativeLauncherStillPresent) {
+			observation.LauncherRetirement, observeErr = p.retireOriginalAAObserver(ctx, r, intent, source.Processes)
+			if observeErr == nil {
+				source, observeErr = p.replacementSource(ctx, intent.Scope)
+			}
+		}
 	}
 	if observeErr == nil {
 		observeErr = validateHarmonyReplacementSource(intent.Scope, source, false)
