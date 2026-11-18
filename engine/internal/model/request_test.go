@@ -15,6 +15,34 @@ import (
 	"dev.vilox/engine/internal/contracts"
 )
 
+func TestModelRequestUserAgent(t *testing.T) {
+	g, workspace := setupModel(t)
+	for _, tt := range []struct {
+		name    string
+		headers map[string]string
+		wantUA  string
+	}{
+		{name: "default", wantUA: "Vilox"},
+		{name: "connection override", headers: map[string]string{"user-agent": "CustomClient/1.0"}, wantUA: "CustomClient/1.0"},
+		{name: "explicitly omitted", headers: map[string]string{"User-Agent": ""}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.UserAgent(); got != tt.wantUA {
+					t.Errorf("provider received User-Agent %q; want %q", got, tt.wantUA)
+				}
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			defer server.Close()
+			config := boundaryConfig(workspace, server.URL)
+			config.Headers = tt.headers
+			if _, err := g.postJSON(t.Context(), config, map[string]string{"model": "fixture"}, 1024); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestGenerationHasNoApplicationBudgetsOrBilling(t *testing.T) {
 	g, workspace := setupModel(t)
 	var calls atomic.Int32
