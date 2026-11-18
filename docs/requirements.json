@@ -16908,6 +16908,31 @@
           "boundary": "计时从已授权后的 run.start 开始，包含该次用例网络准备、业务、取证和报告封存，不含首次接入、独立的抓包授权和报告后 network.close。前次未确定样本用例耗时 43.284 秒，业务段 19.360 秒、末步后至封存 15.826 秒；本次通过不能证明偶发收尾故障已消失。旧 Python 同一条用例源码有 9 秒固定等待，但未找到同包、同设备、同 Mock 和断言口径的实测报告。替代 gradation_air 的性能要求为等价日常回归不更慢，此项仍待对照；不以单次通过、历史套件估值或放宽超时充当验收。"
         }
       },
+      "harmonyCapturePreparationRelease": {
+        "sourceCommit": "49453ac0",
+        "buildId": "9a3258307d684b719f69dff81346ba77",
+        "payloadId": "install_a9068761bf3798344d89613a5a27da03",
+        "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-preparation-release/actual-release-acceptance.json",
+        "captureConfigurationPreserved": true,
+        "wrongWorkspaceRejectedBeforeCapture": true,
+        "existingLabOwnerUnchanged": true,
+        "harmonyLab": {
+          "runId": "run_621b40d00307b7e02018db016b761874",
+          "requiredChecksPassed": 4,
+          "capturedHttps200": 3,
+          "profileMockHit": true,
+          "closedFixtureRoutes": 2,
+          "captureClosed": true
+        },
+        "androidOriginalNative96": {
+          "runId": "run_c810900aa755c28bd128bfa48970832b",
+          "requiredChecksPassed": 6,
+          "captureClosed": true,
+          "runToReportSeconds": 20.034,
+          "previousSameDefinitionSeconds": 20.6
+        },
+        "boundary": "正式安装并启动 Studio/Engine，复用 Mac 5000.0.27 扩展及原配置。反例无抓包源、Lab 所有权不变，正例 Lab HTTPS/Mock 和 Android 原定义均封存及关闭。Android 只有一个并发样本，不能宣称加速或达到旧回归速度；鸿蒙 B 站 TLS 与 iOS 原生入口仍未通过，本轮未运行真机或 CMP。"
+      },
       "nativeGradationThreeCards": {
         "android": {
           "runId": "run_4c8275b92ced225f0c7ffc9a15abd977",
