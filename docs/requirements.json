@@ -16890,7 +16890,23 @@
         "sealedCleanupError": "ANDROID_CAPTURE_JOURNAL_UNCONFIRMED",
         "captureClosedAfterAttemptSeal": true,
         "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-post-recovery-20261118/android-native-card96-warm/sealed-report.json",
-        "boundary": "Android AVD 经授权重启，原设备 ID 保留，原网络会话 net_a01bed21c158fab7d0490e3d974571a4 正式关闭后重新接入。现有 B 站包走旧原生搜索，96 卡实际命中 SearchAll Mock 且四项可见断言通过；17:11:50Z 用例密封前原始 capture journal 读取报 NATIVE_TRANSPORT_FAILED（ev_b9911b43e0dcf6501bf9d5ff799b8964），17:11:52Z 同一 Stop 请求回执与最终游标 98 已提交。随后读回网络已结束、抓包已关闭、设备无占用或待结算输入。保留用例密封时的原判定，不计入 CMP 专项。"
+        "boundary": "Android AVD 经授权重启，原设备 ID 保留，原网络会话 net_a01bed21c158fab7d0490e3d974571a4 正式关闭后重新接入。现有 B 站包走旧原生搜索，96 卡实际命中 SearchAll Mock 且四项可见断言通过；17:11:50Z 用例密封前原始 capture journal 读取报 NATIVE_TRANSPORT_FAILED（ev_b9911b43e0dcf6501bf9d5ff799b8964），17:11:52Z 同一 Stop 请求回执与最终游标 98 已提交。随后读回网络已结束、抓包已关闭、设备无占用或待结算输入。保留用例密封时的原判定，不计入 CMP 专项。",
+        "currentHostRerun": {
+          "buildId": "87b49212d7de4dcb801c76e838538d64",
+          "runId": "run_fb2002137ed249b7a7cea1b5ff0282e5",
+          "result": "pass",
+          "passedChecks": 6,
+          "settledNativeInputs": 4,
+          "closedResources": 9,
+          "networkSessionClosed": true,
+          "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-post-recovery-20261118/android-native-card96-current-host/sealed-report.json",
+          "runToReportSeconds": 20.6,
+          "attemptSeconds": 19.77,
+          "attemptPreparationToFirstStepSeconds": 11.431,
+          "bodySeconds": 7.134,
+          "afterLastStepToAttemptSealSeconds": 1.205,
+          "boundary": "计时从已授权后的 run.start 开始，包含该次用例网络准备、业务、取证和报告封存，不含首次接入、独立的抓包授权和报告后 network.close。前次未确定样本用例耗时 43.284 秒，业务段 19.360 秒、末步后至封存 15.826 秒；本次通过不能证明偶发收尾故障已消失。旧 Python 同一条用例源码有 9 秒固定等待，但未找到同包、同设备、同 Mock 和断言口径的实测报告。替代 gradation_air 的性能要求为等价日常回归不更慢，此项仍待对照；不以单次通过、历史套件估值或放宽超时充当验收。"
+        }
       },
       "androidInventoryAndDebugSeparation": {
         "buildId": "87b49212d7de4dcb801c76e838538d64",
