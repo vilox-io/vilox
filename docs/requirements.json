@@ -16788,6 +16788,19 @@
             "captureClosed": true,
             "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/ios-recording-current-runtime-candidate/ios-108-short-wire-regression/sealed-report.json"
           },
+          "iosLabRecordingControl": {
+            "runId": "run_03785f8670563bdef3a704f2a8c07ccf",
+            "testId": "2abba59d59f8a3c291d137f833853294",
+            "scope": "iOS 模拟器，仅 dev.vilox.lab；同一已安装 Engine，新的本机回环 HTTP/TLS 夹具。",
+            "passedChecks": 4,
+            "settledNativeInputs": 14,
+            "closedRequiredResources": 33,
+            "captureClosed": true,
+            "fixtureRoutesClosed": true,
+            "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/ios-recording-lab-scope-ready-20261118-report.json",
+            "preparationReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/ios-recording-lab-scope-ready-20261118.json",
+            "boundary": "录制、Mock 命中和真实资料接口零请求通过。首次切换工作区时保留了 B 站执行器范围，run.start 准入拒绝且未派发；关闭该次会话和夹具路由后，按 Lab 范围重新准备才运行。此对照未复现 B 站的 CONNECT 发布缺口，不能作为 B 站验收。"
+          },
           "physicalRunParked": true
         }
       },
