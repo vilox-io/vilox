@@ -106,7 +106,7 @@ func (p *Provider) closePreparationInstallation(ctx context.Context, r contracts
 // created. BaseDevice's boot is historical, not a fresh carrier observation;
 // inspectInstallationOn verifies current hardware and the original source's
 // root/script/job/receipts before any retirement or material removal.
-func validatePreparationInstallationCarrier(r contracts.PreparationRecord, carrier contracts.Device) error {
+func validatePreparationHardwareCarrier(r contracts.PreparationRecord, carrier contracts.Device) error {
 	expected := r.BaseDevice
 	if expected.DeviceID == "" || expected.PlatformIdentityRef == "" || expected.Kind == "" || carrier.DebugTarget == "" {
 		return errors.New("PREPARATION_CARRIER_IDENTITY_REQUIRED")
@@ -130,7 +130,7 @@ func checkpointedPreparationInstallation(r contracts.PreparationRecord, b instal
 }
 
 func (p *Provider) closePreparationInstallationOn(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device) (string, error) {
-	if err := validatePreparationInstallationCarrier(r, carrier); err != nil {
+	if err := validatePreparationHardwareCarrier(r, carrier); err != nil {
 		return "", err
 	}
 	test := resource.Kind == "harmony_test_installation" || resource.Kind == "harmony_test_install_source"
@@ -167,7 +167,7 @@ func (p *Provider) InspectPreparationInstallation(ctx context.Context, r contrac
 	if resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID {
 		return providers.PreparationResult{}, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 	}
-	if err := validatePreparationInstallationCarrier(r, carrier); err != nil {
+	if err := validatePreparationHardwareCarrier(r, carrier); err != nil {
 		return providers.PreparationResult{}, err
 	}
 	test := resource.Kind == "harmony_test_installation" || resource.Kind == "harmony_test_install_source"
@@ -195,7 +195,7 @@ func (p *Provider) RetirePreparationInstallation(ctx context.Context, r contract
 	if resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID {
 		return providers.PreparationResult{}, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 	}
-	if err := validatePreparationInstallationCarrier(r, carrier); err != nil {
+	if err := validatePreparationHardwareCarrier(r, carrier); err != nil {
 		return providers.PreparationResult{}, err
 	}
 	test := resource.Kind == "harmony_test_installation" || resource.Kind == "harmony_test_install_source"
