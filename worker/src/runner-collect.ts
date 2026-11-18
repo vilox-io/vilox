@@ -503,6 +503,15 @@ async function collectAuthored(
     );
   applyProjectDefaults(frozenConfig, r.tests);
   finalizeRegistrations(frozenConfig);
+  const scopes = frozenConfig.mockScopes as Record<string, unknown> | undefined;
+  for (const test of r.tests) {
+    const scope = test.options.network?.scope;
+    if (scope && (!scopes || !Object.hasOwn(scopes, scope)))
+      throw new CollectionValidationError(
+        "FROZEN_MOCK_SCOPE_MISSING",
+        `test ${JSON.stringify(test.title)}, scope ${JSON.stringify(scope)}`,
+      );
+  }
   const data: Omit<Snapshot, "hash"> = {
     version: VERSION,
     protocolVersion: PROTOCOL_VERSION,
