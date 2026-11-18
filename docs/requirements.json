@@ -16938,7 +16938,22 @@
         "httpDns400Code": "OverseaNotSupported",
         "settledNativeInputs": 3,
         "captureClosed": true,
-        "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/cmp-existing-package-entry/harmony-real-network/report.get.json"
+        "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/cmp-existing-package-entry/harmony-real-network/report.get.json",
+        "currentHostComparison": {
+          "captureRunId": "run_094734bccd4803adb53f7375d200510f",
+          "captureVerdict": "undetermined",
+          "captureClosed": true,
+          "searchAllFlows": 0,
+          "httpDnsEofAfterRequestCount": 15,
+          "httpDnsRegionLimitedCount": 1,
+          "captureReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-post-recovery-20261118/harmony-real-search-harmony-project-post-recovery/sealed-report.json",
+          "flowFacts": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-post-recovery-20261118/harmony-real-search-harmony-project-post-recovery/search-flow-facts.json",
+          "directRunId": "run_fa0fa41bf02da4fcaaae37b19cee7687",
+          "directVerdict": "pass",
+          "directPassedChecks": 4,
+          "directReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-post-recovery-20261118/harmony-search-direct-post-recovery/report.get.json",
+          "boundary": "同一鸿蒙模拟器、现有 App、同一搜索词。两次均有 3 个已结算输入，所有报告资源均关闭。无抓包仅证明搜索 UI 和真实账号结果可见；带抓包的用例仍缺业务请求和结果。HTTPDNS 上游已连接、请求写出后无首字节与另一条 400 地区限制均为实际证据，尚未证明虚拟机与 Mac 的出口差异或请求转发细节是唯一原因。"
+        }
       },
       "fullSimulatorBusinessAcceptance": false,
       "androidDebugAvailability": {

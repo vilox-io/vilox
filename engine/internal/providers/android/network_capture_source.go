@@ -38,16 +38,22 @@ func (p *Provider) VerifyNetworkCaptureSource(ctx context.Context, d contracts.D
 	if err != nil {
 		return identity, err
 	}
-	if d.DeviceID != identity.DeviceID || d.Platform != "android" || d.Kind != identity.RuntimeKind || d.PlatformIdentityRef != identity.Hardware || d.BootIdentity != identity.Boot || carrier.PreparationID != d.PreparationID || carrier.DeviceID != d.DeviceID || providers.BindingString(carrier, "configurationPreparationId") != identity.PreparationID {
+	if d.DeviceID != identity.DeviceID || d.Platform != "android" || d.Kind != identity.RuntimeKind ||
+		d.PlatformIdentityRef != identity.Hardware || d.BootIdentity != identity.Boot ||
+		carrier.PreparationID != d.PreparationID || carrier.DeviceID != d.DeviceID ||
+		carrier.BaseDevice.PlatformIdentityRef != identity.Hardware ||
+		providers.BindingString(carrier, "configurationPreparationId") != identity.PreparationID ||
+		providers.BindingString(carrier, "androidUserId") != identity.UserID {
 		return identity, errors.New("ANDROID_CAPTURE_SOURCE_CARRIER_CHANGED")
 	}
-	transport, err := p.verifiedPreparationTransport(ctx, carrier)
+	// Verify the frozen boot and user in the initial carrier observation; a
+	// second hardware/user scan immediately before reading PID adds no boundary.
+	transport, err := p.verifiedPreparationTransportForBoot(ctx, carrier, identity.Boot)
 	if err != nil {
 		return identity, err
 	}
-	transport.boot = identity.Boot
 	process := nativeProcessIdentity{PreparationID: identity.PreparationID, DeviceID: identity.DeviceID, PlatformIdentityRef: identity.Hardware, BootIdentity: identity.Boot, UserID: identity.UserID, UID: identity.UID, PID: identity.PID, StartTicks: identity.StartTicks, Endpoint: identity.Endpoint}
-	if err = p.verifyNativeProcess(ctx, source, transport, process); err != nil {
+	if err = readNativeProcessBirth(ctx, transport, process); err != nil {
 		return identity, err
 	}
 	if err = p.verifyOwnedInstallation(ctx, source, transport); err != nil {
