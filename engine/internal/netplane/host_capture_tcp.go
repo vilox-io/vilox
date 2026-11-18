@@ -224,6 +224,7 @@ type hostCaptureReceiptPages struct {
 	captureID, checkpointID, sourceCursorID string
 	boundary                                *recordingHostBoundaryTiming
 	pages                                   map[string]hostCaptureReceiptPage
+	terminalReceipts                        *recordingTerminalReceipts
 	charge, uniquePages, eventLoads, hits   int
 	readNs, decodeNs                        int64
 }

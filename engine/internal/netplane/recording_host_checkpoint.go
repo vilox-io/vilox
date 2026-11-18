@@ -355,7 +355,7 @@ func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session
 	if record == nil {
 		return errors.New("NETWORK_RECORDING_TERMINAL_HOST_RECEIPT_MISSING")
 	}
-	host, err := n.verifyTCPHostReceipt(ctx, s.WorkspaceID, *record)
+	host, err := n.recordingTerminalReceipt(ctx, s.WorkspaceID, domain.Native, *record)
 	if err != nil {
 		return err
 	}
@@ -803,7 +803,9 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	// the native gate. The same cache serves cut verification and inventory;
 	// new pages published after preflight are still verified at the cut.
 	timing := &recordingHostBoundaryTiming{phases: map[string]int64{}, inventoryPhases: map[string]int64{}}
-	pages := &hostCaptureReceiptPages{pool: n.captureMemory, workspace: workspace, captureID: s.Capture.Facts.HostCaptureID, checkpointID: checkpointID, pages: map[string]hostCaptureReceiptPage{}, boundary: timing}
+	terminalReceipts := &recordingTerminalReceipts{binding: info, pool: n.captureMemory, workspace: workspace}
+	defer terminalReceipts.close()
+	pages := &hostCaptureReceiptPages{pool: n.captureMemory, workspace: workspace, captureID: s.Capture.Facts.HostCaptureID, checkpointID: checkpointID, pages: map[string]hostCaptureReceiptPage{}, boundary: timing, terminalReceipts: terminalReceipts}
 	ctx = context.WithValue(ctx, hostCaptureReceiptPagesKey{}, pages)
 	defer pages.close()
 	preflightStarted := time.Now()
@@ -849,7 +851,8 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 			"inventoryStage", timing.inventoryStage, "inventoryPhaseNs", timing.inventoryPhases, "inventoryCurrentNativeId", timing.inventoryNativeID, "inventoryTotal", timing.inventoryTotal, "inventoryCompleted", timing.inventoryCompleted,
 			"domainsTotal", timing.domainsTotal, "domainsCompleted", timing.domainsCompleted, "currentNativeId", timing.nativeID, "currentSourceId", timing.sourceID, "domainKind", timing.domainKind, "domainElapsedNs", domainNs,
 			"lastCompletedNativeId", timing.lastCompletedNativeID, "waitKind", timing.waitKind, "waitElapsedNs", waitNs, "cleanupNs", timing.cleanupNs,
-			"uniquePages", pages.uniquePages, "eventLoads", pages.eventLoads, "pageReuseHits", pages.hits, "retainedBytes", pages.charge, "pageReadNs", pages.readNs, "pageDecodeNs", pages.decodeNs, "sourceRowReads", sourceReads.Stats())
+			"uniquePages", pages.uniquePages, "eventLoads", pages.eventLoads, "pageReuseHits", pages.hits, "retainedBytes", pages.charge, "pageReadNs", pages.readNs, "pageDecodeNs", pages.decodeNs, "sourceRowReads", sourceReads.Stats(),
+			"terminalPreflightReceipts", len(terminalReceipts.prepared), "terminalPreflightHits", terminalReceipts.hits)
 	}()
 	var leases []recordingHostInputLease
 	retiredInputs := map[string]store.NetworkTransportEvidenceRecord{}
