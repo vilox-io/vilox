@@ -894,9 +894,9 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
             guard source.identityState == "verified", let relay = entry.relays[id] ?? checkpoint.retiredSources[id] else { failCheckpoint(entry, reason: "CHECKPOINT_SOURCE_IDENTITY_CHANGED"); return }
             relay.updateCheckpoint(source)
             if relay.finished {
-                // A naturally completed relay can finish while another source
-                // still settles. Keep its original frontier, but wait for its
-                // joined close record before sealing the roster.
+                // A relay can close after finishing the request side while
+                // another source still settles. Wait for its joined close
+                // record before sealing the roster.
                 guard relay.preservesCheckpointPrefix else { failCheckpoint(entry, reason: "CHECKPOINT_SOURCE_TERMINAL"); return }
                 guard relay.retired else { return }
                 continue
@@ -1204,6 +1204,13 @@ private final class TCPRelay {
     var response = Data()
     var firstData = Data()
     var closeError: Error?
+    private enum CloseFailureOrigin: String {
+        case other
+        case carrierState = "carrier_state"
+        case carrierReceive = "carrier_receive"
+        case appResponseWrite = "app_response_write"
+    }
+    private var closeFailureOrigin: CloseFailureOrigin = .other
     var retired = false
     var requestStreamTerminal = "unfinished"
     var clientReadErrorDomain = ""
@@ -1286,10 +1293,14 @@ private final class TCPRelay {
         guard let checkpoint = checkpointGate, checkpoint.releaseState == "held",
               checkpoint.state == "settling" || checkpoint.state == "producer_ready",
               let frontier = checkpointFrontier, frontier.hostAssociation == "connected", frontier.inputPrefixState == "carrier" else { return false }
-        return closeError == nil && drainReason == nil && requestStreamTerminal == "eof" &&
+        // A carrier or response-write failure is not a successful transfer.
+        // It can leave the request cut intact only after the original EOF
+        // and final send have joined, with no request bytes left behind.
+        let closeCanPreserveInput = closeError == nil ? cancelledWriteContinuations == 0 : closeFailureOrigin != .other
+        return closeCanPreserveInput && drainReason == nil && requestStreamTerminal == "eof" &&
             clientTerminalSend == "completed" && clientReadErrorDomain.isEmpty && clientReadErrorCode == 0 &&
             clientTerminalSendErrorDomain.isEmpty && clientTerminalSendErrorCode == 0 && !hasPendingClientSend &&
-            cancelledReadContinuations == 0 && cancelledWriteContinuations == 0 &&
+            cancelledReadContinuations == 0 && heldRead == nil && !flowContinuations.values.contains(where: { $0.kind == .read }) &&
             UInt64(readBytes) == frontier.observedOffset && UInt64(clientSendCompletedBytes) == frontier.observedOffset &&
             observedSHA256() == frontier.observedSHA256 && sentSHA256() == frontier.observedSHA256 &&
             frontier.sendCompletedOffset == frontier.observedOffset && frontier.sendCompletedSHA256 == frontier.observedSHA256
@@ -1596,7 +1607,7 @@ private final class TCPRelay {
                     self.firstData.removeFirst(prefixLength)
                     self.receiveHandshake(proto)
                 })
-            case .failed(let error): self.close(error)
+            case .failed(let error): self.closeAfterTransportFailure(error, origin: .carrierState)
             case .cancelled:
                 self.connectionCancelled = true
                 self.markRequestTerminal("local_cancel")
@@ -1665,7 +1676,7 @@ private final class TCPRelay {
         connection?.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, complete, error in
             defer { self.joined() }
             if self.finished { return }
-            if let error { self.close(error); return }
+            if let error { self.closeAfterTransportFailure(error, origin: .carrierReceive); return }
             let next: (TCPRelay) -> Void = { relay in
                 if complete {
                     relay.proxyEOF = true; relay.flow.closeWriteWithError(nil)
@@ -1689,12 +1700,17 @@ private final class TCPRelay {
                     let failure = captureErrorFacts(error)
                     relay.event(["event": "response_write_failed", "writeID": continuation.id.uuidString,
                         "errorDomain": failure.domain, "errorCode": failure.code, "responseBytes": data.count])
-                    relay.close(error)
+                    relay.closeAfterTransportFailure(error, origin: .appResponseWrite)
                     return
                 }
                 relay.writtenBytes += data.count; next(relay)
             }
         }
+    }
+    private func closeAfterTransportFailure(_ error: Error, origin: CloseFailureOrigin) {
+        guard !finished else { return }
+        closeFailureOrigin = origin
+        close(error)
     }
     func close(_ error: Error?) {
         guard !finished else { return }
@@ -1729,6 +1745,12 @@ private final class TCPRelay {
             "clientSendCompletedSha256": clientSendHasher.finalize().map { String(format: "%02x", $0) }.joined(),
             "clientReadErrorDomain": clientReadErrorDomain, "clientReadErrorCode": clientReadErrorCode,
             "clientTerminalSendErrorDomain": clientTerminalSendErrorDomain, "clientTerminalSendErrorCode": clientTerminalSendErrorCode]
+        if let closeError {
+            let error = captureErrorFacts(closeError)
+            facts["closeFailureOrigin"] = closeFailureOrigin.rawValue
+            facts["closeErrorDomain"] = error.domain
+            facts["closeErrorCode"] = error.code
+        }
         var preCarrierKind = "unresolved"
         if !carrierCreated && !carrierStarted && !ingressReady && !hasPendingClientSend &&
             readBytes == 0 && writtenBytes == 0 && clientSendCompletedBytes == 0 &&

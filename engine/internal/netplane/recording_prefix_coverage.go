@@ -558,7 +558,7 @@ func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace str
 		if d.CheckpointID != "" {
 			return false, recordingPrefixError("terminal checkpoint identity")
 		}
-		if domain.Native.Terminal == nil || domain.Native.Current != nil && !domain.Native.Current.naturalTerminal(domain.Native.Terminal) {
+		if domain.Native.Terminal == nil || domain.Native.Current != nil && !domain.Native.Current.matchesTerminalRequestPrefix(domain.Native.Terminal) {
 			return false, recordingPrefixError("native terminal")
 		}
 		record, err := n.DB.NetworkTCPHostReceipt(ctx, workspace, binding.BindingID, domain.Native.ConnectionID, boundary)
@@ -1100,7 +1100,7 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 				return false, invalid
 			}
 			if disposition == "already_terminal" {
-				if err = n.verifyHostCaptureCheckpointNaturalTerminal(ctx, r, birth, cut, id, ref.Sequence); err != nil {
+				if err = n.verifyHostCaptureCheckpointRequestTerminal(ctx, r, birth, cut, id, ref.Sequence); err != nil {
 					return false, err
 				}
 			}
@@ -1214,7 +1214,7 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 				return false, invalid
 			}
 			if native.Terminal != nil {
-				terminal, e := n.hostCaptureCheckpointNaturalTerminal(ctx, r, birth, current)
+				terminal, e := n.hostCaptureCheckpointRequestTerminal(ctx, r, birth, current)
 				if e != nil {
 					return false, e
 				}
