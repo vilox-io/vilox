@@ -147,13 +147,28 @@ func (o *Orchestrator) Assign(ctx context.Context, workspace, runID string, expe
 		if _, exists := admitted[device]; !exists {
 			return run, errors.New("NETWORK_SESSION_SELECTION_INVALID")
 		}
+		if network[device] == session {
+			continue
+		}
 		if _, active := o.assignmentLanes.Load(run.RunID + "/" + device); active {
 			return run, errors.New("RUN_ASSIGNMENT_NETWORK_IN_USE")
 		}
-		for _, assignment := range run.Assignments {
-			if assignment.DeviceID == device && len(assignment.AttemptIDs) > 0 {
+		if admitted[device].HoldID != "" {
+			return run, errors.New("RUN_ASSIGNMENT_NETWORK_IN_USE")
+		}
+		if previous := network[device]; previous != "" {
+			// This map selects the next lane's session. Preserve the old selection
+			// until the old lane has released its hold and returned its session.
+			// Historical attempts keep their original binding and evidence.
+			var original contracts.NetworkSession
+			revision, readErr := o.Store.GetInWorkspace(ctx, "network_session", previous, workspace, &original)
+			if readErr != nil {
+				return run, readErr
+			}
+			if original.DeviceID != device || original.Owner.RunID == runID || (original.State != "active" && original.State != "ended") {
 				return run, errors.New("RUN_ASSIGNMENT_NETWORK_IN_USE")
 			}
+			docs = append(docs, store.Doc{Kind: "network_session", ID: previous, Workspace: workspace, Expected: &revision, ReadOnly: true})
 		}
 		network[device] = session
 	}
@@ -165,6 +180,28 @@ func (o *Orchestrator) Assign(ctx context.Context, workspace, runID string, expe
 	}
 	if err = o.validateDeviceAdmission(ctx, definition, added, selected); err != nil {
 		return run, err
+	}
+	tests := make(map[string]workersup.ManifestTest, len(definition.Manifest))
+	for _, test := range definition.Manifest {
+		tests[test.TestID] = test
+	}
+	for _, change := range changes {
+		if change.DeviceID == "" {
+			continue
+		}
+		test, exists := tests[planned[change.CellID].TestID]
+		if !exists {
+			return run, errors.New("RUN_PLAN_TEST_ID_INVALID")
+		}
+		environment, err := frozenNetworkEnvironment(definition, test)
+		if err != nil {
+			return run, err
+		}
+		// Keep a case in the queue if its replacement cannot run the frozen
+		// network plan. Registering a failed preparation attempt locks the cell.
+		if selected[change.DeviceID] == "" && caseRequiresNetworkBinding(test, environment) {
+			return run, errors.New("REQUIRED_NETWORK_BINDING_NOT_CONFIGURED")
+		}
 	}
 	run.NetworkSessions = network
 	run.AssignmentRevision++

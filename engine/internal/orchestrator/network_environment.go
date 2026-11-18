@@ -39,3 +39,8 @@ func frozenNetworkEnvironment(definition workersup.Definition, test workersup.Ma
 	}
 	return environment, nil
 }
+
+func caseRequiresNetworkBinding(test workersup.ManifestTest, environment contracts.NetworkEnvironment) bool {
+	return requiresNetwork(test) || test.Options.Network.Scope != "" || test.Options.Network.Environment != nil ||
+		len(environment.HostsOverrides) > 0 || len(environment.RequestHeaderOverrides) > 0
+}

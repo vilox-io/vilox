@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { call, readOriginalRequest, requestReference, requestResultUnconfirmed, type StudioRequestReference } from "../bridge";
+import { call, readOriginalRequest, requestReference, requestResultUnconfirmed, StudioError, type StudioRequestReference } from "../bridge";
 import type { Attempt, Device, MethodParams, Run, RunDetails, RunAssignmentChange, RunCoverageTarget, NetworkSession } from "../generated/protocol";
 import type { Perform } from "../types";
 import { Badge, names } from "../components/ui";
@@ -18,6 +18,11 @@ function coverageTargetKey(target: RunCoverageTarget) {
   return JSON.stringify([target.platform, target.runtimeKind, target.requiredDeviceId ?? null]);
 }
 
+function matchesCoverage(device: Device, target: RunCoverageTarget) {
+  return device.platform === target.platform && device.kind === target.runtimeKind &&
+    (!target.requiredDeviceId || target.requiredDeviceId === device.deviceId);
+}
+
 export function RunQueueSummary({ run, devices, compact = false }: { run: Run; devices: Device[]; compact?: boolean }) {
   const counts = {
     waiting: run.assignments.filter(cell => cell.state === "pending" && !cell.deviceId).length,
@@ -32,8 +37,8 @@ export function RunQueueSummary({ run, devices, compact = false }: { run: Run; d
   </div>;
   return <section className="run-queue" aria-label="运行队列与设备分片">
     <h3>队列与设备分片</h3>
-    <p>{run.coverageTargets.map(coverageTargetLabel).join(" / ")} · 分配版本 {run.assignmentRevision}</p>
-    {run.lifecycle === "waiting_for_devices" && <p role="status"><Badge state="waiting_device">等待设备</Badge> 覆盖目标保持不变，运行尚未结束。</p>}
+    <p>{run.coverageTargets.map(coverageTargetLabel).join(" / ")}</p>
+    {run.lifecycle === "waiting_for_devices" && <p role="status"><Badge state="waiting_device">等待继续</Badge> 已结束的用例已保留。接回原设备后可以继续剩余用例。</p>}
     <dl className="run-queue-stats">
       {[["待分配", counts.waiting], ["已排队", counts.queued], ["执行中", counts.started], ["已结束", counts.finished], ["未运行", counts.notRun]].map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}
     </dl>
@@ -47,6 +52,7 @@ export function RunQueueSummary({ run, devices, compact = false }: { run: Run; d
         </li>;
       })}</ul>
       <p className="muted">同一覆盖目标内的用例分配到候选设备；候选设备数量不会扩大覆盖分母。</p>
+      <small>分配版本 {run.assignmentRevision}</small>
     </details>
   </section>;
 }
@@ -160,7 +166,14 @@ function useAssignmentSubmission(workspace: string, run: Pick<Run, "runId" | "de
       const result = await perform(async () => {
         try { return await action(); }
         catch (cause) {
-          if (currentVisit === visit.current) setError(cause instanceof Error ? cause.message : "分配回执未确认。");
+          if (currentVisit === visit.current) {
+            const message = cause instanceof StudioError && cause.code === "REQUIRED_NETWORK_BINDING_NOT_CONFIGURED"
+              ? "这批用例需要抓包或 Mock。先为这台设备准备此运行的网络会话，再继续。"
+              : cause instanceof StudioError && cause.code === "RUN_ASSIGNMENT_NETWORK_IN_USE"
+                ? "这台设备的原网络会话还在使用或收尾。收尾确认后可以换会话继续。"
+                : cause instanceof Error ? cause.message : "分配回执未确认。";
+            setError(message);
+          }
           if (currentVisit === visit.current) refresh();
           throw cause;
         }
@@ -263,6 +276,7 @@ function RunAssignmentEditor({ run, matrix, attempts, devices, sessions, workspa
   const [target, setTarget] = useState("");
   const [batchDevice, setBatchDevice] = useState("");
   const [networks, setNetworks] = useState<Record<string, string>>({});
+  const [resumeDeviceId, setResumeDeviceId] = useState("");
   const submission = useAssignmentSubmission(workspace, run, perform, value => {
     setDraft(undefined); setSelected([]); setNetworks({}); updated(value);
   }, refresh);
@@ -274,7 +288,7 @@ function RunAssignmentEditor({ run, matrix, attempts, devices, sessions, workspa
   const stale = !!draft && draft.revision !== run.assignmentRevision;
   const locked = !online || !!run.sealedAt || run.cancelRequested || run.kind === "exploration" || submission.blocked || stale;
   const selectedCells = cells.filter(cell => selected.includes(cell.cellId));
-  const compatible = devices.filter(device => selectedCells.length > 0 && selectedCells.every(cell => device.platform === cell.platform && device.kind === cell.runtimeKind && (!cell.requiredDeviceId || cell.requiredDeviceId === device.deviceId)));
+  const compatible = devices.filter(device => selectedCells.length > 0 && selectedCells.every(cell => matchesCoverage(device, cell)));
   const deviceOption = (device: Device) => `${deviceLabel(device)} · ${deviceState(device).label}${run.deviceIds.includes(device.deviceId) ? " · 候选池" : " · 加入候选池"}`;
   function change(cellId: string, deviceId: string) {
     setDraft(previous => ({ revision: previous?.revision ?? run.assignmentRevision, changes: { ...previous?.changes, [cellId]: deviceId } }));
@@ -286,20 +300,28 @@ function RunAssignmentEditor({ run, matrix, attempts, devices, sessions, workspa
   const invalid = changes.some(change => {
     const cell = matrix.find(item => item.cellId === change.cellId);
     const device = devices.find(item => item.deviceId === change.deviceId);
-    return !editable(change.cellId) || !cell || (!!change.deviceId && (!device || device.platform !== cell.platform || device.kind !== cell.runtimeKind ||
-      (!!cell.requiredDeviceId && cell.requiredDeviceId !== change.deviceId)));
+    return !editable(change.cellId) || !cell || (!!change.deviceId && (!device || !matchesCoverage(device, cell)));
   });
   const destinationIds = [...new Set(changes.flatMap(change => change.deviceId ? [change.deviceId] : []))];
-  const networkEditable = (deviceId: string) => !attempts.some(attempt => attempt.deviceId === deviceId) &&
-    !run.assignments.some(cell => cell.deviceId === deviceId && (cell.state === "started" || cell.attemptIds.length > 0));
+  const networkEditable = (deviceId: string) => !devices.find(device => device.deviceId === deviceId)?.holdId &&
+    !attempts.some(attempt => attempt.deviceId === deviceId && !attempt.sealedAt);
   const availableNetworks = (deviceId: string) => sessions.filter(session => session.workspaceId === workspace && session.deviceId === deviceId &&
     captureReady(session, { kind: "definition", definitionHash: run.definitionHash }, devices.find(device => device.deviceId === deviceId)));
   const selectedNetworks = Object.fromEntries(destinationIds.flatMap(deviceId => networks[deviceId] ? [[deviceId, networks[deviceId]]] : []));
   const invalidNetwork = Object.entries(selectedNetworks).some(([deviceId, sessionId]) => !networkEditable(deviceId) ||
     !availableNetworks(deviceId).some(session => session.sessionId === sessionId));
+  const waiting = matrix.filter(cell => cell.applicable && editable(cell.cellId) &&
+    (run.lifecycle === "waiting_for_devices" || !run.assignments.find(item => item.cellId === cell.cellId)?.deviceId));
+  const resumeCandidates = devices.filter(device => !device.fenced && !device.holdId && !device.activeInputId &&
+    device.control?.status === "connected" && device.readiness.program?.status === "ready" &&
+    waiting.some(cell => matchesCoverage(device, cell)));
+  const originalCandidates = resumeCandidates.filter(device => run.deviceIds.includes(device.deviceId));
+  const resumeDevice = resumeCandidates.find(device => device.deviceId === resumeDeviceId) ??
+    (!resumeDeviceId && originalCandidates.length === 1 ? originalCandidates[0] : undefined);
+  const resumeCells = resumeDevice ? waiting.filter(cell => matchesCoverage(resumeDevice, cell)) : [];
+  const resumeNetwork = resumeDevice ? networks[resumeDevice.deviceId] : undefined;
   return <section className="run-assignments" aria-label="显式设备分配">
-    <h3>分配尚未开始的覆盖单元</h3>
-    <p className="muted">按平台和设备类型匹配设备。提交整批分配使用版本 {draft?.revision ?? run.assignmentRevision}；产生过尝试的单元永久保留原归属。</p>
+    <h3>继续运行</h3>
     {submission.error && <p role="alert">{submission.error}</p>}
     {submission.pending && <div role="status"><p>分配请求结果尚未确认。原请求 {submission.pending.reference.requestId}</p>
       <button disabled={!online || submission.busy} onClick={() => void submission.readback()}>读回原分配结果</button>
@@ -307,6 +329,31 @@ function RunAssignmentEditor({ run, matrix, attempts, devices, sessions, workspa
     {stale && <p role="alert">分配版本已变化。请核对最新快照，清除草稿后重新选择；不会自动重提。</p>}
     {invalid && <p role="alert">单元状态或设备目标已变化，请核对最新快照后重新选择。</p>}
     {invalidNetwork && <p role="alert">所选网络会话的批准、冻结目标、设备身份或借用状态已变化。请重新选择或明确取消本次网络选择。</p>}
+    {!run.sealedAt && !run.cancelRequested && run.kind !== "exploration" && waiting.length > 0 && <div className="run-assignments-toolbar">
+      <p>{waiting.length} 项尚未开始。优先在原设备继续，换设备时只交接符合原覆盖要求的用例。</p>
+      <label>继续使用<select value={resumeDevice?.deviceId ?? ""} disabled={locked || !!draft} onChange={event => setResumeDeviceId(event.target.value)}>
+        <option value="">{resumeCandidates.length ? "选择设备" : "等待设备接入"}</option>
+        {resumeCandidates.map(device => <option key={device.deviceId} value={device.deviceId}>
+          {deviceLabel(device)}{run.deviceIds.includes(device.deviceId) ? " · 原候选设备" : " · 换设备"}
+        </option>)}
+      </select></label>
+      {resumeDevice && availableNetworks(resumeDevice.deviceId).length > 0 && <label>网络会话<select
+        disabled={locked || !!draft || !networkEditable(resumeDevice.deviceId)} value={resumeNetwork ?? ""}
+        onChange={event => setNetworks(previous => ({ ...previous, [resumeDevice.deviceId]: event.target.value }))}>
+        <option value="">{run.networkSessions?.[resumeDevice.deviceId] ? "沿用原会话" : "不选抓包会话"}</option>
+        {availableNetworks(resumeDevice.deviceId).map(session => <option key={session.sessionId} value={session.sessionId}>{session.address}</option>)}
+      </select></label>}
+      <button disabled={locked || !!draft || !resumeDevice || !resumeCells.length ||
+        (!!resumeNetwork && (!networkEditable(resumeDevice.deviceId) || !availableNetworks(resumeDevice.deviceId).some(session => session.sessionId === resumeNetwork)))}
+        onClick={() => resumeDevice && void submission.submit({
+          runId: run.runId, expectedAssignmentRevision: run.assignmentRevision,
+          assignments: resumeCells.map(cell => ({ cellId: cell.cellId, deviceId: resumeDevice.deviceId })),
+          ...(resumeNetwork ? { networkSessions: { [resumeDevice.deviceId]: resumeNetwork } } : {}),
+        })}>{resumeCells.length ? `继续 ${resumeCells.length} 项` : "继续剩余用例"}</button>
+    </div>}
+    <details>
+    <summary>查看和调整逐项分配</summary>
+    <p className="muted">按平台和设备类型匹配设备。已开始的用例保留原归属和结果。</p>
     <div className="run-assignments-toolbar">
       <label>覆盖目标<select value={target} onChange={event => { setTarget(event.target.value); setSelected([]); setBatchDevice(""); }}>
         <option value="">全部覆盖目标</option>{run.coverageTargets.map(item => <option key={coverageTargetKey(item)} value={coverageTargetKey(item)}>{coverageTargetLabel(item)}</option>)}
@@ -329,7 +376,7 @@ function RunAssignmentEditor({ run, matrix, attempts, devices, sessions, workspa
       const assignment = run.assignments.find(item => item.cellId === cell.cellId);
       const canEdit = editable(cell.cellId);
       const value = draft?.changes[cell.cellId] ?? assignment?.deviceId ?? "";
-      const candidates = devices.filter(device => device.platform === cell.platform && device.kind === cell.runtimeKind && (!cell.requiredDeviceId || cell.requiredDeviceId === device.deviceId));
+      const candidates = devices.filter(device => matchesCoverage(device, cell));
       return <tr key={cell.cellId}>
         <td><input type="checkbox" aria-label={"选择 " + cell.title + " " + coverageTargetLabel(cell)} disabled={locked || !canEdit} checked={selected.includes(cell.cellId)}
           onChange={event => setSelected(previous => event.target.checked ? [...previous, cell.cellId] : previous.filter(id => id !== cell.cellId))} /></td>
@@ -361,7 +408,7 @@ function RunAssignmentEditor({ run, matrix, attempts, devices, sessions, workspa
             </select>
           </label>
           {selectedSession && !canChange && <button disabled={locked} onClick={() => setNetworks(previous => ({ ...previous, [deviceId]: "" }))}>取消本次网络选择，保留原映射</button>}
-          {!canChange ? <p role="status">此设备已有执行记录或已开始的分片，原网络映射保持不变。</p> : !available.length && <p role="status">没有匹配当前冻结目标且已批准就绪的可用会话。可先完成现有审批，或保持不新增网络会话。</p>}
+          {!canChange ? <p role="status">此设备正在执行或等待上一轮收尾，暂不能换网络会话。</p> : !available.length && <p role="status">没有匹配当前冻结目标且已批准就绪的可用会话。可先完成现有审批，或保持不新增网络会话。</p>}
         </div>;
       })}
     </section>}
@@ -373,6 +420,7 @@ function RunAssignmentEditor({ run, matrix, attempts, devices, sessions, workspa
       <button disabled={submission.busy || !draft} onClick={() => { setDraft(undefined); setSelected([]); setNetworks({}); }}>清除分配草稿</button>
       <button disabled={!online || submission.busy} onClick={refresh}>刷新运行快照</button>
     </div>
+    </details>
   </section>;
 }
 
@@ -451,7 +499,7 @@ export function LiveRun({
                           runId: current.runId,
                           deviceId: id,
                         }),
-                      "本机停止请求已登记；其他设备继续运行。",
+                      "已请求停止此设备。已完成的用例保留，尚未开始的用例可以继续。",
                     )
                   }
                 >

@@ -57,9 +57,9 @@ func (o *Orchestrator) executeAssignments(ctx context.Context, run contracts.Run
 			devices := map[string]bool{}
 			if !current.CancelRequested {
 				for _, cell := range current.Assignments {
-					// Cancelled cells remain assignable, but only an explicit
-					// reassignment clears their cancellation and schedules them again.
-					if cell.State != "pending" || len(cell.AttemptIDs) != 0 || cell.Reason == "device_cancelled_before_start" {
+					// Stopping one device returns its untouched cells to the queue.
+					// They keep the run open even when there is no other active lane.
+					if cell.State != "pending" || len(cell.AttemptIDs) != 0 {
 						continue
 					}
 					pending = true

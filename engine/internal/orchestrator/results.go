@@ -42,7 +42,9 @@ func caseResults(r contracts.Run, plan RunPlan, attempts []contracts.Attempt) []
 			if len(chain) == 0 {
 				result.Status = "not_started"
 				reason := "not_started"
-				if r.CancelRequested || contains(r.CancelledDeviceIDs, assignment.DeviceID) || assignment.Reason == "device_cancelled_before_start" {
+				if !r.CancelRequested && assignment.State == "pending" && assignment.DeviceID == "" {
+					reason = "waiting_for_device_assignment"
+				} else if r.CancelRequested || contains(r.CancelledDeviceIDs, assignment.DeviceID) || assignment.Reason == "device_cancelled_before_start" {
 					reason = "cancelled_before_start"
 					result.Verdict.Flags = []string{"cancelled"}
 				} else if assignment.DeviceID == "" {
