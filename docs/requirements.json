@@ -16970,7 +16970,8 @@
             "networkAndBothFixtureRoutesClosed": true,
             "boundary": "同一安装版 / 鸿蒙模拟器使用同一抓包 CA，Lab 经系统 HTTP 客户端得到真实登录、账号和 Mock 资料 HTTPS 200。夹具 CA 仅供 Engine 上游校验，不注入 App。该结果排除普遍的 VM HTTPS 抓包失效，不证明 B 站栈信任、具体信任库原因或原生搜索通过。初次对照在旧 B 站执行准备上被 Lab 的 network.prepare 返回 NOT_FOUND，无 Run、会话和两路由均关闭；同包正式接入 Lab 后独立对照通过。"
           },
-          "boundary": "原生入口和提交已执行，三个结果页停在加载中。下游客户端在 HTTP 前拒绝证书；Agent 随后读回失败会话的同一 CA 已在当前用户证书库启用，不能靠重复安装或将系统启用当作 App 信任。KNTR 919cd771c82d 的 MossService 实际在 grpc.biliapi.net 创建 RPC；已修正作者层 Mock 目标，实际 SearchAll 尚未看到，卡片和 Mock 未验证。HTTPDNS 32 条上游失败与 2 条 400 另计。"
+          "boundary": "原生入口和提交已执行，三个结果页停在加载中。下游客户端在 HTTP 前拒绝证书；Agent 随后读回失败会话的同一 CA 已在当前用户证书库启用，不能靠重复安装或将系统启用当作 App 信任。KNTR 919cd771c82d 的 MossService 实际在 grpc.biliapi.net 创建 RPC；已修正作者层 Mock 目标，实际 SearchAll 尚未看到，卡片和 Mock 未验证。HTTPDNS 32 条上游失败与 2 条 400 另计。",
+          "trustSourceBoundary": "KNTR 919cd771c82d 的 Harmony GrpcEngine.ts 经 kntr_native/ignet/grpc/RpcEngine.ts 转入 libkntr_napi.so；可见的 ArkTS RPC 配置没有指定该通道的受信 CA。IgnetConfig.ts 的 HTTP 证书开关是另一套配置，不证明 RPC 信任行为，也不是验收方案。下一次只在确认目标包支持保留校验的测试信任配置后，先用 grpc.biliapi.net 的单条 SearchAll 验证握手和 Mock；此结论不声称钉扎或 App 缺陷。"
         },
         "ios": {
           "runId": "run_ab69fd9c72d4e794e655f720c924193c",
@@ -16981,7 +16982,17 @@
           "requiredChecks": 14,
           "settledInputs": 6,
           "networkSessionClosed": true,
-          "boundary": "能打开搜索输入页，但当前包未显露足以证明原生路由的标识；未提交查询或运行 CMP。"
+          "boundary": "首条等待入口超时；另两条打开搜索输入页，未提交查询。后续从正式 evidence.read 读回两帧，在当前 KNTR 源码对照中确认这两次进入的是 CMP；没有执行 CMP 业务用例，也不计入原生通过。",
+          "routeReadback": {
+            "kntrCommit": "919cd771c82d",
+            "cmpMarker": "搜索该热搜词,",
+            "observedTrees": [
+              {"captureSeq": "29", "evidenceId": "ev_0bcc89eb3fbbae100c18adcd13c9d0f9"},
+              {"captureSeq": "33", "evidenceId": "ev_6889852b4b988ac955576bee2699b623"}
+            ],
+            "source": "KNTR SearchDiscoverTrendingCard.kt:252 和 SearchHotSearchRail.kt:328 设置该 CMP action；同一 checkout 的原生 NavigationBar.swift:149 绑定 search_discovery_input。两帧均有以该 action 开头的可访问标签，均未暴露原生 ID。不能将未成功进入的第一条归到 CMP，也不推断未来每次分流。",
+            "authoringChange": "B 站项目 qualification/gradation-search/native-card96-live.vilox.ts 在提交关键词和启用搜索 Mock 前区分 CMP 已识别与路由未确认，保留原生正向准入。Android/iOS/鸿蒙三个项目用当前 Engine 正式 case.collect 通过；未重跑同一分流，不宣称新诊断代码已在设备运行。"
+          }
         },
         "scope": "已装模拟器 App 的原生搜索；CMP A/B、真机、旧展点和视觉断言不计入。"
       },
