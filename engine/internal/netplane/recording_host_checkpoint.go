@@ -461,50 +461,65 @@ func recordingTerminalRequestPrefix(host *tcpHostReceipt) (*http1RequestPrefixFa
 	return nil, empty
 }
 
+type recordingHostWireObservation struct {
+	wire       *vpntunnel.TCPStreamFacts
+	readErrors []error
+	tlsOwner   *tlsInputCheckpoint
+	httpOwner  *retiringTunnelHTTPConn
+	closed     bool
+}
+
+// The reader publishes the wire counters and the error objects under owner.mu.
+// Take them together so validation never compares two different reads.
+func (owner *transparentIngress) recordingWireObservationLocked() recordingHostWireObservation {
+	return recordingHostWireObservation{
+		wire: owner.wire.Snapshot(), readErrors: append([]error(nil), owner.wireReadErrors...),
+		tlsOwner: owner.liveTLS, httpOwner: owner.liveHTTP, closed: owner.closed,
+	}
+}
+
 // Join this physical source's original wire error objects with the same live
 // plain HTTP/1 owner. String equality only binds the cumulative observer and
 // error inventory; protocol ownership is proved by errors.Is, never by text.
-func recordingHostWireReadErrors(owner *transparentIngress, wire *vpntunnel.TCPStreamFacts) ([]error, error) {
-	owner.mu.Lock()
-	readErrors := append([]error(nil), owner.wireReadErrors...)
-	tlsOwner, httpOwner, closed := owner.liveTLS, owner.liveHTTP, owner.closed
-	owner.mu.Unlock()
+func validateRecordingHostWireReadErrors(owner *transparentIngress, observed recordingHostWireObservation) error {
+	readErrors := observed.readErrors
+	tlsOwner, httpOwner, closed := observed.tlsOwner, observed.httpOwner, observed.closed
 	var errorText string
 	if err := errors.Join(readErrors...); err != nil {
 		errorText = err.Error()
 	}
-	if errorText != wire.ReadError {
-		return nil, errors.New("NETWORK_RECORDING_WIRE_ERROR_INVENTORY_CHANGED")
+	if errorText != observed.wire.ReadError {
+		return errors.New("NETWORK_RECORDING_WIRE_ERROR_INVENTORY_CHANGED")
 	}
 	if len(readErrors) == 0 {
-		return nil, nil
+		return nil
 	}
 	if owner.parentTunnelID != "" || httpOwner == nil || closed || owner.ctx.Err() != nil ||
 		owner.protocol == "http" && tlsOwner != nil || owner.protocol == "tls" && tlsOwner == nil || owner.protocol != "http" && owner.protocol != "tls" {
-		return nil, errors.New("NETWORK_RECORDING_WIRE_ERROR_OWNER_UNAVAILABLE")
+		return errors.New("NETWORK_RECORDING_WIRE_ERROR_OWNER_UNAVAILABLE")
 	}
 	httpOwner.mu.Lock()
 	transferred := httpOwner.connectLive
 	actualTLS := tlsCheckpointOwner(httpOwner.Conn)
 	httpOwner.mu.Unlock()
 	if actualTLS != tlsOwner || tlsOwner != nil && tlsOwner.sourceID != owner.id {
-		return nil, errors.New("NETWORK_RECORDING_TLS_HTTP1_OWNER_CHANGED")
+		return errors.New("NETWORK_RECORDING_TLS_HTTP1_OWNER_CHANGED")
 	}
 	if transferred != nil {
 		if transferred.parent != owner {
-			return nil, errors.New("NETWORK_RECORDING_CONNECT_OWNER_CHANGED")
+			return errors.New("NETWORK_RECORDING_CONNECT_OWNER_CHANGED")
 		}
 		if _, _, err := transferred.checkpointReadOwners(readErrors); err != nil {
-			return nil, err
+			return err
 		}
 	} else if err := httpOwner.checkpointHTTP1WireReadErrors(readErrors); err != nil {
-		return nil, err
+		return err
 	}
 	currentTLS, currentHTTP, currentClosed := owner.liveInputOwners()
 	if currentTLS != tlsOwner || currentHTTP != httpOwner || currentClosed || owner.ctx.Err() != nil {
-		return nil, errors.New("NETWORK_RECORDING_WIRE_ERROR_OWNER_CHANGED")
+		return errors.New("NETWORK_RECORDING_WIRE_ERROR_OWNER_CHANGED")
 	}
-	return readErrors, nil
+	return nil
 }
 
 func (input recordingHostInputLease) physicalOwner() *transparentIngress {
@@ -516,7 +531,10 @@ func (input recordingHostInputLease) physicalOwner() *transparentIngress {
 
 func revalidateRecordingLiveHostInput(input recordingHostInputLease) error {
 	root := input.physicalOwner()
-	wire := root.wire.Snapshot()
+	root.mu.Lock()
+	observed := root.recordingWireObservationLocked()
+	root.mu.Unlock()
+	wire := observed.wire
 	physicalCut := input.cut
 	if input.connectFacts != nil {
 		physicalCut.HostWire = input.connectFacts.Input.Combined
@@ -524,10 +542,10 @@ func revalidateRecordingLiveHostInput(input recordingHostInputLease) error {
 	if wire.ReadBytes != physicalCut.HostWire.Bytes || wire.ReadSHA256 != physicalCut.HostWire.SHA256 {
 		return errors.New("NETWORK_RECORDING_HOST_WIRE_FRONTIER_CHANGED")
 	}
-	readErrors, err := recordingHostWireReadErrors(root, wire)
-	if err != nil {
+	if err := validateRecordingHostWireReadErrors(root, observed); err != nil {
 		return err
 	}
+	readErrors := observed.readErrors
 	if len(readErrors) != len(input.wireReadErrors) {
 		return errors.New("NETWORK_RECORDING_WIRE_ERROR_INVENTORY_CHANGED")
 	}

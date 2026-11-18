@@ -110,28 +110,28 @@ func recordingReadQualification(root *transparentIngress, raw []error) (pending,
 // Join only the original source reads and qualification callbacks. A prior
 // owned Hijack/H1 interruption is not a source terminal while later original
 // reads are still delivering this fixed Native prefix.
-func awaitRecordingSourceWire(ctx context.Context, owner *transparentIngress, sent inputCheckpointPrefix) (*vpntunnel.TCPStreamFacts, bool, error) {
+func awaitRecordingSourceWire(ctx context.Context, owner *transparentIngress, sent inputCheckpointPrefix) (*vpntunnel.TCPStreamFacts, []error, bool, error) {
 	for {
 		owner.mu.Lock()
 		if owner.wireChanged == nil {
 			owner.wireChanged = make(chan struct{})
 		}
 		wake, version := owner.wireChanged, owner.wireVersion
-		wire := owner.wire.Snapshot()
-		raw := append([]error(nil), owner.wireReadErrors...)
+		observed := owner.recordingWireObservationLocked()
+		wire := observed.wire
 		ending := owner.closed || owner.retirementStarted
 		owner.mu.Unlock()
 		if err := ctx.Err(); err != nil {
-			return wire, false, err
+			return wire, nil, false, err
 		}
 		if wire.ReadBytes > sent.Bytes || wire.ReadBytes == sent.Bytes && wire.ReadSHA256 != sent.SHA256 {
-			return wire, false, errors.New("TCP_INPUT_CHECKPOINT_PREFIX_MISMATCH")
+			return wire, nil, false, errors.New("TCP_INPUT_CHECKPOINT_PREFIX_MISMATCH")
 		}
 		if ending {
-			return wire, true, nil
+			return wire, nil, true, nil
 		}
-		_, ownershipErr := recordingHostWireReadErrors(owner, wire)
-		pending, closing := recordingReadQualification(owner, raw)
+		ownershipErr := validateRecordingHostWireReadErrors(owner, observed)
+		pending, closing := recordingReadQualification(owner, observed.readErrors)
 		owner.mu.Lock()
 		changed := owner.wireVersion != version
 		owner.mu.Unlock()
@@ -139,25 +139,27 @@ func awaitRecordingSourceWire(ctx context.Context, owner *transparentIngress, se
 			continue // the same original read/join notification changed state
 		}
 		if closing {
-			return wire, true, nil
+			return wire, nil, true, nil
 		}
 		if ownershipErr != nil && !pending {
-			return wire, false, ownershipErr
+			return wire, nil, false, ownershipErr
 		}
 		if wire.ReadEOF && !pending {
-			return wire, true, nil
+			return wire, nil, true, nil
 		}
 		if ownershipErr == nil && !pending && wire.ReadBytes == sent.Bytes {
-			return wire, false, nil
+			// Keep the error inventory bound to the verified wire snapshot.
+			// The parser lease and commit revalidate that same cut separately.
+			return wire, observed.readErrors, false, nil
 		}
 		timing := recordingHostTiming(ctx)
 		timing.setWait("source_wire")
 		select {
 		case <-ctx.Done():
-			return wire, false, ctx.Err()
+			return wire, nil, false, ctx.Err()
 		case <-owner.retirementDone:
 			timing.setWait("")
-			return wire, true, nil
+			return wire, nil, true, nil
 		case <-wake:
 			timing.setWait("")
 		}
@@ -227,7 +229,7 @@ func (n *Netplane) prepareRecordingCurrentSource(ctx context.Context, s Session,
 	}
 	observed := inputCheckpointPrefix{Bytes: int64(domain.Native.Current.ObservedOffset), SHA256: domain.Native.Current.ObservedSHA256}
 	sent := inputCheckpointPrefix{Bytes: int64(domain.Native.Current.SendCompletedOffset), SHA256: domain.Native.Current.SendCompletedSHA256}
-	wire, ending, err := awaitRecordingSourceWire(ctx, owner, sent)
+	wire, readErrors, ending, err := awaitRecordingSourceWire(ctx, owner, sent)
 	if err != nil {
 		// Keep the domain code first: API and authored-step boundaries
 		// deliberately retain only that code, never arbitrary error text.
@@ -246,40 +248,37 @@ func (n *Netplane) prepareRecordingCurrentSource(ctx context.Context, s Session,
 		joined, err := n.prepareRecordingJoinedSource(ctx, s, binding, producer, domain, owner)
 		return joined, nil, err
 	}
-	readErrors, err := recordingHostWireReadErrors(owner, wire)
 	var input *recordingHostInputLease
-	if err == nil {
-		domain.WireReadError = wire.ReadError
-		domain.HTTP1ReadInterruptWireErrors = int64(len(readErrors))
-		domain.Cut = inputCheckpointCut{CheckpointID: producer.CheckpointID, SourceID: owner.id, Observed: observed, Sent: sent, HostWire: inputCheckpointPrefix{Bytes: wire.ReadBytes, SHA256: wire.ReadSHA256}}
-		// A handoff can have completed since the initial inventory. Only the
-		// actual child of this already selected parent may supply its domain.
-		if child == nil {
-			_, httpOwner, _ := owner.liveInputOwners()
-			if httpOwner != nil {
-				httpOwner.mu.Lock()
-				if transfer := httpOwner.connectLive; transfer != nil && transfer.parent == owner {
-					child = transfer.child
-				}
-				httpOwner.mu.Unlock()
+	domain.WireReadError = wire.ReadError
+	domain.HTTP1ReadInterruptWireErrors = int64(len(readErrors))
+	domain.Cut = inputCheckpointCut{CheckpointID: producer.CheckpointID, SourceID: owner.id, Observed: observed, Sent: sent, HostWire: inputCheckpointPrefix{Bytes: wire.ReadBytes, SHA256: wire.ReadSHA256}}
+	// A handoff can have completed since the initial inventory. Only the
+	// actual child of this already selected parent may supply its domain.
+	if child == nil {
+		_, httpOwner, _ := owner.liveInputOwners()
+		if httpOwner != nil {
+			httpOwner.mu.Lock()
+			if transfer := httpOwner.connectLive; transfer != nil && transfer.parent == owner {
+				child = transfer.child
 			}
+			httpOwner.mu.Unlock()
 		}
-		if child != nil {
-			owned, checkpointErr := prepareRecordingConnectPrefix(ctx, owner, child, &domain, readErrors)
-			input, err = &owned, checkpointErr
-		} else {
-			timing := recordingHostTiming(ctx)
-			timing.setWait("parser_checkpoint")
-			facts, lease, checkpointErr := owner.recordingInputCheckpoint(ctx, domain.Cut)
-			input = &recordingHostInputLease{owner: owner, cut: domain.Cut, lease: lease, facts: facts, wireReadErrors: readErrors}
-			err = checkpointErr
+	}
+	if child != nil {
+		owned, checkpointErr := prepareRecordingConnectPrefix(ctx, owner, child, &domain, readErrors)
+		input, err = &owned, checkpointErr
+	} else {
+		timing := recordingHostTiming(ctx)
+		timing.setWait("parser_checkpoint")
+		facts, lease, checkpointErr := owner.recordingInputCheckpoint(ctx, domain.Cut)
+		input = &recordingHostInputLease{owner: owner, cut: domain.Cut, lease: lease, facts: facts, wireReadErrors: readErrors}
+		err = checkpointErr
+		if err == nil {
+			domain.Live = &facts
+			timing.setWait("initial_publications")
+			domain.Publications, err = awaitInputCheckpointPublications(ctx, facts)
 			if err == nil {
-				domain.Live = &facts
-				timing.setWait("initial_publications")
-				domain.Publications, err = awaitInputCheckpointPublications(ctx, facts)
-				if err == nil {
-					timing.setWait("")
-				}
+				timing.setWait("")
 			}
 		}
 	}

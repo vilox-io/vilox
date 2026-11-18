@@ -16734,6 +16734,91 @@
         "currentControl": "connected_verified_existing_installation_no_reinstall"
       }
     },
+    "simulatorExistingAppAcceptance": {
+      "engineBuild": "b7bd68ddda3241e181020ad0be891d2a",
+      "appPolicy": "simulator-installed Bilibili packages; no physical-device operations",
+      "androidSearchRoute": {
+        "runId": "run_ec32d45cd072c6c7fc763000ab244803",
+        "observed": "legacy",
+        "cmpAcceptance": false
+      },
+      "androidSearchLoad": {
+        "runId": "run_9928c8641a0c74b40ed34b6d55d01812",
+        "passed": 4,
+        "prepareFailed": 12,
+        "firstPrepareError": "PLATFORM_COMMAND_DEADLINE_EXCEEDED",
+        "pendingNetworkSession": "net_a01bed21c158fab7d0490e3d974571a4",
+        "closeError": "ANDROID_REVERSE_CLOSE_NOT_DISPATCHED",
+        "executorRecovery": "NATIVE_TRANSPORT_FAILED"
+      },
+      "legacyCard96": {
+        "source": "gradation_air@ab18e115:tests/ad/Android/test_search_result_Android.py:2618",
+        "asset": "qualification/gradation-search/native-card96-live.vilox.ts",
+        "definitionHash": "ba0202894f1569d65276bc1e93911f9d667668c6688d79c21ca35d70d15613cd",
+        "state": "frozen_not_run",
+        "reason": "Android simulator debug connection unresponsive"
+      },
+      "iosBusiness108": {
+        "runId": "run_184042bf328e715b16cb44f101e1701f",
+        "passed": 0,
+        "undetermined": 3,
+        "failures": [
+          "HTTP2_LIVE_PREFIX_FRAME",
+          "NETWORK_RECORDING_TERMINAL_WIRE_UNCONFIRMED",
+          "NETWORK_RECORDING_WIRE_ERROR_INVENTORY_CHANGED"
+        ],
+        "captureClosed": true,
+        "failureStage": "recording_start_before_search_submit",
+        "failureEvidenceReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/cmp-ios-runtime/ios-108-three-current-app-simulator/recording-start-failure-review.json",
+        "wireObservationCandidate": "installed_single_case_inconclusive",
+        "wireObservationInstall": {
+          "buildId": "586f5f98e9ec45feafb00bfd8a0cd4dc",
+          "runtimeId": "runtime_92a46b5987af240dc900319396b102a4",
+          "payloadId": "install_e8623035b7b0939d9446f49cf3cce8ac",
+          "scope": "installed Engine/CLI; unchanged Mac capture component version 5000.0.27",
+          "ios108Regression": {
+            "runId": "run_ef1974dc04315b6da62ac0b3a040b475",
+            "scope": "108-short-tag-r14 only, current installed Bilibili simulator app",
+            "passedChecks": 3,
+            "notRunChecks": 10,
+            "failureAt": "recording start before search submit",
+            "errorCode": "NETWORK_RECORDING_TERMINAL_ADMISSION_INCOMPLETE",
+            "terminalEvidenceId": "ev_5ebe448aaeee4b818176d3e7276d0545",
+            "terminalObservation": "One parsed HTTP CONNECT to configured Mac loopback proxy, no matching published Flow. Original retention/coverage remain strict. Prior wire inventory failure did not recur; that exact path was not reached in this attempt.",
+            "captureClosed": true,
+            "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/ios-recording-current-runtime-candidate/ios-108-short-wire-regression/sealed-report.json"
+          },
+          "physicalRunParked": true
+        }
+      },
+      "harmonySearchEntry": {
+        "runId": "run_5d8da87a4fa0c03477ec22de29629604",
+        "verdict": "pass",
+        "requiredChecks": 4,
+        "settledInputs": 3,
+        "executionAndHoldClosed": true,
+        "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/cmp-existing-package-entry/harmony-verified-result-header/report.get.json",
+        "scope": "Existing Harmony simulator app: enter query, submit, render keyword and official account. UI only; no CMP route, packet capture, or Mock acceptance inferred."
+      },
+      "harmonyRealSearchNetwork": {
+        "runId": "run_ef68c67e4b0100a7602c4499123cb534",
+        "networkSessionId": "net_b913ed4fd1510cd5ce535b478ae99390",
+        "scope": "connection selected Harmony simulator virtual machine",
+        "verdict": "undetermined",
+        "runtimeError": "OBSERVATION_WAIT_TIMEOUT",
+        "searchAllFlows": 0,
+        "decodedFlowCount": 14,
+        "httpDnsResponseCounts": {
+          "upstream_eof": 7,
+          "400": 2
+        },
+        "httpDns400Code": "OverseaNotSupported",
+        "settledNativeInputs": 3,
+        "captureClosed": true,
+        "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/cmp-existing-package-entry/harmony-real-network/report.get.json"
+      },
+      "fullSimulatorBusinessAcceptance": false
+    },
     "physicalLabCurrentBuild": {
       "casesPerTarget": 57,
       "caseScope": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/lab-physical-current/scope-and-admission.json",
