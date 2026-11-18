@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -20,24 +21,53 @@ type FailureResolution struct {
 }
 
 var failureCode = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,99}$`)
+var androidIdentityNumber = regexp.MustCompile(`^[0-9]+$`)
 
-func validateFailureResolution(s Snapshot, r FailureResolution) error {
+// OriginalFailureCommand admits a closed command for platform-specific receipt
+// interpretation. It never interprets the output or promotes an exit code.
+func OriginalFailureCommand(s Snapshot) (CommandResult, error) {
 	spec := s.Journal.Binding.Spec
-	if (spec.Request.Action != "install" && spec.Request.Action != "launch") ||
-		(spec.Request.Action == "install" && !filepath.IsAbs(spec.Request.Artifact)) ||
-		(spec.Request.Action == "launch" && spec.Request.Artifact != "") ||
-		!s.Closed || s.Alive || s.Retirement != nil || spec.Retire != nil ||
-		!reflect.DeepEqual(r.Binding, s.Journal.Binding) || s.Journal.Result == nil || s.Journal.Result.Outcome != "unknown" ||
-		(s.Gate != "dispatched" && s.Gate != "closed") || len(s.Journal.Commands) != 1 || len(s.Journal.Transactions) != 0 ||
-		!reflect.DeepEqual(s.Journal.Commands[0], r.Command) {
-		return errors.New("APP_SOURCE_FAILURE_RESOLUTION_UNBOUND")
+	if !s.Closed || s.Alive || s.Retirement != nil || spec.Retire != nil || s.Journal.Installation != nil ||
+		s.Journal.Result == nil || s.Journal.Result.Outcome != "unknown" ||
+		(s.Gate != "dispatched" && s.Gate != "closed") || len(s.Journal.Commands) != 1 {
+		return CommandResult{}, errors.New("APP_ORIGINAL_FAILURE_SOURCE_UNCONFIRMED")
 	}
-	c := r.Command
+	c := s.Journal.Commands[0]
 	intent, intentErr := time.Parse(time.RFC3339Nano, c.IntentAt)
 	finished, finishedErr := time.Parse(time.RFC3339Nano, c.FinishedAt)
-	if !commandsClosed(s.Journal.Commands) || c.Signal != "" || c.ErrorCode != "" || c.ExitCode != 0 ||
+	if c.Number != 1 || !commandsClosed(s.Journal.Commands) || c.Signal != "" ||
 		intentErr != nil || finishedErr != nil || finished.Before(intent) {
-		return errors.New("APP_SOURCE_FAILURE_COMMAND_UNCONFIRMED")
+		return CommandResult{}, errors.New("APP_ORIGINAL_FAILURE_COMMAND_UNCONFIRMED")
+	}
+	if spec.Request.Action == "open-url" && spec.Device.Platform == "android" {
+		// The Android context records the frozen shell target. It is not an
+		// independent platform transaction such as a package installer session.
+		device := s.Journal.Transactions["android-device-context"]
+		if spec.Request.Artifact != "" || len(s.Journal.Transactions) != 1 || len(device) != 5 ||
+			device["hardware"] == "" || device["hardware"] != spec.Device.PlatformIdentityRef || device["boot"] == "" || device["debugTarget"] == "" ||
+			!androidIdentityNumber.MatchString(device["userId"]) || !androidIdentityNumber.MatchString(device["transportId"]) ||
+			len(c.Args) != 4 || c.Args[0] != "-t" || c.Args[1] != device["transportId"] || c.Args[2] != "shell" ||
+			!strings.HasPrefix(c.Args[3], "'am' 'start' '-W' '--user' '"+device["userId"]+"' ") ||
+			c.ErrorCode != "APP_COMMAND_RESULT_UNCONFIRMED" || c.ExitCode != 1 {
+			return CommandResult{}, errors.New("APP_ORIGINAL_FAILURE_COMMAND_UNCONFIRMED")
+		}
+		return c, nil
+	}
+	if (spec.Request.Action != "install" && spec.Request.Action != "launch") ||
+		(spec.Request.Action == "install" && !filepath.IsAbs(spec.Request.Artifact)) ||
+		(spec.Request.Action == "launch" && spec.Request.Artifact != "") || len(s.Journal.Transactions) != 0 || c.ErrorCode != "" || c.ExitCode != 0 {
+		return CommandResult{}, errors.New("APP_ORIGINAL_FAILURE_COMMAND_UNCONFIRMED")
+	}
+	return c, nil
+}
+
+func validateFailureResolution(s Snapshot, r FailureResolution) error {
+	c, err := OriginalFailureCommand(s)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(r.Binding, s.Journal.Binding) || !reflect.DeepEqual(c, r.Command) {
+		return errors.New("APP_SOURCE_FAILURE_RESOLUTION_UNBOUND")
 	}
 	if r.Result.Outcome != "settled_error" || r.Result.Proof == "" || len(r.Result.Proof) > 4096 ||
 		!failureCode.MatchString(r.Result.ErrorCode) || r.Result.At != c.FinishedAt {
