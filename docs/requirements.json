@@ -3119,8 +3119,8 @@
     }
   },
   "currentAcceptance": {
-    "state": "simulator_final_lab_batches",
-    "updatedAt": "2026-11-18T18:56:34Z",
+    "state": "simulator_lab_main_and_generated_accepted_business_pending",
+    "updatedAt": "2026-11-18T19:11:26Z",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,
     "currentNonphysicalDeliveryAccepted": false,
@@ -3130,6 +3130,8 @@
     "simulatorLabFinalAcceptance": {
       "installedBuildId": "9a3258307d684b719f69dff81346ba77",
       "networkReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/installed-027-lab-final/network-final-review.json",
+      "coreAndGeneratedReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/installed-027-lab-final/core-generated-review.json",
+      "aggregate": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/installed-027-lab-final/lab-final-aggregate.json",
       "networkCasesPassed": 24,
       "networkRequiredChecksPassed": 168,
       "networkNativeInputsSettledOk": 468,
@@ -3137,13 +3139,27 @@
       "networkSessionsEnded": 3,
       "networkFixtureRoutesClosed": 4,
       "coreCasesPerSimulator": 48,
-      "coreState": "running",
+      "coreState": "passed",
       "coreRunIds": {
         "android": "run_af4aaf371ee137a4531aaf4d417f8ed5",
         "ios": "run_0cd970375a882516146486532a78ebf6",
         "harmony": "run_35185ed128a4804f0fafad43d83df6cc"
       },
-      "boundary": "当前安装版三模拟器并行，Android/iOS 按 Lab App 捕获，鸿蒙按实际 VM 捕获并从当前夹具自动选择 LAN 原点。网络组已封存；核心 43 条加独立协议 5 条已启动，不把运行中格子记为通过。该组仍不证明 B 站原生搜索、真机或整目标完成。"
+      "generatedCasesPerSimulator": 9,
+      "generatedState": "passed",
+      "generatedRunIds": {
+        "android": "run_af709dd655db017b69c3ebbcf083b9cf",
+        "ios": "run_cbc23f0e1473f7d148e69734d222597b",
+        "harmony": "run_d11adcb94262b48b7d61530d01bdf952"
+      },
+      "totalPassedCases": 195,
+      "totalRequiredChecksPassed": 711,
+      "totalNativeInputsSettledOk": 1858,
+      "totalRequiredClosuresConfirmed": 1955,
+      "totalNetworkSessionsEnded": 6,
+      "totalFixtureRoutesClosed": 11,
+      "fixtureExited": true,
+      "boundary": "三个模拟器在同一当前安装版各通过 56 条手写和 9 条已保存 AI 生成用例。按 Lab App 捕获 Android/iOS，按实际选定 VM 捕获鸿蒙；夹具自动选择当前 LAN 原点。原 Android 8787 准备拒绝保留，未创建路由/抓包/Run；另行使用 8788，不视为旧请求重放。仅覆盖当前 Lab 主集和生成集；B 站原生搜索、原 70 项、真机、当前性能与扩展验收另计。"
     },
     "previousAcceptedScope": {
       "state": "agreed_nonphysical_local_delivery_accepted",
@@ -3267,8 +3283,8 @@
       }
     },
     "auditRoot": ".checks/lab-closeout",
-    "acceptanceScope": "当前 .25 安装版上，Android、iOS、鸿蒙模拟器各跑通 Lab 核心组 43/43 和网络组 8/8，夹具路由及网络组抓包均已关闭。iOS 模拟器另有一条原 B 站搜索 37/37 检查通过。真机和原 B 站全量仍需另验。",
-    "wholeProductClaimBoundary": "三模拟器 Lab 153 项均通过；一条 iOS 原搜索三阶段通过，精确响应写入／请求最终发送竞态未再次触发。iPhone 真机三个角色签名及调试 Profile 已核，但尚无新 VPN 在实机安装、运行、恢复的验收。保留原 70 项和六端整体的未完成状态，不改判历史失败。",
+    "acceptanceScope": "当前 build 9a325830… 上，Android、iOS、鸿蒙模拟器各通过 56 条手写 Lab 用例与 9 条生成用例，共 195 条、711 项检查。六场捕获、十一条夹具路由均已结束；原运行和收尾证据见 simulatorLabFinalAcceptance。",
+    "wholeProductClaimBoundary": "当前三模拟器 Lab 主集和生成集已通过。现有 iOS B 站包观察到 CMP 分流；鸿蒙 B 站客户端仍拒绝测试 CA，均不记为原生业务通过。此前针对 iOS 响应竞态的回归只有路径通过证据，未重复触发原竞态。iPhone 签名材料已核，仍缺本目标要求的实机安装、VPN、Mock 与恢复验收；不改判历史失败，也不宣称原 70 项或六端整体完成。",
     "latestInstalledCandidate": {
       "runtimeId": "runtime_dbcf8d850ab48e693af454a0331c9a89",
       "pid": 60118,
