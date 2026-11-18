@@ -224,15 +224,17 @@ func nativeSourceAppPresent(rows map[int]string) bool {
 // An unreadable argv is uncertainty unless independent complete inventories
 // prove that exact snapshot PID has exited. Diagnostic shells have no
 // preparation argument and may exit between ps and the proc read.
+var errHarmonyNativeLauncherStillPresent = errors.New("HARMONY_NATIVE_LAUNCHER_STILL_PRESENT")
+
 func (p *Provider) confirmNativeLaunchersAbsent(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device, rows map[int]string) error {
 	if !uiTestPreparationID.MatchString(r.PreparationID) {
 		return errors.New("HARMONY_NATIVE_LAUNCHER_OWNER_UNCONFIRMED")
 	}
-	return p.confirmNativeCommandsAbsent(ctx, carrier, rows, r.PreparationID, "HARMONY_NATIVE_LAUNCHER_STILL_PRESENT")
+	return p.confirmNativeCommandsAbsent(ctx, carrier, rows, r.PreparationID, errHarmonyNativeLauncherStillPresent)
 }
 
 // A marker is only an absence fence, never authority to signal a process.
-func (p *Provider) confirmNativeCommandsAbsent(ctx context.Context, carrier contracts.Device, rows map[int]string, marker, presentError string) error {
+func (p *Provider) confirmNativeCommandsAbsent(ctx context.Context, carrier contracts.Device, rows map[int]string, marker string, presentError error) error {
 	for pid, name := range rows {
 		if name != "aa" && name != "sh" {
 			continue
@@ -254,7 +256,7 @@ func (p *Provider) confirmNativeCommandsAbsent(ctx context.Context, carrier cont
 		}
 		for _, arg := range args {
 			if strings.Contains(arg, marker) {
-				return errors.New(presentError)
+				return presentError
 			}
 		}
 	}
