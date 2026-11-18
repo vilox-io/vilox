@@ -7,7 +7,6 @@ import (
 	"slices"
 	"sort"
 
-	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/proxyroute/iossimcapture"
 )
 
@@ -141,17 +140,20 @@ func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, 
 		return nil, errors.New("HOST_RECORDING_NATIVE_ORIGINAL_BEGIN_CHANGED")
 	}
 	timing.setInventoryStage("roster")
-	roster, err := n.hostRecordingNativeRoster(ctx, hostCaptureLiveReadOwner(&r), cut)
-	if err != nil {
-		return nil, err
+	// The live receipt already read these immutable events, verified the
+	// producer seal and checked the history of every original read/send.
+	// Reuse that roster only while the exact journal index still names the
+	// same marker and settled rows and contains no release.
+	refs, ok := cursor.Checkpoints[cut.CheckpointID]
+	if !ok || refs.Started != cut.Started || refs.Sealed != cut.Sealed || refs.Released.EventID != "" || len(refs.SourceReleases) != 0 || len(refs.Roster) != len(cut.Sources) || len(refs.Sources) != len(cut.Sources) {
+		return nil, errors.New("HOST_RECORDING_NATIVE_SEAL_INDEX_CHANGED")
 	}
-	// Reprove pending read/send ownership and the precise marker-time native
-	// roster from the raw journal, independently of the cursor's TCP index.
-	proof := cut
-	proof.EvidenceRefs = append([]string(nil), cut.EvidenceRefs...)
-	timing.setInventoryStage("history")
-	if err = n.verifyHostCaptureCheckpointHistory(ctx, hostCaptureLiveReadOwner(&r), &proof); err != nil {
-		return nil, err
+	roster := make(map[string]hostCaptureCheckpointSource, len(cut.Sources))
+	for i, source := range cut.Sources {
+		if refs.Roster[i] != source.Marker || refs.Sources[i] != source.Settled {
+			return nil, errors.New("HOST_RECORDING_NATIVE_SEALED_ROSTER_CHANGED")
+		}
+		roster[source.ConnectionID] = source
 	}
 	timing.setInventoryStage("selected")
 	selected, preCarrier, reservationTerminals, err := n.hostRecordingNativeSelected(ctx, hostCaptureLiveReadOwner(&r), cut, history)
@@ -251,90 +253,6 @@ func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, 
 	sort.Slice(result, func(i, j int) bool { return result[i].AdmissionOrdinal < result[j].AdmissionOrdinal })
 	timing.setInventoryStage("complete")
 	return result, nil
-}
-
-func (n *Netplane) hostRecordingNativeRoster(ctx context.Context, r hostCaptureReadOwner, cut hostCaptureCheckpointReceipt) (map[string]hostCaptureCheckpointSource, error) {
-	refs, ok := r.SourceCursor.Checkpoints[cut.CheckpointID]
-	if !ok || refs.Started != cut.Started || refs.Sealed != cut.Sealed || refs.Released.EventID != "" || len(refs.SourceReleases) != 0 || len(refs.Roster) != len(cut.Sources) || len(refs.Sources) != len(cut.Sources) {
-		return nil, errors.New("HOST_RECORDING_NATIVE_SEAL_INDEX_CHANGED")
-	}
-	started, err := n.loadHostCaptureCheckpointEvent(ctx, r, cut.Started, cut.CheckpointID, "checkpoint_started")
-	if err != nil {
-		return nil, err
-	}
-	sealed, err := n.loadHostCaptureCheckpointEvent(ctx, r, cut.Sealed, cut.CheckpointID, "checkpoint_sealed")
-	if err != nil {
-		return nil, err
-	}
-	for key, expected := range map[string]uint64{"cutEpoch": cut.CutEpoch, "nextEpoch": cut.NextEpoch, "markerOrdinal": cut.MarkerOrdinal, "journalHistoryThrough": cut.HistoryThrough, "deadlineMonotonicNanos": cut.DeadlineMonotonicNanos} {
-		for _, event := range []iossimcapture.Event{started, sealed} {
-			value, err := nativeCheckpointUint(event, key)
-			if err != nil || value != expected {
-				return nil, fmt.Errorf("HOST_RECORDING_NATIVE_SEAL_FIELD_CHANGED:%s", key)
-			}
-		}
-	}
-	count, err := nativeCheckpointUint(sealed, "sourceCount")
-	if err != nil || count != uint64(len(cut.Sources)) {
-		return nil, errors.New("HOST_RECORDING_NATIVE_SEAL_COUNT_CHANGED")
-	}
-	markers := append([]hostCaptureTCPEventRef(nil), refs.Roster...)
-	settled := append([]hostCaptureTCPEventRef(nil), refs.Sources...)
-	sort.Slice(markers, func(i, j int) bool { return markers[i].Sequence < markers[j].Sequence })
-	sort.Slice(settled, func(i, j int) bool { return settled[i].Sequence < settled[j].Sequence })
-	roster := make(map[string]hostCaptureCheckpointSource, len(cut.Sources))
-	reservations := make(map[string]bool, len(cut.Sources))
-	descriptors := make([]map[string]any, 0, len(cut.Sources))
-	var previous uint64
-	timing := recordingHostTiming(ctx)
-	if timing != nil {
-		timing.inventoryTotal = len(cut.Sources)
-	}
-	for i, original := range cut.Sources {
-		if timing != nil {
-			timing.inventoryNativeID = original.ConnectionID
-		}
-		source, descriptor, err := n.decodeHostCaptureCheckpointSource(ctx, r, cut.CheckpointID, cut.CutEpoch, cut.MarkerOrdinal, markers[i], settled[i], uint64(i))
-		if err != nil {
-			return nil, err
-		}
-		if source != original || !source.selectionAtCut(cut.HistoryThrough) || source.AdmissionOrdinal <= previous || reservations[source.ReservationID] || source.Marker.Sequence <= cut.Started.Sequence || source.Settled.Sequence >= cut.SealSequence {
-			return nil, errors.New("HOST_RECORDING_NATIVE_SEALED_ROSTER_CHANGED")
-		}
-		if _, exists := roster[source.ConnectionID]; exists {
-			return nil, errors.New("HOST_RECORDING_NATIVE_SEALED_SOURCE_DUPLICATE")
-		}
-		previous = source.AdmissionOrdinal
-		reservations[source.ReservationID] = true
-		roster[source.ConnectionID] = source
-		descriptors = append(descriptors, descriptor)
-		if timing != nil {
-			timing.inventoryCompleted++
-		}
-	}
-	raw, err := checkpointCanonical(descriptors)
-	if err != nil {
-		return nil, err
-	}
-	if digest.Hash(raw) != cut.RosterSHA256 || sealed.Data["rosterSha256"] != cut.RosterSHA256 {
-		return nil, errors.New("HOST_RECORDING_NATIVE_ROSTER_HASH_CHANGED")
-	}
-	body := make(map[string]any)
-	for _, key := range []string{"checkpointContract", "checkpointID", "cutEpoch", "nextEpoch", "markerOrdinal", "journalHistoryThrough", "sourceCount", "deadlineMonotonicNanos", "rosterSha256"} {
-		value, ok := sealed.Data[key]
-		if !ok {
-			return nil, errors.New("HOST_RECORDING_NATIVE_SEAL_FIELD_MISSING")
-		}
-		body[key] = value
-	}
-	raw, err = checkpointCanonical(body)
-	if err != nil {
-		return nil, err
-	}
-	if digest.Hash(raw) != cut.ProducerReceiptSHA256 || sealed.Data["producerReceiptSha256"] != cut.ProducerReceiptSHA256 {
-		return nil, errors.New("HOST_RECORDING_NATIVE_SEAL_HASH_CHANGED")
-	}
-	return roster, nil
 }
 
 // Enumerate the complete journal prefix at the sealed cut, not the later
