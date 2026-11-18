@@ -112,7 +112,7 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 	}
 	// A borrowed Session is explicit capture intent, including author recordings
 	// whose assertions only inspect UI or values.
-	needsNetwork := network.sessionID != "" || requiresNetwork(t) || t.Options.Network.Scope != "" || t.Options.Network.Environment != nil || len(environment.HostsOverrides) > 0 || len(environment.RequestHeaderOverrides) > 0
+	needsNetwork := network.sessionID != "" || caseRequiresNetworkBinding(t, environment)
 	if a.Lifecycle == "running" && needsNetwork {
 		if network.admissionError != nil {
 			failPreparation("network.admission", network.admissionError)
