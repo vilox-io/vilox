@@ -16908,6 +16908,44 @@
           "boundary": "计时从已授权后的 run.start 开始，包含该次用例网络准备、业务、取证和报告封存，不含首次接入、独立的抓包授权和报告后 network.close。前次未确定样本用例耗时 43.284 秒，业务段 19.360 秒、末步后至封存 15.826 秒；本次通过不能证明偶发收尾故障已消失。旧 Python 同一条用例源码有 9 秒固定等待，但未找到同包、同设备、同 Mock 和断言口径的实测报告。替代 gradation_air 的性能要求为等价日常回归不更慢，此项仍待对照；不以单次通过、历史套件估值或放宽超时充当验收。"
         }
       },
+      "nativeGradationThreeCards": {
+        "android": {
+          "runId": "run_4c8275b92ced225f0c7ffc9a15abd977",
+          "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/native-search-58-89-96/android-scoped-rules/sealed-report.json",
+          "passedCases": 3,
+          "caseCount": 3,
+          "passedRequiredChecks": 14,
+          "requiredChecks": 14,
+          "settledInputs": 11,
+          "networkSessionClosed": true,
+          "boundary": "96 直播、89 标题时长、58 品牌描述均命中各自 Mock 并完成 UI 断言。"
+        },
+        "harmony": {
+          "runId": "run_4a60f836e126c5b96956c4ed73270e46",
+          "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/native-search-58-89-96/harmony-scoped-rules/sealed-report.json",
+          "passedCases": 0,
+          "caseCount": 3,
+          "passedRequiredChecks": 3,
+          "requiredChecks": 12,
+          "settledInputs": 11,
+          "networkSessionClosed": true,
+          "capturedFlowCount": 43,
+          "searchAllMatchesInFlowPreviews": 0,
+          "boundary": "原生入口及提交均有证据，三个结果页停在正在加载；捕获流量未见 SearchAll，Mock 和卡片未验证。不能据此断定鸿蒙不支持卡片。"
+        },
+        "ios": {
+          "runId": "run_ab69fd9c72d4e794e655f720c924193c",
+          "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/native-search-58-89-96/ios-home-entry/sealed-report.json",
+          "passedCases": 0,
+          "caseCount": 3,
+          "passedRequiredChecks": 0,
+          "requiredChecks": 14,
+          "settledInputs": 6,
+          "networkSessionClosed": true,
+          "boundary": "能打开搜索输入页，但当前包未显露足以证明原生路由的标识；未提交查询或运行 CMP。"
+        },
+        "scope": "已装模拟器 App 的原生搜索；CMP A/B、真机、旧展点和视觉断言不计入。"
+      },
       "androidInventoryAndDebugSeparation": {
         "buildId": "87b49212d7de4dcb801c76e838538d64",
         "sourceCommit": "b22a21db",
