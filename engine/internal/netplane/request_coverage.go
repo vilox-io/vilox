@@ -12,9 +12,11 @@ import (
 	"io"
 	"maps"
 	"net"
+	"net/url"
 	"reflect"
 	"sort"
 	"strconv"
+	"strings"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
@@ -1202,6 +1204,20 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 				if receipt.Connect == nil || receipt.Protocol != source.Protocol || receipt.Connect.Authority != source.ConnectAuthority {
 					result.Gap = true
 					return result, nil
+				}
+				// The CONNECT handler overwrites the URL authority before forwarding.
+				// The H2 server only admits origin-form paths, * and authority-form
+				// CONNECT, so an inner request cannot publish a different URL host.
+				// Keep the drain failure for unfiltered or same-host queries.
+				if plan != nil && len(plan.rules) == 1 && plan.rules[0].Host != "" && receipt.Connect.Producer == "go_http_connect_http2_requests_v2" {
+					authority := receipt.Connect.Authority
+					endpoint, parseErr := url.Parse("https://" + authority)
+					if parseErr == nil && endpoint.Host == authority && endpoint.Hostname() != "" && !strings.EqualFold(plan.rules[0].Host, endpoint.Hostname()) {
+						for _, ref := range record.EvidenceRefs {
+							refs[ref] = true
+						}
+						continue
+					}
 				}
 				valid, requestRefs, err := n.verifyConnectRequestDomain(ctx, workspace, binding, receipt, plan)
 				if err != nil {

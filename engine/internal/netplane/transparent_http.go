@@ -372,7 +372,10 @@ func (t *transparentIngress) serveHTTP(source net.Conn) (terminal string) {
 			}
 		}
 	}
-	terminal = ""
+	return t.serveHTTPInput(conn, useH2)
+}
+
+func (t *transparentIngress) serveHTTPInput(conn net.Conn, useH2 bool) (terminal string) {
 	handler := t.transparentHTTPHandler(useH2)
 	httpContext := context.WithValue(t.ctx, tunnelHTTPInputOwnerKey{}, tunnelHTTPInputOwner{domainID: t.id, ingress: t})
 	retirement := t.n.serveTunnelHTTP(t.c, httpContext, conn, handler, useH2)
