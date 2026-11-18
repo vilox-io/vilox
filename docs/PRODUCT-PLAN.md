@@ -460,7 +460,7 @@ iPhone 默认路线改为 Agent PacketTunnel 到电脑的真实 IP 隧道，共�
 
 iOS 真机并非只能配置 Wi-Fi 代理。Apple 的 Packet Tunnel Provider 可以承载到远端网关的真实 IP 隧道；普通模式与按 App 模式不能混淆。按 App Packet Tunnel、App Proxy 的 iOS 部署需要受管理设备／受管理 App，普通开发签名不授予随意选择第三方 App 的能力。未经此条件，不能给通用 VPN 添一个 App 名称就宣称只抓该 App；更不能为保持一致悄悄扩大到全设备捕获。部署前必须明确范围、与既有 VPN 的冲突和停止后的归还。HTTPS 内容仍须目标 App 实际接受捕获 CA，证书固定／自定义 TLS 拒绝不能通过关闭校验来冒充支持。
 
-当前 iPhone Packet Tunnel 按 Apple 支持的远端隧道模型实现：设备端承担隧道及明确路由，电脑 Engine 承担已经拥有的接入、证书、HTTP/TLS 与 Mock。不能把 macOS 专用透明代理当成 iOS 手机上的能力，也不把 Android 的本地 TUN 转代理实现原样搬入 iOS 扩展。Apple 明确列出的本地监听／代理和任意旁路转发不作为实现基础。自动 Wi-Fi 代理已退出新默认路线；原代理事务仍保留其真实结果和恢复义务。2026-11-14 用户因无法登录 Apple 账号，明确将新增能力、匹配调试 Profile 和新 iPhone VPN 真机验证留待回头完成；其余交付与模拟器验证继续。最终默认接入必须有完整生命周期，不能把技术选型或延期当作六端抓包能力已通过。官方依据与当前实现边界见[连接与抓包研究](research/updates/2026-11-11-device-connections-and-capture.md)。
+当前 iPhone Packet Tunnel 按 Apple 支持的远端隧道模型实现：设备端承担隧道及明确路由，电脑 Engine 承担已经拥有的接入、证书、HTTP/TLS 与 Mock。不能把 macOS 专用透明代理当成 iOS 手机上的能力，也不把 Android 的本地 TUN 转代理实现原样搬入 iOS 扩展。Apple 明确列出的本地监听／代理和任意旁路转发不作为实现基础。自动 Wi-Fi 代理已退出新默认路线；原代理事务仍保留其真实结果和恢复义务。调试 Profile 已补齐，当前交付包含带匹配签名的 iPhone 产物；实际设备安装、VPN 运行和配置恢复仍需独立验收。官方依据见[连接与抓包研究](research/updates/2026-11-11-device-connections-and-capture.md)，实测状态见[落实清单](requirements.json)。
 
 ### 8.3 捕获、编辑和断言
 
