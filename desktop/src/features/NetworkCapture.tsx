@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { call, readOriginalRequest, requestReference, requestResultUnconfirmed, StudioError, type StudioRequestReference } from "../bridge";
 import { captureAuthorityMatches, captureHostRoutes, capturePreparationAvailable, capturePreparationScopes, captureReady, captureSourceTerminationSelection } from "../network-capture";
-import type { CaptureAdmissionProof, CaptureSourceTerminationProof, CaptureSystemConsent, Device, HostServiceRoute, IOSProxyPreparation, NetworkSessionCapture, NetworkCaptureAuthority, NetworkCaptureEnvironment, NetworkCaptureMaterials, NetworkCaptureScope, NetworkCaptureSourceTerminationRequest, NetworkSession } from "../generated/protocol";
+import type { CaptureAdmissionProof, CaptureSourceTerminationProof, CaptureSystemConsent, Device, HarmonyCertificateTrust, HostServiceRoute, IOSProxyPreparation, NetworkSessionCapture, NetworkCaptureAuthority, NetworkCaptureEnvironment, NetworkCaptureMaterials, NetworkCaptureScope, NetworkCaptureSourceTerminationRequest, NetworkSession } from "../generated/protocol";
 import type { Perform } from "../types";
 import { deviceLabel } from "../device-state";
 
@@ -173,8 +173,19 @@ function HostRouteServerTrust({ route }: { route: HostServiceRoute }) {
   </section>;
 }
 
+const harmonyCertificateStates: Record<HarmonyCertificateTrust["state"], string> = {
+  enabled: "已找到并启用本次 CA，无需重复安装",
+  disabled: "已找到本次 CA，但尚未启用",
+  absent: "未找到本次 CA，请从 Vilox Agent 安装",
+  not_queried: "尚未查询",
+  unsupported: "当前系统不支持查询",
+  permission_denied: "系统未允许查询",
+  unknown: "本次查询未能确认",
+};
+
 function CaptureMaterials({ value, hostRoute }: { value: NetworkCaptureMaterials; hostRoute: boolean }) {
   const [links, setLinks] = useState<{ name: string; url: string }[]>([]);
+  const harmonyTrust = value.caMaterial?.record.trust;
   useEffect(() => {
     const binary = (raw: string) => Uint8Array.from(atob(raw), char => char.charCodeAt(0));
     const files = [
@@ -187,7 +198,8 @@ function CaptureMaterials({ value, hostRoute }: { value: NetworkCaptureMaterials
   }, [value]);
   return <section aria-label="网络会话准备材料">
     {hostRoute && <p>设备 HTTPS 接入材料：此处 CA 供设备接入使用，与服务器证书验证相互独立。可下载材料不代表设备已信任或目标 App 已接受 HTTPS。</p>}
-    <p>安装：{value.installed ? "已证明" : "未证明"} · 信任：{value.trustVerified ? "已证明" : "未证明"}{value.profile ? ` · 描述文件${value.profileSigned ? "已签名" : "未签名，请审阅"}` : ""}。材料、二维码和下载都不证明 App TLS。</p>
+    {harmonyTrust ? <p>鸿蒙当前用户证书库：{harmonyCertificateStates[harmonyTrust.state]}。目标 App 是否接受此证书，仍以实际 HTTPS 握手为准。</p>
+      : <p>安装：{value.installed ? "已证明" : "未证明"} · 信任：{value.trustVerified ? "已证明" : "未证明"}{value.profile ? ` · 描述文件${value.profileSigned ? "已签名" : "未签名，请审阅"}` : ""}。材料、二维码和下载都不证明 App TLS。</p>}
     {links.map(link => <p key={link.name}><a href={link.url} download={link.name}>{link.name}</a>{link.name === "guide.html" && <> · <a href={link.url} target="_blank" rel="noreferrer">查看配置说明与二维码能力</a></>} · SHA-256 <code>{value.sha256[link.name]}</code></p>)}
     {value.qrPng && <img alt="此网络会话的接入材料二维码" width="180" height="180" src={"data:image/png;base64," + value.qrPng} />}
     {value.qrUrl && <p><a href={value.qrUrl} target="_blank" rel="noreferrer">打开 Engine 发布的设备接入材料</a>。二维码复用本次设备路由；无需保持 Studio 打开，关闭网络会话后失效。首次公共 CA 下载使用 HTTP，请对照此处指纹；下载不等于安装或信任。</p>}
