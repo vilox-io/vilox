@@ -1,4 +1,4 @@
-import {errorDiagnostics,DefinitionMismatchError} from "./author-error.js";
+import {errorDiagnostics,DefinitionMismatchError,CollectionValidationError} from "./author-error.js";
 import {readFileSync,realpathSync} from "node:fs";
 import {resolve,relative,sep} from "node:path";
 import {runtime,hash,type TestOptions,type Registration,type AuthorHook,type AuthorFailure,type AuthorExecution} from "./runtime.js";
@@ -135,7 +135,10 @@ export function asset(path: string): Buffer {
     if (hash(b) !== a.hash) throw new DefinitionMismatchError("DEFINITION_MISMATCH: asset hash");
     return b;
   }
-  if (r.frozen) throw new DefinitionMismatchError("DEFINITION_MISMATCH: missing frozen asset");
+  if (r.frozen) {
+    if (r.mode === "collect") throw new CollectionValidationError("AUTHOR_ASSET_NOT_FROZEN", JSON.stringify(path));
+    throw new DefinitionMismatchError(`DEFINITION_MISMATCH: missing frozen asset ${JSON.stringify(path)}`);
+  }
   const full = realpathSync(resolve(r.root, path));
   const rel = relative(realpathSync(r.root), full);
   if (rel === ".." || rel.startsWith(".." + sep))

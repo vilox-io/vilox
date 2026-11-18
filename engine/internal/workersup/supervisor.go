@@ -102,6 +102,10 @@ func (e *CollectionError) PublicMessage() string {
 		return "动态资产引用需要在 vilox.config.ts 的 assets 数组中显式列出完整文件集合。"
 	case "INVALID_EXPLICIT_ASSET_CLOSURE":
 		return "assets 必须是工作区内文件路径组成的数组。"
+	case "AUTHOR_ASSET_NOT_FROZEN":
+		return e.withAuthorDetail("用例注册读取了未纳入运行定义的资产；请在 vilox.config.ts 的 assets 中声明该文件。")
+	case "FROZEN_MOCK_SCOPE_MISSING":
+		return e.withAuthorDetail("用例引用了不存在的 Mock scope；请核对用例与项目配置中的名称。")
 	case "UNSCOPED_MOCK_RULES_UNSUPPORTED":
 		return "Mock 规则必须放在具名 scope 中；项目配置和 MockSet 不支持顶层 rules。"
 	case "INVALID_MOCK_SCOPES":
@@ -116,10 +120,20 @@ func (e *CollectionError) PublicMessage() string {
 	return "Collection failed."
 }
 
+func (e *CollectionError) withAuthorDetail(message string) string {
+	var author *AuthorError
+	if errors.As(e.cause, &author) {
+		if detail, ok := strings.CutPrefix(author.Message, e.code+": "); ok && detail != "" {
+			return message + " " + detail
+		}
+	}
+	return message
+}
+
 func collectionFailure(result map[string]any) error {
 	code, _ := result["error"].(string)
 	switch code {
-	case "DYNAMIC_ASSET_REQUIRES_EXPLICIT_CONFIG_ASSETS", "INVALID_EXPLICIT_ASSET_CLOSURE", "UNSCOPED_MOCK_RULES_UNSUPPORTED", "INVALID_MOCK_SCOPES", "INVALID_MOCK_CONFIG", "INVALID_MOCKSET", "UNSAFE_JSON_INTEGER":
+	case "DYNAMIC_ASSET_REQUIRES_EXPLICIT_CONFIG_ASSETS", "INVALID_EXPLICIT_ASSET_CLOSURE", "AUTHOR_ASSET_NOT_FROZEN", "FROZEN_MOCK_SCOPE_MISSING", "UNSCOPED_MOCK_RULES_UNSUPPORTED", "INVALID_MOCK_SCOPES", "INVALID_MOCK_CONFIG", "INVALID_MOCKSET", "UNSAFE_JSON_INTEGER":
 		author, err := authorEnvelope(result, "collect")
 		if err != nil {
 			return err

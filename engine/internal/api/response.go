@@ -111,6 +111,10 @@ func (s *Server) response(result any, e error) contracts.APIResponse {
 		code = author.Code
 		data = map[string]any{"authorError": author}
 	}
+	var collection *workersup.CollectionError
+	if errors.As(e, &collection) {
+		return contracts.APIResponse{Error: contracts.APIError{Code: collection.Error(), Message: collection.PublicMessage(), Data: data}, AsOf: seq}
+	}
 	if errors.Is(e, store.ErrNotFound) {
 		code = "NOT_FOUND"
 	}

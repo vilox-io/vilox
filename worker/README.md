@@ -64,6 +64,10 @@ Vilox 内置的测试作者模块，随匹配的 Runtime 提供，不单独发�
 
 用例必须声明检查项及来源。收集冻结模块图和所有声明的数据资产；执行只读快照。动态资产路径请在 `defineConfig({assets:[...]})` 明确列出。没有 beforeAll、suite/worker 级 fixture，也没有自动原生输入重试。`ctx.ui.tap/type` 和 `Locator` 只等待树观察，不重发已经写入输入日志的原生动作；`ctx.ui.locator(selector, obligationId)` 或 `expect(locator, obligationId)` 的期望 ID 必须对应冻结的 `requires` 检查项。需要默认稳定 ID 时可用 `locatorId(selector)` 同时声明同名 obligation。
 
+用数据清单生成 Mock 变体时，在注册 `test(...)` 前调用 `asset(path)` 读出每个变体，再由测试函数使用已读到的内容。这样漏声明的文件会在收集时报出具体路径，不用等设备跑到那个变体。`network.scope` 也在收集时核对；找不到具名 scope 会指出用例和 scope。测试体中按运行结果计算的路径仍须事先声明，收集不会试跑测试体或设备操作来推断路径。
+
+`await ctx.app.launch(...)`、`terminate(...)` 和 `background(...)` 返回 `settlement: 'settled_ok'` 的原生输入回执；未成功结算时 API 会抛出错误。App 生命周期回执不是 Locator 的 `status` 结果，等待调用完成即可继续检查实际界面。
+
 TypeScript 是唯一用例作者语言。Studio 草稿保存真实源码；项目收集冻结模块图、数据、配置与 runtime，冻结和导出均保留该源码。模型只生成经过校验的结构化计划，由宿主一次编译为 SDK 调用；Worker 不解释步骤计划。
 
 `Locator.type(text)` 默认追加，`Locator.fill(text)` 始终替换。录制和探索保留追加/替换语义，只生成待复核的 TypeScript 草稿。目标可能在屏幕外时使用 `scrollIntoViewIfNeeded()`，需要滚动时保留真实原生输入与回执，失败或中断不会继续点击。

@@ -12,7 +12,7 @@ import {createAppSDK,type AppSDK} from "./app-sdk.js";
 import {duration} from "./duration.js";
 import {handleInterruption,type InterruptionRequest,type InterruptionResult} from "./interruption.js";
 import type {NativeInputArgs,NativeInputParams,OperationParams} from "./operation-contract.js";
-import type {AttemptBackendParams,AttemptResolveParams,AttemptResolveResult,NetworkProxyEndpoint,AttemptNetFlowsParams,AttemptNetFieldsParams,NetworkFlowsReadResult,NetworkFieldsReadResult,NativeReadRequest,NativeReadResult,Observation} from "./generated/protocol.js";
+import type {AttemptBackendParams,AttemptResolveParams,AttemptResolveResult,NetworkProxyEndpoint,AttemptNetFlowsParams,AttemptNetFieldsParams,NetworkFlowsReadResult,NetworkFieldsReadResult,NativeInput,NativeReadRequest,NativeReadResult,Observation} from "./generated/protocol.js";
 import {createNetworkScope,type NetworkMockHandle,type NetworkRecordingHandle,type NetworkRequestExpectation,type NetworkDecodedFlowResult} from "./network.js";
 import type {NetworkRequestMatch,NetworkRule,NetworkCapturedRequest,AttemptNetCaptureParams,AttemptNetRecordStartParams,AttemptNetDecodeParams} from "./generated/protocol.js";
 export interface Fixture<T> {
@@ -38,9 +38,9 @@ export interface TestContext {
   app: {
     ai: LockedAI;
     sdk: AppSDK;
-    launch: (options?: NativeInputParams<"launch">) => Promise<unknown>;
-    terminate: (options?: NativeInputParams<"terminate">) => Promise<unknown>;
-    background: (durationMs?: number) => Promise<unknown>;
+    launch: (options?: NativeInputParams<"launch">) => Promise<SettledNativeInput>;
+    terminate: (options?: NativeInputParams<"terminate">) => Promise<SettledNativeInput>;
+    background: (durationMs?: number) => Promise<SettledNativeInput>;
   } & Pick<TestContext["ui"], "locator" | "getByRole" | "getByLabel" | "getByTestId" | "getByPlaceholder" | "getByText">;
   ui: {
     tap: (s: Selector, options?: { observationId?: string }) => Promise<unknown>;
@@ -93,6 +93,8 @@ export interface TestContext {
   signal: AbortSignal;
   use: <T>(f: Fixture<T>) => Promise<T>;
 }
+export type SettledNativeInput = NativeInput & { settlement: "settled_ok" };
+
 export async function makeContext(
   reg: Registration,
 ): Promise<{ context: TestContext; cleanup: () => Promise<void> }> {
@@ -116,8 +118,8 @@ export async function makeContext(
   const setupPath = new AsyncLocalStorage<readonly string[]>();
   let cleaning = false;
   const network = createNetworkScope();
-  const input = async (...[operation, params]: NativeInputArgs) => {
-    const result = await ownOperation(() => sendOperation<{ settlement: string }>(operation, {
+  const input = async (...[operation, params]: NativeInputArgs): Promise<SettledNativeInput> => {
+    const result = await ownOperation(() => sendOperation<NativeInput>(operation, {
       ...params,
       inputId: randomUUID(),
     }));
@@ -130,7 +132,7 @@ export async function makeContext(
         result,
       );
     }
-    return result;
+    return result as SettledNativeInput;
   };
 
   const nativeTarget = async (selector: Selector, observationId: string): Promise<{ nodeId: string }> => {

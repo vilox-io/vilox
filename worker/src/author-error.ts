@@ -32,5 +32,5 @@ export class DefinitionMismatchError extends Error {
 }
 
 export class CollectionValidationError extends Error {
-  constructor(readonly code: string) { super(code); }
+  constructor(readonly code: string, detail?: string) { super(detail === undefined ? code : `${code}: ${detail}`); }
 }
