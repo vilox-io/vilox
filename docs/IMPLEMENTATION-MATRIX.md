@@ -74,7 +74,7 @@ Engine、CLI、Studio 正式安装，系统回读 .25 activated enabled。iOS �
 
 当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-response-failure-final-send-runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-response-failure-final-send-runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-response-failure-final-send-studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-response-failure-final-send-studio/build-receipt.json)。
 
-既有固定性能样本及归因父审保留原构建，本轮未重复性能轮次；功能回归不证明整套提速。迁移和App条件目标修复未降低正确性断言。
+既有固定性能样本和归因仍绑定原构建。当前安装版另做三模拟器 SDK 定点样本，验证样本有效性和输入时间归因；不同 App 包和设备的结果不作速度比例，也不证明整套提速或比 gradation_air 更快。
 
 基准依赖与样本证据：[.checks/full-acceptance-20261110/parent-coverage-audit/goal-current-coverage.md](../.checks/full-acceptance-20261110/parent-coverage-audit/goal-current-coverage.md)。
 
