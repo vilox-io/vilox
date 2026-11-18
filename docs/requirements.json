@@ -2879,16 +2879,17 @@
     "M2-05"
   ],
   "delivery": {
-    "updatedAt": "2026-11-17T22:13:12.540976Z",
+    "updatedAt": "2026-11-18T12:13:14.476343Z",
     "designRevision": "v3-consolidated-on-v2",
     "branch": "main",
-    "head": "3f4cd4c2d407532a0cca633738ef9887975fa466",
-    "main": "3f4cd4c2d407532a0cca633738ef9887975fa466",
-    "mode": "三台模拟器已通过此前的 153 项 Lab 验收。B 站原 70 项已封存，未全部通过。当前优先接入最新版真机并执行 Lab 每台 57 项；本轮真机尚未开始执行。",
+    "head": "341ac162cc629a1bc10650eb92c677a5723c9828",
+    "main": "341ac162cc629a1bc10650eb92c677a5723c9828",
+    "mode": "当前 Engine：三台模拟器的 Lab 核心各 49/49。Android、鸿蒙网络各 8/8；iOS 网络首轮 7/8，登录点击前超时的 Mock 资料项定点复验通过，首轮报告保留。vivo 核心 49/49、网络和 Mock 8/8 均通过。此后 Engine 单独换装了鸿蒙恢复候选。",
     "overall": "in_progress",
-    "next": "收尾鸿蒙原替换任务后安装现有新版 Agent、Runner 和 Lab 包；核对 iPhone 原控制会话并使用新版签名包。vivo 交还用户，等设备归还。B 站 iOS 原抓包仍未关闭，针对原失败复验后再跑最终全量。",
+    "next": "通过可核对的正式流程关闭鸿蒙旧 aa test 后继续剩余用例；找回 iPhone 后验证当前签名包。B 站需要有来源且可确认 CMP 分支的包和当前画面预期。",
     "scope": [
-      "三台模拟器每台通过 Lab 核心 43 条与网络 8 条；鸿蒙网络组使用实际选定虚拟机范围。B 站 70 条与 Lab 分开记录。iPhone 调试包签名及设备覆盖已查验，尚无本轮真机安装、VPN/TLS/Mock 或无线实测。"
+      "当前三台模拟器已有每端 57 条 Lab 用例的逐条通过证据。iOS 含一次定点复验，并非首轮全绿。Lab 与 B 站原 70 项分开计数。",
+      "vivo 旧执行会话已正常关闭，已重新接入并执行；鸿蒙真机原运行保留待执行用例，iPhone 未在本次设备清单中。尚不宣告六端或整体完成。"
     ],
     "historicalMatrix": [
       {
@@ -3119,7 +3120,7 @@
   },
   "currentAcceptance": {
     "state": "simulator_targeted_native_terminal_followup",
-    "updatedAt": "2026-11-18T00:43:17Z",
+    "updatedAt": "2026-11-18T12:13:14.476343Z",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,
     "currentNonphysicalDeliveryAccepted": false,
@@ -16570,6 +16571,124 @@
           "harmony": "run_343a8ee38cf445716658edac0dba701b",
           "boundary": "三台模拟器已用当前运行版并发启动各 49 条核心用例。抓包组各 8 条另跑；未将正在运行的用例计为通过。"
         }
+      },
+      "currentSimulatorAndVivoAcceptance": {
+        "engineBuildId": "e41cb2f83afc49ca830ebefcdbc37001",
+        "runtimeId": "runtime_83b284361c80f9f018c7bb0f56a80018",
+        "engineStartReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-owned-shell-exit/engine-start.json",
+        "simulatorRuns": {
+          "androidCore": {
+            "runId": "run_fcf411821d5b03df82cbd0334e4fddce",
+            "result": "pass",
+            "cases": {
+              "pass": 49
+            },
+            "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/final-e41cb2f8-android-sim-core49-report.json",
+            "routeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/final-e41cb2f8-android-sim-core49.json"
+          },
+          "iosCore": {
+            "runId": "run_db86c94ab7963badcb26fa20d2433b57",
+            "result": "pass",
+            "cases": {
+              "pass": 49
+            },
+            "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/final-e41cb2f8-ios-sim-core49-report.json",
+            "routeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/final-e41cb2f8-ios-sim-core49.json"
+          },
+          "harmonyCore": {
+            "runId": "run_343a8ee38cf445716658edac0dba701b",
+            "result": "pass",
+            "cases": {
+              "pass": 49
+            },
+            "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/final-e41cb2f8-harmony-sim-core49-report.json",
+            "routeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/final-e41cb2f8-harmony-sim-core49.json"
+          },
+          "androidNetwork": {
+            "runId": "run_c15f6fb67e4cf16c89c2c31069389b82",
+            "result": "pass",
+            "cases": {
+              "pass": 8
+            },
+            "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/final-e41cb2f8-android-sim-network8-report.json",
+            "routeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/final-e41cb2f8-android-sim-network8.json",
+            "captureClosed": true
+          },
+          "harmonyNetwork": {
+            "runId": "run_f5e9d42f8d00f9cb65f9f38c8aaa5c6e",
+            "result": "pass",
+            "cases": {
+              "pass": 8
+            },
+            "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/final-e41cb2f8-harmony-sim-network8-accept-report.json",
+            "routeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/final-e41cb2f8-harmony-sim-network8-accept.json",
+            "captureClosed": true
+          },
+          "iosNetwork": {
+            "runId": "run_386c7892d6febb1b6e5395776470591c",
+            "result": "incomplete",
+            "cases": {
+              "pass": 7,
+              "incomplete": 1
+            },
+            "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/final-e41cb2f8-ios-sim-network8-accept-report.json",
+            "routeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/final-e41cb2f8-ios-sim-network8-accept.json",
+            "captureClosed": true
+          },
+          "iosNetworkTargeted": {
+            "runId": "run_d89721aaf3410dc8bd02badc0e34d68e",
+            "result": "pass",
+            "cases": {
+              "pass": 1
+            },
+            "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/final-e41cb2f8-ios-sim-profile-targeted-report.json",
+            "routeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/final-e41cb2f8-ios-sim-profile-targeted.json",
+            "captureClosed": true
+          }
+        },
+        "vivoCoreRunReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-owned-shell-exit/vivo-core49-user-rerun.json",
+        "iosInitialTimeout": "Mock 资料：lab-login-submit 原输入在生效前超时（rejected_before_effect）。定点新运行通过，原报告的未完成与夹具欠项不回写。",
+        "wholeGoalAccepted": false,
+        "vivoCancelledCoreRun": {
+          "runId": "run_18707c757e453a24f69398cbf65fb58b",
+          "cancelReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-owned-shell-exit/vivo-fresh-core49-user-cancel.json",
+          "routeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-owned-shell-exit/vivo-fresh-core49.json",
+          "boundary": "用户在首轮操作了真机，按其指令取消，保留原报告。路由和设备占用均已关闭。"
+        },
+        "vivoCoreRunId": "run_cc9cb09dc919916b55362d2b9339bfbc",
+        "vivoCore": {
+          "runId": "run_cc9cb09dc919916b55362d2b9339bfbc",
+          "pass": 49,
+          "total": 49,
+          "settledInputs": 383,
+          "closedRequiredResources": 299,
+          "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-owned-shell-exit/vivo-core49-user-rerun-report.json",
+          "routeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-owned-shell-exit/vivo-core49-user-rerun.json"
+        },
+        "vivoNetworkRunReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/final-e41cb2f8-vivo-network8-usb.json",
+        "harmonyRecoveryCandidate": {
+          "buildId": "b7bd68ddda3241e181020ad0be891d2a",
+          "state": "installed_reached_original_source",
+          "buildLog": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-close-continuation/runtime-build.log",
+          "boundary": "保留原运行、原输入判断和许可范围，候选复验只观察原关闭的结果，不再发送原终止信号。",
+          "runtimeId": "runtime_e1a6b6fbfd0d110b3b06bff6711e02d3",
+          "installReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-close-continuation/install-cli.json",
+          "engineStartReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-close-continuation/engine-start.json",
+          "originalRunId": "run_84d428f61002b7c17c621bbfa981b65c",
+          "readbackReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-close-continuation/harmony-resume-original-close.json",
+          "result": "HARMONY_AA_OBSERVER_RETIREMENT_UNCONFIRMED"
+        },
+        "vivoNetwork": {
+          "runId": "run_551459d78baa04e0a69fc326fcd17a7a",
+          "pass": 8,
+          "total": 8,
+          "settledInputs": 156,
+          "closedRequiredResources": 254,
+          "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/final-e41cb2f8-vivo-network8-usb-report.json",
+          "routeReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/simulator-priority/final-e41cb2f8-vivo-network8-usb.json",
+          "captureScope": "dev.vilox.lab only over USB reverse route",
+          "captureClosed": true
+        }
       }
     },
     "androidScopedURLRefusal": {
@@ -16618,9 +16737,9 @@
     "physicalLabCurrentBuild": {
       "casesPerTarget": 57,
       "caseScope": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/lab-physical-current/scope-and-admission.json",
-      "vivo": "Agent 155 已安装且接入；设备交还用户，本轮 Lab 0/57。",
-      "harmony": "原换包流程从已确认卸载后的资源阶段继续，已完成 Agent 和 Runner 安装与接入。Lab 动作定向 2/2 通过。网络会话未触发系统 VPN 确认，未启动网络用例；原捕获和夹具路由均已关闭。57 条全量尚未验收。",
-      "iphone": "新版 Agent、内嵌 Packet Tunnel、Runner 和 Lab 已签名构建。旧控制请求的文件投递和启动命令有回执，手机没有可核对的控制会话回执，仍阻止安装。本轮 Lab 0/57。"
+      "vivo": "当前 e41cb2f8 运行包：核心 49/49、网络与 Mock 8/8；抓包会话和 USB 夹具路由已关闭。该结果不代表 vivo 无线端到端或 B 站验收。",
+      "harmony": "原执行器收尾已通过原门槛，走到手机原 aa test 观察器检查；仍无退出证明，未重发原信号。原运行保留一个待执行用例。",
+      "iphone": "当前官方设备发现未见 iPhone；已有签名包，本次尚未安装或验证 VPN/TLS/Mock。"
     }
   },
   "updatedAt": "2026-11-18T08:09:22Z"
