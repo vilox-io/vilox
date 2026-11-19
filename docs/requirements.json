@@ -17107,6 +17107,15 @@
               "nativeReadinessReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/16gb-lab-native-readiness-report.json",
               "nativeReadinessCasesPassed": 4,
               "nativeReadinessChecksPassed": 16,
+              "remainingCoreAcceptance": {
+                "runId": "run_3bec0cc2e8d1b1bb2357fd40470fd73f",
+                "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/replacement-core-remainder-report.json",
+                "review": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/replacement-core-remainder-review.json",
+                "casesPassed": 44,
+                "checksPassed": 141,
+                "settledInputs": 343,
+                "boundary": "同一新鸿蒙模拟器补跑原 core49 集合中未验证的 44 条；另 5 条已有该设备通过报告，无重复执行。合计 49/49，分次执行。路线读回已关闭，测试服务正常退出。未运行 B 站或真机。"
+              },
               "httpMockRunId": "run_8d3932c2cf0303610b020689c6b14e62",
               "httpMockReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/16gb-lab-http-mock-report.json",
               "httpMockInputEvidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/16gb-lab-http-mock-text-input-evidence.json",
@@ -17249,11 +17258,19 @@
         "basis": "正式设备刷新维持 ANDROID_RUNTIME_KIND_UNCONFIRMED。原 ADB 传输仍报告 device，但底层查询 ro.kernel.qemu 的 shell 命令出现 PLATFORM_COMMAND_DEADLINE_EXCEEDED；登记的 deviceId 和 AVD 记录没有丢。登记、可用调试通道及当前会话归属需独立显示；本轮未重启，也无新的 Android 业务验收。"
       }
     },
+    "harmonyPhysicalNativeSearch": {
+      "deviceId": "device_82f47af5eb948d4e1c48321689034f70",
+      "installedApp": "yylx.danmaku.bili 8.52.0",
+      "preparedDefinition": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/physical-search-current/physical-definition.json",
+      "originalReset": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/physical-search-current/original-reset.error.json",
+      "oldLabReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/physical-search-current/retired-lab-report.json",
+      "boundary": "鸿蒙真机已通过 USB 发现并从系统读回 B 站版本；原生 96 已正式收集和冻结为真机适用，抓包范围为仅 B 站 App。原 Lab 已取消并封存，保留两条通过、一条结果未定和一条未执行；原 aa test 观察器仍在，输入和设备占用未解，正式恢复未释放设备。尚未向真机派发搜索，模拟器 CA 拒绝不代表真机结果。"
+    },
     "physicalLabCurrentBuild": {
       "casesPerTarget": 57,
       "caseScope": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/lab-physical-current/scope-and-admission.json",
       "vivo": "当前 e41cb2f8 运行包：核心 49/49、网络与 Mock 8/8；抓包会话和 USB 夹具路由已关闭。该结果不代表 vivo 无线端到端或 B 站验收。",
-      "harmony": "原执行器收尾已通过原门槛，走到手机原 aa test 观察器检查；仍无退出证明，未重发原信号。原运行保留一个待执行用例。",
+      "harmony": "已结束等待中的原运行，保留尚未执行的用例及原报告。正式恢复未取得原 aa test 观察器退出证明，设备占用仍在；见 harmonyPhysicalNativeSearch。",
       "iphone": "当前官方设备发现未见 iPhone；已有签名包，本次尚未安装或验证 VPN/TLS/Mock。"
     }
   },
