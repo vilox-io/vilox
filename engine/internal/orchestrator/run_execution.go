@@ -63,7 +63,7 @@ func (o *Orchestrator) executeAssignments(ctx context.Context, run contracts.Run
 						continue
 					}
 					pending = true
-					if cell.DeviceID == "" || active[cell.DeviceID] || contains(current.CancelledDeviceIDs, cell.DeviceID) {
+					if cell.DeviceID == "" || cell.Reason == contracts.DeviceStoppedForRecovery || active[cell.DeviceID] || contains(current.CancelledDeviceIDs, cell.DeviceID) {
 						continue
 					}
 					if stopped, exists := blocked[cell.DeviceID]; exists && cell.AssignmentRevision <= stopped {
@@ -159,7 +159,7 @@ func (o *Orchestrator) nextRunCell(ctx context.Context, run contracts.Run, plan 
 		if !exists {
 			return PlannedCase{}, assignment, false, errors.New("RUN_ASSIGNMENT_CELL_INVALID")
 		}
-		if cell.Applicable && assignment.DeviceID == device && assignment.State == "pending" && len(assignment.AttemptIDs) == 0 && assignment.AssignmentRevision > minimum {
+		if cell.Applicable && assignment.DeviceID == device && assignment.State == "pending" && len(assignment.AttemptIDs) == 0 && assignment.Reason != contracts.DeviceStoppedForRecovery && assignment.AssignmentRevision > minimum {
 			return cell, assignment, true, nil
 		}
 	}
@@ -198,7 +198,7 @@ func (o *Orchestrator) claimRunLane(ctx context.Context, run contracts.Run, devi
 		return current, false, nil
 	}
 	for _, cell := range current.Assignments {
-		if cell.State == "pending" && cell.DeviceID == device && len(cell.AttemptIDs) == 0 && cell.AssignmentRevision > minimum {
+		if cell.State == "pending" && cell.DeviceID == device && len(cell.AttemptIDs) == 0 && cell.Reason != contracts.DeviceStoppedForRecovery && cell.AssignmentRevision > minimum {
 			o.assignmentLanes.Store(run.RunID+"/"+device, true)
 			return current, true, nil
 		}

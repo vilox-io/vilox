@@ -1093,17 +1093,17 @@ func (o *Orchestrator) stopOwnedDevice(ctx context.Context, r contracts.Run, dev
 	_ = o.stopOwnedRunHold(stop, r.WorkspaceID, h)
 }
 func (o *Orchestrator) CancelDevice(ctx context.Context, workspace, id, device string) (contracts.Run, error) {
-	r, err := o.cancelDeviceExecution(ctx, workspace, id, device)
+	r, err := o.stopDeviceExecution(ctx, workspace, id, device, "cancel_device")
 	if err == nil && r.SealedAt == "" {
 		o.stopOwnedDevice(ctx, r, device)
 	}
 	return r, err
 }
 
-// Cancellation is recorded before its execution context is notified. Recovery
-// can use this phase without recursively entering the device completion gate.
-func (o *Orchestrator) cancelDeviceExecution(ctx context.Context, workspace, id, device string) (contracts.Run, error) {
-	r, err := o.transitionRun(ctx, workspace, id, lifecycle.RunEvent{Kind: "cancel_device", DeviceID: device})
+// Stop admission before notifying the current execution context. Recovery uses
+// the same stop boundary, but retains the untouched cells on the original device.
+func (o *Orchestrator) stopDeviceExecution(ctx context.Context, workspace, id, device, kind string) (contracts.Run, error) {
+	r, err := o.transitionRun(ctx, workspace, id, lifecycle.RunEvent{Kind: kind, DeviceID: device})
 	if err != nil || r.SealedAt != "" {
 		return r, err
 	}

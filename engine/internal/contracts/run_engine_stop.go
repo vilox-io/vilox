@@ -2,6 +2,8 @@ package contracts
 
 const EngineStoppedBeforeStart = "engine_stopped_before_start"
 
+const DeviceStoppedForRecovery = "device_stopped_for_recovery"
+
 // RunParkedForEngineStop describes the persisted queue, not the closure of
 // device, worker or network producers. Shutdown verifies those separately.
 func RunParkedForEngineStop(run Run) bool {

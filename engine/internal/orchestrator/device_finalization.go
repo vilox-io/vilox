@@ -155,9 +155,9 @@ func (o *Orchestrator) ResetDeviceExecution(ctx context.Context, workspace strin
 	if current.HoldID != hold.HoldID {
 		return current, errors.New("RUN_DEVICE_OWNER_CHANGED")
 	}
-	// Only cancel the lane after validating its original hold behind the
-	// completion gate; an obsolete recovery request cannot cancel a new lane.
-	if _, err := o.cancelDeviceExecution(ctx, workspace, hold.OwnerID, hold.DeviceID); err != nil {
+	// Stop the old lane, leaving unstarted work assigned to this device. An
+	// obsolete recovery request cannot stop a new lane behind this gate.
+	if _, err := o.stopDeviceExecution(ctx, workspace, hold.OwnerID, hold.DeviceID, "stop_device_for_recovery"); err != nil {
 		return current, err
 	}
 	if current.Fenced && current.PreparationID != "" && (current.Platform == "android" || current.Platform == "harmony") {
