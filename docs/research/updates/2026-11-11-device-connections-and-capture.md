@@ -14,6 +14,12 @@ iPhone 新路径已有 Agent App、内嵌 PacketTunnel、独立 XCTest 控制组
 
 鸿蒙模拟器的 B 站原生搜索实测再次验证了这条边界：抓包已取得 VM 来源，Agent 读回失败会话所用的同一 CA 已在当前用户证书库启用，但受测客户端仍在下游 TLS 握手拒绝该 CA。`grpc.biliapi.net` 和 `app.bilibili.com` 均有同类拒绝，未解密出 SearchAll。当前证据不能区分网络栈的信任库策略和其他证书限制，也不能证明卡片渲染有问题。先用目标包实际请求验证信任，再运行共享 Mock 业务组；不要求重复安装证书或绕开 App 校验。
 
+换装的 8.52.0 HAP 自带 `module.json` 标明 `debug: true`、`buildMode: debug`，原生 `libignet.so` 也含额外 CA 配置键。这些是包内事实，不代表调试信任已经生效。同一新模拟器、同一已启用 CA，Lab 真实 HTTPS 与 Mock 通过 4/4；B 站原生搜索 96 已提交，`grpc.biliapi.net` 仍返回 79 次客户端 `unknown certificate authority`，SearchAll 未进入抓包解码层。详见[落实清单](../../requirements.json)的 `replacementPackage852.confirmedCAAndTLS`。
+
+可交给 B 站鸿蒙网络维护方验证的切入点是 IgHttp 的**首次启动配置**。KNTR `919cd771c82d` 中，`IgnetConfig.ts` 先把 HTTP 配置交给 `HttpServer`，再创建 RPC Engine；`MossTask.ets:195–208` 读 DD 的默认键，普通 Debug 和系统代理监视均不等于设置了信任根。`bili_ignet 0.0.51` 的 [GrpcClient.cpp:446–456](https://git.bilibili.co/app-public/ignet/-/blob/cd916e01a28d4be44f3abb12e56fb7b4c82ba204/rpc/GrpcClient.cpp#L446-456) 创建 Ignet 安全通道，所用 [gRPC transport:1661–1675](https://git.bilibili.co/app-public/grpc/-/blob/0126b3bc2092d6a71b2ac4fc39510331795398f2/src/core/ext/transport/ignet/transport/ignet_transport.cc#L1661-1675) 在无显式 Engine 时走 `IgHttp_Init_Engine(nullptr)`。`bili_ighttp 0.0.116` 的 [HttpEngine.cpp:44–74](https://git.bilibili.co/app-public/http/-/blob/b52f001f5c8fa0ef8df1d5ced3b80f377dd0be42/core/HttpEngine.cpp#L44-74) 只在首次创建时读取配置；[HttpSecurity.cpp:81–180](https://git.bilibili.co/app-public/http/-/blob/b52f001f5c8fa0ef8df1d5ced3b80f377dd0be42/core/security/HttpSecurity.cpp#L81-180) 在额外根加载启用后读取 `ighttp_uat_certs_path` 指向的证书**目录**，默认用户证书目录则是 Android 路径。未找到这份 HAP 有能在启动前提交相应配置、同时验证证书链及主机名的本地入口；不能用源码推断其运行时 DD 值或判定钉扎。
+
+下一份测试包的验收条件：仅在内部测试构建早期加载这一张公开 CA，保留既有根库、完整链和主机名校验，不改域名、路由或原请求。提供运行时加载回执，并用正常域名成功、错误主机名和无关测试 CA 失败做对照；真实 SearchAll 解码、Mock 命中和 96 卡断言应在同一次原生测试中分别留证。通过后再跑 89、58。无需更改线上 DD、Mac 信任或模拟器系统信任策略。
+
 以下选型段落保留研究时序和原始失败，涉及“候选”“重新选型”“工具栏代理”的描述已被本节当前路线取代，不作为用户操作指南或当前验收结论。
 
 ## 本轮范围与来源性质
