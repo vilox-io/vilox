@@ -17321,7 +17321,15 @@
         "simulatorSearchRunId": "run_3e3a572c81f917dadded0b5284c98b17",
         "simulatorSearchPeerAlerts": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-current-lab/vm-native96-installed/tls-peer-alerts.json",
         "simulatorLabHttpsControl": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-current-lab/vm-https-control-acceptance.json",
-        "basis": "同一当前部署下，设备库存两端均报 B 站 8.52.0，不证明包字节或信任配置相同。鸿蒙模拟器原生搜索 96 的启动、输入及提交共 4 个输入已结算，原生入口断言通过；模拟器的 grpc.biliapi.net 连接 48 次在下游握手报 unknown certificate authority，SearchAll 未进入 HTTP 层，Mock 和 UI 结果断言未运行。同一模拟器同一宿主捕获方式的 Lab 系统 HTTP 客户端实际 HTTPS 登录、账号和资料均 200，资料 Mock 命中且 4 项检查全过。两次网络会话及 Lab 路由均关闭。剩余障碍是该模拟器上的 B 站请求链未接受现有 CA，未证实具体运行配置或证书钉扎。"
+        "basis": "同一当前部署下，设备库存两端均报 B 站 8.52.0，不证明包字节或信任配置相同。鸿蒙模拟器原生搜索 96 的启动、输入及提交共 4 个输入已结算，原生入口断言通过；模拟器的 grpc.biliapi.net 连接 48 次在下游握手报 unknown certificate authority，SearchAll 未进入 HTTP 层，Mock 和 UI 结果断言未运行。同一模拟器同一宿主捕获方式的 Lab 系统 HTTP 客户端实际 HTTPS 登录、账号和资料均 200，资料 Mock 命中且 4 项检查全过。两次网络会话及 Lab 路由均关闭。剩余障碍是该模拟器上的 B 站请求链未接受现有 CA，未证实具体运行配置或证书钉扎。",
+        "afterWifiAssociation": {
+          "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-current-lab/vm-native96-after-wifi/foreground-and-close-review.json",
+          "basis": "系统弹窗报告当前 WLAN 无互联网，挡住了原生搜索；只结算了启动，未输入或提交。同期 gRPC 仍有 14 条握手因 CA 不受信被拒。网络会话和准备资源已关闭。"
+        },
+        "afterWifiDialogDismissed": {
+          "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-current-lab/vm-native96-after-dialog/acceptance.json",
+          "basis": "用户关闭 WLAN 弹窗后，同定义的原生搜索 96 已到达并提交，4 个输入正常结算，原生路由断言通过。grpc.biliapi.net 仍有 49 条连接在下游握手报 unknown certificate authority，解出的 SearchAll 为 0，其余断言未运行。网络会话和准备资源已关闭。Wi-Fi 弹窗和请求链不信任抓包 CA 是两处不同的故障。"
+        }
       },
       "boundary": "鸿蒙真机现有 B 站 8.52.0 的原生搜索 UI、实际 HTTPS 请求与 96 Mock 已实测。此结果不代表鸿蒙模拟器同包信任、无线传输、其他卡片、CMP 或全部业务已验收。正常执行会话已能在同一次开机内退出，历史卡死会话的同开机恢复仍未验收。"
     },
