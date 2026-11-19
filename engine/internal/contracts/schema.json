@@ -21317,6 +21317,10 @@
           "type": "string",
           "const": "ios-packet-tunnel",
           "description": "Explicit authenticated iOS packet transport, independent of kind, which retains the existing direct/reverse route topology semantics. Android/Harmony retain their original transport contract."
+        },
+        "iosAgentControl": {
+          "$ref": "#/$defs/IOSAgentControlBinding",
+          "description": "Exact independently prepared iPhone Agent controller; UI executor boot and connection generations do not identify this packet transport."
         }
       },
       "required": [
@@ -21328,8 +21332,6 @@
         "kind",
         "platformIdentityRef",
         "debugTarget",
-        "bootIdentity",
-        "connectionGeneration",
         "createdAt",
         "owner",
         "state"
@@ -21351,10 +21353,29 @@
           "then": {
             "required": [
               "iosPacketTunnelTLS",
-              "engineIdentity"
-            ]
+              "engineIdentity",
+              "iosAgentControl"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "bootIdentity"
+                  ]
+                },
+                {
+                  "required": [
+                    "connectionGeneration"
+                  ]
+                }
+              ]
+            }
           },
           "else": {
+            "required": [
+              "bootIdentity",
+              "connectionGeneration"
+            ],
             "not": {
               "anyOf": [
                 {
@@ -21365,6 +21386,11 @@
                 {
                   "required": [
                     "engineIdentity"
+                  ]
+                },
+                {
+                  "required": [
+                    "iosAgentControl"
                   ]
                 }
               ]

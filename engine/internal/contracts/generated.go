@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "bba1835b27cfabcc99b7fd13d4c30ecbd8333cf578e3e17f29b2a4437d88dcfd"
+const SchemaHash = "420f63fc6ca78d9ed7762553f8315b44f8659688061afb620e1adf6ac32862c1"
 const NativeSchemaHash = "0a7a2676a29e77330577be659c9e080ca18500447c85fa88bbdccf57446816b2"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -3237,8 +3237,8 @@ type NetworkCaptureCarrier struct {
 	Kind                 string                     `json:"kind"`
 	PlatformIdentityRef  string                     `json:"platformIdentityRef"`
 	DebugTarget          string                     `json:"debugTarget"`
-	BootIdentity         string                     `json:"bootIdentity"`
-	ConnectionGeneration string                     `json:"connectionGeneration"`
+	BootIdentity         string                     `json:"bootIdentity,omitempty,omitzero"`
+	ConnectionGeneration string                     `json:"connectionGeneration,omitempty,omitzero"`
 	CreatedAt            string                     `json:"createdAt"`
 	Owner                NativeNetworkCaptureOwner  `json:"owner"`
 	RunID                string                     `json:"runId,omitempty,omitzero"`
@@ -3247,6 +3247,7 @@ type NetworkCaptureCarrier struct {
 	IosPacketTunnelTLS   *IOSPacketTunnelCarrierTLS `json:"iosPacketTunnelTLS,omitempty,omitzero"`
 	EngineIdentity       string                     `json:"engineIdentity,omitempty,omitzero"`
 	TransportKind        string                     `json:"transportKind,omitempty,omitzero"`
+	IosAgentControl      IOSAgentControlBinding     `json:"iosAgentControl,omitempty,omitzero"`
 }
 type NetworkCaptureDecode struct {
 	Format                 string            `json:"format"`
