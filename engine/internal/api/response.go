@@ -133,6 +133,8 @@ func publicMessage(code string) string {
 	messages["HARMONY_AA_OBSERVER_SIGNAL_REJECTED"] = "手机拒绝了发给旧执行进程的退出信号。设备暂不接收新输入。"
 	messages["CURRENT_PREPARATION_REQUIRED"] = "此设备尚未为当前工作区准备执行器。请先在设备页完成当前工作区的接入准备，再继续。"
 	messages["EXECUTOR_REQUIRES_PREPARATION_LIFECYCLE"] = "请通过设备接入准备或断开执行连接；iOS Agent 使用包含 App、VPN 扩展和执行组件的完整安装清单，执行连接由设备准备流程管理。"
+	messages["IOS_PHYSICAL_COREDEVICE_UNAVAILABLE"] = "Apple 已识别这台 iPhone，但当前调试连接不可用。请接回 USB 或恢复 Apple 无线调试，然后核对原操作。"
+	messages["IOS_PHYSICAL_COREDEVICE_NOT_READY"] = "Apple 已识别这台 iPhone，但尚未确认已配对且调试连接就绪。请查看当前设备连接状态。"
 	messages["IOS_DEVICE_ROUTE_UNCONFIRMED"] = "尚未确认这台 iOS 设备的 Apple 执行连接，请检查当前连接与配对状态后重新核对。"
 	messages["IOS_DEVICE_ROUTE_MISMATCH"] = "所选或记录的 iOS 执行路由与 Apple 当前实际连接不一致。请核对当前 USB／无线连接；Vilox 不会强制切换 Apple 的载体。"
 	messages["IOS_USES_PAIRED_COREDEVICE_CARRIER"] = "iOS 执行连接由 Apple 管理；真机准备仅接受 USB（usb）或无线（network）要求，并在启动前核对实际连接。"

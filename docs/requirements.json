@@ -3343,7 +3343,7 @@
     },
     "auditRoot": ".checks/lab-closeout",
     "acceptanceScope": "当前 build 9a325830… 上，Android、iOS、鸿蒙模拟器各通过 56 条手写 Lab 用例与 9 条生成用例，共 195 条、711 项检查。六场捕获、十一条夹具路由均已结束；原运行和收尾证据见 simulatorLabFinalAcceptance。",
-    "wholeProductClaimBoundary": "三模拟器 Lab 主集和生成集已有前一安装版通过证据。当前 iOS 模拟器已定向通过三条 B 站原生搜索用例及 14 项断言；之前 CMP 分流的原报告保留。鸿蒙 B 站客户端仍拒绝测试 CA，搜索不记为通过。此前针对 iOS 响应竞态的回归只有路径通过证据，未重复触发原竞态。iPhone 签名材料已核，仍缺本目标要求的实机安装、VPN、Mock 与恢复验收；不改判历史失败，也不宣称原 70 项或六端整体完成。",
+    "wholeProductClaimBoundary": "三模拟器 Lab 主集和生成集已有前一安装版通过证据。当前 iOS 模拟器已定向通过三条 B 站原生搜索用例及 14 项断言；之前 CMP 分流的原报告保留。鸿蒙 B 站客户端仍拒绝测试 CA，搜索不记为通过。此前针对 iOS 响应竞态的回归只有路径通过证据，未重复触发原竞态。iPhone 已安装签名 Agent 并获系统 VPN 授权，仍缺实际隧道、HTTPS Mock 与配置恢复验收；不改判历史失败，也不宣称原 70 项或六端整体完成。",
     "latestInstalledCandidate": {
       "runtimeId": "runtime_87ade4ffd0d6d8fca5badad5171d1152",
       "pid": 55022,
@@ -6106,9 +6106,9 @@
       {
         "id": "M2",
         "scope": "iPhone Agent PacketTunnel automatic computer discovery/carrier, actual TLS/Mock and configuration restoration without manual IP/port",
-        "state": "profiles_signing_ready_current_package_update_and_physical_VPN_acceptance_required",
+        "state": "physical_agent_installed_VPN_consent_granted_end_to_end_acceptance_pending",
         "preentryNegativeControl": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/iphone-network-source-audit/findings.md",
-        "boundary": "不再以Apple登录/Profile缺失延期；新VPN为本goal必需，现有签名材料和父审G42完整签名包可用。G42 UI-only使用G37Agent的结果不作为新VPN验收；旧source与current包更新按原owner执行。",
+        "boundary": "签名 Agent 已装，原生记录确认系统已授予 VPN 权限。Apple 确认是已配对的同一台 iPhone，但调试连接不可用，最新关闭请求未派发 Stop。接回后先结算原会话，再验 VPN 实际启动、HTTPS Mock 和配置恢复。见 physicalLabCurrentBuild.iphoneConsentConfirmedAndStopPending。",
         "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-parent-integration/parent-final-source-review.json",
         "currentG41ProgressKey": "g41CurrentProgress",
         "previousStateBeforeG41": "implemented_signing_and_physical_acceptance_deferred_by_user",
