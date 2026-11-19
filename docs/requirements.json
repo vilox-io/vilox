@@ -17117,6 +17117,12 @@
               "httpNoInputMockRunId": "run_b38c62441e1882f21f6f84992a691e27",
               "httpNoInputMockReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/16gb-lab-rest-mock-no-editor-review.json",
               "caPanelEvidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/16gb-harmony-agent-ca-panel.png",
+              "keyboardPostSetup": {
+                "runId": "run_220da14cfb70128e6da3f50ac9435da8",
+                "review": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/post-layout-form-review.json",
+                "caReadback": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/post-layout-latest-trust.json",
+                "boundary": "首次键盘页面消失后，当前已装版本跑通中文、emoji 与组合字符用例：3/3 断言、5 次已结算输入，测试夹具和路由已关闭。CA 材料读回仍未知，Agent 证书安装记录为空；HTTPS 未派发。鸿蒙原生执行器新增前台冲突诊断，主包与 Runner 已构建，尚未安装复验该错误分支。"
+              },
               "latestPreflight": {
                 "tlsPreflightAfterReopen": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/19-lab-tls-preflight-review.json",
                 "trustReadback": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/19-ca-trust-readback.json",

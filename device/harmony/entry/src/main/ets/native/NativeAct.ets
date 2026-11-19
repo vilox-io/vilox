@@ -619,7 +619,10 @@ export class NativeAct {
         if (reply.status === 'completed') { inputsCompleted++; }
         timing?.start('inputSettlement');
         finishStage(); stage = 'verify'; current();
-        if (reply.status !== 'completed') { throw new ActFailure(task.completedEffects > 0 ? 'VERIFY_FAILED' : 'INJECTION_FAILED'); }
+        if (reply.status !== 'completed') {
+          if (reply.code === 'APP_NOT_FOREGROUND') { throw new ActFailure(reply.code); }
+          throw new ActFailure(task.completedEffects > 0 ? 'VERIFY_FAILED' : 'INJECTION_FAILED');
+        }
         if (action.kind === 'scrollUntil') { swipes++; stage = 'wait'; continue; }
         await this.verify(request, task, frame, target?.node);
         await this.capture(request, task, frame, result);
