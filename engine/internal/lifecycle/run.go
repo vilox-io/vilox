@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"dev.vilox/engine/internal/contracts"
 	"errors"
+	"slices"
 )
 
 type RunEvent struct {
@@ -18,7 +19,7 @@ type RunEvent struct {
 // attempt registration is part of the same transaction as the attempt document.
 func ApplyRun(r contracts.Run, event RunEvent) (contracts.Run, error) {
 	if r.SealedAt != "" {
-		if event.Kind == "cancel" || event.Kind == "cancel_device" {
+		if event.Kind == "cancel" || event.Kind == "cancel_device" || event.Kind == "stop_device_for_recovery" {
 			return r, nil
 		}
 		return r, errors.New("RUN_SEALED")
@@ -65,23 +66,35 @@ func ApplyRun(r contracts.Run, event RunEvent) (contracts.Run, error) {
 		}
 		r.CancelRequested = true
 		r.Lifecycle = "stopping"
-	case "cancel_device":
+	case "cancel_device", "stop_device_for_recovery":
 		if !selected {
 			return r, errors.New("DEVICE_NOT_IN_RUN")
 		}
-		for _, id := range r.CancelledDeviceIDs {
-			if id == event.DeviceID {
-				return r, nil
-			}
+		keepAssignment := event.Kind == "stop_device_for_recovery"
+		stopped := slices.Contains(r.CancelledDeviceIDs, event.DeviceID)
+		if stopped && keepAssignment {
+			return r, nil
 		}
-		r.CancelledDeviceIDs = append(append([]string{}, r.CancelledDeviceIDs...), event.DeviceID)
-		r.AssignmentRevision++
+		// The old execution lane cannot accept work in either case. Only an
+		// explicit cancellation returns its untouched cells to the unassigned pool.
+		if !stopped {
+			r.CancelledDeviceIDs = append(append([]string{}, r.CancelledDeviceIDs...), event.DeviceID)
+		}
+		changed := false
 		for i := range r.Assignments {
 			if r.Assignments[i].DeviceID == event.DeviceID && len(r.Assignments[i].AttemptIDs) == 0 && r.Assignments[i].State == "pending" {
-				r.Assignments[i].DeviceID = ""
-				r.Assignments[i].AssignmentRevision = r.AssignmentRevision
-				r.Assignments[i].Reason = "device_cancelled_before_start"
+				changed = true
+				r.Assignments[i].AssignmentRevision = r.AssignmentRevision + 1
+				if keepAssignment {
+					r.Assignments[i].Reason = contracts.DeviceStoppedForRecovery
+				} else {
+					r.Assignments[i].DeviceID = ""
+					r.Assignments[i].Reason = "device_cancelled_before_start"
+				}
 			}
+		}
+		if !stopped || changed {
+			r.AssignmentRevision++
 		}
 	case "device_failed":
 		if !selected || event.Failure.DeviceID != event.DeviceID || contracts.Validate("RunDeviceFailure", event.Failure) != nil {
@@ -113,7 +126,7 @@ func ApplyRun(r contracts.Run, event RunEvent) (contracts.Run, error) {
 			if cell.CellID != event.Attempt.CellID {
 				continue
 			}
-			if cell.DeviceID != event.DeviceID || cell.AssignmentRevision != event.Attempt.AssignmentRevision || (cell.State != "pending" && cell.State != "started") {
+			if cell.DeviceID != event.DeviceID || cell.AssignmentRevision != event.Attempt.AssignmentRevision || cell.Reason == contracts.DeviceStoppedForRecovery || (cell.State != "pending" && cell.State != "started") {
 				return r, errors.New("RUN_ASSIGNMENT_CHANGED")
 			}
 			if len(cell.AttemptIDs) > 0 {

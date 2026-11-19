@@ -23,24 +23,29 @@ function matchesCoverage(device: Device, target: RunCoverageTarget) {
     (!target.requiredDeviceId || target.requiredDeviceId === device.deviceId);
 }
 
+function waitingForRecovery(cell: Run["assignments"][number]) {
+  return cell.state === "pending" && cell.reason === "device_stopped_for_recovery";
+}
+
 export function RunQueueSummary({ run, devices, compact = false }: { run: Run; devices: Device[]; compact?: boolean }) {
   const counts = {
     waiting: run.assignments.filter(cell => cell.state === "pending" && !cell.deviceId).length,
-    queued: run.assignments.filter(cell => cell.state === "pending" && !!cell.deviceId).length,
+    recovering: run.assignments.filter(waitingForRecovery).length,
+    queued: run.assignments.filter(cell => cell.state === "pending" && !!cell.deviceId && !waitingForRecovery(cell)).length,
     started: run.assignments.filter(cell => cell.state === "started").length,
     finished: run.assignments.filter(cell => cell.state === "finished").length,
     notRun: run.assignments.filter(cell => cell.state === "not_run").length,
   };
   if (compact) return <div className="run-queue">
     <span>{run.assignments.length} 个覆盖单元</span>
-    <small>待分配 {counts.waiting} · 排队 {counts.queued} · 执行中 {counts.started} · 已结束 {counts.finished} · 未运行 {counts.notRun}</small>
+    <small>待分配 {counts.waiting} · 排队 {counts.queued}{counts.recovering > 0 && ` · 待原机继续 ${counts.recovering}`} · 执行中 {counts.started} · 已结束 {counts.finished} · 未运行 {counts.notRun}</small>
   </div>;
   return <section className="run-queue" aria-label="运行队列与设备分片">
     <h3>队列与设备分片</h3>
     <p>{run.coverageTargets.map(coverageTargetLabel).join(" / ")}</p>
     {run.lifecycle === "waiting_for_devices" && <p role="status"><Badge state="waiting_device">等待继续</Badge> 已结束的用例已保留。接回原设备后可以继续剩余用例。</p>}
     <dl className="run-queue-stats">
-      {[["待分配", counts.waiting], ["已排队", counts.queued], ["执行中", counts.started], ["已结束", counts.finished], ["未运行", counts.notRun]].map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}
+      {[["待分配", counts.waiting], ["已排队", counts.queued], ...(counts.recovering ? [["待原机继续", counts.recovering]] : []), ["执行中", counts.started], ["已结束", counts.finished], ["未运行", counts.notRun]].map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}
     </dl>
     <details>
       <summary>候选池 {run.deviceIds.length} 台 · 查看各设备分片</summary>
@@ -76,10 +81,11 @@ export function RunCoverageMatrix({ run, matrix, attempts, devices, selectAttemp
           const attempt = cellAttempts.at(-1);
           const deviceId = assignment ? assignment.deviceId : cell.deviceId;
           const pending = !run.sealedAt && assignment?.state === "pending";
-          const state = !cell.applicable ? "skip" : pending ? deviceId ? "queued" : "waiting_device" :
+          const recovering = !!assignment && waitingForRecovery(assignment);
+          const state = !cell.applicable ? "skip" : pending ? deviceId && !recovering ? "queued" : "waiting_device" :
             attempt && !attempt.sealedAt ? attempt.lifecycle : assignment?.state === "started" ? "running" : assignment?.state === "not_run" ? "not_run" : cell.verdict.headline;
           return <td key={cell.cellId} data-cell-id={cell.cellId}>
-            <Badge state={state}>{!cell.applicable ? "平台不适用" : state === "waiting_device" ? "等待分配设备" : undefined}</Badge>
+            <Badge state={state}>{!cell.applicable ? "平台不适用" : state === "waiting_device" ? recovering ? "待原机继续" : "等待分配设备" : undefined}</Badge>
             <small>{deviceId ? deviceLabel(devices.find(device => device.deviceId === deviceId), deviceId) : "尚未分配设备"}</small>
             {attempt && selectAttempt && <button type="button" className="subtle" onClick={() => selectAttempt(attempt)}>查看尝试 {attempt.index + 1}</button>}
             <details><summary>单元与尝试</summary><small className="mono">{cell.cellId}</small>
@@ -310,15 +316,23 @@ function RunAssignmentEditor({ run, matrix, attempts, devices, sessions, workspa
   const selectedNetworks = Object.fromEntries(destinationIds.flatMap(deviceId => networks[deviceId] ? [[deviceId, networks[deviceId]]] : []));
   const invalidNetwork = Object.entries(selectedNetworks).some(([deviceId, sessionId]) => !networkEditable(deviceId) ||
     !availableNetworks(deviceId).some(session => session.sessionId === sessionId));
-  const waiting = matrix.filter(cell => cell.applicable && editable(cell.cellId) &&
-    (run.lifecycle === "waiting_for_devices" || !run.assignments.find(item => item.cellId === cell.cellId)?.deviceId));
+  const waiting = matrix.filter(cell => {
+    const assignment = run.assignments.find(item => item.cellId === cell.cellId);
+    return cell.applicable && editable(cell.cellId) && assignment &&
+      (run.lifecycle === "waiting_for_devices" || !assignment.deviceId || waitingForRecovery(assignment));
+  });
+  const assignedDevice = new Map(run.assignments.map(cell => [cell.cellId, cell.deviceId]));
+  const originalIds = new Set(waiting.map(cell => assignedDevice.get(cell.cellId)).filter(Boolean));
   const resumeCandidates = devices.filter(device => !device.fenced && !device.holdId && !device.activeInputId &&
     device.control?.status === "connected" && device.readiness.program?.status === "ready" &&
     waiting.some(cell => matchesCoverage(device, cell)));
-  const originalCandidates = resumeCandidates.filter(device => run.deviceIds.includes(device.deviceId));
+  const originalCandidates = resumeCandidates.filter(device => originalIds.size ? originalIds.has(device.deviceId) : run.deviceIds.includes(device.deviceId));
   const resumeDevice = resumeCandidates.find(device => device.deviceId === resumeDeviceId) ??
     (!resumeDeviceId && originalCandidates.length === 1 ? originalCandidates[0] : undefined);
-  const resumeCells = resumeDevice ? waiting.filter(cell => matchesCoverage(resumeDevice, cell)) : [];
+  const resumeCells = resumeDevice ? waiting.filter(cell => {
+    const original = assignedDevice.get(cell.cellId);
+    return matchesCoverage(resumeDevice, cell) && (!!resumeDeviceId || !original || original === resumeDevice.deviceId);
+  }) : [];
   const resumeNetwork = resumeDevice ? networks[resumeDevice.deviceId] : undefined;
   return <section className="run-assignments" aria-label="显式设备分配">
     <h3>继续运行</h3>
@@ -386,7 +400,7 @@ function RunAssignmentEditor({ run, matrix, attempts, devices, sessions, workspa
           {value && !candidates.some(device => device.deviceId === value) && <option value={value}>{value} · 当前设备未读取</option>}
           {candidates.map(device => <option key={device.deviceId} value={device.deviceId}>{deviceOption(device)}</option>)}
         </select> : assignment?.deviceId ? deviceLabel(devices.find(device => device.deviceId === assignment.deviceId), assignment.deviceId) : "未分配"}</td>
-        <td>{assignment?.state === "pending" ? assignment.deviceId ? "已排队" : "等待设备" : assignment?.state === "started" ? "执行中，归属已固定" : assignment?.state === "finished" ? "已结束，归属已固定" : "未运行"}
+        <td>{assignment?.state === "pending" ? waitingForRecovery(assignment) ? "待原机继续" : assignment.deviceId ? "已排队" : "等待设备" : assignment?.state === "started" ? "执行中，归属已固定" : assignment?.state === "finished" ? "已结束，归属已固定" : "未运行"}
           {!!assignment?.attemptIds.length && <small>{assignment.attemptIds.length} 次原尝试</small>}{assignment?.reason && <small>{assignment.reason}</small>}</td>
       </tr>;
     })}</tbody></table></div>
