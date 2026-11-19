@@ -17117,6 +17117,13 @@
               "httpNoInputMockRunId": "run_b38c62441e1882f21f6f84992a691e27",
               "httpNoInputMockReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/16gb-lab-rest-mock-no-editor-review.json",
               "caPanelEvidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/16gb-harmony-agent-ca-panel.png",
+              "latestPreflight": {
+                "tlsPreflightAfterReopen": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/19-lab-tls-preflight-review.json",
+                "trustReadback": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/19-ca-trust-readback.json",
+                "keyboardLayoutOverlay": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/19-keyboard-layout-overlay.png",
+                "biliScopedTree": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/19-bili-home-observation.json",
+                "boundary": "B 站作用域树可读到首页导航；屏幕实拍仍是 Celia 的中文布局选择，不能据作用域树判断前台遮罩消失。已正式启动 Agent 设置入口，但画面仍被系统页覆盖。当前 CA 的系统证书清单读回仍未知，未派发 HTTPS 用例；本轮抓包、夹具路由和手工观察均已关闭。"
+              },
               "boundary": "新模拟器的四条 Lab 原生就绪用例全部通过。原账号 Mock 对照在输入用户名之前结束；独立复现确认点击相同输入框后，Celia Keyboard 首次隐私确认成为系统前台，不能向原业务编辑器继续输入。独立 REST 对照无需输入：真实列表、Mock 结果、旁路后端计数与录制窗口共 5 项断言全通过，证明选定 VM 的 HTTP 抓包及 Mock；不计为 HTTPS 或原登录用例通过。已实测可从电脑打开 Agent 主界面且原执行器仍就绪，证书按钮已看到，系统信任仍未确认。测试路由、抓包和手工控制会话均已关闭。"
             },
             "boundary": "6 GiB 旧模拟器的安装原回执为 BMS 9568288；修复后从同一回执结清失败、回收暂存包、释放占用，未重放旧安装。16 GiB 新模拟器安装同一 623 MiB HAP 成功，系统读回 8.52.0，已按用户要求删除旧模拟器及其数据目录。96 定向测试启动后停在首次用户协议和隐私提示，未进原生搜索；抓包已关闭。尚未验证新包的 SearchAll、Mock、界面断言或 CA 信任。"
