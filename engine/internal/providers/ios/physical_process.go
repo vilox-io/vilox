@@ -42,8 +42,14 @@ func (p *Provider) physicalCoreDevice(ctx context.Context, udid string) (string,
 		return "", errors.New("IOS_PHYSICAL_COREDEVICE_IDENTITY_UNCONFIRMED")
 	}
 	properties := response.Result.Properties
-	if properties.Hardware.UDID != udid || properties.Hardware.Platform != "iOS" || properties.Hardware.Reality != "physical" || properties.Connection.State != "connected" || properties.Connection.PairingState != "paired" {
+	if properties.Hardware.UDID != udid || properties.Hardware.Platform != "iOS" || properties.Hardware.Reality != "physical" {
 		return "", errors.New("IOS_PHYSICAL_COREDEVICE_IDENTITY_UNCONFIRMED")
+	}
+	if properties.Connection.State == "unavailable" {
+		return "", errors.New("IOS_PHYSICAL_COREDEVICE_UNAVAILABLE")
+	}
+	if properties.Connection.State != "connected" || properties.Connection.PairingState != "paired" {
+		return "", errors.New("IOS_PHYSICAL_COREDEVICE_NOT_READY")
 	}
 	return response.Result.Identifier, nil
 }
