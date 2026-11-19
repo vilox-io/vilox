@@ -135,14 +135,19 @@ func (p *Provider) executeAgentControlTool(ctx context.Context, d contracts.Devi
 		if q.Stage != "return" && r.AppID != agentBundleID {
 			return "", providers.RejectApp(errors.New("IOS_AGENT_CONTROL_TARGET_INVALID"))
 		}
-		args = append(args, "process", "launch", "--device", udid, "--activate", r.AppID)
+		args = append(args, "process", "launch", "--device", udid, "--activate")
 		if q.Stage == "wake" {
 			args = append(args, "--payload-url", "vilox-agent-control://wake/"+agentControlHash(q.ControlPreparationID)+"/"+agentControlHash(q.RequestID))
 		}
+		// devicectl's process launch treats arguments after the bundle ID as
+		// arguments for the app, not launch options such as --payload-url.
+		args = append(args, "--json-output", "/dev/stdout", "--omit-deprecated-fields-in-json", r.AppID)
 	default:
 		return "", providers.RejectApp(errors.New("IOS_AGENT_CONTROL_STAGE_INVALID"))
 	}
-	args = append(args, "--json-output", "/dev/stdout", "--omit-deprecated-fields-in-json")
+	if q.Stage == "deliver" {
+		args = append(args, "--json-output", "/dev/stdout", "--omit-deprecated-fields-in-json")
+	}
 	raw, err := c.Run(ctx, providers.Command{Tool: p.Tool, Args: args})
 	if err != nil {
 		return "", err
