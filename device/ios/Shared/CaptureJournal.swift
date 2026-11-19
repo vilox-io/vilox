@@ -10,7 +10,12 @@ final class CaptureJournal {
     guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: PacketCapture.group) else {
       throw ViloxError.invalid("IOS_PACKET_APP_GROUP_UNAVAILABLE")
     }
-    root = container.appendingPathComponent("packet-captures", isDirectory: true)
+    // CoreDevice's paired file service exposes the App Group's Library tree.
+    // Keep the shared journal in Application Support so the Mac can observe
+    // the extension without activating the Agent or disturbing the tested App.
+    root = container.appendingPathComponent("Library", isDirectory: true)
+      .appendingPathComponent("Application Support", isDirectory: true)
+      .appendingPathComponent("ViloxCapture", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
       attributes: [.posixPermissions: 0o700, .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
   }

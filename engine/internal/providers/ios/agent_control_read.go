@@ -29,7 +29,7 @@ func (p *Provider) ReadIOSAgentJournal(ctx context.Context, d contracts.Device, 
 	}
 	field := func(name string) string { var v string; _ = json.Unmarshal(q[name], &v); return v }
 	read := func(name string, result any) error {
-		bytes, e := p.copyAgentPrivateFile(ctx, d, "appGroupDataContainer", agentAppGroup, "packet-captures/"+name)
+		bytes, e := p.copyAgentPrivateFile(ctx, d, "appGroupDataContainer", agentAppGroup, "Library/Application Support/ViloxCapture/"+name)
 		if e != nil {
 			return e
 		}
@@ -217,19 +217,24 @@ func (p *Provider) ReadIOSAgentJournal(ctx context.Context, d contracts.Device, 
 		return captureProtocol("IOS_AGENT_CONTROL_JOURNAL_INVALID")
 	}
 	if operation, ok := snapshot.Operations[requestID]; ok {
-		var op any
-		if json.Unmarshal(operation, &op) != nil {
+		var op contracts.NativeNetworkCaptureOperation
+		if contracts.DecodeJSON(operation, &op) != nil || op.RequestID != requestID || contracts.Validate("NativeNetworkCaptureOperation", op) != nil {
 			return captureProtocol("IOS_AGENT_CONTROL_JOURNAL_INVALID")
 		}
 		value["operation"] = op
-		facts, fe := foreground(requestID)
-		if fe != nil {
-			var pending *providers.IOSAgentControlResponsePending
-			if !errors.As(fe, &pending) {
-				return fe
+		// Prepare and source retirement commit in the shared journal without
+		// handing off to the foreground Agent. They never create this file.
+		switch op.Kind {
+		case "consent", "start", "stop", "source_fence":
+			facts, fe := foreground(requestID)
+			if fe != nil {
+				var pending *providers.IOSAgentControlResponsePending
+				if !errors.As(fe, &pending) {
+					return fe
+				}
+			} else if facts != nil {
+				value["iosForegroundHandoff"] = facts
 			}
-		} else if facts != nil {
-			value["iosForegroundHandoff"] = facts
 		}
 	}
 	if method == "status" {
