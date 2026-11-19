@@ -2885,13 +2885,13 @@
     "branch": "main",
     "head": "592a3305118f1c9097ef3af9b84694ea6330f6cc",
     "main": "592a3305118f1c9097ef3af9b84694ea6330f6cc",
-    "mode": "当前安装版已通过作者预检、三模拟器 Lab 定点和 Android B 站原生搜索 58／89／96。iOS 原生入口和鸿蒙 B 站 RPC 的 TLS 信任待验证。",
+    "mode": "已取得 Android、iOS 模拟器的 B 站原生搜索 58／89／96 通过证据。鸿蒙模拟器的 B 站 RPC 仍待内测包信任测试 CA；iPhone 真机 VPN 已获系统授权，运行及收尾待重新接入。",
     "overall": "in_progress",
-    "next": "从可验证的 iOS 原生入口和受测鸿蒙包的 RPC 信任分别跑一条定点，再扩到三张原生搜索卡。CMP 专项仍按 A/B 安排另验；真机等待模拟器阶段结束。",
+    "next": "iPhone 接回后正式关闭原 VPN 会话，再定向跑 HTTPS Mock 并核对配置恢复。鸿蒙模拟器拿到明确加载指定公开测试 CA 的签名内测包后，只先验原生搜索 96。CMP 专项按 A/B 安排另验；六端最终全量仍未完成。",
     "scope": [
-      "三台模拟器已有 Lab 195 条完整通过证据，属于先前安装版；当前安装版针对作者预检实跑 3 条，未重复跑全量。",
-      "Android 原生 3 项分两次执行，共 14 项必过断言通过。iOS 当前包观测到 CMP，鸿蒙 B 站尚未解出 SearchAll；两端结果不计为原生通过。",
-      "本轮仅运行模拟器。鸿蒙真机已停车的任务未动，六端和 B 站原 70 条仍未验完。"
+      "三台模拟器均有已封存的 Lab 核心和网络通过证据，只覆盖对应安装版和用例；未重复全量。",
+      "Android 和 iOS 模拟器分别有原生 58／89／96 通过证据。鸿蒙模拟器已提交原生搜索，RPC 客户端拒绝抓包 CA，未解出 SearchAll；不计业务通过。",
+      "本机当前只有三台模拟器可用。vivo 和鸿蒙真机的已验样本保留各自范围，iPhone 真机只确认准备和系统 VPN 授权，没有通过 VPN、HTTPS Mock 或复原验收。"
     ],
     "historicalMatrix": [
       {
@@ -17319,6 +17319,7 @@
       "simulatorTrustComparison": {
         "buildId": "b930fecee05c416da06fb9c777445389",
         "installedPackageAndRPCTrust": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/harmony-search-trust-input-audit.json",
+        "qaTestPackageHandoff": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/qa-test-ca-handoff/README.md",
         "compiledTrustBasis": "核对已实际安装的 8.52.0 调试 HAP 原生库：搜索 RPC 的 Ignet 安全通道把连接交给 IgHttp。根库初始化存在独立的用户、系统和测试 CA 加载；用户 CA 的目录表只有 Android 用户证书路径。测试根入口从启动配置读取额外 CA 目录，调试包身份本身不能证明加载了该目录。当前未知运行开关与真机差异，不能声称证书钉扎；待内测包明确加载单张测试 CA 并保留链校验和主机名校验后复跑原生搜索 96。",
         "simulatorSearchRunId": "run_3e3a572c81f917dadded0b5284c98b17",
         "simulatorSearchPeerAlerts": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-current-lab/vm-native96-installed/tls-peer-alerts.json",
@@ -17372,7 +17373,7 @@
         },
         "basis": "网络与 Mock 9/9，覆盖原计划 8 条并加 REST Mock，61 项必需检查全过，162 个输入结算，284 项运行及尝试资源、VPN 和路由均关闭。其余 49 条在反向路由首跑 43 通过、4 失败、1 未判定、1 超时；仅把原 6 条用同一夹具的自动 LAN 直连定向复跑，6/6、30 项必需检查全过。49 条各有通过证据，非单轮 49/49；原反向路由关闭仍未确认，不推断反向路由底层根因。新 LAN 路由及 13 项原手机准备资源已关闭，夹具已停。"
       },
-      "iphone": "真机 USB 执行器已重新接入，新 Vilox Agent 的 hello 和路由观察已完成。旧唤醒未送出的占用已通过正式入口释放，原失败保留。新版已通过 Mac 当前 DNS 校验及隧道监听端口预留；Apple 文件服务仍读不到 Agent 的 App Group 安装记录，没有启动 VPN 或执行 Lab 业务用例。",
+      "iphone": "签名 Agent 已安装，真机准备及 App Group 读回已完成，系统 VPN 授权实际获批。当前 Apple 调试连接不可用，未派发原停止命令；等待接回关闭原会话，再验 VPN 启动、HTTPS Mock 与配置恢复。",
       "iphoneOriginalControlReadback": {
         "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/iphone-return-physical-vpn/current-original-owner-boundary.json",
         "basis": "初次只读检查：Apple 报告四个工具命令完成，但 App 私有目录只有原 hello 输入文件，没有受理和结果记录；读取原 owner 返回 CoreDevice 7000。用实际 Swift 架构校验通过原输入，后来从 Apple 结构化回执确认唤醒地址未送给 App 的控制入口。"
