@@ -20,6 +20,8 @@ iPhone 新路径已有 Agent App、内嵌 PacketTunnel、独立 XCTest 控制组
 
 下一份测试包的验收条件：仅在内部测试构建早期加载这一张公开 CA，保留既有根库、完整链和主机名校验，不改域名、路由或原请求。提供运行时加载回执，并用正常域名成功、错误主机名和无关测试 CA 失败做对照；真实 SearchAll 解码、Mock 命中和 96 卡断言应在同一次原生测试中分别留证。通过后再跑 89、58。无需更改线上 DD、Mac 信任或模拟器系统信任策略。
 
+鸿蒙执行器清理：OpenHarmony 固定版本的 [`aa test`](https://github.com/openharmony/ability_ability_runtime/blob/6c18fdc9bdef6cfcf5888517cd8ed9448584f6e8/tools/aa/src/ability_command.cpp#L2684-L2736) 先调用 `StartUserTest`，再由 `TestObserver` 等结果。单看 `aa` 的 PID 还在，不能区分启动尚未完成和启动完成后仍在等待；也不能据此判断原 Runner 或 SDK 已停止。新设计优先使用三端已有的会话 `stop/status/open`，只在连接失效且没有直接停止凭据时检查实际执行源。真机原占用尚未释放，不能把对开源控制流的验证当成当前真机已可接新任务。
+
 以下选型段落保留研究时序和原始失败，涉及“候选”“重新选型”“工具栏代理”的描述已被本节当前路线取代，不作为用户操作指南或当前验收结论。
 
 ## 本轮范围与来源性质
