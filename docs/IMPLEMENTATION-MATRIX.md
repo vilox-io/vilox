@@ -8,16 +8,17 @@
 
 in_progress
 
-当前 Engine：三台模拟器的 Lab 核心各 49/49。Android、鸿蒙网络各 8/8；iOS 网络首轮 7/8，登录点击前超时的 Mock 资料项定点复验通过，首轮报告保留。vivo 核心 49/49、网络和 Mock 8/8 均通过。此后 Engine 单独换装了鸿蒙恢复候选。
+当前安装版已通过作者预检、三模拟器 Lab 定点和 Android B 站原生搜索 58／89／96。iOS 原生入口和鸿蒙 B 站 RPC 的 TLS 信任待验证。
 
-源码接续基线：分支 main，快照 341ac162cc629a1bc10650eb92c677a5723c9828；main 341ac162cc629a1bc10650eb92c677a5723c9828。更新时间 2026-11-18T12:13:14.476343Z。当前发布候选以安装回执为准。签名、安装、业务实测和全量验收分别记账。
+源码接续基线：分支 main，快照 592a3305118f1c9097ef3af9b84694ea6330f6cc；main 592a3305118f1c9097ef3af9b84694ea6330f6cc。更新时间 2026-11-19T01:44:51Z。当前发布候选以安装回执为准。签名、安装、业务实测和全量验收分别记账。
 
 设计修订沿用现有 v2 工程；下列任务是收口与验收，不是新开一个 v3 产品。
 
 ### 当前边界
 
-- 当前三台模拟器已有每端 57 条 Lab 用例的逐条通过证据。iOS 含一次定点复验，并非首轮全绿。Lab 与 B 站原 70 项分开计数。
-- vivo 旧执行会话已正常关闭，已重新接入并执行；鸿蒙真机原运行保留待执行用例，iPhone 未在本次设备清单中。尚不宣告六端或整体完成。
+- 三台模拟器已有 Lab 195 条完整通过证据，属于先前安装版；当前安装版针对作者预检实跑 3 条，未重复跑全量。
+- Android 原生 3 项分两次执行，共 14 项必过断言通过。iOS 当前包观测到 CMP，鸿蒙 B 站尚未解出 SearchAll；两端结果不计为原生通过。
+- 本轮仅运行模拟器。鸿蒙真机已停车的任务未动，六端和 B 站原 70 条仍未验完。
 
 ### 当前 Lab 迁移验收
 
@@ -70,9 +71,9 @@ G41当前为定向验收，详见g41CurrentProgress；下表保留此前迁移�
 
 工作流复核记录：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)。
 
-Engine、CLI、Studio 正式安装，系统回读 .25 activated enabled。iOS 模拟器原 B 站搜索三阶段 37/37；六处录制边界提交，原竞态本轮未触发。
+当前 Engine、CLI、Studio 正式安装，复用现有 Mac 扩展和抓包配置。作者预检、三模拟器 Lab 定点和 Android 原生搜索定向实跑已归档，未宣告当前版全量验收。
 
-当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-response-failure-final-send-runtime/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-response-failure-final-send-runtime/build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-response-failure-final-send-studio/build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/sim-response-failure-final-send-studio/build-receipt.json)。
+当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/author-preflight-delivery/install.stdout.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/author-preflight-delivery/install.stdout.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/author-preflight-delivery/final-review.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/author-preflight-delivery/final-review.json)。
 
 既有固定性能样本和归因仍绑定原构建。当前安装版另做三模拟器 SDK 定点样本，验证样本有效性和输入时间归因；不同 App 包和设备的结果不作速度比例，也不证明整套提速或比 gradation_air 更快。
 
@@ -103,7 +104,7 @@ G59原三例18requiredcleanup及network全部closed，原case仍3undet，不以�
 
 ## 执行顺序
 
-通过可核对的正式流程关闭鸿蒙旧 aa test 后继续剩余用例；找回 iPhone 后验证当前签名包。B 站需要有来源且可确认 CMP 分支的包和当前画面预期。
+从可验证的 iOS 原生入口和受测鸿蒙包的 RPC 信任分别跑一条定点，再扩到三张原生搜索卡。CMP 专项仍按 A/B 安排另验；真机等待模拟器阶段结束。
 
 | 批次 | 任务 | 出口条件 |
 |---|---|---|
