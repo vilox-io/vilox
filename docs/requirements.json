@@ -1,5 +1,5 @@
 {
-  "planSha256": "e14e03775d585660ffe4cceca0def45842f30ccddcf277866b133a0ee92d7b68",
+  "planSha256": "4e49e5c12ec36aebdad7b8dd9071193b1c860dca0a8983f9230c57eba2945b23",
   "deliveryRevision": "2026-11-01-consolidated-v3",
   "areas": {
     "M0": {
@@ -544,7 +544,7 @@
         "M0-02"
       ],
       "implementationState": "partial",
-      "review": "verified_local",
+      "review": "pending_current_verification",
       "evidence": [
         ".checks/goal-implementation-20261101/harmony-other30-r1-details.json",
         ".checks/goal-workflow-20261101/harmony-source-absence-r22/parent-actual-recovery-audit.json",
@@ -595,11 +595,11 @@
       "acceptance": [
         "实际断连/回执丢失/执行器退出后查询原ID且零重发；恢复后下一独立case可执行。",
         "未结束的原任务仍拒绝输入；一台离线时其他两台继续，历史unknown不变。",
-        "显式reset控制丢失时，先关闭并核对该device/session绑定的原执行源再开放新会话；原未知/中断保留，不重放输入；空闲自动重连优先接回原会话。"
+        "原会话可应答时，以对应会话停止与在途操作退场开放下一会话；不可应答只验证仍能产生影响的原来源。原未知/中断保留，不重放输入；空闲自动重连优先接回原会话。"
       ],
       "boundary": "不以TTL、包不存在或新设备世代证明旧任务结束；不默认重启手机/清数据。",
-      "checks": "实际断连/回执丢失/执行器退出后查询原ID且零重发；恢复后下一独立case可执行。；未结束的原任务仍拒绝输入；一台离线时其他两台继续，历史unknown不变。；显式reset控制丢失时，先关闭并核对该device/session绑定的原执行源再开放新会话；原未知/中断保留，不重放输入；空闲自动重连优先接回原会话。",
-      "nextAction": "本轮Lab迁移及原条款当前版本复核已闭合；后续改动只复验受影响条款，不把本地验收外推为未经验证的范围。",
+      "checks": "实际断连/回执丢失/执行器退出后查询原ID且零重发；恢复后下一独立case可执行。；未结束的原任务仍拒绝输入；一台离线时其他两台继续，历史unknown不变。；原会话可应答时，以对应会话停止与在途操作退场开放下一会话；不可应答只验证仍能产生影响的原来源。原未知/中断保留，不重放输入；空闲自动重连优先接回原会话。",
+      "nextAction": "先验证原会话能应答时的停止与继续，再验证已无法控制设备但原操作结果仍未知的放行。鸿蒙 aa 等回执和仍能启动执行器必须分开证明；普通闭合不查系统进程，外部 VPN、安装和 SDK 按各自资源处理。",
       "actualChanges": "已修复取消read后SDK未排空却让后续输入进入的生命周期问题；原超时保留，旧session停止后才新会话接手，Resume与auto-reopen共享native lane，Stop独立控制。父线程复核并要求修复并发Resume交接。 r22鸿蒙旧采集源/原准备资源及反向路由通过正式接口关闭，未知输入历史保留，新准备建立后r23原35全部继续执行，未重放未知输入。 r25把谓词自身期限与原生I/O/调用方取消分开；仅有有效未匹配样本、无capture失效且native安全排空时，给出not-observed-before-deadline。历史样本不发布为当前观察或输入依据。严格负例正确失败，后续网络窗口case实际可执行，输入与资源全部结算。\nR78重启后旧capture已通过正式close与既有只读缺失证明关闭。另补齐Android另一载体准入分支调用相同严格缺失读取的源码，父审/编译通过，尚未安装，不能用此前关闭结果代替新分支实际验收。\nR106新增workspace范围内只读input.get；已安装CLI实际读回原生及SDK输入，重复SDK查询与原身份/结算不变，跨workspace和缺失ID均NOT_FOUND。Studio按输入类型区分只读诊断与原生Act核对，不再对SDK/平台操作误调用input.reconcile；并未新增未知占用释放或SDK效果证明。\nR107已统一换装并实际验证：真实B站SDK发现/读取/受控写，生产bridge收到原App终态后丢失Engine回执；原写只转发1次。Studio点击查询原SDK结束回执后形成独立resolved证明；恢复进程仅lookup，无connect/call，原interrupted输入保持逐字段不变。剪贴板通过新scope与正式B站扩展恢复原值，SDK/manual与两端准备资源全部正式关闭。当前R107的iOS系统Settings独立回归7/7、5次输入settled_ok，无App SDK调用。\nR108 Android launch仅按原ActivityManager精确成功回执结算，移除冗余前台包相等等待；正常恢复另一已声明App页面不会把已完成启动拖成超时。原unknown输入不重放；新的独立run另发新请求，原失败保留。\nR145真实Hub原生进行中取消后保留未知输入、完成正式源关闭及设备释放；原报告/Trace归档逐对象核验，随后新独立Settings用例7/7通过。新通过不改写原unknown。\nR182一次获批Android执行器真实退出及正式新连接恢复已验证，原读取失败和原5输入完整记录不变，两存活端继续且后续独立case通过；恢复Android原基线10/10。该次停机发生在只读等待、无未知输入，不推广为其他故障组合。\nR184父线程按原两条验收复核R107实际SDK回执丢失/零重发/隔离拒绝、R137真实原生输入中Engine退出及正式源关闭、R145进行中原生取消和后续独立Settings 7/7，以及R182执行器退出后三端隔离与Android恢复10/10。当前R183运行包只读查询三条原输入，与各自故障后完整记录逐字段相等，旧interrupted/unknown不变；当前准入/查询/关闭源码绑定R183源码冻结。闭合本卡原条款，不增加每平台每故障组合的未约定完成门槛，不由后续成功推定旧业务效果。\n历史本Goal记录（2026-11-11T00:24:27.992678+00:00）: closure predicate按精确device/session资源、kind、closed及非空终态proof判断；原结果不改写、不自动重放。r21 iOSsim崩溃恢复/后续正常期限6pass+45s预期incomplete并独立续跑；iPhone旧4not_sent保留。\n此前本Goal边界（历史，不作当前障碍）:  全终态不等于业务成功。iPhone当前automation mode初始化超时未进入宿主；Harmonyphysical9act在USB Dialog前拒绝，不能推定恢复成功。新增readDrain closure精确分支仍按父审正式收据限定。\n本Goal当前投影（2026-11-11T06:38:25.196239+00:00）: 原unknown与后续source恢复分别保留；新负例均按原终态/目标零输入及后继独立pass核对，不继续把旧not_sent当最新结果。\n本轮Lab收敛最终父审（2026-11-11T12:44:17.076530+00:00）: 正式资源关闭与当前六设备状态已核对：hold、activeInput、fence均为0。独立Settings旧输入仍为原未知/中断，原执行源关闭后新session接续，session_changed核对未重放。原受控掉线/失回执证据保留原构建；本次未重复故障注入。\n鸿蒙原替换仍未知，已有退出成功回执，缺的是卸载前设备清单。源码维持原查询只读；同一替换的明确操作可认领平台原唯一卸载准入锁，只有真正阻断未派发原动作并确认文件归属时才记录未派发。未重复停止、卸载或安装；待实际安装复验。",
       "remaining": ""
     },
@@ -17267,7 +17267,9 @@
       "observerRetirementReceipt": {
         "source": "engine/internal/providers/harmony/preparation_aa_retirement.go",
         "basis": "退出命令只允许派发一次，意图和结果留在电脑。HDC 回话只能补充诊断：即使回话丢失，仍检查原命令进程、App、SDK 和 aa 观察进程是否退出；只有来源关完才放行。不为 aa 退出命令在手机上建目录或存回执，也不重发信号或原输入。",
-        "validation": "本次源码改动尚未在鸿蒙真机验证；原真机占用未结清。"
+        "validation": "构建 b5ff0854493345f6ae3f564374e3bb12 已安装。使用匹配且新签名的 Agent/Runner，鸿蒙模拟器普通接入、Lab 计数用例 1/1（run_d08497530ee929573c158cb1eb1992df）及执行资源关闭通过；回读无占用和活动输入。此结果不覆盖旧 aa 仍存活或 HDC 回话丢失。刷新确认鸿蒙真机 USB 可见，原占用仍未释放，未重新派发退出命令或搜索。",
+        "simulatorRun": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-host-owned-observer-delivery/simulator-counter-current.json",
+        "simulatorClose": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-host-owned-observer-delivery/simulator-close-interactive.json"
       },
       "boundary": "鸿蒙真机已通过 USB 发现并从系统读回 B 站版本；原生 96 已正式收集和冻结为真机适用，抓包范围为仅 B 站 App。原 Lab 已取消并封存，保留两条通过、一条结果未定和一条未执行；原 aa test 观察器仍在，输入和设备占用未解，正式恢复未释放设备。尚未向真机派发搜索，模拟器 CA 拒绝不代表真机结果。"
     },
