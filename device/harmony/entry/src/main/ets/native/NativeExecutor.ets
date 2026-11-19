@@ -877,8 +877,22 @@ export class NativeExecutor implements ActPort {
     guard.expect(rotation === frame.rotation, TextInputCheck.Rotation);
     // Query the current focused window last. Reading a property on an older
     // window handle would refresh the same SDK inventory a second time.
+    await this.textInputForeground(command, frame, guard);
+  }
+  private async textInputForeground(command: NativeCommand, frame: NodeFrame, guard: TextInputGuard): Promise<void> {
     guard.reading(TextInputCheck.Window, TextInputReadAPI.Window);
     const window = await this.textInputRead(this.driver.findWindow({ bundleName: frame.app, focused: true }), command.sessionId, guard);
+    if (window === null) {
+      // A missing target window alone can be a transition. Only a positive
+      // global owner proves that a different App took focus from the editor.
+      const focused = await this.textInputRead(this.driver.findWindow({ focused: true }), command.sessionId, guard);
+      if (focused !== null) {
+        const owner = await this.textInputRead(focused.getBundleName(), command.sessionId, guard);
+        if (typeof owner === 'string' && owner.length > 0 && owner !== frame.app) {
+          throw new ActFailure('APP_NOT_FOREGROUND');
+        }
+      }
+    }
     guard.expect(window !== null, TextInputCheck.Foreground);
   }
   private async textInputState(command: NativeCommand, task: ExecutionTask, frame: NodeFrame, purpose: TextInputReadPurpose,
@@ -925,7 +939,14 @@ export class NativeExecutor implements ActPort {
     guard.expect(typeof current.text === 'string', TextInputCheck.ValueType);
     if (purpose !== TextInputReadPurpose.Readback) {
       guard.expect(current.enabled, TextInputCheck.TreeEnabled);
-      if (purpose === TextInputReadPurpose.Edit) { guard.expect(!!current.focused, TextInputCheck.TreeFocus); }
+      if (purpose === TextInputReadPurpose.Edit) {
+        if (!current.focused) {
+          // A system page can take focus while the dump still includes the
+          // original editor. Inspect focus before classifying this failure.
+          await this.textInputForeground(command, frame, guard);
+        }
+        guard.expect(!!current.focused, TextInputCheck.TreeFocus);
+      }
       // Visibility and a nonempty hit rectangle admit a focus click only.
       // Once this exact editor is focused, keyboard input remains valid while
       // it is covered or outside the visible scroll viewport.
@@ -953,6 +974,11 @@ export class NativeExecutor implements ActPort {
   private textInputFailure(progress: TextInputProgress, basis: string): OperationCompletion {
     this.textInputPhase(progress, progress.lastCompletedStep, progress.completed ? TextInputPhase.Failed : TextInputPhase.Rejected);
     return this.completion(progress.completed ? 'failed' : 'rejected', basis);
+  }
+  private textInputPreconditionFailure(progress: TextInputProgress, guard: TextInputGuard, error: Object): OperationCompletion {
+    const code = error instanceof ActFailure && error.code === 'APP_NOT_FOREGROUND' ? error.code :
+      guard.terminalBasis(TextInputFailureBasis.Precondition, error);
+    return this.textInputFailure(progress, code);
   }
   private async textInputEffect(task: ExecutionTask, progress: TextInputProgress, step: TextInputStep,
     guard: TextInputGuard, action: () => Promise<void>): Promise<OperationCompletion | undefined> {
@@ -1001,7 +1027,7 @@ export class NativeExecutor implements ActPort {
       await this.textInputContext(command, frame, guard);
     } catch (error) {
       if (this.actFrame !== undefined && error instanceof NativeTargetChanged) { throw error; }
-      return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Precondition, error));
+      return this.textInputPreconditionFailure(progress, guard, error);
     }
     return this.textInputEffect(task, progress, TextInputStep.Focus, guard, () => target.click());
   }
@@ -1015,7 +1041,7 @@ export class NativeExecutor implements ActPort {
       if (requiredText !== undefined) { guard.expect(state.text === requiredText, TextInputCheck.RequiredValue); }
       action = prepare(state);
       this.textInputPhase(progress, step, TextInputPhase.Admitted, state);
-    } catch (error) { return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Precondition, error)); }
+    } catch (error) { return this.textInputPreconditionFailure(progress, guard, error); }
     return this.textInputEffect(task, progress, step, guard, action);
   }
   private async clearTextInput(command: NativeCommand, task: ExecutionTask, frame: NodeFrame,
@@ -1023,7 +1049,7 @@ export class NativeExecutor implements ActPort {
     const guard = new TextInputGuard(TextInputStep.SelectAll, progress.lastCompletedStep);
     let state: TextInputState;
     try { state = await this.textInputState(command, task, frame, TextInputReadPurpose.Edit, guard); }
-    catch (error) { return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Precondition, error)); }
+    catch (error) { return this.textInputPreconditionFailure(progress, guard, error); }
     this.textInputPhase(progress, TextInputStep.SelectAll, TextInputPhase.Admitted, state);
     // This fresh bound-target read proves there is nothing to delete. An
     // insertion still admits itself with another current empty-value read;
