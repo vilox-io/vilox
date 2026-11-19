@@ -381,8 +381,8 @@ func recoverInstallationPhase(s *installSourceSnapshot, o installationSourceObse
 			}
 			outputs[name] = value
 		}
-		outcome, _ := installationCommandOutcome(s.Binding.Plan, "install", code, outputs["stdout"], outputs["stderr"])
-		s.Phases = []installSourcePhase{{Kind: "install", IntentHash: capture[2], ExitCode: code, ReceiptHash: sourceHash(s.Evidence[terminal]), Outcome: outcome, OutputComplete: true, Stdout: outputs["stdout"], Stderr: outputs["stderr"]}}
+		outcome, errorCode := installationCommandOutcome(s.Binding.Plan, "install", code, outputs["stdout"], outputs["stderr"])
+		s.Phases = []installSourcePhase{{Kind: "install", IntentHash: capture[2], ExitCode: code, ReceiptHash: sourceHash(s.Evidence[terminal]), Outcome: outcome, ErrorCode: errorCode, OutputComplete: true, Stdout: outputs["stdout"], Stderr: outputs["stderr"]}}
 	}
 	if len(s.Phases) != 1 || s.Phases[0].ReceiptHash != sourceHash(s.Evidence[terminal]) {
 		return sourceRecordMismatch("phase_receipt")

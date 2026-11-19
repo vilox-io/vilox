@@ -59,6 +59,7 @@ type installSourcePhase struct {
 	ExitCode            int    `json:"exitCode"`
 	ReceiptHash         string `json:"receiptHash"`
 	Outcome             string `json:"outcome"`
+	ErrorCode           string `json:"errorCode,omitempty"`
 	OutputComplete      bool   `json:"outputComplete"`
 	NotDispatchedReason string `json:"notDispatchedReason,omitempty"`
 }

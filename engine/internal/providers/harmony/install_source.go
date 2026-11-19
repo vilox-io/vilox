@@ -300,8 +300,8 @@ func parseInstallationSnapshot(b installSourceBinding, records map[string][]byte
 		if err != nil || code > 255 {
 			return s, sourceRecordMismatch("exit")
 		}
-		outcome, _ := installationCommandOutcome(b.Plan, kind, code, stdout, stderr)
-		s.Phases = append(s.Phases, installSourcePhase{Kind: kind, IntentHash: sourceHash(intent), Stdout: stdout, Stderr: stderr, ExitCode: code, ReceiptHash: sourceHash(result), Outcome: outcome, OutputComplete: true})
+		outcome, errorCode := installationCommandOutcome(b.Plan, kind, code, stdout, stderr)
+		s.Phases = append(s.Phases, installSourcePhase{Kind: kind, IntentHash: sourceHash(intent), Stdout: stdout, Stderr: stderr, ExitCode: code, ReceiptHash: sourceHash(result), Outcome: outcome, ErrorCode: errorCode, OutputComplete: true})
 	}
 	if records["done"] == nil {
 		if b.Stage != "ready" && s.Decision != "retire" {

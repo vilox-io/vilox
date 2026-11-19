@@ -88,7 +88,7 @@ func (p *Provider) executeInstallationStep(ctx context.Context, r contracts.Prep
 	}
 	result.Resources = providers.FinishedResources(r, index, s.Proof, false)
 	if s.Outcome == "settled_error" {
-		return result, &providers.AppTerminalError{Code: "HARMONY_INSTALL_FAILED", Proof: s.Proof}
+		return result, &providers.AppTerminalError{Code: s.terminalFailureCode(), Proof: s.Proof}
 	}
 	// Preserve the original terminal proof even if the new candidate identity
 	// cannot be checked; this failure must not publish a ready native executor.
