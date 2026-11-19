@@ -17290,7 +17290,16 @@
         "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/physical-search-current/agent-reinstall/reboot-closure-install-review.json",
         "basis": "正式重装预检被旧 Lab 占用拒绝。经用户授权，仅正常重启这台鸿蒙真机一次；重连后由原 Lab 工作区正式关闭原准备的 13 项资源并释放设备占用。原输入仍为 interrupted，未重发；原 Lab 报告保留。随后在 B 站工作区安装和接入当前签名的 Agent 与 Runner，实读 bootCount 从 45 变为 46。"
       },
-      "boundary": "鸿蒙真机运行现有 B 站 8.52.0；原生 96 已冻结，网络会话仅授权 B 站 App。尚未取得该真机搜索与 TLS/Mock 结果；模拟器 CA 拒绝不代表真机结果。重启后的释放是一次恢复实测，不能证明同一次开机内卡死的正常恢复已经修好。"
+      "captureConsentWait": {
+        "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/physical-search-current/agent-reinstall/card96-capture-wait-review.json",
+        "basis": "只批准 yylx.danmaku.bili 的冻结 96 用例范围。等待结束前，系统 VPN 请求仍未发起；未开始 Run，原网络会话已正式关闭。"
+      },
+      "directSearchUI": {
+        "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/physical-search-current/agent-reinstall/direct-ui/sealed-report.json",
+        "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/physical-search-current/agent-reinstall/direct-ui/direct-ui-review.json",
+        "basis": "无抓包对照只选鸿蒙真机。B 站启动命令已结算，但首次设备树只有鸿蒙系统窗口，前台为 USB 连接方式对话框。原生搜索输入、提交和其他业务输入均未发出，四项执行资源已关闭。已在该诊断中要求真实原生编辑节点；不把通用 TextInput 识别为原生。"
+      },
+      "boundary": "鸿蒙真机运行现有 B 站 8.52.0；原生 96 已冻结。前台系统弹窗是直接对照观察到的阻点，不能由此断定本次真机 App TLS 信任。真机搜索和 Mock 仍待验证。重启后的释放是一次恢复实测，不能证明同一次开机内卡死的正常恢复已经修好。"
     },
     "sameDeviceSessionQueue": {
       "buildId": "cb5f1e9f8f214b638b3183516a65e0d4",
