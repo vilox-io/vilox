@@ -17329,6 +17329,10 @@
         "afterWifiDialogDismissed": {
           "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-current-lab/vm-native96-after-dialog/acceptance.json",
           "basis": "用户关闭 WLAN 弹窗后，同定义的原生搜索 96 已到达并提交，4 个输入正常结算，原生路由断言通过。grpc.biliapi.net 仍有 49 条连接在下游握手报 unknown certificate authority，解出的 SearchAll 为 0，其余断言未运行。网络会话和准备资源已关闭。Wi-Fi 弹窗和请求链不信任抓包 CA 是两处不同的故障。"
+        },
+        "externalHttpProxyControl": {
+          "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-current-lab/vm-mitm8888/acceptance.json",
+          "basis": "保留模拟器 VirtWifi 已有的 8888 手动代理，使用现有 mitmproxy 作独立对照，未开启 Vilox 抓包。两次实际提交原生搜索，均显示与关键词对应的结果；第二次提交后的观察窗口有 34 条代理流量、29 条 HTTPS 响应，但搜索业务端点、SearchAll 和 grpc.biliapi.net 均为零。该 HTTP 代理能看到部分 App 流量，但本次不能用它抓取原生搜索的请求和响应；不据此断言具体传输方式，也不和 Vilox VM 全量捕获中实测的 TLS 证书拒绝混为一谈。"
         }
       },
       "boundary": "鸿蒙真机现有 B 站 8.52.0 的原生搜索 UI、实际 HTTPS 请求与 96 Mock 已实测。此结果不代表鸿蒙模拟器同包信任、无线传输、其他卡片、CMP 或全部业务已验收。正常执行会话已能在同一次开机内退出，历史卡死会话的同开机恢复仍未验收。"
