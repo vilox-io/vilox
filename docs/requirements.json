@@ -17272,7 +17272,11 @@
         "simulatorRun": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-host-owned-observer-delivery/simulator-counter-current.json",
         "simulatorClose": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-host-owned-observer-delivery/simulator-close-interactive.json"
       },
-      "boundary": "鸿蒙真机已通过 USB 发现并从系统读回 B 站版本；原生 96 已正式收集和冻结为真机适用，抓包范围为仅 B 站 App。原 Lab 已取消并封存，保留两条通过、一条结果未定和一条未执行；原 aa test 观察器仍在，输入和设备占用未解，正式恢复未释放设备。尚未向真机派发搜索，模拟器 CA 拒绝不代表真机结果。"
+      "authorizedRebootAndInstall": {
+        "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/physical-search-current/agent-reinstall/reboot-closure-install-review.json",
+        "basis": "正式重装预检被旧 Lab 占用拒绝。经用户授权，仅正常重启这台鸿蒙真机一次；重连后由原 Lab 工作区正式关闭原准备的 13 项资源并释放设备占用。原输入仍为 interrupted，未重发；原 Lab 报告保留。随后在 B 站工作区安装和接入当前签名的 Agent 与 Runner，实读 bootCount 从 45 变为 46。"
+      },
+      "boundary": "鸿蒙真机运行现有 B 站 8.52.0；原生 96 已冻结，网络会话仅授权 B 站 App。尚未取得该真机搜索与 TLS/Mock 结果；模拟器 CA 拒绝不代表真机结果。重启后的释放是一次恢复实测，不能证明同一次开机内卡死的正常恢复已经修好。"
     },
     "sameDeviceSessionQueue": {
       "buildId": "cb5f1e9f8f214b638b3183516a65e0d4",
@@ -17286,7 +17290,7 @@
       "casesPerTarget": 57,
       "caseScope": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/lab-physical-current/scope-and-admission.json",
       "vivo": "当前 e41cb2f8 运行包：核心 49/49、网络与 Mock 8/8；抓包会话和 USB 夹具路由已关闭。该结果不代表 vivo 无线端到端或 B 站验收。",
-      "harmony": "已结束等待中的原运行，保留尚未执行的用例及原报告。正式恢复未取得原 aa test 观察器退出证明，设备占用仍在；见 harmonyPhysicalNativeSearch。",
+      "harmony": "原 Lab 已取消封存。经授权的一次正常重启后，正式关闭旧执行会话和 13 项准备资源，释放原占用及活动输入索引；输入原结果仍为 interrupted。没有恢复或重跑该 Lab 运行，见 harmonyPhysicalNativeSearch。",
       "iphone": "当前官方设备发现未见 iPhone；已有签名包，本次尚未安装或验证 VPN/TLS/Mock。"
     }
   },
