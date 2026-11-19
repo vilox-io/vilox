@@ -17264,6 +17264,11 @@
       "preparedDefinition": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/physical-search-current/physical-definition.json",
       "originalReset": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/physical-search-current/original-reset.error.json",
       "oldLabReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/physical-search-current/retired-lab-report.json",
+      "observerRetirementReceipt": {
+        "source": "engine/internal/providers/harmony/preparation_aa_retirement.go",
+        "basis": "原真机命令只以 HDC 即时输出确认；输出丢失后，只有电脑侧意图，没有手机侧终态。源码已改为手机上一次派发并原子记录结果，恢复只读回执，区分身份拒绝、信号拒绝、系统接受和未知。系统接受后仍要求原 App、SDK 和观察进程退出；不重放信号或原输入。",
+        "validation": "Engine 编译通过；本机执行源码生成的 shell，验证身份拒绝回执、归属前后核对以及同一操作不能重复派发。尚未安装或在鸿蒙手机复验此分支；原真机命令没有当时手机端回执，仍未结清。"
+      },
       "boundary": "鸿蒙真机已通过 USB 发现并从系统读回 B 站版本；原生 96 已正式收集和冻结为真机适用，抓包范围为仅 B 站 App。原 Lab 已取消并封存，保留两条通过、一条结果未定和一条未执行；原 aa test 观察器仍在，输入和设备占用未解，正式恢复未释放设备。尚未向真机派发搜索，模拟器 CA 拒绝不代表真机结果。"
     },
     "physicalLabCurrentBuild": {
