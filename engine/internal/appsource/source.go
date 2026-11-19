@@ -240,33 +240,15 @@ func (m *Manager) Inspect(ctx context.Context, b Binding) (Snapshot, error) {
 			return s, errors.New("APP_SOURCE_CLOSURE_GATE_UNCONFIRMED")
 		}
 		s.Journal = Journal{Binding: Binding{Spec: b.Spec}, Commands: []CommandResult{}, Transactions: map[string]map[string]string{}}
-		identity := b.Identity
 		var original Journal
 		if readJSON(dir, "journal.json", &original) == nil {
 			if !reflect.DeepEqual(original.Binding.Spec, b.Spec) || len(original.Commands) != 0 || original.Installation != nil || validateJournal(original) != nil {
 				return s, errors.New("APP_SOURCE_CLOSED_JOURNAL_INVALID")
 			}
-			if identity != (Identity{}) && identity != original.Binding.Identity {
+			if b.Identity != (Identity{}) && b.Identity != original.Binding.Identity {
 				return s, errors.New("APP_SOURCE_CLOSED_PROCESS_MISMATCH")
 			}
-			identity = original.Binding.Identity
 			s.Journal = original
-		}
-		if identity != (Identity{}) {
-			host, err := providers.ReadHostRuntimeBoot()
-			if err != nil {
-				return s, err
-			}
-			if host == identity.HostBoot {
-				actual, exists, err := providers.ReadRuntimeProcess(identity.Process.PID)
-				if err != nil {
-					return s, err
-				}
-				if exists && actual != identity.Process {
-					return s, errors.New("APP_SOURCE_PROCESS_IDENTITY_CHANGED")
-				}
-				s.Alive = exists
-			}
 		}
 		owner, err := os.OpenFile(filepath.Join(dir, "owner.lock"), os.O_CREATE|os.O_RDWR, 0600)
 		if err != nil {
@@ -274,9 +256,11 @@ func (m *Manager) Inspect(ctx context.Context, b Binding) (Snapshot, error) {
 		}
 		defer owner.Close()
 		if err = syscall.Flock(int(owner.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
-			s.Closed = !s.Alive
+			s.Closed = true
 			_ = syscall.Flock(int(owner.Fd()), syscall.LOCK_UN)
-		} else if !errors.Is(err, syscall.EWOULDBLOCK) {
+		} else if errors.Is(err, syscall.EWOULDBLOCK) {
+			s.Alive = true
+		} else {
 			return s, err
 		}
 		return s, nil
@@ -296,21 +280,6 @@ func (m *Manager) Inspect(ctx context.Context, b Binding) (Snapshot, error) {
 	if s.Gate != "prepared" && s.Gate != "permitted" && s.Gate != "dispatched" && s.Gate != "closed" {
 		return s, errors.New("APP_SOURCE_GATE_INVALID")
 	}
-	identity := s.Journal.Binding.Identity
-	host, err := providers.ReadHostRuntimeBoot()
-	if err != nil {
-		return s, err
-	}
-	if identity.HostBoot == host {
-		process, exists, err := providers.ReadRuntimeProcess(identity.Process.PID)
-		if err != nil {
-			return s, err
-		}
-		if exists && process != identity.Process {
-			return s, errors.New("APP_SOURCE_PROCESS_IDENTITY_CHANGED")
-		}
-		s.Alive = exists
-	}
 	owner, err := os.OpenFile(filepath.Join(dir, "owner.lock"), os.O_RDWR, 0600)
 	if err != nil {
 		return s, errors.New("APP_SOURCE_OWNER_UNREADABLE")
@@ -318,9 +287,11 @@ func (m *Manager) Inspect(ctx context.Context, b Binding) (Snapshot, error) {
 	defer owner.Close()
 	err = syscall.Flock(int(owner.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 	if err == nil {
-		s.Closed = !s.Alive
+		s.Closed = true
 		_ = syscall.Flock(int(owner.Fd()), syscall.LOCK_UN)
-	} else if !errors.Is(err, syscall.EWOULDBLOCK) {
+	} else if errors.Is(err, syscall.EWOULDBLOCK) {
+		s.Alive = true
+	} else {
 		return s, err
 	}
 	// Lock closure says only that this source exited. A dispatched command

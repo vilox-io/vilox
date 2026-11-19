@@ -6108,7 +6108,7 @@
         "scope": "iPhone Agent PacketTunnel automatic computer discovery/carrier, actual TLS/Mock and configuration restoration without manual IP/port",
         "state": "physical_agent_installed_VPN_consent_granted_end_to_end_acceptance_pending",
         "preentryNegativeControl": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/iphone-network-source-audit/findings.md",
-        "boundary": "签名 Agent 已装，原生记录确认系统已授予 VPN 权限。Apple 确认是已配对的同一台 iPhone，但调试连接不可用，最新关闭请求未派发 Stop。接回后先结算原会话，再验 VPN 实际启动、HTTPS Mock 和配置恢复。见 physicalLabCurrentBuild.iphoneConsentConfirmedAndStopPending。",
+        "boundary": "iPhone 已无线接回，原 net_dd62 会话正式 ended、capture closed、配置恢复验证通过。新版独立 Agent 抓包准备不再依赖 UI 执行连接代号，现等本轮系统 VPN 授权；仍未证明隧道、HTTPS Mock 或新会话恢复。见 physicalLabCurrentBuild.iphoneIndependentCaptureCurrent。",
         "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/ios-packet-parent-integration/parent-final-source-review.json",
         "currentG41ProgressKey": "g41CurrentProgress",
         "previousStateBeforeG41": "implemented_signing_and_physical_acceptance_deferred_by_user",
@@ -17373,7 +17373,7 @@
         },
         "basis": "网络与 Mock 9/9，覆盖原计划 8 条并加 REST Mock，61 项必需检查全过，162 个输入结算，284 项运行及尝试资源、VPN 和路由均关闭。其余 49 条在反向路由首跑 43 通过、4 失败、1 未判定、1 超时；仅把原 6 条用同一夹具的自动 LAN 直连定向复跑，6/6、30 项必需检查全过。49 条各有通过证据，非单轮 49/49；原反向路由关闭仍未确认，不推断反向路由底层根因。新 LAN 路由及 13 项原手机准备资源已关闭，夹具已停。"
       },
-      "iphone": "签名 Agent 已安装，真机准备及 App Group 读回已完成，系统 VPN 授权实际获批。当前 Apple 调试连接不可用，未派发原停止命令；等待接回关闭原会话，再验 VPN 启动、HTTPS Mock 与配置恢复。",
+      "iphone": "已无线接回并正式关闭原 net_dd62 会话，capture closed、配置恢复验证通过。新签名版已安装；独立 Agent 抓包准备通过并在等本轮系统 VPN 授权。XCTest 控制通道仍在 hello 前退出，尚未执行 Lab；独立 VPN、HTTPS Mock 与新会话恢复仍待验。",
       "iphoneOriginalControlReadback": {
         "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/iphone-return-physical-vpn/current-original-owner-boundary.json",
         "basis": "初次只读检查：Apple 报告四个工具命令完成，但 App 私有目录只有原 hello 输入文件，没有受理和结果记录；读取原 owner 返回 CoreDevice 7000。用实际 Swift 架构校验通过原输入，后来从 Apple 结构化回执确认唤醒地址未送给 App 的控制入口。"
@@ -17394,7 +17394,16 @@
         "payloadId": "install_48c9e9626518a28ba2062b93d1d791b5",
         "nativeReadback": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/iphone-shared-journal/reader-live-after-helper-wait.json",
         "closeRequest": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/iphone-shared-journal/consent-original-stop-close.status.json",
-        "basis": "原 iPhone 系统授予 VPN 权限，真机日志显示 consent completed／granted，未启动 VPN。验收脚本等待结束时触发关闭，原 Stop 未取得前台占用，没有产生发送或唤醒记录。新版已构建和安装：精确原授权的等待状态可先返回；关闭先结算原授权，只继续明确未发出的原 Stop。新版实际关闭停在 Apple 设备不可用，未发送 Stop；Mac 的 USB 清单也没有该 iPhone。新关闭逻辑仍需真机接回实测，HTTPS、Mock 和恢复没有通过证据。"
+        "basis": "历史停点：原 iPhone 系统授予 VPN 权限，真机日志显示 consent completed／granted，未启动 VPN。验收脚本等待结束时触发关闭，原 Stop 未取得前台占用，没有产生发送或唤醒记录。安装修复后第一次关闭停在 Apple 设备不可用。后续无线接回已完成该原 Stop、正式关闭及配置恢复，见 iphoneIndependentCaptureCurrent；原失败记录保留。"
+      },
+      "iphoneIndependentCaptureCurrent": {
+        "buildId": "1c9639d181a248aa98dd1b63457aa6f7",
+        "payloadId": "install_8283af52794b6c37d9938a55c491e756",
+        "review": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/iphone-source-lock-delivery/actual-review.json",
+        "originalClosedSessionId": "net_dd62d9cd7de4428f0ef11c430b29b269",
+        "currentSessionId": "net_f1abbd7567b43fdae608ca874e357e22",
+        "currentConsentRequestId": "1795108256745:request_262e3fcae8d3bbaac6aa3a40d80bc40f",
+        "basis": "原 Agent 控制命令已完成，PID 却被其他 UID 的系统进程复用，导致关闭卡在 libproc 权限拒绝。现在按原 Source 独占锁判断执行源是否仍活动，保留命令及远程事务的独立结算要求；同一原会话正式 close true，session ended、capture closed、restoreVerified true。无线 XCTest 准备在 Apple DTX 握手前退出，原失败准备已 resources_closed；没有派发 Lab。随后独立 Agent 抓包暴露 carrier 错误要求 UI connectionGeneration，已在当前合同区分 iPhone Agent 控制身份和其他平台执行身份，无旧类型兼容分支。新包实测 network.prepare 成功、carrier 绑定正确 Agent 且不带 UI boot/generation；精确范围已授权，原系统 VPN 确认仍 pending，未重发。尚未证明实际隧道、HTTPS Mock 和新会话恢复。"
       }
     }
   },

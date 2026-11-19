@@ -124,6 +124,12 @@ func (n *Netplane) reservePacketCaptureCarrier(ctx context.Context, s Session, b
 		c.RunID = ""
 	}
 	if security != nil {
+		if d.Platform != "ios" || d.Kind != "physical" || d.IosAgentControl.State != "ready" || d.IosAgentControl.DeviceID != owner.DeviceID || d.IosAgentControl.ControlPreparationID != owner.PreparationID || d.IosAgentControl.WorkspaceID != s.WorkspaceID || d.IosAgentControl.NetworkSessionID != s.SessionID {
+			_ = ln.Close()
+			return c, errors.New("IOS_AGENT_CONTROL_CARRIER_OWNER_CHANGED")
+		}
+		c.BootIdentity, c.ConnectionGeneration = "", ""
+		c.IosAgentControl = d.IosAgentControl
 		c.TransportKind = "ios-packet-tunnel"
 		c.IosPacketTunnelTLS = &security.Facts
 		c.EngineIdentity = security.EngineIdentity
