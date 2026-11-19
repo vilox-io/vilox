@@ -17364,7 +17364,9 @@
         },
         "reverseRouteRetirement": {
           "liveControl": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-current-lab/phone-reverse-route-current-lifecycle.json",
-          "basis": "同一已安装 Engine、鸿蒙真机和当前 Lab 夹具，新反向路由正式创建、关闭、读回为 closed。未派发 App 输入。原路由的 HDC 映射查无、Mac 端口不再监听，但原关闭记录仍未确认。源码已将等待超时与实际生产者关闭失败分开，并区分 HDC 映射和本地中继的关闭诊断；Engine 编译通过，未安装或验收超时后的恢复，也未认定这是原路由卡死的确切原因。"
+          "installed": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/route-retirement-delivery/final-runtime-verification.json",
+          "postInstallRouteReadback": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/route-retirement-delivery/post-install-route-readback.json",
+          "basis": "旧版同一 Engine、鸿蒙真机和 Lab 夹具的新反向路由创建、关闭、读回通过；正常停机未完成，原进程按授权退出后用正式恢复入口更新 Engine，安装并重新打开 Studio、更新 CLI，沿用现有 Mac 抓包配置。新版反向路由转发了真实夹具请求并正常关闭。旧路由的 HDC 映射已不在，仍缺 Mac 中继退出证明，原记录仍未确认，未重发移除。已验证正常创建、转发、关闭及旧故障的分层诊断，未人工制造等待超时来验收同一进程后续恢复。临时构建副本已清理，Lab 夹具已正常关闭。"
         },
         "basis": "网络与 Mock 9/9，覆盖原计划 8 条并加 REST Mock，61 项必需检查全过，162 个输入结算，284 项运行及尝试资源、VPN 和路由均关闭。其余 49 条在反向路由首跑 43 通过、4 失败、1 未判定、1 超时；仅把原 6 条用同一夹具的自动 LAN 直连定向复跑，6/6、30 项必需检查全过。49 条各有通过证据，非单轮 49/49；原反向路由关闭仍未确认，不推断反向路由底层根因。新 LAN 路由及 13 项原手机准备资源已关闭，夹具已停。"
       },
