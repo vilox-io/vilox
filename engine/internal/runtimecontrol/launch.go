@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"time"
 
 	"dev.vilox/engine/internal/client"
@@ -34,6 +35,8 @@ type Launch struct {
 	WebListen             string
 }
 
+var errRuntimeStateUnconfirmed = errors.New("RUNTIME_STATE_UNCONFIRMED")
+
 func (l Launch) ReadStatus(ctx context.Context) (Status, error) {
 	var record Instance
 	if err := l.Paths.Read("instance", &record); err != nil {
@@ -55,7 +58,7 @@ func (l Launch) ReadStatus(ctx context.Context) (Status, error) {
 	}
 	body, err := client.New(record.OperatorSocket, "").Call(ctx, "engine.status", "", map[string]any{})
 	if err != nil {
-		return Status{}, errors.New("RUNTIME_STATE_UNCONFIRMED")
+		return Status{}, errRuntimeStateUnconfirmed
 	}
 	var status Status
 	if json.Unmarshal(body, &status) != nil || status.RuntimeID != record.RuntimeID || status.StoreID != record.StoreID || status.StateRoot != l.State || status.ProtocolVersion != contracts.ProtocolVersion || status.SchemaHash != contracts.SchemaHash {
@@ -64,9 +67,8 @@ func (l Launch) ReadStatus(ctx context.Context) (Status, error) {
 	return status, nil
 }
 
-// EnsureStarted bootstraps an absent instance and reuses a ready instance.
-// A persisted explicit stop requires Start; a client's connection attempt cannot
-// override that intent.
+// EnsureStarted starts or reconnects the installed Engine. A persisted explicit
+// stop requires Start, even if the old Engine could not finish shutting down.
 func (l Launch) EnsureStarted(ctx context.Context) (Status, error) {
 	return l.start(ctx, "", "", false)
 }
@@ -111,7 +113,12 @@ func (l Launch) start(ctx context.Context, recoveryID, source string, explicit b
 			return Status{}, err
 		}
 	}
-	status, statusErr := l.ReadStatus(ctx)
+	statusContext, cancelStatus := StartupContext(ctx)
+	status, statusErr := l.ReadStatus(statusContext)
+	cancelStatus()
+	if err := ctx.Err(); err != nil {
+		return Status{}, err
+	}
 	if recoveryID != "" && statusErr == nil && status.Phase != "stopped" {
 		return status, errors.New("RUNTIME_IN_USE")
 	}
@@ -146,9 +153,8 @@ func (l Launch) start(ctx context.Context, recoveryID, source string, explicit b
 			return Status{}, errors.New("RUNTIME_RECOVERY_NOT_REQUIRED")
 		}
 	}
-	if recoveryID == "" && readErr == nil && prior.Phase != "stopped" {
-		// Missing reachability is not evidence of a safe replacement. An
-		// explicit restart must first reconcile this exact persisted instance.
+	restartExited := recoveryID == "" && readErr == nil && prior.Phase != "stopped"
+	if restartExited && (!errors.Is(statusErr, errRuntimeStateUnconfirmed) || prior.RuntimeID == "" || prior.PID <= 0 || prior.PayloadID == "" || l.Payload == "") {
 		return Status{Instance: prior}, statusErr
 	}
 	if !explicit && readErr == nil && prior.Phase == "stopped" {
@@ -157,11 +163,31 @@ func (l Launch) start(ctx context.Context, recoveryID, source string, explicit b
 		}
 		return status, errors.New("ENGINE_STOPPED")
 	}
-	engineLock, err := l.Paths.Lock(context.Background(), "engine", false)
+	engineLock, err := l.Paths.Lock(ctx, "engine", false)
 	if err != nil {
+		if restartExited {
+			return Status{Instance: prior}, errors.Join(statusErr, err)
+		}
 		return Status{}, err
 	}
-	engineLock.Close()
+	if restartExited {
+		// Signal 0 only asks whether the recorded PID exists. An occupied PID
+		// (even if reused) or an indeterminate answer is not proof of exit.
+		// The Engine itself must take this same lock before opening the store.
+		exited := errors.Is(syscall.Kill(prior.PID, 0), syscall.ESRCH)
+		engineLock.Close()
+		if !exited {
+			return Status{Instance: prior}, statusErr
+		}
+		if !explicit && prior.ShutdownID != "" {
+			return Status{Instance: prior}, errors.New("ENGINE_STOPPED")
+		}
+		if l.Socket != "" && l.Socket != prior.Socket {
+			return Status{Instance: prior}, errors.New("RUNTIME_SOCKET_CONFLICT")
+		}
+	} else {
+		engineLock.Close()
+	}
 	if recoveryID != "" && source != "" {
 		installed, installErr := l.Paths.install(ctx, source, recoveryID)
 		if installErr != nil {
@@ -176,6 +202,9 @@ func (l Launch) start(ctx context.Context, recoveryID, source string, explicit b
 		}
 		if manifest.InstallationID == "" {
 			return Status{}, errors.New("RUNTIME_PAYLOAD_NOT_INSTALLED")
+		}
+		if restartExited && manifest.InstallationID != prior.PayloadID {
+			return Status{Instance: prior}, errors.New("RUNTIME_PAYLOAD_CONFLICT")
 		}
 		base := filepath.Dir(l.Payload)
 		l.Binary, err = l.Paths.publishExecutable(ctx, base, manifest.Files["bin/vilox-engine"].Size)

@@ -71,9 +71,9 @@ G41当前为定向验收，详见g41CurrentProgress；下表保留此前迁移�
 
 工作流复核记录：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)。
 
-当前 Engine、CLI、Studio 正式安装，复用现有 Mac 扩展和抓包配置。作者预检、三模拟器 Lab 定点和 Android 原生搜索定向实跑已归档，未宣告当前版全量验收。
+当前 Engine、CLI、Studio 已正式安装，复用原数据、Mac 扩展和抓包配置。正式入口重复连接复用同一个 Engine，Android、iOS、鸿蒙模拟器均已重新接入，保留鸿蒙真机等待任务；作者预检和原生搜索业务证据属于之前的安装版。
 
-当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/author-preflight-delivery/install.stdout.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/author-preflight-delivery/install.stdout.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/author-preflight-delivery/final-review.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/author-preflight-delivery/final-review.json)。
+当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/engine-process-exit-delivery/runtime-build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/engine-process-exit-delivery/runtime-build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/engine-process-exit-delivery/studio-build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/engine-process-exit-delivery/studio-build-receipt.json)。
 
 既有固定性能样本和归因仍绑定原构建。当前安装版另做三模拟器 SDK 定点样本，验证样本有效性和输入时间归因；不同 App 包和设备的结果不作速度比例，也不证明整套提速或比 gradation_air 更快。
 

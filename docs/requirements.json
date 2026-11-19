@@ -3121,13 +3121,18 @@
   },
   "currentAcceptance": {
     "state": "simulator_lab_extension_and_benchmark_accepted_business_pending",
-    "updatedAt": "2026-11-19T01:44:51Z",
+    "updatedAt": "2026-11-19T03:58:53Z",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,
     "currentNonphysicalDeliveryAccepted": false,
     "currentSimulatorBehaviorConfirmed": false,
     "physicalDevicesAcceptedThisGoal": false,
     "all70BusinessCellsPassed": false,
+    "engineProcessExitRecovery": {
+      "review": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/engine-process-exit-delivery/installed-review.json",
+      "sameBootSmoke": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/engine-process-exit-delivery/isolated-recovery.json",
+      "boundary": "启动器通过旧 PID 已不存在、取得独占锁及同一安装标识判定可重启；不读取开机标识，不把暂时无响应当作退出。实际 CLI／Engine 的一次临时验证覆盖同次开机进程意外退出后复用原库和原端口、仍活跃但无法响应时拒绝接管、主动停止后不自动启动；临时实例和目录已关闭移除。正式同一 Vilox 安装后启动并复用原库，三台模拟器已重新接入，鸿蒙真机原任务仍待设备；未在正式库人为制造崩溃，也未重验业务。"
+    },
     "simulatorPostRebootRecovery": {
       "runtimeId": "runtime_01e12028353149e55780b3a0f9ff51c1",
       "payloadId": "install_4ad0c46bd1766994a433f801e20cfba3",
@@ -3323,21 +3328,21 @@
     "acceptanceScope": "当前 build 9a325830… 上，Android、iOS、鸿蒙模拟器各通过 56 条手写 Lab 用例与 9 条生成用例，共 195 条、711 项检查。六场捕获、十一条夹具路由均已结束；原运行和收尾证据见 simulatorLabFinalAcceptance。",
     "wholeProductClaimBoundary": "当前三模拟器 Lab 主集和生成集已通过。现有 iOS B 站包观察到 CMP 分流；鸿蒙 B 站客户端仍拒绝测试 CA，均不记为原生业务通过。此前针对 iOS 响应竞态的回归只有路径通过证据，未重复触发原竞态。iPhone 签名材料已核，仍缺本目标要求的实机安装、VPN、Mock 与恢复验收；不改判历史失败，也不宣称原 70 项或六端整体完成。",
     "latestInstalledCandidate": {
-      "runtimeId": "runtime_2fa30900fd1077304a12e33d4fa4f949",
-      "pid": 56985,
-      "payloadId": "install_4ad0c46bd1766994a433f801e20cfba3",
+      "runtimeId": "runtime_87ade4ffd0d6d8fca5badad5171d1152",
+      "pid": 55022,
+      "payloadId": "install_aafb9d5f52e992155bc2ae9b165172bd",
       "phase": "ready",
-      "startedAt": "2026-11-18T19:51:51.131915Z",
+      "startedAt": "2026-11-19T03:57:13.66934Z",
       "protocolVersion": "2.0.0",
       "schemaHash": "bba1835b27cfabcc99b7fd13d4c30ecbd8333cf578e3e17f29b2a4437d88dcfd",
-      "buildId": "41e5f8d7ca3f413b8c566efedc8ba29d",
-      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/author-preflight-delivery/engine-start.stdout.json",
-      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/author-preflight-delivery/install.stdout.json",
+      "buildId": "9626e438ade94ffe897a9b29b61c71f2",
+      "receipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/engine-process-exit-delivery/engine-start.stdout.json",
+      "buildReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/engine-process-exit-delivery/runtime-build-receipt.json",
       "studio": {
-        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/author-preflight-delivery/final-review.json",
+        "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/engine-process-exit-delivery/studio-build-receipt.json",
         "activeExtensionVersion": "5000.0.27"
       },
-      "boundary": "当前 Engine、CLI、Studio 正式安装，复用现有 Mac 扩展和抓包配置。作者预检、三模拟器 Lab 定点和 Android 原生搜索定向实跑已归档，未宣告当前版全量验收。"
+      "boundary": "当前 Engine、CLI、Studio 已正式安装，复用原数据、Mac 扩展和抓包配置。正式入口重复连接复用同一个 Engine，Android、iOS、鸿蒙模拟器均已重新接入，保留鸿蒙真机等待任务；作者预检和原生搜索业务证据属于之前的安装版。"
     },
     "runtimeFactsReadFromSavedReceiptsOnly": true,
     "workflowAcceptance": {
