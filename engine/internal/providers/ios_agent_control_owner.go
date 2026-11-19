@@ -17,3 +17,7 @@ type IOSAgentControlOwner struct {
 type IOSAgentControlOwnerProvider interface {
 	ReadIOSAgentControlOwner(context.Context, contracts.Device, contracts.IOSAgentControlBootstrap) (IOSAgentControlOwner, error)
 }
+
+type IOSAgentControlWakeObserver interface {
+	IOSAgentWakeNotDelivered(context.Context, contracts.Device, contracts.IOSAgentControlRequest, []byte) (bool, error)
+}
