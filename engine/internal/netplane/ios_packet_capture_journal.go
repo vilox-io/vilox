@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 )
 
@@ -186,11 +187,19 @@ func (s *IOSPacketCaptureService) settleNativeCapture(ctx context.Context, r ios
 		return r, err
 	}
 	if r.LastRequestID != "" {
-		if !(r.Pending && r.LastKind == "consent" && r.Plan.PlanHash != "") {
-			r, err = s.status(ctx, r)
-			if err != nil {
-				return r, err
+		r, err = s.status(ctx, r)
+		var notDispatched *providers.IOSAgentStopNotDispatched
+		if r.Pending && r.LastKind == "stop" && r.StopRequestID == r.LastRequestID && errors.As(err, &notDispatched) {
+			observer, observeErr := s.observationDevice(ctx, r)
+			if observeErr != nil {
+				return r, observeErr
 			}
+			stop := contracts.NativeNetworkCaptureStopRequest{ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, RequestID: r.StopRequestID, PlanHash: r.Plan.PlanHash, TimeoutMs: r.StopTimeoutMs}
+			result, stopErr := s.config.Adapter.NetworkCaptureStop(ctx, observer, r.Plan, stop)
+			r, err = s.receive(ctx, r, result, stopErr)
+		}
+		if err != nil {
+			return r, err
 		}
 		if r.Plan.PlanHash == "" {
 			return r, errors.New("IOS_PACKET_CAPTURE_RECONCILIATION_REQUIRED")
@@ -200,7 +209,10 @@ func (s *IOSPacketCaptureService) settleNativeCapture(ctx context.Context, r ios
 			// Another pending operation can block the first Stop admission.
 			// An already admitted Stop was observed above; its running receipt
 			// is retirement still unconfirmed, not permission to dispatch again.
-			if r.Pending && r.LastKind != "consent" {
+			if r.Pending {
+				if r.LastKind == "consent" && r.Result.SystemConsent != nil && r.Result.SystemConsent.State == "pending" {
+					return r, errors.New("IOS_PACKET_CAPTURE_SYSTEM_CONSENT_PENDING")
+				}
 				return r, errors.New("IOS_PACKET_CAPTURE_RECONCILIATION_REQUIRED")
 			}
 			r, err = s.mutate(ctx, r, "stop", store.ID("capture_stop"))
