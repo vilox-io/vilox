@@ -224,8 +224,8 @@ func (p *Provider) ReadIOSAgentJournal(ctx context.Context, d contracts.Device, 
 		value["operation"] = op
 		// Prepare and source retirement commit in the shared journal without
 		// handing off to the foreground Agent. They never create this file.
-		switch op.Kind {
-		case "consent", "start", "stop", "source_fence":
+		// Consent progress is read before the completion of that handoff.
+		if method != "consent-progress" && (op.Kind == "consent" || op.Kind == "start" || op.Kind == "stop" || op.Kind == "source_fence") {
 			facts, fe := foreground(requestID)
 			if fe != nil {
 				var pending *providers.IOSAgentControlResponsePending
@@ -237,7 +237,7 @@ func (p *Provider) ReadIOSAgentJournal(ctx context.Context, d contracts.Device, 
 			}
 		}
 	}
-	if method == "status" {
+	if method == "status" || method == "consent-progress" {
 		return encode(value)
 	}
 	if method == "source-observe" {

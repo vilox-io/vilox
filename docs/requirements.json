@@ -17318,6 +17318,7 @@
       },
       "simulatorTrustComparison": {
         "buildId": "b930fecee05c416da06fb9c777445389",
+        "installedPackageAndRPCTrust": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/harmony-search-trust-input-audit.json",
         "simulatorSearchRunId": "run_3e3a572c81f917dadded0b5284c98b17",
         "simulatorSearchPeerAlerts": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-current-lab/vm-native96-installed/tls-peer-alerts.json",
         "simulatorLabHttpsControl": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-current-lab/vm-https-control-acceptance.json",
@@ -17385,6 +17386,13 @@
         "originalClose": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/iphone-shared-journal/reader-original-native-close-proof.json",
         "consentObservation": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/iphone-shared-journal/reader-live-original-consent-observed.json",
         "basis": "已更新签名版 Engine、Studio 和 iPhone Agent。App Group 文件读回恢复；纯日志操作不再读取不存在的前台回执。原已准备的 VPN 抓包、配置义务和电脑侧传输均已正式关闭。换版后需重新接入 USB 执行器：旧执行连接缺失时两次准备均在分配传输之前失败且已关闭；重新接入后，新的抓包准备完成。实读 iPhone 原系统 VPN 授权仍为 pending，Agent 已到前台，授权命令未重发。尚未启动 VPN、派发 Lab 用例或验证 HTTPS Mock 和新会话关闭。"
+      },
+      "iphoneConsentConfirmedAndStopPending": {
+        "buildId": "7401ca12d0c4420fa419e0c4a9ab7609",
+        "payloadId": "install_48c9e9626518a28ba2062b93d1d791b5",
+        "nativeReadback": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/iphone-shared-journal/reader-live-after-helper-wait.json",
+        "closeRequest": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/iphone-shared-journal/consent-original-stop-close.status.json",
+        "basis": "原 iPhone 系统授予 VPN 权限，真机日志显示 consent completed／granted，未启动 VPN。验收脚本等待结束时触发关闭，原 Stop 未取得前台占用，没有产生发送或唤醒记录。新版已构建和安装：精确原授权的等待状态可先返回；关闭先结算原授权，只继续明确未发出的原 Stop。新版实际关闭停在 Apple 设备不可用，未发送 Stop；Mac 的 USB 清单也没有该 iPhone。新关闭逻辑仍需真机接回实测，HTTPS、Mock 和恢复没有通过证据。"
       }
     }
   },

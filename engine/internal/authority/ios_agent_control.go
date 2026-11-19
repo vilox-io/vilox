@@ -201,7 +201,7 @@ func (a *Authority) PrepareIOSAgentControl(ctx context.Context, workspace, sessi
 		if e := a.agentToolCall(ctx, r, principal, "initialize", providers.AppRequest{Action: "ios-agent-control", AppID: "dev.vilox.agent", IOSAgentControl: &providers.IOSAgentControlTool{Stage: "initialize", ControlPreparationID: r.PreparationID, RequestID: r.PreparationID + ":initialize"}}); e != nil {
 			return nil, e
 		}
-		response, e := a.agentMailboxCall(ctx, r, bootstrap, "hello", map[string]any{}, "")
+		response, e := a.agentMailboxCall(ctx, r, bootstrap, "hello", map[string]any{}, "", nil)
 		if e != nil {
 			return nil, e
 		}
@@ -458,9 +458,18 @@ func (a *Authority) IOSAgentControlCall(ctx context.Context, d contracts.Device,
 			if _, e = a.Store.GetInWorkspace(ctx, "ios_agent_control_operation", index.OperationID, r.WorkspaceID, &original); e != nil {
 				return e
 			}
+			if original.Request.Method == "stop" && original.HoldID == "" && original.Response == nil {
+				return &providers.IOSAgentStopNotDispatched{}
+			}
 			if original.Response == nil || original.Response.State != "completed" || !original.Response.Quiescent {
 				response, e := a.refreshAgentOriginal(ctx, r, index.OperationID, original)
 				if e != nil {
+					var pending *providers.IOSAgentControlResponsePending
+					if original.Request.Method == "consent" && !status.WaitForSettlement && errors.As(e, &pending) {
+						if observed, err := a.readAgentPendingVPNConsent(ctx, d, status, output); observed || err != nil {
+							return err
+						}
+					}
 					return e
 				}
 				if !reflect.DeepEqual(response.SourceIdentity, binding.SourceIdentity) {
@@ -476,9 +485,26 @@ func (a *Authority) IOSAgentControlCall(ctx context.Context, d contracts.Device,
 		provider := a.providers["ios"].(providers.IOSAgentControlProvider)
 		return provider.ReadIOSAgentJournal(ctx, d, method, input, output)
 	}
-	response, err := a.agentMailboxCall(ctx, r, bootstrap, method, input, returnApp)
+	var observePending func(context.Context, contracts.Device) (bool, error)
+	pendingConsent := false
+	if method == "consent" {
+		request, ok := input.(contracts.NativeNetworkCaptureMutationRequest)
+		if !ok {
+			return errors.New("NATIVE_REQUEST_SHAPE_INVALID")
+		}
+		status := contracts.NativeNetworkCaptureStatusRequest{ProtocolVersion: request.ProtocolVersion, Owner: request.Owner, RequestID: request.RequestID}
+		observePending = func(ctx context.Context, device contracts.Device) (bool, error) {
+			observed, err := a.readAgentPendingVPNConsent(ctx, device, status, output)
+			pendingConsent = observed
+			return observed, err
+		}
+	}
+	response, err := a.agentMailboxCall(ctx, r, bootstrap, method, input, returnApp, observePending)
 	if err != nil {
 		return err
+	}
+	if pendingConsent {
+		return nil
 	}
 	if !reflect.DeepEqual(response.SourceIdentity, binding.SourceIdentity) {
 		return errors.New("IOS_AGENT_CONTROL_SOURCE_CHANGED")
@@ -488,8 +514,38 @@ func (a *Authority) IOSAgentControlCall(ctx context.Context, d contracts.Device,
 	}
 	return contracts.DecodeJSON([]byte(response.ResultJson), output)
 }
-func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.PreparationRecord, bootstrap contracts.IOSAgentControlBootstrap, method string, input any, returnApp string) (result contracts.IOSAgentControlResponse, resultErr error) {
+
+// A live system prompt is a capture fact, not a terminal mailbox receipt.
+// Only the same capture journal and the original consent request can publish it.
+func (a *Authority) readAgentPendingVPNConsent(ctx context.Context, d contracts.Device, status contracts.NativeNetworkCaptureStatusRequest, output any) (bool, error) {
+	provider := a.providers["ios"].(providers.IOSAgentControlProvider)
+	var observed contracts.NativeNetworkCaptureResult
+	if err := provider.ReadIOSAgentJournal(ctx, d, "consent-progress", status, &observed); err != nil {
+		return false, err
+	}
+	if observed.State != "consent_required" || observed.Permission != "unknown" || observed.Operation.RequestID != status.RequestID ||
+		observed.Operation.Kind != "consent" || observed.Operation.State != "running" || observed.SystemConsent == nil ||
+		observed.SystemConsent.State != "pending" || observed.SystemConsent.RequestID != status.RequestID {
+		return false, nil
+	}
+	result, ok := output.(*contracts.NativeNetworkCaptureResult)
+	if !ok || result == nil {
+		return false, errors.New("NATIVE_RESPONSE_SHAPE_INVALID")
+	}
+	*result = observed
+	return true, nil
+}
+
+func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.PreparationRecord, bootstrap contracts.IOSAgentControlBootstrap, method string, input any, returnApp string, observePending func(context.Context, contracts.Device) (bool, error)) (result contracts.IOSAgentControlResponse, resultErr error) {
 	var zero contracts.IOSAgentControlResponse
+	if held, _ := ctx.Value(iosAgentNativeTurnKey{}).(string); method == "stop" && held != r.DeviceID {
+		leave, err := a.nativeTurn(ctx, r.DeviceID)
+		if err != nil {
+			return zero, err
+		}
+		defer leave()
+		ctx = context.WithValue(ctx, iosAgentNativeTurnKey{}, r.DeviceID)
+	}
 	payload, err := json.Marshal(input)
 	if err != nil {
 		return zero, err
@@ -532,6 +588,20 @@ func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.Preparatio
 	if operation.Request.Method != method || operation.Request.PayloadJson != string(payload) || operation.Request.BootstrapSHA256 != bootstrapHash || operation.ReturnApp != returnApp {
 		return zero, errors.New("IOS_AGENT_CONTROL_OPERATION_CHANGED")
 	}
+	if method == "stop" && !fresh {
+		// Only an original intent that never reached the foreground gate can
+		// enter this path. Dispatched Stops can only be observed.
+		if operation.HoldID != "" || operation.Response != nil {
+			return zero, errors.New("IOS_AGENT_CONTROL_ORIGINAL_OPERATION_UNCONFIRMED")
+		}
+		stop, ok := input.(contracts.NativeNetworkCaptureStopRequest)
+		if !ok {
+			return zero, errors.New("NATIVE_REQUEST_SHAPE_INVALID")
+		}
+		if e := a.settleAgentConsentBeforeUndispatchedStop(ctx, r, stop); e != nil {
+			return zero, e
+		}
+	}
 	hold, temporary, err := a.claimAgentControlHold(ctx, r, bootstrap.PrincipalID)
 	if err != nil {
 		return zero, err
@@ -547,9 +617,11 @@ func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.Preparatio
 		return zero, err
 	}
 
-	callSettled := false
+	callSettled, waitingForSystem := false, false
 	defer func() {
-		resultErr = errors.Join(resultErr, a.settleAgentControlHold(context.WithoutCancel(ctx), r, hold, temporary, callSettled))
+		if !waitingForSystem {
+			resultErr = errors.Join(resultErr, a.settleAgentControlHold(context.WithoutCancel(ctx), r, hold, temporary, callSettled))
+		}
 	}()
 	if held, _ := ctx.Value(iosAgentNativeTurnKey{}).(string); held != r.DeviceID {
 		leave, e := a.nativeTurn(ctx, r.DeviceID)
@@ -623,6 +695,18 @@ func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.Preparatio
 		if err == nil && response.State != "pending" {
 			break
 		}
+		if observePending != nil {
+			observed, observeErr := observePending(ctx, d)
+			if observeErr != nil {
+				return response, observeErr
+			}
+			if observed {
+				// Leave ownership intact. A later read must join the original
+				// mailbox operation and its children before releasing the hold.
+				waitingForSystem = true
+				return response, nil
+			}
+		}
 		// CoreDevice has no remote-file notification. These are bounded reads of
 		// one original locator; none admits another copy-to, launch or VPN effect.
 		select {
@@ -644,6 +728,46 @@ func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.Preparatio
 	}
 	callSettled = true
 	return response, nil
+}
+
+// A Stop blocked before taking foreground ownership must finish observing the
+// prior consent, not replace its result or acquire the phone underneath it.
+func (a *Authority) settleAgentConsentBeforeUndispatchedStop(ctx context.Context, r contracts.PreparationRecord, stop contracts.NativeNetworkCaptureStopRequest) error {
+	d, err := a.Device(ctx, r.DeviceID)
+	if err != nil || d.HoldID == "" {
+		return err
+	}
+	h, err := a.Hold(ctx, d.HoldID, r.WorkspaceID)
+	if err != nil || h.State != "needs_attention" {
+		return err
+	}
+	var facts contracts.NativeNetworkCaptureResult
+	observer := a.providers["ios"].(providers.IOSAgentControlProvider)
+	status := contracts.NativeNetworkCaptureStatusRequest{ProtocolVersion: stop.ProtocolVersion, Owner: stop.Owner}
+	if err = observer.ReadIOSAgentJournal(ctx, d, "consent-progress", status, &facts); err != nil {
+		return err
+	}
+	if facts.PlanHash != stop.PlanHash || facts.SystemConsent == nil || facts.SystemConsent.RequestID == "" {
+		return errors.New("IOS_AGENT_CONTROL_FOREGROUND_OWNER_CHANGED")
+	}
+	var index struct {
+		OperationID string `json:"operationId"`
+	}
+	if _, err = a.Store.GetInWorkspace(ctx, "ios_agent_control_native_operation", r.PreparationID+":"+facts.SystemConsent.RequestID, r.WorkspaceID, &index); err != nil {
+		return err
+	}
+	var original iosAgentOperation
+	if _, err = a.Store.GetInWorkspace(ctx, "ios_agent_control_operation", index.OperationID, r.WorkspaceID, &original); err != nil {
+		return err
+	}
+	var consent contracts.NativeNetworkCaptureMutationRequest
+	if original.HoldID != h.HoldID || original.Request.Method != "consent" ||
+		contracts.DecodeJSON([]byte(original.Request.PayloadJson), &consent) != nil || consent.Owner != stop.Owner ||
+		consent.PlanHash != stop.PlanHash || consent.RequestID != facts.SystemConsent.RequestID {
+		return errors.New("IOS_AGENT_CONTROL_FOREGROUND_OWNER_CHANGED")
+	}
+	_, err = a.refreshAgentOriginal(ctx, r, index.OperationID, original)
+	return err
 }
 
 // Network operations may use only their own run/manual hold. A temporary
@@ -867,7 +991,7 @@ func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contr
 			if bootstrap != nil {
 				// The original owner is independently confirmed. Close its exact
 				// bootstrap without changing hello or publishing a ready binding.
-				if _, err = a.agentMailboxCall(ctx, r, *bootstrap, "close", map[string]any{}, ""); err != nil {
+				if _, err = a.agentMailboxCall(ctx, r, *bootstrap, "close", map[string]any{}, "", nil); err != nil {
 					return r, err
 				}
 			} else {

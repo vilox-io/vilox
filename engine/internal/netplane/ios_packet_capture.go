@@ -599,6 +599,10 @@ func (s *IOSPacketCaptureService) captureStatus(ctx context.Context, r iosPacket
 		return r, err
 	}
 	result, err := s.config.Adapter.NetworkCaptureStatus(ctx, observer, r.Plan, contracts.NativeNetworkCaptureStatusRequest{ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, RequestID: r.LastRequestID, WaitForSettlement: wait})
+	var stopNotDispatched *providers.IOSAgentStopNotDispatched
+	if errors.As(err, &stopNotDispatched) {
+		return r, err
+	}
 	return s.receive(ctx, r, result, err)
 }
 
@@ -615,8 +619,7 @@ func (s *IOSPacketCaptureService) mutate(ctx context.Context, r iosPacketCapture
 	if loadErr != nil {
 		return r, loadErr
 	}
-	cancelConsent := kind == "stop" && r.LastKind == "consent" && r.Plan.PlanHash != ""
-	if r.Pending && !cancelConsent {
+	if r.Pending {
 		return r, errors.New("IOS_PACKET_CAPTURE_RECONCILIATION_REQUIRED")
 	}
 	if r.Closed || r.Plan.PlanHash == "" {

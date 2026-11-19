@@ -13,6 +13,12 @@ func (*IOSAgentControlResponsePending) Error() string {
 	return "IOS_AGENT_CONTROL_RESPONSE_NOT_PUBLISHED"
 }
 
+// The original Stop has a durable mailbox intent but never passed its local
+// foreground ownership gate. Close may continue that exact first dispatch.
+type IOSAgentStopNotDispatched struct{}
+
+func (*IOSAgentStopNotDispatched) Error() string { return "IOS_AGENT_STOP_NOT_DISPATCHED" }
+
 type IOSAgentControlTool struct {
 	Stage                string `json:"stage"`
 	ControlPreparationID string `json:"controlPreparationId"`
