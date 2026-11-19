@@ -42,8 +42,9 @@ same handlers. TLS verification is never disabled.
 
 Use an already running Engine and already selected devices. Configure the workspace's
 `backendOrigins` with the actual host and selected LAN origins. Physical iOS
-selects the live fixture's LAN declaration automatically; Android/Harmony can
-select it with `--lan-origin DEVICE_ID=auto` when a direct LAN route is required.
+and HarmonyOS select the live TLS fixture's LAN declaration automatically.
+Other supported devices can select it with `--lan-origin DEVICE_ID=auto`
+when a direct LAN route is required.
 Automatic LAN selection requires fixture TLS mode and exactly one advertised
 non-loopback origin matching the control protocol. Ordinary server mode requires
 an explicit per-device LAN origin. An iOS simulator uses the selected host origin.
@@ -103,7 +104,9 @@ with `LAB_RUN_UNSETTLED`, retains its request/run locator and every route closur
 and reports the unfinished resource ownership in the receipt. It does not turn
 observer process exit into proof that the Engine run stopped.
 
-Android/Harmony default to a reverse carrier. Engine selects an available device
+Android and the HarmonyOS simulator default to a reverse carrier. A physical
+HarmonyOS device uses a reverse carrier in ordinary server mode or when given
+an explicit `--device-port`. Engine selects an available device
 port before dispatch, excluding occupied sockets and other active or unresolved
 route owners. The actual device origin is part of the route receipt and the
 frozen definition; it is independent of the backend's port. Specify
@@ -119,6 +122,8 @@ selected network route.
 The Engine checks
 the actual host socket and normal HTTPS certificate trust. A direct receipt declares
 the address and host facts, not phone connectivity or an application request.
+It does not bypass the phone's existing HTTP proxy. A proxy path that uses
+HTTP/1.1 can pass REST while failing the HTTP/2 and gRPC checks.
 
 Proxy routes and service routes share one atomic SQLite reverse-port owner index,
 including aliases of one hardware identity across workspaces. Plans and critical

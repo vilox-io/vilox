@@ -585,11 +585,18 @@ func (m *Manager) closeRoute(ctx context.Context, workspace, id string) (contrac
 	if err != nil || proof == "" {
 		var failure *Error
 		route.State, route.ErrorCode = "unresolved", "DEVICE_ROUTE_CLOSE_UNCONFIRMED"
+		reason := "carrier mapping absence unconfirmed"
+		if proof != "" {
+			reason = "carrier mapping absent; local relay retirement unconfirmed"
+		} else if !remotePending {
+			reason = "local relay admission fence unconfirmed"
+		}
 		if errors.As(err, &failure) && failure.BeforeEffect && !readonly {
 			route.Operation = "create"
 			route.ErrorCode = "DEVICE_ROUTE_CLOSE_NOT_DISPATCHED"
+			reason = "carrier close not dispatched"
 		}
-		receiptErr := m.receipt(&route, r.PayloadHash, "unresolved", "closure or exact carrier ownership unconfirmed", version)
+		receiptErr := m.receipt(&route, r.PayloadHash, "unresolved", reason, version)
 		closeErr := errors.Join(errors.New(route.ErrorCode), err, receiptErr)
 		if remotePending && receiptErr == nil && ctx.Err() == nil {
 			return route, &remoteRoutePending{cause: closeErr}
