@@ -1,6 +1,33 @@
 import { expect, test } from '@vilox/test';
 import { accountJourney, accountState, enterAccount, login } from './accounts';
-import { deviceBackendURL, id } from './lab';
+import { backendState, deviceBackendURL, id, open } from './lab';
+
+test('Mock REST：同一入口先请求真实列表，再显示 Mock 列表', {
+  network: { environment: {} },
+  requires: { live: 'ui', mocked: 'ui', window: 'value', calls: 'network', backend: 'value' },
+}, async context => {
+  const run = await open(context, 'network', { renderDelay: 'off', network: true });
+  const match = { host: new URL(deviceBackendURL(context, '/')).hostname, method: 'GET' as const,
+    path: '/api/items', headers: { 'X-Lab-Run': run } };
+  const trigger = id(context, 'lab-net-rest');
+  const result = id(context, 'lab-net-rest-result');
+  await trigger.click();
+  await expect(result, 'live').toHaveText('REST: Item 0, Item 1, Item 2');
+  const mock = await context.net.mock([{ id: 'lab-rest-list-mock', action: 'mock', method: match.method,
+    host: match.host, path: match.path, requestHeaders: match.headers,
+    status: 200, headers: { 'Content-Type': ['application/json'] },
+    body: JSON.stringify({ items: [{ id: 42, title: 'Mock item' }], page: 0, size: 3, total: 1 }) }]);
+  try {
+    const recording = await context.net.record({ match });
+    await trigger.click();
+    await expect(result, 'mocked').toHaveText('REST: Mock item');
+    const closed = await recording.stop();
+    await expect(closed.state, 'window').toEqual('complete');
+    await expect(context.net.request(match), 'calls')
+      .toHaveBeenCalled({ recordingId: closed.recordingId, times: 1 });
+    await expect((await backendState(context, run)).counts['GET /api/items'] ?? 0, 'backend').toEqual(1);
+  } finally { await mock.stop(); }
+});
 
 test('Mock 登录：401、429、成功按有限顺序推进，首页与资料来自变体且后端未执行', {
   network: { environment: {} }, timeoutMs: 180000,
