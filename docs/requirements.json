@@ -17338,6 +17338,12 @@
       "caseScope": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/lab-physical-current/scope-and-admission.json",
       "vivo": "当前 e41cb2f8 运行包：核心 49/49、网络与 Mock 8/8；抓包会话和 USB 夹具路由已关闭。该结果不代表 vivo 无线端到端或 B 站验收。",
       "harmony": "原 Lab 已取消封存。经授权的一次正常重启后，正式关闭旧执行会话和 13 项准备资源，释放原占用及活动输入索引；输入原结果仍为 interrupted。没有恢复或重跑该 Lab 运行，见 harmonyPhysicalNativeSearch。",
+      "harmonyNewRun": {
+        "buildId": "b930fecee05c416da06fb9c777445389",
+        "network": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-current-lab/phone-network-acceptance.json",
+        "coreRunId": "run_d61c4970fbb4a8cf26a1234460cad4b2",
+        "basis": "新建独立 Lab 运行，夹具自动选当前 LAN；网络与 Mock 9/9、原计划 8 条全覆盖并加跑 REST Mock，61 项必需检查全过，162 个输入结算，284 项运行及尝试资源、VPN 和路由均关闭。另启动原清单非网络 49 条，尚未计为验收通过。"
+      },
       "iphone": "当前官方设备发现未见 iPhone；已有签名包，本次尚未安装或验证 VPN/TLS/Mock。"
     }
   },
