@@ -17310,7 +17310,13 @@
         "captureConsentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/physical-search-current/agent-reinstall/card96-after-usb-dialog/capture-consent-review.json",
         "basis": "用户关闭 USB 弹窗后，真机无抓包原生搜索四项全过，真实官方账号结果可见，3 个输入正常结算，4 项资源关闭。单独启动的 96 抓包范围仅限 B 站；已见系统 VPN 请求，用户确认点击允许，Engine 仍读到 pending，未获 VPN 扩展接入证明。未派发 96 用例，原网络会话已正式关闭，关闭证明为在 VPN 接入前封锁原请求，未把系统授权改写为成功。"
       },
-      "boundary": "鸿蒙真机运行现有 B 站 8.52.0。无抓包已验证原生搜索 UI 与真实结果；真机 App TLS 信任及原生 96 Mock 未验证。重启后的释放是一次恢复实测，不能证明同一次开机内卡死的正常恢复已经修好。"
+      "vpnExtensionStartup": {
+        "buildId": "b930fecee05c416da06fb9c777445389",
+        "runId": "run_91ff3e9a39b98fc84e762e598a3f61c6",
+        "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-vpn-start-delivery/acceptance.json",
+        "basis": "Vilox 接受 VPN 初始化回调中的当前已派发请求，与命令回调共用一次准入。更新 Studio、Engine、签名 Agent 和 Runner 后，原开机内完成真机 B 站定向 VPN、HTTPS SearchAll 并命中原生 96 Mock（HTTP 200），4 项必需检查全过，4 个输入正常结算，11 项运行及尝试资源、网络会话和 13 项准备资源正式关闭，无设备占用。此次没有再次重启手机。"
+      },
+      "boundary": "鸿蒙真机现有 B 站 8.52.0 的原生搜索 UI、实际 HTTPS 请求与 96 Mock 已实测。此结果不代表鸿蒙模拟器同包信任、无线传输、其他卡片、CMP 或全部业务已验收。正常执行会话已能在同一次开机内退出，历史卡死会话的同开机恢复仍未验收。"
     },
     "sameDeviceSessionQueue": {
       "buildId": "cb5f1e9f8f214b638b3183516a65e0d4",
