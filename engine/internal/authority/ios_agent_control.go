@@ -826,9 +826,15 @@ func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contr
 		if err = contracts.DecodeJSON(raw, &c); err != nil {
 			return r, err
 		}
-		if c.DeviceID == r.DeviceID && c.OwnerID == providers.Parameter(r, "networkSessionId") && c.Critical && c.Status != "closed" {
-			return r, errors.New("IOS_AGENT_CONTROL_NETWORK_RESOURCE_UNRESOLVED")
+		if c.DeviceID != r.DeviceID || c.OwnerID != providers.Parameter(r, "networkSessionId") || !c.Critical || c.Status == "closed" {
+			continue
 		}
+		// These host resources stay live until Netplane finishes closing the
+		// phone's control and configuration. Netplane closes them afterward.
+		if c.Kind == "transport_binding" || c.Kind == "proxy_route" {
+			continue
+		}
+		return r, errors.New("IOS_AGENT_CONTROL_NETWORK_RESOURCE_UNRESOLVED")
 	}
 	var controlProof string
 	for _, c := range r.Resources {
@@ -847,19 +853,17 @@ func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contr
 	// A published admission closure is authoritative. Complete local cleanup
 	// without sending another close or asking the phone to prove it again.
 	if controlProof == "" {
-		var bootstrapClosure iosAgentBootstrapClosure
+		var bootstrap *contracts.IOSAgentControlBootstrap
 		if unstarted && !neverDispatched {
-			bootstrapClosure, err = a.reconcileIOSAgentBootstrap(ctx, r, d)
+			original, err := a.reconcileIOSAgentBootstrap(ctx, r, d)
 			if err != nil {
 				return r, err
 			}
+			bootstrap = &original
 		}
 
 		controlProof = "ios-agent-control-not-dispatched:" + r.PreparationID + ":" + digest.Hash([]byte(strings.Join(closedTools, "\n")))
-		if bootstrapClosure.noWakeProof != "" {
-			controlProof = bootstrapClosure.noWakeProof
-		}
-		if bootstrap := bootstrapClosure.bootstrap; !unstarted || bootstrap != nil {
+		if !unstarted || bootstrap != nil {
 			if bootstrap != nil {
 				// The original owner is independently confirmed. Close its exact
 				// bootstrap without changing hello or publishing a ready binding.

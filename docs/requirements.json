@@ -17370,10 +17370,14 @@
         },
         "basis": "网络与 Mock 9/9，覆盖原计划 8 条并加 REST Mock，61 项必需检查全过，162 个输入结算，284 项运行及尝试资源、VPN 和路由均关闭。其余 49 条在反向路由首跑 43 通过、4 失败、1 未判定、1 超时；仅把原 6 条用同一夹具的自动 LAN 直连定向复跑，6/6、30 项必需检查全过。49 条各有通过证据，非单轮 49/49；原反向路由关闭仍未确认，不推断反向路由底层根因。新 LAN 路由及 13 项原手机准备资源已关闭，夹具已停。"
       },
-      "iphone": "当前 Apple 清单已重新发现 USB iPhone，设备安装清单也有 Vilox Agent；执行器仍未接回。原 Agent 控制请求待核实，当前尚未验收物理 VPN/TLS/Mock。",
+      "iphone": "真机 USB 执行器已重新接入，新 Vilox Agent 的 hello 和路由观察已完成。旧唤醒未送出的占用已通过正式入口释放，原失败保留。新版已通过 Mac 当前 DNS 校验及隧道监听端口预留；Apple 文件服务仍读不到 Agent 的 App Group 安装记录，没有启动 VPN 或执行 Lab 业务用例。",
       "iphoneOriginalControlReadback": {
         "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/iphone-return-physical-vpn/current-original-owner-boundary.json",
-        "basis": "原请求的安装、启动、投递、唤醒均有 Apple 命令完成回执；这些不等于 Agent 受理。已核对同一物理设备的 App 私有目录，找到该 hello 输入文件，未看到 owner 或该请求的结果；读取原 owner 返回 CoreDevice 7000。现行 Swift 编码能复现该 hello 的校验值；尚未确认手机未受理的根因。未重放原请求、未释放旧占用或改写旧 VPN／Wi-Fi 恢复事实。"
+        "basis": "初次只读检查：Apple 报告四个工具命令完成，但 App 私有目录只有原 hello 输入文件，没有受理和结果记录；读取原 owner 返回 CoreDevice 7000。用实际 Swift 架构校验通过原输入，后来从 Apple 结构化回执确认唤醒地址未送给 App 的控制入口。"
+      },
+      "iphoneInstalledWakeAndDNS": {
+        "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/iphone-wake-closure-delivery/dns-and-closure-actual-review.json",
+        "basis": "原 Apple 回执把唤醒地址列为 App 普通参数。修复参数位置后，新真机 hello 已完成。旧接入及两次抓包预检会话均通过正式入口关闭，恢复了设备可用性，未重放原命令或改写原失败。抓包准备按主网络服务手动设置与实际生效的 DNS 核对，通过后预留了隧道端口。下一步失败在抓包源身份读回：CoreDevice 文件服务未看到 App Group 中 Agent 写入的安装记录。未启动 VPN，也没有 TLS、Mock 或业务通过证据；未改 Mac 网络设置。"
       }
     }
   },

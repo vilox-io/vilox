@@ -14,6 +14,8 @@ import (
 	"dev.vilox/engine/internal/contracts"
 )
 
+var errIOSPrimaryDNSAddressesAbsent = errors.New("IOS_PACKET_DNS_SERVICE_UNAVAILABLE")
+
 // This is a snapshot of the primary service's ordinary unicast DNS policy.
 // Scoped/supplemental unicast or encrypted resolvers cannot be represented by
 // the literal DNS exchange service and therefore fail before listener creation.
@@ -64,7 +66,17 @@ func readIOSPacketDNSPolicy(ctx context.Context) (contracts.IOSPacketTunnelDNSPo
 	if err != nil {
 		return policy, fmt.Errorf("IOS_PACKET_DNS_SERVICE_UNAVAILABLE: %w", err)
 	}
-	servers, err := iosPrimaryDNSServers(dynamic)
+	configured, err := read("show Setup:/Network/Service/" + service + "/DNS\nquit\n")
+	if err != nil {
+		return policy, fmt.Errorf("IOS_PACKET_DNS_SERVICE_UNAVAILABLE: %w", err)
+	}
+	// A primary service's manual DNS takes precedence over DHCP. Verify the
+	// selected record against the effective default even when it was configured
+	// manually; an unrelated scoped or encrypted resolver is not equivalent.
+	servers, err := iosPrimaryDNSServers(configured)
+	if errors.Is(err, errIOSPrimaryDNSAddressesAbsent) {
+		servers, err = iosPrimaryDNSServers(dynamic)
+	}
 	if err != nil {
 		return policy, err
 	}
@@ -79,7 +91,7 @@ func readIOSPacketDNSPolicy(ctx context.Context) (contracts.IOSPacketTunnelDNSPo
 	if err != nil || address.Zone() != "" || address.IsUnspecified() || address.IsMulticast() {
 		return policy, errors.New("IOS_PACKET_DNS_LITERAL_RESOLVER_REQUIRED")
 	}
-	policy = contracts.IOSPacketTunnelDNSPolicy{Source: "macos-primary-service-unicast", PrimaryServiceID: service, NetworkIdentity: captureHash([]any{global, dynamic}), ResolverAddress: netip.AddrPortFrom(address, 53).String()}
+	policy = contracts.IOSPacketTunnelDNSPolicy{Source: "macos-primary-service-unicast", PrimaryServiceID: service, NetworkIdentity: captureHash([]any{global, configured, dynamic}), ResolverAddress: netip.AddrPortFrom(address, 53).String()}
 	policy.Hash = captureHash(map[string]any{"source": policy.Source, "primaryServiceId": policy.PrimaryServiceID, "networkIdentity": policy.NetworkIdentity, "resolverAddress": policy.ResolverAddress})
 	return policy, nil
 }
@@ -118,7 +130,7 @@ func iosPrimaryDNSServers(raw string) ([]string, error) {
 		servers = append(servers, value)
 	}
 	if len(servers) == 0 {
-		return nil, errors.New("IOS_PACKET_DNS_SERVICE_UNAVAILABLE")
+		return nil, errIOSPrimaryDNSAddressesAbsent
 	}
 	return servers, nil
 }
