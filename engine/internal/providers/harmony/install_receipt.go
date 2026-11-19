@@ -30,6 +30,9 @@ const installSignatureRefusal = "error: failed to install bundle. code:9568332 e
 // so retaining it as unknown would unnecessarily fence the device.
 const installNoSignatureRefusal = "error: failed to install bundle. code:9568320 error: no signature file."
 
+// BMS rejects the installation when it cannot reserve disk space for the HAP.
+const installDiskSpaceRefusal = "error: failed to install bundle. code:9568288 error: install failed due to insufficient disk memory."
+
 // Keep the original bounded command capture when preparation cannot complete.
 // Bytes stay lossless across JSON persistence; diagnostics do not establish an
 // installation outcome or authorize closing its resource.
@@ -92,6 +95,7 @@ func installFailure(stdout, stderr []byte, app, artifact string) *providers.AppT
 		return nil
 	}
 	var code string
+	errorCode := "HARMONY_INSTALL_FAILED"
 	switch message {
 	case installDowngradeRefusal:
 		code = "9568263"
@@ -99,10 +103,13 @@ func installFailure(stdout, stderr []byte, app, artifact string) *providers.AppT
 		code = "9568332"
 	case installNoSignatureRefusal:
 		code = "9568320"
+	case installDiskSpaceRefusal:
+		code = "9568288"
+		errorCode = "HARMONY_INSTALL_INSUFFICIENT_DISK_SPACE"
 	default:
 		return nil
 	}
-	return &providers.AppTerminalError{Code: "HARMONY_INSTALL_FAILED", Proof: "hdc-install-failed:" + app + ":bms:" + code + ":" + digest.Hash(stdout), Stdout: append([]byte(nil), stdout...), Stderr: append([]byte(nil), stderr...)}
+	return &providers.AppTerminalError{Code: errorCode, Proof: "hdc-install-failed:" + app + ":bms:" + code + ":" + digest.Hash(stdout), Stdout: append([]byte(nil), stdout...), Stderr: append([]byte(nil), stderr...)}
 }
 
 func installResult(output []byte, err error, app, artifact string) error {

@@ -18,9 +18,19 @@ func checkpointInstallationResult(c providers.AppInstallationCheckpoint, s insta
 	c.TerminalReceipt = append([]byte(nil), s.TerminalReceipt...)
 	c.Outcome, c.Proof, c.ProducerClosed, c.MaterialClosed = s.Outcome, s.Proof, s.ProducerClosed, s.MaterialClosed
 	if s.Outcome == "settled_error" {
-		c.ErrorCode = "HARMONY_INSTALL_FAILED"
+		c.ErrorCode = s.terminalFailureCode()
 	}
 	return c
+}
+
+func (s installSourceSnapshot) terminalFailureCode() string {
+	if len(s.Phases) > 0 {
+		phase := s.Phases[len(s.Phases)-1]
+		if phase.Outcome == "settled_error" && phase.ErrorCode != "" {
+			return phase.ErrorCode
+		}
+	}
+	return "HARMONY_INSTALL_FAILED"
 }
 func (p *Provider) executeInstallationApp(ctx context.Context, d contracts.Device, r providers.AppRequest, commands providers.AppCommands) (string, error) {
 	recorder, ok := commands.(providers.AppInstallationRecorder)
@@ -79,7 +89,7 @@ func (p *Provider) executeInstallationApp(ctx context.Context, d contracts.Devic
 	case "settled_ok":
 		return snapshot.Proof, nil
 	case "settled_error":
-		return "", &providers.AppTerminalError{Code: "HARMONY_INSTALL_FAILED", Proof: snapshot.Proof}
+		return "", &providers.AppTerminalError{Code: snapshot.terminalFailureCode(), Proof: snapshot.Proof}
 	default:
 		return "", errors.New("HARMONY_INSTALL_SOURCE_OUTCOME_UNCONFIRMED")
 	}

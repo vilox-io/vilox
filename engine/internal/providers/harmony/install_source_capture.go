@@ -200,7 +200,7 @@ func (p *Provider) reconcileInstallationCapturesOn(ctx context.Context, s instal
 			return s, err
 		}
 		if phase.OutputComplete {
-			phase.Outcome, _ = installationCommandOutcome(b.Plan, kind, phase.ExitCode, phase.Stdout, phase.Stderr)
+			phase.Outcome, phase.ErrorCode = installationCommandOutcome(b.Plan, kind, phase.ExitCode, phase.Stdout, phase.Stderr)
 		}
 		phases = append(phases, phase)
 		addInstallationHostEvidence(evidence, number, capture)
