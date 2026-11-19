@@ -17316,6 +17316,13 @@
         "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-vpn-start-delivery/acceptance.json",
         "basis": "Vilox 接受 VPN 初始化回调中的当前已派发请求，与命令回调共用一次准入。更新 Studio、Engine、签名 Agent 和 Runner 后，原开机内完成真机 B 站定向 VPN、HTTPS SearchAll 并命中原生 96 Mock（HTTP 200），4 项必需检查全过，4 个输入正常结算，11 项运行及尝试资源、网络会话和 13 项准备资源正式关闭，无设备占用。此次没有再次重启手机。"
       },
+      "simulatorTrustComparison": {
+        "buildId": "b930fecee05c416da06fb9c777445389",
+        "simulatorSearchRunId": "run_3e3a572c81f917dadded0b5284c98b17",
+        "simulatorSearchPeerAlerts": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-current-lab/vm-native96-installed/tls-peer-alerts.json",
+        "simulatorLabHttpsControl": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-current-lab/vm-https-control-acceptance.json",
+        "basis": "同一当前部署下，设备库存两端均报 B 站 8.52.0，不证明包字节或信任配置相同。鸿蒙模拟器原生搜索 96 的启动、输入及提交共 4 个输入已结算，原生入口断言通过；模拟器的 grpc.biliapi.net 连接 48 次在下游握手报 unknown certificate authority，SearchAll 未进入 HTTP 层，Mock 和 UI 结果断言未运行。同一模拟器同一宿主捕获方式的 Lab 系统 HTTP 客户端实际 HTTPS 登录、账号和资料均 200，资料 Mock 命中且 4 项检查全过。两次网络会话及 Lab 路由均关闭。剩余障碍是该模拟器上的 B 站请求链未接受现有 CA，未证实具体运行配置或证书钉扎。"
+      },
       "boundary": "鸿蒙真机现有 B 站 8.52.0 的原生搜索 UI、实际 HTTPS 请求与 96 Mock 已实测。此结果不代表鸿蒙模拟器同包信任、无线传输、其他卡片、CMP 或全部业务已验收。正常执行会话已能在同一次开机内退出，历史卡死会话的同开机恢复仍未验收。"
     },
     "sameDeviceSessionQueue": {
