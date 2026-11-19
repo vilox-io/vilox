@@ -341,23 +341,25 @@ func (r *relay) drain(ctx context.Context, connections []*relayConnection) error
 			completed <- err
 		}(c)
 	}
-	var result error
+	var producerErr, observationErr error
 	for count := 0; count < captured; count++ {
-		result = errors.Join(result, <-completed)
+		producerErr = errors.Join(producerErr, <-completed)
 	}
 	for _, c := range connections {
 		select {
 		case <-c.done:
 		case <-ctx.Done():
-			result = errors.Join(result, ctx.Err())
+			observationErr = ctx.Err()
 		}
-		result = errors.Join(result, c.cleanupResult())
+		producerErr = errors.Join(producerErr, c.cleanupResult())
 	}
+	// A caller can stop waiting while the connection is still retiring. The
+	// next close must be able to observe its actual exit and published result.
 	r.mu.Lock()
-	r.closeErr = errors.Join(r.closeErr, result)
-	result = r.closeErr
+	r.closeErr = errors.Join(r.closeErr, producerErr)
+	cleanup := r.closeErr
 	r.mu.Unlock()
-	return result
+	return errors.Join(cleanup, observationErr)
 }
 
 func relayRetirementProof(id, owner string) string {
@@ -480,24 +482,23 @@ func (r *relay) stopHost(ctx context.Context, publishAttachments bool) error {
 		}
 	}
 	cleanup := r.drain(ctx, connections)
+	var observationErr error
 	select {
 	case <-r.done:
 	case <-ctx.Done():
-		result = errors.Join(result, ctx.Err())
+		observationErr = ctx.Err()
 	}
 	// serve may have finished closing a just-accepted socket after the drain.
 	r.mu.Lock()
-	cleanup = errors.Join(cleanup, r.closeErr)
-	r.mu.Unlock()
-	if result == nil && cleanup == nil {
-		for _, receipt := range retiring {
-			result = errors.Join(result, r.manager.finishAttachmentRetirement(ctx, r, receipt))
-		}
-	}
-	r.mu.Lock()
 	r.closeErr = errors.Join(r.closeErr, result)
-	result = r.closeErr
+	retirementErr := r.closeErr
 	r.mu.Unlock()
+	if err := errors.Join(cleanup, observationErr, retirementErr); err != nil {
+		return err
+	}
+	for _, receipt := range retiring {
+		result = errors.Join(result, r.manager.finishAttachmentRetirement(ctx, r, receipt))
+	}
 	return result
 }
 

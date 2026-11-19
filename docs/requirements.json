@@ -17362,6 +17362,10 @@
           "proxyReadback": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-current-lab/phone-automatic-route-h2-proxy-readback.json",
           "basis": "默认选择了当前夹具 LAN，定向复跑 5/6；仅 HTTP/2 与 gRPC 用例失败。按原用例标记在 8888 和同一夹具匹配到两个请求，均为 HTTP/1.1，gRPC 返回 505。同一夹具从 Mac 直连验证了 HTTP/2 Upgrade 和 prior knowledge。此结果未完成无代理路径下的真机复验；未改代理、证书或断言。新 LAN 路由已关闭，原反向路由仍未确认关闭。"
         },
+        "reverseRouteRetirement": {
+          "liveControl": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-current-lab/phone-reverse-route-current-lifecycle.json",
+          "basis": "同一已安装 Engine、鸿蒙真机和当前 Lab 夹具，新反向路由正式创建、关闭、读回为 closed。未派发 App 输入。原路由的 HDC 映射查无、Mac 端口不再监听，但原关闭记录仍未确认。源码已将等待超时与实际生产者关闭失败分开，并区分 HDC 映射和本地中继的关闭诊断；Engine 编译通过，未安装或验收超时后的恢复，也未认定这是原路由卡死的确切原因。"
+        },
         "basis": "网络与 Mock 9/9，覆盖原计划 8 条并加 REST Mock，61 项必需检查全过，162 个输入结算，284 项运行及尝试资源、VPN 和路由均关闭。其余 49 条在反向路由首跑 43 通过、4 失败、1 未判定、1 超时；仅把原 6 条用同一夹具的自动 LAN 直连定向复跑，6/6、30 项必需检查全过。49 条各有通过证据，非单轮 49/49；原反向路由关闭仍未确认，不推断反向路由底层根因。新 LAN 路由及 13 项原手机准备资源已关闭，夹具已停。"
       },
       "iphone": "当前 Apple 清单已重新发现 USB iPhone，设备安装清单也有 Vilox Agent；执行器仍未接回。原 Agent 控制请求待核实，当前尚未验收物理 VPN/TLS/Mock。",

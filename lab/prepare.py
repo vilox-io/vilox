@@ -290,11 +290,13 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
         selected_origin = host_origin
         request = {'routeId': 'lab-route-' + uuid.uuid4().hex, 'deviceId': device_id}
         if platform in ('android', 'harmony'):
-            if device_id in lan_origins:
+            auto_lan = (platform == 'harmony' and kind == 'physical' and device_id not in device_ports
+                        and isinstance(declaration.get('tlsFixture'), dict))
+            if device_id in lan_origins or auto_lan:
                 if device_id in device_ports:
                     raise ValueError('direct LAN routes do not take a reverse port')
                 request['kind'] = 'direct'
-                selected_origin = selected_lan_origin(lan_origins[device_id], host_origin, declaration, network)
+                selected_origin = selected_lan_origin(lan_origins.get(device_id, 'auto'), host_origin, declaration, network)
                 if read_instance(selected_origin) != instance:
                     raise ValueError('the selected LAN origin is a different Lab server process')
             else:
@@ -526,7 +528,7 @@ def main():
     parser.add_argument('--host-origin', required=True)
     parser.add_argument('--device', required=True, action='append')
     parser.add_argument('--lan-origin', action='append', default=[], metavar='DEVICE_ID=ORIGIN|auto',
-                        help='explicit LAN origin, or auto from the live TLS fixture declaration; iOS physical defaults to auto')
+                        help='explicit LAN origin, or auto from the live TLS fixture; physical iOS and HarmonyOS select it by default')
     parser.add_argument('--device-port', action='append', default=[], metavar='DEVICE_ID=PORT',
                         help='pin the device port for a reverse route; otherwise Engine selects an available port')
     parser.add_argument('--output', required=True, type=Path)
