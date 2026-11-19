@@ -17117,6 +17117,18 @@
               "httpNoInputMockRunId": "run_b38c62441e1882f21f6f84992a691e27",
               "httpNoInputMockReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/16gb-lab-rest-mock-no-editor-review.json",
               "caPanelEvidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/16gb-harmony-agent-ca-panel.png",
+              "confirmedCAAndTLS": {
+                "caTrustReadback": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/ca-confirmed-lab-tls-ca-status.json",
+                "labTLSRunId": "run_870a5efd7f0068c32ceb08771e21b316",
+                "labTLSReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/ca-confirmed-lab-tls-report.json",
+                "labTLSRequiredChecksPassed": 4,
+                "labTLSNativeInputsSettled": 14,
+                "biliRunId": "run_8fcecf08f85040bdce5571cafd325e69",
+                "biliReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/search96-ca-installed/sealed-report.json",
+                "biliTLSFailures": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/search96-ca-installed/tls-terminal-summary.json",
+                "grpcDownstreamUnknownCA": 79,
+                "boundary": "通过系统 Certificates & credentials → Install from storage 导入同一 CA 后，当前用户证书库读回已启用。新模拟器的 Lab HTTPS 对照 4/4 通过，含真实 HTTPS 与 Mock。B 站 8.52.0 原生搜索 96 进入原生入口且搜索输入和提交已结算；grpc.biliapi.net 有 79 次下游 TLS unknown certificate authority，未看到可供解码和 Mock 的 SearchAll，结果断言未运行。该证据说明当前 B 站请求链未接受此 CA，不推断钉扎。两次抓包均关闭，Lab 路由和夹具也已退出。"
+              },
               "keyboardPostSetup": {
                 "runId": "run_220da14cfb70128e6da3f50ac9435da8",
                 "review": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/post-layout-form-review.json",
