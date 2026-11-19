@@ -277,9 +277,12 @@ func (a *Authority) executeAppOperation(op contracts.AppOperation, source appSou
 	// Idle executor packages allow installation, removal and process closure.
 	// A published preparation/binding requires the dedicated lifecycle. For
 	// installs the identity comes from the frozen artifact, not the caller.
-	// Android's Agent launcher only opens its local settings UI; it neither
-	// replaces the instrumentation executor nor closes its preparation.
-	agentForeground := source.Binding.Spec.Device.Platform == "android" && request.AppID == "dev.vilox.mobile" && request.Action == "launch"
+	// Opening the Agent settings does not replace its test executor. On
+	// Harmony, only the ordinary EntryAbility is a settings entry: the same
+	// package also declares the Runner and the capture control ability.
+	platform := source.Binding.Spec.Device.Platform
+	agentForeground := request.AppID == "dev.vilox.mobile" && request.Action == "launch" &&
+		(platform == "android" || platform == "harmony" && request.Module == "entry" && request.Ability == "EntryAbility")
 	if (request.AppID == "dev.vilox.mobile" || request.AppID == "dev.vilox.automation.xctrunner") &&
 		(source.Binding.Spec.Device.PreparationID != "" || source.Binding.Spec.Device.SessionID != "" || source.Binding.Spec.Device.ConnectionGeneration != "") && !agentForeground {
 		_, settleErr := a.settleAppOperation(op, "", rejectAfterCleanup(errors.New("EXECUTOR_REQUIRES_PREPARATION_LIFECYCLE")))

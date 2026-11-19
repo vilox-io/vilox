@@ -17102,6 +17102,19 @@
             "oldEmulatorDeletion": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/old-emulator-delete.json",
             "runId": "run_dcd7fb66dd9773fcf689c46429b5f2ae",
             "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/search96/sealed-report.json",
+            "labReplacement": {
+              "nativeReadinessRunId": "run_6adc260277b6a27f1d5f7d9e87fd7630",
+              "nativeReadinessReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/16gb-lab-native-readiness-report.json",
+              "nativeReadinessCasesPassed": 4,
+              "nativeReadinessChecksPassed": 16,
+              "httpMockRunId": "run_8d3932c2cf0303610b020689c6b14e62",
+              "httpMockReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/16gb-lab-http-mock-report.json",
+              "httpMockInputEvidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/16gb-lab-http-mock-text-input-evidence.json",
+              "agentSettingsLaunchBuildId": "70debae792e54061976707778551dd37",
+              "agentSettingsLaunch": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/16gb-harmony-settings-launch.json",
+              "caMaterialObservation": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/16gb-harmony-settings-staged-ca.json",
+              "boundary": "新模拟器的四条 Lab 原生就绪用例全部通过。HTTP Mock 对照在用户名填充时已完成焦点点击，但后续编辑器核对失败，未到网络断言；原始输入已结算。新版本允许打开鸿蒙 Agent 普通主界面，实测启动回执成功、前台 App 身份确认、原执行器仍就绪。新模拟器的系统证书列表尚无法确认本次 CA 已启用；材料已送达，未派发系统安装或 HTTPS 用例。上述会话和夹具路由均已关闭。"
+            },
             "boundary": "6 GiB 旧模拟器的安装原回执为 BMS 9568288；修复后从同一回执结清失败、回收暂存包、释放占用，未重放旧安装。16 GiB 新模拟器安装同一 623 MiB HAP 成功，系统读回 8.52.0，已按用户要求删除旧模拟器及其数据目录。96 定向测试启动后停在首次用户协议和隐私提示，未进原生搜索；抓包已关闭。尚未验证新包的 SearchAll、Mock、界面断言或 CA 信任。"
           }
         },
