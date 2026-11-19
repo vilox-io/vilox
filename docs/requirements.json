@@ -3121,7 +3121,7 @@
   },
   "currentAcceptance": {
     "state": "simulator_lab_extension_and_benchmark_accepted_business_pending",
-    "updatedAt": "2026-11-19T03:58:53Z",
+    "updatedAt": "2026-11-19T04:13:00Z",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,
     "currentNonphysicalDeliveryAccepted": false,
@@ -3140,6 +3140,22 @@
       "iosHomeFeed": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/home-feed-capture-probe/ios/verified-targets.json",
       "harmonyHomeFeedTls": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/home-feed-capture-probe/harmony/tls-summary.json",
       "boundary": "Mac 重启后，按原 interrupted 实例的 ID 正式恢复 Engine，复用同一安装包；三台原模拟器重新接入。iOS 27 通过 Device Hub 打开可见设备窗口。三台均核对到当前 Engine 的同一 CA，鸿蒙材料核对会话已结束。重启前同包的 iOS 首页天马返回 HTTP 200、JSON code=0、10 条推荐；鸿蒙 HTTPS 配置可解密，但未见天马接口，app.bilibili.com 有 11 次下游 unknown_ca，保留目标 App 信任缺口。此次重启后的证书核对不计为新业务抓包。"
+    },
+    "simulatorBiliFeedAndPlaybackCapture": {
+      "buildId": "9626e438ade94ffe897a9b29b61c71f2",
+      "runtimeId": "runtime_87ade4ffd0d6d8fca5badad5171d1152",
+      "ios": {
+        "playbackFlows": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/home-feed-capture-probe/ios-playback/verified-targets.json",
+        "readback": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/home-feed-capture-probe/ios-playback/final-readback.json",
+        "appCrash": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/home-feed-capture-probe/ios-playback/app-crash-summary.json",
+        "directControl": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/home-feed-capture-probe/ios-playback/direct-control.json",
+        "boundary": "同一正式 Engine 上仅对 iOS 模拟器的 B 站 App 开抓包。点击首页实际可见的 UGC 视频标题，输入已结算；实际捕获 View、PlayViewUnite、ViewProgress 三个完整 HTTP/2 请求，均 HTTP 200／gRPC 0，响应体分别读回 30329、3520、387 字节。之后 B 站 9.20.0 在创建渲染纹理的调用中 SIGABRT，解释了为何原生观察丢失；只确认业务请求及返回，不计视频渲染通过。关抓包重开后首页未呈现同一视频，未做等价点击，不能判断抓包与崩溃的因果关系。操作占用已释放，网络会话 ended、抓包 closed。"
+      },
+      "harmony": {
+        "comparison": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-feed-direct-control/comparison.json",
+        "boundary": "同一鸿蒙模拟器、同一已装 B 站 8.51.0、同一首页下拉刷新；关抓包新增 34 个不同可见标签，开抓包未出现新标签，两次输入都已结算。开抓包有 3 条流、未见 /x/v2/feed/index，目标业务域名在下拉后有 8 次下游 unknown_ca。TLS 失败发生在知道 HTTP 路径前，不能给每次失败分配业务接口。此前同一 CA 已在系统证书库启用且通过 Lab HTTPS 对照，现有包的目标链路仍拒绝；不把安装 CA 当作 B 站已信任。抓包及操作占用已关闭。",
+        "trustSourceBoundary": "KNTR 919cd771c82d：天马 PegasusApi.ets 调用 /x/v2/feed/index，经 Harmony Ktor HttpClientWrapper 进入注册的 ktor-ignet 提供者，harmony_na_integration 显式引入该模块，IgnetHttpEngine 初始化 IgHttp。MODULE.bazel 使用 bili_ighttp 0.0.116，注册表所指源码 b52f001f5c8fa0ef8df1d5ced3b80f377dd0be42 的 HttpSecurity.cpp:31–39、81–180 显示该库首次使用时构造自己的根证书库；默认附加用户证书目录是 Android 路径，另有可选测试证书输入。未找到当前已装包提供可用且保持完整校验的本地入口，也未由源码证明当前安装包的确切 DD 值、构建类型或是否钉扎。下一步以 B 站测试包明确接入测试 CA 并保留证书链及主机名验证，先分别复验天马 HTTP 和原生搜索 RPC；不通过关闭校验解决，不改线上分流或请求。"
+      }
     },
     "installedAuthoringPreflightAcceptance": {
       "installedBuildId": "41e5f8d7ca3f413b8c566efedc8ba29d",
