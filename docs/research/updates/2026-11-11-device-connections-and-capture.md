@@ -6,19 +6,21 @@
 
 交付路线是一个 Studio 内嵌宿主和同一 Engine：Android 两端及 Harmony 真机走 Agent VPN；iPhone 改为 Agent PacketTunnel → 电脑加密 IP 隧道；iOS 模拟器按 App 来源、Harmony 模拟器按实际 VM 来源接入宿主捕获。iPhone 自动操作 Wi-Fi 代理不再是新默认接入。用户不手填电脑 IP／端口，不另开 Capture App。HTTP 请求分别选取当时有效的规则；不为旧记录增加接续逻辑。
 
-iPhone 新路径已有 Agent App、内嵌 PacketTunnel、独立 XCTest 控制组件、电脑载体与共同抓包／Mock 数据面的源码。匹配的新调试 Profile 已用于 iPhone 产物签名；没有用旧 Runner 或 wildcard Profile 的签名代替。真机已查到 Agent 安装；原控制请求仍没有可读受理回执。VPN 保存与启动、双向 IP 流量、HTTP／HTTPS／Mock、断连和最终配置恢复仍待验收。
+iPhone 新路径已有 Agent App、内嵌 PacketTunnel、独立 XCTest 控制组件、电脑载体与共同抓包／Mock 数据面。匹配的调试 Profile 已用于真机签名。已装版能读回真机抓包准备，原系统 VPN 授权也显示已完成、权限已授予。最新一次关闭因 Apple 报该 iPhone 不可用而未派发 Stop；USB 同时未发现这台手机。VPN 实际启动、IP 流量、HTTPS／Mock 和最终配置恢复仍待验收。
 
 同一 NetworkSession 保留首次配置 baseline 和独立配置 lease，各用例使用独立 owner、token、完整计划及真实停止证明；同一批准策略内不反复要求系统添加 VPN。每条用例停止后可保留 inactive 配置，整轮结束再用独立恢复请求归还原配置，不能把单条 Stop 或电脑 socket 已关写成配置已恢复。计划同时约束电脑身份、公钥指纹、设备源、CA 指纹、MTU、DNS 和实际连接范围。公共证书材料入口不具备 VPN 流量源身份。
 
 已交付版本曾在 Android、iOS、Harmony 三个模拟器分别通过 Lab 网络组 8/8，共 168 项检查。iOS 按 Lab App 捕获，Harmony 按选定 VM 捕获，三端抓包和夹具路由均已关闭。此结果不代表其他安装版本、真机或目标业务 App 的 HTTPS 信任。前期 Mock 切换故障及旧 iPhone 代理事务保留原结论；安装和运行证据统一见[落实清单](../../requirements.json)。
 
-鸿蒙模拟器的 B 站原生搜索实测再次验证了这条边界：抓包已取得 VM 来源，Agent 读回失败会话所用的同一 CA 已在当前用户证书库启用，但受测客户端仍在下游 TLS 握手拒绝该 CA。`grpc.biliapi.net` 和 `app.bilibili.com` 均有同类拒绝，未解密出 SearchAll。当前证据不能区分网络栈的信任库策略和其他证书限制，也不能证明卡片渲染有问题。先用目标包实际请求验证信任，再运行共享 Mock 业务组；不要求重复安装证书或绕开 App 校验。
+鸿蒙模拟器的 B 站原生搜索实测再次验证了这条边界：抓包已取得 VM 来源，较早一台模拟器上 Agent 读回同一 CA 在当前用户证书库启用，但受测客户端仍在下游 TLS 握手拒绝该 CA。`grpc.biliapi.net` 和 `app.bilibili.com` 均有同类拒绝，未解密出 SearchAll。该结果不能作为卡片渲染的判定。先用目标包实际请求验证信任，再运行共享 Mock 业务组；不要求重复安装证书或绕开 App 校验。
 
 换装的 8.52.0 HAP 自带 `module.json` 标明 `debug: true`、`buildMode: debug`，原生 `libignet.so` 也含额外 CA 配置键。这些是包内事实，不代表调试信任已经生效。同一新模拟器、同一已启用 CA，Lab 真实 HTTPS 与 Mock 通过 4/4；B 站原生搜索 96 已提交，`grpc.biliapi.net` 仍返回 79 次客户端 `unknown certificate authority`，SearchAll 未进入抓包解码层。详见[落实清单](../../requirements.json)的 `replacementPackage852.confirmedCAAndTLS`。
 
 可交给 B 站鸿蒙网络维护方验证的切入点是 IgHttp 的**首次启动配置**。KNTR `919cd771c82d` 中，`IgnetConfig.ts` 先把 HTTP 配置交给 `HttpServer`，再创建 RPC Engine；`MossTask.ets:195–208` 读 DD 的默认键，普通 Debug 和系统代理监视均不等于设置了信任根。`bili_ignet 0.0.51` 的 [GrpcClient.cpp:446–456](https://git.bilibili.co/app-public/ignet/-/blob/cd916e01a28d4be44f3abb12e56fb7b4c82ba204/rpc/GrpcClient.cpp#L446-456) 创建 Ignet 安全通道，所用 [gRPC transport:1661–1675](https://git.bilibili.co/app-public/grpc/-/blob/0126b3bc2092d6a71b2ac4fc39510331795398f2/src/core/ext/transport/ignet/transport/ignet_transport.cc#L1661-1675) 在无显式 Engine 时走 `IgHttp_Init_Engine(nullptr)`。`bili_ighttp 0.0.116` 的 [HttpEngine.cpp:44–74](https://git.bilibili.co/app-public/http/-/blob/b52f001f5c8fa0ef8df1d5ced3b80f377dd0be42/core/HttpEngine.cpp#L44-74) 只在首次创建时读取配置；[HttpSecurity.cpp:81–180](https://git.bilibili.co/app-public/http/-/blob/b52f001f5c8fa0ef8df1d5ced3b80f377dd0be42/core/security/HttpSecurity.cpp#L81-180) 在额外根加载启用后读取 `ighttp_uat_certs_path` 指向的证书**目录**，默认用户证书目录则是 Android 路径。未找到这份 HAP 有能在启动前提交相应配置、同时验证证书链及主机名的本地入口；不能用源码推断其运行时 DD 值或判定钉扎。
 
 下一份测试包的验收条件：仅在内部测试构建早期加载这一张公开 CA，保留既有根库、完整链和主机名校验，不改域名、路由或原请求。提供运行时加载回执，并用正常域名成功、错误主机名和无关测试 CA 失败做对照；真实 SearchAll 解码、Mock 命中和 96 卡断言应在同一次原生测试中分别留证。通过后再跑 89、58。无需更改线上 DD、Mac 信任或模拟器系统信任策略。
+
+已装模拟器包的原生库也确认了上述调用链：`GrpcClient::createChannel` 使用 Ignet 安全通道，通道把连接交给 IgHttp；`HttpSecurity::initRootStoreOnce` 连接到系统根、用户根和测试根三个加载函数。用户根加载函数实际引用的目录表仅有 `/data/misc/user/0/cacerts-added`，是 Android 的用户 CA 路径；`ighttp_uat_certs_path` 则进入独立的测试根加载函数。此证据确认编译产物的信任入口，不能反推运行中的开关值。长期修复归 Ignet 的鸿蒙适配：通过鸿蒙证书服务使用实际用户信任，按平台许可接入。定向验收先用明确加载测试 CA 的内部包；Vilox 不向系统证书目录写文件。见[已装包调查](../../../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/harmony-search-trust-input-audit.json)。
 
 鸿蒙执行器清理：OpenHarmony 固定版本的 [`aa test`](https://github.com/openharmony/ability_ability_runtime/blob/6c18fdc9bdef6cfcf5888517cd8ed9448584f6e8/tools/aa/src/ability_command.cpp#L2684-L2736) 先调用 `StartUserTest`，再由 `TestObserver` 等结果。单看 `aa` 的 PID 还在，不能区分启动尚未完成和启动完成后仍在等待；也不能据此判断原 Runner 或 SDK 已停止。新设计优先使用三端已有的会话 `stop/status/open`，只在连接失效且没有直接停止凭据时检查实际执行源。真机原占用已在一次获准重启后正式释放，随后正常安装并接入；这仍不能证明同一次开机内的异常执行会话总能正常退出。
 

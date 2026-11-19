@@ -17319,6 +17319,7 @@
       "simulatorTrustComparison": {
         "buildId": "b930fecee05c416da06fb9c777445389",
         "installedPackageAndRPCTrust": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/harmony-search-trust-input-audit.json",
+        "compiledTrustBasis": "核对已实际安装的 8.52.0 调试 HAP 原生库：搜索 RPC 的 Ignet 安全通道把连接交给 IgHttp。根库初始化存在独立的用户、系统和测试 CA 加载；用户 CA 的目录表只有 Android 用户证书路径。测试根入口从启动配置读取额外 CA 目录，调试包身份本身不能证明加载了该目录。当前未知运行开关与真机差异，不能声称证书钉扎；待内测包明确加载单张测试 CA 并保留链校验和主机名校验后复跑原生搜索 96。",
         "simulatorSearchRunId": "run_3e3a572c81f917dadded0b5284c98b17",
         "simulatorSearchPeerAlerts": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-current-lab/vm-native96-installed/tls-peer-alerts.json",
         "simulatorLabHttpsControl": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-current-lab/vm-https-control-acceptance.json",
