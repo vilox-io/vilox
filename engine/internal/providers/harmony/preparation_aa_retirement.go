@@ -21,6 +21,8 @@ type aaObserverRetirement struct {
 	Arguments   string `json:"argumentsSha256"`
 	State       string `json:"state"`
 	ExitCode    *int   `json:"exitCode,omitempty"`
+
+	attemptedNow bool
 }
 
 // aa test can wait indefinitely for TestFinished even after the App and its
@@ -36,7 +38,7 @@ func (p *Provider) retireOriginalAAObserver(ctx context.Context, r contracts.Pre
 		if contracts.DecodeJSON(raw, &saved) != nil || saved.OperationID != intent.OperationID {
 			return nil, errors.New("HARMONY_AA_OBSERVER_OWNER_CHANGED")
 		}
-		return &saved, p.observeAAObserverRetirement(ctx, intent, &saved)
+		return &saved, errors.New("HARMONY_AA_OBSERVER_RETIREMENT_UNCONFIRMED")
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -101,13 +103,7 @@ func (p *Provider) retireOriginalAAObserver(ctx context.Context, r contracts.Pre
 	if err := createRunnerReceipt(path, owned); err != nil {
 		return nil, err
 	}
-	directory, receiptOwner := aaObserverReceiptIdentity(intent, *owned)
-	dir := word(directory)
-	// An HDC caller can disappear after the shell started. Claim the remote
-	// gate before signalling and publish the result on the phone, independently
-	// of the HDC reply. A later close may only read this original command.
-	script := "umask 077\nmkdir " + dir + " || exit 71\nprintf '%s' " + word(receiptOwner) + " > " + dir + "/owner || exit 71\n" +
-		"retire_observer() {\nset -f\nproc=/proc/" + pid + "\n" +
+	script := "retire_observer() {\nset -f\nproc=/proc/" + pid + "\n" +
 		"[ \"$(id -u)\" = " + word(uid) + " ] && [ \"$(cat \"$proc/comm\")\" = aa ] || return 72\n" +
 		"process_user=$(grep '^Uid:' \"$proc/status\") || return 72\nset -- $process_user\n" +
 		"[ \"$#\" = 5 ] && [ \"$*\" = " + word("Uid: "+strings.TrimSpace(strings.Repeat(uid+" ", 4))) + " ] || return 72\n" +
@@ -116,41 +112,34 @@ func (p *Provider) retireOriginalAAObserver(ctx context.Context, r contracts.Pre
 		"birth=$(cat \"$proc/stat\") || return 74\n" +
 		"set -- ${birth##*) }\n[ \"${20:-}\" = " + word(owned.Start) + " ] || return 74\n" +
 		"kill -TERM " + pid + " || return 75\n}\n" +
-		"retire_observer > " + dir + "/term.out 2>&1\n" +
-		"printf '%s' \"$?\" > " + dir + "/term.exit.tmp || exit 71\n" +
-		"mv " + dir + "/term.exit.tmp " + dir + "/term.exit || exit 71"
-	_, dispatchErr := p.shell(ctx, carrier, []string{"sh", "-c", script})
-	if err := p.observeAAObserverRetirement(ctx, intent, owned); err != nil {
-		return owned, errors.Join(err, dispatchErr)
-	}
-	return owned, nil
-}
-
-func aaObserverReceiptIdentity(intent preparationOSCloseIntent, observer aaObserverRetirement) (directory, owner string) {
-	return harmonyReplacementDirectory(intent.Scope) + "-aa",
-		digest.Hash([]byte(strings.Join([]string{harmonyReplacementHash(intent.Scope), observer.OperationID,
-			strconv.Itoa(observer.PID), observer.Start, observer.UID, observer.Arguments}, "\x00")))
-}
-
-func (p *Provider) observeAAObserverRetirement(ctx context.Context, intent preparationOSCloseIntent, observer *aaObserverRetirement) error {
-	directory, owner := aaObserverReceiptIdentity(intent, *observer)
-	receipt, err := p.readRemoteCommandReceipt(ctx, intent.Scope.Device, directory, owner, "term")
+		"retire_observer >/dev/null 2>&1\nprintf 'VILOX_AA_OBSERVER_EXIT %s\\n' \"$?\""
+	// Keep the close marker in argv so the existing census can find this
+	// sender if HDC disconnects before the original shell exits. No remote file
+	// is needed: the shell result is diagnostic, not proof of source exit.
+	owned.attemptedNow = true
+	marker := harmonyReplacementDirectory(intent.Scope) + "-aa"
+	raw, err := p.shell(ctx, carrier, []string{"sh", "-c", script, marker})
 	if err != nil {
-		return errors.Join(errors.New("HARMONY_AA_OBSERVER_RETIREMENT_UNCONFIRMED"), err)
+		return owned, errors.Join(errors.New("HARMONY_AA_OBSERVER_RETIREMENT_UNCONFIRMED"), err)
 	}
-	observer.ExitCode = &receipt.Exit
-	switch receipt.Exit {
-	case 0:
-		observer.State = "term_sent"
-		return nil // The caller must still take a complete source census.
-	case 72, 73, 74:
-		observer.State = "identity_rejected"
-		return errors.New("HARMONY_AA_OBSERVER_IDENTITY_REJECTED")
-	case 75:
-		observer.State = "signal_rejected"
-		return errors.New("HARMONY_AA_OBSERVER_SIGNAL_REJECTED")
+	status, ok := strings.CutPrefix(string(raw), "VILOX_AA_OBSERVER_EXIT ")
+	if !ok {
+		return owned, errors.New("HARMONY_AA_OBSERVER_RETIREMENT_UNCONFIRMED")
+	}
+	switch status {
+	case "0\n":
+		owned.State = "term_sent"
+		return owned, nil
+	case "72\n", "73\n", "74\n":
+		code, _ := strconv.Atoi(strings.TrimSuffix(status, "\n"))
+		owned.ExitCode, owned.State = &code, "identity_rejected"
+		return owned, errors.New("HARMONY_AA_OBSERVER_IDENTITY_REJECTED")
+	case "75\n":
+		code := 75
+		owned.ExitCode, owned.State = &code, "signal_rejected"
+		return owned, errors.New("HARMONY_AA_OBSERVER_SIGNAL_REJECTED")
 	default:
-		return errors.New("HARMONY_AA_OBSERVER_RETIREMENT_UNCONFIRMED")
+		return owned, errors.New("HARMONY_AA_OBSERVER_RETIREMENT_UNCONFIRMED")
 	}
 }
 
