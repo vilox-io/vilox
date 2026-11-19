@@ -260,6 +260,8 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
   const ready = (hostRouteCapture ? !!environment?.hostRouteAvailable : capturePreparationAvailable(environment) && !environment?.captureErrorCode) && captureReady(session, authority, device);
   const granted = !!capture?.scopeHash && capture.grant?.scopeHash === capture.scopeHash;
   const approvedPreparationPending = granted && capture?.state === "preparing";
+  const awaitingHarmonyConsentUI = approvedPreparationPending && device?.platform === "harmony" && device.kind === "physical" &&
+    capture?.facts.systemConsent?.state === "not_requested";
   const systemConsentPending = !hostRouteCapture && capture?.facts.systemConsent?.state === "pending";
   const sourceTermination = capture?.facts.sourceTermination;
   const sourceControls = closable && !hostRouteCapture && !explicitProxy && session.owner.kind === "manual" && capture?.facts.platform === "harmony" &&
@@ -522,6 +524,8 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
           }}>{capture.facts.hostProxyConfiguration ? "批准此 Mac 共享代理配置与结束后恢复" : capture.facts.iosPacketTunnelPlan ? "批准此 iPhone Agent 连接与结束后恢复" : hostRouteCapture ? hostRouteDefinition ? "批准此冻结目标的路由捕获范围" : granted ? "核对此路由接入" : "批准此路由的新连接捕获范围" : explicitProxy ? granted ? "核对此代理接入" : "批准此代理捕获范围" : granted ? "完成必要系统授权" : "批准此范围并完成必要系统授权"}</button>}
           {preparationAvailable && (approvedPreparationPending ? <p role="status">{hostRouteCapture ? hostRouteDefinition ? "此冻结目标的路由范围已批准，正在核对原路由准备；实际捕获由 Run 的各次尝试独立接入，此操作不请求 VPN 系统权限。" : "此路由范围已批准，正在接入所选路由。此操作不请求 VPN 系统权限；请读取当前路由接入事实。" : explicitProxy
             ? "此代理范围已批准，正在核对代理路由与监听；可点击“核对代理路由与捕获状态”读取当前事实。"
+            : awaitingHarmonyConsentUI
+            ? "范围已批准，正在等手机发起系统 VPN 请求。请解锁鸿蒙手机；若出现 VPN 连接请求，点允许，然后核对原授权。"
             : "此范围已批准，授权请求已接受；设备许可或接入仍在处理中。如果设备显示系统授权提示，请先完成，再点击“核对系统授权与当前接入”继续已有准备。系统权限与实际接入以当前读回事实为准。"}</p>
             : granted && <p>{hostRouteCapture ? hostRouteDefinition ? "此冻结目标的原路由范围已批准；准备就绪不代表已启用捕获，实际接入、流量与证书信任分别读回。" : "此路由的新连接范围已批准；接入、真实流量与证书信任分别读回。" : explicitProxy ? "此代理范围已批准；代理路由与监听、真实请求捕获以各自的读回事实为准。" : "此范围已批准；系统权限以当前读回事实为准。"}</p>)}
           {ready && <p role="status">{capture.scope.requested.kind === "shared-host" ? "Mac 共享系统代理已准备，可继续手工抓包与 Mock；实际流量和 TLS 接受情况须独立证据。Run 不会借用这个共享范围。" : hostRouteCapture ? hostRouteDefinition ? "此冻结目标的路由范围已准备就绪，可开始 Run；此时尚未启用捕获。每次尝试由引擎独立接入，新连接流量与各观察窗口的结果仍须实际证据，不证明 App UID 归属或 TLS 信任。" : "所选路由的捕获接入已就绪，可继续手工联调；新连接流量与各观察窗口的结果仍须实际证据，路由接入不证明 App UID 归属或 TLS 信任。" : explicitProxy
