@@ -206,82 +206,122 @@ func (a *Authority) readAgentBootstrapOwner(ctx context.Context, r contracts.Pre
 	return nil
 }
 
+type iosAgentBootstrapClosure struct {
+	bootstrap   *contracts.IOSAgentControlBootstrap
+	noWakeProof string
+}
+
 // Reconcile a dispatched bootstrap's own admission only after all original
 // platform children joined. Never replay hello or upgrade its unknown step.
-func (a *Authority) reconcileIOSAgentBootstrap(ctx context.Context, r contracts.PreparationRecord, d contracts.Device) (contracts.IOSAgentControlBootstrap, error) {
+func (a *Authority) reconcileIOSAgentBootstrap(ctx context.Context, r contracts.PreparationRecord, d contracts.Device) (iosAgentBootstrapClosure, error) {
+	var resolution iosAgentBootstrapClosure
 	var bootstrap contracts.IOSAgentControlBootstrap
 	raw, err := json.Marshal(r.BindingProof["iosAgentControlBootstrap"])
 	if err != nil || contracts.DecodeJSON(raw, &bootstrap) != nil || contracts.Validate("IOSAgentControlBootstrap", bootstrap) != nil {
-		return bootstrap, errors.New("IOS_AGENT_CONTROL_BOOTSTRAP_UNCONFIRMED")
+		return resolution, errors.New("IOS_AGENT_CONTROL_BOOTSTRAP_UNCONFIRMED")
 	}
 	// The Agent mailbox belongs to the physical device and frozen bootstrap,
 	// not the replaceable UI Runner. Engine stop may already have retired that
 	// Runner's preparation/session. CoreDevice brackets the mailbox read, while
 	// the original foreground hold/epoch is checked independently below.
 	if d.DeviceID != r.DeviceID || r.BaseDevice.DeviceID != d.DeviceID || d.Platform != "ios" || r.BaseDevice.Platform != d.Platform || d.Kind != "physical" || r.BaseDevice.Kind != d.Kind || d.PlatformIdentityRef == "" || r.BaseDevice.PlatformIdentityRef != d.PlatformIdentityRef || d.ActiveInputID != "" || bootstrap.ControlPreparationID != r.PreparationID || bootstrap.DeviceID != r.DeviceID || bootstrap.WorkspaceID != r.WorkspaceID || bootstrap.NetworkSessionID != providers.Parameter(r, "networkSessionId") || bootstrap.EngineIdentity != r.StudioInstance || bootstrap.PrincipalID != providers.Parameter(r, "principalId") || bootstrap.HardwareIdentity != d.PlatformIdentityRef {
-		return bootstrap, errors.New("IOS_AGENT_CONTROL_BOOTSTRAP_OWNER_CHANGED")
+		return resolution, errors.New("IOS_AGENT_CONTROL_BOOTSTRAP_OWNER_CHANGED")
 	}
 	var owner iosAgentOwner
 	if _, err = a.Store.Get(ctx, "ios_agent_control_owner", r.DeviceID, &owner); err != nil {
-		return bootstrap, err
+		return resolution, err
 	}
 	if owner.PreparationID != r.PreparationID || owner.SessionID != bootstrap.NetworkSessionID || owner.WorkspaceID != r.WorkspaceID {
-		return bootstrap, errors.New("IOS_AGENT_CONTROL_OWNER_CHANGED")
+		return resolution, errors.New("IOS_AGENT_CONTROL_OWNER_CHANGED")
 	}
 	id := "agent_request_" + digest.Hash([]byte(r.PreparationID+":hello:"))
 	var operation iosAgentOperation
 	if _, err = a.Store.GetInWorkspace(ctx, "ios_agent_control_operation", id, r.WorkspaceID, &operation); err != nil {
-		return bootstrap, err
+		return resolution, err
 	}
 	bootstrapHash, err := agentHash(bootstrap)
 	if err != nil {
-		return bootstrap, err
+		return resolution, err
 	}
 	q := operation.Request
 	if contracts.Validate("IOSAgentControlRequest", q) != nil || q.RequestID != id || q.Method != "hello" || !reflect.DeepEqual(q.Bootstrap, bootstrap) || q.BootstrapSHA256 != bootstrapHash || q.PayloadJson != "{}" || q.PayloadSHA256 != digest.Hash([]byte("{}")) || operation.ReturnApp != "" || operation.HoldID == "" || operation.HoldID != d.HoldID {
-		return bootstrap, errors.New("IOS_AGENT_CONTROL_ORIGINAL_OPERATION_CHANGED")
+		return resolution, errors.New("IOS_AGENT_CONTROL_ORIGINAL_OPERATION_CHANGED")
 	}
 	hold, err := a.Hold(ctx, operation.HoldID, r.WorkspaceID)
 	if err != nil {
-		return bootstrap, err
+		return resolution, err
 	}
 	if hold.DeviceID != r.DeviceID || hold.WorkspaceID != r.WorkspaceID || hold.Epoch != d.Epoch || hold.OwnerKind != "management" || hold.OwnerID != r.PreparationID || hold.PrincipalID != bootstrap.PrincipalID || hold.State != "active" && hold.State != "needs_attention" {
-		return bootstrap, errors.New("IOS_AGENT_CONTROL_FOREGROUND_OWNER_CHANGED")
+		return resolution, errors.New("IOS_AGENT_CONTROL_FOREGROUND_OWNER_CHANGED")
 	}
+	var wakeReceipt []byte
 	for _, required := range []struct{ stage, request string }{{"install", r.PreparationID + ":install"}, {"initialize", r.PreparationID + ":initialize"}, {"deliver", id}, {"wake", id}} {
 		toolID := r.PreparationID + ":" + required.request + ":" + required.stage
 		var tool iosAgentTool
 		if _, err = a.Store.GetInWorkspace(ctx, "ios_agent_control_tool", toolID, r.WorkspaceID, &tool); err != nil {
-			return bootstrap, err
+			return resolution, err
 		}
 		spec := tool.Binding.Spec
 		request := spec.Request.IOSAgentControl
 		requestHash, err := agentHash(spec.Request)
 		if err != nil {
-			return bootstrap, err
+			return resolution, err
 		}
 		if !tool.Dispatched || tool.Result == nil || tool.Result.Outcome != "settled_ok" || tool.Result.Proof == "" || request == nil || request.Stage != required.stage || request.RequestID != required.request || request.ControlPreparationID != r.PreparationID || spec.OperationID != toolID || spec.WorkspaceID != r.WorkspaceID || spec.PrincipalID != bootstrap.PrincipalID || spec.HoldID != hold.HoldID || spec.RequestHash != requestHash || spec.Device.DeviceID != r.DeviceID || spec.Device.PlatformIdentityRef != d.PlatformIdentityRef || spec.Request.Action != "ios-agent-control" || spec.Request.AppID != "dev.vilox.agent" {
-			return bootstrap, errors.New("IOS_AGENT_CONTROL_BOOTSTRAP_TOOL_UNCONFIRMED")
+			return resolution, errors.New("IOS_AGENT_CONTROL_BOOTSTRAP_TOOL_UNCONFIRMED")
 		}
 		snapshot, err := a.AppSources.Inspect(ctx, tool.Binding)
 		if err != nil {
-			return bootstrap, err
+			return resolution, err
 		}
 		if !snapshot.Closed || snapshot.Alive || !reflect.DeepEqual(snapshot.Journal.Binding, tool.Binding) || !reflect.DeepEqual(snapshot.Journal.Result, tool.Result) {
-			return bootstrap, errors.New("IOS_AGENT_CONTROL_TOOL_NOT_JOINED")
+			return resolution, errors.New("IOS_AGENT_CONTROL_TOOL_NOT_JOINED")
 		}
 		var closure contracts.ResourceClosure
 		if _, err = a.Store.GetInWorkspace(ctx, "closure", toolID, r.WorkspaceID, &closure); err != nil {
-			return bootstrap, err
+			return resolution, err
 		}
 		if closure.ResourceID != toolID || closure.Kind != "ios_agent_control_tool" || closure.OwnerScope != "studio" || closure.OwnerID != r.PreparationID || closure.DeviceID != r.DeviceID || closure.Status != "closed" || closure.ProofRef != "agent-tool-terminal:"+toolID+":"+digest.Hash([]byte(tool.Result.Proof)) {
-			return bootstrap, errors.New("IOS_AGENT_CONTROL_BOOTSTRAP_TOOL_UNCONFIRMED")
+			return resolution, errors.New("IOS_AGENT_CONTROL_BOOTSTRAP_TOOL_UNCONFIRMED")
+		}
+		if required.stage == "wake" && len(snapshot.Journal.Commands) == 1 {
+			command := snapshot.Journal.Commands[0]
+			if command.ExitCode == 0 && command.FinishedAt != "" && command.OutputComplete && command.ChildrenClosed && command.Signal == "" && command.ErrorCode == "" && tool.Result.Proof == "paired-agent-control-wake:"+id+":"+digest.Hash(command.Stdout) {
+				wakeReceipt = command.Stdout
+			}
+		}
+	}
+	if observer, ok := a.providers["ios"].(providers.IOSAgentControlWakeObserver); ok && operation.Response == nil && len(wakeReceipt) != 0 {
+		noWake, err := observer.IOSAgentWakeNotDelivered(ctx, d, q, wakeReceipt)
+		if err != nil {
+			return resolution, err
+		}
+		if noWake {
+			// The original watcher and all four platform tools are closed. Only
+			// hello was attempted; no ready control binding was ever published.
+			// The owner check below remains mandatory for an actual wake.
+			operations, err := a.Store.List(ctx, "ios_agent_control_operation", r.WorkspaceID)
+			if err != nil {
+				return resolution, err
+			}
+			for _, raw := range operations {
+				var other iosAgentOperation
+				if err = contracts.DecodeJSON(raw, &other); err != nil {
+					return resolution, err
+				}
+				if other.Request.Bootstrap.ControlPreparationID == r.PreparationID && !reflect.DeepEqual(other, operation) {
+					return resolution, errors.New("IOS_AGENT_CONTROL_BOOTSTRAP_HAS_OTHER_OPERATIONS")
+				}
+			}
+			resolution.noWakeProof = "ios-agent-control-wake-not-delivered:" + r.PreparationID + ":" + digest.Hash(wakeReceipt)
+			return resolution, nil
 		}
 	}
 	if err = a.readAgentBootstrapOwner(ctx, r, d, bootstrap, id, operation); err != nil {
-		return bootstrap, err
+		return resolution, err
 	}
 	// The actual owner and platform children are independently confirmed.
 	// Reactivate this same hold solely for the authorized close lifecycle.
-	return bootstrap, a.settleAgentControlHold(ctx, r, hold, false, true)
+	resolution.bootstrap = &bootstrap
+	return resolution, a.settleAgentControlHold(ctx, r, hold, false, true)
 }

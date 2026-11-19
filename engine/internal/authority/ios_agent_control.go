@@ -89,12 +89,15 @@ func (a *Authority) PrepareIOSAgentControl(ctx context.Context, workspace, sessi
 		return d, nil
 	}
 	var retained iosAgentOwner
-	_, err = a.Store.Get(ctx, "ios_agent_control_owner", device, &retained)
-	if err == nil {
+	ownerRevision, err := a.Store.Get(ctx, "ios_agent_control_owner", device, &retained)
+	ownerSlot := store.Doc{Kind: "ios_agent_control_owner", ID: device, CreateOnly: errors.Is(err, store.ErrNotFound)}
+	if err == nil && retained != (iosAgentOwner{}) {
 		lane.Unlock()
 		return d, errors.New("IOS_AGENT_CONTROL_PREPARATION_UNCONFIRMED")
 	}
-	if !errors.Is(err, store.ErrNotFound) {
+	if err == nil {
+		ownerSlot.Expected = &ownerRevision
+	} else if !ownerSlot.CreateOnly {
 		lane.Unlock()
 		return d, err
 	}
@@ -124,7 +127,8 @@ func (a *Authority) PrepareIOSAgentControl(ctx context.Context, workspace, sessi
 		lane.Unlock()
 		return d, err
 	}
-	docs := []store.Doc{{Kind: "preparation", ID: r.PreparationID, Workspace: workspace, Value: r, CreateOnly: true}, {Kind: "ios_agent_control_owner", ID: device, Value: iosAgentOwner{r.PreparationID, session, workspace}, CreateOnly: true}, store.DeviceBindingGuard(d)}
+	ownerSlot.Value = iosAgentOwner{r.PreparationID, session, workspace}
+	docs := []store.Doc{{Kind: "preparation", ID: r.PreparationID, Workspace: workspace, Value: r, CreateOnly: true}, ownerSlot, store.DeviceBindingGuard(d)}
 	for _, resource := range r.Resources {
 		docs = append(docs, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource, CreateOnly: true})
 	}
@@ -811,15 +815,6 @@ func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contr
 		return r, err
 	}
 	unstarted := d.IosAgentControl.ControlPreparationID != r.PreparationID
-	var bootstrap *contracts.IOSAgentControlBootstrap
-	if unstarted && !neverDispatched {
-		original, err := a.reconcileIOSAgentBootstrap(ctx, r, d)
-		if err != nil {
-			return r, err
-		}
-		bootstrap = &original
-	}
-
 	// No capture/configuration resource is released based on a control receipt.
 	// The real Agent close separately scans its native lease/source journals.
 	resources, err := a.Store.List(ctx, "closure", r.WorkspaceID)
@@ -835,59 +830,88 @@ func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contr
 			return r, errors.New("IOS_AGENT_CONTROL_NETWORK_RESOURCE_UNRESOLVED")
 		}
 	}
-	controlProof := "ios-agent-control-not-dispatched:" + r.PreparationID + ":" + digest.Hash([]byte(strings.Join(closedTools, "\n")))
-	if !unstarted || bootstrap != nil {
-		if bootstrap != nil {
-			// The original owner is independently confirmed. Close its exact
-			// bootstrap without changing hello or publishing a ready binding.
-			if _, err = a.agentMailboxCall(ctx, r, *bootstrap, "close", map[string]any{}, ""); err != nil {
-				return r, err
-			}
-		} else {
-			var closed map[string]any
-			if err = a.IOSAgentControlCall(ctx, d, "close", map[string]any{}, &closed); err != nil {
-				return r, err
-			}
+	var controlProof string
+	for _, c := range r.Resources {
+		if c.Kind != "ios_agent_control" || c.Status != "closed" {
+			continue
 		}
-		operationID := "agent_request_" + digest.Hash([]byte(r.PreparationID+":close:"))
-		var operation iosAgentOperation
-		if _, err = a.Store.GetInWorkspace(ctx, "ios_agent_control_operation", operationID, r.WorkspaceID, &operation); err != nil {
+		var published contracts.ResourceClosure
+		if _, err = a.Store.GetInWorkspace(ctx, "closure", c.ResourceID, r.WorkspaceID, &published); err != nil {
 			return r, err
 		}
-		if operation.Response == nil || operation.Response.State != "completed" || !operation.Response.Quiescent {
+		if !reflect.DeepEqual(c, published) || c.ProofRef == "" {
 			return r, errors.New("IOS_AGENT_CONTROL_CLOSURE_UNCONFIRMED")
 		}
-		proof, err := agentHash(operation.Response)
+		controlProof = c.ProofRef
+	}
+	// A published admission closure is authoritative. Complete local cleanup
+	// without sending another close or asking the phone to prove it again.
+	if controlProof == "" {
+		var bootstrapClosure iosAgentBootstrapClosure
+		if unstarted && !neverDispatched {
+			bootstrapClosure, err = a.reconcileIOSAgentBootstrap(ctx, r, d)
+			if err != nil {
+				return r, err
+			}
+		}
+
+		controlProof = "ios-agent-control-not-dispatched:" + r.PreparationID + ":" + digest.Hash([]byte(strings.Join(closedTools, "\n")))
+		if bootstrapClosure.noWakeProof != "" {
+			controlProof = bootstrapClosure.noWakeProof
+		}
+		if bootstrap := bootstrapClosure.bootstrap; !unstarted || bootstrap != nil {
+			if bootstrap != nil {
+				// The original owner is independently confirmed. Close its exact
+				// bootstrap without changing hello or publishing a ready binding.
+				if _, err = a.agentMailboxCall(ctx, r, *bootstrap, "close", map[string]any{}, ""); err != nil {
+					return r, err
+				}
+			} else {
+				var closed map[string]any
+				if err = a.IOSAgentControlCall(ctx, d, "close", map[string]any{}, &closed); err != nil {
+					return r, err
+				}
+			}
+			operationID := "agent_request_" + digest.Hash([]byte(r.PreparationID+":close:"))
+			var operation iosAgentOperation
+			if _, err = a.Store.GetInWorkspace(ctx, "ios_agent_control_operation", operationID, r.WorkspaceID, &operation); err != nil {
+				return r, err
+			}
+			if operation.Response == nil || operation.Response.State != "completed" || !operation.Response.Quiescent {
+				return r, errors.New("IOS_AGENT_CONTROL_CLOSURE_UNCONFIRMED")
+			}
+			proof, err := agentHash(operation.Response)
+			if err != nil {
+				return r, err
+			}
+			controlProof = "ios-agent-control-closed:" + r.PreparationID + ":" + proof
+		}
+		// Close control first. Local material closure below requires this receipt.
+		revision, err = a.Store.GetInWorkspace(ctx, "preparation", r.PreparationID, r.WorkspaceID, &r)
 		if err != nil {
 			return r, err
 		}
-		controlProof = "ios-agent-control-closed:" + r.PreparationID + ":" + proof
-	}
-	// Close control first. Local material closure below requires this receipt.
-	revision, err = a.Store.GetInWorkspace(ctx, "preparation", r.PreparationID, r.WorkspaceID, &r)
-	if err != nil {
-		return r, err
-	}
-	docs := []store.Doc{}
-	for i, c := range r.Resources {
-		if c.Kind != "ios_agent_control" {
-			continue
+		docs := []store.Doc{}
+		for i, c := range r.Resources {
+			if c.Kind != "ios_agent_control" {
+				continue
+			}
+			var prior contracts.ResourceClosure
+			cr, e := a.Store.GetInWorkspace(ctx, "closure", c.ResourceID, r.WorkspaceID, &prior)
+			if e != nil {
+				return r, e
+			}
+			c.Status = "closed"
+			c.ProofRef = controlProof
+			r.Resources[i] = c
+			docs = append(docs, store.Doc{Kind: "closure", ID: c.ResourceID, Workspace: r.WorkspaceID, Value: c, Expected: &cr})
 		}
-		var prior contracts.ResourceClosure
-		cr, e := a.Store.GetInWorkspace(ctx, "closure", c.ResourceID, r.WorkspaceID, &prior)
-		if e != nil {
-			return r, e
+		r.State = "closing"
+		r.UpdatedAt = store.Now()
+		docs = append(docs, store.Doc{Kind: "preparation", ID: r.PreparationID, Workspace: r.WorkspaceID, Value: r, Expected: &revision})
+		if err = a.Store.Batch(ctx, docs, "device.agent_control_admission_closed", r.PreparationID, nil); err != nil {
+			return r, err
 		}
-		c.Status = "closed"
-		c.ProofRef = controlProof
-		r.Resources[i] = c
-		docs = append(docs, store.Doc{Kind: "closure", ID: c.ResourceID, Workspace: r.WorkspaceID, Value: c, Expected: &cr})
-	}
-	r.State = "closing"
-	r.UpdatedAt = store.Now()
-	docs = append(docs, store.Doc{Kind: "preparation", ID: r.PreparationID, Workspace: r.WorkspaceID, Value: r, Expected: &revision})
-	if err = a.Store.Batch(ctx, docs, "device.agent_control_admission_closed", r.PreparationID, nil); err != nil {
-		return r, err
 	}
 	closer, ok := a.providers["ios"].(interface {
 		CloseIOSAgentControlMaterial(context.Context, contracts.PreparationRecord, contracts.ResourceClosure) (string, error)
@@ -920,26 +944,27 @@ func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contr
 	if !unstarted && d.IosAgentControl.ControlPreparationID != r.PreparationID {
 		return r, errors.New("IOS_AGENT_CONTROL_OWNER_CHANGED")
 	}
+	var holdUpdate *store.Doc
 	if d.HoldID != "" {
-		h, e := a.Hold(ctx, d.HoldID, r.WorkspaceID)
+		var h contracts.Hold
+		hr, e := a.Store.GetInWorkspace(ctx, "hold", d.HoldID, r.WorkspaceID, &h)
 		if e != nil {
 			return r, e
 		}
 		if h.OwnerKind == "management" && h.OwnerID == r.PreparationID {
+			if h.DeviceID != d.DeviceID || h.Epoch != d.Epoch || h.State == "released" && h.ReleaseProof != controlProof {
+				return r, errors.New("IOS_AGENT_CONTROL_FOREGROUND_OWNER_CHANGED")
+			}
 			if d.ActiveInputID != "" {
 				return r, errors.New("DEVICE_BUSY")
 			}
 			h.State = "released"
 			h.ReleaseProof = controlProof
-			if e = a.Store.Put(ctx, "hold", h.HoldID, r.WorkspaceID, h); e != nil {
-				return r, e
-			}
+			holdUpdate = &store.Doc{Kind: "hold", ID: h.HoldID, Workspace: r.WorkspaceID, Value: h, Expected: &hr}
 			d.HoldID = ""
 		} else if unstarted && neverDispatched && h.HoldID == r.BaseDevice.HoldID && h.Epoch == d.Epoch && h.DeviceID == d.DeviceID && h.PrincipalID == providers.Parameter(r, "principalId") {
 			h.State = "active"
-			if e = a.Store.Put(ctx, "hold", h.HoldID, r.WorkspaceID, h); e != nil {
-				return r, e
-			}
+			holdUpdate = &store.Doc{Kind: "hold", ID: h.HoldID, Workspace: r.WorkspaceID, Value: h, Expected: &hr}
 		}
 	}
 	revision, err = a.Store.GetInWorkspace(ctx, "preparation", r.PreparationID, r.WorkspaceID, &contracts.PreparationRecord{})
@@ -952,13 +977,18 @@ func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contr
 	r.CandidateDevice = d
 	r.State = "resources_closed"
 	r.UpdatedAt = store.Now()
-	docs = []store.Doc{{Kind: "preparation", ID: r.PreparationID, Workspace: r.WorkspaceID, Value: r, Expected: &revision}, {Kind: "device", ID: d.DeviceID, Value: d}}
+	docs := []store.Doc{{Kind: "preparation", ID: r.PreparationID, Workspace: r.WorkspaceID, Value: r, Expected: &revision}, {Kind: "device", ID: d.DeviceID, Value: d}}
+	if holdUpdate != nil {
+		docs = append(docs, *holdUpdate)
+	}
 	var owner iosAgentOwner
 	or, e := a.Store.Get(ctx, "ios_agent_control_owner", d.DeviceID, &owner)
-	if e != nil || owner.PreparationID != r.PreparationID {
+	if e != nil || owner.PreparationID != r.PreparationID || owner.SessionID != providers.Parameter(r, "networkSessionId") || owner.WorkspaceID != r.WorkspaceID {
 		return r, errors.Join(e, errors.New("IOS_AGENT_CONTROL_OWNER_CHANGED"))
 	}
-	docs = append(docs, store.Doc{Kind: "ios_agent_control_owner", ID: d.DeviceID, Expected: &or, Delete: true})
+	// Keep a single global slot, like the capture owner indexes. Clearing the
+	// slot, releasing its hold and publishing the resource state are atomic.
+	docs = append(docs, store.Doc{Kind: "ios_agent_control_owner", ID: d.DeviceID, Expected: &or, Value: iosAgentOwner{}})
 	for _, id := range closedTools {
 		var c contracts.ResourceClosure
 		cr, e := a.Store.GetInWorkspace(ctx, "closure", id, r.WorkspaceID, &c)

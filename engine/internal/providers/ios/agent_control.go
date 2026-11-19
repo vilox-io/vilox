@@ -22,6 +22,9 @@ func agentControlHash(value string) string { return digest.Hash([]byte(value)) }
 func agentControlLocator(preparation, request string) string {
 	return agentControlHash(preparation) + "-" + agentControlHash(request)
 }
+func agentControlWakeURL(preparation, request string) string {
+	return "vilox-agent-control://wake/" + agentControlHash(preparation) + "/" + agentControlHash(request)
+}
 func (p *Provider) PlanIOSAgentControl(ctx context.Context, r contracts.PreparationRecord, principal string) (contracts.PreparationRecord, error) {
 	if r.BaseDevice.Platform != "ios" || r.BaseDevice.Kind != "physical" || r.Kind != "agent_control" || p.AgentControlDelivery == "" {
 		return r, errors.New("IOS_AGENT_CONTROL_DELIVERY_REQUIRED")
@@ -137,7 +140,7 @@ func (p *Provider) executeAgentControlTool(ctx context.Context, d contracts.Devi
 		}
 		args = append(args, "process", "launch", "--device", udid, "--activate")
 		if q.Stage == "wake" {
-			args = append(args, "--payload-url", "vilox-agent-control://wake/"+agentControlHash(q.ControlPreparationID)+"/"+agentControlHash(q.RequestID))
+			args = append(args, "--payload-url", agentControlWakeURL(q.ControlPreparationID, q.RequestID))
 		}
 		// devicectl's process launch treats arguments after the bundle ID as
 		// arguments for the app, not launch options such as --payload-url.
