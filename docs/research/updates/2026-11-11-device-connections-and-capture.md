@@ -6,7 +6,7 @@
 
 交付路线是一个 Studio 内嵌宿主和同一 Engine：Android 两端及 Harmony 真机走 Agent VPN；iPhone 改为 Agent PacketTunnel → 电脑加密 IP 隧道；iOS 模拟器按 App 来源、Harmony 模拟器按实际 VM 来源接入宿主捕获。iPhone 自动操作 Wi-Fi 代理不再是新默认接入。用户不手填电脑 IP／端口，不另开 Capture App。HTTP 请求分别选取当时有效的规则；不为旧记录增加接续逻辑。
 
-iPhone 新路径已有 Agent App、内嵌 PacketTunnel、独立 XCTest 控制组件、电脑载体与共同抓包／Mock 数据面的源码。匹配的新调试 Profile 已用于当前 iPhone 产物签名；没有用旧 Runner 或 wildcard Profile 的签名代替。新真机产物的实际安装、VPN 保存与启动、双向 IP 流量、HTTP／HTTPS／Mock、断连和最终配置恢复仍待验收。
+iPhone 新路径已有 Agent App、内嵌 PacketTunnel、独立 XCTest 控制组件、电脑载体与共同抓包／Mock 数据面的源码。匹配的新调试 Profile 已用于 iPhone 产物签名；没有用旧 Runner 或 wildcard Profile 的签名代替。真机已查到 Agent 安装；原控制请求仍没有可读受理回执。VPN 保存与启动、双向 IP 流量、HTTP／HTTPS／Mock、断连和最终配置恢复仍待验收。
 
 同一 NetworkSession 保留首次配置 baseline 和独立配置 lease，各用例使用独立 owner、token、完整计划及真实停止证明；同一批准策略内不反复要求系统添加 VPN。每条用例停止后可保留 inactive 配置，整轮结束再用独立恢复请求归还原配置，不能把单条 Stop 或电脑 socket 已关写成配置已恢复。计划同时约束电脑身份、公钥指纹、设备源、CA 指纹、MTU、DNS 和实际连接范围。公共证书材料入口不具备 VPN 流量源身份。
 
@@ -196,7 +196,7 @@ TLS / 抓包 / Mock / 录制"]
 | --- | --- | --- |
 | Android 真机、模拟器 | Agent 的平台 VPN 接入同一 Engine | 实际 App 范围、TLS、Mock、断线及原资源关闭；不能用控制连接代替数据链路。 |
 | Harmony 真机 | Agent 的 VpnExtensionAbility 接入同一 Engine | 同一授权请求交接、TUN 双向转发及生命周期；按当前系统／SDK 核对包名范围。 |
-| iPhone | 当前默认采用真实 Agent PacketTunnel → 电脑加密 IP 隧道，复用同一 Engine | 已有 App、内嵌扩展、独立控制组件和网关源码及构建；匹配真机签名和 VPN 实测延期，不要求手填 IP／端口，不以新路径覆盖旧 Wi-Fi 代理未知恢复结果。 |
+| iPhone | 当前默认采用真实 Agent PacketTunnel → 电脑加密 IP 隧道，复用同一 Engine | App、内嵌扩展、独立控制组件和网关已构建；已有匹配签名且真机安装清单可见 Agent。原 Agent 控制请求尚无可读受理回执，实际 VPN、TLS 和 Mock 未验收。不要求手填 IP／端口，旧 Wi-Fi 代理恢复单独记录。 |
 | iOS 模拟器 | 电脑侧适配进入同一 Engine，并由同一会话管理 | 2016 Apple DTS 说明模拟器不具备设备 NE provider 基础设施；这是历史官方依据，不冒充当前实测。当前仍须验证精确模拟器 App 归因与无关 Mac 联网。 |
 | Harmony 模拟器 | 使用官方实例清单、监听端口和 kernel birth time，把选定的 VM 进程作为宿主透明捕获来源 | Huawei 当前 Network Kit 正文明示模拟器不支持 VPN。当前实现不经设备 VPN，也不依赖工具栏系统代理 writer；选中 VM 的真实 TLS／Mock、范围隔离和关闭仍须以匹配安装包验收。 |
 
@@ -206,7 +206,7 @@ TLS / 抓包 / Mock / 录制"]
 
 | 接入方式 | 适用目标与复用 | 选择依据 |
 | --- | --- | --- |
-| Agent 设备隧道 | Android 两端、Harmony 真机已有实现；iPhone 已补原生 PacketTunnel 和实际远端 IP 数据通道源码。复用 Engine 的 `vpncarrier`／`vpntunnel` 和同一抓包／`Mock` 核心 | 电脑自动交付端点，不要求抄写 IP／端口。若另设 Agent 控制二维码，它是独立可选入口；平台配对与 CA/Profile 材料二维码分别验收。匹配 Profile 的 iPhone 产物已签名，真机安装和实测仍待完成。 |
+| Agent 设备隧道 | Android 两端、Harmony 真机已有实现；iPhone 已补原生 PacketTunnel 和实际远端 IP 数据通道源码。复用 Engine 的 `vpncarrier`／`vpntunnel` 和同一抓包／`Mock` 核心 | 电脑自动交付端点，不要求抄写 IP／端口。若另设 Agent 控制二维码，它是独立可选入口；平台配对与 CA/Profile 材料二维码分别验收。iPhone 的签名和 Agent 安装不代表 VPN 接入通过。 |
 | 官方显式 HTTP(S) 代理 | 仅作为旧版 Harmony 工具栏代理和 iOS 共享宿主对照候选，不是当前 Harmony 模拟器默认来源；iPhone 自动 Wi-Fi 代理也已被 Agent PacketTunnel 替代 | Charles 官方明确 Simulator 继承 Mac 系统代理。地址可自动写入；共享范围、完整原值恢复、其他 App 联网和忽略代理的网络栈各有独立证据边界 |
 | 宿主选择性流捕获 | iOS 模拟器需要覆盖忽略系统代理的栈或独立来源时的候选 | mitmproxy 的 macOS 实现使用透明 NE；它与当前 per-App AppProxy 不同。额外部署／授权与进程映射必须有收益和实际证明，不能因已有代码就先选它 |
 

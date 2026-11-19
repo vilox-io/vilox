@@ -17350,9 +17350,15 @@
         "buildId": "b930fecee05c416da06fb9c777445389",
         "network": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-current-lab/phone-network-acceptance.json",
         "coreRunId": "run_d61c4970fbb4a8cf26a1234460cad4b2",
-        "basis": "新建独立 Lab 运行，夹具自动选当前 LAN；网络与 Mock 9/9、原计划 8 条全覆盖并加跑 REST Mock，61 项必需检查全过，162 个输入结算，284 项运行及尝试资源、VPN 和路由均关闭。另启动原清单非网络 49 条，尚未计为验收通过。"
+        "coreFollowupRunId": "run_ed7c3ad40d0fc9ea0b6f5eda4603c6c8",
+        "core": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-current-lab/phone-core-acceptance.json",
+        "basis": "网络与 Mock 9/9，覆盖原计划 8 条并加 REST Mock，61 项必需检查全过，162 个输入结算，284 项运行及尝试资源、VPN 和路由均关闭。其余 49 条在反向路由首跑 43 通过、4 失败、1 未判定、1 超时；仅把原 6 条用同一夹具的自动 LAN 直连定向复跑，6/6、30 项必需检查全过。49 条各有通过证据，非单轮 49/49；原反向路由关闭仍未确认，不推断反向路由底层根因。新 LAN 路由及 13 项原手机准备资源已关闭，夹具已停。"
       },
-      "iphone": "当前官方设备发现未见 iPhone；已有签名包，本次尚未安装或验证 VPN/TLS/Mock。"
+      "iphone": "当前 Apple 清单已重新发现 USB iPhone，设备安装清单也有 Vilox Agent；执行器仍未接回。原 Agent 控制请求待核实，当前尚未验收物理 VPN/TLS/Mock。",
+      "iphoneOriginalControlReadback": {
+        "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/iphone-return-physical-vpn/current-original-owner-boundary.json",
+        "basis": "原请求的安装、启动、投递、唤醒均有 Apple 命令完成回执；这些不等于 Agent 受理。已核对同一物理设备的 App 私有目录，找到该 hello 输入文件，未看到 owner 或该请求的结果；读取原 owner 返回 CoreDevice 7000。现行 Swift 编码能复现该 hello 的校验值；尚未确认手机未受理的根因。未重放原请求、未释放旧占用或改写旧 VPN／Wi-Fi 恢复事实。"
+      }
     }
   },
   "updatedAt": "2026-11-18T08:09:22Z"
