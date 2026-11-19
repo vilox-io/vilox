@@ -17123,6 +17123,16 @@
                 "labTLSReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/ca-confirmed-lab-tls-report.json",
                 "labTLSRequiredChecksPassed": 4,
                 "labTLSNativeInputsSettled": 14,
+                "labNetworkSupplement": {
+                  "runId": "run_1ca7ea2ef90e861e9036e736df565b67",
+                  "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/lab-network-after-ca-report.json",
+                  "review": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/lab-network-after-ca-review.json",
+                  "casesPassed": 7,
+                  "checksPassed": 52,
+                  "settledInputs": 142,
+                  "closedRequiredAttemptResources": 213,
+                  "boundary": "新鸿蒙模拟器余下 7 条 Lab 网络用例通过，含真实账号、Unicode 搜索和有状态 Mock。连同独立 REST 和 HTTPS 结果覆盖当前两个入口的 9 条用例，分次执行。夹具自动选择当前 LAN 地址；所选 VM 的抓包与路由均关闭，夹具正常退出。不计入 B 站、真机、无线或六端全量验收。"
+                },
                 "biliRunId": "run_8fcecf08f85040bdce5571cafd325e69",
                 "biliReport": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/search96-ca-installed/sealed-report.json",
                 "biliTLSFailures": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/search96-ca-installed/tls-terminal-summary.json",
