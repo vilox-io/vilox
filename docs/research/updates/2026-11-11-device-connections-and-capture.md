@@ -24,6 +24,8 @@ iPhone 新路径已有 Agent App、内嵌 PacketTunnel、独立 XCTest 控制组
 
 鸿蒙真机 VPN 扩展：DevEco SDK 的 `VpnExtensionAbility` 把 `onCreate(want)` 定义为启动初始化入口。OpenHarmony 固定源码也将[启动 `onCreate`](https://github.com/openharmony/communication_netmanager_ext/blob/33ae274cda339343f1338640429d80daa3514b26/frameworks/native/vpnextension/src/js_vpn_extension.cpp#L277-L301) 与[命令 `onRequest`](https://github.com/openharmony/communication_netmanager_ext/blob/33ae274cda339343f1338640429d80daa3514b26/frameworks/native/vpnextension/src/js_vpn_extension.cpp#L413-L428) 分开。Vilox 在两个入口接收启动参数，由同一准入检查只接受当前、已提交系统授权的请求；缺少启动归属的初始化和重复命令都不能另开一个 VPN。更新后，真机同一次开机内建立了限定 B 站的 VPN，实际 HTTPS SearchAll 命中 96 Mock，四项检查全通过，网络和执行资源均关闭。这个结果不替代上述模拟器 TLS 对照。
 
+当前部署的鸿蒙对照：真机和模拟器均报 B 站 8.52.0，设备清单不证明两个包的字节或运行配置相同。真机走 Agent VPN，模拟器走宿主选定 VM 捕获；两次测试共享 Engine 的抓包 CA。模拟器已提交原生搜索，但 `grpc.biliapi.net` 发送 48 次下游 `unknown certificate authority`，没有一条 SearchAll 进入 HTTP 解码。同一模拟器的 Lab 系统 HTTP 客户端经相同 VM 捕获，登录、账号、资料三条 HTTPS 均为 200，资料 Mock 命中。可确认的是现有模拟器包的 B 站请求链没有接受这张 CA，尚不能确认运行时信任配置为何与真机不同；下一轮应拿保留证书链及主机名验证、明确加载测试 CA 的包，仅重跑 96。
+
 以下选型段落保留研究时序和原始失败，涉及“候选”“重新选型”“工具栏代理”的描述已被本节当前路线取代，不作为用户操作指南或当前验收结论。
 
 ## 本轮范围与来源性质
