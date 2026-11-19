@@ -425,20 +425,17 @@ type harmonyReplacementCommand struct {
 }
 
 func (p *Provider) replacementCommand(ctx context.Context, s providers.ExecutorReplacementScope, name string) (harmonyReplacementCommand, error) {
-	return p.readRemoteCommandReceipt(ctx, s.Device, harmonyReplacementDirectory(s), harmonyReplacementHash(s), name)
-}
-
-func (p *Provider) readRemoteCommandReceipt(ctx context.Context, carrier contracts.Device, directory, owner, name string) (harmonyReplacementCommand, error) {
 	var command harmonyReplacementCommand
-	dir := word(directory)
+	dir := word(harmonyReplacementDirectory(s))
 	// The atomic exit file is written only after the command output is closed.
 	// Read its original bytes, bounded by the exact owner on both sides; HDC
 	// shell diagnostics cannot be mistaken for a complete command receipt.
 	script := "cat " + dir + "/owner && printf '\\n' && cat " + dir + "/" + name + ".exit && printf '\\n' && cat " + dir + "/" + name + ".out && printf '\\n' && cat " + dir + "/owner && printf '\\nVILOX_COMMAND_READ_COMPLETE\\n'"
-	raw, err := p.shell(ctx, carrier, []string{"sh", "-c", script})
+	raw, err := p.shell(ctx, s.Device, []string{"sh", "-c", script})
 	if err != nil {
 		return command, err
 	}
+	owner := harmonyReplacementHash(s)
 	prefix, suffix := []byte(owner+"\n"), []byte("\n"+owner+"\nVILOX_COMMAND_READ_COMPLETE\n")
 	if len(raw) >= 4<<20 || len(raw) < len(prefix)+len(suffix) || !bytes.HasPrefix(raw, prefix) || !bytes.HasSuffix(raw, suffix) {
 		return command, errors.New("EXECUTOR_RETIREMENT_RECEIPT_UNCONFIRMED")

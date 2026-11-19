@@ -496,8 +496,18 @@ func (p *Provider) closePreparedNativeSourceOS(ctx context.Context, r contracts.
 		source, observeErr = p.replacementSource(ctx, intent.Scope)
 		if errors.Is(observeErr, errHarmonyNativeLauncherStillPresent) {
 			observation.LauncherRetirement, observeErr = p.retireOriginalAAObserver(ctx, r, intent, source.Processes)
-			if observeErr == nil {
-				source, observeErr = p.replacementSource(ctx, intent.Scope)
+			if observation.LauncherRetirement != nil && observation.LauncherRetirement.attemptedNow {
+				// A newly attempted signal creates another sender. Check it and
+				// the old source even if HDC did not return an acknowledgement.
+				observation.CommandProducersClosed = false
+				dispatchErr := observeErr
+				observeErr = p.confirmOSCloseCommandProducers(ctx, intent, &observation)
+				if observeErr == nil {
+					source, observeErr = p.replacementSource(ctx, intent.Scope)
+				}
+				if errors.Is(observeErr, errHarmonyNativeLauncherStillPresent) {
+					observeErr = errors.Join(dispatchErr, observeErr)
+				}
 			}
 		}
 	}
