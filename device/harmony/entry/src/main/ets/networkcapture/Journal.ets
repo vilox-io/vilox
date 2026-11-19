@@ -343,9 +343,10 @@ export class CaptureJournal {
       if (record.request.owner.captureId !== captureId || record.request.owner.generation !== generation || record.planHash !== planHash) { throw new Error('HARMONY_CAPTURE_EXTENSION_OWNER_MISMATCH'); }
       if (record.operations.some((entry: CaptureOperation): boolean => entry.operation.kind === 'stop')) { this.retainFence(record); return; }
       if (record.state !== 'consent_required' || record.actorRetired || record.controlPort > 0 || record.actorInstance !== '') { return; }
-      // A newly registered UI handoff has not called the VPN SDK yet.
-      if (record.operations.some((entry: CaptureOperation): boolean => entry.operation.kind === 'consent' &&
-          entry.consentDispatch?.phase === 'awaiting_ui')) { return; }
+      const consent = record.systemConsent;
+      if (consent?.state !== 'pending' || !record.operations.some((entry: CaptureOperation): boolean =>
+          entry.operation.requestId === consent.requestId && entry.operation.kind === 'consent' &&
+          entry.operation.state === 'running' && entry.consentDispatch?.phase === 'sdk_dispatched')) { return; }
       action(); admitted = true;
     });
     return admitted;

@@ -20,7 +20,9 @@ iPhone 新路径已有 Agent App、内嵌 PacketTunnel、独立 XCTest 控制组
 
 下一份测试包的验收条件：仅在内部测试构建早期加载这一张公开 CA，保留既有根库、完整链和主机名校验，不改域名、路由或原请求。提供运行时加载回执，并用正常域名成功、错误主机名和无关测试 CA 失败做对照；真实 SearchAll 解码、Mock 命中和 96 卡断言应在同一次原生测试中分别留证。通过后再跑 89、58。无需更改线上 DD、Mac 信任或模拟器系统信任策略。
 
-鸿蒙执行器清理：OpenHarmony 固定版本的 [`aa test`](https://github.com/openharmony/ability_ability_runtime/blob/6c18fdc9bdef6cfcf5888517cd8ed9448584f6e8/tools/aa/src/ability_command.cpp#L2684-L2736) 先调用 `StartUserTest`，再由 `TestObserver` 等结果。单看 `aa` 的 PID 还在，不能区分启动尚未完成和启动完成后仍在等待；也不能据此判断原 Runner 或 SDK 已停止。新设计优先使用三端已有的会话 `stop/status/open`，只在连接失效且没有直接停止凭据时检查实际执行源。真机原占用尚未释放，不能把对开源控制流的验证当成当前真机已可接新任务。
+鸿蒙执行器清理：OpenHarmony 固定版本的 [`aa test`](https://github.com/openharmony/ability_ability_runtime/blob/6c18fdc9bdef6cfcf5888517cd8ed9448584f6e8/tools/aa/src/ability_command.cpp#L2684-L2736) 先调用 `StartUserTest`，再由 `TestObserver` 等结果。单看 `aa` 的 PID 还在，不能区分启动尚未完成和启动完成后仍在等待；也不能据此判断原 Runner 或 SDK 已停止。新设计优先使用三端已有的会话 `stop/status/open`，只在连接失效且没有直接停止凭据时检查实际执行源。真机原占用已在一次获准重启后正式释放，随后正常安装并接入；这仍不能证明同一次开机内的异常执行会话总能正常退出。
+
+鸿蒙真机 VPN 扩展：DevEco SDK 的 `VpnExtensionAbility` 把 `onCreate(want)` 定义为启动初始化入口。OpenHarmony 固定源码也将[启动 `onCreate`](https://github.com/openharmony/communication_netmanager_ext/blob/33ae274cda339343f1338640429d80daa3514b26/frameworks/native/vpnextension/src/js_vpn_extension.cpp#L277-L301) 与[命令 `onRequest`](https://github.com/openharmony/communication_netmanager_ext/blob/33ae274cda339343f1338640429d80daa3514b26/frameworks/native/vpnextension/src/js_vpn_extension.cpp#L413-L428) 分开。Vilox 在两个入口接收启动参数，由同一准入检查只接受当前、已提交系统授权的请求；缺少启动归属的初始化和重复命令都不能另开一个 VPN。更新后，真机同一次开机内建立了限定 B 站的 VPN，实际 HTTPS SearchAll 命中 96 Mock，四项检查全通过，网络和执行资源均关闭。这个结果不替代上述模拟器 TLS 对照。
 
 以下选型段落保留研究时序和原始失败，涉及“候选”“重新选型”“工具栏代理”的描述已被本节当前路线取代，不作为用户操作指南或当前验收结论。
 
@@ -202,7 +204,7 @@ TLS / 抓包 / Mock / 录制"]
 
 | 接入方式 | 适用目标与复用 | 选择依据 |
 | --- | --- | --- |
-| Agent 设备隧道 | Android 两端、Harmony 真机已有实现；iPhone 已补原生 PacketTunnel 和实际远端 IP 数据通道源码。复用 Engine 的 `vpncarrier`／`vpntunnel` 和同一抓包／Mock 核心 | 电脑自动交付端点，不要求抄写 IP／端口。若另设 Agent 控制二维码，它是独立可选入口；平台配对与 CA/Profile 材料二维码分别验收。iPhone 真机签名与实测延期，不把构建或设备 TUN 创建当作请求已进入 Engine |
+| Agent 设备隧道 | Android 两端、Harmony 真机已有实现；iPhone 已补原生 PacketTunnel 和实际远端 IP 数据通道源码。复用 Engine 的 `vpncarrier`／`vpntunnel` 和同一抓包／`Mock` 核心 | 电脑自动交付端点，不要求抄写 IP／端口。若另设 Agent 控制二维码，它是独立可选入口；平台配对与 CA/Profile 材料二维码分别验收。匹配 Profile 的 iPhone 产物已签名，真机安装和实测仍待完成。 |
 | 官方显式 HTTP(S) 代理 | 仅作为旧版 Harmony 工具栏代理和 iOS 共享宿主对照候选，不是当前 Harmony 模拟器默认来源；iPhone 自动 Wi-Fi 代理也已被 Agent PacketTunnel 替代 | Charles 官方明确 Simulator 继承 Mac 系统代理。地址可自动写入；共享范围、完整原值恢复、其他 App 联网和忽略代理的网络栈各有独立证据边界 |
 | 宿主选择性流捕获 | iOS 模拟器需要覆盖忽略系统代理的栈或独立来源时的候选 | mitmproxy 的 macOS 实现使用透明 NE；它与当前 per-App AppProxy 不同。额外部署／授权与进程映射必须有收益和实际证明，不能因已有代码就先选它 |
 

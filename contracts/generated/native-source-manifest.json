@@ -378,7 +378,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "bcaae42c7e7a13fb1962e1f63d4accaa85457054077a476e9c20cae4fafc3185",
+    "sourceHash": "aa96bb719615ee15da4a72d221c096ba237ee6f964376ba92d5bc48b2af69e7e",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -542,11 +542,11 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/networkcapture/Journal.ets",
-        "sha256": "8870278be2647db4a631e6422f1ffb8fdc3f3206e5e2749f951825575c091d50"
+        "sha256": "03a4638ca5d1ec0b5490fb7782cb1a20dd5ff9c503053f03d6698e0304b033c1"
       },
       {
         "path": "device/harmony/entry/src/main/ets/networkcapture/ViloxCaptureAbility.ets",
-        "sha256": "31aff5285fdd88eaa73afc28434a23accdc5b4d57e958834381e1463efd813dc"
+        "sha256": "3f2d915f122e5964e6d077ab0cf426112dd9b65087ff35c4d483e87ec1fe40b3"
       },
       {
         "path": "device/harmony/entry/src/main/ets/pages/Index.ets",

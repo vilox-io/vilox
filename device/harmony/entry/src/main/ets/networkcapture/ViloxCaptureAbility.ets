@@ -10,58 +10,60 @@ interface CaptureExtensionOwner { owner: NativeNetworkCaptureOwner; planHash: st
 interface CaptureExtensionWant { captureId: string; generation: string; planHash: string; }
 export default class ViloxCaptureAbility extends VpnExtensionAbility {
   private actor?: CaptureActor;
-  private opening?: Promise<void>;
   private closing: boolean = false;
   private diagnosticOwner?: CaptureExtensionOwner;
   private diagnosticWant?: CaptureExtensionWant;
-  private diagnostic(phase: string, error?: Object): void {
+  private diagnostic(phase: string, error?: Object, want?: CaptureExtensionWant): void {
     const code = typeof error === 'object' && error !== null ? (error as BusinessError).code : undefined;
-    console.info('VILOX_CAPTURE_EXTENSION ' + JSON.stringify({ phase: phase, want: this.diagnosticWant, source: this.diagnosticOwner,
+    console.info('VILOX_CAPTURE_EXTENSION ' + JSON.stringify({ phase: phase, want: want ?? this.diagnosticWant, source: this.diagnosticOwner,
       failure: error === undefined ? undefined : captureCode(error, 'HARMONY_CAPTURE_EXTENSION_OPEN_UNCONFIRMED'),
       sdkCode: typeof code === 'number' && Number.isSafeInteger(code) ? code : undefined }));
   }
   onCreate(want: Want): void {
     this.diagnostic('onCreate');
+    this.receiveStart(want);
   }
   onRequest(want: Want, startId: number): void {
     this.diagnostic('onRequest');
-    // Creation can precede the original start command. Only that command's
-    // Want may claim its owner; repeated delivery must not open another actor.
-    if (this.closing || this.opening !== undefined) { this.diagnostic('request_not_admitted'); return; }
-    this.opening = this.open(want);
-    this.opening.catch(async (error: Error) => {
-      this.diagnostic('open_failed', error);
-      console.error('VILOX_CAPTURE_EXTENSION_OPEN_FAILED');
-      // A rejected/mismatched old Want owns no active generation. Never send
-      // an ability-wide Stop that could retire a different current owner.
-      if (this.actor && !this.closing) { await this.actor.openFailed(); }
-    }).catch((error: Error) => { console.error('VILOX_CAPTURE_EXTENSION_RETIREMENT_UNCONFIRMED'); });
+    this.receiveStart(want);
   }
-  private async open(want: Want): Promise<void> {
-    const journal = new CaptureJournal(this.context.getApplicationContext().filesDir);
-    if (!want.parameters) { throw new Error('HARMONY_CAPTURE_EXTENSION_OWNER_MISMATCH'); }
+  private receiveStart(want: Want): void {
+    if (this.closing || this.actor || !want.parameters) { this.diagnostic('request_not_admitted'); return; }
     const captureId = want.parameters['captureId'];
     const generation = want.parameters['generation'];
     const planHash = want.parameters['planHash'];
-    if (typeof captureId !== 'string' || typeof generation !== 'string' || typeof planHash !== 'string') { throw new Error('HARMONY_CAPTURE_EXTENSION_OWNER_MISMATCH'); }
-    this.diagnosticWant = { captureId: captureId, generation: generation, planHash: planHash };
-    this.diagnostic('want_owner_read');
+    if (typeof captureId !== 'string' || !captureId || typeof generation !== 'string' || !generation ||
+        typeof planHash !== 'string' || !planHash) { this.diagnostic('request_not_admitted'); return; }
+    const owner: CaptureExtensionWant = { captureId: captureId, generation: generation, planHash: planHash };
+    // The first start can arrive through onCreate alone. A separate command
+    // may also deliver it; only the journal can claim a dispatched generation.
+    this.open(owner).catch((error: Error) => this.diagnostic('start_unconfirmed', error, owner));
+  }
+  private async open(want: CaptureExtensionWant): Promise<void> {
+    const journal = new CaptureJournal(this.context.getApplicationContext().filesDir);
     const bytes = await this.context.resourceManager.getRawFileContent('schema.json');
     if (this.closing) { throw new Error('HARMONY_CAPTURE_EXTENSION_DESTROYING'); }
     const schema = util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(bytes);
-    const admitted = await journal.admitWant(captureId, generation, planHash, () => {
+    const admitted = await journal.admitWant(want.captureId, want.generation, want.planHash, () => {
       if (this.closing) { throw new Error('HARMONY_CAPTURE_EXTENSION_DESTROYING'); }
       this.actor = new CaptureActor(journal, this.context, schema);
+      this.diagnosticWant = want;
       // This read is still under admitWant's owner/generation lock, after the
       // actor claimed that source. Never attribute an unadmitted Want to it.
       const record = journal.read();
       this.diagnosticOwner = { owner: record.request.owner, planHash: record.planHash,
         requestId: record.systemConsent?.requestId };
     });
-    if (!admitted) { this.diagnostic('want_not_admitted'); console.info('VILOX_CAPTURE_GENERATION_FENCED'); return; }
+    if (!admitted) { this.diagnostic('want_not_admitted', undefined, want); return; }
     this.diagnostic('actor_admitted');
-    await this.actor!.open();
-    this.diagnostic('opened');
+    const actor = this.actor!;
+    try {
+      await actor.open();
+      this.diagnostic('opened');
+    } catch (error) {
+      this.diagnostic('open_failed', error as Error);
+      if (!this.closing) { await actor.openFailed(); }
+    }
   }
   onDestroy(): void {
     this.diagnostic('onDestroy');
