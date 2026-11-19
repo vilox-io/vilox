@@ -3128,6 +3128,14 @@
     "currentSimulatorBehaviorConfirmed": false,
     "physicalDevicesAcceptedThisGoal": false,
     "all70BusinessCellsPassed": false,
+    "simulatorPostRebootRecovery": {
+      "runtimeId": "runtime_01e12028353149e55780b3a0f9ff51c1",
+      "payloadId": "install_4ad0c46bd1766994a433f801e20cfba3",
+      "review": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/home-feed-capture-probe/post-reboot-ca-review.json",
+      "iosHomeFeed": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/home-feed-capture-probe/ios/verified-targets.json",
+      "harmonyHomeFeedTls": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/home-feed-capture-probe/harmony/tls-summary.json",
+      "boundary": "Mac 重启后，按原 interrupted 实例的 ID 正式恢复 Engine，复用同一安装包；三台原模拟器重新接入。iOS 27 通过 Device Hub 打开可见设备窗口。三台均核对到当前 Engine 的同一 CA，鸿蒙材料核对会话已结束。重启前同包的 iOS 首页天马返回 HTTP 200、JSON code=0、10 条推荐；鸿蒙 HTTPS 配置可解密，但未见天马接口，app.bilibili.com 有 11 次下游 unknown_ca，保留目标 App 信任缺口。此次重启后的证书核对不计为新业务抓包。"
+    },
     "installedAuthoringPreflightAcceptance": {
       "installedBuildId": "41e5f8d7ca3f413b8c566efedc8ba29d",
       "sourceCommit": "f4877767",
