@@ -245,7 +245,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "3dc355444a6fefb2a4422957ce00d10e4be24557925f3da0bb89b4ea9be30da7",
+    "sourceHash": "854f7ae368f2d549f03e1fa59dc4b72382e62c1c1fc370bfb18d0572682029f6",
     "files": [
       {
         "path": "device/ios/AgentApp/Agent.entitlements",
@@ -341,7 +341,7 @@
       },
       {
         "path": "device/ios/Shared/CaptureJournal.swift",
-        "sha256": "b44f47bc3b2fa74e26640a5e25c291867bf1793c455535d896ec78836299a41b"
+        "sha256": "c89fcd5de9356946f254d5f77945ef0c59218eb6d2811a089224254a3738e7d0"
       },
       {
         "path": "device/ios/Shared/Generated.swift",

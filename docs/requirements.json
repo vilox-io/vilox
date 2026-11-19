@@ -17378,6 +17378,13 @@
       "iphoneInstalledWakeAndDNS": {
         "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/iphone-wake-closure-delivery/dns-and-closure-actual-review.json",
         "basis": "原 Apple 回执把唤醒地址列为 App 普通参数。修复参数位置后，新真机 hello 已完成。旧接入及两次抓包预检会话均通过正式入口关闭，恢复了设备可用性，未重放原命令或改写原失败。抓包准备按主网络服务手动设置与实际生效的 DNS 核对，通过后预留了隧道端口。下一步失败在抓包源身份读回：CoreDevice 文件服务未看到 App Group 中 Agent 写入的安装记录。未启动 VPN，也没有 TLS、Mock 或业务通过证据；未改 Mac 网络设置。"
+      },
+      "iphoneSharedJournalAndConsent": {
+        "buildId": "ca68f10f525a489cb8fbc019fa159fd0",
+        "payloadId": "install_035d0b34d37fbe8f0a355ec7d6561476",
+        "originalClose": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/iphone-shared-journal/reader-original-native-close-proof.json",
+        "consentObservation": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/iphone-shared-journal/reader-live-original-consent-observed.json",
+        "basis": "已更新签名版 Engine、Studio 和 iPhone Agent。App Group 文件读回恢复；纯日志操作不再读取不存在的前台回执。原已准备的 VPN 抓包、配置义务和电脑侧传输均已正式关闭。换版后需重新接入 USB 执行器：旧执行连接缺失时两次准备均在分配传输之前失败且已关闭；重新接入后，新的抓包准备完成。实读 iPhone 原系统 VPN 授权仍为 pending，Agent 已到前台，授权命令未重发。尚未启动 VPN、派发 Lab 用例或验证 HTTPS Mock 和新会话关闭。"
       }
     }
   },
