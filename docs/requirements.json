@@ -17256,8 +17256,22 @@
       "androidDebugAvailability": {
         "state": "command_unresponsive",
         "target": "emulator-5584",
-        "basis": "正式设备刷新维持 ANDROID_RUNTIME_KIND_UNCONFIRMED。原 ADB 传输仍报告 device，但底层查询 ro.kernel.qemu 的 shell 命令出现 PLATFORM_COMMAND_DEADLINE_EXCEEDED；登记的 deviceId 和 AVD 记录没有丢。登记、可用调试通道及当前会话归属需独立显示；本轮未重启，也无新的 Android 业务验收。"
+        "basis": "该次刷新时 ADB shell 读取 ro.kernel.qemu 超时；登记的 deviceId 和 AVD 记录没有丢。随后同一模拟器重新可用，见 androidSimulatorCurrentSearchProbe；不推断此前调试超时的根因。"
       }
+    },
+    "androidSimulatorCurrentSearchProbe": {
+      "buildId": "cb5f1e9f8f214b638b3183516a65e0d4",
+      "runId": "run_f499abcda73e116f9b049ff78a4bd8d0",
+      "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/android-sim-native-current/card58-simulator/sealed-report.json",
+      "networkClose": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/android-sim-native-current/card58-simulator/008-network.json",
+      "preparationClose": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/android-sim-native-current/close-preparation.json",
+      "boundary": "原 AVD 身份恢复可确认，同一安装版只重跑原生搜索 58。4 项必需检查全通过（原生入口、搜索 Mock、品牌名、简介），4 个输入正常结算；9 项运行和尝试所需资源均关闭，另行关闭网络会话和执行准备。只覆盖这一条原生搜索，不代表 CMP 或 Android 真机业务通过。"
+    },
+    "vivoCurrentSearchPreparation": {
+      "preparationId": "prepare_68747e15892b694a4bfe64ad8595609c",
+      "installResult": "ANDROID_INSTALL_FAILED_ABORTED",
+      "close": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/vivo-native-search-current/close-original-preparation.json",
+      "boundary": "USB 能发现 vivo，但系统中止当前 Agent 安装，未启动真机 B 站用例。原安装及其准备的 6 项资源均正式关闭；未重发。"
     },
     "harmonyPhysicalNativeSearch": {
       "deviceId": "device_82f47af5eb948d4e1c48321689034f70",
