@@ -71,7 +71,7 @@ G41当前为定向验收，详见g41CurrentProgress；下表保留此前迁移�
 
 工作流复核记录：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)。
 
-当前 Engine、CLI、Studio 已正式安装，复用原数据、Mac 扩展和抓包配置。正式入口重复连接复用同一个 Engine，Android、iOS、鸿蒙模拟器均已重新接入，保留鸿蒙真机等待任务；作者预检和原生搜索业务证据属于之前的安装版。
+当前 Engine、CLI、Studio 已正式安装，复用原数据、Mac 扩展和抓包配置。正式入口重复连接复用同一个 Engine，Android、iOS、鸿蒙模拟器均已重新接入，保留鸿蒙真机等待任务。当前包具有 iOS 原生搜索三条的运行证据；作者预检、Android 原生搜索和三模拟器完整 Lab 证据属于更早安装版。
 
 当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/engine-process-exit-delivery/runtime-build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/engine-process-exit-delivery/runtime-build-receipt.json)<br>[.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/engine-process-exit-delivery/studio-build-receipt.json](../.checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/engine-process-exit-delivery/studio-build-receipt.json)。
 

@@ -3121,7 +3121,7 @@
   },
   "currentAcceptance": {
     "state": "simulator_lab_extension_and_benchmark_accepted_business_pending",
-    "updatedAt": "2026-11-19T04:13:00Z",
+    "updatedAt": "2026-11-19T04:26:19Z",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,
     "currentNonphysicalDeliveryAccepted": false,
@@ -3342,7 +3342,7 @@
     },
     "auditRoot": ".checks/lab-closeout",
     "acceptanceScope": "当前 build 9a325830… 上，Android、iOS、鸿蒙模拟器各通过 56 条手写 Lab 用例与 9 条生成用例，共 195 条、711 项检查。六场捕获、十一条夹具路由均已结束；原运行和收尾证据见 simulatorLabFinalAcceptance。",
-    "wholeProductClaimBoundary": "当前三模拟器 Lab 主集和生成集已通过。现有 iOS B 站包观察到 CMP 分流；鸿蒙 B 站客户端仍拒绝测试 CA，均不记为原生业务通过。此前针对 iOS 响应竞态的回归只有路径通过证据，未重复触发原竞态。iPhone 签名材料已核，仍缺本目标要求的实机安装、VPN、Mock 与恢复验收；不改判历史失败，也不宣称原 70 项或六端整体完成。",
+    "wholeProductClaimBoundary": "三模拟器 Lab 主集和生成集已有前一安装版通过证据。当前 iOS 模拟器已定向通过三条 B 站原生搜索用例及 14 项断言；之前 CMP 分流的原报告保留。鸿蒙 B 站客户端仍拒绝测试 CA，搜索不记为通过。此前针对 iOS 响应竞态的回归只有路径通过证据，未重复触发原竞态。iPhone 签名材料已核，仍缺本目标要求的实机安装、VPN、Mock 与恢复验收；不改判历史失败，也不宣称原 70 项或六端整体完成。",
     "latestInstalledCandidate": {
       "runtimeId": "runtime_87ade4ffd0d6d8fca5badad5171d1152",
       "pid": 55022,
@@ -3358,7 +3358,7 @@
         "studioReceipt": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/engine-process-exit-delivery/studio-build-receipt.json",
         "activeExtensionVersion": "5000.0.27"
       },
-      "boundary": "当前 Engine、CLI、Studio 已正式安装，复用原数据、Mac 扩展和抓包配置。正式入口重复连接复用同一个 Engine，Android、iOS、鸿蒙模拟器均已重新接入，保留鸿蒙真机等待任务；作者预检和原生搜索业务证据属于之前的安装版。"
+      "boundary": "当前 Engine、CLI、Studio 已正式安装，复用原数据、Mac 扩展和抓包配置。正式入口重复连接复用同一个 Engine，Android、iOS、鸿蒙模拟器均已重新接入，保留鸿蒙真机等待任务。当前包具有 iOS 原生搜索三条的运行证据；作者预检、Android 原生搜索和三模拟器完整 Lab 证据属于更早安装版。"
     },
     "runtimeFactsReadFromSavedReceiptsOnly": true,
     "workflowAcceptance": {
@@ -17111,7 +17111,21 @@
             ],
             "source": "KNTR SearchDiscoverTrendingCard.kt:252 和 SearchHotSearchRail.kt:328 设置该 CMP action；同一 checkout 的原生 NavigationBar.swift:149 绑定 search_discovery_input。两帧均有以该 action 开头的可访问标签，均未暴露原生 ID。不能将未成功进入的第一条归到 CMP，也不推断未来每次分流。",
             "authoringChange": "B 站项目 qualification/gradation-search/native-card96-live.vilox.ts 在提交关键词和启用搜索 Mock 前区分 CMP 已识别与路由未确认，保留原生正向准入。Android/iOS/鸿蒙三个项目用当前 Engine 正式 case.collect 通过；未重跑同一分流，不宣称新诊断代码已在 iOS 运行。",
-            "nativePrerequisite": "KNTR 919cd771c82d 的 SearchCmpMainRedirectHandler.swift:45–57 仅在 DEBUG 读取本地搜索覆盖；SearchDebug.swift:19–25/49–59 提供“搜索业务 → CMP 搜索路由改写 → 强制原生搜索”。已装模拟器包 9.20.0 (92000001) 的 SearchCmpMainRedirectHandler.isEnabled 可执行代码确实读取该 UserDefaults 键，包也含 SearchDebug 符号；调试面板的可达性和尚未改变的原生入口结果仍需实测。当前 Vilox iOS App 管理不支持限定 App 的 URL 打开，未尝试绕过。先用该包可达的正式调试面板或已能观测到原生入口的包验证一条，不修改线上 DD，不把 CMP 当原生。"
+            "nativePrerequisite": "历史诊断：KNTR 919cd771c82d 的 SearchCmpMainRedirectHandler.swift:45–57 仅在 DEBUG 读取本地搜索覆盖；SearchDebug.swift:19–25/49–59 提供“搜索业务 → CMP 搜索路由改写 → 强制原生搜索”。已装模拟器包 9.20.0 (92000001) 的 SearchCmpMainRedirectHandler.isEnabled 可执行代码确实读取该 UserDefaults 键，包也含 SearchDebug 符号。当前 Vilox iOS App 管理不支持限定 App 的 URL 打开，未尝试绕过。后续原生入口已实测，见 currentNativeAcceptance。"
+          },
+          "currentNativeAcceptance": {
+            "buildId": "9626e438ade94ffe897a9b29b61c71f2",
+            "runId": "run_da0332695fa9d83ab812196ee13adf4b",
+            "firstRunId": "run_e85c1acebb0f6b68aeb6a3c25d797c85",
+            "firstRunReadback": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/author-preflight-business/ios-native-after-route-confirmed/search-route-readback.json",
+            "editorContrast": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/author-preflight-business/ios-native-after-route-confirmed/editor-contrast.json",
+            "report": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/author-preflight-business/ios-native-editor-selector/sealed-report.json",
+            "review": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/author-preflight-business/ios-native-editor-selector/verified-search-acceptance.json",
+            "passedCases": 3,
+            "requiredChecksPassed": 14,
+            "settledInputs": 12,
+            "requiredResourcesClosed": 15,
+            "boundary": "用户确认当前入口已是原生。首次三个尝试正常打开原生 TextField 49，原用例的 TextView 52 等待全超时，未提交关键词。B 站工作区只修 iOS 编辑器选择器：等待可编辑文本框、以原生 TextField 和 CMP 标记做路由判定。复跑 96 直播、89 视频时长、58 品牌三条全部通过，每条都有原生入口、对应 SearchAll Mock 命中和卡片断言；无证据缺口，操作和抓包均已关闭。保留原失败；本轮无 CMP、真机、全量搜索或播放验收。"
           }
         },
         "scope": "已装模拟器 App 的原生搜索；CMP A/B、真机、旧展点和视觉断言不计入。"
