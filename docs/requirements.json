@@ -3121,7 +3121,7 @@
   },
   "currentAcceptance": {
     "state": "simulator_lab_extension_and_benchmark_accepted_business_pending",
-    "updatedAt": "2026-11-19T04:26:19Z",
+    "updatedAt": "2026-11-19T04:32:55Z",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,
     "currentNonphysicalDeliveryAccepted": false,
@@ -17090,7 +17090,8 @@
             "boundary": "同一安装版 / 鸿蒙模拟器使用同一抓包 CA，Lab 经系统 HTTP 客户端得到真实登录、账号和 Mock 资料 HTTPS 200。夹具 CA 仅供 Engine 上游校验，不注入 App。该结果排除普遍的 VM HTTPS 抓包失效，不证明 B 站栈信任、具体信任库原因或原生搜索通过。初次对照在旧 B 站执行准备上被 Lab 的 network.prepare 返回 NOT_FOUND，无 Run、会话和两路由均关闭；同包正式接入 Lab 后独立对照通过。"
           },
           "boundary": "原生入口和提交已执行，三个结果页停在加载中。下游客户端在 HTTP 前拒绝证书；Agent 随后读回失败会话的同一 CA 已在当前用户证书库启用，不能靠重复安装或将系统启用当作 App 信任。KNTR 919cd771c82d 的 MossService 实际在 grpc.biliapi.net 创建 RPC；已修正作者层 Mock 目标，实际 SearchAll 尚未看到，卡片和 Mock 未验证。HTTPDNS 32 条上游失败与 2 条 400 另计。",
-          "trustSourceBoundary": "KNTR 919cd771c82d 的 Harmony GrpcEngine.ts 经 libkntr_napi.so 转入 Ignet。IgnetConfig.ts:53–95/120–125 分别构造 HTTP 与 RPC 配置：RPC 覆盖只传已有键，默认仅声明两项 HTTP/RPC 路由键。Android Gripper 对 RPC 用户证书的配置不等于鸿蒙已经接入。KNTR 使用 bili_ignet 0.0.51，缓存中与 MODULE.bazel 归档覆写对应的 gRPC fork，通过 ignet_credentials.cc → ignet_channel_create.cc → ignet_transport.cc 调用 IgHttp_Init_Engine/IgHttp_UrlStream_Start；该路径没有用普通 gRPC SSL credentials 构造通道，不能套用普通 gRPC 证书路径。尚未确认 IgHttp 本身在该安装包的受信 CA 输入，也不推断钉扎或 App 缺陷。确认有保留链和主机名校验的调试包配置后，先验证 grpc.biliapi.net 单条真实 SearchAll 及 Mock。"
+          "trustSourceBoundary": "KNTR 919cd771c82d 的 Harmony GrpcEngine.ts 经 libkntr_napi.so 转入 Ignet。IgnetConfig.ts:53–95/120–125 分别构造 HTTP 与 RPC 配置：RPC 覆盖只传已有键，默认仅声明两项 HTTP/RPC 路由键。Android Gripper 对 RPC 用户证书的配置不等于鸿蒙已经接入。KNTR 使用 bili_ignet 0.0.51，缓存中与 MODULE.bazel 归档覆写对应的 gRPC fork，通过 ignet_credentials.cc → ignet_channel_create.cc → ignet_transport.cc 调用 IgHttp_Init_Engine/IgHttp_UrlStream_Start；该路径没有用普通 gRPC SSL credentials 构造通道，不能套用普通 gRPC 证书路径。尚未确认 IgHttp 本身在该安装包的受信 CA 输入，也不推断钉扎或 App 缺陷。",
+          "testPackageHandoff": "本次从现有 Engine 的 device.app.inspect 读到鸿蒙模拟器仍安装 yylx.danmaku.bili 8.51.0；正式清单不提供发布类型。IgnetConfig.ts:29–44 与 MossTask.ets:195–208 证明源码普通 Debug 默认关闭证书校验，无实际配置回执不能把 Debug 包当作证书信任验证。bili_ighttp 0.0.116 的额外根证书加载发生在首次初始化，且当前包没有已确认可用的本地入口。交付条件是可合法安装的鸿蒙测试 HAP，目标原生路由所用 Ignet 只增信本次测试 CA、保留证书链和主机名校验并保持请求不变。拿到符合条件的包，先验一条真实 SearchAll 的 TLS、Mock 和对应卡片，通过再跑剩两条。未换装、未重跑相同输入或写 DD。"
         },
         "ios": {
           "runId": "run_ab69fd9c72d4e794e655f720c924193c",
