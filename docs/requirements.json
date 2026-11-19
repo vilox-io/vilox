@@ -17271,7 +17271,13 @@
       "preparationId": "prepare_68747e15892b694a4bfe64ad8595609c",
       "installResult": "ANDROID_INSTALL_FAILED_ABORTED",
       "close": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/vivo-native-search-current/close-original-preparation.json",
-      "boundary": "USB 能发现 vivo，但系统中止当前 Agent 安装，未启动真机 B 站用例。原安装及其准备的 6 项资源均正式关闭；未重发。"
+      "boundary": "第一次安装被系统中止，原安装及其准备的 6 项资源均正式关闭。用户要求重试后启动独立的新安装，当前 Agent 已安装并接入。进入搜索后首次未确认原生编辑器，未提交搜索；保留原报告。",
+      "nativeThreeCards": {
+        "buildId": "cb5f1e9f8f214b638b3183516a65e0d4",
+        "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/vivo-native-search-current/native-three-cards-review.json",
+        "preparationClose": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/vivo-native-search-current/close-successful-preparation.json",
+        "basis": "用户切到原生搜索后，vivo USB 真机两次正式运行合计 58/89/96 三项通过，14 项必需检查全过，三个搜索 Mock 命中，11 个输入正常结算，24 项运行及尝试所需资源、两个网络会话和 6 项准备资源均关闭。只证明原生搜索这三项，不覆盖 CMP、完整 gradation_air 或无线。"
+      }
     },
     "harmonyPhysicalNativeSearch": {
       "deviceId": "device_82f47af5eb948d4e1c48321689034f70",
@@ -17299,7 +17305,12 @@
         "evidence": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/physical-search-current/agent-reinstall/direct-ui/direct-ui-review.json",
         "basis": "无抓包对照只选鸿蒙真机。B 站启动命令已结算，但首次设备树只有鸿蒙系统窗口，前台为 USB 连接方式对话框。原生搜索输入、提交和其他业务输入均未发出，四项执行资源已关闭。已在该诊断中要求真实原生编辑节点；不把通用 TextInput 识别为原生。"
       },
-      "boundary": "鸿蒙真机运行现有 B 站 8.52.0；原生 96 已冻结。前台系统弹窗是直接对照观察到的阻点，不能由此断定本次真机 App TLS 信任。真机搜索和 Mock 仍待验证。重启后的释放是一次恢复实测，不能证明同一次开机内卡死的正常恢复已经修好。"
+      "afterUsbDialog": {
+        "directSearchReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/physical-search-current/agent-reinstall/direct-ui-after-usb-dialog/review.json",
+        "captureConsentReview": ".checks/proxy-research-20261111/stable-source-lab/post-cleanup-six-targets/resumed-20261114/current-delivery/harmony-entry-hap-852/physical-search-current/agent-reinstall/card96-after-usb-dialog/capture-consent-review.json",
+        "basis": "用户关闭 USB 弹窗后，真机无抓包原生搜索四项全过，真实官方账号结果可见，3 个输入正常结算，4 项资源关闭。单独启动的 96 抓包范围仅限 B 站；已见系统 VPN 请求，用户确认点击允许，Engine 仍读到 pending，未获 VPN 扩展接入证明。未派发 96 用例，原网络会话已正式关闭，关闭证明为在 VPN 接入前封锁原请求，未把系统授权改写为成功。"
+      },
+      "boundary": "鸿蒙真机运行现有 B 站 8.52.0。无抓包已验证原生搜索 UI 与真实结果；真机 App TLS 信任及原生 96 Mock 未验证。重启后的释放是一次恢复实测，不能证明同一次开机内卡死的正常恢复已经修好。"
     },
     "sameDeviceSessionQueue": {
       "buildId": "cb5f1e9f8f214b638b3183516a65e0d4",
