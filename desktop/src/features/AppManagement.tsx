@@ -18,8 +18,15 @@ export interface AppManagementView {
 }
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
 const actions: Action[] = ["install", "launch", "terminate", "uninstall", "open-url"];
+const resolvedOperationLabels: Record<string, string> = {
+  terminal_ok: "已核实完成",
+  terminal_error: "已核实失败",
+  not_dispatched: "已核实未派发",
+  retired_effects_unknown: "执行已结束，结果仍未知",
+  manually_released: "占用已释放，结果仍未知",
+};
 const terminal = (operation?: AppOperation) => !!operation && (["settled_ok", "settled_error", "rejected_before_effect"].includes(operation.state) ||
-  operation.state === "unknown" && !!operation.receiptId && ["retired_effects_unknown", "manually_released"].includes(operation.resolution ?? ""));
+  operation.state === "unknown" && !!operation.receiptId && Object.hasOwn(resolvedOperationLabels, operation.resolution ?? ""));
 const text = (value: unknown): value is string => typeof value === "string" && !!value && value.length <= 4096 && !/[\x00-\x1f\x7f]/.test(value);
 export const terminalLocator = (value?: AppLocator, operation?: AppOperation) =>
   !!value && (value.admissionRejected === true && !value.operationId && text(value.errorCode) || terminal(operation));
@@ -240,6 +247,8 @@ export function AppManagement({ devices, online }: { devices: Device[]; online: 
     finally { setPicking(false); }
   }
   const labels: Record<AppOperation["state"], string> = { preparing: "准备中", dispatching: "已派发", settled_ok: "已完成", settled_error: "已结束，操作失败", rejected_before_effect: "未派发", unknown: "结果未知" };
+  const resolvedLabel = view.operation?.state === "unknown" && terminal(view.operation)
+    ? resolvedOperationLabels[view.operation.resolution ?? ""] : undefined;
   return <section className="panel" aria-label="App 管理">
     <h2>App 管理</h2><p>可独立查看、安装和管理 App，无需创建测试工作区或接入界面执行器。</p>
     <label>设备<select value={deviceId} disabled={!online || view.busy || picking} onChange={event => { clearInspection(); setDeviceId(event.target.value); }}>
@@ -276,10 +285,9 @@ export function AppManagement({ devices, online }: { devices: Device[]; online: 
       <button disabled={effectBlocked || !appId} onClick={() => void perform(() => controller.execute("terminate", { appId }))}>关闭 App</button>
       <button disabled={effectBlocked || !appId} onClick={() => setConfirm({ deviceId, appId })}>卸载 App…</button>
     </div>
-    {owns && view.locator && <div role="status"><p>{view.locator.admissionRejected ? "未派发" : view.operation ? labels[view.operation.state] : "响应未确认"} · {view.locator.action} · {view.locator.operationId || view.locator.request.requestId}</p>
+    {owns && view.locator && <div role="status"><p>{view.locator.admissionRejected ? "未派发" : view.operation ? resolvedLabel ?? labels[view.operation.state] : "响应未确认"} · {view.locator.action} · {view.locator.operationId || view.locator.request.requestId}</p>
       {view.locator.admissionRejected && <p>{view.locator.errorCode}</p>}
-      {view.operation?.errorCode && <p>{view.operation.errorCode}</p>}
-      {view.operation?.resolution === "manually_released" && <p>已人工释放占用；原操作结果仍未知。</p>}
+      {view.operation?.errorCode && <p>{resolvedLabel ? "原操作记录：" : ""}{view.operation.errorCode === "HARMONY_INSTALL_INSUFFICIENT_DISK_SPACE" ? "鸿蒙设备存储空间不足。请释放设备空间后重新安装。" : view.operation.errorCode}</p>}
       <button disabled={!online || view.busy} onClick={() => void controller.readOriginal()}>查询原操作</button>
       {view.operation?.state === "unknown" && view.operation.resolution === "unresolved" && <button disabled={!online || view.busy}
         onClick={() => setRelease({ deviceId, operationId: view.operation!.operationId })}>人工释放占用…</button>}
