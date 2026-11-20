@@ -17364,6 +17364,13 @@
     },
     "physicalLabFinal66": {
       "casesPerTarget": 66,
+      "androidHarmonyOccupationReview": {
+        "inventory": ".checks/physical-final-20261119/android-harmony-old-occupation-readback.json",
+        "vivoOldNetworkClose": ".checks/physical-final-20261119/vivo-old-closed-capture-session-finalize.json",
+        "vivoNewRoute": ".checks/physical-final-20261119/vivo-fresh-route-with-old-record.json",
+        "harmonyNewRoute": ".checks/physical-final-20261119/harmony-fresh-route-with-old-record.json",
+        "basis": "现场刷新确认 vivo 与鸿蒙真机均在线，抓包所有者、执行占用与活动输入均为空。vivo 的一条旧会话已通过正式入口结束，原抓包此前已关闭。两个旧 Lab 反向路由未取得完整退出证明，分别仍保留设备端口 8787 与 49152。并行实测自动分配的新路由分别使用 49152 与 49153，创建和关闭均成功。此次复验覆盖新转发准入与关闭，旧路由的关闭及固定端口复用仍未确认。"
+      },
       "harmony": {
         "state": "66_cases_passed_network_sessions_closed",
         "runId": "run_afc2dc692fd6615ceda7d4ecbba48361",
@@ -17386,7 +17393,7 @@
         "disconnectNetworkClosed": ".checks/physical-final-20261119/harmony-original-finalize-after-runtime-update-readback.json"
       },
       "iphone": {
-        "state": "core55_passed_after_targeted_rerun_vpn_cleanup_pending",
+        "state": "core55_passed_old_admission_released_vpn_retest_pending",
         "systemVPNObservation": ".checks/physical-final-20261119/final-iphone-vpn-settings-observation.json",
         "systemVPNTree": ".checks/physical-final-20261119/final-iphone-vpn-settings-tree.json",
         "settingsControlClose": ".checks/physical-final-20261119/final-iphone-vpn-settings-hold-close.json",
@@ -17419,7 +17426,18 @@
         "wirelessDiscovery": ".checks/physical-final-20261119/iphone-core55-parallel-wireless-discovery.json",
         "providerRetirementBuild": ".checks/physical-final-20261119/iphone-provider-retirement-build.log",
         "providerRetirementSignedBuild": ".checks/physical-final-20261119/iphone-provider-retirement-signed-build.log",
-        "recoveryRepair": "已更新 Engine 和 CLI，保留已装 Studio。iPhone 旧 Agent 抓包准备仅拦抓包接入，UI 接入仍检查活动占用和未结算输入。同机首跑 55 条并封存报告，54 通过，滚到第 999 行在原 200 秒输入期限内未完成。按用户要求将滚动时限改为 300 秒，保留 40 秒执行余量及原滑动次数上限和三项断言。仅复跑同一台 iPhone 的该用例，滚动用时 210.023 秒，三个检查均通过，两轮路由均已关闭。PacketTunnel 将收发停止和 iOS 路由清理的结果分开处理，iphoneos 构建、签名通过，尚未安装复验。旧会话记录仍未释放，11 条抓包用例尚未运行。无线发现仅确认本次 USB 连接，无线执行未验。",
+        "oldAdmissionReset": ".checks/physical-final-20261119/iphone-old-vpn-exact-reset.receipt.json.completed.json",
+        "signedPreparationAfterReset": ".checks/physical-final-20261119/iphone-after-exact-reset-prepare.json",
+        "vpnDefinitionAdmission": {
+          "originalRejection": ".checks/physical-final-20261119/iphone-after-exact-reset-profile-device-admission.json",
+          "originalReport": ".checks/physical-final-20261119/iphone-after-exact-reset-profile-report.json",
+          "originalClose": ".checks/physical-final-20261119/iphone-after-exact-reset-profile-rpc-8.json",
+          "updatedRuntime": ".checks/physical-final-20261119/iphone-run-scope-engine-install.json",
+          "updatedPreparation": ".checks/physical-final-20261119/iphone-agent-scope-https-profile-prepare.json",
+          "retestConsent": ".checks/physical-final-20261119/iphone-agent-scope-https-profile-device_abd14e0dd141c4897294a27bad0407c3-original-verify.json",
+          "basis": "重新授权后，旧 Engine 的运行准入把 Agent 抓包授权与 UI Runner 代际比较，误报设备身份变化，零用例派发。取消封存后，该次抓包、VPN 配置及两条夹具路由均已回读为关闭或恢复。已安装签名更新，两个运行准入入口均使用该手机的 Agent 控制和抓包源身份进行校验。定向复验已接入 USB 执行器并发出新的系统 VPN 授权，最近原生状态仍在等待确认，尚未派发 Mock 资料。"
+        },
+        "recoveryRepair": "已更新 Engine 和 CLI，保留已装 Studio。iPhone 旧 Agent 抓包准备仅拦抓包接入，UI 接入仍检查活动占用和未结算输入。同机首跑 55 条并封存报告，54 通过，滚到第 999 行在原 200 秒输入期限内未完成。按用户要求将滚动时限改为 300 秒，保留 40 秒执行余量及原滑动次数上限和三项断言。仅复跑同一台 iPhone 的该用例，滚动用时 210.023 秒，三个检查均通过，两轮路由均已关闭。正式卸载 Agent 和 Runner 并读回后，停机维护一并释放旧抓包占用与控制占用。原会话的关闭及配置恢复结果仍保留。签名新版已装机并建立 USB 执行会话。无线执行未验。",
         "basis": "通过 Apple CoreDevice 卸载旧 Agent，经 Vilox 读回 App 不存在，再正式安装签名新版。新 Runner 已建立 USB 执行会话，并通过 Vilox 启动 Lab、读取前台界面与截图、关闭手动占用。旧控制准备 prepare_36c08d2533af20ca47637df9b1e6c855 仍有两项关键资源，55 条免抓包用例的启动在派发前被拒，两条新夹具路由均关闭。本次通过通用 App 工作区读到系统 VPN 页面，列表仅显示添加 VPN 配置，手动占用已关闭。原会话仍缺可被正式关闭入口接受的证明，较早的一条 VPN 会话也因原控制源身份已变化无法关闭。"
       }
     },

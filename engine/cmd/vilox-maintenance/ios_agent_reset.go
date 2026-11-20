@@ -13,7 +13,7 @@ import (
 	"dev.vilox/engine/internal/store"
 )
 
-const iosAgentResetBoundary = "Revoke only the reviewed ios_packet_capture_owner admission after the two recorded Agent/Runner uninstall operations. Preserve the original capture, configuration lease, routes, closures, operations, remote unknown effects, evidence, files, logs and stopped-instance pending resources. This is not source closure, VPN restoration, or a successful resolution of an unknown operation."
+const iosAgentResetBoundary = "Release the reviewed iPhone capture slot, Agent control slot and the matching device control binding after recorded Agent and Runner uninstalls. Keep the original capture, configuration lease, routes, closures, uncertain outcomes and evidence."
 
 type iosAgentResetPlan struct {
 	Operation         string                         `json:"operation"`
@@ -67,5 +67,5 @@ func runIOSAgentReset(ctx context.Context, root, runtimeRoot string, stopped run
 	if err = store.ApplyOfflineIOSAgentReset(ctx, inventory); err != nil {
 		return err
 	}
-	return writeNew(receipt+".completed.json", map[string]any{"state": "completed", "scope": p.Operation, "planSha256": digest(raw), "resetBoundary": iosAgentResetBoundary, "revokedAdmission": target, "captureId": inventory.CaptureID, "ownerRevisionAfter": target.Revision + 1, "uninstallReceiptIds": inventory.UninstallReceiptIDs, "preservedClosureId": inventory.PreservedClosureID, "remoteEffect": "original_unknown_preserved", "sourceClosurePerformed": false, "closureProofProduced": false})
+	return writeNew(receipt+".completed.json", map[string]any{"state": "completed", "scope": p.Operation, "planSha256": digest(raw), "resetBoundary": iosAgentResetBoundary, "revokedAdmission": target, "captureId": inventory.CaptureID, "controlPreparationId": inventory.ControlPreparationID, "ownerRevisionAfter": target.Revision + 1, "uninstallReceiptIds": inventory.UninstallReceiptIDs, "preservedClosureId": inventory.PreservedClosureID, "remoteEffect": "original_unknown_preserved", "sourceClosurePerformed": false, "closureProofProduced": false})
 }

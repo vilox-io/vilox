@@ -1101,6 +1101,10 @@ func (n *Netplane) ValidateCaptureSelection(ctx context.Context, workspace, sess
 		if err := n.validateHostCaptureSource(ctx, s, device); err != nil {
 			return s, err
 		}
+	} else if isIOSPacketCapture(s) {
+		if !iosAgentScopeMatches(device, c.Scope) {
+			return reject("NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED")
+		}
 	} else if device.PlatformIdentityRef != c.Scope.DeviceIdentity || device.BootIdentity != c.Scope.BootIdentity || device.ConnectionGeneration != c.Scope.ConnectionGeneration {
 		return reject("NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED")
 	}
@@ -1162,6 +1166,10 @@ func (n *Netplane) captureRunAdmissionLocked(ctx context.Context, s Session, run
 	} else if isHostCapture(s) {
 		if err := n.validateHostCaptureSource(ctx, s, device); err != nil {
 			return err
+		}
+	} else if isIOSPacketCapture(s) {
+		if !iosAgentScopeMatches(device, c.Scope) {
+			return errors.New("NETWORK_CAPTURE_RUN_SCOPE_CHANGED")
 		}
 	} else if device.PlatformIdentityRef != c.Scope.DeviceIdentity || device.BootIdentity != c.Scope.BootIdentity || device.ConnectionGeneration != c.Scope.ConnectionGeneration {
 		return errors.New("NETWORK_CAPTURE_RUN_SCOPE_CHANGED")
