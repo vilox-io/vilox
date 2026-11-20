@@ -160,9 +160,24 @@ func (a *Authority) runDeviceOwnersClear(ctx context.Context, workspace string, 
 		if closureDevice != "" && closureDevice != device.DeviceID {
 			continue
 		}
-		if closure.Critical && closure.Status != "closed" && (closure.Status != "superseded" || closure.ProofRef == "") {
-			return errors.New("CRITICAL_RESOURCE_UNRESOLVED")
+		if !closure.Critical || closure.Status == "closed" || closure.Status == "superseded" && closure.ProofRef != "" {
+			continue
 		}
+		// The foreground hold and unsettled inputs were checked above. The
+		// remaining iPhone Agent-control preparation owns network admission,
+		// independently of the Runner that executes this UI lane.
+		if device.Platform == "ios" && device.Kind == "physical" && closure.DeviceID == device.DeviceID &&
+			closure.OwnerScope == "studio" && closure.OwnerID == resource.RootOwner &&
+			(closure.Kind == "ios_agent_control" || closure.Kind == "private_material") {
+			var preparation contracts.PreparationRecord
+			if _, err := a.Store.Get(ctx, "preparation", closure.OwnerID, &preparation); err != nil {
+				return err
+			}
+			if preparation.Kind == "agent_control" && preparation.DeviceID == device.DeviceID {
+				continue
+			}
+		}
+		return errors.New("CRITICAL_RESOURCE_UNRESOLVED")
 	}
 	return nil
 }

@@ -115,9 +115,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
               ["stop", "source_fence"].contains(value.operations[message.requestId]?.kind ?? ""), value.operations[message.requestId]?.stage == "applying" else {
           throw ViloxError.invalid("IOS_PACKET_STOP_OWNER_CHANGED")
         }
-        beginRetirement(reason: "requested", error: nil) { error in
+        beginRetirement(reason: "requested", error: nil) { _ in
+          guard let record = try? journal.record(key) else { completionHandler?(nil); return }
           let response: [String: Any] = ["requestId": message.requestId, "planHash": message.planHash,
-            "packetPumpState": error == nil ? "retired" : "unknown", "carrierState": "closed"]
+            "packetPumpState": record.packetPumpState, "carrierState": record.carrierState]
           completionHandler?(try? jsonBytes(response))
         }
       } catch { completionHandler?(nil) }
@@ -196,7 +197,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
       if let key, let journal {
         do {
           try journal.update(key) { value in
-            value.carrierState = "closed"; value.packetPumpState = settingsError == nil ? "retired" : "unknown"
+            // The effect gate is closed, the carrier has joined, and any
+            // in-flight settings application has returned. The Agent observes
+            // the OS VPN and restores its configuration independently.
+            value.carrierState = "closed"; value.packetPumpState = "retired"
             value.state = "unresolved" // App must separately observe OS disconnected and restore config.
             value.token = nil
             if error != nil { value.operations = value.operations.mapValues { operation in
