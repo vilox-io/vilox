@@ -1061,6 +1061,37 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 		}
 		return valid, nil
 	}
+	// An old relay error can be published separately from its host tunnel's
+	// closure. If both sides had already joined before this recording began,
+	// the error remains relevant to earlier windows but cannot extend into
+	// this one. Match the entire client byte frontier, not the peer address.
+	nativeStreamRetiredBeforeWindow := func(sequence int64, native vpntunnel.Event) (bool, error) {
+		if sequence > after || !native.RetainableClientStream() || native.Relay == nil ||
+			native.Relay.CarrierToDevice.Direction != "carrier_to_device" {
+			return false, nil
+		}
+		record, err := n.DB.NetworkTCPHostReceipt(ctx, workspace, bindingID, native.Destination.NativeConnectionID, after)
+		if err != nil || record == nil {
+			return false, err
+		}
+		if !record.MatchesBinding(workspace, binding) {
+			return false, errors.New("NETWORK_NATIVE_TCP_WINDOW_OWNER_CHANGED")
+		}
+		receipt, err := n.verifyTCPHostReceipt(ctx, workspace, *record)
+		if err != nil {
+			return false, err
+		}
+		if !receipt.nativeClientPrefixDelivered(native) || receipt.CloseError != "" ||
+			!receipt.RetiredInputWireErrorsOwned || !verifyRetiredProtocolInput(receipt.RetiredInput, receipt.TunnelID) ||
+			receipt.RetiredInput.DomainID != receipt.TunnelID ||
+			receipt.RetiredInput.Wire != (inputCheckpointPrefix{Bytes: receipt.Wire.ReadBytes, SHA256: receipt.Wire.ReadSHA256}) {
+			return false, nil
+		}
+		for _, ref := range record.EvidenceRefs {
+			refs[ref] = true
+		}
+		return true, nil
+	}
 	var nativePrefixes map[string][]string
 	proof := func(connection, tunnel string) (bool, error) {
 		if !nativeCaptureConnectionIDValid(connection) {
@@ -1444,7 +1475,15 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 							refs[source.NativePreapplicationEvidenceRef] = true
 							continue
 						}
-						excluded, err := emptyTLS(native)
+						excluded, err := nativeStreamRetiredBeforeWindow(event.Sequence, native)
+						if err != nil {
+							return result, err
+						}
+						if excluded {
+							refs[source.NativePreapplicationEvidenceRef] = true
+							continue
+						}
+						excluded, err = emptyTLS(native)
 						if err != nil {
 							return result, err
 						}
