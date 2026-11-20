@@ -35,9 +35,12 @@ test("AI探索 · case_9fadf472 · 登录后完成商城流程：从首页进入
   await context.ui.locator({"id":"lab-nav-login"}).click({});
   await context.ui.locator({"id":"lab-login-username"}).type("r38-user", {"replace":true});
   await context.ui.locator({"id":"lab-login-password"}).type("vilox123", {"replace":true});
-  await context.ui.locator({"id":"lab-login-submit"}).scrollIntoViewIfNeeded({ container: context.ui.locator({"id":"lab-login-scroll"}) });
+  const loginForm = context.ui.locator({ id: "lab-login-scroll" });
+  await context.ui.locator({"id":"lab-login-submit"}).scrollIntoViewIfNeeded({ container: loginForm });
   await context.ui.locator({"id":"lab-login-submit"}).click({});
-  await expect(context.ui.locator({id: "lab-login-result"}), "welcome").toHaveText("Welcome, r38-user");
+  const welcome = context.ui.locator({ id: "lab-login-result" });
+  await welcome.scrollIntoViewIfNeeded({ container: loginForm });
+  await expect(welcome, "welcome").toHaveText("Welcome, r38-user");
   await context.ui.locator({"id":"lab-back"}).click({});
   await context.ui.locator({"id":"lab-nav-shop"}).click({});
   await context.ui.locator({"id":"lab-product-p03"}).click({});
