@@ -140,7 +140,7 @@ func (a *Authority) ResumeCaptureSourceController(ctx context.Context, workspace
 // Source termination reserves the same device lane used by Hold acquisition.
 // No native IO occurs here; a later failure leaves an explicit cleanup fence,
 // never a window in which an input can race the shared Mobile source stop.
-func (a *Authority) FencePreparationCaptureSource(ctx context.Context, workspace, device, preparation, generation string, expected contracts.Hold) (contracts.Device, error) {
+func (a *Authority) FencePreparationCaptureSource(ctx context.Context, workspace, device, preparation, sourceGeneration string, expected contracts.Hold) (contracts.Device, error) {
 	lock := a.lane(device)
 	lock.Lock()
 	defer lock.Unlock()
@@ -153,7 +153,14 @@ func (a *Authority) FencePreparationCaptureSource(ctx context.Context, workspace
 	if err != nil {
 		return d, err
 	}
-	if (d.Platform != "harmony" && d.Platform != "android" && d.Platform != "ios") || d.PreparationID != preparation || d.ConnectionGeneration != generation || generation == "" || d.BootIdentity == "" || d.HoldID != expected.HoldID || d.ActiveInputID != "" && (d.Platform != "harmony" || expected.HoldID == "") {
+	matchesSource := (d.Platform == "android" || d.Platform == "harmony") &&
+		d.PreparationID == preparation && d.ConnectionGeneration == sourceGeneration && d.BootIdentity != ""
+	if d.Platform == "ios" && d.Kind == "physical" {
+		control := d.IosAgentControl
+		matchesSource = control.State == "ready" && control.WorkspaceID == workspace &&
+			control.ControlPreparationID == preparation && control.BootstrapSHA256 == sourceGeneration
+	}
+	if !matchesSource || preparation == "" || sourceGeneration == "" || d.HoldID != expected.HoldID || d.ActiveInputID != "" && (d.Platform != "harmony" || expected.HoldID == "") {
 		return d, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
 	}
 	if expected.HoldID != "" {
@@ -215,7 +222,8 @@ func (a *Authority) FencePreparationCaptureSource(ctx context.Context, workspace
 	if err != nil {
 		return d, err
 	}
-	if record.DeviceID != device || record.State == "resources_closed" {
+	if record.DeviceID != device || record.State == "resources_closed" ||
+		d.Platform == "ios" && (record.WorkspaceID != workspace || record.Kind != "agent_control" || record.State != "completed") {
 		return d, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
 	}
 	if d.Fenced {
@@ -224,7 +232,13 @@ func (a *Authority) FencePreparationCaptureSource(ctx context.Context, workspace
 	d.Fenced = true
 	d.Control = contracts.DeviceControl{Status: "needs_attention", CheckedAt: store.Now(), Basis: "human-authorized capture source termination owns this connection"}
 	guards = append(guards, store.Doc{Kind: "device", ID: device, Value: d, Expected: &dr}, store.Doc{Kind: "preparation", ID: preparation, Workspace: record.WorkspaceID, Expected: &pr, ReadOnly: true})
-	err = a.Store.Batch(ctx, guards, "device.capture_source_fenced", device, map[string]any{"preparationId": preparation, "connectionGeneration": generation})
+	event := map[string]any{"preparationId": preparation}
+	if d.Platform == "ios" {
+		event["iosAgentControlBootstrapSHA256"] = sourceGeneration
+	} else {
+		event["connectionGeneration"] = sourceGeneration
+	}
+	err = a.Store.Batch(ctx, guards, "device.capture_source_fenced", device, event)
 	return d, err
 }
 

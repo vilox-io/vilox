@@ -110,7 +110,7 @@ func (n *Netplane) closeIOSPacketSessionSource(ctx context.Context, p authz.Prin
 	if err := p.Require("control.manual", session.WorkspaceID, true); err != nil {
 		return err
 	}
-	if n.IOSPacketCapture == nil || !isIOSPacketCapture(session) || sessionPrincipal(session) != p.ID || requestID == "" || input.ControllerArtifact != "" || input.ControllerTestArtifact != "" {
+	if n.IOSPacketCapture == nil || n.FenceCaptureSource == nil || !isIOSPacketCapture(session) || sessionPrincipal(session) != p.ID || requestID == "" || input.ControllerArtifact != "" || input.ControllerTestArtifact != "" {
 		return errors.New("NETWORK_CAPTURE_SOURCE_UNSUPPORTED")
 	}
 	if hold.HoldID != "" {
@@ -203,8 +203,8 @@ func (s *IOSPacketCaptureService) admitSourceRetirement(ctx context.Context, ses
 	if err != nil {
 		return fresh, err
 	}
-	// Device lane fencing and this Session fence together prohibit new capture
-	// admissions before any independent source effect is dispatched.
+	// Publish the Session fence first. retireSource fences the device lane
+	// through Authority before admitting the native generation fence.
 	var owned Session
 	sr, err := s.n.DB.GetInWorkspace(ctx, "network_session", session.SessionID, session.WorkspaceID, &owned)
 	if err != nil {
@@ -270,8 +270,13 @@ func (s *IOSPacketCaptureService) retireSource(ctx context.Context, session Sess
 		return errors.New("DEVICE_BUSY")
 	}
 	if !q.FenceDispatched {
-		if current.PreparationID != q.FenceController.PreparationID || current.ConnectionGeneration != q.FenceController.ConnectionGeneration || nativeController != q.FenceControllerPreparationID || !current.Fenced {
+		bootstrap := q.FenceController.IosAgentControl.BootstrapSHA256
+		if nativeController != q.FenceControllerPreparationID || current.IosAgentControl.BootstrapSHA256 != bootstrap {
 			return errors.New("IOS_PACKET_SOURCE_CONTROLLER_MISMATCH")
+		}
+		current, err = s.n.FenceCaptureSource(ctx, r.WorkspaceID, current.DeviceID, nativeController, bootstrap, hold)
+		if err != nil {
+			return err
 		}
 		request := contracts.NativeIOSPacketSourceFenceRequest{ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, PlanHash: r.Plan.PlanHash, ControllerPreparationID: nativeController, SourceIdentity: r.Plan.IOSPacketTunnelPlan.SourceIdentity, RequestID: q.FenceRequestID, HostStopRequestID: r.StopRequestID}
 		_, err = adapter.IOSPacketSourceFence(ctx, current, r.Plan, request, func() error {
