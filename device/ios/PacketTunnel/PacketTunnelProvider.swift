@@ -5,6 +5,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
   // This gate belongs to this extension incarnation only. It is never reset,
   // even if an OS callback arrives after Stop or after a different capture.
   private final class GenerationGate { var accepting = true }
+  private enum SettingsState { case notRequested, applying, applied, failed }
   private struct StopMessage: Decodable {
     let kind: String
     let requestId: String
@@ -17,8 +18,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
   private var key: String?
   private var carrier: PacketCarrier?
   private var pendingPacketReadRegistration = false
-  private var settingsApplied = false
-  private var settingsApplicationPending = false
+  private var settingsState = SettingsState.notRequested
   private var afterSettingsApplication: (() -> Void)?
   private var sealed = false
   private var retirementError: Error?
@@ -73,16 +73,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             let dns = NEDNSSettings(servers: record.plan.dnsServers)
             dns.matchDomains = [""]
             settings.dnsSettings = dns
-            settingsApplicationPending = true
+            settingsState = .applying
             setTunnelNetworkSettings(settings) { [self] error in
               ownerQueue.async {
-                self.settingsApplicationPending = false
+                self.settingsState = error == nil ? .applied : .failed
                 guard self.gate.accepting else {
                   let callback = self.afterSettingsApplication; self.afterSettingsApplication = nil; callback?()
                   return
                 }
                 if let error { self.startFailed(error); return }
-                self.settingsApplied = true
                 do {
                   try journal.update(key) { value in
                     value.packetPumpState = "running"; value.state = "active"
@@ -168,7 +167,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
   }
   private func startFailed(_ error: Error) {
-    beginRetirement(reason: settingsApplied ? "transport-lost" : "provider-failed", error: error) { [self] _ in
+    beginRetirement(reason: settingsState == .applied ? "transport-lost" : "provider-failed", error: error) { [self] _ in
       if let callback = startCallback { startCallback = nil; callback(error) }
       else { cancelTunnelWithError(error) }
     }
@@ -191,42 +190,48 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
       } catch { journalError = error }
     }
+    let finish: (Error?) -> Void = { [self] settingsError in
+      dispatchPrecondition(condition: .onQueue(ownerQueue))
+      var terminalError = settingsError ?? journalError
+      if let key, let journal {
+        do {
+          try journal.update(key) { value in
+            value.carrierState = "closed"; value.packetPumpState = settingsError == nil ? "retired" : "unknown"
+            value.state = "unresolved" // App must separately observe OS disconnected and restore config.
+            value.token = nil
+            if error != nil { value.operations = value.operations.mapValues { operation in
+              var operation = operation
+              if operation.kind == "start", operation.stage == "applying" { operation.stage = "failed"; operation.error = "IOS_PACKET_PROVIDER_TERMINATED" }
+              return operation
+            } }
+            value.event("packet_producers_retired", detail: "SDKReadRegistrationPending=\(self.pendingPacketReadRegistration); generation effect gate permanently closed")
+          }
+        } catch { terminalError = error }
+      }
+      retirementError = terminalError
+      sealed = true
+      carrier = nil
+      if let callback = startCallback {
+        startCallback = nil
+        callback(error ?? ViloxError.invalid("IOS_PACKET_START_CANCELLED"))
+      }
+      let waiters = stopWaiters; stopWaiters.removeAll()
+      waiters.forEach { $0(terminalError) }
+    }
     let removeSettings: () -> Void = { [self] in
+      if settingsState == .notRequested {
+        finish(nil)
+        return
+      }
       setTunnelNetworkSettings(nil) { [self] settingsError in
-        ownerQueue.async {
-          var terminalError = settingsError ?? journalError
-          if let key = self.key, let journal = self.journal {
-            do {
-              try journal.update(key) { value in
-                value.carrierState = "closed"; value.packetPumpState = settingsError == nil ? "retired" : "unknown"
-                value.state = "unresolved" // App must separately observe OS disconnected and restore config.
-                value.token = nil
-                if error != nil { value.operations = value.operations.mapValues { operation in
-                  var operation = operation
-                  if operation.kind == "start", operation.stage == "applying" { operation.stage = "failed"; operation.error = "IOS_PACKET_PROVIDER_TERMINATED" }
-                  return operation
-                } }
-                value.event("packet_producers_retired", detail: "SDKReadRegistrationPending=\(self.pendingPacketReadRegistration); generation effect gate permanently closed")
-              }
-            } catch { terminalError = error }
-          }
-          self.retirementError = terminalError
-          self.sealed = true
-          self.carrier = nil
-          if let callback = self.startCallback {
-            self.startCallback = nil
-            callback(error ?? ViloxError.invalid("IOS_PACKET_START_CANCELLED"))
-          }
-          let waiters = self.stopWaiters; self.stopWaiters.removeAll()
-          waiters.forEach { $0(terminalError) }
-        }
+        ownerQueue.async { finish(settingsError) }
       }
     }
     let afterCarrier: () -> Void = { [self] in
       // A pending settings-apply callback is an admitted producer too. Wait
       // for it before removing settings, so no late successful apply can
       // reinstall routes after the generation's retirement.
-      if settingsApplicationPending { afterSettingsApplication = removeSettings }
+      if settingsState == .applying { afterSettingsApplication = removeSettings }
       else { removeSettings() }
     }
     if let carrier { carrier.close(afterCarrier) } else { afterCarrier() }

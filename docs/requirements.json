@@ -2885,14 +2885,14 @@
     "branch": "main",
     "head": "592a3305118f1c9097ef3af9b84694ea6330f6cc",
     "main": "592a3305118f1c9097ef3af9b84694ea6330f6cc",
-    "mode": "Android、iOS 模拟器已有 B 站原生搜索 58／89／96 通过证据；鸿蒙模拟器使用调试包 DD 覆盖后通过原生 96。iPhone 真机新包已收到系统 VPN 授权并启动扩展，通道认证和配置恢复尚未通过。",
+    "mode": "三台模拟器均有 B 站原生搜索 58／89／96 通过证据。鸿蒙使用专用调试包和 DD 覆盖。iPhone 真机 VPN 扩展已启动，Mac 未收到载体 TCP 连接，配置恢复尚未确认。",
     "overall": "in_progress",
-    "next": "核对 iPhone 扩展启动后未完成通道认证和 Stop 的原因，证明当前会话配置恢复后，定向验 HTTPS Mock。鸿蒙模拟器用已保留的 DD 调试设置补跑其余原生代表用例，先等首页可见；开启证书校验时的 CA 信任另行验收。CMP 需求验证用 B 站项目的 cmp-search-six.collect.json；六端最终全量仍待验收。",
+    "next": "核对 iPhone VPN 扩展到 Mac 的 TCP 路径，确认原会话配置恢复，再实测新的关闭行为及 Lab HTTPS Mock。开启证书校验时的鸿蒙 CA 信任另行验收。CMP 需求验证用 B 站项目的 cmp-search-six.collect.json；六端最终全量仍待验收。",
     "scope": [
       "三台模拟器均有已封存的 Lab 核心和网络通过证据，只覆盖对应安装版和用例；未重复全量。",
-      "Android 和 iOS 模拟器分别有原生 58／89／96 通过证据。鸿蒙模拟器 B 站 8.52.0 调试包使用当前网络，在 ighttp_proxy_enable=true、ighttp_check_certs_enable=false 时，原生 96 的四项检查全部通过，包含 SearchAll Mock；会话已关闭。按用户要求在专用模拟器保留这两项本地覆盖，并在 Vilox Testing Skill 记录操作方法。正常 CA 信任仍待验收。",
+      "Android 和 iOS 模拟器分别有原生 58／89／96 通过证据。鸿蒙模拟器 B 站 8.52.0 调试包使用保留的 ighttp_proxy_enable=true、ighttp_check_certs_enable=false，原生 58／89／96 各通过四项检查，含 SearchAll Mock，三个抓包会话均确认关闭。89 首轮首页仍在加载，未发搜索。B 站项目用例改为等实际首页入口或编辑框，再验证原生路由并操作。专用模拟器 DD 覆盖写入 Vilox Testing Skill，开启证书校验时的 CA 信任仍待验收。",
       "CMP 原 70 项归历史专项。索引内封存报告按原测试 ID 去重曾有 40 项通过（Android 搜索加载 16、Android 业务 24、iOS 业务 0）。需求验证只选六个有通过记录的 Android 业务代表，每项自带搜索与 Mock 断言；新集合尚未在设备上执行。",
-      "vivo 接回后 Lab 核心 43 项通过 41 项，模型相关 2 项未判定；改用 gpt-6.2-sol 后定向复验仍未判定，视觉服务返回 HTTP 502。鸿蒙真机当前 Lab 核心 41/43。iPhone 原会话已确认恢复，新会话 net_c86ee32c0641bfbb8cca77d5ce057dbe 读到 provider_started，30 秒内未连通；Stop 后 iOS 已断开且载体已关闭，配置仍保留为 inactive，Vilox 未确认恢复，HTTPS Mock 未派发。"
+      "vivo 接回后 Lab 核心 43 项通过 41 项，模型相关 2 项未判定；改用 gpt-6.2-sol 后定向复验仍未判定，视觉服务返回 HTTP 502。鸿蒙真机当前 Lab 核心 41/43。iPhone 会话 net_c86ee32c0641bfbb8cca77d5ce057dbe 启动扩展后，Mac 载体收尾回执显示没有接受到 TCP 连接。Stop 后 iOS 已断开，配置仍保留为 inactive，Vilox 未确认恢复，HTTPS Mock 未派发。已签名构建修复：扩展启动期间从未向系统申请应用路由时，关闭不再请求清理路由。新包待安装实测。"
     ],
     "historicalMatrix": [
       {
