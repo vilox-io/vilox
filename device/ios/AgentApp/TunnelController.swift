@@ -279,8 +279,9 @@ final class TunnelController: ObservableObject {
     try journal.updateLease(lease.leaseId) { value in value.activeCaptureKey = key; value.state = "held" }
     selectedManager = selected
     try journal.update(key) { value in value.state = "starting"; value.event("os_start_requested") }
-    try session.startTunnel(options: ["captureKey": key as NSString, "requestId": requestId as NSString, "planHash": record.planHash as NSString])
-    try await waitStatus(selected, expected: .connected, budget: 30)
+    try await waitStatus(selected, expected: .connected, budget: 30) {
+      try session.startTunnel(options: ["captureKey": key as NSString, "requestId": requestId as NSString, "planHash": record.planHash as NSString])
+    }
     try observeCapture(key, selected: selected, lease: try journal.lease(lease.leaseId), journal: journal)
     try journal.update(key) { $0.event("os_connected_observed") }
     summary = "This iPhone connection uses the paired computer"
@@ -387,22 +388,29 @@ final class TunnelController: ObservableObject {
       manager.loadFromPreferences { error in if let error { continuation.resume(throwing: error) } else { continuation.resume() } }
     }
   }
-  private func waitStatus(_ manager: NETunnelProviderManager, expected: NEVPNStatus, budget: TimeInterval) async throws {
+  private func waitStatus(_ manager: NETunnelProviderManager, expected: NEVPNStatus, budget: TimeInterval, begin: (() throws -> Void)? = nil) async throws {
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
       var observer: NSObjectProtocol?
       var finished = false
+      var observedStartTransition = false
       func finish(_ error: Error? = nil) {
         guard !finished else { return }; finished = true
         if let observer { NotificationCenter.default.removeObserver(observer) }
         if let error { continuation.resume(throwing: error) } else { continuation.resume() }
       }
       func inspect() {
-        if manager.connection.status == expected { finish() }
-        else if expected == .connected && (manager.connection.status == .disconnected || manager.connection.status == .invalid) {
+        let current = manager.connection.status
+        if current == expected { finish() }
+        else if expected == .connected && (current == .connecting || current == .disconnecting || current == .reasserting) {
+          observedStartTransition = true
+        } else if observedStartTransition && (current == .disconnected || current == .invalid) {
           finish(ViloxError.invalid("IOS_PACKET_OS_START_FAILED"))
         }
       }
       observer = NotificationCenter.default.addObserver(forName: .NEVPNStatusDidChange, object: manager.connection, queue: .main) { _ in inspect() }
+      // startTunnel returns before the first status update. The existing
+      // disconnected status does not settle this start request.
+      do { try begin?() } catch { finish(error); return }
       inspect()
       DispatchQueue.main.asyncAfter(deadline: .now() + budget) { finish(ViloxError.invalid("IOS_PACKET_OS_STATUS_UNRESOLVED")) }
     }
