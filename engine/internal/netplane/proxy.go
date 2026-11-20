@@ -829,6 +829,26 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 	// pipelined bytes reach the selected protocol owner without being consumed.
 	first, e := rw.Reader.Peek(1)
 	if e != nil {
+		// A peer EOF before the first byte leaves no inner request to decode.
+		// No protocol handler or forwarding goroutine has been started.
+		if e == io.EOF && rw.Reader.Buffered() == 0 && tunnelCtx.Err() == nil {
+			if closeErr := raw.Close(); closeErr != nil {
+				c.recordSourceFailure(errors.Join(errors.New("NETWORK_SOURCE_CLOSE_UNCONFIRMED"), closeErr))
+				recordGap("http_tunnel_protocol_read_failed", closeErr)
+				return
+			}
+			if err := n.DB.Append(context.Background(), l.workspaceID, "network.tunnel_closed", c.binding.Info.BindingID, map[string]any{
+				"captureSourceId": tunnelID, "tunnelId": tunnelID,
+				"sessionId": c.binding.Info.SessionID, "bindingId": c.binding.Info.BindingID,
+				"deviceId": l.deviceID, "generation": c.binding.Info.Revision,
+				"captureSourceRetired": true, "producersRetired": true,
+				"reason": "http_connect_peer_eof_before_protocol",
+			}); err != nil {
+				c.recordSourceFailure(err)
+				c.cancelSource()
+			}
+			return
+		}
 		recordGap("http_tunnel_protocol_read_failed", e)
 		return
 	}
