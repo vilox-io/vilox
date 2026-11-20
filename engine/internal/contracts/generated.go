@@ -4998,4 +4998,4 @@ var Methods = map[string]MethodInfo{
 	"device.connection.switchWireless":   {"control.manual", true, true, "required", "devices connection switch-wireless", "", "", "Switch an already prepared Android or Harmony native execution session to an explicitly supplied network carrier while preserving its native identity, ownership, closure obligations and unknown-input fence. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "679c5ba59afdd12a405b645694e5065a59f52d979a4521e3306ceb85b4db5946", "ios": "34f35a486bcd9b7d731bb946a4033d63f710421fc160a591ba0b95a5ede693fc", "harmony": "aa96bb719615ee15da4a72d221c096ba237ee6f964376ba92d5bc48b2af69e7e"}
+var NativeSourceHashes = map[string]string{"android": "679c5ba59afdd12a405b645694e5065a59f52d979a4521e3306ceb85b4db5946", "ios": "3fdc04535f682d6848a09fd86f74daa786b990585e4d55a43a2c5e054938cd7e", "harmony": "aa96bb719615ee15da4a72d221c096ba237ee6f964376ba92d5bc48b2af69e7e"}

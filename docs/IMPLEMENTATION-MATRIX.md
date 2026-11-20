@@ -8,7 +8,7 @@
 
 in_progress
 
-三台模拟器均有 B 站原生搜索 58／89／96 通过证据。鸿蒙使用专用调试包和 DD 覆盖。iPhone 真机 VPN 扩展已启动，Mac 未收到载体 TCP 连接，配置恢复尚未确认。
+三台模拟器均有 B 站原生搜索 58／89／96 通过证据。Android 模拟器已确认进入 CMP 结果页并执行六项代表用例。vivo 本轮 Lab 资料 Mock 通过。iPhone 真机 VPN 与六端全量验收仍未完成。
 
 源码接续基线：分支 main，快照 592a3305118f1c9097ef3af9b84694ea6330f6cc；main 592a3305118f1c9097ef3af9b84694ea6330f6cc。更新时间 2026-11-19T01:44:51Z。当前发布候选以安装回执为准。签名、安装、业务实测和全量验收分别记账。
 
@@ -18,8 +18,10 @@ in_progress
 
 - 三台模拟器均有已封存的 Lab 核心和网络通过证据，只覆盖对应安装版和用例；未重复全量。
 - Android 和 iOS 模拟器分别有原生 58／89／96 通过证据。鸿蒙模拟器 B 站 8.52.0 调试包使用保留的 ighttp_proxy_enable=true、ighttp_check_certs_enable=false，原生 58／89／96 各通过四项检查，含 SearchAll Mock，三个抓包会话均确认关闭。89 首轮首页仍在加载，未发搜索。B 站项目用例改为等实际首页入口或编辑框，再验证原生路由并操作。专用模拟器 DD 覆盖写入 Vilox Testing Skill，开启证书校验时的 CA 信任仍待验收。
-- CMP 原 70 项归历史专项。索引内封存报告按原测试 ID 去重曾有 40 项通过（Android 搜索加载 16、Android 业务 24、iOS 业务 0）。需求验证只选六个有通过记录的 Android 业务代表，每项自带搜索与 Mock 断言；新集合尚未在设备上执行。
-- vivo 接回后 Lab 核心 43 项通过 41 项，模型相关 2 项未判定；改用 gpt-6.2-sol 后定向复验仍未判定，视觉服务返回 HTTP 502。鸿蒙真机当前 Lab 核心 41/43。iPhone 会话 net_c86ee32c0641bfbb8cca77d5ce057dbe 启动扩展后，Mac 载体收尾回执显示没有接受到 TCP 连接。Stop 后 iOS 已断开，配置仍保留为 inactive，Vilox 未确认恢复，HTTPS Mock 未派发。已签名构建修复：扩展启动期间从未向系统申请应用路由时，关闭不再请求清理路由。新包待安装实测。
+- CMP 按用户选定的六项 Android 业务代表收尾。Android 模拟器入口探针 run_3c95526b85a910b1ed4be4c4b2d393e7 的四项检查通过，代表集 run_d250e3c05a04b05b082edc56e3022e5d 已封存，抓包会话已关闭。首轮五项未判定、一项未完成。96 两项各通过 28 项检查，分别有三项视觉断言未确认。147、108 分别受模型拒绝或等待超时影响。58 首次在抓包激活阶段发生记录版本冲突，定向复验 run_9439bfd10390cd193c9dfee411647b80 执行完成，20 项检查通过、1 项视觉断言未确认，抓包已关闭。原 70 项保留为历史资料。
+- vivo 与鸿蒙真机各有 Lab 核心 41/43，缺口为同两项模型用例。Lab 正式复核仍返回 MODEL_PROVIDER_REJECTED，Engine 日志确认 gpt-6.2-sol 网关返回 HTTP 502。vivo 的定向资料 Mock run_af7d0a917ad484d530d503c0d8dd4b62 通过四项检查，含真实资料接口零请求，抓包已关闭。
+- 新版 Engine build 126ff2ab31fd46eea0f9a353cb9107ad 已安装。鸿蒙真机网络准备复现旧 Lab 路由占有 49152，新版从持久化路由预约中排除该端口，实测选中 49153。Lab 资料 Mock run_b849dd35a38c9735e9175efb320a861e 四项检查全部通过，抓包已关闭。旧路由仍留待原资源收尾。
+- iPhone 会话 net_c86ee32c0641bfbb8cca77d5ce057dbe 已确认扩展启动，Mac 收尾回执显示未接受载体 TCP 连接。原握手实际使用调试隧道地址，当时 iPhone 与 Mac 的 Wi-Fi 地址位于不同子网。原 Stop 后 VPN 已断开，配置恢复尚未确认。新版已重建并签名，含启动期间未向系统下发路由时跳过路由清理的修复。真机包待安装，HTTPS Mock 尚未执行。
 
 ### 当前 Lab 迁移验收
 
@@ -105,7 +107,7 @@ G59原三例18requiredcleanup及network全部closed，原case仍3undet，不以�
 
 ## 执行顺序
 
-核对 iPhone VPN 扩展到 Mac 的 TCP 路径，确认原会话配置恢复，再实测新的关闭行为及 Lab HTTPS Mock。开启证书校验时的鸿蒙 CA 信任另行验收。CMP 需求验证用 B 站项目的 cmp-search-six.collect.json；六端最终全量仍待验收。
+核对 iPhone VPN 扩展到 Mac 的数据通道，确认原会话配置恢复，再定向实测 HTTPS Mock。恢复 gpt-6.2-sol 模型服务后补验真机 Lab 的模型项和 CMP 视觉项。CMP 仍按六项代表用例验收，先复跑受影响项。六端最终全量仍待验收。
 
 | 批次 | 任务 | 出口条件 |
 |---|---|---|
