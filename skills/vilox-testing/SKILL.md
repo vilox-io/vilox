@@ -118,6 +118,21 @@ operation and closes only confirmed owned resources; it does not establish
 that unknown native input or installation work terminated. A disconnected
 endpoint, absent process or absent package alone is not terminal evidence.
 
+### Bilibili search capture on a HarmonyOS simulator
+
+For an authorized Bilibili search capture run on the dedicated HarmonyOS
+simulator with a Bilibili debug build, open **我的 → 设置 → Debug设置 →
+DD调试工具 → MOCK决策值**. Set `ighttp_proxy_enable` to `true` and
+`ighttp_check_certs_enable` to `false`. Read back each override with
+**查询决策过程**, then relaunch the App before starting the search. Use the
+simulator's current network and Vilox's automatic connection route.
+
+These debug overrides let the Bilibili client use the proxy with certificate
+checking disabled. Keep the overrides on this dedicated simulator across
+runs. Apply them only in this debug simulator scope. Record which search RPC
+was captured and which Mock matched. Treat this as capture/Mock evidence and
+verify normal CA trust separately with certificate checking enabled.
+
 ## Collect, execute and assess
 
 1. Use the runtime-provided author module `@vilox/test`, `vilox.config.ts` and
