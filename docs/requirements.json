@@ -2885,16 +2885,17 @@
     "branch": "main",
     "head": "592a3305118f1c9097ef3af9b84694ea6330f6cc",
     "main": "592a3305118f1c9097ef3af9b84694ea6330f6cc",
-    "mode": "三台模拟器均有 B 站原生搜索 58／89／96 通过证据。Android 模拟器已确认进入 CMP 结果页并执行六项代表用例。vivo 本轮 Lab 资料 Mock 通过。iPhone 真机 VPN 与六端全量验收仍未完成。",
+    "mode": "三台模拟器均有 B 站原生搜索 58／89／96 通过证据。Android 模拟器的 CMP 58 与两项 96 定向回归通过。vivo 与鸿蒙真机的 Lab 模型用例已补验。iPhone 真机 VPN 与六端全量验收仍未完成。",
     "overall": "in_progress",
-    "next": "核对 iPhone VPN 扩展到 Mac 的数据通道，确认原会话配置恢复，再定向实测 HTTPS Mock。恢复 gpt-6.2-sol 模型服务后补验真机 Lab 的模型项和 CMP 视觉项。CMP 仍按六项代表用例验收，先复跑受影响项。六端最终全量仍待验收。",
+    "next": "处理 iPhone 旧 Agent 的未决退出后，在签名新版上实测 VPN、HTTPS Mock 和配置恢复。CMP 按六项代表用例继续定向补验 147 和两项 108。六端最终全量仍待验收。",
     "scope": [
       "三台模拟器均有已封存的 Lab 核心和网络通过证据，只覆盖对应安装版和用例；未重复全量。",
       "Android 和 iOS 模拟器分别有原生 58／89／96 通过证据。鸿蒙模拟器 B 站 8.52.0 调试包使用保留的 ighttp_proxy_enable=true、ighttp_check_certs_enable=false，原生 58／89／96 各通过四项检查，含 SearchAll Mock，三个抓包会话均确认关闭。89 首轮首页仍在加载，未发搜索。B 站项目用例改为等实际首页入口或编辑框，再验证原生路由并操作。专用模拟器 DD 覆盖写入 Vilox Testing Skill，开启证书校验时的 CA 信任仍待验收。",
       "CMP 按用户选定的六项 Android 业务代表收尾。Android 模拟器入口探针 run_3c95526b85a910b1ed4be4c4b2d393e7 的四项检查通过，代表集 run_d250e3c05a04b05b082edc56e3022e5d 已封存，抓包会话已关闭。首轮五项未判定、一项未完成。96 两项各通过 28 项检查，分别有三项视觉断言未确认。147、108 分别受模型拒绝或等待超时影响。58 首次在抓包激活阶段发生记录版本冲突，定向复验 run_9439bfd10390cd193c9dfee411647b80 执行完成，20 项检查通过、1 项视觉断言未确认，抓包已关闭。原 70 项保留为历史资料。",
-      "vivo 与鸿蒙真机各有 Lab 核心 41/43，缺口为同两项模型用例。Lab 正式复核仍返回 MODEL_PROVIDER_REJECTED，Engine 日志确认 gpt-6.2-sol 网关返回 HTTP 502。vivo 的定向资料 Mock run_af7d0a917ad484d530d503c0d8dd4b62 通过四项检查，含真实资料接口零请求，抓包已关闭。",
+      "Vilox 请求中的裸模型名 gpt-6.2-sol 由 Magpie 路由到 Bilibili，上游 llmapi.bilibili.co 解析失败时返回 HTTP 502。同时间段 Codex 走 RainingDog，使用另一条上游路由。Vilox 裸模型名保留，服务随后恢复。vivo run_acf0b152c72ed28559ad0f33e3b40750 和鸿蒙 run_51a1b4d3d2733c1a00997590ddb2c9ea 各补验两项 Lab 模型用例、16 项检查全部通过。两次补验分别与之前的 41/43 对应。vivo 的定向资料 Mock run_af7d0a917ad484d530d503c0d8dd4b62 通过四项检查，含真实资料接口零请求，抓包已关闭。",
+      "CMP 96 两条的六个原截图视觉断言均经正式 model.review 补审通过，原封存报告保持未判定。复跑 run_cbb78ec6134aef9d6390da81bf65ed2d 中，96 一阶段捕获窗口不完整；147 的返回动作等待 467 秒，取消时确认没有发出触摸，抓包已关闭。随后定向 run_aa658e37e2512bce8cd5d18bc7a6d1d0 的两项 96 均完整通过，抓包已关闭。CMP 58 将卡型交给已有的精确响应和夹具断言，以截图核对实际按钮与布局，定向 run_b837a31d8db7e1326d0bb08055af6992 获得 21/21 检查通过及已关闭的抓包回执。",
       "新版 Engine build 126ff2ab31fd46eea0f9a353cb9107ad 已安装。鸿蒙真机网络准备复现旧 Lab 路由占有 49152，新版从持久化路由预约中排除该端口，实测选中 49153。Lab 资料 Mock run_b849dd35a38c9735e9175efb320a861e 四项检查全部通过，抓包已关闭。旧路由仍留待原资源收尾。",
-      "iPhone 会话 net_c86ee32c0641bfbb8cca77d5ce057dbe 已确认扩展启动，Mac 收尾回执显示未接受载体 TCP 连接。原握手实际使用调试隧道地址，当时 iPhone 与 Mac 的 Wi-Fi 地址位于不同子网。原 Stop 后 VPN 已断开，配置恢复尚未确认。新版已重建并签名，含启动期间未向系统下发路由时跳过路由清理的修复。真机包待安装，HTTPS Mock 尚未执行。"
+      "iPhone 会话 net_c86ee32c0641bfbb8cca77d5ce057dbe 已确认扩展启动，Mac 收尾回执显示未接受载体 TCP 连接。原握手实际使用调试隧道地址，当时 iPhone 与 Mac 的 Wi-Fi 地址位于不同子网。已安装 Engine build 06d460ba793e4313b0b56521822b4cb8，以实际 Agent 控制身份设置设备保护，随后正式发出并验证旧源的保护操作。旧 Agent 仍报告 packetPumpState=unknown，终结和配置还原未通过，原会话仍保留。已签名新版 iPhone 包待安装，HTTPS Mock 尚未执行。"
     ],
     "historicalMatrix": [
       {
