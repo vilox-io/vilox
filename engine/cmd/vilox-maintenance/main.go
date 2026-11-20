@@ -93,7 +93,7 @@ func run() error {
 	applyPath := flag.String("apply", "", "existing reviewed plan path; execute exact plan")
 	receipt := flag.String("receipt", "", "new result receipt path, required for apply")
 	discardSource := flag.Bool("discard-network-binding-source", false, "discard exactly one reviewed invalid source association; preserve all other state")
-	resetIOSAgent := flag.Bool("reset-ios-agent-admission", false, "revoke one reviewed packet-capture admission after recorded Agent/Runner uninstalls; preserve all closure obligations")
+	resetIOSAgent := flag.Bool("reset-ios-agent-admission", false, "release one iPhone's capture and Agent control admission after recorded Agent/Runner uninstalls")
 	resetDevice := flag.String("device", "", "exact iOS Agent admission owner device ID")
 	resetAgentOperation := flag.String("agent-uninstall-operation", "", "exact settled Agent uninstall operation ID")
 	resetRunnerOperation := flag.String("runner-uninstall-operation", "", "exact settled Runner uninstall operation ID")

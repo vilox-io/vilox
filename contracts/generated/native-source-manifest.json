@@ -245,7 +245,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "3fdc04535f682d6848a09fd86f74daa786b990585e4d55a43a2c5e054938cd7e",
+    "sourceHash": "b2bbf2307096f1c115c17500d96f36476c9f62d050482938bfa0a1abe03aec0b",
     "files": [
       {
         "path": "device/ios/AgentApp/Agent.entitlements",
@@ -297,7 +297,7 @@
       },
       {
         "path": "device/ios/PacketTunnel/PacketTunnelProvider.swift",
-        "sha256": "d3c1d733555bd5d90920b3c94ce5561d55b48336ae78608f447ef8fdf172aacb"
+        "sha256": "5ab30f184d00315fb926c4cee8f5957553e30db976d330cc261edde993cd8bb4"
       },
       {
         "path": "device/ios/Runner/AppGroup.entitlements",
