@@ -8,7 +8,7 @@
 
 in_progress
 
-已取得 Android、iOS 模拟器的 B 站原生搜索 58／89／96 通过证据。鸿蒙模拟器的 B 站 RPC 仍待内测包信任测试 CA；iPhone 真机 VPN 已获系统授权，运行及收尾待重新接入。
+Android、iOS 模拟器已有 B 站原生搜索 58／89／96 通过证据；鸿蒙模拟器使用调试包 DD 覆盖后通过原生 96。iPhone 真机 VPN 已获系统授权，原启动失败会话已关闭并核实配置恢复。
 
 源码接续基线：分支 main，快照 592a3305118f1c9097ef3af9b84694ea6330f6cc；main 592a3305118f1c9097ef3af9b84694ea6330f6cc。更新时间 2026-11-19T01:44:51Z。当前发布候选以安装回执为准。签名、安装、业务实测和全量验收分别记账。
 
@@ -17,8 +17,9 @@ in_progress
 ### 当前边界
 
 - 三台模拟器均有已封存的 Lab 核心和网络通过证据，只覆盖对应安装版和用例；未重复全量。
-- Android 和 iOS 模拟器分别有原生 58／89／96 通过证据。鸿蒙模拟器已提交原生搜索，RPC 客户端拒绝抓包 CA，未解出 SearchAll；不计业务通过。
-- 本机当前只有三台模拟器可用。vivo 和鸿蒙真机的已验样本保留各自范围，iPhone 真机只确认准备和系统 VPN 授权，没有通过 VPN、HTTPS Mock 或复原验收。
+- Android 和 iOS 模拟器分别有原生 58／89／96 通过证据。鸿蒙模拟器 B 站 8.52.0 调试包使用当前网络，在 ighttp_proxy_enable=true、ighttp_check_certs_enable=false 时，原生 96 的四项检查全部通过，包含 SearchAll Mock；会话已关闭。按用户要求在专用模拟器保留这两项本地覆盖，并在 Vilox Testing Skill 记录操作方法。正常 CA 信任仍待验收。
+- CMP 原 70 项归历史专项。索引内封存报告按原测试 ID 去重曾有 40 项通过（Android 搜索加载 16、Android 业务 24、iOS 业务 0）。需求验证只选六个有通过记录的 Android 业务代表，每项自带搜索与 Mock 断言；新集合尚未在设备上执行。
+- vivo 接回后 Lab 核心 43 项通过 41 项，模型相关 2 项未判定；改用 gpt-6.2-sol 后定向复验仍未判定，视觉服务返回 HTTP 502。鸿蒙真机当前 Lab 核心 41/43；iPhone 真机已签名、可接入执行器，VPN 连通和 HTTPS Mock 待验收。
 
 ### 当前 Lab 迁移验收
 
@@ -104,7 +105,7 @@ G59原三例18requiredcleanup及network全部closed，原case仍3undet，不以�
 
 ## 执行顺序
 
-iPhone 接回后正式关闭原 VPN 会话，再定向跑 HTTPS Mock 并核对配置恢复。鸿蒙模拟器拿到明确加载指定公开测试 CA 的签名内测包后，只先验原生搜索 96。CMP 专项按 A/B 安排另验；六端最终全量仍未完成。
+iPhone 用修正 VPN 启动状态判断的交付定向跑 HTTPS Mock，并核对配置恢复。鸿蒙模拟器继续用已验证的 DD 调试设置跑其余原生代表用例；开启证书校验时的 CA 信任另行验收。CMP 需求验证用 B 站项目的 cmp-search-six.collect.json；六端最终全量仍待验收。
 
 | 批次 | 任务 | 出口条件 |
 |---|---|---|
