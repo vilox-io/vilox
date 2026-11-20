@@ -17365,7 +17365,7 @@
     "physicalLabFinal66": {
       "casesPerTarget": 66,
       "harmony": {
-        "state": "66_cases_passed_original_network_session_unresolved",
+        "state": "66_cases_passed_network_sessions_closed",
         "runId": "run_afc2dc692fd6615ceda7d4ecbba48361",
         "passed": 30,
         "undetermined": 1,
@@ -17381,10 +17381,12 @@
         "followupReport": ".checks/physical-final-20261119/final-lab-harmony-boot47-remaining36-report.json",
         "followupPassed": 36,
         "totalPassed": 66,
-        "followupNetworkClose": ".checks/physical-final-20261119/final-lab-harmony-boot47-remaining36-rpc-8.json"
+        "followupNetworkClose": ".checks/physical-final-20261119/final-lab-harmony-boot47-remaining36-rpc-8.json",
+        "disconnectRunFinalized": ".checks/physical-final-20261119/harmony-original-finalize-after-runtime-update.json",
+        "disconnectNetworkClosed": ".checks/physical-final-20261119/harmony-original-finalize-after-runtime-update-readback.json"
       },
       "iphone": {
-        "state": "system_vpn_list_empty_vilox_cleanup_pending",
+        "state": "core55_sealed_54_passed_vpn_cleanup_pending",
         "systemVPNObservation": ".checks/physical-final-20261119/final-iphone-vpn-settings-observation.json",
         "systemVPNTree": ".checks/physical-final-20261119/final-iphone-vpn-settings-tree.json",
         "settingsControlClose": ".checks/physical-final-20261119/final-iphone-vpn-settings-hold-close.json",
@@ -17396,6 +17398,18 @@
         "labLaunchAndObservation": ".checks/physical-final-20261119/final-iphone-reinstalled-lab-launch-observation.json",
         "originalClose": ".checks/physical-final-20261119/final-iphone-original-close-after-empty-system-vpn.error.json",
         "core55Admission": ".checks/physical-final-20261119/final-lab-iphone-core55-after-uninstall.json",
+        "core55RunId": "run_b2ee354db4824f21b8d9ef45e48dad5b",
+        "core55RuntimeBuildId": "7fedbdc2f22f48db98a354debd91f6e1",
+        "core55RunReceipt": ".checks/physical-final-20261119/iphone-lab-core55-admission-repaired.json",
+        "core55Report": ".checks/physical-final-20261119/iphone-lab-core55-admission-repaired-report.json",
+        "core55Review": ".checks/physical-final-20261119/iphone-lab-core55-admission-repaired-review.json",
+        "core55Passed": 54,
+        "core55Undetermined": 1,
+        "core55LongListTimeout": ".checks/physical-final-20261119/iphone-lab-core55-long-list.json",
+        "wirelessDiscovery": ".checks/physical-final-20261119/iphone-core55-parallel-wireless-discovery.json",
+        "providerRetirementBuild": ".checks/physical-final-20261119/iphone-provider-retirement-build.log",
+        "providerRetirementSignedBuild": ".checks/physical-final-20261119/iphone-provider-retirement-signed-build.log",
+        "recoveryRepair": "已更新 Engine 和 CLI，保留已装 Studio。iPhone 旧 Agent 抓包准备仅拦抓包接入，UI 接入仍检查活动占用和未结算输入。同机实跑 55 条并封存报告，54 通过，滚到第 999 行在原 200 秒输入期限内未完成。两条夹具路由均已关闭。PacketTunnel 将收发停止和 iOS 路由清理的结果分开处理，iphoneos 构建、签名通过，尚未安装复验。旧会话记录仍未释放，11 条抓包用例尚未运行。无线发现仅确认本次 USB 连接，无线执行未验。",
         "basis": "通过 Apple CoreDevice 卸载旧 Agent，经 Vilox 读回 App 不存在，再正式安装签名新版。新 Runner 已建立 USB 执行会话，并通过 Vilox 启动 Lab、读取前台界面与截图、关闭手动占用。旧控制准备 prepare_36c08d2533af20ca47637df9b1e6c855 仍有两项关键资源，55 条免抓包用例的启动在派发前被拒，两条新夹具路由均关闭。本次通过通用 App 工作区读到系统 VPN 页面，列表仅显示添加 VPN 配置，手动占用已关闭。原会话仍缺可被正式关闭入口接受的证明，较早的一条 VPN 会话也因原控制源身份已变化无法关闭。"
       }
     },
