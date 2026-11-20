@@ -87,6 +87,17 @@ func (n *Netplane) reservePacketCaptureCarrier(ctx context.Context, s Session, b
 			reserved[old.PlatformIdentityRef+":"+old.DeviceAddress] = true
 		}
 	}
+	if route.Kind == "reverse" {
+		// Planned or unresolved routes still own their device port even when
+		// the platform's current TCP inventory does not show a socket there.
+		addresses, err := n.DB.ReservedDeviceReverseAddresses(ctx, d.PlatformIdentityRef)
+		if err != nil {
+			return contracts.NetworkCaptureCarrier{}, err
+		}
+		for _, address := range addresses {
+			reserved[d.PlatformIdentityRef+":"+address] = true
+		}
+	}
 	var ln net.Listener
 	address := ""
 	if security != nil {
