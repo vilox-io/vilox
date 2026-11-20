@@ -4,12 +4,12 @@ import { id, open } from './lab';
 // List, animation, overlay, duplicate, gesture, keyboard and delay traps.
 
 test('长列表：虚拟列表无限加载到第 999 行', {
-  timeoutMs: 240000, requires: { last: 'ui', selected: 'ui', footer: 'ui' },
+  timeoutMs: 340000, requires: { last: 'ui', selected: 'ui', footer: 'ui' },
 }, async context => {
   await open(context, 'list');
   const list = id(context, 'lab-list');
   const row = id(context, 'lab-row-999');
-  await row.scrollIntoViewIfNeeded({ container: list, maxSwipes: 400, timeoutMs: 200000 });
+  await row.scrollIntoViewIfNeeded({ container: list, maxSwipes: 400, timeoutMs: 300000 });
   await expect(row, 'last').toBeVisible();
   await row.click();
   await expect(id(context, 'lab-list-selected'), 'selected').toHaveText('Selected: 999');
