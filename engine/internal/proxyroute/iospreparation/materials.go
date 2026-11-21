@@ -64,15 +64,16 @@ func MaterialsForRecord(r Record) (out Materials, err error) {
 
 // CertificateProfile publishes the public CA without configuring VPN or trust.
 func CertificateProfile(der []byte) ([]byte, error) {
-	// Certificate identity follows the stable host CA, not a preparation window.
-	certID := "dev.vilox.capture.ca." + hashBytes(der)
-	profileID := certID + ".profile"
+	// A product has one stable CA profile identity. Replacing the certificate
+	// updates that profile instead of leaving another Vilox CA installed.
+	profileID := "dev.vilox.ca"
+	certID := profileID + ".certificate"
 	content := map[string]any{
 		"PayloadType": "Configuration", "PayloadVersion": 1, "PayloadIdentifier": profileID,
-		"PayloadUUID": profileUUID(profileID), "PayloadDisplayName": "Vilox Capture CA",
-		"PayloadDescription":       fmt.Sprintf("Public root certificate for Vilox network capture. CA SHA256 %s. Installation and full trust require separate user action.", hashBytes(der)),
+		"PayloadUUID": profileUUID(profileID), "PayloadDisplayName": "Vilox CA",
+		"PayloadDescription":       fmt.Sprintf("Vilox HTTPS testing root certificate. CA SHA256 %s. Installation and full trust require separate user action.", hashBytes(der)),
 		"PayloadRemovalDisallowed": false,
-		"PayloadContent":           []any{map[string]any{"PayloadType": "com.apple.security.root", "PayloadVersion": 1, "PayloadIdentifier": certID, "PayloadUUID": profileUUID(certID), "PayloadDisplayName": "Vilox host capture CA", "PayloadCertificateFileName": "vilox-capture-ca.cer", "PayloadContent": der}},
+		"PayloadContent":           []any{map[string]any{"PayloadType": "com.apple.security.root", "PayloadVersion": 1, "PayloadIdentifier": certID, "PayloadUUID": profileUUID(certID), "PayloadDisplayName": "Vilox CA", "PayloadCertificateFileName": "vilox-ca.cer", "PayloadContent": der}},
 	}
 	return plist.Marshal(content, plist.XMLFormat)
 }
