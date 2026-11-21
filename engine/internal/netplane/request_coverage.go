@@ -1447,10 +1447,6 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 					return result, err
 				}
 				if hostSource {
-					if terminal == nil {
-						markGap("host_capture_terminal_missing")
-						return result, nil
-					}
 					valid, requestRefs, err := n.verifyHostCaptureCancelledRequestDomain(ctx, workspace, receipt, plan)
 					if err != nil {
 						return result, err
@@ -1459,7 +1455,12 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 						markGap("host_capture_canceled_domain")
 						return result, nil
 					}
-					for _, ref := range append(append(requestRefs, hostCaptureTCPTerminalEvidenceRefs(terminal)...), hostRecords[source.NativeConnectionID].EvidenceRefs...) {
+					refsToAdd := append([]string{}, requestRefs...)
+					if terminal != nil {
+						refsToAdd = append(refsToAdd, hostCaptureTCPTerminalEvidenceRefs(terminal)...)
+					}
+					refsToAdd = append(refsToAdd, hostRecords[source.NativeConnectionID].EvidenceRefs...)
+					for _, ref := range refsToAdd {
 						refs[ref] = true
 					}
 					continue
