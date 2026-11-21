@@ -51,7 +51,7 @@ func TestFixtureCertificatesScopeAndFreshMaterial(t *testing.T) {
 	if _, err := leaf.Verify(x509.VerifyOptions{Roots: x509.NewCertPool(), DNSName: "127.0.0.1"}); err == nil {
 		t.Fatal("untrusted fixture accepted")
 	}
-	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: "127.0.0.1", CurrentTime: time.Now().Add(24 * time.Hour)}); err == nil {
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: "127.0.0.1", CurrentTime: time.Now().Add(366 * 24 * time.Hour)}); err == nil {
 		t.Fatal("expired fixture accepted")
 	}
 	if _, err := fixtureCertificates(directory, "new-instance", []string{"127.0.0.1"}, "50100", "50101"); err == nil {

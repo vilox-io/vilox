@@ -200,12 +200,23 @@ func confirmControl(current *contracts.Device, observed contracts.Device, at, ba
 }
 
 func RequireControl(d contracts.Device) error {
-	if d.Control.Status != "connected" || d.SessionID == "" || d.Control.SessionID != d.SessionID {
-		return &Error{Code: "DEVICE_CONTROL_UNAVAILABLE", NotAdmitted: true, Settlement: "not_sent"}
+	if err := requireConnectedControl(d); err != nil {
+		return err
 	}
 	checked, err := time.Parse(time.RFC3339Nano, d.Control.CheckedAt)
 	if err != nil || time.Since(checked) > controlFactLifetime || time.Until(checked) > time.Second {
 		return &Error{Code: "DEVICE_CONTROL_UNCONFIRMED", NotAdmitted: true, Settlement: "not_sent"}
+	}
+	return nil
+}
+
+// A native read is itself a positive response on the pinned executor session.
+// It may run while the timestamped control fact is stale, then refresh that
+// fact from the response. The connection and executor status must still be
+// explicit; only freshness is deferred to the actual read.
+func requireConnectedControl(d contracts.Device) error {
+	if d.Control.Status != "connected" || d.SessionID == "" || d.Control.SessionID != d.SessionID {
+		return &Error{Code: "DEVICE_CONTROL_UNAVAILABLE", NotAdmitted: true, Settlement: "not_sent"}
 	}
 	return nil
 }

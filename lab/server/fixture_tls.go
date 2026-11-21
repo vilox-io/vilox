@@ -229,7 +229,7 @@ func validateLabCertificate(issued labCertificateResponse, publicKey *ecdsa.Publ
 		return nil, nil, nil, errors.New("LAB_CERTIFICATE_SCOPE_INVALID")
 	}
 	notAfter, err := time.Parse(time.RFC3339, issued.NotAfter)
-	if err != nil || !notAfter.Equal(leaf.NotAfter) || !notAfter.After(time.Now()) || notAfter.Sub(time.Now()) > 12*time.Hour+time.Minute {
+	if err != nil || !notAfter.Equal(leaf.NotAfter) || !notAfter.After(time.Now()) || notAfter.Sub(time.Now()) > 365*24*time.Hour+time.Minute {
 		return nil, nil, nil, errors.New("LAB_CERTIFICATE_VALIDITY_INVALID")
 	}
 	roots := x509.NewCertPool()

@@ -32529,7 +32529,7 @@
       "cli": "",
       "mcp": "",
       "mcpPolicy": "",
-      "description": "Issue a short-lived Lab leaf from the one Vilox CA for exact addresses currently assigned to local interfaces. Available only through the kernel-verified private operator socket; the CA private key is never exported.",
+      "description": "Issue a one-year Lab leaf from the one Vilox CA for exact addresses currently assigned to local interfaces. Available only through the kernel-verified private operator socket; the CA private key is never exported.",
       "result": {
         "$ref": "#/$defs/NetworkLabCertificate"
       }

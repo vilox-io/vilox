@@ -116,7 +116,21 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 				if membershipErr != nil {
 					return nil, membershipErr
 				}
-				pending = pending || !membershipKnown
+				if !membershipKnown {
+					// Unknown membership is a coverage gap only for traffic
+					// that can still satisfy the frozen matcher. A durable
+					// method/URL/query/header nonmatch makes the flow irrelevant
+					// to this recording even when its byte-cut membership is not
+					// provable.
+					nonmatch, evaluateErr := n.evaluateRequest(read, workspace, flow, original, nil, false)
+					if evaluateErr != nil {
+						return nil, evaluateErr
+					}
+					if nonmatch.metadataNonmatch {
+						continue
+					}
+					pending = true
+				}
 				if !includedMember {
 					continue
 				}

@@ -51,7 +51,7 @@ func (a *Authority) nativeScope(ctx context.Context, workspace, hold, attempt st
 	if _, err = a.inputPolicy(ctx, workspace, attempt, h); err != nil {
 		return nil, err
 	}
-	if _, err = a.ConfirmControl(ctx, observed); err != nil {
+	if err = requireConnectedControl(observed); err != nil {
 		return nil, err
 	}
 	lane := a.lane(h.DeviceID)
@@ -76,7 +76,7 @@ func (a *Authority) nativeScope(ctx context.Context, workspace, hold, attempt st
 	if d.Fenced {
 		return nil, &Error{Code: "INPUT_FENCED", NotAdmitted: true}
 	}
-	if err = RequireControl(d); err != nil {
+	if err = requireConnectedControl(d); err != nil {
 		return nil, err
 	}
 	if _, err = a.inputPolicy(ctx, workspace, attempt, h); err != nil {
@@ -161,8 +161,10 @@ func (s *nativeScope) candidateStateLocked(ctx context.Context, received time.Ti
 				return state, err
 			}
 		}
-	}
-	if err = RequireControl(current); err != nil {
+		if err = RequireControl(current); err != nil {
+			return state, err
+		}
+	} else if err = requireConnectedControl(current); err != nil {
 		return state, err
 	}
 	return state, nil
