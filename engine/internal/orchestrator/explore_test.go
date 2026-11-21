@@ -75,7 +75,11 @@ func TestExplorationUsesBoundAttemptAndOnlyReturnsLifecycleSuccess(t *testing.T)
 	}
 
 	o.SetModel(g)
-	run, err := o.Explore(ctx, "w", []string{"fake-device"}, contracts.GoalSpec{Goal: "tap fixture then finish"}, nil)
+	preparation, err := o.PrepareExploration(ctx, "w", []string{"fake-device"}, contracts.ExplorationSpec{Goal: "tap fixture then finish"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := o.Explore(ctx, "w", preparation.DefinitionHash, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

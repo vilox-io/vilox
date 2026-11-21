@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/devicehostroute"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/vpntunnel"
 )
@@ -158,17 +157,8 @@ func (n *Netplane) upstreamRouteTLS(c *boundConn, endpoint string) (*tls.Config,
 	if n.HostRoutes == nil || c.sourceGrant.CaptureScope == "" {
 		return nil, nil
 	}
-	routes, err := n.HostRoutes.List(c.sourceContext, c.sourceGrant.WorkspaceID)
-	if err != nil {
-		return nil, err
-	}
-	for _, route := range routes {
-		if route.State == "ready" && route.Kind == "direct" && route.DeviceID == c.sourceGrant.DeviceID &&
-			route.DeviceAddress == endpoint && route.UpstreamTls.CaDer != "" {
-			return devicehostroute.UpstreamTLSConfig(route.HostOrigin, &route.UpstreamTls)
-		}
-	}
-	return nil, nil
+	config, _, err := n.HostRoutes.UpstreamTLSConfigFor(c.sourceContext, c.sourceGrant.WorkspaceID, c.sourceGrant.DeviceID, endpoint)
+	return config, err
 }
 
 func (t *transparentIngress) facts(authority string) *contracts.NativeStreamTransportFacts {

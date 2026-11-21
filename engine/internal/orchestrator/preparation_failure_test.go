@@ -82,7 +82,8 @@ func TestPreparationFailureRetainsActualStageAndCauseWithoutAuthorOrInput(t *tes
 			if selected == "original" {
 				selected = session.SessionID
 			}
-			attempt := o.runAttempt(ctx, run, definition, networkScopeTest(scenario.scope), device, hold, attemptNetwork{sessionID: selected}, 0, "", "")
+			run, assignment := resetRunCellForTest(t, o, run, device.DeviceID, "preparation-"+scenario.name)
+			attempt := runAttemptForTest(t, o, ctx, run, definition, networkScopeTest(scenario.scope), device, hold, attemptNetwork{sessionID: selected}, 0, "", "", assignment)
 			if attempt.Lifecycle != "prepare_failed" || attempt.SealedAt == "" || len(attempt.AuthorFailures) != 0 || len(attempt.Inputs) != 0 || len(attempt.EvidenceRefs) != 1 || !attempt.EvidenceComplete {
 				t.Fatal("preparation failed without its durable original evidence", attempt)
 			}

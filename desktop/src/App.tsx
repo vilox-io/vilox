@@ -21,6 +21,7 @@ import { openReportArchive, closeReportArchive, type ReportArchiveSource } from 
 import { PAGES, MAIN_PAGES, CONTEXT_PAGES, routeTarget } from "./navigation";
 import { STUDIO_COLLECTIONS, type StudioCollection } from "./snapshot-refresh";
 import { StudioContext, useStudioController } from "./StudioContext";
+import { deviceRecoveryPlan } from "./device-state";
 export { openCurrentReport } from "./studio-state";
 
 export function App() {
@@ -172,7 +173,27 @@ export function App() {
   useEffect(() => {
     if (page !== "runs" && archiveOwner.current) closeImportedReport();
   }, [page]);
-  const problem = devices.filter((d) => d.fenced);
+  const problem = devices.filter(device => deviceRecoveryPlan(
+    device,
+    preparations.find(item => item.preparationId === device.preparationId),
+    manualHolds.find(item => item.holdId === device.holdId),
+  ).blockers.length > 0);
+  const attentionDevice = attention?.device;
+  const attentionRecovery = attentionDevice
+    ? deviceRecoveryPlan(
+        attentionDevice,
+        preparations.find(item => item.preparationId === attentionDevice.preparationId),
+        manualHolds.find(item => item.holdId === attentionDevice.holdId),
+        attention?.unknownInput,
+      )
+    : undefined;
+  function openAttentionDevice() {
+    if (!attentionDevice) return;
+    const deviceId = attentionDevice.deviceId;
+    setAttention(null);
+    studio.setSelectedDeviceId(deviceId);
+    setPage("devices");
+  }
   return (
     <StudioContext.Provider value={studio}><div className="app">
       <aside className="sidebar">
@@ -249,7 +270,7 @@ export function App() {
             <button
               className={problem.length ? "attention-button" : "subtle"}
               disabled={!!archive || !problem.length}
-              onClick={() => setAttention(problem[0])}
+              onClick={() => setAttention({ device: problem[0], unknownInput: false })}
             >
               ! 需要处理 {problem.length}
             </button>
@@ -552,24 +573,46 @@ export function App() {
           </>)}
         </Modal>
       )}
-      {attention && (
+      {attentionDevice && (
         <Modal
-          title={attention.alias ?? attention.model ?? "设备需要处理"}
+          title={attentionDevice.alias ?? attentionDevice.model ?? "设备需要处理"}
           close={() => setAttention(null)}
         >
-          <p>先核对原操作与连接，再决定是否重置执行会话。重置只替换手机上的执行会话，不重启手机，历史输入不会重放。</p>
-          <InputRecovery key={workspace + ":" + attention.deviceId} device={attention} />
-          <button disabled={!online} onClick={() => void perform(
-            () => call("device.resetExecution", workspace, { deviceId: attention.deviceId, holdId: attention.holdId }),
-            "执行会话重置请求已完成，请核对更新后的连接与占用状态。",
-          )}>重置执行会话</button>
+          <p>这里保留设备、原操作、接入与连接事实。恢复动作按当前阻断原因提供；未知操作不会被自动重试。</p>
+          {attentionRecovery?.blockers.map(blocker => (
+            <p key={blocker.code} role="status">{blocker.detail}</p>
+          ))}
+          {attentionDevice.activeInputId && <InputRecovery key={workspace + ":" + attentionDevice.deviceId} device={attentionDevice} />}
+          <div className="actions">
+            {attentionRecovery?.canResetExecution && (
+              <button disabled={!online} onClick={() => void perform(
+                () => call("device.resetExecution", workspace, { deviceId: attentionDevice.deviceId, holdId: attentionDevice.holdId }),
+                "执行会话重置请求已完成，请核对更新后的连接与占用状态。",
+              )}>重置执行会话</button>
+            )}
+            {attentionRecovery?.actions
+              .filter(action => action.kind === "review_preparation" || action.kind === "review_device")
+              .map(action => (
+                <button key={action.kind} type="button" onClick={openAttentionDevice}>
+                  {action.label}
+                </button>
+              ))}
+          </div>
+          {attentionRecovery?.actions
+            .filter(action => action.kind === "review_preparation" || action.kind === "review_device")
+            .map(action => <p key={action.kind + ":detail"} className="muted">{action.detail}</p>)}
+          {!attentionRecovery?.actions.length && (
+            <p className="muted">当前没有可由本弹窗安全执行的动作；请保留以上原因并按设备原记录继续核对。</p>
+          )}
           <details>
             <summary>诊断详情</summary>
             <pre>
               {json({
-                deviceId: attention.deviceId,
-                sessionId: attention.sessionId,
-                control: attention.control,
+                deviceId: attentionDevice.deviceId,
+                sessionId: attentionDevice.sessionId,
+                control: attentionDevice.control,
+                blockers: attentionRecovery?.blockers,
+                actions: attentionRecovery?.actions,
               })}
             </pre>
           </details>

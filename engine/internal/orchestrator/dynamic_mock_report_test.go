@@ -38,7 +38,7 @@ func TestDynamicMockReportAndArchivePreserveActualEffectiveHistory(t *testing.T)
 	defer network.Close()
 	o := &Orchestrator{Store: db, Evidence: ev, Net: network}
 	attachManagedNetworkDevice(t, o, "device")
-	run := contracts.Run{RunID: "run", WorkspaceID: "w", DefinitionHash: "definition", Kind: "exploration", DeviceIDs: []string{"device"}, Lifecycle: "running"}
+	run := contracts.Run{RunID: "run", WorkspaceID: "w", DefinitionHash: "definition", Kind: "exploration", DeviceIDs: []string{"device"}, Lifecycle: "running", Assignments: []contracts.RunCellAssignment{{CellID: "dynamic-mock-cell", DeviceID: "device", State: "pending", AttemptIDs: []string{}}}}
 	if err := db.Batch(ctx, []store.Doc{{Kind: "run", ID: run.RunID, Workspace: "w", Value: run}, {Kind: "run_native_scope", ID: run.RunID, Workspace: "w", Value: emptyNativeScope(run)}}, "fixture", run.RunID, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestDynamicMockReportAndArchivePreserveActualEffectiveHistory(t *testing.T)
 		t.Fatal(err)
 	}
 	network.Routes = proxyroute.New(db, map[string]proxyroute.Adapter{"android": &managedRouteProbe{}}, "fixture", network.ClaimProxyRoute, network.VerifyProxyListener)
-	session, err := network.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: hold.DeviceID, PrincipalID: "managed-principal", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []netplane.Rule{}})
+	session, err := network.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: hold.DeviceID, Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: "managed-principal"}, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []netplane.Rule{}})
 	if err != nil {
 		t.Fatal(err)
 	}

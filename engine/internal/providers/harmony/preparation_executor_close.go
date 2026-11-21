@@ -25,6 +25,12 @@ func (p *Provider) closeOwnedNativeProcessOn(ctx context.Context, r contracts.Pr
 	var disposed string
 	var err error
 	backend := providers.BindingString(r, "harmonyUiTestBackend")
+	if backend == "extension" {
+		proof, err := p.closeRestartRequiredExtension(ctx, r, carrier)
+		if !errors.Is(err, errExtensionOSCloseNotRequired) {
+			return proof, err
+		}
+	}
 	select {
 	case <-p.Registry.Processes.ExitSignal(providers.ProcessKey(r)):
 		switch backend {
@@ -84,8 +90,7 @@ func (p *Provider) observeExitedExtensionRunner(ctx context.Context, r contracts
 	}
 	// Match the quoted HDC launcher argument. The preparation ID alone is also
 	// present in the operator's agent stop command while this check runs.
-	marker := word("-s") + " " + word(extensionRunnerPreparationKey) + " " + word(r.PreparationID)
-	if _, err := observeHostCommandsAbsent(ctx, marker); err != nil {
+	if _, err := observeHostCommandsAbsent(ctx, extensionLauncherMarker(r)); err != nil {
 		return err
 	}
 	installed, _, err := p.replacementInstalledIdentity(ctx, carrier)
@@ -100,4 +105,8 @@ func (p *Provider) observeExitedExtensionRunner(ctx context.Context, r contracts
 		return errors.New("HARMONY_OWNED_RUNNER_PROCESS_STILL_PRESENT")
 	}
 	return nil
+}
+
+func extensionLauncherMarker(r contracts.PreparationRecord) string {
+	return word("-s") + " " + word(extensionRunnerPreparationKey) + " " + word(r.PreparationID)
 }

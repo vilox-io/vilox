@@ -16,7 +16,7 @@ test.beforeEach(async context => {
   await context.testInfo.attach('generated-case-origin', {
     contentType: 'application/json', body: JSON.stringify({"originalCaseId":"case_1d156403763bc83105120878d3080300","originalRevision":3,"originalSourceSha256":"39cc1544405793a142c6d58b373a10c38fa813a5d3f98a76e82aae2324ed4a19","catalogSha256":"90d1e9fb20dd3025313e511c2eb7f25d3f71f64eff0d5a9e85c26608bb88d786"}) });
   accountCreated = false;
-  runId = await open(context, 'home', { renderDelay: 'off', network: true });
+  runId = await open(context, 'home', { renderDelay: 'off' });
   await createAccount(context, runId, { username: 'r38-user', password: 'vilox123', displayName: '探索用户', tier: 'basic' });
   accountCreated = true;
   productsMock = await context.net.mock([{"action":"mock","body":"{\"products\":[{\"id\":\"p03\",\"name\":\"R38 Product 3\",\"priceCents\":1190}]}","headers":{"Content-Type":["application/json"]},"id":"r38-products","method":"GET","path":"/api/products","status":200,"host":requestHost(context)}]);

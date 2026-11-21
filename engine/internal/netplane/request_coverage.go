@@ -46,6 +46,7 @@ type tcpHostReceipt struct {
 	WireReadErrors               int64                      `json:"wireReadErrors"`
 	HTTP1ReadInterruptWireErrors int64                      `json:"http1ReadInterruptWireErrors"`
 	TLSHandshakeComplete         bool                       `json:"tlsHandshakeComplete"`
+	TLSHandshakeError            string                     `json:"tlsHandshakeError,omitempty"`
 	TLSRecordBoundaries          bool                       `json:"tlsRecordBoundaries"`
 	HTTPRetirement               json.RawMessage            `json:"httpRetirement,omitempty"`
 	DecodedRequests              int64                      `json:"decodedRequests"`
@@ -69,6 +70,7 @@ func (t *transparentIngress) publishTCPHostReceipt(terminal string, cancelled bo
 	t.mu.Lock()
 	receipt.WireReadErrors = int64(len(t.wireReadErrors))
 	receipt.TLSHandshakeComplete, receipt.TLSRecordBoundaries = t.tlsHandshakeComplete, t.tlsRecordBoundaries
+	receipt.TLSHandshakeError = t.tlsHandshakeError
 	var err error
 	if t.httpRetirement != nil {
 		for _, readErr := range t.wireReadErrors {
@@ -381,6 +383,20 @@ func (r *tcpHostReceipt) nativeClientPrefixDelivered(native vpntunnel.Event) boo
 		s.ReadBytes == r.Wire.ReadBytes && s.ReadSHA256 == r.Wire.ReadSHA256 && bytes.Equal(s.Prefix, r.Wire.Prefix)
 }
 
+// Packet capture keeps an unclassified transport marker until the host
+// decodes TLS. Once the host has completed and retired that same byte stream,
+// exact bytes, endpoints and relay accounting prove the two views are one
+// connection without weakening direct host receipts whose protocol is known.
+func (r *tcpHostReceipt) packetNativeClientPrefixDelivered(native vpntunnel.Event) bool {
+	if r == nil || r.Protocol != "tls" || !r.TLSHandshakeComplete || !r.TLSRecordBoundaries ||
+		native.Destination.Protocol != "unclassified" {
+		return false
+	}
+	decoded := native
+	decoded.Destination.Protocol = r.Protocol
+	return r.nativeClientPrefixDelivered(decoded)
+}
+
 // A failed response write can leave a native retirement gap even when this
 // finite original prefix is fully consumed. Exact native/carrier/host bytes and
 // the host's independently drained empty TLS application stream prove absence
@@ -463,7 +479,7 @@ func (r *tcpHostReceipt) tlsHostTerminalHasNoRequests() bool {
 	if source.ProtocolReadBytes == 0 {
 		return r.emptyTLSApplicationDomain()
 	}
-	return r.requestScope().verifiedHTTP2RequestPrefix(true, true) != nil
+	return r.requestScope().verifiedHTTP2RequestPrefix(true, true, "") != nil
 }
 
 // Resolve only explicit capture-root associations of this source's original
@@ -825,6 +841,7 @@ type requestSourceGap struct {
 	CaptureID                       string                    `json:"captureId"`
 	TunnelID                        string                    `json:"tunnelId"`
 	NativeConnectionID              string                    `json:"nativeConnectionId"`
+	OriginalDestination             string                    `json:"originalDestination,omitempty"`
 	SessionID                       string                    `json:"sessionId"`
 	BindingID                       string                    `json:"bindingId"`
 	DeviceID                        string                    `json:"deviceId"`
@@ -840,6 +857,95 @@ type requestSourceGap struct {
 	TLSPreapplicationSha256         string                    `json:"tlsPreapplicationSha256,omitempty"`
 	NativePreapplicationEvidenceRef string                    `json:"nativePreapplicationEvidenceRef,omitempty"`
 	NativePreapplicationSha256      string                    `json:"nativePreapplicationSha256,omitempty"`
+}
+
+// The packet gateway classifies the stream only on the host. Its native relay
+// still calls it unclassified. A natural retired relay with exactly the host's
+// complete ClientHello proves there were no later application bytes in this
+// connection.
+func initialTLSClientHelloRetired(source requestSourceGap, event vpntunnel.Event) bool {
+	if source.TLSPreapplication == nil {
+		return false
+	}
+	hello := source.TLSPreapplication.InitialEOF
+	stream, relay := event.ClientStream, event.Relay
+	return hello != nil && source.OriginalDestination != "" &&
+		source.OriginalDestination == event.Destination.OriginalDestination &&
+		event.Destination.Protocol == "unclassified" && nativeNaturalTCPRetirement(event) && stream.PrefixComplete &&
+		relay.DeviceToCarrier.Bytes == stream.ReadBytes &&
+		stream.ReadBytes == hello.Wire.Bytes && stream.ReadSHA256 == hello.Wire.SHA256 && bytes.Equal(stream.Prefix, hello.Input)
+}
+
+func (n *Netplane) originalTLSFailure(ctx context.Context, workspace string, binding contracts.Binding, connection string, knowledge int64) (requestSourceGap, bool, error) {
+	var prior requestSourceGap
+	raw, err := n.DB.NetworkInitialTLSFailure(ctx, workspace, binding.BindingID, connection, knowledge)
+	if err != nil || raw == nil {
+		return prior, false, err
+	}
+	if err := contracts.DecodeJSON(raw, &prior); err != nil {
+		return prior, false, err
+	}
+	if prior.SessionID != binding.SessionID || prior.BindingID != binding.BindingID || prior.DeviceID != binding.DeviceID ||
+		prior.Generation != binding.Revision || prior.NativeConnectionID != connection || prior.TunnelID == "" ||
+		prior.CaptureSourceID != prior.TunnelID || prior.ParentTunnelID != "" || prior.ProtocolLayer != "" || prior.Protocol != "tls" {
+		return prior, false, nil
+	}
+	valid, err := n.verifyTLSPreapplicationGap(ctx, workspace, prior)
+	return prior, valid, err
+}
+
+type initialTLSRetirement struct {
+	CaptureSourceID         string                   `json:"captureSourceId"`
+	CaptureID               string                   `json:"captureId"`
+	SessionID               string                   `json:"sessionId"`
+	BindingID               string                   `json:"bindingId"`
+	DeviceID                string                   `json:"deviceId"`
+	Generation              string                   `json:"generation"`
+	CarrierID               string                   `json:"carrierId"`
+	NativePlanHash          string                   `json:"nativePlanHash"`
+	AuthorizationPolicyHash string                   `json:"authorizationPolicyHash"`
+	PlanDerivation          *iosPacketPlanDerivation `json:"planDerivation"`
+	Transport               *vpntunnel.Event         `json:"transport"`
+}
+
+// A host ClientHello EOF is one side of the join. The iOS packet capture owns
+// the other side: the same native TCP connection must have retired naturally
+// after its complete original stream, and the capture wrapper must belong to
+// this exact binding and capture generation.
+func (n *Netplane) nativeInitialTLSClientHelloRetirement(ctx context.Context, workspace string, binding contracts.Binding, failure requestSourceGap, knowledge int64) (*vpntunnel.Event, bool, error) {
+	if n.IOSPacketCapture == nil {
+		return nil, false, nil
+	}
+	raw, err := n.DB.NetworkInitialTLSRetirement(ctx, workspace, binding.BindingID, failure.NativeConnectionID, failure.OriginalDestination, knowledge)
+	if err != nil || raw == nil {
+		return nil, false, err
+	}
+	var retirement initialTLSRetirement
+	if err := contracts.DecodeJSON(raw, &retirement); err != nil {
+		return nil, false, err
+	}
+	if !strings.HasPrefix(retirement.CaptureID, "ios_packet_capture_") ||
+		retirement.CaptureSourceID != retirement.CaptureID ||
+		retirement.Transport == nil || retirement.PlanDerivation == nil {
+		return nil, false, nil
+	}
+	r, _, err := n.IOSPacketCapture.record(ctx, workspace, retirement.CaptureID)
+	if err != nil {
+		return nil, false, err
+	}
+	if r.BindingID != binding.BindingID || r.Plan.Owner.NetworkSessionID != binding.SessionID || r.Plan.Owner.DeviceID != binding.DeviceID ||
+		r.Plan.IOSPacketTunnelPlan == nil || r.Plan.Owner.CaptureID != retirement.CaptureID ||
+		retirement.CaptureSourceID != retirement.CaptureID || retirement.SessionID != r.Plan.Owner.NetworkSessionID ||
+		retirement.BindingID != r.BindingID || retirement.DeviceID != r.Device.DeviceID ||
+		retirement.Generation != r.Plan.Owner.Generation || retirement.CarrierID != r.CarrierID ||
+		retirement.NativePlanHash != r.Plan.PlanHash ||
+		retirement.AuthorizationPolicyHash != r.Plan.IOSPacketTunnelPlan.AuthorizationPolicyHash ||
+		!reflect.DeepEqual(retirement.PlanDerivation, r.Derivation) ||
+		binding.OwnerScope == "run" && (r.RunID != binding.OwnerID || r.AttemptID != binding.AttemptID) ||
+		binding.OwnerScope == "manual" && r.AttemptID != "" {
+		return nil, false, nil
+	}
+	return retirement.Transport, initialTLSClientHelloRetired(failure, *retirement.Transport), nil
 }
 
 // HTTP queries consume request-domain coverage, not raw transport completeness.
@@ -938,11 +1044,16 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 		}
 		var admitted int64
 		if !receipt.emptyTLSRequestDomainWithNative(native) {
-			prefix := receipt.http1RequestPrefixWithNative(native)
-			if prefix == nil {
+			// A cancelled response does not cancel the request side. HTTP/2
+			// retirement can still prove every admitted request ended at a
+			// frame boundary while preserving the response/protocol errors.
+			if prefix := receipt.http2RequestPrefixForRecordingTerminal(); prefix != nil {
+				admitted = prefix.http1Requests + prefix.AdmittedRequestStreams
+			} else if prefix := receipt.http1RequestPrefixWithNative(native); prefix != nil {
+				admitted = prefix.AdmittedRequests
+			} else {
 				return false, nil, nil
 			}
-			admitted = prefix.AdmittedRequests
 		}
 		var birth contracts.Binding
 		if _, err := n.DB.GetInWorkspace(ctx, "binding", receipt.BindingID, workspace, &birth); err != nil {
@@ -1168,6 +1279,7 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 		return excluded, nil
 	}
 	var cursor int64
+	initialTLS := map[string]requestSourceGap{}
 	for {
 		page, err := n.DB.NetworkCaptureGapPage(ctx, workspace, bindingID, after, knowledgeThrough, cursor)
 		if err != nil {
@@ -1268,6 +1380,37 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 					refs[ref] = true
 				}
 			case "transparent_tunnel_cancelled":
+				// A failed handshake never starts this host tunnel's HTTP reader.
+				// Its later cancellation cannot add a request. The host ClientHello
+				// EOF joins only with the same iOS native connection's exact,
+				// naturally completed retirement; publication order alone is not
+				// a byte-stream proof.
+				prior, found := initialTLS[source.NativeConnectionID]
+				if !found {
+					prior, found, err = n.originalTLSFailure(ctx, workspace, binding, source.NativeConnectionID, knowledgeThrough)
+					if err != nil {
+						return result, err
+					}
+					if found {
+						initialTLS[source.NativeConnectionID] = prior
+					}
+				}
+				if found &&
+					prior.TunnelID == source.TunnelID && source.CaptureSourceID == source.TunnelID &&
+					source.Generation == binding.Revision && source.Protocol == "tls" &&
+					prior.OriginalDestination == source.OriginalDestination &&
+					source.ParentTunnelID == "" && source.ProtocolLayer == "" {
+					retirement, valid, err := n.nativeInitialTLSClientHelloRetirement(ctx, workspace, binding, prior, knowledgeThrough)
+					if err != nil {
+						return result, err
+					}
+					if valid && retirement != nil {
+						refs[prior.TLSPreapplicationEvidenceRef] = true
+						continue
+					}
+					result.Gap = true
+					return result, nil
+				}
 				receipt, err := hostReceipt(source.NativeConnectionID)
 				if err != nil {
 					return result, err
@@ -1365,6 +1508,14 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 					return result, nil
 				}
 				refs[source.TLSPreapplicationEvidenceRef] = true
+				if source.Reason == "transparent_http_capture_incomplete" && source.TLSPreapplication.InitialEOF != nil &&
+					source.ParentTunnelID == "" && source.ProtocolLayer == "" && nativeCaptureConnectionIDValid(source.NativeConnectionID) {
+					if prior, exists := initialTLS[source.NativeConnectionID]; exists && prior.TunnelID != source.TunnelID {
+						result.Gap = true
+						return result, nil
+					}
+					initialTLS[source.NativeConnectionID] = source
+				}
 			case "transparent_opaque_undecoded":
 				excluded, err := proof(source.NativeConnectionID, source.TunnelID)
 				if err != nil {
@@ -1411,7 +1562,47 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 				if err != nil {
 					return result, err
 				}
-				if !valid || !(nativeOutsideHTTPRequestDomain(*source.Transport) || nativePacketOutsideWindow(*source.Transport, event.Sequence, after, through)) {
+				if !valid {
+					result.Gap = true
+					return result, nil
+				}
+				if source.Reason == "ios_packet_transport_undecoded" && sourceBindingID == bindingID &&
+					source.Transport.RetainableClientStream() && source.Transport.Relay != nil {
+					connection := source.Transport.Destination.NativeConnectionID
+					receipt, err := hostReceipt(connection)
+					if err != nil {
+						return result, err
+					}
+					if receipt != nil && receipt.packetNativeClientPrefixDelivered(*source.Transport) {
+						valid, requestRefs, err := n.verifyHostCaptureCancelledRequestDomain(ctx, workspace, receipt, plan)
+						if err != nil {
+							return result, err
+						}
+						if valid {
+							refs[source.NativePreapplicationEvidenceRef] = true
+							for _, ref := range append(requestRefs, hostRecords[connection].EvidenceRefs...) {
+								refs[ref] = true
+							}
+							continue
+						}
+					}
+					prior, found := initialTLS[connection]
+					if !found {
+						prior, found, err = n.originalTLSFailure(ctx, workspace, binding, connection, knowledgeThrough)
+						if err != nil {
+							return result, err
+						}
+						if found {
+							initialTLS[connection] = prior
+						}
+					}
+					if found && initialTLSClientHelloRetired(prior, *source.Transport) {
+						refs[prior.TLSPreapplicationEvidenceRef] = true
+						refs[source.NativePreapplicationEvidenceRef] = true
+						continue
+					}
+				}
+				if !(nativeOutsideHTTPRequestDomain(*source.Transport) || nativePacketOutsideWindow(*source.Transport, event.Sequence, after, through)) {
 					result.Gap = true
 					return result, nil
 				}
@@ -1618,6 +1809,8 @@ func (n *Netplane) verifyHostCaptureCancelledRequestDomain(ctx context.Context, 
 		// Zero publication is a consistency check after the independent empty
 		// application proof, never a substitute for that positive byte/EOF proof.
 		admitted = 0
+	} else if prefix := receipt.http2RequestPrefixForRecordingTerminal(); prefix != nil {
+		admitted = prefix.http1Requests + prefix.AdmittedRequestStreams
 	} else if prefix := receipt.http2RequestPrefixForHostTerminal(); prefix != nil {
 		admitted = prefix.http1Requests + prefix.AdmittedRequestStreams
 	} else if prefix := receipt.http1RequestPrefixForHostTerminal(); prefix != nil {
@@ -1738,6 +1931,7 @@ func (n *Netplane) verifyTLSPreapplicationGap(ctx context.Context, workspace str
 		contracts.DecodeJSON(body, &original) != nil || original.Reason != source.Reason || original.CaptureSourceID != source.CaptureSourceID ||
 		original.CaptureID != source.CaptureID || original.TunnelID != source.TunnelID || original.NativeConnectionID != source.NativeConnectionID ||
 		original.SessionID != source.SessionID || original.BindingID != source.BindingID || original.DeviceID != source.DeviceID ||
+		original.OriginalDestination != source.OriginalDestination ||
 		original.Generation != source.Generation || original.Protocol != source.Protocol || len(original.NativeEventGaps) != 0 || len(source.NativeEventGaps) != 0 ||
 		original.TLSPreapplication == nil || !reflect.DeepEqual(original.TLSPreapplication, source.TLSPreapplication) || !original.TLSPreapplication.matches(original) {
 		return false, errors.New("NETWORK_TLS_PREAPPLICATION_REFERENCE_INVALID")

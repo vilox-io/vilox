@@ -16599,7 +16599,9 @@
           "type": "string"
         },
         "hash": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 over the DER certificate bytes, the same fingerprint shown on devices and used for TLS trust."
         },
         "trustNotVerified": {
           "type": "boolean",
@@ -16611,6 +16613,19 @@
         "hash",
         "trustNotVerified"
       ],
+      "additionalProperties": false
+    },
+    "NetworkLabCertificate": {
+      "type": "object",
+      "properties": {
+        "certificatePem": {"type": "string"},
+        "caPem": {"type": "string"},
+        "caDerBase64": {"type": "string", "contentEncoding": "base64"},
+        "caSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "leafSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "notAfter": {"type": "string", "format": "date-time"}
+      },
+      "required": ["certificatePem", "caPem", "caDerBase64", "caSha256", "leafSha256", "notAfter"],
       "additionalProperties": false
     },
     "NetworkRuleRevision": {
@@ -25613,6 +25628,32 @@
       "result": {
         "$ref": "#/$defs/NetworkSnapshotSummary"
       }
+    },
+    "network.labCertificate": {
+      "scope": "engine.manage",
+      "mutates": true,
+      "human": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "csrDer": {"type": "string", "contentEncoding": "base64"},
+          "addresses": {
+            "type": "array",
+            "items": {"type": "string", "format": "ip"},
+            "minItems": 1,
+            "maxItems": 8,
+            "uniqueItems": true
+          }
+        },
+        "required": ["csrDer", "addresses"],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "",
+      "mcp": "",
+      "mcpPolicy": "",
+      "description": "Issue a short-lived Lab leaf from the one Vilox CA for exact addresses currently assigned to local interfaces. Available only through the kernel-verified private operator socket; the CA private key is never exported.",
+      "result": {"$ref": "#/$defs/NetworkLabCertificate"}
     },
     "policy.get": {
       "scope": "view",

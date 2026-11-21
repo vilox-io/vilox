@@ -7,7 +7,7 @@ import { NativeNetworkCaptureOwner, NativeNetworkCapturePrepareRequest, NativeNe
   NativeNetworkCaptureRoutingResult, NativeNetworkCaptureResult, NativeNetworkCaptureEventsRequest,
   NativeNetworkCaptureEventsResult, NativeNetworkCaptureSourceFenceRequest, NativeNetworkCaptureSourceFenceResult,
   NativeNetworkCaptureSourceRetirementRequest } from '../protocol/Generated';
-import { CaptureJournal, CaptureRecord, CaptureOperation, CaptureStatusLifetime, CaptureRecoveryFacts, LocalCaptureState, HarmonyCapturePrepareRequest, admit, result, sameOwner, canonical, hash, endpoint } from './Journal';
+import { CaptureJournal, CaptureRecord, CaptureOperation, CaptureStatusLifetime, CaptureRecoveryFacts, LocalCaptureState, HarmonyCapturePrepareRequest, admit, result, sameOwner, canonical, hash, endpoint, unadmittedWithoutStop, sourceFenceForHostStop } from './Journal';
 import { actorCall } from './ActorTransport';
 
 export const VPN_BUNDLE: string = 'dev.vilox.mobile';
@@ -153,8 +153,6 @@ export class CaptureClient {
     const record = this.journal.read();
     if (!sameOwner(record.request.owner, request.owner)) { throw new Error('NETWORK_CAPTURE_OWNER_MISMATCH'); }
     if (record.planHash !== request.planHash) { throw new Error('NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH'); }
-    const stop = record.operations.find((entry: CaptureOperation): boolean => entry.operation.kind === 'stop');
-    if ((stop ? stop.operation.requestId : undefined) !== request.stopRequestId) { throw new Error('NETWORK_CAPTURE_STOP_IDENTITY_MISMATCH'); }
     return record;
   }
   async sourceFence(request: NativeNetworkCaptureSourceFenceRequest): Promise<NativeNetworkCaptureSourceFenceResult> {
@@ -162,9 +160,22 @@ export class CaptureClient {
     let fenceSha256: string = '';
     await this.journal.transact(() => {
       record = this.recoveryRecord(request);
+      const stop = record.operations.find((entry: CaptureOperation): boolean => entry.operation.kind === 'stop');
+      const hostOnlyStop = !stop && request.stopRequestId !== undefined;
+      if (stop?.operation.requestId !== request.stopRequestId && (!hostOnlyStop || !unadmittedWithoutStop(record))) {
+        throw new Error('NETWORK_CAPTURE_STOP_IDENTITY_MISMATCH');
+      }
       const operation = admit(record, request.requestId, 'source_fence', request);
       fenceSha256 = this.journal.sourceFence(record, request.requestId);
       if (operation) {
+        if (hostOnlyStop) {
+          for (const entry of record.operations) {
+            if (entry.operation.kind === 'consent' && entry.operation.state === 'running') {
+              entry.operation.state = 'failed';
+              entry.error = 'HARMONY_CAPTURE_CONSENT_ADMISSION_CANCELLED';
+            }
+          }
+        }
         operation.operation.state = 'completed';
         const facts: CaptureRecoveryFacts = { requestId: request.requestId, owner: request.owner, stopRequestId: request.stopRequestId,
           controllerPreparationId: request.controllerPreparationId, fenceSha256: fenceSha256 };
@@ -184,6 +195,11 @@ export class CaptureClient {
     let record = this.recoveryRecord(request);
     await this.journal.transact(() => {
       record = this.recoveryRecord(request);
+      const stop = record.operations.find((entry: CaptureOperation): boolean => entry.operation.kind === 'stop');
+      if (stop?.operation.requestId !== request.stopRequestId && (stop || request.stopRequestId === undefined ||
+          !sourceFenceForHostStop(record, request.stopRequestId, proof.fenceSha256))) {
+        throw new Error('NETWORK_CAPTURE_STOP_IDENTITY_MISMATCH');
+      }
       if (this.journal.fenceSha256(record) !== proof.fenceSha256) {
         throw new Error('HARMONY_CAPTURE_GENERATION_FENCE_CHANGED');
       }

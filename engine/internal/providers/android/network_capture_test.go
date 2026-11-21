@@ -30,11 +30,12 @@ func capturePrepare() contracts.NativeNetworkCapturePrepareRequest {
 }
 func captureFrozen() providers.NetworkCapturePlan {
 	q := capturePrepare()
-	return providers.NetworkCapturePlan{Owner: q.Owner, AppIDs: q.AppIDs, PlanHash: strings.Repeat("a", 64), ActualApps: []contracts.NativeNetworkCaptureApp{{AppID: "dev.fixture.first", Uid: 10001}, {AppID: "dev.fixture.second", Uid: 10002}}, ProxyAddress: q.ProxyAddress, DNSAddress: q.DnsAddress, UnderlyingNetworkHandle: q.UnderlyingNetworkHandle}
+	firstUID, secondUID := int64(10001), int64(10002)
+	return providers.NetworkCapturePlan{Owner: q.Owner, AppIDs: q.AppIDs, PlanHash: strings.Repeat("a", 64), ActualApps: []contracts.NativeNetworkCaptureApp{{AppID: "dev.fixture.first", Uid: &firstUID}, {AppID: "dev.fixture.second", Uid: &secondUID}}, ProxyAddress: q.ProxyAddress, DNSAddress: q.DnsAddress, UnderlyingNetworkHandle: q.UnderlyingNetworkHandle}
 }
 func captureReceipt(kind, id string) contracts.NativeNetworkCaptureResult {
 	p := captureFrozen()
-	r := contracts.NativeNetworkCaptureResult{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: p.Owner.DeviceID, PreparationID: p.Owner.PreparationID, NetworkSessionID: p.Owner.NetworkSessionID, RouteID: p.Owner.RouteID, CaptureID: p.Owner.CaptureID, Generation: p.Owner.Generation, State: "active", PlanHash: p.PlanHash, ActualApps: append([]contracts.NativeNetworkCaptureApp{}, p.ActualApps...), ProxyAddress: p.ProxyAddress, DnsAddress: p.DNSAddress, UnderlyingNetworkHandle: p.UnderlyingNetworkHandle, EventHighWatermark: "0"}
+	r := contracts.NativeNetworkCaptureResult{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: p.Owner.DeviceID, PreparationID: p.Owner.PreparationID, NetworkSessionID: p.Owner.NetworkSessionID, RouteID: p.Owner.RouteID, CaptureID: p.Owner.CaptureID, Generation: p.Owner.Generation, State: "active", PlanHash: p.PlanHash, ActualApps: append([]contracts.NativeNetworkCaptureApp{}, p.ActualApps...), ProxyAddress: p.ProxyAddress, DnsAddress: p.DNSAddress, UnderlyingNetworkHandle: p.UnderlyingNetworkHandle, EventHighWatermark: "0", Platform: "android", Permission: "granted", AppScopeApplied: true}
 	if kind != "" {
 		r.Operation = contracts.NativeNetworkCaptureOperation{RequestID: id, Kind: kind, State: "completed"}
 	}
@@ -99,7 +100,8 @@ func TestNetworkCapturePreparedCarrierExplicitLifecyclePreservesRequestAndBudget
 				t.Error("prepare bytes altered", got)
 			}
 			result := captureReceipt("prepare", q.RequestID)
-			result.State, result.ConsentRequired = "consent_required", true
+			result.State, result.Permission, result.AppScopeApplied = "consent_required", "required", false
+			result.SystemConsent = &contracts.CaptureSystemConsent{RequestID: q.RequestID, State: "pending"}
 			captureWrite(t, w, result)
 		case "/v2/network-capture/consent", "/v2/network-capture/start":
 			var got contracts.NativeNetworkCaptureMutationRequest
@@ -144,7 +146,7 @@ func TestNetworkCapturePreparedCarrierExplicitLifecyclePreservesRequestAndBudget
 		return transport.RoundTrip(r)
 	})
 	result, err := provider.NetworkCapturePrepare(ctx, captureDevice(), q)
-	if err != nil || !result.ConsentRequired || result.State != "consent_required" {
+	if err != nil || result.SystemConsent == nil || result.SystemConsent.State != "pending" || result.State != "consent_required" {
 		t.Fatal(result, err)
 	}
 	mutation := contracts.NativeNetworkCaptureMutationRequest{ProtocolVersion: contracts.NativeProtocolVersion, Owner: q.Owner, PlanHash: result.PlanHash, RequestID: "consent-request"}
@@ -250,7 +252,7 @@ func TestNetworkCaptureRejectsEveryForeignOwnerComponentAndPlanDrift(t *testing.
 	}
 	for name, mutate := range map[string]func(*contracts.NativeNetworkCaptureResult){
 		"hash":         func(r *contracts.NativeNetworkCaptureResult) { r.PlanHash = strings.Repeat("b", 64) },
-		"uid":          func(r *contracts.NativeNetworkCaptureResult) { r.ActualApps[0].Uid++ },
+		"uid":          func(r *contracts.NativeNetworkCaptureResult) { (*r.ActualApps[0].Uid)++ },
 		"app":          func(r *contracts.NativeNetworkCaptureResult) { r.ActualApps[0].AppID = "dev.foreign.app" },
 		"duplicate":    func(r *contracts.NativeNetworkCaptureResult) { r.ActualApps[1] = r.ActualApps[0] },
 		"missing":      func(r *contracts.NativeNetworkCaptureResult) { r.ActualApps = r.ActualApps[:1] },
@@ -273,7 +275,7 @@ func TestNetworkCaptureRejectsEveryForeignOwnerComponentAndPlanDrift(t *testing.
 }
 
 func TestNetworkCaptureValidatesNativeResponseShapeAndOperationIdentity(t *testing.T) {
-	for _, field := range []string{"tunClosed", "consentRequired", "producersRetired", "deviceId", "actualApps"} {
+	for _, field := range []string{"tunClosed", "permission", "platform", "appScopeApplied", "producersRetired", "deviceId", "actualApps"} {
 		t.Run("missing-"+field, func(t *testing.T) {
 			provider, _ := captureTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
 				body, _ := json.Marshal(captureReceipt("prepare", "prepare-request"))
@@ -426,7 +428,7 @@ func TestNetworkCaptureStatusLostPrepareDiscoversOnlyFrozenRequestAndUnknownCann
 			provider, _ := captureTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
 				result := captureReceipt("prepare", "prepare-request")
 				if strings.HasPrefix(mode, "unknown") {
-					result = contracts.NativeNetworkCaptureResult{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: "device", PreparationID: "preparation", NetworkSessionID: "network-session", RouteID: "route", CaptureID: "capture", Generation: "generation", State: "unknown", ActualApps: []contracts.NativeNetworkCaptureApp{}, EventHighWatermark: "0"}
+					result = contracts.NativeNetworkCaptureResult{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: "device", PreparationID: "preparation", NetworkSessionID: "network-session", RouteID: "route", CaptureID: "capture", Generation: "generation", State: "unknown", ActualApps: []contracts.NativeNetworkCaptureApp{}, EventHighWatermark: "0", Platform: "android", Permission: "unknown", AppScopeApplied: false}
 				}
 				switch mode {
 				case "unknown-closed":

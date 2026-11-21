@@ -106,11 +106,20 @@ capabilities remain preparation blockers. An unsigned build, installed Agent,
 system VPN permission, authenticated carrier, actual packet traffic and target
 App HTTPS acceptance are separate evidence.
 
-Each capture attempt owns its own packet producers and Stop receipt. A Session
-may retain an inactive VPN configuration between attempts under its approved
-policy. Only the final independent configuration-restore receipt proves that
-the Session returned its original configuration; capture Stop and Runner exit
-cannot substitute for it.
+Keep reusable test setup when stopping capture. On iPhone, the first approved
+session may install the Vilox Agent VPN profile. At final close, verify that
+the profile is present, disconnected, and has its persistent settings, with no
+session owner or on-demand connection. A later session needs its own scope
+approval but can reuse this profile. Removing the profile in Settings revokes
+that setup. On Android and Harmony, leave system VPN consent, installed test
+CAs, and device pairing in place. Stop each session's packet producers and
+release only its routes, sockets and controls.
+
+Devices that need HTTPS interception use the current Engine's capture CA.
+Lab's HTTPS fixture CA verifies its own server; the fixture prepares that
+certificate for the upstream route and the Lab client. Do not ask users to
+install the fixture CA in the system. Check the actual request scheme and the
+target App's trust result before diagnosing a certificate failure.
 
 An unknown preparation step is not automatically retried. Keep its durable
 ledger and resources. `device.closePreparationResources` is a separate human

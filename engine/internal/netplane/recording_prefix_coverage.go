@@ -601,7 +601,6 @@ func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace str
 	if d.SourceID == "" || d.Observed.Bytes < 0 || !validLowerSHA256(d.Observed.SHA256) || d.Observed != d.Sent || d.Sent != d.HostWire || (domain.Live == nil) == (domain.Terminal == nil) {
 		return false, recordingPrefixError("input domain")
 	}
-	var h1 *http1RequestPrefixFacts
 	var admissions []store.NetworkRequestAdmission
 	if domain.Live != nil {
 		if err := validateInputCheckpointCut(d, d.SourceID); err != nil {
@@ -661,22 +660,21 @@ func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace str
 			return original != nil && reflect.DeepEqual(original, domain.TLSPreapplication) &&
 				recordingRefsContain(domain.EvidenceRefs, []string{original.TLSPreapplicationEvidenceRef}) && len(domain.Publications) == 0, nil
 		}
-		if !native.hostWireMatches(host) {
+		admitted, empty, confirmed := recordingTerminalRequestDomain(host, native)
+		if !confirmed {
 			return false, recordingPrefixError("original terminal wire")
 		}
-		var empty bool
-		h1, empty = recordingTerminalRequestPrefix(host)
 		if empty {
 			return len(domain.Publications) == 0, nil
-		}
-		if h1 == nil {
-			return false, nil
 		}
 		for _, publication := range domain.Publications {
 			admissions = append(admissions, publication.Admission)
 		}
+		if int64(len(admissions)) != admitted {
+			return false, nil
+		}
 	}
-	if int64(len(admissions)) != h1.AdmittedRequests || len(admissions) != len(domain.Publications) {
+	if len(admissions) != len(domain.Publications) {
 		return false, nil
 	}
 	for index, admission := range admissions {

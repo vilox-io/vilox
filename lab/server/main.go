@@ -1,7 +1,7 @@
 // Command lab-server is the deterministic backend for Vilox Lab.
 //
-// Each listener serves HTTP/1.1 and HTTP/2. Supply an explicitly trusted TLS
-// certificate/key for URLSession clients, or use cleartext prior knowledge.
+// Each listener serves HTTP/1.1 and HTTP/2. Fixture TLS obtains its short-lived
+// leaf from the same private Engine CA used by capture.
 package main
 
 import (
@@ -34,6 +34,7 @@ func main() {
 		return nil
 	})
 	fixtureDirectory := flag.String("fixture-tls-directory", "", "new private material directory; existing paths are never overwritten")
+	engineOperatorSocket := flag.String("engine-operator-socket", "", "same-user Engine operator socket used to issue fixture TLS")
 	lanInterface := flag.String("lan-interface", "", "automatic fixture LAN interface (default current primary interface)")
 	httpPort := flag.String("http-port", "8787", "HTTP port for automatic fixture listeners")
 	tlsPort := flag.String("https-port", "9443", "TLS port for automatic fixture listeners")
@@ -63,11 +64,14 @@ func main() {
 		addresses = []string{":8787"}
 	}
 	if len(fixtureAddresses) > 0 || *fixtureDirectory != "" || len(fixtureIPs) > 0 {
-		if len(fixtureAddresses) == 0 || *fixtureDirectory == "" || len(fixtureIPs) == 0 || *cert != "" || *key != "" {
-			log.Fatal("fixture TLS requires addr, new directory and IPs; do not mix external tls-cert/key")
+		if len(fixtureAddresses) == 0 || *fixtureDirectory == "" || len(fixtureIPs) == 0 || *cert != "" || *key != "" || *engineOperatorSocket == "" {
+			log.Fatal("fixture TLS requires addr, new directory, IPs and --engine-operator-socket; do not mix external tls-cert/key")
 		}
-		err = serveFixture(ctx, lab, addresses, fixtureAddresses, *fixtureDirectory, fixtureIPs)
+		err = serveFixture(ctx, lab, addresses, fixtureAddresses, *fixtureDirectory, fixtureIPs, *engineOperatorSocket)
 	} else {
+		if *engineOperatorSocket != "" {
+			log.Fatal("engine-operator-socket is only valid with fixture TLS")
+		}
 		err = serveOrdinary(ctx, lab, addresses, *cert, *key)
 	}
 	if err != nil {

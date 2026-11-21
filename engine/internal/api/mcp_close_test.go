@@ -46,11 +46,11 @@ func TestMCPSelfCloseReleasesOnlyItsActualManualAndNetworkResourcesAfterPolicyRe
 			t.Fatal(err)
 		}
 	}
-	owned, err := s.Net.Open(ctx, contracts.NetworkSession{WorkspaceID: "w", PrincipalID: own.ID, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1"})
+	owned, err := s.Net.Open(ctx, contracts.NetworkSession{WorkspaceID: "w", Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: own.ID}, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	foreign, err := s.Net.Open(ctx, contracts.NetworkSession{WorkspaceID: "w", PrincipalID: "different-session", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1"})
+	foreign, err := s.Net.Open(ctx, contracts.NetworkSession{WorkspaceID: "w", Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: "different-session"}, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestMCPSelfClosePreservesUnknownManualInputAndBorrowedCapture(t *testing.T)
 	if err := s.Store.Put(ctx, "input", input.InputID, "w", input); err != nil {
 		t.Fatal(err)
 	}
-	session := contracts.NetworkSession{SessionID: "borrowed", WorkspaceID: "w", PrincipalID: own.ID, State: "active", BorrowedBy: "existing-run"}
+	session := contracts.NetworkSession{SessionID: "borrowed", WorkspaceID: "w", State: "paused", Owner: contracts.NetworkSessionOwner{Kind: "run", RunID: "existing-run"}, Handover: contracts.NetworkSessionHandover{ManualOwner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: own.ID}}}
 	if err := s.Store.Put(ctx, "network_session", session.SessionID, "w", session); err != nil {
 		t.Fatal(err)
 	}

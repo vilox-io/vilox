@@ -22,6 +22,34 @@ type agentControlReadError struct {
 func (e *agentControlReadError) Error() string { return e.cause.Error() }
 func (e *agentControlReadError) Unwrap() error { return e.cause }
 
+// CoreDevice reports a not-yet-readable mailbox node without an underlying
+// POSIX error. Keep observing only the original operation within its deadline.
+func agentControlOriginalNodePending(err error, name string) bool {
+	var command *providers.CommandError
+	if !errors.As(err, &command) || !command.OutputComplete || command.ContextErr != nil || command.Signal != nil {
+		return false
+	}
+	var envelope struct {
+		Error struct {
+			Domain   string
+			Code     int
+			UserInfo struct {
+				Description struct {
+					String string
+				} `json:"NSLocalizedDescription"`
+			}
+		}
+		Info struct {
+			CommandType string
+			Outcome     string
+		}
+	}
+	return json.Unmarshal(command.Stdout, &envelope) == nil &&
+		envelope.Info.CommandType == "devicectl.device.copy.from" && envelope.Info.Outcome == "failed" &&
+		envelope.Error.Domain == "com.apple.dt.CoreDeviceError" && envelope.Error.Code == 7000 &&
+		envelope.Error.UserInfo.Description.String == "Failed to retrieve the file node for "+agentControlContainer+"/"+name
+}
+
 func agentControlReadFailure(stage string, cause error) error {
 	var pending *providers.IOSAgentControlResponsePending
 	var existing *agentControlReadError

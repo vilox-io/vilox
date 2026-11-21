@@ -52,7 +52,8 @@ func TestAttemptCreatesProxyEndpointOnlyForDeclaredNetworkWork(t *testing.T) {
 			// Stop at worker admission after exercising real attempt preparation.
 			// No native device result is fabricated by this resource-ownership test.
 			test.Options.TimeoutMs = 0
-			attempt := o.runAttempt(ctx, run, def, test, device, hold, attemptNetwork{sessionID: session.SessionID}, 0, "", "")
+			run, assignment := resetRunCellForTest(t, o, run, device.DeviceID, "endpoint-"+scope)
+			attempt := runAttemptForTest(t, o, ctx, run, def, test, device, hold, attemptNetwork{sessionID: session.SessionID}, 0, "", "", assignment)
 			if attempt.Lifecycle != "definition_mismatch" {
 				t.Fatal("did not reach worker admission", attempt)
 			}
@@ -288,7 +289,7 @@ func TestManagedNetworkReconciliationRetiresOriginalFencedClientAndRestoresSessi
 	}
 	completionReleased(t, o, h, nil)
 	var session contracts.NetworkSession
-	if _, err := o.Store.Get(ctx, "network_session", s.SessionID, &session); err != nil || session.BorrowedBy != "" || session.State != "active" {
+	if _, err := o.Store.Get(ctx, "network_session", s.SessionID, &session); err != nil || session.Owner.Kind != "manual" || session.Owner.RunID != "" || session.State != "active" {
 		t.Fatal(session, err)
 	}
 	inputs, err := o.Authority.Inputs(ctx, r.RunID)

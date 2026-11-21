@@ -136,11 +136,12 @@ func TestStepTraceRealWorkerPersistsBeforeSealWithOriginalFailureAndCancellation
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := o.runAttempt(t.Context(), run, definition, definition.Manifest[0], device, hold, attemptNetwork{}, 0, "", "")
+	assignment := runCellForTest(t, run, device.DeviceID)
+	first := runAttemptForTest(t, o, t.Context(), run, definition, definition.Manifest[0], device, hold, attemptNetwork{}, 0, "", "", assignment)
 	if first.Lifecycle != "completed" || first.SealedAt == "" || len(first.Inputs) != 1 || len(first.Attachments) != 1 || first.Checks[0].Status != "pass" {
 		t.Fatal("actual successful Worker attempt", first)
 	}
-	failed := o.runAttempt(t.Context(), run, definition, definition.Manifest[1], device, hold, attemptNetwork{}, 1, first.AttemptID, "")
+	failed := runAttemptForTest(t, o, t.Context(), run, definition, definition.Manifest[1], device, hold, attemptNetwork{}, 1, first.AttemptID, "", assignment)
 	if failed.Lifecycle != "completed" || failed.Verdict.Headline != "fail" || failed.Checks[0].Status != "fail" {
 		t.Fatal("trace changed actual author assertion failure", failed)
 	}
@@ -148,7 +149,7 @@ func TestStepTraceRealWorkerPersistsBeforeSealWithOriginalFailureAndCancellation
 	defer cancel()
 	done := make(chan contracts.Attempt, 1)
 	go func() {
-		done <- o.runAttempt(cancelCtx, run, definition, definition.Manifest[2], device, hold, attemptNetwork{sessionID: session.SessionID}, 2, failed.AttemptID, "")
+		done <- runAttemptForTest(t, o, cancelCtx, run, definition, definition.Manifest[2], device, hold, attemptNetwork{sessionID: session.SessionID}, 2, failed.AttemptID, "", assignment)
 	}()
 	var cancellingID string
 	select {
@@ -188,7 +189,7 @@ func TestStepTraceRealWorkerPersistsBeforeSealWithOriginalFailureAndCancellation
 		t.Fatal(cancelled)
 	}
 	assertManagedNetworkCaptureClosed(t, o, cancelled)
-	errored := o.runAttempt(t.Context(), run, definition, definition.Manifest[3], device, hold, attemptNetwork{}, 3, cancelled.AttemptID, "")
+	errored := runAttemptForTest(t, o, t.Context(), run, definition, definition.Manifest[3], device, hold, attemptNetwork{}, 3, cancelled.AttemptID, "", assignment)
 	if errored.Lifecycle != "author_error" || errored.SealedAt == "" {
 		t.Fatal("operation failure was converted to success", errored)
 	}

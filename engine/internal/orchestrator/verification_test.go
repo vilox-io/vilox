@@ -218,7 +218,7 @@ func TestFrozenVerificationPlanningNeverStartsRunAndStatusUsesActualLifecycle(t 
 			t.Fatal("execute=false did not produce a frozen plan", result, err)
 		}
 		plan, ok := result["plan"].(RunPlan)
-		if !ok || plan.RunID != "" || plan.DefinitionHash != version.DefinitionHash || len(plan.Cells) != 1 || plan.Cells[0].DeviceID != "android" || plan.Cells[0].Platform != "android" || plan.Cells[0].Applicable || plan.Hash != runPlanHash(plan) {
+		if !ok || plan.RunID != "" || plan.DefinitionHash != version.DefinitionHash || len(plan.Cells) != 1 || plan.Cells[0].RequiredDeviceID != "android" || plan.Cells[0].Platform != "android" || plan.Cells[0].Applicable || plan.Hash != runPlanHash(plan) {
 			t.Fatal("plan did not describe the actual target matrix", result)
 		}
 		status, err := o.VerificationStatus(ctx, "w", result["verificationId"].(string))

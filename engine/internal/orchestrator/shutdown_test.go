@@ -284,7 +284,11 @@ func TestCloseCancelsExplorationModelAndSealsRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	o.SetModel(gateway)
-	run, err := o.Explore(context.Background(), "w", []string{"fake-device"}, contracts.GoalSpec{Goal: "wait for managed cancellation"}, nil)
+	preparation, err := o.PrepareExploration(context.Background(), "w", []string{"fake-device"}, contracts.ExplorationSpec{Goal: "wait for managed cancellation"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := o.Explore(context.Background(), "w", preparation.DefinitionHash, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +337,7 @@ func TestCloseCancelsExplorationModelAndSealsRun(t *testing.T) {
 	if err != nil || run.SealedAt == "" || run.Verdict.ExitCode == 0 {
 		t.Fatal(run, err)
 	}
-	if _, err = o.Explore(context.Background(), "w", []string{"fake-device"}, contracts.GoalSpec{Goal: "another exploration"}, nil); !errors.Is(err, ErrStopping) {
+	if _, err = o.Explore(context.Background(), "w", "unread", nil); !errors.Is(err, ErrStopping) {
 		t.Fatal(err)
 	}
 	completionGatesEmpty(t, o)
@@ -373,7 +377,7 @@ func TestStopAdmissionAtomicallyExcludesNewRuns(t *testing.T) {
 	if _, err := o.Start(ctx, "w", "unread", []string{"unread"}, "draft", StartOptions{}); !errors.Is(err, ErrStopping) {
 		t.Fatal(err)
 	}
-	if _, err := o.Explore(ctx, "w", []string{"unread"}, contracts.GoalSpec{Goal: "unread"}, nil); !errors.Is(err, ErrStopping) {
+	if _, err := o.Explore(ctx, "w", "unread", nil); !errors.Is(err, ErrStopping) {
 		t.Fatal(err)
 	}
 }

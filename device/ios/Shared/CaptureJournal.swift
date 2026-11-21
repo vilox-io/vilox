@@ -4,6 +4,24 @@ import Darwin
 // All three executables use a single App Group lock and atomic files. No HTTP
 // service or background App process owns the extension's data-plane lifetime.
 final class CaptureJournal {
+  private struct CaptureLifecycle: Decodable {
+    let owner: NativeNetworkCaptureOwner
+    let state: String
+    let packetPumpState: String
+    let carrierState: String
+    let events: [PacketCaptureEvent]
+
+    var closed: Bool { state == "closed" && packetPumpState == "retired" && carrierState == "closed" }
+  }
+
+  private struct LeaseLifecycle: Decodable {
+    let leaseId: String
+    let state: String
+    let activeCaptureKey: String?
+
+    var closed: Bool { state == "restored" && activeCaptureKey == nil }
+  }
+
   let root: URL
   private let processLock = NSLock()
   init() throws {
@@ -113,10 +131,10 @@ final class CaptureJournal {
       for file in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
         let name = file.lastPathComponent
         if name.hasPrefix("lease-") && name.hasSuffix(".json") {
-          guard let lease = try read(name, as: PacketConfigurationLease.self), lease.state == "restored", lease.activeCaptureKey == nil else { throw ViloxError.invalid("IOS_AGENT_CONTROL_CONFIGURATION_STILL_OWNED") }
+          guard let lease = try read(name, as: LeaseLifecycle.self), lease.closed else { throw ViloxError.invalid("IOS_AGENT_CONTROL_CONFIGURATION_STILL_OWNED") }
           frontier.append(["kind": "configuration", "id": lease.leaseId, "state": lease.state, "sha256": PacketCapture.sha256(try Data(contentsOf: file))])
         } else if name.hasPrefix("capture-") && name.hasSuffix(".json") {
-          guard let capture = try read(name, as: PacketCaptureRecord.self), capture.state == "closed", capture.packetPumpState == "retired", capture.carrierState == "closed" else { throw ViloxError.invalid("IOS_AGENT_CONTROL_SOURCE_STILL_OWNED") }
+          guard let capture = try read(name, as: CaptureLifecycle.self), capture.closed else { throw ViloxError.invalid("IOS_AGENT_CONTROL_SOURCE_STILL_OWNED") }
           frontier.append(["kind": "capture", "id": capture.owner.captureId, "state": capture.state, "eventHighWatermark": String(capture.events.count), "sha256": PacketCapture.sha256(try Data(contentsOf: file))])
         }
       }
@@ -126,7 +144,10 @@ final class CaptureJournal {
   }
   func activeRecord() throws -> (String, PacketCaptureRecord)? {
     try locked {
-      guard let key = try read("active-owner.json", as: String.self), let value = try read(try recordName(key), as: PacketCaptureRecord.self) else { return nil }
+      guard let key = try read("active-owner.json", as: String.self) else { return nil }
+      let name = try recordName(key)
+      guard let lifecycle = try read(name, as: CaptureLifecycle.self), !lifecycle.closed,
+            let value = try read(name, as: PacketCaptureRecord.self) else { return nil }
       return (key, value)
     }
   }
@@ -236,7 +257,7 @@ final class CaptureJournal {
         return previous
       }
       if let active = try read("configuration-lease-owner.json", as: String.self), active != value.leaseId,
-         let previous = try read(leaseName(active), as: PacketConfigurationLease.self), previous.state != "restored" {
+         let previous = try read(leaseName(active), as: LeaseLifecycle.self), !previous.closed {
         throw ViloxError.invalid("IOS_PACKET_OTHER_CONFIGURATION_LEASE_HELD")
       }
       try write(leaseName(value.leaseId), value)
@@ -262,8 +283,7 @@ final class CaptureJournal {
             request.sourceIdentity.appGroupId == PacketCapture.group else { throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_LEASE_IDENTITY_CHANGED") }
       let original = PacketConfigurationLease(leaseId: request.leaseId, networkSessionId: request.networkSessionId,
         sourceIdentity: request.sourceIdentity, baselineHash: request.baselineHash, authorizationPolicyHash: nil,
-        originalExisted: nil, originalProtocol: nil, originalDescription: nil, originalEnabled: nil, originalOnDemand: nil,
-        consentRequestId: nil, state: "not-acquired", operations: [:])
+        state: "not-acquired", operations: [:])
       _ = try createLease(original)
     }
     return try updateLease(request.leaseId) { lease in
@@ -355,7 +375,7 @@ final class CaptureJournal {
         return previous // A lost response queries this exact operation; never replay.
       }
       if let active = try read("active-owner.json", as: String.self), active != key,
-         let existing = try read(try recordName(active), as: PacketCaptureRecord.self), existing.state != "closed" {
+         let existing = try read(try recordName(active), as: CaptureLifecycle.self), !existing.closed {
         throw ViloxError.invalid("IOS_PACKET_OTHER_OWNER_ACTIVE")
       }
       let hash = try PacketCapture.planHash(owner: request.owner, plan: plan)

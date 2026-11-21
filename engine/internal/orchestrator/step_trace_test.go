@@ -222,7 +222,7 @@ func TestStepTraceCancelledWaitKeepsReceiptAndSealWaitsForItsCommit(t *testing.T
 	a.Lifecycle = "author_error"
 	finished := make(chan contracts.Attempt, 1)
 	go func() {
-		finished <- o.finishAttempt(run, workersup.Definition{}, workersup.ManifestTest{}, contracts.Device{}, contracts.Hold{}, a)
+		finished <- o.finishAttempt(run, workersup.Definition{}, workersup.ManifestTest{}, contracts.Device{}, contracts.Hold{}, a, false)
 	}()
 	select {
 	case result := <-finished:
@@ -285,7 +285,7 @@ func TestStepTracePublicationFailurePreservesOperationAndRecordedFailureAtSeal(t
 		t.Fatal(err)
 	}
 	a.Lifecycle = "author_error"
-	result := o.finishAttempt(run, workersup.Definition{}, workersup.ManifestTest{}, contracts.Device{}, contracts.Hold{}, a)
+	result := o.finishAttempt(run, workersup.Definition{}, workersup.ManifestTest{}, contracts.Device{}, contracts.Hold{}, a, false)
 	if result.SealedAt == "" || result.Lifecycle != "author_error" || result.Verdict.Headline != "fail" || result.EvidenceComplete || !contains(result.Verdict.Flags, "trace_incomplete") || !reflect.DeepEqual(result.Checks, stored.Checks) || !reflect.DeepEqual(result.Attachments, stored.Attachments) || !reflect.DeepEqual(result.EvidenceRefs, stored.EvidenceRefs) {
 		t.Fatal("trace failure changed/lost original execution verdict or concurrent facts", result)
 	}
@@ -351,7 +351,7 @@ func TestStepTraceAcceptedCommitConflictIsIncompleteAtFinalAttemptCAS(t *testing
 		t.Fatal("failed accepted receipt claimed durability or fenced unrelated writes", summary, err, o.Store.DispatchError())
 	}
 	a.Lifecycle = "author_error"
-	result := o.finishAttempt(run, workersup.Definition{}, workersup.ManifestTest{}, contracts.Device{}, contracts.Hold{}, a)
+	result := o.finishAttempt(run, workersup.Definition{}, workersup.ManifestTest{}, contracts.Device{}, contracts.Hold{}, a, false)
 	if result.SealedAt == "" || result.EvidenceComplete || !contains(result.Verdict.Flags, "trace_incomplete") || result.Lifecycle != "author_error" || len(recordedSteps(t, o, a.AttemptID)) != 0 {
 		t.Fatal("accepted publication failure disappeared at seal", result)
 	}

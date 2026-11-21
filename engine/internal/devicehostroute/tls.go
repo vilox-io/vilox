@@ -1,9 +1,12 @@
 package devicehostroute
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"net/url"
 
 	"dev.vilox/engine/internal/contracts"
@@ -38,4 +41,49 @@ func UpstreamTLSConfig(origin string, material *contracts.HostServiceTLS) (*tls.
 	config.RootCAs = x509.NewCertPool()
 	config.RootCAs.AddCert(cert)
 	return config, nil
+}
+
+// UpstreamTLSConfigFor binds one current direct route to an exact capture
+// endpoint. Multiple ready routes for the same endpoint are an ownership
+// ambiguity and must never be resolved by list order.
+func (m *Manager) UpstreamTLSConfigFor(ctx context.Context, workspace, deviceID, address string) (*tls.Config, string, error) {
+	rawRoutes, err := m.db.ListReadyDirectHostRoutes(ctx, workspace, deviceID, address)
+	if err != nil {
+		return nil, "", err
+	}
+	var selected *contracts.HostServiceRoute
+	for _, raw := range rawRoutes {
+		var stored record
+		if err := json.Unmarshal(raw, &stored); err != nil {
+			return nil, "", err
+		}
+		if selected != nil {
+			return nil, "", errors.New("HOST_ROUTE_UPSTREAM_OWNER_CONFLICT")
+		}
+		route := stored.HostServiceRoute
+		selected = &route
+	}
+	if selected == nil || selected.UpstreamTls.CaDer == "" {
+		return nil, "", nil
+	}
+	unlock, err := m.lock(ctx, selected.RouteID)
+	if err != nil {
+		return nil, "", err
+	}
+	defer unlock()
+	record, closure, _, _, err := m.load(ctx, workspace, selected.RouteID)
+	if err != nil {
+		return nil, "", err
+	}
+	route := record.HostServiceRoute
+	if route.State != "ready" || route.ProofRef == "" || closure.Status != "pending" || closure.ProofRef != route.ProofRef ||
+		route.WorkspaceID != workspace || route.DeviceID != deviceID || route.Kind != "direct" || route.DeviceAddress != address ||
+		route.StudioInstance != m.studio {
+		return nil, "", errors.New("HOST_ROUTE_UPSTREAM_OWNER_CHANGED")
+	}
+	config, err := UpstreamTLSConfig(route.HostOrigin, &route.UpstreamTls)
+	if err != nil {
+		return nil, "", err
+	}
+	return config, route.RouteID, nil
 }

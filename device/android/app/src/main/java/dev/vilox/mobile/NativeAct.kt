@@ -641,15 +641,34 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                             try { driver.check(chosen!!, ::check) }
                             catch (error: Exception) { recordFailure("scroll_cycle_check", error); throw error }
                             finally { checkNs = SystemClock.elapsedRealtimeNanos() - stageStarted }
-                            scrollInputAttempts++
-                            stageStarted = SystemClock.elapsedRealtimeNanos()
-                            val completion = try { driver.input(request.action, chosen, null, ::check) }
-                                catch (error: Exception) { recordFailure("scroll_cycle_input", error); throw error }
-                                finally { inputNs = SystemClock.elapsedRealtimeNanos() - stageStarted }
-                            recordInput(completion, "scroll_cycle_input")
-                            inputStatus = completion.status
-                            if (completion.effect != "not_applied") effect = completion.effect
-                            if (completion.status != "completed") throw NativeActAbort(inputFailure(completion))
+                            var completion: InputCompletion? = null
+                            while (completion == null) {
+                                scrollInputAttempts++
+                                stageStarted = SystemClock.elapsedRealtimeNanos()
+                                val attempt = try { driver.input(request.action, chosen, null, ::check) }
+                                    catch (error: Exception) { recordFailure("scroll_cycle_input", error); throw error }
+                                    finally { inputNs = SystemClock.elapsedRealtimeNanos() - stageStarted }
+                                if (!safeDownGuardRetry(attempt)) {
+                                    completion = attempt
+                                    continue
+                                }
+                                // The DOWN admission rejected before any event,
+                                // contact, key or mutation was started. A new
+                                // sample and admission can safely resolve the
+                                // changed window surface without replaying a
+                                // possible input.
+                                logDownGuardRetry(attempt, request.actionId, request.sessionId, request.sequence)
+                                searchFrame = sample(true)
+                                val resolved = admit(searchFrame, inputTarget!!, true)
+                                searchFrame = resolved.frame
+                                chosen = resolved.target
+                                targetInfo = chosen?.info()
+                            }
+                            val settled = completion!!
+                            recordInput(settled, "scroll_cycle_input")
+                            inputStatus = settled.status
+                            if (settled.effect != "not_applied") effect = settled.effect
+                            if (settled.status != "completed") throw NativeActAbort(inputFailure(settled))
                             scrollInputsCompleted++
                             swipes++
                             stageStarted = SystemClock.elapsedRealtimeNanos()
@@ -673,10 +692,34 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     if (kind == "setChecked" && chosen!!.point == null) {
                         chosen = admit(sample(true, waitForForeground = true), request.target!!, true).target
                     }
-                    val completion = driver.input(request.action, chosen, destination, ::check)
-                    recordInput(completion, "input")
-                    effect = completion.effect
-                    if (completion.status != "completed") throw NativeActAbort(inputFailure(completion))
+                    var completion: InputCompletion? = null
+                    while (completion == null) {
+                        val attempt = driver.input(request.action, chosen, destination, ::check)
+                        if (!safeDownGuardRetry(attempt)) {
+                            completion = attempt
+                            continue
+                        }
+                        // A selector-based pointer can encounter an animated
+                        // window or IME surface between the final readiness
+                        // sample and DOWN. Only a proof that the sequence
+                        // started no event/contact/mutation may re-enter
+                        // admission under the same action deadline.
+                        logDownGuardRetry(attempt, request.actionId, request.sessionId, request.sequence)
+                        val resolved = admit(
+                            sample(pointer, waitForForeground = true),
+                            inputTarget!!,
+                            pointer,
+                            if (kind == "drag" || kind == "swipe") request.action.to else null,
+                        )
+                        frame = resolved.frame
+                        chosen = resolved.target
+                        destination = resolved.destination
+                        targetInfo = chosen?.info()
+                    }
+                    val settled = completion!!
+                    recordInput(settled, "input")
+                    effect = settled.effect
+                    if (settled.status != "completed") throw NativeActAbort(inputFailure(settled))
                 }
             } finally { actMs = now() - acting }
             val verifying = now()
@@ -863,6 +906,20 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
         "TIMEOUT", "CANCELLED", "VERIFY_FAILED", "APP_NOT_FOREGROUND" -> completion.code
         "EXECUTION_SESSION_STOPPING" -> "CANCELLED"
         else -> if (completion.effect == "unknown") "INJECTION_UNCONFIRMED" else "INJECTION_FAILED"
+    }
+    private fun safeDownGuardRetry(completion: InputCompletion): Boolean {
+        val diagnostics = completion.diagnostics ?: return false
+        return completion.failureOrigin == InputFailureOrigin.DOWN_GUARD &&
+            completion.effect == "not_applied" && !completion.partial &&
+            diagnostics.mutationsStarted == 0L && diagnostics.acceptedEvents == 0L &&
+            diagnostics.completedTouchContacts == 0L && !diagnostics.contactOpen && !diagnostics.keysOpen &&
+            diagnostics.cleanupConfirmed
+    }
+    private fun logDownGuardRetry(completion: InputCompletion, actionId: String, sessionId: String, sequence: String) {
+        Log.i("ViloxTiming", JSONObject().put("event", "act_down_guard_retry")
+            .put("actionId", actionId).put("sessionId", sessionId)
+            .put("sequence", sequence).put("preflightCode", completion.preflightCode ?: JSONObject.NULL)
+            .put("failure", completion.code).toString())
     }
     companion object {
         private fun knownBoolean(node: JSONObject, field: String): Boolean = NativeNodeFacts.value(node, field) as? Boolean

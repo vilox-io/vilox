@@ -24,6 +24,32 @@ func (r *tcpHostReceipt) http2RequestPrefixForHostTerminal() *http2RequestPrefix
 	return r.http2RequestPrefixBounded(true)
 }
 
+// A TLS peer can close the HTTP/2 protocol with a complete frame boundary
+// without also producing a separate raw TCP FIN before the capture stops.
+// The native send frontier separately proves every client byte reached this
+// receipt. The HTTP/2 retirement then proves protocol EOF before local close,
+// an acknowledged frame boundary, zero unconsumed bytes, and a complete
+// request side while preserving any response-stream reset as a real gap.
+func (r *tcpHostReceipt) http2RequestPrefixForRecordingTerminal() *http2RequestPrefixFacts {
+	if r == nil || !r.Cancelled ||
+		r.Terminal != "tunnel_cancelled" && r.Terminal != "transparent_http_drain_failed" ||
+		r.Connect != nil || r.CloseError != "" || r.Protocol != "tls" ||
+		r.Wire == nil || !r.Wire.Valid(tcpHostStreamProducer) || r.Wire.ReadError != "" ||
+		r.WireReadErrors != 0 || r.HTTP1ReadInterruptWireErrors != 0 ||
+		!r.TLSHandshakeComplete || !r.TLSRecordBoundaries {
+		return nil
+	}
+	var retirement struct {
+		DrainError        string `json:"drainError"`
+		DrainFailureStage string `json:"drainFailureStage"`
+	}
+	if contracts.DecodeJSON(r.HTTPRetirement, &retirement) != nil ||
+		retirement.DrainFailureStage != "tls_close_write" || retirement.DrainError == "" {
+		return nil
+	}
+	return r.requestScope().verifiedHTTP2RequestPrefix(true, false, retirement.DrainError)
+}
+
 func (r *tcpHostReceipt) http2RequestPrefixBounded(requestBounded bool) *http2RequestPrefixFacts {
 	if r == nil || !requestBounded && r.Cancelled || requestBounded && (!r.Cancelled || r.Terminal != "tunnel_cancelled" && r.Terminal != "transparent_http_drain_failed") ||
 		requestBounded && r.Connect != nil || r.CloseError != "" || !requestBounded && r.Terminal != "transparent_http_drain_failed" ||
@@ -35,10 +61,10 @@ func (r *tcpHostReceipt) http2RequestPrefixBounded(requestBounded bool) *http2Re
 }
 
 func (scope requestProtocolScope) http2RequestPrefix(requestBounded bool) *http2RequestPrefixFacts {
-	return scope.verifiedHTTP2RequestPrefix(requestBounded, false)
+	return scope.verifiedHTTP2RequestPrefix(requestBounded, false, "")
 }
 
-func (scope requestProtocolScope) verifiedHTTP2RequestPrefix(requestBounded, controlOnly bool) *http2RequestPrefixFacts {
+func (scope requestProtocolScope) verifiedHTTP2RequestPrefix(requestBounded, controlOnly bool, recordingTerminalError string) *http2RequestPrefixFacts {
 	var http struct {
 		ApplicationReadBytes            int64           `json:"applicationReadBytes"`
 		ApplicationReadEOF              bool            `json:"applicationReadEOF"`
@@ -76,7 +102,10 @@ func (scope requestProtocolScope) verifiedHTTP2RequestPrefix(requestBounded, con
 	}
 	var prefix http2RequestPrefixFacts
 	if contracts.DecodeJSON(http.ProtocolTerminalFacts.RequestPrefix, &prefix) != nil || prefix.Producer != "go_http2_client_request_prefix_v2" ||
-		prefix.RequestSourceError == nil || *prefix.RequestSourceError != "" || len(prefix.RequestProtocolErrors) != 0 ||
+		prefix.RequestSourceError == nil ||
+		recordingTerminalError == "" && *prefix.RequestSourceError != "" ||
+		recordingTerminalError != "" && *prefix.RequestSourceError != recordingTerminalError ||
+		len(prefix.RequestProtocolErrors) != 0 ||
 		prefix.ClientBytes <= 24 ||
 		len(prefix.ClientSHA256) != 64 || strings.Trim(prefix.ClientSHA256, "0123456789abcdef") != "" ||
 		prefix.ClientPrefaceBytes != 24 || prefix.IncomingFrames <= 0 || !prefix.ClientFrameBoundary || !prefix.LastFrameAcknowledged ||
@@ -84,7 +113,10 @@ func (scope requestProtocolScope) verifiedHTTP2RequestPrefix(requestBounded, con
 		prefix.AdmittedRequestStreams < 0 || prefix.CompletedRequestStreams < 0 || prefix.CompletedRequestStreams > prefix.AdmittedRequestStreams ||
 		prefix.UnfinishedRequestStreams < 0 || requestBounded && prefix.UnfinishedRequestStreams != 0 ||
 		prefix.AdmittedRequestStreams-prefix.CompletedRequestStreams != int64(prefix.UnfinishedRequestStreams) ||
-		prefix.UnfinishedResponseStreams < 0 || !controlOnly && len(prefix.UnfinishedStreams) == 0 {
+		prefix.UnfinishedResponseStreams < 0 ||
+		recordingTerminalError != "" &&
+			(prefix.UnfinishedRequestStreams != 0 || prefix.UnfinishedResponseStreams != 0 || len(prefix.UnfinishedStreams) != 0) ||
+		recordingTerminalError == "" && !controlOnly && len(prefix.UnfinishedStreams) == 0 {
 		return nil
 	}
 	// The merged failure is retained. Every reported protocol error must have

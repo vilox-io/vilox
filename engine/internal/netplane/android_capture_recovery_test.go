@@ -19,7 +19,7 @@ func (f *androidCaptureFixture) neighbor(t *testing.T, n *Netplane, device contr
 	if err := f.registry.Bind(device, f.agent); err != nil {
 		t.Fatal(err)
 	}
-	s, err := n.Open(t.Context(), Session{WorkspaceID: "w", DeviceID: device.DeviceID, PrincipalID: f.p.ID, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []Rule{}})
+	s, err := n.Open(t.Context(), Session{WorkspaceID: "w", DeviceID: device.DeviceID, Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: f.p.ID}, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []Rule{}})
 	if err != nil {
 		t.Fatal(err)
 	}

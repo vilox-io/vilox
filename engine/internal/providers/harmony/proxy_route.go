@@ -187,6 +187,9 @@ func (p *Provider) closeHostRoute(ctx context.Context, route devicehostroute.Bin
 	if _, _, err := p.verifyProxyRoute(ctx, route); err != nil {
 		return "", err
 	}
+	// A remove command may time out after applying the mutation. The exact
+	// same-carrier inventory above is the authoritative outcome and supersedes
+	// that command's missing receipt.
 	return devicehostroute.Proof("hdc-reverse-absent", route), nil
 }
 

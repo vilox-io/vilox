@@ -59,6 +59,9 @@ func nativeOutsideHTTPRequestDomain(event vpntunnel.Event) bool {
 	if stunBindingDatagram(udp[8:]) || rtcpReceiverReportDatagram(udp[8:]) {
 		return true
 	}
+	if ntpClientRequestDatagram(event.Packet.Direction, udp) {
+		return true
+	}
 	// The existing DNS service contract is additionally checked against the
 	// complete original message grammar; port 53 alone never excludes bytes.
 	flags := uint16(0)
@@ -68,6 +71,18 @@ func nativeOutsideHTTPRequestDomain(event vpntunnel.Event) bool {
 	isDNS := event.Packet.Direction == "device_to_upstream" && binary.BigEndian.Uint16(udp[2:4]) == 53 && flags&0x8000 == 0 ||
 		event.Packet.Direction == "upstream_to_device" && binary.BigEndian.Uint16(udp[:2]) == 53 && flags&0x8000 != 0
 	return isDNS && completeDNSDatagram(udp[8:])
+}
+
+// A complete NTP client request is a finite UDP application message. It
+// cannot later become part of an HTTP/1, HTTP/2 or TLS request stream.
+func ntpClientRequestDatagram(direction string, udp []byte) bool {
+	if direction != "device_to_upstream" || len(udp) < 48 || binary.BigEndian.Uint16(udp[2:4]) != 123 {
+		return false
+	}
+	message := udp[8:]
+	version := message[0] >> 3 & 7
+	mode := message[0] & 7
+	return (version == 3 || version == 4) && mode == 3
 }
 
 // A resolver error does not make a known DNS query an HTTP request. Keep the
@@ -142,7 +157,7 @@ func nativeUDPRelayControlOutsideRequestDomain(event vpntunnel.Event) bool {
 		f.UnforwardedBytes == 0 && f.ReadBytes == f.WrittenBytes
 }
 
-// RFC 3810: recognize a complete MLDv2 report with the base Router Alert
+// RFC 9777: recognize a complete MLDv2 report with the base Router Alert
 // hop-by-hop header. Other IPv6 extensions and unproved control messages keep
 // their gaps; an ICMP type byte alone is not a protocol-domain proof.
 func completeMLDv2Report(raw []byte) bool {
@@ -151,10 +166,14 @@ func completeMLDv2Report(raw []byte) bool {
 	}
 	source := netip.AddrFrom16([16]byte(raw[8:24]))
 	destination := netip.AddrFrom16([16]byte(raw[24:40]))
-	// ICMPv6 next header, eight-byte HBH header, Router Alert value zero,
-	// then zero-length PadN. No unexamined extension bytes are excluded.
-	if !(source.IsLinkLocalUnicast() || source.IsUnspecified()) || destination != netip.MustParseAddr("ff02::16") ||
-		[8]byte(raw[40:48]) != [8]byte{58, 0, 5, 2, 0, 0, 1, 0} {
+	if !(source.IsLinkLocalUnicast() || source.IsUnspecified()) || destination != netip.MustParseAddr("ff02::16") {
+		return false
+	}
+	// Eight-byte Hop-by-Hop header for ICMPv6, with aligned Router Alert
+	// value zero and zero-length PadN in either order.
+	switch [8]byte(raw[40:48]) {
+	case [8]byte{58, 0, 5, 2, 0, 0, 1, 0}, [8]byte{58, 0, 1, 0, 5, 2, 0, 0}:
+	default:
 		return false
 	}
 	report := raw[48:]

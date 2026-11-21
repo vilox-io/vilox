@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -83,7 +84,7 @@ func TestExecutorReplacementOfficialTerminalAndAbsentAreDistinct(t *testing.T) {
 				t.Fatal(r)
 			}
 			again, err := p.InspectExecutorRetirement(context.Background(), s)
-			if err != nil || again != r {
+			if err != nil || !reflect.DeepEqual(again, r) {
 				t.Fatal(again, err)
 			}
 			_, err = p.RetireExecutor(context.Background(), s)

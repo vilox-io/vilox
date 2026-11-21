@@ -16,7 +16,7 @@
 
 从当前 `lab/tests` 工作区一次收集以上九个 `generated/*.vilox.ts` 入口，复用当前有效的 `labPreparation`。含商城的组合定义使用明确的 HTTP 抓包环境，不传 `tlsFixture`；独立 UI/TLS 验收仍可使用原有严格 fixture TLS 配置。SDK hooks 按作者文件隔离，九个标题互不重复；不需要分别创建九个定义。
 
-最终验收必须实际运行 Android、iOS、Harmony 三个模拟器的 27 格，保留真实 UI 证据及原必需检查。两条商城各自的四项检查完整保留：`goal-check-1`（精确订单 UI）、`loginTraffic`（登录请求）、`productsMock`（原产品 Mock 命中）、`backendOrders`（唯一 O-0001、p03 两件、2380 分）。两条保留 `open(..., network: true)`，使用当前按 run 隔离的 fixture 和 `/qa/orders?run=`，不使用全局 reset。
+最终验收必须实际运行 Android、iOS、Harmony 三个模拟器的 27 格，保留真实 UI 证据及原必需检查。两条商城各自的四项检查完整保留：`goal-check-1`（精确订单 UI）、`loginTraffic`（登录请求）、`productsMock`（原产品 Mock 命中）、`backendOrders`（唯一 O-0001、p03 两件、2380 分）。两条使用当前按 run 隔离的 fixture 和 `/qa/orders?run=`；iOS 有已准备的 TLS 夹具时，抓包用例也走 HTTPS。
 
 本轮已实际收集、冻结并完成三模拟器并行运行：`run_6783012975920a2b88155bba96568f0d`，Android、iOS、Harmony 各 9/9，共 27/27 通过，原必需检查 69/69 通过，零重试。父线程已读取并核对 153 份证据的 SHA-256；282 条原生输入全部结算，234 项用例资源全部关闭。
 

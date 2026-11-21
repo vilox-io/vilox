@@ -74,7 +74,8 @@ func configureManagedNetworkCaptureForDevice(t *testing.T, o *Orchestrator, devi
 
 func registerManagedNetworkAttempt(t *testing.T, o *Orchestrator, run contracts.Run, hold contracts.Hold, id string) contracts.Attempt {
 	t.Helper()
-	a := contracts.Attempt{AttemptID: id, RunID: run.RunID, DefinitionHash: run.DefinitionHash, DeviceID: hold.DeviceID, HoldID: hold.HoldID, EpochAtStart: hold.Epoch, SessionIDAtStart: hold.SessionID, Lifecycle: "running", StartedAt: store.Now()}
+	cell := runCellForTest(t, run, hold.DeviceID)
+	a := contracts.Attempt{CellID: cell.CellID, AssignmentRevision: cell.AssignmentRevision, AttemptID: id, RunID: run.RunID, DefinitionHash: run.DefinitionHash, DeviceID: hold.DeviceID, HoldID: hold.HoldID, EpochAtStart: hold.Epoch, SessionIDAtStart: hold.SessionID, Lifecycle: "running", StartedAt: store.Now()}
 	if err := o.registerAttempt(context.Background(), run, a); err != nil {
 		t.Fatal(err)
 	}

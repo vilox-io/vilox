@@ -96,9 +96,11 @@ export function useStudioController(readOnlyReport = false) {
   useEffect(() => {
     if (!attention) return;
     const current = devices.find(
-      (device) => device.deviceId === attention.deviceId,
+      (device) => device.deviceId === attention.device.deviceId,
     );
-    if (current !== attention) setAttention(current ?? null);
+    if (current !== attention.device) {
+      setAttention(current ? { ...attention, device: current } : null);
+    }
   }, [devices, attention]);
   const [search, setSearch] = binding("search");
   const [connectionRevision, setConnectionRevision] =

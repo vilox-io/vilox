@@ -73,27 +73,14 @@ func (a *Authority) ValidateRunDevice(ctx context.Context, workspace, deviceID, 
 }
 
 func (a *Authority) runDeviceOwnersClear(ctx context.Context, workspace string, device contracts.Device, own contracts.Hold) error {
-	holds, err := a.Store.List(ctx, "hold", "")
+	// device.HoldID is the only occupancy source. Historical holds contribute
+	// only the owners whose unresolved effects still need settlement proof.
+	if device.HoldID != "" && own.HoldID != device.HoldID {
+		return errors.New("DEVICE_BUSY")
+	}
+	owners, err := a.Store.AdmissionHoldOwners(ctx, device.DeviceID)
 	if err != nil {
 		return err
-	}
-	owners := []string{}
-	seen := map[string]bool{}
-	for _, raw := range holds {
-		var hold contracts.Hold
-		if err = contracts.DecodeJSON(raw, &hold); err != nil {
-			return err
-		}
-		if hold.DeviceID != device.DeviceID {
-			continue
-		}
-		if hold.State != "released" && hold.HoldID != own.HoldID {
-			return errors.New("DEVICE_BUSY")
-		}
-		if !seen[hold.OwnerID] {
-			seen[hold.OwnerID] = true
-			owners = append(owners, hold.OwnerID)
-		}
 	}
 	activeKnown := device.ActiveInputID == ""
 	if len(owners) != 0 {

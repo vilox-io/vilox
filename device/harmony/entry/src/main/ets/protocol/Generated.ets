@@ -237,6 +237,7 @@ export interface IOSPacketTunnelIPv6 {
 export interface IOSPacketTunnelPlan {
   sourceIdentity: IOSPacketTunnelSourceIdentity;
   configurationBaselineHash: string;
+  persistentConfigurationHash: string;
   captureScope: IOSPacketTunnelCaptureScope;
   routingMethod: string;
   engineIdentity: string;
@@ -263,6 +264,7 @@ export interface IOSPacketTunnelRoutingFacts {
   minimumOSVersion: string;
   sourceIdentity?: IOSPacketTunnelSourceIdentity;
   configurationBaselineHash?: string;
+  persistentConfigurationHash?: string;
   systemVPNStatus: string;
   osStatusObservedAt?: string;
   unavailableReason?: string;
@@ -520,6 +522,7 @@ export interface NativeIOSConfigurationRestoreRequest {
   leaseId: string;
   sourceIdentity: IOSPacketTunnelSourceIdentity;
   baselineHash: string;
+  persistentConfigurationHash: string;
   controllerPreparationId: string;
 }
 export interface NativeIOSConfigurationRestoreResult {

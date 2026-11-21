@@ -2,6 +2,7 @@ package authority
 
 import (
 	"context"
+	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"errors"
 	"reflect"

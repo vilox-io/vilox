@@ -24,6 +24,25 @@ import (
 	"dev.vilox/engine/internal/netplane"
 )
 
+type networkDecodeOutput struct {
+	FlowID   string `json:"flowId"`
+	Status   string `json:"status"`
+	Sections []struct {
+		Kind        string         `json:"kind"`
+		Data        map[string]any `json:"data"`
+		EvidenceIDs []string       `json:"evidenceIds"`
+	} `json:"sections"`
+}
+
+func unmarshalNetworkDecodeOutput(t *testing.T, result contracts.NetworkFlowDecodeResult) networkDecodeOutput {
+	t.Helper()
+	var output networkDecodeOutput
+	if err := json.Unmarshal([]byte(result.OutputJSON), &output); err != nil {
+		t.Fatal(err)
+	}
+	return output
+}
+
 func businessDecoderPackage(t *testing.T) string {
 	t.Helper()
 	engine, err := filepath.Abs("../..")
@@ -233,10 +252,11 @@ func TestNetworkDecodeFlowFromCapturedLoopbackNeuron(t *testing.T) {
 	if err := json.Unmarshal(data, &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Output.FlowID != flow.FlowID || result.Output.Status != "decoded" || len(result.Output.Sections) != 1 || result.Output.Sections[0].Kind != "neuron" || !strings.Contains(string(data), "sample.click") || !strings.Contains(string(data), "9007199254740993") {
+	output := unmarshalNetworkDecodeOutput(t, result)
+	if output.FlowID != flow.FlowID || output.Status != "decoded" || len(output.Sections) != 1 || output.Sections[0].Kind != "neuron" || !strings.Contains(result.OutputJSON, "sample.click") || !strings.Contains(result.OutputJSON, "9007199254740993") {
 		t.Fatalf("captured flow decoder result=%s", data)
 	}
-	if result.Output.Sections[0].EvidenceIDs[0] != flow.RequestBodyRef {
+	if output.Sections[0].EvidenceIDs[0] != flow.RequestBodyRef {
 		t.Fatal("decoder lost original captured evidence")
 	}
 }
@@ -305,7 +325,8 @@ func TestNetworkDecodeFlowInstalledBusinessPluginAndBoundaries(t *testing.T) {
 			if err := json.Unmarshal(data, &result); err != nil {
 				t.Fatal(err)
 			}
-			if result.Output.FlowID != flow.FlowID || result.Output.Status != "decoded" || result.PluginID != plugin.ID || result.PluginVersion != plugin.Version || result.EvidenceID == "" || len(result.Output.Sections) != 1 {
+			output := unmarshalNetworkDecodeOutput(t, result)
+			if output.FlowID != flow.FlowID || output.Status != "decoded" || result.PluginID != plugin.ID || result.PluginVersion != plugin.Version || result.EvidenceID == "" || len(output.Sections) != 1 {
 				t.Fatalf("decode=%s", data)
 			}
 			artifact, _, release, err := s.Evidence.ReadOwned(ctx, result.EvidenceID, "w")

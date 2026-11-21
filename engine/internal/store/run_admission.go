@@ -8,6 +8,40 @@ import (
 	"dev.vilox/engine/internal/contracts"
 )
 
+const admissionHoldOwnersSQL = `SELECT json_extract(body,'$.ownerId')
+ FROM docs INDEXED BY docs_hold_device
+ WHERE kind='hold' AND json_extract(body,'$.deviceId')=?
+ ORDER BY created,id`
+
+// AdmissionHoldOwners returns the owners whose device effects still need their
+// original settlement checks. A hold is not returned as an occupancy fact.
+func (s *Store) AdmissionHoldOwners(ctx context.Context, device string) ([]string, error) {
+	if device == "" {
+		return nil, errors.New("ADMISSION_DEVICE_REQUIRED")
+	}
+	rows, err := s.reader(ctx).QueryContext(ctx, admissionHoldOwnersSQL, device)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	owners := []string{}
+	seen := map[string]bool{}
+	for rows.Next() {
+		var owner string
+		if err := rows.Scan(&owner); err != nil {
+			return nil, err
+		}
+		if owner == "" {
+			return nil, errors.New("ADMISSION_HOLD_OWNER_REQUIRED")
+		}
+		if !seen[owner] {
+			seen[owner] = true
+			owners = append(owners, owner)
+		}
+	}
+	return owners, rows.Err()
+}
+
 const admissionInputsSQL = `SELECT body FROM docs INDEXED BY docs_input_unsettled
  WHERE kind='input' AND json_extract(body,'$.settlement') IN ('running','interrupted')
  AND json_extract(body,'$.ownerId') IN (SELECT value FROM json_each(?))

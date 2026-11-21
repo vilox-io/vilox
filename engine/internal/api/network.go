@@ -2,11 +2,16 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/pem"
 	"errors"
+	"fmt"
+	"time"
 
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/store"
@@ -229,7 +234,46 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 		if e != nil {
 			return nil, e
 		}
-		return map[string]any{"pem": string(ca.PEM), "hash": digest.Hash(ca.PEM), "trustNotVerified": true}, nil
+		return map[string]any{"pem": string(ca.PEM), "hash": fmt.Sprintf("%x", sha256.Sum256(ca.Cert.Raw)), "trustNotVerified": true}, nil
+	case "network.labCertificate":
+		if !p.IsOperator() {
+			return nil, errors.New("OPERATOR_SOCKET_REQUIRED")
+		}
+		csr, err := base64.StdEncoding.Strict().DecodeString(str(x, "csrDer"))
+		if err != nil {
+			return nil, errors.New("LAB_CERTIFICATE_CSR_INVALID")
+		}
+		var addresses []string
+		items, ok := x["addresses"].([]any)
+		if !ok {
+			return nil, errors.New("LAB_CERTIFICATE_ADDRESSES_INVALID")
+		}
+		for _, item := range items {
+			address, ok := item.(string)
+			if !ok {
+				return nil, errors.New("LAB_CERTIFICATE_ADDRESSES_INVALID")
+			}
+			addresses = append(addresses, address)
+		}
+		ca, err := netplane.ReadHostCA(s.Store)
+		if err != nil {
+			return nil, err
+		}
+		certificate, notAfter, err := ca.IssueLabServer(csr, addresses)
+		if err != nil {
+			return nil, err
+		}
+		der, _ := pem.Decode(certificate)
+		if der == nil {
+			return nil, errors.New("LAB_CERTIFICATE_ISSUE_FAILED")
+		}
+		leafHash := sha256.Sum256(der.Bytes)
+		return map[string]any{
+			"certificatePem": string(certificate), "caPem": string(ca.PEM),
+			"caDerBase64": base64.StdEncoding.EncodeToString(ca.Cert.Raw),
+			"caSha256":    fmt.Sprintf("%x", sha256.Sum256(ca.Cert.Raw)),
+			"leafSha256":  hex.EncodeToString(leafHash[:]),
+			"notAfter":    notAfter.UTC().Format(time.RFC3339)}, nil
 	case "network.snapshot":
 		snapshot, err := s.Net.CaptureSnapshot(ctx, ws, str(x, "sessionId"))
 		if err != nil {

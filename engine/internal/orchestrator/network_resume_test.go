@@ -62,7 +62,7 @@ func managedNetworkFixture(t *testing.T, wrap func(*testdevice.Provider) provide
 	t.Cleanup(func() { n.Close() })
 	o := &Orchestrator{Store: db, Authority: a, Auth: authz.New(db), Net: n}
 	configureManagedNetworkCapture(t, o)
-	run := contracts.Run{RunID: "borrower", WorkspaceID: "w", DefinitionHash: "definition", DeviceIDs: []string{"fake-device"}, Lifecycle: "running"}
+	run := contracts.Run{RunID: "borrower", WorkspaceID: "w", DefinitionHash: "definition", DeviceIDs: []string{"fake-device"}, Lifecycle: "running", Assignments: []contracts.RunCellAssignment{{CellID: "borrower-cell", DeviceID: "fake-device", State: "pending", AttemptIDs: []string{}}}}
 	if err = db.Put(ctx, "run", run.RunID, "w", run); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func managedNetworkFixture(t *testing.T, wrap func(*testdevice.Provider) provide
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := n.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: hold.DeviceID, PrincipalID: "managed-principal", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []netplane.Rule{{ID: "manual", Action: "mock", Status: 200, Body: "before"}}})
+	session, err := n.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: hold.DeviceID, Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: "managed-principal"}, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []netplane.Rule{{ID: "manual", Action: "mock", Status: 200, Body: "before"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestNetworkResumeRejectsUnsealedOrUnclosedBorrower(t *testing.T) {
 			if _, err := o.Store.Get(ctx, "network_session", session.SessionID, &before); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := o.NetworkResume(ctx, "w", session.SessionID, session.Generation); err == nil || err.Error() != "CRITICAL_RESOURCE_UNRESOLVED" {
+			if _, err := o.restoreOwnedNetwork(ctx, "w", before); err == nil || err.Error() != "CRITICAL_RESOURCE_UNRESOLVED" {
 				t.Fatal("unclosed borrower restored", reason, err)
 			}
 			var after contracts.NetworkSession
@@ -190,14 +190,14 @@ func TestNetworkResumeRestoresLatestManualGenerationAfterExactOwnerRelease(t *te
 	if err = o.Store.Put(ctx, "run", run.RunID, "w", run); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = o.NetworkResume(ctx, "w", session.SessionID, session.Generation); err != store.ErrConflict {
+	if _, err = o.restoreOwnedNetwork(ctx, "w", session); err != store.ErrConflict {
 		t.Fatal("stale generation restored", err)
 	}
-	if _, err = o.NetworkResume(ctx, "other", session.SessionID, updated.Generation); err == nil {
+	if _, err = o.restoreOwnedNetwork(ctx, "other", updated); err == nil {
 		t.Fatal("foreign workspace restored")
 	}
-	restored, err := o.NetworkResume(ctx, "w", session.SessionID, updated.Generation)
-	if err != nil || restored.State != "active" || restored.BorrowedBy != "" || restored.Generation != updated.Generation || restored.BindingID == session.BindingID {
+	restored, err := o.restoreOwnedNetwork(ctx, "w", updated)
+	if err != nil || restored.State != "active" || restored.Owner.Kind != "manual" || restored.Owner.RunID != "" || restored.Generation != updated.Generation || restored.BindingID == session.BindingID {
 		t.Fatal("manual session not restored", restored, err)
 	}
 	proxy, _ := url.Parse("http://" + restored.Address)
@@ -232,10 +232,10 @@ func TestAutomaticNetworkRestoreUsesTheSameOwnerClosureQueryBeforeSeal(t *testin
 				t.Fatal(err)
 			}
 			if uncertain {
-				if current.State != "paused" || current.BorrowedBy != run.RunID {
+				if current.State != "paused" || current.Owner.Kind != "run" || current.Owner.RunID != run.RunID {
 					t.Fatal("automatic restore ignored uncovered unknown", current)
 				}
-			} else if current.State != "active" || current.BorrowedBy != "" {
+			} else if current.State != "active" || current.Owner.Kind != "manual" || current.Owner.RunID != "" {
 				t.Fatal("fully retired borrower blocked before seal", current)
 			}
 			for _, closure := range resources {

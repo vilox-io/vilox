@@ -81,7 +81,8 @@ func failedAuthorTriageFixture(t *testing.T, evidenceComplete bool) (*Orchestrat
 		t.Fatal(attempt)
 	}
 	run.Lifecycle, run.SealedAt, run.Verdict = "finished", store.Now(), attempt.Verdict
-	plan, err := makeRunPlan(run, definition, map[string]contracts.Device{attempt.DeviceID: {Platform: "android", Kind: "physical"}})
+	run.CoverageTargets = coverageTargetsForTest(map[string]contracts.Device{attempt.DeviceID: {Platform: "android", Kind: "physical"}})
+	plan, err := makeRunPlan(run, definition)
 	if err != nil {
 		t.Fatal(err)
 	}

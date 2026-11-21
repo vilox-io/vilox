@@ -313,7 +313,7 @@ test('explicit backend origin',{requires:{state:'backend'}},async ctx=>{
 	if err != nil {
 		t.Fatal(err)
 	}
-	attempt := o.runAttempt(t.Context(), run, definition, definition.Manifest[0], device, hold, attemptNetwork{sessionID: session.SessionID}, 0, "", "")
+	attempt := runAttemptForTest(t, o, t.Context(), run, definition, definition.Manifest[0], device, hold, attemptNetwork{sessionID: session.SessionID}, 0, "", "", runCellForTest(t, run, device.DeviceID))
 	if attempt.Lifecycle != "completed" || attempt.SealedAt == "" {
 		t.Fatal("actual Author SDK backend test failed", attempt)
 	}

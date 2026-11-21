@@ -6,7 +6,7 @@ test('Mock REST：同一入口先请求真实列表，再显示 Mock 列表', {
   network: { environment: {} },
   requires: { live: 'ui', mocked: 'ui', window: 'value', calls: 'network', backend: 'value' },
 }, async context => {
-  const run = await open(context, 'network', { renderDelay: 'off', network: true });
+  const run = await open(context, 'network', { renderDelay: 'off' });
   const match = { host: new URL(deviceBackendURL(context, '/')).hostname, method: 'GET' as const,
     path: '/api/items', headers: { 'X-Lab-Run': run } };
   const trigger = id(context, 'lab-net-rest');

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 )
 
 // NetworkCaptureGap reports whether an undecoded source interval overlaps
@@ -31,6 +32,56 @@ func (s *Store) NetworkCaptureGap(ctx context.Context, workspace, binding string
 type NetworkCaptureGapEvent struct {
 	Sequence int64
 	Body     json.RawMessage
+}
+
+func (s *Store) NetworkInitialTLSFailure(ctx context.Context, workspace, binding, connection string, through int64) (json.RawMessage, error) {
+	rows, err := s.reader(ctx).QueryContext(ctx, `SELECT body FROM events INDEXED BY network_flow_events
+ WHERE workspace=? AND kind='network.capture_gap' AND subject=? AND seq<=?
+ AND json_extract(body,'$.nativeConnectionId')=? AND json_extract(body,'$.reason')='transparent_http_capture_incomplete'
+ AND json_type(body,'$.tlsPreapplication.initialEOF')='object' LIMIT 2`, workspace, binding, through, connection)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var body json.RawMessage
+	for rows.Next() {
+		if body != nil {
+			return nil, errors.New("NETWORK_TLS_PREAPPLICATION_OWNER_AMBIGUOUS")
+		}
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		body = raw
+	}
+	return body, rows.Err()
+}
+
+// NetworkInitialTLSRetirement resolves one natural native retirement for the
+// same binding, connection and destination. The caller still validates the
+// capture wrapper, owner, complete ClientHello bytes and relay accounting.
+func (s *Store) NetworkInitialTLSRetirement(ctx context.Context, workspace, binding, connection, destination string, through int64) (json.RawMessage, error) {
+	rows, err := s.reader(ctx).QueryContext(ctx, `SELECT body FROM events INDEXED BY network_flow_events
+ WHERE workspace=? AND kind='network.capture_transport' AND subject=? AND seq<=?
+ AND json_extract(body,'$.transport.kind')='tcp_retired'
+ AND json_extract(body,'$.transport.destination.nativeConnectionId')=?
+ AND json_extract(body,'$.transport.destination.originalDestination')=? LIMIT 2`, workspace, binding, through, connection, destination)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var body json.RawMessage
+	for rows.Next() {
+		if body != nil {
+			return nil, errors.New("NETWORK_TLS_PREAPPLICATION_RETIREMENT_AMBIGUOUS")
+		}
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		body = raw
+	}
+	return body, rows.Err()
 }
 
 // NetworkTunnelSourceAdmission identifies one host-admitted source, not the

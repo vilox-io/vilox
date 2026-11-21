@@ -29,21 +29,20 @@ export function DeviceWorkspace({ deviceId = "", initialView = "control" }: { de
   const recoveryDevice = devices.find(device => device.deviceId === recoveryId);
   const inventory = devices.map(device => {
     const preparation = preparations.find(item => item.preparationId === device.preparationId);
-    const hold = manualHolds.find(item => item.holdId === device.holdId);
-    const state = deviceState(device, preparation, hold);
+    const state = deviceState(device);
     // Only confirmed absence without an outstanding owner, input or recovery
     // belongs in folded history. Discovery never overrides execution facts.
     const history = device.presence?.status === "absent" && state.status === "offline" &&
       !device.holdId && !device.activeInputId && !device.fenced &&
       device.control?.status !== "connected" && device.control?.status !== "reconnecting" &&
       !(device.control?.status === "needs_attention" && device.readiness.program?.status === "ready");
-    return { device, state, history, debugIssue: androidDebugIssue(device) };
+    return { device, preparation, state, history, debugIssue: androidDebugIssue(device) };
   });
   const present = inventory.filter(item => item.device.presence?.status === "present");
   const unresolved = inventory.filter(item => item.device.presence?.status !== "present" && !item.history);
   const history = inventory.filter(item => item.history);
   function tiles(items: typeof inventory) {
-    return <div className="device-wall">{items.map(({ device, state, debugIssue }) =>
+    return <div className="device-wall">{items.map(({ device, preparation, state, debugIssue }) =>
       <article className="device-tile panel" key={device.deviceId} data-device-id={device.deviceId} style={{ overflowWrap: "anywhere" }}>
         <div className="panel-heading"><h2>{platformNames[device.platform]} · {deviceKinds[device.kind]}</h2><Badge state={state.badge}>{state.label}</Badge></div>
         <p>{deviceLabel(device)} · {device.osVersion || "版本待确认"}</p>
@@ -59,9 +58,9 @@ export function DeviceWorkspace({ deviceId = "", initialView = "control" }: { de
         {device.activeInputId && <p className={device.fenced ? "warning-text" : "muted"}>
           {device.fenced ? "结果待确认的输入：" : "正在执行的输入："}<code>{device.activeInputId}</code>
           {device.fenced ? "；请核对原操作。" : "；等待原操作回执。"}</p>}
-        {device.fenced && <p className={state.status === "preparing" || state.status === "unprepared" ? "muted" : "warning-text"}>
-          {state.status === "preparing" ? "正在准备执行连接，暂不接受新输入。" : state.status === "unprepared"
-            ? "执行连接已关闭，重新准备后才能输入。" : "后续输入已阻断，请核对原操作与接入记录。"}</p>}
+        {device.fenced && <p className={preparation?.state === "preparing" || state.status === "unprepared" ? "muted" : "warning-text"}>
+          {preparation?.state === "preparing" ? "正在准备执行连接，暂不接受新输入。" : state.status === "unprepared"
+            ? "执行器尚未连接；完成准备后才能输入。" : "后续输入已阻断，请核对原操作与接入记录。"}</p>}
         <div className="actions">{(["control", "inspector", "recording"] as const).map(mode =>
           <button key={mode} type="button" disabled={!workspace} onClick={() => { setStreams(false); setSelectedId(device.deviceId); setView(mode); }}>
             {{control: "控制设备", inspector: "检查元素", recording: "录制用例"}[mode]}
@@ -117,7 +116,8 @@ export function DeviceWorkspace({ deviceId = "", initialView = "control" }: { de
       <div className={"device-workspace view-" + view}><DeviceCard key={workspace + ":" + selected.deviceId}
         device={selected} preparation={preparations.find(item => item.preparationId === selected.preparationId)}
         manualHold={manualHolds.find(item => item.workspaceId === workspace && item.deviceId === selected.deviceId && item.holdId === selected.holdId)}
-        workspace={workspace} online={online} perform={perform} attention={() => setAttention(selected)} onDraft={openDraft} workspaceView={view}
+        workspace={workspace} online={online} perform={perform}
+        attention={unknownInput => setAttention({ device: selected, unknownInput: unknownInput ?? false })} onDraft={openDraft} workspaceView={view}
         wirelessConnection={wirelessHandoff?.device.deviceId === selected.deviceId ? wirelessHandoff : undefined} /></div>
     </>}
     <section className="panel" ref={recordsSection} tabIndex={-1} aria-label="设备原记录入口"><h2>原操作与接入记录</h2>

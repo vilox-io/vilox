@@ -48,9 +48,10 @@ func (n *androidCaptureAPINative) NetworkCapturePrepare(_ context.Context, _ con
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.calls = append(n.calls, androidCaptureAPICall{"prepare", q})
-	n.result = contracts.NativeNetworkCaptureResult{ProtocolVersion: q.ProtocolVersion, DeviceID: q.Owner.DeviceID, PreparationID: q.Owner.PreparationID, NetworkSessionID: q.Owner.NetworkSessionID, RouteID: q.Owner.RouteID, CaptureID: q.Owner.CaptureID, Generation: q.Owner.Generation, State: "consent_required", PlanHash: strings.Repeat("a", 64), ConsentRequired: true, EventHighWatermark: "0", ProxyAddress: q.ProxyAddress, DnsAddress: q.DnsAddress, UnderlyingNetworkHandle: q.UnderlyingNetworkHandle, ActualApps: []contracts.NativeNetworkCaptureApp{}, Operation: contracts.NativeNetworkCaptureOperation{RequestID: q.RequestID, Kind: "prepare", State: "completed"}}
+	n.result = contracts.NativeNetworkCaptureResult{ProtocolVersion: q.ProtocolVersion, DeviceID: q.Owner.DeviceID, PreparationID: q.Owner.PreparationID, NetworkSessionID: q.Owner.NetworkSessionID, RouteID: q.Owner.RouteID, CaptureID: q.Owner.CaptureID, Generation: q.Owner.Generation, State: "consent_required", PlanHash: strings.Repeat("a", 64), EventHighWatermark: "0", ProxyAddress: q.ProxyAddress, DnsAddress: q.DnsAddress, UnderlyingNetworkHandle: q.UnderlyingNetworkHandle, ActualApps: []contracts.NativeNetworkCaptureApp{}, Operation: contracts.NativeNetworkCaptureOperation{RequestID: q.RequestID, Kind: "prepare", State: "completed"}, Platform: "android", Permission: "required", SystemConsent: &contracts.CaptureSystemConsent{RequestID: q.RequestID, State: "pending"}}
 	for i, app := range q.AppIDs {
-		n.result.ActualApps = append(n.result.ActualApps, contracts.NativeNetworkCaptureApp{AppID: app, Uid: int64(10100 + i)})
+		uid := int64(10100 + i)
+		n.result.ActualApps = append(n.result.ActualApps, contracts.NativeNetworkCaptureApp{AppID: app, Uid: &uid})
 	}
 	return n.result, nil
 }
@@ -59,10 +60,12 @@ func (n *androidCaptureAPINative) mutation(q contracts.NativeNetworkCaptureMutat
 	defer n.mu.Unlock()
 	n.calls = append(n.calls, androidCaptureAPICall{kind, q})
 	n.result.Operation = contracts.NativeNetworkCaptureOperation{RequestID: q.RequestID, Kind: kind, State: "completed"}
-	n.result.ConsentRequired = false
 	n.result.State = "prepared"
+	n.result.Permission = "granted"
+	n.result.SystemConsent = &contracts.CaptureSystemConsent{RequestID: q.RequestID, State: "granted"}
 	if kind == "start" {
 		n.result.State, n.result.EventHighWatermark = "active", "1"
+		n.result.AppScopeApplied = true
 	}
 	return n.result, nil
 }
@@ -152,7 +155,7 @@ func androidCaptureAPISetup(t *testing.T) androidCaptureAPIFixture {
 			t.Error(err)
 		}
 	})
-	session, err := s.Net.Open(t.Context(), netplane.Session{WorkspaceID: "w", DeviceID: device.DeviceID, PrincipalID: "desktop", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []netplane.Rule{}})
+	session, err := s.Net.Open(t.Context(), netplane.Session{WorkspaceID: "w", DeviceID: device.DeviceID, Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: "desktop"}, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []netplane.Rule{}})
 	if err != nil {
 		t.Fatal(err)
 	}

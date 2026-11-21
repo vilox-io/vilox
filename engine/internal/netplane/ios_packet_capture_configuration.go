@@ -2,6 +2,8 @@ package netplane
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"slices"
 
@@ -9,6 +11,11 @@ import (
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 )
+
+var iosAbsentConfigurationHash = func() string {
+	digest := sha256.Sum256([]byte("absent"))
+	return hex.EncodeToString(digest[:])
+}()
 
 // The saved VPN profile outlives individual packet producers. Its original
 // baseline and restore request never become a later capture's Stop receipt.
@@ -19,6 +26,7 @@ type iosPacketConfigurationLease struct {
 	Device                        contracts.Device                               `json:"device"`
 	SourceIdentity                contracts.IOSPacketTunnelSourceIdentity        `json:"sourceIdentity"`
 	BaselineHash                  string                                         `json:"baselineHash"`
+	PersistentConfigurationHash   string                                         `json:"persistentConfigurationHash"`
 	PolicyHash                    string                                         `json:"policyHash"`
 	EngineInstance                string                                         `json:"engineInstance"`
 	ApprovedGrant                 contracts.NetworkCaptureGrant                  `json:"approvedGrant"`
@@ -33,7 +41,7 @@ type iosPacketConfigurationLease struct {
 }
 
 func iosPacketLeaseResource(lease iosPacketConfigurationLease) contracts.ResourceClosure {
-	return contracts.ResourceClosure{ResourceID: lease.SessionID + ":ios-packet-configuration", Kind: "ios_packet_configuration_lease", OwnerScope: "network_session", OwnerID: lease.SessionID, DeviceID: lease.Device.DeviceID, Critical: true, Status: "pending", Metadata: map[string]any{"leaseId": lease.SessionID, "sessionId": lease.SessionID, "configurationId": lease.SourceIdentity.ConfigurationID, "baselineHash": lease.BaselineHash, "sourceIdentityHash": captureHash(lease.SourceIdentity), "engineInstance": lease.EngineInstance}}
+	return contracts.ResourceClosure{ResourceID: lease.SessionID + ":ios-packet-configuration", Kind: "ios_packet_configuration_lease", OwnerScope: "network_session", OwnerID: lease.SessionID, DeviceID: lease.Device.DeviceID, Critical: true, Status: "pending", Metadata: map[string]any{"leaseId": lease.SessionID, "sessionId": lease.SessionID, "configurationId": lease.SourceIdentity.ConfigurationID, "baselineHash": lease.BaselineHash, "persistentConfigurationHash": lease.PersistentConfigurationHash, "sourceIdentityHash": captureHash(lease.SourceIdentity), "engineInstance": lease.EngineInstance}}
 }
 
 // Called in the original native Prepare admission CAS, before any configuration
@@ -49,14 +57,14 @@ func (s *IOSPacketCaptureService) configurationLeaseDocs(ctx context.Context, r 
 	var lease iosPacketConfigurationLease
 	revision, err := s.n.DB.GetInWorkspace(ctx, "ios_packet_configuration_lease", plan.ConfigurationLeaseID, r.WorkspaceID, &lease)
 	if errors.Is(err, store.ErrNotFound) {
-		lease = iosPacketConfigurationLease{WorkspaceID: r.WorkspaceID, SessionID: r.Plan.Owner.NetworkSessionID, PrincipalID: r.PrincipalID, Device: r.Device, SourceIdentity: plan.SourceIdentity, BaselineHash: plan.ConfigurationBaselineHash, PolicyHash: plan.AuthorizationPolicyHash, EngineInstance: r.EngineInstance, LastCaptureID: r.Plan.Owner.CaptureID}
+		lease = iosPacketConfigurationLease{WorkspaceID: r.WorkspaceID, SessionID: r.Plan.Owner.NetworkSessionID, PrincipalID: r.PrincipalID, Device: r.Device, SourceIdentity: plan.SourceIdentity, BaselineHash: plan.ConfigurationBaselineHash, PersistentConfigurationHash: plan.PersistentConfigurationHash, PolicyHash: plan.AuthorizationPolicyHash, EngineInstance: r.EngineInstance, LastCaptureID: r.Plan.Owner.CaptureID}
 		resource := iosPacketLeaseResource(lease)
 		return []store.Doc{{Kind: "ios_packet_configuration_lease", ID: lease.SessionID, Workspace: r.WorkspaceID, CreateOnly: true, Value: lease}, {Kind: "closure", ID: resource.ResourceID, Workspace: r.WorkspaceID, CreateOnly: true, Value: resource}}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if lease.Closed || lease.RestoreRequestID != "" || lease.SessionID != r.Plan.Owner.NetworkSessionID || lease.WorkspaceID != r.WorkspaceID || lease.PrincipalID != r.PrincipalID || lease.Device.DeviceID != r.Device.DeviceID || lease.Device.PlatformIdentityRef != r.Device.PlatformIdentityRef || !sameIOSAgentControl(lease.Device, r.Device) || captureHash(lease.SourceIdentity) != captureHash(plan.SourceIdentity) || lease.BaselineHash != plan.ConfigurationBaselineHash || lease.EngineInstance != r.EngineInstance {
+	if lease.Closed || lease.RestoreRequestID != "" || lease.SessionID != r.Plan.Owner.NetworkSessionID || lease.WorkspaceID != r.WorkspaceID || lease.PrincipalID != r.PrincipalID || lease.Device.DeviceID != r.Device.DeviceID || lease.Device.PlatformIdentityRef != r.Device.PlatformIdentityRef || !sameIOSAgentControl(lease.Device, r.Device) || captureHash(lease.SourceIdentity) != captureHash(plan.SourceIdentity) || lease.BaselineHash != plan.ConfigurationBaselineHash || lease.PersistentConfigurationHash != plan.PersistentConfigurationHash || lease.EngineInstance != r.EngineInstance {
 		return nil, errors.New("IOS_PACKET_CONFIGURATION_LEASE_CHANGED")
 	}
 	lease.LastCaptureID = r.Plan.Owner.CaptureID
@@ -80,7 +88,7 @@ func (s *IOSPacketCaptureService) leaseAuthorizationDocs(ctx context.Context, r 
 func (s *IOSPacketCaptureService) leaseRecord(ctx context.Context, workspace, sessionID string) (iosPacketConfigurationLease, int64, error) {
 	var lease iosPacketConfigurationLease
 	revision, err := s.n.DB.GetInWorkspace(ctx, "ios_packet_configuration_lease", sessionID, workspace, &lease)
-	if err == nil && (lease.SessionID != sessionID || lease.WorkspaceID != workspace || lease.Device.Platform != "ios" || lease.SourceIdentity.ConfigurationID == "" || lease.BaselineHash == "") {
+	if err == nil && (lease.SessionID != sessionID || lease.WorkspaceID != workspace || lease.Device.Platform != "ios" || lease.SourceIdentity.ConfigurationID == "" || lease.PersistentConfigurationHash == "" || (lease.BaselineHash != iosAbsentConfigurationHash && lease.BaselineHash != lease.PersistentConfigurationHash)) {
 		err = errors.New("IOS_PACKET_CONFIGURATION_LEASE_OWNER_CHANGED")
 	}
 	return lease, revision, err
@@ -123,13 +131,20 @@ func (s *IOSPacketCaptureService) RestoreSession(ctx context.Context, workspace,
 	if err != nil {
 		return err
 	}
+	profilePreviouslyObserved := lease.BaselineHash == lease.PersistentConfigurationHash
 	for _, raw := range rows {
 		var capture iosPacketCaptureRecord
 		if err = contracts.DecodeJSON(raw, &capture); err != nil {
 			return err
 		}
-		if capture.Plan.Owner.NetworkSessionID == sessionID && !capture.Closed {
+		if capture.Plan.Owner.NetworkSessionID != sessionID {
+			continue
+		}
+		if !capture.Closed {
 			return errors.New("IOS_PACKET_CONFIGURATION_CAPTURE_STILL_LIVE")
+		}
+		if facts := capture.Result.IosPacketTunnel; facts != nil && facts.ConfigurationPresence == "present" {
+			profilePreviouslyObserved = true
 		}
 	}
 	adapter, ok := s.config.Adapter.(providers.IOSConfigurationLeaseAdapter)
@@ -153,7 +168,7 @@ func (s *IOSPacketCaptureService) RestoreSession(ctx context.Context, workspace,
 	if lease.RestorePreparationID == "" || lease.RestoreControlBootstrapSHA256 == "" {
 		return errors.New("IOS_PACKET_CONFIGURATION_RESTORE_OWNER_UNCONFIRMED")
 	}
-	request := contracts.NativeIOSConfigurationRestoreRequest{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: device.DeviceID, PreparationID: lease.RestorePreparationID, ControllerPreparationID: nativeController, RequestID: lease.RestoreRequestID, QueryOnly: queryOnly, NetworkSessionID: sessionID, LeaseID: sessionID, SourceIdentity: lease.SourceIdentity, BaselineHash: lease.BaselineHash}
+	request := contracts.NativeIOSConfigurationRestoreRequest{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: device.DeviceID, PreparationID: lease.RestorePreparationID, ControllerPreparationID: nativeController, RequestID: lease.RestoreRequestID, QueryOnly: queryOnly, NetworkSessionID: sessionID, LeaseID: sessionID, SourceIdentity: lease.SourceIdentity, BaselineHash: lease.BaselineHash, PersistentConfigurationHash: lease.PersistentConfigurationHash}
 	result, callErr := adapter.NetworkCaptureConfigurationRestore(ctx, device, request)
 	if callErr != nil {
 		return callErr
@@ -178,7 +193,9 @@ func (s *IOSPacketCaptureService) RestoreSession(ctx context.Context, workspace,
 	if err = s.n.DB.Batch(persist, append(restoreGuards, store.DeviceBindingGuard(device), store.Doc{Kind: "ios_packet_configuration_lease", ID: sessionID, Workspace: workspace, Expected: &currentRevision, Value: current}), "network.ios_packet_configuration_restore_observed", sessionID, map[string]any{"leaseId": sessionID, "requestId": lease.RestoreRequestID, "result": result}); err != nil {
 		return err
 	}
-	if result.Operation.State != "completed" || result.ConfigurationLease == nil || !result.ConfigurationRestored || result.ConfigurationRestoredHash != lease.BaselineHash || result.ConfigurationLease.State != "restored" || result.ConfigurationLease.ConfigurationHash != lease.BaselineHash || result.ConfigurationLease.ObservedAt == "" || result.ConfigurationObservedAt == "" || result.OSStatusObservedAt == "" || !((result.ConfigurationPresence == "absent" && result.SystemVPNStatus == "invalid") || (result.ConfigurationPresence == "present" && result.SystemVPNStatus == "disconnected")) {
+	if result.Operation.State != "completed" || result.ConfigurationLease == nil || !result.ConfigurationRestored || result.ConfigurationLease.State != "restored" || result.ConfigurationLease.ConfigurationHash != result.ConfigurationRestoredHash || result.ConfigurationLease.ObservedAt == "" || result.ConfigurationObservedAt == "" || result.OSStatusObservedAt == "" ||
+		!((result.ConfigurationPresence == "absent" && result.SystemVPNStatus == "invalid" && !profilePreviouslyObserved && lease.BaselineHash == iosAbsentConfigurationHash && result.ConfigurationRestoredHash == iosAbsentConfigurationHash) ||
+			(result.ConfigurationPresence == "present" && result.SystemVPNStatus == "disconnected" && result.ConfigurationRestoredHash == lease.PersistentConfigurationHash)) {
 		return errors.New("IOS_PACKET_CONFIGURATION_RESTORE_UNCONFIRMED")
 	}
 	return s.closeRestoredLease(persist, current)

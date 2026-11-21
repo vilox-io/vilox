@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -15,15 +16,17 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"math/big"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
 // FixtureTLS is public preparation material. No private key leaves the fresh
-// local directory, and neither the server nor clients install a trust anchor.
+// material directory except the Lab leaf key. Engine owns the Vilox CA key.
 type FixtureTLS struct {
 	Version     string   `json:"version"`
 	Instance    string   `json:"instance"`
@@ -36,11 +39,24 @@ type FixtureTLS struct {
 	TLSOrigins  []string `json:"tlsOrigins"`
 }
 
-func fixtureCertificates(directory, instance string, ips []string, httpPort, tlsPort string) (*FixtureTLS, error) {
+type labCertificateResponse struct {
+	CertificatePEM string `json:"certificatePem"`
+	CAPEM          string `json:"caPem"`
+	CADERBase64    string `json:"caDerBase64"`
+	CASHA256       string `json:"caSha256"`
+	LeafSHA256     string `json:"leafSha256"`
+	NotAfter       string `json:"notAfter"`
+}
+
+func fixtureCertificates(directory, instance string, ips []string, httpPort, tlsPort string, operatorSockets ...string) (*FixtureTLS, error) {
 	if directory == "" || len(ips) == 0 {
 		return nil, errors.New("fixture TLS requires a new material directory and explicit certificate IPs")
 	}
+	if len(operatorSockets) != 1 || operatorSockets[0] == "" || !filepath.IsAbs(operatorSockets[0]) {
+		return nil, errors.New("fixture TLS requires an absolute Engine operator socket")
+	}
 	addresses := []net.IP{}
+	canonicalAddresses := []string{}
 	seen := map[string]bool{}
 	for _, host := range ips {
 		address := net.ParseIP(host)
@@ -49,48 +65,25 @@ func fixtureCertificates(directory, instance string, ips []string, httpPort, tls
 		}
 		seen[address.String()] = true
 		addresses = append(addresses, address)
-	}
-	if err := os.Mkdir(directory, 0700); err != nil {
-		return nil, err
-	}
-	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return nil, err
+		canonicalAddresses = append(canonicalAddresses, address.String())
 	}
 	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}
-	serial := func() (*big.Int, error) { return rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128)) }
-	caSerial, err := serial()
+	csr := &x509.CertificateRequest{
+		Subject:     pkix.Name{CommonName: "Vilox Lab", Organization: []string{"Vilox"}},
+		IPAddresses: addresses,
+	}
+	csrDER, err := x509.CreateCertificateRequest(rand.Reader, csr, leafKey)
 	if err != nil {
 		return nil, err
 	}
-	leafSerial, err := serial()
+	issued, err := engineLabCertificate(context.Background(), operatorSockets[0], csrDER, canonicalAddresses)
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
-	ca := &x509.Certificate{SerialNumber: caSerial, Subject: pkix.Name{CommonName: "Vilox Lab fixture " + instance},
-		NotBefore: now.Add(-time.Minute), NotAfter: now.Add(12 * time.Hour), IsCA: true,
-		BasicConstraintsValid: true, MaxPathLen: 0, MaxPathLenZero: true,
-		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
-	caDER, err := x509.CreateCertificate(rand.Reader, ca, ca, &caKey.PublicKey, caKey)
-	if err != nil {
-		return nil, err
-	}
-	// CreateCertificate derives the CA's SubjectKeyId in the encoded certificate,
-	// without updating the template. Use that signed issuer so the leaf receives
-	// its AuthorityKeyId and remains valid under strict chain verification.
-	issuer, err := x509.ParseCertificate(caDER)
-	if err != nil {
-		return nil, err
-	}
-	leaf := &x509.Certificate{SerialNumber: leafSerial, Subject: pkix.Name{CommonName: "Vilox Lab TLS fixture"},
-		NotBefore: ca.NotBefore, NotAfter: ca.NotAfter, IPAddresses: addresses,
-		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-	leafDER, err := x509.CreateCertificate(rand.Reader, leaf, issuer, &leafKey.PublicKey, caKey)
+	leaf, leafDER, caDER, err := validateLabCertificate(issued, &leafKey.PublicKey, addresses)
 	if err != nil {
 		return nil, err
 	}
@@ -98,9 +91,12 @@ func fixtureCertificates(directory, instance string, ips []string, httpPort, tls
 	if err != nil {
 		return nil, err
 	}
+	if err := os.Mkdir(directory, 0700); err != nil {
+		return nil, err
+	}
 	for name, value := range map[string][]byte{
-		"ca.der": caDER, "ca.pem": pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}),
-		"server.pem":     pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}),
+		"ca.der": caDER, "ca.pem": []byte(issued.CAPEM),
+		"server.pem":     []byte(issued.CertificatePEM),
 		"server-key.pem": pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}),
 	} {
 		if err = os.WriteFile(filepath.Join(directory, name), value, 0600); err != nil {
@@ -108,9 +104,9 @@ func fixtureCertificates(directory, instance string, ips []string, httpPort, tls
 		}
 	}
 	caHash, leafHash := sha256.Sum256(caDER), sha256.Sum256(leafDER)
-	receipt := &FixtureTLS{Version: "vilox-lab-fixture-tls-1", Instance: instance, PID: os.Getpid(),
+	receipt := &FixtureTLS{Version: "vilox-lab-fixture-tls-2", Instance: instance, PID: os.Getpid(),
 		CADERBase64: base64.StdEncoding.EncodeToString(caDER), CASHA256: hex.EncodeToString(caHash[:]),
-		LeafSHA256: hex.EncodeToString(leafHash[:]), NotAfter: leaf.NotAfter.Format(time.RFC3339)}
+		LeafSHA256: hex.EncodeToString(leafHash[:]), NotAfter: leaf.NotAfter.UTC().Format(time.RFC3339)}
 	for _, ip := range addresses {
 		receipt.HTTPOrigins = append(receipt.HTTPOrigins, "http://"+net.JoinHostPort(ip.String(), httpPort))
 		receipt.TLSOrigins = append(receipt.TLSOrigins, "https://"+net.JoinHostPort(ip.String(), tlsPort))
@@ -125,7 +121,145 @@ func fixtureCertificates(directory, instance string, ips []string, httpPort, tls
 	return receipt, nil
 }
 
-func serveFixture(ctx context.Context, lab *Lab, addresses, tlsAddresses []string, directory string, ips []string) (err error) {
+func engineLabCertificate(ctx context.Context, socket string, csrDER []byte, addresses []string) (labCertificateResponse, error) {
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return labCertificateResponse{}, err
+	}
+	body, err := json.Marshal(struct {
+		Method      string         `json:"method"`
+		WorkspaceID string         `json:"workspaceId"`
+		RequestID   string         `json:"requestId"`
+		Params      map[string]any `json:"params"`
+	}{
+		Method: "network.labCertificate", RequestID: fmt.Sprintf("%d:%x", time.Now().UnixMilli(), nonce[:]),
+		Params: map[string]any{"csrDer": base64.StdEncoding.EncodeToString(csrDER), "addresses": addresses},
+	})
+	if err != nil {
+		return labCertificateResponse{}, err
+	}
+	client := &http.Client{Transport: &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", socket)
+		},
+		DisableKeepAlives: true,
+	}, Timeout: 15 * time.Second}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://vilox/rpc", bytes.NewReader(body))
+	if err != nil {
+		return labCertificateResponse{}, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := client.Do(request)
+	if err != nil {
+		return labCertificateResponse{}, fmt.Errorf("LAB_CERTIFICATE_ENGINE_UNAVAILABLE: %w", err)
+	}
+	defer response.Body.Close()
+	var envelope struct {
+		Result json.RawMessage `json:"result"`
+		Error  json.RawMessage `json:"error"`
+		AsOf   string          `json:"asOf"`
+	}
+	decoder := json.NewDecoder(io.LimitReader(response.Body, 1<<20))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&envelope); err != nil || decoder.Decode(new(any)) != io.EOF {
+		return labCertificateResponse{}, errors.New("LAB_CERTIFICATE_ENGINE_RESPONSE_INVALID")
+	}
+	if len(envelope.Error) != 0 && !bytes.Equal(envelope.Error, []byte("null")) {
+		var failure struct {
+			Code string `json:"code"`
+		}
+		if json.Unmarshal(envelope.Error, &failure) != nil || failure.Code == "" {
+			return labCertificateResponse{}, errors.New("LAB_CERTIFICATE_ENGINE_RESPONSE_INVALID")
+		}
+		return labCertificateResponse{}, fmt.Errorf("LAB_CERTIFICATE_ENGINE_REJECTED: %s", failure.Code)
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 || len(envelope.Result) == 0 {
+		return labCertificateResponse{}, errors.New("LAB_CERTIFICATE_ENGINE_RESPONSE_INVALID")
+	}
+	var result labCertificateResponse
+	resultDecoder := json.NewDecoder(bytes.NewReader(envelope.Result))
+	resultDecoder.DisallowUnknownFields()
+	if err := resultDecoder.Decode(&result); err != nil || resultDecoder.Decode(new(any)) != io.EOF {
+		return labCertificateResponse{}, errors.New("LAB_CERTIFICATE_ENGINE_RESPONSE_INVALID")
+	}
+	return result, nil
+}
+
+func parseSingleCertificatePEM(raw string) (*x509.Certificate, []byte, error) {
+	block, rest := pem.Decode([]byte(raw))
+	if block == nil || block.Type != "CERTIFICATE" || strings.TrimSpace(string(rest)) != "" {
+		return nil, nil, errors.New("LAB_CERTIFICATE_PEM_INVALID")
+	}
+	certificate, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, nil, errors.New("LAB_CERTIFICATE_PEM_INVALID")
+	}
+	return certificate, block.Bytes, nil
+}
+
+func validateLabCertificate(issued labCertificateResponse, publicKey *ecdsa.PublicKey, addresses []net.IP) (*x509.Certificate, []byte, []byte, error) {
+	leaf, leafDER, err := parseSingleCertificatePEM(issued.CertificatePEM)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	ca, caPEMDER, err := parseSingleCertificatePEM(issued.CAPEM)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	caDER, err := base64.StdEncoding.Strict().DecodeString(issued.CADERBase64)
+	if err != nil || base64.StdEncoding.EncodeToString(caDER) != issued.CADERBase64 || !bytes.Equal(caDER, ca.Raw) || !bytes.Equal(caPEMDER, ca.Raw) {
+		return nil, nil, nil, errors.New("LAB_CERTIFICATE_CA_INVALID")
+	}
+	caHash := sha256.Sum256(caDER)
+	leafHash := sha256.Sum256(leafDER)
+	if issued.CASHA256 != hex.EncodeToString(caHash[:]) || issued.LeafSHA256 != hex.EncodeToString(leafHash[:]) {
+		return nil, nil, nil, errors.New("LAB_CERTIFICATE_HASH_MISMATCH")
+	}
+	if !ca.BasicConstraintsValid || !ca.IsCA || ca.KeyUsage != 0 && ca.KeyUsage&x509.KeyUsageCertSign == 0 || ca.CheckSignatureFrom(ca) != nil {
+		return nil, nil, nil, errors.New("LAB_CERTIFICATE_CA_INVALID")
+	}
+	leafKey, ok := leaf.PublicKey.(*ecdsa.PublicKey)
+	if !ok || !leafKey.Equal(publicKey) {
+		return nil, nil, nil, errors.New("LAB_CERTIFICATE_KEY_MISMATCH")
+	}
+	if leaf.IsCA || len(leaf.DNSNames) != 0 || !sameIPs(leaf.IPAddresses, addresses) ||
+		leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 ||
+		len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth {
+		return nil, nil, nil, errors.New("LAB_CERTIFICATE_SCOPE_INVALID")
+	}
+	notAfter, err := time.Parse(time.RFC3339, issued.NotAfter)
+	if err != nil || !notAfter.Equal(leaf.NotAfter) || !notAfter.After(time.Now()) || notAfter.Sub(time.Now()) > 12*time.Hour+time.Minute {
+		return nil, nil, nil, errors.New("LAB_CERTIFICATE_VALIDITY_INVALID")
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	if _, err := leaf.Verify(x509.VerifyOptions{
+		Roots: roots, CurrentTime: time.Now(), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}); err != nil {
+		return nil, nil, nil, errors.New("LAB_CERTIFICATE_CHAIN_INVALID")
+	}
+	for _, address := range addresses {
+		if err := leaf.VerifyHostname(address.String()); err != nil {
+			return nil, nil, nil, errors.New("LAB_CERTIFICATE_HOSTNAME_INVALID")
+		}
+	}
+	return leaf, leafDER, caDER, nil
+}
+
+func sameIPs(left, right []net.IP) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if !left[index].Equal(right[index]) {
+			return false
+		}
+	}
+	return true
+}
+
+func serveFixture(ctx context.Context, lab *Lab, addresses, tlsAddresses []string, directory string, ips []string, engineOperatorSocket string) (err error) {
 	httpPlan, err := parseListenAddresses(addresses)
 	if err != nil {
 		return err
@@ -164,7 +298,7 @@ func serveFixture(ctx context.Context, lab *Lab, addresses, tlsAddresses []strin
 		return err
 	}
 	defer func() { err = errors.Join(err, closeListeners(secure)) }()
-	receipt, err := fixtureCertificates(directory, lab.instance, ips, hostPort, tlsPort)
+	receipt, err := fixtureCertificates(directory, lab.instance, ips, hostPort, tlsPort, engineOperatorSocket)
 	if err != nil {
 		return err
 	}

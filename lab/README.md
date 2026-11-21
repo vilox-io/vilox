@@ -32,13 +32,23 @@ No preparation command invokes ADB/HDC, creates a NetworkSession, changes a syst
 proxy, starts a device or replaces a shared runtime.
 
 For local acceptance, start the backend with automatic fixture TLS:
-`lab-server --fixture-tls-directory /absolute/new-material-directory`.
+
+```sh
+lab-server \
+  --engine-operator-socket /absolute/path/engine.sock.operator \
+  --fixture-tls-directory /absolute/new-material-directory
+```
+
 It selects the current primary LAN interface and advertises the actual loopback
 and LAN HTTP/TLS origins in `/qa/preparation`. See [server/README.md](server/README.md)
 for ports and explicit-interface selection. Ordinary server mode still uses an
 explicit address; iOS HTTP/2 in that mode requires `--tls-cert` and `--tls-key`
 and a certificate trusted by the host and device. TLS and cleartext modes use the
-same handlers. TLS verification is never disabled.
+same handlers. Fixture mode sends a leaf CSR to the selected Engine's private
+operator socket and receives a short-lived leaf signed by that Engine's one
+public Vilox CA. The CA private key remains in Engine. A missing or rejected
+signature fails startup; the fixture never creates a replacement CA. TLS
+verification is never disabled.
 
 Use an already running Engine and already selected devices. Configure the workspace's
 `backendOrigins` with the actual host and selected LAN origins. Physical iOS
@@ -54,6 +64,10 @@ Explicit addresses are never silently replaced. In fixture TLS mode, preparation
 rejects a changed or unavailable network declaration before creating any device route. Restarting the
 fixture and collecting a new definition are required after its LAN binding changes;
 an existing run retains its frozen endpoint and ownership.
+Preparation accepts only `vilox-lab-fixture-tls-2`, compares the receipt CA DER
+with the selected Engine through `network.ca`, and uses that same CA for the
+Mac-side upstream route. The iOS App receives the same public CA as its scoped
+fixture anchor. A CA mismatch fails before any device route is created.
 Workspace root for this example is `lab/tests`:
 
 ```sh
@@ -77,8 +91,10 @@ Pass the explicit device-to-session map in `networkSessions` and close every
 borrowed session before retiring the service routes. Lab uses the selected
 system capture adapter and the prepared service route. The iOS client uses its
 ordinary URLSession; it does not inject an App-specific HTTP proxy alongside
-system capture. These fixture HTTP checks do not prove an independent App's TLS
-trust. The preparation helper deliberately does not grant capture authority or
+system capture. If an iOS TLS fixture is prepared, capture cases use that HTTPS
+origin as well. Verify the actual request scheme in the report: TLS on the VPN
+carrier alone does not prove HTTPS in the target App. Lab's fixture trust does
+not establish trust for an independent App. The preparation helper does not grant capture authority or
 change system network settings.
 
 The preparation uses real `case.collect` and `run.start` RPCs with exactly the

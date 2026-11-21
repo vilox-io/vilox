@@ -116,6 +116,28 @@ export function sameOwner(a: NativeNetworkCaptureOwner, b: NativeNetworkCaptureO
   return a.deviceId === b.deviceId && a.preparationId === b.preparationId && a.networkSessionId === b.networkSessionId &&
     a.routeId === b.routeId && a.captureId === b.captureId && a.generation === b.generation;
 }
+export function unadmittedWithoutStop(record: CaptureRecord): boolean {
+  const admission = record.admission;
+  return (record.state === 'prepared' || record.state === 'consent_required') &&
+    admission !== undefined && admission.version === 1 && admission.generation === record.request.owner.generation &&
+    admission.planHash === record.planHash && admission.state === 'never_admitted' && admission.actorInstance === '' &&
+    record.systemConsent?.state === 'not_requested' && record.systemConsent.requestId === undefined &&
+    record.actorInstance === '' && record.actorRetired && record.vpnDestroyed && record.controlPort === 0 &&
+    record.tunClosed && record.originalFdClosed && record.producersRetired && !record.appScopeApplied &&
+    record.bridgeId === '' && record.actorResources === undefined && record.packetsFromTun === 0 && record.packetsToTun === 0 &&
+    !record.operations.some((entry: CaptureOperation): boolean => entry.operation.kind === 'stop' ||
+      entry.consentDispatch?.phase === 'sdk_dispatched');
+}
+export function sourceFenceForHostStop(record: CaptureRecord, stopRequestId: string, fenceSha256: string): boolean {
+  return record.events.some((event: NativeNetworkCaptureEvent): boolean => {
+    const facts = (JSON.parse(event.eventJson) as CaptureStateEvent).facts;
+    return facts.event === 'source_generation_fenced' && facts.admissionState === 'never_admitted' &&
+      facts.systemConsent?.state === 'not_requested' && facts.planHash === record.planHash && facts.owner !== undefined &&
+      sameOwner(facts.owner, record.request.owner) && facts.stopRequestId === stopRequestId && facts.fenceSha256 === fenceSha256 &&
+      event.sha256 === hash(event.eventJson) && record.operations.some((entry: CaptureOperation): boolean =>
+        entry.operation.kind === 'source_fence' && entry.operation.requestId === facts.requestId && entry.operation.state === 'completed');
+  });
+}
 export class CaptureJournal {
   private directory: string;
   private locked: boolean = false;
@@ -292,6 +314,11 @@ export class CaptureJournal {
     let digest: string = '';
     this.owned(record, () => {
       this.retainFence(record, requestId);
+      if (!record.operations.some((entry: CaptureOperation): boolean => entry.operation.kind === 'stop')) {
+        const owner = record.request.owner;
+        const fence = JSON.parse(fs.readTextSync(this.fencePath(owner.captureId, owner.generation, record.planHash))) as GenerationFence;
+        if (fence.sourceFenceRequestId !== requestId) { throw new Error('HARMONY_CAPTURE_GENERATION_FENCE_CHANGED'); }
+      }
       // Read the fsynced tombstone back under the same admission lock. The
       // receipt describes this exact persisted generation, not a Host ref.
       digest = this.fenceSha256(record);
@@ -429,7 +456,9 @@ export function result(record: CaptureRecord, requestId?: string): NativeNetwork
     if (retirement) {
       const proof = retirement.sourceTermination;
       const operation = record.operations.find((entry: CaptureOperation): boolean => entry.operation.requestId === proof.requestId);
-      if ((stop ? stop.operation.requestId : undefined) !== retirement.stopRequestId || !operation ||
+      const stopMatches = stop?.operation.requestId === retirement.stopRequestId || (!stop && retirement.stopRequestId !== undefined &&
+        sourceFenceForHostStop(record, retirement.stopRequestId, proof.fenceSha256));
+      if (!stopMatches || !operation ||
           operation.operation.kind !== 'source_retirement' || operation.operation.state !== 'completed' ||
           retirement.controllerPreparationId === proof.preparationId || !record.actorRetired || !record.tunClosed || !record.producersRetired) {
         throw new Error('HARMONY_CAPTURE_ADMISSION_UNCONFIRMED');

@@ -27,7 +27,7 @@ import {
   names,
 } from "../components/ui";
 import { DevicePreparation } from "./DevicePreparation";
-import { androidDebugIssue, deviceState, canObserve, canInput, canResetExecution, deviceCarriers, deviceOccupancyLabel } from "../device-state";
+import { androidDebugIssue, deviceState, deviceRecoveryPlan, canObserve, canInput, deviceCarriers, deviceOccupancyLabel } from "../device-state";
 import { Preview } from "../Preview";
 import { createCanvasGesture, type CanvasCancellation, type CanvasPointer, type CanvasSurface } from "../canvas-gesture";
 import { recordingClient, type RecordingView } from "../recording-client";
@@ -65,7 +65,7 @@ export function DeviceCard({
   workspace: string;
   online: boolean;
   perform: Perform;
-  attention: () => void;
+  attention: (unknownInput?: boolean) => void;
   onDraft: (workspaceId: string, reference: CaseDraftBase) => void;
   workspaceView?: "control" | "inspector" | "recording";
   wirelessConnection?: WirelessConnectResult;
@@ -95,7 +95,8 @@ export function DeviceCard({
   const capture = useRef(0);
   const latest = useRef({ key: sessionKey, owner: ownerKey, receiptScope, online, mounted: true, controllable: false, readable: false, activeInputId: d.activeInputId ?? "", observationId: "" });
   const hasUnknown = unknownKey === ownerKey;
-  const state = deviceState(d, preparation, hold, hasUnknown);
+  const state = deviceState(d);
+  const recovery = deviceRecoveryPlan(d, preparation, hold, hasUnknown);
   const debugIssue = androidDebugIssue(d);
   const readable = !!hold && nativeReady && !d.fenced && hold.state !== "needs_attention" && !hasUnknown;
   const eligible = readable && !d.activeInputId;
@@ -132,12 +133,31 @@ export function DeviceCard({
   const [switchBusy, setSwitchBusy] = useState(false);
   const switchActive = useRef(false);
   const [switchNotice, setSwitchNotice] = useState("");
+  const wirelessTargets = [
+    ...(d.presence?.carriers ?? [])
+      .filter(carrier => ["wifi", "network"].includes(carrier.kind) && carrier.state === "available")
+      .map(carrier => ({
+        target: carrier.debugTarget,
+        label: carrier.kind === "wifi" ? "Wi-Fi 调试载体" : "网络调试载体",
+      })),
+    ...(wirelessConnection && wirelessConnection.platform !== "ios"
+      ? [{ target: wirelessConnection.target, label: "无线入口已确认" }]
+      : []),
+  ].filter((item, index, all) => all.findIndex(candidate => candidate.target === item.target) === index);
+  const wirelessTargetKey = wirelessTargets.map(item => item.target).join("\n");
   useEffect(() => { if (switchRequest) setSetup(true); }, [switchRequest]);
   useEffect(() => {
     if (!wirelessConnection) return;
     setSetup(true);
-    if (wirelessConnection.platform !== "ios") setWirelessAddress(wirelessConnection.target);
   }, [wirelessConnection]);
+  useEffect(() => {
+    if (!wirelessTargets.length || switchRequest) return;
+    const preferred = wirelessConnection && wirelessConnection.platform !== "ios" &&
+      wirelessTargets.some(item => item.target === wirelessConnection.target)
+      ? wirelessConnection.target
+      : wirelessTargets[0].target;
+    setWirelessAddress(current => wirelessTargets.some(item => item.target === current) ? current : preferred);
+  }, [wirelessTargetKey, wirelessConnection, switchRequest]);
   useEffect(() => {
     if (setup && wirelessConnection) {
       setupSection.current?.scrollIntoView({ block: "start" });
@@ -774,12 +794,12 @@ export function DeviceCard({
             手工控制
           </button>
         )}
-        {state.status === "attention" && (
-          <button className="attention-button" onClick={attention}>
+        {!!recovery.blockers.length && (
+          <button className="attention-button" onClick={() => attention(hasUnknown)}>
             处理未确认操作
           </button>
         )}
-        {canResetExecution(d, preparation, hold) && !hasUnknown && !acting && (
+        {recovery.canResetExecution && !hasUnknown && !acting && (
           <button
             disabled={!online}
             onClick={() => void perform(
@@ -965,17 +985,39 @@ export function DeviceCard({
                   void switchWireless();
                 }}
               >
-                <label>
-                  设备无线调试地址
-                  <input
-                    name="address"
-                    required
-                    placeholder="手机 IP:调试端口"
-                    value={wirelessAddress}
-                    disabled={switchBusy || !!switchRequest}
-                    onChange={event => setWirelessAddress(event.target.value)}
-                  />
-                </label>
+                {wirelessTargets.length ? <>
+                  <label>
+                    当前已发现的无线调试载体
+                    <select
+                      name="address"
+                      value={wirelessAddress}
+                      disabled={switchBusy || !!switchRequest}
+                      onChange={event => setWirelessAddress(event.target.value)}
+                    >
+                      <option value="" disabled>选择当前载体</option>
+                      {wirelessTargets.map(target => <option key={target.target} value={target.target}>
+                        {target.target} · {target.label}
+                      </option>)}
+                    </select>
+                  </label>
+                  <p className="muted">候选来自当前设备发现结果；无需手动记忆或填写 IP:端口。</p>
+                </> : <div role="status">
+                  <p>当前设备清单没有可用的无线 carrier endpoint。请先在无线接入入口完成发现、系统配对与调试连接。</p>
+                  <details>
+                    <summary>手工输入调试地址（诊断回退）</summary>
+                    <label>
+                      设备无线调试地址
+                      <input
+                        name="address"
+                        placeholder="手机 IP:调试端口"
+                        value={wirelessAddress}
+                        disabled={switchBusy || !!switchRequest}
+                        onChange={event => setWirelessAddress(event.target.value)}
+                      />
+                    </label>
+                    <p className="muted">仅在平台没有自动发现结果时使用。此地址只用于切换原执行身份，不证明系统配对、无线控制或抓包已经可用。</p>
+                  </details>
+                </div>}
                 <p className="muted">原接入：<code>{d.preparationId || "尚未准备"}</code> · 原生会话：<code>{d.control?.sessionId || "待确认"}</code>。先完成准备并归还占用，再明确切换。</p>
                 <button disabled={!online || !!d.holdId || d.fenced || !!d.activeInputId || preparation?.state !== "completed" || !d.control?.sessionId || switchBusy || !!switchRequest || !wirelessAddress.trim()}>
                   切换并核对原执行身份

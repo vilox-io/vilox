@@ -2473,6 +2473,11 @@
                           },
                           {
                             "required": [
+                              "persistentConfigurationHash"
+                            ]
+                          },
+                          {
+                            "required": [
                               "osStatusObservedAt"
                             ]
                           },
@@ -2535,6 +2540,7 @@
                           "iosPacketTunnel": {
                             "required": [
                               "configurationBaselineHash",
+                              "persistentConfigurationHash",
                               "osStatusObservedAt",
                               "configurationPresence",
                               "configurationObservedAt"
@@ -4004,6 +4010,11 @@
           "pattern": "^[0-9a-f]{64}$",
           "description": "The actual original configuration fingerprint observed when this network Session first acquires its configuration lease. It remains the original baseline for every derived capture plan, never the retained profile fingerprint from an intervening capture stop."
         },
+        "persistentConfigurationHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The exact ownerless, non-on-demand Vilox configuration this installation retains between sessions. This target is separate from the actual preflight baseline, which can be absent on first use."
+        },
         "captureScope": {
           "$ref": "#/$defs/IOSPacketTunnelCaptureScope"
         },
@@ -4094,6 +4105,7 @@
       "required": [
         "sourceIdentity",
         "configurationBaselineHash",
+        "persistentConfigurationHash",
         "captureScope",
         "routingMethod",
         "engineIdentity",
@@ -4159,6 +4171,11 @@
         "configurationBaselineHash": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
+        },
+        "persistentConfigurationHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Canonical idle settings for the installation's Vilox test profile. A present idle configuration must match this target. When preflight observes absence, the target only describes what a subsequent approved install may create."
         },
         "systemVPNStatus": {
           "type": "string",
@@ -4556,7 +4573,7 @@
         "state"
       ],
       "additionalProperties": false,
-      "description": "Independent Session-owned configuration lease evidence. leaseId equals its networkSessionId and the plan configurationLeaseId; configurationId is the exact source configuration. baselineHash is the Session initial original baseline. configurationHash is an actual successful manager readback fingerprint, never a predicted post-save value. retained-inactive means this owned profile is retained, on-demand disabled and OS disconnected; manager.isEnabled may remain true so later same-session starts need no repeated save/system Add VPN. Its exact post-save hash and owner markers are persisted in the lease journal and checked before each later start. No capture token/nonce or per-attempt plan is stored in the reusable provider configuration.",
+      "description": "Session-owned temporary settings evidence. leaseId equals networkSessionId and the plan configurationLeaseId. configurationId identifies the installation's exact Vilox profile. baselineHash records the initial preflight configuration, including genuine absence. configurationHash is an actual readback. retained-inactive means the OS is disconnected with on-demand disabled between captures of this Session. Session closure drops its temporary settings and confirms the ownerless persistent configuration, or true absence if the first profile was never installed.",
       "allOf": [
         {
           "if": {
@@ -4619,6 +4636,10 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
         },
+        "persistentConfigurationHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
         "controllerPreparationId": {
           "type": "string",
           "minLength": 1,
@@ -4635,6 +4656,7 @@
         "leaseId",
         "sourceIdentity",
         "baselineHash",
+        "persistentConfigurationHash",
         "controllerPreparationId"
       ],
       "additionalProperties": false,
@@ -4770,7 +4792,7 @@
         "configurationRestored"
       ],
       "additionalProperties": false,
-      "description": "Independent final Session lease restoration receipt. Never rewrites a previous capture Stop result, event prefix or watermark. Missing current manager observations remain unknown and cannot be derived from host/extension closure. configurationRestoredHash must equal the original baselineHash on completion; the actual lease hash must independently match that baseline, including true absence when the original configuration was absent.",
+      "description": "Independent final Session lease restoration receipt. Never rewrites a previous capture Stop result, event prefix or watermark. baselineHash remains the actual preflight fingerprint. configurationRestoredHash is the final readback of the frozen persistentConfigurationHash with a disconnected, present profile, or the absent baseline fingerprint if the first profile was never installed. The lease configurationHash must match this final readback.",
       "allOf": [
         {
           "if": {

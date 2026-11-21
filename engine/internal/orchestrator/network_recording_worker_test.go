@@ -162,7 +162,7 @@ func TestWorkerRecordingAndFrozenReplayUseActualProxy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		attempt := o.runAttempt(t.Context(), run, definition, definition.Manifest[0], device, hold, attemptNetwork{sessionID: session.SessionID}, 0, "", "")
+		attempt := runAttemptForTest(t, o, t.Context(), run, definition, definition.Manifest[0], device, hold, attemptNetwork{sessionID: session.SessionID}, 0, "", "", runCellForTest(t, run, device.DeviceID))
 		if attempt.Lifecycle != "completed" || attempt.SealedAt == "" {
 			logManagedPreparationFailure(t, o, attempt)
 			t.Fatalf("real author failed: %+v", attempt)

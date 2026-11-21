@@ -58,7 +58,8 @@ func TestStepTraceAbruptHostExitHelper(t *testing.T) {
 	sealed := attempt
 	sealed.AttemptID, sealed.TestID, sealed.Lifecycle, sealed.SealedAt = "sealed", "s", "completed", store.Now()
 	sealed.Verdict = Verdict(sealed)
-	plan, err := makeRunPlan(run, workersup.Definition{Manifest: []workersup.ManifestTest{{TestID: "t"}, {TestID: "s"}}}, map[string]contracts.Device{hold.DeviceID: {Platform: "android", Kind: "unknown"}})
+	run.CoverageTargets = coverageTargetsForTest(map[string]contracts.Device{hold.DeviceID: {Platform: "android", Kind: "unknown"}})
+	plan, err := makeRunPlan(run, workersup.Definition{Manifest: []workersup.ManifestTest{{TestID: "t"}, {TestID: "s"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
