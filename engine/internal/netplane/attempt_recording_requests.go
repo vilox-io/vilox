@@ -43,8 +43,21 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 	// Membership stays closed, but source retirement facts can arrive after
 	// Stop. Import the original producer's finite journal before evaluating
 	// those facts at the new read snapshot; a later concurrent gap stays a gap.
+	var coverageKnowledgeThrough, coverageProofThrough int64
 	if admitted.State != "cancelled" {
-		if err := n.SyncAttemptCapture(readCtx, workspace, bindingID); err != nil {
+		hostBoundary, isHost, err := n.recordingHostSourceBoundary(readCtx, workspace, admitted)
+		if err != nil {
+			return result, err
+		}
+		if isHost {
+			if hostBoundary.KnowledgeThrough <= 0 || hostBoundary.ProofThrough < hostBoundary.KnowledgeThrough || hostBoundary.ReleaseThrough == 0 {
+				return result, errors.New("NETWORK_RECORDING_SOURCE_BOUNDARY_INVALID")
+			}
+			coverageKnowledgeThrough, coverageProofThrough = hostBoundary.KnowledgeThrough, hostBoundary.ProofThrough
+		} else {
+			err = n.SyncAttemptCapture(readCtx, workspace, bindingID)
+		}
+		if err != nil {
 			return result, err
 		}
 	}
@@ -92,7 +105,7 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 			request contracts.NetworkCapturedRequest
 			order   int64
 		}
-		membershipWindow, releaseMembership, membershipErr := n.recordingMembershipWindow(read, workspace, recording)
+		membershipWindow, releaseMembership, membershipErr := n.recordingMembershipWindow(read, workspace, recording, coverageKnowledgeThrough, coverageProofThrough)
 		if membershipErr != nil {
 			return nil, membershipErr
 		}
@@ -102,7 +115,7 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 		pending := false
 		var cursor int64
 		for {
-			changes, next, more, err := n.DB.NetworkFlowChanges(read, workspace, bindingID, cursor, 100)
+			changes, next, more, err := n.recordingFlowChanges(read, workspace, bindingID, cursor, coverageKnowledgeThrough, 100)
 			if err != nil {
 				return nil, err
 			}
@@ -176,15 +189,19 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 		if membershipWindow != nil {
 			coverage, err = n.requestVerifiedRecordingWindowCoverage(read, workspace, recording, membershipWindow, original)
 		} else {
-			seq, seqErr := n.DB.Seq(read)
-			if seqErr != nil {
-				return nil, seqErr
+			knowledgeThrough := coverageKnowledgeThrough
+			if knowledgeThrough == 0 {
+				seq, seqErr := n.DB.Seq(read)
+				if seqErr != nil {
+					return nil, seqErr
+				}
+				var parseErr error
+				knowledgeThrough, parseErr = strconv.ParseInt(seq, 10, 64)
+				if parseErr != nil {
+					return nil, parseErr
+				}
 			}
-			knowledgeThrough, parseErr := strconv.ParseInt(seq, 10, 64)
-			if parseErr != nil {
-				return nil, parseErr
-			}
-			coverage, err = n.requestClosedRecordingCoverage(read, workspace, recording, knowledgeThrough, original)
+			coverage, err = n.requestClosedRecordingCoverage(read, workspace, recording, knowledgeThrough, coverageProofThrough, original)
 		}
 		if err != nil {
 			return nil, err

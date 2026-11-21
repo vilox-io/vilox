@@ -42,7 +42,22 @@ func (s *Store) NetworkFlowChanges(ctx context.Context, workspace, binding strin
 	if err != nil {
 		return nil, after, false, err
 	}
+	return s.networkFlowChangesThrough(ctx, workspace, binding, after, high, limit)
+}
+
+// NetworkFlowChangesThrough stops at an immutable caller-owned frontier. A
+// stopped recording may not acquire membership from publications that happen
+// while its terminal report is being assembled.
+func (s *Store) NetworkFlowChangesThrough(ctx context.Context, workspace, binding string, after, through int64, limit int) ([]NetworkFlowChange, int64, bool, error) {
+	if through <= 0 || after > through {
+		return nil, after, false, ErrConflict
+	}
+	return s.networkFlowChangesThrough(ctx, workspace, binding, after, through, limit)
+}
+
+func (s *Store) networkFlowChangesThrough(ctx context.Context, workspace, binding string, after, high int64, limit int) ([]NetworkFlowChange, int64, bool, error) {
 	var rows *sql.Rows
+	var err error
 	if after == 0 {
 		rows, err = s.reader(ctx).QueryContext(ctx, `SELECT MAX(e.seq),MIN(e.seq),i.seq,d.body FROM network_index i
  JOIN events e ON e.workspace=i.workspace AND e.kind='flow.updated' AND e.subject=i.id AND e.seq<=?

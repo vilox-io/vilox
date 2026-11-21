@@ -1123,6 +1123,110 @@ func (n *Netplane) publishRecordingHostRelease(ctx context.Context, workspace, b
 	return boundary, true, err
 }
 
+type recordingHostSourceBoundary struct {
+	CheckpointID     string
+	ReleaseThrough   uint64
+	KnowledgeThrough int64
+	ProofThrough     int64
+}
+
+// recordingHostSourceBoundary returns the finite provider journal boundary and
+// original connection roster sealed by the stop checkpoint. The release record
+// already proves the exact checkpoint and owner; no current provider watermark
+// is inferred.
+func (n *Netplane) recordingHostSourceBoundary(ctx context.Context, workspace string, recording store.NetworkRecordingDocument) (recordingHostSourceBoundary, bool, error) {
+	if recording.WorkspaceID != workspace || recording.BindingID == "" || recording.RecordingID == "" || recording.ThroughSeq == nil {
+		return recordingHostSourceBoundary{}, false, errors.New("NETWORK_RECORDING_SOURCE_BOUNDARY_OWNER_CHANGED")
+	}
+	var binding contracts.Binding
+	if _, err := n.DB.GetInWorkspace(ctx, "binding", recording.BindingID, workspace, &binding); err != nil {
+		return recordingHostSourceBoundary{}, false, err
+	}
+	session, err := captureCurrentSession(ctx, n, workspace, binding.SessionID)
+	if err != nil {
+		return recordingHostSourceBoundary{}, false, err
+	}
+	if !isHostCapture(session) {
+		return recordingHostSourceBoundary{}, false, nil
+	}
+	// Release proof publication happens after the native gate resumes, so it
+	// cannot also serve as the recording's knowledge cutoff. The stop boundary
+	// transaction recorded the immutable database frontier before publishing
+	// network.recording_stopping. Facts committed after that frontier, including
+	// the later release proof and unrelated resumed traffic, are not knowledge
+	// for this recording.
+	seq, err := n.DB.Seq(ctx)
+	if err != nil {
+		return recordingHostSourceBoundary{}, false, err
+	}
+	proofThrough, err := strconv.ParseInt(seq, 10, 64)
+	if err != nil {
+		return recordingHostSourceBoundary{}, false, err
+	}
+	events, err := n.DB.NetworkRecordingBoundaryEvents(ctx, workspace, recording.RecordingID, proofThrough)
+	if err != nil {
+		return recordingHostSourceBoundary{}, false, err
+	}
+	var stopBoundary, stopRelease store.NetworkRecordingBoundaryEvent
+	boundaryFound, releaseFound := false, false
+	for _, event := range events {
+		if event.Phase != "stop" {
+			continue
+		}
+		if event.ReleaseEvidenceID == "" {
+			if boundaryFound {
+				return recordingHostSourceBoundary{}, false, errors.New("NETWORK_RECORDING_SOURCE_RELEASE_AMBIGUOUS")
+			}
+			stopBoundary, boundaryFound = event, true
+			continue
+		}
+		if releaseFound {
+			return recordingHostSourceBoundary{}, false, errors.New("NETWORK_RECORDING_SOURCE_RELEASE_AMBIGUOUS")
+		}
+		stopRelease, releaseFound = event, true
+	}
+	if !boundaryFound || !releaseFound || stopBoundary.CheckpointID == "" || stopBoundary.CheckpointID != stopRelease.CheckpointID ||
+		stopBoundary.BoundarySeq != *recording.ThroughSeq || stopRelease.Sequence <= stopBoundary.Sequence {
+		return recordingHostSourceBoundary{}, false, errors.New("NETWORK_RECORDING_SOURCE_RELEASE_MISSING")
+	}
+	raw, item, release, err := n.Evidence.ReadOwned(ctx, stopRelease.ReleaseEvidenceID, workspace)
+	if err != nil {
+		return recordingHostSourceBoundary{}, false, err
+	}
+	defer release()
+	var proof recordingHostBoundaryRelease
+	if item.Kind != "network_recording_boundary_release" || item.Hash != digest.Hash(raw) || contracts.DecodeJSON(raw, &proof) != nil {
+		return recordingHostSourceBoundary{}, false, errors.New("NETWORK_RECORDING_SOURCE_RELEASE_CHANGED")
+	}
+	if proof.Contract != recordingHostPrefixContract || proof.Phase != "stop" || proof.Boundary.CheckpointID != stopBoundary.CheckpointID ||
+		proof.Boundary.Recording.RecordingID != recording.RecordingID || proof.Boundary.Recording.WorkspaceID != workspace ||
+		proof.Boundary.Recording.BindingID != recording.BindingID || proof.Boundary.Recording.AttemptID != recording.AttemptID ||
+		proof.Released.ReleaseState != "released" || proof.Released.HostCommitReceiptSHA256 != proof.BoundarySHA256 ||
+		proof.Released.Released.EventID == "" || proof.Released.Released.Sequence <= proof.Released.Sealed.Sequence {
+		return recordingHostSourceBoundary{}, false, errors.New("NETWORK_RECORDING_SOURCE_RELEASE_UNCONFIRMED")
+	}
+	boundary := recordingHostSourceBoundary{CheckpointID: stopBoundary.CheckpointID, ReleaseThrough: proof.Released.Released.Sequence, KnowledgeThrough: stopBoundary.BoundarySeq, ProofThrough: stopRelease.Sequence}
+	if boundary.KnowledgeThrough <= 0 || boundary.ProofThrough < boundary.KnowledgeThrough {
+		return recordingHostSourceBoundary{}, false, errors.New("NETWORK_RECORDING_SOURCE_KNOWLEDGE_INVALID")
+	}
+	checkpoint := proof.Released.CurrentStatus.Checkpoint
+	if checkpoint == nil || checkpoint.SourceCount != uint64(len(proof.Released.Sources)) ||
+		checkpoint.RosterSHA256 != proof.Released.RosterSHA256 || proof.Released.CheckpointID != boundary.CheckpointID ||
+		proof.Released.Sealed.EventID == "" || proof.Released.Sealed.Sequence == 0 || proof.Released.Sealed.Sequence > boundary.ReleaseThrough ||
+		proof.Released.Released.Sequence != boundary.ReleaseThrough {
+		return recordingHostSourceBoundary{}, false, errors.New("NETWORK_RECORDING_SOURCE_ROSTER_CHANGED")
+	}
+	if len(proof.Released.Sources) == 0 {
+		// An empty roster freezes no existing source at the cut. Sources first
+		// admitted after the cut remain independently represented by
+		// SourceReleases and must not make the empty roster impossible.
+		if checkpoint.SourceCount != 0 || proof.Released.RosterSHA256 != digest.Hash([]byte("[]")) {
+			return recordingHostSourceBoundary{}, false, errors.New("NETWORK_RECORDING_SOURCE_ROSTER_CHANGED")
+		}
+	}
+	return boundary, true, nil
+}
+
 func (n *Netplane) prepareRecordingRetiredHost(ctx context.Context, workspace string, binding contracts.Binding, producer hostCaptureCheckpointReceipt, domain *recordingHostInputDomain, through int64) error {
 	record, err := n.DB.NetworkTCPHostReceipt(ctx, workspace, binding.BindingID, domain.Native.ConnectionID, through)
 	if err != nil || record == nil {

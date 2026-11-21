@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strconv"
 
@@ -14,6 +15,13 @@ import (
 )
 
 type attemptRecording = store.NetworkRecordingDocument
+
+func (n *Netplane) recordingFlowChanges(ctx context.Context, workspace, bindingID string, after, knowledgeThrough int64, limit int) ([]store.NetworkFlowChange, int64, bool, error) {
+	if knowledgeThrough > 0 {
+		return n.DB.NetworkFlowChangesThrough(ctx, workspace, bindingID, after, knowledgeThrough, limit)
+	}
+	return n.DB.NetworkFlowChanges(ctx, workspace, bindingID, after, limit)
+}
 
 // Start fixes its first-publication boundary before returning the durable
 // handle. A recording owns no listener and never borrows another attempt.
@@ -74,6 +82,8 @@ func (n *Netplane) StartAttemptRecording(ctx context.Context, workspace, binding
 // binding. Open responses in the fixed window may finish later; caller or
 // attempt cancellation interrupts the wait without inventing a complete file.
 func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingID string, q contracts.AttemptNetRecordStopParams) (contracts.NetworkRecording, error) {
+	stopUnlock := n.lockHostCapture("network-recording-stop:" + q.RecordingID)
+	defer stopUnlock()
 	binding, guards, err := n.lockAttemptBinding(ctx, workspace, bindingID)
 	if err != nil {
 		return contracts.NetworkRecording{}, err
@@ -88,17 +98,12 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 		// the host publication boundary. Native IO cannot hold admission;
 		// reacquire the owner and recording revision before publishing it.
 		binding.admission.Unlock()
-		receipt, handled, checkpointErr := n.checkpointHostAttemptRecording(ctx, workspace, bindingID, "stop", recording, &revision)
+		receipt, _, checkpointErr := n.checkpointHostAttemptRecording(ctx, workspace, bindingID, "stop", recording, &revision)
 		if checkpointErr != nil {
 			if receipt.Recording.RecordingID != "" {
 				return receipt.Recording.NetworkRecording, checkpointErr
 			}
 			return recording.NetworkRecording, checkpointErr
-		}
-		if !handled {
-			if err := n.SyncAttemptCapture(ctx, workspace, bindingID); err != nil {
-				return recording.NetworkRecording, err
-			}
 		}
 		binding, guards, err = n.lockAttemptBinding(ctx, workspace, bindingID)
 		if err != nil {
@@ -126,6 +131,18 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 	if err != nil || recording.State != "recording" {
 		return recording.NetworkRecording, err
 	}
+	var coverageKnowledgeThrough, coverageProofThrough int64
+	var hostSourceThrough uint64
+	hostBoundary, isHost, err := n.recordingHostSourceBoundary(ctx, workspace, recording)
+	if err != nil {
+		return recording.NetworkRecording, err
+	}
+	if isHost {
+		coverageKnowledgeThrough, coverageProofThrough = hostBoundary.KnowledgeThrough, hostBoundary.ProofThrough
+		hostSourceThrough = hostBoundary.ReleaseThrough
+	} else if err := n.SyncAttemptCapture(ctx, workspace, bindingID); err != nil {
+		return recording.NetworkRecording, err
+	}
 	readCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(binding.ctx, cancel)
@@ -146,6 +163,7 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 	after := recording.AfterSeq
 	coverageGap, captureSynchronized := false, false
 	coverageRefs := map[string]bool{}
+	coverageReasons := map[string]bool{}
 	for {
 		wake := n.DB.Wake()
 		pending := false
@@ -154,14 +172,14 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 			if _, err := n.attemptScopeGuards(read, workspace, binding); err != nil {
 				return nil, err
 			}
-			membershipWindow, releaseMembership, membershipErr := n.recordingMembershipWindow(read, workspace, recording)
+			membershipWindow, releaseMembership, membershipErr := n.recordingMembershipWindow(read, workspace, recording, coverageKnowledgeThrough, coverageProofThrough)
 			if membershipErr != nil {
 				return nil, membershipErr
 			}
 			defer releaseMembership()
 
 			for {
-				changes, cursor, more, err := n.DB.NetworkFlowChanges(read, workspace, bindingID, after, 100)
+				changes, cursor, more, err := n.recordingFlowChanges(read, workspace, bindingID, after, coverageKnowledgeThrough, 100)
 				if err != nil {
 					return nil, err
 				}
@@ -221,6 +239,31 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 		for _, member := range members {
 			pending = pending || member.flow.Lifecycle == "open" || member.flow.Lifecycle == ""
 		}
+		if isHost {
+			// A host checkpoint freezes the request domain. Socket keep-alive and
+			// response completion can outlive that cut, so wait only for the
+			// producer's bounded publications and let recordingObservation mark
+			// an unfinished response as incomplete.
+			if captureSynchronized && !memberChanged {
+				break
+			}
+			_, coverage, hostChanged, err := n.syncAttemptRecordingRequestFacts(readCtx, workspace, binding, recording, after, plan, hostSourceThrough, coverageKnowledgeThrough, coverageProofThrough)
+			if err != nil {
+				return recording.NetworkRecording, err
+			}
+			coverageGap = coverageGap || coverage.Gap
+			for _, reason := range coverage.GapReasons {
+				coverageReasons[reason] = true
+			}
+			for _, ref := range coverage.EvidenceRefs {
+				coverageRefs[ref] = true
+			}
+			captureSynchronized = true
+			if !hostChanged {
+				break
+			}
+			continue
+		}
 		if !pending {
 			// Native journals contain transport observations/coverage, not Flow
 			// payloads. Host producers may nevertheless publish member updates
@@ -230,11 +273,14 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 			if captureSynchronized && !memberChanged {
 				break
 			}
-			_, coverage, hostChanged, err := n.syncAttemptRecordingRequestFacts(readCtx, workspace, binding, recording, after, plan)
+			_, coverage, hostChanged, err := n.syncAttemptRecordingRequestFacts(readCtx, workspace, binding, recording, after, plan, hostSourceThrough, coverageKnowledgeThrough, coverageProofThrough)
 			if err != nil {
 				return recording.NetworkRecording, err
 			}
 			coverageGap = coverageGap || coverage.Gap
+			for _, reason := range coverage.GapReasons {
+				coverageReasons[reason] = true
+			}
 			for _, ref := range coverage.EvidenceRefs {
 				coverageRefs[ref] = true
 			}
@@ -307,10 +353,15 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 			recording.Replay = &contracts.NetworkRecordingReplay{Status: "unsupported", Reason: replayReason}
 		}
 	}
-	return n.publishRecording(readCtx, workspace, bindingID, recording, archive, replay)
+	reasons := make([]string, 0, len(coverageReasons))
+	for reason := range coverageReasons {
+		reasons = append(reasons, reason)
+	}
+	sort.Strings(reasons)
+	return n.publishRecording(readCtx, workspace, bindingID, recording, archive, replay, reasons)
 }
 
-func (n *Netplane) publishRecording(ctx context.Context, workspace, bindingID string, recording attemptRecording, archive contracts.NetworkRecordingArchive, replay contracts.NetworkReplayArchive) (contracts.NetworkRecording, error) {
+func (n *Netplane) publishRecording(ctx context.Context, workspace, bindingID string, recording attemptRecording, archive contracts.NetworkRecordingArchive, replay contracts.NetworkReplayArchive, incompleteReasons []string) (contracts.NetworkRecording, error) {
 	binding, guards, err := n.lockAttemptBinding(ctx, workspace, bindingID)
 	if err != nil {
 		return recording.NetworkRecording, err
@@ -318,17 +369,32 @@ func (n *Netplane) publishRecording(ctx context.Context, workspace, bindingID st
 	defer binding.admission.Unlock()
 	var current attemptRecording
 	revision, err := n.DB.GetInWorkspace(ctx, "network_recording", recording.RecordingID, workspace, &current)
-	if err != nil || current.State != "recording" {
-		return current.NetworkRecording, err
+	if err != nil {
+		return recording.NetworkRecording, err
 	}
+	if current.State != "recording" {
+		return current.NetworkRecording, nil
+	}
+	if current.WorkspaceID != workspace || current.BindingID != bindingID || current.AttemptID != binding.Info.AttemptID ||
+		current.ThroughSeq == nil || recording.ThroughSeq == nil || *current.ThroughSeq != *recording.ThroughSeq ||
+		current.AfterSeq != recording.AfterSeq {
+		return recording.NetworkRecording, errors.New("NETWORK_RECORDING_OWNER_MISMATCH")
+	}
+	// Evidence references added while this terminal publication was computing
+	// remain owned by the same recording. Overwriting the stale local copy with
+	// current would orphan boundary evidence from the recording.
+	recording.EvidenceRefs = append(append([]string{}, recording.EvidenceRefs...), current.EvidenceRefs...)
+	sort.Strings(recording.EvidenceRefs)
+	recording.EvidenceRefs = slices.Compact(recording.EvidenceRefs)
 	doc := store.Doc{Kind: "network_recording", ID: recording.RecordingID, Workspace: workspace, Expected: &revision}
 	if recording.State == "incomplete" {
 		doc.Value = recording
-		err := n.DB.Batch(ctx, append(guards, doc), "network.recording_stopped", recording.RecordingID, map[string]any{"complete": false})
+		event := map[string]any{"complete": false}
+		if len(incompleteReasons) != 0 {
+			event["reasons"] = incompleteReasons
+		}
+		err := n.DB.Batch(ctx, append(guards, doc), "network.recording_stopped", recording.RecordingID, event)
 		return recording.NetworkRecording, err
-	}
-	if current.WorkspaceID != workspace || current.BindingID != bindingID || current.AttemptID != binding.Info.AttemptID || current.ThroughSeq == nil || recording.ThroughSeq == nil || *current.ThroughSeq != *recording.ThroughSeq || current.AfterSeq != recording.AfterSeq {
-		return recording.NetworkRecording, errors.New("NETWORK_RECORDING_OWNER_MISMATCH")
 	}
 	if err := contracts.Validate("NetworkRecordingArchive", archive); err != nil {
 		return recording.NetworkRecording, err

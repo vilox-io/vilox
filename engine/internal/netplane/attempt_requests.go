@@ -500,12 +500,21 @@ func (n *Netplane) syncAttemptCaptureWindowRequestFacts(ctx context.Context, wor
 	return n.syncAttemptCaptureRequestFacts(ctx, workspace, binding, from, cursor, coverageThrough, plan, nil)
 }
 
-func (n *Netplane) syncAttemptRecordingRequestFacts(ctx context.Context, workspace string, binding *runtimeBinding, recording attemptRecording, cursor int64, plan *rulePlan) (wake <-chan struct{}, coverage requestCoverage, hostChanged bool, err error) {
-	return n.syncAttemptCaptureRequestFacts(ctx, workspace, binding, recording.AfterSeq, cursor, *recording.ThroughSeq, plan, &recording)
+func (n *Netplane) syncAttemptRecordingRequestFacts(ctx context.Context, workspace string, binding *runtimeBinding, recording attemptRecording, cursor int64, plan *rulePlan, hostSourceThrough uint64, coverageKnowledgeThrough, coverageProofThrough int64) (wake <-chan struct{}, coverage requestCoverage, hostChanged bool, err error) {
+	return n.syncAttemptCaptureRequestFactsAt(ctx, workspace, binding, recording.AfterSeq, cursor, *recording.ThroughSeq, plan, &recording, hostSourceThrough, coverageKnowledgeThrough, coverageProofThrough)
 }
 
 func (n *Netplane) syncAttemptCaptureRequestFacts(ctx context.Context, workspace string, binding *runtimeBinding, from, cursor, coverageThrough int64, plan *rulePlan, recording *attemptRecording) (wake <-chan struct{}, coverage requestCoverage, hostChanged bool, err error) {
-	if err = n.SyncAttemptCapture(ctx, workspace, binding.Info.BindingID); err != nil {
+	return n.syncAttemptCaptureRequestFactsAt(ctx, workspace, binding, from, cursor, coverageThrough, plan, recording, 0, 0, 0)
+}
+
+func (n *Netplane) syncAttemptCaptureRequestFactsAt(ctx context.Context, workspace string, binding *runtimeBinding, from, cursor, coverageThrough int64, plan *rulePlan, recording *attemptRecording, hostSourceThrough uint64, coverageKnowledgeThrough, coverageProofThrough int64) (wake <-chan struct{}, coverage requestCoverage, hostChanged bool, err error) {
+	if hostSourceThrough != 0 {
+		err = n.SyncAttemptCaptureThrough(ctx, workspace, binding.Info.BindingID, hostSourceThrough)
+	} else {
+		err = n.SyncAttemptCapture(ctx, workspace, binding.Info.BindingID)
+	}
+	if err != nil {
 		return nil, coverage, false, err
 	}
 	wake = n.DB.Wake()
@@ -530,12 +539,15 @@ func (n *Netplane) syncAttemptCaptureRequestFacts(ctx context.Context, workspace
 		if err != nil {
 			return nil, err
 		}
-		through, err := strconv.ParseInt(seq, 10, 64)
-		if err != nil {
-			return nil, err
+		through := coverageKnowledgeThrough
+		if through == 0 {
+			through, err = strconv.ParseInt(seq, 10, 64)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if recording != nil {
-			coverage, err = n.requestClosedRecordingCoverage(read, workspace, *recording, through, plan)
+			coverage, err = n.requestClosedRecordingCoverage(read, workspace, *recording, through, coverageProofThrough, plan)
 		} else {
 			coverage, err = n.requestCaptureWindowCoverage(read, workspace, binding.Info.BindingID, from, coverageThrough, through, plan)
 		}

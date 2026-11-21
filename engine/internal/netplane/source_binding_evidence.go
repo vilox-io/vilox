@@ -3,6 +3,8 @@ package netplane
 import (
 	"context"
 	"errors"
+	"slices"
+	"sort"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
@@ -70,10 +72,13 @@ func (n *Netplane) requestSourceCoverage(ctx context.Context, w string, target c
 			return result, e
 		}
 		result.Gap = result.Gap || v.Gap
+		result.GapReasons = append(result.GapReasons, v.GapReasons...)
 		for _, ref := range v.EvidenceRefs {
 			refs[ref] = true
 		}
 	}
+	sort.Strings(result.GapReasons)
+	result.GapReasons = slices.Compact(result.GapReasons)
 	for ref := range refs {
 		result.EvidenceRefs = append(result.EvidenceRefs, ref)
 	}

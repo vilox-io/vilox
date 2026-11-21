@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/url"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,6 +28,7 @@ import (
 
 type requestCoverage struct {
 	Gap          bool
+	GapReasons   []string
 	EvidenceRefs []string
 }
 
@@ -985,6 +987,12 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 	if binding.BindingID != bindingID {
 		return result, errors.New("NETWORK_FACT_BINDING_MISMATCH")
 	}
+	markGap := func(reason string) {
+		result.Gap = true
+		if !slices.Contains(result.GapReasons, reason) {
+			result.GapReasons = append(result.GapReasons, reason)
+		}
+	}
 	type proofSource struct{ connection, tunnel string }
 	proofs := map[proofSource]bool{}
 	refs := map[string]bool{}
@@ -1295,7 +1303,7 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 				continue
 			}
 			if source.SessionID != binding.SessionID || source.BindingID != bindingID || source.DeviceID != binding.DeviceID {
-				result.Gap = true
+				markGap("source_owner_mismatch")
 				return result, nil
 			}
 			if event.Sequence > through && source.Generation == binding.Revision {
@@ -1319,7 +1327,7 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 			}
 			if handled {
 				if !valid {
-					result.Gap = true
+					markGap("recording_source_coverage")
 					return result, nil
 				}
 				for _, ref := range recordingRefs {
@@ -1330,7 +1338,7 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 			switch source.Reason {
 			case "http_tunnel_drain_failed":
 				if source.Generation != binding.Revision || source.CaptureSourceID == "" || source.TunnelID != source.CaptureSourceID || source.NativeConnectionID != "" {
-					result.Gap = true
+					markGap("http_tunnel_drain_source")
 					return result, nil
 				}
 				record, err := n.DB.NetworkTCPHostTunnelReceipt(ctx, workspace, bindingID, source.TunnelID, knowledgeThrough)
@@ -1338,7 +1346,7 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 					return result, err
 				}
 				if record == nil {
-					result.Gap = true
+					markGap("http_tunnel_drain_receipt")
 					return result, nil
 				}
 				if !record.MatchesBinding(workspace, binding) {
@@ -1349,7 +1357,7 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 					return result, err
 				}
 				if receipt.Connect == nil || receipt.Protocol != source.Protocol || receipt.Connect.Authority != source.ConnectAuthority {
-					result.Gap = true
+					markGap("http_tunnel_drain_protocol")
 					return result, nil
 				}
 				// Both standard CONNECT handlers publish the URL after replacing its
@@ -1373,7 +1381,7 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 					return result, err
 				}
 				if !valid {
-					result.Gap = true
+					markGap("http_tunnel_drain_connect_coverage")
 					return result, nil
 				}
 				for _, ref := range append(requestRefs, record.EvidenceRefs...) {
@@ -1408,7 +1416,7 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 						refs[prior.TLSPreapplicationEvidenceRef] = true
 						continue
 					}
-					result.Gap = true
+					markGap("transparent_canceled_initial_tls")
 					return result, nil
 				}
 				receipt, err := hostReceipt(source.NativeConnectionID)
@@ -1416,7 +1424,7 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 					return result, err
 				}
 				if receipt == nil || source.Generation != binding.Revision {
-					result.Gap = true
+					markGap("transparent_canceled_receipt")
 					return result, nil
 				}
 				handled, valid, err := connectRequestPrefix(receipt, source)
@@ -1425,13 +1433,13 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 				}
 				if handled {
 					if !valid {
-						result.Gap = true
+						markGap("transparent_canceled_connect_prefix")
 						return result, nil
 					}
 					continue
 				}
 				if source.CaptureSourceID != receipt.TunnelID || source.TunnelID != receipt.TunnelID || source.Protocol != receipt.Protocol {
-					result.Gap = true
+					markGap("transparent_canceled_protocol")
 					return result, nil
 				}
 				terminal, hostSource, err := hostCaptureTerminal(receipt)
@@ -1440,7 +1448,7 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 				}
 				if hostSource {
 					if terminal == nil {
-						result.Gap = true
+						markGap("host_capture_terminal_missing")
 						return result, nil
 					}
 					valid, requestRefs, err := n.verifyHostCaptureCancelledRequestDomain(ctx, workspace, receipt, plan)
@@ -1448,7 +1456,7 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 						return result, err
 					}
 					if !valid {
-						result.Gap = true
+						markGap("host_capture_canceled_domain")
 						return result, nil
 					}
 					for _, ref := range append(append(requestRefs, hostCaptureTCPTerminalEvidenceRefs(terminal)...), hostRecords[source.NativeConnectionID].EvidenceRefs...) {
@@ -1461,7 +1469,7 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 					return result, err
 				}
 				if !valid {
-					result.Gap = true
+					markGap("native_canceled_domain")
 					return result, nil
 				}
 				for _, ref := range append(requestRefs, hostRecords[source.NativeConnectionID].EvidenceRefs...) {
@@ -1480,7 +1488,7 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 						}
 						if handled {
 							if !valid {
-								result.Gap = true
+								markGap("incomplete_connect_domain")
 								return result, nil
 							}
 							continue
@@ -1496,7 +1504,7 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 				}
 				if source.Generation != binding.Revision || !source.TLSPreapplication.matches(source) ||
 					source.Reason == "transparent_http_capture_incomplete" && (source.Protocol != "tls" || source.TunnelID != source.CaptureSourceID) {
-					result.Gap = true
+					markGap("tls_preapplication_owner")
 					return result, nil
 				}
 				valid, err := n.verifyTLSPreapplicationGap(ctx, workspace, source)
@@ -1504,14 +1512,14 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 					return result, err
 				}
 				if !valid {
-					result.Gap = true
+					markGap("tls_preapplication")
 					return result, nil
 				}
 				refs[source.TLSPreapplicationEvidenceRef] = true
 				if source.Reason == "transparent_http_capture_incomplete" && source.TLSPreapplication.InitialEOF != nil &&
 					source.ParentTunnelID == "" && source.ProtocolLayer == "" && nativeCaptureConnectionIDValid(source.NativeConnectionID) {
 					if prior, exists := initialTLS[source.NativeConnectionID]; exists && prior.TunnelID != source.TunnelID {
-						result.Gap = true
+						markGap("initial_tls_tunnel_conflict")
 						return result, nil
 					}
 					initialTLS[source.NativeConnectionID] = source
@@ -1522,19 +1530,19 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 					return result, err
 				}
 				if !excluded || source.Generation != binding.Revision || source.TunnelID == "" || source.CaptureSourceID != source.TunnelID {
-					result.Gap = true
+					markGap("opaque_undecoded")
 					return result, nil
 				}
 			case "harmony_transport_undecoded", "ios_packet_transport_undecoded":
 				if source.CaptureID == "" || source.CaptureSourceID != source.CaptureID || source.Transport == nil {
-					result.Gap = true
+					markGap("native_transport_owner")
 					return result, nil
 				}
 				var owner contracts.NativeNetworkCaptureOwner
 				var carrierID, sourceBindingID, runID, attemptID string
 				if source.Reason == "harmony_transport_undecoded" {
 					if n.HarmonyCapture == nil {
-						result.Gap = true
+						markGap("harmony_capture_unavailable")
 						return result, nil
 					}
 					r, _, err := n.HarmonyCapture.record(ctx, workspace, source.CaptureID)
@@ -1544,7 +1552,7 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 					owner, carrierID, sourceBindingID, runID, attemptID = r.Plan.Owner, r.CarrierID, r.BindingID, r.RunID, r.AttemptID
 				} else {
 					if n.IOSPacketCapture == nil {
-						result.Gap = true
+						markGap("ios_capture_unavailable")
 						return result, nil
 					}
 					r, _, err := n.IOSPacketCapture.record(ctx, workspace, source.CaptureID)
@@ -1563,7 +1571,7 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 					return result, err
 				}
 				if !valid {
-					result.Gap = true
+					markGap("native_preapplication")
 					return result, nil
 				}
 				if source.Reason == "ios_packet_transport_undecoded" && sourceBindingID == bindingID &&
@@ -1603,13 +1611,13 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 					}
 				}
 				if !(nativeOutsideHTTPRequestDomain(*source.Transport) || nativePacketOutsideWindow(*source.Transport, event.Sequence, after, through)) {
-					result.Gap = true
+					markGap("native_transport_undecoded")
 					return result, nil
 				}
 				refs[source.NativePreapplicationEvidenceRef] = true
 			case "android_native_transport_undecoded", "android_native_tcp_retirement_unconfirmed":
 				if n.AndroidCapture == nil || source.CaptureID == "" || source.CaptureSourceID != source.CaptureID || len(source.NativeEventGaps) == 0 {
-					result.Gap = true
+					markGap("android_capture_unavailable")
 					return result, nil
 				}
 				capture, _, err := n.AndroidCapture.record(ctx, workspace, source.CaptureID)
@@ -1643,7 +1651,7 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 				}
 				for _, fact := range source.NativeEventGaps {
 					if fact.Kind != "tcp_observed" && fact.Kind != "tcp_retired" && fact.Kind != "tcp_failed" && fact.Kind != "tun_packet" && fact.Kind != "udp_failed" {
-						result.Gap = true
+						markGap("android_native_event_kind")
 						return result, nil
 					}
 					var raw contracts.NativeNetworkCaptureEvent
@@ -1696,13 +1704,13 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 					if native.Kind == "udp_failed" {
 						// Missing current producer/progress proof, payload loss and
 						// non-control failures keep their original source gap.
-						result.Gap = true
+						markGap("android_udp_failed")
 						return result, nil
 					}
 					if native.Kind == "tcp_retired" {
 						// A connection fact cannot cancel capture-wide IO/journal loss.
 						if native.Relay == nil || native.Relay.RetirementReason != "none" && native.Relay.RetirementReason != "external_stop" && native.Relay.RetirementReason != "parent_cancelled" {
-							result.Gap = true
+							markGap("android_tcp_retirement")
 							return result, nil
 						}
 					}
@@ -1711,12 +1719,12 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 						return result, err
 					}
 					if !excluded {
-						result.Gap = true
+						markGap("android_native_stream_unproven")
 						return result, nil
 					}
 				}
 			default:
-				result.Gap = true
+				markGap("unknown_gap_reason:" + source.Reason)
 				return result, nil
 			}
 		}

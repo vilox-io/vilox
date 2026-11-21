@@ -27,13 +27,48 @@ type recordingPrefixBoundary struct {
 }
 
 type recordingPrefixWindow struct {
-	FutureBirths     map[string]iossimcapture.Event
-	LatePublications []store.NetworkRequestPublication
-	LateStreams      map[store.NetworkRequestAdmission]http2LiveRequestStream
-	KnowledgeThrough int64
-	Start, Stop      recordingPrefixBoundary
-	EvidenceRefs     []string
-	Complete         bool
+	FutureBirths      map[string]iossimcapture.Event
+	LatePublications  []store.NetworkRequestPublication
+	LateStreams       map[store.NetworkRequestAdmission]http2LiveRequestStream
+	KnowledgeThrough  int64
+	Start, Stop       recordingPrefixBoundary
+	EvidenceRefs      []string
+	Complete          bool
+	IncompleteReasons []string
+}
+
+func (w *recordingPrefixWindow) markIncomplete(reason string) {
+	w.Complete = false
+	if reason != "" && !slices.Contains(w.IncompleteReasons, reason) {
+		w.IncompleteReasons = append(w.IncompleteReasons, reason)
+	}
+}
+
+func recordingInputDomainFailureReason(domain recordingHostInputDomain) string {
+	kind := "unknown"
+	detail := ""
+	switch {
+	case domain.Native.ReservationTerminal != nil:
+		kind = "reservation_terminal"
+	case domain.RetiredHost != nil:
+		kind = "retired_host"
+	case domain.Native.PreCarrier != nil || domain.Native.Current != nil && domain.Native.Current.emptyInputPrefix():
+		kind = "empty_precarrier"
+	case domain.HeldFailedDial != nil:
+		kind = "held_failed_dial"
+	case domain.Connect != nil:
+		kind = "connect"
+	case domain.TLSPreapplication != nil:
+		kind = "tls_preapplication"
+		detail = ":" + domain.TLSPreapplication.TLSPreapplicationEvidenceRef
+	case domain.FailedDial != nil:
+		kind = "failed_dial"
+	case domain.Live != nil:
+		kind = "live"
+	case domain.Terminal != nil:
+		kind = "terminal"
+	}
+	return "input_domain:" + kind + ":" + domain.Native.ConnectionID + detail
 }
 
 // Both boundaries are mandatory, including their later durable releases. A
@@ -41,8 +76,8 @@ type recordingPrefixWindow struct {
 // the corresponding release proof. Current knowledge remains independently
 // authoritative. A verified finite domain can resolve only its exact source
 // interval; unrelated source and loss gaps still follow the original reader.
-func (n *Netplane) requestRecordingWindowCoverage(ctx context.Context, workspace string, recording store.NetworkRecordingDocument, knowledgeThrough int64, original *rulePlan) (requestCoverage, error) {
-	window, release, err := n.readRecordingPrefixWindow(ctx, workspace, recording, knowledgeThrough)
+func (n *Netplane) requestRecordingWindowCoverage(ctx context.Context, workspace string, recording store.NetworkRecordingDocument, knowledgeThrough, proofThrough int64, original *rulePlan) (requestCoverage, error) {
+	window, release, err := n.readRecordingPrefixWindow(ctx, workspace, recording, knowledgeThrough, proofThrough)
 	if err != nil {
 		return requestCoverage{}, err
 	}
@@ -66,6 +101,10 @@ func (n *Netplane) requestVerifiedRecordingWindowCoverage(ctx context.Context, w
 		return requestCoverage{}, err
 	}
 	result.Gap = result.Gap || !window.Complete
+	result.GapReasons = append(result.GapReasons, window.IncompleteReasons...)
+	if result.Gap && len(result.GapReasons) == 0 {
+		result.GapReasons = append(result.GapReasons, "verified_window_incomplete")
+	}
 	result.EvidenceRefs = append(result.EvidenceRefs, window.EvidenceRefs...)
 	sort.Strings(result.EvidenceRefs)
 	result.EvidenceRefs = slices.Compact(result.EvidenceRefs)
@@ -340,7 +379,7 @@ func recordingPrefixError(detail string) error {
 // The returned release owns decoded evidence until the caller finishes using
 // the window. All helpers below read historical DB/evidence; none arm or query
 // a live native/TLS/parser owner.
-func (n *Netplane) readRecordingPrefixWindow(ctx context.Context, workspace string, recording store.NetworkRecordingDocument, knowledge int64) (window recordingPrefixWindow, release func(), err error) {
+func (n *Netplane) readRecordingPrefixWindow(ctx context.Context, workspace string, recording store.NetworkRecordingDocument, knowledge, proofThrough int64) (window recordingPrefixWindow, release func(), err error) {
 	releases := []func(){}
 	pages := &hostCaptureReceiptPages{pool: n.captureMemory, workspace: workspace, pages: map[string]hostCaptureReceiptPage{}}
 	ctx = context.WithValue(ctx, hostCaptureReceiptPagesKey{}, pages)
@@ -355,7 +394,8 @@ func (n *Netplane) readRecordingPrefixWindow(ctx context.Context, workspace stri
 			release()
 		}
 	}()
-	if workspace == "" || recording.WorkspaceID != workspace || recording.ThroughSeq == nil || *recording.ThroughSeq < recording.AfterSeq || knowledge < *recording.ThroughSeq {
+	if workspace == "" || recording.WorkspaceID != workspace || recording.ThroughSeq == nil || *recording.ThroughSeq < recording.AfterSeq ||
+		knowledge < *recording.ThroughSeq || proofThrough < knowledge {
 		return window, release, recordingPrefixError("recording window")
 	}
 	var binding contracts.Binding
@@ -366,7 +406,7 @@ func (n *Netplane) readRecordingPrefixWindow(ctx context.Context, workspace stri
 		err = recordingPrefixError("binding")
 		return
 	}
-	events, readErr := n.DB.NetworkRecordingBoundaryEvents(ctx, workspace, recording.RecordingID, knowledge)
+	events, readErr := n.DB.NetworkRecordingBoundaryEvents(ctx, workspace, recording.RecordingID, proofThrough)
 	if readErr != nil {
 		err = readErr
 		return
@@ -495,14 +535,18 @@ func (n *Netplane) readRecordingPrefixWindow(ctx context.Context, workspace stri
 			err = e
 			return
 		}
-		window.Complete = window.Complete && positive
+		if !positive {
+			window.markIncomplete("host_producer:" + phase)
+		}
 		for _, domain := range prefix.Domains {
 			positive, e = n.verifyRecordingInputDomain(ctx, workspace, binding, prefix.Producer, domain, event.BoundarySeq)
 			if e != nil {
 				err = e
 				return
 			}
-			window.Complete = window.Complete && positive
+			if !positive {
+				window.markIncomplete(recordingInputDomainFailureReason(domain))
+			}
 		}
 	}
 	if window.Start.Event.Sequence >= window.Stop.Event.Sequence || window.Start.Release.Boundary.CheckpointID == window.Stop.Release.Boundary.CheckpointID || window.Start.Release.Released.Released.Sequence >= window.Stop.Prefix.Producer.Started.Sequence {
@@ -517,13 +561,19 @@ func (n *Netplane) readRecordingPrefixWindow(ctx context.Context, workspace stri
 		err = e
 		return
 	}
-	window.Complete = window.Complete && positive
+	if !positive {
+		window.markIncomplete("publication_window")
+	}
 	owner, e := n.recordingHistoricalHostOwner(ctx, workspace, window.Stop.Prefix.Producer)
 	if e != nil {
 		err = e
 		return
 	}
-	window.FutureBirths, err = n.recordingFutureNativeBirths(ctx, owner, window.Stop.Prefix.Producer, owner.SourceCursor.After+1, &window.EvidenceRefs)
+	if window.Stop.Release.Released.Released.Sequence == 0 {
+		err = recordingPrefixError("stop release frontier")
+		return
+	}
+	window.FutureBirths, err = n.recordingFutureNativeBirths(ctx, owner, window.Stop.Prefix.Producer, window.Stop.Release.Released.Released.Sequence+1, &window.EvidenceRefs)
 	if err != nil {
 		return
 	}
@@ -1612,7 +1662,7 @@ func (n *Netplane) recordingFutureNativeBirths(ctx context.Context, r hostCaptur
 
 // Both product selection and coverage consume these same immutable proofs.
 // A late publication never moves an original HEADERS start across a byte cut.
-func (n *Netplane) recordingMembershipWindow(ctx context.Context, workspace string, recording attemptRecording) (*recordingPrefixWindow, func(), error) {
+func (n *Netplane) recordingMembershipWindow(ctx context.Context, workspace string, recording attemptRecording, knowledgeThrough, proofThrough int64) (*recordingPrefixWindow, func(), error) {
 	var binding contracts.Binding
 	if _, err := n.DB.GetInWorkspace(ctx, "binding", recording.BindingID, workspace, &binding); err != nil {
 		return nil, func() {}, err
@@ -1624,15 +1674,21 @@ func (n *Netplane) recordingMembershipWindow(ctx context.Context, workspace stri
 	if !isHostCapture(session) {
 		return nil, func() {}, nil
 	}
-	seq, err := n.DB.Seq(ctx)
-	if err != nil {
-		return nil, func() {}, err
+	knowledge, proof := knowledgeThrough, proofThrough
+	if knowledge == 0 {
+		seq, err := n.DB.Seq(ctx)
+		if err != nil {
+			return nil, func() {}, err
+		}
+		knowledge, err = strconv.ParseInt(seq, 10, 64)
+		if err != nil {
+			return nil, func() {}, err
+		}
+		proof = knowledge
+	} else if proof == 0 {
+		return nil, func() {}, errors.New("NETWORK_RECORDING_SOURCE_PROOF_MISSING")
 	}
-	knowledge, err := strconv.ParseInt(seq, 10, 64)
-	if err != nil {
-		return nil, func() {}, err
-	}
-	window, release, err := n.readRecordingPrefixWindow(ctx, workspace, recording, knowledge)
+	window, release, err := n.readRecordingPrefixWindow(ctx, workspace, recording, knowledge, proof)
 	return &window, release, err
 }
 
@@ -1801,7 +1857,7 @@ func (n *Netplane) resolveRecordingHTTP2Pending(ctx context.Context, workspace s
 	for domainID, v := range pending {
 		proof := resolved[domainID]
 		if proof == nil {
-			window.Complete = false
+			window.markIncomplete("http2_pending_unresolved:" + domainID)
 			continue
 		}
 		_, parsed, origins, _, err := parseHTTP2FrozenPrefix(proof.Retained, proof.Client.Bytes, proof.Client.Bytes)
@@ -1839,7 +1895,7 @@ func (n *Netplane) resolveRecordingHTTP2Pending(ctx context.Context, workspace s
 		}
 		for streamID := range parsed {
 			if origins[streamID] < v.Client.Bytes && !accounted[streamID] {
-				window.Complete = false
+				window.markIncomplete(fmt.Sprintf("http2_stream_unaccounted:%s:%d", domainID, streamID))
 			}
 		}
 	}

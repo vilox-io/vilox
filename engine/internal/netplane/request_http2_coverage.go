@@ -30,6 +30,10 @@ func (r *tcpHostReceipt) http2RequestPrefixForHostTerminal() *http2RequestPrefix
 // receipt. The HTTP/2 retirement then proves protocol EOF before local close,
 // an acknowledged frame boundary, zero unconsumed bytes, and a complete
 // request side while preserving any response-stream reset as a real gap.
+// A capture stop can also interrupt the background response read and restore
+// the original deadline before CloseWrite. That path accepts only response-
+// direction protocol errors; request-direction errors still leave the domain
+// unconfirmed.
 func (r *tcpHostReceipt) http2RequestPrefixForRecordingTerminal() *http2RequestPrefixFacts {
 	if r == nil || !r.Cancelled ||
 		r.Terminal != "tunnel_cancelled" && r.Terminal != "transparent_http_drain_failed" ||
@@ -44,10 +48,27 @@ func (r *tcpHostReceipt) http2RequestPrefixForRecordingTerminal() *http2RequestP
 		DrainFailureStage string `json:"drainFailureStage"`
 	}
 	if contracts.DecodeJSON(r.HTTPRetirement, &retirement) != nil ||
-		retirement.DrainFailureStage != "tls_close_write" || retirement.DrainError == "" {
+		retirement.DrainError == "" {
 		return nil
 	}
-	return r.requestScope().verifiedHTTP2RequestPrefix(true, false, retirement.DrainError)
+	switch retirement.DrainFailureStage {
+	case "tls_close_write":
+		return r.requestScope().verifiedHTTP2RequestPrefix(true, false, retirement.DrainError)
+	case "restore_read_deadline":
+		// Passing no recording-terminal error keeps the normal HTTP/2 request
+		// prefix validator in control: the request side must be complete and
+		// every protocol error must have positive response-direction provenance.
+		// Only a response reset after a complete request admits this bounded
+		// terminal; the resulting response stream remains an explicit gap.
+		prefix := r.requestScope().verifiedHTTP2RequestPrefix(true, false, "")
+		if prefix == nil || len(prefix.ResponseProtocolErrors) != 1 ||
+			prefix.ResponseProtocolErrors["stream_reset_after_request_end"] <= 0 {
+			return nil
+		}
+		return prefix
+	default:
+		return nil
+	}
 }
 
 func (r *tcpHostReceipt) http2RequestPrefixBounded(requestBounded bool) *http2RequestPrefixFacts {
