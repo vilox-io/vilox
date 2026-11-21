@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 )
@@ -137,6 +138,10 @@ func (l *Lab) accountSearch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (l *Lab) logout(w http.ResponseWriter, r *http.Request) {
+	if _, err := io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, 4096)); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "invalid logout body"})
+		return
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.authenticated(w, r) == nil {

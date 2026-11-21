@@ -24,7 +24,7 @@ func TestNetworkAdmissionValidatesExactSelectionsWithoutTakingNeighbors(t *testi
 	}
 	open := func(workspace, device string) contracts.NetworkSession {
 		t.Helper()
-		s, err := o.Net.Open(ctx, netplane.Session{WorkspaceID: workspace, DeviceID: device, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1"})
+		s, err := o.Net.Open(ctx, netplane.Session{WorkspaceID: workspace, DeviceID: device, Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: "managed-principal"}, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -57,18 +57,18 @@ func TestNetworkAdmissionValidatesExactSelectionsWithoutTakingNeighbors(t *testi
 	}
 	for _, s := range []contracts.NetworkSession{first, second, unassociated, wrong, foreign} {
 		var current contracts.NetworkSession
-		if _, err := o.Store.Get(ctx, "network_session", s.SessionID, &current); err != nil || current.BorrowedBy != "" || current.State != "active" {
+		if _, err := o.Store.Get(ctx, "network_session", s.SessionID, &current); err != nil || current.Owner.Kind != "manual" || current.Owner.RunID != "" || current.State != "active" {
 			t.Fatal("admission mutated manual ownership", current, err)
 		}
 	}
 }
 
-func TestExplorationRejectsInvalidNetworkSelectionBeforeModelOrFreeze(t *testing.T) {
+func TestExplorationFreezesDefinitionThenRejectsInvalidNetworkSelection(t *testing.T) {
 	o, _, _, _, _ := shutdownFixture(t)
 	ctx := context.Background()
 	open := func(workspace, device string) contracts.NetworkSession {
 		t.Helper()
-		session, err := o.Net.Open(ctx, netplane.Session{WorkspaceID: workspace, DeviceID: device, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1"})
+		session, err := o.Net.Open(ctx, netplane.Session{WorkspaceID: workspace, DeviceID: device, Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: "managed-principal"}, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -81,22 +81,28 @@ func TestExplorationRejectsInvalidNetworkSelectionBeforeModelOrFreeze(t *testing
 		t.Fatal(err)
 	}
 	foreign := open("other", "fake-device")
+	preparation, err := o.PrepareExploration(ctx, "w", []string{"fake-device"}, contracts.ExplorationSpec{Goal: "explore", DecisionSource: "host"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, selection := range []map[string]string{
 		{"unselected": selected.SessionID}, {"fake-device": ""}, {"fake-device": "missing"},
 		{"fake-device": unassociated.SessionID}, {"fake-device": wrongDevice.SessionID},
-		{"fake-device": foreign.SessionID}, {"fake-device": selected.SessionID, "second-target": selected.SessionID},
+		{"fake-device": foreign.SessionID},
 	} {
-		// No model is configured: the network rejection must precede even model setup.
-		_, err := o.Explore(ctx, "w", []string{"fake-device", "second-target"}, contracts.GoalSpec{Goal: "explore"}, selection)
+		_, err := o.Explore(ctx, "w", preparation.DefinitionHash, selection)
 		if err == nil || err.Error() != "NETWORK_SESSION_SELECTION_INVALID" {
 			t.Fatal(selection, err)
 		}
 	}
-	for _, kind := range []string{"run", "exploration_definition", "attempt"} {
+	for _, kind := range []string{"run", "attempt"} {
 		rows, err := o.Store.List(ctx, kind, "w")
 		if err != nil || len(rows) != 0 {
-			t.Fatal("invalid selection reached exploration freeze", kind, len(rows), err)
+			t.Fatal("invalid selection created execution state", kind, len(rows), err)
 		}
+	}
+	if rows, err := o.Store.List(ctx, "exploration_definition", "w"); err != nil || len(rows) != 1 {
+		t.Fatal("prepared definition was not retained independently of admission", len(rows), err)
 	}
 }
 
@@ -106,7 +112,7 @@ func TestExplorationPersistsExplicitNetworkSelectionAndNeverBorrowsNeighbors(t *
 			o, _, _, _, _ := shutdownFixture(t)
 			ctx := context.Background()
 			open := func() contracts.NetworkSession {
-				session, err := o.Net.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: "fake-device", PrincipalID: "managed-principal", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1"})
+				session, err := o.Net.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: "fake-device", Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: "managed-principal"}, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1"})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -147,7 +153,11 @@ func TestExplorationPersistsExplicitNetworkSelectionAndNeverBorrowsNeighbors(t *
 				t.Fatal(err)
 			}
 			o.SetModel(gateway)
-			run, err := o.Explore(ctx, "w", []string{"fake-device"}, contracts.GoalSpec{Goal: "finish fixture"}, selection)
+			preparation, err := o.PrepareExploration(ctx, "w", []string{"fake-device"}, contracts.ExplorationSpec{Goal: "finish fixture"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run, err := o.Explore(ctx, "w", preparation.DefinitionHash, selection)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -169,7 +179,7 @@ func TestExplorationPersistsExplicitNetworkSelectionAndNeverBorrowsNeighbors(t *
 			if _, err := o.Store.GetInWorkspace(ctx, "exploration_definition", run.DefinitionHash, "w", &definition); err != nil {
 				t.Fatal(err)
 			}
-			for _, current := range []map[string]string{persisted.NetworkSessions, definition.NetworkSessions} {
+			for _, current := range []map[string]string{persisted.NetworkSessions} {
 				if borrow && current["fake-device"] != selected.SessionID || !borrow && len(current) != 0 {
 					t.Fatal("admitted exploration selection changed", current)
 				}
@@ -183,7 +193,7 @@ func TestExplorationPersistsExplicitNetworkSelectionAndNeverBorrowsNeighbors(t *
 				if borrow && session.SessionID == selected.SessionID {
 					expected = run.RunID
 				}
-				if current.BorrowedBy != expected {
+				if current.Owner.RunID != expected || expected == "" && current.Owner.Kind != "manual" || expected != "" && current.Owner.Kind != "run" {
 					t.Fatal("exploration borrowed an unselected network session", current, expected)
 				}
 			}
@@ -218,7 +228,7 @@ func TestExplorationPersistsExplicitNetworkSelectionAndNeverBorrowsNeighbors(t *
 			}
 			for _, session := range []contracts.NetworkSession{selected, neighbor} {
 				var current contracts.NetworkSession
-				if _, err := o.Store.Get(ctx, "network_session", session.SessionID, &current); err != nil || current.BorrowedBy != "" || current.State != "active" {
+				if _, err := o.Store.Get(ctx, "network_session", session.SessionID, &current); err != nil || current.Owner.Kind != "manual" || current.Owner.RunID != "" || current.State != "active" {
 					t.Fatal("exploration did not return only its selected manual session", current, err)
 				}
 			}
@@ -232,7 +242,7 @@ func TestRunPersistsExplicitSelectionAndNeverBorrowsUnselectedSession(t *testing
 			o, _, definition, started, _ := shutdownFixture(t)
 			ctx := context.Background()
 			open := func() contracts.NetworkSession {
-				s, err := o.Net.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: "fake-device", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1"})
+				s, err := o.Net.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: "fake-device", Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: "managed-principal"}, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1"})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -280,7 +290,7 @@ func TestRunPersistsExplicitSelectionAndNeverBorrowsUnselectedSession(t *testing
 				if borrow && s.SessionID == first.SessionID {
 					expected = run.RunID
 				}
-				if current.BorrowedBy != expected {
+				if current.Owner.RunID != expected || expected == "" && current.Owner.Kind != "manual" || expected != "" && current.Owner.Kind != "run" {
 					t.Fatal("device-wide implicit borrow", current, expected)
 				}
 			}

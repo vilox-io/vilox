@@ -17,16 +17,32 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"sync"
 	"testing"
 	"time"
 )
 
+func coverageTargetsForTest(devices map[string]contracts.Device) []contracts.RunCoverageTarget {
+	ids := make([]string, 0, len(devices))
+	for id := range devices {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	targets := make([]contracts.RunCoverageTarget, 0, len(ids))
+	for _, id := range ids {
+		device := devices[id]
+		targets = append(targets, contracts.RunCoverageTarget{Platform: device.Platform, RuntimeKind: device.Kind, RequiredDeviceID: id})
+	}
+	return targets
+}
+
 func TestRunPlanFreezesOnlyExplicitlySelectedOriginalTests(t *testing.T) {
 	manifest := []workersup.ManifestTest{{TestID: "passed", Title: "already passed"}, {TestID: "failed", Title: "failed case"}}
 	definition := workersup.Definition{Manifest: manifest, Config: map[string]any{"run": map[string]any{"testIds": []string{"failed"}}}}
 	run := contracts.Run{RunID: "focused", WorkspaceID: "w", DefinitionHash: "frozen", DeviceIDs: []string{"android"}}
-	plan, err := makeRunPlan(run, definition, map[string]contracts.Device{"android": {Platform: "android", Kind: "simulator"}})
+	run.CoverageTargets = coverageTargetsForTest(map[string]contracts.Device{"android": {Platform: "android", Kind: "simulator"}})
+	plan, err := makeRunPlan(run, definition)
 	if err != nil || len(plan.Cells) != 1 || plan.Cells[0].TestID != "failed" || !plan.Cells[0].Applicable || plan.Hash != runPlanHash(plan) {
 		t.Fatal("focused plan changed or expanded selected work", plan, err)
 	}
@@ -35,7 +51,7 @@ func TestRunPlanFreezesOnlyExplicitlySelectedOriginalTests(t *testing.T) {
 	}
 	for _, ids := range []any{nil, []string{}, []string{"failed", "failed"}, []string{"missing"}, []string{""}, []any{17}, "failed"} {
 		definition.Config["run"] = map[string]any{"testIds": ids}
-		if _, err := makeRunPlan(run, definition, map[string]contracts.Device{}); err == nil {
+		if _, err := makeRunPlan(run, definition); err == nil {
 			t.Fatal("invalid selection became a run", ids)
 		}
 	}
@@ -217,7 +233,8 @@ func TestRunPlanSkipsInapplicablePlatformsWithoutCreatingAttempts(t *testing.T) 
 	run := contracts.Run{RunID: "r", WorkspaceID: "w", DefinitionHash: "frozen", DeviceIDs: []string{"android", "ios"}, SealedAt: store.Now()}
 	test := workersup.ManifestTest{TestID: "android-test", Title: "Android only"}
 	test.Options.Platforms = []string{"android"}
-	plan, err := makeRunPlan(run, workersup.Definition{Manifest: []workersup.ManifestTest{test}}, map[string]contracts.Device{"android": {Platform: "android", Kind: "physical"}, "ios": {Platform: "ios", Kind: "simulator"}})
+	run.CoverageTargets = coverageTargetsForTest(map[string]contracts.Device{"android": {Platform: "android", Kind: "physical"}, "ios": {Platform: "ios", Kind: "simulator"}})
+	plan, err := makeRunPlan(run, workersup.Definition{Manifest: []workersup.ManifestTest{test}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +258,8 @@ func TestRunPlanSkipsInapplicablePlatformsWithoutCreatingAttempts(t *testing.T) 
 }
 func TestCancelledUnstartedCaseDoesNotEraseEarlierValidFailure(t *testing.T) {
 	run := contracts.Run{RunID: "r", WorkspaceID: "w", DefinitionHash: "d", DeviceIDs: []string{"device"}, CancelRequested: true, SealedAt: store.Now()}
-	plan, err := makeRunPlan(run, workersup.Definition{Manifest: []workersup.ManifestTest{{TestID: "first"}, {TestID: "second"}}}, map[string]contracts.Device{"device": {Platform: "android", Kind: "unknown"}})
+	run.CoverageTargets = coverageTargetsForTest(map[string]contracts.Device{"device": {Platform: "android", Kind: "unknown"}})
+	plan, err := makeRunPlan(run, workersup.Definition{Manifest: []workersup.ManifestTest{{TestID: "first"}, {TestID: "second"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

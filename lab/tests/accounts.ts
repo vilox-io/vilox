@@ -29,7 +29,7 @@ export async function removeAccount(context: TestContext, run: string, username:
 
 export const accountJourney = fixture<{ run: string; first: Account; second: Account }>(
   'lab-account-journey', async (context, use) => {
-    const run = await open(context, 'login', { renderDelay: 'off', network: true });
+    const run = await open(context, 'login', { renderDelay: 'off' });
     const first: Account = { username: 'lin', password: 'fixture-only', displayName: '林同学', tier: 'basic' };
     const second: Account = { username: 'zou', password: 'fixture-only', displayName: '周同学', tier: 'premium' };
     const created: string[] = [];

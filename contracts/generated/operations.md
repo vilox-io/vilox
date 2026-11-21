@@ -108,6 +108,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `network.environment` | `vilox net capture environment` | `vilox_net_capture` | view | required | `view` |
 | `network.flowRead` | `vilox net capture read` | `vilox_net_capture` | view | required | `view` |
 | `network.flows` | `vilox net capture flows` | `vilox_net_capture` | view | required | `view` |
+| `network.labCertificate` | — | — | — | optional | `engine.manage` |
 | `network.materials` | `vilox net capture materials` | `vilox_net_capture` | view | required | `view` |
 | `network.mockState.get` | `vilox net mock status` | `vilox_net_mock` | view | required | `view` |
 | `network.mockState.reset` | `vilox net mock reset` | `vilox_net_mock` | network | required | `network.manual` |

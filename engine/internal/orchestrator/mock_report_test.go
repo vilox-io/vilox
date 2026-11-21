@@ -24,7 +24,7 @@ func TestReportFreezesCanonicalMockAssetAndOriginalGeneration(t *testing.T) {
 	o.Net = network
 	defer network.Close()
 	attachManagedNetworkDevice(t, o, "fake-device")
-	run := contracts.Run{RunID: "r", WorkspaceID: "w", DefinitionHash: "definition", Kind: "exploration", DeviceIDs: []string{"fake-device"}, Lifecycle: "running"}
+	run := contracts.Run{RunID: "r", WorkspaceID: "w", DefinitionHash: "definition", Kind: "exploration", DeviceIDs: []string{"fake-device"}, Lifecycle: "running", Assignments: []contracts.RunCellAssignment{{CellID: "mock-cell", DeviceID: "fake-device", State: "pending", AttemptIDs: []string{}}}}
 	if err := db.Batch(ctx, []store.Doc{{Kind: "run", ID: run.RunID, Workspace: "w", Value: run}, {Kind: "run_native_scope", ID: run.RunID, Workspace: "w", Value: emptyNativeScope(run)}}, "fixture", run.RunID, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestReportFreezesCanonicalMockAssetAndOriginalGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	rules := []netplane.Rule{{ID: "rule", Action: "mock", State: &contracts.NetworkMockStateSpec{StateID: "shared", Sequence: []contracts.NetworkMockStep{{Count: 1, Response: contracts.NetworkMockResponse{Status: 200, Body: "first"}}}, Exhaustion: "repeatLast"}}}
-	session, err := network.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: hold.DeviceID, PrincipalID: "managed-principal", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: rules})
+	session, err := network.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: hold.DeviceID, Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: "managed-principal"}, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: rules})
 	if err != nil {
 		t.Fatal(err)
 	}

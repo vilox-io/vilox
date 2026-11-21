@@ -218,8 +218,12 @@ func (p *Provider) ReadIOSAgentControl(ctx context.Context, d contracts.Device, 
 	locator := agentControlLocator(q.Bootstrap.ControlPreparationID, q.RequestID)
 	// Swift durably commits the original operation response before publishing
 	// out-*.json. The publication copy is not an admission or completion source.
-	data, err := p.copyAgentControlFile(ctx, d, "op-"+locator+".json")
+	name := "op-" + locator + ".json"
+	data, err := p.copyAgentControlFile(ctx, d, name)
 	if err != nil {
+		if agentControlOriginalNodePending(err, name) {
+			return response, errors.Join(&providers.IOSAgentControlResponsePending{}, err)
+		}
 		return response, err
 	}
 	var operation struct {

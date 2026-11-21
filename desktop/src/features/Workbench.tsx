@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { call } from "../bridge";
 import type { AppSDKReconciliation, Device, InputReconciliation, NativeInput, Run } from "../generated/protocol";
 import { useStudio } from "../StudioContext";
-import { deviceLabel, deviceState } from "../device-state";
+import { deviceLabel, deviceRecoveryPlan, deviceState } from "../device-state";
 import { Badge, date, Empty } from "../components/ui";
 import { DeviceCard } from "./Devices";
 import { LiveRun } from "./LiveRun";
@@ -302,12 +302,11 @@ export function Workbench() {
   const taskChoices = task
     ? [task, ...activeRuns.filter((run) => run.runId !== task.runId)]
     : activeRuns;
-  const attention = devices.filter(
-    (device) =>
-      device.fenced ||
-      device.activeInputId ||
-      device.control?.status === "needs_attention",
-  );
+  const attention = devices.filter(device => deviceRecoveryPlan(
+    device,
+    preparations.find(item => item.preparationId === device.preparationId),
+    manualHolds.find(item => item.holdId === device.holdId),
+  ).blockers.length > 0);
   const preview = devices.find(device => device.deviceId === studio.selectedDeviceId) ?? chosen[0];
   async function start() {
     if (!online || busy || !canRun || !definition) return;
@@ -335,7 +334,7 @@ export function Workbench() {
             {attention.map((device) => (
               <button
                 key={device.deviceId}
-                onClick={() => setAttention(device)}
+                onClick={() => setAttention({ device, unknownInput: false })}
               >
                 {deviceLabel(device)} · 查看处理要求
               </button>
@@ -395,12 +394,7 @@ export function Workbench() {
             {!workbenchDevices.length && <p role="status">候选池为空，可先创建任务并等待后续分配。</p>}
             {devices.map((device) => {
               const selected = workbenchDevices.includes(device.deviceId);
-              const state = deviceState(
-                device,
-                preparations.find(
-                  (item) => item.preparationId === device.preparationId,
-                ),
-              );
+              const state = deviceState(device);
               return (
                 <label
                   key={device.deviceId}
@@ -636,7 +630,7 @@ export function Workbench() {
             workspace={workspace}
             online={online}
             perform={perform}
-            attention={() => setAttention(preview)}
+            attention={unknownInput => setAttention({ device: preview, unknownInput: unknownInput ?? false })}
             onDraft={openDraft}
           />
         </details>

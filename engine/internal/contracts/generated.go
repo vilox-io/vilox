@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "420f63fc6ca78d9ed7762553f8315b44f8659688061afb620e1adf6ac32862c1"
-const NativeSchemaHash = "0a7a2676a29e77330577be659c9e080ca18500447c85fa88bbdccf57446816b2"
+const SchemaHash = "d3ceeca87b5b0d6d2938e7124c7decdb46df7b06b82e2fb98a0e43354442654e"
+const NativeSchemaHash = "248fce7fd178be25dcf531722a2f81e7cbca6506bc05c2b9ace45c1379aa34a7"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -2199,6 +2199,7 @@ type IOSPacketTunnelIPv6 struct {
 type IOSPacketTunnelPlan struct {
 	SourceIdentity              IOSPacketTunnelSourceIdentity `json:"sourceIdentity"`
 	ConfigurationBaselineHash   string                        `json:"configurationBaselineHash"`
+	PersistentConfigurationHash string                        `json:"persistentConfigurationHash"`
 	CaptureScope                IOSPacketTunnelCaptureScope   `json:"captureScope"`
 	RoutingMethod               string                        `json:"routingMethod"`
 	EngineIdentity              string                        `json:"engineIdentity"`
@@ -2221,15 +2222,16 @@ type IOSPacketTunnelPlan struct {
 	ConfigurationLeaseID        string                        `json:"configurationLeaseId"`
 }
 type IOSPacketTunnelRoutingFacts struct {
-	Supported                 bool                          `json:"supported"`
-	MinimumOSVersion          string                        `json:"minimumOSVersion"`
-	SourceIdentity            IOSPacketTunnelSourceIdentity `json:"sourceIdentity,omitempty,omitzero"`
-	ConfigurationBaselineHash string                        `json:"configurationBaselineHash,omitempty,omitzero"`
-	SystemVPNStatus           string                        `json:"systemVPNStatus"`
-	OSStatusObservedAt        string                        `json:"osStatusObservedAt,omitempty,omitzero"`
-	UnavailableReason         string                        `json:"unavailableReason,omitempty,omitzero"`
-	ConfigurationPresence     string                        `json:"configurationPresence,omitempty,omitzero"`
-	ConfigurationObservedAt   string                        `json:"configurationObservedAt,omitempty,omitzero"`
+	Supported                   bool                          `json:"supported"`
+	MinimumOSVersion            string                        `json:"minimumOSVersion"`
+	SourceIdentity              IOSPacketTunnelSourceIdentity `json:"sourceIdentity,omitempty,omitzero"`
+	ConfigurationBaselineHash   string                        `json:"configurationBaselineHash,omitempty,omitzero"`
+	PersistentConfigurationHash string                        `json:"persistentConfigurationHash,omitempty,omitzero"`
+	SystemVPNStatus             string                        `json:"systemVPNStatus"`
+	OSStatusObservedAt          string                        `json:"osStatusObservedAt,omitempty,omitzero"`
+	UnavailableReason           string                        `json:"unavailableReason,omitempty,omitzero"`
+	ConfigurationPresence       string                        `json:"configurationPresence,omitempty,omitzero"`
+	ConfigurationObservedAt     string                        `json:"configurationObservedAt,omitempty,omitzero"`
 }
 type IOSPacketTunnelSourceFacts struct {
 	SourceIdentity            IOSPacketTunnelSourceIdentity          `json:"sourceIdentity"`
@@ -2726,16 +2728,17 @@ type NativeIOSConfigurationRestoreOperation struct {
 	State     string `json:"state"`
 }
 type NativeIOSConfigurationRestoreRequest struct {
-	ProtocolVersion         string                        `json:"protocolVersion"`
-	DeviceID                string                        `json:"deviceId"`
-	PreparationID           string                        `json:"preparationId"`
-	RequestID               string                        `json:"requestId"`
-	QueryOnly               bool                          `json:"queryOnly"`
-	NetworkSessionID        string                        `json:"networkSessionId"`
-	LeaseID                 string                        `json:"leaseId"`
-	SourceIdentity          IOSPacketTunnelSourceIdentity `json:"sourceIdentity"`
-	BaselineHash            string                        `json:"baselineHash"`
-	ControllerPreparationID string                        `json:"controllerPreparationId"`
+	ProtocolVersion             string                        `json:"protocolVersion"`
+	DeviceID                    string                        `json:"deviceId"`
+	PreparationID               string                        `json:"preparationId"`
+	RequestID                   string                        `json:"requestId"`
+	QueryOnly                   bool                          `json:"queryOnly"`
+	NetworkSessionID            string                        `json:"networkSessionId"`
+	LeaseID                     string                        `json:"leaseId"`
+	SourceIdentity              IOSPacketTunnelSourceIdentity `json:"sourceIdentity"`
+	BaselineHash                string                        `json:"baselineHash"`
+	PersistentConfigurationHash string                        `json:"persistentConfigurationHash"`
+	ControllerPreparationID     string                        `json:"controllerPreparationId"`
 }
 type NativeIOSConfigurationRestoreResult struct {
 	ProtocolVersion           string                                  `json:"protocolVersion"`
@@ -3525,6 +3528,14 @@ type NetworkFlowSummary struct {
 type NetworkFlowsReadResult struct {
 	EvidenceID string           `json:"evidenceId"`
 	Facts      NetworkFlowFacts `json:"facts"`
+}
+type NetworkLabCertificate struct {
+	CertificatePem string `json:"certificatePem"`
+	CaPem          string `json:"caPem"`
+	CaDerBase64    string `json:"caDerBase64"`
+	CaSha256       string `json:"caSha256"`
+	LeafSha256     string `json:"leafSha256"`
+	NotAfter       string `json:"notAfter"`
 }
 type NetworkMockCounterSnapshot struct {
 	RuleID           string `json:"ruleId"`
@@ -4867,6 +4878,7 @@ var Methods = map[string]MethodInfo{
 	"network.close":                      {"network.manual", true, false, "required", "net capture close", "vilox_net_capture", "network", "Close the owned network session. Optional sourceTermination requires a human principal, retires only the exact owned capture/control source, and preserves original uncertain operation history.", "caller", false},
 	"network.ca":                         {"network.manual", false, false, "required", "net capture ca", "vilox_net_capture", "network", "network.ca through the authoritative Vilox Engine.", "rpc", false},
 	"network.snapshot":                   {"network.manual", true, false, "required", "net capture snapshot", "vilox_net_capture", "network", "network.snapshot through the authoritative Vilox Engine.", "rpc", false},
+	"network.labCertificate":             {"engine.manage", true, true, "optional", "", "", "", "Issue a short-lived Lab leaf from the one Vilox CA for exact addresses currently assigned to local interfaces. Available only through the kernel-verified private operator socket; the CA private key is never exported.", "rpc", false},
 	"policy.get":                         {"view", false, false, "required", "config policy", "vilox_config", "view", "policy.get through the authoritative Vilox Engine.", "rpc", false},
 	"policy.update":                      {"policy.admin", true, true, "required", "config policy-set", "", "", "policy.update through the authoritative Vilox Engine.", "rpc", false},
 	"baseline.accept":                    {"policy.admin", true, true, "required", "", "", "", "baseline.accept through the authoritative Vilox Engine.", "rpc", false},
@@ -4998,4 +5010,4 @@ var Methods = map[string]MethodInfo{
 	"device.connection.switchWireless":   {"control.manual", true, true, "required", "devices connection switch-wireless", "", "", "Switch an already prepared Android or Harmony native execution session to an explicitly supplied network carrier while preserving its native identity, ownership, closure obligations and unknown-input fence. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "679c5ba59afdd12a405b645694e5065a59f52d979a4521e3306ceb85b4db5946", "ios": "b2bbf2307096f1c115c17500d96f36476c9f62d050482938bfa0a1abe03aec0b", "harmony": "aa96bb719615ee15da4a72d221c096ba237ee6f964376ba92d5bc48b2af69e7e"}
+var NativeSourceHashes = map[string]string{"android": "658f72db09fdb437c96bd7ae9cb54195e8ae038b73e18e6513e1d1332926d2ce", "ios": "52483d7352664f91584e2d78a95a4a5620654bb8ee1124101464892fb4b02b81", "harmony": "9ef614d68d77b9626d917e53b03874c7466cf4a234b5c5a082f619c9407324d1"}

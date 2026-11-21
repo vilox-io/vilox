@@ -375,7 +375,7 @@ func TestAttemptAndroidCaptureCrossWorkspaceDeviceOwnerExcludesSecondEngineMutex
 	if err := next.DB.Put(t.Context(), "workspace", ws.WorkspaceID, ws.WorkspaceID, ws); err != nil {
 		t.Fatal(err)
 	}
-	session, err := next.Open(t.Context(), Session{WorkspaceID: ws.WorkspaceID, DeviceID: f.device.DeviceID, PrincipalID: "other-principal", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []Rule{}})
+	session, err := next.Open(t.Context(), Session{WorkspaceID: ws.WorkspaceID, DeviceID: f.device.DeviceID, Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: "other-principal"}, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []Rule{}})
 	if err != nil {
 		t.Fatal(err)
 	}

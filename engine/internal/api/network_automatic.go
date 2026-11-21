@@ -14,16 +14,17 @@ import (
 
 type networkAddressPair struct{ host, device netip.Addr }
 
-// Match actual interface prefixes at both ends. No remembered IP, default
-// interface name, external IP service, or device-wide proxy is involved.
-func sharedNetworkAddress(facts []contracts.NativeNetworkInterface) (networkAddressPair, error) {
+// PacketTunnel needs an ordinary data path to the Mac. A CoreDevice
+// point-to-point address can carry Apple debugging without accepting the
+// extension's TCP connection.
+func iosPacketNetworkAddress(ctx context.Context, facts []contracts.NativeNetworkInterface) (networkAddressPair, error) {
 	interfaces, err := net.Interfaces()
 	if err != nil {
 		return networkAddressPair{}, err
 	}
-	hosts := []netip.Prefix{}
+	hosts := map[netip.Addr]netip.Prefix{}
 	for _, network := range interfaces {
-		if network.Flags&net.FlagUp == 0 || network.Flags&net.FlagLoopback != 0 {
+		if network.Flags&net.FlagUp == 0 || network.Flags&(net.FlagLoopback|net.FlagPointToPoint) != 0 {
 			continue
 		}
 		addresses, err := network.Addrs()
@@ -33,37 +34,58 @@ func sharedNetworkAddress(facts []contracts.NativeNetworkInterface) (networkAddr
 		for _, address := range addresses {
 			prefix, err := netip.ParsePrefix(address.String())
 			if err == nil && prefix.Addr().IsGlobalUnicast() {
-				hosts = append(hosts, prefix)
+				hosts[prefix.Addr()] = prefix
 			}
 		}
 	}
-	pairs := map[networkAddressPair]bool{}
+	onLink := map[networkAddressPair]bool{}
+	routed := map[networkAddressPair]bool{}
+	var dialer net.Dialer
 	for _, fact := range facts {
 		address, err := netip.ParseAddr(fact.Address)
 		if err != nil || !address.IsGlobalUnicast() || fact.PrefixLength < 0 || fact.PrefixLength > int64(address.BitLen()) {
 			return networkAddressPair{}, errors.New("NETWORK_ROUTE_INTERFACE_FACTS_INVALID")
 		}
-		device := netip.PrefixFrom(address, int(fact.PrefixLength))
-		for _, host := range hosts {
-			if host.Addr() != address && host.Contains(address) && device.Contains(host.Addr()) {
-				pairs[networkAddressPair{host.Addr(), address}] = true
+		if _, local := hosts[address]; local {
+			continue
+		}
+		// Connecting a UDP socket resolves the kernel's source address without
+		// sending a packet. This also handles a LAN routed across subnets.
+		probe, err := dialer.DialContext(ctx, "udp", netip.AddrPortFrom(address, 9).String())
+		if err != nil {
+			if ctx.Err() != nil {
+				return networkAddressPair{}, ctx.Err()
 			}
+			continue
+		}
+		hostAddress := probe.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
+		_ = probe.Close()
+		host, found := hosts[hostAddress]
+		if !found {
+			continue
+		}
+		device := netip.PrefixFrom(address, int(fact.PrefixLength))
+		pair := networkAddressPair{hostAddress, address}
+		if host.Contains(address) && device.Contains(hostAddress) {
+			onLink[pair] = true
+		} else if hostAddress.IsPrivate() && address.IsPrivate() {
+			routed[pair] = true
 		}
 	}
-	// Prefer the ordinary IPv4 LAN when it has one unambiguous pair. Multiple
-	// usable IPv6 aliases do not make that same IPv4 route ambiguous.
-	for _, ipv4 := range []bool{true, false} {
-		matches := []networkAddressPair{}
-		for pair := range pairs {
-			if pair.host.Is4() == ipv4 {
-				matches = append(matches, pair)
+	for _, candidates := range []map[networkAddressPair]bool{onLink, routed} {
+		for _, ipv4 := range []bool{true, false} {
+			var match networkAddressPair
+			for pair := range candidates {
+				if pair.host.Is4() == ipv4 {
+					if match.host.IsValid() {
+						return networkAddressPair{}, errors.New("NETWORK_ROUTE_MULTIPLE_LOCAL_NETWORKS")
+					}
+					match = pair
+				}
 			}
-		}
-		if len(matches) == 1 {
-			return matches[0], nil
-		}
-		if len(matches) > 1 {
-			return networkAddressPair{}, errors.New("NETWORK_ROUTE_MULTIPLE_LOCAL_NETWORKS")
+			if match.host.IsValid() {
+				return match, nil
+			}
 		}
 	}
 	return networkAddressPair{}, errors.New("NETWORK_ROUTE_NO_SHARED_NETWORK")
@@ -104,7 +126,7 @@ func (s *Server) openAutomaticNetwork(ctx context.Context, principal authz.Princ
 			if err != nil {
 				return nil, &routePreparationError{sessionID: intent.SessionID, cause: err}
 			}
-			pair, err := sharedNetworkAddress(facts)
+			pair, err := iosPacketNetworkAddress(ctx, facts)
 			if err != nil {
 				return nil, &routePreparationError{sessionID: intent.SessionID, cause: err}
 			}

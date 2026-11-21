@@ -331,13 +331,15 @@ func (s *IOSPacketCaptureService) prepare(ctx context.Context, session Session, 
 		return r, err
 	}
 	facts := routing.IosPacketTunnel
-	if facts == nil || !facts.Supported || facts.ConfigurationBaselineHash == "" || facts.OSStatusObservedAt == "" {
+	if facts == nil || !facts.Supported || facts.ConfigurationBaselineHash == "" || facts.PersistentConfigurationHash == "" || facts.OSStatusObservedAt == "" {
 		return r, errors.New("IOS_PACKET_CAPTURE_ROUTING_UNAVAILABLE")
 	}
 	if r.ObservationPending {
 		return r, errors.New("IOS_PACKET_CAPTURE_ROUTING_UNSETTLED")
 	}
-	if facts.SystemVPNStatus != "invalid" && facts.SystemVPNStatus != "disconnected" {
+	if !((facts.ConfigurationPresence == "absent" && facts.SystemVPNStatus == "invalid" && facts.ConfigurationBaselineHash == iosAbsentConfigurationHash) ||
+		(facts.ConfigurationPresence == "present" && facts.SystemVPNStatus == "disconnected" && (facts.ConfigurationBaselineHash == facts.PersistentConfigurationHash ||
+			leaseErr == nil && facts.ConfigurationBaselineHash == configurationLease.BaselineHash && facts.PersistentConfigurationHash == configurationLease.PersistentConfigurationHash))) {
 		return r, errors.New("IOS_PACKET_CAPTURE_EXISTING_VPN_CONFLICT")
 	}
 	dns, err := readIOSPacketDNSPolicy(ctx)
@@ -357,7 +359,8 @@ func (s *IOSPacketCaptureService) prepare(ctx context.Context, session Session, 
 	}
 	caHash := sha256.Sum256(listener.CA.Cert.Raw)
 	s.n.mu.Unlock()
-	plan := contracts.IOSPacketTunnelPlan{ConfigurationLeaseID: owner.NetworkSessionID, CaptureCASHA256: hex.EncodeToString(caHash[:]), SourceIdentity: facts.SourceIdentity, ConfigurationBaselineHash: facts.ConfigurationBaselineHash, CaptureScope: contracts.IOSPacketTunnelCaptureScope{Kind: "connection"}, RoutingMethod: "destination-ip", EngineIdentity: s.config.EngineInstance, CarrierTLS: tlsFacts, CarrierTokenSHA256: hex.EncodeToString(tokenHash[:]), Ipv4: contracts.IOSPacketTunnelIPv4{Address: "192.0.2.1", SubnetMask: "255.255.255.255"}, Ipv6: contracts.IOSPacketTunnelIPv6{Address: "2001:db8::1", PrefixLength: 128}, DnsServers: []string{"192.0.2.2", "2001:db8::2"}, DnsPolicy: dns, Mtu: 1280, IncludeAllNetworks: true, ExcludeDeviceCommunication: true, MandatoryPlatformExceptions: []string{"platform-maintenance", "captive-portal", "carrier-services", "companion-device", "device-communication"}}
+	plan := contracts.IOSPacketTunnelPlan{ConfigurationLeaseID: owner.NetworkSessionID, CaptureCASHA256: hex.EncodeToString(caHash[:]), SourceIdentity: facts.SourceIdentity, ConfigurationBaselineHash: facts.ConfigurationBaselineHash, PersistentConfigurationHash: facts.PersistentConfigurationHash, CaptureScope: contracts.IOSPacketTunnelCaptureScope{Kind: "connection"}, RoutingMethod: "destination-ip", EngineIdentity: s.config.EngineInstance, CarrierTLS: tlsFacts, CarrierTokenSHA256: hex.EncodeToString(tokenHash[:]), Ipv4: contracts.IOSPacketTunnelIPv4{Address: "192.0.2.1", SubnetMask: "255.255.255.255"}, Ipv6: contracts.IOSPacketTunnelIPv6{Address: "2001:db8::1", PrefixLength: 128}, DnsServers: []string{"192.0.2.2", "2001:db8::2"}, DnsPolicy: dns, Mtu: 1280, IncludeAllNetworks: true, ExcludeDeviceCommunication: true, MandatoryPlatformExceptions: []string{"platform-maintenance", "captive-portal", "carrier-services", "companion-device", "device-communication"}}
+	plan.ExcludeAPNs = effective.Scope.Authority.Kind == "definition"
 	r.ObservationPending = false
 	r.ObservationResult = &routing
 	r.Plan.IOSPacketTunnelPlan = &plan

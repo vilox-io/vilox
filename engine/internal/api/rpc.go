@@ -46,6 +46,10 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 		s.write(w, nil, errors.New("UNKNOWN_METHOD"), 404)
 		return
 	}
+	if request.Method == "network.labCertificate" && !principal.IsOperator() {
+		s.write(w, nil, errors.New("OPERATOR_SOCKET_REQUIRED"), 403)
+		return
+	}
 
 	selfClose := request.Method == "auth.closeMcp"
 	if selfClose && principal.Kind != "mcp" && principal.Kind != "mcp-device" {

@@ -262,8 +262,35 @@ func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contract
 		}
 		diagnostic["osCloseOperationId"] = intent.OperationID
 		diagnostic["osCloseFiles"], diagnostic["osCloseMissingFiles"] = files, missing
+		if intent.ScopeBasis == osCloseExtensionRestart {
+			bridgeIntent, readErr := os.ReadFile(filepath.Join(dir, "os-close-bridge-intent.json"))
+			if readErr == nil {
+				var bridge extensionBridgeCloseIntent
+				if err := contracts.DecodeJSON(bridgeIntent, &bridge); err != nil || intent.Extension == nil ||
+					bridge.Owner != owner || bridge.OperationID != intent.OperationID || bridge.Bridge != intent.Extension.Bridge {
+					return result, errors.New("HARMONY_OS_CLOSE_OWNER_CHANGED")
+				}
+				result.Items = append(result.Items, providers.PreparationDiagnostic{Kind: "harmony-os-close-bridge-intent", Bytes: bridgeIntent, Metadata: metadata})
+			} else if !errors.Is(readErr, os.ErrNotExist) {
+				return result, readErr
+			}
+		}
 	} else if !errors.Is(intentErr, os.ErrNotExist) {
 		return result, intentErr
+	}
+	if providers.BindingString(r, "harmonyUiTestBackend") == "extension" {
+		// Keep the original graceful attempt's facts even when the OS chain
+		// independently closes. A missing receipt is never reconstructed.
+		for _, name := range []string{"dispose-intent", "dispose-response"} {
+			body, readErr := os.ReadFile(filepath.Join(dir, name+".json"))
+			if errors.Is(readErr, os.ErrNotExist) {
+				continue
+			}
+			if readErr != nil {
+				return result, readErr
+			}
+			result.Items = append(result.Items, providers.PreparationDiagnostic{Kind: "harmony-" + name, Bytes: body, Metadata: metadata})
+		}
 	}
 	editorItems, err := p.editorRetirementDiagnostics(r, metadata)
 	if err != nil {

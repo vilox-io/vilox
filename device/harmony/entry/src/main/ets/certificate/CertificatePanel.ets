@@ -53,7 +53,7 @@ export struct CertificatePanel {
     if (action.state === 'saved') { return '公开证书文件已保存并核对，可继续安装当前证书。'; }
     if (action.state === 'opened') {
       return action.uri ? '系统安装流程已结束。证书是否启用以实际查询结果为准，应用 HTTPS 仍需检查。' :
-        '已打开系统证书安装页，请选择保存的 Vilox Capture CA.crt。打开页面不代表安装或信任已确认。';
+        '已打开系统证书安装页，请选择保存的 Vilox CA.crt。打开页面不代表安装或信任已确认。';
     }
     if (action.state === 'cancelled') { return name + '已取消，没有据此记录安装成功。'; }
     if (action.state === 'unsupported') { return name + '不受当前系统支持，尚未安装。'; }

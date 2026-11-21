@@ -25,7 +25,7 @@ test('TLS 资格：原始握手 alert 空 application 域与历史录制边界�
     throw new Error('TLS_QUALIFICATION_PREPARATION_REQUIRED');
   }
   const tlsRun = randomUUID();
-  const args = await launchArguments(context, tlsRun, 'off', { network: true });
+  const args = await launchArguments(context, tlsRun, 'off');
   if (args.labServer !== prepared.httpOrigin || args.labServerInstance !== prepared.serverInstance) {
     throw new Error('TLS_QUALIFICATION_FROZEN_ORIGIN_CHANGED');
   }
@@ -51,7 +51,7 @@ test('TLS 资格：原始握手 alert 空 application 域与历史录制边界�
   // subsequent recordingId query re-reads the immutable historical boundaries.
   const host = new URL(prepared.httpOrigin).hostname;
   const recording = await context.net.record({ match: { host } });
-  const httpRun = await open(context, 'network', { renderDelay: 'off', network: true });
+  const httpRun = await open(context, 'network', { renderDelay: 'off' });
   await id(context, 'lab-net-rest').click();
   await expect(id(context, 'lab-net-rest-result'), 'httpResult').toHaveText('REST: Item 0, Item 1, Item 2');
   await expect((await backendState(context, httpRun)).counts['GET /api/items'] ?? 0, 'httpBackendOnce').toEqual(1);

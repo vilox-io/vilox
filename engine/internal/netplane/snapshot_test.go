@@ -96,7 +96,7 @@ func TestBorrowCannotSealWhileManualCaptureProducerStillActive(t *testing.T) {
 		t.Fatal(snapshots, err)
 	}
 	var current Session
-	if _, err = n.DB.Get(context.Background(), "network_session", session.SessionID, &current); err != nil || current.State != "paused" || current.BorrowedBy != "run" {
+	if _, err = n.DB.Get(context.Background(), "network_session", session.SessionID, &current); err != nil || current.State != "paused" || current.Owner.Kind != "run" || current.Owner.RunID != "run" {
 		t.Fatal("borrow failure silently reopened manual session", current, err)
 	}
 }

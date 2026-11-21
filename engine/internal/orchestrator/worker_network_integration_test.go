@@ -225,7 +225,8 @@ func TestWorkerNetworkAuthorSDKUsesRealProxyAndAttemptCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := o.runAttempt(t.Context(), run, definition, definition.Manifest[0], device, hold, attemptNetwork{sessionID: session.SessionID}, 0, "", "")
+	assignment := runCellForTest(t, run, device.DeviceID)
+	first := runAttemptForTest(t, o, t.Context(), run, definition, definition.Manifest[0], device, hold, attemptNetwork{sessionID: session.SessionID}, 0, "", "", assignment)
 	if first.Lifecycle != "completed" || first.SealedAt == "" {
 		logManagedPreparationFailure(t, o, first)
 		t.Fatalf("actual author body failed: %+v", first)
@@ -301,7 +302,7 @@ func TestWorkerNetworkAuthorSDKUsesRealProxyAndAttemptCleanup(t *testing.T) {
 	defer cancel()
 	cancelledResult := make(chan contracts.Attempt, 1)
 	go func() {
-		cancelledResult <- o.runAttempt(cancelledCtx, run, definition, definition.Manifest[1], device, hold, attemptNetwork{sessionID: session.SessionID}, 1, first.AttemptID, "")
+		cancelledResult <- runAttemptForTest(t, o, cancelledCtx, run, definition, definition.Manifest[1], device, hold, attemptNetwork{sessionID: session.SessionID}, 1, first.AttemptID, "", assignment)
 	}()
 	select {
 	case <-cancelReady:
@@ -319,7 +320,7 @@ func TestWorkerNetworkAuthorSDKUsesRealProxyAndAttemptCleanup(t *testing.T) {
 		t.Fatal("cancelled attempt did not seal", cancelled)
 	}
 	assertWorkerNetworkClosed(t, o, cancelled, true)
-	later := o.runAttempt(t.Context(), run, definition, definition.Manifest[2], device, hold, attemptNetwork{sessionID: session.SessionID}, 2, cancelled.AttemptID, "")
+	later := runAttemptForTest(t, o, t.Context(), run, definition, definition.Manifest[2], device, hold, attemptNetwork{sessionID: session.SessionID}, 2, cancelled.AttemptID, "", assignment)
 	if later.Lifecycle != "completed" {
 		t.Fatalf("next actual author attempt failed: %+v", later)
 	}
@@ -331,7 +332,7 @@ func TestWorkerNetworkAuthorSDKUsesRealProxyAndAttemptCleanup(t *testing.T) {
 	}
 
 	var manual contracts.NetworkSession
-	if _, err := o.Store.GetInWorkspace(t.Context(), "network_session", session.SessionID, "w", &manual); err != nil || manual.State != "paused" || manual.BindingID != session.BindingID || manual.BorrowedBy != run.RunID {
+	if _, err := o.Store.GetInWorkspace(t.Context(), "network_session", session.SessionID, "w", &manual); err != nil || manual.State != "paused" || manual.BindingID != session.BindingID || manual.Owner.Kind != "run" || manual.Owner.RunID != run.RunID {
 		t.Fatal("attempt rules took over the manual listener", manual, err)
 	}
 
@@ -464,7 +465,7 @@ func workerNetworkFixture(t *testing.T) (*Orchestrator, contracts.Run, contracts
 	t.Cleanup(func() { plane.Close() })
 	o := &Orchestrator{Store: db, Authority: a, Net: plane}
 	prepareManagedNetworkCapture(t, o, "fake-device")
-	run := contracts.Run{RunID: "worker-network", WorkspaceID: "w", DeviceIDs: []string{"fake-device"}, Lifecycle: "running"}
+	run := contracts.Run{RunID: "worker-network", WorkspaceID: "w", DeviceIDs: []string{"fake-device"}, Lifecycle: "running", Assignments: []contracts.RunCellAssignment{{CellID: "worker-network-cell", DeviceID: "fake-device", State: "pending", AttemptIDs: []string{}}}}
 	if err := db.Put(ctx, "run", run.RunID, "w", run); err != nil {
 		t.Fatal(err)
 	}
@@ -472,7 +473,7 @@ func workerNetworkFixture(t *testing.T) (*Orchestrator, contracts.Run, contracts
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := plane.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: hold.DeviceID, PrincipalID: "managed-principal", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []netplane.Rule{{ID: "manual", Action: "mock", Status: 200, Body: "manual"}}})
+	session, err := plane.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: hold.DeviceID, Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: "managed-principal"}, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []netplane.Rule{{ID: "manual", Action: "mock", Status: 200, Body: "manual"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

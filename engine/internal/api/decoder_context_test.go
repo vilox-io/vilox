@@ -68,7 +68,8 @@ print(json.dumps({"schemaVersion":1,"flowId":q["flow"]["flowId"],"status":"decod
 	if err = json.Unmarshal(raw, &result); err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Output.Sections) != 1 || result.Output.Sections[0].Data["revision"] != "immutable-original" {
+	output := unmarshalNetworkDecodeOutput(t, result)
+	if len(output.Sections) != 1 || output.Sections[0].Data["revision"] != "immutable-original" {
 		t.Fatal(result)
 	}
 	body, _, release, err := s.Evidence.ReadOwned(t.Context(), result.EvidenceID, "w")

@@ -97,7 +97,7 @@ func iosPacketNativeGap(raw string) bool {
 		return true
 	}
 	switch event.Kind {
-	case "prepared", "operation_admitted", "foreground_handoff_claimed", "system_consent_requested", "system_consent_observed", "os_start_requested", "os_connected_observed", "provider_started", "carrier_authenticated", "packet_pumps_started", "os_stop_requested", "generation_effects_fenced", "packet_producers_retired", "session_configuration_permission_reused", "unacquired_configuration_baseline_observed", "runtime_stopped_configuration_retained_inactive", "source_generation_fenced", "source_retirement_observed", "approved_configuration_policy_update_requested", "configuration_save_callback_observed":
+	case "prepared", "operation_admitted", "foreground_handoff_claimed", "system_consent_requested", "system_consent_observed", "os_start_requested", "os_connected_observed", "provider_started", "carrier_authenticated", "packet_pumps_started", "os_stop_requested", "generation_effects_fenced", "packet_producers_retired", "session_configuration_permission_reused", "unacquired_configuration_baseline_observed", "runtime_stopped_configuration_retained_inactive", "source_generation_fenced", "source_retirement_observed", "approved_configuration_policy_update_requested", "approved_configuration_policy_observed", "configuration_save_callback_observed":
 		return false
 	default:
 		return true

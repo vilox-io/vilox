@@ -13,7 +13,7 @@ export interface LabPreparation {
 }
 
 export interface LabTLSFixture {
-  version: 'vilox-lab-fixture-tls-1';
+  version: 'vilox-lab-fixture-tls-2';
   instance: string;
   caDerBase64: string;
   caSha256: string;
@@ -31,7 +31,7 @@ function fixtureArgument(context: TestContext, preparation: LabPreparation): str
   const selected = fixture.devices?.[context.deviceId];
   const route = preparation.devices[context.deviceId];
   const workspace = config?.workspaceSnapshot as { backendOrigins?: string[] } | undefined;
-  if (fixture.version !== 'vilox-lab-fixture-tls-1' || fixture.instance !== preparation.serverInstance ||
+  if (fixture.version !== 'vilox-lab-fixture-tls-2' || fixture.instance !== preparation.serverInstance ||
       !selected || selected.controlOrigin !== route.hostOrigin || selected.routeId !== route.routeId ||
       selected.routeProofRef !== route.proofRef) throw new Error('LAB_FIXTURE_TLS_IDENTITY_MISMATCH');
   const endpoint = origin(selected.origin);
@@ -89,20 +89,20 @@ export const deviceBackendURL = (context: TestContext, path: string) =>
 export const backendOrigin = (context: TestContext) => selectedPreparation(context).host;
 
 /** Both addresses come from the frozen definition, never ambient environment. */
-export async function launchArguments(context: TestContext, run: string, renderDelay = 'off', options: { network?: boolean } = {}) {
+export async function launchArguments(context: TestContext, run: string, renderDelay = 'off') {
   const { preparation, host, endpoint } = selectedPreparation(context);
   const server = await context.backend.get<{ instance: string }>('/qa/preparation', { origin: host });
   if (server.instance !== preparation.serverInstance) throw new Error('LAB_PREPARATION_SERVER_REPLACED');
-  const fixture = options.network ? undefined : fixtureArgument(context, preparation);
+  const fixture = fixtureArgument(context, preparation);
   return { labServer: endpoint, labServerInstance: preparation.serverInstance,
     labRenderDelay: renderDelay, labRun: run, labStartup: 'off',
     ...(fixture === undefined ? {} : { labFixtureTLS: fixture }) };
 }
 
 /** Cold start with an explicitly prepared route and a distinct request identity. */
-export async function open(context: TestContext, screen: string, options: { renderDelay?: string; network?: boolean } = {}): Promise<string> {
+export async function open(context: TestContext, screen: string, options: { renderDelay?: string } = {}): Promise<string> {
   const run = randomUUID();
-  const args = await launchArguments(context, run, options.renderDelay ?? 'random', options);
+  const args = await launchArguments(context, run, options.renderDelay ?? 'random');
   await context.app.terminate();
   await context.app.launch({ arguments: args });
   if (screen !== 'home') {

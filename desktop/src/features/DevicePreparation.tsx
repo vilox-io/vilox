@@ -91,7 +91,7 @@ export function DevicePreparation({
         <p className="muted">未确认的步骤不会自动重试。先关闭本次接入的资源，再重新准备设备。</p>
       )}
       {preparation.state === "completed" && (
-        <p className="muted">设备已接入，完成原生验证后即可运行界面任务。</p>
+        <p className="muted">执行器已连接。完成原生验证并核对项目 App 范围与权限后，再判断本次界面任务是否可以开始。</p>
       )}
       <ExecutorReplacement workspace={workspace} device={device} online={online} />
     </section>

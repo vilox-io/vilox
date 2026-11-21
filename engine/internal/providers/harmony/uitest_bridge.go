@@ -346,6 +346,10 @@ func (p *Provider) closeUiTestBridgeResource(ctx context.Context, r contracts.Pr
 // The selected carrier transports reads and exact owned effects; it never
 // changes the preparation's original forwarding or local producer ownership.
 func (p *Provider) closeUiTestBridgeResourceOn(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device) (string, error) {
+	return p.closeUiTestBridgeResourceWithAdmission(ctx, r, resource, carrier, nil)
+}
+
+func (p *Provider) closeUiTestBridgeResourceWithAdmission(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device, admit func(uiTestProcess) (bool, error)) (string, error) {
 	name, err := uiTestBridgeName(r)
 	if err != nil {
 		return "", err
@@ -408,7 +412,17 @@ func (p *Provider) closeUiTestBridgeResourceOn(ctx context.Context, r contracts.
 			// Returning from the extension's OnRun closes its listener and lets
 			// the official singleness daemon exit. A lost reply may still mean
 			// close was dispatched; never resend it or replace it with a signal.
-			_, closeErr := uiTestBridgeRequest(ctx, r, "close", process.PID)
+			var closeErr error
+			dispatch := true
+			if admit != nil {
+				dispatch, err = admit(process)
+				if err != nil {
+					return "", err
+				}
+			}
+			if dispatch {
+				_, closeErr = uiTestBridgeRequest(ctx, r, "close", process.PID)
+			}
 			ended, cancel := context.WithTimeout(ctx, 3*time.Second)
 			defer cancel()
 			for {

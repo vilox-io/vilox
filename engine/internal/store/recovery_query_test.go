@@ -176,9 +176,9 @@ func TestRecoveryQueriesRetainSealedOwnersAndMissingReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	ids := []string{}
-	for _, raw := range rows {
+	for _, row := range rows {
 		var run contracts.Run
-		if err := json.Unmarshal(raw, &run); err != nil {
+		if err := json.Unmarshal(row.Body, &run); err != nil {
 			t.Fatal(err)
 		}
 		ids = append(ids, run.RunID)

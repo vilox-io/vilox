@@ -28,6 +28,12 @@ const recordingHostPrefixContract = "network_host_recording_input_prefix_v3"
 // Previously closed sources still need proof, but do not occupy those gates.
 const recordingCheckpointHeldSourceLimit = 1024
 
+// A host checkpoint serializes the native cut, evidence publication and native
+// release across every simulator/VM capture sharing the Mac extension. Four
+// concurrent targets were measured just over five seconds, so use one explicit
+// deadline with enough headroom for both the native gate and caller wait.
+const recordingHostCheckpointDuration = 15 * time.Second
+
 // One physical source, with the transferred header and child prefix in their
 // original domains. No child offset is presented as another native TCP cut.
 type recordingConnectInputPrefix struct {
@@ -388,9 +394,6 @@ func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session
 		if err != nil {
 			return err
 		}
-		if domain.TLSPreapplication == nil {
-			return errors.New("NETWORK_RECORDING_TERMINAL_WIRE_UNCONFIRMED")
-		}
 	}
 	domain.Terminal = host
 	domain.Cut = inputCheckpointCut{SourceID: host.TunnelID,
@@ -405,8 +408,8 @@ func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session
 		domain.EvidenceRefs = append(domain.EvidenceRefs, domain.TLSPreapplication.TLSPreapplicationEvidenceRef)
 		return nil
 	}
-	prefix, empty := recordingTerminalRequestPrefix(host)
-	if prefix == nil && !empty {
+	admitted, empty, confirmed := recordingTerminalRequestDomain(host, domain.Native.Terminal)
+	if !confirmed {
 		return errors.New("NETWORK_RECORDING_TERMINAL_REQUEST_DOMAIN_UNCONFIRMED")
 	}
 	if empty {
@@ -431,7 +434,7 @@ func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session
 		}
 		byOrdinal[source.Admission.Ordinal] = publication
 	}
-	if int64(len(byOrdinal)) != prefix.AdmittedRequests {
+	if int64(len(byOrdinal)) != admitted {
 		return errors.New("NETWORK_RECORDING_TERMINAL_ADMISSION_INCOMPLETE")
 	}
 	for ordinal := uint64(1); ordinal <= uint64(len(byOrdinal)); ordinal++ {
@@ -442,6 +445,22 @@ func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session
 		domain.Publications = append(domain.Publications, publication)
 	}
 	return nil
+}
+
+func recordingTerminalRequestDomain(host *tcpHostReceipt, native *hostCaptureTCPTerminal) (admitted int64, empty, confirmed bool) {
+	if !native.hostDeliveredPrefixMatches(host) {
+		return 0, false, false
+	}
+	if prefix, noRequests := recordingTerminalRequestPrefix(host); prefix != nil || noRequests {
+		if prefix == nil {
+			return 0, true, true
+		}
+		return prefix.AdmittedRequests, false, true
+	}
+	if prefix := host.http2RequestPrefixForRecordingTerminal(); prefix != nil {
+		return prefix.http1Requests + prefix.AdmittedRequestStreams, false, true
+	}
+	return 0, false, false
 }
 
 func recordingTerminalRequestPrefix(host *tcpHostReceipt) (*http1RequestPrefixFacts, bool) {
@@ -828,7 +847,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	ctx = context.WithValue(ctx, hostCaptureReceiptPagesKey{}, pages)
 	defer pages.close()
 	preflightStarted := time.Now()
-	budgets := iossimcapture.CheckpointBudgets{HeldBytes: uint64(n.captureMemory.workspaceLimit), Sources: recordingCheckpointHeldSourceLimit, DurationNanos: uint64(5 * time.Second)}
+	budgets := iossimcapture.CheckpointBudgets{HeldBytes: uint64(n.captureMemory.workspaceLimit), Sources: recordingCheckpointHeldSourceLimit, DurationNanos: uint64(recordingHostCheckpointDuration)}
 	begin, err := n.beginHostCaptureCheckpoint(ctx, s, checkpointID, budgets)
 	if err != nil {
 		return result, true, err
@@ -845,7 +864,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 		func(size int) { n.captureMemory.release(workspace, size) })
 	// These first defers run after all later lease/evidence/cleanup releases.
 	defer sourceReads.Close()
-	holdCtx, stopHold := context.WithTimeout(ctx, 5*time.Second)
+	holdCtx, stopHold := context.WithTimeout(ctx, recordingHostCheckpointDuration)
 	defer stopHold()
 	started := time.Now()
 	timing.setPhase("producer_receipt")

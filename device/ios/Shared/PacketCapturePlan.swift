@@ -218,12 +218,8 @@ struct PacketConfigurationLease: Codable {
   let sourceIdentity: IOSPacketTunnelSourceIdentity
   let baselineHash: String
   var authorizationPolicyHash: String?
-  let originalExisted: Bool?
-  let originalProtocol: Data?
-  let originalDescription: String?
-  let originalEnabled: Bool?
-  let originalOnDemand: Bool?
-  let consentRequestId: String?
+  var persistentConfigurationInstallRequested: Bool = false
+  var persistentConfigurationObserved: Bool = false
   var state: String
   var configurationHash: String?
   var proposedConfigurationHash: String?

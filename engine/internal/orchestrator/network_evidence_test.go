@@ -138,7 +138,8 @@ func TestNetworkCheckDependenciesReachSealedManifestAndMissingChunkFailsSeal(t *
 			}
 			a.Lifecycle, a.SealedAt, a.Verdict = "completed", store.Now(), contracts.Verdict{Headline: "pass", ExitCode: 0}
 			run := contracts.Run{RunID: "r", WorkspaceID: "w", DeviceIDs: []string{"device"}, AttemptIDs: []string{"a"}, Lifecycle: "finished", SealedAt: store.Now(), Verdict: a.Verdict}
-			plan, err := makeRunPlan(run, workersup.Definition{Manifest: []workersup.ManifestTest{{TestID: "t"}}}, map[string]contracts.Device{"device": {Platform: "android", Kind: "unknown"}})
+			run.CoverageTargets = coverageTargetsForTest(map[string]contracts.Device{"device": {Platform: "android", Kind: "unknown"}})
+			plan, err := makeRunPlan(run, workersup.Definition{Manifest: []workersup.ManifestTest{{TestID: "t"}}})
 			if err != nil {
 				t.Fatal(err)
 			}

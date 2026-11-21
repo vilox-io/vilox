@@ -38,10 +38,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         let journal = try CaptureJournal()
         let record = try journal.record(key)
-        guard configuration["configurationLeaseId"] as? String == record.plan.configurationLeaseId,
+        guard configuration["profileKind"] as? String == "vilox-test",
+              configuration["configurationLeaseId"] as? String == record.plan.configurationLeaseId,
               configuration["configurationId"] as? String == record.plan.sourceIdentity.configurationId,
               configuration["ownerEpoch"] as? String == record.plan.sourceIdentity.ownerEpoch,
               let lease = try journal.lease(record.plan.configurationLeaseId), lease.activeCaptureKey == key,
+              lease.state == "held", lease.persistentConfigurationObserved,
               lease.authorizationPolicyHash == record.plan.authorizationPolicyHash,
               record.planHash == planHash, let token = record.token,
               record.operations[requestId]?.kind == "start", record.operations[requestId]?.stage == "applying",

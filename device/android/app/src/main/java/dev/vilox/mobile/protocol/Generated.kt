@@ -240,6 +240,7 @@ typealias IOSAgentControlResponseReference = IOSAgentControlResponse
 @Serializable data class IOSPacketTunnelPlan(
   val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
   val `configurationBaselineHash`: String,
+  val `persistentConfigurationHash`: String,
   val `captureScope`: IOSPacketTunnelCaptureScope,
   val `routingMethod`: String,
   val `engineIdentity`: String,
@@ -266,6 +267,7 @@ typealias IOSAgentControlResponseReference = IOSAgentControlResponse
   val `minimumOSVersion`: String,
   val `sourceIdentity`: IOSPacketTunnelSourceIdentity? = null,
   val `configurationBaselineHash`: String? = null,
+  val `persistentConfigurationHash`: String? = null,
   val `systemVPNStatus`: String,
   val `osStatusObservedAt`: String? = null,
   val `unavailableReason`: String? = null,
@@ -523,6 +525,7 @@ typealias NativeActFailure = String
   val `leaseId`: String,
   val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
   val `baselineHash`: String,
+  val `persistentConfigurationHash`: String,
   val `controllerPreparationId`: String,
 )
 @Serializable data class NativeIOSConfigurationRestoreResult(

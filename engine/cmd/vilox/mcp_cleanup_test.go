@@ -47,11 +47,11 @@ func TestMCPEOFClosesActualOwnedHoldCaptureAndCredential(t *testing.T) {
 	var session contracts.NetworkSession
 	read(2, &hold)
 	read(3, &session)
-	if session.PrincipalID == "" || session.PrincipalID != hold.PrincipalID {
+	if session.Owner.Kind != "manual" || session.Owner.PrincipalID == "" || session.Owner.PrincipalID != hold.PrincipalID {
 		t.Fatal(hold, session)
 	}
 	var principal authz.Principal
-	if _, err := h.db.Get(context.Background(), "principal", session.PrincipalID, &principal); err != nil || !principal.Revoked {
+	if _, err := h.db.Get(context.Background(), "principal", session.Owner.PrincipalID, &principal); err != nil || !principal.Revoked {
 		t.Fatal(principal, err)
 	}
 	if _, err := h.db.Get(context.Background(), "hold", hold.HoldID, &hold); err != nil || hold.State != "released" {

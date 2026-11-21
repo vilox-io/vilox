@@ -272,7 +272,7 @@ export class CertificateSetup {
     let exportError = 'HARMONY_CERTIFICATE_EXPORT_FILE_DIALOG_UNCONFIRMED';
     try {
       const document = new picker.DocumentViewPicker(context);
-      const uris = await document.save({ newFileNames: ['Vilox Capture CA.crt'] });
+      const uris = await document.save({ newFileNames: ['Vilox CA.crt'] });
       if (uris.length === 0) { action.state = 'cancelled'; }
       else {
         if (uris.length !== 1 || !uris[0]) { fail('HARMONY_CERTIFICATE_EXPORT_URI_UNCONFIRMED'); }

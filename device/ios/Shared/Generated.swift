@@ -238,6 +238,7 @@ struct IOSPacketTunnelIPv6: Codable {
 struct IOSPacketTunnelPlan: Codable {
   var `sourceIdentity`: IOSPacketTunnelSourceIdentity
   var `configurationBaselineHash`: String
+  var `persistentConfigurationHash`: String
   var `captureScope`: IOSPacketTunnelCaptureScope
   var `routingMethod`: String
   var `engineIdentity`: String
@@ -264,6 +265,7 @@ struct IOSPacketTunnelRoutingFacts: Codable {
   var `minimumOSVersion`: String
   var `sourceIdentity`: IOSPacketTunnelSourceIdentity?
   var `configurationBaselineHash`: String?
+  var `persistentConfigurationHash`: String?
   var `systemVPNStatus`: String
   var `osStatusObservedAt`: String?
   var `unavailableReason`: String?
@@ -521,6 +523,7 @@ struct NativeIOSConfigurationRestoreRequest: Codable {
   var `leaseId`: String
   var `sourceIdentity`: IOSPacketTunnelSourceIdentity
   var `baselineHash`: String
+  var `persistentConfigurationHash`: String
   var `controllerPreparationId`: String
 }
 struct NativeIOSConfigurationRestoreResult: Codable {

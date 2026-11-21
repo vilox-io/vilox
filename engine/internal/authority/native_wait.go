@@ -449,13 +449,14 @@ func (s *nativeScope) waitCapture(ctx context.Context, stable bool, policy nativ
 	var previousSignature string
 	var lastSequence uint64
 	var lastFull contracts.Observation
+	var requireCompleteFacts bool
 	first := true
 	for {
 		if err := ctx.Err(); err != nil {
 			return lastFull, err
 		}
 		started := time.Now()
-		retained := policy.complete || !stable && first || previousSignature != ""
+		retained := policy.complete || requireCompleteFacts || !stable && first || previousSignature != ""
 		first = false
 		var frame contracts.Observation
 		var err error
@@ -486,6 +487,21 @@ func (s *nativeScope) waitCapture(ctx context.Context, stable bool, policy nativ
 			signature, ready, err := predicate(frame)
 			resolved()
 			if err != nil {
+				// A transient candidate projection can contain only the nodes
+				// needed to find a path while omitting fields on ancestors or
+				// siblings. Repeating that projection cannot turn unknown
+				// facts into known ones. For non-retained waits, upgrade the
+				// remaining samples to a complete tree under the same owner
+				// deadline. Stable collection keeps its strict one-shot
+				// contract, and unknown facts still never count as a match.
+				if !stable && errors.Is(err, uiselect.ErrFactsUnavailable) {
+					requireCompleteFacts = true
+					previousSignature = ""
+					if waitErr := waitNativePoll(ctx, started); waitErr != nil {
+						return lastFull, waitErr
+					}
+					continue
+				}
 				return contracts.Observation{}, err
 			}
 			if err = ctx.Err(); err != nil {
@@ -604,8 +620,14 @@ func (a *Authority) WaitNative(ctx context.Context, workspace, hold, attempt str
 		policy.fields = append([]string(nil), policy.readFields...)
 	}
 	policy.capture.Keyboard = condition == "keyboardVisible"
+	var pendingConditionErr error
 	observation, err := scope.waitCapture(bounded, false, policy, func(obs contracts.Observation) (string, bool, error) {
 		matched, err := NativeCondition(obs, request)
+		if errors.Is(err, uiselect.ErrFactsUnavailable) {
+			pendingConditionErr = err
+			return "", false, err
+		}
+		pendingConditionErr = nil
 		return "condition", matched, err
 	})
 	result.ObservationRefs, result.EvidenceRefs = scope.observations, scope.evidence
@@ -615,6 +637,12 @@ func (a *Authority) WaitNative(ctx context.Context, workspace, hold, attempt str
 	if err == nil {
 		result.Status = "matched"
 		return result, nil
+	}
+	if pendingConditionErr != nil && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		// The selector stayed unknown for the entire wait. Preserve that cause
+		// instead of reporting it as established absence or a matching sample.
+		result.Code = uiselect.ErrFactsUnavailable.Error()
+		return result, pendingConditionErr
 	}
 	result.Code = nativeFailureCode(err)
 	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {

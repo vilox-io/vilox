@@ -55,7 +55,7 @@ export interface StudioState {
   report: RunReport | null;
   exploreDevices: string[];
   selectedRun: Run | null;
-  attention: Device | null;
+  attention: { device: Device; unknownInput: boolean } | null;
   search: boolean;
   connectionRevision: number;
   runActivity: Record<string, string>;

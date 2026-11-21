@@ -179,7 +179,7 @@ func TestNetworkCaptureGapQueryUsesBindingSubjectIndexForRetirement(t *testing.T
 		t.Fatal(err)
 	}
 	defer s.Close()
-	rows, err := s.reader(t.Context()).QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+networkCaptureGapQuery, "w", "binding", 100, 50)
+	rows, err := s.reader(t.Context()).QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+networkCaptureGapWhere, "w", "binding", 100, 50)
 	if err != nil {
 		t.Fatal(err)
 	}

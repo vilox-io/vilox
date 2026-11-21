@@ -42,6 +42,9 @@ final class TunnelController: ObservableObject {
           if let (key, record) = try journal.activeRecord() {
             selectedKey = key; engine = record.plan.engineIdentity
             selectedManager = try await manager(record.plan.sourceIdentity.configurationId)
+          } else {
+            selectedKey = nil; engine = "Not configured"
+            selectedManager = try await manager(journal.installation().configurationId)
           }
           updateDisplay(); return
         }
@@ -109,18 +112,27 @@ final class TunnelController: ObservableObject {
   private func manager(_ configurationId: String) async throws -> NETunnelProviderManager? {
     let all = try await managers()
     let own = all.filter { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == PacketCapture.providerBundle }
-    guard !own.contains(where: { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration?["configurationId"] as? String != configurationId && ($0.isOnDemandEnabled || ($0.connection.status != .disconnected && $0.connection.status != .invalid)) }) else {
-      throw ViloxError.invalid("IOS_PACKET_OTHER_OWN_VPN_ACTIVE")
+    guard own.allSatisfy({ ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration?["configurationId"] as? String == configurationId }) else {
+      throw ViloxError.invalid("IOS_PACKET_OTHER_OWN_VPN_CONFIGURATION")
     }
-    let exact = own.filter { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration?["configurationId"] as? String == configurationId }
-    guard exact.count <= 1 else { throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_DUPLICATED") }
-    return exact.first
+    guard own.count <= 1 else { throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_DUPLICATED") }
+    return own.first
     // loadAll enumerates this App's managers only. It is never recorded as
     // proof that another App has no VPN; OS consent/start errors remain facts.
   }
+  private let absentConfigurationHash = PacketCapture.sha256(Data("absent".utf8))
   private func configurationHash(_ manager: NETunnelProviderManager?) throws -> String {
-    guard let manager else { return PacketCapture.sha256(Data("absent".utf8)) }
+    guard let manager else { return absentConfigurationHash }
     guard let configuration = manager.protocolConfiguration as? NETunnelProviderProtocol else { throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_TYPE_CHANGED") }
+    guard manager.onDemandRules?.isEmpty ?? true, configuration.username == nil,
+          configuration.passwordReference == nil, configuration.identityReference == nil,
+          configuration.identityData == nil, configuration.identityDataPassword == nil,
+          configuration.proxySettings == nil else {
+      throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_EXTERNALLY_CHANGED")
+    }
+    if #available(iOS 18.0, *), configuration.sliceUUID != nil {
+      throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_EXTERNALLY_CHANGED")
+    }
     var value: [String: Any] = ["enabled": manager.isEnabled, "onDemandEnabled": manager.isOnDemandEnabled,
       "description": manager.localizedDescription ?? "", "providerBundleIdentifier": configuration.providerBundleIdentifier ?? "",
       "serverAddress": configuration.serverAddress ?? "", "providerConfiguration": configuration.providerConfiguration ?? [:],
@@ -132,6 +144,39 @@ final class TunnelController: ObservableObject {
     }
     if #available(iOS 17.4, *) { value["excludeDeviceCommunication"] = configuration.excludeDeviceCommunication }
     return PacketCapture.sha256(try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes]))
+  }
+  @available(iOS 17.4, *)
+  private func configure(_ manager: NETunnelProviderManager, configurationId: String, plan: IOSPacketTunnelPlan? = nil) {
+    let configuration = NETunnelProviderProtocol()
+    configuration.providerBundleIdentifier = PacketCapture.providerBundle
+    configuration.serverAddress = plan?.engineIdentity ?? "Vilox Agent"
+    var settings = ["configurationId": configurationId, "profileKind": "vilox-test"]
+    if let plan {
+      settings["ownerEpoch"] = plan.sourceIdentity.ownerEpoch
+      settings["configurationLeaseId"] = plan.configurationLeaseId
+      configuration.includeAllNetworks = plan.includeAllNetworks
+      configuration.excludeLocalNetworks = plan.excludeLocalNetworks
+      configuration.excludeDeviceCommunication = plan.excludeDeviceCommunication
+      configuration.excludeAPNs = plan.excludeAPNs
+      configuration.excludeCellularServices = plan.excludeCellularServices
+    }
+    configuration.providerConfiguration = settings
+    configuration.disconnectOnSleep = false
+    manager.protocolConfiguration = configuration
+    manager.localizedDescription = "Vilox Agent"
+    manager.isOnDemandEnabled = false
+    manager.isEnabled = true
+  }
+  @available(iOS 17.4, *)
+  private func persistentConfigurationHash(_ configurationId: String) throws -> String {
+    let idle = NETunnelProviderManager()
+    configure(idle, configurationId: configurationId)
+    return try configurationHash(idle)
+  }
+  private func requireInactive(_ selected: NETunnelProviderManager, hash: String) throws {
+    guard selected.connection.status == .disconnected, try configurationHash(selected) == hash else {
+      throw ViloxError.invalid("IOS_PACKET_INACTIVE_CONFIGURATION_MISMATCH")
+    }
   }
   private func unavailable(_ request: NativeNetworkCaptureRoutingRequest, reason: String) -> [String: Any] {
     ["deviceId": request.deviceId, "preparationId": request.preparationId, "platform": "ios", "permission": "unknown",
@@ -146,10 +191,16 @@ final class TunnelController: ObservableObject {
     try PacketCapture.validateDelivery(delivery, agent: .main)
     let installation = try journal.installation()
     let existing = try await manager(installation.configurationId)
+    let persistentHash = try persistentConfigurationHash(installation.configurationId)
     let lease = try request.owner.flatMap { try journal.lease($0.networkSessionId) }
     if let lease, lease.state != "restored" {
-      guard try configurationHash(existing) == lease.configurationHash, existing?.connection.status == .disconnected,
-            existing?.isOnDemandEnabled == false else { throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_LEASE_NOT_INACTIVE") }
+      guard lease.state == "retained-inactive", lease.activeCaptureKey == nil, lease.restoreRequest == nil,
+            lease.persistentConfigurationObserved, let existing, let hash = lease.configurationHash else {
+        throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_LEASE_NOT_INACTIVE")
+      }
+      try requireInactive(existing, hash: hash)
+    } else if let existing {
+      try requireInactive(existing, hash: persistentHash)
     }
     let baselineHash = lease?.state != "restored" ? lease?.baselineHash : nil
     let source: [String: Any] = ["delivery": try jsonObject(PacketCapture.bytes(delivery)), "configurationId": installation.configurationId,
@@ -157,6 +208,7 @@ final class TunnelController: ObservableObject {
     _ = try journal.routingResult(handoff.id, value: ["deviceId": request.deviceId, "preparationId": request.preparationId,
       "platform": "ios", "permission": existing == nil ? "required" : "granted", "iosPacketTunnel": ["supported": true,
       "minimumOSVersion": "17.4", "sourceIdentity": source, "configurationBaselineHash": try baselineHash ?? configurationHash(existing),
+      "persistentConfigurationHash": persistentHash,
       "systemVPNStatus": status(existing?.connection.status ?? .invalid), "osStatusObservedAt": PacketCapture.now(),
       "configurationPresence": existing == nil ? "absent" : "present", "configurationObservedAt": PacketCapture.now()]])
     selectedManager = existing
@@ -172,25 +224,30 @@ final class TunnelController: ObservableObject {
   private func consent(_ key: String, requestId: String, journal: CaptureJournal) async throws {
     guard #available(iOS 17.4, *) else { throw ViloxError.invalid("IOS_PACKET_REQUIRES_IOS_17_4") }
     let record = try journal.record(key)
-    guard let authorization = record.operations[requestId]?.authorization,
+    guard !record.generationFenced, let authorization = record.operations[requestId]?.authorization,
           authorization.policyHash == record.plan.authorizationPolicyHash,
           try PacketCapture.authorizationPolicyHash(record.plan) == authorization.policyHash else {
       throw ViloxError.invalid("IOS_PACKET_CONNECTION_AUTHORIZATION_REQUIRED")
     }
-    let existing = try await manager(record.plan.sourceIdentity.configurationId)
+    let configurationId = record.plan.sourceIdentity.configurationId
+    let persistentHash = try persistentConfigurationHash(configurationId)
+    guard persistentHash == record.plan.persistentConfigurationHash else {
+      throw ViloxError.invalid("IOS_PACKET_PERSISTENT_CONFIGURATION_CHANGED")
+    }
+    let existing = try await manager(configurationId)
     let previousLease = try journal.lease(record.plan.configurationLeaseId)
-    let original: PacketConfigurationLease
-    if let lease = previousLease, lease.state != "restored" {
+    let selected: NETunnelProviderManager
+    if let lease = previousLease {
       guard lease.baselineHash == record.plan.configurationBaselineHash,
             try PacketCapture.same(lease.sourceIdentity, record.plan.sourceIdentity),
             lease.state == "retained-inactive", lease.activeCaptureKey == nil, lease.restoreRequest == nil,
-            existing?.connection.status == .disconnected, existing?.isOnDemandEnabled == false,
-            try configurationHash(existing) == lease.configurationHash else {
+            let existing, let hash = lease.configurationHash else {
         throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_LEASE_CHANGED")
       }
+      try requireInactive(existing, hash: hash)
       if lease.authorizationPolicyHash == record.plan.authorizationPolicyHash {
         try journal.update(key) { value in
-          value.permission = "granted"; value.consentRequestId = lease.consentRequestId; value.consentState = "observed"
+          value.permission = "granted"
           value.configurationAppliedHash = lease.configurationHash; value.state = value.generationFenced ? "retiring" : "prepared"
           value.operations[requestId]?.stage = value.generationFenced ? "failed" : "completed"
           value.event("session_configuration_permission_reused")
@@ -199,77 +256,75 @@ final class TunnelController: ObservableObject {
         selectedManager = existing
         return
       }
-      // A new, explicitly approved policy may update this inactive profile.
-      // Its first session original is retained; the previous grant is not used.
-      original = lease
+      selected = existing
     } else {
-      guard try configurationHash(existing) == record.plan.configurationBaselineHash,
-            existing == nil || existing?.connection.status == .disconnected || existing?.connection.status == .invalid else {
+      guard try configurationHash(existing) == record.plan.configurationBaselineHash else {
         throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_BASELINE_CHANGED")
       }
-      let archived = try existing?.protocolConfiguration.map { try NSKeyedArchiver.archivedData(withRootObject: $0, requiringSecureCoding: true) }
-      original = PacketConfigurationLease(leaseId: record.plan.configurationLeaseId, networkSessionId: record.owner.networkSessionId,
+      if let existing { try requireInactive(existing, hash: persistentHash) }
+      let original = PacketConfigurationLease(leaseId: record.plan.configurationLeaseId, networkSessionId: record.owner.networkSessionId,
         sourceIdentity: record.plan.sourceIdentity, baselineHash: record.plan.configurationBaselineHash,
-        authorizationPolicyHash: record.plan.authorizationPolicyHash, originalExisted: existing != nil,
-        originalProtocol: archived, originalDescription: existing?.localizedDescription,
-        originalEnabled: existing?.isEnabled, originalOnDemand: existing?.isOnDemandEnabled,
-        consentRequestId: requestId, state: "unknown", operations: [:])
-      _ = try journal.createLease(original) // actual original is durable before save/system consent
+        authorizationPolicyHash: nil, persistentConfigurationObserved: existing != nil,
+        state: "unknown", operations: [:])
+      _ = try journal.createLease(original)
+      if let existing { selected = existing }
+      else { selected = try await installPersistentConfiguration(configurationId, hash: persistentHash, key: key, requestId: requestId, leaseId: original.leaseId, journal: journal) }
     }
-    let selected = existing ?? NETunnelProviderManager()
-    let configuration = NETunnelProviderProtocol()
-    configuration.providerBundleIdentifier = PacketCapture.providerBundle
-    configuration.serverAddress = record.plan.engineIdentity
-    configuration.providerConfiguration = ["configurationId": record.plan.sourceIdentity.configurationId,
-      "ownerEpoch": record.plan.sourceIdentity.ownerEpoch, "configurationLeaseId": record.plan.configurationLeaseId]
-    configuration.includeAllNetworks = true; configuration.excludeLocalNetworks = false
-    configuration.excludeDeviceCommunication = true; configuration.excludeAPNs = record.plan.excludeAPNs
-    configuration.excludeCellularServices = record.plan.excludeCellularServices; configuration.disconnectOnSleep = false
-    selected.protocolConfiguration = configuration; selected.localizedDescription = "Vilox Agent"
-    selected.isOnDemandEnabled = false; selected.isEnabled = true
+    configure(selected, configurationId: configurationId, plan: record.plan)
     let proposedHash = try configurationHash(selected)
-    try journal.updateLease(original.leaseId) { $0.proposedConfigurationHash = proposedHash }
-    // All validation and proposed-configuration persistence is complete.
-    // Publish the original intent immediately before entering the SDK save;
-    // a pre-dispatch failure must not manufacture a pending system request.
-    try journal.update(key) { value in
-      value.consentRequestId = original.consentRequestId
-      value.consentState = previousLease == nil ? "pending" : "observed"; value.state = "consent_required"
-      value.event(previousLease == nil ? "system_consent_requested" : "approved_configuration_policy_update_requested")
-    }
-    do { try await save(selected) }
-    catch {
-      try journal.update(key) { value in
-        if previousLease == nil, value.consentRequestId == requestId { value.consentState = "observed" }
-        value.event("configuration_save_callback_observed", detail: "returned-error")
-      }
-      throw error
+    let leaseId = record.plan.configurationLeaseId
+    try journal.updateLease(leaseId) { lease in
+      lease.proposedConfigurationHash = proposedHash
+      lease.authorizationPolicyHash = nil
     }
     try journal.update(key) { value in
-      if previousLease == nil, value.consentRequestId == requestId { value.consentState = "observed" }
-      value.event("configuration_save_callback_observed", detail: "returned-success")
+      guard !value.generationFenced else { throw ViloxError.invalid("IOS_PACKET_GENERATION_FENCED") }
+      value.state = "consent_required"
+      value.event("approved_configuration_policy_update_requested")
     }
-    // Permission and the applied fingerprint require the actual readback;
-    // receiving a save callback (including an error) does not imply a grant.
-    try await reload(selected)
-    let appliedHash = try configurationHash(selected), at = PacketCapture.now()
-    try journal.updateLease(original.leaseId) { lease in
-      lease.configurationHash = appliedHash; lease.observedAt = at; lease.state = "retained-inactive"
+    try await save(selected, key: key, journal: journal)
+    guard let applied = try await manager(configurationId) else {
+      throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_SAVE_NOT_OBSERVED")
+    }
+    try requireInactive(applied, hash: proposedHash)
+    let appliedHash = try configurationHash(applied)
+    try journal.updateLease(leaseId) { lease in
+      lease.configurationHash = appliedHash; lease.observedAt = PacketCapture.now(); lease.state = "retained-inactive"
       lease.authorizationPolicyHash = record.plan.authorizationPolicyHash
     }
     try journal.update(key) { value in
-      value.permission = "granted"; value.consentState = "observed"; value.state = value.generationFenced ? "retiring" : "prepared"
+      value.permission = "granted"; value.state = value.generationFenced ? "retiring" : "prepared"
       value.configurationAppliedHash = appliedHash; value.operations[requestId]?.stage = value.generationFenced ? "failed" : "completed"
-      value.event("system_consent_observed")
+      value.event("approved_configuration_policy_observed")
     }
-    try observeCapture(key, selected: selected, lease: try journal.lease(original.leaseId), journal: journal)
-    selectedManager = selected
+    try observeCapture(key, selected: applied, lease: try journal.lease(leaseId), journal: journal)
+    selectedManager = applied
+  }
+  @available(iOS 17.4, *)
+  private func installPersistentConfiguration(_ configurationId: String, hash: String, key: String,
+                                              requestId: String, leaseId: String, journal: CaptureJournal) async throws -> NETunnelProviderManager {
+    let selected = NETunnelProviderManager()
+    configure(selected, configurationId: configurationId)
+    try journal.updateLease(leaseId) { $0.persistentConfigurationInstallRequested = true }
+    try journal.update(key) { value in
+      guard !value.generationFenced else { throw ViloxError.invalid("IOS_PACKET_GENERATION_FENCED") }
+      value.consentRequestId = requestId; value.consentState = "pending"; value.state = "consent_required"
+      value.event("system_consent_requested")
+    }
+    try await save(selected, key: key, journal: journal, observesSystemConsent: true)
+    guard let installed = try await manager(configurationId) else {
+      throw ViloxError.invalid("IOS_PACKET_PERSISTENT_CONFIGURATION_NOT_OBSERVED")
+    }
+    try requireInactive(installed, hash: hash)
+    try journal.updateLease(leaseId) { $0.persistentConfigurationObserved = true }
+    try journal.update(key) { $0.event("system_consent_observed") }
+    return installed
   }
   private func start(_ key: String, requestId: String, journal: CaptureJournal) async throws {
     guard #available(iOS 17.4, *) else { throw ViloxError.invalid("IOS_PACKET_REQUIRES_IOS_17_4") }
     let record = try journal.record(key)
     guard !record.generationFenced, let lease = try journal.lease(record.plan.configurationLeaseId),
-          lease.state == "retained-inactive", lease.activeCaptureKey == nil,
+          lease.state == "retained-inactive", lease.activeCaptureKey == nil, lease.persistentConfigurationObserved,
           lease.authorizationPolicyHash == record.plan.authorizationPolicyHash,
           let selected = try await manager(record.plan.sourceIdentity.configurationId),
           try configurationHash(selected) == lease.configurationHash, !selected.isOnDemandEnabled,
@@ -288,10 +343,11 @@ final class TunnelController: ObservableObject {
   }
   private func stop(_ key: String, requestId: String, journal: CaptureJournal) async throws {
     let record = try journal.record(key)
-    let selected = try await manager(record.plan.sourceIdentity.configurationId)
+    let configurationId = record.plan.sourceIdentity.configurationId
+    let selected = try await manager(configurationId)
     let hash = try configurationHash(selected)
     let currentLease = try journal.lease(record.plan.configurationLeaseId)
-    if currentLease == nil || (currentLease?.state == "unknown" && currentLease?.configurationHash == nil && hash == record.plan.configurationBaselineHash) {
+    if currentLease == nil || (currentLease?.state == "unknown" && currentLease?.persistentConfigurationObserved == false && hash == record.plan.configurationBaselineHash) {
       guard record.providerRunId == nil, hash == record.plan.configurationBaselineHash,
             selected == nil || selected?.connection.status == .disconnected else { throw ViloxError.invalid("IOS_PACKET_UNACQUIRED_BASELINE_CHANGED") }
       try observeCapture(key, selected: selected, lease: nil, journal: journal)
@@ -310,7 +366,9 @@ final class TunnelController: ObservableObject {
       return
     }
     guard let lease = currentLease, lease.state != "restored", let selected,
-          hash == lease.configurationHash || hash == lease.proposedConfigurationHash, !selected.isOnDemandEnabled,
+          hash == lease.configurationHash || hash == lease.proposedConfigurationHash ||
+            ((lease.persistentConfigurationInstallRequested || lease.persistentConfigurationObserved) && hash == record.plan.persistentConfigurationHash),
+          !selected.isOnDemandEnabled,
           lease.activeCaptureKey == nil || lease.activeCaptureKey == key else { throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_LEASE_EXTERNALLY_CHANGED") }
     selectedManager = selected
     try journal.update(key) { value in value.state = "stopping"; value.event("os_stop_requested") }
@@ -322,13 +380,14 @@ final class TunnelController: ObservableObject {
     }
     selected.connection.stopVPNTunnel()
     try await waitStatus(selected, expected: .disconnected, budget: 30)
-    try await reload(selected)
-    let inactiveHash = try configurationHash(selected)
-    guard inactiveHash == hash, !selected.isOnDemandEnabled else { throw ViloxError.invalid("IOS_PACKET_RETAINED_CONFIGURATION_CHANGED") }
+    guard let inactive = try await manager(configurationId) else { throw ViloxError.invalid("IOS_PACKET_RETAINED_CONFIGURATION_CHANGED") }
+    try requireInactive(inactive, hash: hash)
     try journal.updateLease(lease.leaseId) { value in
-      value.activeCaptureKey = nil; value.state = "retained-inactive"; value.configurationHash = inactiveHash; value.observedAt = PacketCapture.now()
+      value.activeCaptureKey = nil; value.state = "retained-inactive"; value.configurationHash = hash; value.observedAt = PacketCapture.now()
+      if hash == record.plan.persistentConfigurationHash { value.persistentConfigurationObserved = true }
     }
-    try observeCapture(key, selected: selected, lease: try journal.lease(lease.leaseId), journal: journal)
+    try observeCapture(key, selected: inactive, lease: try journal.lease(lease.leaseId), journal: journal)
+    selectedManager = inactive
     try journal.update(key) { value in
       if value.providerRunId == nil { value.packetPumpState = "retired"; value.carrierState = "closed" }
       value.configurationRestored = false; value.configurationRestoredHash = nil
@@ -341,30 +400,40 @@ final class TunnelController: ObservableObject {
     canStop = false
   }
   private func restoreSession(_ request: NativeIOSConfigurationRestoreRequest, journal: CaptureJournal) async throws {
+    guard #available(iOS 17.4, *) else { throw ViloxError.invalid("IOS_PACKET_REQUIRES_IOS_17_4") }
     guard let lease = try journal.lease(request.leaseId), lease.activeCaptureKey == nil else { throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_LEASE_RUNTIME_ACTIVE") }
     try PacketCapture.validateDelivery(request.sourceIdentity.delivery, agent: .main)
-    let existing = try await manager(lease.sourceIdentity.configurationId)
-    let currentHash = try configurationHash(existing)
-    guard currentHash == lease.configurationHash || currentHash == lease.proposedConfigurationHash || currentHash == lease.baselineHash else { throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_EXTERNALLY_CHANGED") }
-    if currentHash != lease.baselineHash {
-      guard let existing, existing.connection.status == .disconnected || existing.connection.status == .invalid else { throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_STILL_RUNNING") }
-      if lease.originalExisted == true {
-        guard let bytes = lease.originalProtocol,
-              let configuration = try NSKeyedUnarchiver.unarchivedObject(ofClass: NETunnelProviderProtocol.self, from: bytes) else {
-          throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_BASELINE_MISSING")
-        }
-        existing.protocolConfiguration = configuration; existing.localizedDescription = lease.originalDescription
-        existing.isEnabled = lease.originalEnabled == true; existing.isOnDemandEnabled = lease.originalOnDemand == true
-        try await save(existing); try await reload(existing)
-      } else {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-          existing.removeFromPreferences { error in if let error { continuation.resume(throwing: error) } else { continuation.resume() } }
-        }
-      }
+    let configurationId = lease.sourceIdentity.configurationId
+    let persistentHash = try persistentConfigurationHash(configurationId)
+    guard request.persistentConfigurationHash == persistentHash,
+          lease.baselineHash == absentConfigurationHash || lease.baselineHash == persistentHash else {
+      throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_BASELINE_CHANGED")
     }
-    let restored = try await manager(lease.sourceIdentity.configurationId), at = PacketCapture.now()
+    let existing = try await manager(configurationId)
+    let expectedHash: String
+    if let existing {
+      let currentHash = try configurationHash(existing)
+      guard existing.connection.status == .disconnected, !existing.isOnDemandEnabled,
+            currentHash == lease.configurationHash || currentHash == lease.proposedConfigurationHash ||
+              (currentHash == persistentHash && (lease.baselineHash == persistentHash || lease.persistentConfigurationInstallRequested)) else {
+        throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_EXTERNALLY_CHANGED")
+      }
+      expectedHash = persistentHash
+      if currentHash != persistentHash {
+        configure(existing, configurationId: configurationId)
+        try await save(existing)
+      }
+    } else {
+      guard lease.baselineHash == absentConfigurationHash, !lease.persistentConfigurationObserved else {
+        throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_EXTERNALLY_CHANGED")
+      }
+      expectedHash = absentConfigurationHash
+    }
+    let restored = try await manager(configurationId), at = PacketCapture.now()
     let restoredHash = try configurationHash(restored)
-    guard restoredHash == lease.baselineHash else { throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_RESTORE_MISMATCH") }
+    guard restoredHash == expectedHash, restored == nil || restored?.connection.status == .disconnected else {
+      throw ViloxError.invalid("IOS_PACKET_CONFIGURATION_RESTORE_MISMATCH")
+    }
     try journal.updateLease(lease.leaseId) { value in
       value.state = "restored"; value.configurationHash = restoredHash; value.observedAt = at
       value.operations[request.requestId]?.stage = "completed"
@@ -383,10 +452,16 @@ final class TunnelController: ObservableObject {
       manager.saveToPreferences { error in if let error { continuation.resume(throwing: error) } else { continuation.resume() } }
     }
   }
-  private func reload(_ manager: NETunnelProviderManager) async throws {
-    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-      manager.loadFromPreferences { error in if let error { continuation.resume(throwing: error) } else { continuation.resume() } }
+  private func save(_ manager: NETunnelProviderManager, key: String, journal: CaptureJournal,
+                    observesSystemConsent: Bool = false) async throws {
+    let saveError: Error?
+    do { try await save(manager); saveError = nil }
+    catch { saveError = error }
+    try journal.update(key) { value in
+      if observesSystemConsent { value.consentState = "observed" }
+      value.event("configuration_save_callback_observed", detail: saveError == nil ? "returned-success" : "returned-error")
     }
+    if let saveError { throw saveError }
   }
   private func waitStatus(_ manager: NETunnelProviderManager, expected: NEVPNStatus, budget: TimeInterval, begin: (() throws -> Void)? = nil) async throws {
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -466,8 +541,8 @@ final class TunnelController: ObservableObject {
   private func updateDisplay() {
     if let selectedManager {
       vpnStatus = status(selectedManager.connection.status)
-      canStop = selectedManager.connection.status == .connected || selectedManager.connection.status == .connecting || selectedManager.connection.status == .reasserting
-      if selectedManager.connection.status == .disconnected { summary = "VPN is disconnected; the session configuration is retained" }
+      canStop = selectedKey != nil && (selectedManager.connection.status == .connected || selectedManager.connection.status == .connecting || selectedManager.connection.status == .reasserting)
+      if selectedManager.connection.status == .disconnected { summary = "Vilox VPN is disconnected. Remove its profile in iPhone Settings to revoke access." }
     } else { vpnStatus = "Not configured"; canStop = false; summary = "Ready for the paired computer" }
   }
 }

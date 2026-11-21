@@ -168,7 +168,7 @@ def server_instance(address):
 def read_tls_fixture(path, host_origin, instance):
     raw = path.read_bytes()
     value = json.loads(raw)
-    if (not isinstance(value, dict) or value.get('version') != 'vilox-lab-fixture-tls-1'
+    if (not isinstance(value, dict) or value.get('version') != 'vilox-lab-fixture-tls-2'
             or value.get('instance') != instance):
         raise ValueError('TLS fixture receipt/control server identity mismatch')
     for name in ('httpOrigins', 'tlsOrigins'):
@@ -187,7 +187,10 @@ def read_tls_fixture(path, host_origin, instance):
     certificate = base64.b64decode(value['caDerBase64'], validate=True)
     if not certificate or hashlib.sha256(certificate).hexdigest() != value.get('caSha256'):
         raise ValueError('TLS fixture CA hash mismatch')
-    if not isinstance(value.get('leafSha256'), str) or len(value['leafSha256']) != 64:
+    if (not isinstance(value.get('caSha256'), str) or len(value['caSha256']) != 64
+            or any(character not in '0123456789abcdef' for character in value['caSha256'])
+            or not isinstance(value.get('leafSha256'), str) or len(value['leafSha256']) != 64
+            or any(character not in '0123456789abcdef' for character in value['leafSha256'])):
         raise ValueError('TLS fixture leaf hash unavailable')
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname = True
@@ -196,6 +199,26 @@ def read_tls_fixture(path, host_origin, instance):
     if context.get_ca_certs(binary_form=True) != [certificate]:
         raise ValueError('TLS fixture anchor must be one complete CA certificate')
     return value, context, hashlib.sha256(raw).hexdigest()
+
+
+def engine_fixture_ca(engine, fixture):
+    value = engine.call('network.ca', {})
+    if not isinstance(value, dict) or not isinstance(value.get('pem'), str):
+        raise ValueError('Engine capture CA is unavailable')
+    pem = value['pem'].strip()
+    if (pem.count('-----BEGIN CERTIFICATE-----') != 1
+            or pem.count('-----END CERTIFICATE-----') != 1):
+        raise ValueError('Engine capture CA must contain one certificate')
+    try:
+        ca_der = ssl.PEM_cert_to_DER_cert(pem)
+    except ValueError as error:
+        raise ValueError('Engine capture CA PEM is invalid') from error
+    ca_hash = hashlib.sha256(ca_der).hexdigest()
+    fixture_der = base64.b64decode(fixture['caDerBase64'], validate=True)
+    if (not ca_der or value.get('hash') != ca_hash or ca_der != fixture_der
+            or ca_hash != fixture['caSha256']):
+        raise ValueError('Lab fixture was not issued by the selected Engine CA')
+    return ca_der
 
 
 def probe_tls_fixture(fixture, context, control_origin):
@@ -264,9 +287,10 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
     declaration = server_preparation(host_origin)
     network = fixture_network(declaration)
     instance = declaration['instance']
-    fixture = tls_context = None
+    fixture = tls_context = fixture_ca = None
     if tls_fixture_receipt is not None:
         fixture, tls_context, fixture_hash = read_tls_fixture(tls_fixture_receipt, host_origin, instance)
+        fixture_ca = engine_fixture_ca(engine, fixture)
         workspace = next((item for item in engine.call('workspace.list', {}) if item.get('workspaceId') == engine.workspace), None)
         if not workspace:
             raise ValueError('TLS fixture workspace is unavailable')
@@ -347,7 +371,8 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
                 # the fixture CA as the Mac-side upstream trust.
                 tls_route = create_route(engine, output, receipt, {
                     'routeId': 'lab-route-' + uuid.uuid4().hex, 'deviceId': device_id, 'kind': 'direct',
-                    'hostOrigin': tls_endpoint, 'upstreamTls': {'caDer': fixture['caDerBase64']}})
+                    'hostOrigin': tls_endpoint,
+                    'upstreamTls': {'caDer': base64.b64encode(fixture_ca).decode('ascii')}})
                 if tls_route.get('deviceOrigin') != tls_endpoint:
                     raise ValueError('Engine TLS fixture route does not expose the original fixture origin')
                 receipt['collectionConfig']['tlsFixture']['devices'][device_id] = {

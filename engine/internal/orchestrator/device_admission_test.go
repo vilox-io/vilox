@@ -268,7 +268,7 @@ func TestNetworkPreparationFailureLeavesNativeCasesRunnable(t *testing.T) {
 			}
 			if borrowedElsewhere {
 				var retained contracts.NetworkSession
-				if _, err = o.Store.Get(ctx, "network_session", session.SessionID, &retained); err != nil || retained.BorrowedBy != "other-run" {
+				if _, err = o.Store.Get(ctx, "network_session", session.SessionID, &retained); err != nil || retained.Owner.Kind != "run" || retained.Owner.RunID != "other-run" {
 					t.Fatal("another borrower was changed", retained, err)
 				}
 			}
@@ -281,6 +281,10 @@ func TestExplorationPreparationRetainsCauseWithoutRunningTheGoal(t *testing.T) {
 		t.Run(stage, func(t *testing.T) {
 			o, devices, _, _ := independentRunFixture(t, false)
 			ctx := context.Background()
+			preparation, err := o.PrepareExploration(ctx, "w", []string{"fake-device"}, contracts.ExplorationSpec{Goal: "Check the current page", DecisionSource: "host"})
+			if err != nil {
+				t.Fatal(err)
+			}
 			selection := map[string]string{}
 			expected := "DEVICE_BUSY"
 			if stage == "device.admission" {
@@ -288,7 +292,7 @@ func TestExplorationPreparationRetainsCauseWithoutRunningTheGoal(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				session, err := o.Net.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: "fake-device", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1"})
+				session, err := o.Net.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: "fake-device", Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: "managed-principal"}, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1"})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -298,7 +302,7 @@ func TestExplorationPreparationRetainsCauseWithoutRunningTheGoal(t *testing.T) {
 				selection["fake-device"] = session.SessionID
 				expected = "MANUAL_NETWORK_BUSY"
 			}
-			run, err := o.Explore(ctx, "w", []string{"fake-device"}, contracts.GoalSpec{Goal: "Check the current page", DecisionSource: "host"}, selection)
+			run, err := o.Explore(ctx, "w", preparation.DefinitionHash, selection)
 			if err != nil {
 				t.Fatal(err)
 			}

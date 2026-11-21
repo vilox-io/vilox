@@ -132,18 +132,22 @@ func (f *androidCaptureNativeFixture) serve(t *testing.T, w http.ResponseWriter,
 	lost := false
 	switch kind {
 	case "prepare":
-		r = contracts.NativeNetworkCaptureResult{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: q.Owner.DeviceID, PreparationID: q.Owner.PreparationID, NetworkSessionID: q.Owner.NetworkSessionID, RouteID: q.Owner.RouteID, CaptureID: q.Owner.CaptureID, Generation: q.Owner.Generation, State: "consent_required", ConsentRequired: true, PlanHash: captureHash(q), ProxyAddress: q.ProxyAddress, DnsAddress: q.DnsAddress, UnderlyingNetworkHandle: q.Underlying, EventHighWatermark: "0", ActualApps: []contracts.NativeNetworkCaptureApp{}}
+		r = contracts.NativeNetworkCaptureResult{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: q.Owner.DeviceID, PreparationID: q.Owner.PreparationID, NetworkSessionID: q.Owner.NetworkSessionID, RouteID: q.Owner.RouteID, CaptureID: q.Owner.CaptureID, Generation: q.Owner.Generation, State: "consent_required", Permission: "required", PlanHash: captureHash(q), ProxyAddress: q.ProxyAddress, DnsAddress: q.DnsAddress, UnderlyingNetworkHandle: q.Underlying, EventHighWatermark: "0", ActualApps: []contracts.NativeNetworkCaptureApp{}, Platform: "android", SystemConsent: &contracts.CaptureSystemConsent{RequestID: q.RequestID, State: "pending"}}
 		for i, app := range q.AppIDs {
-			r.ActualApps = append(r.ActualApps, contracts.NativeNetworkCaptureApp{AppID: app, Uid: int64(10100 + i)})
+			uid := int64(10100 + i)
+			r.ActualApps = append(r.ActualApps, contracts.NativeNetworkCaptureApp{AppID: app, Uid: &uid})
 		}
 		if f.grantedConsent {
-			r.State, r.ConsentRequired = "prepared", false
+			r.State, r.Permission = "prepared", "granted"
+			r.SystemConsent = &contracts.CaptureSystemConsent{RequestID: q.RequestID, State: "granted"}
 		}
 		lost, f.lostPrepare = f.lostPrepare, false
 	case "consent":
-		r.State, r.ConsentRequired = "prepared", false
+		r.State, r.Permission = "prepared", "granted"
+		r.SystemConsent = &contracts.CaptureSystemConsent{RequestID: q.RequestID, State: "granted"}
 	case "start":
 		r.State, r.EventHighWatermark = "active", "1"
+		r.AppScopeApplied = true
 		lost, f.lostStart = f.lostStart, false
 	case "stop":
 		f.stopTimeout = q.TimeoutMs
@@ -152,7 +156,7 @@ func (f *androidCaptureNativeFixture) serve(t *testing.T, w http.ResponseWriter,
 		lost, f.lostStop = f.lostStop, false
 	case "status":
 		if f.unknownStatus {
-			r = contracts.NativeNetworkCaptureResult{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: q.Owner.DeviceID, PreparationID: q.Owner.PreparationID, NetworkSessionID: q.Owner.NetworkSessionID, RouteID: q.Owner.RouteID, CaptureID: q.Owner.CaptureID, Generation: q.Owner.Generation, State: "unknown", ActualApps: []contracts.NativeNetworkCaptureApp{}, EventHighWatermark: "0"}
+			r = contracts.NativeNetworkCaptureResult{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: q.Owner.DeviceID, PreparationID: q.Owner.PreparationID, NetworkSessionID: q.Owner.NetworkSessionID, RouteID: q.Owner.RouteID, CaptureID: q.Owner.CaptureID, Generation: q.Owner.Generation, State: "unknown", ActualApps: []contracts.NativeNetworkCaptureApp{}, EventHighWatermark: "0", Platform: "android", Permission: "unknown"}
 		} else {
 			r.Operation = f.operations[q.RequestID]
 		}
@@ -239,7 +243,7 @@ func androidCaptureNet(t *testing.T) *androidCaptureFixture {
 		t.Fatal(err)
 	}
 	f.n.Routes = proxyroute.New(db, map[string]proxyroute.Adapter{"android": f.route}, "capture-engine", f.n.ClaimProxyRoute, f.n.VerifyProxyListener)
-	s, err := f.n.Open(ctx, Session{WorkspaceID: "w", DeviceID: f.device.DeviceID, PrincipalID: f.p.ID, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []Rule{{ID: "home", Path: "/home", Action: "mock", Status: 200, Body: "capture-listener"}}})
+	s, err := f.n.Open(ctx, Session{WorkspaceID: "w", DeviceID: f.device.DeviceID, Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: f.p.ID}, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []Rule{{ID: "home", Path: "/home", Action: "mock", Status: 200, Body: "capture-listener"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -522,7 +526,7 @@ func TestAndroidCaptureForeignScopeAndRequestConflictsNeverDispatch(t *testing.T
 func TestAndroidCaptureConcurrentSessionsCannotStealDeviceOwner(t *testing.T) {
 	f := androidCaptureNet(t)
 	ctx := context.Background()
-	second, err := f.n.Open(ctx, Session{WorkspaceID: "w", DeviceID: f.device.DeviceID, PrincipalID: f.p.ID, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []Rule{}})
+	second, err := f.n.Open(ctx, Session{WorkspaceID: "w", DeviceID: f.device.DeviceID, Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: f.p.ID}, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []Rule{}})
 	if err != nil {
 		t.Fatal(err)
 	}

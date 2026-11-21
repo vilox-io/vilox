@@ -164,7 +164,8 @@ func (n *traceNativeCapture) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		n.result = contracts.NativeNetworkCaptureResult{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: q.Owner.DeviceID, PreparationID: q.Owner.PreparationID, NetworkSessionID: q.Owner.NetworkSessionID, RouteID: q.Owner.RouteID, CaptureID: q.Owner.CaptureID, Generation: q.Owner.Generation, State: "prepared", PlanHash: digest.Hash(raw), ActualApps: []contracts.NativeNetworkCaptureApp{}, ProxyAddress: q.ProxyAddress, DnsAddress: q.DnsAddress, UnderlyingNetworkHandle: q.UnderlyingNetworkHandle, EventHighWatermark: "0"}
 		for i, app := range q.AppIDs {
-			n.result.ActualApps = append(n.result.ActualApps, contracts.NativeNetworkCaptureApp{AppID: app, Uid: int64(10100 + i)})
+			uid := int64(10100 + i)
+			n.result.ActualApps = append(n.result.ActualApps, contracts.NativeNetworkCaptureApp{AppID: app, Uid: &uid})
 		}
 	case "start", "stop", "consent":
 		if q.PlanHash != n.result.PlanHash {

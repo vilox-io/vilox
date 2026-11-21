@@ -100,7 +100,7 @@ func TestAttemptNetworkLifecycleNoNetworkAndOtherPlatformsDoNotReadAndroidBudget
 	o := authorBudgetFixture(t)
 	def := collectBudgetProject(t, o, map[string]any{}, nil)
 	delete(def.Config, "run")
-	run := contracts.Run{RunID: "no-network", WorkspaceID: "w", DefinitionHash: def.DefinitionHash, DeviceIDs: []string{"fake-device"}, Lifecycle: "running"}
+	run := contracts.Run{RunID: "no-network", WorkspaceID: "w", DefinitionHash: def.DefinitionHash, DeviceIDs: []string{"fake-device"}, Lifecycle: "running", Assignments: []contracts.RunCellAssignment{{CellID: "no-network-cell", DeviceID: "fake-device", State: "pending", AttemptIDs: []string{}}}}
 	if err := o.Store.Put(t.Context(), "run", run.RunID, "w", run); err != nil {
 		t.Fatal(err)
 	}
@@ -112,9 +112,10 @@ func TestAttemptNetworkLifecycleNoNetworkAndOtherPlatformsDoNotReadAndroidBudget
 	if err != nil {
 		t.Fatal(err)
 	}
+	assignment := runCellForTest(t, run, d.DeviceID)
 	manifest := def.Manifest[0]
 	manifest.Options.TimeoutMs = 0 // Stop at unchanged author budget admission.
-	a := o.runAttempt(t.Context(), run, def, manifest, d, hold, attemptNetwork{}, 0, "", "")
+	a := runAttemptForTest(t, o, t.Context(), run, def, manifest, d, hold, attemptNetwork{}, 0, "", "", assignment)
 	if a.Lifecycle != "definition_mismatch" || len(a.EvidenceRefs) != 0 || a.BindingID != "" {
 		t.Fatal("network-free attempt read the absent Android budget", a)
 	}
@@ -172,7 +173,8 @@ func (n *lifecycleCaptureNative) mutate(ctx context.Context, owner contracts.Nat
 	if prepare != nil {
 		r = contracts.NativeNetworkCaptureResult{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: owner.DeviceID, PreparationID: owner.PreparationID, NetworkSessionID: owner.NetworkSessionID, RouteID: owner.RouteID, CaptureID: owner.CaptureID, Generation: owner.Generation, State: "prepared", PlanHash: digest.Hash([]byte("opaque native frozen plan:" + owner.CaptureID)), ActualApps: []contracts.NativeNetworkCaptureApp{}, ProxyAddress: prepare.ProxyAddress, DnsAddress: prepare.DnsAddress, UnderlyingNetworkHandle: prepare.UnderlyingNetworkHandle, EventHighWatermark: "0"}
 		for i, app := range prepare.AppIDs {
-			r.ActualApps = append(r.ActualApps, contracts.NativeNetworkCaptureApp{AppID: app, Uid: int64(10100 + i)})
+			uid := int64(10100 + i)
+			r.ActualApps = append(r.ActualApps, contracts.NativeNetworkCaptureApp{AppID: app, Uid: &uid})
 		}
 	}
 	switch kind {
@@ -278,7 +280,7 @@ func lifecycleAttemptFixtureForAuthor(t *testing.T, source, testTimeout string) 
 	if err != nil {
 		t.Fatal("real config collection", err)
 	}
-	run := contracts.Run{RunID: store.ID("lifecycle_run"), WorkspaceID: "w", DefinitionHash: def.DefinitionHash, Kind: "regression", DeviceIDs: []string{"fake-device"}, Lifecycle: "running"}
+	run := contracts.Run{RunID: store.ID("lifecycle_run"), WorkspaceID: "w", DefinitionHash: def.DefinitionHash, Kind: "regression", DeviceIDs: []string{"fake-device"}, Lifecycle: "running", Assignments: []contracts.RunCellAssignment{{CellID: "lifecycle-cell", DeviceID: "fake-device", State: "pending", AttemptIDs: []string{}}}}
 	if err := o.Store.Put(t.Context(), "run", run.RunID, "w", run); err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +299,7 @@ func lifecycleAttemptFixtureForAuthor(t *testing.T, source, testTimeout string) 
 		t.Fatal(err)
 	}
 	o.Net.Routes = proxyroute.New(o.Store, map[string]proxyroute.Adapter{"android": lifecycleCaptureCarrier{}}, "lifecycle-engine", o.Net.ClaimProxyRoute, o.Net.VerifyProxyListener)
-	session, err := o.Net.Open(t.Context(), netplane.Session{WorkspaceID: "w", DeviceID: d.DeviceID, PrincipalID: "lifecycle-principal", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []netplane.Rule{}})
+	session, err := o.Net.Open(t.Context(), netplane.Session{WorkspaceID: "w", DeviceID: d.DeviceID, Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: "lifecycle-principal"}, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []netplane.Rule{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,8 +320,9 @@ func lifecycleAttemptFixtureForAuthor(t *testing.T, source, testTimeout string) 
 	return &lifecycleAttemptFixture{o: o, def: def, run: run, hold: hold, device: d, native: native}
 }
 
-func (f *lifecycleAttemptFixture) execute(ctx context.Context) contracts.Attempt {
-	return f.o.runAttempt(ctx, f.run, f.def, f.def.Manifest[0], f.device, f.hold, attemptNetwork{sessionID: f.run.NetworkSessions[f.device.DeviceID]}, 0, "", "")
+func (f *lifecycleAttemptFixture) execute(t *testing.T, ctx context.Context) contracts.Attempt {
+	t.Helper()
+	return runAttemptForTest(t, f.o, ctx, f.run, f.def, f.def.Manifest[0], f.device, f.hold, attemptNetwork{sessionID: f.run.NetworkSessions[f.device.DeviceID]}, 0, "", "", runCellForTest(t, f.run, f.device.DeviceID))
 }
 
 func lifecycleStoredCapture(t *testing.T, f *lifecycleAttemptFixture, attempt string) contracts.AndroidNetworkCapture {
@@ -380,7 +383,7 @@ func TestAttemptNetworkLifecycleRealFrozenBudgetAndWorkerRemainIndependent(t *te
 	if err := os.WriteFile(filepath.Join(ws.Root, "vilox.config.ts"), []byte(`export default {run:{timeouts:{lifecycleSettle:'1ms'}}};`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	a := f.execute(t.Context())
+	a := f.execute(t, t.Context())
 	if a.Lifecycle != "completed" || a.BindingID == "" || len(a.AuthorFailures) != 0 || !a.EvidenceComplete {
 		t.Fatal("actual Worker did not run independently after setup context retirement", a, lifecycleDiagnostics(t, f, a))
 	}
@@ -413,7 +416,7 @@ func TestAttemptNetworkLifecycleCancellationRetainsBindingAndUsesIndependentClea
 		}
 		return nil
 	}
-	a := f.execute(ctx)
+	a := f.execute(t, ctx)
 	if a.Lifecycle != "cancelled" || a.BindingID == "" || a.SealedAt == "" || lifecycleDiagnostics(t, f, a)["network.activate"] == "" {
 		t.Fatal("original cancellation or partial binding was lost", a)
 	}
@@ -430,7 +433,7 @@ func TestAttemptNetworkLifecycleCancellationRetainsBindingAndUsesIndependentClea
 
 func TestAttemptNetworkLifecycleLongSetupBudgetDoesNotExtendAuthorTimeout(t *testing.T) {
 	f := lifecycleAttemptFixtureForAuthor(t, `import {test} from '@vilox/test';test('bounded author',{requires:{}},async()=>{await new Promise(resolve=>setTimeout(resolve,10000));});`, "1s")
-	a := f.execute(t.Context())
+	a := f.execute(t, t.Context())
 	if a.Lifecycle != "timed_out" || f.def.Manifest[0].Options.TimeoutMs != 1000 {
 		t.Fatal("long native lifecycle budget replaced the actual Worker deadline", a)
 	}
@@ -452,7 +455,7 @@ func TestAttemptNetworkLifecycleMissingOrInvalidBudgetFailsBeforeNativeAdmission
 			} else {
 				f.def.Config["run"].(map[string]any)["timeouts"].(map[string]any)["lifecycleSettle"] = tc.value
 			}
-			a := f.execute(t.Context())
+			a := f.execute(t, t.Context())
 			if a.Lifecycle != "prepare_failed" || a.BindingID != "" || lifecycleDiagnostics(t, f, a)["network.lifecycle"] != "INVALID_LIFECYCLE_SETTLEMENT_BUDGET" {
 				t.Fatal("malformed frozen declaration reached network or author", a)
 			}
@@ -468,7 +471,7 @@ func TestAttemptNetworkLifecycleMissingOrInvalidBudgetFailsBeforeNativeAdmission
 func TestAttemptNetworkLifecycleLostStopKeepsOriginalFrozenIntent(t *testing.T) {
 	f := newLifecycleAttemptFixture(t)
 	f.native.lostStop = true
-	a := f.execute(t.Context())
+	a := f.execute(t, t.Context())
 	if a.EvidenceComplete || a.Verdict.Headline == "pass" || lifecycleDiagnostics(t, f, a)["network.cleanup"] != "ANDROID_CAPTURE_UNCONFIRMED" {
 		t.Fatal("lost native Stop was washed into complete retirement", a)
 	}
@@ -514,7 +517,7 @@ func TestAttemptNetworkLifecycleChangedExactRouteRetainsOwnerAndDiagnostic(t *te
 		changed.Platform = "ios"
 		return f.o.Store.Put(ctx, "proxy_route", routeID, "w", changed)
 	}
-	a := f.execute(t.Context())
+	a := f.execute(t, t.Context())
 	if a.EvidenceComplete || a.Verdict.Headline == "pass" || lifecycleDiagnostics(t, f, a)["network.cleanup"] != "ANDROID_CAPTURE_ROUTE_CHANGED" {
 		t.Fatal("malformed exact route was mistaken for a nonAndroid no-op", a, lifecycleDiagnostics(t, f, a))
 	}
