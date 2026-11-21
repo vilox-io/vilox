@@ -26,7 +26,10 @@ type CA struct {
 	leaves map[string]*tls.Certificate
 }
 
-const hostCARecordID = "host"
+const (
+	hostCARecordID      = "host"
+	captureLeafLifetime = 365 * 24 * time.Hour
+)
 
 func EnsureHostCA(db *store.Store) (*CA, error) {
 	ca, _, err := hostCA(context.Background(), db, true)
@@ -125,7 +128,12 @@ func (c *CA) Leaf(host string) (*tls.Certificate, error) {
 	if e != nil {
 		return nil, e
 	}
-	tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: host}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(24 * time.Hour), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	now := time.Now()
+	expires := now.Add(captureLeafLifetime)
+	if expires.After(c.Cert.NotAfter) {
+		expires = c.Cert.NotAfter
+	}
+	tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: host}, NotBefore: now.Add(-time.Minute), NotAfter: expires, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	if ip := net.ParseIP(host); ip != nil {
 		tmpl.IPAddresses = []net.IP{ip}
 	} else {

@@ -441,8 +441,12 @@ func (p *Provider) ClosePreparationResourceVia(ctx context.Context, r contracts.
 	if resource.Kind == "harmony_editor_jobs" {
 		return p.closeEditorJobs(ctx, r, carrier)
 	}
-	if err := providers.ValidatePreparationCarrier(r, carrier); err != nil {
-		return "", err
+	if r.CandidateDevice.DeviceID != "" {
+		if err := providers.ValidatePreparationCarrier(r, carrier); err != nil {
+			return "", err
+		}
+	} else if carrier.BootIdentity == "" || carrier.BootIdentity != r.BaseDevice.BootIdentity {
+		return "", errors.New("PREPARATION_CARRIER_IDENTITY_REQUIRED")
 	}
 	if resource.Kind != "harmony_native_process" {
 		return p.closeUiTestBridgeResourceOn(ctx, r, resource, carrier)

@@ -175,6 +175,17 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 						return nil, membershipErr
 					}
 					if !membershipKnown {
+						// Membership uncertainty only applies to requests that can
+						// still match the frozen recording. Immutable method/URL/
+						// query/header facts prove unrelated host/path traffic outside
+						// this recording domain without weakening exact matching.
+						nonmatch, evaluateErr := n.evaluateRequest(read, workspace, flow, plan, nil, false)
+						if evaluateErr != nil {
+							return nil, evaluateErr
+						}
+						if nonmatch.metadataNonmatch {
+							continue
+						}
 						coverageGap = true
 					}
 					if !includedMember {

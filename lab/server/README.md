@@ -36,7 +36,7 @@ the system-assigned port and the remaining IPs bind exactly that port. A later
 bind failure closes all already opened listeners; it does not choose a new port.
 The HTTP and TLS IP sets must each exactly match `--fixture-tls-ip`. Lab generates
 only an ECDSA P-256 leaf key and CSR. Through the private operator socket it asks
-Engine `network.labCertificate` to sign a 12-hour server leaf with SANs limited
+Engine `network.labCertificate` to sign a one-year server leaf with SANs limited
 to the selected listener IPs. Engine retains the Vilox CA private key. Any
 signing, chain, scope, hostname or validity failure aborts startup; no fixture CA
 fallback exists. It never changes an already running backend.

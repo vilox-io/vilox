@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "d3ceeca87b5b0d6d2938e7124c7decdb46df7b06b82e2fb98a0e43354442654e"
+const SchemaHash = "9ab06f72d9cfaff48a8cf188f80ef33fd8fb6bbb6e22280ce9dcfd6064a51850"
 const NativeSchemaHash = "248fce7fd178be25dcf531722a2f81e7cbca6506bc05c2b9ace45c1379aa34a7"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -4878,7 +4878,7 @@ var Methods = map[string]MethodInfo{
 	"network.close":                      {"network.manual", true, false, "required", "net capture close", "vilox_net_capture", "network", "Close the owned network session. Optional sourceTermination requires a human principal, retires only the exact owned capture/control source, and preserves original uncertain operation history.", "caller", false},
 	"network.ca":                         {"network.manual", false, false, "required", "net capture ca", "vilox_net_capture", "network", "network.ca through the authoritative Vilox Engine.", "rpc", false},
 	"network.snapshot":                   {"network.manual", true, false, "required", "net capture snapshot", "vilox_net_capture", "network", "network.snapshot through the authoritative Vilox Engine.", "rpc", false},
-	"network.labCertificate":             {"engine.manage", true, true, "optional", "", "", "", "Issue a short-lived Lab leaf from the one Vilox CA for exact addresses currently assigned to local interfaces. Available only through the kernel-verified private operator socket; the CA private key is never exported.", "rpc", false},
+	"network.labCertificate":             {"engine.manage", true, true, "optional", "", "", "", "Issue a one-year Lab leaf from the one Vilox CA for exact addresses currently assigned to local interfaces. Available only through the kernel-verified private operator socket; the CA private key is never exported.", "rpc", false},
 	"policy.get":                         {"view", false, false, "required", "config policy", "vilox_config", "view", "policy.get through the authoritative Vilox Engine.", "rpc", false},
 	"policy.update":                      {"policy.admin", true, true, "required", "config policy-set", "", "", "policy.update through the authoritative Vilox Engine.", "rpc", false},
 	"baseline.accept":                    {"policy.admin", true, true, "required", "", "", "", "baseline.accept through the authoritative Vilox Engine.", "rpc", false},

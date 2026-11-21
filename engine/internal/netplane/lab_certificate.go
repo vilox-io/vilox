@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+const labLeafLifetime = 365 * 24 * time.Hour
+
 // IssueLabServer signs only a same-user, private lab's leaf. The requester's
 // leaf key stays in that process; the product CA key never leaves Engine.
 func (c *CA) IssueLabServer(csrDER []byte, addresses []string) ([]byte, time.Time, error) {
@@ -45,7 +47,7 @@ func (c *CA) IssueLabServer(csrDER []byte, addresses []string) ([]byte, time.Tim
 		return nil, time.Time{}, err
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	expires := now.Add(12 * time.Hour)
+	expires := now.Add(labLeafLifetime)
 	template := &x509.Certificate{SerialNumber: serial,
 		Subject:   pkix.Name{CommonName: "Vilox Lab", Organization: []string{"Vilox"}},
 		NotBefore: now.Add(-time.Minute), NotAfter: expires, IPAddresses: ips,
