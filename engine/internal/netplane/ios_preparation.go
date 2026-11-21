@@ -1,6 +1,7 @@
 package netplane
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -308,6 +309,13 @@ func (s *IOSPreparationService) Materials(ctx context.Context, workspace, id str
 	r, e := s.Get(ctx, workspace, id)
 	if e != nil {
 		return iospreparation.Materials{}, e
+	}
+	ca, e := ReadHostCA(s.n.DB)
+	if e != nil {
+		return iospreparation.Materials{}, e
+	}
+	if !bytes.Equal(r.Plan.CADER, ca.Cert.Raw) {
+		return iospreparation.Materials{}, errors.New("IOS_PREPARATION_CA_CHANGED")
 	}
 	if r.Plan.Scope == iospreparation.PhysicalSettingsScope {
 		return iospreparation.MaterialsForRecord(r)
