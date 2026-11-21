@@ -33,7 +33,7 @@ func awaitInputCheckpointPublications(ctx context.Context, input liveInputCheckp
 // requires both finite-prefix/release proofs; native VPN and host-route capture
 // retain their own request-coverage producers. Proof presence is never used to
 // select an older recording format.
-func (n *Netplane) requestClosedRecordingCoverage(ctx context.Context, workspace string, recording attemptRecording, knowledge int64, plan *rulePlan) (requestCoverage, error) {
+func (n *Netplane) requestClosedRecordingCoverage(ctx context.Context, workspace string, recording attemptRecording, knowledge, proofThrough int64, plan *rulePlan) (requestCoverage, error) {
 	var binding contracts.Binding
 	if _, err := n.DB.GetInWorkspace(ctx, "binding", recording.BindingID, workspace, &binding); err != nil {
 		return requestCoverage{}, err
@@ -43,7 +43,7 @@ func (n *Netplane) requestClosedRecordingCoverage(ctx context.Context, workspace
 		return requestCoverage{}, err
 	}
 	if isHostCapture(session) {
-		return n.requestRecordingWindowCoverage(ctx, workspace, recording, knowledge, plan)
+		return n.requestRecordingWindowCoverage(ctx, workspace, recording, knowledge, proofThrough, plan)
 	}
 	return n.requestCaptureWindowCoverage(ctx, workspace, recording.BindingID, recording.AfterSeq, *recording.ThroughSeq, knowledge, plan)
 }

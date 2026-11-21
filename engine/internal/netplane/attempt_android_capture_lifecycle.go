@@ -142,6 +142,27 @@ func (n *Netplane) SyncAttemptCapture(ctx context.Context, workspace, bindingID 
 	return n.AndroidCapture.SyncAttempt(ctx, workspace, bindingID)
 }
 
+// SyncAttemptCaptureThrough drains a host producer only to the finite journal
+// boundary returned by its recording checkpoint. Unlike SyncAttemptCapture it
+// cannot consume source facts from resumed capture beyond that boundary.
+func (n *Netplane) SyncAttemptCaptureThrough(ctx context.Context, workspace, bindingID string, through uint64) error {
+	if through == 0 {
+		return errors.New("HOST_CAPTURE_SOURCE_THROUGH_REQUIRED")
+	}
+	var binding contracts.Binding
+	if _, err := n.DB.GetInWorkspace(ctx, "binding", bindingID, workspace, &binding); err != nil {
+		return err
+	}
+	session, err := captureCurrentSession(ctx, n, workspace, binding.SessionID)
+	if err != nil {
+		return err
+	}
+	if !isHostCapture(session) {
+		return errors.New("HOST_CAPTURE_SOURCE_REQUIRED")
+	}
+	return n.syncHostCaptureAttemptThrough(ctx, session, binding, through)
+}
+
 func (s *AndroidCaptureService) SyncAttempt(ctx context.Context, workspace, bindingID string) error {
 	var binding contracts.Binding
 	if _, err := s.n.DB.GetInWorkspace(ctx, "binding", bindingID, workspace, &binding); err != nil {

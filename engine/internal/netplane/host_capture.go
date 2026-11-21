@@ -614,8 +614,16 @@ func (n *Netplane) collectHostCaptureJournal(ctx context.Context, r *hostCapture
 // Recording and request boundaries observe the already active producer. They
 // drain only its finite journal watermark, never configure or start a source.
 func (n *Netplane) syncHostCaptureAttempt(ctx context.Context, s Session, binding contracts.Binding) error {
+	return n.syncHostCaptureAttemptThrough(ctx, s, binding, 0)
+}
+
+func (n *Netplane) syncHostCaptureAttemptThrough(ctx context.Context, s Session, binding contracts.Binding, through uint64) error {
 	unlock := n.lockHostCapture(s.Capture.Facts.HostCaptureID)
 	defer unlock()
+	return n.syncHostCaptureAttemptThroughLocked(ctx, s, binding, through)
+}
+
+func (n *Netplane) syncHostCaptureAttemptThroughLocked(ctx context.Context, s Session, binding contracts.Binding, through uint64) error {
 	r, _, err := n.hostCaptureRecord(ctx, s)
 	if err != nil {
 		return err
@@ -626,7 +634,12 @@ func (n *Netplane) syncHostCaptureAttempt(ctx context.Context, s Session, bindin
 	if err = n.hostCaptureAttemptAdmission(ctx, s.WorkspaceID, binding, r); err != nil {
 		return err
 	}
-	status, err := n.collectHostCaptureEvents(ctx, &r, "status")
+	if through != 0 {
+		if r.After >= through {
+			return n.hostCaptureAttemptAdmission(ctx, s.WorkspaceID, binding, r)
+		}
+	}
+	status, err := n.collectHostCaptureEventPages(ctx, &r, through)
 	if err != nil {
 		return err
 	}
