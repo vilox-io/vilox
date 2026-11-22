@@ -270,7 +270,20 @@ func (n *Netplane) launchHostCaptureOperation(ctx context.Context, s Session, r 
 			return r, err
 		}
 		err = r.Component.LaunchRegistry(ctx, request, operation, func(admitted iossimcapture.ConfigureOperation) error {
-			r.ConfigureOperation = &admitted
+			// Child startup is not protected by hostCaptureRegistryMu. The source
+			// bridge may advance the capture record while the writer starts, so
+			// the pre-launch revision cannot be the admission CAS. Re-read the
+			// same reserved operation now and persist the complete child identity
+			// against its current revision.
+			var current hostCaptureRecord
+			currentRevision, readErr := n.DB.GetInWorkspace(ctx, "host_capture", r.ID, r.WorkspaceID, &current)
+			if readErr != nil {
+				return readErr
+			}
+			if current.SessionID != r.SessionID || current.DeviceID != r.DeviceID || current.Pending != action || current.ConfigureOperation == nil || current.ConfigureOperation.ID != operation.ID || current.ConfigureOperation.Process != nil || current.OperationRequest == nil || captureHash(*current.OperationRequest) != captureHash(request) || current.SourceOperationID != r.SourceOperationID || current.Configuration.Generation != r.Configuration.Generation || current.Registry != r.Registry || current.LostEvents {
+				return errors.New("HOST_CAPTURE_ADMISSION_OWNER_CHANGED")
+			}
+			current.ConfigureOperation = &admitted
 			var latest Session
 			sessionRevision, readErr := n.DB.GetInWorkspace(ctx, "network_session", s.SessionID, s.WorkspaceID, &latest)
 			if readErr != nil {
@@ -279,28 +292,40 @@ func (n *Netplane) launchHostCaptureOperation(ctx context.Context, s Session, r 
 			if !sameSessionControl(latest, s) || latest.Capture.Facts.HostCaptureID != r.ID || latest.Capture.ScopeHash != r.ScopeHash {
 				return errors.New("HOST_CAPTURE_SESSION_OWNER_CHANGED")
 			}
-			expected := revision + 1
-			admittedDocs := []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: s.WorkspaceID, Expected: &sessionRevision, ReadOnly: true}, {Kind: "host_capture", ID: r.ID, Workspace: r.WorkspaceID, Value: r, Expected: &expected}}
+			r = current
+			admittedDocs := []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: s.WorkspaceID, Expected: &sessionRevision, ReadOnly: true}, {Kind: "host_capture", ID: current.ID, Workspace: current.WorkspaceID, Value: current, Expected: &currentRevision}}
 			if hostCaptureCheckpointWriter(action) {
-				doc, err := n.hostCaptureCheckpointOperationDoc(ctx, &r, "pending", nil)
+				doc, err := n.hostCaptureCheckpointOperationDoc(ctx, &current, "pending", nil)
 				if err != nil {
 					return err
 				}
 				admittedDocs = append(admittedDocs, doc)
 			}
 			if action == "add" {
-				return n.admitHostCaptureAddServing(ctx, s, r, admittedDocs)
+				return n.admitHostCaptureAddServing(ctx, s, current, admittedDocs)
 			}
-			return n.DB.Batch(ctx, admittedDocs, "network.host_capture_writer_admitted", r.ID, nil)
+			return n.DB.Batch(ctx, admittedDocs, "network.host_capture_writer_admitted", current.ID, nil)
 		})
 		if err != nil {
 			var launch *iossimcapture.ConfigureLaunchError
+			var admission *iossimcapture.ConfigureAdmissionError
 			if errors.As(err, &launch) {
 				if !hostCaptureCheckpointWriter(action) {
 					n.fenceHostCaptureBridge(r.ID)
 				}
 				persistCtx, cancel := capturePersistence(ctx)
 				persistErr := n.rejectHostCaptureLaunch(persistCtx, current, r)
+				cancel()
+				if persistErr != nil {
+					release()
+					return r, errors.Join(err, persistErr)
+				}
+			} else if errors.As(err, &admission) {
+				if !hostCaptureCheckpointWriter(action) {
+					n.fenceHostCaptureBridge(r.ID)
+				}
+				persistCtx, cancel := capturePersistence(ctx)
+				persistErr := n.rejectHostCaptureAdmission(persistCtx, current, r, admission.Operation)
 				cancel()
 				if persistErr != nil {
 					release()
@@ -496,17 +521,26 @@ func (n *Netplane) releaseHostCaptureUnappliedOperation(ctx context.Context, r *
 
 // Start failed before a child existed; no writer reached configuration input.
 func (n *Netplane) rejectHostCaptureLaunch(ctx context.Context, previous, dispatched hostCaptureRecord) error {
-	return n.rejectHostCaptureUnstarted(ctx, previous, dispatched, nil)
+	return n.rejectHostCaptureUnstarted(ctx, previous, dispatched, nil, nil)
 }
 
 func (n *Netplane) rejectHostCaptureBeforeEffects(ctx context.Context, dispatched hostCaptureRecord, observation iossimcapture.ConfigureObservation) error {
-	return n.rejectHostCaptureUnstarted(ctx, dispatched, dispatched, &observation)
+	return n.rejectHostCaptureUnstarted(ctx, dispatched, dispatched, &observation, nil)
+}
+
+func (n *Netplane) rejectHostCaptureAdmission(ctx context.Context, previous, dispatched hostCaptureRecord, admitted iossimcapture.ConfigureOperation) error {
+	return n.rejectHostCaptureUnstarted(ctx, previous, dispatched, nil, &admitted)
 }
 
 // A joined child may also prove rejection in the controller's read-only prefix,
 // or the owner may prove from the provider's registry that an add was rejected.
 // All cases roll back only the unconsumed birth reservation, never a live entry.
-func (n *Netplane) rejectHostCaptureUnstarted(ctx context.Context, previous, dispatched hostCaptureRecord, beforeEffects *iossimcapture.ConfigureObservation) error {
+func (n *Netplane) rejectHostCaptureUnstarted(
+	ctx context.Context,
+	previous, dispatched hostCaptureRecord,
+	beforeEffects *iossimcapture.ConfigureObservation,
+	admission *iossimcapture.ConfigureOperation,
+) error {
 	n.hostCaptureRegistryMu.Lock()
 	defer n.hostCaptureRegistryMu.Unlock()
 	var current hostCaptureRecord
@@ -517,7 +551,20 @@ func (n *Netplane) rejectHostCaptureUnstarted(ctx context.Context, previous, dis
 	if current.ConfigureOperation == nil || dispatched.ConfigureOperation == nil || current.ConfigureOperation.ID != dispatched.ConfigureOperation.ID {
 		return errors.New("HOST_CAPTURE_LAUNCH_OWNER_CHANGED")
 	}
-	if beforeEffects == nil {
+	if admission != nil {
+		if beforeEffects != nil || admission.Process == nil || current.ConfigureOperation.Process != nil {
+			return errors.New("HOST_CAPTURE_ADMISSION_OWNER_CHANGED")
+		}
+		expected := *current.ConfigureOperation
+		expected.Process = admission.Process
+		if captureHash(expected) != captureHash(*admission) {
+			return errors.New("HOST_CAPTURE_ADMISSION_OWNER_CHANGED")
+		}
+		current.ConfigureOperation = admission
+		previous = current
+		previous.Pending, previous.ConfigureStage = "", ""
+		previous.ErrorCode = "HOST_CAPTURE_OPERATION_NOT_DISPATCHED"
+	} else if beforeEffects == nil {
 		if current.ConfigureOperation.Process != nil {
 			return errors.New("HOST_CAPTURE_LAUNCH_OWNER_CHANGED")
 		}

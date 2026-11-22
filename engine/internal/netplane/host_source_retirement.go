@@ -146,16 +146,36 @@ func (n *Netplane) finishHostCaptureLease(ctx context.Context, s Session, r host
 		})
 		if err != nil {
 			var launch *iossimcapture.ConfigureLaunchError
-			if errors.As(err, &launch) {
+			var admission *iossimcapture.ConfigureAdmissionError
+			if errors.As(err, &launch) || errors.As(err, &admission) {
 				persistCtx, cancel := capturePersistence(ctx)
 				n.hostCaptureRegistryMu.Lock()
 				var current hostCaptureRegistry
 				rev, loadErr := n.DB.Get(persistCtx, "host_capture_registry", hostCaptureRegistryID, &current)
-				if loadErr == nil && current.MutationID == operation.ID && current.ShutdownOperation != nil && current.ShutdownOperation.Process == nil {
-					current.ShutdownHistory = append(current.ShutdownHistory, *current.ShutdownOperation)
+				var admitted *iossimcapture.ConfigureOperation
+				if admission != nil {
+					admitted = &admission.Operation
+				}
+				if loadErr == nil && current.MutationID == operation.ID && current.ShutdownOperation != nil && current.ShutdownOperation.Process == nil &&
+					(admitted == nil || admitted.Process != nil) {
+					rejected := *current.ShutdownOperation
+					if admitted != nil {
+						expected := rejected
+						expected.Process = admitted.Process
+						if captureHash(expected) != captureHash(*admitted) {
+							loadErr = errors.New("HOST_CAPTURE_REGISTRY_ADMISSION_OWNER_CHANGED")
+						} else {
+							rejected = *admitted
+						}
+					}
+					if loadErr == nil {
+						current.ShutdownHistory = append(current.ShutdownHistory, rejected)
+					}
 					current.ShutdownRequest, current.ShutdownOperation = nil, nil
 					current.State, current.MutationID, current.MutationCaptureID = "running", "", ""
-					loadErr = n.DB.Batch(persistCtx, []store.Doc{{Kind: "host_capture_registry", ID: hostCaptureRegistryID, Value: current, Expected: &rev}}, "network.host_capture_registry_not_dispatched", r.ID, nil)
+					if loadErr == nil {
+						loadErr = n.DB.Batch(persistCtx, []store.Doc{{Kind: "host_capture_registry", ID: hostCaptureRegistryID, Value: current, Expected: &rev}}, "network.host_capture_registry_not_dispatched", r.ID, nil)
+					}
 				} else if loadErr == nil {
 					loadErr = errors.New("HOST_CAPTURE_REGISTRY_SHUTDOWN_OWNER_CHANGED")
 				}

@@ -161,8 +161,66 @@ func (n *Netplane) beginHostCaptureCheckpoint(ctx context.Context, s Session, ch
 func (n *Netplane) cancelHostCaptureCheckpoint(ctx context.Context, s Session, checkpointID, reason string) (hostCaptureCheckpointControlReceipt, error) {
 	return n.operateHostCaptureCheckpoint(ctx, s, "checkpoint-cancel", iossimcapture.CheckpointRequest{Contract: iossimcapture.CheckpointContract, CheckpointID: checkpointID, Reason: reason})
 }
-func (n *Netplane) releaseHostCaptureCheckpoint(ctx context.Context, s Session, checkpointID string, expected iossimcapture.CheckpointExpected, hostCommitReceiptSHA256 string) (hostCaptureCheckpointControlReceipt, error) {
-	return n.operateHostCaptureCheckpoint(ctx, s, "checkpoint-release", iossimcapture.CheckpointRequest{Contract: iossimcapture.CheckpointContract, CheckpointID: checkpointID, Expected: &expected, HostCommitReceiptSHA256: hostCommitReceiptSHA256})
+
+type hostCaptureCheckpointDispatch uint8
+
+const (
+	hostCaptureCheckpointNoIntent hostCaptureCheckpointDispatch = iota
+	hostCaptureCheckpointNotDispatched
+	hostCaptureCheckpointDispatchedOrUnknown
+)
+
+func (n *Netplane) releaseHostCaptureCheckpoint(ctx context.Context, s Session, checkpointID string, expected iossimcapture.CheckpointExpected, hostCommitReceiptSHA256 string) (hostCaptureCheckpointControlReceipt, hostCaptureCheckpointDispatch, error) {
+	receipt, err := n.operateHostCaptureCheckpoint(ctx, s, "checkpoint-release", iossimcapture.CheckpointRequest{Contract: iossimcapture.CheckpointContract, CheckpointID: checkpointID, Expected: &expected, HostCommitReceiptSHA256: hostCommitReceiptSHA256})
+	dispatch, probeErr := n.hostCaptureCheckpointReleaseDisposition(ctx, s, checkpointID, receipt, err)
+	return receipt, dispatch, errors.Join(err, probeErr)
+}
+
+// An empty result may mean the caller stopped before durable intent, or that a
+// post-launch read failed. Re-read only the deterministic operation identity
+// when that distinction changes whether a held checkpoint may be cancelled.
+func (n *Netplane) hostCaptureCheckpointReleaseDisposition(ctx context.Context, s Session, checkpointID string, receipt hostCaptureCheckpointControlReceipt, callErr error) (hostCaptureCheckpointDispatch, error) {
+	if receipt.Operation.ID != "" {
+		return checkpointReceiptDisposition(receipt), nil
+	}
+	var launch *iossimcapture.ConfigureLaunchError
+	var admission *iossimcapture.ConfigureAdmissionError
+	if errors.As(callErr, &launch) || errors.As(callErr, &admission) {
+		return hostCaptureCheckpointNotDispatched, nil
+	}
+	probe, cancel := capturePersistence(context.WithoutCancel(ctx))
+	defer cancel()
+	current, err := captureCurrentSession(probe, n, s.WorkspaceID, s.SessionID)
+	if errors.Is(err, store.ErrNotFound) {
+		return hostCaptureCheckpointNoIntent, nil
+	}
+	if err != nil {
+		return hostCaptureCheckpointDispatchedOrUnknown, err
+	}
+	r, _, err := n.hostCaptureRecord(probe, current)
+	if errors.Is(err, store.ErrNotFound) {
+		return hostCaptureCheckpointNoIntent, nil
+	}
+	if err != nil {
+		return hostCaptureCheckpointDispatchedOrUnknown, err
+	}
+	operationID := hostCaptureCheckpointOperationID(&r, checkpointID, "checkpoint-release")
+	var original hostCaptureCheckpointControlReceipt
+	_, err = n.DB.GetInWorkspace(probe, "host_capture_checkpoint_operation", operationID, r.WorkspaceID, &original)
+	if errors.Is(err, store.ErrNotFound) {
+		return hostCaptureCheckpointNoIntent, nil
+	}
+	if err != nil {
+		return hostCaptureCheckpointDispatchedOrUnknown, err
+	}
+	return checkpointReceiptDisposition(original), nil
+}
+
+func checkpointReceiptDisposition(receipt hostCaptureCheckpointControlReceipt) hostCaptureCheckpointDispatch {
+	if receipt.Outcome == "not_dispatched" || receipt.Outcome == "not_applied" {
+		return hostCaptureCheckpointNotDispatched
+	}
+	return hostCaptureCheckpointDispatchedOrUnknown
 }
 
 func (n *Netplane) operateHostCaptureCheckpoint(ctx context.Context, s Session, action string, checkpoint iossimcapture.CheckpointRequest) (hostCaptureCheckpointControlReceipt, error) {

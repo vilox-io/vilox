@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/runtimecontrol"
@@ -48,6 +49,55 @@ type plan struct {
 }
 
 func digest(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
+
+func blockedHistoryInventoryMatches(current, approved store.OfflineCleanupPlan) bool {
+	current.Blockers = nil
+	current.LiveProducers = nil
+	approved.Blockers = nil
+	approved.LiveProducers = nil
+	return reflect.DeepEqual(current, approved)
+}
+
+func blockedHistorySourcesMatch(current, approved store.OfflineCleanupPlan) bool {
+	blockers := map[string]bool{}
+	for _, value := range approved.Blockers {
+		blockers[value] = true
+	}
+	for _, value := range current.Blockers {
+		if !blockers[value] {
+			return false
+		}
+	}
+	producers := map[store.OfflineProducer]bool{}
+	for _, value := range approved.LiveProducers {
+		producers[value] = true
+	}
+	for _, value := range current.LiveProducers {
+		if !producers[value] {
+			return false
+		}
+	}
+	return true
+}
+
+func runtimeLogMatches(path string, approved *store.OfflineFile) (bool, error) {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return approved == nil, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if approved == nil || !info.Mode().IsRegular() {
+		return false, nil
+	}
+	current, err := store.OfflineFileSnapshot(path)
+	if err != nil {
+		return false, err
+	}
+	return reflect.DeepEqual(current, *approved), nil
+}
+
 func writeNew(path string, value any) error {
 	raw, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
@@ -92,6 +142,7 @@ func run() error {
 	planPath := flag.String("plan", "", "new plan receipt path; plan only")
 	applyPath := flag.String("apply", "", "existing reviewed plan path; execute exact plan")
 	receipt := flag.String("receipt", "", "new result receipt path, required for apply")
+	discardBlockedHistory := flag.Bool("discard-blocked-history", false, "apply the exact reviewed history plan by discarding its recorded blockers; all document/file identities are still verified and old external outcomes remain unknown")
 	discardSource := flag.Bool("discard-network-binding-source", false, "discard exactly one reviewed invalid source association; preserve all other state")
 	resetIOSAgent := flag.Bool("reset-ios-agent-admission", false, "release one iPhone's capture and Agent control admission after recorded Agent/Runner uninstalls")
 	resetDevice := flag.String("device", "", "exact iOS Agent admission owner device ID")
@@ -104,6 +155,9 @@ func run() error {
 	flag.Parse()
 	if flag.NArg() != 0 || (*planPath == "") == (*applyPath == "") {
 		return errors.New("choose --plan or --apply, with --state and --runtime; apply also requires --receipt")
+	}
+	if *discardBlockedHistory && (*applyPath == "" || *discardSource || *resetIOSAgent) {
+		return errors.New("--discard-blocked-history requires --apply and cannot be combined with a targeted maintenance operation")
 	}
 	discardTarget := store.OfflineTransportDiscardTarget{WorkspaceID: *discardWorkspace, DocumentID: *discardID, Revision: *discardRevision, BodySHA256: *discardSHA256}
 	if *discardSource && *resetIOSAgent {
@@ -172,6 +226,78 @@ func run() error {
 	instanceRaw, err := os.ReadFile(filepath.Join(runtimeRoot, "instance.json"))
 	if err != nil {
 		return err
+	}
+	if *discardBlockedHistory {
+		raw, err := os.ReadFile(*applyPath)
+		if err != nil {
+			return err
+		}
+		var approved plan
+		if err = json.Unmarshal(raw, &approved); err != nil {
+			return err
+		}
+		if approved.Operation != store.OfflineResetScope || approved.RuntimeRoot != runtimeRoot || !reflect.DeepEqual(approved.StoppedInstance, stopped) || approved.InstanceSHA256 != digest(instanceRaw) || approved.Inventory.StoreID != stopped.StoreID || approved.Inventory.StateRoot != root || approved.Inventory.Scope != store.OfflineResetScope || approved.Inventory.Fingerprint == "" {
+			return errors.New("reviewed blocked history plan does not match the stopped state")
+		}
+		if len(approved.Inventory.Blockers) == 0 {
+			return errors.New("reviewed plan has no blockers; use normal --apply")
+		}
+		currentInventory, err := store.OfflineCleanupInventory(ctx, root, probeIdentity)
+		if err != nil {
+			return err
+		}
+		if !blockedHistoryInventoryMatches(currentInventory, approved.Inventory) || !blockedHistorySourcesMatch(currentInventory, approved.Inventory) {
+			return errors.New("reviewed blocked history plan no longer matches the current inventory")
+		}
+		logPath := filepath.Join(runtimeRoot, "engine.log")
+		logMatches, err := runtimeLogMatches(logPath, approved.RuntimeLog)
+		if err != nil {
+			return err
+		}
+		if !logMatches {
+			return errors.New("reviewed blocked history runtime log no longer matches")
+		}
+		if err = writeNew(*receipt, map[string]any{"state": "started", "planSha256": digest(raw), "scope": approved.Operation, "discardedBlockers": approved.Inventory.Blockers, "unknownOutcomeBoundary": approved.UnknownOutcomeBoundary}); err != nil {
+			return err
+		}
+		if err = store.ApplyOfflineCleanupDiscardingBlockers(ctx, approved.Inventory, probeIdentity); err != nil {
+			return err
+		}
+		if approved.RuntimeLog != nil {
+			logMatches, err = runtimeLogMatches(logPath, approved.RuntimeLog)
+			if err != nil {
+				return err
+			}
+			if !logMatches {
+				return errors.New("runtime log changed")
+			}
+			if err = os.Remove(logPath); err != nil {
+				return err
+			}
+		}
+		discardedPending := append([]runtimecontrol.Resource(nil), stopped.PendingResources...)
+		stopped.PendingResources = nil
+		stopped.PendingResourcesTruncated = false
+		if err = paths.Write("instance", stopped); err != nil {
+			return err
+		}
+		currentInstanceRaw, err := os.ReadFile(filepath.Join(runtimeRoot, "instance.json"))
+		if err != nil {
+			return err
+		}
+		return writeNew(*receipt+".completed.json", map[string]any{
+			"state":                     "completed",
+			"planSha256":                digest(raw),
+			"scope":                     approved.Operation,
+			"kept":                      approved.Inventory.Keep,
+			"discardedBlockers":         approved.Inventory.Blockers,
+			"discardedUnresolved":       approved.Inventory.DiscardedUnresolved,
+			"discardedStoppedPending":   discardedPending,
+			"stoppedInstance":           stopped,
+			"instanceSha256":            digest(currentInstanceRaw),
+			"unknownOutcomeBoundary":    approved.UnknownOutcomeBoundary,
+			"blockersWereDiscardedOnly": true,
+		})
 	}
 	if *discardSource {
 		return runTransportDiscard(ctx, root, runtimeRoot, stopped, instanceRaw, discardTarget, *planPath, *applyPath, *receipt)
