@@ -620,11 +620,24 @@ func offlineVerifyProjections(ctx context.Context, tx *sql.Tx) error {
 // through canonical docs (and their existing triggers), then verifies projections.
 // Unknown effects remain unknown: removal is user-requested local data discard.
 func ApplyOfflineCleanup(ctx context.Context, expected OfflineCleanupPlan, probeIdentity func(map[string]any) (bool, error)) error {
+	return applyOfflineCleanup(ctx, expected, probeIdentity, false)
+}
+
+// ApplyOfflineCleanupDiscardingBlockers is the explicit user-authorized history
+// reset for a reviewed plan whose old external effects cannot be proven closed.
+// Every planned document and file is still hash/metadata checked. Blockers are
+// discarded with the history and remain unknown; this function does not turn
+// them into successful closures or make their old identities reusable.
+func ApplyOfflineCleanupDiscardingBlockers(ctx context.Context, expected OfflineCleanupPlan, probeIdentity func(map[string]any) (bool, error)) error {
+	return applyOfflineCleanup(ctx, expected, probeIdentity, true)
+}
+
+func applyOfflineCleanup(ctx context.Context, expected OfflineCleanupPlan, probeIdentity func(map[string]any) (bool, error), discardBlockers bool) error {
 	current := expected
 	if current.Scope != OfflineResetScope {
 		return errors.New("OFFLINE_SCOPE_INVALID")
 	}
-	if len(current.Blockers) > 0 {
+	if !discardBlockers && len(current.Blockers) > 0 {
 		return errors.New("OFFLINE_PLAN_BLOCKED")
 	}
 	db, err := offlineDB(current.StateRoot, true)
@@ -637,23 +650,88 @@ func ApplyOfflineCleanup(ctx context.Context, expected OfflineCleanupPlan, probe
 		return err
 	}
 	defer tx.Rollback()
-	remoteBlockers, err := offlineRemoteResourceBlockers(ctx, tx)
-	if err != nil {
-		return err
-	}
-	if len(remoteBlockers) > 0 {
-		return errors.New("OFFLINE_PLAN_BLOCKED")
-	}
-	for _, d := range current.Delete {
-		var raw []byte
-		if err = tx.QueryRowContext(ctx, "SELECT body FROM docs WHERE kind=? AND id=?", d.Kind, d.ID).Scan(&raw); err != nil {
+	if !discardBlockers {
+		remoteBlockers, err := offlineRemoteResourceBlockers(ctx, tx)
+		if err != nil {
 			return err
 		}
-		if offlineHash(raw) != d.SHA256 {
-			return errors.New("OFFLINE_DOCUMENT_CHANGED")
+		if len(remoteBlockers) > 0 {
+			return errors.New("OFFLINE_PLAN_BLOCKED")
 		}
-		if _, err = tx.ExecContext(ctx, "DELETE FROM docs WHERE kind=? AND id=?", d.Kind, d.ID); err != nil {
+	}
+	if discardBlockers {
+		var documentCount int
+		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM docs").Scan(&documentCount); err != nil {
 			return err
+		}
+		if documentCount != len(current.Keep)+len(current.Delete) {
+			return errors.New("OFFLINE_DOCUMENT_COUNT_CHANGED")
+		}
+		if _, err = tx.ExecContext(ctx, "CREATE TEMP TABLE maintenance_planned_docs(kind TEXT NOT NULL,id TEXT NOT NULL,body_sha256 TEXT NOT NULL,kept INTEGER NOT NULL,PRIMARY KEY(kind,id))"); err != nil {
+			return err
+		}
+		statement, err := tx.PrepareContext(ctx, "INSERT INTO maintenance_planned_docs(kind,id,body_sha256,kept) VALUES(?,?,?,?)")
+		if err != nil {
+			return err
+		}
+		for _, d := range current.Keep {
+			if _, err = statement.ExecContext(ctx, d.Kind, d.ID, d.SHA256, true); err != nil {
+				_ = statement.Close()
+				return err
+			}
+		}
+		for _, d := range current.Delete {
+			if _, err = statement.ExecContext(ctx, d.Kind, d.ID, d.SHA256, false); err != nil {
+				_ = statement.Close()
+				return err
+			}
+		}
+		if err = statement.Close(); err != nil {
+			return err
+		}
+		var uncovered int
+		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM docs d LEFT JOIN maintenance_planned_docs p ON p.kind=d.kind AND p.id=d.id WHERE p.kind IS NULL").Scan(&uncovered); err != nil {
+			return err
+		}
+		if uncovered != 0 {
+			return errors.New("OFFLINE_DOCUMENT_IDENTITIES_CHANGED")
+		}
+		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM maintenance_planned_docs p LEFT JOIN docs d ON d.kind=p.kind AND d.id=p.id WHERE d.kind IS NULL").Scan(&uncovered); err != nil {
+			return err
+		}
+		if uncovered != 0 {
+			return errors.New("OFFLINE_DOCUMENT_IDENTITIES_CHANGED")
+		}
+		for _, d := range current.Delete {
+			var raw []byte
+			if err = tx.QueryRowContext(ctx, "SELECT body FROM docs WHERE kind=? AND id=?", d.Kind, d.ID).Scan(&raw); err != nil {
+				return err
+			}
+			if offlineHash(raw) != d.SHA256 {
+				return errors.New("OFFLINE_DOCUMENT_CHANGED")
+			}
+			if _, err = tx.ExecContext(ctx, "DELETE FROM docs WHERE kind=? AND id=?", d.Kind, d.ID); err != nil {
+				return err
+			}
+		}
+		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM docs").Scan(&documentCount); err != nil {
+			return err
+		}
+		if documentCount != len(current.Keep) {
+			return errors.New("OFFLINE_DOCUMENT_DELETE_INCOMPLETE")
+		}
+	} else {
+		for _, d := range current.Delete {
+			var raw []byte
+			if err = tx.QueryRowContext(ctx, "SELECT body FROM docs WHERE kind=? AND id=?", d.Kind, d.ID).Scan(&raw); err != nil {
+				return err
+			}
+			if offlineHash(raw) != d.SHA256 {
+				return errors.New("OFFLINE_DOCUMENT_CHANGED")
+			}
+			if _, err = tx.ExecContext(ctx, "DELETE FROM docs WHERE kind=? AND id=?", d.Kind, d.ID); err != nil {
+				return err
+			}
 		}
 	}
 	for _, table := range []string{"events", "requests", "input_generation"} {

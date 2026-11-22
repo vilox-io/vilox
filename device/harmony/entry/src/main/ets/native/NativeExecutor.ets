@@ -1,6 +1,6 @@
 import { NativeReadAbandoned } from './NativeUiTest';
 import { EditorLayoutFailure } from './EditorLayout';
-import { UiTestBackend, NativePoint, NativeComponentHandle, AccessibilityScope, LayoutReadPurpose, LayoutBasis, ComponentLookupStage, NativeComponentSelector, ComponentSelectorKind } from './UiTestBackend';
+import { UiTestBackend, NativePoint, NativeComponentHandle, NativeWindowHandle, AccessibilityScope, LayoutReadPurpose, LayoutBasis, ComponentLookupStage, NativeComponentSelector, ComponentSelectorKind } from './UiTestBackend';
 import keyCode from '@ohos.multimodalInput.keyCode';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import util from '@ohos.util';
@@ -311,12 +311,8 @@ export class NativeExecutor implements ActPort {
     let candidate: NativeCandidate | undefined;
     try {
       const sessionId = this.session.id;
-      const window = await driver.findWindow({ focused: true });
-      if (current) { current(); }
-      if (!window) { validation = 'focused_window_missing'; throw new Error('focused native window unavailable'); }
       readAPI = 'UiWindow.getBundleName';
-      const app = await window.getBundleName();
-      if (current) { current(); }
+      const app = await this.readFocusedWindowApp(driver, current, 'focused_window_missing');
       if (typeof app !== 'string' || app.length === 0) { validation = 'foreground_app_invalid'; throw new Error('foreground application unavailable'); }
       stage = CaptureStage.Geometry;
       readAPI = 'Driver.getDisplaySize';
@@ -385,11 +381,7 @@ export class NativeExecutor implements ActPort {
     let pending: PendingCapture | undefined;
     try {
     const sessionId = this.session.id;
-    const window = await driver.findWindow({ focused: true });
-    if (current) { current(); }
-    if (!window) { throw new Error('focused native window unavailable'); }
-    const app = await window.getBundleName();
-    if (current) { current(); }
+    const app = await this.readFocusedWindowApp(driver, current, 'focused native window unavailable');
     stage = CaptureStage.Geometry;
     const size = await driver.getDisplaySize();
     if (current) { current(); }
@@ -463,6 +455,25 @@ export class NativeExecutor implements ActPort {
     return parseNativeLayoutRead(read, app, sequence, width, height, this.driver.accessibilityScope() === AccessibilityScope.AllWindows);
   }
   private async screenshot(driver?: UiTestBackend): Promise<ArrayBuffer> { return (driver === undefined ? this.driver : driver).screenshot(); }
+  private async readFocusedWindowApp(driver: UiTestBackend, current: (() => void) | undefined, missing: string): Promise<string> {
+    const window: NativeWindowHandle | null = await driver.findWindow({ focused: true });
+    if (current) { current(); }
+    if (window === null) { throw new Error(missing); }
+    try {
+      const app = await window.getBundleName();
+      if (current) { current(); }
+      return app;
+    } catch (error) {
+      // UiTest can return a focused handle that becomes invisible or is
+      // destroyed before the identity read. Preserve that exact SDK window
+      // transition as a resampleable capture change; every other failure
+      // remains unconfirmed.
+      if (nativeSDKCode(error as Object) === 17000004) {
+        throw new NativeObservationFailure(ObservationFailureCode.CaptureChanged, CaptureStage.Window, error);
+      }
+      throw error as Error;
+    }
+  }
   private async guardPixels(png: ArrayBuffer, frame: NodeFrame, bounds: Array<number>): Promise<Uint8Array> {
     const source = image.createImageSource(png);
     let pixels: image.PixelMap | undefined;

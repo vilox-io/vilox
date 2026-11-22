@@ -980,12 +980,11 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	if err != nil {
 		return result, true, err
 	}
-	releaseCtx, cancelRelease := capturePersistence(ctx)
-	defer cancelRelease()
-	releaseDispatched = true
 	timing.setPhase("native_release")
-	_, err = n.releaseHostCaptureCheckpoint(releaseCtx, s, checkpointID, iossimcapture.CheckpointExpected{
+	_, releaseDisposition, releaseErr := n.releaseHostCaptureCheckpoint(ctx, s, checkpointID, iossimcapture.CheckpointExpected{
 		CutEpoch: cut.CutEpoch, RosterSHA256: cut.RosterSHA256, ProducerReceiptSHA256: cut.ProducerReceiptSHA256}, commitHash)
+	releaseDispatched = releaseDisposition == hostCaptureCheckpointDispatchedOrUnknown
+	err = releaseErr
 	// Resume TLS input before any later operation can await responses. Native
 	// release failures keep their original control owner; never send it again.
 	for _, input := range leases {
@@ -994,6 +993,8 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	if err != nil {
 		return result, true, err
 	}
+	releaseCtx, cancelRelease := capturePersistence(ctx)
+	defer cancelRelease()
 	timing.setPhase("released_receipt")
 	released, err := n.readHostCaptureCheckpointReceipt(releaseCtx, s, checkpointID)
 	if err != nil || released.ReleaseState != "released" || released.HostCommitReceiptSHA256 != commitHash {

@@ -29,6 +29,17 @@ func captureSequence(value string) (int64, error) {
 func (s *AndroidCaptureService) receive(ctx context.Context, dispatched androidCaptureRecord, expected int64, result contracts.NativeNetworkCaptureResult, callErr error) (contracts.AndroidNetworkCapture, error) {
 	persist, cancel := capturePersistence(ctx)
 	defer cancel()
+	return s.receiveContext(ctx, persist, dispatched, expected, result, callErr)
+}
+
+// An observation follows an already admitted mutation. It owns no new native
+// effect and therefore uses the caller's existing lifecycle budget for its
+// receipt commit and journal drain.
+func (s *AndroidCaptureService) receiveObserved(ctx context.Context, dispatched androidCaptureRecord, expected int64, result contracts.NativeNetworkCaptureResult, callErr error) (contracts.AndroidNetworkCapture, error) {
+	return s.receiveContext(ctx, ctx, dispatched, expected, result, callErr)
+}
+
+func (s *AndroidCaptureService) receiveContext(ctx, persist context.Context, dispatched androidCaptureRecord, expected int64, result contracts.NativeNetworkCaptureResult, callErr error) (contracts.AndroidNetworkCapture, error) {
 	s.n.mu.Lock()
 	r, rev, err := s.record(persist, dispatched.Capture.WorkspaceID, dispatched.Capture.CaptureID)
 	if err == nil && (rev != expected || r.LastRequestID != dispatched.LastRequestID || r.LastKind != dispatched.LastKind) {
@@ -267,6 +278,9 @@ func (s *AndroidCaptureService) observeStatus(ctx context.Context, workspace, id
 		// Abandoning an observation cannot rewrite the original operation or
 		// its last durable facts as a failed mutation. Its intent stays owned.
 		return r.Capture, callErr
+	}
+	if wait {
+		return s.receiveObserved(ctx, r, rev, result, callErr)
 	}
 	return s.receive(ctx, r, rev, result, callErr)
 }

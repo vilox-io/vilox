@@ -23,6 +23,18 @@ type ConfigureLaunchError struct{ Cause error }
 func (e *ConfigureLaunchError) Error() string { return "IOS_SIMULATOR_CAPTURE_CONFIGURE_LAUNCH_FAILED" }
 func (e *ConfigureLaunchError) Unwrap() error { return e.Cause }
 
+// ConfigureAdmissionError proves the exact child was created and identified,
+// but its owner rejected admission before any request bytes entered stdin.
+type ConfigureAdmissionError struct {
+	Operation ConfigureOperation
+	Cause     error
+}
+
+func (e *ConfigureAdmissionError) Error() string {
+	return "IOS_SIMULATOR_CAPTURE_CONFIGURE_ADMISSION_FAILED"
+}
+func (e *ConfigureAdmissionError) Unwrap() error { return e.Cause }
+
 // ConfigureOperation is the original owned writer, not permission to replay it.
 // Its descriptor is stored with the capture intent before launch. The complete
 // host process identity is stored before stdin releases any configuration.
@@ -210,7 +222,9 @@ func (c Component) LaunchRegistry(ctx context.Context, request RegistryRequest, 
 	}
 	if identityErr == nil {
 		operation.Process = &identity
-		identityErr = admit(operation)
+		if err = admit(operation); err != nil {
+			identityErr = &ConfigureAdmissionError{Operation: operation, Cause: err}
+		}
 	}
 	// Even an admission failure has a supervised exit. Closing its still-empty
 	// stdin prevents that child from reaching load/save preferences.
