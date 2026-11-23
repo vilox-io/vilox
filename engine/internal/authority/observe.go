@@ -51,7 +51,7 @@ func (a *Authority) Observe(ctx context.Context, workspace, hold string, project
 	native, e := readNativeCapture(ctx, a, workspace, hold, d, "observe", func() (providers.RawObservation, error) {
 		start = store.Now()
 		mono = strconv.FormatInt(time.Since(a.start).Nanoseconds(), 10)
-		return readOwnedNative(ctx, a, workspace, h, d, "observe", func(ctx context.Context, device contracts.Device) (providers.RawObservation, error) {
+		return readOwnedNative(ctx, a, workspace, h, d, "", "observe", func(ctx context.Context, device contracts.Device) (providers.RawObservation, error) {
 			return p.Observe(ctx, device, projection, options)
 		})
 	})

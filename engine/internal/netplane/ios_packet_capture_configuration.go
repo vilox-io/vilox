@@ -265,7 +265,17 @@ func (s *IOSPacketCaptureService) configurationController(ctx context.Context, l
 		if err != nil {
 			return current, "", nil, err
 		}
-		if session.Owner.Kind != "run" || hold.OwnerKind != "run" || hold.OwnerID != session.Owner.RunID || hold.DeviceID != current.DeviceID ||
+		ownedBySession := session.Owner.Kind == "run" &&
+			hold.OwnerKind == "run" &&
+			hold.OwnerID == session.Owner.RunID ||
+			session.Owner.Kind == "manual" &&
+				hold.OwnerKind == "manual" &&
+				hold.PrincipalID == session.Owner.PrincipalID &&
+				sessionPrincipal(session) == hold.PrincipalID ||
+			hold.OwnerKind == "management" &&
+				hold.OwnerID == nativeController &&
+				hold.PrincipalID == sessionPrincipal(session)
+		if !ownedBySession || hold.DeviceID != current.DeviceID || hold.WorkspaceID != lease.WorkspaceID ||
 			hold.SessionID != current.SessionID || hold.Epoch != current.Epoch || (hold.State != "active" && hold.State != "needs_attention") {
 			return current, "", nil, errors.New("DEVICE_BUSY")
 		}

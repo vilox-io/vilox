@@ -152,12 +152,17 @@ final class CaptureJournal {
     }
   }
   private func checkSource(_ value: PacketCaptureRecord, owner: NativeNetworkCaptureOwner,
-                           planHash: String, identity: IOSPacketTunnelSourceIdentity) throws {
+                           planHash: String, identity: IOSPacketTunnelSourceIdentity,
+                           allowFencedUpgrade: Bool = false) throws {
     guard try PacketCapture.same(value.owner, owner), value.planHash == planHash,
           try PacketCapture.same(value.plan.sourceIdentity, identity),
-          let installation = try read("installation.json", as: PacketInstallationIdentity.self),
-          installation.configurationId == identity.configurationId, installation.ownerEpoch == identity.ownerEpoch,
           identity.appGroupId == PacketCapture.group else {
+      throw ViloxError.invalid("IOS_PACKET_SOURCE_IDENTITY_CHANGED")
+    }
+    if allowFencedUpgrade && value.generationFenced && value.sourceFence != nil { return }
+    guard let installation = try read("installation.json", as: PacketInstallationIdentity.self),
+          installation.configurationId == identity.configurationId,
+          installation.ownerEpoch == identity.ownerEpoch else {
       throw ViloxError.invalid("IOS_PACKET_SOURCE_IDENTITY_CHANGED")
     }
   }
@@ -167,14 +172,14 @@ final class CaptureJournal {
       guard let value = try read(try recordName(PacketCapture.ownerKey(owner)), as: PacketCaptureRecord.self) else {
         throw ViloxError.invalid("IOS_PACKET_SOURCE_UNKNOWN")
       }
-      try checkSource(value, owner: owner, planHash: planHash, identity: identity)
+      try checkSource(value, owner: owner, planHash: planHash, identity: identity, allowFencedUpgrade: true)
       return value
     }
   }
   func admitFence(_ request: NativeIOSPacketSourceFenceRequest) throws -> Bool {
     let key = try PacketCapture.ownerKey(request.owner)
     return try update(key) { value in
-      try checkSource(value, owner: request.owner, planHash: request.planHash, identity: request.sourceIdentity)
+      try checkSource(value, owner: request.owner, planHash: request.planHash, identity: request.sourceIdentity, allowFencedUpgrade: true)
       if let original = value.sourceFence {
         guard try PacketCapture.same(original, request) else { throw ViloxError.invalid("IOS_PACKET_SOURCE_FENCE_CHANGED") }
         return false

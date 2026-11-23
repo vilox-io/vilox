@@ -68,12 +68,18 @@ func (s *IOSPacketCaptureService) sourceController(ctx context.Context, r iosPac
 	if !ok {
 		return current, "", nil, errors.New("IOS_PACKET_CAPTURE_SOURCE_IDENTITY_UNAVAILABLE")
 	}
-	identity, err := provider.VerifyNetworkCaptureSource(ctx, current, carrier, original)
-	if err != nil {
-		return current, "", nil, err
-	}
-	if identity.IOSPacketTunnel == nil || captureHash(*identity.IOSPacketTunnel) != captureHash(r.Plan.IOSPacketTunnelPlan.SourceIdentity) {
-		return current, "", nil, errors.New("IOS_PACKET_CAPTURE_SOURCE_IDENTITY_CHANGED")
+	// Once the original source is durably fenced, its retirement is bound to the
+	// persisted capture record and fence request. An Agent upgrade changes the
+	// delivery identity while leaving that current retirement obligation intact.
+	// An unfenced capture still requires the exact original delivery.
+	if r.SourceRetirement == nil || !r.SourceRetirement.FenceDispatched {
+		identity, err := provider.VerifyNetworkCaptureSource(ctx, current, carrier, original)
+		if err != nil {
+			return current, "", nil, err
+		}
+		if identity.IOSPacketTunnel == nil || captureHash(*identity.IOSPacketTunnel) != captureHash(r.Plan.IOSPacketTunnelPlan.SourceIdentity) {
+			return current, "", nil, errors.New("IOS_PACKET_CAPTURE_SOURCE_IDENTITY_CHANGED")
+		}
 	}
 	docs := []store.Doc{{Kind: "preparation", ID: original.PreparationID, Workspace: r.WorkspaceID, Expected: &or, ReadOnly: true}}
 	if carrier.PreparationID != original.PreparationID {
@@ -262,21 +268,56 @@ func (s *IOSPacketCaptureService) retireSource(ctx context.Context, session Sess
 		}
 		return s.Close(ctx, r.WorkspaceID, r.Plan.Owner.CaptureID)
 	}
-	current, nativeController, guards, err := s.sourceController(ctx, r)
+	r, err = s.finishSourceRetirement(ctx, r, adapter, false)
 	if err != nil {
 		return err
 	}
-	if current.HoldID != hold.HoldID || current.ActiveInputID != "" {
-		return errors.New("DEVICE_BUSY")
+	return s.Close(ctx, r.WorkspaceID, r.Plan.Owner.CaptureID)
+}
+
+// finishSourceRetirement advances the exact SourceRetirement already persisted
+// on this capture. FenceDispatched is the durable effect boundary: a completed
+// fence is observed by RequestID, never sent again. RetirementDispatched is the
+// equivalent boundary for the source-retirement effect.
+func (s *IOSPacketCaptureService) finishSourceRetirement(ctx context.Context, r iosPacketCaptureRecord, adapter providers.IOSPacketSourceAdapter, releasedHold bool) (iosPacketCaptureRecord, error) {
+	q := r.SourceRetirement
+	if q == nil {
+		return r, errors.New("IOS_PACKET_SOURCE_RETIREMENT_OWNER_CHANGED")
+	}
+	if !q.FenceDispatched && releasedHold {
+		return r, errors.New("IOS_PACKET_SOURCE_RETIREMENT_FENCE_NOT_DISPATCHED")
+	}
+	if !q.FenceDispatched && (q.Fence != nil || q.FenceProofRef != "" || q.RetirementDispatched || q.Proof != nil || q.Result != nil) {
+		return r, errors.New("IOS_PACKET_SOURCE_RETIREMENT_OWNER_CHANGED")
+	}
+	if q.RetirementDispatched && (q.Fence == nil || q.FenceProofRef == "" || q.Proof == nil) {
+		return r, errors.New("IOS_PACKET_SOURCE_RETIREMENT_OWNER_CHANGED")
+	}
+	if !q.RetirementDispatched && (q.Fence != nil || q.FenceProofRef != "" || q.Proof != nil || q.Result != nil) {
+		return r, errors.New("IOS_PACKET_SOURCE_RETIREMENT_OWNER_CHANGED")
+	}
+	current, nativeController, guards, err := s.sourceController(ctx, r)
+	if err != nil {
+		return r, err
+	}
+	if current.ActiveInputID != "" {
+		return r, errors.New("DEVICE_BUSY")
+	}
+	if releasedHold {
+		if current.HoldID != "" {
+			return r, errors.New("IOS_PACKET_SOURCE_RETIREMENT_DEVICE_REOWNED")
+		}
+	} else if current.HoldID != q.Hold.HoldID {
+		return r, errors.New("DEVICE_BUSY")
 	}
 	if !q.FenceDispatched {
 		bootstrap := q.FenceController.IosAgentControl.BootstrapSHA256
 		if nativeController != q.FenceControllerPreparationID || current.IosAgentControl.BootstrapSHA256 != bootstrap {
-			return errors.New("IOS_PACKET_SOURCE_CONTROLLER_MISMATCH")
+			return r, errors.New("IOS_PACKET_SOURCE_CONTROLLER_MISMATCH")
 		}
-		current, err = s.n.FenceCaptureSource(ctx, r.WorkspaceID, current.DeviceID, nativeController, bootstrap, hold)
+		current, err = s.n.FenceCaptureSource(ctx, r.WorkspaceID, current.DeviceID, nativeController, bootstrap, q.Hold)
 		if err != nil {
-			return err
+			return r, err
 		}
 		request := contracts.NativeIOSPacketSourceFenceRequest{ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, PlanHash: r.Plan.PlanHash, ControllerPreparationID: nativeController, SourceIdentity: r.Plan.IOSPacketTunnelPlan.SourceIdentity, RequestID: q.FenceRequestID, HostStopRequestID: r.StopRequestID}
 		_, err = adapter.IOSPacketSourceFence(ctx, current, r.Plan, request, func() error {
@@ -291,57 +332,57 @@ func (s *IOSPacketCaptureService) retireSource(ctx context.Context, session Sess
 			return admissionErr
 		})
 		if err != nil {
-			return err
+			return r, err
 		}
 	}
 	q = r.SourceRetirement
 	if !q.RetirementDispatched {
 		observation, readErr := adapter.IOSPacketSourceObserve(ctx, current, r.Plan, s.sourceQuery(r, nativeController, q.FenceRequestID))
 		if readErr != nil {
-			return readErr
+			return r, readErr
 		}
 		fence := observation.Fence
 		var frontier contracts.IOSPacketSourceFrontierInventory
 		if fence.Operation.RequestID != q.FenceRequestID || fence.ControllerPreparationID != q.FenceControllerPreparationID || fence.Operation.State != "completed" ||
 			contracts.DecodeJSON([]byte(fence.FrontierJson), &frontier) != nil || frontier.HostStopRequestID != r.StopRequestID || observation.Capture.EventHighWatermark != fence.EventHighWatermark {
-			return errors.New("IOS_PACKET_SOURCE_FENCE_UNCONFIRMED")
+			return r, errors.New("IOS_PACKET_SOURCE_FENCE_UNCONFIRMED")
 		}
 		if err = iosPacketRetiredFacts(r, observation.Capture); err != nil {
-			return err
+			return r, err
 		}
 		if fence.IosForegroundHandoff == nil && observation.Capture.State != "closed" {
-			return errors.New("IOS_PACKET_SOURCE_CONTROL_UNCONFIRMED")
+			return r, errors.New("IOS_PACKET_SOURCE_CONTROL_UNCONFIRMED")
 		}
 		if facts := fence.IosForegroundHandoff; facts != nil && (facts.RequestID != q.FenceRequestID || facts.ControlQuiescent == nil || !*facts.ControlQuiescent) {
-			return errors.New("IOS_PACKET_SOURCE_CONTROL_UNCONFIRMED")
+			return r, errors.New("IOS_PACKET_SOURCE_CONTROL_UNCONFIRMED")
 		}
 		fenceRef, releaseFence, putErr := s.sourceEvidence(ctx, r, "ios-packet-source-fence", fence)
 		if putErr != nil {
-			return putErr
+			return r, putErr
 		}
 		defer releaseFence()
 		packetRef, releasePacket, putErr := s.sourceEvidence(ctx, r, "ios-packet-source-platform", observation)
 		if putErr != nil {
-			return putErr
+			return r, putErr
 		}
 		defer releasePacket()
 		hostRef, hostErr := s.retiredSourceHost(ctx, r)
 		if hostErr != nil {
-			return hostErr
+			return r, hostErr
 		}
 		proofs := slices.Clone(q.ControlProofRefs)
 		if q.OriginalControlState == "current_quiescent" {
 			if nativeController != r.Plan.Owner.PreparationID && (fence.IosForegroundHandoff == nil || fence.IosForegroundHandoff.ControlQuiescent == nil || !*fence.IosForegroundHandoff.ControlQuiescent) {
-				return errors.New("IOS_PACKET_SOURCE_CONTROL_UNCONFIRMED")
+				return r, errors.New("IOS_PACKET_SOURCE_CONTROL_UNCONFIRMED")
 			}
 			controlRef, releaseControl, controlErr := s.sourceEvidence(ctx, r, "ios-packet-source-control", map[string]any{"controller": q.FenceController, "configurationPreparationId": q.FenceControllerPreparationID, "fence": fence, "originalCaptureAlreadyClosed": observation.Capture.State == "closed"})
 			if controlErr != nil {
-				return controlErr
+				return r, controlErr
 			}
 			defer releaseControl()
 			proofs = []string{controlRef}
 		}
-		proof := contracts.IOSPacketSourceRetirementProof{RequestID: q.RequestID, SourceResourceID: iosPacketCaptureResource(r).ResourceID, OriginalPreparationID: input.PreparationID, OriginalControlBootstrapSHA256: input.IosAgentControlBootstrapSHA256, ControllerPreparationID: nativeController, ControllerControlBootstrapSHA256: current.IosAgentControl.BootstrapSHA256, ControlKind: "ios_agent_control", FenceRequestID: q.FenceRequestID, FenceProofRef: fenceRef, PacketSourceProofRef: packetRef, FrontierSHA256: fence.FrontierSHA256, OriginalControlState: q.OriginalControlState, ControlProofRefs: proofs, HostCarrierProofRef: hostRef, ProviderRunID: observation.Capture.IosPacketTunnel.ProviderRunID}
+		proof := contracts.IOSPacketSourceRetirementProof{RequestID: q.RequestID, SourceResourceID: iosPacketCaptureResource(r).ResourceID, OriginalPreparationID: q.Input.PreparationID, OriginalControlBootstrapSHA256: q.Input.IosAgentControlBootstrapSHA256, ControllerPreparationID: nativeController, ControllerControlBootstrapSHA256: current.IosAgentControl.BootstrapSHA256, ControlKind: "ios_agent_control", FenceRequestID: q.FenceRequestID, FenceProofRef: fenceRef, PacketSourceProofRef: packetRef, FrontierSHA256: fence.FrontierSHA256, OriginalControlState: q.OriginalControlState, ControlProofRefs: proofs, HostCarrierProofRef: hostRef, ProviderRunID: observation.Capture.IosPacketTunnel.ProviderRunID}
 		request := contracts.NativeIOSPacketSourceRetirementRequest{ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, PlanHash: r.Plan.PlanHash, ControllerPreparationID: nativeController, SourceIdentity: r.Plan.IOSPacketTunnelPlan.SourceIdentity, RequestID: q.RequestID, Proof: proof}
 		result, retireErr := adapter.IOSPacketSourceRetirement(ctx, current, r.Plan, request, func() error {
 			var admissionErr error
@@ -357,30 +398,125 @@ func (s *IOSPacketCaptureService) retireSource(ctx context.Context, session Sess
 			return admissionErr
 		})
 		if retireErr != nil {
-			return retireErr
+			return r, retireErr
 		}
 		r, err = s.saveSourceResult(ctx, r, result)
 		if err != nil {
-			return err
+			return r, err
 		}
 	} else if q.Result == nil {
 		observation, readErr := adapter.IOSPacketSourceObserve(ctx, current, r.Plan, s.sourceQuery(r, nativeController, q.RequestID))
 		if readErr != nil {
-			return readErr
+			return r, readErr
 		}
 		r, err = s.saveSourceResult(ctx, r, observation.Capture)
 		if err != nil {
-			return err
+			return r, err
 		}
 	}
 	r, err = s.drainSourceRetirement(ctx, r, current, nativeController, adapter)
 	if err != nil {
-		return err
+		return r, err
 	}
 	if !iosPacketSourceRetirementComplete(r) {
-		return errors.New("IOS_PACKET_SOURCE_RETIREMENT_UNCONFIRMED")
+		return r, errors.New("IOS_PACKET_SOURCE_RETIREMENT_UNCONFIRMED")
 	}
-	return s.Close(ctx, r.WorkspaceID, r.Plan.Owner.CaptureID)
+	return r, nil
+}
+
+// resumeReleasedSourceRetirement is the only path allowed to continue an iOS
+// source retirement after its immutable Run hold has been released. It resumes
+// an already-fenced effect; it never acquires or manufactures device ownership.
+func (s *IOSPacketCaptureService) resumeReleasedSourceRetirement(ctx context.Context, r iosPacketCaptureRecord) (iosPacketCaptureRecord, bool, error) {
+	q := r.SourceRetirement
+	if q == nil || iosPacketSourceRetirementComplete(r) {
+		return r, false, nil
+	}
+	if q.RequestID == "" || q.CloseRequestID == "" || q.FenceRequestID == "" || r.Plan.PlanHash == "" || r.Plan.IOSPacketTunnelPlan == nil {
+		return r, true, errors.New("IOS_PACKET_SOURCE_RETIREMENT_OWNER_CHANGED")
+	}
+	if q.Hold.HoldID == "" {
+		return r, false, nil
+	}
+	if q.Input.PreparationID != r.Plan.Owner.PreparationID || q.Input.ControllerArtifact != "" || q.Input.ControllerTestArtifact != "" ||
+		q.Input.IosAgentControlBootstrapSHA256 != r.Device.IosAgentControl.BootstrapSHA256 ||
+		q.FenceControllerPreparationID != q.FenceController.IosAgentControl.ControlPreparationID ||
+		q.FenceController.DeviceID != r.Device.DeviceID || q.FenceController.PlatformIdentityRef != r.Device.PlatformIdentityRef {
+		return r, true, errors.New("IOS_PACKET_SOURCE_RETIREMENT_INTENT_CHANGED")
+	}
+	var storedHold contracts.Hold
+	if _, err := s.n.DB.GetInWorkspace(ctx, "hold", q.Hold.HoldID, r.WorkspaceID, &storedHold); err != nil {
+		return r, true, err
+	}
+	if storedHold.State != "released" {
+		return r, false, nil
+	}
+	if !sameReleasedIOSSourceHold(q.Hold, storedHold) {
+		return r, true, errors.New("IOS_PACKET_SOURCE_RETIREMENT_HOLD_CHANGED")
+	}
+	var session Session
+	if _, err := s.n.DB.GetInWorkspace(ctx, "network_session", r.Plan.Owner.NetworkSessionID, r.WorkspaceID, &session); err != nil {
+		return r, true, err
+	}
+	if session.SessionID != r.Plan.Owner.NetworkSessionID || session.WorkspaceID != r.WorkspaceID || session.DeviceID != r.Plan.Owner.DeviceID ||
+		session.Owner.Kind != "run" || session.Owner.RunID != storedHold.OwnerID || session.Capture.Facts.NativeCaptureID != r.Plan.Owner.CaptureID ||
+		session.Capture.Scope.Authority.DefinitionHash == "" || session.Capture.Scope.Authority.DefinitionHash != session.Owner.DefinitionHash {
+		return r, true, errors.New("IOS_PACKET_SOURCE_RETIREMENT_SESSION_CHANGED")
+	}
+	var run contracts.Run
+	if _, err := s.n.DB.GetInWorkspace(ctx, "run", storedHold.OwnerID, r.WorkspaceID, &run); err != nil {
+		return r, true, err
+	}
+	if run.RunID != storedHold.OwnerID || run.WorkspaceID != r.WorkspaceID || run.SealedAt == "" || run.DefinitionHash == "" ||
+		run.DefinitionHash != session.Owner.DefinitionHash || run.NetworkSessions[session.DeviceID] != session.SessionID ||
+		!slices.Contains(run.DeviceIDs, session.DeviceID) || !slices.Contains(run.AttemptIDs, r.AttemptID) {
+		return r, true, errors.New("IOS_PACKET_SOURCE_RETIREMENT_RUN_NOT_CLOSED")
+	}
+	var selected contracts.Attempt
+	if _, err := s.n.DB.GetInWorkspace(ctx, "attempt", r.AttemptID, r.WorkspaceID, &selected); err != nil {
+		return r, true, err
+	}
+	if selected.AttemptID != r.AttemptID || selected.RunID != run.RunID || selected.DeviceID != session.DeviceID ||
+		selected.BindingID != r.BindingID || selected.DefinitionHash != run.DefinitionHash || selected.HoldID != storedHold.HoldID ||
+		selected.EpochAtStart != storedHold.Epoch || selected.SealedAt == "" {
+		return r, true, errors.New("IOS_PACKET_SOURCE_RETIREMENT_ATTEMPT_NOT_CLOSED")
+	}
+	for _, id := range run.AttemptIDs {
+		var attempt contracts.Attempt
+		if _, err := s.n.DB.GetInWorkspace(ctx, "attempt", id, r.WorkspaceID, &attempt); err != nil {
+			return r, true, err
+		}
+		if attempt.AttemptID != id || attempt.RunID != run.RunID || attempt.SealedAt == "" {
+			return r, true, errors.New("IOS_PACKET_SOURCE_RETIREMENT_ATTEMPT_NOT_CLOSED")
+		}
+	}
+	current, err := s.n.captureRetirementDevice(ctx, r.Device)
+	if err != nil {
+		return r, true, err
+	}
+	// Runner sessions and boots are replaceable while the already-fenced source
+	// is retired. Device identity and the Agent App Group remain fixed;
+	// sourceController verifies the replacement delivery before native I/O.
+	if current.DeviceID != r.Device.DeviceID || current.Platform != "ios" || current.Kind != "physical" ||
+		current.PlatformIdentityRef != r.Device.PlatformIdentityRef ||
+		current.HoldID != "" || current.ActiveInputID != "" {
+		return r, true, errors.New("IOS_PACKET_SOURCE_RETIREMENT_DEVICE_CHANGED")
+	}
+	adapter, ok := s.config.Adapter.(providers.IOSPacketSourceAdapter)
+	if !ok {
+		return r, true, errors.New("IOS_PACKET_SOURCE_RETIREMENT_UNAVAILABLE")
+	}
+	continued, err := s.finishSourceRetirement(ctx, r, adapter, true)
+	return continued, true, err
+}
+
+func sameReleasedIOSSourceHold(expected, actual contracts.Hold) bool {
+	return expected.HoldID != "" && expected.HoldID == actual.HoldID &&
+		expected.DeviceID == actual.DeviceID && expected.WorkspaceID == actual.WorkspaceID &&
+		expected.OwnerKind == "run" && expected.OwnerKind == actual.OwnerKind &&
+		expected.OwnerID == actual.OwnerID && expected.Epoch == actual.Epoch &&
+		expected.SessionID == actual.SessionID && expected.PrincipalID == actual.PrincipalID &&
+		actual.State == "released" && actual.ReleaseProof != ""
 }
 
 func iosPacketRetiredFacts(r iosPacketCaptureRecord, result contracts.NativeNetworkCaptureResult) error {

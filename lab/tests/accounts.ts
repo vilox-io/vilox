@@ -65,6 +65,9 @@ export async function login(context: TestContext, account: Account, password = a
 }
 
 export async function enterAccount(context: TestContext) {
-  await id(context, 'lab-account-open').scrollIntoViewIfNeeded({ container: id(context, 'lab-login-scroll') });
+  await id(context, 'lab-account-open').scrollIntoViewIfNeeded({
+    container: id(context, 'lab-login-scroll'),
+    direction: 'up',
+  });
   await id(context, 'lab-account-open').click();
 }

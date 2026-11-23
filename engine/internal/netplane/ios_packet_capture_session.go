@@ -135,11 +135,11 @@ func (s *IOSPacketCaptureService) guards(ctx context.Context, r iosPacketCapture
 		return nil, errors.New("IOS_PACKET_CAPTURE_ATTEMPT_SEALED")
 	}
 	var run contracts.Run
-	runRevision, err := s.n.DB.GetInWorkspace(ctx, "run", r.RunID, r.WorkspaceID, &run)
+	_, err = s.n.DB.GetInWorkspace(ctx, "run", r.RunID, r.WorkspaceID, &run)
 	if err != nil || run.WorkspaceID != r.WorkspaceID || run.DefinitionHash != session.Owner.DefinitionHash || run.Lifecycle != "running" || run.SealedAt != "" || run.CancelRequested || slices.Contains(run.CancelledDeviceIDs, r.Device.DeviceID) || !slices.Contains(run.DeviceIDs, r.Device.DeviceID) {
 		return nil, errors.New("ATTEMPT_CANCELLED")
 	}
-	docs = append(docs, store.Doc{Kind: "attempt", ID: attempt.AttemptID, Workspace: r.WorkspaceID, ReadOnly: true, Expected: &ar}, store.Doc{Kind: "run", ID: run.RunID, Workspace: r.WorkspaceID, ReadOnly: true, Expected: &runRevision})
+	docs = append(docs, store.Doc{Kind: "attempt", ID: attempt.AttemptID, Workspace: r.WorkspaceID, ReadOnly: true, Expected: &ar}, runAttemptAdmissionGuard(run, r.Device.DeviceID, r.Plan.Owner.NetworkSessionID))
 	return docs, nil
 }
 

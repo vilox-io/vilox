@@ -2,6 +2,7 @@ package netplane
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 
@@ -448,7 +449,7 @@ func (n *Netplane) hostCaptureSourceRetirementGuards(ctx context.Context, s Sess
 		// Keep its hold until the source, endpoints and routes have all closed;
 		// returning the Session to manual ownership first would form a cycle.
 		var run contracts.Run
-		runRevision, err := n.DB.GetInWorkspace(ctx, "run", session.Owner.RunID, s.WorkspaceID, &run)
+		_, err := n.DB.GetInWorkspace(ctx, "run", session.Owner.RunID, s.WorkspaceID, &run)
 		if err != nil || run.RunID != session.Owner.RunID || run.WorkspaceID != s.WorkspaceID || run.NetworkSessions[r.DeviceID] != s.SessionID || !slices.Contains(run.DeviceIDs, r.DeviceID) || run.DefinitionHash != session.Owner.DefinitionHash || session.Capture.GrantedRunID != run.RunID || session.Capture.Scope.Authority.DefinitionHash != run.DefinitionHash {
 			return registry, rr, nil, errors.Join(errors.New("HOST_CAPTURE_RUN_OWNER_CHANGED"), err)
 		}
@@ -457,7 +458,7 @@ func (n *Netplane) hostCaptureSourceRetirementGuards(ctx context.Context, s Sess
 		if err != nil || hold.HoldID != device.HoldID || hold.WorkspaceID != s.WorkspaceID || hold.OwnerKind != "run" || hold.OwnerID != run.RunID || hold.DeviceID != device.DeviceID || hold.SessionID != device.SessionID || hold.Epoch != device.Epoch || (hold.State != "active" && hold.State != "needs_attention" && hold.State != "offline_hold") {
 			return registry, rr, nil, errors.Join(errors.New("HOST_CAPTURE_RUN_OWNER_CHANGED"), err)
 		}
-		docs = append(docs, store.Doc{Kind: "run", ID: run.RunID, Workspace: s.WorkspaceID, Expected: &runRevision, ReadOnly: true}, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: s.WorkspaceID, Expected: &hr, ReadOnly: true})
+		docs = append(docs, hostCaptureRunRetirementGuard(run, r.DeviceID, s.SessionID), store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: s.WorkspaceID, Expected: &hr, ReadOnly: true})
 		for _, id := range run.AttemptIDs {
 			var attempt contracts.Attempt
 			ar, err := n.DB.GetInWorkspace(ctx, "attempt", id, s.WorkspaceID, &attempt)
@@ -484,6 +485,23 @@ func (n *Netplane) hostCaptureSourceRetirementGuards(ctx context.Context, s Sess
 		return registry, rr, nil, errors.New("HOST_CAPTURE_SESSION_OWNER_CHANGED")
 	}
 	return registry, rr, docs, nil
+}
+
+// A multi-device Run is one shared document. Another device finishing a cell
+// must not turn this device's source retirement into a revision conflict.
+func hostCaptureRunRetirementGuard(expected contracts.Run, deviceID, sessionID string) store.Doc {
+	return store.Doc{Kind: "run", ID: expected.RunID, Workspace: expected.WorkspaceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
+		var current contracts.Run
+		if err := contracts.DecodeJSON(raw, &current); err != nil {
+			return err
+		}
+		if current.RunID != expected.RunID || current.WorkspaceID != expected.WorkspaceID ||
+			current.DefinitionHash != expected.DefinitionHash || current.Kind != expected.Kind ||
+			current.NetworkSessions[deviceID] != sessionID || !slices.Contains(current.DeviceIDs, deviceID) {
+			return errors.New("HOST_CAPTURE_RUN_OWNER_CHANGED")
+		}
+		return nil
+	}}
 }
 
 func (n *Netplane) admitHostCaptureSourceRetirement(ctx context.Context, s Session, r hostCaptureRecord, before iossimcapture.Status) error {

@@ -145,7 +145,17 @@ func (n *Netplane) closeAttemptCapture(ctx context.Context, workspace string, en
 		if harmony.BindingID != endpoint.BindingID || harmony.RunID != endpoint.RunID {
 			return true, errors.New("HARMONY_CAPTURE_ATTEMPT_OWNER_CHANGED")
 		}
-		return true, n.HarmonyCapture.Close(ctx, workspace, harmony.CaptureID)
+		r, err := n.HarmonyCapture.attemptRecord(ctx, workspace, endpoint.BindingID, endpoint.AttemptID)
+		if err != nil {
+			return true, err
+		}
+		owner := r.Plan.Owner
+		if owner.CaptureID != harmony.CaptureID || r.RunID != endpoint.RunID || r.EndpointID != endpoint.EndpointID ||
+			owner.NetworkSessionID != endpoint.SessionID || owner.DeviceID != endpoint.DeviceID || owner.RouteID != endpoint.RouteID {
+			return true, errors.New("HARMONY_CAPTURE_ATTEMPT_OWNER_CHANGED")
+		}
+		ctx = context.WithValue(ctx, harmonyAttemptCaptureCleanupKey{}, owner)
+		return true, n.HarmonyCapture.Close(ctx, workspace, owner.CaptureID)
 	}
 	if !errors.Is(harmonyErr, store.ErrNotFound) {
 		return true, harmonyErr

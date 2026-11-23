@@ -245,7 +245,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "52483d7352664f91584e2d78a95a4a5620654bb8ee1124101464892fb4b02b81",
+    "sourceHash": "48751e5dd0634b6b208898dab57f6f8385b10c4c61c2d55e8b031b11c7c6178a",
     "files": [
       {
         "path": "device/ios/AgentApp/Agent.entitlements",
@@ -253,7 +253,7 @@
       },
       {
         "path": "device/ios/AgentApp/AgentControlMailbox.swift",
-        "sha256": "7f17a6cbefecab99c7f87f79266750f0e02fa540e63659cf3d10b6d792cb624c"
+        "sha256": "b3084f257faa4fe44c67c4f4e2b138d91fd66cfe318a931ebb2ac94a11a7691a"
       },
       {
         "path": "device/ios/AgentApp/Info.plist",
@@ -313,7 +313,7 @@
       },
       {
         "path": "device/ios/Runner/NativeEvents.h",
-        "sha256": "5727b76c33951fe42140305aade7c1bfa19133b6989436e1ff697d00e5fb6c1d"
+        "sha256": "767a1a78ef812ce2ba7b6540cb0159ba790c1f9e3476994a7d57d3a604cee667"
       },
       {
         "path": "device/ios/Runner/NativeEvents.m",
@@ -321,7 +321,7 @@
       },
       {
         "path": "device/ios/Runner/NativeExecutor.swift",
-        "sha256": "3bf1c081663474d8adf92a50e52a3849e8020f940ae379611df1cf45e1bb1d9d"
+        "sha256": "0cb9e12cd3cc31e332ab0c8d700f211e0b517be8fdfa9723f960759c8c84ea1f"
       },
       {
         "path": "device/ios/Runner/NativeReadError.swift",
@@ -341,7 +341,7 @@
       },
       {
         "path": "device/ios/Shared/CaptureJournal.swift",
-        "sha256": "57182db84d6adcfa820e31758c99b14f85e166499776a67c10ceb5a4af939a6a"
+        "sha256": "b8d7b0399eedeceeb9a6bb2d7343aa4709ff043921484ce88160736ac15ba6bb"
       },
       {
         "path": "device/ios/Shared/Generated.swift",

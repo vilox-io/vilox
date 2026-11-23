@@ -116,6 +116,20 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 			return nil, err
 		}
 		return sessions, nil
+	case "network.testSessions":
+		return s.networkTestSessions(ctx, ws, x)
+	case "network.testSession.start":
+		params, err := decodeParams[networkTestSessionStartParams](x)
+		if err != nil {
+			return nil, err
+		}
+		return s.startNetworkTestSession(ctx, p, ws, r.RequestID, params)
+	case "network.testSession.stop":
+		params, err := decodeParams[networkTestSessionStopParams](x)
+		if err != nil {
+			return nil, err
+		}
+		return s.stopNetworkTestSession(ctx, p, ws, params)
 	case "network.flows":
 		return s.Net.FlowPage(ctx, ws, str(x, "sessionId"), str(x, "bindingId"), str(x, "cursor"), networkPageLimit(x))
 	case "network.decodeProto":

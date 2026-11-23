@@ -24,7 +24,7 @@ func (s *nativeScope) readAppContext(ctx context.Context) (string, error) {
 	if provider == nil {
 		return "", errors.New("PROVIDER_UNAVAILABLE")
 	}
-	app, err := readOwnedNative(ctx, s.authority, s.workspace, s.hold, s.device, "app-context", func(ctx context.Context, d contracts.Device) (string, error) {
+	app, err := readOwnedNative(ctx, s.authority, s.workspace, s.hold, s.device, s.attempt, "app-context", func(ctx context.Context, d contracts.Device) (string, error) {
 		return provider.AppContext(ctx, d)
 	})
 	if err != nil {

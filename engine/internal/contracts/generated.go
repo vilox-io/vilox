@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "9ab06f72d9cfaff48a8cf188f80ef33fd8fb6bbb6e22280ce9dcfd6064a51850"
+const SchemaHash = "cb7a00f8898eb14789ad110bfcfadb8734e0abecae12e7b4ed26e73859faa677"
 const NativeSchemaHash = "248fce7fd178be25dcf531722a2f81e7cbca6506bc05c2b9ace45c1379aa34a7"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -3904,6 +3904,26 @@ type NetworkStreamPage struct {
 	Lifecycle     string               `json:"lifecycle"`
 	Truncated     bool                 `json:"truncated"`
 }
+type NetworkTestCapabilityState struct {
+	State string `json:"state"`
+	Code  string `json:"code,omitempty,omitzero"`
+}
+type NetworkTestSession struct {
+	SessionRef string                     `json:"sessionRef"`
+	Revision   string                     `json:"revision"`
+	DeviceID   string                     `json:"deviceId"`
+	Device     NetworkTestCapabilityState `json:"device"`
+	Network    NetworkTestCapabilityState `json:"network"`
+	Mock       NetworkTestCapabilityState `json:"mock"`
+}
+type NetworkTestSessionClosure struct {
+	SessionRef   string `json:"sessionRef"`
+	Revision     string `json:"revision"`
+	DeviceID     string `json:"deviceId"`
+	State        string `json:"state"`
+	CaptureState string `json:"captureState,omitempty,omitzero"`
+	Closed       bool   `json:"closed"`
+}
 type Obligation struct {
 	ObligationID   string `json:"obligationId"`
 	Required       bool   `json:"required"`
@@ -4871,6 +4891,9 @@ var Methods = map[string]MethodInfo{
 	"report.export":                      {"view", true, false, "required", "trace export", "vilox_trace", "view", "report.export through the authoritative Vilox Engine.", "rpc", false},
 	"report.brief":                       {"view", true, false, "required", "trace brief", "vilox_trace", "view", "report.brief through the authoritative Vilox Engine.", "rpc", false},
 	"evidence.read":                      {"view", false, false, "required", "", "vilox_trace", "view", "evidence.read through the authoritative Vilox Engine.", "rpc", false},
+	"network.testSessions":               {"view", false, false, "required", "net test-sessions", "vilox_net_capture", "view", "Project this workspace's active NetworkSessions as NetworkTestSession with independent device/network/mock readiness and opaque sessionRef/revision. This includes manual sessions and alive Run-owned sessions while their Session is paused between attempts. definitionHash and appId are optional read-only validation context; for Run-owned Sessions an omitted definitionHash uses that Session's frozen Run owner definition, while manual Sessions remain not_ready. Run admission still resolves its own Session from the frozen network intent.", "rpc", false},
+	"network.testSession.start":          {"network.manual", true, true, "required", "net test-session start", "", "", "Human-only facade over network.open(automatic) -> network.prepare -> exact scope comparison -> network.authorize -> network.verify for one explicit device, frozen definition and capture scope. authority must be kind definition with the same definitionHash. A failure before authorization closes the Session created by this call. Device-side consent (Android VPN, Harmony permission) is not an error: the Session is returned with network not_ready and stays open. Returns the same projection as network.testSessions; the Mock state is not_required because start pins no Mock.", "caller", false},
+	"network.testSession.stop":           {"network.manual", true, true, "required", "net test-session stop", "", "", "Formally close one manual NetworkTestSession through the existing network.close lifecycle. expectedRevision must equal the current revision unless the Session is already ended, in which case the same final facts are returned. Run-owned Sessions are rejected with SESSION_BORROWED.", "caller", false},
 	"network.status":                     {"view", false, false, "required", "net capture status", "vilox_net_capture", "view", "network.status through the authoritative Vilox Engine.", "rpc", false},
 	"network.flows":                      {"view", false, false, "required", "net capture flows", "vilox_net_capture", "view", "network.flows through the authoritative Vilox Engine.", "rpc", false},
 	"network.open":                       {"network.manual", true, false, "required", "net capture start", "vilox_net_capture", "network", "Open one independent capture/Mock listener. With automatic:true, resolve the selected prepared device topology and addresses without manual IP entry; no system proxy or capture scope is changed by opening the listener. Explicit address mode also supports computer clients.", "rpc", false},
@@ -5010,4 +5033,4 @@ var Methods = map[string]MethodInfo{
 	"device.connection.switchWireless":   {"control.manual", true, true, "required", "devices connection switch-wireless", "", "", "Switch an already prepared Android or Harmony native execution session to an explicitly supplied network carrier while preserving its native identity, ownership, closure obligations and unknown-input fence. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "658f72db09fdb437c96bd7ae9cb54195e8ae038b73e18e6513e1d1332926d2ce", "ios": "52483d7352664f91584e2d78a95a4a5620654bb8ee1124101464892fb4b02b81", "harmony": "ab98c795a26399755279dea2e866199574a7270d5bc315c747e11d0f2d41f96d"}
+var NativeSourceHashes = map[string]string{"android": "658f72db09fdb437c96bd7ae9cb54195e8ae038b73e18e6513e1d1332926d2ce", "ios": "48751e5dd0634b6b208898dab57f6f8385b10c4c61c2d55e8b031b11c7c6178a", "harmony": "ab98c795a26399755279dea2e866199574a7270d5bc315c747e11d0f2d41f96d"}

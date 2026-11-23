@@ -194,6 +194,7 @@ func (record *flowCapture) serveTransparentConnect(w http.ResponseWriter) bool {
 	}
 	child.connectChannel = &transparentConnectChannel{conn: upstream, destination: upstream.RemoteAddr().String(), host: record.request.URL.Hostname(), owner: retiring.connectLive}
 	t.c.registerLiveInputOwner(child)
+	t.signalWireChanged()
 	child.transport.MaxConnsPerHost = 1
 	source := net.Conn(&transparentSourceConn{Conn: input, owner: child})
 	terminal := "transparent_connect_protocol_read_failed"

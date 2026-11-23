@@ -24,7 +24,10 @@ import (
 )
 
 const editorLayoutLimit = 8 << 20
-const editorDevicePort = 37193
+const (
+	editorDevicePortFirst = 41000
+	editorDevicePortLast  = 50999
+)
 
 type harmonyBootstrap struct {
 	providers.NativeBootstrap
@@ -76,7 +79,7 @@ func editorJobsDir(p *Provider, r contracts.PreparationRecord) string {
 func (p *Provider) editorRoute(r contracts.PreparationRecord) (devicehostroute.Binding, error) {
 	host := providers.BindingInt(r, "harmonyEditorHostPort")
 	remote := providers.BindingInt(r, "harmonyEditorDevicePort")
-	if !uiTestPreparationID.MatchString(r.PreparationID) || host < 1024 || host > 65535 || remote != editorDevicePort ||
+	if !uiTestPreparationID.MatchString(r.PreparationID) || host < 1024 || host > 65535 || remote < editorDevicePortFirst || remote > editorDevicePortLast ||
 		!uiTestHash.MatchString(providers.BindingString(r, "harmonyEditorSourceHash")) {
 		return devicehostroute.Binding{}, errors.New("HARMONY_EDITOR_BINDING_INVALID")
 	}
@@ -97,13 +100,20 @@ func (p *Provider) configureEditor(ctx context.Context, r contracts.PreparationR
 	if err != nil {
 		return nil, err
 	}
-	if ports[editorDevicePort] {
-		return nil, errors.New("HARMONY_EDITOR_DEVICE_PORT_OCCUPIED")
+	devicePort := 0
+	for candidate := editorDevicePortFirst; candidate <= editorDevicePortLast; candidate++ {
+		if !ports[candidate] {
+			devicePort = candidate
+			break
+		}
 	}
-	if _, err := p.PlanHostRoute(ctx, r.BaseDevice, "127.0.0.1:"+strconv.Itoa(host), editorDevicePort); err != nil {
+	if devicePort == 0 {
+		return nil, errors.New("HARMONY_EDITOR_DEVICE_PORT_EXHAUSTED")
+	}
+	if _, err := p.PlanHostRoute(ctx, r.BaseDevice, "127.0.0.1:"+strconv.Itoa(host), int64(devicePort)); err != nil {
 		return nil, err
 	}
-	value := harmonyBootstrap{NativeBootstrap: bootstrap, EditorPort: editorDevicePort, EditorSourceHash: contracts.NativeSourceHashes["harmony"]}
+	value := harmonyBootstrap{NativeBootstrap: bootstrap, EditorPort: devicePort, EditorSourceHash: contracts.NativeSourceHashes["harmony"]}
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return nil, err
@@ -115,7 +125,7 @@ func (p *Provider) configureEditor(ctx context.Context, r contracts.PreparationR
 	if err := os.WriteFile(filepath.Join(dir, "connection.json"), raw, 0600); err != nil {
 		return nil, err
 	}
-	return map[string]any{"harmonyEditorHostPort": host, "harmonyEditorDevicePort": editorDevicePort, "harmonyEditorSourceHash": value.EditorSourceHash}, nil
+	return map[string]any{"harmonyEditorHostPort": host, "harmonyEditorDevicePort": devicePort, "harmonyEditorSourceHash": value.EditorSourceHash}, nil
 }
 func (p *Provider) startEditorService(r contracts.PreparationRecord) error {
 	if providers.BindingString(r, "harmonyEditorSourceHash") != contracts.NativeSourceHashes["harmony"] {

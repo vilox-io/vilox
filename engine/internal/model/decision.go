@@ -12,6 +12,8 @@ import (
 	"dev.vilox/engine/internal/executiontrace"
 )
 
+const decisionTimeout = 60 * time.Second
+
 // Decision questions select from an authored finite domain. They never carry
 // generated native commands or executable code.
 type Choice struct {
@@ -91,8 +93,20 @@ func (g *Gateway) Decide(ctx context.Context, workspace, owner string, c Config,
 	}
 	started := session.beginCall()
 	defer func() { session.recordDuration(time.Since(started)) }()
-	data, err := g.postJSON(ctx, c, body, 16<<20)
+	if err := g.Store.Append(ctx, workspace, "model.decision_started", owner, map[string]any{
+		"observationId": input.ObservationID,
+		"provider":      c.Protocol,
+		"model":         c.Model,
+	}); err != nil {
+		return DecisionResult{}, err
+	}
+	decisionContext, cancel := context.WithTimeout(ctx, decisionTimeout)
+	defer cancel()
+	data, err := g.postJSON(decisionContext, c, body, 16<<20)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			return DecisionResult{}, errors.New("MODEL_DECISION_TIMEOUT")
+		}
 		return DecisionResult{}, err
 	}
 	var result DecisionResult

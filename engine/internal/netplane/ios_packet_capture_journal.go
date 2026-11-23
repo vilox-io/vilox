@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
@@ -142,6 +143,16 @@ func (s *IOSPacketCaptureService) retireCapture(ctx context.Context, workspace, 
 		}
 	}
 	admissionUnlock()
+	if r.SourceRetirement != nil && !iosPacketSourceRetirementComplete(r) {
+		var handled bool
+		r, handled, err = s.resumeReleasedSourceRetirement(ctx, r)
+		if err != nil {
+			return fmt.Errorf("%w: resume capture=%s session=%s request=%s", err, r.Plan.Owner.CaptureID, r.Plan.Owner.NetworkSessionID, r.SourceRetirement.RequestID)
+		}
+		if handled && !iosPacketSourceRetirementComplete(r) {
+			return errors.New("IOS_PACKET_SOURCE_RETIREMENT_UNCONFIRMED")
+		}
+	}
 	settle := func(bound context.Context) error {
 		var settleErr error
 		r, settleErr = s.settleNativeCapture(bound, r)
@@ -160,7 +171,7 @@ func (s *IOSPacketCaptureService) retireCapture(ctx context.Context, workspace, 
 	err = settle(ctx)
 	hostErr := <-hostDone
 	if err != nil || hostErr != nil {
-		return errors.Join(err, hostErr)
+		return fmt.Errorf("%w: retire capture=%s session=%s", errors.Join(err, hostErr), r.Plan.Owner.CaptureID, r.Plan.Owner.NetworkSessionID)
 	}
 	return s.retireCaptureSlot(ctx, r)
 }

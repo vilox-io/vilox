@@ -741,6 +741,19 @@ func tlsClientHelloOnly(raw []byte) bool {
 	return errors.Is(probe.Handshake(), parsed)
 }
 
+func tlsClientHelloServerName(raw []byte) (string, bool) {
+	if !tlsClientHelloOnly(raw) {
+		return "", false
+	}
+	parsed := errors.New("TLS_INITIAL_CLIENT_HELLO_SERVER_NAME")
+	var serverName string
+	probe := tls.Server(&transparentHelloProbe{reader: bytes.NewReader(raw)}, &tls.Config{GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		serverName = hello.ServerName
+		return nil, parsed
+	}})
+	return serverName, errors.Is(probe.Handshake(), parsed)
+}
+
 // The immutable object and its raw gap reference commit together. A failed
 // evidence publication still records the original, unqualified capture loss.
 func (n *Netplane) publishTLSPreapplicationGap(workspace string, binding contracts.Binding, data map[string]any) error {

@@ -415,28 +415,57 @@ func (a *Authority) ResetExecution(ctx context.Context, workspace string, expect
 }
 
 func (a *Authority) publishSession(ctx context.Context, workspace string, expected contracts.Device, hello contracts.NativeHello) (contracts.Device, error) {
-	return a.publishSessionForRead(ctx, workspace, expected, hello, nil)
+	d, _, err := a.publishSessionForRead(ctx, workspace, expected, hello, "", nil)
+	return d, err
 }
 
-func (a *Authority) publishSessionForRead(ctx context.Context, workspace string, expected contracts.Device, hello contracts.NativeHello, readStopVersion *uint64) (contracts.Device, error) {
+func (a *Authority) publishSessionForRead(ctx context.Context, workspace string, expected contracts.Device, hello contracts.NativeHello, attemptID string, readStopVersion *uint64) (contracts.Device, *store.NativeSessionHandoff, error) {
 	lane := a.lane(expected.DeviceID)
 	lane.Lock()
 	defer lane.Unlock()
 	d, err := a.Device(ctx, expected.DeviceID)
 	if err != nil {
-		return d, err
+		return d, nil, err
 	}
 	if !sameRecoveryGeneration(expected, d) || !d.Fenced || providers.ValidateHello(hello, d) != nil || hello.Session.State != "idle" {
-		return d, errors.New("NATIVE_SESSION_REPLACEMENT_INVALID")
+		return d, nil, errors.New("NATIVE_SESSION_REPLACEMENT_INVALID")
 	}
 	if unresolved, err := a.sdkSessionUnresolved(ctx, workspace, d); err != nil || unresolved {
-		return d, errors.Join(errors.New("APP_SDK_UNCONFIRMED"), err)
+		return d, nil, errors.Join(errors.New("APP_SDK_UNCONFIRMED"), err)
 	}
 	// The shared connection retains its setup owner when another workspace
 	// resumes it. Validate the old binding before publishing the new session.
 	preparation, err := a.completedPreparationBinding(ctx, d)
 	if err != nil {
-		return d, err
+		return d, nil, err
+	}
+	oldSessionID := d.SessionID
+	var handoff *store.NativeSessionHandoff
+	if readStopVersion != nil && attemptID != "" {
+		var attempt contracts.Attempt
+		if _, err = a.Store.GetInWorkspace(ctx, "attempt", attemptID, workspace, &attempt); err != nil {
+			return d, nil, err
+		}
+		var closure contracts.ResourceClosure
+		if _, err = a.Store.GetInWorkspace(ctx, "closure", sessionResourceID(d.DeviceID, oldSessionID), workspace, &closure); err != nil {
+			return d, nil, err
+		}
+		if attempt.AttemptID != attemptID || attempt.RunID == "" || attempt.DeviceID != d.DeviceID ||
+			attempt.HoldID != d.HoldID || attempt.EpochAtStart != d.Epoch ||
+			attempt.SessionIDAtStart == "" || attempt.SealedAt != "" || attempt.Lifecycle != "running" ||
+			!nativeSessionClosed(closure, d.DeviceID, oldSessionID) ||
+			closure.OwnerScope != "run" || closure.OwnerID != attempt.RunID ||
+			closure.ProofRef == "" {
+			return d, nil, errors.New("NATIVE_SESSION_HANDOFF_CLOSURE_UNCONFIRMED")
+		}
+		handoff = &store.NativeSessionHandoff{
+			Contract: store.NativeSessionHandoffContract, WorkspaceID: workspace,
+			DeviceID: d.DeviceID, RunID: attempt.RunID, AttemptID: attemptID,
+			HoldID: d.HoldID, PreparationID: d.PreparationID, Epoch: d.Epoch,
+			OldSessionID: oldSessionID, NewSessionID: hello.Session.SessionID,
+			OldClosureID: closure.ResourceID, OldClosureProof: closure.ProofRef,
+			OldClosureOwner: closure.OwnerScope, OldClosureOwnerID: closure.OwnerID, CreatedAt: store.Now(),
+		}
 	}
 	d.SessionID, d.NativeSequence, d.ActiveInputID, d.Fenced = hello.Session.SessionID, 0, "", false
 	if readStopVersion != nil {
@@ -451,10 +480,16 @@ func (a *Authority) publishSessionForRead(ctx context.Context, workspace string,
 	if d.HoldID != "" {
 		hold, err := a.Hold(ctx, d.HoldID, workspace)
 		if err != nil {
-			return d, err
+			return d, nil, err
 		}
 		hold.SessionID = d.SessionID
 		docs = append(docs, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: workspace, Value: hold})
+	}
+	if handoff != nil {
+		docs = append(docs, store.Doc{
+			Kind: "native_session_handoff_intent", ID: store.NativeSessionHandoffIntentID(d.DeviceID, attemptID),
+			Workspace: workspace, Value: *handoff, CreateOnly: true,
+		})
 	}
 	err = a.Store.BatchEvents(ctx, docs, "device.session_opened", d.DeviceID, map[string]any{"sessionId": d.SessionID}, []string{workspace, preparation.WorkspaceID})
 	if err == nil && readStopVersion != nil {
@@ -462,7 +497,10 @@ func (a *Authority) publishSessionForRead(ctx context.Context, workspace string,
 			opening.to = d.SessionID
 		}
 	}
-	return d, err
+	if err != nil {
+		return d, nil, err
+	}
+	return d, handoff, nil
 }
 
 func (a *Authority) retireExecutorSource(ctx context.Context, workspace string, expected contracts.Device) (contracts.Device, error) {

@@ -3,10 +3,18 @@ package store
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
@@ -32,19 +40,69 @@ type OfflineIOSAgentResetAnchor struct {
 	CreatedAt   string `json:"createdAt"`
 }
 
+// OfflineIOSAgentRemovalReceipt pins an official CoreDevice uninstall result.
+// This is used only when the old Agent source prevents its own management hold
+// from admitting the removal that would otherwise prove the reset safe.
+type OfflineIOSAgentRemovalReceipt struct {
+	AppID         string `json:"appId"`
+	Path          string `json:"path"`
+	SHA256        string `json:"sha256"`
+	CommandType   string `json:"commandType"`
+	CoreDeviceID  string `json:"coreDeviceId"`
+	DeviceUDID    string `json:"deviceUdid"`
+	SchemaVersion int64  `json:"schemaVersion"`
+}
+
+// OfflineIOSPacketTunnelExitProof is generated from an official CoreDevice
+// process inventory after both Agent bundles are absent. The raw-output hash
+// pins the exact observation; AbsenceSHA256 pins the semantic fact used when
+// the reviewed plan is rechecked.
+type OfflineIOSPacketTunnelExitProof struct {
+	CommandType         string `json:"commandType"`
+	DeviceUDID          string `json:"deviceUdid"`
+	CoreDeviceID        string `json:"coreDeviceId"`
+	SchemaVersion       int64  `json:"schemaVersion"`
+	ProcessOutputBase64 string `json:"processOutputBase64"`
+	ProcessOutputSHA256 string `json:"processOutputSha256"`
+	AbsenceSHA256       string `json:"absenceSha256"`
+	ExtensionExited     bool   `json:"extensionExited"`
+	ObservedAt          string `json:"observedAt"`
+}
+
+// OfflineIOSPacketTunnelAbsenceSHA256 pins the semantic fact established by an
+// official process inventory. The raw output hash separately pins the complete
+// observation used to produce it.
+func OfflineIOSPacketTunnelAbsenceSHA256(commandType, deviceUDID, coreDeviceID string, extensionExited bool) string {
+	raw, _ := json.Marshal(struct {
+		CommandType     string `json:"commandType"`
+		DeviceUDID      string `json:"deviceUdid"`
+		CoreDeviceID    string `json:"coreDeviceId"`
+		ExtensionExited bool   `json:"extensionExited"`
+	}{
+		CommandType: commandType, DeviceUDID: deviceUDID,
+		CoreDeviceID: coreDeviceID, ExtensionExited: extensionExited,
+	})
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
 // This plan revokes admission only. It contains no capture body, device output,
 // source-close claim, or resolution of an original unknown operation.
 type OfflineIOSAgentResetPlan struct {
-	Scope                string                       `json:"scope"`
-	StateRoot            string                       `json:"stateRoot"`
-	StoreID              string                       `json:"storeId"`
-	Target               OfflineIOSAgentResetTarget   `json:"target"`
-	CaptureID            string                       `json:"captureId"`
-	ControlPreparationID string                       `json:"controlPreparationId"`
-	SourceCreatedAt      string                       `json:"sourceCreatedAt"`
-	PreservedClosureID   string                       `json:"preservedClosureId"`
-	Anchors              []OfflineIOSAgentResetAnchor `json:"anchors"`
-	UninstallReceiptIDs  []string                     `json:"uninstallReceiptIds"`
+	Scope                 string                           `json:"scope"`
+	StateRoot             string                           `json:"stateRoot"`
+	StoreID               string                           `json:"storeId"`
+	Target                OfflineIOSAgentResetTarget       `json:"target"`
+	CaptureID             string                           `json:"captureId"`
+	ControlPreparationID  string                           `json:"controlPreparationId"`
+	SourceCreatedAt       string                           `json:"sourceCreatedAt"`
+	PreservedClosureID    string                           `json:"preservedClosureId"`
+	Anchors               []OfflineIOSAgentResetAnchor     `json:"anchors"`
+	UninstallReceiptIDs   []string                         `json:"uninstallReceiptIds"`
+	RemovalReceipts       []OfflineIOSAgentRemovalReceipt  `json:"removalReceipts,omitempty"`
+	RemovalProof          string                           `json:"removalProof,omitempty"`
+	RemovalHoldID         string                           `json:"removalHoldId,omitempty"`
+	PacketTunnelExitProof *OfflineIOSPacketTunnelExitProof `json:"packetTunnelExitProof,omitempty"`
 }
 
 type offlineIOSPacketOwner struct {
@@ -102,6 +160,14 @@ func (r offlineIOSAgentResetReader) read(kind, id string, value any) (OfflineIOS
 }
 
 func PlanOfflineIOSAgentReset(ctx context.Context, root string, target OfflineIOSAgentResetTarget) (OfflineIOSAgentResetPlan, error) {
+	return PlanOfflineIOSAgentResetWithRemoval(ctx, root, target, nil, OfflineIOSPacketTunnelExitProof{})
+}
+
+// PlanOfflineIOSAgentResetWithRemoval is the explicit reset path for a stale
+// source which still owns the device. The callers must supply two exact,
+// successful CoreDevice uninstall receipts for the Agent and Runner and prove
+// both bundles absent before entering the stopped-state transaction.
+func PlanOfflineIOSAgentResetWithRemoval(ctx context.Context, root string, target OfflineIOSAgentResetTarget, receipts []OfflineIOSAgentRemovalReceipt, exitProof OfflineIOSPacketTunnelExitProof) (OfflineIOSAgentResetPlan, error) {
 	db, err := offlineDB(root, false)
 	if err != nil {
 		return OfflineIOSAgentResetPlan{}, err
@@ -112,17 +178,22 @@ func PlanOfflineIOSAgentReset(ctx context.Context, root string, target OfflineIO
 		return OfflineIOSAgentResetPlan{}, err
 	}
 	defer tx.Rollback()
-	p, err := offlineIOSAgentResetPlan(ctx, tx, root, target)
+	p, err := offlineIOSAgentResetPlan(ctx, tx, root, target, receipts, exitProof)
 	if err != nil {
 		return p, err
 	}
 	return p, tx.Commit()
 }
 
-func offlineIOSAgentResetPlan(ctx context.Context, tx *sql.Tx, root string, target OfflineIOSAgentResetTarget) (OfflineIOSAgentResetPlan, error) {
+func offlineIOSAgentResetPlan(ctx context.Context, tx *sql.Tx, root string, target OfflineIOSAgentResetTarget, removalReceipts []OfflineIOSAgentRemovalReceipt, exitProof OfflineIOSPacketTunnelExitProof) (OfflineIOSAgentResetPlan, error) {
 	p := OfflineIOSAgentResetPlan{Scope: OfflineIOSAgentResetScope, StateRoot: root, Target: target}
 	hash, err := hex.DecodeString(target.BodySHA256)
-	if target.DeviceID == "" || target.WorkspaceID == "" || target.Revision < 1 || err != nil || len(hash) != 32 || hex.EncodeToString(hash) != target.BodySHA256 || target.AgentOperationID == "" || target.RunnerOperationID == "" || target.AgentOperationID == target.RunnerOperationID {
+	removalMode := len(removalReceipts) != 0
+	operationIDsValid := target.AgentOperationID != "" && target.RunnerOperationID != "" && target.AgentOperationID != target.RunnerOperationID
+	if removalMode {
+		operationIDsValid = target.AgentOperationID == "" && target.RunnerOperationID == ""
+	}
+	if target.DeviceID == "" || target.WorkspaceID == "" || target.Revision < 1 || err != nil || len(hash) != 32 || hex.EncodeToString(hash) != target.BodySHA256 || !operationIDsValid {
 		return p, errors.New("OFFLINE_IOS_AGENT_RESET_TARGET_INVALID")
 	}
 	r := offlineIOSAgentResetReader{ctx, tx, &p}
@@ -140,8 +211,49 @@ func offlineIOSAgentResetPlan(ctx context.Context, tx *sql.Tx, root string, targ
 	if _, err = r.read("device", target.DeviceID, &device); err != nil {
 		return p, err
 	}
-	if device.DeviceID != target.DeviceID || device.Platform != "ios" || device.Kind != "physical" || device.PlatformIdentityRef == "" || device.ActiveInputID != "" || device.HoldID != "" {
+	if device.DeviceID != target.DeviceID || device.Platform != "ios" || device.Kind != "physical" || device.PlatformIdentityRef == "" || device.ActiveInputID != "" || !removalMode && device.HoldID != "" {
 		return p, errors.New("OFFLINE_IOS_AGENT_RESET_DEVICE_UNCONFIRMED")
+	}
+	var owningRun contracts.Run
+	var owningHold contracts.Hold
+	if removalMode {
+		validated, validateErr := validateOfflineIOSAgentRemovalReceipts(device, removalReceipts)
+		if validateErr != nil {
+			return p, validateErr
+		}
+		if validateErr = validateOfflineIOSPacketTunnelExitProof(device, validated, exitProof); validateErr != nil {
+			return p, validateErr
+		}
+		p.RemovalReceipts = validated
+		p.PacketTunnelExitProof = &exitProof
+		if device.HoldID == "" {
+			return p, errors.New("OFFLINE_IOS_AGENT_REMOVAL_HOLD_REQUIRED")
+		}
+		holdAnchor, holdErr := r.read("hold", device.HoldID, &owningHold)
+		if holdErr != nil {
+			return p, holdErr
+		}
+		if holdAnchor.WorkspaceID != target.WorkspaceID || owningHold.HoldID != device.HoldID || owningHold.DeviceID != device.DeviceID || owningHold.WorkspaceID != target.WorkspaceID || owningHold.OwnerKind != "run" || owningHold.OwnerID == "" || device.SessionID == "" || device.Epoch == "" || owningHold.Epoch != device.Epoch || owningHold.SessionID != device.SessionID || (owningHold.State != "active" && owningHold.State != "needs_attention") {
+			return p, errors.New("OFFLINE_IOS_AGENT_REMOVAL_HOLD_CHANGED")
+		}
+		p.RemovalHoldID = owningHold.HoldID
+		var holdClosure contracts.ResourceClosure
+		closureAnchor, closureErr := r.read("closure", device.HoldID, &holdClosure)
+		if closureErr != nil {
+			return p, closureErr
+		}
+		if closureAnchor.WorkspaceID != target.WorkspaceID || holdClosure.ResourceID != device.HoldID || holdClosure.Kind != "device_hold" || holdClosure.OwnerScope != "run" || holdClosure.OwnerID != owningHold.OwnerID || holdClosure.DeviceID != device.DeviceID || holdClosure.Status == "closed" {
+			return p, errors.New("OFFLINE_IOS_AGENT_REMOVAL_HOLD_CLOSURE_CHANGED")
+		}
+		proofInput, _ := json.Marshal(validated)
+		proofHash := sha256.Sum256(proofInput)
+		p.RemovalProof = "ios-agent-removal-receipts:" + hex.EncodeToString(proofHash[:])
+		owningRun, err = r.terminalRun(device, owningHold)
+		if err != nil {
+			return p, err
+		}
+	} else if exitProof != (OfflineIOSPacketTunnelExitProof{}) {
+		return p, errors.New("OFFLINE_IOS_PACKET_TUNNEL_EXIT_PROOF_UNEXPECTED")
 	}
 	var owner offlineIOSPacketOwner
 	anchor, err := r.read("ios_packet_capture_owner", target.DeviceID, &owner)
@@ -183,6 +295,14 @@ func offlineIOSAgentResetPlan(ctx context.Context, tx *sql.Tx, root string, targ
 	if closure.Metadata["sessionId"] != control.SessionID {
 		return p, errors.New("OFFLINE_IOS_AGENT_RESET_CONTROL_CAPTURE_MISMATCH")
 	}
+	if removalMode {
+		if closure.OwnerScope != "network_session" || closure.OwnerID != control.SessionID {
+			return p, errors.New("OFFLINE_IOS_AGENT_RESET_CAPTURE_OWNER_CHANGED")
+		}
+		if err = r.networkProducersRetired(device, owningHold, owningRun, control.SessionID); err != nil {
+			return p, err
+		}
+	}
 	var preparation contracts.PreparationRecord
 	anchor, err = r.read("preparation", control.PreparationID, &preparation)
 	if err != nil {
@@ -194,12 +314,335 @@ func offlineIOSAgentResetPlan(ctx context.Context, tx *sql.Tx, root string, targ
 		return p, errors.New("OFFLINE_IOS_AGENT_RESET_CONTROL_PREPARATION_CHANGED")
 	}
 	p.ControlPreparationID = control.PreparationID
-	for _, removal := range []struct{ operation, app string }{{target.AgentOperationID, "dev.vilox.agent"}, {target.RunnerOperationID, "dev.vilox.automation.xctrunner"}} {
-		if err = r.removal(device, born, removal.operation, removal.app); err != nil {
-			return p, err
+	if !removalMode {
+		for _, removal := range []struct{ operation, app string }{{target.AgentOperationID, "dev.vilox.agent"}, {target.RunnerOperationID, "dev.vilox.automation.xctrunner"}} {
+			if err = r.removal(device, born, removal.operation, removal.app); err != nil {
+				return p, err
+			}
 		}
 	}
 	return p, nil
+}
+
+func validateOfflineIOSAgentRemovalReceipts(device contracts.Device, receipts []OfflineIOSAgentRemovalReceipt) ([]OfflineIOSAgentRemovalReceipt, error) {
+	if len(receipts) != 2 {
+		return nil, errors.New("OFFLINE_IOS_AGENT_REMOVAL_RECEIPTS_REQUIRED")
+	}
+	udid := strings.TrimPrefix(device.PlatformIdentityRef, "ios:")
+	if udid == device.PlatformIdentityRef || udid == "" {
+		return nil, errors.New("OFFLINE_IOS_AGENT_REMOVAL_DEVICE_INVALID")
+	}
+	wantApps := []string{"dev.vilox.agent", "dev.vilox.automation.xctrunner"}
+	seen := map[string]bool{}
+	validated := make([]OfflineIOSAgentRemovalReceipt, 0, len(receipts))
+	for _, receipt := range receipts {
+		if receipt.AppID == "" || receipt.Path == "" || !filepath.IsAbs(receipt.Path) || receipt.SHA256 == "" || receipt.SchemaVersion < 1 || receipt.DeviceUDID != udid || receipt.CommandType != "devicectl.device.uninstall.app" || !slices.Contains(wantApps, receipt.AppID) || seen[receipt.AppID] {
+			return nil, errors.New("OFFLINE_IOS_AGENT_REMOVAL_RECEIPT_INVALID")
+		}
+		raw, err := os.ReadFile(receipt.Path)
+		if err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256(raw)
+		if hex.EncodeToString(sum[:]) != receipt.SHA256 {
+			return nil, errors.New("OFFLINE_IOS_AGENT_REMOVAL_RECEIPT_CHANGED")
+		}
+		var value struct {
+			Info struct {
+				Arguments   []string `json:"arguments"`
+				CommandType string   `json:"commandType"`
+				JSONVersion int64    `json:"jsonVersion"`
+				Outcome     string   `json:"outcome"`
+			} `json:"info"`
+			Result struct {
+				DeviceIdentifier        string `json:"deviceIdentifier"`
+				UninstalledApplications []struct {
+					BundleID string `json:"bundleID"`
+				} `json:"uninstalledApplications"`
+			} `json:"result"`
+		}
+		if err = contracts.DecodeJSON(raw, &value); err != nil {
+			return nil, errors.New("OFFLINE_IOS_AGENT_REMOVAL_RECEIPT_INVALID")
+		}
+		deviceArg := -1
+		for i := range value.Info.Arguments {
+			if value.Info.Arguments[i] == "--device" || value.Info.Arguments[i] == "-d" {
+				deviceArg = i
+				break
+			}
+		}
+		if value.Info.Outcome != "success" || value.Info.CommandType != receipt.CommandType || value.Info.JSONVersion != receipt.SchemaVersion || deviceArg < 0 || deviceArg+1 >= len(value.Info.Arguments) || value.Info.Arguments[deviceArg+1] != udid || value.Result.DeviceIdentifier == "" || value.Result.DeviceIdentifier != receipt.CoreDeviceID || len(value.Result.UninstalledApplications) != 1 || value.Result.UninstalledApplications[0].BundleID != receipt.AppID {
+			return nil, errors.New("OFFLINE_IOS_AGENT_REMOVAL_RECEIPT_INVALID")
+		}
+		seen[receipt.AppID] = true
+		validated = append(validated, receipt)
+	}
+	if !seen[wantApps[0]] || !seen[wantApps[1]] {
+		return nil, errors.New("OFFLINE_IOS_AGENT_REMOVAL_RECEIPTS_REQUIRED")
+	}
+	slices.SortFunc(validated, func(a, b OfflineIOSAgentRemovalReceipt) int {
+		if a.AppID < b.AppID {
+			return -1
+		}
+		if a.AppID > b.AppID {
+			return 1
+		}
+		return 0
+	})
+	return validated, nil
+}
+
+func validateOfflineIOSPacketTunnelExitProof(device contracts.Device, receipts []OfflineIOSAgentRemovalReceipt, proof OfflineIOSPacketTunnelExitProof) error {
+	udid := strings.TrimPrefix(device.PlatformIdentityRef, "ios:")
+	schemaValid := proof.SchemaVersion >= 1
+	observedAt, observedErr := time.Parse(time.RFC3339Nano, proof.ObservedAt)
+	output, outputDecodeErr := base64.StdEncoding.DecodeString(proof.ProcessOutputBase64)
+	outputHash, outputErr := hex.DecodeString(proof.ProcessOutputSHA256)
+	computedOutputHash := sha256.Sum256(output)
+	if device.Platform != "ios" || device.Kind != "physical" || udid == "" || udid == device.PlatformIdentityRef ||
+		len(receipts) != 2 || receipts[0].DeviceUDID != udid || receipts[1].DeviceUDID != udid ||
+		receipts[0].CoreDeviceID == "" || receipts[0].CoreDeviceID != receipts[1].CoreDeviceID ||
+		proof.CommandType != "devicectl.device.info.processes" ||
+		proof.DeviceUDID != udid || proof.CoreDeviceID != receipts[0].CoreDeviceID ||
+		!schemaValid || !proof.ExtensionExited || observedErr != nil || observedAt.IsZero() ||
+		outputDecodeErr != nil || len(output) == 0 || outputErr != nil || len(outputHash) != sha256.Size ||
+		hex.EncodeToString(outputHash) != proof.ProcessOutputSHA256 ||
+		hex.EncodeToString(computedOutputHash[:]) != proof.ProcessOutputSHA256 ||
+		proof.AbsenceSHA256 != OfflineIOSPacketTunnelAbsenceSHA256(proof.CommandType, proof.DeviceUDID, proof.CoreDeviceID, proof.ExtensionExited) {
+		return errors.New("OFFLINE_IOS_PACKET_TUNNEL_EXIT_PROOF_INVALID")
+	}
+	var inventory struct {
+		Info struct {
+			Arguments   []string `json:"arguments"`
+			CommandType string   `json:"commandType"`
+			JSONVersion int64    `json:"jsonVersion"`
+			Outcome     string   `json:"outcome"`
+		} `json:"info"`
+		Result struct {
+			DeviceIdentifier string `json:"deviceIdentifier"`
+			Processes        []struct {
+				PID        int64  `json:"processIdentifier"`
+				Executable string `json:"executable"`
+			} `json:"runningProcesses"`
+		} `json:"result"`
+	}
+	if contracts.DecodeJSON(output, &inventory) != nil ||
+		inventory.Info.Outcome != "success" ||
+		inventory.Info.CommandType != proof.CommandType ||
+		inventory.Info.JSONVersion != proof.SchemaVersion ||
+		inventory.Result.DeviceIdentifier != proof.CoreDeviceID ||
+		inventory.Result.Processes == nil || len(inventory.Result.Processes) == 0 {
+		return errors.New("OFFLINE_IOS_PACKET_TUNNEL_EXIT_PROOF_INVALID")
+	}
+	deviceIndex := -1
+	for index, argument := range inventory.Info.Arguments {
+		if argument == "--device" || argument == "-d" {
+			if deviceIndex >= 0 {
+				return errors.New("OFFLINE_IOS_PACKET_TUNNEL_EXIT_PROOF_INVALID")
+			}
+			deviceIndex = index + 1
+		}
+	}
+	if deviceIndex < 1 || deviceIndex >= len(inventory.Info.Arguments) || inventory.Info.Arguments[deviceIndex] != proof.DeviceUDID {
+		return errors.New("OFFLINE_IOS_PACKET_TUNNEL_EXIT_PROOF_INVALID")
+	}
+	seen := map[int64]bool{}
+	for _, process := range inventory.Result.Processes {
+		if process.PID <= 0 || process.PID > 1<<31-1 || seen[process.PID] {
+			return errors.New("OFFLINE_IOS_PACKET_TUNNEL_EXIT_PROOF_INVALID")
+		}
+		seen[process.PID] = true
+		value, parseErr := url.Parse(process.Executable)
+		if parseErr != nil || value.Scheme != "file" || value.Host != "" || value.User != nil ||
+			value.RawQuery != "" || value.Fragment != "" || !filepath.IsAbs(value.Path) ||
+			strings.ContainsAny(value.Path, "\\\x00\r\n") || filepath.Clean(value.Path) != strings.TrimSuffix(value.Path, "/") {
+			return errors.New("OFFLINE_IOS_PACKET_TUNNEL_EXIT_PROOF_INVALID")
+		}
+		executable := filepath.ToSlash(filepath.Clean(value.Path))
+		if strings.Contains(executable, "/ViloxAgent.app/") ||
+			strings.Contains(executable, "/ViloxPacketTunnel.appex/") {
+			return errors.New("OFFLINE_IOS_PACKET_TUNNEL_EXIT_PROOF_INVALID")
+		}
+	}
+	return nil
+}
+
+func (r offlineIOSAgentResetReader) terminalRun(device contracts.Device, hold contracts.Hold) (contracts.Run, error) {
+	var run contracts.Run
+	anchor, err := r.read("run", hold.OwnerID, &run)
+	if err != nil {
+		return run, err
+	}
+	terminal := false
+	switch run.Lifecycle {
+	case "finished", "cancelled", "failed":
+		terminal = run.SealedAt != ""
+	case "host_interrupted":
+		terminal = true
+	}
+	if anchor.WorkspaceID != hold.WorkspaceID || run.RunID != hold.OwnerID || run.WorkspaceID != hold.WorkspaceID || run.DefinitionHash == "" ||
+		!terminal || !slices.Contains(run.DeviceIDs, device.DeviceID) ||
+		run.NetworkSessions[device.DeviceID] == "" {
+		return run, errors.New("OFFLINE_IOS_AGENT_RESET_RUN_NOT_TERMINAL")
+	}
+	seen := map[string]bool{}
+	for _, id := range run.AttemptIDs {
+		if id == "" || seen[id] {
+			return run, errors.New("OFFLINE_IOS_AGENT_RESET_ATTEMPT_INVENTORY_INVALID")
+		}
+		seen[id] = true
+		var attempt contracts.Attempt
+		anchor, err = r.read("attempt", id, &attempt)
+		if err != nil {
+			return run, err
+		}
+		if anchor.WorkspaceID != run.WorkspaceID || attempt.AttemptID != id || attempt.RunID != run.RunID ||
+			attempt.DefinitionHash != run.DefinitionHash ||
+			attempt.SealedAt == "" || attempt.Lifecycle == "running" || attempt.Lifecycle == "queued" ||
+			attempt.DeviceID == device.DeviceID && attempt.HoldID != hold.HoldID {
+			return run, errors.New("OFFLINE_IOS_AGENT_RESET_ATTEMPT_LIVE")
+		}
+	}
+	return run, nil
+}
+
+func (r offlineIOSAgentResetReader) networkProducersRetired(device contracts.Device, hold contracts.Hold, run contracts.Run, sessionID string) error {
+	if sessionID == "" || run.NetworkSessions[device.DeviceID] != sessionID {
+		return errors.New("OFFLINE_IOS_AGENT_RESET_NETWORK_SESSION_CHANGED")
+	}
+	var session contracts.NetworkSession
+	anchor, err := r.read("network_session", sessionID, &session)
+	if err != nil {
+		return err
+	}
+	scope := session.Capture.Scope
+	if anchor.WorkspaceID != run.WorkspaceID || session.SessionID != sessionID ||
+		session.WorkspaceID != run.WorkspaceID || session.DeviceID != device.DeviceID ||
+		session.State != "ended" || session.Capture.State != "closed" ||
+		session.Owner.Kind != "run" || session.Owner.RunID != run.RunID ||
+		session.Owner.DefinitionHash != run.DefinitionHash ||
+		scope.WorkspaceID != run.WorkspaceID || scope.SessionID != sessionID ||
+		scope.DeviceID != device.DeviceID || scope.DeviceIdentity != device.PlatformIdentityRef ||
+		scope.BootIdentity == "" || scope.BootIdentity != device.BootIdentity ||
+		scope.ConnectionGeneration == "" || scope.ConnectionGeneration != device.ConnectionGeneration ||
+		scope.Authority.Kind != "definition" || scope.Authority.DefinitionHash != run.DefinitionHash ||
+		session.BindingID == "" {
+		return errors.New("OFFLINE_IOS_AGENT_RESET_NETWORK_SESSION_LIVE")
+	}
+
+	var binding contracts.Binding
+	anchor, err = r.read("binding", session.BindingID, &binding)
+	if err != nil {
+		return err
+	}
+	if anchor.WorkspaceID != run.WorkspaceID || binding.BindingID != session.BindingID ||
+		binding.SessionID != sessionID || binding.DeviceID != device.DeviceID ||
+		binding.OwnerScope != "run" || binding.OwnerID != run.RunID ||
+		binding.AttemptID == "" || !slices.Contains(run.AttemptIDs, binding.AttemptID) ||
+		binding.State != "sealed" || binding.Ready || binding.ClosedAt == "" {
+		return errors.New("OFFLINE_IOS_AGENT_RESET_NETWORK_BINDING_ACTIVE")
+	}
+	var attempt contracts.Attempt
+	anchor, err = r.read("attempt", binding.AttemptID, &attempt)
+	if err != nil {
+		return err
+	}
+	if anchor.WorkspaceID != run.WorkspaceID || attempt.AttemptID != binding.AttemptID ||
+		attempt.RunID != run.RunID || attempt.DeviceID != device.DeviceID ||
+		attempt.HoldID != hold.HoldID || attempt.BindingID != binding.BindingID ||
+		attempt.DefinitionHash != run.DefinitionHash || attempt.SealedAt == "" ||
+		attempt.Lifecycle == "running" || attempt.Lifecycle == "queued" {
+		return errors.New("OFFLINE_IOS_AGENT_RESET_NETWORK_BINDING_ACTIVE")
+	}
+
+	bindings, err := r.ids(`SELECT id FROM docs
+ WHERE kind='binding' AND json_extract(body,'$.deviceId')=?
+ AND COALESCE(json_extract(body,'$.state'),'')!='sealed'
+ ORDER BY workspace,created,id`, device.DeviceID)
+	if err != nil {
+		return err
+	}
+	if len(bindings) != 0 {
+		return errors.New("OFFLINE_IOS_AGENT_RESET_NETWORK_BINDING_ACTIVE")
+	}
+
+	sessions, err := r.ids(`SELECT id FROM docs
+ WHERE kind='network_session' AND json_extract(body,'$.deviceId')=?
+ AND COALESCE(json_extract(body,'$.state'),'')!='ended'
+ ORDER BY workspace,created,id`, device.DeviceID)
+	if err != nil {
+		return err
+	}
+	if len(sessions) != 0 {
+		return errors.New("OFFLINE_IOS_AGENT_RESET_NETWORK_SESSION_LIVE")
+	}
+
+	endpoints, err := r.ids(`SELECT id FROM docs
+ WHERE kind='network_endpoint' AND workspace=? AND json_extract(body,'$.runId')=?
+ AND json_extract(body,'$.deviceId')=?
+ ORDER BY created,id`, run.WorkspaceID, run.RunID, device.DeviceID)
+	if err != nil {
+		return err
+	}
+	for _, id := range endpoints {
+		var endpoint contracts.NetworkAttemptEndpoint
+		anchor, err = r.read("network_endpoint", id, &endpoint)
+		if err != nil {
+			return err
+		}
+		if anchor.WorkspaceID != run.WorkspaceID || endpoint.EndpointID != id ||
+			endpoint.WorkspaceID != run.WorkspaceID || endpoint.SessionID != sessionID ||
+			endpoint.RunID != run.RunID || endpoint.DeviceID != device.DeviceID ||
+			endpoint.State != "closed" || endpoint.ClosedAt == "" ||
+			endpoint.RetirementStatus != "reclaimable" || endpoint.RetirementProofRef == "" {
+			return errors.New("OFFLINE_IOS_AGENT_RESET_NETWORK_ENDPOINT_ACTIVE")
+		}
+	}
+	unretired, err := r.ids(`SELECT id FROM docs INDEXED BY docs_endpoint_unretired
+ WHERE `+unretiredEndpoint+` AND json_extract(body,'$.deviceId')=?
+ ORDER BY id`, device.DeviceID)
+	if err != nil {
+		return err
+	}
+	if len(unretired) != 0 {
+		return errors.New("OFFLINE_IOS_AGENT_RESET_NETWORK_ENDPOINT_ACTIVE")
+	}
+
+	sources, err := r.ids(`SELECT id FROM docs
+ WHERE kind='network_binding_source' AND json_extract(body,'$.deviceId')=?
+ ORDER BY workspace,id`, device.DeviceID)
+	if err != nil {
+		return err
+	}
+	for _, id := range sources {
+		var source NetworkBindingSource
+		anchor, err = r.read("network_binding_source", id, &source)
+		if err != nil {
+			return err
+		}
+		if anchor.WorkspaceID != source.WorkspaceID || source.DeviceID != device.DeviceID ||
+			source.State != "retired" || source.RetiredAt == "" {
+			return errors.New("OFFLINE_IOS_AGENT_RESET_NETWORK_PRODUCER_LIVE")
+		}
+	}
+	return nil
+}
+
+func (r offlineIOSAgentResetReader) ids(query string, args ...any) ([]string, error) {
+	rows, err := r.tx.QueryContext(r.ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 func (r offlineIOSAgentResetReader) removal(device contracts.Device, born time.Time, id, app string) error {
@@ -279,7 +722,7 @@ func (r offlineIOSAgentResetReader) removal(device contracts.Device, born time.T
 	return nil
 }
 
-func ApplyOfflineIOSAgentReset(ctx context.Context, approved OfflineIOSAgentResetPlan) error {
+func ApplyOfflineIOSAgentReset(ctx context.Context, approved OfflineIOSAgentResetPlan, exitProof OfflineIOSPacketTunnelExitProof) error {
 	if approved.Scope != OfflineIOSAgentResetScope {
 		return errors.New("OFFLINE_IOS_AGENT_RESET_SCOPE_INVALID")
 	}
@@ -293,13 +736,11 @@ func ApplyOfflineIOSAgentReset(ctx context.Context, approved OfflineIOSAgentRese
 		return err
 	}
 	defer tx.Rollback()
-	current, err := offlineIOSAgentResetPlan(ctx, tx, approved.StateRoot, approved.Target)
+	current, err := offlineIOSAgentResetPlan(ctx, tx, approved.StateRoot, approved.Target, approved.RemovalReceipts, exitProof)
 	if err != nil {
 		return err
 	}
-	a, _ := json.Marshal(approved)
-	b, _ := json.Marshal(current)
-	if !bytes.Equal(a, b) {
+	if !OfflineIOSAgentResetPlanMatches(approved, current) {
 		return errors.New("OFFLINE_IOS_AGENT_RESET_PLAN_CHANGED")
 	}
 	var before int64
@@ -308,9 +749,7 @@ func ApplyOfflineIOSAgentReset(ctx context.Context, approved OfflineIOSAgentRese
 	}
 	changedKinds := 0
 	for _, anchor := range approved.Anchors {
-		if anchor.ID != approved.Target.DeviceID {
-			continue
-		}
+		removeAdmission := anchor.ID == approved.Target.DeviceID && (anchor.Kind == "ios_packet_capture_owner" || anchor.Kind == "ios_agent_control_owner" || anchor.Kind == "device")
 		var original []byte
 		if err = tx.QueryRowContext(ctx, "SELECT body FROM docs WHERE kind=? AND id=? AND workspace=? AND revision=?", anchor.Kind, anchor.ID, anchor.WorkspaceID, anchor.Revision).Scan(&original); err != nil {
 			return err
@@ -319,18 +758,39 @@ func ApplyOfflineIOSAgentReset(ctx context.Context, approved OfflineIOSAgentRese
 			return errors.New("OFFLINE_IOS_AGENT_RESET_OWNER_CHANGED")
 		}
 		var value any
-		switch anchor.Kind {
-		case "ios_packet_capture_owner":
+		switch {
+		case removeAdmission && anchor.Kind == "ios_packet_capture_owner":
 			value = offlineIOSPacketOwner{DeviceID: approved.Target.DeviceID}
-		case "ios_agent_control_owner":
+		case removeAdmission && anchor.Kind == "ios_agent_control_owner":
 			value = offlineIOSAgentControlOwner{}
-		case "device":
+		case removeAdmission && anchor.Kind == "device":
 			var device map[string]json.RawMessage
 			if err = json.Unmarshal(original, &device); err != nil {
 				return err
 			}
 			delete(device, "iosAgentControl")
+			if len(approved.RemovalReceipts) != 0 {
+				delete(device, "fenced")
+				delete(device, "holdId")
+				delete(device, "preparationId")
+				delete(device, "sessionId")
+				delete(device, "activeInputId")
+			}
 			value = device
+		case len(approved.RemovalReceipts) != 0 && anchor.Kind == "hold" && anchor.ID == approved.RemovalHoldID:
+			var hold contracts.Hold
+			if err = json.Unmarshal(original, &hold); err != nil {
+				return err
+			}
+			hold.State, hold.ReleaseProof = "released", approved.RemovalProof
+			value = hold
+		case len(approved.RemovalReceipts) != 0 && anchor.Kind == "closure" && anchor.ID == approved.RemovalHoldID:
+			var closure contracts.ResourceClosure
+			if err = json.Unmarshal(original, &closure); err != nil {
+				return err
+			}
+			closure.Status, closure.ProofRef, closure.Reason = "closed", approved.RemovalProof, ""
+			value = closure
 		default:
 			continue
 		}
@@ -354,11 +814,22 @@ func ApplyOfflineIOSAgentReset(ctx context.Context, approved OfflineIOSAgentRese
 	}
 	// The capture and control slots and their device binding are one admission.
 	// Source/lease history and the outcome of every original operation stay intact.
-	if changedKinds != 3 || after-before != int64(changedKinds) {
-		return errors.New("OFFLINE_IOS_AGENT_RESET_UNEXPECTED_WRITE")
+	expectedChangedKinds := 3
+	expectedSQLChanges := int64(expectedChangedKinds)
+	if len(approved.RemovalReceipts) != 0 {
+		expectedChangedKinds = 5
+		// Updating the workspace-scoped hold advances its canonical evidence
+		// reference revision in the same transaction before the closure update.
+		expectedSQLChanges = 6
+	}
+	if changedKinds != expectedChangedKinds || after-before != expectedSQLChanges {
+		return fmt.Errorf("OFFLINE_IOS_AGENT_RESET_UNEXPECTED_WRITE changed=%d expected=%d sqlite_changes=%d expected_sqlite_changes=%d", changedKinds, expectedChangedKinds, after-before, expectedSQLChanges)
 	}
 	for _, anchor := range approved.Anchors {
 		if anchor.ID == approved.Target.DeviceID && (anchor.Kind == "ios_packet_capture_owner" || anchor.Kind == "ios_agent_control_owner" || anchor.Kind == "device") {
+			continue
+		}
+		if len(approved.RemovalReceipts) != 0 && anchor.ID == approved.RemovalHoldID && (anchor.Kind == "hold" || anchor.Kind == "closure") {
 			continue
 		}
 		var raw []byte
@@ -372,4 +843,41 @@ func ApplyOfflineIOSAgentReset(ctx context.Context, approved OfflineIOSAgentRese
 		}
 	}
 	return tx.Commit()
+}
+
+// OfflineIOSAgentResetPlanMatches compares the immutable DB snapshot exactly.
+// Apple process inventories legitimately change in unrelated rows between plan
+// and apply, so a fresh proof is compared by command/device/absence identity and
+// the newly observed inventory must not predate the reviewed observation.
+func OfflineIOSAgentResetPlanMatches(approved, current OfflineIOSAgentResetPlan) bool {
+	if len(approved.RemovalReceipts) == 0 {
+		a, _ := json.Marshal(approved)
+		b, _ := json.Marshal(current)
+		return bytes.Equal(a, b)
+	}
+	if approved.PacketTunnelExitProof == nil || current.PacketTunnelExitProof == nil {
+		return false
+	}
+	aProof, bProof := *approved.PacketTunnelExitProof, *current.PacketTunnelExitProof
+	approvedAt, approvedErr := time.Parse(time.RFC3339Nano, aProof.ObservedAt)
+	currentAt, currentErr := time.Parse(time.RFC3339Nano, bProof.ObservedAt)
+	if approvedErr != nil || currentErr != nil || currentAt.Before(approvedAt) ||
+		aProof.CommandType != bProof.CommandType ||
+		aProof.DeviceUDID != bProof.DeviceUDID ||
+		aProof.CoreDeviceID != bProof.CoreDeviceID ||
+		aProof.SchemaVersion != bProof.SchemaVersion ||
+		aProof.AbsenceSHA256 != bProof.AbsenceSHA256 ||
+		!aProof.ExtensionExited || !bProof.ExtensionExited {
+		return false
+	}
+	approvedCopy, currentCopy := approved, current
+	approvedCopyProof, currentCopyProof := aProof, bProof
+	currentCopyProof.ObservedAt = approvedCopyProof.ObservedAt
+	currentCopyProof.ProcessOutputBase64 = approvedCopyProof.ProcessOutputBase64
+	currentCopyProof.ProcessOutputSHA256 = approvedCopyProof.ProcessOutputSHA256
+	approvedCopy.PacketTunnelExitProof = &approvedCopyProof
+	currentCopy.PacketTunnelExitProof = &currentCopyProof
+	a, _ := json.Marshal(approvedCopy)
+	b, _ := json.Marshal(currentCopy)
+	return bytes.Equal(a, b)
 }

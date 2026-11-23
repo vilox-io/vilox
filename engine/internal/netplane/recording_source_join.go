@@ -52,6 +52,22 @@ func (t *transparentIngress) signalWireChanged() {
 	t.mu.Unlock()
 }
 
+func recordingPlanConnectChild(owner *transparentIngress, child *transparentIngress) *transparentIngress {
+	if owner == nil || child != nil {
+		return child
+	}
+	_, httpOwner, _ := owner.liveInputOwners()
+	if httpOwner == nil {
+		return nil
+	}
+	httpOwner.mu.Lock()
+	defer httpOwner.mu.Unlock()
+	if transfer := httpOwner.connectLive; transfer != nil && transfer.parent == owner {
+		return transfer.child
+	}
+	return nil
+}
+
 // This recognizes pending ownership only for the original read's error range
 // and typed deadline-abort transaction. It does not accept that error: after
 // its join/restoration notification the full existing owner verifier must run.
@@ -110,7 +126,21 @@ func recordingReadQualification(root *transparentIngress, raw []error) (pending,
 // Join only the original source reads and qualification callbacks. A prior
 // owned Hijack/H1 interruption is not a source terminal while later original
 // reads are still delivering this fixed Native prefix.
+type recordingPlanSourceScopeAttempt func(*vpntunnel.TCPStreamFacts) (*recordingPlanSourceScope, error)
+
+func recordingPlanSourceScopeFrozenFrontier(wire *vpntunnel.TCPStreamFacts, sent inputCheckpointPrefix) error {
+	if wire.ReadBytes > sent.Bytes || wire.ReadBytes == sent.Bytes && wire.ReadSHA256 != sent.SHA256 {
+		return errors.New("TCP_INPUT_CHECKPOINT_PREFIX_MISMATCH")
+	}
+	return nil
+}
+
 func awaitRecordingSourceWire(ctx context.Context, owner *transparentIngress, sent inputCheckpointPrefix) (*vpntunnel.TCPStreamFacts, []error, bool, error) {
+	_, wire, readErrors, ending, err := awaitRecordingSourceWireScope(ctx, owner, sent, nil)
+	return wire, readErrors, ending, err
+}
+
+func awaitRecordingSourceWireScope(ctx context.Context, owner *transparentIngress, sent inputCheckpointPrefix, attempt recordingPlanSourceScopeAttempt) (*recordingPlanSourceScope, *vpntunnel.TCPStreamFacts, []error, bool, error) {
 	for {
 		owner.mu.Lock()
 		if owner.wireChanged == nil {
@@ -122,13 +152,19 @@ func awaitRecordingSourceWire(ctx context.Context, owner *transparentIngress, se
 		ending := owner.closed || owner.retirementStarted
 		owner.mu.Unlock()
 		if err := ctx.Err(); err != nil {
-			return wire, nil, false, err
+			return nil, wire, nil, false, err
 		}
-		if wire.ReadBytes > sent.Bytes || wire.ReadBytes == sent.Bytes && wire.ReadSHA256 != sent.SHA256 {
-			return wire, nil, false, errors.New("TCP_INPUT_CHECKPOINT_PREFIX_MISMATCH")
+		if err := recordingPlanSourceScopeFrozenFrontier(wire, sent); err != nil {
+			return nil, wire, nil, false, err
+		}
+		if attempt != nil {
+			scope, err := attempt(wire)
+			if err != nil || scope != nil {
+				return scope, wire, nil, false, err
+			}
 		}
 		if ending {
-			return wire, nil, true, nil
+			return nil, wire, nil, true, nil
 		}
 		ownershipErr := validateRecordingHostWireReadErrors(owner, observed)
 		pending, closing := recordingReadQualification(owner, observed.readErrors)
@@ -139,27 +175,27 @@ func awaitRecordingSourceWire(ctx context.Context, owner *transparentIngress, se
 			continue // the same original read/join notification changed state
 		}
 		if closing {
-			return wire, nil, true, nil
+			return nil, wire, nil, true, nil
 		}
 		if ownershipErr != nil && !pending {
-			return wire, nil, false, ownershipErr
+			return nil, wire, nil, false, ownershipErr
 		}
 		if wire.ReadEOF && !pending {
-			return wire, nil, true, nil
+			return nil, wire, nil, true, nil
 		}
 		if ownershipErr == nil && !pending && wire.ReadBytes == sent.Bytes {
 			// Keep the error inventory bound to the verified wire snapshot.
 			// The parser lease and commit revalidate that same cut separately.
-			return wire, observed.readErrors, false, nil
+			return nil, wire, observed.readErrors, false, nil
 		}
 		timing := recordingHostTiming(ctx)
 		timing.setWait("source_wire")
 		select {
 		case <-ctx.Done():
-			return wire, nil, false, ctx.Err()
+			return nil, wire, nil, false, ctx.Err()
 		case <-owner.retirementDone:
 			timing.setWait("")
-			return wire, nil, true, nil
+			return nil, wire, nil, true, nil
 		case <-wake:
 			timing.setWait("")
 		}
@@ -169,7 +205,7 @@ func awaitRecordingSourceWire(ctx context.Context, owner *transparentIngress, se
 // Retirement completion includes the original durable receipt publication, not
 // merely socket Close. Both the initially closed and naturally ending paths
 // consume this same held Native prefix; no Native EOF is manufactured here.
-func (n *Netplane) prepareRecordingJoinedSource(ctx context.Context, s Session, binding contracts.Binding, producer hostCaptureCheckpointReceipt, original recordingHostInputDomain, owner *transparentIngress) (recordingHostInputDomain, error) {
+func (n *Netplane) prepareRecordingJoinedSource(ctx context.Context, s Session, binding contracts.Binding, recording store.NetworkRecordingDocument, producer hostCaptureCheckpointReceipt, original recordingHostInputDomain, owner *transparentIngress) (recordingHostInputDomain, error) {
 	if owner != nil {
 		timing := recordingHostTiming(ctx)
 		timing.setWait("source_retirement")
@@ -180,7 +216,7 @@ func (n *Netplane) prepareRecordingJoinedSource(ctx context.Context, s Session, 
 			timing.setWait("")
 		}
 	}
-	domain := recordingHostInputDomain{Native: original.Native, Publications: []store.NetworkRequestPublication{}, EvidenceRefs: append([]string{}, original.Native.EvidenceRefs...)}
+	domain := recordingHostInputDomain{Native: original.Native, PlanSourceScope: original.PlanSourceScope, Publications: []store.NetworkRequestPublication{}, EvidenceRefs: append([]string{}, original.Native.EvidenceRefs...)}
 	sequence, err := n.DB.Seq(ctx)
 	if err != nil {
 		return domain, err
@@ -204,9 +240,21 @@ func (n *Netplane) prepareRecordingJoinedSource(ctx context.Context, s Session, 
 		if domain.RetiredHost == nil {
 			return domain, errors.New("NETWORK_RECORDING_LIVE_INPUT_OWNER_MISSING")
 		}
+		if domain.PlanSourceScope == nil {
+			scope, scopeErr := n.recordingPlanSourceScopeForRetiredHost(ctx, s, binding, recording, producer, domain, domain.RetiredHost)
+			if scopeErr != nil {
+				return domain, scopeErr
+			}
+			if scope != nil {
+				domain.PlanSourceScope = scope
+			}
+		}
 	}
 	if owner != nil && domain.Cut.SourceID != owner.id {
 		return domain, errors.New("NETWORK_RECORDING_RETIRED_SOURCE_OWNER_CHANGED")
+	}
+	if domain.PlanSourceScope != nil {
+		return domain, nil
 	}
 	return domain, nil
 }
@@ -219,17 +267,67 @@ func recordingSourceEnding(owner *transparentIngress) bool {
 	return ending || closing
 }
 
-func (n *Netplane) prepareRecordingCurrentSource(ctx context.Context, s Session, binding contracts.Binding, producer hostCaptureCheckpointReceipt, domain recordingHostInputDomain, owner, child *transparentIngress) (recordingHostInputDomain, *recordingHostInputLease, error) {
-	if owner == nil || recordingSourceEnding(owner) {
-		joined, err := n.prepareRecordingJoinedSource(ctx, s, binding, producer, domain, owner)
+func (n *Netplane) prepareRecordingCurrentSource(ctx context.Context, s Session, binding contracts.Binding, recording store.NetworkRecordingDocument, producer hostCaptureCheckpointReceipt, domain recordingHostInputDomain, owner, child *transparentIngress) (recordingHostInputDomain, *recordingHostInputLease, error) {
+	if owner == nil {
+		joined, err := n.prepareRecordingJoinedSource(ctx, s, binding, recording, producer, domain, owner)
 		return joined, nil, err
 	}
-	if owner.wire == nil || domain.Native.Current.ObservedOffset > math.MaxInt64 || domain.Native.Current.SendCompletedOffset > math.MaxInt64 {
+	if owner.wire == nil {
+		if recordingSourceEnding(owner) {
+			joined, err := n.prepareRecordingJoinedSource(ctx, s, binding, recording, producer, domain, owner)
+			return joined, nil, err
+		}
+		return domain, nil, errors.New("NETWORK_RECORDING_LIVE_INPUT_OWNER_MISSING")
+	}
+	if domain.Native.Current.ObservedOffset > math.MaxInt64 || domain.Native.Current.SendCompletedOffset > math.MaxInt64 {
 		return domain, nil, errors.New("NETWORK_RECORDING_LIVE_INPUT_OWNER_MISSING")
 	}
 	observed := inputCheckpointPrefix{Bytes: int64(domain.Native.Current.ObservedOffset), SHA256: domain.Native.Current.ObservedSHA256}
 	sent := inputCheckpointPrefix{Bytes: int64(domain.Native.Current.SendCompletedOffset), SHA256: domain.Native.Current.SendCompletedSHA256}
-	wire, readErrors, ending, err := awaitRecordingSourceWire(ctx, owner, sent)
+	timing := recordingHostTiming(ctx)
+	owner.mu.Lock()
+	earlyWire := owner.recordingWireObservationLocked().wire
+	owner.mu.Unlock()
+	attempt := func(wire *vpntunnel.TCPStreamFacts) (*recordingPlanSourceScope, error) {
+		if err := recordingPlanSourceScopeFrozenFrontier(wire, sent); err != nil {
+			return nil, err
+		}
+		scope, err := n.recordingPlanSourceScopeForRaw(ctx, s, binding, recording, producer, domain,
+			newOpaqueCapture(owner).identity, owner.originalDestination(), wire)
+		if err != nil || scope != nil {
+			return scope, err
+		}
+		child = recordingPlanConnectChild(owner, child)
+		return n.recordingPlanSourceScopeForLive(ctx, s, binding, recording, producer, domain, owner, child, wire)
+	}
+	scope, scopeErr := attempt(earlyWire)
+	if scopeErr != nil {
+		return domain, nil, scopeErr
+	}
+	if scope != nil {
+		domain.PlanSourceScope = scope
+		domain.Cut = inputCheckpointCut{
+			CheckpointID: producer.CheckpointID, SourceID: owner.id, Observed: observed, Sent: sent,
+			HostWire: inputCheckpointPrefix{Bytes: earlyWire.ReadBytes, SHA256: earlyWire.ReadSHA256},
+		}
+		if recordingSourceEnding(owner) {
+			joined, err := n.prepareRecordingJoinedSource(ctx, s, binding, recording, producer, domain, owner)
+			return joined, nil, err
+		}
+		if observed != sent {
+			return domain, nil, errors.New("INPUT_CHECKPOINT_SOURCE_PREFIX_MISMATCH")
+		}
+		if err := recordingPlanSourceScopeLeaseWire(scope, earlyWire, sent); err != nil {
+			return domain, nil, err
+		}
+		timing.setWait("")
+		return domain, recordingPlanSourceScopeLease(owner, domain.Cut), nil
+	}
+	if recordingSourceEnding(owner) {
+		joined, err := n.prepareRecordingJoinedSource(ctx, s, binding, recording, producer, domain, owner)
+		return joined, nil, err
+	}
+	scope, wire, readErrors, ending, err := awaitRecordingSourceWireScope(ctx, owner, sent, attempt)
 	if err != nil {
 		// Keep the domain code first: API and authored-step boundaries
 		// deliberately retain only that code, never arbitrary error text.
@@ -244,31 +342,37 @@ func (n *Netplane) prepareRecordingCurrentSource(ctx context.Context, s Session,
 		diagnosticErr := owner.event("network.recording_input_checkpoint_failed", "failed", failure.Error())
 		return domain, nil, errors.Join(failure, diagnosticErr)
 	}
+	if scope != nil {
+		domain.PlanSourceScope = scope
+		domain.Cut = inputCheckpointCut{
+			CheckpointID: producer.CheckpointID, SourceID: owner.id, Observed: observed, Sent: sent,
+			HostWire: inputCheckpointPrefix{Bytes: wire.ReadBytes, SHA256: wire.ReadSHA256},
+		}
+		if ending {
+			joined, err := n.prepareRecordingJoinedSource(ctx, s, binding, recording, producer, domain, owner)
+			return joined, nil, err
+		}
+		if observed != sent {
+			return domain, nil, errors.New("INPUT_CHECKPOINT_SOURCE_PREFIX_MISMATCH")
+		}
+		if err := recordingPlanSourceScopeLeaseWire(scope, wire, sent); err != nil {
+			return domain, nil, err
+		}
+		timing.setWait("")
+		return domain, recordingPlanSourceScopeLease(owner, domain.Cut), nil
+	}
 	if ending {
-		joined, err := n.prepareRecordingJoinedSource(ctx, s, binding, producer, domain, owner)
+		joined, err := n.prepareRecordingJoinedSource(ctx, s, binding, recording, producer, domain, owner)
 		return joined, nil, err
 	}
 	var input *recordingHostInputLease
 	domain.WireReadError = wire.ReadError
 	domain.HTTP1ReadInterruptWireErrors = int64(len(readErrors))
 	domain.Cut = inputCheckpointCut{CheckpointID: producer.CheckpointID, SourceID: owner.id, Observed: observed, Sent: sent, HostWire: inputCheckpointPrefix{Bytes: wire.ReadBytes, SHA256: wire.ReadSHA256}}
-	// A handoff can have completed since the initial inventory. Only the
-	// actual child of this already selected parent may supply its domain.
-	if child == nil {
-		_, httpOwner, _ := owner.liveInputOwners()
-		if httpOwner != nil {
-			httpOwner.mu.Lock()
-			if transfer := httpOwner.connectLive; transfer != nil && transfer.parent == owner {
-				child = transfer.child
-			}
-			httpOwner.mu.Unlock()
-		}
-	}
 	if child != nil {
 		owned, checkpointErr := prepareRecordingConnectPrefix(ctx, owner, child, &domain, readErrors)
 		input, err = &owned, checkpointErr
 	} else {
-		timing := recordingHostTiming(ctx)
 		timing.setWait("parser_checkpoint")
 		facts, lease, checkpointErr := owner.recordingInputCheckpoint(ctx, domain.Cut)
 		input = &recordingHostInputLease{owner: owner, cut: domain.Cut, lease: lease, facts: facts, wireReadErrors: readErrors}
@@ -289,7 +393,7 @@ func (n *Netplane) prepareRecordingCurrentSource(ctx context.Context, s Session,
 		if input != nil {
 			input.releaseCut()
 		}
-		joined, joinErr := n.prepareRecordingJoinedSource(ctx, s, binding, producer, domain, owner)
+		joined, joinErr := n.prepareRecordingJoinedSource(ctx, s, binding, recording, producer, domain, owner)
 		return joined, nil, joinErr
 	}
 	if err != nil {

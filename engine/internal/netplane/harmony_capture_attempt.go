@@ -10,6 +10,13 @@ import (
 	"dev.vilox/engine/internal/store"
 )
 
+type harmonyAttemptCaptureCleanupKey struct{}
+
+func (r harmonyCaptureRecord) attemptCleanup(ctx context.Context) bool {
+	owner, ok := ctx.Value(harmonyAttemptCaptureCleanupKey{}).(contracts.NativeNetworkCaptureOwner)
+	return ok && r.AttemptID != "" && r.SourceRetirement == nil && owner == r.Plan.Owner
+}
+
 func (s *HarmonyCaptureService) guards(ctx context.Context, r harmonyCaptureRecord, stopping bool) ([]store.Doc, error) {
 	var session Session
 	sr, err := s.n.DB.GetInWorkspace(ctx, "network_session", r.Plan.Owner.NetworkSessionID, r.WorkspaceID, &session)
@@ -101,11 +108,11 @@ func (s *HarmonyCaptureService) guards(ctx context.Context, r harmonyCaptureReco
 		return nil, errors.New("HARMONY_CAPTURE_ATTEMPT_SEALED")
 	}
 	var run contracts.Run
-	runRevision, err := s.n.DB.GetInWorkspace(ctx, "run", r.RunID, r.WorkspaceID, &run)
+	_, err = s.n.DB.GetInWorkspace(ctx, "run", r.RunID, r.WorkspaceID, &run)
 	if err != nil || run.WorkspaceID != r.WorkspaceID || run.DefinitionHash != session.Owner.DefinitionHash || run.Lifecycle != "running" || run.SealedAt != "" || run.CancelRequested || slices.Contains(run.CancelledDeviceIDs, r.Device.DeviceID) || !slices.Contains(run.DeviceIDs, r.Device.DeviceID) {
 		return nil, errors.New("ATTEMPT_CANCELLED")
 	}
-	docs = append(docs, store.Doc{Kind: "attempt", ID: attempt.AttemptID, Workspace: r.WorkspaceID, ReadOnly: true, Expected: &ar}, store.Doc{Kind: "run", ID: run.RunID, Workspace: r.WorkspaceID, ReadOnly: true, Expected: &runRevision})
+	docs = append(docs, store.Doc{Kind: "attempt", ID: attempt.AttemptID, Workspace: r.WorkspaceID, ReadOnly: true, Expected: &ar}, runAttemptAdmissionGuard(run, r.Device.DeviceID, r.Plan.Owner.NetworkSessionID))
 	return docs, nil
 }
 

@@ -29,7 +29,7 @@ func (a *Authority) ObserveWebContext(ctx context.Context, workspace, hold, atte
 	if _, err = s.candidateState(ctx, time.Time{}); err != nil {
 		return webview.NativeAnchor{}, nil, err
 	}
-	app, err := readOwnedNative(ctx, a, workspace, s.hold, s.device, "app-context", func(ctx context.Context, d contracts.Device) (string, error) {
+	app, err := readOwnedNative(ctx, a, workspace, s.hold, s.device, s.attempt, "app-context", func(ctx context.Context, d contracts.Device) (string, error) {
 		return a.providers[d.Platform].AppContext(ctx, d)
 	})
 	if err != nil {

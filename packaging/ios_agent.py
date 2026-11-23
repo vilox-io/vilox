@@ -420,7 +420,7 @@ def build(source, destination, *, kind='physical', derived=None, physical_signin
         signing = (['CODE_SIGNING_ALLOWED=NO', 'CODE_SIGNING_REQUIRED=NO'] if kind == 'physical'
                    else ['CODE_SIGNING_ALLOWED=YES', 'CODE_SIGNING_REQUIRED=YES', 'CODE_SIGN_IDENTITY=-',
                          'CODE_SIGN_STYLE=Manual', 'DEVELOPMENT_TEAM=', 'PROVISIONING_PROFILE_SPECIFIER='])
-        command = ['xcodebuild', '-project', str(source / 'Vilox.xcodeproj'), '-configuration', 'Debug',
+        command = ['xcodebuild', '-quiet', '-project', str(source / 'Vilox.xcodeproj'), '-configuration', 'Debug',
                    '-sdk', sdk, '-destination', 'generic/platform=' + platform, '-derivedDataPath', str(derived),
                    *signing]
         environment = dict(os.environ)
