@@ -225,7 +225,7 @@ func (s *AndroidCaptureService) Prepare(ctx context.Context, p authz.Principal, 
 	if err != nil {
 		return contracts.AndroidNetworkCapture{}, err
 	}
-	result, callErr := s.config.Adapter.NetworkCapturePrepare(ctx, r.Device, contracts.NativeNetworkCapturePrepareRequest{Platform: "android", ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, RequestID: requestID, AppIDs: apps, ProxyAddress: r.Plan.ProxyAddress, DnsAddress: dns, CaptureHostAddresses: slices.Clone(r.Plan.CaptureHostAddresses), UnderlyingNetworkHandle: underlying})
+	result, callErr := s.config.Adapter.NetworkCapturePrepare(ctx, r.Device, contracts.NativeNetworkCapturePrepareRequest{Platform: "android", ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, RequestID: requestID, AppIDs: apps, ProxyAddress: r.Plan.ProxyAddress, DnsAddress: dns, CaptureHostAddresses: captureHostAddressesField(r.Plan.CaptureHostAddresses), UnderlyingNetworkHandle: underlying})
 	return s.receive(ctx, r, 1, result, callErr)
 }
 

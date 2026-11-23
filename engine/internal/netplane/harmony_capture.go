@@ -253,7 +253,7 @@ func (s *HarmonyCaptureService) Prepare(ctx context.Context, session Session, b 
 	}
 	r.Plan.CarrierAddress = c.DeviceAddress
 	r.LastRequestID, r.LastKind, r.Pending = store.ID("capture_prepare"), "prepare", true
-	q := contracts.NativeNetworkCapturePrepareRequest{Platform: "harmony", ProtocolVersion: contracts.NativeProtocolVersion, Owner: owner, RequestID: r.LastRequestID, AppIDs: apps, ProxyAddress: r.Plan.ProxyAddress, DnsAddress: r.Plan.DNSAddress, CaptureHostAddresses: slices.Clone(r.Plan.CaptureHostAddresses), NetworkID: r.Plan.NetworkID, CarrierAddress: r.Plan.CarrierAddress, CarrierToken: r.Plan.CarrierToken}
+	q := contracts.NativeNetworkCapturePrepareRequest{Platform: "harmony", ProtocolVersion: contracts.NativeProtocolVersion, Owner: owner, RequestID: r.LastRequestID, AppIDs: apps, ProxyAddress: r.Plan.ProxyAddress, DnsAddress: r.Plan.DNSAddress, CaptureHostAddresses: captureHostAddressesField(r.Plan.CaptureHostAddresses), NetworkID: r.Plan.NetworkID, CarrierAddress: r.Plan.CarrierAddress, CarrierToken: r.Plan.CarrierToken}
 	if err = contracts.Validate("NativeNetworkCapturePrepareRequest", q); err != nil {
 		return r, err
 	}

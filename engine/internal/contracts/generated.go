@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "00c2e09b040e96672c03858492aeef8c6795e97f615aa0f9864d0a5286dc66fe"
-const NativeSchemaHash = "e458b1dabe80bb0da617ac8b5529f77a81c8b46b3b1423b2544cb473833c39cc"
+const SchemaHash = "9173b64d7ceaa34668a5f4caa464c88e142bbf16e50144e056eb465ab6aff8d8"
+const NativeSchemaHash = "2536c1346e9235c4a81fb0e54843914c89c2dd128d7da2ea59d78e47036c6f84"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -2909,7 +2909,7 @@ type NativeNetworkCapturePrepareRequest struct {
 	NetworkID               int64                     `json:"networkId,omitempty,omitzero"`
 	CarrierAddress          string                    `json:"carrierAddress,omitempty,omitzero"`
 	CarrierToken            string                    `json:"carrierToken,omitempty,omitzero"`
-	CaptureHostAddresses    []string                  `json:"captureHostAddresses,omitempty,omitzero"`
+	CaptureHostAddresses    *[]string                 `json:"captureHostAddresses,omitempty,omitzero"`
 	IosPacketTunnelPlan     *IOSPacketTunnelPlan      `json:"iosPacketTunnelPlan,omitempty,omitzero"`
 }
 type NativeNetworkCaptureResult struct {
@@ -5035,4 +5035,4 @@ var Methods = map[string]MethodInfo{
 	"device.connection.switchWireless":   {"control.manual", true, true, "required", "devices connection switch-wireless", "", "", "Switch an already prepared Android or Harmony native execution session to an explicitly supplied network carrier while preserving its native identity, ownership, closure obligations and unknown-input fence. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "290db674fd7656562501a33d1b8db79269ff10f2d9b703690a12f0381f38ffde", "ios": "7806355adc86400d8b545f67ff6d38494fccbc7881a90c5bab18f5ad9296bb01", "harmony": "857e28b59de5f262a0635be5b65a4479dc6c49258b99000de596fd6b6b8a09f5"}
+var NativeSourceHashes = map[string]string{"android": "7a1e149afb138141b36257913875ff19fd6525473260f958e3eff0df6c51ab00", "ios": "46ce847a1ee03701d1708c0c90dffe5c0a33e499c61dd538726e08a893d43c74", "harmony": "f05f4a60559f0a303b367230593f5161447b48df48fd17f821a29cd30acb84e8"}
