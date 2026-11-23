@@ -378,6 +378,12 @@ func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session
 	}
 	if scope != nil {
 		domain.PlanSourceScope = scope
+		// A source can retire on the host before the first cut and join its
+		// native callbacks before the second. Preserve the same complete host
+		// proof and publications when the terminal now proves that exact cut.
+		if host.RetiredInput != nil && attachRecordingRetiredHost(s.WorkspaceID, binding, producer, domain, *record, host) == nil {
+			return nil
+		}
 		domain.Cut = inputCheckpointCut{SourceID: host.TunnelID,
 			Observed: inputCheckpointPrefix{Bytes: domain.Native.Terminal.ClientReadBytes, SHA256: domain.Native.Terminal.ClientObservedSHA256},
 			Sent:     inputCheckpointPrefix{Bytes: domain.Native.Terminal.ClientSendCompletedBytes, SHA256: domain.Native.Terminal.ClientSendCompletedSHA256},
@@ -1053,17 +1059,13 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	return result, handled, err
 }
 
-// Keep one complete immutable prefix, but marshal only one owned domain at a
-// time. Charging worst-case JSON scratch for all retired sources together
-// competes with the page and live input leases, even though the actual bytes
-// fit comfortably. The output buffer is charged for its full capacity, and no
-// partial prefix reaches the publisher.
+// Measure and allocate one complete immutable prefix. Geometric buffer growth
+// briefly charges both allocations, even when the final encoded proof fits.
+// Marshal one domain at a time in both passes so encoder scratch stays bounded.
 func (n *Netplane) publishRecordingHostPrefix(ctx context.Context, workspace string, prefix recordingHostPrefix) (contracts.EvidenceItem, func(), error) {
 	var item contracts.EvidenceItem
 	budget := errors.New("NETWORK_RECORDING_PREFIX_MEMORY_BUDGET")
-	out := captureBuffer{pool: n.captureMemory, workspace: workspace}
-	defer out.close()
-	appendJSON := func(value any) error {
+	marshal := func(value any, emit func([]byte) error, header bool) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -1081,31 +1083,61 @@ func (n *Netplane) publishRecordingHostPrefix(ctx context.Context, workspace str
 		if err != nil {
 			return err
 		}
-		if int64(len(encoded)) > bound || !out.append(encoded) {
+		if int64(len(encoded)) > bound {
 			return budget
 		}
-		return nil
+		if header {
+			encoded = encoded[:len(encoded)-1]
+		}
+		return emit(encoded)
 	}
-	if err := appendJSON(prefix.recordingHostPrefixHeader); err != nil {
+	write := func(emit func([]byte) error) error {
+		if err := marshal(prefix.recordingHostPrefixHeader, emit, true); err != nil {
+			return err
+		}
+		if err := emit([]byte(`,"domains":[`)); err != nil {
+			return err
+		}
+		for i := range prefix.Domains {
+			if i != 0 {
+				if err := emit([]byte{','}); err != nil {
+					return err
+				}
+			}
+			if err := marshal(&prefix.Domains[i], emit, false); err != nil {
+				return err
+			}
+		}
+		return emit([]byte{']', '}'})
+	}
+	size := 0
+	if err := write(func(part []byte) error {
+		if len(part) > n.captureMemory.workspaceLimit-size {
+			return budget
+		}
+		size += len(part)
+		return nil
+	}); err != nil {
 		return item, nil, err
 	}
-	// The header is a JSON object. Its final field is the ordered domain list.
-	out.data = out.data[:out.Len()-1]
-	if !out.append([]byte(`,"domains":[`)) {
+	if !n.captureMemory.acquire(workspace, size) {
 		return item, nil, budget
 	}
-	for i := range prefix.Domains {
-		if i != 0 && !out.append([]byte{','}) {
-			return item, nil, budget
+	defer n.captureMemory.release(workspace, size)
+	raw := make([]byte, 0, size)
+	if err := write(func(part []byte) error {
+		if len(part) > size-len(raw) {
+			return errors.New("NETWORK_RECORDING_PREFIX_SIZE_CHANGED")
 		}
-		if err := appendJSON(&prefix.Domains[i]); err != nil {
-			return item, nil, err
-		}
+		raw = append(raw, part...)
+		return nil
+	}); err != nil {
+		return item, nil, err
 	}
-	if !out.append([]byte{']', '}'}) {
-		return item, nil, budget
+	if len(raw) != size {
+		return item, nil, errors.New("NETWORK_RECORDING_PREFIX_SIZE_CHANGED")
 	}
-	return n.Evidence.PutPinned(ctx, workspace, "network_recording_input_prefix", out.Bytes())
+	return n.Evidence.PutPinned(ctx, workspace, "network_recording_input_prefix", raw)
 }
 
 func (n *Netplane) publishRecordingHostRelease(ctx context.Context, workspace, bindingID, prefixID, phase string, boundary store.NetworkRecordingBoundaryReceipt, hash string, released hostCaptureCheckpointReceipt, retiredInputs map[string]store.NetworkTransportEvidenceRecord, readContinuations map[string]recordingHTTP1ReadContinuation) (store.NetworkRecordingBoundaryReceipt, bool, error) {
