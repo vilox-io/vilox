@@ -21,6 +21,7 @@ import (
 
 type iosAgentNativeTurnKey struct{}
 type iosAgentClosingKey struct{}
+type iosAgentSourceFenceKey struct{}
 
 type iosAgentOwner struct{ PreparationID, SessionID, WorkspaceID string }
 type iosAgentOperation struct {
@@ -137,7 +138,7 @@ func (a *Authority) PrepareIOSAgentControl(ctx context.Context, workspace, sessi
 	if err != nil {
 		return d, err
 	}
-	hold, temporary, err := a.claimAgentControlHold(ctx, r, principal)
+	hold, temporary, err := a.claimAgentControlHold(ctx, r, principal, false)
 	if err != nil {
 		return d, err
 	}
@@ -318,7 +319,9 @@ func (a *Authority) agentToolCall(ctx context.Context, r contracts.PreparationRe
 		if holdErr != nil {
 			return holdErr
 		}
-		if held.State != "active" || held.DeviceID != d.DeviceID || held.Epoch != d.Epoch {
+		cleanupFence := ctx.Value(iosAgentSourceFenceKey{}) == true
+		usableHold := held.State == "active" || cleanupFence && held.State == "needs_attention"
+		if !usableHold || held.DeviceID != d.DeviceID || held.Epoch != d.Epoch {
 			return errors.New("IOS_AGENT_CONTROL_REAL_HOLD_REQUIRED")
 		}
 		spec := appsource.Spec{SourceID: "app_source_" + digest.Hash([]byte(id))[:32], OperationID: id, WorkspaceID: r.WorkspaceID, PrincipalID: principal, HoldID: hold, RequestHash: hash, Deadline: deadline.UTC().Format(time.RFC3339Nano), Device: d, Request: request}
@@ -538,6 +541,11 @@ func (a *Authority) readAgentPendingVPNConsent(ctx context.Context, d contracts.
 
 func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.PreparationRecord, bootstrap contracts.IOSAgentControlBootstrap, method string, input any, returnApp string, observePending func(context.Context, contracts.Device) (bool, error)) (result contracts.IOSAgentControlResponse, resultErr error) {
 	var zero contracts.IOSAgentControlResponse
+	if method == "source-fence" {
+		// Source fencing resolves the exact run-owned Agent source after its
+		// ordinary foreground hold has become needs_attention.
+		ctx = context.WithValue(ctx, iosAgentSourceFenceKey{}, true)
+	}
 	if held, _ := ctx.Value(iosAgentNativeTurnKey{}).(string); method == "stop" && held != r.DeviceID {
 		leave, err := a.nativeTurn(ctx, r.DeviceID)
 		if err != nil {
@@ -602,7 +610,10 @@ func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.Preparatio
 			return zero, e
 		}
 	}
-	hold, temporary, err := a.claimAgentControlHold(ctx, r, bootstrap.PrincipalID)
+	// A source fence repairs the exact run-owned native source that already
+	// left its hold in needs_attention. Other Agent operations must not use an
+	// unresolved hold as a new foreground owner.
+	hold, temporary, err := a.claimAgentControlHold(ctx, r, bootstrap.PrincipalID, method == "source-fence")
 	if err != nil {
 		return zero, err
 	}
@@ -679,7 +690,10 @@ func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.Preparatio
 		if err = a.agentToolCall(ctx, r, bootstrap.PrincipalID, "deliver", providers.AppRequest{Action: "ios-agent-control", AppID: "dev.vilox.agent", IOSAgentControl: tool}); err != nil {
 			return zero, err
 		}
-		if err = a.agentToolCall(ctx, r, bootstrap.PrincipalID, "wake", providers.AppRequest{Action: "ios-agent-control", AppID: "dev.vilox.agent", IOSAgentControl: &providers.IOSAgentControlTool{Stage: "wake", ControlPreparationID: r.PreparationID, RequestID: operationID}}); err != nil {
+		// The request copy is also the durable wake marker. It lets the Agent
+		// consume this exact controller/request after activation even when the
+		// launch URL callback is lost.
+		if err = a.agentToolCall(ctx, r, bootstrap.PrincipalID, "wake", providers.AppRequest{Action: "ios-agent-control", AppID: "dev.vilox.agent", IOSAgentControl: &providers.IOSAgentControlTool{Stage: "wake", ControlPreparationID: r.PreparationID, RequestID: operationID, Source: file, SHA256: digest.Hash(bytes)}}); err != nil {
 			return zero, err
 		}
 	}
@@ -772,7 +786,7 @@ func (a *Authority) settleAgentConsentBeforeUndispatchedStop(ctx context.Context
 
 // Network operations may use only their own run/manual hold. A temporary
 // management hold is a real persisted owner, never a synthetic Spec string.
-func (a *Authority) claimAgentControlHold(ctx context.Context, r contracts.PreparationRecord, principal string) (contracts.Hold, bool, error) {
+func (a *Authority) claimAgentControlHold(ctx context.Context, r contracts.PreparationRecord, principal string, allowNeedsAttention bool) (contracts.Hold, bool, error) {
 	lane := a.lane(r.DeviceID)
 	lane.Lock()
 	defer lane.Unlock()
@@ -802,7 +816,8 @@ func (a *Authority) claimAgentControlHold(ctx context.Context, r contracts.Prepa
 		if e != nil {
 			return h, false, e
 		}
-		owns := h.DeviceID == d.DeviceID && h.WorkspaceID == r.WorkspaceID && h.Epoch == d.Epoch && h.State == "active"
+		ownsState := h.State == "active" || allowNeedsAttention && h.State == "needs_attention"
+		owns := h.DeviceID == d.DeviceID && h.WorkspaceID == r.WorkspaceID && h.Epoch == d.Epoch && ownsState
 		owns = owns && (h.OwnerKind == "run" && session.Owner.Kind == "run" && h.OwnerID == session.Owner.RunID || h.OwnerKind == "manual" && session.Owner.Kind == "manual" && h.PrincipalID == principal || h.OwnerKind == "management" && h.OwnerID == r.PreparationID)
 		if !owns {
 			return h, false, errors.New("IOS_AGENT_CONTROL_FOREGROUND_OWNER_CHANGED")

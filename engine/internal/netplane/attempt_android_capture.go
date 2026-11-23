@@ -287,14 +287,14 @@ func (s *AndroidCaptureService) attemptGuardsLocked(ctx context.Context, r andro
 		return nil, errors.New("ANDROID_CAPTURE_ATTEMPT_SEALED")
 	}
 	var run contracts.Run
-	rr, err := s.n.DB.GetInWorkspace(ctx, "run", o.RunID, c.WorkspaceID, &run)
+	_, err = s.n.DB.GetInWorkspace(ctx, "run", o.RunID, c.WorkspaceID, &run)
 	if err != nil {
 		return nil, err
 	}
 	if session.Capture.GrantedRunID != o.RunID || session.Capture.Scope.Authority.Kind != "definition" || session.Capture.Scope.Authority.DefinitionHash != o.Client.DefinitionHash || session.Capture.Grant.ScopeHash == "" || run.RunID != o.RunID || run.WorkspaceID != c.WorkspaceID || run.DefinitionHash != o.Client.DefinitionHash || run.Lifecycle != "running" || run.SealedAt != "" || !slices.Contains(run.DeviceIDs, c.Owner.DeviceID) || run.CancelRequested || slices.Contains(run.CancelledDeviceIDs, c.Owner.DeviceID) {
 		return nil, errors.New("ATTEMPT_CANCELLED")
 	}
-	docs = append(docs, store.Doc{Kind: "attempt", ID: o.AttemptID, Workspace: c.WorkspaceID, Expected: &ar, ReadOnly: true}, store.Doc{Kind: "run", ID: o.RunID, Workspace: c.WorkspaceID, Expected: &rr, ReadOnly: true})
+	docs = append(docs, store.Doc{Kind: "attempt", ID: o.AttemptID, Workspace: c.WorkspaceID, Expected: &ar, ReadOnly: true}, runAttemptAdmissionGuard(run, c.Owner.DeviceID, c.SessionID))
 	l := s.n.listeners[c.SessionID]
 	if s.n.shuttingDown || !listenerLive(l) || !sameSession(l.session, session) || session.State != "paused" || endpoint.State != "active" || binding.State != "active" || !binding.Ready || c.EngineInstance != s.config.EngineInstance {
 		return nil, errors.New("ANDROID_CAPTURE_ACTIVE_ATTEMPT_REQUIRED")

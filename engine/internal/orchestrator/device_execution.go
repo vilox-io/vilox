@@ -103,11 +103,12 @@ func (o *Orchestrator) executeRunDevice(ctx context.Context, run contracts.Run, 
 			fail("network", err)
 			return
 		}
-		network.sessionID, network.admissionError = o.Net.Borrow(deviceCtx, run.WorkspaceID, sessionID, device, run.RunID)
-		if network.admissionError != nil {
-			fail("network", network.admissionError)
+		borrowed, err := o.Net.Borrow(deviceCtx, run.WorkspaceID, sessionID, device, run.RunID)
+		if err != nil {
+			fail("network", err)
 			return
 		}
+		network.sessionID = borrowed
 	}
 	if deviceCtx.Err() != nil {
 		return

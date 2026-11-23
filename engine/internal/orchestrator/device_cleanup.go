@@ -3,9 +3,11 @@ package orchestrator
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/errs"
 	"encoding/json"
 	"errors"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -71,7 +73,7 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 		current, currentErr := o.Authority.Device(ctx, device)
 		if currentErr != nil {
 			networkErr = currentErr
-		} else if r.SealedAt != "" && (current.Platform == "android" || current.Platform == "harmony") && current.Fenced && current.Control.Status != "ready" {
+		} else if r.SealedAt != "" && (current.Platform == "android" || current.Platform == "harmony") && current.Fenced && current.Control.Status != "connected" {
 			// A failed original preparation retirement can already have closed
 			// its control transport. Finish only that owned close before asking
 			// StopOwned to consume the real closed-source proof.
@@ -188,7 +190,7 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 	if restoreErr != nil {
 		resource.Status = "unresolved"
 		resource.ProofRef = ""
-		resource.Reason = "manual network restoration requires attention: " + restoreErr.Error()
+		resource.Reason = runCleanupFailureReason("manual network restoration requires attention", restoreErr)
 	}
 	if writeErr := o.Store.Put(ctx, "closure", resource.ResourceID, r.WorkspaceID, resource); writeErr != nil {
 		return &contracts.ResourceClosure{ResourceID: r.RunID + ":restore_receipt", Kind: "manual_network_restore", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, RequiredForVerdict: true, Status: "unresolved", Reason: "manual restoration receipt could not be persisted"}
@@ -197,6 +199,22 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 		return &resource
 	}
 	return nil
+}
+
+func runCleanupFailureReason(prefix string, cause error) string {
+	if cause == nil {
+		return prefix
+	}
+	code := errs.CodeOf(cause)
+	if code == "" {
+		return prefix + ": " + cause.Error()
+	}
+	detail := strings.TrimSpace(strings.TrimPrefix(cause.Error(), code))
+	detail = strings.TrimSpace(strings.TrimPrefix(detail, ":"))
+	if detail == "" {
+		return code + ": " + prefix
+	}
+	return code + ": " + prefix + ": " + detail
 }
 
 // The sealed report is immutable. A later explicit cancel may finish only

@@ -381,7 +381,10 @@ func (s *HarmonyCaptureService) observationDevice(ctx context.Context, r harmony
 		}
 		sourceOK = matches(q.Controller) || q.RetirementController != nil && matches(*q.RetirementController)
 	}
-	if current.PreparationID == "" || current.ConnectionGeneration == "" || !capturePresenceAllowsControlProof(current) || current.Fenced && !cleanupOK && !sourceOK || current.PreparationID != r.Device.PreparationID && !sourceOK {
+	// A cancelled Attempt can finish retiring its original source behind the
+	// device fence while the original physical control carrier is still bound.
+	attemptCleanupOK := r.attemptCleanup(ctx) && current.Kind == "physical" && current.ConnectionGeneration == r.Device.ConnectionGeneration
+	if current.PreparationID == "" || current.ConnectionGeneration == "" || !capturePresenceAllowsControlProof(current) || current.Fenced && !cleanupOK && !sourceOK && !attemptCleanupOK || current.PreparationID != r.Device.PreparationID && !sourceOK {
 		return current, errors.New("HARMONY_CAPTURE_OBSERVATION_NOT_PREPARED")
 	}
 	source, _, err := s.n.captureNativeSource(ctx, r.WorkspaceID, current)
@@ -478,7 +481,14 @@ func (s *HarmonyCaptureService) mutate(ctx context.Context, r harmonyCaptureReco
 			return r, err
 		}
 	}
-	carrier, carrierErr := s.n.captureControlDevice(ctx, r.Device)
+	var carrier contracts.Device
+	var carrierErr error
+	if kind == "stop" && r.attemptCleanup(ctx) {
+		carrier, carrierErr = s.observationDevice(ctx, r)
+		guards = append(guards, store.DeviceBindingGuard(carrier))
+	} else {
+		carrier, carrierErr = s.n.captureControlDevice(ctx, r.Device)
+	}
 	if carrierErr != nil {
 		return r, carrierErr
 	}

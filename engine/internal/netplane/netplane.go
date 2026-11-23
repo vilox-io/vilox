@@ -1061,7 +1061,20 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 	if !sameSessionControl(s, expected) {
 		return Session{}, store.ErrConflict
 	}
-	retiredHarmony := !hasListener && s.State == "unresolved" && s.Owner.Kind == "run" && s.Capture.Facts.Platform == "harmony" && s.Capture.Facts.SourceTermination != nil
+	if hasListener && listenerMatches && s.State == "unresolved" && s.Owner.Kind == "run" && s.Capture.Facts.Platform == "harmony" && s.Capture.Facts.SourceTermination != nil {
+		if err := n.closeSession(ctx, workspace, s.SessionID, true); err != nil {
+			return s, err
+		}
+		n.mu.Lock()
+		_, e = n.DB.GetInWorkspace(ctx, "network_session", s.SessionID, workspace, &s)
+		hasListener = n.listeners[s.SessionID] != nil
+		listenerMatches = !hasListener || n.listeners[s.SessionID].session.SessionID == s.SessionID
+		n.mu.Unlock()
+		if e != nil {
+			return s, e
+		}
+	}
+	retiredHarmony := !hasListener && (s.State == "unresolved" || s.State == "paused") && s.Owner.Kind == "run" && s.Capture.Facts.Platform == "harmony" && s.Capture.Facts.SourceTermination != nil
 	if retiredHarmony {
 		if _, _, err := n.retiredHarmonyResumeFacts(ctx, s); err != nil {
 			return s, err

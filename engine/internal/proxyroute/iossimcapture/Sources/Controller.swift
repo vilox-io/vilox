@@ -521,7 +521,6 @@ final class Controller: NSObject, OSSystemExtensionRequestDelegate {
             let owned = (managers ?? []).filter { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == providerID }
             guard owned.count <= 1 else { self.fail(NSError(domain: "DUPLICATE_PROVIDER_CONFIGURATIONS", code: 1)) }
             if original.bootstrap {
-                do { if let manager = owned.first { let _ = try self.verifyInactive(manager) } } catch { self.fail(error) }
                 self.bootstrapRegistry(original, manager: owned.first)
                 return
             }
@@ -538,53 +537,148 @@ final class Controller: NSObject, OSSystemExtensionRequestDelegate {
     }
     private func bootstrapRegistry(_ request: CaptureRegistryRequest, manager existing: NETransparentProxyManager?) {
         requireCurrentExtension {
-            do {
-                if self.cancelBeforeActivation() { return }
-                let configuration = CaptureRegistryConfiguration(registryID: request.registry.registryID, registryEpoch: request.registry.registryEpoch,
-                    hostBoot: try captureHostBoot(), componentIdentity: buildIdentity)
-                let data = try captureEncode(configuration)
-                let manager = existing ?? NETransparentProxyManager()
-                if existing != nil { let _ = try self.verifyInactive(manager) }
-                let prior = try existing.map { try BootstrapPriorConfiguration($0) }
-                let cancellation = BootstrapCancellation(configuration: data, prior: prior)
-                self.bootstrapCancellation = cancellation
-                let proto = NETunnelProviderProtocol()
-                proto.providerBundleIdentifier = providerID
-                proto.serverAddress = "127.0.0.1"
-                let management = CaptureManagementConfiguration(ownerBundleID: "dev.vilox.studio", providerBundleID: providerID)
-                proto.providerConfiguration = ["captureManagement": try captureEncode(management), "captureRegistry": data]
-                manager.protocolConfiguration = proto
-                manager.localizedDescription = captureDescription
-                manager.isEnabled = true
-                manager.isOnDemandEnabled = false
-                manager.onDemandRules = nil
-                try self.configureJournal?.managerObserved(manager, persisted: false)
-                self.stage("saving_preferences")
-                manager.saveToPreferences { error in
-                    if let error { self.fail(error) }
-                    cancellation.saveCompleted = true
-                    self.stage("preferences_saved")
-                    self.stage("loading_preferences")
-                    NETransparentProxyManager.loadAllFromPreferences { managers, error in
-                        if let error { self.fail(error) }
-                        let owned = (managers ?? []).filter { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == providerID }
-                        guard owned.count == 1, let saved = owned.first, saved.isEnabled,
-                              (saved.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration?["captureRegistry"] as? Data == data else { self.fail(NSError(domain: "REGISTRY_PERSISTENT_READBACK_UNCONFIRMED", code: 1)) }
-                        do { let _ = try self.verifyRegistry(saved); try self.configureJournal?.managerObserved(saved, persisted: true) }
-                        catch { self.fail(error) }
-                        self.stage("transparent_type_and_scope_readback")
-                        if self.cancelBeforeActivation() { return }
-                        self.stage("connecting")
-                        self.wait(saved, for: .connected, operation: {
-                            cancellation.startAttempted = true
-                            try saved.connection.startVPNTunnel()
-                        }) {
-                            self.prepareAndDispatch(request, manager: saved)
-                        }
-                    }
-                }
-            } catch { self.fail(error) }
+            self.bootstrapRegistryWithCurrentExtension(request, manager: existing, canRecoverStale: true)
         }
+    }
+
+    // A previous local Engine lifetime can leave a connected, empty provider
+    // registration after its state root is reset. A bootstrap request has no
+    // Engine registry members yet, so an active registration cannot belong to
+    // this lifetime. Retire it only after the provider itself proves entryCount
+    // zero, then install the current bootstrap configuration. Non-empty or
+    // unreadable registries remain untouched.
+    private func bootstrapRegistryWithCurrentExtension(
+        _ request: CaptureRegistryRequest,
+        manager existing: NETransparentProxyManager?,
+        canRecoverStale: Bool
+    ) {
+        do {
+            if let manager = existing {
+                do {
+                    let _ = try verifyInactive(manager)
+                } catch let error as NSError
+                    where canRecoverStale && error.domain == "PROVIDER_STOP_AND_DISABLE_BEFORE_EXTENSION_UPDATE" {
+                    retireEmptyBootstrapRegistry(request, manager: manager) {
+                        self.bootstrapRegistryWithCurrentExtension(request, manager: manager, canRecoverStale: false)
+                    }
+                    return
+                }
+            }
+            try installBootstrapRegistry(request, existing: existing)
+        } catch { fail(error) }
+    }
+
+    private func installBootstrapRegistry(_ request: CaptureRegistryRequest, existing: NETransparentProxyManager?) throws {
+        if cancelBeforeActivation() { return }
+        let configuration = CaptureRegistryConfiguration(registryID: request.registry.registryID, registryEpoch: request.registry.registryEpoch,
+            hostBoot: try captureHostBoot(), componentIdentity: buildIdentity)
+        let data = try captureEncode(configuration)
+        let manager = existing ?? NETransparentProxyManager()
+        let prior = try existing.map { try BootstrapPriorConfiguration($0) }
+        let cancellation = BootstrapCancellation(configuration: data, prior: prior)
+        bootstrapCancellation = cancellation
+        let proto = NETunnelProviderProtocol()
+        proto.providerBundleIdentifier = providerID
+        proto.serverAddress = "127.0.0.1"
+        let management = CaptureManagementConfiguration(ownerBundleID: "dev.vilox.studio", providerBundleID: providerID)
+        proto.providerConfiguration = ["captureManagement": try captureEncode(management), "captureRegistry": data]
+        manager.protocolConfiguration = proto
+        manager.localizedDescription = captureDescription
+        manager.isEnabled = true
+        manager.isOnDemandEnabled = false
+        manager.onDemandRules = nil
+        try configureJournal?.managerObserved(manager, persisted: false)
+        stage("saving_preferences")
+        manager.saveToPreferences { error in
+            if let error { self.fail(error) }
+            cancellation.saveCompleted = true
+            self.stage("preferences_saved")
+            self.stage("loading_preferences")
+            NETransparentProxyManager.loadAllFromPreferences { managers, error in
+                if let error { self.fail(error) }
+                let owned = (managers ?? []).filter { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == providerID }
+                guard owned.count == 1, let saved = owned.first, saved.isEnabled,
+                      (saved.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration?["captureRegistry"] as? Data == data else { self.fail(NSError(domain: "REGISTRY_PERSISTENT_READBACK_UNCONFIRMED", code: 1)) }
+                do { let _ = try self.verifyRegistry(saved); try self.configureJournal?.managerObserved(saved, persisted: true) }
+                catch { self.fail(error) }
+                self.stage("transparent_type_and_scope_readback")
+                if self.cancelBeforeActivation() { return }
+                self.stage("connecting")
+                self.wait(saved, for: .connected, operation: {
+                    cancellation.startAttempted = true
+                    try saved.connection.startVPNTunnel()
+                }) {
+                    self.prepareAndDispatch(request, manager: saved)
+                }
+            }
+        }
+    }
+
+    private func retireEmptyBootstrapRegistry(
+        _ bootstrap: CaptureRegistryRequest,
+        manager: NETransparentProxyManager,
+        completion: @escaping () -> Void
+    ) {
+        do {
+            let configuration = try verifyRegistry(manager)
+            guard manager.isEnabled, manager.connection.status == .connected,
+                  let session = manager.connection as? NETunnelProviderSession else {
+                throw NSError(domain: "PROVIDER_STALE_TOOLKIT_UNCONFIRMED", code: 1)
+            }
+            let identity = CaptureRegistryIdentity(
+                registryID: configuration.registryID,
+                registryEpoch: configuration.registryEpoch,
+                providerEpoch: "",
+                registryRevision: 0)
+            let statusRequest = CaptureRegistryRequest(
+                action: "status", operationID: "", registry: identity, configuration: nil,
+                sessionID: "", captureID: "", generation: "", configurationHash: "",
+                after: 0, highWatermark: 0, journalID: "", bootstrap: false, checkpoint: nil)
+            stage("reading_stale_registry")
+            try session.sendProviderMessage(try captureEncode(statusRequest)) { response in
+                do {
+                    guard let response,
+                          let value = try JSONSerialization.jsonObject(with: response) as? [String: Any],
+                          value["buildIdentity"] as? String == buildIdentity,
+                          value["entryCount"] as? Int == 0,
+                          let registryValue = value["registry"],
+                          let current = try? JSONDecoder().decode(
+                            CaptureRegistryIdentity.self,
+                            from: JSONSerialization.data(withJSONObject: registryValue)),
+                          current.sameRegistry(identity),
+                          !current.providerEpoch.isEmpty else {
+                        throw NSError(domain: "PROVIDER_STALE_REGISTRY_NOT_EMPTY", code: 1)
+                    }
+                    let operationID = "host_capture_shutdown_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+                    let shutdown = CaptureRegistryRequest(
+                        action: "shutdown", operationID: operationID, registry: current,
+                        configuration: nil, sessionID: "", captureID: "", generation: "",
+                        configurationHash: "", after: 0, highWatermark: 0,
+                        journalID: "", bootstrap: false, checkpoint: nil)
+                    self.stage("retiring_stale_empty_registry")
+                    try session.sendProviderMessage(try captureEncode(shutdown)) { response in
+                        do {
+                            guard let response,
+                                  var result = try JSONSerialization.jsonObject(with: response) as? [String: Any],
+                                  result["buildIdentity"] as? String == buildIdentity,
+                                  result["operationID"] as? String == operationID,
+                                  result["operationAction"] as? String == "shutdown",
+                                  result["operationState"] as? String == "completed" else {
+                                throw NSError(domain: "PROVIDER_STALE_REGISTRY_SHUTDOWN_UNCONFIRMED", code: 1)
+                            }
+                            result["requestedBootstrapRegistry"] = [
+                                "registryID": bootstrap.registry.registryID,
+                                "registryEpoch": bootstrap.registry.registryEpoch,
+                            ]
+                            self.finishShutdown(shutdown, manager: manager, result: result) { _ in
+                                self.stage("stale_registry_retired")
+                                completion()
+                            }
+                        } catch { self.fail(error) }
+                    }
+                } catch { self.fail(error) }
+            }
+        } catch { fail(error) }
     }
     private func prepareAndDispatch(_ request: CaptureRegistryRequest, manager: NETransparentProxyManager) {
         do {
@@ -636,12 +730,19 @@ final class Controller: NSObject, OSSystemExtensionRequestDelegate {
                       result["operationAction"] as? String == request.action, result["operationState"] as? String == "completed" else {
                     self.fail(NSError(domain: "REGISTRY_OPERATION_TERMINAL_UNCONFIRMED", code: 1))
                 }
-                if request.action == "shutdown" { self.finishShutdown(request, manager: manager, result: result) }
+                if request.action == "shutdown" {
+                    self.finishShutdown(request, manager: manager, result: result) { self.completed($0) }
+                }
                 else { self.completed(result) }
             }
         } catch { fail(error) }
     }
-    private func finishShutdown(_ request: CaptureRegistryRequest, manager: NETransparentProxyManager, result: [String: Any]) {
+    private func finishShutdown(
+        _ request: CaptureRegistryRequest,
+        manager: NETransparentProxyManager,
+        result: [String: Any],
+        completion: @escaping ([String: Any]) -> Void
+    ) {
         guard result["shutdownReady"] as? Bool == true, result["entryCount"] as? Int == 0 else { fail(NSError(domain: "REGISTRY_ENTRIES_STILL_OWNED", code: 1)) }
         stage("disconnecting")
         wait(manager, for: .disconnected, operation: { manager.connection.stopVPNTunnel() }) {
@@ -674,7 +775,7 @@ final class Controller: NSObject, OSSystemExtensionRequestDelegate {
                         var final = result.merging(try self.configurationStatus(saved), uniquingKeysWith: { _, new in new })
                         final["shutdownReady"] = false
                         final.removeValue(forKey: "provider")
-                        self.completed(final)
+                        completion(final)
                     } catch { self.fail(error) }
                 }
             }

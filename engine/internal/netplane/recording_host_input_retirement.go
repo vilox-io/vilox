@@ -1,6 +1,7 @@
 package netplane
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -102,12 +103,18 @@ func confirmRecordingHTTP1ReadContinuation(ctx context.Context, d recordingHostI
 // A host parser can close after acknowledging the native cut, including while
 // the boundary writer is queued. Join that owner's original EOF and retirement
 // publication; never take a new cut or treat close itself as input evidence.
-func (n *Netplane) revalidateRecordingHostInputs(ctx context.Context, binding contracts.Binding, prefix recordingHostPrefix, leases []recordingHostInputLease, retired map[string]store.NetworkTransportEvidenceRecord, reads map[string]recordingHTTP1ReadContinuation) error {
+func (n *Netplane) revalidateRecordingHostInputs(ctx context.Context, binding contracts.Binding, recording store.NetworkRecordingDocument, prefix recordingHostPrefix, leases []recordingHostInputLease, retired map[string]store.NetworkTransportEvidenceRecord, reads map[string]recordingHTTP1ReadContinuation) error {
 	for _, input := range leases {
 		domain := prefix.Domains[input.domainIndex]
 		id := domain.Native.ConnectionID
 		if _, joined := retired[id]; joined {
 			continue // the checked receipt is immutable and no live reader remains
+		}
+		if input.isRecordingPlanSourceScopeLease() {
+			if err := revalidateRecordingPlanSourceScopeLease(binding, recording, prefix, domain, input); err != nil {
+				return err
+			}
+			continue
 		}
 		err := revalidateRecordingLiveHostInput(input)
 		if err == nil {
@@ -124,7 +131,7 @@ func (n *Netplane) revalidateRecordingHostInputs(ctx context.Context, binding co
 		}
 		root := input.physicalOwner()
 		if recordingSourceEnding(root) || input.owner != root && recordingSourceEnding(input.owner) {
-			record, joinErr := n.joinRecordingHostInputRetirement(ctx, binding, prefix.Producer, domain, input)
+			record, joinErr := n.joinRecordingHostInputRetirement(ctx, binding, recording, prefix.Producer, domain, input)
 			if joinErr == nil {
 				retired[id] = record
 				delete(reads, id)
@@ -144,7 +151,7 @@ func (n *Netplane) revalidateRecordingHostInputs(ctx context.Context, binding co
 	return nil
 }
 
-func (n *Netplane) joinRecordingHostInputRetirement(ctx context.Context, binding contracts.Binding, cut hostCaptureCheckpointReceipt, domain recordingHostInputDomain, input recordingHostInputLease) (store.NetworkTransportEvidenceRecord, error) {
+func (n *Netplane) joinRecordingHostInputRetirement(ctx context.Context, binding contracts.Binding, recording store.NetworkRecordingDocument, cut hostCaptureCheckpointReceipt, domain recordingHostInputDomain, input recordingHostInputLease) (store.NetworkTransportEvidenceRecord, error) {
 	root := input.physicalOwner()
 	if root.id != domain.Cut.SourceID || root.nativeConnectionID != domain.Native.ConnectionID {
 		return store.NetworkTransportEvidenceRecord{}, recordingPrefixError("closing host owner changed")
@@ -166,16 +173,34 @@ func (n *Netplane) joinRecordingHostInputRetirement(ctx context.Context, binding
 	if err != nil {
 		return store.NetworkTransportEvidenceRecord{}, err
 	}
-	return n.recordingHostInputRetirement(ctx, cut.WorkspaceID, binding, cut, domain, through)
+	return n.recordingHostInputRetirement(ctx, cut.WorkspaceID, binding, recording, cut, domain, through)
 }
 
 // Both the live coordinator and archived reader consume the same original
 // retirement publication. The saved live cut remains the boundary input;
 // the receipt confirms it, without adding any request to that boundary.
-func (n *Netplane) recordingHostInputRetirement(ctx context.Context, workspace string, binding contracts.Binding, cut hostCaptureCheckpointReceipt, domain recordingHostInputDomain, through int64) (store.NetworkTransportEvidenceRecord, error) {
-	retired := recordingHostInputDomain{Native: domain.Native}
+func (n *Netplane) recordingHostInputRetirement(ctx context.Context, workspace string, binding contracts.Binding, recording store.NetworkRecordingDocument, cut hostCaptureCheckpointReceipt, domain recordingHostInputDomain, through int64) (store.NetworkTransportEvidenceRecord, error) {
+	retired := recordingHostInputDomain{Native: domain.Native, PlanSourceScope: domain.PlanSourceScope}
 	if err := n.prepareRecordingRetiredHost(ctx, workspace, binding, cut, &retired, through); err != nil {
 		return store.NetworkTransportEvidenceRecord{}, err
+	}
+	if retired.PlanSourceScope == nil {
+		scope, err := n.recordingPlanSourceScopeForRetiredHost(ctx, Session{WorkspaceID: workspace, DeviceID: binding.DeviceID, SessionID: binding.SessionID}, binding, recording, cut, retired, retired.RetiredHost)
+		if err != nil {
+			return store.NetworkTransportEvidenceRecord{}, err
+		}
+		retired.PlanSourceScope = scope
+	}
+	if retired.PlanSourceScope != nil {
+		proof := recordingPlanSourceScopeProof(retired.PlanSourceScope)
+		if domain.PlanSourceScope != nil && !reflect.DeepEqual(domain.PlanSourceScope, retired.PlanSourceScope) ||
+			retired.RetiredHost == nil || retired.RetiredHost.Host == nil || retired.RetiredHost.Host.Wire == nil ||
+			len(proof) == 0 ||
+			retired.PlanSourceScope.WireOffset+int64(len(proof)) > int64(len(retired.RetiredHost.Host.Wire.Prefix)) ||
+			!bytes.Equal(retired.RetiredHost.Host.Wire.Prefix[retired.PlanSourceScope.WireOffset:retired.PlanSourceScope.WireOffset+int64(len(proof))], proof) {
+			return store.NetworkTransportEvidenceRecord{}, recordingPrefixError("retired plan source scope changed")
+		}
+		return retired.RetiredHost.HostReceipt, nil
 	}
 	p := recordingRetiredInput(retired)
 	samePublications := slices.EqualFunc(domain.Publications, retired.Publications, func(a, b store.NetworkRequestPublication) bool { return reflect.DeepEqual(a, b) })
@@ -198,13 +223,13 @@ func (n *Netplane) recordingHostInputRetirement(ctx context.Context, workspace s
 	return store.NetworkTransportEvidenceRecord{}, recordingPrefixError("retired host changed the held protocol input")
 }
 
-func (n *Netplane) verifyRecordingHostInputRetirements(ctx context.Context, workspace string, binding contracts.Binding, prefix recordingHostPrefix, records []store.NetworkTransportEvidenceRecord, through int64) ([]string, error) {
+func (n *Netplane) verifyRecordingHostInputRetirements(ctx context.Context, workspace string, binding contracts.Binding, recording store.NetworkRecordingDocument, prefix recordingHostPrefix, records []store.NetworkTransportEvidenceRecord, through int64) ([]string, error) {
 	if len(records) == 0 {
 		return nil, nil
 	}
 	live := make(map[string]int)
 	for i, domain := range prefix.Domains {
-		if domain.Live != nil || domain.Connect != nil {
+		if domain.Live != nil || domain.Connect != nil || domain.PlanSourceScope != nil {
 			live[domain.Native.ConnectionID] = i
 		}
 	}
@@ -215,7 +240,7 @@ func (n *Netplane) verifyRecordingHostInputRetirements(ctx context.Context, work
 			return nil, recordingPrefixError("duplicate or unowned host input retirement")
 		}
 		delete(live, record.NativeConnectionID)
-		original, err := n.recordingHostInputRetirement(ctx, workspace, binding, prefix.Producer, prefix.Domains[i], through)
+		original, err := n.recordingHostInputRetirement(ctx, workspace, binding, recording, prefix.Producer, prefix.Domains[i], through)
 		if err != nil {
 			return nil, err
 		}

@@ -148,6 +148,8 @@ func run() error {
 	resetDevice := flag.String("device", "", "exact iOS Agent admission owner device ID")
 	resetAgentOperation := flag.String("agent-uninstall-operation", "", "exact settled Agent uninstall operation ID")
 	resetRunnerOperation := flag.String("runner-uninstall-operation", "", "exact settled Runner uninstall operation ID")
+	resetAgentRemovalReceipt := flag.String("agent-removal-receipt", "", "exact successful CoreDevice uninstall JSON for dev.vilox.agent")
+	resetRunnerRemovalReceipt := flag.String("runner-removal-receipt", "", "exact successful CoreDevice uninstall JSON for dev.vilox.automation.xctrunner")
 	discardWorkspace := flag.String("workspace", "", "exact admission-reset/source-discard workspace ID")
 	discardID := flag.String("document-id", "", "exact network_binding_source document ID")
 	discardRevision := flag.Int64("revision", 0, "exact admission-reset/source-discard storage revision")
@@ -169,11 +171,18 @@ func run() error {
 	if *discardSource && (*discardWorkspace == "" || *discardID == "" || *discardRevision < 1 || *discardSHA256 == "") {
 		return errors.New("source discard requires exact --workspace, --document-id, --revision and --body-sha256")
 	}
-	if !*resetIOSAgent && (*resetDevice != "" || *resetAgentOperation != "" || *resetRunnerOperation != "") {
+	if !*resetIOSAgent && (*resetDevice != "" || *resetAgentOperation != "" || *resetRunnerOperation != "" || *resetAgentRemovalReceipt != "" || *resetRunnerRemovalReceipt != "") {
 		return errors.New("Agent reset target flags require --reset-ios-agent-admission")
 	}
-	if *resetIOSAgent && (*resetDevice == "" || *discardWorkspace == "" || *discardRevision < 1 || *discardSHA256 == "" || *resetAgentOperation == "" || *resetRunnerOperation == "" || *discardID != "") {
-		return errors.New("Agent reset requires exact --device, --workspace, --revision, --body-sha256, --agent-uninstall-operation and --runner-uninstall-operation; no --document-id")
+	removalReceiptMode := *resetAgentRemovalReceipt != "" || *resetRunnerRemovalReceipt != ""
+	if *resetIOSAgent && (*resetDevice == "" || *discardWorkspace == "" || *discardRevision < 1 || *discardSHA256 == "" || *discardID != "") {
+		return errors.New("Agent reset requires exact --device, --workspace, --revision and --body-sha256; no --document-id")
+	}
+	if *resetIOSAgent && removalReceiptMode && (*resetAgentRemovalReceipt == "" || *resetRunnerRemovalReceipt == "" || *resetAgentOperation != "" || *resetRunnerOperation != "") {
+		return errors.New("Agent removal receipt reset requires both exact removal receipts and no operation IDs")
+	}
+	if *resetIOSAgent && !removalReceiptMode && (*resetAgentOperation == "" || *resetRunnerOperation == "") {
+		return errors.New("Agent reset requires either two operation IDs or two removal receipts")
 	}
 	root, err := canonical(*state)
 	if err != nil {
@@ -189,6 +198,11 @@ func run() error {
 	for _, path := range []string{*planPath, *applyPath, *receipt} {
 		if path != "" && (!filepath.IsAbs(path) || !outside(path, root) || !outside(path, runtimeRoot)) {
 			return errors.New("plan/result receipts must be absolute and outside state/runtime roots")
+		}
+	}
+	for _, path := range []string{*resetAgentRemovalReceipt, *resetRunnerRemovalReceipt} {
+		if path != "" && (!filepath.IsAbs(path) || !outside(path, root) || !outside(path, runtimeRoot)) {
+			return errors.New("Agent removal receipts must be absolute and outside state/runtime roots")
 		}
 	}
 	if *applyPath != "" && *receipt == "" {
@@ -304,7 +318,7 @@ func run() error {
 	}
 	if *resetIOSAgent {
 		target := store.OfflineIOSAgentResetTarget{DeviceID: *resetDevice, WorkspaceID: *discardWorkspace, Revision: *discardRevision, BodySHA256: *discardSHA256, AgentOperationID: *resetAgentOperation, RunnerOperationID: *resetRunnerOperation}
-		return runIOSAgentReset(ctx, root, runtimeRoot, stopped, instanceRaw, target, *planPath, *applyPath, *receipt)
+		return runIOSAgentReset(ctx, root, runtimeRoot, stopped, instanceRaw, target, *resetAgentRemovalReceipt, *resetRunnerRemovalReceipt, *planPath, *applyPath, *receipt)
 	}
 	inventory, err := store.OfflineCleanupInventory(ctx, root, probeIdentity)
 	if err != nil {

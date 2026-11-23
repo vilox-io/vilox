@@ -227,8 +227,14 @@ func (n *Netplane) CloseRun(ctx context.Context, workspace, sessionID, device, o
 				return contracts.Binding{}, err
 			}
 		} else if session.Capture.Facts.Platform == "ios" && !isExplicitProxyCapture(session) {
-			if err := n.CloseIOSPreparations(ctx, workspace, sessionID); err != nil {
-				return contracts.Binding{}, err
+				if isIOSPacketCapture(session) {
+					if err := n.closeIOSPacketSessionCapture(ctx, workspace, sessionID, true); err != nil {
+						return contracts.Binding{}, err
+					}
+				} else {
+					if err := n.CloseIOSPreparations(ctx, workspace, sessionID); err != nil {
+						return contracts.Binding{}, err
+					}
 			}
 		}
 		if err := n.closeRecoveredRunEndpoints(ctx, workspace, sessionID, device, owner, ""); err != nil {

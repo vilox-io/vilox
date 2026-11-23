@@ -151,7 +151,9 @@ test('键盘：键盘盖住输入框仍可输入，回车发送，收起键盘',
   await open(context, 'keyboard');
   const input = id(context, 'lab-kb-input');
   await input.click();
-  await expect.uiState('keyboard', { property: 'keyboardVisible' }).toEqual(true);
+  // Harmony may cold-start its system IME after the first focus request; the
+  // observed service startup and first keyboard render can exceed 10 seconds.
+  await expect.uiState('keyboard', { property: 'keyboardVisible' }).toEqual(true, { timeoutMs: 30000 });
   await input.fill('你好 Vilox');
   await context.ui.key('Enter');
   await expect(id(context, 'lab-kb-result'), 'sent').toHaveText('Sent: 你好 Vilox');

@@ -221,38 +221,43 @@ func (o *Orchestrator) explorationModelConfigurations(ctx context.Context, works
 	return configs, nil
 }
 
-func (o *Orchestrator) validateExplorationAdmission(ctx context.Context, workspace, hash string, definition ExplorationDefinition, sessions map[string]string) (store.Doc, error) {
+func (o *Orchestrator) validateExplorationAdmission(ctx context.Context, workspace, hash string, definition ExplorationDefinition, sessions map[string]string) (store.Doc, map[string]string, error) {
 	current, guard, err := o.workspaceBoundary(ctx, workspace)
 	if err != nil {
-		return store.Doc{}, err
+		return store.Doc{}, nil, err
 	}
 	frozen := definition.Workspace
 	if current.Root != frozen.Root || !reflect.DeepEqual(current.Apps, frozen.Apps) || !reflect.DeepEqual(current.AllowedApps, frozen.AllowedApps) || !reflect.DeepEqual(current.BackendOrigins, frozen.BackendOrigins) || !reflect.DeepEqual(current.NetworkEnvironment, frozen.NetworkEnvironment) {
-		return store.Doc{}, errors.New("EXPLORATION_WORKSPACE_SCOPE_CHANGED")
+		return store.Doc{}, nil, errors.New("EXPLORATION_WORKSPACE_SCOPE_CHANGED")
 	}
 	if err = o.validateNetworkSelection(ctx, workspace, definition.DeviceIDs, sessions); err != nil {
-		return store.Doc{}, err
-	}
-	needsNetwork, err := explorationNeedsNetwork(definition)
-	if err != nil {
-		return store.Doc{}, err
+		return store.Doc{}, nil, err
 	}
 	for _, id := range definition.DeviceIDs {
-		if needsNetwork && sessions[id] == "" {
-			return store.Doc{}, errors.New("REQUIRED_NETWORK_BINDING_NOT_CONFIGURED")
-		}
 		device, err := o.Authority.Device(ctx, id)
 		if err != nil {
-			return store.Doc{}, err
+			return store.Doc{}, nil, err
 		}
 		if definition.DeviceTargets[id] != (explorationTarget{Platform: device.Platform, RuntimeKind: device.Kind}) {
-			return store.Doc{}, errors.New("EXPLORATION_DEVICE_TARGET_CHANGED")
+			return store.Doc{}, nil, errors.New("EXPLORATION_DEVICE_TARGET_CHANGED")
 		}
 		if sessionID := sessions[id]; sessionID != "" {
 			if _, err := o.Net.ValidateCaptureScopeSelection(ctx, workspace, sessionID, id, hash, frozen.Apps[device.Platform]); err != nil {
-				return store.Doc{}, err
+				return store.Doc{}, nil, err
 			}
 		}
 	}
-	return guard, nil
+	needsNetwork, err := explorationNeedsNetwork(definition)
+	if err != nil {
+		return store.Doc{}, nil, err
+	}
+	needs := map[string]bool{}
+	for _, id := range definition.DeviceIDs {
+		needs[id] = needsNetwork
+	}
+	resolved, err := o.resolveNetworkSessions(ctx, workspace, hash, func(platform string) string { return frozen.Apps[platform] }, definition.DeviceIDs, sessions, needs)
+	if err != nil {
+		return store.Doc{}, nil, err
+	}
+	return guard, resolved, nil
 }

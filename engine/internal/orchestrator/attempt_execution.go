@@ -25,8 +25,7 @@ func attemptCleanupResource(r contracts.Run, a contracts.Attempt, resource contr
 }
 
 type attemptNetwork struct {
-	sessionID      string
-	admissionError error
+	sessionID string
 }
 
 func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def workersup.Definition, t workersup.ManifestTest, d contracts.Device, h contracts.Hold, network attemptNetwork, index int, previous, retryReason string, assignment contracts.RunCellAssignment) (contracts.Attempt, error) {
@@ -106,26 +105,17 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 		}
 	}
 
-	environment, environmentErr := frozenNetworkEnvironment(def, t)
-	if a.Lifecycle == "running" && environmentErr != nil {
-		failPreparation("network.environment", environmentErr)
-	}
-	// A borrowed Session is explicit capture intent, including author recordings
-	// whose assertions only inspect UI or values.
-	needsNetwork := network.sessionID != "" || caseRequiresNetworkBinding(t, environment)
-	if a.Lifecycle == "running" && needsNetwork {
-		if network.admissionError != nil {
-			failPreparation("network.admission", network.admissionError)
-		} else if network.sessionID == "" {
-			failPreparation("network.admission", errors.New("REQUIRED_NETWORK_BINDING_NOT_CONFIGURED"))
-		}
-	}
-	if a.Lifecycle == "running" && needsNetwork && network.sessionID != "" {
+	// Admission already resolved a Session for every cell whose frozen plan needs
+	// one. A borrowed Session is explicit capture intent, including author
+	// recordings whose assertions only inspect UI or values.
+	if a.Lifecycle == "running" && network.sessionID != "" {
 		setup, cancelSetup, err := attemptNetworkSetupContext(ctx, def, d)
 		if err != nil {
 			failPreparation("network.lifecycle", err)
 		} else {
+			environment, environmentErr := frozenNetworkEnvironment(def, t)
 			rules, err := networkRules(setup, def, t)
+			err = errors.Join(environmentErr, err)
 			if err != nil {
 				failPreparation("network.rules", err)
 			} else {

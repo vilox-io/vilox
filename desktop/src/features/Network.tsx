@@ -33,6 +33,7 @@ import type {
   NetworkFlowPage,
   NetworkFlowSummary,
   NetworkSnapshotSummary,
+  NetworkTestSession,
 } from "../generated/protocol";
 import {
   Badge,
@@ -181,6 +182,133 @@ function NetworkSessionCreator({ initiallyOpen, children }: { initiallyOpen: boo
     <summary>＋ 新建会话</summary>
     {children}
   </details>;
+}
+const networkTestSessionMessages: Record<string, string> = {
+  DEVICE_NOT_FOUND: "重新发现或连接设备后重试。",
+  DEVICE_NOT_PRESENT: "请重新连接设备后刷新状态。",
+  NETWORK_DEFINITION_CONTEXT_REQUIRED: "选择要运行的测试任务后刷新状态。",
+  NETWORK_CAPTURE_SESSION_NOT_READY: "打开诊断区完成网络测试准备。",
+  NETWORK_CAPTURE_RUN_AUTHORIZATION_REQUIRED: "打开诊断区允许本次网络测试。",
+  NETWORK_CAPTURE_DEFINITION_SCOPE_CHANGED: "重新选择当前测试任务后重试。",
+  NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED: "重新连接设备后刷新状态。",
+  NETWORK_CAPTURE_SOURCE_SELECTION_CHANGED: "重新连接设备后完成网络测试准备。",
+  NETWORK_CAPTURE_PLATFORM_UNAVAILABLE: "当前设备不支持所需网络测试，请更换设备。",
+  NETWORK_CAPTURE_RECONCILIATION_REQUIRED: "打开诊断区核对上一次网络操作后重试。",
+  PROXY_ROUTE_NOT_READY: "打开诊断区重新准备设备网络连接。",
+  PROXY_ROUTE_RESOURCE_CHANGED: "打开诊断区重新准备设备网络连接。",
+  PROXY_ROUTE_LISTENER_UNAVAILABLE: "重新连接设备后刷新状态。",
+  PROXY_ROUTE_CARRIER_UNCONFIRMED: "重新连接设备后刷新状态。",
+  NETWORK_MOCK_PIN_INCOMPLETE: "打开诊断区重新应用 Mock。",
+  NETWORK_MOCK_SET_NOT_FOUND: "打开诊断区重新应用 Mock。",
+  NETWORK_MOCK_REVISION_MISMATCH: "打开诊断区重新应用当前 Mock。",
+  NETWORK_MOCK_BINDING_NOT_FOUND: "打开诊断区重新应用 Mock。",
+  NETWORK_MOCK_BINDING_MISMATCH: "打开诊断区重新应用当前 Mock。",
+};
+function networkTestSessionMessage(code?: string) {
+  return networkTestSessionMessages[code ?? ""] ?? "准备失败，请打开诊断区检查后重试。";
+}
+function NetworkTestSessionsOverview({ workspace, devices, online }: {
+  workspace: string;
+  devices: Device[];
+  online: boolean;
+}) {
+  const [result, setResult] = useState<{ workspace: string; sessions: NetworkTestSession[] } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const request = useRef(0);
+  async function refresh() {
+    if (!online) {
+      setError("当前连接已断开，恢复后请重试。");
+      return;
+    }
+    const requestId = ++request.current;
+    setLoading(true);
+    try {
+      const sessions = await call("network.testSessions", workspace, {});
+      if (requestId !== request.current) return;
+      setResult({ workspace, sessions });
+      setError("");
+    } catch {
+      if (requestId !== request.current) return;
+      setError("状态查询失败，已保留上次结果。请检查连接后重试。");
+    } finally {
+      if (requestId === request.current) setLoading(false);
+    }
+  }
+  useEffect(() => {
+    void refresh();
+    return () => { request.current += 1; };
+  }, [workspace, online]);
+  const sessions = result?.workspace === workspace ? result.sessions : [];
+  const byDevice = new Map<string, NetworkTestSession[]>();
+  for (const session of sessions) {
+    const deviceSessions = byDevice.get(session.deviceId) ?? [];
+    deviceSessions.push(session);
+    byDevice.set(session.deviceId, deviceSessions);
+  }
+  const rows: Array<{ device?: Device; sessions: NetworkTestSession[] }> = devices.map((device) => ({
+    device,
+    sessions: byDevice.get(device.deviceId) ?? [],
+  }));
+  for (const session of sessions) {
+    if (!rows.some((row) => row.device?.deviceId === session.deviceId)) {
+      rows.push({ sessions: byDevice.get(session.deviceId) ?? [] });
+    }
+  }
+  return <section className="panel" aria-labelledby="network-test-session-heading">
+    <div className="panel-heading">
+      <div>
+        <h2 id="network-test-session-heading">设备网络状态</h2>
+        <p className="muted">只显示当前连接、网络测试环境和 Mock 的准备状态。</p>
+      </div>
+      <button disabled={!online || loading} onClick={() => void refresh()}>{loading ? "正在刷新…" : "刷新状态"}</button>
+    </div>
+    {error && <p className="warning-text" role="status">{error} <button disabled={!online || loading} onClick={() => void refresh()}>重试</button></p>}
+    <div className="device-grid">
+      {rows.map(({ device, sessions: deviceSessions }) => {
+        const ambiguous = deviceSessions.length > 1;
+        const session = ambiguous ? undefined : deviceSessions[0];
+        const connected = !ambiguous && (session ? session.device.state === "ready" : device?.control?.status === "connected");
+        const networkState = ambiguous ? "not_ready" : session?.network.state ?? "not_ready";
+        const networkMessage = ambiguous
+          ? "存在多个网络测试环境，请先停止不需要的环境。"
+          : session
+          ? networkTestSessionMessage(session.network.code)
+          : "尚未建立网络测试会话，请打开诊断区完成准备。";
+        const mockState = ambiguous ? "not_ready" : session?.mock.state ?? "not_ready";
+        const mockMessage = ambiguous
+          ? "存在多个网络测试环境，无法确定当前 Mock。"
+          : session
+          ? networkTestSessionMessage(session.mock.code)
+          : "尚未确认 Mock 状态，请打开诊断区检查。";
+        const deviceCode = session?.device.code;
+        const key = device?.deviceId ?? session?.deviceId ?? "unknown-device";
+        return <article className="device-card" key={key}>
+          <div className="device-card-title">
+            <h2>{device ? deviceLabel(device) : "其他设备"}</h2>
+          </div>
+          <dl className="flow-facts">
+            <dt>设备</dt>
+            <dd>
+              <strong>{connected ? "设备已连接" : "设备需处理"}</strong>
+              {!connected && <small>{ambiguous ? "存在多个网络测试环境，无法确定当前设备状态。" : session ? networkTestSessionMessage(deviceCode) : "请重新连接设备后刷新状态。"}</small>}
+            </dd>
+            <dt>网络</dt>
+            <dd>
+              <strong>{networkState === "ready" ? "网络测试环境已就绪" : "网络测试环境准备中"}</strong>
+              {networkState !== "ready" && networkMessage && <small>{networkMessage}</small>}
+            </dd>
+            <dt>Mock</dt>
+            <dd>
+              <strong>{mockState === "ready" ? "Mock 已就绪" : mockState === "not_required" ? "Mock 未要求" : "Mock 需处理"}</strong>
+              {mockState === "not_ready" && mockMessage && <small>{mockMessage}</small>}
+            </dd>
+          </dl>
+        </article>;
+      })}
+      {!rows.length && <p className="muted">当前没有可显示状态的设备。</p>}
+    </div>
+  </section>;
 }
 export function NetworkPage({
   workspace,
@@ -603,7 +731,12 @@ export function NetworkPage({
     </button>
   );
   return (
-    <div className="network-layout">
+    <>
+      <NetworkTestSessionsOverview key={workspace} workspace={workspace} devices={devices} online={online} />
+      <details key={workspace + ":diagnostics"}>
+        <summary>进入诊断与 Mock 工具</summary>
+        <p className="muted">以下内容包含会话地址、路由、网络采集、证书、修订和 Mock 技术信息，仅供诊断和高级操作使用。</p>
+        <div className="network-layout">
       <aside className="panel">
         <h2>手工网络会话</h2>
         <NetworkSessionCreator key={workspace} initiallyOpen={!currentSessions.length}>
@@ -914,6 +1047,8 @@ export function NetworkPage({
           </>
         )}
       </aside>
-    </div>
+        </div>
+      </details>
+    </>
   );
 }

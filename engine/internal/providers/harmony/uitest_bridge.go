@@ -149,6 +149,20 @@ func uiTestBridgeRequest(ctx context.Context, r contracts.PreparationRecord, ope
 	if port < 1024 || port > 65535 || !uiTestPreparationID.MatchString(binding) || !uiTestHash.MatchString(source) {
 		return uiTestBridgeIdentity{}, errors.New("HARMONY_UITEST_BRIDGE_BINDING_REQUIRED")
 	}
+	value, err := uiTestBridgeIdentityRequest(ctx, port, binding, operation, expectedPID)
+	if err != nil || value.SourceHash != source {
+		return uiTestBridgeIdentity{}, errors.New("HARMONY_UITEST_BRIDGE_IDENTITY_UNCONFIRMED")
+	}
+	return value, nil
+}
+
+// Read only the exact bridge endpoint carried by the current preparation. The
+// source hash is validated as a wire identity here; callers that own a current
+// preparation additionally bind it to their frozen source hash.
+func uiTestBridgeIdentityRequest(ctx context.Context, port int, binding, operation string, expectedPID int) (uiTestBridgeIdentity, error) {
+	if port < 1024 || port > 65535 || !uiTestPreparationID.MatchString(binding) {
+		return uiTestBridgeIdentity{}, errors.New("HARMONY_UITEST_BRIDGE_BINDING_REQUIRED")
+	}
 	method := http.MethodGet
 	if operation == "close" {
 		method = http.MethodPost
@@ -170,7 +184,7 @@ func uiTestBridgeRequest(ctx context.Context, r contracts.PreparationRecord, ope
 	defer response.Body.Close()
 	var value uiTestBridgeIdentity
 	bytes, err := io.ReadAll(io.LimitReader(response.Body, 4097))
-	if err != nil || len(bytes) > 4096 || response.StatusCode != http.StatusOK || json.Unmarshal(bytes, &value) != nil || value.SourceHash != source || value.PreparationID != binding || value.PID < 1 || expectedPID != 0 && value.PID != expectedPID {
+	if err != nil || len(bytes) > 4096 || response.StatusCode != http.StatusOK || json.Unmarshal(bytes, &value) != nil || !uiTestHash.MatchString(value.SourceHash) || value.PreparationID != binding || value.PID < 1 || expectedPID != 0 && value.PID != expectedPID {
 		return uiTestBridgeIdentity{}, errors.New("HARMONY_UITEST_BRIDGE_IDENTITY_UNCONFIRMED")
 	}
 	return value, nil
@@ -223,6 +237,40 @@ func (p *Provider) startUiTestBridge(ctx context.Context, r contracts.Preparatio
 	if err = p.verifyPreparationIdentity(ctx, r); err != nil {
 		return providers.PreparationResult{}, err
 	}
+	process, err := p.uiTestBridgeProcess(ctx, r, r.BaseDevice)
+	if err != nil {
+		return providers.PreparationResult{}, err
+	}
+	if process.PID != 0 {
+		identity, err := uiTestBridgeRequest(ctx, r, "hello", process.PID)
+		if err != nil {
+			return uiTestBridgeStartFailure(ctx, "existing_process_identity", "HARMONY_UITEST_BRIDGE_PROCESS_UNCONFIRMED", err, process.PID, process.PID)
+		}
+		confirmed, err := p.uiTestBridgeProcess(ctx, r, r.BaseDevice)
+		if err != nil || confirmed != process || confirmed.PID != identity.PID {
+			return uiTestBridgeStartFailure(ctx, "existing_process_recheck", "HARMONY_UITEST_BRIDGE_PROCESS_UNCONFIRMED", errors.Join(err, errors.New("HARMONY_UITEST_BRIDGE_PROCESS_CHANGED")), identity.PID, process.PID)
+		}
+		pid := providers.BindingInt(r, "harmonyUiTestPID")
+		start := providers.BindingString(r, "harmonyUiTestProcessStart")
+		_, hasPID := r.BindingProof["harmonyUiTestPID"]
+		_, hasStart := r.BindingProof["harmonyUiTestProcessStart"]
+		if hasPID != hasStart || hasPID && (pid != process.PID || start != process.Start) {
+			return uiTestBridgeStartFailure(ctx, "existing_process_binding", "HARMONY_UITEST_BRIDGE_PROCESS_UNCONFIRMED", errors.New("HARMONY_UITEST_BRIDGE_PROCESS_OWNER_CHANGED"), process.PID, process.PID)
+		}
+		if err = p.verifyPreparationIdentity(ctx, r); err != nil {
+			return uiTestBridgeStartFailure(ctx, "existing_postlaunch_hardware_identity", "", err, identity.PID, process.PID)
+		}
+		return providers.PreparationResult{Binding: map[string]any{
+			"harmonyUiTestPID": process.PID, "harmonyUiTestProcessStart": process.Start, "harmonyUiTestExistingProcess": true,
+		}, Resources: providers.FinishedResources(r, index, "pinned-uitest-bridge:"+r.PreparationID, true)}, nil
+	}
+	owners, err := p.uiTestBridgeOwners(ctx, r.BaseDevice)
+	if err != nil {
+		return uiTestBridgeStartFailure(ctx, "singleton_inventory", "", err, 0, 0)
+	}
+	if len(owners) != 0 {
+		return uiTestBridgeStartFailure(ctx, "singleton_owner", "HARMONY_UITEST_BRIDGE_SINGLETON_OWNED", errors.New("HARMONY_UITEST_BRIDGE_SINGLETON_OWNED"), 0, owners[0].Process.PID)
+	}
 	if _, err = p.shell(ctx, r.BaseDevice, []string{"uitest", "start-daemon", "singleness", "--extension-name", name, r.PreparationID, "37192"}); err != nil {
 		return uiTestBridgeStartFailure(ctx, "launch", "", err, 0, 0)
 	}
@@ -242,7 +290,7 @@ func (p *Provider) startUiTestBridge(ctx context.Context, r contracts.Preparatio
 	// The child deadline bounds only hello readiness. Process and hardware
 	// identity reads retain the caller's original preparation-step lifetime.
 	cancel()
-	process, err := p.uiTestBridgeProcess(ctx, r, r.BaseDevice)
+	process, err = p.uiTestBridgeProcess(ctx, r, r.BaseDevice)
 	if err != nil {
 		return uiTestBridgeStartFailure(ctx, "process_identity", "HARMONY_UITEST_BRIDGE_PROCESS_UNCONFIRMED", err, identity.PID, process.PID)
 	}
@@ -261,6 +309,52 @@ type uiTestProcess struct {
 	Arguments string
 }
 
+type uiTestBridgeProcessOwner struct {
+	PreparationID string
+	Name          string
+	Process       uiTestProcess
+}
+
+// UiTest start-daemon is process-global. Enumerate only exact Vilox bridge
+// processes so a malformed or vendor-owned daemon is never treated as ours.
+func (p *Provider) uiTestBridgeOwners(ctx context.Context, carrier contracts.Device) ([]uiTestBridgeProcessOwner, error) {
+	processes, err := p.uiTestProcesses(ctx, carrier)
+	if err != nil {
+		return nil, err
+	}
+	owners := []uiTestBridgeProcessOwner{}
+	for _, process := range processes {
+		name := ""
+		for _, arg := range process.Args {
+			if strings.HasPrefix(arg, "vilox-uitest-") {
+				name = arg
+				break
+			}
+		}
+		if name == "" {
+			continue
+		}
+		if len(process.Args) != 7 || process.Args[1] != "start-daemon" || process.Args[2] != "singleness" ||
+			process.Args[3] != "--extension-name" || process.Args[4] != name || process.Args[6] != "37192" {
+			return nil, errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED")
+		}
+		preparationID := strings.TrimSuffix(strings.TrimPrefix(name, "vilox-uitest-"), ".so")
+		if !uiTestPreparationID.MatchString(preparationID) || process.Args[5] != preparationID {
+			return nil, errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED")
+		}
+		start, err := p.uiTestProcessStart(ctx, carrier, process.PID)
+		if err != nil {
+			return nil, err
+		}
+		owners = append(owners, uiTestBridgeProcessOwner{
+			PreparationID: preparationID,
+			Name:          name,
+			Process:       uiTestProcess{PID: process.PID, Start: start, Arguments: hex.EncodeToString([]byte(strings.Join(process.Args, "\x00") + "\x00"))},
+		})
+	}
+	return owners, nil
+}
+
 // Only this preparation's single UiTest bridge is considered. Other
 // applications' UiTest processes remain outside this cleanup.
 func (p *Provider) uiTestBridgeProcess(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) (uiTestProcess, error) {
@@ -277,24 +371,25 @@ func (p *Provider) uiTestBridgeProcess(ctx context.Context, r contracts.Preparat
 	}
 	var owned uiTestProcess
 	for _, process := range processes {
-		args := process.Args
-		for _, arg := range args {
-			if arg != name {
-				continue
-			}
-			expected := []string{"start-daemon", "singleness", "--extension-name", name, r.PreparationID, "37192"}
-			if len(args) != len(expected)+1 || strings.Join(args[1:], "\x00") != strings.Join(expected, "\x00") {
-				return uiTestProcess{}, errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED")
-			}
-			if owned.PID != 0 {
-				return uiTestProcess{}, errors.New("HARMONY_UITEST_PROCESS_OWNER_AMBIGUOUS")
-			}
-			start, err := p.uiTestProcessStart(ctx, carrier, process.PID)
-			if err != nil {
-				return uiTestProcess{}, err
-			}
-			owned = uiTestProcess{PID: process.PID, Start: start, Arguments: hex.EncodeToString([]byte(strings.Join(args, "\x00") + "\x00"))}
+		matches := false
+		for _, arg := range process.Args {
+			matches = matches || arg == name
 		}
+		if !matches {
+			continue
+		}
+		expected := []string{"start-daemon", "singleness", "--extension-name", name, r.PreparationID, "37192"}
+		if len(process.Args) != len(expected)+1 || strings.Join(process.Args[1:], "\x00") != strings.Join(expected, "\x00") {
+			return uiTestProcess{}, errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED")
+		}
+		if owned.PID != 0 {
+			return uiTestProcess{}, errors.New("HARMONY_UITEST_PROCESS_OWNER_AMBIGUOUS")
+		}
+		start, err := p.uiTestProcessStart(ctx, carrier, process.PID)
+		if err != nil {
+			return uiTestProcess{}, err
+		}
+		owned = uiTestProcess{PID: process.PID, Start: start, Arguments: hex.EncodeToString([]byte(strings.Join(process.Args, "\x00") + "\x00"))}
 	}
 	return owned, nil
 }

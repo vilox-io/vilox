@@ -223,7 +223,7 @@ func (s *nativeScope) readFacts(ctx context.Context, complete bool, options prov
 		}
 	}
 	candidate, err := readNativeCapture(ctx, s.authority, s.workspace, s.hold.HoldID, s.device, method, func() (contracts.NativeCandidate, error) {
-		return readOwnedNative(ctx, s.authority, s.workspace, s.hold, s.device, method, reader)
+		return readOwnedNative(ctx, s.authority, s.workspace, s.hold, s.device, s.attempt, method, reader)
 	})
 	received := time.Now()
 	if err != nil {

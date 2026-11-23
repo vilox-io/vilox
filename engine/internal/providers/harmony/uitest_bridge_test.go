@@ -219,7 +219,7 @@ func TestUiTestBridgeFindsCompleteOwnedCommandAndBirth(t *testing.T) {
 	}
 }
 
-func TestUiTestBridgeStartPersistsOnlyCrossCheckedProcessIdentity(t *testing.T) {
+func TestUiTestBridgeStartReusesOnlyCrossCheckedProcessIdentity(t *testing.T) {
 	for _, which := range []string{"started", "wrong hello pid", "missing source binding"} {
 		t.Run(which, func(t *testing.T) {
 			r, resource, _ := bridgePreparation()
@@ -238,15 +238,15 @@ func TestUiTestBridgeStartPersistsOnlyCrossCheckedProcessIdentity(t *testing.T) 
 			})
 			result, err := New(tool.tool, nil).startUiTestBridge(context.Background(), r, 0)
 			if which == "started" {
-				if err != nil || result.Binding["harmonyUiTestPID"] != bridgePID || result.Binding["harmonyUiTestProcessStart"] != "9999" || len(result.Resources) != 1 || result.Resources[0].ProofRef == "" {
+				if err != nil || result.Binding["harmonyUiTestPID"] != bridgePID || result.Binding["harmonyUiTestProcessStart"] != "9999" || result.Binding["harmonyUiTestExistingProcess"] != true || len(result.Resources) != 1 || result.Resources[0].ProofRef == "" {
 					t.Fatal(result, err)
 				}
-			} else if err == nil || len(result.Binding) != 0 || len(result.Resources) != 0 {
+			} else if err == nil || which == "missing source binding" && len(result.Binding) != 0 || which == "wrong hello pid" && len(result.Binding) == 0 || len(result.Resources) != 0 {
 				t.Fatal("unconfirmed process was published", result, err)
 			}
 			starts := strings.Count(tool.commands(t), "'uitest' 'start-daemon'")
-			if which == "missing source binding" && starts != 0 || which != "missing source binding" && starts != 1 {
-				t.Fatal("launch was replayed or emitted without identity", starts)
+			if starts != 0 {
+				t.Fatal("an existing process was launched again", starts)
 			}
 		})
 	}

@@ -1,0 +1,184 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"time"
+
+	"dev.vilox/engine/internal/authz"
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/netplane"
+	"dev.vilox/engine/internal/store"
+)
+
+type networkTestSessionStartParams struct {
+	DeviceID              string                            `json:"deviceId"`
+	DefinitionHash        string                            `json:"definitionHash"`
+	CaptureScope          contracts.NetworkCaptureScope     `json:"captureScope"`
+	Authority             contracts.NetworkCaptureAuthority `json:"authority"`
+	ServiceIDs            []string                          `json:"serviceIds"`
+	ConfigurationPlanHash string                            `json:"configurationPlanHash"`
+}
+
+type networkTestSessionStopParams struct {
+	SessionRef       string `json:"sessionRef"`
+	ExpectedRevision string `json:"expectedRevision"`
+}
+
+// networkTestSessionClosure is the final fact of a stopped NetworkTestSession.
+type networkTestSessionClosure struct {
+	SessionRef   string `json:"sessionRef"`
+	Revision     string `json:"revision"`
+	DeviceID     string `json:"deviceId"`
+	State        string `json:"state"`
+	CaptureState string `json:"captureState,omitempty"`
+	Closed       bool   `json:"closed"`
+}
+
+// Exact configuration plan review cannot be inferred from the same call. These
+// errors leave the prepared Session open for the existing human network.authorize.
+var networkTestSessionPlanReviewCodes = []string{
+	"IOS_PACKET_EXACT_CONFIGURATION_PLAN_AUTHORIZATION_REQUIRED",
+	"IOS_HOST_PROXY_EXACT_CONFIGURATION_PLAN_AUTHORIZATION_REQUIRED",
+}
+
+// startNetworkTestSession orchestrates the existing open, prepare, authorize
+// and verify lifecycle for one explicit frozen-definition scope. A failure
+// before the Session is authorized closes the Session created by this call.
+func (s *Server) startNetworkTestSession(ctx context.Context, p authz.Principal, workspace, requestID string, params networkTestSessionStartParams) (result networkTestSession, resultErr error) {
+	if params.DeviceID == "" || params.DefinitionHash == "" || params.CaptureScope.Kind == "" ||
+		params.Authority.Kind != "definition" || params.Authority.PrincipalID != "" ||
+		params.Authority.DefinitionHash != params.DefinitionHash {
+		return result, errors.New("NETWORK_TEST_SESSION_SCOPE_INVALID")
+	}
+	device, err := s.Authority.Device(ctx, params.DeviceID)
+	if err != nil {
+		return result, err
+	}
+	opened, openErr := s.openAutomaticNetwork(ctx, p, workspace, device, nil)
+	sessionID := ""
+	var session netplane.Session
+	if openErr != nil {
+		var routeErr *routePreparationError
+		if errors.As(openErr, &routeErr) {
+			sessionID = routeErr.sessionID
+		}
+	} else {
+		var ok bool
+		if session, ok = opened.(netplane.Session); !ok {
+			return result, errors.New("NETWORK_TEST_SESSION_OPEN_INVALID")
+		}
+		sessionID = session.SessionID
+	}
+	defer func() {
+		if resultErr == nil || sessionID == "" {
+			return
+		}
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if closeErr := s.Net.CloseSession(cleanup, workspace, sessionID); closeErr != nil && !errors.Is(closeErr, store.ErrNotFound) {
+			resultErr = errors.Join(resultErr, closeErr)
+		}
+	}()
+	if openErr != nil {
+		return result, openErr
+	}
+	if err = s.requireIOSConfigurationControl(ctx, p, workspace, sessionID, params.CaptureScope.Kind); err != nil {
+		return result, err
+	}
+	prepared, err := s.Net.PrepareCapture(ctx, p, workspace, contracts.NetworkCapturePrepareParams{
+		SessionID: sessionID, ExpectedGeneration: session.Generation,
+		CaptureScope: params.CaptureScope, ServiceIDs: params.ServiceIDs, Authority: params.Authority,
+	})
+	if err != nil {
+		return result, err
+	}
+	if err = networkTestSessionScopeMatches(prepared, workspace, params); err != nil {
+		return result, err
+	}
+	if err = s.requireIOSConfigurationControl(ctx, p, workspace, sessionID, ""); err != nil {
+		return result, err
+	}
+	_, err = s.Net.AuthorizeCapture(ctx, p, workspace, requestID, contracts.NetworkCaptureAuthorizeParams{
+		SessionID: sessionID, ExpectedGeneration: prepared.Generation,
+		ScopeHash: prepared.Capture.ScopeHash, ConfigurationPlanHash: params.ConfigurationPlanHash,
+	})
+	planReview := ""
+	if err != nil {
+		if !slices.Contains(networkTestSessionPlanReviewCodes, err.Error()) {
+			return result, err
+		}
+		planReview = err.Error()
+	} else if _, err = s.Net.VerifyCapture(ctx, p, workspace, contracts.NetworkCaptureSessionParams{SessionID: sessionID}); err != nil {
+		return result, err
+	}
+	if _, err = s.Store.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session); err != nil {
+		return result, err
+	}
+	result, err = s.projectNetworkTestSession(ctx, workspace, session, params.DefinitionHash, "")
+	if err != nil {
+		return result, err
+	}
+	if planReview != "" && result.Network.State != "ready" {
+		result.Network.Code = planReview
+	}
+	return result, nil
+}
+
+// networkTestSessionScopeMatches compares the persisted scope with the request
+// before any approval is recorded. The scope hash itself stays owned by netplane.
+func networkTestSessionScopeMatches(session netplane.Session, workspace string, params networkTestSessionStartParams) error {
+	c := session.Capture
+	scope := c.Scope
+	requested := scope.Requested
+	if c.ScopeHash == "" || session.WorkspaceID != workspace || session.DeviceID != params.DeviceID ||
+		scope.WorkspaceID != workspace || scope.SessionID != session.SessionID || scope.DeviceID != params.DeviceID ||
+		scope.Authority != params.Authority ||
+		requested.Kind != params.CaptureScope.Kind || requested.HostRouteID != params.CaptureScope.HostRouteID ||
+		!sameStringSet(requested.AppIDs, params.CaptureScope.AppIDs) ||
+		!sameStringSet(scope.ServiceIDs, params.ServiceIDs) {
+		return errors.New("NETWORK_TEST_SESSION_SCOPE_MISMATCH")
+	}
+	return nil
+}
+
+func sameStringSet(a, b []string) bool {
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(slices.Compact(a), slices.Compact(b))
+}
+
+// stopNetworkTestSession uses the existing formal close. An ended Session is
+// returned unchanged, so a repeated stop reports the same final facts.
+func (s *Server) stopNetworkTestSession(ctx context.Context, p authz.Principal, workspace string, params networkTestSessionStopParams) (networkTestSessionClosure, error) {
+	var session netplane.Session
+	if _, err := s.Store.GetInWorkspace(ctx, "network_session", params.SessionRef, workspace, &session); err != nil {
+		return networkTestSessionClosure{}, err
+	}
+	if session.State != "ended" {
+		if session.Generation != params.ExpectedRevision {
+			return networkTestSessionClosure{}, store.ErrConflict
+		}
+		if session.Owner.Kind != "manual" || session.Owner.RunID != "" {
+			return networkTestSessionClosure{}, errors.New("SESSION_BORROWED")
+		}
+		if err := s.requireIOSConfigurationControl(ctx, p, workspace, session.SessionID, ""); err != nil {
+			return networkTestSessionClosure{}, err
+		}
+		if err := s.Net.CloseSession(ctx, workspace, session.SessionID); err != nil {
+			return networkTestSessionClosure{}, err
+		}
+		if _, err := s.Store.GetInWorkspace(ctx, "network_session", session.SessionID, workspace, &session); err != nil {
+			return networkTestSessionClosure{}, err
+		}
+		if session.State != "ended" {
+			return networkTestSessionClosure{}, errors.New("NETWORK_TEST_SESSION_CLOSE_UNCONFIRMED")
+		}
+	}
+	return networkTestSessionClosure{
+		SessionRef: session.SessionID, Revision: session.Generation, DeviceID: session.DeviceID,
+		State: session.State, CaptureState: session.Capture.State, Closed: true,
+	}, nil
+}

@@ -441,7 +441,15 @@ func (p *Provider) ClosePreparationResourceVia(ctx context.Context, r contracts.
 	if resource.Kind == "harmony_editor_jobs" {
 		return p.closeEditorJobs(ctx, r, carrier)
 	}
-	if r.CandidateDevice.DeviceID != "" {
+	if strings.HasPrefix(resource.Kind, "harmony_uitest_") {
+		// UiTest resources are created before native_connect and therefore may
+		// have neither CandidateDevice nor a boot/session identity. Their exact
+		// process, source and forward receipts provide source ownership; this
+		// carrier proves the same current hardware.
+		if err := validatePreparationHardwareCarrier(r, carrier); err != nil {
+			return "", err
+		}
+	} else if r.CandidateDevice.DeviceID != "" {
 		if err := providers.ValidatePreparationCarrier(r, carrier); err != nil {
 			return "", err
 		}

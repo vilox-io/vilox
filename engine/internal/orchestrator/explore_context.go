@@ -288,7 +288,7 @@ func explorationNeedsNetwork(definition ExplorationDefinition) (bool, error) {
 	}
 	test := definition.Execution.Definition.Manifest[0]
 	environment, err := explorationNetworkEnvironment(definition, test)
-	return requiresNetwork(test) || test.Options.Network.Scope != "" || test.Options.Network.Environment != nil || len(environment.HostsOverrides) > 0 || len(environment.RequestHeaderOverrides) > 0, err
+	return caseRequiresNetworkBinding(test, environment), err
 }
 
 func (o *Orchestrator) executeExplorationContext(ctx context.Context, run contracts.Run, definition ExplorationDefinition, device contracts.Device, a *contracts.Attempt, workerDispatched *bool, failPreparation func(string, error)) (contracts.GoalResult, *explorationExecutionReceipt, error) {

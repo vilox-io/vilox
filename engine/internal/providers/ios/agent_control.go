@@ -135,6 +135,33 @@ func (p *Provider) executeAgentControlTool(ctx context.Context, d contracts.Devi
 		if q.Stage != "return" && r.AppID != agentBundleID {
 			return "", providers.RejectApp(errors.New("IOS_AGENT_CONTROL_TARGET_INVALID"))
 		}
+		if q.Stage == "wake" {
+			if !filepath.IsAbs(q.Source) || !deliveryHash.MatchString(q.SHA256) {
+				return "", providers.RejectApp(errors.New("IOS_AGENT_CONTROL_WAKE_MATERIAL_REQUIRED"))
+			}
+			bytes, e := os.ReadFile(q.Source)
+			if e != nil || digest.Hash(bytes) != q.SHA256 {
+				return "", providers.RejectApp(errors.New("IOS_AGENT_CONTROL_WAKE_MATERIAL_CHANGED"))
+			}
+			var envelope contracts.IOSAgentControlRequest
+			if contracts.DecodeJSON(bytes, &envelope) != nil || contracts.Validate("IOSAgentControlRequest", envelope) != nil ||
+				envelope.Bootstrap.ControlPreparationID != q.ControlPreparationID || envelope.RequestID != q.RequestID ||
+				envelope.Bootstrap.DeviceID != d.DeviceID || envelope.Bootstrap.HardwareIdentity != d.PlatformIdentityRef {
+				return "", providers.RejectApp(errors.New("IOS_AGENT_CONTROL_WAKE_ENVELOPE_INVALID"))
+			}
+			copyRaw, e := c.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"devicectl", "device", "copy", "to", "--device", udid,
+				"--source", q.Source, "--domain-type", "appDataContainer", "--domain-identifier", agentBundleID,
+				"--destination", agentControlContainer + "/wake.json", "--json-output", "/dev/stdout", "--omit-deprecated-fields-in-json"}})
+			if e != nil {
+				return "", e
+			}
+			var copyResult struct {
+				Info struct{ Outcome string } `json:"info"`
+			}
+			if contracts.DecodeJSON(copyRaw, &copyResult) != nil || copyResult.Info.Outcome != "success" {
+				return "", errors.New("IOS_AGENT_CONTROL_WAKE_MATERIAL_RECEIPT_UNCONFIRMED")
+			}
+		}
 		args = append(args, "process", "launch", "--device", udid, "--activate")
 		if q.Stage == "wake" {
 			args = append(args, "--payload-url", "vilox-agent-control://wake/"+agentControlHash(q.ControlPreparationID)+"/"+agentControlHash(q.RequestID))

@@ -443,6 +443,16 @@ func (o *Orchestrator) startRun(ctx context.Context, workspace, definition strin
 	if e != nil {
 		return contracts.Run{}, e
 	}
+	needs := map[string]bool{}
+	for i, cell := range plan.Cells {
+		if cell.NetworkRequired && r.Assignments[i].DeviceID != "" {
+			needs[r.Assignments[i].DeviceID] = true
+		}
+	}
+	r.NetworkSessions, e = o.resolveNetworkSessions(ctx, workspace, definition, func(platform string) string { return frozenApp(def, platform) }, devices, networkSessions, needs)
+	if e != nil {
+		return contracts.Run{}, e
+	}
 	docs := []store.Doc{{Kind: "run", ID: r.RunID, Workspace: workspace, Value: r, CreateOnly: true}, {Kind: "run_plan", ID: r.RunID, Workspace: workspace, Value: plan, CreateOnly: true}, {Kind: "run_native_scope", ID: r.RunID, Workspace: workspace, Value: emptyNativeScope(r), CreateOnly: true}}
 	docs = append(docs, snapshots...)
 	docs = append(docs, guards...)

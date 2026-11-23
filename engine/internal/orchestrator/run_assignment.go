@@ -181,26 +181,28 @@ func (o *Orchestrator) Assign(ctx context.Context, workspace, runID string, expe
 	if err = o.validateDeviceAdmission(ctx, definition, added, selected); err != nil {
 		return run, err
 	}
-	tests := make(map[string]workersup.ManifestTest, len(definition.Manifest))
-	for _, test := range definition.Manifest {
-		tests[test.TestID] = test
-	}
+	// Keep a case in the queue if its replacement cannot run the frozen
+	// network plan. Registering a failed preparation attempt locks the cell.
+	needs := map[string]bool{}
 	for _, change := range changes {
-		if change.DeviceID == "" {
-			continue
+		if change.DeviceID != "" && planned[change.CellID].NetworkRequired {
+			needs[change.DeviceID] = true
 		}
-		test, exists := tests[planned[change.CellID].TestID]
-		if !exists {
-			return run, errors.New("RUN_PLAN_TEST_ID_INVALID")
-		}
-		environment, err := frozenNetworkEnvironment(definition, test)
-		if err != nil {
-			return run, err
-		}
-		// Keep a case in the queue if its replacement cannot run the frozen
-		// network plan. Registering a failed preparation attempt locks the cell.
-		if selected[change.DeviceID] == "" && caseRequiresNetworkBinding(test, environment) {
-			return run, errors.New("REQUIRED_NETWORK_BINDING_NOT_CONFIGURED")
+	}
+	resolved, err := o.resolveNetworkSessions(ctx, workspace, run.DefinitionHash, func(platform string) string { return frozenApp(definition, platform) }, added, selected, needs)
+	if err != nil {
+		return run, err
+	}
+	for device, session := range resolved {
+		if selected[device] == "" {
+			// A lane that already passed Borrow cannot gain a Session afterwards.
+			if _, active := o.assignmentLanes.Load(run.RunID + "/" + device); active || admitted[device].HoldID != "" {
+				return run, errors.New("RUN_ASSIGNMENT_NETWORK_IN_USE")
+			}
+			if network == nil {
+				network = map[string]string{}
+			}
+			network[device] = session
 		}
 	}
 	run.NetworkSessions = network

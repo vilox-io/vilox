@@ -31,8 +31,18 @@ final class AgentControlMailbox {
   private var active: String?
   private var selectedWake: URL?
   func becameActive() {
-    guard UIApplication.shared.applicationState == .active, let selectedWake else { return }
-    self.selectedWake = nil; open(selectedWake)
+    guard UIApplication.shared.applicationState == .active else { return }
+    if let selectedWake {
+      self.selectedWake = nil
+      open(selectedWake)
+      return
+    }
+    do {
+      guard let request = try read("wake.json", IOSAgentControlRequest.self) else { return }
+      let locator = Self.locator(request.bootstrap.controlPreparationId, request.requestId)
+      try accept(request, locator: locator)
+      try removeWake()
+    } catch { controller.controlFailure(error) }
   }
   private var capture: PacketCaptureControl?
   init(controller: TunnelController) { self.controller = controller }
@@ -54,6 +64,13 @@ final class AgentControlMailbox {
     defer { Darwin.close(dir) }
     guard fsync(dir) == 0 else { throw POSIXError(.EIO) }
   }
+  private static func locator(_ preparation: String, _ request: String) -> String {
+    PacketCapture.sha256(Data(preparation.utf8)) + "-" + PacketCapture.sha256(Data(request.utf8))
+  }
+  private func removeWake() throws {
+    let file = try Self.directory().appendingPathComponent("wake.json")
+    if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+  }
   private func identity(_ bootstrap: IOSAgentControlBootstrap) throws -> IOSPacketTunnelSourceIdentity {
     try PacketCapture.validateDelivery(bootstrap.delivery, agent: .main)
     let installed = try CaptureJournal().installation()
@@ -74,6 +91,7 @@ final class AgentControlMailbox {
             PacketCapture.sha256(Data(request.bootstrap.controlPreparationId.utf8)) == parts[0],
             PacketCapture.sha256(Data(request.requestId.utf8)) == parts[1] else { throw ViloxError.invalid("IOS_AGENT_CONTROL_REQUEST_MISSING") }
       try accept(request, locator: locator)
+      try removeWake()
     } catch { controller.controlFailure(error) }
   }
   private func accept(_ request: IOSAgentControlRequest, locator: String) throws {

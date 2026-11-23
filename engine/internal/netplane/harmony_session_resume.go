@@ -13,7 +13,7 @@ import (
 // Caller rechecks listener absence under n.mu and commits these revision guards.
 func (n *Netplane) retiredHarmonyResumeFacts(ctx context.Context, s Session) (contracts.NetworkSessionCapture, []store.Doc, error) {
 	fail := func(err error) (contracts.NetworkSessionCapture, []store.Doc, error) { return s.Capture, nil, err }
-	if s.State != "unresolved" || s.Owner.Kind != "run" || s.Owner.RunID == "" || s.Handover.RunOwner != s.Owner || s.Handover.ManualOwner.Kind != "manual" || s.Handover.ManualOwner.PrincipalID == "" || s.Handover.SnapshotID == "" || s.Capture.Facts.Platform != "harmony" || s.Capture.Facts.SourceTermination == nil || n.HarmonyCapture == nil {
+	if (s.State != "unresolved" && s.State != "paused") || s.Owner.Kind != "run" || s.Owner.RunID == "" || s.Handover.RunOwner != s.Owner || s.Handover.ManualOwner.Kind != "manual" || s.Handover.ManualOwner.PrincipalID == "" || s.Handover.SnapshotID == "" || s.Capture.Facts.Platform != "harmony" || s.Capture.Facts.SourceTermination == nil || n.HarmonyCapture == nil {
 		return fail(errors.New("NETWORK_SESSION_OWNER_CHANGED"))
 	}
 	var snapshot Snapshot

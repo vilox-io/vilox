@@ -288,8 +288,12 @@ func (p *Provider) captureSourceController(ctx context.Context, d contracts.Devi
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	if err = admit(); err != nil {
+	if err = agent.Call(ctx, "network-capture/"+method, q, result); err != nil {
 		return err
 	}
-	return agent.Call(ctx, "network-capture/"+method, q, result)
+	// Authority durably admits the original mailbox operation before any
+	// deliver/wake effect and resumes that same operation after an uncertain
+	// result. Netplane therefore records dispatch only after the original
+	// operation has completed.
+	return admit()
 }

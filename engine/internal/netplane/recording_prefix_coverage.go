@@ -58,6 +58,15 @@ func recordingInputDomainFailureReason(domain recordingHostInputDomain) string {
 		kind = "held_failed_dial"
 	case domain.Connect != nil:
 		kind = "connect"
+	case domain.PlanSourceScope != nil:
+		kind = "plan_source_scope"
+		if domain.PlanSourceScope.RequestAuthority != "" {
+			detail = ":" + domain.PlanSourceScope.RequestAuthority
+		} else if domain.PlanSourceScope.Authority != "" {
+			detail = ":" + domain.PlanSourceScope.Authority
+		} else {
+			detail = ":" + domain.PlanSourceScope.ServerName
+		}
 	case domain.TLSPreapplication != nil:
 		kind = "tls_preapplication"
 		detail = ":" + domain.TLSPreapplication.TLSPreapplicationEvidenceRef
@@ -295,7 +304,13 @@ func (n *Netplane) recordingSourceRequestCoverage(ctx context.Context, workspace
 		return
 	}
 	for _, domain := range window.Stop.Prefix.Domains {
-		if domain.Native.ConnectionID != source.NativeConnectionID || source.CaptureSourceID != source.TunnelID {
+		if domain.Native.ConnectionID != source.NativeConnectionID {
+			continue
+		}
+		if scope := domain.PlanSourceScope; scope != nil && recordingPlanSourceScopeExcludesGap(*scope, source) {
+			return true, true, append([]string{}, window.EvidenceRefs...), nil
+		}
+		if source.CaptureSourceID != source.TunnelID {
 			continue
 		}
 		live := recordingProtocolInput(domain)
@@ -495,7 +510,7 @@ func (n *Netplane) readRecordingPrefixWindow(ctx context.Context, workspace stri
 			err = recordingPrefixError("publication/reference closure")
 			return
 		}
-		retiredRefs, retirementErr := n.verifyRecordingHostInputRetirements(ctx, workspace, binding, prefix, r.RetiredInputs, re.Sequence-1)
+		retiredRefs, retirementErr := n.verifyRecordingHostInputRetirements(ctx, workspace, binding, recording, prefix, r.RetiredInputs, re.Sequence-1)
 		if retirementErr != nil {
 			err = retirementErr
 			return
@@ -539,7 +554,7 @@ func (n *Netplane) readRecordingPrefixWindow(ctx context.Context, workspace stri
 			window.markIncomplete("host_producer:" + phase)
 		}
 		for _, domain := range prefix.Domains {
-			positive, e = n.verifyRecordingInputDomain(ctx, workspace, binding, prefix.Producer, domain, event.BoundarySeq)
+			positive, e = n.verifyRecordingInputDomain(ctx, workspace, binding, recording, prefix.Producer, domain, event.BoundarySeq, phase)
 			if e != nil {
 				err = e
 				return
@@ -592,8 +607,11 @@ func recordingBoundarySnapshotMatches(current, saved store.NetworkRecordingDocum
 	return reflect.DeepEqual(saved.ThroughSeq, current.ThroughSeq) && saved.StoppedAt == current.StoppedAt && saved.StoppedAt != ""
 }
 
-func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace string, binding contracts.Binding, cut hostCaptureCheckpointReceipt, domain recordingHostInputDomain, boundary int64) (bool, error) {
+func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace string, binding contracts.Binding, recording store.NetworkRecordingDocument, cut hostCaptureCheckpointReceipt, domain recordingHostInputDomain, boundary int64, phase string) (bool, error) {
 	d := domain.Cut
+	if domain.PlanSourceScope != nil {
+		return n.verifyRecordingPlanSourceScope(ctx, workspace, binding, recording, cut, domain, phase)
+	}
 	if native := domain.Native; native.ReservationTerminal != nil {
 		empty := inputCheckpointPrefix{Bytes: 0, SHA256: digest.Hash(nil)}
 		return verifyHostRecordingReservationTerminal(native, cut) && d == (inputCheckpointCut{CheckpointID: cut.CheckpointID, SourceID: native.ConnectionID, Observed: empty, Sent: empty}) && domain.RetiredHost == nil && domain.Connect == nil && domain.Live == nil && domain.Terminal == nil && domain.FailedDial == nil && domain.HeldFailedDial == nil && domain.TLSPreapplication == nil && len(domain.Publications) == 0 && domain.WireReadError == "" && domain.HTTP1ReadInterruptWireErrors == 0, nil
@@ -1409,6 +1427,10 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 	if err != nil {
 		return false, err
 	}
+	scopedPublications, err := n.verifyRecordingPlanSourceScopePublications(ctx, workspace, recording, window, actual)
+	if err != nil {
+		return false, err
+	}
 	sequences := map[string]int64{}
 	for _, publication := range actual {
 		sequences[publication.FlowID] = publication.Sequence
@@ -1469,6 +1491,19 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 				return false, recordingPrefixError("publication source association")
 			}
 			sets[index][a.FlowID] = publication
+		}
+		for _, publication := range scopedPublications {
+			if publication.FirstPublicationSeq > boundary.Event.BoundarySeq {
+				continue
+			}
+			id := publication.Admission.FlowID
+			if existing, exists := sets[index][id]; exists {
+				if !reflect.DeepEqual(existing, publication) {
+					return false, recordingPrefixError("scoped publication changed")
+				}
+				continue
+			}
+			sets[index][id] = publication
 		}
 		// Cumulative domain prefixes also account for publications preceding
 		// AfterSeq. They are parser dependencies, even when outside membership.
@@ -1535,6 +1570,10 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 		}
 		if old.Native.ReservationTerminal != nil && !reflect.DeepEqual(old.Native.ReservationTerminal, later.Native.ReservationTerminal) {
 			return false, recordingPrefixError("reservation terminal changed")
+		}
+		if old.PlanSourceScope != nil && (later.PlanSourceScope == nil ||
+			!reflectRecordingPlanSourceScopeEqual(*old.PlanSourceScope, *later.PlanSourceScope)) {
+			return false, recordingPrefixError("plan source scope changed")
 		}
 		if a := old.RetiredHost; a != nil {
 			b := later.RetiredHost

@@ -56,6 +56,7 @@ type recordingHostInputDomain struct {
 	HeldFailedDial               *recordingHeldFailedDialDomain    `json:"heldFailedDial,omitempty"`
 	RetiredHost                  *recordingRetiredHostDomain       `json:"retiredHost,omitempty"`
 	Connect                      *recordingConnectInputPrefix      `json:"connect,omitempty"`
+	PlanSourceScope              *recordingPlanSourceScope         `json:"planSourceScope,omitempty"`
 	Native                       hostRecordingNativeSource         `json:"native"`
 	Cut                          inputCheckpointCut                `json:"cut"`
 	Live                         *liveInputCheckpointFacts         `json:"live,omitempty"`
@@ -208,7 +209,7 @@ func (t *recordingHostBoundaryTiming) setWait(kind string) {
 
 // The caller owns all returned leases, including on an error. Waiting here
 // holds no binding admission, capture-entry lock or database transaction.
-func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, binding contracts.Binding, cut hostCaptureCheckpointReceipt, history *recordingNativeHistoryBudget) (prefix recordingHostPrefix, leases []recordingHostInputLease, err error) {
+func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, binding contracts.Binding, recording store.NetworkRecordingDocument, cut hostCaptureCheckpointReceipt, history *recordingNativeHistoryBudget) (prefix recordingHostPrefix, leases []recordingHostInputLease, err error) {
 	prefix = recordingHostPrefix{recordingHostPrefixHeader: recordingHostPrefixHeader{Contract: recordingHostPrefixContract, BindingID: binding.BindingID, Producer: cut}, Domains: []recordingHostInputDomain{}}
 	timing := recordingHostTiming(ctx)
 	timing.setPhase("native_inventory")
@@ -305,13 +306,13 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 			domain.Cut = inputCheckpointCut{CheckpointID: cut.CheckpointID, SourceID: source.ConnectionID, Observed: empty, Sent: empty}
 		} else if source.Current != nil && source.Terminal == nil {
 			var input *recordingHostInputLease
-			domain, input, err = n.prepareRecordingCurrentSource(ctx, s, binding, cut, domain, owners[source.ConnectionID], children[source.ConnectionID])
+			domain, input, err = n.prepareRecordingCurrentSource(ctx, s, binding, recording, cut, domain, owners[source.ConnectionID], children[source.ConnectionID])
 			if input != nil {
 				input.domainIndex = len(prefix.Domains)
 				leases = append(leases, *input)
 			}
 		} else {
-			err = n.prepareRecordingTerminalDomain(ctx, s, binding, &domain, cut, &terminalFlows)
+			err = n.prepareRecordingTerminalDomain(ctx, s, binding, recording, &domain, cut, &terminalFlows)
 		}
 		if err != nil {
 			return prefix, leases, err
@@ -341,7 +342,7 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 
 // A source absent from the held roster is not empty. Join its actual native
 // terminal to the original host receipt, parser prefix and first publications.
-func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session, binding contracts.Binding, domain *recordingHostInputDomain, producer hostCaptureCheckpointReceipt, flows *recordingTerminalFlows) error {
+func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session, binding contracts.Binding, recording store.NetworkRecordingDocument, domain *recordingHostInputDomain, producer hostCaptureCheckpointReceipt, flows *recordingTerminalFlows) error {
 	sequence, err := n.DB.Seq(ctx)
 	if err != nil {
 		return err
@@ -368,7 +369,24 @@ func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session
 	if timing := recordingHostTiming(ctx); timing != nil {
 		timing.sourceID = host.TunnelID
 	}
-	if host.Connect != nil || host.BindingID != binding.BindingID {
+	if host.BindingID != binding.BindingID {
+		return errors.New("NETWORK_RECORDING_TERMINAL_WIRE_UNCONFIRMED")
+	}
+	scope, err := n.recordingPlanSourceScopeForTerminal(ctx, s, binding, recording, producer, *domain, host)
+	if err != nil {
+		return err
+	}
+	if scope != nil {
+		domain.PlanSourceScope = scope
+		domain.Cut = inputCheckpointCut{SourceID: host.TunnelID,
+			Observed: inputCheckpointPrefix{Bytes: domain.Native.Terminal.ClientReadBytes, SHA256: domain.Native.Terminal.ClientObservedSHA256},
+			Sent:     inputCheckpointPrefix{Bytes: domain.Native.Terminal.ClientSendCompletedBytes, SHA256: domain.Native.Terminal.ClientSendCompletedSHA256},
+			HostWire: inputCheckpointPrefix{Bytes: host.Wire.ReadBytes, SHA256: host.Wire.ReadSHA256}}
+		domain.Terminal = host
+		domain.EvidenceRefs = append(domain.EvidenceRefs, record.EvidenceRefs...)
+		return nil
+	}
+	if host.Connect != nil {
 		return errors.New("NETWORK_RECORDING_TERMINAL_WIRE_UNCONFIRMED")
 	}
 	if host.RetiredInput != nil {
@@ -624,6 +642,10 @@ func recordingDomainOwnsTunnel(domain recordingHostInputDomain, id string) bool 
 	if id == domain.Cut.SourceID || domain.Connect != nil && id == domain.Connect.TunnelID {
 		return true
 	}
+	if scope := domain.PlanSourceScope; scope != nil &&
+		(id != "" && id == scope.ParentTunnelID || id != "" && id == scope.TunnelID) {
+		return true
+	}
 	p := recordingRetiredInput(domain)
 	return p != nil && p.Connect != nil && id == p.Connect.TunnelID
 }
@@ -724,15 +746,34 @@ func (n *Netplane) recordingHostSourceGuards(ctx context.Context, s Session, bin
 		return nil, err
 	}
 	var attempt contracts.Attempt
-	if _, err = n.DB.GetInWorkspace(ctx, "attempt", binding.AttemptID, s.WorkspaceID, &attempt); err != nil {
+	attemptRevision, err := n.DB.GetInWorkspace(ctx, "attempt", binding.AttemptID, s.WorkspaceID, &attempt)
+	if err != nil {
 		return nil, err
 	}
 	var hold contracts.Hold
 	if _, err = n.DB.Get(ctx, "hold", attempt.HoldID, &hold); err != nil {
 		return nil, err
 	}
-	if device.Fenced || device.Epoch != attempt.EpochAtStart || device.SessionID != attempt.SessionIDAtStart || device.HoldID != hold.HoldID || hold.State != "active" || hold.WorkspaceID != s.WorkspaceID || hold.DeviceID != s.DeviceID || hold.OwnerKind != "run" || hold.OwnerID != attempt.RunID || hold.Epoch != device.Epoch || device.PreparationID == "" {
+	sessionMatches := device.SessionID == attempt.SessionIDAtStart
+	successorGuard := store.Doc{}
+	if !sessionMatches && device.SessionID != "" && attempt.SessionIDAtStart != "" {
+		head, successorErr := n.DB.NativeSessionSuccessor(ctx, s.WorkspaceID, device.DeviceID, attempt.AttemptID, attempt.SessionIDAtStart, device.SessionID)
+		if successorErr != nil {
+			return nil, errors.New("NETWORK_RECORDING_TRANSPORT_SUCCESSOR_UNPROVEN")
+		}
+		var currentHead store.NativeSessionSuccessorHead
+		headRevision, successorErr := n.DB.GetInWorkspace(ctx, "native_session_successor", store.NativeSessionSuccessorHeadID(device.DeviceID, attempt.AttemptID), s.WorkspaceID, &currentHead)
+		if successorErr != nil || !reflect.DeepEqual(currentHead, head) {
+			return nil, errors.Join(successorErr, errors.New("NETWORK_RECORDING_TRANSPORT_SUCCESSOR_CHANGED"))
+		}
+		sessionMatches = true
+		successorGuard = store.Doc{Kind: "native_session_successor", ID: store.NativeSessionSuccessorHeadID(device.DeviceID, attempt.AttemptID), Workspace: s.WorkspaceID, Expected: &headRevision, ReadOnly: true}
+	}
+	if device.Fenced || device.DeviceID != attempt.DeviceID || attempt.Lifecycle != "running" || device.Epoch != attempt.EpochAtStart || hold.SessionID != device.SessionID || device.HoldID != hold.HoldID || hold.State != "active" || hold.WorkspaceID != s.WorkspaceID || hold.DeviceID != s.DeviceID || hold.OwnerKind != "run" || hold.OwnerID != attempt.RunID || hold.Epoch != device.Epoch || device.PreparationID == "" {
 		return nil, errors.New("NETWORK_RECORDING_DEVICE_OWNER_CHANGED")
+	}
+	if !sessionMatches {
+		return nil, errors.New("NETWORK_RECORDING_TRANSPORT_SUCCESSOR_UNPROVEN")
 	}
 	_, preparationGuards, err := n.captureNativeSource(ctx, s.WorkspaceID, device)
 	if err != nil {
@@ -741,6 +782,7 @@ func (n *Netplane) recordingHostSourceGuards(ctx context.Context, s Session, bin
 	guards := []store.Doc{
 		{Kind: "host_capture", ID: r.ID, Workspace: s.WorkspaceID, Expected: &revision, ReadOnly: true},
 		{Kind: "host_capture_lease", ID: r.ID, Workspace: s.WorkspaceID, Expected: &leaseRevision, ReadOnly: true},
+		{Kind: "attempt", ID: attempt.AttemptID, Workspace: s.WorkspaceID, Expected: &attemptRevision, ReadOnly: true},
 		store.DeviceBindingGuard(device),
 		{Kind: "hold", ID: hold.HoldID, Workspace: s.WorkspaceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
 			var current contracts.Hold
@@ -762,6 +804,9 @@ func (n *Netplane) recordingHostSourceGuards(ctx context.Context, s Session, bin
 			}
 			return nil
 		}},
+	}
+	if successorGuard.ID != "" {
+		guards = append(guards, successorGuard)
 	}
 	return append(guards, preparationGuards...), nil
 }
@@ -916,7 +961,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	}
 	history := recordingNativeHistoryBudget{pool: n.captureMemory, workspace: workspace}
 	defer history.close()
-	prefix, owned, err := n.prepareRecordingHostPrefix(holdCtx, s, info, cut, &history)
+	prefix, owned, err := n.prepareRecordingHostPrefix(holdCtx, s, info, recording, cut, &history)
 	leases = owned
 	if err != nil {
 		return result, true, err
@@ -949,7 +994,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 		return result, true, errors.Join(err, errors.New("NETWORK_RECORDING_NATIVE_HOLD_CHANGED"))
 	}
 	timing.setPhase("input_revalidation")
-	if err = n.revalidateRecordingHostInputs(holdCtx, info, prefix, leases, retiredInputs, readContinuations); err != nil {
+	if err = n.revalidateRecordingHostInputs(holdCtx, info, recording, prefix, leases, retiredInputs, readContinuations); err != nil {
 		return result, true, err
 	}
 	timing.setPhase("source_guards")
@@ -973,7 +1018,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	// owner observation checks the same cuts across commit, including any
 	// original retirement that joined while the writer was queued.
 	timing.setPhase("committed_input_revalidation")
-	if err = n.revalidateRecordingHostInputs(holdCtx, info, prefix, leases, retiredInputs, readContinuations); err != nil {
+	if err = n.revalidateRecordingHostInputs(holdCtx, info, recording, prefix, leases, retiredInputs, readContinuations); err != nil {
 		return result, true, err
 	}
 	commitHash, err := recordingHostReceiptHash(result)

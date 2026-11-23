@@ -2246,7 +2246,6 @@ extension NativeExecutor {
                 if let previousTrace { Thread.current.threadDictionary["ViloxExecutionTrace"] = previousTrace }
                 else { Thread.current.threadDictionary.removeObject(forKey: "ViloxExecutionTrace") }
             }
-            let ready: NSNumber
             do {
                 let app = XCUIApplication(bundleIdentifier: request.app)
                 guard try ViloxNativeEvents.foreground(for: app).boolValue else {
@@ -2256,13 +2255,17 @@ extension NativeExecutor {
                 let now = DispatchTime.now().uptimeNanoseconds
                 guard now < deadline else { throw NativeActFailureError.code("TIMEOUT") }
                 let remaining = Double(deadline - now) / 1_000_000_000
-                ready = try ViloxNativeEvents.waitForQuiescence(for: app, timeout: remaining)
+                // XCTest's animation monitor can remain active for the whole
+                // action budget even when the main run loop is idle. Bound only
+                // this presentation barrier; the subsequent fresh capture,
+                // target identity and hit-test checks still decide admission.
+                _ = try ViloxNativeEvents.waitForQuiescence(for: app, timeout: min(remaining, 2))
             } catch let error as NativeActFailureError { throw error }
             catch { try check(); throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
             try check()
-            guard ready.boolValue else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
             // This barrier admits pointer input and settles scroll search's
-            // terminal predicate; record completion itself is owned by perform().
+            // terminal predicate. A timed-out animation monitor does not prove
+            // target instability by itself; callers must reread and validate it.
             quiescencePending = false
         }
         private func admit(_ initial: Capture, _ actionTarget: NativeActTarget?) async throws -> (Capture, Target?, [Step]) {

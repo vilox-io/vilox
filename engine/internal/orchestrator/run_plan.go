@@ -28,6 +28,9 @@ type PlannedCase struct {
 	RuntimeKind      string `json:"runtimeKind"`
 	RequiredDeviceID string `json:"requiredDeviceId,omitempty"`
 	Applicable       bool   `json:"applicable"`
+	// Frozen once from the definition. Admission resolves a Session from it;
+	// an attempt never re-derives the need.
+	NetworkRequired bool `json:"networkRequired,omitempty"`
 }
 
 func runPlanHash(plan RunPlan) string {
@@ -120,8 +123,17 @@ func makeRunPlan(r contracts.Run, definition workersup.Definition) (RunPlan, err
 		return plan, err
 	}
 	for _, test := range tests {
+		networkRequired, networkKnown := false, false
 		for _, target := range plan.CoverageTargets {
-			plan.Cells = append(plan.Cells, PlannedCase{CellID: runCellID(test.TestID, target), TestID: test.TestID, Title: test.Title, Platform: target.Platform, RuntimeKind: target.RuntimeKind, RequiredDeviceID: target.RequiredDeviceID, Applicable: testApplies(test, contracts.Device{Platform: target.Platform, Kind: target.RuntimeKind})})
+			applicable := testApplies(test, contracts.Device{Platform: target.Platform, Kind: target.RuntimeKind})
+			if applicable && !networkKnown {
+				environment, err := frozenNetworkEnvironment(definition, test)
+				if err != nil {
+					return plan, err
+				}
+				networkRequired, networkKnown = caseRequiresNetworkBinding(test, environment), true
+			}
+			plan.Cells = append(plan.Cells, PlannedCase{CellID: runCellID(test.TestID, target), TestID: test.TestID, Title: test.Title, Platform: target.Platform, RuntimeKind: target.RuntimeKind, RequiredDeviceID: target.RequiredDeviceID, Applicable: applicable, NetworkRequired: applicable && networkRequired})
 		}
 	}
 	plan.Hash = runPlanHash(plan)

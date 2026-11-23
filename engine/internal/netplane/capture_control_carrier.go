@@ -84,6 +84,30 @@ func (n *Netplane) captureControlDevice(ctx context.Context, source contracts.De
 	}
 	return current, nil
 }
+
+// A fenced iOS source retirement can outlive the Agent delivery that created
+// it. The replacement controller may inspect and retire the exact persisted
+// source, but it is never treated as the original controller for an unfenced
+// operation. This keeps upgrade recovery distinct from replay.
+func (n *Netplane) captureRetirementDevice(ctx context.Context, source contracts.Device) (contracts.Device, error) {
+	var current contracts.Device
+	if _, err := n.DB.Get(ctx, "device", source.DeviceID, &current); err != nil {
+		return current, err
+	}
+	for _, device := range []contracts.Device{source, current} {
+		binding := device.IosAgentControl
+		if device.Platform != "ios" || device.Kind != "physical" || device.DeviceID != source.DeviceID ||
+			device.PlatformIdentityRef != source.PlatformIdentityRef || binding.ControlPreparationID == "" ||
+			binding.SourceIdentity.AppGroupID != source.IosAgentControl.SourceIdentity.AppGroupID || binding.State != "ready" {
+			return current, errCaptureControlSourceIdentityChanged
+		}
+	}
+	if !capturePresenceAllowsControlProof(current) {
+		return current, errCaptureControlSourceUnavailable
+	}
+	return current, nil
+}
+
 func captureReadDevice(ctx context.Context, frozen contracts.Device) contracts.Device {
 	if d, ok := ctx.Value(captureControlDeviceKey{}).(contracts.Device); ok {
 		return d

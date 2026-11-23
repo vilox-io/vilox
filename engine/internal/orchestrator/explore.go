@@ -38,7 +38,7 @@ func (o *Orchestrator) Explore(ctx context.Context, workspace, hash string, netw
 		return contracts.Run{}, err
 	}
 	networkSessions = maps.Clone(networkSessions)
-	guard, err := o.validateExplorationAdmission(ctx, workspace, hash, definition, networkSessions)
+	guard, networkSessions, err := o.validateExplorationAdmission(ctx, workspace, hash, definition, networkSessions)
 	if err != nil {
 		return contracts.Run{}, err
 	}

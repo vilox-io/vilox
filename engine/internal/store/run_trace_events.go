@@ -135,7 +135,7 @@ related AS (
  JOIN events e INDEXED BY events_trace_subject ON e.workspace=?1 AND e.subject=s.id AND e.seq>?4 AND e.seq<=?5
  -- Gateway subjects are the durable caller owner, never IDs returned inside
  -- a structured model output. Run-wide calls cannot identify one attempt.
- WHERE (e.kind IN ('model.call','model.structured_output','model.decision','model.text_read')
+ WHERE (e.kind IN ('model.call','model.structured_output','model.decision_started','model.decision','model.text_read')
   AND (s.category='attempt' OR s.category='run' AND ?3=''))
  OR CASE s.category
  WHEN 'run' THEN (e.kind GLOB 'run.*' OR e.kind IN ('app.retirement_planned','execution.sources_recovered','network.client_retirement_planned','network.client_retirement_unresolved'))
