@@ -130,13 +130,13 @@ func captureResult(result contracts.NativeNetworkCaptureResult, plan providers.N
 }
 
 func (p *Provider) NetworkCapturePrepare(ctx context.Context, d contracts.Device, q contracts.NativeNetworkCapturePrepareRequest) (r contracts.NativeNetworkCaptureResult, err error) {
-	if q.Platform != "android" {
+	if q.Platform != "android" || q.CaptureHostAddresses == nil {
 		return r, captureProtocol("NETWORK_CAPTURE_REQUEST_PLATFORM_MISMATCH")
 	}
 	if err = p.captureCall(ctx, d, q.Owner, "prepare", q, &r); err != nil {
 		return r, err
 	}
-	plan := providers.NetworkCapturePlan{Platform: "android", Owner: q.Owner, AppIDs: q.AppIDs, ProxyAddress: q.ProxyAddress, DNSAddress: q.DnsAddress, CaptureHostAddresses: q.CaptureHostAddresses, UnderlyingNetworkHandle: q.UnderlyingNetworkHandle}
+	plan := providers.NetworkCapturePlan{Platform: "android", Owner: q.Owner, AppIDs: q.AppIDs, ProxyAddress: q.ProxyAddress, DNSAddress: q.DnsAddress, CaptureHostAddresses: slices.Clone(*q.CaptureHostAddresses), UnderlyingNetworkHandle: q.UnderlyingNetworkHandle}
 	return r, captureResult(r, plan, q.RequestID, "prepare")
 }
 func (p *Provider) captureMutation(ctx context.Context, d contracts.Device, plan providers.NetworkCapturePlan, q contracts.NativeNetworkCaptureMutationRequest, kind string) (r contracts.NativeNetworkCaptureResult, err error) {

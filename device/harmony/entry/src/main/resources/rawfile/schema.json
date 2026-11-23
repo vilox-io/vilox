@@ -4553,7 +4553,8 @@
             "minLength": 2,
             "maxLength": 45
           },
-          "uniqueItems": true
+          "uniqueItems": true,
+          "x-preserve-presence": true
         },
         "iosPacketTunnelPlan": {
           "$ref": "#/$defs/IOSPacketTunnelPlan",

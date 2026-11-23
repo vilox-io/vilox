@@ -104,7 +104,7 @@ func (s *AndroidCaptureService) prepareLocked(ctx context.Context, p authz.Princ
 	}
 	now, id := store.Now(), store.ID("android_capture")
 	owner := contracts.NativeNetworkCaptureOwner{DeviceID: device.DeviceID, PreparationID: source.PreparationID, NetworkSessionID: sessionID, RouteID: route.RouteID, CaptureID: id, Generation: store.ID("capture_generation")}
-	q := contracts.NativeNetworkCapturePrepareRequest{Platform: "android", ProtocolVersion: contracts.NativeProtocolVersion, Owner: owner, RequestID: requestID, AppIDs: apps, ProxyAddress: route.ProxyAddress, DnsAddress: dns, CaptureHostAddresses: slices.Clone(captureHosts), UnderlyingNetworkHandle: underlying}
+	q := contracts.NativeNetworkCapturePrepareRequest{Platform: "android", ProtocolVersion: contracts.NativeProtocolVersion, Owner: owner, RequestID: requestID, AppIDs: apps, ProxyAddress: route.ProxyAddress, DnsAddress: dns, CaptureHostAddresses: captureHostAddressesField(captureHosts), UnderlyingNetworkHandle: underlying}
 	if err := contracts.Validate("NativeNetworkCapturePrepareRequest", q); err != nil {
 		return r, nil, err
 	}

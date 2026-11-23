@@ -9,6 +9,11 @@ import (
 	"dev.vilox/engine/internal/contracts"
 )
 
+func captureHostAddressesField(values []string) *[]string {
+	field := slices.Clone(values)
+	return &field
+}
+
 // captureHostAddresses derives only the exact on-link services this device is
 // already authorized to reach through a current direct device-to-host route.
 // A connected LAN route otherwise wins over an App VPN's default route.

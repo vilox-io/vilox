@@ -82,7 +82,7 @@ func (s *AndroidCaptureService) StartAttempt(ctx context.Context, workspace, run
 	if !admitted {
 		return s.resumeAttemptStart(ctx, r, routing)
 	}
-	q := contracts.NativeNetworkCapturePrepareRequest{Platform: "android", ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, RequestID: r.LastRequestID, AppIDs: r.Plan.AppIDs, ProxyAddress: r.Plan.ProxyAddress, DnsAddress: r.Plan.DNSAddress, CaptureHostAddresses: slices.Clone(r.Plan.CaptureHostAddresses), UnderlyingNetworkHandle: r.Plan.UnderlyingNetworkHandle}
+	q := contracts.NativeNetworkCapturePrepareRequest{Platform: "android", ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, RequestID: r.LastRequestID, AppIDs: r.Plan.AppIDs, ProxyAddress: r.Plan.ProxyAddress, DnsAddress: r.Plan.DNSAddress, CaptureHostAddresses: captureHostAddressesField(r.Plan.CaptureHostAddresses), UnderlyingNetworkHandle: r.Plan.UnderlyingNetworkHandle}
 	result, callErr := s.config.Adapter.NetworkCapturePrepare(ctx, r.Device, q)
 	c, err := s.receive(ctx, r, 1, result, callErr)
 	if err != nil {
@@ -213,7 +213,7 @@ func (s *AndroidCaptureService) prepareAttemptLocked(ctx context.Context, worksp
 	}
 	owner := contracts.NativeNetworkCaptureOwner{DeviceID: device.DeviceID, PreparationID: source.PreparationID, NetworkSessionID: session.SessionID, RouteID: route.RouteID, CaptureID: id, Generation: store.ID("capture_generation")}
 	apps := []string{endpoint.AppID}
-	q := contracts.NativeNetworkCapturePrepareRequest{Platform: "android", ProtocolVersion: contracts.NativeProtocolVersion, Owner: owner, RequestID: requestID, AppIDs: apps, ProxyAddress: route.ProxyAddress, DnsAddress: routing.DNSAddress, CaptureHostAddresses: slices.Clone(captureHosts), UnderlyingNetworkHandle: routing.UnderlyingNetworkHandle}
+	q := contracts.NativeNetworkCapturePrepareRequest{Platform: "android", ProtocolVersion: contracts.NativeProtocolVersion, Owner: owner, RequestID: requestID, AppIDs: apps, ProxyAddress: route.ProxyAddress, DnsAddress: routing.DNSAddress, CaptureHostAddresses: captureHostAddressesField(captureHosts), UnderlyingNetworkHandle: routing.UnderlyingNetworkHandle}
 	if err := contracts.Validate("NativeNetworkCapturePrepareRequest", q); err != nil {
 		return r, err
 	}
