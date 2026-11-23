@@ -3161,7 +3161,7 @@
     }
   },
   "currentAcceptance": {
-    "state": "three_simulators_lab66_covered_harmony_ca_https_and_search_acceptance_open",
+    "state": "current_build_three_simulators_lab66_pass_physical_and_business_acceptance_open",
     "studioEngineDelivery": {
       "state": "connected",
       "installedBuildId": "9cd87867d81d46ce9267ede306380939",
@@ -3255,6 +3255,33 @@
         },
         "boundary": "三台模拟器各实跑同一 66 个测试 ID，每台只借用一个网络会话。Android 和 iOS 各 66/66。鸿蒙单轮 65/66，原软键盘出现断言超时，输入、发送、收起通过；带平台日志的同例复跑 4/4 通过，首轮原因尚未证实。三轮所需尝试资源均关闭，网络会话停止，夹具路由关闭。本轮未启动真机用例，也未验证 B 站或无线恢复。"
       }
+    },
+    "r77SimulatorLab66": {
+      "installedBuildId": "ee450aabc5814adfb78dcbfcd63ca42c",
+      "macExtensionVersion": "5000.0.36",
+      "evidence": ".checks/physical-final-20261119/final-closeout-20261122/r77-https-versioned-build/simulator-lab66-final-readback.json",
+      "runs": {
+        "android": {
+          "runId": "run_f330925247cac7e2fd71ea4ce8b2b17f",
+          "passed": 66,
+          "assertionsPassed": 242,
+          "evidence": ".checks/physical-final-20261119/final-closeout-20261122/r73-network/r77-android-final66-sealed-payload.json"
+        },
+        "ios": {
+          "runId": "run_a8ee58c8254ed85e15d1723f05f16ce5",
+          "passed": 66,
+          "assertionsPassed": 242,
+          "evidence": ".checks/physical-final-20261119/final-closeout-20261122/r73-network/r77-ios-final66-sealed-payload.json"
+        },
+        "harmony": {
+          "runId": "run_cb5091591e93657b7a0eab9a2566ddbe",
+          "passed": 66,
+          "assertionsPassed": 242,
+          "evidence": ".checks/physical-final-20261119/final-closeout-20261122/r73-network/r77-harmony-final66-sealed-payload.json"
+        }
+      },
+      "harmonyKeyboardEvidence": ".checks/physical-final-20261119/final-closeout-20261122/r77-https-versioned-build/harmony-keyboard-startup-review.json",
+      "boundary": "同一新版三台模拟器并行实跑各 66/66、242 项断言；各借用一个网络会话，三条会话、四条夹具路由和全部尝试资源关闭。鸿蒙仅验证 Lab HTTPS 反向路由。原软键盘失败来自系统输入法服务启动超时，本次冷启动 491 毫秒，原四项断言均通过；未验证系统层修复。真机和 B 站业务另计。"
     },
     "networkTestSessionPreflight": {
       "installedBuildId": "c305041537354044b2875bca179af162",
