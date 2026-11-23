@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/netip"
+	"slices"
 	"strconv"
 
 	"dev.vilox/engine/internal/contracts"
@@ -153,12 +154,12 @@ func captureResult(result contracts.NativeNetworkCaptureResult, plan providers.N
 		return captureProtocol("NETWORK_CAPTURE_REPLY_OWNER_MISMATCH")
 	}
 	if result.State == "unknown" {
-		if kind != "status" || result.Permission != "unknown" || result.PlanHash != "" || len(result.ActualApps) != 0 || result.ProxyAddress != "" || result.DnsAddress != "" || result.UnderlyingNetworkHandle != "" || result.AppScopeApplied || result.NetworkID != 0 || result.CarrierAddress != "" || result.TunClosed || result.ProducersRetired || result.EventHighWatermark != "0" || result.Operation != (contracts.NativeNetworkCaptureOperation{}) || result.AdmissionProof != nil || result.SystemConsent != nil {
+		if kind != "status" || result.Permission != "unknown" || result.PlanHash != "" || len(result.ActualApps) != 0 || result.ProxyAddress != "" || result.DnsAddress != "" || len(result.CaptureHostAddresses) != 0 || result.UnderlyingNetworkHandle != "" || result.AppScopeApplied || result.NetworkID != 0 || result.CarrierAddress != "" || result.TunClosed || result.ProducersRetired || result.EventHighWatermark != "0" || result.Operation != (contracts.NativeNetworkCaptureOperation{}) || result.AdmissionProof != nil || result.SystemConsent != nil {
 			return captureProtocol("NETWORK_CAPTURE_UNKNOWN_FACTS_INVALID")
 		}
 		return nil
 	}
-	if result.PlanHash == "" || plan.PlanHash != "" && result.PlanHash != plan.PlanHash || !captureApps(result.ActualApps, plan.AppIDs, plan.ActualApps) || result.ProxyAddress != plan.ProxyAddress || result.DnsAddress != plan.DNSAddress || result.UnderlyingNetworkHandle != "" || result.NetworkID != plan.NetworkID || result.CarrierAddress != plan.CarrierAddress {
+	if result.PlanHash == "" || plan.PlanHash != "" && result.PlanHash != plan.PlanHash || !captureApps(result.ActualApps, plan.AppIDs, plan.ActualApps) || result.ProxyAddress != plan.ProxyAddress || result.DnsAddress != plan.DNSAddress || !slices.Equal(result.CaptureHostAddresses, plan.CaptureHostAddresses) || result.UnderlyingNetworkHandle != "" || result.NetworkID != plan.NetworkID || result.CarrierAddress != plan.CarrierAddress {
 		return captureProtocol("NETWORK_CAPTURE_REPLY_PLAN_MISMATCH")
 	}
 	if result.SystemConsent == nil {
@@ -220,7 +221,7 @@ func (p *Provider) NetworkCapturePrepare(ctx context.Context, d contracts.Device
 	if err = p.captureCall(ctx, d, q.Owner, "prepare", q, &r); err != nil {
 		return r, err
 	}
-	plan := providers.NetworkCapturePlan{Platform: "harmony", Owner: q.Owner, AppIDs: q.AppIDs, ProxyAddress: q.ProxyAddress, DNSAddress: q.DnsAddress, NetworkID: q.NetworkID, CarrierAddress: q.CarrierAddress, CarrierToken: q.CarrierToken}
+	plan := providers.NetworkCapturePlan{Platform: "harmony", Owner: q.Owner, AppIDs: q.AppIDs, ProxyAddress: q.ProxyAddress, DNSAddress: q.DnsAddress, CaptureHostAddresses: q.CaptureHostAddresses, NetworkID: q.NetworkID, CarrierAddress: q.CarrierAddress, CarrierToken: q.CarrierToken}
 	return r, captureResult(r, plan, q.RequestID, "prepare")
 }
 func (p *Provider) captureMutation(ctx context.Context, d contracts.Device, plan providers.NetworkCapturePlan, q contracts.NativeNetworkCaptureMutationRequest, kind string) (r contracts.NativeNetworkCaptureResult, err error) {

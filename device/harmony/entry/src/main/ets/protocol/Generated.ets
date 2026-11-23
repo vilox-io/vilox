@@ -657,6 +657,7 @@ export interface NativeNetworkCapturePrepareRequest {
   networkId?: number;
   carrierAddress?: string;
   carrierToken?: string;
+  captureHostAddresses?: Array<string>;
   iosPacketTunnelPlan?: IOSPacketTunnelPlan;
 }
 export interface NativeNetworkCaptureResult {
@@ -681,6 +682,7 @@ export interface NativeNetworkCaptureResult {
   platform: string;
   networkId?: number;
   carrierAddress?: string;
+  captureHostAddresses?: Array<string>;
   appScopeApplied: boolean;
   permission: string;
   admissionProof?: CaptureAdmissionProof;

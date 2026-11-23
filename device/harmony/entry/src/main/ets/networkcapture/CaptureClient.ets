@@ -23,7 +23,15 @@ function publicApiFailure(method: string, error: Object | null | undefined): num
 }
 interface FrozenPlan {
   owner: NativeNetworkCaptureOwner; platform: string; appIds: Array<string>; networkId: number;
-  dnsAddress: string; proxyAddress: string; carrierAddress: string; carrierTokenHash: string;
+  dnsAddress: string; proxyAddress: string; captureHostAddresses: Array<string>; carrierAddress: string; carrierTokenHash: string;
+}
+function literalCaptureHost(address: string): void {
+  const ipv4 = /^(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){3}$/.exec(address);
+  if (ipv4 !== null && address.split('.').every((part: string): boolean => Number(part) <= 255) &&
+      address !== '0.0.0.0' && !address.startsWith('127.')) { return; }
+  if (address.indexOf(':') >= 0 && address === address.trim() && address !== '::' && address !== '::1' &&
+      /^[0-9A-Fa-f:]+$/.test(address)) { return; }
+  throw new Error('HARMONY_CAPTURE_LITERAL_HOST_REQUIRED');
 }
 export async function routingFacts(): Promise<NativeNetworkCaptureRoutingResult> {
   const network = await connection.getDefaultNet();
@@ -70,11 +78,14 @@ export class CaptureClient {
       if (input.platform !== 'harmony' || input.networkId === undefined || !input.carrierAddress || !input.carrierToken ||
           !input.proxyAddress || !input.dnsAddress || !input.appIds ||
           input.appIds.length === 0 || input.appIds.length > 256 || new Set(input.appIds).size !== input.appIds.length ||
-          input.appIds.some((id: string): boolean => id === VPN_BUNDLE || this.config.allowedApps.indexOf(id) < 0)) {
+          input.appIds.some((id: string): boolean => id === VPN_BUNDLE || this.config.allowedApps.indexOf(id) < 0) ||
+          input.captureHostAddresses === undefined || input.captureHostAddresses.length > 64 ||
+          new Set(input.captureHostAddresses).size !== input.captureHostAddresses.length) {
         throw new Error('HARMONY_CAPTURE_SCOPE_NOT_AUTHORIZED');
       }
       const request = input as HarmonyCapturePrepareRequest;
       endpoint(request.proxyAddress); endpoint(request.dnsAddress); endpoint(request.carrierAddress);
+      request.captureHostAddresses.forEach(literalCaptureHost);
       if (this.journal.exists()) {
         const previous = this.journal.read();
         if (sameOwner(previous.request.owner, request.owner)) {
@@ -111,6 +122,7 @@ export class CaptureClient {
       if (actual.networkId !== request.networkId || actual.dnsAddress !== request.dnsAddress) { throw new Error('HARMONY_CAPTURE_ROUTING_CHANGED'); }
       const frozen: FrozenPlan = { owner: request.owner, platform: 'harmony', appIds: request.appIds,
         networkId: request.networkId, dnsAddress: request.dnsAddress, proxyAddress: request.proxyAddress,
+        captureHostAddresses: request.captureHostAddresses.slice(),
         carrierAddress: request.carrierAddress, carrierTokenHash: hash(request.carrierToken) };
       const planHash = hash(canonical(frozen));
       const record: CaptureRecord = { version: 1, request: request, planHash: planHash,

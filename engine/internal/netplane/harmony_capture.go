@@ -175,13 +175,17 @@ func (s *HarmonyCaptureService) Prepare(ctx context.Context, session Session, b 
 	if err != nil || source.State != "completed" || process.Status == "closed" || routing.PreparationID != source.PreparationID {
 		return r, errors.New("HARMONY_CAPTURE_NATIVE_SOURCE_NOT_READY")
 	}
+	captureHosts, err := s.n.captureHostAddresses(ctx, session.WorkspaceID, d)
+	if err != nil {
+		return r, err
+	}
 	id := store.ID("harmony_capture")
 	owner := contracts.NativeNetworkCaptureOwner{DeviceID: d.DeviceID, PreparationID: source.PreparationID, NetworkSessionID: session.SessionID, RouteID: route.RouteID, CaptureID: id, Generation: store.ID("capture_generation")}
 	token, err := vpncarrier.NewToken()
 	if err != nil {
 		return r, err
 	}
-	r = harmonyCaptureRecord{WorkspaceID: session.WorkspaceID, BindingID: b.BindingID, EndpointID: b.EndpointID, AttemptID: b.AttemptID, PrincipalID: sessionPrincipal(session), EngineInstance: s.config.EngineInstance, Device: d, Route: route, HostProxyAddress: route.HostAddress, Plan: providers.NetworkCapturePlan{Platform: "harmony", Owner: owner, AppIDs: slices.Clone(apps), ProxyAddress: route.ProxyAddress, DNSAddress: routing.DnsAddress, NetworkID: routing.NetworkID, CarrierToken: token}, EventAfter: "0", EventHigh: "0"}
+	r = harmonyCaptureRecord{WorkspaceID: session.WorkspaceID, BindingID: b.BindingID, EndpointID: b.EndpointID, AttemptID: b.AttemptID, PrincipalID: sessionPrincipal(session), EngineInstance: s.config.EngineInstance, Device: d, Route: route, HostProxyAddress: route.HostAddress, Plan: providers.NetworkCapturePlan{Platform: "harmony", Owner: owner, AppIDs: slices.Clone(apps), ProxyAddress: route.ProxyAddress, DNSAddress: routing.DnsAddress, CaptureHostAddresses: captureHosts, NetworkID: routing.NetworkID, CarrierToken: token}, EventAfter: "0", EventHigh: "0"}
 	if b.OwnerScope == "run" {
 		r.RunID = b.OwnerID
 	}
@@ -249,7 +253,7 @@ func (s *HarmonyCaptureService) Prepare(ctx context.Context, session Session, b 
 	}
 	r.Plan.CarrierAddress = c.DeviceAddress
 	r.LastRequestID, r.LastKind, r.Pending = store.ID("capture_prepare"), "prepare", true
-	q := contracts.NativeNetworkCapturePrepareRequest{Platform: "harmony", ProtocolVersion: contracts.NativeProtocolVersion, Owner: owner, RequestID: r.LastRequestID, AppIDs: apps, ProxyAddress: r.Plan.ProxyAddress, DnsAddress: r.Plan.DNSAddress, NetworkID: r.Plan.NetworkID, CarrierAddress: r.Plan.CarrierAddress, CarrierToken: r.Plan.CarrierToken}
+	q := contracts.NativeNetworkCapturePrepareRequest{Platform: "harmony", ProtocolVersion: contracts.NativeProtocolVersion, Owner: owner, RequestID: r.LastRequestID, AppIDs: apps, ProxyAddress: r.Plan.ProxyAddress, DnsAddress: r.Plan.DNSAddress, CaptureHostAddresses: slices.Clone(r.Plan.CaptureHostAddresses), NetworkID: r.Plan.NetworkID, CarrierAddress: r.Plan.CarrierAddress, CarrierToken: r.Plan.CarrierToken}
 	if err = contracts.Validate("NativeNetworkCapturePrepareRequest", q); err != nil {
 		return r, err
 	}

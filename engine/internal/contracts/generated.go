@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "cb7a00f8898eb14789ad110bfcfadb8734e0abecae12e7b4ed26e73859faa677"
-const NativeSchemaHash = "248fce7fd178be25dcf531722a2f81e7cbca6506bc05c2b9ace45c1379aa34a7"
+const SchemaHash = "00c2e09b040e96672c03858492aeef8c6795e97f615aa0f9864d0a5286dc66fe"
+const NativeSchemaHash = "e458b1dabe80bb0da617ac8b5529f77a81c8b46b3b1423b2544cb473833c39cc"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -2909,6 +2909,7 @@ type NativeNetworkCapturePrepareRequest struct {
 	NetworkID               int64                     `json:"networkId,omitempty,omitzero"`
 	CarrierAddress          string                    `json:"carrierAddress,omitempty,omitzero"`
 	CarrierToken            string                    `json:"carrierToken,omitempty,omitzero"`
+	CaptureHostAddresses    []string                  `json:"captureHostAddresses,omitempty,omitzero"`
 	IosPacketTunnelPlan     *IOSPacketTunnelPlan      `json:"iosPacketTunnelPlan,omitempty,omitzero"`
 }
 type NativeNetworkCaptureResult struct {
@@ -2933,6 +2934,7 @@ type NativeNetworkCaptureResult struct {
 	Platform                string                        `json:"platform"`
 	NetworkID               int64                         `json:"networkId,omitempty,omitzero"`
 	CarrierAddress          string                        `json:"carrierAddress,omitempty,omitzero"`
+	CaptureHostAddresses    []string                      `json:"captureHostAddresses,omitempty,omitzero"`
 	AppScopeApplied         bool                          `json:"appScopeApplied"`
 	Permission              string                        `json:"permission"`
 	AdmissionProof          *CaptureAdmissionProof        `json:"admissionProof,omitempty,omitzero"`
@@ -5033,4 +5035,4 @@ var Methods = map[string]MethodInfo{
 	"device.connection.switchWireless":   {"control.manual", true, true, "required", "devices connection switch-wireless", "", "", "Switch an already prepared Android or Harmony native execution session to an explicitly supplied network carrier while preserving its native identity, ownership, closure obligations and unknown-input fence. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "658f72db09fdb437c96bd7ae9cb54195e8ae038b73e18e6513e1d1332926d2ce", "ios": "48751e5dd0634b6b208898dab57f6f8385b10c4c61c2d55e8b031b11c7c6178a", "harmony": "ab98c795a26399755279dea2e866199574a7270d5bc315c747e11d0f2d41f96d"}
+var NativeSourceHashes = map[string]string{"android": "290db674fd7656562501a33d1b8db79269ff10f2d9b703690a12f0381f38ffde", "ios": "7806355adc86400d8b545f67ff6d38494fccbc7881a90c5bab18f5ad9296bb01", "harmony": "857e28b59de5f262a0635be5b65a4479dc6c49258b99000de596fd6b6b8a09f5"}

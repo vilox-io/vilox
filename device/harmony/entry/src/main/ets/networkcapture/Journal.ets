@@ -24,6 +24,7 @@ export interface HarmonyCapturePrepareRequest extends NativeNetworkCapturePrepar
   appIds: Array<string>;
   proxyAddress: string;
   dnsAddress: string;
+  captureHostAddresses: Array<string>;
   networkId: number;
   carrierAddress: string;
   carrierToken: string;
@@ -445,6 +446,7 @@ export function result(record: CaptureRecord, requestId?: string): NativeNetwork
     networkSessionId: owner.networkSessionId, routeId: owner.routeId, captureId: owner.captureId, generation: owner.generation,
     state: record.state, planHash: record.planHash, actualApps: record.request.appIds.map((id: string): NativeNetworkCaptureApp => { return { appId: id }; }),
     proxyAddress: record.request.proxyAddress, dnsAddress: record.request.dnsAddress, networkId: record.request.networkId,
+    captureHostAddresses: record.request.captureHostAddresses.slice(),
     carrierAddress: record.request.carrierAddress, permission: record.permission, tunClosed: record.tunClosed,
     producersRetired: record.producersRetired, appScopeApplied: record.appScopeApplied, eventHighWatermark: String(record.events.length),
     systemConsent: record.systemConsent ? record.systemConsent : { state: 'unknown' }

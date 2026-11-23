@@ -14,7 +14,7 @@ import (
 // Caller holds n.mu. The global owner row excludes another session or project;
 // inventory refreshes cannot overwrite it. All admission guards join the same
 // transaction as the native intent, closure, and session claim.
-func (s *AndroidCaptureService) prepareLocked(ctx context.Context, p authz.Principal, workspace, sessionID, requestID string, apps []string, dns, underlying string, verified contracts.ProxyRoute) (androidCaptureRecord, []store.Doc, error) {
+func (s *AndroidCaptureService) prepareLocked(ctx context.Context, p authz.Principal, workspace, sessionID, requestID string, apps []string, dns, underlying string, captureHosts []string, verified contracts.ProxyRoute) (androidCaptureRecord, []store.Doc, error) {
 	var r androidCaptureRecord
 	if err := s.n.DB.DispatchError(); err != nil {
 		return r, nil, err
@@ -104,11 +104,11 @@ func (s *AndroidCaptureService) prepareLocked(ctx context.Context, p authz.Princ
 	}
 	now, id := store.Now(), store.ID("android_capture")
 	owner := contracts.NativeNetworkCaptureOwner{DeviceID: device.DeviceID, PreparationID: source.PreparationID, NetworkSessionID: sessionID, RouteID: route.RouteID, CaptureID: id, Generation: store.ID("capture_generation")}
-	q := contracts.NativeNetworkCapturePrepareRequest{Platform: "android", ProtocolVersion: contracts.NativeProtocolVersion, Owner: owner, RequestID: requestID, AppIDs: apps, ProxyAddress: route.ProxyAddress, DnsAddress: dns, UnderlyingNetworkHandle: underlying}
+	q := contracts.NativeNetworkCapturePrepareRequest{Platform: "android", ProtocolVersion: contracts.NativeProtocolVersion, Owner: owner, RequestID: requestID, AppIDs: apps, ProxyAddress: route.ProxyAddress, DnsAddress: dns, CaptureHostAddresses: slices.Clone(captureHosts), UnderlyingNetworkHandle: underlying}
 	if err := contracts.Validate("NativeNetworkCapturePrepareRequest", q); err != nil {
 		return r, nil, err
 	}
-	r = androidCaptureRecord{Capture: contracts.AndroidNetworkCapture{CaptureID: id, WorkspaceID: workspace, PrincipalID: p.ID, EngineInstance: s.config.EngineInstance, SessionID: sessionID, BindingID: binding.BindingID, ResourceID: id + ":vpn", State: "preparing", Owner: owner, AppIDs: apps, PrepareRequestID: requestID, EventAfter: "0", EventHigh: "0", CreatedAt: now, UpdatedAt: now}, Device: device, Plan: providers.NetworkCapturePlan{Platform: "android", Owner: owner, AppIDs: apps, ProxyAddress: route.ProxyAddress, DNSAddress: dns, UnderlyingNetworkHandle: underlying}, LastRequestID: requestID, LastKind: "prepare", Pending: true}
+	r = androidCaptureRecord{Capture: contracts.AndroidNetworkCapture{CaptureID: id, WorkspaceID: workspace, PrincipalID: p.ID, EngineInstance: s.config.EngineInstance, SessionID: sessionID, BindingID: binding.BindingID, ResourceID: id + ":vpn", State: "preparing", Owner: owner, AppIDs: apps, PrepareRequestID: requestID, EventAfter: "0", EventHigh: "0", CreatedAt: now, UpdatedAt: now}, Device: device, Plan: providers.NetworkCapturePlan{Platform: "android", Owner: owner, AppIDs: apps, ProxyAddress: route.ProxyAddress, DNSAddress: dns, CaptureHostAddresses: slices.Clone(captureHosts), UnderlyingNetworkHandle: underlying}, LastRequestID: requestID, LastKind: "prepare", Pending: true}
 	r.Ownership = androidCaptureOwnership{Kind: "manual", BindingID: binding.BindingID, RouteID: route.RouteID}
 	r.Route = route
 	var deviceOwner androidCaptureOwner

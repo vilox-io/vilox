@@ -660,6 +660,7 @@ typealias NativeActFailure = String
   val `networkId`: Long? = null,
   val `carrierAddress`: String? = null,
   val `carrierToken`: String? = null,
+  val `captureHostAddresses`: List<String>? = null,
   val `iosPacketTunnelPlan`: IOSPacketTunnelPlan? = null,
 )
 @Serializable data class NativeNetworkCaptureResult(
@@ -684,6 +685,7 @@ typealias NativeActFailure = String
   val `platform`: String,
   val `networkId`: Long? = null,
   val `carrierAddress`: String? = null,
+  val `captureHostAddresses`: List<String>? = null,
   val `appScopeApplied`: Boolean,
   val `permission`: String,
   val `admissionProof`: CaptureAdmissionProof? = null,

@@ -20,9 +20,10 @@ data class VpnCapturePlan(
     val apps: List<AllowedCaptureApp>,
     val proxyAddress: String,
     val dnsAddress: String,
+    val captureHostAddresses: List<String>,
     val underlyingNetworkHandle: Long,
 ) {
-    fun frozen(): VpnCapturePlan = copy(apps = apps.map { it.copy() })
+    fun frozen(): VpnCapturePlan = copy(apps = apps.map { it.copy() }, captureHostAddresses = captureHostAddresses.toList())
 
     fun validateApps(context: Context) {
         require(captureId.isNotEmpty() && generation.isNotEmpty() && networkSessionId.isNotEmpty() && routeId.isNotEmpty() && planHash.isNotEmpty()) { "VPN_OWNER_REQUIRED" }
