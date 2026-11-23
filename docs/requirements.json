@@ -3181,14 +3181,17 @@
         },
         {
           "device": "iOS 模拟器",
-          "observed": "天马实际 Mock，HTTP/2 200。CMP 96 布局和标题各通过 37 项断言。R85 相同会话另验 58 和 108：58 的一项像素断言受下载浮层遮挡，未决；108 已通过 11 项检查，剩余两项超时前未执行。该会话已结束，尝试资源已关闭。",
-          "remaining": "147 截图观测未稳定，保留取消结果。需完成 147、58、108 和老搜索 58/89/96。已打开设备决策页并读到原 DD 有效值 true，无本地覆盖。",
+          "observed": "天马实际 Mock，HTTP/2 200。原 DD 生效值 true、无本地覆盖，经 App 调试页切至 false 并读回。老搜索 58/89/96 实跑 3/3、14 项断言，网络会话和全部尝试资源关闭。随后仅清除该键的本地覆盖，读回 true、无覆盖。CMP 96 布局和标题各通过 37 项断言。R85 同一会话另验 58 和 108：58 的一项像素断言受下载浮层遮挡，未决；108 已通过 11 项检查，剩余两项超时前未执行。该会话已结束，尝试资源已关闭。",
+          "remaining": "CMP 还需完成 147、58 和 108。147 截图观测未稳定，保留取消结果。108 的精确 SearchAll Mock 及交付字段已通过，最后一次视觉判断持续约 104 秒并报错，报告未给出模型供应商级原因。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/ios-native-feed/sealed-report.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-cmp-96-cache-repair/sealed-report.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/ios-cmp-sealed-report.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/ios-cmp-session-final.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/ios-dd-original-decision.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-native-r85-confirmed-dd/sealed-report.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-native-r85-confirmed-dd/session-stop.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/ios-dd-apply-verified.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/ios-dd-restore-verified.json"
           ]
         },
         {
