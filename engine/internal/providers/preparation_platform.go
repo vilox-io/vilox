@@ -274,7 +274,7 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 	if p.Name == "android" {
 		agent.AndroidUserID = BindingString(r, "androidUserId")
 	}
-	if p.Name == "android" || p.Name == "harmony" {
+	if p.Name == "android" || p.Name == "harmony" || p.Name == "ios" {
 		agent.ConfigurationPreparationID = BindingString(r, "configurationPreparationId")
 		if agent.ConfigurationPreparationID == "" {
 			return PreparationResult{Binding: binding}, errors.New("NATIVE_CONFIGURATION_SOURCE_REQUIRED")

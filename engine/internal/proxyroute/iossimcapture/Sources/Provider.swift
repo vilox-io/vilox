@@ -234,9 +234,7 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
         let signingID = flow.metaData.sourceAppSigningIdentifier
         let matches = candidates.compactMap { entry -> (Entry, CaptureExecutable)? in
             guard let executable = entry.executables[identity.path]?.first(where: { candidate in
-                candidate.signingID == signingID && (candidate.vmProcess.map {
-                    $0.pid == identity.pid && captureVMProcessMatches($0) && kernelSourceIdentity(token)?.path == identity.path
-                } ?? true)
+                candidate.signingID == signingID
             }) else { return nil }
             return (entry, executable)
         }
@@ -248,8 +246,7 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
             "pid": identity.pid, "executablePath": identity.path, "applicationEndpoint": endpointText,
             "connectionID": id.uuidString.replacingOccurrences(of: "-", with: "").lowercased(), "captured": true, "transport": "tcp", "targetKind": executable.kind,
             "providerAccepted": true, "identityOperationID": identityOperationID]
-        if let vm = executable.vmProcess { source["vmProcess"] = vm.facts; source["pidVersion"] = identity.pidVersion }
-        else { source["simulatorID"] = executable.simulatorID! }
+        source["simulatorID"] = executable.simulatorID!
         admissionLock.lock()
         guard !stopping, published[entry.configuration.captureID] === entry, entry.accepting,
               !ingressEndpoints.contains(endpointText) else { admissionLock.unlock(); return false }
@@ -480,7 +477,6 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
                 try configuration.validatePreparedScope()
                 guard let providerPath = Bundle.main.executableURL?.resolvingSymlinksInPath().path,
                       configuration.executableScope!.allSatisfy({ $0.path != providerPath }) else { throw failure("REGISTRY_CONTROL_PROCESS_CANNOT_BE_CAPTURE_TARGET") }
-                guard configuration.targets.allSatisfy({ $0.vmProcess.map { $0.hostBoot == registryConfiguration?.hostBoot && captureVMProcessMatches($0) } ?? true }) else { throw failure("VM_PROCESS_IDENTITY_CHANGED") }
                 if let old = entries[configuration.captureID] {
                     guard old.configuration.sessionID == configuration.sessionID, old.configuration.generation != configuration.generation,
                           old.state == "detached", old.drained, old.journalError.isEmpty, old.journal.committed == old.sequence else { throw failure("REGISTRY_ENTRY_DETACH_REQUIRED") }
@@ -604,9 +600,7 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
     }
     private func overlaps(_ a: CaptureConfiguration, _ b: CaptureConfiguration) -> Bool {
         a.executableScope!.contains { x in b.executableScope!.contains { y in
-            guard x.path == y.path && x.signingID == y.signingID else { return false }
-            guard let xv = x.vmProcess, let yv = y.vmProcess else { return true }
-            return xv.pid == yv.pid && xv.hostBoot == yv.hostBoot && xv.startSeconds == yv.startSeconds && xv.startMicros == yv.startMicros
+            x.path == y.path && x.signingID == y.signingID
         } }
     }
     // Called under admissionLock. All leased entries, including detached ones,
@@ -1154,9 +1148,6 @@ private func kernelSourceIdentity(_ data: Data) -> (pid: pid_t, pidVersion: UInt
 // Security resolves the static code from token-bound dynamic code; compare its
 // prepared hash and recheck dynamic validity before opening the flow.
 private func validateSourceIdentity(_ data: Data, executable: CaptureExecutable) throws {
-    if let vm = executable.vmProcess {
-        guard kernelSourceIdentity(data)?.pid == vm.pid, captureVMProcessMatches(vm), kernelSourceIdentity(data)?.path == vm.executablePath else { throw SourceIdentityRejection("vm_precheck", "VM_PROCESS_IDENTITY_CHANGED", 1, hasOSStatus: false) }
-    }
     var code: SecCode?
     let copied = SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributeAudit: data] as CFDictionary, [], &code)
     guard copied == errSecSuccess, let code else { throw SourceIdentityRejection("audit_guest_code", "SOURCE_AUDIT_CODE_UNAVAILABLE", Int(copied)) }
@@ -1176,9 +1167,6 @@ private func validateSourceIdentity(_ data: Data, executable: CaptureExecutable)
     }
     let revalidated = SecCodeCheckValidity(code, [], nil)
     guard revalidated == errSecSuccess else { throw SourceIdentityRejection("dynamic_revalidation", "SOURCE_CODE_REVALIDATION_FAILED", Int(revalidated)) }
-    if let vm = executable.vmProcess {
-        guard captureVMProcessMatches(vm), kernelSourceIdentity(data)?.path == vm.executablePath else { throw SourceIdentityRejection("vm_postcheck", "VM_PROCESS_IDENTITY_CHANGED", 1, hasOSStatus: false) }
-    }
 }
 
 private func applicationEndpoint(_ endpoint: Network.NWEndpoint) -> String? {

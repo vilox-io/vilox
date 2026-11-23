@@ -63,10 +63,39 @@ ExternalProject_Add(grpc_nghttp2
     BUILD_BYPRODUCTS "${GRPC_DEPS_PREFIX}/lib/libnghttp2.a"
     LOG_CONFIGURE ON LOG_BUILD ON LOG_INSTALL ON)
 
-# HTTP2 h2c only: no CLI, other protocols, optional compression or
-# automatic discovery of host libraries. These libraries use the OHOS sysroot.
+find_package(Perl REQUIRED)
+find_program(GRPC_MAKE NAMES gmake make REQUIRED)
+if(OHOS_ARCH STREQUAL "arm64-v8a")
+    set(openssl_target linux-aarch64)
+    set(openssl_triple aarch64-linux-ohos)
+elseif(OHOS_ARCH STREQUAL "x86_64")
+    set(openssl_target linux-x86_64)
+    set(openssl_triple x86_64-linux-ohos)
+else()
+    message(FATAL_ERROR "Unsupported Lab gRPC ABI: ${OHOS_ARCH}")
+endif()
+set(openssl_flags "--target=${openssl_triple} --sysroot=${OHOS_SDK_NATIVE}/sysroot")
+ExternalProject_Add(grpc_openssl
+    SOURCE_DIR "${openssl_SOURCE}"
+    BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/dependencies/openssl"
+    DOWNLOAD_COMMAND ""
+    CONFIGURE_COMMAND "${CMAKE_COMMAND}" -E env
+        "CC=${OHOS_SDK_NATIVE}/llvm/bin/clang"
+        "AR=${OHOS_SDK_NATIVE}/llvm/bin/llvm-ar"
+        "RANLIB=${OHOS_SDK_NATIVE}/llvm/bin/llvm-ranlib"
+        "CFLAGS=${openssl_flags} -D__MUSL__ -fPIC -O2 -ffunction-sections -fdata-sections"
+        "LDFLAGS=${openssl_flags}"
+        "${PERL_EXECUTABLE}" <SOURCE_DIR>/Configure "${openssl_target}"
+        no-shared no-tests no-apps no-docs no-module no-legacy no-engine
+        "--prefix=${GRPC_DEPS_PREFIX}" --libdir=lib
+    BUILD_COMMAND "${GRPC_MAKE}" -j4 build_libs
+    INSTALL_COMMAND "${GRPC_MAKE}" install_dev
+    BUILD_BYPRODUCTS "${GRPC_DEPS_PREFIX}/lib/libssl.a" "${GRPC_DEPS_PREFIX}/lib/libcrypto.a"
+    LOG_CONFIGURE ON LOG_BUILD ON LOG_INSTALL ON)
+
+# Restrict the client to HTTP(S), with no discovery of host libraries or roots.
 ExternalProject_Add(grpc_curl
-    DEPENDS grpc_nghttp2
+    DEPENDS grpc_nghttp2 grpc_openssl
     SOURCE_DIR "${curl_SOURCE}"
     BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/dependencies/curl"
     DOWNLOAD_COMMAND ""
@@ -78,7 +107,12 @@ ExternalProject_Add(grpc_curl
         -DUSE_NGHTTP2=ON -DUSE_NGTCP2=OFF -DUSE_QUICHE=OFF -DUSE_OPENSSL_QUIC=OFF
         "-DNGHTTP2_INCLUDE_DIR=${GRPC_DEPS_PREFIX}/include"
         "-DNGHTTP2_LIBRARY=${GRPC_DEPS_PREFIX}/lib/libnghttp2.a"
-        -DCURL_ENABLE_SSL=OFF -DCURL_USE_OPENSSL=OFF
+        -DCURL_ENABLE_SSL=ON -DCURL_USE_OPENSSL=ON -DOPENSSL_USE_STATIC_LIBS=ON
+        "-DOPENSSL_ROOT_DIR=${GRPC_DEPS_PREFIX}"
+        "-DOPENSSL_INCLUDE_DIR=${GRPC_DEPS_PREFIX}/include"
+        "-DOPENSSL_SSL_LIBRARY=${GRPC_DEPS_PREFIX}/lib/libssl.a"
+        "-DOPENSSL_CRYPTO_LIBRARY=${GRPC_DEPS_PREFIX}/lib/libcrypto.a"
+        -DCURL_CA_BUNDLE=none -DCURL_CA_PATH=none -DCURL_CA_FALLBACK=OFF
         -DCURL_DISABLE_DICT=ON -DCURL_DISABLE_FILE=ON -DCURL_DISABLE_FTP=ON
         -DCURL_DISABLE_GOPHER=ON -DCURL_DISABLE_IMAP=ON -DCURL_DISABLE_LDAP=ON
         -DCURL_DISABLE_LDAPS=ON -DCURL_DISABLE_MQTT=ON -DCURL_DISABLE_POP3=ON

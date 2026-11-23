@@ -666,7 +666,7 @@ func (n *Netplane) resumeHostRouteRun(ctx context.Context, w string, expected Se
 	if err != nil {
 		return s, err
 	}
-	if manual.Scope.DeviceIdentity != device.PlatformIdentityRef || manual.Scope.BootIdentity != device.BootIdentity || manual.Scope.ConnectionGeneration != device.ConnectionGeneration {
+	if manual.Scope.DeviceIdentity != device.PlatformIdentityRef || manual.Scope.BootIdentity != device.BootIdentity || boundConnectionGeneration(s) != device.ConnectionGeneration {
 		restore = false
 	}
 	next := s
@@ -681,6 +681,11 @@ func (n *Netplane) resumeHostRouteRun(ctx context.Context, w string, expected Se
 	var capture hostRouteCapture
 	if restore {
 		next.Capture = manual
+		// The restored manual source serves the carrier this Session was last
+		// rebound to; it never falls back to the frozen manual scope generation.
+		next.Capture.Facts.ConnectionGeneration = s.Capture.Facts.ConnectionGeneration
+		next.Capture.Facts.RebindState = ""
+		next.Capture.Facts.RebindErrorCode = ""
 		next.Capture.GrantedRunID = ""
 		next.Capture.State = "authorization_required"
 		next.Capture.Facts.TrafficVerified = false

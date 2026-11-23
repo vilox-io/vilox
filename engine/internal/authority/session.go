@@ -42,8 +42,26 @@ func (a *Authority) Stop(ctx context.Context, workspace string, expected contrac
 		_, err = a.Hold(ctx, current.HoldID, workspace)
 	}
 	if err == nil {
+		if current.PreparationID != "" {
+			a.mu.Lock()
+			call := a.preparations[current.PreparationID]
+			a.mu.Unlock()
+			if call != nil && call.closing {
+				err = errors.New("PREPARATION_CLOSURE_IN_PROGRESS")
+			}
+		}
+	}
+	if err == nil {
 		owner.stopVersion++
 		current, err = a.beginStopLocked(ctx, workspace, current)
+	}
+	if err == nil {
+		owner.stopsInFlight++
+		defer func() {
+			lane.Lock()
+			owner.stopsInFlight--
+			lane.Unlock()
+		}()
 	}
 	lane.Unlock()
 	if err != nil {

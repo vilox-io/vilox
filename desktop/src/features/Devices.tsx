@@ -120,14 +120,13 @@ export function DeviceCard({
   const textScope = selection ? JSON.stringify([sessionKey, selection.appContext, selection.selector ?? { nodeId: selection.nodeId }]) : "";
   const [setup, setSetup] = useState(false);
   const setupSection = useRef<HTMLDivElement>(null);
-  const [wirelessAddress, setWirelessAddress] = useState("");
   const switchStorageKey = `vilox:wireless-switch:${workspace}:${d.deviceId}`;
-  type SwitchRequest = { reference: StudioRequestReference; address: string; preparationId: string; sessionId: string };
+  type SwitchRequest = { reference: StudioRequestReference; preparationId: string; sessionId: string };
   const [switchRequest, setSwitchRequest] = useState<SwitchRequest | null>(() => {
     try {
       const value = JSON.parse(window.localStorage.getItem(switchStorageKey) ?? "null") as SwitchRequest | null;
       return value?.reference?.method === "device.connection.switchWireless" && value.reference.workspaceId === workspace &&
-        typeof value.reference.requestId === "string" && typeof value.address === "string" && typeof value.preparationId === "string" && typeof value.sessionId === "string" ? value : null;
+        typeof value.reference.requestId === "string" && typeof value.preparationId === "string" && typeof value.sessionId === "string" ? value : null;
     } catch { return null; }
   });
   const [switchBusy, setSwitchBusy] = useState(false);
@@ -144,20 +143,11 @@ export function DeviceCard({
       ? [{ target: wirelessConnection.target, label: "无线入口已确认" }]
       : []),
   ].filter((item, index, all) => all.findIndex(candidate => candidate.target === item.target) === index);
-  const wirelessTargetKey = wirelessTargets.map(item => item.target).join("\n");
   useEffect(() => { if (switchRequest) setSetup(true); }, [switchRequest]);
   useEffect(() => {
     if (!wirelessConnection) return;
     setSetup(true);
   }, [wirelessConnection]);
-  useEffect(() => {
-    if (!wirelessTargets.length || switchRequest) return;
-    const preferred = wirelessConnection && wirelessConnection.platform !== "ios" &&
-      wirelessTargets.some(item => item.target === wirelessConnection.target)
-      ? wirelessConnection.target
-      : wirelessTargets[0].target;
-    setWirelessAddress(current => wirelessTargets.some(item => item.target === current) ? current : preferred);
-  }, [wirelessTargetKey, wirelessConnection, switchRequest]);
   useEffect(() => {
     if (setup && wirelessConnection) {
       setupSection.current?.scrollIntoView({ block: "start" });
@@ -165,9 +155,9 @@ export function DeviceCard({
     }
   }, [setup, wirelessConnection]);
   async function switchWireless(readOriginal = false) {
-    if (switchActive.current || !online || !readOriginal && (switchRequest || d.holdId || d.fenced || d.activeInputId || preparation?.state !== "completed" || !d.control?.sessionId || !wirelessAddress.trim())) return;
+    if (switchActive.current || !online || !readOriginal && (switchRequest || d.holdId || d.fenced || d.activeInputId || preparation?.state !== "completed" || !d.control?.sessionId || !wirelessTargets.length)) return;
     const original = readOriginal ? switchRequest : { reference: requestReference("device.connection.switchWireless", workspace),
-      address: wirelessAddress.trim(), preparationId: d.preparationId ?? "", sessionId: d.control?.sessionId ?? "" };
+      preparationId: d.preparationId ?? "", sessionId: d.control?.sessionId ?? "" };
     if (!original) return;
     try {
       window.localStorage.setItem(switchStorageKey, JSON.stringify(original));
@@ -181,7 +171,7 @@ export function DeviceCard({
         const response = readOriginal ? await readOriginalRequest(original.reference) : null;
         if (response?.error?.code) throw new StudioError(response.error.code, response.error.message, response.error.data, original.reference);
         const result = response ? response.result as Device : await call("device.connection.switchWireless", workspace,
-          { deviceId: d.deviceId, address: original.address }, original.reference.requestId);
+          { deviceId: d.deviceId }, original.reference.requestId);
         if (!result || result.deviceId !== d.deviceId || result.platform !== d.platform || result.control?.sessionId !== original.sessionId)
           throw new StudioError("WIRELESS_SWITCH_RECEIPT_UNCONFIRMED", "原切换回执尚未核对到同一设备与原生会话。", { settlement: "effects_unknown" }, original.reference);
         window.localStorage.removeItem(switchStorageKey);
@@ -986,46 +976,19 @@ export function DeviceCard({
                 }}
               >
                 {wirelessTargets.length ? <>
-                  <label>
-                    当前已发现的无线调试载体
-                    <select
-                      name="address"
-                      value={wirelessAddress}
-                      disabled={switchBusy || !!switchRequest}
-                      onChange={event => setWirelessAddress(event.target.value)}
-                    >
-                      <option value="" disabled>选择当前载体</option>
-                      {wirelessTargets.map(target => <option key={target.target} value={target.target}>
-                        {target.target} · {target.label}
-                      </option>)}
-                    </select>
-                  </label>
-                  <p className="muted">候选来自当前设备发现结果；无需手动记忆或填写 IP:端口。</p>
+                  <p>Engine 当前发现的无线调试载体：{wirelessTargets.map(target => <code key={target.target}>{target.target} · {target.label}</code>)}</p>
+                  <p className="muted">载体由 Engine 按同一设备身份自动发现并选择；无需也不能手工填写 IP:端口。发现多个载体时返回 WIRELESS_CARRIER_AMBIGUOUS。</p>
                 </> : <div role="status">
                   <p>当前设备清单没有可用的无线 carrier endpoint。请先在无线接入入口完成发现、系统配对与调试连接。</p>
-                  <details>
-                    <summary>手工输入调试地址（诊断回退）</summary>
-                    <label>
-                      设备无线调试地址
-                      <input
-                        name="address"
-                        placeholder="手机 IP:调试端口"
-                        value={wirelessAddress}
-                        disabled={switchBusy || !!switchRequest}
-                        onChange={event => setWirelessAddress(event.target.value)}
-                      />
-                    </label>
-                    <p className="muted">仅在平台没有自动发现结果时使用。此地址只用于切换原执行身份，不证明系统配对、无线控制或抓包已经可用。</p>
-                  </details>
                 </div>}
                 <p className="muted">原接入：<code>{d.preparationId || "尚未准备"}</code> · 原生会话：<code>{d.control?.sessionId || "待确认"}</code>。先完成准备并归还占用，再明确切换。</p>
-                <button disabled={!online || !!d.holdId || d.fenced || !!d.activeInputId || preparation?.state !== "completed" || !d.control?.sessionId || switchBusy || !!switchRequest || !wirelessAddress.trim()}>
+                <button disabled={!online || !!d.holdId || d.fenced || !!d.activeInputId || preparation?.state !== "completed" || !d.control?.sessionId || switchBusy || !!switchRequest || !wirelessTargets.length}>
                   切换并核对原执行身份
                 </button>
               </form>
             )}
           </details>
-          {switchRequest && <div role="status"><p>原无线切换请求：<code>{switchRequest.reference.requestId}</code> · <code>{switchRequest.address}</code> · 原接入 <code>{switchRequest.preparationId}</code>。当前结果待核对；不会再次派发。</p>
+          {switchRequest && <div role="status"><p>原无线切换请求：<code>{switchRequest.reference.requestId}</code> · 原接入 <code>{switchRequest.preparationId}</code>。当前结果待核对；不会再次派发。</p>
             <button type="button" disabled={!online || switchBusy} onClick={() => void switchWireless(true)}>读取原切换请求回执</button></div>}
           {switchNotice && <p role="status">{switchNotice}</p>}
           <p className="muted">

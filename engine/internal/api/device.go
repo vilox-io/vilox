@@ -52,7 +52,7 @@ func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contr
 		d, e := s.Authority.Device(ctx, str(x, "deviceId"))
 		return d, e
 	case "device.connection.switchWireless":
-		return s.Authority.ConnectWireless(ctx, ws, str(x, "deviceId"), providers.WirelessRequest{Address: str(x, "address")})
+		return s.Authority.ConnectWireless(ctx, ws, str(x, "deviceId"))
 	case "device.reattach":
 		d, err := s.Authority.Device(ctx, str(x, "deviceId"))
 		if err != nil {

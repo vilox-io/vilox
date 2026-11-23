@@ -81,7 +81,7 @@ func (n *Netplane) ClaimProxyRoute(ctx context.Context, expected Session, route 
 		return err
 	}
 	l := n.listeners[current.SessionID]
-	if n.shuttingDown || !sameSession(current, expected) || current.State != "active" || current.Owner.RunID != "" || !listenerLive(l) ||
+	if n.shuttingDown || !sameSession(current, expected) || !sessionRouteOwner(current, l) || !listenerLive(l) ||
 		l.session.SessionID != current.SessionID || !sameSession(l.session, current) ||
 		route.WorkspaceID != current.WorkspaceID || route.SessionID != current.SessionID || route.DeviceID != current.DeviceID || route.HostAddress != current.Address ||
 		route.State != "planned" || route.RouteID == "" || route.ResourceID == "" || closure.ResourceID != route.ResourceID || closure.OwnerID != current.SessionID ||

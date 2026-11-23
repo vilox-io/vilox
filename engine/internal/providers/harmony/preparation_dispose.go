@@ -62,18 +62,10 @@ func (p *Provider) disposePreparedNativeSource(ctx context.Context, r contracts.
 		}
 		// Observe only the original source and reply. Never resend an intent,
 		// including after an unknown write or an Engine/process restart.
-		return p.observePreparationDispose(ctx, r, responsePath)
+		return p.observePreparationDispose(ctx, r, carrier, responsePath)
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return "", err
-	}
-	// A missing retained host child cannot regain the old aa-test observer.
-	// This is a current-source lifecycle, not migration of an installed source.
-	exited := p.Registry.Processes.ExitSignal(providers.ProcessKey(r))
-	select {
-	case <-exited:
-		return "", errors.New("HARMONY_PREPARATION_DISPOSE_ORIGINAL_LAUNCHER_REQUIRED")
-	default:
 	}
 	if err := nativeForwardBinding(r.CandidateDevice, r); err != nil {
 		return "", err
@@ -130,14 +122,14 @@ func (p *Provider) disposePreparedNativeSource(ctx context.Context, r contracts.
 	}
 	// An unknown HTTP reply stays unknown. Independent original Runner output
 	// and process retirement may still prove source closure without a replay.
-	proof, err = p.observePreparationDispose(ctx, r, responsePath)
+	proof, err = p.observePreparationDispose(ctx, r, carrier, responsePath)
 	if err != nil {
 		return "", errors.Join(callErr, err)
 	}
 	return proof, nil
 }
 
-func (p *Provider) observePreparationDispose(ctx context.Context, r contracts.PreparationRecord, responsePath string) (string, error) {
+func (p *Provider) observePreparationDispose(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device, responsePath string) (string, error) {
 	raw, err := os.ReadFile(responsePath)
 	if err != nil {
 		return "", errors.Join(errors.New("HARMONY_PREPARATION_DISPOSE_REPLY_UNRECORDED"), err)
@@ -163,8 +155,24 @@ func (p *Provider) observePreparationDispose(ctx context.Context, r contracts.Pr
 	if err := contracts.DecodeJSON(raw, &terminal); err != nil {
 		return "", err
 	}
-	if terminal.Owner != diagnosticOwner(r) || terminal.Version != "1" || terminal.State != "exited" || !terminal.ProducerClosed || terminal.Error != "" || terminal.StdoutCloseError != "" || terminal.StderrCloseError != "" {
+	if terminal.Owner != diagnosticOwner(r) || terminal.Version != "1" || terminal.State != "exited" || !terminal.ProducerClosed || terminal.StdoutCloseError != "" || terminal.StderrCloseError != "" {
 		return "", errors.New("HARMONY_PREPARATION_DISPOSE_RUNNER_UNCONFIRMED")
+	}
+	if terminal.Error != "" {
+		if terminal.Error != "signal: interrupt" || reply.State != "accepted" {
+			return "", errors.New("HARMONY_PREPARATION_DISPOSE_RUNNER_UNCONFIRMED")
+		}
+		if err := p.waitPreparationDisposeSourceAbsent(ctx, r, carrier); err != nil {
+			return "", err
+		}
+		if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
+			return "", err
+		}
+		receipt, digestErr := json.Marshal(map[string]any{"terminal": terminal, "response": reply, "processAbsent": true, "launchersAbsent": true})
+		if digestErr != nil {
+			return "", digestErr
+		}
+		return "runner-preparation-disposed-after-host-exit:" + r.PreparationID + ":" + digest.Hash(receipt), nil
 	}
 	raw, err = os.ReadFile(filepath.Join(dir, "stdout.log"))
 	if err != nil {
@@ -190,4 +198,29 @@ func (p *Provider) observePreparationDispose(ctx context.Context, r contracts.Pr
 		return "", errors.New("HARMONY_PREPARATION_DISPOSE_FINISH_TEST_UNCONFIRMED")
 	}
 	return "runner-preparation-disposed:" + r.PreparationID + ":" + digest.Hash(raw), nil
+}
+
+func (p *Provider) waitPreparationDisposeSourceAbsent(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) error {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	absentFrontiers := 0
+	for {
+		rows, err := p.nativeSourceProcessTable(ctx, carrier)
+		if err != nil {
+			return err
+		}
+		if !nativeSourceAppPresent(rows) && p.confirmNativeLaunchersAbsent(ctx, r, carrier, rows) == nil {
+			absentFrontiers++
+			if absentFrontiers == 2 {
+				return nil
+			}
+		} else {
+			absentFrontiers = 0
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(errors.New("HARMONY_OWNED_RUNNER_PROCESS_STILL_PRESENT"), ctx.Err())
+		case <-ticker.C:
+		}
+	}
 }

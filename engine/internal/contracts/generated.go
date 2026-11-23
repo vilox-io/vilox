@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "9173b64d7ceaa34668a5f4caa464c88e142bbf16e50144e056eb465ab6aff8d8"
-const NativeSchemaHash = "2536c1346e9235c4a81fb0e54843914c89c2dd128d7da2ea59d78e47036c6f84"
+const SchemaHash = "76c808ae763cd291ff66f1ce9e56098c6d9a6b1459de3090496b706e5ee5c784"
+const NativeSchemaHash = "0d2e404cca10e336cfb9e92dbad8455719ee7d1adfa4ae855b60553115562f12"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -2032,10 +2032,6 @@ type HostServiceRoute struct {
 	DeviceOrigin         string            `json:"deviceOrigin"`
 	DeviceAddress        string            `json:"deviceAddress"`
 	Operation            string            `json:"operation"`
-	UpstreamTls          HostServiceTLS    `json:"upstreamTls,omitempty,omitzero"`
-}
-type HostServiceTLS struct {
-	CaDer string `json:"caDer"`
 }
 type IOSAgentControlBinding struct {
 	ControlPreparationID string                        `json:"controlPreparationId"`
@@ -2627,6 +2623,18 @@ type NativeCaptureRef struct {
 }
 type NativeCaptureSource struct {
 	SessionID string `json:"sessionId"`
+}
+type NativeCaptureTrustRequest struct {
+	DeviceID      string `json:"deviceId"`
+	PreparationID string `json:"preparationId"`
+	CaSha256      string `json:"caSha256"`
+	LeafDer       string `json:"leafDer"`
+}
+type NativeCaptureTrustResult struct {
+	DeviceID      string `json:"deviceId"`
+	PreparationID string `json:"preparationId"`
+	CaSha256      string `json:"caSha256"`
+	TrustVerified bool   `json:"trustVerified"`
 }
 type NativeCollectField struct {
 	Selector  Selector `json:"selector,omitempty,omitzero"`
@@ -3288,12 +3296,17 @@ type NetworkCaptureFacts struct {
 	HostCaptureID                       string                                  `json:"hostCaptureId,omitempty,omitzero"`
 	IosPlanID                           string                                  `json:"iosPlanId,omitempty,omitzero"`
 	ErrorCode                           string                                  `json:"errorCode,omitempty,omitzero"`
+	ClosureOutcome                      NetworkTestSessionRecovery              `json:"closureOutcome,omitempty,omitzero"`
+	ConnectionGeneration                string                                  `json:"connectionGeneration,omitempty,omitzero"`
+	RebindState                         string                                  `json:"rebindState,omitempty,omitzero"`
+	RebindErrorCode                     string                                  `json:"rebindErrorCode,omitempty,omitzero"`
 	CarrierID                           string                                  `json:"carrierId,omitempty,omitzero"`
 	AdmissionProof                      *CaptureAdmissionProof                  `json:"admissionProof,omitempty,omitzero"`
 	SystemConsent                       *CaptureSystemConsent                   `json:"systemConsent,omitempty,omitzero"`
 	SourceTermination                   *CaptureSourceTerminationProof          `json:"sourceTermination,omitempty,omitzero"`
 	HostRouteID                         string                                  `json:"hostRouteId,omitempty,omitzero"`
 	HostRouteAttachmentID               string                                  `json:"hostRouteAttachmentId,omitempty,omitzero"`
+	HostRouteTransport                  string                                  `json:"hostRouteTransport,omitempty,omitzero"`
 	TrafficVerified                     bool                                    `json:"trafficVerified"`
 	IosConfiguration                    *IOSNetworkConfiguration                `json:"iosConfiguration,omitempty,omitzero"`
 	HostProxyConfiguration              *IOSProxyPreparation                    `json:"hostProxyConfiguration,omitempty,omitzero"`
@@ -3911,12 +3924,21 @@ type NetworkTestCapabilityState struct {
 	Code  string `json:"code,omitempty,omitzero"`
 }
 type NetworkTestSession struct {
-	SessionRef string                     `json:"sessionRef"`
-	Revision   string                     `json:"revision"`
-	DeviceID   string                     `json:"deviceId"`
-	Device     NetworkTestCapabilityState `json:"device"`
-	Network    NetworkTestCapabilityState `json:"network"`
-	Mock       NetworkTestCapabilityState `json:"mock"`
+	SessionRef    string                          `json:"sessionRef"`
+	Revision      string                          `json:"revision"`
+	DeviceID      string                          `json:"deviceId"`
+	Device        NetworkTestCapabilityState      `json:"device"`
+	Network       NetworkTestCapabilityState      `json:"network"`
+	Mock          NetworkTestCapabilityState      `json:"mock"`
+	State         string                          `json:"state"`
+	Ca            NetworkTestCapabilityState      `json:"ca"`
+	Wireless      NetworkTestCapabilityState      `json:"wireless"`
+	Authorization NetworkTestSessionAuthorization `json:"authorization,omitempty,omitzero"`
+	Recovery      NetworkTestSessionRecovery      `json:"recovery"`
+}
+type NetworkTestSessionAuthorization struct {
+	ScopeHash             string `json:"scopeHash"`
+	ConfigurationPlanHash string `json:"configurationPlanHash"`
 }
 type NetworkTestSessionClosure struct {
 	SessionRef   string `json:"sessionRef"`
@@ -3925,6 +3947,12 @@ type NetworkTestSessionClosure struct {
 	State        string `json:"state"`
 	CaptureState string `json:"captureState,omitempty,omitzero"`
 	Closed       bool   `json:"closed"`
+}
+type NetworkTestSessionRecovery struct {
+	Cut          string `json:"cut"`
+	Evidence     string `json:"evidence"`
+	CutCode      string `json:"cutCode,omitempty,omitzero"`
+	EvidenceCode string `json:"evidenceCode,omitempty,omitzero"`
 }
 type Obligation struct {
 	ObligationID   string `json:"obligationId"`
@@ -4893,8 +4921,9 @@ var Methods = map[string]MethodInfo{
 	"report.export":                      {"view", true, false, "required", "trace export", "vilox_trace", "view", "report.export through the authoritative Vilox Engine.", "rpc", false},
 	"report.brief":                       {"view", true, false, "required", "trace brief", "vilox_trace", "view", "report.brief through the authoritative Vilox Engine.", "rpc", false},
 	"evidence.read":                      {"view", false, false, "required", "", "vilox_trace", "view", "evidence.read through the authoritative Vilox Engine.", "rpc", false},
-	"network.testSessions":               {"view", false, false, "required", "net test-sessions", "vilox_net_capture", "view", "Project this workspace's active NetworkSessions as NetworkTestSession with independent device/network/mock readiness and opaque sessionRef/revision. This includes manual sessions and alive Run-owned sessions while their Session is paused between attempts. definitionHash and appId are optional read-only validation context; for Run-owned Sessions an omitted definitionHash uses that Session's frozen Run owner definition, while manual Sessions remain not_ready. Run admission still resolves its own Session from the frozen network intent.", "rpc", false},
-	"network.testSession.start":          {"network.manual", true, true, "required", "net test-session start", "", "", "Human-only facade over network.open(automatic) -> network.prepare -> exact scope comparison -> network.authorize -> network.verify for one explicit device, frozen definition and capture scope. authority must be kind definition with the same definitionHash. A failure before authorization closes the Session created by this call. Device-side consent (Android VPN, Harmony permission) is not an error: the Session is returned with network not_ready and stays open. Returns the same projection as network.testSessions; the Mock state is not_required because start pins no Mock.", "caller", false},
+	"network.testSessions":               {"view", false, false, "required", "net test-sessions", "vilox_net_capture", "view", "Project this workspace's active NetworkSessions as NetworkTestSession with independent device/network/mock readiness and opaque sessionRef/revision. This includes manual sessions and alive Run-owned sessions while their Session is paused between attempts. definitionHash and appId are optional read-only validation context; for Run-owned Sessions an omitted definitionHash uses that Session's frozen Run owner definition, while manual Sessions remain not_ready. Run admission consumes only the explicitly selected networkSessions[deviceId] sessionRef; it never scans for or creates a Session.", "rpc", false},
+	"network.testSession.start":          {"network.manual", true, true, "required", "net test-session start", "", "", "Human-only facade over network.open(automatic) -> network.prepare -> exact scope comparison -> network.authorize -> network.verify for one explicit device, frozen definition and capture scope. authority must be kind definition with the same definitionHash. The definition already exists after case.collect; the separate device.route used to make a Lab fixture reachable is not the NetworkTestSession capture route. A failure before authorization closes the Session created by this call. Device-side consent (Android VPN, Harmony permission) is not an error: the Session is returned with network not_ready and stays open. Returns the same projection as network.testSessions; the Mock state is not_required because start pins no Mock. A trusted Lab caller may perform the existing typed network.authorize follow-up with the exact configurationPlanHash for iOS configuration review and then pass the ready sessionRef through run.start.networkSessions[deviceId].", "caller", false},
+	"network.testSession.rebind":         {"network.manual", true, true, "required", "net test-session rebind", "", "", "Rebind one NetworkTestSession whose lifecycle is rebinding (same deviceIdentity and bootIdentity on a new carrier). Accepts an active manual Session, or a borrowed Session paused between attempts under its exact live Run owner (handover, definition grant and networkSessions[deviceId] unchanged). Records the new carrier generation as verifying, closes the route of the lost carrier, prepares the route on the current carrier for the same listener and verifies it: a manual Session through network.verify, a borrowed Session through explicit owner, scope, grant, route, generation and listener checks. Owner, scope and grant never change, so a borrowed Session stays borrowed. No IP or port is supplied by the caller. No attempt is admitted while rebinding; any failure leaves the Session rebinding with the exact code and unknown inputs are never replayed.", "caller", false},
 	"network.testSession.stop":           {"network.manual", true, true, "required", "net test-session stop", "", "", "Formally close one manual NetworkTestSession through the existing network.close lifecycle. expectedRevision must equal the current revision unless the Session is already ended, in which case the same final facts are returned. Run-owned Sessions are rejected with SESSION_BORROWED.", "caller", false},
 	"network.status":                     {"view", false, false, "required", "net capture status", "vilox_net_capture", "view", "network.status through the authoritative Vilox Engine.", "rpc", false},
 	"network.flows":                      {"view", false, false, "required", "net capture flows", "vilox_net_capture", "view", "network.flows through the authoritative Vilox Engine.", "rpc", false},
@@ -5032,7 +5061,7 @@ var Methods = map[string]MethodInfo{
 	"device.wireless.discover":           {"view", false, false, "optional", "devices wireless discover", "vilox_devices", "view", "Read first-connection facts using official Android ADB mDNS, Apple CoreDevice discovery, or Harmony HDC target inventory. Pairing advertisements, paired USB devices and current network connections are distinct facts; no executor preparation or connection is inferred.", "rpc", false},
 	"device.wireless.pair":               {"control.manual", true, false, "required", "devices wireless pair", "vilox_devices", "device", "Establish platform debug trust once: Android 11+ uses the displayed network pairing endpoint and six-digit code; Apple uses an exact discovered CoreDevice identifier and official manage pair, then reads back paired state. Harmony authorizes HDC on the device and has no synthetic pairing operation. No USB/Agent prerequisite is added to Android. CLI reads Android code without echo from stdin; it is never journaled or passed in child argv. Pairing never proves wireless or native-control readiness.", "rpc", false},
 	"device.wireless.connect":            {"control.manual", true, false, "required", "devices wireless connect", "vilox_devices", "device", "Confirm first network debug access and publish hardware/carrier facts through existing inventory. Android uses one adb connect to an explicit remote IP:port; Harmony uses one hdc tconn to an already enabled remote TCP endpoint without changing debug mode or disconnecting USB. Apple manages its network connection: only an exact discovered, paired, currently wireless CoreDevice succeeds; wired/disconnected devices return guidance errors. Never installs, attaches or switches a native executor/session, and never replays an uncertain input.", "rpc", false},
-	"device.connection.switchWireless":   {"control.manual", true, true, "required", "devices connection switch-wireless", "", "", "Switch an already prepared Android or Harmony native execution session to an explicitly supplied network carrier while preserving its native identity, ownership, closure obligations and unknown-input fence. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.", "rpc", false},
+	"device.connection.switchWireless":   {"control.manual", true, true, "required", "devices connection switch-wireless", "", "", "Switch an already prepared Android or Harmony native execution session to the network carrier the Engine currently discovers for the same hardware identity, preserving its native identity, ownership, closure obligations and unknown-input fence. The caller never supplies an IP or port; zero or several discovered carriers return WIRELESS_CARRIER_NOT_DISCOVERED or WIRELESS_CARRIER_AMBIGUOUS. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "7a1e149afb138141b36257913875ff19fd6525473260f958e3eff0df6c51ab00", "ios": "46ce847a1ee03701d1708c0c90dffe5c0a33e499c61dd538726e08a893d43c74", "harmony": "f05f4a60559f0a303b367230593f5161447b48df48fd17f821a29cd30acb84e8"}
+var NativeSourceHashes = map[string]string{"android": "2be0ed441d04aee49ff24b1f2008adfc1bd8b5c5fa6b33f2cb57f4471739357a", "ios": "4d9bdfd1286076bcf48888fe7565c9e403fad9ae9bf91106e84373ada83ae74c", "harmony": "76ad024f45333b667328fe9dff98ce73a7fbcb4a811f3e2bd9cf48e6ff00a42d"}

@@ -130,6 +130,8 @@ func NewAgentWithDialer(endpoint string, dial func(context.Context, string, stri
 
 func networkCaptureShapes(method string) (request, response string) {
 	switch method {
+	case "network-capture/trust":
+		return "NativeCaptureTrustRequest", "NativeCaptureTrustResult"
 	case "network-capture/certificate-material":
 		return "NativeHarmonyCertificateMaterialRequest", "NativeHarmonyCertificateResult"
 	case "network-capture/certificate-read", "network-capture/certificate-query":
@@ -524,6 +526,33 @@ func (r *AgentRegistry) Get(d contracts.Device) (*Agent, error) {
 	}
 	return a, nil
 }
+
+// ReadCaptureTrust uses the exact current native binding. It cannot launch
+// an App, change system trust, or take ownership of the execution session.
+func (r *AgentRegistry) ReadCaptureTrust(ctx context.Context, d contracts.Device, caSHA256, leafDER string) (bool, error) {
+	a, err := r.Get(d)
+	if err != nil {
+		return false, err
+	}
+	if a.ConfigurationPreparationID == "" || d.ConnectionGeneration == "" || a.ConnectionGeneration() != d.ConnectionGeneration {
+		return false, errors.New("NETWORK_CAPTURE_TRUST_BINDING_CHANGED")
+	}
+	q := contracts.NativeCaptureTrustRequest{DeviceID: d.DeviceID, PreparationID: a.ConfigurationPreparationID, CaSha256: caSHA256, LeafDer: leafDER}
+	var result contracts.NativeCaptureTrustResult
+	ctx, cancel := context.WithTimeout(ctx, nativeControlTimeout)
+	defer cancel()
+	if err = a.Call(ctx, "network-capture/trust", q, &result); err != nil {
+		return false, err
+	}
+	if result.DeviceID != q.DeviceID || result.PreparationID != q.PreparationID || result.CaSha256 != q.CaSha256 {
+		return false, errors.New("NETWORK_CAPTURE_TRUST_REPLY_MISMATCH")
+	}
+	if current, err := r.Get(d); err != nil || current != a || a.ConnectionGeneration() != d.ConnectionGeneration {
+		return false, errors.New("NETWORK_CAPTURE_TRUST_BINDING_CHANGED")
+	}
+	return result.TrustVerified, nil
+}
+
 func bindingKey(d contracts.Device) string {
 	return d.DeviceID + "/" + d.PreparationID
 }

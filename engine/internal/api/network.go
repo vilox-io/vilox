@@ -124,6 +124,12 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 			return nil, err
 		}
 		return s.startNetworkTestSession(ctx, p, ws, r.RequestID, params)
+	case "network.testSession.rebind":
+		params, err := decodeParams[networkTestSessionRebindParams](x)
+		if err != nil {
+			return nil, err
+		}
+		return s.rebindNetworkTestSession(ctx, p, ws, params)
 	case "network.testSession.stop":
 		params, err := decodeParams[networkTestSessionStopParams](x)
 		if err != nil {
@@ -232,6 +238,17 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 		if err := s.requireIOSConfigurationControl(ctx, p, ws, str(x, "sessionId"), ""); err != nil {
 			return nil, err
 		}
+		sessionID := str(x, "sessionId")
+		// Presence is replaceable discovery state, not capture ownership.
+		// Refresh the exact device before either close path so a stale absent
+		// marker cannot turn a reachable close into an indefinite wait. The
+		// close remains the authority when a bounded refresh is unavailable.
+		var session contracts.NetworkSession
+		if _, loadErr := s.Store.GetInWorkspace(ctx, "network_session", sessionID, ws, &session); loadErr == nil && session.DeviceID != "" && s.Authority != nil {
+			refreshCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			_, _ = s.Authority.List(refreshCtx, true, session.DeviceID)
+			cancel()
+		}
 		if x["sourceTermination"] != nil {
 			if err := p.Require("network.manual", ws, true); err != nil {
 				return nil, err
@@ -240,9 +257,9 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 			if err != nil {
 				return nil, err
 			}
-			return map[string]any{"closed": true}, s.Net.CloseSessionSource(ctx, p, ws, str(x, "sessionId"), r.RequestID, selection)
+			return map[string]any{"closed": true}, s.Net.CloseSessionSource(ctx, p, ws, sessionID, r.RequestID, selection)
 		}
-		return map[string]any{"closed": true}, s.Net.CloseSession(ctx, ws, str(x, "sessionId"))
+		return map[string]any{"closed": true}, s.Net.CloseSession(ctx, ws, sessionID)
 	case "network.ca":
 		ca, e := netplane.ReadHostCA(s.Store)
 		if e != nil {

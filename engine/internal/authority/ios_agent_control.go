@@ -617,7 +617,9 @@ func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.Preparatio
 	if err != nil {
 		return zero, err
 	}
-	if method == "hello" {
+	if method == "hello" && ctx.Value(iosAgentRebindHelloKey{}) == nil {
+		// Preparation keeps its management hold for the following steps; a
+		// rebind hello is a single read of the current interfaces.
 		temporary = false
 	}
 	if operation.HoldID != "" && operation.HoldID != hold.HoldID {

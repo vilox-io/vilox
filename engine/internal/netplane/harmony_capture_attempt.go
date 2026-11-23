@@ -169,9 +169,6 @@ func (n *Netplane) startHarmonyAttemptCapture(ctx context.Context, workspace str
 	if _, err := n.DB.Get(ctx, "device", session.DeviceID, &device); err != nil {
 		return true, err
 	}
-	if device.Kind == "simulator" {
-		return true, errors.New("HARMONY_CAPTURE_PHYSICAL_DEVICE_REQUIRED")
-	}
 	if n.HarmonyCapture == nil {
 		return true, errors.New("HARMONY_CAPTURE_UNAVAILABLE")
 	}

@@ -145,6 +145,7 @@ func run() error {
 	discardBlockedHistory := flag.Bool("discard-blocked-history", false, "apply the exact reviewed history plan by discarding its recorded blockers; all document/file identities are still verified and old external outcomes remain unknown")
 	discardSource := flag.Bool("discard-network-binding-source", false, "discard exactly one reviewed invalid source association; preserve all other state")
 	resetIOSAgent := flag.Bool("reset-ios-agent-admission", false, "release one iPhone's capture and Agent control admission after recorded Agent/Runner uninstalls")
+	settleHarmonyPrepare := flag.Bool("settle-rejected-harmony-prepare", false, "correct one locally rejected Harmony prepare whose failure was retained as pending even though no native request was dispatched")
 	resetDevice := flag.String("device", "", "exact iOS Agent admission owner device ID")
 	resetAgentOperation := flag.String("agent-uninstall-operation", "", "exact settled Agent uninstall operation ID")
 	resetRunnerOperation := flag.String("runner-uninstall-operation", "", "exact settled Runner uninstall operation ID")
@@ -154,19 +155,31 @@ func run() error {
 	discardID := flag.String("document-id", "", "exact network_binding_source document ID")
 	discardRevision := flag.Int64("revision", 0, "exact admission-reset/source-discard storage revision")
 	discardSHA256 := flag.String("body-sha256", "", "exact admission-reset/source-discard body SHA-256")
+	harmonySession := flag.String("session", "", "exact Harmony network Session ID")
+	harmonyCapture := flag.String("capture", "", "exact Harmony native capture ID")
+	harmonyPreparation := flag.String("preparation", "", "exact Harmony preparation ID")
+	harmonyRequest := flag.String("request", "", "exact rejected Harmony prepare request ID")
+	harmonyCarrier := flag.String("carrier", "", "exact Harmony capture carrier ID")
+	harmonyError := flag.String("expected-error", "", "exact retained Harmony prepare error")
 	flag.Parse()
 	if flag.NArg() != 0 || (*planPath == "") == (*applyPath == "") {
 		return errors.New("choose --plan or --apply, with --state and --runtime; apply also requires --receipt")
 	}
-	if *discardBlockedHistory && (*applyPath == "" || *discardSource || *resetIOSAgent) {
+	if *discardBlockedHistory && (*applyPath == "" || *discardSource || *resetIOSAgent || *settleHarmonyPrepare) {
 		return errors.New("--discard-blocked-history requires --apply and cannot be combined with a targeted maintenance operation")
 	}
 	discardTarget := store.OfflineTransportDiscardTarget{WorkspaceID: *discardWorkspace, DocumentID: *discardID, Revision: *discardRevision, BodySHA256: *discardSHA256}
-	if *discardSource && *resetIOSAgent {
+	selected := 0
+	for _, enabled := range []bool{*discardSource, *resetIOSAgent, *settleHarmonyPrepare} {
+		if enabled {
+			selected++
+		}
+	}
+	if selected > 1 {
 		return errors.New("choose exactly one maintenance operation")
 	}
-	if !*discardSource && !*resetIOSAgent && (*discardWorkspace != "" || *discardID != "" || *discardRevision != 0 || *discardSHA256 != "") {
-		return errors.New("target flags require --discard-network-binding-source or --reset-ios-agent-admission")
+	if !*discardSource && !*resetIOSAgent && !*settleHarmonyPrepare && (*discardWorkspace != "" || *discardID != "" || *discardRevision != 0 || *discardSHA256 != "") {
+		return errors.New("target flags require a targeted maintenance operation")
 	}
 	if *discardSource && (*discardWorkspace == "" || *discardID == "" || *discardRevision < 1 || *discardSHA256 == "") {
 		return errors.New("source discard requires exact --workspace, --document-id, --revision and --body-sha256")
@@ -183,6 +196,13 @@ func run() error {
 	}
 	if *resetIOSAgent && !removalReceiptMode && (*resetAgentOperation == "" || *resetRunnerOperation == "") {
 		return errors.New("Agent reset requires either two operation IDs or two removal receipts")
+	}
+	if !*settleHarmonyPrepare && (*harmonySession != "" || *harmonyCapture != "" || *harmonyPreparation != "" || *harmonyRequest != "" || *harmonyCarrier != "" || *harmonyError != "") {
+		return errors.New("Harmony prepare target flags require --settle-rejected-harmony-prepare")
+	}
+	if *settleHarmonyPrepare && (*discardWorkspace == "" || *discardRevision < 1 || *discardSHA256 == "" || *discardID != "" ||
+		*harmonySession == "" || *harmonyCapture == "" || *harmonyPreparation == "" || *harmonyRequest == "" || *harmonyCarrier == "" || *harmonyError == "") {
+		return errors.New("Harmony prepare correction requires exact workspace, session, capture, preparation, request, carrier, error, revision and body SHA-256")
 	}
 	root, err := canonical(*state)
 	if err != nil {
@@ -319,6 +339,16 @@ func run() error {
 	if *resetIOSAgent {
 		target := store.OfflineIOSAgentResetTarget{DeviceID: *resetDevice, WorkspaceID: *discardWorkspace, Revision: *discardRevision, BodySHA256: *discardSHA256, AgentOperationID: *resetAgentOperation, RunnerOperationID: *resetRunnerOperation}
 		return runIOSAgentReset(ctx, root, runtimeRoot, stopped, instanceRaw, target, *resetAgentRemovalReceipt, *resetRunnerRemovalReceipt, *planPath, *applyPath, *receipt)
+	}
+	if *settleHarmonyPrepare {
+		target := store.OfflineHarmonyRejectedPrepareTarget{
+			WorkspaceID: *discardWorkspace, SessionID: *harmonySession,
+			CaptureID: *harmonyCapture, PreparationID: *harmonyPreparation,
+			RequestID: *harmonyRequest, CarrierID: *harmonyCarrier,
+			ExpectedError: *harmonyError, CaptureRevision: *discardRevision,
+			CaptureBodySHA256: *discardSHA256,
+		}
+		return runHarmonyRejectedPrepare(ctx, root, runtimeRoot, stopped, instanceRaw, target, *planPath, *applyPath, *receipt)
 	}
 	inventory, err := store.OfflineCleanupInventory(ctx, root, probeIdentity)
 	if err != nil {

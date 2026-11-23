@@ -255,7 +255,7 @@ func (o *Orchestrator) validateExplorationAdmission(ctx context.Context, workspa
 	for _, id := range definition.DeviceIDs {
 		needs[id] = needsNetwork
 	}
-	resolved, err := o.resolveNetworkSessions(ctx, workspace, hash, func(platform string) string { return frozen.Apps[platform] }, definition.DeviceIDs, sessions, needs)
+	resolved, err := o.requireNetworkSessions(definition.DeviceIDs, sessions, needs)
 	if err != nil {
 		return store.Doc{}, nil, err
 	}

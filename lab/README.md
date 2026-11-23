@@ -175,8 +175,8 @@ rather than removing the case from platform coverage:
 
 | Capability | Implemented path | Acceptance still required |
 | --- | --- | --- |
-| HTTP/2 | Android h2c/TLS, iOS trusted TLS, Harmony HTTP2 request | Device negotiation; backend `proto` must be `HTTP/2.0` |
-| gRPC | Unary framed message with final trailers, success requires status 0; iOS native HTTP/2 and Harmony's public read-only response interceptor | Device/TLS acceptance; Harmony interceptor requires API 24+, with an explicit unavailable diagnostic below it |
+| HTTP/2 | HTTPS fixture with ALPN `h2` for simulator regression. Cleartext HTTP/2 remains available for dedicated protocol checks. | Device negotiation; backend `proto` must be `HTTP/2.0` |
+| gRPC | Unary framed response with final trailers. On Harmony, Lab's native client verifies the peer chain and hostname against the frozen Vilox CA after confirming that the OS has enabled that root. | Require HTTP/2, a complete response and `grpc-status: 0` on the actual device. |
 | Hybrid | Platform WebView debugging and the same DOM/iframe case | Three platform provider paths; iOS inspection requires 16.4+ |
 | Gestures | Atomic `longPress` and `doubleTap` author APIs | Each platform injector must support the actual actions; unsupported is a failure |
 | Notifications | Harmony requests the system dialog and reads the platform enabled state | System-dialog acceptance; service errors remain errors, `unknown` is not success |

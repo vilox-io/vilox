@@ -27,6 +27,9 @@ type harmonyCertificateRecord struct {
 }
 
 func harmonyCertificateID(s Session) string {
+	if isHostRouteCapture(s) {
+		return s.SessionID + ":" + s.Capture.Facts.HostRouteAttachmentID
+	}
 	if isHostCapture(s) {
 		return s.SessionID + ":" + s.Capture.Facts.HostCaptureID
 	}
@@ -60,6 +63,35 @@ func (n *Netplane) harmonyVMCertificatePreparation(ctx context.Context, workspac
 // Certificate ownership follows the selected capture and its prepared control
 // carrier. A VM's Mac capture does not imply that it can start a native VPN.
 func (n *Netplane) harmonyCertificateOwner(ctx context.Context, s Session) (device contracts.Device, captureID, preparationID string, guards []store.Doc, err error) {
+	if isHostRouteCapture(s) {
+		if s.Capture.Facts.HostRouteTransport != "https" || n.HostRoutes == nil {
+			err = errors.New("HOST_ROUTE_CAPTURE_TRANSPORT_UNCONFIRMED")
+			return
+		}
+		var route hostRouteCapture
+		var revision int64
+		route, revision, err = n.hostRouteRecord(ctx, s)
+		if err != nil {
+			return
+		}
+		if _, err = n.DB.Get(ctx, "device", s.DeviceID, &device); err != nil {
+			return
+		}
+		selected, err := n.HostRoutes.SelectCapture(ctx, s.WorkspaceID, route.Selection.Route.RouteID, device)
+		if err != nil {
+			return device, "", "", nil, err
+		}
+		if selected.OwnerHash != route.Selection.OwnerHash {
+			return device, "", "", nil, errors.New("HOST_ROUTE_CAPTURE_OWNER_CHANGED")
+		}
+		source, guards, err := n.harmonyVMCertificatePreparation(ctx, s.WorkspaceID, device)
+		if err != nil {
+			return device, "", "", nil, err
+		}
+		guards = append(guards, n.HostRoutes.CaptureGuards(selected)...)
+		guards = append(guards, store.Doc{Kind: "host_route_capture", ID: route.ID, Workspace: s.WorkspaceID, Expected: &revision, ReadOnly: true})
+		return device, route.ID, source.PreparationID, guards, nil
+	}
 	if isHostCapture(s) {
 		var capture hostCaptureRecord
 		var revision int64
@@ -71,7 +103,7 @@ func (n *Netplane) harmonyCertificateOwner(ctx context.Context, s Session) (devi
 		if err != nil {
 			return
 		}
-		if err = n.validateHostCaptureTarget(ctx, device, s.Capture.Scope, capture.Configuration); err != nil {
+		if err = n.validateHostCaptureTarget(ctx, device, s.Capture.Scope, capture.Configuration, boundConnectionGeneration(s)); err != nil {
 			return
 		}
 		var source contracts.PreparationRecord

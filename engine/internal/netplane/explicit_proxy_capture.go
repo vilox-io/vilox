@@ -33,7 +33,7 @@ func explicitProxyGranted(s Session) bool {
 func explicitProxyRouteMatches(s Session, scope contracts.NetworkCaptureAuthorityScope, route contracts.ProxyRoute) bool {
 	return route.RouteID == s.RouteID && route.WorkspaceID == s.WorkspaceID && route.SessionID == s.SessionID &&
 		route.DeviceID == s.DeviceID && route.PlatformIdentityRef == scope.DeviceIdentity &&
-		route.BootIdentity == scope.BootIdentity && route.ConnectionGeneration == scope.ConnectionGeneration &&
+		route.BootIdentity == scope.BootIdentity && route.ConnectionGeneration == boundConnectionGeneration(s) &&
 		route.HostAddress == s.Address && route.EndpointID == "" && route.CarrierID == "" && route.ProofRef != "" && route.State == "ready"
 }
 
@@ -101,7 +101,7 @@ func (n *Netplane) verifyExplicitProxyCapture(ctx context.Context, s Session) (S
 	if _, err := n.DB.Get(ctx, "device", s.DeviceID, &d); err != nil {
 		return s, err
 	}
-	if d.PlatformIdentityRef != s.Capture.Scope.DeviceIdentity || d.BootIdentity != s.Capture.Scope.BootIdentity || d.ConnectionGeneration != s.Capture.Scope.ConnectionGeneration {
+	if d.PlatformIdentityRef != s.Capture.Scope.DeviceIdentity || d.BootIdentity != s.Capture.Scope.BootIdentity || d.ConnectionGeneration != boundConnectionGeneration(s) {
 		return s, errors.New("NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED")
 	}
 	n.mu.Lock()
@@ -146,7 +146,7 @@ func (n *Netplane) explicitProxyGuardsLocked(ctx context.Context, s Session) ([]
 	if err != nil {
 		return nil, err
 	}
-	if d.Fenced || d.Presence.Status != "present" || d.PlatformIdentityRef != s.Capture.Scope.DeviceIdentity || d.BootIdentity != s.Capture.Scope.BootIdentity || d.ConnectionGeneration != s.Capture.Scope.ConnectionGeneration {
+	if d.Fenced || d.Presence.Status != "present" || d.PlatformIdentityRef != s.Capture.Scope.DeviceIdentity || d.BootIdentity != s.Capture.Scope.BootIdentity || d.ConnectionGeneration != boundConnectionGeneration(s) {
 		return nil, errors.New("NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED")
 	}
 	return []store.Doc{{Kind: "proxy_route", ID: route.RouteID, Workspace: s.WorkspaceID, Expected: &rr, ReadOnly: true}, {Kind: "closure", ID: route.ResourceID, Workspace: s.WorkspaceID, Expected: &cr, ReadOnly: true}, {Kind: "device", ID: s.DeviceID, Expected: &dr, ReadOnly: true}}, nil

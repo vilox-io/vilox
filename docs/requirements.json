@@ -1,5 +1,5 @@
 {
-  "planSha256": "7c1c5defdaddf9372905eeb59c37d590b78264680d63c3ee2d1554885fc8af14",
+  "planSha256": "2e225806e8958b363dd75472d42b5aee60186e026e7ce7bb7eff8dc9dfb4843f",
   "deliveryRevision": "2026-11-01-consolidated-v3",
   "areas": {
     "M0": {
@@ -2314,7 +2314,7 @@
         "核对UI、跳转、上报字段/次数及所需版本比较；按独立case继续。"
       ],
       "acceptance": [
-        "老搜索代表 testIds：76938a2fa1bd24426b89cb7a6d15c2db、b55b08490623ca40cdd4421254113ca4、e6d32c13d180481fc1aaf3f9f8b79fd1；CMP 搜索代表 testIds：e9f0bd604a7fbf6a3c3cd90ac0a72f61、33765461337b14c22be2610cd071dcc3、d21261a9b489e8d440b61f1930050708、56b5edc1bb4a6131cf1d21913e84201d、9d5d187090bc73933cfc8707f7d728e5、0969a9e79457e11bb320055a06d69337。两类代表均按各自当前定义执行并保留原始通过、失败、未确定和未执行事实。",
+        "老搜索代表 testIds：76938a2fa1bd24426b89cb7a6d15c2db、b55b08490623ca40cdd4421254113ca4、e6d32c13d180481fc1aaf3f9f8b79fd1；CMP 搜索代表 testIds：e9f0bd604a7fbf6a3c3cd90ac0a72f61、33765461337b14c22be2610cd071dcc3、d21261a9b489e8d440b61f1930050708、56b5edc1bb4a6131cf1d21913e84201d、0969a9e79457e11bb320055a06d69337。两类代表均按各自当前定义执行并保留原始通过、失败、未确定和未执行事实。",
         "当前搜索验收只使用上述代表集合；全库或其他历史业务集合不作为当前产品完成分母。"
       ],
       "boundary": "不能用 deeplink 冒充真实入口，不为代表样本给底座加特例，也不以一次代表通过替代六目标与全产品完成。",
@@ -3161,7 +3161,109 @@
     }
   },
   "currentAcceptance": {
-    "state": "simulator_lab_extension_and_benchmark_accepted_business_pending",
+    "state": "three_simulators_lab66_covered_harmony_ca_https_and_search_acceptance_open",
+    "studioEngineDelivery": {
+      "state": "connected",
+      "installedBuildId": "9cd87867d81d46ce9267ede306380939",
+      "evidence": ".checks/physical-final-20261119/final-closeout-20261122/r75-ca-readiness/matched-studio-final-readback.json",
+      "finding": "旧 Studio 的内置接口合同与 R76 Engine 不一致，R76 CLI 可执行而桌面连接被拒绝。安卓原运行封存后，Studio、Engine 和 CLI 通过同一候选交付更新，正式 Studio 已打开并显示执行引擎在线。"
+    },
+    "networkTestSessionTrustAcceptance": {
+      "installedBuildId": "4d095ec2825549c98469a902e3f8f6e2",
+      "evidence": ".checks/physical-final-20261119/final-closeout-20261122/r75-ca-readiness/r76-ios-android-and-harmony-readback.json",
+      "iosSimulator": "当前 Vilox CA 受信任。R76 完整 Lab 66/66 封存通过，242 项断言通过，627 条输入均结算，804 项必需资源关闭。HTTPS、HTTP/2、gRPC 和 Mock 资料零上游请求均有结果。原 NetworkTestSession 及两条夹具路由已独立读回关闭。",
+      "androidSimulator": "通过系统设置安装当前 Vilox CA 后，Mock 资料定向通过 4/4，真实资料接口零请求。R76 完整 Lab 66/66 封存通过，242 项断言通过，627 条输入均结算，858 项必需资源关闭，原会话和路由已独立读回关闭。Android 夹具目前使用 HTTP，本轮通过不计入 HTTPS 和 ALPN 验收。",
+      "harmonySimulator": "仅保留 Vilox Harmony。R76 的 VPN 方案停在系统确认，原会话和路由已关闭。配套 Studio 与 Engine 更新后，55 条无需抓包的 Lab 用例封存通过。随后用该 VM 拥有的 HDC 反向夹具路由完成其余 11 条，现场记录见 harmonySimulatorLabRouteCapture。当前捕获范围和证据限于 Lab HTTP 路由。",
+      "cleanup": "iOS 完整回归、Android 定向和 Harmony 准备失败的会话、抓包和夹具路由均已读回关闭。"
+    },
+    "harmonySimulatorCore55": {
+      "installedBuildId": "9cd87867d81d46ce9267ede306380939",
+      "runId": "run_e36714a684fee758578ef7ba62e95f22",
+      "passed": 55,
+      "evidence": ".checks/physical-final-20261119/final-closeout-20261122/r75-ca-readiness/matched-harmony-core55-final-readback.json"
+    },
+    "harmonySimulatorLabRouteCapture": {
+      "installedBuildId": "9cd87867d81d46ce9267ede306380939",
+      "runId": "run_b09d65658cdd52546a0f8c136970f663",
+      "passed": 11,
+      "assertionsPassed": 71,
+      "labCoverage": "55 条核心与 11 条网络用例分两轮封存通过，按原用例 ID 合计 66 条。",
+      "boundary": "该 VM 的 HDC 反向服务路由捕获 46 条 HTTP/1.1 交换。Mock 资料命中且上游资料接口零请求。209 条输入均结算，294 项必需尝试资源关闭，另独立读回会话结束、捕获和夹具路由关闭。",
+      "automaticPreparationEvidence": ".checks/physical-final-20261119/final-closeout-20261122/r75-ca-readiness/harmony-vm-lab-automatic-profile.json",
+      "automaticPreparationRun": "run_2f18ec706c3789c48d143f1604c9ea94",
+      "httpsProbeEvidence": ".checks/physical-final-20261119/final-closeout-20261122/r75-ca-readiness/harmony-vm-lab-https-profile-probe-report.json",
+      "httpsProbeBoundary": "HTTPS Mock 探针的连接进入所选路由，在 Engine 下游握手遇到 bad record MAC，HTTP 应用层未开始。关闭抓包并分别经 HDC 与局域网直连同一夹具，夹具均收到相同握手错误。Mac 使用同一 Vilox CA 请求该夹具返回 HTTP/2 200。三次探针的原报告和关闭回执均保留，HTTPS、ALPN h2 与业务 App 捕获仍待验收。",
+      "httpsWithoutCaptureEvidence": [
+        ".checks/physical-final-20261119/final-closeout-20261122/r75-ca-readiness/harmony-vm-lab-https-rest-direct-control-report.json",
+        ".checks/physical-final-20261119/final-closeout-20261122/r75-ca-readiness/harmony-vm-lab-https-rest-lan-control-report.json"
+      ],
+      "evidence": ".checks/physical-final-20261119/final-closeout-20261122/r75-ca-readiness/harmony-vm-lab-owned-route-readback.json"
+    },
+    "simulatorHTTPSFollowup": {
+      "androidHTTP2GRPC": {
+        "runId": "run_8be114c3e7a1dea1b07c8349211e764e",
+        "evidence": ".checks/physical-final-20261119/final-closeout-20261122/r75-ca-readiness/harmony-https-handshake-control/android-https-h2-grpc-report.json",
+        "boundary": "使用当前 Vilox CA 的 HTTPS 夹具。后端 HTTP/2.0、界面 HTTP/2 和 gRPC 成功响应三项通过。两条夹具路由已关闭。"
+      },
+      "androidHTTPSMock": {
+        "runId": "run_9641779b9e1f6ec8f3aa1ad6cfd94a6e",
+        "evidence": ".checks/physical-final-20261119/final-closeout-20261122/r75-ca-readiness/harmony-https-handshake-control/android-https-mock-report.json",
+        "cleanup": ".checks/physical-final-20261119/final-closeout-20261122/r75-ca-readiness/harmony-https-handshake-control/android-https-mock.json",
+        "boundary": "HTTPS Mock 资料的四项断言通过，包括命中一次和真实资料接口零请求。网络测试会话和两条夹具路由已关闭。"
+      },
+      "harmonyCertificate": {
+        "evidence": ".checks/physical-final-20261119/final-closeout-20261122/r75-ca-readiness/harmony-https-handshake-control/ca-store-formal-readback.json",
+        "enabledReadback": ".checks/physical-final-20261119/final-closeout-20261122/r75-ca-readiness/harmony-https-handshake-control/ca-after-user-install-1795452450244619000.json",
+        "handshakes": ".checks/physical-final-20261119/final-closeout-20261122/r75-ca-readiness/harmony-https-handshake-control/tls-handshake.log",
+        "boundary": "原先当前用户证书库未查到该 Vilox CA。关抓包的原握手报告保留。2026-11-23 用户安装后，Engine 读回当前指纹在该 VM 的用户证书库启用。后续正例使用原夹具的正常 TLS 配置。",
+        "preflightRepair": "新版 Engine 已实测通过 HTTPS 反向路由的当前 Vilox CA 准入。缺少 CA 时在输入前拒绝仍待在同一新版上验证。",
+        "remaining": "鸿蒙 B 站搜索另验 App 实际 TLS 及目标请求。Lab 定向用例已验，最终模拟器全量回归及真机验收另计。"
+      },
+      "harmonyHTTPSRestStreams": {
+        "runId": "run_987180c285dd09ab5bb1b6e1d29af38c",
+        "evidence": ".checks/physical-final-20261119/final-closeout-20261122/r75-ca-readiness/harmony-https-handshake-control/after-ca-rest-1795452609351741000-report.json",
+        "boundary": "启用当前 Vilox CA 后，经未抓包的 HTTPS 反向路由实跑 REST、WebSocket、SSE 和后端计数，4 项通过，两条夹具路由均关闭。"
+      },
+      "harmonyHTTPSGrpcAndMock": {
+        "runId": "run_94da748fefb6f320274cdc3042ec0083",
+        "evidence": ".checks/physical-final-20261119/final-closeout-20261122/r73-network/harmony-installed-ca-https-grpc-mock-sealed-payload.json",
+        "cleanup": ".checks/physical-final-20261119/final-closeout-20261122/r73-network/harmony-installed-ca-https-grpc-mock.json",
+        "boundary": "双 ABI 鸿蒙 Lab HAP 构建、签名验证和模拟器安装成功。同一 HTTPS 网络测试会话通过 HTTP/2、gRPC 和 Mock 资料 7 项断言。gRPC 使用当前系统已启用的同一 Vilox CA、验证证书链和主机名、要求 ALPN h2，保留 grpc-status trailers 校验。Mock 命中一次，真实资料接口零请求。已读回网络会话和夹具路由关闭。"
+      },
+      "simulatorHTTPSFull66": {
+        "installedBuildId": "9cd87867d81d46ce9267ede306380939",
+        "android": {
+          "passed": 66,
+          "assertionsPassed": 242,
+          "runId": "run_e8d32925cc23c5da1edf28c67992ef7b",
+          "evidence": ".checks/physical-final-20261119/final-closeout-20261122/r73-network/after-ca-sim66-1795453172659-android-sealed-payload.json"
+        },
+        "ios": {
+          "passed": 66,
+          "assertionsPassed": 242,
+          "runId": "run_6acfb89998b609fb31b3056a0478fd4b",
+          "evidence": ".checks/physical-final-20261119/final-closeout-20261122/r73-network/after-ca-sim66-1795453172659-ios-prepared-sealed-payload.json"
+        },
+        "harmony": {
+          "passed": 65,
+          "failed": 1,
+          "assertionsPassed": 241,
+          "runId": "run_02f31ad562689f712ef6c82f6c85aca8",
+          "evidence": ".checks/physical-final-20261119/final-closeout-20261122/r73-network/after-ca-sim66-1795453172659-harmony-sealed-payload.json",
+          "keyboardReproRunId": "run_75a3d92917e074b4f28a2cf14ba0ccc2",
+          "keyboardReproEvidence": ".checks/physical-final-20261119/final-closeout-20261122/r73-network/harmony-after-ca-keyboard-observed-sealed-payload.json"
+        },
+        "boundary": "三台模拟器各实跑同一 66 个测试 ID，每台只借用一个网络会话。Android 和 iOS 各 66/66。鸿蒙单轮 65/66，原软键盘出现断言超时，输入、发送、收起通过；带平台日志的同例复跑 4/4 通过，首轮原因尚未证实。三轮所需尝试资源均关闭，网络会话停止，夹具路由关闭。本轮未启动真机用例，也未验证 B 站或无线恢复。"
+      }
+    },
+    "networkTestSessionPreflight": {
+      "installedBuildId": "c305041537354044b2875bca179af162",
+      "evidence": ".checks/physical-final-20261119/final-closeout-20261122/r74-runtime/targeted-preflight-closeout.json",
+      "androidSimulator": "范围投影已通过，缺少当前设备信任证据，未派发用例。",
+      "iosSimulator": "扩展 5000.0.35 下从 preparing 推进到抓包就绪，缺少当前设备信任证据，未派发用例。",
+      "harmonySimulator": "在原会话内读取系统 VPN 授权仍待确认，达到准备期限，未派发用例。",
+      "cleanup": "本轮三端及上轮 iOS、鸿蒙的原会话、抓包和代理路由均已确认关闭，本轮 fixture 路由全部关闭。"
+    },
     "updatedAt": "2026-11-21T16:38:05Z",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,

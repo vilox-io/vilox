@@ -121,7 +121,7 @@ func decodeHostRecordingReservationTerminal(reserved iossimcapture.Event, reserv
 	if !birth.matches(later) || reserved.Sequence >= settled.Sequence || reserved.Data["transport"] != "tcp" || settled.Data["transport"] != "tcp" || reserved.Data["connectionID"] != settled.Data["connectionID"] || reserved.Data["captured"] != true || settled.Data["captured"] != false || settled.Data["reservationTerminalKind"] != "identity_rejected_before_selection" {
 		return nil, invalid
 	}
-	for _, key := range []string{"identityOperationID", "signingID", "auditToken", "pid", "executablePath", "applicationEndpoint", "connectionID", "targetKind", "simulatorID", "vmProcess", "pidVersion"} {
+	for _, key := range []string{"identityOperationID", "signingID", "auditToken", "pid", "executablePath", "applicationEndpoint", "connectionID", "targetKind", "simulatorID"} {
 		if !reflect.DeepEqual(reserved.Data[key], settled.Data[key]) {
 			return nil, errors.New("HOST_RECORDING_RESERVATION_IDENTITY_CHANGED")
 		}
@@ -184,8 +184,6 @@ func validHostRecordingReservationRejection(p *hostRecordingReservationTerminal)
 		return false
 	}
 	switch p.Stage {
-	case "vm_precheck", "vm_postcheck":
-		return !p.HasOSStatus && p.ErrorDomain == "VM_PROCESS_IDENTITY_CHANGED" && p.ErrorCode == 1
 	case "audit_guest_code":
 		return p.HasOSStatus && p.ErrorDomain == "SOURCE_AUDIT_CODE_UNAVAILABLE"
 	case "dynamic_validity":

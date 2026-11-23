@@ -46,8 +46,10 @@ func (p *Provider) closeOwnedNativeProcessOn(ctx context.Context, r contracts.Pr
 		case "public-api26":
 			disposed, err = p.closePreparedNativeSourceOS(ctx, r, carrier)
 		case "extension":
-			err = p.observeExitedExtensionRunner(ctx, r, carrier)
-			disposed = "extension-runner-already-exited:" + r.PreparationID
+			disposed, err = p.closeRestartRequiredExtension(ctx, r, carrier)
+			if errors.Is(err, errExtensionOSCloseNotRequired) {
+				disposed, err = p.disposePreparedNativeSource(ctx, r, carrier)
+			}
 		default:
 			return "", errors.New("HARMONY_UITEST_BACKEND_UNCONFIRMED")
 		}

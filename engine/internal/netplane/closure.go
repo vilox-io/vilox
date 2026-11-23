@@ -26,7 +26,14 @@ func (n *Netplane) ValidateSessionSelection(ctx context.Context, workspace, sess
 	if session.SessionID != sessionID || session.DeviceID != device || device == "" {
 		return errors.New("NETWORK_SESSION_SELECTION_INVALID")
 	}
-	return nil
+	// Run admission consumes the same computed lifecycle as the external
+	// projection: carrier_lost (including an Engine restart), rebinding,
+	// authorization_required and cut_pending never start a Run.
+	lifecycle, _, _, err := n.NetworkTestLifecycle(ctx, session)
+	if err != nil {
+		return err
+	}
+	return lifecycle.AdmissionError()
 }
 
 func (n *Netplane) Configured(workspace, sessionID, device string) bool {
@@ -38,25 +45,42 @@ func (n *Netplane) Configured(workspace, sessionID, device string) bool {
 
 // Keep the retiring session registered until its producers and exact route
 // have been reconciled. Other sessions retain their independent listeners.
-func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutdown bool) error {
-	if err := n.closeHostCaptureSessionCapture(ctx, workspace, id, shutdown); err != nil {
+func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutdown bool) (resultErr error) {
+	lifecycle, owner, lifecycleErr := n.beginSessionLifecycleClose(ctx, id)
+	if lifecycleErr != nil || !owner {
+		return lifecycleErr
+	}
+	ctx = markSessionLifecycleClose(ctx, id)
+	defer func() { n.finishSessionLifecycleClose(id, lifecycle, resultErr) }()
+	defer n.beginClosure(id)()
+
+	// Refuse a borrowed Session before detaching its live source. Prepare and
+	// Borrow hold the operation side of this per-Session lifecycle gate for
+	// their complete mutation, so ownership cannot change underneath the source
+	// closers below. Closure proof is checked after those closers do their work.
+	n.mu.Lock()
+	var claimedSession Session
+	if _, err := n.DB.GetInWorkspace(ctx, "network_session", id, workspace, &claimedSession); err != nil {
+		n.mu.Unlock()
 		return err
 	}
-	if err := n.closeHostRouteSessionCapture(ctx, workspace, id, shutdown); err != nil {
-		return err
+	if !shutdown && claimedSession.Owner.RunID != "" {
+		n.mu.Unlock()
+		return errors.New("SESSION_BORROWED")
 	}
-	if err := n.closeHarmonySessionCapture(ctx, workspace, id, shutdown); err != nil {
-		return err
+	n.mu.Unlock()
+
+	// Every source closer runs in this one closure. A failing source never
+	// skips the other sources or the local listener/producer/route below; it
+	// is a still-possible device-side effect and keeps the Cut blocked.
+	var sourceErr error
+	for _, closeSource := range []func(context.Context, string, string, bool) error{
+		n.closeHostCaptureSessionCapture, n.closeHostRouteSessionCapture, n.closeHarmonySessionCapture,
+		n.closeAndroidCapture, n.closeSessionAttemptCaptures, n.closeIOSPacketSessionCapture,
+	} {
+		sourceErr = errors.Join(sourceErr, closeSource(ctx, workspace, id, shutdown))
 	}
-	if err := n.closeAndroidCapture(ctx, workspace, id, shutdown); err != nil {
-		return err
-	}
-	if err := n.closeSessionAttemptCaptures(ctx, workspace, id, shutdown); err != nil {
-		return err
-	}
-	if err := n.closeIOSPacketSessionCapture(ctx, workspace, id, shutdown); err != nil {
-		return err
-	}
+	defer func() { resultErr = errors.Join(sourceErr, resultErr) }()
 	n.mu.Lock()
 	var session Session
 	revision, err := n.DB.GetInWorkspace(ctx, "network_session", id, workspace, &session)
@@ -168,17 +192,35 @@ func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutd
 		}
 	}
 	final := session
-	if closeErr == nil {
-		final.Capture, closeErr = n.captureClosureFacts(ctx, session)
+	// Local effects (listener, producers, route) are the Cut. Source facts
+	// that cannot be re-read only qualify history. Both are written as an
+	// explicit outcome; no reader infers them from errorCode text.
+	cutErr := errors.Join(sourceErr, closeErr)
+	var evidenceErr error
+	if cutErr == nil {
+		var factsErr error
+		final.Capture, factsErr = n.captureClosureFacts(ctx, session)
+		if factsErr != nil {
+			// The capture facts include device-side source termination; an
+			// unreadable termination proof keeps the Cut blocked, never clear.
+			cutErr, closeErr = factsErr, factsErr
+		}
 	}
-	if closeErr == nil {
+	if cutErr == nil && session.Capture.ScopeHash != "" && final.Capture.Facts.ResourceIDs != nil &&
+		!final.Capture.Facts.RestoreVerified && final.Capture.Facts.SourceTermination == nil {
+		evidenceErr = errors.New("EVIDENCE_SOURCE_TERMINATION_UNRECORDED")
+	}
+	if cutErr == nil {
 		final.State = "ended"
 		if shutdown {
 			final.State = "paused"
 		}
 	} else if final.Capture.ScopeHash != "" {
 		final.Capture.State = "unresolved"
-		final.Capture.Facts.ErrorCode = closeErr.Error()
+		final.Capture.Facts.ErrorCode = cutErr.Error()
+	}
+	if final.Capture.ScopeHash != "" {
+		final.Capture.Facts.ClosureOutcome = closureOutcome(cutErr, evidenceErr)
 	}
 	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
@@ -188,14 +230,16 @@ func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutd
 	if readErr != nil || !sameSession(latest, session) {
 		closeErr = errors.Join(closeErr, errors.New("NETWORK_SESSION_CHANGED_DURING_CLOSE"), readErr)
 	} else {
-		closeErr = errors.Join(closeErr, n.DB.Batch(persist, []store.Doc{{Kind: "network_session", ID: id, Workspace: workspace, Value: final, Expected: &latestRevision}}, "network.closed", id, map[string]any{"closed": closeErr == nil}))
+		closeErr = errors.Join(closeErr, n.DB.Batch(persist, []store.Doc{{Kind: "network_session", ID: id, Workspace: workspace, Value: final, Expected: &latestRevision}}, "network.closed", id, map[string]any{"closed": cutErr == nil}))
 	}
 	if l != nil {
 		if closeErr == nil && n.listeners[session.SessionID] == l {
 			delete(n.listeners, session.SessionID)
 		}
 		l.closing = false
-		completion.err = closeErr
+		// Concurrent waiters observe the same Cut as this closer, including a
+		// failed source closer whose device-side effect is still possible.
+		completion.err = errors.Join(sourceErr, closeErr)
 		close(completion.done)
 	}
 	n.mu.Unlock()
@@ -227,14 +271,14 @@ func (n *Netplane) CloseRun(ctx context.Context, workspace, sessionID, device, o
 				return contracts.Binding{}, err
 			}
 		} else if session.Capture.Facts.Platform == "ios" && !isExplicitProxyCapture(session) {
-				if isIOSPacketCapture(session) {
-					if err := n.closeIOSPacketSessionCapture(ctx, workspace, sessionID, true); err != nil {
-						return contracts.Binding{}, err
-					}
-				} else {
-					if err := n.CloseIOSPreparations(ctx, workspace, sessionID); err != nil {
-						return contracts.Binding{}, err
-					}
+			if isIOSPacketCapture(session) {
+				if err := n.closeIOSPacketSessionCapture(ctx, workspace, sessionID, true); err != nil {
+					return contracts.Binding{}, err
+				}
+			} else {
+				if err := n.CloseIOSPreparations(ctx, workspace, sessionID); err != nil {
+					return contracts.Binding{}, err
+				}
 			}
 		}
 		if err := n.closeRecoveredRunEndpoints(ctx, workspace, sessionID, device, owner, ""); err != nil {

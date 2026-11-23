@@ -71,6 +71,12 @@ func (n *Netplane) ensureAttemptEndpoint(ctx context.Context, workspace, device,
 		n.mu.Unlock()
 		return nil, errors.New("NETWORK_RUN_ADMISSION_CHANGED")
 	}
+	// No attempt is admitted while the borrowed Session is moving to a new
+	// carrier; the next attempt starts only after the rebind is verified.
+	if l.session.Capture.Facts.RebindState != "" {
+		n.mu.Unlock()
+		return nil, errors.New("DEVICE_CARRIER_REBINDING")
+	}
 	if existing := l.endpoints[attempt]; existing != nil {
 		valid := !existing.closing && existing.info.RunID == run && existing.info.AppID == client.AppID && existing.info.DefinitionHash == client.DefinitionHash && existing.info.ClientGeneration == client.ClientGeneration && existing.info.State == "active"
 		n.mu.Unlock()

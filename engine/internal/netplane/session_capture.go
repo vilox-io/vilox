@@ -40,7 +40,7 @@ func (n *Netplane) saveSessionCapture(ctx context.Context, expected Session, cap
 	return n.saveCaptureTransition(ctx, expected, next, event)
 }
 
-func (n *Netplane) saveCaptureTransition(ctx context.Context, expected, next Session, event string) (Session, error) {
+func (n *Netplane) saveCaptureTransition(ctx context.Context, expected, next Session, event string, guards ...store.Doc) (Session, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	var current Session
@@ -52,7 +52,8 @@ func (n *Netplane) saveCaptureTransition(ctx context.Context, expected, next Ses
 		return current, store.ErrConflict
 	}
 	current = next
-	if err = n.DB.Batch(ctx, []store.Doc{{Kind: "network_session", ID: current.SessionID, Workspace: current.WorkspaceID, Value: current, Expected: &revision}}, event, current.SessionID, nil); err == nil {
+	docs := append(guards, store.Doc{Kind: "network_session", ID: current.SessionID, Workspace: current.WorkspaceID, Value: current, Expected: &revision})
+	if err = n.DB.Batch(ctx, docs, event, current.SessionID, nil); err == nil {
 		if l := n.listeners[current.SessionID]; l != nil {
 			l.session = current
 		}
@@ -203,20 +204,6 @@ func (n *Netplane) captureScope(ctx context.Context, s Session, params contracts
 		scope.ResourceKeys = append(scope.ResourceKeys, key)
 		slices.Sort(scope.ResourceKeys)
 	}
-	if device.Platform == "harmony" && device.Kind == "simulator" && requested.Kind == "connection" {
-		target, targetErr := n.hostCaptureTarget(ctx, device, requested)
-		if targetErr != nil {
-			return scope, device, targetErr
-		}
-		key := hostCaptureTargetKey(target)
-		scope.ResourceKeys = append(scope.ResourceKeys, "host-transparent-provider", key)
-		slices.Sort(scope.ResourceKeys)
-		if isHostCapture(s) && device.PlatformIdentityRef == s.Capture.Scope.DeviceIdentity && device.BootIdentity == s.Capture.Scope.BootIdentity && slices.Contains(s.Capture.Scope.ResourceKeys, key) {
-			// Re-preparing the same VM retains the approved scope snapshot;
-			// a control reconnect does not propose a new capture lifetime.
-			scope.ConnectionGeneration = s.Capture.Scope.ConnectionGeneration
-		}
-	}
 	return
 }
 
@@ -239,7 +226,7 @@ func (n *Netplane) androidSessionCapturePreparation(ctx context.Context, session
 }
 
 func nativeCaptureNeedsControl(device contracts.Device, scope contracts.NetworkCaptureScope) bool {
-	return scope.Kind == "apps" && (device.Platform == "android" || device.Platform == "harmony" && device.Kind == "physical")
+	return scope.Kind == "apps" && (device.Platform == "android" || device.Platform == "harmony")
 }
 
 // PrepareCapture checks read-only prerequisites before freezing the proposed
@@ -247,6 +234,11 @@ func nativeCaptureNeedsControl(device contracts.Device, scope contracts.NetworkC
 // new prepare ID. Handover closes only this Session's previous capture, retaining
 // its manual configuration for return.
 func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, workspace string, params contracts.NetworkCapturePrepareParams) (result Session, resultErr error) {
+	ctx, release, lifecycleErr := n.beginSessionLifecycleOperation(ctx, params.SessionID)
+	if lifecycleErr != nil {
+		return Session{}, lifecycleErr
+	}
+	defer release()
 	if err := contracts.Validate("NetworkCapturePrepareParams", params); err != nil {
 		return Session{}, err
 	}
@@ -300,7 +292,7 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 	}
 	if s.Capture.ScopeHash != "" {
 		if s.Capture.ScopeHash == captureHash(scope) {
-			if platform == "harmony" && (scope.Requested.Kind == "apps" || isHostCapture(s)) {
+			if platform == "harmony" && scope.Requested.Kind == "apps" {
 				material, materialErr := n.captureMaterials(ctx, s)
 				if materialErr != nil {
 					return s, materialErr
@@ -353,23 +345,7 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 				return s, errors.New("IOS_PACKET_CONNECTION_CAPTURE_REQUIRED")
 			}
 		case "harmony":
-			if device.Kind == "simulator" {
-				if scope.Requested.Kind != "connection" || len(scope.ServiceIDs) != 0 {
-					return s, errors.New("EMULATOR_PROXY_CONNECTION_SCOPE_REQUIRED")
-				}
-				if _, _, err = n.harmonyVMCertificatePreparation(ctx, workspace, device); err != nil {
-					return s, err
-				}
-				if _, err = n.certificateAdapter(); err != nil {
-					return s, err
-				}
-				if _, err = iossimcapture.Resolve(ctx); err != nil {
-					return s, err
-				}
-				if _, err = n.hostCaptureTarget(ctx, device, scope.Requested); err != nil {
-					return s, err
-				}
-			} else if n.HarmonyCapture == nil || scope.Requested.Kind != "apps" {
+			if n.HarmonyCapture == nil || scope.Requested.Kind != "apps" {
 				return s, errors.New("NETWORK_CAPTURE_APP_SCOPE_REQUIRED")
 			}
 		default:
@@ -382,6 +358,9 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 			s.Handover.ManualOwner = s.Owner
 			s.Handover.ManualCapture = s.Capture
 		}
+		// The scope switch is a live closer of the previous capture until this
+		// call returns; afterwards a leftover closing state is interrupted.
+		defer n.beginClosure(s.SessionID)()
 		s.Capture.State = "closing"
 		s, err = n.saveCaptureTransition(ctx, previous, s, "network.capture_scope_switch_intent")
 		if err != nil {
@@ -405,19 +384,19 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 		}
 	}
 	if scope.Requested.Kind == "host-route" {
-		return n.prepareHostRouteCapture(ctx, s, scope, device)
+		s, err = n.prepareHostRouteCapture(ctx, s, scope, device)
+		if err == nil && device.Platform == "harmony" && s.Capture.Facts.HostRouteTransport == "https" {
+			err = n.prepareHarmonyCertificate(ctx, s)
+		}
+		return s, err
 	}
-	if device.Kind == "simulator" && (platform == "ios" && scope.Requested.Kind == "apps" || platform == "harmony" && scope.Requested.Kind == "connection") {
+	if device.Kind == "simulator" && platform == "ios" && scope.Requested.Kind == "apps" {
 		if isHostCapture(s) {
 			if err = n.closeHostCaptureSessionCapture(ctx, workspace, s.SessionID, false); err != nil {
 				return s, err
 			}
 		}
-		s, err = n.prepareHostCapture(ctx, s, scope, device)
-		if err == nil && platform == "harmony" {
-			err = n.prepareHarmonyCertificate(ctx, s)
-		}
-		return s, err
+		return n.prepareHostCapture(ctx, s, scope, device)
 	}
 	if platform == "ios" && device.Kind == "simulator" && isHostCapture(s) {
 		if err = n.closeHostCaptureSessionCapture(ctx, workspace, s.SessionID, false); err != nil {
@@ -438,7 +417,8 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 		// writer does not make its pinned device identity current again.
 		if slices.Equal(s.Capture.Scope.ServiceIDs, scope.ServiceIDs) &&
 			binding.DeviceID == scope.DeviceID && binding.PlatformIdentity == scope.DeviceIdentity &&
-			binding.BootIdentity == scope.BootIdentity && binding.ConnectionGeneration == scope.ConnectionGeneration {
+			binding.BootIdentity == scope.BootIdentity && binding.ConnectionGeneration == scope.ConnectionGeneration &&
+			scope.ConnectionGeneration == boundConnectionGeneration(s) {
 			c.Facts = s.Capture.Facts
 			c.Facts.IosConfiguration = physicalConfigurationFacts(record)
 			if c.Facts.HostProxyConfiguration, err = hostProxyConfiguration(record); err != nil {
@@ -521,6 +501,11 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 }
 
 func (n *Netplane) AuthorizeCapture(ctx context.Context, p authz.Principal, workspace, requestID string, params contracts.NetworkCaptureAuthorizeParams) (Session, error) {
+	ctx, release, lifecycleErr := n.beginSessionLifecycleOperation(ctx, params.SessionID)
+	if lifecycleErr != nil {
+		return Session{}, lifecycleErr
+	}
+	defer release()
 	if err := p.Require("network.manual", workspace, true); err != nil {
 		return Session{}, err
 	}
@@ -556,7 +541,7 @@ func (n *Netplane) AuthorizeCapture(ctx context.Context, p authz.Principal, work
 			return s, err
 		}
 		if params.ConfigurationPlanHash == "" || params.ConfigurationPlanHash != record.Plan.PlanHash {
-			return s, errors.New("IOS_PACKET_EXACT_CONFIGURATION_PLAN_AUTHORIZATION_REQUIRED")
+			return s, &ConfigurationPlanReviewError{Code: codeIOSPacketPlanReview}
 		}
 	}
 	if s.Capture.Facts.Platform == "ios" && s.Capture.Facts.IosPlanID != "" {
@@ -569,7 +554,7 @@ func (n *Netplane) AuthorizeCapture(ctx context.Context, p authz.Principal, work
 		}
 		if record.Plan.Scope == "shared-mac-host" {
 			if s.Capture.Scope.Requested.Kind != "shared-host" || s.Capture.Scope.Authority.Kind != "manual" || params.ConfigurationPlanHash != record.Plan.Hash {
-				return s, errors.New("IOS_HOST_PROXY_EXACT_CONFIGURATION_PLAN_AUTHORIZATION_REQUIRED")
+				return s, &ConfigurationPlanReviewError{Code: codeIOSHostProxyPlanReview}
 			}
 		}
 	}
@@ -591,7 +576,11 @@ func (n *Netplane) AuthorizeCapture(ctx context.Context, p authz.Principal, work
 		return n.verifyExplicitProxyCapture(ctx, s)
 	}
 	if isHostRouteCapture(s) {
-		return n.activateHostRouteCapture(ctx, s)
+		s, err = n.activateHostRouteCapture(ctx, s)
+		if err != nil {
+			return s, err
+		}
+		return n.verifyCaptureTrust(ctx, s)
 	}
 	if isHostCapture(s) {
 		return n.advanceAuthorizedHostCapture(ctx, s)
@@ -636,7 +625,17 @@ func (n *Netplane) AuthorizeCapture(ctx context.Context, p authz.Principal, work
 	return n.VerifyCapture(ctx, p, workspace, contracts.NetworkCaptureSessionParams{SessionID: s.SessionID})
 }
 
-func (n *Netplane) VerifyCapture(ctx context.Context, p authz.Principal, workspace string, params contracts.NetworkCaptureSessionParams) (Session, error) {
+func (n *Netplane) VerifyCapture(ctx context.Context, p authz.Principal, workspace string, params contracts.NetworkCaptureSessionParams) (result Session, resultErr error) {
+	ctx, release, lifecycleErr := n.beginSessionLifecycleOperation(ctx, params.SessionID)
+	if lifecycleErr != nil {
+		return Session{}, lifecycleErr
+	}
+	defer release()
+	defer func() {
+		if resultErr == nil {
+			result, resultErr = n.verifyCaptureTrust(ctx, result)
+		}
+	}()
 	s, _, err := n.captureSession(ctx, p, workspace, params.SessionID)
 	if err != nil {
 		return s, err
@@ -805,7 +804,8 @@ func (n *Netplane) CaptureMaterials(ctx context.Context, p authz.Principal, work
 	if err != nil {
 		return material, err
 	}
-	if s.Capture.Facts.Platform == "harmony" && (s.Capture.Scope.Requested.Kind == "apps" || isHostCapture(s)) {
+	if s.Capture.Facts.Platform == "harmony" && (s.Capture.Scope.Requested.Kind == "apps" ||
+		isHostRouteCapture(s) && s.Capture.Facts.HostRouteTransport == "https") {
 		material.CaMaterial, err = n.harmonyCertificateFacts(ctx, s, material)
 		if err != nil {
 			return material, err
@@ -891,7 +891,7 @@ func (n *Netplane) nativeAppCaptureMaterials(ctx context.Context, s Session) (co
 	}
 	if s.Owner.Kind != "manual" || principalID != sessionPrincipal(s) ||
 		plan.Platform != platform || plan.Owner.CaptureID != s.Capture.Facts.NativeCaptureID || plan.Owner.NetworkSessionID != s.SessionID || plan.Owner.DeviceID != s.DeviceID || plan.Owner.RouteID != s.RouteID ||
-		device.Platform != platform || device.PlatformIdentityRef != s.Capture.Scope.DeviceIdentity || platform != "ios" && (device.BootIdentity != s.Capture.Scope.BootIdentity || platform != "android" && device.ConnectionGeneration != s.Capture.Scope.ConnectionGeneration) || platform == "ios" && !iosAgentScopeMatches(device, s.Capture.Scope) ||
+		device.Platform != platform || device.PlatformIdentityRef != s.Capture.Scope.DeviceIdentity || platform != "ios" && (device.BootIdentity != s.Capture.Scope.BootIdentity || platform != "android" && device.ConnectionGeneration != boundConnectionGeneration(s)) || platform == "ios" && !iosAgentScopeMatches(device, s.Capture.Scope) ||
 		route.WorkspaceID != s.WorkspaceID || route.SessionID != s.SessionID || route.DeviceID != s.DeviceID || route.RouteID != s.RouteID || route.Platform != platform || route.HostAddress != s.Address || route.ProxyAddress != plan.ProxyAddress || route.RunID != "" || route.AttemptID != "" || route.EndpointID != "" ||
 		!slices.Equal(plan.AppIDs, s.Capture.Scope.Requested.AppIDs) {
 		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIAL_OWNER_CHANGED")
@@ -1031,23 +1031,6 @@ func (n *Netplane) CaptureEnvironment(ctx context.Context, p authz.Principal, wo
 			"CA trust, actual App HTTPS acceptance and HTTP Mock coverage are independent; UDP/QUIC forwarding does not establish HTTP/3 decoding or Mock support",
 		}
 	case "harmony":
-		if device.Kind == "simulator" {
-			out.CaptureMode = "transparent-proxy"
-			out.RequestedScopes = []string{"connection"}
-			out.Limitations = []string{"Captures supported TCP connections from the exact selected Harmony simulator VM host process, covering all Apps/system services in that VM; never guest App UID attribution", "Actual NE audit-token process identity must match the frozen VM. Unknown/shared delegated processes are not captured", "UDP/QUIC are outside this TCP source; CA trust and actual guest HTTPS acceptance remain separate", "One shared host provider owns independent exact-source entries; concurrent source qualification and isolation require actual runtime evidence"}
-			_, targetErr := n.hostCaptureTarget(ctx, device, contracts.NetworkCaptureScope{Kind: "connection"})
-			if targetErr != nil {
-				out.CaptureErrorCode = targetErr.Error()
-				break
-			}
-			if _, setupErr := iossimcapture.Resolve(ctx); setupErr != nil {
-				out.CaptureErrorCode = setupErr.Error()
-				break
-			}
-			out.CaptureAvailable = true
-			break
-		}
-
 		out.CaptureMode = "app-vpn"
 		out.CaptureAvailable = n.HarmonyCapture != nil
 		if out.CaptureAvailable {
@@ -1071,6 +1054,14 @@ type CapturePreparationError struct {
 func (e *CapturePreparationError) Error() string { return e.Code }
 
 func (n *Netplane) ValidateCaptureSelection(ctx context.Context, workspace, sessionID, deviceID, definitionHash, appID string) (Session, error) {
+	return n.validateCaptureSelection(ctx, workspace, sessionID, deviceID, definitionHash, appID, true)
+}
+
+func (n *Netplane) ValidateCaptureReadiness(ctx context.Context, workspace, sessionID, deviceID, definitionHash, appID string) (Session, error) {
+	return n.validateCaptureSelection(ctx, workspace, sessionID, deviceID, definitionHash, appID, appID != "")
+}
+
+func (n *Netplane) validateCaptureSelection(ctx context.Context, workspace, sessionID, deviceID, definitionHash, appID string, checkApp bool) (Session, error) {
 	var s Session
 	if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &s); err != nil {
 		return s, err
@@ -1083,8 +1074,11 @@ func (n *Netplane) ValidateCaptureSelection(ctx context.Context, workspace, sess
 	if c.State != "ready" || c.Grant.ScopeHash == "" || c.ScopeHash != captureHash(c.Scope) || c.Grant.ScopeHash != c.ScopeHash || captureHash(c.Grant.Scope) != c.ScopeHash || !capturePermissionAdmissible(c) {
 		return reject("NETWORK_CAPTURE_RUN_AUTHORIZATION_REQUIRED")
 	}
-	if c.Scope.Authority.Kind != "definition" || c.Scope.Authority.DefinitionHash != definitionHash || c.Scope.WorkspaceID != workspace || c.Scope.SessionID != sessionID || c.Scope.DeviceID != deviceID || c.Scope.Requested.Kind == "apps" && !slices.Contains(c.Scope.Requested.AppIDs, appID) {
+	if c.Scope.Authority.Kind != "definition" || c.Scope.Authority.DefinitionHash != definitionHash || c.Scope.WorkspaceID != workspace || c.Scope.SessionID != sessionID || c.Scope.DeviceID != deviceID || checkApp && c.Scope.Requested.Kind == "apps" && !slices.Contains(c.Scope.Requested.AppIDs, appID) {
 		return reject("NETWORK_CAPTURE_DEFINITION_SCOPE_CHANGED")
+	}
+	if ca := NetworkTestCA(s); ca.State == "not_ready" {
+		return reject(ca.Code)
 	}
 	var device contracts.Device
 	if _, err := n.DB.Get(ctx, "device", deviceID, &device); err != nil {
@@ -1105,7 +1099,7 @@ func (n *Netplane) ValidateCaptureSelection(ctx context.Context, workspace, sess
 		if !iosAgentScopeMatches(device, c.Scope) {
 			return reject("NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED")
 		}
-	} else if device.PlatformIdentityRef != c.Scope.DeviceIdentity || device.BootIdentity != c.Scope.BootIdentity || device.ConnectionGeneration != c.Scope.ConnectionGeneration {
+	} else if device.PlatformIdentityRef != c.Scope.DeviceIdentity || device.BootIdentity != c.Scope.BootIdentity || device.ConnectionGeneration != boundConnectionGeneration(s) {
 		return reject("NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED")
 	}
 	if isHostRouteCapture(s) {
@@ -1148,6 +1142,9 @@ func (n *Netplane) captureRunAdmissionLocked(ctx context.Context, s Session, run
 	if c.State != "ready" || c.Grant.ScopeHash == "" || c.ScopeHash != c.Grant.ScopeHash || c.ScopeHash != captureHash(c.Scope) || captureHash(c.Grant.Scope) != c.ScopeHash || c.Scope.Authority.Kind != "definition" || c.GrantedRunID != "" && c.GrantedRunID != runID || !capturePermissionAdmissible(c) {
 		return errors.New("NETWORK_CAPTURE_RUN_AUTHORIZATION_REQUIRED")
 	}
+	if ca := NetworkTestCA(s); ca.State == "not_ready" {
+		return errors.New(ca.Code)
+	}
 	var run contracts.Run
 	if _, err := n.DB.GetInWorkspace(ctx, "run", runID, s.WorkspaceID, &run); err != nil {
 		return err
@@ -1171,7 +1168,7 @@ func (n *Netplane) captureRunAdmissionLocked(ctx context.Context, s Session, run
 		if !iosAgentScopeMatches(device, c.Scope) {
 			return errors.New("NETWORK_CAPTURE_RUN_SCOPE_CHANGED")
 		}
-	} else if device.PlatformIdentityRef != c.Scope.DeviceIdentity || device.BootIdentity != c.Scope.BootIdentity || device.ConnectionGeneration != c.Scope.ConnectionGeneration {
+	} else if device.PlatformIdentityRef != c.Scope.DeviceIdentity || device.BootIdentity != c.Scope.BootIdentity || device.ConnectionGeneration != boundConnectionGeneration(s) {
 		return errors.New("NETWORK_CAPTURE_RUN_SCOPE_CHANGED")
 	}
 	if isExplicitProxyCapture(s) {

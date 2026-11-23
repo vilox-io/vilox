@@ -1,6 +1,7 @@
 #include <napi/native_api.h>
 #include <network/netstack/net_ssl/net_ssl_c.h>
 #include <curl/curl.h>
+#include <openssl/ssl.h>
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -27,7 +28,8 @@ struct Request {
     Environment *owner;
     napi_deferred deferred = nullptr;
     napi_async_work work = nullptr;
-    std::string token, url, proxyHost, proxyUser, proxyPassword;
+    std::string token, url, proxyHost, proxyUser, proxyPassword, caPem;
+    CURL *client = nullptr;
     int32_t proxyPort = 0;
     std::vector<std::string> exclusions;
     std::vector<std::string> requestHeaders;
@@ -157,6 +159,19 @@ int BeforeRequest(void *user, char *, char *, int, int)
         request.Fail("request", "LAB_GRPC_REPLAY_REFUSED", "Automatic gRPC request replay is disabled");
         return CURL_PREREQFUNC_ABORT;
     }
+    if (!request.caPem.empty()) {
+        curl_tlssessioninfo *tls = nullptr;
+        const unsigned char *alpn = nullptr;
+        unsigned int length = 0;
+        if (curl_easy_getinfo(request.client, CURLINFO_TLS_SSL_PTR, &tls) == CURLE_OK &&
+            tls && tls->backend == CURLSSLBACKEND_OPENSSL && tls->internals) {
+            SSL_get0_alpn_selected(static_cast<SSL *>(tls->internals), &alpn, &length);
+        }
+        if (length != 2 || std::memcmp(alpn, "h2", 2) != 0) {
+            request.Fail("tls_protocol", "LAB_GRPC_TLS_H2_REQUIRED", "TLS peer did not negotiate ALPN h2");
+            return CURL_PREREQFUNC_ABORT;
+        }
+    }
     request.dispatched = true;
     return CURL_PREREQFUNC_OK;
 }
@@ -182,20 +197,20 @@ void Execute(napi_env, void *data)
     }
     const std::string scheme(schemeValue), host(hostValue);
     curl_free(schemeValue); curl_free(hostValue);
-    if (scheme == "https") {
-        // API11 CertVerification accepts one certificate, not the peer chain,
-        // hostname or NSC pinning policy. Do not impersonate system TLS trust.
-        request.Fail("tls_policy", "LAB_GRPC_HTTPS_SYSTEM_TRUST_UNAVAILABLE",
-            "HTTPS gRPC requires a verified system chain/hostname/pinning bridge; API23 acceptance is blocked"); return;
-    }
-    if (scheme != "http") {
+    const bool tls = scheme == "https";
+    if (!tls && scheme != "http") {
         request.Fail("request_prepare", "LAB_GRPC_INVALID_URL", "gRPC URL must use HTTP or HTTPS"); return;
     }
-    bool permitted = false;
-    const auto policy = OH_Netstack_IsCleartextPermittedByHostName(host.c_str(), &permitted);
-    if (policy != 0 || !permitted) {
-        request.Fail("cleartext_policy", "LAB_GRPC_CLEARTEXT_NOT_PERMITTED",
-            "System network security policy rejected cleartext gRPC", policy == 0 ? -1 : policy); return;
+    if (tls != !request.caPem.empty()) {
+        request.Fail("tls_policy", "LAB_GRPC_TLS_SCOPE_MISMATCH", "HTTPS gRPC requires the trusted Lab fixture CA"); return;
+    }
+    if (!tls) {
+        bool permitted = false;
+        const auto policy = OH_Netstack_IsCleartextPermittedByHostName(host.c_str(), &permitted);
+        if (policy != 0 || !permitted) {
+            request.Fail("cleartext_policy", "LAB_GRPC_CLEARTEXT_NOT_PERMITTED",
+                "System network security policy rejected cleartext gRPC", policy == 0 ? -1 : policy); return;
+        }
     }
     std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(nullptr, curl_slist_free_all);
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> client(curl_easy_init(), curl_easy_cleanup);
@@ -212,9 +227,14 @@ void Execute(napi_env, void *data)
     headers.reset(list);
     char error[CURL_ERROR_SIZE] {};
     const bool useProxy = !request.proxyHost.empty() && !Excluded(host, request.exclusions);
+    request.client = client.get();
+    curl_blob ca{request.caPem.data(), request.caPem.size(), CURL_BLOB_NOCOPY};
     const CURLcode options[] = {
         curl_easy_setopt(client.get(), CURLOPT_URL, request.url.c_str()),
-        curl_easy_setopt(client.get(), CURLOPT_PROTOCOLS_STR, "http"),
+        curl_easy_setopt(client.get(), CURLOPT_PROTOCOLS_STR, tls ? "https" : "http"),
+        curl_easy_setopt(client.get(), CURLOPT_SSL_VERIFYPEER, 1L),
+        curl_easy_setopt(client.get(), CURLOPT_SSL_VERIFYHOST, 2L),
+        curl_easy_setopt(client.get(), CURLOPT_CAINFO_BLOB, tls ? &ca : nullptr),
         curl_easy_setopt(client.get(), CURLOPT_POST, 1L),
         curl_easy_setopt(client.get(), CURLOPT_POSTFIELDS, request.input.data()),
         curl_easy_setopt(client.get(), CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(request.input.size())),
@@ -312,7 +332,8 @@ void Complete(napi_env env, napi_status status, void *data)
 }
 bool ReadArguments(napi_env env, napi_value *args, Request &request)
 {
-    if (!String(env, args[0], request.token) || request.token.empty() || !String(env, args[1], request.url)) return false;
+    if (!String(env, args[0], request.token) || request.token.empty() || !String(env, args[1], request.url) ||
+        !String(env, args[5], request.caPem) || request.caPem.size() > 16384) return false;
     napi_value names; uint32_t count = 0;
     if (napi_get_property_names(env, args[2], &names) != napi_ok || napi_get_array_length(env, names, &count) != napi_ok) return false;
     for (uint32_t i = 0; i < count; i++) {
@@ -342,11 +363,11 @@ bool ReadArguments(napi_env env, napi_value *args, Request &request)
 }
 napi_value Post(napi_env env, napi_callback_info info)
 {
-    size_t argc = 5; napi_value args[5]; void *data = nullptr;
+    size_t argc = 6; napi_value args[6]; void *data = nullptr;
     napi_get_cb_info(env, info, &argc, args, nullptr, &data);
     auto *owner = static_cast<Environment *>(data);
     auto request = std::make_unique<Request>(); request->owner = owner;
-    if (argc != 5 || !ReadArguments(env, args, *request)) {
+    if (argc != 6 || !ReadArguments(env, args, *request)) {
         napi_throw_type_error(env, "LAB_GRPC_INVALID_REQUEST", "Invalid unary gRPC request arguments"); return nullptr;
     }
     if (owner->closing || owner->pending.find(request->token) != owner->pending.end()) {

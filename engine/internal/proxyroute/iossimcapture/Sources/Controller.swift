@@ -790,15 +790,6 @@ private func prepareExecutableScope(_ configuration: CaptureConfiguration) throw
     let fm = FileManager.default
     var executables: [CaptureExecutable] = []
     for target in configuration.targets {
-        if target.kind == "exactVMProcess" {
-            let vm = target.vmProcess!
-            guard try captureHostBoot() == vm.hostBoot, captureVMProcessMatches(vm) else { throw NSError(domain: "VM_PROCESS_IDENTITY_CHANGED", code: 1) }
-            let identity = try validatedStaticCode(URL(fileURLWithPath: vm.executablePath))
-            guard identity.executable.path == vm.executablePath, captureVMProcessMatches(vm) else { throw NSError(domain: "VM_PROCESS_IDENTITY_CHANGED", code: 1) }
-            executables.append(CaptureExecutable(kind: "exactVMProcess", simulatorID: nil, appID: nil, vmProcess: vm,
-                path: vm.executablePath, signingID: identity.identifier, designatedRequirement: identity.requirement, codeHashes: identity.hashes))
-            continue
-        }
         let simulatorID = target.simulatorID!
         let appIDs = target.appIDs!
         let applications = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Developer/CoreSimulator/Devices")
@@ -839,7 +830,7 @@ private func prepareExecutableScope(_ configuration: CaptureConfiguration) throw
                     guard path.hasPrefix(appPath) else { throw NSError(domain: "TARGET_EXECUTABLE_OUTSIDE_APP", code: 1) }
                     let identity = path == outer.executable.path ? outer : try validatedStaticCode(URL(fileURLWithPath: path))
                     guard identity.executable.path == path else { throw NSError(domain: "TARGET_EXECUTABLE_PATH_CHANGED", code: 1) }
-                    executables.append(CaptureExecutable(kind: "apps", simulatorID: simulatorID, appID: appID, vmProcess: nil,
+                    executables.append(CaptureExecutable(kind: "apps", simulatorID: simulatorID, appID: appID,
                         path: path, signingID: identity.identifier, designatedRequirement: identity.requirement, codeHashes: identity.hashes))
                 }
             }

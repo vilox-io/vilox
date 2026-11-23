@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"net/netip"
-	"strconv"
 
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
@@ -13,6 +12,17 @@ import (
 )
 
 type networkAddressPair struct{ host, device netip.Addr }
+
+// iosPacketListenPair is the one rule shared by open and rebind: the
+// Session listener binds the selected host address on a system port and
+// admits only the selected device address as its source.
+func iosPacketListenPair(ctx context.Context, facts []contracts.NativeNetworkInterface) (listen, source string, err error) {
+	pair, err := iosPacketNetworkAddress(ctx, facts)
+	if err != nil {
+		return "", "", err
+	}
+	return net.JoinHostPort(pair.host.String(), "0"), pair.device.String(), nil
+}
 
 // PacketTunnel needs an ordinary data path to the Mac. A CoreDevice
 // point-to-point address can carry Apple debugging without accepting the
@@ -95,50 +105,36 @@ func (s *Server) openAutomaticNetwork(ctx context.Context, principal authz.Princ
 	if s.Net.Routes == nil {
 		return nil, errors.New("PROXY_ROUTE_MANAGER_UNAVAILABLE")
 	}
-	listen, source := "127.0.0.1:0", "127.0.0.1"
-	request := contracts.ProxyRouteRequest{}
+	route, err := resolveNetworkTestRoute(device)
+	if err != nil {
+		return nil, err
+	}
+	listen, source, err := route.listenPair(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
 	var intent netplane.Session
-	switch device.Platform {
-	case "android":
-		request.Kind = "reverse"
-	case "harmony":
-		switch device.Kind {
-		case "simulator":
-			request.Kind = "direct"
-		case "physical":
-			request.Kind = "reverse"
-		default:
-			return nil, errors.New("NETWORK_ROUTE_RUNTIME_REQUIRED")
+	if route.AddressPair {
+		// The address pair comes from this Session's own Agent hello, so the
+		// owner is persisted before any device effect.
+		if err = principal.Require("control.manual", workspace, true); err != nil {
+			return nil, err
 		}
-	case "ios":
-		request.Kind = "direct"
-		if device.Kind == "physical" {
-			if err := principal.Require("control.manual", workspace, true); err != nil {
-				return nil, err
-			}
-			var err error
-			intent, err = s.Net.BeginAutomaticOpen(ctx, netplane.Session{WorkspaceID: workspace, Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: principal.ID}, DeviceID: device.DeviceID, Rules: rules})
-			if err != nil {
-				return nil, err
-			}
-			var facts []contracts.NativeNetworkInterface
-			device, facts, err = s.Authority.NetworkInterfaces(ctx, device, workspace, intent.SessionID, principal.ID)
-			if err != nil {
-				return nil, &routePreparationError{sessionID: intent.SessionID, cause: err}
-			}
-			pair, err := iosPacketNetworkAddress(ctx, facts)
-			if err != nil {
-				return nil, &routePreparationError{sessionID: intent.SessionID, cause: err}
-			}
-			listen, source = net.JoinHostPort(pair.host.String(), "0"), pair.device.String()
-		} else if device.Kind != "simulator" {
-			return nil, errors.New("NETWORK_ROUTE_RUNTIME_REQUIRED")
+		intent, err = s.Net.BeginAutomaticOpen(ctx, netplane.Session{WorkspaceID: workspace, Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: principal.ID}, DeviceID: device.DeviceID, Rules: rules})
+		if err != nil {
+			return nil, err
 		}
-	default:
-		return nil, errors.New("NETWORK_ROUTE_PLATFORM_UNSUPPORTED")
+		var facts []contracts.NativeNetworkInterface
+		device, facts, err = s.Authority.NetworkInterfaces(ctx, device, workspace, intent.SessionID, principal.ID)
+		if err != nil {
+			return nil, &routePreparationError{sessionID: intent.SessionID, cause: err}
+		}
+		listen, source, err = route.listenPair(ctx, facts)
+		if err != nil {
+			return nil, &routePreparationError{sessionID: intent.SessionID, cause: err}
+		}
 	}
 	var session netplane.Session
-	var err error
 	if intent.SessionID != "" {
 		session, err = s.Net.CompleteAutomaticOpen(ctx, intent, listen, source)
 		if err != nil {
@@ -150,21 +146,15 @@ func (s *Server) openAutomaticNetwork(ctx context.Context, principal authz.Princ
 			return nil, err
 		}
 	}
-	if request.Kind == "reverse" {
-		// Use this listener's system-assigned port as the device port. The
-		// existing route owner must prove it is free; never rebind another owner.
-		_, port, splitErr := net.SplitHostPort(session.Address)
-		if splitErr != nil {
-			return nil, &routePreparationError{sessionID: session.SessionID, cause: splitErr}
-		}
-		request.DevicePort, err = strconv.ParseInt(port, 10, 64)
-		if err != nil {
-			return nil, &routePreparationError{sessionID: session.SessionID, cause: err}
-		}
-	}
-	route, err := s.Net.PrepareProxyRoute(ctx, workspace, session.SessionID, device, request)
+	// Use this listener's system-assigned port as the device port. The
+	// existing route owner must prove it is free; never rebind another owner.
+	request, err := route.request(session.Address)
 	if err != nil {
-		return nil, &routePreparationError{sessionID: session.SessionID, route: route, cause: err}
+		return nil, &routePreparationError{sessionID: session.SessionID, cause: err}
+	}
+	prepared, err := s.Net.PrepareProxyRoute(ctx, workspace, session.SessionID, device, request)
+	if err != nil {
+		return nil, &routePreparationError{sessionID: session.SessionID, route: prepared, cause: err}
 	}
 	_, err = s.Store.GetInWorkspace(ctx, "network_session", session.SessionID, workspace, &session)
 	return session, err

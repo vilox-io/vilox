@@ -464,6 +464,29 @@
       ],
       "additionalProperties": false
     },
+    "NativeCaptureTrustRequest": {
+      "type": "object",
+      "description": "Read-only observation of the device trust store for the current Vilox CA. The leaf is evidence to evaluate, never an anchor.",
+      "properties": {
+        "deviceId": {"type": "string", "minLength": 1, "maxLength": 200},
+        "preparationId": {"type": "string", "minLength": 1, "maxLength": 200},
+        "caSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "leafDer": {"type": "string", "minLength": 1, "maxLength": 4096}
+      },
+      "required": ["deviceId", "preparationId", "caSha256", "leafDer"],
+      "additionalProperties": false
+    },
+    "NativeCaptureTrustResult": {
+      "type": "object",
+      "properties": {
+        "deviceId": {"type": "string", "minLength": 1, "maxLength": 200},
+        "preparationId": {"type": "string", "minLength": 1, "maxLength": 200},
+        "caSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "trustVerified": {"type": "boolean"}
+      },
+      "required": ["deviceId", "preparationId", "caSha256", "trustVerified"],
+      "additionalProperties": false
+    },
     "NativePreparationDisposeRequest": {
       "type": "object",
       "properties": {

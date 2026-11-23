@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
+	"strings"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
@@ -207,7 +208,8 @@ func (s *IOSPacketCaptureService) verifyRestoredLease(ctx context.Context, lease
 		return err
 	}
 	want := iosPacketLeaseResource(lease)
-	if resource.Kind != want.Kind || resource.OwnerScope != want.OwnerScope || resource.OwnerID != want.OwnerID || resource.DeviceID != want.DeviceID || captureHash(resource.Metadata) != captureHash(want.Metadata) || resource.Status != "closed" || resource.ProofRef == "" || resource.ProofRef != lease.ProofRef || lease.RestoreResult == nil {
+	preflightInactive := strings.HasPrefix(lease.ProofRef, "ios-packet-preflight-configuration-inactive:")
+	if resource.Kind != want.Kind || resource.OwnerScope != want.OwnerScope || resource.OwnerID != want.OwnerID || resource.DeviceID != want.DeviceID || captureHash(resource.Metadata) != captureHash(want.Metadata) || resource.Status != "closed" || resource.ProofRef == "" || resource.ProofRef != lease.ProofRef || lease.RestoreResult == nil && !preflightInactive {
 		return errors.New("IOS_PACKET_CONFIGURATION_RESTORE_UNCONFIRMED")
 	}
 	return nil

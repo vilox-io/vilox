@@ -129,8 +129,8 @@ type Netplane struct {
 	AndroidCapture             *AndroidCaptureService
 	HarmonyCapture             *HarmonyCaptureService
 	IOSPacketCapture           *IOSPacketCaptureService
-	HostCaptureSource          func(context.Context, contracts.Device) (providers.HostCaptureSource, error)
 	ConfirmCaptureControl      func(context.Context, contracts.Device) (contracts.Device, error)
+	ReadCaptureTrust           func(context.Context, contracts.Device, string, string) (bool, error)
 	CaptureControlFailure      func(context.Context, contracts.Device, error) error
 	CloseCaptureSource         func(context.Context, string, string, providers.SourceRetirementAuthorization) (contracts.PreparationRecord, error)
 	FenceCaptureSource         func(context.Context, string, string, string, string, contracts.Hold) (contracts.Device, error)
@@ -150,6 +150,12 @@ type Netplane struct {
 	ruleMemory              *captureMemory
 	shuttingDown            bool
 	cursorKey               [32]byte
+	// Memory-only count of closures running in this process, keyed by
+	// Session. Guarded by mu. Zero after an Engine restart by construction.
+	closuresInFlight map[string]int
+	// Serializes one source lifecycle mutation and closure per Session without
+	// holding a non-reentrant mutex across device I/O. Guarded by mu.
+	sessionLifecycle map[string]*sessionLifecycleState
 
 	captureObservers         map[*androidCaptureObservation]struct{}
 	captureObserversDraining bool
@@ -157,14 +163,16 @@ type Netplane struct {
 
 func New(s *store.Store, e *evidence.Store) *Netplane {
 	n := &Netplane{DB: s, Evidence: e, listeners: map[string]*listener{}, drain: 5 * time.Second,
-		carriers:      map[string]*captureCarrierRuntime{},
-		captureMemory: newCaptureMemory(contracts.MaxCaptureMemoryBytes, contracts.MaxWorkspaceCaptureMemoryBytes),
-		ruleMemory:    newCaptureMemory(contracts.MaxCaptureMemoryBytes, contracts.MaxWorkspaceCaptureMemoryBytes)}
+		carriers:         map[string]*captureCarrierRuntime{},
+		sessionLifecycle: map[string]*sessionLifecycleState{},
+		captureMemory:    newCaptureMemory(contracts.MaxCaptureMemoryBytes, contracts.MaxWorkspaceCaptureMemoryBytes),
+		ruleMemory:       newCaptureMemory(contracts.MaxCaptureMemoryBytes, contracts.MaxWorkspaceCaptureMemoryBytes)}
 	if _, err := rand.Read(n.cursorKey[:]); err != nil {
 		panic(err)
 	}
 	return n
 }
+
 func ValidateRules(ctx context.Context, rules []Rule) error {
 	plan, err := compileRulePlan(ctx, validationRuleMemory, "validation", rules)
 	if err == nil {
@@ -345,9 +353,7 @@ func (n *Netplane) open(ctx context.Context, s Session, expected *int64) (Sessio
 	l.current = b
 	s.BindingID = b.Info.BindingID
 	l.session = s
-	l.server = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { n.handle(l, w, r) }), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20, ConnContext: func(ctx context.Context, c net.Conn) context.Context {
-		return context.WithValue(ctx, boundKey{}, c.(*boundConn))
-	}, ConnState: func(c net.Conn, state http.ConnState) { c.(*boundConn).connectionState(state) }}
+	l.server = n.sessionServer(l)
 	resource := bindingResource(b.Info)
 	if e = n.DB.Batch(ctx, []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: s.WorkspaceID, Value: s, Expected: expected}, {Kind: "binding", ID: b.Info.BindingID, Workspace: s.WorkspaceID, Value: b.Info}, {Kind: "closure", ID: resource.ResourceID, Workspace: s.WorkspaceID, Value: resource}}, "network.opened", s.SessionID, nil); e != nil {
 		ln.Close()
@@ -361,12 +367,20 @@ func (n *Netplane) open(ctx context.Context, s Session, expected *int64) (Sessio
 	}()
 	return s, nil
 }
+
+// sessionServer is the one HTTP server shape of a Session-level listener. It
+// is shared by open and by a rebind that moves the listener to a new address.
+func (n *Netplane) sessionServer(l *listener) *http.Server {
+	return &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { n.handle(l, w, r) }), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20, ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+		return context.WithValue(ctx, boundKey{}, c.(*boundConn))
+	}, ConnState: func(c net.Conn, state http.ConnState) { c.(*boundConn).connectionState(state) }}
+}
 func (n *Netplane) newBinding(device, session, owner, scope string, plan *rulePlan, revision string, environment *networkEnvironment) *runtimeBinding {
 	rules := plan.rules
 	ctx, cancel := context.WithCancel(context.Background())
 	ruleRevision := rulesHash(rules)
 	mockSet := "mockset:" + digest.Hash([]byte(scope + ":" + ruleRevision))[:16]
-	b := &runtimeBinding{Info: contracts.Binding{BindingID: store.ID("binding"), SessionID: session, DeviceID: device, OwnerID: owner, OwnerScope: scope, ScopeHash: contracts.NetworkBindingScopeHash(ruleRevision, &environment.value), Environment: cloneNetworkEnvironment(&environment.value), Revision: revision, MockSetID: mockSet, MockRevision: ruleRevision, State: "prepared", AcceptedAt: store.Now()}, Rules: rules, plan: plan, baseRulesHash: ruleRevision, environment: environment, ruleIDs: map[string]bool{}, Ready: make(chan struct{}), Transport: &http.Transport{Proxy: nil, DisableCompression: true, ForceAttemptHTTP2: true, DialContext: n.upstreamDial(environment, &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}), MaxConnsPerHost: 8, MaxIdleConns: 32, ResponseHeaderTimeout: 30 * time.Second, TLSHandshakeTimeout: 10 * time.Second}, ctx: ctx, cancel: cancel}
+	b := &runtimeBinding{Info: contracts.Binding{BindingID: store.ID("binding"), SessionID: session, DeviceID: device, OwnerID: owner, OwnerScope: scope, ScopeHash: contracts.NetworkBindingScopeHash(ruleRevision, &environment.value), Environment: cloneNetworkEnvironment(&environment.value), Revision: revision, MockSetID: mockSet, MockRevision: ruleRevision, State: "prepared", AcceptedAt: store.Now()}, Rules: rules, plan: plan, baseRulesHash: ruleRevision, environment: environment, ruleIDs: map[string]bool{}, Ready: make(chan struct{}), Transport: &http.Transport{Proxy: nil, DisableCompression: true, ForceAttemptHTTP2: true, DialContext: n.upstreamDial(environment, &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}), MaxConnsPerHost: 8, MaxIdleConns: 32, ResponseHeaderTimeout: 30 * time.Second, TLSHandshakeTimeout: 10 * time.Second, TLSClientConfig: n.upstreamTLSClientConfig()}, ctx: ctx, cancel: cancel}
 	if l := n.listeners[session]; l != nil {
 		b.hostProxy.Store(l.hostProxy)
 	}
@@ -908,6 +922,11 @@ func sameSessionControl(a, b Session) bool {
 }
 
 func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run string) (selected string, resultErr error) {
+	ctx, release, lifecycleErr := n.beginSessionLifecycleOperation(ctx, sessionID)
+	if lifecycleErr != nil {
+		return "", lifecycleErr
+	}
+	defer release()
 	before, captureErr := captureCurrentSession(ctx, n, workspace, sessionID)
 	if captureErr != nil {
 		return "", captureErr

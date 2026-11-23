@@ -62,18 +62,22 @@ func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, devic
 		e.closeResult = nil
 		n.mu.Unlock()
 	}()
-	iosCaptured, iosErr := n.detachIOSAttemptCapture(ctx, workspace, identity)
-	if iosErr != nil {
-		return &attemptCaptureClosureUnconfirmed{cause: n.captureBlockedEndpoint(ctx, workspace, e, iosErr)}
-	}
-	captured, captureErr := n.closeAttemptCapture(ctx, workspace, identity)
-	captured = captured || iosCaptured
-	if captureErr != nil {
-		return &attemptCaptureClosureUnconfirmed{cause: n.captureBlockedEndpoint(ctx, workspace, e, captureErr)}
-	}
+	// Capture retirement is evidence-bearing, but it must never prevent the
+	// host-owned admission gate, listener, producers and route from closing.
+	// A capture failure is retained as closure uncertainty while every local
+	// effect is still cut below.
+	_, iosErr := n.detachIOSAttemptCapture(ctx, workspace, identity)
+	var evidenceErr error
 	var closureErr error
+	if iosErr != nil {
+		evidenceErr = errors.Join(evidenceErr, iosErr)
+	}
+	_, captureErr := n.closeAttemptCapture(ctx, workspace, identity)
+	if captureErr != nil {
+		evidenceErr = errors.Join(evidenceErr, captureErr)
+	}
 	if err := e.net.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-		closureErr = err
+		closureErr = errors.Join(closureErr, err)
 	}
 	if err := e.server.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 		closureErr = errors.Join(closureErr, err)
@@ -89,14 +93,10 @@ func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, devic
 	routeID := e.info.RouteID
 	n.mu.Unlock()
 	if routeID != "" {
-		if closureErr != nil || n.Routes == nil {
+		if n.Routes == nil {
 			closureErr = errors.Join(closureErr, errors.New("PROXY_ENDPOINT_ROUTE_CLOSE_UNCONFIRMED"))
 		} else {
-			routeCtx := ctx
-			cancel := func() {}
-			if !captured {
-				routeCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			}
+			routeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			_, err := n.Routes.Close(routeCtx, workspace, routeID)
 			cancel()
 			closureErr = errors.Join(closureErr, err)
@@ -115,6 +115,10 @@ func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, devic
 	if closureErr == nil {
 		stored.State, stored.ClosedAt = "closed", store.Now()
 		resource.Status, resource.ProofRef = "closed", "endpoint-producers-closed:"+stored.EndpointID
+		if evidenceErr != nil {
+			resource.Reason = evidenceErr.Error()
+			resource.Metadata = map[string]any{"evidenceGap": evidenceErr.Error()}
+		}
 		if !stored.Delivered {
 			stored.RetirementStatus, stored.RetirementProofRef = "reclaimable", "unexposed-endpoint-closed:"+stored.EndpointID
 		}
@@ -122,7 +126,11 @@ func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, devic
 		stored.State = "unresolved"
 		resource.Status, resource.Reason = "unresolved", closureErr.Error()
 	}
-	err = n.DB.Batch(persist, []store.Doc{{Kind: "network_endpoint", ID: stored.EndpointID, Workspace: workspace, Value: stored, Expected: &revision}, {Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource}}, "network.endpoint_closed", stored.EndpointID, map[string]any{"closed": closureErr == nil})
+	event := map[string]any{"closed": closureErr == nil}
+	if evidenceErr != nil {
+		event["evidenceGap"] = evidenceErr.Error()
+	}
+	err = n.DB.Batch(persist, []store.Doc{{Kind: "network_endpoint", ID: stored.EndpointID, Workspace: workspace, Value: stored, Expected: &revision}, {Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource}}, "network.endpoint_closed", stored.EndpointID, event)
 	if err == nil {
 		e.info = stored
 	}

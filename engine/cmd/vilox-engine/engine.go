@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"log"
@@ -131,13 +132,11 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	n := netplane.New(db, ev)
 	a.PreparationSources = n
 	n.ConfirmCaptureControl = a.ConfirmPinnedControl
+	n.ReadCaptureTrust = registry.ReadCaptureTrust
 	n.CaptureControlFailure = a.RecordPinnedControlFailure
 	n.CloseCaptureSource = a.ClosePreparationCaptureSource
 	n.FenceCaptureSource = a.FencePreparationCaptureSource
 	for _, provider := range ps {
-		if source, ok := provider.(providers.HostCaptureSourceProvider); ok {
-			n.HostCaptureSource = source.HostCaptureSource
-		}
 		if adapter, ok := provider.(providers.NetworkCaptureAdapter); ok {
 			var err error
 			switch provider.Platform() {
@@ -173,6 +172,9 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	if err != nil {
 		return err
 	}
+	// Upstream TLS trust is decided by the Engine per certificate chain: system
+	// roots plus the single Vilox CA, hostname and chain always verified.
+	hostRoutes.Roots = func() (*x509.CertPool, error) { return netplane.UpstreamRoots(db) }
 	n.HostRoutes = hostRoutes
 	if err := startup.run(ctx, "host_routes.recover", hostRoutes.Recover); err != nil {
 		return err
@@ -289,6 +291,9 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	}
 	defer media.Close()
 	server := &api.Server{DecodeStreams: decodeStreams, Media: media, Store: db, Auth: auth, Authority: a, Orchestrator: orch, Net: n, HostRoutes: hostRoutes, SDK: sdk, Evidence: ev, Model: gateway, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
+	// A committed reattach on a new connection generation drives the same
+	// rebind executor for that device's existing Sessions.
+	a.ConnectionChanged = server.AutoRebindDevice
 	instance := runtimecontrol.Instance{RuntimeID: runtimecontrol.ID("runtime"), StoreID: storeIdentity.ID, StateRoot: c.root, Socket: c.socket, OperatorSocket: server.OperatorSocket, PID: os.Getpid(), StartedAt: store.Now(), Phase: "ready", ProtocolVersion: contracts.ProtocolVersion, SchemaHash: contracts.SchemaHash, WebURL: browserURL}
 	if c.payloadManifest != "" {
 		manifest, err := payload.Load(c.payloadManifest)

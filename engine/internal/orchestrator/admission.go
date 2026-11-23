@@ -2,62 +2,24 @@ package orchestrator
 
 import (
 	"context"
-	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/workersup"
 	"errors"
 	"maps"
 )
 
-// A Run that needs network gets its Session from the frozen intent and the
-// selected device: the one manual Session on that device whose capture is ready
-// for this definition. An explicit selection (internal diagnostics) wins. This
-// runs before any device input; attempts only consume the result.
-func (o *Orchestrator) resolveNetworkSessions(ctx context.Context, workspace, definitionHash string, app func(platform string) string, devices []string, selected map[string]string, needs map[string]bool) (map[string]string, error) {
-	resolved := maps.Clone(selected)
-	var listed []netplane.Session
+// A Run consumes only the NetworkTestSession the caller explicitly selected
+// (networkSessions[deviceId] = sessionRef). The Engine never scans for, picks
+// or creates a Session on the caller's behalf: one Run binds and verifies one
+// device identity, route, CA, Mock pin and grant exactly once, through that
+// explicit sessionRef. Validation of the selected Session itself happens in
+// validateDeviceAdmission before any device input.
+func (o *Orchestrator) requireNetworkSessions(devices []string, selected map[string]string, needs map[string]bool) (map[string]string, error) {
 	for _, id := range devices {
-		if !needs[id] || resolved[id] != "" {
-			continue
+		if needs[id] && selected[id] == "" {
+			return nil, errors.New("NETWORK_TEST_SESSION_REQUIRED")
 		}
-		if listed == nil {
-			var err error
-			if listed, err = o.Net.Sessions(ctx, workspace); err != nil {
-				return nil, err
-			}
-			if listed == nil {
-				listed = []netplane.Session{}
-			}
-		}
-		device, err := o.Authority.Device(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		candidate := ""
-		for _, session := range listed {
-			if session.DeviceID != id || session.State != "active" || session.Owner.Kind != "manual" {
-				continue
-			}
-			if _, err := o.Net.ValidateCaptureSelection(ctx, workspace, session.SessionID, id, definitionHash, app(device.Platform)); err != nil {
-				var preparation *netplane.CapturePreparationError
-				if errors.As(err, &preparation) {
-					continue
-				}
-				return nil, err
-			}
-			if candidate != "" {
-				return nil, errors.New("NETWORK_SESSION_AMBIGUOUS")
-			}
-			candidate = session.SessionID
-		}
-		if candidate == "" {
-			return nil, errors.New("REQUIRED_NETWORK_BINDING_NOT_CONFIGURED")
-		}
-		if resolved == nil {
-			resolved = map[string]string{}
-		}
-		resolved[id] = candidate
 	}
-	return resolved, nil
+	return maps.Clone(selected), nil
 }
 
 func (o *Orchestrator) validateDeviceAdmission(ctx context.Context, definition workersup.Definition, devices []string, networkSessions map[string]string) error {

@@ -5,30 +5,18 @@ import (
 	"errors"
 	"slices"
 	"sort"
+	"strings"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/store"
 )
 
-// networkTestSessionState is one independently verified readiness fact.
-// state is ready, not_ready or not_required; code names the failed check.
-type networkTestSessionState struct {
-	State string `json:"state"`
-	Code  string `json:"code,omitempty"`
-}
-
-// networkTestSession is a read-only projection of one active NetworkSession.
-// The three states are independent: device is the current device fact, network
-// is the current capture admission and mock is the pinned Mock rule revision.
-type networkTestSession struct {
-	SessionRef string                  `json:"sessionRef"`
-	Revision   string                  `json:"revision"`
-	DeviceID   string                  `json:"deviceId"`
-	Device     networkTestSessionState `json:"device"`
-	Network    networkTestSessionState `json:"network"`
-	Mock       networkTestSessionState `json:"mock"`
-}
+// The external projection is the generated contract type; there is no second
+// API-local shape. Lifecycle state, CA, wireless and recovery are computed by
+// netplane.ComputeNetworkTestLifecycle on every read.
+type networkTestSessionState = contracts.NetworkTestCapabilityState
+type networkTestSession = contracts.NetworkTestSession
 
 func (s *Server) networkTestSessions(ctx context.Context, workspace string, params map[string]any) ([]networkTestSession, error) {
 	deviceID, definitionHash, appID := str(params, "deviceId"), str(params, "definitionHash"), str(params, "appId")
@@ -38,14 +26,11 @@ func (s *Server) networkTestSessions(ctx context.Context, workspace string, para
 	}
 	out := []networkTestSession{}
 	for _, session := range sessions {
-		if session.WorkspaceID != workspace || session.DeviceID == "" || deviceID != "" && session.DeviceID != deviceID {
-			continue
-		}
-		eligible, err := s.networkTestSessionEligible(ctx, workspace, session)
-		if err != nil {
-			return nil, err
-		}
-		if !eligible {
+		// Every non-ended Session is listed, including carrier_lost, rebinding
+		// and cut_pending ones: after an Engine restart or a lost carrier the
+		// caller must still see the one Session that owns the device.
+		if session.WorkspaceID != workspace || session.DeviceID == "" || session.State == "ended" ||
+			deviceID != "" && session.DeviceID != deviceID {
 			continue
 		}
 		projected, err := s.projectNetworkTestSession(ctx, workspace, session, definitionHash, appID)
@@ -62,12 +47,48 @@ func (s *Server) networkTestSessions(ctx context.Context, workspace string, para
 // and the start facade, so both report the same current facts.
 func (s *Server) projectNetworkTestSession(ctx context.Context, workspace string, session netplane.Session, definitionHash, appID string) (networkTestSession, error) {
 	projected := networkTestSession{SessionRef: session.SessionID, Revision: session.Generation, DeviceID: session.DeviceID}
-	var err error
+	// Same lifecycle entry as Run admission: device facts plus the live
+	// transport of this Engine process (an Engine restart is carrier_lost).
+	lifecycle, device, deviceFound, err := s.Net.NetworkTestLifecycle(ctx, session)
+	if err != nil {
+		return projected, err
+	}
+	if lifecycle.State == "borrowed" {
+		live, err := s.networkTestSessionEligible(ctx, workspace, session)
+		if err != nil {
+			return projected, err
+		}
+		if !live {
+			// The borrowing Run is sealed or gone: the Session is not usable
+			// until its own Cut completes; it is not silently handed back.
+			lifecycle.State, lifecycle.Code = "cut_pending", "NETWORK_SESSION_RUN_OWNER_SEALED"
+		}
+	}
+	projected.State = lifecycle.State
+	projected.Recovery = lifecycle.Recovery
+	projected.Ca = netplane.NetworkTestCA(session)
+	projected.Wireless = netplane.NetworkTestWireless(device, deviceFound)
+	authorization, err := netplane.NetworkTestAuthorization(session)
+	if err != nil {
+		return projected, err
+	}
+	if authorization != nil {
+		projected.Authorization = *authorization
+	}
 	if projected.Device, err = s.networkTestDeviceState(ctx, session); err != nil {
 		return projected, err
 	}
 	if projected.Network, err = s.networkTestNetworkState(ctx, workspace, session, definitionHash, appID); err != nil {
 		return projected, err
+	}
+	// Network readiness never contradicts the lifecycle: only ready/borrowed
+	// admit input, so every other state reports its own code.
+	if !lifecycle.Admits() {
+		code := lifecycle.Code
+		if code == "" {
+			code = "NETWORK_TEST_SESSION_" + strings.ToUpper(lifecycle.State)
+		}
+		projected.Network = networkTestSessionState{State: "not_ready", Code: code}
 	}
 	projected.Mock, err = s.networkTestMockState(ctx, workspace, session)
 	return projected, err
@@ -113,14 +134,10 @@ func (s *Server) networkTestDeviceState(ctx context.Context, session netplane.Se
 	if ready := device.Readiness["program"]; ready.Status != "ready" {
 		return networkTestSessionState{State: "not_ready", Code: "DEVICE_PROGRAM_NOT_READY"}, nil
 	}
-	scope := session.Capture.Scope
-	if device.PlatformIdentityRef == "" || device.BootIdentity == "" || device.ConnectionGeneration == "" ||
-		scope.DeviceIdentity == "" || scope.BootIdentity == "" || scope.ConnectionGeneration == "" {
+	if device.PlatformIdentityRef == "" || device.BootIdentity == "" || device.ConnectionGeneration == "" {
 		return networkTestSessionState{State: "not_ready", Code: "DEVICE_CAPTURE_IDENTITY_INCOMPLETE"}, nil
 	}
-	if scope.DeviceIdentity != device.PlatformIdentityRef ||
-		scope.BootIdentity != device.BootIdentity ||
-		scope.ConnectionGeneration != device.ConnectionGeneration {
+	if !netplane.NetworkTestDeviceScopeMatches(session, device) {
 		return networkTestSessionState{State: "not_ready", Code: "DEVICE_CAPTURE_IDENTITY_CHANGED"}, nil
 	}
 	return networkTestSessionState{State: "ready"}, nil
@@ -155,7 +172,7 @@ func (s *Server) networkTestNetworkState(ctx context.Context, workspace string, 
 	if definitionHash == "" {
 		return networkTestSessionState{State: "not_ready", Code: "NETWORK_DEFINITION_CONTEXT_REQUIRED"}, nil
 	}
-	if _, err := s.Net.ValidateCaptureSelection(ctx, workspace, session.SessionID, session.DeviceID, definitionHash, appID); err != nil {
+	if _, err := s.Net.ValidateCaptureReadiness(ctx, workspace, session.SessionID, session.DeviceID, definitionHash, appID); err != nil {
 		var preparation *netplane.CapturePreparationError
 		if errors.As(err, &preparation) {
 			return networkTestSessionState{State: "not_ready", Code: preparation.Code}, nil

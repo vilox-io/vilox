@@ -25,18 +25,22 @@ export interface LabTLSFixture {
 
 function fixtureArgument(context: TestContext, preparation: LabPreparation): string | undefined {
   const config = runtime().projectConfig;
-  const fixture = config?.tlsFixture as LabTLSFixture | undefined;
-  if (fixture === undefined) return;
-  if (runtime().platform === 'android' || runtime().platform === 'harmony') return;
-  const selected = fixture.devices?.[context.deviceId];
+  const platform = runtime().platform;
   const route = preparation.devices[context.deviceId];
+  if (platform === 'android' || platform === 'harmony' && route.transport !== 'tls') return;
+  const fixture = config?.tlsFixture as LabTLSFixture | undefined;
+  if (fixture === undefined && platform === 'harmony') throw new Error('LAB_FIXTURE_TLS_MATERIAL_REQUIRED');
+  if (fixture === undefined) return;
+  const selected = fixture.devices?.[context.deviceId];
   const workspace = config?.workspaceSnapshot as { backendOrigins?: string[] } | undefined;
   if (fixture.version !== 'vilox-lab-fixture-tls-2' || fixture.instance !== preparation.serverInstance ||
       !selected || selected.controlOrigin !== route.hostOrigin || selected.routeId !== route.routeId ||
       selected.routeProofRef !== route.proofRef) throw new Error('LAB_FIXTURE_TLS_IDENTITY_MISMATCH');
   const endpoint = origin(selected.origin);
-  if (!endpoint.startsWith('https://') || !workspace?.backendOrigins?.includes(endpoint) ||
-      new URL(endpoint).hostname !== new URL(selected.controlOrigin).hostname)
+  const exactOrigin = platform === 'harmony'
+    ? endpoint === route.deviceOrigin && workspace?.backendOrigins?.includes(route.hostOrigin)
+    : workspace?.backendOrigins?.includes(endpoint) && new URL(endpoint).hostname === new URL(selected.controlOrigin).hostname;
+  if (!endpoint.startsWith('https://') || !exactOrigin)
     throw new Error('LAB_FIXTURE_TLS_ORIGIN_MISMATCH');
   if (typeof fixture.caDerBase64 !== 'string' || typeof fixture.caSha256 !== 'string')
     throw new Error('LAB_FIXTURE_TLS_CA_INVALID');

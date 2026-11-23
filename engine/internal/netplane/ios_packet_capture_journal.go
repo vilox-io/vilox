@@ -381,9 +381,12 @@ func (s *IOSPacketCaptureService) retireCaptureSlot(ctx context.Context, r iosPa
 	docs := []store.Doc{}
 	basis := "native-capture-retired"
 	if iosPacketPreflightNotAdmitted(r) {
-		if err := s.checkPreflightConfigurationNotAdmitted(persist, r); err != nil {
+		configurationDocs, configurationProofs, err := s.preflightConfigurationRetirementDocs(persist, r)
+		if err != nil {
 			return err
 		}
+		docs = append(docs, configurationDocs...)
+		proofs = append(proofs, configurationProofs...)
 		sourceGuards, sourceProofs, sourceClosed, err := s.controlSourceClosed(persist, r)
 		if err != nil {
 			return err
@@ -439,6 +442,59 @@ func (s *IOSPacketCaptureService) retireCaptureSlot(ctx context.Context, r iosPa
 		docs = append(docs, rootDocs...)
 	}
 	return s.n.DB.Batch(persist, docs, "network.ios_packet_capture_retired", r.BindingID, data)
+}
+
+// A preflight can durably create the configuration lease and then be
+// interrupted before the native plan is published. The lease is still a real
+// effect. Retire it only when the same device observation proves the VPN is
+// inactive and the persistent profile is either still present or absent. The
+// profile is intentionally retained; this closes the per-session effect.
+func (s *IOSPacketCaptureService) preflightConfigurationRetirementDocs(ctx context.Context, r iosPacketCaptureRecord) ([]store.Doc, []string, error) {
+	lease, leaseRevision, err := s.leaseRecord(ctx, r.WorkspaceID, r.Plan.Owner.NetworkSessionID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	// This lease belongs to the whole NetworkSession. A later capture that
+	// fails before publishing a plan must not close a lease already used by an
+	// earlier capture, because that lease owns the first configuration baseline.
+	if lease.LastCaptureID != r.Plan.Owner.CaptureID {
+		return nil, nil, nil
+	}
+	resource := iosPacketLeaseResource(lease)
+	resourceRevision, err := s.n.DB.GetInWorkspace(ctx, "closure", resource.ResourceID, r.WorkspaceID, &resource)
+	if err != nil {
+		return nil, nil, err
+	}
+	if lease.Closed {
+		if lease.ProofRef == "" || resource.Status != "closed" || resource.ProofRef != lease.ProofRef {
+			return nil, nil, errors.New("IOS_PACKET_PREFLIGHT_CONFIGURATION_EVIDENCE_UNCONFIRMED")
+		}
+		return nil, []string{lease.ProofRef}, nil
+	}
+	facts := r.ObservationResult.IosPacketTunnel
+	if r.ObservationRequestID == "" || facts == nil ||
+		(lease.SessionID != r.Plan.Owner.NetworkSessionID || lease.WorkspaceID != r.WorkspaceID ||
+			lease.PrincipalID != r.PrincipalID || lease.Device.DeviceID != r.Device.DeviceID ||
+			lease.Device.PlatformIdentityRef != r.Device.PlatformIdentityRef ||
+			captureHash(lease.SourceIdentity) != captureHash(facts.SourceIdentity)) ||
+		facts.SystemVPNStatus != "disconnected" && facts.SystemVPNStatus != "invalid" ||
+		facts.ConfigurationPresence != "present" && facts.ConfigurationPresence != "absent" ||
+		facts.OSStatusObservedAt == "" || facts.ConfigurationObservedAt == "" ||
+		facts.ConfigurationBaselineHash != lease.BaselineHash ||
+		facts.PersistentConfigurationHash != lease.PersistentConfigurationHash ||
+		lease.BaselineHash != iosAbsentConfigurationHash && lease.BaselineHash != lease.PersistentConfigurationHash {
+		return nil, nil, errors.New("IOS_PACKET_PREFLIGHT_CONFIGURATION_CUT_UNCONFIRMED")
+	}
+	lease.Closed = true
+	lease.ProofRef = "ios-packet-preflight-configuration-inactive:" + r.Plan.Owner.NetworkSessionID + ":" + captureHash([]any{r.ObservationRequestID, facts})
+	resource.Status, resource.ProofRef = "closed", lease.ProofRef
+	return []store.Doc{
+		{Kind: "ios_packet_configuration_lease", ID: lease.SessionID, Workspace: lease.WorkspaceID, Expected: &leaseRevision, Value: lease},
+		{Kind: "closure", ID: resource.ResourceID, Workspace: lease.WorkspaceID, Expected: &resourceRevision, Value: resource},
+	}, []string{lease.ProofRef}, nil
 }
 
 func (s *IOSPacketCaptureService) closeRetiredCaptureRoute(ctx context.Context, r iosPacketCaptureRecord) error {

@@ -99,9 +99,8 @@ func checkedRouteAddress(session contracts.NetworkSession, device contracts.Devi
 		if device.Kind == "simulator" && !advertised.IsLoopback() || device.Kind == "physical" && advertised.IsLoopback() || device.Kind != "simulator" && device.Kind != "physical" {
 			return "", Reject("IOS_PROXY_ROUTE_RUNTIME_ADDRESS_MISMATCH")
 		}
-	} else if advertised.IsLoopback() && !(device.Platform == "harmony" && device.Kind == "simulator") {
-		// Harmony simulator host capture reaches this Mac's loopback endpoint.
-		// Device-side loopback still requires an explicit reverse route.
+	} else if advertised.IsLoopback() {
+		// Device-side loopback always requires an explicit reverse route.
 		return "", Reject("PROXY_ROUTE_REVERSE_REQUIRED_FOR_DEVICE_LOOPBACK")
 	}
 	return net.JoinHostPort(advertised.String(), rawPort), nil
@@ -147,7 +146,11 @@ func (m *Manager) prepare(ctx context.Context, session contracts.NetworkSession,
 	if m.claim == nil || m.verifyListener == nil || m.studio == "" || session.SessionID == "" || session.WorkspaceID == "" || session.DeviceID != device.DeviceID || device.PlatformIdentityRef == "" || device.DebugTarget == "" {
 		return Route{}, Reject("PROXY_ROUTE_OWNER_REQUIRED")
 	}
-	if carrier == nil && endpoint == nil && session.State != "active" || endpoint != nil && (session.State != "paused" || session.Owner.Kind != "run" || session.Owner.RunID != endpoint.RunID || endpoint.AttemptID == "" || endpoint.EndpointID == "" || endpoint.State != "planned" || endpoint.SessionID != session.SessionID || endpoint.WorkspaceID != session.WorkspaceID || endpoint.DeviceID != device.DeviceID || endpoint.PlatformIdentityRef != device.PlatformIdentityRef) {
+	// A Session-level route is prepared by an active manual Session, or by a
+	// borrowed Session rebinding between attempts (Netplane's claim re-proves
+	// the exact Run owner and that no attempt endpoint is live).
+	rebindingRun := session.State == "paused" && session.Owner.Kind == "run" && session.Owner.RunID != "" && session.Capture.Facts.RebindState == "verifying"
+	if carrier == nil && endpoint == nil && session.State != "active" && !rebindingRun || endpoint != nil && (session.State != "paused" || session.Owner.Kind != "run" || session.Owner.RunID != endpoint.RunID || endpoint.AttemptID == "" || endpoint.EndpointID == "" || endpoint.State != "planned" || endpoint.SessionID != session.SessionID || endpoint.WorkspaceID != session.WorkspaceID || endpoint.DeviceID != device.DeviceID || endpoint.PlatformIdentityRef != device.PlatformIdentityRef) {
 		return Route{}, Reject("PROXY_ROUTE_SESSION_NOT_AVAILABLE")
 	}
 	if carrier != nil && (carrier.Owner.NetworkSessionID != session.SessionID || carrier.WorkspaceID != session.WorkspaceID || carrier.Owner.DeviceID != device.DeviceID || carrier.PlatformIdentityRef != device.PlatformIdentityRef || carrier.State != "planned" || carrier.AttemptID != "" && (session.Owner.Kind != "run" || session.Owner.RunID != carrier.RunID) || carrier.AttemptID == "" && session.Owner.Kind != "manual") {

@@ -100,15 +100,19 @@ func (a *Authority) currentPreparation(ctx context.Context, id string, requested
 
 // An idle source can be replaced or restarted without presenting internal
 // resource IDs to the user. Unknown input and active holds still keep ownership.
+// This is the only path that accepts a non-completed binding: a prior closure
+// that stopped in closing/needs_attention/resources_closed can only be retired
+// here, never reused. Stop exclusion is enforced under the device lane by
+// closePreparation (stopsInFlight) and by Stop (preparation call closing).
 func (a *Authority) retireIdlePreparation(ctx context.Context, id string, requested *providers.Preparation) error {
 	device, err := a.Device(ctx, id)
 	if err != nil {
 		return err
 	}
-	if device.PreparationID == "" || device.HoldID != "" || device.ActiveInputID != "" || device.Fenced {
+	if device.PreparationID == "" || device.HoldID != "" || device.ActiveInputID != "" {
 		return nil
 	}
-	record, err := a.completedPreparationBinding(ctx, device)
+	record, err := a.idlePreparationBinding(ctx, device)
 	if err != nil {
 		return err
 	}
@@ -137,4 +141,26 @@ func (a *Authority) retireIdlePreparation(ctx context.Context, id string, reques
 	}
 	_, err = a.closePreparation(ctx, record.WorkspaceID, record.PreparationID, preparationClosure{}, map[string]bool{}, nil)
 	return err
+}
+
+// Retirement-only binding check. It proves the record still describes this
+// exact native binding (same identity, boot and connection generation) in a
+// state that owns effects but is not in use. Never use it for reuse/admission.
+func (a *Authority) idlePreparationBinding(ctx context.Context, d contracts.Device) (contracts.PreparationRecord, error) {
+	var record contracts.PreparationRecord
+	if d.PreparationID == "" {
+		return record, errors.New("PREPARATION_MUST_BE_RESOLVED")
+	}
+	if _, err := a.Store.Get(ctx, "preparation", d.PreparationID, &record); err != nil {
+		return record, err
+	}
+	validState := record.State == "completed" || record.State == "closing" || record.State == "needs_attention" || record.State == "resources_closed"
+	candidate := record.CandidateDevice
+	if !validState || record.PreparationID != d.PreparationID || record.DeviceID != d.DeviceID || record.WorkspaceID == "" ||
+		candidate.PreparationID != record.PreparationID || !sameNativeBindingIdentity(candidate, d) ||
+		candidate.BootIdentity != d.BootIdentity || candidate.ConnectionGeneration != d.ConnectionGeneration ||
+		record.State == "completed" && record.BindingProof == nil {
+		return record, errors.New("PREPARATION_MUST_BE_RESOLVED")
+	}
+	return record, nil
 }

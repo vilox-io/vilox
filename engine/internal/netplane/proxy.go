@@ -854,17 +854,6 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 	}
 	conn, scheme, useH2 := source, "http", false
 	if first[0] == 0x16 { // TLS handshake record; crypto/tls validates the rest.
-		upstreamTLS, err := n.upstreamRouteTLS(c, net.JoinHostPort(host, port))
-		if err != nil {
-			recordGap("http_tunnel_upstream_tls_configuration_failed", err)
-			return
-		}
-		if upstreamTLS != nil {
-			// This CONNECT owns one declared service endpoint. Its CA must not
-			// change the binding transport used by other concurrent origins.
-			owner.transport = c.binding.Transport.Clone()
-			owner.transport.TLSClientConfig = upstreamTLS
-		}
 		leaf, err := l.CA.Leaf(host)
 		if err != nil {
 			recordGap("http_tunnel_certificate_unavailable", err)

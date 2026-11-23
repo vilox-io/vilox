@@ -67,11 +67,6 @@ func (p *Provider) captureCall(ctx context.Context, d contracts.Device, owner co
 	if err := captureOwner(d, owner); err != nil {
 		return err
 	}
-	// Keep Stop and observation available for their exact original owner.
-	// Huawei's emulator cannot admit a new VPN, regardless of SDK version.
-	if d.Kind == "simulator" && (method == "prepare" || method == "consent" || method == "start") {
-		return captureProtocol("HARMONY_EMULATOR_VPN_UNSUPPORTED")
-	}
 	agent, err := p.captureAgent(ctx, d)
 	if err != nil {
 		return err

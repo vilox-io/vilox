@@ -150,17 +150,6 @@ func (t *transparentIngress) destination(authority string) (string, string) {
 	return t.endpoint(), ""
 }
 
-// A scoped capture re-originates TLS from the Mac. When the device owns a ready
-// direct host route for this exact stream endpoint, that route's declared
-// upstream CA is the Mac-side trust, the same material host-route capture uses.
-func (n *Netplane) upstreamRouteTLS(c *boundConn, endpoint string) (*tls.Config, error) {
-	if n.HostRoutes == nil || c.sourceGrant.CaptureScope == "" {
-		return nil, nil
-	}
-	config, _, err := n.HostRoutes.UpstreamTLSConfigFor(c.sourceContext, c.sourceGrant.WorkspaceID, c.sourceGrant.DeviceID, endpoint)
-	return config, err
-}
-
 func (t *transparentIngress) facts(authority string) *contracts.NativeStreamTransportFacts {
 	_, override := t.destination(authority)
 	t.mu.Lock()
@@ -718,19 +707,6 @@ func (n *Netplane) connectStream(l *listener, c *boundConn, w http.ResponseWrite
 	t := newTransparentIngress(n, l, c, protocol, original)
 	defer t.close()
 	t.applicationEndpoint = applicationEndpoint
-	// A native stream can arrive unclassified and reveal TLS only after its
-	// first client byte. Endpoint trust belongs to this transport regardless
-	// of when its application protocol becomes known.
-	upstreamTLS, err := n.upstreamRouteTLS(c, t.endpoint())
-	if err != nil {
-		c.recordSourceFailure(err)
-		return
-	}
-	if upstreamTLS != nil {
-		config := t.transport.TLSClientConfig.Clone()
-		config.RootCAs = upstreamTLS.RootCAs
-		t.transport.TLSClientConfig = config
-	}
 	t.nativeConnectionID = identities[0]
 	if err = n.identifySource(c, t.id, t.nativeConnectionID); err != nil {
 		c.recordSourceFailure(err)

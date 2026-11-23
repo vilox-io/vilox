@@ -195,7 +195,7 @@ func (n *Netplane) BeforeExecutorRetirement(ctx context.Context, prep contracts.
 	if err != nil {
 		return err
 	}
-	gracefulErr := n.BeforePreparationClose(ctx, prep, device, nil)
+	_, gracefulErr := n.BeforePreparationClose(ctx, prep, device, nil)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -412,86 +412,97 @@ func (s *HarmonyCaptureService) updateSource(ctx context.Context, workspace, id,
 	return r, err
 }
 
-func (n *Netplane) BeforePreparationClose(ctx context.Context, prep contracts.PreparationRecord, device contracts.Device, authorization *providers.SourceRetirementAuthorization) error {
+func (n *Netplane) BeforePreparationClose(ctx context.Context, prep contracts.PreparationRecord, device contracts.Device, authorization *providers.SourceRetirementAuthorization) (bool, error) {
 	if device.Platform == "android" && n.AndroidCapture != nil {
 		var owner androidCaptureOwner
 		_, err := n.DB.Get(ctx, "android_capture_owner", device.DeviceID, &owner)
 		if errors.Is(err, store.ErrNotFound) || err == nil && owner.CaptureID == "" {
-			return nil
+			return true, nil
 		}
 		if err != nil {
-			return err
+			return false, err
 		}
 		r, _, err := n.AndroidCapture.record(ctx, owner.WorkspaceID, owner.CaptureID)
 		if err != nil || r.Capture.State == "closed" {
-			return err
+			return err == nil, err
 		}
 		configured, sourceErr := captureConfigurationSource(prep)
 		if sourceErr != nil || configured != r.Capture.Owner.PreparationID || prep.DeviceID != device.DeviceID || device.DeviceID != r.Device.DeviceID || device.PreparationID != r.Device.PreparationID || r.Device.Platform != "android" || device.PlatformIdentityRef != r.Device.PlatformIdentityRef || device.Kind != r.Device.Kind || device.BootIdentity == "" || device.BootIdentity != r.Device.BootIdentity {
-			return errors.New("ANDROID_CAPTURE_CLEANUP_OWNER_CHANGED")
+			return false, errors.New("ANDROID_CAPTURE_CLEANUP_OWNER_CHANGED")
 		}
 		if _, err := n.captureNativeOwnerGuards(ctx, r.Capture.WorkspaceID, device, r.Plan.Owner); err != nil {
-			return err
+			return false, err
 		}
 		if authorization != nil {
-			return n.authorizeAndroidSourceClose(r, prep, device, *authorization)
+			err = n.authorizeAndroidSourceClose(r, prep, device, *authorization)
+			return err == nil, err
 		}
 		// Existing Stop intents use the scoped source reader when the original
 		// host transport is closed. A first Stop still requires Registry's carrier.
 		ctx = context.WithValue(ctx, androidCaptureCleanupKey{}, true)
-		return n.AndroidCapture.closeCapture(ctx, r)
+		closeErr := n.AndroidCapture.closeCapture(ctx, r)
+		if closeErr == nil {
+			return true, nil
+		}
+		current, _, readErr := n.AndroidCapture.record(ctx, owner.WorkspaceID, owner.CaptureID)
+		return readErr == nil && current.Capture.State == "closed", errors.Join(closeErr, readErr)
 	}
 
 	if device.Platform != "harmony" || n.HarmonyCapture == nil {
-		return nil
+		return true, nil
 	}
 	var owner harmonyCaptureOwner
 	_, err := n.DB.Get(ctx, "harmony_capture_owner", device.DeviceID, &owner)
 	if errors.Is(err, store.ErrNotFound) || err == nil && owner.CaptureID == "" {
-		return nil
+		return true, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	r, _, err := n.HarmonyCapture.record(ctx, owner.WorkspaceID, owner.CaptureID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if r.Closed {
-		return nil
+		return true, nil
 	}
 	configured, sourceErr := captureConfigurationSource(prep)
 	if sourceErr != nil || configured != r.Plan.Owner.PreparationID || prep.DeviceID != r.Device.DeviceID || device.PreparationID != r.Device.PreparationID || device.PlatformIdentityRef != r.Device.PlatformIdentityRef || device.BootIdentity == "" || device.BootIdentity != r.Device.BootIdentity {
-		return errors.New("NETWORK_CAPTURE_SOURCE_IDENTITY_CHANGED")
+		return false, errors.New("NETWORK_CAPTURE_SOURCE_IDENTITY_CHANGED")
 	}
 	if _, err := n.captureNativeOwnerGuards(ctx, r.WorkspaceID, device, r.Plan.Owner); err != nil {
-		return err
+		return false, err
 	}
 	if authorization == nil {
 		cleanup := context.WithValue(ctx, preparationCaptureObservationKey{}, preparationCaptureObservation{Record: prep, Device: device})
-		return n.HarmonyCapture.retireCapture(cleanup, r.WorkspaceID, r.Plan.Owner.CaptureID)
+		retireErr := n.HarmonyCapture.retireCapture(cleanup, r.WorkspaceID, r.Plan.Owner.CaptureID)
+		if retireErr == nil {
+			return true, nil
+		}
+		current, _, readErr := n.HarmonyCapture.record(cleanup, r.WorkspaceID, r.Plan.Owner.CaptureID)
+		return readErr == nil && current.Closed, errors.Join(retireErr, readErr)
 	}
 	q := r.SourceRetirement
 	if q == nil || q.RequestID != authorization.RequestID || q.Input.PreparationID != configured || q.Controller.PreparationID != device.PreparationID || q.Input.ConnectionGeneration != device.ConnectionGeneration || authorization.PreparationID != q.Input.PreparationID || authorization.ConnectionGeneration != q.Input.ConnectionGeneration || authorization.SourceResourceID != q.SourceResourceID || authorization.CaptureID != r.Plan.Owner.CaptureID || authorization.Generation != r.Plan.Owner.Generation || authorization.PlanHash != r.Plan.PlanHash || authorization.StopRequestID != r.StopRequestID || authorization.SessionID != r.Plan.Owner.NetworkSessionID || authorization.WorkspaceID != r.WorkspaceID || authorization.FenceProofRef != q.FenceProofRef || (q.Fence == nil && (!authorization.OSRetirement || q.OSRetirement == nil)) || authorization.OSRetirement != (q.OSRetirement != nil) {
-		return errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
+		return false, errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
 	}
 	if q.Hold != nil {
 		if authorization.HoldID != q.Hold.HoldID || authorization.RunID != q.Hold.OwnerID || device.ActiveInputID != q.Controller.ActiveInputID || !device.Fenced {
-			return errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
+			return false, errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
 		}
 		if _, err := n.harmonyRunSourceGuards(ctx, r, device); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if prep.Kind == "wireless" {
-		return nil // Its existing dependency closure owns the source process.
+		return true, nil // Its existing dependency closure owns the source process.
 	}
 	for _, resource := range prep.Resources {
 		if resource.ResourceID == q.SourceResourceID && resource.Kind == "harmony_native_process" && resource.OwnerID == prep.PreparationID {
-			return nil
+			return true, nil
 		}
 	}
-	return errors.New("NETWORK_CAPTURE_SOURCE_RESOURCE_REQUIRED")
+	return false, errors.New("NETWORK_CAPTURE_SOURCE_RESOURCE_REQUIRED")
 }
 
 func (n *Netplane) BeforePreparationSourceClose(ctx context.Context, prep contracts.PreparationRecord, resource contracts.ResourceClosure, authorization providers.SourceRetirementAuthorization) error {
@@ -809,7 +820,19 @@ func (n *Netplane) closeHarmonySessionSource(ctx context.Context, p authz.Princi
 	if id == "" || r.Closed {
 		return finish()
 	}
+	if harmonyCapturePreAdmissionClosed(r) {
+		if err = service.Close(ctx, workspace, id); err != nil {
+			return err
+		}
+		return finish()
+	}
 	if r.SourceRetirement == nil {
+		if harmonyPrepareRejectedBeforeAdmission(r) {
+			if err := service.Close(ctx, workspace, id); err != nil {
+				return err
+			}
+			return finish()
+		}
 		// Source retirement is an independent cleanup operation. An absent
 		// native Stop stays absent; existing operation histories are immutable.
 		if r.Plan.PlanHash == "" {

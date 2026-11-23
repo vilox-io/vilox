@@ -159,7 +159,10 @@ func SourceRetirementAuthorizationFrom(ctx context.Context) (SourceRetirementAut
 type PreparationSourceLifecycle interface {
 	BeforeExecutorRetirement(context.Context, contracts.PreparationRecord, contracts.Device, ExecutorReplacementScope) error
 	AfterExecutorRetirement(context.Context, contracts.PreparationRecord, contracts.Device, ExecutorReplacementScope, string) error
-	BeforePreparationClose(context.Context, contracts.PreparationRecord, contracts.Device, *SourceRetirementAuthorization) error
+	// BeforePreparationClose closes the device-scoped network source. The bool
+	// proves that the source can no longer affect the device; an error without
+	// that proof must keep the preparation fenced.
+	BeforePreparationClose(context.Context, contracts.PreparationRecord, contracts.Device, *SourceRetirementAuthorization) (bool, error)
 	BeforePreparationSourceClose(context.Context, contracts.PreparationRecord, contracts.ResourceClosure, SourceRetirementAuthorization) error
 	AfterPreparationSourceClose(context.Context, contracts.PreparationRecord, contracts.ResourceClosure, *SourceRetirementAuthorization) error
 }
