@@ -43,6 +43,9 @@ class VpnCaptureService : VpnService() {
             .addRoute("0.0.0.0", 0).addRoute("::", 0)
             .addDnsServer("192.0.2.2").addDnsServer("2001:db8::2")
             .setUnderlyingNetworks(arrayOf(network))
+        for (host in plan.captureHostAddresses) {
+            builder.addRoute(host, if (host.contains(':')) 128 else 32)
+        }
         for (app in plan.apps) builder.addAllowedApplication(app.packageName)
         if (Build.VERSION.SDK_INT >= 29) {
             val separator = plan.proxyAddress.lastIndexOf(':')

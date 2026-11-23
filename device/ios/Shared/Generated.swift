@@ -658,6 +658,7 @@ struct NativeNetworkCapturePrepareRequest: Codable {
   var `networkId`: Int64?
   var `carrierAddress`: String?
   var `carrierToken`: String?
+  var `captureHostAddresses`: [String]?
   var `iosPacketTunnelPlan`: IOSPacketTunnelPlan?
 }
 struct NativeNetworkCaptureResult: Codable {
@@ -682,6 +683,7 @@ struct NativeNetworkCaptureResult: Codable {
   var `platform`: String
   var `networkId`: Int64?
   var `carrierAddress`: String?
+  var `captureHostAddresses`: [String]?
   var `appScopeApplied`: Bool
   var `permission`: String
   var `admissionProof`: CaptureAdmissionProof?

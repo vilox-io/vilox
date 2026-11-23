@@ -21,6 +21,7 @@ type NetworkCapturePlan struct {
 	ActualApps              []contracts.NativeNetworkCaptureApp
 	ProxyAddress            string
 	DNSAddress              string
+	CaptureHostAddresses    []string
 	UnderlyingNetworkHandle string
 	NetworkID               int64
 	CarrierAddress          string

@@ -2704,6 +2704,16 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
         },
+        "captureHostAddresses": {
+          "type": "array",
+          "description": "Exact literal device destinations that the platform VPN must route through its TUN even when a more-specific connected network route exists. The Engine derives these values from the session's owned device-to-host service routes.",
+          "items": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 45
+          },
+          "uniqueItems": true
+        },
         "iosPacketTunnelPlan": {
           "$ref": "#/$defs/IOSPacketTunnelPlan",
           "x-preserve-presence": true
@@ -2733,7 +2743,8 @@
               "appIds",
               "proxyAddress",
               "dnsAddress",
-              "underlyingNetworkHandle"
+              "underlyingNetworkHandle",
+              "captureHostAddresses"
             ],
             "not": {
               "anyOf": [
@@ -2777,6 +2788,7 @@
               "appIds",
               "proxyAddress",
               "dnsAddress",
+              "captureHostAddresses",
               "networkId",
               "carrierAddress",
               "carrierToken"
@@ -2843,6 +2855,11 @@
                 {
                   "required": [
                     "carrierAddress"
+                  ]
+                },
+                {
+                  "required": [
+                    "captureHostAddresses"
                   ]
                 }
               ]
@@ -3061,6 +3078,16 @@
         "carrierAddress": {
           "type": "string",
           "minLength": 1
+        },
+        "captureHostAddresses": {
+          "type": "array",
+          "description": "Exact host destinations configured as more-specific routes in the platform VPN. The native result echoes the frozen request so the Engine can verify the route policy was applied.",
+          "items": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 45
+          },
+          "uniqueItems": true
         },
         "appScopeApplied": {
           "type": "boolean",
@@ -3324,6 +3351,11 @@
                 {
                   "required": [
                     "dnsAddress"
+                  ]
+                },
+                {
+                  "required": [
+                    "captureHostAddresses"
                   ]
                 }
               ]

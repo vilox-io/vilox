@@ -175,7 +175,19 @@ func (s *AndroidCaptureService) Prepare(ctx context.Context, p authz.Principal, 
 	}
 	apps := append([]string(nil), appIDs...)
 	slices.Sort(apps)
-	hash := captureHash([]any{sessionID, apps, dns, underlying})
+	var session Session
+	if _, err := s.n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session); err != nil {
+		return contracts.AndroidNetworkCapture{}, err
+	}
+	var device contracts.Device
+	if _, err := s.n.DB.Get(ctx, "device", session.DeviceID, &device); err != nil {
+		return contracts.AndroidNetworkCapture{}, err
+	}
+	captureHosts, err := s.n.captureHostAddresses(ctx, workspace, device)
+	if err != nil {
+		return contracts.AndroidNetworkCapture{}, err
+	}
+	hash := captureHash([]any{sessionID, apps, dns, underlying, captureHosts})
 	s.n.mu.Lock()
 	prior, exists, err := s.request(ctx, p.ID, workspace, requestID, "prepare", hash)
 	s.n.mu.Unlock()
@@ -184,10 +196,6 @@ func (s *AndroidCaptureService) Prepare(ctx context.Context, p authz.Principal, 
 	}
 	// Verify the actual route carrier before claiming; the claim below guards
 	// the same exact durable route and listener again in its single CAS.
-	var session Session
-	if _, err = s.n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session); err != nil {
-		return contracts.AndroidNetworkCapture{}, err
-	}
 	if s.n.Routes == nil {
 		return contracts.AndroidNetworkCapture{}, errors.New("PROXY_ROUTE_MANAGER_UNAVAILABLE")
 	}
@@ -205,7 +213,7 @@ func (s *AndroidCaptureService) Prepare(ctx context.Context, p authz.Principal, 
 		s.n.mu.Unlock()
 		return prior.Capture, err
 	}
-	r, docs, err := s.prepareLocked(ctx, p, workspace, sessionID, requestID, apps, dns, underlying, route)
+	r, docs, err := s.prepareLocked(ctx, p, workspace, sessionID, requestID, apps, dns, underlying, captureHosts, route)
 	if err == nil {
 		docs = append(docs, captureRequestDoc(r, requestID, "prepare", hash))
 		err = s.n.DB.Batch(ctx, docs, "network.android_capture_prepare_intent", r.Capture.CaptureID, captureEvent(r))
@@ -217,7 +225,7 @@ func (s *AndroidCaptureService) Prepare(ctx context.Context, p authz.Principal, 
 	if err != nil {
 		return contracts.AndroidNetworkCapture{}, err
 	}
-	result, callErr := s.config.Adapter.NetworkCapturePrepare(ctx, r.Device, contracts.NativeNetworkCapturePrepareRequest{Platform: "android", ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, RequestID: requestID, AppIDs: apps, ProxyAddress: r.Plan.ProxyAddress, DnsAddress: dns, UnderlyingNetworkHandle: underlying})
+	result, callErr := s.config.Adapter.NetworkCapturePrepare(ctx, r.Device, contracts.NativeNetworkCapturePrepareRequest{Platform: "android", ProtocolVersion: contracts.NativeProtocolVersion, Owner: r.Plan.Owner, RequestID: requestID, AppIDs: apps, ProxyAddress: r.Plan.ProxyAddress, DnsAddress: dns, CaptureHostAddresses: slices.Clone(r.Plan.CaptureHostAddresses), UnderlyingNetworkHandle: underlying})
 	return s.receive(ctx, r, 1, result, callErr)
 }
 

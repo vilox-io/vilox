@@ -71,6 +71,9 @@ func nativeTransportGap(event vpntunnel.Event) string {
 	case "tun_packet":
 		// Raw immutable bytes, not a kind/port hint, establish exclusion for
 		// each packet. Fragments and unknown transports retain their gaps.
+		if nativePacketComplete(event) && completeMLDv2Report(event.Packet.Payload) {
+			return ""
+		}
 		return "native_transport_undecoded"
 	case "tcp_observed":
 		if event.Error == "" && (event.Destination.Protocol == "http" || event.Destination.Protocol == "tls") {

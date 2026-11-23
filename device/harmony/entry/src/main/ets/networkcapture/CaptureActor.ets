@@ -181,13 +181,21 @@ export class CaptureActor {
         this.requireStarting();
         this.record.vpnDestroyed = false; this.record.tunClosed = false;
         this.journal.event(this.record, 'vpn_create_dispatched');
+        const routes: Array<vpnExtension.RouteInfo> = [
+          { interface: '', destination: { address: { address: '0.0.0.0', family: 1 }, prefixLength: 0 },
+            gateway: { address: '0.0.0.0', family: 1 }, hasGateway: false, isDefaultRoute: true },
+          { interface: '', destination: { address: { address: '::', family: 2 }, prefixLength: 0 },
+            gateway: { address: '::', family: 2 }, hasGateway: false, isDefaultRoute: true }
+        ];
+        for (const address of this.record.request.captureHostAddresses) {
+          const family = address.indexOf(':') >= 0 ? 2 : 1;
+          routes.push({ interface: '', destination: { address: { address: address, family: family }, prefixLength: family === 1 ? 32 : 128 },
+            gateway: { address: family === 1 ? '0.0.0.0' : '::', family: family }, hasGateway: false, isDefaultRoute: false });
+        }
         creation = this.vpn!.create({
           addresses: [ { address: { address: '192.0.2.1', family: 1 }, prefixLength: 32 },
             { address: { address: '2001:db8::1', family: 2 }, prefixLength: 128 } ],
-          routes: [ { interface: '', destination: { address: { address: '0.0.0.0', family: 1 }, prefixLength: 0 },
-            gateway: { address: '0.0.0.0', family: 1 }, hasGateway: false, isDefaultRoute: true },
-            { interface: '', destination: { address: { address: '::', family: 2 }, prefixLength: 0 },
-            gateway: { address: '::', family: 2 }, hasGateway: false, isDefaultRoute: true } ],
+          routes: routes,
           dnsAddresses: ['192.0.2.2', '2001:db8::2'], mtu: 1500, isIPv4Accepted: true, isIPv6Accepted: true,
           isBlocking: false, trustedApplications: this.record.request.appIds.slice()
         });

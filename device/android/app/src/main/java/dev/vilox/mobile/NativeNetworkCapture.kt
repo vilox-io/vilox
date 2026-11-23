@@ -84,6 +84,11 @@ internal class NativeNetworkCapture(
         }
         val proxy = input.getString("proxyAddress").also(::numericEndpoint)
         val dns = input.getString("dnsAddress").also(::numericEndpoint)
+        val captureHosts = input.optJSONArray("captureHostAddresses")?.let { values ->
+            List(values.length()) { values.getString(it) }
+        } ?: emptyList()
+        require(captureHosts.distinct().size == captureHosts.size) { "NETWORK_CAPTURE_HOST_ROUTE_DUPLICATE" }
+        captureHosts.forEach(::literalHostAddress)
         val handle = input.getString("underlyingNetworkHandle").toLongOrNull()
         require(handle != null && handle > 0) { "NETWORK_CAPTURE_NETWORK_HANDLE_INVALID" }
         val apps = appIds.sorted().map { appId ->
@@ -92,9 +97,10 @@ internal class NativeNetworkCapture(
         }
         val nativePlan = JSONObject().put("owner", JSONObject(owner.toString())).put("platform", "android")
             .put("actualApps", JSONArray(apps.map { JSONObject().put("appId", it.packageName).put("uid", it.uid) }))
-            .put("proxyAddress", proxy).put("dnsAddress", dns).put("underlyingNetworkHandle", handle.toString())
+            .put("proxyAddress", proxy).put("dnsAddress", dns).put("captureHostAddresses", JSONArray(captureHosts))
+            .put("underlyingNetworkHandle", handle.toString())
         val plan = VpnCapturePlan(owner.getString("captureId"), owner.getString("generation"), owner.getString("networkSessionId"), owner.getString("routeId"),
-            captureHash(canonicalCaptureJSON(nativePlan)), apps, proxy, dns, handle)
+            captureHash(canonicalCaptureJSON(nativePlan)), apps, proxy, dns, captureHosts.sorted(), handle)
         plan.validateApps(context)
         plan.network(context, rejectOtherVpn = true)
         val record = store.create(owner, plan)
@@ -187,6 +193,7 @@ internal class NativeNetworkCapture(
         val output = ownerResult(record.owner).put("planHash", record.plan.planHash)
             .put("actualApps", JSONArray(record.plan.apps.map { JSONObject().put("appId", it.packageName).put("uid", it.uid) }))
             .put("proxyAddress", record.plan.proxyAddress).put("dnsAddress", record.plan.dnsAddress)
+            .put("captureHostAddresses", JSONArray(record.plan.captureHostAddresses))
             .put("underlyingNetworkHandle", record.plan.underlyingNetworkHandle.toString())
             .put("state", receipt?.state ?: "unresolved").put("permission", currentPermission(record.live != null && receipt?.state == "consent_denied"))
             .put("appScopeApplied", appScopeApplied)
@@ -214,6 +221,12 @@ internal class NativeNetworkCapture(
     }
 
     companion object {
+        internal fun literalHostAddress(address: String) {
+            require(address.isNotEmpty() && address == address.trim() && !address.startsWith('[') && !address.endsWith(']')) { "NETWORK_CAPTURE_HOST_ADDRESS_INVALID" }
+            val family = if (address.contains(':')) OsConstants.AF_INET6 else OsConstants.AF_INET
+            require(Os.inet_pton(family, address) != null) { "NETWORK_CAPTURE_LITERAL_HOST_REQUIRED" }
+        }
+
         internal fun numericEndpoint(address: String) {
             val host: String
             val port: String
@@ -458,8 +471,9 @@ internal class CaptureStore(private val directory: File) {
         check(canonicalCaptureJSON(value.getJSONObject("owner")) == canonicalCaptureJSON(owner)) { "NETWORK_CAPTURE_OWNER_CHANGED" }
         val p = value.getJSONObject("plan")
         val apps = p.getJSONArray("apps").let { values -> List(values.length()) { i -> values.getJSONObject(i).let { AllowedCaptureApp(it.getString("packageName"), it.getInt("uid")) } } }
+        val captureHosts = p.optJSONArray("captureHostAddresses")?.let { values -> List(values.length()) { values.getString(it) } } ?: emptyList()
         val plan = VpnCapturePlan(owner.getString("captureId"), owner.getString("generation"), owner.getString("networkSessionId"), owner.getString("routeId"), p.getString("planHash"),
-            apps, p.getString("proxyAddress"), p.getString("dnsAddress"), p.getString("underlyingNetworkHandle").toLong())
+            apps, p.getString("proxyAddress"), p.getString("dnsAddress"), captureHosts, p.getString("underlyingNetworkHandle").toLong())
         return CaptureRecord(JSONObject(owner.toString()), plan, folder).also { records[key] = it }
     }
     @Synchronized fun create(owner: JSONObject, plan: VpnCapturePlan): CaptureRecord {
@@ -470,7 +484,8 @@ internal class CaptureStore(private val directory: File) {
         val record = CaptureRecord(JSONObject(owner.toString()), plan.frozen(), folder)
         val persisted = JSONObject().put("owner", JSONObject(owner.toString())).put("plan", JSONObject()
             .put("planHash", plan.planHash).put("apps", JSONArray(plan.apps.map { JSONObject().put("packageName", it.packageName).put("uid", it.uid) }))
-            .put("proxyAddress", plan.proxyAddress).put("dnsAddress", plan.dnsAddress).put("underlyingNetworkHandle", plan.underlyingNetworkHandle.toString()))
+            .put("proxyAddress", plan.proxyAddress).put("dnsAddress", plan.dnsAddress).put("captureHostAddresses", JSONArray(plan.captureHostAddresses))
+            .put("underlyingNetworkHandle", plan.underlyingNetworkHandle.toString()))
         atomicCaptureJSON(File(folder, "record.json"), persisted)
         records[key] = record
         return record
