@@ -541,9 +541,11 @@ func (a *Authority) readAgentPendingVPNConsent(ctx context.Context, d contracts.
 
 func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.PreparationRecord, bootstrap contracts.IOSAgentControlBootstrap, method string, input any, returnApp string, observePending func(context.Context, contracts.Device) (bool, error)) (result contracts.IOSAgentControlResponse, resultErr error) {
 	var zero contracts.IOSAgentControlResponse
-	if method == "source-fence" {
-		// Source fencing resolves the exact run-owned Agent source after its
-		// ordinary foreground hold has become needs_attention.
+	closing := method == "close" && ctx.Value(iosAgentClosingKey{}) == r.PreparationID
+	cleanup := method == "source-fence" || closing
+	if cleanup {
+		// Close reaches this point after the original tool sources joined and
+		// the capture and configuration were restored.
 		ctx = context.WithValue(ctx, iosAgentSourceFenceKey{}, true)
 	}
 	if held, _ := ctx.Value(iosAgentNativeTurnKey{}).(string); method == "stop" && held != r.DeviceID {
@@ -610,10 +612,7 @@ func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.Preparatio
 			return zero, e
 		}
 	}
-	// A source fence repairs the exact run-owned native source that already
-	// left its hold in needs_attention. Other Agent operations must not use an
-	// unresolved hold as a new foreground owner.
-	hold, temporary, err := a.claimAgentControlHold(ctx, r, bootstrap.PrincipalID, method == "source-fence")
+	hold, temporary, err := a.claimAgentControlHold(ctx, r, bootstrap.PrincipalID, cleanup)
 	if err != nil {
 		return zero, err
 	}
@@ -632,6 +631,11 @@ func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.Preparatio
 
 	callSettled, waitingForSystem := false, false
 	defer func() {
+		if closing && callSettled && !temporary && hold.State == "needs_attention" {
+			// The run still owns its retirement. Link the control receipt to
+			// cleanup without making this hold eligible for new inputs.
+			return
+		}
 		if !waitingForSystem {
 			resultErr = errors.Join(resultErr, a.settleAgentControlHold(context.WithoutCancel(ctx), r, hold, temporary, callSettled))
 		}
@@ -896,6 +900,31 @@ func (a *Authority) CloseIOSAgentControl(ctx context.Context, workspace, session
 	_, err = a.closeIOSAgentControlPreparation(ctx, r)
 	return err
 }
+
+func (a *Authority) closeIOSAgentTool(ctx context.Context, binding appsource.Binding) (appsource.Snapshot, error) {
+	snapshot, err := a.AppSources.Close(ctx, binding, nil)
+	spec := binding.Spec
+	control := spec.Request.IOSAgentControl
+	if err == nil || control == nil || control.Stage != "return" {
+		return snapshot, err
+	}
+	command, proofErr := appsource.OriginalFailureCommand(snapshot)
+	if proofErr != nil {
+		return snapshot, err
+	}
+	provider, ok := a.providers["ios"].(providers.AppFailureInterpreter)
+	if !ok {
+		return snapshot, err
+	}
+	terminal, proofErr := provider.InterpretAppFailure(spec.Device, spec.Request,
+		providers.Command{Tool: command.Tool, Args: command.Args}, command.Stdout, command.Stderr)
+	if proofErr != nil || terminal == nil {
+		return snapshot, err
+	}
+	return a.AppSources.ResolveFailure(ctx, binding, command, appsource.Result{
+		Outcome: "settled_error", ErrorCode: terminal.Code, Proof: terminal.Proof, At: command.FinishedAt})
+}
+
 func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contracts.PreparationRecord) (contracts.PreparationRecord, error) {
 	if r.Kind != "agent_control" {
 		return r, errors.New("IOS_AGENT_CONTROL_PREPARATION_REQUIRED")
@@ -937,14 +966,14 @@ func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contr
 		if tool.Binding.Spec.Request.IOSAgentControl == nil || tool.Binding.Spec.Request.IOSAgentControl.ControlPreparationID != r.PreparationID {
 			continue
 		}
-		snapshot, e := a.AppSources.Close(ctx, tool.Binding, nil)
+		snapshot, e := a.closeIOSAgentTool(ctx, tool.Binding)
 		if e != nil || !snapshot.Closed {
 			return r, errors.Join(e, errors.New("IOS_AGENT_CONTROL_TOOL_UNCONFIRMED"))
 		}
 		noDispatch := snapshot.Gate == "closed" && len(snapshot.Journal.Commands) == 0 && snapshot.Journal.Installation == nil && snapshot.Journal.Result == nil
 		if !noDispatch {
 			neverDispatched = false
-			if snapshot.Journal.Result == nil || snapshot.Journal.Result.Outcome == "unknown" {
+			if snapshot.Resolution == nil && (snapshot.Journal.Result == nil || snapshot.Journal.Result.Outcome == "unknown") {
 				return r, errors.New("IOS_AGENT_CONTROL_TOOL_UNCONFIRMED")
 			}
 		}

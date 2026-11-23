@@ -95,6 +95,13 @@ def render(data, source_hash):
     ]
     lines.extend('- ' + line for line in delivery['scope'])
     acceptance = data['currentAcceptance']
+    closeout = acceptance.get('finalGoalCloseout')
+    if closeout:
+        lines.extend(['', '### 最终验收交接', '', closeout['boundary'], '',
+                      closeout['simulatorCases'], '', closeout['finishCriteria'], '',
+                      '| 设备 | 已实测 | 待补或跳过 | 收据 |', '|---|---|---|---|'])
+        for target in closeout['targets']:
+            lines.append(f"| {text(target['device'])} | {text(target['observed'])} | {text(target['remaining'])} | {links(target['evidence'])} |")
     lab = acceptance['labConsolidation']
     lines.extend(['', '### 当前 Lab 迁移验收', '', lab['boundary'], '',
                   '| 设备 | 主用例通过 | 适用格 |', '|---|---:|---:|'])

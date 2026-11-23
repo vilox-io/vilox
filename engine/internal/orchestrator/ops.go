@@ -442,6 +442,16 @@ func (o *Orchestrator) captureAttemptObservation(ctx context.Context, workspace 
 }
 
 func (o *Orchestrator) agentObservation(ctx context.Context, workspace string, a contracts.Attempt, projection contracts.ObservationProjection) (contracts.Observation, error) {
+	options := providers.CaptureOptions{Keyboard: true}
+	if contracts.ObservationHasTree(projection) {
+		// Action enumeration needs native hittability; ordinary observations do
+		// not request this extra fact. Unknown clickable values remain unknown.
+		options.Fields = []string{"clickable"}
+	}
+	return o.scopedAttemptObservation(ctx, workspace, a, projection, options)
+}
+
+func (o *Orchestrator) scopedAttemptObservation(ctx context.Context, workspace string, a contracts.Attempt, projection contracts.ObservationProjection, options providers.CaptureOptions) (contracts.Observation, error) {
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return contracts.Observation{}, err
@@ -453,12 +463,6 @@ func (o *Orchestrator) agentObservation(ctx context.Context, workspace string, a
 	d, err := o.Authority.Device(ctx, a.DeviceID)
 	if err != nil {
 		return contracts.Observation{}, err
-	}
-	options := providers.CaptureOptions{Keyboard: true}
-	if contracts.ObservationHasTree(projection) {
-		// Action enumeration needs native hittability; ordinary observations do
-		// not request this extra fact. Unknown clickable values remain unknown.
-		options.Fields = []string{"clickable"}
 	}
 	observation, err := o.captureAttemptObservation(ctx, workspace, a, projection, options)
 	if err != nil {

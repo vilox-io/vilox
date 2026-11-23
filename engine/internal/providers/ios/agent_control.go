@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -131,8 +132,10 @@ func (p *Provider) executeAgentControlTool(ctx context.Context, d contracts.Devi
 			return "", providers.RejectApp(errors.New("IOS_AGENT_CONTROL_ENVELOPE_INVALID"))
 		}
 		args = append(args, "copy", "to", "--device", udid, "--source", q.Source, "--domain-type", "appDataContainer", "--domain-identifier", agentBundleID, "--destination", agentControlContainer+"/in-"+agentControlLocator(q.ControlPreparationID, q.RequestID)+".json")
-	case "initialize", "wake", "return":
-		if q.Stage != "return" && r.AppID != agentBundleID {
+	case "return":
+		args = agentControlReturnArgs(udid, r.AppID)
+	case "initialize", "wake":
+		if r.AppID != agentBundleID {
 			return "", providers.RejectApp(errors.New("IOS_AGENT_CONTROL_TARGET_INVALID"))
 		}
 		if q.Stage == "wake" {
@@ -177,6 +180,14 @@ func (p *Provider) executeAgentControlTool(ctx context.Context, d contracts.Devi
 	}
 	raw, err := c.Run(ctx, providers.Command{Tool: p.Tool, Args: args})
 	if err != nil {
+		var failure *providers.CommandError
+		if q.Stage == "return" && errors.As(err, &failure) && failure.ExitCode == 1 &&
+			failure.OutputComplete && failure.ContextErr == nil && failure.Signal == nil {
+			terminal, _ := p.InterpretAppFailure(d, r, providers.Command{Tool: p.Tool, Args: args}, failure.Stdout, failure.Stderr)
+			if terminal != nil {
+				return "", terminal
+			}
+		}
 		return "", err
 	}
 	var result struct {
@@ -189,6 +200,51 @@ func (p *Provider) executeAgentControlTool(ctx context.Context, d contracts.Devi
 		return "", errors.New("IOS_AGENT_CONTROL_DEVICE_CHANGED")
 	}
 	return "paired-agent-control-" + q.Stage + ":" + q.RequestID + ":" + digest.Hash(raw), nil
+}
+
+func agentControlReturnArgs(udid, app string) []string {
+	return []string{"devicectl", "device", "process", "launch", "--device", udid, "--activate",
+		"--json-output", "/dev/stdout", "--omit-deprecated-fields-in-json", app}
+}
+
+// The foreground return is a separate App launch. An exact CoreDevice refusal
+// can settle this source without retrying the launch or changing the VPN result.
+func (p *Provider) InterpretAppFailure(d contracts.Device, r providers.AppRequest, command providers.Command, stdout, stderr []byte) (*providers.AppTerminalError, error) {
+	unconfirmed := errors.New("IOS_AGENT_CONTROL_RETURN_FAILURE_UNCONFIRMED")
+	if d.Platform != "ios" || d.Kind != "physical" || r.Action != "ios-agent-control" || r.IOSAgentControl == nil ||
+		r.IOSAgentControl.Stage != "return" || !providers.ValidAppID(r.AppID) || command.Tool != p.Tool {
+		return nil, unconfirmed
+	}
+	udid, _, err := iosTarget(d)
+	if err != nil || !slices.Equal(command.Args, agentControlReturnArgs(udid, r.AppID)) {
+		return nil, unconfirmed
+	}
+	type platformError struct {
+		Domain string
+		Code   int
+	}
+	var receipt struct {
+		Info struct {
+			Outcome, CommandType string
+			Arguments            []string
+		}
+		Error struct {
+			platformError
+			UserInfo struct {
+				BundleIdentifier  struct{ String string }
+				NSUnderlyingError struct{ Error platformError }
+			}
+		}
+	}
+	if contracts.DecodeJSON(stdout, &receipt) != nil || receipt.Info.Outcome != "failed" ||
+		receipt.Info.CommandType != "devicectl.device.process.launch" || !slices.Equal(receipt.Info.Arguments, command.Args) ||
+		receipt.Error.Domain != "com.apple.dt.CoreDeviceError" || receipt.Error.Code != 10002 ||
+		receipt.Error.UserInfo.BundleIdentifier.String != r.AppID ||
+		receipt.Error.UserInfo.NSUnderlyingError.Error != (platformError{Domain: "NSOSStatusErrorDomain", Code: -10814}) {
+		return nil, unconfirmed
+	}
+	return &providers.AppTerminalError{Code: "IOS_AGENT_CONTROL_RETURN_APP_NOT_INSTALLED",
+		Proof: "coredevice-return-app-not-installed:" + digest.Hash(stdout), Stdout: stdout, Stderr: stderr}, nil
 }
 func (p *Provider) copyAgentControlFile(ctx context.Context, d contracts.Device, name string) ([]byte, error) {
 	return p.copyAgentPrivateFile(ctx, d, "appDataContainer", agentBundleID, agentControlContainer+"/"+name)

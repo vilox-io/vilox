@@ -378,7 +378,7 @@ func (n *Netplane) newRecordingPlanSourceScope(ctx context.Context, s Session, b
 		Destination: destination, ParentTunnelID: parentTunnelID, TunnelID: tunnelID,
 		Authority: scopeAuthority, Application: application.Protocol,
 		RequestAuthority: requestAuthority,
-		RequestProof:     application.RequestProof, RequestProofSHA256: digest.Hash(application.RequestProof),
+		RequestProof:     application.RequestProof,
 		WireOffset:     wireOffset,
 		PhysicalSource: physical, ReservationID: domain.Native.ReservationID,
 		SourceEpoch: domain.Native.SourceEpoch, AdmissionOrdinal: domain.Native.AdmissionOrdinal,
@@ -387,6 +387,9 @@ func (n *Netplane) newRecordingPlanSourceScope(ctx context.Context, s Session, b
 	}
 	if len(scope.ClientHello) != 0 {
 		scope.ClientHelloSHA256 = digest.Hash(scope.ClientHello)
+	}
+	if len(scope.RequestProof) != 0 {
+		scope.RequestProofSHA256 = digest.Hash(scope.RequestProof)
 	}
 	return scope, nil
 }

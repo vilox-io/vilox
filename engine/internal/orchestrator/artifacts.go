@@ -5,6 +5,8 @@ import (
 	"context"
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
+	uiselect "dev.vilox/engine/internal/selector"
 	"dev.vilox/engine/internal/store"
 	"encoding/base64"
 	"encoding/json"
@@ -12,15 +14,25 @@ import (
 	"image"
 	"image/draw"
 	"image/png"
+	"slices"
 	"sync"
 )
 
 func (o *Orchestrator) artifactScreenshot(ctx context.Context, workspace string, a contracts.Attempt, params map[string]any) (any, error) {
-	observation, err := o.agentObservation(ctx, workspace, a, contracts.ObserveCombined)
+	selector := object(params, "selector")
+	fields, err := uiselect.Attributes(selector)
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := resolveCapturedSelector(observation, object(params, "selector"))
+	options := providers.CaptureOptions{Keyboard: true}
+	if slices.Contains(fields, "clickable") {
+		options.Fields = []string{"clickable"}
+	}
+	observation, err := o.scopedAttemptObservation(ctx, workspace, a, contracts.ObserveCombined, options)
+	if err != nil {
+		return nil, err
+	}
+	nodes, err := resolveCapturedSelector(observation, selector)
 	if err != nil {
 		return nil, err
 	}

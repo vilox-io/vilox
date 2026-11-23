@@ -264,9 +264,6 @@ func (n *Netplane) readHostCaptureSourcePage(ctx context.Context, workspace, evi
 	}
 	defer release()
 	charge := len(raw)
-	if pages != nil && !pages.pool.acquire(workspace, charge) {
-		return hostCaptureReceiptPage{}, errors.New("HOST_CAPTURE_CHECKPOINT_PAGE_MEMORY_BUDGET")
-	}
 	page := hostCaptureReceiptPage{item: item}
 	started = time.Now()
 	decodeErr := contracts.DecodeJSON(raw, &page.events)
@@ -275,12 +272,11 @@ func (n *Netplane) readHostCaptureSourcePage(ctx context.Context, workspace, evi
 	}
 	valid := item.Kind == hostCaptureSourceEventEvidenceKind && digest.Hash(raw) == item.Hash && decodeErr == nil && len(page.events) > 0 && len(page.events) <= 128
 	if !valid {
-		if pages != nil {
-			pages.pool.release(workspace, charge)
-		}
 		return hostCaptureReceiptPage{}, errors.New("HOST_CAPTURE_EVENT_EVIDENCE_INVALID")
 	}
-	if pages != nil {
+	// The evidence read owns this page for validation. Charge the capture pool
+	// only when retaining the verified decode for reuse across proof phases.
+	if pages != nil && pages.pool.acquire(workspace, charge) {
 		pages.charge += charge
 		pages.uniquePages++
 		pages.pages[evidenceID] = page

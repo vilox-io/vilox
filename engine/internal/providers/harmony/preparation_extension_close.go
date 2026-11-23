@@ -45,7 +45,8 @@ type extensionBridgeCloseIntent struct {
 }
 
 func (p *Provider) closeRestartRequiredExtension(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) (string, error) {
-	path := filepath.Join(p.runnerDiagnosticDir(r), "os-close-intent.json")
+	dir := p.runnerDiagnosticDir(r)
+	path := filepath.Join(dir, "os-close-intent.json")
 	if _, err := os.Stat(path); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			return "", err
@@ -53,7 +54,32 @@ func (p *Provider) closeRestartRequiredExtension(ctx context.Context, r contract
 		select {
 		case <-p.Registry.Processes.ExitSignal(providers.ProcessKey(r)):
 			if err := p.observeExitedExtensionRunner(ctx, r, carrier); err == nil {
-				return "", errExtensionOSCloseNotRequired
+				// If disposal was already admitted, its own receipt remains
+				// authoritative. Otherwise prove an exited source without
+				// requiring a connection to the terminated Runner.
+				if _, err := os.Stat(filepath.Join(dir, "dispose-intent.json")); err == nil {
+					return "", errExtensionOSCloseNotRequired
+				} else if !errors.Is(err, os.ErrNotExist) {
+					return "", err
+				}
+				raw, err := os.ReadFile(filepath.Join(dir, "terminal.json"))
+				if err != nil {
+					return "", err
+				}
+				var terminal runnerTerminal
+				if err := contracts.DecodeJSON(raw, &terminal); err != nil ||
+					terminal.Version != "1" || terminal.Owner != diagnosticOwner(r) ||
+					terminal.State != "exited" || !terminal.ProducerClosed ||
+					terminal.StdoutCloseError != "" || terminal.StderrCloseError != "" {
+					return "", errors.Join(err, errors.New("HARMONY_RUNNER_DIAGNOSTIC_TERMINAL_INVALID"))
+				}
+				if err := p.waitPreparationDisposeSourceAbsent(ctx, r, carrier); err != nil {
+					return "", err
+				}
+				if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
+					return "", err
+				}
+				return "harmony-extension-runner-already-exited:" + r.PreparationID + ":" + digest.Hash(raw), nil
 			}
 		default:
 		}

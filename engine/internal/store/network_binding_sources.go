@@ -195,9 +195,10 @@ func (r *NetworkBindingSourceReadReuse) decode(workspace, id string, raw []byte)
 	}
 	if r != nil {
 		// Retain the raw copy and decoded strings, plus the fixed row/map entry.
+		// A decoded and validated row is still usable when reuse cannot retain it.
 		charge := 2*len(raw) + 512
 		if !r.acquire(charge) {
-			return source, errors.New("NETWORK_BINDING_SOURCE_READ_MEMORY_BUDGET")
+			return source, nil
 		}
 		old, existed := r.rows[id]
 		r.rows[id] = verifiedNetworkBindingSourceRow{raw: bytes.Clone(raw), source: source, charge: charge}
