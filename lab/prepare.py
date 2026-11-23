@@ -313,7 +313,8 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
         platform, kind = device.get('platform'), device.get('kind')
         selected_origin = host_origin
         request = {'routeId': 'lab-route-' + uuid.uuid4().hex, 'deviceId': device_id}
-        primary_tls = fixture is not None and kind == 'simulator' and platform in ('android', 'harmony')
+        primary_tls = fixture is not None and (platform == 'harmony' or
+                                              (platform == 'android' and kind == 'simulator'))
         if platform in ('android', 'harmony'):
             auto_lan = (device_id not in device_ports and
                         ((primary_tls and platform == 'android') or

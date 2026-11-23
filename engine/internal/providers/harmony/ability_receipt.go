@@ -21,6 +21,10 @@ const abilityTargetNotFound = "error: failed to start ability.\n" +
 	"Error Code:10104001  Error Message:The specified ability does not exist\n" +
 	"Error cause: The specified Ability is not installed\n"
 
+const abilityScreenLocked = "error: failed to start ability.\n" +
+	"Error Code:10106102  Error Message:The device screen is locked during the application launch, unlock screen failed.\n" +
+	"Error cause: The current mode is developer mode, and the screen cannot be unlocked automatically\n"
+
 func launchShell(r providers.AppRequest) (string, error) {
 	if r.Action != "launch" || providers.ValidateAppRequest(r) != nil || r.Artifact != "" || r.URL != "" {
 		return "", errors.New("HARMONY_LAUNCH_REQUEST_INVALID")
@@ -37,11 +41,17 @@ func launchShell(r providers.AppRequest) (string, error) {
 
 func launchFailure(stdout, stderr []byte, r providers.AppRequest) *providers.AppTerminalError {
 	text := strings.ReplaceAll(string(stdout), "\r\n", "\n")
-	if len(stderr) != 0 || strings.ContainsAny(text, "\r\x00") || !strings.HasPrefix(text, abilityTargetNotFound) {
+	if len(stderr) != 0 || strings.ContainsAny(text, "\r\x00") {
+		return nil
+	}
+	prefix, code, platformCode := abilityTargetNotFound, "HARMONY_LAUNCH_TARGET_NOT_FOUND", "10104001"
+	if strings.HasPrefix(text, abilityScreenLocked) {
+		prefix, code, platformCode = abilityScreenLocked, "HARMONY_LAUNCH_SCREEN_LOCKED", "10106102"
+	} else if !strings.HasPrefix(text, prefix) {
 		return nil
 	}
 	advice := false
-	for _, line := range strings.Split(strings.TrimPrefix(text, abilityTargetNotFound), "\n") {
+	for _, line := range strings.Split(strings.TrimPrefix(text, prefix), "\n") {
 		if strings.Trim(line, " \t") == "" {
 			continue
 		}
@@ -59,7 +69,7 @@ func launchFailure(stdout, stderr []byte, r providers.AppRequest) *providers.App
 			}
 		}
 	}
-	return &providers.AppTerminalError{Code: "HARMONY_LAUNCH_TARGET_NOT_FOUND", Proof: "hdc-launch-failed:" + r.AppID + ":" + r.Ability + ":" + r.Module + ":aa:10104001", Stdout: append([]byte(nil), stdout...), Stderr: append([]byte(nil), stderr...)}
+	return &providers.AppTerminalError{Code: code, Proof: "hdc-launch-failed:" + r.AppID + ":" + r.Ability + ":" + r.Module + ":aa:" + platformCode, Stdout: append([]byte(nil), stdout...), Stderr: append([]byte(nil), stderr...)}
 }
 
 func launchResult(output []byte, err error, r providers.AppRequest) error {

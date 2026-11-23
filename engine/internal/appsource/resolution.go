@@ -39,6 +39,14 @@ func OriginalFailureCommand(s Snapshot) (CommandResult, error) {
 		intentErr != nil || finishedErr != nil || finished.Before(intent) {
 		return CommandResult{}, errors.New("APP_ORIGINAL_FAILURE_COMMAND_UNCONFIRMED")
 	}
+	if control := spec.Request.IOSAgentControl; spec.Request.Action == "ios-agent-control" &&
+		spec.Device.Platform == "ios" && spec.Device.Kind == "physical" && control != nil && control.Stage == "return" {
+		if spec.Request.Artifact != "" || len(s.Journal.Transactions) != 0 ||
+			c.ErrorCode != "APP_COMMAND_RESULT_UNCONFIRMED" || c.ExitCode != 1 {
+			return CommandResult{}, errors.New("APP_ORIGINAL_FAILURE_COMMAND_UNCONFIRMED")
+		}
+		return c, nil
+	}
 	if spec.Request.Action == "open-url" && spec.Device.Platform == "android" {
 		// The Android context records the frozen shell target. It is not an
 		// independent platform transaction such as a package installer session.
