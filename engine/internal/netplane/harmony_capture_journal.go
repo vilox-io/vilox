@@ -134,11 +134,12 @@ func (s *HarmonyCaptureService) retireCapture(ctx context.Context, workspace, id
 		admissionUnlock()
 		return nil
 	}
-	if r.SourceRetirement != nil && !sourceRetirementComplete(r) {
+	preAdmissionClosed := harmonyCapturePreAdmissionClosed(r)
+	if r.SourceRetirement != nil && !sourceRetirementComplete(r) && !preAdmissionClosed {
 		admissionUnlock()
 		return errors.New("NETWORK_CAPTURE_SOURCE_RETIREMENT_IN_PROGRESS")
 	}
-	if r.SourceRetirement != nil {
+	if r.SourceRetirement != nil && !preAdmissionClosed {
 		ctx = context.WithValue(ctx, sourceCaptureObservationKey{}, r.SourceRetirement.RequestID)
 	}
 	if !r.Closing {
@@ -195,6 +196,18 @@ func (s *HarmonyCaptureService) retireCapture(ctx context.Context, workspace, id
 func (s *HarmonyCaptureService) settleNativeCapture(ctx context.Context, r harmonyCaptureRecord) (harmonyCaptureRecord, error) {
 	var err error
 	if r.LastRequestID != "" {
+		if harmonyPrepareRejectedBeforeAdmission(r) {
+			return r, nil
+		}
+		if harmonyCapturePreAdmissionClosed(r) {
+			if r.Pending || r.ErrorCode != r.Result.Error {
+				r.Pending, r.ErrorCode = false, r.Result.Error
+				if err = s.save(ctx, r, "network.harmony_capture_pre_admission_closed", nil); err != nil {
+					return r, err
+				}
+			}
+			return r, nil
+		}
 		if !(r.Pending && r.LastKind == "consent" && r.Plan.PlanHash != "") {
 			r, err = s.status(ctx, r)
 			if err != nil {
@@ -202,6 +215,12 @@ func (s *HarmonyCaptureService) settleNativeCapture(ctx context.Context, r harmo
 			}
 		}
 		if r.Plan.PlanHash == "" {
+			if harmonyPrepareRejectedBeforeAdmission(r) {
+				// A prepare rejected by local protocol validation never entered
+				// the native plan. Preserve that failure and retire its host
+				// carrier without inventing a native Stop or generation fence.
+				return r, nil
+			}
 			return r, errors.New("HARMONY_CAPTURE_RECONCILIATION_REQUIRED")
 		}
 		if r.SourceRetirement != nil && !sourceRetirementComplete(r) {
@@ -269,7 +288,7 @@ func (s *HarmonyCaptureService) retireCaptureSlot(ctx context.Context, r harmony
 	if current.Closed {
 		return nil
 	}
-	if current.SourceRetirement != nil && !sourceRetirementComplete(current) {
+	if current.SourceRetirement != nil && !sourceRetirementComplete(current) && !harmonyCapturePreAdmissionClosed(current) {
 		return errors.New("NETWORK_CAPTURE_SOURCE_RETIREMENT_IN_PROGRESS")
 	}
 	if captureHash(current) != captureHash(r) {

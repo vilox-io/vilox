@@ -270,69 +270,6 @@ func (p *Provider) liveEmulators(ctx context.Context, listed []emulatorRuntime) 
 	return result, nil
 }
 
-// HostCaptureSource reuses official instance/argv/listener discovery, then binds
-// its selected PID to the public kernel birth time. The second observation
-// brackets native boot verification; neither a stale HDC endpoint nor a reused
-// executable path establishes a simulator process lifetime.
-func (p *Provider) HostCaptureSource(ctx context.Context, d contracts.Device) (providers.HostCaptureSource, error) {
-	if d.Platform != "harmony" || d.Kind != "simulator" || d.DeviceID == "" || d.ConnectionGeneration == "" || !validBootIdentity(d.BootIdentity) {
-		return providers.HostCaptureSource{}, errors.New("HARMONY_HOST_CAPTURE_SIMULATOR_REQUIRED")
-	}
-	if err := ctx.Err(); err != nil {
-		return providers.HostCaptureSource{}, err
-	}
-	hostBoot, err := providers.ReadHostRuntimeBoot()
-	if err != nil || !emulatorUUID.MatchString(strings.ToLower(hostBoot)) {
-		return providers.HostCaptureSource{}, errors.New("HARMONY_SIMULATOR_HOST_BOOT_UNCONFIRMED")
-	}
-	instances, _, err := p.simulatorInventory(ctx)
-	if err != nil {
-		return providers.HostCaptureSource{}, err
-	}
-	instance, ok := instances[d.DebugTarget]
-	if _, validPath := emulatorInstanceRoot(instance.Name, instance.InstancePath); !ok || !validPath || instance.hostPID <= 1 || instance.hostStart == "" {
-		return providers.HostCaptureSource{}, errors.New("HARMONY_SIMULATOR_HOST_PROCESS_UNCONFIRMED")
-	}
-	before, exists, err := providers.ReadRuntimeProcess(instance.hostPID)
-	if err != nil || !exists || before.UID != os.Getuid() || before.Seconds == 0 || before.Microseconds >= 1_000_000 || before.Executable != p.emulatorTool {
-		return providers.HostCaptureSource{}, errors.New("HARMONY_SIMULATOR_HOST_PROCESS_UNCONFIRMED")
-	}
-	_, local, err := p.hdcInventory(ctx)
-	if err != nil || !local[d.DebugTarget] {
-		return providers.HostCaptureSource{}, errors.New("HARMONY_SIMULATOR_LOCAL_CARRIER_UNCONFIRMED")
-	}
-	boot, err := p.bootFromNative(ctx, d, true)
-	if err != nil {
-		return providers.HostCaptureSource{}, err
-	}
-	if boot != d.BootIdentity {
-		return providers.HostCaptureSource{}, errors.New("HARMONY_SIMULATOR_BOOT_CHANGED")
-	}
-	current, _, err := p.simulatorInventory(ctx)
-	if err != nil {
-		return providers.HostCaptureSource{}, err
-	}
-	if observed, ok := current[d.DebugTarget]; !ok || observed != instance {
-		return providers.HostCaptureSource{}, errors.New("HARMONY_SIMULATOR_HOST_PROCESS_CHANGED")
-	}
-	after, exists, err := providers.ReadRuntimeProcess(instance.hostPID)
-	if err != nil || !exists || before != after {
-		return providers.HostCaptureSource{}, errors.New("HARMONY_SIMULATOR_HOST_PROCESS_CHANGED")
-	}
-	currentHostBoot, err := providers.ReadHostRuntimeBoot()
-	if err != nil || currentHostBoot != hostBoot {
-		return providers.HostCaptureSource{}, errors.New("HARMONY_SIMULATOR_HOST_BOOT_CHANGED")
-	}
-	if err := ctx.Err(); err != nil {
-		return providers.HostCaptureSource{}, err
-	}
-	return providers.HostCaptureSource{DeviceID: d.DeviceID, PlatformIdentityRef: d.PlatformIdentityRef,
-		BootIdentity: boot, ConnectionGeneration: d.ConnectionGeneration, InstanceUUID: instance.UUID,
-		InstancePath: instance.InstancePath, DebugTarget: d.DebugTarget, HostBoot: hostBoot,
-		PID: before.PID, UID: before.UID, ProcessStartSeconds: before.Seconds,
-		ProcessStartMicroseconds: before.Microseconds, ExecutablePath: before.Executable}, nil
-}
-
 func (p *Provider) hdcInventory(ctx context.Context) (providers.Discovery, map[string]bool, error) {
 	raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"list", "targets", "-v"}, Timeout: 3 * time.Second})
 	if err != nil {

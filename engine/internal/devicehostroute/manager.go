@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -19,12 +20,11 @@ import (
 )
 
 type Request struct {
-	RouteID     string                    `json:"routeId"`
-	DeviceID    string                    `json:"deviceId"`
-	HostOrigin  string                    `json:"hostOrigin"`
-	Kind        string                    `json:"kind"`
-	DevicePort  int64                     `json:"devicePort,omitempty"`
-	UpstreamTLS *contracts.HostServiceTLS `json:"upstreamTls,omitempty"`
+	RouteID    string `json:"routeId"`
+	DeviceID   string `json:"deviceId"`
+	HostOrigin string `json:"hostOrigin"`
+	Kind       string `json:"kind"`
+	DevicePort int64  `json:"devicePort,omitempty"`
 }
 
 type record struct {
@@ -37,9 +37,12 @@ type record struct {
 type receiptVersion struct{ route, closure int64 }
 
 type Manager struct {
-	db         *store.Store
-	adapters   map[string]Adapter
-	studio     string
+	db       *store.Store
+	adapters map[string]Adapter
+	studio   string
+	// Roots returns the Engine upstream trust pool (system roots plus the
+	// single Vilox CA). Set once at startup.
+	Roots      func() (*x509.CertPool, error)
 	locks      sync.Map
 	mu         sync.Mutex
 	relays     map[string]*relay
@@ -192,7 +195,7 @@ func verifyHost(ctx context.Context, address string, config *tls.Config) error {
 		connection, err = dialer.DialContext(ctx, "tcp", address)
 	}
 	if err != nil {
-		return &Error{Code: "DEVICE_ROUTE_HOST_UNAVAILABLE", BeforeEffect: true, Cause: err}
+		return &Error{Code: upstreamVerifyCode(err), BeforeEffect: true, Cause: err}
 	}
 	return connection.Close()
 }
@@ -252,7 +255,7 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 	if err := contracts.Validate("method:device.route.create", request); err != nil {
 		return contracts.HostServiceRoute{}, Reject("DEVICE_ROUTE_REQUEST_INVALID")
 	}
-	tlsConfig, err := UpstreamTLSConfig(request.HostOrigin, request.UpstreamTLS)
+	tlsConfig, err := m.originTLSConfig(request.HostOrigin)
 	if err != nil {
 		return contracts.HostServiceRoute{}, err
 	}
@@ -360,9 +363,6 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 		ConnectionGeneration: device.ConnectionGeneration, Kind: request.Kind, State: "planned", Operation: "create", HostAddress: host,
 		DeviceAddress: destination, HostOrigin: request.HostOrigin, DeviceOrigin: origin, ResourceID: request.RouteID + ":host_service_route",
 		StudioInstance: m.studio, Metadata: metadata, CreatedAt: now, UpdatedAt: now}
-	if request.UpstreamTLS != nil {
-		route.UpstreamTls = *request.UpstreamTLS
-	}
 	if err := contracts.Validate("HostServiceRoute", route); err != nil {
 		return route, Reject("DEVICE_ROUTE_PLAN_INVALID")
 	}

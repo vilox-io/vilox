@@ -449,6 +449,18 @@ export interface NativeCaptureRef {
 export interface NativeCaptureSource {
   sessionId: string;
 }
+export interface NativeCaptureTrustRequest {
+  deviceId: string;
+  preparationId: string;
+  caSha256: string;
+  leafDer: string;
+}
+export interface NativeCaptureTrustResult {
+  deviceId: string;
+  preparationId: string;
+  caSha256: string;
+  trustVerified: boolean;
+}
 export interface NativeCommand {
   protocolVersion: string;
   requestId: string;

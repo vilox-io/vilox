@@ -34,22 +34,10 @@ const SetupRequired = "IOS_SIMULATOR_CAPTURE_COMPONENT_SETUP_REQUIRED"
 
 var ErrConfigurationPresent = errors.New("IOS_SIMULATOR_CAPTURE_CONFIGURATION_ABSENCE_UNCONFIRMED")
 
-// VMProcess is a frozen host process proof; adapters convert platform facts.
-type VMProcess struct {
-	InstanceID     string `json:"instanceID"`
-	DebugTarget    string `json:"debugTarget"`
-	HostBoot       string `json:"hostBoot"`
-	PID            int    `json:"pid"`
-	UID            int    `json:"uid"`
-	StartSeconds   uint64 `json:"startSeconds"`
-	StartMicros    uint64 `json:"startMicros"`
-	ExecutablePath string `json:"executablePath"`
-}
 type Target struct {
-	Kind        string     `json:"kind"`
-	SimulatorID string     `json:"simulatorID,omitempty"`
-	AppIDs      []string   `json:"appIDs,omitempty"`
-	VMProcess   *VMProcess `json:"vmProcess,omitempty"`
+	Kind        string   `json:"kind"`
+	SimulatorID string   `json:"simulatorID,omitempty"`
+	AppIDs      []string `json:"appIDs,omitempty"`
 }
 type Configuration struct {
 	IngressToken string   `json:"ingressToken,omitempty"`

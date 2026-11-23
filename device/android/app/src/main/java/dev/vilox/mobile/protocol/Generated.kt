@@ -452,6 +452,18 @@ typealias NativeActFailure = String
 @Serializable data class NativeCaptureSource(
   val `sessionId`: String,
 )
+@Serializable data class NativeCaptureTrustRequest(
+  val `deviceId`: String,
+  val `preparationId`: String,
+  val `caSha256`: String,
+  val `leafDer`: String,
+)
+@Serializable data class NativeCaptureTrustResult(
+  val `deviceId`: String,
+  val `preparationId`: String,
+  val `caSha256`: String,
+  val `trustVerified`: Boolean,
+)
 @Serializable data class NativeCommand(
   val `protocolVersion`: String,
   val `requestId`: String,

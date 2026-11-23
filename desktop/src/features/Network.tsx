@@ -203,10 +203,38 @@ const networkTestSessionMessages: Record<string, string> = {
   NETWORK_MOCK_REVISION_MISMATCH: "打开诊断区重新应用当前 Mock。",
   NETWORK_MOCK_BINDING_NOT_FOUND: "打开诊断区重新应用 Mock。",
   NETWORK_MOCK_BINDING_MISMATCH: "打开诊断区重新应用当前 Mock。",
+  NETWORK_CAPTURE_AUTHORIZATION_REQUIRED: "打开诊断区确认网络测试权限范围。",
+  IOS_PACKET_EXACT_CONFIGURATION_PLAN_AUTHORIZATION_REQUIRED: "打开诊断区确认 iPhone 网络配置方案。",
+  IOS_HOST_PROXY_EXACT_CONFIGURATION_PLAN_AUTHORIZATION_REQUIRED: "打开诊断区确认共享代理配置方案。",
+  DEVICE_CONTROL_NOT_CONNECTED: "设备连接已中断，恢复后会自动重新接入。",
+  DEVICE_IDENTITY_CHANGED: "检测到不同设备，原网络测试环境正在收尾。",
+  DEVICE_BOOT_CHANGED: "设备已重启，原网络测试环境正在收尾，完成后请重新准备。",
+  NETWORK_TRANSPORT_NOT_SERVING: "Engine 已重启或网络通道已中断，正在等待重新接入。",
+  NETWORK_CAPTURE_SUSPENDED: "网络测试已暂停，等待设备重新接入。",
+  NETWORK_SESSION_RUN_OWNER_SEALED: "所属测试已结束，网络测试环境正在收尾。",
+  CUT_LOCAL_CLOSURE_RUNNING: "正在关闭本机网络通道。",
+  CUT_DEVICE_SOURCE_EFFECT_UNRESOLVED: "无法确认设备上的旧网络通道已关闭，请在设备上断开 Vilox VPN 后刷新。",
+  CA_TRUST_UNVERIFIED: "尚未验证设备是否信任当前 Vilox CA，请在诊断区查看证书状态。",
+  CA_FINGERPRINT_MISMATCH: "设备上的 Vilox CA 与当前 Engine 不一致，请重新安装。",
+  WIRELESS_CARRIER_LOST: "无线连接已断开，Engine 会自动重新发现并连接。",
+  DEVICE_CARRIER_REBINDING: "同一设备已通过新连接重新出现，请点击“重新接入”恢复网络测试环境。",
+  NETWORK_TEST_SESSION_REBIND_CHANGED: "重新接入期间连接再次变化，请刷新后重试。",
+  NETWORK_TEST_SESSION_NOT_REBINDING: "当前状态无需重新接入，请刷新状态。",
 };
 function networkTestSessionMessage(code?: string) {
   return networkTestSessionMessages[code ?? ""] ?? "准备失败，请打开诊断区检查后重试。";
 }
+const networkTestLifecycleLabels: Record<NetworkTestSession["state"], string> = {
+  preparing: "正在准备",
+  authorization_required: "等待确认权限",
+  ca_required: "CA 信任待确认",
+  ready: "可用于测试",
+  borrowed: "测试运行中",
+  carrier_lost: "连接中断，等待重新接入",
+  rebinding: "正在重新接入",
+  cut_pending: "正在收尾",
+  closed: "已结束",
+};
 function NetworkTestSessionsOverview({ workspace, devices, online }: {
   workspace: string;
   devices: Device[];
@@ -216,6 +244,21 @@ function NetworkTestSessionsOverview({ workspace, devices, online }: {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const request = useRef(0);
+  const [rebinding, setRebinding] = useState("");
+  async function rebind(session: NetworkTestSession) {
+    if (!online || rebinding) return;
+    setRebinding(session.sessionRef);
+    try {
+      await call("network.testSession.rebind", workspace, { sessionRef: session.sessionRef, expectedRevision: session.revision });
+      setError("");
+    } catch (cause) {
+      const code = cause instanceof Error ? cause.message : "";
+      setError(networkTestSessionMessage(code));
+    } finally {
+      setRebinding("");
+      void refresh();
+    }
+  }
   async function refresh() {
     if (!online) {
       setError("当前连接已断开，恢复后请重试。");
@@ -298,6 +341,33 @@ function NetworkTestSessionsOverview({ workspace, devices, online }: {
               <strong>{networkState === "ready" ? "网络测试环境已就绪" : "网络测试环境准备中"}</strong>
               {networkState !== "ready" && networkMessage && <small>{networkMessage}</small>}
             </dd>
+            {session && <>
+              <dt>状态</dt>
+              <dd>
+                <strong>{networkTestLifecycleLabels[session.state]}</strong>
+                {session.state === "rebinding" && <button disabled={!online || loading || rebinding !== ""} onClick={() => void rebind(session)}>{rebinding === session.sessionRef ? "正在重新接入…" : "重新接入"}</button>}
+              </dd>
+              <dt>Vilox CA</dt>
+              <dd>
+                <strong>{session.ca.state === "ready" ? "证书校验正常" : session.ca.state === "not_required" ? "无需设备证书" : "证书需处理"}</strong>
+                {session.ca.state === "not_ready" && <small>{networkTestSessionMessage(session.ca.code)}</small>}
+              </dd>
+              {session.wireless.state !== "not_required" && <>
+                <dt>无线</dt>
+                <dd>
+                  <strong>{session.wireless.state === "ready" ? "无线连接正常" : "无线连接中断"}</strong>
+                  {session.wireless.state === "not_ready" && <small>{networkTestSessionMessage(session.wireless.code)}</small>}
+                </dd>
+              </>}
+              {(session.recovery.cut !== "clear" || session.recovery.evidence === "gap") && <>
+                <dt>收尾</dt>
+                <dd>
+                  <strong>{session.recovery.cut === "clear" ? "设备可继续使用" : session.recovery.cut === "pending" ? "正在关闭旧通道" : "旧通道未确认关闭"}</strong>
+                  {session.recovery.cut !== "clear" && <small>{networkTestSessionMessage(session.recovery.cutCode)}</small>}
+                  {session.recovery.evidence === "gap" && <small>部分历史记录缺失，仅影响报告，不影响设备使用。</small>}
+                </dd>
+              </>}
+            </>}
             <dt>Mock</dt>
             <dd>
               <strong>{mockState === "ready" ? "Mock 已就绪" : mockState === "not_required" ? "Mock 未要求" : "Mock 需处理"}</strong>

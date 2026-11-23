@@ -38,6 +38,8 @@ export default class EntryAbility extends UIAbility {
     const startup = want.parameters?.['labStartup'];
     // This launch owns the setting; an absent/off argument clears an earlier on.
     AppStorage.setOrCreate<boolean>('labStartup', startup === 'on');
+    const tls = want.parameters?.['labFixtureTLS'];
+    AppStorage.setOrCreate<string>('labFixtureTLS', typeof tls === 'string' ? tls : '');
     if (typeof server === 'string') { AppStorage.setOrCreate<string>('labServer', server.replace(/\/+$/, '')); }
     if (typeof instance === 'string') { AppStorage.setOrCreate<string>('labServerInstance', instance); }
     if (typeof delay === 'string') { AppStorage.setOrCreate<string>('labRenderDelay', delay); }

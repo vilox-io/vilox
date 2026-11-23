@@ -18,13 +18,13 @@
 
 现在 [Store.InputState](../../engine/internal/store/input_state.go) 在一次 SQLite 读快照内取得 owner/device 世代、未知输入存在性和最后 input。世代由 canonical input 文档的事务触发器推进，包括删除及作用域移动；回滚同时回滚世代。它只是派生索引，没有第二份输入事实源。观察前后及最终动作准入仍检查连接、hold 与真实未知输入，不添加老哈希兼容分支。
 
-[事务与查询测试](../../engine/internal/store/input_state_test.go) 覆盖回滚、改回原值、删除、移入/移出作用域、重启及查询计划；[Authority 测试](../../engine/internal/authority/observation_admission_test.go) 覆盖原观察不能复活，以及其他设备不会被误伤。
+审计时的事务与查询单测 `engine/internal/store/input_state_test.go` 覆盖回滚、改回原值、删除、移入/移出作用域、重启及查询计划。Authority 单测 `engine/internal/authority/observation_admission_test.go` 覆盖原观察不能复活，以及其他设备不会被误伤。两份源码可在删除单测前的 `5f8e8e91^` 查阅。
 
 ### 代理端口分配扫描全部历史，退役判断不一致
 
 原分配路径读取全部 endpoint 再筛选；原准入路径只检查 reclaimable 标签，没有同时核实 closed 和退役证明。现在 [endpoint 索引](../../engine/internal/store/network_endpoints.go) 用同一完整条件查询仍未退役的来源，按 attempt/run/device 定位。缺少事实的入口继续保留，当前 run 的地址仍按既有合同保留至 run 退役，未改变实际客户端终止证明的要求。
 
-[测试](../../engine/internal/store/network_endpoints_test.go) 覆盖缺失证明、未关闭、缺状态、跨工作区查询及真实退役更新后的索引变化；没有通过复用旧端口或丢弃未知来源获取速度。
+审计时的单测 `engine/internal/store/network_endpoints_test.go`（见 `5f8e8e91^`）覆盖缺失证明、未关闭、缺状态、跨工作区查询及真实退役更新后的索引变化。
 
 ### 纯解析依赖设备执行器
 

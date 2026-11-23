@@ -2,42 +2,16 @@ import Foundation
 import Darwin
 import CryptoKit
 
-struct CaptureVMProcess: Codable, Equatable {
-    let instanceID: String
-    let debugTarget: String
-    let hostBoot: String
-    let pid: Int32
-    let uid: UInt32
-    let startSeconds: UInt64
-    let startMicros: UInt64
-    let executablePath: String
-
-    var valid: Bool {
-        !instanceID.isEmpty && !debugTarget.isEmpty && !hostBoot.isEmpty && pid > 1 && startSeconds > 0 && startMicros < 1_000_000 &&
-            executablePath.hasPrefix("/") && URL(fileURLWithPath: executablePath).standardized.path == executablePath
-    }
-    var facts: [String: Any] {
-        ["instanceID": instanceID, "debugTarget": debugTarget, "hostBoot": hostBoot, "pid": pid, "uid": uid,
-         "startSeconds": startSeconds, "startMicros": startMicros, "executablePath": executablePath]
-    }
-}
-
 struct CaptureTarget: Codable {
     let kind: String
     let simulatorID: String?
     let appIDs: [String]?
-    let vmProcess: CaptureVMProcess?
 
     var valid: Bool {
-        switch kind {
-        case "apps":
-            return vmProcess == nil && simulatorID.flatMap(UUID.init(uuidString:)) != nil &&
-                appIDs.map { !$0.isEmpty && $0.allSatisfy { !$0.isEmpty } } == true
-        case "exactVMProcess": return simulatorID == nil && appIDs == nil && vmProcess?.valid == true
-        default: return false
-        }
+        kind == "apps" && simulatorID.flatMap(UUID.init(uuidString:)) != nil &&
+            appIDs.map { !$0.isEmpty && $0.allSatisfy { !$0.isEmpty } } == true
     }
-    var key: String { kind == "apps" ? "apps:" + (simulatorID ?? "").uppercased() : "vm:" + (vmProcess?.instanceID ?? "") }
+    var key: String { "apps:" + (simulatorID ?? "").uppercased() }
 }
 
 // Prepared before any NE preferences become effective. VM identity is a single
@@ -46,13 +20,12 @@ struct CaptureExecutable: Codable {
     let kind: String
     let simulatorID: String?
     let appID: String?
-    let vmProcess: CaptureVMProcess?
     let path: String
     let signingID: String
     let designatedRequirement: String
     let codeHashes: [Data]
 
-    var key: String { kind + ":" + path + ":" + (vmProcess?.instanceID ?? "") }
+    var key: String { kind + ":" + path }
 }
 
 struct CaptureConfiguration: Codable {
@@ -90,11 +63,7 @@ struct CaptureConfiguration: Codable {
               executableScope.allSatisfy({ executable in
                   guard !executable.signingID.isEmpty, !executable.designatedRequirement.isEmpty, !executable.codeHashes.isEmpty,
                         executable.codeHashes.allSatisfy({ !$0.isEmpty }) else { return false }
-                  if executable.kind == "exactVMProcess" {
-                      return executable.simulatorID == nil && executable.appID == nil && executable.vmProcess?.valid == true &&
-                          executable.vmProcess?.executablePath == executable.path && targets.contains { $0.kind == "exactVMProcess" && $0.vmProcess == executable.vmProcess }
-                  }
-                  guard executable.kind == "apps", executable.vmProcess == nil,
+                  guard executable.kind == "apps",
                         let simulatorID = executable.simulatorID, let appID = executable.appID,
                         let target = targets.first(where: { $0.kind == "apps" && $0.simulatorID?.caseInsensitiveCompare(simulatorID) == .orderedSame }),
                         target.appIDs?.contains(appID) == true else { return false }
@@ -106,8 +75,7 @@ struct CaptureConfiguration: Codable {
                         components[index + 7].hasSuffix(".app") else { return false }
                   return executable.path.hasPrefix("/")
               }), targets.allSatisfy({ target in
-                  if target.kind == "exactVMProcess" { return executableScope.contains { $0.kind == target.kind && $0.vmProcess == target.vmProcess } }
-                  return target.appIDs!.allSatisfy { appID in executableScope.contains {
+                  target.appIDs!.allSatisfy { appID in executableScope.contains {
                       $0.kind == "apps" && $0.simulatorID?.caseInsensitiveCompare(target.simulatorID!) == .orderedSame && $0.appID == appID
                   } }
               }) else { throw NSError(domain: "PREPARED_EXECUTABLE_SCOPE_REQUIRED", code: 1) }
@@ -116,7 +84,7 @@ struct CaptureConfiguration: Codable {
     func validate() throws {
         guard !sessionID.isEmpty, !captureID.isEmpty, !generation.isEmpty, ingressToken.count == 64, proxyHost == "127.0.0.1" || proxyHost == "::1",
               proxyPort > 0, !targets.isEmpty, targets.allSatisfy({ $0.valid }), Set(targets.map { $0.key }).count == targets.count else {
-            throw NSError(domain: "ViloxSimulatorCapture", code: 1, userInfo: [NSLocalizedDescriptionKey: "Exact session, loopback ingress and unique simulator/app or VM process scopes required"])
+            throw NSError(domain: "ViloxSimulatorCapture", code: 1, userInfo: [NSLocalizedDescriptionKey: "Exact session, loopback ingress and unique simulator/app scopes required"])
         }
     }
 }
@@ -126,17 +94,6 @@ func captureHostBoot() throws -> String {
     var size = bytes.count
     guard sysctlbyname("kern.bootsessionuuid", &bytes, &size, nil, 0) == 0 else { throw NSError(domain: "HOST_BOOT_IDENTITY_UNCONFIRMED", code: 1) }
     return String(cString: bytes)
-}
-
-// All fields come from the same kernel birth record used by the Go provider.
-func captureVMProcessMatches(_ expected: CaptureVMProcess) -> Bool {
-    var info = proc_bsdinfo()
-    let size = MemoryLayout<proc_bsdinfo>.size
-    guard proc_pidinfo(expected.pid, PROC_PIDTBSDINFO, 0, &info, Int32(size)) == size,
-          info.pbi_pid == UInt32(expected.pid), info.pbi_uid == expected.uid,
-          info.pbi_start_tvsec == expected.startSeconds, info.pbi_start_tvusec == expected.startMicros else { return false }
-    var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-    return proc_pidpath(expected.pid, &path, UInt32(path.count)) > 0 && String(cString: path) == expected.executablePath
 }
 
 func output(_ value: Any) {

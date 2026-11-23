@@ -30,6 +30,18 @@ func iosAgentScopeMatches(d contracts.Device, scope contracts.NetworkCaptureAuth
 	// PacketTunnel approval belongs to Agent control. The UI Runner has an independent generation.
 	return d.Platform == "ios" && d.Kind == "physical" && b.ControlPreparationID != "" && b.State == "ready" && scope.DeviceIdentity == d.PlatformIdentityRef && scope.IosAgentControl.ControlPreparationID == b.ControlPreparationID && reflect.DeepEqual(scope.IosAgentControl.SourceIdentity, b.SourceIdentity)
 }
+
+// NetworkTestDeviceScopeMatches compares either the prepared execution
+// carrier or the independent, explicitly approved iPhone Agent controller.
+func NetworkTestDeviceScopeMatches(s Session, d contracts.Device) bool {
+	scope := s.Capture.Scope
+	if isIOSPacketCapture(s) {
+		return iosAgentScopeMatches(d, scope)
+	}
+	return scope.DeviceIdentity != "" && scope.DeviceIdentity == d.PlatformIdentityRef &&
+		scope.BootIdentity != "" && scope.BootIdentity == d.BootIdentity &&
+		boundConnectionGeneration(s) != "" && boundConnectionGeneration(s) == d.ConnectionGeneration
+}
 func (n *Netplane) iosAgentPreparation(ctx context.Context, workspace string, d contracts.Device) (contracts.PreparationRecord, []store.Doc, error) {
 	b := d.IosAgentControl
 	var r contracts.PreparationRecord

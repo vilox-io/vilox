@@ -17,6 +17,11 @@ type deviceLane struct {
 	// Guarded by state. A read may reopen only the fence it established.
 	stopVersion uint64
 	readOpening *readSessionOpening
+	// Guarded by state. Counts Stop calls between beginStopLocked and their
+	// return. Idle preparation retirement must not race an in-flight Stop: it
+	// would clear PreparationID while the Stop still drains that session. This
+	// is deliberately memory-only; a crashed Stop leaves no permanent gate.
+	stopsInFlight int
 	// Guarded by the native token. A failed drain cannot admit another input.
 	readDrain *contracts.Device
 }

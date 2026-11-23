@@ -47,6 +47,9 @@ type Authority struct {
 	lifecycleSettle    time.Duration
 	start              time.Time
 	studioInstance     string
+	// ConnectionChanged is told, after commit, that the same executor was
+	// reattached on a new connection generation. It must not block.
+	ConnectionChanged func(contracts.Device)
 }
 
 func New(s *store.Store, ev *evidence.Store, ps []providers.Provider) *Authority {

@@ -313,9 +313,12 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
         platform, kind = device.get('platform'), device.get('kind')
         selected_origin = host_origin
         request = {'routeId': 'lab-route-' + uuid.uuid4().hex, 'deviceId': device_id}
+        primary_tls = fixture is not None and kind == 'simulator' and platform in ('android', 'harmony')
         if platform in ('android', 'harmony'):
-            auto_lan = (platform == 'harmony' and kind == 'physical' and device_id not in device_ports
-                        and isinstance(declaration.get('tlsFixture'), dict))
+            auto_lan = (device_id not in device_ports and
+                        ((primary_tls and platform == 'android') or
+                         (platform == 'harmony' and kind == 'physical' and
+                          isinstance(declaration.get('tlsFixture'), dict))))
             if device_id in lan_origins or auto_lan:
                 if device_id in device_ports:
                     raise ValueError('direct LAN routes do not take a reverse port')
@@ -345,11 +348,13 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
             raise ValueError('selected device platform/runtime cannot express the route')
         request['hostOrigin'] = selected_origin
         tls_endpoint = None
-        if fixture is not None and platform == 'ios':
+        if fixture is not None and (platform == 'ios' or primary_tls):
             tls_endpoint = probe_tls_fixture(fixture, tls_context, selected_origin)
             if not all(value in workspace.get('backendOrigins', []) for value in (selected_origin, tls_endpoint)):
                 raise ValueError('TLS fixture origins are not authorized by the workspace')
-        plans.append((device_id, selected_origin, request, tls_endpoint))
+        if primary_tls:
+            request['hostOrigin'] = tls_endpoint
+        plans.append((device_id, selected_origin, request, tls_endpoint, primary_tls))
     # Recheck the declaration after LAN/TLS probes, before the first device effect.
     current = server_preparation(host_origin)
     fixture_network(current)
@@ -358,21 +363,27 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
     write_receipt(output, receipt)
     cleanup_errors = []
     try:
-        for device_id, selected_origin, request, tls_endpoint in plans:
+        for device_id, selected_origin, request, tls_endpoint, primary_tls in plans:
             route = create_route(engine, output, receipt, request)
             endpoint = origin(route['deviceOrigin'])
             receipt['collectionConfig']['labPreparation']['devices'][device_id] = {
-                'routeId': route['routeId'], 'deviceOrigin': endpoint, 'hostOrigin': selected_origin,
+                'routeId': route['routeId'], 'deviceOrigin': endpoint, 'hostOrigin': request['hostOrigin'],
                 'transport': 'tls' if endpoint.startswith('https:') else 'h2c',
                 'kind': route['kind'], 'proofRef': route['proofRef']}
-            if tls_endpoint is not None:
+            if primary_tls:
+                if not endpoint.startswith('https://'):
+                    raise ValueError('Engine route changed the TLS fixture transport')
+                receipt['collectionConfig']['tlsFixture']['devices'][device_id] = {
+                    'origin': endpoint, 'controlOrigin': tls_endpoint,
+                    'routeId': route['routeId'], 'routeProofRef': route['proofRef']}
+            elif tls_endpoint is not None:
                 # Scoped capture re-originates TLS from the Mac. This route's
-                # device address is the app's original destination and carries
-                # the fixture CA as the Mac-side upstream trust.
+                # device address is the app's original destination. The Engine
+                # decides upstream trust itself (system roots plus the single
+                # Vilox CA that issued the fixture); callers never choose it.
                 tls_route = create_route(engine, output, receipt, {
                     'routeId': 'lab-route-' + uuid.uuid4().hex, 'deviceId': device_id, 'kind': 'direct',
-                    'hostOrigin': tls_endpoint,
-                    'upstreamTls': {'caDer': base64.b64encode(fixture_ca).decode('ascii')}})
+                    'hostOrigin': tls_endpoint})
                 if tls_route.get('deviceOrigin') != tls_endpoint:
                     raise ValueError('Engine TLS fixture route does not expose the original fixture origin')
                 receipt['collectionConfig']['tlsFixture']['devices'][device_id] = {
@@ -380,8 +391,7 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
                     'routeId': route['routeId'], 'routeProofRef': route['proofRef']}
             write_receipt(output, receipt)
         receipt['lifecycle']['state'] = 'ready'
-        for address in {host_origin, *(device['hostOrigin'] for device in
-                                      receipt['collectionConfig']['labPreparation']['devices'].values())}:
+        for address in {plan[1] for plan in plans} | {host_origin}:
             if read_instance(address) != instance:
                 raise ValueError('Lab server process changed during route preparation')
         write_receipt(output, receipt)
@@ -392,13 +402,17 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
                 write_receipt(output, receipt)
             except OSError:
                 cleanup_errors.append('receipt-persistence')
+        run_error = start_rejection = None
         try:
             start_rejection = settle_run(engine, output, receipt, settle_timeout)
         except (RPCError, ValueError, RuntimeError, OSError) as error:
+            run_error = error
+        network_cleanup_errors = stop_network_sessions(engine, output, receipt)
+        if run_error is not None:
             receipt['lifecycle']['state'] = 'unresolved'
-            receipt['lifecycle']['runError'] = str(error)
+            receipt['lifecycle']['runError'] = str(run_error)
             save_cleanup()
-            raise RuntimeError('LAB_RUN_UNSETTLED: routes retained; ' + str(error)) from error
+            raise RuntimeError('LAB_RUN_UNSETTLED: routes retained; ' + str(run_error)) from run_error
         # Close only this invocation's immutable route IDs, including unknown
         # creates. Engine close serializes with that original create and proves
         # exact ownership/absence. A lost close is queried, never re-dispatched.
@@ -426,10 +440,13 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
                     except RPCError:
                         cleanup_errors.append(intent['routeId'])
             save_cleanup()
-        receipt['lifecycle']['state'] = 'unresolved' if cleanup_errors else 'closed'
+        receipt['lifecycle']['state'] = 'unresolved' if cleanup_errors or network_cleanup_errors else 'closed'
         save_cleanup()
         if cleanup_errors:
             raise RuntimeError('LAB_ROUTE_CLOSURE_UNCONFIRMED: ' + ','.join(cleanup_errors))
+        if network_cleanup_errors:
+            raise RuntimeError('LAB_NETWORK_SESSION_CLOSURE_UNCONFIRMED: ' +
+                               ','.join(network_cleanup_errors))
         if start_rejection:
             run = receipt['lifecycle']['run']
             raise RPCError(start_rejection, 'run.start', run['startRequestId'])
@@ -442,6 +459,7 @@ def read_run(value, engine, intent):
             or value.get('deviceIds') != intent['deviceIds']
             or value.get('kind') != intent['kind']
             or value.get('coverageTargets') != intent['coverageTargets']
+            or value.get('networkSessions') != intent['networkSessions']
             or intent.get('runId') and value['runId'] != intent['runId']):
         raise ValueError('Engine did not return the exact owned run')
     intent['runId'], intent['run'] = value['runId'], value
@@ -491,6 +509,245 @@ def settle_run(engine, output, receipt, timeout):
         time.sleep(min(0.2, max(0, deadline - time.monotonic())))
 
 
+def recover_request(engine, method, request_id):
+    status = engine.call('request.status', {'method': method, 'requestId': request_id})
+    if not isinstance(status, dict) or status.get('status') != 'complete':
+        raise RuntimeError(f'{method.upper().replace(".", "_")}_UNCONFIRMED: {request_id}')
+    result = status.get('result')
+    if not isinstance(result, dict):
+        raise RuntimeError(f'{method.upper().replace(".", "_")}_RESPONSE_INVALID: {request_id}')
+    failure = result.get('error')
+    if failure:
+        if not isinstance(failure, dict) or not isinstance(failure.get('code'), str) or not failure['code']:
+            raise RuntimeError(f'{method.upper().replace(".", "_")}_RESPONSE_INVALID: {request_id}')
+        raise RPCError(failure['code'], method, request_id, failure['code'] in UNKNOWN_RPC_CODES)
+    if 'result' not in result:
+        raise RuntimeError(f'{method.upper().replace(".", "_")}_RESPONSE_INVALID: {request_id}')
+    return result['result']
+
+
+def mutation(engine, intent, method, params):
+    request_id = intent['requestId']
+    try:
+        return engine.call(method, params, request_id)
+    except RPCError as error:
+        intent['error'] = error.code
+        if not error.unknown:
+            intent['state'] = 'rejected'
+            raise
+        intent['state'] = 'unknown'
+        result = recover_request(engine, method, request_id)
+        intent['state'] = 'response_recovered'
+        return result
+
+
+def lab_network_scope(device, workspace, prepared_route):
+    platform, kind = device.get('platform'), device.get('kind')
+    if platform == 'ios' and kind == 'physical':
+        return {'kind': 'connection'}
+    if platform == 'harmony' and kind == 'simulator':
+        # The Lab route belongs to this VM and carries only fixture traffic.
+        # The simulator's VPN Extension does not reach system consent.
+        if (not isinstance(prepared_route, dict) or prepared_route.get('kind') != 'reverse'
+                or not prepared_route.get('routeId') or not prepared_route.get('proofRef')):
+            raise ValueError('LAB_HARMONY_SIMULATOR_REVERSE_ROUTE_REQUIRED')
+        return {'kind': 'host-route', 'hostRouteId': prepared_route['routeId']}
+    apps = workspace.get('apps') if isinstance(workspace, dict) else None
+    app_id = apps.get(platform) if isinstance(apps, dict) else None
+    if not isinstance(app_id, str) or not app_id:
+        raise ValueError(f'Lab workspace has no current {platform} App identity')
+    return {'kind': 'apps', 'appIds': [app_id]}
+
+
+def projected_network_session(engine, device_id, definition, session_ref):
+    values = engine.call('network.testSessions', {'deviceId': device_id, 'definitionHash': definition})
+    if not isinstance(values, list):
+        raise ValueError('Engine did not return the NetworkTestSession projection')
+    matches = [value for value in values if isinstance(value, dict) and value.get('sessionRef') == session_ref]
+    if len(matches) != 1 or matches[0].get('deviceId') != device_id:
+        raise ValueError('Engine did not return the exact owned NetworkTestSession')
+    return matches[0]
+
+
+def listed_network_sessions(engine, device_id, definition):
+    values = engine.call('network.testSessions', {'deviceId': device_id, 'definitionHash': definition})
+    if not isinstance(values, list) or any(
+            not isinstance(value, dict) or value.get('deviceId') != device_id
+            or not isinstance(value.get('sessionRef'), str) or not value.get('sessionRef')
+            for value in values):
+        raise ValueError('Engine did not return exact NetworkTestSession projections')
+    return values
+
+
+def authorize_network_session(engine, output, receipt, intent):
+    authorization = intent.get('authorization')
+    if not isinstance(authorization, dict):
+        raise ValueError('authorization_required NetworkTestSession has no exact authorization facts')
+    scope_hash = authorization.get('scopeHash')
+    plan_hash = authorization.get('configurationPlanHash')
+    if (not isinstance(scope_hash, str) or not scope_hash
+            or not isinstance(plan_hash, str) or len(plan_hash) != 64):
+        raise ValueError('authorization_required NetworkTestSession has invalid authorization facts')
+    authorize = {'requestId': f'{time.time_ns() // 1_000_000}:{uuid.uuid4().hex}',
+                 'state': 'authorizing', 'scopeHash': scope_hash, 'configurationPlanHash': plan_hash}
+    intent['authorize'] = authorize
+    write_receipt(output, receipt)
+    result = mutation(engine, authorize, 'network.authorize', {
+        'sessionId': intent['sessionRef'], 'expectedGeneration': intent['revision'],
+        'scopeHash': scope_hash, 'configurationPlanHash': plan_hash})
+    if not isinstance(result, dict) or result.get('sessionId') != intent['sessionRef']:
+        raise ValueError('Engine did not return the exact authorized network Session')
+    authorize['state'] = 'complete'
+    write_receipt(output, receipt)
+
+
+def await_network_session(engine, output, receipt, intent, result):
+    deadline = time.monotonic() + 45
+    session_ref = intent['sessionRef']
+    while True:
+        revision = result.get('revision')
+        if not isinstance(revision, str) or not revision:
+            raise ValueError('Engine did not return the current NetworkTestSession revision')
+        state = result.get('state')
+        authorization = result.get('authorization')
+        intent.update({'revision': revision, 'state': state, 'authorization': authorization})
+        write_receipt(output, receipt)
+        if state == 'authorization_required' and authorization and 'authorize' not in intent:
+            authorize_network_session(engine, output, receipt, intent)
+        elif state == 'preparing' and time.monotonic() < deadline:
+            verify = {'requestId': f'{time.time_ns() // 1_000_000}:{uuid.uuid4().hex}',
+                      'state': 'verifying'}
+            intent['verify'] = verify
+            write_receipt(output, receipt)
+            current = mutation(engine, verify, 'network.verify', {'sessionId': session_ref})
+            if not isinstance(current, dict) or current.get('sessionId') != session_ref:
+                raise ValueError('Engine did not verify the exact NetworkTestSession')
+            facts = current.get('capture', {}).get('facts', {})
+            verify.update({'state': 'complete', 'code': facts.get('errorCode'),
+                           'systemConsent': facts.get('systemConsent')})
+            write_receipt(output, receipt)
+            if current['capture'].get('state') == 'preparing':
+                time.sleep(min(1, max(0, deadline - time.monotonic())))
+        else:
+            return result
+        result = projected_network_session(engine, intent['deviceId'], intent['definitionHash'], session_ref)
+
+
+def start_network_sessions(engine, output, receipt, devices, definition):
+    workspaces = engine.call('workspace.list', {})
+    workspace = next((item for item in workspaces
+                      if isinstance(item, dict) and item.get('workspaceId') == engine.workspace), None)
+    if not workspace:
+        raise ValueError('Lab network workspace is unavailable')
+    intents = {}
+    receipt['lifecycle']['networkSessions'] = intents
+    prepared_routes = receipt['collectionConfig']['labPreparation']['devices']
+    for device_id in devices:
+        device = engine.call('device.readiness', {'deviceId': device_id})
+        if not isinstance(device, dict) or device.get('deviceId') != device_id:
+            raise ValueError('Engine did not return the selected device identity')
+        intent = {'deviceId': device_id, 'definitionHash': definition,
+                  'captureScope': lab_network_scope(device, workspace, prepared_routes.get(device_id)),
+                  'serviceIds': [],
+                  'requestId': f'{time.time_ns() // 1_000_000}:{uuid.uuid4().hex}',
+                  'state': 'starting'}
+        intent['priorSessionRefs'] = sorted(
+            value['sessionRef'] for value in listed_network_sessions(engine, device_id, definition))
+        intents[device_id] = intent
+        write_receipt(output, receipt)
+        result = mutation(engine, intent, 'network.testSession.start', {
+            'deviceId': device_id, 'definitionHash': definition,
+            'captureScope': intent['captureScope'], 'serviceIds': [],
+            'authority': {'kind': 'definition', 'definitionHash': definition}})
+        if (not isinstance(result, dict) or result.get('deviceId') != device_id
+                or not isinstance(result.get('sessionRef'), str) or not result['sessionRef']
+                or not isinstance(result.get('revision'), str) or not result['revision']):
+            raise ValueError('Engine did not return the exact owned NetworkTestSession')
+        intent['sessionRef'] = result['sessionRef']
+        result = await_network_session(engine, output, receipt, intent, result)
+        network, ca = result.get('network'), result.get('ca')
+        device = result.get('device')
+        if (result.get('state') != 'ready'
+                or not isinstance(device, dict) or device.get('state') != 'ready'
+                or not isinstance(network, dict) or network.get('state') != 'ready'
+                or not isinstance(ca, dict) or ca.get('state') not in ('ready', 'not_required')):
+            code = next((status.get('code') for status in (device, network, ca)
+                         if isinstance(status, dict) and status.get('state') == 'not_ready'
+                         and status.get('code')), None)
+            if result.get('state') == 'preparing':
+                verify = intent.get('verify', {})
+                consent = verify.get('systemConsent') or {}
+                code = verify.get('code') or (
+                    'LAB_SYSTEM_VPN_CONSENT_PENDING' if consent.get('state') == 'pending'
+                    else 'LAB_NETWORK_SESSION_PREPARATION_TIMEOUT')
+            code = code or (result.get('code') if isinstance(result, dict) else None) or 'NETWORK_TEST_SESSION_NOT_READY'
+            raise RuntimeError(str(code))
+        intent['state'] = 'ready'
+        write_receipt(output, receipt)
+    return {device_id: intent['sessionRef'] for device_id, intent in intents.items()}
+
+
+def stop_network_sessions(engine, output, receipt):
+    failures = []
+    intents = receipt['lifecycle'].get('networkSessions', {})
+    if not isinstance(intents, dict):
+        return failures
+    for device_id, intent in intents.items():
+        session_ref = intent.get('sessionRef')
+        if intent.get('state') == 'stopped':
+            continue
+        try:
+            if not isinstance(session_ref, str) or not session_ref:
+                prior = intent.get('priorSessionRefs')
+                if not isinstance(prior, list) or any(not isinstance(value, str) for value in prior):
+                    raise ValueError('LAB_NETWORK_SESSION_START_BASELINE_INVALID')
+                candidates = [value for value in listed_network_sessions(
+                    engine, device_id, intent['definitionHash'])
+                              if value.get('sessionRef') not in set(prior)]
+                if not candidates:
+                    if intent.get('state') == 'unknown':
+                        raise ValueError('LAB_NETWORK_SESSION_START_UNCONFIRMED')
+                    intent['state'] = 'not_created'
+                    write_receipt(output, receipt)
+                    continue
+                if len(candidates) != 1:
+                    raise ValueError('LAB_NETWORK_SESSION_START_RECOVERY_AMBIGUOUS')
+                current = candidates[0]
+                session_ref = current.get('sessionRef')
+                if not isinstance(session_ref, str) or not session_ref:
+                    raise ValueError('LAB_NETWORK_SESSION_START_RECOVERY_INVALID')
+                intent.update({'sessionRef': session_ref, 'revision': current.get('revision'),
+                               'state': current.get('state'), 'startRecoveredFrom': 'testSessions'})
+                write_receipt(output, receipt)
+            try:
+                current = projected_network_session(engine, device_id, intent['definitionHash'], session_ref)
+                revision = current.get('revision')
+            except (RPCError, ValueError, RuntimeError):
+                current = None
+                revision = intent.get('revision')
+            if not isinstance(revision, str) or not revision:
+                failures.append(session_ref)
+                continue
+            stop = {'requestId': f'{time.time_ns() // 1_000_000}:{uuid.uuid4().hex}',
+                    'state': 'stopping'}
+            intent['stop'] = stop
+            write_receipt(output, receipt)
+            result = mutation(engine, stop, 'network.testSession.stop', {
+                'sessionRef': session_ref, 'expectedRevision': revision})
+            if (not isinstance(result, dict) or result.get('sessionRef') != session_ref
+                    or not result.get('closed')):
+                raise ValueError('LAB_NETWORK_SESSION_STOP_UNCONFIRMED')
+            stop['state'] = 'complete'
+            intent['state'] = 'stopped'
+            write_receipt(output, receipt)
+        except (RPCError, ValueError, RuntimeError) as error:
+            intent['state'] = 'cleanup_failed'
+            intent['cleanupError'] = str(error)
+            failures.append(session_ref)
+            write_receipt(output, receipt)
+    return failures
+
+
 def collect_and_run(engine, entries, devices, output, config, receipt):
     coverage_targets = []
     for device_id in devices:
@@ -506,8 +763,10 @@ def collect_and_run(engine, entries, devices, output, config, receipt):
     if not isinstance(collected, dict) or not isinstance(collected.get('definitionHash'), str) or not collected['definitionHash']:
         raise ValueError('Engine did not return the collected Lab definition')
     definition = collected['definitionHash']
+    network_sessions = start_network_sessions(engine, output, receipt, devices, definition)
     intent = {'definitionHash': definition, 'deviceIds': devices, 'kind': 'draft',
               'coverageTargets': coverage_targets,
+              'networkSessions': network_sessions,
               'startRequestId': f'{time.time_ns() // 1_000_000}:{uuid.uuid4().hex}', 'state': 'starting'}
     receipt['lifecycle']['run'] = intent
     try:
@@ -517,7 +776,8 @@ def collect_and_run(engine, entries, devices, output, config, receipt):
         raise
     try:
         value = engine.call('run.start', {'definitionHash': definition, 'deviceIds': devices,
-                                         'kind': 'draft', 'coverageTargets': coverage_targets}, intent['startRequestId'])
+                                         'kind': 'draft', 'coverageTargets': coverage_targets,
+                                         'networkSessions': network_sessions}, intent['startRequestId'])
     except RPCError as error:
         intent['startError'] = error.code
         if not error.unknown:

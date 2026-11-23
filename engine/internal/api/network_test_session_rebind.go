@@ -1,0 +1,121 @@
+package api
+
+import (
+	"context"
+	"errors"
+
+	"dev.vilox/engine/internal/authz"
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/netplane"
+)
+
+type networkTestSessionRebindParams struct {
+	SessionRef       string `json:"sessionRef"`
+	ExpectedRevision string `json:"expectedRevision"`
+}
+
+// rebindNetworkTestSession is the only rebinding entry, shared by the manual
+// API and automatic recovery. One executor runs per Session in this Engine; a
+// second caller is refused instead of racing the same carrier, and a device
+// change observed meanwhile re-drives the automatic path once it returns.
+func (s *Server) rebindNetworkTestSession(ctx context.Context, p authz.Principal, workspace string, params networkTestSessionRebindParams) (networkTestSession, error) {
+	if !s.rebinds.enter(params.SessionRef) {
+		return networkTestSession{}, errors.New(codeNetworkTestSessionRebindInProgress)
+	}
+	defer func() {
+		if s.rebinds.leave(params.SessionRef) {
+			go s.redriveAutoRebind(workspace, params.SessionRef)
+		}
+	}()
+	result, err := s.runNetworkTestSessionRebind(ctx, p, workspace, params)
+	if err != nil {
+		// The exact code stays on the verifying Session; verifying is never
+		// cleared here, so no input is admitted and nothing is replayed.
+		err = errors.Join(err, s.Net.RecordNetworkTestRebindFailure(context.WithoutCancel(ctx), workspace, params.SessionRef, p.ID, err))
+	}
+	return result, err
+}
+
+// runNetworkTestSessionRebind is the rebinding executor. It keeps the same
+// Session, owner, scope hash and grant; the platform route resolver decides
+// what moves to the current carrier: the device route always, and for an
+// address-pair route also the listener address pair and the packet carrier.
+// Every failure leaves the Session in rebinding with the exact code; no input
+// is admitted or replayed.
+func (s *Server) runNetworkTestSessionRebind(ctx context.Context, p authz.Principal, workspace string, params networkTestSessionRebindParams) (networkTestSession, error) {
+	var result networkTestSession
+	if s.Net.Routes == nil {
+		return result, errors.New("PROXY_ROUTE_MANAGER_UNAVAILABLE")
+	}
+	var current netplane.Session
+	if _, err := s.Store.GetInWorkspace(ctx, "network_session", params.SessionRef, workspace, &current); err != nil {
+		return result, err
+	}
+	if sessionPrincipalID(current) != p.ID {
+		return result, errors.New("NETWORK_SESSION_OWNER_CHANGED")
+	}
+	session, device, err := s.Net.BeginNetworkTestRebind(ctx, workspace, params.SessionRef, params.ExpectedRevision)
+	if err != nil {
+		return result, err
+	}
+	route, err := resolveNetworkTestRoute(device)
+	if err != nil {
+		return result, err
+	}
+	requireActive := false
+	if route.AddressPair {
+		// The PacketTunnel source stays bound to the same Agent control and
+		// persistent VPN configuration; only the listener address pair, the
+		// direct route and the packet carrier move to the current network.
+		var facts []contracts.NativeNetworkInterface
+		device, facts, err = s.Authority.RebindNetworkInterfaces(ctx, device, workspace, session.SessionID, p.ID, "rebind:"+session.SessionID+":"+device.ConnectionGeneration)
+		if err != nil {
+			return result, err
+		}
+		listen, source, pairErr := route.listenPair(ctx, facts)
+		if pairErr != nil {
+			return result, pairErr
+		}
+		requireActive = session.Capture.State == "active"
+		if err = s.Net.RetireRebindIOSPacketCapture(ctx, workspace, session.SessionID); err != nil {
+			return result, err
+		}
+		if session.RouteID != "" {
+			if _, err = s.Net.Routes.Close(ctx, workspace, session.RouteID); err != nil {
+				return result, err
+			}
+			session.RouteID = ""
+		}
+		if session, err = s.Net.ReplaceRebindListener(ctx, workspace, session.SessionID, listen, source); err != nil {
+			return result, err
+		}
+	}
+	request, err := route.request(session.Address)
+	if err != nil {
+		return result, err
+	}
+	if session.RouteID != "" {
+		// The lost carrier's route is formally closed (or proven absent)
+		// before the same port is claimed on the current carrier.
+		if _, err = s.Net.Routes.Close(ctx, workspace, session.RouteID); err != nil {
+			return result, err
+		}
+	}
+	if _, err = s.Net.PrepareProxyRoute(ctx, workspace, session.SessionID, device, request); err != nil {
+		return result, err
+	}
+	if err = s.verifyNetworkTestRoute(ctx, p, workspace, session, route, requireActive); err != nil {
+		return result, err
+	}
+	if session, err = s.Net.FinishNetworkTestRebind(ctx, workspace, session.SessionID, device); err != nil {
+		return result, err
+	}
+	return s.projectNetworkTestSession(ctx, workspace, session, "", "")
+}
+
+func sessionPrincipalID(s netplane.Session) string {
+	if s.Owner.Kind == "manual" {
+		return s.Owner.PrincipalID
+	}
+	return s.Handover.ManualOwner.PrincipalID
+}

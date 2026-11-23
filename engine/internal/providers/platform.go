@@ -313,7 +313,7 @@ func (p *PlatformProvider) Reattach(ctx context.Context, d contracts.Device, pre
 	if p.Name == "android" {
 		agent.AndroidUserID = BindingString(preparation, "androidUserId")
 	}
-	if p.Name == "android" || p.Name == "harmony" {
+	if p.Name == "android" || p.Name == "harmony" || p.Name == "ios" {
 		agent.ConfigurationPreparationID = BindingString(preparation, "configurationPreparationId")
 		if agent.ConfigurationPreparationID == "" {
 			return d, errors.New("NATIVE_CONFIGURATION_SOURCE_REQUIRED")

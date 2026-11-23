@@ -43,7 +43,10 @@ func setIOSPacketEffectiveCapture(s *Session, c contracts.NetworkSessionCapture,
 		return
 	}
 	s.Handover.ManualCapture = c
+	// The bound carrier generation is a Session fact, not a manual-grant fact.
+	generation := s.Capture.Facts.ConnectionGeneration
 	s.Capture.Facts = c.Facts
+	s.Capture.Facts.ConnectionGeneration = generation
 	s.Capture.UpdatedAt = c.UpdatedAt
 }
 

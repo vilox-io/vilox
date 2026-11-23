@@ -444,22 +444,26 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 		lock.Unlock()
 		return r, err
 	}
+	d, err := a.Device(ctx, r.DeviceID)
+	if err != nil {
+		lock.Unlock()
+		return r, err
+	}
+	// An ownerless (idle) closure must not run concurrently with Stop: Stop
+	// still drains the session published by this binding. The gate is the
+	// in-memory Stop lifetime under this lane, not a durable closure state that
+	// a failed Stop could leave behind forever.
+	if owner.holdID == "" && owner.sourceTermination == nil && !owner.retainBinding && a.deviceLane(r.DeviceID).stopsInFlight != 0 {
+		lock.Unlock()
+		return r, errors.New("PREPARATION_CLOSURE_IN_PROGRESS")
+	}
 	if r.State == "resources_closed" {
 		defer lock.Unlock()
-		d, loadErr := a.Device(ctx, r.DeviceID)
-		if loadErr != nil {
-			return r, loadErr
-		}
 		retired, retireErr := a.retirePreparationBinding(ctx, r, d, owner.retainBinding)
 		if retireErr != nil || retired == nil {
 			return r, retireErr
 		}
 		return r, a.commitPreparation(ctx, r, revision, retired, "device.preparation_binding_retired")
-	}
-	d, err := a.Device(ctx, r.DeviceID)
-	if err != nil {
-		lock.Unlock()
-		return r, err
 	}
 	if (d.HoldID != "" || d.ActiveInputID != "") && (owner.holdID == "" || !d.Fenced || d.HoldID != owner.holdID) {
 		lock.Unlock()
@@ -501,20 +505,29 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 	if adapter == nil {
 		return r, errors.New("PROVIDER_UNAVAILABLE")
 	}
+	// Evidence persistence is independent from the actual resource cut. Keep
+	// the first gap for the preparation record, but let every closer below
+	// establish whether the device and host are safe to reuse.
+	var evidenceErr error
+	sourceCut := true
 	if carrier == nil && !owner.hostOnly && len(seen) == 1 {
 		if _, ok := adapter.(providers.PreparationCarrierResolver); ok {
 			selected, resolveErr := a.resolvePreparationCarrier(bound, d, r, call)
 			if resolveErr != nil {
-				return r, resolveErr
+				evidenceErr = errors.Join(evidenceErr, resolveErr)
+			} else {
+				d = selected
+				carrier = &selected
 			}
-			d = selected
-			carrier = &selected
 		}
 	}
 	if a.PreparationSources != nil && !owner.hostOnly {
-		if err := a.PreparationSources.BeforePreparationClose(bound, r, d, owner.sourceTermination); err != nil {
-			return r, err
-		}
+		// Capture retirement can require a remote read that is unavailable
+		// while the native transport is still alive. Preserve that
+		// uncertainty, but continue into the resource closers so the
+		// host-side cut and device-side process termination are not skipped.
+		sourceCut, err = a.PreparationSources.BeforePreparationClose(bound, r, d, owner.sourceTermination)
+		evidenceErr = errors.Join(evidenceErr, err)
 	}
 	// Keep the current wireless carrier and credentials alive until all earlier
 	// native producers retire. The carrier is an explicit pinned candidate, never
@@ -526,18 +539,30 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 		copy := r.CandidateDevice
 		carrier = &copy
 	}
+	// The record is already committed as closing and the device fenced. A
+	// dependency that cannot be proven or closed is a Cut fact (the parent's
+	// producers may still affect the device), never a reason to skip this
+	// record's own resource closers below.
+	dependencies := r.Dependencies
 	if (r.Kind == "wireless" && (len(r.Dependencies) != 1 || providers.Parameter(r, "sourcePreparationId") != r.Dependencies[0])) || (r.Kind != "wireless" && len(r.Dependencies) != 0) {
-		return r, errors.New("PREPARATION_DEPENDENCY_OWNER_MISMATCH")
+		sourceCut = false
+		evidenceErr = errors.Join(evidenceErr, errors.New("PREPARATION_DEPENDENCY_OWNER_MISMATCH"))
+		dependencies = nil
 	}
-	for _, dependency := range r.Dependencies {
+	for _, dependency := range dependencies {
 		var parent contracts.PreparationRecord
-		if _, err = a.Store.Get(ctx, "preparation", dependency, &parent); err != nil {
-			return r, err
+		var dependencyErr error
+		if _, loadErr := a.Store.Get(ctx, "preparation", dependency, &parent); loadErr != nil {
+			dependencyErr = loadErr
+		} else if dependency == r.PreparationID || parent.PreparationID != dependency || parent.DeviceID != r.DeviceID || parent.CandidateDevice.PreparationID != parent.PreparationID || !sameNativeBindingIdentity(parent.CandidateDevice, r.BaseDevice) || (parent.State != "completed" && parent.State != "closing" && parent.State != "needs_attention" && parent.State != "resources_closed") {
+			dependencyErr = errors.New("PREPARATION_DEPENDENCY_OWNER_MISMATCH")
+		} else {
+			_, dependencyErr = a.closePreparation(bound, parent.WorkspaceID, dependency, owner, seen, carrier)
 		}
-		if dependency == r.PreparationID || parent.PreparationID != dependency || parent.DeviceID != r.DeviceID || parent.CandidateDevice.PreparationID != parent.PreparationID || !sameNativeBindingIdentity(parent.CandidateDevice, r.BaseDevice) || (parent.State != "completed" && parent.State != "closing" && parent.State != "needs_attention" && parent.State != "resources_closed") {
-			return r, errors.New("PREPARATION_DEPENDENCY_OWNER_MISMATCH")
-		}
-		if _, err = a.closePreparation(bound, parent.WorkspaceID, dependency, owner, seen, carrier); err != nil {
+		if err = dependencyErr; err != nil {
+			// A wireless preparation has no independent source cut. Its native
+			// parent must retire before the device can be released.
+			sourceCut = false
 			persist, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			lock.Lock()
 			currentRevision, loadErr := a.Store.Get(persist, "preparation", id, &r)
@@ -548,7 +573,8 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 			}
 			lock.Unlock()
 			cancelPersist()
-			return r, errors.Join(err, loadErr)
+			evidenceErr = errors.Join(evidenceErr, err, loadErr)
+			continue
 		}
 	}
 	for index := len(r.Resources) - 1; index >= 0; index-- {
@@ -558,9 +584,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 		}
 		if resource.Status == "closed" {
 			if a.PreparationSources != nil {
-				if err := a.PreparationSources.AfterPreparationSourceClose(bound, r, resource, owner.sourceTermination); err != nil {
-					return r, err
-				}
+				evidenceErr = errors.Join(evidenceErr, a.PreparationSources.AfterPreparationSourceClose(bound, r, resource, owner.sourceTermination))
 			}
 			continue
 		}
@@ -580,7 +604,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 				if inspector, ok := adapter.(providers.PreparationDiagnosticsInspector); ok {
 					r, err = a.checkpointPreparationDiagnostics(bound, r, resource, inspector)
 					if err != nil {
-						return r, err
+						evidenceErr = errors.Join(evidenceErr, err)
 					}
 					resource = r.Resources[index]
 				}
@@ -596,7 +620,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 				r, checkpointErr = a.checkpointPreparationInstallation(persist, r, resource, inspected)
 				cancelPersist()
 				if err := errors.Join(inspectErr, checkpointErr); err != nil {
-					return r, err
+					evidenceErr = errors.Join(evidenceErr, err)
 				}
 				if retirer, ok := adapter.(providers.PreparationInstallationRetirer); ok {
 					retired, retireErr := retirer.RetirePreparationInstallation(bound, r, resource, selected)
@@ -604,7 +628,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 					r, checkpointErr = a.checkpointPreparationInstallation(persist, r, resource, retired)
 					cancelPersist()
 					if err := errors.Join(retireErr, checkpointErr); err != nil {
-						return r, err
+						evidenceErr = errors.Join(evidenceErr, err)
 					}
 				}
 			}
@@ -612,13 +636,14 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 			if owner.sourceTermination != nil && resource.ResourceID == owner.sourceTermination.SourceResourceID {
 				closer, ok := adapter.(providers.PreparationCaptureSourceCloser)
 				if !ok || a.Evidence == nil {
-					return r, errors.New("NETWORK_CAPTURE_SOURCE_CLOSER_UNAVAILABLE")
+					closeErr = errors.New("NETWORK_CAPTURE_SOURCE_CLOSER_UNAVAILABLE")
+				} else {
+					selected := d
+					if carrier != nil {
+						selected = *carrier
+					}
+					r, resource, proof, releaseProof, closeErr = a.closeCaptureSourceResource(bound, r, resource, selected, closer, *owner.sourceTermination)
 				}
-				selected := d
-				if carrier != nil {
-					selected = *carrier
-				}
-				r, resource, proof, releaseProof, closeErr = a.closeCaptureSourceResource(bound, r, resource, selected, closer, *owner.sourceTermination)
 			} else if carrier != nil && remote {
 				closer, ok := adapter.(providers.PreparationCarrierCloser)
 				if !ok {
@@ -653,18 +678,15 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 			releaseProof()
 		}
 		if err != nil {
-			return r, err
+			evidenceErr = errors.Join(evidenceErr, err)
+			continue
 		}
-		if closeErr != nil {
-			return r, closeErr
-		}
+		evidenceErr = errors.Join(evidenceErr, closeErr)
 		if proof == "" {
-			return r, errors.New("PREPARATION_CLOSURE_UNCONFIRMED")
+			evidenceErr = errors.Join(evidenceErr, errors.New("PREPARATION_CLOSURE_UNCONFIRMED"))
 		}
 		if a.PreparationSources != nil {
-			if err := a.PreparationSources.AfterPreparationSourceClose(bound, r, resource, owner.sourceTermination); err != nil {
-				return r, err
-			}
+			evidenceErr = errors.Join(evidenceErr, a.PreparationSources.AfterPreparationSourceClose(bound, r, resource, owner.sourceTermination))
 		}
 	}
 	lock.Lock()
@@ -677,9 +699,30 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 		r.State, r.UpdatedAt = "needs_attention", store.Now()
 		return r, a.commitPreparation(ctx, r, revision, nil, "device.preparation_host_producers_closed")
 	}
+	resourcesCut := sourceCut
+	for _, resource := range r.Resources {
+		if resource.Status != "closed" || resource.ProofRef == "" {
+			resourcesCut = false
+			break
+		}
+	}
+	if !resourcesCut {
+		r.State, r.UpdatedAt = "needs_attention", store.Now()
+		if evidenceErr != nil {
+			r.ErrorCode = evidenceErr.Error()
+		} else {
+			r.ErrorCode = "PREPARATION_RESOURCE_CUT_UNCONFIRMED"
+		}
+		return r, errors.Join(errors.New("PREPARATION_RESOURCE_CUT_UNCONFIRMED"), a.commitPreparation(ctx, r, revision, nil, "device.preparation_resources_unresolved"))
+	}
 	r.State = "resources_closed"
 	event := "device.preparation_resources_closed"
 	r.UpdatedAt = store.Now()
+	if evidenceErr != nil {
+		r.ErrorCode = "PREPARATION_EVIDENCE_INCOMPLETE: " + evidenceErr.Error()
+	} else {
+		r.ErrorCode = ""
+	}
 	d, err = a.Device(ctx, r.DeviceID)
 	if err != nil {
 		return r, err

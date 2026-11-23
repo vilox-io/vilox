@@ -36,13 +36,6 @@ type networkTestSessionClosure struct {
 	Closed       bool   `json:"closed"`
 }
 
-// Exact configuration plan review cannot be inferred from the same call. These
-// errors leave the prepared Session open for the existing human network.authorize.
-var networkTestSessionPlanReviewCodes = []string{
-	"IOS_PACKET_EXACT_CONFIGURATION_PLAN_AUTHORIZATION_REQUIRED",
-	"IOS_HOST_PROXY_EXACT_CONFIGURATION_PLAN_AUTHORIZATION_REQUIRED",
-}
-
 // startNetworkTestSession orchestrates the existing open, prepare, authorize
 // and verify lifecycle for one explicit frozen-definition scope. A failure
 // before the Session is authorized closes the Session created by this call.
@@ -104,12 +97,16 @@ func (s *Server) startNetworkTestSession(ctx context.Context, p authz.Principal,
 		SessionID: sessionID, ExpectedGeneration: prepared.Generation,
 		ScopeHash: prepared.Capture.ScopeHash, ConfigurationPlanHash: params.ConfigurationPlanHash,
 	})
-	planReview := ""
+	// Only the typed "reviewed plan hash missing" failure leaves the prepared
+	// Session open; the lifecycle then computes authorization_required with the
+	// same exact code on every read. Every other authorize or verify failure
+	// closes this Session (deferred cleanup) and is returned unchanged, so no
+	// Run can start on it.
+	var planReview *netplane.ConfigurationPlanReviewError
 	if err != nil {
-		if !slices.Contains(networkTestSessionPlanReviewCodes, err.Error()) {
+		if !errors.As(err, &planReview) {
 			return result, err
 		}
-		planReview = err.Error()
 	} else if _, err = s.Net.VerifyCapture(ctx, p, workspace, contracts.NetworkCaptureSessionParams{SessionID: sessionID}); err != nil {
 		return result, err
 	}
@@ -120,8 +117,10 @@ func (s *Server) startNetworkTestSession(ctx context.Context, p authz.Principal,
 	if err != nil {
 		return result, err
 	}
-	if planReview != "" && result.Network.State != "ready" {
-		result.Network.Code = planReview
+	// The computed projection must agree with the typed failure; anything else
+	// is a contradiction and must not leave an open Session behind.
+	if planReview != nil && (result.State != "authorization_required" || result.Network.Code != planReview.Code) {
+		return result, errors.New("NETWORK_TEST_SESSION_AUTHORIZATION_STATE_INCONSISTENT")
 	}
 	return result, nil
 }

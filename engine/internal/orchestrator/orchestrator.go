@@ -449,7 +449,7 @@ func (o *Orchestrator) startRun(ctx context.Context, workspace, definition strin
 			needs[r.Assignments[i].DeviceID] = true
 		}
 	}
-	r.NetworkSessions, e = o.resolveNetworkSessions(ctx, workspace, definition, func(platform string) string { return frozenApp(def, platform) }, devices, networkSessions, needs)
+	r.NetworkSessions, e = o.requireNetworkSessions(devices, networkSessions, needs)
 	if e != nil {
 		return contracts.Run{}, e
 	}

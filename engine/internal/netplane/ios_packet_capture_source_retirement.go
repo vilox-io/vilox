@@ -32,6 +32,7 @@ type iosPacketSourceRetirement struct {
 	RetirementController         *contracts.Device                                `json:"retirementController,omitempty"`
 	Proof                        *contracts.IOSPacketSourceRetirementProof        `json:"proof,omitempty"`
 	Result                       *contracts.NativeNetworkCaptureResult            `json:"result,omitempty"`
+	EvidenceGap                  string                                           `json:"evidenceGap,omitempty"`
 	EventAfter                   string                                           `json:"eventAfter"`
 	EventHigh                    string                                           `json:"eventHigh"`
 }
@@ -347,7 +348,7 @@ func (s *IOSPacketCaptureService) finishSourceRetirement(ctx context.Context, r 
 			contracts.DecodeJSON([]byte(fence.FrontierJson), &frontier) != nil || frontier.HostStopRequestID != r.StopRequestID || observation.Capture.EventHighWatermark != fence.EventHighWatermark {
 			return r, errors.New("IOS_PACKET_SOURCE_FENCE_UNCONFIRMED")
 		}
-		if err = iosPacketRetiredFacts(r, observation.Capture); err != nil {
+		if err = iosPacketCutFacts(r, observation.Capture); err != nil {
 			return r, err
 		}
 		if fence.IosForegroundHandoff == nil && observation.Capture.State != "closed" {
@@ -414,14 +415,20 @@ func (s *IOSPacketCaptureService) finishSourceRetirement(ctx context.Context, r 
 			return r, err
 		}
 	}
-	r, err = s.drainSourceRetirement(ctx, r, current, nativeController, adapter)
-	if err != nil {
-		return r, err
+	drained, drainErr := s.drainSourceRetirement(ctx, r, current, nativeController, adapter)
+	if drainErr != nil || drained.SourceRetirement.EventAfter != drained.SourceRetirement.EventHigh {
+		// Event import is historical evidence. The exact platform cut in
+		// saveSourceResult already made the device reusable, so a journal page
+		// failure must not re-open the source or keep the device fenced.
+		gapErr := errors.Join(errors.New("IOS_PACKET_SOURCE_JOURNAL_GAP"), drainErr)
+		persist, cancel := capturePersistence(context.WithoutCancel(ctx))
+		defer cancel()
+		drained, _ = s.updateSourceRetirement(persist, drained, nil, func(row *iosPacketCaptureRecord) error {
+			row.SourceRetirement.EvidenceGap = gapErr.Error()
+			return nil
+		}, iosPacketCaptureEvent(drained))
 	}
-	if !iosPacketSourceRetirementComplete(r) {
-		return r, errors.New("IOS_PACKET_SOURCE_RETIREMENT_UNCONFIRMED")
-	}
-	return r, nil
+	return drained, nil
 }
 
 // resumeReleasedSourceRetirement is the only path allowed to continue an iOS
@@ -519,21 +526,66 @@ func sameReleasedIOSSourceHold(expected, actual contracts.Hold) bool {
 		actual.State == "released" && actual.ReleaseProof != ""
 }
 
-func iosPacketRetiredFacts(r iosPacketCaptureRecord, result contracts.NativeNetworkCaptureResult) error {
+// iosPacketCutFacts proves the reusable-device boundary. A disconnected or
+// invalid system VPN is the current-platform effect cut; producer and journal
+// receipts are retained separately as historical evidence.
+func iosPacketCutFacts(r iosPacketCaptureRecord, result contracts.NativeNetworkCaptureResult) error {
 	facts := result.IosPacketTunnel
-	if facts == nil || r.Plan.IOSPacketTunnelPlan == nil || !result.TunClosed || !result.ProducersRetired ||
-		facts.PacketPumpState != "retired" || facts.CarrierState != "closed" || facts.ConfigurationRestored || facts.ConfigurationRestoredHash != "" ||
+	if facts == nil || r.Plan.IOSPacketTunnelPlan == nil ||
 		facts.OSStatusObservedAt == "" || facts.ConfigurationObservedAt == "" ||
 		!((facts.SystemVPNStatus == "disconnected" && facts.ConfigurationPresence == "present") || (facts.SystemVPNStatus == "invalid" && facts.ConfigurationPresence == "absent")) {
 		return errors.New("IOS_PACKET_SOURCE_PLATFORM_RETIREMENT_UNCONFIRMED")
 	}
 	lease := facts.ConfigurationLease
-	if lease.LeaseID != r.Plan.Owner.NetworkSessionID || lease.NetworkSessionID != lease.LeaseID || lease.ConfigurationID != r.Plan.IOSPacketTunnelPlan.SourceIdentity.ConfigurationID ||
-		lease.BaselineHash != r.Plan.IOSPacketTunnelPlan.ConfigurationBaselineHash || lease.ConfigurationHash == "" || lease.ObservedAt == "" ||
+	if lease.LeaseID != r.Plan.Owner.NetworkSessionID || lease.NetworkSessionID != lease.LeaseID ||
+		lease.ConfigurationID != r.Plan.IOSPacketTunnelPlan.SourceIdentity.ConfigurationID ||
+		lease.BaselineHash != r.Plan.IOSPacketTunnelPlan.ConfigurationBaselineHash ||
+		lease.ConfigurationHash == "" || lease.ObservedAt == "" ||
 		lease.State != "retained-inactive" && lease.State != "not-acquired" ||
 		lease.State == "not-acquired" && lease.ConfigurationHash != lease.BaselineHash ||
-		lease.State == "retained-inactive" && (facts.SystemVPNStatus != "disconnected" || facts.ConfigurationPresence != "present") {
-		return errors.New("IOS_PACKET_SOURCE_CONFIGURATION_LEASE_UNCONFIRMED")
+		lease.State == "retained-inactive" && (facts.SystemVPNStatus != "disconnected" ||
+			facts.ConfigurationPresence != "present" || !iosPacketRetainedHashRecorded(r, lease)) {
+		// retained-inactive is the native proof that the retained configuration
+		// is disconnected and has no on-demand rule capable of restarting the
+		// retired carrier. not-acquired has no profile or tunnel to reactivate.
+		return errors.New("IOS_PACKET_SOURCE_CONFIGURATION_CUT_UNCONFIRMED")
+	}
+	return nil
+}
+
+// The retained configuration is the session-applied profile (plan settings,
+// on-demand disabled), not necessarily the ownerless persistent profile. Its
+// actual readback must match a hash the Engine already accepted for this exact
+// lease: the last validated native receipt of this capture, or the ownerless
+// persistent profile. An unrecorded hash is a cut failure, never an evidence gap.
+func iosPacketRetainedHashRecorded(r iosPacketCaptureRecord, lease contracts.IOSPacketTunnelConfigurationLeaseFacts) bool {
+	plan := r.Plan.IOSPacketTunnelPlan
+	if lease.ConfigurationHash == "" {
+		return false
+	}
+	if lease.ConfigurationHash == plan.PersistentConfigurationHash {
+		return true
+	}
+	prior := r.Result.IosPacketTunnel
+	if prior == nil {
+		return false
+	}
+	recorded := prior.ConfigurationLease
+	// The Agent publishes the applied readback only in retained-inactive
+	// (TunnelController consent/stop); no other state carries an applied hash.
+	return recorded.State == "retained-inactive" && recorded.LeaseID == lease.LeaseID &&
+		recorded.NetworkSessionID == lease.NetworkSessionID && recorded.ConfigurationID == lease.ConfigurationID &&
+		recorded.BaselineHash == lease.BaselineHash && recorded.ConfigurationHash == lease.ConfigurationHash
+}
+
+// iosPacketEvidenceFacts is persisted as a report gap after the device cut has
+// succeeded. It never holds the device lane.
+func iosPacketEvidenceFacts(r iosPacketCaptureRecord, result contracts.NativeNetworkCaptureResult) error {
+	facts := result.IosPacketTunnel
+	if facts == nil || !result.TunClosed || !result.ProducersRetired ||
+		facts.PacketPumpState != "retired" || facts.CarrierState != "closed" ||
+		facts.ConfigurationRestored || facts.ConfigurationRestoredHash != "" {
+		return errors.New("IOS_PACKET_SOURCE_EVIDENCE_INCOMPLETE")
 	}
 	return nil
 }
@@ -577,20 +629,35 @@ func (s *IOSPacketCaptureService) retiredSourceHost(ctx context.Context, r iosPa
 func (s *IOSPacketCaptureService) saveSourceResult(ctx context.Context, r iosPacketCaptureRecord, result contracts.NativeNetworkCaptureResult) (iosPacketCaptureRecord, error) {
 	q := r.SourceRetirement
 	if q == nil || !q.RetirementDispatched || q.Proof == nil || result.Operation.RequestID != q.RequestID || result.Operation.Kind != "source_retirement" ||
-		result.Operation.State != "completed" || result.State != "closed" || result.AdmissionProof == nil || result.AdmissionProof.Basis != "ios_packet_source_retired_and_generation_fenced" ||
-		result.AdmissionProof.IosSourceRetirement == nil || captureHash(*result.AdmissionProof.IosSourceRetirement) != captureHash(*q.Proof) {
+		result.Operation.State != "completed" {
 		return r, errors.New("IOS_PACKET_SOURCE_RETIREMENT_UNCONFIRMED")
 	}
-	if err := iosPacketRetiredFacts(r, result); err != nil {
+	if err := iosPacketCutFacts(r, result); err != nil {
 		return r, err
+	}
+	evidenceGap := iosPacketEvidenceFacts(r, result)
+	if result.AdmissionProof == nil || result.AdmissionProof.Basis != "ios_packet_source_retired_and_generation_fenced" ||
+		result.AdmissionProof.IosSourceRetirement == nil || captureHash(*result.AdmissionProof.IosSourceRetirement) != captureHash(*q.Proof) {
+		evidenceGap = errors.Join(evidenceGap, errors.New("IOS_PACKET_SOURCE_ADMISSION_EVIDENCE_INCOMPLETE"))
+	}
+	var gap map[string]any
+	if evidenceGap != nil {
+		gap = iosPacketCaptureEvent(r)
+		gap["reason"] = "ios_packet_source_evidence_incomplete"
+		gap["errorCode"] = evidenceGap.Error()
 	}
 	return s.updateSourceRetirement(ctx, r, nil, func(row *iosPacketCaptureRecord) error {
 		if row.SourceRetirement.Result != nil && captureHash(*row.SourceRetirement.Result) != captureHash(result) {
 			return errors.New("IOS_PACKET_SOURCE_FINAL_RESULT_CHANGED")
 		}
 		row.SourceRetirement.Result, row.SourceRetirement.EventHigh = &result, result.EventHighWatermark
+		if evidenceGap != nil {
+			row.SourceRetirement.EvidenceGap = evidenceGap.Error()
+		} else {
+			row.SourceRetirement.EvidenceGap = ""
+		}
 		return nil
-	})
+	}, gap)
 }
 
 func (s *IOSPacketCaptureService) drainSourceRetirement(ctx context.Context, r iosPacketCaptureRecord, current contracts.Device, nativeController string, adapter providers.IOSPacketSourceAdapter) (iosPacketCaptureRecord, error) {
@@ -637,7 +704,5 @@ func iosPacketSourceRetirementComplete(r iosPacketCaptureRecord) bool {
 	return q != nil && q.Fence != nil && q.FenceProofRef != "" && q.Fence.Operation.RequestID == q.FenceRequestID && q.Fence.Operation.State == "completed" &&
 		q.Proof != nil && contracts.Validate("IOSPacketSourceRetirementProof", q.Proof) == nil && q.RetirementDispatched && q.Result != nil &&
 		q.Result.Operation.RequestID == q.RequestID && q.Result.Operation.Kind == "source_retirement" && q.Result.Operation.State == "completed" &&
-		q.Result.State == "closed" && q.Result.AdmissionProof != nil && q.Result.AdmissionProof.Basis == "ios_packet_source_retired_and_generation_fenced" &&
-		q.Result.AdmissionProof.IosSourceRetirement != nil && captureHash(*q.Result.AdmissionProof.IosSourceRetirement) == captureHash(*q.Proof) &&
-		q.EventHigh == q.Result.EventHighWatermark && q.EventAfter == q.EventHigh && iosPacketRetiredFacts(r, *q.Result) == nil
+		iosPacketCutFacts(r, *q.Result) == nil
 }

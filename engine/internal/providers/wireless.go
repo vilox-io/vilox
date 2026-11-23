@@ -8,8 +8,6 @@ import (
 	"strings"
 )
 
-type WirelessRequest struct{ Address string }
-
 func (p *PlatformProvider) planWireless(ctx context.Context, r contracts.PreparationRecord) (contracts.PreparationRecord, error) {
 	if p.Name != "android" && p.Name != "harmony" {
 		return r, errors.New("WIRELESS_PLATFORM_UNSUPPORTED")

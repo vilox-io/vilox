@@ -4,11 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/proxyroute"
 	"dev.vilox/engine/internal/store"
 )
+
+// recoveredSourceActiveError is a cut failure, not an evidence gap. The source
+// record exists and still owns a transport/VPN/listener effect, so the device
+// must remain fenced even after the host-owned endpoint route has closed.
+type recoveredSourceActiveError struct{ code string }
+
+func (e *recoveredSourceActiveError) Error() string { return e.code }
 
 // A missing registry entry proves nothing. Consume the original binding owner's
 // durable retirement receipt together with its actual capture source and the
@@ -28,28 +36,28 @@ func (n *Netplane) closeRecoveredRunEndpoints(ctx context.Context, workspace, se
 		}
 		// A retired host cannot read its old sockets. Dispatch closure only to
 		// the source actually admitted for this attempt, using its original IDs.
-		if _, err := n.closeAttemptCapture(ctx, workspace, endpoint); err != nil {
-			failures = errors.Join(failures, err)
-			continue
-		}
-		failures = errors.Join(failures, n.closeRecoveredEndpoint(ctx, endpoint))
+		_, evidenceErr := n.closeAttemptCapture(ctx, workspace, endpoint)
+		failures = errors.Join(failures, n.closeRecoveredEndpoint(ctx, endpoint, evidenceErr))
 	}
 	return failures
 }
 
-func (n *Netplane) closeRecoveredEndpoint(ctx context.Context, expected contracts.NetworkAttemptEndpoint) error {
+func (n *Netplane) closeRecoveredEndpoint(ctx context.Context, expected contracts.NetworkAttemptEndpoint, evidenceErr error) error {
 	n.mu.Lock()
-	endpoint, docs, proofs, err := n.recoveredEndpointProofsLocked(ctx, expected)
+	endpoint, docs, proofs, sourceEvidenceErr, err := n.recoveredEndpointProofsLocked(ctx, expected)
 	n.mu.Unlock()
 	if err != nil {
 		return err
 	}
+	evidenceErr = errors.Join(evidenceErr, sourceEvidenceErr)
 	if n.Routes == nil {
 		return errors.New("PROXY_ROUTE_MANAGER_UNAVAILABLE")
 	}
 	// Close owns its original intent. An uncertain prior dispatch can only be
 	// observed as absent; this call cannot retransmit that mutation.
-	closed, err := n.Routes.Close(ctx, endpoint.WorkspaceID, endpoint.RouteID)
+	routeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	closed, err := n.Routes.Close(routeCtx, endpoint.WorkspaceID, endpoint.RouteID)
+	cancel()
 	if err != nil {
 		return err
 	}
@@ -74,8 +82,14 @@ func (n *Netplane) closeRecoveredEndpoint(ctx context.Context, expected contract
 	docs = append(docs, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: endpoint.WorkspaceID, Expected: &cr, ReadOnly: true})
 	endpoint.State, endpoint.ClosedAt = "closed", store.Now()
 	resource = endpointResource(endpoint)
+	sourceProof := proofs.source
+	if evidenceErr != nil {
+		sourceProof = "source-evidence-gap:" + endpoint.EndpointID
+		resource.Metadata = map[string]any{"evidenceGap": evidenceErr.Error()}
+		resource.Reason = evidenceErr.Error()
+	}
 	resource.Status = "closed"
-	resource.ProofRef = "host-restarted-endpoint-closed:" + endpoint.EndpointID + ":" + proofs.transport + ":" + proofs.source + ":" + route.ProofRef
+	resource.ProofRef = "host-restarted-endpoint-closed:" + endpoint.EndpointID + ":" + proofs.transport + ":" + sourceProof + ":" + route.ProofRef
 	if !endpoint.Delivered {
 		endpoint.RetirementStatus, endpoint.RetirementProofRef = "reclaimable", "unexposed-endpoint-closed:"+endpoint.EndpointID
 	}
@@ -89,33 +103,33 @@ type recoveredEndpointProofs struct {
 	source    string
 }
 
-func (n *Netplane) recoveredEndpointProofsLocked(ctx context.Context, expected contracts.NetworkAttemptEndpoint) (contracts.NetworkAttemptEndpoint, []store.Doc, recoveredEndpointProofs, error) {
+func (n *Netplane) recoveredEndpointProofsLocked(ctx context.Context, expected contracts.NetworkAttemptEndpoint) (contracts.NetworkAttemptEndpoint, []store.Doc, recoveredEndpointProofs, error, error) {
 	workspace := expected.WorkspaceID
 	var endpoint contracts.NetworkAttemptEndpoint
 	er, err := n.DB.GetInWorkspace(ctx, "network_endpoint", expected.EndpointID, workspace, &endpoint)
 	if err != nil {
-		return endpoint, nil, recoveredEndpointProofs{}, err
+		return endpoint, nil, recoveredEndpointProofs{}, nil, err
 	}
 	if n.listeners[endpoint.SessionID] != nil || captureHash(endpoint) != captureHash(expected) || endpoint.State != "unresolved" {
-		return endpoint, nil, recoveredEndpointProofs{}, errors.New("NETWORK_ENDPOINT_RECOVERY_REQUIRES_RETIRED_HOST")
+		return endpoint, nil, recoveredEndpointProofs{}, nil, errors.New("NETWORK_ENDPOINT_RECOVERY_REQUIRES_RETIRED_HOST")
 	}
 	var resource contracts.ResourceClosure
 	ecr, err := n.DB.GetInWorkspace(ctx, "closure", endpoint.EndpointID, workspace, &resource)
 	want := endpointResource(endpoint)
 	if err != nil || resource.ResourceID != want.ResourceID || resource.Kind != want.Kind || resource.OwnerScope != want.OwnerScope || resource.OwnerID != want.OwnerID || resource.DeviceID != want.DeviceID || resource.Status != "unresolved" || resource.ProofRef != "" {
-		return endpoint, nil, recoveredEndpointProofs{}, errors.Join(errors.New("NETWORK_ENDPOINT_CLOSURE_UNCONFIRMED"), err)
+		return endpoint, nil, recoveredEndpointProofs{}, nil, errors.Join(errors.New("NETWORK_ENDPOINT_CLOSURE_UNCONFIRMED"), err)
 	}
 	docs := []store.Doc{{Kind: "network_endpoint", ID: endpoint.EndpointID, Workspace: workspace, Expected: &er}, {Kind: "closure", ID: endpoint.EndpointID, Workspace: workspace, Expected: &ecr}}
 	var session contracts.NetworkSession
 	sr, err := n.DB.GetInWorkspace(ctx, "network_session", endpoint.SessionID, workspace, &session)
 	if err != nil || session.SessionID != endpoint.SessionID || session.WorkspaceID != workspace || session.DeviceID != endpoint.DeviceID || session.Owner.Kind != "run" || session.Owner.RunID != endpoint.RunID {
-		return endpoint, nil, recoveredEndpointProofs{}, errors.Join(errors.New("NETWORK_SESSION_OWNER_CHANGED"), err)
+		return endpoint, nil, recoveredEndpointProofs{}, nil, errors.Join(errors.New("NETWORK_SESSION_OWNER_CHANGED"), err)
 	}
 	docs = append(docs, store.Doc{Kind: "network_session", ID: session.SessionID, Workspace: workspace, Expected: &sr, ReadOnly: true})
 	var binding contracts.Binding
 	br, err := n.DB.GetInWorkspace(ctx, "binding", endpoint.BindingID, workspace, &binding)
 	if err != nil || binding.BindingID != endpoint.BindingID || binding.SessionID != endpoint.SessionID || binding.EndpointID != endpoint.EndpointID || binding.AttemptID != endpoint.AttemptID || binding.DeviceID != endpoint.DeviceID || binding.OwnerScope != "run" || binding.OwnerID != endpoint.RunID || binding.State != "sealed" || binding.Ready || binding.ClosedAt == "" {
-		return endpoint, nil, recoveredEndpointProofs{}, errors.Join(errors.New("NETWORK_ENDPOINT_BINDING_RETIREMENT_UNCONFIRMED"), err)
+		return endpoint, nil, recoveredEndpointProofs{}, nil, errors.Join(errors.New("NETWORK_ENDPOINT_BINDING_RETIREMENT_UNCONFIRMED"), err)
 	}
 	var transport contracts.ResourceClosure
 	bcr, err := n.DB.GetInWorkspace(ctx, "closure", binding.BindingID, workspace, &transport)
@@ -123,17 +137,21 @@ func (n *Netplane) recoveredEndpointProofsLocked(ctx context.Context, expected c
 	// Normal producer retirement and host recovery publish the same closed
 	// binding obligation. Preserve that owner's original proof, not its origin.
 	if err != nil || transport.ResourceID != want.ResourceID || transport.Kind != want.Kind || transport.OwnerScope != want.OwnerScope || transport.OwnerID != want.OwnerID || transport.DeviceID != want.DeviceID || transport.Status != "closed" || transport.ProofRef == "" {
-		return endpoint, nil, recoveredEndpointProofs{}, errors.Join(errors.New("NETWORK_ENDPOINT_BINDING_RETIREMENT_UNCONFIRMED"), err)
+		return endpoint, nil, recoveredEndpointProofs{}, nil, errors.Join(errors.New("NETWORK_ENDPOINT_BINDING_RETIREMENT_UNCONFIRMED"), err)
 	}
 	docs = append(docs, store.Doc{Kind: "binding", ID: binding.BindingID, Workspace: workspace, Expected: &br, ReadOnly: true}, store.Doc{Kind: "closure", ID: binding.BindingID, Workspace: workspace, Expected: &bcr, ReadOnly: true})
 	var route contracts.ProxyRoute
 	_, err = n.DB.GetInWorkspace(ctx, "proxy_route", endpoint.RouteID, workspace, &route)
 	if err != nil || route.WorkspaceID != workspace || route.SessionID != endpoint.SessionID || route.DeviceID != endpoint.DeviceID || route.RunID != endpoint.RunID || route.AttemptID != endpoint.AttemptID || route.EndpointID != endpoint.EndpointID || route.PlatformIdentityRef != endpoint.PlatformIdentityRef || route.HostAddress != endpoint.HostAddress || route.ProxyAddress != endpoint.ProxyAddress || route.Kind != endpoint.Kind {
-		return endpoint, nil, recoveredEndpointProofs{}, errors.Join(errors.New("PROXY_ENDPOINT_OWNER_CHANGED"), err)
+		return endpoint, nil, recoveredEndpointProofs{}, nil, errors.Join(errors.New("PROXY_ENDPOINT_OWNER_CHANGED"), err)
 	}
-	sourceDocs, sourceProof, err := n.recoveredEndpointSourceProofsLocked(ctx, session, endpoint, route)
-	if err != nil {
-		return endpoint, nil, recoveredEndpointProofs{}, err
+	sourceDocs, sourceProof, sourceErr := n.recoveredEndpointSourceProofsLocked(ctx, session, endpoint, route)
+	if sourceErr != nil {
+		var active *recoveredSourceActiveError
+		if errors.As(sourceErr, &active) {
+			return endpoint, nil, recoveredEndpointProofs{}, active, nil
+		}
+		sourceDocs, sourceProof = nil, ""
 	}
 	docs = append(docs, sourceDocs...)
 	original := route
@@ -149,7 +167,7 @@ func (n *Netplane) recoveredEndpointProofsLocked(ctx context.Context, expected c
 		}
 		return nil
 	}})
-	return endpoint, docs, recoveredEndpointProofs{transport: transport.ProofRef, source: sourceProof}, nil
+	return endpoint, docs, recoveredEndpointProofs{transport: transport.ProofRef, source: sourceProof}, nil, sourceErr
 }
 
 // Each source keeps its own terminal predicate. A missing platform index is not
@@ -190,6 +208,9 @@ func (n *Netplane) recoveredEndpointSourceProofsLocked(ctx context.Context, sess
 		if err != nil {
 			return nil, "", err
 		}
+		if !r.Closed || r.Pending {
+			return nil, "", &recoveredSourceActiveError{code: "HARMONY_CAPTURE_RETIREMENT_UNCONFIRMED"}
+		}
 		if index.BindingID != endpoint.BindingID || index.RunID != endpoint.RunID || r.BindingID != endpoint.BindingID || r.EndpointID != endpoint.EndpointID || r.RunID != endpoint.RunID || r.AttemptID != endpoint.AttemptID || r.Plan.Owner.NetworkSessionID != endpoint.SessionID || r.Device.DeviceID != endpoint.DeviceID || r.Device.Platform != "harmony" || !r.Closed || r.Pending || r.ProofRef == "" || !sameRecoveredSourceRoute(route, r.Route) {
 			return nil, "", errors.New("HARMONY_CAPTURE_RETIREMENT_UNCONFIRMED")
 		}
@@ -216,6 +237,9 @@ func (n *Netplane) recoveredEndpointSourceProofsLocked(ctx context.Context, sess
 		r, revision, err := n.IOSPacketCapture.record(ctx, workspace, index.CaptureID)
 		if err != nil {
 			return nil, "", err
+		}
+		if !r.Closed || r.Pending || r.ObservationPending {
+			return nil, "", &recoveredSourceActiveError{code: "IOS_PACKET_CAPTURE_RETIREMENT_UNCONFIRMED"}
 		}
 		if index.BindingID != endpoint.BindingID || index.RunID != endpoint.RunID || r.BindingID != endpoint.BindingID ||
 			r.EndpointID != endpoint.EndpointID || r.RunID != endpoint.RunID || r.AttemptID != endpoint.AttemptID ||
@@ -262,7 +286,10 @@ func (n *Netplane) recoveredAndroidSourceProofsLocked(ctx context.Context, endpo
 	}
 	o := r.Ownership
 	client := contracts.NetworkEndpointClient{AppID: endpoint.AppID, DefinitionHash: endpoint.DefinitionHash, ClientGeneration: endpoint.ClientGeneration}
-	if o != index.Ownership || o.Kind != "attempt" || o.RunID != endpoint.RunID || o.AttemptID != endpoint.AttemptID || o.BindingID != endpoint.BindingID || o.EndpointID != endpoint.EndpointID || o.RouteID != endpoint.RouteID || o.Client != client || r.Capture.SessionID != endpoint.SessionID || r.Capture.Owner.DeviceID != endpoint.DeviceID || r.Device.Platform != "android" || r.Capture.State != "closed" || r.Capture.ProofRef == "" || r.Pending {
+	if r.Capture.State != "closed" || r.Pending {
+		return nil, "", &recoveredSourceActiveError{code: "ANDROID_CAPTURE_RETIREMENT_UNCONFIRMED"}
+	}
+	if o != index.Ownership || o.Kind != "attempt" || o.RunID != endpoint.RunID || o.AttemptID != endpoint.AttemptID || o.BindingID != endpoint.BindingID || o.EndpointID != endpoint.EndpointID || o.RouteID != endpoint.RouteID || o.Client != client || r.Capture.SessionID != endpoint.SessionID || r.Capture.Owner.DeviceID != endpoint.DeviceID || r.Device.Platform != "android" || r.Capture.ProofRef == "" {
 		return nil, "", errors.New("ANDROID_CAPTURE_RETIREMENT_UNCONFIRMED")
 	}
 	var native contracts.ResourceClosure

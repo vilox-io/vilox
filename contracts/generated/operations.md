@@ -125,6 +125,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `network.snapshots` | `vilox net capture snapshots` | `vilox_net_capture` | view | required | `view` |
 | `network.status` | `vilox net capture status` | `vilox_net_capture` | view | required | `view` |
 | `network.streamChunks` | `vilox net capture stream-chunks` | `vilox_net_capture` | view | required | `view` |
+| `network.testSession.rebind` | `vilox net test-session rebind` | — | — | required | `network.manual` |
 | `network.testSession.start` | `vilox net test-session start` | — | — | required | `network.manual` |
 | `network.testSession.stop` | `vilox net test-session stop` | — | — | required | `network.manual` |
 | `network.testSessions` | `vilox net test-sessions` | `vilox_net_capture` | view | required | `view` |

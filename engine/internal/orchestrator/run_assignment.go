@@ -189,7 +189,7 @@ func (o *Orchestrator) Assign(ctx context.Context, workspace, runID string, expe
 			needs[change.DeviceID] = true
 		}
 	}
-	resolved, err := o.resolveNetworkSessions(ctx, workspace, run.DefinitionHash, func(platform string) string { return frozenApp(definition, platform) }, added, selected, needs)
+	resolved, err := o.requireNetworkSessions(added, selected, needs)
 	if err != nil {
 		return run, err
 	}

@@ -10,6 +10,7 @@ import (
 	"html"
 	"net"
 	"net/netip"
+	"net/url"
 	"slices"
 
 	"dev.vilox/engine/internal/contracts"
@@ -108,6 +109,15 @@ func (n *Netplane) prepareHostRouteCapture(ctx context.Context, s Session, scope
 	if err != nil {
 		return s, err
 	}
+	deviceOrigin, err := url.Parse(selected.Route.DeviceOrigin)
+	if err != nil || deviceOrigin.Scheme != "http" && deviceOrigin.Scheme != "https" {
+		return s, errors.New("HOST_ROUTE_CAPTURE_TRANSPORT_UNCONFIRMED")
+	}
+	if d.Platform == "harmony" && deviceOrigin.Scheme == "https" {
+		if _, _, err = n.harmonyVMCertificatePreparation(ctx, s.WorkspaceID, d); err != nil {
+			return s, err
+		}
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	l := n.listeners[s.SessionID]
@@ -130,7 +140,7 @@ func (n *Netplane) prepareHostRouteCapture(ctx context.Context, s Session, scope
 	now := store.Now()
 	r := hostRouteCapture{ID: store.ID("host_route_capture"), WorkspaceID: s.WorkspaceID, SessionID: s.SessionID, PreparedGeneration: s.Generation, ScopeHash: captureHash(scope), Selection: selected, State: "planned"}
 	previousDefinition := s.Handover.DefinitionCapture
-	s.Capture = contracts.NetworkSessionCapture{State: "authorization_required", Scope: scope, ScopeHash: r.ScopeHash, CreatedAt: now, UpdatedAt: now, Facts: contracts.NetworkCaptureFacts{Platform: d.Platform, SourceStrength: "route-only", Permission: "required", HostRouteID: selected.Route.RouteID, HostRouteAttachmentID: r.ID, ResourceIDs: []string{r.ID}, EvidenceRefs: []string{selected.Route.ProofRef}}}
+	s.Capture = contracts.NetworkSessionCapture{State: "authorization_required", Scope: scope, ScopeHash: r.ScopeHash, CreatedAt: now, UpdatedAt: now, Facts: contracts.NetworkCaptureFacts{Platform: d.Platform, SourceStrength: "route-only", Permission: "required", HostRouteID: selected.Route.RouteID, HostRouteAttachmentID: r.ID, HostRouteTransport: deviceOrigin.Scheme, ResourceIDs: []string{r.ID}, EvidenceRefs: []string{selected.Route.ProofRef}}}
 	if scope.Authority.Kind == "definition" && previousDefinition.ScopeHash == r.ScopeHash && previousDefinition.Grant.ScopeHash == r.ScopeHash && captureHash(previousDefinition.Grant.Scope) == r.ScopeHash && previousDefinition.Grant.ApprovedBy == sessionPrincipal(s) {
 		var prior hostRouteCapture
 		if _, e := n.DB.GetInWorkspace(ctx, "host_route_capture", previousDefinition.Facts.HostRouteAttachmentID, s.WorkspaceID, &prior); e == nil && prior.State == "closed" && prior.Selection.OwnerHash == r.Selection.OwnerHash {
@@ -437,11 +447,13 @@ func (n *Netplane) serveHostRouteHTTP(l *listener, c *boundConn, route contracts
 		c.recordSourceFailure(err)
 		return
 	}
-	var material *contracts.HostServiceTLS
-	if route.UpstreamTls.CaDer != "" {
-		material = &route.UpstreamTls
+	if n.HostRoutes == nil {
+		c.recordSourceFailure(errors.New("DEVICE_ROUTE_MANAGER_UNAVAILABLE"))
+		return
 	}
-	tlsConfig, err := devicehostroute.UpstreamTLSConfig(route.HostOrigin, material)
+	// The route declares only its trust kind; the Vilox CA is resolved by the
+	// Engine for this connection. Hostname and chain verification stay on.
+	tlsConfig, err := n.HostRoutes.RouteTLSConfig(route)
 	if err != nil {
 		c.recordSourceFailure(err)
 		return

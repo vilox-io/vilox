@@ -321,11 +321,9 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		if e = os.Chmod(xmlFile, 0600); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		binding := map[string]any{"endpoint": endpointText}
-		if simulator {
-			// This is the configured UI carrier; Mac capture owns its separate source.
-			binding["configurationPreparationId"] = r.PreparationID
-		}
+		// The Runner bootstrap owns this UI carrier. The capture sources
+		// keep their independent preparation and configuration identities.
+		binding := map[string]any{"endpoint": endpointText, "configurationPreparationId": r.PreparationID}
 		return providers.PreparationResult{Binding: binding, Resources: providers.FinishedResources(r, index, "scoped-xctestrun:"+r.PreparationID, true)}, nil
 	case "install_agent":
 		return p.installAgentDelivery(ctx, r, index)

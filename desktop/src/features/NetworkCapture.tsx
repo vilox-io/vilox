@@ -165,11 +165,13 @@ export function NetworkCaptureStatus({ session, device }: { session: NetworkSess
 }
 
 function HostRouteServerTrust({ route }: { route: HostServiceRoute }) {
-  return <section aria-label="服务器证书验证">
-    <p><strong>服务器证书验证</strong> · <code>{route.hostOrigin}</code>：{route.hostOrigin.startsWith("https://")
-      ? route.upstreamTls ? "使用此服务路由明确指定的 CA" : "使用系统信任"
-      : "HTTP 服务，无需证书验证"}。</p>
-    <p className="muted">此设置用于连接服务器时验证证书；设备是否信任捕获证书、目标 App 是否接受 HTTPS 仍需分别核对。</p>
+  // Upstream trust is decided by the Engine from the certificate chain (system
+  // roots or the single Vilox CA; hostname and chain always verified). Only the
+  // outcome is shown, never a trust choice.
+  const state = !route.hostOrigin.startsWith("https://") ? "HTTP 服务，无需证书校验"
+    : route.errorCode ? route.errorCode : route.state === "ready" ? "证书校验正常" : "尚未完成证书校验";
+  return <section aria-label="服务器证书校验">
+    <p><strong>服务器证书校验</strong> · <code>{route.hostOrigin}</code>：{state}</p>
   </section>;
 }
 

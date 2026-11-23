@@ -450,6 +450,18 @@ struct NativeCaptureRef: Codable {
 struct NativeCaptureSource: Codable {
   var `sessionId`: String
 }
+struct NativeCaptureTrustRequest: Codable {
+  var `deviceId`: String
+  var `preparationId`: String
+  var `caSha256`: String
+  var `leafDer`: String
+}
+struct NativeCaptureTrustResult: Codable {
+  var `deviceId`: String
+  var `preparationId`: String
+  var `caSha256`: String
+  var `trustVerified`: Bool
+}
 struct NativeCommand: Codable {
   var `protocolVersion`: String
   var `requestId`: String

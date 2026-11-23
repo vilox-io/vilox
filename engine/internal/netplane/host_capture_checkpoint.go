@@ -916,7 +916,7 @@ func (n *Netplane) verifyHostCaptureCheckpointHistory(ctx context.Context, r hos
 						if err = hostCaptureFlowTarget(r.Configuration, event.Data); err != nil {
 							return err
 						}
-						for _, key := range []string{"signingID", "auditToken", "pid", "executablePath", "applicationEndpoint", "connectionID", "targetKind", "simulatorID", "vmProcess", "pidVersion"} {
+						for _, key := range []string{"signingID", "auditToken", "pid", "executablePath", "applicationEndpoint", "connectionID", "targetKind", "simulatorID"} {
 							if captureHash(event.Data[key]) != captureHash(selected.Data[key]) {
 								return errors.New("HOST_CAPTURE_CHECKPOINT_PENDING_IDENTITY_TARGET_CHANGED")
 							}

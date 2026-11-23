@@ -173,7 +173,7 @@ function useAssignmentSubmission(workspace: string, run: Pick<Run, "runId" | "de
         try { return await action(); }
         catch (cause) {
           if (currentVisit === visit.current) {
-            const message = cause instanceof StudioError && cause.code === "REQUIRED_NETWORK_BINDING_NOT_CONFIGURED"
+            const message = cause instanceof StudioError && cause.code === "NETWORK_TEST_SESSION_REQUIRED"
               ? "这批用例需要抓包或 Mock。先为这台设备准备此运行的网络会话，再继续。"
               : cause instanceof StudioError && cause.code === "RUN_ASSIGNMENT_NETWORK_IN_USE"
                 ? "这台设备的原网络会话还在使用或收尾。收尾确认后可以换会话继续。"

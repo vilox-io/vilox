@@ -4,6 +4,7 @@ import util from '@ohos.util';
 import cryptoFramework from '@ohos.security.cryptoFramework';
 import deviceInfo from '@ohos.deviceInfo';
 import connection from '@ohos.net.connection';
+import { certificateManager } from '@kit.DeviceCertificateKit';
 import grpc from 'liblabgrpc.so';
 
 // Lab network client. Every request carries X-Lab-Client and X-Lab-Run.
@@ -233,6 +234,42 @@ export async function labBodyFixture(fixture: LabBodyFixture, cancellation: LabR
 // includes the final trailers and complete body. Other Lab protocols continue
 // to use their system clients. Raw wire preservation belongs to capture.
 interface LabGrpcError extends Error { code?: string | number; stage?: string; requestCount?: number; }
+interface LabGrpcFixtureTLS { origin: string; instance: string; caDerBase64: string; caSha256: string; }
+
+async function grpcFixtureCA(origin: string): Promise<string> {
+  if (!origin.startsWith('https://')) { return ''; }
+  const value = AppStorage.get<string>('labFixtureTLS');
+  if (!value) { throw new Error('LAB_GRPC_TLS_FIXTURE_REQUIRED'); }
+  const fixture = JSON.parse(value) as LabGrpcFixtureTLS;
+  if (fixture.origin !== origin || fixture.instance !== AppStorage.get<string>('labServerInstance') ||
+      !/^[0-9a-f]{64}$/.test(fixture.caSha256)) {
+    throw new Error('LAB_GRPC_TLS_FIXTURE_MISMATCH');
+  }
+  const base64 = new util.Base64Helper();
+  const der = base64.decodeSync(fixture.caDerBase64);
+  const md = cryptoFramework.createMd('SHA256');
+  md.updateSync({ data: der });
+  const digest = Array.from(md.digestSync().data).map((byte: number): string => byte.toString(16).padStart(2, '0')).join('');
+  if (digest !== fixture.caSha256 || base64.encodeToStringSync(der) !== fixture.caDerBase64) {
+    throw new Error('LAB_GRPC_TLS_CA_MISMATCH');
+  }
+  // This Lab-only transport uses the exact frozen root after the OS confirms
+  // it is enabled. libcurl still verifies the peer chain and host name.
+  const listing = await certificateManager.getAllUserTrustedCertificates(certificateManager.CertScope.CURRENT_USER);
+  for (const item of listing.certList ?? []) {
+    const detail = (await certificateManager.getUserTrustedCertificate(item.uri)).certInfo;
+    if (detail && detail.uri === item.uri && detail.state &&
+        detail.fingerprintSha256.toLowerCase().replace(/[:\s]/g, '') === digest) {
+      const lines: string[] = [];
+      for (let offset = 0; offset < fixture.caDerBase64.length; offset += 64) {
+        lines.push(fixture.caDerBase64.slice(offset, offset + 64));
+      }
+      return '-----BEGIN CERTIFICATE-----\n' + lines.join('\n') + '\n-----END CERTIFICATE-----\n';
+    }
+  }
+  throw new Error('LAB_GRPC_TLS_CA_NOT_TRUSTED');
+}
+
 function logGrpcFailure(stage: string, requestInvoked: boolean, error: Object): void {
   const detail = error as LabGrpcError;
   console.error('VILOX_LAB_GRPC_FAILED ' + JSON.stringify({
@@ -258,11 +295,14 @@ export async function labGrpcEcho(message: string): Promise<LabGrpcReply> {
     const h = headers(false);
     h['Content-Type'] = 'application/grpc';
     h['TE'] = 'trailers';
+    const origin = labServer();
+    stage = 'tls_policy';
+    const caPem = await grpcFixtureCA(origin);
     stage = 'system_proxy';
     const proxy = await connection.getDefaultHttpProxy();
     stage = 'request'; requestInvoked = true;
-    const res = await grpc.post(util.generateRandomUUID(true), labServer() + '/vilox.lab.v1.Lab/Echo',
-      h, frame.buffer, proxy);
+    const res = await grpc.post(util.generateRandomUUID(true), origin + '/vilox.lab.v1.Lab/Echo',
+      h, frame.buffer, proxy, caPem);
     stage = 'response_status';
     if (res.responseCode !== 200) { throw new Error('HTTP ' + res.responseCode); }
     stage = 'response_trailers';

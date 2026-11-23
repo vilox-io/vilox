@@ -78,9 +78,6 @@ func (n *Netplane) prepareHostCapture(ctx context.Context, s Session, scope cont
 	if len(scope.ServiceIDs) != 0 {
 		return s, errors.New("HOST_CAPTURE_EXACT_SOURCE_REQUIRED")
 	}
-	if target.Kind == "exactVMProcess" && !slices.Contains(scope.ResourceKeys, hostCaptureTargetKey(target)) {
-		return s, errors.New("HOST_CAPTURE_TARGET_SCOPE_CHANGED")
-	}
 	component, err := iossimcapture.Resolve(ctx)
 	if err != nil {
 		return s, err
@@ -932,7 +929,7 @@ func (n *Netplane) operateHostCaptureLocked(ctx context.Context, s Session, acti
 		if configuration == nil || configuration.CaptureID != r.ID || configuration.SessionID != s.SessionID {
 			return r, errors.New("HOST_CAPTURE_CONFIGURATION_REQUIRED")
 		}
-		if err = n.validateHostCaptureTarget(ctx, device, s.Capture.Scope, *configuration); err != nil {
+		if err = n.validateHostCaptureTarget(ctx, device, s.Capture.Scope, *configuration, boundConnectionGeneration(s)); err != nil {
 			return r, err
 		}
 		if r.State != "prepared" && r.State != "detached" {
@@ -1259,7 +1256,7 @@ func (n *Netplane) hostCaptureProofLocked(ctx context.Context, s Session) ([]sto
 	if r.SourceRetirement != nil {
 		proof = hostCaptureSourceProof(r)
 	} else if r.State != "closed" || r.Pending != "" {
-		return nil, errors.New("HOST_CAPTURE_CLEANUP_REQUIRED")
+		return nil, &recoveredSourceActiveError{code: "HOST_CAPTURE_CLEANUP_REQUIRED"}
 	}
 	want := hostCaptureResource(r)
 	if proof == "" || c.Status != "closed" || c.ProofRef != proof || c.Kind != want.Kind || c.OwnerScope != want.OwnerScope || c.OwnerID != want.OwnerID || c.DeviceID != want.DeviceID || captureHash(c.Metadata) != captureHash(want.Metadata) {
@@ -1336,7 +1333,7 @@ func (n *Netplane) startHostCaptureAttempt(ctx context.Context, s Session, b con
 	if configuration.Targets[0].Kind == "apps" {
 		configuration.Targets = []iossimcapture.Target{{Kind: "apps", SimulatorID: d.DebugTarget, AppIDs: []string{endpoint.AppID}}}
 	}
-	if err := n.validateHostCaptureTarget(ctx, d, s.Capture.Scope, configuration); err != nil {
+	if err := n.validateHostCaptureTarget(ctx, d, s.Capture.Scope, configuration, boundConnectionGeneration(s)); err != nil {
 		return err
 	}
 	r, err = n.operateHostCapture(ctx, s, "configure", &configuration, endpoint.HostAddress)
@@ -1399,7 +1396,7 @@ func (n *Netplane) restoreHostCaptureManual(ctx context.Context, s Session) (Ses
 	if len(manualConfiguration.Targets) == 1 && manualConfiguration.Targets[0].Kind == "apps" {
 		manualConfiguration.Targets = []iossimcapture.Target{{Kind: "apps", SimulatorID: d.DebugTarget, AppIDs: slices.Clone(manual.Scope.Requested.AppIDs)}}
 	}
-	if err := n.validateHostCaptureTarget(ctx, d, manual.Scope, manualConfiguration); err != nil {
+	if err := n.validateHostCaptureTarget(ctx, d, manual.Scope, manualConfiguration, boundConnectionGeneration(s)); err != nil {
 		return s, err
 	}
 	if s.Handover.ManualCapture.ScopeHash == "" && r.State == "active" && r.Pending == "" && r.EndpointAddress == s.Address {
@@ -1440,7 +1437,7 @@ func (n *Netplane) restoreHostCaptureManual(ctx context.Context, s Session) (Ses
 	if configuration.Targets[0].Kind == "apps" {
 		configuration.Targets = []iossimcapture.Target{{Kind: "apps", SimulatorID: d.DebugTarget, AppIDs: slices.Clone(manual.Scope.Requested.AppIDs)}}
 	}
-	if err := n.validateHostCaptureTarget(ctx, d, manual.Scope, configuration); err != nil {
+	if err := n.validateHostCaptureTarget(ctx, d, manual.Scope, configuration, boundConnectionGeneration(s)); err != nil {
 		return s, err
 	}
 	r, err = n.operateHostCapture(ctx, s, "configure", &configuration, s.Address)
@@ -1487,49 +1484,29 @@ func (n *Netplane) awaitHostCaptureConfigure(ctx context.Context, s Session, ori
 	return nil
 }
 
-func (n *Netplane) hostCaptureTarget(ctx context.Context, d contracts.Device, scope contracts.NetworkCaptureScope) (iossimcapture.Target, error) {
-	if d.Kind != "simulator" {
+// Host capture is the single internal adapter for the iOS simulator. Every
+// other target (including the Harmony simulator) uses the Agent VPN apps path.
+func (n *Netplane) hostCaptureTarget(_ context.Context, d contracts.Device, scope contracts.NetworkCaptureScope) (iossimcapture.Target, error) {
+	if d.Kind != "simulator" || d.Platform != "ios" {
 		return iossimcapture.Target{}, errors.New("HOST_CAPTURE_SIMULATOR_REQUIRED")
 	}
-	switch d.Platform {
-	case "ios":
-		if scope.Kind != "apps" || len(scope.AppIDs) == 0 {
-			return iossimcapture.Target{}, errors.New("HOST_CAPTURE_APP_SCOPE_REQUIRED")
-		}
-		return iossimcapture.Target{Kind: "apps", SimulatorID: d.DebugTarget, AppIDs: slices.Clone(scope.AppIDs)}, nil
-	case "harmony":
-		if scope.Kind != "connection" || len(scope.AppIDs) != 0 {
-			return iossimcapture.Target{}, errors.New("HOST_CAPTURE_VM_CONNECTION_SCOPE_REQUIRED")
-		}
-		if n.HostCaptureSource == nil {
-			return iossimcapture.Target{}, errors.New("HOST_CAPTURE_VM_SOURCE_UNAVAILABLE")
-		}
-		source, err := n.HostCaptureSource(ctx, d)
-		if err != nil {
-			return iossimcapture.Target{}, err
-		}
-		if source.DeviceID != d.DeviceID || source.PlatformIdentityRef != d.PlatformIdentityRef || source.BootIdentity != d.BootIdentity || source.ConnectionGeneration != d.ConnectionGeneration || source.DebugTarget != d.DebugTarget {
-			return iossimcapture.Target{}, errors.New("HOST_CAPTURE_VM_SOURCE_CHANGED")
-		}
-		return iossimcapture.Target{Kind: "exactVMProcess", VMProcess: &iossimcapture.VMProcess{InstanceID: source.InstanceUUID, DebugTarget: source.DebugTarget, HostBoot: source.HostBoot, PID: source.PID, UID: source.UID, StartSeconds: source.ProcessStartSeconds, StartMicros: source.ProcessStartMicroseconds, ExecutablePath: source.ExecutablePath}}, nil
+	if scope.Kind != "apps" || len(scope.AppIDs) == 0 {
+		return iossimcapture.Target{}, errors.New("HOST_CAPTURE_APP_SCOPE_REQUIRED")
 	}
-	return iossimcapture.Target{}, errors.New("HOST_CAPTURE_SOURCE_UNSUPPORTED")
-}
-func hostCaptureTargetKey(target iossimcapture.Target) string {
-	return "host-capture-target:" + captureHash(target)
+	return iossimcapture.Target{Kind: "apps", SimulatorID: d.DebugTarget, AppIDs: slices.Clone(scope.AppIDs)}, nil
 }
 
-// The approved VM process outlives its control Agent. Revalidate that exact
-// source through the current carrier without replacing the immutable grant.
 func (n *Netplane) validateHostCaptureSource(ctx context.Context, s Session, d contracts.Device) error {
 	r, _, err := n.hostCaptureRecord(ctx, s)
 	if err != nil {
 		return err
 	}
-	return n.validateHostCaptureTarget(ctx, d, s.Capture.Scope, r.Configuration)
+	return n.validateHostCaptureTarget(ctx, d, s.Capture.Scope, r.Configuration, boundConnectionGeneration(s))
 }
 
-func (n *Netplane) validateHostCaptureTarget(ctx context.Context, d contracts.Device, scope contracts.NetworkCaptureAuthorityScope, configuration iossimcapture.Configuration) error {
+func (n *Netplane) validateHostCaptureTarget(ctx context.Context, d contracts.Device, scope contracts.NetworkCaptureAuthorityScope, configuration iossimcapture.Configuration, generation string) error {
+	// generation is the Session bound carrier generation (frozen scope or a
+	// completed rebind), never the frozen scope value alone.
 	if d.DeviceID != scope.DeviceID || d.PlatformIdentityRef != scope.DeviceIdentity || d.BootIdentity != scope.BootIdentity {
 		return errors.New("NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED")
 	}
@@ -1540,73 +1517,36 @@ func (n *Netplane) validateHostCaptureTarget(ctx context.Context, d contracts.De
 	if err != nil {
 		return err
 	}
-	if target.Kind == "exactVMProcess" {
-		if !slices.Contains(scope.ResourceKeys, hostCaptureTargetKey(target)) {
-			return errors.New("HOST_CAPTURE_VM_SOURCE_CHANGED")
-		}
-	} else if d.ConnectionGeneration != scope.ConnectionGeneration {
+	if d.ConnectionGeneration != generation {
 		return errors.New("NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED")
 	}
 	frozen := configuration.Targets[0]
 	if target.Kind != frozen.Kind {
 		return errors.New("HOST_CAPTURE_TARGET_CHANGED")
 	}
-	if target.Kind == "exactVMProcess" && captureHash(target) != captureHash(frozen) {
-		return errors.New("HOST_CAPTURE_VM_SOURCE_CHANGED")
-	}
-	if target.Kind == "apps" && (target.SimulatorID != frozen.SimulatorID || len(frozen.AppIDs) == 0) {
+	if target.SimulatorID != frozen.SimulatorID || len(frozen.AppIDs) == 0 {
 		return errors.New("HOST_CAPTURE_APP_SOURCE_CHANGED")
 	}
-	if target.Kind == "apps" {
-		for _, app := range frozen.AppIDs {
-			if !slices.Contains(target.AppIDs, app) {
-				return errors.New("HOST_CAPTURE_APP_SOURCE_CHANGED")
-			}
+	for _, app := range frozen.AppIDs {
+		if !slices.Contains(target.AppIDs, app) {
+			return errors.New("HOST_CAPTURE_APP_SOURCE_CHANGED")
 		}
 	}
 	return nil
 }
 func hostCaptureConfiguredScope(configuration iossimcapture.Configuration) contracts.NetworkCaptureScope {
-	if configuration.Targets[0].Kind == "apps" {
-		return contracts.NetworkCaptureScope{Kind: "apps", AppIDs: slices.Clone(configuration.Targets[0].AppIDs)}
-	}
-	return contracts.NetworkCaptureScope{Kind: "connection"}
+	return contracts.NetworkCaptureScope{Kind: "apps", AppIDs: slices.Clone(configuration.Targets[0].AppIDs)}
 }
 func hostCaptureFlowTarget(configuration iossimcapture.Configuration, event map[string]any) error {
 	if len(configuration.Targets) != 1 {
 		return errors.New("HOST_CAPTURE_FLOW_TARGET_UNCONFIRMED")
 	}
 	target := configuration.Targets[0]
-	if event["targetKind"] != target.Kind {
+	if event["targetKind"] != target.Kind || target.Kind != "apps" {
 		return errors.New("HOST_CAPTURE_FLOW_TARGET_UNCONFIRMED")
 	}
-	if target.Kind == "exactVMProcess" {
-		raw, err := json.Marshal(event["vmProcess"])
-		if err != nil {
-			return err
-		}
-		var actual iossimcapture.VMProcess
-		if err = contracts.DecodeJSON(raw, &actual); err != nil {
-			return err
-		}
-		if target.VMProcess == nil || actual != *target.VMProcess || event["executablePath"] != actual.ExecutablePath {
-			return errors.New("HOST_CAPTURE_FLOW_VM_CHANGED")
-		}
-		pid, ok := event["pid"].(json.Number)
-		if !ok || pid.String() != strconv.Itoa(actual.PID) {
-			return errors.New("HOST_CAPTURE_FLOW_VM_CHANGED")
-		}
-		token, ok := event["auditToken"].(string)
-		decoded, tokenErr := base64.StdEncoding.DecodeString(token)
-		if !ok || tokenErr != nil || len(decoded) != 32 {
-			return errors.New("HOST_CAPTURE_FLOW_TOKEN_UNAVAILABLE")
-		}
-	} else if target.Kind == "apps" {
-		if event["simulatorID"] != target.SimulatorID {
-			return errors.New("HOST_CAPTURE_FLOW_APP_CHANGED")
-		}
-	} else {
-		return errors.New("HOST_CAPTURE_FLOW_TARGET_UNCONFIRMED")
+	if event["simulatorID"] != target.SimulatorID {
+		return errors.New("HOST_CAPTURE_FLOW_APP_CHANGED")
 	}
 	return nil
 }

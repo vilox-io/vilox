@@ -1318,7 +1318,7 @@ R281按本卡原“选一组真实旧资产”逐项核对Android Popular六项�
 
 **实际验收：**
 
-- 老搜索代表 testIds：76938a2fa1bd24426b89cb7a6d15c2db、b55b08490623ca40cdd4421254113ca4、e6d32c13d180481fc1aaf3f9f8b79fd1；CMP 搜索代表 testIds：e9f0bd604a7fbf6a3c3cd90ac0a72f61、33765461337b14c22be2610cd071dcc3、d21261a9b489e8d440b61f1930050708、56b5edc1bb4a6131cf1d21913e84201d、9d5d187090bc73933cfc8707f7d728e5、0969a9e79457e11bb320055a06d69337。两类代表均按各自当前定义执行并保留原始通过、失败、未确定和未执行事实。
+- 老搜索代表 testIds：76938a2fa1bd24426b89cb7a6d15c2db、b55b08490623ca40cdd4421254113ca4、e6d32c13d180481fc1aaf3f9f8b79fd1；CMP 搜索代表 testIds：e9f0bd604a7fbf6a3c3cd90ac0a72f61、33765461337b14c22be2610cd071dcc3、d21261a9b489e8d440b61f1930050708、56b5edc1bb4a6131cf1d21913e84201d、0969a9e79457e11bb320055a06d69337。两类代表均按各自当前定义执行并保留原始通过、失败、未确定和未执行事实。
 - 当前搜索验收只使用上述代表集合；全库或其他历史业务集合不作为当前产品完成分母。
 
 **边界：**不能用 deeplink 冒充真实入口，不为代表样本给底座加特例，也不以一次代表通过替代六目标与全产品完成。
@@ -1639,6 +1639,6 @@ python3 scripts/coverage-matrix.py --check --check-links
 git diff --check
 ~~~
 
-静态任务定义 SHA-256：f5b674913ff6a0bcb6f14f1c2cac5c585ca97035024d7a9270ef0e0bb8f0ccdd。
+静态任务定义 SHA-256：cb07897e5a30ba9c7f2ffad253b01e0c756f04631fc38bae574d0491d8611925。
 
 本次文档检查不执行产品单测、构建或设备动作。后续实际验收结果逐项写入本表，不再增加另一份交接/最终方案。

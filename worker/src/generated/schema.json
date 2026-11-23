@@ -11783,9 +11783,6 @@
             "create",
             "close"
           ]
-        },
-        "upstreamTls": {
-          "$ref": "#/$defs/HostServiceTLS"
         }
       },
       "required": [
@@ -11808,21 +11805,6 @@
         "metadata",
         "createdAt",
         "updatedAt"
-      ],
-      "additionalProperties": false
-    },
-    "HostServiceTLS": {
-      "type": "object",
-      "description": "Explicit CA trust for this immutable HTTPS host service origin only. Absence uses normal system trust. This does not install a CA or grant downstream App trust.",
-      "properties": {
-        "caDer": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Base64 of one complete DER X.509 CA certificate. Certificate chain and original host name verification remain mandatory; no insecure option or process-wide trust change."
-        }
-      },
-      "required": [
-        "caDer"
       ],
       "additionalProperties": false
     },
@@ -16459,6 +16441,67 @@
       },
       "required": [
         "sessionId"
+      ],
+      "additionalProperties": false
+    },
+    "NativeCaptureTrustRequest": {
+      "type": "object",
+      "description": "Read-only observation of the device trust store for the current Vilox CA. The leaf is evidence to evaluate, never an anchor.",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "preparationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "caSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "leafDer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "deviceId",
+        "preparationId",
+        "caSha256",
+        "leafDer"
+      ],
+      "additionalProperties": false
+    },
+    "NativeCaptureTrustResult": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "preparationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "caSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "trustVerified": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "deviceId",
+        "preparationId",
+        "caSha256",
+        "trustVerified"
       ],
       "additionalProperties": false
     },
@@ -21725,6 +21768,27 @@
           "type": "string",
           "minLength": 1
         },
+        "closureOutcome": {
+          "$ref": "#/$defs/NetworkTestSessionRecovery",
+          "description": "Explicit outcome written by the closure/source-retirement owner. cut says whether a prior source can still affect the device; evidence says whether history is complete. Readers never infer either from errorCode text."
+        },
+        "connectionGeneration": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Carrier connection generation this Session currently serves. Absent means the frozen scope generation. Advanced only by network.testSession.rebind for the same deviceIdentity and bootIdentity; it is a fact, never scope, so the scope hash and grant are unchanged by a carrier switch."
+        },
+        "rebindState": {
+          "type": "string",
+          "enum": [
+            "verifying"
+          ],
+          "description": "verifying: the new carrier generation is recorded but the route and real traffic are not yet re-verified; the lifecycle stays rebinding and admits no input."
+        },
+        "rebindErrorCode": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact code of the last failed rebind of a verifying Session (manual or automatic). Cleared when a new rebind begins or the rebind finishes; the lifecycle stays rebinding and admits no input while it is set."
+        },
         "carrierId": {
           "type": "string",
           "minLength": 1
@@ -21752,6 +21816,14 @@
           "minLength": 1,
           "maxLength": 200,
           "description": "Identity of the owned route attachment journal; presence alone does not prove attachment, captured requests, App identity or TLS trust."
+        },
+        "hostRouteTransport": {
+          "type": "string",
+          "enum": [
+            "http",
+            "https"
+          ],
+          "description": "Transport of the selected device-side origin, frozen with its owned host route. HTTPS requires device trust even though interception happens on the host."
         },
         "trafficVerified": {
           "type": "boolean",
@@ -25621,6 +25693,36 @@
         },
         "mock": {
           "$ref": "#/$defs/NetworkTestCapabilityState"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "preparing",
+            "authorization_required",
+            "ca_required",
+            "ready",
+            "borrowed",
+            "carrier_lost",
+            "rebinding",
+            "cut_pending",
+            "closed"
+          ],
+          "description": "Single lifecycle state computed from the persisted Session, its owner and the current device facts. Only ready and borrowed admit device input. ca_required: trust in the current Vilox CA has not been confirmed on the device. carrier_lost: the frozen carrier/connection generation is gone and the same device identity has not reappeared. rebinding: the same deviceIdentity and bootIdentity reappeared on a new carrier/endpoint; scope and grant are unchanged. cut_pending: boot changed, scope would widen or the Session is closing; only the Cut decides when it closes."
+        },
+        "ca": {
+          "$ref": "#/$defs/NetworkTestCapabilityState",
+          "description": "Trust readiness for the single Engine-held Vilox CA. not_ready codes: CA_TRUST_UNVERIFIED and CA_FINGERPRINT_MISMATCH. A trust observation and the target App's HTTPS acceptance are independent facts."
+        },
+        "wireless": {
+          "$ref": "#/$defs/NetworkTestCapabilityState",
+          "description": "The current carrier of the same device identity. not_required for USB/local carriers."
+        },
+        "authorization": {
+          "$ref": "#/$defs/NetworkTestSessionAuthorization",
+          "description": "Present exactly when state is authorization_required and a current reviewable iOS configuration plan exists. The caller approves these exact hashes through network.authorize."
+        },
+        "recovery": {
+          "$ref": "#/$defs/NetworkTestSessionRecovery"
         }
       },
       "required": [
@@ -25629,7 +25731,30 @@
         "deviceId",
         "device",
         "network",
-        "mock"
+        "mock",
+        "state",
+        "ca",
+        "wireless",
+        "recovery"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkTestSessionAuthorization": {
+      "type": "object",
+      "description": "Exact human review facts when a NetworkTestSession is authorization_required. Trusted callers approve configurationPlanHash together with scopeHash through the existing network.authorize operation. These values are public hashes only.",
+      "properties": {
+        "scopeHash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "configurationPlanHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "scopeHash",
+        "configurationPlanHash"
       ],
       "additionalProperties": false
     },
@@ -25667,6 +25792,40 @@
         "deviceId",
         "state",
         "closed"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkTestSessionRecovery": {
+      "type": "object",
+      "description": "Cut and Evidence are independent. cut is the only scheduling gate: clear means no prior source can still input, control the App or affect the network; pending means local closure is still running; blocked names the exact device-side effect that cannot be excluded. evidence only qualifies history: gap never fences a device.",
+      "properties": {
+        "cut": {
+          "type": "string",
+          "enum": [
+            "clear",
+            "pending",
+            "blocked"
+          ]
+        },
+        "evidence": {
+          "type": "string",
+          "enum": [
+            "complete",
+            "gap"
+          ]
+        },
+        "cutCode": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidenceCode": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "cut",
+        "evidence"
       ],
       "additionalProperties": false
     },
@@ -32375,7 +32534,7 @@
       "workspace": "required",
       "cli": "net test-sessions",
       "mcp": "vilox_net_capture",
-      "description": "Project this workspace's active NetworkSessions as NetworkTestSession with independent device/network/mock readiness and opaque sessionRef/revision. This includes manual sessions and alive Run-owned sessions while their Session is paused between attempts. definitionHash and appId are optional read-only validation context; for Run-owned Sessions an omitted definitionHash uses that Session's frozen Run owner definition, while manual Sessions remain not_ready. Run admission still resolves its own Session from the frozen network intent.",
+      "description": "Project this workspace's active NetworkSessions as NetworkTestSession with independent device/network/mock readiness and opaque sessionRef/revision. This includes manual sessions and alive Run-owned sessions while their Session is paused between attempts. definitionHash and appId are optional read-only validation context; for Run-owned Sessions an omitted definitionHash uses that Session's frozen Run owner definition, while manual Sessions remain not_ready. Run admission consumes only the explicitly selected networkSessions[deviceId] sessionRef; it never scans for or creates a Session.",
       "mcpPolicy": "view",
       "result": {
         "type": "array",
@@ -32432,7 +32591,39 @@
       "cli": "net test-session start",
       "mcp": "",
       "mcpPolicy": "",
-      "description": "Human-only facade over network.open(automatic) -> network.prepare -> exact scope comparison -> network.authorize -> network.verify for one explicit device, frozen definition and capture scope. authority must be kind definition with the same definitionHash. A failure before authorization closes the Session created by this call. Device-side consent (Android VPN, Harmony permission) is not an error: the Session is returned with network not_ready and stays open. Returns the same projection as network.testSessions; the Mock state is not_required because start pins no Mock.",
+      "description": "Human-only facade over network.open(automatic) -> network.prepare -> exact scope comparison -> network.authorize -> network.verify for one explicit device, frozen definition and capture scope. authority must be kind definition with the same definitionHash. The definition already exists after case.collect; the separate device.route used to make a Lab fixture reachable is not the NetworkTestSession capture route. A failure before authorization closes the Session created by this call. Device-side consent (Android VPN, Harmony permission) is not an error: the Session is returned with network not_ready and stays open. Returns the same projection as network.testSessions; the Mock state is not_required because start pins no Mock. A trusted Lab caller may perform the existing typed network.authorize follow-up with the exact configurationPlanHash for iOS configuration review and then pass the ready sessionRef through run.start.networkSessions[deviceId].",
+      "result": {
+        "$ref": "#/$defs/NetworkTestSession"
+      }
+    },
+    "network.testSession.rebind": {
+      "scope": "network.manual",
+      "mutates": true,
+      "lifetime": "caller",
+      "human": true,
+      "workspace": "required",
+      "params": {
+        "type": "object",
+        "properties": {
+          "sessionRef": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expectedRevision": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "sessionRef",
+          "expectedRevision"
+        ],
+        "additionalProperties": false
+      },
+      "cli": "net test-session rebind",
+      "mcp": "",
+      "mcpPolicy": "",
+      "description": "Rebind one NetworkTestSession whose lifecycle is rebinding (same deviceIdentity and bootIdentity on a new carrier). Accepts an active manual Session, or a borrowed Session paused between attempts under its exact live Run owner (handover, definition grant and networkSessions[deviceId] unchanged). Records the new carrier generation as verifying, closes the route of the lost carrier, prepares the route on the current carrier for the same listener and verifies it: a manual Session through network.verify, a borrowed Session through explicit owner, scope, grant, route, generation and listener checks. Owner, scope and grant never change, so a borrowed Session stays borrowed. No IP or port is supplied by the caller. No attempt is admitted while rebinding; any failure leaves the Session rebinding with the exact code and unknown inputs are never replayed.",
       "result": {
         "$ref": "#/$defs/NetworkTestSession"
       }
@@ -35158,9 +35349,6 @@
             "minimum": 1025,
             "maximum": 65535,
             "description": "Explicit reverse device port. Omit it to allocate an available device port before dispatch. Direct routes do not accept this field."
-          },
-          "upstreamTls": {
-            "$ref": "#/$defs/HostServiceTLS"
           }
         },
         "required": [
@@ -36882,21 +37070,17 @@
         "properties": {
           "deviceId": {
             "type": "string"
-          },
-          "address": {
-            "type": "string"
           }
         },
         "required": [
-          "deviceId",
-          "address"
+          "deviceId"
         ],
         "additionalProperties": false
       },
       "workspace": "required",
       "cli": "devices connection switch-wireless",
       "mcp": "",
-      "description": "Switch an already prepared Android or Harmony native execution session to an explicitly supplied network carrier while preserving its native identity, ownership, closure obligations and unknown-input fence. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.",
+      "description": "Switch an already prepared Android or Harmony native execution session to the network carrier the Engine currently discovers for the same hardware identity, preserving its native identity, ownership, closure obligations and unknown-input fence. The caller never supplies an IP or port; zero or several discovered carriers return WIRELESS_CARRIER_NOT_DISCOVERED or WIRELESS_CARRIER_AMBIGUOUS. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.",
       "mcpPolicy": "",
       "result": {
         "$ref": "#/$defs/Device"

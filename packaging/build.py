@@ -247,6 +247,11 @@ def build_candidate(plugin, output=None, sign_identity=None, unsigned=False, *, 
             raise RuntimeError('Selected plugin runtime changed during Studio compilation')
         phase = 'embed single capture host'
         host_entitlements = embed_capture_host(built_app, material, sign_identity, ios_capture_host_profile)
+        if not sign_identity and signature(built_app, verify=False).get('signature') == 'ad-hoc':
+            # Tauri may leave an outer ad-hoc seal before runtime resources are
+            # embedded. An unsigned candidate must become genuinely unsigned;
+            # otherwise the stale resource seal is not a valid signature.
+            subprocess.run(['codesign', '--remove-signature', str(built_app)], check=True)
         phase = 'verify built Studio application'
         cli = verify_built_application(built_app, material)
         if file_inventory(built_app / 'Contents/Resources/compliance') != compliance_files:
