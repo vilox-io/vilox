@@ -31,6 +31,13 @@ func (n *Netplane) AttemptCaptureRequired(ctx context.Context, workspace, bindin
 	if isHostRouteCapture(sourceSession) {
 		return true, errors.New("HOST_ROUTE_ATTEMPT_OWNER_CHANGED")
 	}
+	if isExplicitProxyCapture(sourceSession) {
+		if binding.BindingID != bindingID || binding.OwnerScope != "run" || binding.OwnerID == "" ||
+			binding.AttemptID == "" || binding.DeviceID != sourceSession.DeviceID || binding.EndpointID != "" {
+			return false, errors.New("EXPLICIT_PROXY_ATTEMPT_OWNER_CHANGED")
+		}
+		return false, nil
+	}
 	var endpoint contracts.NetworkAttemptEndpoint
 	if _, err := n.DB.GetInWorkspace(ctx, "network_endpoint", binding.EndpointID, workspace, &endpoint); err != nil {
 		return false, err
@@ -41,9 +48,6 @@ func (n *Netplane) AttemptCaptureRequired(ctx context.Context, workspace, bindin
 	}
 	if binding.BindingID != bindingID || binding.OwnerScope != "run" || binding.OwnerID == "" || binding.AttemptID == "" || endpoint.EndpointID != binding.EndpointID || endpoint.WorkspaceID != workspace || endpoint.BindingID != bindingID || endpoint.RunID != binding.OwnerID || endpoint.AttemptID != binding.AttemptID || endpoint.SessionID != binding.SessionID || endpoint.DeviceID != binding.DeviceID || route.EndpointID != endpoint.EndpointID || route.RunID != endpoint.RunID || route.AttemptID != endpoint.AttemptID || route.SessionID != endpoint.SessionID || route.DeviceID != endpoint.DeviceID || route.WorkspaceID != workspace {
 		return false, errors.New("ANDROID_CAPTURE_ATTEMPT_OWNER_CHANGED")
-	}
-	if isExplicitProxyCapture(sourceSession) {
-		return false, nil
 	}
 	if isHostCapture(sourceSession) {
 		return true, nil
