@@ -921,7 +921,6 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	ctx, sourceReads := store.WithNetworkBindingSourceReadReuse(ctx, workspace,
 		func(size int) bool { return n.captureMemory.acquire(workspace, size) },
 		func(size int) { n.captureMemory.release(workspace, size) })
-	// These first defers run after all later lease/evidence/cleanup releases.
 	defer sourceReads.Close()
 	holdCtx, stopHold := context.WithTimeout(ctx, recordingHostCheckpointDuration)
 	defer stopHold()
@@ -987,6 +986,9 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	// never the decoded journal pages. Free that phase's scratch before output
 	// allocation. The full release proof reads its original pages after resume.
 	pages.releasePages()
+	// The row cache is scratch for assembling the domain inventory. The
+	// remaining live-owner checks still read and validate their current rows.
+	sourceReads.Close()
 	timing.setPhase("prefix_publication")
 	prefix.Phase, prefix.RecordingID = phase, recording.RecordingID
 	item, releasePrefix, err := n.publishRecordingHostPrefix(holdCtx, workspace, prefix)
@@ -1078,7 +1080,11 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 // Marshal one domain at a time in both passes so encoder scratch stays bounded.
 func (n *Netplane) publishRecordingHostPrefix(ctx context.Context, workspace string, prefix recordingHostPrefix) (contracts.EvidenceItem, func(), error) {
 	var item contracts.EvidenceItem
-	budget := errors.New("NETWORK_RECORDING_PREFIX_MEMORY_BUDGET")
+	budget := func(stage string, required int) error {
+		slog.Info("Host recording prefix allocation refused", "checkpointId", prefix.Producer.CheckpointID,
+			"stage", stage, "requiredBytes", required, "availableBytes", n.captureMemory.available(workspace))
+		return errors.New("NETWORK_RECORDING_PREFIX_MEMORY_BUDGET")
+	}
 	marshal := func(value any, emit func([]byte) error, header bool) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -1090,7 +1096,7 @@ func (n *Netplane) publishRecordingHostPrefix(ctx context.Context, workspace str
 		// Marshal retains encoder scratch and returns an independent copy.
 		scratch := int(bound) * 3
 		if !n.captureMemory.acquire(workspace, scratch) {
-			return budget
+			return budget("marshal_scratch", scratch)
 		}
 		defer n.captureMemory.release(workspace, scratch)
 		encoded, err := json.Marshal(value)
@@ -1098,7 +1104,7 @@ func (n *Netplane) publishRecordingHostPrefix(ctx context.Context, workspace str
 			return err
 		}
 		if int64(len(encoded)) > bound {
-			return budget
+			return budget("marshal_bound", len(encoded))
 		}
 		if header {
 			encoded = encoded[:len(encoded)-1]
@@ -1127,7 +1133,7 @@ func (n *Netplane) publishRecordingHostPrefix(ctx context.Context, workspace str
 	size := 0
 	if err := write(func(part []byte) error {
 		if len(part) > n.captureMemory.workspaceLimit-size {
-			return budget
+			return budget("encoded_limit", size+len(part))
 		}
 		size += len(part)
 		return nil
@@ -1135,7 +1141,7 @@ func (n *Netplane) publishRecordingHostPrefix(ctx context.Context, workspace str
 		return item, nil, err
 	}
 	if !n.captureMemory.acquire(workspace, size) {
-		return item, nil, budget
+		return item, nil, budget("encoded_prefix", size)
 	}
 	defer n.captureMemory.release(workspace, size)
 	raw := make([]byte, 0, size)
