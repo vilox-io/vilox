@@ -137,7 +137,16 @@ final class AgentControlMailbox {
       try finish(request, locator: locator, source: source, result: ["networkInterfaces": NativeNetworkFacts.interfaces()]); return
     }
     if request.method == "close" {
-      let frontier = try CaptureJournal().controlClosureFrontier()
+      let frontier: [[String: String]]
+      do {
+        frontier = try CaptureJournal().controlClosureFrontier()
+      } catch {
+        // This check precedes revocation and starts no foreground work.
+        // Publish the failed request before admitting any subsequent cleanup.
+        try fail(request, locator: locator, source: source, error: error)
+        active = nil
+        return
+      }
       let terminal = try responseValue(request, source: source, state: "completed", quiescent: true, result: ["frontier": frontier])
       let closedOwner = Owner(bootstrap: request.bootstrap, hash: request.bootstrapSHA256, closed: true, terminalResponse: terminal)
       try save("owner-" + request.bootstrapSHA256 + "-closed.json", closedOwner)

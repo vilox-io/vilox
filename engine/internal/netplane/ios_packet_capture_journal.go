@@ -282,31 +282,6 @@ func iosPacketPreflightNotAdmitted(r iosPacketCaptureRecord) bool {
 		r.LastKind == "" && !r.Pending && r.StopRequestID == "" && r.CarrierID == ""
 }
 
-func (s *IOSPacketCaptureService) checkPreflightConfigurationNotAdmitted(ctx context.Context, r iosPacketCaptureRecord) error {
-	if !iosPacketPreflightNotAdmitted(r) {
-		return errors.New("IOS_PACKET_CAPTURE_PREFLIGHT_ADMISSION_CHANGED")
-	}
-	// Their only creation joins RootAdmitted in the native Prepare capture CAS.
-	// retireCaptureSlot guards that capture revision and the device owner: an
-	// earlier admission invalidates retirement; earlier retirement invalidates
-	// admission's owner guard. Another capture cannot admit before owner release.
-	// Store read-only revision guards require existing rows, not revision zero.
-	for _, key := range []struct{ kind, id string }{
-		{"ios_packet_configuration_lease", r.Plan.Owner.NetworkSessionID},
-		{"closure", r.Plan.Owner.NetworkSessionID + ":ios-packet-configuration"},
-	} {
-		var value json.RawMessage
-		_, err := s.n.DB.GetInWorkspace(ctx, key.kind, key.id, r.WorkspaceID, &value)
-		if !errors.Is(err, store.ErrNotFound) {
-			if err != nil {
-				return err
-			}
-			return errors.New("IOS_PACKET_CAPTURE_PREFLIGHT_CONFIGURATION_ADMITTED")
-		}
-	}
-	return nil
-}
-
 func (s *IOSPacketCaptureService) controlSourceClosed(ctx context.Context, r iosPacketCaptureRecord) ([]store.Doc, []string, bool, error) {
 	var prep contracts.PreparationRecord
 	revision, err := s.n.DB.GetInWorkspace(ctx, "preparation", r.Plan.Owner.PreparationID, r.WorkspaceID, &prep)
@@ -381,12 +356,8 @@ func (s *IOSPacketCaptureService) retireCaptureSlot(ctx context.Context, r iosPa
 	docs := []store.Doc{}
 	basis := "native-capture-retired"
 	if iosPacketPreflightNotAdmitted(r) {
-		configurationDocs, configurationProofs, err := s.preflightConfigurationRetirementDocs(persist, r)
-		if err != nil {
-			return err
-		}
-		docs = append(docs, configurationDocs...)
-		proofs = append(proofs, configurationProofs...)
+		// A capture that never admitted Prepare owns no configuration effect.
+		// Only the NetworkSession can return an independently owned lease.
 		sourceGuards, sourceProofs, sourceClosed, err := s.controlSourceClosed(persist, r)
 		if err != nil {
 			return err
@@ -442,59 +413,6 @@ func (s *IOSPacketCaptureService) retireCaptureSlot(ctx context.Context, r iosPa
 		docs = append(docs, rootDocs...)
 	}
 	return s.n.DB.Batch(persist, docs, "network.ios_packet_capture_retired", r.BindingID, data)
-}
-
-// A preflight can durably create the configuration lease and then be
-// interrupted before the native plan is published. The lease is still a real
-// effect. Retire it only when the same device observation proves the VPN is
-// inactive and the persistent profile is either still present or absent. The
-// profile is intentionally retained; this closes the per-session effect.
-func (s *IOSPacketCaptureService) preflightConfigurationRetirementDocs(ctx context.Context, r iosPacketCaptureRecord) ([]store.Doc, []string, error) {
-	lease, leaseRevision, err := s.leaseRecord(ctx, r.WorkspaceID, r.Plan.Owner.NetworkSessionID)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, nil, nil
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	// This lease belongs to the whole NetworkSession. A later capture that
-	// fails before publishing a plan must not close a lease already used by an
-	// earlier capture, because that lease owns the first configuration baseline.
-	if lease.LastCaptureID != r.Plan.Owner.CaptureID {
-		return nil, nil, nil
-	}
-	resource := iosPacketLeaseResource(lease)
-	resourceRevision, err := s.n.DB.GetInWorkspace(ctx, "closure", resource.ResourceID, r.WorkspaceID, &resource)
-	if err != nil {
-		return nil, nil, err
-	}
-	if lease.Closed {
-		if lease.ProofRef == "" || resource.Status != "closed" || resource.ProofRef != lease.ProofRef {
-			return nil, nil, errors.New("IOS_PACKET_PREFLIGHT_CONFIGURATION_EVIDENCE_UNCONFIRMED")
-		}
-		return nil, []string{lease.ProofRef}, nil
-	}
-	facts := r.ObservationResult.IosPacketTunnel
-	if r.ObservationRequestID == "" || facts == nil ||
-		(lease.SessionID != r.Plan.Owner.NetworkSessionID || lease.WorkspaceID != r.WorkspaceID ||
-			lease.PrincipalID != r.PrincipalID || lease.Device.DeviceID != r.Device.DeviceID ||
-			lease.Device.PlatformIdentityRef != r.Device.PlatformIdentityRef ||
-			captureHash(lease.SourceIdentity) != captureHash(facts.SourceIdentity)) ||
-		facts.SystemVPNStatus != "disconnected" && facts.SystemVPNStatus != "invalid" ||
-		facts.ConfigurationPresence != "present" && facts.ConfigurationPresence != "absent" ||
-		facts.OSStatusObservedAt == "" || facts.ConfigurationObservedAt == "" ||
-		facts.ConfigurationBaselineHash != lease.BaselineHash ||
-		facts.PersistentConfigurationHash != lease.PersistentConfigurationHash ||
-		lease.BaselineHash != iosAbsentConfigurationHash && lease.BaselineHash != lease.PersistentConfigurationHash {
-		return nil, nil, errors.New("IOS_PACKET_PREFLIGHT_CONFIGURATION_CUT_UNCONFIRMED")
-	}
-	lease.Closed = true
-	lease.ProofRef = "ios-packet-preflight-configuration-inactive:" + r.Plan.Owner.NetworkSessionID + ":" + captureHash([]any{r.ObservationRequestID, facts})
-	resource.Status, resource.ProofRef = "closed", lease.ProofRef
-	return []store.Doc{
-		{Kind: "ios_packet_configuration_lease", ID: lease.SessionID, Workspace: lease.WorkspaceID, Expected: &leaseRevision, Value: lease},
-		{Kind: "closure", ID: resource.ResourceID, Workspace: lease.WorkspaceID, Expected: &resourceRevision, Value: resource},
-	}, []string{lease.ProofRef}, nil
 }
 
 func (s *IOSPacketCaptureService) closeRetiredCaptureRoute(ctx context.Context, r iosPacketCaptureRecord) error {

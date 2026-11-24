@@ -3164,7 +3164,7 @@
     "state": "current_build_three_simulators_lab66_pass_physical_and_business_acceptance_open",
     "finalGoalCloseout": {
       "boundary": "三台模拟器沿用 ee450aabc5814adfb78dcbfcd63ca42c 已封存的同版 Lab 66/66，各 242 项断言。鸿蒙 Lab 网络覆盖采用 HTTPS 反向路由。剩余模拟器范围是天马实际 Mock、老搜索 58/89/96 和五项 CMP。真机能验则验，逐项留证记录跳过原因。业务失败和未决按原结果记录。",
-      "installedBuildId": "52d9e7e556fe4df18899f9b1a89edad2",
+      "installedBuildId": "8b6830cd06e041649a0f9183bbb2d360",
       "simulatorCases": "天马 GET app.bilibili.com/x/v2/feed/index；老搜索 58、89、96；CMP 96 布局、96 一行/两行标题、147 价格与券条、58 长按钮、108 长广告标省略。",
       "finishCriteria": "逐台完成模拟器代表业务，记录 DD 原值和本地覆盖，确认实际搜索路由，完成后读回原值。对可用真机分别核实 Lab、真实抓包与 Mock、适用的无线执行。系统安装保护、授权、离线或已有未决操作挡住某项时，记录现场结果并继续其他目标。关闭本轮可结算的活动会话、隧道、路由和端口，保留 Vilox CA、配对、配置与历史未决记录。按设备登记已通过、失败、未决和明确跳过项。通过相关构建、合同和台账检查，完成本地提交。",
       "targets": [
@@ -3230,7 +3230,7 @@
         },
         {
           "device": "Harmony 模拟器",
-          "observed": "既有 Lab 66 覆盖专用 HTTPS 反向路由。五项 CMP 已收集。两次系统授权诊断都报告找不到 VPN 授权组件，三组业务未派发。B 站一次启动触发其原生 provider 未初始化崩溃，独立启动后成功进入应用。搜索 DD 已恢复为无本地覆盖，有效值 false。 R91 识别 DevEco 的 -imageRoot 选项后，API 22 真正通过 Vilox 连接且 Agent 准备完成。发起 B 站 App 范围 VPN 授权，系统尝试启动 com.huawei.hmos.vpndialog/VpnServiceExtAbility，包管理器报告不存在。测试未派发，原网络会话已结束且抓包关闭。 R100 已将显式代理证书材料与当前准备及路由绑定。API 22 VM 已安装用户的 B 站调试包，VirtWifi 无代理。控制会话到达 ca_required，读回当前 Vilox CA 的系统查询结果为 unknown，并已正式结束、抓包关闭。 当前包用原有用例成功收集天马 1、老搜索 3、CMP 5，证书面板再次读回，观察占用已释放。 R101 重新接通当前 VM，冻结天马原用例后建立显式代理会话，实际返回 ca_required / CA_TRUST_UNVERIFIED，随后会话结束且抓包关闭，未派发业务输入。 R103 从系统证书管理器的用户列表确认原来没有证书。Agent 已写出 Vilox CA.crt，但原导出读回未确认。通过系统的从存储设备安装入口完成导入，系统显示已启用，证书序列号与 Engine CA 一致，正式 network.verify 读回 trustVerified=true。显式代理的 HDC 反向路由已就绪，证据范围为 route-only。填代理地址时触发小艺输入法首次隐私授权，未同意、未保存代理、未派发业务。该会话 ended，路由 closed，工作区原 App 范围已恢复。 R104 重新收集确认天马 1、老搜索 3、CMP 5 与现有用例身份一致。修正 Agent 证书导出按累计偏移读取，不再把重读的首字节当作尾部额外数据，保留精确内容与长度核对。当前 CA 原始 546 字节验证已复现偏移差异，主包及测试 Runner 构建通过。新包未装机，已启用的 CA 环境保留。 修复显式代理进入 Run 换端口及首次请求写入的来源字段冲突后，天马 run_351a0dc59fdcba64912920b18627136d 已封存通过。WLAN 先保存并读回同一会话的代理，冷启动和下拉各记录一次真实 GET app.bilibili.com/x/v2/feed/index，均命中 pegasus_empty_feed、HTTP/2 200。用例资源、网络会话和路由关闭，WLAN 代理读回为无，Vilox CA 保留。 显式代理由 Vilox 分配来宾 127.0.0.1 和端口，测试操作仍需在模拟器 WLAN 设置保存和读回。此结果只验实际抓包和 Mock。老搜索首次 0/3：58、96 在提交控件等待超时，89 在首页等待超时。按实测修正 B 站工作区的鸿蒙原生编辑器和提交选择器后，run_59838a010b0552aae03d35dcf90f9de7 中 58 通过四项检查，实际 SearchAll 以 HTTP/2 200 命中 native_card58_brand。89、96 停在首页等待，均未提交搜索。会话及路由已关闭，WLAN 代理恢复为无。 定向复跑 89/96 先保留暖 App，原生入口及提交已证明，但当前会话未见 SearchAll。保持原代理地址，结束并重启 App，再确认首页就绪后启动 run_e81438471c7ff1213e03ad9e0eb30f76。89/96 均通过，共 8 项断言，原 SearchAll 实际命中各自 Mock，HTTP/2 200。代理恢复为无、会话结束、路由关闭，Vilox CA 保留。 CMP 受控将 using_cmp_search_module 设为 true 并读回，实际进入 Compose_1；屏幕可见搜索界面，但原生完整树未提供编辑器和提交按钮，五条未派发。结束后查询确认该键无本地覆盖、生效值 false；VirtWifi 代理恢复为无，临时代理会话和路由关闭。保留 Vilox CA。",
+          "observed": "既有 Lab 66 覆盖专用 HTTPS 反向路由。五项 CMP 已收集。两次系统授权诊断都报告找不到 VPN 授权组件，三组业务未派发。B 站一次启动触发其原生 provider 未初始化崩溃，独立启动后成功进入应用。搜索 DD 已恢复为无本地覆盖，有效值 false。 R91 识别 DevEco 的 -imageRoot 选项后，API 22 真正通过 Vilox 连接且 Agent 准备完成。发起 B 站 App 范围 VPN 授权，系统尝试启动 com.huawei.hmos.vpndialog/VpnServiceExtAbility，包管理器报告不存在。测试未派发，原网络会话已结束且抓包关闭。 R100 已将显式代理证书材料与当前准备及路由绑定。API 22 VM 已安装用户的 B 站调试包，VirtWifi 无代理。控制会话到达 ca_required，读回当前 Vilox CA 的系统查询结果为 unknown，并已正式结束、抓包关闭。 当前包用原有用例成功收集天马 1、老搜索 3、CMP 5，证书面板再次读回，观察占用已释放。 R101 重新接通当前 VM，冻结天马原用例后建立显式代理会话，实际返回 ca_required / CA_TRUST_UNVERIFIED，随后会话结束且抓包关闭，未派发业务输入。 R103 从系统证书管理器的用户列表确认原来没有证书。Agent 已写出 Vilox CA.crt，但原导出读回未确认。通过系统的从存储设备安装入口完成导入，系统显示已启用，证书序列号与 Engine CA 一致，正式 network.verify 读回 trustVerified=true。显式代理的 HDC 反向路由已就绪，证据范围为 route-only。填代理地址时触发小艺输入法首次隐私授权，未同意、未保存代理、未派发业务。该会话 ended，路由 closed，工作区原 App 范围已恢复。 R104 重新收集确认天马 1、老搜索 3、CMP 5 与现有用例身份一致。修正 Agent 证书导出按累计偏移读取，不再把重读的首字节当作尾部额外数据，保留精确内容与长度核对。当前 CA 原始 546 字节验证已复现偏移差异，主包及测试 Runner 构建通过。新包未装机，已启用的 CA 环境保留。 修复显式代理进入 Run 换端口及首次请求写入的来源字段冲突后，天马 run_351a0dc59fdcba64912920b18627136d 已封存通过。WLAN 先保存并读回同一会话的代理，冷启动和下拉各记录一次真实 GET app.bilibili.com/x/v2/feed/index，均命中 pegasus_empty_feed、HTTP/2 200。用例资源、网络会话和路由关闭，WLAN 代理读回为无，Vilox CA 保留。 显式代理由 Vilox 分配来宾 127.0.0.1 和端口，测试操作仍需在模拟器 WLAN 设置保存和读回。此结果只验实际抓包和 Mock。老搜索首次 0/3：58、96 在提交控件等待超时，89 在首页等待超时。按实测修正 B 站工作区的鸿蒙原生编辑器和提交选择器后，run_59838a010b0552aae03d35dcf90f9de7 中 58 通过四项检查，实际 SearchAll 以 HTTP/2 200 命中 native_card58_brand。89、96 停在首页等待，均未提交搜索。会话及路由已关闭，WLAN 代理恢复为无。 定向复跑 89/96 先保留暖 App，原生入口及提交已证明，但当前会话未见 SearchAll。保持原代理地址，结束并重启 App，再确认首页就绪后启动 run_e81438471c7ff1213e03ad9e0eb30f76。89/96 均通过，共 8 项断言，原 SearchAll 实际命中各自 Mock，HTTP/2 200。代理恢复为无、会话结束、路由关闭，Vilox CA 保留。 CMP 受控将 using_cmp_search_module 设为 true 并读回，实际进入 Compose_1；屏幕可见搜索界面，但原生完整树未提供编辑器和提交按钮，五条未派发。结束后查询确认该键无本地覆盖、生效值 false；VirtWifi 代理恢复为无，临时代理会话和路由关闭。保留 Vilox CA。 自动分配的 HDC 端口可以写入当前网络代理。取消命令退出 0 后原代理仍在，经系统设置恢复并独立读回「无」。该诊断的会话、抓包和路由均已关，没有派发用例。",
           "remaining": "天马 1/1、老搜索 3/3（临时显式代理）；CMP 0/5，五条未派发。当前镜像 Agent VPN 缺系统授权组件，业务自动捕获接入未验收。Lab 同版 66/66 沿用自动 HDC 反向夹具路由，无手填 IP。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/harmony-vpn-dialog-system-proof.json",
@@ -3288,13 +3288,14 @@
             ".checks/physical-final-20261119/final-closeout-20261122/r105-targeted-closeout/native-89-96-reconnected-app/session-stop.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r105-targeted-closeout/native-89-96-reconnected-app/route-closed.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r105-targeted-closeout/cmp-five/parent-closeout.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r105-targeted-closeout/dd/cmp-entry-search.png"
+            ".checks/physical-final-20261119/final-closeout-20261122/r105-targeted-closeout/dd/cmp-entry-search.png",
+            ".checks/physical-final-20261119/final-closeout-20261122/r106-harmony-managed-proxy/current-acceptance-recovery-proof.json"
           ]
         },
         {
           "device": "iPhone 真机",
-          "observed": "本轮刷新确认无线可发现。旧抓包已关，VPN 配置保留且最后读回为断开，Mac 侧配置租约已关闭；手机 Agent 的原控制关闭回执仍为 unknown，报告原生配置所有权未释放。 R103 的 Apple 平台枚举未发现该设备。 本轮正式刷新记录 USB 已配对且在线，并读到 Agent 和 Runner 安装。旧 Run 已封存为未决，网络会话仍由该 Run 暂停持有；精确检查发现 Mac 租约因预检观察关闭，没有原生恢复请求或回执，旧 Agent 控制关闭仍报配置占用。",
-          "remaining": "跳过新 Lab、VPN/Mock 和无线执行。当前执行器断开且围栏未释放，旧会话和 Agent 回执保留。",
+          "observed": "本轮刷新确认无线可发现。旧抓包已关，VPN 配置保留且最后读回为断开，Mac 侧配置租约已关闭；手机 Agent 的原控制关闭回执仍为 unknown，报告原生配置所有权未释放。 R103 的 Apple 平台枚举未发现该设备。 本轮正式刷新记录 USB 已配对且在线，并读到 Agent 和 Runner 安装。旧 Run 已封存为未决，网络会话仍由该 Run 暂停持有；精确检查发现 Mac 租约因预检观察关闭，没有原生恢复请求或回执，旧 Agent 控制关闭仍报配置占用。 修正会话准入后，正式关闭发出原会话首笔配置恢复，CoreDevice 送达并唤醒均已结算。原代理进程拒绝过关闭，未释放其内存占用槽。设备回读确认精确恢复请求已在收件箱与唤醒文件，尚无 Agent 接单记录；配置租约仍 retained-inactive。已修正 Agent 的关闭预检拒绝路径，在记录拒绝后释放内存占用。 新 Agent 已完成签名并随 Mac 交付安装；iPhone 仍在使用原 Agent 以保留当前请求和签名身份。",
+          "remaining": "原恢复请求已待接单，需在当前 Agent 进程退出后由同一已安装 Agent 读取原收件箱。收到原生恢复回执并验证会话退出后，再验 Lab/HTTPS Mock、HTTP/2 和适用的无线。原 Run 保留未决。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/iphone-wireless-current.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/iphone-original-control-readback.json",
@@ -3309,13 +3310,21 @@
             ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/iphone-availability.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r105-targeted-closeout/physical-closeout-audit.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r105-targeted-closeout/iphone-original-session-current.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r105-targeted-closeout/iphone-original-host-lease-current.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r105-targeted-closeout/iphone-original-host-lease-current.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r107-iphone-session-restore/engine-install.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r107-iphone-session-restore/iphone-original-run-cleanup-request-status.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r107-iphone-session-restore/iphone-original-restore-reconcile.stderr",
+            ".checks/physical-final-20261119/final-closeout-20261122/r107-iphone-session-restore/original-close-original-readback.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r107-iphone-session-restore/pending-inbox-original-readback.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r107-iphone-session-restore/pending-wake-original-readback.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r107-iphone-session-restore/native-lease-original-readback.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r107-iphone-session-restore/r108-engine-install.json"
           ]
         },
         {
           "device": "Harmony 真机",
-          "observed": "R86 已经接回 USB 执行器。HTTPS 直连对照中 UI 和后端都确认 HTTP/2，旧手机 Lab 包拒绝 HTTPS gRPC，报告 2/3，夹具路由及全部尝试资源已关闭。R85 的 HTTPS 资料 Mock 真实后端收到请求、录制零匹配、Mock 失败，原会话已结束。 R100 读取真机已安装的 Lab 1.1.1，不能据版本号确认新包已生效。原安装事务复核返回 APP_ORIGINAL_RESULT_UNCONFIRMED。 本轮刷新证实 USB 在线、Lab 和 Vilox Mobile 可读。原全局安装状态为 unknown，正式原事务对账仍为 APP_ORIGINAL_RESULT_UNCONFIRMED；精确恢复计划仅允许人类交互选择退役原事务。",
-          "remaining": "跳过新包安装及 Lab/抓包/Mock。未发现该真机的无线调试载体，无新无线输入。原安装未重派。",
+          "observed": "R86 已经接回 USB 执行器。HTTPS 直连对照中 UI 和后端都确认 HTTP/2，旧手机 Lab 包拒绝 HTTPS gRPC，报告 2/3，夹具路由及全部尝试资源已关闭。R85 的 HTTPS 资料 Mock 真实后端收到请求、录制零匹配、Mock 失败，原会话已结束。 R100 读取真机已安装的 Lab 1.1.1，不能据版本号确认新包已生效。原安装事务复核返回 APP_ORIGINAL_RESULT_UNCONFIRMED。 本轮刷新证实 USB 在线、Lab 和 Vilox Mobile 可读。原全局安装状态为 unknown，正式原事务对账仍为 APP_ORIGINAL_RESULT_UNCONFIRMED；精确恢复计划仅允许人类交互选择退役原事务。 正式恢复返回 APP_ORIGINAL_RESULT_UNCONFIRMED。原 AppSource 捕获的安装命令完整输出明确记录系统 9568329，verify signature failed；HDC 退出码仍是 0。恢复源未派发新的安装命令，安装事务仍保留。 新版识别签名拒绝后，专用恢复入口只收原事务，独立读回 terminal_error、closure closed、hold released，设备无围栏。原 unknown 作为历史结果保留。",
+          "remaining": "本轮跳过新 Lab、抓包/Mock 和无线。现有 Lab HAP 被系统拒绝，续验需对 dev.vilox.lab 有效的真机签名包；当前未发现可证明的无线载体。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/harmony-physical-current-prepare.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/harmony-profile-sealed-report.json",
@@ -3337,13 +3346,16 @@
             ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/harmony-phone-availability.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r105-targeted-closeout/harmony-original-global-status.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r105-targeted-closeout/harmony-original-global-reconcile.stderr",
-            ".checks/physical-final-20261119/final-closeout-20261122/r105-targeted-closeout/harmony-original-global-recovery-plan.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r105-targeted-closeout/harmony-original-global-recovery-plan.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r106-harmony-managed-proxy/current-acceptance-recovery-proof.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r107-iphone-session-restore/r108-harmony-original-status.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r107-iphone-session-restore/r108-harmony-install-closure-proof.json"
           ]
         },
         {
           "device": "vivo 真机",
-          "observed": "R103 已确认 USB 调试在线。此前派发的准备请求返回 ANDROID_INSTALL_SESSION_COMMIT_UNCONFIRMED，正式关闭读取原 PackageInstaller 会话时未找到最终记录，保留原未决。 本轮指定设备刷新后未确认在线，也没有可用无线候选。原准备仍为 needs_attention；PackageInstaller 原结果继续保留。",
-          "remaining": "跳过新安装、Lab/Mock 和无线执行，原安装未重派。",
+          "observed": "R103 已确认 USB 调试在线。此前派发的准备请求返回 ANDROID_INSTALL_SESSION_COMMIT_UNCONFIRMED，正式关闭读取原 PackageInstaller 会话时未找到最终记录，保留原未决。 本轮指定设备刷新后未确认在线，也没有可用无线候选。原准备仍为 needs_attention；PackageInstaller 原结果继续保留。 设备已重新连上 USB。最新原安装 1462609006 读到系统最终状态 -115，正式准备资源均已关闭，围栏释放。该次 Agent 安装未完成，没有发起另一笔安装。",
+          "remaining": "按本轮验收范围，系统中止 Agent 安装后跳过 vivo Lab/抓包/Mock 和无线。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/devices-current.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r81-device-observation/vivo-original-request-status.json",
@@ -3360,12 +3372,13 @@
             ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/vivo-original-preparation-readback.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r105-targeted-closeout/physical-closeout-audit.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r105-targeted-closeout/android-preparations.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r105-targeted-closeout/android-wireless-current.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r105-targeted-closeout/android-wireless-current.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r106-harmony-managed-proxy/current-acceptance-recovery-proof.json"
           ]
         }
       ],
-      "observedAt": "2026-11-24T03:11:44.29903Z",
-      "runtimeInstallEvidence": ".checks/physical-final-20261119/final-closeout-20261122/r104-harmony-business/flow-source-install.json"
+      "observedAt": "2026-11-24T05:56:00.021296Z",
+      "runtimeInstallEvidence": ".checks/physical-final-20261119/final-closeout-20261122/r107-iphone-session-restore/r108-engine-install.json"
     },
     "studioEngineDelivery": {
       "state": "connected",

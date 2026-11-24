@@ -40,6 +40,10 @@ type iosPacketSourceRetirement struct {
 // Verify the persistent Agent/extension/configuration epoch, not equality of
 // replaceable Runner preparation IDs. This is read-only and never opens input.
 func (s *IOSPacketCaptureService) sourceController(ctx context.Context, r iosPacketCaptureRecord) (contracts.Device, string, []store.Doc, error) {
+	return s.boundSourceController(ctx, r, false)
+}
+
+func (s *IOSPacketCaptureService) boundSourceController(ctx context.Context, r iosPacketCaptureRecord, restoringConfiguration bool) (contracts.Device, string, []store.Doc, error) {
 	var current contracts.Device
 	_, err := s.n.DB.Get(ctx, "device", r.Device.DeviceID, &current)
 	if err != nil {
@@ -58,12 +62,25 @@ func (s *IOSPacketCaptureService) sourceController(ctx context.Context, r iosPac
 	if err != nil {
 		return current, "", nil, err
 	}
-	if carrier.State != "completed" || original.DeviceID != current.DeviceID || carrier.DeviceID != current.DeviceID {
+	// Preparing new work still requires a completed controller. Its own live
+	// admission can finish a configuration return while control is closing.
+	closingForRestore := restoringConfiguration && carrier.State == "closing" &&
+		carrier.PreparationID == original.PreparationID && carrier.Kind == "agent_control" &&
+		providers.Parameter(carrier, "networkSessionId") == r.Plan.Owner.NetworkSessionID &&
+		sameIOSAgentControl(carrier.CandidateDevice, current) &&
+		slices.ContainsFunc(carrier.Resources, func(resource contracts.ResourceClosure) bool {
+			return resource.ResourceID == carrier.PreparationID+":ios_agent_control" && resource.Kind == "ios_agent_control" && resource.Status == "pending"
+		})
+	if (carrier.State != "completed" && !closingForRestore) || original.DeviceID != current.DeviceID || carrier.DeviceID != current.DeviceID {
 		return current, "", nil, errors.New("IOS_PACKET_SOURCE_CONTROLLER_NOT_READY")
 	}
-	configured, configuredGuards, err := s.n.captureNativeSource(ctx, r.WorkspaceID, current)
-	if err != nil {
-		return current, "", nil, err
+	configured := carrier
+	var configuredGuards []store.Doc
+	if !closingForRestore {
+		configured, configuredGuards, err = s.n.captureNativeSource(ctx, r.WorkspaceID, current)
+		if err != nil {
+			return current, "", nil, err
+		}
 	}
 	provider, ok := s.config.Adapter.(providers.NetworkCaptureSourceProvider)
 	if !ok {
