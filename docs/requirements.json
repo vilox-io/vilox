@@ -3307,6 +3307,7 @@
             ".checks/physical-final-20261119/final-closeout-20261122/r113/harmony-goblinx-debug-trigger-intent.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r113/harmony-goblinx-debug-trigger-result.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r113/harmony-debug-1444880-progress.jsonl",
+            ".checks/physical-final-20261119/final-closeout-20261122/r113/harmony-fawkes-1444880-current.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r113/1795511799669549000-build-and-physical-sessions.json"
           ]
         },
@@ -3395,8 +3396,8 @@
         },
         {
           "device": "vivo 真机",
-          "observed": "R103 已确认 USB 调试在线。此前派发的准备请求返回 ANDROID_INSTALL_SESSION_COMMIT_UNCONFIRMED，正式关闭读取原 PackageInstaller 会话时未找到最终记录，保留原未决。 本轮指定设备刷新后未确认在线，也没有可用无线候选。原准备仍为 needs_attention；PackageInstaller 原结果继续保留。 设备已重新连上 USB。最新原安装 1462609006 读到系统最终状态 -115，正式准备资源均已关闭，围栏释放。该次 Agent 安装未完成，没有发起另一笔安装。 按用户要求重新触发。当前 APK 正式安装完成，USB 执行器已连接，Lab 与 Agent 均在应用清单中。定向 HTTPS 资料 Mock 两次均在运行准入前返回 CA_TRUST_UNVERIFIED，零业务输入，两次抓包均已关闭；第二次夹具路由及会话分别读回 closed、ended。已把同一张 Vilox CA 的下载地址在该机 Chrome 打开，下载和系统信任仍待确认。当前未发现 Android 无线候选。",
-          "remaining": "vivo 纳入验收。安装完成；待系统信任当前 Vilox CA 后运行指定 HTTPS Mock，独立验证会话关闭。无线待可用候选。",
+          "observed": "R103 已确认 USB 调试在线。此前派发的准备请求返回 ANDROID_INSTALL_SESSION_COMMIT_UNCONFIRMED，正式关闭读取原 PackageInstaller 会话时未找到最终记录，保留原未决。 本轮指定设备刷新后未确认在线，也没有可用无线候选。原准备仍为 needs_attention；PackageInstaller 原结果继续保留。 设备已重新连上 USB。最新原安装 1462609006 读到系统最终状态 -115，正式准备资源均已关闭，围栏释放。该次 Agent 安装未完成，没有发起另一笔安装。 按用户要求重新触发。当前 APK 正式安装完成，USB 执行器已连接，Lab 与 Agent 均在应用清单中。定向 HTTPS 资料 Mock 两次均在运行准入前返回 CA_TRUST_UNVERIFIED，零业务输入，两次抓包均已关闭；第二次夹具路由及会话分别读回 closed、ended。已把同一张 Vilox CA 的下载地址在该机 Chrome 打开，手机已安装，定向用例准入读回信任通过。首个实际用例沿旧的 HTTP 回环入口，登录未到达夹具。修正 Lab 选路后，Android 真机在 TLS 夹具有效时自动使用 HTTPS 与 ALPN h2。定向复跑实际解密 HTTP/2 POST /api/login，但该连接先到现有 8888 代理，Vilox 转发在上游 TLS 因 x509_unknown_authority 失败，原资料 Mock、零后端请求断言均未执行。独立从 Mac 用同一张 Vilox CA 验证，同源直连通过并协商 h2，经 8888 则证书验证失败。两轮各 31 项资源关闭，抓包已关，网络会话 ended，夹具路由 closed。当前没有可用的 Android 无线候选。",
+          "remaining": "vivo 保留在验收范围。待 vivo 当前网络的 8888 代理关闭后，仅复跑资料 HTTPS Mock；无线待可用候选。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/devices-current.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r81-device-observation/vivo-original-request-status.json",
@@ -3420,7 +3421,12 @@
             ".checks/physical-final-20261119/final-closeout-20261122/r113/vivo-retry-closure.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r113/vivo-ca-setup.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r113/vivo-ca-setup-verification.jsonl",
-            ".checks/physical-final-20261119/final-closeout-20261122/r113/live-wireless-after-vivo-retry.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r113/live-wireless-after-vivo-retry.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r113/vivo-ca-installed-attempts-final-readback.json",
+            ".checks/physical-final-20261119/vivo-ca-installed-direct-https-profile-20261124-report.json",
+            ".checks/physical-final-20261119/vivo-ca-installed-direct-https-profile-20261124-upstream-failure.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r113/vivo-lab-direct-vs-existing-proxy-tls.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r113/wireless-and-iphone-after-vivo-ca.json"
           ]
         }
       ],
