@@ -51,8 +51,10 @@ signature fails startup; the fixture never creates a replacement CA. TLS
 verification is never disabled.
 
 Use an already running Engine and already selected devices. Configure the workspace's
-`backendOrigins` with the actual host and selected LAN origins. Physical iOS
-and HarmonyOS select the live TLS fixture's LAN declaration automatically.
+`backendOrigins` with the actual host and selected LAN origins. Physical iOS,
+Android, and HarmonyOS select the live TLS fixture's LAN declaration automatically.
+The Android Lab API client connects to its prepared fixture without inheriting
+the device's HTTP proxy. The Vilox capture session still sees that traffic.
 Other supported devices can select it with `--lan-origin DEVICE_ID=auto`
 when a direct LAN route is required.
 Automatic LAN selection requires fixture TLS mode and exactly one advertised

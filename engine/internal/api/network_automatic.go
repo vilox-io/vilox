@@ -109,11 +109,8 @@ func (s *Server) openAutomaticNetwork(ctx context.Context, principal authz.Princ
 	if err != nil {
 		return nil, err
 	}
-	listen, source, err := route.listenPair(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
 	var intent netplane.Session
+	var facts []contracts.NativeNetworkInterface
 	if route.AddressPair {
 		// The address pair comes from this Session's own Agent hello, so the
 		// owner is persisted before any device effect.
@@ -124,15 +121,17 @@ func (s *Server) openAutomaticNetwork(ctx context.Context, principal authz.Princ
 		if err != nil {
 			return nil, err
 		}
-		var facts []contracts.NativeNetworkInterface
 		device, facts, err = s.Authority.NetworkInterfaces(ctx, device, workspace, intent.SessionID, principal.ID)
 		if err != nil {
 			return nil, &routePreparationError{sessionID: intent.SessionID, cause: err}
 		}
-		listen, source, err = route.listenPair(ctx, facts)
-		if err != nil {
+	}
+	listen, source, err := route.listenPair(ctx, facts)
+	if err != nil {
+		if intent.SessionID != "" {
 			return nil, &routePreparationError{sessionID: intent.SessionID, cause: err}
 		}
+		return nil, err
 	}
 	var session netplane.Session
 	if intent.SessionID != "" {
