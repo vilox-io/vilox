@@ -25,6 +25,10 @@ const installDowngradeRefusal = "error: failed to install bundle. code:9568263 e
 // https://github.com/openharmony/docs/blob/master/zh-cn/application-dev/tools/bm-tool.md#9568332-签名不一致导致安装失败
 const installSignatureRefusal = "error: failed to install bundle. code:9568332 error: install sign info inconsistent."
 
+// BMS rejects a package whose signature does not identify its bundle.
+// https://github.com/openharmony/docs/blob/master/zh-cn/application-dev/tools/bm-tool.md#9568329-签名信息验证失败
+const installInvalidSignatureRefusal = "error: failed to install bundle. code:9568329 error: verify signature failed."
+
 // BMS rejects an unsigned package before it can affect the installed app.
 // The complete AppMod transcript is still a terminal installation failure,
 // so retaining it as unknown would unnecessarily fence the device.
@@ -101,6 +105,8 @@ func installFailure(stdout, stderr []byte, app, artifact string) *providers.AppT
 		code = "9568263"
 	case installSignatureRefusal:
 		code = "9568332"
+	case installInvalidSignatureRefusal:
+		code = "9568329"
 	case installNoSignatureRefusal:
 		code = "9568320"
 	case installDiskSpaceRefusal:

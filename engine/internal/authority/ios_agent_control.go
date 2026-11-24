@@ -443,6 +443,16 @@ func (a *Authority) IOSAgentControlCall(ctx context.Context, d contracts.Device,
 		}
 		returnApp = w.Apps["ios"]
 	}
+	if method == "configuration-restore" && r.State == "closing" {
+		request, ok := input.(contracts.NativeIOSConfigurationRestoreRequest)
+		if !ok || request.LeaseID != network.SessionID || request.NetworkSessionID != network.SessionID ||
+			request.ControllerPreparationID != r.PreparationID || request.PreparationID != r.PreparationID ||
+			!reflect.DeepEqual(request.SourceIdentity, binding.SourceIdentity) {
+			return errors.New("IOS_PACKET_CONFIGURATION_RESTORE_AUTHORITY_CHANGED")
+		}
+		ctx = context.WithValue(ctx, iosAgentClosingKey{}, r.PreparationID)
+		returnApp = ""
+	}
 	if method == "status" {
 		raw, e := json.Marshal(input)
 		if e != nil {
@@ -542,7 +552,8 @@ func (a *Authority) readAgentPendingVPNConsent(ctx context.Context, d contracts.
 func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.PreparationRecord, bootstrap contracts.IOSAgentControlBootstrap, method string, input any, returnApp string, observePending func(context.Context, contracts.Device) (bool, error)) (result contracts.IOSAgentControlResponse, resultErr error) {
 	var zero contracts.IOSAgentControlResponse
 	closing := method == "close" && ctx.Value(iosAgentClosingKey{}) == r.PreparationID
-	cleanup := method == "source-fence" || closing
+	restoring := method == "configuration-restore" && ctx.Value(iosAgentClosingKey{}) == r.PreparationID
+	cleanup := method == "source-fence" || closing || restoring
 	if cleanup {
 		// Close reaches this point after the original tool sources joined and
 		// the capture and configuration were restored.
@@ -631,7 +642,7 @@ func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.Preparatio
 
 	callSettled, waitingForSystem := false, false
 	defer func() {
-		if closing && callSettled && !temporary && hold.State == "needs_attention" {
+		if (closing || restoring) && callSettled && !temporary && hold.State == "needs_attention" {
 			// The run still owns its retirement. Link the control receipt to
 			// cleanup without making this hold eligible for new inputs.
 			return
@@ -925,6 +936,45 @@ func (a *Authority) closeIOSAgentTool(ctx context.Context, binding appsource.Bin
 		Outcome: "settled_error", ErrorCode: terminal.Code, Proof: terminal.Proof, At: command.FinishedAt})
 }
 
+func (a *Authority) agentControlCloseRequest(ctx context.Context, r contracts.PreparationRecord) (map[string]any, string, error) {
+	prefix := r.PreparationID + ":close:"
+	originalID := "agent_request_" + digest.Hash([]byte(prefix))
+	payload := map[string]any{}
+	var original iosAgentOperation
+	_, err := a.Store.GetInWorkspace(ctx, "ios_agent_control_operation", originalID, r.WorkspaceID, &original)
+	if errors.Is(err, store.ErrNotFound) {
+		return payload, originalID, nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	response := original.Response
+	if response == nil || response.ErrorCode != "IOS_AGENT_CONTROL_CONFIGURATION_STILL_OWNED" {
+		return payload, originalID, nil
+	}
+	// The native close checks this precondition before revoking admission.
+	// Keep that refusal and bind the newly eligible close to the actual return
+	// of the very configuration lease that prevented it.
+	session := providers.Parameter(r, "networkSessionId")
+	var lease struct {
+		Closed           bool                                           `json:"closed"`
+		RestoreRequestID string                                         `json:"restoreRequestId"`
+		RestoreResult    *contracts.NativeIOSConfigurationRestoreResult `json:"restoreResult"`
+	}
+	if _, err := a.Store.GetInWorkspace(ctx, "ios_packet_configuration_lease", session, r.WorkspaceID, &lease); err != nil {
+		return nil, "", err
+	}
+	result := lease.RestoreResult
+	if !lease.Closed || result == nil || !result.ConfigurationRestored || result.Operation.State != "completed" ||
+		lease.RestoreRequestID == "" || result.RequestID != lease.RestoreRequestID ||
+		result.DeviceID != r.DeviceID || result.LeaseID != session || result.NetworkSessionID != session ||
+		!reflect.DeepEqual(result.SourceIdentity, response.SourceIdentity) {
+		return nil, "", errors.New("IOS_AGENT_CONTROL_CONFIGURATION_STILL_OWNED")
+	}
+	payload["requestId"] = result.RequestID
+	return payload, "agent_request_" + digest.Hash([]byte(prefix+result.RequestID)), nil
+}
+
 func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contracts.PreparationRecord) (contracts.PreparationRecord, error) {
 	if r.Kind != "agent_control" {
 		return r, errors.New("IOS_AGENT_CONTROL_PREPARATION_REQUIRED")
@@ -1034,19 +1084,22 @@ func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contr
 
 		controlProof = "ios-agent-control-not-dispatched:" + r.PreparationID + ":" + digest.Hash([]byte(strings.Join(closedTools, "\n")))
 		if !unstarted || bootstrap != nil {
+			payload, operationID, closeErr := a.agentControlCloseRequest(ctx, r)
+			if closeErr != nil {
+				return r, closeErr
+			}
 			if bootstrap != nil {
 				// The original owner is independently confirmed. Close its exact
 				// bootstrap without changing hello or publishing a ready binding.
-				if _, err = a.agentMailboxCall(ctx, r, *bootstrap, "close", map[string]any{}, "", nil); err != nil {
+				if _, err = a.agentMailboxCall(ctx, r, *bootstrap, "close", payload, "", nil); err != nil {
 					return r, err
 				}
 			} else {
 				var closed map[string]any
-				if err = a.IOSAgentControlCall(ctx, d, "close", map[string]any{}, &closed); err != nil {
+				if err = a.IOSAgentControlCall(ctx, d, "close", payload, &closed); err != nil {
 					return r, err
 				}
 			}
-			operationID := "agent_request_" + digest.Hash([]byte(r.PreparationID+":close:"))
 			var operation iosAgentOperation
 			if _, err = a.Store.GetInWorkspace(ctx, "ios_agent_control_operation", operationID, r.WorkspaceID, &operation); err != nil {
 				return r, err
