@@ -193,7 +193,7 @@ func (r *NetworkBindingSourceReadReuse) decode(workspace, id string, raw []byte)
 	if err != nil {
 		return source, err
 	}
-	if r != nil {
+	if r != nil && r.rows != nil {
 		// Retain the raw copy and decoded strings, plus the fixed row/map entry.
 		// A decoded and validated row is still usable when reuse cannot retain it.
 		charge := 2*len(raw) + 512
