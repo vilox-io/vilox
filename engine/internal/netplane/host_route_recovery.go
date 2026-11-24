@@ -73,6 +73,26 @@ func (n *Netplane) resumeRetiredHostRouteRun(ctx context.Context, expected Sessi
 		}
 		docs = append(docs, store.Doc{Kind: "host_route_attempt", ID: r.SourceID, Workspace: w, Expected: &sr, ReadOnly: true}, store.Doc{Kind: "input", ID: input.InputID, Workspace: w, Expected: &ir, ReadOnly: true})
 	}
+	// The retired relay cannot serve a provisional manual binding from an
+	// interrupted restore. Join the actual local producer before checking
+	// the durable binding proofs below.
+	n.mu.Lock()
+	live := n.listeners[expected.SessionID]
+	if live != nil && !sameSessionControl(live.session, expected) {
+		n.mu.Unlock()
+		return expected, errors.New("NETWORK_SESSION_OWNER_CHANGED")
+	}
+	n.mu.Unlock()
+	if live != nil {
+		_, err = n.closeSelectedBindings(ctx, live, expected.Owner.RunID, func(b *runtimeBinding) bool {
+			return b != nil && !b.Info.Ready && b.Info.SessionID == expected.SessionID &&
+				b.Info.DeviceID == expected.DeviceID && b.Info.OwnerScope == "manual" &&
+				b.Info.OwnerID == expected.SessionID
+		})
+		if err != nil {
+			return expected, err
+		}
+	}
 	// The original consumer bindings need their own producer proof. A missing
 	// registry entry or a route-only source receipt cannot substitute for it.
 	pendingBindings, err := n.DB.SessionBindingsForRecovery(ctx, w, expected.SessionID)

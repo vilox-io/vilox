@@ -27,6 +27,9 @@ type Config struct {
 	// RequireTLS rejects a non-TLS accepted socket before reading the token.
 	RequireTLS bool
 	GatewayTCP bool
+	// RunScoped keeps the authenticated packet link open while the owner
+	// admits and retires individual traffic windows.
+	RunScoped bool
 	// PacketMTU is explicit for the iOS plan; zero retains legacy MTU.
 	PacketMTU int
 
@@ -76,6 +79,7 @@ type Carrier struct {
 	mu                  sync.Mutex
 	packets             *packetStream
 	tunnel              *vpntunnel.Tunnel
+	windows             *trafficWindows
 	tunnelAttempted     bool
 	constructionRetired bool
 	authenticated       bool
@@ -112,7 +116,10 @@ func Start(ctx context.Context, config Config) (*Carrier, error) {
 	if config.Listener == nil {
 		return nil, errors.New("VPN_CARRIER_LISTENER_REQUIRED")
 	}
-	if config.ProxyDialContext == nil {
+	if config.RunScoped && (!config.GatewayTCP || !config.RequireTLS || config.OnEvent == nil) {
+		return nil, errors.New("VPN_CARRIER_RUN_SCOPE_REQUIRES_AUTHENTICATED_GATEWAY")
+	}
+	if !config.RunScoped && config.ProxyDialContext == nil {
 		return nil, errors.New("VPN_CARRIER_PROXY_DIAL_REQUIRED")
 	}
 	if _, ok := config.Listener.Addr().(*net.TCPAddr); !ok {
@@ -230,23 +237,28 @@ func (c *Carrier) serve() {
 		c.record(errors.New("VPN_CARRIER_AUTHENTICATION_FAILED"))
 		return
 	}
-	dial := (&net.Dialer{}).DialContext // Host sockets are outside the device VPN.
-	c.mu.Lock()
-	c.tunnelAttempted = true
-	c.mu.Unlock()
-	tunnel, err := vpntunnel.New(c.ctx, packets, vpntunnel.Config{MTU: c.config.PacketMTU, GatewayTCP: c.config.GatewayTCP, OpenTCP: vpntunnel.ProxyConnector(c.config.ProxyAddress, c.config.ProxyDialContext), DialContext: dial, DNSAddress: c.config.DNSAddress, VirtualDNSAddresses: vpntunnel.AdvertisedDNSAddresses(), OnEvent: c.config.OnEvent})
-	if err != nil {
-		var failure *vpntunnel.ConstructionError
-		if errors.As(err, &failure) {
-			c.mu.Lock()
-			c.constructionRetired = failure.ProducersRetired
-			c.mu.Unlock()
+	var tunnel *vpntunnel.Tunnel
+	if !c.config.RunScoped {
+		c.mu.Lock()
+		c.tunnelAttempted = true
+		c.mu.Unlock()
+		tunnel, err = vpntunnel.New(c.ctx, packets, c.tunnelConfig(c.config.ProxyAddress, c.config.ProxyDialContext, c.config.OnEvent))
+		if err != nil {
+			var failure *vpntunnel.ConstructionError
+			if errors.As(err, &failure) {
+				c.mu.Lock()
+				c.constructionRetired = failure.ProducersRetired
+				c.mu.Unlock()
+			}
+			c.record(fmt.Errorf("VPN_CARRIER_NETSTACK_START_FAILED: %w", err))
+			return
 		}
-		c.record(fmt.Errorf("VPN_CARRIER_NETSTACK_START_FAILED: %w", err))
-		return
 	}
 	c.mu.Lock()
 	c.tunnel = tunnel
+	if c.config.RunScoped {
+		c.windows = &trafficWindows{packets: packets, retired: make(map[string]error)}
+	}
 	c.mu.Unlock()
 	if c.ctx.Err() != nil {
 		return
@@ -270,6 +282,10 @@ func (c *Carrier) serve() {
 	c.mu.Unlock()
 	packets.activate.Do(func() { close(packets.active) })
 	c.readyOnce.Do(func() { close(c.ready) })
+	if c.config.RunScoped {
+		c.record(c.serveWindows())
+		return
+	}
 	// Packet I/O failure or owner Stop retires the same netstack. The deferred
 	// join records its original result once, after closing the socket.
 	_ = tunnel.Wait(context.Background())
@@ -311,6 +327,9 @@ func (c *Carrier) Snapshot() Facts {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	facts := Facts{Authenticated: c.authenticated, ListenerClosed: c.listenerClosed, SocketAccepted: c.packets != nil, TunnelStarted: c.tunnel != nil}
+	if c.config.RunScoped {
+		facts.TunnelStarted = c.windows != nil && c.authenticated
+	}
 	facts.SocketClosed = c.packets != nil && c.packets.Closed() || c.finished && c.packets == nil
 	// ConstructionError is returned only after the same link/stack have joined.
 	facts.TunnelRetired = c.tunnel != nil && c.tunnel.Retired() || c.constructionRetired || c.finished && !c.tunnelAttempted

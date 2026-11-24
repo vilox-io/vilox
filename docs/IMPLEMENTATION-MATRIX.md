@@ -36,7 +36,7 @@ in_progress
 
 ### 最终验收交接
 
-三台模拟器保留 ee450aabc5814adfb78dcbfcd63ca42c 的同版 Lab 各 66/66、242 项断言。三端天马 GET /x/v2/feed/index Mock 共 3/3、老搜索 58/89/96 共 9/9、保留的 CMP 场景共 15/15。三台真机各两项有线 Lab 专项通过，未发现可用于本轮的真机无线载体，按发现证据跳过。最终核对 Lab 和 B 站工作区的六个目标均无活动网络测试会话。原失败和未决按原报告保留。
+11 月 24 日的 Lab 回归中，Android 和 iOS 模拟器各 66/66。鸿蒙模拟器首轮 30 通过、36 未执行，修复路由恢复后定向 2/2，随后补跑 34/34，按原用例合计 66/66。三台模拟器并行 Mock 各 2/2。vivo 普通 Release 60 通过、6 未决；Release 派生 WebView 验收包补齐 6/6。iPhone 修复后的两条 Mock 共用一条隧道，2/2、12 项断言通过，65 项必需资源关闭，VPN 配置保留。鸿蒙真机 Lab 专项 1 失败、1 未决，真实资料到达后端，未命中 Mock。真机业务方面，vivo 天马 1/1 和老搜索 3/3 通过，老搜索 DD 已按读回恢复。鸿蒙真机天马未命中，三条老搜索已进入原生并提交，全部停在后续页面等待，无 SearchAll 通过证据，所涉会话已关闭。此前三台模拟器的天马 3/3、老搜索 9/9、CMP 15/15 按原构建保留。
 
 天马 GET app.bilibili.com/x/v2/feed/index；老搜索 58、89、96；CMP 96 布局、96 一行/两行标题、147 价格与券条、58 长按钮、108 长广告标省略。
 
@@ -102,9 +102,9 @@ G41当前为定向验收，详见g41CurrentProgress；下表保留此前迁移�
 
 工作流复核记录：[.checks/lab-closeout/ten-card-final-parent-review.json](../.checks/lab-closeout/ten-card-final-parent-review.json)。
 
-这是已安装运行身份；当前 dirty 工作树 HEAD 为 d8923c75569c140e68acf9358049c4ccb2247334，尚未按最终提交重新生成 sourceTreeSha256、构建或安装，不能用该安装收据证明当前源码已验收。
+11 月 24 日签名 Engine 和 CLI 已安装并正式启动，Studio 继续使用已启用的 5000.0.37 捕获扩展。签名构建、活动载荷和设备报告各有独立凭据。最新 UDP 证明修复定向实测结果见本轮验收记录。
 
-当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/physical-final-20261119/r19-product-install.stdout.json](../.checks/physical-final-20261119/r19-product-install.stdout.json)<br>[.checks/physical-final-20261119/r19-product-install.stdout.json](../.checks/physical-final-20261119/r19-product-install.stdout.json)。
+当前 Engine 与 Studio 安装包来源（各自身份见上文）：[.checks/physical-final-20261119/physical-full-20261124/udp-proof-candidate.install.json](../.checks/physical-final-20261119/physical-full-20261124/udp-proof-candidate.install.json)<br>[.checks/physical-final-20261119/physical-full-20261124/udp-proof-candidate.runtime-review.json](../.checks/physical-final-20261119/physical-full-20261124/udp-proof-candidate.runtime-review.json)。
 
 既有固定性能样本和归因仍绑定原构建。当前安装版另做三模拟器 SDK 定点样本，验证样本有效性和输入时间归因；不同 App 包和设备的结果不作速度比例，也不证明整套提速或比 gradation_air 更快。
 
@@ -1658,6 +1658,6 @@ python3 scripts/coverage-matrix.py --check --check-links
 git diff --check
 ~~~
 
-静态任务定义 SHA-256：e5742b087cdaec11679e12a96c0c6f9e5a3245467a360924c4a7a4fea0380b72。
+静态任务定义 SHA-256：e2088876a1e1e6a16dad0f3b456f84ebae61bbc9f9b51411119e44b0e784c070。
 
 本次文档检查不执行产品单测、构建或设备动作。后续实际验收结果逐项写入本表，不再增加另一份交接/最终方案。

@@ -132,6 +132,7 @@ func publicMessage(code string) string {
 	messages["HARMONY_AA_OBSERVER_IDENTITY_REJECTED"] = "手机未能确认旧执行进程的身份，没有发送退出信号。设备暂不接收新输入。"
 	messages["HARMONY_AA_OBSERVER_SIGNAL_REJECTED"] = "手机拒绝了发给旧执行进程的退出信号。设备暂不接收新输入。"
 	messages["CURRENT_PREPARATION_REQUIRED"] = "此设备尚未为当前工作区准备执行器。请先在设备页完成当前工作区的接入准备，再继续。"
+	messages["ANDROID_WEBVIEW_DEBUGGABLE_APP_REQUIRED"] = "当前 Android 包未开启应用调试，无法确认 WebView 调试连接的归属。请安装开启 debuggable 的验收包后重试。"
 	messages["EXECUTOR_REQUIRES_PREPARATION_LIFECYCLE"] = "请通过设备接入准备或断开执行连接；iOS Agent 使用包含 App、VPN 扩展和执行组件的完整安装清单，执行连接由设备准备流程管理。"
 	messages["IOS_PHYSICAL_COREDEVICE_UNAVAILABLE"] = "Apple 已识别这台 iPhone，但当前调试连接不可用。请接回 USB 或恢复 Apple 无线调试，然后核对原操作。"
 	messages["IOS_PHYSICAL_COREDEVICE_NOT_READY"] = "Apple 已识别这台 iPhone，但尚未确认已配对且调试连接就绪。请查看当前设备连接状态。"

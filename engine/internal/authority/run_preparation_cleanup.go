@@ -28,12 +28,11 @@ func (a *Authority) RunDeviceExecutionClosed(ctx context.Context, hold contracts
 	return actual.Status == "closed" && actual.ProofRef != "", nil
 }
 
-// ContinueRunPreparationClose can only finish an already-started retirement of
-// this device lane's original executor. The lane must have a durable execution
-// closure; the run may still be waiting for the same device to continue. A
-// closing preparation proves retirement began even if carrier resolution
-// failed before any resource closed. This never opens a session or changes the
-// original input outcome.
+// ContinueRunPreparationClose retires this device lane's original executor
+// after its execution closure is durable. Android and Harmony continue an
+// existing preparation close. A sealed iOS run can also retire its fenced
+// Runner when the read transport stopped but preparation closure never began.
+// This never opens a session or changes an original input outcome.
 func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, runID string, expected contracts.Hold, observed contracts.Device) error {
 	lane := a.lane(observed.DeviceID)
 	if err := lane.LockContext(ctx); err != nil {
@@ -49,7 +48,8 @@ func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, 
 			return "", false, err
 		}
 		if !sameControlIdentity(current, observed) || !sameNativeBindingIdentity(current, observed) ||
-			current.Platform != "android" && current.Platform != "harmony" || !current.Fenced || current.BootIdentity == "" || current.BootIdentity != observed.BootIdentity || current.ConnectionGeneration != observed.ConnectionGeneration ||
+			current.Platform != "android" && current.Platform != "harmony" && current.Platform != "ios" ||
+			!current.Fenced || current.BootIdentity == "" || current.BootIdentity != observed.BootIdentity || current.ConnectionGeneration != observed.ConnectionGeneration ||
 			expected.OwnerKind != "run" || expected.OwnerID != runID || expected.WorkspaceID != workspace ||
 			hold.HoldID != expected.HoldID || hold.OwnerKind != expected.OwnerKind || hold.OwnerID != expected.OwnerID || hold.DeviceID != expected.DeviceID ||
 			hold.Epoch != expected.Epoch || hold.PrincipalID != expected.PrincipalID || hold.SessionID != expected.SessionID ||
@@ -71,7 +71,8 @@ func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, 
 			// continuation of this same-boot preparation close.
 			return preparation.PreparationID, false, nil
 		}
-		if preparation.State != "closing" && preparation.State != "needs_attention" {
+		ios := current.Platform == "ios"
+		if preparation.State != "closing" && preparation.State != "needs_attention" && !(ios && preparation.State == "completed") {
 			return preparation.PreparationID, false, nil
 		}
 		if preparation.WorkspaceID != workspace {
@@ -100,14 +101,15 @@ func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, 
 		// the launcher. A recorded close failure already proves that retirement
 		// began; requiring the later launcher receipt makes it impossible to
 		// resume. Host-only shutdown without such a receipt is not enough.
-		if preparation.State != "closing" && !(transportClosed && (processCloseUnconfirmed || processClosed && launcherClosed)) {
+		if !ios && preparation.State != "closing" && !(transportClosed && (processCloseUnconfirmed || processClosed && launcherClosed)) {
 			return preparation.PreparationID, false, nil
 		}
 		var run contracts.Run
 		if _, err := a.Store.GetInWorkspace(ctx, "run", runID, workspace, &run); err != nil {
 			return "", false, err
 		}
-		if run.RunID != runID || run.WorkspaceID != workspace || !containsString(run.DeviceIDs, current.DeviceID) {
+		if run.RunID != runID || run.WorkspaceID != workspace || !containsString(run.DeviceIDs, current.DeviceID) ||
+			ios && (run.SealedAt == "" || current.Control.Status == "connected") {
 			return "", false, errors.New("RUN_EXECUTION_NOT_CLOSED")
 		}
 		executionClosed, err := a.RunDeviceExecutionClosed(ctx, hold)
@@ -131,6 +133,12 @@ func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, 
 	}()
 	lane.Unlock()
 	if err != nil || !eligible {
+		return err
+	}
+	if observed.Platform == "ios" {
+		// Join the old Runner and record closure of its current native session
+		// before returning proof to the run finalizer.
+		_, err = a.retireExecutorSource(ctx, workspace, observed)
 		return err
 	}
 	// closePreparation reserves the original lifecycle, rechecks its fenced

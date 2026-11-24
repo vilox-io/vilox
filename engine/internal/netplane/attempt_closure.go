@@ -85,7 +85,12 @@ func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, devic
 	}
 	_, captureErr := n.closeAttemptCapture(ctx, workspace, identity)
 	if captureErr != nil {
-		evidenceErr = errors.Join(evidenceErr, captureErr)
+		var unconfirmed *attemptCaptureClosureUnconfirmed
+		if errors.As(captureErr, &unconfirmed) {
+			closureErr = errors.Join(closureErr, captureErr)
+		} else {
+			evidenceErr = errors.Join(evidenceErr, captureErr)
+		}
 	}
 	if err := e.net.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 		closureErr = errors.Join(closureErr, err)

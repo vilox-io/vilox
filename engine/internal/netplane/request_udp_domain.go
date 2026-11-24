@@ -3,6 +3,7 @@ package netplane
 import (
 	"encoding/binary"
 	"hash/crc32"
+	"io"
 	"net/netip"
 
 	"dev.vilox/engine/internal/vpntunnel"
@@ -135,10 +136,9 @@ func nativePacketOutsideWindow(event vpntunnel.Event, sequence, after, through i
 	return completeUDPPacket(event.Packet.Payload) != nil || completeMLDv2Report(event.Packet.Payload)
 }
 
-// The remote zero-payload read notification is a transport outcome, not missing
-// original client bytes: this exact producer journals each packet before stack
-// delivery. Packet gaps and journal/IO loss are adjudicated independently.
-// This does not prove queue emptiness, UDP delivery or transport completeness.
+// The relay's zero-byte read notification adds no original request bytes.
+// The packet producer journals those independently before stack delivery,
+// including packets left queued when one copy closes its peer.
 func nativeUDPRelayControlOutsideRequestDomain(event vpntunnel.Event) bool {
 	if !event.RetainableUDPRelay() || event.Packet != nil || event.Relay != nil || event.TCPInspection != nil ||
 		event.ActualDestination != "" || event.PacketSource != "" || event.DNSExchange != nil || event.DNSRead != nil {
@@ -152,9 +152,17 @@ func nativeUDPRelayControlOutsideRequestDomain(event vpntunnel.Event) bool {
 		return false
 	}
 	f := event.UDPRelay
-	return f.Direction == "upstream_to_device" && f.ReadSource == "protected_udp_socket" &&
-		f.LastReadBytes == 0 && !f.LastWriteAttempted && f.LastWrittenBytes == 0 &&
-		f.UnforwardedBytes == 0 && f.ReadBytes == f.WrittenBytes
+	if f.LastReadBytes != 0 || f.LastWriteAttempted || f.LastWrittenBytes != 0 ||
+		f.UnforwardedBytes != 0 || f.ReadBytes != f.WrittenBytes {
+		return false
+	}
+	if f.Direction == "upstream_to_device" && f.ReadSource == "protected_udp_socket" {
+		return true
+	}
+	return f.Direction == "device_to_upstream" && f.ReadSource == "gonet_udp_adapter" &&
+		f.LastReadResult == "eof" && event.Error == io.EOF.Error() && f.LastReadError == event.Error &&
+		f.Close.FirstSuccessfulAttempt != 0 && f.Close.FirstSuccessfulReason == "relay_peer_finished" &&
+		f.ReadDatagrams == f.WrittenDatagrams
 }
 
 // RFC 9777: recognize a complete MLDv2 report with the base Router Alert

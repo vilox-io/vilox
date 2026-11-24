@@ -453,13 +453,20 @@ func (s *IOSPacketCaptureService) SyncAttempt(ctx context.Context, workspace, bi
 	if _, err := s.n.DB.GetInWorkspace(ctx, "binding", bindingID, workspace, &b); err != nil {
 		return err
 	}
-	r, err := s.attemptRecord(ctx, workspace, bindingID, b.AttemptID)
+	window, _, err := s.n.iosPacketWindow(ctx, b)
 	if err != nil {
 		return err
 	}
-	r, _, err = s.record(ctx, workspace, r.Plan.Owner.CaptureID)
+	if window.State != "open" {
+		return errors.New("IOS_PACKET_CAPTURE_WINDOW_NOT_OPEN")
+	}
+	r, _, err := s.record(ctx, workspace, window.CaptureID)
 	if err != nil {
 		return err
+	}
+	if !r.runScoped() || r.RunID != window.RunID || r.CarrierID != window.CarrierID ||
+		r.Plan.Owner.NetworkSessionID != window.SessionID || r.Device.DeviceID != window.DeviceID {
+		return errors.New("IOS_PACKET_CAPTURE_WINDOW_OWNER_CHANGED")
 	}
 	r, err = s.status(ctx, r)
 	if err != nil {

@@ -1,5 +1,5 @@
 {
-  "planSha256": "5569a1b9ff7269575de6d0771338cd719ee001e0ecf87c4153efa29e7b888da0",
+  "planSha256": "ba16840ebf7ab51c02da747cadd40d89b30b17612b8492c85982db893870b306",
   "deliveryRevision": "2026-11-01-consolidated-v3",
   "areas": {
     "M0": {
@@ -3164,9 +3164,47 @@
   },
   "currentAcceptance": {
     "state": "current_build_three_simulators_lab66_pass_physical_and_business_acceptance_open",
+    "nov24SimulatorsAndPhysicalLab": {
+      "buildId": "3759ed488a824fbe9e667ae93baa9d58",
+      "review": ".checks/physical-final-20261119/physical-full-20261124/route-close-candidate.acceptance.json",
+      "androidFull": ".checks/physical-final-20261119/physical-full-20261124/sim-android-lab66-parallel-sealed-report.json",
+      "iosSimulatorFull": ".checks/physical-final-20261119/physical-full-20261124/sim-ios-lab66-parallel-sealed-report.json",
+      "harmonyOriginal": ".checks/physical-final-20261119/physical-full-20261124/sim-harmony-lab66-parallel-sealed-report.json",
+      "harmonyOriginalClose": ".checks/physical-final-20261119/physical-full-20261124/route-close-candidate.harmony-original-close.json",
+      "harmonyRemaining34": ".checks/physical-final-20261119/physical-full-20261124/route-close-candidate.harmony.remaining34-report.json",
+      "releaseWebview": ".checks/physical-final-20261119/physical-full-20261124/route-close-candidate.vivo.targeted-report.json",
+      "iphoneRunScopedTunnel": ".checks/physical-final-20261119/physical-full-20261124/route-close-candidate.iphone.targeted-report.json",
+      "harmonyPhysical": ".checks/physical-final-20261119/physical-full-20261124/route-close-candidate.harmony-phone.targeted-report.json",
+      "iphoneProofBuildId": "d944b04f352243acbccb550b6af2c6c3",
+      "iphoneProofReview": ".checks/physical-final-20261119/physical-full-20261124/iphone-proof-candidate.targeted-review.json",
+      "vivoPhysicalFeed": ".checks/physical-final-20261119/physical-full-20261124/iphone-proof-candidate.android.physical-feed-eligible/sealed-report.json",
+      "vivoPhysicalNativeSearch": ".checks/physical-final-20261119/physical-full-20261124/iphone-proof-candidate.android.physical-native-search/sealed-report.json",
+      "harmonyPhysicalFeed": ".checks/physical-final-20261119/physical-full-20261124/iphone-proof-candidate.harmony.physical-feed-eligible/sealed-report.json",
+      "harmonyPhysicalNativeSearch": ".checks/physical-final-20261119/physical-full-20261124/iphone-proof-candidate.harmony.physical-native-search/sealed-report.json",
+      "vivoNativeDDRestore": ".checks/physical-final-20261119/physical-full-20261124/physical-search-dd/android-dd-restore/readback.json",
+      "latestTargeted": {
+        "buildId": "f02af731bc714d5e84401f83e7dcadab",
+        "iphoneNative96": ".checks/physical-final-20261119/physical-full-20261124/udp-proof-candidate.ios.native-targeted/sealed-report.json",
+        "iphoneNative96DDRestore": ".checks/physical-final-20261119/physical-full-20261124/udp-proof-candidate.ios.native-targeted-dd/ios-dd-restore/readback.json",
+        "iphoneNative89And58": ".checks/physical-final-20261119/physical-full-20261124/iphone-native-89-58-after-entry-ready/sealed-report.json",
+        "iphoneRunnerRetirementReview": ".checks/physical-final-20261119/physical-full-20261124/runner-retirement-review.json",
+        "iphoneNative89And58FreshRunner": ".checks/physical-final-20261119/physical-full-20261124/iphone-native-89-58-fresh-runner/sealed-report.json",
+        "iphoneNative89And58DDRestore": ".checks/physical-final-20261119/physical-full-20261124/iphone-native-89-58-fresh-runner-dd/ios-dd-restore/readback.json",
+        "vivoCmp147": ".checks/physical-final-20261119/physical-full-20261124/udp-proof-candidate.android.cmp-targeted/sealed-report.json",
+        "vivoCmp147DDRestore": ".checks/physical-final-20261119/physical-full-20261124/udp-proof-candidate.android.cmp-targeted-dd/android-dd-restore/readback.json",
+        "vivoCmp58WindowUndetermined": ".checks/physical-final-20261119/physical-full-20261124/vivo-cmp147-measured-visual-app-scope/sealed-report.json",
+        "vivoCmp58WindowEvidence": ".checks/physical-final-20261119/physical-full-20261124/vivo-cmp147-measured-visual-app-scope/recording-result.json",
+        "vivoCmp58ConnectEOFPass": ".checks/physical-final-20261119/physical-full-20261124/vivo-cmp147-connect-eof-proof/sealed-report.json",
+        "vivoCmp58DDRestore": ".checks/physical-final-20261119/physical-full-20261124/vivo-cmp147-connect-eof-proof-dd/android-dd-restore/readback.json",
+        "iphoneCmpOriginal": ".checks/physical-final-20261119/physical-full-20261124/iphone-cmp-representative-fresh-runner/sealed-report.json",
+        "iphoneCmpOriginalSourceClose": ".checks/physical-final-20261119/physical-full-20261124/iphone-cmp-representative-fresh-runner/original-packet-source-close.error.json",
+        "harmonyPhysicalProfile": ".checks/physical-final-20261119/physical-full-20261124/harmony-physical-fresh-lab-process-report.json",
+        "finding": "iPhone 老搜索 96 通过并恢复 DD。89、58 首轮读取界面超时，原报告保留未决；修复后通过正式入口收掉原 Runner，旧会话结束，VPN 配置保留并恢复 DD。使用新的执行连接复跑 89、58，2/2、8 项业务断言通过，会话结束且 DD 恢复。iPhone CMP 三条未决、两条未开始，等待设备期间已停止并封存。该轮应用原有 CMP 值就是 true、无本地覆盖，未写 DD。vivo CMP 147 原封存 66 项通过、1 项视觉失败，网络证据完整。原图上中列没有足够宽度容纳完整说明和间距，已修订测量规则。两轮目录名含 147 的报告实际选中 58 长按钮，按冻结定义记为 58：第一轮捕获 SearchAll 但 TLS EOF 仍使录制未决，第二轮 21/21、9 项资源关闭。147 复跑使用原报告中的准确用例标识、标题及 67 项断言。鸿蒙真机失败轮已下发夹具主机路由，目标地址没有对应的捕获传输事件，夹具实际收到资料请求。"
+      }
+    },
     "finalGoalCloseout": {
-      "boundary": "三台模拟器保留 ee450aabc5814adfb78dcbfcd63ca42c 的同版 Lab 各 66/66、242 项断言。三端天马 GET /x/v2/feed/index Mock 共 3/3、老搜索 58/89/96 共 9/9、保留的 CMP 场景共 15/15。三台真机各两项有线 Lab 专项通过，未发现可用于本轮的真机无线载体，按发现证据跳过。最终核对 Lab 和 B 站工作区的六个目标均无活动网络测试会话。原失败和未决按原报告保留。",
-      "installedBuildId": "835a8628ba2d4420b94cb0045a421c90",
+      "boundary": "11 月 24 日的 Lab 回归中，Android 和 iOS 模拟器各 66/66。鸿蒙模拟器首轮 30 通过、36 未执行，修复路由恢复后定向 2/2，随后补跑 34/34，按原用例合计 66/66。三台模拟器并行 Mock 各 2/2。vivo 普通 Release 60 通过、6 未决；Release 派生 WebView 验收包补齐 6/6。iPhone 修复后的两条 Mock 共用一条隧道，2/2、12 项断言通过，65 项必需资源关闭，VPN 配置保留。鸿蒙真机 Lab 专项 1 失败、1 未决，真实资料到达后端，未命中 Mock。真机业务方面，vivo 天马 1/1 和老搜索 3/3 通过，老搜索 DD 已按读回恢复。鸿蒙真机天马未命中，三条老搜索已进入原生并提交，全部停在后续页面等待，无 SearchAll 通过证据，所涉会话已关闭。此前三台模拟器的天马 3/3、老搜索 9/9、CMP 15/15 按原构建保留。",
+      "installedBuildId": "d944b04f352243acbccb550b6af2c6c3",
       "simulatorCases": "天马 GET app.bilibili.com/x/v2/feed/index；老搜索 58、89、96；CMP 96 布局、96 一行/两行标题、147 价格与券条、58 长按钮、108 长广告标省略。",
       "finishCriteria": "逐台完成模拟器代表业务，记录 DD 原值和本地覆盖，确认实际搜索路由，完成后读回原值。对可用真机分别核实 Lab、真实抓包与 Mock、适用的无线执行。系统安装保护、授权、离线或已有未决操作挡住某项时，记录现场结果并继续其他目标。关闭本轮可结算的活动会话、隧道、路由和端口，保留 Vilox CA、配对、配置与历史未决记录。按设备登记已通过、失败、未决和明确跳过项。通过相关构建、合同和台账检查，完成本地提交。",
       "targets": [
@@ -3856,32 +3894,31 @@
     "wholeProductClaimBoundary": "当前产品完成门禁是六目标（三模拟器、vivo、Harmony 真机、iPhone）在最终提交构建的同一候选上完成当前 Lab/Mock、统一 Vilox CA 与 TLS、无线自动发现/配对、持久 VPN 配置、Studio/CLI/MCP/AI Agent UX、失败详情和报告查看。已安装 c84a1a6ebba140e881ba95e1202e988b 与当前 dirty 工作树分列；最新安装本身不等于当前源码已通过。",
     "latestInstalledCandidate": {
       "version": "1.1.1",
-      "buildId": "c84a1a6ebba140e881ba95e1202e988b",
-      "sourceTreeSha256": "e72afca799895c7e4ff427cc496833b78f1827c3e1c53391cf4fc93f793c7ff6",
-      "sourceFiles": 1284,
-      "runtimeId": "runtime_e513deed73e1d1355e57a4bb24b2f543",
+      "buildId": "f02af731bc714d5e84401f83e7dcadab",
+      "sourceTreeSha256": "0f77235bcd525294aa349948683a951bbfc091ae712dfa8ff116196a677255d8",
+      "runtimeId": "runtime_3dd500a9ca89116b95a0998b3404515e",
       "storeId": "store_b530fa308d94b2ea08d714c137c29ffd",
       "stateRoot": "/Users/aeatho/Library/Application Support/dev.vilox.studio",
       "socket": "/tmp/dev.vilox.runtime-503/60b058016dcaffec.sock",
       "operatorSocket": "/tmp/dev.vilox.runtime-503/60b058016dcaffec.sock.operator",
-      "pid": 89617,
-      "startedAt": "2026-11-21T13:38:44.817871Z",
+      "pid": 6451,
+      "startedAt": "2026-11-24T18:05:48.079251Z",
       "protocolVersion": "2.0.0",
-      "schemaHash": "d3ceeca87b5b0d6d2938e7124c7decdb46df7b06b82e2fb98a0e43354442654e",
-      "payloadId": "install_291c12fe1198a1231b867025b36732d5",
+      "schemaHash": "5aeec3f4676900711b57cd1e679a1f4fc4ef603c385d1258623b38dd4e32ffbd",
+      "payloadId": "install_85a8580c5b8d061b02d652b7a588ef86",
       "phase": "ready",
       "webURL": "http://127.0.0.1:54243",
-      "buildReceipt": ".checks/physical-final-20261119/r19-product-install.stdout.json",
-      "runtimeReceipt": ".checks/physical-final-20261119/r19-engine-start.stdout.json",
-      "productInstallReceipt": ".checks/physical-final-20261119/r19-product-install.stdout.json",
+      "buildReceipt": ".checks/physical-final-20261119/physical-full-20261124/udp-proof-candidate.install.json",
+      "runtimeReceipt": ".checks/physical-final-20261119/physical-full-20261124/udp-proof-candidate.start.json",
+      "productInstallReceipt": ".checks/physical-final-20261119/physical-full-20261124/udp-proof-candidate.install.json",
       "studio": {
         "app": "/Applications/Vilox Studio.app",
         "open": true,
-        "pid": 89739,
+        "pid": 75000,
         "startedByInstaller": false,
-        "studioReceipt": ".checks/physical-final-20261119/r19-product-install.stdout.json"
+        "studioReceipt": ".checks/physical-final-20261119/physical-full-20261124/udp-proof-candidate.runtime-review.json"
       },
-      "boundary": "这是已安装运行身份；当前 dirty 工作树 HEAD 为 d8923c75569c140e68acf9358049c4ccb2247334，尚未按最终提交重新生成 sourceTreeSha256、构建或安装，不能用该安装收据证明当前源码已验收。"
+      "boundary": "11 月 24 日签名 Engine 和 CLI 已安装并正式启动，Studio 继续使用已启用的 5000.0.37 捕获扩展。签名构建、活动载荷和设备报告各有独立凭据。最新 UDP 证明修复定向实测结果见本轮验收记录。"
     },
     "runtimeFactsReadFromSavedReceiptsOnly": true,
     "workflowAcceptance": {

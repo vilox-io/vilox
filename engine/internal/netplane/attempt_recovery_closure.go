@@ -225,6 +225,20 @@ func (n *Netplane) recoveredEndpointSourceProofsLocked(ctx context.Context, sess
 		if n.IOSPacketCapture == nil {
 			return nil, "", errors.New("IOS_PACKET_CAPTURE_CLEANUP_REQUIRED")
 		}
+		var window iosPacketWindow
+		windowRev, windowErr := n.DB.GetInWorkspace(ctx, "ios_packet_window", endpoint.AttemptID, workspace, &window)
+		if windowErr == nil {
+			if window.SessionID != endpoint.SessionID || window.DeviceID != endpoint.DeviceID ||
+				window.RunID != endpoint.RunID || window.AttemptID != endpoint.AttemptID ||
+				window.BindingID != endpoint.BindingID || window.EndpointID != endpoint.EndpointID ||
+				window.State != "closed" || window.ProofRef == "" {
+				return nil, "", &recoveredSourceActiveError{code: "IOS_PACKET_CAPTURE_WINDOW_RETIREMENT_UNCONFIRMED"}
+			}
+			return []store.Doc{{Kind: "ios_packet_window", ID: window.AttemptID, Workspace: workspace, Expected: &windowRev, ReadOnly: true}}, window.ProofRef, nil
+		}
+		if !errors.Is(windowErr, store.ErrNotFound) {
+			return nil, "", windowErr
+		}
 		var index struct {
 			CaptureID string `json:"captureId"`
 			BindingID string `json:"bindingId"`

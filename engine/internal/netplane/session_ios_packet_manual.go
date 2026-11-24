@@ -159,7 +159,7 @@ func (n *Netplane) publishIOSPacketRuntimeFacts(ctx context.Context, r iosPacket
 	if s.State == "ended" || s.Capture.Facts.NativeCaptureID != r.Plan.Owner.CaptureID || sessionPrincipal(s) != r.PrincipalID {
 		return nil
 	}
-	if r.AttemptID != "" {
+	if r.RunID != "" {
 		if s.Owner.Kind != "run" || s.Owner.RunID != r.RunID {
 			return nil
 		}
@@ -227,7 +227,7 @@ func (n *Netplane) restoreManualIOSPacketCapture(ctx context.Context, s Session,
 		if !r.Closed || r.ProofRef == "" {
 			return s, errors.New("IOS_PACKET_CAPTURE_CLEANUP_REQUIRED")
 		}
-		r, err = service.prepare(ctx, s, binding, true)
+		r, err = service.prepare(ctx, s, binding, true, false)
 		if err != nil {
 			return s, err
 		}

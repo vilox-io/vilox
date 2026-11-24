@@ -82,7 +82,9 @@ func (n *Netplane) authorizeIOSPacketSessionCapture(ctx context.Context, p authz
 			return s, err
 		}
 	}
-	return n.verifyIOSPacketSessionCapture(ctx, p, s)
+	// Use the common verification path so a completed configuration review
+	// publishes the CA trust observation before projecting Run readiness.
+	return n.VerifyCapture(ctx, p, s.WorkspaceID, contracts.NetworkCaptureSessionParams{SessionID: s.SessionID})
 }
 
 func (n *Netplane) verifyIOSPacketSessionCapture(ctx context.Context, p authz.Principal, s Session) (Session, error) {
@@ -207,12 +209,24 @@ func (n *Netplane) startIOSPacketAttemptCapture(ctx context.Context, s Session, 
 		return errors.New("NETWORK_CAPTURE_RUN_SCOPE_CHANGED")
 	}
 	service := n.IOSPacketCapture
-	r, err := service.attemptRecord(ctx, s.WorkspaceID, binding.BindingID, binding.AttemptID)
-	if errors.Is(err, store.ErrNotFound) {
-		r, err = service.Prepare(ctx, s, binding)
+	r, _, err := service.record(ctx, s.WorkspaceID, s.Capture.Facts.NativeCaptureID)
+	if err != nil {
+		return err
+	}
+	if r.RunID == "" && r.Closed {
+		r, err = service.prepare(ctx, s, binding, false, true)
 	}
 	if err != nil {
 		return err
+	}
+	if !r.runScoped() || r.RunID != binding.OwnerID || r.Plan.Owner.NetworkSessionID != s.SessionID {
+		return errors.New("IOS_PACKET_CAPTURE_RUN_OWNER_CHANGED")
+	}
+	if r.Result.State == "active" {
+		if err = service.running(ctx, r); err != nil {
+			return err
+		}
+		return n.openIOSPacketWindow(ctx, r, binding)
 	}
 	if r.Pending || r.ObservationPending {
 		r, err = service.status(ctx, r)
@@ -252,7 +266,28 @@ func (n *Netplane) startIOSPacketAttemptCapture(ctx context.Context, s Session, 
 	if err = service.running(ctx, r); err != nil {
 		return err
 	}
-	return n.publishIOSPacketRuntimeFacts(ctx, r, true)
+	if err = n.publishIOSPacketRuntimeFacts(ctx, r, true); err != nil {
+		return err
+	}
+	return n.openIOSPacketWindow(ctx, r, binding)
+}
+
+func (n *Netplane) closeIOSPacketRunCapture(ctx context.Context, workspace, sessionID, runID string) error {
+	s, err := captureCurrentSession(ctx, n, workspace, sessionID)
+	if err != nil || !isIOSPacketCapture(s) || s.Capture.Facts.NativeCaptureID == "" {
+		return err
+	}
+	if n.IOSPacketCapture == nil {
+		return errors.New("IOS_PACKET_CAPTURE_CLEANUP_REQUIRED")
+	}
+	r, _, err := n.IOSPacketCapture.record(ctx, workspace, s.Capture.Facts.NativeCaptureID)
+	if err != nil || !r.runScoped() {
+		return err
+	}
+	if s.Owner.Kind != "run" || s.Owner.RunID != runID || r.RunID != runID || r.Plan.Owner.NetworkSessionID != sessionID {
+		return errors.New("IOS_PACKET_CAPTURE_RUN_OWNER_CHANGED")
+	}
+	return n.IOSPacketCapture.Close(ctx, workspace, r.Plan.Owner.CaptureID)
 }
 
 func (n *Netplane) detachIOSPacketAttemptCapture(ctx context.Context, workspace string, endpoint contracts.NetworkAttemptEndpoint) error {

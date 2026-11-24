@@ -310,6 +310,7 @@ func (n *Netplane) CloseRun(ctx context.Context, workspace, sessionID, device, o
 	for _, e := range endpoints {
 		closeErr = errors.Join(closeErr, n.CloseAttempt(ctx, e.WorkspaceID, e.SessionID, device, owner, e.AttemptID))
 	}
+	closeErr = errors.Join(closeErr, n.closeIOSPacketRunCapture(ctx, workspace, sessionID, owner))
 	var captureUnconfirmed *attemptCaptureClosureUnconfirmed
 	if errors.As(closeErr, &captureUnconfirmed) {
 		return contracts.Binding{}, closeErr

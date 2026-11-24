@@ -588,9 +588,10 @@ func iosPacketRetainedHashRecorded(r iosPacketCaptureRecord, lease contracts.IOS
 		return false
 	}
 	recorded := prior.ConfigurationLease
-	// The Agent publishes the applied readback only in retained-inactive
-	// (TunnelController consent/stop); no other state carries an applied hash.
-	return recorded.State == "retained-inactive" && recorded.LeaseID == lease.LeaseID &&
+	// Before taking a held lease, TunnelController reads back the same applied
+	// hash. A provider exit can leave held as our last confirmed receipt. The
+	// current fence must still observe this exact configuration as inactive.
+	return (recorded.State == "retained-inactive" || recorded.State == "held") && recorded.LeaseID == lease.LeaseID &&
 		recorded.NetworkSessionID == lease.NetworkSessionID && recorded.ConfigurationID == lease.ConfigurationID &&
 		recorded.BaselineHash == lease.BaselineHash && recorded.ConfigurationHash == lease.ConfigurationHash
 }

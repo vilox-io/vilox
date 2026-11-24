@@ -30,6 +30,21 @@ func (m *Manager) SupportsCapture(platform string) bool {
 	return ok
 }
 
+func captureDeviceAvailable(device contracts.Device) bool {
+	if device.Fenced {
+		return false
+	}
+	if device.Presence.Status == "present" {
+		return true
+	}
+	// A Harmony discovery miss can coexist with the same responsive native
+	// executor. The route still requires the exact boot, carrier generation
+	// and owned reverse mapping. An observed absence still blocks capture.
+	return device.Platform == "harmony" && device.Kind == "simulator" &&
+		device.Presence.Status == "unknown" && device.Control.Status == "connected" &&
+		device.SessionID != "" && device.Control.SessionID == device.SessionID
+}
+
 // CaptureGuards join the consumer admission transaction. They contain no locks
 // or IO, so selecting the consumer binding under its own mutex is safe.
 func (m *Manager) CaptureGuards(selected Selection) []store.Doc {
@@ -44,7 +59,7 @@ func (m *Manager) CaptureGuards(selected Selection) []store.Doc {
 		if err := contracts.DecodeJSON(raw, &device); err != nil {
 			return err
 		}
-		if device.Fenced || device.Presence.Status != "present" {
+		if !captureDeviceAvailable(device) {
 			return errors.New("HOST_ROUTE_CAPTURE_DEVICE_CHANGED")
 		}
 		return nil
@@ -83,7 +98,7 @@ func (m *Manager) captureRoute(ctx context.Context, workspace, id string, device
 	if r.State != "ready" || closure.Status != "pending" || r.ProofRef == "" || closure.ProofRef != r.ProofRef || r.StudioInstance != m.studio || r.RelayID == "" {
 		return Selection{}, nil, errors.New("HOST_ROUTE_CAPTURE_OWNED_RELAY_REQUIRED")
 	}
-	if device.DeviceID != r.DeviceID || device.PlatformIdentityRef != r.PlatformIdentityRef || device.Platform != r.Platform || device.Kind != r.RuntimeKind || device.DebugTarget != r.DebugTarget || device.BootIdentity != r.BootIdentity || device.ConnectionGeneration != r.ConnectionGeneration || device.Fenced || device.Presence.Status != "present" {
+	if device.DeviceID != r.DeviceID || device.PlatformIdentityRef != r.PlatformIdentityRef || device.Platform != r.Platform || device.Kind != r.RuntimeKind || device.DebugTarget != r.DebugTarget || device.BootIdentity != r.BootIdentity || device.ConnectionGeneration != r.ConnectionGeneration || !captureDeviceAvailable(device) {
 		return Selection{}, nil, errors.New("HOST_ROUTE_CAPTURE_DEVICE_CHANGED")
 	}
 	m.mu.Lock()

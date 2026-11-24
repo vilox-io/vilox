@@ -93,8 +93,13 @@ func (s *IOSPacketCaptureService) startCarrier(ctx context.Context, r iosPacketC
 	if currentDNS.Hash != plan.DnsPolicy.Hash {
 		return errors.New("IOS_PACKET_CAPTURE_DNS_POLICY_CHANGED")
 	}
-	return s.n.startPacketCaptureCarrier(ctx, packetCaptureTransport{WorkspaceID: r.WorkspaceID, BindingID: r.BindingID, EndpointID: r.EndpointID, RunID: r.RunID, AttemptID: r.AttemptID, Owner: r.Plan.Owner, PlanHash: r.Plan.PlanHash, CarrierID: r.CarrierID, CarrierToken: r.Plan.CarrierToken, HostProxyAddress: r.HostProxyAddress, DNSAddress: plan.DnsPolicy.ResolverAddress, PacketMTU: int(plan.Mtu), GatewayTCP: true, RequireTLS: true}, func(event vpntunnel.Event) error {
+	return s.n.startPacketCaptureCarrier(ctx, packetCaptureTransport{WorkspaceID: r.WorkspaceID, BindingID: r.BindingID, EndpointID: r.EndpointID, RunID: r.RunID, AttemptID: r.AttemptID, Owner: r.Plan.Owner, PlanHash: r.Plan.PlanHash, CarrierID: r.CarrierID, CarrierToken: r.Plan.CarrierToken, HostProxyAddress: r.HostProxyAddress, DNSAddress: plan.DnsPolicy.ResolverAddress, PacketMTU: int(plan.Mtu), GatewayTCP: true, RequireTLS: true, RunScoped: r.runScoped()}, s.windowEvents(r, r.BindingID))
+}
+
+func (s *IOSPacketCaptureService) windowEvents(r iosPacketCaptureRecord, bindingID string) func(vpntunnel.Event) error {
+	return func(event vpntunnel.Event) error {
 		data := iosPacketCaptureEvent(r)
+		data["bindingId"] = bindingID
 		data["transport"] = event
 		kind := "network.capture_transport"
 		pending := event.Kind == "tcp_observed" && event.Destination.Protocol == "unclassified" && event.Error == "" && event.ClientStream.Valid(vpntunnel.TCPClientStreamProducer) && event.ClientStream.ReadBytes == 0
@@ -102,11 +107,11 @@ func (s *IOSPacketCaptureService) startCarrier(ctx context.Context, r iosPacketC
 			kind = "network.capture_gap"
 			data["reason"] = "ios_packet_transport_undecoded"
 			if nativePreapplicationRetainable(event) {
-				return s.n.publishNativePreapplicationGap(context.Background(), r.WorkspaceID, r.BindingID, nil, data, nil)
+				return s.n.publishNativePreapplicationGap(context.Background(), r.WorkspaceID, bindingID, nil, data, nil)
 			}
 		}
-		return s.n.DB.Append(context.Background(), r.WorkspaceID, kind, r.BindingID, data)
-	})
+		return s.n.DB.Append(context.Background(), r.WorkspaceID, kind, bindingID, data)
+	}
 }
 
 // No packet source closure is inferred from the cancelled caller, control
