@@ -4,7 +4,11 @@
 
 ## 当前采用路线与验证边界
 
-交付路线是一个 Studio 内嵌宿主和同一 Engine：Android 两端及 Harmony 真机走 Agent VPN；iPhone 改为 Agent PacketTunnel → 电脑加密 IP 隧道；iOS 模拟器按 App 来源、Harmony 模拟器按实际 VM 来源接入宿主捕获。iPhone 自动操作 Wi-Fi 代理不再是新默认接入。用户不手填电脑 IP／端口，不另开 Capture App。HTTP 请求分别选取当时有效的规则；不为旧记录增加接续逻辑。
+交付路线是一个 Studio 内嵌宿主和同一 Engine：Android 两端及 Harmony 真机走 Agent VPN，iPhone 走 Agent PacketTunnel 到电脑的加密 IP 隧道，iOS 模拟器按 App 来源接入宿主捕获。Harmony 模拟器的 Lab 由准备流程自动创建本机 HTTPS 夹具的 HDC 反向路由，同一 NetworkTestSession 负责捕获、Mock 和退出。封存 Lab 66/66 证明夹具范围内的能力。B 站天马及老搜索确已通过临时显式代理命中 Mock，当时测试脚本填写了模拟器 WLAN 代理，业务自动接入仍待验收。
+
+华为的 [VPN 开发指南](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/net-vpnextension/) 要求新 VPN 先取得系统授权。已测 API 22、23 镜像报找不到 `com.huawei.hmos.vpndialog/VpnServiceExtAbility`，API 24 手机镜像也未找到对应 HAP。DevEco 的[网络工具栏](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/ide-emulator-more-features/)支持第三方抓包代理，但公开 [Emulator CLI](https://developer.huawei.com/consumer/en/doc/harmonyos-guides/ide-emulator-command-line/) 的 `-config` 没有指定运行实例、查询原网络模式及恢复的完整接口。
+
+可定向验证 [OpenHarmony 的 `network-cfg`](https://raw.githubusercontent.com/openharmony/docs/master/en/application-dev/tools/network-cfg.md)。当前镜像存在该工具，官方合同限定已连接的 Wi-Fi，文档提供写入和取消。是否能在该镜像上生效、是否可读取并无损恢复原配置、B 站实际请求能否进入 Vilox，都需要实证。产品接入需要绑定到具体模拟器和网络，在任何业务输入前证明接入，结束后恢复并读回。业务测试定义只声明范围，地址由会话分配。这条候选路径的范围是遵循代理的 HTTP(S) 客户端。
 
 iPhone 新路径已有 Agent App、内嵌 PacketTunnel、独立 XCTest 控制组件、电脑载体与共同抓包／Mock 数据面。匹配的调试 Profile 已用于真机签名。已装版能读回真机抓包准备，原系统 VPN 授权也显示已完成、权限已授予。最新一次关闭因 Apple 报该 iPhone 不可用而未派发 Stop；USB 同时未发现这台手机。VPN 实际启动、IP 流量、HTTPS／Mock 和最终配置恢复仍待验收。
 

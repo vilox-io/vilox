@@ -401,7 +401,7 @@ VPN 和 HTTP 代理是流量导入方式，不是新旧产品等级。系统代�
 
 明确批准的 iOS 真机系统代理配置操作复用同一设备所有者下的原生控制链，不属于默认 Agent 隧道准备。开始前取得可完整恢复的配置快照，批准绑定确切原值、目标值、设备连接代际和配置计划；不支持读取或恢复的基线在保存前拒绝。设置、保存、重开核对和恢复各阶段保留原请求与实际回执；输入权限随阶段结算，配置所有权持续到恢复获得证明。未知写入不重发，独立观察也不能把手工确认或流量出现当作已保存、已恢复的证明。
 
-平台选择发生在接入准备阶段，Studio 显示实际方式和捕获范围；遇到不支持、授权拒绝或已有 VPN 占用时说明原因，不在失败后偷偷扩大为全设备或共享电脑抓包。需要另一种方式时重新确定具体范围。Huawei 的 [Network Kit 说明](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/net-mgmt-overview)明确排除模拟器 VPN；[模拟器网络扩展说明](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/ide-emulator-more-features)提供将请求交给第三方抓包工具的运行时代理配置。
+平台选择发生在接入准备阶段，Studio 显示实际方式和捕获范围；遇到不支持、授权拒绝或已有 VPN 占用时说明原因，不在失败后偷偷扩大为全设备或共享电脑抓包。需要另一种方式时重新确定具体范围。已测鸿蒙模拟器镜像缺少 [VPN 开发指南](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/net-vpnextension/) 所要求的系统授权入口。华为的[模拟器网络扩展说明](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/ide-emulator-more-features/)提供第三方抓包代理设置。业务自动接入还需要证明选定模拟器的配置可由会话读取、应用并恢复，且实际客户端流量通过该会话。
 
 用户常规流程是选择设备、选择捕获范围并开始抓包或测试。首次接入集中完成配对和必要系统授权，后续不按 case 反复安装证书、手填 IP 或换端口。设备与电脑的配对身份独立于 LAN IP；支持的 USB 转发由 Vilox 管理，LAN 连接使用发现和实际路由更新。电脑地址和端口由 Vilox 发现、填写和核对，不把人工抄写作为正常流程或失败后的替代入口。需要真人完成的是平台强制的配对、证书信任、安装或身份确认；自动配置暂不可用时说明具体缺口，不能把一份 IP／端口说明当作已实现。
 
