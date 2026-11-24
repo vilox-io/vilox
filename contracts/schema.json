@@ -4831,13 +4831,19 @@
         },
         "observations": {
           "$ref": "#/$defs/AgentCheckObservations"
+        },
+        "observationId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Review one immutable settled screenshot from this attempt."
         }
       },
       "required": [
         "obligationId",
         "expectation"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "not": { "required": ["observationId", "observations"] }
     },
     "AttemptAgentCheck": {
       "type": "object",
@@ -8128,6 +8134,10 @@
         "observations": {
           "$ref": "#/$defs/AgentCheckObservations"
         },
+        "observationId": {
+          "type": "string",
+          "minLength": 1
+        },
         "evidenceRoles": {
           "$ref": "#/$defs/ExecutedAgentObservationEvidenceRoles"
         }
@@ -8136,6 +8146,7 @@
         "expectation"
       ],
       "additionalProperties": false,
+      "not": { "required": ["observationId", "observations"] },
       "allOf": [
         {
           "if": {

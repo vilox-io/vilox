@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "76c808ae763cd291ff66f1ce9e56098c6d9a6b1459de3090496b706e5ee5c784"
+const SchemaHash = "5aeec3f4676900711b57cd1e679a1f4fc4ef603c385d1258623b38dd4e32ffbd"
 const NativeSchemaHash = "0d2e404cca10e336cfb9e92dbad8455719ee7d1adfa4ae855b60553115562f12"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -290,9 +290,10 @@ type AttemptAgentCheck struct {
 	Params    AttemptAgentCheckParams `json:"params"`
 }
 type AttemptAgentCheckParams struct {
-	ObligationID string                 `json:"obligationId"`
-	Expectation  string                 `json:"expectation"`
-	Observations AgentCheckObservations `json:"observations,omitempty,omitzero"`
+	ObligationID  string                 `json:"obligationId"`
+	Expectation   string                 `json:"expectation"`
+	Observations  AgentCheckObservations `json:"observations,omitempty,omitzero"`
+	ObservationID string                 `json:"observationId,omitempty,omitzero"`
 }
 type AttemptAgentLocate struct {
 	AttemptID string                   `json:"attemptId"`
@@ -1610,6 +1611,7 @@ type EvidencePayload struct {
 type ExecutedAgentAssertion struct {
 	Expectation   string                                `json:"expectation"`
 	Observations  AgentCheckObservations                `json:"observations,omitempty,omitzero"`
+	ObservationID string                                `json:"observationId,omitempty,omitzero"`
 	EvidenceRoles ExecutedAgentObservationEvidenceRoles `json:"evidenceRoles,omitempty,omitzero"`
 }
 type ExecutedAgentObservationEvidence struct {
