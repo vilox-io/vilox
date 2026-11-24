@@ -597,7 +597,9 @@ func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.Preparatio
 		request := contracts.IOSAgentControlRequest{ProtocolVersion: "1", Bootstrap: bootstrap, BootstrapSHA256: bootstrapHash, RequestID: operationID, Nonce: nonce, Method: method, PayloadSHA256: digest.Hash(payload), PayloadJson: string(payload)}
 		operation = iosAgentOperation{Request: request, ReturnApp: returnApp}
 		docs := []store.Doc{{Kind: "ios_agent_control_operation", ID: operationID, Workspace: r.WorkspaceID, Value: operation, CreateOnly: true}}
-		if !readOnly && nativeID != "" {
+		// A close can carry the completed VPN restore ID as its correlation.
+		// Native status must keep resolving that ID to the restore operation.
+		if !readOnly && nativeID != "" && method != "close" {
 			docs = append(docs, store.Doc{Kind: "ios_agent_control_native_operation", ID: r.PreparationID + ":" + nativeID, Workspace: r.WorkspaceID, Value: map[string]string{"operationId": operationID}, CreateOnly: true})
 		}
 		if e = a.Store.Batch(ctx, docs, "device.agent_control_operation_admitted", operationID, nil); e != nil {

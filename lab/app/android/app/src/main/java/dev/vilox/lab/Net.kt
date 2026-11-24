@@ -23,6 +23,7 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.Socket
 import java.security.MessageDigest
 import java.util.UUID
@@ -37,6 +38,9 @@ object Net {
     // No transparent retries: backend request counts must match what the UI did.
     private val base: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            // Lab's launch arguments already select its fixture route. The
+            // device-wide HTTP proxy is not part of that test environment.
+            .proxy(Proxy.NO_PROXY)
             .retryOnConnectionFailure(false)
             .addInterceptor { chain ->
                 chain.proceed(
