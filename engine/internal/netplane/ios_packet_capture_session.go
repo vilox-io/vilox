@@ -97,6 +97,23 @@ func (s *IOSPacketCaptureService) guards(ctx context.Context, r iosPacketCapture
 	docs = append(docs, store.Doc{Kind: "proxy_route", ID: route.RouteID, Workspace: r.WorkspaceID, ReadOnly: true, Expected: &rr})
 	var binding contracts.Binding
 	bindingID := r.BindingID
+	if r.runScoped() {
+		if session.Owner.Kind != "run" || session.Owner.RunID != r.RunID || session.Capture.GrantedRunID != r.RunID ||
+			session.Capture.Facts.NativeCaptureID != r.Plan.Owner.CaptureID || session.RouteID != r.Route.RouteID ||
+			session.Capture.Scope.Authority.DefinitionHash != session.Owner.DefinitionHash {
+			return nil, errors.New("IOS_PACKET_CAPTURE_RUN_OWNER_CHANGED")
+		}
+		var run contracts.Run
+		if _, err = s.n.DB.GetInWorkspace(ctx, "run", r.RunID, r.WorkspaceID, &run); err != nil {
+			return nil, err
+		}
+		if run.Lifecycle != "running" || run.SealedAt != "" || run.CancelRequested ||
+			slices.Contains(run.CancelledDeviceIDs, r.Device.DeviceID) || !slices.Contains(run.DeviceIDs, r.Device.DeviceID) ||
+			run.DefinitionHash != session.Owner.DefinitionHash || run.NetworkSessions[r.Device.DeviceID] != session.SessionID {
+			return nil, errors.New("ATTEMPT_CANCELLED")
+		}
+		return append(docs, runAttemptAdmissionGuard(run, r.Device.DeviceID, session.SessionID)), nil
+	}
 	if r.AttemptID == "" {
 		bindingID = session.BindingID
 	}
@@ -154,7 +171,7 @@ func (n *Netplane) iosPacketRequestAdmissionLocked(ctx context.Context, l *liste
 	if err != nil {
 		return nil, err
 	}
-	if r.Closed || r.Closing || r.StopRequestID != "" || r.LastKind != "start" || r.LastRequestID == "" || r.ErrorCode != "" || r.EngineInstance != n.IOSPacketCapture.config.EngineInstance || r.Plan.Owner != source.Owner || r.Plan.PlanHash != source.PlanHash || r.CarrierID != source.CarrierID || source.Manual != (r.AttemptID == "") || r.Plan.IOSPacketTunnelPlan == nil || r.Derivation == nil {
+	if r.Closed || r.Closing || r.StopRequestID != "" || r.LastKind != "start" || r.LastRequestID == "" || r.ErrorCode != "" || r.EngineInstance != n.IOSPacketCapture.config.EngineInstance || r.Plan.Owner != source.Owner || r.Plan.PlanHash != source.PlanHash || r.CarrierID != source.CarrierID || source.Manual != (r.RunID == "") || r.Plan.IOSPacketTunnelPlan == nil || r.Derivation == nil {
 		return nil, errors.New("IOS_PACKET_CAPTURE_SOURCE_NOT_ADMITTED")
 	}
 	var session Session
@@ -183,6 +200,16 @@ func (n *Netplane) iosPacketRequestAdmissionLocked(ctx context.Context, l *liste
 		return nil, errors.New("IOS_PACKET_CAPTURE_HOST_NOT_AUTHENTICATED")
 	}
 	docs := []store.Doc{{Kind: "network_session", ID: session.SessionID, Workspace: r.WorkspaceID, Expected: &sessionRevision, ReadOnly: true}, {Kind: "ios_packet_capture", ID: r.Plan.Owner.CaptureID, Workspace: r.WorkspaceID, Expected: &recordRevision, ReadOnly: true}, {Kind: "network_capture_carrier", ID: r.CarrierID, Workspace: r.WorkspaceID, Expected: &carrierRevision, ReadOnly: true}}
+	if r.runScoped() {
+		if l.current == nil || session.Owner.Kind != "run" || session.Owner.RunID != r.RunID || session.Capture.GrantedRunID != r.RunID {
+			return nil, errors.New("IOS_PACKET_CAPTURE_RUN_OWNER_CHANGED")
+		}
+		window, revision, err := n.iosPacketWindow(ctx, l.current.Info)
+		if err != nil || window.CaptureID != r.Plan.Owner.CaptureID || window.State != "open" {
+			return nil, errors.Join(err, errors.New("IOS_PACKET_CAPTURE_WINDOW_NOT_OPEN"))
+		}
+		docs = append(docs, store.Doc{Kind: "ios_packet_window", ID: window.AttemptID, Workspace: r.WorkspaceID, Expected: &revision, ReadOnly: true})
+	}
 	if r.ManualReturn {
 		guard, guardErr := n.iosPacketManualPrincipalGuard(ctx, session)
 		if guardErr != nil {

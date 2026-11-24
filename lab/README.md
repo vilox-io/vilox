@@ -16,20 +16,22 @@ the APK is
 for interactive debugging. The same test assertions and deadlines apply to both;
 a slow Debug run must not be counted as a Release acceptance result.
 
-Android DOM acceptance currently also requires a debuggable target: the adapter
-uses `run-as` to prove the process owns the WebView socket. Enabling WebView
-debugging alone does not grant that process read. Build Lab's Debug variant with
-`:app:assembleDebug` and use `app/build/outputs/apk/debug/app-debug.apk` for those
-cases. Keep Debug and Release evidence separate; replacing the target does not
-establish DOM support for a non-debuggable Release App.
+For Android DOM acceptance, build `:app:assembleWebviewAcceptance` and install
+`lab/app/android/app/build/outputs/apk/webviewAcceptance/app-webviewAcceptance.apk`.
+This internal Lab variant copies the Release settings and enables `debuggable`.
+Vilox uses `run-as` to prove the App process owns the WebView socket. Turning
+on WebView debugging alone does not grant that process read. Keep these DOM
+results separate from performance measurements on the non-debuggable Release.
 
 `prepare.py` creates device-to-host routes through the existing Engine operator RPC,
-collects an immutable suite definition with those actual receipts, starts one formal draft
-run, and waits for its sealed result before closing its route IDs in `finally`.
+collects an immutable suite definition with those receipts, prepares one network
+test session per selected device, and passes the exact session references to the
+draft run. It waits for the run to seal before stopping the sessions and closing
+the service routes. Any required system permission must settle before dispatch.
 The native suite consumes the frozen
 `labPreparation`; attempts never read an endpoint file or ambient environment.
-No preparation command invokes ADB/HDC, creates a NetworkSession, changes a system
-proxy, starts a device or replaces a shared runtime.
+Engine owns the route and capture operations. The helper uses the running
+Engine and the selected devices.
 
 For local acceptance, start the backend with automatic fixture TLS:
 
@@ -45,7 +47,7 @@ for ports and explicit-interface selection. Ordinary server mode still uses an
 explicit address; iOS HTTP/2 in that mode requires `--tls-cert` and `--tls-key`
 and a certificate trusted by the host and device. TLS and cleartext modes use the
 same handlers. Fixture mode sends a leaf CSR to the selected Engine's private
-operator socket and receives a short-lived leaf signed by that Engine's one
+operator socket and receives a leaf signed by that Engine's one
 public Vilox CA. The CA private key remains in Engine. A missing or rejected
 signature fails startup; the fixture never creates a replacement CA. TLS
 verification is never disabled.
@@ -86,11 +88,10 @@ python3 lab/prepare.py \
 ```
 
 `account.vilox.ts`, `network-variants.vilox.ts` and the saved `generated/` cases
-also require a capture session. The route owner consumer must collect with the
-prepared route configuration, then use public `network.open`, `network.prepare`
-and human `network.authorize` for that exact definition before `run.start`.
-Pass the explicit device-to-session map in `networkSessions` and close every
-borrowed session before retiring the service routes. Lab uses the selected
+exercise capture and Mock. The helper uses `network.testSession.start` for the
+collected definition and checks the resulting device, network and CA readiness.
+It passes the explicit device-to-session map in `networkSessions` at `run.start`
+and stops every owned session before retiring the service routes. Lab uses the selected
 system capture adapter and the prepared service route. The iOS client uses its
 ordinary URLSession; it does not inject an App-specific HTTP proxy alongside
 system capture. If an iOS TLS fixture is prepared, capture cases use that HTTPS

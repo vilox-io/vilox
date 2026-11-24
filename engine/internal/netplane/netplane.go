@@ -592,16 +592,16 @@ func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope
 	defer func() {
 		if !activated {
 			next.stop()
-			n.mu.Lock()
-			// A concurrent close may already have sealed this exact producer.
-			// A late activation failure cannot invalidate its closing receipt.
-			if next.Info.State != "sealed" {
-				next.Info.State = "unresolved"
-				next.Info.Ready = false
-				_ = n.DB.Put(context.Background(), "binding", next.Info.BindingID, l.session.WorkspaceID, next.Info)
+			// The failed activation never published this producer. Retire
+			// its exact runtime binding using the same closure path as a
+			// completed attempt, even when the caller has been cancelled.
+			cleanup, cancel := capturePersistence(ctx)
+			defer cancel()
+			closed, closeErr := n.closeSelectedBindings(cleanup, l, owner, func(b *runtimeBinding) bool { return b == next })
+			if closed.BindingID != "" {
+				info = closed
 			}
-			info = next.Info
-			n.mu.Unlock()
+			err = errors.Join(err, closeErr)
 		}
 	}()
 	deadline := time.Now().Add(n.drain)
@@ -691,38 +691,38 @@ func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope
 		writeErr := n.DB.Batch(persist, docs, "network.binding_cleanup_failed", next.Info.BindingID, nil)
 		return next.Info, errors.Join(errors.New("ACTIVATION_UNRESOLVED"), cleanupErr, writeErr)
 	}
-	next.Info.Ready = true
-	next.Info.State = "active"
-	next.Info.Drained = drained
-	next.Info.Terminated = terminated
+	ready := next.Info
+	ready.Ready, ready.State = true, "active"
+	ready.Drained, ready.Terminated = drained, terminated
 	docs := []store.Doc{}
-	for _, b := range old {
-		b.Info.State = "sealed"
-		b.Info.ClosedAt = store.Now()
-		docs = append(docs, store.Doc{Kind: "binding", ID: b.Info.BindingID, Workspace: l.session.WorkspaceID, Value: b.Info})
-		closed := bindingResource(b.Info)
+	retiredBindings := make([]contracts.Binding, len(old))
+	for i, b := range old {
+		retired := b.Info
+		retired.State, retired.Ready, retired.ClosedAt = "sealed", false, store.Now()
+		retiredBindings[i] = retired
+		docs = append(docs, store.Doc{Kind: "binding", ID: retired.BindingID, Workspace: l.session.WorkspaceID, Value: retired})
+		closed := bindingResource(retired)
 		closed.Status = "closed"
-		closed.ProofRef = "sealed-binding:" + b.Info.BindingID
+		closed.ProofRef = "sealed-binding:" + retired.BindingID
 		docs = append(docs, store.Doc{Kind: "closure", ID: closed.ResourceID, Workspace: l.session.WorkspaceID, Value: closed})
 	}
 	if guard != nil {
-		extra, e := guard(next.Info)
+		extra, e := guard(ready)
 		if e != nil {
 			return next.Info, e
 		}
 		docs = append(docs, extra...)
 	}
+	var stored contracts.NetworkAttemptEndpoint
 	if endpoint != nil {
-		var stored contracts.NetworkAttemptEndpoint
 		endpointRevision, err := n.DB.GetInWorkspace(ctx, "network_endpoint", endpoint.info.EndpointID, workspace, &stored)
 		if err != nil || stored.State == "closed" || stored.State == "unresolved" {
 			return next.Info, errors.New("NETWORK_ENDPOINT_CHANGED")
 		}
 		stored.BindingID, stored.State = next.Info.BindingID, "active"
 		docs = append(docs, store.Doc{Kind: "network_endpoint", ID: stored.EndpointID, Workspace: workspace, Value: stored, Expected: &endpointRevision})
-		endpoint.info = stored
 	}
-	docs = append(docs, store.Doc{Kind: "binding", ID: next.Info.BindingID, Workspace: l.session.WorkspaceID, Value: next.Info})
+	docs = append(docs, store.Doc{Kind: "binding", ID: ready.BindingID, Workspace: l.session.WorkspaceID, Value: ready})
 	if e := n.DB.Batch(ctx, docs, "network.activated", next.Info.BindingID, map[string]any{"ready": true, "drained": drained, "terminated": terminated}); e != nil {
 		return next.Info, e
 	}
@@ -732,6 +732,13 @@ func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope
 				l.session = session
 			}
 		}
+	}
+	next.Info = ready
+	if endpoint != nil {
+		endpoint.info = stored
+	}
+	for i, b := range old {
+		b.Info = retiredBindings[i]
 	}
 	l.pending = nil
 	close(next.Ready)

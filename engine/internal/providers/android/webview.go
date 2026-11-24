@@ -64,6 +64,11 @@ func (a *androidWebViewAdapter) process(ctx context.Context, d contracts.Device,
 	raw, err := t.read(ctx, script.String())
 	read()
 	if err != nil {
+		var exit *adbShellExitError
+		if errors.As(err, &exit) && exit.status == 1 &&
+			strings.TrimSpace(exit.stderr) == "run-as: package not debuggable: "+app {
+			return webview.Owner{}, &providers.CodedCause{Code: "ANDROID_WEBVIEW_DEBUGGABLE_APP_REQUIRED", Cause: err}
+		}
 		return webview.Owner{}, err
 	}
 	facts := bytes.Split(raw, []byte{0})

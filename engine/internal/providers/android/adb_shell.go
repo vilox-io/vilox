@@ -10,6 +10,15 @@ import (
 	"time"
 )
 
+type adbShellExitError struct {
+	status byte
+	stderr string
+}
+
+func (e *adbShellExitError) Error() string {
+	return fmt.Sprintf("ANDROID_ADB_SHELL_FAILED: exit %d: %s", e.status, e.stderr)
+}
+
 // readADBShell uses the same selected ADB transport as the native carrier. Shell
 // v2 separates stdout, stderr and the device's exit status; a closed stream alone
 // is never successful completion. It is available at our minimum Android API 24.
@@ -63,7 +72,7 @@ func readADBShell(ctx context.Context, network, server, transport, script string
 				return nil, ctx.Err()
 			}
 			if status[0] != 0 {
-				return nil, fmt.Errorf("ANDROID_ADB_SHELL_FAILED: exit %d: %s", status[0], stderr.String())
+				return nil, &adbShellExitError{status: status[0], stderr: stderr.String()}
 			}
 			return stdout.Bytes(), nil
 		default:

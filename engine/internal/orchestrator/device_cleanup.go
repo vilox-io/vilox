@@ -109,6 +109,15 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 				networkErr = err
 			} else if current.Fenced && !bootRetired {
 				sourceRetired, networkErr = o.Authority.RetiredExecutorSource(ctx, r.WorkspaceID, r.RunID, released, current)
+				if networkErr == nil && !sourceRetired && r.SealedAt != "" && current.Platform == "ios" && current.Control.Status != "connected" {
+					// Close the borrowed PacketTunnel first. The independent
+					// Runner can then retire without reopening UI execution or
+					// requiring an input from the sealed run.
+					networkErr = o.Authority.ContinueRunPreparationClose(ctx, r.WorkspaceID, r.RunID, released, current)
+					if networkErr == nil {
+						sourceRetired, networkErr = o.Authority.RetiredExecutorSource(ctx, r.WorkspaceID, r.RunID, released, current)
+					}
+				}
 			}
 			if networkErr == nil && current.Fenced && current.HoldID == hold.HoldID && !bootRetired && !sourceRetired {
 				if r.SealedAt != "" {

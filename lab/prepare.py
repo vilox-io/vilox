@@ -604,6 +604,7 @@ def authorize_network_session(engine, output, receipt, intent):
 def await_network_session(engine, output, receipt, intent, result):
     deadline = time.monotonic() + 45
     session_ref = intent['sessionRef']
+    observed_ca = False
     while True:
         revision = result.get('revision')
         if not isinstance(revision, str) or not revision:
@@ -614,7 +615,9 @@ def await_network_session(engine, output, receipt, intent, result):
         write_receipt(output, receipt)
         if state == 'authorization_required' and authorization and 'authorize' not in intent:
             authorize_network_session(engine, output, receipt, intent)
-        elif state == 'preparing' and time.monotonic() < deadline:
+        elif time.monotonic() < deadline and (
+                state == 'preparing' or state == 'ca_required' and not observed_ca):
+            observed_ca = observed_ca or state == 'ca_required'
             verify = {'requestId': f'{time.time_ns() // 1_000_000}:{uuid.uuid4().hex}',
                       'state': 'verifying'}
             intent['verify'] = verify
@@ -626,6 +629,10 @@ def await_network_session(engine, output, receipt, intent, result):
             verify.update({'state': 'complete', 'code': facts.get('errorCode'),
                            'systemConsent': facts.get('systemConsent')})
             write_receipt(output, receipt)
+            # iPhone authorization can complete capture preparation without
+            # observing trust. Verify the exact session before treating the CA
+            # as missing, and stop if the device still does not trust it.
+            observed_ca = observed_ca or current['capture'].get('state') == 'ready'
             if current['capture'].get('state') == 'preparing':
                 time.sleep(min(1, max(0, deadline - time.monotonic())))
         else:

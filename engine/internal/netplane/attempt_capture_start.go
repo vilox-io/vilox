@@ -106,6 +106,14 @@ func (n *Netplane) startAttemptCapture(ctx context.Context, workspace string, bi
 // Absence of this indexed admission proves there was no native Prepare. An
 // existing index can be retired only by the shared native state machine.
 func (n *Netplane) closeAttemptCapture(ctx context.Context, workspace string, endpoint contracts.NetworkAttemptEndpoint) (bool, error) {
+	if endpoint.BindingID != "" {
+		if handled, err := n.closeIOSPacketWindow(ctx, workspace, endpoint); handled || err != nil {
+			if err != nil {
+				err = &attemptCaptureClosureUnconfirmed{cause: err}
+			}
+			return handled, err
+		}
+	}
 	var ios struct {
 		CaptureID string `json:"captureId"`
 		BindingID string `json:"bindingId"`
@@ -240,7 +248,7 @@ func (n *Netplane) closeSessionAttemptCaptures(ctx context.Context, workspace, s
 		if endpoint.SessionID != sessionID || endpoint.State == "closed" {
 			continue
 		}
-		for _, kind := range []string{"android_attempt_capture", "harmony_attempt_capture", "ios_packet_attempt_capture"} {
+		for _, kind := range []string{"android_attempt_capture", "harmony_attempt_capture", "ios_packet_attempt_capture", "ios_packet_window"} {
 			var index struct {
 				BindingID string `json:"bindingId"`
 				RunID     string `json:"runId"`

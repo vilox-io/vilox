@@ -875,6 +875,9 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 			},
 		})
 		if tlsPreapplication, e = handshakeTLSBeforeHTTP(tunnelCtx, tunnelTLS, tunnelID); e != nil {
+			if tlsPreapplication == nil && tunnelCtx.Err() == nil {
+				tlsPreapplication = initialTLSHandshakeEOFFromWire(tunnelTLS, e, tunnelID, owner.wire, httpConnectWireProducer)
+			}
 			recordGap("http_tunnel_tls_handshake_failed", e)
 			return
 		}

@@ -646,7 +646,7 @@ func (f *tlsPreapplicationFailure) matches(source requestSourceGap) bool {
 }
 
 func (t *transparentIngress) initialTLSHandshakeEOF(conn *tls.Conn, err error) *tlsPreapplicationFailure {
-	if t.ctx.Err() != nil || conn.ConnectionState().HandshakeComplete || t.wire == nil {
+	if t.ctx.Err() != nil || t.wire == nil {
 		return nil
 	}
 	t.mu.Lock()
@@ -655,23 +655,30 @@ func (t *transparentIngress) initialTLSHandshakeEOF(conn *tls.Conn, err error) *
 	if closed {
 		return nil
 	}
+	return initialTLSHandshakeEOFFromWire(conn, err, t.id, t.wire, tcpHostStreamProducer)
+}
+
+func initialTLSHandshakeEOFFromWire(conn *tls.Conn, err error, sourceID string, stream *vpntunnel.TCPStreamObserver, producer string) *tlsPreapplicationFailure {
+	if conn.ConnectionState().HandshakeComplete {
+		return nil
+	}
 	owner := tlsCheckpointOwner(conn.NetConn())
-	if owner == nil || owner.sourceID != t.id {
+	if owner == nil || owner.sourceID != sourceID {
 		return nil
 	}
 	p := owner.initialHandshakeEOF(err)
 	if p == nil {
 		return nil
 	}
-	wire := t.wire.Snapshot()
-	if !wire.Valid(tcpHostStreamProducer) || !wire.PrefixComplete || !wire.ReadEOF || wire.ReadError != "" || p.Wire != (inputCheckpointPrefix{Bytes: wire.ReadBytes, SHA256: wire.ReadSHA256}) {
+	wire := stream.Snapshot()
+	if !wire.Valid(producer) || !wire.PrefixComplete || !wire.ReadEOF || wire.ReadError != "" || p.Wire != (inputCheckpointPrefix{Bytes: wire.ReadBytes, SHA256: wire.ReadSHA256}) {
 		return nil
 	}
 	p.Input = wire.Prefix
 	if !verifyTLSInitialHandshakeEOF(p) {
 		return nil
 	}
-	return &tlsPreapplicationFailure{Producer: "go_tls_tcp_server_initial_handshake", CaptureSourceID: t.id, ApplicationIngress: "not_started", InitialEOF: p}
+	return &tlsPreapplicationFailure{Producer: "go_tls_tcp_server_initial_handshake", CaptureSourceID: sourceID, ApplicationIngress: "not_started", InitialEOF: p}
 }
 
 func verifyTLSInitialHandshakeEOF(p *tlsInitialHandshakeEOF) bool {
@@ -909,7 +916,7 @@ func (n *Netplane) originalTLSFailure(ctx context.Context, workspace string, bin
 	return prior, valid, err
 }
 
-type initialTLSRetirement struct {
+type iosPacketTCPRetirement struct {
 	CaptureSourceID         string                   `json:"captureSourceId"`
 	CaptureID               string                   `json:"captureId"`
 	SessionID               string                   `json:"sessionId"`
@@ -923,44 +930,62 @@ type initialTLSRetirement struct {
 	Transport               *vpntunnel.Event         `json:"transport"`
 }
 
-// A host ClientHello EOF is one side of the join. The iOS packet capture owns
-// the other side: the same native TCP connection must have retired naturally
-// after its complete original stream, and the capture wrapper must belong to
-// this exact binding and capture generation.
-func (n *Netplane) nativeInitialTLSClientHelloRetirement(ctx context.Context, workspace string, binding contracts.Binding, failure requestSourceGap, knowledge int64) (*vpntunnel.Event, bool, error) {
+// The packet carrier owns the TCP retirement for both preapplication TLS
+// and cancelled HTTP responses. Only the same frozen capture and attempt
+// window can establish its original client byte frontier.
+func (n *Netplane) readIOSPacketTCPRetirement(ctx context.Context, workspace string, binding contracts.Binding, connection, destination string, knowledge int64) (*vpntunnel.Event, error) {
 	if n.IOSPacketCapture == nil {
-		return nil, false, nil
+		return nil, nil
 	}
-	raw, err := n.DB.NetworkInitialTLSRetirement(ctx, workspace, binding.BindingID, failure.NativeConnectionID, failure.OriginalDestination, knowledge)
+	raw, err := n.DB.NetworkPacketTCPRetirement(ctx, workspace, binding.BindingID, connection, destination, knowledge)
 	if err != nil || raw == nil {
-		return nil, false, err
+		return nil, err
 	}
-	var retirement initialTLSRetirement
+	var retirement iosPacketTCPRetirement
 	if err := contracts.DecodeJSON(raw, &retirement); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	if !strings.HasPrefix(retirement.CaptureID, "ios_packet_capture_") ||
 		retirement.CaptureSourceID != retirement.CaptureID ||
-		retirement.Transport == nil || retirement.PlanDerivation == nil {
-		return nil, false, nil
+		retirement.Transport == nil || retirement.PlanDerivation == nil ||
+		retirement.Transport.Destination.NativeConnectionID != connection ||
+		retirement.Transport.Destination.OriginalDestination != destination ||
+		!nativeNaturalTCPRetirement(*retirement.Transport) {
+		return nil, nil
 	}
 	r, _, err := n.IOSPacketCapture.record(ctx, workspace, retirement.CaptureID)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	if r.BindingID != binding.BindingID || r.Plan.Owner.NetworkSessionID != binding.SessionID || r.Plan.Owner.DeviceID != binding.DeviceID ||
+	sourceBindingID, attemptID := r.BindingID, r.AttemptID
+	if r.runScoped() {
+		window, _, err := n.iosPacketWindow(ctx, binding)
+		if err != nil {
+			return nil, err
+		}
+		if window.CaptureID != r.Plan.Owner.CaptureID || window.CarrierID != r.CarrierID {
+			return nil, errors.New("IOS_PACKET_CAPTURE_WINDOW_OWNER_CHANGED")
+		}
+		sourceBindingID, attemptID = window.BindingID, window.AttemptID
+	}
+	if sourceBindingID != binding.BindingID || r.Plan.Owner.NetworkSessionID != binding.SessionID || r.Plan.Owner.DeviceID != binding.DeviceID ||
 		r.Plan.IOSPacketTunnelPlan == nil || r.Plan.Owner.CaptureID != retirement.CaptureID ||
 		retirement.CaptureSourceID != retirement.CaptureID || retirement.SessionID != r.Plan.Owner.NetworkSessionID ||
-		retirement.BindingID != r.BindingID || retirement.DeviceID != r.Device.DeviceID ||
+		retirement.BindingID != sourceBindingID || retirement.DeviceID != r.Device.DeviceID ||
 		retirement.Generation != r.Plan.Owner.Generation || retirement.CarrierID != r.CarrierID ||
 		retirement.NativePlanHash != r.Plan.PlanHash ||
 		retirement.AuthorizationPolicyHash != r.Plan.IOSPacketTunnelPlan.AuthorizationPolicyHash ||
 		!reflect.DeepEqual(retirement.PlanDerivation, r.Derivation) ||
-		binding.OwnerScope == "run" && (r.RunID != binding.OwnerID || r.AttemptID != binding.AttemptID) ||
-		binding.OwnerScope == "manual" && r.AttemptID != "" {
-		return nil, false, nil
+		binding.OwnerScope == "run" && (r.RunID != binding.OwnerID || attemptID != binding.AttemptID) ||
+		binding.OwnerScope == "manual" && r.RunID != "" {
+		return nil, nil
 	}
-	return retirement.Transport, initialTLSClientHelloRetired(failure, *retirement.Transport), nil
+	return retirement.Transport, nil
+}
+
+func (n *Netplane) nativeInitialTLSClientHelloRetirement(ctx context.Context, workspace string, binding contracts.Binding, failure requestSourceGap, knowledge int64) (*vpntunnel.Event, bool, error) {
+	retirement, err := n.readIOSPacketTCPRetirement(ctx, workspace, binding, failure.NativeConnectionID, failure.OriginalDestination, knowledge)
+	return retirement, retirement != nil && initialTLSClientHelloRetired(failure, *retirement), err
 }
 
 // HTTP queries consume request-domain coverage, not raw transport completeness.
@@ -1057,8 +1082,18 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 	// supplies that fact at this read's existing knowledge boundary.
 	cancelledNativeDomain := func(receipt *tcpHostReceipt, observed *vpntunnel.Event) (bool, []string, error) {
 		native, nativeRefs, err := n.nativeTCPRetirementForHost(ctx, workspace, binding, receipt, knowledgeThrough)
-		if err != nil || native == nil {
+		if err != nil {
 			return false, nil, err
+		}
+		if native == nil {
+			packet, err := n.readIOSPacketTCPRetirement(ctx, workspace, binding, receipt.NativeConnectionID, receipt.OriginalDestination, knowledgeThrough)
+			if err != nil || packet == nil {
+				return false, nil, err
+			}
+			if observed != nil && !reflect.DeepEqual(*observed, *packet) || !receipt.packetNativeClientPrefixDelivered(*packet) {
+				return false, nil, nil
+			}
+			return n.verifyHostCaptureCancelledRequestDomain(ctx, workspace, receipt, plan)
 		}
 		if observed != nil && !reflect.DeepEqual(*observed, *native) {
 			return false, nil, nil
@@ -1574,6 +1609,16 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 						return result, err
 					}
 					owner, carrierID, sourceBindingID, runID, attemptID = r.Plan.Owner, r.CarrierID, r.BindingID, r.RunID, r.AttemptID
+					if r.runScoped() {
+						window, _, err := n.iosPacketWindow(ctx, binding)
+						if err != nil {
+							return result, err
+						}
+						if window.CaptureID != r.Plan.Owner.CaptureID || window.CarrierID != r.CarrierID {
+							return result, errors.New("IOS_PACKET_CAPTURE_WINDOW_OWNER_CHANGED")
+						}
+						sourceBindingID, attemptID = window.BindingID, window.AttemptID
+					}
 				}
 				if owner.NetworkSessionID != binding.SessionID || owner.DeviceID != binding.DeviceID || owner.Generation != source.Generation || carrierID != source.CarrierID ||
 					binding.OwnerScope == "run" && (sourceBindingID != bindingID || runID != binding.OwnerID || attemptID != binding.AttemptID) ||

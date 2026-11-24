@@ -18,6 +18,7 @@ type packetCaptureListenerSecurity struct {
 	TLS            *tls.Config
 	Facts          contracts.IOSPacketTunnelCarrierTLS
 	EngineIdentity string
+	RunScoped      bool
 }
 
 type captureCarrierRuntime struct {
@@ -32,6 +33,8 @@ func carrierResource(c contracts.NetworkCaptureCarrier) contracts.ResourceClosur
 	r := contracts.ResourceClosure{ResourceID: c.ResourceID, Kind: "vpn_packet_carrier", OwnerScope: "network_session", OwnerID: c.Owner.NetworkSessionID, DeviceID: c.Owner.DeviceID, Critical: true, Status: "pending", Metadata: map[string]any{"carrierId": c.CarrierID, "captureId": c.Owner.CaptureID, "sessionId": c.Owner.NetworkSessionID, "bindingId": c.BindingID, "generation": c.Owner.Generation}}
 	if c.AttemptID != "" {
 		r.OwnerScope, r.OwnerID, r.RequiredForVerdict = "attempt", c.AttemptID, true
+	} else if c.RunID != "" {
+		r.OwnerScope, r.OwnerID, r.RequiredForVerdict = "run", c.RunID, true
 	}
 	return r
 }
@@ -144,6 +147,9 @@ func (n *Netplane) reservePacketCaptureCarrier(ctx context.Context, s Session, b
 		c.TransportKind = "ios-packet-tunnel"
 		c.IosPacketTunnelTLS = &security.Facts
 		c.EngineIdentity = security.EngineIdentity
+		if security.RunScoped {
+			c.AttemptID = ""
+		}
 	}
 	if err = contracts.Validate("NetworkCaptureCarrier", c); err == nil {
 		var docs []store.Doc
@@ -196,6 +202,7 @@ type packetCaptureTransport struct {
 	Owner                                                           contracts.NativeNetworkCaptureOwner
 	PlanHash, CarrierID, CarrierToken, HostProxyAddress, DNSAddress string
 	GatewayTCP, RequireTLS                                          bool
+	RunScoped                                                       bool
 }
 
 func (n *Netplane) startCaptureCarrier(ctx context.Context, r harmonyCaptureRecord) error {
@@ -216,7 +223,7 @@ func (n *Netplane) startPacketCaptureCarrier(ctx context.Context, input packetCa
 		return nil
 	}
 	source := captureIngressSource{Owner: input.Owner, PlanHash: input.PlanHash, CarrierID: input.CarrierID, Manual: input.AttemptID == "", GatewayTCP: input.GatewayTCP}
-	host, err := vpncarrier.Start(context.Background(), vpncarrier.Config{PacketMTU: input.PacketMTU, RequireTLS: input.RequireTLS, GatewayTCP: input.GatewayTCP, Listener: runtime.net, Owner: input.Owner, PlanHash: input.PlanHash, Token: input.CarrierToken, ProxyAddress: input.HostProxyAddress, DNSAddress: input.DNSAddress, ProxyDialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+	host, err := vpncarrier.Start(context.Background(), vpncarrier.Config{PacketMTU: input.PacketMTU, RequireTLS: input.RequireTLS, GatewayTCP: input.GatewayTCP, RunScoped: input.RunScoped, Listener: runtime.net, Owner: input.Owner, PlanHash: input.PlanHash, Token: input.CarrierToken, ProxyAddress: input.HostProxyAddress, DNSAddress: input.DNSAddress, ProxyDialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 		return n.captureProxyDial(ctx, source, input.BindingID, address)
 	}, OnEvent: event})
 	if err != nil {

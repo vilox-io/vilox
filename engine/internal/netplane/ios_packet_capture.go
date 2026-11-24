@@ -101,6 +101,8 @@ func iosPacketCaptureResource(r iosPacketCaptureRecord) contracts.ResourceClosur
 	resource := contracts.ResourceClosure{ResourceID: r.Plan.Owner.CaptureID + ":vpn", Kind: "ios_packet_vpn_capture", OwnerScope: "network_session", OwnerID: r.Plan.Owner.NetworkSessionID, DeviceID: r.Device.DeviceID, Critical: true, Status: "pending", Metadata: map[string]any{"captureId": r.Plan.Owner.CaptureID, "sessionId": r.Plan.Owner.NetworkSessionID, "bindingId": r.BindingID, "routeId": r.Plan.Owner.RouteID, "generation": r.Plan.Owner.Generation, "engineInstance": r.EngineInstance}}
 	if r.AttemptID != "" {
 		resource.OwnerScope, resource.OwnerID, resource.RequiredForVerdict = "attempt", r.AttemptID, true
+	} else if r.runScoped() {
+		resource.OwnerScope, resource.OwnerID, resource.RequiredForVerdict = "run", r.RunID, true
 	}
 	return resource
 }
@@ -181,10 +183,14 @@ func iosPacketForegroundQuiescent(r iosPacketCaptureRecord) bool {
 // Prepare records the sole device owner before reserving a route or admitting
 // Native Prepare. A crash at any boundary retains a concrete cleanup journal.
 func (s *IOSPacketCaptureService) Prepare(ctx context.Context, session Session, b contracts.Binding) (r iosPacketCaptureRecord, err error) {
-	return s.prepare(ctx, session, b, false)
+	return s.prepare(ctx, session, b, false, false)
 }
 
-func (s *IOSPacketCaptureService) prepare(ctx context.Context, session Session, b contracts.Binding, manualReturn bool) (r iosPacketCaptureRecord, err error) {
+func (r iosPacketCaptureRecord) runScoped() bool {
+	return r.RunID != "" && r.AttemptID == ""
+}
+
+func (s *IOSPacketCaptureService) prepare(ctx context.Context, session Session, b contracts.Binding, manualReturn, runScoped bool) (r iosPacketCaptureRecord, err error) {
 	if s.n.Routes == nil {
 		return r, errors.New("PROXY_ROUTE_MANAGER_UNAVAILABLE")
 	}
@@ -203,7 +209,7 @@ func (s *IOSPacketCaptureService) prepare(ctx context.Context, session Session, 
 		return r, errors.New("IOS_PACKET_CAPTURE_CONNECTION_SCOPE_REQUIRED")
 	}
 	routeID := session.RouteID
-	if b.AttemptID != "" {
+	if b.AttemptID != "" && !runScoped {
 		var endpoint contracts.NetworkAttemptEndpoint
 		if _, err = s.n.DB.GetInWorkspace(ctx, "network_endpoint", b.EndpointID, session.WorkspaceID, &endpoint); err != nil {
 			return r, err
@@ -251,6 +257,9 @@ func (s *IOSPacketCaptureService) prepare(ctx context.Context, session Session, 
 	if b.OwnerScope == "run" {
 		r.RunID = b.OwnerID
 	}
+	if runScoped {
+		r.AttemptID, r.EndpointID = "", ""
+	}
 	// This owner and original observation request exist durably before the
 	// routing bridge activates Agent to read current manager state.
 	r.ObservationRequestID = store.ID("capture_routing")
@@ -293,7 +302,7 @@ func (s *IOSPacketCaptureService) prepare(ctx context.Context, session Session, 
 		}
 		approvalState := c.State
 		projectIOSPacketCapture(&c, r)
-		if b.AttemptID != "" && c.Scope.Authority.Kind == "definition" {
+		if b.OwnerScope == "run" && c.Scope.Authority.Kind == "definition" {
 			c.State = approvalState
 		}
 		c.UpdatedAt = store.Now()
@@ -367,7 +376,7 @@ func (s *IOSPacketCaptureService) prepare(ctx context.Context, session Session, 
 	if err = s.save(ctx, r, "network.ios_packet_capture_routing_observed", nil); err != nil {
 		return r, err
 	}
-	carrier, err := s.n.reservePacketCaptureCarrier(ctx, session, b, d, route, owner, &packetCaptureListenerSecurity{TLS: security, Facts: tlsFacts, EngineIdentity: s.config.EngineInstance}, func(carrier contracts.NetworkCaptureCarrier) ([]store.Doc, error) {
+	carrier, err := s.n.reservePacketCaptureCarrier(ctx, session, b, d, route, owner, &packetCaptureListenerSecurity{TLS: security, Facts: tlsFacts, EngineIdentity: s.config.EngineInstance, RunScoped: runScoped}, func(carrier contracts.NetworkCaptureCarrier) ([]store.Doc, error) {
 		current, revision, loadErr := s.record(ctx, r.WorkspaceID, id)
 		if loadErr != nil {
 			return nil, loadErr
