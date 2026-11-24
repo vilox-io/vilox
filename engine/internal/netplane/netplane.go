@@ -426,6 +426,14 @@ func (n *Netplane) ActivateRun(ctx context.Context, workspace, device, owner, se
 	if err != nil {
 		return contracts.Binding{}, err
 	}
+	if isExplicitProxyCapture(sourceSession) {
+		if sourceSession.DeviceID != device || !explicitProxyRunGranted(sourceSession, owner, client.DefinitionHash) {
+			return contracts.Binding{}, errors.New("NETWORK_CAPTURE_RUN_SCOPE_CHANGED")
+		}
+		// The client connects to the prepared Session address throughout the Run.
+		return n.activate(ctx, workspace, device, owner, "run", sessionID, attemptID, saved.Revision, rules, &sourceSession,
+			func(contracts.Binding) ([]store.Doc, error) { return n.explicitProxyGuardsLocked(ctx, sourceSession) }, nil, environmentPlan)
+	}
 	endpoint, err := n.ensureAttemptEndpoint(ctx, workspace, device, owner, sessionID, attemptID, client)
 	if err != nil {
 		return contracts.Binding{}, err
@@ -483,6 +491,10 @@ func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope
 		l.current != nil && (l.current.Info.OwnerScope != "run" || l.current.Info.OwnerID != owner)) {
 		n.mu.Unlock()
 		return info, errors.New("NETWORK_RUN_ADMISSION_CHANGED")
+	}
+	if scope == "run" && isExplicitProxyCapture(session) && (l.current != nil || len(l.pending) != 0 || len(l.endpoints) != 0) {
+		n.mu.Unlock()
+		return info, errors.New("NETWORK_PREVIOUS_ATTEMPT_NOT_CLOSED")
 	}
 	if l.current != nil && l.current.Info.State == "prepared" {
 		n.mu.Unlock()

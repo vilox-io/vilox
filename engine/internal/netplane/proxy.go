@@ -224,7 +224,7 @@ func (b *boundListener) Accept() (net.Conn, error) {
 			if b.endpoint.closing || b.l.endpoints[b.endpoint.info.AttemptID] != b.endpoint {
 				current = nil
 			}
-		} else if current != nil && current.Info.OwnerScope != "manual" {
+		} else if current != nil && current.Info.OwnerScope != "manual" && !isExplicitProxyCapture(b.l.session) {
 			current = nil
 		}
 		if b.l.closing || b.l.retiring || current == nil || len(b.l.conns) >= 128 {

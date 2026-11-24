@@ -30,6 +30,13 @@ func explicitProxyGranted(s Session) bool {
 		c.Scope.SessionID == s.SessionID && c.Scope.DeviceID == s.DeviceID
 }
 
+func explicitProxyRunGranted(s Session, run, definition string) bool {
+	return explicitProxyGranted(s) && s.Capture.State == "ready" && s.State == "paused" &&
+		s.Owner.Kind == "run" && s.Owner.RunID == run && s.Capture.GrantedRunID == run &&
+		s.Capture.Scope.Authority.Kind == "definition" && s.Capture.Scope.Authority.DefinitionHash == definition &&
+		s.Owner.DefinitionHash == definition
+}
+
 func explicitProxyRouteMatches(s Session, scope contracts.NetworkCaptureAuthorityScope, route contracts.ProxyRoute) bool {
 	return route.RouteID == s.RouteID && route.WorkspaceID == s.WorkspaceID && route.SessionID == s.SessionID &&
 		route.DeviceID == s.DeviceID && route.PlatformIdentityRef == scope.DeviceIdentity &&
@@ -127,9 +134,8 @@ func (n *Netplane) verifyExplicitProxyCapture(ctx context.Context, s Session) (S
 	return n.saveSessionCapture(ctx, s, c, "network.explicit_proxy_verified")
 }
 
-// Borrow and route publication retain these revisions in their own CAS. Native
-// capture has no resource here; the existing route/binding/endpoint FSM owns
-// every producer and its actual close receipt.
+// Run admission retains these revisions while it binds the prepared route.
+// The route belongs to the session, and the binding owns the attempt's sockets.
 func (n *Netplane) explicitProxyGuardsLocked(ctx context.Context, s Session) ([]store.Doc, error) {
 	var route contracts.ProxyRoute
 	rr, err := n.DB.GetInWorkspace(ctx, "proxy_route", s.RouteID, s.WorkspaceID, &route)
@@ -160,42 +166,33 @@ func (n *Netplane) explicitProxyGuardsLocked(ctx context.Context, s Session) ([]
 
 func (n *Netplane) explicitProxyBindingLocked(l *listener, b *runtimeBinding) bool {
 	s := l.session
-	if !explicitProxyGranted(s) || s.Capture.State != "ready" || !b.Info.Ready || b.Info.State != "active" || b.Info.SessionID != s.SessionID || b.Info.DeviceID != s.DeviceID {
+	if !explicitProxyGranted(s) || s.Capture.State != "ready" || b != l.current || !b.Info.Ready || b.Info.State != "active" || b.Info.SessionID != s.SessionID || b.Info.DeviceID != s.DeviceID || b.Info.EndpointID != "" {
 		return false
 	}
-	if s.Owner.Kind == "manual" {
-		return s.State == "active" && b == l.current && b.Info.OwnerScope == "manual" && b.Info.OwnerID == s.SessionID && b.Info.BindingID == s.BindingID
+	if b.Info.OwnerScope == "manual" {
+		return s.Owner.Kind == "manual" && s.State == "active" && b.Info.OwnerID == s.SessionID && b.Info.BindingID == s.BindingID
 	}
-	e := l.endpoints[b.Info.AttemptID]
-	return s.State == "paused" && s.Capture.Scope.Authority.Kind == "definition" && s.Owner.DefinitionHash == s.Capture.Scope.Authority.DefinitionHash &&
-		s.Capture.GrantedRunID == s.Owner.RunID && b.Info.OwnerScope == "run" && b.Info.OwnerID == s.Owner.RunID &&
-		e != nil && !e.closing && e.current == b && e.info.EndpointID == b.Info.EndpointID && e.info.BindingID == b.Info.BindingID &&
-		e.info.State == "active" && e.info.RunID == s.Owner.RunID && e.info.DefinitionHash == s.Owner.DefinitionHash
+	return b.Info.OwnerScope == "run" && b.Info.AttemptID != "" &&
+		explicitProxyRunGranted(s, b.Info.OwnerID, s.Owner.DefinitionHash)
 }
 
 func (n *Netplane) explicitProxySocketLocked(l *listener, b *runtimeBinding, listenAddress net.Addr, c net.Conn) (*contracts.ExplicitProxyFlowSource, error) {
 	if !n.explicitProxyBindingLocked(l, b) {
 		return nil, errors.New("EXPLICIT_PROXY_SCOPE_APPROVAL_REQUIRED")
 	}
+	if l.session.Address != listenAddress.String() {
+		return nil, errors.New("EXPLICIT_PROXY_ROUTE_CHANGED")
+	}
 	if _, err := n.explicitProxyGuardsLocked(context.Background(), l.session); err != nil {
 		return nil, err
 	}
-	source := &contracts.ExplicitProxyFlowSource{ConnectionID: store.ID("proxy_connection"), ScopeHash: l.session.Capture.ScopeHash, RouteID: l.session.RouteID, LocalAddress: c.LocalAddr().String(), RemoteAddress: c.RemoteAddr().String(), SourceStrength: "route-only"}
-	if b.Info.AttemptID != "" {
-		e := l.endpoints[b.Info.AttemptID]
-		var route contracts.ProxyRoute
-		if _, err := n.DB.GetInWorkspace(context.Background(), "proxy_route", e.info.RouteID, l.workspaceID, &route); err != nil {
-			return nil, err
-		}
-		// A wildcard listener accepts connections on concrete local addresses.
-		// Prove the route's bind identity using the listener that accepted this
-		// socket; retain the concrete addresses above as connection evidence.
-		if route.State != "ready" || route.ProofRef == "" || route.EndpointID != e.info.EndpointID || route.AttemptID != e.info.AttemptID || route.RunID != e.info.RunID || route.HostAddress != listenAddress.String() || route.HostAddress != e.info.HostAddress || route.ProxyAddress != e.info.ProxyAddress {
-			return nil, errors.New("EXPLICIT_PROXY_ATTEMPT_ROUTE_CHANGED")
-		}
-		source.RouteID, source.EndpointID, source.AttemptID = e.info.RouteID, e.info.EndpointID, e.info.AttemptID
-	}
-	return source, nil
+	// This socket uses the session route. Its attempt is recorded by the
+	// binding and request source; the socket has no attempt-owned endpoint.
+	return &contracts.ExplicitProxyFlowSource{
+		ConnectionID: store.ID("proxy_connection"), ScopeHash: l.session.Capture.ScopeHash,
+		RouteID: l.session.RouteID,
+		LocalAddress: c.LocalAddr().String(), RemoteAddress: c.RemoteAddr().String(), SourceStrength: "route-only",
+	}, nil
 }
 
 func (n *Netplane) explicitProxyRequestAllowed(l *listener, c *boundConn) bool {
@@ -209,30 +206,6 @@ func (n *Netplane) explicitProxyRequestAllowed(l *listener, c *boundConn) bool {
 	}
 	_, err := n.explicitProxyGuardsLocked(context.Background(), l.session)
 	return err == nil
-}
-
-func (n *Netplane) startExplicitProxyAttempt(ctx context.Context, s Session, b contracts.Binding) error {
-	var e contracts.NetworkAttemptEndpoint
-	if _, err := n.DB.GetInWorkspace(ctx, "network_endpoint", b.EndpointID, s.WorkspaceID, &e); err != nil {
-		return err
-	}
-	if n.Routes == nil {
-		return errors.New("PROXY_ROUTE_MANAGER_UNAVAILABLE")
-	}
-	route, err := n.Routes.GetReady(ctx, s.WorkspaceID, e.RouteID, s.DeviceID)
-	if err != nil {
-		return err
-	}
-	if e.SessionID != s.SessionID || e.DeviceID != s.DeviceID || e.RunID != b.OwnerID || e.AttemptID != b.AttemptID || e.BindingID != b.BindingID || e.EndpointID != b.EndpointID || e.DefinitionHash != s.Owner.DefinitionHash || route.EndpointID != e.EndpointID || route.HostAddress != e.HostAddress || route.ProxyAddress != e.ProxyAddress {
-		return errors.New("EXPLICIT_PROXY_ATTEMPT_OWNER_CHANGED")
-	}
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	l := n.listeners[s.SessionID]
-	if !listenerLive(l) || !sameSession(l.session, s) || l.current == nil || l.current.Info.BindingID != b.BindingID || !n.explicitProxyBindingLocked(l, l.current) {
-		return errors.New("EXPLICIT_PROXY_ATTEMPT_OWNER_CHANGED")
-	}
-	return nil
 }
 
 // HTTP producers persist directly into the binding journal. Synchronizing reads
@@ -252,7 +225,9 @@ func (n *Netplane) syncExplicitProxyCapture(ctx context.Context, workspace, bind
 	}
 	for _, flow := range flows {
 		source := flow.ExplicitProxySource
-		if source == nil || source.ScopeHash != s.Capture.ScopeHash || source.EndpointID != b.EndpointID || source.AttemptID != b.AttemptID || flow.BindingID != b.BindingID {
+		if source == nil || source.ScopeHash != s.Capture.ScopeHash || source.RouteID != s.RouteID ||
+			source.EndpointID != "" || source.AttemptID != "" || flow.BindingID != b.BindingID ||
+			flow.SessionID != b.SessionID || flow.DeviceID != b.DeviceID || flow.Generation != b.Revision {
 			continue
 		}
 		n.mu.Lock()

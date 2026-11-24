@@ -23,6 +23,17 @@ func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, devic
 		n.mu.Unlock()
 		return n.closeRecoveredRunEndpoints(ctx, workspace, sessionID, device, run, attempt)
 	}
+	if isExplicitProxyCapture(l.session) {
+		if l.session.WorkspaceID != workspace || l.session.DeviceID != device {
+			n.mu.Unlock()
+			return errors.New("NETWORK_SESSION_OWNER_CHANGED")
+		}
+		n.mu.Unlock()
+		_, err := n.closeSelectedBindings(ctx, l, run, func(b *runtimeBinding) bool {
+			return b != nil && b.Info.OwnerScope == "run" && b.Info.OwnerID == run && b.Info.AttemptID == attempt
+		})
+		return err
+	}
 	e := l.endpoints[attempt]
 	if e == nil {
 		n.mu.Unlock()

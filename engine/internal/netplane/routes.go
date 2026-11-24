@@ -162,14 +162,14 @@ func (n *Netplane) PrepareProxyRoute(ctx context.Context, workspace, sessionID s
 	return n.Routes.Prepare(ctx, session, device, request)
 }
 
-// ProxyEndpoint is an attempt-owned view of an already prepared route. It
-// performs no route creation and never changes proxy authentication policy.
+// ProxyEndpoint delivers an already prepared endpoint to a managed attempt
+// client. Explicit proxy clients use their session route before the Run starts.
 func (n *Netplane) ProxyEndpoint(ctx context.Context, workspace, sessionID, deviceID, runID, bindingID string) (contracts.NetworkProxyEndpoint, error) {
 	var sourceSession Session
 	if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &sourceSession); err != nil {
 		return contracts.NetworkProxyEndpoint{}, err
 	}
-	if isHostRouteCapture(sourceSession) {
+	if isHostRouteCapture(sourceSession) || isExplicitProxyCapture(sourceSession) {
 		return contracts.NetworkProxyEndpoint{}, errors.New("SOURCE_HAS_NO_PROXY_ENDPOINT")
 	}
 

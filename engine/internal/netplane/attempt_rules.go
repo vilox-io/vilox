@@ -109,7 +109,7 @@ func (n *Netplane) lockAttemptBinding(ctx context.Context, workspace, bindingID 
 		if listener.workspaceID != workspace || listener.closing || listener.retiring {
 			continue
 		}
-		if isHostRouteCapture(listener.session) && listener.current != nil && listener.current.Info.BindingID == bindingID && listener.current.Info.OwnerScope == "run" {
+		if (isHostRouteCapture(listener.session) || isExplicitProxyCapture(listener.session)) && listener.current != nil && listener.current.Info.BindingID == bindingID && listener.current.Info.OwnerScope == "run" {
 			binding = listener.current
 		}
 		for _, endpoint := range listener.endpoints {
