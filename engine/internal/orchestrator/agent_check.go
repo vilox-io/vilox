@@ -57,6 +57,27 @@ func (o *Orchestrator) agentCheck(ctx context.Context, workspace string, w contr
 			"The reference is retained evidence from this attempt, not the current UI or input authority. " +
 			"For pass or fail cite both screenshot refs; unavailable or ambiguous comparison remains unverified. " +
 			"Engine-resolved observation roles: " + string(roleJSON) + ". Expectation: " + expectation
+	} else if observationID := getString(params, "observationId"); observationID != "" {
+		var observation contracts.Observation
+		if _, err := o.Store.GetInWorkspace(ctx, "observation", observationID, workspace, &observation); err != nil {
+			return contracts.CheckResult{}, err
+		}
+		device, err := o.Authority.Device(ctx, a.DeviceID)
+		if err != nil {
+			return contracts.CheckResult{}, err
+		}
+		if observation.ObsID != observationID || !observation.AfterSettled || observation.Origin.HoldID != a.HoldID ||
+			observation.DeviceID != a.DeviceID || observation.AppContext == "" || observation.AppContext != w.Apps[device.Platform] ||
+			observation.SessionID != a.SessionIDAtStart || observation.Epoch != a.EpochAtStart {
+			return contracts.CheckResult{}, errors.New("AGENT_CHECK_OBSERVATION_OUT_OF_SCOPE")
+		}
+		resolved, _, err := o.agentCheckObservationEvidence(ctx, workspace, a, observation)
+		if err != nil {
+			return contracts.CheckResult{}, err
+		}
+		refs = []string{resolved.ScreenshotRef}
+		goal = "Evaluate this fixed author expectation against the supplied settled screenshot saved by this attempt. " +
+			"Cite that screenshot for your verdict. Expectation: " + expectation
 	} else {
 		observation, err := o.agentObservation(ctx, workspace, a, contracts.ObservePixels)
 		if err != nil {

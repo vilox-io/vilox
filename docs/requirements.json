@@ -3164,7 +3164,7 @@
     "state": "current_build_three_simulators_lab66_pass_physical_and_business_acceptance_open",
     "finalGoalCloseout": {
       "boundary": "三台模拟器沿用 ee450aabc5814adfb78dcbfcd63ca42c 已封存的同版 Lab 66/66，各 242 项断言。鸿蒙 Lab 网络覆盖采用 HTTPS 反向路由。剩余模拟器范围是天马实际 Mock、老搜索 58/89/96 和五项 CMP。真机能验则验，逐项留证记录跳过原因。业务失败和未决按原结果记录。",
-      "installedBuildId": "d649cd4f64374f829477a02d8acc167f",
+      "installedBuildId": "223a18063fa24d30ac2541abb9cb951e",
       "simulatorCases": "天马 GET app.bilibili.com/x/v2/feed/index；老搜索 58、89、96；CMP 96 布局、96 一行/两行标题、147 价格与券条、58 长按钮、108 长广告标省略。",
       "finishCriteria": "逐台完成模拟器代表业务，记录 DD 原值和本地覆盖，确认实际搜索路由，完成后读回原值。对可用真机分别核实 Lab、真实抓包与 Mock、适用的无线执行。系统安装保护、授权、离线或已有未决操作挡住某项时，记录现场结果并继续其他目标。关闭本轮可结算的活动会话、隧道、路由和端口，保留 Vilox CA、配对、配置与历史未决记录。按设备登记已通过、失败、未决和明确跳过项。通过相关构建、合同和台账检查，完成本地提交。",
       "targets": [
@@ -3181,8 +3181,8 @@
         },
         {
           "device": "iOS 模拟器",
-          "observed": "天马实际 Mock，HTTP/2 200。原 DD 生效值 true、无本地覆盖，切至 false 后老搜索 58/89/96 实跑 3/3、14 项断言。随后清除单键覆盖，读回 true、无覆盖。CMP 96 两项各 37 个断言通过，108 的 13 项通过。R86 通过同帧视觉定位关闭浮窗，两条定向用例发出实际搜索输入。原 58 记录中两个连接的退出证明在停止录制时丢失，底层回执与字节一致。R87 让两个边界保留现有原始退出回执和已发布请求。定向 58 实跑 25/25、11 次输入均结算，两阶段都有 Mock 交付证据，5 项尝试资源关闭且会话已结束。实际窗口记录了带两份证明的终态域，原两条连接的同一时序当次未重现。 R89 147 实际移除浮窗，第一阶段券条垂直居中断言通过。封存 17/79 通过、62 项未执行，13 次原生输入均结算；第二段结束录制时报 HTTP2_FROZEN_PREFIX_MEMORY_BUDGET，抓包会话正式结束。 R91 到第三段时核对 2,524 个连接域并实测回收 24 页，退出读回随后重填缓存，发布退出证明时再次达内存上限。封存 30/79 通过、49 项未执行，14 次输入均结算，5 项尝试资源及抓包会话都已关闭。 R92 完成第三段录制的开始、停止和退出发布，最多 2,907 个连接域且实测回收 58 页。后续回读两份录制证明时，累计预留约 189 MB 超过证据读取上限，封存 30/79、16 次输入均结算，5 项尝试资源与抓包会话已关闭。 R93 第二段证明从相近规模的 39 MB 降到 16 MB，并完成实际读回。第三段启动时一条 8089 重连的原始字节因共享内存耗尽未发布，报告保留 30/79、49 项未执行，会话已关闭。 R94 越过前三段的抓包、Mock 和证据回读。第四段在 4,686 条连接的重复原始事件读取中触及原 15 秒窗口，封存 43/79、33 次输入结算，已恢复原主题，尝试资源与会话关闭。 R95 到第五段停止时核对 3,492/5,866 个连接后超时，封存 56/79、35 次输入结算，会话结束。R96 逐页批量核对原事件，完成前四段抓包收尾；第四段两份前缀和配套回执的重复读取消耗超过 128 MiB，封存 43/79、35 次输入结算。R95 与 R96 的运行、尝试和会话资源均已关闭。 R98 解码完成即归还临时内存额度，第四段录制启动仍超时，封存 43/79、33 次输入全部结算，抓包会话已结束。R100 首跑停在移除调试浮窗后的首页等待，79 项未执行、5 次输入均结算、会话结束。重新读回首页搜索入口后，单独派发同一条 147。 R100 第二轮越过第五段，69/79 通过，末段创建录制时证据发布触及捕获内存上限，末 10 项未执行。39 次输入均结算，5 项尝试资源、3 项运行资源与网络会话全部关闭，原夜间主题已读回恢复。 R101 原串行复跑实测跨过证据发布内存阻断，最后一段录制开始、停止的底层边界均成功。整条用例在停止调用回传前触及原 900 秒时限，封存 69/79、34 次输入均结算、5 项尝试资源与 3 项运行资源和会话关闭。原始与最后可读回的主题均为夜间，超时后未得到作者正常恢复回执。",
-          "remaining": "CMP 4/5。定向复跑 147 时只并行同一已出现结果页的原视觉审查和原抓包校验，双方结束后才导航。已核对仍是 79 项断言、原 900 秒、retry=0，等待封存。",
+          "observed": "天马实际 Mock，HTTP/2 200。原 DD 生效值 true、无本地覆盖，切至 false 后老搜索 58/89/96 实跑 3/3、14 项断言。随后清除单键覆盖，读回 true、无覆盖。CMP 96 两项各 37 个断言通过，108 的 13 项通过。R86 通过同帧视觉定位关闭浮窗，两条定向用例发出实际搜索输入。原 58 记录中两个连接的退出证明在停止录制时丢失，底层回执与字节一致。R87 让两个边界保留现有原始退出回执和已发布请求。定向 58 实跑 25/25、11 次输入均结算，两阶段都有 Mock 交付证据，5 项尝试资源关闭且会话已结束。实际窗口记录了带两份证明的终态域，原两条连接的同一时序当次未重现。 R89 147 实际移除浮窗，第一阶段券条垂直居中断言通过。封存 17/79 通过、62 项未执行，13 次原生输入均结算；第二段结束录制时报 HTTP2_FROZEN_PREFIX_MEMORY_BUDGET，抓包会话正式结束。 R91 到第三段时核对 2,524 个连接域并实测回收 24 页，退出读回随后重填缓存，发布退出证明时再次达内存上限。封存 30/79 通过、49 项未执行，14 次输入均结算，5 项尝试资源及抓包会话都已关闭。 R92 完成第三段录制的开始、停止和退出发布，最多 2,907 个连接域且实测回收 58 页。后续回读两份录制证明时，累计预留约 189 MB 超过证据读取上限，封存 30/79、16 次输入均结算，5 项尝试资源与抓包会话已关闭。 R93 第二段证明从相近规模的 39 MB 降到 16 MB，并完成实际读回。第三段启动时一条 8089 重连的原始字节因共享内存耗尽未发布，报告保留 30/79、49 项未执行，会话已关闭。 R94 越过前三段的抓包、Mock 和证据回读。第四段在 4,686 条连接的重复原始事件读取中触及原 15 秒窗口，封存 43/79、33 次输入结算，已恢复原主题，尝试资源与会话关闭。 R95 到第五段停止时核对 3,492/5,866 个连接后超时，封存 56/79、35 次输入结算，会话结束。R96 逐页批量核对原事件，完成前四段抓包收尾；第四段两份前缀和配套回执的重复读取消耗超过 128 MiB，封存 43/79、35 次输入结算。R95 与 R96 的运行、尝试和会话资源均已关闭。 R98 解码完成即归还临时内存额度，第四段录制启动仍超时，封存 43/79、33 次输入全部结算，抓包会话已结束。R100 首跑停在移除调试浮窗后的首页等待，79 项未执行、5 次输入均结算、会话结束。重新读回首页搜索入口后，单独派发同一条 147。 R100 第二轮越过第五段，69/79 通过，末段创建录制时证据发布触及捕获内存上限，末 10 项未执行。39 次输入均结算，5 项尝试资源、3 项运行资源与网络会话全部关闭，原夜间主题已读回恢复。 R101 原串行复跑实测跨过证据发布内存阻断，最后一段录制开始、停止的底层边界均成功。整条用例在停止调用回传前触及原 900 秒时限，封存 69/79、34 次输入均结算、5 项尝试资源与 3 项运行资源和会话关闭。原始与最后可读回的主题均为夜间，超时后未得到作者正常恢复回执。 R101 并行轮 68/79，白天 p2 视觉未决，末组未完成；会话已关闭。取色断言改按券条实际像素匹配 Graph_bg_thin。R101 取色轮 34/85，三组白天券底色及布局均通过，第三组抓包边界提交超时，夜间组未执行。19 次输入结算，9 项尝试和运行资源关闭，单独读回并恢复原夜间主题。R102 已安装，允许在同一次尝试内对留存截图做布局审查；首轮移除浮窗后首页读取失败，零业务断言，抓包关闭。 R102 按可见首页搜索入口与浮窗消失的同帧事实就绪。147 定向正式通过，85/85，原 79 项语义保留并增加六组实际券条色值断言。每组恰一条 SearchAll、准确 Mock 和实际交付响应，保存的六张结果截图布局均通过。三组白天 #F6F7F8、三组夜间 #1E2022，41 次输入全部结算，8 项资源关闭，抓包会话结束，原夜间主题读回。实际 899.407 秒，原 900 秒时限、retry=0，单轮耗时余量很小。",
+          "remaining": "本轮代表业务已验，天马 1/1、老搜索 3/3、CMP 5/5。147 本次正式通过，性能余量仍小。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/ios-native-feed/sealed-report.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-cmp-96-cache-repair/sealed-report.json",
@@ -3218,7 +3218,14 @@
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-cmp-147-r100-home-readable/sealed-report.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-cmp-147-r101-released-query-cache/run-start.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r101-closeout/ios-147-sealed-readback.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-cmp-147-r101-in-parallel/run-start.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-cmp-147-r101-in-parallel/run-start.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r101-closeout/ios-147-measured-coupon-sealed-readback.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r101-closeout/ios-147-measured-coupon-theme-confirmed.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-cmp-147-r102-saved-layout/sealed-report.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-cmp-147-r102-single-home-read/sealed-report.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-cmp-147-r102-home-ready-frames/sealed-report.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-cmp-147-r102-home-ready-frames/session-stop.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r102-coupon-closeout/ios-147-sealed-readback.json"
           ]
         },
         {
