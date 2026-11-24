@@ -1,6 +1,7 @@
 package netplane
 
 import (
+	"container/list"
 	"context"
 	"encoding/json"
 	"errors"
@@ -216,6 +217,8 @@ type hostCaptureReceiptPagesKey struct{}
 type hostCaptureReceiptPage struct {
 	item   contracts.EvidenceItem
 	events []iossimcapture.Event
+	charge int
+	recent *list.Element
 }
 
 type hostCaptureReceiptPages struct {
@@ -224,8 +227,10 @@ type hostCaptureReceiptPages struct {
 	captureID, checkpointID, sourceCursorID string
 	boundary                                *recordingHostBoundaryTiming
 	pages                                   map[string]hostCaptureReceiptPage
+	recency                                 list.List
 	terminalReceipts                        *recordingTerminalReceipts
 	charge, uniquePages, eventLoads, hits   int
+	evictions                               int
 	readNs, decodeNs                        int64
 }
 
@@ -236,8 +241,42 @@ func (p *hostCaptureReceiptPages) close() {
 
 func (p *hostCaptureReceiptPages) releasePages() {
 	clear(p.pages)
+	p.recency.Init()
 	p.pool.release(p.workspace, p.charge)
 	p.charge = 0
+}
+
+// The same pool also serves the live streams producing the recording. Hold
+// space for their chunk buffers while admitting rereadable journal pages and
+// recording scratch, so a checkpoint cannot consume its own input evidence.
+const recordingLiveCaptureHeadroom = 32 * contracts.NetworkStreamChunkBytes
+
+// Cached decodes can be read again from their immutable evidence.
+func (p *hostCaptureReceiptPages) yieldFor(size int) {
+	for p.pool.available(p.workspace) < size {
+		oldest := p.recency.Back()
+		if oldest == nil {
+			return
+		}
+		id := oldest.Value.(string)
+		page := p.pages[id]
+		delete(p.pages, id)
+		p.recency.Remove(oldest)
+		p.charge -= page.charge
+		p.pool.release(p.workspace, page.charge)
+		p.evictions++
+	}
+}
+
+func acquireRecordingMemory(pool *captureMemory, workspace string, size int, pages *hostCaptureReceiptPages) bool {
+	if pool.acquireWithHeadroom(workspace, size, recordingLiveCaptureHeadroom) {
+		return true
+	}
+	if pages == nil || pages.pool != pool || pages.workspace != workspace || pages.charge == 0 {
+		return false
+	}
+	pages.yieldFor(size + recordingLiveCaptureHeadroom)
+	return pool.acquireWithHeadroom(workspace, size, recordingLiveCaptureHeadroom)
 }
 
 func (n *Netplane) readHostCaptureSourcePage(ctx context.Context, workspace, evidenceID string) (hostCaptureReceiptPage, error) {
@@ -251,6 +290,7 @@ func (n *Netplane) readHostCaptureSourcePage(ctx context.Context, workspace, evi
 		}
 		if page, ok := pages.pages[evidenceID]; ok {
 			pages.hits++
+			pages.recency.MoveToFront(page.recent)
 			return page, nil
 		}
 	}
@@ -276,7 +316,9 @@ func (n *Netplane) readHostCaptureSourcePage(ctx context.Context, workspace, evi
 	}
 	// The evidence read owns this page for validation. Charge the capture pool
 	// only when retaining the verified decode for reuse across proof phases.
-	if pages != nil && pages.pool.acquire(workspace, charge) {
+	if pages != nil && pages.pool.acquireWithHeadroom(workspace, charge, recordingLiveCaptureHeadroom) {
+		page.charge = charge
+		page.recent = pages.recency.PushFront(evidenceID)
 		pages.charge += charge
 		pages.uniquePages++
 		pages.pages[evidenceID] = page
@@ -316,14 +358,21 @@ func (n *Netplane) loadHostCaptureSourceEvent(ctx context.Context, workspace str
 		event.Data["configurationHash"] != record.ConfigurationHash {
 		return event, item, errors.New("HOST_CAPTURE_EVENT_EVIDENCE_INVALID")
 	}
-	var stored iossimcapture.Event
-	if _, err := n.DB.GetInWorkspace(ctx, "host_capture_event", eventID, workspace, &stored); err != nil {
+	if err := n.verifyHostCaptureEventDocument(ctx, workspace, eventID, event); err != nil {
 		return event, item, err
 	}
-	if captureHash(stored.Data) != captureHash(event.Data) {
-		return event, item, errors.New("HOST_CAPTURE_EVENT_CHANGED")
-	}
 	return event, item, nil
+}
+
+func (n *Netplane) verifyHostCaptureEventDocument(ctx context.Context, workspace, eventID string, event iossimcapture.Event) error {
+	var stored iossimcapture.Event
+	if _, err := n.DB.GetInWorkspace(ctx, "host_capture_event", eventID, workspace, &stored); err != nil {
+		return err
+	}
+	if captureHash(stored.Data) != captureHash(event.Data) {
+		return errors.New("HOST_CAPTURE_EVENT_CHANGED")
+	}
+	return nil
 }
 
 func decodeHostCaptureTCPTerminal(record hostCaptureReadOwner, cursor hostCaptureSourceCursor, binding contracts.Binding, connectionID string, selected, connected, closed iossimcapture.Event) (*hostCaptureTCPTerminal, error) {

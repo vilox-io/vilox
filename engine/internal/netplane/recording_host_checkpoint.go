@@ -22,7 +22,7 @@ import (
 	"dev.vilox/engine/internal/vpntunnel"
 )
 
-const recordingHostPrefixContract = "network_host_recording_input_prefix_v3"
+const recordingHostPrefixContract = "network_host_recording_input_prefix_v4"
 
 // Only pending identities and live relays occupy native checkpoint gates.
 // Previously closed sources still need proof, but do not occupy those gates.
@@ -53,6 +53,8 @@ type recordingConnectInputPrefix struct {
 
 type recordingHostInputDomain struct {
 	FailedDial                   *recordingFailedDialDomain        `json:"failedDial,omitempty"`
+	FailedDialHostSHA256         string                            `json:"failedDialHostSha256,omitempty"`
+	FailedDialNativeSHA256       string                            `json:"failedDialNativeSha256,omitempty"`
 	HeldFailedDial               *recordingHeldFailedDialDomain    `json:"heldFailedDial,omitempty"`
 	RetiredHost                  *recordingRetiredHostDomain       `json:"retiredHost,omitempty"`
 	Connect                      *recordingConnectInputPrefix      `json:"connect,omitempty"`
@@ -426,6 +428,12 @@ func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session
 		HostWire: inputCheckpointPrefix{Bytes: host.Wire.ReadBytes, SHA256: host.Wire.ReadSHA256}}
 	domain.EvidenceRefs = append(domain.EvidenceRefs, record.EvidenceRefs...)
 	if domain.FailedDial != nil {
+		// The journal events and host retirement evidence already own these
+		// receipts. Each cut records their identity without copying them.
+		domain.FailedDialHostSHA256 = captureHash(host)
+		domain.FailedDialNativeSHA256 = captureHash(domain.Native.Terminal)
+		domain.Terminal = nil
+		domain.Native.Terminal = nil
 		return nil
 	}
 	if domain.TLSPreapplication != nil {
@@ -572,7 +580,7 @@ func (input recordingHostInputLease) physicalOwner() *transparentIngress {
 	return input.owner
 }
 
-func revalidateRecordingLiveHostInput(input recordingHostInputLease) error {
+func revalidateRecordingLiveHostInput(ctx context.Context, input recordingHostInputLease) error {
 	root := input.physicalOwner()
 	root.mu.Lock()
 	observed := root.recordingWireObservationLocked()
@@ -615,7 +623,7 @@ func revalidateRecordingLiveHostInput(input recordingHostInputLease) error {
 			return errors.New("NETWORK_RECORDING_CONNECT_FRONTIER_CHANGED")
 		}
 	}
-	facts, err := input.owner.revalidateRecordingInputCheckpoint(input.cut, input.lease)
+	facts, err := input.owner.revalidateRecordingInputCheckpoint(ctx, input.cut, input.lease)
 	if err != nil {
 		return err
 	}
@@ -940,7 +948,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 			"inventoryStage", timing.inventoryStage, "inventoryPhaseNs", timing.inventoryPhases, "inventoryCurrentNativeId", timing.inventoryNativeID, "inventoryTotal", timing.inventoryTotal, "inventoryCompleted", timing.inventoryCompleted,
 			"domainsTotal", timing.domainsTotal, "domainsCompleted", timing.domainsCompleted, "currentNativeId", timing.nativeID, "currentSourceId", timing.sourceID, "domainKind", timing.domainKind, "domainElapsedNs", domainNs,
 			"lastCompletedNativeId", timing.lastCompletedNativeID, "waitKind", timing.waitKind, "waitElapsedNs", waitNs, "cleanupNs", timing.cleanupNs,
-			"uniquePages", pages.uniquePages, "eventLoads", pages.eventLoads, "pageReuseHits", pages.hits, "retainedBytes", pages.charge, "pageReadNs", pages.readNs, "pageDecodeNs", pages.decodeNs, "sourceRowReads", sourceReads.Stats(),
+			"uniquePages", pages.uniquePages, "eventLoads", pages.eventLoads, "pageReuseHits", pages.hits, "pageEvictions", pages.evictions, "retainedBytes", pages.charge, "pageReadNs", pages.readNs, "pageDecodeNs", pages.decodeNs, "sourceRowReads", sourceReads.Stats(),
 			"terminalPreflightReceipts", len(terminalReceipts.prepared), "terminalPreflightHits", terminalReceipts.hits)
 	}()
 	var leases []recordingHostInputLease
@@ -965,7 +973,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	if err != nil {
 		return result, true, err
 	}
-	history := recordingNativeHistoryBudget{pool: n.captureMemory, workspace: workspace}
+	history := n.recordingNativeHistory(holdCtx, workspace)
 	defer history.close()
 	prefix, owned, err := n.prepareRecordingHostPrefix(holdCtx, s, info, recording, cut, &history)
 	leases = owned
@@ -1027,6 +1035,9 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	if err = n.revalidateRecordingHostInputs(holdCtx, info, recording, prefix, leases, retiredInputs, readContinuations); err != nil {
 		return result, true, err
 	}
+	// The last input revalidation consumed the derived history. The release
+	// phase uses the committed receipt, input leases and the native readback.
+	history.close()
 	commitHash, err := recordingHostReceiptHash(result)
 	if err != nil {
 		return result, true, err
@@ -1051,6 +1062,9 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	if err != nil || released.ReleaseState != "released" || released.HostCommitReceiptSHA256 != commitHash {
 		return result, true, errors.Join(err, errors.New("NETWORK_RECORDING_CHECKPOINT_RELEASE_UNCONFIRMED"))
 	}
+	// Reading the release can fill the journal cache again. The typed receipt
+	// already owns the verified references needed for publication.
+	pages.releasePages()
 	timing.setPhase("release_publication")
 	result, handled, err = n.publishRecordingHostRelease(releaseCtx, workspace, bindingID, item.EvidenceID, phase, result, commitHash, released, retiredInputs, readContinuations)
 	if err == nil {

@@ -444,6 +444,10 @@ func (n *Netplane) readRecordingPrefixWindow(ctx context.Context, workspace stri
 	}
 	window.Complete = true
 	window.KnowledgeThrough = knowledge
+	recordingRefs := make(map[string]bool, len(recording.EvidenceRefs))
+	for _, id := range recording.EvidenceRefs {
+		recordingRefs[id] = true
+	}
 	for _, phase := range []string{"start", "stop"} {
 		b := &window.Start
 		expectedSeq := recording.AfterSeq
@@ -458,20 +462,22 @@ func (n *Netplane) readRecordingPrefixWindow(ctx context.Context, workspace stri
 		}
 		b.Event = event
 		read := func(id, kind string, value any) error {
-			if !slices.Contains(recording.EvidenceRefs, id) {
+			if !recordingRefs[id] {
 				return recordingPrefixError("unretained evidence")
 			}
-			raw, item, done, e := n.Evidence.ReadOwned(ctx, id, workspace)
+			done, e := n.Evidence.DecodeOwned(ctx, id, workspace, func(raw []byte, item contracts.EvidenceItem) error {
+				if item.Kind != kind || item.Hash != digest.Hash(raw) || contracts.DecodeJSON(raw, value) != nil {
+					return recordingPrefixError(kind)
+				}
+				if kind == "network_recording_input_prefix" && !recordingHTTP1InterruptFieldsPresent(raw) {
+					return recordingPrefixError("TLS HTTP1 interrupt fields")
+				}
+				return nil
+			})
 			if e != nil {
 				return e
 			}
 			releases = append(releases, done)
-			if item.Kind != kind || item.Hash != digest.Hash(raw) || contracts.DecodeJSON(raw, value) != nil {
-				return recordingPrefixError(kind)
-			}
-			if kind == "network_recording_input_prefix" && !recordingHTTP1InterruptFieldsPresent(raw) {
-				return recordingPrefixError("TLS HTTP1 interrupt fields")
-			}
 			window.EvidenceRefs = append(window.EvidenceRefs, id)
 			return nil
 		}
@@ -533,19 +539,23 @@ func (n *Netplane) readRecordingPrefixWindow(ctx context.Context, workspace stri
 			if _, err = n.DB.GetInWorkspace(ctx, "evidence", id, workspace, &item); err != nil {
 				return
 			}
-			if item.WorkspaceID != workspace || item.Availability != "available" || !slices.Contains(recording.EvidenceRefs, id) {
+			if item.WorkspaceID != workspace || item.Availability != "available" || !recordingRefs[id] {
 				err = recordingPrefixError("source evidence availability")
 				return
 			}
 			window.EvidenceRefs = append(window.EvidenceRefs, id)
 		}
+		boundaryRefs := make(map[string]bool, len(r.Boundary.Recording.EvidenceRefs))
+		for _, id := range r.Boundary.Recording.EvidenceRefs {
+			boundaryRefs[id] = true
+		}
 		for _, id := range p.SourceEvidenceRefs {
-			if !slices.Contains(r.Boundary.Recording.EvidenceRefs, id) {
+			if !boundaryRefs[id] {
 				err = recordingPrefixError("boundary evidence closure")
 				return
 			}
 		}
-		positive, e := n.verifyRecordingHostProducer(ctx, workspace, binding, prefix, r, &window.EvidenceRefs)
+		positive, e := n.verifyRecordingHostProducer(ctx, workspace, binding, prefix, r, event.BoundarySeq, &window.EvidenceRefs)
 		if e != nil {
 			err = e
 			return
@@ -609,6 +619,20 @@ func recordingBoundarySnapshotMatches(current, saved store.NetworkRecordingDocum
 
 func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace string, binding contracts.Binding, recording store.NetworkRecordingDocument, cut hostCaptureCheckpointReceipt, domain recordingHostInputDomain, boundary int64, phase string) (bool, error) {
 	d := domain.Cut
+	if domain.FailedDial != nil {
+		// The producer verifier joins this finite domain to the original
+		// native terminal and host receipt while both are in hand.
+		if domain.Terminal != nil || domain.Native.Terminal != nil || domain.Native.PreCarrier != nil || domain.Native.ReservationTerminal != nil || domain.PlanSourceScope != nil ||
+			domain.Connect != nil || domain.Live != nil || domain.RetiredHost != nil || domain.HeldFailedDial != nil || domain.TLSPreapplication != nil ||
+			len(domain.Publications) != 0 || domain.WireReadError != "" || domain.HTTP1ReadInterruptWireErrors != 0 ||
+			!validLowerSHA256(domain.FailedDialHostSHA256) || !validLowerSHA256(domain.FailedDialNativeSHA256) {
+			return false, recordingPrefixError("compact failed dial domain")
+		}
+		return true, nil
+	}
+	if domain.FailedDialHostSHA256 != "" || domain.FailedDialNativeSHA256 != "" {
+		return false, recordingPrefixError("unexpected failed dial receipt reference")
+	}
 	if domain.PlanSourceScope != nil {
 		return n.verifyRecordingPlanSourceScope(ctx, workspace, binding, recording, cut, domain, phase)
 	}
@@ -660,9 +684,6 @@ func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace str
 		}
 		return n.verifyRecordingHeldFailedDial(ctx, workspace, binding, cut, domain.Native, p, boundary)
 	}
-	if domain.FailedDial != nil && (domain.Connect != nil || domain.Live != nil || domain.TLSPreapplication != nil) {
-		return false, recordingPrefixError("failed dial domain owner")
-	}
 	if domain.Connect != nil {
 		return verifyRecordingConnectDomain(workspace, binding, cut, domain)
 	}
@@ -712,13 +733,6 @@ func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace str
 		native := domain.Native.Terminal
 		if d.Observed != (inputCheckpointPrefix{Bytes: native.ClientReadBytes, SHA256: native.ClientObservedSHA256}) || d.Sent != (inputCheckpointPrefix{Bytes: native.ClientSendCompletedBytes, SHA256: native.ClientSendCompletedSHA256}) || d.HostWire != (inputCheckpointPrefix{Bytes: host.Wire.ReadBytes, SHA256: host.Wire.ReadSHA256}) {
 			return false, recordingPrefixError("terminal B/C/W")
-		}
-		if domain.FailedDial != nil {
-			original, refs, err := n.recordingFailedDial(ctx, workspace, binding, host, domain.Native, cut, boundary)
-			if err != nil {
-				return false, err
-			}
-			return original != nil && reflect.DeepEqual(original, domain.FailedDial) && recordingRefsContain(domain.EvidenceRefs, refs) && domain.FailedDial.Input == d.HostWire && len(domain.Publications) == 0, nil
 		}
 		if domain.TLSPreapplication != nil {
 			original, err := n.recordingTLSPreapplication(ctx, workspace, binding, host, native, boundary)
@@ -1092,7 +1106,7 @@ func (n *Netplane) recordingHistoricalHostOwner(ctx context.Context, workspace s
 
 // Historical verification uses stored operation results and raw journal rows.
 // It neither observes today's held state nor invokes a component/IPC helper.
-func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace string, binding contracts.Binding, prefix recordingHostPrefix, release recordingHostBoundaryRelease, evidenceRefs *[]string) (bool, error) {
+func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace string, binding contracts.Binding, prefix recordingHostPrefix, release recordingHostBoundaryRelease, boundary int64, evidenceRefs *[]string) (bool, error) {
 	cut, resumed := prefix.Producer, release.Released
 	invalid := errors.New("NETWORK_RECORDING_NATIVE_PREFIX_REFERENCE_INVALID")
 	r, err := n.recordingHistoricalHostOwner(ctx, workspace, cut)
@@ -1330,7 +1344,7 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 	if r.LostEvents || cursor.LostEvents {
 		return false, nil
 	}
-	history := recordingNativeHistoryBudget{pool: n.captureMemory, workspace: workspace}
+	history := n.recordingNativeHistory(ctx, workspace)
 	defer history.close()
 	selected, preCarrier, reservationTerminals, err := n.hostRecordingNativeSelected(ctx, r, cut, &history)
 	if err != nil {
@@ -1373,35 +1387,44 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 		if native.Selected != indexed.Selected || native.Connected != indexed.Connected && (!zeroInput || indexed.Connected.Sequence <= resumed.Released.Sequence) || !recordingRefsContain(native.EvidenceRefs, localRefs) {
 			return false, invalid
 		}
+		var terminal *hostCaptureTCPTerminal
 		if current, held := roster[id]; held {
 			if native.PreCarrier != nil || native.Current == nil || *native.Current != current {
 				return false, invalid
 			}
-			if native.Terminal != nil {
-				terminal, e := n.hostCaptureCheckpointRequestTerminal(ctx, r, birth, current)
+			if native.Terminal != nil || domain.FailedDial != nil {
+				terminal, e = n.hostCaptureCheckpointRequestTerminal(ctx, r, birth, current)
 				if e != nil {
 					return false, e
 				}
-				if native.Closed != indexed.Closed || !reflect.DeepEqual(terminal, native.Terminal) {
+				if native.Closed != indexed.Closed || domain.FailedDial == nil && !reflect.DeepEqual(terminal, native.Terminal) {
 					return false, invalid
 				}
 			} else if native.Closed.EventID != "" || indexed.Closed.EventID != "" && indexed.Closed.Sequence <= cut.SealSequence {
 				return false, invalid
 			}
-		} else if terminal := preCarrier[id]; terminal != nil {
-			if native.Current != nil || native.Terminal != nil || native.Connected.EventID != "" || native.Closed != indexed.Closed || native.Selected != terminal.Selected || native.Closed != terminal.Closed || terminal.Closed.Sequence > cut.HistoryThrough || !reflect.DeepEqual(native.PreCarrier, terminal) || !recordingRefsContain(native.EvidenceRefs, terminal.evidenceRefs()) {
+		} else if beforeCarrier := preCarrier[id]; beforeCarrier != nil {
+			if native.Current != nil || native.Terminal != nil || native.Connected.EventID != "" || native.Closed != indexed.Closed || native.Selected != beforeCarrier.Selected || native.Closed != beforeCarrier.Closed || beforeCarrier.Closed.Sequence > cut.HistoryThrough || !reflect.DeepEqual(native.PreCarrier, beforeCarrier) || !recordingRefsContain(native.EvidenceRefs, beforeCarrier.evidenceRefs()) {
 				return false, invalid
 			}
 		} else {
-			if native.PreCarrier != nil || native.Current != nil || native.Terminal == nil || native.Closed != indexed.Closed || native.Connected.EventID == "" || native.Closed.EventID == "" || native.Selected.Sequence >= native.Connected.Sequence || native.Connected.Sequence >= native.Closed.Sequence || native.Closed.Sequence > cut.HistoryThrough {
+			if native.PreCarrier != nil || native.Current != nil || native.Terminal == nil && domain.FailedDial == nil || native.Closed != indexed.Closed || native.Connected.EventID == "" || native.Closed.EventID == "" || native.Selected.Sequence >= native.Connected.Sequence || native.Connected.Sequence >= native.Closed.Sequence || native.Closed.Sequence > cut.HistoryThrough {
 				return false, invalid
 			}
-			terminal, e := decodeHostCaptureTCPTerminal(r, cursor, birth, id, original.selected, original.connected, original.closed)
+			terminal, e = decodeHostCaptureTCPTerminal(r, cursor, birth, id, original.selected, original.connected, original.closed)
 			if e != nil {
 				return false, e
 			}
-			if !reflect.DeepEqual(terminal, native.Terminal) || !terminal.CallbacksJoined {
+			if domain.FailedDial == nil && !reflect.DeepEqual(terminal, native.Terminal) || !terminal.CallbacksJoined {
 				return false, invalid
+			}
+		}
+		if domain.FailedDial != nil {
+			if terminal == nil || captureHash(terminal) != domain.FailedDialNativeSHA256 {
+				return false, invalid
+			}
+			if err := n.verifyRecordingFailedDialReference(ctx, workspace, binding, cut, domain, terminal, boundary); err != nil {
+				return false, err
 			}
 		}
 		seen++
@@ -1565,7 +1588,8 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 		if !exists || old.Native.ReservationID != later.Native.ReservationID || old.Native.SourceEpoch != later.Native.SourceEpoch || old.Native.AdmissionOrdinal != later.Native.AdmissionOrdinal || old.Cut.SourceID != later.Cut.SourceID && !emptyAtStart || old.Cut.Observed.Bytes > later.Cut.Observed.Bytes || old.Cut.Observed.Bytes == later.Cut.Observed.Bytes && old.Cut.Observed.SHA256 != later.Cut.Observed.SHA256 || old.Terminal != nil && captureHash(old.Terminal) != captureHash(later.Terminal) || old.Native.PreCarrier != nil && !reflect.DeepEqual(old.Native.PreCarrier, later.Native.PreCarrier) {
 			return false, recordingPrefixError("source/domain prefix changed")
 		}
-		if old.FailedDial != nil && !reflect.DeepEqual(old.FailedDial, later.FailedDial) {
+		if old.FailedDial != nil && (!reflect.DeepEqual(old.FailedDial, later.FailedDial) ||
+			old.FailedDialHostSHA256 != later.FailedDialHostSHA256 || old.FailedDialNativeSHA256 != later.FailedDialNativeSHA256) {
 			return false, recordingPrefixError("failed dial terminal domain changed")
 		}
 		if old.Native.ReservationTerminal != nil && !reflect.DeepEqual(old.Native.ReservationTerminal, later.Native.ReservationTerminal) {
@@ -1587,7 +1611,7 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 				if !reflect.DeepEqual(a.HostReceipt, b.HostReceipt) || captureHash(a.Host) != captureHash(b.Host) || !reflect.DeepEqual(a.Finite, b.Finite) || a.Cut.SourceID != b.Cut.SourceID || a.Cut.Observed != b.Cut.Observed || a.Cut.Sent != b.Cut.Sent || a.Cut.HostWire != b.Cut.HostWire {
 					return false, recordingPrefixError("held failed dial finite domain changed")
 				}
-			} else if !reflect.DeepEqual(&a.Finite, later.FailedDial) || captureHash(a.Host) != captureHash(later.Terminal) {
+			} else if !reflect.DeepEqual(&a.Finite, later.FailedDial) || captureHash(a.Host) != later.FailedDialHostSHA256 {
 				return false, recordingPrefixError("held failed dial terminal domain changed")
 			}
 		}

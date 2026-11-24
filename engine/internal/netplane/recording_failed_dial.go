@@ -179,6 +179,41 @@ func (n *Netplane) recordingFailedDial(ctx context.Context, workspace string, bi
 	return n.recordingFailedDialPrefix(ctx, workspace, binding, host, native.ConnectionID, through)
 }
 
+func (n *Netplane) verifyRecordingFailedDialReference(ctx context.Context, workspace string, binding contracts.Binding, cut hostCaptureCheckpointReceipt, domain recordingHostInputDomain, native *hostCaptureTCPTerminal, through int64) error {
+	record, err := n.DB.NetworkTCPHostReceipt(ctx, workspace, binding.BindingID, domain.Native.ConnectionID, through)
+	if err != nil {
+		return err
+	}
+	if record == nil || len(record.EvidenceRefs) == 0 {
+		return errors.New("NETWORK_RECORDING_TERMINAL_HOST_RECEIPT_MISSING")
+	}
+	host, err := n.verifyTCPHostReceipt(ctx, workspace, *record)
+	if err != nil {
+		return err
+	}
+	if host.Wire == nil || !host.MatchesBinding(workspace, binding) || captureHash(host) != domain.FailedDialHostSHA256 ||
+		!recordingRefsContain(domain.EvidenceRefs, record.EvidenceRefs) {
+		return recordingPrefixError("failed dial host receipt")
+	}
+	wantCut := inputCheckpointCut{SourceID: host.TunnelID,
+		Observed: inputCheckpointPrefix{Bytes: native.ClientReadBytes, SHA256: native.ClientObservedSHA256},
+		Sent:     inputCheckpointPrefix{Bytes: native.ClientSendCompletedBytes, SHA256: native.ClientSendCompletedSHA256},
+		HostWire: inputCheckpointPrefix{Bytes: host.Wire.ReadBytes, SHA256: host.Wire.ReadSHA256}}
+	if domain.Cut != wantCut || domain.FailedDial.Input != wantCut.HostWire {
+		return recordingPrefixError("failed dial terminal B/C/W")
+	}
+	source := domain.Native
+	source.Terminal = native
+	original, refs, err := n.recordingFailedDial(ctx, workspace, binding, host, source, cut, through)
+	if err != nil {
+		return err
+	}
+	if original == nil || !reflect.DeepEqual(original, domain.FailedDial) || !recordingRefsContain(domain.EvidenceRefs, refs) {
+		return recordingPrefixError("failed dial request exclusion")
+	}
+	return nil
+}
+
 // The finite offset-zero proof is shared by two distinct lifecycle phases.
 // Its caller must separately prove an original native terminal at the cut or
 // the exact current native hold. A later EOF cannot supply phase authority.

@@ -79,14 +79,35 @@ func (s *Store) putOwned(ctx context.Context, workspace, kind string, body []byt
 // consumer. Success always returns an idempotent release; call it only after
 // serialization/write/use of data is finished. Every error releases internally.
 func (s *Store) ReadOwned(ctx context.Context, id, workspace string) ([]byte, contracts.EvidenceItem, func(), error) {
+	raw, item, reservation, err := s.readOwned(ctx, id, workspace)
+	if err != nil {
+		return nil, item, nil, err
+	}
+	return raw, item, reservation.release, nil
+}
+
+// DecodeOwned retains a charge for independently decoded values. The decoder
+// must not retain raw or any sub-slice. SQL, Scan and decoder scratch are
+// charged at the ordinary read limit until decoding has returned.
+func (s *Store) DecodeOwned(ctx context.Context, id, workspace string, decode func([]byte, contracts.EvidenceItem) error) (func(), error) {
+	raw, item, reservation, err := s.readOwned(ctx, id, workspace)
+	if err != nil {
+		return nil, err
+	}
+	if err = decode(raw, item); err != nil {
+		reservation.release()
+		return nil, err
+	}
+	reservation.shrink(int64(len(raw)) + evidenceReadOverhead)
+	return reservation.release, nil
+}
+
+func (s *Store) readOwned(ctx context.Context, id, workspace string) ([]byte, contracts.EvidenceItem, *evidenceReadReservation, error) {
 	if _, err := s.workspaceRevision(ctx, workspace); err != nil {
 		return nil, contracts.EvidenceItem{}, nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.readOwned(ctx, id, workspace)
-}
-func (s *Store) readOwned(ctx context.Context, id, workspace string) ([]byte, contracts.EvidenceItem, func(), error) {
 	var item contracts.EvidenceItem
 	if _, err := s.DB.GetInWorkspace(ctx, "evidence", id, workspace, &item); err != nil {
 		return nil, item, nil, err
@@ -104,14 +125,14 @@ func (s *Store) readOwned(ctx context.Context, id, workspace string) ([]byte, co
 	if err != nil || size < 0 {
 		return nil, item, nil, errors.New("EVIDENCE_SIZE_INVALID")
 	}
-	release, err := s.reserveRead(workspace, size, 3)
+	reservation, err := s.reserveEvidenceRead(workspace, size, 3)
 	if err != nil {
 		return nil, item, nil, err
 	}
 	owned := false
 	defer func() {
 		if !owned {
-			release()
+			reservation.release()
 		}
 	}()
 	body, err := s.DB.ReadEvidenceObject(ctx, item.Hash, size)
@@ -119,7 +140,7 @@ func (s *Store) readOwned(ctx context.Context, id, workspace string) ([]byte, co
 		return nil, item, nil, err
 	}
 	owned = true
-	return body, item, release, nil
+	return body, item, reservation, nil
 }
 func (s *Store) pinLocked(id string) func() {
 	s.refs[id]++

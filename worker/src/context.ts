@@ -44,6 +44,7 @@ export interface TestContext {
   } & Pick<TestContext["ui"], "locator" | "getByRole" | "getByLabel" | "getByTestId" | "getByPlaceholder" | "getByText">;
   ui: {
     tap: (s: Selector, options?: { observationId?: string }) => Promise<unknown>;
+    tapPoint: (p: { x: number; y: number; observationId: string }) => Promise<SettledNativeInput>;
     type: (s: Selector, text: string, options?: { replace?: boolean; observationId?: string }) => Promise<unknown>;
     swipe: (p: NativeInputParams<"swipe">) => Promise<unknown>;
     drag: (p: NativeInputParams<"drag">) => Promise<unknown>;
@@ -167,6 +168,11 @@ export async function makeContext(
     },
     ui: {
       tap: (selector, options = {}) => ownOperation(async () => { if (!options.observationId) return new Locator(context, selector).click(); return input("tap", { selector: await nativeTarget(selector, options.observationId), ...options }); }),
+      tapPoint: ({ x, y, observationId }) => {
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !observationId)
+          throw new SelectorError("OBSERVED_POINT_REQUIRED");
+        return input("tap", { x, y, observationId });
+      },
       type: (selector, text, options = {}) => ownOperation(async () => { if (!options.observationId) return new Locator(context, selector).type(text, options); return input("type", { selector: await nativeTarget(selector, options.observationId), text, ...options, replace: options.replace ?? false }); }),
       swipe: (p) => input("swipe", p),
       drag: (p) => input("drag", p),

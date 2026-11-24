@@ -16,9 +16,13 @@ func newCaptureMemory(global, workspace int) *captureMemory {
 }
 
 func (m *captureMemory) acquire(workspace string, size int) bool {
+	return m.acquireWithHeadroom(workspace, size, 0)
+}
+
+func (m *captureMemory) acquireWithHeadroom(workspace string, size, headroom int) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if size < 0 || size > m.globalLimit-m.used || size > m.workspaceLimit-m.workspaces[workspace] {
+	if size < 0 || size > m.globalLimit-m.used-headroom || size > m.workspaceLimit-m.workspaces[workspace]-headroom {
 		return false
 	}
 	m.used += size

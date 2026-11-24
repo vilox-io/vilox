@@ -27,6 +27,9 @@ type harmonyCertificateRecord struct {
 }
 
 func harmonyCertificateID(s Session) string {
+	if isExplicitProxyCapture(s) {
+		return s.SessionID + ":" + s.RouteID
+	}
 	if isHostRouteCapture(s) {
 		return s.SessionID + ":" + s.Capture.Facts.HostRouteAttachmentID
 	}
@@ -63,6 +66,22 @@ func (n *Netplane) harmonyVMCertificatePreparation(ctx context.Context, workspac
 // Certificate ownership follows the selected capture and its prepared control
 // carrier. A VM's Mac capture does not imply that it can start a native VPN.
 func (n *Netplane) harmonyCertificateOwner(ctx context.Context, s Session) (device contracts.Device, captureID, preparationID string, guards []store.Doc, err error) {
+	if isExplicitProxyCapture(s) {
+		if _, err = n.DB.Get(ctx, "device", s.DeviceID, &device); err != nil {
+			return
+		}
+		source, preparationGuards, readErr := n.harmonyVMCertificatePreparation(ctx, s.WorkspaceID, device)
+		if readErr != nil {
+			return device, "", "", nil, readErr
+		}
+		n.mu.Lock()
+		routeGuards, readErr := n.explicitProxyGuardsLocked(ctx, s)
+		n.mu.Unlock()
+		if readErr != nil {
+			return device, "", "", nil, readErr
+		}
+		return device, s.RouteID, source.PreparationID, append(preparationGuards, routeGuards...), nil
+	}
 	if isHostRouteCapture(s) {
 		if s.Capture.Facts.HostRouteTransport != "https" || n.HostRoutes == nil {
 			err = errors.New("HOST_ROUTE_CAPTURE_TRANSPORT_UNCONFIRMED")
