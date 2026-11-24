@@ -3164,7 +3164,7 @@
     "state": "current_build_three_simulators_lab66_pass_physical_and_business_acceptance_open",
     "finalGoalCloseout": {
       "boundary": "三台模拟器沿用 ee450aabc5814adfb78dcbfcd63ca42c 已封存的同版 Lab 66/66，各 242 项断言。鸿蒙 Lab 网络覆盖采用 HTTPS 反向路由。剩余模拟器范围是天马实际 Mock、老搜索 58/89/96 和五项 CMP。真机能验则验，逐项留证记录跳过原因。业务失败和未决按原结果记录。",
-      "installedBuildId": "b3dd6a56ee3d4391b95ddc39cbcd5a65",
+      "installedBuildId": "d649cd4f64374f829477a02d8acc167f",
       "simulatorCases": "天马 GET app.bilibili.com/x/v2/feed/index；老搜索 58、89、96；CMP 96 布局、96 一行/两行标题、147 价格与券条、58 长按钮、108 长广告标省略。",
       "finishCriteria": "逐台完成模拟器代表业务，记录 DD 原值和本地覆盖，确认实际搜索路由，完成后读回原值。对可用真机分别核实 Lab、真实抓包与 Mock、适用的无线执行。系统安装保护、授权、离线或已有未决操作挡住某项时，记录现场结果并继续其他目标。关闭本轮可结算的活动会话、隧道、路由和端口，保留 Vilox CA、配对、配置与历史未决记录。按设备登记已通过、失败、未决和明确跳过项。通过相关构建、合同和台账检查，完成本地提交。",
       "targets": [
@@ -3181,8 +3181,8 @@
         },
         {
           "device": "iOS 模拟器",
-          "observed": "天马实际 Mock，HTTP/2 200。原 DD 生效值 true、无本地覆盖，切至 false 后老搜索 58/89/96 实跑 3/3、14 项断言。随后清除单键覆盖，读回 true、无覆盖。CMP 96 两项各 37 个断言通过，108 的 13 项通过。R86 通过同帧视觉定位关闭浮窗，两条定向用例发出实际搜索输入。原 58 记录中两个连接的退出证明在停止录制时丢失，底层回执与字节一致。R87 让两个边界保留现有原始退出回执和已发布请求。定向 58 实跑 25/25、11 次输入均结算，两阶段都有 Mock 交付证据，5 项尝试资源关闭且会话已结束。实际窗口记录了带两份证明的终态域，原两条连接的同一时序当次未重现。",
-          "remaining": "CMP 4/5。147 第一阶段券条实际靠左，原视觉断言失败；共 16 项通过、1 项失败、62 项未执行，第二阶段启动录制触及原生历史内存上限。R87 最大已验证录制边界为 1637 个域，原 2230 域压力仍未重现。",
+          "observed": "天马实际 Mock，HTTP/2 200。原 DD 生效值 true、无本地覆盖，切至 false 后老搜索 58/89/96 实跑 3/3、14 项断言。随后清除单键覆盖，读回 true、无覆盖。CMP 96 两项各 37 个断言通过，108 的 13 项通过。R86 通过同帧视觉定位关闭浮窗，两条定向用例发出实际搜索输入。原 58 记录中两个连接的退出证明在停止录制时丢失，底层回执与字节一致。R87 让两个边界保留现有原始退出回执和已发布请求。定向 58 实跑 25/25、11 次输入均结算，两阶段都有 Mock 交付证据，5 项尝试资源关闭且会话已结束。实际窗口记录了带两份证明的终态域，原两条连接的同一时序当次未重现。 R89 147 实际移除浮窗，第一阶段券条垂直居中断言通过。封存 17/79 通过、62 项未执行，13 次原生输入均结算；第二段结束录制时报 HTTP2_FROZEN_PREFIX_MEMORY_BUDGET，抓包会话正式结束。 R91 到第三段时核对 2,524 个连接域并实测回收 24 页，退出读回随后重填缓存，发布退出证明时再次达内存上限。封存 30/79 通过、49 项未执行，14 次输入均结算，5 项尝试资源及抓包会话都已关闭。 R92 完成第三段录制的开始、停止和退出发布，最多 2,907 个连接域且实测回收 58 页。后续回读两份录制证明时，累计预留约 189 MB 超过证据读取上限，封存 30/79、16 次输入均结算，5 项尝试资源与抓包会话已关闭。 R93 第二段证明从相近规模的 39 MB 降到 16 MB，并完成实际读回。第三段启动时一条 8089 重连的原始字节因共享内存耗尽未发布，报告保留 30/79、49 项未执行，会话已关闭。 R94 越过前三段的抓包、Mock 和证据回读。第四段在 4,686 条连接的重复原始事件读取中触及原 15 秒窗口，封存 43/79、33 次输入结算，已恢复原主题，尝试资源与会话关闭。 R95 到第五段停止时核对 3,492/5,866 个连接后超时，封存 56/79、35 次输入结算，会话结束。R96 逐页批量核对原事件，完成前四段抓包收尾；第四段两份前缀和配套回执的重复读取消耗超过 128 MiB，封存 43/79、35 次输入结算。R95 与 R96 的运行、尝试和会话资源均已关闭。 R98 解码完成即归还临时内存额度，第四段录制启动仍超时，封存 43/79、33 次输入全部结算，抓包会话已结束。R100 首跑停在移除调试浮窗后的首页等待，79 项未执行、5 次输入均结算、会话结束。重新读回首页搜索入口后，单独派发同一条 147。 R100 第二轮越过第五段，69/79 通过，末段创建录制时证据发布触及捕获内存上限，末 10 项未执行。39 次输入均结算，5 项尝试资源、3 项运行资源与网络会话全部关闭，原夜间主题已读回恢复。",
+          "remaining": "CMP 4/5。R101 已签名、安装和启动，复跑 147 已派发，等待实测封存。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/ios-native-feed/sealed-report.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-cmp-96-cache-repair/sealed-report.json",
@@ -3201,13 +3201,28 @@
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-native-r85-confirmed-dd/sealed-report.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-native-r85-confirmed-dd/session-stop.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/ios-dd-apply-verified.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/ios-dd-restore-verified.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/ios-dd-restore-verified.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-cmp-147-r89-live-observed-point/sealed-report.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-cmp-147-r89-live-observed-point/session-stop.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r91-closeout/ios-147-checkpoint-review.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r92-closeout/ios-147-checkpoint-review.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r93-closeout/ios-147-proof-size-comparison.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r93-closeout/ios-147-compacted-readback.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r94-closeout/ios-147-live-headroom-readback.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r96-closeout/r95-sealed-readback.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r96-closeout/r96-sealed-readback.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r98-closeout/ios-147-sealed-readback.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/ios-cmp-147.log",
+            ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-cmp-147-r100-home-readable/run-start.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/ios-147-sealed-readback.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-cmp-147-r100-home-readable/sealed-report.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-cmp-147-r101-released-query-cache/run-start.json"
           ]
         },
         {
           "device": "Harmony 模拟器",
-          "observed": "既有 Lab 66 覆盖专用 HTTPS 反向路由。五项 CMP 已收集。两次系统授权诊断都报告找不到 VPN 授权组件，三组业务未派发。B 站一次启动触发其原生 provider 未初始化崩溃，独立启动后成功进入应用。搜索 DD 已恢复为无本地覆盖，有效值 false。",
-          "remaining": "业务需要可实际授权 Agent VPN 的模拟器镜像。保持原应用范围，Lab 反向路由证据仅计 Lab。",
+          "observed": "既有 Lab 66 覆盖专用 HTTPS 反向路由。五项 CMP 已收集。两次系统授权诊断都报告找不到 VPN 授权组件，三组业务未派发。B 站一次启动触发其原生 provider 未初始化崩溃，独立启动后成功进入应用。搜索 DD 已恢复为无本地覆盖，有效值 false。 R91 识别 DevEco 的 -imageRoot 选项后，API 22 真正通过 Vilox 连接且 Agent 准备完成。发起 B 站 App 范围 VPN 授权，系统尝试启动 com.huawei.hmos.vpndialog/VpnServiceExtAbility，包管理器报告不存在。测试未派发，原网络会话已结束且抓包关闭。 R100 已将显式代理证书材料与当前准备及路由绑定。API 22 VM 已安装用户的 B 站调试包，VirtWifi 无代理。控制会话到达 ca_required，读回当前 Vilox CA 的系统查询结果为 unknown，并已正式结束、抓包关闭。 当前包用原有用例成功收集天马 1、老搜索 3、CMP 5，证书面板再次读回，观察占用已释放。 R101 重新接通当前 VM，冻结天马原用例后建立显式代理会话，实际返回 ca_required / CA_TRUST_UNVERIFIED，随后会话结束且抓包关闭，未派发业务输入。",
+          "remaining": "天马 0/1、老搜索 0/3、CMP 0/5，均未派发。须在当前 VM 确认 Vilox CA 信任，并验证 B 站客户端使用本次尝试的代理端点。该路径的来源证据强度为 route-only。新 VM 搜索 DD 未写入。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/harmony-vpn-dialog-system-proof.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r79-harmony-vm-image/api24-vpn-bundle-query.log",
@@ -3215,23 +3230,48 @@
             ".checks/physical-final-20261119/final-closeout-20261122/r81-device-observation/harmony-cmp-five-collect.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/harmony-original-launch-plan.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r86-targeted-closeout/harmony-target-app-crash.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r86-targeted-closeout/harmony-dd-restored.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r86-targeted-closeout/harmony-dd-restored.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r91-closeout/harmony-api22-prepared-readiness.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r91-closeout/harmony-api22-vpn-system-events.log",
+            ".checks/physical-final-20261119/final-closeout-20261122/r91-closeout/harmony-vpn-stop.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r91-closeout/harmony-image-eligibility.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r96-closeout/harmony-business-app-install-global.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r96-closeout/harmony-explicit-control-start.error.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r98-closeout/harmony-explicit-control-start.error.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/harmony-explicit-control-start.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/harmony-explicit-ca-observed.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/harmony-explicit-control-stop.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/harmony-feed-collected.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/harmony-native-collected.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/harmony-cmp-collected.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/harmony-ca-recheck-close.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r101-closeout/harmony-feed-selection.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r101-closeout/harmony-feed-session.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r101-closeout/harmony-feed-ca.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r101-closeout/harmony-feed-session-stop.json"
           ]
         },
         {
           "device": "iPhone 真机",
-          "observed": "Apple 当前发现可用无线连接。上一轮隧道已退出，VPN 配置为留存且停用。R85 重查原会话，Agent 的关闭回执仍报告配置租约未结清。",
-          "remaining": "本轮跳过新的 VPN/Mock 和无线输入。无线发现可用，旧控制占用仍在；原 Agent 已返回配置租约未释放，Mac 端缺实际恢复回执，不重发原关闭操作。",
+          "observed": "本轮刷新确认无线可发现。旧抓包已关，VPN 配置保留且最后读回为断开，Mac 侧配置租约已关闭；手机 Agent 的原控制关闭回执仍为 unknown，报告原生配置所有权未释放。",
+          "remaining": "本轮跳过新的 VPN/Mock 和无线输入。旧 Run 持有 needs_attention；保留原结果，不重放关闭操作。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/iphone-wireless-current.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/iphone-original-control-readback.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r86-targeted-closeout/iphone-r86-diagnostics.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r86-targeted-closeout/iphone-r86-diagnostics.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r89-simulator-closeout/iphone-current.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r92-closeout/iphone-availability.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r94-closeout/previous-session-readback.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r96-closeout/iphone-readiness.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r96-closeout/physical-skip-reasons.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/physical-current-and-ios-run.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/physical-ios-wireless.json"
           ]
         },
         {
           "device": "Harmony 真机",
-          "observed": "R86 已经接回 USB 执行器。HTTPS 直连对照中 UI 和后端都确认 HTTP/2，旧手机 Lab 包拒绝 HTTPS gRPC，报告 2/3，夹具路由及全部尝试资源已关闭。R85 的 HTTPS 资料 Mock 真实后端收到请求、录制零匹配、Mock 失败，原会话已结束。",
-          "remaining": "已签名并验证当前 Lab HAP。原安装 app_38ac5b098b7f925d6b0407d0472247ae 仍未决，正式回读无终态，恢复入口要求本人交互。保留原事务与占用，跳过新包的 gRPC 和 VPN Mock 复验。当前无线发现只有 USB，本轮未执行无线输入。",
+          "observed": "R86 已经接回 USB 执行器。HTTPS 直连对照中 UI 和后端都确认 HTTP/2，旧手机 Lab 包拒绝 HTTPS gRPC，报告 2/3，夹具路由及全部尝试资源已关闭。R85 的 HTTPS 资料 Mock 真实后端收到请求、录制零匹配、Mock 失败，原会话已结束。 R100 读取真机已安装的 Lab 1.1.1，不能据版本号确认新包已生效。原安装事务复核返回 APP_ORIGINAL_RESULT_UNCONFIRMED。",
+          "remaining": "已签名并验证当前 Lab HAP。原安装 app_38ac5b098b7f925d6b0407d0472247ae 仍未决，正式回读无终态，恢复入口要求本人交互。保留原事务与占用，跳过新包的 gRPC 和 VPN Mock 复验。当前无线发现只有 USB，本轮未执行无线输入。 本轮刷新确认 USB 在线，原安装仍为 unknown。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/harmony-physical-current-prepare.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/harmony-profile-sealed-report.json",
@@ -3240,20 +3280,37 @@
             ".checks/physical-final-20261119/r86-harmony-physical-h2-direct-control-report.json",
             ".checks/physical-final-20261119/r86-harmony-physical-h2-direct-control.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r86-targeted-closeout/harmony-phone-wireless-r86.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r86-targeted-closeout/harmony-lab-install-original-plan.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r86-targeted-closeout/harmony-lab-install-original-plan.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r89-simulator-closeout/harmony-phone-current.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r92-closeout/harmony-phone-availability.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r92-closeout/harmony-physical-install-plan.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r96-closeout/harmony-install-original.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r96-closeout/physical-skip-reasons.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/physical-current-and-ios-run.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/physical-harmony-wireless.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/harmony-physical-lab-app.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/harmony-physical-original-install-reconcile.stderr"
           ]
         },
         {
           "device": "vivo 真机",
           "observed": "最近一次刷新未能确认当前调试设备身份。上一笔安装被系统保护挡住，原安装提交未确认。",
-          "remaining": "当前跳过。设备恢复且原安装状态可核实时，再按实际条件验收。",
+          "remaining": "本轮设备刷新确认 USB 枚举缺席，无无线候选；保留历史系统安装保护记录，按验收口径跳过。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/devices-current.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r81-device-observation/vivo-original-request-status.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r86-targeted-closeout/physical-fresh-inventory.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r86-targeted-closeout/physical-fresh-inventory.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r89-simulator-closeout/vivo-current.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r92-closeout/vivo-availability.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r96-closeout/devices.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r96-closeout/vivo-wireless.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/physical-current-and-ios-run.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/physical-android-wireless.json"
           ]
         }
-      ]
+      ],
+      "observedAt": "2026-11-24T01:01:24Z",
+      "runtimeInstallEvidence": ".checks/physical-final-20261119/final-closeout-20261122/r101-closeout/engine-install.json"
     },
     "studioEngineDelivery": {
       "state": "connected",
