@@ -304,15 +304,15 @@ func (n *Netplane) prepareRecordingCurrentSource(ctx context.Context, s Session,
 	if scopeErr != nil {
 		return domain, nil, scopeErr
 	}
+	// Once an original wire prefix positively excludes this recording's
+	// authority, its parser and dial retirement are outside the cut. The
+	// scope lease still revalidates that exact wire and source even if the
+	// owner is closing, and publication checks reject a matching request.
 	if scope != nil {
 		domain.PlanSourceScope = scope
 		domain.Cut = inputCheckpointCut{
 			CheckpointID: producer.CheckpointID, SourceID: owner.id, Observed: observed, Sent: sent,
 			HostWire: inputCheckpointPrefix{Bytes: earlyWire.ReadBytes, SHA256: earlyWire.ReadSHA256},
-		}
-		if recordingSourceEnding(owner) {
-			joined, err := n.prepareRecordingJoinedSource(ctx, s, binding, recording, producer, domain, owner)
-			return joined, nil, err
 		}
 		if observed != sent {
 			return domain, nil, errors.New("INPUT_CHECKPOINT_SOURCE_PREFIX_MISMATCH")
@@ -347,10 +347,6 @@ func (n *Netplane) prepareRecordingCurrentSource(ctx context.Context, s Session,
 		domain.Cut = inputCheckpointCut{
 			CheckpointID: producer.CheckpointID, SourceID: owner.id, Observed: observed, Sent: sent,
 			HostWire: inputCheckpointPrefix{Bytes: wire.ReadBytes, SHA256: wire.ReadSHA256},
-		}
-		if ending {
-			joined, err := n.prepareRecordingJoinedSource(ctx, s, binding, recording, producer, domain, owner)
-			return joined, nil, err
 		}
 		if observed != sent {
 			return domain, nil, errors.New("INPUT_CHECKPOINT_SOURCE_PREFIX_MISMATCH")

@@ -295,7 +295,7 @@ func (c *retiringTunnelHTTPConn) http2CheckpointRejection(cut inputCheckpointCut
 	return &http2CheckpointError{code: "HTTP2_LIVE_PREFIX_" + family, detail: detail}
 }
 
-func (c *retiringTunnelHTTPConn) checkpointHTTP2Admissions(cut inputCheckpointCut, tlsAck *tlsApplicationPrefixAck) (*http2LiveRequestPrefixFacts, []store.NetworkRequestAdmission, []*requestAdmissionTicket, error) {
+func (c *retiringTunnelHTTPConn) checkpointHTTP2Admissions(ctx context.Context, cut inputCheckpointCut, tlsAck *tlsApplicationPrefixAck) (*http2LiveRequestPrefixFacts, []store.NetworkRequestAdmission, []*requestAdmissionTicket, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.inputDomainID != cut.SourceID || cut.CheckpointID == "" || c.closing || c.localCloseStarted || c.ctx.Err() != nil || c.http2 == nil || c.http1 != nil || c.http2Replay != nil || c.http2Gate != nil || c.activeParserRead == 0 || errors.Join(c.result.applicationReadErr, c.result.httpHijackReadErr) != nil {
@@ -406,15 +406,17 @@ func (c *retiringTunnelHTTPConn) checkpointHTTP2Admissions(cut inputCheckpointCu
 		copy := *cached
 		facts = &copy
 	} else {
+		pages, _ := ctx.Value(hostCaptureReceiptPagesKey{}).(*hostCaptureReceiptPages)
+		claimCharge := 0
 		if facts.Pending != nil {
-			if !live.prefix.pool.acquire(live.prefix.workspace, 256) {
-				return nil, nil, nil, errors.New("HTTP2_PENDING_CLAIM_RETENTION_UNCONFIRMED")
-			}
-			live.rosterCharge += 256
-			live.claims = append(live.claims, http2PrefixResolution{CheckpointID: cut.CheckpointID, Client: facts.Client, Pending: *facts.Pending})
+			claimCharge = 256
 		}
-		if !live.prefix.pool.acquire(live.prefix.workspace, len(facts.Retained)) {
+		if !acquireRecordingMemory(live.prefix.pool, live.prefix.workspace, len(facts.Retained)+claimCharge, pages) {
 			return nil, nil, nil, errors.New("HTTP2_FROZEN_PREFIX_MEMORY_BUDGET")
+		}
+		if facts.Pending != nil {
+			live.rosterCharge += claimCharge
+			live.claims = append(live.claims, http2PrefixResolution{CheckpointID: cut.CheckpointID, Client: facts.Client, Pending: *facts.Pending})
 		}
 		facts.Retained = append([]byte{}, facts.Retained...)
 		live.prefix.pool.release(live.prefix.workspace, live.cachedCharge)

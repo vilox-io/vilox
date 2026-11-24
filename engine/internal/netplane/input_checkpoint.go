@@ -838,7 +838,7 @@ func failUnpublishedRequestAdmission(r *http.Request) {
 
 // This is input inventory, not a recording/completeness decision. The caller
 // still owns producer/domain verification and each ticket's durable result.
-func (t *transparentIngress) liveInputCheckpoint(lease *tlsInputCheckpointLease) (facts liveInputCheckpointFacts, parserFailure error) {
+func (t *transparentIngress) liveInputCheckpoint(ctx context.Context, lease *tlsInputCheckpointLease) (facts liveInputCheckpointFacts, parserFailure error) {
 	tlsOwner, httpOwner, closed := t.liveInputOwners()
 	facts = liveInputCheckpointFacts{Status: "unresolved", DomainID: t.id}
 	if closed || tlsOwner == nil || lease == nil || lease.owner != tlsOwner || tlsOwner.sourceID != t.id {
@@ -858,7 +858,7 @@ func (t *transparentIngress) liveInputCheckpoint(lease *tlsInputCheckpointLease)
 		var parserErr error
 		if httpOwner != nil {
 			if facts.HTTP2 != nil {
-				current, _, _, e := httpOwner.checkpointHTTP2Admissions(lease.cut, &latest)
+				current, _, _, e := httpOwner.checkpointHTTP2Admissions(ctx, lease.cut, &latest)
 				parserErr = e
 				if e == nil && !reflect.DeepEqual(current, facts.HTTP2) {
 					parserErr = errors.New("HTTP2_LIVE_FRONTIER_CHANGED")
@@ -913,7 +913,7 @@ func (t *transparentIngress) liveInputCheckpoint(lease *tlsInputCheckpointLease)
 		return facts, nil
 	}
 	if isH2 && tlsFacts.Application.Bytes != 0 {
-		prefix, admissions, tickets, err := httpOwner.checkpointHTTP2Admissions(lease.cut, &tlsFacts)
+		prefix, admissions, tickets, err := httpOwner.checkpointHTTP2Admissions(ctx, lease.cut, &tlsFacts)
 		facts.HTTP2, facts.Admissions, facts.tickets = prefix, admissions, tickets
 		if err != nil {
 			facts.Reason = err.Error()
@@ -1025,7 +1025,7 @@ func (t *transparentIngress) recordingInputCheckpoint(ctx context.Context, cut i
 			return facts, lease, errors.New(ack.Reason)
 		}
 	}
-	facts, err = t.revalidateRecordingInputCheckpoint(cut, lease)
+	facts, err = t.revalidateRecordingInputCheckpoint(ctx, cut, lease)
 	if err == nil && ctx.Err() != nil {
 		err = ctx.Err()
 		facts.Status, facts.Reason, facts.TerminalInput = "unresolved", err.Error(), false
@@ -1033,7 +1033,7 @@ func (t *transparentIngress) recordingInputCheckpoint(ctx context.Context, cut i
 	return facts, lease, err
 }
 
-func (t *transparentIngress) revalidateRecordingInputCheckpoint(cut inputCheckpointCut, lease *tlsInputCheckpointLease) (liveInputCheckpointFacts, error) {
+func (t *transparentIngress) revalidateRecordingInputCheckpoint(ctx context.Context, cut inputCheckpointCut, lease *tlsInputCheckpointLease) (liveInputCheckpointFacts, error) {
 	facts := liveInputCheckpointFacts{Status: "unresolved", DomainID: t.id}
 	tlsOwner, httpOwner, err := t.recordingInputOwners(cut)
 	if err != nil {
@@ -1045,7 +1045,7 @@ func (t *transparentIngress) revalidateRecordingInputCheckpoint(cut inputCheckpo
 		if lease == nil || lease.owner != tlsOwner || lease.cut != cut {
 			facts.Reason = "RECORDING_INPUT_TLS_LEASE_CHANGED"
 		} else {
-			facts, parserFailure = t.liveInputCheckpoint(lease)
+			facts, parserFailure = t.liveInputCheckpoint(ctx, lease)
 		}
 	} else if lease != nil || httpOwner == nil {
 		facts.Reason = "RECORDING_INPUT_OWNER_UNAVAILABLE"
@@ -1054,7 +1054,7 @@ func (t *transparentIngress) revalidateRecordingInputCheckpoint(cut inputCheckpo
 		isH2 := httpOwner.http2 != nil
 		httpOwner.mu.Unlock()
 		if isH2 {
-			prefix, admissions, tickets, readErr := httpOwner.checkpointHTTP2Admissions(cut, nil)
+			prefix, admissions, tickets, readErr := httpOwner.checkpointHTTP2Admissions(ctx, cut, nil)
 			facts.HTTP2, facts.Admissions, facts.tickets = prefix, admissions, tickets
 			if readErr != nil {
 				facts.Reason = readErr.Error()

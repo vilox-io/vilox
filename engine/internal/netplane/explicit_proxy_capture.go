@@ -52,7 +52,11 @@ func (n *Netplane) explicitProxyRoute(ctx context.Context, s Session, scope cont
 }
 
 func (n *Netplane) prepareExplicitProxyCapture(ctx context.Context, s Session, scope contracts.NetworkCaptureAuthorityScope, d contracts.Device) (Session, error) {
-	route, err := n.explicitProxyRoute(ctx, s, scope)
+	next := s
+	// The first preparation verifies the route against the scope being
+	// published. An open Session does not have a capture generation yet.
+	next.Capture.Scope = scope
+	route, err := n.explicitProxyRoute(ctx, next, scope)
 	if err != nil {
 		return s, err
 	}
@@ -67,7 +71,6 @@ func (n *Netplane) prepareExplicitProxyCapture(ctx context.Context, s Session, s
 			return n.verifyExplicitProxyCapture(ctx, s)
 		}
 	}
-	next := s
 	if s.Capture.Scope.Authority.Kind == "manual" && scope.Authority.Kind == "definition" {
 		next.Handover.ManualOwner, next.Handover.ManualCapture = s.Owner, s.Capture
 	}
@@ -90,6 +93,9 @@ func (n *Netplane) prepareExplicitProxyCapture(ctx context.Context, s Session, s
 		next.RuleRevision, next.MockStates = binding.RuleRevision, binding.MockStates
 		return []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: s.WorkspaceID, Expected: &revision, Value: next}}, nil
 	}, nil, &networkEnvironment{})
+	if err == nil && d.Platform == "harmony" && d.Kind == "simulator" {
+		err = n.prepareHarmonyCertificate(ctx, next)
+	}
 	return next, err
 }
 

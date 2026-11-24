@@ -25,6 +25,7 @@ type emulatorRuntime struct {
 	Port         string `json:"hw.hdc.port"`
 	Architecture string `json:"hw.cpu.arch"`
 	InstancePath string `json:"instancePath"`
+	ImageRoot    string `json:"imageRoot"`
 	hostPID      int
 	hostStart    string
 }
@@ -137,19 +138,29 @@ func liveEmulatorPort(command, tool string, instance emulatorRuntime) (string, b
 			break
 		}
 	}
-	// ps renders argv without quoting. The official instance directory may
-	// contain spaces; consume that exact metadata value before parsing flags.
-	if strings.Contains(tail, "-instancePath ") {
-		root, ok := emulatorInstanceRoot(instance.Name, instance.InstancePath)
-		if !ok || strings.Count(tail, "-instancePath ") != 1 {
+	// ps renders argv without quoting. Match path arguments against DevEco's
+	// inventory before splitting the remaining scalar arguments.
+	if root, ok := emulatorInstanceRoot(instance.Name, instance.InstancePath); strings.Contains(tail, "-instancePath ") {
+		if !ok {
 			return "", false
 		}
-		needle := "-instancePath " + root
-		at := strings.Index(tail, needle)
-		if at < 0 || at > 0 && tail[at-1] != ' ' || at+len(needle) < len(tail) && tail[at+len(needle)] != ' ' {
+		if tail, ok = consumeEmulatorPath(tail, "-instancePath", root); !ok {
 			return "", false
 		}
-		tail = tail[:at] + tail[at+len(needle):]
+	}
+	if strings.Contains(tail, "-imageRoot ") {
+		root := instance.ImageRoot
+		if !filepath.IsAbs(root) || filepath.Clean(root) != root || strings.ContainsAny(root, "\x00\r\n") {
+			return "", false
+		}
+		// DevEco reports the SDK directory, including when launched with its
+		// system-image directory as the explicit image root.
+		var ok bool
+		if remaining, matched := consumeEmulatorPath(tail, "-imageRoot", filepath.Join(root, "system-image")); matched {
+			tail = remaining
+		} else if tail, ok = consumeEmulatorPath(tail, "-imageRoot", root); !ok {
+			return "", false
+		}
 	}
 	fields := strings.Fields(tail)
 	port := ""
@@ -175,6 +186,19 @@ func liveEmulatorPort(command, tool string, instance emulatorRuntime) (string, b
 		}
 	}
 	return port, port != ""
+}
+
+func consumeEmulatorPath(args, flag, path string) (string, bool) {
+	needle := " " + flag + " " + path + " "
+	padded := " " + args + " "
+	if strings.Count(padded, " "+flag+" ") != 1 {
+		return "", false
+	}
+	before, after, found := strings.Cut(padded, needle)
+	if !found {
+		return "", false
+	}
+	return before + " " + after, true
 }
 
 func (p *Provider) emulatorProcess(ctx context.Context, pid string) (string, error) {

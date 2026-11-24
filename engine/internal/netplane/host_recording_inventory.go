@@ -39,7 +39,13 @@ type hostRecordingNativeBirth struct {
 type recordingNativeHistoryBudget struct {
 	pool      *captureMemory
 	workspace string
+	pages     *hostCaptureReceiptPages
 	charged   int
+}
+
+func (n *Netplane) recordingNativeHistory(ctx context.Context, workspace string) recordingNativeHistoryBudget {
+	pages, _ := ctx.Value(hostCaptureReceiptPagesKey{}).(*hostCaptureReceiptPages)
+	return recordingNativeHistoryBudget{pool: n.captureMemory, workspace: workspace, pages: pages}
 }
 
 func (b *recordingNativeHistoryBudget) reserveSource() error {
@@ -48,7 +54,7 @@ func (b *recordingNativeHistoryBudget) reserveSource() error {
 }
 
 func (b *recordingNativeHistoryBudget) reserve(size int) error {
-	if !b.pool.acquire(b.workspace, size) {
+	if !acquireRecordingMemory(b.pool, b.workspace, size, b.pages) {
 		return errors.New("HOST_RECORDING_NATIVE_HISTORY_MEMORY_BUDGET")
 	}
 	b.charged += size
@@ -270,6 +276,7 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 	reservations := make(map[string]string)
 	ordinals := make(map[uint64]string)
 	lifecycle := make(map[string]hostCaptureTCPConnectionRefs)
+	selected := make(map[string]recordingNativeConnection)
 	var next uint64 = 1
 	for _, page := range r.SourceCursor.SourcePages {
 		if next > cut.SealSequence {
@@ -286,6 +293,7 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 		if item.Hash != page.SHA256 || events[0].Sequence != page.First || events[len(events)-1].Sequence != page.Through {
 			return nil, nil, nil, errors.New("HOST_RECORDING_NATIVE_HISTORY_PAGE_CHANGED")
 		}
+		documents := make(map[string]map[string]any, len(events))
 		for _, event := range events {
 			if next > cut.SealSequence {
 				break
@@ -337,11 +345,23 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 			if err = indexHostCaptureTCPEvent(&hostCaptureSourceCursor{TCPConnections: lifecycle}, connectionID, eventID, event, item); err != nil {
 				return nil, nil, nil, err
 			}
-			if name == "flow_selected" {
+			documents[eventID] = event.Data
+			rows := selected[connectionID]
+			switch name {
+			case "flow_selected":
 				if err = hostCaptureFlowTarget(r.Configuration, event.Data); err != nil {
 					return nil, nil, nil, err
 				}
+				rows.selected = event
+			case "ingress_connected":
+				rows.connected = event
+			case "flow_closed":
+				rows.closed = event
 			}
+			selected[connectionID] = rows
+		}
+		if err = n.DB.VerifyHostCaptureEventPage(ctx, r.WorkspaceID, documents); err != nil {
+			return nil, nil, nil, err
 		}
 	}
 	indexedAtSeal := 0
@@ -375,11 +395,10 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 		}
 	}
 	timing := recordingHostTiming(ctx)
-	timing.setInventoryStage("selected_original_rows")
+	timing.setInventoryStage("selected_index_verification")
 	if timing != nil {
 		timing.inventoryTotal = len(lifecycle)
 	}
-	selected := make(map[string]recordingNativeConnection, len(lifecycle))
 	for connectionID, actual := range lifecycle {
 		if timing != nil {
 			timing.inventoryNativeID = connectionID
@@ -398,22 +417,6 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 			actual.Closed.EventID != "" && (actual.Closed.Sequence <= actual.Selected.Sequence || actual.Connected.EventID != "" && actual.Closed.Sequence <= actual.Connected.Sequence) {
 			return nil, nil, nil, errors.New("HOST_RECORDING_NATIVE_LIFECYCLE_ORDER_CHANGED")
 		}
-		// Retain the rows already checked by the typed original reader. Proof
-		// consumers must use these exact cut rows, not load a second snapshot.
-		var original recordingNativeConnection
-		for _, row := range [...]struct {
-			ref   hostCaptureTCPEventRef
-			event *iossimcapture.Event
-		}{{actual.Selected, &original.selected}, {actual.Connected, &original.connected}, {actual.Closed, &original.closed}} {
-			if row.ref.EventID != "" {
-				event, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, r, r.SourceCursor.JournalID, row.ref)
-				if err != nil {
-					return nil, nil, nil, err
-				}
-				*row.event = event
-			}
-		}
-		selected[connectionID] = original
 		if timing != nil {
 			timing.inventoryCompleted++
 		}

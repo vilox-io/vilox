@@ -804,8 +804,15 @@ func (n *Netplane) CaptureMaterials(ctx context.Context, p authz.Principal, work
 	if err != nil {
 		return material, err
 	}
-	if s.Capture.Facts.Platform == "harmony" && (s.Capture.Scope.Requested.Kind == "apps" ||
-		isHostRouteCapture(s) && s.Capture.Facts.HostRouteTransport == "https") {
+	harmonyMaterial := s.Capture.Scope.Requested.Kind == "apps" || isHostRouteCapture(s) && s.Capture.Facts.HostRouteTransport == "https"
+	if s.Capture.Facts.Platform == "harmony" && isExplicitProxyCapture(s) {
+		var device contracts.Device
+		if _, err := n.DB.Get(ctx, "device", s.DeviceID, &device); err != nil {
+			return material, err
+		}
+		harmonyMaterial = device.Kind == "simulator"
+	}
+	if s.Capture.Facts.Platform == "harmony" && harmonyMaterial {
 		material.CaMaterial, err = n.harmonyCertificateFacts(ctx, s, material)
 		if err != nil {
 			return material, err

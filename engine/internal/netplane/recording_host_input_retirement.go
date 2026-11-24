@@ -116,7 +116,7 @@ func (n *Netplane) revalidateRecordingHostInputs(ctx context.Context, binding co
 			}
 			continue
 		}
-		err := revalidateRecordingLiveHostInput(input)
+		err := revalidateRecordingLiveHostInput(ctx, input)
 		if err == nil {
 			continue
 		}
