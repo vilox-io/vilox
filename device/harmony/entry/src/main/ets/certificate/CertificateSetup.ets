@@ -302,8 +302,7 @@ export class CertificateSetup {
           let read = 0;
           while (read < actual.length) {
             const chunk = new Uint8Array(actual.length - read);
-            if (fs.lseek(file.fd, read, fs.WhenceType.SEEK_SET) !== read) { fail('HARMONY_CERTIFICATE_EXPORT_READBACK_UNCONFIRMED'); }
-            const count = fs.readSync(file.fd, chunk.buffer, { offset: 0, length: chunk.length });
+            const count = fs.readSync(file.fd, chunk.buffer, { offset: read, length: chunk.length });
             if (count === 0) { break; }
             actual.set(chunk.subarray(0, count), read);
             read += count;

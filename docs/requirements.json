@@ -3230,7 +3230,7 @@
         },
         {
           "device": "Harmony 模拟器",
-          "observed": "既有 Lab 66 覆盖专用 HTTPS 反向路由。五项 CMP 已收集。两次系统授权诊断都报告找不到 VPN 授权组件，三组业务未派发。B 站一次启动触发其原生 provider 未初始化崩溃，独立启动后成功进入应用。搜索 DD 已恢复为无本地覆盖，有效值 false。 R91 识别 DevEco 的 -imageRoot 选项后，API 22 真正通过 Vilox 连接且 Agent 准备完成。发起 B 站 App 范围 VPN 授权，系统尝试启动 com.huawei.hmos.vpndialog/VpnServiceExtAbility，包管理器报告不存在。测试未派发，原网络会话已结束且抓包关闭。 R100 已将显式代理证书材料与当前准备及路由绑定。API 22 VM 已安装用户的 B 站调试包，VirtWifi 无代理。控制会话到达 ca_required，读回当前 Vilox CA 的系统查询结果为 unknown，并已正式结束、抓包关闭。 当前包用原有用例成功收集天马 1、老搜索 3、CMP 5，证书面板再次读回，观察占用已释放。 R101 重新接通当前 VM，冻结天马原用例后建立显式代理会话，实际返回 ca_required / CA_TRUST_UNVERIFIED，随后会话结束且抓包关闭，未派发业务输入。 R103 从系统证书管理器的用户列表确认原来没有证书。Agent 已写出 Vilox CA.crt，但原导出读回未确认。通过系统的从存储设备安装入口完成导入，系统显示已启用，证书序列号与 Engine CA 一致，正式 network.verify 读回 trustVerified=true。显式代理的 HDC 反向路由已就绪，证据范围为 route-only。填代理地址时触发小艺输入法首次隐私授权，未同意、未保存代理、未派发业务。该会话 ended，路由 closed，工作区原 App 范围已恢复。",
+          "observed": "既有 Lab 66 覆盖专用 HTTPS 反向路由。五项 CMP 已收集。两次系统授权诊断都报告找不到 VPN 授权组件，三组业务未派发。B 站一次启动触发其原生 provider 未初始化崩溃，独立启动后成功进入应用。搜索 DD 已恢复为无本地覆盖，有效值 false。 R91 识别 DevEco 的 -imageRoot 选项后，API 22 真正通过 Vilox 连接且 Agent 准备完成。发起 B 站 App 范围 VPN 授权，系统尝试启动 com.huawei.hmos.vpndialog/VpnServiceExtAbility，包管理器报告不存在。测试未派发，原网络会话已结束且抓包关闭。 R100 已将显式代理证书材料与当前准备及路由绑定。API 22 VM 已安装用户的 B 站调试包，VirtWifi 无代理。控制会话到达 ca_required，读回当前 Vilox CA 的系统查询结果为 unknown，并已正式结束、抓包关闭。 当前包用原有用例成功收集天马 1、老搜索 3、CMP 5，证书面板再次读回，观察占用已释放。 R101 重新接通当前 VM，冻结天马原用例后建立显式代理会话，实际返回 ca_required / CA_TRUST_UNVERIFIED，随后会话结束且抓包关闭，未派发业务输入。 R103 从系统证书管理器的用户列表确认原来没有证书。Agent 已写出 Vilox CA.crt，但原导出读回未确认。通过系统的从存储设备安装入口完成导入，系统显示已启用，证书序列号与 Engine CA 一致，正式 network.verify 读回 trustVerified=true。显式代理的 HDC 反向路由已就绪，证据范围为 route-only。填代理地址时触发小艺输入法首次隐私授权，未同意、未保存代理、未派发业务。该会话 ended，路由 closed，工作区原 App 范围已恢复。 R104 重新收集确认天马 1、老搜索 3、CMP 5 与现有用例身份一致。修正 Agent 证书导出按累计偏移读取，不再把重读的首字节当作尾部额外数据，保留精确内容与长度核对。当前 CA 原始 546 字节验证已复现偏移差异，主包及测试 Runner 构建通过。新包未装机，已启用的 CA 环境保留。",
           "remaining": "天马 0/1、老搜索 0/3、CMP 0/5，均未派发。当前 Vilox CA 信任已确认。代理接线需先完成模拟器输入法初始化；随后验证目标客户端实际流量、Mock、DD 恢复。本轮未改搜索 DD。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/harmony-vpn-dialog-system-proof.json",
@@ -3267,7 +3267,9 @@
             ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/harmony-feed-wifi-fields-current-tree-after.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/harmony-feed-after-ca-session-stop.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/harmony-feed-after-ca-route-closed.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/harmony-system-cert-ui-scope-restored.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/harmony-system-cert-ui-scope-restored.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r104-harmony-business/resume-checkpoint.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r104-harmony-business/harmony-export-offset-diagnosis.json"
           ]
         },
         {
