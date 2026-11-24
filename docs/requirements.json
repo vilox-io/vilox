@@ -3323,8 +3323,8 @@
         },
         {
           "device": "Harmony 真机",
-          "observed": "R86 已经接回 USB 执行器。HTTPS 直连对照中 UI 和后端都确认 HTTP/2，旧手机 Lab 包拒绝 HTTPS gRPC，报告 2/3，夹具路由及全部尝试资源已关闭。R85 的 HTTPS 资料 Mock 真实后端收到请求、录制零匹配、Mock 失败，原会话已结束。 R100 读取真机已安装的 Lab 1.1.1，不能据版本号确认新包已生效。原安装事务复核返回 APP_ORIGINAL_RESULT_UNCONFIRMED。 本轮刷新证实 USB 在线、Lab 和 Vilox Mobile 可读。原全局安装状态为 unknown，正式原事务对账仍为 APP_ORIGINAL_RESULT_UNCONFIRMED；精确恢复计划仅允许人类交互选择退役原事务。 正式恢复返回 APP_ORIGINAL_RESULT_UNCONFIRMED。原 AppSource 捕获的安装命令完整输出明确记录系统 9568329，verify signature failed；HDC 退出码仍是 0。恢复源未派发新的安装命令，安装事务仍保留。 新版识别签名拒绝后，专用恢复入口只收原事务，独立读回 terminal_error、closure closed、hold released，设备无围栏。原 unknown 作为历史结果保留。",
-          "remaining": "本轮跳过新 Lab、抓包/Mock 和无线。现有 Lab HAP 被系统拒绝，续验需对 dev.vilox.lab 有效的真机签名包；当前未发现可证明的无线载体。",
+          "observed": "R86 已经接回 USB 执行器。HTTPS 直连对照中 UI 和后端都确认 HTTP/2，旧手机 Lab 包拒绝 HTTPS gRPC，报告 2/3，夹具路由及全部尝试资源已关闭。R85 的 HTTPS 资料 Mock 真实后端收到请求、录制零匹配、Mock 失败，原会话已结束。 R100 读取真机已安装的 Lab 1.1.1，不能据版本号确认新包已生效。原安装事务复核返回 APP_ORIGINAL_RESULT_UNCONFIRMED。 本轮刷新证实 USB 在线、Lab 和 Vilox Mobile 可读。原全局安装状态为 unknown，正式原事务对账仍为 APP_ORIGINAL_RESULT_UNCONFIRMED；精确恢复计划仅允许人类交互选择退役原事务。 正式恢复返回 APP_ORIGINAL_RESULT_UNCONFIRMED。原 AppSource 捕获的安装命令完整输出明确记录系统 9568329，verify signature failed；HDC 退出码仍是 0。恢复源未派发新的安装命令，安装事务仍保留。 新版识别签名拒绝后，专用恢复入口只收原事务，独立读回 terminal_error、closure closed、hold released，设备无围栏。原 unknown 作为历史结果保留。 R109 使用既有真机签名重建并安装当前 Lab，安装 settled_ok。旧执行器已关闭，当前签名 Agent 和 Runner 安装后 USB 控制接通。前一次未派发的会话随后正式结束。run_1d247b8628de0164a0e047e7bd4911cf 的 HTTPS 资料 Mock 通过（1 条用例、4 项断言），录制到一次资料请求，真实后端资料请求为零；33 项尝试资源已关闭，独立读回网络结束、抓包和夹具路由关闭。",
+          "remaining": "当前 Lab HTTPS 资料 Mock 已通过。适用的无线执行及断线后的配置复用仍待验收。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/harmony-physical-current-prepare.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/harmony-profile-sealed-report.json",
@@ -3349,7 +3349,12 @@
             ".checks/physical-final-20261119/final-closeout-20261122/r105-targeted-closeout/harmony-original-global-recovery-plan.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r106-harmony-managed-proxy/current-acceptance-recovery-proof.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r107-iphone-session-restore/r108-harmony-original-status.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r107-iphone-session-restore/r108-harmony-install-closure-proof.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r107-iphone-session-restore/r108-harmony-install-closure-proof.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r109/harmony-physical-lab-install-signed.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r109/harmony-physical-prepare-current-agent.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r109/harmony-physical-before-control-original-close.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r109/harmony-physical-https-profile-current-agent-report.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r109/harmony-physical-https-profile-final-readback.json"
           ]
         },
         {
@@ -3377,7 +3382,7 @@
           ]
         }
       ],
-      "observedAt": "2026-11-24T05:56:00.021296Z",
+      "observedAt": "2026-11-24T06:19:03.974864Z",
       "runtimeInstallEvidence": ".checks/physical-final-20261119/final-closeout-20261122/r107-iphone-session-restore/r108-engine-install.json"
     },
     "studioEngineDelivery": {
