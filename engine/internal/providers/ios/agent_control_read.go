@@ -149,8 +149,14 @@ func (p *Provider) ReadIOSAgentJournal(ctx context.Context, d contracts.Device, 
 		if contracts.DecodeJSON(raw, &request) != nil {
 			return captureProtocol("NATIVE_REQUEST_SHAPE_INVALID")
 		}
-		if lease.LeaseID != request.LeaseID || lease.NetworkSessionID != request.NetworkSessionID || lease.BaselineHash != request.BaselineHash || !reflect.DeepEqual(lease.SourceIdentity, request.SourceIdentity) || lease.RestoreRequest == nil {
+		if lease.LeaseID != request.LeaseID || lease.NetworkSessionID != request.NetworkSessionID || lease.BaselineHash != request.BaselineHash || !reflect.DeepEqual(lease.SourceIdentity, request.SourceIdentity) {
 			return captureProtocol("IOS_PACKET_CONFIGURATION_RESTORE_RECEIPT_INVALID")
+		}
+		if lease.RestoreRequest == nil {
+			if len(lease.RestoreResult) != 0 {
+				return captureProtocol("IOS_PACKET_CONFIGURATION_RESTORE_RECEIPT_INVALID")
+			}
+			return captureProtocol("IOS_PACKET_CONFIGURATION_RESTORE_UNRESOLVED")
 		}
 		original := *lease.RestoreRequest
 		original.QueryOnly = request.QueryOnly
