@@ -3230,8 +3230,8 @@
         },
         {
           "device": "Harmony 模拟器",
-          "observed": "既有 Lab 66 覆盖专用 HTTPS 反向路由。五项 CMP 已收集。两次系统授权诊断都报告找不到 VPN 授权组件，三组业务未派发。B 站一次启动触发其原生 provider 未初始化崩溃，独立启动后成功进入应用。搜索 DD 已恢复为无本地覆盖，有效值 false。 R91 识别 DevEco 的 -imageRoot 选项后，API 22 真正通过 Vilox 连接且 Agent 准备完成。发起 B 站 App 范围 VPN 授权，系统尝试启动 com.huawei.hmos.vpndialog/VpnServiceExtAbility，包管理器报告不存在。测试未派发，原网络会话已结束且抓包关闭。 R100 已将显式代理证书材料与当前准备及路由绑定。API 22 VM 已安装用户的 B 站调试包，VirtWifi 无代理。控制会话到达 ca_required，读回当前 Vilox CA 的系统查询结果为 unknown，并已正式结束、抓包关闭。 当前包用原有用例成功收集天马 1、老搜索 3、CMP 5，证书面板再次读回，观察占用已释放。 R101 重新接通当前 VM，冻结天马原用例后建立显式代理会话，实际返回 ca_required / CA_TRUST_UNVERIFIED，随后会话结束且抓包关闭，未派发业务输入。",
-          "remaining": "天马 0/1、老搜索 0/3、CMP 0/5，均未派发。须在当前 VM 确认 Vilox CA 信任，并验证 B 站客户端使用本次尝试的代理端点。该路径的来源证据强度为 route-only。新 VM 搜索 DD 未写入。",
+          "observed": "既有 Lab 66 覆盖专用 HTTPS 反向路由。五项 CMP 已收集。两次系统授权诊断都报告找不到 VPN 授权组件，三组业务未派发。B 站一次启动触发其原生 provider 未初始化崩溃，独立启动后成功进入应用。搜索 DD 已恢复为无本地覆盖，有效值 false。 R91 识别 DevEco 的 -imageRoot 选项后，API 22 真正通过 Vilox 连接且 Agent 准备完成。发起 B 站 App 范围 VPN 授权，系统尝试启动 com.huawei.hmos.vpndialog/VpnServiceExtAbility，包管理器报告不存在。测试未派发，原网络会话已结束且抓包关闭。 R100 已将显式代理证书材料与当前准备及路由绑定。API 22 VM 已安装用户的 B 站调试包，VirtWifi 无代理。控制会话到达 ca_required，读回当前 Vilox CA 的系统查询结果为 unknown，并已正式结束、抓包关闭。 当前包用原有用例成功收集天马 1、老搜索 3、CMP 5，证书面板再次读回，观察占用已释放。 R101 重新接通当前 VM，冻结天马原用例后建立显式代理会话，实际返回 ca_required / CA_TRUST_UNVERIFIED，随后会话结束且抓包关闭，未派发业务输入。 R103 从系统证书管理器的用户列表确认原来没有证书。Agent 已写出 Vilox CA.crt，但原导出读回未确认。通过系统的从存储设备安装入口完成导入，系统显示已启用，证书序列号与 Engine CA 一致，正式 network.verify 读回 trustVerified=true。显式代理的 HDC 反向路由已就绪，证据范围为 route-only。填代理地址时触发小艺输入法首次隐私授权，未同意、未保存代理、未派发业务。该会话 ended，路由 closed，工作区原 App 范围已恢复。",
+          "remaining": "天马 0/1、老搜索 0/3、CMP 0/5，均未派发。当前 Vilox CA 信任已确认。代理接线需先完成模拟器输入法初始化；随后验证目标客户端实际流量、Mock、DD 恢复。本轮未改搜索 DD。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/harmony-vpn-dialog-system-proof.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r79-harmony-vm-image/api24-vpn-bundle-query.log",
@@ -3257,12 +3257,22 @@
             ".checks/physical-final-20261119/final-closeout-20261122/r101-closeout/harmony-feed-selection.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r101-closeout/harmony-feed-session.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r101-closeout/harmony-feed-ca.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r101-closeout/harmony-feed-session-stop.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r101-closeout/harmony-feed-session-stop.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/harmony-ca-export-after-save-readback.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/harmony-user-ca-store-tree-after.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/harmony-ca-file-selected-tree-after.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/harmony-ca-user-detail-tree-after.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/harmony-ca-installed-independent-readback.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/harmony-feed-after-ca-install-verify.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/harmony-feed-wifi-fields-current-tree-after.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/harmony-feed-after-ca-session-stop.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/harmony-feed-after-ca-route-closed.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/harmony-system-cert-ui-scope-restored.json"
           ]
         },
         {
           "device": "iPhone 真机",
-          "observed": "本轮刷新确认无线可发现。旧抓包已关，VPN 配置保留且最后读回为断开，Mac 侧配置租约已关闭；手机 Agent 的原控制关闭回执仍为 unknown，报告原生配置所有权未释放。",
+          "observed": "本轮刷新确认无线可发现。旧抓包已关，VPN 配置保留且最后读回为断开，Mac 侧配置租约已关闭；手机 Agent 的原控制关闭回执仍为 unknown，报告原生配置所有权未释放。 R103 的 Apple 平台枚举未发现该设备。",
           "remaining": "本轮跳过新的 VPN/Mock 和无线输入。旧 Run 持有 needs_attention；保留原结果，不重放关闭操作。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/iphone-wireless-current.json",
@@ -3274,13 +3284,14 @@
             ".checks/physical-final-20261119/final-closeout-20261122/r96-closeout/iphone-readiness.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r96-closeout/physical-skip-reasons.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/physical-current-and-ios-run.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/physical-ios-wireless.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/physical-ios-wireless.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/iphone-availability.json"
           ]
         },
         {
           "device": "Harmony 真机",
           "observed": "R86 已经接回 USB 执行器。HTTPS 直连对照中 UI 和后端都确认 HTTP/2，旧手机 Lab 包拒绝 HTTPS gRPC，报告 2/3，夹具路由及全部尝试资源已关闭。R85 的 HTTPS 资料 Mock 真实后端收到请求、录制零匹配、Mock 失败，原会话已结束。 R100 读取真机已安装的 Lab 1.1.1，不能据版本号确认新包已生效。原安装事务复核返回 APP_ORIGINAL_RESULT_UNCONFIRMED。",
-          "remaining": "已签名并验证当前 Lab HAP。原安装 app_38ac5b098b7f925d6b0407d0472247ae 仍未决，正式回读无终态，恢复入口要求本人交互。保留原事务与占用，跳过新包的 gRPC 和 VPN Mock 复验。当前无线发现只有 USB，本轮未执行无线输入。 本轮刷新确认 USB 在线，原安装仍为 unknown。",
+          "remaining": "已签名并验证当前 Lab HAP。原安装 app_38ac5b098b7f925d6b0407d0472247ae 仍未决，正式回读无终态，恢复入口要求本人交互。保留原事务与占用，跳过新包的 gRPC 和 VPN Mock 复验。当前无线发现只有 USB，本轮未执行无线输入。 R103 HDC 返回 HARMONY_TARGET_NOT_CONNECTED，原安装仍为 unknown。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/harmony-physical-current-prepare.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/harmony-profile-sealed-report.json",
@@ -3298,13 +3309,14 @@
             ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/physical-current-and-ios-run.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/physical-harmony-wireless.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/harmony-physical-lab-app.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/harmony-physical-original-install-reconcile.stderr"
+            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/harmony-physical-original-install-reconcile.stderr",
+            ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/harmony-phone-availability.json"
           ]
         },
         {
           "device": "vivo 真机",
-          "observed": "最近一次刷新未能确认当前调试设备身份。上一笔安装被系统保护挡住，原安装提交未确认。",
-          "remaining": "本轮设备刷新确认 USB 枚举缺席，无无线候选；保留历史系统安装保护记录，按验收口径跳过。",
+          "observed": "R103 已确认 USB 调试在线。此前派发的准备请求返回 ANDROID_INSTALL_SESSION_COMMIT_UNCONFIRMED，正式关闭读取原 PackageInstaller 会话时未找到最终记录，保留原未决。",
+          "remaining": "按本轮验收口径跳过新准备和运行，安装原事务未重派。用户要求先验完三台模拟器。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/devices-current.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r81-device-observation/vivo-original-request-status.json",
@@ -3314,11 +3326,15 @@
             ".checks/physical-final-20261119/final-closeout-20261122/r96-closeout/devices.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r96-closeout/vivo-wireless.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/physical-current-and-ios-run.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/physical-android-wireless.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r100-closeout/physical-android-wireless.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/vivo-current-readiness.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/vivo-original-request.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/vivo-original-preparation-close.json",
+            ".checks/physical-final-20261119/final-closeout-20261122/r103-device-closeout/vivo-original-preparation-readback.json"
           ]
         }
       ],
-      "observedAt": "2026-11-24T01:27:06Z",
+      "observedAt": "2026-11-24T03:11:44.29903Z",
       "runtimeInstallEvidence": ".checks/physical-final-20261119/final-closeout-20261122/r101-closeout/engine-install.json"
     },
     "studioEngineDelivery": {
