@@ -3327,7 +3327,13 @@
         "native89CaptureReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/resumed-sim-harmony-native89-verified-home-1795625058/native89-search-capture-readback.json",
         "native58Report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-native58-from-observed-result-1795626920/native-feed-sealed-report.json",
         "native58Close": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-native58-from-observed-result-1795626920/native-feed-session-stop.json",
-        "basis": "清理旧编译缓存后，原实例保留数据启动，HDC 和系统开机读回正常。确认推荐首页后，GoblinX 接通，CMP 96 捕获一条命中 Mock 的 SearchAll。同一请求域内有两条 CONNECT 在协议识别前被对端重置，录制完整性断言失败。老搜索 89 和 58 确认原生入口并提交，等待结果观察超时，均封存未决；尝试内的已发布抓包未出现 SearchAll。业务会话均关闭，DD 和应用代理恢复。"
+        "basis": "清理旧编译缓存后，原实例保留数据启动，HDC 和系统开机读回正常。确认推荐首页后，GoblinX 接通，CMP 96 捕获一条命中 Mock 的 SearchAll。同一请求域内有两条 CONNECT 在协议识别前被对端重置，录制完整性断言失败。老搜索 89 和 58 确认原生入口并提交，等待结果观察超时，均封存未决；尝试内的已发布抓包未出现 SearchAll。业务会话均关闭，DD 和应用代理恢复。",
+        "nativeProxySource": {
+          "kntrCommit": "919cd771c82d",
+          "sdk": "srcs/debug/goblinx/tools/proxy/src/commonMain/kotlin/kntr/debug/goblinx/tools/proxy/GripperProxyTools.kt:22 将调试值设置为 Kotlin ProxyOverride.provider。",
+          "native": "binary/application/bilibili/harmony/framework/network/src/main/ets/moss/api/MossService.ts:49–50 从 getDebugProxySubject 取代理创建 gRPC 通道；同一 framework 的 debug/DebugOptions.ts:81–90 在可调试环境读取系统默认 HTTP 代理。",
+          "remaining": "App 内代理回执无法证明老搜索已使用该入口。当前两次原生搜索均未捕获 SearchAll，补齐原生客户端与会话代理的接线后，仍需通过实际 Mock 定向验收。"
+        }
       },
       "iosSimulator": {
         "buildReadback": ".checks/physical-final-20261119/physical-full-20261124/iphone-cmp-capture-release-20261125/fawkes-1446256.latest.json",
@@ -3357,6 +3363,11 @@
       "native89And96": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-native89-96-owned-sdk-1795629746/owner-review.json",
       "releaseBuildReadback": ".checks/physical-final-20261119/physical-full-20261124/iphone-cmp-capture-release-20261125/fawkes-1446256-install-check.json",
       "temporaryBuildCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-sdk-socket-staging-cleanup.json",
+      "cmp96RecordingStart": {
+        "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-after-removing-ball-1795630732/cmp-sealed-report.json",
+        "transportReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-after-removing-ball-1795630732/checkpoint-transport-readback.json",
+        "basis": "录制在搜索输入派发前失败。Mac 扩展候选清单包含 B 站到本地代理的一条连接。扩展写回响应失败后以 CHECKPOINT_SOURCE_TERMINAL 解除切点。Engine 读回同一连接的完整 117 字节 CONNECT，目标为 app.biliapi.net:443，未收到后续应用字节。原会话已关闭。下一步在捕获边界处理这类请求域可核对的响应写失败，保留无法判定目标或输入完整性的情况。"
+      },
       "basis": "iOS 模拟器按指定设备和 App 的真实容器、进程身份和 TCP 接收端验证 SDK 归属，再交给 GoblinX bridge。当前已安装 B 站 9.20.0（92000001）实际完成 SDK 握手、只读 DD 查询及关闭。原生搜索 58、89、96 共 3/3，14/14 必需断言，15 个 native 输入正常结算，15 项必需资源及两条网络会话全关闭，两轮 DD 恢复原值。各自录得一次匹配的 HTTP/2 SearchAll Mock、200、gRPC 0 和完整交付。Fawkes 1446256 已读回模拟器架构、GoblinX、Release 抓包和关闭 YukiOnna 的参数，查询时仍无可交付产物；本轮通过归属于现有 App，不计作新 Release 包的安装或调试球验收。",
       "complete": false
     },
