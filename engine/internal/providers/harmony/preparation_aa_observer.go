@@ -36,7 +36,19 @@ func (p *Provider) observePublicAAObserver(ctx context.Context, r contracts.Prep
 		confirmedNativeSourceStartup(r) != nil || !intent.StopRequired || intent.ScopeBasis != osCloseOriginalIncarnation {
 		return nil, errHarmonyNativeLauncherStillPresent
 	}
-	if err := p.confirmPublicRunnerServed(r); err != nil {
+	observer, err := p.observeAACompletionWaiter(ctx, r, intent.Scope.Device, rows)
+	if err != nil {
+		return nil, err
+	}
+	sdkBorn, err := strconv.ParseUint(intent.OriginalSource.Start, 10, 64)
+	if err != nil || observer.AA.Birth > sdkBorn {
+		return nil, errHarmonyNativeLauncherStillPresent
+	}
+	return observer, nil
+}
+
+func (p *Provider) observeAACompletionWaiter(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device, rows map[int]string) (*publicAAObserver, error) {
+	if err := p.confirmRunnerServed(r); err != nil {
 		return nil, err
 	}
 	_, bootstrap, err := p.LoadBootstrap(r)
@@ -45,7 +57,6 @@ func (p *Provider) observePublicAAObserver(ctx context.Context, r contracts.Prep
 	}
 	expected := harmonyRunnerArgs(r.PreparationID, bootstrap)
 	var observer *publicAAObserver
-	carrier := intent.Scope.Device
 	for pid, name := range rows {
 		if name != "aa" {
 			continue
@@ -74,18 +85,22 @@ func (p *Provider) observePublicAAObserver(ctx context.Context, r contracts.Prep
 		}
 		observer = &publicAAObserver{AA: child, Shell: shell}
 	}
-	if observer == nil || !observer.matches(intent, rows) {
+	if observer == nil || observer.Shell.Birth > observer.AA.Birth {
 		return nil, errHarmonyNativeLauncherStillPresent
 	}
-	delete(rows, observer.AA.PID)
-	delete(rows, observer.Shell.PID)
-	if err := p.confirmNativeLaunchersAbsent(ctx, r, carrier, rows); err != nil {
+	other := make(map[int]string, len(rows)-2)
+	for pid, name := range rows {
+		if pid != observer.AA.PID && pid != observer.Shell.PID {
+			other[pid] = name
+		}
+	}
+	if err := p.confirmNativeLaunchersAbsent(ctx, r, carrier, other); err != nil {
 		return nil, err
 	}
 	return observer, nil
 }
 
-func (p *Provider) confirmPublicRunnerServed(r contracts.PreparationRecord) error {
+func (p *Provider) confirmRunnerServed(r contracts.PreparationRecord) error {
 	dir := p.runnerDiagnosticDir(r)
 	terminalRaw, err := os.ReadFile(filepath.Join(dir, "terminal.json"))
 	var terminal runnerTerminal
