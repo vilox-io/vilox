@@ -1090,7 +1090,31 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 			if err != nil || packet == nil {
 				return false, nil, err
 			}
-			if observed != nil && !reflect.DeepEqual(*observed, *packet) || !receipt.packetNativeClientPrefixDelivered(*packet) {
+			if observed != nil && !reflect.DeepEqual(*observed, *packet) {
+				return false, nil, nil
+			}
+			// A joined HTTP parser can prove its entire request domain even
+			// when the recording cancelled the response side. Join its wire
+			// receipt to the original packet source before considering any
+			// of its published requests outside the recording filter.
+			if retired := receipt.RetiredInput; retired != nil && receipt.Connect == nil && receipt.CloseError == "" &&
+				receipt.RetiredInputWireErrorsOwned && retired.DomainID == receipt.TunnelID &&
+				int64(len(retired.Publications)) == receipt.DecodedRequests {
+				delivered := receipt.packetNativeClientPrefixDelivered(*packet)
+				if receipt.Protocol == "http" && packet.Destination.Protocol == "unclassified" {
+					decoded := *packet
+					decoded.Destination.Protocol = receipt.Protocol
+					delivered = receipt.nativeClientPrefixDelivered(decoded)
+				}
+				if delivered {
+					var birth contracts.Binding
+					if _, err := n.DB.GetInWorkspace(ctx, "binding", receipt.BindingID, workspace, &birth); err != nil {
+						return false, nil, err
+					}
+					return n.verifyPublishedRequestDomain(ctx, workspace, birth, receipt, receipt.DecodedRequests, plan, true)
+				}
+			}
+			if !receipt.packetNativeClientPrefixDelivered(*packet) {
 				return false, nil, nil
 			}
 			return n.verifyHostCaptureCancelledRequestDomain(ctx, workspace, receipt, plan)

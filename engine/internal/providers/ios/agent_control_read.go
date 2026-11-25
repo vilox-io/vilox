@@ -256,6 +256,28 @@ func (p *Provider) ReadIOSAgentJournal(ctx context.Context, d contracts.Device, 
 		}
 		result := map[string]any{"protocolVersion": "2.0.0", "owner": owner, "planHash": snapshot.PlanHash, "controllerPreparationId": binding.ControlPreparationID, "sourceIdentity": source, "requestId": requestID, "capture": value}
 		if snapshot.Fence != nil {
+			operation, _ := snapshot.Fence["operation"].(map[string]any)
+			fenceID, _ := operation["requestId"].(string)
+			if fenceID == "" || operation["kind"] != "source_fence" {
+				return captureProtocol("IOS_AGENT_CONTROL_JOURNAL_INVALID")
+			}
+			// The capture snapshot predates the foreground finalizer. Publish
+			// the original fence's own receipt, never the queried operation's.
+			facts := value["iosForegroundHandoff"]
+			if fenceID != requestID {
+				proof, err := foreground(fenceID)
+				var pending *providers.IOSAgentControlResponsePending
+				if err != nil && !errors.As(err, &pending) {
+					return err
+				}
+				facts = nil
+				if proof != nil {
+					facts = proof
+				}
+			}
+			if facts != nil {
+				snapshot.Fence["iosForegroundHandoff"] = facts
+			}
 			result["fence"] = snapshot.Fence
 		}
 		return encode(result)
