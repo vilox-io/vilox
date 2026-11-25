@@ -362,7 +362,7 @@ func (p *Provider) sourceOSRetirementReceipt(r contracts.PreparationRecord, carr
 	if contracts.DecodeJSON(intentRaw, &intent) != nil || contracts.DecodeJSON(observationRaw, &observation) != nil ||
 		validatePreparationOSCloseIntent(r, carrier, intent) != nil || observation.Error != "" ||
 		!observation.CommandProducersClosed ||
-		validateHarmonyReplacementSource(intent.Scope, observation.Source, false) != nil {
+		validateOSCloseSource(intent, observation) != nil {
 		return receipt, errors.New("HARMONY_OS_CLOSE_PROOF_UNCONFIRMED")
 	}
 	// Intent was written by json.Encoder (with a newline); the OS observation
