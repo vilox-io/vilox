@@ -73,9 +73,14 @@ func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, 
 			expected.OwnerKind != "run" || expected.OwnerID != runID || expected.WorkspaceID != workspace ||
 			hold.HoldID != expected.HoldID || hold.OwnerKind != expected.OwnerKind || hold.OwnerID != expected.OwnerID || hold.DeviceID != expected.DeviceID ||
 			hold.Epoch != expected.Epoch || hold.PrincipalID != expected.PrincipalID || hold.SessionID != expected.SessionID ||
-			current.DeviceID != hold.DeviceID || current.HoldID != hold.HoldID || current.SessionID != hold.SessionID || current.Epoch != hold.Epoch ||
+			current.DeviceID != hold.DeviceID || current.HoldID != hold.HoldID || current.Epoch != hold.Epoch ||
 			(hold.State != "active" && hold.State != "needs_attention" && hold.State != "offline_hold") {
 			return "", false, errors.New("NATIVE_EXECUTOR_SOURCE_OWNER_CHANGED")
+		}
+		if current.SessionID != hold.SessionID {
+			// Both endpoints may already be retired. Never issue a preparation
+			// operation across the generation mismatch.
+			return "", false, a.closedRunExecutorReplacement(ctx, current, hold)
 		}
 		var preparation contracts.PreparationRecord
 		if _, err := a.Store.Get(ctx, "preparation", current.PreparationID, &preparation); err != nil {
@@ -175,4 +180,42 @@ func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, 
 		err = errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED")
 	}
 	return err
+}
+
+// An executor replacement can leave the run fenced with both connections
+// retired. The immutable preparation must link the exact held session to
+// the published one, and the two closures must stand on their own. This proof
+// permits cleanup only. Neither session is admitted for execution.
+func (a *Authority) closedRunExecutorReplacement(ctx context.Context, current contracts.Device, hold contracts.Hold) error {
+	if hold.SessionID == "" || current.SessionID == "" || current.ActiveInputID != "" || current.Control.Status == "connected" {
+		return errors.New("NATIVE_EXECUTOR_SOURCE_OWNER_CHANGED")
+	}
+	source, closed, err := a.closedExecutorSource(ctx, current)
+	if err != nil || !closed {
+		return errors.Join(errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED"), err)
+	}
+	base, candidate := source.BaseDevice, source.CandidateDevice
+	if source.Kind != "executor" || source.WorkspaceID != hold.WorkspaceID ||
+		base.DeviceID != current.DeviceID || base.PlatformIdentityRef != current.PlatformIdentityRef ||
+		base.Platform != current.Platform || base.Kind != current.Kind || base.ConnectionGeneration == "" ||
+		base.PreparationID != source.PreparationID || base.HoldID != hold.HoldID || base.SessionID != hold.SessionID ||
+		base.Epoch != hold.Epoch || current.BootIdentity == "" || base.BootIdentity != current.BootIdentity ||
+		candidate.HoldID != hold.HoldID || candidate.Epoch != hold.Epoch || candidate.BootIdentity != current.BootIdentity ||
+		candidate.ConnectionGeneration == "" || candidate.ConnectionGeneration != current.ConnectionGeneration {
+		return errors.New("NATIVE_EXECUTOR_SOURCE_OWNER_CHANGED")
+	}
+	executionClosed, err := a.RunDeviceExecutionClosed(ctx, hold)
+	if err != nil || !executionClosed {
+		return errors.Join(errors.New("RUN_EXECUTION_NOT_CLOSED"), err)
+	}
+	for _, sessionID := range []string{hold.SessionID, current.SessionID} {
+		var resource contracts.ResourceClosure
+		_, err := a.Store.GetInWorkspace(ctx, "closure", sessionResourceID(current.DeviceID, sessionID), hold.WorkspaceID, &resource)
+		ownerMatches := resource.OwnerScope == "device" && resource.OwnerID == current.DeviceID ||
+			resource.OwnerScope == hold.OwnerKind && resource.OwnerID == hold.OwnerID
+		if err != nil || !nativeSessionClosed(resource, current.DeviceID, sessionID) || !ownerMatches {
+			return errors.Join(errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED"), err)
+		}
+	}
+	return nil
 }
