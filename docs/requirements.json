@@ -3199,6 +3199,16 @@
         "harmonyPhysicalCarrierRejectedBeforeRun": ".checks/physical-final-20261119/physical-full-20261124/final-harmony-physical-fixture-path/default-mock-list-and-search.json",
         "iphoneCmp96SearchSurfaceRun": ".checks/physical-final-20261119/physical-full-20261124/final-iphone-cmp96-search-surface/sealed-report.json",
         "iphoneCmp96SearchSurfaceClosureReadback": ".checks/physical-final-20261119/physical-full-20261124/final-iphone-cmp96-search-surface/original-closure-readback.json",
+        "networkRecoveryFollowup": {
+          "installedBuildId": "2bbfd31b515f464288fd04a4a4ef16c5",
+          "runtime": ".checks/physical-final-20261119/physical-full-20261124/unadmitted-close-engine-start.json",
+          "deviceReadback": ".checks/physical-final-20261119/physical-full-20261124/unadmitted-close-device-review.json",
+          "iphoneCmp96Preflight": ".checks/physical-final-20261119/physical-full-20261124/unadmitted-close-iphone-cmp96-followup/session-start.status.json",
+          "harmonyAppVpnBuildId": "28adaf5e432c4ddaaef01ee861a2a5a1",
+          "harmonyAppVpnReport": ".checks/physical-final-20261119/tls-close-harmony-vpn-profile-current-report.json",
+          "harmonyAppVpnFlows": ".checks/physical-final-20261119/physical-full-20261124/tls-close-harmony-vpn-flow-review.json",
+          "finding": "Mac 关闭 TLS 连接时分别记录通知错误和底层 socket 的实际关闭事实。原 iPhone 运行的载体和隧道已关闭。后续未获执行会话的替换准备按原 claim 和资源回执收尾，保留原 Run 未决判定和已记录的输入结果。原会话 ended、恢复通过、VPN 配置保留且 inactive、路由 closed、hold 释放。已关闭原残留准备并建立新 USB 执行会话。新 CMP 96 在自动选路时返回 NETWORK_ROUTE_NO_SHARED_NETWORK，未派发用例。鸿蒙真机在当前自动发现的 Lab HTTPS 夹具上，经限定 dev.vilox.lab 的 Agent VPN 抓到登录、账号和资料 HTTP/2，资料 Mock 命中，四项业务断言通过，真实资料端点零请求。用例结束时关闭 App 的输入中断，封存仍未决。两个 VPN 捕获源和 Mac 载体已关闭，夹具直连路由关闭。原 HDC 反向代理映射仍在，原 aa test 观察进程退役未确认，保留原 hold 和中断输入。"
+        },
         "continuationFinding": "iPhone 真机补齐原 AI 登录下单用例，5/5 断言、25/25 必需资源关闭，VPN 恢复验证通过且配置保留。按原用例跨运行合计 Lab 66/66。CMP 96 当前修正版的 37 项断言中 2 项夹具检查已通过，35 项未执行。「跳过」定位器在动作开始后无法再次定位，输入明确未施加，10/10 必需资源关闭。按观察节点点击仍被原生准入拒绝，未派发点击。随后改为先等可用的搜索入口再操作，原断言保留。实跑进入搜索，15 项通过、22 项未执行；原载体 TCP 断开后一个输入中断，报告封存未决。正式关闭原 Run 仍失败，原 VPN 会话 paused，恢复未证实，未重放输入。鸿蒙真机 Lab 原生表单通过 3/3，CMP 编辑器仍未证明填字。HTTPS 列表经同网段直达后台，0 个匹配捕获；无相应 VPN TCP 入站。反向转发自动分配端口，但会话被仅接受模拟器的证书预检拒绝，路由已正式关闭。现有证书预检改按当前 Harmony Agent 和精确路由校验。真机独立反向夹具对照 2/2、7/7 断言、46/46 必需资源关闭，覆盖 HTTPS Mock、HTTP/2 与 gRPC。该对照不计入设备 VPN 验收，真机 Lab 默认保持和业务 App 一样的 Agent VPN。追加对照遇到 LAN 变化和设备载体无法确认，未派发输入。",
         "buildId": "f02af731bc714d5e84401f83e7dcadab",
         "iphoneNative96": ".checks/physical-final-20261119/physical-full-20261124/udp-proof-candidate.ios.native-targeted/sealed-report.json",

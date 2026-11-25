@@ -624,7 +624,17 @@ func (a *Authority) closedExecutorSource(ctx context.Context, d contracts.Device
 	if r.State != "resources_closed" {
 		return r, false, nil
 	}
-	if !d.Fenced || r.PreparationID != d.PreparationID || r.DeviceID != d.DeviceID || r.CandidateDevice.PreparationID != r.PreparationID || !sameNativeBindingIdentity(r.CandidateDevice, d) {
+	candidate := r.CandidateDevice
+	if unadmittedIOSExecutor(r, d) {
+		// The replacement never owned a native session. Keep requiring the
+		// inherited session's independent retirement receipt.
+		session, err := a.nativeSessionClosure(ctx, d)
+		if err != nil || !nativeSessionClosed(session, d.DeviceID, d.SessionID) {
+			return r, false, errors.Join(err, errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED"))
+		}
+		candidate = r.BaseDevice
+	}
+	if !d.Fenced || r.PreparationID != d.PreparationID || r.DeviceID != d.DeviceID || candidate.PreparationID != r.PreparationID || !sameNativeBindingIdentity(candidate, d) {
 		return r, false, errors.New("NATIVE_PREPARATION_CHANGED")
 	}
 	for _, resource := range r.Resources {

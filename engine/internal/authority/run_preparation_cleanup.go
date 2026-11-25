@@ -28,6 +28,25 @@ func (a *Authority) RunDeviceExecutionClosed(ctx context.Context, hold contracts
 	return actual.Status == "closed" && actual.ProofRef != "", nil
 }
 
+// A failed iPhone replacement owns its preparation resources even if it
+// never published an executor. Its claim, not a missing CandidateDevice,
+// identifies which resources the sealed run may retire.
+func unadmittedIOSExecutor(r contracts.PreparationRecord, d contracts.Device) bool {
+	if d.Platform != "ios" || d.Kind != "physical" || r.Kind != "executor" ||
+		!r.KeepFenced || r.CandidateDevice.SessionID != "" || d.SessionID == "" ||
+		d.ActiveInputID != "" || !preparationOwns(r, d) ||
+		!sameNativeBindingIdentity(r.BaseDevice, d) || r.BaseDevice.BootIdentity != d.BootIdentity ||
+		r.BaseDevice.ConnectionGeneration != d.ConnectionGeneration {
+		return false
+	}
+	for _, step := range r.Steps {
+		if step.Kind == "native_session" {
+			return step.State == "planned" && step.StartedAt == ""
+		}
+	}
+	return false
+}
+
 // ContinueRunPreparationClose retires this device lane's original executor
 // after its execution closure is durable. Android and Harmony continue an
 // existing preparation close. A sealed iOS run can also retire its fenced
@@ -38,6 +57,7 @@ func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, 
 	if err := lane.LockContext(ctx); err != nil {
 		return err
 	}
+	unadmitted := false
 	id, eligible, err := func() (string, bool, error) {
 		current, err := a.Device(ctx, observed.DeviceID)
 		if err != nil {
@@ -61,12 +81,17 @@ func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, 
 		if _, err := a.Store.Get(ctx, "preparation", current.PreparationID, &preparation); err != nil {
 			return "", false, err
 		}
+		unadmitted = unadmittedIOSExecutor(preparation, current)
+		candidate := preparation.CandidateDevice
+		if unadmitted {
+			candidate = preparation.BaseDevice
+		}
 		if preparation.PreparationID != current.PreparationID || preparation.DeviceID != current.DeviceID ||
-			preparation.CandidateDevice.PreparationID != preparation.PreparationID || !sameNativeBindingIdentity(preparation.CandidateDevice, current) ||
-			preparation.CandidateDevice.ConnectionGeneration != current.ConnectionGeneration {
+			candidate.PreparationID != preparation.PreparationID || !sameNativeBindingIdentity(candidate, current) ||
+			candidate.ConnectionGeneration != current.ConnectionGeneration {
 			return "", false, errors.New("NATIVE_PREPARATION_CHANGED")
 		}
-		if preparation.CandidateDevice.BootIdentity != current.BootIdentity {
+		if candidate.BootIdentity != current.BootIdentity {
 			// A different kernel uses the existing boot-retirement path, not
 			// continuation of this same-boot preparation close.
 			return preparation.PreparationID, false, nil
@@ -135,7 +160,7 @@ func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, 
 	if err != nil || !eligible {
 		return err
 	}
-	if observed.Platform == "ios" {
+	if observed.Platform == "ios" && !unadmitted {
 		// Join the old Runner and record closure of its current native session
 		// before returning proof to the run finalizer.
 		_, err = a.retireExecutorSource(ctx, workspace, observed)
