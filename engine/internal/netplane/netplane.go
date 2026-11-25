@@ -1099,7 +1099,20 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 	if !sameSessionControl(s, expected) {
 		return Session{}, store.ErrConflict
 	}
-	if hasListener && listenerMatches && s.State == "unresolved" && s.Owner.Kind == "run" && s.Capture.Facts.Platform == "harmony" && s.Capture.Facts.SourceTermination != nil {
+	retiredIOSPacket := false
+	if s.State == "unresolved" && s.Owner.Kind == "run" && isIOSPacketCapture(s) && s.Capture.Facts.NativeCaptureID != "" && n.IOSPacketCapture != nil {
+		r, _, err := n.IOSPacketCapture.record(ctx, workspace, s.Capture.Facts.NativeCaptureID)
+		if err != nil {
+			return s, err
+		}
+		retiredIOSPacket = r.Closed && r.RunID == s.Owner.RunID && r.Plan.Owner.NetworkSessionID == s.SessionID &&
+			r.Plan.Owner.DeviceID == s.DeviceID && iosPacketSourceRetirementComplete(r)
+	}
+	retiredHarmonyListener := hasListener && listenerMatches && s.State == "unresolved" && s.Owner.Kind == "run" && s.Capture.Facts.Platform == "harmony" && s.Capture.Facts.SourceTermination != nil
+	if retiredIOSPacket || retiredHarmonyListener {
+		// Source retirement fences the borrowed session before stopping its
+		// tunnel. Complete that session's configuration and route closure before
+		// the existing listener-free return consumes the borrow.
 		if err := n.closeSession(ctx, workspace, s.SessionID, true); err != nil {
 			return s, err
 		}
@@ -1110,6 +1123,12 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 		n.mu.Unlock()
 		if e != nil {
 			return s, e
+		}
+		if retiredIOSPacket {
+			expected.State = "paused"
+			if hasListener || !sameSessionControl(s, expected) {
+				return s, store.ErrConflict
+			}
 		}
 	}
 	retiredHarmony := !hasListener && (s.State == "unresolved" || s.State == "paused") && s.Owner.Kind == "run" && s.Capture.Facts.Platform == "harmony" && s.Capture.Facts.SourceTermination != nil
