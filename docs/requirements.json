@@ -3201,7 +3201,16 @@
       "harmonyPhysical": {
         "finalization": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/continuation-harmony-phone-finalize.result.json",
         "observer": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/continuation-harmony-aa-readonly.json",
-        "basis": "真机 USB 在线。原准备的 aa test 仍以同一进程代际存活，已有退出请求结果未知。正式收尾仍未释放原执行占用，未重发该请求或派发新用例。"
+        "liveFinalizationReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-harmony-phone-live-finalization-readback.json",
+        "basis": "真机 USB 在线。原准备的 aa test 仍以同一进程代际存活，已有退出请求结果未知。正式收尾仍未释放原执行占用，未重发该请求或派发新用例。原 capture 已关闭但会话仍暂停；旧 close 接口返回 closed:true 造成误读。源码已改为读取正式会话状态后返回 closed，待换装定向复验。"
+      },
+      "networkSessionFocusedAcceptance": {
+        "missingSession": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-network-session-required-before-input.json",
+        "sharedPhysicalSession": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-mixed-network-session-acceptance.json",
+        "mcpCliProjection": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-network-test-session-mcp-cli-comparison.json",
+        "mcpClientCandidate": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-mcp-active-installation-reuse.json",
+        "wirelessDiscovery": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-physical-wireless-discovery-current.json",
+        "basis": "当前 Engine 拒绝缺少已选网络会话的 iPhone 冻结业务请求，未创建 Run，设备占用和活动输入未变。iPhone 原封存报告内 11 条网络与 55 条普通用例的绑定均引用同一会话，只有一组 Run 级 VPN 和载体关闭证明，两条夹具路由关闭，恢复通过，原 65 通过和 1 未决保持。当前安装构建的 CLI 和匹配 MCP 返回相同会话状态。Codex 缓存的旧插件在列工作区时返回 IOS_SIMULATOR_CAPTURE_PAYLOAD_INVALID。候选 CLI 已在同一 Engine 实测，复用已选载荷时跳过首装载荷，登记与 Engine 实例保持原样。Codex 插件更新、缺 TLS 夹具拒绝和四入口实测仍待完成。"
       },
       "modelSettings": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/model-terra-workspace-readback.json",
       "terraHybrid": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/terra-harmony-vm-remaining-two-hybrid-model-events.json",

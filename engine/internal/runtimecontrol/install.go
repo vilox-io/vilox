@@ -58,9 +58,17 @@ func (p Paths) EnsureInstalled(ctx context.Context, source string) (Installed, e
 		if manifest.Version != active.Version || manifest.BuildID != active.BuildID || manifest.InstallationID != active.InstallationID {
 			return Installed{}, errors.New("RUNTIME_INSTALLED_IDENTITY_INVALID")
 		}
-		// Reuse the installed manifest and signing checks; a broken active
-		// installation is an error, never permission to install the seed.
-		return p.install(ctx, filepath.Dir(active.Manifest), "")
+		base := filepath.Dir(active.Manifest)
+		executables := []string{filepath.Join(base, "bin", "vilox-engine"), filepath.Join(base, "bin", "vilox")}
+		if err = preserveSigningIdentity(ctx, executables, filepath.Join(p.Root, "Vilox Engine"), executables[0]); err != nil {
+			return Installed{}, err
+		}
+		// The explicit installer already published this payload. In particular,
+		// a client built with an earlier Mac capture component cannot validate
+		// the selected component against its own compiled source identity.
+		// Leave installation untouched. Connect verifies the live runtime and
+		// reports a protocol conflict if the client needs to be refreshed.
+		return active, nil
 	} else if !os.IsNotExist(err) {
 		return Installed{}, err
 	}
