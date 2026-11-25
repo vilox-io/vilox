@@ -73,11 +73,19 @@ func (p *Provider) closeRestartRequiredExtension(ctx context.Context, r contract
 					terminal.StdoutCloseError != "" || terminal.StderrCloseError != "" {
 					return "", errors.Join(err, errors.New("HARMONY_RUNNER_DIAGNOSTIC_TERMINAL_INVALID"))
 				}
-				if err := p.waitPreparationDisposeSourceAbsent(ctx, r, carrier); err != nil {
+				waiter, err := p.verifyExitedExtensionSources(ctx, r, carrier)
+				if err != nil {
 					return "", err
 				}
 				if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
 					return "", err
+				}
+				if waiter != nil {
+					proof, err := json.Marshal(waiter)
+					if err != nil {
+						return "", err
+					}
+					return "harmony-extension-runner-exited-with-completion-waiter:" + r.PreparationID + ":" + digest.Hash(raw) + ":" + digest.Hash(proof), nil
 				}
 				return "harmony-extension-runner-already-exited:" + r.PreparationID + ":" + digest.Hash(raw), nil
 			}
@@ -85,6 +93,41 @@ func (p *Provider) closeRestartRequiredExtension(ctx context.Context, r contract
 		}
 	}
 	return p.closeNativeSourceOS(ctx, r, carrier, true)
+}
+
+// The host and app have stopped. A served aa test may still be waiting for the
+// system's completion callback. Recheck the exact command and the absence of
+// the app before releasing execution ownership.
+func (p *Provider) verifyExitedExtensionSources(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) (*publicAAObserver, error) {
+	observe := func() (*publicAAObserver, error) {
+		rows, err := p.nativeSourceProcessTable(ctx, carrier)
+		if err != nil {
+			return nil, err
+		}
+		if nativeSourceAppPresent(rows) {
+			return nil, errors.New("HARMONY_OWNED_RUNNER_PROCESS_STILL_PRESENT")
+		}
+		err = p.confirmNativeLaunchersAbsent(ctx, r, carrier, rows)
+		if !errors.Is(err, errHarmonyNativeLauncherStillPresent) {
+			return nil, err
+		}
+		return p.observeAACompletionWaiter(ctx, r, carrier, rows)
+	}
+	first, err := observe()
+	if err != nil {
+		return nil, err
+	}
+	if err := p.observeExitedExtensionRunner(ctx, r, carrier); err != nil {
+		return nil, err
+	}
+	second, err := observe()
+	if err != nil {
+		return nil, err
+	}
+	if second != nil && (first == nil || *first != *second) {
+		return nil, errors.New("HARMONY_PUBLIC_RUNNER_OBSERVER_CHANGED")
+	}
+	return second, nil
 }
 
 func (p *Provider) extensionCloseHello(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) (hello contracts.NativeHello, resultErr error) {
