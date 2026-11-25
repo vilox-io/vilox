@@ -114,6 +114,9 @@ func (s *AndroidCaptureService) closeCapture(ctx context.Context, r androidCaptu
 	if closed, err := s.closeBootRetiredCapture(ctx, r); closed || err != nil {
 		return err
 	}
+	if closed, err := s.closeAfterCaptureProcessExit(ctx, r); closed || err != nil {
+		return err
+	}
 	workspace := r.Capture.WorkspaceID
 	if r.Capture.StopIntent.RequestID != "" {
 		c, err := s.waitStatus(ctx, workspace, r.Capture.CaptureID, r.Capture.StopIntent.RequestID)

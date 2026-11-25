@@ -3235,16 +3235,32 @@
       },
       "vivo": {
         "lab": "HTTPS Mock 定向用例通过。后续 64 条中 18 条通过、2 条未决、44 条未开始。USB 重连后执行器已替换，设备和原任务的会话身份不同步，正式恢复拒绝继续。",
-        "reset": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/vivo-reset-interrupted-lane.result.json"
+        "reset": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/vivo-reset-interrupted-lane.result.json",
+        "processClosureFollowup": {
+          "buildId": "c60a030563ad42dd8340c2cdb86ba721",
+          "result": "原执行进程已关闭且设备侧查实无原 VPN。正式重置关闭旧抓包并释放原占用，原未知 Stop 不重发。使用已经安装的 Agent 重新接入；原 Run 只重新分配尚未开始的七条。",
+          "release": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-process-cut-original-readback.json",
+          "preparation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-process-cut-reprepare.result.json",
+          "assignment": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-original-seven/original-run-assignment.json"
+        }
       },
       "iphone": {
         "lab": "精确关闭原 VPN 源并读回恢复成功。下一次 HTTPS Mock 会话的配置保存得到系统回执，网络会话授权未完成，业务零输入。该会话也已正式结束并恢复。",
         "originalClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/iphone-exact-source-retirement.result.json",
-        "targetedSession": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/iphone-after-source-retirement-targeted.json"
+        "targetedSession": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/iphone-after-source-retirement-targeted.json",
+        "businessFollowup": {
+          "buildId": "59dcffac452343ac9fd7f8d76fd778f0",
+          "result": "天马 Mock 和老搜索 58 通过。老搜索 89 首项断言通过，随后等待页面观察超时，余下三项未执行。会话已结束，DD 已读回原值，手动占用已关闭。",
+          "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-feed-native58-89/native-feed-sealed-report.json",
+          "sessionStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-feed-native58-89/native-feed-session-stop.json",
+          "ddRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-feed-native58-89/native-feed-restore-dd-after.json"
+        }
       },
       "harmonyPhysical": {
         "lab": "USB 已重新发现。原运行的 terminate 结果未确定，正式占用尚未释放，本轮未派发新用例。",
-        "readback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/closeout-current-harmony-phone.json"
+        "readback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/closeout-current-harmony-phone.json",
+        "finalizationFollowup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-harmony-phone-finalize-followup-readback.json",
+        "currentBlock": "原报告已封存，USB 实时可用。正式收尾仍观察到原 aa test 和它的 shell，返回 HARMONY_AA_OBSERVER_RETIREMENT_UNCONFIRMED。原 terminate 保持 interrupted，设备占用和暂停的会话尚未释放。"
       },
       "complete": false
     },
