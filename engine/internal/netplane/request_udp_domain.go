@@ -16,7 +16,7 @@ func nativePreapplicationRetainable(event vpntunnel.Event) bool {
 	if event.UDPSetup != nil {
 		return event.RetainableUDPSetup()
 	}
-	return event.EmptyBeforeApplication() || nativePacketRetainable(event) || event.RetainableClientStream() ||
+	return event.EmptyBeforeApplication() || event.CarrierClosedBeforePayload() || nativePacketRetainable(event) || event.RetainableClientStream() ||
 		event.RetainableUDPRelay() || event.RetainableDNSExchange() || event.RetainableDNSRead()
 }
 
@@ -38,7 +38,8 @@ func nativeOutsideHTTPRequestDomain(event vpntunnel.Event) bool {
 		// keeps its own finite protocol/loss decision.
 		return event.RetainableUDPSetup() && event.UDPSetup.Phase == vpntunnel.UDPSetupDialFailed
 	}
-	if nativeDNSExchangeOutsideRequestDomain(event) || nativeDNSReadControlOutsideRequestDomain(event) {
+	if nativeDNSExchangeOutsideRequestDomain(event) || nativeDNSReadControlOutsideRequestDomain(event) ||
+		nativeVirtualDNSRelayOutsideRequestDomain(event) {
 		return true
 	}
 	if event.DNSExchange != nil || event.DNSRead != nil {
@@ -109,6 +110,24 @@ func nativeDNSReadControlOutsideRequestDomain(event vpntunnel.Event) bool {
 	f := event.DNSRead
 	return valid && endpoint.Port() == 53 && nativeVirtualDNSAddress(endpoint.Addr()) && f.ReadBytes == 0 &&
 		(f.ReadResult == "eof" || f.ReadResult == "closed")
+}
+
+// The resolver address is allocated by the tunnel. Keep the actual failed
+// response and the write failure in evidence. Only a complete DNS response or
+// a verified terminal notification is outside the HTTP request domain.
+func nativeVirtualDNSRelayOutsideRequestDomain(event vpntunnel.Event) bool {
+	if !event.RetainableUDPRelay() || event.Packet != nil || event.Relay != nil || event.TCPInspection != nil ||
+		event.ClientStream != nil || event.ActualDestination != "" || event.PacketSource != "" ||
+		event.DNSExchange != nil || event.DNSRead != nil {
+		return false
+	}
+	endpoint, valid := nativeDNSDestination(event.Destination)
+	if !valid || endpoint.Port() != 53 || !nativeVirtualDNSAddress(endpoint.Addr()) {
+		return false
+	}
+	response := event.UDPRelay.UndeliveredDNSResponse
+	return nativeUDPRelayControlOutsideRequestDomain(event) ||
+		len(response) >= 12 && binary.BigEndian.Uint16(response[2:4])&0x8000 != 0 && completeDNSDatagram(response)
 }
 
 // A retained complete TUN packet is a finite producer unit. Its unknown

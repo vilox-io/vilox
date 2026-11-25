@@ -1,5 +1,5 @@
 {
-  "planSha256": "1b232130cd0afd1348558ccb4bcf99e86dbe659967ccb7f0fffb8a95eb6d2098",
+  "planSha256": "fe3e3ea081036039cbbb6b5fd30ce06d3fb1871c571935edf73629fd97a23ba9",
   "deliveryRevision": "2026-11-01-consolidated-v3",
   "areas": {
     "M0": {
@@ -3221,8 +3221,132 @@
         "freshPreparation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-closed-capture-recovery/retry-after-final-install.json",
         "review": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-closed-capture-recovery/parent-recovery-review.json",
         "cmpFollowup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-cmp-unstarted-current/parent-review.json",
-        "basis": "新构建通过正式入口结束原 Run 的抓包会话并释放设备占用。首次新准备的安装提交未获回执，同一系统安装会话随后经正式入口确认已结束，六项准备资源全部关闭。再次准备时安装完成，执行器已连接。补跑原来尚未开始的三条 CMP。96 标题行数 31/31 通过；58 和 108 因视觉未核实共两条未决。VPN 会话结束，DD 原状态恢复，设备占用和活动输入为空。"
+        "cmpOverlayOffFollowup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-cmp-58-108-overlay-off-reconnected/parent-review.json",
+        "cmp108LatestFollowup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-cmp-108-visual-contract/parent-review.json",
+        "cmp108InstalledRerun": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-cmp-108-source-retirement/cmp-sealed-report.json",
+        "cmp108InstalledRerunAudit": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-cmp-108-source-retirement/business-search-window-incomplete-p0-source-audit.json",
+        "cmp108PreWindowNativeConnectEvidence": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-cmp-108-source-retirement/pre-window-native-connect-evidence.json",
+        "basis": "新构建通过正式入口结束原 Run 的抓包会话并释放设备占用。首次新准备的安装提交未获回执，同一系统安装会话随后经正式入口确认已结束，六项准备资源全部关闭。再次准备时安装完成，执行器已连接。补跑原来尚未开始的三条 CMP。96 标题行数 31/31 通过。关调试浮层后定向复跑，58 以 21/21 通过，108 以 11/12 封存未决，视觉判断要求从截短的搜索框重证完整搜索词。已明确由独立断言核对搜索词和 Mock，截图核定标签省略及边界。之后单跑 108 实际观察到一次 SearchAll Mock，录制开始前的五条代理连接在协议读取阶段被对端重置，原实现关闭 socket 但未登记这些源的结束，使录制窗口未决。视觉检查本轮未执行。VPN 会话结束，DD 原状态恢复，设备占用释放。协议读取失败后的 socket 关闭登记已部署，重叠窗口保留原缺口。新版 vivo 108 定向复跑命中一次 Mock，8/12 项通过，后续录制因 Android 原生流结束证据不足未决，视觉未执行。六项尝试资源关闭、DD 恢复。"
       },
+      "complete": false
+    },
+    "nov25CurrentPhysicalBusinessFollowup": {
+      "installedBuildId": "a870298cda7f48788791a4407cd3ad88",
+      "harmony96Report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-harmony-phone-96-cold-start/cmp-sealed-report.json",
+      "harmony96InputAndCloseReview": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-harmony-phone-96-cold-start/parent-input-and-close-review.json",
+      "harmonyDDRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-harmony-dd-original-readback-20261125/cmp-restore-dd-after.json",
+      "iphone96Review": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-cmp96-dns-proven/parent-review.json",
+      "finding": "鸿蒙真机有历史合计 Lab 66/66、天马 1/1、老搜索 3/3 通过证据。当前五个 CMP 代表用例仍无封存通过。96 布局定向复跑实测进入 CMP，已聚焦编辑器在系统输入返回后仍为空，未提交搜索。8 项尝试资源关闭、会话结束、抓包关闭，DD 恢复为 false 且无覆盖。iPhone 96 两条在当前构建分别 35/37 和 36/37，六阶段均有一次 SearchAll Mock，三项录制完整性仍失败。",
+      "complete": false
+    },
+    "nov25ReconnectTargetedAcceptance": {
+      "installedBuildId": "ebeb174d363743ec831d2e56a1852d68",
+      "review": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/vivo-harmony-iphone-reconnect-parent-review.json",
+      "vivo": "更新前已发现 USB、无活动会话。更新后原调试载体无法确认，原执行准备收尾未获证明，108 未派发。新版只为确实未传应用数据、已关闭的 CONNECT 截断保留来源证据，历史未决仍保留，真机待接回定向复验。",
+      "harmony": "新签名 Agent 和 Runner 安装并接通。首页广告卡导致选择器歧义，业务用例现按同帧排除推荐流内候选。定向运行已进入 CMP 编辑器，输入在发键前因复用点击守卫拒绝。会话关闭，DD 原值恢复。后续实测真实按键全部结算，但已聚焦编辑器读回仍为空，未提交搜索。恢复 DD 为 false 且无覆盖。失败方案已从源码撤回，原报告保留。",
+      "iphone": "正式接通 Agent 后实跑老搜索 89，4 项断言通过 1 项，原页面观察超时仍未决，网络会话关闭，DD 原值恢复。CMP 96 录制完整性另待验证，Release 构建尚无产物。",
+      "androidSimulator": "在同一安装版定向跑 CMP 108，真实 Mock 次数和交付断言通过，合计 11/12，截图断言仍未验证。会话关闭，DD 恢复。原真机 CONNECT 截断未在此次定向运行中验证。",
+      "complete": false
+    },
+    "nov25TLSAdmissionAndAndroidCMP108": {
+      "installedBuildId": "c041ab6e5b4645bea3c56a90abe66bc4",
+      "iosSimulator": {
+        "missingTLS": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/tls-admission-r3-negative-proof.json",
+        "mixedRun": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/tls-admission-r3-positive-sealed-report.json",
+        "cleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/tls-admission-r3-positive-routes.json",
+        "basis": "缺少 TLS 夹具时，Engine 返回 NETWORK_TLS_FIXTURE_REQUIRED，未创建 Run 或改变设备输入。HTTPS HTTP/2 与 gRPC、HTTPS Mock 资料及 REST/WebSocket/SSE 共 3/3 条、11/11 项断言通过。三个尝试共用同一 NetworkTestSession，运行业务完成后会话和两条夹具路由关闭。"
+      },
+      "androidSimulator": {
+        "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-android-sim-108-visible-boundary/cmp-sealed-report.json",
+        "cleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-android-sim-108-visible-boundary/cmp-session-stop.json",
+        "ddRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-android-sim-108-visible-boundary/cmp-restore-dd-after.json",
+        "basis": "CMP 108 定向复跑 12/12。实际 SearchAll Mock 和视觉断言通过。截图按原要求核对文字、省略和边界，搜索词仍由独立断言核对。六项尝试资源关闭，会话结束，DD 恢复运行前状态。"
+      },
+      "vivo": "重新刷新后仍未发现 USB/ADB 载体，保留原准备及原结果，CMP 108 未派发。",
+      "complete": false
+    },
+    "nov25HarmonyExtensionWaiterAndSimulatorFollowup": {
+      "installedBuildId": "835a0e0a762a44af89d35794b8d3f407",
+      "harmonySimulator": {
+        "originalPreparationClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-sim-waiter-original-prep-close.json",
+        "mixedLabReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-sim-waiter-mixed-positive-sealed-report.json",
+        "mixedLabCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-sim-waiter-mixed-positive-routes.json",
+        "nativeAndFeedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-sim-harmony-verified-home-current/native-feed-sealed-report.json",
+        "cmpReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-sim-harmony-verified-home-current/cmp-sealed-report.json",
+        "coldLaunchObservation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-sim-harmony-app-launch-observation.json",
+        "coldLaunchFault": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-sim-harmony-faultlog-symbolized.json",
+        "basis": "旧扩展接入流程把仍等系统回执的 aa test 算作可继续执行的 Agent。新版核实原 Runner 已终结、Agent 和 SDK 已退出，并核对等待进程的原命令与代际。原准备 16/16 项资源关闭，等待进程尚在时新 Agent 接入。之后使用同一网络测试会话跑通 Lab 网络和普通用例共 4/4 条、13/13 项断言，会话和路由关闭。确认 B 站推荐首页后 SDK 接通。天马 Mock 通过；三条老搜索均确认进入原生路径，后续观察超时；五条 CMP 未决，均在首个界面等待处停止，未发输入。当时 App 仍处在老搜索结果页。两段业务会话均结束，DD 恢复原值。尝试从冷启动重建首页时，App 短暂前台后退出。系统日志和同一 PID 的 faultlog 确认 Kotlin/Native 未处理的初始化异常及 SIGABRT，执行器仍在线。"
+      },
+      "androidSimulator": {
+        "nativeAndFeedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-sim-business-current-android/native-feed-sealed-report.json",
+        "cmpReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-sim-business-current-android/cmp-sealed-report.json",
+        "cmpCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-sim-business-current-android/cmp-session-stop.json",
+        "native96Targeted": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-sim-android-native96-current-app-surface/native-feed-sealed-report.json",
+        "coldLaunchANR": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-sim-android-fresh-launch-anr-platform.json",
+        "ddRestoredAfterANR": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-sim-android-dd-restoration-readback.json",
+        "basis": "天马 Mock 未命中；三条老搜索等待超时。四条需按当前定义复跑的 CMP 通过三条，147 两项像素断言未确认，原报告保留。随后老搜索 96 定向观察到 DD 为 false，但 App 仍显示既有 CMP 编辑器，未提交搜索，会话结束。冷启动对照在派发前发现主界面焦点事件 5002 毫秒无响应；初次恢复 SDK 失败，之后正式接口接回并读回 DD 原值 __true__、无覆盖。"
+      },
+      "iosSimulator": {
+        "feedReport": ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-feed-goal-current-835a/sealed-report.json",
+        "feedCleanup": ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-feed-goal-current-835a/session-stop.json",
+        "basis": "天马 feed/index Mock 用例通过，封存无证据缺口，网络会话关闭。当前搜索复验在 GoblinX 设备身份配对前未派发。"
+      },
+      "complete": false
+    },
+    "nov25SimulatorRestartAndBusinessReadback": {
+      "state": "business_acceptance_incomplete",
+      "restart": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/user-simulator-restart-host-1795623267154337000/harmony-boot-confirmed.json",
+      "androidSimulator": {
+        "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/resumed-sim-android-native96-readback-1795624030/native-feed-sealed-report.json",
+        "sessionClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/resumed-sim-android-native96-readback-1795624030/post-run-reset.json",
+        "ddRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/resumed-sim-android-restore-only-1795624304/native-feed-restore-dd-after.json",
+        "recoveredReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/resumed-sim-android-native96-after-controller-recovery-1795624894/native-feed-sealed-report.json",
+        "recoveredSessionClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/resumed-sim-android-native96-after-controller-recovery-1795624894/native-feed-session-stop.json",
+        "remainingRunReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/resumed-sim-android-feed-58-89-1795624976/native-feed-sealed-report.json",
+        "remainingRunClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/resumed-sim-android-feed-58-89-1795624976/native-feed-session-stop.json",
+        "native89AfterHomeReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-89-after-anr-home-1795626087/native-feed-sealed-report.json",
+        "native89AfterHomeClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-89-after-anr-home-1795626087/native-feed-session-stop.json",
+        "pegasusColdStartRerun": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-pegasus-after-anr-home-1795626162/native-feed-sealed-report.json",
+        "pegasusColdStartRerunClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-pegasus-after-anr-home-1795626162/native-feed-session-stop.json",
+        "startupAnrLauncherComparison": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-startup-anr-launcher-comparison.json",
+        "pegasusRefreshReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-pegasus-verified-feed-refresh-1795626596/native-feed-sealed-report.json",
+        "pegasusRefreshReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-pegasus-verified-feed-refresh-1795626596/feed-mock-readback.json",
+        "cmp147RerunReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-same-frame-layout-1795627240/cmp-sealed-report.json",
+        "cmp147HTTP2RecordingReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-same-frame-layout-1795627240/h2-drain-recording-readback.json",
+        "cmp147Boundary": "定向复跑的 SearchAll 已命中并完成。原 CONNECT 回执记录 7 条请求均结束，SearchAll 是唯一匹配且有完整交付的请求，另外六条为不同接口且响应中断。旧聚合校验看到同源存在匹配即拒绝整条连接，导致录制未决，视觉检查未执行。源码只允许有完整请求及已正常关闭交换的匹配参与请求域核对，未验证的匹配仍不能覆盖连接缺口。",
+        "basis": "重启后实际进入老搜索并命中 96 卡 Mock。首轮因观察超时和不可用封存未决。回收原执行资源后，96 卡在新执行会话中 6/6 项断言通过。58 卡 4/4 项通过。89 卡首轮观察原生画面失败，确认推荐首页后定向通过 4/4 项。原天马定向冷启动出现系统 ANR，Mock 未命中，保留失败报告。新天马用例在同一个已就绪会话内先配置 Mock，再确认推荐页和刷新容器，实际下拉刷新；从封存证据读回 HTTP/2 GET app.bilibili.com/x/v2/feed/index 命中 pegasus_empty_feed 并交付 200。此次 6 项尝试资源和会话全部关闭，DD 恢复。冷启动问题有独立的系统日志对照。"
+      },
+      "harmonySimulator": {
+        "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/resumed-sim-harmony-pegasus-1795624498/cmp-sealed-report.json",
+        "recordingGaps": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/resumed-sim-harmony-pegasus-1795624498/recording-gap-events.json",
+        "sessionClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/resumed-sim-harmony-pegasus-1795624498/cmp-session-stop.json",
+        "ddRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/resumed-sim-harmony-restore-only-1795624618/cmp-restore-dd-after.json",
+        "proxyRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/resumed-sim-harmony-restore-only-1795624618/cmp-restore-proxy-after.json",
+        "native89Report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/resumed-sim-harmony-native89-verified-home-1795625058/native-feed-sealed-report.json",
+        "native89Close": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/resumed-sim-harmony-native89-verified-home-1795625058/native-feed-session-stop.json",
+        "native89CaptureReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/resumed-sim-harmony-native89-verified-home-1795625058/native89-search-capture-readback.json",
+        "native58Report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-native58-from-observed-result-1795626920/native-feed-sealed-report.json",
+        "native58Close": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-native58-from-observed-result-1795626920/native-feed-session-stop.json",
+        "basis": "清理旧编译缓存后，原实例保留数据启动，HDC 和系统开机读回正常。确认推荐首页后，GoblinX 接通，CMP 96 捕获一条命中 Mock 的 SearchAll。同一请求域内有两条 CONNECT 在协议识别前被对端重置，录制完整性断言失败。老搜索 89 和 58 确认原生入口并提交，等待结果观察超时，均封存未决；尝试内的已发布抓包未出现 SearchAll。业务会话均关闭，DD 和应用代理恢复。"
+      },
+      "iosSimulator": {
+        "buildReadback": ".checks/physical-final-20261119/physical-full-20261124/iphone-cmp-capture-release-20261125/fawkes-1446256.latest.json",
+        "mixedLabReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/resumed-ios-lab-mixed-1795625302-sealed-report.json",
+        "mixedLabCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/resumed-ios-lab-mixed-1795625302-routes.json",
+        "basis": "原模拟器已开机并显示 Device Hub 窗口。重启后实跑 HTTPS HTTP/2 与 gRPC、HTTPS Mock 资料、REST/WebSocket/SSE 和原生画布，4/4 条、13/13 项断言通过。共用的网络会话、两条路由和 60 项尝试资源均已关闭。带 GoblinX 的可抓包模拟器包 1446256 尚无产物，未派发新一轮搜索。"
+      }
+    },
+    "nov25ConnectDrainDeliveredRequestFollowup": {
+      "installedBuildId": "2281c9ea825b47fba99f2d483e347bee",
+      "installation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/connect-h2-drain-install.stdout.json",
+      "engineReady": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/connect-h2-drain-start-payload.stdout.json",
+      "concurrentSessions": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/connect-drain-android-ios-concurrency-live.json",
+      "android147Report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-confirm-connect-drain-1795627908/cmp-sealed-report.json",
+      "android147RecordingReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-confirm-connect-drain-1795627908/recording-window-readback.json",
+      "iosMixedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/connect-drain-concurrent-ios-mixed-1795627924-sealed-report.json",
+      "iosMixedCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/connect-drain-concurrent-ios-mixed-1795627924-routes.json",
+      "tlsRejection": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/connect-drain-negative-tls-proof.json",
+      "basis": "Android 与 iOS 模拟器在一个 Engine 上同时借用各自的网络会话。Android CMP 147 六个录制查询都按原窗口读回完整，均有一次 SearchAll Mock 和完整交付，未复现旧轮同一连接上搜索完成且其他响应被重置的组合。保留四次停止时的初始不完整状态。业务断言 64/67，三项视觉未验证，原用例仍未决。六项尝试资源与会话关闭，DD 恢复。并行 iOS Lab 4/4、13/13，HTTPS、HTTP/2、Mock 和普通画布同会话，60 项尝试资源和两条夹具路由关闭。缺 TLS fixture 定向测试证实未创建 Run 且输入未改变。换装后 vivo 原任务仍保留 20 个尝试和 44 个未开始的分配。",
       "complete": false
     },
     "nov25DeviceContinuation": {
@@ -3936,7 +4060,7 @@
     },
     "updatedAt": "2026-11-21T16:38:05Z",
     "currentWholeProductAccepted": false,
-    "currentGoalScopeClosed": true,
+    "currentGoalScopeClosed": false,
     "currentNonphysicalDeliveryAccepted": false,
     "currentSimulatorBehaviorConfirmed": false,
     "physicalDevicesAcceptedThisGoal": false,

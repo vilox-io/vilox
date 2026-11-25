@@ -39,6 +39,13 @@ func (e *carrierRetirementError) Error() string {
 }
 func (e *carrierRetirementError) Unwrap() error { return e.err }
 
+// This outcome is produced only after the carrier has closed without
+// returning a stream to Tunnel. The App's inspected prefix never left it.
+type truncatedCarrierResponse struct{ cause error }
+
+func (e *truncatedCarrierResponse) Error() string { return e.cause.Error() }
+func (e *truncatedCarrierResponse) Unwrap() error { return e.cause }
+
 type bufferedStream struct {
 	net.Conn
 	reader io.Reader
@@ -69,6 +76,7 @@ func ProxyConnector(proxy string, dial func(context.Context, string, string) (ne
 			return nil, err
 		}
 		conn := &carrierConn{Conn: rawConn}
+		responseTruncated := false
 		cancelled := make(chan struct{})
 		stop := context.AfterFunc(ctx, func() { conn.Close(); close(cancelled) })
 		defer func() {
@@ -81,6 +89,8 @@ func ProxyConnector(proxy string, dial func(context.Context, string, string) (ne
 			if err != nil {
 				if closeErr := conn.Close(); closeErr != nil {
 					err = errors.Join(err, &carrierRetirementError{closeErr})
+				} else if responseTruncated && ctx.Err() == nil {
+					err = &truncatedCarrierResponse{cause: err}
 				}
 			}
 		}()
@@ -91,6 +101,7 @@ func ProxyConnector(proxy string, dial func(context.Context, string, string) (ne
 		reader := bufio.NewReader(io.LimitReader(conn, http.DefaultMaxHeaderBytes+1))
 		response, err := http.ReadResponse(reader, request)
 		if err != nil {
+			responseTruncated = errors.Is(err, io.ErrUnexpectedEOF)
 			return nil, err
 		}
 		if response.StatusCode != http.StatusOK {

@@ -114,6 +114,9 @@ type UDPRelayFacts struct {
 	LastWriteAttempted bool   `json:"lastWriteAttempted"`
 	LastWrittenBytes   int64  `json:"lastWrittenBytes"`
 	LastWriteError     string `json:"lastWriteError,omitempty"`
+	// Set only when the virtual resolver's UDP response was read in full and
+	// the original write to the device failed before transferring any bytes.
+	UndeliveredDNSResponse []byte `json:"undeliveredDNSResponse,omitempty"`
 	// Only a Read begun after an actual successful Close return has this fact.
 	// A Close fence preceding our observation of an in-flight Read is insufficient.
 	ReadBeganAfterCloseAttempt uint64        `json:"readBeganAfterCloseAttempt"`
@@ -191,6 +194,12 @@ func (e Event) RetainableUDPRelay() bool {
 	if (f.Close.FirstSuccessfulAttempt == 0) != (f.Close.FirstSuccessfulReason == "") ||
 		f.Close.FirstSuccessfulAttempt != 0 && f.Close.Completed == 0 ||
 		f.ReadBeganAfterCloseAttempt != 0 && f.Close.FirstSuccessfulAttempt != f.ReadBeganAfterCloseAttempt {
+		return false
+	}
+	if len(f.UndeliveredDNSResponse) != 0 &&
+		(f.Direction != "upstream_to_device" || f.LastReadResult != "data" || !f.LastWriteAttempted ||
+			f.LastWrittenBytes != 0 || int64(len(f.UndeliveredDNSResponse)) != f.LastReadBytes ||
+			len(f.UndeliveredDNSResponse) > 65535) {
 		return false
 	}
 	switch f.LastReadResult {

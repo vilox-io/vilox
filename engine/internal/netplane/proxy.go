@@ -829,27 +829,29 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 	// pipelined bytes reach the selected protocol owner without being consumed.
 	first, e := rw.Reader.Peek(1)
 	if e != nil {
-		// A peer EOF before the first byte leaves no inner request to decode.
-		// No protocol handler or forwarding goroutine has been started.
+		closeReason := "http_connect_protocol_read_failed"
 		if e == io.EOF && rw.Reader.Buffered() == 0 && tunnelCtx.Err() == nil {
-			if closeErr := raw.Close(); closeErr != nil {
-				c.recordSourceFailure(errors.Join(errors.New("NETWORK_SOURCE_CLOSE_UNCONFIRMED"), closeErr))
-				recordGap("http_tunnel_protocol_read_failed", closeErr)
-				return
-			}
-			if err := n.DB.Append(context.Background(), l.workspaceID, "network.tunnel_closed", c.binding.Info.BindingID, map[string]any{
-				"captureSourceId": tunnelID, "tunnelId": tunnelID,
-				"sessionId": c.binding.Info.SessionID, "bindingId": c.binding.Info.BindingID,
-				"deviceId": l.deviceID, "generation": c.binding.Info.Revision,
-				"captureSourceRetired": true, "producersRetired": true,
-				"reason": "http_connect_peer_eof_before_protocol",
-			}); err != nil {
-				c.recordSourceFailure(err)
-				c.cancelSource()
-			}
+			closeReason = "http_connect_peer_eof_before_protocol"
+		} else {
+			recordGap("http_tunnel_protocol_read_failed", e)
+		}
+		// No protocol handler or forwarding goroutine was started. Closing the
+		// socket retires the source for future windows, while any original read
+		// failure still affects a window that overlapped this source.
+		if closeErr := raw.Close(); closeErr != nil {
+			c.recordSourceFailure(errors.Join(errors.New("NETWORK_SOURCE_CLOSE_UNCONFIRMED"), closeErr))
+			recordGap("http_tunnel_protocol_read_failed", closeErr)
 			return
 		}
-		recordGap("http_tunnel_protocol_read_failed", e)
+		if err := n.DB.Append(context.Background(), l.workspaceID, "network.tunnel_closed", c.binding.Info.BindingID, map[string]any{
+			"captureSourceId": tunnelID, "tunnelId": tunnelID,
+			"sessionId": c.binding.Info.SessionID, "bindingId": c.binding.Info.BindingID,
+			"deviceId": l.deviceID, "generation": c.binding.Info.Revision,
+			"captureSourceRetired": true, "producersRetired": true, "reason": closeReason,
+		}); err != nil {
+			c.recordSourceFailure(err)
+			c.cancelSource()
+		}
 		return
 	}
 	conn, scheme, useH2 := source, "http", false

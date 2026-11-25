@@ -61,19 +61,27 @@ func closeTCPWrite(conn net.Conn) error {
 }
 
 type Event struct {
-	Kind              string              `json:"kind"`
-	Destination       TCPDestination      `json:"destination"`
-	ActualDestination string              `json:"actualDestination,omitempty"`
-	Error             string              `json:"error,omitempty"`
-	Relay             *TCPRelayFacts      `json:"relay,omitempty"`
-	TCPInspection     *TCPInspectionFacts `json:"tcpInspection,omitempty"`
-	ClientStream      *TCPStreamFacts     `json:"clientStream,omitempty"`
-	Packet            *PacketFacts        `json:"packet,omitempty"`
-	PacketSource      string              `json:"packetSource,omitempty"`
-	UDPRelay          *UDPRelayFacts      `json:"udpRelay,omitempty"`
-	UDPSetup          *UDPSetupFacts      `json:"udpSetup,omitempty"`
-	DNSExchange       *DNSExchangeFacts   `json:"dnsExchange,omitempty"`
-	DNSRead           *DNSReadFacts       `json:"dnsRead,omitempty"`
+	Kind                     string              `json:"kind"`
+	Destination              TCPDestination      `json:"destination"`
+	ActualDestination        string              `json:"actualDestination,omitempty"`
+	Error                    string              `json:"error,omitempty"`
+	Relay                    *TCPRelayFacts      `json:"relay,omitempty"`
+	TCPInspection            *TCPInspectionFacts `json:"tcpInspection,omitempty"`
+	TruncatedCarrierResponse bool                `json:"truncatedCarrierResponse,omitempty"`
+	ClientStream             *TCPStreamFacts     `json:"clientStream,omitempty"`
+	Packet                   *PacketFacts        `json:"packet,omitempty"`
+	PacketSource             string              `json:"packetSource,omitempty"`
+	UDPRelay                 *UDPRelayFacts      `json:"udpRelay,omitempty"`
+	UDPSetup                 *UDPSetupFacts      `json:"udpSetup,omitempty"`
+	DNSExchange              *DNSExchangeFacts   `json:"dnsExchange,omitempty"`
+	DNSRead                  *DNSReadFacts       `json:"dnsRead,omitempty"`
+}
+
+func (e Event) CarrierClosedBeforePayload() bool {
+	return e.Kind == "tcp_failed" && e.TruncatedCarrierResponse &&
+		validNativeConnectionID(e.Destination.NativeConnectionID) &&
+		(e.Destination.Protocol == "http" || e.Destination.Protocol == "tls" || e.Destination.Protocol == "opaque") &&
+		e.Error == io.ErrUnexpectedEOF.Error() && e.Relay == nil && e.TCPInspection == nil
 }
 
 const TCPStreamPrefixBytes = 16 << 10

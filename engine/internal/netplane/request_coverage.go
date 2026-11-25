@@ -306,8 +306,15 @@ func (n *Netplane) verifyConnectRequestDomain(ctx context.Context, workspace str
 					refs = append(refs, flow.ExchangeRef)
 				}
 				value, err := n.evaluateRequest(ctx, workspace, flow, plan, &contracts.NetworkCaptureDecode{Format: "base64"}, true)
-				if err != nil || value.pending || h2 && value.matched {
+				if err != nil || value.pending {
 					return false, nil, err
+				}
+				// The H2 reader proved END_STREAM for every admitted request.
+				// A reset of another response on this connection cannot erase
+				// an independently complete matching exchange.
+				if h2 && value.matched && (flow.Lifecycle != "closed" || !flow.RequestComplete ||
+					flow.Incomplete || flow.Truncated || flow.Error != "") {
+					return false, nil, nil
 				}
 				sequences[position] = change.StartedSequence
 				count++
@@ -342,8 +349,8 @@ func (n *Netplane) verifyConnectRequestDomain(ctx context.Context, workspace str
 
 // Ordinary CONNECT has no native TCP identity. Its own reader must prove
 // natural source EOF before local close, while the original H2 producer proves
-// every request ended. Response failures remain failures; only complete known
-// nonmatches can be excluded by verifyConnectRequestDomain.
+// every request ended. verifyConnectRequestDomain still rejects incomplete
+// matching exchanges and retains the original response failures.
 func (r *tcpHostReceipt) connectHTTP2RequestPrefix() *http2RequestPrefixFacts {
 	if r.Connect == nil || r.Connect.Producer != "go_http_connect_http2_requests_v2" || r.Connect.Error != "" ||
 		r.Connect.WireReadErrors != 0 || r.Connect.OwnedWireReadErrors != 0 || r.WireReadErrors != 0 || r.Wire.ReadError != "" ||
@@ -1786,7 +1793,10 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 						continue
 					}
 					if original, ok := nativeProofs[fact.Sequence]; ok && original == raw {
-						if nativeUDPRelayControlOutsideRequestDomain(native) {
+						// A fully retired pre-payload carrier cannot extend
+						// its earlier connection failure into this window.
+						if nativeUDPRelayControlOutsideRequestDomain(native) ||
+							event.Sequence <= after && native.CarrierClosedBeforePayload() {
 							refs[source.NativePreapplicationEvidenceRef] = true
 							continue
 						}

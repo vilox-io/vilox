@@ -20,6 +20,7 @@ test('网络：REST、WebSocket、SSE 各一屏且后端确实收到', {
 });
 
 test('网络：HTTP/2 实际协议与 gRPC 完整响应状态', {
+  network: { transport: 'tls', protocol: 'http2' },
   requires: { h2: 'ui', backend: 'value', grpc: 'ui' },
 }, async context => {
   const run = await open(context, 'network');
