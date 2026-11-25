@@ -32,7 +32,12 @@ func iosPacketNetworkAddress(ctx context.Context, facts []contracts.NativeNetwor
 	if err != nil {
 		return networkAddressPair{}, err
 	}
-	hosts := map[netip.Addr]netip.Prefix{}
+	type hostInterface struct {
+		prefix netip.Prefix
+		index  int
+	}
+	hosts := map[netip.Addr]hostInterface{}
+	scopes := map[int]bool{}
 	for _, network := range interfaces {
 		if network.Flags&net.FlagUp == 0 || network.Flags&(net.FlagLoopback|net.FlagPointToPoint) != 0 {
 			continue
@@ -44,13 +49,13 @@ func iosPacketNetworkAddress(ctx context.Context, facts []contracts.NativeNetwor
 		for _, address := range addresses {
 			prefix, err := netip.ParsePrefix(address.String())
 			if err == nil && prefix.Addr().IsGlobalUnicast() {
-				hosts[prefix.Addr()] = prefix
+				hosts[prefix.Addr()] = hostInterface{prefix, network.Index}
+				scopes[network.Index] = true
 			}
 		}
 	}
 	onLink := map[networkAddressPair]bool{}
 	routed := map[networkAddressPair]bool{}
-	var dialer net.Dialer
 	for _, fact := range facts {
 		address, err := netip.ParseAddr(fact.Address)
 		if err != nil || !address.IsGlobalUnicast() || fact.PrefixLength < 0 || fact.PrefixLength > int64(address.BitLen()) {
@@ -59,27 +64,33 @@ func iosPacketNetworkAddress(ctx context.Context, facts []contracts.NativeNetwor
 		if _, local := hosts[address]; local {
 			continue
 		}
-		// Connecting a UDP socket resolves the kernel's source address without
-		// sending a packet. This also handles a LAN routed across subnets.
-		probe, err := dialer.DialContext(ctx, "udp", netip.AddrPortFrom(address, 9).String())
-		if err != nil {
-			if ctx.Err() != nil {
-				return networkAddressPair{}, ctx.Err()
-			}
-			continue
-		}
-		hostAddress := probe.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
-		_ = probe.Close()
-		host, found := hosts[hostAddress]
-		if !found {
-			continue
-		}
 		device := netip.PrefixFrom(address, int(fact.PrefixLength))
-		pair := networkAddressPair{hostAddress, address}
-		if host.Contains(address) && device.Contains(hostAddress) {
-			onLink[pair] = true
-		} else if hostAddress.IsPrivate() && address.IsPrivate() {
-			routed[pair] = true
+		probe := func(index int) bool {
+			hostAddress, err := netplane.ProbeHostRouteSource(ctx, address, index)
+			host, found := hosts[hostAddress]
+			if err != nil || !found || index != 0 && host.index != index {
+				return false
+			}
+			pair := networkAddressPair{hostAddress, address}
+			if host.prefix.Contains(address) && device.Contains(hostAddress) {
+				onLink[pair] = true
+				return true
+			}
+			if hostAddress.IsPrivate() && address.IsPrivate() {
+				routed[pair] = true
+				return true
+			}
+			return false
+		}
+		if !probe(0) {
+			// A VPN can own the default route to this peer even when the
+			// session's listener can reach it on an ordinary interface.
+			for index := range scopes {
+				probe(index)
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return networkAddressPair{}, err
 		}
 	}
 	for _, candidates := range []map[networkAddressPair]bool{onLink, routed} {

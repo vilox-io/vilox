@@ -207,16 +207,37 @@ func agentControlReturnArgs(udid, app string) []string {
 		"--json-output", "/dev/stdout", "--omit-deprecated-fields-in-json", app}
 }
 
-// The foreground return is a separate App launch. An exact CoreDevice refusal
-// can settle this source without retrying the launch or changing the VPN result.
+// A complete CoreDevice refusal can settle the original tool without dispatch.
 func (p *Provider) InterpretAppFailure(d contracts.Device, r providers.AppRequest, command providers.Command, stdout, stderr []byte) (*providers.AppTerminalError, error) {
-	unconfirmed := errors.New("IOS_AGENT_CONTROL_RETURN_FAILURE_UNCONFIRMED")
+	unconfirmed := errors.New("IOS_AGENT_CONTROL_FAILURE_UNCONFIRMED")
 	if d.Platform != "ios" || d.Kind != "physical" || r.Action != "ios-agent-control" || r.IOSAgentControl == nil ||
-		r.IOSAgentControl.Stage != "return" || !providers.ValidAppID(r.AppID) || command.Tool != p.Tool {
+		!providers.ValidAppID(r.AppID) || command.Tool != p.Tool {
 		return nil, unconfirmed
 	}
 	udid, _, err := iosTarget(d)
-	if err != nil || !slices.Equal(command.Args, agentControlReturnArgs(udid, r.AppID)) {
+	if err != nil {
+		return nil, unconfirmed
+	}
+	if r.IOSAgentControl.Stage == "install" && r.AppID == agentBundleID {
+		source := r.IOSAgentControl.Source
+		raw, err := os.ReadFile(source)
+		if err != nil || !filepath.IsAbs(source) || digest.Hash(raw) != r.IOSAgentControl.SHA256 {
+			return nil, unconfirmed
+		}
+		delivery, err := readDelivery(source)
+		if err != nil {
+			return nil, unconfirmed
+		}
+		bundle, err := deliveryPath(filepath.Dir(source), componentByRole(delivery, "agent").Path)
+		if err != nil || !slices.Equal(command.Args, physicalInstallArgs(udid, bundle)) {
+			return nil, unconfirmed
+		}
+		if terminal := physicalInstallStorageFailure(command.Args, bundle, stdout, stderr); terminal != nil {
+			return terminal, nil
+		}
+		return nil, unconfirmed
+	}
+	if r.IOSAgentControl.Stage != "return" || !slices.Equal(command.Args, agentControlReturnArgs(udid, r.AppID)) {
 		return nil, unconfirmed
 	}
 	type platformError struct {

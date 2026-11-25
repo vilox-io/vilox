@@ -5,8 +5,24 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"syscall"
 )
+
+// ProbeHostRouteSource asks the kernel which source address a socket would
+// use for the peer, without transmitting a packet or changing system routes.
+// A nonzero index scopes the probe just like the session listener.
+func ProbeHostRouteSource(ctx context.Context, peer netip.Addr, index int) (netip.Addr, error) {
+	dialer := net.Dialer{Control: func(network, _ string, socket syscall.RawConn) error {
+		return bindHostSocketInterface(network, socket, index)
+	}}
+	connection, err := dialer.DialContext(ctx, "udp", netip.AddrPortFrom(peer, 9).String())
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	defer connection.Close()
+	return connection.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap(), nil
+}
 
 // Resolve the actual local address, not the default route: a VPN can own a
 // more-specific route to a peer on the listener's local network.
@@ -67,7 +83,7 @@ func listenHost(ctx context.Context, address string, control func(string, string
 				return err
 			}
 		}
-		return bindHostListenerInterface(network, socket, index)
+		return bindHostSocketInterface(network, socket, index)
 	}}
 	return config.Listen(ctx, network, address)
 }

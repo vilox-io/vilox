@@ -7,13 +7,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func bindHostListenerInterface(network string, socket syscall.RawConn, index int) error {
+func bindHostSocketInterface(network string, socket syscall.RawConn, index int) error {
 	// Loopback and wildcard listeners retain their existing routing behavior.
 	if index == 0 {
 		return nil
 	}
 	level, option := unix.IPPROTO_IP, unix.IP_BOUND_IF
-	if network == "tcp6" {
+	if network == "tcp6" || network == "udp6" {
 		level, option = unix.IPPROTO_IPV6, unix.IPV6_BOUND_IF
 	}
 	var optionErr error

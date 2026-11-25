@@ -40,7 +40,8 @@ func OriginalFailureCommand(s Snapshot) (CommandResult, error) {
 		return CommandResult{}, errors.New("APP_ORIGINAL_FAILURE_COMMAND_UNCONFIRMED")
 	}
 	if control := spec.Request.IOSAgentControl; spec.Request.Action == "ios-agent-control" &&
-		spec.Device.Platform == "ios" && spec.Device.Kind == "physical" && control != nil && control.Stage == "return" {
+		spec.Device.Platform == "ios" && spec.Device.Kind == "physical" && control != nil &&
+		(control.Stage == "return" || control.Stage == "install") {
 		if spec.Request.Artifact != "" || len(s.Journal.Transactions) != 0 ||
 			c.ErrorCode != "APP_COMMAND_RESULT_UNCONFIRMED" || c.ExitCode != 1 {
 			return CommandResult{}, errors.New("APP_ORIGINAL_FAILURE_COMMAND_UNCONFIRMED")
