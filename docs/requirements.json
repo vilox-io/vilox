@@ -3174,7 +3174,15 @@
         "cleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/iphone-owner-handoff-lab66.json",
         "modelTimeout": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/continuation-iphone-hybrid-model-events.json",
         "businessPreparation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/iphone-business/bili-prepare.error.json",
-        "basis": "Lab 65/66 通过，HTTPS Mock 已通过，780 项必需尝试资源和 20 项运行资源均关闭。Hybrid 的 OpenCode DeepSeek V4.1 Flash 判定请求达到 60 秒时限，原报告保留未决。切到 B 站工作区时，Apple 因存储空间不足拒绝重装 Agent，未派发业务。"
+        "terraRerunBuildId": "59dcffac452343ac9fd7f8d76fd778f0",
+        "terraRerunReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-terra-hybrid-report.json",
+        "terraRerunCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-terra-hybrid.json",
+        "terraRerunModelEvents": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-terra-hybrid-model-events.json",
+        "businessResumePreparation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-native96/bili-prepare.json",
+        "native96Report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-native96/native-feed-sealed-report.json",
+        "native96NetworkClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-native96/native-feed-session-stop.json",
+        "native96DDRestore": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-native96/native-feed-restore-dd-after.json",
+        "basis": "Lab 首轮 65/66 通过，含 HTTPS Mock，780 项必需尝试资源和 20 项运行资源均关闭。原 DeepSeek 判定超时仍按原报告记为未决。当前构建只复跑该 Hybrid，13 项断言及 18 项输入全部通过，三次 Terra 判定分别耗时 2960、2445、1555 毫秒，VPN 会话及两条夹具路由关闭。按用例 ID 合计 66/66 有通过证据，来自两个构建。前次 B 站准备因设备空间不足被拒，核实当前容量后通过正式入口接通。老搜索 96 定向通过 6 项断言，结束后会话关闭、DD 恢复。"
       },
       "harmonySimulator": {
         "priorBatchCoverage": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/continuation-harmony-vm-lab-coverage.json",
