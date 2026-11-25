@@ -358,7 +358,7 @@ func (a *Authority) releaseResolved(ctx context.Context, input contracts.NativeI
 func (a *Authority) DrainExecution(ctx context.Context, workspace string, expected contracts.Device) (contracts.Device, error) {
 	stopped, err := a.Stop(ctx, workspace, expected)
 	if errors.Is(err, ErrExecutorRestartRequired) {
-		return a.restartExecutor(ctx, workspace, stopped)
+		return a.retireExecutorSource(ctx, workspace, stopped)
 	}
 	if err != nil {
 		var transport *providers.TransportError

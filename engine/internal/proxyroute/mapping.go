@@ -98,11 +98,17 @@ func ReverseMatch(mappings []Mapping, target, device, host string) (bool, error)
 	return found, nil
 }
 
-// HDC deletes by its two endpoint strings; it has no direction argument. Do
-// not delete (or create over) an indistinguishable forward owned by a neighbor.
+// HDC deletes by endpoint strings in its server-wide task table. A matching
+// tuple must designate only this target and reverse direction.
 func HDCUnambiguous(mappings []Mapping, target, device, host string) error {
 	for _, mapping := range mappings {
-		if mapping.Target == target && mapping.First == device && mapping.Second == host && mapping.Direction != "reverse" {
+		if mapping.First != device || mapping.Second != host {
+			continue
+		}
+		if mapping.Target != target {
+			return errors.New("HDC_PROXY_REVERSE_TARGET_AMBIGUOUS")
+		}
+		if mapping.Direction != "reverse" {
 			return errors.New("HDC_PROXY_REVERSE_DIRECTION_AMBIGUOUS")
 		}
 	}

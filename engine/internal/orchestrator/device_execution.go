@@ -130,6 +130,14 @@ func (o *Orchestrator) executeRunDevice(ctx context.Context, run contracts.Run, 
 			fail("target", errors.New("RUN_TARGET_RUNTIME_CHANGED"))
 			return
 		}
+		// A connection can change between cases. Keep this cell in the queue
+		// until its borrowed environment can admit input on the current carrier.
+		if network.sessionID != "" {
+			if err := o.Net.ValidateSessionSelection(deviceCtx, run.WorkspaceID, network.sessionID, device); err != nil {
+				fail("network", err)
+				return
+			}
+		}
 		var test workersup.ManifestTest
 		found := false
 		for _, candidate := range definition.Manifest {

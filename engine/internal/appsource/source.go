@@ -265,6 +265,22 @@ func (m *Manager) Inspect(ctx context.Context, b Binding) (Snapshot, error) {
 		}
 		return s, nil
 	}
+	// Observe the owner lock before reading the journal. A source that exits
+	// during inspection has already published its final result by the time
+	// the shared lock can be acquired.
+	owner, err := os.OpenFile(filepath.Join(dir, "owner.lock"), os.O_RDWR, 0600)
+	if err != nil {
+		return s, errors.New("APP_SOURCE_OWNER_UNREADABLE")
+	}
+	defer owner.Close()
+	err = syscall.Flock(int(owner.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+	if err == nil {
+		s.Closed = true
+	} else if errors.Is(err, syscall.EWOULDBLOCK) {
+		s.Alive = true
+	} else {
+		return s, err
+	}
 	if err = readJSON(dir, "journal.json", &s.Journal); err != nil {
 		return s, errors.New("APP_SOURCE_JOURNAL_UNREADABLE")
 	}
@@ -279,20 +295,6 @@ func (m *Manager) Inspect(ctx context.Context, b Binding) (Snapshot, error) {
 	}
 	if s.Gate != "prepared" && s.Gate != "permitted" && s.Gate != "dispatched" && s.Gate != "closed" {
 		return s, errors.New("APP_SOURCE_GATE_INVALID")
-	}
-	owner, err := os.OpenFile(filepath.Join(dir, "owner.lock"), os.O_RDWR, 0600)
-	if err != nil {
-		return s, errors.New("APP_SOURCE_OWNER_UNREADABLE")
-	}
-	defer owner.Close()
-	err = syscall.Flock(int(owner.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	if err == nil {
-		s.Closed = true
-		_ = syscall.Flock(int(owner.Fd()), syscall.LOCK_UN)
-	} else if errors.Is(err, syscall.EWOULDBLOCK) {
-		s.Alive = true
-	} else {
-		return s, err
 	}
 	// Lock closure says only that this source exited. A dispatched command
 	// without its own complete closure record remains unknown.

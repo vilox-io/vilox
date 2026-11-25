@@ -314,7 +314,8 @@ func (a *Authority) commitPreparation(ctx context.Context, r contracts.Preparati
 	}
 	if d != nil {
 		deviceDoc := store.Doc{Kind: "device", ID: d.DeviceID, Value: *d}
-		if len(guards) != 0 || claim {
+		transfersHold := event == "device.prepared" && r.Kind == "executor" && r.KeepFenced && d.HoldID != "" && d.SessionID != r.BaseDevice.SessionID
+		if len(guards) != 0 || claim || transfersHold {
 			var actual contracts.Device
 			revision, err := a.Store.Get(ctx, "device", d.DeviceID, &actual)
 			if err != nil {
@@ -326,6 +327,23 @@ func (a *Authority) commitPreparation(ctx context.Context, r contracts.Preparati
 				if !sameControlIdentity(before, actual) || before.ConnectionGeneration != actual.ConnectionGeneration || before.BootIdentity != actual.BootIdentity || before.Kind != actual.Kind || before.DebugTarget != actual.DebugTarget {
 					return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
 				}
+			}
+			if transfersHold {
+				if !preparationOwns(r, actual) || actual.HoldID != d.HoldID || d.Epoch != actual.Epoch || d.SessionID == "" {
+					return errors.New("NATIVE_SESSION_OWNER_CHANGED")
+				}
+				var hold contracts.Hold
+				holdRevision, err := a.Store.GetInWorkspace(ctx, "hold", actual.HoldID, r.WorkspaceID, &hold)
+				if err != nil {
+					return err
+				}
+				if hold.HoldID != actual.HoldID || hold.DeviceID != actual.DeviceID || hold.WorkspaceID != r.WorkspaceID ||
+					hold.SessionID != actual.SessionID || hold.Epoch != actual.Epoch || hold.State == "released" {
+					return errors.New("NATIVE_SESSION_OWNER_CHANGED")
+				}
+				// Publish the replacement and its owner together while admission is fenced.
+				hold.SessionID = d.SessionID
+				docs = append(docs, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: r.WorkspaceID, Expected: &holdRevision, Value: hold})
 			}
 			deviceDoc.Expected = &revision
 		}
