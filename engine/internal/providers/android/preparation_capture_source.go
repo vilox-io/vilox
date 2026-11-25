@@ -197,6 +197,35 @@ func (p *Provider) captureSourceTransport(ctx context.Context, r contracts.Prepa
 	return t, nil
 }
 
+// The preparation's immutable process identity remains after its private
+// launcher material is deleted. Once the exact process has a closure receipt,
+// observe its UID and VPN state without querying the Agent's ContentProvider,
+// which could start an App process.
+func (p *Provider) ObserveClosedCaptureProcess(ctx context.Context, r contracts.PreparationRecord, d contracts.Device, resource contracts.ResourceClosure) (map[string]string, error) {
+	if resource.Kind != "android_native_process" || resource.ResourceID != r.PreparationID+":android_native_process" ||
+		resource.OwnerScope != "studio" || resource.OwnerID != r.PreparationID || resource.DeviceID != d.DeviceID ||
+		resource.Status != "closed" || resource.ProofRef == "" {
+		return nil, errors.New("ANDROID_CAPTURE_SOURCE_PROCESS_CLOSURE_REQUIRED")
+	}
+	identity, err := p.NetworkCaptureSourceIdentity(r)
+	if err != nil {
+		return nil, err
+	}
+	if identity.DeviceID != d.DeviceID || identity.Boot != d.BootIdentity || identity.Hardware != d.PlatformIdentityRef {
+		return nil, errors.New("ANDROID_CAPTURE_SOURCE_OWNER_UNCONFIRMED")
+	}
+	transport, err := p.captureSourceTransport(ctx, r, d, false)
+	if err != nil {
+		return nil, err
+	}
+	facts := &providers.AndroidCaptureSourceFacts{UserID: identity.UserID, UID: identity.UID, PID: identity.PID}
+	observations := make(map[string]string)
+	if err := p.observeOwnedFDRelease(ctx, r, transport, facts, observations); err != nil {
+		return nil, err
+	}
+	return observations, nil
+}
+
 // A real reboot retires the original kernel execution generation. Use the
 // existing already-exited evidence path before any diagnostics query could
 // restart the App, and require the complete process binding from the original
