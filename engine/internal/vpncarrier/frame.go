@@ -1,6 +1,7 @@
 package vpncarrier
 
 import (
+	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -113,8 +114,18 @@ func (p *packetStream) Write(packet []byte) (int, error) {
 func (p *packetStream) Close() error {
 	p.closeOnce.Do(func() {
 		err := p.conn.Close()
+		closed := err == nil || errors.Is(err, net.ErrClosed)
+		if secure, ok := p.conn.(*tls.Conn); ok && err != nil {
+			// TLS Close can report a failed close_notify after releasing TCP.
+			// Confirm closure at the socket while retaining the TLS error.
+			socketErr := secure.NetConn().Close()
+			closed = socketErr == nil || errors.Is(socketErr, net.ErrClosed)
+			if !closed {
+				err = errors.Join(err, socketErr)
+			}
+		}
 		p.stateMu.Lock()
-		p.closeErr, p.closed = err, err == nil
+		p.closeErr, p.closed = err, closed
 		p.stateMu.Unlock()
 		// Construction attaches the packet readers before the ACK. A failed
 		// handshake must also release those readers so Wait can join them.
