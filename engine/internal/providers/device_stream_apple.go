@@ -90,7 +90,7 @@ func (c *IOSDeviceStreamCarrier) Plan(ctx context.Context, d contracts.Device, p
 		if err := VerifyIOSSimulator(ctx, c.Tool, d); err != nil {
 			return devicestream.Plan{}, err
 		}
-		return devicestream.Plan{Kind: "shared-host", Metadata: map[string]string{"sdkAddress": net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}}, nil
+		return devicestream.Plan{Kind: "socket", Metadata: map[string]string{"sdkAddress": net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}}, nil
 	}
 	core, err := c.core(ctx, d)
 	if err != nil {
@@ -113,8 +113,8 @@ func (c *IOSDeviceStreamCarrier) Verify(ctx context.Context, r devicestream.Reco
 	if r.DevicePort < 1 || r.DevicePort > 65535 {
 		return devicestream.Reject("IOS_DEVICE_STREAM_BINDING_INVALID")
 	}
-	if r.Kind == "shared-host" {
-		if r.Metadata["sdkAddress"] != net.JoinHostPort("127.0.0.1", strconv.Itoa(r.DevicePort)) {
+	if r.RuntimeKind == "simulator" {
+		if r.Kind != "socket" || r.Metadata["sdkAddress"] != net.JoinHostPort("127.0.0.1", strconv.Itoa(r.DevicePort)) {
 			return devicestream.Reject("IOS_DEVICE_STREAM_BINDING_INVALID")
 		}
 		return VerifyIOSSimulator(ctx, c.Tool, devicestream.Device(r))
@@ -140,12 +140,8 @@ func (c *IOSDeviceStreamCarrier) Open(ctx context.Context, r devicestream.Record
 	if err := c.Verify(ctx, r); err != nil {
 		return nil, "", &devicestream.Error{Code: "IOS_DEVICE_STREAM_PRECHECK_FAILED", BeforeEffect: true, Cause: err}
 	}
-	if r.Kind == "shared-host" {
-		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp4", r.Metadata["sdkAddress"])
-		if err != nil {
-			return nil, "", &devicestream.Error{Code: "IOS_DEVICE_STREAM_OPEN_FAILED_CLOSED", ClosedProof: devicestream.Proof("shared-host-socket-closed", r), Cause: err}
-		}
-		return conn, devicestream.Proof("shared-host-stream-unpaired", r), nil
+	if r.RuntimeKind == "simulator" {
+		return c.openSimulatorAppSocket(ctx, r)
 	}
 	mux, raw, stop, err := OpenIOSMux(ctx)
 	if err != nil {

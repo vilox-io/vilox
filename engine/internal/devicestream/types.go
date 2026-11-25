@@ -33,7 +33,7 @@ type Declaration struct {
 }
 
 type Plan struct {
-	Kind     string            `json:"kind"` // socket, forward or shared-host
+	Kind     string            `json:"kind"` // socket or forward
 	Metadata map[string]string `json:"metadata"`
 }
 
@@ -62,24 +62,9 @@ type Record struct {
 	PayloadHash          string            `json:"payloadHash"`
 	ProofRef             string            `json:"proofRef,omitempty"`
 	ErrorCode            string            `json:"errorCode,omitempty"`
-	Pairing              *PairingProof     `json:"pairing,omitempty"`
 	HostOwner            *HostOwner        `json:"hostOwner,omitempty"`
 	CreatedAt            string            `json:"createdAt"`
 	UpdatedAt            string            `json:"updatedAt"`
-}
-
-// PairingProof is supplied only by Authority after an explicit native-device
-// mapping and the extension's actual SDK handshake. SDKIdentity is opaque here;
-// it is never substituted for PlatformIdentityRef or a platform UDID.
-type PairingProof struct {
-	PlatformIdentityRef  string `json:"platformIdentityRef"`
-	ConnectionGeneration string `json:"connectionGeneration"`
-	AppID                string `json:"appId"`
-	HoldID               string `json:"holdId"`
-	Epoch                string `json:"epoch"`
-	NativeSessionID      string `json:"nativeSessionId"`
-	SDKIdentity          string `json:"sdkIdentity"`
-	ProofRef             string `json:"proofRef"`
 }
 
 // Socket descriptors stay in the Engine process; they are never inherited by

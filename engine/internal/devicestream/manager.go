@@ -238,7 +238,7 @@ func (m *Manager) Open(ctx context.Context, workspace string, request Request) (
 	if err != nil {
 		return Record{}, err
 	}
-	if plan.Kind != "socket" && plan.Kind != "forward" && plan.Kind != "shared-host" || plan.Kind == "shared-host" && d.Kind != "simulator" {
+	if plan.Kind != "socket" && plan.Kind != "forward" {
 		return Record{}, Reject("DEVICE_STREAM_PLAN_INVALID")
 	}
 	var hostOwner *HostOwner
@@ -318,9 +318,6 @@ func (m *Manager) Open(ctx context.Context, workspace string, request Request) (
 	closing = m.closing
 	m.mu.Unlock()
 	r.State, r.ProofRef = "ready", proof
-	if r.Kind == "shared-host" {
-		r.State = "unpaired"
-	}
 	if err := carrier.Verify(ctx, r); err != nil {
 		r.State, r.ErrorCode = "unresolved", "DEVICE_STREAM_CREATE_UNCONFIRMED"
 		return r, errors.Join(err, m.save(r, "unresolved", "carrier changed before publication"))
@@ -362,7 +359,7 @@ func (m *Manager) save(r Record, status, reason string) error {
 		return errors.New("DEVICE_STREAM_RECEIPT_OWNER_CHANGED")
 	}
 	docs := []store.Doc{}
-	if r.State == "ready" || r.State == "unpaired" {
+	if r.State == "ready" {
 		var d contracts.Device
 		_, err := m.db.Get(ctx, "device", r.DeviceID, &d)
 		if err != nil || !sameDevice(r, d) || d.Fenced {
@@ -411,9 +408,6 @@ func (m *Manager) Verify(ctx context.Context, workspace, id string) (Record, err
 	if err != nil {
 		return r, err
 	}
-	if r.State == "unpaired" {
-		return r, Reject("DEVICE_STREAM_UNPAIRED")
-	}
 	if r.State != "ready" || r.Operation != "create" || r.StudioInstance != m.studio {
 		return r, Reject("DEVICE_STREAM_NOT_READY")
 	}
@@ -434,30 +428,6 @@ func (m *Manager) Verify(ctx context.Context, workspace, id string) (Record, err
 		return r, Reject("DEVICE_STREAM_CONNECTION_CLOSED")
 	}
 	return r, m.carriers[r.Platform].Verify(ctx, r)
-}
-
-// Pair is an internal Authority port. It records a real handshake receipt; it
-// cannot create one and cannot infer a native identity from an SDK identifier.
-func (m *Manager) Pair(ctx context.Context, workspace, id string, proof PairingProof) (Record, error) {
-	unlock, err := m.lock(ctx, id)
-	if err != nil {
-		return Record{}, err
-	}
-	defer unlock()
-	r, err := m.Get(ctx, workspace, id)
-	if err != nil {
-		return r, err
-	}
-	if r.State != "unpaired" || r.Kind != "shared-host" || r.StudioInstance != m.studio ||
-		proof.PlatformIdentityRef != r.PlatformIdentityRef || proof.ConnectionGeneration != r.ConnectionGeneration || proof.AppID != r.AppID ||
-		proof.HoldID != r.HoldID || proof.Epoch != r.Epoch || proof.NativeSessionID != r.NativeSessionID || proof.SDKIdentity == "" || proof.ProofRef == "" {
-		return r, Reject("DEVICE_STREAM_PAIRING_PROOF_REQUIRED")
-	}
-	if err := m.carriers[r.Platform].Verify(ctx, r); err != nil {
-		return r, err
-	}
-	r.Pairing, r.State = &proof, "ready"
-	return r, m.save(r, "pending", "")
 }
 
 func (m *Manager) Close(ctx context.Context, workspace, id string) (Record, error) {

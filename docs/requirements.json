@@ -3349,6 +3349,17 @@
       "basis": "Android 与 iOS 模拟器在一个 Engine 上同时借用各自的网络会话。Android CMP 147 六个录制查询都按原窗口读回完整，均有一次 SearchAll Mock 和完整交付，未复现旧轮同一连接上搜索完成且其他响应被重置的组合。保留四次停止时的初始不完整状态。业务断言 64/67，三项视觉未验证，原用例仍未决。六项尝试资源与会话关闭，DD 恢复。并行 iOS Lab 4/4、13/13，HTTPS、HTTP/2、Mock 和普通画布同会话，60 项尝试资源和两条夹具路由关闭。缺 TLS fixture 定向测试证实未创建 Run 且输入未改变。换装后 vivo 原任务仍保留 20 个尝试和 44 个未开始的分配。",
       "complete": false
     },
+    "nov25IOSSimulatorOwnedAppSDK": {
+      "installedBuildId": "ff231b54a80a429aa24f746bc2ea58db",
+      "installation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-sdk-socket-install.stdout.json",
+      "sdkReadOnly": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-sdk-readonly-1795629578967/review.json",
+      "native58": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-native58-owned-sdk-1795629613/owner-review.json",
+      "native89And96": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-native89-96-owned-sdk-1795629746/owner-review.json",
+      "releaseBuildReadback": ".checks/physical-final-20261119/physical-full-20261124/iphone-cmp-capture-release-20261125/fawkes-1446256-install-check.json",
+      "temporaryBuildCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-sdk-socket-staging-cleanup.json",
+      "basis": "iOS 模拟器按指定设备和 App 的真实容器、进程身份和 TCP 接收端验证 SDK 归属，再交给 GoblinX bridge。当前已安装 B 站 9.20.0（92000001）实际完成 SDK 握手、只读 DD 查询及关闭。原生搜索 58、89、96 共 3/3，14/14 必需断言，15 个 native 输入正常结算，15 项必需资源及两条网络会话全关闭，两轮 DD 恢复原值。各自录得一次匹配的 HTTP/2 SearchAll Mock、200、gRPC 0 和完整交付。Fawkes 1446256 已读回模拟器架构、GoblinX、Release 抓包和关闭 YukiOnna 的参数，查询时仍无可交付产物；本轮通过归属于现有 App，不计作新 Release 包的安装或调试球验收。",
+      "complete": false
+    },
     "nov25DeviceContinuation": {
       "installedBuildId": "59dcffac452343ac9fd7f8d76fd778f0",
       "runtimeReceipt": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/closed-owner-engine-recover.stdout.json",
