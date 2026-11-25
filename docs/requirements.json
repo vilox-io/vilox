@@ -3220,7 +3220,8 @@
         "androidInstallClosure": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-closed-capture-recovery/fresh-prepare-close.json",
         "freshPreparation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-closed-capture-recovery/retry-after-final-install.json",
         "review": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-closed-capture-recovery/parent-recovery-review.json",
-        "basis": "新构建通过正式入口结束原 Run 的抓包会话并释放设备占用。首次新准备的安装提交未获回执，同一系统安装会话随后经正式入口确认已结束，六项准备资源全部关闭。再次准备时安装完成，执行器已连接。原 CMP 三条尚未开始的用例已派发，状态以各自封存报告为准。"
+        "cmpFollowup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-cmp-unstarted-current/parent-review.json",
+        "basis": "新构建通过正式入口结束原 Run 的抓包会话并释放设备占用。首次新准备的安装提交未获回执，同一系统安装会话随后经正式入口确认已结束，六项准备资源全部关闭。再次准备时安装完成，执行器已连接。补跑原来尚未开始的三条 CMP。96 标题行数 31/31 通过；58 和 108 因视觉未核实共两条未决。VPN 会话结束，DD 原状态恢复，设备占用和活动输入为空。"
       },
       "complete": false
     },
