@@ -662,8 +662,13 @@ func (a *Authority) RetiredExecutorSource(ctx context.Context, workspace, run st
 	}
 	if !sameRecoveryGeneration(current, d) || !sameNativeBindingIdentity(current, d) || current.ConnectionGeneration != d.ConnectionGeneration || current.BootIdentity != d.BootIdentity || current.Epoch != d.Epoch ||
 		hold.HoldID != expected.HoldID || hold.WorkspaceID != workspace || hold.WorkspaceID != expected.WorkspaceID || hold.OwnerKind != "run" || hold.OwnerKind != expected.OwnerKind || hold.OwnerID != run || hold.OwnerID != expected.OwnerID || hold.DeviceID != d.DeviceID || hold.DeviceID != expected.DeviceID || hold.HoldID != d.HoldID ||
-		hold.Epoch != expected.Epoch || hold.Epoch != d.Epoch || hold.SessionID != expected.SessionID || hold.SessionID != d.SessionID || hold.PrincipalID != expected.PrincipalID || (hold.State != "active" && hold.State != "needs_attention" && hold.State != "offline_hold") {
+		hold.Epoch != expected.Epoch || hold.Epoch != d.Epoch || hold.SessionID != expected.SessionID || hold.PrincipalID != expected.PrincipalID || (hold.State != "active" && hold.State != "needs_attention" && hold.State != "offline_hold") {
 		return false, errors.New("NATIVE_EXECUTOR_SOURCE_OWNER_CHANGED")
+	}
+	if current.SessionID != hold.SessionID {
+		if err := a.closedRunExecutorReplacement(ctx, current, hold); err != nil {
+			return false, err
+		}
 	}
 	source, retired, err := a.closedExecutorSource(ctx, current)
 	if err != nil || !retired {
