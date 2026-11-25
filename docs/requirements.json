@@ -3238,10 +3238,14 @@
         "reset": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/vivo-reset-interrupted-lane.result.json",
         "processClosureFollowup": {
           "buildId": "c60a030563ad42dd8340c2cdb86ba721",
-          "result": "原执行进程已关闭且设备侧查实无原 VPN。正式重置关闭旧抓包并释放原占用，原未知 Stop 不重发。使用已经安装的 Agent 重新接入；原 Run 只重新分配尚未开始的七条。",
+          "result": "原执行进程已关闭且设备侧查实无原 VPN。正式重置关闭旧抓包并释放原占用，原未知 Stop 不重发。使用已经安装的 Agent 重新接入；原 Run 的七条未开始用例全部通过，新会话与夹具路由均关闭。原报告合计 20 通过、1 未决，历史未决保留。",
           "release": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-process-cut-original-readback.json",
+          "ownershipProof": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-process-cut-current-owner-proofs.json",
           "preparation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-process-cut-reprepare.result.json",
-          "assignment": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-original-seven/original-run-assignment.json"
+          "assignment": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-original-seven/original-run-assignment.json",
+          "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-original-seven/sealed-report.json",
+          "sessionStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-original-seven/session-stop.json",
+          "fixtureRouteClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-original-seven/fixture-route-close.json"
         }
       },
       "iphone": {
@@ -3260,7 +3264,8 @@
         "lab": "USB 已重新发现。原运行的 terminate 结果未确定，正式占用尚未释放，本轮未派发新用例。",
         "readback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/closeout-current-harmony-phone.json",
         "finalizationFollowup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-harmony-phone-finalize-followup-readback.json",
-        "currentBlock": "原报告已封存，USB 实时可用。正式收尾仍观察到原 aa test 和它的 shell，返回 HARMONY_AA_OBSERVER_RETIREMENT_UNCONFIRMED。原 terminate 保持 interrupted，设备占用和暂停的会话尚未释放。"
+        "currentBlock": "原报告已封存，USB 实时可用。正式收尾仍观察到原 aa test 和只执行该命令的父 shell，返回 HARMONY_AA_OBSERVER_RETIREMENT_UNCONFIRMED。针对原 PID 的无信号权限检查返回 Permission denied；这不是退出证明。原 terminate 保持 interrupted，设备占用和暂停的会话尚未释放。",
+        "observerIdentity": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-harmony-phone-aa-observer-identity.json"
       },
       "complete": false
     },
