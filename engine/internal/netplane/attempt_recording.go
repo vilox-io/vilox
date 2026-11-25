@@ -30,7 +30,7 @@ func (n *Netplane) StartAttemptRecording(ctx context.Context, workspace, binding
 	if q.Match != nil {
 		match = *q.Match
 	}
-	plan, err := compileRulePlan(ctx, n.ruleMemory, workspace, []Rule{requestMatchRule(match)})
+	plan, err := compileRequestPlan(ctx, n.ruleMemory, workspace, match)
 	if err != nil {
 		return contracts.NetworkRecording{}, err
 	}
@@ -147,7 +147,7 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 	defer cancel()
 	stop := context.AfterFunc(binding.ctx, cancel)
 	defer stop()
-	plan, err := compileRulePlan(readCtx, n.ruleMemory, workspace, []Rule{requestMatchRule(recording.Match)})
+	plan, err := compileRequestPlan(readCtx, n.ruleMemory, workspace, recording.Match)
 	if err != nil {
 		return recording.NetworkRecording, err
 	}

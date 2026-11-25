@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 
 	"dev.vilox/engine/internal/contracts"
@@ -47,6 +48,7 @@ type recordingPlanSourceScope struct {
 	CaptureGeneration  string                         `json:"captureGeneration"`
 	PlanHash           string                         `json:"planHash"`
 	MatchHost          string                         `json:"matchHost"`
+	MatchHosts         []string                       `json:"matchHosts,omitempty"`
 	Destination        string                         `json:"destination,omitempty"`
 	ParentTunnelID     string                         `json:"parentTunnelId,omitempty"`
 	TunnelID           string                         `json:"tunnelId,omitempty"`
@@ -122,8 +124,8 @@ func revalidateRecordingPlanSourceScopeLease(binding contracts.Binding, recordin
 		recording.AttemptID != scope.AttemptID || binding.BindingID != scope.BindingID ||
 		binding.AttemptID != scope.AttemptID || prefix.Producer.CaptureID != scope.CaptureID ||
 		prefix.Producer.Generation != scope.CaptureGeneration ||
-		scope.PlanHash != captureHash([]Rule{requestMatchRule(recording.Match)}) ||
-		scope.MatchHost != recording.Match.Host ||
+		scope.PlanHash != recordingRequestPlanHash(recording.Match) ||
+		!scope.matchesPlanHosts(recording.Match) ||
 		!scope.PhysicalSource.MatchesBinding(prefix.Producer.WorkspaceID, binding) ||
 		domain.Native.ReservationID != scope.ReservationID ||
 		domain.Native.SourceEpoch != scope.SourceEpoch ||
@@ -180,7 +182,7 @@ func (n *Netplane) recordingPlanSourceScopeForLive(ctx context.Context, s Sessio
 		return nil, nil
 	}
 	authorityHost, ok := recordingPlanConnectAuthorityHost(connect.authority)
-	if !ok || canonicalRecordingPlanHost(authorityHost) == canonicalRecordingPlanHost(recording.Match.Host) {
+	if !ok || requestHostsMatch(recordingMatchHosts(recording.Match), authorityHost) {
 		return nil, nil
 	}
 	handoff := connect.handoff
@@ -322,13 +324,13 @@ type recordingPlanSourceApplication struct {
 func (n *Netplane) newRecordingPlanSourceScope(ctx context.Context, s Session, binding contracts.Binding, recording store.NetworkRecordingDocument, producer hostCaptureCheckpointReceipt, domain recordingHostInputDomain, physical store.NetworkTransportIdentity, destination, parentTunnelID, tunnelID, authority string, wireOffset int64, wirePrefix []byte) (*recordingPlanSourceScope, error) {
 	if recording.WorkspaceID != s.WorkspaceID || recording.RecordingID == "" ||
 		recording.BindingID != binding.BindingID || recording.AttemptID != binding.AttemptID ||
-		!validRecordingPlanMatchHost(recording.Match.Host) ||
+		!validRecordingPlanMatchHosts(recording.Match) ||
 		!physical.MatchesBinding(s.WorkspaceID, binding) || physical.NativeConnectionID != domain.Native.ConnectionID ||
 		domain.Native.Selected.EventID == "" || domain.Native.Connected.EventID == "" ||
 		wireOffset < 0 || len(wirePrefix) == 0 {
 		return nil, nil
 	}
-	application, ok := recordingPlanSourceApplicationForPrefix(wirePrefix, recording.Match.Host)
+	application, ok := recordingPlanSourceApplicationForPrefix(wirePrefix, recordingMatchHosts(recording.Match))
 	if !ok {
 		return nil, nil
 	}
@@ -350,7 +352,7 @@ func (n *Netplane) newRecordingPlanSourceScope(ctx context.Context, s Session, b
 		} else {
 			authorityHost, ok := recordingPlanConnectAuthorityHost(authority)
 			if !ok || parentTunnelID != physical.TunnelID || tunnelID == parentTunnelID ||
-				canonicalRecordingPlanHost(authorityHost) == canonicalRecordingPlanHost(recording.Match.Host) {
+				requestHostsMatch(recordingMatchHosts(recording.Match), authorityHost) {
 				return nil, nil
 			}
 		}
@@ -358,9 +360,7 @@ func (n *Netplane) newRecordingPlanSourceScope(ctx context.Context, s Session, b
 	// An IP plan host is also the exact destination. A direct TLS connection to
 	// that destination may legally use a different or absent SNI, so it cannot
 	// be excluded from SNI alone.
-	if application.Protocol == recordingPlanApplicationTLS && recordingPlanMatchIsIP(recording.Match.Host) &&
-		(recordingPlanDestinationHost(destination) == "" ||
-			recordingPlanDestinationHost(destination) == canonicalRecordingPlanHost(recording.Match.Host)) {
+	if application.Protocol == recordingPlanApplicationTLS && recordingPlanDestinationMayMatchIP(recordingMatchHosts(recording.Match), destination) {
 		return nil, nil
 	}
 	capture, owned, err := n.hostCaptureSourceForTransport(ctx, s.WorkspaceID, binding, nil, physical.TunnelID, physical.NativeConnectionID)
@@ -374,13 +374,14 @@ func (n *Netplane) newRecordingPlanSourceScope(ctx context.Context, s Session, b
 		Contract: recordingPlanSourceScopeContract, RecordingID: recording.RecordingID,
 		BindingID: binding.BindingID, AttemptID: binding.AttemptID,
 		CaptureID: producer.CaptureID, CaptureGeneration: producer.Generation,
-		PlanHash: captureHash([]Rule{requestMatchRule(recording.Match)}), MatchHost: recording.Match.Host,
+		PlanHash: recordingRequestPlanHash(recording.Match), MatchHost: recording.Match.Host,
+		MatchHosts:  slices.Clone(recording.Match.Hosts),
 		Destination: destination, ParentTunnelID: parentTunnelID, TunnelID: tunnelID,
 		Authority: scopeAuthority, Application: application.Protocol,
 		RequestAuthority: requestAuthority,
 		RequestProof:     application.RequestProof,
-		WireOffset:     wireOffset,
-		PhysicalSource: physical, ReservationID: domain.Native.ReservationID,
+		WireOffset:       wireOffset,
+		PhysicalSource:   physical, ReservationID: domain.Native.ReservationID,
 		SourceEpoch: domain.Native.SourceEpoch, AdmissionOrdinal: domain.Native.AdmissionOrdinal,
 		Selected: domain.Native.Selected, Connected: domain.Native.Connected,
 		ClientHello: bytes.Clone(application.ClientHello), ServerName: application.ServerName,
@@ -394,27 +395,27 @@ func (n *Netplane) newRecordingPlanSourceScope(ctx context.Context, s Session, b
 	return scope, nil
 }
 
-func recordingPlanSourceApplicationForPrefix(raw []byte, matchHost string) (recordingPlanSourceApplication, bool) {
+func recordingPlanSourceApplicationForPrefix(raw []byte, matchHosts []string) (recordingPlanSourceApplication, bool) {
 	if len(raw) == 0 {
 		return recordingPlanSourceApplication{}, false
 	}
 	if raw[0] == 22 {
 		clientHello, serverName, ok := tlsInitialClientHello(raw)
 		if !ok || !validEnvironmentHost(serverName) || recordingPlanMatchIsIP(serverName) ||
-			canonicalRecordingPlanHost(serverName) == canonicalRecordingPlanHost(matchHost) {
+			requestHostsMatch(matchHosts, serverName) {
 			return recordingPlanSourceApplication{}, false
 		}
 		return recordingPlanSourceApplication{
 			Protocol: recordingPlanApplicationTLS, ClientHello: clientHello, ServerName: serverName,
 		}, true
 	}
-	if application, ok := recordingPlanHTTP2Application(raw, matchHost); ok {
+	if application, ok := recordingPlanHTTP2Application(raw, matchHosts); ok {
 		return application, true
 	}
-	return recordingPlanHTTP1Application(raw, matchHost)
+	return recordingPlanHTTP1Application(raw, matchHosts)
 }
 
-func recordingPlanHTTP1Application(raw []byte, matchHost string) (recordingPlanSourceApplication, bool) {
+func recordingPlanHTTP1Application(raw []byte, matchHosts []string) (recordingPlanSourceApplication, bool) {
 	end := bytes.Index(raw, []byte("\r\n\r\n"))
 	if end < 0 {
 		return recordingPlanSourceApplication{}, false
@@ -459,7 +460,7 @@ func recordingPlanHTTP1Application(raw []byte, matchHost string) (recordingPlanS
 	}
 	if request.Method == http.MethodConnect {
 		host, ok := recordingPlanCONNECTAuthorityHost(authority)
-		if !ok || canonicalRecordingPlanHost(host) == canonicalRecordingPlanHost(matchHost) {
+		if !ok || requestHostsMatch(matchHosts, host) {
 			return recordingPlanSourceApplication{}, false
 		}
 		return recordingPlanSourceApplication{
@@ -468,7 +469,7 @@ func recordingPlanHTTP1Application(raw []byte, matchHost string) (recordingPlanS
 		}, true
 	}
 	host, ok := recordingPlanRequestAuthorityHost(authority)
-	if !ok || canonicalRecordingPlanHost(host) == canonicalRecordingPlanHost(matchHost) {
+	if !ok || requestHostsMatch(matchHosts, host) {
 		return recordingPlanSourceApplication{}, false
 	}
 	return recordingPlanSourceApplication{
@@ -547,7 +548,7 @@ func recordingPlanCONNECTAuthorityHost(authority string) (string, bool) {
 	return recordingPlanRequestAuthorityHost(authority)
 }
 
-func recordingPlanHTTP2Application(raw []byte, matchHost string) (recordingPlanSourceApplication, bool) {
+func recordingPlanHTTP2Application(raw []byte, matchHosts []string) (recordingPlanSourceApplication, bool) {
 	preface := []byte(http2.ClientPreface)
 	prefix := min(len(raw), len(preface))
 	if prefix == 0 || !bytes.Equal(raw[:prefix], preface[:prefix]) || len(raw) < len(preface) {
@@ -581,7 +582,7 @@ func recordingPlanHTTP2Application(raw []byte, matchHost string) (recordingPlanS
 		if counts[":method"] != 1 || counts[":scheme"] != 1 || counts[":path"] != 1 || counts[":authority"] != 1 ||
 			values[":method"] == "" || values[":method"] == http.MethodConnect ||
 			values[":scheme"] == "" || values[":path"] == "" || !authorityOK ||
-			canonicalRecordingPlanHost(host) == canonicalRecordingPlanHost(matchHost) {
+			requestHostsMatch(matchHosts, host) {
 			return recordingPlanSourceApplication{}, false
 		}
 		consumed := len(preface) + len(raw[len(preface):]) - source.Len()
@@ -760,7 +761,7 @@ func recordingPlanSourceScopeExcludesGap(scope recordingPlanSourceScope, source 
 	if scope.Application == recordingPlanApplicationCONNECT {
 		authorityHost, ok := recordingPlanCONNECTAuthorityHost(scope.Authority)
 		if !ok || scope.ParentTunnelID != "" || scope.TunnelID != "" ||
-			canonicalRecordingPlanHost(authorityHost) == canonicalRecordingPlanHost(scope.MatchHost) {
+			scope.matchesHost(authorityHost) {
 			return false
 		}
 		root := source.TunnelID == physical.TunnelID &&
@@ -793,7 +794,7 @@ func recordingPlanSourceScopeExcludesGap(scope recordingPlanSourceScope, source 
 	if !ok {
 		return false
 	}
-	if canonicalRecordingPlanHost(authorityHost) == canonicalRecordingPlanHost(scope.MatchHost) {
+	if scope.matchesHost(authorityHost) {
 		return false
 	}
 	parent := source.TunnelID == scope.ParentTunnelID && source.CaptureSourceID == source.TunnelID &&
@@ -814,6 +815,37 @@ func canonicalRecordingPlanHost(host string) string {
 	return strings.ToLower(strings.TrimSuffix(value, "."))
 }
 
+func recordingRequestPlanHash(match contracts.NetworkRequestMatch) string {
+	if len(match.Hosts) != 0 {
+		return captureHash(match)
+	}
+	return captureHash([]Rule{requestMatchRule(match)})
+}
+
+func recordingMatchHosts(match contracts.NetworkRequestMatch) []string {
+	if match.Host != "" {
+		return []string{match.Host}
+	}
+	return match.Hosts
+}
+
+func (scope recordingPlanSourceScope) matchesPlanHosts(match contracts.NetworkRequestMatch) bool {
+	return scope.MatchHost == match.Host && slices.Equal(scope.MatchHosts, match.Hosts)
+}
+
+func (scope recordingPlanSourceScope) matchesHost(host string) bool {
+	return requestHostsMatch(recordingMatchHosts(contracts.NetworkRequestMatch{
+		Host: scope.MatchHost, Hosts: scope.MatchHosts,
+	}), host)
+}
+
+func validRecordingPlanMatchHosts(match contracts.NetworkRequestMatch) bool {
+	hosts := recordingMatchHosts(match)
+	return len(hosts) > 0 && !slices.ContainsFunc(hosts, func(host string) bool {
+		return !validRecordingPlanMatchHost(host)
+	})
+}
+
 func validRecordingPlanMatchHost(host string) bool {
 	value := strings.TrimSpace(host)
 	if value == "" {
@@ -823,6 +855,13 @@ func validRecordingPlanMatchHost(host string) bool {
 		return true
 	}
 	return validEnvironmentHost(value)
+}
+
+func recordingPlanDestinationMayMatchIP(hosts []string, destination string) bool {
+	host := recordingPlanDestinationHost(destination)
+	return slices.ContainsFunc(hosts, func(candidate string) bool {
+		return recordingPlanMatchIsIP(candidate) && (host == "" || host == canonicalRecordingPlanHost(candidate))
+	})
 }
 
 func recordingPlanMatchIsIP(host string) bool {
@@ -853,10 +892,10 @@ func (n *Netplane) verifyRecordingPlanSourceScope(ctx context.Context, workspace
 		!p.PhysicalSource.MatchesBinding(workspace, binding) ||
 		p.PhysicalSource.TunnelID == "" || p.PhysicalSource.NativeConnectionID == "" ||
 		p.PhysicalSource.NativeConnectionID != native.ConnectionID ||
-		p.MatchHost != recording.Match.Host || !validRecordingPlanMatchHost(recording.Match.Host) ||
+		!p.matchesPlanHosts(recording.Match) || !validRecordingPlanMatchHosts(recording.Match) ||
 		native.ReservationID != p.ReservationID || native.SourceEpoch != p.SourceEpoch ||
 		native.AdmissionOrdinal != p.AdmissionOrdinal || native.Selected != p.Selected ||
-		native.Connected != p.Connected || p.PlanHash != captureHash([]Rule{requestMatchRule(recording.Match)}) {
+		native.Connected != p.Connected || p.PlanHash != recordingRequestPlanHash(recording.Match) {
 		return false, recordingPrefixError("plan source scope owner")
 	}
 	if p.WireOffset < 0 {
@@ -865,7 +904,7 @@ func (n *Netplane) verifyRecordingPlanSourceScope(ctx context.Context, workspace
 	if p.Application == recordingPlanApplicationCONNECT {
 		authorityHost, ok := recordingPlanCONNECTAuthorityHost(p.Authority)
 		if p.ParentTunnelID != "" || p.TunnelID != "" || p.WireOffset != 0 || !ok ||
-			canonicalRecordingPlanHost(authorityHost) == canonicalRecordingPlanHost(p.MatchHost) {
+			p.matchesHost(authorityHost) {
 			return false, recordingPrefixError("plan source scope CONNECT owner")
 		}
 	} else {
@@ -877,7 +916,7 @@ func (n *Netplane) verifyRecordingPlanSourceScope(ctx context.Context, workspace
 			authorityHost, ok := recordingPlanConnectAuthorityHost(p.Authority)
 			if !ok || p.ParentTunnelID != p.PhysicalSource.TunnelID ||
 				p.TunnelID == p.ParentTunnelID ||
-				canonicalRecordingPlanHost(authorityHost) == canonicalRecordingPlanHost(p.MatchHost) {
+				p.matchesHost(authorityHost) {
 				return false, recordingPrefixError("plan source scope CONNECT owner")
 			}
 		}
@@ -894,12 +933,10 @@ func (n *Netplane) verifyRecordingPlanSourceScope(ctx context.Context, workspace
 		serverName, ok := tlsRecordingPlanClientHelloServerName(p.ClientHello)
 		if !ok || serverName != p.ServerName || !validEnvironmentHost(serverName) ||
 			recordingPlanMatchIsIP(serverName) ||
-			canonicalRecordingPlanHost(serverName) == canonicalRecordingPlanHost(recording.Match.Host) {
+			requestHostsMatch(recordingMatchHosts(recording.Match), serverName) {
 			return false, recordingPrefixError("plan source scope SNI")
 		}
-		if recordingPlanMatchIsIP(p.MatchHost) &&
-			(recordingPlanDestinationHost(p.Destination) == "" ||
-				recordingPlanDestinationHost(p.Destination) == canonicalRecordingPlanHost(p.MatchHost)) {
+		if recordingPlanDestinationMayMatchIP(recordingMatchHosts(recording.Match), p.Destination) {
 			return false, recordingPrefixError("plan source scope TLS destination")
 		}
 	case recordingPlanApplicationCONNECT:
@@ -908,7 +945,7 @@ func (n *Netplane) verifyRecordingPlanSourceScope(ctx context.Context, workspace
 			len(p.ClientHello) != 0 || p.ClientHelloSHA256 != "" || p.ServerName != "" {
 			return false, recordingPrefixError("plan source scope request proof")
 		}
-		application, ok := recordingPlanSourceApplicationForPrefix(p.RequestProof, recording.Match.Host)
+		application, ok := recordingPlanSourceApplicationForPrefix(p.RequestProof, recordingMatchHosts(recording.Match))
 		if !ok || application.Protocol != p.Application ||
 			application.RequestAuthority != p.Authority ||
 			!bytes.Equal(application.RequestProof, p.RequestProof) {
@@ -921,7 +958,7 @@ func (n *Netplane) verifyRecordingPlanSourceScope(ctx context.Context, workspace
 			len(p.ClientHello) != 0 || p.ClientHelloSHA256 != "" || p.ServerName != "" {
 			return false, recordingPrefixError("plan source scope request proof")
 		}
-		application, ok := recordingPlanSourceApplicationForPrefix(p.RequestProof, recording.Match.Host)
+		application, ok := recordingPlanSourceApplicationForPrefix(p.RequestProof, recordingMatchHosts(recording.Match))
 		if !ok || application.Protocol != p.Application ||
 			application.RequestAuthority != p.RequestAuthority ||
 			!bytes.Equal(application.RequestProof, p.RequestProof) {
@@ -1062,7 +1099,7 @@ func (n *Netplane) verifyRecordingPlanSourceScopePublications(ctx context.Contex
 		if err != nil || target.Hostname() == "" {
 			return nil, recordingPrefixError("plan source scope publication URL")
 		}
-		if canonicalRecordingPlanHost(target.Hostname()) == canonicalRecordingPlanHost(scope.MatchHost) {
+		if scope.matchesHost(target.Hostname()) {
 			return nil, recordingPrefixError("plan source scope published matching host")
 		}
 		if source.Admission == nil || source.Admission.FlowID != source.FlowID {
@@ -1102,6 +1139,9 @@ func (n *Netplane) verifyRecordingPlanSourceScopeOwnsPublication(ctx context.Con
 		scope.TunnelID != "" && admission.DomainID != scope.TunnelID {
 		return recordingPrefixError("plan source scope publication domain")
 	}
+	if err := n.verifyRecordingPlanSourceScopeChildPublication(ctx, workspace, flow, admission, source, scope); err != nil {
+		return err
+	}
 	record, err := n.DB.NetworkTCPHostReceipt(ctx, workspace, scope.BindingID, physical.NativeConnectionID, through)
 	if err != nil {
 		return errors.Join(err, recordingPrefixError("plan source scope parent receipt"))
@@ -1116,30 +1156,32 @@ func (n *Netplane) verifyRecordingPlanSourceScopeOwnsPublication(ctx context.Con
 			return recordingPrefixError("plan source scope parent receipt")
 		}
 		host, err := n.verifyTCPHostReceipt(ctx, workspace, *record)
-		if err != nil || host == nil || host.RetiredInput == nil || host.RetiredInput.Connect == nil {
+		if err != nil {
 			return errors.Join(err, recordingPrefixError("plan source scope CONNECT child"))
 		}
-		child := host.RetiredInput.Connect
-		expectedParent := scope.ParentTunnelID
-		if expectedParent == "" {
-			expectedParent = physical.TunnelID
-		}
-		if child.PhysicalSource != physical || child.ParentTunnelID != expectedParent ||
+		// The original handoff identifies the published child even when a
+		// cancelled exchange has no complete retired parser prefix. The
+		// publication's host has already been checked against the plan.
+		child := host.connectProtocol()
+		if child == nil || child.PhysicalSource != physical || child.ParentTunnelID != physical.TunnelID ||
 			child.TunnelID != admission.DomainID || child.Authority != scope.Authority {
 			return recordingPrefixError("plan source scope CONNECT owner")
 		}
-	} else if err = n.verifyRecordingPlanSourceScopeLiveChild(ctx, workspace, flow, admission, source, scope); err != nil {
-		return err
+		h := child.Handoff
+		if !h.OwnerTransferred || h.Error != "" || host.Wire.Offset != 0 || h.HeaderBytes <= 0 || h.HeaderBytes > int64(len(host.Wire.Prefix)) ||
+			digest.Hash(host.Wire.Prefix[:h.HeaderBytes]) != h.HeaderSHA256 {
+			return recordingPrefixError("plan source scope CONNECT header")
+		}
 	}
 	return verifyRecordingPlanScopedSourceSource(source, workspace, scope)
 }
 
-func (n *Netplane) verifyRecordingPlanSourceScopeLiveChild(ctx context.Context, workspace string, flow contracts.Flow, admission store.NetworkRequestAdmission, source store.NetworkFlowSource, scope recordingPlanSourceScope) error {
+func (n *Netplane) verifyRecordingPlanSourceScopeChildPublication(ctx context.Context, workspace string, flow contracts.Flow, admission store.NetworkRequestAdmission, source store.NetworkFlowSource, scope recordingPlanSourceScope) error {
 	physical := scope.PhysicalSource
 	authorityHost, ok := recordingPlanConnectAuthorityHost(scope.Authority)
 	if scope.Contract != recordingPlanSourceScopeContract || !ok ||
-		canonicalRecordingPlanHost(authorityHost) == canonicalRecordingPlanHost(scope.MatchHost) {
-		return recordingPrefixError("plan source scope live CONNECT owner")
+		scope.matchesHost(authorityHost) {
+		return recordingPrefixError("plan source scope CONNECT publication owner")
 	}
 	validChild := false
 	if scope.Application == recordingPlanApplicationCONNECT {
@@ -1150,13 +1192,13 @@ func (n *Netplane) verifyRecordingPlanSourceScopeLiveChild(ctx context.Context, 
 			scope.TunnelID != scope.ParentTunnelID && admission.DomainID == scope.TunnelID
 	}
 	if !validChild {
-		return recordingPrefixError("plan source scope live CONNECT owner")
+		return recordingPrefixError("plan source scope CONNECT publication owner")
 	}
 	if source.TunnelID != physical.TunnelID ||
 		flow.FlowID != admission.FlowID || flow.TransportFacts == nil ||
 		flow.TransportFacts.TunnelID != admission.DomainID ||
 		flow.TransportFacts.NativeConnectionID != source.NativeConnectionID {
-		return recordingPrefixError("plan source scope live CONNECT relation")
+		return recordingPrefixError("plan source scope CONNECT publication relation")
 	}
 	var birth contracts.Binding
 	if _, err := n.DB.GetInWorkspace(ctx, "binding", source.SourceBindingID, workspace, &birth); err != nil {
@@ -1164,7 +1206,7 @@ func (n *Netplane) verifyRecordingPlanSourceScopeLiveChild(ctx context.Context, 
 	}
 	linked, err := n.verifyFlowSource(ctx, workspace, flow, birth, physical.TunnelID, physical.NativeConnectionID)
 	if err != nil || !linked {
-		return errors.Join(err, recordingPrefixError("plan source scope live CONNECT source"))
+		return errors.Join(err, recordingPrefixError("plan source scope CONNECT publication source"))
 	}
 	return nil
 }
@@ -1189,7 +1231,7 @@ func reflectRecordingPlanSourceScopeEqual(a, b recordingPlanSourceScope) bool {
 	return a.Contract == b.Contract && a.RecordingID == b.RecordingID && a.BindingID == b.BindingID &&
 		a.AttemptID == b.AttemptID && a.CaptureID == b.CaptureID &&
 		a.CaptureGeneration == b.CaptureGeneration && a.PlanHash == b.PlanHash &&
-		a.MatchHost == b.MatchHost && a.Destination == b.Destination &&
+		a.MatchHost == b.MatchHost && slices.Equal(a.MatchHosts, b.MatchHosts) && a.Destination == b.Destination &&
 		a.ParentTunnelID == b.ParentTunnelID && a.TunnelID == b.TunnelID &&
 		a.Authority == b.Authority && a.Application == b.Application &&
 		a.RequestAuthority == b.RequestAuthority && a.WireOffset == b.WireOffset &&

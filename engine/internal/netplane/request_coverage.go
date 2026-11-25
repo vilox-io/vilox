@@ -213,7 +213,7 @@ func validateTCPHostReceipt(body []byte, item contracts.EvidenceItem, workspace 
 func (n *Netplane) verifyConnectRequestDomain(ctx context.Context, workspace string, binding contracts.Binding, receipt *tcpHostReceipt, plan *rulePlan) (bool, []string, error) {
 	if plan == nil {
 		var err error
-		plan, err = compileRulePlan(ctx, n.ruleMemory, workspace, []Rule{requestMatchRule(contracts.NetworkRequestMatch{})})
+		plan, err = compileRequestPlan(ctx, n.ruleMemory, workspace, contracts.NetworkRequestMatch{})
 		if err != nil {
 			return false, nil, err
 		}
@@ -1445,11 +1445,10 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 				// publishes no URL host; the recording matcher does not use the inner
 				// Host header for host matching. Keep the gap for same-host and
 				// unfiltered queries, including queries using only a path.
-				if plan != nil && len(plan.rules) == 1 && plan.rules[0].Host != "" &&
-					(receipt.Connect.Producer == "go_http_connect_requests_v1" || receipt.Connect.Producer == "go_http_connect_http2_requests_v2") {
+				if receipt.Connect.Producer == "go_http_connect_requests_v1" || receipt.Connect.Producer == "go_http_connect_http2_requests_v2" {
 					authority := receipt.Connect.Authority
 					endpoint, parseErr := url.Parse("https://" + authority)
-					if parseErr == nil && endpoint.Host == authority && endpoint.Hostname() != "" && !strings.EqualFold(plan.rules[0].Host, endpoint.Hostname()) {
+					if parseErr == nil && endpoint.Host == authority && requestPlanExcludesHost(plan, endpoint.Hostname()) {
 						for _, ref := range record.EvidenceRefs {
 							refs[ref] = true
 						}

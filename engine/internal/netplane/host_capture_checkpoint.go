@@ -327,6 +327,24 @@ func (n *Netplane) preloadHostCaptureCheckpointPages(ctx context.Context, r *hos
 		if page.item.Hash != ref.SHA256 || page.events[0].Sequence != ref.First || page.events[len(page.events)-1].Sequence != ref.Through {
 			return errors.New("HOST_CAPTURE_CHECKPOINT_HISTORY_PAGE_CHANGED")
 		}
+		if cached, ok := pages.pages[ref.EvidenceID]; ok && !cached.lifecycleDocsProven {
+			documents := make(map[string]map[string]any, len(page.events))
+			for _, event := range page.events {
+				name, _ := event.Data["event"].(string)
+				if recordingLifecycleEvent(name) {
+					id := fmt.Sprintf("%s:%s:%s:%d", r.ID, r.Configuration.Generation, cursor.JournalID, event.Sequence)
+					documents[id] = event.Data
+				}
+			}
+			if err := n.DB.VerifyHostCaptureEventPage(ctx, r.WorkspaceID, documents); err != nil {
+				return err
+			}
+			// Import creates these event documents once. The cut reader still
+			// validates owner, history and exact page references. If the page
+			// is evicted or arrived after preflight, verify its documents there.
+			cached.lifecycleDocsProven = true
+			pages.pages[ref.EvidenceID] = cached
+		}
 		through = ref.Through
 	}
 	if through != cursor.After {

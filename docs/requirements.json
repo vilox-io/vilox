@@ -1,5 +1,5 @@
 {
-  "planSha256": "fe3e3ea081036039cbbb6b5fd30ce06d3fb1871c571935edf73629fd97a23ba9",
+  "planSha256": "e6c70dc52c685931c396e207b2e0db3afa5c2c77fbf3d0aeab918f407e272e6d",
   "deliveryRevision": "2026-11-01-consolidated-v3",
   "areas": {
     "M0": {
@@ -3163,6 +3163,275 @@
     }
   },
   "currentAcceptance": {
+    "targetedCheckpointAndAndroidActivationReview": {
+      "state": "targeted_android_and_harmony_simulator_pass_open_six_target",
+      "installedBuildAtObservation": "91bf7298c50e4bc7995126602987e0c4",
+      "installedCaptureProviderAtObservation": "5000.0.39",
+      "iosSimulatorCMP96": {
+        "runId": "run_b798a45c76cc535b0fb3b939dcf218d5",
+        "verdict": "undetermined",
+        "checkCounts": {
+          "not_run": 34,
+          "pass": 3
+        },
+        "failure": "HOST_CAPTURE_CHECKPOINT_PRODUCER_INCOMPLETE",
+        "producerCause": "CHECKPOINT_SOURCE_TERMINAL",
+        "sessionClosed": true,
+        "sealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-active-extension39-1795636955/cmp-sealed-report.json",
+        "sourceProof": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-active-extension39-1795636955/producer-window-review.json",
+        "sourceChange": "连接在录制切点期间收到 Engine 确认时，先更新该连接的传输状态，再继续处理响应。Engine 仍须独立确认请求字节和协议边界。",
+        "followup": {
+          "runId": "run_22c94a5af11de908068f46ef3b60c953",
+          "checksPassed": 15,
+          "checksRequired": 37,
+          "failure": "HOST_RECORDING_NATIVE_ORIGINAL_TERMINAL_REQUIRED",
+          "sealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-active-extension40-1795637830/cmp-sealed-report.json",
+          "sourceProof": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-active-extension40-1795637830/native-terminal-inventory-readback.json",
+          "sessionClosed": true,
+          "boundary": "录制启动及第一阶段完成。第二阶段停止录制时，原连接在 Engine ingress 入场超时，未获得连接确认。"
+        }
+      },
+      "vivoCMP108": {
+        "runId": "run_d4c6962b7904851237fe503d8436c8a6",
+        "failure": "ANDROID_CAPTURE_NOT_RUNNING",
+        "inputsDispatched": 0,
+        "sourceProof": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/vivo-cmp108-after-onboarding-1795636219618490/activation-receipt-prefix-review.json",
+        "sourceChange": "只以原生启动回执的有限日志前缀判定准入。原回执到 278，已导入至 301，当时活跃日志尾在 317。结束时继续核对完整终止水位。",
+        "followup": {
+          "prepareProof": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/extension40-physical-preparations-1795637853769/vivo.preparation.current.json",
+          "closure": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/extension40-physical-preparations-1795637853769/vivo-close.result.json",
+          "boundary": "新准备原安装命令被取消，关闭前尚未观察到安装终态，随后正式关闭该次安装并读回 -115。没有派发用例。",
+          "currentInstallOperation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-empty-focused-window/vivo-unbound-install-operation.json"
+        }
+      },
+      "harmonySimulatorNative89": {
+        "runId": "run_03613b2dd665b8b01500659c10654763",
+        "failure": "OBSERVATION_NATIVE_CAPTURE_FAILED",
+        "sourceProof": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-guest-proxy-native89-1795636171638/native-read-failure-owner-evidence.json",
+        "boundary": "原生观察在读取前台窗口时未取得有效应用标识。测试尚未提交搜索。",
+        "signedHAPs": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-empty-focused-window/mobile-signing-receipt.json",
+        "sourceChange": "前台窗口返回空应用 ID 时丢弃这次观察，沿用现有只读重新观察时限。保留对其他无效值和平台错误的拒绝。编译、签名和同源 Engine 实测均已完成。",
+        "followup": {
+          "runId": "run_011f59075be423a2d56a0482312d4d09",
+          "verdict": "pass",
+          "checksPassed": 4,
+          "checksRequired": 4,
+          "sealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-guest-proxy-native89-1795639051503/sealed-report.json",
+          "proxyRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-guest-proxy-native89-1795639051503/proxy-restored.json",
+          "reverseRouteClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-guest-proxy-native89-1795639051503/route-closed.json",
+          "captureScope": "explicit_proxy_on_exact_guest"
+        }
+      },
+      "physicalPreparationClosure": {
+        "vivo": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/extension39-physical-preparations-1795637022692/vivo.close.result.json",
+        "harmony": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/extension39-physical-preparations-1795637022692/harmony.close.result.json",
+        "boundary": "两个原准备均已归还。vivo 读到安装终态 -115。鸿蒙关闭时读到原测试包安装源终态。需要准备成功后再进行设备测试。"
+      },
+      "installedProduct": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/checkpoint-vpn-active-product.json",
+      "installedProductBuildReceipt": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/checkpoint-vpn-plugin-build-receipt.json",
+      "androidSimulatorCMP108": {
+        "runId": "run_4f10105b70902ce7f969db203a7efae9",
+        "verdict": "pass",
+        "checksPassed": 12,
+        "checksRequired": 12,
+        "sealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-sim-cmp108-vpn-activation-proof-1795638399/cmp-sealed-report.json",
+        "sessionStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-sim-cmp108-vpn-activation-proof-1795638399/cmp-session-stop.json",
+        "ddRestored": true
+      },
+      "harmonyPhysicalCMP96": {
+        "runId": "run_c2c3060bccc4a2b2f48b7a80b6ba4dae",
+        "verdict": "fail",
+        "checksPassed": 4,
+        "checksFailed": 1,
+        "checksNotRun": 28,
+        "failure": "HARMONY_CMP_SEARCH_KEYWORD_NOT_ENTERED",
+        "sealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-phone-cmp-extension40-1795637906982/cmp-sealed-report.json",
+        "inputReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-phone-cmp-extension40-1795637906982/first-editor-readback.json",
+        "ddRestore": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/extension40-harmony-dd-after-confirmed-relaunch-1795638265/cmp-restore-dd-after.json",
+        "sessionClosed": true
+      },
+      "activeEngine": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-empty-focused-window/engine-and-mcp-review.json",
+      "sealedFollowup": {
+        "state": "targeted_pass_and_open_device_boundaries",
+        "buildId": "8f56278a43f84e248f00e8588c1088c0",
+        "captureProviderVersion": "5000.0.40",
+        "iosSimulatorCMP58": {
+          "runId": "run_339163aa9edb9977a5c75524370bcbd6",
+          "checksPassed": 25,
+          "checksRequired": 25,
+          "sessionClosed": true,
+          "sealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp58-checkpoint-closeout-1795639281/cmp-sealed-report.json",
+          "sessionStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp58-checkpoint-closeout-1795639281/cmp-session-stop.json"
+        },
+        "harmonyPhysicalNative58And89": {
+          "runId": "run_08ea962144654ed277441f4fd5975201",
+          "verdict": "undetermined",
+          "checksPassed": 2,
+          "checksNotRun": 6,
+          "failure": "OBSERVATION_WAIT_TIMEOUT",
+          "boundary": "两次提交均已结算，原生结果页出现真实线上内容。封存材料包含 TLS 接入与终止观测，未见目标搜索规则命中；仍需定位搜索请求和匹配边界。",
+          "sealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-phone-native58-89-closeout-1795639269/native-feed-sealed-report.json",
+          "sessionStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-phone-native58-89-closeout-1795639269/native-feed-session-stop.json",
+          "coldStartControl": {
+            "runId": "run_ca6c3112a0ac012ad52109815c2f13da",
+            "verdict": "undetermined",
+            "boundary": "正式关闭应用，网络会话就绪后再启动和提交搜索。老搜索 58 仍未命中。目标 grpc.biliapi.net 的八条预连接读到 ClientHello 后 EOF，均在提交前结束。已发表流量中无目标搜索调用，不能把预连接失败当作该搜索请求失败，也不能确认是证书拒绝。",
+            "sealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-phone-native58-cold-after-session-1795640074/native-feed-sealed-report.json",
+            "sessionStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-phone-native58-cold-after-session-1795640074/native-feed-session-stop.json",
+            "tlsDomains": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/final-actual-readback/harmony-native58-cold-tls-hello-domains.json",
+            "transportTimeline": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/final-actual-readback/harmony-physical-native58-tls-carrier-timeline.json"
+          }
+        },
+        "harmonyPhysicalPegasus": {
+          "runId": "run_0d199e32823e5fda720847f9f0e0030e",
+          "verdict": "fail",
+          "requiredCheck": "pegasus_mock",
+          "decodedRequests": 4,
+          "targetRequests": 0,
+          "mockHits": 0,
+          "sessionClosed": true,
+          "sealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-phone-feed-cold-current-1795640719/native-feed-sealed-report.json",
+          "flowReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/request-compaction-repair/harmony-feed-current-domains.json",
+          "appConfigurationReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/request-compaction-repair/harmony-physical-goblin-config-readback.json"
+        },
+        "androidSimulatorNative89": {
+          "runStarted": false,
+          "boundary": "启动操作已结算，应用未进入可核验的前台，当前窗口为 Launcher。搜索 DD 原值已保留在证据中，原恢复因 SDK 通道关闭未完成，后续观察占用已归还。",
+          "previousDD": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-sim-native89-closeout-1795639259/native-feed-setup-dd-before.json",
+          "observation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/final-actual-readback/android-home-current-observation.json",
+          "manualHoldClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/final-actual-readback/android-dd-restore-hold-close.json",
+          "currentRestoreReadback": {
+            "state": "not_restored",
+            "boundary": "当前包执行器准备成功，启动请求已结算。App SDK 通道未打开，随后正式观察前台为 Launcher，未发送 DD 修改，操作占用已归还。",
+            "nativeObservation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/scoped-child-retirement-repair/android-dd-restoration/foreground-observation.json",
+            "sdkError": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/scoped-child-retirement-repair/android-dd-restoration/sdk.error.json",
+            "holdClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/scoped-child-retirement-repair/android-dd-restoration/hold-close.json"
+          }
+        },
+        "vivoInstall": {
+          "operationId": "app_7f5a33631ef34d9c106c35e346c77842",
+          "state": "original_unknown_exact_transaction_retirable",
+          "boundary": "原命令已退出并返回 unknown。设备仍由原安装事务占用。正式恢复计划确认可结束该事务，CLI 执行入口要求交互确认。",
+          "recoveryPlan": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/final-actual-readback/vivo-original-install-current-plan.json",
+          "reconcile": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/final-actual-readback/vivo-original-install-reconcile.stderr"
+        },
+        "iosSimulatorCMP96Persistence": {
+          "boundary": "实际定向诊断仍为 15/37。三段失败时间窗内的 Engine 采样显示 CompactRequests 在唯一写连接执行全表扫描并读取 SQLite 溢出页。新实现从只读连接按 rowid 分页，仅把选中的小批记录交给写连接，并再次核对原状态及七天截止条件。",
+          "eventTiming": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/final-actual-readback/ios-cmp96-ingress-writer-activity.json",
+          "sampledCause": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/request-compaction-repair/sampled-root-cause.json",
+          "queryPlans": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/request-compaction-repair/actual-query-plans.json",
+          "diagnosticReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp96-writer-diagnostic-1795640569/cmp-sealed-report.json",
+          "installed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/request-compaction-repair/installed-identity.json",
+          "stagingCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/request-compaction-repair/staging-cleanup.json",
+          "managedMcpDeviceReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/request-compaction-repair/managed-mcp-device-readback.json",
+          "followup": {
+            "runId": "run_07c479ae7f5549ba4483d5ef0de54dea",
+            "verdict": "undetermined",
+            "checksPassed": 3,
+            "checksRequired": 37,
+            "failure": "RECORDING_INPUT_OWNER_UNAVAILABLE",
+            "boundary": "定向复跑未记录原 ingress 写入超时。原生观察、已发送和 Engine 已解析的 CONNECT 头同为 119 字节且摘要一致，read-ahead 为零。原子通道在切点后才收到 2704 字节、完成 TLS 并解析一个请求。空子输入须由原始字节与子 gate 证明。",
+            "sealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp96-writer-repair-1795641252/cmp-sealed-report.json",
+            "sessionStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp96-writer-repair-1795641252/cmp-session-stop.json",
+            "connectOwnerEvidence": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/request-compaction-repair/ios-retest-connect-owner-facts.json",
+            "connectLifecycle": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/request-compaction-repair/ios-retest-connect-lifecycle.json",
+            "connectCutBytes": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/request-compaction-repair/ios-connect-cut-byte-proof.json"
+          },
+          "headerOnlyCandidate": {
+            "buildId": "08daf5749b8e4602bae1f51d110855fc",
+            "runId": "run_45e2410f7e2673a08aad5c5a686375d0",
+            "verdict": "undetermined",
+            "checksPassed": 15,
+            "checksRequired": 37,
+            "boundary": "第一窗口关闭，通过录制完整性、Mock 命中次数和视觉检查。第二窗口已提交并释放，核对范围外 CONNECT 子请求时拒绝。实际 Bugly HTTP/2 请求来自原 CONNECT 子通道，取消后无完整退出解析器前缀，但原交接头和子来源已保存。新空子输入证明分支在这一轮未触发。DD 恢复、会话及 5 项尝试资源关闭。",
+            "sealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp96-connect-header-only-1795642829/cmp-sealed-report.json",
+            "prefixBoundaries": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/connect-header-only-repair/ios-cmp96-prefix-boundaries.json",
+            "scopedChildRetirements": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/connect-header-only-repair/ios-cmp96-scoped-child-retirements.json"
+          },
+          "scopedChildCandidate": {
+            "buildId": "e09fd127f7994c08b3fee5aeb07a9602",
+            "runId": "run_28d26ce4d67225f3a6ae7cd45f0390f8",
+            "verdict": "pass",
+            "checksPassed": 37,
+            "checksRequired": 37,
+            "boundary": "三段 SearchAll 各一次精确 Mock，搜索请求覆盖检查、交付响应与视觉断言均通过。首次截点封存一条仅含 119 字节 CONNECT 头、子输入零字节的原连接，验证上一版新增分支。已用 40 条旧归档核对范围外交接边界。原 Bugly 取消且缺退出解析器的同一时序在通过轮未复现。三份完整录制归档一份完整、两份不完整，保持原归档状态。DD 已恢复，5 项尝试资源和会话均正常关闭。",
+            "sealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp96-scoped-child-1795643630/cmp-sealed-report.json",
+            "evidence": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/scoped-child-retirement-repair/ios-cmp96-acceptance.json",
+            "handoffReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/connect-header-only-repair/ios-cmp96-scoped-handoff-check.json",
+            "sessionStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp96-scoped-child-1795643630/cmp-session-stop.json",
+            "stagingCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/scoped-child-retirement-repair/staging-cleanup.json"
+          }
+        },
+        "iosSimulatorCMP147": {
+          "buildId": "e09fd127f7994c08b3fee5aeb07a9602",
+          "runId": "run_37118d5a6c4f8e8a226237a7801a771b",
+          "verdict": "undetermined",
+          "checksPassed": 18,
+          "checksNotRun": 67,
+          "boundary": "第一阶段的 SearchAll 精确 Mock 命中通过。第二阶段结束录制时，释放回执重读 209 个原日志页，发布超过既有持久化时限。7 项尝试资源和 3 项运行资源关闭，测试会话结束，DD 恢复。已实现同一次截点内已验证的日志页复用，原时限和证明要求保留。",
+          "sealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-current-1795645833/cmp-sealed-report.json",
+          "review": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-recording-page-reuse/original-case-review.json",
+          "recordingStopTiming": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-recording-page-reuse/original-record-stop-timing.log",
+          "sessionStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-current-1795645833/cmp-session-stop.json",
+          "pageReuseFollowup": {
+            "buildId": "cf4af32e0ec440c2bc9566068060997c",
+            "runId": "run_5831e564921c48ab3a658cf76e73f74e",
+            "verdict": "undetermined",
+            "boundary": "第二阶段录制截点跨 2,545 个连接。日志页已复用，但编码 36,517,797 字节临时空间时，共享池剩余 39,143,169 字节，复用路径额外预留空间导致拒绝。已把逐出全部可重读缓存后的编码分配恢复到原有预算。后续构建及实跑仍待完成。7 项尝试资源全部关闭，测试会话结束，DD 恢复。",
+            "sealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-page-reuse-1795646655/cmp-sealed-report.json",
+            "review": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-recording-page-reuse/current-case-review.json",
+            "timing": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-recording-page-reuse/current-case-timing.log",
+            "sessionStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-page-reuse-1795646655/cmp-session-stop.json",
+            "currentMCP": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-recording-page-reuse/active-cli-mcp-parity.json",
+            "temporaryPackageCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-recording-page-reuse/staging-cleanup.json"
+          }
+        },
+        "harmonyPhysicalLabProfile": {
+          "runId": "run_d6fc72659b21bc9f0d2a07de89e17f74",
+          "verdict": "fail",
+          "checksPassed": 1,
+          "checksRequired": 4,
+          "boundary": "原 VPN 计划已包含 dev.vilox.lab 和实际夹具主机的单地址路由。手机报告该包的 VPN 配置 active，Mac 隧道已鉴权，留有 5 个 IPv6 组播侦听控制包，无目标 TCP 记录，真实后端收到 1 次 profile 调用。已确认请求未进入已观察到的捕获路径，具体系统选路原因待定位。会话、夹具路由和 33 项尝试资源已归还。",
+          "sealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/request-compaction-repair/harmony-lab-profile-report.json",
+          "captureRouteFacts": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/request-compaction-repair/harmony-lab-capture-route-facts.json",
+          "sessionAndRoutes": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/request-compaction-repair/harmony-lab-profile-routes.json",
+          "carrierBoundary": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/connect-header-only-repair/harmony-profile-carrier-boundary.json"
+        },
+        "harmonyPhysicalLabSocketOwnership": {
+          "buildId": "e09fd127f7994c08b3fee5aeb07a9602",
+          "runId": "run_cc1d3abb4afcfcc185b06f49d800528c",
+          "verdict": "fail",
+          "checksPassed": 1,
+          "checksRequired": 4,
+          "boundary": "受管 VPN 已启用，Mac 隧道已鉴权。冻结计划包含 Lab 包和实际夹具地址。隧道只收到 6 个 IPv6 组播控制包；手机的 Lab UID 20020239 在隧道建立后直接通过 WLAN 连接夹具。真实后端实际收到一次 profile，Engine 录制命中为零。同一手机早先通过时使用另一处局域网，当前与早先 Agent 的 ArkTS 字节码、模块清单及抓包桥执行代码一致。已查明流量绕开抓包入口，尚未查明系统选路原因。33 项尝试资源、测试会话和夹具路由均正常关闭。",
+          "sealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/physical-android-harmony-admission/harmony-vpn-socket-owner-sealed-report.json",
+          "socketAndCarrierReview": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/physical-android-harmony-admission/harmony-vpn-socket-owner-review.json",
+          "nativeCaptureProducerComparison": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/physical-android-harmony-admission/harmony-vpn-producer-comparison.json",
+          "socketSamples": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/physical-android-harmony-admission/harmony-vpn-socket-owner-1795645367405.sockets.jsonl",
+          "backendEvidence": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/physical-android-harmony-admission/harmony-vpn-socket-owner-backend.json"
+        },
+        "iPhonePresence": {
+          "state": "absent",
+          "inventory": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/final-actual-readback/devices.json",
+          "previousObservation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/scoped-child-retirement-repair/physical-current-inventory.json",
+          "wirelessFollowup": {
+            "debugCarrier": "wifi",
+            "state": "paired_connected_before_xctest_launch",
+            "error": "NATIVE_LAUNCHER_EXITED_BEFORE_HELLO",
+            "boundary": "Apple 明确报告已配对并通过无线连接，Agent 步骤完成。XCTest Runner 在首次握手前被拒绝 IDE 通道并退出，未派发用例。随后正式关闭这次准备的全部四项资源。无线发现与连接成功，真实无线执行和 Terra 用例仍待验。",
+            "review": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/physical-android-harmony-admission/iphone-wireless-terra-review.json",
+            "preparationClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/physical-android-harmony-admission/iphone-wireless-terra-prepare-close.json"
+          }
+        },
+        "vivoOriginalInstallFollowup": {
+          "operationId": "app_7f5a33631ef34d9c106c35e346c77842",
+          "reconciliation": "APP_ORIGINAL_RESULT_UNCONFIRMED",
+          "recoveryPlan": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/physical-android-harmony-admission/vivo-current-original-recovery-plan.json",
+          "waitingLabRun": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/physical-android-harmony-admission/vivo-original-lab-run.json",
+          "boundary": "vivo USB 在线。独立读取原安装结果仍无法结算，正式计划仅允许处理原安装事务。原 Lab Run 保留 20 次尝试，剩余设备执行等待，未重发安装或输入。"
+        }
+      }
+    },
     "state": "current_build_simulator_and_physical_acceptance_open",
     "nov25PhysicalContinuation": {
       "installedBuildId": "dc9ab5d59a794df79581f2306a33022b",
@@ -3242,6 +3511,14 @@
     "nov25ReconnectTargetedAcceptance": {
       "installedBuildId": "ebeb174d363743ec831d2e56a1852d68",
       "review": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/vivo-harmony-iphone-reconnect-parent-review.json",
+      "vivoCurrentMixedLab": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/vivo-lab-current-mixed-1795633396798-report.json",
+      "vivoCurrentMixedLabRoutes": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/vivo-lab-current-mixed-1795633396798-routes.json",
+      "currentSessionReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/network-final-readback.json",
+      "latestPhysicalTargetedReview": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ingress-build-physical-targeted-review.json",
+      "installedMCPReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ingress-build-current-mcp-readback.json",
+      "latestPhysicalTargetedFinding": "两台真机使用各自的原生 VPN 会话并行定向执行。vivo 108 启动结算，后续控件因 TARGET_COVERED 在输入前拒绝，超时封存；6 项尝试资源关闭。鸿蒙 96 启动结算，等待观察超时，2/33，8 项尝试资源关闭。两条会话均读回结束，设备无占用及未结算输入，DD 读回恢复原值。iPhone 在最新 Apple 清单缺席，本轮无新真机运行。",
+      "installedMCPFinding": "当前受管 CLI 启动的 MCP 与同一 Engine 的设备读回一致。Codex 已加载插件仍报 IOS_SIMULATOR_CAPTURE_PAYLOAD_INVALID，四端状态一致性尚未验完。",
+      "vivoCurrentMixedFinding": "原安装会话通过正式入口确认终结，并释放旧准备。复用核对过的已安装 APK 接通 vivo。当前混合 Lab 的 HTTPS HTTP/2 与 gRPC、HTTPS Mock 资料和原生画布 3/3、9 项断言通过。会话已结束，夹具路由已关闭。历史分批 66/66 另计。",
       "vivo": "更新前已发现 USB、无活动会话。更新后原调试载体无法确认，原执行准备收尾未获证明，108 未派发。新版只为确实未传应用数据、已关闭的 CONNECT 截断保留来源证据，历史未决仍保留，真机待接回定向复验。",
       "harmony": "新签名 Agent 和 Runner 安装并接通。首页广告卡导致选择器歧义，业务用例现按同帧排除推荐流内候选。定向运行已进入 CMP 编辑器，输入在发键前因复用点击守卫拒绝。会话关闭，DD 原值恢复。后续实测真实按键全部结算，但已聚焦编辑器读回仍为空，未提交搜索。恢复 DD 为 false 且无覆盖。失败方案已从源码撤回，原报告保留。",
       "iphone": "正式接通 Agent 后实跑老搜索 89，4 项断言通过 1 项，原页面观察超时仍未决，网络会话关闭，DD 原值恢复。CMP 96 录制完整性另待验证，Release 构建尚无产物。",
@@ -3332,7 +3609,14 @@
           "kntrCommit": "919cd771c82d",
           "sdk": "srcs/debug/goblinx/tools/proxy/src/commonMain/kotlin/kntr/debug/goblinx/tools/proxy/GripperProxyTools.kt:22 将调试值设置为 Kotlin ProxyOverride.provider。",
           "native": "binary/application/bilibili/harmony/framework/network/src/main/ets/moss/api/MossService.ts:49–50 从 getDebugProxySubject 取代理创建 gRPC 通道；同一 framework 的 debug/DebugOptions.ts:81–90 在可调试环境读取系统默认 HTTP 代理。",
-          "remaining": "App 内代理回执无法证明老搜索已使用该入口。当前两次原生搜索均未捕获 SearchAll，补齐原生客户端与会话代理的接线后，仍需通过实际 Mock 定向验收。"
+          "guestProxyRun": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-guest-proxy-native89-1795632233266/transport-readback.json",
+          "guestProxyRestore": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-guest-proxy-native89-1795632233266/proxy-restored.json",
+          "guestProxyRouteClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-guest-proxy-native89-1795632233266/route-closed.json",
+          "coldLaunchReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-guest-proxy-native89-1795633267002/sealed-report.json",
+          "coldLaunchProxyRestore": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-guest-proxy-native89-1795633267002/proxy-restored.json",
+          "coldLaunchRouteClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-guest-proxy-native89-1795633267002/route-closed.json",
+          "coldLaunchFinding": "准备系统代理后冷启动 B 站。运行进入等待设备阶段并出现 revision conflict，原运行取消封存，零尝试、零测试输入。系统代理已恢复，原会话和路由已关闭。这轮没有验证原生搜索是否经过会话。",
+          "remaining": "使用当前会话自动分配的地址，按原样保存并恢复模拟器 VirtWifi 的系统代理，不依赖 GoblinX 设置代理。定向运行 89 接入 24 条请求，其中 20 条为 HTTP/2，SearchAll 为零，结果仍未决。尝试、会话和代理路由已关闭。还需证明当前业务包的原生搜索实际进入会话，不能借用旧镜像通过记录。"
         }
       },
       "iosSimulator": {
@@ -3362,11 +3646,26 @@
       "native58": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-native58-owned-sdk-1795629613/owner-review.json",
       "native89And96": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-native89-96-owned-sdk-1795629746/owner-review.json",
       "releaseBuildReadback": ".checks/physical-final-20261119/physical-full-20261124/iphone-cmp-capture-release-20261125/fawkes-1446256-install-check.json",
+      "releaseTerminalJob": ".checks/physical-final-20261119/physical-full-20261124/iphone-cmp-capture-release-20261125/fawkes-1446256-terminal-ci-job.json",
+      "releaseTerminalFinding": "GitLab 31941432 因 job_execution_timeout 终止，唯一 GitLab artifact 为日志，没有可安装模拟器包。Fawkes 1446256 的 Release 安装和无调试球验收仍未完成。",
       "temporaryBuildCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-sdk-socket-staging-cleanup.json",
       "cmp96RecordingStart": {
         "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-after-removing-ball-1795630732/cmp-sealed-report.json",
         "transportReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-after-removing-ball-1795630732/checkpoint-transport-readback.json",
-        "basis": "录制在搜索输入派发前失败。Mac 扩展候选清单包含 B 站到本地代理的一条连接。扩展写回响应失败后以 CHECKPOINT_SOURCE_TERMINAL 解除切点。Engine 读回同一连接的完整 117 字节 CONNECT，目标为 app.biliapi.net:443，未收到后续应用字节。原会话已关闭。下一步在捕获边界处理这类请求域可核对的响应写失败，保留无法判定目标或输入完整性的情况。"
+        "signedExtension": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp-prefix-signed-candidate.json",
+        "currentReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-prefix38-1795632614/cmp-sealed-report.json",
+        "currentTransportReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-prefix38-1795632614/checkpoint-http2-slot-readback.json",
+        "followupInstallation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp-h2-slot-install.stdout.json",
+        "followupReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-h2-slot-1795633266/cmp-sealed-report.json",
+        "followupFlowReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-complete-flow-readback.json",
+        "followupStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-h2-slot-1795633266/cmp-session-stop.json",
+        "bridgeDiagnosticInstallation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-ingress-diagnostic-install.stdout.json",
+        "bridgeDiagnosticReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-ingress-1795634524/cmp-sealed-report.json",
+        "bridgeDiagnosticReview": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-ingress-1795634524/terminal-domain-review.json",
+        "bridgeDiagnosticStagingCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-ingress-diagnostic-staging-cleanup.json",
+        "bridgeDiagnosticFinding": "新构建的第一段录制正常开始及结束。第二段开始时完整入站链路表明目标 CONNECT 是 i2.hdslb.com:443，而用例录制只声明 POST 和 SearchAll 路径。原始录制合同无域名条件，Engine 无法凭图片域名剔除该连接；两个已允许的 Mock 域名都必须保留。封存 15/37，五项尝试资源和会话关闭。旧的未确认 ingress_connected 未在这次同样时序复现。",
+        "followupFinding": "安装 b54751113ba74ea9acee2a0d9951885d 后，96 实跑已越过录制启动和 HTTP/2 并发槽记账。分页读回 277 条流量，其中三个 SearchAll 各命中原始、短标题和长标题 Mock，均为 HTTP/2 200、gRPC 0，交付响应与录制响应一致。封存 27/37，停止录制时一条已选中的原连接未建立可见的 ingress_connected，且原始请求字节已发出，仍是未决。原会话已关闭。",
+        "basis": "初次录制在搜索输入派发前以 CHECKPOINT_SOURCE_TERMINAL 失败。同一连接完整发送 117 字节 CONNECT，目标为 app.biliapi.net:443，未收到后续应用字节。Mac 扩展 5000.0.38 已签名安装并启用，允许后续读取确实停在切点、此前请求字节完整发送时，保留响应写错误至 Engine 核对。定向 CMP 96 已越过扩展切点，随后在 Engine 的 HTTP/2 请求记账中拒绝。原连接 32 个请求都经过 END_STREAM，32 个响应随后被重置，观察器却仍把它们占作 32 个并发流。最新源码释放已经关闭的并发槽，响应失败仍保留，未完成请求仍按原规则判定，修复后的业务通过尚待实跑。两轮原报告保留，会话已关闭。"
       },
       "basis": "iOS 模拟器按指定设备和 App 的真实容器、进程身份和 TCP 接收端验证 SDK 归属，再交给 GoblinX bridge。当前已安装 B 站 9.20.0（92000001）实际完成 SDK 握手、只读 DD 查询及关闭。原生搜索 58、89、96 共 3/3，14/14 必需断言，15 个 native 输入正常结算，15 项必需资源及两条网络会话全关闭，两轮 DD 恢复原值。各自录得一次匹配的 HTTP/2 SearchAll Mock、200、gRPC 0 和完整交付。Fawkes 1446256 已读回模拟器架构、GoblinX、Release 抓包和关闭 YukiOnna 的参数，查询时仍无可交付产物；本轮通过归属于现有 App，不计作新 Release 包的安装或调试球验收。",
       "complete": false
@@ -3615,7 +3914,7 @@
       }
     },
     "finalGoalCloseout": {
-      "boundary": "11 月 25 日，鸿蒙模拟器重启后分批覆盖 Lab 66/66，最后补跑的两项通过且资源关闭。iPhone 真机本轮 65/66，唯一未决是旧模型判定超时，VPN 和路由已关闭。切到 B 站时 iPhone 空间不足，业务未开始。vivo 原执行占用和网络会话已释放。补跑中遇到重连，已保留中断项，并继续同一真机尚未开始的 21 条。鸿蒙真机原 aa test 仍待退出。11 月 24 日的 Lab 回归中，Android 和 iOS 模拟器各 66/66。鸿蒙模拟器首轮 30 通过、36 未执行，修复路由恢复后定向 2/2，随后补跑 34/34，按原用例合计 66/66。三台模拟器并行 Mock 各 2/2。vivo 普通 Release 60 通过、6 未决；Release 派生 WebView 验收包补齐 6/6。iPhone 修复后的两条 Mock 共用一条隧道，2/2、12 项断言通过，65 项必需资源关闭，VPN 配置保留。鸿蒙真机 Lab 专项 1 失败、1 未决，真实资料到达后端，未命中 Mock。真机业务方面，vivo 天马 1/1 和老搜索 3/3 通过，老搜索 DD 已按读回恢复。鸿蒙真机天马未命中，三条老搜索已进入原生并提交，全部停在后续页面等待，无 SearchAll 通过证据，所涉会话已关闭。此前三台模拟器的天马 3/3、老搜索 9/9、CMP 15/15 按原构建保留。",
+      "boundary": "11 月 25 日，鸿蒙模拟器重启后分批覆盖 Lab 66/66，最后补跑的两项通过且资源关闭。iPhone 真机本轮 65/66，唯一未决是旧模型判定超时，VPN 和路由已关闭。切到 B 站时 iPhone 空间不足，业务未开始。vivo 原执行占用和网络会话已释放。补跑中遇到重连，已保留中断项，并继续同一真机尚未开始的 21 条。鸿蒙真机原 aa test 仍待退出。11 月 24 日的 Lab 回归中，Android 和 iOS 模拟器各 66/66。鸿蒙模拟器首轮 30 通过、36 未执行，修复路由恢复后定向 2/2，随后补跑 34/34，按原用例合计 66/66。三台模拟器并行 Mock 各 2/2。vivo 普通 Release 60 通过、6 未决；Release 派生 WebView 验收包补齐 6/6。iPhone 修复后的两条 Mock 共用一条隧道，2/2、12 项断言通过，65 项必需资源关闭，VPN 配置保留。鸿蒙真机 Lab 专项 1 失败、1 未决，真实资料到达后端，未命中 Mock。真机业务方面，vivo 天马 1/1 和老搜索 3/3 通过，老搜索 DD 已按读回恢复。鸿蒙真机天马未命中，三条老搜索已进入原生并提交，全部停在后续页面等待，无 SearchAll 通过证据，所涉会话已关闭。此前三台模拟器的天马 3/3、老搜索 9/9、CMP 15/15 按原构建保留。 后续重新确认：鸿蒙真机原 CMP 会话已归还且 DD 已恢复，vivo 两笔原安装资源已经收尾，当前 iOS 模拟器 CMP 147 定向复跑仍未决。各设备下方区分以往封存和当前结果。",
       "installedBuildId": "d944b04f352243acbccb550b6af2c6c3",
       "simulatorCases": "天马 GET app.bilibili.com/x/v2/feed/index；老搜索 58、89、96；CMP 96 布局、96 一行/两行标题、147 价格与券条、58 长按钮、108 长广告标省略。",
       "finishCriteria": "逐台完成模拟器代表业务，记录 DD 原值和本地覆盖，确认实际搜索路由，完成后读回原值。对可用真机分别核实 Lab、真实抓包与 Mock、适用的无线执行。系统安装保护、授权、离线或已有未决操作挡住某项时，记录现场结果并继续其他目标。关闭本轮可结算的活动会话、隧道、路由和端口，保留 Vilox CA、配对、配置与历史未决记录。按设备登记已通过、失败、未决和明确跳过项。通过相关构建、合同和台账检查，完成本地提交。",
@@ -3623,18 +3922,19 @@
         {
           "device": "Android 模拟器",
           "observed": "天马 1/1 实际 Mock 命中；老搜索 3/3、14 项断言；CMP 5/5、162 项断言。所涉网络会话已结束，搜索 DD 已恢复为无本地覆盖，有效值为 true。",
-          "remaining": "本轮代表业务项已验。",
+          "remaining": "当前老搜索 89 启动未能到首页。另一次恢复尝试在 App SDK 打开前失败；现场位于桌面，未派发 DD 修改，仍需精确读回旧覆盖。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/android-native-feed/sealed-report.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/android-native/sealed-report.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/android-cmp/sealed-report.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/android-dd-restore/readback.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/android-dd-restore/readback.json",
+            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-sim-exact-native89-dd-restore-after-engine-update/app-surface-after-closed-sdk.json"
           ]
         },
         {
           "device": "iOS 模拟器",
-          "observed": "天马实际 Mock，HTTP/2 200。原 DD 生效值 true、无本地覆盖，切至 false 后老搜索 58/89/96 实跑 3/3、14 项断言。随后清除单键覆盖，读回 true、无覆盖。CMP 96 两项各 37 个断言通过，108 的 13 项通过。R86 通过同帧视觉定位关闭浮窗，两条定向用例发出实际搜索输入。原 58 记录中两个连接的退出证明在停止录制时丢失，底层回执与字节一致。R87 让两个边界保留现有原始退出回执和已发布请求。定向 58 实跑 25/25、11 次输入均结算，两阶段都有 Mock 交付证据，5 项尝试资源关闭且会话已结束。实际窗口记录了带两份证明的终态域，原两条连接的同一时序当次未重现。 R89 147 实际移除浮窗，第一阶段券条垂直居中断言通过。封存 17/79 通过、62 项未执行，13 次原生输入均结算；第二段结束录制时报 HTTP2_FROZEN_PREFIX_MEMORY_BUDGET，抓包会话正式结束。 R91 到第三段时核对 2,524 个连接域并实测回收 24 页，退出读回随后重填缓存，发布退出证明时再次达内存上限。封存 30/79 通过、49 项未执行，14 次输入均结算，5 项尝试资源及抓包会话都已关闭。 R92 完成第三段录制的开始、停止和退出发布，最多 2,907 个连接域且实测回收 58 页。后续回读两份录制证明时，累计预留约 189 MB 超过证据读取上限，封存 30/79、16 次输入均结算，5 项尝试资源与抓包会话已关闭。 R93 第二段证明从相近规模的 39 MB 降到 16 MB，并完成实际读回。第三段启动时一条 8089 重连的原始字节因共享内存耗尽未发布，报告保留 30/79、49 项未执行，会话已关闭。 R94 越过前三段的抓包、Mock 和证据回读。第四段在 4,686 条连接的重复原始事件读取中触及原 15 秒窗口，封存 43/79、33 次输入结算，已恢复原主题，尝试资源与会话关闭。 R95 到第五段停止时核对 3,492/5,866 个连接后超时，封存 56/79、35 次输入结算，会话结束。R96 逐页批量核对原事件，完成前四段抓包收尾；第四段两份前缀和配套回执的重复读取消耗超过 128 MiB，封存 43/79、35 次输入结算。R95 与 R96 的运行、尝试和会话资源均已关闭。 R98 解码完成即归还临时内存额度，第四段录制启动仍超时，封存 43/79、33 次输入全部结算，抓包会话已结束。R100 首跑停在移除调试浮窗后的首页等待，79 项未执行、5 次输入均结算、会话结束。重新读回首页搜索入口后，单独派发同一条 147。 R100 第二轮越过第五段，69/79 通过，末段创建录制时证据发布触及捕获内存上限，末 10 项未执行。39 次输入均结算，5 项尝试资源、3 项运行资源与网络会话全部关闭，原夜间主题已读回恢复。 R101 原串行复跑实测跨过证据发布内存阻断，最后一段录制开始、停止的底层边界均成功。整条用例在停止调用回传前触及原 900 秒时限，封存 69/79、34 次输入均结算、5 项尝试资源与 3 项运行资源和会话关闭。原始与最后可读回的主题均为夜间，超时后未得到作者正常恢复回执。 R101 并行轮 68/79，白天 p2 视觉未决，末组未完成；会话已关闭。取色断言改按券条实际像素匹配 Graph_bg_thin。R101 取色轮 34/85，三组白天券底色及布局均通过，第三组抓包边界提交超时，夜间组未执行。19 次输入结算，9 项尝试和运行资源关闭，单独读回并恢复原夜间主题。R102 已安装，允许在同一次尝试内对留存截图做布局审查；首轮移除浮窗后首页读取失败，零业务断言，抓包关闭。 R102 按可见首页搜索入口与浮窗消失的同帧事实就绪。147 定向正式通过，85/85，原 79 项语义保留并增加六组实际券条色值断言。每组恰一条 SearchAll、准确 Mock 和实际交付响应，保存的六张结果截图布局均通过。三组白天 #F6F7F8、三组夜间 #1E2022，41 次输入全部结算，8 项资源关闭，抓包会话结束，原夜间主题读回。实际 899.407 秒，原 900 秒时限、retry=0，单轮耗时余量很小。",
-          "remaining": "本轮代表业务已验，天马 1/1、老搜索 3/3、CMP 5/5。147 本次正式通过，性能余量仍小。",
+          "observed": "天马实际 Mock，HTTP/2 200。原 DD 生效值 true、无本地覆盖，切至 false 后老搜索 58/89/96 实跑 3/3、14 项断言。随后清除单键覆盖，读回 true、无覆盖。CMP 96 两项各 37 个断言通过，108 的 13 项通过。R86 通过同帧视觉定位关闭浮窗，两条定向用例发出实际搜索输入。原 58 记录中两个连接的退出证明在停止录制时丢失，底层回执与字节一致。R87 让两个边界保留现有原始退出回执和已发布请求。定向 58 实跑 25/25、11 次输入均结算，两阶段都有 Mock 交付证据，5 项尝试资源关闭且会话已结束。实际窗口记录了带两份证明的终态域，原两条连接的同一时序当次未重现。 R89 147 实际移除浮窗，第一阶段券条垂直居中断言通过。封存 17/79 通过、62 项未执行，13 次原生输入均结算；第二段结束录制时报 HTTP2_FROZEN_PREFIX_MEMORY_BUDGET，抓包会话正式结束。 R91 到第三段时核对 2,524 个连接域并实测回收 24 页，退出读回随后重填缓存，发布退出证明时再次达内存上限。封存 30/79 通过、49 项未执行，14 次输入均结算，5 项尝试资源及抓包会话都已关闭。 R92 完成第三段录制的开始、停止和退出发布，最多 2,907 个连接域且实测回收 58 页。后续回读两份录制证明时，累计预留约 189 MB 超过证据读取上限，封存 30/79、16 次输入均结算，5 项尝试资源与抓包会话已关闭。 R93 第二段证明从相近规模的 39 MB 降到 16 MB，并完成实际读回。第三段启动时一条 8089 重连的原始字节因共享内存耗尽未发布，报告保留 30/79、49 项未执行，会话已关闭。 R94 越过前三段的抓包、Mock 和证据回读。第四段在 4,686 条连接的重复原始事件读取中触及原 15 秒窗口，封存 43/79、33 次输入结算，已恢复原主题，尝试资源与会话关闭。 R95 到第五段停止时核对 3,492/5,866 个连接后超时，封存 56/79、35 次输入结算，会话结束。R96 逐页批量核对原事件，完成前四段抓包收尾；第四段两份前缀和配套回执的重复读取消耗超过 128 MiB，封存 43/79、35 次输入结算。R95 与 R96 的运行、尝试和会话资源均已关闭。 R98 解码完成即归还临时内存额度，第四段录制启动仍超时，封存 43/79、33 次输入全部结算，抓包会话已结束。R100 首跑停在移除调试浮窗后的首页等待，79 项未执行、5 次输入均结算、会话结束。重新读回首页搜索入口后，单独派发同一条 147。 R100 第二轮越过第五段，69/79 通过，末段创建录制时证据发布触及捕获内存上限，末 10 项未执行。39 次输入均结算，5 项尝试资源、3 项运行资源与网络会话全部关闭，原夜间主题已读回恢复。 R101 原串行复跑实测跨过证据发布内存阻断，最后一段录制开始、停止的底层边界均成功。整条用例在停止调用回传前触及原 900 秒时限，封存 69/79、34 次输入均结算、5 项尝试资源与 3 项运行资源和会话关闭。原始与最后可读回的主题均为夜间，超时后未得到作者正常恢复回执。 R101 并行轮 68/79，白天 p2 视觉未决，末组未完成；会话已关闭。取色断言改按券条实际像素匹配 Graph_bg_thin。R101 取色轮 34/85，三组白天券底色及布局均通过，第三组抓包边界提交超时，夜间组未执行。19 次输入结算，9 项尝试和运行资源关闭，单独读回并恢复原夜间主题。R102 已安装，允许在同一次尝试内对留存截图做布局审查；首轮移除浮窗后首页读取失败，零业务断言，抓包关闭。 R102 按可见首页搜索入口与浮窗消失的同帧事实就绪。147 定向正式通过，85/85，原 79 项语义保留并增加六组实际券条色值断言。每组恰一条 SearchAll、准确 Mock 和实际交付响应，保存的六张结果截图布局均通过。三组白天 #F6F7F8、三组夜间 #1E2022，41 次输入全部结算，8 项资源关闭，抓包会话结束，原夜间主题读回。实际 899.407 秒，原 900 秒时限、retry=0，单轮耗时余量很小。 最新签名包 CMP 96 定向封存 37/37；三段目标 Mock 各一条，DD 与会话均归还。完整归档保留一份 complete、两份 incomplete。 当前 6a5859a0c 构建定向复跑 CMP 147 封存未决，70/85 项断言通过。最后一次录制收尾处理完 4,111 个连接域，在前缀证据发布时命中 15 秒期限。7/7 项尝试资源关闭，会话结束，DD 恢复。 新版定向复跑 84/85，12 个录制截点全部完成，六个 SearchAll 窗口各命中一次正确 Mock。最后截点 8.56 秒。唯一失败为深色长价的视觉判读；原截图中价格与券条纵坐标在说明显示及隐藏的对照阶段一致。资源和 DD 已恢复。",
+          "remaining": "定向验证更新后的 147 视觉判读，保留本次原始失败；其余历史通过证据按适用构建复用。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/ios-native-feed/sealed-report.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-cmp-96-cache-repair/sealed-report.json",
@@ -3677,7 +3977,10 @@
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-cmp-147-r102-single-home-read/sealed-report.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-cmp-147-r102-home-ready-frames/sealed-report.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-cmp-147-r102-home-ready-frames/session-stop.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r102-coupon-closeout/ios-147-sealed-readback.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r102-coupon-closeout/ios-147-sealed-readback.json",
+            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/scoped-child-retirement-repair/ios-cmp96-acceptance.json",
+            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-page-budget-1795647459/parent-verified-checkpoint-deadline.json",
+            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-recording-lifecycle-preflight/ios147-network-and-visual-review.json"
           ]
         },
         {
@@ -3815,8 +4118,8 @@
         },
         {
           "device": "iPhone 真机",
-          "observed": "旧 Run 保留未决。已核实旧 VPN 配置恢复、抓包和控制会话退出，修正了关闭操作与恢复操作争用原生查询索引。当前版修正自动路由先于接口读取的顺序。新签名 Lab 已装。两条定向用例、七项断言全部封存通过。真实 HTTPS 资料 Mock 命中，后端资料零请求；HTTP/2 与 gRPC 收到完整响应。20 个输入结算，48 项必需资源及两条夹具路由关闭，VPN 已断开，保留原配置和 Vilox CA，未请求新的系统授权。",
-          "remaining": "有线 Lab、HTTPS Mock、HTTP/2、gRPC 和配置恢复已验。本轮只发现目标 iPhone 的 USB 载体，无线执行跳过。",
+          "observed": "旧 Run 保留未决。已核实旧 VPN 配置恢复、抓包和控制会话退出，修正了关闭操作与恢复操作争用原生查询索引。当前版修正自动路由先于接口读取的顺序。新签名 Lab 已装。两条定向用例、七项断言全部封存通过。真实 HTTPS 资料 Mock 命中，后端资料零请求；HTTP/2 与 gRPC 收到完整响应。20 个输入结算，48 项必需资源及两条夹具路由关闭，VPN 已断开，保留原配置和 Vilox CA，未请求新的系统授权。 本次读回只有 Apple CoreDevice 无线连接可用。正式无线准备已实际启动 XCTest，XCTest 拒绝会话接口，四项准备资源关闭。",
+          "remaining": "保留有线 HTTPS Mock、HTTP/2、gRPC 和恢复证据。无线执行、Terra 定向复验和剩余业务仍待验证。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/iphone-wireless-current.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/iphone-original-control-readback.json",
@@ -3862,13 +4165,14 @@
             ".checks/physical-final-20261119/final-closeout-20261122/r113/iphone-auto-route-rejected-run-settlement.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r113/iphone-verified-profile-h2-acceptance.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r113/current-wireless-availability.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r113/goal-closeout-physical-final-discovery.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r113/goal-closeout-physical-final-discovery.json",
+            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/physical-android-harmony-admission/iphone-wireless-terra-review.json"
           ]
         },
         {
           "device": "Harmony 真机",
-          "observed": "R86 已经接回 USB 执行器。HTTPS 直连对照中 UI 和后端都确认 HTTP/2，旧手机 Lab 包拒绝 HTTPS gRPC，报告 2/3，夹具路由及全部尝试资源已关闭。R85 的 HTTPS 资料 Mock 真实后端收到请求、录制零匹配、Mock 失败，原会话已结束。 R100 读取真机已安装的 Lab 1.1.1，不能据版本号确认新包已生效。原安装事务复核返回 APP_ORIGINAL_RESULT_UNCONFIRMED。 本轮刷新证实 USB 在线、Lab 和 Vilox Mobile 可读。原全局安装状态为 unknown，正式原事务对账仍为 APP_ORIGINAL_RESULT_UNCONFIRMED；精确恢复计划仅允许人类交互选择退役原事务。 正式恢复返回 APP_ORIGINAL_RESULT_UNCONFIRMED。原 AppSource 捕获的安装命令完整输出明确记录系统 9568329，verify signature failed；HDC 退出码仍是 0。恢复源未派发新的安装命令，安装事务仍保留。 新版识别签名拒绝后，专用恢复入口只收原事务，独立读回 terminal_error、closure closed、hold released，设备无围栏。原 unknown 作为历史结果保留。 R109 使用既有真机签名重建并安装当前 Lab，安装 settled_ok。旧执行器已关闭，当前签名 Agent 和 Runner 安装后 USB 控制接通。前一次未派发的会话随后正式结束。run_1d247b8628de0164a0e047e7bd4911cf 的 HTTPS 资料 Mock 通过（1 条用例、4 项断言），录制到一次资料请求，真实后端资料请求为零；33 项尝试资源已关闭，独立读回网络结束、抓包和夹具路由关闭。 当前签名 Lab 与 Agent 已通过 HTTPS 下的 HTTP/2、gRPC：run_ef03aa9bae5320458e91786f71156df0 的设备 UI、后端协议、gRPC 响应三项断言均通过；14 项资源关闭，独立读回网络结束、抓包和夹具路由关闭。最新无线发现只看见此真机的 USB。 再次独立发现只确认真机 USB，同批出现的本地调试目标属于模拟器。",
-          "remaining": "当前 Lab HTTPS Mock、HTTP/2 和 gRPC 已通过。本轮跳过真机无线执行，当前只有 USB 载体。",
+          "observed": "R86 已经接回 USB 执行器。HTTPS 直连对照中 UI 和后端都确认 HTTP/2，旧手机 Lab 包拒绝 HTTPS gRPC，报告 2/3，夹具路由及全部尝试资源已关闭。R85 的 HTTPS 资料 Mock 真实后端收到请求、录制零匹配、Mock 失败，原会话已结束。 R100 读取真机已安装的 Lab 1.1.1，不能据版本号确认新包已生效。原安装事务复核返回 APP_ORIGINAL_RESULT_UNCONFIRMED。 本轮刷新证实 USB 在线、Lab 和 Vilox Mobile 可读。原全局安装状态为 unknown，正式原事务对账仍为 APP_ORIGINAL_RESULT_UNCONFIRMED；精确恢复计划仅允许人类交互选择退役原事务。 正式恢复返回 APP_ORIGINAL_RESULT_UNCONFIRMED。原 AppSource 捕获的安装命令完整输出明确记录系统 9568329，verify signature failed；HDC 退出码仍是 0。恢复源未派发新的安装命令，安装事务仍保留。 新版识别签名拒绝后，专用恢复入口只收原事务，独立读回 terminal_error、closure closed、hold released，设备无围栏。原 unknown 作为历史结果保留。 R109 使用既有真机签名重建并安装当前 Lab，安装 settled_ok。旧执行器已关闭，当前签名 Agent 和 Runner 安装后 USB 控制接通。前一次未派发的会话随后正式结束。run_1d247b8628de0164a0e047e7bd4911cf 的 HTTPS 资料 Mock 通过（1 条用例、4 项断言），录制到一次资料请求，真实后端资料请求为零；33 项尝试资源已关闭，独立读回网络结束、抓包和夹具路由关闭。 当前签名 Lab 与 Agent 已通过 HTTPS 下的 HTTP/2、gRPC：run_ef03aa9bae5320458e91786f71156df0 的设备 UI、后端协议、gRPC 响应三项断言均通过；14 项资源关闭，独立读回网络结束、抓包和夹具路由关闭。最新无线发现只看见此真机的 USB。 再次独立发现只确认真机 USB，同批出现的本地调试目标属于模拟器。 当前 CMP 96 封存未通过，4 项通过、1 项失败、28 项未执行。原生输入返回已应用，同一输入后的完整 B 站界面确认搜索框为空，因此未提交搜索。原抓包与会话已关闭，占用已释放，DD 读回为 false、无覆盖。当前 Lab HTTPS VPN 证据显示请求直达夹具后端，未命中 Mock。 同版本 Lab 同机输入对照 1/1、5/5，长文本、追加和清空均通过，11/11 项尝试资源关闭，网络会话和路由已停。",
+          "remaining": "待解决当前 Lab VPN 选路和 CMP 搜索输入，补齐自动抓包、无线和业务通过证据。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/harmony-physical-current-prepare.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/harmony-profile-sealed-report.json",
@@ -3903,13 +4207,16 @@
             ".checks/physical-final-20261119/final-closeout-20261122/r110/harmony-physical-tls-h2-grpc-final-readback.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r110/harmony-wireless.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r113/harmony-wireless-closeout-followup.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r113/goal-closeout-physical-final-discovery.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r113/goal-closeout-physical-final-discovery.json",
+            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-phone-cmp96-current-dd-restore-settled-app/cmp-restore-dd-after.json",
+            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-phone-cmp96-current-1795647583/parent-editor-value-readback.json",
+            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-recording-lifecycle-preflight/harmony-lab-input-sealed-report.json"
           ]
         },
         {
           "device": "vivo 真机",
-          "observed": "新版 Lab 和当前 Vilox CA 已装。Lab 专用客户端按已准备的夹具路由连接，避免继承手机的 HTTP 代理。HTTPS 资料 Mock 封存 4/4，HTTP/2 和 gRPC 封存 3/3。Mock 命中，真实后端资料请求为零；两次网络会话和夹具路由均读回关闭。",
-          "remaining": "有线 Lab、HTTPS Mock、HTTP/2 和 gRPC 已验。最新现场确认 USB 在线，无当前网络测试会话、设备未围栏，已关闭执行准备，无线发现无 Android 候选，本轮无线执行跳过。",
+          "observed": "新版 Lab 和当前 Vilox CA 已装。Lab 专用客户端按已准备的夹具路由连接，避免继承手机的 HTTP 代理。HTTPS 资料 Mock 封存 4/4，HTTP/2 和 gRPC 封存 3/3。Mock 命中，真实后端资料请求为零；两次网络会话和夹具路由均读回关闭。 当前 USB 在线。原 Agent 安装事务正式释放，结果保留未知，新准备停在安装提交未确认。新准备 6/6 项资源正式关闭，原 Lab 仍有 20 次尝试、46 条未派发。 最新签名包装机准备也未通过，清理后原安装事务终态为 -115，全部准备资源关闭。",
+          "remaining": "需成功安装并确认 Agent 接入后继续原机 Lab；保留既有跨构建 Lab、HTTPS Mock、HTTP/2 和 gRPC 证据。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r85-device-acceptance/devices-current.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r81-device-observation/vivo-original-request-status.json",
@@ -3944,7 +4251,9 @@
             ".checks/physical-final-20261119/final-closeout-20261122/r113/vivo-direct-fixture-release-http2-grpc-acceptance.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r113/vivo-current-work-availability.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r113/goal-closeout-physical-wireless-readback.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r113/goal-closeout-physical-final-discovery.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r113/goal-closeout-physical-final-discovery.json",
+            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/physical-android-harmony-admission/vivo-after-exact-install-retirement-prepare-close.result.json",
+            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-recording-lifecycle-preflight/vivo-prepare-close.result.json"
           ]
         }
       ],
@@ -4306,31 +4615,31 @@
     "wholeProductClaimBoundary": "当前产品完成门禁是六目标（三模拟器、vivo、Harmony 真机、iPhone）在最终提交构建的同一候选上完成当前 Lab/Mock、统一 Vilox CA 与 TLS、无线自动发现/配对、持久 VPN 配置、Studio/CLI/MCP/AI Agent UX、失败详情和报告查看。已安装 c84a1a6ebba140e881ba95e1202e988b 与当前 dirty 工作树分列；最新安装本身不等于当前源码已通过。",
     "latestInstalledCandidate": {
       "version": "1.1.1",
-      "buildId": "f02af731bc714d5e84401f83e7dcadab",
-      "sourceTreeSha256": "0f77235bcd525294aa349948683a951bbfc091ae712dfa8ff116196a677255d8",
-      "runtimeId": "runtime_3dd500a9ca89116b95a0998b3404515e",
+      "buildId": "e09fd127f7994c08b3fee5aeb07a9602",
+      "sourceTreeSha256": "48f3939a02e09ec5247048e29246b33c42dbcaa2c49c211b7afcdcb164be8312",
+      "runtimeId": "runtime_fdd25cf0d640a1da14ae0bb20a559f47",
       "storeId": "store_b530fa308d94b2ea08d714c137c29ffd",
       "stateRoot": "/Users/aeatho/Library/Application Support/dev.vilox.studio",
       "socket": "/tmp/dev.vilox.runtime-503/60b058016dcaffec.sock",
       "operatorSocket": "/tmp/dev.vilox.runtime-503/60b058016dcaffec.sock.operator",
-      "pid": 6451,
-      "startedAt": "2026-11-24T18:05:48.079251Z",
+      "pid": 64115,
+      "startedAt": "2026-11-25T21:53:42.405126Z",
       "protocolVersion": "2.0.0",
-      "schemaHash": "5aeec3f4676900711b57cd1e679a1f4fc4ef603c385d1258623b38dd4e32ffbd",
-      "payloadId": "install_85a8580c5b8d061b02d652b7a588ef86",
+      "schemaHash": "32526172217b1749969b5ba8bcdc82106bbd8c7092c1c16bb6806414271c2a8b",
+      "payloadId": "install_76fef3dd69cd0f92b16c80be27f0128d",
       "phase": "ready",
       "webURL": "http://127.0.0.1:54243",
-      "buildReceipt": ".checks/physical-final-20261119/physical-full-20261124/udp-proof-candidate.install.json",
-      "runtimeReceipt": ".checks/physical-final-20261119/physical-full-20261124/udp-proof-candidate.start.json",
-      "productInstallReceipt": ".checks/physical-final-20261119/physical-full-20261124/udp-proof-candidate.install.json",
+      "buildReceipt": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/scoped-child-retirement-repair/build-receipt.json",
+      "runtimeReceipt": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/scoped-child-retirement-repair/start.stdout",
+      "productInstallReceipt": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/scoped-child-retirement-repair/install.stdout",
       "studio": {
         "app": "/Applications/Vilox Studio.app",
         "open": true,
-        "pid": 75000,
+        "pid": 30438,
         "startedByInstaller": false,
-        "studioReceipt": ".checks/physical-final-20261119/physical-full-20261124/udp-proof-candidate.runtime-review.json"
+        "studioReceipt": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/scoped-child-retirement-repair/studio-runtime-readback.json"
       },
-      "boundary": "11 月 24 日签名 Engine 和 CLI 已安装并正式启动，Studio 继续使用已启用的 5000.0.37 捕获扩展。签名构建、活动载荷和设备报告各有独立凭据。最新 UDP 证明修复定向实测结果见本轮验收记录。"
+      "boundary": "11 月 25 日签名 Engine 与 CLI 已正式安装启动。Studio 保持打开，Mac 捕获扩展实际启用 5000.0.40。该候选的 iOS 模拟器 CMP 96 定向报告 37/37，整体六端验收仍在进行。"
     },
     "runtimeFactsReadFromSavedReceiptsOnly": true,
     "workflowAcceptance": {
@@ -18262,6 +18571,31 @@
         "retestRequired": true
       },
       "boundary": "Replacement CA is current on the Engine. Trust installation must be checked separately on each target; other devices and final product acceptance remain incomplete. The stale iOS preparation material check is source-only until a later build is installed."
+    },
+    "nov25ActiveCloseoutReadback": {
+      "installedBuildId": "6a5859a0c8264ebea988d07be556e06f",
+      "state": "current_acceptance_incomplete",
+      "ios147SealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-page-budget-1795647459/cmp-sealed-report.json",
+      "ios147Deadline": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-page-budget-1795647459/parent-verified-checkpoint-deadline.json",
+      "harmonyRunFinalization": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-phone-cmp96-current-1795647583/finalize-after-source-retired.readback.json",
+      "harmonyOriginalDDRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-phone-cmp96-current-dd-restore-settled-app/cmp-restore-dd-after.json",
+      "vivoOriginalInstallRetired": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/physical-android-harmony-admission/vivo-original-install-retirement-readback.json",
+      "vivoNewPreparationClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/physical-android-harmony-admission/vivo-after-exact-install-retirement-prepare-close.result.json",
+      "androidNegativeTLS": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-recording-page-budget/connect-drain-negative-tls-proof.json",
+      "iphoneWireless": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/physical-android-harmony-admission/iphone-wireless-terra-review.json",
+      "harmonyEditorValueAfterInput": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-phone-cmp96-current-1795647583/parent-editor-value-readback.json"
+    },
+    "nov25RecordingLifecyclePreflight": {
+      "installedBuildId": "0ba0bf3e722f4fe399f0a4b85ba19856",
+      "state": "current_acceptance_incomplete",
+      "networkReview": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-recording-lifecycle-preflight/ios147-network-and-visual-review.json",
+      "ios147SealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-lifecycle-preflight/cmp-sealed-report.json",
+      "harmonyInputReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-recording-lifecycle-preflight/harmony-lab-input-sealed-report.json",
+      "harmonyInputCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-recording-lifecycle-preflight/harmony-lab-input-routes.json",
+      "vivoPreparationClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-recording-lifecycle-preflight/vivo-prepare-close.result.json",
+      "managedMCP": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-recording-lifecycle-preflight/installed-cli-mcp-readback.json",
+      "stagingCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-recording-lifecycle-preflight/staging-cleanup.json",
+      "androidAppSurface": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-sim-exact-native89-dd-restore-after-engine-update/app-surface-after-closed-sdk.json"
     }
   },
   "updatedAt": "2026-11-21T16:38:05Z"

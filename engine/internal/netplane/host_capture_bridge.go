@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -85,6 +87,12 @@ func (n *Netplane) serveHostCaptureBridge(b *hostCaptureBridge, conn net.Conn) {
 	if request.Method != http.MethodConnect || subtle.ConstantTimeCompare([]byte(request.Header.Get("Vilox-Capture-Token")), []byte(b.token)) != 1 || request.Header.Get("Vilox-Capture-Id") != b.captureID {
 		return
 	}
+	connectionID := request.Header.Get(transparentConnectionHeader)
+	reportFailure := func(stage string, err error) {
+		if len(connectionID) == 32 && strings.Trim(connectionID, "0123456789abcdef") == "" {
+			slog.Warn("Mac capture ingress did not reach relay", "captureId", b.captureID, "connectionId", connectionID, "stage", stage, "error", err)
+		}
+	}
 	n.mu.Lock()
 	generation, upstream := b.generation, b.upstream
 	if generation == "" && b.addServing != nil {
@@ -93,9 +101,14 @@ func (n *Netplane) serveHostCaptureBridge(b *hostCaptureBridge, conn net.Conn) {
 	l := n.listeners[b.sessionID]
 	manual := listenerLive(l) && l.session.Owner.Kind == "manual"
 	source := captureIngressSource{Owner: contracts.NativeNetworkCaptureOwner{NetworkSessionID: b.sessionID, DeviceID: b.deviceID, CaptureID: b.captureID, Generation: generation}, PlanHash: b.captureID, Manual: manual}
-	admitted := generation != "" && generation == request.Header.Get("Vilox-Capture-Generation") && n.hostCaptureRequestAdmissionLocked(l, source) == nil
+	if generation != "" && generation == request.Header.Get("Vilox-Capture-Generation") {
+		err = n.hostCaptureRequestAdmissionLocked(l, source)
+	} else {
+		err = errors.New("HOST_CAPTURE_SOURCE_GENERATION_CHANGED")
+	}
 	n.mu.Unlock()
-	if !admitted {
+	if err != nil {
+		reportFailure("source_admission", err)
 		return
 	}
 	request.Header.Del("Vilox-Capture-Token")
@@ -103,17 +116,20 @@ func (n *Netplane) serveHostCaptureBridge(b *hostCaptureBridge, conn net.Conn) {
 	request.Header.Del("Vilox-Capture-Generation")
 	engine, err := n.captureProxyDial(context.Background(), source, generation, upstream)
 	if err != nil {
+		reportFailure("engine_ingress", err)
 		return
 	}
 	defer n.closeHostCaptureSocket(b, engine)
 	n.mu.Lock()
 	if b.closing {
 		n.mu.Unlock()
+		reportFailure("bridge_closing", nil)
 		return
 	}
 	b.connections[conn] = engine
 	n.mu.Unlock()
 	if err = request.Write(engine); err != nil {
+		reportFailure("connect_forward", err)
 		return
 	}
 	_ = conn.SetReadDeadline(time.Time{})
@@ -121,10 +137,12 @@ func (n *Netplane) serveHostCaptureBridge(b *hostCaptureBridge, conn net.Conn) {
 	buffered := reader.Buffered()
 	prefix := make([]byte, buffered)
 	if _, err = io.ReadFull(reader, prefix); err != nil {
+		reportFailure("prefix_read", err)
 		return
 	}
 	if len(prefix) > 0 {
 		if _, err = engine.Write(prefix); err != nil {
+			reportFailure("prefix_forward", err)
 			return
 		}
 	}

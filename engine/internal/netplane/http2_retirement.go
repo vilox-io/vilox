@@ -49,7 +49,10 @@ type http2RetirementStream struct {
 	peerReset, localReset   *http2RequestReset
 }
 
-const http2UnfinishedRequestReset = "stream_reset_request_unconfirmed"
+const (
+	http2UnfinishedRequestReset = "stream_reset_request_unconfirmed"
+	http2ResponseReset          = "stream_reset_after_request_end"
+)
 
 // A reset ends a stream, not its request body. The client offset identifies
 // the original RST_STREAM frame; a server reset is observed on the writer.
@@ -272,7 +275,13 @@ func (h *http2Retirement) frame(f *http2RetirementFrames, incoming bool) {
 			return
 		}
 		if stream.requestEnd {
-			h.frameError(false, "stream_reset_after_request_end")
+			h.frameError(false, http2ResponseReset)
+			// RST_STREAM closes the server's stream and releases its slot.
+			// Keep the failed response in the error inventory while retaining
+			// the completed request in the cumulative counters and parser proof.
+			if id != 1 || h.upgrade == nil {
+				delete(h.streams, id)
+			}
 			return
 		}
 		// Preserve the transport failure. Only recording's matcher may

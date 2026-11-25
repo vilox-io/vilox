@@ -1698,6 +1698,9 @@ private final class TCPRelay {
                 self.event(["event": "ingress_connected", "protocol": proto, "initialPrefixBytes": self.initialPrefixBytes,
                     "initialPrefixSha256": self.initialPrefixSHA256])
                 self.ingressReady = true
+                // Another source can keep the roster settling. Publish this
+                // relay's association before a response can reach its flow.
+                if let frontier = self.checkpointFrontier { self.updateCheckpoint(frontier) }
                 self.checkpointChanged()
                 let remaining = self.firstData
                 self.firstData = Data(); self.response = Data()
@@ -1775,11 +1778,10 @@ private final class TCPRelay {
     }
     private func closeAfterTransportFailure(_ error: Error, origin: CloseFailureOrigin) {
         guard !finished else { return }
-        if origin == .appResponseWrite, holdsPostMarkerReadAtSealedPrefix {
-            // The write failure belongs to the response side. The already
-            // sealed request prefix is fully sent, and the only later input
-            // is still behind its gate. Keep the carrier until release so
-            // the host can prove its own parser and wire prefix.
+        if origin == .appResponseWrite, holdsPostMarkerReadAtSealedPrefix || holdsSentPrefixWithReadPaused {
+            // Keep the original failure until the host checks the frozen
+            // request bytes and parser. No further app input can enter while
+            // this read is paused or held by the checkpoint.
             checkpointResponseWriteFailure = error
             return
         }
@@ -1792,6 +1794,18 @@ private final class TCPRelay {
         }
         closeFailureOrigin = origin
         close(error)
+    }
+    private var holdsSentPrefixWithReadPaused: Bool {
+        guard let gate = checkpointGate, gate.releaseState == "held",
+              gate.state == "settling" || gate.state == "producer_ready",
+              let frontier = checkpointFrontier, frontier.hostAssociation == "connected", frontier.inputPrefixState == "carrier",
+              pausedReadFirst == false, heldRead == nil, frontier.pendingReadID.isEmpty,
+              connection != nil, ingressReady, firstData.isEmpty, flowContinuations.isEmpty,
+              drainReason == nil, requestStreamTerminal == "unfinished", !hasPendingClientSend,
+              readBytes == clientSendCompletedBytes, readBytes > 0, UInt64(readBytes) == frontier.observedOffset,
+              frontier.sendCompletedOffset == frontier.observedOffset else { return false }
+        return frontier.sendCompletedSHA256 == frontier.observedSHA256 &&
+            observedSHA256() == frontier.observedSHA256 && sentSHA256() == frontier.observedSHA256
     }
     private var holdsPostMarkerReadAtSealedPrefix: Bool {
         guard let gate = checkpointGate, gate.releaseState == "held", gate.state == "producer_ready",

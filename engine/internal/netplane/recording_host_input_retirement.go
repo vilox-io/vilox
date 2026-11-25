@@ -216,7 +216,7 @@ func (n *Netplane) recordingHostInputRetirement(ctx context.Context, workspace s
 			saved.Authority == joined.Authority && saved.Status == joined.Status && reflect.DeepEqual(saved.Handoff, joined.Handoff) &&
 			saved.Input.Input == (inputCheckpointPrefix{Bytes: joined.Input.ReadBytes, SHA256: joined.Input.ReadSHA256}) &&
 			saved.Input.Combined == (inputCheckpointPrefix{Bytes: joined.Input.CombinedBytes, SHA256: joined.Input.CombinedSHA256}) &&
-			joined.Child != nil && recordingRetiredProtocolMatches(saved.Cut, saved.Live, joined.Child) {
+			saved.Live != nil && joined.Child != nil && recordingRetiredProtocolMatches(saved.Cut, *saved.Live, joined.Child) {
 			return retired.RetiredHost.HostReceipt, nil
 		}
 	}

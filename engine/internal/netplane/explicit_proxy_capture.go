@@ -154,14 +154,17 @@ func (n *Netplane) explicitProxyGuardsLocked(ctx context.Context, s Session) ([]
 		return nil, errors.New("EXPLICIT_PROXY_ROUTE_CLOSURE_CHANGED")
 	}
 	var d contracts.Device
-	dr, err := n.DB.Get(ctx, "device", s.DeviceID, &d)
-	if err != nil {
+	if _, err := n.DB.Get(ctx, "device", s.DeviceID, &d); err != nil {
 		return nil, err
 	}
 	if d.Fenced || d.Presence.Status != "present" || d.PlatformIdentityRef != s.Capture.Scope.DeviceIdentity || d.BootIdentity != s.Capture.Scope.BootIdentity || d.ConnectionGeneration != boundConnectionGeneration(s) {
 		return nil, errors.New("NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED")
 	}
-	return []store.Doc{{Kind: "proxy_route", ID: route.RouteID, Workspace: s.WorkspaceID, Expected: &rr, ReadOnly: true}, {Kind: "closure", ID: route.ResourceID, Workspace: s.WorkspaceID, Expected: &cr, ReadOnly: true}, {Kind: "device", ID: s.DeviceID, Expected: &dr, ReadOnly: true}}, nil
+	return []store.Doc{
+		{Kind: "proxy_route", ID: route.RouteID, Workspace: s.WorkspaceID, Expected: &rr, ReadOnly: true},
+		{Kind: "closure", ID: route.ResourceID, Workspace: s.WorkspaceID, Expected: &cr, ReadOnly: true},
+		store.DeviceObservationGuard(d),
+	}, nil
 }
 
 func (n *Netplane) explicitProxyBindingLocked(l *listener, b *runtimeBinding) bool {
@@ -190,7 +193,7 @@ func (n *Netplane) explicitProxySocketLocked(l *listener, b *runtimeBinding, lis
 	// binding and request source; the socket has no attempt-owned endpoint.
 	return &contracts.ExplicitProxyFlowSource{
 		ConnectionID: store.ID("proxy_connection"), ScopeHash: l.session.Capture.ScopeHash,
-		RouteID: l.session.RouteID,
+		RouteID:      l.session.RouteID,
 		LocalAddress: c.LocalAddr().String(), RemoteAddress: c.RemoteAddr().String(), SourceStrength: "route-only",
 	}, nil
 }

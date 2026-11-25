@@ -140,7 +140,7 @@ type recordingProtocolView struct {
 func recordingProtocolInput(domain recordingHostInputDomain) *recordingProtocolView {
 	live := domain.Live
 	if domain.Connect != nil {
-		live = &domain.Connect.Live
+		live = domain.Connect.Live
 	}
 	if live != nil {
 		v := &recordingProtocolView{DomainID: live.DomainID, Secure: live.TLS != nil}
@@ -252,7 +252,7 @@ func (n *Netplane) verifyRecordingResetExclusions(ctx context.Context, workspace
 		}
 		if plan == nil {
 			var err error
-			plan, err = compileRulePlan(ctx, n.ruleMemory, workspace, []Rule{requestMatchRule(recording.Match)})
+			plan, err = compileRequestPlan(ctx, n.ruleMemory, workspace, recording.Match)
 			if err != nil {
 				return err
 			}
@@ -348,7 +348,7 @@ func (n *Netplane) recordingSourceRequestCoverage(ctx context.Context, workspace
 		// A nil matcher is the existing unfiltered request domain. Use the
 		// same match-all plan as the ordinary publication coverage reader.
 		if plan == nil {
-			plan, err = compileRulePlan(ctx, n.ruleMemory, workspace, []Rule{requestMatchRule(contracts.NetworkRequestMatch{})})
+			plan, err = compileRequestPlan(ctx, n.ruleMemory, workspace, contracts.NetworkRequestMatch{})
 			if err != nil {
 				return
 			}
@@ -846,7 +846,7 @@ func verifyRecordingConnectDomain(workspace string, binding contracts.Binding, p
 		return false, recordingPrefixError("CONNECT original read partition")
 	}
 	h, i := p.Handoff, p.Input
-	if !h.OwnerTransferred || h.Error != "" || h.HeaderBytes <= 0 || h.ReadAheadBytes < 0 || h.ParentReadBytes != h.HeaderBytes+h.ReadAheadBytes || h.ParsedRequests <= 0 || !validLowerSHA256(h.HeaderSHA256) || !validLowerSHA256(h.ReadAheadSHA256) || !validLowerSHA256(h.ParsedSHA256) || h.ParsedSHA256 != h.AcknowledgedSHA256 || i.Contract != "go_connect_live_input_prefix_v2" || i.CheckpointID != producer.CheckpointID || i.ParentTunnelID != p.ParentTunnelID || i.TunnelID != p.TunnelID || i.Input.Bytes < 0 || !validLowerSHA256(i.Input.SHA256) || i.Input.Bytes < h.ReadAheadBytes || i.Combined.Bytes < h.HeaderBytes || i.Combined.Bytes-h.HeaderBytes != i.Input.Bytes || i.Combined != d.HostWire || p.Cut != (inputCheckpointCut{CheckpointID: d.CheckpointID, SourceID: p.TunnelID, Observed: i.Input, Sent: i.Input, HostWire: i.Input}) || p.Live.TerminalInput {
+	if !h.OwnerTransferred || h.Error != "" || h.HeaderBytes <= 0 || h.ReadAheadBytes < 0 || h.ParentReadBytes != h.HeaderBytes+h.ReadAheadBytes || h.ParsedRequests <= 0 || !validLowerSHA256(h.HeaderSHA256) || !validLowerSHA256(h.ReadAheadSHA256) || !validLowerSHA256(h.ParsedSHA256) || h.ParsedSHA256 != h.AcknowledgedSHA256 || i.Contract != "go_connect_live_input_prefix_v2" || i.CheckpointID != producer.CheckpointID || i.ParentTunnelID != p.ParentTunnelID || i.TunnelID != p.TunnelID || i.Input.Bytes < 0 || !validLowerSHA256(i.Input.SHA256) || i.Input.Bytes < h.ReadAheadBytes || i.Combined.Bytes < h.HeaderBytes || i.Combined.Bytes-h.HeaderBytes != i.Input.Bytes || i.Combined != d.HostWire || p.Cut != (inputCheckpointCut{CheckpointID: d.CheckpointID, SourceID: p.TunnelID, Observed: i.Input, Sent: i.Input, HostWire: i.Input}) {
 		return false, recordingPrefixError("CONNECT header/child prefix")
 	}
 	count := len(p.HeaderAdmissions)
@@ -857,7 +857,24 @@ func verifyRecordingConnectDomain(workspace string, binding contracts.Binding, p
 	if err != nil || !valid {
 		return valid, err
 	}
-	return verifyRecordingLiveInput(p.Cut, p.Live, domain.Publications[count:], p.ParentTunnelID, domain.Native.ConnectionID, producer.CaptureID)
+	childPublications := domain.Publications[count:]
+	if p.EmptyChildWire {
+		return p.Live == nil && len(childPublications) == 0 && connectCutContainsOnlyHeader(h, i, p.ReadPartition), nil
+	}
+	if p.Live == nil || p.Live.TerminalInput {
+		return false, recordingPrefixError("CONNECT child parser checkpoint")
+	}
+	return verifyRecordingLiveInput(p.Cut, *p.Live, childPublications, p.ParentTunnelID, domain.Native.ConnectionID, producer.CaptureID)
+}
+
+func recordingDomainHasEmptyApplicationInput(domain recordingHostInputDomain, domainID string) bool {
+	if domain.Live != nil {
+		return domain.Live.DomainID == domainID && domain.Live.EmptyApplicationPrefix
+	}
+	if p := domain.Connect; p != nil && p.TunnelID == domainID {
+		return p.EmptyChildWire || p.Live != nil && p.Live.DomainID == domainID && p.Live.EmptyApplicationPrefix
+	}
+	return false
 }
 
 func recordingTLSApplicationPrefix(a *tlsApplicationPrefixAck, cut inputCheckpointCut) bool {
@@ -1773,8 +1790,7 @@ func (n *Netplane) recordingFlowMembership(ctx context.Context, workspace string
 			if domain.Native.ConnectionID != source.NativeConnectionID || domain.Cut.SourceID != source.TunnelID {
 				continue
 			}
-			if domain.Live != nil && domain.Live.DomainID == admission.DomainID && domain.Live.EmptyApplicationPrefix ||
-				domain.Connect != nil && domain.Connect.Live.DomainID == admission.DomainID && domain.Connect.Live.EmptyApplicationPrefix {
+			if recordingDomainHasEmptyApplicationInput(domain, admission.DomainID) {
 				outside = true
 			}
 		}
@@ -1808,7 +1824,7 @@ func (n *Netplane) recordingFlowMembership(ctx context.Context, workspace string
 			start := recordingProtocolInput(old)
 			if start != nil && start.HTTP2 && start.DomainID == stop.DomainID {
 				startBytes = start.Client.Bytes
-			} else if old.Live != nil && old.Live.EmptyApplicationPrefix || old.Connect != nil && old.Connect.Live.EmptyApplicationPrefix {
+			} else if recordingDomainHasEmptyApplicationInput(old, stop.DomainID) {
 				startBytes = 0
 			} else {
 				return false, false, nil
@@ -1995,7 +2011,13 @@ func verifyRecordingConnectReadPartition(p *recordingConnectInputPrefix, domain 
 		return false
 	}
 	childErrors := []string{}
-	if p.Live.TLS != nil {
+	if p.EmptyChildWire {
+		if p.Live != nil || q.ChildCount != 0 || len(q.Child) != 0 || q.ChildTLS != nil {
+			return false
+		}
+	} else if p.Live == nil {
+		return false
+	} else if p.Live.TLS != nil {
 		if len(q.Child) != 0 || !reflect.DeepEqual(q.ChildTLS, p.Live.TLS.HTTP1Interrupts) {
 			return false
 		}

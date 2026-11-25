@@ -7,20 +7,26 @@ import (
 	"dev.vilox/engine/internal/contracts"
 )
 
-// DeviceBindingGuard fails the transaction when the device document changed
-// after the caller read and validated `observed`, except for observation
-// timestamps. Background liveness monitors rewrite Presence, Control and
-// Readiness.CheckedAt every few seconds; none of those timestamps identifies
-// the carrier, owner or session the caller validated. The corresponding
-// status, basis and evidence fields remain part of the guard.
+// DeviceBindingGuard protects the execution binding independently of
+// presence and control observations.
 func DeviceBindingGuard(observed contracts.Device) Doc {
-	want := bindingFacts(observed)
+	return deviceGuard(observed, bindingFacts)
+}
+
+// DeviceObservationGuard also protects presence and control, while allowing
+// a newer observation of the same facts.
+func DeviceObservationGuard(observed contracts.Device) Doc {
+	return deviceGuard(observed, deviceFacts)
+}
+
+func deviceGuard(observed contracts.Device, facts func(contracts.Device) []byte) Doc {
+	want := facts(observed)
 	return Doc{Kind: "device", ID: observed.DeviceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
 		var current contracts.Device
 		if err := contracts.DecodeJSON(raw, &current); err != nil {
 			return err
 		}
-		if !bytes.Equal(want, bindingFacts(current)) {
+		if !bytes.Equal(want, facts(current)) {
 			return ErrConflict
 		}
 		return nil
@@ -29,6 +35,11 @@ func DeviceBindingGuard(observed contracts.Device) Doc {
 
 func bindingFacts(d contracts.Device) []byte {
 	d.Presence, d.Control = contracts.DevicePresence{}, contracts.DeviceControl{}
+	return deviceFacts(d)
+}
+
+func deviceFacts(d contracts.Device) []byte {
+	d.Presence.CheckedAt, d.Control.CheckedAt = "", ""
 	if d.Readiness != nil {
 		readiness := make(map[string]contracts.Readiness, len(d.Readiness))
 		for name, value := range d.Readiness {

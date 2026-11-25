@@ -18,15 +18,18 @@ func maintain(ctx context.Context, db *store.Store, a *authority.Authority, ev *
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	ticks := 0
+	var requestCursor int64
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
 			a.SweepManual(ctx, now)
+			if next, err := db.CompactRequests(ctx, now, requestCursor); err == nil {
+				requestCursor = next
+			}
 			ticks++
 			if ticks%6 == 0 {
-				_ = db.CompactRequests(ctx, now)
 				workspaces, err := db.List(ctx, "workspace", "")
 				if err == nil {
 					for _, raw := range workspaces {

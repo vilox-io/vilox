@@ -15,7 +15,7 @@ import (
 // narrows that recording; live traffic and native status cannot extend it.
 func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindingID, recordingID string, match contracts.NetworkRequestMatch) (contracts.NetworkRequestResult, error) {
 	result := contracts.NetworkRequestResult{BindingID: bindingID, Requests: []contracts.NetworkCapturedRequest{}}
-	plan, err := compileRulePlan(ctx, n.ruleMemory, workspace, []Rule{requestMatchRule(match)})
+	plan, err := compileRequestPlan(ctx, n.ruleMemory, workspace, match)
 	if err != nil {
 		return result, err
 	}
@@ -96,7 +96,7 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 		// The recording archive owns complete exchanges. Request counting owns
 		// this same fixed first-publication window, including original request
 		// bytes whose response may have failed or remained incomplete.
-		original, err := compileRulePlan(read, n.ruleMemory, workspace, []Rule{requestMatchRule(recording.Match)})
+		original, err := compileRequestPlan(read, n.ruleMemory, workspace, recording.Match)
 		if err != nil {
 			return nil, err
 		}

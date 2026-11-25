@@ -269,6 +269,7 @@ func (n *Netplane) hostRecordingSourceInventory(ctx context.Context, s Session, 
 // cursor tail or just the active roster. Post-seal terminal/release proofs are
 // checked separately for the exact sources that use them.
 func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptureReadOwner, cut hostCaptureCheckpointReceipt, history *recordingNativeHistoryBudget) (map[string]recordingNativeConnection, map[string]*hostRecordingPreCarrierTerminal, map[string]*hostRecordingReservationTerminal, error) {
+	pages, _ := ctx.Value(hostCaptureReceiptPagesKey{}).(*hostCaptureReceiptPages)
 	preCarrier := hostRecordingPreCarrierHistory{}
 	reservationHistory := hostRecordingReservationHistory{}
 	reservationTerminals := map[string]*hostRecordingReservationTerminal{}
@@ -293,7 +294,12 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 		if item.Hash != page.SHA256 || events[0].Sequence != page.First || events[len(events)-1].Sequence != page.Through {
 			return nil, nil, nil, errors.New("HOST_RECORDING_NATIVE_HISTORY_PAGE_CHANGED")
 		}
-		documents := make(map[string]map[string]any, len(events))
+		var documents map[string]map[string]any
+		if !verified.lifecycleDocsProven {
+			documents = make(map[string]map[string]any, len(events))
+		} else {
+			pages.lifecycleProofHits++
+		}
 		for _, event := range events {
 			if next > cut.SealSequence {
 				break
@@ -317,7 +323,7 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 			if err := preCarrier.observe(event, eventID, item); err != nil {
 				return nil, nil, nil, err
 			}
-			if name != "source_reserved" && name != "flow_selected" && name != "ingress_connected" && name != "flow_closed" {
+			if name != "source_reserved" && !recordingLifecycleEvent(name) {
 				continue
 			}
 			connectionID, _ := event.Data["connectionID"].(string)
@@ -345,7 +351,9 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 			if err = indexHostCaptureTCPEvent(&hostCaptureSourceCursor{TCPConnections: lifecycle}, connectionID, eventID, event, item); err != nil {
 				return nil, nil, nil, err
 			}
-			documents[eventID] = event.Data
+			if documents != nil {
+				documents[eventID] = event.Data
+			}
 			rows := selected[connectionID]
 			switch name {
 			case "flow_selected":
@@ -422,4 +430,8 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 		}
 	}
 	return selected, preCarrier.terminals, reservationTerminals, nil
+}
+
+func recordingLifecycleEvent(name string) bool {
+	return name == "flow_selected" || name == "ingress_connected" || name == "flow_closed"
 }

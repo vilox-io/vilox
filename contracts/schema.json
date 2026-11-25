@@ -12712,6 +12712,18 @@
           "type": "string",
           "minLength": 1
         },
+        "hosts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "description": "A finite set of exact request hostnames or IP addresses. A request can match any member. Mutually exclusive with host."
+        },
         "path": {
           "type": "string",
           "minLength": 1
@@ -12762,6 +12774,14 @@
       "required": [],
       "additionalProperties": false,
       "allOf": [
+        {
+          "not": {
+            "required": [
+              "host",
+              "hosts"
+            ]
+          }
+        },
         {
           "not": {
             "required": [

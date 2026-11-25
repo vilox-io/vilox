@@ -155,7 +155,16 @@ func (s *AndroidCaptureService) startPreparedAttempt(ctx context.Context, worksp
 }
 
 func attemptRunning(c contracts.AndroidNetworkCapture) error {
-	if c.State != "running" || c.ErrorCode != "" || c.NativeResult.State != "active" || !c.NativeResult.AppScopeApplied || c.NativeResult.Error != "" || c.NativeResult.Operation.Kind != "start" || c.NativeResult.Operation.State != "completed" || c.EventAfter != c.EventHigh {
+	native := c.NativeResult
+	if c.State != "running" || c.ErrorCode != "" || native.State != "active" || !native.AppScopeApplied || native.Error != "" || native.Operation.Kind != "start" || native.Operation.State != "completed" {
+		return errors.New("ANDROID_CAPTURE_NOT_RUNNING")
+	}
+	// A page can observe new traffic while draining the active receipt. The
+	// receipt owns a finite prefix; the live journal need not become idle.
+	activeThrough, activeErr := captureSequence(native.EventHighWatermark)
+	after, afterErr := captureSequence(c.EventAfter)
+	high, highErr := captureSequence(c.EventHigh)
+	if activeErr != nil || afterErr != nil || highErr != nil || activeThrough == 0 || after < activeThrough || after > high {
 		return errors.New("ANDROID_CAPTURE_NOT_RUNNING")
 	}
 	return nil
