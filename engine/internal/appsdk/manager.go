@@ -181,9 +181,6 @@ func (m *Manager) connect(ctx context.Context, e *entry) error {
 	if r.ManifestSHA256 != s.ManifestHash {
 		return errors.New("APP_SDK_MANIFEST_MISMATCH")
 	}
-	if r.Kind == "shared-host" && s.ExpectedSDKDeviceID == "" {
-		return errors.New("APP_SDK_PAIRING_REQUIRED")
-	}
 	connected, err := b.Call(ctx, extensions.BridgeRequest{RequestID: store.ID("sdkconnect"), Operation: "connect", Mode: "dial", Address: r.HostAddress, ExpectedSDKDeviceID: s.ExpectedSDKDeviceID}, nil)
 	if err != nil {
 		return err
@@ -220,12 +217,6 @@ func (m *Manager) connect(ctx context.Context, e *entry) error {
 			s.Tools[i].Effect = "unknown"
 		}
 		seen[tool.ID] = true
-	}
-	if r.Kind == "shared-host" {
-		e.stream, err = m.streams.Pair(ctx, s.WorkspaceID, s.StreamID, devicestream.PairingProof{PlatformIdentityRef: r.PlatformIdentityRef, ConnectionGeneration: r.ConnectionGeneration, AppID: s.App, HoldID: s.HoldID, Epoch: s.Epoch, NativeSessionID: s.NativeSessionID, SDKIdentity: identity, ProofRef: "sdk-handshake:" + s.SessionID + ":" + digest.Hash([]byte(identity))})
-		if err != nil {
-			return err
-		}
 	}
 	if err = m.verify(ctx, e); err != nil {
 		return err
