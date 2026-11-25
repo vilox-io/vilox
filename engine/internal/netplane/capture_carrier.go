@@ -104,7 +104,9 @@ func (n *Netplane) reservePacketCaptureCarrier(ctx context.Context, s Session, b
 	var ln net.Listener
 	address := ""
 	if security != nil {
-		ln, err = net.Listen("tcp", net.JoinHostPort(host, "0"))
+		// Reply on the same interface used to select the peer and the Session
+		// address. A host VPN can otherwise capture the TCP handshake's reply.
+		ln, err = listenHost(ctx, net.JoinHostPort(host, "0"), nil)
 		if err != nil {
 			return contracts.NetworkCaptureCarrier{}, err
 		}

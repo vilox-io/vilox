@@ -3207,6 +3207,17 @@
           "harmonyAppVpnBuildId": "28adaf5e432c4ddaaef01ee861a2a5a1",
           "harmonyAppVpnReport": ".checks/physical-final-20261119/tls-close-harmony-vpn-profile-current-report.json",
           "harmonyAppVpnFlows": ".checks/physical-final-20261119/physical-full-20261124/tls-close-harmony-vpn-flow-review.json",
+          "physicalCloseout": {
+            "installedBuildId": "92b3d6979ec546c2b0db2adc74354177",
+            "iphoneCmp96": ".checks/physical-final-20261119/physical-full-20261124/physical-closeout-iphone-cmp96-scoped-socket/sealed-report.json",
+            "iphoneCmp96Stop": ".checks/physical-final-20261119/physical-full-20261124/physical-closeout-iphone-cmp96-scoped-socket/session-stop.json",
+            "iphoneStorage": ".checks/physical-final-20261119/physical-full-20261124/iphone-storage-readback.json",
+            "iphoneInstallRecovery": ".checks/physical-final-20261119/physical-full-20261124/iphone-install-reuse-readback.json",
+            "iphoneInstallOriginalSessionStop": ".checks/physical-final-20261119/physical-full-20261124/iphone-install-original-session-stop.json",
+            "vivoFourCmp": ".checks/physical-final-20261119/physical-full-20261124/physical-closeout-vivo-four-cmp/sealed-report.json",
+            "vivoFourCmpReadback": ".checks/physical-final-20261119/physical-full-20261124/physical-closeout-vivo-four-cmp/final-readback.json",
+            "finding": "vivo 四条剩余 CMP 均封存通过，共 131 项断言，原会话、抓包和路由均关闭。加上已通过的 96 版式，vivo 有线代表业务为天马 1/1、老搜索 3/3、CMP 5/5。iPhone 自动路由绑定到正确的 Wi-Fi 接口后，CMP 96 版式 37/37 通过，三阶段均交付 Mock，原会话结束。再开会话时重复安装同一 Agent，CoreDevice 明确拒绝分配 8,664,163 字节安装暂存空间，未开始其余四条 CMP。只读文件系统检查约剩 152 MB，Vilox Agent、Runner、Lab 与共享容器中可读数据合计约 39 MB。签名构建 07bf246e12f74bda9ee35361f5721a89 已安装，原失败回执按存储拒绝结算，原会话结束且管理占用释放。新版 Agent 已装机，XCTest 未能在期限内启用自动化模式，重复会话复用和剩余 CMP 尚未实测。鸿蒙真机原执行输入与反向映射仍待收尾，三台真机无线执行未验。"
+          },
           "physicalContinuation": {
             "vivoInstall": ".checks/physical-final-20261119/physical-full-20261124/physical-continuation-1795578036/vivo-user-requested-install.status.json",
             "vivoOriginalRun": ".checks/physical-final-20261119/physical-full-20261124/physical-continuation-vivo-cmp96/sealed-report.json",

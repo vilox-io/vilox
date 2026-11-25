@@ -183,6 +183,19 @@ func (a *Authority) PrepareIOSAgentControl(ctx context.Context, workspace, sessi
 		}
 	}
 	r, err = a.agentPreparationStep(ctx, r, 1, func() (map[string]any, error) {
+		if prior := r.BaseDevice.PreparationID; prior != "" {
+			var original contracts.PreparationRecord
+			if _, e := a.Store.Get(ctx, "preparation", prior, &original); e != nil {
+				return nil, e
+			}
+			proof, e := provider.VerifyProvisionedIOSAgent(ctx, r, original)
+			if e != nil {
+				return nil, e
+			}
+			if proof != "" {
+				return map[string]any{"iosAgentReusedProvisioning": prior, "iosAgentReusedInventory": proof}, nil
+			}
+		}
 		if e := a.agentToolCall(ctx, r, principal, "install", providers.AppRequest{Action: "ios-agent-control", AppID: "dev.vilox.agent", IOSAgentControl: &providers.IOSAgentControlTool{Stage: "install", ControlPreparationID: r.PreparationID, RequestID: r.PreparationID + ":install", Source: material, SHA256: providers.Parameter(r, "artifactHash")}}); e != nil {
 			return nil, e
 		}
@@ -397,6 +410,9 @@ func (a *Authority) agentToolCall(ctx context.Context, r contracts.PreparationRe
 				return e
 			}
 			if retained.Result.Outcome != "settled_ok" {
+				if retained.Result.ErrorCode != "" {
+					return errors.New(retained.Result.ErrorCode)
+				}
 				return errors.New("IOS_AGENT_CONTROL_TOOL_FAILED")
 			}
 			return nil
@@ -918,7 +934,7 @@ func (a *Authority) closeIOSAgentTool(ctx context.Context, binding appsource.Bin
 	snapshot, err := a.AppSources.Close(ctx, binding, nil)
 	spec := binding.Spec
 	control := spec.Request.IOSAgentControl
-	if err == nil || control == nil || control.Stage != "return" {
+	if err == nil || control == nil || control.Stage != "return" && control.Stage != "install" {
 		return snapshot, err
 	}
 	command, proofErr := appsource.OriginalFailureCommand(snapshot)
@@ -1077,11 +1093,19 @@ func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contr
 	if controlProof == "" {
 		var bootstrap *contracts.IOSAgentControlBootstrap
 		if unstarted && !neverDispatched {
-			original, err := a.reconcileIOSAgentBootstrap(ctx, r, d)
-			if err != nil {
+			// Installing and launching the Agent cannot establish this
+			// bootstrap. Its hello is persisted before any mailbox dispatch.
+			id := "agent_request_" + digest.Hash([]byte(r.PreparationID+":hello:"))
+			var hello iosAgentOperation
+			if _, err := a.Store.GetInWorkspace(ctx, "ios_agent_control_operation", id, r.WorkspaceID, &hello); err == nil {
+				original, err := a.reconcileIOSAgentBootstrap(ctx, r, d)
+				if err != nil {
+					return r, err
+				}
+				bootstrap = &original
+			} else if !errors.Is(err, store.ErrNotFound) {
 				return r, err
 			}
-			bootstrap = &original
 		}
 
 		controlProof = "ios-agent-control-not-dispatched:" + r.PreparationID + ":" + digest.Hash([]byte(strings.Join(closedTools, "\n")))

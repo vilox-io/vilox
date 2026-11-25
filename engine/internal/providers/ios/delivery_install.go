@@ -53,6 +53,11 @@ func installationOwner(r contracts.PreparationRecord, index int) agentInstallati
 }
 
 func (p *Provider) requireAgentInstallReceipt(r contracts.PreparationRecord) error {
+	_, err := p.observeAgentInstallReceipt(r)
+	return err
+}
+
+func (p *Provider) observeAgentInstallReceipt(r contracts.PreparationRecord) (agentInstallation, error) {
 	for index, step := range r.Steps {
 		if step.Kind != "install_agent" {
 			continue
@@ -62,11 +67,47 @@ func (p *Provider) requireAgentInstallReceipt(r contracts.PreparationRecord) err
 		if readRunnerReceipt(agentInstallPath(p, r), &receipt) != nil || receipt.PreparationID != expected.PreparationID ||
 			receipt.DeviceID != expected.DeviceID || receipt.RequestID != expected.RequestID || receipt.ArtifactHash != expected.ArtifactHash ||
 			receipt.BundleID != agentBundleID || receipt.State != "installed" || receipt.ToolProof == "" || receipt.InventoryRef == "" || receipt.ObservedAt == "" {
-			return errors.New("IOS_AGENT_INSTALLATION_UNCONFIRMED")
+			return receipt, errors.New("IOS_AGENT_INSTALLATION_UNCONFIRMED")
 		}
-		return nil
+		return receipt, nil
 	}
-	return errors.New("IOS_AGENT_INSTALLATION_UNCONFIRMED")
+	return agentInstallation{}, errors.New("IOS_AGENT_INSTALLATION_UNCONFIRMED")
+}
+
+// Provisioning and the control mailbox have separate lifetimes. Reuse the
+// the provisioning of this delivery when the paired device still has the
+// Agent. A reinstall can change its container; the hello verifies the running
+// Agent and embedded extension bytes before publishing control readiness.
+func (p *Provider) VerifyProvisionedIOSAgent(ctx context.Context, control, original contracts.PreparationRecord) (string, error) {
+	d := control.BaseDevice
+	if original.Kind != "native" || original.State != "completed" || original.PreparationID != d.PreparationID ||
+		original.DeviceID != d.DeviceID || original.BaseDevice.PlatformIdentityRef != d.PlatformIdentityRef ||
+		providers.Parameter(original, "artifactHash") != providers.Parameter(control, "artifactHash") {
+		return "", nil
+	}
+	receipt, err := p.observeAgentInstallReceipt(original)
+	if err != nil {
+		return "", err
+	}
+	udid, _, err := iosTarget(d)
+	if err != nil {
+		return "", err
+	}
+	core, err := p.physicalCoreDevice(ctx, udid)
+	if err != nil {
+		return "", err
+	}
+	bundle, err := p.physicalAppBundle(ctx, udid, core, agentBundleID)
+	if err != nil {
+		return "", err
+	}
+	if current, err := p.physicalCoreDevice(ctx, udid); err != nil || current != core {
+		return "", errors.New("IOS_AGENT_INSTALL_DEVICE_CHANGED")
+	}
+	if bundle == "" || receipt.ToolProof != "devicectl-install:"+core+":"+agentBundleID {
+		return "", nil
+	}
+	return "devicectl-app-inventory:" + core + ":" + bundle, nil
 }
 
 func (p *Provider) installAgentDelivery(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {

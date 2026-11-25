@@ -29,6 +29,7 @@ type IOSAgentControlTool struct {
 type IOSAgentControlProvider interface {
 	PlanIOSAgentControl(context.Context, contracts.PreparationRecord, string) (contracts.PreparationRecord, error)
 	InitializeIOSAgentControl(context.Context, contracts.PreparationRecord) (contracts.IOSAgentControlBootstrap, error)
+	VerifyProvisionedIOSAgent(context.Context, contracts.PreparationRecord, contracts.PreparationRecord) (string, error)
 	ReadIOSAgentControl(context.Context, contracts.Device, contracts.IOSAgentControlRequest) (contracts.IOSAgentControlResponse, error)
 	ReadIOSAgentJournal(context.Context, contracts.Device, string, any, any) error
 }

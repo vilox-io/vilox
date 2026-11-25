@@ -248,7 +248,13 @@ func (a *Authority) reconcileIOSAgentBootstrap(ctx context.Context, r contracts.
 	if hold.DeviceID != r.DeviceID || hold.WorkspaceID != r.WorkspaceID || hold.Epoch != d.Epoch || hold.OwnerKind != "management" || hold.OwnerID != r.PreparationID || hold.PrincipalID != bootstrap.PrincipalID || hold.State != "active" && hold.State != "needs_attention" {
 		return bootstrap, errors.New("IOS_AGENT_CONTROL_FOREGROUND_OWNER_CHANGED")
 	}
-	for _, required := range []struct{ stage, request string }{{"install", r.PreparationID + ":install"}, {"initialize", r.PreparationID + ":initialize"}, {"deliver", id}, {"wake", id}} {
+	requiredTools := []struct{ stage, request string }{{"initialize", r.PreparationID + ":initialize"}, {"deliver", id}, {"wake", id}}
+	if reused := providers.BindingString(r, "iosAgentReusedProvisioning"); reused == "" {
+		requiredTools = append(requiredTools, struct{ stage, request string }{"install", r.PreparationID + ":install"})
+	} else if reused != r.BaseDevice.PreparationID || providers.BindingString(r, "iosAgentReusedInventory") == "" {
+		return bootstrap, errors.New("IOS_AGENT_CONTROL_BOOTSTRAP_TOOL_UNCONFIRMED")
+	}
+	for _, required := range requiredTools {
 		toolID := r.PreparationID + ":" + required.request + ":" + required.stage
 		var tool iosAgentTool
 		if _, err = a.Store.GetInWorkspace(ctx, "ios_agent_control_tool", toolID, r.WorkspaceID, &tool); err != nil {

@@ -3,9 +3,11 @@ package ios
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/providers"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -104,8 +106,15 @@ func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, b
 	if err := ctx.Err(); err != nil {
 		return "", providers.RejectApp(err)
 	}
-	raw, err := run(ctx, providers.Command{Tool: p.Tool, Args: []string{"devicectl", "device", "install", "app", "--device", identity, bundle, "--json-output", "/dev/stdout"}, Timeout: time.Until(deadline)})
+	args := physicalInstallArgs(identity, bundle)
+	raw, err := run(ctx, providers.Command{Tool: p.Tool, Args: args, Timeout: time.Until(deadline)})
 	if err != nil {
+		var failure *providers.CommandError
+		if errors.As(err, &failure) && failure.ExitCode == 1 && failure.OutputComplete && failure.ContextErr == nil && failure.Signal == nil {
+			if terminal := physicalInstallStorageFailure(args, bundle, failure.Stdout, failure.Stderr); terminal != nil {
+				return "", terminal
+			}
+		}
 		return "", err
 	}
 	var receipt struct {
@@ -139,6 +148,51 @@ func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, b
 	// A later inventory read cannot strengthen it and must not erase success
 	// if that unrelated query disconnects or reaches the operation deadline.
 	return "devicectl-install:" + core + ":" + app, nil
+}
+
+func physicalInstallArgs(udid, bundle string) []string {
+	return []string{"devicectl", "device", "install", "app", "--device", udid, bundle, "--json-output", "/dev/stdout"}
+}
+
+// A complete storage preflight refusal is terminal for this exact install.
+// Other CoreDevice install errors can occur after side effects.
+func physicalInstallStorageFailure(args []string, bundle string, stdout, stderr []byte) *providers.AppTerminalError {
+	type installError struct {
+		Domain   string
+		Code     int
+		UserInfo struct {
+			NSURL                       struct{ URL string }
+			FunctionName                struct{ String string }
+			AdditionalDiskSpaceRequired struct{ Int int64 }
+			TotalDiskSpaceRequired      struct{ Int int64 }
+			NSUnderlyingError           struct{ Error *installError }
+		}
+	}
+	var receipt struct {
+		Info struct {
+			Outcome, CommandType string
+			Arguments            []string
+		}
+		Error installError
+	}
+	if contracts.DecodeJSON(stdout, &receipt) != nil || receipt.Info.Outcome != "failed" ||
+		receipt.Info.CommandType != "devicectl.device.install.app" || !slices.Equal(receipt.Info.Arguments, args) ||
+		receipt.Error.Domain != "com.apple.dt.CoreDeviceError" || receipt.Error.Code != 3002 {
+		return nil
+	}
+	source, err := physicalFilePath(receipt.Error.UserInfo.NSURL.URL)
+	stream := receipt.Error.UserInfo.NSUnderlyingError.Error
+	if err != nil || source != bundle || stream == nil || stream.Domain != "IXRemoteErrorDomain" || stream.Code != 7 {
+		return nil
+	}
+	preflight := stream.UserInfo.NSUnderlyingError.Error
+	if preflight == nil || preflight.Domain != "IXUserPresentableErrorDomain" || preflight.Code != 11 ||
+		preflight.UserInfo.FunctionName.String != "IXPreflightWithCacheDelete" ||
+		preflight.UserInfo.AdditionalDiskSpaceRequired.Int <= 0 || preflight.UserInfo.TotalDiskSpaceRequired.Int <= 0 {
+		return nil
+	}
+	return &providers.AppTerminalError{Code: "IOS_INSTALL_INSUFFICIENT_STORAGE",
+		Proof: "coredevice-install-insufficient-storage:" + digest.Hash(stdout), Stdout: stdout, Stderr: stderr}
 }
 
 func (p *Provider) resetBundle(ctx context.Context, d contracts.Device, app, bundle string) (string, error) {
