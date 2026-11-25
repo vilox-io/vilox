@@ -257,9 +257,18 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 			if err != nil {
 				return nil, err
 			}
-			return map[string]any{"closed": true}, s.Net.CloseSessionSource(ctx, p, ws, sessionID, r.RequestID, selection)
+			if err := s.Net.CloseSessionSource(ctx, p, ws, sessionID, r.RequestID, selection); err != nil {
+				return nil, err
+			}
+		} else if err := s.Net.CloseSession(ctx, ws, sessionID); err != nil {
+			return nil, err
 		}
-		return map[string]any{"closed": true}, s.Net.CloseSession(ctx, ws, sessionID)
+		// Closing a Run-owned capture source can succeed before its owning Run
+		// restores and releases the Session. Report the Session's final state.
+		if _, err := s.Store.GetInWorkspace(ctx, "network_session", sessionID, ws, &session); err != nil {
+			return nil, err
+		}
+		return map[string]any{"closed": session.State == "ended"}, nil
 	case "network.ca":
 		ca, e := netplane.ReadHostCA(s.Store)
 		if e != nil {

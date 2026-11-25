@@ -5,7 +5,7 @@
 ## 安装与更新
 
 - Mac 首次启动调用随包 CLI 的 `engine start --runtime DIR`，安装匹配载荷后启动或复用共同 Engine。
-- 下载的插件使用 `vilox mcp --runtime DIR`。协议初始化与工具列表不触发安装；首次实际 Engine 工具调用才安装、启动或复用。本地插件安装器调用 `engine install` 后把 MCP 指向受管副本。
+- 下载的插件使用 `vilox mcp --runtime DIR`。首次实际 Engine 工具调用时，如果本机已有受管载荷，MCP 核对登记后直接连接共同 Engine。只有尚未安装时才使用插件里的载荷。协议不匹配时需重新接入对应版本的插件。本地插件安装器调用 `engine install` 后把 MCP 指向受管副本。
 - Terminal 可直接调用载荷中的 `bin/vilox engine install --runtime DIR`；这只安装，不启动。可通过 `packaging/plugin.py install-cli` 配置 PATH 入口，无需全局 Node/npm。
 
 Go 是唯一安装 writer：读取 manifest 并检查必需组件路径；首次安装按清单流式复制并核对实际类型和字节数，复制到 `versions/<version>-<installationId>/`，同步后原子发布 `active.json`。不会覆盖既有版本。复用时核对版本、buildId、installationId 和必需组件，不重新扫描、读取或计算整包文件 hash；组件缺失或登记冲突明确失败。
