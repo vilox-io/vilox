@@ -461,9 +461,26 @@ def read_run(value, engine, intent):
             or value.get('deviceIds') != intent['deviceIds']
             or value.get('kind') != intent['kind']
             or value.get('coverageTargets') != intent['coverageTargets']
-            or value.get('networkSessions') != intent['networkSessions']
             or intent.get('runId') and value['runId'] != intent['runId']):
         raise ValueError('Engine did not return the exact owned run')
+    revision = value.get('assignmentRevision')
+    sessions = value.get('networkSessions')
+    if (type(revision) is not int or revision < 0 or not isinstance(sessions, dict)
+            or any(device not in intent['deviceIds'] or not isinstance(ref, str) or not ref
+                   for device, ref in sessions.items())):
+        raise ValueError('Engine returned an invalid run assignment')
+    previous = intent.get('run')
+    if previous is None:
+        if revision != 0 or sessions != intent['networkSessions']:
+            raise ValueError('Engine did not return the original run assignment')
+    else:
+        # Only the accepted Run can publish a new binding through run.assign.
+        # Keep separately owned replacement sessions out of this helper's
+        # cleanup inventory while retaining its fixture until the Run seals.
+        previous_revision = previous['assignmentRevision']
+        if (revision < previous_revision
+                or revision == previous_revision and sessions != previous['networkSessions']):
+            raise ValueError('Engine returned a changed run assignment without a new revision')
     intent['runId'], intent['run'] = value['runId'], value
     intent['state'] = 'sealed' if value.get('sealedAt') else 'running'
     return value
