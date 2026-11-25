@@ -2,7 +2,9 @@ package netplane
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 
 	"dev.vilox/engine/internal/contracts"
@@ -167,7 +169,7 @@ func (n *Netplane) iosPacketRequestAdmissionLocked(ctx context.Context, l *liste
 	if n.IOSPacketCapture == nil || !isIOSPacketCapture(l.session) || !source.GatewayTCP || source.Owner.CaptureID == "" || source.Owner.CaptureID != l.session.Capture.Facts.NativeCaptureID || source.Owner.NetworkSessionID != l.session.SessionID || source.Owner.DeviceID != l.session.DeviceID {
 		return nil, errors.New("IOS_PACKET_CAPTURE_AUTHENTICATED_SOURCE_REQUIRED")
 	}
-	r, recordRevision, err := n.IOSPacketCapture.record(ctx, l.workspaceID, source.Owner.CaptureID)
+	r, _, err := n.IOSPacketCapture.record(ctx, l.workspaceID, source.Owner.CaptureID)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +201,26 @@ func (n *Netplane) iosPacketRequestAdmissionLocked(ctx context.Context, l *liste
 	if !facts.Authenticated || !facts.TunnelStarted || facts.SocketClosed || facts.TunnelRetired || facts.ProducersRetired {
 		return nil, errors.New("IOS_PACKET_CAPTURE_HOST_NOT_AUTHENTICATED")
 	}
-	docs := []store.Doc{{Kind: "network_session", ID: session.SessionID, Workspace: r.WorkspaceID, Expected: &sessionRevision, ReadOnly: true}, {Kind: "ios_packet_capture", ID: r.Plan.Owner.CaptureID, Workspace: r.WorkspaceID, Expected: &recordRevision, ReadOnly: true}, {Kind: "network_capture_carrier", ID: r.CarrierID, Workspace: r.WorkspaceID, Expected: &carrierRevision, ReadOnly: true}}
+	// Status sampling updates journal cursors and timestamps concurrently
+	// with packet ingress. Validate the capture itself in the admission
+	// transaction so an observation of the same live source cannot drop TCP.
+	expectedCapture := iosPacketAdmissionFacts(r)
+	captureGuard := store.Doc{Kind: "ios_packet_capture", ID: r.Plan.Owner.CaptureID, Workspace: r.WorkspaceID, ReadOnly: true,
+		Check: func(raw json.RawMessage) error {
+			var current iosPacketCaptureRecord
+			if err := contracts.DecodeJSON(raw, &current); err != nil {
+				return err
+			}
+			if !reflect.DeepEqual(iosPacketAdmissionFacts(current), expectedCapture) {
+				return errors.New("IOS_PACKET_CAPTURE_SOURCE_CHANGED_DURING_ADMISSION")
+			}
+			return nil
+		}}
+	docs := []store.Doc{
+		{Kind: "network_session", ID: session.SessionID, Workspace: r.WorkspaceID, Expected: &sessionRevision, ReadOnly: true},
+		captureGuard,
+		{Kind: "network_capture_carrier", ID: r.CarrierID, Workspace: r.WorkspaceID, Expected: &carrierRevision, ReadOnly: true},
+	}
 	if r.runScoped() {
 		if l.current == nil || session.Owner.Kind != "run" || session.Owner.RunID != r.RunID || session.Capture.GrantedRunID != r.RunID {
 			return nil, errors.New("IOS_PACKET_CAPTURE_RUN_OWNER_CHANGED")
@@ -218,4 +239,15 @@ func (n *Netplane) iosPacketRequestAdmissionLocked(ctx context.Context, l *liste
 		docs = append(docs, guard)
 	}
 	return docs, nil
+}
+
+func iosPacketAdmissionFacts(r iosPacketCaptureRecord) iosPacketCaptureRecord {
+	r.EventAfter, r.EventHigh, r.Result.EventHighWatermark = "", "", ""
+	if r.Result.IosPacketTunnel != nil {
+		facts := *r.Result.IosPacketTunnel
+		facts.OSStatusObservedAt, facts.JournalObservedAt, facts.ConfigurationObservedAt = "", "", ""
+		facts.ConfigurationLease.ObservedAt = ""
+		r.Result.IosPacketTunnel = &facts
+	}
+	return r
 }

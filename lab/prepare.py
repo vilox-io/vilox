@@ -110,9 +110,6 @@ def fixture_network(preparation):
     network = preparation.get('network')
     if not isinstance(network, dict) or network.get('state') not in ('ready', 'changed', 'unavailable'):
         raise ValueError('LAB_FIXTURE_NETWORK_INVALID: server did not declare its current network state')
-    if isinstance(preparation.get('tlsFixture'), dict) and network['state'] != 'ready':
-        raise ValueError('LAB_FIXTURE_NETWORK_' + network['state'].upper() +
-                         ': the backend LAN binding is no longer current; its owner must restart the fixture before preparing devices')
     for name in ('lanOrigins', 'unavailableOrigins'):
         entries = network.get(name)
         if (not isinstance(entries, list) or any(not isinstance(entry, str) for entry in entries)
@@ -128,6 +125,9 @@ def fixture_network(preparation):
 
 
 def selected_lan_origin(value, host_origin, declaration, network):
+    if isinstance(declaration.get('tlsFixture'), dict) and network['state'] != 'ready':
+        raise ValueError('LAB_FIXTURE_NETWORK_' + network['state'].upper() +
+                         ': refresh the fixture LAN binding before preparing devices that use it')
     if value == 'auto':
         if not isinstance(declaration.get('tlsFixture'), dict):
             raise ValueError('LAB_FIXTURE_AUTO_REQUIRES_TLS: start the backend with automatic fixture TLS or select an explicit LAN origin')
@@ -355,10 +355,12 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
         if primary_tls:
             request['hostOrigin'] = tls_endpoint
         plans.append((device_id, selected_origin, request, tls_endpoint, primary_tls))
-    # Recheck the declaration after LAN/TLS probes, before the first device effect.
+    # Recheck the process before any effects. Only preparations that use a
+    # LAN endpoint depend on the fixture's LAN declaration.
     current = server_preparation(host_origin)
-    fixture_network(current)
-    if current['instance'] != instance or current.get('network') != network:
+    current_network = fixture_network(current)
+    uses_lan = any(not ipaddress.ip_address(urlsplit(plan[1]).hostname).is_loopback for plan in plans)
+    if current['instance'] != instance or uses_lan and current_network != network:
         raise ValueError('Lab server process/network changed during route preflight')
     write_receipt(output, receipt)
     cleanup_errors = []
@@ -546,11 +548,11 @@ def lab_network_scope(device, workspace, prepared_route):
     if platform == 'ios' and kind == 'physical':
         return {'kind': 'connection'}
     if platform == 'harmony' and kind == 'simulator':
-        # The Lab route belongs to this VM and carries only fixture traffic.
-        # The simulator's VPN Extension does not reach system consent.
         if (not isinstance(prepared_route, dict) or prepared_route.get('kind') != 'reverse'
                 or not prepared_route.get('routeId') or not prepared_route.get('proofRef')):
             raise ValueError('LAB_HARMONY_SIMULATOR_REVERSE_ROUTE_REQUIRED')
+        # The owned relay carries only Lab fixture traffic. The simulator
+        # does not expose the system VPN consent required by the Agent.
         return {'kind': 'host-route', 'hostRouteId': prepared_route['routeId']}
     apps = workspace.get('apps') if isinstance(workspace, dict) else None
     app_id = apps.get(platform) if isinstance(apps, dict) else None

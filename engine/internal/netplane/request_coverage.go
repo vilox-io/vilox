@@ -1360,6 +1360,7 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 	}
 	var cursor int64
 	initialTLS := map[string]requestSourceGap{}
+	packetRetiredBeforeWindow := map[string]vpntunnel.Event{}
 	for {
 		page, err := n.DB.NetworkCaptureGapPage(ctx, workspace, bindingID, after, knowledgeThrough, cursor)
 		if err != nil {
@@ -1656,6 +1657,36 @@ func (n *Netplane) requestCaptureSourceWindowCoverage(ctx context.Context, works
 				if !valid {
 					markGap("native_preapplication")
 					return result, nil
+				}
+				if source.Reason == "ios_packet_transport_undecoded" && event.Sequence <= after {
+					native := *source.Transport
+					connection := native.Destination.NativeConnectionID
+					switch native.Kind {
+					case "tcp_retired":
+						record, err := n.iosPacketHostRetiredBeforeWindow(ctx, workspace, binding, native, after)
+						if err != nil {
+							return result, err
+						}
+						if record != nil {
+							packetRetiredBeforeWindow[connection] = native
+							refs[source.NativePreapplicationEvidenceRef] = true
+							for _, ref := range record.EvidenceRefs {
+								refs[ref] = true
+							}
+							continue
+						}
+					case "tcp_failed":
+						// The producer may report the joined relay error again
+						// after publishing its terminal event. A failure alone
+						// cannot stand in for that original terminal evidence.
+						if retired, ok := packetRetiredBeforeWindow[connection]; ok &&
+							reflect.DeepEqual(retired.Destination, native.Destination) &&
+							reflect.DeepEqual(retired.ClientStream, native.ClientStream) &&
+							reflect.DeepEqual(retired.Relay, native.Relay) {
+							refs[source.NativePreapplicationEvidenceRef] = true
+							continue
+						}
+					}
 				}
 				if source.Reason == "ios_packet_transport_undecoded" && sourceBindingID == bindingID &&
 					source.Transport.RetainableClientStream() && source.Transport.Relay != nil {
@@ -1972,6 +2003,37 @@ func (n *Netplane) preapplicationGapEvidenceRefs(ctx context.Context, workspace 
 			return refs, nil
 		}
 	}
+}
+
+// Only time relevance is decided here. Both ends had finished before this
+// window and agree on the bytes they handled. A reset can still leave a gap
+// in a window that overlaps the connection.
+func (n *Netplane) iosPacketHostRetiredBeforeWindow(ctx context.Context, workspace string, binding contracts.Binding, native vpntunnel.Event, after int64) (*store.NetworkTransportEvidenceRecord, error) {
+	if native.Destination.Protocol != "unclassified" || !native.RetainableClientStream() || native.Relay == nil ||
+		native.Relay.CarrierToDevice.Direction != "carrier_to_device" || !native.Relay.CarrierToDevice.CopyCompletionBeforeRetirement {
+		return nil, nil
+	}
+	record, err := n.DB.NetworkTCPHostReceipt(ctx, workspace, binding.BindingID, native.Destination.NativeConnectionID, after)
+	if err != nil || record == nil {
+		return nil, err
+	}
+	if !record.MatchesBinding(workspace, binding) {
+		return nil, errors.New("NETWORK_NATIVE_TCP_WINDOW_OWNER_CHANGED")
+	}
+	receipt, err := n.verifyTCPHostReceipt(ctx, workspace, *record)
+	if err != nil {
+		return nil, err
+	}
+	if receipt.CloseError != "" || receipt.Connect != nil || (receipt.Protocol != "http" && receipt.Protocol != "tls") {
+		return nil, nil
+	}
+	// The iOS gateway leaves protocol classification to the host. At this
+	// temporal boundary even a partial TLS handshake can have retired.
+	native.Destination.Protocol = receipt.Protocol
+	if !receipt.nativeClientPrefixDelivered(native) {
+		return nil, nil
+	}
+	return record, nil
 }
 
 func (n *Netplane) verifyNativePreapplicationGap(ctx context.Context, workspace string, binding contracts.Binding, source requestSourceGap) (bool, map[string]contracts.NativeNetworkCaptureEvent, error) {
