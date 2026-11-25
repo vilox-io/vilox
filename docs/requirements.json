@@ -1,5 +1,5 @@
 {
-  "planSha256": "ba16840ebf7ab51c02da747cadd40d89b30b17612b8492c85982db893870b306",
+  "planSha256": "5b116f98c9595fb29f29d15c35bae8eacb3513e397cebe1cfd9bf6a6b85bffdf",
   "deliveryRevision": "2026-11-01-consolidated-v3",
   "areas": {
     "M0": {
@@ -3183,6 +3183,23 @@
       "harmonyPhysicalNativeSearch": ".checks/physical-final-20261119/physical-full-20261124/iphone-proof-candidate.harmony.physical-native-search/sealed-report.json",
       "vivoNativeDDRestore": ".checks/physical-final-20261119/physical-full-20261124/physical-search-dd/android-dd-restore/readback.json",
       "latestTargeted": {
+        "iphonePacketIngressBuildId": "f65cc6a36d42442283542847e18d7e1c",
+        "iphoneOriginalAIShopPass": ".checks/physical-final-20261119/physical-full-20261124/final-iphone-original-ai-shop/sealed-report.json",
+        "iphoneOriginalAIShopVPNRestore": ".checks/physical-final-20261119/physical-full-20261124/final-iphone-cmp96-observed-skip-prep/lab-vpn-restored.json",
+        "iphoneCmp96PacketIngressRun": ".checks/physical-final-20261119/physical-full-20261124/iphone-cmp96-packet-ingress-observation-guard/sealed-report.json",
+        "iphoneCmp96PacketIngressStop": ".checks/physical-final-20261119/physical-full-20261124/iphone-cmp96-packet-ingress-observation-guard/session-stop.json",
+        "iphoneCmp96StartupChangeCollection": ".checks/physical-final-20261119/physical-full-20261124/final-iphone-cmp96-observed-skip-prep/bili-revised-cmp96-collection.json",
+        "iphoneCmp96ReprepareClosure": ".checks/physical-final-20261119/physical-full-20261124/final-iphone-cmp96-observed-skip-prep/bili-preparation-close.json",
+        "harmonyPhysicalNativeTextControl": ".checks/physical-final-20261119/physical-full-20261124/window-harmony-native-input-control-report.json",
+        "harmonyPhysicalHttpsListControl": ".checks/physical-final-20261119/physical-full-20261124/window-harmony-https-items-confirmed-presence-report.json",
+        "harmonyPhysicalHttpsRelayOriginalRejection": ".checks/physical-final-20261119/physical-full-20261124/final-harmony-physical-fixture-path/comparison.json",
+        "harmonyPhysicalHttpsRelayBuildId": "87561552b618437a94d2212f3669a911",
+        "harmonyPhysicalHttpsRelayControl": ".checks/physical-final-20261119/physical-full-20261124/final-harmony-physical-fixture-path/default-routing-report.json",
+        "harmonyPhysicalHttpsRelayClosure": ".checks/physical-final-20261119/physical-full-20261124/final-harmony-physical-fixture-path/default-routing.json",
+        "harmonyPhysicalCarrierRejectedBeforeRun": ".checks/physical-final-20261119/physical-full-20261124/final-harmony-physical-fixture-path/default-mock-list-and-search.json",
+        "iphoneCmp96SearchSurfaceRun": ".checks/physical-final-20261119/physical-full-20261124/final-iphone-cmp96-search-surface/sealed-report.json",
+        "iphoneCmp96SearchSurfaceClosureReadback": ".checks/physical-final-20261119/physical-full-20261124/final-iphone-cmp96-search-surface/original-closure-readback.json",
+        "continuationFinding": "iPhone 真机补齐原 AI 登录下单用例，5/5 断言、25/25 必需资源关闭，VPN 恢复验证通过且配置保留。按原用例跨运行合计 Lab 66/66。CMP 96 当前修正版的 37 项断言中 2 项夹具检查已通过，35 项未执行。「跳过」定位器在动作开始后无法再次定位，输入明确未施加，10/10 必需资源关闭。按观察节点点击仍被原生准入拒绝，未派发点击。随后改为先等可用的搜索入口再操作，原断言保留。实跑进入搜索，15 项通过、22 项未执行；原载体 TCP 断开后一个输入中断，报告封存未决。正式关闭原 Run 仍失败，原 VPN 会话 paused，恢复未证实，未重放输入。鸿蒙真机 Lab 原生表单通过 3/3，CMP 编辑器仍未证明填字。HTTPS 列表经同网段直达后台，0 个匹配捕获；无相应 VPN TCP 入站。反向转发自动分配端口，但会话被仅接受模拟器的证书预检拒绝，路由已正式关闭。现有证书预检改按当前 Harmony Agent 和精确路由校验。真机独立反向夹具对照 2/2、7/7 断言、46/46 必需资源关闭，覆盖 HTTPS Mock、HTTP/2 与 gRPC。该对照不计入设备 VPN 验收，真机 Lab 默认保持和业务 App 一样的 Agent VPN。追加对照遇到 LAN 变化和设备载体无法确认，未派发输入。",
         "buildId": "f02af731bc714d5e84401f83e7dcadab",
         "iphoneNative96": ".checks/physical-final-20261119/physical-full-20261124/udp-proof-candidate.ios.native-targeted/sealed-report.json",
         "iphoneNative96DDRestore": ".checks/physical-final-20261119/physical-full-20261124/udp-proof-candidate.ios.native-targeted-dd/ios-dd-restore/readback.json",

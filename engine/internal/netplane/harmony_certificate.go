@@ -39,11 +39,11 @@ func harmonyCertificateID(s Session) string {
 	return s.SessionID + ":" + s.Capture.Facts.NativeCaptureID
 }
 
-// The VM's Mac capture and the Agent's certificate control are separate. Check
-// the current workspace's Agent before creating or changing a capture source,
-// and keep its revision guards when admitting the actual certificate dispatch.
-func (n *Netplane) harmonyVMCertificatePreparation(ctx context.Context, workspace string, device contracts.Device) (contracts.PreparationRecord, []store.Doc, error) {
-	if device.Platform != "harmony" || device.Kind != "simulator" || device.PreparationID == "" || device.Fenced {
+// Host capture and the Agent's certificate control are separate. An owned
+// HTTPS relay can use the current Harmony Agent to check trust on either kind
+// of device. The capture adapter still validates the supported source.
+func (n *Netplane) harmonyCertificatePreparation(ctx context.Context, workspace string, device contracts.Device) (contracts.PreparationRecord, []store.Doc, error) {
+	if device.Platform != "harmony" || device.PreparationID == "" || device.Fenced {
 		return contracts.PreparationRecord{}, nil, errors.New("CURRENT_PREPARATION_REQUIRED")
 	}
 	source, guards, err := n.captureNativeSource(ctx, workspace, device)
@@ -70,7 +70,10 @@ func (n *Netplane) harmonyCertificateOwner(ctx context.Context, s Session) (devi
 		if _, err = n.DB.Get(ctx, "device", s.DeviceID, &device); err != nil {
 			return
 		}
-		source, preparationGuards, readErr := n.harmonyVMCertificatePreparation(ctx, s.WorkspaceID, device)
+		if device.Kind != "simulator" {
+			return device, "", "", nil, errors.New("CURRENT_PREPARATION_REQUIRED")
+		}
+		source, preparationGuards, readErr := n.harmonyCertificatePreparation(ctx, s.WorkspaceID, device)
 		if readErr != nil {
 			return device, "", "", nil, readErr
 		}
@@ -103,7 +106,7 @@ func (n *Netplane) harmonyCertificateOwner(ctx context.Context, s Session) (devi
 		if selected.OwnerHash != route.Selection.OwnerHash {
 			return device, "", "", nil, errors.New("HOST_ROUTE_CAPTURE_OWNER_CHANGED")
 		}
-		source, guards, err := n.harmonyVMCertificatePreparation(ctx, s.WorkspaceID, device)
+		source, guards, err := n.harmonyCertificatePreparation(ctx, s.WorkspaceID, device)
 		if err != nil {
 			return device, "", "", nil, err
 		}
@@ -122,11 +125,14 @@ func (n *Netplane) harmonyCertificateOwner(ctx context.Context, s Session) (devi
 		if err != nil {
 			return
 		}
+		if device.Kind != "simulator" {
+			return device, "", "", nil, errors.New("CURRENT_PREPARATION_REQUIRED")
+		}
 		if err = n.validateHostCaptureTarget(ctx, device, s.Capture.Scope, capture.Configuration, boundConnectionGeneration(s)); err != nil {
 			return
 		}
 		var source contracts.PreparationRecord
-		source, guards, err = n.harmonyVMCertificatePreparation(ctx, s.WorkspaceID, device)
+		source, guards, err = n.harmonyCertificatePreparation(ctx, s.WorkspaceID, device)
 		if err != nil {
 			return
 		}

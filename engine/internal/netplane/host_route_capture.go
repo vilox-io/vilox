@@ -114,7 +114,7 @@ func (n *Netplane) prepareHostRouteCapture(ctx context.Context, s Session, scope
 		return s, errors.New("HOST_ROUTE_CAPTURE_TRANSPORT_UNCONFIRMED")
 	}
 	if d.Platform == "harmony" && deviceOrigin.Scheme == "https" {
-		if _, _, err = n.harmonyVMCertificatePreparation(ctx, s.WorkspaceID, d); err != nil {
+		if _, _, err = n.harmonyCertificatePreparation(ctx, s.WorkspaceID, d); err != nil {
 			return s, err
 		}
 	}
