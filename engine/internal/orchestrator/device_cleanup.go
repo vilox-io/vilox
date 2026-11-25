@@ -66,33 +66,37 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 		return &contracts.ResourceClosure{ResourceID: hold.HoldID, Kind: "device_hold", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, Critical: true, RequiredForVerdict: true, Status: "unresolved", Reason: "device holder scope changed"}
 	}
 	if released.State != "released" {
-		networkErr := error(nil)
+		var executionErr error
 		var preparationCloseErr error
 		bootRetired := false
 		sourceRetired := false
 		current, currentErr := o.Authority.Device(ctx, device)
 		if currentErr != nil {
-			networkErr = currentErr
+			executionErr = currentErr
 		} else if r.SealedAt != "" && (current.Platform == "android" || current.Platform == "harmony") && current.Fenced && current.Control.Status != "connected" {
 			// A failed original preparation retirement can already have closed
 			// its control transport. Finish only that owned close before asking
 			// StopOwned to consume the real closed-source proof.
 			preparationCloseErr = o.Authority.ContinueRunPreparationClose(ctx, r.WorkspaceID, r.RunID, released, current)
-			networkErr = preparationCloseErr
+			executionErr = preparationCloseErr
 			// Explicit completion of an old run may observe the loss of its
 			// kernel generation. It must not prepare a new executor to retire it.
-			if networkErr == nil {
-				networkErr = o.Authority.StopOwned(ctx, r.WorkspaceID, released)
+			if executionErr == nil {
+				executionErr = o.Authority.StopOwned(ctx, r.WorkspaceID, released)
 			}
 		}
-		if networkErr == nil {
-			current, networkErr = o.Authority.Device(ctx, device)
+		if executionErr == nil {
+			current, executionErr = o.Authority.Device(ctx, device)
 		}
-		if networkErr == nil {
-			_, bootRetired, networkErr = o.Authority.RetiredKernelBoot(ctx, r.WorkspaceID, r.RunID, current)
+		if executionErr == nil {
+			_, bootRetired, executionErr = o.Authority.RetiredKernelBoot(ctx, r.WorkspaceID, r.RunID, current)
 		}
+		var networkErr error
 		sessionID := r.NetworkSessions[device]
-		if networkErr == nil && sessionID != "" {
+		// An unresolved preparation still blocks device release. It does not
+		// own the network listener, binding or route. Let the original Run's
+		// network owner attempt its own cut and retain any independent failure.
+		if sessionID != "" && (executionErr == nil || preparationCloseErr != nil) {
 			var selected contracts.NetworkSession
 			if _, readErr := o.Store.GetInWorkspace(ctx, "network_session", sessionID, r.WorkspaceID, &selected); readErr != nil {
 				networkErr = readErr
@@ -103,35 +107,35 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 				_, networkErr = o.Net.CloseRun(ctx, r.WorkspaceID, sessionID, device, r.RunID)
 			}
 		}
-		if networkErr == nil {
+		if executionErr == nil && networkErr == nil {
 			current, err := o.Authority.Device(ctx, device)
 			if err != nil {
-				networkErr = err
+				executionErr = err
 			} else if current.Fenced && !bootRetired {
-				sourceRetired, networkErr = o.Authority.RetiredExecutorSource(ctx, r.WorkspaceID, r.RunID, released, current)
-				if networkErr == nil && !sourceRetired && r.SealedAt != "" && current.Platform == "ios" && current.Control.Status != "connected" {
+				sourceRetired, executionErr = o.Authority.RetiredExecutorSource(ctx, r.WorkspaceID, r.RunID, released, current)
+				if executionErr == nil && !sourceRetired && r.SealedAt != "" && current.Platform == "ios" && current.Control.Status != "connected" {
 					// Close the borrowed PacketTunnel first. The independent
 					// Runner can then retire without reopening UI execution or
 					// requiring an input from the sealed run.
-					networkErr = o.Authority.ContinueRunPreparationClose(ctx, r.WorkspaceID, r.RunID, released, current)
-					if networkErr == nil {
-						sourceRetired, networkErr = o.Authority.RetiredExecutorSource(ctx, r.WorkspaceID, r.RunID, released, current)
+					executionErr = o.Authority.ContinueRunPreparationClose(ctx, r.WorkspaceID, r.RunID, released, current)
+					if executionErr == nil {
+						sourceRetired, executionErr = o.Authority.RetiredExecutorSource(ctx, r.WorkspaceID, r.RunID, released, current)
 					}
 				}
 			}
-			if networkErr == nil && current.Fenced && current.HoldID == hold.HoldID && !bootRetired && !sourceRetired {
+			if executionErr == nil && current.Fenced && current.HoldID == hold.HoldID && !bootRetired && !sourceRetired {
 				if r.SealedAt != "" {
-					networkErr = errors.New("RUN_DEVICE_SOURCE_RETIREMENT_UNCONFIRMED")
+					executionErr = errors.New("RUN_DEVICE_SOURCE_RETIREMENT_UNCONFIRMED")
 				} else {
-					_, networkErr = o.resetOwnedRunDevice(ctx, r, released)
+					_, executionErr = o.resetOwnedRunDevice(ctx, r, released)
 				}
 			}
 		}
-		if networkErr == nil {
-			networkErr = o.retireRunApp(ctx, r, device, hold)
+		if executionErr == nil && networkErr == nil {
+			executionErr = o.retireRunApp(ctx, r, device, hold)
 		}
 		clear, err := o.Authority.ClosuresClearDevice(ctx, r.RunID, device)
-		if err != nil || networkErr != nil {
+		if err != nil || executionErr != nil || networkErr != nil {
 			clear = false
 		}
 		if clear {
@@ -153,7 +157,7 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 		}
 		if !clear {
 			resource := contracts.ResourceClosure{ResourceID: hold.HoldID, Kind: "device_hold", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, Critical: true, RequiredForVerdict: true, Status: "unresolved", Reason: "original managed source, native input or transport is not closed"}
-			if unresolvedErr := errors.Join(networkErr, err); unresolvedErr != nil {
+			if unresolvedErr := errors.Join(executionErr, networkErr, err); unresolvedErr != nil {
 				resource.Reason = unresolvedErr.Error()
 			}
 			if writeErr := o.Store.Put(ctx, "closure", resource.ResourceID, r.WorkspaceID, resource); writeErr != nil {

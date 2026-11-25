@@ -1,5 +1,5 @@
 {
-  "planSha256": "5b116f98c9595fb29f29d15c35bae8eacb3513e397cebe1cfd9bf6a6b85bffdf",
+  "planSha256": "1b232130cd0afd1348558ccb4bcf99e86dbe659967ccb7f0fffb8a95eb6d2098",
   "deliveryRevision": "2026-11-01-consolidated-v3",
   "areas": {
     "M0": {
@@ -3163,7 +3163,39 @@
     }
   },
   "currentAcceptance": {
-    "state": "current_build_three_simulators_lab66_pass_physical_and_business_acceptance_open",
+    "state": "current_build_simulator_and_physical_acceptance_open",
+    "currentSixTargetRecovery": {
+      "installedBuildId": "08f8f49e959c425aa12525291fe8814d",
+      "scope": "每台 Lab 66 条。模拟器组与真机组分别验天马 feed/index Mock 3 条、老搜索 9 条、CMP 搜索 15 条。",
+      "iosSimulator": {
+        "lab": "本轮封存 66/66 通过。",
+        "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios.sealed-report.json",
+        "business": "B 站 SDK 配对检查未通过，未发出业务用例输入。"
+      },
+      "androidSimulator": {
+        "lab": "本轮封存 59 条通过、7 条未决。",
+        "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android.sealed-report.json"
+      },
+      "harmonySimulator": {
+        "lab": "原运行 26 条通过、1 条未决、39 条准备失败。补跑新增 5 条通过、1 条未决、33 条准备失败。原模拟器在清理宿主机旧构建后重启并重新准备，定向用例派发时系统返回屏幕锁定，业务结果未决。",
+        "restart": ".checks/physical-final-20261119/physical-full-20261124/harmony-vm-after-disk-cleanup-234720.json",
+        "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/current-final-harmony-target.json"
+      },
+      "vivo": {
+        "lab": "HTTPS Mock 定向用例通过。后续 64 条中 18 条通过、2 条未决、44 条未开始。USB 重连后执行器已替换，设备和原任务的会话身份不同步，正式恢复拒绝继续。",
+        "reset": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/vivo-reset-interrupted-lane.result.json"
+      },
+      "iphone": {
+        "lab": "精确关闭原 VPN 源并读回恢复成功。下一次 HTTPS Mock 会话的配置保存得到系统回执，网络会话授权未完成，业务零输入。该会话也已正式结束并恢复。",
+        "originalClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/iphone-exact-source-retirement.result.json",
+        "targetedSession": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/iphone-after-source-retirement-targeted.json"
+      },
+      "harmonyPhysical": {
+        "lab": "USB 已重新发现。原运行的 terminate 结果未确定，正式占用尚未释放，本轮未派发新用例。",
+        "readback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/closeout-current-harmony-phone.json"
+      },
+      "complete": false
+    },
     "nov24SimulatorsAndPhysicalLab": {
       "buildId": "3759ed488a824fbe9e667ae93baa9d58",
       "review": ".checks/physical-final-20261119/physical-full-20261124/route-close-candidate.acceptance.json",
@@ -3233,6 +3265,20 @@
             "iphoneCmp147NativeTheme": ".checks/physical-final-20261119/physical-full-20261124/physical-closeout-iphone-cmp147-native-theme/sealed-report.json",
             "iphoneCmp147NativeThemeStop": ".checks/physical-final-20261119/physical-full-20261124/physical-closeout-iphone-cmp147-native-theme/session-stop.json",
             "iphoneCurrentAppFinding": "现装 iPhone B 站包的 AD Debug 本地开关已从开启改为关闭，原广告卡仍显示，卡片上的调试入口消失，冷启动后仍为关闭。未重新打包。58 两阶段均命中对应 SearchAll Mock、交付字节匹配，22/25 项通过。两段录制因 native_transport_undecoded 未完整，首段广告未绘制导致视觉未核定。147 改用 GoblinX 读取 iOS 原生主题，已通过首段主题、录制与 Mock 等 9 项。仍在优惠券截图取证阶段重复失效，取消后网络会话结束。夜间切换和视觉结果待实测。",
+            "iphoneOverlayRemovedTargeted": ".checks/physical-final-20261119/physical-full-20261124/physical-closeout-iphone-cmp147-58-overlay-removed/sealed-report.json",
+            "iphoneOverlayRemovedStop": ".checks/physical-final-20261119/physical-full-20261124/physical-closeout-iphone-cmp147-58-overlay-removed/session-stop.json",
+            "iphone147OriginalRecording": ".checks/physical-final-20261119/physical-full-20261124/physical-closeout-iphone-cmp147-58-overlay-removed/147-p3-recording-terminal.json",
+            "iphone58SecondRecording": ".checks/physical-final-20261119/physical-full-20261124/physical-closeout-iphone-cmp147-58-overlay-removed/58-p1-recording-terminal.json",
+            "iphoneOverlayRemovedFinding": "现装包移除本进程的性能浮球后，两例均取得截图。58 封存通过 25/25。两段 SearchAll 各证实唯一匹配，第二段归档仍 incomplete。147 封存 82/85，p3 请求覆盖未完整，停止事件原因 native_canceled_domain，且有两项视觉失败。同一帧树表明中间列只余 146 像素，邻列同款说明加间距占 157 像素，原审查把视觉留白当成可用宽度。B 站用例接入同帧布局测量，保留原业务和录制要求。原 VPN、路由和设备占用已关闭。",
+            "iphone147MeasuredReport": ".checks/physical-final-20261119/physical-full-20261124/physical-closeout-iphone-cmp147-measured-layout/sealed-report.json",
+            "iphone147MeasuredEvidence": ".checks/physical-final-20261119/physical-full-20261124/physical-closeout-iphone-cmp147-measured-layout/measurement-and-recording-readback.json",
+            "iphone147MeasuredStop": ".checks/physical-final-20261119/physical-full-20261124/physical-closeout-iphone-cmp147-measured-layout/session-stop.json",
+            "iphone147MeasuredFinding": "现装包定向复跑 147，85/85 通过。两张目标图重新测得各列剩余宽度分别为 239、146、238 像素，同款文案加间距需要 157 像素。六段 SearchAll 的请求覆盖均完整且各有一次实际匹配；主题已恢复、会话结束、抓包关闭、五项运行资源关闭。原 p3 缺口仍属于第一次运行，定向通过不证明它不可复现。",
+            "harmonyRecoveryOriginal": ".checks/physical-final-20261119/physical-full-20261124/harmony-current-parallel-close/original-owner-readback.json",
+            "harmonyRecoveryRoute": ".checks/physical-final-20261119/physical-full-20261124/harmony-current-parallel-close/route-owner-route-readback.json",
+            "harmonyRecoveryDevice": ".checks/physical-final-20261119/physical-full-20261124/harmony-current-parallel-close/route-owner-device-readback.json",
+            "harmonyRecoveryBuild": ".checks/physical-final-20261119/physical-full-20261124/parallel-harmony-route-owner-final-build-receipt.json",
+            "harmonyRecoveryFinding": "鸿蒙真机原 Lab 资料 Mock 业务断言 4/4，终止 App 的原输入中断，封存未决。USB 在线，原 VPN 捕获已关闭。已安装构建 08f8f49e959c425aa12525291fe8814d，正式原运行收尾读到 HDC 原映射已不存在，将原关闭意图提交为 completed，无需再发移除命令。新路径能在执行器退役失败时单独确认转发关闭；映射存在时的实机移除路径尚未验。原报告判定和封存时间未变，原系统操作仍缺结束证明，设备仍围栏、会话仍 cut_pending。现场旧 aa 的可见子进程是僵尸，不能用它证明仍在执行，也不能仅据该快照放行。",
             "vivoFourCmp": ".checks/physical-final-20261119/physical-full-20261124/physical-closeout-vivo-four-cmp/sealed-report.json",
             "vivoFourCmpReadback": ".checks/physical-final-20261119/physical-full-20261124/physical-closeout-vivo-four-cmp/final-readback.json",
             "finding": "vivo 四条剩余 CMP 均封存通过，共 131 项断言，原会话、抓包和路由均关闭。加上已通过的 96 版式，vivo 有线代表业务为天马 1/1、老搜索 3/3、CMP 5/5。iPhone 自动路由绑定到正确的 Wi-Fi 接口后，CMP 96 版式 37/37 通过，三阶段均交付 Mock，原会话结束。再开会话时重复安装同一 Agent，CoreDevice 明确拒绝分配 8,664,163 字节安装暂存空间，未开始其余四条 CMP。只读文件系统检查约剩 152 MB，Vilox Agent、Runner、Lab 与共享容器中可读数据合计约 39 MB。签名构建 07bf246e12f74bda9ee35361f5721a89 已安装，原失败回执按存储拒绝结算，原会话结束且管理占用释放。新版 Agent 已装机，XCTest 未能在期限内启用自动化模式，重复会话复用和剩余 CMP 尚未实测。鸿蒙真机原执行输入与反向映射仍待收尾，三台真机无线执行未验。"
