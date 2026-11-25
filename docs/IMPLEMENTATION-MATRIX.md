@@ -1658,6 +1658,6 @@ python3 scripts/coverage-matrix.py --check --check-links
 git diff --check
 ~~~
 
-静态任务定义 SHA-256：b5635fbdb22eecbe9bc33c686a929a32e57885f97a641fc952f99cb5f244bc5d。
+静态任务定义 SHA-256：d50c08b6c94e1b115bd8666904a34ae759e1946ca1529eec0e2cc06cf5de7940。
 
 本次文档检查不执行产品单测、构建或设备动作。后续实际验收结果逐项写入本表，不再增加另一份交接/最终方案。

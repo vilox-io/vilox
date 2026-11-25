@@ -2,9 +2,10 @@ package orchestrator
 
 import (
 	"context"
-	"dev.vilox/engine/internal/workersup"
 	"errors"
 	"maps"
+
+	"dev.vilox/engine/internal/workersup"
 )
 
 // A Run consumes only the NetworkTestSession the caller explicitly selected
@@ -43,12 +44,21 @@ func (o *Orchestrator) validateDeviceAdmission(ctx context.Context, definition w
 				return e
 			}
 		}
+		fixtures := map[[2]string]bool{}
 		for _, test := range tests {
 			if !testApplies(test, d) {
 				continue
 			}
 			if _, e := obligations(test); e != nil {
 				return e
+			}
+			network := test.Options.Network
+			requirement := [2]string{network.Transport, network.Protocol}
+			if requirement != [2]string{} && !fixtures[requirement] {
+				if err := o.verifyTestFixture(ctx, definition, d, network.Transport, network.Protocol); err != nil {
+					return err
+				}
+				fixtures[requirement] = true
 			}
 		}
 	}

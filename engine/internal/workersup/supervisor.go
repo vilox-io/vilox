@@ -35,6 +35,8 @@ type ManifestTest struct {
 		RuntimeKinds []string                   `json:"runtimeKinds"`
 		Network      struct {
 			Scope       string                        `json:"scope"`
+			Transport   string                        `json:"transport,omitempty"`
+			Protocol    string                        `json:"protocol,omitempty"`
 			Vars        map[string]any                `json:"vars"`
 			Environment *contracts.NetworkEnvironment `json:"environment,omitempty"`
 		} `json:"network"`

@@ -73,7 +73,7 @@ test('Mock 登录：401、429、成功按有限顺序推进，首页与资料来
 });
 
 test('Mock 资料：手机显示变体，真实资料接口零请求且账号没有被修改', {
-  network: { environment: {} }, timeoutMs: 120000,
+  network: { environment: {}, transport: 'tls' }, timeoutMs: 120000,
   requires: { badge: 'ui', calls: 'network', window: 'value', backend: 'value' },
 }, async context => {
   const { run, first } = await context.use(accountJourney);

@@ -390,7 +390,7 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
                     raise ValueError('Engine TLS fixture route does not expose the original fixture origin')
                 receipt['collectionConfig']['tlsFixture']['devices'][device_id] = {
                     'origin': tls_endpoint, 'controlOrigin': selected_origin,
-                    'routeId': route['routeId'], 'routeProofRef': route['proofRef']}
+                    'routeId': tls_route['routeId'], 'routeProofRef': tls_route['proofRef']}
             write_receipt(output, receipt)
         receipt['lifecycle']['state'] = 'ready'
         for address in {plan[1] for plan in plans} | {host_origin}:

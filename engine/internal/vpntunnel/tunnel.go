@@ -325,6 +325,8 @@ func (t *Tunnel) HandleTCP(conn adapter.TCPConn) {
 		}
 		if err != nil && (t.ctx.Err() == nil || dns && t.config.DNSExchange != nil) {
 			event := Event{Kind: "tcp_failed", Destination: destination, Error: err.Error(), TCPInspection: inspection, DNSExchange: dnsFailureFacts(err)}
+			var truncated *truncatedCarrierResponse
+			event.TruncatedCarrierResponse = errors.As(err, &truncated)
 			if client != nil {
 				event.ClientStream = client.Snapshot()
 				t.mu.Lock()
@@ -521,13 +523,13 @@ func (t *Tunnel) HandleUDP(conn adapter.UDPConn) {
 		}
 		// Each failing copy publishes its exact progress. A second unscoped
 		// error here would discard that proof and create an unrelated source gap.
-		err = t.pumpDatagrams(device, observedRemote, sourceID, recordFailure)
+		err = t.pumpDatagrams(device, observedRemote, sourceID, virtualDNS, recordFailure)
 		t.closeTransport(observedRemote)
 		t.finish(device, err)
 	}()
 }
 
-func (t *Tunnel) pumpDatagrams(device, remote *udpObservedConn, sourceID string, recordFailure func(error, *UDPRelayFacts) error) error {
+func (t *Tunnel) pumpDatagrams(device, remote *udpObservedConn, sourceID string, virtualDNS bool, recordFailure func(error, *UDPRelayFacts) error) error {
 	retireCancellation := t.closeOnCancel(remote, device)
 	defer retireCancellation()
 	copyDatagrams := func(out, in *udpObservedConn, direction, readSource string) error {
@@ -573,6 +575,9 @@ func (t *Tunnel) pumpDatagrams(device, remote *udpObservedConn, sourceID string,
 			if cause := errors.Join(readErr, writeErr); cause != nil {
 				if !(n == 0 && errors.Is(readErr, net.ErrClosed) && t.ctx.Err() != nil) {
 					facts.Close = in.closedSnapshot()
+					if virtualDNS && direction == "upstream_to_device" && readErr == nil && written == 0 && n > 0 {
+						facts.UndeliveredDNSResponse = packet[:n]
+					}
 					if publicationErr := recordFailure(cause, &facts); publicationErr != nil {
 						return errors.Join(cause, publicationErr)
 					}

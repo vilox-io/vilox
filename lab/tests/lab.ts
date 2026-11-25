@@ -34,8 +34,10 @@ function fixtureArgument(context: TestContext, preparation: LabPreparation): str
   const selected = fixture.devices?.[context.deviceId];
   const workspace = config?.workspaceSnapshot as { backendOrigins?: string[] } | undefined;
   if (fixture.version !== 'vilox-lab-fixture-tls-2' || fixture.instance !== preparation.serverInstance ||
-      !selected || selected.controlOrigin !== route.hostOrigin || selected.routeId !== route.routeId ||
-      selected.routeProofRef !== route.proofRef) throw new Error('LAB_FIXTURE_TLS_IDENTITY_MISMATCH');
+      !selected || selected.controlOrigin !== route.hostOrigin || !selected.routeId ||
+      !selected.routeProofRef || (platform === 'harmony' &&
+        (selected.routeId !== route.routeId || selected.routeProofRef !== route.proofRef)))
+    throw new Error('LAB_FIXTURE_TLS_IDENTITY_MISMATCH');
   const endpoint = origin(selected.origin);
   const exactOrigin = platform === 'harmony'
     ? endpoint === route.deviceOrigin && workspace?.backendOrigins?.includes(route.hostOrigin)
