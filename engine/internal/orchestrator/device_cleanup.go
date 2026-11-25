@@ -77,7 +77,7 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 			// A failed original preparation retirement can already have closed
 			// its control transport. Finish only that owned close before asking
 			// StopOwned to consume the real closed-source proof.
-			preparationCloseErr = o.Authority.ContinueRunPreparationClose(ctx, r.WorkspaceID, r.RunID, released, current)
+			preparationCloseErr = o.Authority.ContinueRunPreparationClose(ctx, r.WorkspaceID, r.RunID, released, current, false)
 			executionErr = preparationCloseErr
 			// Explicit completion of an old run may observe the loss of its
 			// kernel generation. It must not prepare a new executor to retire it.
@@ -92,6 +92,7 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 			_, bootRetired, executionErr = o.Authority.RetiredKernelBoot(ctx, r.WorkspaceID, r.RunID, current)
 		}
 		var networkErr error
+		networkRetired := false
 		sessionID := r.NetworkSessions[device]
 		// An unresolved preparation still blocks device release. It does not
 		// own the network listener, binding or route. Let the original Run's
@@ -105,6 +106,7 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 				// bindings. A failed borrow or another task's borrower is read-only
 				// state for this device lane.
 				_, networkErr = o.Net.CloseRun(ctx, r.WorkspaceID, sessionID, device, r.RunID)
+				networkRetired = networkErr == nil
 			}
 		}
 		if executionErr == nil && networkErr == nil {
@@ -113,13 +115,17 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 				executionErr = err
 			} else if current.Fenced && !bootRetired {
 				sourceRetired, executionErr = o.Authority.RetiredExecutorSource(ctx, r.WorkspaceID, r.RunID, released, current)
-				if executionErr == nil && !sourceRetired && r.SealedAt != "" && current.Platform == "ios" && current.Control.Status != "connected" {
-					// Close the borrowed PacketTunnel first. The independent
-					// Runner can then retire without reopening UI execution or
-					// requiring an input from the sealed run.
-					executionErr = o.Authority.ContinueRunPreparationClose(ctx, r.WorkspaceID, r.RunID, released, current)
+				canRetireExecutor := current.Platform == "ios" ||
+					current.Platform == "android" && networkRetired && current.ActiveInputID == ""
+				if executionErr == nil && !sourceRetired && r.SealedAt != "" && canRetireExecutor && current.Control.Status != "connected" {
+					// Once capture is closed, retire the independent executor
+					// without reopening UI execution for the sealed run.
+					executionErr = o.Authority.ContinueRunPreparationClose(ctx, r.WorkspaceID, r.RunID, released, current, networkRetired)
 					if executionErr == nil {
-						sourceRetired, executionErr = o.Authority.RetiredExecutorSource(ctx, r.WorkspaceID, r.RunID, released, current)
+						current, executionErr = o.Authority.Device(ctx, device)
+						if executionErr == nil {
+							sourceRetired, executionErr = o.Authority.RetiredExecutorSource(ctx, r.WorkspaceID, r.RunID, released, current)
+						}
 					}
 				}
 			}

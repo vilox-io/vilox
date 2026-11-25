@@ -165,7 +165,7 @@ func (o *Orchestrator) ResetDeviceExecution(ctx context.Context, workspace strin
 		// retire the remote executor. Finish that same close under this device's
 		// completion gate so Drain can use its proof instead of requiring a reply
 		// from a retired transport. The run may still have pending cases.
-		if err = o.Authority.ContinueRunPreparationClose(ctx, workspace, hold.OwnerID, hold, current); err != nil {
+		if err = o.Authority.ContinueRunPreparationClose(ctx, workspace, hold.OwnerID, hold, current, false); err != nil {
 			return current, err
 		}
 	}

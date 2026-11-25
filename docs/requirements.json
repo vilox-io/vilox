@@ -3172,6 +3172,13 @@
         "freshPreparation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-installed-observer-harmony-bili-prepare.result.json",
         "businessSessionRestore": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-harmony-physical-finish-after-proven-route-close.json",
         "native58And89": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-harmony-58-89-existing-native-mode/native-feed-sealed-report.json",
+        "nativeSearchCleanEntry": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-harmony-native-three-clean-entry/native-feed-sealed-report.json",
+        "nativeSearchCleanEntryStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-harmony-native-three-clean-entry/native-feed-session-stop.json",
+        "nativeSearchResult": "实际观察到 App 停在播放页后，只结束并重新启动 B 站 App。保持设备既有老搜索 DD 模式，96、89、58 共 3/3 通过，12 项断言通过，24 项必需尝试资源关闭，会话读回 ended。此前原报告保留。",
+        "cmpPhysicalReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-harmony-cmp-settled-app/cmp-sealed-report.json",
+        "cmpPhysicalStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-harmony-cmp-settled-app/cmp-session-stop.json",
+        "cmpPhysicalDDRestore": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-harmony-cmp-dd-restore-clean-launch/cmp-restore-dd-after.json",
+        "cmpPhysicalResult": "从已确认前台的 App 连接 GoblinX 并读回 CMP 已启用，实际派发五条。第一条通过 CMP 路线和编辑器可见断言，原生输入返回完成，独立控件读回值为空。其余四条等待搜索入口超时。结果为 1 未通过、4 未决；网络会话 ended。重新启动 B 站后走正式 SDK 读回 DD 已恢复为 false、无本地覆盖。",
         "basis": "新版正式收尾释放原执行占用和活动输入，旧准备资源关闭，旧网络会话结束。原报告和未决输入保留。新准备成功接通，原生 VPN 会话下天马 feed/index Mock 命中。接续的老搜索 96 启动 App 后等待搜索入口超时。业务运行的原抓包和路由另行关闭，正式收尾读回会话 ended。首次归还时收尾流程把已关闭抓包的会话从 paused 改回 unresolved，引发自己的所有权快照校验失败。源码已去掉此处重复转换，仍需新构建验证。随后定向派发老搜索 58 和 89，分别在抓包激活和等待搜索入口时超时，会话正常关闭。"
       },
       "iphone": {
@@ -3179,6 +3186,16 @@
         "cmpOriginalReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-installed-observer-iphone-cmp-five/cmp-sealed-report.json",
         "cmpOverlayFreeReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-cmp-overlay-free-comparison/cmp-sealed-report.json",
         "cmpOverlayFreeReview": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-cmp-overlay-free-comparison/parent-review.json",
+        "native89LaunchAdOriginal": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-native89-current-target/native-feed-sealed-report.json",
+        "native89AfterEntryHandling": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-native89-interruption/native-feed-sealed-report.json",
+        "native89AfterEntryHandlingStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-native89-interruption/native-feed-session-stop.json",
+        "native89Result": "原运行保留树显示开屏广告挡住首页。业务用例接入已有的 App 内打断处理，搜索入口仍使用原时限。定向运行确认原生入口、输入和提交，App 随后显示加载失败，报告没有可核对的 SearchAll，89 仍未决。网络会话结束，DD 恢复。",
+        "cmp96InitialVisualContractRun": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-cmp96-visual-contract/cmp-sealed-report.json",
+        "cmp96OverlayFreeHome": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-96-overlay-control/main-feed-readback.png",
+        "cmp96OverlayFreeFollowup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-cmp96-visual-contract-home/cmp-sealed-report.json",
+        "cmp96OverlayFreeFollowupReview": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-cmp96-visual-contract-home/cmp96-review.json",
+        "cmp96OverlayFreeFollowupStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-cmp96-visual-contract-home/cmp-session-stop.json",
+        "cmp96OverlayFreeFollowupResult": "移除性能浮球后，先保留了从老搜索结果页启动的两条未决。随后退回已确认无球的首页再开始，两条 96 的六项视觉断言全部通过，六次 SearchAll 均录到一次目标 Mock。标题行数用例 37/37；布局用例 36/37，长标题阶段的录制完整性因 native_transport_undecoded 未过。会话结束，DD 恢复。合计 iPhone CMP 4/5，原录制完整性要求继续保留。",
         "basis": "用户清理储存后，使用当前安装载荷的同一份签名交付产物重新准备。Agent 和执行器安装、接入通过。CMP 首轮实际执行五条，58 通过。性能球会在 App 冷启动时重新出现。保持同一包和抓包路径，从已验证关球的前台定向复跑另外四条，13 个阶段的 SearchAll 录制均完整且各命中一次，147 和 108 全部通过，96 的两条各剩两项视觉未决，模型未能确认「测试」文案在当前布局中是否必显。已读回 VPN 会话结束、DD 恢复，设备占用及活动输入释放。"
       },
       "vivo": {
@@ -3186,7 +3203,24 @@
         "feed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-feed-ip-removed-case-only/native-feed-sealed-report.json",
         "sessionStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-feed-ip-removed-case-only/native-feed-session-stop.json",
         "nativeSearch": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-search-existing-native-mode/native-feed-sealed-report.json",
+        "labTargetedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-physical-resume/vivo-lab-sealed-report.json",
+        "labTraceRecheck": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-physical-resume/vivo-lab-trace-recheck-sealed-report.json",
+        "labReview": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-physical-resume/vivo-lab-parent-review.json",
+        "nativeSearchAfterLab": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-native-current-clean/native-feed-sealed-report.json",
+        "labResult": "复用 42 项有封存通过和资源关闭证据的用例。剩余 24 项首轮通过 23 项，组合控件的五项断言通过但缺第 14 条步骤记录，原结果保留为未决。只复跑该项，新报告五项断言通过。按用例 ID 合计 66/66，跨运行和构建。两轮 NetworkTestSession 与夹具路由均独立读回关闭。",
+        "cmpPhysicalReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-cmp-current/cmp-sealed-report.json",
+        "cmpPhysicalFinalReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-cmp-current/final-readback.json",
+        "cmpPhysicalResult": "DD 读回 CMP 已启用，未写覆盖。五条里两条已执行并封存为未决，三条未开始。一个用例未完成原生步骤，147 保留 65 项通过及两项视觉未判（调试层遮挡、模型证据越界）。原抓包Stop后来读回为 closed，正式收尾仍未确认原执行器退出，设备保留围栏和 Run 占用。原结果无重放。",
         "basis": "用户移除写死的 IP 后，在当前 Engine 上复用已验证的已装 Agent。Vilox 自动准备抓包会话，实跑天马 feed/index Mock 通过，并读回网络会话结束。老搜索三条均实际派发，均因未确认原生搜索入口而未决。"
+      },
+      "vivoClosedCaptureRecovery": {
+        "installedBuildId": "492ee1182235431aa27d0b39f2967177",
+        "installation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-closed-capture-recovery/installed.json",
+        "originalRunRetirement": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-closed-capture-recovery/retirement-readback.json",
+        "androidInstallClosure": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-closed-capture-recovery/fresh-prepare-close.json",
+        "freshPreparation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-closed-capture-recovery/retry-after-final-install.json",
+        "review": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-closed-capture-recovery/parent-recovery-review.json",
+        "basis": "新构建通过正式入口结束原 Run 的抓包会话并释放设备占用。首次新准备的安装提交未获回执，同一系统安装会话随后经正式入口确认已结束，六项准备资源全部关闭。再次准备时安装完成，执行器已连接。原 CMP 三条尚未开始的用例已派发，状态以各自封存报告为准。"
       },
       "complete": false
     },
