@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "ccca2db4ea9866988799a049c6b6201960555e5b9cc428e942fd0fcb534cb640"
+const SchemaHash = "32526172217b1749969b5ba8bcdc82106bbd8c7092c1c16bb6806414271c2a8b"
 const NativeSchemaHash = "0d2e404cca10e336cfb9e92dbad8455719ee7d1adfa4ae855b60553115562f12"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -3707,6 +3707,7 @@ type NetworkReplayEntry struct {
 }
 type NetworkRequestMatch struct {
 	Host                   string            `json:"host,omitempty,omitzero"`
+	Hosts                  []string          `json:"hosts,omitempty,omitzero"`
 	Path                   string            `json:"path,omitempty,omitzero"`
 	PathRegex              string            `json:"pathRegex,omitempty,omitzero"`
 	Method                 string            `json:"method,omitempty,omitzero"`
@@ -5066,4 +5067,4 @@ var Methods = map[string]MethodInfo{
 	"device.connection.switchWireless":   {"control.manual", true, true, "required", "devices connection switch-wireless", "", "", "Switch an already prepared Android or Harmony native execution session to the network carrier the Engine currently discovers for the same hardware identity, preserving its native identity, ownership, closure obligations and unknown-input fence. The caller never supplies an IP or port; zero or several discovered carriers return WIRELESS_CARRIER_NOT_DISCOVERED or WIRELESS_CARRIER_AMBIGUOUS. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "dd23a0c7ad3ac07d875750dc9da35706ff69d13aaa27900a951e44bde0b8d4c4", "ios": "2e2f57a94b6335e5324ad0ce10d2ed210c0414c7b3cb51266ddf65c7032448ca", "harmony": "b28e156f418463d37dba4c77af24c192ccf433e8316c0fdc07f7e9de907fc53e"}
+var NativeSourceHashes = map[string]string{"android": "dd23a0c7ad3ac07d875750dc9da35706ff69d13aaa27900a951e44bde0b8d4c4", "ios": "2e2f57a94b6335e5324ad0ce10d2ed210c0414c7b3cb51266ddf65c7032448ca", "harmony": "494e8bf2180cf3b5bdda670f6059536122546c148c4069f2c10654d7e33501f2"}

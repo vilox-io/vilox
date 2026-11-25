@@ -215,10 +215,11 @@ func (n *Netplane) loadHostCaptureTCPEvent(ctx context.Context, workspace string
 type hostCaptureReceiptPagesKey struct{}
 
 type hostCaptureReceiptPage struct {
-	item   contracts.EvidenceItem
-	events []iossimcapture.Event
-	charge int
-	recent *list.Element
+	item                contracts.EvidenceItem
+	events              []iossimcapture.Event
+	lifecycleDocsProven bool
+	charge              int
+	recent              *list.Element
 }
 
 type hostCaptureReceiptPages struct {
@@ -231,6 +232,7 @@ type hostCaptureReceiptPages struct {
 	terminalReceipts                        *recordingTerminalReceipts
 	charge, uniquePages, eventLoads, hits   int
 	evictions                               int
+	lifecycleProofHits                      int
 	readNs, decodeNs                        int64
 }
 

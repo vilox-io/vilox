@@ -39,6 +39,7 @@ type rulePlan struct {
 	once         sync.Once
 	requestBody  bool
 	patterns     map[string]*regexp.Regexp
+	requestHosts []string // Exact alternatives for a request observation plan.
 }
 
 func (p *rulePlan) close() {

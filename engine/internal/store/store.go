@@ -546,9 +546,54 @@ func (s *Store) RequestStatus(ctx context.Context, principal, workspace, method,
 	return map[string]any{"status": state, "result": decoded, "createdAt": strconv.FormatInt(created, 10), "resubmissionExpired": time.Now().UnixMilli()-created > 24*60*60*1000}, nil
 }
 
-func (s *Store) CompactRequests(ctx context.Context, now time.Time) error {
-	_, e := s.DB.ExecContext(ctx, "UPDATE requests SET status='tombstone',result=NULL WHERE status='complete' AND created<?", now.Add(-7*24*time.Hour).UnixMilli())
-	return e
+// CompactRequests scans a bounded page without borrowing the writer. The
+// writer visits only the selected row IDs and rechecks their eligibility.
+func (s *Store) CompactRequests(ctx context.Context, now time.Time, after int64) (int64, error) {
+	const scanLimit, writeLimit = 1024, 32
+	cutoff := now.Add(-7 * 24 * time.Hour).UnixMilli()
+	rows, err := s.readDB.QueryContext(ctx, `
+		SELECT rowid, status='complete' AND created<? FROM requests
+		WHERE rowid>? ORDER BY rowid LIMIT ?`, cutoff, after, scanLimit)
+	if err != nil {
+		return after, err
+	}
+	defer rows.Close()
+
+	next, scanned := after, 0
+	targets := make([]int64, 0, writeLimit)
+	for len(targets) < writeLimit && rows.Next() {
+		var eligible bool
+		if err := rows.Scan(&next, &eligible); err != nil {
+			return after, err
+		}
+		scanned++
+		if eligible {
+			targets = append(targets, next)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return after, err
+	}
+	if err := rows.Close(); err != nil {
+		return after, err
+	}
+	if len(targets) > 0 {
+		ids, err := json.Marshal(targets)
+		if err != nil {
+			return after, err
+		}
+		if _, err := s.DB.ExecContext(ctx, `
+			UPDATE requests SET status='tombstone',result=NULL
+			WHERE rowid IN (SELECT value FROM json_each(?))
+			AND status='complete' AND created<?`, string(ids), cutoff); err != nil {
+			return after, err
+		}
+	}
+	if scanned < scanLimit && len(targets) < writeLimit {
+		// A later pass can pick up requests that completed after this scan.
+		next = 0
+	}
+	return next, nil
 }
 
 func (s *Store) writeResult(ctx context.Context, err error) error {

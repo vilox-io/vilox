@@ -19,7 +19,7 @@ func (n *Netplane) ObserveAttempt(ctx context.Context, workspace, bindingID stri
 	if q.TimeoutMs != nil && *q.TimeoutMs > int64((1<<63-1)/time.Millisecond) {
 		return result, errors.New("NETWORK_REQUEST_TIMEOUT_UNREPRESENTABLE")
 	}
-	plan, err := compileRulePlan(ctx, n.ruleMemory, workspace, []Rule{requestMatchRule(q.Match)})
+	plan, err := compileRequestPlan(ctx, n.ruleMemory, workspace, q.Match)
 	if err != nil {
 		return result, err
 	}

@@ -313,7 +313,7 @@ export class NativeExecutor implements ActPort {
       const sessionId = this.session.id;
       readAPI = 'UiWindow.getBundleName';
       const app = await this.readFocusedWindowApp(driver, current, 'focused_window_missing');
-      if (typeof app !== 'string' || app.length === 0) { validation = 'foreground_app_invalid'; throw new Error('foreground application unavailable'); }
+      if (typeof app !== 'string') { validation = 'foreground_app_invalid'; throw new Error('foreground application unavailable'); }
       stage = CaptureStage.Geometry;
       readAPI = 'Driver.getDisplaySize';
       const size = await driver.getDisplaySize();
@@ -462,6 +462,11 @@ export class NativeExecutor implements ActPort {
     try {
       const app = await window.getBundleName();
       if (current) { current(); }
+      // A focused window can briefly have no App owner during a transition.
+      // Discard this sample without granting input authority.
+      if (app === '') {
+        throw new NativeObservationFailure(ObservationFailureCode.CaptureChanged, CaptureStage.Window);
+      }
       return app;
     } catch (error) {
       // UiTest can return a focused handle that becomes invisible or is

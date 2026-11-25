@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,6 +38,44 @@ func requestMatchRule(match contracts.NetworkRequestMatch) Rule {
 	return rule
 }
 
+func compileRequestPlan(ctx context.Context, pool *captureMemory, workspace string, match contracts.NetworkRequestMatch) (*rulePlan, error) {
+	if len(match.Hosts) > 0 {
+		if match.Host != "" || len(match.Hosts) > 16 {
+			return nil, errors.New("NETWORK_REQUEST_HOSTS_INVALID")
+		}
+		seen := map[string]bool{}
+		for _, host := range match.Hosts {
+			key := canonicalRecordingPlanHost(host)
+			if !validRecordingPlanMatchHost(host) || seen[key] {
+				return nil, errors.New("NETWORK_REQUEST_HOSTS_INVALID")
+			}
+			seen[key] = true
+		}
+	}
+	plan, err := compileRulePlan(ctx, pool, workspace, []Rule{requestMatchRule(match)})
+	if err == nil {
+		plan.requestHosts = slices.Clone(match.Hosts)
+	}
+	return plan, err
+}
+
+func requestHostsMatch(hosts []string, host string) bool {
+	key := canonicalRecordingPlanHost(host)
+	return slices.ContainsFunc(hosts, func(candidate string) bool {
+		return canonicalRecordingPlanHost(candidate) == key
+	})
+}
+
+func requestPlanExcludesHost(plan *rulePlan, host string) bool {
+	if plan == nil || len(plan.rules) != 1 || host == "" {
+		return false
+	}
+	if len(plan.requestHosts) != 0 {
+		return !requestHostsMatch(plan.requestHosts, host)
+	}
+	return plan.rules[0].Host != "" && !strings.EqualFold(plan.rules[0].Host, host)
+}
+
 func flowFact(flow contracts.Flow) contracts.NetworkFlowFact {
 	return contracts.NetworkFlowFact{FlowID: flow.FlowID, Method: flow.Method, URL: flow.URL, Status: flow.Status, RuleID: flow.RuleID, Lifecycle: flow.Lifecycle, Incomplete: flow.Incomplete, Truncated: flow.Truncated, Error: flow.Error, RuleRevision: flow.RuleRevision, RuleSnapshotID: flow.RuleSnapshotID, RulesHash: flow.RulesHash, RequestComplete: flow.RequestComplete, AppIdentity: flow.AppIdentity, SourceLevel: flow.SourceLevel}
 }
@@ -46,6 +85,10 @@ func (n *Netplane) evaluateRequest(ctx context.Context, workspace string, flow c
 	request, err := http.NewRequest(flow.Method, flow.URL, nil)
 	if err != nil {
 		return result, err
+	}
+	if len(plan.requestHosts) != 0 && !requestHostsMatch(plan.requestHosts, request.URL.Hostname()) {
+		result.metadataNonmatch = true
+		return result, nil
 	}
 	match := &requestMatch{request: request, patterns: plan.patterns}
 	// Reject only metadata predicates whose original facts are already durable.
@@ -284,7 +327,7 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 	if timeout != nil && *timeout > int64((1<<63-1)/time.Millisecond) {
 		return result, errors.New("NETWORK_REQUEST_TIMEOUT_UNREPRESENTABLE")
 	}
-	plan, err := compileRulePlan(ctx, n.ruleMemory, workspace, []Rule{requestMatchRule(match)})
+	plan, err := compileRequestPlan(ctx, n.ruleMemory, workspace, match)
 	if err != nil {
 		return result, err
 	}

@@ -34,6 +34,8 @@ const recordingCheckpointHeldSourceLimit = 1024
 // deadline with enough headroom for both the native gate and caller wait.
 const recordingHostCheckpointDuration = 15 * time.Second
 
+var errRecordingHostCheckpointDeadline = errors.New("NETWORK_RECORDING_CHECKPOINT_DEADLINE_EXCEEDED")
+
 // One physical source, with the transferred header and child prefix in their
 // original domains. No child offset is presented as another native TCP cut.
 type recordingConnectInputPrefix struct {
@@ -48,7 +50,8 @@ type recordingConnectInputPrefix struct {
 	HeaderAdmissions []store.NetworkRequestAdmission `json:"headerAdmissions"`
 	Input            connectInputPrefixAck           `json:"input"`
 	Cut              inputCheckpointCut              `json:"cut"`
-	Live             liveInputCheckpointFacts        `json:"live"`
+	Live             *liveInputCheckpointFacts       `json:"live,omitempty"`
+	EmptyChildWire   bool                            `json:"emptyChildWire,omitempty"`
 }
 
 type recordingHostInputDomain struct {
@@ -101,6 +104,14 @@ type recordingHostInputLease struct {
 	connect        *connectLiveInputOwner
 	connectLease   *connectInputCheckpointLease
 	connectFacts   *recordingConnectInputPrefix
+}
+
+func connectCutContainsOnlyHeader(h connectProtocolHandoff, ack connectInputPrefixAck, partition *connectReadErrorPartition) bool {
+	empty := digest.Hash(nil)
+	return h.ReadAheadBytes == 0 && h.ReadAheadSHA256 == empty &&
+		ack.Input == (inputCheckpointPrefix{SHA256: empty}) &&
+		ack.Combined == (inputCheckpointPrefix{Bytes: h.HeaderBytes, SHA256: h.HeaderSHA256}) &&
+		partition != nil && partition.ChildCount == 0 && len(partition.Child) == 0 && partition.ChildTLS == nil
 }
 
 type recordingTerminalFlowKey struct{ nativeID, tunnelID string }
@@ -622,6 +633,12 @@ func revalidateRecordingLiveHostInput(ctx context.Context, input recordingHostIn
 		if !reflect.DeepEqual(ack.ReadQualification, saved.Input.ReadQualification) || !reflect.DeepEqual(partition, saved.ReadPartition) || !reflect.DeepEqual(header.Admissions, saved.HeaderAdmissions) || ack.Input != saved.Input.Input || ack.Combined != saved.Input.Combined || ack.CheckpointID != saved.Input.CheckpointID || ack.ParentTunnelID != saved.ParentTunnelID || ack.TunnelID != saved.TunnelID {
 			return errors.New("NETWORK_RECORDING_CONNECT_FRONTIER_CHANGED")
 		}
+		if saved.EmptyChildWire {
+			if !connectCutContainsOnlyHeader(owner.handoff, ack, partition) {
+				return errors.New("NETWORK_RECORDING_CONNECT_FRONTIER_CHANGED")
+			}
+			return nil
+		}
 	}
 	facts, err := input.owner.revalidateRecordingInputCheckpoint(ctx, input.cut, input.lease)
 	if err != nil {
@@ -708,32 +725,41 @@ func prepareRecordingConnectPrefix(ctx context.Context, root, child *transparent
 	}
 	childCut := inputCheckpointCut{CheckpointID: domain.Cut.CheckpointID, SourceID: child.id, Observed: ack.Input, Sent: ack.Input, HostWire: ack.Input}
 	owned.cut = childCut
-	timing.setWait("connect_child_parser_checkpoint")
-	facts, lease, err := child.recordingInputCheckpoint(ctx, childCut)
-	owned.lease, owned.facts = lease, facts
-	if err != nil {
-		return owned, err
-	}
-	// Re-read the continuation after the actual TLS/parser demand has joined.
-	ack, err = owned.connectLease.snapshot()
-	if err != nil {
-		return owned, err
+	proof := &recordingConnectInputPrefix{ReadPartition: partition, Contract: "go_connect_composite_input_prefix_v3", PhysicalSource: owner.physical, ParentTunnelID: root.id, TunnelID: child.id, Authority: owner.authority, Status: owner.status, Handoff: owner.handoff, HeaderAdmissions: header.Admissions, Input: ack, Cut: childCut}
+	// If the physical cut ends at the CONNECT header, the held child gate
+	// proves no application input reached the child. Its parser may start
+	// after release and does not supply evidence for this cut.
+	proof.EmptyChildWire = connectCutContainsOnlyHeader(owner.handoff, ack, partition)
+	if !proof.EmptyChildWire {
+		timing.setWait("connect_child_parser_checkpoint")
+		facts, lease, err := child.recordingInputCheckpoint(ctx, childCut)
+		owned.lease, owned.facts = lease, facts
+		if err != nil {
+			return owned, err
+		}
+		proof.Live = &facts
+		proof.Input, err = owned.connectLease.snapshot()
+		if err != nil {
+			return owned, err
+		}
 	}
 	timing.setWait("connect_header_publications")
 	headerPubs, err := awaitInputCheckpointPublications(ctx, header)
 	if err != nil {
 		return owned, err
 	}
-	timing.setWait("connect_child_publications")
-	childPubs, err := awaitInputCheckpointPublications(ctx, facts)
-	if err != nil {
-		return owned, err
+	domain.Publications = headerPubs
+	if proof.Live != nil {
+		timing.setWait("connect_child_publications")
+		childPubs, err := awaitInputCheckpointPublications(ctx, *proof.Live)
+		if err != nil {
+			return owned, err
+		}
+		domain.Publications = append(domain.Publications, childPubs...)
 	}
 	timing.setWait("")
-	proof := &recordingConnectInputPrefix{ReadPartition: partition, Contract: "go_connect_composite_input_prefix_v3", PhysicalSource: owner.physical, ParentTunnelID: root.id, TunnelID: child.id, Authority: owner.authority, Status: owner.status, Handoff: owner.handoff, HeaderAdmissions: header.Admissions, Input: ack, Cut: childCut, Live: facts}
 	owned.connectFacts = proof
 	domain.Connect = proof
-	domain.Publications = append(headerPubs, childPubs...)
 	return owned, nil
 }
 
@@ -916,14 +942,19 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	}
 	preflightNs, preflightPages := time.Since(preflightStarted).Nanoseconds(), pages.uniquePages
 	// Historical journal catch-up and page decoding precede native gate admission.
-	// Bound local held work separately; the native five-second deadline and
+	// Bound local held work separately; the native deadline and
 	// the current-hold and release checks still enforce the actual source window.
 	ctx, sourceReads := store.WithNetworkBindingSourceReadReuse(ctx, workspace,
 		func(size int) bool { return n.captureMemory.acquire(workspace, size) },
 		func(size int) { n.captureMemory.release(workspace, size) })
 	defer sourceReads.Close()
-	holdCtx, stopHold := context.WithTimeout(ctx, recordingHostCheckpointDuration)
+	holdCtx, stopHold := context.WithTimeoutCause(ctx, recordingHostCheckpointDuration, errRecordingHostCheckpointDeadline)
 	defer stopHold()
+	defer func() {
+		if errors.Is(err, context.DeadlineExceeded) && context.Cause(holdCtx) == errRecordingHostCheckpointDeadline {
+			err = fmt.Errorf("%w: %w", errRecordingHostCheckpointDeadline, err)
+		}
+	}()
 	started := time.Now()
 	timing.setPhase("producer_receipt")
 	// Summarize after deferred cleanup, before cancelling the held context
@@ -948,6 +979,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 			"domainsTotal", timing.domainsTotal, "domainsCompleted", timing.domainsCompleted, "currentNativeId", timing.nativeID, "currentSourceId", timing.sourceID, "domainKind", timing.domainKind, "domainElapsedNs", domainNs,
 			"lastCompletedNativeId", timing.lastCompletedNativeID, "waitKind", timing.waitKind, "waitElapsedNs", waitNs, "cleanupNs", timing.cleanupNs,
 			"uniquePages", pages.uniquePages, "eventLoads", pages.eventLoads, "pageReuseHits", pages.hits, "pageEvictions", pages.evictions, "retainedBytes", pages.charge, "pageReadNs", pages.readNs, "pageDecodeNs", pages.decodeNs, "sourceRowReads", sourceReads.Stats(),
+			"lifecyclePageProofReuse", pages.lifecycleProofHits,
 			"terminalPreflightReceipts", len(terminalReceipts.prepared), "terminalPreflightHits", terminalReceipts.hits)
 	}()
 	var leases []recordingHostInputLease
@@ -982,10 +1014,8 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	if err = n.verifyRecordingResetExclusions(holdCtx, workspace, recording, prefix); err != nil {
 		return result, true, err
 	}
-	// The completed prefix owns typed facts and immutable evidence references,
-	// never the decoded journal pages. Free that phase's scratch before output
-	// allocation. The full release proof reads its original pages after resume.
-	pages.releasePages()
+	// Release verification still checks the original cut. Keep its immutable
+	// pages cached until then, and evict them if prefix output needs the space.
 	// The row cache is scratch for assembling the domain inventory. The
 	// remaining live-owner checks still read and validate their current rows.
 	sourceReads.Close()
@@ -1080,6 +1110,18 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 // Marshal one domain at a time in both passes so encoder scratch stays bounded.
 func (n *Netplane) publishRecordingHostPrefix(ctx context.Context, workspace string, prefix recordingHostPrefix) (contracts.EvidenceItem, func(), error) {
 	var item contracts.EvidenceItem
+	pages, _ := ctx.Value(hostCaptureReceiptPagesKey{}).(*hostCaptureReceiptPages)
+	reserve := func(size int) bool {
+		if pages != nil && pages.charge != 0 {
+			if acquireRecordingMemory(n.captureMemory, workspace, size, pages) {
+				return true
+			}
+			// A cache miss must not reduce the existing output budget once
+			// the reusable pages have been released.
+			pages.releasePages()
+		}
+		return n.captureMemory.acquire(workspace, size)
+	}
 	budget := func(stage string, required int) error {
 		slog.Info("Host recording prefix allocation refused", "checkpointId", prefix.Producer.CheckpointID,
 			"stage", stage, "requiredBytes", required, "availableBytes", n.captureMemory.available(workspace))
@@ -1095,7 +1137,7 @@ func (n *Netplane) publishRecordingHostPrefix(ctx context.Context, workspace str
 		}
 		// Marshal retains encoder scratch and returns an independent copy.
 		scratch := int(bound) * 3
-		if !n.captureMemory.acquire(workspace, scratch) {
+		if !reserve(scratch) {
 			return budget("marshal_scratch", scratch)
 		}
 		defer n.captureMemory.release(workspace, scratch)
@@ -1140,7 +1182,7 @@ func (n *Netplane) publishRecordingHostPrefix(ctx context.Context, workspace str
 	}); err != nil {
 		return item, nil, err
 	}
-	if !n.captureMemory.acquire(workspace, size) {
+	if !reserve(size) {
 		return item, nil, budget("encoded_prefix", size)
 	}
 	defer n.captureMemory.release(workspace, size)

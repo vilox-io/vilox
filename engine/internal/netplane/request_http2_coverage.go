@@ -59,10 +59,11 @@ func (r *tcpHostReceipt) http2RequestPrefixForRecordingTerminal() *http2RequestP
 		// prefix validator in control: the request side must be complete and
 		// every protocol error must have positive response-direction provenance.
 		// Only a response reset after a complete request admits this bounded
-		// terminal; the resulting response stream remains an explicit gap.
+		// terminal. The reset still records a failed response after the stream
+		// has left the active roster.
 		prefix := r.requestScope().verifiedHTTP2RequestPrefix(true, false, "")
 		if prefix == nil || len(prefix.ResponseProtocolErrors) != 1 ||
-			prefix.ResponseProtocolErrors["stream_reset_after_request_end"] <= 0 {
+			prefix.ResponseProtocolErrors[http2ResponseReset] <= 0 {
 			return nil
 		}
 		return prefix
@@ -137,7 +138,8 @@ func (scope requestProtocolScope) verifiedHTTP2RequestPrefix(requestBounded, con
 		prefix.UnfinishedResponseStreams < 0 ||
 		recordingTerminalError != "" &&
 			(prefix.UnfinishedRequestStreams != 0 || prefix.UnfinishedResponseStreams != 0 || len(prefix.UnfinishedStreams) != 0) ||
-		recordingTerminalError == "" && !controlOnly && len(prefix.UnfinishedStreams) == 0 {
+		recordingTerminalError == "" && !controlOnly && len(prefix.UnfinishedStreams) == 0 &&
+			(len(prefix.ResponseProtocolErrors) != 1 || prefix.ResponseProtocolErrors[http2ResponseReset] <= 0) {
 		return nil
 	}
 	// The merged failure is retained. Every reported protocol error must have
@@ -264,7 +266,7 @@ func (n *Netplane) verifyPublishedRequestDomain(ctx context.Context, workspace s
 func (n *Netplane) verifyPublishedProtocolRequestDomain(ctx context.Context, workspace string, binding contracts.Binding, physical store.NetworkTransportIdentity, scope requestProtocolScope, admitted int64, plan *rulePlan, requireNonmatch bool) (bool, []string, error) {
 	if plan == nil {
 		var err error
-		plan, err = compileRulePlan(ctx, n.ruleMemory, workspace, []Rule{requestMatchRule(contracts.NetworkRequestMatch{})})
+		plan, err = compileRequestPlan(ctx, n.ruleMemory, workspace, contracts.NetworkRequestMatch{})
 		if err != nil {
 			return false, nil, err
 		}
