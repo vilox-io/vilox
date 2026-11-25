@@ -358,11 +358,18 @@ type harmonyReplacementSource struct {
 }
 
 func validateHarmonyReplacementSource(s providers.ExecutorReplacementScope, f harmonyReplacementSource, packageAbsent bool) error {
+	if !f.LaunchersAbsent {
+		return errors.New("HARMONY_REPLACEMENT_SOURCE_STILL_PRESENT")
+	}
+	return validateHarmonySourceInventory(s, f, packageAbsent)
+}
+
+func validateHarmonySourceInventory(s providers.ExecutorReplacementScope, f harmonyReplacementSource, packageAbsent bool) error {
 	rows, err := completeProcessTable([]byte(f.Processes))
 	if err != nil {
 		return err
 	}
-	if nativeSourceAppPresent(rows) || !f.SDKComplete || len(f.SDK) != 0 || !f.LaunchersAbsent {
+	if nativeSourceAppPresent(rows) || !f.SDKComplete || len(f.SDK) != 0 {
 		return errors.New("HARMONY_REPLACEMENT_SOURCE_STILL_PRESENT")
 	}
 	user, present, err := replacementApps([]byte(f.Apps))
@@ -384,6 +391,13 @@ func validateHarmonyReplacementSource(s providers.ExecutorReplacementScope, f ha
 	return nil
 }
 func (p *Provider) replacementSource(ctx context.Context, s providers.ExecutorReplacementScope) (harmonyReplacementSource, error) {
+	return p.observeHarmonySource(ctx, s, func(rows map[int]string) (bool, error) {
+		err := p.confirmNativeLaunchersAbsent(ctx, contracts.PreparationRecord{PreparationID: s.PreparationID}, s.Device, rows)
+		return err == nil, err
+	})
+}
+
+func (p *Provider) observeHarmonySource(ctx context.Context, s providers.ExecutorReplacementScope, checkLaunchers func(map[int]string) (bool, error)) (harmonyReplacementSource, error) {
 	var f harmonyReplacementSource
 	raw, err := p.shell(ctx, s.Device, []string{"ps", "-A", "-o", "PID,NAME"})
 	if err != nil {
@@ -394,10 +408,10 @@ func (p *Provider) replacementSource(ctx context.Context, s providers.ExecutorRe
 	if err != nil {
 		return f, err
 	}
-	if err = p.confirmNativeLaunchersAbsent(ctx, contracts.PreparationRecord{PreparationID: s.PreparationID}, s.Device, rows); err != nil {
+	f.LaunchersAbsent, err = checkLaunchers(rows)
+	if err != nil {
 		return f, err
 	}
-	f.LaunchersAbsent = true
 	raw, err = p.shell(ctx, s.Device, []string{"ps", "-A", "-o", "PID,UID,NAME"})
 	if err != nil {
 		return f, err

@@ -3164,6 +3164,32 @@
   },
   "currentAcceptance": {
     "state": "current_build_simulator_and_physical_acceptance_open",
+    "nov25PhysicalContinuation": {
+      "installedBuildId": "dc9ab5d59a794df79581f2306a33022b",
+      "installation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-harmony-observer-engine-install.stdout",
+      "harmonyPhysical": {
+        "originalFinalization": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-installed-observer-harmony-finalization-readback.json",
+        "freshPreparation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-installed-observer-harmony-bili-prepare.result.json",
+        "businessSessionRestore": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-harmony-physical-finish-after-proven-route-close.json",
+        "native58And89": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-harmony-58-89-existing-native-mode/native-feed-sealed-report.json",
+        "basis": "新版正式收尾释放原执行占用和活动输入，旧准备资源关闭，旧网络会话结束。原报告和未决输入保留。新准备成功接通，原生 VPN 会话下天马 feed/index Mock 命中。接续的老搜索 96 启动 App 后等待搜索入口超时。业务运行的原抓包和路由另行关闭，正式收尾读回会话 ended。首次归还时收尾流程把已关闭抓包的会话从 paused 改回 unresolved，引发自己的所有权快照校验失败。源码已去掉此处重复转换，仍需新构建验证。随后定向派发老搜索 58 和 89，分别在抓包激活和等待搜索入口时超时，会话正常关闭。"
+      },
+      "iphone": {
+        "currentPreparation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-installed-observer-iphone-current-prepare.result.json",
+        "cmpOriginalReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-installed-observer-iphone-cmp-five/cmp-sealed-report.json",
+        "cmpOverlayFreeReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-cmp-overlay-free-comparison/cmp-sealed-report.json",
+        "cmpOverlayFreeReview": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-iphone-cmp-overlay-free-comparison/parent-review.json",
+        "basis": "用户清理储存后，使用当前安装载荷的同一份签名交付产物重新准备。Agent 和执行器安装、接入通过。CMP 首轮实际执行五条，58 通过。性能球会在 App 冷启动时重新出现。保持同一包和抓包路径，从已验证关球的前台定向复跑另外四条，13 个阶段的 SearchAll 录制均完整且各命中一次，147 和 108 全部通过，96 的两条各剩两项视觉未决，模型未能确认「测试」文案在当前布局中是否必显。已读回 VPN 会话结束、DD 恢复，设备占用及活动输入释放。"
+      },
+      "vivo": {
+        "prepared": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-installed-observer-vivo-bili-prepare.result.json",
+        "feed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-feed-ip-removed-case-only/native-feed-sealed-report.json",
+        "sessionStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-feed-ip-removed-case-only/native-feed-session-stop.json",
+        "nativeSearch": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/goal-vivo-search-existing-native-mode/native-feed-sealed-report.json",
+        "basis": "用户移除写死的 IP 后，在当前 Engine 上复用已验证的已装 Agent。Vilox 自动准备抓包会话，实跑天马 feed/index Mock 通过，并读回网络会话结束。老搜索三条均实际派发，均因未确认原生搜索入口而未决。"
+      },
+      "complete": false
+    },
     "nov25DeviceContinuation": {
       "installedBuildId": "59dcffac452343ac9fd7f8d76fd778f0",
       "runtimeReceipt": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/closed-owner-engine-recover.stdout.json",

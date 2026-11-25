@@ -1156,7 +1156,14 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 		if e = n.CloseIOSPreparations(ctx, workspace, s.SessionID); e != nil {
 			return s, e
 		}
-		if e = n.closeHarmonySessionCapture(ctx, workspace, s.SessionID, true); e != nil {
+		if retiredHarmony {
+			// The verified source is already retired. Close its carrier route
+			// without rewriting the control snapshot used to return the borrow.
+			e = n.HarmonyCapture.Close(ctx, workspace, s.Capture.Facts.NativeCaptureID)
+		} else {
+			e = n.closeHarmonySessionCapture(ctx, workspace, s.SessionID, true)
+		}
+		if e != nil {
 			return s, e
 		}
 		if e = n.closeAndroidCapture(ctx, workspace, s.SessionID, true); e != nil {

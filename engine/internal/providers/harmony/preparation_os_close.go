@@ -63,7 +63,7 @@ type preparationOSCloseObservation struct {
 	CommandHostInventory   string                       `json:"commandHostInventory"`
 	CommandRemoteInventory string                       `json:"commandRemoteInventory"`
 	CommandProducersClosed bool                         `json:"commandProducersClosed"`
-	LauncherRetirement     *aaObserverRetirement        `json:"launcherRetirement,omitempty"`
+	CompletionObserver     *publicAAObserver            `json:"completionObserver,omitempty"`
 	Extension              *extensionOSCloseObservation `json:"extension,omitempty"`
 	ObservedAt             string                       `json:"observedAt"`
 	Error                  string                       `json:"error,omitempty"`
@@ -530,34 +530,29 @@ func (p *Provider) closeNativeSourceOS(ctx context.Context, r contracts.Preparat
 			}
 		}
 	}
-	// This census independently requires App/UID, SDK and original aa/sh exit.
-	// A bundle stop acknowledgement or a disconnected host is not its proof.
+	// The readback independently proves the App and SDK are gone and no
+	// outstanding sender or launcher can create another executor.
 	observeErr := p.confirmOSCloseCommandProducers(ctx, intent, &observation)
 	if observeErr == nil && extension {
 		observation.Extension, observeErr = p.observeExtensionOSClose(ctx, r, intent)
 	}
 	var source harmonyReplacementSource
 	if observeErr == nil {
-		source, observeErr = p.replacementSource(ctx, intent.Scope)
-		if !extension && errors.Is(observeErr, errHarmonyNativeLauncherStillPresent) {
-			observation.LauncherRetirement, observeErr = p.retireOriginalAAObserver(ctx, r, intent, source.Processes)
-			if observation.LauncherRetirement != nil && observation.LauncherRetirement.attemptedNow {
-				// A newly attempted signal creates another sender. Check it and
-				// the old source even if HDC did not return an acknowledgement.
-				observation.CommandProducersClosed = false
-				dispatchErr := observeErr
-				observeErr = p.confirmOSCloseCommandProducers(ctx, intent, &observation)
-				if observeErr == nil {
-					source, observeErr = p.replacementSource(ctx, intent.Scope)
-				}
-				if errors.Is(observeErr, errHarmonyNativeLauncherStillPresent) {
-					observeErr = errors.Join(dispatchErr, observeErr)
-				}
+		source, observeErr = p.observeHarmonySource(ctx, intent.Scope, func(rows map[int]string) (bool, error) {
+			err := p.confirmNativeLaunchersAbsent(ctx, r, carrier, rows)
+			if extension || !errors.Is(err, errHarmonyNativeLauncherStillPresent) {
+				return err == nil, err
 			}
-		}
+			observation.CompletionObserver, err = p.observePublicAAObserver(ctx, r, intent, rows)
+			return false, err
+		})
 	}
+	observation.Source = source
 	if observeErr == nil {
-		observeErr = validateHarmonyReplacementSource(intent.Scope, source, false)
+		observeErr = validateOSCloseSource(intent, observation)
+	}
+	if observeErr == nil && observation.CompletionObserver != nil {
+		observeErr = p.verifyPublicAAObserver(ctx, r, intent, *observation.CompletionObserver)
 	}
 	if observeErr == nil {
 		observeErr = p.replacementPackageScope(ctx, intent.Scope, true)
@@ -574,7 +569,6 @@ func (p *Provider) closeNativeSourceOS(ctx context.Context, r contracts.Preparat
 			}
 		}
 	}
-	observation.Source = source
 	observation.ObservedAt = store.Now()
 	if observeErr != nil {
 		observation.Error = observeErr.Error()

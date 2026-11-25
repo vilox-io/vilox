@@ -32,6 +32,7 @@ func (p *Provider) closeOwnedNativeProcessOn(ctx context.Context, r contracts.Pr
 		return proof, failedStartupErr
 	}
 	var disposed string
+	var independentlyObserved bool
 	var err error
 	backend := providers.BindingString(r, "harmonyUiTestBackend")
 	if backend == "extension" {
@@ -45,6 +46,7 @@ func (p *Provider) closeOwnedNativeProcessOn(ctx context.Context, r contracts.Pr
 		switch backend {
 		case "public-api26":
 			disposed, err = p.closePreparedNativeSourceOS(ctx, r, carrier)
+			independentlyObserved = true
 		case "extension":
 			disposed, err = p.closeRestartRequiredExtension(ctx, r, carrier)
 			if errors.Is(err, errExtensionOSCloseNotRequired) {
@@ -62,6 +64,10 @@ func (p *Provider) closeOwnedNativeProcessOn(ctx context.Context, r contracts.Pr
 	launcher, err := p.closeNativeSourceLauncher(ctx, r)
 	if err != nil {
 		return "", err
+	}
+	proof := "owned-harmony-executor-bundle-closed:" + r.PreparationID + ":" + disposed + ":" + launcher
+	if independentlyObserved {
+		return proof, nil
 	}
 	rows, err := p.nativeSourceProcessTable(ctx, carrier)
 	if err != nil {
@@ -92,7 +98,7 @@ func (p *Provider) closeOwnedNativeProcessOn(ctx context.Context, r contracts.Pr
 	if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
 		return "", err
 	}
-	return "owned-harmony-executor-bundle-closed:" + r.PreparationID + ":" + disposed + ":" + launcher, nil
+	return proof, nil
 }
 
 // The extension Runner can exit after the platform started its test App but
