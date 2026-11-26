@@ -19266,7 +19266,10 @@
               "iosNativeReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-native-and-cmp147-final-delta/native-feed-acceptance-readback.json",
               "androidCMPReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp58-96-147-final-delta/cmp-acceptance-readback.json",
               "androidCarrierRecovery": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp58-96-147-final-delta/carrier-recovery-readback.json",
-              "androidUntouchedAssignment": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp58-96-147-final-delta/untouched-cells-assign.json"
+              "androidUntouchedAssignment": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp58-96-147-final-delta/untouched-cells-assign.json",
+              "cmp147Basis": "iOS 147 跑完 44/85 项断言，其余未运行，DD 恢复并关闭 7 项所需资源及会话。Android 147 独立复跑时模拟器进程退出，89 项均未运行。重新启动原模拟器后，从原已封存 Run 收尾，再关闭原会话，读回会话 ended、路由 closed。两份 147 原报告都保留未决。",
+              "iosCMP147Report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-native-and-cmp147-final-delta/cmp-sealed-report.json",
+              "androidCMP147Closure": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-after-carrier-rebind/post-restart-final-readback.json"
             },
             "harmonySDKBeforeCaptureControl": {
               "buildId": "c75735af74a342dfa32043bd98ae1879",
