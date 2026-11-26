@@ -28,6 +28,7 @@ var ErrNotFound = errors.New("not found")
 type Store struct {
 	DB             *sql.DB
 	readDB         *sql.DB
+	checkpointDB   *sql.DB
 	Root           string
 	mu             sync.Mutex
 	wake           chan struct{}
@@ -92,7 +93,7 @@ func Open(root string) (*Store, error) {
 	if err = os.Chmod(root, 0700); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", sqliteURI(filepath.Join(root, "state.sqlite"), url.Values{"mode": {"rwc"}, "_pragma": {"journal_mode(WAL)", "synchronous(FULL)", "fullfsync(ON)", "busy_timeout(5000)", "foreign_keys(ON)", "secure_delete(OFF)"}}))
+	db, err := sql.Open("sqlite", sqliteURI(filepath.Join(root, "state.sqlite"), url.Values{"mode": {"rwc"}, "_pragma": {"journal_mode(WAL)", "synchronous(FULL)", "fullfsync(ON)", "busy_timeout(5000)", "foreign_keys(ON)", "secure_delete(OFF)", "wal_autocheckpoint(0)"}}))
 	if err != nil {
 		return nil, err
 	}
@@ -199,6 +200,9 @@ func Open(root string) (*Store, error) {
 	if err = s.openReaders(); err != nil {
 		db.Close()
 		return nil, err
+	}
+	if err = s.openWALCheckpointer(); err != nil {
+		return nil, errors.Join(err, s.closeDatabases())
 	}
 	return s, nil
 }

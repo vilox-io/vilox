@@ -237,6 +237,12 @@ def ios_capture_identity_hash(identity):
 
 
 def verify_reusable_capture_source(previous, source):
+    if (previous / '.codex-plugin/plugin.json').is_file():
+        package = verify(previous, emit=False)
+        runtime = previous / 'runtime'
+        receipt = verify_ios_simulator_capture_component(runtime)
+        return runtime, receipt, {'sourcePlugin': str(previous), 'buildId': package['buildId'],
+                                  'sourceTreeSha256': package['sourceTreeSha256']}
     before, after = read_json(previous / 'source-before.json'), read_json(previous / 'source-after.json')
     files = before.get('files')
     if not isinstance(files, list) or before != after:
@@ -268,7 +274,7 @@ def verify_reusable_capture_source(previous, source):
     declared = {name: entry for name, entry in manifest.get('files', {}).items()
                 if name == IOS_CAPTURE_RECEIPT or name.startswith(IOS_CAPTURE_RELATIVE + '/')}
     if declared != expected: raise SystemExit('Reusable capture runtime file inventory differs')
-    return receipt, {'sourceBuild': str(previous), 'buildId': manifest['buildId'], 'sourceTreeSha256': tree_hash}
+    return runtime, receipt, {'sourceBuild': str(previous), 'buildId': manifest['buildId'], 'sourceTreeSha256': tree_hash}
 
 
 def verify_capture_signer(subject, identity, entitlements=None):
@@ -294,8 +300,7 @@ def build_ios_simulator_capture_component(host, runtime, sign_identity=None, hos
     provenance = None
     if component:
         previous = component.resolve(strict=True)
-        prior_runtime = previous / 'plugin/runtime'
-        prior, provenance = verify_reusable_capture_source(previous, source)
+        prior_runtime, prior, provenance = verify_reusable_capture_source(previous, source)
         expected = {path.relative_to(source).as_posix(): digest(path) for path in [source / 'build.py', *sorted((source / 'Sources').glob('*.swift'))]}
         manifest = read_json(prior_runtime / IOS_CAPTURE_RELATIVE / 'build.json')
         if prior['sourceSHA256'] != expected or manifest['bundleVersion'] != bundle_version:
@@ -718,7 +723,7 @@ async def probe_mcp(command, cwd):
     return responses
 
 
-def verify(plugin):
+def verify(plugin, *, emit=True):
     if plugin.is_symlink() or (plugin / 'runtime').is_symlink():
         raise SystemExit('Plugin root/runtime must not be a symlink')
     plugin = plugin.resolve()
@@ -785,7 +790,8 @@ def verify(plugin):
                'pluginFiles': len(manifest['pluginFiles']),
                'mcp': command, 'bootstrapTools': sorted(tools), 'localSigning': signing,
                'studioStarted': False}
-    print(json.dumps(receipt))
+    if emit:
+        print(json.dumps(receipt))
     return receipt
 
 
@@ -930,7 +936,7 @@ def main():
     item.add_argument('--ios-capture-bundle-version', required=True, help='explicit provider bundle version; increase for each changed extension')
     item.add_argument('--ios-capture-host-profile', type=Path, help='exact dev.vilox.studio macOS host profile; never the former companion profile')
     item.add_argument('--ios-capture-provider-profile', type=Path, help='exact existing macOS app-proxy provider profile; omitted profile leaves signing pending')
-    item.add_argument('--ios-capture-component', type=Path, help='reuse the exact single-host component from this explicit completed plugin build directory; requires unchanged recipe/Swift, signing identity and exact provider profile')
+    item.add_argument('--ios-capture-component', type=Path, help='reuse the exact signed capture component from a completed build directory or a verified plugin; requires unchanged recipe/Swift, signing identity and exact provider profile')
     item.add_argument('--ios-agent-profile', type=Path, help='exact physical Agent development profile; requires all three iOS profiles, device UDIDs and the existing --sign-identity')
     item.add_argument('--ios-packet-tunnel-profile', type=Path, help='exact physical embedded PacketTunnel development profile')
     item.add_argument('--ios-runner-profile', type=Path, help='exact physical XCTest Runner development profile')
