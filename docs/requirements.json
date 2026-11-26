@@ -19260,6 +19260,14 @@
               "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/simulator-android-ios-current-mixed-lab/sealed-report.json",
               "readback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/simulator-android-ios-current-mixed-lab/final-readback.json"
             },
+            "androidIosSimulatorBusinessDelta": {
+              "buildId": "0d717c9ea18f4493a31a1cff59f3e532",
+              "basis": "iOS 老搜索 96、89、58 通过 14 项断言，各有一条 HTTP/2 SearchAll Mock 实际交付。Android CMP 147 首次运行在连接代际变化期间未完成业务步骤，仅启动 App 已确定完成。原会话正式重绑后，只恢复两条尚未开始的选例，58 与 96 标题通过全部 52 项断言并实际交付五条 HTTP/2 SearchAll Mock。两次已封存运行的会话和尝试资源均关闭，DD 恢复。自动恢复仍缺实测证据。",
+              "iosNativeReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-native-and-cmp147-final-delta/native-feed-acceptance-readback.json",
+              "androidCMPReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp58-96-147-final-delta/cmp-acceptance-readback.json",
+              "androidCarrierRecovery": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp58-96-147-final-delta/carrier-recovery-readback.json",
+              "androidUntouchedAssignment": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp58-96-147-final-delta/untouched-cells-assign.json"
+            },
             "harmonySDKBeforeCaptureControl": {
               "buildId": "c75735af74a342dfa32043bd98ae1879",
               "basis": "With a settled Bilibili foreground and no active capture session, SDK discovery closed without a response. After a settled App termination and launch, waiting for a complete foreground tree admitted a new SDK discovery under the same device and app. The SDK and manual hold closed. The control separates the observed startup issue from capture routing and does not claim business pass.",
