@@ -520,6 +520,34 @@ type http2RetiredRequestPrefixFacts struct {
 	Streams            []http2LiveRequestStream `json:"streams"`
 }
 
+type http2TerminalContinuation struct {
+	CheckpointID string                         `json:"checkpointId"`
+	Prior        inputCheckpointPrefix          `json:"prior"`
+	Final        http2RetiredRequestPrefixFacts `json:"final"`
+}
+
+// The original parser can join its last checkpoint to a complete terminal
+// request inventory even when the response side could not retire cleanly.
+// This records no claim about TLS or wire delivery; those owners verify it
+// independently before using the continuation.
+func (c *retiringTunnelHTTPConn) freezeHTTP2TerminalContinuation() *http2TerminalContinuation {
+	final, _ := c.retiredHTTP2Prefix()
+	if final == nil {
+		return nil
+	}
+	c.http2.mu.Lock()
+	defer c.http2.mu.Unlock()
+	live := c.http2.live
+	prior := live.cached
+	if prior == nil || prior.CheckpointID == "" || prior.DomainID != final.DomainID ||
+		int64(len(prior.Retained)) != prior.Client.Bytes ||
+		len(prior.Retained) > live.prefix.Len() ||
+		!bytes.Equal(prior.Retained, live.prefix.Bytes()[:len(prior.Retained)]) {
+		return nil
+	}
+	return &http2TerminalContinuation{CheckpointID: prior.CheckpointID, Prior: prior.Client, Final: *final}
+}
+
 func (c *retiringTunnelHTTPConn) retiredHTTP2Prefix() (*http2RetiredRequestPrefixFacts, []*requestAdmissionTicket) {
 	_, terminal, _ := c.http2.terminal()
 	frames := terminal["requestPrefix"].(http2RequestPrefixFacts)

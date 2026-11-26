@@ -203,6 +203,9 @@ func recordingHTTP2PrefixContinues(first, next recordingHostInputDomain) bool {
 		return true
 	}
 	after := recordingProtocolInput(next)
+	if after == nil && next.Terminal != nil && before.Secure {
+		after = recordingHTTP2TerminalInput(before, next)
+	}
 	if after == nil || !after.HTTP2 || before.Secure != after.Secure {
 		return false
 	}
@@ -236,6 +239,38 @@ func recordingHTTP2PrefixContinues(first, next recordingHostInputDomain) bool {
 		}
 	}
 	return true
+}
+
+func recordingHTTP2TerminalInput(before *recordingProtocolView, domain recordingHostInputDomain) *recordingProtocolView {
+	host := domain.Terminal
+	terminal := host.http2RequestPrefixForRecordingTerminal()
+	if terminal == nil || !domain.Native.Terminal.hostDeliveredPrefixMatches(host) {
+		return nil
+	}
+	var facts struct {
+		Continuation *http2TerminalContinuation `json:"http2TerminalContinuation"`
+	}
+	if contracts.DecodeJSON(host.HTTPRetirement, &facts) != nil || facts.Continuation == nil {
+		return nil
+	}
+	proof := facts.Continuation
+	final := &proof.Final
+	if proof.CheckpointID == "" || proof.CheckpointID != before.CheckpointID || proof.Prior != before.Client ||
+		final.DomainID != host.TunnelID || final.Client != (inputCheckpointPrefix{Bytes: terminal.ClientBytes, SHA256: terminal.ClientSHA256}) ||
+		final.Frames.IncomingFrames != terminal.IncomingFrames ||
+		final.Frames.AdmittedRequestStreams != terminal.AdmittedRequestStreams ||
+		!slices.Equal(final.Frames.RequestResets, terminal.RequestResets) {
+		return nil
+	}
+	admissions := make([]store.NetworkRequestAdmission, 0, len(domain.Publications))
+	for _, publication := range domain.Publications {
+		admissions = append(admissions, publication.Admission)
+	}
+	if !verifyHTTP2RetiredPrefix(final, admissions) {
+		return nil
+	}
+	return &recordingProtocolView{DomainID: final.DomainID, Client: final.Client, Secure: true, HTTP2: true, Retired: true,
+		ServerAckBytes: final.ServerAckBytes, Resolutions: final.Resolutions, Frames: final.Frames, Streams: final.Streams, ParsedSHA256: final.ParsedSHA256}
 }
 
 // A reset is irrelevant to recording only when the original, durably

@@ -82,6 +82,7 @@ type tunnelHTTPRetirement struct {
 	lastOriginalRead                inputCheckpointReadResult
 	lastOriginalReadErr             error
 	http1TLSInterrupts              *tlsHTTP1InterruptInventory
+	http2TerminalContinuation       *http2TerminalContinuation
 }
 
 // These are retirement observations, not a claim that HTTP parsed the bytes.
@@ -137,6 +138,9 @@ func (r tunnelHTTPRetirement) facts() map[string]any {
 	}
 	if r.retiredInput != nil {
 		facts["retiredInput"] = r.retiredInput
+	}
+	if r.http2TerminalContinuation != nil {
+		facts["http2TerminalContinuation"] = r.http2TerminalContinuation
 	}
 	if r.http1TLSInterrupts != nil {
 		facts["http1TLSInterrupts"] = r.http1TLSInterrupts
@@ -1228,6 +1232,11 @@ func (c *retiringTunnelHTTPConn) freezeRetiredInput() {
 	r := &c.result
 	if !r.sourceHandlersRetired || r.actualCloseErr != nil || c.inputDomainID == "" {
 		return
+	}
+	if c.http2 != nil && c.http1 == nil && c.connectLive == nil && tlsCheckpointOwner(c.Conn) != nil &&
+		(r.drainFailureStage == "tls_close_write" || r.drainFailureStage == "restore_read_deadline") && r.drainErr != nil &&
+		r.sourceIOFenced && r.sourceCloseCompleted && r.sourceCancellationRetired {
+		r.http2TerminalContinuation = c.freezeHTTP2TerminalContinuation()
 	}
 	p := &retiredProtocolInputFacts{Contract: "go_retired_protocol_input_v2", DomainID: c.inputDomainID, Publications: []store.NetworkRequestPublication{}, HandlersJoined: true,
 		ReadInterrupts: append([]retiredReadInterrupt(nil), r.readInterrupts...)}
