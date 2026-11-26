@@ -54,11 +54,20 @@ func (n *Netplane) recordingObservation(ctx context.Context, workspace string, f
 	}
 	if !websocket || flow.ResponseHash != "" || flow.ResponseBodyRef != "" {
 		if exchange.Response.Status != 0 || flow.ResponseHash != "" || flow.ResponseBodyRef != "" {
+			encoding := http.Header(exchange.Response.Headers).Get("Grpc-Encoding")
+			if flow.Grpc && exchange.Response.Status == 0 && exchange.DeliveredResponse.Status != 0 &&
+				flow.ResponseHash != "" && flow.ResponseHash == flow.DeliveredResponseHash &&
+				flow.ResponseSize == flow.DeliveredResponseSize {
+				// A synthetic response has no upstream headers. The response
+				// and delivered slots retain the same body, so validate its
+				// framing with the actual delivered encoding.
+				encoding = http.Header(exchange.DeliveredResponse.Headers).Get("Grpc-Encoding")
+			}
 			bodies = append(bodies, struct {
 				ref, hash, size string
 				grpc            bool
 				encoding        string
-			}{flow.ResponseBodyRef, flow.ResponseHash, flow.ResponseSize, flow.Grpc, http.Header(exchange.Response.Headers).Get("Grpc-Encoding")})
+			}{flow.ResponseBodyRef, flow.ResponseHash, flow.ResponseSize, flow.Grpc, encoding})
 		}
 	}
 	if !websocket || flow.DeliveredResponseHash != "" || flow.DeliveredResponseBodyRef != "" {
