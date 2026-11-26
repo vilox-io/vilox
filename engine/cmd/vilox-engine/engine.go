@@ -317,6 +317,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	for _, task := range []func(){
 		func() { a.Monitor(ctx) },
 		func() { maintain(ctx, db, a, ev, n) },
+		func() { db.MaintainWAL(ctx) },
 	} {
 		background.Go(task)
 	}

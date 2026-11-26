@@ -3914,27 +3914,30 @@
       }
     },
     "finalGoalCloseout": {
-      "boundary": "11 月 25 日，鸿蒙模拟器重启后分批覆盖 Lab 66/66，最后补跑的两项通过且资源关闭。iPhone 真机本轮 65/66，唯一未决是旧模型判定超时，VPN 和路由已关闭。切到 B 站时 iPhone 空间不足，业务未开始。vivo 原执行占用和网络会话已释放。补跑中遇到重连，已保留中断项，并继续同一真机尚未开始的 21 条。鸿蒙真机原 aa test 仍待退出。11 月 24 日的 Lab 回归中，Android 和 iOS 模拟器各 66/66。鸿蒙模拟器首轮 30 通过、36 未执行，修复路由恢复后定向 2/2，随后补跑 34/34，按原用例合计 66/66。三台模拟器并行 Mock 各 2/2。vivo 普通 Release 60 通过、6 未决；Release 派生 WebView 验收包补齐 6/6。iPhone 修复后的两条 Mock 共用一条隧道，2/2、12 项断言通过，65 项必需资源关闭，VPN 配置保留。鸿蒙真机 Lab 专项 1 失败、1 未决，真实资料到达后端，未命中 Mock。真机业务方面，vivo 天马 1/1 和老搜索 3/3 通过，老搜索 DD 已按读回恢复。鸿蒙真机天马未命中，三条老搜索已进入原生并提交，全部停在后续页面等待，无 SearchAll 通过证据，所涉会话已关闭。此前三台模拟器的天马 3/3、老搜索 9/9、CMP 15/15 按原构建保留。 后续重新确认：鸿蒙真机原 CMP 会话已归还且 DD 已恢复，vivo 两笔原安装资源已经收尾，当前 iOS 模拟器 CMP 147 定向复跑仍未决。各设备下方区分以往封存和当前结果。",
+      "boundary": "11 月 25 日，鸿蒙模拟器重启后分批覆盖 Lab 66/66，最后补跑的两项通过且资源关闭。iPhone 真机本轮 65/66，唯一未决是旧模型判定超时，VPN 和路由已关闭。切到 B 站时 iPhone 空间不足，业务未开始。vivo 原执行占用和网络会话已释放。补跑中遇到重连，已保留中断项，并继续同一真机尚未开始的 21 条。鸿蒙真机原 aa test 仍待退出。11 月 24 日的 Lab 回归中，Android 和 iOS 模拟器各 66/66。鸿蒙模拟器首轮 30 通过、36 未执行，修复路由恢复后定向 2/2，随后补跑 34/34，按原用例合计 66/66。三台模拟器并行 Mock 各 2/2。vivo 普通 Release 60 通过、6 未决；Release 派生 WebView 验收包补齐 6/6。iPhone 修复后的两条 Mock 共用一条隧道，2/2、12 项断言通过，65 项必需资源关闭，VPN 配置保留。鸿蒙真机 Lab 专项 1 失败、1 未决，真实资料到达后端，未命中 Mock。真机业务方面，vivo 天马 1/1 和老搜索 3/3 通过，老搜索 DD 已按读回恢复。鸿蒙真机天马未命中，三条老搜索已进入原生并提交，全部停在后续页面等待，无 SearchAll 通过证据，所涉会话已关闭。此前三台模拟器的天马 3/3、老搜索 9/9、CMP 15/15 按原构建保留。 后续重新确认：鸿蒙真机原 CMP 会话已归还且 DD 已恢复，vivo 两笔原安装资源已经收尾，当前 iOS 模拟器 CMP 147 定向复跑仍未决。各设备下方区分以往封存和当前结果。 随后安装使用后台 WAL 回写的构建，iOS 模拟器 CMP 147 85/85 通过，六阶段 SearchAll 与 Mock 均核对，抓包与搜索开关恢复。Android 和鸿蒙模拟器当前复验仍在补齐。 鸿蒙模拟器清理 WLAN 提示后，最新构建 Lab 混合组 4/4 通过。",
       "installedBuildId": "d944b04f352243acbccb550b6af2c6c3",
       "simulatorCases": "天马 GET app.bilibili.com/x/v2/feed/index；老搜索 58、89、96；CMP 96 布局、96 一行/两行标题、147 价格与券条、58 长按钮、108 长广告标省略。",
       "finishCriteria": "逐台完成模拟器代表业务，记录 DD 原值和本地覆盖，确认实际搜索路由，完成后读回原值。对可用真机分别核实 Lab、真实抓包与 Mock、适用的无线执行。系统安装保护、授权、离线或已有未决操作挡住某项时，记录现场结果并继续其他目标。关闭本轮可结算的活动会话、隧道、路由和端口，保留 Vilox CA、配对、配置与历史未决记录。按设备登记已通过、失败、未决和明确跳过项。通过相关构建、合同和台账检查，完成本地提交。",
       "targets": [
         {
           "device": "Android 模拟器",
-          "observed": "天马 1/1 实际 Mock 命中；老搜索 3/3、14 项断言；CMP 5/5、162 项断言。所涉网络会话已结束，搜索 DD 已恢复为无本地覆盖，有效值为 true。",
-          "remaining": "当前老搜索 89 启动未能到首页。另一次恢复尝试在 App SDK 打开前失败；现场位于桌面，未派发 DD 修改，仍需精确读回旧覆盖。",
+          "observed": "天马 1/1 实际 Mock 命中；老搜索 3/3、14 项断言；CMP 5/5、162 项断言。所涉网络会话已结束，搜索 DD 已恢复为无本地覆盖，有效值为 true。 最新构建 HTTPS Mock 与普通画布共享会话，2/2 条、6/6 项断言通过。",
+          "remaining": "最新老搜索 89 未决。B 站 ANR 抢占前台，无搜索提交。网络会话已结束，原搜索 DD 和冷启动需要继续验证。 结束 ANR 后无抓包启动对照仍未进入 B 站，未重派搜索。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/android-native-feed/sealed-report.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/android-native/sealed-report.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/android-cmp/sealed-report.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/android-dd-restore/readback.json",
-            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-sim-exact-native89-dd-restore-after-engine-update/app-surface-after-closed-sdk.json"
+            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-sim-exact-native89-dd-restore-after-engine-update/app-surface-after-closed-sdk.json",
+            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/background-wal-reused-capture/android-mixed-control-report.json",
+            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-native89-background-wal/native-feed-android-dialog-summary.json",
+            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-native89-background-wal/native-feed-no-capture-launch-proof.json"
           ]
         },
         {
           "device": "iOS 模拟器",
-          "observed": "天马实际 Mock，HTTP/2 200。原 DD 生效值 true、无本地覆盖，切至 false 后老搜索 58/89/96 实跑 3/3、14 项断言。随后清除单键覆盖，读回 true、无覆盖。CMP 96 两项各 37 个断言通过，108 的 13 项通过。R86 通过同帧视觉定位关闭浮窗，两条定向用例发出实际搜索输入。原 58 记录中两个连接的退出证明在停止录制时丢失，底层回执与字节一致。R87 让两个边界保留现有原始退出回执和已发布请求。定向 58 实跑 25/25、11 次输入均结算，两阶段都有 Mock 交付证据，5 项尝试资源关闭且会话已结束。实际窗口记录了带两份证明的终态域，原两条连接的同一时序当次未重现。 R89 147 实际移除浮窗，第一阶段券条垂直居中断言通过。封存 17/79 通过、62 项未执行，13 次原生输入均结算；第二段结束录制时报 HTTP2_FROZEN_PREFIX_MEMORY_BUDGET，抓包会话正式结束。 R91 到第三段时核对 2,524 个连接域并实测回收 24 页，退出读回随后重填缓存，发布退出证明时再次达内存上限。封存 30/79 通过、49 项未执行，14 次输入均结算，5 项尝试资源及抓包会话都已关闭。 R92 完成第三段录制的开始、停止和退出发布，最多 2,907 个连接域且实测回收 58 页。后续回读两份录制证明时，累计预留约 189 MB 超过证据读取上限，封存 30/79、16 次输入均结算，5 项尝试资源与抓包会话已关闭。 R93 第二段证明从相近规模的 39 MB 降到 16 MB，并完成实际读回。第三段启动时一条 8089 重连的原始字节因共享内存耗尽未发布，报告保留 30/79、49 项未执行，会话已关闭。 R94 越过前三段的抓包、Mock 和证据回读。第四段在 4,686 条连接的重复原始事件读取中触及原 15 秒窗口，封存 43/79、33 次输入结算，已恢复原主题，尝试资源与会话关闭。 R95 到第五段停止时核对 3,492/5,866 个连接后超时，封存 56/79、35 次输入结算，会话结束。R96 逐页批量核对原事件，完成前四段抓包收尾；第四段两份前缀和配套回执的重复读取消耗超过 128 MiB，封存 43/79、35 次输入结算。R95 与 R96 的运行、尝试和会话资源均已关闭。 R98 解码完成即归还临时内存额度，第四段录制启动仍超时，封存 43/79、33 次输入全部结算，抓包会话已结束。R100 首跑停在移除调试浮窗后的首页等待，79 项未执行、5 次输入均结算、会话结束。重新读回首页搜索入口后，单独派发同一条 147。 R100 第二轮越过第五段，69/79 通过，末段创建录制时证据发布触及捕获内存上限，末 10 项未执行。39 次输入均结算，5 项尝试资源、3 项运行资源与网络会话全部关闭，原夜间主题已读回恢复。 R101 原串行复跑实测跨过证据发布内存阻断，最后一段录制开始、停止的底层边界均成功。整条用例在停止调用回传前触及原 900 秒时限，封存 69/79、34 次输入均结算、5 项尝试资源与 3 项运行资源和会话关闭。原始与最后可读回的主题均为夜间，超时后未得到作者正常恢复回执。 R101 并行轮 68/79，白天 p2 视觉未决，末组未完成；会话已关闭。取色断言改按券条实际像素匹配 Graph_bg_thin。R101 取色轮 34/85，三组白天券底色及布局均通过，第三组抓包边界提交超时，夜间组未执行。19 次输入结算，9 项尝试和运行资源关闭，单独读回并恢复原夜间主题。R102 已安装，允许在同一次尝试内对留存截图做布局审查；首轮移除浮窗后首页读取失败，零业务断言，抓包关闭。 R102 按可见首页搜索入口与浮窗消失的同帧事实就绪。147 定向正式通过，85/85，原 79 项语义保留并增加六组实际券条色值断言。每组恰一条 SearchAll、准确 Mock 和实际交付响应，保存的六张结果截图布局均通过。三组白天 #F6F7F8、三组夜间 #1E2022，41 次输入全部结算，8 项资源关闭，抓包会话结束，原夜间主题读回。实际 899.407 秒，原 900 秒时限、retry=0，单轮耗时余量很小。 最新签名包 CMP 96 定向封存 37/37；三段目标 Mock 各一条，DD 与会话均归还。完整归档保留一份 complete、两份 incomplete。 当前 6a5859a0c 构建定向复跑 CMP 147 封存未决，70/85 项断言通过。最后一次录制收尾处理完 4,111 个连接域，在前缀证据发布时命中 15 秒期限。7/7 项尝试资源关闭，会话结束，DD 恢复。 新版定向复跑 84/85，12 个录制截点全部完成，六个 SearchAll 窗口各命中一次正确 Mock。最后截点 8.56 秒。唯一失败为深色长价的视觉判读；原截图中价格与券条纵坐标在说明显示及隐藏的对照阶段一致。资源和 DD 已恢复。",
-          "remaining": "定向验证更新后的 147 视觉判读，保留本次原始失败；其余历史通过证据按适用构建复用。",
+          "observed": "天马实际 Mock，HTTP/2 200。原 DD 生效值 true、无本地覆盖，切至 false 后老搜索 58/89/96 实跑 3/3、14 项断言。随后清除单键覆盖，读回 true、无覆盖。CMP 96 两项各 37 个断言通过，108 的 13 项通过。R86 通过同帧视觉定位关闭浮窗，两条定向用例发出实际搜索输入。原 58 记录中两个连接的退出证明在停止录制时丢失，底层回执与字节一致。R87 让两个边界保留现有原始退出回执和已发布请求。定向 58 实跑 25/25、11 次输入均结算，两阶段都有 Mock 交付证据，5 项尝试资源关闭且会话已结束。实际窗口记录了带两份证明的终态域，原两条连接的同一时序当次未重现。 R89 147 实际移除浮窗，第一阶段券条垂直居中断言通过。封存 17/79 通过、62 项未执行，13 次原生输入均结算；第二段结束录制时报 HTTP2_FROZEN_PREFIX_MEMORY_BUDGET，抓包会话正式结束。 R91 到第三段时核对 2,524 个连接域并实测回收 24 页，退出读回随后重填缓存，发布退出证明时再次达内存上限。封存 30/79 通过、49 项未执行，14 次输入均结算，5 项尝试资源及抓包会话都已关闭。 R92 完成第三段录制的开始、停止和退出发布，最多 2,907 个连接域且实测回收 58 页。后续回读两份录制证明时，累计预留约 189 MB 超过证据读取上限，封存 30/79、16 次输入均结算，5 项尝试资源与抓包会话已关闭。 R93 第二段证明从相近规模的 39 MB 降到 16 MB，并完成实际读回。第三段启动时一条 8089 重连的原始字节因共享内存耗尽未发布，报告保留 30/79、49 项未执行，会话已关闭。 R94 越过前三段的抓包、Mock 和证据回读。第四段在 4,686 条连接的重复原始事件读取中触及原 15 秒窗口，封存 43/79、33 次输入结算，已恢复原主题，尝试资源与会话关闭。 R95 到第五段停止时核对 3,492/5,866 个连接后超时，封存 56/79、35 次输入结算，会话结束。R96 逐页批量核对原事件，完成前四段抓包收尾；第四段两份前缀和配套回执的重复读取消耗超过 128 MiB，封存 43/79、35 次输入结算。R95 与 R96 的运行、尝试和会话资源均已关闭。 R98 解码完成即归还临时内存额度，第四段录制启动仍超时，封存 43/79、33 次输入全部结算，抓包会话已结束。R100 首跑停在移除调试浮窗后的首页等待，79 项未执行、5 次输入均结算、会话结束。重新读回首页搜索入口后，单独派发同一条 147。 R100 第二轮越过第五段，69/79 通过，末段创建录制时证据发布触及捕获内存上限，末 10 项未执行。39 次输入均结算，5 项尝试资源、3 项运行资源与网络会话全部关闭，原夜间主题已读回恢复。 R101 原串行复跑实测跨过证据发布内存阻断，最后一段录制开始、停止的底层边界均成功。整条用例在停止调用回传前触及原 900 秒时限，封存 69/79、34 次输入均结算、5 项尝试资源与 3 项运行资源和会话关闭。原始与最后可读回的主题均为夜间，超时后未得到作者正常恢复回执。 R101 并行轮 68/79，白天 p2 视觉未决，末组未完成；会话已关闭。取色断言改按券条实际像素匹配 Graph_bg_thin。R101 取色轮 34/85，三组白天券底色及布局均通过，第三组抓包边界提交超时，夜间组未执行。19 次输入结算，9 项尝试和运行资源关闭，单独读回并恢复原夜间主题。R102 已安装，允许在同一次尝试内对留存截图做布局审查；首轮移除浮窗后首页读取失败，零业务断言，抓包关闭。 R102 按可见首页搜索入口与浮窗消失的同帧事实就绪。147 定向正式通过，85/85，原 79 项语义保留并增加六组实际券条色值断言。每组恰一条 SearchAll、准确 Mock 和实际交付响应，保存的六张结果截图布局均通过。三组白天 #F6F7F8、三组夜间 #1E2022，41 次输入全部结算，8 项资源关闭，抓包会话结束，原夜间主题读回。实际 899.407 秒，原 900 秒时限、retry=0，单轮耗时余量很小。 最新签名包 CMP 96 定向封存 37/37；三段目标 Mock 各一条，DD 与会话均归还。完整归档保留一份 complete、两份 incomplete。 当前 6a5859a0c 构建定向复跑 CMP 147 封存未决，70/85 项断言通过。最后一次录制收尾处理完 4,111 个连接域，在前缀证据发布时命中 15 秒期限。7/7 项尝试资源关闭，会话结束，DD 恢复。 新版定向复跑 84/85，12 个录制截点全部完成，六个 SearchAll 窗口各命中一次正确 Mock。最后截点 8.56 秒。唯一失败为深色长价的视觉判读；原截图中价格与券条纵坐标在说明显示及隐藏的对照阶段一致。资源和 DD 已恢复。 11 月 25 日新版定向复跑 147，85/85 项断言通过，六阶段 SearchAll 均交付 HTTP/2 200 且命中冻结 Mock，29 次输入结算，10 项必需资源关闭，DD 恢复。",
+          "remaining": "继续核对其他代表用例的冻结定义与封存证据是否适用于交付构建。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/ios-native-feed/sealed-report.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/r79-final-targets/ios-cmp-96-cache-repair/sealed-report.json",
@@ -3980,13 +3983,16 @@
             ".checks/physical-final-20261119/final-closeout-20261122/r102-coupon-closeout/ios-147-sealed-readback.json",
             ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/scoped-child-retirement-repair/ios-cmp96-acceptance.json",
             ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-page-budget-1795647459/parent-verified-checkpoint-deadline.json",
-            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-recording-lifecycle-preflight/ios147-network-and-visual-review.json"
+            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-recording-lifecycle-preflight/ios147-network-and-visual-review.json",
+            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-background-wal/cmp-sealed-report.json",
+            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-background-wal/cmp-search-flow-proof.json",
+            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-background-wal/cmp-session-stop.json"
           ]
         },
         {
           "device": "Harmony 模拟器",
-          "observed": "既有 Lab 66 覆盖专用 HTTPS 反向路由。五项 CMP 已收集。两次系统授权诊断都报告找不到 VPN 授权组件，三组业务未派发。B 站一次启动触发其原生 provider 未初始化崩溃，独立启动后成功进入应用。搜索 DD 已恢复为无本地覆盖，有效值 false。 R91 识别 DevEco 的 -imageRoot 选项后，API 22 真正通过 Vilox 连接且 Agent 准备完成。发起 B 站 App 范围 VPN 授权，系统尝试启动 com.huawei.hmos.vpndialog/VpnServiceExtAbility，包管理器报告不存在。测试未派发，原网络会话已结束且抓包关闭。 R100 已将显式代理证书材料与当前准备及路由绑定。API 22 VM 已安装用户的 B 站调试包，VirtWifi 无代理。控制会话到达 ca_required，读回当前 Vilox CA 的系统查询结果为 unknown，并已正式结束、抓包关闭。 当前包用原有用例成功收集天马 1、老搜索 3、CMP 5，证书面板再次读回，观察占用已释放。 R101 重新接通当前 VM，冻结天马原用例后建立显式代理会话，实际返回 ca_required / CA_TRUST_UNVERIFIED，随后会话结束且抓包关闭，未派发业务输入。 R103 从系统证书管理器的用户列表确认原来没有证书。Agent 已写出 Vilox CA.crt，但原导出读回未确认。通过系统的从存储设备安装入口完成导入，系统显示已启用，证书序列号与 Engine CA 一致，正式 network.verify 读回 trustVerified=true。显式代理的 HDC 反向路由已就绪，证据范围为 route-only。填代理地址时触发小艺输入法首次隐私授权，未同意、未保存代理、未派发业务。该会话 ended，路由 closed，工作区原 App 范围已恢复。 R104 重新收集确认天马 1、老搜索 3、CMP 5 与现有用例身份一致。修正 Agent 证书导出按累计偏移读取，不再把重读的首字节当作尾部额外数据，保留精确内容与长度核对。当前 CA 原始 546 字节验证已复现偏移差异，主包及测试 Runner 构建通过。新包未装机，已启用的 CA 环境保留。 修复显式代理进入 Run 换端口及首次请求写入的来源字段冲突后，天马 run_351a0dc59fdcba64912920b18627136d 已封存通过。WLAN 先保存并读回同一会话的代理，冷启动和下拉各记录一次真实 GET app.bilibili.com/x/v2/feed/index，均命中 pegasus_empty_feed、HTTP/2 200。用例资源、网络会话和路由关闭，WLAN 代理读回为无，Vilox CA 保留。 显式代理由 Vilox 分配来宾 127.0.0.1 和端口，测试操作仍需在模拟器 WLAN 设置保存和读回。此结果只验实际抓包和 Mock。老搜索首次 0/3：58、96 在提交控件等待超时，89 在首页等待超时。按实测修正 B 站工作区的鸿蒙原生编辑器和提交选择器后，run_59838a010b0552aae03d35dcf90f9de7 中 58 通过四项检查，实际 SearchAll 以 HTTP/2 200 命中 native_card58_brand。89、96 停在首页等待，均未提交搜索。会话及路由已关闭，WLAN 代理恢复为无。 定向复跑 89/96 先保留暖 App，原生入口及提交已证明，但当前会话未见 SearchAll。保持原代理地址，结束并重启 App，再确认首页就绪后启动 run_e81438471c7ff1213e03ad9e0eb30f76。89/96 均通过，共 8 项断言，原 SearchAll 实际命中各自 Mock，HTTP/2 200。代理恢复为无、会话结束、路由关闭，Vilox CA 保留。 CMP 受控将 using_cmp_search_module 设为 true 并读回，实际进入 Compose_1；屏幕可见搜索界面，但原生完整树未提供编辑器和提交按钮，五条未派发。结束后查询确认该键无本地覆盖、生效值 false；VirtWifi 代理恢复为无，临时代理会话和路由关闭。保留 Vilox CA。 自动分配的 HDC 端口可以写入当前网络代理。取消命令退出 0 后原代理仍在，经系统设置恢复并独立读回「无」。该诊断的会话、抓包和路由均已关，没有派发用例。 R110 已用当前签名 Agent 和 Runner 重新接通 B 站工作区的模拟器；B 站 8.52.0 可启动，观察占用已关闭。复核原 CMP 完整树和原用例合同，Compose_1 可见且有键盘，但树内无可编辑节点。官方 UiTest 支持坐标文本输入，当前 Vilox 视觉输入仍要求原生可编辑节点，坐标输入未进行实测。本轮未切换 DD 或派发 CMP。 定向验证使用当前页面的 Compose 容器与键盘状态确认已进入 CMP。普通树没有编辑节点；独立的原生编辑器窗口读取同样匹配 0 项，原 Act 返回 TIMEOUT、not_applied、注入阶段 0 毫秒。随后经正式入口重建执行会话，读回 DD 无覆盖、有效值 false，手工占用已释放。同一已安装 HAP 的 Compose 无障碍桥接存在；从系统设置独立确认开启屏幕朗读后，同一 CMP 页面仍有 0 个编辑节点和 0 个提交按钮。屏幕朗读与 DD 均已恢复原值，六次手工占用均关闭。之后在同一真实 CMP 搜索页，用当前截图定位键盘按键及大写候选，各派发一次并结算，读回编辑框实际包含 V。诊断后 DD 恢复、设备占用关闭。已证明焦点和选词能提交到 CMP 编辑器，尚未输入整段业务关键词、提交搜索或获得新 Mock 结果。 两次定向诊断均先将 using_cmp_search_module 覆盖为 true、读回 CMP 路由和显式代理就绪，再从实际 CMP 页输入。两条会话分别记录到 7 和 6 条真实流量。系统 WLAN 提示在搜索提交前打断输入，两次原操作均明确未生效，SearchAll 均为零。两条会话和路由已关闭，VirtWifi 代理恢复为无，DD 恢复为无覆盖且有效值 false，输入法语言已读回恢复，执行占用已释放。 Fawkes Harmony Debug 1444681 已在 API 23 模拟器安装并接通 Vilox，两次前台启动都在 DD 写入前因 B 站 Kotlin provider 未初始化崩溃，观察占用均已关闭。完整 CI 日志未证实 GOBLINX_ENABLE=1。已确认 Fawkes Harmony 参数面板有正确键名，KNTR 本地参数转换器实测可生成 --define=goblinx=1。 替补构建 1444847 的实际 Harmony Bazel 命令未带 goblinx 定义。Fawkes 已接受同一远端分支的显式 GoblinX Debug 构建 1444880，等待 CI 构建参数及产物读回；未装包、未派发用例。 Fawkes 1444880 Debug 出包并验证了 GoblinX 编译参数，HAP 已正式安装。首次启动发生原生崩溃，后续启动的 B 站前台和 GoblinX DD 工具清单已观测到，之后新连接返回 APP_SDK_RESPONSE_UNCONFIRMED，未写 DD。96 布局已冻结。自动捕获在原系统 VPN 授权 pending，Agent 显示等待且未见系统弹窗，未派发正式用例。该会话、捕获、代理路由及操作占用已关闭。 API 23 同一模拟器再次验证，系统在调用 VPN 授权时报告 VpnDialog 包缺失；现场真机有该包。检查本机 API 22、23、24 手机镜像均无对应系统 HAP。Fawkes 1444880 在已确认崩溃后重新打开并稳定。正式 NetworkTestSession 分配 HDC 反向入口，GoblinX 代理仅写入 B 站调试 App，真机和 WLAN 无改动。96 布局实际派发，CMP 路由通过，收到一条 SearchAll，但关键词是 App 默认词，冻结 Mock 正确未匹配。加上搜索前精确输入读回后，定向复跑明确失败在关键词断言，没有点击提交。两轮原生日志均显示输入命令完成、原编辑器仍聚焦且值为空。两轮均确认 DD 有效值恢复为 false、无覆盖，App 代理恢复为未启用，网络会话和反向路由关闭。另一次首页就绪失败的报告保持未决，业务无输入。 在原编辑器的对照中，软键盘能提交单个字符，切换输入法后的正式 fill 也单字符读回一致。完成首页就绪后单独跑 96 整段关键词仍不匹配，搜索提交未发生，清理后的输入法显示与原值一致、DD 与代理均已恢复、会话及路由关闭。 同一 CMP 编辑器中切换并确认输入法状态后，另用单字符、纯字母、数字与连字符混合、长串四个独立对照检查输入，四次均结算且编辑器值长度为零。输入法、DD 和两个控制会话已恢复。切换输入法因此不能作为修复，下一步需让鸿蒙输入通道真正交付文本。 当前 Harmony VM 通过软键盘真实输入完整 28 字符关键词。正式显式代理加冻结 Mock 的独立对照，收到唯一一条 SearchAll，HTTP/2 200，交付的 30,047 字节与冻结响应逐字节一致；代理、DD、会话和路由已核实恢复。正式 96 布局 run_99dea8f60c81ba33fbb91c5a88857a97 的原始数据阶段 11 项全部通过，包括结果页视觉。短标题阶段一次软键盘将 l 落成 )，读回拒绝提交，第三阶段未运行，报告保留未决；未把原始阶段通过计为整条通过。用例读回每个实际关键词前缀；交付检查比较解码后的两份完整原始字符串；视觉检查绑定同一尝试内的原截图。 108 长广告标省略正式通过（run_3c32befd7a0523bdaeed22b820781936），11 项断言、50 个原生输入，无未结算输入。原请求命中、交付字段和原视觉检查均通过，DD 和 App 显式代理已读回恢复，抓包会话和反向路由关闭。 Fawkes 1444880 的五条保留用例均已封存。96 布局原始、短标题、长标题全部通过（33/33）；58 定向复跑通过（22/22）；连同 108（11/11）合计 3/5。147 通过 21/33，第二阶段视觉以及第三阶段未完成。96 标题行数通过 32/33，只有最后一项原截图视觉结论未完成。两条均在原 250 秒上限封存为 incomplete。逐键输入保留原关键词精确读回。五条均独立核实 DD、App 代理恢复和会话、抓包与 HDC 反向路由关闭。 147 首轮原始阶段视觉调用耗时 135.264 秒。定向改为保存原截图、设备操作结束后并行核定三个独立视觉断言，保留原判据、原截图、输入值及 250 秒上限。96 标题行数定向封存 33/33，147 定向封存 32/33，152 个输入均结算，三个阶段的真实 SearchAll、Mock 与交付响应均通过，只有原始阶段的视觉未在截止前返回。两次定向复跑的 DD、App 代理已恢复，抓包、会话和路由已关闭。五个保留场景累计 4/5，首轮结果保留。 147 的两次定向超时分别缺原始视觉与第二阶段视觉，原报告保留。最终定向将前两张已结算截图的视觉检查随下一阶段执行，保持原输入、三阶段、原判据和 250 秒上限。封存 run_5bf682d4a9db34ca385e3deba7942038 通过 33/33，152 次输入均已结算，三张独立截图与各自 SearchAll、Mock 命中及响应校验均通过。DD 与 App 代理恢复，抓包、会话和反向路由已关闭。五项 CMP 通过 5/5。",
-          "remaining": "Lab 66/66、天马 1/1、老搜索 3/3、CMP 5/5。使用经实测的 Debug App 范围显式代理；当前镜像缺系统 VPN 授权组件。",
+          "observed": "既有 Lab 66 覆盖专用 HTTPS 反向路由。五项 CMP 已收集。两次系统授权诊断都报告找不到 VPN 授权组件，三组业务未派发。B 站一次启动触发其原生 provider 未初始化崩溃，独立启动后成功进入应用。搜索 DD 已恢复为无本地覆盖，有效值 false。 R91 识别 DevEco 的 -imageRoot 选项后，API 22 真正通过 Vilox 连接且 Agent 准备完成。发起 B 站 App 范围 VPN 授权，系统尝试启动 com.huawei.hmos.vpndialog/VpnServiceExtAbility，包管理器报告不存在。测试未派发，原网络会话已结束且抓包关闭。 R100 已将显式代理证书材料与当前准备及路由绑定。API 22 VM 已安装用户的 B 站调试包，VirtWifi 无代理。控制会话到达 ca_required，读回当前 Vilox CA 的系统查询结果为 unknown，并已正式结束、抓包关闭。 当前包用原有用例成功收集天马 1、老搜索 3、CMP 5，证书面板再次读回，观察占用已释放。 R101 重新接通当前 VM，冻结天马原用例后建立显式代理会话，实际返回 ca_required / CA_TRUST_UNVERIFIED，随后会话结束且抓包关闭，未派发业务输入。 R103 从系统证书管理器的用户列表确认原来没有证书。Agent 已写出 Vilox CA.crt，但原导出读回未确认。通过系统的从存储设备安装入口完成导入，系统显示已启用，证书序列号与 Engine CA 一致，正式 network.verify 读回 trustVerified=true。显式代理的 HDC 反向路由已就绪，证据范围为 route-only。填代理地址时触发小艺输入法首次隐私授权，未同意、未保存代理、未派发业务。该会话 ended，路由 closed，工作区原 App 范围已恢复。 R104 重新收集确认天马 1、老搜索 3、CMP 5 与现有用例身份一致。修正 Agent 证书导出按累计偏移读取，不再把重读的首字节当作尾部额外数据，保留精确内容与长度核对。当前 CA 原始 546 字节验证已复现偏移差异，主包及测试 Runner 构建通过。新包未装机，已启用的 CA 环境保留。 修复显式代理进入 Run 换端口及首次请求写入的来源字段冲突后，天马 run_351a0dc59fdcba64912920b18627136d 已封存通过。WLAN 先保存并读回同一会话的代理，冷启动和下拉各记录一次真实 GET app.bilibili.com/x/v2/feed/index，均命中 pegasus_empty_feed、HTTP/2 200。用例资源、网络会话和路由关闭，WLAN 代理读回为无，Vilox CA 保留。 显式代理由 Vilox 分配来宾 127.0.0.1 和端口，测试操作仍需在模拟器 WLAN 设置保存和读回。此结果只验实际抓包和 Mock。老搜索首次 0/3：58、96 在提交控件等待超时，89 在首页等待超时。按实测修正 B 站工作区的鸿蒙原生编辑器和提交选择器后，run_59838a010b0552aae03d35dcf90f9de7 中 58 通过四项检查，实际 SearchAll 以 HTTP/2 200 命中 native_card58_brand。89、96 停在首页等待，均未提交搜索。会话及路由已关闭，WLAN 代理恢复为无。 定向复跑 89/96 先保留暖 App，原生入口及提交已证明，但当前会话未见 SearchAll。保持原代理地址，结束并重启 App，再确认首页就绪后启动 run_e81438471c7ff1213e03ad9e0eb30f76。89/96 均通过，共 8 项断言，原 SearchAll 实际命中各自 Mock，HTTP/2 200。代理恢复为无、会话结束、路由关闭，Vilox CA 保留。 CMP 受控将 using_cmp_search_module 设为 true 并读回，实际进入 Compose_1；屏幕可见搜索界面，但原生完整树未提供编辑器和提交按钮，五条未派发。结束后查询确认该键无本地覆盖、生效值 false；VirtWifi 代理恢复为无，临时代理会话和路由关闭。保留 Vilox CA。 自动分配的 HDC 端口可以写入当前网络代理。取消命令退出 0 后原代理仍在，经系统设置恢复并独立读回「无」。该诊断的会话、抓包和路由均已关，没有派发用例。 R110 已用当前签名 Agent 和 Runner 重新接通 B 站工作区的模拟器；B 站 8.52.0 可启动，观察占用已关闭。复核原 CMP 完整树和原用例合同，Compose_1 可见且有键盘，但树内无可编辑节点。官方 UiTest 支持坐标文本输入，当前 Vilox 视觉输入仍要求原生可编辑节点，坐标输入未进行实测。本轮未切换 DD 或派发 CMP。 定向验证使用当前页面的 Compose 容器与键盘状态确认已进入 CMP。普通树没有编辑节点；独立的原生编辑器窗口读取同样匹配 0 项，原 Act 返回 TIMEOUT、not_applied、注入阶段 0 毫秒。随后经正式入口重建执行会话，读回 DD 无覆盖、有效值 false，手工占用已释放。同一已安装 HAP 的 Compose 无障碍桥接存在；从系统设置独立确认开启屏幕朗读后，同一 CMP 页面仍有 0 个编辑节点和 0 个提交按钮。屏幕朗读与 DD 均已恢复原值，六次手工占用均关闭。之后在同一真实 CMP 搜索页，用当前截图定位键盘按键及大写候选，各派发一次并结算，读回编辑框实际包含 V。诊断后 DD 恢复、设备占用关闭。已证明焦点和选词能提交到 CMP 编辑器，尚未输入整段业务关键词、提交搜索或获得新 Mock 结果。 两次定向诊断均先将 using_cmp_search_module 覆盖为 true、读回 CMP 路由和显式代理就绪，再从实际 CMP 页输入。两条会话分别记录到 7 和 6 条真实流量。系统 WLAN 提示在搜索提交前打断输入，两次原操作均明确未生效，SearchAll 均为零。两条会话和路由已关闭，VirtWifi 代理恢复为无，DD 恢复为无覆盖且有效值 false，输入法语言已读回恢复，执行占用已释放。 Fawkes Harmony Debug 1444681 已在 API 23 模拟器安装并接通 Vilox，两次前台启动都在 DD 写入前因 B 站 Kotlin provider 未初始化崩溃，观察占用均已关闭。完整 CI 日志未证实 GOBLINX_ENABLE=1。已确认 Fawkes Harmony 参数面板有正确键名，KNTR 本地参数转换器实测可生成 --define=goblinx=1。 替补构建 1444847 的实际 Harmony Bazel 命令未带 goblinx 定义。Fawkes 已接受同一远端分支的显式 GoblinX Debug 构建 1444880，等待 CI 构建参数及产物读回；未装包、未派发用例。 Fawkes 1444880 Debug 出包并验证了 GoblinX 编译参数，HAP 已正式安装。首次启动发生原生崩溃，后续启动的 B 站前台和 GoblinX DD 工具清单已观测到，之后新连接返回 APP_SDK_RESPONSE_UNCONFIRMED，未写 DD。96 布局已冻结。自动捕获在原系统 VPN 授权 pending，Agent 显示等待且未见系统弹窗，未派发正式用例。该会话、捕获、代理路由及操作占用已关闭。 API 23 同一模拟器再次验证，系统在调用 VPN 授权时报告 VpnDialog 包缺失；现场真机有该包。检查本机 API 22、23、24 手机镜像均无对应系统 HAP。Fawkes 1444880 在已确认崩溃后重新打开并稳定。正式 NetworkTestSession 分配 HDC 反向入口，GoblinX 代理仅写入 B 站调试 App，真机和 WLAN 无改动。96 布局实际派发，CMP 路由通过，收到一条 SearchAll，但关键词是 App 默认词，冻结 Mock 正确未匹配。加上搜索前精确输入读回后，定向复跑明确失败在关键词断言，没有点击提交。两轮原生日志均显示输入命令完成、原编辑器仍聚焦且值为空。两轮均确认 DD 有效值恢复为 false、无覆盖，App 代理恢复为未启用，网络会话和反向路由关闭。另一次首页就绪失败的报告保持未决，业务无输入。 在原编辑器的对照中，软键盘能提交单个字符，切换输入法后的正式 fill 也单字符读回一致。完成首页就绪后单独跑 96 整段关键词仍不匹配，搜索提交未发生，清理后的输入法显示与原值一致、DD 与代理均已恢复、会话及路由关闭。 同一 CMP 编辑器中切换并确认输入法状态后，另用单字符、纯字母、数字与连字符混合、长串四个独立对照检查输入，四次均结算且编辑器值长度为零。输入法、DD 和两个控制会话已恢复。切换输入法因此不能作为修复，下一步需让鸿蒙输入通道真正交付文本。 当前 Harmony VM 通过软键盘真实输入完整 28 字符关键词。正式显式代理加冻结 Mock 的独立对照，收到唯一一条 SearchAll，HTTP/2 200，交付的 30,047 字节与冻结响应逐字节一致；代理、DD、会话和路由已核实恢复。正式 96 布局 run_99dea8f60c81ba33fbb91c5a88857a97 的原始数据阶段 11 项全部通过，包括结果页视觉。短标题阶段一次软键盘将 l 落成 )，读回拒绝提交，第三阶段未运行，报告保留未决；未把原始阶段通过计为整条通过。用例读回每个实际关键词前缀；交付检查比较解码后的两份完整原始字符串；视觉检查绑定同一尝试内的原截图。 108 长广告标省略正式通过（run_3c32befd7a0523bdaeed22b820781936），11 项断言、50 个原生输入，无未结算输入。原请求命中、交付字段和原视觉检查均通过，DD 和 App 显式代理已读回恢复，抓包会话和反向路由关闭。 Fawkes 1444880 的五条保留用例均已封存。96 布局原始、短标题、长标题全部通过（33/33）；58 定向复跑通过（22/22）；连同 108（11/11）合计 3/5。147 通过 21/33，第二阶段视觉以及第三阶段未完成。96 标题行数通过 32/33，只有最后一项原截图视觉结论未完成。两条均在原 250 秒上限封存为 incomplete。逐键输入保留原关键词精确读回。五条均独立核实 DD、App 代理恢复和会话、抓包与 HDC 反向路由关闭。 147 首轮原始阶段视觉调用耗时 135.264 秒。定向改为保存原截图、设备操作结束后并行核定三个独立视觉断言，保留原判据、原截图、输入值及 250 秒上限。96 标题行数定向封存 33/33，147 定向封存 32/33，152 个输入均结算，三个阶段的真实 SearchAll、Mock 与交付响应均通过，只有原始阶段的视觉未在截止前返回。两次定向复跑的 DD、App 代理已恢复，抓包、会话和路由已关闭。五个保留场景累计 4/5，首轮结果保留。 147 的两次定向超时分别缺原始视觉与第二阶段视觉，原报告保留。最终定向将前两张已结算截图的视觉检查随下一阶段执行，保持原输入、三阶段、原判据和 250 秒上限。封存 run_5bf682d4a9db34ca385e3deba7942038 通过 33/33，152 次输入均已结算，三张独立截图与各自 SearchAll、Mock 命中及响应校验均通过。DD 与 App 代理恢复，抓包、会话和反向路由已关闭。五项 CMP 通过 5/5。 最新构建在关闭 WLAN 系统提示后定向通过 Lab 4/4、13/13 项断言，38 次输入结算，65 项必需资源、网络会话和夹具路由关闭。",
+          "remaining": "既有 Lab 66/66。业务仍需确认冻结用例与当前构建的证据适用性；当前镜像没有可用的系统 VPN 授权组件，先前业务证据使用受控显式代理。",
           "evidence": [
             ".checks/physical-final-20261119/final-closeout-20261122/r78-simulator-business/harmony-vpn-dialog-system-proof.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r79-harmony-vm-image/api24-vpn-bundle-query.log",
@@ -4113,7 +4119,10 @@
             ".checks/physical-final-20261119/final-closeout-20261122/r113/harmony-1444880-cmp-147-overlapped-original-review/receipt.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r113/harmony-1444880-cmp-147-pipelined-reviews/sealed-report.json",
             ".checks/physical-final-20261119/final-closeout-20261122/r113/harmony-1444880-cmp-147-pipelined-reviews/receipt.json",
-            ".checks/physical-final-20261119/final-closeout-20261122/r113/goal-closeout-final-audit.json"
+            ".checks/physical-final-20261119/final-closeout-20261122/r113/goal-closeout-final-audit.json",
+            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/background-wal-reused-capture/harmony-simulator-wlan-scoped-dialog-settlement.json",
+            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/background-wal-reused-capture/harmony-mixed-after-wlan-sealed-report.json",
+            ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/background-wal-reused-capture/harmony-mixed-after-wlan-routes.json"
           ]
         },
         {
@@ -4615,31 +4624,31 @@
     "wholeProductClaimBoundary": "当前产品完成门禁是六目标（三模拟器、vivo、Harmony 真机、iPhone）在最终提交构建的同一候选上完成当前 Lab/Mock、统一 Vilox CA 与 TLS、无线自动发现/配对、持久 VPN 配置、Studio/CLI/MCP/AI Agent UX、失败详情和报告查看。已安装 c84a1a6ebba140e881ba95e1202e988b 与当前 dirty 工作树分列；最新安装本身不等于当前源码已通过。",
     "latestInstalledCandidate": {
       "version": "1.1.1",
-      "buildId": "e09fd127f7994c08b3fee5aeb07a9602",
-      "sourceTreeSha256": "48f3939a02e09ec5247048e29246b33c42dbcaa2c49c211b7afcdcb164be8312",
-      "runtimeId": "runtime_fdd25cf0d640a1da14ae0bb20a559f47",
+      "buildId": "216e362dc11f4643bf3eb3be81122325",
+      "sourceTreeSha256": "2797c29f356c1412f4fea079a1a5098ba8a0e803bc859b668c6dfc5f8c2e2751",
+      "runtimeId": "runtime_4d805f102a5d7146876ec69d9fac27b3",
       "storeId": "store_b530fa308d94b2ea08d714c137c29ffd",
       "stateRoot": "/Users/aeatho/Library/Application Support/dev.vilox.studio",
       "socket": "/tmp/dev.vilox.runtime-503/60b058016dcaffec.sock",
       "operatorSocket": "/tmp/dev.vilox.runtime-503/60b058016dcaffec.sock.operator",
-      "pid": 64115,
-      "startedAt": "2026-11-25T21:53:42.405126Z",
+      "pid": 38061,
+      "startedAt": "2026-11-26T02:09:25.795316Z",
       "protocolVersion": "2.0.0",
       "schemaHash": "32526172217b1749969b5ba8bcdc82106bbd8c7092c1c16bb6806414271c2a8b",
-      "payloadId": "install_76fef3dd69cd0f92b16c80be27f0128d",
+      "payloadId": "install_5e26133be7b98265a07cc34818739b14",
       "phase": "ready",
       "webURL": "http://127.0.0.1:54243",
-      "buildReceipt": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/scoped-child-retirement-repair/build-receipt.json",
-      "runtimeReceipt": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/scoped-child-retirement-repair/start.stdout",
-      "productInstallReceipt": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/scoped-child-retirement-repair/install.stdout",
+      "buildReceipt": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/background-wal-reused-capture/installed-candidate.json",
+      "runtimeReceipt": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/background-wal-reused-capture/engine-start.stdout",
+      "productInstallReceipt": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/background-wal-reused-capture/product-install.stdout",
       "studio": {
         "app": "/Applications/Vilox Studio.app",
         "open": true,
-        "pid": 30438,
+        "pid": 38129,
         "startedByInstaller": false,
-        "studioReceipt": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/scoped-child-retirement-repair/studio-runtime-readback.json"
+        "studioReceipt": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/background-wal-reused-capture/studio-live-readback.json"
       },
-      "boundary": "11 月 25 日签名 Engine 与 CLI 已正式安装启动。Studio 保持打开，Mac 捕获扩展实际启用 5000.0.40。该候选的 iOS 模拟器 CMP 96 定向报告 37/37，整体六端验收仍在进行。"
+      "boundary": "11 月 25 日本地签名构建已安装，Studio 打开，Mac 捕获扩展 5000.0.42 已启用。本轮 iOS 模拟器 CMP 147 的 85 项断言通过，六端整体尚未通过。"
     },
     "runtimeFactsReadFromSavedReceiptsOnly": true,
     "workflowAcceptance": {
@@ -18753,6 +18762,81 @@
         "basis": "CoreDevice saw the paired wireless carrier and Agent installation completed. XCTest reported the Runner exited with code 74 before establishing the connection. All four preparation resources closed. No Terra case or network capture was dispatched.",
         "diagnostic": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/journal-batch/iphone-native-launcher-diagnostic-summary.json",
         "closure": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/journal-batch/iphone-preparation-close.result.json"
+      }
+    },
+    "nov25ForegroundWALAndSourceJoin": {
+      "runId": "run_23783558022f8383a08e0d9d46053725",
+      "buildId": "63884f73b51c49169b2fa48969c4e28f",
+      "verdict": "undetermined",
+      "checksPassed": 17,
+      "checksNotRun": 68,
+      "basis": "The live WAL index showed no new commit for 7.1 seconds while SQLite advanced a roughly 143,000-frame backfill. The Engine sample independently showed the file write syscall. A later recording start was a different failure: it spent 13.99 seconds waiting for one HTTP CONNECT source to retire. The parent and its TLS child each closed after cancellation. Preserve both findings and the original undetermined verdict.",
+      "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-wal-frontier/cmp-sealed-report.json",
+      "timeline": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-wal-frontier/wal-and-separate-source-join-summary.json",
+      "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-wal-frontier/cmp-session-stop.json",
+      "ddRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-wal-frontier/cmp-restore-dd-after.json",
+      "installedFollowup": {
+        "buildId": "216e362dc11f4643bf3eb3be81122325",
+        "installedCandidate": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/background-wal-reused-capture/installed-candidate.json",
+        "mcpReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/background-wal-reused-capture/fresh-mcp-live-readback.json",
+        "stagingCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/background-wal-reused-capture/staging-cleanup.json",
+        "walConcurrentReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/background-wal-reused-capture/wal-concurrent-readback.json",
+        "walFinding": "后台回写同一 WAL 代际的 169,898 帧时，约 10.1 秒内已提交帧从 170,000 增至 184,561。此次回写没有暂停前台提交。原同步级别保留。",
+        "iosSimulatorCMP147": {
+          "runId": "run_af37b889ca454914030afca98323e136",
+          "verdict": "pass",
+          "checksPassed": 85,
+          "settledInputs": 29,
+          "requiredClosuresClosed": 10,
+          "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-background-wal/cmp-sealed-report.json",
+          "searchMockProof": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-background-wal/cmp-search-flow-proof.json",
+          "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-background-wal/cmp-session-stop.json",
+          "ddRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-background-wal/cmp-restore-dd-after.json"
+        },
+        "androidSimulatorSharedSession": {
+          "passed": 2,
+          "checksPassed": 6,
+          "attemptClosuresClosed": 40,
+          "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/background-wal-reused-capture/android-mixed-control-report.json",
+          "sessionAndRouteClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/background-wal-reused-capture/android-mixed-control-receipt.json"
+        },
+        "androidSimulatorNative89": {
+          "verdict": "undetermined",
+          "checksNotRun": 4,
+          "basis": "30 份原生界面证据是 B 站 ANR 弹窗，只发出应用启动命令，没有提交搜索。网络会话已结束。该轮读到的运行前本地 DD 覆盖值仍为 false，恢复更早的原值另行处理。",
+          "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-native89-background-wal/native-feed-sealed-report.json",
+          "dialog": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-native89-background-wal/native-feed-android-dialog-summary.json",
+          "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-native89-background-wal/native-feed-session-stop.json",
+          "appTermination": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-native89-background-wal/native-feed-anr-termination.json",
+          "launchWithoutCapture": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-native89-background-wal/native-feed-no-capture-launch-proof.json",
+          "exactDDRestoreAttempt": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-native89-original-dd-restore-background-wal/pre-sdk-app-surface.json",
+          "remaining": "结束 ANR 后，在没有抓包会话时独立启动，22 次观察仍为原 Lab 前台。旧 DD 恢复在 App SDK 打开前终止，未写开关。当前无法说明无抓包启动为何未到首页，保留旧覆盖恢复义务。"
+        },
+        "harmonySimulatorMixed": {
+          "verdict": "undetermined",
+          "basis": "在同一网络会话的 4 条用例中，模拟器 WLAN 系统提示抢走前台，所有业务输入在派发前拒绝。已使用设备所属工作区关闭提示，后续复跑单独记录。",
+          "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/background-wal-reused-capture/tls-admission-harmony-sim-mixed-positive-sealed-report.json",
+          "routeCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/background-wal-reused-capture/tls-admission-harmony-sim-mixed-positive-routes.json",
+          "dialogDismissed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/background-wal-reused-capture/harmony-simulator-wlan-scoped-dialog-settlement.json",
+          "followup": {
+            "runId": "run_d9914ca840c5c95a52339a4fa14f5e75",
+            "passed": 4,
+            "checksPassed": 13,
+            "settledInputs": 38,
+            "requiredClosuresClosed": 65,
+            "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/background-wal-reused-capture/harmony-mixed-after-wlan-sealed-report.json",
+            "sessionAndRouteClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/background-wal-reused-capture/harmony-mixed-after-wlan-routes.json"
+          }
+        },
+        "harmonyPhysicalLabReadiness": {
+          "runId": "run_16eb85bac6bbc57997a27c4c74f3766b",
+          "passed": 4,
+          "checksPassed": 16,
+          "requiredClosuresClosed": 47,
+          "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/background-wal-reused-capture/harmony-readiness-sealed-report.json",
+          "resources": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/background-wal-reused-capture/harmony-readiness-lifecycle.json"
+        },
+        "complete": false
       }
     }
   },
