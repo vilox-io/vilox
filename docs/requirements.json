@@ -19119,6 +19119,74 @@
               "harmonyRemaining": "目前能读到 Agent、Lab 和 B 站包名。鸿蒙清单不返回包字节或原安装终态，现有记录仍不能结算原安装。",
               "complete": false
             },
+            "simulatorRetainedCurrentBatch": {
+              "buildId": "4b9921d6c5c24f89a48d4d27f8074739",
+              "basis": "iOS 老搜索三条通过。Android 老搜索和天马四条均在业务断言前停下；原报告保留。CMP 定向批次 Android 两条通过、一条业务断言通过但证据不全；iOS 四条未决，其中一条缺宿主录制终态回执，两条未能确认录制请求域，一条 Agent 等待超时。各会话结束。当前运行时 MCP 与正式 Engine 的三台模拟器投影匹配，旧 Codex 连接的异常仍另计。",
+              "iosNativeFeedSelection": {
+                "runId": "run_ee47939106d2d27dd5e2341bc2050ba0",
+                "verdicts": {
+                  "pass": 3
+                },
+                "requiredChecks": {
+                  "pass": 14
+                },
+                "closures": {
+                  "closed": 15
+                },
+                "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-retained-search-final-build/native-feed-sealed-report.json",
+                "sessionStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-retained-search-final-build/native-feed-session-stop.json",
+                "ddReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-retained-search-final-build/native-feed-restore-after-get.json"
+              },
+              "iosCMP": {
+                "runId": "run_cb8c416e81e1a19f44a1fc105aa3130e",
+                "verdicts": {
+                  "undetermined": 4
+                },
+                "requiredChecks": {
+                  "not_run": 103,
+                  "pass": 9
+                },
+                "closures": {
+                  "closed": 20
+                },
+                "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-retained-search-final-build/cmp-sealed-report.json",
+                "sessionStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-retained-search-final-build/cmp-session-stop.json",
+                "ddReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-retained-search-final-build/cmp-restore-after-get.json"
+              },
+              "androidNativeFeedSelection": {
+                "runId": "run_bb442b71ba46cd959ca49d92d4c8805a",
+                "verdicts": {
+                  "undetermined": 4
+                },
+                "requiredChecks": {
+                  "not_run": 15
+                },
+                "closures": {
+                  "closed": 24
+                },
+                "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-retained-search-final-build/native-feed-sealed-report.json",
+                "sessionStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-retained-search-final-build/native-feed-session-stop.json",
+                "ddReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-retained-search-final-build/native-feed-restore-after-get.json"
+              },
+              "androidCMP": {
+                "runId": "run_03dc526d11acf417ab88d9a9404b04c7",
+                "verdicts": {
+                  "undetermined": 1,
+                  "pass": 2
+                },
+                "requiredChecks": {
+                  "pass": 83
+                },
+                "closures": {
+                  "closed": 18
+                },
+                "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-retained-search-final-build/cmp-sealed-report.json",
+                "sessionStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-retained-search-final-build/cmp-session-stop.json",
+                "ddReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-retained-search-final-build/cmp-restore-after-get.json"
+              },
+              "currentMCP": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/checkpoint-tail-before-hold/fresh-current-mcp-readback.json",
+              "complete": false
+            },
             "harmonySDKBeforeCaptureControl": {
               "buildId": "c75735af74a342dfa32043bd98ae1879",
               "basis": "With a settled Bilibili foreground and no active capture session, SDK discovery closed without a response. After a settled App termination and launch, waiting for a complete foreground tree admitted a new SDK discovery under the same device and app. The SDK and manual hold closed. The control separates the observed startup issue from capture routing and does not claim business pass.",
