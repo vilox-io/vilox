@@ -19222,6 +19222,16 @@
               "iosCMP96Basis": "一条通过，一条在停止录制时被拒绝。同一连接在开始时为活动 HTTP/2 前缀，停止时为有已验证请求域的终态；客户端增加 17 字节、一帧，已发布的请求身份未变。现有前缀连续性读取没有终态视图，不以相等请求数替代字节连续性。",
               "currentMCP": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/synthetic-grpc-archive-candidate/installed-mcp-device-projection.json"
             },
+            "iosHTTP2TerminalContinuation": {
+              "buildId": "e2e4d1345cf04ba6b993e09f6b1b27b7",
+              "basis": "原 iOS 96 在录制停止时遇到活动 HTTP/2 连接转为终态，已发布请求一致，但客户端输入增加一帧。修复在原解析器保留实际字节前缀对照及完整终态流清单，读取端仍核对 Agent 发送、Mac 收到的字节与原请求发布。当前签名构建已安装。定向实测在开始录制时遇到另一连接本地取消：Mac 收到 17305 字节，Agent 发完回执为 17281 字节，末端发送尚未开始。没有派发搜索提交，保持未决。原目标路径仍未通过运行验证。会话关闭，DD 恢复。",
+              "previousTerminalTransition": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-synthetic-grpc-current/cmp96-http2-prefix-transition.json",
+              "previousTitlePairMock": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-synthetic-grpc-current/cmp96-title-exact-mock-readback.json",
+              "currentReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-http2-terminal-continuation/cmp-verdict-readback.json",
+              "originalNativeAndHostReceipt": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-http2-terminal-continuation/terminal-start-readback.json",
+              "installation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/http2-terminal-continuation-candidate/installed-and-staging-cleaned.json",
+              "complete": false
+            },
             "harmonySDKBeforeCaptureControl": {
               "buildId": "c75735af74a342dfa32043bd98ae1879",
               "basis": "With a settled Bilibili foreground and no active capture session, SDK discovery closed without a response. After a settled App termination and launch, waiting for a complete foreground tree admitted a new SDK discovery under the same device and app. The SDK and manual hold closed. The control separates the observed startup issue from capture routing and does not claim business pass.",
