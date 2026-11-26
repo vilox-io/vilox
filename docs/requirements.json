@@ -19276,7 +19276,9 @@
               "androidCMP147RenderControlBasis": "同一 AVD 改为软件渲染后 B 站在前台，原生画面读取失败，Run 未派发。随后硬件渲染关闭 Vulkan 的对照实际通过 47/89 项断言、交付 4 条 HTTP/2 SearchAll Mock，但模拟器再次由自身卡死检测器触发退出。原报告保留未决，重启原模拟器后正式关闭原会话并读回路由关闭。尚未证明卡死源自渲染后端。",
               "androidCMP147RenderControlCrash": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-host-gles-control/android-host-crash-readback.json",
               "androidCMP147RenderControlMock": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-host-gles-control/search-mock-delivery-readback.json",
-              "androidCMP147RenderControlClosure": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-host-gles-control/final-readback.json"
+              "androidCMP147RenderControlClosure": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-host-gles-control/final-readback.json",
+              "androidCMP147AudioControlBasis": "两份宿主崩溃栈均显示虚拟声卡启动在 CoreAudio 等待，QEMU 主循环等待 iothread 锁。同一 AVD 保持硬件渲染，仅关闭模拟器音频后，运行结束仍在线。147 此次通过 19/89 项，实际匹配一条搜索请求，但录制窗口因传输缺口未完整。DD 已恢复，六项所需资源及原会话和路由已关闭。此结果没有通过 147，也没有验证音频。",
+              "androidCMP147AudioControl": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-no-audio/acceptance-readback.json"
             },
             "androidSameCarrierGenerationContinuation": {
               "buildId": "946eefb53c154519ad9611c466935c74",
@@ -19290,7 +19292,9 @@
               "buildId": "946eefb53c154519ad9611c466935c74",
               "basis": "同一交付构建上，iOS 模拟器混合 Lab 三条、九项断言通过，49 项所需资源关闭，网络会话结束且路由关闭，夹具 CA 与 Engine 一致。另以缺 TLS 夹具的定义向三个模拟器请求运行，均返回 NETWORK_TLS_FIXTURE_REQUIRED，未创建 Run、设备输入或占用均未改变。",
               "iosMixedRun": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/same-carrier-run-rebind-ios-lab-control/acceptance-readback.json",
-              "missingFixture": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/same-carrier-run-rebind-candidate/missing-tls-admission.json"
+              "missingFixture": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/same-carrier-run-rebind-candidate/missing-tls-admission.json",
+              "mcpCLIDeviceParityBasis": "由当前构建启动的 MCP 和正式 CLI 对三台模拟器返回完全相同的设备事实。Codex 已加载的旧插件仍指向上一版运行时，调用返回 IOS_SIMULATOR_CAPTURE_PAYLOAD_INVALID。当前 MCP 入口可用，Codex 旧连接和 Studio、Agent 的状态一致性仍待验收。",
+              "mcpCLIDeviceParity": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/same-carrier-run-rebind-candidate/mcp-cli-device-parity.json"
             },
             "harmonySDKBeforeCaptureControl": {
               "buildId": "c75735af74a342dfa32043bd98ae1879",
