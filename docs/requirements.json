@@ -18872,7 +18872,10 @@
             "launchReceipt": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-native89-art-verified/native-feed-setup-launch.json",
             "originalRecoveryPlan": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-encrypted-authority/android-art-launch-original-recovery.json",
             "originalLaunchReleased": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-encrypted-authority/simulator-closeout-candidate/android-launch-release.json",
-            "currentANRDialog": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-encrypted-authority/android-observed-window.json"
+            "currentANRDialog": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-encrypted-authority/android-observed-window.json",
+            "laterProcessExit": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-encrypted-authority/android-latest-restart-exit.json",
+            "foregroundReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-encrypted-authority/android-post-restart-foreground-readback.json",
+            "remaining": "The App process subsequently exited on its own. The latest executor observation found Vilox Lab in the foreground. No search attempt dispatched, and restoration of the prior search DD state remains unverified."
           },
           "harmonySimulator89": {
             "runId": "run_79f4a3611887c42d6c85315253cb69b5",
@@ -18886,7 +18889,8 @@
             "appProxyRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-native89-after-sdk-ready/native-feed-restore-proxy-after.json",
             "ddRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-native89-after-sdk-ready/native-feed-restore-dd-after.json",
             "coldRestartReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-encrypted-authority/harmony-post-start-exact-restore.json",
-            "coldRestartFinding": "The App-local proxy was inactive after a cold start. The original DD value and closed network session were verified. No test dispatched in that diagnostic."
+            "coldRestartFinding": "The App-local proxy was inactive after a cold start. The original DD value and closed network session were verified. No test dispatched in that diagnostic.",
+            "sourceFinding": "In the inspected KNTR checkout, native search calls MossService through BufEsBridge. MossService selects the ArkTS debug proxy from DebugOptions.ts, whose monitor reads the system default HTTP proxy. GoblinX's ProxyOverride provider is configured separately. A GoblinX proxy readback alone therefore does not verify that this native SearchAll channel uses the Vilox route. This source finding and the exact binding's missing SearchAll are insufficient to conclude where this particular installed App's request stopped."
           },
           "physicalDevicesDeferred": "The user requested completion of the three simulators before operating any physical device.",
           "iosSimulatorVerification": {
@@ -18915,6 +18919,46 @@
               "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-after-native-release/cmp-session-stop.json",
               "ddRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-after-native-release/cmp-restore-dd-after.json",
               "boundary": "The failed case passed on the new build. All six recording cuts released. This run did not contain a deferred host retirement; the previous failing transport proof remains the basis for the ordering change."
+            },
+            "currentFrozen58And108": {
+              "buildId": "3071dc599b9f489fbf1a29bc74697eb3",
+              "runId": "run_df54f161770ddccc00eced2e04836a4b",
+              "passed": 2,
+              "checksPassed": [25, 13],
+              "searchAllMocks": 3,
+              "requiredClosuresClosed": 10,
+              "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp58-108-current-freeze/cmp-sealed-report.json",
+              "http2MockReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp58-108-current-freeze/cmp-http2-mock-readback.json",
+              "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp58-108-current-freeze/cmp-session-stop.json",
+              "ddRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp58-108-current-freeze/cmp-restore-dd-after.json"
+            },
+            "currentNativeFeedAndSearch": {
+              "buildId": "3071dc599b9f489fbf1a29bc74697eb3",
+              "runId": "run_a953fbb73dc3f286fded7f1aab8b5aaa",
+              "feedPassed": 1,
+              "nativeSearchPassed": 3,
+              "checksPassed": 15,
+              "http2MockHits": 4,
+              "requiredClosuresClosed": 20,
+              "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-native-feed-current-delivery/native-feed-sealed-report.json",
+              "http2MockReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-native-feed-current-delivery/native-feed-mock-readback.json",
+              "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-native-feed-current-delivery/native-feed-session-stop.json",
+              "ddRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-native-feed-current-delivery/native-feed-restore-dd-after.json"
+            },
+            "currentFrozen147And96TitleAxis": {
+              "buildId": "3071dc599b9f489fbf1a29bc74697eb3",
+              "runId": "run_25d1d70aadf221fdbb201e835c87b18d",
+              "passed": 1,
+              "undetermined": 1,
+              "checksPassed": [0, 37],
+              "searchAllMocks": 3,
+              "requiredClosuresClosed": 10,
+              "basis": "The 96 title-axis case passed all 37 checks on three exact HTTP/2 SearchAll Mock responses. The 147 case recorded settled terminate and launch inputs, then OBSERVATION_WAIT_TIMEOUT before search submission. Its post-launch evidence shows a visible splash skip control and an invisible home search affordance. All 85 business checks in this attempt remained unrun. This snapshot does not prove the duration of the splash.",
+              "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-96-title-current-delivery/cmp-sealed-report.json",
+              "http2MockReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-96-title-current-delivery/cmp-pass-and-blocker-readback.json",
+              "startupObservation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-96-title-current-delivery/cmp147-startup-surface-readback.json",
+              "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-96-title-current-delivery/cmp-session-stop.json",
+              "ddRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-96-title-current-delivery/cmp-restore-dd-after.json"
             }
           },
           "installedFinalProduct": {
