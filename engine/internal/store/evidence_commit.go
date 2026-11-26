@@ -46,9 +46,9 @@ func (s *Store) writeDocuments(ctx context.Context, tx *sql.Tx, docs []Doc) (str
 		if d.OwnerGuard != nil && d.GuardedWorkspace() == "" {
 			return "", errors.New("document owner requires a checked workspace and existing global revision")
 		}
-		if plainDocumentUpsert(d) && index < len(docs) && plainDocumentUpsert(docs[index]) {
+		if plainDocumentWrite(d) && index < len(docs) && plainDocumentWrite(docs[index]) && d.CreateOnly == docs[index].CreateOnly {
 			start := index - 1
-			for index < len(docs) && plainDocumentUpsert(docs[index]) {
+			for index < len(docs) && plainDocumentWrite(docs[index]) && d.CreateOnly == docs[index].CreateOnly {
 				index++
 			}
 			scope, err := writeDocumentBlock(ctx, tx, docs[start:index])
@@ -121,7 +121,7 @@ func (s *Store) writeDocuments(ctx context.Context, tx *sql.Tx, docs []Doc) (str
 			if d.Expected != nil {
 				return "", errors.New("document cannot require creation and an existing revision")
 			}
-			res, e := tx.ExecContext(ctx, "INSERT INTO docs(kind,id,workspace,body,created) VALUES(?,?,?,?,?) ON CONFLICT(kind,id) DO NOTHING", d.Kind, d.ID, d.Workspace, b, time.Now().UTC().Format(documentTimeFormat))
+			res, e := tx.ExecContext(ctx, plainDocumentCreateSQL, d.Kind, d.ID, d.Workspace, b, time.Now().UTC().Format(documentTimeFormat))
 			if e != nil {
 				return "", e
 			}

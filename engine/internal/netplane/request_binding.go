@@ -125,7 +125,11 @@ func (n *Netplane) registerSourceLocked(c *boundConn, guards ...store.Doc) error
 	ctx, cancel := capturePersistence(context.Background())
 	defer cancel()
 	docs := append(guards, store.Doc{Kind: "network_binding_source", ID: store.NetworkBindingSourceID(row.WorkspaceID, row.BindingID, row.SourceID), Workspace: row.WorkspaceID, Value: row, CreateOnly: true})
-	return n.DB.Batch(ctx, docs, "network.ingress_admitted", c.sourceID, nil)
+	var identity any
+	if row.NativeConnectionID != "" {
+		identity = map[string]string{"bindingId": row.BindingID, "captureId": row.CaptureID, "nativeConnectionId": row.NativeConnectionID, "tunnelId": row.TunnelID}
+	}
+	return n.DB.Batch(ctx, docs, "network.ingress_admitted", c.sourceID, identity)
 }
 
 func (n *Netplane) sourceHeadDocs(ctx context.Context, l *listener, old, next contracts.Binding) ([]store.Doc, error) {

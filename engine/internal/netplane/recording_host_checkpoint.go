@@ -786,7 +786,7 @@ func (n *Netplane) recordingHostSourceGuards(ctx context.Context, s Session, bin
 		return nil, err
 	}
 	var attempt contracts.Attempt
-	attemptRevision, err := n.DB.GetInWorkspace(ctx, "attempt", binding.AttemptID, s.WorkspaceID, &attempt)
+	_, err = n.DB.GetInWorkspace(ctx, "attempt", binding.AttemptID, s.WorkspaceID, &attempt)
 	if err != nil {
 		return nil, err
 	}
@@ -822,7 +822,9 @@ func (n *Netplane) recordingHostSourceGuards(ctx context.Context, s Session, bin
 	guards := []store.Doc{
 		{Kind: "host_capture", ID: r.ID, Workspace: s.WorkspaceID, Expected: &revision, ReadOnly: true},
 		{Kind: "host_capture_lease", ID: r.ID, Workspace: s.WorkspaceID, Expected: &leaseRevision, ReadOnly: true},
-		{Kind: "attempt", ID: attempt.AttemptID, Workspace: s.WorkspaceID, Expected: &attemptRevision, ReadOnly: true},
+		// A screenshot or other evidence can be attached during this cut.
+		// The original attempt must still own the exact input and network scope.
+		attemptNetworkOwnerGuard(s.WorkspaceID, attempt, binding),
 		store.DeviceBindingGuard(device),
 		{Kind: "hold", ID: hold.HoldID, Workspace: s.WorkspaceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
 			var current contracts.Hold
