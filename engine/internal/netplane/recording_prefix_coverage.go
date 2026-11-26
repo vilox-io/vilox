@@ -650,13 +650,52 @@ func recordingBoundarySnapshotMatches(current, saved store.NetworkRecordingDocum
 	return reflect.DeepEqual(saved.ThroughSeq, current.ThroughSeq) && saved.StoppedAt == current.StoppedAt && saved.StoppedAt != ""
 }
 
+func (n *Netplane) verifyRecordingPreWindowIngress(ctx context.Context, workspace string, binding contracts.Binding, cut hostCaptureCheckpointReceipt, domain recordingHostInputDomain, limit int64) (bool, error) {
+	invalid := recordingPrefixError("pre-window ingress")
+	if domain.PreWindowIngressRetiredSeq <= 0 || domain.PreWindowIngressRetiredSeq > limit ||
+		domain.Terminal == nil || domain.Native.Terminal == nil || domain.Connect != nil || domain.Live != nil ||
+		domain.PlanSourceScope != nil || domain.RetiredHost != nil || domain.HeldFailedDial != nil || domain.TLSPreapplication != nil ||
+		domain.WireReadError != "" || domain.HTTP1ReadInterruptWireErrors != 0 {
+		return false, invalid
+	}
+	record, err := n.DB.NetworkTCPHostReceipt(ctx, workspace, binding.BindingID, domain.Native.ConnectionID, limit)
+	if err != nil {
+		return false, err
+	}
+	if record == nil || len(record.EvidenceRefs) == 0 || !recordingRefsContain(domain.EvidenceRefs, record.EvidenceRefs) {
+		return false, invalid
+	}
+	host, err := n.verifyTCPHostReceipt(ctx, workspace, *record)
+	if err != nil {
+		return false, err
+	}
+	if host.Wire == nil || captureHash(host) != captureHash(domain.Terminal) {
+		return false, invalid
+	}
+	native := domain.Native.Terminal
+	want := inputCheckpointCut{SourceID: host.TunnelID,
+		Observed: inputCheckpointPrefix{Bytes: native.ClientReadBytes, SHA256: native.ClientObservedSHA256},
+		Sent:     inputCheckpointPrefix{Bytes: native.ClientSendCompletedBytes, SHA256: native.ClientSendCompletedSHA256},
+		HostWire: inputCheckpointPrefix{Bytes: host.Wire.ReadBytes, SHA256: host.Wire.ReadSHA256}}
+	if domain.Cut != want {
+		return false, invalid
+	}
+	for _, publication := range domain.Publications {
+		if publication.FirstPublicationSeq <= 0 || publication.FirstPublicationSeq >= domain.PreWindowIngressRetiredSeq {
+			return false, invalid
+		}
+	}
+	sequence, err := n.recordingPreWindowIngress(ctx, workspace, binding, cut, domain, host, limit)
+	return sequence == domain.PreWindowIngressRetiredSeq, err
+}
+
 func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace string, binding contracts.Binding, recording store.NetworkRecordingDocument, cut hostCaptureCheckpointReceipt, domain recordingHostInputDomain, boundary int64, phase string) (bool, error) {
 	d := domain.Cut
 	if domain.FailedDial != nil {
 		// The producer verifier joins this finite domain to the original
 		// native terminal and host receipt while both are in hand.
 		if domain.Terminal != nil || domain.Native.Terminal != nil || domain.Native.PreCarrier != nil || domain.Native.ReservationTerminal != nil || domain.PlanSourceScope != nil ||
-			domain.Connect != nil || domain.Live != nil || domain.RetiredHost != nil || domain.HeldFailedDial != nil || domain.TLSPreapplication != nil ||
+			domain.Connect != nil || domain.Live != nil || domain.RetiredHost != nil || domain.HeldFailedDial != nil || domain.TLSPreapplication != nil || domain.PreWindowIngressRetiredSeq != 0 ||
 			len(domain.Publications) != 0 || domain.WireReadError != "" || domain.HTTP1ReadInterruptWireErrors != 0 ||
 			!validLowerSHA256(domain.FailedDialHostSHA256) || !validLowerSHA256(domain.FailedDialNativeSHA256) {
 			return false, recordingPrefixError("compact failed dial domain")
@@ -665,6 +704,13 @@ func (n *Netplane) verifyRecordingInputDomain(ctx context.Context, workspace str
 	}
 	if domain.FailedDialHostSHA256 != "" || domain.FailedDialNativeSHA256 != "" {
 		return false, recordingPrefixError("unexpected failed dial receipt reference")
+	}
+	if domain.PreWindowIngressRetiredSeq != 0 {
+		limit := boundary
+		if phase == "stop" {
+			limit = recording.AfterSeq
+		}
+		return n.verifyRecordingPreWindowIngress(ctx, workspace, binding, cut, domain, limit)
 	}
 	if domain.PlanSourceScope != nil {
 		return n.verifyRecordingPlanSourceScope(ctx, workspace, binding, recording, cut, domain, phase)
@@ -1638,6 +1684,9 @@ func (n *Netplane) verifyRecordingPublicationWindow(ctx context.Context, workspa
 		if !exists || old.Native.ReservationID != later.Native.ReservationID || old.Native.SourceEpoch != later.Native.SourceEpoch || old.Native.AdmissionOrdinal != later.Native.AdmissionOrdinal || old.Cut.SourceID != later.Cut.SourceID && !emptyAtStart || old.Cut.Observed.Bytes > later.Cut.Observed.Bytes || old.Cut.Observed.Bytes == later.Cut.Observed.Bytes && old.Cut.Observed.SHA256 != later.Cut.Observed.SHA256 || old.Terminal != nil && captureHash(old.Terminal) != captureHash(later.Terminal) || old.Native.PreCarrier != nil && !reflect.DeepEqual(old.Native.PreCarrier, later.Native.PreCarrier) {
 			return false, recordingPrefixError("source/domain prefix changed")
 		}
+		if old.PreWindowIngressRetiredSeq != later.PreWindowIngressRetiredSeq {
+			return false, recordingPrefixError("pre-window ingress changed")
+		}
 		if old.FailedDial != nil && (!reflect.DeepEqual(old.FailedDial, later.FailedDial) ||
 			old.FailedDialHostSHA256 != later.FailedDialHostSHA256 || old.FailedDialNativeSHA256 != later.FailedDialNativeSHA256) {
 			return false, recordingPrefixError("failed dial terminal domain changed")
@@ -1842,6 +1891,14 @@ func (n *Netplane) recordingFlowMembership(ctx context.Context, workspace string
 		}
 	}
 	for _, domain := range window.Stop.Prefix.Domains {
+		if domain.PreWindowIngressRetiredSeq > firstPublication && firstPublication > 0 &&
+			domain.Cut.SourceID == source.TunnelID && domain.Native.ConnectionID == source.NativeConnectionID {
+			for _, publication := range domain.Publications {
+				if publication.FirstPublicationSeq == firstPublication && publication.Admission == *admission {
+					return false, true, nil
+				}
+			}
+		}
 		stop := recordingProtocolInput(domain)
 		if stop == nil || !stop.HTTP2 || stop.DomainID != admission.DomainID || domain.Native.ConnectionID != source.NativeConnectionID {
 			continue

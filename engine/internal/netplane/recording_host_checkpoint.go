@@ -66,6 +66,7 @@ type recordingHostInputDomain struct {
 	Cut                          inputCheckpointCut                `json:"cut"`
 	Live                         *liveInputCheckpointFacts         `json:"live,omitempty"`
 	Terminal                     *tcpHostReceipt                   `json:"terminal,omitempty"`
+	PreWindowIngressRetiredSeq   int64                             `json:"preWindowIngressRetiredSeq,omitempty"`
 	TLSPreapplication            *requestSourceGap                 `json:"tlsPreapplication,omitempty"`
 	Publications                 []store.NetworkRequestPublication `json:"publications"`
 	EvidenceRefs                 []string                          `json:"evidenceRefs"`
@@ -453,7 +454,17 @@ func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session
 	}
 	admitted, empty, confirmed := recordingTerminalRequestDomain(host, domain.Native.Terminal)
 	if !confirmed {
-		return errors.New("NETWORK_RECORDING_TERMINAL_REQUEST_DOMAIN_UNCONFIRMED")
+		limit := through
+		if recording.AfterSeq > 0 {
+			limit = recording.AfterSeq
+		}
+		domain.PreWindowIngressRetiredSeq, err = n.recordingPreWindowIngress(ctx, s.WorkspaceID, binding, producer, *domain, host, limit)
+		if err != nil {
+			return err
+		}
+		if domain.PreWindowIngressRetiredSeq == 0 {
+			return errors.New("NETWORK_RECORDING_TERMINAL_REQUEST_DOMAIN_UNCONFIRMED")
+		}
 	}
 	if empty {
 		return nil
@@ -471,13 +482,16 @@ func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session
 		if source.Admission == nil || source.Admission.DomainID != host.TunnelID || source.Admission.FlowID != flow.flowID || source.Admission.Ordinal == 0 || flow.firstSeq <= 0 {
 			return errors.New("NETWORK_RECORDING_TERMINAL_ADMISSION_MISSING")
 		}
+		if domain.PreWindowIngressRetiredSeq > 0 && flow.firstSeq >= domain.PreWindowIngressRetiredSeq {
+			return errors.New("NETWORK_RECORDING_PRE_WINDOW_PUBLICATION_CHANGED")
+		}
 		publication := store.NetworkRequestPublication{Admission: *source.Admission, Source: source, FirstPublicationSeq: flow.firstSeq}
 		if previous, exists := byOrdinal[source.Admission.Ordinal]; exists && !reflect.DeepEqual(previous, publication) {
 			return errors.New("NETWORK_RECORDING_TERMINAL_ADMISSION_CHANGED")
 		}
 		byOrdinal[source.Admission.Ordinal] = publication
 	}
-	if int64(len(byOrdinal)) != admitted {
+	if confirmed && int64(len(byOrdinal)) != admitted {
 		return errors.New("NETWORK_RECORDING_TERMINAL_ADMISSION_INCOMPLETE")
 	}
 	for ordinal := uint64(1); ordinal <= uint64(len(byOrdinal)); ordinal++ {
@@ -488,6 +502,45 @@ func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session
 		domain.Publications = append(domain.Publications, publication)
 	}
 	return nil
+}
+
+// A transport gap on a joined, retired source is historical at recording
+// start. Prove the original ingress fence without claiming its bytes arrived
+// or calling an unfinished request complete. A stop cannot introduce a new
+// historical exclusion for a source that retired inside the window.
+func (n *Netplane) recordingPreWindowIngress(ctx context.Context, workspace string, binding contracts.Binding, producer hostCaptureCheckpointReceipt, domain recordingHostInputDomain, host *tcpHostReceipt, limit int64) (int64, error) {
+	native := domain.Native
+	if native.Terminal == nil || !native.Terminal.CallbacksJoined || native.Terminal.LostEvents ||
+		native.Current != nil || native.Closed.EventID == "" || native.Closed.Sequence > producer.HistoryThrough ||
+		host == nil || !host.MatchesBinding(workspace, binding) || host.NativeConnectionID != native.ConnectionID ||
+		host.Protocol != "tls" || host.Connect != nil || host.CloseError != "" {
+		return 0, nil
+	}
+	rows, err := n.DB.NetworkNativeSourceAndRoots(ctx, workspace, binding.BindingID, native.ConnectionID)
+	if err != nil {
+		return 0, err
+	}
+	var sourceID string
+	for _, row := range rows {
+		if row.SourceKind != store.NetworkSourceIngress {
+			continue
+		}
+		if sourceID != "" || row.State != "retired" || row.TunnelID != host.TunnelID ||
+			row.CaptureID != producer.CaptureID || row.SourceGeneration != producer.Generation ||
+			row.SourceBindingID != binding.BindingID || row.SourceRulesGeneration != binding.Revision ||
+			row.SessionID != binding.SessionID || row.DeviceID != binding.DeviceID || row.AttemptID != binding.AttemptID {
+			return 0, nil
+		}
+		sourceID = row.SourceID
+	}
+	if sourceID == "" {
+		return 0, nil
+	}
+	sequence, err := n.DB.NetworkIngressRetiredSequence(ctx, workspace, sourceID)
+	if err != nil || sequence > limit {
+		return 0, err
+	}
+	return sequence, nil
 }
 
 func recordingTerminalRequestDomain(host *tcpHostReceipt, native *hostCaptureTCPTerminal) (admitted int64, empty, confirmed bool) {
