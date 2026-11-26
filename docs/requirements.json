@@ -19272,7 +19272,11 @@
               "iosCMP147ReleaseBoundary": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-native-and-cmp147-final-delta/cmp147-held-prefix-and-retirement-readback.json",
               "iosCMP147ReleaseBasis": "结束录制时，一条 HTTP/2 连接的暂停边界已有 9195 字节和 6 条已发表请求，6 条均不匹配 SearchAll 路径。终态读到 10530 字节、7 条已解码请求、86 字节未解析应用数据。终态没有可核对的完整输入退役凭证，不能用已有非匹配请求排除末尾。",
               "androidCMP147HostCrash": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-after-carrier-rebind/android-host-crash-readback.json",
-              "androidCMP147Closure": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-after-carrier-rebind/post-restart-final-readback.json"
+              "androidCMP147Closure": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-after-carrier-rebind/post-restart-final-readback.json",
+              "androidCMP147RenderControlBasis": "同一 AVD 改为软件渲染后 B 站在前台，原生画面读取失败，Run 未派发。随后硬件渲染关闭 Vulkan 的对照实际通过 47/89 项断言、交付 4 条 HTTP/2 SearchAll Mock，但模拟器再次由自身卡死检测器触发退出。原报告保留未决，重启原模拟器后正式关闭原会话并读回路由关闭。尚未证明卡死源自渲染后端。",
+              "androidCMP147RenderControlCrash": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-host-gles-control/android-host-crash-readback.json",
+              "androidCMP147RenderControlMock": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-host-gles-control/search-mock-delivery-readback.json",
+              "androidCMP147RenderControlClosure": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-host-gles-control/final-readback.json"
             },
             "harmonySDKBeforeCaptureControl": {
               "buildId": "c75735af74a342dfa32043bd98ae1879",
