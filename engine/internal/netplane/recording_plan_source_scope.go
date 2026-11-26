@@ -4,10 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/tls"
-	"encoding/binary"
 	"errors"
-	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -22,11 +19,9 @@ import (
 	"golang.org/x/net/http2/hpack"
 )
 
-const recordingPlanSourceScopeContract = "network_recording_plan_source_scope_v8"
-const recordingPlanClientHelloLimit = 256 << 10
+const recordingPlanSourceScopeContract = "network_recording_plan_source_scope_v9"
 
 const (
-	recordingPlanApplicationTLS     = "tls"
 	recordingPlanApplicationHTTP1   = "http1"
 	recordingPlanApplicationHTTP2   = "http2"
 	recordingPlanApplicationCONNECT = "connect"
@@ -34,11 +29,10 @@ const (
 	recordingPlanSourceScopeLeaseStatus = "network_recording_plan_source_scope_lease_v1"
 )
 
-// A complete initial ClientHello, HTTP/1 header block, CONNECT authority, or
-// HTTP/2 request header block for an identity outside the frozen recording plan
-// classifies the source immediately. Missing or incomplete identity remains
-// parser-owned. Any later matching-host publication on the same physical source
-// fails closed.
+// A complete cleartext request authority can establish a candidate scope
+// outside the frozen plan. The publication audit still rejects contradictory
+// requests. Encrypted input requires the parser or a finite retirement proof:
+// TLS SNI does not constrain the authority of HTTP requests on the connection.
 type recordingPlanSourceScope struct {
 	Contract           string                         `json:"contract"`
 	RecordingID        string                         `json:"recordingId"`
@@ -66,9 +60,6 @@ type recordingPlanSourceScope struct {
 	AdmissionOrdinal   uint64                         `json:"admissionOrdinal"`
 	Selected           hostCaptureTCPEventRef         `json:"selected"`
 	Connected          hostCaptureTCPEventRef         `json:"connected"`
-	ClientHello        []byte                         `json:"clientHello"`
-	ClientHelloSHA256  string                         `json:"clientHelloSha256"`
-	ServerName         string                         `json:"serverName"`
 }
 
 func recordingPlanSourceScopeLease(owner *transparentIngress, cut inputCheckpointCut) *recordingHostInputLease {
@@ -86,8 +77,8 @@ func recordingPlanSourceScopeLeaseWire(scope *recordingPlanSourceScope, wire *vp
 		digest.Hash(wire.Prefix) != wire.PrefixSHA256 {
 		return recordingPrefixError("plan source scope lease wire")
 	}
-	proof := recordingPlanSourceScopeProof(scope)
-	if scope == nil || len(proof) == 0 || scope.WireOffset < 0 ||
+	proof := scope.RequestProof
+	if len(proof) == 0 || scope.WireOffset < 0 ||
 		scope.WireOffset+int64(len(proof)) > int64(len(wire.Prefix)) ||
 		!bytes.Equal(wire.Prefix[scope.WireOffset:scope.WireOffset+int64(len(proof))], proof) {
 		return recordingPrefixError("plan source scope lease proof")
@@ -98,7 +89,7 @@ func recordingPlanSourceScopeLeaseWire(scope *recordingPlanSourceScope, wire *vp
 }
 
 func recordingPlanSourceScopeLeaseValid(scope recordingPlanSourceScope, cut inputCheckpointCut) bool {
-	proof := recordingPlanSourceScopeProof(&scope)
+	proof := scope.RequestProof
 	lease := scope.LeaseWire
 	return scope.LeaseContract == recordingPlanSourceScopeLeaseStatus &&
 		lease.Bytes > 0 && validLowerSHA256(lease.SHA256) &&
@@ -147,7 +138,7 @@ func revalidateRecordingPlanSourceScopeLease(binding contracts.Binding, recordin
 		wire = root.wire.Snapshot()
 	}
 	root.mu.Unlock()
-	proof := recordingPlanSourceScopeProof(scope)
+	proof := scope.RequestProof
 	if wire == nil || len(proof) == 0 ||
 		scope.LeaseWire.Bytes > int64(len(wire.Prefix)) || wire.ReadBytes < scope.LeaseWire.Bytes ||
 		digest.Hash(wire.Prefix[:scope.LeaseWire.Bytes]) != scope.LeaseWire.SHA256 ||
@@ -165,7 +156,7 @@ func (n *Netplane) recordingPlanSourceScopeForLive(ctx context.Context, s Sessio
 	// Classify the physical source's own first request before looking at any
 	// CONNECT handoff. A child pointer can become visible before its owner,
 	// upstream, or parser is ready; that must not delay an already complete
-	// CONNECT, TLS SNI, HTTP/1 Host, or HTTP/2 authority.
+	// CONNECT, HTTP/1 Host, or HTTP/2 authority.
 	scope, err := n.recordingPlanSourceScopeForRaw(ctx, s, binding, recording, producer, domain,
 		newOpaqueCapture(owner).identity, owner.originalDestination(), wire)
 	if err != nil || scope != nil {
@@ -275,18 +266,9 @@ func recordingPlanSourceScopeMatchesHostMetadata(scope recordingPlanSourceScope,
 		return false
 	}
 	switch host.Protocol {
-	case "tls":
-		if scope.Application != recordingPlanApplicationTLS {
-			return false
-		}
-	case "http":
-		if scope.Application == recordingPlanApplicationTLS {
-			return false
-		}
+	case "", "http":
 	default:
-		if host.Protocol != "" {
-			return false
-		}
+		return false
 	}
 	checkAuthority := func(authority string) bool {
 		return recordingPlanAuthorityHostDifference(scope.Authority, authority) == false
@@ -317,8 +299,6 @@ type recordingPlanSourceApplication struct {
 	Protocol         string
 	RequestAuthority string
 	RequestProof     []byte
-	ClientHello      []byte
-	ServerName       string
 }
 
 func (n *Netplane) newRecordingPlanSourceScope(ctx context.Context, s Session, binding contracts.Binding, recording store.NetworkRecordingDocument, producer hostCaptureCheckpointReceipt, domain recordingHostInputDomain, physical store.NetworkTransportIdentity, destination, parentTunnelID, tunnelID, authority string, wireOffset int64, wirePrefix []byte) (*recordingPlanSourceScope, error) {
@@ -357,12 +337,6 @@ func (n *Netplane) newRecordingPlanSourceScope(ctx context.Context, s Session, b
 			}
 		}
 	}
-	// An IP plan host is also the exact destination. A direct TLS connection to
-	// that destination may legally use a different or absent SNI, so it cannot
-	// be excluded from SNI alone.
-	if application.Protocol == recordingPlanApplicationTLS && recordingPlanDestinationMayMatchIP(recordingMatchHosts(recording.Match), destination) {
-		return nil, nil
-	}
 	capture, owned, err := n.hostCaptureSourceForTransport(ctx, s.WorkspaceID, binding, nil, physical.TunnelID, physical.NativeConnectionID)
 	if err != nil {
 		return nil, err
@@ -384,10 +358,6 @@ func (n *Netplane) newRecordingPlanSourceScope(ctx context.Context, s Session, b
 		PhysicalSource:   physical, ReservationID: domain.Native.ReservationID,
 		SourceEpoch: domain.Native.SourceEpoch, AdmissionOrdinal: domain.Native.AdmissionOrdinal,
 		Selected: domain.Native.Selected, Connected: domain.Native.Connected,
-		ClientHello: bytes.Clone(application.ClientHello), ServerName: application.ServerName,
-	}
-	if len(scope.ClientHello) != 0 {
-		scope.ClientHelloSHA256 = digest.Hash(scope.ClientHello)
 	}
 	if len(scope.RequestProof) != 0 {
 		scope.RequestProofSHA256 = digest.Hash(scope.RequestProof)
@@ -396,18 +366,9 @@ func (n *Netplane) newRecordingPlanSourceScope(ctx context.Context, s Session, b
 }
 
 func recordingPlanSourceApplicationForPrefix(raw []byte, matchHosts []string) (recordingPlanSourceApplication, bool) {
-	if len(raw) == 0 {
+	if len(raw) == 0 || raw[0] == 22 {
+		// ClientHello identifies the TLS peer, not a request authority.
 		return recordingPlanSourceApplication{}, false
-	}
-	if raw[0] == 22 {
-		clientHello, serverName, ok := tlsInitialClientHello(raw)
-		if !ok || !validEnvironmentHost(serverName) || recordingPlanMatchIsIP(serverName) ||
-			requestHostsMatch(matchHosts, serverName) {
-			return recordingPlanSourceApplication{}, false
-		}
-		return recordingPlanSourceApplication{
-			Protocol: recordingPlanApplicationTLS, ClientHello: clientHello, ServerName: serverName,
-		}, true
 	}
 	if application, ok := recordingPlanHTTP2Application(raw, matchHosts); ok {
 		return application, true
@@ -613,138 +574,6 @@ func recordingPlanRequestAuthorityHost(authority string) (string, bool) {
 	return canonicalRecordingPlanHost(host), true
 }
 
-func tlsInitialClientHello(raw []byte) ([]byte, string, bool) {
-	_, consumed, _, ok := tlsRecordingPlanClientHelloMessage(raw)
-	if !ok {
-		return nil, "", false
-	}
-	clientHello := bytes.Clone(raw[:consumed])
-	serverName, ok := tlsRecordingPlanClientHelloServerName(clientHello)
-	return clientHello, serverName, ok
-}
-
-func tlsRecordingPlanClientHelloOnly(raw []byte) bool {
-	_, _, _, ok := tlsRecordingPlanClientHelloMessage(raw)
-	return ok
-}
-
-// tlsRecordingPlanClientHelloMessage returns the first complete ClientHello
-// handshake message and the TLS-record prefix that contains it. Records after
-// that prefix are deliberately ignored: the SNI is immutable for this
-// connection, while any later matching-host publication is audited separately.
-func tlsRecordingPlanClientHelloMessage(raw []byte) ([]byte, int, [2]byte, bool) {
-	var version [2]byte
-	if len(raw) < 9 || raw[0] != 22 {
-		return nil, 0, version, false
-	}
-	version = [2]byte{raw[1], raw[2]}
-	message := []byte{}
-	for offset := 0; offset < len(raw); {
-		if offset > len(raw)-5 || raw[offset] != 22 || raw[offset+1] != version[0] || raw[offset+2] != version[1] {
-			return nil, 0, version, false
-		}
-		length := int(binary.BigEndian.Uint16(raw[offset+3 : offset+5]))
-		if length == 0 || length > len(raw)-offset-5 || len(message) > recordingPlanClientHelloLimit-length {
-			return nil, 0, version, false
-		}
-		message = append(message, raw[offset+5:offset+5+length]...)
-		offset += 5 + length
-		if len(message) < 4 {
-			continue
-		}
-		if message[0] != 1 {
-			return nil, 0, version, false
-		}
-		declared := int(message[1])<<16 | int(message[2])<<8 | int(message[3])
-		if declared < 34 || declared > recordingPlanClientHelloLimit {
-			return nil, 0, version, false
-		}
-		if len(message) < 4+declared {
-			continue
-		}
-		clientHello := message[:4+declared]
-		if !validRecordingPlanClientHelloMessage(clientHello) {
-			return nil, 0, version, false
-		}
-		return bytes.Clone(clientHello), offset, version, true
-	}
-	return nil, 0, version, false
-}
-
-func validRecordingPlanClientHelloMessage(message []byte) bool {
-	if len(message) < 4+34 || message[0] != 1 {
-		return false
-	}
-	declared := int(message[1])<<16 | int(message[2])<<8 | int(message[3])
-	if declared < 34 || declared > recordingPlanClientHelloLimit || len(message) < 4+declared {
-		return false
-	}
-	message = message[:4+declared]
-	b, offset := message[4:], 34
-	take := func(n int) ([]byte, bool) {
-		if n < 0 || offset > len(b) || n > len(b)-offset {
-			return nil, false
-		}
-		value := b[offset : offset+n]
-		offset += n
-		return value, true
-	}
-	session, ok := take(1)
-	if !ok || session[0] > 32 {
-		return false
-	}
-	if _, ok = take(int(session[0])); !ok {
-		return false
-	}
-	ciphers, ok := take(2)
-	if !ok || binary.BigEndian.Uint16(ciphers) == 0 || binary.BigEndian.Uint16(ciphers)%2 != 0 {
-		return false
-	}
-	if _, ok = take(int(binary.BigEndian.Uint16(ciphers))); !ok {
-		return false
-	}
-	compression, ok := take(1)
-	if !ok || compression[0] == 0 {
-		return false
-	}
-	if _, ok = take(int(compression[0])); !ok {
-		return false
-	}
-	extensions, ok := take(2)
-	if !ok || int(binary.BigEndian.Uint16(extensions)) != len(b)-offset {
-		return false
-	}
-	seen := map[uint16]bool{}
-	for offset < len(b) {
-		header, ok := take(4)
-		if !ok {
-			return false
-		}
-		kind := binary.BigEndian.Uint16(header[:2])
-		if kind == 42 || seen[kind] {
-			return false
-		}
-		seen[kind] = true
-		if _, ok = take(int(binary.BigEndian.Uint16(header[2:]))); !ok {
-			return false
-		}
-	}
-	return true
-}
-
-func tlsRecordingPlanClientHelloServerName(raw []byte) (string, bool) {
-	if !tlsRecordingPlanClientHelloOnly(raw) {
-		return "", false
-	}
-	parsed := errors.New("TLS_INITIAL_CLIENT_HELLO_SERVER_NAME")
-	var serverName string
-	probe := tls.Server(&transparentHelloProbe{reader: bytes.NewReader(raw)}, &tls.Config{GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
-		serverName = hello.ServerName
-		return nil, parsed
-	}})
-	return serverName, errors.Is(probe.Handshake(), parsed)
-}
-
 // A gap belongs to the exact direct or CONNECT child source only when both its
 // physical source and protocol identity match the immutable plan-scope proof.
 // A later matching-host publication on either source is checked separately.
@@ -776,8 +605,6 @@ func recordingPlanSourceScopeExcludesGap(scope recordingPlanSourceScope, source 
 	}
 	protocol := ""
 	switch scope.Application {
-	case recordingPlanApplicationTLS:
-		protocol = "tls"
 	case recordingPlanApplicationHTTP1, recordingPlanApplicationHTTP2:
 		protocol = "http"
 	default:
@@ -857,30 +684,9 @@ func validRecordingPlanMatchHost(host string) bool {
 	return validEnvironmentHost(value)
 }
 
-func recordingPlanDestinationMayMatchIP(hosts []string, destination string) bool {
-	host := recordingPlanDestinationHost(destination)
-	return slices.ContainsFunc(hosts, func(candidate string) bool {
-		return recordingPlanMatchIsIP(candidate) && (host == "" || host == canonicalRecordingPlanHost(candidate))
-	})
-}
-
 func recordingPlanMatchIsIP(host string) bool {
 	_, err := netip.ParseAddr(strings.Trim(strings.TrimSpace(host), "[]"))
 	return err == nil
-}
-
-func recordingPlanDestinationHost(destination string) string {
-	destination = strings.TrimSpace(destination)
-	if destination == "" {
-		return ""
-	}
-	if host, _, err := net.SplitHostPort(destination); err == nil {
-		return canonicalRecordingPlanHost(host)
-	}
-	if address, err := netip.ParseAddr(strings.Trim(destination, "[]")); err == nil {
-		return address.String()
-	}
-	return canonicalRecordingPlanHost(destination)
 }
 
 func (n *Netplane) verifyRecordingPlanSourceScope(ctx context.Context, workspace string, binding contracts.Binding, recording store.NetworkRecordingDocument, cut hostCaptureCheckpointReceipt, domain recordingHostInputDomain, phase string) (bool, error) {
@@ -923,26 +729,9 @@ func (n *Netplane) verifyRecordingPlanSourceScope(ctx context.Context, workspace
 	}
 	var proof []byte
 	switch p.Application {
-	case recordingPlanApplicationTLS:
-		if len(p.ClientHello) == 0 || digest.Hash(p.ClientHello) != p.ClientHelloSHA256 ||
-			!tlsRecordingPlanClientHelloOnly(p.ClientHello) || p.RequestAuthority != "" ||
-			len(p.RequestProof) != 0 || p.RequestProofSHA256 != "" {
-			return false, recordingPrefixError("plan source scope ClientHello")
-		}
-		proof = p.ClientHello
-		serverName, ok := tlsRecordingPlanClientHelloServerName(p.ClientHello)
-		if !ok || serverName != p.ServerName || !validEnvironmentHost(serverName) ||
-			recordingPlanMatchIsIP(serverName) ||
-			requestHostsMatch(recordingMatchHosts(recording.Match), serverName) {
-			return false, recordingPrefixError("plan source scope SNI")
-		}
-		if recordingPlanDestinationMayMatchIP(recordingMatchHosts(recording.Match), p.Destination) {
-			return false, recordingPrefixError("plan source scope TLS destination")
-		}
 	case recordingPlanApplicationCONNECT:
 		if p.RequestAuthority != "" || p.Authority == "" || len(p.RequestProof) == 0 ||
-			digest.Hash(p.RequestProof) != p.RequestProofSHA256 ||
-			len(p.ClientHello) != 0 || p.ClientHelloSHA256 != "" || p.ServerName != "" {
+			digest.Hash(p.RequestProof) != p.RequestProofSHA256 {
 			return false, recordingPrefixError("plan source scope request proof")
 		}
 		application, ok := recordingPlanSourceApplicationForPrefix(p.RequestProof, recordingMatchHosts(recording.Match))
@@ -954,8 +743,7 @@ func (n *Netplane) verifyRecordingPlanSourceScope(ctx context.Context, workspace
 		proof = p.RequestProof
 	case recordingPlanApplicationHTTP1, recordingPlanApplicationHTTP2:
 		if p.RequestAuthority == "" || p.Authority != "" || len(p.RequestProof) == 0 ||
-			digest.Hash(p.RequestProof) != p.RequestProofSHA256 ||
-			len(p.ClientHello) != 0 || p.ClientHelloSHA256 != "" || p.ServerName != "" {
+			digest.Hash(p.RequestProof) != p.RequestProofSHA256 {
 			return false, recordingPrefixError("plan source scope request proof")
 		}
 		application, ok := recordingPlanSourceApplicationForPrefix(p.RequestProof, recordingMatchHosts(recording.Match))
@@ -996,7 +784,7 @@ func (n *Netplane) verifyRecordingPlanSourceScope(ctx context.Context, workspace
 }
 
 func (n *Netplane) recordingPlanScopeWirePrefix(ctx context.Context, workspace string, binding contracts.Binding, domain recordingHostInputDomain, scope *recordingPlanSourceScope, phase string) ([]byte, int64, error) {
-	proof := recordingPlanSourceScopeProof(scope)
+	proof := scope.RequestProof
 	if domain.Terminal != nil {
 		if domain.Terminal.Wire == nil ||
 			scope.WireOffset+int64(len(proof)) > int64(len(domain.Terminal.Wire.Prefix)) ||
@@ -1042,13 +830,6 @@ func (n *Netplane) recordingPlanScopeWirePrefix(ctx context.Context, workspace s
 		return bytes.Clone(proof), 0, nil
 	}
 	return nil, 0, recordingPrefixError("plan source scope source proof")
-}
-
-func recordingPlanSourceScopeProof(scope *recordingPlanSourceScope) []byte {
-	if scope.Application == recordingPlanApplicationTLS {
-		return scope.ClientHello
-	}
-	return scope.RequestProof
 }
 
 func (n *Netplane) verifyRecordingPlanSourceScopePublications(ctx context.Context, workspace string, recording store.NetworkRecordingDocument, window recordingPrefixWindow, actual []store.NetworkFlowFirstPublication) ([]store.NetworkRequestPublication, error) {
@@ -1222,10 +1003,6 @@ func verifyRecordingPlanScopedSourceSource(source store.NetworkFlowSource, works
 }
 
 func reflectRecordingPlanSourceScopeEqual(a, b recordingPlanSourceScope) bool {
-	a.ClientHello = bytes.Clone(a.ClientHello)
-	b.ClientHello = bytes.Clone(b.ClientHello)
-	a.RequestProof = bytes.Clone(a.RequestProof)
-	b.RequestProof = bytes.Clone(b.RequestProof)
 	// The lease witnesses one boundary's live transport cut. Terminal/retired
 	// replay proves the same identity through that receipt rather than the lease.
 	return a.Contract == b.Contract && a.RecordingID == b.RecordingID && a.BindingID == b.BindingID &&
@@ -1238,7 +1015,6 @@ func reflectRecordingPlanSourceScopeEqual(a, b recordingPlanSourceScope) bool {
 		a.PhysicalSource == b.PhysicalSource &&
 		a.ReservationID == b.ReservationID && a.SourceEpoch == b.SourceEpoch &&
 		a.AdmissionOrdinal == b.AdmissionOrdinal && a.Selected == b.Selected &&
-		a.Connected == b.Connected && a.ClientHelloSHA256 == b.ClientHelloSHA256 &&
-		a.ServerName == b.ServerName && a.RequestProofSHA256 == b.RequestProofSHA256 &&
-		bytes.Equal(a.ClientHello, b.ClientHello) && bytes.Equal(a.RequestProof, b.RequestProof)
+		a.Connected == b.Connected && a.RequestProofSHA256 == b.RequestProofSHA256 &&
+		bytes.Equal(a.RequestProof, b.RequestProof)
 }

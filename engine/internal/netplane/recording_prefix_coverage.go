@@ -62,10 +62,8 @@ func recordingInputDomainFailureReason(domain recordingHostInputDomain) string {
 		kind = "plan_source_scope"
 		if domain.PlanSourceScope.RequestAuthority != "" {
 			detail = ":" + domain.PlanSourceScope.RequestAuthority
-		} else if domain.PlanSourceScope.Authority != "" {
-			detail = ":" + domain.PlanSourceScope.Authority
 		} else {
-			detail = ":" + domain.PlanSourceScope.ServerName
+			detail = ":" + domain.PlanSourceScope.Authority
 		}
 	case domain.TLSPreapplication != nil:
 		kind = "tls_preapplication"

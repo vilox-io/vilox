@@ -103,12 +103,15 @@ func confirmRecordingHTTP1ReadContinuation(ctx context.Context, d recordingHostI
 // A host parser can close after acknowledging the native cut, including while
 // the boundary writer is queued. Join that owner's original EOF and retirement
 // publication; never take a new cut or treat close itself as input evidence.
-func (n *Netplane) revalidateRecordingHostInputs(ctx context.Context, binding contracts.Binding, recording store.NetworkRecordingDocument, prefix recordingHostPrefix, leases []recordingHostInputLease, retired map[string]store.NetworkTransportEvidenceRecord, reads map[string]recordingHTTP1ReadContinuation) error {
+func (n *Netplane) revalidateRecordingHostInputs(ctx context.Context, binding contracts.Binding, recording store.NetworkRecordingDocument, prefix recordingHostPrefix, leases []recordingHostInputLease, retired map[string]store.NetworkTransportEvidenceRecord, reads map[string]recordingHTTP1ReadContinuation, draining map[string]recordingHostInputLease) error {
 	for _, input := range leases {
 		domain := prefix.Domains[input.domainIndex]
 		id := domain.Native.ConnectionID
 		if _, joined := retired[id]; joined {
 			continue // the checked receipt is immutable and no live reader remains
+		}
+		if _, waiting := draining[id]; waiting {
+			continue // the release still requires the original retirement receipt
 		}
 		if input.isRecordingPlanSourceScopeLease() {
 			if err := revalidateRecordingPlanSourceScopeLease(binding, recording, prefix, domain, input); err != nil {
@@ -131,6 +134,14 @@ func (n *Netplane) revalidateRecordingHostInputs(ctx context.Context, binding co
 		}
 		root := input.physicalOwner()
 		if recordingSourceEnding(root) || input.owner != root && recordingSourceEnding(input.owner) {
+			if input.owner == root && input.connect == nil && input.lease != nil &&
+				domain.Live != nil && domain.Live.TLS != nil && domain.Live.HTTP2 != nil {
+				// The original HTTP/2 close may be draining the carrier's
+				// EOF, which the native hold has paused. Keep the accepted
+				// cut and join its retirement before publishing the release.
+				draining[id] = input
+				continue
+			}
 			record, joinErr := n.joinRecordingHostInputRetirement(ctx, binding, recording, prefix.Producer, domain, input)
 			if joinErr == nil {
 				retired[id] = record
@@ -157,8 +168,8 @@ func (n *Netplane) joinRecordingHostInputRetirement(ctx context.Context, binding
 		return store.NetworkTransportEvidenceRecord{}, recordingPrefixError("closing host owner changed")
 	}
 	// A local parser hold must not prevent its original close from joining.
-	// The producer still holds the native cut and the immutable wire, parser
-	// and admissions must all match afterward, even if a callback was pending.
+	// The retirement must confirm the exact saved cut, even if the producer
+	// has since released it.
 	input.releaseCut()
 	select {
 	case <-ctx.Done():
@@ -192,7 +203,7 @@ func (n *Netplane) recordingHostInputRetirement(ctx context.Context, workspace s
 		retired.PlanSourceScope = scope
 	}
 	if retired.PlanSourceScope != nil {
-		proof := recordingPlanSourceScopeProof(retired.PlanSourceScope)
+		proof := retired.PlanSourceScope.RequestProof
 		if domain.PlanSourceScope != nil && !reflect.DeepEqual(domain.PlanSourceScope, retired.PlanSourceScope) ||
 			retired.RetiredHost == nil || retired.RetiredHost.Host == nil || retired.RetiredHost.Host.Wire == nil ||
 			len(proof) == 0 ||

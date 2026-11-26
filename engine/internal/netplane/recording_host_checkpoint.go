@@ -982,6 +982,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	var leases []recordingHostInputLease
 	retiredInputs := map[string]store.NetworkTransportEvidenceRecord{}
 	readContinuations := map[string]recordingHTTP1ReadContinuation{}
+	drainingInputs := map[string]recordingHostInputLease{}
 	releaseDispatched := false
 	defer func() {
 		cleanupStarted := time.Now()
@@ -1040,7 +1041,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 		return result, true, errors.Join(err, errors.New("NETWORK_RECORDING_NATIVE_HOLD_CHANGED"))
 	}
 	timing.setPhase("input_revalidation")
-	if err = n.revalidateRecordingHostInputs(holdCtx, info, recording, prefix, leases, retiredInputs, readContinuations); err != nil {
+	if err = n.revalidateRecordingHostInputs(holdCtx, info, recording, prefix, leases, retiredInputs, readContinuations, drainingInputs); err != nil {
 		return result, true, err
 	}
 	timing.setPhase("source_guards")
@@ -1064,7 +1065,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	// owner observation checks the same cuts across commit, including any
 	// original retirement that joined while the writer was queued.
 	timing.setPhase("committed_input_revalidation")
-	if err = n.revalidateRecordingHostInputs(holdCtx, info, recording, prefix, leases, retiredInputs, readContinuations); err != nil {
+	if err = n.revalidateRecordingHostInputs(holdCtx, info, recording, prefix, leases, retiredInputs, readContinuations, drainingInputs); err != nil {
 		return result, true, err
 	}
 	// The last input revalidation consumed the derived history. The release
@@ -1097,6 +1098,19 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	// Reading the release can fill the journal cache again. The typed receipt
 	// already owns the verified references needed for publication.
 	pages.releasePages()
+	if len(drainingInputs) != 0 {
+		timing.setPhase("released_input_retirement")
+		for _, id := range slices.Sorted(maps.Keys(drainingInputs)) {
+			input := drainingInputs[id]
+			domain := prefix.Domains[input.domainIndex]
+			record, joinErr := n.joinRecordingHostInputRetirement(releaseCtx, info, recording, cut, domain, input)
+			if joinErr != nil {
+				return result, true, errors.Join(errors.New("NETWORK_RECORDING_RELEASE_INPUT_RETIREMENT_UNCONFIRMED"), joinErr)
+			}
+			retiredInputs[id] = record
+			delete(readContinuations, id)
+		}
+	}
 	timing.setPhase("release_publication")
 	result, handled, err = n.publishRecordingHostRelease(releaseCtx, workspace, bindingID, item.EvidenceID, phase, result, commitHash, released, retiredInputs, readContinuations)
 	if err == nil {
