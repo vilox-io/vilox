@@ -228,16 +228,19 @@ type hostCaptureReceiptPages struct {
 	captureID, checkpointID, sourceCursorID string
 	boundary                                *recordingHostBoundaryTiming
 	pages                                   map[string]hostCaptureReceiptPage
+	historyPrefix                           *hostCheckpointHistoryPrefix
 	recency                                 list.List
 	terminalReceipts                        *recordingTerminalReceipts
 	charge, uniquePages, eventLoads, hits   int
 	evictions                               int
 	lifecycleProofHits                      int
+	historyProofPages                       int
 	readNs, decodeNs                        int64
 }
 
 func (p *hostCaptureReceiptPages) close() {
 	p.releasePages()
+	p.releaseHistoryPrefix()
 	p.pages = nil
 }
 

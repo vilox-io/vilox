@@ -202,13 +202,35 @@ func awaitRecordingSourceWireScope(ctx context.Context, owner *transparentIngres
 	}
 }
 
+type recordingStartRetirement struct {
+	done     <-chan struct{}
+	released bool
+}
+
+func (*recordingStartRetirement) Error() string {
+	return "NETWORK_RECORDING_START_SOURCE_RETIREMENT_UNCONFIRMED"
+}
+
 // Retirement completion includes the original durable receipt publication, not
 // merely socket Close. Both the initially closed and naturally ending paths
 // consume this same held Native prefix; no Native EOF is manufactured here.
-func (n *Netplane) prepareRecordingJoinedSource(ctx context.Context, s Session, binding contracts.Binding, recording store.NetworkRecordingDocument, producer hostCaptureCheckpointReceipt, original recordingHostInputDomain, owner *transparentIngress) (recordingHostInputDomain, error) {
+func (n *Netplane) prepareRecordingJoinedSource(ctx context.Context, s Session, binding contracts.Binding, recording store.NetworkRecordingDocument, producer hostCaptureCheckpointReceipt, original recordingHostInputDomain, owner *transparentIngress, allowStartRecut bool) (recordingHostInputDomain, error) {
 	if owner != nil {
 		timing := recordingHostTiming(ctx)
 		timing.setWait("source_retirement")
+		current := original.Native.Current
+		if allowStartRecut && owner.nativeConnectionID == original.Native.ConnectionID &&
+			current != nil && current.HostAssociation == "connected" && current.PendingReadID != "" &&
+			current.PendingReadDisposition == "pending_read_to_next_observation_epoch" {
+			// The original close may need that read, which the native cut
+			// cannot deliver until release. Only an uncommitted start can
+			// abandon its candidate cut and wait outside the hold.
+			select {
+			case <-owner.retirementDone:
+			default:
+				return original, &recordingStartRetirement{done: owner.retirementDone}
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return original, ctx.Err()
@@ -267,14 +289,14 @@ func recordingSourceEnding(owner *transparentIngress) bool {
 	return ending || closing
 }
 
-func (n *Netplane) prepareRecordingCurrentSource(ctx context.Context, s Session, binding contracts.Binding, recording store.NetworkRecordingDocument, producer hostCaptureCheckpointReceipt, domain recordingHostInputDomain, owner, child *transparentIngress) (recordingHostInputDomain, *recordingHostInputLease, error) {
+func (n *Netplane) prepareRecordingCurrentSource(ctx context.Context, s Session, binding contracts.Binding, recording store.NetworkRecordingDocument, producer hostCaptureCheckpointReceipt, domain recordingHostInputDomain, owner, child *transparentIngress, allowStartRecut bool) (recordingHostInputDomain, *recordingHostInputLease, error) {
 	if owner == nil {
-		joined, err := n.prepareRecordingJoinedSource(ctx, s, binding, recording, producer, domain, owner)
+		joined, err := n.prepareRecordingJoinedSource(ctx, s, binding, recording, producer, domain, owner, allowStartRecut)
 		return joined, nil, err
 	}
 	if owner.wire == nil {
 		if recordingSourceEnding(owner) {
-			joined, err := n.prepareRecordingJoinedSource(ctx, s, binding, recording, producer, domain, owner)
+			joined, err := n.prepareRecordingJoinedSource(ctx, s, binding, recording, producer, domain, owner, allowStartRecut)
 			return joined, nil, err
 		}
 		return domain, nil, errors.New("NETWORK_RECORDING_LIVE_INPUT_OWNER_MISSING")
@@ -324,7 +346,7 @@ func (n *Netplane) prepareRecordingCurrentSource(ctx context.Context, s Session,
 		return domain, recordingPlanSourceScopeLease(owner, domain.Cut), nil
 	}
 	if recordingSourceEnding(owner) {
-		joined, err := n.prepareRecordingJoinedSource(ctx, s, binding, recording, producer, domain, owner)
+		joined, err := n.prepareRecordingJoinedSource(ctx, s, binding, recording, producer, domain, owner, allowStartRecut)
 		return joined, nil, err
 	}
 	scope, wire, readErrors, ending, err := awaitRecordingSourceWireScope(ctx, owner, sent, attempt)
@@ -358,7 +380,7 @@ func (n *Netplane) prepareRecordingCurrentSource(ctx context.Context, s Session,
 		return domain, recordingPlanSourceScopeLease(owner, domain.Cut), nil
 	}
 	if ending {
-		joined, err := n.prepareRecordingJoinedSource(ctx, s, binding, recording, producer, domain, owner)
+		joined, err := n.prepareRecordingJoinedSource(ctx, s, binding, recording, producer, domain, owner, allowStartRecut)
 		return joined, nil, err
 	}
 	var input *recordingHostInputLease
@@ -389,7 +411,7 @@ func (n *Netplane) prepareRecordingCurrentSource(ctx context.Context, s Session,
 		if input != nil {
 			input.releaseCut()
 		}
-		joined, joinErr := n.prepareRecordingJoinedSource(ctx, s, binding, recording, producer, domain, owner)
+		joined, joinErr := n.prepareRecordingJoinedSource(ctx, s, binding, recording, producer, domain, owner, allowStartRecut)
 		return joined, nil, joinErr
 	}
 	if err != nil {

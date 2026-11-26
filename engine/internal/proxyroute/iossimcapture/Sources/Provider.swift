@@ -1498,8 +1498,20 @@ private final class TCPRelay {
         checkpointGate = nil; checkpointFrontier = nil
         heldRead = nil; pausedReadFirst = nil
         if hasCheckpointResponseWriteFailure, !finished {
-            // Release the input cut before retiring the failed response. The
-            // original post-marker read is not sent on a failed connection.
+            if let failure = checkpointResponseWriteFailure, let held, !held.first, held.error == nil,
+               let data = held.data, !data.isEmpty, let connection, case .ready = connection.state {
+                // The failure was writing the app response. The original read
+                // would already have reached the request pump without the cut.
+                // Hand it back once and close without reading more app input.
+                checkpointResponseWriteFailure = nil
+                queue.async {
+                    guard !self.finished else { return }
+                    self.send(data, retireAfterResponseFailure: failure)
+                }
+                return release
+            }
+            // With no usable held read, retire the failed response once the
+            // gate has been released.
             return ["connectionID": connectionID, "disposition": "original_operation_continues"]
         }
         // This can only still be pending on failure, cancellation or expiry.
@@ -1714,19 +1726,23 @@ private final class TCPRelay {
             self.receiveHandshake(proto)
         }
     }
-    func send(_ data: Data) {
-        guard !finished else { return }
+    func send(_ data: Data, retireAfterResponseFailure: Error? = nil) {
+        guard !finished, let connection else { return }
         if let frontier = checkpointFrontier {
             precondition(UInt64(clientSendCompletedBytes) + UInt64(data.count) <= frontier.observedOffset)
         }
         beginPayloadSend(data)
         begin()
-        connection?.send(content: data, completion: .contentProcessed { error in
+        connection.send(content: data, completion: .contentProcessed { error in
             defer { self.joined() }
             if self.finished { return }
             if let error { self.failPayloadSend(error); self.close(error); return }
             self.completePayloadSend(data)
-            self.readNext()
+            if let retireAfterResponseFailure {
+                self.closeAfterTransportFailure(retireAfterResponseFailure, origin: .appResponseWrite)
+            } else {
+                self.readNext()
+            }
         })
     }
     func readNext() {

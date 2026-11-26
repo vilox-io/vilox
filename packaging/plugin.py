@@ -243,6 +243,17 @@ def verify_reusable_capture_source(previous, source):
         receipt = verify_ios_simulator_capture_component(runtime)
         return runtime, receipt, {'sourcePlugin': str(previous), 'buildId': package['buildId'],
                                   'sourceTreeSha256': package['sourceTreeSha256']}
+    if previous.suffix == '.app':
+        run(['codesign', '--verify', '--deep', '--strict', previous])
+        with (previous / 'Contents/Info.plist').open('rb') as stream:
+            if plistlib.load(stream).get('CFBundleIdentifier') != 'dev.vilox.studio':
+                raise SystemExit('Reusable capture application must be Vilox Studio')
+        runtime = previous / 'Contents/Resources/runtime'
+        manifest = read_json(runtime / 'manifest.json')
+        verify_runtime(runtime, manifest)
+        receipt = verify_ios_simulator_capture_component(runtime)
+        return runtime, receipt, {'sourceStudio': str(previous), 'buildId': manifest['buildId'],
+                                  'sourceTreeSha256': manifest['sourceTreeSha256']}
     before, after = read_json(previous / 'source-before.json'), read_json(previous / 'source-after.json')
     files = before.get('files')
     if not isinstance(files, list) or before != after:
@@ -936,7 +947,7 @@ def main():
     item.add_argument('--ios-capture-bundle-version', required=True, help='explicit provider bundle version; increase for each changed extension')
     item.add_argument('--ios-capture-host-profile', type=Path, help='exact dev.vilox.studio macOS host profile; never the former companion profile')
     item.add_argument('--ios-capture-provider-profile', type=Path, help='exact existing macOS app-proxy provider profile; omitted profile leaves signing pending')
-    item.add_argument('--ios-capture-component', type=Path, help='reuse the exact signed capture component from a completed build directory or a verified plugin; requires unchanged recipe/Swift, signing identity and exact provider profile')
+    item.add_argument('--ios-capture-component', type=Path, help='reuse the exact signed capture component from a completed build, verified plugin or signed Vilox Studio; requires unchanged recipe/Swift, signing identity and exact provider profile')
     item.add_argument('--ios-agent-profile', type=Path, help='exact physical Agent development profile; requires all three iOS profiles, device UDIDs and the existing --sign-identity')
     item.add_argument('--ios-packet-tunnel-profile', type=Path, help='exact physical embedded PacketTunnel development profile')
     item.add_argument('--ios-runner-profile', type=Path, help='exact physical XCTest Runner development profile')

@@ -299,6 +299,15 @@ func (n *Netplane) operateHostCaptureCheckpoint(ctx context.Context, s Session, 
 		if err = n.preflightRecordingTerminalReceipts(ctx, &r); err != nil {
 			return original, err
 		}
+		// Receipt preflight can take long enough for several journal pages
+		// to arrive. Import that finite backlog before starting the hold.
+		// The held reader still proves the warmed prefix and its actual tail.
+		if _, err = n.collectHostCaptureEvents(ctx, &r, "status"); err != nil {
+			return original, err
+		}
+		if r.LostEvents || r.SourceCursor.LostEvents {
+			return original, errors.New("HOST_CAPTURE_CHECKPOINT_PREFLIGHT_SOURCE_CHANGED")
+		}
 	}
 	r, err = n.launchHostCaptureOperation(ctx, s, r, action, &checkpoint, true)
 	_, receiptErr := n.DB.GetInWorkspace(ctx, "host_capture_checkpoint_operation", id, r.WorkspaceID, &original)
@@ -315,7 +324,13 @@ func (n *Netplane) preloadHostCaptureCheckpointPages(ctx context.Context, r *hos
 		return errors.New("HOST_CAPTURE_CHECKPOINT_PAGE_OWNER_CHANGED")
 	}
 	pages.sourceCursorID = cursorID
+	pages.releaseHistoryPrefix()
+	pages.historyPrefix = &hostCheckpointHistoryPrefix{
+		active: map[string]*hostCheckpointHistorySource{},
+		seen:   map[string]bool{},
+	}
 	cursor := r.SourceCursor
+	owner := hostCaptureLiveReadOwner(r)
 	var through uint64
 	for _, ref := range cursor.SourcePages {
 		if ref.First != through+1 || ref.Through < ref.First || ref.Through > cursor.After || ref.EvidenceID == "" || !validLowerSHA256(ref.SHA256) {
@@ -327,6 +342,9 @@ func (n *Netplane) preloadHostCaptureCheckpointPages(ctx context.Context, r *hos
 		}
 		if page.item.Hash != ref.SHA256 || page.events[0].Sequence != ref.First || page.events[len(page.events)-1].Sequence != ref.Through {
 			return errors.New("HOST_CAPTURE_CHECKPOINT_HISTORY_PAGE_CHANGED")
+		}
+		if err = pages.preflightCheckpointHistory(owner, ref, page.events); err != nil {
+			return err
 		}
 		if cached, ok := pages.pages[ref.EvidenceID]; ok && !cached.lifecycleDocsProven {
 			documents := make(map[string]map[string]any, len(page.events))
@@ -884,8 +902,150 @@ func (n *Netplane) verifyHostCaptureCheckpointHistory(ctx context.Context, r hos
 	observed := map[string]iossimcapture.Event{}
 	completed := map[string]iossimcapture.Event{}
 	activeSources := map[string]bool{}
+	observe := func(event iossimcapture.Event) error {
+		connectionID, _ := event.Data["connectionID"].(string)
+		name, _ := event.Data["event"].(string)
+		if event.Sequence <= receipt.HistoryThrough {
+			switch name {
+			case "source_reserved":
+				epoch, err := nativeCheckpointUint(event, "sourceEpoch")
+				if err != nil {
+					return err
+				}
+				ordinal, err := nativeCheckpointUint(event, "admissionOrdinal")
+				if err != nil {
+					return err
+				}
+				if !nativeCaptureConnectionIDValid(connectionID) || activeSources[connectionID] || epoch == 0 || epoch > receipt.CutEpoch || ordinal == 0 || ordinal >= receipt.MarkerOrdinal {
+					return errors.New("HOST_CAPTURE_CHECKPOINT_ADMISSION_ROSTER_CHANGED")
+				}
+				activeSources[connectionID] = true
+				if source, ok := sources[connectionID]; ok && source.Selected.Sequence > source.Marker.Sequence {
+					if !source.unissuedInputPrefix() || event.Data["reservationID"] != source.ReservationID || epoch != source.SourceEpoch || ordinal != source.AdmissionOrdinal {
+						return errors.New("HOST_CAPTURE_CHECKPOINT_PENDING_IDENTITY_ADMISSION_CHANGED")
+					}
+					selected, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, r, r.SourceCursor.JournalID, source.Selected)
+					if err != nil {
+						return err
+					}
+					if err = hostCaptureFlowTarget(r.Configuration, event.Data); err != nil {
+						return err
+					}
+					for _, key := range []string{"signingID", "auditToken", "pid", "executablePath", "applicationEndpoint", "connectionID", "targetKind", "simulatorID"} {
+						if captureHash(event.Data[key]) != captureHash(selected.Data[key]) {
+							return errors.New("HOST_CAPTURE_CHECKPOINT_PENDING_IDENTITY_TARGET_CHANGED")
+						}
+					}
+				}
+			case "flow_closed", "source_not_captured":
+				// This retires native ownership only. It does not prove any old
+				// terminal source's TLS, request or capture coverage complete.
+				delete(activeSources, connectionID)
+			}
+		}
+		source, ok := sources[connectionID]
+		if ok && source.unissuedInputPrefix() && event.Sequence <= receipt.SealSequence {
+			switch name {
+			case "client_read_issued", "client_read_observed", "client_payload_send_issued", "client_payload_send_completed", "client_payload_send_failed", "client_terminal_send_issued", "client_terminal_send_completed", "client_terminal_send_failed", "ingress_connected", "flow_closed":
+				return errors.New("HOST_CAPTURE_CHECKPOINT_UNISSUED_INPUT_OPERATION_PRESENT")
+			}
+		}
+		if ok && source.pendingFirstReadPrefix() && event.Sequence <= receipt.SealSequence {
+			switch name {
+			case "client_read_issued":
+				if event.Data["readID"] != source.PendingReadID || event.Sequence > receipt.HistoryThrough {
+					return errors.New("HOST_CAPTURE_CHECKPOINT_FIRST_READ_CHANGED")
+				}
+			case "client_read_observed":
+				epoch, e := nativeCheckpointUint(event, "observationEpoch")
+				ordinal, oe := nativeCheckpointUint(event, "observationOrdinal")
+				issued, ie := nativeCheckpointUint(event, "issuedEpoch")
+				start, se := nativeCheckpointUint(event, "byteStart")
+				if e != nil || oe != nil || ie != nil || se != nil || !readIssued[connectionID] || pendingObserved[connectionID] || event.Data["readID"] != source.PendingReadID || issued != source.PendingReadIssuedEpoch || event.Sequence <= receipt.HistoryThrough || epoch != receipt.NextEpoch || ordinal <= receipt.MarkerOrdinal || start != 0 || event.Data["errorDomain"] != nil || event.Data["errorCode"] != nil {
+					return errors.New("HOST_CAPTURE_CHECKPOINT_FIRST_READ_OBSERVATION_CHANGED")
+				}
+				pendingObserved[connectionID] = true
+			case "client_payload_send_issued", "client_payload_send_completed", "client_payload_send_failed", "client_terminal_send_issued", "client_terminal_send_completed", "client_terminal_send_failed", "ingress_connected", "flow_closed":
+				return errors.New("HOST_CAPTURE_CHECKPOINT_FIRST_READ_ESCAPED_GATE")
+			}
+		}
+		if !ok || event.Sequence >= source.Settled.Sequence {
+			return nil
+		}
+		if name == "client_read_observed" {
+			if event.Sequence <= receipt.HistoryThrough {
+				observed[connectionID] = event
+			}
+			if event.Data["readID"] == source.PendingReadID && source.PendingReadID != "" {
+				epoch, err := nativeCheckpointUint(event, "observationEpoch")
+				if err != nil {
+					return err
+				}
+				ordinal, err := nativeCheckpointUint(event, "observationOrdinal")
+				if err != nil {
+					return err
+				}
+				if event.Sequence <= receipt.HistoryThrough || epoch <= receipt.CutEpoch || ordinal <= receipt.MarkerOrdinal {
+					return errors.New("HOST_CAPTURE_CHECKPOINT_PENDING_READ_ALREADY_OBSERVED")
+				}
+			}
+		}
+		if name == "client_read_issued" && event.Data["readID"] == source.PendingReadID && source.PendingReadID != "" {
+			epoch, err := nativeCheckpointUint(event, "issuedEpoch")
+			if err != nil {
+				return err
+			}
+			offset, err := nativeCheckpointUint(event, "issuedAfterOffset")
+			if err != nil {
+				return err
+			}
+			if readIssued[connectionID] || event.Sequence > receipt.HistoryThrough || epoch != source.PendingReadIssuedEpoch || offset != source.ObservedOffset {
+				return errors.New("HOST_CAPTURE_CHECKPOINT_PENDING_READ_ISSUE_CHANGED")
+			}
+			readIssued[connectionID] = true
+		}
+		if name == "client_payload_send_completed" {
+			completed[connectionID] = event
+		}
+		if source.PrecutSendID != "" && event.Data["sendID"] == source.PrecutSendID {
+			switch name {
+			case "client_payload_send_issued", "client_terminal_send_issued":
+				if sendIssued[connectionID] != "" || event.Sequence > receipt.HistoryThrough {
+					return errors.New("HOST_CAPTURE_CHECKPOINT_PRECUT_SEND_ISSUE_CHANGED")
+				}
+				sendIssued[connectionID] = name
+			case "client_payload_send_completed", "client_terminal_send_completed":
+				want := "client_payload_send_issued"
+				if name == "client_terminal_send_completed" {
+					want = "client_terminal_send_issued"
+				}
+				if sendIssued[connectionID] != want || sendCompleted[connectionID] {
+					return errors.New("HOST_CAPTURE_CHECKPOINT_PRECUT_SEND_COMPLETION_CHANGED")
+				}
+				sendCompleted[connectionID] = true
+			case "client_payload_send_failed", "client_terminal_send_failed":
+				return errors.New("HOST_CAPTURE_CHECKPOINT_PRECUT_SEND_FAILED")
+			}
+		}
+		return nil
+	}
+	refs := r.SourceCursor.SourcePages
+	firstPage := 0
+	if pages, _ := ctx.Value(hostCaptureReceiptPagesKey{}).(*hostCaptureReceiptPages); pages != nil {
+		var err error
+		firstPage, err = pages.historyPrefix.replay(receipt, refs, observe)
+		if err != nil {
+			return err
+		}
+		pages.historyProofPages += firstPage
+	}
 	var next uint64 = 1
-	for _, ref := range r.SourceCursor.SourcePages {
+	for _, ref := range refs[:firstPage] {
+		receipt.EvidenceRefs = append(receipt.EvidenceRefs, ref.EvidenceID)
+		receipt.historyPages = append(receipt.historyPages, ref)
+		next = ref.Through + 1
+	}
+	for _, ref := range refs[firstPage:] {
 		if next > receipt.SealSequence {
 			break
 		}
@@ -903,135 +1063,12 @@ func (n *Netplane) verifyHostCaptureCheckpointHistory(ctx context.Context, r hos
 		receipt.EvidenceRefs = append(receipt.EvidenceRefs, ref.EvidenceID)
 		receipt.historyPages = append(receipt.historyPages, ref)
 		for _, event := range events {
-			if event.Sequence != next || event.Data["sessionID"] != r.SessionID || event.Data["captureID"] != r.ID || event.Data["generation"] != r.Configuration.Generation || event.Data["journalID"] != r.SourceCursor.JournalID ||
-				event.Data["registryID"] != r.Registry.RegistryID || event.Data["registryEpoch"] != r.Registry.RegistryEpoch || event.Data["providerEpoch"] != r.Registry.ProviderEpoch || event.Data["buildIdentity"] != r.BuildIdentity ||
-				event.Data["configurationHash"] != r.ConfigurationHash || event.Data["checkpointContract"] != iossimcapture.CheckpointContract {
+			if !hostCheckpointHistoryEventMatches(r, event, next) {
 				return errors.New("HOST_CAPTURE_CHECKPOINT_HISTORY_OWNER_CHANGED")
 			}
 			next++
-			connectionID, _ := event.Data["connectionID"].(string)
-			name, _ := event.Data["event"].(string)
-			if event.Sequence <= receipt.HistoryThrough {
-				switch name {
-				case "source_reserved":
-					epoch, err := nativeCheckpointUint(event, "sourceEpoch")
-					if err != nil {
-						return err
-					}
-					ordinal, err := nativeCheckpointUint(event, "admissionOrdinal")
-					if err != nil {
-						return err
-					}
-					if !nativeCaptureConnectionIDValid(connectionID) || activeSources[connectionID] || epoch == 0 || epoch > receipt.CutEpoch || ordinal == 0 || ordinal >= receipt.MarkerOrdinal {
-						return errors.New("HOST_CAPTURE_CHECKPOINT_ADMISSION_ROSTER_CHANGED")
-					}
-					activeSources[connectionID] = true
-					if source, ok := sources[connectionID]; ok && source.Selected.Sequence > source.Marker.Sequence {
-						if !source.unissuedInputPrefix() || event.Data["reservationID"] != source.ReservationID || epoch != source.SourceEpoch || ordinal != source.AdmissionOrdinal {
-							return errors.New("HOST_CAPTURE_CHECKPOINT_PENDING_IDENTITY_ADMISSION_CHANGED")
-						}
-						selected, err := n.loadHostCaptureTCPEvent(ctx, r.WorkspaceID, r, r.SourceCursor.JournalID, source.Selected)
-						if err != nil {
-							return err
-						}
-						if err = hostCaptureFlowTarget(r.Configuration, event.Data); err != nil {
-							return err
-						}
-						for _, key := range []string{"signingID", "auditToken", "pid", "executablePath", "applicationEndpoint", "connectionID", "targetKind", "simulatorID"} {
-							if captureHash(event.Data[key]) != captureHash(selected.Data[key]) {
-								return errors.New("HOST_CAPTURE_CHECKPOINT_PENDING_IDENTITY_TARGET_CHANGED")
-							}
-						}
-					}
-				case "flow_closed", "source_not_captured":
-					// This retires native ownership only. It does not prove any old
-					// terminal source's TLS, request or capture coverage complete.
-					delete(activeSources, connectionID)
-				}
-			}
-			source, ok := sources[connectionID]
-			if ok && source.unissuedInputPrefix() && event.Sequence <= receipt.SealSequence {
-				switch name {
-				case "client_read_issued", "client_read_observed", "client_payload_send_issued", "client_payload_send_completed", "client_payload_send_failed", "client_terminal_send_issued", "client_terminal_send_completed", "client_terminal_send_failed", "ingress_connected", "flow_closed":
-					return errors.New("HOST_CAPTURE_CHECKPOINT_UNISSUED_INPUT_OPERATION_PRESENT")
-				}
-			}
-			if ok && source.pendingFirstReadPrefix() && event.Sequence <= receipt.SealSequence {
-				switch name {
-				case "client_read_issued":
-					if event.Data["readID"] != source.PendingReadID || event.Sequence > receipt.HistoryThrough {
-						return errors.New("HOST_CAPTURE_CHECKPOINT_FIRST_READ_CHANGED")
-					}
-				case "client_read_observed":
-					epoch, e := nativeCheckpointUint(event, "observationEpoch")
-					ordinal, oe := nativeCheckpointUint(event, "observationOrdinal")
-					issued, ie := nativeCheckpointUint(event, "issuedEpoch")
-					start, se := nativeCheckpointUint(event, "byteStart")
-					if e != nil || oe != nil || ie != nil || se != nil || !readIssued[connectionID] || pendingObserved[connectionID] || event.Data["readID"] != source.PendingReadID || issued != source.PendingReadIssuedEpoch || event.Sequence <= receipt.HistoryThrough || epoch != receipt.NextEpoch || ordinal <= receipt.MarkerOrdinal || start != 0 || event.Data["errorDomain"] != nil || event.Data["errorCode"] != nil {
-						return errors.New("HOST_CAPTURE_CHECKPOINT_FIRST_READ_OBSERVATION_CHANGED")
-					}
-					pendingObserved[connectionID] = true
-				case "client_payload_send_issued", "client_payload_send_completed", "client_payload_send_failed", "client_terminal_send_issued", "client_terminal_send_completed", "client_terminal_send_failed", "ingress_connected", "flow_closed":
-					return errors.New("HOST_CAPTURE_CHECKPOINT_FIRST_READ_ESCAPED_GATE")
-				}
-			}
-			if !ok || event.Sequence >= source.Settled.Sequence {
-				continue
-			}
-			if name == "client_read_observed" {
-				if event.Sequence <= receipt.HistoryThrough {
-					observed[connectionID] = event
-				}
-				if event.Data["readID"] == source.PendingReadID && source.PendingReadID != "" {
-					epoch, err := nativeCheckpointUint(event, "observationEpoch")
-					if err != nil {
-						return err
-					}
-					ordinal, err := nativeCheckpointUint(event, "observationOrdinal")
-					if err != nil {
-						return err
-					}
-					if event.Sequence <= receipt.HistoryThrough || epoch <= receipt.CutEpoch || ordinal <= receipt.MarkerOrdinal {
-						return errors.New("HOST_CAPTURE_CHECKPOINT_PENDING_READ_ALREADY_OBSERVED")
-					}
-				}
-			}
-			if name == "client_read_issued" && event.Data["readID"] == source.PendingReadID && source.PendingReadID != "" {
-				epoch, err := nativeCheckpointUint(event, "issuedEpoch")
-				if err != nil {
-					return err
-				}
-				offset, err := nativeCheckpointUint(event, "issuedAfterOffset")
-				if err != nil {
-					return err
-				}
-				if readIssued[connectionID] || event.Sequence > receipt.HistoryThrough || epoch != source.PendingReadIssuedEpoch || offset != source.ObservedOffset {
-					return errors.New("HOST_CAPTURE_CHECKPOINT_PENDING_READ_ISSUE_CHANGED")
-				}
-				readIssued[connectionID] = true
-			}
-			if name == "client_payload_send_completed" {
-				completed[connectionID] = event
-			}
-			if source.PrecutSendID != "" && event.Data["sendID"] == source.PrecutSendID {
-				switch name {
-				case "client_payload_send_issued", "client_terminal_send_issued":
-					if sendIssued[connectionID] != "" || event.Sequence > receipt.HistoryThrough {
-						return errors.New("HOST_CAPTURE_CHECKPOINT_PRECUT_SEND_ISSUE_CHANGED")
-					}
-					sendIssued[connectionID] = name
-				case "client_payload_send_completed", "client_terminal_send_completed":
-					want := "client_payload_send_issued"
-					if name == "client_terminal_send_completed" {
-						want = "client_terminal_send_issued"
-					}
-					if sendIssued[connectionID] != want || sendCompleted[connectionID] {
-						return errors.New("HOST_CAPTURE_CHECKPOINT_PRECUT_SEND_COMPLETION_CHANGED")
-					}
-					sendCompleted[connectionID] = true
-				case "client_payload_send_failed", "client_terminal_send_failed":
-					return errors.New("HOST_CAPTURE_CHECKPOINT_PRECUT_SEND_FAILED")
-				}
+			if err = observe(event); err != nil {
+				return err
 			}
 		}
 	}
