@@ -34,6 +34,7 @@ type Orchestrator struct {
 	Net              *netplane.Netplane
 	Workers          *workersup.Supervisor
 	Model            *model.Gateway
+	RebindRunSession func(context.Context, contracts.Run, string) error
 	mu               sync.Mutex
 	runMu            sync.Mutex
 	active           map[string]managedRun

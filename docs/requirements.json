@@ -19278,6 +19278,14 @@
               "androidCMP147RenderControlMock": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-host-gles-control/search-mock-delivery-readback.json",
               "androidCMP147RenderControlClosure": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-host-gles-control/final-readback.json"
             },
+            "androidSameCarrierGenerationContinuation": {
+              "buildId": "946eefb53c154519ad9611c466935c74",
+              "runId": "run_42f3c88ef3fda6d45f3d92c47f3817f2",
+              "basis": "在 Android 模拟器的混合 Lab 运行中通过正式入口重接原生控制。设备、开机代际和原执行器会话相同，连接代际更新。上一次尝试关闭后，原网络测试会话完成重绑，尚未开始的用例自动派发，分配修订仍为 0。3 条用例、9 项断言通过，26 次输入完成，零重试，52 项所需资源关闭，会话和路由结束。此对照验证同设备同开机代际的控制重接，拔线、休眠和 Wi-Fi 变化另需实测。",
+              "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/same-carrier-run-rebind-lab-control/sealed-report.json",
+              "readback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/same-carrier-run-rebind-lab-control/acceptance-readback.json",
+              "installation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/same-carrier-run-rebind-candidate/installed-and-staging-cleaned.json"
+            },
             "harmonySDKBeforeCaptureControl": {
               "buildId": "c75735af74a342dfa32043bd98ae1879",
               "basis": "With a settled Bilibili foreground and no active capture session, SDK discovery closed without a response. After a settled App termination and launch, waiting for a complete foreground tree admitted a new SDK discovery under the same device and app. The SDK and manual hold closed. The control separates the observed startup issue from capture routing and does not claim business pass.",

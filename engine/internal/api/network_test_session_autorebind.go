@@ -27,7 +27,7 @@ const (
 // automatic path re-reads it once, after the running executor returns.
 type rebindGate struct {
 	mu      sync.Mutex
-	running map[string]bool
+	running map[string]chan struct{}
 	again   map[string]bool
 }
 
@@ -35,23 +35,39 @@ func (g *rebindGate) enter(id string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.running == nil {
-		g.running, g.again = map[string]bool{}, map[string]bool{}
+		g.running, g.again = map[string]chan struct{}{}, map[string]bool{}
 	}
-	if g.running[id] {
+	if g.running[id] != nil {
 		g.again[id] = true
 		return false
 	}
-	g.running[id] = true
+	g.running[id] = make(chan struct{})
 	return true
 }
 
 func (g *rebindGate) leave(id string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	close(g.running[id])
 	delete(g.running, id)
 	again := g.again[id]
 	delete(g.again, id)
 	return again
+}
+
+func (g *rebindGate) wait(ctx context.Context, id string) error {
+	g.mu.Lock()
+	done := g.running[id]
+	g.mu.Unlock()
+	if done == nil {
+		return nil
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-done:
+		return nil
+	}
 }
 
 // AutoRebindDevice is the authoritative notification that the same executor
