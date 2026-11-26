@@ -1,5 +1,5 @@
 {
-  "planSha256": "e6c70dc52c685931c396e207b2e0db3afa5c2c77fbf3d0aeab918f407e272e6d",
+  "planSha256": "629c4450f7a7885cc36bcafcb530384a5c462a64f8095de3598f2fdf23f7398f",
   "deliveryRevision": "2026-11-01-consolidated-v3",
   "areas": {
     "M0": {
@@ -18624,6 +18624,7 @@
         "basis": "The selected native connection sent its 484-byte initial prefix but closed with INGRESS_HANDSHAKE_INVALID before logging ingress_connected. The retained native journal proves joined callbacks; no matching host transport event was found. Do not infer a completed request domain from the native send.",
         "sealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-release-history-reuse/cmp-sealed-report.json",
         "terminalReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/ios147-native-terminal-readback.json",
+        "nativeEventTimeline": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/ios147-exact-native-event-timeline.json",
         "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-release-history-reuse/cmp-session-stop.json",
         "ddRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-release-history-reuse/cmp-restore-dd-after.json"
       },
@@ -18639,7 +18640,39 @@
         "networkEvents": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/harmony-native-search-network-events.json",
         "tlsReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/harmony-native-search-tls-readback.json"
       },
+      "harmonyPhysicalHTTPSControl": {
+        "runId": "run_5906e6d28dcba06e9d30fa13fc20e2d2",
+        "casesPassed": 1,
+        "casesFailed": 1,
+        "checksPassed": 4,
+        "checksFailed": 3,
+        "basis": "The HTTPS protocol control passed all three checks for negotiated HTTP/2, gRPC and backend behavior. The profile case passed the recording-window check and failed the UI, request count and untouched-backend checks. Both native capture plans included dev.vilox.lab and the exact fixture address. The retained VPN traffic for the two bindings contained six and five IPv6 packets addressed to ff02::16, respectively, and no fixture TCP traffic. The real profile endpoint executed. The HTTPS control therefore verifies the application protocol, while transparent VPN capture and Mock for this route remain unverified. Both native captures closed and the network session ended.",
+        "sealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/release41-harmony-https-control-sealed-report.json",
+        "routeLifecycle": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/release41-harmony-https-control-routes.json",
+        "transportReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/harmony-lab-https-control-transport-readback.json"
+      },
       "vivoInstallClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/vivo-final-preparation-close.result.json",
+      "vivoStandaloneInstallationRetirement": {
+        "operationId": "app_3fa3ccf764a66c5018aab7a9d9a6b829",
+        "state": "retired_effects_unknown",
+        "basis": "The original standalone installation reached its deadline without returning a platform receipt. Exact recovery read Android PackageInstaller session 1097669514 as finalized with status -115, closed the original source and released its management hold. This does not verify installation of the candidate APK. A separate readback confirmed that the prior Lab network session was ended and its capture was closed. The original Lab Run was still waiting for the device.",
+        "original": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/vivo-device-install-before-preparation.result.json",
+        "retirementReceipt": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/vivo-device-install-exact-retirement-receipt.json",
+        "readback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/vivo-device-install-original-final-readback.json",
+        "previousNetwork": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/vivo-previous-network-current-readback.json"
+      },
+      "vivoLabPreparationAfterRetirement": {
+        "preparationId": "prepare_6231536797d2e2097f799cc79a3f863e",
+        "state": "resources_closed",
+        "basis": "With the original installer and management hold closed, a fresh Lab-scoped preparation confirmed install_create and install_write. The caller lost the response, so the original request was queried. Its install_commit step remained unknown; exact closure recorded Android installer session 1509766202 finalized with status -115 and all six preparation resources closed. No Lab case was dispatched.",
+        "preparationReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/vivo-lab-preparation-current-scoped-readback.json",
+        "preparationClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/vivo-lab-preparation-current-scoped-close.result.json"
+      },
+      "iphoneCurrentCarrier": {
+        "state": "wifi_only",
+        "readback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/iphone-latest-scoped-presence.json",
+        "basis": "Scoped Apple discovery found the paired Wi-Fi carrier and no USB carrier. The previous missing XCTest handshake still prevents using this carrier as evidence of a working executor."
+      },
       "physicalReadiness": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/device-readiness-after-install.json",
       "refreshedMCP": {
         "readback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/refreshed-plugin-mcp-readback.json",
