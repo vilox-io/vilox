@@ -19196,6 +19196,20 @@
               "exactMockReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-native-feed-after-dd-cold-transition/native-feed-exact-mock-readback.json",
               "sessionStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-native-feed-after-dd-cold-transition/native-feed-session-stop.json"
             },
+            "simulatorTargetedCMPFollowup": {
+              "buildId": "4b9921d6c5c24f89a48d4d27f8074739",
+              "ios58Basis": "同一构建的单独复跑证实拖动性能浮球后等不到预期位置。正式手势回首页并从 App 控制台菜单移除后，确认干净画面与新用例；58 卡 25/25，两段录制各有一条完整 SearchAll Mock 响应。",
+              "ios58OverlayRemoval": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-release-overlay/cmp58-overlay-removal-receipt.json",
+              "ios58Timeout": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp58-isolated-current/cmp-exact-readback.json",
+              "ios58Pass": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp58-confirmed-overlay-removed/cmp-exact-readback.json",
+              "android96Basis": "独立复跑越过之前的步骤采集问题，真实命中三条 Mock，最后一段录制完整性仍未确认。",
+              "android96Undetermined": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp96-isolated-trace-current/cmp-exact-readback.json",
+              "android96RecordingWindow": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp96-isolated-trace-current/cmp-window-readback.json",
+              "android96CaptureGaps": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp96-isolated-trace-current/cmp-binding-recording-gap-events.json",
+              "harmonyReplacementPlan": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-cmp96-discovery-after-host-restart/executor-replacement-plan.result.json",
+              "harmonyBasis": "计划通过硬件、准备和签名产物检查。现有替换逻辑仅认可被卸载的执行器相关资源，不结算原安装事务；旧主包安装与材料仍未释放。",
+              "complete": false
+            },
             "harmonySDKBeforeCaptureControl": {
               "buildId": "c75735af74a342dfa32043bd98ae1879",
               "basis": "With a settled Bilibili foreground and no active capture session, SDK discovery closed without a response. After a settled App termination and launch, waiting for a complete foreground tree admitted a new SDK discovery under the same device and app. The SDK and manual hold closed. The control separates the observed startup issue from capture routing and does not claim business pass.",
