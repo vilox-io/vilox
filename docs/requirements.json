@@ -19241,6 +19241,16 @@
               "mockDelivery": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-pre-window-ingress-current/cmp96-exact-mock-readback.json",
               "installation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/pre-window-ingress-candidate/installed-and-staging-cleaned.json"
             },
+            "simulatorBusinessFrozenScopeAudit": {
+              "buildId": "0d717c9ea18f4493a31a1cff59f3e532",
+              "basis": "在正式运行时重收三端精简用例，每端天马 1 条、老搜索 3 条、CMP 5 条。逐条比对封存声明、冻结源码、资产、Mock 范围和项目。历史通过数与当前定义一致性分别记录，另保留 App 安装凭证边界。iOS 天马在当前构建重新通过并交付一条 HTTP/2 feed/index Mock。Android CMP 108 首轮 DD 生效值为 true，画面却仍在原生搜索输入框，2/12 项。用同一选例在确认 DD 后正式结束旧 App 进程，再由用例冷启动。定向封存 12/12，交付一条 HTTP/2 SearchAll Mock。两次各有六项资源关闭，会话和 DD 均归还。鸿蒙原安装故障位于命令后的设备身份回读，保留空输出、原派发和三项未关闭资源。",
+              "frozenScope": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/current-build-simulator-acceptance-audit/sealed-business-scope.json",
+              "iosFeedDelivery": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-pegasus-frozen-scope-current/exact-mock-delivery.json",
+              "androidOriginalSurface": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp108-frozen-scope-current/native-search-surface-readback.json",
+              "androidColdSurfaceMockDelivery": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp108-cold-surface-current/exact-mock-delivery.json",
+              "harmonyInstall": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/current-build-simulator-acceptance-audit/harmony-original-install-state.json",
+              "complete": false
+            },
             "harmonySDKBeforeCaptureControl": {
               "buildId": "c75735af74a342dfa32043bd98ae1879",
               "basis": "With a settled Bilibili foreground and no active capture session, SDK discovery closed without a response. After a settled App termination and launch, waiting for a complete foreground tree admitted a new SDK discovery under the same device and app. The SDK and manual hold closed. The control separates the observed startup issue from capture routing and does not claim business pass.",
