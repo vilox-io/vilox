@@ -19216,7 +19216,11 @@
               "originalMirroredBody": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/synthetic-grpc-archive-candidate/original-mirrored-grpc-readback.json",
               "androidCMP96": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp96-synthetic-grpc-archive-fix/cmp-verified-readback.json",
               "iosCMP108": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp108-synthetic-grpc-current/cmp-verified-readback.json",
-              "runtimeBuild": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/synthetic-grpc-archive-candidate/staging-cleanup.json"
+              "runtimeBuild": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/synthetic-grpc-archive-candidate/staging-cleanup.json",
+              "iosCMP96": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-synthetic-grpc-current/cmp-sealed-summary.json",
+              "iosCMP96PrefixTransition": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-synthetic-grpc-current/cmp96-http2-prefix-transition.json",
+              "iosCMP96Basis": "一条通过，一条在停止录制时被拒绝。同一连接在开始时为活动 HTTP/2 前缀，停止时为有已验证请求域的终态；客户端增加 17 字节、一帧，已发布的请求身份未变。现有前缀连续性读取没有终态视图，不以相等请求数替代字节连续性。",
+              "currentMCP": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/synthetic-grpc-archive-candidate/installed-mcp-device-projection.json"
             },
             "harmonySDKBeforeCaptureControl": {
               "buildId": "c75735af74a342dfa32043bd98ae1879",
