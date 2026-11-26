@@ -158,6 +158,44 @@ func (p *Provider) closePreparationInstallationOn(ctx context.Context, r contrac
 	return s.Proof, nil
 }
 
+// An explicit executor retirement proves the installed package is absent.
+// That is enough to close an old installation resource without inventing the
+// original install result. For copied source material, remove the exact frozen
+// artifact after proving the original producer is closed and the remote root
+// still has its checkpointed identity.
+func (p *Provider) closePreparationInstallationAfterExecutorRetirement(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device, retirement providers.ExecutorResourceRetirementContext) (string, error) {
+	if err := validatePreparationHardwareCarrier(r, carrier); err != nil {
+		return "", err
+	}
+	test := resource.Kind == "harmony_test_installation" || resource.Kind == "harmony_test_install_source"
+	b, err := preparationInstallationBinding(r, test)
+	if err != nil {
+		return "", err
+	}
+	if resource.Kind == "harmony_main_installation" || resource.Kind == "harmony_test_installation" {
+		return retirement.Proof, nil
+	}
+	s, err := checkpointedPreparationInstallation(r, b, test)
+	if err != nil {
+		return "", err
+	}
+	if !s.ProducerClosed || !sourceDirectoryIdentity(s.Binding.RootIdentity) ||
+		s.Binding.Root != sourceRoot(b.Plan) || sourceBaseHash(s.Binding.Plan) != sourceBaseHash(b.Plan) ||
+		s.Binding.Plan.ArtifactHash != b.Plan.ArtifactHash || s.Binding.Plan.ArtifactSize != b.Plan.ArtifactSize ||
+		b.RootIdentity != "" && s.Binding.RootIdentity != b.RootIdentity {
+		return "", errors.New("HARMONY_INSTALL_SOURCE_CLOSURE_UNCONFIRMED")
+	}
+	body := "set -eu; [ ! -L " + word(s.Binding.Root) + " ]; [ \"$(/bin/toybox stat -c '%d:%i:%u:%g:%a' " + word(s.Binding.Root) + ")\" = " + word(s.Binding.RootIdentity) + " ]; " +
+		"if [ -e " + word(s.Binding.Root+"/artifact.hap") + " ] || [ -L " + word(s.Binding.Root+"/artifact.hap") + " ]; then " +
+		"[ -f " + word(s.Binding.Root+"/artifact.hap") + " ]; [ ! -L " + word(s.Binding.Root+"/artifact.hap") + " ]; " +
+		"[ \"$(/bin/toybox sha256sum " + word(s.Binding.Root+"/artifact.hap") + " | /bin/toybox cut -d ' ' -f 1)\" = " + word(s.Binding.Plan.ArtifactHash) + " ]; " +
+		"/bin/toybox rm " + word(s.Binding.Root+"/artifact.hap") + "; fi; /bin/toybox fsync " + word(s.Binding.Root)
+	if _, err = p.installationShellVia(ctx, carrier, body, providers.Run); err != nil {
+		return "", err
+	}
+	return "install-source-cleared-after-executor-retirement:" + retirement.Proof, nil
+}
+
 func (p *Provider) InspectPreparationInstallation(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device) (providers.PreparationResult, error) {
 	switch resource.Kind {
 	case "harmony_main_installation", "harmony_test_installation", "harmony_main_install_source", "harmony_test_install_source":

@@ -1,6 +1,6 @@
 import { NativePointers, UiTestBackend, NativeWindowHandle, NativeComponentHandle, AccessibilityScope,
   LayoutReadPurpose, LayoutBasis, NativeLayoutRead, ComponentLookupStage, NativeComponentSelector, ComponentSelectorKind,
-  NativeComponentBindingFacts, NativeComponentRect } from './UiTestBackend';
+  NativeComponentBindingFacts, NativeComponentRect, NativePoint, NativeInputMode } from './UiTestBackend';
 import http from '@ohos.net.http';
 import util from '@ohos.util';
 import { NativeAPIFailure, NativeComponentLookupFailure, ComponentLookupShape } from './NativeReadError';
@@ -209,6 +209,9 @@ export class NativeUiTest implements UiTestBackend {
   async click(x: number, y: number): Promise<void> { await this.call<Object>('Driver.click', await this.driverRef(), [x, y]); }
   async longClick(x: number, y: number, durationMs: number): Promise<void> { const point: Point = { x: x, y: y }; await this.call<Object>('Driver.longClickAt', await this.driverRef(), [point, durationMs]); }
   async doubleClick(x: number, y: number): Promise<void> { const point: Point = { x: x, y: y }; await this.call<Object>('Driver.doubleClickAt', await this.driverRef(), [point]); }
+  async inputText(point: NativePoint, text: string, mode: NativeInputMode): Promise<void> {
+    await this.call<Object>('Driver.inputText', await this.driverRef(), [point, text, mode]);
+  }
   async pressBack(): Promise<void> { await this.call<Object>('Driver.pressBack', await this.driverRef(), []); }
   async pressHome(): Promise<void> { await this.call<Object>('Driver.pressHome', await this.driverRef(), []); }
   async triggerKey(code: number): Promise<void> { await this.call<Object>('Driver.triggerKey', await this.driverRef(), [code]); }

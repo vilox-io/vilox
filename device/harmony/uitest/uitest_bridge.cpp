@@ -139,7 +139,8 @@ bool Allowed(const std::string &api, const std::string &caller) {
     for (const auto &name : component) if (api == name) return Reference(caller, "Component");
     const std::string driver[] = {"Driver.createUIEventObserver", "Driver.findWindow", "Driver.findComponents", "Driver.getDisplaySize",
         "Driver.getDisplayRotation", "Driver.click", "Driver.longClickAt", "Driver.doubleClickAt", "Driver.pressBack", "Driver.pressHome",
-        "Driver.triggerKey", "Driver.triggerCombineKeys", "Driver.swipe", "Driver.drag", "Driver.waitForIdle", "Driver.injectMultiPointerAction"};
+        "Driver.inputText", "Driver.triggerKey", "Driver.triggerCombineKeys", "Driver.swipe", "Driver.drag", "Driver.waitForIdle",
+        "Driver.injectMultiPointerAction"};
     for (const auto &name : driver) if (api == name) return Reference(caller, "Driver");
     return false;
 }

@@ -1,6 +1,7 @@
 import { NativeReadAbandoned } from './NativeUiTest';
 import { EditorLayoutFailure } from './EditorLayout';
-import { UiTestBackend, NativePoint, NativeComponentHandle, NativeWindowHandle, AccessibilityScope, LayoutReadPurpose, LayoutBasis, ComponentLookupStage, NativeComponentSelector, ComponentSelectorKind } from './UiTestBackend';
+import { UiTestBackend, NativePoint, NativeInputMode, NativeComponentHandle, NativeWindowHandle, AccessibilityScope,
+  LayoutReadPurpose, LayoutBasis, ComponentLookupStage, NativeComponentSelector, ComponentSelectorKind } from './UiTestBackend';
 import keyCode from '@ohos.multimodalInput.keyCode';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import util from '@ohos.util';
@@ -1091,13 +1092,32 @@ export class NativeExecutor implements ActPort {
     progress.lastCompletedStep = TextInputStep.VerifyFinal;
     return undefined;
   }
+  private textInputChunks(text: string, point: NativePoint): Array<string> {
+    // The official UiTest NAPI copies string arguments through a 1024-byte
+    // buffer. Keep every literal paste argument well below that boundary while
+    // preserving code points. Typical test values remain a single paste; only
+    // genuinely large values are split into several paste operations.
+    const encoder = new util.TextEncoder();
+    const limit = 900;
+    const chunks: Array<string> = [];
+    let chunk = '';
+    for (const value of text) {
+      const candidate = chunk + value;
+      const mode: NativeInputMode = { addition: true, paste: true };
+      const bytes = encoder.encodeInto(JSON.stringify([point, candidate, mode])).byteLength;
+      if (chunk.length > 0 && bytes > limit) {
+        chunks.push(chunk);
+        chunk = value;
+      } else {
+        chunk = candidate;
+      }
+    }
+    if (chunk.length > 0) { chunks.push(chunk); }
+    return chunks;
+  }
   private async inputText(command: NativeCommand, task: ExecutionTask, frame: NodeFrame): Promise<OperationCompletion> {
     const params = command.params as Params;
     const text = params.text!;
-    // The supported shell text entry takes one literal argv value. NUL cannot
-    // be represented there; reject before focus or a destructive replace.
-    if (text.indexOf('\u0000') >= 0) { return this.completion('rejected', 'text_input_argument_unrepresentable'); }
-    const shell = "uitest uiInput text '" + text.replace(/'/g, "'\"'\"'") + "'";
     const progress: TextInputProgress = { sessionId: command.sessionId, sequence: command.sequence,
       completed: false, lastCompletedStep: TextInputStep.None };
     this.textInputPhase(progress, TextInputStep.None, TextInputPhase.Start);
@@ -1108,27 +1128,36 @@ export class NativeExecutor implements ActPort {
       if (failure) { return failure; }
     }
     if (text.length > 0) {
+      let appendBase = '';
       if (!params.replace) {
         failure = await this.textInputStep(command, task, frame, progress, TextInputStep.MoveToEnd, undefined,
-          () => () => this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_MOVE_END));
+          state => () => {
+            appendBase = state.text;
+            return this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_MOVE_END);
+          });
         if (failure) { return failure; }
       }
-      failure = await this.textInputStep(command, task, frame, progress, TextInputStep.Insert, params.replace ? '' : undefined,
-        () => async (): Promise<void> => {
-          // Unlike Driver.inputText(Point,...), the official shell text entry
-          // uses the already focused editor without clicking or moving its
-          // caret. Its Unicode paste is staged by TestServer, whose permission
-          // is independent of an App's one-shot clipboard-read grant.
-          const seconds = task.deadline === undefined ? 0 : Math.max(1, Math.ceil((task.deadline - actNow()) / 1000));
-          const result = await abilityDelegatorRegistry.getAbilityDelegator().executeShellCommand(shell, seconds);
-          // uiInput prints the framework error but can still exit zero. Only
-          // its empty NO_ERROR output confirms completion. A lost or error
-          // reply may follow input; let the existing step retain unknown.
-          if (result.exitCode !== 0 || !['', '\n', '\r\n'].includes(result.stdResult)) {
-            throw new Error('text_input_shell_completion_unconfirmed');
-          }
-        });
-      if (failure) { return failure; }
+      let inserted = '';
+      const values = this.textInputChunks(text, { x: 0, y: 0 });
+      for (let index = 0; index < values.length; index++) {
+        const part = values[index];
+        const requiredText = params.replace ? inserted : appendBase + inserted;
+        failure = await this.textInputStep(command, task, frame, progress, TextInputStep.Insert, requiredText,
+          state => () => {
+            const chunks = this.textInputChunks(part, {
+              x: Math.round((state.bounds[0] + state.bounds[2]) / 2),
+              y: Math.round((state.bounds[1] + state.bounds[3]) / 2)
+            });
+            if (chunks.length !== 1) { throw new Error('text input chunk boundary invalid'); }
+            const mode: NativeInputMode = { addition: !params.replace || index > 0, paste: true };
+            return this.driver.inputText({
+              x: Math.round((state.bounds[0] + state.bounds[2]) / 2),
+              y: Math.round((state.bounds[1] + state.bounds[3]) / 2)
+            }, part, mode);
+          });
+        if (failure) { return failure; }
+        inserted += part;
+      }
     }
     // UiTest does not expose whether TextInput.getText is the entered value or
     // a system password mask. A completed input therefore proves native API

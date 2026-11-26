@@ -134,3 +134,109 @@ func (a *Authority) confirmNativeSessionHandoffRead(ctx context.Context, workspa
 		"oldSessionId": edge.OldSessionID, "newSessionId": edge.NewSessionID,
 	}, []string{workspace})
 }
+
+// RecoverAppSDKSessionSuccessor closes the gap where an attempt-level native
+// read was drained into a fresh transport before the App SDK consumer saw the
+// pending handoff. It creates the same durable intent from the exact old
+// session closure, performs one fresh native read, and returns only after the
+// complete successor chain is confirmed. The failed read and every earlier
+// App SDK input remain unchanged.
+func (a *Authority) RecoverAppSDKSessionSuccessor(ctx context.Context, workspace, deviceID, attemptID, oldSessionID string) (string, error) {
+	if workspace == "" || deviceID == "" || attemptID == "" || oldSessionID == "" {
+		return "", errors.New("NATIVE_SESSION_HANDOFF_SCOPE_REQUIRED")
+	}
+	var attempt contracts.Attempt
+	attemptRevision, err := a.Store.GetInWorkspace(ctx, "attempt", attemptID, workspace, &attempt)
+	if err != nil {
+		return "", err
+	}
+	if attempt.AttemptID != attemptID || attempt.DeviceID != deviceID || attempt.RunID == "" ||
+		attempt.HoldID == "" || attempt.EpochAtStart == "" || attempt.SessionIDAtStart != oldSessionID ||
+		attempt.SealedAt != "" || attempt.Lifecycle != "running" {
+		return "", errors.New("NATIVE_SESSION_HANDOFF_ATTEMPT_CHANGED")
+	}
+	current, err := a.Device(ctx, deviceID)
+	if err != nil {
+		return "", err
+	}
+	if current.DeviceID != deviceID || current.PreparationID == "" || current.HoldID != attempt.HoldID ||
+		current.Epoch != attempt.EpochAtStart || current.SessionID == "" || current.SessionID == oldSessionID || current.Fenced {
+		return "", errors.New("NATIVE_SESSION_HANDOFF_DEVICE_CHANGED")
+	}
+	var hold contracts.Hold
+	holdRevision, err := a.Store.GetInWorkspace(ctx, "hold", attempt.HoldID, workspace, &hold)
+	if err != nil {
+		return "", err
+	}
+	if hold.HoldID != attempt.HoldID || hold.WorkspaceID != workspace || hold.DeviceID != deviceID ||
+		hold.OwnerKind != "run" || hold.OwnerID != attempt.RunID || hold.State != "active" ||
+		hold.SessionID != current.SessionID || hold.Epoch != current.Epoch {
+		return "", errors.New("NATIVE_SESSION_HANDOFF_HOLD_CHANGED")
+	}
+	var closure contracts.ResourceClosure
+	closureID := sessionResourceID(deviceID, oldSessionID)
+	closureRevision, err := a.Store.GetInWorkspace(ctx, "closure", closureID, workspace, &closure)
+	if err != nil {
+		return "", err
+	}
+	if !nativeSessionClosed(closure, deviceID, oldSessionID) || closure.OwnerScope != "run" || closure.OwnerID != attempt.RunID {
+		return "", errors.New("NATIVE_SESSION_HANDOFF_CLOSURE_CHANGED")
+	}
+	inputs, err := a.Store.SessionInputs(ctx, workspace, deviceID, oldSessionID)
+	if err != nil {
+		return "", err
+	}
+	for _, raw := range inputs {
+		var input contracts.NativeInput
+		if err := contracts.DecodeJSON(raw, &input); err != nil {
+			return "", err
+		}
+		if pending(input) || input.CertaintyMode == "app_sdk" && sdkUnresolved(input) {
+			return "", errors.New("APP_SDK_UNCONFIRMED")
+		}
+	}
+	intentID := store.NativeSessionHandoffIntentID(deviceID, attemptID)
+	var existing store.NativeSessionHandoff
+	_, intentErr := a.Store.GetInWorkspace(ctx, "native_session_handoff_intent", intentID, workspace, &existing)
+	if errors.Is(intentErr, store.ErrNotFound) {
+		intent := store.NativeSessionHandoff{
+			Contract: store.NativeSessionHandoffContract, WorkspaceID: workspace,
+			DeviceID: deviceID, RunID: attempt.RunID, AttemptID: attemptID,
+			HoldID: attempt.HoldID, PreparationID: current.PreparationID, Epoch: current.Epoch,
+			OldSessionID: oldSessionID, NewSessionID: current.SessionID,
+			OldClosureID: closureID, OldClosureProof: closure.ProofRef,
+			OldClosureOwner: closure.OwnerScope, OldClosureOwnerID: closure.OwnerID, CreatedAt: store.Now(),
+		}
+		err = a.Store.BatchEvents(ctx, []store.Doc{
+			{Kind: "attempt", ID: attemptID, Workspace: workspace, ReadOnly: true, Expected: &attemptRevision},
+			{Kind: "hold", ID: hold.HoldID, Workspace: workspace, ReadOnly: true, Expected: &holdRevision},
+			{Kind: "closure", ID: closureID, Workspace: workspace, ReadOnly: true, Expected: &closureRevision},
+			store.DeviceBindingGuard(current),
+			{Kind: "native_session_handoff_intent", ID: intentID, Workspace: workspace, Value: intent, CreateOnly: true},
+		}, "device.session_handoff_adopted", deviceID, map[string]any{
+			"attemptId": attemptID, "holdId": attempt.HoldID,
+			"oldSessionId": oldSessionID, "newSessionId": current.SessionID,
+		}, []string{workspace})
+		if err != nil {
+			return "", err
+		}
+	} else if intentErr != nil {
+		return "", intentErr
+	} else if existing.DeviceID != deviceID || existing.AttemptID != attemptID ||
+		existing.HoldID != attempt.HoldID || existing.OldSessionID != oldSessionID ||
+		existing.NewSessionID != current.SessionID || existing.OldClosureID != closureID ||
+		existing.OldClosureProof != closure.ProofRef {
+		return "", errors.New("NATIVE_SESSION_HANDOFF_INTENT_CHANGED")
+	}
+	_, release, err := a.ReadNative(ctx, workspace, attempt.HoldID, attemptID, contracts.NativeReadRequest{Property: "keyboardVisible"})
+	if release != nil {
+		release()
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, err = a.Store.NativeSessionSuccessor(ctx, workspace, deviceID, attemptID, oldSessionID, current.SessionID); err != nil {
+		return "", err
+	}
+	return current.SessionID, nil
+}
