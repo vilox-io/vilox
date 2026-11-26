@@ -19184,6 +19184,7 @@
                 "sessionStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-retained-search-final-build/cmp-session-stop.json",
                 "ddReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-retained-search-final-build/cmp-restore-after-get.json"
               },
+              "iosCMPCheckpointReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-retained-search-final-build/cmp-checkpoint-terminal-readback.json",
               "currentMCP": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/checkpoint-tail-before-hold/fresh-current-mcp-readback.json",
               "complete": false
             },
