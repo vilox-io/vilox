@@ -5,6 +5,7 @@ import (
 	"hash/crc32"
 	"io"
 	"net/netip"
+	"strings"
 
 	"dev.vilox/engine/internal/vpntunnel"
 	"github.com/miekg/dns"
@@ -13,6 +14,9 @@ import (
 // Retention admits independently verifiable source facts, not protocol-domain
 // exclusion. Every consumer applies its own relevance and loss checks later.
 func nativePreapplicationRetainable(event vpntunnel.Event) bool {
+	if event.DNSWrite != nil {
+		return event.RetainableDNSWrite()
+	}
 	if event.UDPSetup != nil {
 		return event.RetainableUDPSetup()
 	}
@@ -32,6 +36,9 @@ func nativePacketRetainable(event vpntunnel.Event) bool {
 }
 
 func nativeOutsideHTTPRequestDomain(event vpntunnel.Event) bool {
+	if event.DNSWrite != nil {
+		return nativeDNSWriteOutsideRequestDomain(event)
+	}
 	if event.UDPSetup != nil {
 		// This is only the typed pre-payload dial notification. Failed event
 		// publication still carries a source gap, and each original TUN packet
@@ -73,6 +80,28 @@ func nativeOutsideHTTPRequestDomain(event vpntunnel.Event) bool {
 	isDNS := event.Packet.Direction == "device_to_upstream" && binary.BigEndian.Uint16(udp[2:4]) == 53 && flags&0x8000 == 0 ||
 		event.Packet.Direction == "upstream_to_device" && binary.BigEndian.Uint16(udp[:2]) == 53 && flags&0x8000 != 0
 	return isDNS && completeDNSDatagram(udp[8:])
+}
+
+func nativeDNSWriteOutsideRequestDomain(event vpntunnel.Event) bool {
+	if !event.RetainableDNSWrite() {
+		return false
+	}
+	endpoint, valid := nativeDNSDestination(event.Destination)
+	if !valid || endpoint.Port() != 53 || !nativeVirtualDNSAddress(endpoint.Addr()) {
+		return false
+	}
+	facts := event.DNSWrite
+	if !completeDNSDatagram(facts.Query) || !completeDNSDatagram(facts.Answer) {
+		return false
+	}
+	var query, answer dns.Msg
+	if query.Unpack(facts.Query) != nil || answer.Unpack(facts.Answer) != nil ||
+		query.Response || !answer.Response || query.Id != answer.Id ||
+		len(query.Question) != 1 || len(answer.Question) != 1 {
+		return false
+	}
+	q, a := query.Question[0], answer.Question[0]
+	return q.Qtype == a.Qtype && q.Qclass == a.Qclass && strings.EqualFold(q.Name, a.Name)
 }
 
 // A complete NTP client request is a finite UDP application message. It

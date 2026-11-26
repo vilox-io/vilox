@@ -19281,7 +19281,9 @@
               "androidCMP147AudioControl": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-no-audio/acceptance-readback.json",
               "androidCMP147ControlFramesBasis": "原录制在 SearchAll 过滤条件下报 native_canceled_domain。两条连接的原生自然退役已在录制封存前导入，设备与 Mac 的 721 字节原始前缀逐字节一致。两条均只含 96 字节 HTTP/2 应用前缀、4 帧、0 个请求流，最终与已退出读者的前缀一致。修复复用现有 HTTP/2 控制帧校验，仍要求精确线流匹配、自然 EOF 和无解析尾部。新构建定向实跑记录到一条匹配 SearchAll，18/89 项通过，录制因 VPN 的系统 DNS 返回 EBUSY 仍未决。六项所需资源及网络会话均已关闭。",
               "androidCMP147ControlFrames": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-control-frames/original-source-join.json",
-              "androidCMP147ControlFramesRerun": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-control-frames-device/acceptance-readback.json"
+              "androidCMP147ControlFramesRerun": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-control-frames-device/acceptance-readback.json",
+              "androidCMP147DNSWriteBasis": "进一步核对原录制涉及的 Android 捕获记录，710 个平台 resolver 错误保留了同序号原查询，另有三条更早的 UDP 失败是写回 DNS 应答时被模拟器拒绝，原生生产者只保留了错误文本。当前代码在原 UDP 回写失败事件附上精确查询、真实应答、已写字节和错误。仅当已保留证据证明是同一条完整 DNS 问答时，才将该通知排除在 HTTP 录制域之外。保留平台 DNS 错误、原 TUN 丢失判例和原未决报告，待实跑。",
+              "androidCMP147DNSWrite": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-dns-write/original-dns-evidence.json"
             },
             "androidSameCarrierGenerationContinuation": {
               "buildId": "946eefb53c154519ad9611c466935c74",

@@ -1,6 +1,6 @@
 {
   "android": {
-    "sourceHash": "dd23a0c7ad3ac07d875750dc9da35706ff69d13aaa27900a951e44bde0b8d4c4",
+    "sourceHash": "893f33bd1e880bc4e18d6233438f1cf281811952b983f59463f7b19a7f971bc8",
     "files": [
       {
         "path": "device/android/app/build.gradle.kts",
@@ -200,7 +200,7 @@
       },
       {
         "path": "engine/internal/vpntunnel/dns.go",
-        "sha256": "a64e744a017982b3ce15949da375bfa2c6f7a8fe25d07dc5f14499026c47f677"
+        "sha256": "390574226598ba9b66d109be1ffc86e9d8dfae35791a74f9d81cc58ad74caedd"
       },
       {
         "path": "engine/internal/vpntunnel/fd.go",
@@ -228,7 +228,7 @@
       },
       {
         "path": "engine/internal/vpntunnel/tcp.go",
-        "sha256": "3caa2b5a25c0d14a7dd182026e2ad6d8741bb850e230aeb59d30092e37a1fd06"
+        "sha256": "865fb6a68ada1268805e6b5d61935015cedc807222f1a434724f27fe09b49757"
       },
       {
         "path": "engine/internal/vpntunnel/testfixture/packets.go",
@@ -236,7 +236,7 @@
       },
       {
         "path": "engine/internal/vpntunnel/tunnel.go",
-        "sha256": "4ababa8e979ce59859edbc5c2bf88b422c677c9285feb84c0c7d4f622c458b4a"
+        "sha256": "752abe033a49fcc91979fcb2642d4747faa5e8f9dd00efa865c7e72c30ab72c4"
       },
       {
         "path": "engine/internal/vpntunnel/udp.go",
