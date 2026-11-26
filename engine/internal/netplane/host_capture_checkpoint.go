@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -354,8 +355,8 @@ func (n *Netplane) preloadHostCaptureCheckpointPages(ctx context.Context, r *hos
 }
 
 // Reobserve a previously verified cut after the host has assembled its prefix.
-// The provider's sealed roster is immutable while held. Journal import and
-// full proof validation still run on the initial cut and the actual release.
+// The provider's sealed roster is immutable while held. The release reader
+// separately verifies the release events against the original cut.
 func (n *Netplane) revalidateHostCaptureCheckpointHold(ctx context.Context, s Session, cut hostCaptureCheckpointReceipt) error {
 	unlock := n.lockHostCapture(s.Capture.Facts.HostCaptureID)
 	defer unlock()
@@ -642,6 +643,7 @@ type hostCaptureCheckpointReceipt struct {
 	EvidenceRefs                                                                             []string
 	CurrentStatus                                                                            iossimcapture.Status
 	SourceReleases                                                                           []hostCaptureTCPEventRef
+	historyPages                                                                             []hostCaptureSourcePageRef
 }
 
 func nativeCheckpointUint(event iossimcapture.Event, key string) (uint64, error) {
@@ -899,6 +901,7 @@ func (n *Netplane) verifyHostCaptureCheckpointHistory(ctx context.Context, r hos
 			return errors.New("HOST_CAPTURE_CHECKPOINT_HISTORY_PAGE_CHANGED")
 		}
 		receipt.EvidenceRefs = append(receipt.EvidenceRefs, ref.EvidenceID)
+		receipt.historyPages = append(receipt.historyPages, ref)
 		for _, event := range events {
 			if event.Sequence != next || event.Data["sessionID"] != r.SessionID || event.Data["captureID"] != r.ID || event.Data["generation"] != r.Configuration.Generation || event.Data["journalID"] != r.SourceCursor.JournalID ||
 				event.Data["registryID"] != r.Registry.RegistryID || event.Data["registryEpoch"] != r.Registry.RegistryEpoch || event.Data["providerEpoch"] != r.Registry.ProviderEpoch || event.Data["buildIdentity"] != r.BuildIdentity ||
@@ -1080,7 +1083,7 @@ func (n *Netplane) verifyHostCaptureCheckpointHistory(ctx context.Context, r hos
 	return nil
 }
 
-func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Session, checkpointID string) (hostCaptureCheckpointReceipt, error) {
+func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Session, checkpointID string, verifiedCut *hostCaptureCheckpointReceipt) (hostCaptureCheckpointReceipt, error) {
 	var receipt hostCaptureCheckpointReceipt
 	unlock := n.lockHostCapture(s.Capture.Facts.HostCaptureID)
 	defer unlock()
@@ -1250,7 +1253,12 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 		return receipt, errors.New("HOST_CAPTURE_CHECKPOINT_SEAL_HASH_CHANGED")
 	}
 	stage = "original_history"
-	if err = n.verifyHostCaptureCheckpointHistory(ctx, hostCaptureLiveReadOwner(&r), &receipt); err != nil {
+	if verifiedCut == nil {
+		err = n.verifyHostCaptureCheckpointHistory(ctx, hostCaptureLiveReadOwner(&r), &receipt)
+	} else {
+		err = receipt.reuseVerifiedHistory(*verifiedCut, r.SourceCursor.SourcePages, native.ReleaseState)
+	}
+	if err != nil {
 		return receipt, err
 	}
 	stage = "release_proof"
@@ -1350,6 +1358,29 @@ func (n *Netplane) readHostCaptureCheckpointReceipt(ctx context.Context, s Sessi
 	}
 	stage = "complete"
 	return receipt, nil
+}
+
+// The held read verified the semantic history of these create-only pages.
+// Release imports new events, then reuses the proof only for the same sealed
+// cut and byte-identical history page references.
+func (r *hostCaptureCheckpointReceipt) reuseVerifiedHistory(cut hostCaptureCheckpointReceipt, pages []hostCaptureSourcePageRef, state string) error {
+	if state != "released" || cut.ReleaseState != "held" ||
+		r.WorkspaceID != cut.WorkspaceID || r.CaptureID != cut.CaptureID ||
+		r.SessionID != cut.SessionID || r.DeviceID != cut.DeviceID || r.Generation != cut.Generation ||
+		r.SourceOperationID != cut.SourceOperationID || r.SourceCursorID != cut.SourceCursorID ||
+		r.JournalID != cut.JournalID || r.BuildIdentity != cut.BuildIdentity || r.Registry != cut.Registry ||
+		r.CheckpointID != cut.CheckpointID || r.BindingID != cut.BindingID || r.RulesGeneration != cut.RulesGeneration ||
+		r.Started != cut.Started || r.Sealed != cut.Sealed ||
+		r.RosterSHA256 != cut.RosterSHA256 || r.ProducerReceiptSHA256 != cut.ProducerReceiptSHA256 ||
+		!slices.Equal(r.Sources, cut.Sources) {
+		return errors.New("HOST_CAPTURE_CHECKPOINT_RELEASE_CUT_CHANGED")
+	}
+	count := len(cut.historyPages)
+	if count == 0 || count > len(pages) || !slices.Equal(cut.historyPages, pages[:count]) {
+		return errors.New("HOST_CAPTURE_CHECKPOINT_HISTORY_PAGE_CHANGED")
+	}
+	r.EvidenceRefs = append(r.EvidenceRefs, cut.EvidenceRefs...)
+	return nil
 }
 
 // Operation completion is not prefix readiness. Keep the producer's precise

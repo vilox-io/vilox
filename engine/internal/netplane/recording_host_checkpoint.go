@@ -869,7 +869,7 @@ func (n *Netplane) awaitRecordingHostProducer(ctx context.Context, s Session, ch
 		// The receipt reader already observes the exact native checkpoint and
 		// validates its owner. Reuse that observation rather than spawning a
 		// second status client inside the producer's bounded hold.
-		receipt, err := n.readHostCaptureCheckpointReceipt(ctx, s, checkpointID)
+		receipt, err := n.readHostCaptureCheckpointReceipt(ctx, s, checkpointID, nil)
 		if err == nil {
 			return receipt, nil
 		}
@@ -950,11 +950,6 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	defer sourceReads.Close()
 	holdCtx, stopHold := context.WithTimeoutCause(ctx, recordingHostCheckpointDuration, errRecordingHostCheckpointDeadline)
 	defer stopHold()
-	defer func() {
-		if errors.Is(err, context.DeadlineExceeded) && context.Cause(holdCtx) == errRecordingHostCheckpointDeadline {
-			err = fmt.Errorf("%w: %w", errRecordingHostCheckpointDeadline, err)
-		}
-	}()
 	started := time.Now()
 	timing.setPhase("producer_receipt")
 	// Summarize after deferred cleanup, before cancelling the held context
@@ -990,6 +985,9 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 		cleanupStarted := time.Now()
 		timing.finishedAt = cleanupStarted
 		defer func() { timing.cleanupNs = time.Since(cleanupStarted).Nanoseconds() }()
+		if !releaseDispatched && errors.Is(err, context.DeadlineExceeded) && context.Cause(holdCtx) == errRecordingHostCheckpointDeadline {
+			err = fmt.Errorf("%w: %w", errRecordingHostCheckpointDeadline, err)
+		}
 		for _, input := range leases {
 			input.releaseCut()
 		}
@@ -1090,7 +1088,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	releaseCtx, cancelRelease := capturePersistence(ctx)
 	defer cancelRelease()
 	timing.setPhase("released_receipt")
-	released, err := n.readHostCaptureCheckpointReceipt(releaseCtx, s, checkpointID)
+	released, err := n.readHostCaptureCheckpointReceipt(releaseCtx, s, checkpointID, &cut)
 	if err != nil || released.ReleaseState != "released" || released.HostCommitReceiptSHA256 != commitHash {
 		return result, true, errors.Join(err, errors.New("NETWORK_RECORDING_CHECKPOINT_RELEASE_UNCONFIRMED"))
 	}
