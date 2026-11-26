@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -87,11 +86,12 @@ func (n *Netplane) serveHostCaptureBridge(b *hostCaptureBridge, conn net.Conn) {
 	if request.Method != http.MethodConnect || subtle.ConstantTimeCompare([]byte(request.Header.Get("Vilox-Capture-Token")), []byte(b.token)) != 1 || request.Header.Get("Vilox-Capture-Id") != b.captureID {
 		return
 	}
-	connectionID := request.Header.Get(transparentConnectionHeader)
+	connectionID := transparentConnectionID(request)
+	if connectionID == "" {
+		return
+	}
 	reportFailure := func(stage string, err error) {
-		if len(connectionID) == 32 && strings.Trim(connectionID, "0123456789abcdef") == "" {
-			slog.Warn("Mac capture ingress did not reach relay", "captureId", b.captureID, "connectionId", connectionID, "stage", stage, "error", err)
-		}
+		slog.Warn("Mac capture ingress did not reach relay", "captureId", b.captureID, "connectionId", connectionID, "stage", stage, "error", err)
 	}
 	n.mu.Lock()
 	generation, upstream := b.generation, b.upstream
@@ -100,7 +100,7 @@ func (n *Netplane) serveHostCaptureBridge(b *hostCaptureBridge, conn net.Conn) {
 	}
 	l := n.listeners[b.sessionID]
 	manual := listenerLive(l) && l.session.Owner.Kind == "manual"
-	source := captureIngressSource{Owner: contracts.NativeNetworkCaptureOwner{NetworkSessionID: b.sessionID, DeviceID: b.deviceID, CaptureID: b.captureID, Generation: generation}, PlanHash: b.captureID, Manual: manual}
+	source := captureIngressSource{Owner: contracts.NativeNetworkCaptureOwner{NetworkSessionID: b.sessionID, DeviceID: b.deviceID, CaptureID: b.captureID, Generation: generation}, PlanHash: b.captureID, NativeConnectionID: connectionID, Manual: manual}
 	if generation != "" && generation == request.Header.Get("Vilox-Capture-Generation") {
 		err = n.hostCaptureRequestAdmissionLocked(l, source)
 	} else {

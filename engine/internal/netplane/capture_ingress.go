@@ -13,11 +13,12 @@ import (
 )
 
 type captureIngressSource struct {
-	Owner      contracts.NativeNetworkCaptureOwner
-	PlanHash   string
-	CarrierID  string
-	GatewayTCP bool
-	Manual     bool
+	Owner              contracts.NativeNetworkCaptureOwner
+	PlanHash           string
+	CarrierID          string
+	NativeConnectionID string
+	GatewayTCP         bool
+	Manual             bool
 }
 
 // This listener can accept exactly one already authenticated in-process socket;
@@ -92,6 +93,12 @@ func (n *Netplane) captureProxyDial(ctx context.Context, source captureIngressSo
 	}
 	bc := n.newBoundConnLocked(l, server, b)
 	bc.capture = &source
+	if source.NativeConnectionID != "" {
+		// The authenticated Mac bridge already has the original connection ID.
+		// Persist that identity with its source, before forwarding CONNECT.
+		bc.sourceNativeID = source.NativeConnectionID
+		bc.sourceTunnelID = store.ID("tunnel")
+	}
 	if err = n.registerSourceLocked(bc, guards...); err != nil {
 		n.mu.Unlock()
 		server.Close()

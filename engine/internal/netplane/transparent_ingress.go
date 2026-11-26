@@ -25,6 +25,14 @@ const transparentProtocolHeader = "Vilox-Tunnel-Protocol"
 const transparentConnectionHeader = "Vilox-Tunnel-Connection-Id"
 const transparentInitialPrefixHeader = "Vilox-Tunnel-Initial-Prefix-Length"
 
+func transparentConnectionID(r *http.Request) string {
+	values := r.Header.Values(transparentConnectionHeader)
+	if len(values) != 1 || len(values[0]) != 32 || strings.Trim(values[0], "0123456789abcdef") != "" {
+		return ""
+	}
+	return values[0]
+}
+
 type transparentRequestKey struct{}
 
 // A transparent ingress stays inside the accepted listener/binding producer.
@@ -672,9 +680,13 @@ func (n *Netplane) connectTransparent(l *listener, c *boundConn, w http.Response
 // The byte/HTTP/TLS producer is shared; its immutable endpoint provenance is not.
 func (n *Netplane) connectStream(l *listener, c *boundConn, w http.ResponseWriter, r *http.Request, protocol string, original netip.AddrPort, applicationEndpoint string) {
 	var err error
-	identities := r.Header.Values(transparentConnectionHeader)
-	if len(identities) != 1 || len(identities[0]) != 32 || strings.Trim(identities[0], "0123456789abcdef") != "" {
+	nativeConnectionID := transparentConnectionID(r)
+	if nativeConnectionID == "" {
 		http.Error(w, "TRANSPARENT_CONNECTION_ID_INVALID", http.StatusBadRequest)
+		return
+	}
+	if applicationEndpoint != "" && (c.sourceNativeID != nativeConnectionID || c.sourceTunnelID == "") {
+		http.Error(w, "APP_PROXY_CONNECTION_ID_CHANGED", http.StatusForbidden)
 		return
 	}
 	initialPrefixLength := 0
@@ -707,8 +719,10 @@ func (n *Netplane) connectStream(l *listener, c *boundConn, w http.ResponseWrite
 	t := newTransparentIngress(n, l, c, protocol, original)
 	defer t.close()
 	t.applicationEndpoint = applicationEndpoint
-	t.nativeConnectionID = identities[0]
-	if err = n.identifySource(c, t.id, t.nativeConnectionID); err != nil {
+	t.nativeConnectionID = nativeConnectionID
+	if applicationEndpoint != "" {
+		t.id = c.sourceTunnelID
+	} else if err = n.identifySource(c, t.id, t.nativeConnectionID); err != nil {
 		c.recordSourceFailure(err)
 		return
 	}

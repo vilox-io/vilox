@@ -18679,6 +18679,81 @@
         "basis": "Studio visibly connected to the installed Engine. The refreshed Codex marketplace entry launches the same installed payload and returned matching iPhone and Harmony device facts. The MCP connection already open in this chat still reported the old payload error."
       },
       "stagingCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/staging-cleanup.json"
+    },
+    "nov25MacIngressAndAttemptOwnership": {
+      "state": "current_acceptance_incomplete",
+      "installedBuildId": "b914e57f741b4b6ca0034525c7a20a6e",
+      "macCaptureExtension": "5000.0.42",
+      "installedCandidate": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-attempt-ownership/installed-candidate.json",
+      "ios147": {
+        "atomicIngressRunId": "run_09f450f83163c1198e6088539bdddcc9",
+        "atomicIngressReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-atomic-ingress/cmp-sealed-report.json",
+        "attachmentConflict": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-attempt-ownership/recording-concurrent-attachment-readback.json",
+        "currentRunId": "run_e75d37c43b9170d0cdbe0762dda038c2",
+        "currentReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-attempt-ownership/cmp-sealed-report.json",
+        "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-attempt-ownership/cmp-session-stop.json",
+        "ddRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-attempt-ownership/cmp-restore-dd-after.json",
+        "ingressTimeout": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-attempt-ownership/ios147-exact-ingress-timeout.json",
+        "basis": "Both runs observed one real SearchAll Mock hit and passed five of 85 checks. The first Stop failed at boundary commit with a concurrent attachment revision conflict. The second failed earlier: the Mac bridge reported an Engine ingress deadline for the exact native connection rejected by the checkpoint inventory. That relay sent 484 initial bytes to the bridge, received no admission ACK, and closed with joined callbacks. The underlying persistence phase is undetermined. The second run did not reach the Stop commit path for the attachment repair. Both sessions closed and DD was restored."
+      },
+      "androidMixedControl": {
+        "runId": "run_579df1169524a6e1f64edc571536613e",
+        "casesPassed": 2,
+        "checksPassed": 6,
+        "resourcesClosed": 40,
+        "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-attempt-ownership/android-mixed-control-report.json",
+        "lifecycle": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-attempt-ownership/android-mixed-control-receipt.json",
+        "basis": "HTTPS profile Mock and an ordinary UI case passed in the same session while the iOS simulator was running CMP 147. This is targeted mixed-session evidence. Concurrent capture acceptance remains incomplete."
+      },
+      "writerDiagnostic": {
+        "runId": "run_0e00e3384c90835f9c9310d4060a69da",
+        "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-writer-diagnostic/cmp-sealed-report.json",
+        "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-writer-diagnostic/cmp-session-stop.json",
+        "ddRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-writer-diagnostic/cmp-restore-dd-after.json",
+        "engineSamples": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-writer-diagnostic/engine-writer-symbol-samples.json",
+        "basis": "Stop completed native source inventory, source guards and boundary commit. Publication of the page containing the native release took 8327 ms, putting the release read beyond its deadline. The run sealed undetermined with five checks passed and 80 not run. Process samples show SQLite statement compilation on the evidence commit path but do not isolate the cause of that entire stall. Batching adjacent immutable inserts reduces writer work while keeping original keys, first-conflict order and transaction boundaries."
+      }
+    },
+    "nov25JournalBatchAcceptance": {
+      "state": "current_acceptance_incomplete",
+      "buildId": "63884f73b51c49169b2fa48969c4e28f",
+      "installedCandidate": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/journal-batch/installed-candidate.json",
+      "scopedMCPReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/journal-batch/refreshed-plugin-mcp-readback.json",
+      "stagingCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/journal-batch/staging-cleanup.json",
+      "iosSimulatorCMP147": {
+        "runId": "run_d7fb4e2bb1773bf00899324b2c9c8219",
+        "verdict": "undetermined",
+        "checksPassed": 5,
+        "checksNotRun": 80,
+        "reason": "HOST_RECORDING_NATIVE_ORIGINAL_TERMINAL_REQUIRED",
+        "basis": "No journal page publication in the relevant collector spans exceeded 250 ms. A predecessor connection nevertheless timed out at Engine ingress before CONNECT forwarding and the Stop inventory required a missing native ingress terminal for that same connection. Lower journal cost did not eliminate the admission deadline. Session ended and DD restored.",
+        "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-journal-batch/cmp-sealed-report.json",
+        "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-journal-batch/cmp-session-stop.json",
+        "ddRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-journal-batch/cmp-restore-dd-after.json"
+      },
+      "harmonyPhysicalHTTPSMock": {
+        "runId": "run_b47394c4a6bd1860a565b03d392fe0c9",
+        "verdict": "fail",
+        "checksPassed": 1,
+        "checksFailed": 3,
+        "basis": "The native executor prepared successfully over USB. Recording closed complete but contained zero matching profile requests. The Mock badge and untouched-backend checks failed. The capture session and fixture route were closed.",
+        "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/journal-batch/harmony-profile-sealed-report.json",
+        "sessionAndRoute": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/journal-batch/harmony-profile-network-lifecycle.json"
+      },
+      "vivoInstaller": {
+        "preparationId": "prepare_75fee7b0845085e719b25113c0b48819",
+        "originalError": "ANDROID_INSTALL_SESSION_COMMIT_UNCONFIRMED",
+        "platformFinalStatus": -115,
+        "basis": "Exact closure read the original installer session 2074505771 as final and closed all six preparation resources. Current APK installation remains unverified and no Lab input was sent.",
+        "closure": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/journal-batch/vivo-preparation-close.result.json"
+      },
+      "iphoneWirelessExecutor": {
+        "preparationId": "prepare_79117959d51a861d93a3109f29cdccc1",
+        "originalError": "NATIVE_LAUNCHER_EXITED_BEFORE_HELLO",
+        "basis": "CoreDevice saw the paired wireless carrier and Agent installation completed. XCTest reported the Runner exited with code 74 before establishing the connection. All four preparation resources closed. No Terra case or network capture was dispatched.",
+        "diagnostic": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/journal-batch/iphone-native-launcher-diagnostic-summary.json",
+        "closure": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/journal-batch/iphone-preparation-close.result.json"
+      }
     }
   },
   "updatedAt": "2026-11-21T16:38:05Z"
