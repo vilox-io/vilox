@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/workersup"
 )
 
@@ -133,7 +134,17 @@ func (o *Orchestrator) executeRunDevice(ctx context.Context, run contracts.Run, 
 		// A connection can change between cases. Keep this cell in the queue
 		// until its borrowed environment can admit input on the current carrier.
 		if network.sessionID != "" {
-			if err := o.Net.ValidateSessionSelection(deviceCtx, run.WorkspaceID, network.sessionID, device); err != nil {
+			err := o.Net.ValidateSessionSelection(deviceCtx, run.WorkspaceID, network.sessionID, device)
+			if errs.HasCode(err, "DEVICE_CARRIER_REBINDING") && o.RebindRunSession != nil {
+				// The previous case finished its cleanup before we reached this
+				// cell. Rebind here as a connection notification can arrive
+				// while that case still owns an endpoint.
+				err = o.RebindRunSession(deviceCtx, run, device)
+				if err == nil {
+					err = o.Net.ValidateSessionSelection(deviceCtx, run.WorkspaceID, network.sessionID, device)
+				}
+			}
+			if err != nil {
 				fail("network", err)
 				return
 			}

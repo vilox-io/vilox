@@ -6,12 +6,50 @@ import (
 
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/netplane"
 )
 
 type networkTestSessionRebindParams struct {
 	SessionRef       string `json:"sessionRef"`
 	ExpectedRevision string `json:"expectedRevision"`
+}
+
+// RebindRunSession handles the same carrier change at the next untouched
+// cell, after the previous attempt has released its endpoint.
+func (s *Server) RebindRunSession(ctx context.Context, run contracts.Run, device string) error {
+	id := run.NetworkSessions[device]
+	var session netplane.Session
+	if _, err := s.Store.GetInWorkspace(ctx, "network_session", id, run.WorkspaceID, &session); err != nil {
+		return err
+	}
+	if session.DeviceID != device || session.Owner.RunID != run.RunID ||
+		session.Owner.DefinitionHash != run.DefinitionHash || !netplane.RunRebindOwner(session) {
+		return errors.New("NETWORK_SESSION_OWNER_CHANGED")
+	}
+	lifecycle, _, _, err := s.Net.NetworkTestLifecycle(ctx, session)
+	if err != nil || lifecycle.Admits() {
+		return err
+	}
+	if lifecycle.State != "rebinding" {
+		return lifecycle.AdmissionError()
+	}
+	principal, err := s.autoRebindPrincipal(ctx, run.WorkspaceID, sessionPrincipalID(session))
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, autoRebindTimeout)
+	defer cancel()
+	_, err = s.rebindNetworkTestSession(ctx, principal, run.WorkspaceID, networkTestSessionRebindParams{SessionRef: id, ExpectedRevision: session.Generation})
+	if errs.HasCode(err, codeNetworkTestSessionRebindInProgress) {
+		// The caller revalidates this exact Session after its owner returns.
+		return s.rebinds.wait(ctx, id)
+	}
+	if errs.HasCode(err, "NETWORK_TEST_SESSION_NOT_REBINDING") {
+		// A notification may have completed the rebind before we entered.
+		return s.Net.ValidateSessionSelection(ctx, run.WorkspaceID, id, device)
+	}
+	return err
 }
 
 // rebindNetworkTestSession is the only rebinding entry, shared by the manual
