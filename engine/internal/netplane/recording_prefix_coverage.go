@@ -558,6 +558,19 @@ func (n *Netplane) readRecordingPrefixWindow(ctx context.Context, workspace stri
 			err = recordingPrefixError("HTTP/1 read continuation owner")
 			return
 		}
+		if len(r.DrainingStopReads) != 0 && phase != "stop" {
+			err = recordingPrefixError("draining read outside stop")
+			return
+		}
+		for _, retired := range r.RetiredInputs {
+			if _, exists := r.DrainingStopReads[retired.NativeConnectionID]; exists {
+				err = recordingPrefixError("duplicate draining source proof")
+				return
+			}
+		}
+		for _, read := range r.DrainingStopReads {
+			retiredRefs = append(retiredRefs, read.EvidenceID)
+		}
 		seenRefs := map[string]bool{}
 		for _, id := range slices.Concat(p.SourceEvidenceRefs, r.Released.EvidenceRefs, retiredRefs) {
 			if id == "" {
@@ -1347,6 +1360,13 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 		return false, invalid
 	}
 	releasedSources := map[string]bool{}
+	drainingDomains := map[string]recordingHostInputDomain{}
+	for _, domain := range prefix.Domains {
+		if _, exists := release.DrainingStopReads[domain.Native.ConnectionID]; exists {
+			drainingDomains[domain.Native.ConnectionID] = domain
+		}
+	}
+	verifiedDraining := 0
 	releaseScopeComplete := true
 	var futureBirths map[string]iossimcapture.Event
 	seenFutureReleases := map[string]bool{}
@@ -1377,6 +1397,20 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 				if err = n.verifyHostRecordingFirstReadRelease(ctx, r, cut, source, ref, event); err != nil {
 					return false, err
 				}
+			}
+			if expected, exists := release.DrainingStopReads[id]; exists {
+				domain, found := drainingDomains[id]
+				if !found || domain.Native.Current == nil || *domain.Native.Current != roster[id] {
+					return false, invalid
+				}
+				read, err := n.recordingDrainingStopRead(ctx, r, cut, resumed, domain, ref, event)
+				if err != nil {
+					return false, err
+				}
+				if read.EventID == "" || expected != read {
+					return false, invalid
+				}
+				verifiedDraining++
 			}
 			releasedSources[id] = true
 			continue
@@ -1412,7 +1446,7 @@ func (n *Netplane) verifyRecordingHostProducer(ctx context.Context, workspace st
 		}
 		seenFutureReleases[birthFacts.reservation] = true
 	}
-	if len(releasedSources) != len(roster) || resumed.Released.Sequence <= cut.SealSequence {
+	if len(releasedSources) != len(roster) || resumed.Released.Sequence <= cut.SealSequence || verifiedDraining != len(release.DrainingStopReads) {
 		return false, invalid
 	}
 	releasedEvent, err := n.loadHostCaptureCheckpointEvent(ctx, r, resumed.Released, cut.CheckpointID, "checkpoint_released")

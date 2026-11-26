@@ -12,8 +12,114 @@ import (
 	"strings"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/proxyroute/iossimcapture"
 	"dev.vilox/engine/internal/store"
 )
+
+func recordingDrainingStopCut(domain recordingHostInputDomain) bool {
+	source := domain.Native.Current
+	live := domain.Live
+	return source != nil && source.InputPrefixState == "carrier" && source.HostAssociation == "connected" &&
+		source.PendingReadID != "" && source.PendingReadDisposition == "pending_read_to_next_observation_epoch" &&
+		source.PrecutSendID == "" && domain.Connect == nil && domain.PlanSourceScope == nil &&
+		live != nil && live.HTTP2 != nil && live.HTTP2.Pending == nil && live.TLS != nil &&
+		!live.TerminalInput && verifyHTTP2LivePrefix(domain.Cut, *live)
+}
+
+// A draining response can end the parser while the native gate still holds
+// the input. At stop, a held next-epoch read can explain why the later
+// retirement has a larger wire frontier. Only the original acknowledged
+// prefix belongs to the recording.
+func (n *Netplane) recordingDrainingStopRead(ctx context.Context, owner hostCaptureReadOwner, cut, release hostCaptureCheckpointReceipt, domain recordingHostInputDomain, ref hostCaptureTCPEventRef, event iossimcapture.Event) (hostCaptureTCPEventRef, error) {
+	var observed hostCaptureTCPEventRef
+	if !recordingDrainingStopCut(domain) || event.Data["connectionID"] != domain.Native.ConnectionID ||
+		event.Data["disposition"] != "handed_to_pump" || ref.Sequence <= cut.SealSequence || ref.Sequence >= release.Released.Sequence {
+		return observed, nil
+	}
+	source := *domain.Native.Current
+	next := cut.SealSequence + 1
+	for _, page := range owner.SourceCursor.SourcePages {
+		if page.Through < next {
+			continue
+		}
+		if page.First >= ref.Sequence {
+			break
+		}
+		loaded, err := n.readHostCaptureSourcePage(ctx, owner.WorkspaceID, page.EvidenceID)
+		if err != nil {
+			return hostCaptureTCPEventRef{}, err
+		}
+		if loaded.item.Hash != page.SHA256 {
+			return hostCaptureTCPEventRef{}, recordingPrefixError("draining stop page changed")
+		}
+		for _, original := range loaded.events {
+			if original.Sequence <= cut.SealSequence || original.Sequence >= ref.Sequence {
+				continue
+			}
+			if original.Sequence != next {
+				return hostCaptureTCPEventRef{}, recordingPrefixError("draining stop journal gap")
+			}
+			next++
+			if original.Data["connectionID"] != source.ConnectionID {
+				continue
+			}
+			name, _ := original.Data["event"].(string)
+			if name != "client_read_observed" {
+				if strings.HasPrefix(name, "client_") || name == "flow_closed" || name == "ingress_connected" {
+					return hostCaptureTCPEventRef{}, nil
+				}
+				continue
+			}
+			issued, ie := nativeCheckpointUint(original, "issuedEpoch")
+			epoch, ee := nativeCheckpointUint(original, "observationEpoch")
+			ordinal, oe := nativeCheckpointUint(original, "observationOrdinal")
+			start, se := nativeCheckpointUint(original, "byteStart")
+			end, en := nativeCheckpointUint(original, "byteEnd")
+			sourceEpoch, pe := nativeCheckpointUint(original, "sourceEpoch")
+			if observed.EventID != "" || ie != nil || ee != nil || oe != nil || se != nil || en != nil || pe != nil ||
+				original.Data["checkpointContract"] != iossimcapture.CheckpointContract ||
+				original.Data["readID"] != source.PendingReadID || original.Data["reservationID"] != source.ReservationID ||
+				sourceEpoch != source.SourceEpoch || issued != source.PendingReadIssuedEpoch || epoch != cut.NextEpoch ||
+				ordinal <= cut.MarkerOrdinal || start != source.ObservedOffset || end <= start ||
+				original.Data["nativeEOF"] != false || original.Data["errorDomain"] != nil || original.Data["errorCode"] != nil {
+				return hostCaptureTCPEventRef{}, nil
+			}
+			id := fmt.Sprintf("%s:%s:%s:%d", owner.ID, owner.Configuration.Generation, cut.JournalID, original.Sequence)
+			event, item, err := n.loadHostCaptureSourceEvent(ctx, owner.WorkspaceID, owner, cut.JournalID, original.Sequence, id, page.EvidenceID)
+			if err != nil {
+				return hostCaptureTCPEventRef{}, err
+			}
+			observed, err = hostRecordingReservationRef(event, id, item)
+			if err != nil {
+				return hostCaptureTCPEventRef{}, err
+			}
+		}
+	}
+	if next != ref.Sequence {
+		return hostCaptureTCPEventRef{}, recordingPrefixError("draining stop journal gap")
+	}
+	return observed, nil
+}
+
+func (n *Netplane) releasedRecordingDrainingStopRead(ctx context.Context, cut, release hostCaptureCheckpointReceipt, domain recordingHostInputDomain) (hostCaptureTCPEventRef, error) {
+	if !recordingDrainingStopCut(domain) {
+		return hostCaptureTCPEventRef{}, nil
+	}
+	owner, err := n.recordingHistoricalHostOwner(ctx, cut.WorkspaceID, cut)
+	if err != nil {
+		return hostCaptureTCPEventRef{}, err
+	}
+	for _, ref := range release.SourceReleases {
+		event, err := n.loadHostCaptureCheckpointEvent(ctx, owner, ref, cut.CheckpointID, "checkpoint_source_released")
+		if err != nil {
+			return hostCaptureTCPEventRef{}, err
+		}
+		if event.Data["connectionID"] == domain.Native.ConnectionID {
+			return n.recordingDrainingStopRead(ctx, owner, cut, release, domain, ref, event)
+		}
+	}
+	return hostCaptureTCPEventRef{}, nil
+}
 
 // The HTTP server can finish its speculative read while the native input cut
 // is still held. This proves that the original read ended without changing
