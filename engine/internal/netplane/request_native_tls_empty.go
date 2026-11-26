@@ -17,7 +17,7 @@ import (
 //
 // This is a finite empty request domain. It preserves cancellation and the
 // original half-close outcome; it cannot prove response success or exclude a
-// nonempty H2 stream, CONNECT child, interrupted read or missing TLS tail.
+// H2 request streams, CONNECT children, interrupted reads or missing TLS tails.
 func (r *tcpHostReceipt) emptyTLSRequestDomainWithNative(native *vpntunnel.Event) bool {
 	if r == nil || native == nil || !r.emptyTLSFieldsPresent || !nativeNaturalTCPRetirement(*native) || !r.nativeClientPrefixDelivered(*native) ||
 		r.Connect != nil || r.Protocol != "tls" || !r.TLSHandshakeComplete || !r.TLSRecordBoundaries || r.DecodedRequests != 0 || !r.Cancelled || r.Terminal != "tunnel_cancelled" || r.CloseError != "" ||
@@ -37,6 +37,12 @@ func (r *tcpHostReceipt) emptyTLSRequestDomainWithNative(native *vpntunnel.Event
 		ProtocolReadBytes               int64                      `json:"protocolReadBytes"`
 		ProtocolReadEOF                 bool                       `json:"protocolReadEOF"`
 		ProtocolReadEOFBeforeLocalClose bool                       `json:"protocolReadEOFBeforeLocalClose"`
+		ApplicationDrainBytes           int64                      `json:"applicationDrainBytes"`
+		ApplicationDrainAttempted       bool                       `json:"applicationDrainAttempted"`
+		ApplicationDrainEOF             bool                       `json:"applicationDrainEOF"`
+		RawDrainAttempted               bool                       `json:"rawDrainAttempted"`
+		RawDrainEOF                     bool                       `json:"rawDrainEOF"`
+		DrainError                      string                     `json:"drainError"`
 		HTTP1ReadInterruptCount         int64                      `json:"http1ReadInterruptCount"`
 		HTTPHijackReadInterrupted       bool                       `json:"httpHijackReadInterrupted"`
 		HTTPHijackCompleted             bool                       `json:"httpHijackCompleted"`
@@ -46,12 +52,28 @@ func (r *tcpHostReceipt) emptyTLSRequestDomainWithNative(native *vpntunnel.Event
 		RetiredInput                    *retiredProtocolInputFacts `json:"retiredInput"`
 		ProtocolTerminalFacts           json.RawMessage            `json:"protocolTerminalFacts"`
 	}
-	if contracts.DecodeJSON(r.HTTPRetirement, &http) != nil || !http.IOFenced || !http.CloseAttempted || !http.CloseCompleted || !http.CancellationRetired || !http.HandlersRetired || http.ProtocolReadBytes != 0 || !http.ProtocolReadEOF || !http.ProtocolReadEOFBeforeLocalClose || http.HTTP1ReadInterruptCount != 0 || http.HTTPHijackReadInterrupted || http.HTTPHijackCompleted || len(http.H2CUpgrade) != 0 || len(http.Connect) != 0 || !r.emptyTLSApplicationDomain() {
+	if contracts.DecodeJSON(r.HTTPRetirement, &http) != nil || !http.IOFenced || !http.CloseAttempted || !http.CloseCompleted || !http.CancellationRetired || !http.HandlersRetired || !http.ProtocolReadEOF || !http.ProtocolReadEOFBeforeLocalClose || http.HTTP1ReadInterruptCount != 0 || http.HTTPHijackReadInterrupted || http.HTTPHijackCompleted || len(http.H2CUpgrade) != 0 || len(http.Connect) != 0 {
 		return false
 	}
 	p := r.RetiredInput
+	if p == nil || !r.RetiredInputWireErrorsOwned || !verifyRetiredProtocolInput(p, r.TunnelID) || !reflect.DeepEqual(http.RetiredInput, p) || p.DomainID != r.TunnelID || p.Connect != nil || p.Wire != (inputCheckpointPrefix{Bytes: r.Wire.ReadBytes, SHA256: r.Wire.ReadSHA256}) || p.ReadEnd != "eof" || p.OwnedReadInterrupt || p.Read.Error != io.EOF.Error() || len(p.Publications) != 0 || p.TLS == nil || p.TLS.OwnedReadInterrupt || !p.TLS.PriorReadErrorsAbsent || p.TLS.HTTP1Interrupts != nil {
+		return false
+	}
+	if http.ProtocolReadBytes > 0 {
+		if p.HTTP2 == nil || p.HTTP2.PrefaceUnstarted ||
+			!requiredJSONFields(r.HTTPRetirement, "applicationDrainBytes") ||
+			http.ApplicationDrainBytes != 0 || !http.ApplicationDrainAttempted || !http.ApplicationDrainEOF ||
+			!http.RawDrainAttempted || !http.RawDrainEOF || http.DrainError != "" {
+			return false
+		}
+		// The framing owner's final snapshot and its joined reader must
+		// describe the same complete control-only plaintext prefix.
+		prefix := r.requestScope().verifiedHTTP2RequestPrefix(true, true, "")
+		return prefix != nil && p.Client == (inputCheckpointPrefix{Bytes: prefix.ClientBytes, SHA256: prefix.ClientSHA256}) &&
+			p.HTTP2.Frames.IncomingFrames == prefix.IncomingFrames
+	}
 	empty := inputCheckpointPrefix{Bytes: 0, SHA256: digest.Hash(nil)}
-	if p == nil || !r.RetiredInputWireErrorsOwned || !verifyRetiredProtocolInput(p, r.TunnelID) || !reflect.DeepEqual(http.RetiredInput, p) || p.DomainID != r.TunnelID || p.Connect != nil || p.Wire != (inputCheckpointPrefix{Bytes: r.Wire.ReadBytes, SHA256: r.Wire.ReadSHA256}) || p.Client != empty || p.ReadEnd != "eof" || p.OwnedReadInterrupt || p.Read.Error != io.EOF.Error() || len(p.Publications) != 0 || p.TLS == nil || p.TLS.OwnedReadInterrupt || !p.TLS.PriorReadErrorsAbsent || p.TLS.HTTP1Interrupts != nil {
+	if p.Client != empty || !r.emptyTLSApplicationDomain() {
 		return false
 	}
 	// verifyRetiredProtocolInput joins the original parser/application/wire

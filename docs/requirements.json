@@ -19278,7 +19278,9 @@
               "androidCMP147RenderControlMock": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-host-gles-control/search-mock-delivery-readback.json",
               "androidCMP147RenderControlClosure": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-host-gles-control/final-readback.json",
               "androidCMP147AudioControlBasis": "两份宿主崩溃栈均显示虚拟声卡启动在 CoreAudio 等待，QEMU 主循环等待 iothread 锁。同一 AVD 保持硬件渲染，仅关闭模拟器音频后，运行结束仍在线。147 此次通过 19/89 项，实际匹配一条搜索请求，但录制窗口因传输缺口未完整。DD 已恢复，六项所需资源及原会话和路由已关闭。此结果没有通过 147，也没有验证音频。",
-              "androidCMP147AudioControl": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-no-audio/acceptance-readback.json"
+              "androidCMP147AudioControl": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-no-audio/acceptance-readback.json",
+              "androidCMP147ControlFramesBasis": "原录制在 SearchAll 过滤条件下报 native_canceled_domain。两条连接的原生自然退役已在录制封存前导入，设备与 Mac 的 721 字节原始前缀逐字节一致。两条均只含 96 字节 HTTP/2 应用前缀、4 帧、0 个请求流，最终与已退出读者的前缀一致。修复复用现有 HTTP/2 控制帧校验，仍要求精确线流匹配、自然 EOF 和无解析尾部。原报告保留未决，修复待定向实跑。",
+              "androidCMP147ControlFrames": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-control-frames/original-source-join.json"
             },
             "androidSameCarrierGenerationContinuation": {
               "buildId": "946eefb53c154519ad9611c466935c74",
