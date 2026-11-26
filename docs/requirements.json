@@ -19270,7 +19270,7 @@
               "cmp147Basis": "iOS 147 跑完 44/85 项断言，其余未运行，DD 恢复并关闭 7 项所需资源及会话。Android 147 独立复跑时模拟器进程退出，89 项均未运行。重新启动原模拟器后，从原已封存 Run 收尾，再关闭原会话，读回会话 ended、路由 closed。两份 147 原报告都保留未决。",
               "iosCMP147Report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-native-and-cmp147-final-delta/cmp-sealed-report.json",
               "iosCMP147ReleaseBoundary": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-native-and-cmp147-final-delta/cmp147-failed-stop-native-release-order.json",
-              "iosCMP147ReleaseBasis": "以实际失败的停止事件定位录制和检查点。该 HTTP/2 连接封口在 10422 字节，7 条已发表请求均不匹配 SearchAll 路径。原生下一代际在封口后观察到新增 108 字节，释放后才发送，宿主终态 10530 字节且含 86 字节未解析应用数据，缺完整输入退役凭证。9195 字节属于同一连接更早且已完成的录制，不是本次失败边界。",
+              "iosCMP147ReleaseBasis": "以实际失败的停止事件定位录制和检查点。该 HTTP/2 连接封口在 10422 字节，7 条已发表请求均不匹配 SearchAll 路径。原生下一代际在封口后观察到新增 108 字节，释放后才发送，宿主终态 10530 字节且含 86 字节未解析应用数据，缺完整输入退役凭证。9195 字节属于同一连接更早且已完成的录制。修复要求停止时原 TLS 和 HTTP/2 已确认相同输入、线流在释放前仍等于封口、原生连续日志证明原挂起读取只在下一代际取到新增字节且释放前无发送。封存回读重新核对该证据。原未决保留，修复待定向实跑。",
               "androidCMP147HostCrash": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-after-carrier-rebind/android-host-crash-readback.json",
               "androidCMP147Closure": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-after-carrier-rebind/post-restart-final-readback.json",
               "androidCMP147RenderControlBasis": "同一 AVD 改为软件渲染后 B 站在前台，原生画面读取失败，Run 未派发。随后硬件渲染关闭 Vulkan 的对照实际通过 47/89 项断言、交付 4 条 HTTP/2 SearchAll Mock，但模拟器再次由自身卡死检测器触发退出。原报告保留未决，重启原模拟器后正式关闭原会话并读回路由关闭。尚未证明卡死源自渲染后端。",

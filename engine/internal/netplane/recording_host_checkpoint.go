@@ -950,14 +950,15 @@ func recordingHostReceiptHash(receipt store.NetworkRecordingBoundaryReceipt) (st
 }
 
 type recordingHostBoundaryRelease struct {
-	RetiredInputs    []store.NetworkTransportEvidenceRecord `json:"retiredInputs,omitempty"`
-	HTTP1Reads       []recordingHTTP1ReadContinuation       `json:"http1ReadContinuations,omitempty"`
-	Contract         string                                 `json:"contract"`
-	Phase            string                                 `json:"phase"`
-	PrefixEvidenceID string                                 `json:"prefixEvidenceId"`
-	Boundary         store.NetworkRecordingBoundaryReceipt  `json:"boundary"`
-	BoundarySHA256   string                                 `json:"boundarySha256"`
-	Released         hostCaptureCheckpointReceipt           `json:"released"`
+	RetiredInputs     []store.NetworkTransportEvidenceRecord `json:"retiredInputs,omitempty"`
+	DrainingStopReads map[string]hostCaptureTCPEventRef      `json:"drainingStopReads,omitempty"`
+	HTTP1Reads        []recordingHTTP1ReadContinuation       `json:"http1ReadContinuations,omitempty"`
+	Contract          string                                 `json:"contract"`
+	Phase             string                                 `json:"phase"`
+	PrefixEvidenceID  string                                 `json:"prefixEvidenceId"`
+	Boundary          store.NetworkRecordingBoundaryReceipt  `json:"boundary"`
+	BoundarySHA256    string                                 `json:"boundarySha256"`
+	Released          hostCaptureCheckpointReceipt           `json:"released"`
 }
 
 // Native hold, TLS/parser acknowledgments and the original publication tickets
@@ -1165,6 +1166,21 @@ func (n *Netplane) checkpointHostAttemptRecordingOnce(ctx context.Context, works
 		return result, true, err
 	}
 	timing.setPhase("native_release")
+	heldDrainingStops := map[string]bool{}
+	if phase == "stop" {
+		for id, input := range drainingInputs {
+			domain := prefix.Domains[input.domainIndex]
+			if !recordingDrainingStopCut(domain) {
+				continue
+			}
+			root := input.physicalOwner()
+			root.mu.Lock()
+			wire := root.recordingWireObservationLocked().wire
+			root.mu.Unlock()
+			heldDrainingStops[id] = wire.ReadBytes == domain.Cut.HostWire.Bytes &&
+				wire.ReadSHA256 == domain.Cut.HostWire.SHA256 && wire.ReadError == "" && len(input.wireReadErrors) == 0
+		}
+	}
 	_, releaseDisposition, releaseErr := n.releaseHostCaptureCheckpoint(ctx, s, checkpointID, iossimcapture.CheckpointExpected{
 		CutEpoch: cut.CutEpoch, RosterSHA256: cut.RosterSHA256, ProducerReceiptSHA256: cut.ProducerReceiptSHA256}, commitHash)
 	releaseDispatched = releaseDisposition == hostCaptureCheckpointDispatchedOrUnknown
@@ -1187,11 +1203,23 @@ func (n *Netplane) checkpointHostAttemptRecordingOnce(ctx context.Context, works
 	// Reading the release can fill the journal cache again. The typed receipt
 	// already owns the verified references needed for publication.
 	pages.releasePages()
+	drainingStopReads := map[string]hostCaptureTCPEventRef{}
 	if len(drainingInputs) != 0 {
 		timing.setPhase("released_input_retirement")
 		for _, id := range slices.Sorted(maps.Keys(drainingInputs)) {
 			input := drainingInputs[id]
 			domain := prefix.Domains[input.domainIndex]
+			if heldDrainingStops[id] {
+				read, readErr := n.releasedRecordingDrainingStopRead(releaseCtx, cut, released, domain)
+				if readErr != nil {
+					return result, true, readErr
+				}
+				if read.EventID != "" {
+					drainingStopReads[id] = read
+					delete(readContinuations, id)
+					continue
+				}
+			}
 			record, joinErr := n.joinRecordingHostInputRetirement(releaseCtx, info, recording, cut, domain, input)
 			if joinErr != nil {
 				return result, true, errors.Join(errors.New("NETWORK_RECORDING_RELEASE_INPUT_RETIREMENT_UNCONFIRMED"), joinErr)
@@ -1201,7 +1229,7 @@ func (n *Netplane) checkpointHostAttemptRecordingOnce(ctx context.Context, works
 		}
 	}
 	timing.setPhase("release_publication")
-	result, handled, err = n.publishRecordingHostRelease(releaseCtx, workspace, bindingID, item.EvidenceID, phase, result, commitHash, released, retiredInputs, readContinuations)
+	result, handled, err = n.publishRecordingHostRelease(releaseCtx, workspace, bindingID, item.EvidenceID, phase, result, commitHash, released, retiredInputs, readContinuations, drainingStopReads)
 	if err == nil {
 		timing.setPhase("complete")
 	}
@@ -1305,12 +1333,12 @@ func (n *Netplane) publishRecordingHostPrefix(ctx context.Context, workspace str
 	return n.Evidence.PutPinned(ctx, workspace, "network_recording_input_prefix", raw)
 }
 
-func (n *Netplane) publishRecordingHostRelease(ctx context.Context, workspace, bindingID, prefixID, phase string, boundary store.NetworkRecordingBoundaryReceipt, hash string, released hostCaptureCheckpointReceipt, retiredInputs map[string]store.NetworkTransportEvidenceRecord, readContinuations map[string]recordingHTTP1ReadContinuation) (store.NetworkRecordingBoundaryReceipt, bool, error) {
+func (n *Netplane) publishRecordingHostRelease(ctx context.Context, workspace, bindingID, prefixID, phase string, boundary store.NetworkRecordingBoundaryReceipt, hash string, released hostCaptureCheckpointReceipt, retiredInputs map[string]store.NetworkTransportEvidenceRecord, readContinuations map[string]recordingHTTP1ReadContinuation, drainingStopReads map[string]hostCaptureTCPEventRef) (store.NetworkRecordingBoundaryReceipt, bool, error) {
 	var retired []store.NetworkTransportEvidenceRecord
 	for _, id := range slices.Sorted(maps.Keys(retiredInputs)) {
 		retired = append(retired, retiredInputs[id])
 	}
-	proof := recordingHostBoundaryRelease{RetiredInputs: retired, Contract: recordingHostPrefixContract, Phase: phase, PrefixEvidenceID: prefixID, Boundary: boundary, BoundarySHA256: hash, Released: released}
+	proof := recordingHostBoundaryRelease{RetiredInputs: retired, DrainingStopReads: drainingStopReads, Contract: recordingHostPrefixContract, Phase: phase, PrefixEvidenceID: prefixID, Boundary: boundary, BoundarySHA256: hash, Released: released}
 	for _, id := range slices.Sorted(maps.Keys(readContinuations)) {
 		proof.HTTP1Reads = append(proof.HTTP1Reads, readContinuations[id])
 	}
@@ -1350,6 +1378,9 @@ func (n *Netplane) publishRecordingHostRelease(ctx context.Context, workspace, b
 		func(items []contracts.EvidenceItem) ([]store.Doc, []store.EventData, error) {
 			current.EvidenceRefs = append(current.EvidenceRefs, items[0].EvidenceID)
 			current.EvidenceRefs = append(current.EvidenceRefs, released.EvidenceRefs...)
+			for _, read := range drainingStopReads {
+				current.EvidenceRefs = append(current.EvidenceRefs, read.EvidenceID)
+			}
 			for _, record := range retired {
 				current.EvidenceRefs = append(current.EvidenceRefs, record.EvidenceRefs...)
 			}
