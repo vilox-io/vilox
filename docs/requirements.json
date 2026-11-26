@@ -19187,6 +19187,14 @@
               "currentMCP": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/checkpoint-tail-before-hold/fresh-current-mcp-readback.json",
               "complete": false
             },
+            "androidNativeFeedAfterDDTransition": {
+              "buildId": "4b9921d6c5c24f89a48d4d27f8074739",
+              "runId": "run_7772f53a2a08524710efa32e4f9d556b",
+              "basis": "Android 模拟器确认 DD 关闭后，正式结束仍显示 CMP 编辑页的旧 App 进程，由用例启动并验证原生编辑器。天马复用已观察的返回控件，仍要求唯一可点击节点和推荐首页。天马 1/1、老搜索 3/3，断言 15/15；4 条独立流均验证目标路径、Mock 规则和实际响应交付，24 项资源关闭，会话结束，DD 恢复。",
+              "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-native-feed-after-dd-cold-transition/native-feed-sealed-report.json",
+              "exactMockReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-native-feed-after-dd-cold-transition/native-feed-exact-mock-readback.json",
+              "sessionStop": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-native-feed-after-dd-cold-transition/native-feed-session-stop.json"
+            },
             "harmonySDKBeforeCaptureControl": {
               "buildId": "c75735af74a342dfa32043bd98ae1879",
               "basis": "With a settled Bilibili foreground and no active capture session, SDK discovery closed without a response. After a settled App termination and launch, waiting for a complete foreground tree admitted a new SDK discovery under the same device and app. The SDK and manual hold closed. The control separates the observed startup issue from capture routing and does not claim business pass.",
