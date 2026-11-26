@@ -1,5 +1,5 @@
 {
-  "planSha256": "6e2428514e8d28ad76109acd59cb0b3e722442f93cf57a4c862ab2ec197c253d",
+  "planSha256": "3d114affc84a7c7df932412802282a55658d17a6ca3c095c33fcf2a4e3ce933d",
   "deliveryRevision": "2026-11-01-consolidated-v3",
   "areas": {
     "M0": {
@@ -19231,6 +19231,15 @@
               "originalNativeAndHostReceipt": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-http2-terminal-continuation/terminal-start-readback.json",
               "installation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/http2-terminal-continuation-candidate/installed-and-staging-cleaned.json",
               "complete": false
+            },
+            "iosCMP96PreWindowIngress": {
+              "buildId": "0d717c9ea18f4493a31a1cff59f3e532",
+              "runId": "run_6f65102513e8ae94a8d50e63dcf28d71",
+              "basis": "原失败连接的 13 条请求首次发表、原生退出和 Mac 接收端退役都早于录制。新录制使用相同原生来源、已退出接收端及发表边界核对录制前流量，原传输缺口保留。定向运行三段录制的起止均实际消费这项证明，37 项断言通过，三条 HTTP/2 SearchAll Mock 交付，五项资源关闭，网络会话结束且 DD 恢复。",
+              "originalWindowOrder": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-http2-terminal-continuation/terminal-prewindow-order.json",
+              "recordingBoundaries": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-pre-window-ingress-current/recording-prewindow-proof-readback.json",
+              "mockDelivery": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-pre-window-ingress-current/cmp96-exact-mock-readback.json",
+              "installation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/pre-window-ingress-candidate/installed-and-staging-cleaned.json"
             },
             "harmonySDKBeforeCaptureControl": {
               "buildId": "c75735af74a342dfa32043bd98ae1879",

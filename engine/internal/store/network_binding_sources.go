@@ -218,6 +218,16 @@ func (s *Store) NetworkBindingSources(ctx context.Context, workspace, binding st
 func (s *Store) NetworkSourceBindings(ctx context.Context, workspace, source string) ([]NetworkBindingSource, error) {
 	return s.networkBindingSources(ctx, workspace, "sourceId", source, "docs_network_binding_source_source")
 }
+
+// The ingress owner publishes this event in the transaction that retires its
+// binding associations, after the physical source and protocol work join.
+func (s *Store) NetworkIngressRetiredSequence(ctx context.Context, workspace, source string) (int64, error) {
+	var sequence int64
+	err := s.reader(ctx).QueryRowContext(ctx, `SELECT COALESCE(MIN(seq),0) FROM events
+ WHERE workspace=? AND kind='network.ingress_retired' AND subject=?`, workspace, source).Scan(&sequence)
+	return sequence, err
+}
+
 func (s *Store) NetworkCaptureBindings(ctx context.Context, workspace, capture string) ([]NetworkBindingSource, error) {
 	return s.networkBindingSources(ctx, workspace, "captureId", capture, "docs_network_binding_source_capture")
 }
