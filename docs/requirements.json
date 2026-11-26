@@ -19294,7 +19294,10 @@
               "iosMixedRun": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/same-carrier-run-rebind-ios-lab-control/acceptance-readback.json",
               "missingFixture": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/same-carrier-run-rebind-candidate/missing-tls-admission.json",
               "mcpCLIDeviceParityBasis": "由当前构建启动的 MCP 和正式 CLI 对三台模拟器返回完全相同的设备事实。Codex 已加载的旧插件仍指向上一版运行时，调用返回 IOS_SIMULATOR_CAPTURE_PAYLOAD_INVALID。当前 MCP 入口可用，Codex 旧连接和 Studio、Agent 的状态一致性仍待验收。",
-              "mcpCLIDeviceParity": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/same-carrier-run-rebind-candidate/mcp-cli-device-parity.json"
+              "mcpCLIDeviceParity": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/same-carrier-run-rebind-candidate/mcp-cli-device-parity.json",
+              "mcpPluginDeliveryBasis": "构建 be7346aa50b747828175fd8bec3404a2 已安装。正式 Engine、插件源和 Codex 缓存使用相同构建，从缓存新启动的 MCP 对三台模拟器返回与 Engine 完全一致的设备事实。本会话已经加载的 MCP 仍返回 IOS_SIMULATOR_CAPTURE_PAYLOAD_INVALID。临时打包副本已删除。vivo 原 Run 读回 waiting_for_devices，分配修订 43，20 项已完成、44 项未开始。",
+              "mcpPluginDelivery": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/matching-mcp-plugin-delivery/installed.json",
+              "preservedVivoRun": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/matching-mcp-plugin-delivery/vivo-original-run-after-install.json"
             },
             "harmonySDKBeforeCaptureControl": {
               "buildId": "c75735af74a342dfa32043bd98ae1879",
