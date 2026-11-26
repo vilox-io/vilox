@@ -19210,6 +19210,14 @@
               "harmonyBasis": "计划通过硬件、准备和签名产物检查。现有替换逻辑仅认可被卸载的执行器相关资源，不结算原安装事务；旧主包安装与材料仍未释放。",
               "complete": false
             },
+            "syntheticGRPCArchiveVerification": {
+              "buildId": "208655d936ad4b46b060eaa0e5c004d2",
+              "basis": "压缩 Mock 没有上游响应。归档仅在两份正文的哈希和长度一致时采用实际交付编码，保留正文完整性、gRPC 帧和状态验证。Android CMP 96 的 31 项断言全通过，三段各一条真实 SearchAll Mock 并完整归档，其中两段为 gzip。iOS CMP 108 的 13 项断言全通过，录制归档和 Mock 匹配，未把这次通过归因于 Android 的修复。两台资源均关闭且 DD 恢复。",
+              "originalMirroredBody": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/synthetic-grpc-archive-candidate/original-mirrored-grpc-readback.json",
+              "androidCMP96": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp96-synthetic-grpc-archive-fix/cmp-verified-readback.json",
+              "iosCMP108": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp108-synthetic-grpc-current/cmp-verified-readback.json",
+              "runtimeBuild": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/synthetic-grpc-archive-candidate/staging-cleanup.json"
+            },
             "harmonySDKBeforeCaptureControl": {
               "buildId": "c75735af74a342dfa32043bd98ae1879",
               "basis": "With a settled Bilibili foreground and no active capture session, SDK discovery closed without a response. After a settled App termination and launch, waiting for a complete foreground tree admitted a new SDK discovery under the same device and app. The SDK and manual hold closed. The control separates the observed startup issue from capture routing and does not claim business pass.",
