@@ -1,5 +1,5 @@
 {
-  "planSha256": "629c4450f7a7885cc36bcafcb530384a5c462a64f8095de3598f2fdf23f7398f",
+  "planSha256": "2747704f386c5127c33cce3c2d1faa2caa963947f98ca070f84ec1ddbde69786",
   "deliveryRevision": "2026-11-01-consolidated-v3",
   "areas": {
     "M0": {
@@ -18861,6 +18861,68 @@
           "homeReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-native89-visible-back-background-wal/native-feed-setup-home-observed.json",
           "sdkFailure": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-native89-visible-back-background-wal/native-feed-setup-sdk.error.json",
           "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-native89-visible-back-background-wal/native-feed-session-stop.json"
+        },
+        "simulatorCloseoutFollowup": {
+          "complete": false,
+          "firstInstalledBuildId": "22459d311988437d824a10a82b516284",
+          "androidSimulator89": {
+            "runCreated": false,
+            "basis": "Android recorded a startup ANR in ART DEX verification without a capture session. Pre-verifying the existing APK let its activity come to the foreground. The exact launcher returned Status: timeout and Complete before releasing its local source. The App result remains unknown. The verified one-shot launcher target context is not a platform transaction; the existing release operation can retire its source without repeating launch.",
+            "anrStack": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-encrypted-authority/android-startup-anr-main.txt",
+            "launchReceipt": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-native89-art-verified/native-feed-setup-launch.json",
+            "originalRecoveryPlan": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-encrypted-authority/android-art-launch-original-recovery.json",
+            "originalLaunchReleased": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-encrypted-authority/simulator-closeout-candidate/android-launch-release.json",
+            "currentANRDialog": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-encrypted-authority/android-observed-window.json"
+          },
+          "harmonySimulator89": {
+            "runId": "run_79f4a3611887c42d6c85315253cb69b5",
+            "verdict": "undetermined",
+            "checksPassed": 1,
+            "checksNotRun": 3,
+            "basis": "Bilibili App SDK recovered after closing system WLAN settings and starting the App. The native search route and submitted input were observed. The result card wait timed out. The exact binding captured 21 flows, with no SearchAll. It ended cleanly and restored DD and the App proxy.",
+            "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-native89-after-sdk-ready/native-feed-sealed-report.json",
+            "flowSummary": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-encrypted-authority/harmony-native89-flow-summary.json",
+            "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-native89-after-sdk-ready/native-feed-session-stop.json",
+            "appProxyRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-native89-after-sdk-ready/native-feed-restore-proxy-after.json",
+            "ddRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-native89-after-sdk-ready/native-feed-restore-dd-after.json",
+            "coldRestartReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-encrypted-authority/harmony-post-start-exact-restore.json",
+            "coldRestartFinding": "The App-local proxy was inactive after a cold start. The original DD value and closed network session were verified. No test dispatched in that diagnostic."
+          },
+          "physicalDevicesDeferred": "The user requested completion of the three simulators before operating any physical device.",
+          "iosSimulatorVerification": {
+            "runId": "run_93bd1e64935236335535c0433ae1e0de",
+            "passed": 1,
+            "undetermined": 1,
+            "checksPassed": [
+              3,
+              37
+            ],
+            "basis": "Removing TLS SNI as a recording-scope exclusion cleared the original stop error. One CMP 96 case passed. The other held an acknowledged HTTP/2 input prefix and waited for the same source to retire while native ingress was still paused. The original host receipt matches the wire, decoded prefix, read tickets and publications. The revised sequence verifies this exact retirement after native release and before publishing a complete recording.",
+            "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-encrypted-authority/cmp-sealed-report.json",
+            "sourceProof": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-encrypted-authority/ios-cmp96-joined-h2-proof.json",
+            "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-encrypted-authority/cmp-session-stop.json",
+            "ddRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-encrypted-authority/cmp-restore-dd-after.json",
+            "finalTargeted": {
+              "buildId": "3071dc599b9f489fbf1a29bc74697eb3",
+              "runId": "run_2570b8d52f67668842dc94aaa16b0f7c",
+              "verdict": "pass",
+              "checksPassed": 37,
+              "inputsSettled": 11,
+              "requiredClosuresClosed": 8,
+              "searchAllMocks": 3,
+              "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-after-native-release/cmp-sealed-report.json",
+              "http2MockReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-after-native-release/cmp-http2-mock-readback.json",
+              "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-after-native-release/cmp-session-stop.json",
+              "ddRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp96-after-native-release/cmp-restore-dd-after.json",
+              "boundary": "The failed case passed on the new build. All six recording cuts released. This run did not contain a deferred host retirement; the previous failing transport proof remains the basis for the ordering change."
+            }
+          },
+          "installedFinalProduct": {
+            "buildId": "3071dc599b9f489fbf1a29bc74697eb3",
+            "runtimeId": "runtime_aa2216ffdcc2ab577aec3002041ffe6e",
+            "studioCliMcpReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-encrypted-authority/simulator-closeout-candidate/fresh-mcp-studio-cli-readback.json",
+            "temporaryStagingCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-encrypted-authority/simulator-closeout-candidate/staging-cleanup.json"
+          }
         }
       }
     }
