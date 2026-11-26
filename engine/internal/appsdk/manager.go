@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
@@ -15,6 +16,13 @@ import (
 	"dev.vilox/engine/internal/extensions"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
+)
+
+var errAppSDKScopeChanged = errors.New("APP_SDK_SCOPE_CHANGED")
+
+const (
+	appSDKReadinessWindow = 20 * time.Second
+	appSDKReadinessPoll   = 250 * time.Millisecond
 )
 
 type entry struct {
@@ -64,6 +72,39 @@ func lock(ctx context.Context, e *entry) error {
 	}
 }
 func unlock(e *entry) { <-e.gate }
+
+func retryableAppSDKReadiness(errorCode string) bool {
+	return errorCode == "APP_SDK_ROUTE_CONNECT_FAILED" ||
+		errorCode == "APP_SDK_RESPONSE_UNCONFIRMED"
+}
+
+func (m *Manager) openAppSDKSession(ctx context.Context, b *extensions.Bridge, address, expectedSDKDeviceID string) (extensions.BridgeResponse, error) {
+	readiness, cancel := context.WithTimeout(ctx, appSDKReadinessWindow)
+	defer cancel()
+	for {
+		connected, err := b.Call(readiness, extensions.BridgeRequest{
+			RequestID:           store.ID("sdkconnect"),
+			Operation:           "connect",
+			Mode:                "dial",
+			Address:             address,
+			ExpectedSDKDeviceID: expectedSDKDeviceID,
+		}, nil)
+		if err != nil {
+			return connected, err
+		}
+		if connected.Error == nil || !retryableAppSDKReadiness(connected.Error.Code) {
+			return connected, nil
+		}
+		timer := time.NewTimer(appSDKReadinessPoll)
+		select {
+		case <-timer.C:
+		case <-readiness.Done():
+			timer.Stop()
+			return connected, nil
+		}
+	}
+}
+
 func (m *Manager) save(ctx context.Context, e *entry, closed bool) error {
 	s := e.session
 	scope, owner := "attempt", s.AttemptID
@@ -111,17 +152,40 @@ func (m *Manager) Connect(ctx context.Context, workspace, hold, attempt string, 
 		if err = lock(ctx, e); err != nil {
 			return Session{}, err
 		}
-		defer unlock(e)
 		if e.connectErr != nil {
+			unlock(e)
 			return e.session, e.connectErr
 		}
 		if q.ExpectedSDKDeviceID != "" && q.ExpectedSDKDeviceID != e.session.SDKDeviceID {
+			unlock(e)
 			return e.session, errors.New("APP_SDK_REGISTRATION_IDENTITY_MISMATCH")
 		}
-		if err = m.verify(ctx, e); err != nil {
+		if err = m.verify(ctx, e); err == nil {
+			unlock(e)
+			return e.session, nil
+		}
+		if !errors.Is(err, errAppSDKScopeChanged) {
+			unlock(e)
 			return e.session, err
 		}
-		return e.session, nil
+		oldNativeSession := e.session.NativeSessionID
+		closeErr := m.closeEntry(ctx, e)
+		unlock(e)
+		if closeErr != nil {
+			return e.session, closeErr
+		}
+		m.mu.Lock()
+		if m.sessions[k] == e {
+			delete(m.sessions, k)
+		}
+		if m.byID[e.session.SessionID] == e {
+			delete(m.byID, e.session.SessionID)
+		}
+		m.mu.Unlock()
+		if _, err = m.authority.RecoverAppSDKSessionSuccessor(ctx, workspace, d.DeviceID, attempt, oldNativeSession); err != nil {
+			return e.session, err
+		}
+		return m.Connect(ctx, workspace, hold, attempt, q)
 	}
 	defer unlock(e)
 	if err = m.save(ctx, e, false); err == nil {
@@ -181,7 +245,7 @@ func (m *Manager) connect(ctx context.Context, e *entry) error {
 	if r.ManifestSHA256 != s.ManifestHash {
 		return errors.New("APP_SDK_MANIFEST_MISMATCH")
 	}
-	connected, err := b.Call(ctx, extensions.BridgeRequest{RequestID: store.ID("sdkconnect"), Operation: "connect", Mode: "dial", Address: r.HostAddress, ExpectedSDKDeviceID: s.ExpectedSDKDeviceID}, nil)
+	connected, err := m.openAppSDKSession(ctx, b, r.HostAddress, s.ExpectedSDKDeviceID)
 	if err != nil {
 		return err
 	}
@@ -234,7 +298,7 @@ func (m *Manager) verify(ctx context.Context, e *entry) error {
 		return err
 	}
 	if d.DeviceID != s.DeviceID || d.SessionID != s.NativeSessionID || d.Epoch != s.Epoch {
-		return errors.New("APP_SDK_SCOPE_CHANGED")
+		return errAppSDKScopeChanged
 	}
 	_, err = m.streams.Verify(ctx, s.WorkspaceID, s.StreamID)
 	return err

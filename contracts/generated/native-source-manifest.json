@@ -378,7 +378,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "494e8bf2180cf3b5bdda670f6059536122546c148c4069f2c10654d7e33501f2",
+    "sourceHash": "d90dd175af0ab32ed252fd14d5277b636022601354087205bf794283d53b3900",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -450,7 +450,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/DirectUiTest.ets",
-        "sha256": "a07ca7a58e67bcf769eda756cabc7c64f901912759020bdc295dc6edc39fb681"
+        "sha256": "cda96d3a237026135962203c9584ca9c237ebabe0026f4ff5335be8c69862d22"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/EditorLayout.ets",
@@ -474,7 +474,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeExecutor.ets",
-        "sha256": "c5c21e1ab1fb4d8feb21e9c0f020c2e06ce8e63283dcd0aaf8bc858518f6144a"
+        "sha256": "4f0cb472216a60783bb07db431f102946303526e3d83b874d4c1669e03b8814e"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeLayout.ets",
@@ -502,7 +502,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeUiTest.ets",
-        "sha256": "c47b4318a58164917ee94248dd46d9c3ecf1c8f4a30c55d53921aa7d071442b1"
+        "sha256": "a4ff9938c9215c28496baef1292cdec36b479d2186ae0254bf9a26327251a5a8"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/RuntimeBoot.ets",
@@ -518,7 +518,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/UiTestBackend.ets",
-        "sha256": "5c7395bdd6be1e681dc8b5d2c25b2ea1f1177c02ea57b2d54dd3834462336cfa"
+        "sha256": "cf911eacda36100779d72837405e648063146a7d491d920ff67bd38a638fd759"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/VisualGuard.ets",
@@ -614,7 +614,7 @@
       },
       {
         "path": "device/harmony/uitest/uitest_bridge.cpp",
-        "sha256": "a7c7dfd91d31800e29021433c3e44c9388a4383553665f748284da84b678f28f"
+        "sha256": "b191c38560c64a95ea1900c4d1c97ec331013731ab254142eb9cd25b7946a090"
       },
       {
         "path": "scripts/build-harmony.py",

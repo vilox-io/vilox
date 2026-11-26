@@ -465,13 +465,16 @@ def read_run(value, engine, intent):
         raise ValueError('Engine did not return the exact owned run')
     revision = value.get('assignmentRevision')
     sessions = value.get('networkSessions')
+    if sessions is None:
+        sessions = {}
+        value['networkSessions'] = sessions
     if (type(revision) is not int or revision < 0 or not isinstance(sessions, dict)
             or any(device not in intent['deviceIds'] or not isinstance(ref, str) or not ref
                    for device, ref in sessions.items())):
         raise ValueError('Engine returned an invalid run assignment')
     previous = intent.get('run')
     if previous is None:
-        if revision != 0 or sessions != intent['networkSessions']:
+        if revision != 0 or sessions != (intent['networkSessions'] or {}):
             raise ValueError('Engine did not return the original run assignment')
     else:
         # Only the accepted Run can publish a new binding through run.assign.

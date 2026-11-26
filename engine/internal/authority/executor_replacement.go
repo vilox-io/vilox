@@ -443,7 +443,11 @@ func (a *Authority) ExecuteExecutorReplacement(ctx context.Context, workspace, p
 				return a.replacementFailure(ctx, r, "EXECUTOR_REPLACEMENT_RESOURCES_UNCONFIRMED", false)
 			}
 		}
-		owned := replacementContext(bound, id)
+		owned := providers.WithExecutorResourceRetirement(
+			replacementContext(bound, id),
+			r.Public.ReplacementID,
+			r.Public.ProofRef,
+		)
 		if _, err = a.closePreparation(owned, workspace, r.Public.PreparationID, preparationClosure{retainBinding: true}, map[string]bool{}, nil); err != nil {
 			return a.replacementFailure(ctx, r, "EXECUTOR_REPLACEMENT_RESOURCES_UNCONFIRMED", false)
 		}
