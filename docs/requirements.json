@@ -18595,7 +18595,57 @@
       "vivoPreparationClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-recording-lifecycle-preflight/vivo-prepare-close.result.json",
       "managedMCP": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-recording-lifecycle-preflight/installed-cli-mcp-readback.json",
       "stagingCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-recording-lifecycle-preflight/staging-cleanup.json",
-      "androidAppSurface": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-sim-exact-native89-dd-restore-after-engine-update/app-surface-after-closed-sdk.json"
+      "androidAppSurface": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-sim-exact-native89-dd-restore-after-engine-update/app-surface-after-closed-sdk.json",
+      "ios147LayoutOracleRerun": {
+        "runId": "run_28fa7ec1d8243c3ca3c0067a44a329ff",
+        "verdict": "undetermined",
+        "checksPassed": 70,
+        "checksNotRun": 15,
+        "resourcesClosed": 7,
+        "sessionEnded": true,
+        "ddRestored": true,
+        "sealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-layout-oracle/cmp-sealed-report.json",
+        "releaseReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/original-run-and-studio-operator-readback.json",
+        "finding": "The final stop processed 3199 domains and dispatched native release. Its separate five-second release read expired while repeating the original journal history traversal. The previous error mapping attributed this to the held checkpoint deadline.",
+        "repair": "Reuse the already verified immutable prefix of the same sealed cut during release readback. Continue reading and checking the actual release, source effects, and commit receipt."
+      }
+    },
+    "nov25RecordingReleaseHistoryReuse": {
+      "installedBuildId": "55fea7fec3e046ca932804d307ee5806",
+      "macCaptureExtension": "5000.0.41",
+      "state": "current_acceptance_incomplete",
+      "extensionActivation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/active-extension.json",
+      "ios147": {
+        "runId": "run_ad558b347bd1c2788024a8d660085c96",
+        "checksPassed": 57,
+        "checksNotRun": 28,
+        "recordingBoundariesCompleted": 9,
+        "reason": "HOST_RECORDING_NATIVE_ORIGINAL_TERMINAL_REQUIRED",
+        "basis": "The selected native connection sent its 484-byte initial prefix but closed with INGRESS_HANDSHAKE_INVALID before logging ingress_connected. The retained native journal proves joined callbacks; no matching host transport event was found. Do not infer a completed request domain from the native send.",
+        "sealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-release-history-reuse/cmp-sealed-report.json",
+        "terminalReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/ios147-native-terminal-readback.json",
+        "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-release-history-reuse/cmp-session-stop.json",
+        "ddRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-sim-cmp147-release-history-reuse/cmp-restore-dd-after.json"
+      },
+      "harmonyPhysicalNative89And58": {
+        "runId": "run_8cb2b52b9a60bbe1e8ad470b90329f1b",
+        "casesPassed": 0,
+        "casesUndetermined": 2,
+        "reason": "OBSERVATION_WAIT_TIMEOUT",
+        "basis": "Both attempts closed all eight required resources and the network session ended. The settled trees show the intended keyword in both native editors before submit and on both result surfaces after submit. The expected card did not appear, and neither binding published a decoded request despite completed TLS elsewhere. The native-search setting was already active with no override, so no DD write was dispatched. The final redundant SDK connection could not be confirmed and the manual hold was closed.",
+        "sealedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-phone-native89-58-release-history/native-feed-sealed-report.json",
+        "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-phone-native89-58-release-history/native-feed-session-stop.json",
+        "editorReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/harmony-native-search-editor-readback.json",
+        "networkEvents": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/harmony-native-search-network-events.json",
+        "tlsReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/harmony-native-search-tls-readback.json"
+      },
+      "vivoInstallClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/vivo-final-preparation-close.result.json",
+      "physicalReadiness": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/device-readiness-after-install.json",
+      "refreshedMCP": {
+        "readback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/refreshed-plugin-mcp-readback.json",
+        "basis": "Studio visibly connected to the installed Engine. The refreshed Codex marketplace entry launches the same installed payload and returned matching iPhone and Harmony device facts. The MCP connection already open in this chat still reported the old payload error."
+      },
+      "stagingCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-release-history-reuse/staging-cleanup.json"
     }
   },
   "updatedAt": "2026-11-21T16:38:05Z"
