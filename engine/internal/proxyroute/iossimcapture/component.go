@@ -627,6 +627,9 @@ func (c Component) validate(ctx context.Context) error {
 		return errors.New("IOS_SIMULATOR_CAPTURE_COMPONENT_BUILD_MISMATCH")
 	}
 	if validateErr = exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "--deep", "--strict", c.App).Run(); validateErr != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return errors.Join(ctxErr, validateErr)
+		}
 		return validateErr
 	}
 	return nil

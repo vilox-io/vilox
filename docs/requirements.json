@@ -1,5 +1,5 @@
 {
-  "planSha256": "2747704f386c5127c33cce3c2d1faa2caa963947f98ca070f84ec1ddbde69786",
+  "planSha256": "6e2428514e8d28ad76109acd59cb0b3e722442f93cf57a4c862ab2ec197c253d",
   "deliveryRevision": "2026-11-01-consolidated-v3",
   "areas": {
     "M0": {
@@ -18966,6 +18966,229 @@
             "runtimeId": "runtime_aa2216ffdcc2ab577aec3002041ffe6e",
             "studioCliMcpReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-encrypted-authority/simulator-closeout-candidate/fresh-mcp-studio-cli-readback.json",
             "temporaryStagingCleanup": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/recording-encrypted-authority/simulator-closeout-candidate/staging-cleanup.json"
+          },
+          "preparedSearchSurfaceAndCheckpointHistory": {
+            "finalAcceptanceComplete": false,
+            "currentBuildId": "7cb01e2007fc45e2ba6d50352972453e",
+            "currentRuntimeId": "runtime_a6766213f8d3589116e45b3380834255",
+            "installationReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/checkpoint-history-prefix-candidate/current-install-readback.json",
+            "freshMCP": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/checkpoint-history-prefix-candidate/fresh-mcp-readback.json",
+            "stagingRemoved": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/checkpoint-history-prefix-candidate/staging-cleanup.json",
+            "androidTargetApplication": {
+              "fawkesBuild": 1445120,
+              "version": "9.22.0",
+              "platform": "android",
+              "kind": "simulator",
+              "artifact": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-release-1445120/artifact-qualified.json",
+              "install": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-release-1445120/install-in-workspace.json",
+              "observationTiming": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-release-1445120/native-observation-timing.json",
+              "abandonedReadOwnerClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-release-1445120/projection-exact-close.json",
+              "originalDDRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-release-1445120/original-dd-lifecycle-final.json",
+              "priorProductBuildId": "3071dc599b9f489fbf1a29bc74697eb3",
+              "nativeSearchPassed": 3,
+              "feedPassed": 1,
+              "native89Mock": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-native89-release1445120/exact-binding-mock-readback.json",
+              "native58And96Mocks": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-feed-native-rest-release1445120/exact-binding-mock-readback.json",
+              "feedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-pegasus-search-surface-exit-release1445120/native-feed-sealed-report.json",
+              "feedMock": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-pegasus-search-surface-exit-release1445120/exact-binding-mock-readback.json",
+              "basis": "In-place signed arm64 Release update reached the Bilibili activity. A later observation timeout was traced to the Android native capture lane; its original manual owner was stopped and released. The four business passes require actual Mock responses. Pegasus starts from an observed result or editor when present and verifies each distinct Back transition before refreshing the feed."
+            },
+            "ios147PriorProduct": {
+              "buildId": "3071dc599b9f489fbf1a29bc74697eb3",
+              "runId": "run_7278badfdd14d45a6b7ffb8f92b8041a",
+              "checksPassed": 57,
+              "checksRequired": 85,
+              "verdict": "undetermined",
+              "basis": "The Bilibili case now parks the floating performance panel from a positively recognized search surface. This run did so without restarting the App. It reached real HTTP/2 SearchAll Mock hits. A later capture stop spent its held budget in the producer receipt and source inventory before publishing a boundary.",
+              "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-prepared-surface/cmp-sealed-report.json",
+              "timing": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-prepared-surface/host-recording-timing.log",
+              "mockAndClosure": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-prepared-surface/exact-binding-mock-readback.json"
+            },
+            "ios147InstalledProduct": {
+              "buildId": "7cb01e2007fc45e2ba6d50352972453e",
+              "runId": "run_2ce14332704e667b45e25c6bfb111c21",
+              "checksPassed": 18,
+              "checksRequired": 85,
+              "verdict": "undetermined",
+              "requiredAttemptClosuresClosed": 7,
+              "basis": "Checkpoint preparation reused up to 149 verified journal pages and reached request-domain processing. The retired source began with CONNECT grpc.biliapi.net:443 and cannot be excluded from the search plan. The native relay observed 2822 bytes and the Engine received the 2783 sent bytes. The app response write failed while the remaining read was held; the relay did not send those 39 bytes before retirement. The original read remains unverified. The capture and session closed, and the original DD setting was restored.",
+              "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-prefix-build/cmp-sealed-report.json",
+              "transportProof": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-prefix-build/retired-input-connected-domain-review.json",
+              "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-prefix-build/cmp-session-stop.json",
+              "ddRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-prefix-build/cmp-restore-dd-after.json"
+            },
+            "iosHeldReadAfterResponseFailure": {
+              "buildId": "143d7ed494a545bcb9e17fe6b2bc7488",
+              "providerVersion": "5000.0.43",
+              "basis": "After releasing a checkpoint gate, the provider passes the original held read to the same ready carrier exactly once when the only retained failure was writing the app response. It closes after the send settles without reading more app input. Original send and host wire checks still determine coverage. The signed provider was installed and activated.",
+              "installed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/capture-held-read-candidate/current-install-readback.json",
+              "stagingRemoved": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/capture-held-read-candidate/staging-cleanup.json",
+              "targetedRunId": "run_e20ae35da43d4ad91d3d528116d93a90",
+              "targetedVerdict": "undetermined",
+              "repairBranchExercised": false,
+              "targetedBasis": "All nine native inputs settled. The preliminary live request query ended during journal collection without a decoded SearchAll in the exact binding. No recording stop was reached. The session, seven required resources and DD restoration were verified. This run does not exercise the deferred read repair.",
+              "targetedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-held-read-provider43/cmp-sealed-report.json",
+              "targetedReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-held-read-provider43/final-readback.json"
+            },
+            "iosColdSearchAdmissionControl": {
+              "buildId": "143d7ed494a545bcb9e17fe6b2bc7488",
+              "runId": "run_bebf2297a3c9254dbdc43c4c0f5c6584",
+              "checksPassed": 3,
+              "checksRequired": 85,
+              "requiredAttemptClosuresClosed": 7,
+              "basis": "The home search button was found and tapped after a cold launch. The editor did not become observable before the wait expired. No search term was entered. All five inputs settled and the session closed. The original DD setting was restored. After the in-case theme restore lost SDK scope, an independent SDK session restored and verified the original Night theme.",
+              "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-provider43-cold-search/cmp-sealed-report.json",
+              "themeReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-provider43-cold-search/theme-original-recovery/theme-after.json",
+              "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-provider43-cold-search/cmp-session-stop.json"
+            },
+            "iosObservedEditorCheckpointControl": {
+              "buildId": "143d7ed494a545bcb9e17fe6b2bc7488",
+              "runId": "run_a2b64ae2bfb2de0d2defd88a16d70e90",
+              "checksPassed": 56,
+              "checksRequired": 85,
+              "verifiedMockPhases": 4,
+              "requiredAttemptClosuresClosed": 7,
+              "basis": "A complete settled tree showed the editor after the cold control had ended. The targeted run used that available surface and passed four exact Mock phases. The next recording start reached the 15-second held checkpoint deadline while joining one original source retirement. The wait consumed 9.47 seconds; the phase keyword had not been entered. All 23 inputs settled. The session closed and the original DD setting and app theme were restored. The attempt remains undetermined.",
+              "readback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-provider43-observed-editor/checkpoint-retirement-readback.json",
+              "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-provider43-observed-editor/cmp-sealed-report.json",
+              "editorObservation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-provider43-cold-search/post-run-surface-readback.json",
+              "historicalApplicability": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-historical-app-and-contract-audit.json"
+            },
+            "iosRecordingStartSourceRetirement": {
+              "buildId": "c75735af74a342dfa32043bd98ae1879",
+              "providerVersion": "5000.0.43",
+              "basis": "The original iOS native checkpoint withheld a 39-byte continuation for 13.452 seconds. The same source retired 4.222 ms after release. The host was waiting for the original retirement before completing recording start. An unpublished start now releases only its own proved cancelled checkpoint, joins the original source outside the hold, and takes a single new cut through the normal proof path. The stop boundary preserves its original semantics.",
+              "originalDependency": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-provider43-observed-editor/checkpoint-retirement-dependency.json",
+              "nativeEvents": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-provider43-observed-editor/checkpoint-native-source-continuation.json",
+              "installed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/capture-start-retirement-candidate/current-install-readback.json",
+              "stagingRemoved": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/capture-start-retirement-candidate/staging-cleanup.json"
+            },
+            "simulatorTargetedCloseoutReadback": {
+              "buildId": "c75735af74a342dfa32043bd98ae1879",
+              "iosCMP147": {
+                "checksPassed": 56,
+                "checksRequired": 85,
+                "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-start-retirement-current/cmp-sealed-report.json",
+                "checkpoint": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-start-retirement-current/checkpoint-deadline-readback.json",
+                "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-start-retirement-current/cmp-session-stop.json",
+                "basis": "第五段开始录制时超时。生产者回执、本地源清点和请求域核对耗尽现有期限，3120 个域只完成 1428 个，未观察到上一轮那种原连接退出等待。七项必需资源全部关闭。"
+              },
+              "harmonyCMP96": {
+                "basis": "按目标包源码与实际无障碍树，让 CMP 历史词或热搜动作都可证明入口，仍要求唯一编辑框和提交键、排除旧编辑框并保留真实 Mock 断言。两次定向准备均在用例派发前中止。首轮已独立读回 DD 与代理恢复，第二轮停止了网络会话，未见活动占用。App SDK 暂未读回原 DD 和应用代理；恢复时冷退出因调试通道身份未确认在派发前被拒绝。",
+                "firstRestore": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-cmp96-discovery-restore-proxy-first/cmp-restore-dd-after.json",
+                "secondSDKFailure": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-cmp96-discovery-rerun-current/cmp-proxy-cold-sdk.error.json",
+                "secondSessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-cmp96-discovery-rerun-current/cmp-session-stop.json"
+              },
+              "complete": false
+            },
+            "checkpointTailBeforeHoldDelivery": {
+              "buildId": "4b9921d6c5c24f89a48d4d27f8074739",
+              "providerVersion": "5000.0.43",
+              "basis": "上轮第五段录制在持锁期间读取 2468 条积压事件，耗时约 4.95 秒。新构建在持锁前补读预检期间积累的固定水位。切点与持锁尾部仍走原有证据核对。",
+              "installation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/checkpoint-tail-before-hold/product-install.stdout",
+              "temporaryPackageRemoved": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/checkpoint-tail-before-hold/staging-cleanup.json",
+              "targetedIOSRunId": "run_409e8c9316ea65f903790a795ae98e2c",
+              "targetedIOSReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-checkpoint-tail-current/cmp-sealed-report.json",
+              "targetedIOSExactMockReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-checkpoint-tail-current/final-pass-readback.json",
+              "targetedIOSSessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-checkpoint-tail-current/cmp-session-stop.json",
+              "targetedIOSDDSaved": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-checkpoint-tail-current/cmp-restore-dd-after.json",
+              "targetedIOSResult": "封存通过，85/85 项，六段实际 Mock，7 项必需资源关闭，主题和 DD 恢复。测试 App 安装字节仍无 Engine 安装历史回执。",
+              "fifthRecordingStartTiming": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-cmp147-checkpoint-tail-current/fifth-start-timing-readback.json",
+              "harmonyInstallOwnerReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-cmp96-discovery-after-host-restart/install-owner-readback.json",
+              "harmonyBootReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-cmp96-discovery-recovery-final/after-boot-readiness.json",
+              "harmonyOriginalPreparationClose": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-cmp96-discovery-after-host-restart/prior-preparation-close.error.json",
+              "harmonyRemaining": "Mac 空间回收后同一模拟器开机并重新发现。原安装已派发，进程退出可证，安装结果仍未知。正式旧准备关闭未通过，旧业务代理与 DD 等待读回。",
+              "complete": false
+            },
+            "android147SameDescriptionControl": {
+              "basis": "Android 专用对照只缩短价格和前缀，原始长说明不变。日、夜实测分别供原主题截图核对，保留现有原图检查和两个原对照。首轮已实际命中并交付对照 Mock，进入视觉检查前缺对照的专用断言描述，已修正并重新定向派发。首轮 6 项资源、网络会话和 DD 均已恢复。",
+              "firstReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-matched-description-after-discovery/cmp-sealed-report.json",
+              "firstSessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-matched-description-after-discovery/cmp-session-stop.json",
+              "complete": false
+            },
+            "simulatorCurrentAndroid147AndIOSMixed": {
+              "buildId": "4b9921d6c5c24f89a48d4d27f8074739",
+              "androidBasis": "Android CMP 147 封存 89/89。保留原日夜长说明和业务断言。先前完整长说明对照无法在三等分布局内显示，原失败报告保留。新的同主题同渲染组件对照完整显示原说明连续前缀，测得含间距的宽度下界 167 px，超过原三列剩余的 3、4、76 px。两原图视觉核对均通过。8 个独立录制窗口各有一次真实目标 Mock 和响应交付，6 项必需资源关闭、会话停止、DD 恢复。",
+              "androidReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-description-prefix-current/cmp-sealed-report.json",
+              "androidReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-description-prefix-current/final-pass-readback.json",
+              "failedFullStringControl": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-matched-description-oracle/cmp-sealed-report.json",
+              "iosLabBasis": "同构建用一个会话运行 HTTPS Mock、HTTP/2 与 gRPC、普通画布，3/3 条、9/9 项、49 项必需资源关闭，两条临时路由关闭。iOS 运行区间完全位于 Android CMP 147 回归运行区间内。",
+              "iosLabReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/checkpoint-tail-ios-lab-mixed-current/sealed-report.json",
+              "overlapReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/checkpoint-tail-ios-lab-mixed-current/overlap-readback.json",
+              "harmonyReadOnlyInventory": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-current-installed-apps-readback.json",
+              "harmonyRemaining": "目前能读到 Agent、Lab 和 B 站包名。鸿蒙清单不返回包字节或原安装终态，现有记录仍不能结算原安装。",
+              "complete": false
+            },
+            "harmonySDKBeforeCaptureControl": {
+              "buildId": "c75735af74a342dfa32043bd98ae1879",
+              "basis": "With a settled Bilibili foreground and no active capture session, SDK discovery closed without a response. After a settled App termination and launch, waiting for a complete foreground tree admitted a new SDK discovery under the same device and app. The SDK and manual hold closed. The control separates the observed startup issue from capture routing and does not claim business pass.",
+              "warmFailure": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-sdk-before-capture-current/sdk-error.json",
+              "coldDiscovery": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-sdk-cold-before-capture-current/sdk.json",
+              "coldHoldClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-sdk-cold-before-capture-current/hold-close.json"
+            },
+            "androidCarrierRecovery": {
+              "runId": "run_a273e7e1aa539ef87eca2a56cb2d73fe",
+              "sessionRef": "net_e98525a1a7983e6a787d81668fc7b2df",
+              "firstAttemptVerdict": "undetermined",
+              "neverStartedCellsReassignedToOriginalSimulator": 4,
+              "passed": 3,
+              "undetermined": 2,
+              "observedHTTP2SearchAllMockFlows": 15,
+              "requiredAttemptClosuresClosed": 30,
+              "basis": "Automatic rebinding first met an open attempt and was refused. After that attempt settled, the original session rebound to the same simulator. Explicit same-device assignment advanced only the four untouched cells, without replaying the first attempt. All five sealed with actual HTTP/2 SearchAll Mock flows. The first lost the final observation. The 147 case could not verify why the original long description hid in day and night layouts. The session closed and original DD settings were restored. Automatic continuation remains unverified.",
+              "rebind": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp-release1445120-prefix-build/cmp-rebind.result.json",
+              "assignment": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp-release1445120-prefix-build/cmp-resume-unstarted.result.json",
+              "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp-release1445120-prefix-build/cmp-sealed-report.json",
+              "mockReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp-release1445120-prefix-build/cmp-final-readback.json",
+              "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp-release1445120-prefix-build/cmp-session-stop.json",
+              "ddRestored": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp-release1445120-prefix-build/cmp-restore-dd-after.json"
+            },
+            "androidCMP96AfterCarrierRecovery": {
+              "runId": "run_507e872ac1b09026c5909dd631279c71",
+              "checksPassed": 31,
+              "http2SearchAllMocks": 3,
+              "requiredAttemptClosuresClosed": 6,
+              "currentCMPPassed": 4,
+              "currentCMPSelected": 5,
+              "basis": "All original inputs settled, and the original capture closed before the targeted 96 run. The three SearchAll Mock responses, all checks, final closure, and DD restoration were verified on the installed build. The original observation timeout stays in its original report. The 147 day and night layouts left 3, 4 and 76 pixels in the three original columns. The comparison card used different description text, so its measured width cannot prove the original text would overflow.",
+              "readback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp96-after-carrier-recovery/cmp-final-readback.json"
+            },
+            "harmonyCMP96Admission": {
+              "caseId": "59836a1298f7d40ad8aa3a3b43de932b",
+              "dispatched": false,
+              "code": "APP_SDK_RESPONSE_UNCONFIRMED",
+              "basis": "The case was prepared against the session-owned simulator route. A complete settled foreground observation confirmed the Bilibili app. The SDK discovery exchange still ended without a matching reply, before setting DD or the app proxy and before dispatching the case. The manual hold and test session closed.",
+              "foreground": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-cmp96-settled-foreground-prefix-build2/cmp-setup-foreground.json",
+              "sdk": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-cmp96-settled-foreground-prefix-build2/cmp-setup-sdk.error.json",
+              "ownedStreamAndColdProcess": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-sdk-discovery-owned-stream-audit.json",
+              "historicalCMPWithMatchingAssetsAndRules": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-cmp-historical-scope-audit.json",
+              "sessionClosed": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-cmp96-settled-foreground-prefix-build2/cmp-session-stop.json"
+            },
+            "simulatorLabHistoricalSourceDelta": {
+              "historicalLabPassedPerSimulator": 66,
+              "basis": "Compared all 22 frozen Lab sources per simulator with the current checkout. Three files differ: the TLS test declarations for the profile Mock and HTTP/2 plus gRPC, and the TLS fixture's route identity validation. Refreshing the fixture after LAN address turnover uses the same Engine CA and leaves all device preparations in scope. Historical reports retain their original runtime and app identities.",
+              "sourceDeltaReview": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/simulator-lab66-source-delta-review.json",
+              "fixtureDiscovery": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/simulator-current-fixture/process.json",
+              "targetedRunId": "run_5a1e41723570aa493c1cbb0d8198987e",
+              "targetedPassed": 9,
+              "targetedChecksPassed": 27,
+              "targetedRequiredAttemptClosuresClosed": 150,
+              "targetedBasis": "Each simulator passed the HTTPS profile Mock, HTTP/2 plus gRPC, and the ordinary native canvas case in one session. Android and iOS Mock attempts overlapped. One HTTPS HTTP/2 profile Mock per exact binding was re-read from the Engine. Three sessions and four service routes closed. This is a targeted validation of the changed scenarios.",
+              "targetedReport": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/simulator-current-lab-tls-rebound/sealed-report.json",
+              "targetedReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/simulator-current-lab-tls-rebound/final-readback.json",
+              "targetedRoutes": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/simulator-current-lab-tls-rebound/routes.json",
+              "currentMissingTLSAdmission": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/simulator-provider43-missing-tls-admission.json"
+            },
+            "harmonyMixedLab": {
+              "buildId": "3071dc599b9f489fbf1a29bc74697eb3",
+              "runId": "run_4f606982cd0a678c86ef4912b8488b2c",
+              "passed": 4,
+              "checksPassed": 13,
+              "requiredAttemptClosuresClosed": 60,
+              "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-lab-current-mixed/sealed-report.json",
+              "sessionAndRouteClosure": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/harmony-lab-current-mixed/routes.json",
+              "businessGap": "The original Harmony Bilibili attempt's recorded install receipt matches Fawkes 1444880, commit abfd5cd0e8ef07f44a4d30494070e616f23b33a4. At that revision, the ArkTS native search Moss client gets its proxy from the network default and the GoblinX provider is separate. The Lab HTTPS route is validated, and the business route still needs a supported native transport or an App-scoped bridge consumed by Moss."
+            }
           }
         }
       }

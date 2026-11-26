@@ -222,7 +222,7 @@ func (t *recordingHostBoundaryTiming) setWait(kind string) {
 
 // The caller owns all returned leases, including on an error. Waiting here
 // holds no binding admission, capture-entry lock or database transaction.
-func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, binding contracts.Binding, recording store.NetworkRecordingDocument, cut hostCaptureCheckpointReceipt, history *recordingNativeHistoryBudget) (prefix recordingHostPrefix, leases []recordingHostInputLease, err error) {
+func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, binding contracts.Binding, recording store.NetworkRecordingDocument, cut hostCaptureCheckpointReceipt, history *recordingNativeHistoryBudget, allowStartRecut bool) (prefix recordingHostPrefix, leases []recordingHostInputLease, err error) {
 	prefix = recordingHostPrefix{recordingHostPrefixHeader: recordingHostPrefixHeader{Contract: recordingHostPrefixContract, BindingID: binding.BindingID, Producer: cut}, Domains: []recordingHostInputDomain{}}
 	timing := recordingHostTiming(ctx)
 	timing.setPhase("native_inventory")
@@ -319,7 +319,7 @@ func (n *Netplane) prepareRecordingHostPrefix(ctx context.Context, s Session, bi
 			domain.Cut = inputCheckpointCut{CheckpointID: cut.CheckpointID, SourceID: source.ConnectionID, Observed: empty, Sent: empty}
 		} else if source.Current != nil && source.Terminal == nil {
 			var input *recordingHostInputLease
-			domain, input, err = n.prepareRecordingCurrentSource(ctx, s, binding, recording, cut, domain, owners[source.ConnectionID], children[source.ConnectionID])
+			domain, input, err = n.prepareRecordingCurrentSource(ctx, s, binding, recording, cut, domain, owners[source.ConnectionID], children[source.ConnectionID], allowStartRecut)
 			if input != nil {
 				input.domainIndex = len(prefix.Domains)
 				leases = append(leases, *input)
@@ -911,7 +911,31 @@ type recordingHostBoundaryRelease struct {
 // remain accountable across commit. A closed owner must prove the same cut with
 // its joined receipt. Release is separately durable:
 // an expired/cancelled/unknown gate can never turn this into a positive proof.
-func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace, bindingID, phase string, recording store.NetworkRecordingDocument, revision *int64) (result store.NetworkRecordingBoundaryReceipt, handled bool, err error) {
+func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace, bindingID, phase string, recording store.NetworkRecordingDocument, revision *int64) (store.NetworkRecordingBoundaryReceipt, bool, error) {
+	result, handled, err := n.checkpointHostAttemptRecordingOnce(ctx, workspace, bindingID, phase, recording, revision, phase == "start")
+	var retiring *recordingStartRetirement
+	if !errors.As(err, &retiring) || !retiring.released {
+		return result, handled, err
+	}
+	// A start has no published boundary yet. Let the original source finish
+	// outside the native hold, then take one new cut under the same operation.
+	wait, cancel := context.WithTimeout(ctx, recordingHostCheckpointDuration)
+	defer cancel()
+	select {
+	case <-wait.Done():
+		return result, handled, errors.Join(err, wait.Err())
+	case <-retiring.done:
+	}
+	result, stillHostCapture, recutErr := n.checkpointHostAttemptRecordingOnce(ctx, workspace, bindingID, phase, recording, revision, false)
+	if recutErr == nil && !stillHostCapture {
+		recutErr = errors.New("HOST_CAPTURE_SESSION_OWNER_CHANGED")
+	}
+	return result, true, recutErr
+}
+
+const recordingStartRetirementCancelReason = "recording start requires original source retirement"
+
+func (n *Netplane) checkpointHostAttemptRecordingOnce(ctx context.Context, workspace, bindingID, phase string, recording store.NetworkRecordingDocument, revision *int64, allowStartRecut bool) (result store.NetworkRecordingBoundaryReceipt, handled bool, err error) {
 	binding, _, err := n.lockAttemptBinding(ctx, workspace, bindingID)
 	if err != nil {
 		return result, false, err
@@ -976,7 +1000,7 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 			"domainsTotal", timing.domainsTotal, "domainsCompleted", timing.domainsCompleted, "currentNativeId", timing.nativeID, "currentSourceId", timing.sourceID, "domainKind", timing.domainKind, "domainElapsedNs", domainNs,
 			"lastCompletedNativeId", timing.lastCompletedNativeID, "waitKind", timing.waitKind, "waitElapsedNs", waitNs, "cleanupNs", timing.cleanupNs,
 			"uniquePages", pages.uniquePages, "eventLoads", pages.eventLoads, "pageReuseHits", pages.hits, "pageEvictions", pages.evictions, "retainedBytes", pages.charge, "pageReadNs", pages.readNs, "pageDecodeNs", pages.decodeNs, "sourceRowReads", sourceReads.Stats(),
-			"lifecyclePageProofReuse", pages.lifecycleProofHits,
+			"lifecyclePageProofReuse", pages.lifecycleProofHits, "historyProofPages", pages.historyProofPages,
 			"terminalPreflightReceipts", len(terminalReceipts.prepared), "terminalPreflightHits", terminalReceipts.hits)
 	}()
 	var leases []recordingHostInputLease
@@ -997,7 +1021,18 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 		if !releaseDispatched {
 			cleanup, cancel := capturePersistence(ctx)
 			defer cancel()
-			_, cancelErr := n.cancelHostCaptureCheckpoint(cleanup, s, checkpointID, "recording boundary was not released")
+			reason := "recording boundary was not released"
+			var retiring *recordingStartRetirement
+			if errors.As(err, &retiring) {
+				reason = recordingStartRetirementCancelReason
+			}
+			cancelled, cancelErr := n.cancelHostCaptureCheckpoint(cleanup, s, checkpointID, reason)
+			if retiring != nil && cancelErr == nil && cancelled.Outcome == "completed" && cancelled.Result != nil {
+				status := cancelled.Result.Checkpoint
+				retiring.released = status != nil && status.CheckpointID == checkpointID &&
+					status.CheckpointState == "incomplete" && status.FailureReason == "CHECKPOINT_CANCELLED:"+reason &&
+					status.ReleaseState == "released" && status.HeldBytes == 0 && status.HeldSources == 0 && status.HostCommitReceiptSHA256 == ""
+			}
 			err = errors.Join(err, cancelErr)
 		}
 	}()
@@ -1005,9 +1040,10 @@ func (n *Netplane) checkpointHostAttemptRecording(ctx context.Context, workspace
 	if err != nil {
 		return result, true, err
 	}
+	pages.releaseHistoryPrefix()
 	history := n.recordingNativeHistory(holdCtx, workspace)
 	defer history.close()
-	prefix, owned, err := n.prepareRecordingHostPrefix(holdCtx, s, info, recording, cut, &history)
+	prefix, owned, err := n.prepareRecordingHostPrefix(holdCtx, s, info, recording, cut, &history, allowStartRecut)
 	leases = owned
 	if err != nil {
 		return result, true, err
