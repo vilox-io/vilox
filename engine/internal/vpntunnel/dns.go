@@ -164,6 +164,44 @@ func (e Event) RetainableDNSRead() bool {
 		e.ClientStream == nil && e.Packet == nil && e.UDPRelay == nil && e.DNSExchange == nil
 }
 
+const PlatformDNSWriteProducer = "go_vpn_platform_dns_datagram_write_v1"
+
+// DNSWriteFacts records the resolver answer that the device socket did not
+// accept in full. It makes no claim about packet delivery or queue contents.
+type DNSWriteFacts struct {
+	Producer     string `json:"producer"`
+	Query        []byte `json:"query"`
+	Answer       []byte `json:"answer"`
+	WrittenBytes int    `json:"writtenBytes"`
+	WriteError   string `json:"writeError"`
+}
+
+type dnsWriteFailure struct {
+	facts DNSWriteFacts
+	cause error
+}
+
+func (e *dnsWriteFailure) Error() string { return e.cause.Error() }
+func (e *dnsWriteFailure) Unwrap() error { return e.cause }
+
+func dnsWriteFailureFacts(err error) *DNSWriteFacts {
+	var failure *dnsWriteFailure
+	if errors.As(err, &failure) {
+		return &failure.facts
+	}
+	return nil
+}
+
+func (e Event) RetainableDNSWrite() bool {
+	f := e.DNSWrite
+	return f != nil && f.Producer == PlatformDNSWriteProducer &&
+		len(f.Query) >= 12 && len(f.Query) <= 65535 && len(f.Answer) >= 12 && len(f.Answer) <= 65535 &&
+		f.WrittenBytes >= 0 && f.WrittenBytes <= len(f.Answer) && f.WriteError != "" && e.Error == f.WriteError &&
+		e.Kind == "udp_failed" && e.Destination.Protocol == "udp" && e.Destination.NativeConnectionID == "" &&
+		e.ActualDestination == "" && e.PacketSource == "" && e.Relay == nil && e.TCPInspection == nil &&
+		e.ClientStream == nil && e.Packet == nil && e.UDPRelay == nil && e.UDPSetup == nil && e.DNSExchange == nil && e.DNSRead == nil
+}
+
 // The platform accepts one original DNS message and returns one real resolver
 // answer. Neither relay interprets records, selects a server, or retries a query.
 func (t *Tunnel) exchangeDNSUDP(device net.Conn) error {
@@ -183,11 +221,14 @@ func (t *Tunnel) exchangeDNSUDP(device net.Conn) error {
 			return errors.New("DNS_ANSWER_LENGTH_INVALID")
 		}
 		written, err := device.Write(answer)
-		if err != nil {
-			return err
+		if err == nil && written != len(answer) {
+			err = io.ErrShortWrite
 		}
-		if written != len(answer) {
-			return io.ErrShortWrite
+		if err != nil {
+			return &dnsWriteFailure{facts: DNSWriteFacts{
+				Producer: PlatformDNSWriteProducer, Query: append([]byte(nil), packet[:n]...),
+				Answer: answer, WrittenBytes: written, WriteError: err.Error(),
+			}, cause: err}
 		}
 	}
 }

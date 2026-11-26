@@ -483,7 +483,7 @@ func (t *Tunnel) HandleUDP(conn adapter.UDPConn) {
 				err = t.exchangeDNSUDP(device)
 			}
 			if err != nil {
-				err = errors.Join(err, t.publish(Event{Kind: "udp_failed", Destination: destination, Error: err.Error(), DNSExchange: dnsFailureFacts(err), DNSRead: dnsReadFailureFacts(err)}))
+				err = errors.Join(err, t.publish(Event{Kind: "udp_failed", Destination: destination, Error: err.Error(), DNSExchange: dnsFailureFacts(err), DNSRead: dnsReadFailureFacts(err), DNSWrite: dnsWriteFailureFacts(err)}))
 			}
 			t.finish(device, err)
 			return

@@ -75,6 +75,7 @@ type Event struct {
 	UDPSetup                 *UDPSetupFacts      `json:"udpSetup,omitempty"`
 	DNSExchange              *DNSExchangeFacts   `json:"dnsExchange,omitempty"`
 	DNSRead                  *DNSReadFacts       `json:"dnsRead,omitempty"`
+	DNSWrite                 *DNSWriteFacts      `json:"dnsWrite,omitempty"`
 }
 
 func (e Event) CarrierClosedBeforePayload() bool {
