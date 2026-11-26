@@ -19249,7 +19249,16 @@
               "androidOriginalSurface": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp108-frozen-scope-current/native-search-surface-readback.json",
               "androidColdSurfaceMockDelivery": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp108-cold-surface-current/exact-mock-delivery.json",
               "harmonyInstall": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/current-build-simulator-acceptance-audit/harmony-original-install-state.json",
+              "harmonyInstalledBundleReadback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/current-build-simulator-acceptance-audit/harmony-installed-bundle-readback.json",
+              "harmonyInstallReadbackBasis": "Bundle Manager 报告已安装的 Agent 在原步骤期间更新。调试用户无法读取安装后的主 HAP 字节，Bundle Manager 清单也没有原安装事务标识。原安装结果仍为未知，未重发原命令或释放原占用。",
               "complete": false
+            },
+            "androidIosSimulatorMixedNetworkSession": {
+              "buildId": "0d717c9ea18f4493a31a1cff59f3e532",
+              "runId": "run_2a9eb7742ac298ed787d72210758ce56",
+              "basis": "Android 和 iOS 模拟器各以同一网络测试会话运行资料 Mock、HTTP/2 与 gRPC、普通画布，合计通过 6 条用例和 18 项断言。两端资料 Mock 时间重叠，各交付一条真实 HTTPS HTTP/2 Mock。夹具使用 Engine 的 Vilox CA。两会话结束、三条临时路由及 101 项尝试资源关闭。",
+              "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/simulator-android-ios-current-mixed-lab/sealed-report.json",
+              "readback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/simulator-android-ios-current-mixed-lab/final-readback.json"
             },
             "harmonySDKBeforeCaptureControl": {
               "buildId": "c75735af74a342dfa32043bd98ae1879",
