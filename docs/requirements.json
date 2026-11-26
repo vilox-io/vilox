@@ -19269,8 +19269,8 @@
               "androidUntouchedAssignment": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp58-96-147-final-delta/untouched-cells-assign.json",
               "cmp147Basis": "iOS 147 跑完 44/85 项断言，其余未运行，DD 恢复并关闭 7 项所需资源及会话。Android 147 独立复跑时模拟器进程退出，89 项均未运行。重新启动原模拟器后，从原已封存 Run 收尾，再关闭原会话，读回会话 ended、路由 closed。两份 147 原报告都保留未决。",
               "iosCMP147Report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-native-and-cmp147-final-delta/cmp-sealed-report.json",
-              "iosCMP147ReleaseBoundary": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-native-and-cmp147-final-delta/cmp147-held-prefix-and-retirement-readback.json",
-              "iosCMP147ReleaseBasis": "结束录制时，一条 HTTP/2 连接的暂停边界已有 9195 字节和 6 条已发表请求，6 条均不匹配 SearchAll 路径。终态读到 10530 字节、7 条已解码请求、86 字节未解析应用数据。终态没有可核对的完整输入退役凭证，不能用已有非匹配请求排除末尾。",
+              "iosCMP147ReleaseBoundary": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/ios-native-and-cmp147-final-delta/cmp147-failed-stop-native-release-order.json",
+              "iosCMP147ReleaseBasis": "以实际失败的停止事件定位录制和检查点。该 HTTP/2 连接封口在 10422 字节，7 条已发表请求均不匹配 SearchAll 路径。原生下一代际在封口后观察到新增 108 字节，释放后才发送，宿主终态 10530 字节且含 86 字节未解析应用数据，缺完整输入退役凭证。9195 字节属于同一连接更早且已完成的录制，不是本次失败边界。",
               "androidCMP147HostCrash": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-after-carrier-rebind/android-host-crash-readback.json",
               "androidCMP147Closure": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/android-cmp147-after-carrier-rebind/post-restart-final-readback.json",
               "androidCMP147RenderControlBasis": "同一 AVD 改为软件渲染后 B 站在前台，原生画面读取失败，Run 未派发。随后硬件渲染关闭 Vulkan 的对照实际通过 47/89 项断言、交付 4 条 HTTP/2 SearchAll Mock，但模拟器再次由自身卡死检测器触发退出。原报告保留未决，重启原模拟器后正式关闭原会话并读回路由关闭。尚未证明卡死源自渲染后端。",
@@ -19285,6 +19285,12 @@
               "report": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/same-carrier-run-rebind-lab-control/sealed-report.json",
               "readback": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/same-carrier-run-rebind-lab-control/acceptance-readback.json",
               "installation": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/same-carrier-run-rebind-candidate/installed-and-staging-cleaned.json"
+            },
+            "rebindBuildNetworkAdmissionControls": {
+              "buildId": "946eefb53c154519ad9611c466935c74",
+              "basis": "同一交付构建上，iOS 模拟器混合 Lab 三条、九项断言通过，49 项所需资源关闭，网络会话结束且路由关闭，夹具 CA 与 Engine 一致。另以缺 TLS 夹具的定义向三个模拟器请求运行，均返回 NETWORK_TLS_FIXTURE_REQUIRED，未创建 Run、设备输入或占用均未改变。",
+              "iosMixedRun": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/same-carrier-run-rebind-ios-lab-control/acceptance-readback.json",
+              "missingFixture": ".checks/physical-final-20261119/physical-full-20261124/all-current-20261125-071848/same-carrier-run-rebind-candidate/missing-tls-admission.json"
             },
             "harmonySDKBeforeCaptureControl": {
               "buildId": "c75735af74a342dfa32043bd98ae1879",
