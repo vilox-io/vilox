@@ -50,9 +50,9 @@ func unadmittedIOSExecutor(r contracts.PreparationRecord, d contracts.Device) bo
 // ContinueRunPreparationClose retires this device lane's original executor
 // after its execution closure is durable. Android and Harmony continue an
 // existing preparation close. A sealed iOS run can also retire its fenced
-// Runner when preparation closure never began. For Android, the caller may
-// establish that this run's capture and bindings have already been closed.
-// This never opens a session or changes an original input outcome.
+// Runner when preparation closure never began. For Android and Harmony, the
+// caller may establish that this run's capture and bindings have already been
+// closed. This never opens a session or changes an original input outcome.
 func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, runID string, expected contracts.Hold, observed contracts.Device, networkRetired bool) error {
 	lane := a.lane(observed.DeviceID)
 	if err := lane.LockContext(ctx); err != nil {
@@ -103,7 +103,7 @@ func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, 
 			return preparation.PreparationID, false, nil
 		}
 		ios := current.Platform == "ios"
-		startClose := ios || current.Platform == "android" && networkRetired && current.ActiveInputID == ""
+		startClose := ios || (current.Platform == "android" || current.Platform == "harmony") && networkRetired && current.ActiveInputID == ""
 		if preparation.State != "closing" && preparation.State != "needs_attention" && !(startClose && preparation.State == "completed") {
 			return preparation.PreparationID, false, nil
 		}

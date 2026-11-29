@@ -16485,7 +16485,7 @@
     },
     "NativeCaptureTrustRequest": {
       "type": "object",
-      "description": "Read-only observation of the device trust store for the current Vilox CA. The leaf is evidence to evaluate, never an anchor.",
+      "description": "Read-only observation of the device trust store for the current Vilox CA. The root DER identifies an existing trust-store entry. Neither certificate is installed or supplied as a trust anchor.",
       "properties": {
         "deviceId": {
           "type": "string",
@@ -16501,6 +16501,11 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
         },
+        "caDer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
         "leafDer": {
           "type": "string",
           "minLength": 1,
@@ -16511,6 +16516,7 @@
         "deviceId",
         "preparationId",
         "caSha256",
+        "caDer",
         "leafDer"
       ],
       "additionalProperties": false
@@ -21696,7 +21702,8 @@
           "enum": [
             "app-vpn",
             "system-proxy",
-            "transparent-proxy"
+            "transparent-proxy",
+            "host-route"
           ],
           "description": "The platform-supported ingress family. captureAvailable separately states whether this runtime can prepare that mode."
         },
@@ -32642,7 +32649,6 @@
         "required": [
           "deviceId",
           "definitionHash",
-          "captureScope",
           "authority"
         ],
         "additionalProperties": false
@@ -32650,7 +32656,7 @@
       "cli": "net test-session start",
       "mcp": "",
       "mcpPolicy": "",
-      "description": "Human-only facade over network.open(automatic) -> network.prepare -> exact scope comparison -> network.authorize -> network.verify for one explicit device, frozen definition and capture scope. authority must be kind definition with the same definitionHash. The definition already exists after case.collect; the separate device.route used to make a Lab fixture reachable is not the NetworkTestSession capture route. A failure before authorization closes the Session created by this call. Device-side consent (Android VPN, Harmony permission) is not an error: the Session is returned with network not_ready and stays open. Returns the same projection as network.testSessions; the Mock state is not_required because start pins no Mock. A trusted Lab caller may perform the existing typed network.authorize follow-up with the exact configurationPlanHash for iOS configuration review and then pass the ready sessionRef through run.start.networkSessions[deviceId].",
+      "description": "Human-only start for one selected device and frozen definition. Omit captureScope for Engine selection: the exact frozen Lab reverse route on Harmony simulator, connection on physical iOS, or the workspace target App on other supported devices. Explicit sources such as a business client's configured proxy can still be requested. authority must be kind definition with the same definitionHash. Start prepares, checks and authorizes the selected scope through the existing lifecycle. A failure before authorization closes the Session created by this call. Device-side consent can leave the Session open and not ready. For required iOS configuration review, authorize the same Session with the reviewed configurationPlanHash. Pass the ready sessionRef through run.start.networkSessions[deviceId].",
       "result": {
         "$ref": "#/$defs/NetworkTestSession"
       }

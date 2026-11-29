@@ -25,6 +25,17 @@ type hostProxyUpstream struct {
 	https  *url.URL
 }
 
+func (p *hostProxyUpstream) forRequest(request *http.Request) (*url.URL, error) {
+	switch request.URL.Scheme {
+	case "http":
+		return p.http, nil
+	case "https":
+		return p.https, nil
+	default:
+		return nil, errors.New("IOS_HOST_PROXY_REQUEST_SCHEME_UNSUPPORTED")
+	}
+}
+
 func proxyPreferenceEnabled(props map[string]json.RawMessage, key string) (bool, error) {
 	raw, exists := props[key]
 	if !exists {
@@ -115,21 +126,6 @@ func proxyEndpoint(value *url.URL) string {
 		return ""
 	}
 	return value.String()
-}
-
-func (b *runtimeBinding) proxyForRequest(request *http.Request) (*url.URL, error) {
-	policy := b.hostProxy.Load()
-	if policy == nil {
-		return nil, nil
-	}
-	switch request.URL.Scheme {
-	case "http":
-		return policy.http, nil
-	case "https":
-		return policy.https, nil
-	default:
-		return nil, errors.New("IOS_HOST_PROXY_REQUEST_SCHEME_UNSUPPORTED")
-	}
 }
 
 func (s *IOSPreparationService) prepareHostProxy(ctx context.Context, plan iospreparation.Plan) error {

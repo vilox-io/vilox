@@ -51,7 +51,7 @@ func hostCaptureEntryRetired(r hostCaptureRecord) bool {
 // provider that this exact operation is about to stop. The caller holds the
 // exact entry lock. The registry gate covers only reservation and dispatch.
 func (n *Netplane) finishHostCaptureLease(ctx context.Context, s Session, r hostCaptureRecord) error {
-	if r.BridgeJoinedAt == "" || r.Pending != "" || r.State != "prepared" && (r.State != "removed" || !hostCaptureEntryRetired(r)) {
+	if r.Pending != "" || r.BridgeJoinedAt == "" && !hostCaptureSourceRetiredWithoutBridge(r) || r.State != "prepared" && (r.State != "removed" || !hostCaptureEntryRetired(r)) {
 		return errors.New("HOST_CAPTURE_SOURCE_RETIREMENT_UNCONFIRMED")
 	}
 	for {
@@ -247,7 +247,7 @@ func (n *Netplane) commitHostCaptureLeaseClosed(ctx context.Context, s Session, 
 	if err != nil {
 		return err
 	}
-	if current.State != r.State || current.Pending != "" || current.BridgeJoinedAt == "" || captureHash(current.Retirement) != captureHash(r.Retirement) {
+	if current.State != r.State || current.Pending != "" || current.BridgeJoinedAt == "" && !hostCaptureSourceRetiredWithoutBridge(current) || captureHash(current.Retirement) != captureHash(r.Retirement) {
 		return errors.New("HOST_CAPTURE_SOURCE_RETIREMENT_CHANGED")
 	}
 	_, lr, err := n.hostCaptureLease(ctx, current)
@@ -307,9 +307,15 @@ func hostCaptureOriginalHash(r hostCaptureRecord) string {
 	r.ProofRef = ""
 	return captureHash(r)
 }
+func hostCaptureSourceRetiredWithoutBridge(r hostCaptureRecord) bool {
+	return r.Pending == "" && r.State == "removed" && hostCaptureEntryRetired(r)
+}
 func hostCaptureSourceProof(r hostCaptureRecord) string {
 	q := r.SourceRetirement
-	if q == nil || q.RequestID == "" || q.HostBoot == "" || q.FencedAt == "" || q.OriginalHash != hostCaptureOriginalHash(r) || q.Registry.RegistryID != r.Registry.RegistryID || q.Registry.RegistryEpoch != r.Registry.RegistryEpoch || q.Registry.ProviderEpoch != r.Registry.ProviderEpoch || q.Registry.RegistryRevision < r.Registry.RegistryRevision || q.Provider == nil || q.BridgeJoinedAt == "" || q.BridgeJoinedAt != r.BridgeJoinedAt || len(q.Writers) == 0 {
+	if q == nil || q.RequestID == "" || q.HostBoot == "" || q.FencedAt == "" || q.OriginalHash != hostCaptureOriginalHash(r) || q.Registry.RegistryID != r.Registry.RegistryID || q.Registry.RegistryEpoch != r.Registry.RegistryEpoch || q.Registry.ProviderEpoch != r.Registry.ProviderEpoch || q.Registry.RegistryRevision < r.Registry.RegistryRevision || q.Provider == nil || q.BridgeJoinedAt != r.BridgeJoinedAt || len(q.Writers) == 0 {
+		return ""
+	}
+	if r.BridgeJoinedAt == "" && !hostCaptureSourceRetiredWithoutBridge(r) {
 		return ""
 	}
 	p := q.Provider
@@ -383,14 +389,18 @@ func (n *Netplane) retireAbsentHostCaptureSource(ctx context.Context, s Session,
 	}
 	// Presence is mandatory until this owner has actually joined the bridge. An
 	// absent map entry alone cannot reconstruct a previous Engine's close proof.
+	// A provider-removed entry may instead use its exact drained terminal page:
+	// callbacks have joined, active flows are zero, and no bridge ever accepted
+	// a socket in this lifetime.
 	if r.BridgeJoinedAt == "" {
 		n.mu.Lock()
 		present := n.hostCaptureBridges[r.ID] != nil
 		n.mu.Unlock()
 		if !present {
-			return true, errors.New("HOST_CAPTURE_ENGINE_LIFETIME_CHANGED")
-		}
-		if err = n.closeHostCaptureBridge(ctx, r.ID); err != nil {
+			if !hostCaptureSourceRetiredWithoutBridge(r) {
+				return true, errors.New("HOST_CAPTURE_ENGINE_LIFETIME_CHANGED")
+			}
+		} else if err = n.closeHostCaptureBridge(ctx, r.ID); err != nil {
 			return true, err
 		}
 		r, _, err = n.hostCaptureRecord(ctx, s)
@@ -586,7 +596,7 @@ func (n *Netplane) commitHostCaptureSourceRetirement(ctx context.Context, s Sess
 		return err
 	}
 	q := r.SourceRetirement
-	if q == nil || registry.State != "stopping" || registry.MutationID != q.RequestID || registry.MutationCaptureID != r.ID || q.HostBoot != registry.HostBoot || q.Registry != registry.Identity || q.OriginalHash != hostCaptureOriginalHash(r) || r.BridgeJoinedAt == "" {
+	if q == nil || registry.State != "stopping" || registry.MutationID != q.RequestID || registry.MutationCaptureID != r.ID || q.HostBoot != registry.HostBoot || q.Registry != registry.Identity || q.OriginalHash != hostCaptureOriginalHash(r) || r.BridgeJoinedAt == "" && !hostCaptureSourceRetiredWithoutBridge(r) {
 		return errors.New("HOST_CAPTURE_SOURCE_RETIREMENT_CHANGED")
 	}
 	var actual hostCaptureRecord

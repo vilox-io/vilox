@@ -1,3 +1,4 @@
+/// <reference path="../../../main/ets/native/UiTestApi26.d.ts" />
 import { CaptureConsentUIHandoff } from '../../../main/ets/networkcapture/CaptureClient';
 import { abilityDelegatorRegistry, TestRunner } from '@kit.TestKit';
 import { BusinessError } from '@kit.BasicServicesKit';

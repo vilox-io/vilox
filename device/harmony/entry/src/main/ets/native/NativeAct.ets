@@ -312,7 +312,11 @@ export class NativeAct {
         matched = node.checked === request.action.checked;
       }
       if (verify?.kind === 'valueEquals') {
-        if (node === undefined || node.inputProtection !== 'public' || node.unavailableFields?.includes('text')) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+        if (node === undefined || node.inputProtection === 'protected' ||
+          node.unavailableFields?.includes('text')) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+        // UiTest can expose the current plaintext while its protection flag is
+        // unknown. An exact in-memory comparison is positive evidence without
+        // assuming that an arbitrary protected field contains plaintext.
         matched = matched && node.text === verify.value;
       } else if (verify?.kind === 'gone') {
         if (request.target?.selector === undefined) { throw new ActFailure('TARGET_REQUIRED'); }

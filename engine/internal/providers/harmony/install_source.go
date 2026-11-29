@@ -3,7 +3,6 @@ package harmony
 import (
 	"bytes"
 	"context"
-	"dev.vilox/engine/internal/errs"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -16,11 +15,58 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
+	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/providers"
 )
 
 //go:embed assets/install-source.sh
 var installationScript string
+
+func (p *Provider) uploadInstallationSourceFile(ctx context.Context, d contracts.Device, b installSourceBinding, name string, body []byte, run installationMutator) error {
+	if name != "source.sh" && name != "job" {
+		return errors.New("HARMONY_INSTALL_SOURCE_FILE_INVALID")
+	}
+	if len(body) == 0 || len(body) > installSourceRecordLimit {
+		return errors.New("HARMONY_INSTALL_SOURCE_FILE_BUDGET")
+	}
+	local, err := os.CreateTemp("", "vilox-harmony-install-source-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(local.Name())
+	if _, err = local.Write(body); err != nil {
+		local.Close()
+		return err
+	}
+	if err = local.Close(); err != nil {
+		return err
+	}
+	incoming := b.Root + "/" + name + ".incoming"
+	final := b.Root + "/" + name
+	if _, err = run(ctx, providers.Command{
+		Tool:    p.Tool,
+		Args:    []string{"-t", d.DebugTarget, "file", "send", local.Name(), incoming},
+		Timeout: time.Minute,
+	}); err != nil {
+		return err
+	}
+	script := "set -euC; umask 077; " +
+		"[ -d " + word(b.Root) + " ] && [ ! -L " + word(b.Root) + " ]; " +
+		"[ \"$(/bin/toybox stat -c '%d:%i:%u:%g:%a' " + word(b.Root) + ")\" = " + word(b.RootIdentity) + " ]; " +
+		"[ -f " + word(incoming) + " ] && [ ! -L " + word(incoming) + " ] && [ ! -e " + word(final) + " ]; " +
+		"actual=$(/bin/toybox sha256sum " + word(incoming) + "); " +
+		"[ \"${actual%% *}\" = " + word(digest.Hash(body)) + " ]; " +
+		"/bin/toybox chmod 600 " + word(incoming) + "; " +
+		"/bin/toybox mv " + word(incoming) + " " + word(final) + "; " +
+		"/bin/toybox fsync " + word(final) + " " + word(b.Root) + "; " +
+		"printf 'VILOX_INSTALL_SOURCE_FILE_INSTALLED\\n'"
+	raw, err := p.installationShellVia(ctx, d, script, run)
+	if err != nil || string(raw) != "VILOX_INSTALL_SOURCE_FILE_INSTALLED\n" {
+		return errors.Join(errors.New("HARMONY_INSTALL_SOURCE_FILE_UNCONFIRMED"), err)
+	}
+	return nil
+}
 
 func sourceBaseHash(plan installSourcePlan) string {
 	plan.ArtifactHash, plan.ArtifactSize = "", ""
@@ -119,8 +165,10 @@ func (p *Provider) prepareInstallation(ctx context.Context, plan installSourcePl
 	if !sourceDirectoryIdentity(b.RootIdentity) {
 		return b, errors.New("HARMONY_INSTALL_SOURCE_ROOT_INVALID")
 	}
-	body := "set -euC; umask 077; [ ! -L " + word(b.Root) + " ]; [ \"$(/bin/toybox stat -c '%d:%i:%u:%g:%a' " + word(b.Root) + ")\" = " + word(b.RootIdentity) + " ]; printf %s " + word(installationScript) + " > " + word(b.Root+"/source.sh") + "; printf %s " + word(string(sourceJob(b))) + " > " + word(b.Root+"/job") + "; /bin/toybox fsync " + word(b.Root+"/source.sh") + " " + word(b.Root+"/job") + " " + word(b.Root)
-	if _, err = p.installationShellVia(ctx, plan.Device, body, run); err != nil {
+	if err = p.uploadInstallationSourceFile(ctx, plan.Device, b, "source.sh", []byte(installationScript), run); err != nil {
+		return b, err
+	}
+	if err = p.uploadInstallationSourceFile(ctx, plan.Device, b, "job", sourceJob(b), run); err != nil {
 		return b, err
 	}
 	if _, err = run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", plan.Device.DebugTarget, "file", "send", plan.Artifact, b.Root + "/artifact.hap"}, Timeout: time.Minute}); err != nil {

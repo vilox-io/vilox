@@ -116,7 +116,7 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 			} else if current.Fenced && !bootRetired {
 				sourceRetired, executionErr = o.Authority.RetiredExecutorSource(ctx, r.WorkspaceID, r.RunID, released, current)
 				canRetireExecutor := current.Platform == "ios" ||
-					current.Platform == "android" && networkRetired && current.ActiveInputID == ""
+					(current.Platform == "android" || current.Platform == "harmony") && networkRetired && current.ActiveInputID == ""
 				if executionErr == nil && !sourceRetired && r.SealedAt != "" && canRetireExecutor && current.Control.Status != "connected" {
 					// Once capture is closed, retire the independent executor
 					// without reopening UI execution for the sealed run.

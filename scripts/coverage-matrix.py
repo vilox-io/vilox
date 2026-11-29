@@ -120,7 +120,13 @@ def render(data, source_hash):
         verdicts = group['actualVerdicts']
         lines.append(f"| {name} | {group['cells']} | {verdicts.get('pass', 0)} | {verdicts.get('fail', 0)} | {verdicts.get('incomplete', 0)} | {verdicts.get('undetermined', 0)} | {verdicts.get('pending', 0)} |")
     interruption = acceptance['interruptionAcceptance']
-    lines.extend(['', current['identityBoundary'], '', '来源：' + links([current['path'], current['remainingEvidenceReview']]) + '。', '',
+    historical_evidence = '原始收据当前无法读取，历史路径见 [requirements.json](requirements.json)。'
+    coverage_evidence = ('来源：' + links([current['path'], current['remainingEvidenceReview']]) + '。'
+                         if current.get('historicalEvidenceAvailable', True) else historical_evidence)
+    benchmark = acceptance['benchmarkAcceptance']
+    benchmark_evidence = ('基准依赖与样本证据：' + links([benchmark['review']]) + '。'
+                          if benchmark.get('historicalEvidenceAvailable', True) else historical_evidence)
+    lines.extend(['', current['identityBoundary'], '', coverage_evidence, '',
         '实际阻挡流程验收：' + interruption['decision']['answer'] + '。' + interruption['diagnosticBoundary'], '',
         '持续阻挡补验状态：' + interruption['supplementaryState'] + '；' + links([interruption['supplementaryRuntimeReview']]) + '。', '',
         '本轮作者就绪条件修正：' + current['authorReadinessBoundary'], '',
@@ -128,8 +134,7 @@ def render(data, source_hash):
         '工作流复核记录：' + links([acceptance['workflowAcceptance']['review']]) + '。', '',
         acceptance['latestInstalledCandidate']['boundary'], '',
         '当前 Engine 与 Studio 安装包来源（各自身份见上文）：' + links([acceptance['latestInstalledCandidate']['buildReceipt'], acceptance['latestInstalledCandidate']['studio']['studioReceipt']]) + '。', '',
-        acceptance['benchmarkAcceptance']['boundary'], '',
-        '基准依赖与样本证据：' + links([acceptance['benchmarkAcceptance']['review']]) + '。', '',
+        benchmark['boundary'], '', benchmark_evidence, '',
         acceptance['resourceLedger']['boundary'], ''])
 
     lines.extend(['', '### 最近完整模拟器记录（历史候选，非当前通过声明）', '',

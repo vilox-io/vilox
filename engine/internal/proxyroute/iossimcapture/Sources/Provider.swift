@@ -233,7 +233,8 @@ final class SimulatorCaptureProvider: NETransparentProxyProvider, NEAppProxyUDPF
               let identity = kernelSourceIdentity(token), identity.pid != getpid() else { return false }
         let signingID = flow.metaData.sourceAppSigningIdentifier
         let matches = candidates.compactMap { entry -> (Entry, CaptureExecutable)? in
-            guard let executable = entry.executables[identity.path]?.first(where: { candidate in
+            guard entry.configuration.allowsEndpoint(endpointText),
+                  let executable = entry.executables[identity.path]?.first(where: { candidate in
                 candidate.signingID == signingID
             }) else { return nil }
             return (entry, executable)

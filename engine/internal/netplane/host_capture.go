@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"net/url"
 	"slices"
 	"strconv"
 	"time"
@@ -70,6 +71,63 @@ func (n *Netplane) hostCaptureRecord(ctx context.Context, s Session) (hostCaptur
 func (n *Netplane) saveHostCaptureRecord(ctx context.Context, r hostCaptureRecord, revision int64, event string) error {
 	return n.DB.Batch(ctx, []store.Doc{{Kind: "host_capture", ID: r.ID, Workspace: r.WorkspaceID, Value: r, Expected: &revision}}, event, r.ID, nil)
 }
+
+// The simulator shares Mac loopback with test fixtures and local app services.
+// Only loopback destinations owned by this definition's verified device routes
+// belong to its capture. Other local traffic stays on the original system path.
+func (n *Netplane) hostCaptureLoopbackEndpoints(ctx context.Context, scope contracts.NetworkCaptureAuthorityScope, d contracts.Device) ([]string, error) {
+	endpoints := []string{}
+	if scope.Authority.Kind != "definition" {
+		return endpoints, nil
+	}
+	var definition contracts.CollectedDefinition
+	_, err := n.DB.GetInWorkspace(ctx, "definition", scope.Authority.DefinitionHash, scope.WorkspaceID, &definition)
+	if errors.Is(err, store.ErrNotFound) {
+		// Exploration definitions have no prepared test fixture routes.
+		return endpoints, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, fixture := range []struct{ config, origin, proof string }{
+		{"labPreparation", "deviceOrigin", "proofRef"},
+		{"tlsFixture", "origin", "routeProofRef"},
+	} {
+		config, _ := definition.Config[fixture.config].(map[string]any)
+		devices, _ := config["devices"].(map[string]any)
+		receipt, _ := devices[d.DeviceID].(map[string]any)
+		if receipt == nil {
+			continue
+		}
+		origin, _ := receipt[fixture.origin].(string)
+		uri, err := url.Parse(origin)
+		if err != nil || uri.Host == "" {
+			return nil, errors.New("HOST_CAPTURE_FIXTURE_ORIGIN_INVALID")
+		}
+		endpoint := iossimcapture.LoopbackEndpoint(uri.Host)
+		if endpoint == "" {
+			continue
+		}
+		id, _ := receipt["routeId"].(string)
+		proof, _ := receipt[fixture.proof].(string)
+		if id == "" || proof == "" || n.HostRoutes == nil {
+			return nil, errors.New("HOST_CAPTURE_FIXTURE_ROUTE_REQUIRED")
+		}
+		route, err := n.HostRoutes.Get(ctx, scope.WorkspaceID, id)
+		if err != nil {
+			return nil, err
+		}
+		if route.State != "ready" || route.Kind != "direct" || route.RouteID != id || route.ProofRef != proof ||
+			route.DeviceOrigin != origin || route.DeviceID != d.DeviceID || route.PlatformIdentityRef != d.PlatformIdentityRef ||
+			route.ConnectionGeneration != d.ConnectionGeneration || route.BootIdentity != d.BootIdentity {
+			return nil, errors.New("HOST_CAPTURE_FIXTURE_ROUTE_CHANGED")
+		}
+		endpoints = append(endpoints, endpoint)
+	}
+	slices.Sort(endpoints)
+	return slices.Compact(endpoints), nil
+}
+
 func (n *Netplane) prepareHostCapture(ctx context.Context, s Session, scope contracts.NetworkCaptureAuthorityScope, d contracts.Device) (Session, error) {
 	target, err := n.hostCaptureTarget(ctx, d, scope.Requested)
 	if err != nil {
@@ -77,6 +135,10 @@ func (n *Netplane) prepareHostCapture(ctx context.Context, s Session, scope cont
 	}
 	if len(scope.ServiceIDs) != 0 {
 		return s, errors.New("HOST_CAPTURE_EXACT_SOURCE_REQUIRED")
+	}
+	loopbackEndpoints, err := n.hostCaptureLoopbackEndpoints(ctx, scope, d)
+	if err != nil {
+		return s, err
 	}
 	component, err := iossimcapture.Resolve(ctx)
 	if err != nil {
@@ -124,7 +186,7 @@ func (n *Netplane) prepareHostCapture(ctx context.Context, s Session, scope cont
 				return s, false, err
 			}
 			id := store.ID("host_capture")
-			r := hostCaptureRecord{ID: id, WorkspaceID: s.WorkspaceID, SessionID: s.SessionID, DeviceID: s.DeviceID, ScopeHash: captureHash(scope), Component: component, Registry: registry.Identity, State: "prepared", Configuration: iossimcapture.Configuration{SessionID: s.SessionID, CaptureID: id, Generation: s.BindingID, ProxyHost: "127.0.0.1", ProxyPort: uint16(port), Targets: []iossimcapture.Target{target}}}
+			r := hostCaptureRecord{ID: id, WorkspaceID: s.WorkspaceID, SessionID: s.SessionID, DeviceID: s.DeviceID, ScopeHash: captureHash(scope), Component: component, Registry: registry.Identity, State: "prepared", Configuration: iossimcapture.Configuration{SessionID: s.SessionID, CaptureID: id, Generation: s.BindingID, ProxyHost: "127.0.0.1", ProxyPort: uint16(port), Targets: []iossimcapture.Target{target}, LoopbackEndpoints: loopbackEndpoints}}
 			bridge, bridgeErr := n.newHostCaptureBridgeLocked(s, id)
 			if bridgeErr != nil {
 				return s, false, bridgeErr
@@ -1230,9 +1292,14 @@ func (n *Netplane) closeHostCaptureSessionCapture(ctx context.Context, workspace
 		present := n.hostCaptureBridges[r.ID] != nil
 		n.mu.Unlock()
 		if !present {
-			return errors.New("HOST_CAPTURE_ENGINE_LIFETIME_CHANGED")
-		}
-		if err = n.closeHostCaptureBridge(ctx, r.ID); err != nil {
+			// A previous Engine can leave an exact provider-removed terminal page
+			// after its local bridge is already gone. The terminal page proves the
+			// callbacks and active flows were retired even though this bridge never
+			// accepted a socket in the current lifetime.
+			if !hostCaptureSourceRetiredWithoutBridge(r) {
+				return errors.New("HOST_CAPTURE_ENGINE_LIFETIME_CHANGED")
+			}
+		} else if err = n.closeHostCaptureBridge(ctx, r.ID); err != nil {
 			return err
 		}
 	}
@@ -1547,6 +1614,9 @@ func hostCaptureFlowTarget(configuration iossimcapture.Configuration, event map[
 	}
 	if event["simulatorID"] != target.SimulatorID {
 		return errors.New("HOST_CAPTURE_FLOW_APP_CHANGED")
+	}
+	if endpoint, _ := event["applicationEndpoint"].(string); !configuration.AllowsEndpoint(endpoint) {
+		return errors.New("HOST_CAPTURE_FLOW_ENDPOINT_OUTSIDE_SCOPE")
 	}
 	return nil
 }

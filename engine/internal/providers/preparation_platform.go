@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/proxyroute"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -362,6 +363,26 @@ func (p *PlatformProvider) ClosePreparationForward(ctx context.Context, r contra
 		if err != nil {
 			return false, err
 		}
+		if p.Name == "harmony" {
+			rows, err := proxyroute.HDCInventory(raw, serial)
+			if err != nil {
+				return false, errors.Join(errors.New("FORWARD_INVENTORY_UNCONFIRMED"), err)
+			}
+			found := false
+			for _, row := range rows {
+				if row.First != local {
+					continue
+				}
+				if found || row.Target != serial || row.Second != target || row.Direction != "forward" {
+					return false, errors.New("FORWARD_OWNERSHIP_CHANGED")
+				}
+				found = true
+			}
+			return found, nil
+		}
+		if p.Name != "android" {
+			return false, errors.New("FORWARD_PLATFORM_UNSUPPORTED")
+		}
 		lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
 		found := false
 		for _, line := range lines {
@@ -369,31 +390,14 @@ func (p *PlatformProvider) ClosePreparationForward(ctx context.Context, r contra
 			if len(f) == 0 {
 				continue
 			}
-			if p.Name == "harmony" && len(lines) == 1 && line == "[Empty]" {
-				continue
+			if len(f) != 3 || !validForwardEndpoint(f[1]) || !validForwardEndpoint(f[2]) {
+				return false, errors.New("FORWARD_INVENTORY_UNCONFIRMED")
 			}
-			if p.Name == "android" {
-				if len(f) != 3 || !validForwardEndpoint(f[1]) || !validForwardEndpoint(f[2]) {
-					return false, errors.New("FORWARD_INVENTORY_UNCONFIRMED")
+			if f[1] == local {
+				if f[0] != serial || f[2] != target {
+					return false, errors.New("FORWARD_OWNERSHIP_CHANGED")
 				}
-				if f[1] == local {
-					if f[0] != serial || f[2] != target {
-						return false, errors.New("FORWARD_OWNERSHIP_CHANGED")
-					}
-					found = true
-				}
-			} else if p.Name == "harmony" {
-				if len(f) != 4 || !validForwardEndpoint(f[1]) || !validForwardEndpoint(f[2]) || (f[3] != "[Forward]" && f[3] != "[Reverse]") {
-					return false, errors.New("FORWARD_INVENTORY_UNCONFIRMED")
-				}
-				if f[1] == local {
-					if f[0] != serial || f[2] != target || f[3] != "[Forward]" {
-						return false, errors.New("FORWARD_OWNERSHIP_CHANGED")
-					}
-					found = true
-				}
-			} else {
-				return false, errors.New("FORWARD_PLATFORM_UNSUPPORTED")
+				found = true
 			}
 		}
 		return found, nil

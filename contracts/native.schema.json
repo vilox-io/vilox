@@ -466,14 +466,15 @@
     },
     "NativeCaptureTrustRequest": {
       "type": "object",
-      "description": "Read-only observation of the device trust store for the current Vilox CA. The leaf is evidence to evaluate, never an anchor.",
+      "description": "Read-only observation of the device trust store for the current Vilox CA. The root DER identifies an existing trust-store entry. Neither certificate is installed or supplied as a trust anchor.",
       "properties": {
         "deviceId": {"type": "string", "minLength": 1, "maxLength": 200},
         "preparationId": {"type": "string", "minLength": 1, "maxLength": 200},
         "caSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "caDer": {"type": "string", "minLength": 1, "maxLength": 4096},
         "leafDer": {"type": "string", "minLength": 1, "maxLength": 4096}
       },
-      "required": ["deviceId", "preparationId", "caSha256", "leafDer"],
+      "required": ["deviceId", "preparationId", "caSha256", "caDer", "leafDer"],
       "additionalProperties": false
     },
     "NativeCaptureTrustResult": {

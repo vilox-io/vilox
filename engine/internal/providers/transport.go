@@ -529,7 +529,7 @@ func (r *AgentRegistry) Get(d contracts.Device) (*Agent, error) {
 
 // ReadCaptureTrust uses the exact current native binding. It cannot launch
 // an App, change system trust, or take ownership of the execution session.
-func (r *AgentRegistry) ReadCaptureTrust(ctx context.Context, d contracts.Device, caSHA256, leafDER string) (bool, error) {
+func (r *AgentRegistry) ReadCaptureTrust(ctx context.Context, d contracts.Device, q contracts.NativeCaptureTrustRequest) (bool, error) {
 	a, err := r.Get(d)
 	if err != nil {
 		return false, err
@@ -537,7 +537,8 @@ func (r *AgentRegistry) ReadCaptureTrust(ctx context.Context, d contracts.Device
 	if a.ConfigurationPreparationID == "" || d.ConnectionGeneration == "" || a.ConnectionGeneration() != d.ConnectionGeneration {
 		return false, errors.New("NETWORK_CAPTURE_TRUST_BINDING_CHANGED")
 	}
-	q := contracts.NativeCaptureTrustRequest{DeviceID: d.DeviceID, PreparationID: a.ConfigurationPreparationID, CaSha256: caSHA256, LeafDer: leafDER}
+	q.DeviceID = d.DeviceID
+	q.PreparationID = a.ConfigurationPreparationID
 	var result contracts.NativeCaptureTrustResult
 	ctx, cancel := context.WithTimeout(ctx, nativeControlTimeout)
 	defer cancel()

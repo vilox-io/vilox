@@ -346,7 +346,7 @@ func (n *Netplane) preloadHostCaptureCheckpointPages(ctx context.Context, r *hos
 		if err = pages.preflightCheckpointHistory(owner, ref, page.events); err != nil {
 			return err
 		}
-		if cached, ok := pages.pages[ref.EvidenceID]; ok && !cached.lifecycleDocsProven {
+		if !page.lifecycleDocsProven && pages.lifecycleProofs[ref.EvidenceID] != ref {
 			documents := make(map[string]map[string]any, len(page.events))
 			for _, event := range page.events {
 				name, _ := event.Data["event"].(string)
@@ -358,11 +358,21 @@ func (n *Netplane) preloadHostCaptureCheckpointPages(ctx context.Context, r *hos
 			if err := n.DB.VerifyHostCaptureEventPage(ctx, r.WorkspaceID, documents); err != nil {
 				return err
 			}
-			// Import creates these event documents once. The cut reader still
-			// validates owner, history and exact page references. If the page
-			// is evicted or arrived after preflight, verify its documents there.
-			cached.lifecycleDocsProven = true
-			pages.pages[ref.EvidenceID] = cached
+			// Keep the verification of create-only rows independently from
+			// their much larger decoded event page. The held reader still
+			// checks the exact reference and authenticates the page on read.
+			charge := len(ref.EvidenceID) + len(ref.SHA256) + 128
+			if pages.pool.acquireWithHeadroom(r.WorkspaceID, charge, recordingLiveCaptureHeadroom) {
+				if pages.lifecycleProofs == nil {
+					pages.lifecycleProofs = make(map[string]hostCaptureSourcePageRef)
+				}
+				pages.lifecycleProofs[ref.EvidenceID] = ref
+				pages.lifecycleProofCharge += charge
+			}
+			if cached, ok := pages.pages[ref.EvidenceID]; ok {
+				cached.lifecycleDocsProven = true
+				pages.pages[ref.EvidenceID] = cached
+			}
 		}
 		through = ref.Through
 	}

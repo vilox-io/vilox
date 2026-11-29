@@ -67,10 +67,31 @@ func (p *Provider) disposePreparedNativeSource(ctx context.Context, r contracts.
 	if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
-	if err := nativeForwardBinding(r.CandidateDevice, r); err != nil {
+	// A prior close can retire the owned forward before this reverse-ordered
+	// native-process resource is retried. If the original App is already gone,
+	// do not recreate a transport merely to ask the absent process to dispose.
+	// The existing OS-close path re-reads the original incarnation, installed
+	// identity, complete App/SDK inventories and launchers before proving
+	// already-exited closure.
+	rows, rowsErr := p.nativeSourceProcessTable(ctx, carrier)
+	if rowsErr != nil {
+		return "", rowsErr
+	}
+	if !nativeSourceAppPresent(rows) {
+		return p.closePreparedNativeSourceOS(ctx, r, carrier)
+	}
+	if err := nativeForwardRetirementBinding(r.CandidateDevice, r); err != nil {
 		return "", err
 	}
-	if err := p.restoreForwardMapping(ctx, carrier, providers.BindingInt(r, "forwardPort"), "tcp:37191"); err != nil {
+	port := providers.BindingInt(r, "forwardPort")
+	if retiredNativeForward(r) {
+		defer func() {
+			closed, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			resultErr = errors.Join(resultErr, p.closeOwnedNativeForward(closed, carrier, port))
+		}()
+	}
+	if err := p.restoreForwardMapping(ctx, carrier, port, "tcp:37191"); err != nil {
 		return "", err
 	}
 	agent, err := providers.NewAgent(providers.BindingString(r, "endpoint"))
@@ -157,6 +178,27 @@ func (p *Provider) observePreparationDispose(ctx context.Context, r contracts.Pr
 	}
 	if terminal.Owner != diagnosticOwner(r) || terminal.Version != "1" || terminal.State != "exited" || !terminal.ProducerClosed || terminal.StdoutCloseError != "" || terminal.StderrCloseError != "" {
 		return "", errors.New("HARMONY_PREPARATION_DISPOSE_RUNNER_UNCONFIRMED")
+	}
+	// The host may receive an accepted disposal response and then exit before
+	// the Runner can flush its final TestFinished records. Current App and
+	// launcher absence are independent, stronger evidence that the source is
+	// gone; never infer this from a missing terminal or partial output alone.
+	if reply.State == "accepted" {
+		if err := p.waitPreparationDisposeSourceAbsent(ctx, r, carrier); err == nil {
+			if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
+				return "", err
+			}
+			receipt, digestErr := json.Marshal(map[string]any{
+				"terminal":        terminal,
+				"response":        reply,
+				"processAbsent":   true,
+				"launchersAbsent": true,
+			})
+			if digestErr != nil {
+				return "", digestErr
+			}
+			return "runner-preparation-disposed-after-accepted-host-exit:" + r.PreparationID + ":" + digest.Hash(receipt), nil
+		}
 	}
 	if terminal.Error != "" {
 		if terminal.Error != "signal: interrupt" || reply.State != "accepted" {

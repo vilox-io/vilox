@@ -485,6 +485,12 @@ export function useStudioController(readOnlyReport = false) {
               if (store.read().connection !== "online") setConnection("failed");
               return;
             }
+            // A transport gap is recoverable. Keep the last confirmed snapshot
+            // and loaded history on screen while the subscription loop retries.
+            if (!(e instanceof StudioError) || e.code === "STUDIO_UNREACHABLE") {
+              setConnection("connecting");
+              return;
+            }
             setConnection("failed");
             setDevices([]);
             setDeviceOccupancies([]);
@@ -541,45 +547,56 @@ export function useStudioController(readOnlyReport = false) {
     if (!startupComplete) return;
     setRunActivity({});
     let disposed = false;
-    let disconnected = false;
+    let reconnecting = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let stableTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryDelay = 500;
     let stop: (() => void) | undefined;
     const current = () =>
       !disposed &&
       mounted.current &&
       selectedWorkspace.current === workspace &&
       workspaceVisit.current === visit;
+    const clearTimers = () => {
+      clearTimeout(retryTimer);
+      clearTimeout(stableTimer);
+      retryTimer = undefined;
+      stableTimer = undefined;
+    };
+    const scheduleReconnect = () => {
+      if (!current() || reconnecting) return;
+      reconnecting = true;
+      clearTimers();
+      setConnection("connecting");
+      retryTimer = setTimeout(() => {
+        retryTimer = undefined;
+        void connect();
+      }, retryDelay);
+      retryDelay = Math.min(retryDelay * 2, 8000);
+    };
     function offline() {
-      if (!current() || disconnected) return;
-      disconnected = true;
-      refreshOwner.current?.coordinator.dispose();
-      refreshOwner.current = null;
+      if (!current()) return;
       stop?.();
       stop = undefined;
-      setConnection("failed");
-      setDevices([]);
-      setDeviceOccupancies([]);
-      setManualHolds([]);
-      setPreparations([]);
-      setCandidates([]);
-      void cachedReports(workspace || undefined)
-        .then((saved) => {
-          // A new refresh owns any later result. Do not let an older offline
-          // cache read replace the history it has just published.
-          if (current() && !refreshOwner.current)
-            setRuns(saved.map((r) => r.run).reverse());
-        })
-        .catch(() => {});
+      scheduleReconnect();
     }
-    void (async () => {
+    async function connect() {
+      if (!current()) return;
+      reconnecting = false;
       const ready = await refresh();
-      if (disposed || !ready) return;
+      if (!current()) return;
+      if (!ready) {
+        scheduleReconnect();
+        return;
+      }
       // Device rows are global, but preparation/session notifications can be
       // committed in a different workspace. Subscribe from this snapshot's
       // global watermark; only the current workspace owns history refreshes.
       const dispose = await subscribe(
         "",
         (event) => {
-          if (!current() || disconnected) return;
+          if (!current() || reconnecting) return;
+          deviceEventCursor.current = event.seq;
           const local = event.workspaceId === workspace;
           if (!local && !event.kind.startsWith("device.") &&
               !event.kind.startsWith("hold.") &&
@@ -605,11 +622,23 @@ export function useStudioController(readOnlyReport = false) {
         offline,
         deviceEventCursor.current,
       );
-      if (disposed || disconnected) dispose();
-      else stop = dispose;
-    })().catch(offline);
+      if (!current()) {
+        dispose();
+        return;
+      }
+      stop = dispose;
+      setError("");
+      // A stream that repeatedly dies immediately must not hot-loop. Only a
+      // stream that stayed up gets the fast retry budget back.
+      stableTimer = setTimeout(() => {
+        stableTimer = undefined;
+        retryDelay = 500;
+      }, 15000);
+    }
+    void connect().catch(offline);
     return () => {
       disposed = true;
+      clearTimers();
       stop?.();
     };
   }, [refresh, workspace, visit, connectionRevision, startupComplete]);

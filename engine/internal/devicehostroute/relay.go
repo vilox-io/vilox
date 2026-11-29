@@ -518,6 +518,94 @@ func (m *Manager) retireRelay(ctx context.Context, route record) error {
 	return m.retireOwnedRelay(ctx, live)
 }
 
+// retireRelayAfterAbsence reconciles a relay owned by an interrupted Engine.
+// The caller has just proven the exact remote carrier absent. The replacement
+// Engine may retire durable relay state only when it also proves no local
+// listener owns the carrier and every attachment producer already retired.
+func (m *Manager) retireRelayAfterAbsence(ctx context.Context, route record, absenceProof string) error {
+	if route.RelayID == "" || route.CarrierAddress == "" || absenceProof == "" {
+		return errors.New("HOST_ROUTE_RELAY_RETIREMENT_UNCONFIRMED")
+	}
+	current, closure, routeRevision, closureRevision, err := m.load(ctx, route.WorkspaceID, route.RouteID)
+	if err != nil {
+		return err
+	}
+	if current.RouteID != route.RouteID || current.WorkspaceID != route.WorkspaceID ||
+		current.DeviceID != route.DeviceID || current.ResourceID != route.ResourceID ||
+		current.CarrierAddress != route.CarrierAddress || current.RelayID != route.RelayID ||
+		routeOwner(current) != routeOwner(route) || current.State == "closed" ||
+		closure.Status == "closed" {
+		return errors.New("HOST_ROUTE_RELAY_OWNER_CHANGED")
+	}
+	m.mu.Lock()
+	live := m.relays[route.RouteID]
+	m.mu.Unlock()
+	if live != nil {
+		return m.retireRelay(ctx, route)
+	}
+	receipt, revision, err := m.relayReceipt(ctx, current)
+	if err != nil {
+		return err
+	}
+	if receipt.State == "closed" && receipt.ProofRef == relayRetirementProof(route.RelayID, routeOwner(route)) {
+		return nil
+	}
+	if receipt.State != "listening" && receipt.State != "fenced" {
+		return errors.New("HOST_ROUTE_RELAY_RETIREMENT_UNCONFIRMED")
+	}
+	if err := m.retiredRelayAttachments(ctx, route); err != nil {
+		return err
+	}
+	// Binding the exact carrier proves this process does not retain the
+	// predecessor's listener. Hold it only long enough to establish that fact;
+	// route admission remains blocked until the closed receipt publishes.
+	probe, err := net.Listen("tcp", route.CarrierAddress)
+	if err != nil {
+		return errors.Join(errors.New("HOST_ROUTE_RELAY_PRODUCER_STILL_ACTIVE"), err)
+	}
+	if err := probe.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		return err
+	}
+	receipt.State, receipt.ProofRef = "closed", relayRetirementProof(route.RelayID, routeOwner(route))
+	return m.db.Batch(ctx, []store.Doc{
+		{Kind: "host_service_route", ID: route.RouteID, Workspace: route.WorkspaceID, Expected: &routeRevision, ReadOnly: true},
+		{Kind: "closure", ID: route.ResourceID, Workspace: route.WorkspaceID, Expected: &closureRevision, ReadOnly: true},
+		{Kind: "host_route_relay", ID: route.RelayID, Workspace: route.WorkspaceID, Value: receipt, Expected: &revision},
+	}, "device.route_replacement_relay_retired", route.RouteID, map[string]any{
+		"carrierAddress": route.CarrierAddress,
+		"carrierProof":   absenceProof,
+	})
+}
+
+// retiredRelayAttachments proves no attachment belonging to this route can
+// still admit traffic. It is used only after the route lane is held and the
+// exact remote carrier is absent.
+func (m *Manager) retiredRelayAttachments(ctx context.Context, route record) error {
+	rows, err := m.db.List(ctx, "host_route_relay_attachment", route.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	for _, raw := range rows {
+		var attachment attachmentReceipt
+		if err := json.Unmarshal(raw, &attachment); err != nil {
+			return err
+		}
+		if attachment.RelayID == route.RelayID && attachment.RouteID != route.RouteID {
+			return errors.New("HOST_ROUTE_RELAY_ATTACHMENT_OWNER_CHANGED")
+		}
+		if attachment.RouteID != route.RouteID {
+			continue
+		}
+		retired := attachment.ProducersRetired &&
+			(attachment.State == "detached" || attachment.State == "never_attached")
+		if attachment.AttachmentID == "" || attachment.RelayID != route.RelayID ||
+			attachment.OwnerHash != routeOwner(route) || !retired {
+			return errors.New("HOST_ROUTE_RELAY_ATTACHMENT_STILL_ACTIVE")
+		}
+	}
+	return nil
+}
+
 // The caller holds this original relay's route lane. A successful actual stop
 // and callback join is durable independently of remote mapping absence; it
 // cannot release the route's port or close its resource by itself.

@@ -100,6 +100,10 @@ func (b *runtimeBinding) stopAttemptRules() {
 }
 
 func (n *Netplane) lockAttemptBinding(ctx context.Context, workspace, bindingID string) (*runtimeBinding, []store.Doc, error) {
+	return n.lockAttemptBindingForRules(ctx, workspace, bindingID, false)
+}
+
+func (n *Netplane) lockAttemptBindingForRules(ctx context.Context, workspace, bindingID string, removeRule bool) (*runtimeBinding, []store.Doc, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
@@ -126,7 +130,7 @@ func (n *Netplane) lockAttemptBinding(ctx context.Context, workspace, bindingID 
 	}
 	binding.admission.Lock()
 	n.mu.Unlock()
-	guards, err := n.attemptScopeGuards(ctx, workspace, binding)
+	guards, err := n.attemptBindingGuards(ctx, workspace, binding, removeRule)
 	if err != nil || binding.admissionClosed || binding.ctx.Err() != nil || binding.Info.State != "active" || !binding.Info.Ready {
 		binding.admission.Unlock()
 		if err == nil {
@@ -151,6 +155,10 @@ func attemptNetworkOwnerGuard(workspace string, attempt contracts.Attempt, bindi
 }
 
 func (n *Netplane) attemptScopeGuards(ctx context.Context, workspace string, binding *runtimeBinding) ([]store.Doc, error) {
+	return n.attemptBindingGuards(ctx, workspace, binding, false)
+}
+
+func (n *Netplane) attemptBindingGuards(ctx context.Context, workspace string, binding *runtimeBinding, removeRule bool) ([]store.Doc, error) {
 	var attempt contracts.Attempt
 	_, err := n.DB.GetInWorkspace(ctx, "attempt", binding.Info.AttemptID, workspace, &attempt)
 	if err != nil {
@@ -191,7 +199,11 @@ func (n *Netplane) attemptScopeGuards(ctx context.Context, workspace string, bin
 			return nil, errors.New("HOST_ROUTE_ATTEMPT_OWNER_CHANGED")
 		}
 		docs = append(docs, store.Doc{Kind: "host_route_attempt", ID: source.SourceID, Workspace: workspace, Expected: &rev, ReadOnly: true})
-		docs = append(docs, n.HostRoutes.CaptureLeaseGuards(source.Selection, source.LeaseID)...)
+		if removeRule {
+			docs = append(docs, n.HostRoutes.CaptureLeaseRemovalGuards(source.Selection, source.LeaseID)...)
+		} else {
+			docs = append(docs, n.HostRoutes.CaptureLeaseGuards(source.Selection, source.LeaseID)...)
+		}
 	} else if !errors.Is(e, store.ErrNotFound) {
 		return nil, e
 	}
@@ -315,7 +327,7 @@ func (n *Netplane) publishAttemptRuleSnapshot(ctx context.Context, workspace str
 
 func (n *Netplane) RemoveAttemptMock(ctx context.Context, workspace, bindingID string, q contracts.AttemptNetUnmockParams) (contracts.NetworkMockMutation, error) {
 	var result contracts.NetworkMockMutation
-	binding, guards, err := n.lockAttemptBinding(ctx, workspace, bindingID)
+	binding, guards, err := n.lockAttemptBindingForRules(ctx, workspace, bindingID, true)
 	if err != nil {
 		return result, err
 	}

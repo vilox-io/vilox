@@ -27,7 +27,14 @@ func InstalledTool(name string) string {
 		if root := os.Getenv("HDC_HOME"); root != "" {
 			candidates = append(candidates, filepath.Join(root, "hdc"))
 		}
-		for _, root := range []string{os.Getenv("OHOS_BASE_SDK_HOME"), os.Getenv("DEVECO_SDK_HOME"), os.Getenv("SDK_HOME"), "/Applications/DevEco-Studio.app/Contents/sdk"} {
+		for _, root := range []string{
+			os.Getenv("OHOS_BASE_SDK_HOME"),
+			os.Getenv("DEVECO_SDK_HOME"),
+			os.Getenv("SDK_HOME"),
+			"/Applications/DevEco-Studio.app/Contents/sdk",
+			filepath.Join(home, "Library/Huawei/Sdk/openharmony"),
+			filepath.Join(home, "Library/Huawei/Sdk/hmscore"),
+		} {
 			if root != "" {
 				candidates = append(candidates, hdcSDKCandidates(root)...)
 			}

@@ -580,7 +580,13 @@ func (m *Manager) closeRoute(ctx context.Context, workspace, id string) (contrac
 		}
 	}
 	if err == nil && proof != "" {
-		err = m.retireRelay(ctx, r)
+		// A replacement Engine has no live relay after its predecessor exits.
+		// Retiring that durable receipt is safe only after the exact carrier is
+		// absent, the old host port is unowned, and every attachment is retired.
+		// Direct routes own only an address descriptor and have no relay.
+		if r.RelayID != "" {
+			err = m.retireRelayAfterAbsence(ctx, r, proof)
+		}
 	}
 	if err != nil || proof == "" {
 		var failure *Error

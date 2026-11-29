@@ -162,7 +162,7 @@ func (s *Server) networkTestNetworkState(ctx context.Context, workspace string, 
 			appID != "" && c.Scope.Requested.Kind == "apps" && !slices.Contains(c.Scope.Requested.AppIDs, appID) {
 			return networkTestSessionState{State: "not_ready", Code: "NETWORK_CAPTURE_DEFINITION_SCOPE_CHANGED"}, nil
 		}
-		if c.State != "ready" || c.ScopeHash == "" ||
+		if (c.State != "ready" && c.State != "active") || c.ScopeHash == "" ||
 			c.Grant.ScopeHash == "" || c.ScopeHash != c.Grant.ScopeHash ||
 			c.GrantedRunID != session.Owner.RunID {
 			return networkTestSessionState{State: "not_ready", Code: "NETWORK_CAPTURE_RUN_AUTHORIZATION_REQUIRED"}, nil

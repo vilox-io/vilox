@@ -132,14 +132,15 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 		return recording.NetworkRecording, err
 	}
 	var coverageKnowledgeThrough, coverageProofThrough int64
-	var hostSourceThrough uint64
 	hostBoundary, isHost, err := n.recordingHostSourceBoundary(ctx, workspace, recording)
 	if err != nil {
 		return recording.NetworkRecording, err
 	}
 	if isHost {
 		coverageKnowledgeThrough, coverageProofThrough = hostBoundary.KnowledgeThrough, hostBoundary.ProofThrough
-		hostSourceThrough = hostBoundary.ReleaseThrough
+		if err := n.SyncAttemptCaptureThrough(ctx, workspace, bindingID, hostBoundary.ReleaseThrough); err != nil {
+			return recording.NetworkRecording, err
+		}
 	} else if err := n.SyncAttemptCapture(ctx, workspace, bindingID); err != nil {
 		return recording.NetworkRecording, err
 	}
@@ -164,6 +165,15 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 	coverageGap, captureSynchronized := false, false
 	coverageRefs := map[string]bool{}
 	coverageReasons := map[string]bool{}
+	includeCoverage := func(coverage requestCoverage) {
+		coverageGap = coverageGap || coverage.Gap
+		for _, reason := range coverage.GapReasons {
+			coverageReasons[reason] = true
+		}
+		for _, ref := range coverage.EvidenceRefs {
+			coverageRefs[ref] = true
+		}
+	}
 	for {
 		wake := n.DB.Wake()
 		pending := false
@@ -229,9 +239,23 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 				}
 				after = cursor
 				if !more {
-					return nil, nil
+					break
 				}
 			}
+			if !isHost {
+				return nil, nil
+			}
+			if membershipWindow == nil {
+				return nil, errors.New("NETWORK_RECORDING_SOURCE_PROOF_MISSING")
+			}
+			// Membership and coverage describe the same frozen host window.
+			// Reuse the proof verified in this snapshot, after synchronizing its
+			// release. Later keep-alive traffic cannot change that window.
+			coverage, err := n.requestVerifiedRecordingWindowCoverage(read, workspace, recording, membershipWindow, plan)
+			if err == nil {
+				includeCoverage(coverage)
+			}
+			return nil, err
 		})
 		if err != nil {
 			return recording.NetworkRecording, err
@@ -240,29 +264,7 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 			pending = pending || member.flow.Lifecycle == "open" || member.flow.Lifecycle == ""
 		}
 		if isHost {
-			// A host checkpoint freezes the request domain. Socket keep-alive and
-			// response completion can outlive that cut, so wait only for the
-			// producer's bounded publications and let recordingObservation mark
-			// an unfinished response as incomplete.
-			if captureSynchronized && !memberChanged {
-				break
-			}
-			_, coverage, hostChanged, err := n.syncAttemptRecordingRequestFacts(readCtx, workspace, binding, recording, after, plan, hostSourceThrough, coverageKnowledgeThrough, coverageProofThrough)
-			if err != nil {
-				return recording.NetworkRecording, err
-			}
-			coverageGap = coverageGap || coverage.Gap
-			for _, reason := range coverage.GapReasons {
-				coverageReasons[reason] = true
-			}
-			for _, ref := range coverage.EvidenceRefs {
-				coverageRefs[ref] = true
-			}
-			captureSynchronized = true
-			if !hostChanged {
-				break
-			}
-			continue
+			break
 		}
 		if !pending {
 			// Native journals contain transport observations/coverage, not Flow
@@ -273,17 +275,11 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 			if captureSynchronized && !memberChanged {
 				break
 			}
-			_, coverage, hostChanged, err := n.syncAttemptRecordingRequestFacts(readCtx, workspace, binding, recording, after, plan, hostSourceThrough, coverageKnowledgeThrough, coverageProofThrough)
+			_, coverage, hostChanged, err := n.syncAttemptRecordingRequestFacts(readCtx, workspace, binding, recording, after, plan)
 			if err != nil {
 				return recording.NetworkRecording, err
 			}
-			coverageGap = coverageGap || coverage.Gap
-			for _, reason := range coverage.GapReasons {
-				coverageReasons[reason] = true
-			}
-			for _, ref := range coverage.EvidenceRefs {
-				coverageRefs[ref] = true
-			}
+			includeCoverage(coverage)
 			captureSynchronized = true
 			if !hostChanged {
 				break

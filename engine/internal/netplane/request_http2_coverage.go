@@ -38,9 +38,14 @@ func (r *tcpHostReceipt) http2RequestPrefixForRecordingTerminal() *http2RequestP
 	if r == nil || !r.Cancelled ||
 		r.Terminal != "tunnel_cancelled" && r.Terminal != "transparent_http_drain_failed" ||
 		r.Connect != nil || r.CloseError != "" || r.Protocol != "tls" ||
-		r.Wire == nil || !r.Wire.Valid(tcpHostStreamProducer) || r.Wire.ReadError != "" ||
-		r.WireReadErrors != 0 || r.HTTP1ReadInterruptWireErrors != 0 ||
+		r.Wire == nil || !r.Wire.Valid(tcpHostStreamProducer) || r.HTTP1ReadInterruptWireErrors != 0 ||
 		!r.TLSHandshakeComplete || !r.TLSRecordBoundaries {
+		return nil
+	}
+	if r.HTTP2PeerGoAwayDrained && r.Wire.ReadEOF && r.WireReadErrors <= 1 {
+		return r.requestScope().verifiedHTTP2RequestDomain(true, false, "", true)
+	}
+	if r.Wire.ReadError != "" || r.WireReadErrors != 0 {
 		return nil
 	}
 	var retirement struct {
@@ -87,6 +92,10 @@ func (scope requestProtocolScope) http2RequestPrefix(requestBounded bool) *http2
 }
 
 func (scope requestProtocolScope) verifiedHTTP2RequestPrefix(requestBounded, controlOnly bool, recordingTerminalError string) *http2RequestPrefixFacts {
+	return scope.verifiedHTTP2RequestDomain(requestBounded, controlOnly, recordingTerminalError, false)
+}
+
+func (scope requestProtocolScope) verifiedHTTP2RequestDomain(requestBounded, controlOnly bool, recordingTerminalError string, peerGoAwayDrained bool) *http2RequestPrefixFacts {
 	var http struct {
 		ApplicationReadBytes            int64           `json:"applicationReadBytes"`
 		ApplicationReadEOF              bool            `json:"applicationReadEOF"`
@@ -95,6 +104,7 @@ func (scope requestProtocolScope) verifiedHTTP2RequestPrefix(requestBounded, con
 		ProtocolReadEOF                 bool            `json:"protocolReadEOF"`
 		ProtocolReadEOFBeforeLocalClose bool            `json:"protocolReadEOFBeforeLocalClose"`
 		ApplicationTailBytes            int64           `json:"applicationTailBytes"`
+		ApplicationTailSHA256           string          `json:"applicationTailSHA256"`
 		ApplicationHandoffBytes         int64           `json:"applicationHandoffBytes"`
 		ApplicationHandoffError         string          `json:"applicationHandoffError"`
 		RawTailBytes                    int64           `json:"rawTailBytes"`
@@ -107,10 +117,21 @@ func (scope requestProtocolScope) verifiedHTTP2RequestPrefix(requestBounded, con
 			RequestPrefix json.RawMessage `json:"requestPrefix"`
 		} `json:"protocolTerminalFacts"`
 	}
-	if contracts.DecodeJSON(scope.HTTPRetirement, &http) != nil || !http.ProtocolReadEOF || !http.ProtocolReadEOFBeforeLocalClose || !http.ApplicationReadEOF ||
-		http.ApplicationReadError != "" || http.ApplicationHandoffError != "" || http.ApplicationHandoffBytes != 0 ||
-		http.ApplicationTailBytes != 0 || http.RawTailBytes != 0 || http.ActualCloseError != "" ||
-		http.CloseContextError != "" || http.CarrierRetirementError != "" {
+	if contracts.DecodeJSON(scope.HTTPRetirement, &http) != nil || !http.ApplicationReadEOF ||
+		http.ApplicationReadError != "" || http.ApplicationHandoffBytes != 0 || http.RawTailBytes != 0 ||
+		http.ActualCloseError != "" || http.CloseContextError != "" || http.CarrierRetirementError != "" {
+		return nil
+	}
+	applicationRequestBytes := http.ApplicationReadBytes
+	if peerGoAwayDrained {
+		// This receipt comes from the same joined read owner. Its complete
+		// terminal control frame does not enlarge the request stream domain.
+		if (inputCheckpointPrefix{Bytes: http.ApplicationTailBytes, SHA256: http.ApplicationTailSHA256}) != http2PeerGoAway ||
+			len(http.HTTP1RequestPrefix) != 0 || len(http.H2CUpgrade) != 0 {
+			return nil
+		}
+		applicationRequestBytes -= http.ApplicationTailBytes
+	} else if !http.ProtocolReadEOF || !http.ProtocolReadEOFBeforeLocalClose || http.ApplicationHandoffError != "" || http.ApplicationTailBytes != 0 {
 		return nil
 	}
 	var fields map[string]json.RawMessage
@@ -138,7 +159,8 @@ func (scope requestProtocolScope) verifiedHTTP2RequestPrefix(requestBounded, con
 		prefix.UnfinishedResponseStreams < 0 ||
 		recordingTerminalError != "" &&
 			(prefix.UnfinishedRequestStreams != 0 || prefix.UnfinishedResponseStreams != 0 || len(prefix.UnfinishedStreams) != 0) ||
-		recordingTerminalError == "" && !controlOnly && len(prefix.UnfinishedStreams) == 0 &&
+		peerGoAwayDrained && (len(prefix.UnfinishedStreams) != 0 || prefix.UnfinishedResponseStreams != 0 || prefix.ProtocolError) ||
+		recordingTerminalError == "" && !controlOnly && !peerGoAwayDrained && len(prefix.UnfinishedStreams) == 0 &&
 			(len(prefix.ResponseProtocolErrors) != 1 || prefix.ResponseProtocolErrors[http2ResponseReset] <= 0) {
 		return nil
 	}
@@ -171,7 +193,7 @@ func (scope requestProtocolScope) verifiedHTTP2RequestPrefix(requestBounded, con
 		// Keep the pure-H2 domain strict: no synthetic Upgrade stream or H1
 		// bytes can be hidden in its original all-H2 receipt.
 		if len(http.H2CUpgrade) != 0 || prefix.UpgradeRequest != nil || prefix.AdmittedRequestStreams <= 0 ||
-			prefix.ClientBytes != http.ProtocolReadBytes || prefix.ClientBytes != http.ApplicationReadBytes ||
+			prefix.ClientBytes != http.ProtocolReadBytes || prefix.ClientBytes != applicationRequestBytes ||
 			prefix.AdmittedRequestStreams != scope.DecodedRequests {
 			return nil
 		}

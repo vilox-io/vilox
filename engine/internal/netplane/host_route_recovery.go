@@ -19,7 +19,7 @@ func (n *Netplane) resumeRetiredHostRouteRun(ctx context.Context, expected Sessi
 	if err != nil {
 		return expected, err
 	}
-	if lease.ID != expected.SessionID+":"+expected.Owner.RunID || lease.WorkspaceID != w || lease.SessionID != expected.SessionID || lease.DeviceID != expected.DeviceID || lease.RunID != expected.Owner.RunID || lease.Selection.Route.WorkspaceID != w || lease.Selection.Route.DeviceID != expected.DeviceID || lease.Selection.OwnerHash != expectedLease.Selection.OwnerHash || lease.Selection.Route.RouteID != expectedLease.Selection.Route.RouteID || lease.State != "retired" {
+	if lease.ID != expected.SessionID+":"+expected.Owner.RunID || lease.WorkspaceID != w || lease.SessionID != expected.SessionID || lease.DeviceID != expected.DeviceID || lease.RunID != expected.Owner.RunID || lease.LeaseID == "" || lease.LeaseID != expectedLease.LeaseID || lease.Selection.Route.WorkspaceID != w || lease.Selection.Route.DeviceID != expected.DeviceID || lease.Selection.OwnerHash != expectedLease.Selection.OwnerHash || lease.Selection.Route.RouteID != expectedLease.Selection.Route.RouteID || lease.State != "retired" {
 		return expected, errors.New("HOST_ROUTE_RUN_RETIREMENT_UNCONFIRMED")
 	}
 	docs, err := n.closedHostRouteResource(ctx, w, hostRouteRunResource(lease), "host-route-run-producers-retired:"+lease.ID+":"+lease.Selection.OwnerHash)
@@ -49,7 +49,7 @@ func (n *Netplane) resumeRetiredHostRouteRun(ctx context.Context, expected Sessi
 		if e != nil {
 			return expected, e
 		}
-		if r.SessionID != lease.SessionID || r.RunID != lease.RunID || r.DeviceID != lease.DeviceID || r.LeaseID != lease.ID || r.RouteID != lease.Selection.Route.RouteID || r.RouteOwnerHash != lease.Selection.OwnerHash || r.Selection.OwnerHash != lease.Selection.OwnerHash || r.Selection.Route.RouteID != lease.Selection.Route.RouteID || r.AppID == "" || r.ClientGeneration == "" || r.DefinitionHash != expected.Owner.DefinitionHash || r.State != "closed" || r.ProofRef != "host-route-attempt-producers-retired:"+r.SourceID+":"+lease.Selection.OwnerHash || r.RetirementStatus != "reclaimable" || r.RetirementInputID == "" || r.RetirementProofRef != "managed-source-client-retired:"+r.RetirementInputID {
+		if r.SessionID != lease.SessionID || r.RunID != lease.RunID || r.DeviceID != lease.DeviceID || r.LeaseID != lease.LeaseID || r.RouteID != lease.Selection.Route.RouteID || r.RouteOwnerHash != lease.Selection.OwnerHash || r.Selection.OwnerHash != lease.Selection.OwnerHash || r.Selection.Route.RouteID != lease.Selection.Route.RouteID || r.AppID == "" || r.ClientGeneration == "" || r.DefinitionHash != expected.Owner.DefinitionHash || r.State != "closed" || r.ProofRef != "host-route-attempt-producers-retired:"+r.SourceID+":"+lease.Selection.OwnerHash || r.RetirementStatus != "reclaimable" || r.RetirementInputID == "" || r.RetirementProofRef != "managed-source-client-retired:"+r.RetirementInputID {
 			return expected, errors.New("HOST_ROUTE_CLIENT_RETIREMENT_UNCONFIRMED")
 		}
 		if r.BindingID != "" {
@@ -121,10 +121,10 @@ func (n *Netplane) resumeRetiredHostRouteRun(ctx context.Context, expected Sessi
 	if n.HostRoutes == nil {
 		return expected, errors.New("HOST_ROUTE_CAPTURE_UNAVAILABLE")
 	}
-	if err = n.HostRoutes.ReleaseCaptureLease(ctx, lease.Selection, lease.ID, ""); err != nil {
+	if err = n.HostRoutes.ReleaseCaptureLease(ctx, lease.Selection, lease.LeaseID, ""); err != nil {
 		return expected, err
 	}
-	leaseDocs, err := n.HostRoutes.ClosedCaptureLeaseGuards(ctx, lease.Selection, lease.ID)
+	leaseDocs, err := n.HostRoutes.ClosedCaptureLeaseGuards(ctx, lease.Selection, lease.LeaseID)
 	if err != nil {
 		return expected, err
 	}
@@ -167,7 +167,7 @@ func (n *Netplane) resumeRetiredHostRouteRun(ctx context.Context, expected Sessi
 	next.Capture.Facts.TrafficVerified, next.Capture.Facts.ProxyVerified = false, false
 	lease.State = "returned"
 	docs = append(docs, store.Doc{Kind: "host_route_run", ID: lease.ID, Workspace: w, Value: lease, Expected: &lr}, store.Doc{Kind: "network_session", ID: next.SessionID, Workspace: w, Value: next, Expected: &sr})
-	err = n.DB.Batch(ctx, docs, "network.original_environment_restored", next.SessionID, map[string]any{"hostRouteId": lease.Selection.Route.RouteID, "hostRouteLeaseId": lease.ID, "captureResumed": false})
+	err = n.DB.Batch(ctx, docs, "network.original_environment_restored", next.SessionID, map[string]any{"hostRouteId": lease.Selection.Route.RouteID, "hostRouteLeaseId": lease.LeaseID, "captureResumed": false})
 	if err == nil && l != nil {
 		delete(n.listeners, expected.SessionID)
 	}

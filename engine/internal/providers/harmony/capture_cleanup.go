@@ -88,7 +88,7 @@ func (p *Provider) WithPreparationCaptureCleanup(ctx context.Context, r, source 
 			}
 		}
 		if restoreAttempted {
-			resultErr = errors.Join(resultErr, p.closeCaptureCleanupForward(closed, d, port))
+			resultErr = errors.Join(resultErr, p.closeOwnedNativeForward(closed, d, port))
 		}
 	}()
 	if restoreAttempted {
@@ -126,7 +126,7 @@ func (p *Provider) captureCleanupForwardPresent(ctx context.Context, d contracts
 	return nativeForwardPresent(raw, d.DebugTarget, "tcp:"+strconv.Itoa(port), "tcp:37191")
 }
 
-func (p *Provider) closeCaptureCleanupForward(ctx context.Context, d contracts.Device, port int) error {
+func (p *Provider) closeOwnedNativeForward(ctx context.Context, d contracts.Device, port int) error {
 	if err := p.verifyDeviceIdentity(ctx, d); err != nil {
 		return err
 	}

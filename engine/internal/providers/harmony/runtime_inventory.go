@@ -313,7 +313,17 @@ func parseHDCTargets(raw []byte) (providers.Discovery, map[string]bool, error) {
 		return report, nil, errors.New("HARMONY_HDC_INVENTORY_UNCONFIRMED")
 	}
 	seen := map[string]bool{}
+	lines := []string{}
 	for _, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, "FreeChannelContinue handle->data is nullptr") {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == 1 && strings.HasPrefix(strings.TrimSpace(lines[0]), "[Empty]") {
+		return report, local, nil
+	}
+	for _, line := range lines {
 		fields := strings.Fields(line)
 		// Official HDC adds its literal identifier as a fifth column. Both
 		// installed SDK formats describe the same four connection facts.

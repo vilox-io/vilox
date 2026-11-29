@@ -456,6 +456,7 @@ typealias NativeActFailure = String
   val `deviceId`: String,
   val `preparationId`: String,
   val `caSha256`: String,
+  val `caDer`: String,
   val `leafDer`: String,
 )
 @Serializable data class NativeCaptureTrustResult(

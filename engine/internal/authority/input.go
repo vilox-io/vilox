@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strconv"
+	"syscall"
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
@@ -297,6 +299,19 @@ func (n *inputDispatch) execute(ctx context.Context, settledState *store.InputSt
 		receipt, e = a.WebViews.Execute(nativeCtx, d, command, anchor)
 	} else if i.CertaintyMode == "native_rpc" {
 		reply, e = provider.Execute(nativeCtx, d, command)
+		var transport *providers.TransportError
+		var dial *net.OpError
+		if d.Platform == "harmony" && nativeCtx.Err() == nil &&
+			errors.As(e, &transport) && !transport.Written &&
+			errors.As(e, &dial) && dial.Op == "dial" && errors.Is(e, syscall.ECONNREFUSED) {
+			attached, reconnectErr := a.Reattach(nativeCtx, n.admission.workspace, d)
+			if reconnectErr != nil {
+				e = errors.Join(e, reconnectErr)
+			} else if attached.ActiveInputID == i.InputID && attached.Control.Status == "connected" {
+				reply, e = provider.Execute(nativeCtx, attached, command)
+				n.device = attached
+			}
+		}
 		if e != nil && op == "act" {
 			reply, e = n.recoverActDelivery(nativeCtx, e)
 		}

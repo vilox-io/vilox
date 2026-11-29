@@ -172,7 +172,15 @@ func (a *Authority) Input(ctx context.Context, workspace, hold, attempt, id, op 
 // RetireRunApp admits only the finalizer's preclaimed termination of the
 // frozen App after managed producers have closed. It keeps the original hold.
 func (a *Authority) RetireRunApp(ctx context.Context, workspace, hold, id, app string) (contracts.NativeInput, error) {
-	return a.input(ctx, workspace, hold, "", id, "terminate", map[string]any{"app": app}, "", "", nil, true)
+	input, err := a.input(ctx, workspace, hold, "", id, "terminate", map[string]any{"app": app}, "", "", nil, true)
+	if err == nil || !appRetirementCanUsePlatformManager(err) {
+		return input, err
+	}
+	managed, managedErr := a.retireRunAppWithPlatformManager(ctx, workspace, hold, id, app)
+	if managedErr == nil {
+		return managed, nil
+	}
+	return managed, errors.Join(err, managedErr)
 }
 
 func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op string, params map[string]any, sourceID, requestHash string, settledState *store.InputState, retiring bool) (contracts.NativeInput, error) {
@@ -554,6 +562,15 @@ func (a *Authority) Release(ctx context.Context, workspace, hold string) error {
 	}
 	unknown := false
 	for _, i := range inputs {
+		if h.OwnerKind == "manual" && sdkUnresolved(i) {
+			retired, retireErr := a.retireUnknownSDKInputLocked(ctx, workspace, h, d, i)
+			if retireErr != nil {
+				return retireErr
+			}
+			if retired {
+				continue
+			}
+		}
 		if i.DeviceID == h.DeviceID && !a.releaseResolved(ctx, i) {
 			unknown = true
 		}
@@ -577,6 +594,8 @@ func (a *Authority) Release(ctx context.Context, workspace, hold string) error {
 	h.ReleaseProof = store.ID("release")
 	if d.HoldID == hold {
 		d.HoldID = ""
+		d.ActiveInputID = ""
+		d.Fenced = false
 	}
 	return a.Store.Batch(ctx, []store.Doc{{Kind: "closure", ID: hold, Workspace: workspace, Value: contracts.ResourceClosure{ResourceID: hold, Kind: "device_hold", OwnerScope: h.OwnerKind, OwnerID: h.OwnerID, DeviceID: h.DeviceID, Critical: true, RequiredForVerdict: true, Status: "closed", ProofRef: h.ReleaseProof}}, {Kind: "hold", ID: hold, Workspace: workspace, Value: h}, {Kind: "device", ID: d.DeviceID, Value: d}}, "hold.released", hold, map[string]any{"proof": h.ReleaseProof})
 }

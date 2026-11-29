@@ -10,6 +10,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/store"
+	"dev.vilox/engine/internal/workersup"
 )
 
 type networkTestSessionStartParams struct {
@@ -37,17 +38,32 @@ type networkTestSessionClosure struct {
 }
 
 // startNetworkTestSession orchestrates the existing open, prepare, authorize
-// and verify lifecycle for one explicit frozen-definition scope. A failure
+// and verify lifecycle for one frozen-definition scope. A failure
 // before the Session is authorized closes the Session created by this call.
 func (s *Server) startNetworkTestSession(ctx context.Context, p authz.Principal, workspace, requestID string, params networkTestSessionStartParams) (result networkTestSession, resultErr error) {
-	if params.DeviceID == "" || params.DefinitionHash == "" || params.CaptureScope.Kind == "" ||
+	if params.DeviceID == "" || params.DefinitionHash == "" ||
 		params.Authority.Kind != "definition" || params.Authority.PrincipalID != "" ||
 		params.Authority.DefinitionHash != params.DefinitionHash {
 		return result, errors.New("NETWORK_TEST_SESSION_SCOPE_INVALID")
 	}
+	// The public contract lets callers omit serviceIds. Normalize the typed
+	// zero value before delegating to the lower-level capture contract, which
+	// distinguishes an absent array from an explicit empty array.
+	if params.ServiceIDs == nil {
+		params.ServiceIDs = []string{}
+	}
 	device, err := s.Authority.Device(ctx, params.DeviceID)
 	if err != nil {
 		return result, err
+	}
+	if params.CaptureScope.Kind == "" {
+		if len(params.ServiceIDs) != 0 {
+			return result, errors.New("NETWORK_TEST_SESSION_SCOPE_INVALID")
+		}
+		params.CaptureScope, err = s.defaultNetworkTestCaptureScope(ctx, workspace, params.DefinitionHash, device)
+		if err != nil {
+			return result, err
+		}
 	}
 	opened, openErr := s.openAutomaticNetwork(ctx, p, workspace, device, nil)
 	sessionID := ""
@@ -107,8 +123,12 @@ func (s *Server) startNetworkTestSession(ctx context.Context, p authz.Principal,
 		if !errors.As(err, &planReview) {
 			return result, err
 		}
-	} else if _, err = s.Net.VerifyCapture(ctx, p, workspace, contracts.NetworkCaptureSessionParams{SessionID: sessionID}); err != nil {
-		return result, err
+	} else if device.Platform != "android" || params.CaptureScope.Kind != "apps" {
+		// Android app capture authorization already completes VerifyCapture,
+		// including the active Android trust store check for this exact scope.
+		if _, err = s.Net.VerifyCapture(ctx, p, workspace, contracts.NetworkCaptureSessionParams{SessionID: sessionID}); err != nil {
+			return result, err
+		}
 	}
 	if _, err = s.Store.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session); err != nil {
 		return result, err
@@ -123,6 +143,48 @@ func (s *Server) startNetworkTestSession(ctx context.Context, p authz.Principal,
 		return result, errors.New("NETWORK_TEST_SESSION_AUTHORIZATION_STATE_INCONSISTENT")
 	}
 	return result, nil
+}
+
+func (s *Server) defaultNetworkTestCaptureScope(ctx context.Context, workspace, definitionHash string, device contracts.Device) (contracts.NetworkCaptureScope, error) {
+	var definition workersup.Definition
+	if _, err := s.Store.GetInWorkspace(ctx, "definition", definitionHash, workspace, &definition); err != nil {
+		return contracts.NetworkCaptureScope{}, err
+	}
+	if definition.DefinitionHash != definitionHash || definition.WorkspaceID != workspace {
+		return contracts.NetworkCaptureScope{}, errors.New("NETWORK_CAPTURE_DEFINITION_SCOPE_CHANGED")
+	}
+	switch {
+	case device.Platform == "harmony" && device.Kind == "simulator":
+		preparation, _ := definition.Config["labPreparation"].(map[string]any)
+		devices, _ := preparation["devices"].(map[string]any)
+		receipt, _ := devices[device.DeviceID].(map[string]any)
+		routeID, _ := receipt["routeId"].(string)
+		proofRef, _ := receipt["proofRef"].(string)
+		origin, _ := receipt["deviceOrigin"].(string)
+		if routeID == "" || proofRef == "" || origin == "" || s.Net.HostRoutes == nil {
+			return contracts.NetworkCaptureScope{}, errors.New("NETWORK_FIXTURE_ROUTE_REQUIRED")
+		}
+		route, err := s.Net.HostRoutes.Get(ctx, workspace, routeID)
+		if err != nil || route.Kind != "reverse" || route.RouteID != routeID || route.ProofRef != proofRef ||
+			route.DeviceOrigin != origin || route.State != "ready" || route.DeviceID != device.DeviceID ||
+			route.PlatformIdentityRef != device.PlatformIdentityRef || route.BootIdentity != device.BootIdentity ||
+			route.ConnectionGeneration != device.ConnectionGeneration {
+			return contracts.NetworkCaptureScope{}, errors.New("NETWORK_FIXTURE_ROUTE_NOT_READY")
+		}
+		return contracts.NetworkCaptureScope{Kind: "host-route", HostRouteID: routeID}, nil
+	case device.Platform == "ios" && device.Kind == "physical":
+		return contracts.NetworkCaptureScope{Kind: "connection"}, nil
+	default:
+		var ws contracts.Workspace
+		if _, err := s.Store.GetInWorkspace(ctx, "workspace", workspace, workspace, &ws); err != nil {
+			return contracts.NetworkCaptureScope{}, err
+		}
+		appID := ws.Apps[device.Platform]
+		if appID == "" {
+			return contracts.NetworkCaptureScope{}, errors.New("NETWORK_CAPTURE_APP_SCOPE_REQUIRED")
+		}
+		return contracts.NetworkCaptureScope{Kind: "apps", AppIDs: []string{appID}}, nil
+	}
 }
 
 // networkTestSessionScopeMatches compares the persisted scope with the request

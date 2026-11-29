@@ -156,7 +156,10 @@ test('键盘：键盘盖住输入框仍可输入，回车发送，收起键盘',
   await expect.uiState('keyboard', { property: 'keyboardVisible' }).toEqual(true, { timeoutMs: 30000 });
   await input.fill('你好 Vilox');
   await context.ui.key('Enter');
-  await expect(id(context, 'lab-kb-result'), 'sent').toHaveText('Sent: 你好 Vilox');
+  // Enter submission can trail the native key receipt while the Harmony IME and
+  // UI renderer are busy. Keep the exact result assertion and use a bounded
+  // render window instead of treating a transient frame as a business failure.
+  await expect(id(context, 'lab-kb-result'), 'sent').toHaveText('Sent: 你好 Vilox', { timeoutMs: 30000 });
   await id(context, 'lab-kb-hide').click();
   await expect.uiState('hidden', { property: 'keyboardVisible' }).toEqual(false);
   await expect(id(context, 'lab-kb-focused'), 'focus').toHaveText('Focused: no');
