@@ -28,12 +28,15 @@ func (a *Authority) RunDeviceExecutionClosed(ctx context.Context, hold contracts
 	return actual.Status == "closed" && actual.ProofRef != "", nil
 }
 
-// A failed iPhone replacement owns its preparation resources even if it
-// never published an executor. Its claim, not a missing CandidateDevice,
-// identifies which resources the sealed run may retire.
-func unadmittedIOSExecutor(r contracts.PreparationRecord, d contracts.Device) bool {
-	if d.Platform != "ios" || d.Kind != "physical" || r.Kind != "executor" ||
-		!r.KeepFenced || r.CandidateDevice.SessionID != "" || d.SessionID == "" ||
+// A failed replacement owns its preparation resources even when it never
+// published an executor. Its claim, not a missing CandidateDevice, identifies
+// which resources the sealed run may retire. The unadmitted record must still
+// be the exact fenced owner on this device and generation, with no active
+// input and no started native session. Android/Harmony use the same boundary:
+// a replacement that stopped before its transport/runner steps has no runner
+// available to acknowledge a normal session close.
+func unadmittedExecutor(r contracts.PreparationRecord, d contracts.Device) bool {
+	if r.Kind != "executor" || !r.KeepFenced || r.CandidateDevice.SessionID != "" || d.SessionID == "" ||
 		d.ActiveInputID != "" || !preparationOwns(r, d) ||
 		!sameNativeBindingIdentity(r.BaseDevice, d) || r.BaseDevice.BootIdentity != d.BootIdentity ||
 		r.BaseDevice.ConnectionGeneration != d.ConnectionGeneration {
@@ -45,6 +48,10 @@ func unadmittedIOSExecutor(r contracts.PreparationRecord, d contracts.Device) bo
 		}
 	}
 	return false
+}
+
+func unadmittedIOSExecutor(r contracts.PreparationRecord, d contracts.Device) bool {
+	return d.Platform == "ios" && d.Kind == "physical" && unadmittedExecutor(r, d)
 }
 
 // ContinueRunPreparationClose retires this device lane's original executor
@@ -87,7 +94,7 @@ func (a *Authority) ContinueRunPreparationClose(ctx context.Context, workspace, 
 		if _, err := a.Store.Get(ctx, "preparation", current.PreparationID, &preparation); err != nil {
 			return "", false, err
 		}
-		unadmitted = unadmittedIOSExecutor(preparation, current)
+		unadmitted = unadmittedExecutor(preparation, current)
 		candidate := preparation.CandidateDevice
 		if unadmitted {
 			candidate = preparation.BaseDevice

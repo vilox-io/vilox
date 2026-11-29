@@ -36,9 +36,11 @@ UNKNOWN_RPC_CODES = frozenset(('MUTATION_RESULT_ENCODING_FAILED',
 
 
 class RPCError(RuntimeError):
-    def __init__(self, code, method, request_id, unknown=False):
-        super().__init__(code)
+    def __init__(self, code, method, request_id, unknown=False, data=None):
+        detail = code if data is None else code + ' ' + json.dumps(data)[:2000]
+        super().__init__(detail)
         self.code, self.method, self.request_id, self.unknown = code, method, request_id, unknown
+        self.data = data
 
 
 class RunObservationError(RuntimeError):
@@ -89,7 +91,7 @@ class Engine:
             if not isinstance(failure, dict) or not isinstance(failure.get('code'), str) or not failure['code']:
                 raise RPCError('LAB_ENGINE_RESPONSE_INVALID', method, request_id, True)
             raise RPCError(failure['code'], method, request_id,
-                           failure['code'] in UNKNOWN_RPC_CODES)
+                           failure['code'] in UNKNOWN_RPC_CODES, failure.get('data'))
         if not 200 <= response.status < 300 or 'result' not in value:
             raise RPCError('LAB_ENGINE_RESPONSE_INVALID', method, request_id, True)
         return value['result']

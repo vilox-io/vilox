@@ -378,7 +378,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "e8d5a20e1da44d0c2368423521ba7a0af657a1d974c06a30a5563342d1ce2b9d",
+    "sourceHash": "136d9944275fd53c20a38b06efd5b87994f3818f0f3a9242cbee2039c5ad79e0",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -430,7 +430,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/AbilityLaunch.ets",
-        "sha256": "ceb512a9d0b1c56ff0dceb6404c77aa861a4504a4e4592cafa779010067fcbd7"
+        "sha256": "9e85059287e54cdf140330ebebefcf00147a868708b85c21f7363461fd64c2d6"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/AbilityLifecycle.ets",
@@ -590,7 +590,7 @@
       },
       {
         "path": "device/harmony/entry/src/ohosTest/ets/testrunner/ViloxTestRunner.ets",
-        "sha256": "4e2aa4ae4160add2db76bee2ebec4c9122ccf6026032cc09f7b240b44044771d"
+        "sha256": "e8764f1edaba11fad8977a4c0d5bce9fcf3780b06a916eb439942b12ed4e7c91"
       },
       {
         "path": "device/harmony/entry/src/ohosTest/module.json5",

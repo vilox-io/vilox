@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"runtime"
 	"regexp"
 	"sort"
 	"strings"
@@ -150,6 +151,18 @@ func coreArchitectures(device coreDevice) []string {
 	return result
 }
 
+// Simulator architecture is the host architecture. On arm64 Macs, the simulator
+// runs arm64; on x86_64 Macs, it runs x86_64. Both architectures are listed
+// because the delivery artifact is universal.
+func simulatorArchitectures() []string {
+	switch runtime.GOARCH {
+	case "arm64":
+		return []string{"arm64", "x86_64"}
+	default:
+		return []string{"x86_64"}
+	}
+}
+
 func DiscoverIOSSimulators(ctx context.Context, tool string) ([]contracts.Device, error) {
 	raw, err := Run(ctx, Command{Tool: tool, Args: []string{"simctl", "list", "devices", "booted", "--json"}, Timeout: 3 * time.Second})
 	if err != nil {
@@ -168,8 +181,8 @@ func DiscoverIOSSimulators(ctx context.Context, tool string) ([]contracts.Device
 	}
 	result := []contracts.Device{}
 	seen := map[string]bool{}
-	for runtime, devices := range response.Devices {
-		if !strings.HasPrefix(runtime, "com.apple.CoreSimulator.SimRuntime.iOS-") {
+	for runtimeName, devices := range response.Devices {
+		if !strings.HasPrefix(runtimeName, "com.apple.CoreSimulator.SimRuntime.iOS-") {
 			continue
 		}
 		for _, value := range devices {
@@ -180,8 +193,8 @@ func DiscoverIOSSimulators(ctx context.Context, tool string) ([]contracts.Device
 			if value.State != "Booted" || !*value.Available {
 				continue
 			}
-			version := strings.ReplaceAll(strings.TrimPrefix(runtime, "com.apple.CoreSimulator.SimRuntime.iOS-"), "-", ".")
-			result = append(result, contracts.Device{Platform: "ios", Kind: "simulator", Architectures: []string{}, PlatformIdentityRef: IOSSimulatorPrefix + value.UDID, DebugTarget: value.UDID,
+			version := strings.ReplaceAll(strings.TrimPrefix(runtimeName, "com.apple.CoreSimulator.SimRuntime.iOS-"), "-", ".")
+			result = append(result, contracts.Device{Platform: "ios", Kind: "simulator", Architectures: simulatorArchitectures(), PlatformIdentityRef: IOSSimulatorPrefix + value.UDID, DebugTarget: value.UDID,
 				Model: value.Name + " Simulator", OSVersion: version, Epoch: "1",
 				Presence:  contracts.DevicePresence{Carriers: []contracts.DeviceCarrier{{DebugTarget: value.UDID, Kind: "local", State: "available"}}},
 				Readiness: map[string]contracts.Readiness{"debug": {Status: "unknown", Basis: "selected CoreSimulator is booted; native XCTest preparation is separate"}}, Capabilities: map[string]contracts.Capability{}})

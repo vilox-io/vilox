@@ -35,7 +35,7 @@ func BootRetirementID(d contracts.Device) string {
 // Publishing the proof still compares the live connection under Authority CAS.
 func (p BootRetirement) Matches(d contracts.Device, workspace, run, hold string) bool {
 	old, observed := p.Device, p.Observation
-	return workspace != "" && run != "" && hold != "" && d.Platform == "android" &&
+	return workspace != "" && run != "" && hold != "" && (d.Platform == "android" || d.Platform == "harmony") &&
 		d.DeviceID != "" && d.PlatformIdentityRef != "" && d.PreparationID != "" && d.SessionID != "" && d.ConnectionGeneration != "" && d.BootIdentity != "" &&
 		p.WorkspaceID == workspace && p.RunID == run && p.ProofRef == BootRetirementID(d) && p.ObservedAt != "" &&
 		old.DeviceID == d.DeviceID && old.Platform == d.Platform && old.Kind == d.Kind && old.PlatformIdentityRef == d.PlatformIdentityRef &&

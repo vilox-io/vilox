@@ -124,6 +124,11 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		if err := launchResult(raw, err, r); err != nil {
 			return "", err
 		}
+	} else if r.Action == "terminate" && err == nil && terminateReceiptComplete(raw) {
+		// Terminate is idempotent: its end state is the App not running. The
+		// platform reports a deterministic error body when the package is absent,
+		// which already satisfies that end state; treat only that exact receipt
+		// as a completed no-op. Any other output stays unconfirmed.
 	} else if err != nil || !regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(expected)+`\r?$`).Match(raw) {
 		return "", errors.New("HARMONY_APP_TOOL_RECEIPT_UNCONFIRMED")
 	}
@@ -131,4 +136,14 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		return "", err
 	}
 	return "hdc-" + r.Action + ":" + r.AppID + ":" + digest.Hash(raw), nil
+}
+
+// aa force-stop exits 0 with this exact terminal body when the bundle is not
+// installed: the first line is the error prefix and the second line carries
+// the deterministic error code before its message. Anything else (a package
+// present but refusing, partial output, or an unknown error) stays unconfirmed.
+func terminateReceiptComplete(raw []byte) bool {
+	lines := strings.Split(strings.TrimRight(string(raw), "\r\n"), "\n")
+	return len(lines) >= 2 && strings.TrimRight(lines[0], "\r") == "error: failed to force stop process." &&
+		strings.HasPrefix(lines[1], "Error Code:10104002")
 }

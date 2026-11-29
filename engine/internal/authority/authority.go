@@ -176,6 +176,13 @@ func (a *Authority) RetireRunApp(ctx context.Context, workspace, hold, id, app s
 	if err == nil || !appRetirementCanUsePlatformManager(err) {
 		return input, err
 	}
+	// An interrupted terminate may be provable through independent evidence:
+	// the App's end state does not require the dead executor. Reconcile first;
+	// it never dispatches another terminate and leaves an unprovable input
+	// untouched for the platform-manager path below.
+	if reconciled, ok, reconcileErr := a.retireRunAppReconciled(ctx, workspace, hold, id, app); reconcileErr == nil && ok {
+		return reconciled, nil
+	}
 	managed, managedErr := a.retireRunAppWithPlatformManager(ctx, workspace, hold, id, app)
 	if managedErr == nil {
 		return managed, nil
