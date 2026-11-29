@@ -347,6 +347,9 @@ func (a *Authority) releaseResolved(ctx context.Context, input contracts.NativeI
 	if input.Settlement != "interrupted" {
 		return !pending(input)
 	}
+	if a.terminateReleaseResolved(ctx, input) {
+		return true
+	}
 	var closed contracts.ResourceClosure
 	_, err := a.Store.Get(ctx, "closure", sessionResourceID(input.DeviceID, input.SessionID), &closed)
 	return err == nil && nativeSessionClosed(closed, input.DeviceID, input.SessionID)
@@ -550,7 +553,11 @@ func (a *Authority) retireExecutorSource(ctx context.Context, workspace string, 
 		if _, err := a.Store.Get(ctx, "preparation", current.PreparationID, &record); err != nil {
 			return record, err
 		}
-		if record.PreparationID != current.PreparationID || record.DeviceID != current.DeviceID || record.CandidateDevice.PreparationID != record.PreparationID || !sameNativeBindingIdentity(record.CandidateDevice, current) {
+		candidate := record.CandidateDevice
+		if unadmittedExecutor(record, current) {
+			candidate = record.BaseDevice
+		}
+		if record.PreparationID != current.PreparationID || record.DeviceID != current.DeviceID || candidate.PreparationID != record.PreparationID || !sameNativeBindingIdentity(candidate, current) {
 			return record, errors.New("NATIVE_PREPARATION_CHANGED")
 		}
 		return record, nil
@@ -625,7 +632,7 @@ func (a *Authority) closedExecutorSource(ctx context.Context, d contracts.Device
 		return r, false, nil
 	}
 	candidate := r.CandidateDevice
-	if unadmittedIOSExecutor(r, d) {
+	if unadmittedExecutor(r, d) {
 		// The replacement never owned a native session. Keep requiring the
 		// inherited session's independent retirement receipt.
 		session, err := a.nativeSessionClosure(ctx, d)

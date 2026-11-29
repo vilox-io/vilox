@@ -32,5 +32,11 @@ export function abilityCommandCompletion(result: abilityDelegatorRegistry.ShellC
   const success = operation === 'launch' ? 'start ability successfully.' : 'force stop process successfully.';
   if (lines.length === 1 && lines[0] === success) { return 'completed'; }
   if (operation === 'launch' && lines.length > 0 && lines[0] === 'error: failed to start ability.') { return 'failed'; }
+  // Terminate is idempotent: the target end state is the App not running.
+  // aa exits 0 with a deterministic error body when the package is absent or
+  // its process is not running; both already satisfy that end state, so they
+  // are a completed no-op rather than an unconfirmed effect. Any other body
+  // stays unconfirmed.
+  if (operation === 'terminate' && lines.length > 0 && lines[0] === 'error: failed to force stop process.' && result.stdResult.indexOf('10104002') >= 0) { return 'completed'; }
   return 'unconfirmed';
 }

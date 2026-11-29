@@ -13,7 +13,7 @@ import (
 // new device generation nor reopens its execution connection.
 func (a *Authority) RetiredKernelBoot(ctx context.Context, workspace, run string, d contracts.Device) (lifecycle.BootRetirement, bool, error) {
 	var proof lifecycle.BootRetirement
-	if d.Platform != "android" || d.HoldID == "" || d.SessionID == "" {
+	if (d.Platform != "android" && d.Platform != "harmony") || d.HoldID == "" || d.SessionID == "" {
 		return proof, false, nil
 	}
 	_, err := a.Store.GetInWorkspace(ctx, "kernel_boot_retirement", lifecycle.BootRetirementID(d), workspace, &proof)
@@ -37,7 +37,7 @@ func (a *Authority) RetiredKernelBoot(ctx context.Context, workspace, run string
 }
 
 func (a *Authority) retireChangedKernelBoot(ctx context.Context, workspace string, expected contracts.Device) (bool, error) {
-	if expected.Platform != "android" || expected.HoldID == "" {
+	if (expected.Platform != "android" && expected.Platform != "harmony") || expected.HoldID == "" {
 		return false, nil
 	}
 	hold, err := a.Hold(ctx, expected.HoldID, workspace)

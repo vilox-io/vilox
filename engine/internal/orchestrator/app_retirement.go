@@ -219,6 +219,14 @@ func (o *Orchestrator) retireRunApp(ctx context.Context, r contracts.Run, device
 		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		input, err = o.Authority.RetireRunApp(stop, r.WorkspaceID, hold.HoldID, plan.InputID, app)
 		cancel()
+	} else if readErr == nil && input.Settlement == "interrupted" && input.Operation == "terminate" {
+		// A prior finalizer's terminate was interrupted when its executor died.
+		// The ledger input exists but is not terminal; RetireRunApp first proves
+		// the end state through the platform's independent process inventory
+		// (reconciliation) before considering any platform-manager redispatch.
+		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		input, err = o.Authority.RetireRunApp(stop, r.WorkspaceID, hold.HoldID, plan.InputID, app)
+		cancel()
 	} else {
 		err = readErr
 	}

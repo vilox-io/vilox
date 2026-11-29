@@ -760,10 +760,14 @@ func (a *Authority) retirePreparationBinding(ctx context.Context, r contracts.Pr
 	if recovering || r.State != "resources_closed" || d.PreparationID != r.PreparationID || d.DeviceID != r.DeviceID {
 		return nil, nil
 	}
-	// KeepFenced describes preparation before the replacement session is
-	// published. publishSession records its admitted state in CandidateDevice;
-	// a recovered, subsequently released session can retire like any other.
-	if r.KeepFenced && r.CandidateDevice.Fenced {
+	// KeepFenced protects retirement only while a live owner still holds the
+	// replacement's admission fence: closing its binding must not publish an
+	// unfenced device that an old hold could no longer govern. When the device
+	// itself carries no hold and no input — because the run already released
+	// its owner — the fence has no owner left to protect and the binding must
+	// retire like any other. The original hold record remains authoritative;
+	// this never clears a live hold.
+	if r.KeepFenced && r.CandidateDevice.Fenced && (d.HoldID != "" || d.ActiveInputID != "") {
 		return nil, nil
 	}
 	for _, resource := range r.Resources {

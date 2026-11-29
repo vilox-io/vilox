@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strconv"
 	"time"
@@ -294,11 +295,14 @@ func (a *Authority) validateRunAppRetirementInput(input contracts.NativeInput, p
 		input.HoldID != hold.HoldID || input.Epoch != hold.Epoch || input.SessionID != device.SessionID ||
 		input.Operation != "terminate" || payload["app"] != plan.AppID ||
 		input.CertaintyMode != "verified_tool_receipt" {
-		return errors.New("APP_RETIREMENT_INPUT_CHANGED")
+		return fmt.Errorf("APP_RETIREMENT_INPUT_CHANGED inputId=%v/%v owner=%v/%v device=%v/%v hold=%v/%v epoch=%v/%v session=%v/%v op=%v app=%v/%v mode=%v",
+			input.InputID, plan.InputID, input.OwnerID, plan.RunID, input.DeviceID, plan.DeviceID,
+			input.HoldID, hold.HoldID, input.Epoch, hold.Epoch, input.SessionID, device.SessionID,
+			input.Operation, payload["app"], plan.AppID, input.CertaintyMode)
 	}
 	expectedHash, err := runAppRetirementPayloadHash(plan.AppID)
 	if err != nil || input.PayloadHash != expectedHash {
-		return errors.New("APP_RETIREMENT_INPUT_CHANGED")
+		return fmt.Errorf("APP_RETIREMENT_INPUT_CHANGED payloadHash=%v/%v err=%v", input.PayloadHash, expectedHash, err)
 	}
 	return nil
 }

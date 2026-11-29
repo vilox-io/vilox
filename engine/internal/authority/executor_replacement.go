@@ -98,6 +98,9 @@ func (a *Authority) PlanExecutorReplacement(ctx context.Context, workspace, prin
 	pr, e := a.Store.GetInWorkspace(ctx, "preparation", preparation, workspace, &prior)
 	if e == nil {
 		e = replacementEligible(d, prior)
+		if e == nil {
+			e = a.replacementHoldReleased(ctx, d, workspace)
+		}
 		if e == nil && (d.Platform == "harmony" && testPath == "" || d.Platform == "android" && testPath != "") {
 			e = errors.New("EXECUTOR_REPLACEMENT_TEST_ARTIFACT_SCOPE_INVALID")
 		}
@@ -153,6 +156,9 @@ func (a *Authority) PlanExecutorReplacement(ctx context.Context, workspace, prin
 	if e == nil {
 		e = replacementEligible(current, prior)
 	}
+	if e == nil {
+		e = a.replacementHoldReleased(ctx, current, workspace)
+	}
 	if e == nil && !sameReplacementGeneration(d, current) {
 		e = errors.New("EXECUTOR_REPLACEMENT_REVISION_CHANGED")
 	}
@@ -180,11 +186,35 @@ func replacementEligible(d contracts.Device, r contracts.PreparationRecord) erro
 	if (d.Platform != "android" && d.Platform != "harmony") || d.DeviceID != r.DeviceID || d.PreparationID != r.PreparationID || d.PlatformIdentityRef != r.BaseDevice.PlatformIdentityRef || r.Kind != "native" {
 		return errors.New("EXECUTOR_REPLACEMENT_SCOPE_INVALID")
 	}
-	if d.HoldID != "" || d.ActiveInputID != "" {
+	if d.ActiveInputID != "" {
 		return errors.New("DEVICE_BUSY")
 	}
 	if r.State == "preparing" || r.State == "resources_closed" || r.State == "superseded" {
 		return errors.New("EXECUTOR_REPLACEMENT_PREPARATION_CHANGED")
+	}
+	return nil
+}
+
+// replacementHoldReleased reports whether a device hold belongs to a sealed
+// run and can no longer admit inputs. Only then may an executor replacement
+// proceed while the formal hold release is still finalizing.
+func (a *Authority) replacementHoldReleased(ctx context.Context, d contracts.Device, workspace string) error {
+	if d.HoldID == "" {
+		return nil
+	}
+	hold, err := a.Hold(ctx, d.HoldID, workspace)
+	if err != nil {
+		return err
+	}
+	if hold.State == "active" {
+		return errors.New("DEVICE_BUSY")
+	}
+	var run contracts.Run
+	if _, err := a.Store.GetInWorkspace(ctx, "run", hold.OwnerID, workspace, &run); err != nil {
+		return errors.New("DEVICE_BUSY")
+	}
+	if run.SealedAt == "" {
+		return errors.New("DEVICE_BUSY")
 	}
 	return nil
 }
@@ -300,6 +330,9 @@ func (a *Authority) ExecuteExecutorReplacement(ctx context.Context, workspace, p
 		}
 		if e == nil {
 			e = replacementEligible(d, prior)
+		}
+		if e == nil {
+			e = a.replacementHoldReleased(bound, d, workspace)
 		}
 		if e == nil && (!sameReplacementGeneration(r.Device, d) || strconv.FormatInt(pr, 10) != r.Public.PreparationRevision) {
 			e = errors.New("EXECUTOR_REPLACEMENT_REVISION_CHANGED")
