@@ -258,9 +258,10 @@ func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.Preparat
 		return
 	}
 	stage = "read"
-	// The shell UID can read its own completed capture through the official HDC
-	// carrier. Bound stdout by bytes; the App never opens a shell-owned path.
-	layout, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", r.BaseDevice.DebugTarget, "shell", word("cat") + " " + word(remote+"/layout.json")}, OutputLimit: editorLayoutLimit, Timeout: time.Until(deadlineOf(ctx))})
+	// HDC's shell text channel can retain a `cat` child after the remote file
+	// has reached EOF, which fences every later editor read. Use HDC's bounded
+	// file transport for the completed shell-owned file instead.
+	layout, err := p.readEditorLayoutFile(ctx, r.BaseDevice, remote+"/layout.json")
 	if err != nil {
 		return
 	}
@@ -277,6 +278,33 @@ func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.Preparat
 	}
 	reply.Layout = layout
 	return
+}
+
+func (p *Provider) readEditorLayoutFile(ctx context.Context, d contracts.Device, remote string) ([]byte, error) {
+	local, err := os.CreateTemp("", "vilox-harmony-editor-layout-*")
+	if err != nil {
+		return nil, err
+	}
+	path := local.Name()
+	if err = local.Close(); err == nil {
+		_, err = providers.Run(ctx, providers.Command{
+			Tool:    p.Tool,
+			Args:    []string{"-t", d.DebugTarget, "file", "recv", remote, path},
+			Timeout: time.Until(deadlineOf(ctx)),
+		})
+	}
+	defer os.Remove(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() < 2 || info.Size() > editorLayoutLimit {
+		return nil, errors.New("HARMONY_EDITOR_LAYOUT_FILE_INVALID")
+	}
+	return os.ReadFile(path)
 }
 func persistEditorJob(path string, raw []byte) error {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)

@@ -295,7 +295,7 @@ func (n *Netplane) hostRecordingNativeSelected(ctx context.Context, r hostCaptur
 			return nil, nil, nil, errors.New("HOST_RECORDING_NATIVE_HISTORY_PAGE_CHANGED")
 		}
 		var documents map[string]map[string]any
-		if !verified.lifecycleDocsProven {
+		if !verified.lifecycleDocsProven && (pages == nil || pages.lifecycleProofs[page.EvidenceID] != page) {
 			documents = make(map[string]map[string]any, len(events))
 		} else {
 			pages.lifecycleProofHits++

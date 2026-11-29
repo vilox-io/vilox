@@ -207,6 +207,9 @@ func (record *flowCapture) serveTransparentConnect(w http.ResponseWriter) bool {
 		child.mu.Lock()
 		retirement := child.httpRetirement
 		protocol.TLSHandshakeComplete, protocol.TLSRecordBoundaries = child.tlsHandshakeComplete, child.tlsRecordBoundaries
+		protocol.TLSHandshakeRetired = terminal == "transparent_tls_handshake_failed" &&
+			child.tlsHandshakeError != "" && !child.tlsHandshakeComplete &&
+			retirement == nil && child.sourceCloseCompleted && child.upstreamCloseCompleted
 		child.mu.Unlock()
 		protocol.Protocol, protocol.Input = child.protocol, input.snapshot()
 		protocol.DecodedRequests, protocol.Cancelled, protocol.Terminal = child.requests.Load(), cancelled, terminal

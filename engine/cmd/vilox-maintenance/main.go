@@ -146,6 +146,7 @@ func run() error {
 	discardSource := flag.Bool("discard-network-binding-source", false, "discard exactly one reviewed invalid source association; preserve all other state")
 	resetIOSAgent := flag.Bool("reset-ios-agent-admission", false, "release one iPhone's capture and Agent control admission after recorded Agent/Runner uninstalls")
 	settleHarmonyPrepare := flag.Bool("settle-rejected-harmony-prepare", false, "correct one locally rejected Harmony prepare whose failure was retained as pending even though no native request was dispatched")
+	supersedeHarmonyPreparation := flag.Bool("supersede-harmony-preparation-after-reset", false, "supersede one Harmony simulator preparation after an exact bootmode reset destroyed its remote executor")
 	resetDevice := flag.String("device", "", "exact iOS Agent admission owner device ID")
 	resetAgentOperation := flag.String("agent-uninstall-operation", "", "exact settled Agent uninstall operation ID")
 	resetRunnerOperation := flag.String("runner-uninstall-operation", "", "exact settled Runner uninstall operation ID")
@@ -161,6 +162,15 @@ func run() error {
 	harmonyRequest := flag.String("request", "", "exact rejected Harmony prepare request ID")
 	harmonyCarrier := flag.String("carrier", "", "exact Harmony capture carrier ID")
 	harmonyError := flag.String("expected-error", "", "exact retained Harmony prepare error")
+	bootResetDevice := flag.String("boot-reset-device", "", "exact Harmony simulator device ID")
+	bootResetPreparation := flag.String("boot-reset-preparation", "", "exact Harmony native preparation ID")
+	bootResetBootIdentity := flag.String("boot-reset-expected-boot", "", "exact preparation boot identity")
+	bootResetProof := flag.String("boot-reset-proof", "", "exact DevEco bootmode-reset and post-reset HDC proof JSON")
+	bootResetProofSHA256 := flag.String("boot-reset-proof-sha256", "", "exact boot-reset proof body SHA-256")
+	bootResetPreparationRevision := flag.Int64("boot-reset-preparation-revision", 0, "exact preparation revision")
+	bootResetPreparationSHA256 := flag.String("boot-reset-preparation-sha256", "", "exact preparation body SHA-256")
+	bootResetDeviceRevision := flag.Int64("boot-reset-device-revision", 0, "exact device revision")
+	bootResetDeviceSHA256 := flag.String("boot-reset-device-sha256", "", "exact device body SHA-256")
 	flag.Parse()
 	if flag.NArg() != 0 || (*planPath == "") == (*applyPath == "") {
 		return errors.New("choose --plan or --apply, with --state and --runtime; apply also requires --receipt")
@@ -170,7 +180,7 @@ func run() error {
 	}
 	discardTarget := store.OfflineTransportDiscardTarget{WorkspaceID: *discardWorkspace, DocumentID: *discardID, Revision: *discardRevision, BodySHA256: *discardSHA256}
 	selected := 0
-	for _, enabled := range []bool{*discardSource, *resetIOSAgent, *settleHarmonyPrepare} {
+	for _, enabled := range []bool{*discardSource, *resetIOSAgent, *settleHarmonyPrepare, *supersedeHarmonyPreparation} {
 		if enabled {
 			selected++
 		}
@@ -178,7 +188,7 @@ func run() error {
 	if selected > 1 {
 		return errors.New("choose exactly one maintenance operation")
 	}
-	if !*discardSource && !*resetIOSAgent && !*settleHarmonyPrepare && (*discardWorkspace != "" || *discardID != "" || *discardRevision != 0 || *discardSHA256 != "") {
+	if !*discardSource && !*resetIOSAgent && !*settleHarmonyPrepare && !*supersedeHarmonyPreparation && (*discardWorkspace != "" || *discardID != "" || *discardRevision != 0 || *discardSHA256 != "") {
 		return errors.New("target flags require a targeted maintenance operation")
 	}
 	if *discardSource && (*discardWorkspace == "" || *discardID == "" || *discardRevision < 1 || *discardSHA256 == "") {
@@ -200,6 +210,17 @@ func run() error {
 	if !*settleHarmonyPrepare && (*harmonySession != "" || *harmonyCapture != "" || *harmonyPreparation != "" || *harmonyRequest != "" || *harmonyCarrier != "" || *harmonyError != "") {
 		return errors.New("Harmony prepare target flags require --settle-rejected-harmony-prepare")
 	}
+	if *supersedeHarmonyPreparation && (*discardWorkspace == "" || *bootResetDevice == "" || *bootResetPreparation == "" ||
+		*bootResetBootIdentity == "" || *bootResetProof == "" || *bootResetProofSHA256 == "" ||
+		*bootResetPreparationRevision < 1 || *bootResetPreparationSHA256 == "" ||
+		*bootResetDeviceRevision < 1 || *bootResetDeviceSHA256 == "") {
+		return errors.New("Harmony boot-reset preparation supersession requires exact workspace, device, preparation, boot, proof, revisions and body hashes")
+	}
+	if !*supersedeHarmonyPreparation && (*bootResetDevice != "" || *bootResetPreparation != "" || *bootResetBootIdentity != "" ||
+		*bootResetProof != "" || *bootResetProofSHA256 != "" || *bootResetPreparationRevision != 0 ||
+		*bootResetPreparationSHA256 != "" || *bootResetDeviceRevision != 0 || *bootResetDeviceSHA256 != "") {
+		return errors.New("Harmony boot-reset target flags require --supersede-harmony-preparation-after-reset")
+	}
 	if *settleHarmonyPrepare && (*discardWorkspace == "" || *discardRevision < 1 || *discardSHA256 == "" || *discardID != "" ||
 		*harmonySession == "" || *harmonyCapture == "" || *harmonyPreparation == "" || *harmonyRequest == "" || *harmonyCarrier == "" || *harmonyError == "") {
 		return errors.New("Harmony prepare correction requires exact workspace, session, capture, preparation, request, carrier, error, revision and body SHA-256")
@@ -215,7 +236,7 @@ func run() error {
 	if !outside(root, runtimeRoot) || !outside(runtimeRoot, root) {
 		return errors.New("state/runtime roots must be disjoint")
 	}
-	for _, path := range []string{*planPath, *applyPath, *receipt} {
+	for _, path := range []string{*planPath, *applyPath, *receipt, *bootResetProof} {
 		if path != "" && (!filepath.IsAbs(path) || !outside(path, root) || !outside(path, runtimeRoot)) {
 			return errors.New("plan/result receipts must be absolute and outside state/runtime roots")
 		}
@@ -332,6 +353,16 @@ func run() error {
 			"unknownOutcomeBoundary":    approved.UnknownOutcomeBoundary,
 			"blockersWereDiscardedOnly": true,
 		})
+	}
+	if *supersedeHarmonyPreparation {
+		target := store.OfflineHarmonyBootResetTarget{
+			WorkspaceID: *discardWorkspace, DeviceID: *bootResetDevice,
+			PreparationID: *bootResetPreparation, ExpectedBootIdentity: *bootResetBootIdentity,
+			ProofPath: *bootResetProof, ProofSHA256: *bootResetProofSHA256,
+			PreparationRevision: *bootResetPreparationRevision, PreparationSHA256: *bootResetPreparationSHA256,
+			DeviceRevision: *bootResetDeviceRevision, DeviceSHA256: *bootResetDeviceSHA256,
+		}
+		return runHarmonyBootReset(ctx, root, runtimeRoot, stopped, instanceRaw, target, *planPath, *applyPath, *receipt)
 	}
 	if *discardSource {
 		return runTransportDiscard(ctx, root, runtimeRoot, stopped, instanceRaw, discardTarget, *planPath, *applyPath, *receipt)

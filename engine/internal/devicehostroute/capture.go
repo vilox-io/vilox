@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
@@ -410,7 +411,18 @@ func (m *Manager) ClaimCaptureLease(ctx context.Context, selected Selection, id 
 }
 
 func (m *Manager) CaptureLeaseGuards(selected Selection, id string) []store.Doc {
-	return append(m.CaptureGuards(selected), store.Doc{Kind: "host_route_relay_lease", ID: id, Workspace: selected.Route.WorkspaceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
+	return append(m.CaptureGuards(selected), captureLeaseGuard(selected, id))
+}
+
+// Removing a rule from the original leased relay requires proof of ownership,
+// even after the executor disconnects. It does not admit new traffic.
+func (m *Manager) CaptureLeaseRemovalGuards(selected Selection, id string) []store.Doc {
+	guards := slices.DeleteFunc(m.CaptureGuards(selected), func(guard store.Doc) bool { return guard.Kind == "device" })
+	return append(guards, captureLeaseGuard(selected, id))
+}
+
+func captureLeaseGuard(selected Selection, id string) store.Doc {
+	return store.Doc{Kind: "host_route_relay_lease", ID: id, Workspace: selected.Route.WorkspaceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
 		var receipt captureLeaseReceipt
 		if err := contracts.DecodeJSON(raw, &receipt); err != nil {
 			return err
@@ -419,7 +431,7 @@ func (m *Manager) CaptureLeaseGuards(selected Selection, id string) []store.Doc 
 			return errors.New("HOST_ROUTE_CAPTURE_LEASE_UNCONFIRMED")
 		}
 		return nil
-	}})
+	}}
 }
 
 // Return is authorized by the consumer only after its run's client retirement.
@@ -485,7 +497,10 @@ func (m *Manager) CaptureLeaseIdle(ctx context.Context, selected Selection, id s
 	m.mu.Lock()
 	live := m.relays[selected.Route.RouteID]
 	m.mu.Unlock()
-	if live == nil || live.selection.OwnerHash != selected.OwnerHash {
+	if live == nil {
+		return m.retiredCaptureLeaseIdle(ctx, selected, id)
+	}
+	if live.selection.OwnerHash != selected.OwnerHash {
 		return errors.New("HOST_ROUTE_CAPTURE_RELAY_UNAVAILABLE")
 	}
 	live.mu.Lock()

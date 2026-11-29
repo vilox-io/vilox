@@ -1003,22 +1003,38 @@ func (o *Orchestrator) Recover(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if dev.HoldID != "" {
-				var hold contracts.Hold
-				_, err := o.Store.Get(ctx, "hold", dev.HoldID, &hold)
-				if err != nil {
-					return err
-				}
-				if hold.OwnerID == r.RunID && hold.WorkspaceID == r.WorkspaceID {
-					if err = o.Authority.Release(ctx, r.WorkspaceID, hold.HoldID); err != nil {
-						closure := contracts.ResourceClosure{ResourceID: hold.HoldID, Kind: "device_hold", OwnerID: r.RunID, OwnerScope: "run", DeviceID: d, Critical: true, RequiredForVerdict: true, Status: "unresolved", Reason: "host interrupted before proven resource release"}
-						r.Cleanup = append(r.Cleanup, closure)
-						if err = o.Store.Put(ctx, "closure", hold.HoldID, r.WorkspaceID, closure); err != nil {
-							return err
-						}
-						verdicts = append(verdicts, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"host_interrupted_with_critical_resource"}, Flags: []string{}})
+			if dev.HoldID == "" {
+				continue
+			}
+			var hold contracts.Hold
+			_, err = o.Store.Get(ctx, "hold", dev.HoldID, &hold)
+			if err != nil {
+				return err
+			}
+			if hold.OwnerID != r.RunID || hold.WorkspaceID != r.WorkspaceID {
+				continue
+			}
+			// Recovery must use the same ordered device finalization as a normal or
+			// cancelled run: network session, executor source, preparation resources,
+			// and only then the owner release. Calling the low-level release here would
+			// either skip those producers or leave the fenced lane permanently busy.
+			failure := o.closeRunDevice(ctx, r, d, hold)
+			if failure == nil {
+				var released contracts.Hold
+				_, releaseErr := o.Store.Get(ctx, "hold", hold.HoldID, &released)
+				if releaseErr != nil || released.State != "released" {
+					failure = &contracts.ResourceClosure{ResourceID: hold.HoldID, Kind: "device_hold", OwnerID: r.RunID, OwnerScope: "run", DeviceID: d, Critical: true, RequiredForVerdict: true, Status: "unresolved", Reason: "host interrupted before proven resource release"}
+					if releaseErr != nil {
+						failure.Reason = releaseErr.Error()
 					}
 				}
+			}
+			if failure != nil {
+				r.Cleanup = append(r.Cleanup, *failure)
+				if err = o.Store.Put(ctx, "closure", failure.ResourceID, r.WorkspaceID, *failure); err != nil {
+					return err
+				}
+				verdicts = append(verdicts, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"host_interrupted_with_critical_resource"}, Flags: []string{}})
 			}
 		}
 		r.Verdict = Aggregate(verdicts)

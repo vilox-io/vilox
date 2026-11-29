@@ -189,6 +189,7 @@ const networkTestSessionMessages: Record<string, string> = {
   NETWORK_DEFINITION_CONTEXT_REQUIRED: "选择要运行的测试任务后刷新状态。",
   NETWORK_CAPTURE_SESSION_NOT_READY: "打开诊断区完成网络测试准备。",
   NETWORK_CAPTURE_RUN_AUTHORIZATION_REQUIRED: "打开诊断区允许本次网络测试。",
+  HARMONY_EMULATOR_VPN_UNSUPPORTED: "当前鸿蒙模拟器不支持 Vilox Agent VPN。Lab 使用设备反向路由，业务 App 可使用已配置的客户端代理。",
   NETWORK_CAPTURE_DEFINITION_SCOPE_CHANGED: "重新选择当前测试任务后重试。",
   NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED: "重新连接设备后刷新状态。",
   NETWORK_CAPTURE_SOURCE_SELECTION_CHANGED: "重新连接设备后完成网络测试准备。",

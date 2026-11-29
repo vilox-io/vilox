@@ -145,6 +145,9 @@ func (s *Server) runNetworkTestSessionRebind(ctx context.Context, p authz.Princi
 	if err = s.verifyNetworkTestRoute(ctx, p, workspace, session, route, requireActive); err != nil {
 		return result, err
 	}
+	if err = s.Net.PrepareHostRouteRunRebind(ctx, workspace, session.SessionID, device); err != nil {
+		return result, err
+	}
 	if session, err = s.Net.FinishNetworkTestRebind(ctx, workspace, session.SessionID, device); err != nil {
 		return result, err
 	}

@@ -453,6 +453,7 @@ export interface NativeCaptureTrustRequest {
   deviceId: string;
   preparationId: string;
   caSha256: string;
+  caDer: string;
   leafDer: string;
 }
 export interface NativeCaptureTrustResult {

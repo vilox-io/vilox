@@ -492,7 +492,14 @@ func (p *Provider) closeUiTestBridgeResourceWithAdmission(ctx context.Context, r
 				return "", err
 			}
 			if !present {
-				return "", errors.New("HARMONY_NATIVE_FORWARD_OWNER_UNCONFIRMED")
+				// The exact bridge process can outlive an HDC mapping across an
+				// Engine restart. Restore only this preparation's frozen local
+				// port and remote endpoint so the owned close request can be
+				// delivered once; an occupied port or any identity mismatch is
+				// still rejected by restoreForwardMapping.
+				if err := p.restoreForwardMapping(ctx, carrier, port, "tcp:37192"); err != nil {
+					return "", err
+				}
 			}
 			if _, err := uiTestBridgeRequest(ctx, r, "hello", process.PID); err != nil {
 				return "", err

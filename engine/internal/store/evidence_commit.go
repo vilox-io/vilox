@@ -266,9 +266,6 @@ func (s *Store) CommitEvidenceGroups(ctx context.Context, groups []EvidenceCommi
 				return nil, jobErr
 			}
 			if !isolate {
-				if err = tx.Rollback(); err != nil {
-					return nil, err
-				}
 				results[index] = EvidenceCommitResult{Err: jobErr}
 				s.notify()
 				return results, nil

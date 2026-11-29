@@ -2232,7 +2232,8 @@ func (n *Netplane) closeAndroidSessionSource(ctx context.Context, p authz.Princi
 		source := ""
 		if err == nil {
 			for _, v := range prep.Resources {
-				if v.Kind == "android_native_process" && v.OwnerScope == "studio" && v.OwnerID == prep.PreparationID && v.DeviceID == current.DeviceID && v.Status != "closed" {
+				if v.Kind == "android_native_process" && v.OwnerScope == "studio" && v.OwnerID == prep.PreparationID && v.DeviceID == current.DeviceID &&
+					(v.Status != "closed" || v.ProofRef != "") {
 					if source != "" {
 						err = errors.New("NETWORK_CAPTURE_SOURCE_RESOURCE_REQUIRED")
 					}

@@ -22,6 +22,7 @@ type hostRouteAttempt struct {
 }
 type hostRouteRun struct {
 	ID, WorkspaceID, SessionID, DeviceID, RunID, State string
+	LeaseID                                            string
 	Selection                                          devicehostroute.Selection
 }
 
@@ -35,7 +36,7 @@ func (n *Netplane) hostRouteAttempt(ctx context.Context, workspace, attempt stri
 }
 func (n *Netplane) hostRouteRun(ctx context.Context, s Session) (r hostRouteRun, err error) {
 	_, err = n.DB.GetInWorkspace(ctx, "host_route_run", s.SessionID+":"+s.Capture.GrantedRunID, s.WorkspaceID, &r)
-	if err == nil && (r.WorkspaceID != s.WorkspaceID || r.SessionID != s.SessionID || r.DeviceID != s.DeviceID || r.RunID != s.Owner.RunID || r.State != "claimed" && r.State != "retired") {
+	if err == nil && (r.WorkspaceID != s.WorkspaceID || r.SessionID != s.SessionID || r.DeviceID != s.DeviceID || r.RunID != s.Owner.RunID || r.LeaseID == "" || r.State != "claiming" && r.State != "claimed" && r.State != "retired") {
 		err = errors.New("HOST_ROUTE_RUN_OWNER_CHANGED")
 	}
 	return
@@ -50,11 +51,11 @@ func (n *Netplane) borrowHostRoute(ctx context.Context, s Session, run string) e
 	if n.HostRoutes == nil {
 		return errors.New("HOST_ROUTE_CAPTURE_UNAVAILABLE")
 	}
-	owner := hostRouteRun{ID: s.SessionID + ":" + run, WorkspaceID: s.WorkspaceID, SessionID: s.SessionID, DeviceID: s.DeviceID, RunID: run, State: "claiming", Selection: r.Selection}
+	owner := hostRouteRun{ID: s.SessionID + ":" + run, WorkspaceID: s.WorkspaceID, SessionID: s.SessionID, DeviceID: s.DeviceID, RunID: run, State: "claiming", LeaseID: store.ID("host_route_lease"), Selection: r.Selection}
 	var previous hostRouteRun
 	rev, readErr := n.DB.GetInWorkspace(ctx, "host_route_run", owner.ID, s.WorkspaceID, &previous)
 	if readErr == nil {
-		if previous.ID != owner.ID || previous.Selection.OwnerHash != r.Selection.OwnerHash || previous.State != "claiming" && previous.State != "claimed" {
+		if previous.ID != owner.ID || previous.LeaseID == "" || previous.Selection.OwnerHash != r.Selection.OwnerHash || previous.State != "claiming" && previous.State != "claimed" {
 			return errors.New("HOST_ROUTE_RUN_OWNER_CHANGED")
 		}
 		owner = previous
@@ -66,7 +67,7 @@ func (n *Netplane) borrowHostRoute(ctx context.Context, s Session, run string) e
 		}
 		rev = 1
 	}
-	if err = n.HostRoutes.ClaimCaptureLease(ctx, r.Selection, owner.ID); err != nil {
+	if err = n.HostRoutes.ClaimCaptureLease(ctx, r.Selection, owner.LeaseID); err != nil {
 		return err
 	}
 	if owner.State == "claimed" {
@@ -74,6 +75,91 @@ func (n *Netplane) borrowHostRoute(ctx context.Context, s Session, run string) e
 	}
 	owner.State = "claimed"
 	return n.DB.Batch(ctx, []store.Doc{{Kind: "host_route_run", ID: owner.ID, Workspace: s.WorkspaceID, Value: owner, Expected: &rev}}, "network.host_route_borrow_claimed", owner.ID, nil)
+}
+
+// PrepareHostRouteRunRebind rotates the borrowed route and its capture lease
+// before the NetworkTestSession leaves verifying. The old route is already
+// retired by the caller. The Run keeps its original ID while a separate lease
+// receipt follows the newly ready route, so no historical lease is rewritten
+// and no input can be admitted until FinishNetworkTestRebind commits.
+func (n *Netplane) PrepareHostRouteRunRebind(ctx context.Context, workspace, sessionID string, expected contracts.Device) error {
+	var s Session
+	if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &s); err != nil {
+		return err
+	}
+	if !isHostRouteCapture(s) {
+		return nil
+	}
+	if !runRebindOwner(s) || s.Capture.Facts.RebindState != "verifying" ||
+		s.DeviceID != expected.DeviceID || expected.ConnectionGeneration == "" ||
+		expected.ConnectionGeneration != boundConnectionGeneration(s) {
+		return errors.New("NETWORK_SESSION_OWNER_CHANGED")
+	}
+	if n.HostRoutes == nil {
+		return errors.New("HOST_ROUTE_CAPTURE_UNAVAILABLE")
+	}
+	n.hostRouteMu.Lock()
+	defer n.hostRouteMu.Unlock()
+	var r hostRouteRun
+	revision, err := n.DB.GetInWorkspace(ctx, "host_route_run", s.SessionID+":"+s.Capture.GrantedRunID, workspace, &r)
+	if err != nil {
+		return err
+	}
+	if r.ID != s.SessionID+":"+s.Capture.GrantedRunID || r.WorkspaceID != s.WorkspaceID ||
+		r.SessionID != s.SessionID || r.DeviceID != s.DeviceID || r.RunID != s.Owner.RunID ||
+		r.LeaseID == "" || r.State != "claimed" && r.State != "claiming" {
+		return errors.New("HOST_ROUTE_RUN_OWNER_CHANGED")
+	}
+	selected, err := n.HostRoutes.SelectCapture(ctx, workspace, s.RouteID, expected)
+	if err != nil {
+		return err
+	}
+	if selected.Route.WorkspaceID != s.WorkspaceID || selected.Route.DeviceID != s.DeviceID ||
+		selected.Route.RouteID != s.RouteID ||
+		selected.Route.ConnectionGeneration != expected.ConnectionGeneration {
+		return errors.New("HOST_ROUTE_REBIND_OWNER_CHANGED")
+	}
+	if selected.Route.RouteID != r.Selection.Route.RouteID || selected.OwnerHash != r.Selection.OwnerHash {
+		if err = n.HostRoutes.ReleaseCaptureLease(ctx, r.Selection, r.LeaseID, ""); err != nil {
+			return err
+		}
+		r.Selection, r.LeaseID, r.State = selected, store.ID("host_route_lease"), "claiming"
+		var closure contracts.ResourceClosure
+		cr, readErr := n.DB.GetInWorkspace(ctx, "closure", r.ID, workspace, &closure)
+		if readErr != nil {
+			return readErr
+		}
+		nextClosure := hostRouteRunResource(r)
+		if closure.ResourceID != r.ID || closure.Kind != nextClosure.Kind ||
+			closure.OwnerScope != nextClosure.OwnerScope || closure.OwnerID != nextClosure.OwnerID ||
+			closure.DeviceID != nextClosure.DeviceID || closure.Status != "pending" {
+			return errors.New("HOST_ROUTE_RUN_OWNER_CHANGED")
+		}
+		err = n.DB.Batch(ctx, []store.Doc{
+			{Kind: "host_route_run", ID: r.ID, Workspace: workspace, Value: r, Expected: &revision},
+			{Kind: "closure", ID: r.ID, Workspace: workspace, Value: nextClosure, Expected: &cr},
+		}, "network.host_route_rebind_intent", r.ID, map[string]any{
+			"sessionId": r.SessionID, "runId": r.RunID,
+			"routeId": r.Selection.Route.RouteID, "ownerHash": r.Selection.OwnerHash,
+		})
+		if err != nil {
+			return err
+		}
+		revision++
+	}
+	if err = n.HostRoutes.ClaimCaptureLease(ctx, r.Selection, r.LeaseID); err != nil {
+		return err
+	}
+	if r.State == "claimed" {
+		return nil
+	}
+	r.State = "claimed"
+	return n.DB.Batch(ctx, []store.Doc{
+		{Kind: "host_route_run", ID: r.ID, Workspace: workspace, Value: r, Expected: &revision},
+	}, "network.host_route_rebind_claimed", r.ID, map[string]any{
+		"sessionId": r.SessionID, "runId": r.RunID, "leaseId": r.LeaseID,
+		"routeId": r.Selection.Route.RouteID, "ownerHash": r.Selection.OwnerHash,
+	})
 }
 
 // PrepareAttemptSource holds admission closed; the runner owns the original
@@ -122,13 +208,13 @@ func (n *Netplane) PrepareAttemptSource(ctx context.Context, w, session, device,
 	if a.RunID != run || a.DeviceID != device || a.HoldID != client.ClientGeneration || a.Lifecycle != "running" || a.SealedAt != "" {
 		return lifecycle.SourceClient{}, true, errors.New("HOST_ROUTE_ATTEMPT_OWNER_CHANGED")
 	}
-	source := hostRouteAttempt{SourceClient: lifecycle.SourceClient{SourceID: hostRouteSourceID(attempt), WorkspaceID: w, SessionID: session, DeviceID: device, RunID: run, AttemptID: attempt, AppID: client.AppID, DefinitionHash: client.DefinitionHash, ClientGeneration: client.ClientGeneration, RouteID: lease.Selection.Route.RouteID, RouteOwnerHash: lease.Selection.OwnerHash, AttachmentID: store.ID("host_route_capture"), State: "planned", RetirementStatus: "reserved"}, Selection: lease.Selection, LeaseID: lease.ID}
+	source := hostRouteAttempt{SourceClient: lifecycle.SourceClient{SourceID: hostRouteSourceID(attempt), WorkspaceID: w, SessionID: session, DeviceID: device, RunID: run, AttemptID: attempt, AppID: client.AppID, DefinitionHash: client.DefinitionHash, ClientGeneration: client.ClientGeneration, RouteID: lease.Selection.Route.RouteID, RouteOwnerHash: lease.Selection.OwnerHash, AttachmentID: store.ID("host_route_capture"), State: "planned", RetirementStatus: "reserved"}, Selection: lease.Selection, LeaseID: lease.LeaseID}
 	resource := lifecycle.SourceClientResource(source.SourceClient)
 	ownerGuards, err := n.hostRouteSourceGuards(ctx, source, false)
 	if err != nil {
 		return source.SourceClient, true, err
 	}
-	docs := append(append(n.HostRoutes.CaptureLeaseGuards(lease.Selection, lease.ID), ownerGuards...), store.Doc{Kind: "attempt", ID: attempt, Workspace: w, Expected: &ar, ReadOnly: true}, store.Doc{Kind: "host_route_attempt", ID: source.SourceID, Workspace: w, Value: source, CreateOnly: true}, store.Doc{Kind: "closure", ID: source.SourceID, Workspace: w, Value: resource, CreateOnly: true})
+	docs := append(append(n.HostRoutes.CaptureLeaseGuards(lease.Selection, lease.LeaseID), ownerGuards...), store.Doc{Kind: "attempt", ID: attempt, Workspace: w, Expected: &ar, ReadOnly: true}, store.Doc{Kind: "host_route_attempt", ID: source.SourceID, Workspace: w, Value: source, CreateOnly: true}, store.Doc{Kind: "closure", ID: source.SourceID, Workspace: w, Value: resource, CreateOnly: true})
 	err = n.DB.Batch(ctx, docs, "network.host_route_attempt_planned", source.SourceID, nil)
 	return source.SourceClient, true, err
 }
@@ -666,6 +752,16 @@ func (n *Netplane) resumeHostRouteRun(ctx context.Context, w string, expected Se
 	if err != nil {
 		return s, err
 	}
+	if route.PlatformIdentityRef != device.PlatformIdentityRef || route.DebugTarget != device.DebugTarget ||
+		route.BootIdentity != device.BootIdentity || route.ConnectionGeneration != device.ConnectionGeneration {
+		// The original Run finished draining its producers. Retire the old
+		// mapping and release that lease instead of publishing a manual
+		// binding on a carrier generation that can no longer be admitted.
+		if _, err = n.HostRoutes.Close(ctx, w, route.RouteID); err != nil {
+			return s, err
+		}
+		return n.resumeRetiredHostRouteRun(ctx, s, lease)
+	}
 	if manual.Scope.DeviceIdentity != device.PlatformIdentityRef || manual.Scope.BootIdentity != device.BootIdentity || boundConnectionGeneration(s) != device.ConnectionGeneration {
 		restore = false
 	}
@@ -692,7 +788,7 @@ func (n *Netplane) resumeHostRouteRun(ctx context.Context, w string, expected Se
 		next.Capture.Facts.ProxyVerified = false
 		next.Capture.Facts.ConfiguredScope = contracts.NetworkCaptureScope{}
 		next.Capture.Facts.EvidenceRefs = []string{lease.Selection.Route.ProofRef}
-		capture = hostRouteCapture{ID: store.ID("host_route_capture"), WorkspaceID: w, SessionID: s.SessionID, PreparedGeneration: s.Generation, ScopeHash: manual.ScopeHash, Selection: lease.Selection, LeaseID: lease.ID, State: "planned"}
+		capture = hostRouteCapture{ID: store.ID("host_route_capture"), WorkspaceID: w, SessionID: s.SessionID, PreparedGeneration: s.Generation, ScopeHash: manual.ScopeHash, Selection: lease.Selection, LeaseID: lease.LeaseID, State: "planned"}
 		next.Capture.Facts.HostRouteAttachmentID = capture.ID
 		next.Capture.Facts.ResourceIDs = []string{capture.ID}
 	}
@@ -708,7 +804,7 @@ func (n *Netplane) resumeHostRouteRun(ctx context.Context, w string, expected Se
 		next.BindingID = binding.BindingID
 		next.MockSetID, next.MockRevision = binding.MockSetID, binding.MockRevision
 		next.RuleRevision, next.MockStates = binding.RuleRevision, binding.MockStates
-		docs := append(n.HostRoutes.CaptureLeaseGuards(lease.Selection, lease.ID), store.Doc{Kind: "network_session", ID: next.SessionID, Workspace: w, Value: next, Expected: &rev}, store.Doc{Kind: "principal", ID: principal.ID, Expected: &pr, ReadOnly: true}, store.DeviceBindingGuard(device))
+		docs := append(n.HostRoutes.CaptureLeaseGuards(lease.Selection, lease.LeaseID), store.Doc{Kind: "network_session", ID: next.SessionID, Workspace: w, Value: next, Expected: &rev}, store.Doc{Kind: "principal", ID: principal.ID, Expected: &pr, ReadOnly: true}, store.DeviceBindingGuard(device))
 		if restore {
 			docs = append(docs, store.Doc{Kind: "host_route_capture", ID: capture.ID, Workspace: w, Value: capture, CreateOnly: true}, store.Doc{Kind: "closure", ID: capture.ID, Workspace: w, Value: hostRouteResource(capture), CreateOnly: true})
 		}
@@ -727,7 +823,7 @@ func (n *Netplane) resumeHostRouteRun(ctx context.Context, w string, expected Se
 	if restore {
 		manualID = capture.ID
 	}
-	if err = n.HostRoutes.ReleaseCaptureLease(ctx, lease.Selection, lease.ID, manualID); err != nil {
+	if err = n.HostRoutes.ReleaseCaptureLease(ctx, lease.Selection, lease.LeaseID, manualID); err != nil {
 		rollback := next
 		rollback.State = "paused"
 		rollback.Owner = s.Owner
@@ -746,7 +842,7 @@ func (n *Netplane) resumeHostRouteRun(ctx context.Context, w string, expected Se
 }
 
 func hostRouteRunResource(r hostRouteRun) contracts.ResourceClosure {
-	return contracts.ResourceClosure{ResourceID: r.ID, Kind: "host_route_handover", OwnerScope: "run", OwnerID: r.RunID, DeviceID: r.DeviceID, Critical: true, RequiredForVerdict: true, Status: "pending", Metadata: map[string]any{"sessionId": r.SessionID, "routeId": r.Selection.Route.RouteID}}
+	return contracts.ResourceClosure{ResourceID: r.ID, Kind: "host_route_handover", OwnerScope: "run", OwnerID: r.RunID, DeviceID: r.DeviceID, Critical: true, RequiredForVerdict: true, Status: "pending", Metadata: map[string]any{"sessionId": r.SessionID, "leaseId": r.LeaseID, "routeId": r.Selection.Route.RouteID}}
 }
 func (n *Netplane) closeHostRouteRunProducers(ctx context.Context, w, session, device, run string) error {
 	var r hostRouteRun
@@ -771,7 +867,7 @@ func (n *Netplane) closeHostRouteRunProducers(ctx context.Context, w, session, d
 		docs = append(docs, store.Doc{Kind: "host_route_run", ID: r.ID, Workspace: w, Expected: &rev, ReadOnly: true})
 		return n.DB.Batch(ctx, docs, "", r.ID, nil)
 	}
-	if err = n.HostRoutes.CaptureLeaseIdle(ctx, r.Selection, r.ID); err != nil {
+	if err = n.HostRoutes.CaptureLeaseIdle(ctx, r.Selection, r.LeaseID); err != nil {
 		return err
 	}
 	sources, err := n.RunSourceClients(ctx, w, run, device)
@@ -810,7 +906,7 @@ func (n *Netplane) rollbackHostRouteBorrow(ctx context.Context, s Session, run s
 	if current.Owner.Kind != "manual" || current.Capture.ScopeHash != s.Capture.ScopeHash {
 		return errors.New("HOST_ROUTE_RUN_OWNER_CHANGED")
 	}
-	if err = n.HostRoutes.ReleaseCaptureLease(ctx, owner.Selection, owner.ID, ""); err != nil {
+	if err = n.HostRoutes.ReleaseCaptureLease(ctx, owner.Selection, owner.LeaseID, ""); err != nil {
 		return err
 	}
 	owner.State = "returned"

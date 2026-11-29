@@ -65,6 +65,10 @@ func (n *Netplane) captureScope(ctx context.Context, s Session, params contracts
 	if _, err = n.DB.Get(ctx, "device", s.DeviceID, &device); err != nil {
 		return
 	}
+	if device.Platform == "harmony" && device.Kind == "simulator" &&
+		params.CaptureScope.Kind != "host-route" && params.CaptureScope.Kind != "explicit-proxy" {
+		return scope, device, errors.New("HARMONY_EMULATOR_VPN_UNSUPPORTED")
+	}
 	// An independently owned host route does not require a Native execution session.
 	nativeIdentityRequired := params.CaptureScope.Kind != "host-route" && !(device.Platform == "ios" && device.Kind == "physical" && params.CaptureScope.Kind == "connection")
 	if device.DeviceID != s.DeviceID || device.PlatformIdentityRef == "" || device.Presence.Status != "present" || nativeIdentityRequired && (device.BootIdentity == "" || device.ConnectionGeneration == "") {
@@ -1038,6 +1042,12 @@ func (n *Netplane) CaptureEnvironment(ctx context.Context, p authz.Principal, wo
 			"CA trust, actual App HTTPS acceptance and HTTP Mock coverage are independent; UDP/QUIC forwarding does not establish HTTP/3 decoding or Mock support",
 		}
 	case "harmony":
+		if device.Kind == "simulator" {
+			out.CaptureMode = "host-route"
+			out.CaptureAvailable = out.HostRouteAvailable
+			out.Limitations = []string{"This Harmony simulator does not support Agent VPN capture. Use an owned reverse service route or a configured client proxy."}
+			break
+		}
 		out.CaptureMode = "app-vpn"
 		out.CaptureAvailable = n.HarmonyCapture != nil
 		if out.CaptureAvailable {

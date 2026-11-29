@@ -133,6 +133,19 @@ func (o *Orchestrator) executeAssignments(ctx context.Context, run contracts.Run
 			if result.failure != nil {
 				failures = append(failures, *result.failure)
 			}
+			// A sealed case may finish while a resource close settles just after
+			// the attempt snapshot. The lane finalizer has already released its
+			// hold by the time this result arrives. Reassign only untouched cells
+			// to the same device so the original queue can continue without an
+			// operator click; the new revision is the durable wake-up.
+			if _, continueErr := o.continuePendingDeviceCells(context.WithoutCancel(ctx), run, result.device); continueErr != nil {
+				fatal = true
+				cancelExecution()
+				verdicts = append(verdicts, contracts.Verdict{
+					Headline: "undetermined", ExitCode: 2,
+					Reasons: []string{"run_continued_cells_not_assignable"}, Flags: []string{},
+				})
+			}
 		case <-signal:
 		case <-cancelled:
 			cancelled = nil
@@ -144,6 +157,29 @@ func (o *Orchestrator) executeAssignments(ctx context.Context, run contracts.Run
 			}
 		}
 	}
+}
+
+// continuePendingDeviceCells reopens only never-started cells already assigned
+// to the same device after its completed lane has crossed the finalizer. It
+// never reopens a cell with an attempt and never changes the network Session.
+func (o *Orchestrator) continuePendingDeviceCells(ctx context.Context, run contracts.Run, device string) (bool, error) {
+	current, err := o.Status(ctx, run.WorkspaceID, run.RunID)
+	if err != nil || current.SealedAt != "" || current.CancelRequested ||
+		contains(current.CancelledDeviceIDs, device) {
+		return false, err
+	}
+	changes := []contracts.RunAssignmentChange{}
+	for _, assignment := range current.Assignments {
+		if assignment.State == "pending" && assignment.DeviceID == device &&
+			len(assignment.AttemptIDs) == 0 && assignment.Reason != contracts.DeviceStoppedForRecovery {
+			changes = append(changes, contracts.RunAssignmentChange{CellID: assignment.CellID, DeviceID: device})
+		}
+	}
+	if len(changes) == 0 {
+		return false, nil
+	}
+	_, err = o.Assign(ctx, run.WorkspaceID, run.RunID, current.AssignmentRevision, changes, nil)
+	return err == nil, err
 }
 
 func (o *Orchestrator) nextRunCell(ctx context.Context, run contracts.Run, plan RunPlan, device string, minimum int64) (PlannedCase, contracts.RunCellAssignment, bool, error) {

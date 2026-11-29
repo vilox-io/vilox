@@ -6,6 +6,8 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
@@ -39,9 +41,30 @@ func nativeForwardOwner(d contracts.Device, r contracts.PreparationRecord) error
 	return nativeForwardBinding(d, r)
 }
 
+// Retirement can retry after the forward resource was closed while the native
+// process remained alive. The exact historical preparation and its completed
+// forward step still authorize recreating that one owned transport; the native
+// hello must then reprove the original session before any close effect.
+func nativeForwardRetirementBinding(d contracts.Device, r contracts.PreparationRecord) error {
+	return nativeForwardBindingStatus(d, r, true)
+}
+
+func retiredNativeForward(r contracts.PreparationRecord) bool {
+	for _, resource := range r.Resources {
+		if resource.ResourceID == r.PreparationID+":native_forward" {
+			return resource.Status == "closed"
+		}
+	}
+	return false
+}
+
 // The preparation owns this carrier until its closure is proven. Cleanup can
 // restore a lost mapping to identify the old source without reopening inputs.
 func nativeForwardBinding(d contracts.Device, r contracts.PreparationRecord) error {
+	return nativeForwardBindingStatus(d, r, false)
+}
+
+func nativeForwardBindingStatus(d contracts.Device, r contracts.PreparationRecord, allowClosed bool) error {
 	failure := errors.New("HARMONY_NATIVE_FORWARD_OWNER_UNCONFIRMED")
 	if d.Platform != "harmony" || r.PreparationID == "" || r.PreparationID != d.PreparationID || r.DeviceID != d.DeviceID ||
 		r.CandidateDevice.SessionID != d.SessionID || d.SessionID == "" ||
@@ -58,7 +81,10 @@ func nativeForwardBinding(d contracts.Device, r contracts.PreparationRecord) err
 		if resource.Kind != "native_forward" {
 			continue
 		}
-		if resource.ResourceID != r.PreparationID+":native_forward" || resource.OwnerID != r.PreparationID || resource.DeviceID != d.DeviceID || (resource.Status != "pending" && resource.Status != "unresolved") {
+		statusAllowed := resource.Status == "pending" || resource.Status == "unresolved" ||
+			allowClosed && resource.Status == "closed" && resource.ProofRef != ""
+		if resource.ResourceID != r.PreparationID+":native_forward" || resource.OwnerID != r.PreparationID ||
+			resource.DeviceID != d.DeviceID || !statusAllowed {
 			return failure
 		}
 		dispatched := false
@@ -87,7 +113,7 @@ func nativeForwardPresent(raw []byte, target, local, remote string) (bool, error
 	if len(raw) == 0 || len(raw) >= 4<<20 || strings.TrimSpace(string(raw)) != "[Empty]" && raw[len(raw)-1] != '\n' {
 		return false, errors.New("HARMONY_NATIVE_FORWARD_INVENTORY_INVALID")
 	}
-	rows, err := proxyroute.HDCInventory(raw)
+	rows, err := proxyroute.HDCInventory(raw, target)
 	if err != nil {
 		return false, err
 	}
@@ -124,8 +150,31 @@ func (p *Provider) restoreForwardMapping(ctx context.Context, d contracts.Device
 		return nativeForwardPresent(raw, d.DebugTarget, local, remote)
 	}
 	present, err := inventory()
-	if err != nil || present {
+	if err != nil {
 		return err
+	}
+	if present {
+		listening, err := nativeForwardListenerPresent(port)
+		if err != nil {
+			return err
+		}
+		if listening {
+			return p.verifyDeviceIdentity(ctx, d)
+		}
+		// HDC can retain a task-table row after its host-side listener exits.
+		// Remove only this exact tuple, then require the inventory to prove
+		// absence before restoring it. A lost removal reply is harmless when
+		// the independent readback proves the row is gone.
+		_, removalErr := providers.Run(ctx, providers.Command{
+			Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "fport", "rm", local, remote}, Timeout: 10 * time.Second,
+		})
+		present, inventoryErr := inventory()
+		if inventoryErr != nil {
+			return errors.Join(removalErr, inventoryErr)
+		}
+		if present {
+			return errors.Join(removalErr, errors.New("HARMONY_NATIVE_FORWARD_STALE_REMOVE_UNCONFIRMED"))
+		}
 	}
 	// HDC binds this host socket without overwriting another listener. Check
 	// availability first, then require the exact global table entry afterward.
@@ -150,4 +199,18 @@ func (p *Provider) restoreForwardMapping(ctx context.Context, d contracts.Device
 		return errors.New("HARMONY_NATIVE_FORWARD_RESTORE_UNCONFIRMED")
 	}
 	return p.verifyDeviceIdentity(ctx, d)
+}
+
+func nativeForwardListenerPresent(port int) (bool, error) {
+	listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err == nil {
+		if closeErr := listener.Close(); closeErr != nil {
+			return false, closeErr
+		}
+		return false, nil
+	}
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return true, nil
+	}
+	return false, errors.Join(errors.New("HARMONY_NATIVE_FORWARD_LISTENER_UNCONFIRMED"), err)
 }

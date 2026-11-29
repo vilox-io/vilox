@@ -121,20 +121,21 @@ type listener struct {
 	hostProxy        *hostProxyUpstream
 }
 type Netplane struct {
-	DB                         *store.Store
-	Evidence                   *evidence.Store
-	Routes                     *proxyroute.Manager
-	HostRoutes                 *devicehostroute.Manager
-	IOSPreparation             *IOSPreparationService
-	AndroidCapture             *AndroidCaptureService
-	HarmonyCapture             *HarmonyCaptureService
-	IOSPacketCapture           *IOSPacketCaptureService
-	ConfirmCaptureControl      func(context.Context, contracts.Device) (contracts.Device, error)
-	ReadCaptureTrust           func(context.Context, contracts.Device, string, string) (bool, error)
-	CaptureControlFailure      func(context.Context, contracts.Device, error) error
-	CloseCaptureSource         func(context.Context, string, string, providers.SourceRetirementAuthorization) (contracts.PreparationRecord, error)
-	FenceCaptureSource         func(context.Context, string, string, string, string, contracts.Hold) (contracts.Device, error)
-	RunCaptureSourceRetirement func(context.Context, authz.Principal, string, string, string, contracts.NetworkCaptureSourceTerminationRequest) error
+	DB                           *store.Store
+	Evidence                     *evidence.Store
+	Routes                       *proxyroute.Manager
+	HostRoutes                   *devicehostroute.Manager
+	IOSPreparation               *IOSPreparationService
+	AndroidCapture               *AndroidCaptureService
+	HarmonyCapture               *HarmonyCaptureService
+	IOSPacketCapture             *IOSPacketCaptureService
+	ConfirmCaptureControl        func(context.Context, contracts.Device) (contracts.Device, error)
+	ConfirmPendingCaptureHandoff func(context.Context, string, string, string) error
+	ReadCaptureTrust             func(context.Context, contracts.Device, contracts.NativeCaptureTrustRequest) (bool, error)
+	CaptureControlFailure        func(context.Context, contracts.Device, error) error
+	CloseCaptureSource           func(context.Context, string, string, providers.SourceRetirementAuthorization) (contracts.PreparationRecord, error)
+	FenceCaptureSource           func(context.Context, string, string, string, string, contracts.Hold) (contracts.Device, error)
+	RunCaptureSourceRetirement   func(context.Context, authz.Principal, string, string, string, contracts.NetworkCaptureSourceTerminationRequest) error
 	// Serializes source intents across route calls, which must run outside mu.
 	hostRouteMu             sync.Mutex
 	mu                      sync.Mutex
@@ -1044,7 +1045,7 @@ func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run
 			n.mu.Unlock()
 			return "", e
 		}
-		captureGuards = append(captureGuards, n.HostRoutes.CaptureLeaseGuards(lease.Selection, lease.ID)...)
+		captureGuards = append(captureGuards, n.HostRoutes.CaptureLeaseGuards(lease.Selection, lease.LeaseID)...)
 	}
 	snapshot, e := n.snapshotFor(ctx, s, "borrow", "sealing", run, days)
 	if e != nil {

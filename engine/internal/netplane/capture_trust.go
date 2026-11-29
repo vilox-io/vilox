@@ -56,7 +56,11 @@ func (n *Netplane) verifyCaptureTrust(ctx context.Context, s Session) (Session, 
 		if leafErr != nil {
 			return s, leafErr
 		}
-		trusted, err = n.ReadCaptureTrust(ctx, device, digest.Hash(ca.Cert.Raw), base64.StdEncoding.EncodeToString(leaf.Certificate[0]))
+		trusted, err = n.ReadCaptureTrust(ctx, device, contracts.NativeCaptureTrustRequest{
+			CaSha256: digest.Hash(ca.Cert.Raw),
+			CaDer:    base64.StdEncoding.EncodeToString(ca.Cert.Raw),
+			LeafDer:  base64.StdEncoding.EncodeToString(leaf.Certificate[0]),
+		})
 	}
 	if c.Facts.TrustVerified != trusted {
 		next := s

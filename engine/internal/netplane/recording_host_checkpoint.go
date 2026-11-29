@@ -472,14 +472,28 @@ func (n *Netplane) prepareRecordingTerminalDomain(ctx context.Context, s Session
 	if err := flows.load(ctx, n.DB, s.WorkspaceID, binding.BindingID); err != nil {
 		return err
 	}
+	tunnels := []string{host.TunnelID}
+	if domain.PreWindowIngressRetiredSeq > 0 {
+		if child := host.connectProtocol(); child != nil {
+			tunnels = append(tunnels, child.TunnelID)
+		}
+	}
+	for _, tunnel := range tunnels {
+		if err := n.appendRecordingTerminalPublications(ctx, s.WorkspaceID, domain, flows.byTransport, tunnel, admitted, confirmed); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (n *Netplane) appendRecordingTerminalPublications(ctx context.Context, workspace string, domain *recordingHostInputDomain, flows map[recordingTerminalFlowKey][]recordingTerminalFlowRef, tunnel string, admitted int64, confirmed bool) error {
 	byOrdinal := map[uint64]store.NetworkRequestPublication{}
-	key := recordingTerminalFlowKey{domain.Native.ConnectionID, host.TunnelID}
-	for _, flow := range flows.byTransport[key] {
-		source, err := n.DB.GetNetworkFlowSource(ctx, s.WorkspaceID, flow.flowID)
+	for _, flow := range flows[recordingTerminalFlowKey{domain.Native.ConnectionID, tunnel}] {
+		source, err := n.DB.GetNetworkFlowSource(ctx, workspace, flow.flowID)
 		if err != nil {
 			return err
 		}
-		if source.Admission == nil || source.Admission.DomainID != host.TunnelID || source.Admission.FlowID != flow.flowID || source.Admission.Ordinal == 0 || flow.firstSeq <= 0 {
+		if source.Admission == nil || source.Admission.DomainID != tunnel || source.Admission.FlowID != flow.flowID || source.Admission.Ordinal == 0 || flow.firstSeq <= 0 {
 			return errors.New("NETWORK_RECORDING_TERMINAL_ADMISSION_MISSING")
 		}
 		if domain.PreWindowIngressRetiredSeq > 0 && flow.firstSeq >= domain.PreWindowIngressRetiredSeq {
@@ -513,7 +527,10 @@ func (n *Netplane) recordingPreWindowIngress(ctx context.Context, workspace stri
 	if native.Terminal == nil || !native.Terminal.CallbacksJoined || native.Terminal.LostEvents ||
 		native.Current != nil || native.Closed.EventID == "" || native.Closed.Sequence > producer.HistoryThrough ||
 		host == nil || !host.MatchesBinding(workspace, binding) || host.NativeConnectionID != native.ConnectionID ||
-		host.Protocol != "tls" || host.Connect != nil || host.CloseError != "" {
+		host.Connect != nil || host.CloseError != "" {
+		return 0, nil
+	}
+	if host.Protocol != "tls" && !host.closedCONNECTBeforeRecording() {
 		return 0, nil
 	}
 	rows, err := n.DB.NetworkNativeSourceAndRoots(ctx, workspace, binding.BindingID, native.ConnectionID)
@@ -637,6 +654,22 @@ func validateRecordingHostWireReadErrors(owner *transparentIngress, observed rec
 	return nil
 }
 
+// HTTP/2 response and control frames may arrive after the request cut. The
+// physical wire no longer needs to equal the cut when the original request
+// frontier remains an exact prefix and the parser-level revalidation below
+// proves that no request stream or request byte changed. Other protocols keep
+// the stricter byte-for-byte frontier check.
+func recordingLiveHTTP2WireExtendsCut(input recordingHostInputLease, wire *vpntunnel.TCPStreamFacts) bool {
+	cut := input.cut.HostWire
+	if input.connect != nil || input.connectFacts != nil || input.facts.HTTP2 == nil ||
+		input.facts.HTTP2.Client != cut || wire == nil || !wire.Valid(tcpHostStreamProducer) ||
+		wire.Offset != 0 || cut.Bytes < 0 || wire.ReadBytes < cut.Bytes ||
+		int64(len(wire.Prefix)) < cut.Bytes {
+		return false
+	}
+	return digest.Hash(wire.Prefix[:cut.Bytes]) == cut.SHA256
+}
+
 func (input recordingHostInputLease) physicalOwner() *transparentIngress {
 	if input.root != nil {
 		return input.root
@@ -654,7 +687,8 @@ func revalidateRecordingLiveHostInput(ctx context.Context, input recordingHostIn
 	if input.connectFacts != nil {
 		physicalCut.HostWire = input.connectFacts.Input.Combined
 	}
-	if wire.ReadBytes != physicalCut.HostWire.Bytes || wire.ReadSHA256 != physicalCut.HostWire.SHA256 {
+	if (wire.ReadBytes != physicalCut.HostWire.Bytes || wire.ReadSHA256 != physicalCut.HostWire.SHA256) &&
+		!recordingLiveHTTP2WireExtendsCut(input, wire) {
 		return errors.New("NETWORK_RECORDING_HOST_WIRE_FRONTIER_CHANGED")
 	}
 	if err := validateRecordingHostWireReadErrors(root, observed); err != nil {
@@ -729,6 +763,11 @@ func recordingDomainOwnsTunnel(domain recordingHostInputDomain, id string) bool 
 	if scope := domain.PlanSourceScope; scope != nil &&
 		(id != "" && id == scope.ParentTunnelID || id != "" && id == scope.TunnelID) {
 		return true
+	}
+	if domain.PreWindowIngressRetiredSeq > 0 && domain.Terminal != nil {
+		if child := domain.Terminal.connectProtocol(); child != nil && id == child.TunnelID {
+			return true
+		}
 	}
 	p := recordingRetiredInput(domain)
 	return p != nil && p.Connect != nil && id == p.Connect.TunnelID
@@ -1001,6 +1040,9 @@ func (n *Netplane) checkpointHostAttemptRecordingOnce(ctx context.Context, works
 		return result, false, err
 	}
 	handled = true
+	if err := n.ConfirmPendingCaptureHandoff(ctx, workspace, s.DeviceID, info.AttemptID); err != nil {
+		return result, true, errors.Join(errors.New("NETWORK_RECORDING_TRANSPORT_SUCCESSOR_UNPROVEN"), err)
+	}
 	checkpointID := store.ID("checkpoint")
 	// Bind and warm this operation's immutable journal pages before opening
 	// the native gate. The same cache serves cut verification and inventory;
@@ -1131,7 +1173,7 @@ func (n *Netplane) checkpointHostAttemptRecordingOnce(ctx context.Context, works
 		return result, true, errors.Join(err, errors.New("NETWORK_RECORDING_NATIVE_HOLD_CHANGED"))
 	}
 	timing.setPhase("input_revalidation")
-	if err = n.revalidateRecordingHostInputs(holdCtx, info, recording, prefix, leases, retiredInputs, readContinuations, drainingInputs); err != nil {
+	if err = n.revalidateRecordingHostInputs(holdCtx, info, recording, prefix, leases, retiredInputs, readContinuations, drainingInputs, allowStartRecut); err != nil {
 		return result, true, err
 	}
 	timing.setPhase("source_guards")
@@ -1155,7 +1197,7 @@ func (n *Netplane) checkpointHostAttemptRecordingOnce(ctx context.Context, works
 	// owner observation checks the same cuts across commit, including any
 	// original retirement that joined while the writer was queued.
 	timing.setPhase("committed_input_revalidation")
-	if err = n.revalidateRecordingHostInputs(holdCtx, info, recording, prefix, leases, retiredInputs, readContinuations, drainingInputs); err != nil {
+	if err = n.revalidateRecordingHostInputs(holdCtx, info, recording, prefix, leases, retiredInputs, readContinuations, drainingInputs, false); err != nil {
 		return result, true, err
 	}
 	// The last input revalidation consumed the derived history. The release

@@ -8,7 +8,6 @@ import (
 	"dev.vilox/engine/internal/proxyroute"
 	"errors"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -60,20 +59,7 @@ func (p *Provider) proxyInventory(ctx context.Context, target string) ([]proxyro
 	if len(raw) >= 4<<20 {
 		return nil, errors.New("HARMONY_PROXY_REVERSE_INVENTORY_INCOMPLETE")
 	}
-	return proxyroute.HDCInventory(raw)
-}
-
-// A complete host-wide inventory can establish an exact mapping's absence
-// even when its original daemon is gone. It cannot authorize any mutation.
-func (p *Provider) proxyGlobalInventory(ctx context.Context) ([]proxyroute.Mapping, error) {
-	raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"fport", "ls"}, Timeout: 5 * time.Second, RequireEmptyStderr: true})
-	if err != nil {
-		return nil, err
-	}
-	if len(raw) == 0 || len(raw) >= 4<<20 || raw[len(raw)-1] != '\n' && strings.TrimSpace(string(raw)) != "[Empty]" {
-		return nil, errors.New("HARMONY_PROXY_REVERSE_INVENTORY_INCOMPLETE")
-	}
-	return proxyroute.HDCInventory(raw)
+	return proxyroute.HDCInventory(raw, target)
 }
 
 func proxyRouteEndpoints(route devicehostroute.Binding) (string, string, error) {
@@ -147,7 +133,7 @@ func (p *Provider) closeHostRoute(ctx context.Context, route devicehostroute.Bin
 	if err != nil {
 		return "", err
 	}
-	mappings, err := p.proxyGlobalInventory(ctx)
+	mappings, err := p.proxyInventory(ctx, route.DebugTarget)
 	if err != nil {
 		return "", err
 	}
@@ -201,7 +187,7 @@ func (p *Provider) ConfirmHostRouteAbsent(ctx context.Context, route devicehostr
 	if err != nil {
 		return "", err
 	}
-	mappings, err := p.proxyGlobalInventory(ctx)
+	mappings, err := p.proxyInventory(ctx, route.DebugTarget)
 	if err != nil {
 		return "", err
 	}

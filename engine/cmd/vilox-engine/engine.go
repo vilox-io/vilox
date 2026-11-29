@@ -132,6 +132,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	n := netplane.New(db, ev)
 	a.PreparationSources = n
 	n.ConfirmCaptureControl = a.ConfirmPinnedControl
+	n.ConfirmPendingCaptureHandoff = a.ConfirmPendingNativeSessionHandoff
 	n.ReadCaptureTrust = registry.ReadCaptureTrust
 	n.CaptureControlFailure = a.RecordPinnedControlFailure
 	n.CloseCaptureSource = a.ClosePreparationCaptureSource

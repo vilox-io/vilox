@@ -135,6 +135,16 @@ func (o *Orchestrator) executeRunDevice(ctx context.Context, run contracts.Run, 
 		// until its borrowed environment can admit input on the current carrier.
 		if network.sessionID != "" {
 			err := o.Net.ValidateSessionSelection(deviceCtx, run.WorkspaceID, network.sessionID, device)
+			if errs.HasCode(err, "DEVICE_NOT_PRESENT") {
+				// Refresh only this device before discarding the untouched queue.
+				// Discovery does not replace the pinned carrier. Admission still
+				// requires the original session's identity, boot and live route.
+				if _, refreshErr := o.Authority.List(deviceCtx, true, device); refreshErr != nil {
+					err = errors.Join(err, refreshErr)
+				} else {
+					err = o.Net.ValidateSessionSelection(deviceCtx, run.WorkspaceID, network.sessionID, device)
+				}
+			}
 			if errs.HasCode(err, "DEVICE_CARRIER_REBINDING") && o.RebindRunSession != nil {
 				// The previous case finished its cleanup before we reached this
 				// cell. Rebind here as a connection notification can arrive

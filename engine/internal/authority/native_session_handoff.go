@@ -25,6 +25,21 @@ func (a *Authority) requireNativeSessionHandoffRead(ctx context.Context, workspa
 	return nil
 }
 
+func (a *Authority) ConfirmPendingNativeSessionHandoff(ctx context.Context, workspace, deviceID, attemptID string) error {
+	intent, _, err := a.Store.NativeSessionHandoffIntent(ctx, workspace, deviceID, attemptID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, release, err := a.ReadNative(ctx, workspace, intent.HoldID, attemptID, contracts.NativeReadRequest{Property: "keyboardVisible"})
+	if release != nil {
+		release()
+	}
+	return err
+}
+
 // confirmNativeSessionHandoffRead converts the pending successor created by a
 // drained native read into a confirmed edge only after a later read succeeds
 // on that exact replacement session.

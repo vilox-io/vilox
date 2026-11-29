@@ -88,8 +88,13 @@ python3 lab/prepare.py \
 ```
 
 `account.vilox.ts`, `network-variants.vilox.ts` and the saved `generated/` cases
-exercise capture and Mock. The helper uses `network.testSession.start` for the
-collected definition and checks the resulting device, network and CA readiness.
+exercise capture and Mock. Use `--filter-file` with a JSON array of exact test IDs
+to run a subset. The helper starts one `network.testSession.start` only for each
+device with a selected test that actually declares a network dependency, and
+records each initial state before waiting for readiness. The Engine chooses the
+capture source for the collected definition. On Harmony simulator it uses the
+exact reverse fixture route from the definition without requesting Agent VPN.
+The helper checks that device's network and CA readiness before starting the Run.
 It passes the explicit device-to-session map in `networkSessions` at `run.start`
 and stops every owned session before retiring the service routes. Lab uses the selected
 system capture adapter and the prepared service route. The iOS client uses its
@@ -99,6 +104,12 @@ origin as well. Verify the actual request scheme in the report: TLS on the VPN
 carrier alone does not prove HTTPS in the target App. Lab's fixture trust does
 not establish trust for an independent App. The preparation helper does not grant capture authority or
 change system network settings.
+
+If the helper loses the `run.status` observation RPC, it records
+`observation_lost`, retains the original Run ID and owned routes, and exits with
+code 75. A later explicit signal remains a cancellation and settles that same
+Run before route cleanup. Sealed verdicts use distinct exit categories: pass 0,
+fail 1, undetermined or incomplete 69, cancelled 130.
 
 The preparation uses real `case.collect` and `run.start` RPCs with exactly the
 selected devices and their explicit platform/runtime coverage. It does not publish

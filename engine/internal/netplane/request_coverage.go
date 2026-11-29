@@ -58,6 +58,7 @@ type tcpHostReceipt struct {
 	Connect                      *httpConnectRequestFacts   `json:"connect,omitempty"`
 	RetiredInput                 *retiredProtocolInputFacts `json:"retiredInput,omitempty"`
 	RetiredInputWireErrorsOwned  bool                       `json:"retiredInputWireErrorsOwned"`
+	HTTP2PeerGoAwayDrained       bool                       `json:"http2PeerGoAwayDrained,omitempty"`
 
 	// Set only at the original evidence boundary; zero-valued fields cannot be
 	// inferred from a historical object which omitted the current contract.
@@ -80,6 +81,7 @@ func (t *transparentIngress) publishTCPHostReceipt(terminal string, cancelled bo
 				receipt.HTTP1ReadInterruptWireErrors++
 			}
 		}
+		receipt.HTTP2PeerGoAwayDrained = t.httpRetirement.drainedHTTP2PeerGoAway(t.wireReadErrors)
 		receipt.HTTPRetirement, err = json.Marshal(t.httpRetirement.facts())
 		receipt.RetiredInput = t.httpRetirement.retiredInput
 		if receipt.RetiredInput != nil {

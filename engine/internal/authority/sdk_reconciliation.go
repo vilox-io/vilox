@@ -67,6 +67,9 @@ func (a *Authority) sdkReleaseResolved(ctx context.Context, input contracts.Nati
 	if !sdkUnresolved(input) {
 		return false
 	}
+	if a.sdkRetired(ctx, input) {
+		return true
+	}
 	var holder contracts.Hold
 	if _, err := a.Store.Get(ctx, "hold", input.HoldID, &holder); err != nil {
 		return false

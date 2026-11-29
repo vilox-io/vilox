@@ -12,9 +12,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -40,14 +43,38 @@ type Target struct {
 	AppIDs      []string `json:"appIDs,omitempty"`
 }
 type Configuration struct {
-	IngressToken string   `json:"ingressToken,omitempty"`
-	SessionID    string   `json:"sessionID"`
-	CaptureID    string   `json:"captureID"`
-	Generation   string   `json:"generation"`
-	ProxyHost    string   `json:"proxyHost"`
-	ProxyPort    uint16   `json:"proxyPort"`
-	Targets      []Target `json:"targets"`
+	IngressToken      string   `json:"ingressToken,omitempty"`
+	SessionID         string   `json:"sessionID"`
+	CaptureID         string   `json:"captureID"`
+	Generation        string   `json:"generation"`
+	ProxyHost         string   `json:"proxyHost"`
+	ProxyPort         uint16   `json:"proxyPort"`
+	Targets           []Target `json:"targets"`
+	LoopbackEndpoints []string `json:"loopbackEndpoints"`
 }
+
+// LoopbackEndpoint normalizes the destination spelling used by both the
+// session's owned routes and the provider's original flow receipts.
+func LoopbackEndpoint(endpoint string) string {
+	host, port, err := net.SplitHostPort(endpoint)
+	if err != nil {
+		return ""
+	}
+	if address, err := netip.ParseAddr(host); err == nil && address.Unmap().IsLoopback() {
+		return net.JoinHostPort(address.Unmap().String(), port)
+	}
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return net.JoinHostPort(host, port)
+	}
+	return ""
+}
+
+func (c Configuration) AllowsEndpoint(endpoint string) bool {
+	loopback := LoopbackEndpoint(endpoint)
+	return loopback == "" || slices.Contains(c.LoopbackEndpoints, loopback)
+}
+
 type RegistryIdentity struct {
 	RegistryID       string `json:"registryID"`
 	RegistryEpoch    string `json:"registryEpoch"`
@@ -98,7 +125,7 @@ func (r RegistryRequest) validate() error {
 		return errors.New("HOST_CAPTURE_REGISTRY_OPERATION_REQUIRED")
 	}
 	if r.Action == "add" {
-		if r.Configuration == nil || ConfigurationIdentity(*r.Configuration) != r.ConfigurationHash || r.Configuration.SessionID != r.SessionID || r.Configuration.CaptureID != r.CaptureID || r.Configuration.Generation != r.Generation {
+		if r.Configuration == nil || r.Configuration.LoopbackEndpoints == nil || ConfigurationIdentity(*r.Configuration) != r.ConfigurationHash || r.Configuration.SessionID != r.SessionID || r.Configuration.CaptureID != r.CaptureID || r.Configuration.Generation != r.Generation {
 			return errors.New("HOST_CAPTURE_REGISTRY_ENTRY_CHANGED")
 		}
 	} else if r.Configuration != nil {

@@ -95,7 +95,7 @@ func (o *Orchestrator) retireRunApp(ctx context.Context, r contracts.Run, device
 		resource := contracts.ResourceClosure{ResourceID: lifecycle.AppRetirementResourceID(hold.HoldID), Kind: "managed_app_execution", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, Critical: true, RequiredForVerdict: true, Status: "closed", ProofRef: boot.ProofRef, Reason: "original App generation ended with its kernel boot; no terminate was sent to the new boot"}
 		return o.Store.Put(ctx, "closure", resource.ResourceID, r.WorkspaceID, resource)
 	}
-	if current.HoldID != hold.HoldID || current.Fenced || current.ActiveInputID != "" {
+	if current.HoldID != hold.HoldID || current.ActiveInputID != "" {
 		return errors.New("APP_RETIREMENT_SESSION_NOT_READY")
 	}
 	plan := lifecycle.AppRetirement{WorkspaceID: r.WorkspaceID, RunID: r.RunID, DeviceID: device, HoldID: hold.HoldID, DefinitionHash: r.DefinitionHash, AppID: app, InputID: store.ID("app_retire")}

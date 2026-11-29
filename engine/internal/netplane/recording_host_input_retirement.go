@@ -209,7 +209,7 @@ func confirmRecordingHTTP1ReadContinuation(ctx context.Context, d recordingHostI
 // A host parser can close after acknowledging the native cut, including while
 // the boundary writer is queued. Join that owner's original EOF and retirement
 // publication; never take a new cut or treat close itself as input evidence.
-func (n *Netplane) revalidateRecordingHostInputs(ctx context.Context, binding contracts.Binding, recording store.NetworkRecordingDocument, prefix recordingHostPrefix, leases []recordingHostInputLease, retired map[string]store.NetworkTransportEvidenceRecord, reads map[string]recordingHTTP1ReadContinuation, draining map[string]recordingHostInputLease) error {
+func (n *Netplane) revalidateRecordingHostInputs(ctx context.Context, binding contracts.Binding, recording store.NetworkRecordingDocument, prefix recordingHostPrefix, leases []recordingHostInputLease, retired map[string]store.NetworkTransportEvidenceRecord, reads map[string]recordingHTTP1ReadContinuation, draining map[string]recordingHostInputLease, allowStartRecut bool) error {
 	for _, input := range leases {
 		domain := prefix.Domains[input.domainIndex]
 		id := domain.Native.ConnectionID
@@ -247,6 +247,14 @@ func (n *Netplane) revalidateRecordingHostInputs(ctx context.Context, binding co
 				// cut and join its retirement before publishing the release.
 				draining[id] = input
 				continue
+			}
+			// A parser can enter retirement after preparing its prefix. The
+			// uncommitted start has the same native read dependency here as
+			// during inventory. Resolve it outside the gate before recutting.
+			if allowStartRecut {
+				if recut := recordingStartRetirementRecut(root, domain.Native); recut != nil {
+					return recut
+				}
 			}
 			record, joinErr := n.joinRecordingHostInputRetirement(ctx, binding, recording, prefix.Producer, domain, input)
 			if joinErr == nil {

@@ -454,6 +454,7 @@ struct NativeCaptureTrustRequest: Codable {
   var `deviceId`: String
   var `preparationId`: String
   var `caSha256`: String
+  var `caDer`: String
   var `leafDer`: String
 }
 struct NativeCaptureTrustResult: Codable {

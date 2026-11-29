@@ -498,25 +498,31 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     }
                     resolved.destination?.let { driver.check(it, ::check) }
                     return resolved
-                } catch (error: NativeActAbort) {
+                } catch (error: Exception) {
+                    val preflight = (error as? NativePreflight.Rejected)?.code
+                    val touchWindowsChanged = resolved != null && pointer && spec.selector != null &&
+                        (to == null || to.selector != null) && preflight == NativePreflight.Code.TOUCH_WINDOWS_CHANGED
+                    val code = if (touchWindowsChanged) "TARGET_NOT_STABLE"
+                        else (error as? NativeActAbort)?.code ?: throw error
                     if (foregroundMisses != foregroundMissesBeforeAdmission) lastRejection = null
-                    if (error.code == "TIMEOUT" && lastRejection == "TARGET_COVERED")
+                    if (code == "TIMEOUT" && lastRejection == "TARGET_COVERED")
                         throw NativeActAbort("TARGET_COVERED")
                     // Selector geometry or its live hit check can be covered
                     // during entry animation. Reobserve inside this action's
                     // original budget; explicit points retain immediate rejection.
                     // This boundary never encloses InputSequence or replays input.
                     val covered = pointer && spec.selector != null && (to == null || to.selector != null) &&
-                        error.code == "TARGET_COVERED"
-                    val changedAtLiveGuard = resolved != null && error.code == "TARGET_NOT_STABLE"
+                        code == "TARGET_COVERED"
+                    val changedAtLiveGuard = resolved != null && code == "TARGET_NOT_STABLE"
                     if (!changedAtLiveGuard && !covered) throw error
-                    lastRejection = error.code
+                    lastRejection = code
                     if (request.action.kind == "scrollUntil") { scrollBaseline = null; noNewObservationRounds = 0 }
                     val observed = resolved?.frame ?: lastSample ?: frame
                     readiness(if (covered) "target_covered" else "live_guard_changed", observed, first = resolved?.target)
                     Log.i("ViloxTiming", JSONObject().put("event", "act_preinput_changed")
                         .put("actionId", request.actionId).put("sessionId", request.sessionId)
-                        .put("phase", phase).put("reason", error.code)
+                        .put("phase", phase).put("reason", code)
+                        .put("preflightCode", preflight?.name ?: JSONObject.NULL)
                         .put("captureSeq", observed.captureSeq).toString())
                     if (covered) try {
                         driver.awaitChange(observed.generation, deadline, ::check)

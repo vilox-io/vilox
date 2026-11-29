@@ -211,6 +211,21 @@ func (*recordingStartRetirement) Error() string {
 	return "NETWORK_RECORDING_START_SOURCE_RETIREMENT_UNCONFIRMED"
 }
 
+func recordingStartRetirementRecut(owner *transparentIngress, source hostRecordingNativeSource) *recordingStartRetirement {
+	current := source.Current
+	if owner.nativeConnectionID != source.ConnectionID || current == nil ||
+		current.HostAssociation != "connected" || current.PendingReadID == "" ||
+		current.PendingReadDisposition != "pending_read_to_next_observation_epoch" {
+		return nil
+	}
+	select {
+	case <-owner.retirementDone:
+		return nil
+	default:
+		return &recordingStartRetirement{done: owner.retirementDone}
+	}
+}
+
 // Retirement completion includes the original durable receipt publication, not
 // merely socket Close. Both the initially closed and naturally ending paths
 // consume this same held Native prefix; no Native EOF is manufactured here.
@@ -218,17 +233,12 @@ func (n *Netplane) prepareRecordingJoinedSource(ctx context.Context, s Session, 
 	if owner != nil {
 		timing := recordingHostTiming(ctx)
 		timing.setWait("source_retirement")
-		current := original.Native.Current
-		if allowStartRecut && owner.nativeConnectionID == original.Native.ConnectionID &&
-			current != nil && current.HostAssociation == "connected" && current.PendingReadID != "" &&
-			current.PendingReadDisposition == "pending_read_to_next_observation_epoch" {
+		if allowStartRecut {
 			// The original close may need that read, which the native cut
 			// cannot deliver until release. Only an uncommitted start can
 			// abandon its candidate cut and wait outside the hold.
-			select {
-			case <-owner.retirementDone:
-			default:
-				return original, &recordingStartRetirement{done: owner.retirementDone}
+			if recut := recordingStartRetirementRecut(owner, original.Native); recut != nil {
+				return original, recut
 			}
 		}
 		select {

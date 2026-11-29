@@ -1,6 +1,7 @@
 import Foundation
 import Darwin
 import CryptoKit
+import Network
 
 struct CaptureTarget: Codable {
     let kind: String
@@ -36,18 +37,25 @@ struct CaptureConfiguration: Codable {
     let proxyHost: String
     let proxyPort: UInt16
     let targets: [CaptureTarget]
+    let loopbackEndpoints: [String]
     let executableScope: [CaptureExecutable]?
 
     func prepared(with executables: [CaptureExecutable]) -> CaptureConfiguration {
         CaptureConfiguration(sessionID: sessionID, captureID: captureID, generation: generation,
             ingressToken: ingressToken, proxyHost: proxyHost, proxyPort: proxyPort,
-            targets: targets, executableScope: executables)
+            targets: targets, loopbackEndpoints: loopbackEndpoints, executableScope: executables)
     }
 
     var identity: String {
         let original = CaptureConfiguration(sessionID: sessionID, captureID: captureID, generation: generation,
-            ingressToken: ingressToken, proxyHost: proxyHost, proxyPort: proxyPort, targets: targets, executableScope: nil)
+            ingressToken: ingressToken, proxyHost: proxyHost, proxyPort: proxyPort, targets: targets,
+            loopbackEndpoints: loopbackEndpoints, executableScope: nil)
         return captureDigest(try! captureEncode(original))
+    }
+
+    func allowsEndpoint(_ endpoint: String) -> Bool {
+        guard let local = captureLoopbackEndpoint(endpoint) else { return true }
+        return loopbackEndpoints.contains(local)
     }
     var publicFacts: [String: Any] {
         var value = (try? JSONSerialization.jsonObject(with: captureEncode(self))) as? [String: Any] ?? [:]
@@ -83,10 +91,34 @@ struct CaptureConfiguration: Codable {
 
     func validate() throws {
         guard !sessionID.isEmpty, !captureID.isEmpty, !generation.isEmpty, ingressToken.count == 64, proxyHost == "127.0.0.1" || proxyHost == "::1",
-              proxyPort > 0, !targets.isEmpty, targets.allSatisfy({ $0.valid }), Set(targets.map { $0.key }).count == targets.count else {
+              proxyPort > 0, !targets.isEmpty, targets.allSatisfy({ $0.valid }), Set(targets.map { $0.key }).count == targets.count,
+              Set(loopbackEndpoints).count == loopbackEndpoints.count, loopbackEndpoints.allSatisfy({ captureLoopbackEndpoint($0) == $0 }) else {
             throw NSError(domain: "ViloxSimulatorCapture", code: 1, userInfo: [NSLocalizedDescriptionKey: "Exact session, loopback ingress and unique simulator/app scopes required"])
         }
     }
+}
+
+private func captureLoopbackEndpoint(_ endpoint: String) -> String? {
+    guard let split = endpoint.lastIndex(of: ":"), let port = UInt16(endpoint[endpoint.index(after: split)...]),
+          port > 0 else { return nil }
+    let host = String(endpoint[..<split]).trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+    if let ipv4 = IPv4Address(host), ipv4.rawValue.first == 127 {
+        return "\(ipv4):\(port)"
+    }
+    if let ipv6 = IPv6Address(host) {
+        let bytes = Array(ipv6.rawValue)
+        if bytes.prefix(15).allSatisfy({ $0 == 0 }) && bytes.last == 1 {
+            return "[::1]:\(port)"
+        }
+        if bytes.prefix(10).allSatisfy({ $0 == 0 }) && bytes[10] == 255 && bytes[11] == 255 && bytes[12] == 127 {
+            return "\(bytes[12]).\(bytes[13]).\(bytes[14]).\(bytes[15]):\(port)"
+        }
+    }
+    let name = host.hasSuffix(".") ? String(host.dropLast()) : host
+    if name == "localhost" || name.hasSuffix(".localhost") {
+        return "\(name):\(port)"
+    }
+    return nil
 }
 
 func captureHostBoot() throws -> String {

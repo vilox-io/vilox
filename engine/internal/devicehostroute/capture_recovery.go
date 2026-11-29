@@ -50,6 +50,43 @@ func retiredLeaseProof(receipt captureLeaseReceipt) string {
 	return "host-route-lease-retired:" + receipt.RelayID + ":" + receipt.ID + ":" + receipt.OwnerHash
 }
 
+// retiredCaptureLeaseIdle recognizes the exact terminal route, relay, and
+// attachment state after the original Engine exits. A replacement Engine may
+// stop source producers, but it must not invent a live relay or reuse its port.
+func (m *Manager) retiredCaptureLeaseIdle(ctx context.Context, selected Selection, id string) error {
+	route, closure, _, _, err := m.load(ctx, selected.Route.WorkspaceID, selected.Route.RouteID)
+	if err != nil {
+		return err
+	}
+	if route.WorkspaceID != selected.Route.WorkspaceID || route.DeviceID != selected.Route.DeviceID ||
+		route.ResourceID != selected.Route.ResourceID || selected.OwnerHash == "" ||
+		routeOwner(route) != selected.OwnerHash || route.RelayID == "" ||
+		route.State != "closed" || route.ProofRef == "" ||
+		closure.Status != "closed" || closure.ProofRef != route.ProofRef {
+		return errors.New("HOST_ROUTE_CAPTURE_ROUTE_RETIREMENT_UNCONFIRMED")
+	}
+	relay, _, err := m.relayReceipt(ctx, route)
+	if err != nil {
+		return err
+	}
+	if relay.State != "closed" || relay.ProofRef != relayRetirementProof(route.RelayID, selected.OwnerHash) {
+		return errors.New("HOST_ROUTE_RELAY_RETIREMENT_UNCONFIRMED")
+	}
+	if err := m.retiredRelayAttachments(ctx, route); err != nil {
+		return err
+	}
+	var receipt captureLeaseReceipt
+	if _, err := m.db.GetInWorkspace(ctx, "host_route_relay_lease", id, route.WorkspaceID, &receipt); err != nil {
+		return err
+	}
+	if id == "" || receipt.ID != id || receipt.RouteID != route.RouteID ||
+		receipt.RelayID != route.RelayID || receipt.OwnerHash != selected.OwnerHash ||
+		receipt.State != "claimed" && receipt.State != "released" {
+		return errors.New("HOST_ROUTE_CAPTURE_LEASE_UNCONFIRMED")
+	}
+	return nil
+}
+
 // Called by ReleaseCaptureLease under the original route lock. This closes the
 // historical lease without returning admission to a nonexistent relay.
 func (m *Manager) releaseRetiredCaptureLease(ctx context.Context, selected Selection, id string) error {

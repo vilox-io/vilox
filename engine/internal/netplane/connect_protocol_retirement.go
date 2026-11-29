@@ -39,6 +39,7 @@ type connectProtocolRetirement struct {
 	Input                connectProtocolInputFacts      `json:"input"`
 	TLSHandshakeComplete bool                           `json:"tlsHandshakeComplete"`
 	TLSRecordBoundaries  bool                           `json:"tlsRecordBoundaries"`
+	TLSHandshakeRetired  bool                           `json:"tlsHandshakeRetired,omitempty"`
 	HTTPRetirement       json.RawMessage                `json:"httpRetirement"`
 	DecodedRequests      int64                          `json:"decodedRequests"`
 	Cancelled            bool                           `json:"cancelled"`
@@ -569,7 +570,7 @@ func (r *tcpHostReceipt) connectProtocol() *connectProtocolRetirement {
 		return nil
 	}
 	raw := envelope.Connect
-	if !requiredJSONFields(raw, "contract", "physicalSource", "parentTunnelId", "tunnelId", "layer", "protocol", "authority", "handoff", "input", "tlsHandshakeComplete", "tlsRecordBoundaries", "httpRetirement", "decodedRequests", "cancelled", "terminal", "upstreamCloseError", "protocolReadError") {
+	if !requiredJSONFields(raw, "contract", "physicalSource", "parentTunnelId", "tunnelId", "layer", "protocol", "authority", "handoff", "input", "tlsHandshakeComplete", "tlsRecordBoundaries", "decodedRequests", "cancelled", "terminal", "upstreamCloseError", "protocolReadError") {
 		return nil
 	}
 	var f connectProtocolRetirement
@@ -578,6 +579,9 @@ func (r *tcpHostReceipt) connectProtocol() *connectProtocolRetirement {
 	}
 	var nested map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &nested)
+	if len(f.HTTPRetirement) == 0 || bytes.Equal(f.HTTPRetirement, []byte("null")) != f.TLSHandshakeRetired {
+		return nil
+	}
 	if !requiredJSONFields(nested["handoff"], "ownerTransferred", "parentReadBytes", "headerBytes", "headerSha256", "readAheadBytes", "readAheadSha256", "parsedRequests", "acknowledgedSha256", "parsedSha256", "error") || !requiredJSONFields(nested["input"], "producer", "readBytes", "readSha256", "combinedBytes", "combinedSha256", "readEOF", "readEOFBeforeLocalClose", "readError", "localCloseStarted", "sourceClosed", "sourceCloseError") {
 		return nil
 	}
@@ -585,6 +589,41 @@ func (r *tcpHostReceipt) connectProtocol() *connectProtocolRetirement {
 		return nil
 	}
 	return &f
+}
+
+// A joined CONNECT can be historical without proving a clean request EOF.
+// Callers must still join its native terminal and the original ingress
+// retirement before the recording's opening boundary.
+func (r *tcpHostReceipt) closedCONNECTBeforeRecording() bool {
+	child := r.connectProtocol()
+	if child == nil || r.Wire == nil {
+		return false
+	}
+	handoff, input := child.Handoff, child.Input
+	if !handoff.OwnerTransferred || handoff.Error != "" || handoff.HeaderBytes <= 0 ||
+		handoff.ParsedRequests != r.DecodedRequests || input.Producer != "go_connect_tunnel_input_v1" ||
+		!input.LocalCloseStarted || !input.SourceClosed || input.SourceCloseError != "" ||
+		input.CombinedBytes != handoff.HeaderBytes+input.ReadBytes ||
+		input.CombinedBytes != r.Wire.ReadBytes || input.CombinedSHA256 != r.Wire.ReadSHA256 {
+		return false
+	}
+	// The TLS handshake owner can retire before an HTTP owner exists. This
+	// only proves retirement for an earlier window, never a clean request EOF.
+	if child.TLSHandshakeRetired && child.Protocol == "tls" &&
+		child.TLSRecordBoundaries && !child.TLSHandshakeComplete &&
+		child.Terminal == "transparent_tls_handshake_failed" &&
+		child.DecodedRequests == 0 && bytes.Equal(child.HTTPRetirement, []byte("null")) &&
+		child.UpstreamCloseError == "" {
+		return true
+	}
+	var closed struct {
+		IOFenced     bool `json:"sourceIOFenced"`
+		SocketClosed bool `json:"sourceCloseCompleted"`
+		Cancelled    bool `json:"sourceCancellationRetired"`
+		Joined       bool `json:"sourceHandlersRetired"`
+	}
+	return json.Unmarshal(child.HTTPRetirement, &closed) == nil &&
+		closed.IOFenced && closed.SocketClosed && closed.Cancelled && closed.Joined
 }
 
 func (f *connectProtocolRetirement) requestScope(r *tcpHostReceipt) (requestProtocolScope, bool) {

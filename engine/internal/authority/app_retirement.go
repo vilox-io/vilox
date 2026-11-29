@@ -29,9 +29,6 @@ func (a *Authority) appRetirementPolicy(ctx context.Context, workspace, attempt,
 			return inputScope{}, errors.New("APP_RETIREMENT_INPUT_UNCERTAIN")
 		}
 	}
-	if device.Fenced {
-		return inputScope{}, errors.New("APP_RETIREMENT_SESSION_NOT_READY")
-	}
 	current, err = a.restrictInputPolicy(ctx, workspace, "", hold, current, true)
 	scope.workspace, scope.revision = current, revision
 	return scope, err

@@ -53,6 +53,11 @@ func (p *Provider) closeRestartRequiredExtension(ctx context.Context, r contract
 		}
 		select {
 		case <-p.Registry.Processes.ExitSignal(providers.ProcessKey(r)):
+			if _, err := os.Stat(filepath.Join(dir, "terminal.json")); errors.Is(err, os.ErrNotExist) {
+				return p.closeAbsentExtensionSourceWithoutTerminal(ctx, r, carrier)
+			} else if err != nil {
+				return "", err
+			}
 			if err := p.observeExitedExtensionRunner(ctx, r, carrier); err == nil {
 				// If disposal was already admitted, its own receipt remains
 				// authoritative. Otherwise prove an exited source without
@@ -93,6 +98,71 @@ func (p *Provider) closeRestartRequiredExtension(ctx context.Context, r contract
 		}
 	}
 	return p.closeNativeSourceOS(ctx, r, carrier, true)
+}
+
+// A host crash can lose the Runner's terminal receipt after the source has
+// already exited. Use two complete OS inventories and host launcher absence;
+// preserve the missing-drain gap instead of reconstructing the receipt.
+func (p *Provider) closeAbsentExtensionSourceWithoutTerminal(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) (string, error) {
+	d := r.CandidateDevice
+	if providers.BindingString(r, "harmonyUiTestBackend") != "extension" ||
+		confirmedNativeSourceStartup(r) != nil || d.DeviceID != r.DeviceID ||
+		d.Platform != "harmony" || d.PlatformIdentityRef != carrier.PlatformIdentityRef ||
+		carrier.DeviceID != r.DeviceID || carrier.Platform != "harmony" ||
+		carrier.PlatformIdentityRef != d.PlatformIdentityRef ||
+		!validBootIdentity(d.BootIdentity) || carrier.BootIdentity != d.BootIdentity ||
+		d.ConnectionGeneration == "" {
+		return "", errors.New("HARMONY_EXTENSION_TERMINAL_GAP_OWNER_CHANGED")
+	}
+	dir := p.runnerDiagnosticDir(r)
+	intentRaw, err := os.ReadFile(filepath.Join(dir, "intent.json"))
+	if err != nil {
+		return "", err
+	}
+	var owner runnerDiagnosticOwner
+	if err := contracts.DecodeJSON(intentRaw, &owner); err != nil || owner != diagnosticOwner(r) {
+		return "", errors.Join(err, errors.New("HARMONY_EXTENSION_TERMINAL_GAP_OWNER_CHANGED"))
+	}
+	inventories := make([]string, 0, 2)
+	for range 2 {
+		rows, err := p.nativeSourceProcessTable(ctx, carrier)
+		if err != nil {
+			return "", err
+		}
+		if nativeSourceAppPresent(rows) {
+			return "", errors.New("HARMONY_OWNED_RUNNER_PROCESS_STILL_PRESENT")
+		}
+		if err := p.confirmNativeLaunchersAbsent(ctx, r, carrier, rows); err != nil {
+			return "", err
+		}
+		if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
+			return "", err
+		}
+		raw, err := json.Marshal(rows)
+		if err != nil {
+			return "", err
+		}
+		inventories = append(inventories, digest.Hash(raw))
+	}
+	hostRaw, err := observeHostCommandsAbsent(ctx, extensionLauncherMarker(r))
+	if err != nil {
+		return "", err
+	}
+	proof, err := json.Marshal(map[string]any{
+		"intentSHA256":         digest.Hash(intentRaw),
+		"terminal":             "missing",
+		"drainCompleteness":    "unknown",
+		"sourceAbsent":         true,
+		"inventorySHA256":      inventories,
+		"hostInventorySHA256":  digest.Hash(hostRaw),
+		"deviceId":             r.DeviceID,
+		"bootIdentity":         d.BootIdentity,
+		"connectionGeneration": d.ConnectionGeneration,
+	})
+	if err != nil {
+		return "", err
+	}
+	return "harmony-extension-runner-source-absent-terminal-gap:" + r.PreparationID + ":" + digest.Hash(proof), nil
 }
 
 // The host and app have stopped. A served aa test may still be waiting for the
@@ -137,10 +207,18 @@ func (p *Provider) extensionCloseHello(ctx context.Context, r contracts.Preparat
 		(carrier.BootIdentity != "" && carrier.BootIdentity != boot) {
 		return hello, errors.New("HARMONY_NATIVE_SOURCE_BOOT_UNCONFIRMED")
 	}
-	if err := nativeForwardBinding(d, r); err != nil {
+	if err := nativeForwardRetirementBinding(d, r); err != nil {
 		return hello, err
 	}
-	if err := p.restoreForwardMapping(ctx, carrier, providers.BindingInt(r, "forwardPort"), "tcp:37191"); err != nil {
+	port := providers.BindingInt(r, "forwardPort")
+	if retiredNativeForward(r) {
+		defer func() {
+			closed, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			resultErr = errors.Join(resultErr, p.closeOwnedNativeForward(closed, carrier, port))
+		}()
+	}
+	if err := p.restoreForwardMapping(ctx, carrier, port, "tcp:37191"); err != nil {
 		return hello, err
 	}
 	agent, err := providers.NewAgent(providers.BindingString(r, "endpoint"))

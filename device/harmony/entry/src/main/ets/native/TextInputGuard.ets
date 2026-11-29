@@ -2,7 +2,8 @@ import { nativeSDKCode, NativeAPIFailure } from './NativeReadError';
 
 export enum TextInputStep {
   None = 'none', Focus = 'focus', SelectAll = 'select_all', Delete = 'delete',
-  MoveToEnd = 'move_to_end', Insert = 'insert', VerifyFinal = 'verify_final'
+  MoveToEnd = 'move_to_end', Clipboard = 'clipboard', Insert = 'insert',
+  TrimLeadingSeparator = 'trim_leading_separator', VerifyFinal = 'verify_final'
 }
 export enum TextInputCheck {
   CaptureTarget = 'capture_target', Session = 'session', Layout = 'layout', Identity = 'identity',

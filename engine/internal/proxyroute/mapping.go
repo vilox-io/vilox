@@ -58,8 +58,11 @@ func ADBReverseInventory(raw []byte) ([]Mapping, error) {
 	return result, nil
 }
 
-func HDCInventory(raw []byte) ([]Mapping, error) {
+func HDCInventory(raw []byte, selectedTarget string) ([]Mapping, error) {
 	result := []Mapping{}
+	if selectedTarget == "" {
+		return nil, errors.New("HDC_PROXY_ROUTE_TARGET_UNCONFIRMED")
+	}
 	text := strings.TrimSpace(string(raw))
 	if text == "[Empty]" {
 		return result, nil
@@ -67,19 +70,41 @@ func HDCInventory(raw []byte) ([]Mapping, error) {
 	if text == "" {
 		return nil, errors.New("HDC_PROXY_ROUTE_INVENTORY_UNCONFIRMED")
 	}
+	lines := []string{}
 	for _, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, "FreeChannelContinue handle->data is nullptr") {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == 1 && strings.HasPrefix(strings.TrimSpace(lines[0]), "[Empty]") {
+		return result, nil
+	}
+	for _, line := range lines {
 		fields := strings.Fields(line)
-		if len(fields) != 4 || fields[0] == "" || fields[3] != "[Forward]" && fields[3] != "[Reverse]" {
+		var target, first, second, direction string
+		switch {
+		case len(fields) == 4 && fields[3] != "":
+			target, first, second, direction = fields[0], fields[1], fields[2], fields[3]
+		case len(fields) == 3 && strings.HasPrefix(fields[0], "'") && strings.HasSuffix(fields[1], "'"):
+			target = selectedTarget
+			first = strings.TrimPrefix(fields[0], "'")
+			second = strings.TrimSuffix(fields[1], "'")
+			direction = fields[2]
+		default:
 			return nil, errors.New("HDC_PROXY_ROUTE_INVENTORY_INVALID")
 		}
-		if !validEndpoint(fields[1]) || !validEndpoint(fields[2]) {
+		if direction != "[Forward]" && direction != "[Reverse]" {
 			return nil, errors.New("HDC_PROXY_ROUTE_INVENTORY_INVALID")
 		}
-		direction := "forward"
-		if fields[3] == "[Reverse]" {
-			direction = "reverse"
+		if !validEndpoint(first) || !validEndpoint(second) {
+			return nil, errors.New("HDC_PROXY_ROUTE_INVENTORY_INVALID")
 		}
-		result = append(result, Mapping{Target: fields[0], First: fields[1], Second: fields[2], Direction: direction})
+		mappingDirection := "forward"
+		if direction == "[Reverse]" {
+			mappingDirection = "reverse"
+		}
+		result = append(result, Mapping{Target: target, First: first, Second: second, Direction: mappingDirection})
 	}
 	return result, nil
 }
@@ -105,7 +130,7 @@ func HDCUnambiguous(mappings []Mapping, target, device, host string) error {
 		if mapping.First != device || mapping.Second != host {
 			continue
 		}
-		if mapping.Target != target {
+		if mapping.Target != "" && mapping.Target != target {
 			return errors.New("HDC_PROXY_REVERSE_TARGET_AMBIGUOUS")
 		}
 		if mapping.Direction != "reverse" {

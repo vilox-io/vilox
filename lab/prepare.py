@@ -3,8 +3,9 @@
 
 The output journals actual preparation and run ownership. Collection captures the
 route receipts in an immutable TypeScript definition; execution is explicitly a
-draft run, not publication. Cancellation settles that exact run before retiring
-its routes.
+draft run, not publication. An explicit interruption cancels and settles that
+exact run before retiring its routes. Losing the observation RPC retains the
+Engine-owned run and its resources, with the original run ID in the receipt.
 The Engine owns every carrier mutation; this program never invokes ADB or HDC.
 """
 import argparse
@@ -19,6 +20,7 @@ from pathlib import Path
 import signal
 import socket
 import ssl
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -37,6 +39,15 @@ class RPCError(RuntimeError):
     def __init__(self, code, method, request_id, unknown=False):
         super().__init__(code)
         self.code, self.method, self.request_id, self.unknown = code, method, request_id, unknown
+
+
+class RunObservationError(RuntimeError):
+    def __init__(self, run_id, last_observed, cause):
+        super().__init__(f'LAB_RUN_OBSERVATION_LOST: {run_id}: '
+                         f'{getattr(cause, "code", str(cause))}')
+        self.run_id = run_id
+        self.last_observed = last_observed
+        self.cause = cause
 
 
 class UnixHTTPConnection(http.client.HTTPConnection):
@@ -399,17 +410,22 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
         write_receipt(output, receipt)
         return consumer(output, receipt['collectionConfig'], receipt)
     finally:
+        # A status-read failure loses only this observer. The Engine still owns
+        # the Run and every route/session selected by it; cancelling here would
+        # turn a client disconnect into a business cancellation.
+        observation_lost = sys.exc_info()[0] is RunObservationError
         def save_cleanup():
             try:
                 write_receipt(output, receipt)
             except OSError:
                 cleanup_errors.append('receipt-persistence')
         run_error = start_rejection = None
-        try:
-            start_rejection = settle_run(engine, output, receipt, settle_timeout)
-        except (RPCError, ValueError, RuntimeError, OSError) as error:
-            run_error = error
-        network_cleanup_errors = stop_network_sessions(engine, output, receipt)
+        if not observation_lost:
+            try:
+                start_rejection = settle_run(engine, output, receipt, settle_timeout)
+            except (RPCError, ValueError, RuntimeError, OSError) as error:
+                run_error = error
+        network_cleanup_errors = [] if observation_lost else stop_network_sessions(engine, output, receipt)
         if run_error is not None:
             receipt['lifecycle']['state'] = 'unresolved'
             receipt['lifecycle']['runError'] = str(run_error)
@@ -418,7 +434,7 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
         # Close only this invocation's immutable route IDs, including unknown
         # creates. Engine close serializes with that original create and proves
         # exact ownership/absence. A lost close is queried, never re-dispatched.
-        for intent in reversed(receipt['lifecycle']['routes']):
+        for intent in ([] if observation_lost else reversed(receipt['lifecycle']['routes'])):
             close_id = f'{time.time_ns() // 1_000_000}:{uuid.uuid4().hex}'
             intent['closeRequestId'], intent['close'] = close_id, 'pending'
             save_cleanup()
@@ -442,16 +458,20 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
                     except RPCError:
                         cleanup_errors.append(intent['routeId'])
             save_cleanup()
-        receipt['lifecycle']['state'] = 'unresolved' if cleanup_errors or network_cleanup_errors else 'closed'
+        if observation_lost:
+            receipt['lifecycle']['state'] = 'observation_lost'
+        else:
+            receipt['lifecycle']['state'] = 'unresolved' if cleanup_errors or network_cleanup_errors else 'closed'
         save_cleanup()
-        if cleanup_errors:
-            raise RuntimeError('LAB_ROUTE_CLOSURE_UNCONFIRMED: ' + ','.join(cleanup_errors))
-        if network_cleanup_errors:
-            raise RuntimeError('LAB_NETWORK_SESSION_CLOSURE_UNCONFIRMED: ' +
-                               ','.join(network_cleanup_errors))
-        if start_rejection:
-            run = receipt['lifecycle']['run']
-            raise RPCError(start_rejection, 'run.start', run['startRequestId'])
+        if not observation_lost:
+            if cleanup_errors:
+                raise RuntimeError('LAB_ROUTE_CLOSURE_UNCONFIRMED: ' + ','.join(cleanup_errors))
+            if network_cleanup_errors:
+                raise RuntimeError('LAB_NETWORK_SESSION_CLOSURE_UNCONFIRMED: ' +
+                                   ','.join(network_cleanup_errors))
+            if start_rejection:
+                run = receipt['lifecycle']['run']
+                raise RPCError(start_rejection, 'run.start', run['startRequestId'])
 
 
 def read_run(value, engine, intent):
@@ -563,24 +583,6 @@ def mutation(engine, intent, method, params):
         return result
 
 
-def lab_network_scope(device, workspace, prepared_route):
-    platform, kind = device.get('platform'), device.get('kind')
-    if platform == 'ios' and kind == 'physical':
-        return {'kind': 'connection'}
-    if platform == 'harmony' and kind == 'simulator':
-        if (not isinstance(prepared_route, dict) or prepared_route.get('kind') != 'reverse'
-                or not prepared_route.get('routeId') or not prepared_route.get('proofRef')):
-            raise ValueError('LAB_HARMONY_SIMULATOR_REVERSE_ROUTE_REQUIRED')
-        # The owned relay carries only Lab fixture traffic. The simulator
-        # does not expose the system VPN consent required by the Agent.
-        return {'kind': 'host-route', 'hostRouteId': prepared_route['routeId']}
-    apps = workspace.get('apps') if isinstance(workspace, dict) else None
-    app_id = apps.get(platform) if isinstance(apps, dict) else None
-    if not isinstance(app_id, str) or not app_id:
-        raise ValueError(f'Lab workspace has no current {platform} App identity')
-    return {'kind': 'apps', 'appIds': [app_id]}
-
-
 def projected_network_session(engine, device_id, definition, session_ref):
     values = engine.call('network.testSessions', {'deviceId': device_id, 'definitionHash': definition})
     if not isinstance(values, list):
@@ -663,21 +665,11 @@ def await_network_session(engine, output, receipt, intent, result):
 
 
 def start_network_sessions(engine, output, receipt, devices, definition):
-    workspaces = engine.call('workspace.list', {})
-    workspace = next((item for item in workspaces
-                      if isinstance(item, dict) and item.get('workspaceId') == engine.workspace), None)
-    if not workspace:
-        raise ValueError('Lab network workspace is unavailable')
     intents = {}
+    initial_sessions = {}
     receipt['lifecycle']['networkSessions'] = intents
-    prepared_routes = receipt['collectionConfig']['labPreparation']['devices']
     for device_id in devices:
-        device = engine.call('device.readiness', {'deviceId': device_id})
-        if not isinstance(device, dict) or device.get('deviceId') != device_id:
-            raise ValueError('Engine did not return the selected device identity')
         intent = {'deviceId': device_id, 'definitionHash': definition,
-                  'captureScope': lab_network_scope(device, workspace, prepared_routes.get(device_id)),
-                  'serviceIds': [],
                   'requestId': f'{time.time_ns() // 1_000_000}:{uuid.uuid4().hex}',
                   'state': 'starting'}
         intent['priorSessionRefs'] = sorted(
@@ -686,13 +678,18 @@ def start_network_sessions(engine, output, receipt, devices, definition):
         write_receipt(output, receipt)
         result = mutation(engine, intent, 'network.testSession.start', {
             'deviceId': device_id, 'definitionHash': definition,
-            'captureScope': intent['captureScope'], 'serviceIds': [],
             'authority': {'kind': 'definition', 'definitionHash': definition}})
         if (not isinstance(result, dict) or result.get('deviceId') != device_id
                 or not isinstance(result.get('sessionRef'), str) or not result['sessionRef']
                 or not isinstance(result.get('revision'), str) or not result['revision']):
             raise ValueError('Engine did not return the exact owned NetworkTestSession')
         intent['sessionRef'] = result['sessionRef']
+        intent.update({'revision': result['revision'], 'state': result.get('state'),
+                       'authorization': result.get('authorization')})
+        initial_sessions[device_id] = result
+        write_receipt(output, receipt)
+    for device_id, intent in intents.items():
+        result = initial_sessions[device_id]
         result = await_network_session(engine, output, receipt, intent, result)
         network, ca = result.get('network'), result.get('ca')
         device = result.get('device')
@@ -710,7 +707,7 @@ def start_network_sessions(engine, output, receipt, devices, definition):
                     'LAB_SYSTEM_VPN_CONSENT_PENDING' if consent.get('state') == 'pending'
                     else 'LAB_NETWORK_SESSION_PREPARATION_TIMEOUT')
             code = code or (result.get('code') if isinstance(result, dict) else None) or 'NETWORK_TEST_SESSION_NOT_READY'
-            raise RuntimeError(str(code))
+            raise RuntimeError(f'{device_id}: {code}')
         intent['state'] = 'ready'
         write_receipt(output, receipt)
     return {device_id: intent['sessionRef'] for device_id, intent in intents.items()}
@@ -777,7 +774,78 @@ def stop_network_sessions(engine, output, receipt):
     return failures
 
 
-def collect_and_run(engine, entries, devices, output, config, receipt):
+def selected_manifest(collected, test_ids):
+    manifest = collected.get('manifest')
+    if not isinstance(manifest, list) or any(
+            not isinstance(test, dict) or not isinstance(test.get('testId'), str)
+            or not test['testId'] for test in manifest):
+        raise ValueError('Engine did not return the collected Lab manifest')
+    if test_ids is None:
+        return manifest
+    wanted = set(test_ids)
+    selected = [test for test in manifest if test['testId'] in wanted]
+    if {test['testId'] for test in selected} != wanted:
+        missing = sorted(wanted - {test['testId'] for test in manifest})
+        raise ValueError(f'The selected Lab test IDs are not in the collected definition: {missing}')
+    return selected
+
+
+def requires_network_binding(test, config):
+    options = test.get('options')
+    if not isinstance(options, dict):
+        return False
+    requires = options.get('requires')
+    if isinstance(requires, dict):
+        for value in requires.values():
+            source = value if isinstance(value, str) else value.get('source') if isinstance(value, dict) else None
+            required = value.get('required', True) if isinstance(value, dict) else True
+            if source == 'network' and required is not False:
+                return True
+    network = options.get('network')
+    if isinstance(network, dict) and (
+            network.get('scope') or 'environment' in network):
+        return True
+    snapshot = config.get('workspaceSnapshot')
+    environment = snapshot.get('networkEnvironment') if isinstance(snapshot, dict) else None
+    return isinstance(environment, dict) and bool(
+        environment.get('hostsOverrides') or environment.get('requestHeaderOverrides'))
+
+
+def network_required_devices(devices, coverage_targets, manifest, config):
+    result = []
+    for device_id, target in zip(devices, coverage_targets):
+        for test in manifest:
+            options = test.get('options')
+            if not isinstance(options, dict):
+                continue
+            platforms = options.get('platforms')
+            runtime_kinds = options.get('runtimeKinds')
+            applies = (
+                (not isinstance(platforms, list) or not platforms or target['platform'] in platforms)
+                and (not isinstance(runtime_kinds, list) or not runtime_kinds
+                     or target['runtimeKind'] in runtime_kinds)
+            )
+            if applies and requires_network_binding(test, config):
+                result.append(device_id)
+                break
+    return result
+
+
+def run_verdict_exit(verdict):
+    if (not isinstance(verdict, dict)
+            or not isinstance(verdict.get('exitCode'), int)
+            or isinstance(verdict['exitCode'], bool)):
+        raise ValueError('Engine did not return the sealed run verdict')
+    if verdict['exitCode'] == 0:
+        return 0
+    if 'cancelled' in verdict.get('flags', []):
+        return 130
+    if verdict.get('headline') in ('fail', 'flaky'):
+        return 1
+    return 69
+
+
+def collect_and_run(engine, entries, devices, output, config, receipt, test_ids=None):
     coverage_targets = []
     for device_id in devices:
         selected_device = engine.call('device.readiness', {'deviceId': device_id})
@@ -788,11 +856,20 @@ def collect_and_run(engine, entries, devices, output, config, receipt):
         coverage_targets.append({'platform': selected_device['platform'],
                                  'runtimeKind': selected_device['kind'],
                                  'requiredDeviceId': device_id})
+    if test_ids is not None:
+        config = {**config, 'run': {'testIds': test_ids}}
     collected = engine.call('case.collect', {'entryPoints': entries, 'config': config})
     if not isinstance(collected, dict) or not isinstance(collected.get('definitionHash'), str) or not collected['definitionHash']:
         raise ValueError('Engine did not return the collected Lab definition')
+    if test_ids is not None and not set(test_ids).issubset(test['testId'] for test in collected['manifest']):
+        missing = sorted(set(test_ids) - {test['testId'] for test in collected['manifest']})
+        available = [test['testId'] for test in collected['manifest']]
+        raise ValueError(f'The selected Lab test IDs are not in the collected definition: {missing}; available: {available}')
     definition = collected['definitionHash']
-    network_sessions = start_network_sessions(engine, output, receipt, devices, definition)
+    manifest = selected_manifest(collected, test_ids)
+    network_devices = network_required_devices(devices, coverage_targets, manifest, config)
+    receipt['lifecycle']['networkRequiredDevices'] = network_devices
+    network_sessions = start_network_sessions(engine, output, receipt, network_devices, definition)
     intent = {'definitionHash': definition, 'deviceIds': devices, 'kind': 'draft',
               'coverageTargets': coverage_targets,
               'networkSessions': network_sessions,
@@ -817,12 +894,20 @@ def collect_and_run(engine, entries, devices, output, config, receipt):
     write_receipt(output, receipt)
     while not value.get('sealedAt'):
         time.sleep(0.2)
-        value = read_run(engine.call('run.status', {'runId': intent['runId']}), engine, intent)
+        try:
+            value = read_run(engine.call('run.status', {'runId': intent['runId']}), engine, intent)
+        except (RPCError, ValueError, OSError) as error:
+            intent['state'] = 'observation_lost'
+            intent['observationError'] = {
+                'code': getattr(error, 'code', 'LAB_RUN_STATUS_INVALID'),
+                'unknown': getattr(error, 'unknown', False),
+            }
+            receipt['lifecycle']['state'] = 'observation_lost'
+            write_receipt(output, receipt)
+            raise RunObservationError(intent['runId'], value, error) from error
         write_receipt(output, receipt)
     verdict = value.get('verdict')
-    if not isinstance(verdict, dict) or not isinstance(verdict.get('exitCode'), int) or isinstance(verdict['exitCode'], bool):
-        raise ValueError('Engine did not return the sealed run verdict')
-    return 0 if verdict['exitCode'] == 0 else 1
+    return run_verdict_exit(verdict)
 
 
 def assignments(values, convert):
@@ -848,6 +933,8 @@ def main():
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--entry-point', required=True, action='append',
                         help='TypeScript entry to collect and execute as a draft; does not publish a case version')
+    parser.add_argument('--filter-file', type=Path,
+                        help='JSON array of exact test IDs to select from the collected entries')
     parser.add_argument('--tls-fixture-receipt', type=Path,
                         help='explicit Lab fixture TLS receipt; scopes iOS App trust without modifying system trust')
     parser.add_argument('--settle-timeout', type=float, default=30, help='seconds to observe cancellation settlement before retaining routes')
@@ -858,12 +945,24 @@ def main():
         raise InterruptedError('LAB_PREPARATION_CANCELLED')
     previous_signal = signal.signal(signal.SIGTERM, interrupted)
     try:
+        test_ids = None
+        if args.filter_file is not None:
+            test_ids = json.loads(args.filter_file.read_text())
+            if (not isinstance(test_ids, list) or not test_ids
+                    or any(not isinstance(test_id, str) or not test_id for test_id in test_ids)
+                    or len(test_ids) != len(set(test_ids))):
+                raise ValueError('Lab filter must contain a nonempty list of unique test IDs')
         output = args.output.resolve()
         engine = Engine(args.engine_socket, args.workspace)
         return prepared(engine, args.host_origin, args.device,
                         assignments(args.lan_origin, lan_origin), assignments(args.device_port, int), output,
-                        lambda path, config, receipt: collect_and_run(engine, args.entry_point, args.device, path, config, receipt),
+                        lambda path, config, receipt: collect_and_run(engine, args.entry_point, args.device,
+                                                                      path, config, receipt, test_ids),
                         settle_timeout=args.settle_timeout, tls_fixture_receipt=args.tls_fixture_receipt)
+    except RunObservationError as error:
+        parser.exit(75, str(error) + '\n')
+    except (InterruptedError, KeyboardInterrupt) as error:
+        parser.exit(130, str(error) + '\n')
     except (ValueError, RPCError, RuntimeError, OSError) as error:
         parser.exit(1, str(error) + '\n')
     finally:

@@ -228,6 +228,8 @@ type hostCaptureReceiptPages struct {
 	captureID, checkpointID, sourceCursorID string
 	boundary                                *recordingHostBoundaryTiming
 	pages                                   map[string]hostCaptureReceiptPage
+	lifecycleProofs                         map[string]hostCaptureSourcePageRef
+	lifecycleProofCharge                    int
 	historyPrefix                           *hostCheckpointHistoryPrefix
 	recency                                 list.List
 	terminalReceipts                        *recordingTerminalReceipts
@@ -241,6 +243,9 @@ type hostCaptureReceiptPages struct {
 func (p *hostCaptureReceiptPages) close() {
 	p.releasePages()
 	p.releaseHistoryPrefix()
+	p.pool.release(p.workspace, p.lifecycleProofCharge)
+	p.lifecycleProofs = nil
+	p.lifecycleProofCharge = 0
 	p.pages = nil
 }
 

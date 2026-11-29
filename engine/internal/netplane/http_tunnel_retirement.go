@@ -157,6 +157,34 @@ func (r tunnelHTTPRetirement) facts() map[string]any {
 	return facts
 }
 
+// A client with no server-initiated streams can acknowledge graceful shutdown
+// with GOAWAY(NO_ERROR, lastStreamID=0), with no debug data. Match the entire
+// drained plaintext frame, never its length alone.
+var http2PeerGoAway = func() inputCheckpointPrefix {
+	var frame bytes.Buffer
+	_ = http2.NewFramer(&frame, nil).WriteGoAway(0, http2.ErrCodeNo, nil)
+	hash := sha256.Sum256(frame.Bytes())
+	return inputCheckpointPrefix{Bytes: int64(frame.Len()), SHA256: hex.EncodeToString(hash[:])}
+}()
+
+func (r tunnelHTTPRetirement) drainedHTTP2PeerGoAway(wireErrors []error) bool {
+	if r.protocolTerminalBasis != "http2_graceful_goaway" || !r.sourceRetired() || r.http1RequestPrefix != nil ||
+		r.applicationHandoffBytes != 0 || !r.readDeadlineWasClear || !r.readInterruptDeadlineSet ||
+		!r.applicationDrainAttempted || !r.applicationDrainEOF || !r.rawDrainAttempted || !r.rawDrainEOF || r.rawTailBytes != 0 ||
+		r.applicationReadErr != nil || r.closeContextErr != nil || r.carrierRetirementErr != nil || r.drainFailureStage != "" ||
+		r.applicationDrainBytes != r.applicationTailBytes || r.applicationReadBytes-r.protocolReadBytes != r.applicationTailBytes ||
+		(inputCheckpointPrefix{Bytes: r.applicationTailBytes, SHA256: r.applicationTailSHA256}) != http2PeerGoAway {
+		return false
+	}
+	// Only the temporary deadline set by this close can explain a wire error.
+	// Compare the original error identity before the receipt serializes it.
+	if len(wireErrors) == 0 {
+		return r.applicationHandoffErr == nil || errors.Is(r.applicationHandoffErr, io.EOF)
+	}
+	return len(wireErrors) == 1 && errors.Is(wireErrors[0], os.ErrDeadlineExceeded) &&
+		errors.Is(r.applicationHandoffErr, wireErrors[0])
+}
+
 // Retirement ends this source's influence on future windows. It does not
 // repair its failed protocol, unread tail or any window that included them.
 func (r tunnelHTTPRetirement) sourceRetired() bool {
