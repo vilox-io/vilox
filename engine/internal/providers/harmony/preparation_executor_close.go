@@ -121,7 +121,11 @@ func (p *Provider) closeFailedExtensionNativeStartup(ctx context.Context, r cont
 		case "launch":
 			launched = step.State == "completed"
 		case "native_connect":
-			connecting = step.State == "dispatching"
+			// Authority persists a startup failure before resource closure runs.
+			// A dispatching step can still be observed while the operation is in
+			// flight; a failed step is the same pre-hello startup boundary after
+			// the operation has finished. Neither state proves a native session.
+			connecting = step.State == "dispatching" || step.State == "failed" && step.ErrorCode == "NATIVE_LAUNCHER_EXITED_BEFORE_HELLO"
 		}
 	}
 	if !launched || !connecting {

@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,8 +12,21 @@ import (
 
 // Discover the same official tool in documented local SDK locations; never substitute another control stack.
 func InstalledTool(name string) string {
+	path, _ := InstalledToolE(name)
+	return path
+}
+
+// InstalledToolE is the checked form of InstalledTool. It exists for control
+// stacks where using the wrong vendor tool is actively harmful and must fail
+// closed instead of silently falling through to PATH.
+func InstalledToolE(name string) (string, error) {
 	if path, e := exec.LookPath(name); e == nil {
-		return path
+		if name != "hdc" {
+			return path, nil
+		}
+		if e = ValidateOpenHarmonyHDC(path); e == nil {
+			return path, nil
+		}
 	}
 	home, _ := os.UserHomeDir()
 	candidates := []string{}
@@ -33,7 +47,6 @@ func InstalledTool(name string) string {
 			os.Getenv("SDK_HOME"),
 			"/Applications/DevEco-Studio.app/Contents/sdk",
 			filepath.Join(home, "Library/Huawei/Sdk/openharmony"),
-			filepath.Join(home, "Library/Huawei/Sdk/hmscore"),
 		} {
 			if root != "" {
 				candidates = append(candidates, hdcSDKCandidates(root)...)
@@ -44,10 +57,53 @@ func InstalledTool(name string) string {
 	}
 	for _, path := range candidates {
 		if info, e := os.Stat(path); e == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
-			return path
+			if name == "hdc" {
+				if e = ValidateOpenHarmonyHDC(path); e != nil {
+					continue
+				}
+			}
+			return path, nil
 		}
 	}
-	return name
+	if name == "hdc" {
+		return "", errors.New("HARMONY_OPENHARMONY_HDC_UNCONFIRMED")
+	}
+	return name, nil
+}
+
+// HarmonyHDCServerEndpoint returns the loopback control endpoint dedicated to
+// Vilox hdc clients. Keeping Engine operations off hdc's shared default server
+// prevents another vendor control stack from becoming the implicit owner of
+// device connections and forwards. It is not a device network setting.
+func HarmonyHDCServerEndpoint() string {
+	if value := os.Getenv("VILOX_HDC_SERVER"); value != "" {
+		return value
+	}
+	return "127.0.0.1:15037"
+}
+
+// ValidateOpenHarmonyHDC proves a candidate belongs to the OpenHarmony
+// toolchain control stack rather than HMS Core's external bridge. Version
+// strings and target-list output are identical between the two, so admission
+// uses stable package artifacts next to the executable instead.
+func ValidateOpenHarmonyHDC(path string) error {
+	if filepath.Base(path) != "hdc" {
+		return errors.New("HARMONY_OPENHARMONY_HDC_UNCONFIRMED")
+	}
+	info, e := os.Stat(path)
+	if e != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		return errors.New("HARMONY_OPENHARMONY_HDC_UNCONFIRMED")
+	}
+	dir := filepath.Dir(path)
+	if _, e = os.Stat(filepath.Join(dir, "oh-uni-package.json")); e != nil {
+		return errors.New("HARMONY_OPENHARMONY_HDC_UNCONFIRMED")
+	}
+	for _, external := range []string{"HdcExternal", "libexternal_hdc.dylib"} {
+		if _, e = os.Stat(filepath.Join(dir, external)); e == nil {
+			return errors.New("HARMONY_OPENHARMONY_HDC_UNCONFIRMED")
+		}
+	}
+	return nil
 }
 
 // DevEco embeds default/openharmony; standalone OpenHarmony SDKs have numeric

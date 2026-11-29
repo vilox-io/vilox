@@ -28,7 +28,11 @@ func runAppSource(args []string) error {
 		case "ios":
 			manager = ios.New(providers.InstalledTool("xcrun"), nil)
 		case "harmony":
-			manager = harmony.New(providers.InstalledTool("hdc"), nil)
+			harmonyTool, harmonyToolErr := providers.InstalledToolE("hdc")
+			if harmonyToolErr != nil {
+				return "", harmonyToolErr
+			}
+			manager = harmony.New(harmonyTool, nil)
 		default:
 			return "", providers.RejectApp(errors.New("APP_MANAGEMENT_UNSUPPORTED"))
 		}

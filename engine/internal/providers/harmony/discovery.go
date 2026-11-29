@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 )
 
 var hardwareUDID = regexp.MustCompile(`(?m)^([A-Fa-f0-9]{64})\r?$`)
@@ -41,8 +42,16 @@ func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (
 		instances, failures, err := p.simulatorInventory(ctx)
 		inventory <- inventoryResult{instances, failures, err}
 	}()
-	report, local, err := p.hdcInventory(ctx)
 	runtimes := <-inventory
+	if runtimes.err == nil {
+		for target := range runtimes.instances {
+			// A dedicated hdc server starts empty. Explicitly connect only the
+			// loopback endpoint owned by a verified local emulator process; this
+			// never invents network access to arbitrary remote devices.
+			_, _ = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"tconn", target}, Timeout: 5 * time.Second})
+		}
+	}
+	report, local, err := p.hdcInventory(ctx)
 	if err != nil {
 		return providers.Discovery{}, err
 	}

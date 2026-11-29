@@ -493,6 +493,8 @@ iOS 模拟器涉及共享 Mac 代理时，受控事务进程在一次会话内�
 
 iPhone 默认路线改为 Agent PacketTunnel 到电脑的真实 IP 隧道，共用 Engine 的 HTTP／TLS／Mock 核心。电脑自动交付端点、身份与连接材料，不经 Wi-Fi 设置填写代理。Agent App、内嵌扩展与独立 XCTest 控制组件分开交付身份和生命周期；Runner 退出不等于 VPN 已退出。签名材料、实际交付包、安装、系统批准和实际流量分别在落实清单记录，不能以新路径覆盖旧自动代理未确认的恢复结果。普通手机采用明确批准的连接范围，不将测试目标 App 名称当作按 App 路由证据。方案依据和六端矩阵见[同类产品接入复核](research/updates/2026-11-11-device-connections-and-capture.md#同类产品六端接入agent-能统一到哪里)。
 
+Harmony 的调试控制只接受 OpenHarmony SDK 的 `hdc`，不能接受 HMS Core 的 `HdcExternal` 控制栈。两个工具版本号和目标列表格式可能相同，因此准入必须核对工具目录中的 OpenHarmony `oh-uni-package.json`，并拒绝同目录带有 `HdcExternal` 或 `libexternal_hdc.dylib` 的候选。`PATH` 中的 `hdc` 也必须通过同一校验；找不到合格工具时明确失败，不能静默改用另一个控制栈或共享 server。HDC server 由第一个启动它的客户端决定血统，Vilox 不用设备列表反推工具身份；Engine 的 hdc 调用固定进入独立的 loopback server 命名空间，模拟器只连接已核实的本机模拟器端口，不能用共享默认 server 继承其他控制栈留下的连接、转发和状态。
+
 正常准备流程不要求用户抄写 IP 或端口。iPhone 真机由 Engine 选择电脑端点并交付完整计划，由 Agent 与扩展核对电脑身份后建立 VPN。iOS 模拟器由 Engine 根据所选设备驱动宿主适配器，无需手机端扫码或地址输入，Studio 窗口也不必保持打开。一次 Run 共享已就绪的 `NetworkTestSession`，用例各自记录流量断言及尝试闭合证据。整轮结束归还活动资源，保留可复用的 VPN 配置和系统许可。证书检查、必要安装授权、真实 TLS 验证与采集就绪构成同一准备流程。首次 VPN、证书安装／信任等系统确认按真实平台要求交接。
 
 原生隧道复用的验收要求适用于 Android、iPhone 和 Harmony。网络会话固定设备、连接代际、授权范围和数据通道，Run 借用后持有隧道直到结束或取消。用例切换只更换接收新请求的绑定、Mock 规则和证据窗口。已经接收的连接及请求保留原用例身份和规则，迟到响应仍归原用例。用例关闭只归还该用例的生产者和录制窗口。整轮关闭负责停止隧道、关闭路由和确认恢复，保留原有配对、证书信任及可复用的 VPN 配置。
