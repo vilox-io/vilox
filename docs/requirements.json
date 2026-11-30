@@ -1,5 +1,5 @@
 {
-  "planSha256": "39d1467eeff83a7a9f39e6fbd673bea533229a6b4f49635dab481a714daf0865",
+  "planSha256": "bf5848e5c015be01996a727e390852845bfad5de97aee07fa02d6556ce9b4ca0",
   "deliveryRevision": "2026-11-01-consolidated-v3",
   "areas": {
     "M0": {
@@ -3270,9 +3270,9 @@
       "androidR138": {
         "ca": "当前 Vilox CA 已在模拟器用户信任库，Agent 用实际证书内容核对指纹、有效期与叶证书签名",
         "mockChecksPassed": 4,
-      "labPassed": 66,
-      "labRequiredRunResourcesClosed": 15,
-      "labReport": ".checks/physical-final-20261119/simulator-final-acceptance-20261126/r137-harmony-paste-separator/r138-lab66-android-report.json",
+        "labPassed": 66,
+        "labRequiredRunResourcesClosed": 15,
+        "labReport": ".checks/physical-final-20261119/simulator-final-acceptance-20261126/r137-harmony-paste-separator/r138-lab66-android-report.json",
         "closedAttemptResources": 31,
         "report": ".checks/physical-final-20261119/simulator-final-acceptance-20261126/r137-harmony-paste-separator/r138-android-mock-profile-report.json",
         "labReceipt": ".checks/physical-final-20261119/simulator-final-acceptance-20261126/r137-harmony-paste-separator/r138-lab66-android.json"
@@ -4709,7 +4709,7 @@
       "harmonySimulator": "在原会话内读取系统 VPN 授权仍待确认，达到准备期限，未派发用例。",
       "cleanup": "本轮三端及上轮 iOS、鸿蒙的原会话、抓包和代理路由均已确认关闭，本轮 fixture 路由全部关闭。"
     },
-    "updatedAt": "2026-11-21T16:38:05Z",
+    "updatedAt": "2026-11-30T19:19:41Z",
     "currentWholeProductAccepted": false,
     "currentGoalScopeClosed": false,
     "currentNonphysicalDeliveryAccepted": false,
@@ -19693,7 +19693,55 @@
           }
         }
       }
+    },
+    "nov30SimulatorLab66Final": {
+      "state": "three_simulators_lab66_pass_current_build",
+      "enginePayload": "install_a0719e4d854784b6c78fb7761a14b059",
+      "engineBuildId": "887b20624fc34a16aec15134ab04485c",
+      "sourceCommit": "eedb4ecc",
+      "evidence": ".checks/20261129/acceptance/lab66-sealed-evidence.json",
+      "harmony": {
+        "pass": 66,
+        "selected": 66,
+        "runId": "run_b0fac73744f506670c1fa336ff30b238",
+        "sealedAt": "2026-11-30T18:44:11.931938Z",
+        "verdict": "pass",
+        "inputs": 694
+      },
+      "android": {
+        "pass": 66,
+        "selected": 66,
+        "runId": "run_46208aac45a26f7260c2f4c83bf594b3",
+        "sealedAt": "2026-11-30T18:49:42.619845Z",
+        "verdict": "pass",
+        "inputs": 627
+      },
+      "ios": {
+        "nonetwork": {
+          "pass": 55,
+          "selected": 55,
+          "runId": "run_450074014a3628667724ab0b52dbf5b4",
+          "sealedAt": "2026-11-30T18:55:14.537803Z",
+          "verdict": "pass"
+        },
+        "network": {
+          "pass": 11,
+          "selected": 11,
+          "runId": "run_f00bc50ad50881f38bbcf1ebb70c38b0",
+          "sealedAt": "2026-11-30T19:04:49.738391Z",
+          "verdict": "pass"
+        },
+        "note": "iOS 网络用例需先把 Mac 抓包系统扩展从 0.46 升级到 0.51（用户批准的系统扩展替换）"
+      },
+      "iosCaptureExtensionUpgrade": {
+        "activatedVersion": "5000.0.51",
+        "replacedVersion": "5000.0.46",
+        "hostApp": "/Applications/Vilox Studio.app",
+        "note": "upgraded via controller activate; user-approved system extension replacement"
+      },
+      "businessCasesBlocker": "gradation_air 迁移的老搜索/CMP/天马 vilox 用例全部是 MIGRATION_REVIEW_REQUIRED 草稿，第一行即 throw，无可执行实现。extensions/bilibili/testing 提供了 generate.py/oracle.py/search_fixture.py 物化工具链，但用例需要用该工具链从迁移资产生成并经 B 站签名包+Mock 在设备上跑通。这是独立的迁移工程，不属于 Lab66 底座能力范畴；Lab 抓包/Mock 能力本身已被 66 条里的 11 条网络用例验证。",
+      "recordedAt": "2026-11-30T19:19:41Z"
     }
   },
-  "updatedAt": "2026-11-21T16:38:05Z"
+  "updatedAt": "2026-11-30T19:19:41Z"
 }
