@@ -1095,8 +1095,14 @@ export class NativeExecutor implements ActPort {
       if (this.actFrame !== undefined && error instanceof NativeTargetChanged) { throw error; }
       return { failure: this.textInputPreconditionFailure(progress, guard, error) };
     }
+    const focusGeneration = await this.driver.changeGeneration();
     const failure = await this.textInputEffect(task, progress, TextInputStep.Focus, guard, () => target.click());
-    return failure === undefined ? { target: target } : { failure: failure };
+    if (failure) { return { failure: failure }; }
+    // Focus click completes before the software keyboard and focus settle.
+    // Wait for the actual component change so the next edit-state read observes
+    // the focused editor rather than the pre-click unfocused one.
+    await this.waitForChange(focusGeneration, () => this.session.check(task), task);
+    return { target: target };
   }
   private async textInputStep(command: NativeCommand, task: ExecutionTask, frame: NodeFrame,
     progress: TextInputProgress, step: TextInputStep, requiredText: string | undefined,
@@ -1115,7 +1121,14 @@ export class NativeExecutor implements ActPort {
       if (this.actFrame !== undefined && error instanceof NativeTargetChanged) { throw error; }
       return this.textInputPreconditionFailure(progress, guard, error);
     }
-    return this.textInputEffect(task, progress, step, guard, action);
+    const generation = await this.driver.changeGeneration();
+    const failure = await this.textInputEffect(task, progress, step, guard, action);
+    if (failure) { return failure; }
+    // Paste and key effects complete before the layout reflects the new text.
+    // Wait for the actual component change so the next readback observes the
+    // post-effect value rather than the pre-effect one.
+    await this.waitForChange(generation, () => this.session.check(task), task);
+    return undefined;
   }
   private async clearTextInput(command: NativeCommand, task: ExecutionTask, frame: NodeFrame,
     progress: TextInputProgress): Promise<OperationCompletion | undefined> {
