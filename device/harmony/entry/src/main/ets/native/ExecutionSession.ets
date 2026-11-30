@@ -67,7 +67,20 @@ export class ExecutionSession {
   }
   async step(task: ExecutionTask, action: () => Promise<void>): Promise<void> {
     this.check(task); task.inFlight = true;
-    await action();
+    // The owning task deadline bounds admission, not the underlying SDK call.
+    // A lost race abandons the wait without cancelling or retrying the effect;
+    // inFlight stays true because that late settlement is unobservable.
+    if (task.deadline === undefined) { await action(); }
+    else {
+      let timer: number = -1;
+      try {
+        const timeout = new Promise<void>((resolve, reject): void => {
+          timer = setTimeout((): void => { reject(new ExecutionAdmissionFailure('TIMEOUT')); },
+            Math.max(0, task.deadline! - systemDateTime.getUptime(systemDateTime.TimeType.STARTUP, false)));
+        });
+        await Promise.race([action(), timeout]);
+      } finally { clearTimeout(timer); }
+    }
     task.inFlight = false; task.completedEffects++;
     this.check(task);
   }

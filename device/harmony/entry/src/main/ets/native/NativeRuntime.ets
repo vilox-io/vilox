@@ -179,6 +179,22 @@ export class NativeRuntime {
     return { actionId: request.actionId, sessionId: request.sessionId, effect: 'not_applied', failure: failure,
       timing: { resolve: 0, wait: 0, act: 0, verify: 0 } };
   }
+  // One admission-bounded wait for a cleanup promise. The race rejects with
+  // TIMEOUT when the owning task deadline arrives first; the original cleanup
+  // rejection passes through unchanged. The underlying promise is never
+  // cancelled or retried, so a lost race means its settlement is unconfirmed.
+  private async cleanupWithinDeadline(task: ExecutionTask): Promise<void> {
+    const cleanup = this.driver.cleanup(true);
+    if (task.deadline === undefined) { await cleanup; return; }
+    let timer: number = -1;
+    try {
+      const timeout = new Promise<void>((resolve, reject): void => {
+        timer = setTimeout((): void => { reject(new ExecutionAdmissionFailure('TIMEOUT')); },
+          Math.max(0, task.deadline! - actNow()));
+      });
+      await Promise.race([cleanup, timeout]);
+    } finally { clearTimeout(timer); }
+  }
   async act(request: NativeActRequest): Promise<NativeActResult> {
     if (request.sessionId !== this.session.id) { return this.actResult(request, 'SESSION_CHANGED'); }
     const fingerprint = canonical(JSON.parse(JSON.stringify(request)) as Object);
@@ -205,26 +221,31 @@ export class NativeRuntime {
       return this.actResult(request, code === 'NATIVE_SESSION_CHANGED' ? 'SESSION_CHANGED' : code === 'NATIVE_SESSION_BUSY' ?
         'SESSION_BUSY' : code === 'NATIVE_SEQUENCE_REJECTED' ? 'SEQUENCE_CONSUMED' : 'SESSION_STOPPING');
     }
-    let result: NativeActResult;
-    try { result = await this.executor.act(request, task); }
-    catch (error) {
-      result = this.actResult(request, task.inFlight ? 'INJECTION_UNCONFIRMED' : 'INJECTION_FAILED');
-      result.effect = task.inFlight ? 'unknown' : task.completedEffects > 0 ? 'applied' : 'not_applied';
-    }
-    let uncertain = task.inFlight || task.resourceUncertain;
-    if (!uncertain) {
-      try { await this.driver.cleanup(true); }
+    // Admission settles in this finally whatever the executor or cleanup does:
+    // a hung SDK promise loses its task lane at the deadline instead of holding
+    // the session forever.
+    let uncertain = false;
+    try {
+      let result: NativeActResult;
+      try { result = await this.executor.act(request, task); }
       catch (error) {
-        uncertain = true;
-        // Resource closure uncertainty closes admission, but cannot erase a
-        // settled SDK input completion from the receipt.
-        if (result.failure === undefined) { result.failure = 'CAPTURE_FAILED'; }
+        result = this.actResult(request, task.inFlight ? 'INJECTION_UNCONFIRMED' : 'INJECTION_FAILED');
+        result.effect = task.inFlight ? 'unknown' : task.completedEffects > 0 ? 'applied' : 'not_applied';
       }
-    }
-    if (result.failure === undefined && this.session.status().state === 'stopping') { result.failure = 'CANCELLED'; }
-    if (result.failure === undefined && task.deadline !== undefined && actNow() >= task.deadline) { result.failure = 'TIMEOUT'; }
-    this.session.finish(task, uncertain);
-    return result;
+      uncertain = task.inFlight || task.resourceUncertain;
+      if (!uncertain) {
+        try { await this.cleanupWithinDeadline(task); }
+        catch (error) {
+          uncertain = true;
+          // Resource closure uncertainty closes admission, but cannot erase a
+          // settled SDK input completion from the receipt.
+          if (result.failure === undefined) { result.failure = 'CAPTURE_FAILED'; }
+        }
+      }
+      if (result.failure === undefined && this.session.status().state === 'stopping') { result.failure = 'CANCELLED'; }
+      if (result.failure === undefined && task.deadline !== undefined && actNow() >= task.deadline) { result.failure = 'TIMEOUT'; }
+      return result;
+    } finally { this.session.finish(task, uncertain || task.inFlight || task.resourceUncertain); }
   }
   async queryAct(request: NativeActQuery): Promise<NativeActQueryResult> {
     this.session.requireSession(request.sessionId);
@@ -249,32 +270,34 @@ export class NativeRuntime {
       const code = error instanceof ExecutionAdmissionFailure ? error.code : 'NATIVE_REQUEST_INVALID';
       return this.session.reply(command, 'rejected', code);
     }
-    let result: NativeExecutionReply;
     let uncertain = false;
-    try { this.session.check(task); result = await this.executor.execute(command, task); }
-    catch (error) {
-      uncertain = task.inFlight || task.resourceUncertain;
-      const timedOut = error instanceof ExecutionAdmissionFailure && error.code === 'TIMEOUT';
-      const stopped = this.session.status().state === 'stopping';
-      result = this.session.reply(command, uncertain || stopped ? 'interrupted' : task.completedEffects > 0 ? 'failed' : 'rejected',
-        uncertain ? 'NATIVE_SDK_COMPLETION_UNCONFIRMED' : stopped ? 'NATIVE_SESSION_STOPPING' : timedOut ? 'TIMEOUT' : 'NATIVE_OPERATION_FAILED', task.completedEffects > 0);
-    }
-    uncertain = uncertain || task.resourceUncertain;
-    if (!uncertain) {
-      try { await this.driver.cleanup(true); }
+    // Admission settles in this finally whatever the executor or cleanup does.
+    try {
+      let result: NativeExecutionReply;
+      try { this.session.check(task); result = await this.executor.execute(command, task); }
       catch (error) {
-        uncertain = true;
-        result = this.session.reply(command, 'interrupted', 'NATIVE_CLEANUP_UNCONFIRMED', task.completedEffects > 0);
+        uncertain = task.inFlight || task.resourceUncertain;
+        const timedOut = error instanceof ExecutionAdmissionFailure && error.code === 'TIMEOUT';
+        const stopped = this.session.status().state === 'stopping';
+        result = this.session.reply(command, uncertain || stopped ? 'interrupted' : task.completedEffects > 0 ? 'failed' : 'rejected',
+          uncertain ? 'NATIVE_SDK_COMPLETION_UNCONFIRMED' : stopped ? 'NATIVE_SESSION_STOPPING' : timedOut ? 'TIMEOUT' : 'NATIVE_OPERATION_FAILED', task.completedEffects > 0);
       }
-    }
-    if (this.session.status().state === 'stopping' && result.status !== 'interrupted') {
-      result = this.session.reply(command, 'interrupted', 'NATIVE_SESSION_STOPPING', task.completedEffects > 0);
-    }
-    if (!uncertain && result.status === 'completed' && actNow() >= task.deadline!) {
-      result = this.session.reply(command, task.completedEffects > 0 ? 'failed' : 'rejected', 'TIMEOUT', task.completedEffects > 0);
-    }
-    this.session.finish(task, uncertain);
-    return result;
+      uncertain = uncertain || task.resourceUncertain;
+      if (!uncertain) {
+        try { await this.cleanupWithinDeadline(task); }
+        catch (error) {
+          uncertain = true;
+          result = this.session.reply(command, 'interrupted', 'NATIVE_CLEANUP_UNCONFIRMED', task.completedEffects > 0);
+        }
+      }
+      if (this.session.status().state === 'stopping' && result.status !== 'interrupted') {
+        result = this.session.reply(command, 'interrupted', 'NATIVE_SESSION_STOPPING', task.completedEffects > 0);
+      }
+      if (!uncertain && result.status === 'completed' && actNow() >= task.deadline!) {
+        result = this.session.reply(command, task.completedEffects > 0 ? 'failed' : 'rejected', 'TIMEOUT', task.completedEffects > 0);
+      }
+      return result;
+    } finally { this.session.finish(task, uncertain || task.inFlight || task.resourceUncertain); }
   }
   private async read<T>(id: string, action: (current: () => void) => Promise<T>, current?: () => void): Promise<T> {
     let task: ExecutionTask;
@@ -287,22 +310,27 @@ export class NativeRuntime {
     }
     const check = (): void => { this.session.check(task); if (current) { current(); } };
     let uncertain = false;
-    let result: T | undefined;
-    let failure: Object | undefined;
-    try { result = await action(check); }
-    catch (error) {
-      failure = this.session.status().state === 'stopping' ? new NativeObservationFailure(ObservationFailureCode.SessionStopping) : error as Object;
-    }
-    try { await this.driver.cleanup(true); }
-    catch (error) {
-      uncertain = true;
-      if (failure instanceof NativeObservationFailure) { failure.recordStage(CaptureStage.Cleanup, error); }
-      else { failure = new NativeObservationFailure(ObservationFailureCode.CaptureFailed, CaptureStage.Cleanup, error); }
-    }
+    // Admission settles in this finally whatever the read or cleanup does. The
+    // cleanup wait shares the owning deadline when one exists; a lost race or a
+    // cleanup rejection both make resource closure unconfirmed.
     try {
-      if (failure !== undefined) { throw failure as Error; }
-      check(); this.executor.commitRead(); return result as T;
-    } finally { this.executor.discardRead(); this.session.finish(task, uncertain); }
+      let result: T | undefined;
+      let failure: Object | undefined;
+      try { result = await action(check); }
+      catch (error) {
+        failure = this.session.status().state === 'stopping' ? new NativeObservationFailure(ObservationFailureCode.SessionStopping) : error as Object;
+      }
+      try { await this.cleanupWithinDeadline(task); }
+      catch (error) {
+        uncertain = true;
+        if (failure instanceof NativeObservationFailure) { failure.recordStage(CaptureStage.Cleanup, error); }
+        else { failure = new NativeObservationFailure(ObservationFailureCode.CaptureFailed, CaptureStage.Cleanup, error); }
+      }
+      try {
+        if (failure !== undefined) { throw failure as Error; }
+        check(); this.executor.commitRead(); return result as T;
+      } finally { this.executor.discardRead(); }
+    } finally { this.session.finish(task, uncertain || task.inFlight || task.resourceUncertain); }
   }
   async observe(id: string, projection: string, current?: () => void): Promise<Capture> {
     return this.read(id, (check: () => void) => this.executor.observe(projection, check), current);

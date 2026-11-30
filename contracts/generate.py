@@ -206,7 +206,11 @@ native_patterns={
  'ios':['device/ios/Assets.xcassets/**/*','device/ios/brand-runner.py','device/ios/Runner/**/*.m','device/ios/Runner/**/*.h','device/ios/Runner/**/*.swift','device/ios/Shared/**/*.swift','device/ios/Shared/**/*.json','device/ios/Runner/*.entitlements','device/ios/generate-project.py','device/ios/Vilox.xcodeproj/project.pbxproj'],
  # The application-level build profile owns SDK aliases and signing material.
  # Those values affect how a HAP is built or signed, not its runtime protocol.
- 'harmony':['device/harmony/uitest/*.cpp','device/harmony/uitest/*.h','scripts/build-harmony.py','device/harmony/AppScope/**/*.png','device/harmony/entry/src/main/resources/**/*.png','device/harmony/AppScope/**/*.json5','device/harmony/AppScope/**/*.json','device/harmony/entry/src/main/**/*.ets','device/harmony/entry/src/main/**/*.json5','device/harmony/entry/src/main/**/*.json','device/harmony/entry/src/ohosTest/**/*.ets','device/harmony/entry/src/ohosTest/module.json5','device/harmony/entry/build-profile.json5','device/harmony/entry/oh-package.json5','device/harmony/oh-package.json5','device/harmony/hvigor/hvigor-config.json5']}
+ # scripts/build-harmony.py is the host-side build orchestrator. It decides how
+ # the compiler is invoked, not what runs on the device, so it is not part of
+ # the runtime identity. Android and iOS likewise exclude their top-level build
+ # drivers. Only device-resident sources and resources belong here.
+ 'harmony':['device/harmony/uitest/*.cpp','device/harmony/uitest/*.h','device/harmony/AppScope/**/*.png','device/harmony/entry/src/main/resources/**/*.png','device/harmony/AppScope/**/*.json5','device/harmony/AppScope/**/*.json','device/harmony/entry/src/main/**/*.ets','device/harmony/entry/src/main/**/*.json5','device/harmony/entry/src/main/**/*.json','device/harmony/entry/src/ohosTest/**/*.ets','device/harmony/entry/src/ohosTest/module.json5','device/harmony/entry/build-profile.json5','device/harmony/entry/oh-package.json5','device/harmony/oh-package.json5','device/harmony/hvigor/hvigor-config.json5']}
 native_patterns['ios'] += [
  'device/ios/AgentApp/**/*.swift',
  'device/ios/AgentApp/**/*.plist',

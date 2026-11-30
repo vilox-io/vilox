@@ -378,7 +378,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "2a5d352a271184f3f0fc7ca237f37b7c6500dd5f8cccd26c1b5041bab1883a79",
+    "sourceHash": "71b66e37184249fbec01eaff9f6c5462fa03edad5b8a1bc912fd7322ccf2b27f",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -454,7 +454,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/ExecutionSession.ets",
-        "sha256": "f91c43ed83e74205780ea8f9c8d7a85e64b6585685335932cab26226a52c046c"
+        "sha256": "ff1c8588461dae243088f48274a094b72d330221f746e174d91d14a3d6f7fb13"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/ExecutionTiming.ets",
@@ -482,7 +482,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeRuntime.ets",
-        "sha256": "519387e27938b05c1b31303358b4eb0fa6acf5e587c022cdc5dbdf5f1681535f"
+        "sha256": "2366b93bc85727967ddf58c9cd1eb660a4ef49016df9ef892f9f0e7a552faccc"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeSelector.ets",
@@ -611,10 +611,6 @@
       {
         "path": "device/harmony/uitest/uitest_bridge.cpp",
         "sha256": "bad27592c2da5ffc85907fdca3846e3b134a294d3efba40ba8fcb4579041dd74"
-      },
-      {
-        "path": "scripts/build-harmony.py",
-        "sha256": "40ac653160a60520fa125001c9eac749289612d95513da2098bf319e5ae38ccd"
       }
     ]
   }
