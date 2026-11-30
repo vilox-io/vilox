@@ -378,7 +378,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "6509921c2bf5f588bf7000fcf654c8a45b609122f34310830d71ac70331f2ee7",
+    "sourceHash": "2a5d352a271184f3f0fc7ca237f37b7c6500dd5f8cccd26c1b5041bab1883a79",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -614,7 +614,7 @@
       },
       {
         "path": "scripts/build-harmony.py",
-        "sha256": "9c9c63a9d5d59dfe852cc3493ca0373a9d16f27f3114e882fa2f1d1bf1aa219c"
+        "sha256": "40ac653160a60520fa125001c9eac749289612d95513da2098bf319e5ae38ccd"
       }
     ]
   }
