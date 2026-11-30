@@ -6,6 +6,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/executiontrace"
 	"dev.vilox/engine/internal/providers"
+	"dev.vilox/engine/internal/proxyroute"
 	"dev.vilox/engine/internal/webview"
 	"encoding/json"
 	"errors"
@@ -172,25 +173,25 @@ func harmonyForwardPresent(raw []byte, target, local, remote string) (bool, erro
 	if len(raw) >= 4<<20 {
 		return false, errors.New("HARMONY_WEBVIEW_FORWARD_INVENTORY_INCOMPLETE")
 	}
-	text := strings.TrimSpace(string(raw))
-	if text == "[Empty]" {
-		return false, nil
-	}
-	if text == "" {
+	if strings.TrimSpace(string(raw)) == "" {
 		return false, errors.New("HARMONY_WEBVIEW_FORWARD_INVENTORY_INVALID")
 	}
+	rows, err := proxyroute.HDCInventory(raw, target)
+	if err != nil {
+		return false, errors.New("HARMONY_WEBVIEW_FORWARD_INVENTORY_INVALID")
+	}
+	if len(rows) == 0 {
+		return false, nil
+	}
 	found := false
-	for _, line := range strings.Split(text, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) != 4 || (fields[3] != "[Forward]" && fields[3] != "[Reverse]") {
-			return false, errors.New("HARMONY_WEBVIEW_FORWARD_INVENTORY_INVALID")
+	for _, row := range rows {
+		if row.Direction != "forward" || row.First != local {
+			continue
 		}
-		if fields[3] == "[Forward]" && fields[1] == local {
-			if found || fields[0] != target || fields[2] != remote {
-				return false, errors.New("HARMONY_WEBVIEW_FORWARD_OWNER_CHANGED")
-			}
-			found = true
+		if found || row.Target != target || row.Second != remote {
+			return false, errors.New("HARMONY_WEBVIEW_FORWARD_OWNER_CHANGED")
 		}
+		found = true
 	}
 	return found, nil
 }

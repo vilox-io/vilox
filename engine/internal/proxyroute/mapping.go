@@ -70,13 +70,8 @@ func HDCInventory(raw []byte, selectedTarget string) ([]Mapping, error) {
 	if text == "" {
 		return nil, errors.New("HDC_PROXY_ROUTE_INVENTORY_UNCONFIRMED")
 	}
-	lines := []string{}
-	for _, line := range strings.Split(text, "\n") {
-		if strings.Contains(line, "FreeChannelContinue handle->data is nullptr") {
-			continue
-		}
-		lines = append(lines, line)
-	}
+	// providers.Run already strips the hdc client's own stdout warning lines.
+	lines := strings.Split(text, "\n")
 	if len(lines) == 1 && strings.HasPrefix(strings.TrimSpace(lines[0]), "[Empty]") {
 		return result, nil
 	}
