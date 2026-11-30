@@ -313,13 +313,8 @@ func parseHDCTargets(raw []byte) (providers.Discovery, map[string]bool, error) {
 		return report, nil, errors.New("HARMONY_HDC_INVENTORY_UNCONFIRMED")
 	}
 	seen := map[string]bool{}
-	lines := []string{}
-	for _, line := range strings.Split(text, "\n") {
-		if strings.Contains(line, "FreeChannelContinue handle->data is nullptr") {
-			continue
-		}
-		lines = append(lines, line)
-	}
+	// providers.Run already strips the hdc client's own stdout warning lines.
+	lines := strings.Split(text, "\n")
 	if len(lines) == 1 && strings.HasPrefix(strings.TrimSpace(lines[0]), "[Empty]") {
 		return report, local, nil
 	}

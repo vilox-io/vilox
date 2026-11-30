@@ -505,7 +505,50 @@ func Run(ctx context.Context, c Command) ([]byte, error) {
 	if c.RequireEmptyStderr && diagnostic.data.Len() != 0 {
 		return nil, &CommandError{Tool: tool, Args: args, ExitCode: 0, Stdout: out.data.Bytes(), Stderr: diagnostic.data.Bytes(), OutputComplete: !diagnostic.overflow}
 	}
-	return out.data.Bytes(), nil
+	stdout := out.data.Bytes()
+	if filepath.Base(tool) == "hdc" {
+		// The hdc client appends its own diagnostic warning lines to stdout
+		// (not stderr) after the device's real output, for example an
+		// ANSI-colored "[W][...] FreeChannelContinue handle->data is nullptr".
+		// That noise corrupts every parsed inventory and process table. Drop
+		// only those exact warning lines; device output is unaffected.
+		stdout = dropHDCDiagnosticLines(stdout)
+	}
+	return stdout, nil
+}
+
+// dropHDCDiagnosticLines removes whole lines carrying the hdc client's own
+// warning marker. The marker substring never appears in legitimate device
+// output, and removing the whole line is correct because the warning occupies
+// its own line after the device's trailing newline.
+func dropHDCDiagnosticLines(raw []byte) []byte {
+	const marker = "FreeChannelContinue handle->data is nullptr"
+	if !bytes.Contains(raw, []byte(marker)) {
+		return raw
+	}
+	var kept bytes.Buffer
+	kept.Grow(len(raw))
+	start := 0
+	for start <= len(raw) {
+		end := bytes.IndexByte(raw[start:], '\n')
+		var line []byte
+		var next int
+		if end < 0 {
+			line = raw[start:]
+			next = len(raw) + 1
+		} else {
+			line = raw[start : start+end+1]
+			next = start + end + 1
+		}
+		if !bytes.Contains(line, []byte(marker)) {
+			kept.Write(line)
+		}
+		if next > len(raw) {
+			break
+		}
+		start = next
+	}
+	return kept.Bytes()
 }
 
 type AgentRegistry struct {
