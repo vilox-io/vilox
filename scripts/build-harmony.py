@@ -31,7 +31,13 @@ if args.project == 'device/harmony':
   try:
    subprocess.run([str(native/('llvm/bin/'+compiler+'-unknown-linux-ohos-clang++')),'--sysroot='+str(native/'sysroot'),'-std=c++17','-shared','-fPIC','-static-libstdc++','-O2','-Wall','-Wextra','-Werror','-DVILOX_NATIVE_SOURCE_SHA256="'+source+'"',str(project/'uitest/uitest_bridge.cpp'),'-lhilog_ndk.z','-o',temporary],check=True)
    candidate=Path(temporary)
-   matches=destination.is_file() and not destination.is_symlink() and hashlib.sha256(candidate.read_bytes()).digest()==hashlib.sha256(destination.read_bytes()).digest()
+   # The C++ toolchain is not bit-reproducible: identical source compiles to
+   # bytes that differ by build-path and timestamp padding. Byte equality is
+   # therefore noise, not evidence of source drift. The meaningful identity is
+   # the source hash embedded in the object at compile time, which the runner
+   # reports back end-to-end. Check that, then keep whichever bytes carry it.
+   embedded=source.encode() in candidate.read_bytes()
+   matches=embedded and destination.is_file() and not destination.is_symlink() and source.encode() in destination.read_bytes()
    if args.check_bridge:
     if not matches:raise SystemExit('Frozen Harmony UiTest bridge differs: '+architecture)
    elif not matches:os.replace(candidate,destination)

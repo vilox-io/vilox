@@ -71,17 +71,6 @@ func InstalledToolE(name string) (string, error) {
 	return name, nil
 }
 
-// HarmonyHDCServerEndpoint returns the loopback control endpoint dedicated to
-// Vilox hdc clients. Keeping Engine operations off hdc's shared default server
-// prevents another vendor control stack from becoming the implicit owner of
-// device connections and forwards. It is not a device network setting.
-func HarmonyHDCServerEndpoint() string {
-	if value := os.Getenv("VILOX_HDC_SERVER"); value != "" {
-		return value
-	}
-	return "127.0.0.1:15037"
-}
-
 // ValidateOpenHarmonyHDC proves a candidate belongs to the OpenHarmony
 // toolchain control stack rather than HMS Core's external bridge. Version
 // strings and target-list output are identical between the two, so admission

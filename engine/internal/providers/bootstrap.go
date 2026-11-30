@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sync"
 	"time"
 )
@@ -73,12 +72,6 @@ func (m *ManagedProcesses) StartObserved(key, tool string, args []string, stdout
 	defer m.mu.Unlock()
 	if _, exists := m.children[key]; exists {
 		return errors.New("OWNED_PREPARATION_PROCESS_EXISTS")
-	}
-	if filepath.Base(tool) == "hdc" {
-		// Long-lived hdc children must use the same isolated server as bounded
-		// Run invocations. Otherwise a runner can connect to the shared default
-		// server while installation and identity checks use Vilox's endpoint.
-		args = append([]string{"-s", HarmonyHDCServerEndpoint()}, args...)
 	}
 	cmd := exec.Command(tool, args...)
 	cmd.Stdin = nil

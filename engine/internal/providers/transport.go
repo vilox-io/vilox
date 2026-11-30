@@ -467,13 +467,6 @@ func Run(ctx context.Context, c Command) ([]byte, error) {
 	// Own the argv used by this execution, including when the caller reuses
 	// its command slice after Run returns. Public errors never render it.
 	tool, args := c.Tool, append([]string(nil), c.Args...)
-	if filepath.Base(tool) == "hdc" {
-		// Harmony's hdc control multiplexes every operation through one local
-		// server. Keep Vilox off the default server so another vendor control
-		// stack cannot become the implicit owner of device state. The endpoint is
-		// loopback-only and affects only this process invocation.
-		args = append([]string{"-s", HarmonyHDCServerEndpoint()}, args...)
-	}
 	cmd := exec.CommandContext(ctx, tool, args...)
 	cmd.Stdin = bytes.NewReader(c.Stdin)
 	var out limitedBuffer
