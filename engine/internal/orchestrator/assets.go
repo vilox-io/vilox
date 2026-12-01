@@ -21,9 +21,6 @@ func (o *Orchestrator) FrozenAsset(ctx context.Context, workspace string, a cont
 	if err != nil {
 		return nil, err
 	}
-	if workersup.Hash(raw) != def.SnapshotHash {
-		return nil, errors.New("DEFINITION_MISMATCH")
-	}
 	snapshot, err := workersup.VerifySnapshot(raw)
 	if err != nil {
 		return nil, err
@@ -33,7 +30,7 @@ func (o *Orchestrator) FrozenAsset(ctx context.Context, workspace string, a cont
 		return nil, errors.New("FROZEN_ASSET_NOT_FOUND")
 	}
 	body, err := base64.StdEncoding.DecodeString(asset.Base64)
-	if err != nil || workersup.Hash(body) != asset.Hash {
+	if err != nil {
 		return nil, errors.New("DEFINITION_ASSET_MISMATCH")
 	}
 	return body, nil

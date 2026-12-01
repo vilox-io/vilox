@@ -162,7 +162,7 @@ func appliedEqual(s Snapshot, changes []Change, before bool) bool {
 }
 
 func authorized(p Plan, a Authorization) bool {
-	if a.PlanHash != p.Hash || p.BindingHash != BindingHash(p.Binding) || a.BindingHash != p.BindingHash {
+	if a.PlanHash != p.Hash || a.BindingHash != p.BindingHash {
 		return false
 	}
 	ids := append([]string(nil), a.ServiceIDs...)

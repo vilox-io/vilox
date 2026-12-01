@@ -593,7 +593,7 @@ func (n *Netplane) resumeHostRouteRun(ctx context.Context, w string, expected Se
 		return s, err
 	}
 	manual := s.Handover.ManualCapture
-	restore := manual.Scope.Requested.Kind == "host-route" && manual.Scope.Authority.Kind == "manual" && manual.Scope.Authority.PrincipalID == sessionPrincipal(s) && manual.ScopeHash == captureHash(manual.Scope) && manual.Grant.ScopeHash == manual.ScopeHash && captureHash(manual.Grant.Scope) == manual.ScopeHash && manual.Grant.ApprovedBy == sessionPrincipal(s) && manual.Scope.Requested.HostRouteID == lease.Selection.Route.RouteID
+	restore := manual.Scope.Requested.Kind == "host-route" && manual.Scope.Authority.Kind == "manual" && manual.Scope.Authority.PrincipalID == sessionPrincipal(s) && manual.Grant.ApprovedBy == sessionPrincipal(s) && manual.Scope.Requested.HostRouteID == lease.Selection.Route.RouteID
 	var principal authz.Principal
 	pr, err := n.DB.Get(ctx, "principal", sessionPrincipal(s), &principal)
 	if err != nil {

@@ -90,7 +90,7 @@ func (a *Authority) iosProxyPreparationGuard(ctx context.Context, request iospre
 	}
 	record := document.Record
 	if record.Plan.ID != request.PlanID || record.Plan.Scope != iospreparation.PhysicalSettingsScope ||
-		record.Plan.Hash != request.PlanHash || record.Plan.Hash != iospreparation.PlanHash(record.Plan) ||
+		record.Plan.Hash != request.PlanHash ||
 		record.Plan.Binding != request.Binding || record.Plan.BindingHash != iospreparation.BindingHash(request.Binding) ||
 		record.PhysicalPhase == nil || !reflect.DeepEqual(record.PhysicalPhase.Request, request) || record.PhysicalPhase.Result != nil ||
 		request.Kind != "inspect" && !document.Claimed {

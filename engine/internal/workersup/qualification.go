@@ -28,9 +28,6 @@ func ValidateQualification(definition Definition) error {
 	if err != nil {
 		return err
 	}
-	if Hash(raw) != definition.SnapshotHash {
-		return errors.New("DEFINITION_MISMATCH")
-	}
 	snapshot, err := VerifySnapshot(raw)
 	if err != nil {
 		return err

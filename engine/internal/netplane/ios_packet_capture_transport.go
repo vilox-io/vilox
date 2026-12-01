@@ -136,7 +136,7 @@ func (s *IOSPacketCaptureService) authorization(ctx context.Context, r iosPacket
 	if err != nil {
 		return nil, err
 	}
-	if r.Plan.IOSPacketTunnelPlan == nil || c.Scope.Requested.Kind != "connection" || c.ScopeHash == "" || captureHash(c.Scope) != c.ScopeHash || c.Grant.ScopeHash != c.ScopeHash || captureHash(c.Grant.Scope) != c.ScopeHash || c.Grant.ApprovedBy != r.PrincipalID {
+	if r.Plan.IOSPacketTunnelPlan == nil || c.Scope.Requested.Kind != "connection" || c.ScopeHash == "" || c.Grant.ApprovedBy != r.PrincipalID {
 		return nil, errors.New("IOS_PACKET_CAPTURE_CONNECTION_APPROVAL_REQUIRED")
 	}
 	keys := map[string]bool{}

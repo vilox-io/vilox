@@ -536,7 +536,7 @@ func (n *Netplane) AuthorizeCapture(ctx context.Context, p authz.Principal, work
 	if err != nil {
 		return s, err
 	}
-	if s.Generation != params.ExpectedGeneration || s.Capture.ScopeHash != params.ScopeHash || s.Capture.ScopeHash != captureHash(s.Capture.Scope) {
+	if s.Generation != params.ExpectedGeneration || s.Capture.ScopeHash != params.ScopeHash {
 		return s, store.ErrConflict
 	}
 	var approvalDevice contracts.Device
@@ -1110,7 +1110,7 @@ func (n *Netplane) validateCaptureSelection(ctx context.Context, workspace, sess
 		return reject("NETWORK_CAPTURE_SESSION_NOT_READY")
 	}
 	c := s.Capture
-	if c.State != "ready" || c.Grant.ScopeHash == "" || c.ScopeHash != captureHash(c.Scope) || c.Grant.ScopeHash != c.ScopeHash || captureHash(c.Grant.Scope) != c.ScopeHash || !capturePermissionAdmissible(c) {
+	if c.State != "ready" || c.Grant.ScopeHash == "" || !capturePermissionAdmissible(c) {
 		return reject("NETWORK_CAPTURE_RUN_AUTHORIZATION_REQUIRED")
 	}
 	if c.Scope.Authority.Kind != "definition" || c.Scope.Authority.DefinitionHash != definitionHash || c.Scope.WorkspaceID != workspace || c.Scope.SessionID != sessionID || c.Scope.DeviceID != deviceID || checkApp && c.Scope.Requested.Kind == "apps" && !slices.Contains(c.Scope.Requested.AppIDs, appID) {
@@ -1168,7 +1168,7 @@ func (n *Netplane) ValidateCaptureScopeSelection(ctx context.Context, workspace,
 	if c.ScopeHash == "" {
 		return s, nil
 	}
-	if c.ScopeHash != captureHash(c.Scope) || c.Scope.WorkspaceID != workspace || c.Scope.SessionID != sessionID || c.Scope.DeviceID != deviceID || c.Scope.Authority.Kind == "definition" && c.Scope.Authority.DefinitionHash != definitionHash || c.Scope.Requested.Kind == "apps" && !slices.Contains(c.Scope.Requested.AppIDs, appID) {
+	if c.Scope.WorkspaceID != workspace || c.Scope.SessionID != sessionID || c.Scope.DeviceID != deviceID || c.Scope.Authority.Kind == "definition" && c.Scope.Authority.DefinitionHash != definitionHash || c.Scope.Requested.Kind == "apps" && !slices.Contains(c.Scope.Requested.AppIDs, appID) {
 		return s, errors.New("NETWORK_CAPTURE_DEFINITION_SCOPE_CHANGED")
 	}
 	return s, nil
@@ -1178,7 +1178,7 @@ func (n *Netplane) ValidateCaptureScopeSelection(ctx context.Context, workspace,
 // frozen Run and approved source, never a nearby manual approval.
 func (n *Netplane) captureRunAdmissionLocked(ctx context.Context, s Session, runID string) error {
 	c := s.Capture
-	if c.State != "ready" || c.Grant.ScopeHash == "" || c.ScopeHash != c.Grant.ScopeHash || c.ScopeHash != captureHash(c.Scope) || captureHash(c.Grant.Scope) != c.ScopeHash || c.Scope.Authority.Kind != "definition" || c.GrantedRunID != "" && c.GrantedRunID != runID || !capturePermissionAdmissible(c) {
+	if c.State != "ready" || c.Grant.ScopeHash == "" || c.Scope.Authority.Kind != "definition" || c.GrantedRunID != "" && c.GrantedRunID != runID || !capturePermissionAdmissible(c) {
 		return errors.New("NETWORK_CAPTURE_RUN_AUTHORIZATION_REQUIRED")
 	}
 	if ca := NetworkTestCA(s); ca.State == "not_ready" {

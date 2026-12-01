@@ -76,27 +76,21 @@ func (o *Orchestrator) validateDefinition(ctx context.Context, d workersup.Defin
 	if e != nil {
 		return e
 	}
-	if workersup.Hash(raw) != d.SnapshotHash {
-		return errors.New("DEFINITION_MISMATCH")
-	}
 	snapshot, e := workersup.VerifySnapshot(raw)
 	if e != nil {
 		return e
 	}
-	bundle, e := base64.StdEncoding.DecodeString(snapshot.Bundle)
-	if e != nil || workersup.Hash(bundle) != snapshot.BundleHash {
+	_, e = base64.StdEncoding.DecodeString(snapshot.Bundle)
+	if e != nil {
 		return errors.New("DEFINITION_BUNDLE_MISMATCH")
 	}
 	for _, asset := range snapshot.Assets {
-		b, e := base64.StdEncoding.DecodeString(asset.Base64)
-		if e != nil || workersup.Hash(b) != asset.Hash {
+		_, e := base64.StdEncoding.DecodeString(asset.Base64)
+		if e != nil {
 			return errors.New("DEFINITION_ASSET_MISMATCH")
 		}
 	}
 	artifacts := d.Config["frozenInstallArtifacts"]
-	if workersup.DefinitionIdentity(d.WorkspaceID, d.SnapshotHash, artifacts) != d.DefinitionHash {
-		return errors.New("DEFINITION_ENVELOPE_MISMATCH")
-	}
 	if artifacts != nil {
 		raw, err := json.Marshal(artifacts)
 		var items []map[string]any

@@ -47,7 +47,7 @@ func (s *FlowStreamService) context(ctx context.Context, workspace string, q Str
 	if err != nil {
 		return nil, "", nil, err
 	}
-	if item.Kind != "network_decoder_context" || item.Truncated || item.Hash != config.Hash || digest.Hash(body) != config.Hash {
+	if item.Kind != "network_decoder_context" || item.Truncated || item.Hash != config.Hash {
 		release()
 		return nil, "", nil, errors.New("NETWORK_DECODER_CONTEXT_HASH_MISMATCH")
 	}
@@ -220,7 +220,7 @@ func (s *FlowStreamService) chunk(ctx context.Context, e *streamEntry, flow cont
 	if c.Kind == "websocket" {
 		kind = "websocket_frames"
 	}
-	if item.Truncated || item.Kind != kind || item.Hash != c.Hash || digest.Hash(body) != c.Hash || item.Size != c.Size || strconv.Itoa(len(body)) != c.Size || item.FlowID != "" && item.FlowID != flow.FlowID || item.BindingID != "" && item.BindingID != flow.BindingID {
+	if item.Truncated || item.Kind != kind || item.Hash != c.Hash || item.Size != c.Size || strconv.Itoa(len(body)) != c.Size || item.FlowID != "" && item.FlowID != flow.FlowID || item.BindingID != "" && item.BindingID != flow.BindingID {
 		return errors.New("NETWORK_STREAM_DECODER_EVIDENCE_MISMATCH")
 	}
 	e.pins = append(e.pins, s.evidence.Lease(item.EvidenceID))

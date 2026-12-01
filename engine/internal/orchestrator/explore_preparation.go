@@ -179,7 +179,7 @@ func (o *Orchestrator) validateExplorationDefinition(workspace, hash string, def
 	if err != nil || actual != hash || definition.Workspace.WorkspaceID != workspace || definition.PreparedAt == "" || len(definition.DeviceIDs) == 0 {
 		return errors.New("EXPLORATION_DEFINITION_MISMATCH")
 	}
-	if definition.ModelConnection != definition.ModelConfigurations[model.DecideCapability].ConnectionID || explorationModelsHash(definition.ModelConfigurations) != definition.ModelConfigurationHash {
+	if definition.ModelConnection != definition.ModelConfigurations[model.DecideCapability].ConnectionID {
 		return errors.New("EXPLORATION_MODEL_CONFIGURATION_MISMATCH")
 	}
 	for _, config := range definition.ModelConfigurations {

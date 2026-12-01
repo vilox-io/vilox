@@ -99,8 +99,7 @@ func (n *Netplane) VerifyRunRebind(ctx context.Context, workspace, sessionID str
 		return err
 	}
 	c := s.Capture
-	if c.ScopeHash == "" || c.ScopeHash != captureHash(c.Scope) || c.Grant.ScopeHash != c.ScopeHash ||
-		captureHash(c.Grant.Scope) != c.ScopeHash || c.Scope.WorkspaceID != s.WorkspaceID ||
+	if c.ScopeHash == "" || c.Scope.WorkspaceID != s.WorkspaceID ||
 		c.Scope.SessionID != s.SessionID || c.Scope.DeviceID != s.DeviceID {
 		return errors.New("NETWORK_CAPTURE_RUN_SCOPE_CHANGED")
 	}

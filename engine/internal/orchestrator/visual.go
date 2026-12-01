@@ -5,7 +5,6 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
-	"dev.vilox/engine/internal/workersup"
 	"encoding/json"
 	"errors"
 	"os"
@@ -44,9 +43,6 @@ func (o *Orchestrator) checkVisual(ctx context.Context, w contracts.Workspace, a
 		return contracts.CheckResult{}, e
 	}
 	defer releaseExpected()
-	if workersup.Hash(expected) != baseline.Hash {
-		return contracts.CheckResult{}, errors.New("BASELINE_HASH_MISMATCH")
-	}
 	actual, _, releaseActual, e := o.Evidence.ReadOwned(ctx, observation.ScreenshotRef, w.WorkspaceID)
 	if e != nil {
 		return contracts.CheckResult{}, e

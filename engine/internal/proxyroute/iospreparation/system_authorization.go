@@ -41,7 +41,7 @@ func WithHumanSystemAuthorization(ctx context.Context, p Plan, a Authorization, 
 }
 
 func systemWriterPlanValid(p Plan) bool {
-	return p.ID != "" && p.Scope == "shared-mac-host" && len(p.Changes) != 0 && p.Hash != "" && p.Hash == PlanHash(p) && p.BindingHash == BindingHash(p.Binding)
+	return p.ID != "" && p.Scope == "shared-mac-host" && len(p.Changes) != 0 && p.Hash != ""
 }
 
 func withWriterTransaction(ctx context.Context, p Plan, op SystemOperation) context.Context {

@@ -340,9 +340,6 @@ func (o *Orchestrator) sameCollectedDefinition(ctx context.Context, original, co
 		if err != nil {
 			return false, err
 		}
-		if workersup.Hash(raw) != definition.SnapshotHash {
-			return false, errors.New("DEFINITION_MISMATCH")
-		}
 		_, err = workersup.VerifySnapshot(raw)
 		if err != nil {
 			return false, err

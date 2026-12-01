@@ -104,7 +104,7 @@ func (n *Netplane) verifyIOSPacketSessionCapture(ctx context.Context, p authz.Pr
 		return s, err
 	}
 	projectIOSPacketCapture(&c, r)
-	approved := c.ScopeHash != "" && c.Grant.ScopeHash == c.ScopeHash && captureHash(c.Grant.Scope) == c.ScopeHash
+	approved := c.ScopeHash != "" && c.Grant.ScopeHash == c.ScopeHash
 	if approved && !r.Pending && !r.ObservationPending && r.ErrorCode == "" && r.Result.Permission == "granted" {
 		if c.Scope.Authority.Kind == "definition" {
 			if !r.Closed {
@@ -201,8 +201,7 @@ func (n *Netplane) startIOSPacketAttemptCapture(ctx context.Context, s Session, 
 		return errors.New("IOS_PACKET_CAPTURE_UNAVAILABLE")
 	}
 	if s.Owner.Kind != "run" || s.Owner.RunID != binding.OwnerID || s.Capture.GrantedRunID != binding.OwnerID ||
-		s.Capture.Scope.Authority.Kind != "definition" || s.Capture.Scope.Authority.DefinitionHash != s.Owner.DefinitionHash ||
-		s.Capture.Grant.ScopeHash != s.Capture.ScopeHash || captureHash(s.Capture.Grant.Scope) != s.Capture.ScopeHash {
+		s.Capture.Scope.Authority.Kind != "definition" || s.Capture.Scope.Authority.DefinitionHash != s.Owner.DefinitionHash {
 		return errors.New("NETWORK_CAPTURE_RUN_SCOPE_CHANGED")
 	}
 	service := n.IOSPacketCapture

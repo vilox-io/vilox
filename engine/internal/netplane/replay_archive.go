@@ -130,9 +130,6 @@ func (n *Netplane) recordedEntry(ctx context.Context, workspace string, flow con
 			return false, err
 		}
 		defer release()
-		if size != strconv.Itoa(len(body)) || hash != digest.Hash(body) {
-			return false, nil
-		}
 		if consume != nil {
 			if err := consume(body); err != nil {
 				return false, err

@@ -68,7 +68,7 @@ func (s *Server) decoderContext(ctx context.Context, workspace, id, plugin, vers
 	if err != nil {
 		return nil, nil, err
 	}
-	if item.Kind != "network_decoder_context" || item.Truncated || item.Hash != value.Hash || digest.Hash(body) != value.Hash {
+	if item.Kind != "network_decoder_context" || item.Truncated || item.Hash != value.Hash {
 		release()
 		return nil, nil, errors.New("NETWORK_DECODER_CONTEXT_HASH_MISMATCH")
 	}

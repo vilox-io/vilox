@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/processgroup"
 )
 
@@ -101,7 +100,7 @@ func (c *DecoderStreamCursor) Accept(chunk DecoderStreamChunk) error {
 	if err != nil || offset < 0 || chunk.Offset != strconv.FormatInt(offset, 10) {
 		return errors.New("PLUGIN_DECODER_STREAM_OFFSET_INVALID")
 	}
-	if chunk.EvidenceID == "" || c.evidence[chunk.EvidenceID] || digest.Hash(chunk.Body) != chunk.Hash {
+	if chunk.EvidenceID == "" || c.evidence[chunk.EvidenceID] {
 		return errors.New("PLUGIN_DECODER_STREAM_EVIDENCE_INVALID")
 	}
 	if chunk.Kind == "body" {

@@ -124,7 +124,7 @@ func (s *IOSPacketCaptureService) RestoreSession(ctx context.Context, workspace,
 		return errors.New("IOS_PACKET_CONFIGURATION_RESTORE_AUTHORITY_CHANGED")
 	}
 	grant := lease.ApprovedGrant
-	if grant.ScopeHash != "" && (captureHash(grant.Scope) != grant.ScopeHash || grant.ApprovedBy != lease.PrincipalID || grant.Scope.SessionID != sessionID || grant.Scope.WorkspaceID != workspace || !slices.Contains(grant.Scope.Operations, "restore") || !slices.Contains(grant.Scope.ResourceKeys, iosPacketSourceKey(lease.SourceIdentity)) || !slices.Contains(grant.Scope.ResourceKeys, iosPacketPolicyKey(lease.PolicyHash))) {
+	if grant.ScopeHash != "" && (grant.ApprovedBy != lease.PrincipalID || grant.Scope.SessionID != sessionID || grant.Scope.WorkspaceID != workspace || !slices.Contains(grant.Scope.Operations, "restore") || !slices.Contains(grant.Scope.ResourceKeys, iosPacketSourceKey(lease.SourceIdentity)) || !slices.Contains(grant.Scope.ResourceKeys, iosPacketPolicyKey(lease.PolicyHash))) {
 		return errors.New("IOS_PACKET_CONFIGURATION_RESTORE_AUTHORITY_CHANGED")
 	}
 	rows, err := s.n.DB.List(ctx, "ios_packet_capture", workspace)

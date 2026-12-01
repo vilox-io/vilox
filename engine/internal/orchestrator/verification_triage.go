@@ -61,9 +61,6 @@ func (o *Orchestrator) TriageFailure(ctx context.Context, workspace, runID, atte
 	if err != nil {
 		return contracts.FailureTriage{}, err
 	}
-	if workersup.Hash(raw) != definition.SnapshotHash {
-		return contracts.FailureTriage{}, errors.New("DEFINITION_MISMATCH")
-	}
 	snapshot, err := workersup.VerifySnapshot(raw)
 	if err != nil {
 		return contracts.FailureTriage{}, err

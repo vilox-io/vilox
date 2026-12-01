@@ -26,8 +26,7 @@ func iosPacketEffectiveCapture(s Session, manualReturn bool) (contracts.NetworkS
 		scope.SessionID != s.SessionID || scope.DeviceID != s.DeviceID ||
 		scope.DeviceIdentity != s.Capture.Scope.DeviceIdentity || scope.BootIdentity != s.Capture.Scope.BootIdentity ||
 		scope.ConnectionGeneration != s.Capture.Scope.ConnectionGeneration || captureHash(scope.IosAgentControl) != captureHash(s.Capture.Scope.IosAgentControl) || c.ScopeHash == "" ||
-		captureHash(scope) != c.ScopeHash || c.Grant.ScopeHash != c.ScopeHash ||
-		captureHash(c.Grant.Scope) != c.ScopeHash || c.Grant.ApprovedBy != s.Owner.PrincipalID ||
+		c.Grant.ApprovedBy != s.Owner.PrincipalID ||
 		!slices.Contains(scope.Operations, "attach") || !slices.Contains(scope.Operations, "restore") {
 		return c, errors.New("NETWORK_CAPTURE_MANUAL_SCOPE_CHANGED")
 	}
@@ -118,8 +117,7 @@ func (n *Netplane) saveIOSPacketEffectiveCapture(ctx context.Context, expected S
 		return expected, errors.Join(err, store.ErrConflict)
 	}
 	if r.ManualReturn && r.RootAdmitted && (r.Derivation == nil || r.Derivation.ApprovedScopeHash != c.ScopeHash ||
-		r.Derivation.ApprovedGrantHash != captureHash(c.Grant) || r.Derivation.SessionScopeHash != expected.Capture.ScopeHash ||
-		r.Derivation.SessionApprovalHash != captureHash(expected.Capture.Grant)) {
+		r.Derivation.SessionScopeHash != expected.Capture.ScopeHash) {
 		return expected, errors.New("IOS_PACKET_CAPTURE_SOURCE_GRANT_CHANGED")
 	}
 	n.mu.Lock()

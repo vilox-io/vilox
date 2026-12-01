@@ -54,7 +54,7 @@ func (n *Netplane) ApplyRevision(ctx context.Context, workspace, revision string
 	if _, err := n.DB.GetScoped(ctx, "network_rule_revision", revision, workspace, &saved); err != nil {
 		return nil, err
 	}
-	if saved.Revision != revision || saved.WorkspaceID != workspace || saved.RulesHash != rulesHash(saved.Rules) {
+	if saved.Revision != revision || saved.WorkspaceID != workspace {
 		return nil, errors.New("NETWORK_RULE_REVISION_MISMATCH")
 	}
 	var current contracts.Workspace

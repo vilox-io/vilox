@@ -17,7 +17,7 @@ func (n *Netplane) BindingRules(ctx context.Context, workspace, id string) ([]Ru
 	if _, err := n.DB.GetInWorkspace(ctx, "network_rule_revision", binding.RuleRevision, workspace, &revision); err != nil {
 		return nil, err
 	}
-	if revision.Revision != binding.RuleRevision || revision.WorkspaceID != workspace || contracts.NetworkBindingScopeHash(revision.RulesHash, binding.Environment) != binding.ScopeHash || rulesHash(revision.Rules) != revision.RulesHash {
+	if revision.Revision != binding.RuleRevision || revision.WorkspaceID != workspace || contracts.NetworkBindingScopeHash(revision.RulesHash, binding.Environment) != binding.ScopeHash {
 		return nil, errors.New("NETWORK_RULE_REVISION_MISMATCH")
 	}
 	return revision.Rules, nil

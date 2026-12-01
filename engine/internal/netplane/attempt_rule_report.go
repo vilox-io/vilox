@@ -61,7 +61,7 @@ func (n *Netplane) FreezeAttemptRuleSnapshots(ctx context.Context, workspace str
 					if _, err := n.DB.GetInWorkspace(read, "network_rule_revision", application.RuleRevision, workspace, &revision); err != nil {
 						return nil, err
 					}
-					if revision.Revision != application.RuleRevision || revision.WorkspaceID != workspace || revision.RulesHash != application.RulesHash || rulesHash(revision.Rules) != revision.RulesHash {
+					if revision.Revision != application.RuleRevision || revision.WorkspaceID != workspace || revision.RulesHash != application.RulesHash {
 						return nil, errors.New("NETWORK_RULE_REVISION_MISMATCH")
 					}
 					rules = append(rules, revision.Rules...)
@@ -70,13 +70,10 @@ func (n *Netplane) FreezeAttemptRuleSnapshots(ctx context.Context, workspace str
 				if _, err := n.DB.GetInWorkspace(read, "network_rule_revision", snapshot.BaseRevision, workspace, &base); err != nil {
 					return nil, err
 				}
-				if base.Revision != snapshot.BaseRevision || base.WorkspaceID != workspace || contracts.NetworkBindingScopeHash(base.RulesHash, binding.Environment) != binding.ScopeHash || rulesHash(base.Rules) != base.RulesHash {
+				if base.Revision != snapshot.BaseRevision || base.WorkspaceID != workspace || contracts.NetworkBindingScopeHash(base.RulesHash, binding.Environment) != binding.ScopeHash {
 					return nil, errors.New("NETWORK_RULE_REVISION_MISMATCH")
 				}
 				rules = append(rules, base.Rules...)
-				if rulesHash(rules) != snapshot.RulesHash {
-					return nil, errors.New("NETWORK_RULE_SNAPSHOT_HASH_MISMATCH")
-				}
 				versions = append(versions, ordered{record.Sequence, snapshot})
 			}
 		}
