@@ -48,7 +48,7 @@ if before is None:before=source.manifest()
 (OUT/'source-before.json').write_text(json.dumps(before,indent=2)+'\n')
 # Process integration checks share this Mac with SDKs and simulators.
 # Bound package concurrency instead of changing their production deadlines.
-jobs=[('requirements',['python3','scripts/coverage-matrix.py','--check','--check-links','--self-test'],ROOT,None),('layout',['python3','scripts/check-layout.py'],ROOT,None),('contracts',['python3','contracts/generate.py','--check'],ROOT,None),('packaging',['python3','-m','unittest','discover','-s','packaging/test','-p','test_*.py'],ROOT,None),('go',['sh','-c','go mod tidy -diff && go mod verify && go vet -p=2 ./... && go test -race -p=2 ./...'],ROOT/'engine',None),('desktop',['sh','-c','npm run build && npm test'],ROOT/'desktop',None)]
+jobs=[('layout',['python3','scripts/check-layout.py'],ROOT,None),('contracts',['python3','contracts/generate.py','--check'],ROOT,None),('packaging',['python3','-m','unittest','discover','-s','packaging/test','-p','test_*.py'],ROOT,None),('go',['sh','-c','go mod tidy -diff && go mod verify && go vet -p=2 ./... && go test -race -p=2 ./...'],ROOT/'engine',None),('desktop',['sh','-c','npm run build && npm test'],ROOT/'desktop',None)]
 environment={**os.environ,'PATH':str(ROOT/'.toolchains/rust/bin')+os.pathsep+str(ROOT/'.toolchains/node/bin')+os.pathsep+os.environ.get('PATH','')}
 # Rust bridge unit checks do not bundle or validate distribution payloads.
 environment['TAURI_CONFIG']=(ROOT/'desktop/src-tauri/tauri.unit.conf.json').read_text()

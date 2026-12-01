@@ -38,7 +38,7 @@ This is **SDK end-to-end timing**. There is currently no public benchmark inlet
 for exact Engine ingress-to-egress timing, so `engineIngressLatencyMeasured=false`.
 The public `tree` projection is a full structured observation;
 `compactTreeEndpointMeasured=false` explicitly records the missing compact-tree
-measurement. Neither value is relabeled to claim PRODUCT-PLAN §5.9 completion.
+measurement. Neither value is relabeled to claim completion.
 Native Act `resolve/wait/act/verify` timings are exported separately from sealed
 native input records, with their exact input/session/sequence and setup actions.
 
