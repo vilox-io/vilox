@@ -136,6 +136,26 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 	if r.Action == "uninstall" && strings.TrimSpace(string(raw)) != "Success" || r.Action == "terminate" && strings.TrimSpace(string(raw)) != "" || (r.Action == "launch" || r.Action == "open-url") && !strings.Contains(string(raw), "Status: ok") {
 		return "", errors.New("ANDROID_APP_TOOL_RECEIPT_UNCONFIRMED")
 	}
+	// After am start returns "Status: ok", verify the app actually reached foreground.
+	// This is a launch-time confirmation, not a runtime behavior change.
+	if r.Action == "launch" {
+		foregroundConfirmed := false
+		for attempt := 0; attempt < 10; attempt++ {
+			time.Sleep(500 * time.Millisecond)
+			dump, dumpErr := t.shell(ctx, []string{"dumpsys", "activity", "activities"})
+			if dumpErr != nil {
+				continue
+			}
+			// mResumedActivity or topResumedActivity contains the foreground component
+			if strings.Contains(string(dump), r.AppID+"/") {
+				foregroundConfirmed = true
+				break
+			}
+		}
+		if !foregroundConfirmed {
+			return "", errors.New("ANDROID_APP_LAUNCH_NOT_FOREGROUND")
+		}
+	}
 	if err := t.verify(ctx); err != nil {
 		return "", err
 	}
