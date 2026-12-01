@@ -26,8 +26,8 @@ type emulatorRuntime struct {
 	Architecture string `json:"hw.cpu.arch"`
 	InstancePath string `json:"instancePath"`
 	ImageRoot    string `json:"imageRoot"`
-	hostPID      int
-	hostStart    string
+	HostPID      int
+	HostStart    string
 }
 
 var emulatorUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -71,6 +71,34 @@ func parseEmulatorInventory(raw []byte) (map[string]emulatorRuntime, []providers
 	return result, failures, nil
 }
 
+// SimulatorInventory is the exported inventory proof shared with the capture
+// layer. It is exactly the discovery pipeline: official instance metadata,
+// the exact live executable and its owned HDC listener. Keys are HDC targets.
+func (p *Provider) SimulatorInventory(ctx context.Context) (map[string]emulatorRuntime, []providers.DiscoveryFailure, error) {
+	return p.simulatorInventory(ctx)
+}
+
+// HarmonySimulatorInventory projects the same proven discovery inventory into
+// the capture layer's exact VM-process scope. Any discovery failure is a
+// closed failure here: an unproven instance must never capture.
+func (p *Provider) HarmonySimulatorInventory(ctx context.Context) (map[string]providers.HarmonySimulatorInstance, error) {
+	instances, failures, err := p.simulatorInventory(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(failures) != 0 {
+		return nil, errors.New("HARMONY_SIMULATOR_INVENTORY_UNCONFIRMED")
+	}
+	out := make(map[string]providers.HarmonySimulatorInstance, len(instances))
+	for target, instance := range instances {
+		if instance.HostPID == 0 {
+			return nil, errors.New("HARMONY_SIMULATOR_PROCESS_UNCONFIRMED")
+		}
+		out[target] = providers.HarmonySimulatorInstance{UUID: instance.UUID, HostPID: instance.HostPID}
+	}
+	return out, nil
+}
+
 func (p *Provider) simulatorInventory(ctx context.Context) (map[string]emulatorRuntime, []providers.DiscoveryFailure, error) {
 	raw, err := providers.Run(ctx, providers.Command{Tool: p.emulatorTool, Args: []string{"-list", "-details"}, Timeout: 3 * time.Second})
 	if err != nil {
@@ -111,7 +139,7 @@ func (p *Provider) simulatorInventory(ctx context.Context) (map[string]emulatorR
 	}
 	for target, observed := range live {
 		if instance, ok := result[target]; ok && instance.UUID == observed.UUID {
-			instance.hostPID, instance.hostStart = observed.hostPID, observed.hostStart
+			instance.HostPID, instance.HostStart = observed.HostPID, observed.HostStart
 			result[target] = instance
 		}
 	}
@@ -287,7 +315,7 @@ func (p *Provider) liveEmulators(ctx context.Context, listed []emulatorRuntime) 
 				return nil, errors.New("HARMONY_SIMULATOR_PORT_AMBIGUOUS")
 			}
 			instance.Port = port
-			instance.hostPID, instance.hostStart = pid, before
+			instance.HostPID, instance.HostStart = pid, before
 			result[target] = instance
 		}
 	}

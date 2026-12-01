@@ -789,7 +789,10 @@ final class Controller: NSObject, OSSystemExtensionRequestDelegate {
 private func prepareExecutableScope(_ configuration: CaptureConfiguration) throws -> CaptureConfiguration {
     let fm = FileManager.default
     var executables: [CaptureExecutable] = []
-    for target in configuration.targets {
+    for target in configuration.targets where target.kind == "vm" {
+        executables.append(try prepareVMExecutable(target))
+    }
+    for target in configuration.targets where target.kind == "apps" {
         let simulatorID = target.simulatorID!
         let appIDs = target.appIDs!
         let applications = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Developer/CoreSimulator/Devices")
@@ -840,6 +843,80 @@ private func prepareExecutableScope(_ configuration: CaptureConfiguration) throw
     let prepared = configuration.prepared(with: executables)
     try prepared.validatePreparedScope()
     return prepared
+}
+
+// A VM capture target names one booted emulator instance. The frozen source is
+// that instance's single signed host process, identified by the official
+// instance inventory, its exact live command line and its owned HDC listener.
+// This deliberately matches the Harmony provider's discovery proof instead of
+// inventing a second process identity in the capture layer.
+private func prepareVMExecutable(_ target: CaptureTarget) throws -> CaptureExecutable {
+    guard let simulatorID = target.simulatorID,
+          let uuid = UUID(uuidString: simulatorID)?.uuidString.lowercased() else {
+        throw NSError(domain: "VM_TARGET_INSTANCE_IDENTITY_INVALID", code: 1)
+    }
+    let listURL = URL(fileURLWithPath: "/Applications/DevEco-Studio.app/Contents/tools/emulator/Emulator")
+    let listOutput = try captureCommand(listURL.path, ["-list", "-details"])
+    guard let instances = try JSONSerialization.jsonObject(with: listOutput) as? [[String: Any]] else {
+        throw NSError(domain: "HARMONY_SIMULATOR_INVENTORY_UNCONFIRMED", code: 1)
+    }
+    let exact = instances.filter {
+        ($0["uuid"] as? String)?.lowercased() == uuid && $0["isRunning"] as? String == "true"
+    }
+    guard exact.count == 1, let instance = exact.first,
+          let name = instance["name"] as? String, !name.isEmpty,
+          let instancePath = instance["instancePath"] as? String,
+          instancePath.hasPrefix("/"), URL(fileURLWithPath: instancePath).lastPathComponent == name else {
+        throw NSError(domain: "HARMONY_SIMULATOR_INSTANCE_UNCONFIRMED", code: 1)
+    }
+    let expectedPrefix = listURL.path + " -start " + name + " "
+    let expectedInstanceRoot = instancePath.hasSuffix("/" + name) ? String(instancePath.dropLast(name.count + 1)) : instancePath
+    // Match the engine inventory's own fact source: /bin/ps rows for this
+    // user, exact startup prefix and the instance root argument. ps args are
+    // space-joined, so the instance root is accepted only with a following
+    // space or end of line, never as a prefix of another path.
+    let psData = try captureCommand("/bin/ps", ["-axww", "-o", "uid=,pid=,args="])
+    guard let psText = String(data: psData, encoding: .utf8) else {
+        throw NSError(domain: "HARMONY_SIMULATOR_PROCESS_INVENTORY_INVALID", code: 1)
+    }
+    var matches = 0
+    for line in psText.split(separator: "\n") {
+        let fields = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+        guard fields.count == 3, let uid = Int(fields[0]), uid == Int(getuid()), Int(fields[1]) != nil else { continue }
+        let command = String(fields[2])
+        guard command.hasPrefix(expectedPrefix) else { continue }
+        for root in [instancePath, expectedInstanceRoot] {
+            let needle = "-instancePath " + root
+            if command.contains(needle + " ") || command.hasSuffix(needle) { matches += 1; break }
+        }
+    }
+    // The exact live process must be unique: two running hosts for one
+    // instance would make NAT ownership ambiguous and must fail closed.
+    guard matches == 1 else {
+        throw NSError(domain: "HARMONY_SIMULATOR_PROCESS_UNCONFIRMED", code: 1)
+    }
+    let identity = try validatedStaticCode(listURL)
+    guard identity.executable.path == listURL.path else {
+        throw NSError(domain: "HARMONY_SIMULATOR_EXECUTABLE_PATH_CHANGED", code: 1)
+    }
+    return CaptureExecutable(kind: "vm", simulatorID: simulatorID, appID: nil,
+        path: identity.executable.path, signingID: identity.identifier, designatedRequirement: identity.requirement, codeHashes: identity.hashes)
+}
+
+private func captureCommand(_ path: String, _ arguments: [String]) throws -> Data {
+    let process = Process()
+    let pipe = Pipe()
+    process.executableURL = URL(fileURLWithPath: path)
+    process.arguments = arguments
+    process.standardOutput = pipe
+    process.standardError = FileHandle.nullDevice
+    try process.run()
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0, process.terminationReason == .exit, !data.isEmpty else {
+        throw NSError(domain: "HARMONY_SIMULATOR_INVENTORY_UNAVAILABLE", code: Int(process.terminationStatus))
+    }
+    return data
 }
 
 private func validatedStaticCode(_ url: URL) throws -> (identifier: String, executable: URL, hashes: [Data], requirement: String) {

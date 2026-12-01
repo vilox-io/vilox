@@ -153,38 +153,52 @@ func (s *Server) defaultNetworkTestCaptureScope(ctx context.Context, workspace, 
 	if definition.DefinitionHash != definitionHash || definition.WorkspaceID != workspace {
 		return contracts.NetworkCaptureScope{}, errors.New("NETWORK_CAPTURE_DEFINITION_SCOPE_CHANGED")
 	}
-	switch {
-	case device.Platform == "harmony" && device.Kind == "simulator":
+	// A definition that prepares a Lab reverse route for this device keeps that
+	// exact owned route as its capture source: the fixture is the only endpoint
+	// the case may reach, and the route is already bound to this boot. Business
+	// definitions have no such receipt; their traffic belongs to the platform's
+	// app-scoped source below.
+	fixtureScope := func() (contracts.NetworkCaptureScope, bool, error) {
 		preparation, _ := definition.Config["labPreparation"].(map[string]any)
 		devices, _ := preparation["devices"].(map[string]any)
 		receipt, _ := devices[device.DeviceID].(map[string]any)
 		routeID, _ := receipt["routeId"].(string)
 		proofRef, _ := receipt["proofRef"].(string)
 		origin, _ := receipt["deviceOrigin"].(string)
-		if routeID == "" || proofRef == "" || origin == "" || s.Net.HostRoutes == nil {
-			return contracts.NetworkCaptureScope{}, errors.New("NETWORK_FIXTURE_ROUTE_REQUIRED")
+		if routeID == "" || proofRef == "" || origin == "" {
+			return contracts.NetworkCaptureScope{}, false, nil
+		}
+		if s.Net.HostRoutes == nil {
+			return contracts.NetworkCaptureScope{}, false, errors.New("NETWORK_FIXTURE_ROUTE_REQUIRED")
 		}
 		route, err := s.Net.HostRoutes.Get(ctx, workspace, routeID)
 		if err != nil || route.Kind != "reverse" || route.RouteID != routeID || route.ProofRef != proofRef ||
 			route.DeviceOrigin != origin || route.State != "ready" || route.DeviceID != device.DeviceID ||
 			route.PlatformIdentityRef != device.PlatformIdentityRef || route.BootIdentity != device.BootIdentity ||
 			route.ConnectionGeneration != device.ConnectionGeneration {
-			return contracts.NetworkCaptureScope{}, errors.New("NETWORK_FIXTURE_ROUTE_NOT_READY")
+			return contracts.NetworkCaptureScope{}, false, errors.New("NETWORK_FIXTURE_ROUTE_NOT_READY")
 		}
-		return contracts.NetworkCaptureScope{Kind: "host-route", HostRouteID: routeID}, nil
+		return contracts.NetworkCaptureScope{Kind: "host-route", HostRouteID: routeID}, true, nil
+	}
+	switch {
+	case device.Platform == "harmony" && device.Kind == "simulator":
+		if scope, ok, err := fixtureScope(); err != nil {
+			return contracts.NetworkCaptureScope{}, err
+		} else if ok {
+			return scope, nil
+		}
 	case device.Platform == "ios" && device.Kind == "physical":
 		return contracts.NetworkCaptureScope{Kind: "connection"}, nil
-	default:
-		var ws contracts.Workspace
-		if _, err := s.Store.GetInWorkspace(ctx, "workspace", workspace, workspace, &ws); err != nil {
-			return contracts.NetworkCaptureScope{}, err
-		}
-		appID := ws.Apps[device.Platform]
-		if appID == "" {
-			return contracts.NetworkCaptureScope{}, errors.New("NETWORK_CAPTURE_APP_SCOPE_REQUIRED")
-		}
-		return contracts.NetworkCaptureScope{Kind: "apps", AppIDs: []string{appID}}, nil
 	}
+	var ws contracts.Workspace
+	if _, err := s.Store.GetInWorkspace(ctx, "workspace", workspace, workspace, &ws); err != nil {
+		return contracts.NetworkCaptureScope{}, err
+	}
+	appID := ws.Apps[device.Platform]
+	if appID == "" {
+		return contracts.NetworkCaptureScope{}, errors.New("NETWORK_CAPTURE_APP_SCOPE_REQUIRED")
+	}
+	return contracts.NetworkCaptureScope{Kind: "apps", AppIDs: []string{appID}}, nil
 }
 
 // networkTestSessionScopeMatches compares the persisted scope with the request
