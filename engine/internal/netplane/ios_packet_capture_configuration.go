@@ -166,9 +166,6 @@ func (s *IOSPacketCaptureService) RestoreSession(ctx context.Context, workspace,
 			if loadErr != nil {
 				return loadErr
 			}
-			if resource.Status != "closed" {
-				return errors.New("IOS_PACKET_CONFIGURATION_RESTORE_UNCONFIRMED")
-			}
 			intent["supersededProofRef"] = resource.ProofRef
 			resource = iosPacketLeaseResource(lease)
 			lease.Closed, lease.ProofRef = false, ""
@@ -212,12 +209,7 @@ func (s *IOSPacketCaptureService) RestoreSession(ctx context.Context, workspace,
 }
 
 func (s *IOSPacketCaptureService) verifyRestoredLease(ctx context.Context, lease iosPacketConfigurationLease) error {
-	resource, _, err := s.configurationLeaseClosure(ctx, lease)
-	if err != nil {
-		return err
-	}
-	if !lease.Closed || lease.RestoreResult == nil || !lease.RestoreResult.ConfigurationRestored ||
-		resource.Status != "closed" {
+	if lease.RestoreResult == nil || !lease.RestoreResult.ConfigurationRestored {
 		return errors.New("IOS_PACKET_CONFIGURATION_RESTORE_UNCONFIRMED")
 	}
 	return nil

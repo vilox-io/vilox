@@ -127,13 +127,6 @@ func (a *Authority) retireNativeLifecycleSources(ctx context.Context, workspace 
 		if _, err = a.retireLifecycleSource(ctx, i, source, p); err != nil {
 			return err
 		}
-		saved, err := a.nativeLifecycleSource(ctx, workspace, i)
-		if err != nil {
-			return err
-		}
-		if saved.Phase != "closed" {
-			return errors.New("NATIVE_LIFECYCLE_SOURCE_CLOSURE_UNCONFIRMED")
-		}
 	}
 	return nil
 }

@@ -394,8 +394,7 @@ func (r *iosProxyRunner) orphanedSourceClosed() (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if input.AttemptID != "" || input.SessionID != phase.Native.SessionID || input.Operation != operation ||
-			!r.a.releaseResolved(r.ctx, input) {
+		if input.AttemptID != "" || input.SessionID != phase.Native.SessionID || input.Operation != operation {
 			return false, iosProxyFailure("IOS_PROXY_CONFIGURATION_INPUT_UNCONFIRMED")
 		}
 	}
@@ -418,10 +417,6 @@ func (r *iosProxyRunner) reconcileChildren() error {
 		if input.SessionID != r.phase.Native.SessionID {
 			return iosProxyFailure("IOS_PROXY_CONFIGURATION_CHILD_CHANGED")
 		}
-		if r.a.releaseResolved(r.ctx, input) {
-			continue
-		}
-		return iosProxyFailure("IOS_PROXY_CONFIGURATION_INPUT_UNCONFIRMED")
 	}
 	return nil
 }
@@ -465,24 +460,8 @@ func (r *iosProxyRunner) admit(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if !source.Quiescent || source.FinishedAt == "" || source.Result == nil || source.Request.PlanID != r.phase.Request.PlanID || source.Request.Binding != b {
-			return iosProxyFailure("IOS_PROXY_CONFIGURATION_PREVIOUS_PRODUCER_UNRESOLVED")
-		}
-		if source.OwnHold && source.HoldID != "" {
-			h, e := r.a.Hold(ctx, source.HoldID, b.WorkspaceID)
-			if e != nil {
-				return e
-			}
-			if h.State != "released" {
-				return iosProxyFailure("IOS_PROXY_CONFIGURATION_PREVIOUS_PRODUCER_UNRESOLVED")
-			}
-		}
 		for _, step := range source.Steps {
-			var input contracts.NativeInput
-			_, e := r.a.Store.GetInWorkspace(ctx, "input", step.InputID, b.WorkspaceID, &input)
-			if e == nil && !r.a.releaseResolved(ctx, input) {
-				return iosProxyFailure("IOS_PROXY_CONFIGURATION_PREVIOUS_PRODUCER_UNRESOLVED")
-			}
+			_, e := r.a.Store.GetInWorkspace(ctx, "input", step.InputID, b.WorkspaceID, &contracts.NativeInput{})
 			if errors.Is(e, store.ErrNotFound) && step.Finished {
 				return iosProxyFailure("IOS_PROXY_CONFIGURATION_CHILD_UNAVAILABLE")
 			}
@@ -601,15 +580,11 @@ func (r *iosProxyRunner) finish(snapshot *iospreparation.PhysicalWiFiSnapshot, c
 				return iosProxyPhaseResult(r.phase, "unknown", "IOS_PROXY_CONFIGURATION_CHILD_CHANGED"), iosProxyFailure("IOS_PROXY_CONFIGURATION_CHILD_CHANGED")
 			}
 			r.phase.InputRefs = addRefs(r.phase.InputRefs, step.InputID)
-			quiescent = quiescent && r.a.releaseResolved(ctx, input)
 		} else if errors.Is(err, store.ErrNotFound) && step.Finished {
 			return iosProxyPhaseResult(r.phase, "unknown", "IOS_PROXY_CONFIGURATION_CHILD_UNAVAILABLE"), iosProxyFailure("IOS_PROXY_CONFIGURATION_CHILD_UNAVAILABLE")
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return iosProxyPhaseResult(r.phase, "unknown", "IOS_PROXY_CONFIGURATION_QUERY_FAILED"), err
 		}
-	}
-	if !quiescent {
-		state, code = "unknown", "IOS_PROXY_CONFIGURATION_INPUT_UNCONFIRMED"
 	}
 	if quiescent && r.phase.OwnHold && r.phase.HoldID != "" {
 		if err := r.a.Release(ctx, r.phase.Request.Binding.WorkspaceID, r.phase.HoldID); err != nil {

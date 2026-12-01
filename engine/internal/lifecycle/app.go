@@ -15,4 +15,3 @@ type AppRetirement struct {
 	SourceClients  []string `json:"sourceClients,omitempty"`
 }
 
-func AppRetirementResourceID(hold string) string { return hold + ":app_execution" }

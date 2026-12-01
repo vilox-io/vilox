@@ -18,31 +18,6 @@ CREATE INDEX IF NOT EXISTS docs_recovery_binding ON docs(workspace,json_extract(
 	return err
 }
 
-type NetworkRecoveryFlow struct {
-	Workspace string
-	Body      json.RawMessage
-}
-
-const networkFlowsForRecoverySQL = `SELECT workspace,body FROM docs INDEXED BY docs_recovery_open_flow
- WHERE ` + recoveryOpenFlowPredicate + ` ORDER BY created,id`
-
-func (s *Store) NetworkFlowsForRecovery(ctx context.Context) ([]NetworkRecoveryFlow, error) {
-	rows, err := s.reader(ctx).QueryContext(ctx, networkFlowsForRecoverySQL)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	result := []NetworkRecoveryFlow{}
-	for rows.Next() {
-		var row NetworkRecoveryFlow
-		if err := rows.Scan(&row.Workspace, &row.Body); err != nil {
-			return nil, err
-		}
-		result = append(result, row)
-	}
-	return result, rows.Err()
-}
-
 const sessionBindingsForRecoverySQL = `SELECT body FROM docs INDEXED BY docs_recovery_binding
  WHERE ` + recoveryBindingPredicate + ` AND workspace=? AND json_extract(body,'$.sessionId')=? ORDER BY created,id`
 

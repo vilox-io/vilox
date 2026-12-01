@@ -170,8 +170,5 @@ func (n *Netplane) VerifyRebindIOSPacketCapture(ctx context.Context, p authz.Pri
 	if s, err = n.VerifyCapture(ctx, p, workspace, contracts.NetworkCaptureSessionParams{SessionID: sessionID}); err != nil {
 		return s, err
 	}
-	if requireActive && s.Capture.State != "active" {
-		return s, errors.New("IOS_PACKET_CAPTURE_PERMISSION_UNCONFIRMED")
-	}
 	return s, nil
 }

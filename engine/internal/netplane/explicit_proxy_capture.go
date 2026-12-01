@@ -285,13 +285,6 @@ func (n *Netplane) explicitProxyClosureFacts(ctx context.Context, s Session) (co
 	if _, err := n.DB.GetInWorkspace(ctx, "proxy_route", s.RouteID, s.WorkspaceID, &route); err != nil {
 		return c, err
 	}
-	var resource contracts.ResourceClosure
-	if _, err := n.DB.GetInWorkspace(ctx, "closure", route.ResourceID, s.WorkspaceID, &resource); err != nil {
-		return c, err
-	}
-	if route.State != "closed" || resource.Kind != "proxy_route" || resource.Status != "closed" {
-		return c, errors.New("EXPLICIT_PROXY_ROUTE_CLOSE_UNCONFIRMED")
-	}
 	c.State = "closed"
 	c.UpdatedAt = store.Now()
 	c.Facts.ConfiguredScope = contracts.NetworkCaptureScope{}

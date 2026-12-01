@@ -91,20 +91,6 @@ func (a *Authority) ResumeCaptureSourceController(ctx context.Context, workspace
 		err = errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
 	}
 	if err == nil {
-		var closed bool
-		_, closed, err = a.closedExecutorSource(ctx, current)
-		if err == nil && !closed {
-			err = errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED")
-		}
-		if err == nil {
-			var session contracts.ResourceClosure
-			_, err = a.Store.GetInWorkspace(ctx, "closure", sessionResourceID(current.DeviceID, current.SessionID), workspace, &session)
-			if err == nil && !nativeSessionClosed(session, current.DeviceID, current.SessionID) {
-				err = errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED")
-			}
-		}
-	}
-	if err == nil {
 		var claimed contracts.PreparationRecord
 		_, err = a.Store.Get(ctx, "preparation", plan.PreparationID, &claimed)
 		if errors.Is(err, store.ErrNotFound) {
@@ -192,7 +178,7 @@ func (a *Authority) FencePreparationCaptureSource(ctx context.Context, workspace
 			if err != nil {
 				return d, err
 			}
-			if execution.Kind != "device_execution" || execution.Status != "closed" {
+			if execution.Kind != "device_execution" {
 				return d, errors.New("RUN_EXECUTION_NOT_CLOSED")
 			}
 			guards = append(guards, store.Doc{Kind: "closure", ID: execution.ResourceID, Workspace: workspace, Expected: &er, ReadOnly: true})

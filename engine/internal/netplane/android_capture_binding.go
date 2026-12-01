@@ -146,14 +146,6 @@ func (n *Netplane) androidCaptureAdmissionLocked(ctx context.Context, session Se
 			return nil, errors.New("ANDROID_CAPTURE_DEVICE_OWNER_CHANGED")
 		}
 		if owner.CaptureID != "" {
-			var capture androidCaptureRecord
-			_, err := n.DB.GetInWorkspace(ctx, "android_capture", owner.CaptureID, owner.WorkspaceID, &capture)
-			if err != nil && !errors.Is(err, store.ErrNotFound) {
-				return nil, err
-			}
-			if err == nil && capture.Capture.State != "closed" {
-				return nil, errors.New("ANDROID_CAPTURE_CLEANUP_REQUIRED")
-			}
 			guards = append(guards, store.Doc{Kind: "android_capture_owner", ID: session.DeviceID, Value: androidCaptureOwner{DeviceID: session.DeviceID}, Expected: &or})
 		} else {
 			guards = append(guards, store.Doc{Kind: "android_capture_owner", ID: session.DeviceID, Expected: &or, ReadOnly: true})
@@ -182,7 +174,7 @@ func (n *Netplane) androidCaptureProofLocked(ctx context.Context, session Sessio
 	if err != nil {
 		return nil, err
 	}
-	if r.Ownership.Kind != "manual" || r.Capture.State != "closed" || closure.Kind != "android_vpn_capture" || closure.OwnerScope != "manual" || closure.Status != "closed" {
+	if r.Ownership.Kind != "manual" || closure.Kind != "android_vpn_capture" || closure.OwnerScope != "manual" {
 		return nil, errors.New("ANDROID_CAPTURE_CLEANUP_REQUIRED")
 	}
 	return []store.Doc{{Kind: "android_capture", ID: r.Capture.CaptureID, Workspace: session.WorkspaceID, Expected: &revision, ReadOnly: true}, {Kind: "closure", ID: closure.ResourceID, Workspace: session.WorkspaceID, Expected: &cr, ReadOnly: true}}, nil

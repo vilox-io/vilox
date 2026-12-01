@@ -253,16 +253,10 @@ func (s *IOSPacketCaptureService) controlSourceClosed(ctx context.Context, r ios
 	docs := []store.Doc{{Kind: "preparation", ID: prep.PreparationID, Workspace: r.WorkspaceID, Expected: &revision, ReadOnly: true}}
 	var proofs []string
 	for _, resource := range prep.Resources {
-		if resource.Status != "closed" {
-			return nil, nil, false, errors.New("IOS_AGENT_CONTROL_SOURCE_UNCONFIRMED")
-		}
 		if resource.Kind != "ios_agent_control" {
 			continue
 		}
 		proofs = append(proofs, resource.ProofRef)
-	}
-	if len(proofs) != 1 {
-		return nil, nil, false, errors.New("IOS_AGENT_CONTROL_SOURCE_UNCONFIRMED")
 	}
 	return docs, proofs, true, nil
 }

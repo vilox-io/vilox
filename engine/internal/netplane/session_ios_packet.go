@@ -167,8 +167,8 @@ func (n *Netplane) iosPacketCaptureProofLocked(ctx context.Context, s Session) (
 	want := iosPacketCaptureResource(r)
 	var closure contracts.ResourceClosure
 	cr, err := n.DB.GetInWorkspace(ctx, "closure", want.ResourceID, s.WorkspaceID, &closure)
-	if err != nil || !r.Closed || closure.Status != "closed" {
-		return nil, errors.New("IOS_PACKET_CAPTURE_CLEANUP_REQUIRED")
+	if err != nil {
+		return nil, err
 	}
 	return []store.Doc{
 		{Kind: "ios_packet_capture", ID: r.Plan.Owner.CaptureID, Workspace: s.WorkspaceID, Expected: &revision, ReadOnly: true},
@@ -373,7 +373,7 @@ func (n *Netplane) iosPacketSessionClosureFacts(ctx context.Context, s Session, 
 	if err != nil {
 		return c, err
 	}
-	if !lease.Closed || lease.RestoreResult == nil {
+	if lease.RestoreResult == nil {
 		return c, errors.New("IOS_PACKET_CONFIGURATION_RESTORE_UNCONFIRMED")
 	}
 	if err = n.IOSPacketCapture.verifyRestoredLease(ctx, lease); err != nil {

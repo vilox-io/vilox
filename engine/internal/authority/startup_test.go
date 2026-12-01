@@ -212,7 +212,7 @@ func TestSettleAppFailureDoesNotClobberNewerOwner(t *testing.T) {
 	}
 }
 
-func TestResetOnStartKeepsCompletedHistoryAndQueuesInterruptedReportOnly(t *testing.T) {
+func TestResetOnStartKeepsCompletedHistoryAndSealsInterruptedRuntime(t *testing.T) {
 	ctx := context.Background()
 	db := testStore(t)
 	a := New(db, nil, nil)
@@ -281,12 +281,5 @@ func TestResetOnStartKeepsCompletedHistoryAndQueuesInterruptedReportOnly(t *test
 	}
 	if openAttempt.Lifecycle != "failed" || openAttempt.SealedAt == "" {
 		t.Fatalf("interrupted attempt was not sealed: %#v", openAttempt)
-	}
-	rows, err := db.InterruptedRunsForReport(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 1 || rows[0].ID != "run_interrupted" || rows[0].Workspace != workspace {
-		t.Fatalf("report candidates = %#v", rows)
 	}
 }

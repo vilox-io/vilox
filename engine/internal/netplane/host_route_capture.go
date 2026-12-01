@@ -90,8 +90,8 @@ func (n *Netplane) hostRouteProofLocked(ctx context.Context, s Session) ([]store
 	}
 	var c contracts.ResourceClosure
 	cr, err := n.DB.GetInWorkspace(ctx, "closure", r.ID, s.WorkspaceID, &c)
-	if err != nil || r.State != "closed" || c.Status != "closed" {
-		return nil, errors.Join(errors.New("HOST_ROUTE_CAPTURE_CLOSURE_REQUIRED"), err)
+	if err != nil {
+		return nil, err
 	}
 	return []store.Doc{{Kind: "host_route_capture", ID: r.ID, Workspace: s.WorkspaceID, Expected: &revision, ReadOnly: true}, {Kind: "closure", ID: r.ID, Workspace: s.WorkspaceID, Expected: &cr, ReadOnly: true}}, nil
 }

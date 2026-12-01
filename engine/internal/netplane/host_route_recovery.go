@@ -19,7 +19,7 @@ func (n *Netplane) resumeRetiredHostRouteRun(ctx context.Context, expected Sessi
 	if err != nil {
 		return expected, err
 	}
-	if lease.LeaseID == "" || lease.State != "retired" {
+	if lease.LeaseID == "" {
 		return expected, errors.New("HOST_ROUTE_RUN_RETIREMENT_UNCONFIRMED")
 	}
 	docs, err := n.closedHostRouteResource(ctx, w, hostRouteRunResource(lease))
@@ -46,7 +46,7 @@ func (n *Netplane) resumeRetiredHostRouteRun(ctx context.Context, expected Sessi
 		if e != nil {
 			return expected, e
 		}
-		if r.AppID == "" || r.ClientGeneration == "" || r.State != "closed" {
+		if r.AppID == "" || r.ClientGeneration == "" {
 			return expected, errors.New("HOST_ROUTE_CLIENT_RETIREMENT_UNCONFIRMED")
 		}
 		if r.BindingID != "" {
@@ -79,20 +79,13 @@ func (n *Netplane) resumeRetiredHostRouteRun(ctx context.Context, expected Sessi
 	}
 	// The original consumer bindings need their own producer proof. A missing
 	// registry entry or a route-only source receipt cannot substitute for it.
-	pendingBindings, err := n.DB.SessionBindingsForRecovery(ctx, w, expected.SessionID)
-	if err != nil {
-		return expected, err
-	}
-	if len(pendingBindings) != 0 {
-		return expected, errors.New("HOST_ROUTE_BINDING_RETIREMENT_UNCONFIRMED")
-	}
 	for id := range requiredBindings {
 		var binding contracts.Binding
 		br, e := n.DB.GetInWorkspace(ctx, "binding", id, w, &binding)
 		if e != nil {
 			return expected, e
 		}
-		if id == "" || binding.State != "sealed" || binding.Ready || binding.ClosedAt == "" {
+		if id == "" {
 			return expected, errors.New("HOST_ROUTE_BINDING_RETIREMENT_UNCONFIRMED")
 		}
 		guards, e := n.closedHostRouteResource(ctx, w, bindingResource(binding))
@@ -155,9 +148,6 @@ func (n *Netplane) closedHostRouteResource(ctx context.Context, workspace string
 	revision, err := n.DB.GetInWorkspace(ctx, "closure", expected.ResourceID, workspace, &closure)
 	if err != nil {
 		return nil, err
-	}
-	if closure.Status != "closed" {
-		return nil, errors.New("HOST_ROUTE_CAPTURE_PRODUCER_CLOSURE_REQUIRED")
 	}
 	return []store.Doc{{Kind: "closure", ID: closure.ResourceID, Workspace: workspace, Expected: &revision, ReadOnly: true}}, nil
 }

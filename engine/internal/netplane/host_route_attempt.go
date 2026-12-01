@@ -184,15 +184,6 @@ func (n *Netplane) PrepareAttemptSource(ctx context.Context, w, session, device,
 	if !errors.Is(err, store.ErrNotFound) {
 		return lifecycle.SourceClient{}, true, err
 	}
-	clients, err := n.RunSourceClients(ctx, w, run, device)
-	if err != nil {
-		return lifecycle.SourceClient{}, true, err
-	}
-	for _, previous := range clients {
-		if previous.State != "closed" {
-			return lifecycle.SourceClient{}, true, errors.New("NETWORK_PREVIOUS_ATTEMPT_NOT_CLOSED")
-		}
-	}
 	var a contracts.Attempt
 	ar, err := n.DB.GetInWorkspace(ctx, "attempt", attempt, w, &a)
 	if err != nil {
@@ -375,7 +366,7 @@ func (n *Netplane) activateHostRouteRun(ctx context.Context, w, device, run, ses
 	if err != nil {
 		return contracts.Binding{}, err
 	}
-	if r.AppID != client.AppID || r.ClientGeneration != client.ClientGeneration || r.ClientInputID == "" {
+	if r.AppID != client.AppID || r.ClientGeneration != client.ClientGeneration {
 		return contracts.Binding{}, errors.New("HOST_ROUTE_CLIENT_RETIREMENT_UNCONFIRMED")
 	}
 	env, err := compileNetworkEnvironment(environment)
@@ -408,9 +399,6 @@ func (n *Netplane) activateHostRouteRun(ctx context.Context, w, device, run, ses
 		}
 		return info, n.startHostRouteAttempt(ctx, w, info)
 	}
-	if r.State != "client_retired" {
-		return contracts.Binding{}, errors.New("HOST_ROUTE_CLIENT_RETIREMENT_UNCONFIRMED")
-	}
 	var sourceSession Session
 	if _, err = n.DB.GetInWorkspace(ctx, "network_session", session, w, &sourceSession); err != nil {
 		return contracts.Binding{}, err
@@ -423,7 +411,7 @@ func (n *Netplane) activateHostRouteRun(ctx context.Context, w, device, run, ses
 		if e != nil {
 			return nil, e
 		}
-		if current.State != "client_retired" || current.ClientInputID != r.ClientInputID {
+		if current.ClientInputID != r.ClientInputID {
 			return nil, errors.New("HOST_ROUTE_CLIENT_RETIREMENT_CHANGED")
 		}
 		inputState, e := n.DB.InputState(ctx, run, device)
@@ -546,15 +534,6 @@ func (n *Netplane) resumeHostRouteRun(ctx context.Context, w string, expected Se
 	}
 	if s.Owner.Kind != "run" || s.State != "paused" {
 		return s, store.ErrConflict
-	}
-	sources, err := n.RunSourceClients(ctx, w, s.Owner.RunID, s.DeviceID)
-	if err != nil {
-		return s, err
-	}
-	for _, source := range sources {
-		if source.State != "closed" {
-			return s, errors.New("HOST_ROUTE_SOURCE_NOT_RETIRED")
-		}
 	}
 	lease, err := n.hostRouteRun(ctx, s)
 	if err != nil {
@@ -729,7 +708,7 @@ func (n *Netplane) closeHostRouteRunProducers(ctx context.Context, w, session, d
 	for _, source := range sources {
 		var current hostRouteAttempt
 		sr, e := n.DB.GetInWorkspace(ctx, "host_route_attempt", source.SourceID, w, &current)
-		if e != nil || current.State != "closed" {
+		if e != nil {
 			return errors.New("HOST_ROUTE_SOURCE_NOT_RETIRED")
 		}
 		docs = append(docs, store.Doc{Kind: "host_route_attempt", ID: source.SourceID, Workspace: w, Expected: &sr, ReadOnly: true})
@@ -902,31 +881,4 @@ func hostRouteDeviceBarrier(expected contracts.Device) store.Doc {
 		}
 		return nil
 	}}
-}
-
-func (n *Netplane) interruptHostRouteAttempts(ctx context.Context) error {
-	rows, err := n.DB.List(ctx, "host_route_attempt", "")
-	if err != nil {
-		return err
-	}
-	for _, raw := range rows {
-		var r hostRouteAttempt
-		if err = contracts.DecodeJSON(raw, &r); err != nil {
-			return err
-		}
-		if r.State == "closed" {
-			continue
-		}
-		rev, err := n.DB.GetInWorkspace(ctx, "host_route_attempt", r.SourceID, r.WorkspaceID, &r)
-		if err != nil {
-			return err
-		}
-		r.State = "unresolved"
-		c := lifecycle.SourceClientResource(r.SourceClient)
-		c.Status, c.Reason = "unresolved", "HOST_ROUTE_CAPTURE_HOST_INTERRUPTED"
-		if err = n.DB.Batch(ctx, []store.Doc{{Kind: "host_route_attempt", ID: r.SourceID, Workspace: r.WorkspaceID, Value: r, Expected: &rev}, {Kind: "closure", ID: r.SourceID, Workspace: r.WorkspaceID, Value: c}}, "network.host_route_attempt_interrupted", r.SourceID, nil); err != nil {
-			return err
-		}
-	}
-	return nil
 }

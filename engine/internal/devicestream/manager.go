@@ -506,24 +506,6 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (Record, erro
 	return r, err
 }
 
-// Recovery never dispatches a new open or remove for an interrupted owner.
-func (m *Manager) Recover(ctx context.Context) error {
-	rows, err := m.List(ctx, "")
-	if err != nil {
-		return err
-	}
-	for _, r := range rows {
-		if r.State == "closed" || r.StudioInstance == m.studio {
-			continue
-		}
-		r.State, r.ErrorCode = "unresolved", "DEVICE_STREAM_HOST_INTERRUPTED"
-		if err := m.save(r, "unresolved", "original Engine owner interrupted; read-only reconciliation required"); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (m *Manager) CloseOwned(ctx context.Context) error {
 	m.mu.Lock()
 	m.closing = true

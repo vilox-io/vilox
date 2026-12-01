@@ -448,11 +448,6 @@ func (m *Manager) receipt(route *contracts.HostServiceRoute, status, reason stri
 	if revision != expected.route || closureRevision != expected.closure || previous.StudioInstance != route.StudioInstance || previous.State == "closed" && route.State != "closed" {
 		return errors.New("DEVICE_ROUTE_RECEIPT_OWNER_CHANGED")
 	}
-	if route.State == "closed" {
-		if err := m.relayRetired(ctx, previous); err != nil {
-			return err
-		}
-	}
 	docs := []store.Doc{}
 	if route.State == "ready" {
 		docs = admissionGuards(*route)
@@ -480,14 +475,7 @@ func (m *Manager) receipt(route *contracts.HostServiceRoute, status, reason stri
 
 func (m *Manager) Get(ctx context.Context, workspace, id string) (contracts.HostServiceRoute, error) {
 	r, _, _, _, err := m.load(ctx, workspace, id)
-	if err == nil && r.State == "closed" {
-		err = m.closed(ctx, r)
-	}
 	return r.HostServiceRoute, err
-}
-
-func (m *Manager) closed(ctx context.Context, route record) error {
-	return m.relayRetired(ctx, route)
 }
 
 func (m *Manager) List(ctx context.Context, workspace string) ([]contracts.HostServiceRoute, error) {
@@ -500,11 +488,6 @@ func (m *Manager) List(ctx context.Context, workspace string) ([]contracts.HostS
 		var r record
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return nil, err
-		}
-		if r.State == "closed" {
-			if _, err := m.Get(ctx, r.WorkspaceID, r.RouteID); err != nil {
-				return nil, err
-			}
 		}
 		routes = append(routes, r.HostServiceRoute)
 	}
@@ -539,7 +522,7 @@ func (m *Manager) closeRoute(ctx context.Context, workspace, id string) (contrac
 	version := receiptVersion{routeRevision, closureRevision}
 	route := r.HostServiceRoute
 	if route.State == "closed" {
-		return route, m.closed(ctx, r)
+		return route, nil
 	}
 	adapter := m.adapters[route.Platform]
 	if adapter == nil {
@@ -608,43 +591,6 @@ func (m *Manager) closeRoute(ctx context.Context, workspace, id string) (contrac
 	}
 	route.State, route.Operation, route.ProofRef, route.ErrorCode = "closed", "close", proof, ""
 	return route, m.receipt(&route, "closed", "", version)
-}
-
-// Recovery never reissues carrier mutations and preserves the original owner.
-// A leftover row belongs to a process that is gone, so a failed cleanup is
-// logged for the next owner and startup continues.
-func (m *Manager) Recover(ctx context.Context) error {
-	rows, err := m.db.List(ctx, "host_service_route", "")
-	if err != nil {
-		slog.Warn("list device routes left by previous run", "error", err)
-		return nil
-	}
-	for _, raw := range rows {
-		var r record
-		if err := json.Unmarshal(raw, &r); err != nil {
-			slog.Warn("decode device route left by previous run", "error", err)
-			continue
-		}
-		if r.State == "closed" {
-			if _, err := m.Get(ctx, r.WorkspaceID, r.RouteID); err != nil {
-				slog.Warn("read closed device route left by previous run", "routeId", r.RouteID, "error", err)
-			}
-			continue
-		}
-		if r.StudioInstance == m.studio {
-			continue
-		}
-		_, _, rr, cr, err := m.load(ctx, r.WorkspaceID, r.RouteID)
-		if err != nil {
-			slog.Warn("load device route left by previous run", "routeId", r.RouteID, "error", err)
-			continue
-		}
-		r.State, r.ErrorCode = "unresolved", "DEVICE_ROUTE_HOST_INTERRUPTED"
-		if err := m.receipt(&r.HostServiceRoute, "unresolved", "original Engine owner interrupted; read-only reconciliation required", receiptVersion{rr, cr}); err != nil {
-			slog.Warn("mark device route left by previous run", "routeId", r.RouteID, "error", err)
-		}
-	}
-	return nil
 }
 
 func (m *Manager) CloseOwned(ctx context.Context) error {

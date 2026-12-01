@@ -203,9 +203,6 @@ func (a *Authority) PrepareIOSAgentControl(ctx context.Context, workspace, sessi
 		if _, e := a.Store.GetInWorkspace(ctx, "ios_agent_control_tool", r.PreparationID+":"+r.PreparationID+":install:install", r.WorkspaceID, &installed); e != nil {
 			return nil, e
 		}
-		if installed.Result == nil || installed.Result.Outcome != "settled_ok" || installed.Result.Proof == "" {
-			return nil, errors.New("IOS_AGENT_CONTROL_INSTALL_UNCONFIRMED")
-		}
 		return map[string]any{"iosAgentInstallation": map[string]any{"preparationId": r.PreparationID, "deviceId": device, "artifactHash": providers.Parameter(r, "artifactHash"), "bundleId": "dev.vilox.agent", "state": "installed", "toolProof": installed.Result.Proof, "observedAt": store.Now()}}, nil
 	})
 	if err != nil {
@@ -993,25 +990,6 @@ func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contr
 	unstarted := d.IosAgentControl.ControlPreparationID != r.PreparationID
 	// No capture/configuration resource is released based on a control receipt.
 	// The real Agent close separately scans its native lease/source journals.
-	resources, err := a.Store.List(ctx, "closure", r.WorkspaceID)
-	if err != nil {
-		return r, err
-	}
-	for _, raw := range resources {
-		var c contracts.ResourceClosure
-		if err = contracts.DecodeJSON(raw, &c); err != nil {
-			return r, err
-		}
-		if c.DeviceID != r.DeviceID || c.OwnerID != providers.Parameter(r, "networkSessionId") || !c.Critical || c.Status == "closed" {
-			continue
-		}
-		// These host resources stay live until Netplane finishes closing the
-		// phone's control and configuration. Netplane closes them afterward.
-		if c.Kind == "transport_binding" || c.Kind == "proxy_route" {
-			continue
-		}
-		return r, errors.New("IOS_AGENT_CONTROL_NETWORK_RESOURCE_UNRESOLVED")
-	}
 	var controlProof string
 	for _, c := range r.Resources {
 		if c.Kind != "ios_agent_control" || c.Status != "closed" {
@@ -1219,9 +1197,6 @@ func (a *Authority) refreshAgentOriginal(ctx context.Context, r contracts.Prepar
 		q := tool.Binding.Spec.Request.IOSAgentControl
 		if q == nil || q.RequestID != id || q.ControlPreparationID != r.PreparationID {
 			continue
-		}
-		if !tool.Dispatched {
-			return response, errors.New("IOS_AGENT_CONTROL_DISPATCH_UNCONFIRMED")
 		}
 		if err = a.agentToolCall(ctx, r, operation.Request.Bootstrap.PrincipalID, q.Stage, tool.Binding.Spec.Request); err != nil {
 			return response, err

@@ -774,12 +774,6 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 		return r, a.commitPreparation(ctx, r, revision, nil, "device.preparation_host_producers_closed")
 	}
 	resourcesCut := sourceCut
-	for _, resource := range r.Resources {
-		if resource.Status != "closed" {
-			resourcesCut = false
-			break
-		}
-	}
 	if !resourcesCut {
 		r.State, r.UpdatedAt = "interrupted", store.Now()
 		if evidenceErr != nil {

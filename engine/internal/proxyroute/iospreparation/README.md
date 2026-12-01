@@ -127,13 +127,10 @@ shortcut also invokes this barrier. A failure does not force release a host leas
 or replay a command. A crash between SQLite Claim and host-journal dispatch can
 close with a distinct no-dispatch proof; it does not invent restoration.
 
-Bootstrap may call `IOSPreparation.RecoverReadOnly(ctx)` to inventory original
-Engine/session/plan, durable journal state and closure status. This never changes
-SQL, preferences or lease ownership. Ordinary `Netplane.Recover` still reconciles
-local network transport, while the iOS preparation remains pending/unknown until
-its original resource is reconciled. A new Engine instance/PID does not retire
-that resource. Cleanup accepts an ended original session and checks its immutable
-route/owner; it never substitutes a current Device or CA for the old binding.
+At startup `Netplane.Recover` closes network transport left by the previous
+Engine, then `ResetRuntimeState` removes all runtime records, including iOS
+preparations. A new prepare replaces whatever the previous Engine left on the
+device.
 
 The owning public API must still enforce workspace/operator authorization and
 serve the exact public materials over a separately authorized delivery route.
