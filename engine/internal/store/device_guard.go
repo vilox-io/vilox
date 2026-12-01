@@ -35,6 +35,15 @@ func deviceGuard(observed contracts.Device, facts func(contracts.Device) []byte)
 
 func bindingFacts(d contracts.Device) []byte {
 	d.Presence, d.Control = contracts.DevicePresence{}, contracts.DeviceControl{}
+	if _, ok := d.Readiness["debug"]; ok {
+		readiness := make(map[string]contracts.Readiness, len(d.Readiness))
+		for name, value := range d.Readiness {
+			if name != "debug" {
+				readiness[name] = value
+			}
+		}
+		d.Readiness = readiness
+	}
 	return deviceFacts(d)
 }
 
