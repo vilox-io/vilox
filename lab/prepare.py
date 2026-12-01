@@ -367,18 +367,26 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
                 raise ValueError('TLS fixture origins are not authorized by the workspace')
         if primary_tls:
             request['hostOrigin'] = tls_endpoint
-        plans.append((device_id, selected_origin, request, tls_endpoint, primary_tls))
+        qualification_tls = None
+        if fixture is not None and platform == 'harmony' and kind == 'simulator' and not any(plan[5] for plan in plans):
+            lan_http = selected_lan_origin('auto', host_origin, declaration, network)
+            if read_instance(lan_http) != instance:
+                raise ValueError('the selected LAN origin is a different Lab server process')
+            qualification_tls = probe_tls_fixture(fixture, tls_context, lan_http)
+            if qualification_tls not in workspace.get('backendOrigins', []):
+                raise ValueError('TLS fixture origins are not authorized by the workspace')
+        plans.append((device_id, selected_origin, request, tls_endpoint, primary_tls, qualification_tls))
     # Recheck the process before any effects. Only preparations that use a
     # LAN endpoint depend on the fixture's LAN declaration.
     current = server_preparation(host_origin)
     current_network = fixture_network(current)
-    uses_lan = any(not ipaddress.ip_address(urlsplit(plan[1]).hostname).is_loopback for plan in plans)
+    uses_lan = any(not ipaddress.ip_address(urlsplit(plan[1]).hostname).is_loopback or plan[5] is not None for plan in plans)
     if current['instance'] != instance or uses_lan and current_network != network:
         raise ValueError('Lab server process/network changed during route preflight')
     write_receipt(output, receipt)
     cleanup_errors = []
     try:
-        for device_id, selected_origin, request, tls_endpoint, primary_tls in plans:
+        for device_id, selected_origin, request, tls_endpoint, primary_tls, qualification_tls in plans:
             route = create_route(engine, output, receipt, request)
             endpoint = origin(route['deviceOrigin'])
             receipt['collectionConfig']['labPreparation']['devices'][device_id] = {
@@ -404,6 +412,18 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
                 receipt['collectionConfig']['tlsFixture']['devices'][device_id] = {
                     'origin': tls_endpoint, 'controlOrigin': selected_origin,
                     'routeId': tls_route['routeId'], 'routeProofRef': tls_route['proofRef']}
+            if qualification_tls is not None:
+                # tls-preapplication needs one direct HTTPS route to the fixture's
+                # LAN endpoint, alongside the device's ordinary primary route.
+                qualification = create_route(engine, output, receipt, {
+                    'routeId': 'lab-route-' + uuid.uuid4().hex, 'deviceId': device_id, 'kind': 'direct',
+                    'hostOrigin': qualification_tls})
+                if qualification.get('deviceOrigin') != qualification_tls or qualification.get('state') != 'ready':
+                    raise ValueError('Engine qualification route does not expose the fixture TLS origin')
+                receipt['collectionConfig']['tlsPreapplicationQualification'] = {
+                    'serverInstance': instance, 'deviceId': device_id, 'httpOrigin': endpoint,
+                    'tlsRoute': {name: qualification[name] for name in
+                                 ('routeId', 'deviceOrigin', 'hostOrigin', 'state', 'proofRef')}}
             write_receipt(output, receipt)
         receipt['lifecycle']['state'] = 'ready'
         for address in {plan[1] for plan in plans} | {host_origin}:
