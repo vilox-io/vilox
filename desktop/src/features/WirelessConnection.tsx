@@ -112,7 +112,8 @@ export function WirelessConnection({ onOpenDevice }: { onOpenDevice: (connection
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const disabled = !workspace || !online || studioBusy || busy;
+  const discoveryDisabled = !online || studioBusy || busy;
+  const disabled = discoveryDisabled || !workspace;
   const currentDiscovery = discovery?.view.workspace === workspace && discovery.view.platform === platform &&
     discovery.view.visit === visit ? discovery.result : null;
   function selectedTarget(action: Action): string {
@@ -172,7 +173,7 @@ export function WirelessConnection({ onOpenDevice }: { onOpenDevice: (connection
   }
 
   async function discover() {
-    if (disabled || active.current) return;
+    if (discoveryDisabled || active.current) return;
     const view = currentView.current;
     automaticDiscoveryVisit.current = view.visit;
     active.current = true;
@@ -189,7 +190,7 @@ export function WirelessConnection({ onOpenDevice }: { onOpenDevice: (connection
   }
 
   useEffect(() => {
-    if (!disabled && !active.current && automaticDiscoveryVisit.current !== visit) void discover();
+    if (!discoveryDisabled && !active.current && automaticDiscoveryVisit.current !== visit) void discover();
   }, [workspace, platform, online, studioBusy, busy, visit]);
 
   async function accept(value: unknown, original: Pending, view: View) {
@@ -314,7 +315,7 @@ export function WirelessConnection({ onOpenDevice }: { onOpenDevice: (connection
       <a href="https://developer.huawei.com/consumer/en/doc/harmonyos-guides/hdc/" target="_blank" rel="noreferrer">HarmonyOS 官方无线调试设置说明</a>
     </>}
     <h3>2. 发现并选择设备</h3>
-    <button type="button" disabled={disabled} onClick={() => void discover()}>{busy ? "正在等待当前请求" : `刷新 ${names[platform]} 发现`}</button>
+    <button type="button" disabled={discoveryDisabled} onClick={() => void discover()}>{busy ? "正在等待当前请求" : `刷新 ${names[platform]} 发现`}</button>
     {!currentDiscovery && <p role="status">联网就绪后会自动读取一次本平台发现结果，也可手动刷新；无需先填写地址。</p>}
     {currentDiscovery && <>
       <p className="muted">最近发现：{currentDiscovery.checkedAt}。候选和广播本身不证明无线连接或 Agent 控制已就绪。</p>

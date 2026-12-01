@@ -34,8 +34,20 @@ func run() int {
 		return 64
 	}
 	if len(args) == 0 {
-		_ = catalogHelp(os.Stdout, nil)
-		fmt.Println("Local commands: engine install|start|recover|status|stop, web open, mcp, exec, version")
+		fmt.Print(`Vilox · 移动 App 验证工作台
+
+设备与 App
+  vilox devices --refresh true
+  vilox app install --device ID --file app.apk
+  vilox doctor
+
+项目回归
+  vilox workspace list
+  vilox help test
+
+打开工作台   vilox web open
+全部命令     vilox help
+`)
 		return 0
 	}
 	if args[0] == "migrate" {

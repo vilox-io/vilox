@@ -176,8 +176,8 @@ export function createAppManagement(context: () => Context, notify: (view: AppMa
   return { select, list, execute, readOriginal, releaseUnknown, invalidate: () => { revision++; } };
 }
 
-export function AppManagement({ devices, online }: { devices: Device[]; online: boolean }) {
-  const [deviceId, setDeviceId] = useState(devices[0]?.deviceId ?? "");
+export function AppManagement({ device: selected, online }: { device: Device; online: boolean }) {
+  const deviceId = selected.deviceId;
   const [view, setView] = useState<AppManagementView>({ deviceId: "", busy: false, error: "" });
   const [appId, setAppId] = useState("");
   const [file, setFile] = useState("");
@@ -189,7 +189,6 @@ export function AppManagement({ devices, online }: { devices: Device[]; online: 
   const [formError, setFormError] = useState("");
   const [picking, setPicking] = useState(false);
   const context = useRef({ deviceId, online }); context.current = { deviceId, online };
-  const selected = devices.find(device => device.deviceId === deviceId);
   const inspectionKey = JSON.stringify([deviceId, appId, online, selected?.platform, selected?.platformIdentityRef,
     selected?.epoch, selected?.connectionGeneration]);
   const inspectionOwner = useRef(inspectionKey); inspectionOwner.current = inspectionKey;
@@ -197,14 +196,13 @@ export function AppManagement({ devices, online }: { devices: Device[]; online: 
   const controller = useMemo(() => createAppManagement(() => context.current, setView, {
     getItem: key => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, value),
   }), []);
-  useEffect(() => { if (!devices.some(device => device.deviceId === deviceId)) setDeviceId(devices[0]?.deviceId ?? ""); }, [devices, deviceId]);
   useEffect(() => { setAppId(""); setConfirm(undefined); setRelease(undefined); setFormError(""); controller.select(); return controller.invalidate; }, [controller, deviceId, online]);
   useEffect(() => {
     clearInspection();
     return () => { inspectionRevision.current++; };
   }, [deviceId, online, selected?.platform, selected?.platformIdentityRef, selected?.epoch, selected?.connectionGeneration]);
   const owns = view.deviceId === deviceId;
-  const blocked = !online || !selected || !owns || view.busy || picking || view.storageUnconfirmed || !!view.locator && !terminalLocator(view.locator, view.operation);
+  const blocked = !online || !owns || view.busy || picking || view.storageUnconfirmed || !!view.locator && !terminalLocator(view.locator, view.operation);
   const currentInspection = inspection?.owner === inspectionKey && inspection.revision === inspectionRevision.current ? inspection : undefined;
   const launchTarget = target === "" ? undefined : currentInspection?.value?.launchTargets?.[Number(target)];
   const effectBlocked = blocked || !!currentInspection?.busy;
@@ -250,12 +248,8 @@ export function AppManagement({ devices, online }: { devices: Device[]; online: 
   const resolvedLabel = view.operation?.state === "unknown" && terminal(view.operation)
     ? resolvedOperationLabels[view.operation.resolution ?? ""] : undefined;
   return <section className="panel" aria-label="App 管理">
-    <h2>App 管理</h2><p>可独立查看、安装和管理 App，无需创建测试工作区或接入界面执行器。</p>
-    <label>设备<select value={deviceId} disabled={!online || view.busy || picking} onChange={event => { clearInspection(); setDeviceId(event.target.value); }}>
-      {!devices.length && <option value="">尚无设备</option>}
-      {devices.map(device => <option key={device.deviceId} value={device.deviceId}>{device.alias || device.model || device.deviceId} · {device.platform}</option>)}
-    </select></label>
-    <button disabled={!online || !selected || view.busy} onClick={() => void controller.list()}>读取已安装 App</button>
+    <h2>App 管理</h2><p>当前设备：{selected.alias || selected.model || deviceId} · {selected.platform} · {selected.kind === "simulator" ? "模拟器" : selected.kind === "physical" ? "真机" : "类型待确认"}</p>
+    <button disabled={!online || view.busy} onClick={() => void controller.list()}>读取已安装 App</button>
     {owns && view.inventory && <details open><summary>已安装 {view.inventory.apps.length} 个 · {view.inventory.complete ? "完整清单" : "平台可见范围"} · {view.inventory.scope}</summary>
       <select aria-label="选择已安装 App" value={appId} onChange={event => selectApp(event.target.value)} disabled={blocked}>
         <option value="">选择 App</option>{view.inventory.apps.map(app => <option value={app.appId} key={app.appId}>{app.name || app.appId}{app.version ? " · " + app.version : ""}</option>)}
@@ -304,7 +298,7 @@ export function AppManagement({ devices, online }: { devices: Device[]; online: 
         void perform(() => controller.releaseUnknown(confirmed.operationId));
       }}>保留未知结果并释放占用</button>
     </Modal>}
-    {confirm && <Modal title="确认卸载 App" close={() => setConfirm(undefined)}><p>将从 {devices.find(device => device.deviceId === confirm.deviceId)?.model || confirm.deviceId} 卸载 <strong>{confirm.appId}</strong> 并删除这个 App 的本地数据。</p>
+    {confirm && <Modal title="确认卸载 App" close={() => setConfirm(undefined)}><p>将从 {selected.model || confirm.deviceId} 卸载 <strong>{confirm.appId}</strong> 并删除这个 App 的本地数据。</p>
       <button disabled={effectBlocked || confirm.deviceId !== deviceId} onClick={() => {
         const confirmed = confirm; setConfirm(undefined);
         if (context.current.deviceId !== confirmed.deviceId) { setFormError("所选设备已变化，没有卸载 App。"); return; }

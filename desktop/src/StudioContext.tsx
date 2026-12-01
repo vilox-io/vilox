@@ -371,10 +371,6 @@ export function useStudioController(readOnlyReport = false) {
                   "STUDIO_SNAPSHOT_INVALID",
                   "执行引擎的工作区事实不完整，请启动当前版本执行引擎。",
                 );
-              if (!workspace && snapshot.workspaces.length) {
-                chooseWorkspace(snapshot.workspaces[0].workspaceId);
-                return false;
-              }
               // Validate every prerequisite before advancing the editor/verification boundary.
               for (const collection of job.collections) {
                 const page = snapshot.pages[collection];

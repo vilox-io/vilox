@@ -1,5 +1,5 @@
 {
-  "planSha256": "bf5848e5c015be01996a727e390852845bfad5de97aee07fa02d6556ce9b4ca0",
+  "planSha256": "8a9a58ee66d654a67bab96b336a176234bda091556a1f420354bffe0c41d8638",
   "deliveryRevision": "2026-11-01-consolidated-v3",
   "areas": {
     "M0": {
@@ -574,10 +574,11 @@
       "acceptance": [
         "实际断连/回执丢失/执行器退出后查询原ID且零重发；恢复后下一独立case可执行。",
         "未结束的原任务仍拒绝输入；一台离线时其他两台继续，历史unknown不变。",
-        "原会话可应答时，以对应会话停止与在途操作退场开放下一会话；不可应答只验证仍能产生影响的原来源。原未知/中断保留，不重放输入；空闲自动重连优先接回原会话。"
+        "原会话可应答时，以对应会话停止与在途操作退场开放下一会话；不可应答只验证仍能产生影响的原来源。原未知/中断保留，不重放输入；空闲自动重连优先接回原会话。",
+        "每个平台分别记录真机与模拟器的发现、所需能力、原持有者、重连和本次释放。同平台的相邻设备仍能独立工作。"
       ],
       "boundary": "不以TTL、包不存在或新设备世代证明旧任务结束；不默认重启手机/清数据。",
-      "checks": "实际断连/回执丢失/执行器退出后查询原ID且零重发；恢复后下一独立case可执行。；未结束的原任务仍拒绝输入；一台离线时其他两台继续，历史unknown不变。；原会话可应答时，以对应会话停止与在途操作退场开放下一会话；不可应答只验证仍能产生影响的原来源。原未知/中断保留，不重放输入；空闲自动重连优先接回原会话。",
+      "checks": "实际断连/回执丢失/执行器退出后查询原ID且零重发；恢复后下一独立case可执行。；未结束的原任务仍拒绝输入；一台离线时其他两台继续，历史unknown不变。；原会话可应答时，以对应会话停止与在途操作退场开放下一会话；不可应答只验证仍能产生影响的原来源。原未知/中断保留，不重放输入；空闲自动重连优先接回原会话。；每个平台分别记录真机与模拟器的发现、所需能力、原持有者、重连和本次释放。同平台的相邻设备仍能独立工作。",
       "nextAction": "先验证原会话能应答时的停止与继续，再验证已无法控制设备但原操作结果仍未知的放行。鸿蒙 aa 等回执和仍能启动执行器必须分开证明；普通闭合不查系统进程，外部 VPN、安装和 SDK 按各自资源处理。",
       "actualChanges": "已修复取消read后SDK未排空却让后续输入进入的生命周期问题；原超时保留，旧session停止后才新会话接手，Resume与auto-reopen共享native lane，Stop独立控制。父线程复核并要求修复并发Resume交接。 r22鸿蒙旧采集源/原准备资源及反向路由通过正式接口关闭，未知输入历史保留，新准备建立后r23原35全部继续执行，未重放未知输入。 r25把谓词自身期限与原生I/O/调用方取消分开；仅有有效未匹配样本、无capture失效且native安全排空时，给出not-observed-before-deadline。历史样本不发布为当前观察或输入依据。严格负例正确失败，后续网络窗口case实际可执行，输入与资源全部结算。\nR78重启后旧capture已通过正式close与既有只读缺失证明关闭。另补齐Android另一载体准入分支调用相同严格缺失读取的源码，父审/编译通过，尚未安装，不能用此前关闭结果代替新分支实际验收。\nR106新增workspace范围内只读input.get；已安装CLI实际读回原生及SDK输入，重复SDK查询与原身份/结算不变，跨workspace和缺失ID均NOT_FOUND。Studio按输入类型区分只读诊断与原生Act核对，不再对SDK/平台操作误调用input.reconcile；并未新增未知占用释放或SDK效果证明。\nR107已统一换装并实际验证：真实B站SDK发现/读取/受控写，生产bridge收到原App终态后丢失Engine回执；原写只转发1次。Studio点击查询原SDK结束回执后形成独立resolved证明；恢复进程仅lookup，无connect/call，原interrupted输入保持逐字段不变。剪贴板通过新scope与正式B站扩展恢复原值，SDK/manual与两端准备资源全部正式关闭。当前R107的iOS系统Settings独立回归7/7、5次输入settled_ok，无App SDK调用。\nR108 Android launch仅按原ActivityManager精确成功回执结算，移除冗余前台包相等等待；正常恢复另一已声明App页面不会把已完成启动拖成超时。原unknown输入不重放；新的独立run另发新请求，原失败保留。\nR145真实Hub原生进行中取消后保留未知输入、完成正式源关闭及设备释放；原报告/Trace归档逐对象核验，随后新独立Settings用例7/7通过。新通过不改写原unknown。\nR182一次获批Android执行器真实退出及正式新连接恢复已验证，原读取失败和原5输入完整记录不变，两存活端继续且后续独立case通过；恢复Android原基线10/10。该次停机发生在只读等待、无未知输入，不推广为其他故障组合。\nR184父线程按原两条验收复核R107实际SDK回执丢失/零重发/隔离拒绝、R137真实原生输入中Engine退出及正式源关闭、R145进行中原生取消和后续独立Settings 7/7，以及R182执行器退出后三端隔离与Android恢复10/10。当前R183运行包只读查询三条原输入，与各自故障后完整记录逐字段相等，旧interrupted/unknown不变；当前准入/查询/关闭源码绑定R183源码冻结。闭合本卡原条款，不增加每平台每故障组合的未约定完成门槛，不由后续成功推定旧业务效果。\n历史本Goal记录（2026-11-11T00:24:27.992678+00:00）: closure predicate按精确device/session资源、kind、closed及非空终态proof判断；原结果不改写、不自动重放。r21 iOSsim崩溃恢复/后续正常期限6pass+45s预期incomplete并独立续跑；iPhone旧4not_sent保留。\n此前本Goal边界（历史，不作当前障碍）:  全终态不等于业务成功。iPhone当前automation mode初始化超时未进入宿主；Harmonyphysical9act在USB Dialog前拒绝，不能推定恢复成功。新增readDrain closure精确分支仍按父审正式收据限定。\n本Goal当前投影（2026-11-11T06:38:25.196239+00:00）: 原unknown与后续source恢复分别保留；新负例均按原终态/目标零输入及后继独立pass核对，不继续把旧not_sent当最新结果。\n本轮Lab收敛最终父审（2026-11-11T12:44:17.076530+00:00）: 正式资源关闭与当前六设备状态已核对：hold、activeInput、fence均为0。独立Settings旧输入仍为原未知/中断，原执行源关闭后新session接续，session_changed核对未重放。原受控掉线/失回执证据保留原构建；本次未重复故障注入。\n鸿蒙原替换仍未知，已有退出成功回执，缺的是卸载前设备清单。源码维持原查询只读；同一替换的明确操作可认领平台原唯一卸载准入锁，只有真正阻断未派发原动作并确认文件归属时才记录未派发。未重复停止、卸载或安装；待实际安装复验。",
       "remaining": "原有 35 个本地证据路径当前缺失，历史路径保留在 requirements.json。",
@@ -1537,10 +1538,11 @@
       ],
       "acceptance": [
         "用户无需开发终端即可选择设备、执行已有case、看失败并重跑；CLI发起同样可见。",
-        "Mac/Web断线重连保持正确实体，不把旧画面当实时状态。"
+        "Mac/Web断线重连保持正确实体，不把旧画面当实时状态。",
+        "已有项目的 Studio 可切回本机设备。刷新保留当前范围，选择设备卡后，App 管理及原回执绑定所选设备。"
       ],
       "boundary": "不因页面数量少而删能力；不复制Goblin全部界面。",
-      "checks": "用户无需开发终端即可选择设备、执行已有case、看失败并重跑；CLI发起同样可见。；Mac/Web断线重连保持正确实体，不把旧画面当实时状态。",
+      "checks": "用户无需开发终端即可选择设备、执行已有case、看失败并重跑；CLI发起同样可见。；Mac/Web断线重连保持正确实体，不把旧画面当实时状态。；已有项目的 Studio 可切回本机设备。刷新保留当前范围，选择设备卡后，App 管理及原回执绑定所选设备。",
       "nextAction": "本卡已完成本地原约定验收，不增加全产品或所有协议作为额外门槛。",
       "actualChanges": "工作台任务入口与共享设备选择实现，新Studio已打开。 r26实际安装Studio正确显示已有冻结范围、手工owner，并可显式准备新手工范围且重新批准。实测发现scope切换后成功请求残留假pending，修复与实际复验继续。 R58真实Studio新definition路由批准入口、手工→Run A→B→manual恢复均实际通过；program未被允许无人值守借用时原策略明确拒绝，改由实际Studio操作者发起，没有绕过principal或更改策略。\nR106工作台恢复诊断改为先显式查看原输入，仅对同device/session/hold/epoch的执行中或中断native_rpc Act显示核对按钮。SDK/平台显示所属流程说明；窗口内原历史不因会话更新被覆盖。源码父审及生产构建通过，待核对分支尚无当前真实pending样本，不宣称已实测该分支。\nR107已统一换装并实际验证：真实B站SDK发现/读取/受控写，生产bridge收到原App终态后丢失Engine回执；原写只转发1次。Studio点击查询原SDK结束回执后形成独立resolved证明；恢复进程仅lookup，无connect/call，原interrupted输入保持逐字段不变。剪贴板通过新scope与正式B站扩展恢复原值，SDK/manual与两端准备资源全部正式关闭。当前R107的iOS系统Settings独立回归7/7、5次输入settled_ok，无App SDK调用。\nR115/R116新增canonical只读device.app.inspect与三端provider实现；鸿蒙从实际BMS元数据返回声明入口，Studio展示精确Module/Ability并要求用户明确选择。连接代际变化清除旧读取；普通Settings已实际读取并通过Studio启动，原App管理准入/未知恢复路径保留。\nR146当前R144运行包上，父线程分别从实际安装Mac Studio和本机Web选择同一冻结Settings版本及模拟器、启动并打开正式报告，两Run各7/7且清理证明闭合，CLI原报告与UI一致。\nR166在R165实际安装Mac和本机Web分别执行同冻结iOS短流程，各3/3检查、6输入，正式报告与CLI一致。实际Mac请求pending时正常退出并重开，读取原请求OPERATION_FAILED终态并清除原locator，0新Run/0重放；这证明真实错误读回，不冒称accepted Run失回执恢复。\nR167实际安装Studio完成真实网络编辑闭环，报告/原始与有效body均实际打开。\nR168四入口补齐真实空状态/离线说明及按真实错误码的纠正入口，探索读回保留code和原pending locator；主线程独立审查源码/消费者/导航并通过严格生产类型检查。尚未打包安装，五种实际UI状态仍不记通过。\nR177–R179父线程在实际安装Studio完成已有冻结case→实际失败→明确UI复跑→打开原失败与新关联报告；两份封存payload独立hash核对，同一definition和原visual失败均保留。Mac/Web实际停服后均从列表打开同一缓存封存报告，明确本地只读且禁用控制；正常重连保留原实体。Web首次重启换口暴露真实断链，修正默认地址复用后在同一54243标签页实际经历离线缓存→明确重连→已校验同一报告。当前新Mac和新Web均再次读回原失败与显式来源。原两条验收已闭合，不扩大为其他任务卡全部完成。",
       "remaining": "本卡原两条验收已完成；其他智能、录制、网络和设备能力在各自任务卡跟踪。 原有 16 个本地证据路径当前缺失，历史路径保留在 requirements.json。",
@@ -1655,10 +1657,11 @@
       "acceptance": [
         "只装CLI/MCP可完成测试；只装Mac可完成工作台；跨入口读到同一任务与结果。",
         "退出客户端不误取消已提交任务；显式停止后不因后台状态查询重新启动。",
-        "launch接受与业务ready分离；reset/idle recovery按精确原source/session闭合，不把旧结算迁到新session或自动重放未知输入。"
+        "launch接受与业务ready分离；reset/idle recovery按精确原source/session闭合，不把旧结算迁到新session或自动重放未知输入。",
+        "普通设备诊断、应用查看、安装和启动可从无项目 CLI 或未选择项目的 MCP 进入。显式选择项目时仍按该项目授权和查询准备记录。"
       ],
       "boundary": "不改MCP品牌，不引入旧名字兼容，不让每次调用扫描包哈希。",
-      "checks": "只装CLI/MCP可完成测试；只装Mac可完成工作台；跨入口读到同一任务与结果。；退出客户端不误取消已提交任务；显式停止后不因后台状态查询重新启动。；launch接受与业务ready分离；reset/idle recovery按精确原source/session闭合，不把旧结算迁到新session或自动重放未知输入。",
+      "checks": "只装CLI/MCP可完成测试；只装Mac可完成工作台；跨入口读到同一任务与结果。；退出客户端不误取消已提交任务；显式停止后不因后台状态查询重新启动。；launch接受与业务ready分离；reset/idle recovery按精确原source/session闭合，不把旧结算迁到新session或自动重放未知输入。；普通设备诊断、应用查看、安装和启动可从无项目 CLI 或未选择项目的 MCP 进入。显式选择项目时仍按该项目授权和查询准备记录。",
       "nextAction": "本轮Lab迁移及原条款当前版本复核已闭合；后续改动只复验受影响条款，不把本地验收外推为未经验证的范围。",
       "actualChanges": "R81更新测试Skill入口说明：目标App来自显式选择的项目，Mobile/XCTest是独立执行器；Lab结果不能代替业务App验收。删除旧MCP工具别名，按当前连接发现的项目动作调用。联合包尚待换装，现有运行时仍为R78。\nR93修正版同源Engine/CLI/插件已换装，三端执行器正式接回；Studio本机App经规范runtime/inventory/signature复核更新并实际在线。DMG遇系统Resource busy，失败保留，未宣称DMG发布成功。\nR106 canonical input.get同步生成CLI/MCP/Studio合同并统一换装；实际CLI原生/SDK/重复查询及错误workspace/缺失ID已验，Studio在线。未发原生输入、未重连SDK或释放旧占用；不把CLI通过当MCP当前连接完整验收。\nR106另使用已安装CLI启动一条新的真实MCP stdio连接，按workspace list/select后读工具目录，确认input.get正式暴露；通过vilox_act读取原SDK输入，与CLI逐字段完全相同，连接退出code=0。未扩大原项目权限、未调用设备，Codex此前已建立连接不由此冒称已刷新。\nR107已统一换装并实际验证：真实B站SDK发现/读取/受控写，生产bridge收到原App终态后丢失Engine回执；原写只转发1次。Studio点击查询原SDK结束回执后形成独立resolved证明；恢复进程仅lookup，无connect/call，原interrupted输入保持逐字段不变。剪贴板通过新scope与正式B站扩展恢复原值，SDK/manual与两端准备资源全部正式关闭。当前R107的iOS系统Settings独立回归7/7、5次输入settled_ok，无App SDK调用。\nR109实际Studio连接生命周期已验：初始connecting、就绪online、显式停止failed；重新连接不自动启动，显式启动后online。R110App候选已正式更新并在线显示当前Lab运行，外部占用与状态库保留。\nR115 App inspect同步生成CLI app inspect、MCP vilox_app与Studio合同，三者仍经同一Engine。实际Studio从系统读取Settings6.1.1.343声明入口并成功launch；不需要测试workspace/UI执行器，不加历史别名或猜测默认入口。\nR128已统一更新同源Engine/CLI/Studio到build d038e8f5，沿用原状态库，安装后实际Studio在线且正式冻结/运行/导出正常。先前用户授权关闭的foreign manual hold因当前principal不同仍被正式接口FORBIDDEN；正常drain允许保留记录后更新，没有冒充原principal或强制释放，未标该占用已闭合。\nR133 fresh MCP接受Android冻结Run后立即正常EOF退出（退出收据早于seal约8秒），Engine最终4/4且所有输入settled_ok/资源关闭。另一新MCP与CLI读同Run逐字段一致，55条封存事件5条/页11页与100条/页1页完全一致，无重复遗漏。实际正常stop/drain后CLI查询却启动新Engine，已定位共享启动管理把隐式连接和显式启动合用，R134修复中。\nR135父线程复核七处完整启动意图链并统一换装。CLI/新MCP、Studio首次打开及重新连接均保持原stopped实例；只有Studio显式启动按钮拉起当前payload，重开界面在线。关闭Studio、确认无其进程后，新MCP提交并EOF退出，原冻结Run4/4、四输入settled_ok且资源关闭，封存payload独立SHA复核一致。CLI/MCP/Engine无Mac安装路径依赖，Mac使用自己捆绑的CLI/runtime；未物理卸载Mac或全局CLI。\n历史本Goal记录（2026-11-11T00:24:27.992678+00:00）: r19三sim debug/handoff正常链路各3pass，18checks/30settled_ok、cleanupclosed；r21 iOSsim崩溃后续跑及三sim原场景补正常链路；7.4区分launch接受/就绪/显式reset/idle原会话重连。\n此前本Goal边界（历史，不作当前障碍）:  正常共享Runtime通过不证明所有reset/idle分支；iPhone旧4not_sent与当前automation初始化超时、Harmonyphysical USB Dialog前阻挡真实保留。\n本Goal当前投影（2026-11-11T06:38:25.196239+00:00）: r73安装与启动身份继承；r81当前资源独立父审：ready/inFlight0、六设备无hold/input/fence、临时capture/routes已closed，45个意图内准备/worker来源保留。原unknown/source closure与r78旧fixture历史保留，不声称resources[]。\n本轮Lab收敛最终父审（2026-11-11T12:44:17.076530+00:00）: Engine/CLI/Studio同源build 1086c4c15f3b4f9ba43ac3ba79545284已安装；新MCP实际读回同一封存Run，Studio实际显示同一runtime_610ff912…和六设备已接入。客户端退出不取消既有运行；报告ZIP已实际脱离在线服务打开。",
       "remaining": "原有 33 个本地证据路径当前缺失，历史路径保留在 requirements.json。",
@@ -2753,10 +2756,11 @@
       ],
       "acceptance": [
         "实际安装物完成打开→更新→再次运行；不同入口未启动多套Engine。",
-        "清理后已封存报告可读、可用产物存在；没有不断增长的重复构建副本。"
+        "清理后已封存报告可读、可用产物存在；没有不断增长的重复构建副本。",
+        "安装后从 PATH、已安装 Studio 和插件核对当前 Engine 来源并分别走一次真实入口，区分暂存候选与实际在线产物。"
       ],
       "boundary": "设计v3不自动发3.0，不把文档变化当设备代码必须重装；不擅自推送/发布。",
-      "checks": "实际安装物完成打开→更新→再次运行；不同入口未启动多套Engine。；清理后已封存报告可读、可用产物存在；没有不断增长的重复构建副本。",
+      "checks": "实际安装物完成打开→更新→再次运行；不同入口未启动多套Engine。；清理后已封存报告可读、可用产物存在；没有不断增长的重复构建副本。；安装后从 PATH、已安装 Studio 和插件核对当前 Engine 来源并分别走一次真实入口，区分暂存候选与实际在线产物。",
       "nextAction": "记录当前安装身份与工作树身份分离；最终提交重建后完成正常安装、再次启动、单 Engine、失败详情和报告查看。",
       "actualChanges": "R81联合候选一次纳入Android读取优化、旧路由退休修复、iOS能力纠正及Skill说明；当前构建未完成/未换装，不视为当前运行时验收。6GiB原模拟器保留数据，临时六场景源在原报告封存后按哈希清除，不创建备份。 R100构建临时工作树由生命周期统一回收；两轮生产构建成功后均无持久build副本，最终安装包、日志和来源/签名收据保留。清理本轮被替代候选约661MiB逻辑大小，无新源码备份。\nR110显式--format app已实际签名构建并本机安装；保留同源/清单/签名检查，默认DMG路径未改，未把DMG Resource busy改写为发行成功。App与CLI复用同一ready Engine，Studio实际在线。\nR135统一实装并在线；删除三处已替换的生成插件/App副本约0.87GB逻辑量，保留原收据/当前候选/原生依赖，清理后正式report.get读取封存payload并独立SHA一致。\nR139按原验收条款收口：实际安装物更新/打开、统一Engine复用、生命周期生成物回收、无备份清理及清理后原报告可读已逐条复核；R135运行物经R137正式故障恢复仍是同payload/store。\nR206以父/子冻结规则图共享取代compileState重复JSON clone/整图计费，仅rule_plan.go和mock_state.go必要改动；原64MiB准入上限、验证、规则版本、计数及退休语义保留。父独立源/消费者审查并统一构建安装后，原3MiB ASCII与gRPC捕获资产回放、既有有限序列→临时编辑→继续第三项3case全通过（19检查含18必需）；32输入正常结算，53封存证据hash及全送达body/trailer/Mock状态逐项核对，三个唯一业务run的原端点请求均0，本轮网络/路线关闭。原R205预算失败未改写，不宣称其他平台或完整产品完成。\n历史本Goal记录（2026-11-11T00:24:27.992678+00:00）: r15/r16/r17/r19/r20/r21混合证据的定义/Run/文件SHA均保留；r21已有build/install/runtime启动正式收据和部分sealed原场景结果，仍不是同一最终候选全量通过。\n此前本Goal边界（历史，不作当前障碍）:  vivo安装skip73；Harmonyphysical当前Demo4probe缺匹配私钥凭据；最终同一交付候选全量通过未证实。\n本Goal当前投影（2026-11-11T06:38:25.196239+00:00）: r73本机同源CLI/Studio安装及Engine启动已有真实收据；vivo旧skip授权已撤销且安装已实际完成，仍只按原用例结果计数；Harmony Demo签名安装及原probe已执行，不再以旧缺签名作当前障碍。固定480格全部为执行目标（sim261、三物理219）；468 raw pass、12项预期负例行为确认，共480行为确认；0待证据（无），current skip=0。原始fail/timeout保留，不并入raw pass。固定480格行为已全部确认，并经本次精确投影父审；当前资源已有独立父审，正式文档收尾另行登记。\n本轮Lab收敛最终父审（2026-11-11T12:44:17.076530+00:00）: 新运行包和Studio已统一换装、实际打开，六设备继续执行成功。正式归并Demo及旧扩展工作区；报告归档ZIP通过哈希/CRC与Studio实际只读查看。保留可用安装物及必要准备文件，删除本轮多余构建副本；无第二套Engine。\n\n历史时间快照（2026-11-15 R16，截止17:05，不作现行状态）：当前安装R16：Engine/CLI/Studio build50bb92c480b648918538e7e241bde7d9、source9385065577650620f83e9d2e82f83a4e56728a5b5d46f877a691d1326e6cffe3；保存安装收据与16:52:06Z启动收据runtime_73626d8a9b8587701c4b8e2a0e3f37a7对应。三模拟器gpt-r16b网络8项仅登记running，未宣告通过或父审完成。之前12份报告属于各自原时间窗，不能升级为R16整轮验收。Studio安装器未启动界面，既有host/provider组件复用，不从磁盘推定OS已加载版本；真机network、无线与原70业务未完成，iPhone新签名/真机验收按用户要求延后。\n\n历史R16网络父审时间快照（2026-11-15，截止17:05，不作现行状态）：R16三模拟器network8已分别封存并父审：Android run_27c7a045c42ebfc9f3a6b109142eeb27、iOS run_b52d59954dc23aa0afadf14889395c49、Harmony run_a628fc93360cfe54032eba210692e488，各8pass/56检查/156输入settled_ok，必需资源254/246/246全部closed；capture和服务routes均实际关闭。仅证明本次选定Lab网络组，不代表core42、真机network、无线或原70业务完成。 本次正式device.app.install的IPA hash及可执行文件回读匹配signed manifest，当前FixtureTLS源码hash匹配。仅绑定R16本次iOS模拟器Lab包；不回填此前12份报告的devicePackageBytes，也不据安装推定仍运行的core42通过。\n\nR17/R18历史范围保留；R19阶段记录保留；现行R22安装、paired三sim和Android5及原业务sealed结论见上方总投影，原70仍未完成。\n\n2026-11-15 R19阶段快照（历史）：Android31仍running；iOS原1已sealed launch interrupted、37检查未执行，资源与原网络关闭；Harmony真实两条HTTPS200响应头只作有界取证，长流未完结，type明确拒绝且manual/network已关闭。安装/Studio有界验收及原R18失败保留，详见上方总投影。\n\n2026-11-16 R26阶段快照（历史，按当时时点）：已正式安装，network16有界父审通过；iOS单项fail且evidenceIssues0，source此次incomplete/6TLS真实localcancel缺自然closed，完整性不放宽。原27新freeze并running，author保留全部必需断言/IDs/Mock且只继续独立取证；未记整组pass。真机前置与MCPhost正常reload待用户，最新现况见currentR27总投影；本段保留R26时点原事实。\n\n2026-11-16 G40当前进度：G40 current16安装及Mac16启用有保存收据；最新所属层proof复用尚未构建安装。 G40现况：已安装current16与后续源码修复分列；Android/iOS网络8各8pass。新Android main48为43pass/5incomplete，iOS为28pass/20incomplete，均用户取消的部分记录，已执行无产品fail，不算全量且不补未开始项。Harmony network8为6pass/2undetermined，basic/premium原错误NETWORK_RECORDING_TERMINAL_WIRE_UNCONFIRMED；12域原初始TLS alert强证据已逐项核验，所属层复用仅源码完成未构建安装，尚无修复后通过。iPhone row999 TIMEOUT未解决；Vivo控制不可用、cancel-before-start且helper路由关闭失败。当前只定向处理问题，最后一次全量尚未执行；六端/无线/原70整体未完成。\n\n2026-11-16 G41当前快照（替代G40现行身份，G40原记录保留）：G41已正式安装并经父审：build d6cf8cb11b9b48338350c2057d3432a3/source 482001a7e2c73aa06da375f1ad893ea5fef41bea19d26f6777f3e40042009fb5/runtime runtime_2984b974699f2470e61e9574655332e7，替代G40运行包。Harmony模拟器原basic/premium定向2/2通过（16检查、28输入settled_ok、63必需资源closed、72证据available），但TLSPreapplication域出现0次，新分支运行验收仍缺。iOS模拟器row999定点1/1通过（3检查、7输入settled_ok、7必需资源closed、helper两条route closed），不能外推真机或完整集合。iPhone row999仍TIMEOUT，正式preparation已resources_closed；Vivo prepare connected后route.create在CurrentHello前carrier核验失败，无run/capture，不是物理掉线证明；Harmony真机USB present但原activeInput/hold/source未结算仍围栏。G40原失败与取消保留，未重跑main48或六条已过Harmony网络项；六端、无线、原70与最后一次全量均未完成，未在Vivo运行B站。\n\nG42当前实际进度：G42已正式安装并启动（build9eb16b98e81146a5a92427e55cd2c7c1/source50b766dd035c1645d848c911947f68a6fbe443690722f6bc0a23d7d78c432f54/runtime_5f52c8128a7d0316a8ec59d6524c5542）。Vivo首次APK91安装Session1760897662最终-115，原prepare_62629d7ba88d2adbff66c507051938ef已resources_closed；用户确认后独立prepare_274b14c6beda05886c21056067df8caf正式connected。Lab profile原项run_4ce5e736f2f9b8ebbf48ac86febde648仍undetermined/SCROLL_NO_PROGRESS，原TCP目的仍10.19.91.93:8888，Wi-Fi页None但global代理未知；不推断已修复或物理掉线。iPhone通过父审UI-only交付（G42Runner+原G37Agent）正式prepare_a99a312f910284cc4446f25adf51fe0d connected；row999 run_6165a7eac0435d52bc5f39c93a416e72现已sealed undetermined/TIMEOUT，3checks not_run、4settled_ok/1settled_error、7必需资源和helper两route closed；不是新VPN验收。Harmony新source close仍在原hello失败，native fence未dispatch、private carrier已closed；protected-cause logger待G43构建部署，具体根因仍未知。所有历史失败、unknown和原owner义务保留；整体、六端、无线、原70及最后全量均未完成，未在Vivo验证B站。",
       "remaining": "当前已安装候选与 dirty 工作树已分列；需从最终提交重建并完成安装/更新生命周期、单 Engine 与报告链路验收。 原有 50 个本地证据路径当前缺失，历史路径保留在 requirements.json。",
@@ -2980,15 +2984,16 @@
     "M2-05"
   ],
   "delivery": {
-    "updatedAt": "2026-11-21T16:38:05Z",
+    "updatedAt": "2026-12-01T08:04:44Z",
     "designRevision": "v3-consolidated-on-v2",
     "branch": "main",
-    "head": "d8923c75569c140e68acf9358049c4ccb2247334",
-    "main": "d8923c75569c140e68acf9358049c4ccb2247334",
-    "mode": "最终口径已收敛到六目标、统一 Vilox CA、无线发现/配对、当前候选 Lab/Mock、持久 VPN 配置及产品/开发者/AI Agent UX；当前 dirty 源码尚未按最终提交重建安装。",
-    "overall": "in_progress",
-    "next": "先按最终提交重建并正式安装，再在六目标上完成当前候选的准备、执行、失败详情、报告查看、资源关闭与更新生命周期验收。",
+    "head": "c4c193d20ccd2263abe36399bd5d855911ec4e8e",
+    "main": "c4c193d20ccd2263abe36399bd5d855911ec4e8e",
+    "mode": "本轮先交付设备发现、无项目 App 管理和按目标诊断，再按当前构建验证项目工作流。",
+    "overall": "六端日常使用与整体验收进行中。",
+    "next": "先贯通本机三端真机和模拟器的接入、App 管理和故障归属，再在安装候选上运行原冻结的 Lab、业务和团队验收。",
     "scope": [
+      "2026-12-01 本轮同时覆盖 Android、iOS、鸿蒙真机与对应模拟器，分别验收。下列旧构建结果保留日期和候选归属。",
       "当前 Engine 3ff46833ea5c4e09b734da2467af9998 的 Lab 66 项按各设备封存报告合并通过记录。Android 模拟器 60＋6、iOS 模拟器 65＋1、鸿蒙模拟器 65＋1、vivo 53＋11＋2，均有 66 个不同用例通过。首轮失败保留。ARM Android 真机与模拟器 WebView 补验使用 Debug Lab，vivo 沿用已核对的 Agent。每轮适用的抓包和 Lab 路由均独立核对关闭。",
       "两条生成商城用例在 vivo 真机存在登录结果不可见的问题，使用既有表单滚动定位保持原欢迎语和订单断言。vivo run_2d74847ba3ae8b9b612a99cfb8e587b4、iOS 模拟器 run_5b7e4a068c7797fbe98d4385f14c168b、鸿蒙模拟器 run_3241109c5f9e6c0cfcf22ac17e430c99 与 Android 模拟器 run_38f648a1c1e479f2f928996036a21ee5 均通过 2 条和 10 项检查，抓包及路由已关闭。",
       "CMP 147 定向 run_13b1927d0dd148d0655ac68f8211a63f 已通过 67/67 项检查，抓包已关闭。108 颜色 run_58b9c852ee3b4d339e1fcb87d1d78ec0 通过 82/83 项，透明对照的视觉评估误选调试标记附近区域。下一次复验明确传入同阶段实际测出的矩形坐标。",
@@ -3051,19 +3056,19 @@
     ],
     "stages": [
       {
-        "name": "R26有界网络验收已完成",
-        "tasks": "Android/HarmonyVM network8各8/8，输入/必需资源及network/routesclosed已父审",
-        "exit": "仅16Lab网络case及独立父审的单宿主HTTP排除+VM阳性，不推任意protocol/App隔离"
+        "name": "本机设备管理",
+        "tasks": "六端发现、设备诊断、无项目 App 查看/安装/启动、恢复和占用释放",
+        "exit": "正常 CLI、Studio、MCP 可操作确切目标，各平台分别记录阻塞和证据。"
       },
       {
-        "name": "原iOS27实际业务续跑",
-        "tasks": "新definition127a27b6冻结原27IDs/Mock/必需complete失败检查；本次running，未记pass",
-        "exit": "继续独立送达/UI/像素取证，case完整性失败保持，等sealed原报告父审"
+        "name": "可重复的测试与业务",
+        "tasks": "三端设备准备、Lab、网络/Mock、业务断言、报告及保存复跑",
+        "exit": "冻结用例、候选及范围一致。真机与模拟器按原分母验收，缺项保留。"
       },
       {
-        "name": "真机/宿主外部前置",
-        "tasks": "Vivo本人解锁，Harmony net8ce61a当前CA/系统授权，iPhone延期，MCPhost用户正常reload",
-        "exit": "按原授权逐项实证，不新开整族重跑"
+        "name": "安装更新与团队交付",
+        "tasks": "匹配的 Studio、CLI、Engine、插件，资产版本、共享和多节点分发",
+        "exit": "安装与更新后从实际入口回读，团队流程以接收节点和实际报告核定。"
       }
     ],
     "handoff": [
@@ -3075,7 +3080,7 @@
       "iPhone新VPN已恢复为本goal必需，profiles/signing材料齐备且G42完整签名产物已父审；旧source及current包更新待执行，不沿用早期延期描述。"
     ],
     "completeRule": "只有六目标上的当前候选实际运行、失败/未执行事实、统一 CA/TLS 信任、无线发现与配对、持久 VPN 生命周期、Studio/CLI/MCP/AI Agent UX 及报告查看分别取得对应证据，才声明对应产品范围完成。",
-    "snapshotNote": "已安装候选固定为 c84a1a6ebba140e881ba95e1202e988b/e72afca799895c7e4ff427cc496833b78f1827c3e1c53391cf4fc93f793c7ff6；当前工作树 d8923c75569c140e68acf9358049c4ccb2247334 的提交后源码身份待重建。文档、签名、安装、运行和业务验收分别记账。",
+    "snapshotNote": "此 SHA 为本轮接手基线，工作树包含本轮产品与实现改动。设备回执与最终交付物分别核对。",
     "localDeliverySigning": {
       "identity": "Apple Development: yang weng (4ATYX43L6N)",
       "productIdentifier": "dev.vilox.studio",
@@ -3088,7 +3093,7 @@
       "postBuildUpdaterRepair": "Read previous identity independently of old resource-seal validity; always strictly verify candidate."
     },
     "currentNetworkConstraint": "只用真实声明的当前fixture和原definition/session范围。12份初始TLS local alert+not_started强证据只支撑对应空application域；普通IO/EOF/timeout/cancel或handshake=false不能排除。Vivo控制与未关闭helper路由保持未完成。",
-    "currentExecutorPolicy": "当前Codex会话实现与主线程父审；用户明确只跑出问题case，定向优先，最后一次全量。禁止重复广泛回归、补跑取消组未开始项或用历史pass改判当前失败。",
+    "currentExecutorPolicy": "主会话负责产品定义、集成与验收。用户指定在主会话下使用可见的 SWE‑2.1 子线程。定向复验通过后沿用原最终整轮范围。",
     "deadlineResult": {
       "originalDeadlineMet": false,
       "completionEvidenceAt": "2026-11-11T06:40:37.526714+00:00",
@@ -19743,5 +19748,5 @@
       "recordedAt": "2026-11-30T19:19:41Z"
     }
   },
-  "updatedAt": "2026-11-30T19:19:41Z"
+  "updatedAt": "2026-12-01T08:04:44Z"
 }
