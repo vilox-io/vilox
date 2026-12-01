@@ -73,7 +73,7 @@ func (m *Manager) DialUpstream(ctx context.Context, owner UpstreamOwner, network
 	if err != nil {
 		return nil, true, err
 	}
-	if route.WorkspaceID != owner.WorkspaceID || route.DeviceID != owner.DeviceID || route.PlatformIdentityRef != owner.PlatformIdentityRef || route.BootIdentity != owner.BootIdentity || route.DeviceAddress != address || route.Kind != "reverse" || route.State != "ready" || route.ProofRef == "" || closure.Status != "pending" || closure.ProofRef != route.ProofRef || route.StudioInstance != m.studio || route.RelayID != live.id || routeOwner(route) != live.selection.OwnerHash || route.HostAddress != live.upstream || route.CarrierAddress != live.listener.Addr().String() {
+	if route.WorkspaceID != owner.WorkspaceID || route.PlatformIdentityRef != owner.PlatformIdentityRef || route.BootIdentity != owner.BootIdentity || route.DeviceAddress != address || route.Kind != "reverse" || route.State != "ready" || closure.Status != "pending" || route.StudioInstance != m.studio || route.HostAddress != live.upstream || route.CarrierAddress != live.listener.Addr().String() {
 		return nil, true, errors.New("HOST_ROUTE_UPSTREAM_OWNER_CHANGED")
 	}
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {

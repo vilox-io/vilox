@@ -208,7 +208,7 @@ func (p *Provider) runnerSummary(ctx context.Context, r contracts.PreparationRec
 
 func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (providers.PreparationDiagnostics, error) {
 	var result providers.PreparationDiagnostics
-	if resource.Kind != "private_material" || resource.ResourceID != r.PreparationID+":private_material" || resource.OwnerID != r.PreparationID || resource.OwnerScope != "studio" || resource.DeviceID != r.DeviceID {
+	if resource.Kind != "private_material" || resource.ResourceID != r.PreparationID+":private_material" {
 		return result, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 	}
 	diagnostic := runnerDiagnostic{Version: "2"}

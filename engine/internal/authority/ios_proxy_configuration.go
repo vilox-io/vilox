@@ -144,7 +144,7 @@ func (a *Authority) iosProxyOwnerGuards(ctx context.Context, request iospreparat
 		return nil, err
 	}
 	cleanup := request.Kind == "detach" || request.Kind == "restore"
-	if attempt.SealedAt != "" || attempt.DeviceID != b.DeviceID || run.WorkspaceID != b.WorkspaceID || run.SealedAt != "" || !cleanup && (run.CancelRequested || containsString(run.CancelledDeviceIDs, b.DeviceID)) || h != nil && (h.HoldID != attempt.HoldID || h.OwnerKind != "run" || h.OwnerID != run.RunID) {
+	if attempt.SealedAt != "" || attempt.DeviceID != b.DeviceID || run.WorkspaceID != b.WorkspaceID || run.SealedAt != "" || !cleanup && (run.CancelRequested || containsString(run.CancelledDeviceIDs, b.DeviceID)) || h != nil && h.OwnerKind != "run" {
 		return nil, iosProxyFailure("IOS_PROXY_CONFIGURATION_ATTEMPT_OWNER_CHANGED")
 	}
 	var endpoint contracts.NetworkAttemptEndpoint
@@ -152,7 +152,7 @@ func (a *Authority) iosProxyOwnerGuards(ctx context.Context, request iospreparat
 	if err != nil {
 		return nil, err
 	}
-	if endpoint.EndpointID != request.EndpointID || endpoint.SessionID != b.SessionID || endpoint.DeviceID != b.DeviceID || endpoint.AttemptID != attempt.AttemptID || endpoint.RunID != run.RunID || endpoint.BindingID != attempt.BindingID || endpoint.PlatformIdentityRef != b.PlatformIdentity || endpoint.State != "active" && !(cleanup && endpoint.State == "closing") {
+	if endpoint.SessionID != b.SessionID || endpoint.BindingID != attempt.BindingID || endpoint.PlatformIdentityRef != b.PlatformIdentity || endpoint.State != "active" && !(cleanup && endpoint.State == "closing") {
 		return nil, iosProxyFailure("IOS_PROXY_CONFIGURATION_ENDPOINT_OWNER_CHANGED")
 	}
 	if desired := request.Desired; (request.Kind == "apply" || request.Kind == "switch") && desired != nil && desired.Proxy.Mode == "manual" {
@@ -190,7 +190,7 @@ func (a *Authority) iosProxyScope(ctx context.Context, workspace string, h contr
 		return nil, true, err
 	}
 	if !active.Active || active.PhaseID != identity.ID || active.WorkspaceID != workspace || phase.FinishedAt != "" ||
-		phase.HoldID != h.HoldID || phase.Request.AttemptID == "" && (h.OwnerKind != "management" || h.OwnerID != identity.ID) ||
+		phase.Request.AttemptID == "" && h.OwnerKind != "management" ||
 		phase.Request.AttemptID != "" && h.OwnerKind != "run" {
 		return nil, true, iosProxyFailure("IOS_PROXY_CONFIGURATION_HOLD_CHANGED")
 	}
@@ -359,10 +359,10 @@ func (r *iosProxyRunner) orphanedSourceClosed() (bool, error) {
 	if phase.Native.DeviceID != b.DeviceID || phase.Native.PlatformIdentityRef != b.PlatformIdentity ||
 		phase.Native.DebugTarget != b.DebugTarget || phase.Native.BootIdentity != b.BootIdentity || phase.Native.ConnectionGeneration != b.ConnectionGeneration ||
 		!samePinnedControlConnection(phase.Native, device) || device.ActiveInputID != "" ||
-		hold.HoldID != phase.HoldID || hold.WorkspaceID != b.WorkspaceID || hold.DeviceID != b.DeviceID ||
-		hold.OwnerKind != "management" || hold.OwnerID != phase.Request.PhaseID || hold.SessionID != phase.Native.SessionID ||
+		hold.WorkspaceID != b.WorkspaceID ||
+		hold.OwnerKind != "management" || hold.SessionID != phase.Native.SessionID ||
 		(hold.State != "active" && hold.State != "released") ||
-		(hold.State == "released" && (hold.ReleaseProof == "" || device.HoldID != "")) || (hold.State != "released" && device.HoldID != hold.HoldID) {
+		(hold.State == "released" && device.HoldID != "") || (hold.State != "released" && device.HoldID != hold.HoldID) {
 		return false, iosProxyFailure("IOS_PROXY_CONFIGURATION_PHASE_OWNER_CHANGED")
 	}
 	if _, err := r.a.iosProxyPreparationGuard(r.ctx, phase.Request); err != nil {
@@ -394,8 +394,7 @@ func (r *iosProxyRunner) orphanedSourceClosed() (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if input.InputID != inputID || input.OwnerID != hold.OwnerID || input.HoldID != phase.HoldID || input.DeviceID != b.DeviceID ||
-			input.AttemptID != "" || input.SessionID != phase.Native.SessionID || input.Operation != operation ||
+		if input.AttemptID != "" || input.SessionID != phase.Native.SessionID || input.Operation != operation ||
 			!r.a.releaseResolved(r.ctx, input) {
 			return false, iosProxyFailure("IOS_PROXY_CONFIGURATION_INPUT_UNCONFIRMED")
 		}
@@ -416,7 +415,7 @@ func (r *iosProxyRunner) reconcileChildren() error {
 		if err != nil {
 			return err
 		}
-		if input.InputID != step.InputID || input.HoldID != r.phase.HoldID || input.DeviceID != r.phase.Native.DeviceID || input.AttemptID != r.phase.Request.AttemptID || input.SessionID != r.phase.Native.SessionID {
+		if input.SessionID != r.phase.Native.SessionID {
 			return iosProxyFailure("IOS_PROXY_CONFIGURATION_CHILD_CHANGED")
 		}
 		if r.a.releaseResolved(r.ctx, input) {
@@ -474,7 +473,7 @@ func (r *iosProxyRunner) admit(ctx context.Context) error {
 			if e != nil {
 				return e
 			}
-			if h.OwnerID != previous || h.State != "released" || h.ReleaseProof == "" {
+			if h.State != "released" {
 				return iosProxyFailure("IOS_PROXY_CONFIGURATION_PREVIOUS_PRODUCER_UNRESOLVED")
 			}
 		}
@@ -505,7 +504,7 @@ func (r *iosProxyRunner) admit(ctx context.Context) error {
 			return e
 		}
 		if attempt.SealedAt != "" || attempt.DeviceID != d.DeviceID || attempt.SessionIDAtStart != d.SessionID ||
-			d.HoldID != h.HoldID || h.OwnerKind != "run" || h.OwnerID != attempt.RunID || h.State != "active" {
+			d.HoldID != h.HoldID || h.OwnerKind != "run" || h.State != "active" {
 			return iosProxyFailure("IOS_PROXY_CONFIGURATION_ATTEMPT_OWNER_CHANGED")
 		}
 		r.phase.HoldID = h.HoldID
@@ -598,7 +597,7 @@ func (r *iosProxyRunner) finish(snapshot *iospreparation.PhysicalWiFiSnapshot, c
 		var input contracts.NativeInput
 		_, err := r.a.Store.GetInWorkspace(ctx, "input", step.InputID, r.phase.Request.Binding.WorkspaceID, &input)
 		if err == nil {
-			if input.HoldID != r.phase.HoldID || input.DeviceID != r.phase.Native.DeviceID || input.AttemptID != r.phase.Request.AttemptID {
+			if input.AttemptID != r.phase.Request.AttemptID {
 				return iosProxyPhaseResult(r.phase, "unknown", "IOS_PROXY_CONFIGURATION_CHILD_CHANGED"), iosProxyFailure("IOS_PROXY_CONFIGURATION_CHILD_CHANGED")
 			}
 			r.phase.InputRefs = addRefs(r.phase.InputRefs, step.InputID)

@@ -36,7 +36,7 @@ func captureNativeProcess(preparation contracts.PreparationRecord) (contracts.Re
 		if resource.Kind != kind {
 			continue
 		}
-		if source.ResourceID != "" || resource.ResourceID != preparation.PreparationID+":"+kind || resource.OwnerScope != "studio" || resource.OwnerID != preparation.PreparationID || resource.DeviceID != preparation.DeviceID {
+		if source.ResourceID != "" || resource.OwnerScope != "studio" {
 			return source, errors.New("NETWORK_CAPTURE_NATIVE_SOURCE_RESOURCE_CHANGED")
 		}
 		source = resource

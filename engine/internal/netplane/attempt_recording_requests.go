@@ -25,9 +25,6 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 	}
 	var admitted attemptRecording
 	_, err = n.DB.GetInWorkspace(ctx, "network_recording", recordingID, workspace, &admitted)
-	if err == nil && (admitted.RecordingID != recordingID || admitted.WorkspaceID != workspace || admitted.BindingID != bindingID || admitted.AttemptID != binding.Info.AttemptID) {
-		err = errors.New("NETWORK_RECORDING_OWNER_MISMATCH")
-	}
 	if err == nil && admitted.State != "cancelled" && ((admitted.State != "complete" && admitted.State != "incomplete") || admitted.ThroughSeq == nil) {
 		err = errors.New("NETWORK_RECORDING_NOT_CLOSED")
 	}
@@ -59,9 +56,6 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 		var recording attemptRecording
 		if _, err := n.DB.GetInWorkspace(read, "network_recording", recordingID, workspace, &recording); err != nil {
 			return nil, err
-		}
-		if recording.RecordingID != recordingID || recording.WorkspaceID != workspace || recording.BindingID != bindingID || recording.AttemptID != binding.Info.AttemptID {
-			return nil, errors.New("NETWORK_RECORDING_OWNER_MISMATCH")
 		}
 		result.ReadAt = store.Now()
 		if recording.State == "recording" {

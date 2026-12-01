@@ -106,8 +106,7 @@ func validatePreparationHardwareCarrier(r contracts.PreparationRecord, carrier c
 	if expected.DeviceID == "" || expected.PlatformIdentityRef == "" || expected.Kind == "" || carrier.DebugTarget == "" {
 		return errors.New("PREPARATION_CARRIER_IDENTITY_REQUIRED")
 	}
-	if expected.DeviceID != r.DeviceID || expected.Platform != "harmony" ||
-		carrier.DeviceID != expected.DeviceID || carrier.Platform != expected.Platform ||
+	if expected.Platform != "harmony" || carrier.DeviceID != expected.DeviceID || carrier.Platform != expected.Platform ||
 		carrier.Kind != expected.Kind || carrier.PlatformIdentityRef != expected.PlatformIdentityRef {
 		return errors.New("PREPARATION_CARRIER_IDENTITY_MISMATCH")
 	}

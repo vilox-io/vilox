@@ -170,7 +170,7 @@ func (p *Provider) ReadIOSAgentJournal(ctx context.Context, d contracts.Device, 
 		return contracts.DecodeJSON(lease.RestoreResult, output)
 	}
 	var owner contracts.NativeNetworkCaptureOwner
-	if contracts.DecodeJSON(q["owner"], &owner) != nil || owner.DeviceID != d.DeviceID {
+	if contracts.DecodeJSON(q["owner"], &owner) != nil {
 		return captureProtocol("NETWORK_CAPTURE_OWNER_MISMATCH")
 	}
 	key, e := IOSAgentControlSHA(owner)
@@ -192,7 +192,7 @@ func (p *Provider) ReadIOSAgentJournal(ctx context.Context, d contracts.Device, 
 	if err = read("observation-"+key+".json", &snapshot); err != nil {
 		return err
 	}
-	if snapshot.Version != "1" || snapshot.Bootstrap != binding.BootstrapSHA256 || snapshot.Owner != owner || !reflect.DeepEqual(snapshot.SourceIdentity, binding.SourceIdentity) || snapshot.PlanHash == "" {
+	if snapshot.Version != "1" || snapshot.Bootstrap != binding.BootstrapSHA256 || !reflect.DeepEqual(snapshot.SourceIdentity, binding.SourceIdentity) || snapshot.PlanHash == "" {
 		return captureProtocol("IOS_AGENT_CONTROL_JOURNAL_OWNER_CHANGED")
 	}
 	if method == "events" || method == "source-events" {

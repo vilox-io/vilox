@@ -72,7 +72,7 @@ func launched(r contracts.PreparationRecord) bool {
 
 func preparationResource(r contracts.PreparationRecord, kind string) (contracts.ResourceClosure, bool) {
 	for _, resource := range r.Resources {
-		if resource.Kind == kind && resource.OwnerID == r.PreparationID && resource.DeviceID == r.DeviceID {
+		if resource.Kind == kind {
 			return resource, true
 		}
 	}

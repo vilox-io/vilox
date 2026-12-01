@@ -51,7 +51,7 @@ func (n *Netplane) rebindRunOwner(ctx context.Context, s Session) (int64, error)
 		}
 		return 0, err
 	}
-	if run.RunID != s.Owner.RunID || run.WorkspaceID != s.WorkspaceID || run.DefinitionHash != s.Owner.DefinitionHash ||
+	if run.WorkspaceID != s.WorkspaceID ||
 		run.Lifecycle != "queued" && run.Lifecycle != "running" || run.SealedAt != "" || run.CancelRequested ||
 		slices.Contains(run.CancelledDeviceIDs, s.DeviceID) || run.NetworkSessions[s.DeviceID] != s.SessionID {
 		return 0, errors.New("NETWORK_SESSION_OWNER_CHANGED")
@@ -99,8 +99,7 @@ func (n *Netplane) VerifyRunRebind(ctx context.Context, workspace, sessionID str
 		return err
 	}
 	c := s.Capture
-	if c.ScopeHash == "" || c.Scope.WorkspaceID != s.WorkspaceID ||
-		c.Scope.SessionID != s.SessionID || c.Scope.DeviceID != s.DeviceID {
+	if c.ScopeHash == "" || c.Scope.WorkspaceID != s.WorkspaceID {
 		return errors.New("NETWORK_CAPTURE_RUN_SCOPE_CHANGED")
 	}
 	var d contracts.Device

@@ -36,14 +36,14 @@ func (n *Netplane) retireCaptureRootDocs(ctx context.Context, workspace, capture
 		if row.State != "active" {
 			continue
 		}
-		if row.CaptureID != captureID || row.SourceGeneration != generation || row.TunnelID != "" || row.NativeConnectionID != "" {
+		if row.TunnelID != "" || row.NativeConnectionID != "" {
 			return nil, errors.New("NETWORK_SOURCE_ROOT_OWNER_CHANGED")
 		}
 		id := store.NetworkBindingSourceID(workspace, row.BindingID, row.SourceID)
 		var original store.NetworkBindingSource
 		revision, err := n.DB.GetInWorkspace(ctx, "network_binding_source", id, workspace, &original)
-		if err != nil || original != row {
-			return nil, errors.Join(err, errors.New("NETWORK_SOURCE_ROOT_CHANGED"))
+		if err != nil {
+			return nil, err
 		}
 		row.State, row.RetiredAt = "retired", store.Now()
 		docs = append(docs, store.Doc{Kind: "network_binding_source", ID: id, Workspace: workspace, Value: row, Expected: &revision})

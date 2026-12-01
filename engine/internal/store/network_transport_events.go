@@ -32,8 +32,7 @@ type NetworkTransportIdentity struct {
 
 func (i NetworkTransportIdentity) MatchesBinding(workspace string, b contracts.Binding) bool {
 	return i.WorkspaceID == workspace && i.SessionID == b.SessionID && i.BindingID == b.BindingID &&
-		i.DeviceID == b.DeviceID && i.Generation == b.Revision && i.OwnerScope == b.OwnerScope &&
-		i.OwnerID == b.OwnerID && i.AttemptID == b.AttemptID
+		i.Generation == b.Revision && i.OwnerScope == b.OwnerScope
 }
 
 type NetworkTransportEvidenceRecord struct {

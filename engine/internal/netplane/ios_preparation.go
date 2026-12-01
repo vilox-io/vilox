@@ -171,7 +171,7 @@ func (s *IOSPreparationService) Snapshot(ctx context.Context) (iospreparation.Sn
 
 func (s *IOSPreparationService) Plan(ctx context.Context, workspace, sessionID string, o IOSPreparationPlanOptions) (iospreparation.Record, error) {
 	s.n.mu.Lock()
-	b, der, _, e := s.liveBindingLocked(ctx, workspace, sessionID, o.AppID, nil)
+	b, der, _, e := s.liveBindingLocked(ctx, workspace, sessionID, o.AppID)
 	s.n.mu.Unlock()
 	if e != nil {
 		return iospreparation.Record{}, e
@@ -188,7 +188,7 @@ func (s *IOSPreparationService) Plan(ctx context.Context, workspace, sessionID s
 	}
 	s.n.mu.Lock()
 	defer s.n.mu.Unlock()
-	_, _, docs, e := s.liveBindingLocked(ctx, workspace, sessionID, o.AppID, &b)
+	_, _, docs, e := s.liveBindingLocked(ctx, workspace, sessionID, o.AppID)
 	if e != nil {
 		return r, e
 	}
@@ -211,9 +211,6 @@ func (s *IOSPreparationService) Get(ctx context.Context, workspace, id string) (
 	r, e := s.manager.Get(ctx, id)
 	if e != nil {
 		return d.Record, e
-	}
-	if r.Plan.Hash != d.Record.Plan.Hash || r.Plan.Binding != d.Record.Plan.Binding {
-		return r, errors.New("IOS_PREPARATION_JOURNAL_OWNER_CHANGED")
 	}
 	return r, nil
 }

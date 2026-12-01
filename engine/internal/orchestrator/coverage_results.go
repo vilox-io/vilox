@@ -94,7 +94,7 @@ func (o *Orchestrator) coverageRun(ctx context.Context, workspace, id string) (c
 		return value, err
 	}
 	run := value.run
-	if run.WorkspaceID != workspace || run.RunID != id {
+	if run.WorkspaceID != workspace {
 		return value, errors.New("COVERAGE_RUN_SCOPE_INVALID")
 	}
 	for _, attemptID := range run.AttemptIDs {
@@ -107,7 +107,7 @@ func (o *Orchestrator) coverageRun(ctx context.Context, workspace, id string) (c
 			continue
 		}
 		assignment, assigned := assignmentFor(run, attempt.CellID)
-		if attempt.AttemptID != attemptID || attempt.RunID != id || !contains(run.DeviceIDs, attempt.DeviceID) || !assigned || assignment.DeviceID != attempt.DeviceID || assignment.AssignmentRevision != attempt.AssignmentRevision || !contains(assignment.AttemptIDs, attemptID) {
+		if !contains(run.DeviceIDs, attempt.DeviceID) || !assigned || assignment.DeviceID != attempt.DeviceID || assignment.AssignmentRevision != attempt.AssignmentRevision || !contains(assignment.AttemptIDs, attemptID) {
 			value.issue = "COVERAGE_ATTEMPT_IDENTITY_MISMATCH"
 		}
 		value.attempts = append(value.attempts, attempt)
@@ -163,7 +163,7 @@ func (o *Orchestrator) coverageRun(ctx context.Context, workspace, id string) (c
 	}
 	seen := map[string]bool{}
 	for _, attempt := range report.Attempts {
-		if seen[attempt.AttemptID] || !contains(run.AttemptIDs, attempt.AttemptID) || attempt.RunID != id || !contains(run.DeviceIDs, attempt.DeviceID) || contracts.Validate("Attempt", attempt) != nil {
+		if seen[attempt.AttemptID] || !contains(run.AttemptIDs, attempt.AttemptID) || !contains(run.DeviceIDs, attempt.DeviceID) || contracts.Validate("Attempt", attempt) != nil {
 			value.issue = "COVERAGE_REPORT_INVALID"
 		}
 		seen[attempt.AttemptID] = true
@@ -194,7 +194,7 @@ func (o *Orchestrator) coverageRun(ctx context.Context, workspace, id string) (c
 }
 
 func coveragePlanMatches(run contracts.Run, plan RunPlan) bool {
-	return plan.RunID == run.RunID && plan.WorkspaceID == run.WorkspaceID && plan.DefinitionHash == run.DefinitionHash && plan.Hash != "" && sameVerificationSnapshot(plan.CoverageTargets, run.CoverageTargets) && validateRunAssignments(run, plan) == nil
+	return plan.WorkspaceID == run.WorkspaceID && plan.Hash != "" && sameVerificationSnapshot(plan.CoverageTargets, run.CoverageTargets) && validateRunAssignments(run, plan) == nil
 }
 
 func coverageBindingResults(cell contracts.CoverageCell, binding contracts.CoverageBinding, test workersup.ManifestTest, runs []coverageRun) []contracts.CoverageRunResult {
@@ -316,7 +316,7 @@ func coverageAttemptResult(cell contracts.CoverageCell, binding contracts.Covera
 		result.Reason = run.issue
 		return result
 	}
-	if run.run.SealedAt == "" || attempt.SealedAt == "" || attempt.DefinitionHash != binding.DefinitionHash || attempt.RunID != run.run.RunID || attempt.TestID != binding.TestID {
+	if run.run.SealedAt == "" || attempt.SealedAt == "" || attempt.TestID != binding.TestID {
 		return result
 	}
 	deviceProof := false

@@ -47,9 +47,6 @@ func (n *Netplane) closeAndroidCapture(ctx context.Context, workspace, sessionID
 	}
 	s := n.AndroidCapture
 	r, _, err := s.record(ctx, workspace, session.Capture.Facts.NativeCaptureID)
-	if err == nil && (r.Capture.SessionID != sessionID || r.Capture.Owner.DeviceID != session.DeviceID) {
-		err = errors.New("ANDROID_CAPTURE_SESSION_OWNER_CHANGED")
-	}
 	n.mu.Unlock()
 	if err != nil {
 		return err

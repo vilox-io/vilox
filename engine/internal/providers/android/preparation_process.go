@@ -71,9 +71,6 @@ func (p *Provider) closeOwnedNativeProcess(ctx context.Context, r contracts.Prep
 }
 
 func (p *Provider) ClosePreparationResourceVia(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device) (string, error) {
-	if resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID {
-		return "", errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
-	}
 	if resource.Kind != "android_native_process" {
 		return "", errors.New("PREPARATION_RESOURCE_CARRIER_UNSUPPORTED")
 	}

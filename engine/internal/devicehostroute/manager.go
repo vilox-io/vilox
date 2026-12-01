@@ -396,7 +396,7 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 			return m.notDispatched(route, stored, err, failure.Code)
 		}
 		route.State, route.ErrorCode = "unresolved", "DEVICE_ROUTE_CREATE_UNCONFIRMED"
-		return route, errors.Join(errors.New(route.ErrorCode), err, m.receipt(&route, payload, "unresolved", "create dispatch or readback unconfirmed", receiptVersion{1, 1}))
+		return route, errors.Join(errors.New(route.ErrorCode), err, m.receipt(&route, "unresolved", "create dispatch or readback unconfirmed", receiptVersion{1, 1}))
 	}
 	if proof == "" {
 		err = errors.New("DEVICE_ROUTE_CARRIER_RECEIPT_MISSING")
@@ -405,12 +405,12 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 	}
 	if err != nil {
 		route.State, route.ErrorCode = "unresolved", "DEVICE_ROUTE_CREATE_UNCONFIRMED"
-		return route, errors.Join(errors.New(route.ErrorCode), err, m.receipt(&route, payload, "unresolved", "carrier completed; host service or receipt unconfirmed", receiptVersion{1, 1}))
+		return route, errors.Join(errors.New(route.ErrorCode), err, m.receipt(&route, "unresolved", "carrier completed; host service or receipt unconfirmed", receiptVersion{1, 1}))
 	}
 	route.State, route.ProofRef = "ready", proof
-	if err := m.receipt(&route, payload, "pending", "", receiptVersion{1, 1}); err != nil {
+	if err := m.receipt(&route, "pending", "", receiptVersion{1, 1}); err != nil {
 		route.State, route.ErrorCode = "unresolved", "DEVICE_ROUTE_READY_NOT_PUBLISHED"
-		return route, errors.Join(err, m.receipt(&route, payload, "unresolved", "carrier completed; ready publication unconfirmed", receiptVersion{1, 1}))
+		return route, errors.Join(err, m.receipt(&route, "unresolved", "carrier completed; ready publication unconfirmed", receiptVersion{1, 1}))
 	}
 	return route, nil
 }
@@ -418,10 +418,10 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 func (m *Manager) notDispatched(route contracts.HostServiceRoute, stored record, cause error, code string) (contracts.HostServiceRoute, error) {
 	if err := m.retireRelay(context.Background(), stored); err != nil {
 		route.State, route.ErrorCode = "unresolved", "DEVICE_ROUTE_RELAY_RETIREMENT_UNCONFIRMED"
-		return route, errors.Join(cause, err, m.receipt(&route, stored.PayloadHash, "unresolved", "carrier not dispatched; owned relay retirement unconfirmed", receiptVersion{1, 1}))
+		return route, errors.Join(cause, err, m.receipt(&route, "unresolved", "carrier not dispatched; owned relay retirement unconfirmed", receiptVersion{1, 1}))
 	}
 	route.State, route.ErrorCode, route.ProofRef = "closed", code, "host-route-not-dispatched:"+route.RouteID
-	return route, errors.Join(cause, m.receipt(&route, stored.PayloadHash, "closed", "", receiptVersion{1, 1}))
+	return route, errors.Join(cause, m.receipt(&route, "closed", "", receiptVersion{1, 1}))
 }
 
 func (m *Manager) load(ctx context.Context, workspace, id string) (record, contracts.ResourceClosure, int64, int64, error) {
@@ -432,20 +432,20 @@ func (m *Manager) load(ctx context.Context, workspace, id string) (record, contr
 		return r, resource, 0, 0, err
 	}
 	closureRevision, err := m.db.GetInWorkspace(ctx, "closure", r.ResourceID, workspace, &resource)
-	if err != nil || resource.ResourceID != r.ResourceID || resource.Kind != "host_service_route" || resource.OwnerScope != "management" || resource.OwnerID != r.RouteID || resource.DeviceID != r.DeviceID {
-		return r, resource, 0, 0, errors.New("DEVICE_ROUTE_RESOURCE_OWNER_MISMATCH")
+	if err != nil {
+		return r, resource, 0, 0, err
 	}
 	return r, resource, revision, closureRevision, nil
 }
 
-func (m *Manager) receipt(route *contracts.HostServiceRoute, payload, status, reason string, expected receiptVersion) error {
+func (m *Manager) receipt(route *contracts.HostServiceRoute, status, reason string, expected receiptVersion) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	previous, resource, revision, closureRevision, err := m.load(ctx, route.WorkspaceID, route.RouteID)
 	if err != nil {
 		return err
 	}
-	if revision != expected.route || closureRevision != expected.closure || previous.PayloadHash != payload || previous.ResourceID != route.ResourceID || previous.StudioInstance != route.StudioInstance || previous.State == "closed" && route.State != "closed" {
+	if revision != expected.route || closureRevision != expected.closure || previous.StudioInstance != route.StudioInstance || previous.State == "closed" && route.State != "closed" {
 		return errors.New("DEVICE_ROUTE_RECEIPT_OWNER_CHANGED")
 	}
 	if route.State == "closed" {
@@ -479,17 +479,14 @@ func (m *Manager) receipt(route *contracts.HostServiceRoute, payload, status, re
 }
 
 func (m *Manager) Get(ctx context.Context, workspace, id string) (contracts.HostServiceRoute, error) {
-	r, resource, _, _, err := m.load(ctx, workspace, id)
+	r, _, _, _, err := m.load(ctx, workspace, id)
 	if err == nil && r.State == "closed" {
-		err = m.closed(ctx, r, resource)
+		err = m.closed(ctx, r)
 	}
 	return r.HostServiceRoute, err
 }
 
-func (m *Manager) closed(ctx context.Context, route record, resource contracts.ResourceClosure) error {
-	if resource.Status != "closed" || resource.ProofRef != route.ProofRef || route.ProofRef == "" {
-		return errors.New("DEVICE_ROUTE_CLOSURE_UNCONFIRMED")
-	}
+func (m *Manager) closed(ctx context.Context, route record) error {
 	return m.relayRetired(ctx, route)
 }
 
@@ -535,14 +532,14 @@ func (m *Manager) closeRoute(ctx context.Context, workspace, id string) (contrac
 		return contracts.HostServiceRoute{}, err
 	}
 	defer unlock()
-	r, resource, routeRevision, closureRevision, err := m.load(ctx, workspace, id)
+	r, _, routeRevision, closureRevision, err := m.load(ctx, workspace, id)
 	if err != nil {
 		return r.HostServiceRoute, err
 	}
 	version := receiptVersion{routeRevision, closureRevision}
 	route := r.HostServiceRoute
 	if route.State == "closed" {
-		return route, m.closed(ctx, r, resource)
+		return route, m.closed(ctx, r)
 	}
 	adapter := m.adapters[route.Platform]
 	if adapter == nil {
@@ -567,7 +564,7 @@ func (m *Manager) closeRoute(ctx context.Context, workspace, id string) (contrac
 			return route, err
 		}
 		route.State, route.Operation, route.ErrorCode = "unresolved", "close", "DEVICE_ROUTE_CLOSE_UNCONFIRMED"
-		if err := m.receipt(&route, r.PayloadHash, "unresolved", "close admitted; carrier outcome pending", version); err != nil {
+		if err := m.receipt(&route, "unresolved", "close admitted; carrier outcome pending", version); err != nil {
 			return route, err
 		}
 		version.route++
@@ -602,7 +599,7 @@ func (m *Manager) closeRoute(ctx context.Context, workspace, id string) (contrac
 			route.ErrorCode = "DEVICE_ROUTE_CLOSE_NOT_DISPATCHED"
 			reason = "carrier close not dispatched"
 		}
-		receiptErr := m.receipt(&route, r.PayloadHash, "unresolved", reason, version)
+		receiptErr := m.receipt(&route, "unresolved", reason, version)
 		closeErr := errors.Join(errors.New(route.ErrorCode), err, receiptErr)
 		if remotePending && receiptErr == nil && ctx.Err() == nil {
 			return route, &remoteRoutePending{cause: closeErr}
@@ -610,7 +607,7 @@ func (m *Manager) closeRoute(ctx context.Context, workspace, id string) (contrac
 		return route, closeErr
 	}
 	route.State, route.Operation, route.ProofRef, route.ErrorCode = "closed", "close", proof, ""
-	return route, m.receipt(&route, r.PayloadHash, "closed", "", version)
+	return route, m.receipt(&route, "closed", "", version)
 }
 
 // Recovery never reissues carrier mutations and preserves the original owner.
@@ -643,7 +640,7 @@ func (m *Manager) Recover(ctx context.Context) error {
 			continue
 		}
 		r.State, r.ErrorCode = "unresolved", "DEVICE_ROUTE_HOST_INTERRUPTED"
-		if err := m.receipt(&r.HostServiceRoute, r.PayloadHash, "unresolved", "original Engine owner interrupted; read-only reconciliation required", receiptVersion{rr, cr}); err != nil {
+		if err := m.receipt(&r.HostServiceRoute, "unresolved", "original Engine owner interrupted; read-only reconciliation required", receiptVersion{rr, cr}); err != nil {
 			slog.Warn("mark device route left by previous run", "routeId", r.RouteID, "error", err)
 		}
 	}

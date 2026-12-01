@@ -60,8 +60,7 @@ func nativeForwardBinding(d contracts.Device, r contracts.PreparationRecord) err
 		if resource.Kind != "native_forward" {
 			continue
 		}
-		if resource.ResourceID != r.PreparationID+":native_forward" || resource.OwnerID != r.PreparationID ||
-			resource.DeviceID != d.DeviceID || resource.Status != "pending" {
+		if resource.ResourceID != r.PreparationID+":native_forward" || resource.DeviceID != d.DeviceID || resource.Status != "pending" {
 			return failure
 		}
 		dispatched := false

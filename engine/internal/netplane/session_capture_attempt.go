@@ -109,9 +109,6 @@ func (n *Netplane) readCaptureRouting(ctx context.Context, s Session) (contracts
 		if err != nil {
 			return contracts.NativeNetworkCaptureRoutingResult{}, err
 		}
-		if r.Plan.Owner.NetworkSessionID != s.SessionID || r.Plan.Owner.DeviceID != s.DeviceID {
-			return contracts.NativeNetworkCaptureRoutingResult{}, errors.New("NETWORK_CAPTURE_SOURCE_OWNER_CHANGED")
-		}
 		if _, err = n.captureControlDevice(ctx, r.Device); err != nil {
 			return contracts.NativeNetworkCaptureRoutingResult{}, err
 		}

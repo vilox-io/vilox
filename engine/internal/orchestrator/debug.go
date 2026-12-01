@@ -31,14 +31,14 @@ func (o *Orchestrator) debugRunAttempt(ctx context.Context, workspace, runID, at
 	if _, err := o.Store.GetInWorkspace(ctx, "run", runID, workspace, &run); err != nil {
 		return run, attempt, err
 	}
-	if run.RunID != runID || run.WorkspaceID != workspace {
+	if run.WorkspaceID != workspace {
 		return run, attempt, errors.New("FORBIDDEN")
 	}
 	if attemptID != "" {
 		if _, err := o.Store.GetInWorkspace(ctx, "attempt", attemptID, workspace, &attempt); err != nil {
 			return run, attempt, err
 		}
-		if attempt.AttemptID != attemptID || attempt.RunID != runID || !contains(run.AttemptIDs, attemptID) {
+		if !contains(run.AttemptIDs, attemptID) {
 			return run, attempt, errors.New("FORBIDDEN")
 		}
 	}
@@ -176,9 +176,6 @@ func (o *Orchestrator) DebugStatus(ctx context.Context, workspace, runID string)
 		} else if err != nil {
 			return status, err
 		}
-		if checkpoint.RunID != runID || checkpoint.AttemptID != attemptID {
-			return status, errors.New("DEBUG_CHECKPOINT_SCOPE_MISMATCH")
-		}
 		if checkpoint.Status == "paused" {
 			_, attempt, err := o.debugRunAttempt(ctx, workspace, runID, attemptID)
 			if err != nil {
@@ -217,7 +214,7 @@ func (o *Orchestrator) DebugResume(ctx context.Context, workspace, runID, attemp
 	if err != nil {
 		return result, err
 	}
-	if current.CheckpointID != checkpointID || current.RunID != runID || current.Status != "paused" {
+	if current.Status != "paused" {
 		return result, errors.New("DEBUG_CHECKPOINT_NOT_PAUSED")
 	}
 	var latest contracts.Run

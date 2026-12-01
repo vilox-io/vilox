@@ -167,9 +167,7 @@ func (n *Netplane) iosPacketCaptureProofLocked(ctx context.Context, s Session) (
 	want := iosPacketCaptureResource(r)
 	var closure contracts.ResourceClosure
 	cr, err := n.DB.GetInWorkspace(ctx, "closure", want.ResourceID, s.WorkspaceID, &closure)
-	if err != nil || r.Plan.Owner.NetworkSessionID != s.SessionID || r.Device.DeviceID != s.DeviceID ||
-		!r.Closed || r.ProofRef == "" || closure.Kind != want.Kind || closure.OwnerScope != want.OwnerScope ||
-		closure.OwnerID != want.OwnerID || closure.DeviceID != want.DeviceID || closure.Status != "closed" || closure.ProofRef != r.ProofRef {
+	if err != nil || !r.Closed || closure.Status != "closed" {
 		return nil, errors.New("IOS_PACKET_CAPTURE_CLEANUP_REQUIRED")
 	}
 	return []store.Doc{
@@ -215,7 +213,7 @@ func (n *Netplane) startIOSPacketAttemptCapture(ctx context.Context, s Session, 
 	if err != nil {
 		return err
 	}
-	if !r.runScoped() || r.RunID != binding.OwnerID || r.Plan.Owner.NetworkSessionID != s.SessionID {
+	if !r.runScoped() {
 		return errors.New("IOS_PACKET_CAPTURE_RUN_OWNER_CHANGED")
 	}
 	if r.Result.State == "active" {
@@ -280,7 +278,7 @@ func (n *Netplane) closeIOSPacketRunCapture(ctx context.Context, workspace, sess
 	if err != nil || !r.runScoped() {
 		return err
 	}
-	if s.Owner.Kind != "run" || s.Owner.RunID != runID || r.RunID != runID || r.Plan.Owner.NetworkSessionID != sessionID {
+	if s.Owner.Kind != "run" || s.Owner.RunID != runID {
 		return errors.New("IOS_PACKET_CAPTURE_RUN_OWNER_CHANGED")
 	}
 	return n.IOSPacketCapture.Close(ctx, workspace, r.Plan.Owner.CaptureID)
@@ -296,9 +294,6 @@ func (n *Netplane) detachIOSPacketAttemptCapture(ctx context.Context, workspace 
 	}
 	if err != nil {
 		return err
-	}
-	if r.EndpointID != endpoint.EndpointID || r.RunID != endpoint.RunID || r.Plan.Owner.NetworkSessionID != endpoint.SessionID {
-		return errors.New("IOS_PACKET_CAPTURE_ATTEMPT_OWNER_CHANGED")
 	}
 	return n.IOSPacketCapture.Close(ctx, workspace, r.Plan.Owner.CaptureID)
 }
@@ -366,8 +361,7 @@ func (n *Netplane) iosPacketSessionClosureFacts(ctx context.Context, s Session, 
 		}
 		// A closed preflight that never admitted Native Prepare acquired no
 		// configuration lease. Its capture proof is not a restoration receipt.
-		if r.Closed && !r.RootAdmitted && r.LastRequestID == "" &&
-			r.Plan.Owner.NetworkSessionID == s.SessionID && r.Device.DeviceID == s.DeviceID {
+		if r.Closed && !r.RootAdmitted && r.LastRequestID == "" {
 			c.Facts.IosPacketTunnelConfigurationLease = nil
 			c.Facts.IosPacketTunnelConfigurationRestore = nil
 			c.Facts.RestoreVerified, c.Facts.ProxyVerified = false, false

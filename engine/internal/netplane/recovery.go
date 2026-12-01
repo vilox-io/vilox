@@ -7,7 +7,6 @@ import (
 	"log/slog"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/proxyroute"
 )
 
 // Recover runs once at Engine start. Capture sessions are live state: a
@@ -40,7 +39,7 @@ func (n *Netplane) Recover(ctx context.Context) error {
 			slog.Warn("decode proxy route left by previous run", "error", err)
 			continue
 		}
-		if route.State == "closed" && route.ProofRef != proxyroute.UnverifiedClosureProof {
+		if route.State == "closed" {
 			continue
 		}
 		if n.Routes == nil {

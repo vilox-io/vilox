@@ -15,7 +15,7 @@ import (
 // Caller holds n.mu, so a close/borrow cannot slip between the actual listener
 // ownership check and the SQLite CAS claim. Rule generation is pinned at claim;
 // listenerID identifies the listener lifetime rather than a process PID/port.
-func (s *IOSPreparationService) liveBindingLocked(ctx context.Context, workspace, sessionID, app string, expected *iospreparation.Binding) (iospreparation.Binding, []byte, []store.Doc, error) {
+func (s *IOSPreparationService) liveBindingLocked(ctx context.Context, workspace, sessionID, app string) (iospreparation.Binding, []byte, []store.Doc, error) {
 	var empty iospreparation.Binding
 	var session Session
 	sr, e := s.n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session)
@@ -23,7 +23,7 @@ func (s *IOSPreparationService) liveBindingLocked(ctx context.Context, workspace
 		return empty, nil, nil, e
 	}
 	l := s.n.listeners[sessionID]
-	if s.n.shuttingDown || session.SessionID != sessionID || session.WorkspaceID != workspace || session.DeviceID == "" || session.State != "active" || session.Owner.RunID != "" || !listenerLive(l) || l.captureRestoring || !sameSession(l.session, session) || l.current == nil || l.current.Info.OwnerScope != "manual" || l.current.Info.OwnerID != sessionID || l.current.Info.BindingID != session.BindingID {
+	if s.n.shuttingDown || session.DeviceID == "" || session.State != "active" || session.Owner.RunID != "" || !listenerLive(l) || l.captureRestoring || l.current == nil || l.current.Info.BindingID != session.BindingID {
 		return empty, nil, nil, errors.New("IOS_PREPARATION_ACTIVE_MANUAL_SESSION_REQUIRED")
 	}
 	var ws contracts.Workspace
@@ -39,7 +39,7 @@ func (s *IOSPreparationService) liveBindingLocked(ctx context.Context, workspace
 	if e != nil {
 		return empty, nil, nil, e
 	}
-	if device.DeviceID != session.DeviceID || device.Platform != "ios" || device.Presence.Status != "present" || device.PlatformIdentityRef == "" || device.DebugTarget == "" || device.BootIdentity == "" || device.ConnectionGeneration == "" {
+	if device.Platform != "ios" || device.Presence.Status != "present" || device.PlatformIdentityRef == "" || device.DebugTarget == "" || device.BootIdentity == "" || device.ConnectionGeneration == "" {
 		return empty, nil, nil, errors.New("IOS_PREPARATION_DEVICE_IDENTITY_REQUIRED")
 	}
 	var route contracts.ProxyRoute
@@ -47,7 +47,7 @@ func (s *IOSPreparationService) liveBindingLocked(ctx context.Context, workspace
 	if e != nil {
 		return empty, nil, nil, e
 	}
-	if route.RouteID != session.RouteID || route.WorkspaceID != workspace || route.SessionID != sessionID || route.DeviceID != device.DeviceID || route.StudioInstance != s.config.EngineInstance || route.EndpointID != "" || route.Kind != "direct" || route.Platform != "ios" || route.RuntimeKind != device.Kind || route.State != "ready" || route.ProofRef == "" || route.HostAddress != session.Address || route.PlatformIdentityRef != device.PlatformIdentityRef || route.DebugTarget != device.DebugTarget || route.BootIdentity != device.BootIdentity || route.ConnectionGeneration != device.ConnectionGeneration {
+	if route.StudioInstance != s.config.EngineInstance || route.EndpointID != "" || route.Kind != "direct" || route.Platform != "ios" || route.RuntimeKind != device.Kind || route.State != "ready" || route.HostAddress != session.Address || route.PlatformIdentityRef != device.PlatformIdentityRef || route.DebugTarget != device.DebugTarget || route.BootIdentity != device.BootIdentity || route.ConnectionGeneration != device.ConnectionGeneration {
 		return empty, nil, nil, errors.New("IOS_PREPARATION_EXACT_MANUAL_ROUTE_REQUIRED")
 	}
 	var routeClosure contracts.ResourceClosure
@@ -55,7 +55,7 @@ func (s *IOSPreparationService) liveBindingLocked(ctx context.Context, workspace
 	if e != nil {
 		return empty, nil, nil, e
 	}
-	if routeClosure.Kind != "proxy_route" || routeClosure.OwnerScope != "manual" || routeClosure.OwnerID != sessionID || routeClosure.DeviceID != device.DeviceID || routeClosure.Status != "pending" || routeClosure.ProofRef != route.ProofRef {
+	if routeClosure.Status != "pending" {
 		return empty, nil, nil, errors.New("IOS_PREPARATION_ROUTE_CLOSURE_CHANGED")
 	}
 	var binding contracts.Binding
@@ -63,7 +63,7 @@ func (s *IOSPreparationService) liveBindingLocked(ctx context.Context, workspace
 	if e != nil {
 		return empty, nil, nil, e
 	}
-	if binding.BindingID != session.BindingID || binding.SessionID != sessionID || binding.DeviceID != device.DeviceID || binding.OwnerScope != "manual" || binding.OwnerID != sessionID || binding.State != "active" || !binding.Ready {
+	if binding.State != "active" || !binding.Ready {
 		return empty, nil, nil, errors.New("IOS_PREPARATION_BINDING_CHANGED")
 	}
 	ca, cr, e := hostCA(ctx, s.n.DB, false)
@@ -77,9 +77,6 @@ func (s *IOSPreparationService) liveBindingLocked(ctx context.Context, workspace
 		l.iosLifetimeID = store.ID("ios_listener")
 	}
 	b := iospreparation.Binding{EngineInstance: s.config.EngineInstance, WorkspaceID: workspace, SessionID: sessionID, ListenerID: l.iosLifetimeID, HostAddress: session.Address, SessionGeneration: session.Generation, NetworkBindingID: session.BindingID, RouteID: route.RouteID, DeviceID: device.DeviceID, PlatformIdentity: device.PlatformIdentityRef, DebugTarget: device.DebugTarget, BootIdentity: device.BootIdentity, ConnectionGeneration: device.ConnectionGeneration, AppID: app, RuntimeKind: device.Kind, ProxyAddress: route.ProxyAddress, CASHA256: digest.Hash(ca.Cert.Raw)}
-	if expected != nil && b != *expected {
-		return empty, nil, nil, errors.New("IOS_PREPARATION_OWNER_CHANGED")
-	}
 	docs := []store.Doc{
 		{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &wr, ReadOnly: true},
 		{Kind: "network_session", ID: sessionID, Workspace: workspace, Expected: &sr, ReadOnly: true},
@@ -111,7 +108,7 @@ func (s *IOSPreparationService) validateLive(ctx context.Context, b iospreparati
 			return e
 		}
 		l := s.n.listeners[b.SessionID]
-		if s.n.shuttingDown || !listenerLive(l) || l.iosLifetimeID != b.ListenerID || session.DeviceID != b.DeviceID || session.Capture.Facts.IosPlanID != d.Record.Plan.ID && session.Handover.ManualCapture.Facts.IosPlanID != d.Record.Plan.ID || l.CA == nil || l.CA.Cert == nil || digest.Hash(l.CA.Cert.Raw) != b.CASHA256 {
+		if s.n.shuttingDown || !listenerLive(l) || l.iosLifetimeID != b.ListenerID || session.Capture.Facts.IosPlanID != d.Record.Plan.ID && session.Handover.ManualCapture.Facts.IosPlanID != d.Record.Plan.ID || l.CA == nil || l.CA.Cert == nil || digest.Hash(l.CA.Cert.Raw) != b.CASHA256 {
 			return errors.New("IOS_PREPARATION_OWNER_CHANGED")
 		}
 		var device contracts.Device
@@ -124,7 +121,7 @@ func (s *IOSPreparationService) validateLive(ctx context.Context, b iospreparati
 		_, _, _, _, e = s.cleanupDocumentsLocked(ctx, d.Record)
 		return e
 	}
-	_, _, _, e = s.liveBindingLocked(ctx, b.WorkspaceID, b.SessionID, b.AppID, &b)
+	_, _, _, e = s.liveBindingLocked(ctx, b.WorkspaceID, b.SessionID, b.AppID)
 	return e
 }
 

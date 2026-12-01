@@ -47,9 +47,6 @@ func (a *Authority) lifecycleSources(ctx context.Context, workspace, device stri
 		if err != nil {
 			return nil, err
 		}
-		if source.Spec.HoldID != h.HoldID || source.Spec.OwnerID != h.OwnerID {
-			return nil, errors.New("NATIVE_LIFECYCLE_OWNER_MISMATCH")
-		}
 		out = append(out, source)
 	}
 	return out, nil

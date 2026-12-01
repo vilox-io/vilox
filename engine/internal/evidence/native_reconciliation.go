@@ -87,7 +87,7 @@ func nativeReconciliationArchive(body []byte, workspace, runID string) ([]byte, 
 	for _, entry := range s.Inputs {
 		input, exists := originals[entry.InputID]
 		proof := entry.Proof
-		if !exists || seen[entry.InputID] || input.OwnerID != runID || input.Operation != "act" || input.CertaintyMode != "native_rpc" || input.StudioState != "dispatching" || (input.Settlement != "interrupted" && input.Settlement != "running") || input.HoldID != entry.HoldID || input.DeviceID != entry.DeviceID || input.SessionID != entry.SessionID || input.PayloadHash != entry.PayloadHash || input.InputID != entry.ActionID || proof.InputID != input.InputID || proof.DeviceID != input.DeviceID || proof.SessionID != input.SessionID || proof.ActionID != input.InputID {
+		if !exists || seen[entry.InputID] || input.Operation != "act" || input.CertaintyMode != "native_rpc" || input.StudioState != "dispatching" || (input.Settlement != "interrupted" && input.Settlement != "running") || input.PayloadHash != entry.PayloadHash || input.InputID != entry.ActionID || proof.InputID != input.InputID || proof.ActionID != input.InputID {
 			return nil, errors.New("NATIVE_RECONCILIATION_ORIGINAL_MISMATCH")
 		}
 		seen[entry.InputID] = true

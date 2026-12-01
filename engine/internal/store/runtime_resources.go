@@ -79,7 +79,7 @@ func (s *Store) HasUnparkedRuns(ctx context.Context) (bool, error) {
 		}
 		var run contracts.Run
 		if contracts.Validate("Run", raw) != nil || contracts.DecodeJSON(raw, &run) != nil ||
-			run.RunID != id || run.WorkspaceID != workspace || !contracts.RunParkedForEngineStop(run) {
+			run.WorkspaceID != workspace || !contracts.RunParkedForEngineStop(run) {
 			return true, nil
 		}
 	}

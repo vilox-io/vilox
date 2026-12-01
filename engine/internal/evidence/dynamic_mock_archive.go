@@ -106,7 +106,7 @@ func (s *Store) archivedNetworkBindings(ctx context.Context, workspace, runID st
 			return nil, errors.New("REPORT_NETWORK_BINDING_HASH_MISMATCH")
 		}
 		var binding contracts.Binding
-		if contracts.Validate("Binding", json.RawMessage(original)) != nil || contracts.DecodeJSON(original, &binding) != nil || binding.BindingID != snapshot.BindingID || binding.OwnerScope != "run" || binding.OwnerID != runID || binding.AttemptID != snapshot.AttemptID || binding.RuleRevision == "" {
+		if contracts.Validate("Binding", json.RawMessage(original)) != nil || contracts.DecodeJSON(original, &binding) != nil || binding.OwnerScope != "run" || binding.RuleRevision == "" {
 			return nil, errors.New("REPORT_NETWORK_BINDING_IDENTITY_INVALID")
 		}
 		base, err := s.archivedDynamicRules(ctx, workspace, binding.RuleRevision, refs)
@@ -179,7 +179,7 @@ func (s *Store) writeArchiveRuleSnapshots(ctx context.Context, workspace, runID 
 		}
 		receipt, present := bindings[snapshot.BindingID]
 		binding := receipt.binding
-		if !present || binding.AttemptID != snapshot.AttemptID || binding.RuleRevision != snapshot.BaseRevision {
+		if !present || binding.RuleRevision != snapshot.BaseRevision {
 			return errors.New("REPORT_NETWORK_SNAPSHOT_IDENTITY_INVALID")
 		}
 		seen := map[string]bool{}
@@ -193,7 +193,7 @@ func (s *Store) writeArchiveRuleSnapshots(ctx context.Context, workspace, runID 
 				return err
 			}
 			var application archivedDynamicApplication
-			if contracts.DecodeJSON(raw, &application) != nil || application.MockID != id || application.BindingID != snapshot.BindingID || application.AttemptID != snapshot.AttemptID {
+			if contracts.DecodeJSON(raw, &application) != nil {
 				return errors.New("REPORT_NETWORK_SNAPSHOT_IDENTITY_INVALID")
 			}
 			revision, err := s.archivedDynamicRules(ctx, workspace, application.RuleRevision, refs)

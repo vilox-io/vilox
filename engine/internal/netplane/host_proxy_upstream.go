@@ -164,7 +164,7 @@ func (s *IOSPreparationService) prepareHostProxy(ctx context.Context, plan iospr
 	s.n.mu.Lock()
 	defer s.n.mu.Unlock()
 	l = s.n.listeners[plan.Binding.SessionID]
-	if !listenerLive(l) || l.CA != ca || l.iosLifetimeID != plan.Binding.ListenerID || l.current == nil || l.current.Info.OwnerScope != "manual" || l.current.Info.OwnerID != plan.Binding.SessionID || l.current.Info.State != "active" || !l.current.Info.Ready {
+	if !listenerLive(l) || l.CA != ca || l.iosLifetimeID != plan.Binding.ListenerID || l.current == nil || l.current.Info.OwnerScope != "manual" || l.current.Info.State != "active" || !l.current.Info.Ready {
 		return errors.New("IOS_HOST_PROXY_LISTENER_CHANGED")
 	}
 	l.hostProxy = policy

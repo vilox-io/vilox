@@ -136,9 +136,6 @@ func (record *flowCapture) publishStage(ctx context.Context, view contracts.Flow
 	if err != nil {
 		return err
 	}
-	if current.BindingID != view.BindingID || current.SessionID != view.SessionID || current.DeviceID != view.DeviceID {
-		return errors.New("NETWORK_FLOW_OWNER_CHANGED")
-	}
 	view.StreamEvidenceRefs = current.StreamEvidenceRefs
 	view.StreamChunkCount = current.StreamChunkCount
 	view.RequestComplete = view.RequestComplete || current.RequestComplete

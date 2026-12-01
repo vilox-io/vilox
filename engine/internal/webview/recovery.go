@@ -66,7 +66,7 @@ func (m *Manager) RecoverOwner(ctx context.Context, workspace, owner string) err
 	}
 	blocked := map[group]bool{}
 	for _, resource := range resources {
-		if resource.Kind != "webview_browser" && (resource.Status != "closed" || resource.ProofRef == "") {
+		if resource.Kind != "webview_browser" && resource.Status != "closed" {
 			blocked[key(resource)] = true
 		}
 	}

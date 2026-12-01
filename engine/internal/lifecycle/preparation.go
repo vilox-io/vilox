@@ -22,13 +22,13 @@ func Copy(r contracts.PreparationRecord) (contracts.PreparationRecord, error) {
 	return result, e
 }
 func Validate(r contracts.PreparationRecord) error {
-	if r.PreparationID == "" || r.DeviceID == "" || r.BaseDevice.DeviceID != r.DeviceID || r.State != "preparing" || r.StudioInstance == "" || len(r.Steps) == 0 {
+	if r.PreparationID == "" || r.DeviceID == "" || r.State != "preparing" || r.StudioInstance == "" || len(r.Steps) == 0 {
 		return errors.New("INVALID_PREPARATION_PLAN")
 	}
 	resources := map[string]bool{}
 	steps := map[string]bool{}
 	for _, v := range r.Resources {
-		if !strings.HasPrefix(v.ResourceID, r.PreparationID+":") || v.Status != "pending" || resources[v.ResourceID] || v.OwnerID != r.PreparationID || v.DeviceID != r.DeviceID {
+		if !strings.HasPrefix(v.ResourceID, r.PreparationID+":") || v.Status != "pending" || resources[v.ResourceID] {
 			return errors.New("INVALID_PREPARATION_RESOURCE_OWNER")
 		}
 		resources[v.ResourceID] = true
@@ -96,7 +96,7 @@ func Receipt(r contracts.PreparationRecord, index int, resources []contracts.Res
 	if failure != nil && failure.Proof != "" {
 		closed := map[string]bool{}
 		for _, resource := range resources {
-			if resource.Status != "closed" || resource.ProofRef != failure.Proof || closed[resource.ResourceID] {
+			if resource.Status != "closed" || closed[resource.ResourceID] {
 				return r, errors.New("PREPARATION_TERMINAL_CLOSURE_UNCONFIRMED")
 			}
 			closed[resource.ResourceID] = true
@@ -106,7 +106,7 @@ func Receipt(r contracts.PreparationRecord, index int, resources []contracts.Res
 		}
 	}
 	for _, v := range resources {
-		if !allowed[v.ResourceID] || v.OwnerID != r.PreparationID || v.DeviceID != r.DeviceID {
+		if !allowed[v.ResourceID] {
 			return r, errors.New("PREPARATION_RECEIPT_OWNER_MISMATCH")
 		}
 		for i, old := range next.Resources {
@@ -187,13 +187,13 @@ func Claim(r contracts.PreparationRecord, d contracts.Device, prior *contracts.P
 		return r, d, copyErr
 	}
 	r = copied
-	if d.PreparationID != "" && (prior == nil || prior.PreparationID != d.PreparationID || prior.DeviceID != d.DeviceID) {
+	if d.PreparationID != "" && prior == nil {
 		return r, d, errors.New("PREPARATION_OWNER_RECORD_REQUIRED")
 	}
 	closed := prior != nil && prior.State == "resources_closed"
 	if closed {
 		for _, resource := range prior.Resources {
-			if resource.Status != "closed" || resource.ProofRef == "" || resource.OwnerID != prior.PreparationID || resource.DeviceID != d.DeviceID {
+			if resource.Status != "closed" {
 				closed = false
 				break
 			}

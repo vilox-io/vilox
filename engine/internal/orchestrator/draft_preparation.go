@@ -78,7 +78,7 @@ func (o *Orchestrator) resolveDraftDefinition(ctx context.Context, workspace, ca
 }
 
 func validatePreparedDraftDefinition(definition workersup.Definition, workspace, hash, source string, preparation map[string]any, kind, project string) error {
-	if definition.DefinitionHash != hash || definition.WorkspaceID != workspace {
+	if definition.WorkspaceID != workspace {
 		return errors.New("DEFINITION_ENVELOPE_MISMATCH")
 	}
 	raw, err := os.ReadFile(definition.SnapshotPath)

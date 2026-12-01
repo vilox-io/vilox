@@ -23,8 +23,7 @@ func (s *Server) RebindRunSession(ctx context.Context, run contracts.Run, device
 	if _, err := s.Store.GetInWorkspace(ctx, "network_session", id, run.WorkspaceID, &session); err != nil {
 		return err
 	}
-	if session.DeviceID != device || session.Owner.RunID != run.RunID ||
-		session.Owner.DefinitionHash != run.DefinitionHash || !netplane.RunRebindOwner(session) {
+	if !netplane.RunRebindOwner(session) {
 		return errors.New("NETWORK_SESSION_OWNER_CHANGED")
 	}
 	lifecycle, _, _, err := s.Net.NetworkTestLifecycle(ctx, session)

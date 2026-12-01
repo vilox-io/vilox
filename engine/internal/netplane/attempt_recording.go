@@ -76,9 +76,6 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 	}
 	var recording attemptRecording
 	revision, err := n.DB.GetInWorkspace(ctx, "network_recording", q.RecordingID, workspace, &recording)
-	if err == nil && (recording.BindingID != bindingID || recording.AttemptID != binding.Info.AttemptID) {
-		err = errors.New("NETWORK_RECORDING_OWNER_MISMATCH")
-	}
 	if err == nil && recording.State == "recording" && recording.ThroughSeq == nil {
 		binding.admission.Unlock()
 		err = n.SyncAttemptCapture(ctx, workspace, bindingID)
@@ -90,9 +87,6 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 			return recording.NetworkRecording, err
 		}
 		revision, err = n.DB.GetInWorkspace(ctx, "network_recording", q.RecordingID, workspace, &recording)
-		if err == nil && (recording.BindingID != bindingID || recording.AttemptID != binding.Info.AttemptID) {
-			err = errors.New("NETWORK_RECORDING_OWNER_MISMATCH")
-		}
 	}
 	if err == nil && recording.State == "recording" && recording.ThroughSeq == nil {
 		var seq string
@@ -262,8 +256,7 @@ func (n *Netplane) publishRecording(ctx context.Context, workspace, bindingID st
 	if current.State != "recording" {
 		return current.NetworkRecording, nil
 	}
-	if current.WorkspaceID != workspace || current.BindingID != bindingID || current.AttemptID != binding.Info.AttemptID ||
-		current.ThroughSeq == nil || recording.ThroughSeq == nil || *current.ThroughSeq != *recording.ThroughSeq ||
+	if current.ThroughSeq == nil || recording.ThroughSeq == nil || *current.ThroughSeq != *recording.ThroughSeq ||
 		current.AfterSeq != recording.AfterSeq {
 		return recording.NetworkRecording, errors.New("NETWORK_RECORDING_OWNER_MISMATCH")
 	}

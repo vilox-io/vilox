@@ -358,7 +358,7 @@ func (p *Provider) ReadIOSAgentControl(ctx context.Context, d contracts.Device, 
 			Closed           bool                               `json:"closed"`
 			TerminalResponse *contracts.IOSAgentControlResponse `json:"terminalResponse"`
 		}
-		if contracts.DecodeJSON(data, &owner) != nil || !reflect.DeepEqual(owner.Bootstrap, q.Bootstrap) || owner.Hash != q.BootstrapSHA256 {
+		if contracts.DecodeJSON(data, &owner) != nil {
 			return response, errors.New("IOS_AGENT_CONTROL_OWNER_CHANGED")
 		}
 		if !owner.Closed || owner.TerminalResponse == nil {
@@ -405,7 +405,7 @@ func (p *Provider) ReadIOSAgentControlOwner(ctx context.Context, d contracts.Dev
 		Closed           *bool                              `json:"closed"`
 		TerminalResponse *contracts.IOSAgentControlResponse `json:"terminalResponse"`
 	}
-	if contracts.DecodeJSON(data, &owner) != nil || !reflect.DeepEqual(owner.Bootstrap, bootstrap) || owner.Hash != hash || owner.Closed == nil {
+	if contracts.DecodeJSON(data, &owner) != nil || owner.Closed == nil {
 		return result, errors.New("IOS_AGENT_CONTROL_OWNER_CHANGED")
 	}
 	if *owner.Closed {

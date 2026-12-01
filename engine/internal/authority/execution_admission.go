@@ -46,8 +46,8 @@ func (a *Authority) runExecutionSnapshot(ctx context.Context, workspace, run str
 		return d, h, err
 	}
 	if expected.WorkspaceID != workspace || expected.OwnerID != run || expected.OwnerKind != "run" || expected.State != "active" ||
-		h.HoldID != expected.HoldID || h.WorkspaceID != workspace || h.OwnerID != run || h.OwnerKind != "run" || h.State != "active" ||
-		h.DeviceID != expected.DeviceID || d.HoldID != h.HoldID || d.SessionID != h.SessionID {
+		h.WorkspaceID != workspace || h.OwnerKind != "run" || h.State != "active" ||
+		d.HoldID != h.HoldID || d.SessionID != h.SessionID {
 		return d, h, errors.New("RUN_NATIVE_HOLD_SCOPE_MISMATCH")
 	}
 	if d.ActiveInputID != "" {

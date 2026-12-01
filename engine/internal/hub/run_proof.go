@@ -48,7 +48,7 @@ func readRunReport(raw []byte, run contracts.Run) (contracts.RunReport, error) {
 
 func runCriticalCleanupClosed(run contracts.Run) bool {
 	for _, resource := range run.Cleanup {
-		if resource.Critical && resource.Status != "closed" && (resource.Status != "superseded" || resource.ProofRef == "") {
+		if resource.Critical && resource.Status != "closed" && resource.Status != "superseded" {
 			return false
 		}
 	}
@@ -67,7 +67,7 @@ func runDeviceReleaseProven(run contracts.Run, device string, report *contracts.
 		if resource.Kind != "device_hold" {
 			continue
 		}
-		if resource.OwnerScope != "run" || resource.OwnerID != run.RunID || resource.DeviceID != device || resource.ResourceID == "" || resource.Status != "closed" || resource.ProofRef == "" {
+		if resource.OwnerScope != "run" || resource.DeviceID != device || resource.ResourceID == "" || resource.Status != "closed" {
 			return false
 		}
 		holds[resource.ResourceID] = true

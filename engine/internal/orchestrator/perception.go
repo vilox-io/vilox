@@ -41,9 +41,6 @@ func (o *Orchestrator) perceptionObservation(ctx context.Context, workspace stri
 		if _, err := o.Store.GetInWorkspace(ctx, "observation", reference, workspace, &observation); err != nil {
 			return observation, nil, err
 		}
-		if observation.DeviceID != attempt.DeviceID {
-			return observation, nil, errors.New("PERCEPTION_OBSERVATION_OUT_OF_SCOPE")
-		}
 		if err := o.Authority.ValidateCaptureRead(ctx, workspace, attempt.HoldID, observation); err != nil {
 			return observation, nil, err
 		}

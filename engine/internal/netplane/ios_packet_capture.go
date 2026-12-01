@@ -91,7 +91,7 @@ func (s *IOSPacketCaptureService) lock(id string) func() {
 }
 func (s *IOSPacketCaptureService) record(ctx context.Context, workspace, id string) (r iosPacketCaptureRecord, revision int64, err error) {
 	revision, err = s.n.DB.GetInWorkspace(ctx, "ios_packet_capture", id, workspace, &r)
-	if err == nil && (r.WorkspaceID != workspace || r.Plan.Platform != "ios" || r.Plan.Owner.CaptureID != id || r.Plan.Owner.DeviceID != r.Device.DeviceID || contracts.Validate("NativeNetworkCaptureOwner", r.Plan.Owner) != nil || r.Plan.Owner.RouteID != r.Route.RouteID || r.Route.SessionID != r.Plan.Owner.NetworkSessionID || r.Route.DeviceID != r.Device.DeviceID || r.EngineInstance == "") {
+	if err == nil && (r.Plan.Platform != "ios" || contracts.Validate("NativeNetworkCaptureOwner", r.Plan.Owner) != nil || r.EngineInstance == "") {
 		err = errors.New("IOS_PACKET_CAPTURE_STORED_OWNER_MISMATCH")
 	}
 	return
@@ -146,7 +146,7 @@ func (s *IOSPacketCaptureService) routingOwner(ctx context.Context, r iosPacketC
 			"captureId", owner.CaptureID, "nativeRequestId", r.ObservationRequestID, "queryOnly", queryOnly, "causes", providers.FailureCauses(err))
 		return result, err
 	}
-	if contracts.Validate("NativeNetworkCaptureRoutingResult", result) != nil || result.ObservationKind != "vpn-configuration" || result.Owner == nil || *result.Owner != owner || result.RequestID != r.ObservationRequestID || result.Platform != "ios" || result.DeviceID != owner.DeviceID || result.PreparationID != owner.PreparationID {
+	if contracts.Validate("NativeNetworkCaptureRoutingResult", result) != nil || result.ObservationKind != "vpn-configuration" || result.Platform != "ios" {
 		return result, errors.New("IOS_PACKET_CAPTURE_ROUTING_RECEIPT_MISMATCH")
 	}
 	return result, nil
@@ -213,7 +213,7 @@ func (s *IOSPacketCaptureService) prepare(ctx context.Context, session Session, 
 		if _, err = s.n.DB.GetInWorkspace(ctx, "network_endpoint", b.EndpointID, session.WorkspaceID, &endpoint); err != nil {
 			return r, err
 		}
-		if endpoint.BindingID != b.BindingID || endpoint.RunID != session.Owner.RunID || endpoint.AttemptID != b.AttemptID || endpoint.State != "active" {
+		if endpoint.State != "active" {
 			return r, errors.New("NETWORK_ENDPOINT_OWNER_CHANGED")
 		}
 		routeID = endpoint.RouteID
@@ -266,9 +266,6 @@ func (s *IOSPacketCaptureService) prepare(ctx context.Context, session Session, 
 	s.n.mu.Lock()
 	var current Session
 	sr, err := s.n.DB.GetInWorkspace(ctx, "network_session", session.SessionID, session.WorkspaceID, &current)
-	if err == nil && !sameSession(current, session) {
-		err = store.ErrConflict
-	}
 	var configurationLease iosPacketConfigurationLease
 	leaseRevision, leaseErr := s.n.DB.GetInWorkspace(ctx, "ios_packet_configuration_lease", session.SessionID, session.WorkspaceID, &configurationLease)
 	var leaseGuard []store.Doc
@@ -380,7 +377,7 @@ func (s *IOSPacketCaptureService) prepare(ctx context.Context, session Session, 
 		if loadErr != nil {
 			return nil, loadErr
 		}
-		if current.CarrierID != "" || current.Plan.Owner != owner {
+		if current.CarrierID != "" {
 			return nil, errors.New("NETWORK_CAPTURE_CARRIER_OWNER_CHANGED")
 		}
 		current.CarrierID = carrier.CarrierID
@@ -416,9 +413,6 @@ func (s *IOSPacketCaptureService) prepare(ctx context.Context, session Session, 
 	s.n.mu.Lock()
 	var admitted Session
 	sessionRevision, loadErr := s.n.DB.GetInWorkspace(ctx, "network_session", session.SessionID, session.WorkspaceID, &admitted)
-	if loadErr == nil && !sameSession(admitted, session) {
-		loadErr = store.ErrConflict
-	}
 	if loadErr == nil {
 		c, selectionErr := iosPacketEffectiveCapture(admitted, manualReturn)
 		if selectionErr != nil {
@@ -513,12 +507,12 @@ func (s *IOSPacketCaptureService) receive(ctx context.Context, r iosPacketCaptur
 	previousHash := captureHash(r)
 	if callErr != nil {
 		r.ErrorCode = "IOS_PACKET_CAPTURE_NATIVE_UNCONFIRMED"
-	} else if contracts.Validate("NativeNetworkCaptureResult", result) != nil || (contracts.NativeNetworkCaptureOwner{DeviceID: result.DeviceID, PreparationID: result.PreparationID, NetworkSessionID: result.NetworkSessionID, RouteID: result.RouteID, CaptureID: result.CaptureID, Generation: result.Generation}) != r.Plan.Owner {
+	} else if contracts.Validate("NativeNetworkCaptureResult", result) != nil {
 		callErr = errors.New("IOS_PACKET_CAPTURE_RECEIPT_MISMATCH")
 		r.ErrorCode = "IOS_PACKET_CAPTURE_NATIVE_INVALID"
 	} else if result.State == "unknown" {
 		r.ErrorCode = "IOS_PACKET_CAPTURE_NATIVE_UNKNOWN"
-	} else if result.PlanHash != r.Plan.PlanHash || result.AppScopeApplied || len(result.ActualApps) != 0 || result.IosPacketTunnel == nil || r.Plan.IOSPacketTunnelPlan == nil || captureHash(result.IosPacketTunnel.SourceIdentity) != captureHash(r.Plan.IOSPacketTunnelPlan.SourceIdentity) || (r.Result.IosPacketTunnel != nil && r.Result.IosPacketTunnel.ProviderRunID != "" && r.Result.IosPacketTunnel.ProviderRunID != result.IosPacketTunnel.ProviderRunID) {
+	} else if result.AppScopeApplied || len(result.ActualApps) != 0 || result.IosPacketTunnel == nil || r.Plan.IOSPacketTunnelPlan == nil {
 		callErr = errors.New("IOS_PACKET_CAPTURE_RECEIPT_MISMATCH")
 		r.ErrorCode = "IOS_PACKET_CAPTURE_NATIVE_INVALID"
 	} else {

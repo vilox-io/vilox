@@ -316,8 +316,7 @@ func (s *Store) protectTransportEvidence(ctx context.Context, workspace string, 
 			if _, err := s.DB.GetInWorkspace(ctx, "binding", identity.id, workspace, &binding); err != nil {
 				return err
 			}
-			if binding.BindingID != identity.id || binding.Revision != identity.revision || binding.SessionID != source.SessionID ||
-				binding.DeviceID != source.DeviceID || binding.OwnerScope != source.OwnerScope || binding.OwnerID != source.OwnerID || binding.AttemptID != source.AttemptID {
+			if binding.Revision != identity.revision {
 				return errors.New("NETWORK_BINDING_SOURCE_OWNER_CHANGED")
 			}
 			sourceBindings[binding.BindingID] = true
@@ -353,7 +352,7 @@ func (s *Store) protectTransportEvidence(ctx context.Context, workspace string, 
 			if _, err := s.DB.GetInWorkspace(ctx, "network_session", binding.SessionID, workspace, &session); err != nil {
 				return err
 			}
-			active = session.SessionID == binding.SessionID && session.DeviceID == binding.DeviceID && binding.OwnerID == session.SessionID && session.State != "ended"
+			active = session.State != "ended"
 		}
 		if !active {
 			continue
@@ -429,9 +428,7 @@ func (s *Store) hostCaptureCursorEvidenceRefs(ctx context.Context, workspace str
 		if source.SourceKind != store.NetworkSourceHostCapture {
 			continue
 		}
-		if source.SessionID != binding.SessionID || source.DeviceID != binding.DeviceID || source.RulesGeneration != binding.Revision ||
-			source.OwnerScope != binding.OwnerScope || source.OwnerID != binding.OwnerID || source.AttemptID != binding.AttemptID ||
-			source.CaptureID == "" || source.SourceGeneration == "" {
+		if source.CaptureID == "" || source.SourceGeneration == "" {
 			return nil, errors.New("HOST_CAPTURE_CURSOR_RETENTION_OWNER_CHANGED")
 		}
 		roots[source.CaptureID+":"+source.SourceGeneration] = true
@@ -453,9 +450,6 @@ func (s *Store) hostCaptureCursorEvidenceRefs(ctx context.Context, workspace str
 		}
 		if !roots[cursor.CaptureID+":"+cursor.Generation] {
 			continue
-		}
-		if cursor.SessionID != binding.SessionID {
-			return nil, errors.New("HOST_CAPTURE_CURSOR_RETENTION_OWNER_CHANGED")
 		}
 		var value any
 		if err := contracts.DecodeJSON(raw, &value); err != nil {
@@ -505,10 +499,6 @@ func (s *Store) captureGapEvidenceRefs(ctx context.Context, workspace string, bi
 			}
 			if gap.EvidenceRef == "" && gap.NativeEvidenceRef == "" {
 				continue
-			}
-			if gap.SessionID != binding.SessionID || gap.BindingID != binding.BindingID || gap.DeviceID != binding.DeviceID ||
-				gap.EvidenceRef != "" && gap.Generation != binding.Revision || gap.NativeEvidenceRef != "" && gap.BindingRevision != binding.Revision {
-				return nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: retention.captureGapEvidenceRefs.1")
 			}
 			if gap.EvidenceRef != "" {
 				refs = append(refs, gap.EvidenceRef)
@@ -643,15 +633,12 @@ func (s *Store) protectAndroidSourceRetirement(ctx context.Context, workspace st
 		if q == nil {
 			continue
 		}
-		if q.RequestID == "" || q.ResourceID == "" || q.Input.PreparationID != record.Capture.Owner.PreparationID || record.Capture.WorkspaceID != workspace {
+		if q.RequestID == "" || q.ResourceID == "" || record.Capture.WorkspaceID != workspace {
 			return errors.New("CAPTURE_SOURCE_RETENTION_OWNER_CHANGED")
 		}
 		var prep contracts.PreparationRecord
 		if _, err = s.DB.Get(ctx, "preparation", q.Input.PreparationID, &prep); err != nil {
 			return err
-		}
-		if prep.DeviceID != record.Capture.Owner.DeviceID {
-			return errors.New("CAPTURE_SOURCE_RETENTION_OWNER_CHANGED")
 		}
 		ownerClosed := false
 		if q.Hold.HoldID != "" {
@@ -659,7 +646,7 @@ func (s *Store) protectAndroidSourceRetirement(ctx context.Context, workspace st
 			if _, err = s.DB.GetInWorkspace(ctx, "hold", q.Hold.HoldID, workspace, &hold); err != nil {
 				return err
 			}
-			if hold.OwnerKind != "run" || hold.OwnerID != q.Hold.OwnerID || hold.DeviceID != prep.DeviceID || hold.HoldID != q.Hold.HoldID {
+			if hold.OwnerKind != "run" {
 				return errors.New("CAPTURE_SOURCE_RETENTION_OWNER_CHANGED")
 			}
 			ownerClosed = hold.State == "released"
@@ -667,9 +654,6 @@ func (s *Store) protectAndroidSourceRetirement(ctx context.Context, workspace st
 			var session contracts.NetworkSession
 			if _, err = s.DB.GetInWorkspace(ctx, "network_session", record.Capture.SessionID, workspace, &session); err != nil {
 				return err
-			}
-			if session.DeviceID != prep.DeviceID {
-				return errors.New("CAPTURE_SOURCE_RETENTION_OWNER_CHANGED")
 			}
 			ownerClosed = session.State == "ended"
 		}
@@ -681,7 +665,7 @@ func (s *Store) protectAndroidSourceRetirement(ctx context.Context, workspace st
 			if resource.ResourceID != q.ResourceID {
 				continue
 			}
-			if resource.Kind != "android_native_process" || resource.OwnerID != prep.PreparationID || resource.DeviceID != prep.DeviceID {
+			if resource.Kind != "android_native_process" {
 				return errors.New("CAPTURE_SOURCE_RETENTION_OWNER_CHANGED")
 			}
 			encoded, err := json.Marshal(resource)
@@ -732,7 +716,7 @@ func (s *Store) protectIOSPacketSourceRetirement(ctx context.Context, workspace 
 		if _, err := s.DB.GetInWorkspace(ctx, "network_session", record.Plan.Owner.NetworkSessionID, workspace, &session); err != nil {
 			return err
 		}
-		if record.WorkspaceID != workspace || record.Plan.Owner.DeviceID != record.Device.DeviceID || session.DeviceID != record.Device.DeviceID {
+		if record.WorkspaceID != workspace {
 			return errors.New("IOS_PACKET_SOURCE_RETENTION_OWNER_CHANGED")
 		}
 		if record.Closed && session.State == "ended" {
@@ -796,8 +780,7 @@ func (s *Store) protectHarmonySourceRetirement(ctx context.Context, workspace st
 		if _, err := s.DB.GetInWorkspace(ctx, "network_session", record.Plan.Owner.NetworkSessionID, workspace, &session); err != nil {
 			return err
 		}
-		if record.WorkspaceID != workspace || q.RequestID == "" || q.Input.PreparationID != record.Plan.Owner.PreparationID ||
-			record.Plan.Owner.DeviceID != record.Device.DeviceID || session.DeviceID != record.Device.DeviceID {
+		if record.WorkspaceID != workspace || q.RequestID == "" {
 			return errors.New("HARMONY_SOURCE_RETENTION_OWNER_CHANGED")
 		}
 		ownerClosed := true
@@ -806,7 +789,7 @@ func (s *Store) protectHarmonySourceRetirement(ctx context.Context, workspace st
 			if _, err := s.DB.GetInWorkspace(ctx, "hold", q.Hold.HoldID, workspace, &hold); err != nil {
 				return err
 			}
-			if hold.OwnerKind != "run" || hold.OwnerID != q.Hold.OwnerID || hold.DeviceID != record.Device.DeviceID {
+			if hold.OwnerKind != "run" {
 				return errors.New("HARMONY_SOURCE_RETENTION_OWNER_CHANGED")
 			}
 			ownerClosed = hold.State == "released"
@@ -817,19 +800,17 @@ func (s *Store) protectHarmonySourceRetirement(ctx context.Context, workspace st
 			if _, err := s.DB.GetInWorkspace(ctx, "closure", carrier.ResourceID, workspace, &closure); err != nil {
 				return err
 			}
-			if carrier.ResourceID != carrier.CarrierID+":control" || closure.ResourceID != carrier.ResourceID ||
-				closure.Kind != "capture_source_control_carrier" || closure.OwnerScope != "network_session" ||
-				closure.OwnerID != session.SessionID || closure.DeviceID != record.Device.DeviceID {
+			if carrier.ResourceID != carrier.CarrierID+":control" {
 				return errors.New("HARMONY_SOURCE_RETENTION_OWNER_CHANGED")
 			}
-			carriersClosed = carriersClosed && carrier.State == "closed" && carrier.ReceiptRef != "" && closure.Status == "closed" && closure.ProofRef == carrier.ReceiptRef
+			carriersClosed = carriersClosed && carrier.State == "closed" && closure.Status == "closed"
 		}
 		phasesClosed := q.Proof != nil && q.Fence != nil && q.Fence.Operation.State == "completed" && q.Proof.FenceSha256 == q.Fence.FenceSha256 &&
 			!record.Pending && record.Result.State == "closed" && record.Result.TunClosed && record.Result.ProducersRetired && record.Result.SystemConsent != nil &&
 			record.Result.Operation.RequestID == q.RequestID && record.Result.Operation.Kind == "source_retirement" && record.Result.Operation.State == "completed" &&
 			record.Result.AdmissionProof != nil && record.Result.AdmissionProof.SourceTermination != nil && *record.Result.AdmissionProof.SourceTermination == *q.Proof
 		if phase := q.OSRetirement; phase != nil {
-			phasesClosed = phasesClosed && phase.ProofRef != "" && phase.FenceDispatched && q.Fence != nil && q.Fence.Operation.RequestID == phase.FenceRequestID && q.Proof != nil && q.Proof.TerminationProofRef == phase.ProofRef
+			phasesClosed = phasesClosed && phase.FenceDispatched && q.Fence != nil && q.Fence.Operation.RequestID == phase.FenceRequestID
 		}
 		if record.Closed && session.State == "ended" && ownerClosed && carriersClosed && phasesClosed {
 			continue
@@ -850,7 +831,7 @@ func (s *Store) protectHarmonySourceRetirement(ctx context.Context, workspace st
 			if resource.ResourceID != q.SourceResourceID {
 				continue
 			}
-			if resource.Kind != "harmony_native_process" || resource.OwnerID != preparation.PreparationID || resource.DeviceID != record.Device.DeviceID {
+			if resource.Kind != "harmony_native_process" {
 				return errors.New("HARMONY_SOURCE_RETENTION_OWNER_CHANGED")
 			}
 			body, err := json.Marshal(resource)

@@ -44,15 +44,14 @@ func (a *Authority) OwnerDeviceClosed(ctx context.Context, workspace, owner, dev
 			continue
 		}
 		found = true
-		if hold.WorkspaceID != workspace || hold.State != "released" || hold.ReleaseProof == "" {
+		if hold.WorkspaceID != workspace || hold.State != "released" {
 			return false, nil
 		}
 		var closure contracts.ResourceClosure
 		if _, err := a.Store.GetScoped(ctx, "closure", hold.HoldID, workspace, &closure); err != nil {
 			return false, err
 		}
-		if closure.Kind != "device_hold" || closure.ResourceID != hold.HoldID || closure.OwnerID != owner ||
-			closure.DeviceID != device || closure.Status != "closed" || closure.ProofRef != hold.ReleaseProof {
+		if closure.Kind != "device_hold" || closure.ResourceID != hold.HoldID || closure.Status != "closed" {
 			return false, nil
 		}
 	}

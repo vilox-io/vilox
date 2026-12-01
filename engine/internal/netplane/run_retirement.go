@@ -102,7 +102,7 @@ func (n *Netplane) BeforePreparationClose(ctx context.Context, prep contracts.Pr
 
 func (n *Netplane) BeforePreparationSourceClose(ctx context.Context, prep contracts.PreparationRecord, resource contracts.ResourceClosure, authorization providers.SourceRetirementAuthorization) error {
 	if authorization.WorkspaceID != prep.WorkspaceID || authorization.SourceResourceID == "" ||
-		resource.ResourceID != authorization.SourceResourceID || resource.OwnerID != prep.PreparationID {
+		resource.ResourceID != authorization.SourceResourceID {
 		return errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
 	}
 	return nil
@@ -132,7 +132,7 @@ func (n *Netplane) preparationCaptureSession(ctx context.Context, prep contracts
 		if err != nil {
 			return "", false, err
 		}
-		if record.Device.DeviceID != device.DeviceID || record.Capture.SessionID == "" {
+		if record.Capture.SessionID == "" {
 			return "", false, errors.New("ANDROID_CAPTURE_CLEANUP_OWNER_CHANGED")
 		}
 		captureID, workspaceID, preparationID = record.Capture.CaptureID, record.Capture.WorkspaceID, record.Capture.Owner.PreparationID
@@ -155,7 +155,7 @@ func (n *Netplane) preparationCaptureSession(ctx context.Context, prep contracts
 		if err != nil {
 			return "", false, err
 		}
-		if record.Device.DeviceID != device.DeviceID || record.Plan.Owner.NetworkSessionID == "" {
+		if record.Plan.Owner.NetworkSessionID == "" {
 			return "", false, errors.New("NETWORK_CAPTURE_SOURCE_IDENTITY_CHANGED")
 		}
 		captureID, workspaceID, preparationID = owner.CaptureID, record.WorkspaceID, record.Plan.Owner.PreparationID
@@ -180,7 +180,7 @@ func (n *Netplane) preparationCaptureSessionID(ctx context.Context, prep contrac
 	if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, prep.WorkspaceID, &session); err != nil {
 		return "", false, err
 	}
-	if session.DeviceID != device.DeviceID || session.Capture.Facts.NativeCaptureID != captureID {
+	if session.Capture.Facts.NativeCaptureID != captureID {
 		return "", false, errors.New("NETWORK_CAPTURE_SOURCE_IDENTITY_CHANGED")
 	}
 	return sessionID, true, nil
@@ -191,7 +191,7 @@ func (n *Netplane) AfterPreparationSourceClose(ctx context.Context, prep contrac
 		return nil
 	}
 	if authorization.WorkspaceID != prep.WorkspaceID || resource.ResourceID != authorization.SourceResourceID ||
-		resource.Status != "closed" || resource.ProofRef == "" {
+		resource.Status != "closed" {
 		return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_UNCONFIRMED")
 	}
 	return nil

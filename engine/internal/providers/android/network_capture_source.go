@@ -14,12 +14,10 @@ func (p *Provider) NetworkCaptureSourceIdentity(r contracts.PreparationRecord) (
 	var process nativeProcessIdentity
 	raw, err := json.Marshal(r.BindingProof["androidNativeProcess"])
 	if err != nil || contracts.DecodeJSON(raw, &process) != nil ||
-		r.BaseDevice.Platform != "android" || process.PreparationID != r.PreparationID || process.PreparationID != providers.BindingString(r, "configurationPreparationId") ||
-		process.DeviceID != r.DeviceID || process.PlatformIdentityRef != r.BaseDevice.PlatformIdentityRef ||
-		process.BootIdentity != providers.BindingString(r, "androidNativeBootIdentity") || !bootUUID.MatchString(process.BootIdentity) ||
-		process.UserID != providers.BindingString(r, "androidUserId") || !canonicalDecimal(process.UserID, 32, false) ||
+		r.BaseDevice.Platform != "android" || !bootUUID.MatchString(process.BootIdentity) ||
+		!canonicalDecimal(process.UserID, 32, false) ||
 		!canonicalDecimal(process.PID, 32, true) || !canonicalDecimal(process.UID, 32, true) || !canonicalDecimal(process.StartTicks, 64, true) ||
-		process.Endpoint != providers.BindingString(r, "endpoint") || !hashSHA256.MatchString(providers.Parameter(r, "artifactHash")) || !hashSHA256.MatchString(providers.Parameter(r, "artifactSignerSha256")) {
+		!hashSHA256.MatchString(providers.Parameter(r, "artifactHash")) || !hashSHA256.MatchString(providers.Parameter(r, "artifactSignerSha256")) {
 		return providers.NativeCaptureSourceIdentity{}, errors.New("ANDROID_CAPTURE_SOURCE_IDENTITY_UNCONFIRMED")
 	}
 	uid, _ := strconv.ParseUint(process.UID, 10, 32)

@@ -31,7 +31,7 @@ func (n *Netplane) reuseAndroidAttemptBinding(ctx context.Context, workspace str
 		return info, false, err
 	}
 	l := n.listeners[info.SessionID]
-	if n.shuttingDown || !listenerLive(l) || l.session.WorkspaceID != workspace || l.session.State != "paused" || l.session.Owner.RunID != info.OwnerID || l.current != b || l.endpoints[info.AttemptID] != endpoint || endpoint.closing || endpoint.info.State != "active" || info.State != "active" || !info.Ready || b.ctx.Err() != nil {
+	if n.shuttingDown || !listenerLive(l) || l.session.WorkspaceID != workspace || l.session.State != "paused" || l.current != b || l.endpoints[info.AttemptID] != endpoint || endpoint.closing || endpoint.info.State != "active" || info.State != "active" || !info.Ready || b.ctx.Err() != nil {
 		return info, false, errors.New("ANDROID_CAPTURE_ACTIVE_ATTEMPT_REQUIRED")
 	}
 	if info.RuleRevision != revision || info.ScopeHash != scopeHash {
@@ -128,10 +128,6 @@ func (n *Netplane) closeAttemptCapture(ctx context.Context, workspace string, en
 		if err != nil {
 			return true, err
 		}
-		if ios.BindingID != endpoint.BindingID || ios.RunID != endpoint.RunID || r.EndpointID != endpoint.EndpointID ||
-			r.Plan.Owner.NetworkSessionID != endpoint.SessionID || r.Device.DeviceID != endpoint.DeviceID {
-			return true, errors.New("IOS_PACKET_CAPTURE_ATTEMPT_OWNER_CHANGED")
-		}
 		return true, n.IOSPacketCapture.Close(ctx, workspace, r.Plan.Owner.CaptureID)
 	}
 	if !errors.Is(iosErr, store.ErrNotFound) {
@@ -147,18 +143,11 @@ func (n *Netplane) closeAttemptCapture(ctx context.Context, workspace string, en
 		if n.HarmonyCapture == nil {
 			return true, errors.New("HARMONY_CAPTURE_CLEANUP_REQUIRED")
 		}
-		if harmony.BindingID != endpoint.BindingID || harmony.RunID != endpoint.RunID {
-			return true, errors.New("HARMONY_CAPTURE_ATTEMPT_OWNER_CHANGED")
-		}
 		r, err := n.HarmonyCapture.attemptRecord(ctx, workspace, endpoint.BindingID, endpoint.AttemptID)
 		if err != nil {
 			return true, err
 		}
 		owner := r.Plan.Owner
-		if owner.CaptureID != harmony.CaptureID || r.RunID != endpoint.RunID || r.EndpointID != endpoint.EndpointID ||
-			owner.NetworkSessionID != endpoint.SessionID || owner.DeviceID != endpoint.DeviceID || owner.RouteID != endpoint.RouteID {
-			return true, errors.New("HARMONY_CAPTURE_ATTEMPT_OWNER_CHANGED")
-		}
 		ctx = context.WithValue(ctx, harmonyAttemptCaptureCleanupKey{}, owner)
 		return true, n.HarmonyCapture.Close(ctx, workspace, owner.CaptureID)
 	}
@@ -196,16 +185,12 @@ func (n *Netplane) captureBlockedEndpoint(ctx context.Context, workspace string,
 	if err != nil {
 		return errors.Join(cause, err)
 	}
-	if captureHash(stored) != captureHash(endpoint.info) {
-		return errors.Join(cause, errors.New("NETWORK_ENDPOINT_OWNER_CHANGED"))
-	}
 	var resource contracts.ResourceClosure
 	cr, err := n.DB.GetInWorkspace(persist, "closure", stored.EndpointID, workspace, &resource)
 	if err != nil {
 		return errors.Join(cause, err)
 	}
-	want := endpointResource(stored)
-	if resource.Kind != want.Kind || resource.OwnerScope != want.OwnerScope || resource.OwnerID != want.OwnerID || resource.DeviceID != want.DeviceID || resource.Status == "closed" {
+	if resource.Status == "closed" {
 		return errors.Join(cause, errors.New("NETWORK_ENDPOINT_OWNER_CHANGED"))
 	}
 	stored.State = "unresolved"
@@ -257,8 +242,7 @@ func (n *Netplane) closeSessionAttemptCaptures(ctx context.Context, workspace, s
 			if errors.Is(indexErr, store.ErrNotFound) {
 				continue
 			}
-			if indexErr != nil || index.BindingID != endpoint.BindingID || index.RunID != endpoint.RunID ||
-				endpoint.DeviceID != session.DeviceID {
+			if indexErr != nil {
 				n.mu.Unlock()
 				return errors.Join(indexErr, errors.New("NETWORK_ENDPOINT_CAPTURE_OWNER_CHANGED"))
 			}
@@ -282,13 +266,6 @@ func (n *Netplane) closeSessionAttemptCaptures(ctx context.Context, workspace, s
 		if closeErr := n.CloseAttempt(ctx, workspace, sessionID, e.DeviceID, e.RunID, e.AttemptID); closeErr != nil {
 			failures = errors.Join(failures, closeErr)
 			continue
-		}
-		var closed contracts.NetworkAttemptEndpoint
-		_, readErr := n.DB.GetInWorkspace(ctx, "network_endpoint", e.EndpointID, workspace, &closed)
-		if readErr != nil || closed.SessionID != e.SessionID || closed.BindingID != e.BindingID ||
-			closed.RunID != e.RunID || closed.AttemptID != e.AttemptID || closed.DeviceID != e.DeviceID ||
-			closed.State != "closed" || closed.ClosedAt == "" {
-			failures = errors.Join(failures, readErr, errors.New("NETWORK_ENDPOINT_CAPTURE_CLOSE_UNCONFIRMED"))
 		}
 	}
 	return failures

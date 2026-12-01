@@ -40,7 +40,7 @@ func (p *Provider) captureAgent(ctx context.Context, d contracts.Device) (*iosAg
 }
 
 func (p *Provider) captureCall(ctx context.Context, d contracts.Device, owner contracts.NativeNetworkCaptureOwner, method string, q, result any) error {
-	if d.DeviceID != owner.DeviceID || contracts.Validate("NativeNetworkCaptureOwner", owner) != nil {
+	if contracts.Validate("NativeNetworkCaptureOwner", owner) != nil {
 		return captureProtocol("NETWORK_CAPTURE_OWNER_MISMATCH")
 	}
 	if d.Kind != "physical" && (method == "prepare" || method == "consent" || method == "start") {
@@ -54,7 +54,7 @@ func (p *Provider) captureCall(ctx context.Context, d contracts.Device, owner co
 }
 
 func captureOwnedPlan(plan providers.NetworkCapturePlan, owner contracts.NativeNetworkCaptureOwner, hash string) error {
-	if plan.Platform != "ios" || plan.Owner != owner || plan.PlanHash == "" || plan.PlanHash != hash ||
+	if plan.Platform != "ios" || plan.PlanHash == "" || plan.PlanHash != hash ||
 		plan.IOSPacketTunnelPlan == nil || contracts.Validate("IOSPacketTunnelPlan", plan.IOSPacketTunnelPlan) != nil ||
 		plan.IOSPacketTunnelPlan.ConfigurationLeaseID != owner.NetworkSessionID {
 		return captureProtocol("NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH")
@@ -74,8 +74,7 @@ func capturePlanRequest(plan providers.NetworkCapturePlan, owner contracts.Nativ
 }
 
 func captureResult(r contracts.NativeNetworkCaptureResult, plan providers.NetworkCapturePlan, requestID, kind string) error {
-	if contracts.Validate("NativeNetworkCaptureResult", r) != nil || r.Platform != "ios" || plan.Platform != "ios" ||
-		(contracts.NativeNetworkCaptureOwner{DeviceID: r.DeviceID, PreparationID: r.PreparationID, NetworkSessionID: r.NetworkSessionID, RouteID: r.RouteID, CaptureID: r.CaptureID, Generation: r.Generation}) != plan.Owner {
+	if contracts.Validate("NativeNetworkCaptureResult", r) != nil || r.Platform != "ios" || plan.Platform != "ios" {
 		return captureProtocol("NETWORK_CAPTURE_REPLY_OWNER_MISMATCH")
 	}
 	if len(r.ActualApps) != 0 || r.AppScopeApplied || r.ProxyAddress != "" || r.DnsAddress != "" || r.NetworkID != 0 || r.UnderlyingNetworkHandle != "" || r.CarrierAddress != "" {
@@ -204,7 +203,7 @@ func (p *Provider) NetworkCaptureStop(ctx context.Context, d contracts.Device, p
 	return r, captureResult(r, plan, q.RequestID, "stop")
 }
 func (p *Provider) NetworkCaptureStatus(ctx context.Context, d contracts.Device, plan providers.NetworkCapturePlan, q contracts.NativeNetworkCaptureStatusRequest) (r contracts.NativeNetworkCaptureResult, err error) {
-	if contracts.Validate("NativeNetworkCaptureStatusRequest", q) != nil || plan.Platform != "ios" || plan.Owner != q.Owner ||
+	if contracts.Validate("NativeNetworkCaptureStatusRequest", q) != nil || plan.Platform != "ios" ||
 		plan.IOSPacketTunnelPlan == nil || plan.PlanHash == "" && q.RequestID == "" || q.WaitForSettlement && q.RequestID == "" {
 		return r, captureProtocol("NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH")
 	}
@@ -226,7 +225,7 @@ func (p *Provider) NetworkCaptureEvents(ctx context.Context, d contracts.Device,
 func validateCaptureEvents(owner contracts.NativeNetworkCaptureOwner, afterValue string, limit int64, r contracts.NativeNetworkCaptureEventsResult) error {
 	after, _ := strconv.ParseInt(afterValue, 10, 64)
 	high, highErr := strconv.ParseInt(r.EventHighWatermark, 10, 64)
-	if contracts.Validate("NativeNetworkCaptureEventsResult", r) != nil || r.Owner != owner || highErr != nil || high < after || int64(len(r.Events)) > limit {
+	if contracts.Validate("NativeNetworkCaptureEventsResult", r) != nil || highErr != nil || high < after || int64(len(r.Events)) > limit {
 		return captureProtocol("NETWORK_CAPTURE_EVENT_PAGE_INVALID")
 	}
 	previous := after
@@ -245,7 +244,7 @@ func validateCaptureEvents(owner contracts.NativeNetworkCaptureOwner, afterValue
 }
 
 func (p *Provider) NetworkCaptureRouting(ctx context.Context, d contracts.Device, q contracts.NativeNetworkCaptureRoutingRequest) (r contracts.NativeNetworkCaptureRoutingResult, err error) {
-	if q.Platform != "ios" || q.DeviceID != d.DeviceID ||
+	if q.Platform != "ios" ||
 		contracts.Validate("NativeNetworkCaptureRoutingRequest", q) != nil {
 		return r, captureProtocol("NETWORK_CAPTURE_ROUTING_OWNER_MISMATCH")
 	}
@@ -259,15 +258,15 @@ func (p *Provider) NetworkCaptureRouting(ctx context.Context, d contracts.Device
 	if err = agent.Call(ctx, "network-capture/routing", q, &r); err != nil {
 		return r, err
 	}
-	if contracts.Validate("NativeNetworkCaptureRoutingResult", r) != nil || r.Platform != "ios" || r.DeviceID != q.DeviceID ||
-		r.PreparationID != q.PreparationID || r.IosPacketTunnel == nil || r.ObservationKind != q.ObservationKind {
+	if contracts.Validate("NativeNetworkCaptureRoutingResult", r) != nil || r.Platform != "ios" ||
+		r.IosPacketTunnel == nil || r.ObservationKind != q.ObservationKind {
 		return r, captureProtocol("NETWORK_CAPTURE_ROUTING_REPLY_INVALID")
 	}
 	if r.IosPacketTunnel.Supported && (!reflect.DeepEqual(r.IosPacketTunnel.SourceIdentity.Delivery, q.IosPacketTunnelDeliveryIdentity)) {
 		return r, captureProtocol("IOS_CAPTURE_DELIVERY_IDENTITY_CHANGED")
 	}
 	if q.ObservationKind == "vpn-configuration" {
-		if r.Owner == nil || q.Owner == nil || *r.Owner != *q.Owner || r.RequestID != q.RequestID ||
+		if r.RequestID != q.RequestID ||
 			r.IosForegroundHandoff != nil && r.IosForegroundHandoff.RequestID != q.RequestID {
 			return r, captureProtocol("IOS_CAPTURE_ROUTING_REQUEST_MISMATCH")
 		}

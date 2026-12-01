@@ -27,7 +27,7 @@ func selectionDeviceSnapshotDocument(r contracts.Run, d contracts.Device) store.
 // CapturedAt records when Engine froze the already acquired Device facts. The
 // Device's own observation timestamps remain intact; this performs no OS probe.
 func (o *Orchestrator) recordAttemptDeviceSnapshot(ctx context.Context, r contracts.Run, a contracts.Attempt, d contracts.Device) error {
-	if a.RunID != r.RunID || !contains(r.DeviceIDs, d.DeviceID) || a.DeviceID != d.DeviceID || a.HoldID != d.HoldID || a.EpochAtStart != d.Epoch || a.SessionIDAtStart != d.SessionID {
+	if !contains(r.DeviceIDs, d.DeviceID) || a.EpochAtStart != d.Epoch || a.SessionIDAtStart != d.SessionID {
 		return errors.New("ATTEMPT_DEVICE_SNAPSHOT_IDENTITY_MISMATCH")
 	}
 	var current contracts.Attempt
@@ -35,7 +35,7 @@ func (o *Orchestrator) recordAttemptDeviceSnapshot(ctx context.Context, r contra
 	if err != nil {
 		return err
 	}
-	if current.RunID != r.RunID || current.AttemptID != a.AttemptID || current.DeviceID != a.DeviceID || current.Lifecycle != "running" || current.SealedAt != "" {
+	if current.Lifecycle != "running" || current.SealedAt != "" {
 		return errors.New("ATTEMPT_DEVICE_SNAPSHOT_IDENTITY_MISMATCH")
 	}
 	value := runDeviceSnapshot{RunID: r.RunID, WorkspaceID: r.WorkspaceID, Snapshot: contracts.ReportDeviceSnapshot{Device: d, Phase: "attempt_start", CapturedAt: store.Now(), AttemptID: a.AttemptID}}
@@ -55,7 +55,7 @@ func (o *Orchestrator) reportDeviceSnapshots(ctx context.Context, r contracts.Ru
 			return contracts.ReportDeviceSnapshot{}, err
 		}
 		s := value.Snapshot
-		if value.WorkspaceID != r.WorkspaceID || value.RunID != r.RunID || s.Phase != phase || s.Device.DeviceID != device || s.AttemptID != attempt || s.CapturedAt == "" {
+		if value.WorkspaceID != r.WorkspaceID || s.Phase != phase || s.CapturedAt == "" {
 			return contracts.ReportDeviceSnapshot{}, errors.New("REPORT_DEVICE_SNAPSHOT_IDENTITY_MISMATCH")
 		}
 		return s, nil
@@ -69,7 +69,7 @@ func (o *Orchestrator) reportDeviceSnapshots(ctx context.Context, r contracts.Ru
 		snapshots = append(snapshots, s)
 	}
 	for _, a := range attempts {
-		if a.RunID != r.RunID || !contains(r.DeviceIDs, a.DeviceID) {
+		if !contains(r.DeviceIDs, a.DeviceID) {
 			return nil, nil, errors.New("REPORT_DEVICE_SNAPSHOT_IDENTITY_MISMATCH")
 		}
 		s, err := read("attempt_start", a.AttemptID, a.DeviceID, a.AttemptID)
@@ -84,7 +84,7 @@ func (o *Orchestrator) reportDeviceSnapshots(ctx context.Context, r contracts.Ru
 		if err != nil {
 			return nil, nil, err
 		}
-		if s.Device.Epoch != a.EpochAtStart || s.Device.SessionID != a.SessionIDAtStart || s.Device.HoldID != a.HoldID {
+		if s.Device.Epoch != a.EpochAtStart || s.Device.SessionID != a.SessionIDAtStart {
 			return nil, nil, errors.New("REPORT_DEVICE_SNAPSHOT_IDENTITY_MISMATCH")
 		}
 		snapshots = append(snapshots, s)

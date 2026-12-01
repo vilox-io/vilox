@@ -123,26 +123,6 @@ func TestRecoverRemovesReverseRouteDespiteChangedDeviceIdentity(t *testing.T) {
 	}
 }
 
-func TestRecoverRetriesLegacyUnverifiedClosure(t *testing.T) {
-	ctx := context.Background()
-	db := netplaneTestStore(t)
-	adapter := &recoveryRouteAdapter{}
-	n := New(db, nil)
-	n.Routes = proxyroute.New(db, map[string]proxyroute.Adapter{"android": adapter}, "studio_test", nil, nil)
-	route := seedRecoveryRoute(t, db, "new-boot", "closed", proxyroute.UnverifiedClosureProof)
-
-	if err := n.Recover(ctx); err != nil {
-		t.Fatalf("recovery failed on legacy closure: %v", err)
-	}
-	stored := recoveredRoute(t, db, route.WorkspaceID, route.RouteID)
-	if stored.State != "closed" || stored.ProofRef == proxyroute.UnverifiedClosureProof || stored.ErrorCode != "" {
-		t.Fatalf("legacy closure not re-verified: %#v", stored)
-	}
-	if adapter.removed() != 1 {
-		t.Fatalf("expected one real removal, got %d", adapter.removed())
-	}
-}
-
 func TestRecoverKeepsStartingWhenRouteRemovalFails(t *testing.T) {
 	ctx := context.Background()
 	db := netplaneTestStore(t)

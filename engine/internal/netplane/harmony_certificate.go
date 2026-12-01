@@ -103,9 +103,6 @@ func (n *Netplane) harmonyCertificateOwner(ctx context.Context, s Session) (devi
 		if err != nil {
 			return device, "", "", nil, err
 		}
-		if selected.OwnerHash != route.Selection.OwnerHash {
-			return device, "", "", nil, errors.New("HOST_ROUTE_CAPTURE_OWNER_CHANGED")
-		}
 		source, guards, err := n.harmonyCertificatePreparation(ctx, s.WorkspaceID, device)
 		if err != nil {
 			return device, "", "", nil, err

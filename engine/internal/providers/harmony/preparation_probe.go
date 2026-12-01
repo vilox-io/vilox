@@ -11,7 +11,7 @@ import (
 )
 
 func (p *Provider) TerminatePreparationCaptureSource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device, admit func() error) (providers.SourceTerminationReceipt, error) {
-	if resource.Kind != "harmony_native_process" || resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID || resource.Status == "closed" || admit == nil {
+	if resource.Kind != "harmony_native_process" || resource.Status == "closed" || admit == nil {
 		return providers.SourceTerminationReceipt{}, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 	}
 	receipt := providers.SourceTerminationReceipt{PreparationID: r.PreparationID, SourceResourceID: resource.ResourceID, DeviceID: r.DeviceID,
@@ -60,7 +60,7 @@ func (p *Provider) validateOwnedNativeSource(ctx context.Context, r contracts.Pr
 }
 
 func (p *Provider) ObservePreparationCaptureSource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device, receipt providers.SourceTerminationReceipt) (providers.SourceTerminationReceipt, error) {
-	if resource.Kind != "harmony_native_process" || resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID || receipt.SourceResourceID != resource.ResourceID {
+	if resource.Kind != "harmony_native_process" {
 		return receipt, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 	}
 	if err := p.validateOwnedNativeSource(ctx, r, carrier); err != nil {
@@ -87,24 +87,13 @@ func (p *Provider) ObservePreparationCaptureSource(ctx context.Context, r contra
 	return receipt, nil
 }
 
-// The bound Candidate/session result proves that this launch reached its App.
-func confirmedNativeSourceStartup(r contracts.PreparationRecord) error {
-	d := r.CandidateDevice
-	if d.DeviceID != r.DeviceID || d.Platform != "harmony" || d.PlatformIdentityRef != r.BaseDevice.PlatformIdentityRef ||
-		d.PreparationID != r.PreparationID || d.SessionID == "" || d.SessionID != providers.BindingString(r, "sessionId") ||
-		d.ConnectionGeneration == "" || d.ConnectionGeneration != providers.BindingString(r, "connectionGeneration") {
-		return errors.New("HARMONY_NATIVE_SOURCE_STARTUP_UNCONFIRMED")
-	}
-	return nil
-}
-
 func (p *Provider) closeNativeSourceLauncher(ctx context.Context, r contracts.PreparationRecord) (string, error) {
 	var launcher *contracts.ResourceClosure
 	for _, resource := range r.Resources {
 		if resource.Kind != "native_launcher" {
 			continue
 		}
-		if launcher != nil || resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID || resource.ResourceID != r.PreparationID+":native_launcher" {
+		if launcher != nil || resource.ResourceID != r.PreparationID+":native_launcher" {
 			return "", errors.New("HARMONY_NATIVE_LAUNCHER_OWNER_UNCONFIRMED")
 		}
 		copy := resource

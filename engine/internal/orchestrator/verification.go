@@ -122,9 +122,6 @@ func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string,
 			if definition.WorkspaceID != workspace {
 				return fail(errors.New("FORBIDDEN"))
 			}
-			if definition.DefinitionHash != definitionHash {
-				return fail(errors.New("DEFINITION_IDENTITY_MISMATCH"))
-			}
 			if err := o.validateDefinition(ctx, definition, "regression"); err != nil {
 				return fail(err)
 			}
@@ -223,7 +220,7 @@ type runAdmission struct {
 
 func (o *Orchestrator) runAdmissionDocuments(ctx context.Context, run contracts.Run, admission runAdmission) ([]store.Doc, error) {
 	if admission.request == nil {
-		if admission.draft == nil || run.Kind != "draft" && run.Kind != "qualification" || admission.draft.definition.DefinitionHash != run.DefinitionHash {
+		if admission.draft == nil || run.Kind != "draft" && run.Kind != "qualification" {
 			return nil, errors.New("DRAFT_ADMISSION_MISMATCH")
 		}
 		return []store.Doc{admission.draft.guard}, nil
@@ -242,7 +239,7 @@ func (o *Orchestrator) runAdmissionDocuments(ctx context.Context, run contracts.
 	}
 	docs := []store.Doc{}
 	if admission.draft != nil {
-		if run.Kind != "draft" || current["state"] != "draft" || admission.draft.definition.DefinitionHash != run.DefinitionHash || !sameVerificationSnapshot(current["draft"], admission.draft.snapshot) {
+		if run.Kind != "draft" || current["state"] != "draft" || !sameVerificationSnapshot(current["draft"], admission.draft.snapshot) {
 			return nil, errors.New("VERIFICATION_DRAFT_SNAPSHOT_CHANGED")
 		}
 		if err := validateAutomaticDraft(admission.draft.snapshot); err != nil {

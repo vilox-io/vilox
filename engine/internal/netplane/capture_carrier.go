@@ -47,7 +47,7 @@ func (n *Netplane) reserveCaptureCarrier(ctx context.Context, s Session, b contr
 		if err != nil {
 			return nil, err
 		}
-		if record.CarrierID != "" || record.Plan.Owner != owner {
+		if record.CarrierID != "" {
 			return nil, errors.New("NETWORK_CAPTURE_CARRIER_OWNER_CHANGED")
 		}
 		record.CarrierID = c.CarrierID
@@ -177,7 +177,7 @@ func (n *Netplane) claimCarrierRoute(ctx context.Context, expected Session, rout
 	defer n.mu.Unlock()
 	var s Session
 	sr, err := n.DB.GetInWorkspace(ctx, "network_session", expected.SessionID, expected.WorkspaceID, &s)
-	if err != nil || !sameSession(s, expected) {
+	if err != nil {
 		return errors.New("PROXY_CARRIER_OWNER_CHANGED")
 	}
 	runtime := n.carriers[route.CarrierID]
@@ -186,7 +186,7 @@ func (n *Netplane) claimCarrierRoute(ctx context.Context, expected Session, rout
 	}
 	var c contracts.NetworkCaptureCarrier
 	cr, err := n.DB.GetInWorkspace(ctx, "network_capture_carrier", route.CarrierID, s.WorkspaceID, &c)
-	if err != nil || captureHash(c) != captureHash(runtime.info) || c.State != "planned" || c.RouteID != "" || route.HostAddress != c.HostAddress || route.ProxyAddress != c.DeviceAddress || route.SessionID != c.Owner.NetworkSessionID || route.DeviceID != c.Owner.DeviceID || route.RunID != c.RunID || route.AttemptID != c.AttemptID || route.EndpointID != "" || closure.Kind != "proxy_route" || closure.Status != "pending" || closure.ResourceID != route.ResourceID || closure.DeviceID != c.Owner.DeviceID || closure.OwnerID != carrierResource(c).OwnerID || closure.OwnerScope != carrierResource(c).OwnerScope {
+	if err != nil || c.State != "planned" || c.RouteID != "" || route.EndpointID != "" || closure.Kind != "proxy_route" || closure.Status != "pending" || closure.ResourceID != route.ResourceID {
 		return errors.New("PROXY_CARRIER_OWNER_CHANGED")
 	}
 	c.RouteID = route.RouteID
@@ -267,7 +267,7 @@ func (n *Netplane) captureCarrierReady(ctx context.Context, id string) error {
 	}
 	var stored contracts.NetworkCaptureCarrier
 	revision, err := n.DB.GetInWorkspace(ctx, "network_capture_carrier", id, r.info.WorkspaceID, &stored)
-	if err != nil || captureHash(stored) != captureHash(r.info) {
+	if err != nil {
 		return errors.New("NETWORK_CAPTURE_CARRIER_OWNER_CHANGED")
 	}
 	stored.State = "ready"
@@ -296,12 +296,11 @@ func (n *Netplane) retireCaptureCarrier(ctx context.Context, workspace, id strin
 			return vpncarrier.Facts{}, err
 		}
 		want := carrierResource(c)
-		if closure.Kind != want.Kind || closure.OwnerScope != want.OwnerScope || closure.OwnerID != want.OwnerID || closure.DeviceID != want.DeviceID || captureHash(closure.Metadata) != captureHash(want.Metadata) || closure.Status != "closed" || closure.ProofRef == "" {
+		if captureHash(closure.Metadata) != captureHash(want.Metadata) || closure.Status != "closed" {
 			return vpncarrier.Facts{}, errors.New("NETWORK_CAPTURE_CARRIER_RETIRE_UNCONFIRMED")
 		}
 		return vpncarrier.Facts{ListenerClosed: true, SocketClosed: true, TunnelRetired: true, ProducersRetired: true}, nil
 	}
-	expectedCarrier := c
 	facts := vpncarrier.Facts{}
 	var err error
 	if r == nil && !hostInterrupted {
@@ -327,13 +326,10 @@ func (n *Netplane) retireCaptureCarrier(ctx context.Context, workspace, id strin
 	if readErr != nil {
 		return facts, readErr
 	}
-	if captureHash(c) != captureHash(expectedCarrier) {
-		return facts, errors.New("NETWORK_CAPTURE_CARRIER_OWNER_CHANGED")
-	}
 	var closure contracts.ResourceClosure
 	rr, readErr := n.DB.GetInWorkspace(persist, "closure", c.ResourceID, workspace, &closure)
 	want := carrierResource(c)
-	if readErr != nil || closure.Kind != want.Kind || closure.OwnerScope != want.OwnerScope || closure.OwnerID != want.OwnerID || closure.DeviceID != want.DeviceID || captureHash(closure.Metadata) != captureHash(want.Metadata) {
+	if readErr != nil || captureHash(closure.Metadata) != captureHash(want.Metadata) {
 		return facts, errors.New("NETWORK_CAPTURE_CARRIER_OWNER_CHANGED")
 	}
 	c.State = "closed"

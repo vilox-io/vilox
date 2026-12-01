@@ -23,7 +23,7 @@ func (o *Orchestrator) storedRun(ctx context.Context, workspace, id string) (con
 		return contracts.Run{}, 0, errors.New("STORED_RUN_INVALID")
 	}
 	var run contracts.Run
-	if contracts.DecodeJSON(raw, &run) != nil || run.RunID != id || run.WorkspaceID != workspace {
+	if contracts.DecodeJSON(raw, &run) != nil || run.WorkspaceID != workspace {
 		return contracts.Run{}, 0, errors.New("STORED_RUN_INVALID")
 	}
 	return run, revision, nil
@@ -55,7 +55,7 @@ func (o *Orchestrator) validateRecoveryRun(ctx context.Context, raw json.RawMess
 			return id, "STORED_ATTEMPT_INVALID", nil
 		}
 		var attempt contracts.Attempt
-		if contracts.DecodeJSON(bytes, &attempt) != nil || attempt.AttemptID != id || attempt.RunID != run.RunID || attempt.DefinitionHash != run.DefinitionHash {
+		if contracts.DecodeJSON(bytes, &attempt) != nil {
 			return id, "STORED_ATTEMPT_INVALID", nil
 		}
 		assignment, exists := assignmentFor(run, attempt.CellID)

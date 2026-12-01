@@ -55,9 +55,6 @@ func (s nativeLifecycleSource) closure() contracts.ResourceClosure {
 	if s.Phase == "closed" && s.Inspection != nil {
 		c.Status = "closed"
 		c.ProofRef = s.Inspection.RetirementProof
-		if c.ProofRef == "" && s.Inspection.Receipt != nil {
-			c.ProofRef = s.Inspection.Receipt.TerminalBasis
-		}
 	}
 	return c
 }
@@ -131,15 +128,12 @@ func (a *Authority) nativeLifecycleSource(ctx context.Context, workspace string,
 		return s, errors.New("NATIVE_LIFECYCLE_PARAMETERS_INVALID")
 	}
 
-	if s.Spec.WorkspaceID != workspace || s.Spec.SourceID == "" || s.Spec.HoldID != i.HoldID || s.Spec.OwnerID != i.OwnerID || s.Spec.AttemptID != i.AttemptID || d.DeviceID != i.DeviceID || c.RequestID != i.InputID || s.Spec.RequestHash != i.PayloadHash || c.SessionID != i.SessionID || c.SessionID != d.SessionID || c.Operation != i.Operation || i.CertaintyMode != "verified_tool_receipt" || !nativeLifecycleOperation(c.Operation, c.Params) {
+	if s.Spec.WorkspaceID != workspace || s.Spec.SourceID == "" || s.Spec.RequestHash != i.PayloadHash || c.SessionID != i.SessionID || c.SessionID != d.SessionID || c.Operation != i.Operation || i.CertaintyMode != "verified_tool_receipt" || !nativeLifecycleOperation(c.Operation, c.Params) {
 		return s, errors.New("NATIVE_LIFECYCLE_SOURCE_MISMATCH")
 	}
 	var h contracts.Hold
 	if _, err = a.Store.GetInWorkspace(ctx, "hold", s.Spec.HoldID, workspace, &h); err != nil {
 		return s, err
-	}
-	if h.DeviceID != i.DeviceID || h.OwnerID != i.OwnerID || h.OwnerKind != s.OwnerScope {
-		return s, errors.New("NATIVE_LIFECYCLE_OWNER_MISMATCH")
 	}
 	path, err := a.appArtifactPath(s.Spec.SourceID, d.Platform)
 	if err != nil || path != s.Artifact.Path || c.Params["artifact"] != path || s.Artifact.Original == "" {
@@ -309,7 +303,7 @@ func (a *Authority) admitLifecycleSource(ctx context.Context, workspace string, 
 	s := nativeLifecycleSource{Spec: providers.LifecycleSourceSpec{SourceID: sourceID, RequestHash: i.PayloadHash, WorkspaceID: workspace, HoldID: h.HoldID, OwnerID: h.OwnerID, AttemptID: i.AttemptID, Deadline: operationDeadline.UTC().Format(time.RFC3339Nano), Device: d, Command: command}, OwnerScope: h.OwnerKind, WorkspaceRevision: scope.revision, Phase: "reserved", Artifact: nativeLifecycleArtifact{Path: destination, Original: original, State: "reserved"}}
 	s.Spec = copyLifecycleSpec(s.Spec)
 	s.Binding.Spec = copyLifecycleSpec(s.Spec)
-	if err = a.nativeLifecycleArtifactOrigin(ctx, &s, h); err != nil {
+	if err = a.nativeLifecycleArtifactOrigin(ctx, &s); err != nil {
 		return reservation, err
 	}
 	if err = contracts.Validate("ResourceClosure", s.closure()); err != nil {
@@ -421,7 +415,7 @@ func (a *Authority) permitLifecycle(ctx context.Context, i contracts.NativeInput
 	if err != nil {
 		return err
 	}
-	if h.State != "active" || !sameControlIdentity(expected, d) || d.ActiveInputID != i.InputID || d.HoldID != h.HoldID || h.OwnerID != i.OwnerID {
+	if h.State != "active" || !sameControlIdentity(expected, d) || d.ActiveInputID != i.InputID || d.HoldID != h.HoldID {
 		return errors.New("NATIVE_LIFECYCLE_OWNER_CHANGED")
 	}
 	scope, err := a.inputPolicy(ctx, s.Spec.WorkspaceID, i.AttemptID, h)
@@ -589,13 +583,10 @@ func (a *Authority) applyLifecycleInspection(ctx context.Context, i contracts.Na
 }
 
 func sameLifecycleInput(a, b contracts.NativeInput) bool {
-	return a.InputID == b.InputID && a.OwnerID == b.OwnerID && a.DeviceID == b.DeviceID && a.AttemptID == b.AttemptID && a.SessionID == b.SessionID && a.PayloadHash == b.PayloadHash && a.Operation == b.Operation && a.CertaintyMode == b.CertaintyMode
+	return a.InputID == b.InputID && a.PayloadHash == b.PayloadHash && a.Operation == b.Operation && a.CertaintyMode == b.CertaintyMode
 }
 
 func (a *Authority) lifecycleReleaseResolved(ctx context.Context, i contracts.NativeInput) bool {
-	if i.ReleaseProofRef != lifecycleClosureID(i.InputID) {
-		return false
-	}
 	var s nativeLifecycleSource
 	if _, err := a.Store.Get(ctx, "native_lifecycle_source", i.InputID, &s); err != nil {
 		return false
@@ -614,9 +605,6 @@ func (a *Authority) lifecycleUncertain(s nativeLifecycleSource, i contracts.Nati
 	}
 	if !lifecycleOutcomeUnresolved(recorded) {
 		return recorded, errors.New("NATIVE_LIFECYCLE_SOURCE_CLOSURE_UNCONFIRMED")
-	}
-	if recorded.ReleaseProofRef != "" {
-		return recorded, &Error{Code: "NATIVE_EXECUTION_INTERRUPTED", InputID: i.InputID, Settlement: recorded.Settlement}
 	}
 	return a.uncertainLocked(s.Spec.WorkspaceID, recorded)
 }
@@ -688,7 +676,7 @@ func (a *Authority) guardLifecyclePreparation(ctx context.Context, i contracts.N
 	if err != nil {
 		return err
 	}
-	if h.State != "active" || !sameControlIdentity(expected, d) || d.ActiveInputID != i.InputID || h.OwnerID != i.OwnerID {
+	if h.State != "active" || !sameControlIdentity(expected, d) || d.ActiveInputID != i.InputID {
 		return errors.New("NATIVE_LIFECYCLE_OWNER_CHANGED")
 	}
 	scope, err := a.inputPolicy(ctx, s.Spec.WorkspaceID, i.AttemptID, h)

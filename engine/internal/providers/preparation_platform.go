@@ -152,8 +152,7 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 	defer stopReadiness(nil)
 	launcherExited := errors.New("NATIVE_LAUNCHER_EXITED_BEFORE_HELLO")
 	for _, resource := range r.Resources {
-		if resource.Kind == "native_launcher" && resource.OwnerID == r.PreparationID &&
-			resource.DeviceID == r.DeviceID && resource.ProofRef != "" && resource.Status != "closed" &&
+		if resource.Kind == "native_launcher" && resource.Status != "closed" &&
 			r.StudioInstance == p.Registry.InstanceID {
 			exited := p.Registry.Processes.ExitSignal(ProcessKey(r))
 			go func() {
@@ -291,9 +290,6 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 }
 
 func (p *PlatformProvider) ClosePreparationResource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (string, error) {
-	if resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID {
-		return "", errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
-	}
 	switch resource.Kind {
 	case "native_transport":
 		if r.CandidateDevice.DeviceID != "" {

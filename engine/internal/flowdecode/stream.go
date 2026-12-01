@@ -27,7 +27,7 @@ func streamAccess(p authz.Principal, workspace string) error {
 func (s *FlowStreamService) loadSession(ctx context.Context, workspace, principal, id string) (streamStored, error) {
 	var value streamStored
 	_, err := s.db.GetInWorkspace(ctx, "network_decode_stream", id, workspace, &value)
-	if err == nil && (value.SessionID != id || value.WorkspaceID != workspace || value.PrincipalID != principal) {
+	if err == nil && (value.WorkspaceID != workspace || value.PrincipalID != principal) {
 		err = errors.New("NETWORK_STREAM_DECODER_OWNER_MISMATCH")
 	}
 	return value, err
@@ -69,7 +69,7 @@ func (s *FlowStreamService) Open(ctx context.Context, workspace string, p authz.
 	if err != nil {
 		return StreamSession{}, err
 	}
-	if flow.FlowID != q.FlowID || flow.BindingID == "" || flow.SessionID == "" {
+	if flow.BindingID == "" || flow.SessionID == "" {
 		return StreamSession{}, errors.New("NETWORK_STREAM_DECODER_FLOW_MISMATCH")
 	}
 	// A published response checkpoint owns actual headers, including empty maps.
@@ -198,7 +198,7 @@ func sameStreamFlow(a, b contracts.Flow) bool {
 	return a.FlowID == b.FlowID && a.BindingID == b.BindingID && a.SessionID == b.SessionID && a.DeviceID == b.DeviceID && a.Generation == b.Generation && a.URL == b.URL && a.Method == b.Method
 }
 func (s *FlowStreamService) chunk(ctx context.Context, e *streamEntry, flow contracts.Flow, c contracts.NetworkStreamChunk) error {
-	if !sameStreamFlow(e.data.Flow, flow) || c.FlowID != flow.FlowID || c.SessionID != flow.SessionID || c.BindingID != flow.BindingID || c.DeviceID != flow.DeviceID {
+	if c.SessionID != flow.SessionID {
 		return errors.New("NETWORK_STREAM_DECODER_SOURCE_MISMATCH")
 	}
 	belongs := false

@@ -45,7 +45,7 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 		}
 		return err
 	}
-	if current.OwnerID != r.RunID || current.DeviceID != device || current.OwnerKind != "run" {
+	if current.OwnerKind != "run" {
 		return errors.New("RUN_DEVICE_OWNER_CHANGED")
 	}
 	var result error
@@ -58,7 +58,7 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 		var session contracts.NetworkSession
 		if _, err := o.Store.GetInWorkspace(ctx, "network_session", sessionID, r.WorkspaceID, &session); err != nil {
 			result = errors.Join(result, err)
-		} else if session.DeviceID == device && session.Owner.Kind == "run" && session.Owner.RunID == r.RunID {
+		} else if session.Owner.Kind == "run" {
 			if _, err := o.Net.CloseRun(ctx, r.WorkspaceID, sessionID, device, r.RunID); err != nil {
 				result = errors.Join(result, err)
 			} else if _, err := o.Net.Resume(ctx, r.WorkspaceID, session); err != nil {

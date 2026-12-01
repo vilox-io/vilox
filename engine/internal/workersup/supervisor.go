@@ -329,7 +329,7 @@ func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, testID, a
 	if _, e = s.Store.GetInWorkspace(ctx, "attempt", attemptID, d.WorkspaceID, &boundAttempt); e != nil {
 		return nil, e
 	}
-	if boundAttempt.AttemptID != attemptID || boundAttempt.DeviceID != deviceID {
+	if boundAttempt.DeviceID != deviceID {
 		return nil, errors.New("ATTEMPT_WORKER_BINDING_MISMATCH")
 	}
 	var boundRun contracts.Run
@@ -340,7 +340,7 @@ func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, testID, a
 	if _, e = s.Store.Get(ctx, "device", boundAttempt.DeviceID, &device); e != nil {
 		return nil, e
 	}
-	if device.DeviceID != boundAttempt.DeviceID || (device.Platform != "android" && device.Platform != "ios" && device.Platform != "harmony") {
+	if device.Platform != "android" && device.Platform != "ios" && device.Platform != "harmony" {
 		return nil, errors.New("ATTEMPT_DEVICE_PLATFORM_REQUIRED")
 	}
 	dir := filepath.Join(s.Store.Root, "attempt-workers", attemptID)

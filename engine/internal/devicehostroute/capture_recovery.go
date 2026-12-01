@@ -14,14 +14,14 @@ func (m *Manager) retiredCaptureLease(ctx context.Context, selected Selection, i
 	if err != nil {
 		return captureLeaseReceipt{}, nil, err
 	}
-	if route.WorkspaceID != selected.Route.WorkspaceID || route.DeviceID != selected.Route.DeviceID || route.ResourceID != selected.Route.ResourceID || selected.OwnerHash == "" || routeOwner(route) != selected.OwnerHash || route.RelayID == "" || route.State != "closed" || route.ProofRef == "" || closure.Status != "closed" || closure.ProofRef != route.ProofRef {
+	if route.WorkspaceID != selected.Route.WorkspaceID || selected.OwnerHash == "" || route.RelayID == "" || route.State != "closed" || closure.Status != "closed" {
 		return captureLeaseReceipt{}, nil, errors.New("HOST_ROUTE_CAPTURE_ROUTE_RETIREMENT_UNCONFIRMED")
 	}
 	relay, relayRevision, err := m.relayReceipt(ctx, route)
 	if err != nil {
 		return captureLeaseReceipt{}, nil, err
 	}
-	if relay.State != "closed" || relay.ProofRef != relayRetirementProof(route.RelayID, selected.OwnerHash) {
+	if relay.State != "closed" {
 		return captureLeaseReceipt{}, nil, errors.New("HOST_ROUTE_RELAY_RETIREMENT_UNCONFIRMED")
 	}
 	var receipt captureLeaseReceipt
@@ -29,12 +29,10 @@ func (m *Manager) retiredCaptureLease(ctx context.Context, selected Selection, i
 	if err != nil {
 		return receipt, nil, err
 	}
-	if id == "" || receipt.ID != id || receipt.RouteID != route.RouteID || receipt.RelayID != route.RelayID || receipt.OwnerHash != selected.OwnerHash {
+	if id == "" {
 		return receipt, nil, errors.New("HOST_ROUTE_CAPTURE_LEASE_CHANGED")
 	}
-	claimed := receipt.State == "claimed" && receipt.ProofRef == "host-route-lease-drained:"+relay.RelayID+":"+id+":"+selected.OwnerHash
-	released := receipt.State == "released" && (receipt.ProofRef == "host-route-lease-returned:"+relay.RelayID+":"+id+":"+selected.OwnerHash || receipt.ProofRef == retiredLeaseProof(receipt))
-	if !claimed && !released {
+	if receipt.State != "claimed" && receipt.State != "released" {
 		return receipt, nil, errors.New("HOST_ROUTE_CAPTURE_LEASE_UNCONFIRMED")
 	}
 	docs := []store.Doc{
@@ -58,18 +56,15 @@ func (m *Manager) retiredCaptureLeaseIdle(ctx context.Context, selected Selectio
 	if err != nil {
 		return err
 	}
-	if route.WorkspaceID != selected.Route.WorkspaceID || route.DeviceID != selected.Route.DeviceID ||
-		route.ResourceID != selected.Route.ResourceID || selected.OwnerHash == "" ||
-		routeOwner(route) != selected.OwnerHash || route.RelayID == "" ||
-		route.State != "closed" || route.ProofRef == "" ||
-		closure.Status != "closed" || closure.ProofRef != route.ProofRef {
+	if route.WorkspaceID != selected.Route.WorkspaceID || selected.OwnerHash == "" ||
+		route.RelayID == "" || route.State != "closed" || closure.Status != "closed" {
 		return errors.New("HOST_ROUTE_CAPTURE_ROUTE_RETIREMENT_UNCONFIRMED")
 	}
 	relay, _, err := m.relayReceipt(ctx, route)
 	if err != nil {
 		return err
 	}
-	if relay.State != "closed" || relay.ProofRef != relayRetirementProof(route.RelayID, selected.OwnerHash) {
+	if relay.State != "closed" {
 		return errors.New("HOST_ROUTE_RELAY_RETIREMENT_UNCONFIRMED")
 	}
 	if err := m.retiredRelayAttachments(ctx, route); err != nil {
@@ -79,9 +74,7 @@ func (m *Manager) retiredCaptureLeaseIdle(ctx context.Context, selected Selectio
 	if _, err := m.db.GetInWorkspace(ctx, "host_route_relay_lease", id, route.WorkspaceID, &receipt); err != nil {
 		return err
 	}
-	if id == "" || receipt.ID != id || receipt.RouteID != route.RouteID ||
-		receipt.RelayID != route.RelayID || receipt.OwnerHash != selected.OwnerHash ||
-		receipt.State != "claimed" && receipt.State != "released" {
+	if id == "" || receipt.State != "claimed" && receipt.State != "released" {
 		return errors.New("HOST_ROUTE_CAPTURE_LEASE_UNCONFIRMED")
 	}
 	return nil

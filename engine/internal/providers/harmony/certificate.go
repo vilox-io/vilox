@@ -23,13 +23,10 @@ func (p *Provider) certificateCall(ctx context.Context, d contracts.Device, prep
 	if err = agent.Call(ctx, "network-capture/certificate-"+method, request, &r); err != nil {
 		return r, err
 	}
-	if r.DeviceID != d.DeviceID || r.PreparationID != preparation || r.SessionID != session {
-		return r, errors.New("HARMONY_CERTIFICATE_REPLY_OWNER_CHANGED")
-	}
 	return r, nil
 }
 func (p *Provider) CertificateMaterial(ctx context.Context, d contracts.Device, q contracts.NativeHarmonyCertificateMaterialRequest) (contracts.NativeHarmonyCertificateResult, error) {
-	if q.DeviceID != d.DeviceID || q.CaMaterial.DeviceID != q.DeviceID || q.CaMaterial.PreparationID != q.PreparationID {
+	if q.DeviceID != d.DeviceID {
 		return contracts.NativeHarmonyCertificateResult{}, errors.New("HARMONY_CERTIFICATE_MATERIAL_OWNER_CHANGED")
 	}
 	return p.certificateCall(ctx, d, q.PreparationID, q.SessionID, "material", q)

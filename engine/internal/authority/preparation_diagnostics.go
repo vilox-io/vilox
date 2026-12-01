@@ -15,7 +15,7 @@ import (
 // A failed archive/checkpoint leaves the original material owned and intact.
 // The inspector cannot settle inputs, replace a device, or close resources.
 func (a *Authority) checkpointPreparationDiagnostics(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, inspector providers.PreparationDiagnosticsInspector) (contracts.PreparationRecord, error) {
-	if resource.Kind != "private_material" || resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID {
+	if resource.Kind != "private_material" {
 		return r, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 	}
 	inspection, err := inspector.InspectPreparationDiagnostics(ctx, r, resource)

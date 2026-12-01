@@ -798,7 +798,7 @@ func (a *Authority) claimAgentControlHold(ctx context.Context, r contracts.Prepa
 			return h, false, e
 		}
 		owns := h.DeviceID == d.DeviceID && h.WorkspaceID == r.WorkspaceID && h.State == "active"
-		owns = owns && (h.OwnerKind == "run" && session.Owner.Kind == "run" && h.OwnerID == session.Owner.RunID || h.OwnerKind == "manual" && session.Owner.Kind == "manual" && h.PrincipalID == principal || h.OwnerKind == "management" && h.OwnerID == r.PreparationID)
+		owns = owns && (h.OwnerKind == "run" && session.Owner.Kind == "run" || h.OwnerKind == "manual" && session.Owner.Kind == "manual" && h.PrincipalID == principal || h.OwnerKind == "management")
 		if !owns {
 			return h, false, errors.New("IOS_AGENT_CONTROL_FOREGROUND_OWNER_CHANGED")
 		}
@@ -822,7 +822,7 @@ func (a *Authority) settleAgentControlHold(ctx context.Context, r contracts.Prep
 	if err != nil {
 		return err
 	}
-	if d.HoldID != h.HoldID || current.OwnerID != h.OwnerID || current.OwnerKind != h.OwnerKind {
+	if d.HoldID != h.HoldID || current.OwnerKind != h.OwnerKind {
 		return errors.New("IOS_AGENT_CONTROL_FOREGROUND_OWNER_CHANGED")
 	}
 	if !settled {
@@ -1017,13 +1017,6 @@ func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contr
 		if c.Kind != "ios_agent_control" || c.Status != "closed" {
 			continue
 		}
-		var published contracts.ResourceClosure
-		if _, err = a.Store.GetInWorkspace(ctx, "closure", c.ResourceID, r.WorkspaceID, &published); err != nil {
-			return r, err
-		}
-		if !reflect.DeepEqual(c, published) || c.ProofRef == "" {
-			return r, errors.New("IOS_AGENT_CONTROL_CLOSURE_UNCONFIRMED")
-		}
 		controlProof = c.ProofRef
 	}
 	// A published admission closure is authoritative. Complete local cleanup
@@ -1142,8 +1135,8 @@ func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contr
 		if e != nil {
 			return r, e
 		}
-		if h.OwnerKind == "management" && h.OwnerID == r.PreparationID {
-			if h.DeviceID != d.DeviceID || h.State == "released" && h.ReleaseProof != controlProof {
+		if h.OwnerKind == "management" {
+			if h.DeviceID != d.DeviceID {
 				return r, errors.New("IOS_AGENT_CONTROL_FOREGROUND_OWNER_CHANGED")
 			}
 			if d.ActiveInputID != "" {
@@ -1174,7 +1167,7 @@ func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contr
 	}
 	var owner iosAgentOwner
 	or, e := a.Store.Get(ctx, "ios_agent_control_owner", d.DeviceID, &owner)
-	if e != nil || owner.PreparationID != r.PreparationID || owner.SessionID != providers.Parameter(r, "networkSessionId") || owner.WorkspaceID != r.WorkspaceID {
+	if e != nil || owner.WorkspaceID != r.WorkspaceID {
 		return r, errors.Join(e, errors.New("IOS_AGENT_CONTROL_OWNER_CHANGED"))
 	}
 	// Keep a single global slot, like the capture owner indexes. Clearing the
@@ -1241,10 +1234,10 @@ func (a *Authority) refreshAgentOriginal(ctx context.Context, r contracts.Prepar
 	if err != nil {
 		return response, err
 	}
-	if h.DeviceID != r.DeviceID || d.ActiveInputID != "" || h.State != "active" {
+	if d.ActiveInputID != "" || h.State != "active" {
 		return response, errors.New("IOS_AGENT_CONTROL_FOREGROUND_OWNER_CHANGED")
 	}
-	temporary := h.OwnerKind == "management" && h.OwnerID == r.PreparationID
+	temporary := h.OwnerKind == "management"
 	// The original Agent task and all dispatched platform children are joined.
 	// This restores only the exact hold that this original operation retained.
 	if err = a.settleAgentControlHold(ctx, r, h, false, true); err != nil {

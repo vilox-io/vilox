@@ -112,7 +112,7 @@ func captureResource(r androidCaptureRecord) contracts.ResourceClosure {
 
 func (s *AndroidCaptureService) record(ctx context.Context, workspace, id string) (r androidCaptureRecord, revision int64, err error) {
 	revision, err = s.n.DB.GetInWorkspace(ctx, "android_capture", id, workspace, &r)
-	if err == nil && (r.Capture.CaptureID != id || r.Capture.WorkspaceID != workspace || r.Capture.Owner != r.Plan.Owner || r.Capture.Owner.CaptureID != id || r.Capture.Owner.DeviceID != r.Device.DeviceID || r.Capture.Owner.PreparationID == "" || r.Capture.Owner.NetworkSessionID != r.Capture.SessionID || !slices.Equal(r.Capture.AppIDs, r.Plan.AppIDs)) {
+	if err == nil && (r.Capture.WorkspaceID != workspace || r.Capture.Owner.PreparationID == "" || !slices.Equal(r.Capture.AppIDs, r.Plan.AppIDs)) {
 		err = errors.New("ANDROID_CAPTURE_STORED_OWNER_MISMATCH")
 	}
 	if err == nil && !validCaptureOwnership(r) {
@@ -198,8 +198,7 @@ func (s *AndroidCaptureService) Prepare(ctx context.Context, p authz.Principal, 
 	if s.n.Routes == nil {
 		return contracts.AndroidNetworkCapture{}, errors.New("PROXY_ROUTE_MANAGER_UNAVAILABLE")
 	}
-	route, err := s.n.Routes.GetReady(ctx, workspace, session.RouteID, session.DeviceID)
-	if err != nil {
+	if _, err = s.n.Routes.GetReady(ctx, workspace, session.RouteID, session.DeviceID); err != nil {
 		return contracts.AndroidNetworkCapture{}, err
 	}
 	ctx, _, err = s.n.proveAndroidCaptureCarrier(ctx, session)
@@ -212,7 +211,7 @@ func (s *AndroidCaptureService) Prepare(ctx context.Context, p authz.Principal, 
 		s.n.mu.Unlock()
 		return prior.Capture, err
 	}
-	r, docs, err := s.prepareLocked(ctx, p, workspace, sessionID, requestID, apps, dns, underlying, captureHosts, route)
+	r, docs, err := s.prepareLocked(ctx, p, workspace, sessionID, requestID, apps, dns, underlying, captureHosts)
 	if err == nil {
 		docs = append(docs, captureRequestDoc(r, requestID, "prepare", hash))
 		err = s.n.DB.Batch(ctx, docs, "network.android_capture_prepare_intent", r.Capture.CaptureID, captureEvent(r))

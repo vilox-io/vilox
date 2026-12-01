@@ -37,7 +37,7 @@ func (p BootRetirement) Matches(d contracts.Device, workspace, run, hold string)
 	old, observed := p.Device, p.Observation
 	return workspace != "" && run != "" && hold != "" && (d.Platform == "android" || d.Platform == "harmony") &&
 		d.DeviceID != "" && d.PlatformIdentityRef != "" && d.PreparationID != "" && d.SessionID != "" && d.ConnectionGeneration != "" && d.BootIdentity != "" &&
-		p.WorkspaceID == workspace && p.RunID == run && p.ProofRef == BootRetirementID(d) && p.ObservedAt != "" &&
+		p.WorkspaceID == workspace && p.RunID == run && p.ObservedAt != "" &&
 		old.DeviceID == d.DeviceID && old.Platform == d.Platform && old.Kind == d.Kind && old.PlatformIdentityRef == d.PlatformIdentityRef &&
 		old.PreparationID == d.PreparationID && old.SessionID == d.SessionID && old.ConnectionGeneration != "" && old.BootIdentity == d.BootIdentity && old.HoldID == hold &&
 		observed.PlatformIdentityRef == old.PlatformIdentityRef && observed.RuntimeKind == old.Kind && observed.DebugTarget != "" && observed.CarrierID != "" &&

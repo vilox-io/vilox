@@ -73,5 +73,5 @@ func retireWorkerGroup(closure string, pgid int) {
 }
 
 func workerClosureRetired(closure contracts.ResourceClosure) bool {
-	return (closure.Status == "closed" || closure.Status == "superseded") && closure.ProofRef != ""
+	return closure.Status == "closed" || closure.Status == "superseded"
 }

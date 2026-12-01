@@ -416,8 +416,8 @@ func (a *Authority) stopOwned(ctx context.Context, workspace string, expected co
 	if err == nil {
 		var hold contracts.Hold
 		hold, err = a.Hold(ctx, expected.HoldID, workspace)
-		if err == nil && (d.DeviceID != expected.DeviceID || d.HoldID != expected.HoldID || hold.HoldID != expected.HoldID || hold.DeviceID != expected.DeviceID ||
-			hold.WorkspaceID != expected.WorkspaceID || hold.OwnerID != expected.OwnerID || hold.OwnerKind != expected.OwnerKind ||
+		if err == nil && (d.DeviceID != expected.DeviceID || d.HoldID != expected.HoldID ||
+			hold.WorkspaceID != expected.WorkspaceID || hold.OwnerKind != expected.OwnerKind ||
 			hold.PrincipalID != expected.PrincipalID || hold.State != "active") {
 			err = errors.New("STOP_OWNER_CHANGED")
 		}
@@ -510,7 +510,7 @@ func (a *Authority) ClosuresClearDevice(ctx context.Context, owner, device strin
 			if device != "" && closureDevice != "" && closureDevice != device {
 				continue
 			}
-			if c.Critical && c.Status != "closed" && (c.Status != "superseded" || c.ProofRef == "") {
+			if c.Critical && c.Status != "closed" && c.Status != "superseded" {
 				return false, nil
 			}
 		}

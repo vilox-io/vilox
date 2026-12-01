@@ -48,7 +48,7 @@ func emptyNativeScope(run contracts.Run) RunNativeScope {
 func (o *Orchestrator) recordRunHold(ctx context.Context, run contracts.Run, hold contracts.Hold) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if hold.OwnerKind != "run" || hold.OwnerID != run.RunID || hold.WorkspaceID != run.WorkspaceID || !contains(run.DeviceIDs, hold.DeviceID) || hold.HoldID == "" || hold.Epoch == "" {
+	if hold.OwnerKind != "run" || hold.WorkspaceID != run.WorkspaceID || !contains(run.DeviceIDs, hold.DeviceID) || hold.HoldID == "" || hold.Epoch == "" {
 		return errors.New("RUN_NATIVE_HOLD_SCOPE_MISMATCH")
 	}
 	var scope RunNativeScope
@@ -56,7 +56,7 @@ func (o *Orchestrator) recordRunHold(ctx context.Context, run contracts.Run, hol
 	if err != nil {
 		return err
 	}
-	if scope.RunID != run.RunID || scope.WorkspaceID != run.WorkspaceID {
+	if scope.WorkspaceID != run.WorkspaceID {
 		return errors.New("RUN_NATIVE_SCOPE_MISMATCH")
 	}
 	for _, existing := range scope.Holds {
@@ -77,8 +77,7 @@ func (o *Orchestrator) recordRunHold(ctx context.Context, run contracts.Run, hol
 		if err != nil {
 			return err
 		}
-		if previous.HoldID != existing.HoldID || previous.OwnerKind != "run" || previous.OwnerID != run.RunID ||
-			previous.DeviceID != existing.DeviceID || previous.Epoch != existing.Epoch || previous.State != "released" || previous.ReleaseProof == "" {
+		if previous.OwnerKind != "run" || previous.State != "released" || previous.ReleaseProof == "" {
 			return errors.New("RUN_NATIVE_HOLD_CONFLICT")
 		}
 	}
@@ -97,7 +96,7 @@ func (o *Orchestrator) nativeReport(ctx context.Context, run contracts.Run, atte
 	if _, err := o.Store.Get(ctx, "run_native_scope", run.RunID, &scope); err != nil {
 		return scope, nil, nil, nil, err
 	}
-	if scope.RunID != run.RunID || scope.WorkspaceID != run.WorkspaceID {
+	if scope.WorkspaceID != run.WorkspaceID {
 		return scope, nil, nil, nil, errors.New("RUN_NATIVE_SCOPE_MISMATCH")
 	}
 	holders := map[string]RunNativeHold{}
@@ -106,7 +105,7 @@ func (o *Orchestrator) nativeReport(ctx context.Context, run contracts.Run, atte
 		if err != nil {
 			return scope, nil, nil, nil, err
 		}
-		if _, duplicate := holders[frozen.HoldID]; duplicate || hold.HoldID != frozen.HoldID || !contains(run.DeviceIDs, frozen.DeviceID) || hold.OwnerKind != "run" || hold.OwnerID != run.RunID || hold.DeviceID != frozen.DeviceID || hold.Epoch != frozen.Epoch {
+		if _, duplicate := holders[frozen.HoldID]; duplicate || !contains(run.DeviceIDs, frozen.DeviceID) || hold.OwnerKind != "run" {
 			return scope, nil, nil, nil, errors.New("RUN_NATIVE_HOLD_SCOPE_MISMATCH")
 		}
 		holders[frozen.HoldID] = frozen
@@ -129,7 +128,7 @@ func (o *Orchestrator) nativeReport(ctx context.Context, run contracts.Run, atte
 	byInput := map[string]contracts.NativeInput{}
 	for _, input := range inputs {
 		hold, exists := holders[input.HoldID]
-		if !exists || input.OwnerID != run.RunID || input.InputID == "" || input.DeviceID != hold.DeviceID || input.HoldID != hold.HoldID || input.Epoch != hold.Epoch {
+		if !exists || input.InputID == "" {
 			return scope, nil, nil, nil, errors.New("RUN_NATIVE_INPUT_SCOPE_MISMATCH")
 		}
 		reply := input.Execution
@@ -145,11 +144,11 @@ func (o *Orchestrator) nativeReport(ctx context.Context, run contracts.Run, atte
 			purpose = "install"
 		}
 		if input.AttemptID != "" {
-			attempt, exists := byAttempt[input.AttemptID]
+			_, exists := byAttempt[input.AttemptID]
 			// A drained native read can close/reopen its session within this
 			// attempt. AtStart records the initial session, while the managed
 			// holder/epoch binds every original input and its actual reply session.
-			if !exists || attempt.RunID != run.RunID || attempt.DeviceID != input.DeviceID || attempt.HoldID != hold.HoldID || attempt.EpochAtStart != input.Epoch {
+			if !exists {
 				return scope, nil, nil, nil, errors.New("RUN_NATIVE_ATTEMPT_SCOPE_MISMATCH")
 			}
 			purpose = "attempt"
@@ -166,7 +165,7 @@ func (o *Orchestrator) nativeReport(ctx context.Context, run contracts.Run, atte
 			continue
 		}
 		previous, exists := byAttempt[attempt.PreviousAttemptID]
-		if !exists || previous.RunID != run.RunID || previous.CellID != attempt.CellID || previous.AssignmentRevision != attempt.AssignmentRevision || previous.TestID != attempt.TestID || previous.DeviceID != attempt.DeviceID || previous.Index+1 != attempt.Index {
+		if !exists || previous.CellID != attempt.CellID || previous.AssignmentRevision != attempt.AssignmentRevision || previous.TestID != attempt.TestID || previous.Index+1 != attempt.Index {
 			return scope, nil, nil, nil, errors.New("RETRY_ATTEMPT_LINK_INVALID")
 		}
 		if attempt.RetryReason == "connection" {

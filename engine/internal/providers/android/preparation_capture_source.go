@@ -27,7 +27,7 @@ func sourceProcessBirth(raw []byte, pid string) (string, error) {
 // force-stop of the prepared user's app; process exit is the end state.
 func (p *Provider) TerminatePreparationCaptureSource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, d contracts.Device, _ func() error) (providers.SourceTerminationReceipt, error) {
 	receipt := providers.SourceTerminationReceipt{PreparationID: r.PreparationID, SourceResourceID: resource.ResourceID, DeviceID: r.DeviceID, PlatformIdentityRef: d.PlatformIdentityRef, BootIdentity: d.BootIdentity, BundleID: "dev.vilox.mobile"}
-	if resource.Kind != "android_native_process" || resource.ResourceID != r.PreparationID+":android_native_process" || resource.OwnerID != r.PreparationID || resource.DeviceID != d.DeviceID {
+	if resource.Kind != "android_native_process" || resource.ResourceID != r.PreparationID+":android_native_process" || resource.DeviceID != d.DeviceID {
 		return receipt, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 	}
 	transport, err := p.verifyProcessCarrier(ctx, r, d)
@@ -54,7 +54,7 @@ func (p *Provider) TerminatePreparationCaptureSource(ctx context.Context, r cont
 }
 
 func (p *Provider) ObservePreparationCaptureSource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, d contracts.Device, receipt providers.SourceTerminationReceipt) (providers.SourceTerminationReceipt, error) {
-	if receipt.PreparationID != r.PreparationID || receipt.DeviceID != d.DeviceID || receipt.PlatformIdentityRef != d.PlatformIdentityRef || receipt.BootIdentity != d.BootIdentity || resource.Kind != "android_native_process" || resource.OwnerID != r.PreparationID {
+	if receipt.DeviceID != d.DeviceID || receipt.PlatformIdentityRef != d.PlatformIdentityRef || receipt.BootIdentity != d.BootIdentity || resource.Kind != "android_native_process" {
 		return receipt, errors.New("ANDROID_CAPTURE_SOURCE_RECEIPT_INVALID")
 	}
 	transport, err := p.verifyProcessCarrier(ctx, r, d)

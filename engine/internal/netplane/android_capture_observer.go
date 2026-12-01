@@ -37,7 +37,7 @@ func (s *AndroidCaptureService) sourceObservation(ctx context.Context, r android
 	}
 	hostClosed := false
 	for _, resource := range prep.Resources {
-		if resource.Kind == "native_transport" && resource.OwnerID == prep.PreparationID && resource.DeviceID == r.Device.DeviceID && resource.Status == "closed" && resource.ProofRef == "host-transport-closed:"+prep.PreparationID {
+		if resource.Kind == "native_transport" && resource.OwnerID == prep.PreparationID && resource.DeviceID == r.Device.DeviceID && resource.Status == "closed" {
 			hostClosed = true
 		}
 	}
@@ -65,7 +65,7 @@ func (s *AndroidCaptureService) sourceObservation(ctx context.Context, r android
 	n.mu.Lock()
 	var owner androidCaptureOwner
 	_, err := n.DB.Get(ctx, "android_capture_owner", r.Device.DeviceID, &owner)
-	if err == nil && (owner.DeviceID != r.Device.DeviceID || owner.WorkspaceID != r.Capture.WorkspaceID || owner.CaptureID != r.Capture.CaptureID) {
+	if err == nil && (owner.WorkspaceID != r.Capture.WorkspaceID || owner.CaptureID != r.Capture.CaptureID) {
 		err = errors.New("ANDROID_CAPTURE_DEVICE_OWNER_CHANGED")
 	}
 	if err == nil {

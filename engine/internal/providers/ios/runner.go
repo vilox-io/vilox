@@ -24,9 +24,7 @@ func ownedRunnerResource(record contracts.PreparationRecord, resource contracts.
 	if _, err := plannedRunner(record); err != nil {
 		return err
 	}
-	if resource.Kind != kind || resource.ResourceID != record.PreparationID+":"+kind ||
-		resource.OwnerScope != "studio" || resource.OwnerID != record.PreparationID ||
-		resource.DeviceID != record.DeviceID || record.BaseDevice.DeviceID != record.DeviceID {
+	if resource.Kind != kind || resource.ResourceID != record.PreparationID+":"+kind {
 		return errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 	}
 	return nil

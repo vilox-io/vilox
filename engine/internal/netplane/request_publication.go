@@ -25,7 +25,7 @@ func (record *flowCapture) publishRequestBody(body *capture) (result error) {
 	if err != nil {
 		return err
 	}
-	if flow.BindingID != record.binding.Info.BindingID || flow.Lifecycle != "open" {
+	if flow.Lifecycle != "open" {
 		return errors.New("NETWORK_REQUEST_OWNER_CHANGED")
 	}
 	flow.RequestComplete, flow.RequestHash, flow.RequestSize = true, body.digest(), strconv.FormatInt(body.total, 10)

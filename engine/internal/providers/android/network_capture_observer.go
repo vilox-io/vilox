@@ -14,13 +14,12 @@ import (
 type captureSourceObserver struct {
 	agent  *providers.Agent
 	device contracts.Device
-	owner  contracts.NativeNetworkCaptureOwner
 }
 
 func (o *captureSourceObserver) Close() error { return o.agent.Close(context.Background()) }
 
 func (o *captureSourceObserver) call(ctx context.Context, d contracts.Device, owner contracts.NativeNetworkCaptureOwner, method string, q, result any) error {
-	if d.Platform != "android" || d.DeviceID != o.device.DeviceID || d.PreparationID != o.device.PreparationID || owner != o.owner || (method != "status" && method != "events") {
+	if d.Platform != "android" || d.DeviceID != o.device.DeviceID || d.PreparationID != o.device.PreparationID || (method != "status" && method != "events") {
 		return errors.New("ANDROID_CAPTURE_SOURCE_OBSERVER_OWNER_CHANGED")
 	}
 	return o.agent.Call(ctx, "network-capture/"+method, q, result)
@@ -35,7 +34,7 @@ func (o *captureSourceObserver) NetworkCaptureEvents(ctx context.Context, d cont
 }
 
 func (p *Provider) OpenNetworkCaptureSourceObserver(ctx context.Context, d contracts.Device, r contracts.PreparationRecord, plan providers.NetworkCapturePlan) (observer providers.NetworkCaptureSourceObserver, err error) {
-	if captureOwner(d, plan.Owner) != nil || r.DeviceID != d.DeviceID || r.PreparationID != plan.Owner.PreparationID || r.BaseDevice.Platform != d.Platform || r.BaseDevice.PlatformIdentityRef != d.PlatformIdentityRef || providers.BindingString(r, "configurationPreparationId") != r.PreparationID {
+	if captureOwner(d, plan.Owner) != nil || r.DeviceID != d.DeviceID || r.BaseDevice.Platform != d.Platform || r.BaseDevice.PlatformIdentityRef != d.PlatformIdentityRef {
 		return nil, errors.New("ANDROID_CAPTURE_SOURCE_PREPARATION_MISMATCH")
 	}
 	transport, err := p.verifiedPreparationTransportForBoot(ctx, r, providers.BindingString(r, "androidNativeBootIdentity"))
@@ -92,5 +91,5 @@ func (p *Provider) OpenNetworkCaptureSourceObserver(ctx context.Context, d contr
 		return nil, err
 	}
 	agent.ConfigurationPreparationID = r.PreparationID
-	return &captureSourceObserver{agent: agent, device: d, owner: plan.Owner}, nil
+	return &captureSourceObserver{agent: agent, device: d}, nil
 }

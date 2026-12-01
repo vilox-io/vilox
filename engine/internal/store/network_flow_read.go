@@ -96,7 +96,7 @@ func (s *Store) ReadNetworkFlow(ctx context.Context, workspace, flowID, snapshot
 	if err = json.Unmarshal(refs, &result.StreamEvidenceRefs); err != nil {
 		return result, err
 	}
-	if result.Summary.FlowID != flowID || result.Summary.SessionID == "" || result.Summary.BindingID == "" || result.Summary.Generation == "" || len(result.StreamEvidenceRefs) > contracts.MaxNetworkStreamChunks {
+	if result.Summary.SessionID == "" || result.Summary.BindingID == "" || result.Summary.Generation == "" || len(result.StreamEvidenceRefs) > contracts.MaxNetworkStreamChunks {
 		return result, errors.New("NETWORK_FLOW_LINEAGE_INVALID")
 	}
 	if payload && len(result.Bytes) != int(min(int64(contracts.NetworkMetadataChunkBytes), result.Total-offset)) {

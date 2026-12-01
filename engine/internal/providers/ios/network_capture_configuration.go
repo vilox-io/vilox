@@ -28,7 +28,7 @@ func (p *Provider) NetworkCaptureConfigurationRestore(ctx context.Context, d con
 	if err = agent.Call(ctx, "network-capture/configuration-restore", q, &r); err != nil {
 		return r, err
 	}
-	if contracts.Validate("NativeIOSConfigurationRestoreResult", r) != nil || r.DeviceID != q.DeviceID || r.PreparationID != q.PreparationID ||
+	if contracts.Validate("NativeIOSConfigurationRestoreResult", r) != nil ||
 		r.RequestID != q.RequestID || r.NetworkSessionID != q.NetworkSessionID || r.LeaseID != q.LeaseID || r.BaselineHash != q.BaselineHash ||
 		!reflect.DeepEqual(r.SourceIdentity, q.SourceIdentity) || r.Operation.RequestID != q.RequestID ||
 		r.IosForegroundHandoff != nil && r.IosForegroundHandoff.RequestID != q.RequestID {

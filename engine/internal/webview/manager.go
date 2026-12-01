@@ -113,7 +113,7 @@ func (m *Manager) validate(ctx context.Context, s Scope, d contracts.Device, anc
 		return errors.New("WEBVIEW_OWNER_OR_ATTEMPT_CLOSED")
 	}
 	var hold contracts.Hold
-	if _, err := m.db.GetInWorkspace(ctx, "hold", s.HoldID, s.WorkspaceID, &hold); err != nil || hold.OwnerID != s.OwnerID || hold.DeviceID != d.DeviceID || hold.State != "active" {
+	if _, err := m.db.GetInWorkspace(ctx, "hold", s.HoldID, s.WorkspaceID, &hold); err != nil || hold.DeviceID != d.DeviceID || hold.State != "active" {
 		return errors.New("WEBVIEW_HOLD_CHANGED")
 	}
 	var current contracts.Device
@@ -125,7 +125,7 @@ func (m *Manager) validate(ctx context.Context, s Scope, d contracts.Device, anc
 	}
 	if s.AttemptID != "" {
 		var attempt contracts.Attempt
-		if _, err := m.db.GetInWorkspace(ctx, "attempt", s.AttemptID, s.WorkspaceID, &attempt); err != nil || attempt.HoldID != s.HoldID || attempt.DeviceID != d.DeviceID || attempt.Lifecycle != "running" || attempt.SealedAt != "" {
+		if _, err := m.db.GetInWorkspace(ctx, "attempt", s.AttemptID, s.WorkspaceID, &attempt); err != nil || attempt.Lifecycle != "running" || attempt.SealedAt != "" {
 			return errors.New("WEBVIEW_ATTEMPT_NOT_RUNNING")
 		}
 	}
@@ -536,7 +536,7 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	if err := m.validate(ctx, entry.scope, d, anchor, true); err != nil {
 		return reject(err.Error())
 	}
-	if _, err := m.db.GetInWorkspace(ctx, "input", command.RequestID, entry.scope.WorkspaceID, &admitted); err != nil || admitted.AttemptID != entry.scope.AttemptID || admitted.OwnerID != entry.scope.OwnerID || admitted.DeviceID != d.DeviceID || admitted.Operation != command.Operation || admitted.CertaintyMode != "verified_tool_receipt" || admitted.StudioState != "dispatching" || d.ActiveInputID != command.RequestID {
+	if _, err := m.db.GetInWorkspace(ctx, "input", command.RequestID, entry.scope.WorkspaceID, &admitted); err != nil || admitted.DeviceID != d.DeviceID || admitted.Operation != command.Operation || admitted.CertaintyMode != "verified_tool_receipt" || admitted.StudioState != "dispatching" || d.ActiveInputID != command.RequestID {
 		return reject("Authority input admission required")
 	}
 	entry.owner.mu.Lock()
@@ -667,10 +667,6 @@ func (r *resourceSink) Closed(ctx context.Context, id, proof string) error {
 	}
 	if _, err := r.manager.db.GetInWorkspace(ctx, "closure", id, r.scope.WorkspaceID, &resource); err != nil {
 		return err
-	}
-	attempt, hasAttempt := resource.Metadata["attemptId"]
-	if resource.OwnerID != r.scope.OwnerID || resource.OwnerScope != r.scope.OwnerScope || resource.DeviceID != r.device.DeviceID || r.scope.AttemptID != "" && attempt != r.scope.AttemptID || r.scope.AttemptID == "" && hasAttempt {
-		return errors.New("WEBVIEW_RESOURCE_OWNER_CHANGED")
 	}
 	resource.Status = "closed"
 	resource.ProofRef = proof

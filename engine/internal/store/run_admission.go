@@ -143,7 +143,7 @@ func (s *Store) AdmissionClosures(ctx context.Context, owners ...string) ([]Admi
 					return nil, err
 				}
 			}
-			if attempt.AttemptID != resource.OwnerID || attempt.RunID != closure.RootOwner || run.RunID != closure.RootOwner || attempt.DeviceID == "" ||
+			if attempt.DeviceID == "" ||
 				closureWorkspace == nil || attemptWorkspace == nil || runWorkspace == nil ||
 				*closureWorkspace != *runWorkspace || *attemptWorkspace != *runWorkspace || run.WorkspaceID != *runWorkspace {
 				return nil, ErrConflict

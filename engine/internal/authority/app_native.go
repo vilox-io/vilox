@@ -63,7 +63,7 @@ func (a *Authority) managementAppInputPolicy(ctx context.Context, workspace, id,
 	if err != nil {
 		return nil, 0, err
 	}
-	if source.Native == nil || source.Native.InputID != id || source.Native.Operation != operation || op.AppID != app || op.HoldID != holder.HoldID || op.DeviceID != d.DeviceID || op.State != "dispatching" || !sameRecoveryGeneration(source.Binding.Spec.Device, d) {
+	if source.Native == nil || source.Native.InputID != id || source.Native.Operation != operation || op.AppID != app || op.State != "dispatching" || !sameRecoveryGeneration(source.Binding.Spec.Device, d) {
 		return nil, 0, errors.New("APP_NATIVE_INPUT_OWNER_CHANGED")
 	}
 	return &op, revision, nil
@@ -117,7 +117,7 @@ func (a *Authority) reconcileNativeApp(ctx context.Context, op contracts.AppOper
 	if err != nil {
 		return op, err
 	}
-	if input.HoldID != op.HoldID || input.OwnerID != op.OperationID || input.DeviceID != op.DeviceID || input.Operation != source.Native.Operation || input.SessionID != source.Binding.Spec.Device.SessionID {
+	if input.Operation != source.Native.Operation || input.SessionID != source.Binding.Spec.Device.SessionID {
 		return op, errors.New("APP_NATIVE_INPUT_OWNER_CHANGED")
 	}
 	result := appsource.Result{At: input.FinishedAt, ErrorCode: input.ErrorCode}

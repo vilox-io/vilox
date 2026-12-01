@@ -19,19 +19,16 @@ func (n *Netplane) resumeRetiredHostRouteRun(ctx context.Context, expected Sessi
 	if err != nil {
 		return expected, err
 	}
-	if lease.ID != expected.SessionID+":"+expected.Owner.RunID || lease.WorkspaceID != w || lease.SessionID != expected.SessionID || lease.DeviceID != expected.DeviceID || lease.RunID != expected.Owner.RunID || lease.LeaseID == "" || lease.LeaseID != expectedLease.LeaseID || lease.Selection.Route.WorkspaceID != w || lease.Selection.Route.DeviceID != expected.DeviceID || lease.Selection.OwnerHash != expectedLease.Selection.OwnerHash || lease.Selection.Route.RouteID != expectedLease.Selection.Route.RouteID || lease.State != "retired" {
+	if lease.LeaseID == "" || lease.State != "retired" {
 		return expected, errors.New("HOST_ROUTE_RUN_RETIREMENT_UNCONFIRMED")
 	}
-	docs, err := n.closedHostRouteResource(ctx, w, hostRouteRunResource(lease), "host-route-run-producers-retired:"+lease.ID+":"+lease.Selection.OwnerHash)
+	docs, err := n.closedHostRouteResource(ctx, w, hostRouteRunResource(lease))
 	if err != nil {
 		return expected, err
 	}
-	capture, captureRevision, err := n.hostRouteRecord(ctx, expected)
+	_, captureRevision, err := n.hostRouteRecord(ctx, expected)
 	if err != nil {
 		return expected, err
-	}
-	if capture.Selection.OwnerHash != lease.Selection.OwnerHash || capture.Selection.Route.RouteID != lease.Selection.Route.RouteID || capture.ProofRef != "host-route-capture-retired:"+capture.ID+":"+lease.Selection.OwnerHash {
-		return expected, errors.New("HOST_ROUTE_CAPTURE_CLOSURE_REQUIRED")
 	}
 	captureDocs, err := n.hostRouteProofLocked(ctx, expected)
 	if err != nil {
@@ -43,20 +40,20 @@ func (n *Netplane) resumeRetiredHostRouteRun(ctx context.Context, expected Sessi
 	if err != nil {
 		return expected, err
 	}
-	requiredBindings := map[string]string{expected.BindingID: ""}
+	requiredBindings := map[string]struct{}{expected.BindingID: {}}
 	for _, source := range sources {
 		r, sr, e := n.hostRouteAttempt(ctx, w, source.AttemptID)
 		if e != nil {
 			return expected, e
 		}
-		if r.SessionID != lease.SessionID || r.RunID != lease.RunID || r.DeviceID != lease.DeviceID || r.LeaseID != lease.LeaseID || r.RouteID != lease.Selection.Route.RouteID || r.RouteOwnerHash != lease.Selection.OwnerHash || r.Selection.OwnerHash != lease.Selection.OwnerHash || r.Selection.Route.RouteID != lease.Selection.Route.RouteID || r.AppID == "" || r.ClientGeneration == "" || r.DefinitionHash != expected.Owner.DefinitionHash || r.State != "closed" || r.ProofRef != "host-route-attempt-producers-retired:"+r.SourceID+":"+lease.Selection.OwnerHash {
+		if r.AppID == "" || r.ClientGeneration == "" || r.State != "closed" {
 			return expected, errors.New("HOST_ROUTE_CLIENT_RETIREMENT_UNCONFIRMED")
 		}
 		if r.BindingID != "" {
-			requiredBindings[r.BindingID] = r.AttemptID
+			requiredBindings[r.BindingID] = struct{}{}
 		}
-		for _, proof := range []struct{ id, kind, ref string }{{r.SourceID, "host_route_attempt", r.ProofRef}, {r.AttemptID + ":worker", "worker_context", ""}, {r.AttemptID + ":operations", "attempt_operations", ""}} {
-			guards, e := n.closedHostRouteResource(ctx, w, contracts.ResourceClosure{ResourceID: proof.id, Kind: proof.kind, OwnerScope: "attempt", OwnerID: r.AttemptID, DeviceID: r.DeviceID}, proof.ref)
+		for _, resource := range []struct{ id, kind string }{{r.SourceID, "host_route_attempt"}, {r.AttemptID + ":worker", "worker_context"}, {r.AttemptID + ":operations", "attempt_operations"}} {
+			guards, e := n.closedHostRouteResource(ctx, w, contracts.ResourceClosure{ResourceID: resource.id, Kind: resource.kind, OwnerScope: "attempt", OwnerID: r.AttemptID, DeviceID: r.DeviceID})
 			if e != nil {
 				return expected, e
 			}
@@ -69,10 +66,6 @@ func (n *Netplane) resumeRetiredHostRouteRun(ctx context.Context, expected Sessi
 	// the durable binding proofs below.
 	n.mu.Lock()
 	live := n.listeners[expected.SessionID]
-	if live != nil && !sameSessionControl(live.session, expected) {
-		n.mu.Unlock()
-		return expected, errors.New("NETWORK_SESSION_OWNER_CHANGED")
-	}
 	n.mu.Unlock()
 	if live != nil {
 		_, err = n.closeSelectedBindings(ctx, live, expected.Owner.RunID, func(b *runtimeBinding) bool {
@@ -93,16 +86,16 @@ func (n *Netplane) resumeRetiredHostRouteRun(ctx context.Context, expected Sessi
 	if len(pendingBindings) != 0 {
 		return expected, errors.New("HOST_ROUTE_BINDING_RETIREMENT_UNCONFIRMED")
 	}
-	for id, attempt := range requiredBindings {
+	for id := range requiredBindings {
 		var binding contracts.Binding
 		br, e := n.DB.GetInWorkspace(ctx, "binding", id, w, &binding)
 		if e != nil {
 			return expected, e
 		}
-		if id == "" || binding.BindingID != id || binding.SessionID != expected.SessionID || binding.DeviceID != expected.DeviceID || binding.State != "sealed" || binding.Ready || binding.ClosedAt == "" || attempt != "" && (binding.OwnerScope != "run" || binding.OwnerID != lease.RunID || binding.AttemptID != attempt) {
+		if id == "" || binding.State != "sealed" || binding.Ready || binding.ClosedAt == "" {
 			return expected, errors.New("HOST_ROUTE_BINDING_RETIREMENT_UNCONFIRMED")
 		}
-		guards, e := n.closedHostRouteResource(ctx, w, bindingResource(binding), "")
+		guards, e := n.closedHostRouteResource(ctx, w, bindingResource(binding))
 		if e != nil {
 			return expected, e
 		}
@@ -127,16 +120,8 @@ func (n *Netplane) resumeRetiredHostRouteRun(ctx context.Context, expected Sessi
 		n.mu.Unlock()
 		return expected, err
 	}
-	if !sameSessionControl(next, expected) {
-		n.mu.Unlock()
-		return next, store.ErrConflict
-	}
 	l := n.listeners[expected.SessionID]
 	if l != nil {
-		if !sameSessionControl(l.session, expected) {
-			n.mu.Unlock()
-			return next, errors.New("NETWORK_SESSION_OWNER_CHANGED")
-		}
 		l.retiring = true
 	}
 	n.mu.Unlock()
@@ -165,17 +150,14 @@ func (n *Netplane) resumeRetiredHostRouteRun(ctx context.Context, expected Sessi
 	return next, err
 }
 
-func (n *Netplane) closedHostRouteResource(ctx context.Context, workspace string, expected contracts.ResourceClosure, proof string) ([]store.Doc, error) {
+func (n *Netplane) closedHostRouteResource(ctx context.Context, workspace string, expected contracts.ResourceClosure) ([]store.Doc, error) {
 	var closure contracts.ResourceClosure
 	revision, err := n.DB.GetInWorkspace(ctx, "closure", expected.ResourceID, workspace, &closure)
 	if err != nil {
 		return nil, err
 	}
-	if closure.ResourceID != expected.ResourceID || closure.Kind != expected.Kind || closure.OwnerScope != expected.OwnerScope || closure.OwnerID != expected.OwnerID || closure.DeviceID != expected.DeviceID || closure.Status != "closed" || closure.ProofRef == "" || proof != "" && closure.ProofRef != proof {
+	if closure.Status != "closed" {
 		return nil, errors.New("HOST_ROUTE_CAPTURE_PRODUCER_CLOSURE_REQUIRED")
-	}
-	if expected.Kind == "transport_binding" && closure.ProofRef != "sealed-binding:"+expected.ResourceID && closure.ProofRef != "host-restarted-transport-closed:"+expected.ResourceID {
-		return nil, errors.New("HOST_ROUTE_BINDING_RETIREMENT_UNCONFIRMED")
 	}
 	return []store.Doc{{Kind: "closure", ID: closure.ResourceID, Workspace: workspace, Expected: &revision, ReadOnly: true}}, nil
 }

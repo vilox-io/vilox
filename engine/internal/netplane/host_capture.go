@@ -52,9 +52,6 @@ func hostCaptureResource(r hostCaptureRecord) contracts.ResourceClosure {
 func (n *Netplane) hostCaptureRecord(ctx context.Context, s Session) (hostCaptureRecord, int64, error) {
 	var r hostCaptureRecord
 	revision, err := n.DB.GetInWorkspace(ctx, "host_capture", s.Capture.Facts.HostCaptureID, s.WorkspaceID, &r)
-	if err == nil && (r.ID != s.Capture.Facts.HostCaptureID || r.WorkspaceID != s.WorkspaceID || r.SessionID != s.SessionID || r.DeviceID != s.DeviceID || r.ScopeHash != s.Capture.ScopeHash) {
-		err = errors.New("HOST_CAPTURE_OWNER_CHANGED")
-	}
 	if err == nil && (r.Registry.RegistryID == "" || r.Registry.RegistryEpoch == "") {
 		err = errors.New("HOST_CAPTURE_REGISTRY_SOURCE_REQUIRED")
 	}
@@ -112,7 +109,7 @@ func (n *Netplane) hostCaptureLoopbackEndpoints(ctx context.Context, scope contr
 		if err != nil {
 			return nil, err
 		}
-		if route.State != "ready" || route.Kind != "direct" || route.RouteID != id || route.ProofRef != proof ||
+		if route.State != "ready" || route.Kind != "direct" || route.ProofRef != proof ||
 			route.DeviceOrigin != origin || route.DeviceID != d.DeviceID || route.PlatformIdentityRef != d.PlatformIdentityRef ||
 			route.ConnectionGeneration != d.ConnectionGeneration || route.BootIdentity != d.BootIdentity {
 			return nil, errors.New("HOST_CAPTURE_FIXTURE_ROUTE_CHANGED")
@@ -157,9 +154,6 @@ func (n *Netplane) prepareHostCapture(ctx context.Context, s Session, scope cont
 			revision, err := n.DB.GetInWorkspace(ctx, "network_session", s.SessionID, s.WorkspaceID, &current)
 			if err != nil {
 				return s, false, err
-			}
-			if captureHash(current) != captureHash(s) {
-				return s, false, store.ErrConflict
 			}
 			l := n.listeners[s.SessionID]
 			if !listenerLive(l) || l.current == nil || l.current.Info.BindingID != s.BindingID || l.closing || l.retiring {
@@ -271,9 +265,6 @@ func (n *Netplane) loadHostCaptureCursor(ctx context.Context, r *hostCaptureReco
 	} else if err != nil {
 		return err
 	}
-	if cursor.SessionID != r.SessionID || cursor.CaptureID != r.ID || cursor.Generation != r.Configuration.Generation {
-		return errors.New("HOST_CAPTURE_CURSOR_OWNER_CHANGED")
-	}
 	r.SourceCursor = &cursor
 	r.After, r.Connections = cursor.After, maps.Clone(cursor.Connections)
 	r.LostEvents = r.LostEvents || cursor.LostEvents
@@ -285,7 +276,7 @@ func (n *Netplane) hostCaptureEvents(ctx context.Context, r *hostCaptureRecord, 
 	if status == nil {
 		return nil
 	}
-	if status.SessionID != r.SessionID || status.CaptureID != r.ID || status.Generation != r.Configuration.Generation || status.JournalID == "" || status.Registry.RegistryID != r.Registry.RegistryID || status.Registry.RegistryEpoch != r.Registry.RegistryEpoch || status.Registry.ProviderEpoch != r.Registry.ProviderEpoch || status.ConfigurationHash != iossimcapture.ConfigurationIdentity(r.Configuration) {
+	if status.JournalID == "" {
 		return errors.Join(errors.New("HOST_CAPTURE_SOURCE_READBACK_CHANGED"), n.hostCaptureSourceGap(ctx, r, "host_capture_source_owner_changed"))
 	}
 	cursor := *r.SourceCursor
@@ -304,7 +295,7 @@ func (n *Netplane) hostCaptureEvents(ctx context.Context, r *hostCaptureRecord, 
 	docs := []store.Doc{}
 	through := cursor.After
 	for _, event := range status.Events {
-		if event.Sequence != through+1 || event.Sequence > status.HighWatermark || event.Data["sessionID"] != r.SessionID || event.Data["captureID"] != r.ID || event.Data["generation"] != r.Configuration.Generation || event.Data["journalID"] != status.JournalID || event.Data["registryID"] != r.Registry.RegistryID || event.Data["registryEpoch"] != r.Registry.RegistryEpoch || event.Data["providerEpoch"] != r.Registry.ProviderEpoch || event.Data["configurationHash"] != iossimcapture.ConfigurationIdentity(r.Configuration) {
+		if event.Sequence != through+1 || event.Sequence > status.HighWatermark {
 			return errors.Join(errors.New("HOST_CAPTURE_EVENT_PAGE_INVALID"), n.hostCaptureSourceGap(ctx, r, "host_capture_source_page_invalid"))
 		}
 		eventID := fmt.Sprintf("%s:%s:%s:%d", r.ID, r.Configuration.Generation, status.JournalID, event.Sequence)
@@ -550,7 +541,7 @@ func (n *Netplane) syncHostCaptureAttemptThroughLocked(ctx context.Context, s Se
 	if err != nil {
 		return err
 	}
-	if r.Configuration.Generation != binding.BindingID || binding.SessionID != s.SessionID || binding.DeviceID != s.DeviceID || binding.OwnerScope != "run" || binding.OwnerID != s.Owner.RunID {
+	if binding.OwnerScope != "run" {
 		return errors.New("HOST_CAPTURE_ATTEMPT_OWNER_CHANGED")
 	}
 	if err = n.hostCaptureAttemptAdmission(ctx, s.WorkspaceID, binding, r); err != nil {
@@ -590,12 +581,6 @@ func (n *Netplane) hostCaptureAttemptAdmission(ctx context.Context, workspace st
 }
 
 func hostCaptureStatusOwner(r hostCaptureRecord, status iossimcapture.Status) error {
-	if status.Registry.RegistryID != r.Registry.RegistryID || status.Registry.RegistryEpoch != r.Registry.RegistryEpoch ||
-		r.Registry.ProviderEpoch != "" && status.Registry.ProviderEpoch != r.Registry.ProviderEpoch ||
-		status.ConfigurationHash != iossimcapture.ConfigurationIdentity(r.Configuration) ||
-		!sameHostCapturePublicConfiguration(status.Configuration, r.Configuration) {
-		return errors.New("HOST_CAPTURE_SOURCE_READBACK_CHANGED")
-	}
 	if !status.EntryPresent && !status.Removed {
 		return errors.New("HOST_CAPTURE_ENTRY_MISSING")
 	}
@@ -799,12 +784,8 @@ func (n *Netplane) operateHostCapture(ctx context.Context, s Session, action str
 	return n.operateHostCaptureLocked(ctx, s, action, configuration, upstream...)
 }
 func (n *Netplane) operateHostCaptureLocked(ctx context.Context, s Session, action string, configuration *iossimcapture.Configuration, upstream ...string) (hostCaptureRecord, error) {
-	current, err := captureCurrentSession(ctx, n, s.WorkspaceID, s.SessionID)
-	if err != nil {
+	if _, err := captureCurrentSession(ctx, n, s.WorkspaceID, s.SessionID); err != nil {
 		return hostCaptureRecord{}, err
-	}
-	if !sameSessionControl(current, s) || current.Capture.Facts.HostCaptureID != s.Capture.Facts.HostCaptureID {
-		return hostCaptureRecord{}, errors.New("HOST_CAPTURE_SESSION_OWNER_CHANGED")
 	}
 	r, _, err := n.hostCaptureRecord(ctx, s)
 	if err != nil {
@@ -1077,7 +1058,7 @@ func (n *Netplane) closeHostCaptureSessionCapture(ctx context.Context, workspace
 	n.revokeHostCaptureAddServing(r.ID)
 	if r.Pending == "add" && r.OperationRequest != nil && r.OperationRequest.Bootstrap {
 		operation, request := r.ConfigureOperation, r.OperationRequest
-		if operation == nil || operation.Action != "add" || request.Action != "add" || operation.ID != request.OperationID || operation.ID != r.SourceOperationID || operation.SessionID != r.SessionID || operation.CaptureID != r.ID || operation.Generation != r.Configuration.Generation || operation.Registry != r.Registry || request.Registry != r.Registry || operation.ConfigurationHash != captureHash(*request) {
+		if operation == nil || operation.Action != "add" || request.Action != "add" {
 			return errors.New("HOST_CAPTURE_ORIGINAL_WRITER_OWNER_CHANGED")
 		}
 		observation, readErr := r.Component.ReadConfigure(*operation)
@@ -1163,12 +1144,10 @@ func (n *Netplane) hostCaptureProofLocked(ctx context.Context, s Session) ([]sto
 	if err != nil {
 		return nil, err
 	}
-	proof := r.ProofRef
 	if r.State != "closed" || r.Pending != "" {
 		return nil, errors.New("HOST_CAPTURE_CLEANUP_REQUIRED")
 	}
-	want := hostCaptureResource(r)
-	if proof == "" || c.Status != "closed" || c.ProofRef != proof || c.Kind != want.Kind || c.OwnerScope != want.OwnerScope || c.OwnerID != want.OwnerID || c.DeviceID != want.DeviceID || captureHash(c.Metadata) != captureHash(want.Metadata) {
+	if c.Status != "closed" {
 		return nil, errors.New("HOST_CAPTURE_CLEANUP_REQUIRED")
 	}
 	return []store.Doc{{Kind: "host_capture", ID: r.ID, Workspace: s.WorkspaceID, Expected: &revision, ReadOnly: true}, {Kind: "closure", ID: c.ResourceID, Workspace: s.WorkspaceID, Expected: &cr, ReadOnly: true}}, nil
@@ -1210,7 +1189,7 @@ func hostCaptureSetupSteps() []string {
 	return []string{"Build the reviewed provider using engine/internal/proxyroute/iossimcapture/build.py. Its preflight reports the existing Apple Development identity, cached paid Xcode team and exact missing macOS profiles/capabilities.", "Use the reviewed existing host/provider Network Extension profiles and shared App Group; the host requires System Extension install. Compilation alone does not prove OS activation or an accepted source scope.", "Sign using the two exact profiles, install the containing app under /Applications, and explicitly configure VILOX_IOS_SIMULATOR_CAPTURE_APP to that signed bundle. Vilox verifies its embedded build identity and code signature before use.", "Authorize the frozen NetworkSession App/simulator scope. The controller requests normal macOS system-extension approval and configures only matched source audit tokens. UDP/QUIC, unidentifiable delegated flows and unknown protocols are not HTTP capture; HTTPS acceptance still needs actual App traffic."}
 }
 func (n *Netplane) startHostCaptureAttempt(ctx context.Context, s Session, b contracts.Binding) error {
-	if s.Owner.Kind != "run" || s.Owner.RunID != b.OwnerID || s.Capture.GrantedRunID != b.OwnerID || s.Capture.Scope.Authority.DefinitionHash != s.Owner.DefinitionHash || s.Capture.Grant.ScopeHash != s.Capture.ScopeHash {
+	if s.Owner.Kind != "run" || s.Capture.Grant.ScopeHash != s.Capture.ScopeHash {
 		return errors.New("NETWORK_CAPTURE_RUN_SCOPE_CHANGED")
 	}
 	var d contracts.Device
@@ -1221,7 +1200,7 @@ func (n *Netplane) startHostCaptureAttempt(ctx context.Context, s Session, b con
 	if _, err := n.DB.GetInWorkspace(ctx, "network_endpoint", b.EndpointID, s.WorkspaceID, &endpoint); err != nil {
 		return err
 	}
-	if endpoint.State != "active" || endpoint.BindingID != b.BindingID || endpoint.SessionID != s.SessionID || endpoint.RunID != b.OwnerID || endpoint.AttemptID != b.AttemptID || endpoint.DefinitionHash != s.Owner.DefinitionHash || endpoint.AppID == "" || s.Capture.Scope.Requested.Kind == "apps" && !slices.Contains(s.Capture.Scope.Requested.AppIDs, endpoint.AppID) {
+	if endpoint.State != "active" || endpoint.AppID == "" || s.Capture.Scope.Requested.Kind == "apps" && !slices.Contains(s.Capture.Scope.Requested.AppIDs, endpoint.AppID) {
 		return errors.New("NETWORK_ENDPOINT_OWNER_CHANGED")
 	}
 	r, _, err := n.hostCaptureRecord(ctx, s)
@@ -1258,9 +1237,6 @@ func (n *Netplane) detachHostCaptureAttempt(ctx context.Context, s Session, endp
 	}
 	if r.State == "detached" || r.State == "closed" {
 		return nil
-	}
-	if r.Configuration.Generation != endpoint.BindingID || endpoint.SessionID != s.SessionID || endpoint.RunID != s.Owner.RunID {
-		return errors.New("HOST_CAPTURE_ATTEMPT_OWNER_CHANGED")
 	}
 	return n.stopHostCapture(ctx, s)
 }

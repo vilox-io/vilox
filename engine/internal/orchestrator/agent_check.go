@@ -66,8 +66,8 @@ func (o *Orchestrator) agentCheck(ctx context.Context, workspace string, w contr
 		if err != nil {
 			return contracts.CheckResult{}, err
 		}
-		if observation.ObsID != observationID || !observation.AfterSettled || observation.Origin.HoldID != a.HoldID ||
-			observation.DeviceID != a.DeviceID || observation.AppContext == "" || observation.AppContext != w.Apps[device.Platform] ||
+		if !observation.AfterSettled || observation.Origin.HoldID != a.HoldID ||
+			observation.AppContext == "" || observation.AppContext != w.Apps[device.Platform] ||
 			observation.SessionID != a.SessionIDAtStart || observation.Epoch != a.EpochAtStart {
 			return contracts.CheckResult{}, errors.New("AGENT_CHECK_OBSERVATION_OUT_OF_SCOPE")
 		}
@@ -130,9 +130,6 @@ func (o *Orchestrator) agentCheckObservationPair(ctx context.Context, workspace 
 	if _, err := o.Store.GetInWorkspace(ctx, "observation", pair.Reference.ObservationID, workspace, &reference); err != nil {
 		return roles, nil, err
 	}
-	if current.ObsID != pair.Current.ObservationID || reference.ObsID != pair.Reference.ObservationID || current.DeviceID != a.DeviceID {
-		return roles, nil, errors.New("AGENT_CHECK_OBSERVATION_OUT_OF_SCOPE")
-	}
 	if err := o.Authority.ValidateCaptureRead(ctx, workspace, a.HoldID, current); err != nil {
 		return roles, nil, err
 	}
@@ -144,7 +141,7 @@ func (o *Orchestrator) agentCheckObservationPair(ctx context.Context, workspace 
 	if err != nil {
 		return roles, nil, err
 	}
-	if hold.OwnerKind != "run" || hold.OwnerID != a.RunID || hold.WorkspaceID != workspace || hold.DeviceID != a.DeviceID || hold.State != "active" ||
+	if hold.OwnerKind != "run" || hold.WorkspaceID != workspace || hold.State != "active" ||
 		current.Origin.HoldID != a.HoldID || current.AppContext == "" || current.AppContext != w.Apps[device.Platform] ||
 		current.SessionID != a.SessionIDAtStart || current.Epoch != a.EpochAtStart {
 		return roles, nil, errors.New("AGENT_CHECK_OBSERVATION_OUT_OF_SCOPE")

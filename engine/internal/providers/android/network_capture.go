@@ -19,14 +19,14 @@ var _ providers.NetworkCaptureRoutingAdapter = (*Provider)(nil)
 func captureProtocol(code string) error { return &providers.ProtocolError{Code: code} }
 
 func captureOwner(d contracts.Device, owner contracts.NativeNetworkCaptureOwner) error {
-	if d.Platform != "android" || d.DeviceID != owner.DeviceID || d.PreparationID == "" || contracts.Validate("NativeNetworkCaptureOwner", owner) != nil {
+	if d.Platform != "android" || d.PreparationID == "" || contracts.Validate("NativeNetworkCaptureOwner", owner) != nil {
 		return &providers.TransportError{Cause: errors.New("NETWORK_CAPTURE_OWNER_MISMATCH")}
 	}
 	return nil
 }
 
 func capturePlanRequest(plan providers.NetworkCapturePlan, owner contracts.NativeNetworkCaptureOwner, hash string) error {
-	if plan.Platform != "android" || plan.Owner != owner || plan.PlanHash == "" || plan.PlanHash != hash || len(plan.ActualApps) == 0 {
+	if plan.Platform != "android" || plan.PlanHash == "" || plan.PlanHash != hash || len(plan.ActualApps) == 0 {
 		return errors.New("NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH")
 	}
 	return nil
@@ -46,10 +46,6 @@ func (p *Provider) captureCall(ctx context.Context, d contracts.Device, owner co
 	// Registry.Get selects the retained device/preparation carrier. A failed
 	// call must not open ADB, reconnect, or re-admit the native operation.
 	return agent.Call(ctx, "network-capture/"+method, request, result)
-}
-
-func resultOwner(r contracts.NativeNetworkCaptureResult) contracts.NativeNetworkCaptureOwner {
-	return contracts.NativeNetworkCaptureOwner{DeviceID: r.DeviceID, PreparationID: r.PreparationID, NetworkSessionID: r.NetworkSessionID, RouteID: r.RouteID, CaptureID: r.CaptureID, Generation: r.Generation}
 }
 
 func captureApps(actual []contracts.NativeNetworkCaptureApp, requested []string, frozen []contracts.NativeNetworkCaptureApp) bool {
@@ -97,9 +93,6 @@ func captureResult(result contracts.NativeNetworkCaptureResult, plan providers.N
 	}
 	if result.AppScopeApplied && (result.State != "active" || result.TunClosed || result.Permission != "granted") || result.State == "active" && !result.AppScopeApplied {
 		return captureProtocol("NETWORK_CAPTURE_REPLY_SCOPE_INVALID")
-	}
-	if resultOwner(result) != plan.Owner {
-		return captureProtocol("NETWORK_CAPTURE_REPLY_OWNER_MISMATCH")
 	}
 	if result.PlanHash == "" || plan.PlanHash != "" && result.PlanHash != plan.PlanHash || !captureApps(result.ActualApps, plan.AppIDs, plan.ActualApps) || result.ProxyAddress != plan.ProxyAddress || result.DnsAddress != plan.DNSAddress || !slices.Equal(result.CaptureHostAddresses, plan.CaptureHostAddresses) || result.UnderlyingNetworkHandle != plan.UnderlyingNetworkHandle {
 		return captureProtocol("NETWORK_CAPTURE_REPLY_PLAN_MISMATCH")
@@ -152,7 +145,7 @@ func (p *Provider) NetworkCaptureEvents(ctx context.Context, d contracts.Device,
 }
 
 func captureStatus(call captureReadCall, ctx context.Context, d contracts.Device, plan providers.NetworkCapturePlan, q contracts.NativeNetworkCaptureStatusRequest) (r contracts.NativeNetworkCaptureResult, err error) {
-	if plan.Platform != "android" || plan.Owner != q.Owner {
+	if plan.Platform != "android" {
 		return r, &providers.TransportError{Cause: errors.New("NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH")}
 	}
 	if err = call(ctx, d, q.Owner, "status", q, &r); err != nil {
@@ -168,9 +161,6 @@ func captureEvents(call captureReadCall, ctx context.Context, d contracts.Device
 	}
 	if err = call(ctx, d, q.Owner, "events", q, &r); err != nil {
 		return r, err
-	}
-	if r.Owner != q.Owner {
-		return r, captureProtocol("NETWORK_CAPTURE_REPLY_OWNER_MISMATCH")
 	}
 	high, err := strconv.ParseInt(r.EventHighWatermark, 10, 64)
 	if err != nil || high < after || int64(len(r.Events)) > q.Limit {
@@ -197,7 +187,7 @@ func captureEvents(call captureReadCall, ctx context.Context, d contracts.Device
 // NetworkCaptureRouting observes only the retained prepared carrier. It never
 // reconnects, chooses another network, or mutates a capture after a read fails.
 func (p *Provider) NetworkCaptureRouting(ctx context.Context, d contracts.Device, q contracts.NativeNetworkCaptureRoutingRequest) (r contracts.NativeNetworkCaptureRoutingResult, err error) {
-	if d.Platform != "android" || d.DeviceID != q.DeviceID || d.PreparationID == "" {
+	if d.Platform != "android" || d.PreparationID == "" {
 		return r, &providers.TransportError{Cause: errors.New("NETWORK_CAPTURE_OWNER_MISMATCH")}
 	}
 	agent, err := p.Registry.Get(d)
@@ -210,7 +200,7 @@ func (p *Provider) NetworkCaptureRouting(ctx context.Context, d contracts.Device
 	if err = agent.Call(ctx, "network-capture/routing", q, &r); err != nil {
 		return r, err
 	}
-	if r.Platform != "android" || r.DeviceID != q.DeviceID || r.PreparationID != q.PreparationID {
+	if r.Platform != "android" {
 		return r, captureProtocol("NETWORK_CAPTURE_ROUTING_REPLY_OWNER_MISMATCH")
 	}
 	handle, handleErr := strconv.ParseInt(r.UnderlyingNetworkHandle, 10, 64)
