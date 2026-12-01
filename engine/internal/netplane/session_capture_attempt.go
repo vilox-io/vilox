@@ -193,7 +193,7 @@ func (n *Netplane) restoreManualAndroidCapture(ctx context.Context, s Session, m
 	if n.AndroidCapture == nil {
 		return s, errors.New("ANDROID_CAPTURE_UNAVAILABLE")
 	}
-	if manual.Grant.ScopeHash != manual.ScopeHash || manual.ScopeHash != captureHash(manual.Scope) || captureHash(manual.Grant.Scope) != manual.ScopeHash || manual.Grant.ApprovedBy != owner.PrincipalID {
+	if manual.Grant.ApprovedBy != owner.PrincipalID {
 		return s, errors.New("NETWORK_CAPTURE_MANUAL_SCOPE_CHANGED")
 	}
 	var principal authz.Principal

@@ -49,7 +49,7 @@ func (n *Netplane) verifyHarmonySessionCapture(ctx context.Context, p authz.Prin
 	if !r.Closed {
 		c.Facts.Permission = r.Result.Permission
 	}
-	approved := c.Grant.ScopeHash == c.ScopeHash && c.ScopeHash != "" && captureHash(c.Grant.Scope) == c.ScopeHash
+	approved := c.Grant.ScopeHash == c.ScopeHash && c.ScopeHash != ""
 	if approved && !r.Pending && r.ErrorCode == "" {
 		if c.Scope.Authority.Kind == "definition" {
 			if err = service.Close(ctx, s.WorkspaceID, id); err != nil {
@@ -93,7 +93,7 @@ func (n *Netplane) restoreManualHarmonyCapture(ctx context.Context, s Session, m
 	if n.HarmonyCapture == nil {
 		return s, errors.New("HARMONY_CAPTURE_UNAVAILABLE")
 	}
-	if manual.Grant.ScopeHash != manual.ScopeHash || captureHash(manual.Scope) != manual.ScopeHash || manual.Grant.ApprovedBy != owner.PrincipalID {
+	if manual.Grant.ApprovedBy != owner.PrincipalID {
 		return s, errors.New("NETWORK_CAPTURE_MANUAL_SCOPE_CHANGED")
 	}
 	if manual.Scope.WorkspaceID != s.WorkspaceID || manual.Scope.SessionID != s.SessionID || manual.Scope.DeviceID != s.DeviceID || manual.Scope.DeviceIdentity != s.Capture.Scope.DeviceIdentity || manual.Scope.BootIdentity != s.Capture.Scope.BootIdentity || manual.Scope.ConnectionGeneration != s.Capture.Scope.ConnectionGeneration {

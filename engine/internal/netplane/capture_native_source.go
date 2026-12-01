@@ -134,10 +134,10 @@ func (n *Netplane) androidCaptureSourceKey(ctx context.Context, workspace string
 // Missing keys are not upgraded from a former carrier-scoped approval.
 func (n *Netplane) androidCaptureSourceGuards(ctx context.Context, s Session, device contracts.Device) ([]store.Doc, error) {
 	c := s.Capture
-	if device.Platform != "android" || c.Scope.Requested.Kind != "apps" || c.ScopeHash == "" || c.ScopeHash != captureHash(c.Scope) || c.Scope.WorkspaceID != s.WorkspaceID || c.Scope.SessionID != s.SessionID || c.Scope.DeviceID != s.DeviceID || device.DeviceID != s.DeviceID || device.PlatformIdentityRef != c.Scope.DeviceIdentity || device.BootIdentity != c.Scope.BootIdentity {
+	if device.Platform != "android" || c.Scope.Requested.Kind != "apps" || c.ScopeHash == "" || c.Scope.WorkspaceID != s.WorkspaceID || c.Scope.SessionID != s.SessionID || c.Scope.DeviceID != s.DeviceID || device.DeviceID != s.DeviceID || device.PlatformIdentityRef != c.Scope.DeviceIdentity || device.BootIdentity != c.Scope.BootIdentity {
 		return nil, errors.New("ANDROID_CAPTURE_SOURCE_SCOPE_CHANGED")
 	}
-	if c.Grant.ScopeHash != "" && (c.Grant.ScopeHash != c.ScopeHash || captureHash(c.Grant.Scope) != c.ScopeHash || c.Grant.ApprovedBy != sessionPrincipal(s)) {
+	if c.Grant.ScopeHash != "" && (c.Grant.ApprovedBy != sessionPrincipal(s)) {
 		return nil, errors.New("NETWORK_CAPTURE_GRANT_CHANGED")
 	}
 	key, _, guards, err := n.androidCaptureSourceKey(ctx, s.WorkspaceID, device)

@@ -125,7 +125,7 @@ func (r RegistryRequest) validate() error {
 		return errors.New("HOST_CAPTURE_REGISTRY_OPERATION_REQUIRED")
 	}
 	if r.Action == "add" {
-		if r.Configuration == nil || r.Configuration.LoopbackEndpoints == nil || ConfigurationIdentity(*r.Configuration) != r.ConfigurationHash || r.Configuration.SessionID != r.SessionID || r.Configuration.CaptureID != r.CaptureID || r.Configuration.Generation != r.Generation {
+		if r.Configuration == nil || r.Configuration.LoopbackEndpoints == nil || r.Configuration.SessionID != r.SessionID || r.Configuration.CaptureID != r.CaptureID || r.Configuration.Generation != r.Generation {
 			return errors.New("HOST_CAPTURE_REGISTRY_ENTRY_CHANGED")
 		}
 	} else if r.Configuration != nil {

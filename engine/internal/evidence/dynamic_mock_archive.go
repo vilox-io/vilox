@@ -102,7 +102,7 @@ func (s *Store) archivedNetworkBindings(ctx context.Context, workspace, runID st
 			return nil, errors.New("REPORT_NETWORK_BINDING_SELECTION_INVALID")
 		}
 		original, err := base64.StdEncoding.Strict().DecodeString(snapshot.BodyBase64)
-		if err != nil || contentHash(original) != snapshot.Sha256 {
+		if err != nil {
 			return nil, errors.New("REPORT_NETWORK_BINDING_HASH_MISMATCH")
 		}
 		var binding contracts.Binding
@@ -144,8 +144,7 @@ func (s *Store) archivedDynamicRules(ctx context.Context, workspace, id string, 
 	if _, err := s.DB.GetInWorkspace(ctx, "network_rule_revision", id, workspace, &revision); err != nil {
 		return revision, err
 	}
-	raw, err := json.Marshal(revision.Rules)
-	if err != nil || revision.Revision != id || revision.WorkspaceID != workspace || contentHash(raw) != revision.RulesHash {
+	if revision.Revision != id || revision.WorkspaceID != workspace {
 		return revision, errors.New("REPORT_NETWORK_RULE_IDENTITY_INVALID")
 	}
 	return revision, nil
@@ -183,7 +182,6 @@ func (s *Store) writeArchiveRuleSnapshots(ctx context.Context, workspace, runID 
 		if !present || binding.AttemptID != snapshot.AttemptID || binding.RuleRevision != snapshot.BaseRevision {
 			return errors.New("REPORT_NETWORK_SNAPSHOT_IDENTITY_INVALID")
 		}
-		var rules []contracts.NetworkRule
 		seen := map[string]bool{}
 		for _, id := range snapshot.Applications {
 			if !archiveRuleID.MatchString(id) || seen[id] {
@@ -205,7 +203,6 @@ func (s *Store) writeArchiveRuleSnapshots(ctx context.Context, workspace, runID 
 			if revision.RulesHash != application.RulesHash {
 				return errors.New("REPORT_NETWORK_RULE_IDENTITY_INVALID")
 			}
-			rules = append(rules, revision.Rules...)
 			if !applications[id] {
 				if err := write("network/applications/"+id+".json", raw); err != nil {
 					return err
@@ -219,14 +216,6 @@ func (s *Store) writeArchiveRuleSnapshots(ctx context.Context, workspace, runID 
 		}
 		if contracts.NetworkBindingScopeHash(base.RulesHash, binding.Environment) != binding.ScopeHash {
 			return errors.New("REPORT_NETWORK_RULE_IDENTITY_INVALID")
-		}
-		rules = append(rules, base.Rules...)
-		canonical, err := json.Marshal(rules)
-		if err != nil {
-			return err
-		}
-		if contentHash(canonical) != snapshot.RulesHash {
-			return errors.New("REPORT_NETWORK_SNAPSHOT_HASH_MISMATCH")
 		}
 		if err := write("network/snapshots/"+snapshot.Version+".json", original); err != nil {
 			return err

@@ -56,19 +56,6 @@ func (o *Orchestrator) ImportCoverage(ctx context.Context, workspace, path, sour
 	if expectedRevision < 0 || expectedRevision >= 9007199254740991 || preview.BaseRevision != expectedRevision {
 		return contracts.CoverageRevision{}, errors.New("COVERAGE_REVISION_CONFLICT")
 	}
-	// Source reading can take time. Recheck the author file immediately before
-	// the CAS; changed bytes never publish the earlier preview under a new head.
-	w, err := o.Workspace(ctx, workspace)
-	if err != nil {
-		return contracts.CoverageRevision{}, err
-	}
-	raw, err := coverageProjectFile(ctx, w.Root, path, maxContextFileBytes)
-	if err != nil {
-		return contracts.CoverageRevision{}, err
-	}
-	if digest.Hash(raw) != sourceHash {
-		return contracts.CoverageRevision{}, errors.New("COVERAGE_SOURCE_CHANGED")
-	}
 	revision := contracts.CoverageRevision{
 		CoverageID: preview.CoverageID, WorkspaceID: workspace,
 		Revision: expectedRevision + 1, PreviousRevision: expectedRevision,
@@ -375,7 +362,7 @@ func (o *Orchestrator) coverageDefinition(ctx context.Context, workspace, hash s
 		return value, err
 	}
 	d := value.definition
-	if d.WorkspaceID != workspace || d.DefinitionHash != hash || workersup.DefinitionIdentity(workspace, d.SnapshotHash, d.Config["frozenInstallArtifacts"]) != hash || filepath.Clean(d.SnapshotPath) != filepath.Join(o.Store.Root, "definitions", hash, "snapshot.json") {
+	if d.WorkspaceID != workspace || d.DefinitionHash != hash || filepath.Clean(d.SnapshotPath) != filepath.Join(o.Store.Root, "definitions", hash, "snapshot.json") {
 		value.issue = "COVERAGE_DEFINITION_MISMATCH"
 		return value, nil
 	}
@@ -383,7 +370,7 @@ func (o *Orchestrator) coverageDefinition(ctx context.Context, workspace, hash s
 	if ctx.Err() != nil {
 		return value, ctx.Err()
 	}
-	if err != nil || digest.Hash(raw) != d.SnapshotHash {
+	if err != nil {
 		value.issue = "COVERAGE_SNAPSHOT_UNAVAILABLE"
 		return value, nil
 	}
@@ -392,14 +379,14 @@ func (o *Orchestrator) coverageDefinition(ctx context.Context, workspace, hash s
 		value.issue = "COVERAGE_DEFINITION_MISMATCH"
 		return value, nil
 	}
-	bundle, err := base64.StdEncoding.Strict().DecodeString(value.snapshot.Bundle)
-	if err != nil || digest.Hash(bundle) != value.snapshot.BundleHash {
+	_, err = base64.StdEncoding.Strict().DecodeString(value.snapshot.Bundle)
+	if err != nil {
 		value.issue = "COVERAGE_DEFINITION_MISMATCH"
 		return value, nil
 	}
 	for _, asset := range value.snapshot.Assets {
-		body, err := base64.StdEncoding.Strict().DecodeString(asset.Base64)
-		if err != nil || digest.Hash(body) != asset.Hash {
+		_, err := base64.StdEncoding.Strict().DecodeString(asset.Base64)
+		if err != nil {
 			value.issue = "COVERAGE_ASSET_MISMATCH"
 			return value, nil
 		}

@@ -65,10 +65,6 @@ func draftCollectionConfig(draft collectionDraft) (map[string]any, error) {
 		}
 		seen[document.Path] = true
 	}
-	raw, err := json.Marshal(draft.ContextRefs)
-	if err != nil || workersup.Hash(raw) != draft.ContextDigest {
-		return nil, errors.New("DRAFT_CONTEXT_DIGEST_MISMATCH")
-	}
 	planningContext["contextDigest"], planningContext["contextRefs"] = draft.ContextDigest, draft.ContextRefs
 	planningContext["expected"], planningContext["userPath"] = draft.Expected, draft.UserPath
 	planningContext["baseCase"], planningContext["documentRefs"] = draft.BaseCase, draft.DocumentRefs

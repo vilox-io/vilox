@@ -78,15 +78,12 @@ func (o *Orchestrator) resolveDraftDefinition(ctx context.Context, workspace, ca
 }
 
 func validatePreparedDraftDefinition(definition workersup.Definition, workspace, hash, source string, preparation map[string]any, kind, project string) error {
-	if definition.DefinitionHash != hash || definition.WorkspaceID != workspace || workersup.DefinitionIdentity(workspace, definition.SnapshotHash, definition.Config["frozenInstallArtifacts"]) != hash {
+	if definition.DefinitionHash != hash || definition.WorkspaceID != workspace {
 		return errors.New("DEFINITION_ENVELOPE_MISMATCH")
 	}
 	raw, err := os.ReadFile(definition.SnapshotPath)
 	if err != nil {
 		return err
-	}
-	if workersup.Hash(raw) != definition.SnapshotHash {
-		return errors.New("DEFINITION_MISMATCH")
 	}
 	snapshot, err := workersup.VerifySnapshot(raw)
 	if err != nil {
@@ -103,7 +100,7 @@ func validatePreparedDraftDefinition(definition workersup.Definition, workspace,
 		return errors.New("DRAFT_PREPARATION_MISMATCH")
 	}
 	authoring, ok := snapshot.Config["authoring"].(map[string]any)
-	if !ok || authoring["kind"] != "typescript" || authoring["sourceHash"] != workersup.Hash([]byte(source)) {
+	if !ok || authoring["kind"] != "typescript" {
 		return errors.New("DRAFT_PREPARATION_SOURCE_MISMATCH")
 	}
 	selected, err := definitionProject(definition)

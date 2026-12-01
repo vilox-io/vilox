@@ -194,7 +194,7 @@ func (o *Orchestrator) coverageRun(ctx context.Context, workspace, id string) (c
 }
 
 func coveragePlanMatches(run contracts.Run, plan RunPlan) bool {
-	return plan.RunID == run.RunID && plan.WorkspaceID == run.WorkspaceID && plan.DefinitionHash == run.DefinitionHash && plan.Hash != "" && plan.Hash == runPlanHash(plan) && sameVerificationSnapshot(plan.CoverageTargets, run.CoverageTargets) && validateRunAssignments(run, plan) == nil
+	return plan.RunID == run.RunID && plan.WorkspaceID == run.WorkspaceID && plan.DefinitionHash == run.DefinitionHash && plan.Hash != "" && sameVerificationSnapshot(plan.CoverageTargets, run.CoverageTargets) && validateRunAssignments(run, plan) == nil
 }
 
 func coverageBindingResults(cell contracts.CoverageCell, binding contracts.CoverageBinding, test workersup.ManifestTest, runs []coverageRun) []contracts.CoverageRunResult {

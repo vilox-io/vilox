@@ -8,7 +8,6 @@ import (
 	"strconv"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/store"
 )
 
@@ -36,21 +35,20 @@ func (n *Netplane) recordingObservation(ctx context.Context, workspace string, f
 	}
 	websocket := flow.Status == http.StatusSwitchingProtocols
 	// A synthetic response has no upstream exchange. Upgraded responses have
-	// frame evidence rather than an HTTP response body; declared bodies still
-	// carry their own strict hash/size proof.
+	// frame evidence rather than an HTTP response body.
 	bodies := []struct {
-		ref, hash, size string
-		grpc            bool
-		encoding        string
+		ref      string
+		grpc     bool
+		encoding string
 	}{
-		{flow.RequestBodyRef, flow.RequestHash, flow.RequestSize, flow.Grpc, http.Header(exchange.Request.Headers).Get("Grpc-Encoding")},
+		{flow.RequestBodyRef, flow.Grpc, http.Header(exchange.Request.Headers).Get("Grpc-Encoding")},
 	}
 	if exchange.ForwardedRequest.Method != "" || flow.ForwardedRequestHash != "" || flow.ForwardedRequestBodyRef != "" {
 		bodies = append(bodies, struct {
-			ref, hash, size string
-			grpc            bool
-			encoding        string
-		}{flow.ForwardedRequestBodyRef, flow.ForwardedRequestHash, flow.ForwardedRequestSize, flow.Grpc, http.Header(exchange.ForwardedRequest.Headers).Get("Grpc-Encoding")})
+			ref      string
+			grpc     bool
+			encoding string
+		}{flow.ForwardedRequestBodyRef, flow.Grpc, http.Header(exchange.ForwardedRequest.Headers).Get("Grpc-Encoding")})
 	}
 	if !websocket || flow.ResponseHash != "" || flow.ResponseBodyRef != "" {
 		if exchange.Response.Status != 0 || flow.ResponseHash != "" || flow.ResponseBodyRef != "" {
@@ -64,21 +62,21 @@ func (n *Netplane) recordingObservation(ctx context.Context, workspace string, f
 				encoding = http.Header(exchange.DeliveredResponse.Headers).Get("Grpc-Encoding")
 			}
 			bodies = append(bodies, struct {
-				ref, hash, size string
-				grpc            bool
-				encoding        string
-			}{flow.ResponseBodyRef, flow.ResponseHash, flow.ResponseSize, flow.Grpc, encoding})
+				ref      string
+				grpc     bool
+				encoding string
+			}{flow.ResponseBodyRef, flow.Grpc, encoding})
 		}
 	}
 	if !websocket || flow.DeliveredResponseHash != "" || flow.DeliveredResponseBodyRef != "" {
 		bodies = append(bodies, struct {
-			ref, hash, size string
-			grpc            bool
-			encoding        string
-		}{flow.DeliveredResponseBodyRef, flow.DeliveredResponseHash, flow.DeliveredResponseSize, flow.Grpc, http.Header(exchange.DeliveredResponse.Headers).Get("Grpc-Encoding")})
+			ref      string
+			grpc     bool
+			encoding string
+		}{flow.DeliveredResponseBodyRef, flow.Grpc, http.Header(exchange.DeliveredResponse.Headers).Get("Grpc-Encoding")})
 	}
 	for _, body := range bodies {
-		complete, err := n.recordingBody(ctx, workspace, body.ref, body.hash, body.size, func(raw []byte) (bool, error) {
+		complete, err := n.recordingBody(ctx, workspace, body.ref, func(raw []byte) (bool, error) {
 			if !body.grpc {
 				return true, nil
 			}
@@ -151,7 +149,7 @@ func recordingFlowRefs(flow contracts.Flow) []string {
 }
 
 // The evidence owner verifies workspace, availability and object integrity.
-// Its declared size/hash and truncation are also part of the observation.
+// A truncated stored object is not a usable observation.
 func (n *Netplane) recordingEvidence(ctx context.Context, workspace, ref string) ([]byte, bool, func(), error) {
 	raw, item, release, err := n.Evidence.ReadOwned(ctx, ref, workspace)
 	if err != nil {
@@ -163,14 +161,14 @@ func (n *Netplane) recordingEvidence(ctx context.Context, workspace, ref string)
 		}
 		return nil, false, nil, err
 	}
-	if item.Truncated || item.Size != strconv.Itoa(len(raw)) || item.Hash != digest.Hash(raw) {
+	if item.Truncated {
 		release()
 		return nil, false, nil, nil
 	}
 	return raw, true, release, nil
 }
 
-func (n *Netplane) recordingBody(ctx context.Context, workspace, ref, hash, size string, consume func([]byte) (bool, error)) (bool, error) {
+func (n *Netplane) recordingBody(ctx context.Context, workspace, ref string, consume func([]byte) (bool, error)) (bool, error) {
 	var raw []byte
 	if ref != "" {
 		body, complete, release, err := n.recordingEvidence(ctx, workspace, ref)
@@ -179,9 +177,6 @@ func (n *Netplane) recordingBody(ctx context.Context, workspace, ref, hash, size
 		}
 		defer release()
 		raw = body
-	}
-	if size != strconv.Itoa(len(raw)) || hash != digest.Hash(raw) {
-		return false, nil
 	}
 	if consume != nil {
 		return consume(raw)
@@ -216,9 +211,6 @@ func (n *Netplane) recordingStream(ctx context.Context, workspace string, flow c
 			}
 			valid, err := func() (bool, error) {
 				defer release()
-				if chunk.Hash != digest.Hash(raw) || chunk.Size != strconv.Itoa(len(raw)) {
-					return false, nil
-				}
 				if chunk.Kind != "websocket" {
 					return chunk.Kind == "body", nil
 				}

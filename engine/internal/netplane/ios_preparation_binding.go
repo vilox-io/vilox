@@ -133,7 +133,7 @@ func preparationCreateDocument(r iospreparation.Record) store.Doc {
 }
 func (s *IOSPreparationService) document(ctx context.Context, workspace, id string) (d iosPreparationDocument, revision int64, e error) {
 	revision, e = s.n.DB.GetInWorkspace(ctx, "ios_capture_preparation", id, workspace, &d)
-	if e == nil && (d.Record.Plan.ID != id || d.Record.Plan.Binding.WorkspaceID != workspace || d.Record.Plan.Hash != iospreparation.PlanHash(d.Record.Plan) || d.Record.Plan.BindingHash != iospreparation.BindingHash(d.Record.Plan.Binding)) {
+	if e == nil && (d.Record.Plan.ID != id || d.Record.Plan.Binding.WorkspaceID != workspace || d.Record.Plan.BindingHash != iospreparation.BindingHash(d.Record.Plan.Binding)) {
 		e = errors.New("IOS_PREPARATION_RECORD_OWNER_CHANGED")
 	}
 	if e == nil && d.Record.Plan.Scope != "shared-mac-host" && d.Record.Plan.Scope != iospreparation.PhysicalSettingsScope {

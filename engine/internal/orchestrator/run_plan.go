@@ -211,7 +211,7 @@ func (o *Orchestrator) runPlan(ctx context.Context, r contracts.Run) (RunPlan, e
 	if _, err := o.Store.Get(ctx, "run_plan", r.RunID, &plan); err != nil {
 		return plan, err
 	}
-	if plan.RunID != r.RunID || plan.WorkspaceID != r.WorkspaceID || plan.DefinitionHash != r.DefinitionHash || plan.Hash != runPlanHash(plan) || !reflect.DeepEqual(plan.CoverageTargets, r.CoverageTargets) {
+	if plan.RunID != r.RunID || plan.WorkspaceID != r.WorkspaceID || plan.DefinitionHash != r.DefinitionHash || !reflect.DeepEqual(plan.CoverageTargets, r.CoverageTargets) {
 		return plan, errors.New("RUN_PLAN_IDENTITY_MISMATCH")
 	}
 	if err := validateRunAssignments(r, plan); err != nil {

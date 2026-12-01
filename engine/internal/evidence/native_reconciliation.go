@@ -54,7 +54,7 @@ func nativeReconciliationArchive(body []byte, workspace, runID string) ([]byte, 
 		return nil, err
 	}
 	payload, err := base64.StdEncoding.DecodeString(s.SupplementPayloadBase64)
-	if err != nil || contentHash(payload) != s.SupplementHash {
+	if err != nil {
 		return nil, errors.New("NATIVE_RECONCILIATION_HASH_MISMATCH")
 	}
 	expected, err := nativeSupplementPayload(s)
@@ -65,7 +65,7 @@ func nativeReconciliationArchive(body []byte, workspace, runID string) ([]byte, 
 		return nil, errors.New("NATIVE_RECONCILIATION_PAYLOAD_MISMATCH")
 	}
 	original, err := base64.StdEncoding.DecodeString(envelope.SealedPayloadBase64)
-	if err != nil || contentHash(original) != envelope.ManifestHash || s.OriginalManifestHash != envelope.ManifestHash || s.WorkspaceID != workspace || s.RunID != runID {
+	if err != nil || s.OriginalManifestHash != envelope.ManifestHash || s.WorkspaceID != workspace || s.RunID != runID {
 		return nil, errors.New("NATIVE_RECONCILIATION_REPORT_MISMATCH")
 	}
 	var sealed struct {

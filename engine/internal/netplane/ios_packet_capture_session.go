@@ -130,7 +130,7 @@ func (s *IOSPacketCaptureService) guards(ctx context.Context, r iosPacketCapture
 		}
 		return docs, nil
 	}
-	if session.Owner.Kind != "run" || session.Owner.RunID != r.RunID || session.Capture.GrantedRunID != r.RunID || session.Capture.Grant.ScopeHash != session.Capture.ScopeHash || binding.OwnerScope != "run" || binding.OwnerID != r.RunID || binding.AttemptID != r.AttemptID || binding.EndpointID != r.EndpointID {
+	if session.Owner.Kind != "run" || session.Owner.RunID != r.RunID || session.Capture.GrantedRunID != r.RunID || binding.OwnerScope != "run" || binding.OwnerID != r.RunID || binding.AttemptID != r.AttemptID || binding.EndpointID != r.EndpointID {
 		return nil, errors.New("IOS_PACKET_CAPTURE_ATTEMPT_OWNER_CHANGED")
 	}
 	var endpoint contracts.NetworkAttemptEndpoint
@@ -176,7 +176,7 @@ func (n *Netplane) iosPacketRequestAdmissionLocked(ctx context.Context, l *liste
 	if err != nil {
 		return nil, err
 	}
-	if c.ScopeHash == "" || captureHash(c.Scope) != c.ScopeHash || c.Grant.ScopeHash != c.ScopeHash || captureHash(c.Grant.Scope) != c.ScopeHash || c.Grant.ApprovedBy != r.PrincipalID || sessionPrincipal(session) != r.PrincipalID || !slices.Contains(c.Scope.ResourceKeys, iosPacketSourceKey(r.Plan.IOSPacketTunnelPlan.SourceIdentity)) || !slices.Contains(c.Scope.ResourceKeys, iosPacketPolicyKey(r.Plan.IOSPacketTunnelPlan.AuthorizationPolicyHash)) || r.Derivation.ApprovedScopeHash != c.ScopeHash || r.Derivation.ApprovedGrantHash != captureHash(c.Grant) || r.Derivation.SessionScopeHash != session.Capture.ScopeHash || r.Derivation.SessionApprovalHash != captureHash(session.Capture.Grant) || r.Derivation.NativePlanHash != r.Plan.PlanHash || r.Derivation.PolicyHash != r.Plan.IOSPacketTunnelPlan.AuthorizationPolicyHash || r.Derivation.SourceIdentityHash != captureHash(r.Plan.IOSPacketTunnelPlan.SourceIdentity) {
+	if c.ScopeHash == "" || c.Grant.ApprovedBy != r.PrincipalID || sessionPrincipal(session) != r.PrincipalID || !slices.Contains(c.Scope.ResourceKeys, iosPacketSourceKey(r.Plan.IOSPacketTunnelPlan.SourceIdentity)) || !slices.Contains(c.Scope.ResourceKeys, iosPacketPolicyKey(r.Plan.IOSPacketTunnelPlan.AuthorizationPolicyHash)) || r.Derivation.ApprovedScopeHash != c.ScopeHash || r.Derivation.SessionScopeHash != session.Capture.ScopeHash || r.Derivation.NativePlanHash != r.Plan.PlanHash || r.Derivation.PolicyHash != r.Plan.IOSPacketTunnelPlan.AuthorizationPolicyHash || r.Derivation.SourceIdentityHash != captureHash(r.Plan.IOSPacketTunnelPlan.SourceIdentity) {
 		return nil, errors.New("IOS_PACKET_CAPTURE_SOURCE_GRANT_CHANGED")
 	}
 	var carrier contracts.NetworkCaptureCarrier

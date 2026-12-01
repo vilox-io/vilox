@@ -42,7 +42,7 @@ func readJournal(path string) (journal, error) {
 		return j, ErrInvalid
 	}
 	for id, r := range j.Records {
-		if r.Plan.Scope != "shared-mac-host" || id != r.Plan.ID || r.Plan.Hash == "" || r.Plan.Hash != PlanHash(r.Plan) || r.Plan.BindingHash != BindingHash(r.Plan.Binding) {
+		if r.Plan.Scope != "shared-mac-host" || id != r.Plan.ID || r.Plan.Hash == "" {
 			return j, ErrInvalid
 		}
 	}

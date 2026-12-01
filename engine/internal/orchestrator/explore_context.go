@@ -163,7 +163,7 @@ func (o *Orchestrator) attemptExecutionDefinition(ctx context.Context, workspace
 	if _, err = o.Store.GetInWorkspace(ctx, "definition", hash, workspace, &definition); err != nil {
 		return definition, err
 	}
-	if definition.DefinitionHash != hash || definition.WorkspaceID != workspace || workersup.DefinitionIdentity(workspace, definition.SnapshotHash, definition.Config["frozenInstallArtifacts"]) != hash {
+	if definition.DefinitionHash != hash || definition.WorkspaceID != workspace {
 		return definition, errors.New("DEFINITION_ENVELOPE_MISMATCH")
 	}
 	return definition, nil

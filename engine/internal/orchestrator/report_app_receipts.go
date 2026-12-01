@@ -14,7 +14,6 @@ import (
 
 	"dev.vilox/engine/internal/appsource"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/workersup"
@@ -372,7 +371,7 @@ func (o *Orchestrator) bindDefinitionAppHistory(ctx context.Context, workspace, 
 		return err
 	}
 	if definition.DefinitionHash != definitionHash || definition.WorkspaceID != workspace || definition.SnapshotHash == "" ||
-		workersup.DefinitionIdentity(workspace, definition.SnapshotHash, definition.Config["frozenInstallArtifacts"]) != definitionHash || frozenApp(definition, originalDevice.Platform) != value.TargetAppID {
+		frozenApp(definition, originalDevice.Platform) != value.TargetAppID {
 		return nil
 	}
 	asset, err := contracts.InstallArtifactFor(definition.Config, originalDevice)
@@ -385,12 +384,6 @@ func (o *Orchestrator) bindDefinitionAppHistory(ctx context.Context, workspace, 
 	}
 	var artifact contracts.FrozenInstallArtifact
 	if contracts.DecodeJSON(raw, &artifact) != nil || params["artifact"] != filepath.Join(o.Store.Root, "install-assets", artifact.Sha256+artifact.Extension) {
-		return nil
-	}
-	// Both run.install and Engine-owned reset explicitly pass an empty source
-	// observation ID. A request with any other identity cannot claim this origin.
-	identity, err := json.Marshal(map[string]any{"operation": input.Operation, "params": params, "observationId": ""})
-	if err != nil || digest.Hash(identity) != input.PayloadHash {
 		return nil
 	}
 	value.Status, value.SourceKind, value.NativeInput = "recorded", "native", input

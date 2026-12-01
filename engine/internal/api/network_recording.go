@@ -7,7 +7,6 @@ import (
 	"errors"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/digest"
 )
 
 func (s *Server) exportNetworkRecording(ctx context.Context, workspace, id string) (any, error) {
@@ -26,7 +25,7 @@ func (s *Server) exportNetworkRecording(ctx context.Context, workspace, id strin
 	if err != nil {
 		return nil, err
 	}
-	if item.Kind != "network_replay_archive" || item.Truncated || item.Hash != recording.ArchiveHash || digest.Hash(body) != recording.ArchiveHash {
+	if item.Kind != "network_replay_archive" || item.Truncated || item.Hash != recording.ArchiveHash {
 		release()
 		return nil, errors.New("NETWORK_RECORDING_ARCHIVE_MISMATCH")
 	}

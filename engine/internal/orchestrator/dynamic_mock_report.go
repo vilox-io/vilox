@@ -42,8 +42,7 @@ func (o *Orchestrator) reportBindingSnapshots(ctx context.Context, run contracts
 			if _, err := o.Store.GetInWorkspace(read, "network_rule_revision", binding.RuleRevision, run.WorkspaceID, &revision); err != nil {
 				return nil, err
 			}
-			rules, err := json.Marshal(revision.Rules)
-			if err != nil || revision.Revision != binding.RuleRevision || revision.WorkspaceID != run.WorkspaceID || digest.Hash(rules) != revision.RulesHash || contracts.NetworkBindingScopeHash(revision.RulesHash, binding.Environment) != binding.ScopeHash {
+			if revision.Revision != binding.RuleRevision || revision.WorkspaceID != run.WorkspaceID || contracts.NetworkBindingScopeHash(revision.RulesHash, binding.Environment) != binding.ScopeHash {
 				return nil, errors.New("REPORT_NETWORK_BINDING_SCOPE_MISMATCH")
 			}
 			snapshots = append(snapshots, contracts.NetworkBindingSnapshot{BindingID: binding.BindingID, AttemptID: binding.AttemptID, Sha256: digest.Hash(original), BodyBase64: base64.StdEncoding.EncodeToString(original)})

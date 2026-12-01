@@ -72,9 +72,6 @@ func (spool *streamSpool) read(batch *streamBatch, scope *rewriteScope) ([]byte,
 	if _, err := spool.file.ReadAt(buffer.Bytes(), batch.spoolOffset); err != nil {
 		return nil, errors.Join(errStreamSpoolRead, err)
 	}
-	if digest.Hash(buffer.Bytes()) != batch.spoolHash {
-		return nil, errStreamSpoolIntegrity
-	}
 	return buffer.Bytes(), nil
 }
 

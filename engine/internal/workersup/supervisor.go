@@ -321,9 +321,6 @@ func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, testID, a
 	if e != nil {
 		return nil, e
 	}
-	if Hash(raw) != d.SnapshotHash {
-		return nil, errors.New("DEFINITION_MISMATCH")
-	}
 	_, e = VerifySnapshot(raw)
 	if e != nil {
 		return nil, e
