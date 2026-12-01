@@ -58,7 +58,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
         var after: NativeActAfter? = null
         var before: JSONArray? = null
         var chosen: ActTarget? = null
-        var typedValue: String? = null
+        var replacedValue: String? = null
         var destination: ActTarget? = null
         var scrollInputAttempts = 0L
         var scrollInputsCompleted = 0L
@@ -590,13 +590,11 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             val acting = now()
             phase = "act"; phaseStarted = acting
             try {
-                if (kind == "type" && request.action.mode != "keys") {
-                    // A type completes only once the editor reads back the
-                    // expected value, matching iOS and Harmony.
+                if (kind == "type" && request.action.mode == "replace") {
+                    // A replace completes once the editor no longer reads back its previous value; the App may transform the new value.
                     val current = chosen?.let { driver.value(it, ::check) }
-                    if (current != null && !current.second) {
-                        typedValue = if (request.action.mode == "replace") request.action.text!!
-                            else current.first + request.action.text!!
+                    if (current != null && !current.second && current.first != request.action.text!!) {
+                        replacedValue = current.first
                     }
                 }
                 if (kind == "scrollUntil") {
@@ -742,7 +740,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             phase = "verify"; phaseStarted = verifying
             try {
                 val verify = request.verify
-                val mustVerify = kind == "setChecked" || typedValue != null || verify != null && verify.kind != "none"
+                val mustVerify = kind == "setChecked" || replacedValue != null || verify != null && verify.kind != "none"
                 while (mustVerify) {
                     check()
                     val checkedMatches = if (kind == "setChecked") {
@@ -778,8 +776,8 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                             .put("matched", matched)
                         matched
                     } else true
-                    val typedMatches = typedValue == null || chosen?.let { driver.value(it, ::check) }?.first == typedValue
-                    val matched = checkedMatches && typedMatches && when (verify?.kind ?: "none") {
+                    val replaceMatches = replacedValue == null || chosen?.let { driver.value(it, ::check) }?.let { it.first != replacedValue } == true
+                    val matched = checkedMatches && replaceMatches && when (verify?.kind ?: "none") {
                         "none" -> true
                         "valueEquals" -> {
                             val value = chosen?.let { driver.value(it, ::check) }
