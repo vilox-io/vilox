@@ -250,37 +250,19 @@ func catalogHelp(output io.Writer, args []string) int {
 
 func returnsAppOperation(method string) bool {
 	switch method {
-	case "device.app.install", "device.app.uninstall", "device.app.launch", "device.app.terminate", "device.app.open-url",
-		"device.app.reconcile", "device.app.recovery.execute", "device.app.releaseUnknown":
+	case "device.app.install", "device.app.uninstall", "device.app.launch", "device.app.terminate", "device.app.open-url":
 		return true
 	}
 	return false
 }
 
 func appOperationExit(method string, result []byte) int {
-	if strings.HasPrefix(method, "device.executorReplacement.") {
-		var value contracts.ExecutorReplacement
-		if json.Unmarshal(result, &value) != nil || value.ReplacementID == "" {
-			return 70
-		}
-		if method == "device.executorReplacement.plan" && value.State == "planned" || value.State == "completed" {
-			return 0
-		}
-		if value.State == "failed" {
-			return 1
-		}
-		return 2
-	}
 	if !returnsAppOperation(method) {
 		return 0
 	}
 	var op contracts.AppOperation
 	if json.NewDecoder(bytes.NewReader(result)).Decode(&op) != nil || op.OperationID == "" {
 		return 70
-	}
-	// This command reports release of ownership, not the original App effect.
-	if method == "device.app.releaseUnknown" && op.State == "unknown" && op.Resolution == "manually_released" && op.ReceiptID != "" {
-		return 0
 	}
 	if appOperationSucceeded(op) {
 		return 0

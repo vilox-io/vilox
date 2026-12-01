@@ -206,7 +206,7 @@ func (a *Authority) RecoverAppSDKSessionSuccessor(ctx context.Context, workspace
 		if err := contracts.DecodeJSON(raw, &input); err != nil {
 			return "", err
 		}
-		if pending(input) || input.CertaintyMode == "app_sdk" && sdkUnresolved(input) {
+		if pending(input) {
 			return "", errors.New("APP_SDK_UNCONFIRMED")
 		}
 	}

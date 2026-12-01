@@ -36,23 +36,15 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `device.app.launch` | `vilox app launch` | `vilox_app` | device | optional | `device.manage` |
 | `device.app.list` | `vilox app list` | `vilox_app` | view | optional | `view` |
 | `device.app.open-url` | `vilox app open-url` | `vilox_app` | device | optional | `device.manage` |
-| `device.app.reconcile` | `vilox app reconcile` | `vilox_app` | device | optional | `device.manage` |
-| `device.app.recovery.execute` | `vilox app recovery execute` | — | — | optional | `device.manage` |
-| `device.app.recovery.plan` | `vilox app recovery plan` | `vilox_app` | view | optional | `view` |
-| `device.app.releaseUnknown` | `vilox app release-unknown` | — | — | optional | `device.manage` |
 | `device.app.sdk.call` | `vilox app sdk call` | `vilox_app` | device | required | `control.manual` |
 | `device.app.sdk.close` | `vilox app sdk close` | `vilox_app` | device | required | `control.manual` |
 | `device.app.sdk.connect` | `vilox app sdk connect` | `vilox_app` | device | required | `control.manual` |
-| `device.app.sdk.reconcile` | `vilox app sdk reconcile` | `vilox_app` | device | required | `control.manual` |
 | `device.app.terminate` | `vilox app terminate` | `vilox_app` | device | optional | `device.manage` |
 | `device.app.uninstall` | `vilox app uninstall` | `vilox_app` | device | optional | `device.manage` |
 | `device.candidates` | — | `vilox_devices` | view | optional | `view` |
 | `device.closePreparationResources` | `vilox agent stop` | — | — | required | `policy.admin` |
 | `device.connection.switchWireless` | `vilox devices connection switch-wireless` | — | — | required | `control.manual` |
 | `device.diagnostics` | `vilox devices diagnostics` | `vilox_devices` | view | optional | `view` |
-| `device.executorReplacement.execute` | `vilox agent replace` | — | — | required | `policy.admin` |
-| `device.executorReplacement.get` | `vilox agent replacement-status` | — | — | required | `policy.admin` |
-| `device.executorReplacement.plan` | `vilox agent replacement-plan` | — | — | required | `policy.admin` |
 | `device.list` | `vilox devices` | `vilox_devices` | view | optional | `view` |
 | `device.operation.get` | `vilox app status` | `vilox_app` | view | optional | `view` |
 | `device.preparations` | `vilox agent status` | `vilox_devices` | view | required | `view` |
@@ -162,10 +154,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `run.status` | `vilox test status` | `vilox_test_run` | view | required | `view` |
 | `run.trace` | — | `vilox_trace` | view | required | `view` |
 | `run.triage` | `vilox trace triage` | `vilox_trace` | run | required | `run` |
-| `studio.history.blockers` | `vilox history blockers` | — | — | required | `view` |
-| `studio.history.delete` | `vilox history delete` | — | — | required | `policy.admin` |
 | `studio.page` | `vilox history list` | — | — | required | `view` |
-| `studio.resources.page` | `vilox resources list` | — | — | required | `view` |
 | `studio.snapshot` | — | — | — | optional | `view` |
 | `studio.status` | — | — | — | optional | `view` |
 | `verification.report` | — | `vilox_test_run` | view | required | `view` |

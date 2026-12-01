@@ -36,14 +36,6 @@ func (s *Server) appOperation(ctx context.Context, p authz.Principal, r contract
 		return s.Authority.AppInventory(ctx, str(r.Params, "deviceId"))
 	case "device.app.inspect":
 		return s.Authority.InspectApp(ctx, str(r.Params, "deviceId"), str(r.Params, "appId"))
-	case "device.app.recovery.plan":
-		return s.Authority.PlanAppRecovery(ctx, r.WorkspaceID, str(r.Params, "operationId"))
-	case "device.app.reconcile":
-		return s.Authority.ReconcileApp(ctx, r.WorkspaceID, str(r.Params, "operationId"))
-	case "device.app.recovery.execute":
-		return s.Authority.ExecuteAppRecovery(ctx, r.WorkspaceID, str(r.Params, "planId"))
-	case "device.app.releaseUnknown":
-		return s.Authority.ReleaseUnknownApp(ctx, r.WorkspaceID, p.ID, str(r.Params, "operationId"))
 	}
 	// The original API request is also the stable management operation locator.
 	// A disconnected caller can derive it or query request.status; no retry is

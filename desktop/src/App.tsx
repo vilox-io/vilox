@@ -12,14 +12,12 @@ import { RunTable, ReportView } from "./features/Runs";
 import { NetworkPage } from "./features/Network";
 import { Settings } from "./features/Settings";
 import { PluginCenter } from "./features/Plugins";
-import { HistoryCleanup } from "./features/HistoryCleanup";
-import { ResourceLedger } from "./features/ResourceLedger";
 import { LiveRun, PendingRunAssignments } from "./features/LiveRun";
 import { Workbench, InputRecovery } from "./features/Workbench";
 import { downloadMessage } from "./native-download";
 import { openReportArchive, closeReportArchive, type ReportArchiveSource } from "./report-archive";
 import { PAGES, MAIN_PAGES, CONTEXT_PAGES, routeTarget } from "./navigation";
-import { STUDIO_COLLECTIONS, type StudioCollection } from "./snapshot-refresh";
+import type { StudioCollection } from "./snapshot-refresh";
 import { StudioContext, useStudioController } from "./StudioContext";
 import { deviceRecoveryPlan } from "./device-state";
 export { openCurrentReport } from "./studio-state";
@@ -156,10 +154,6 @@ export function App() {
       </button>}
     </div>;
   }
-  const rejectedDocuments = STUDIO_COLLECTIONS.flatMap(collection => {
-    const state = history[collection];
-    return state ? state.rejected.map(document => ({ collection, ...document })) : [];
-  });
   const activeWorkspace = workspaces.find((w) => w.workspaceId === workspace);
   const loadedActiveRuns = runs.filter(run => !run.sealedAt).length;
   useEffect(() => {
@@ -263,7 +257,6 @@ export function App() {
                 ? "这台 Mac · 执行引擎在线" : "执行引擎连接失败 · 已保存报告只读"}
           </div>
           <div className="top-actions">
-            <ResourceLedger key={workspace} workspace={workspace} disabled={!online || !!archive} />
             <button className="subtle" onClick={() => setSearch(true)}>
               搜索 <kbd>⌘K</kbd>
             </button>
@@ -303,11 +296,6 @@ export function App() {
           </div>
         )}
         {historyError && <div className="error-banner" role="alert">{historyError}</div>}
-        {!archive && rejectedDocuments.length > 0 && !(page === "settings" && target.settingsTab === "permissions") &&
-          <div className="notice" role="status">
-            有 {rejectedDocuments.length} 条历史记录无法读取。
-            <a href="#/settings?tab=permissions">前往权限与存储查看</a>
-          </div>}
         {notice && (
           <div className="notice" role="status">
             {notice}
@@ -506,8 +494,6 @@ export function App() {
               online={online}
               perform={perform}
             >
-              {!archive && rejectedDocuments.length > 0 &&
-                <HistoryCleanup workspace={workspace} documents={rejectedDocuments} disabled={!online || busy} perform={perform} reload={studio.refreshHistoryEligibility} />}
             </Settings>
           )}
         </main>

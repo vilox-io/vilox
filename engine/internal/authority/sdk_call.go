@@ -323,33 +323,6 @@ func (a *Authority) settleSDK(workspace string, holder contracts.Hold, expected 
 	return input, reply.Result, nil
 }
 
-func (a *Authority) sdkSessionUnresolved(ctx context.Context, workspace string, d contracts.Device) (bool, error) {
-	if d.ActiveInputID != "" {
-		var input contracts.NativeInput
-		_, err := a.Store.GetInWorkspace(ctx, "input", d.ActiveInputID, workspace, &input)
-		if err != nil {
-			return true, err
-		}
-		if input.DeviceID == d.DeviceID && sdkUnresolved(input) && !a.sdkReleaseResolved(ctx, input) {
-			return true, nil
-		}
-	}
-	rows, err := a.Store.SessionInputs(ctx, workspace, d.DeviceID, d.SessionID)
-	if err != nil {
-		return true, err
-	}
-	for _, raw := range rows {
-		var input contracts.NativeInput
-		if err = contracts.DecodeJSON(raw, &input); err != nil {
-			return true, err
-		}
-		if sdkUnresolved(input) && !a.sdkReleaseResolved(ctx, input) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 func sameSDKHold(a, b contracts.Hold) bool {
 	return a.HoldID == b.HoldID && a.OwnerID == b.OwnerID && a.PrincipalID == b.PrincipalID && a.OwnerKind == b.OwnerKind && a.Epoch == b.Epoch && a.DeviceID == b.DeviceID && a.WorkspaceID == b.WorkspaceID
 }

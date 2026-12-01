@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { call } from "../bridge";
-import type { AppSDKReconciliation, Device, InputReconciliation, NativeInput, Run } from "../generated/protocol";
+import type { Device, InputReconciliation, NativeInput, Run } from "../generated/protocol";
 import { useStudio } from "../StudioContext";
 import { deviceLabel, deviceRecoveryPlan, deviceState } from "../device-state";
 import { Badge, date, Empty } from "../components/ui";
@@ -35,7 +35,6 @@ export function InputRecovery({ device }: { device: Device }) {
   const [originalId, setOriginalId] = useState<string>();
   const [input, setInput] = useState<NativeInput | null>(null);
   const [proof, setProof] = useState<InputReconciliation | null>(null);
-  const [sdkProof, setSDKProof] = useState<AppSDKReconciliation | null>(null);
   const [result, setResult] = useState("");
   // Keep the inspected identity when its old session or active lane changes.
   const inputId = originalId ?? device.activeInputId;
@@ -71,7 +70,6 @@ export function InputRecovery({ device }: { device: Device }) {
     setOriginalId(inputId);
     setResult("");
     setProof(null);
-    setSDKProof(null);
     const value = await perform(async () => {
       const answer = await call("input.get", workspace, { inputId });
       if (answer.inputId !== inputId || answer.deviceId !== device.deviceId)
@@ -117,27 +115,6 @@ export function InputRecovery({ device }: { device: Device }) {
     setProof(value);
     setNotice(message);
   }
-  async function reconcileSDK() {
-    if (!input || input.certaintyMode !== "app_sdk" || input.settlement !== "interrupted" || !workspace) return;
-    const original = input;
-    const revision = ++request.current;
-    setResult("");
-    setSDKProof(null);
-    const value = await perform(async () => {
-      const answer = await call("device.app.sdk.reconcile", workspace, { inputId: original.inputId });
-      if (answer.input.inputId !== original.inputId || answer.input.deviceId !== original.deviceId ||
-        answer.input.sessionId !== original.sessionId || answer.input.payloadHash !== original.payloadHash)
-        throw new Error("SDK 原回执身份不一致，设备状态未作确认。");
-      return answer;
-    });
-    if (!value || !isCurrent(revision, original.inputId)) return;
-    setSDKProof(value);
-    const message = value.status === "resolved"
-      ? `已取得原 SDK 操作的结束回执${value.errorCode ? `（${value.errorCode}）` : ""}；原未知记录保留，未重放调用。`
-      : "没有可确认的原 SDK 结束回执；未知结果和输入限制继续保留，未重放调用。";
-    setResult(message);
-    setNotice(message);
-  }
   return (
     <section className="workbench-recovery" aria-label="原操作恢复诊断">
       <p>
@@ -171,7 +148,6 @@ export function InputRecovery({ device }: { device: Device }) {
           setOriginalId(device.activeInputId);
           setInput(null);
           setProof(null);
-          setSDKProof(null);
           setResult("");
         }}
       >查看当前待核对操作</button>}
@@ -179,7 +155,7 @@ export function InputRecovery({ device }: { device: Device }) {
         <p>操作：<code>{input.operation}</code> · 确认模式：<code>{input.certaintyMode ?? "未声明"}</code> · 原结算：<code>{input.settlement}</code></p>
         <p>原会话：<code>{input.sessionId}</code></p>
         {input.certaintyMode === "app_sdk" ? <p className="muted">
-          仅查询原扩展保存的回执，不重新连接 App 或执行工具。没有确定回执时继续保留未知结果。
+          仅查看原扩展已保存的记录，不重新连接 App 或执行工具；此处不再查询其他结束回执。
         </p> : !nativeAct ? <p className="muted">
           请在原平台或工具操作的所属流程中核对实际回执与结束状态；此处仅查看已保存记录。
         </p> : !pendingAct ? <p className="muted">
@@ -189,18 +165,12 @@ export function InputRecovery({ device }: { device: Device }) {
         </p>}
         {canReconcile && <button type="button" disabled={!online || busy || !workspace}
           onClick={() => void reconcile()}>核对原生 Act 结果</button>}
-        {input.certaintyMode === "app_sdk" && input.settlement === "interrupted" &&
-          input.studioState === "dispatching" && <button type="button" disabled={!online || busy || !workspace}
-            onClick={() => void reconcileSDK()}>查询原 SDK 结束回执</button>}
         <details><summary>原输入诊断元数据</summary>
           <pre>{JSON.stringify({ ...publicInputReceipt(input), attemptId: input.attemptId, epoch: input.epoch }, null, 2)}</pre>
         </details>
       </>}
       {proof && <details><summary>原生 Act 核对回执</summary>
         <pre>{JSON.stringify(proof, null, 2)}</pre>
-      </details>}
-      {sdkProof && <details><summary>SDK 原回执核对结果</summary>
-        <pre>{JSON.stringify({ ...sdkProof, input: publicInputReceipt(sdkProof.input) }, null, 2)}</pre>
       </details>}
       {result && <p role="status">{result}</p>}
     </section>
