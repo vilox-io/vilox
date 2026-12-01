@@ -35,29 +35,12 @@ func (s *Store) RequireActiveWorkspace(ctx context.Context, workspace string) er
 	return requireActiveWorkspace(ctx, s.reader(ctx), workspace)
 }
 
-// Only current ownership/recovery projections enter this graph. Foreign rows
-// cannot hide a source owner by storing a different workspace column. Looking
-// up referenced owner keys does not load or infer state from historical Runs.
-const workspaceRetirementResourcesSQL = `WITH resources(kind,id,workspace,body) AS MATERIALIZED (
- SELECT kind,id,workspace,body FROM docs INDEXED BY docs_runtime_active WHERE ` + activeRuntimePredicate + `
- UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_recovery_closure WHERE ` + recoveryClosurePredicate + `
- UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_recovery_worker WHERE ` + workerRecoveryPredicate + `
- UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_input_pending WHERE kind='input' AND json_extract(body,'$.settlement') IN ('running')
- UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_recovery_principal WHERE ` + recoveryPrincipalPredicate + `
- UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_recovery_binding WHERE ` + recoveryBindingPredicate + `
- UNION ALL SELECT kind,id,workspace,body FROM docs WHERE ` + openEndpoint + `
- UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_recovery_open_flow WHERE ` + recoveryOpenFlowPredicate + `
-)
-SELECT EXISTS(SELECT 1 FROM resources r WHERE NOT (` + historicalExternalOutcomePredicate + `)
- AND (r.workspace=?1 OR EXISTS (
- SELECT 1 FROM json_tree(r.body) ref WHERE ref.type='text' AND (ref.value=?1 OR EXISTS (
- SELECT 1 FROM docs owner WHERE owner.kind IN ('run','attempt','hold','network_session','input','preparation','app_operation','app_source','app_recovery_action','executor_replacement')
- AND owner.id=ref.value AND owner.workspace=?1
- )))))`
+// Only live in-process resources block retirement.
+const workspaceRetirementResourcesSQL = `SELECT EXISTS(SELECT 1 FROM docs INDEXED BY docs_runtime_active WHERE (` + activeRuntimePredicate + `) AND workspace=?1)`
 
 // The caller holds the workspace admission gate against current RPC activity.
-// Durable request receipts remain historical facts; only canonical live/recovery
-// resources block this transaction. Neither history nor resources are moved.
+// Durable request receipts remain historical facts; only live runtime resources
+// block this transaction. Neither history nor resources are moved.
 func (s *Store) RetireWorkspace(ctx context.Context, source contracts.Workspace, sourceRevision int64, target contracts.Workspace, targetRevision int64) (retired contracts.Workspace, result error) {
 	defer func() {
 		if result != nil && (strings.HasPrefix(result.Error(), "WORKSPACE_") || errors.Is(result, ErrConflict) || errors.Is(result, ErrNotFound)) {

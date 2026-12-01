@@ -22,7 +22,7 @@ func (a *Authority) lifecycleSources(ctx context.Context, workspace, device stri
 	if err != nil {
 		return nil, err
 	}
-	rows, err := a.Store.PendingRecoveryClosures(ctx, workspace, h.OwnerID)
+	rows, err := a.Store.ListOwned(ctx, "closure", workspace, h.OwnerID)
 	if err != nil {
 		return nil, err
 	}
@@ -31,6 +31,9 @@ func (a *Authority) lifecycleSources(ctx context.Context, workspace, device stri
 		var closure contracts.ResourceClosure
 		if err = contracts.DecodeJSON(raw, &closure); err != nil {
 			return nil, err
+		}
+		if closure.Status == "closed" || closure.Status == "superseded" {
+			continue
 		}
 		if closure.Kind != "native_lifecycle_source" || closure.DeviceID != device {
 			continue

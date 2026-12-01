@@ -12,8 +12,6 @@ import (
 	"path/filepath"
 	"sort"
 	"syscall"
-
-	"dev.vilox/engine/internal/store"
 )
 
 type Manager struct {
@@ -305,20 +303,6 @@ func (m Manager) Remove(id string) error {
 	versions, err := os.ReadDir(parent)
 	if err != nil {
 		return err
-	}
-	// Check every version before creating any lease files. A durable orphan
-	// reference must leave all package contents and the registry untouched.
-	for _, entry := range versions {
-		if !entry.IsDir() {
-			continue
-		}
-		uses, err := store.ExtensionPackageUses(context.Background(), m.Root, id, entry.Name())
-		if err != nil {
-			return err
-		}
-		if len(uses) != 0 {
-			return errors.New("PLUGIN_BUSY")
-		}
 	}
 	leases := []*os.File{}
 	defer func() {
