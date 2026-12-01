@@ -50,22 +50,16 @@ func (c *boundConn) enterSource() bool {
 
 func (c *boundConn) leaveSource() {
 	c.sourceWork.Add(-1)
-	c.finishSource(false)
+	c.finishSource()
 }
 
-// Physical close and every admitted protocol owner must both retire before
-// the source association is released. Owned closure can resume a timed-out
-// publication from those same facts without repeating any network operation.
-func (c *boundConn) finishSource(reconcile bool) {
+// Physical close and every admitted protocol owner must both finish before
+// the source association is retired.
+func (c *boundConn) finishSource() {
 	c.owner.mu.Lock()
 	defer c.owner.mu.Unlock()
 	c.mu.Lock()
 	ready := c.sourceClosed && c.sourceCloseConfirmed && !c.sourceRetired && c.sourceWork.Load() == 0
-	if c.sourceRetirementErr != nil {
-		ready = ready && reconcile && errors.Is(c.sourceRetirementErr, context.DeadlineExceeded)
-	} else if reconcile {
-		ready = false
-	}
 	c.mu.Unlock()
 	if !ready {
 		return
@@ -138,65 +132,6 @@ func (n *Netplane) sourceHeadDocs(ctx context.Context, l *listener, old, next co
 		return nil, err
 	}
 	docs := []store.Doc{}
-	expectedRoot := ""
-	if id := l.session.Capture.Facts.NativeCaptureID; id != "" {
-		switch l.session.Capture.Facts.Platform {
-		case "android":
-			r, _, e := n.AndroidCapture.record(ctx, l.workspaceID, id)
-			if e != nil {
-				return nil, e
-			}
-			expectedRoot = captureRootSourceID(id, r.Plan.Owner.Generation)
-		case "harmony":
-			r, _, e := n.HarmonyCapture.record(ctx, l.workspaceID, id)
-			if e != nil {
-				return nil, e
-			}
-			expectedRoot = captureRootSourceID(id, r.Plan.Owner.Generation)
-		case "ios":
-			if n.IOSPacketCapture == nil {
-				return nil, errors.New("IOS_PACKET_CAPTURE_UNAVAILABLE")
-			}
-			r, _, e := n.IOSPacketCapture.record(ctx, l.workspaceID, id)
-			if e != nil {
-				return nil, e
-			}
-			expectedRoot = captureRootSourceID(id, r.Plan.Owner.Generation)
-		default:
-			return nil, errors.New("NETWORK_SOURCE_ROOT_PLATFORM_INVALID")
-		}
-	}
-	if id := l.session.Capture.Facts.HostCaptureID; id != "" {
-		var r hostCaptureRecord
-		if _, e := n.DB.GetInWorkspace(ctx, "host_capture", id, l.workspaceID, &r); e != nil {
-			return nil, e
-		}
-		if r.Pending != "" {
-			return nil, errors.New("HOST_CAPTURE_RECONCILIATION_REQUIRED")
-		}
-		if r.State != "prepared" && r.State != "detached" {
-			bridge := n.hostCaptureBridges[id]
-			if bridge == nil || bridge.generation == "" {
-				return nil, errors.New("HOST_CAPTURE_SOURCE_NOT_ACTIVE")
-			}
-			source := captureIngressSource{Owner: contracts.NativeNetworkCaptureOwner{NetworkSessionID: l.session.SessionID, DeviceID: l.session.DeviceID, CaptureID: id, Generation: bridge.generation}, PlanHash: id, Manual: true}
-			if e := n.hostCaptureRequestAdmissionLocked(l, source); e != nil {
-				return nil, e
-			}
-			expectedRoot = captureRootSourceID(id, bridge.generation)
-		}
-	}
-	if expectedRoot != "" {
-		present := false
-		for _, row := range rows {
-			if row.SourceID == expectedRoot {
-				present = true
-			}
-		}
-		if !present {
-			return nil, errors.New("NETWORK_CAPTURE_SOURCE_ASSOCIATION_REQUIRED")
-		}
-	}
 	for _, row := range rows {
 		if row.State != "active" {
 			continue
@@ -291,7 +226,8 @@ func (n *Netplane) admitIOSPacketRequestLocked(c *boundConn) error {
 }
 
 // Called by the final request publisher, never by a detached background job.
-// A pending binding remains retained if its closure cannot be committed.
+// The binding is sealed once its producers and transport have stopped; a
+// failed closure write is recorded, not retried.
 func (n *Netplane) retireRulesBinding(l *listener, b *runtimeBinding) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -301,18 +237,17 @@ func (n *Netplane) retireRulesBinding(l *listener, b *runtimeBinding) {
 	b.stop()
 	b.Transport.CloseIdleConnections()
 	resource := bindingResource(b.Info)
-	if err := b.cleanupResult(); err != nil {
-		b.Info.State, resource.Status, resource.Reason = "unresolved", "unresolved", err.Error()
-	} else {
-		b.Info.State, b.Info.Ready, b.Info.ClosedAt = "sealed", false, store.Now()
-		resource.Status, resource.ProofRef = "closed", "sealed-binding:"+b.Info.BindingID
+	err := b.cleanupResult()
+	b.Info.State, b.Info.Ready, b.Info.ClosedAt = "sealed", false, store.Now()
+	resource.Status, resource.ProofRef = "closed", "sealed-binding:"+b.Info.BindingID
+	if err != nil {
+		resource.Reason = err.Error()
 	}
 	ctx, cancel := capturePersistence(context.Background())
 	defer cancel()
 	if err := n.DB.Batch(ctx, []store.Doc{{Kind: "binding", ID: b.Info.BindingID, Workspace: l.workspaceID, Value: b.Info},
 		{Kind: "closure", ID: resource.ResourceID, Workspace: l.workspaceID, Value: resource}}, "network.rules_binding_retired", b.Info.BindingID, nil); err != nil {
 		b.recordCleanupFailure(err)
-		b.Info.State = "unresolved"
 	}
 }
 
@@ -393,5 +328,3 @@ func (n *Netplane) identifySource(c *boundConn, tunnel, native string) error {
 	c.sourceTunnelID, c.sourceNativeID = tunnel, native
 	return nil
 }
-
-func (c *boundConn) sourceJoined() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.sourceRetired }

@@ -283,142 +283,6 @@ func (n *Netplane) RunSourceClients(ctx context.Context, w, run, device string) 
 	}
 	return out, nil
 }
-func (n *Netplane) ClaimSourceRetirementInput(ctx context.Context, w, run, device, candidate string) (string, error) {
-	n.hostRouteMu.Lock()
-	defer n.hostRouteMu.Unlock()
-	rows, err := n.RunSourceClients(ctx, w, run, device)
-	if err != nil {
-		return "", err
-	}
-	id := candidate
-	for _, r := range rows {
-		if r.RetirementStatus != "reclaimable" && r.RetirementInputID != "" {
-			if id != candidate && id != r.RetirementInputID {
-				return "", errors.New("NETWORK_RETIREMENT_INPUT_CONFLICT")
-			}
-			id = r.RetirementInputID
-		}
-	}
-	if id != candidate && candidate != "" {
-		var prior contracts.NativeInput
-		_, readErr := n.DB.GetInWorkspace(ctx, "input", id, w, &prior)
-		if readErr != nil && !errors.Is(readErr, store.ErrNotFound) {
-			return "", readErr
-		}
-		if contracts.NativeInputUnexecuted(prior) && prior.OwnerID == run && prior.DeviceID == device && prior.Operation == "terminate" {
-			id = candidate
-		}
-	}
-	if id == "" {
-		return "", errors.New("NETWORK_RETIREMENT_INPUT_REQUIRED")
-	}
-	docs := []store.Doc{}
-	for _, source := range rows {
-		if source.RetirementStatus == "reclaimable" {
-			continue
-		}
-		r, rev, err := n.hostRouteAttempt(ctx, w, source.AttemptID)
-		if err != nil {
-			return "", err
-		}
-		r.RetirementInputID = id
-		docs = append(docs, store.Doc{Kind: "host_route_attempt", ID: r.SourceID, Workspace: w, Value: r, Expected: &rev})
-	}
-	return id, n.DB.Batch(ctx, docs, "network.source_retirement_input_claimed", run, nil)
-}
-func (n *Netplane) ReclaimSourceClients(ctx context.Context, w, run, device, inputID string) error {
-	n.hostRouteMu.Lock()
-	defer n.hostRouteMu.Unlock()
-	sources, err := n.RunSourceClients(ctx, w, run, device)
-	if err != nil {
-		return err
-	}
-	docs := []store.Doc{}
-	for _, source := range sources {
-		if source.RetirementStatus == "reclaimable" {
-			continue
-		}
-		r, rev, err := n.hostRouteAttempt(ctx, w, source.AttemptID)
-		if err != nil {
-			return err
-		}
-		if r.State != "closed" || r.ProofRef == "" || r.RetirementInputID != inputID {
-			return errors.New("HOST_ROUTE_SOURCE_NOT_RETIRED")
-		}
-		var input contracts.NativeInput
-		ir, err := n.DB.GetInWorkspace(ctx, "input", inputID, w, &input)
-		if err != nil {
-			return err
-		}
-		payload, _ := input.Payload.(map[string]any)
-		if input.OwnerID != run || input.DeviceID != device || input.HoldID != r.ClientGeneration || input.Operation != "terminate" || payload["app"] != r.AppID || !contracts.CompletedInput(input) {
-			return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
-		}
-		state, e := n.DB.InputState(ctx, run, device)
-		if e != nil {
-			return e
-		}
-		if state.Pending || state.AfterInput != inputID {
-			return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
-		}
-		var current contracts.Device
-		_, e = n.DB.Get(ctx, "device", device, &current)
-		if e != nil {
-			return e
-		}
-		if current.HoldID != r.ClientGeneration || current.ActiveInputID != "" {
-			return errors.New("NETWORK_APP_RETIREMENT_OWNER_CHANGED")
-		}
-		var hold contracts.Hold
-		hr, e := n.DB.GetInWorkspace(ctx, "hold", r.ClientGeneration, w, &hold)
-		if e != nil {
-			return e
-		}
-		if hold.OwnerKind != "run" || hold.OwnerID != run || hold.DeviceID != device || hold.State == "released" {
-			return errors.New("NETWORK_APP_RETIREMENT_OWNER_CHANGED")
-		}
-		docs = append(docs, store.DeviceBindingGuard(current), store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: w, Expected: &hr, ReadOnly: true})
-		for _, proof := range []struct{ id, kind string }{{r.SourceID, "host_route_attempt"}, {r.AttemptID + ":worker", "worker_context"}, {r.AttemptID + ":operations", "attempt_operations"}} {
-			var c contracts.ResourceClosure
-			cr, e := n.DB.GetInWorkspace(ctx, "closure", proof.id, w, &c)
-			if e != nil || c.OwnerScope != "attempt" || c.OwnerID != r.AttemptID || c.DeviceID != device || c.Kind != proof.kind || c.Status != "closed" || c.ProofRef == "" {
-				return errors.New("NETWORK_WORKER_RETIREMENT_UNCONFIRMED")
-			}
-			docs = append(docs, store.Doc{Kind: "closure", ID: proof.id, Workspace: w, Expected: &cr, ReadOnly: true})
-		}
-		r.RetirementStatus, r.RetirementProofRef = "reclaimable", "managed-source-client-retired:"+inputID
-		docs = append(docs, store.Doc{Kind: "input", ID: inputID, Workspace: w, Expected: &ir, ReadOnly: true}, store.Doc{Kind: "host_route_attempt", ID: r.SourceID, Workspace: w, Value: r, Expected: &rev})
-	}
-	if len(docs) == 0 {
-		return nil
-	}
-	return n.DB.Batch(ctx, docs, "network.source_clients_retired", run, nil)
-}
-func (n *Netplane) MarkSourceClientRetirementUnresolved(ctx context.Context, w, run, device string) error {
-	n.hostRouteMu.Lock()
-	defer n.hostRouteMu.Unlock()
-	sources, err := n.RunSourceClients(ctx, w, run, device)
-	if err != nil {
-		return err
-	}
-	docs := []store.Doc{}
-	for _, source := range sources {
-		if source.RetirementStatus == "reclaimable" {
-			continue
-		}
-		r, rev, err := n.hostRouteAttempt(ctx, w, source.AttemptID)
-		if err != nil {
-			return err
-		}
-		r.RetirementStatus = "unresolved"
-		docs = append(docs, store.Doc{Kind: "host_route_attempt", ID: r.SourceID, Workspace: w, Value: r, Expected: &rev})
-	}
-	if len(docs) == 0 {
-		return nil
-	}
-	return n.DB.Batch(ctx, docs, "network.source_client_retirement_unresolved", run, nil)
-}
-
 func (n *Netplane) closeHostRouteAttempt(ctx context.Context, w, session, device, run, attempt string) (bool, error) {
 	r, _, err := n.hostRouteAttempt(ctx, w, attempt)
 	if errors.Is(err, store.ErrNotFound) {
@@ -698,8 +562,8 @@ func (n *Netplane) resumeHostRouteRun(ctx context.Context, w string, expected Se
 		return s, err
 	}
 	for _, source := range sources {
-		if source.State != "closed" || source.RetirementStatus != "reclaimable" || source.RetirementProofRef == "" {
-			return s, errors.New("HOST_ROUTE_CLIENT_RETIREMENT_UNCONFIRMED")
+		if source.State != "closed" {
+			return s, errors.New("HOST_ROUTE_SOURCE_NOT_RETIRED")
 		}
 	}
 	lease, err := n.hostRouteRun(ctx, s)

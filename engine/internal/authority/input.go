@@ -420,7 +420,6 @@ func (n *inputDispatch) settle(ctx context.Context, reply contracts.NativeExecut
 		confirmControl(&current, d, responseAt, "native execution RPC returned")
 	}
 	if i.CertaintyMode == "native_rpc" && reply.Code == "NATIVE_SESSION_CHANGED" {
-		current.Fenced = true
 		current.Control = contracts.DeviceControl{Status: "disconnected", CheckedAt: responseAt, Basis: "executor session changed; this request was rejected before execution", SessionID: d.SessionID}
 	}
 	if err := a.Store.Batch(context.Background(), []store.Doc{{Kind: "input", ID: id, Workspace: workspace, Value: i}, {Kind: "device", ID: d.DeviceID, Value: current}}, "input.settled", id, nil); err != nil {

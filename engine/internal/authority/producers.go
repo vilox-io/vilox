@@ -3,7 +3,6 @@ package authority
 import (
 	"context"
 	"errors"
-	"time"
 )
 
 type liveCall struct {
@@ -44,37 +43,6 @@ func (a *Authority) closeLiveCalls(ctx context.Context, device string) error {
 		}
 	}
 	return nil
-}
-
-// Expiration is advisory; a concurrent renewal or unresolved input wins over expiry.
-func (a *Authority) ReleaseExpired(ctx context.Context, workspace, hold string, now time.Time) error {
-	h, e := a.Hold(ctx, hold, workspace)
-	if e != nil {
-		return e
-	}
-	lock := a.lane(h.DeviceID)
-	lock.Lock()
-	h, e = a.Hold(ctx, hold, workspace)
-	if e != nil {
-		lock.Unlock()
-		return e
-	}
-	expiry, e := time.Parse(time.RFC3339Nano, h.ExpiresAt)
-	if e != nil {
-		lock.Unlock()
-		return e
-	}
-	if h.State != "offline_hold" || expiry.After(now) {
-		lock.Unlock()
-		return nil
-	}
-	h.State = "expiring"
-	e = a.Store.Put(ctx, "hold", hold, workspace, h)
-	lock.Unlock()
-	if e != nil {
-		return e
-	}
-	return a.Release(ctx, workspace, hold)
 }
 
 // The same live-call owner spans local materialization, remote preparation,

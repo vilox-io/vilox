@@ -5,9 +5,12 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -90,6 +93,102 @@ func (p *Provider) runnerState(ctx context.Context, d contracts.Device) (string,
 	return parseRunnerInventory(raw)
 }
 
+func leftoverRunnerHosts(psOutput []byte, udid string, self int) []int {
+	var hosts []int
+	for _, line := range strings.Split(string(psOutput), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		pid, err := strconv.Atoi(fields[0])
+		if err != nil || pid <= 0 || pid == self {
+			continue
+		}
+		command := strings.Join(fields[1:], " ")
+		if strings.Contains(command, "xcodebuild") &&
+			strings.Contains(command, "test-without-building") &&
+			strings.Contains(command, "id="+udid) {
+			hosts = append(hosts, pid)
+		}
+	}
+	return hosts
+}
+
+func stopLeftoverRunnerHosts(ctx context.Context, hosts []int) error {
+	remaining := append([]int(nil), hosts...)
+	for _, pid := range remaining {
+		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+			continue
+		}
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for len(remaining) > 0 && time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+		alive := remaining[:0]
+		for _, pid := range remaining {
+			if err := syscall.Kill(pid, 0); err == nil || !errors.Is(err, syscall.ESRCH) {
+				alive = append(alive, pid)
+			}
+		}
+		remaining = alive
+	}
+	for _, pid := range remaining {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	}
+	return nil
+}
+
+// A new prepare replaces whatever a previous Engine left: stop leftover xcodebuild Runner hosts for this simulator, then terminate a scheduled Runner.
+func (p *Provider) stopScheduledSimulatorRunner(ctx context.Context, d contracts.Device) error {
+	udid, _, err := iosTarget(d)
+	if err != nil {
+		return err
+	}
+	raw, err := providers.Run(ctx, providers.Command{Tool: p.processTool, Args: []string{"-axo", "pid=,command="}, Timeout: 3 * time.Second})
+	if err != nil {
+		return fmt.Errorf("IOS_SIMULATOR_RUNNER_STOP_FAILED: %w", err)
+	}
+	if err := stopLeftoverRunnerHosts(ctx, leftoverRunnerHosts(raw, udid, os.Getpid())); err != nil {
+		return err
+	}
+	pid, scheduled, err := p.runnerState(ctx, d)
+	if err != nil {
+		return err
+	}
+	if !scheduled {
+		return nil
+	}
+	var terminateErr error
+	if pid != "" {
+		_, terminateErr = p.simulator(ctx, d, "terminate", runnerBundleID)
+	}
+	deadline := time.NewTimer(3 * time.Second)
+	defer deadline.Stop()
+	for {
+		_, scheduled, err := p.runnerState(ctx, d)
+		if err != nil {
+			return fmt.Errorf("IOS_SIMULATOR_RUNNER_STOP_FAILED: %w", err)
+		}
+		if !scheduled {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			if terminateErr != nil {
+				return fmt.Errorf("IOS_SIMULATOR_RUNNER_STOP_FAILED: %w", terminateErr)
+			}
+			return errors.New("IOS_SIMULATOR_RUNNER_STOP_FAILED: runner still scheduled")
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
 func (p *Provider) currentSimulatorRunner(ctx context.Context, r contracts.PreparationRecord) (string, error) {
 	pid, scheduled, err := p.runnerState(ctx, r.BaseDevice)
 	if err != nil || !scheduled || pid == "" {
@@ -119,11 +218,6 @@ func (p *Provider) currentSimulatorRunner(ctx context.Context, r contracts.Prepa
 }
 
 func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (string, error) {
-	if resource.Kind == "private_material" {
-		if err := requireRunnerDiagnosticCheckpoint(r, resource); err != nil {
-			return "", err
-		}
-	}
 	if resource.Kind == "ios_physical_process" {
 		return p.closePhysicalRunner(ctx, r, resource)
 	}

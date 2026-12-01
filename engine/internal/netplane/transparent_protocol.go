@@ -17,6 +17,7 @@ import (
 const (
 	transportLayerTCP            = "tcp"
 	transportLayerTLSApplication = "tls_application"
+	connectProtocolLayer         = "http_connect_tunnel"
 )
 
 // Application offsets start after this connection's completed downstream TLS
@@ -81,23 +82,6 @@ func (c *protocolReplayConn) Read(data []byte) (int, error) {
 		return n, nil
 	}
 	return c.Conn.Read(data)
-}
-
-// The original retirement reader owns this demand and records its TLS/parser
-// tickets. Replay passes the first plaintext octet to the selected H2 server
-// without another source read or another accounting of those bytes. It does
-// not parse a second protocol or change ServeConn's own timeout policy.
-func probeNativeHTTP2Application(owner *retiringTunnelHTTPConn, prefix *captureBuffer) (net.Conn, error) {
-	if !prefix.reserve(1) {
-		return owner, errors.New("TRANSPARENT_PROTOCOL_PREFIX_LIMIT")
-	}
-	var first [1]byte
-	n, err := owner.Read(first[:])
-	if n == 0 {
-		return owner, err
-	}
-	prefix.data = append(prefix.data, first[:n]...)
-	return &protocolReplayConn{Conn: owner, prefix: prefix, pendingReadError: err}, nil
 }
 
 // The standard library parses the actual ClientHello. Probe alerts and context

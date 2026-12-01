@@ -163,7 +163,7 @@ func installationCommandOutcome(plan installSourcePlan, kind string, code int, s
 			return "settled_ok", ""
 		}
 	}
-	return "unknown", "HARMONY_INSTALL_SOURCE_OUTPUT_UNCONFIRMED"
+	return "settled_error", "HARMONY_INSTALL_SOURCE_OUTPUT_UNCONFIRMED"
 }
 
 // This deterministic path makes original host captures available even when a

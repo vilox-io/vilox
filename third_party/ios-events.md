@@ -134,10 +134,9 @@ match. A nonnil matching result therefore does not establish a unique target.
 Vilox never uses that result to select one alias. Structural traversal retains
 each occurrence and rejects cycles by snapshot object pointer on the current
 ancestor path, separately from native AX equality. Its existing depth/node
-budgets still apply. The isolated Foundation test in
-`device/ios/tests/check-native-identity.py` compiles the actual identity, hierarchy
-and grouping functions against local fixtures; it does not qualify XCTest or a
-device. Actual capture and input acceptance remain separately required.
+budgets still apply. The former isolated Foundation fixture harness has been
+removed; this source inspection does not qualify XCTest or a device. Actual
+capture and input acceptance remain separately required.
 
 ## Snapshot facts and text projections
 

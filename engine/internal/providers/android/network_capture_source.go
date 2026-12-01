@@ -5,14 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
-	"strings"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 )
 
-// The preparation's process receipt survives UI session turnover. Deliberately
-// do not substitute today's session ID into this immutable process descriptor.
 func (p *Provider) NetworkCaptureSourceIdentity(r contracts.PreparationRecord) (providers.NativeCaptureSourceIdentity, error) {
 	var process nativeProcessIdentity
 	raw, err := json.Marshal(r.BindingProof["androidNativeProcess"])
@@ -46,8 +43,6 @@ func (p *Provider) VerifyNetworkCaptureSource(ctx context.Context, d contracts.D
 		providers.BindingString(carrier, "androidUserId") != identity.UserID {
 		return identity, errors.New("ANDROID_CAPTURE_SOURCE_CARRIER_CHANGED")
 	}
-	// Verify the frozen boot and user in the initial carrier observation; a
-	// second hardware/user scan immediately before reading PID adds no boundary.
 	transport, err := p.verifiedPreparationTransportForBoot(ctx, carrier, identity.Boot)
 	if err != nil {
 		return identity, err
@@ -56,25 +51,6 @@ func (p *Provider) VerifyNetworkCaptureSource(ctx context.Context, d contracts.D
 	if err = readNativeProcessBirth(ctx, transport, process); err != nil {
 		return identity, err
 	}
-	if err = p.verifyOwnedInstallation(ctx, source, transport); err != nil {
-		return identity, err
-	}
-	bootstrap := providers.NewBootstrap(source.DeviceID, source.PreparationID, "127.0.0.1", 0, providers.AllowedApps(source))
-	bootstrap.CommandScript, err = appCommandPath(source)
-	if err != nil {
-		return identity, err
-	}
-	if err = p.verifyConfiguration(ctx, transport, identity.UserID, bootstrap); err != nil {
-		return identity, err
-	}
-	raw, err := transport.shell(ctx, []string{"content", "query", "--user", identity.UserID, "--uri", "content://dev.vilox.mobile.bootstrap/diagnostics"})
-	if err != nil {
-		return identity, err
-	}
-	fields := nativeDiagnostic.FindStringSubmatch(strings.TrimSpace(string(raw)))
-	if fields == nil || fields[1] != "listening" || fields[2] != identity.PreparationID || fields[3] != "" || fields[4] != identity.PID || "http://127.0.0.1:"+fields[5] != identity.Endpoint {
-		return identity, errors.New("ANDROID_CAPTURE_SOURCE_LISTENER_CHANGED")
-	}
 	agent, err := p.Registry.Get(d)
 	if err != nil {
 		return identity, err
@@ -82,24 +58,11 @@ func (p *Provider) VerifyNetworkCaptureSource(ctx context.Context, d contracts.D
 	if agent.ConfigurationPreparationID != source.PreparationID {
 		return identity, errors.New("ANDROID_CAPTURE_SOURCE_CARRIER_CHANGED")
 	}
-	if agent.ConnectionGeneration() != d.ConnectionGeneration {
-		return identity, providers.ErrNativeControlIdentityChanged
-	}
 	var hello contracts.NativeHello
 	if err = agent.Call(ctx, "hello", map[string]any{"deviceId": d.DeviceID}, &hello); err != nil {
 		return identity, err
 	}
 	if providers.ValidateHello(hello, d) != nil || hello.Session.SessionID != d.SessionID {
-		return identity, providers.ErrNativeControlIdentityChanged
-	}
-	if err = p.verifyNativeProcess(ctx, source, transport, process); err != nil {
-		return identity, err
-	}
-	current, err := p.Registry.Get(d)
-	if err != nil {
-		return identity, err
-	}
-	if current != agent || current.ConnectionGeneration() != d.ConnectionGeneration {
 		return identity, providers.ErrNativeControlIdentityChanged
 	}
 	return identity, nil

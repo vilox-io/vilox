@@ -94,7 +94,10 @@ func NetworkBindingSourceID(workspace, binding, source string) string {
 }
 
 func validNetworkSourceOwner(workspace, binding, session, device, rules, scope, owner, attempt, source, sourceBinding, sourceRules, grant string) bool {
-	return workspace != "" && binding != "" && session != "" && device != "" && rules != "" &&
+	// A host proxy opened without a device has a manual session-owned source.
+	// Device-less sources are valid only for that existing host-proxy shape.
+	hostProxy := scope == "manual" && owner == session
+	return workspace != "" && binding != "" && session != "" && (device != "" || hostProxy) && rules != "" &&
 		(scope == "manual" || scope == "run") && owner != "" && (scope != "run" || attempt != "") &&
 		source != "" && sourceBinding != "" && sourceRules != "" && grant != ""
 }
@@ -320,7 +323,7 @@ func (s *Store) GetNetworkFlowSource(ctx context.Context, workspace, flowID stri
 	if err != nil {
 		return source, err
 	}
-	if source.FlowID != flowID || source.WorkspaceID != workspace || !validNetworkSourceOwner(source.WorkspaceID, source.BindingID, source.SessionID, source.DeviceID, source.RulesGeneration, source.OwnerScope, source.OwnerID, source.AttemptID, source.SourceID, source.SourceBindingID, source.SourceRulesGeneration, source.GrantHash) || !source.SourceKind.valid() {
+	if source.FlowID != flowID || source.WorkspaceID != workspace || source.BindingID == "" || source.SessionID == "" || !source.SourceKind.valid() {
 		return source, errors.New("NETWORK_FLOW_SOURCE_INVALID")
 	}
 	return source, nil

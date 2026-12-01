@@ -68,7 +68,6 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `goal.decide` | `vilox explore decide` | `vilox_explore` | run | required | `run` |
 | `goal.get` | `vilox explore status` | `vilox_explore` | view | required | `view` |
 | `input.get` | `vilox input get` | `vilox_act` | view | required | `view` |
-| `input.reconcile` | — | `vilox_act` | device | required | `control.manual` |
 | `manual.action` | — | `vilox_act` | device | required | `control.manual` |
 | `manual.close` | — | `vilox_screen` | device | required | `control.manual` |
 | `manual.collect` | — | `vilox_assert` | device | required | `control.manual` |

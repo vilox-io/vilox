@@ -56,7 +56,7 @@ func (p *Provider) WithPreparationCaptureCleanup(ctx context.Context, r, source 
 			continue
 		}
 		if foundSource || resource.ResourceID != source.PreparationID+":harmony_native_process" || resource.OwnerID != source.PreparationID || resource.DeviceID != d.DeviceID ||
-			(resource.Status != "pending" && resource.Status != "unresolved") {
+			resource.Status != "pending" {
 			return errors.New("HARMONY_CAPTURE_CLEANUP_SOURCE_UNCONFIRMED")
 		}
 		foundSource = true

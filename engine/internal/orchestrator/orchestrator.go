@@ -8,7 +8,6 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/model"
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/store"
@@ -423,7 +422,7 @@ func (o *Orchestrator) startRun(ctx context.Context, workspace, definition strin
 	if e := o.validateDeviceAdmission(ctx, def, devices, networkSessions); e != nil {
 		return contracts.Run{}, e
 	}
-	r := contracts.Run{RunID: runID, WorkspaceID: workspace, DefinitionHash: definition, DeviceIDs: append([]string{}, devices...), Kind: kind, Lifecycle: "queued", AttemptIDs: []string{}, CreatedAt: store.Now(), AllowFlaky: options.AllowFlaky, Debug: options.Debug, SourceRunID: options.SourceRunID, NetworkSessions: networkSessions, Cleanup: []contracts.ResourceClosure{}, CoverageTargets: append([]contracts.RunCoverageTarget{}, options.CoverageTargets...), Assignments: []contracts.RunCellAssignment{}}
+	r := contracts.Run{RunID: runID, WorkspaceID: workspace, DefinitionHash: definition, DeviceIDs: append([]string{}, devices...), Kind: kind, Lifecycle: "running", AttemptIDs: []string{}, CreatedAt: store.Now(), AllowFlaky: options.AllowFlaky, Debug: options.Debug, SourceRunID: options.SourceRunID, NetworkSessions: networkSessions, Cleanup: []contracts.ResourceClosure{}, CoverageTargets: append([]contracts.RunCoverageTarget{}, options.CoverageTargets...), Assignments: []contracts.RunCellAssignment{}}
 	plan, e := makeRunPlan(r, def)
 	if e != nil {
 		return contracts.Run{}, e
@@ -489,7 +488,7 @@ func (o *Orchestrator) Cancel(ctx context.Context, workspace, id string) (contra
 	if current.SealedAt != "" {
 		return current, o.closeSealedRunResources(ctx, current)
 	}
-	r, err := o.transitionRun(ctx, workspace, id, lifecycle.RunEvent{Kind: "cancel"})
+	r, err := o.transitionRun(ctx, workspace, id, runTransition{Kind: "cancel"})
 	if err != nil || r.SealedAt != "" {
 		return r, err
 	}
@@ -514,70 +513,43 @@ func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workers
 		return
 	}
 	final := []contracts.Verdict{}
-	cleanupFailures := []contracts.ResourceClosure{}
+	var cleanupFailures error
 	finish := func() {
-		// Every acquired device is finalized by its own lane. This barrier only
-		// gathers authoritative closure records and the fixed result matrix.
+		// Every acquired device is finalized by its own lane. This barrier
+		// gathers their real errors and the fixed result matrix.
 		latest, readErr := o.Status(context.Background(), workspace, r.RunID)
 		if readErr != nil {
 			o.reportSealFailed(r, readErr)
 			return
 		}
 		r = latest
-		cleanup := o.closeRunDevices(context.Background(), r, nil)
-		known := map[string]bool{}
-		for _, resource := range cleanup {
-			known[resource.ResourceID] = true
-		}
-		for _, failure := range cleanupFailures {
-			if !known[failure.ResourceID] {
-				cleanup = append(cleanup, failure)
-				known[failure.ResourceID] = true
-			}
-		}
+		cleanupErr := errors.Join(cleanupFailures, o.closeRunDevices(context.Background(), r, nil))
 		o.mu.Lock()
-		current, revision, err := o.storedRun(context.Background(), workspace, r.RunID)
+		current, _, err := o.storedRun(context.Background(), workspace, r.RunID)
 		if err == nil {
-			// The resource ledger supersedes earlier snapshots for the same owners.
-			for _, previous := range current.Cleanup {
-				if !known[previous.ResourceID] {
-					cleanup = append(cleanup, previous)
-					known[previous.ResourceID] = true
-				}
-			}
-			current.Cleanup = cleanup
-			if runCleanupUnresolved(current.Cleanup) {
-				final = append(final, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"run_critical_cleanup_unresolved"}, Flags: []string{}})
+			current.Cleanup = nil
+			if cleanupErr != nil {
+				final = append(final, contracts.Verdict{Headline: "fail", ExitCode: 1, Reasons: []string{"run_cleanup_failed"}, Flags: []string{}})
 			}
 			if len(final) > 0 {
 				current.Verdict = Aggregate(final)
 			}
 			o.StopDebugRun(current.RunID)
-			parked := false
-			if errors.Is(context.Cause(ctx), ErrStopping) {
-				parked, err = o.parkRunForEngineStop(context.Background(), current, revision)
+			if len(final) == 0 {
+				current.Verdict = contracts.Verdict{}
 			}
-			if err == nil && !parked {
-				if len(final) == 0 {
-					// The report reduces the original sealed attempts and the
-					// current closure ledger. A previous parking checkpoint's
-					// provisional verdict is not a new execution failure.
-					current.Verdict = contracts.Verdict{}
-				}
-				current.Lifecycle = "finished"
-				current.SealedAt = store.Now()
-				err = o.sealReport(context.Background(), current)
-			}
+			current.SealedAt = store.Now()
+			err = o.sealReport(context.Background(), current)
 		}
 		o.mu.Unlock()
 		if err != nil {
 			o.reportSealFailed(r, fmt.Errorf("seal execution report: %w", err))
 		}
 	}
-	if r.Lifecycle != "waiting_for_devices" && !errors.Is(context.Cause(ctx), ErrStopping) {
-		current, err := o.transitionRun(context.Background(), workspace, r.RunID, lifecycle.RunEvent{Kind: "start"})
+	if r.Lifecycle == "running" {
+		current, err := o.transitionRun(context.Background(), workspace, r.RunID, runTransition{Kind: "start"})
 		if err != nil {
-			final = append(final, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"run_start_not_durable"}, Flags: []string{}})
+			final = append(final, contracts.Verdict{Headline: "fail", ExitCode: 1, Reasons: []string{"run_start_not_durable"}, Flags: []string{}})
 			finish()
 			return
 		}
@@ -598,11 +570,6 @@ func contains(xs []string, x string) bool {
 func retryEligible(a contracts.Attempt) bool {
 	for _, i := range a.Inputs {
 		if i.Settlement != "settled_ok" && i.Settlement != "settled_error" && i.Settlement != "rejected_before_effect" && i.Settlement != "not_sent" {
-			return false
-		}
-	}
-	for _, c := range a.Cleanup {
-		if c.Status != "closed" {
 			return false
 		}
 	}
@@ -654,10 +621,6 @@ func (o *Orchestrator) Report(ctx context.Context, workspace, runID string) (map
 	if err != nil {
 		return nil, err
 	}
-	view, err = o.withNativeReconciliation(ctx, workspace, runID, view)
-	if err != nil {
-		return nil, err
-	}
 	if err = o.checkWorkspaceRevision(ctx, guard); err != nil {
 		return nil, err
 	}
@@ -667,9 +630,10 @@ func (o *Orchestrator) sealReport(ctx context.Context, r contracts.Run) error {
 	if err := o.Store.DispatchError(); err != nil {
 		return err
 	}
-	if r.SealedAt == "" || r.Lifecycle == "waiting_for_devices" {
+	if r.SealedAt == "" {
 		return errors.New("REPORT_REQUIRES_TERMINAL_RUN")
 	}
+	r.Cleanup = nil
 	attempts := []contracts.Attempt{}
 	for _, id := range r.AttemptIDs {
 		var a contracts.Attempt
@@ -701,8 +665,6 @@ func (o *Orchestrator) sealReport(ctx context.Context, r contracts.Run) error {
 		switch {
 		case r.CancelRequested || contains(r.CancelledDeviceIDs, cell.DeviceID):
 			cell.Reason = "cancelled_before_start"
-		case r.Lifecycle == "host_interrupted":
-			cell.Reason = "host_interrupted_before_start"
 		default:
 			cell.Reason = "run_finished_before_attempt_registration"
 			for _, failure := range r.DeviceFailures {
@@ -734,6 +696,7 @@ func (o *Orchestrator) sealReport(ctx context.Context, r contracts.Run) error {
 		}
 		r.Verdict = Aggregate(values)
 	}
+	r.Lifecycle = runLifecycle(r)
 	devices, deviceSnapshots, err := o.reportDeviceSnapshots(ctx, r, attempts)
 	if err != nil {
 		return err
@@ -782,7 +745,7 @@ func (o *Orchestrator) sealReport(ctx context.Context, r contracts.Run) error {
 		}
 	}
 	if missingRequired {
-		r.Verdict = Aggregate([]contracts.Verdict{r.Verdict, {Headline: "undetermined", ExitCode: 2, Reasons: []string{"required_evidence_unavailable_at_seal"}, Flags: []string{"evidence_incomplete"}}})
+		r.Verdict = Aggregate([]contracts.Verdict{r.Verdict, {Headline: "fail", ExitCode: 1, Reasons: []string{"required_evidence_unavailable_at_seal"}, Flags: []string{"evidence_incomplete"}}})
 		if !contains(r.Verdict.Flags, "evidence_incomplete") {
 			r.Verdict.Flags = append(r.Verdict.Flags, "evidence_incomplete")
 		}
@@ -882,8 +845,8 @@ func (o *Orchestrator) reportSealFailed(r contracts.Run, cause error) {
 	if latest.SealedAt != "" {
 		return
 	}
-	latest.Lifecycle = "host_interrupted"
-	latest.Verdict = contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"report_seal_failed"}, Flags: []string{}}
+	latest.Lifecycle = "failed"
+	latest.Verdict = contracts.Verdict{Headline: "fail", ExitCode: 1, Reasons: []string{"report_seal_failed"}, Flags: []string{}}
 	if err = o.Store.Put(context.Background(), "run", latest.RunID, latest.WorkspaceID, latest); err != nil {
 		o.Store.QuarantineWrites(err)
 	}
@@ -892,16 +855,20 @@ func (o *Orchestrator) Brief(ctx context.Context, workspace, runID, attemptID st
 	return o.writeBrief(ctx, workspace, runID, attemptID)
 }
 
+// Recover runs after Authority.ResetOnStart, which already made every
+// unfinished run, attempt and input terminal and released their holds. This
+// pass loads only the runs that reset marked ENGINE_RESTARTED and still lack a
+// report. It never reconstructs attempts, resumes the authored queue, scans
+// completed history, or translates an unsealed log into a result.
 func (o *Orchestrator) Recover(ctx context.Context) error {
-	rows, e := o.Store.RunsForRecovery(ctx)
-	if e != nil {
-		return e
+	rows, err := o.Store.InterruptedRunsForReport(ctx)
+	if err != nil {
+		return err
 	}
 	for _, source := range rows {
 		var r contracts.Run
-		decodeErr := json.Unmarshal(source.Body, &r)
 		documentID, code := "", ""
-		if decodeErr != nil || r.RunID != source.ID || r.WorkspaceID != source.Workspace {
+		if decodeErr := json.Unmarshal(source.Body, &r); decodeErr != nil || r.RunID != source.ID || r.WorkspaceID != source.Workspace {
 			documentID, code = source.ID, "STORED_RUN_INVALID"
 		} else {
 			var validationErr error
@@ -916,178 +883,18 @@ func (o *Orchestrator) Recover(ctx context.Context) error {
 			}
 			continue
 		}
-		if err := o.recoverExecutionResources(ctx, r); err != nil {
+		if r.SealedAt == "" {
+			return errors.New("RUN_RECOVERY_REQUIRES_RESET_ON_START")
+		}
+		var existing map[string]any
+		if _, err := o.Store.Get(ctx, "report", r.RunID, &existing); errors.Is(err, store.ErrNotFound) {
+			if err = o.sealReport(ctx, r); err != nil {
+				return err
+			}
+		} else if err != nil {
 			return err
 		}
-		if r.SealedAt != "" {
-			var existing map[string]any
-			if _, err := o.Store.Get(ctx, "report", r.RunID, &existing); errors.Is(err, store.ErrNotFound) {
-				if err = o.sealReport(ctx, r); err != nil {
-					return err
-				}
-			} else if err != nil {
-				return err
-			}
-			continue
-		}
-		if contracts.RunParkedForEngineStop(r) {
-			if err := o.resumeRunQueue(ctx, r); err != nil {
-				return err
-			}
-			continue
-		}
-		r.Lifecycle = "host_interrupted"
-		r.SealedAt = store.Now()
-		verdicts := []contracts.Verdict{{Headline: "incomplete", ExitCode: 3, Reasons: []string{"host_interrupted"}, Flags: []string{}}}
-		chains := map[string][]contracts.Attempt{}
-		inputs, err := o.Authority.Inputs(ctx, r.RunID)
-		if err != nil {
-			return err
-		}
-		for _, input := range inputs {
-			if input.Settlement == "interrupted" || input.Settlement == "running" {
-				verdicts = append(verdicts, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"host_interrupted_with_unsettled_input"}, Flags: []string{}})
-				break
-			}
-		}
-		owners := append([]string{r.RunID}, r.AttemptIDs...)
-		closures, err := o.Store.ListOwned(ctx, "closure", r.WorkspaceID, owners...)
-		if err != nil {
-			return err
-		}
-		for _, id := range r.AttemptIDs {
-			var attempt contracts.Attempt
-			if _, err = o.Store.Get(ctx, "attempt", id, &attempt); err != nil {
-				return err
-			}
-			if attempt.SealedAt == "" {
-				attempt.Lifecycle = "host_interrupted"
-				attempt.FinishedAt = r.SealedAt
-				attempt.SealedAt = r.SealedAt
-				attempt.Inputs = []contracts.NativeInput{}
-				for _, input := range inputs {
-					if input.AttemptID == id {
-						attempt.Inputs = append(attempt.Inputs, input)
-					}
-				}
-				for _, raw := range closures {
-					var closure contracts.ResourceClosure
-					if err = json.Unmarshal(raw, &closure); err != nil {
-						return err
-					}
-					if closure.OwnerID == id {
-						attempt.Cleanup = append(attempt.Cleanup, closure)
-					}
-				}
-				// The previous process may have accepted terminal metadata that
-				// never reached its FULL commit. Recovery cannot reconstruct a
-				// complete authored trace from the surviving events alone.
-				attempt.EvidenceComplete = false
-				attempt.Verdict = Verdict(attempt)
-				if !contains(attempt.Verdict.Flags, "trace_incomplete") {
-					attempt.Verdict.Flags = append(attempt.Verdict.Flags, "trace_incomplete")
-				}
-				if err = o.Store.Put(ctx, "attempt", id, r.WorkspaceID, attempt); err != nil {
-					return err
-				}
-			}
-			key := attempt.CellID
-			chains[key] = append(chains[key], attempt)
-		}
-		for _, chain := range chains {
-			sort.Slice(chain, func(i, j int) bool { return chain[i].Index < chain[j].Index })
-			verdicts = append(verdicts, FoldRetry(chain, r.AllowFlaky))
-		}
-		for _, d := range r.DeviceIDs {
-			dev, err := o.Authority.Device(ctx, d)
-			if err != nil {
-				return err
-			}
-			if dev.HoldID == "" {
-				continue
-			}
-			var hold contracts.Hold
-			_, err = o.Store.Get(ctx, "hold", dev.HoldID, &hold)
-			if err != nil {
-				return err
-			}
-			if hold.OwnerID != r.RunID || hold.WorkspaceID != r.WorkspaceID {
-				continue
-			}
-			// Recovery must use the same ordered device finalization as a normal or
-			// cancelled run: network session, executor source, preparation resources,
-			// and only then the owner release. Calling the low-level release here would
-			// either skip those producers or leave the fenced lane permanently busy.
-			failure := o.closeRunDevice(ctx, r, d, hold)
-			if failure == nil {
-				var released contracts.Hold
-				_, releaseErr := o.Store.Get(ctx, "hold", hold.HoldID, &released)
-				if releaseErr != nil || released.State != "released" {
-					failure = &contracts.ResourceClosure{ResourceID: hold.HoldID, Kind: "device_hold", OwnerID: r.RunID, OwnerScope: "run", DeviceID: d, Critical: true, RequiredForVerdict: true, Status: "unresolved", Reason: "host interrupted before proven resource release"}
-					if releaseErr != nil {
-						failure.Reason = releaseErr.Error()
-					}
-				}
-			}
-			if failure != nil {
-				r.Cleanup = append(r.Cleanup, *failure)
-				if err = o.Store.Put(ctx, "closure", failure.ResourceID, r.WorkspaceID, *failure); err != nil {
-					return err
-				}
-				verdicts = append(verdicts, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"host_interrupted_with_critical_resource"}, Flags: []string{}})
-			}
-		}
-		r.Verdict = Aggregate(verdicts)
-		pending := false
-		for i := range r.Assignments {
-			assignment := &r.Assignments[i]
-			if len(assignment.AttemptIDs) > 0 {
-				assignment.State = "finished"
-			} else if assignment.State == "pending" && !r.CancelRequested {
-				pending = true
-			}
-		}
-		if pending && r.Kind != "exploration" {
-			// A process exit cannot authorize new device work. Retain every original
-			// attempt, and await an explicit assignment for the never-started cells.
-			r.AssignmentRevision++
-			for i := range r.Assignments {
-				if r.Assignments[i].State == "pending" {
-					r.Assignments[i].DeviceID = ""
-					r.Assignments[i].AssignmentRevision = r.AssignmentRevision
-					r.Assignments[i].Reason = "host_interrupted_before_start"
-				}
-			}
-			r.SealedAt = ""
-			r.Lifecycle = "waiting_for_devices"
-			if e = o.Store.Put(ctx, "run", r.RunID, r.WorkspaceID, r); e != nil {
-				return e
-			}
-			if err := o.resumeRunQueue(ctx, r); err != nil {
-				return err
-			}
-			continue
-		}
-		if e = o.sealReport(ctx, r); e != nil {
-			return e
-		}
 	}
-	return nil
-}
-
-func (o *Orchestrator) resumeRunQueue(ctx context.Context, run contracts.Run) error {
-	var definition workersup.Definition
-	if _, err := o.Store.GetInWorkspace(ctx, "definition", run.DefinitionHash, run.WorkspaceID, &definition); err != nil {
-		return err
-	}
-	_, runCtx, finish, err := o.admitRun(ctx, run.WorkspaceID, run.RunID)
-	if err != nil {
-		return err
-	}
-	go func() {
-		defer finish()
-		o.execute(runCtx, run, definition)
-	}()
 	return nil
 }
 
@@ -1130,7 +937,7 @@ func (o *Orchestrator) CancelDevice(ctx context.Context, workspace, id, device s
 // Stop admission before notifying the current execution context. Recovery uses
 // the same stop boundary, but retains the untouched cells on the original device.
 func (o *Orchestrator) stopDeviceExecution(ctx context.Context, workspace, id, device, kind string) (contracts.Run, error) {
-	r, err := o.transitionRun(ctx, workspace, id, lifecycle.RunEvent{Kind: kind, DeviceID: device})
+	r, err := o.transitionRun(ctx, workspace, id, runTransition{Kind: kind, DeviceID: device})
 	if err != nil || r.SealedAt != "" {
 		return r, err
 	}
@@ -1143,22 +950,4 @@ func (o *Orchestrator) stopDeviceExecution(ctx context.Context, workspace, id, d
 		execution.cancel()
 	}
 	return r, nil
-}
-
-func runCleanupUnresolved(resources []contracts.ResourceClosure) bool {
-	return runCleanupUnresolvedForDevice(resources, "")
-}
-
-func runCleanupUnresolvedForDevice(resources []contracts.ResourceClosure, device string) bool {
-	for _, resource := range resources {
-		// A shared or unscoped receipt still applies to every device. Only a
-		// receipt explicitly attributed to another device can be excluded.
-		if device != "" && resource.DeviceID != "" && resource.DeviceID != device {
-			continue
-		}
-		if (resource.Critical || resource.RequiredForVerdict) && resource.Status != "closed" && (resource.Status != "superseded" || resource.ProofRef == "") {
-			return true
-		}
-	}
-	return false
 }

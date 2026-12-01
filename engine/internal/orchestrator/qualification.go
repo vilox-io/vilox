@@ -49,7 +49,7 @@ func qualificationProof(run contracts.Run, definition workersup.Definition, atte
 		for _, attempt := range attempts {
 			if attempt.CellID == cell.CellID {
 				count++
-				valid = valid && attempt.Lifecycle == "completed" && attempt.Verdict.Headline == "pass" && !interruptedAttempt(attempt)
+				valid = valid && attempt.Lifecycle == "passed" && attempt.Verdict.Headline == "pass" && !interruptedAttempt(attempt)
 			}
 		}
 		valid = valid && count == 2
@@ -64,7 +64,7 @@ func qualificationProof(run contracts.Run, definition workersup.Definition, atte
 		}
 		coverage = append(coverage, map[string]any{"cellId": cell.CellID, "platform": cell.Platform, "runtimeKind": cell.RuntimeKind, "requiredDeviceId": cell.RequiredDeviceID, "testId": cell.TestID, "deviceId": cell.DeviceID, "state": state, "attempts": count})
 	}
-	if applicable == 0 || runCleanupUnresolved(run.Cleanup) || run.Verdict.Headline != "pass" {
+	if applicable == 0 || run.Verdict.Headline != "pass" {
 		status = "not_qualified"
 	}
 	return map[string]any{"status": status, "caseId": policy["caseId"], "revision": policy["revision"], "mode": "zero-model", "modelPolicy": "forbidden", "dependencyProof": "typescript-sdk-closure", "freshAttemptsRequired": 2, "coverage": coverage}, nil

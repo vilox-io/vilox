@@ -5,10 +5,8 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"errors"
-	"maps"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // A preparation keeps the transport selected while planning. Reconstructing its
@@ -77,9 +75,6 @@ func (p *Provider) Reattach(ctx context.Context, d contracts.Device, r contracts
 		return d, errors.New("ANDROID_NATIVE_LAUNCH_BOOT_REQUIRED")
 	}
 	d.DebugTarget = transport.target
-	// Shared attachment records local readiness; closure must retain its own
-	// fenced readiness until the authority commits the actual resource proof.
-	d.Readiness = maps.Clone(d.Readiness)
 	return p.nativeProviderOnTransport(transport).Reattach(ctx, d, r)
 }
 
@@ -90,29 +85,4 @@ func transportBoot(ctx context.Context, transport *lifecycleTransport) (string, 
 		return "", errors.New("ANDROID_BOOT_IDENTITY_UNCONFIRMED")
 	}
 	return boot, nil
-}
-
-func (p *Provider) closeWirelessConnection(ctx context.Context, r contracts.PreparationRecord) (string, error) {
-	if r.Kind != "wireless" {
-		return "", errors.New("PREPARATION_CLOSURE_KIND_UNSUPPORTED")
-	}
-	transport, err := p.preparationTransport(r)
-	if err != nil {
-		return "", err
-	}
-	raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"devices", "-l"}, Timeout: 5 * time.Second})
-	if err != nil {
-		return "", err
-	}
-	present, err := preparationTransportPresent(raw, transport.id)
-	if err != nil {
-		return "", err
-	}
-	if present {
-		// ADB's host:disconnect service addresses a serial, ignoring -t. There
-		// is no atomic disconnect for this retained transport, so do not send
-		// an address-level mutation after an identity check.
-		return "", errors.New("ANDROID_WIRELESS_DISCONNECT_TRANSPORT_UNSUPPORTED")
-	}
-	return "owned-adb-transport-absent:" + transport.id, nil
 }

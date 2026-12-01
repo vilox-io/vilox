@@ -68,7 +68,7 @@ func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, b
 			return "", err
 		}
 		if _, err := run(ctx, providers.Command{Tool: p.Tool, Args: []string{"simctl", "install", identity, bundle}}); err != nil {
-			return "", errors.New("IOS_SIMULATOR_INSTALL_UNCONFIRMED")
+			return "", platformInstallError("IOS_SIMULATOR_INSTALL_UNCONFIRMED", err)
 		}
 		raw, err := p.simulator(ctx, d, "get_app_container", app, "app")
 		if err != nil {
@@ -78,11 +78,17 @@ func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, b
 		if !filepath.IsAbs(installed) || !strings.Contains(installed, "/Devices/"+identity+"/data/Containers/Bundle/Application/") || strings.ContainsAny(installed, "\r\n\x00") {
 			return "", errors.New("IOS_SIMULATOR_INSTALLED_CONTAINER_UNCONFIRMED")
 		}
-		if err := p.validateBundle(ctx, d, installed, app); err != nil {
+		if err := p.validateInstallBundle(ctx, d, installed, app); err != nil {
 			return "", err
 		}
-		expected, _ := p.bundleInfo(ctx, bundle)
-		actual, _ := p.bundleInfo(ctx, installed)
+		expected, err := p.bundleInfo(ctx, bundle)
+		if err != nil {
+			return "", err
+		}
+		actual, err := p.bundleInfo(ctx, installed)
+		if err != nil {
+			return "", err
+		}
 		expectedHash, err := providers.ArtifactHash(filepath.Join(bundle, expected.Executable))
 		if err != nil {
 			return "", err
@@ -115,7 +121,7 @@ func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, b
 				return "", terminal
 			}
 		}
-		return "", err
+		return "", platformInstallError("", err)
 	}
 	var receipt struct {
 		Info struct {
@@ -254,7 +260,7 @@ func (p *Provider) ExecuteTool(ctx context.Context, d contracts.Device, c contra
 		return reject()
 	}
 	defer cleanup()
-	if err := p.validateBundle(ctx, d, bundle, app); err != nil {
+	if err := p.validateInstallBundle(ctx, d, bundle, app); err != nil {
 		return reject()
 	}
 	var proof string
@@ -280,7 +286,7 @@ func (p *Provider) Reset(ctx context.Context, d contracts.Device, r providers.Re
 		return "", err
 	}
 	defer cleanup()
-	if err := p.validateBundle(ctx, d, bundle, r.App); err != nil {
+	if err := p.validateInstallBundle(ctx, d, bundle, r.App); err != nil {
 		return "", err
 	}
 	return p.resetBundle(ctx, d, r.App, bundle)

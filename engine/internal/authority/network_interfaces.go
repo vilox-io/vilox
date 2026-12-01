@@ -68,7 +68,7 @@ func (a *Authority) NetworkInterfaces(ctx context.Context, expected contracts.De
 	if err != nil {
 		return current, nil, err
 	}
-	if string(plannedBytes) != string(currentBytes) || current.PlatformIdentityRef != expected.PlatformIdentityRef || current.Epoch != expected.Epoch || !reflect.DeepEqual(current.IosAgentControl, binding) {
+	if string(plannedBytes) != string(currentBytes) || current.PlatformIdentityRef != expected.PlatformIdentityRef || !reflect.DeepEqual(current.IosAgentControl, binding) {
 		return current, nil, errors.New("NETWORK_ROUTE_DEVICE_CHANGED")
 	}
 	if hello.NetworkInterfaces.Status != "available" {

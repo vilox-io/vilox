@@ -49,20 +49,11 @@ func (n *Netplane) resumeRetiredHostRouteRun(ctx context.Context, expected Sessi
 		if e != nil {
 			return expected, e
 		}
-		if r.SessionID != lease.SessionID || r.RunID != lease.RunID || r.DeviceID != lease.DeviceID || r.LeaseID != lease.LeaseID || r.RouteID != lease.Selection.Route.RouteID || r.RouteOwnerHash != lease.Selection.OwnerHash || r.Selection.OwnerHash != lease.Selection.OwnerHash || r.Selection.Route.RouteID != lease.Selection.Route.RouteID || r.AppID == "" || r.ClientGeneration == "" || r.DefinitionHash != expected.Owner.DefinitionHash || r.State != "closed" || r.ProofRef != "host-route-attempt-producers-retired:"+r.SourceID+":"+lease.Selection.OwnerHash || r.RetirementStatus != "reclaimable" || r.RetirementInputID == "" || r.RetirementProofRef != "managed-source-client-retired:"+r.RetirementInputID {
+		if r.SessionID != lease.SessionID || r.RunID != lease.RunID || r.DeviceID != lease.DeviceID || r.LeaseID != lease.LeaseID || r.RouteID != lease.Selection.Route.RouteID || r.RouteOwnerHash != lease.Selection.OwnerHash || r.Selection.OwnerHash != lease.Selection.OwnerHash || r.Selection.Route.RouteID != lease.Selection.Route.RouteID || r.AppID == "" || r.ClientGeneration == "" || r.DefinitionHash != expected.Owner.DefinitionHash || r.State != "closed" || r.ProofRef != "host-route-attempt-producers-retired:"+r.SourceID+":"+lease.Selection.OwnerHash {
 			return expected, errors.New("HOST_ROUTE_CLIENT_RETIREMENT_UNCONFIRMED")
 		}
 		if r.BindingID != "" {
 			requiredBindings[r.BindingID] = r.AttemptID
-		}
-		var input contracts.NativeInput
-		ir, e := n.DB.GetInWorkspace(ctx, "input", r.RetirementInputID, w, &input)
-		if e != nil {
-			return expected, e
-		}
-		payload, _ := input.Payload.(map[string]any)
-		if input.InputID != r.RetirementInputID || input.OwnerID != r.RunID || input.DeviceID != r.DeviceID || input.HoldID != r.ClientGeneration || input.Operation != "terminate" || payload["app"] != r.AppID || !contracts.CompletedInput(input) {
-			return expected, errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
 		}
 		for _, proof := range []struct{ id, kind, ref string }{{r.SourceID, "host_route_attempt", r.ProofRef}, {r.AttemptID + ":worker", "worker_context", ""}, {r.AttemptID + ":operations", "attempt_operations", ""}} {
 			guards, e := n.closedHostRouteResource(ctx, w, contracts.ResourceClosure{ResourceID: proof.id, Kind: proof.kind, OwnerScope: "attempt", OwnerID: r.AttemptID, DeviceID: r.DeviceID}, proof.ref)
@@ -71,7 +62,7 @@ func (n *Netplane) resumeRetiredHostRouteRun(ctx context.Context, expected Sessi
 			}
 			docs = append(docs, guards...)
 		}
-		docs = append(docs, store.Doc{Kind: "host_route_attempt", ID: r.SourceID, Workspace: w, Expected: &sr, ReadOnly: true}, store.Doc{Kind: "input", ID: input.InputID, Workspace: w, Expected: &ir, ReadOnly: true})
+		docs = append(docs, store.Doc{Kind: "host_route_attempt", ID: r.SourceID, Workspace: w, Expected: &sr, ReadOnly: true})
 	}
 	// The retired relay cannot serve a provisional manual binding from an
 	// interrupted restore. Join the actual local producer before checking

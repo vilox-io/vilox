@@ -29,16 +29,16 @@ func (o *Orchestrator) executionDevice(ctx context.Context, device string) (cont
 // independent lanes; it never rolls back another device because this one is
 // busy or its selected network session cannot be borrowed.
 func (o *Orchestrator) executeRunDevice(ctx context.Context, run contracts.Run, definition workersup.Definition,
-	plan RunPlan, device string, minimumRevision int64) (verdicts []contracts.Verdict, cleanupFailure *contracts.ResourceClosure) {
+	plan RunPlan, device string, minimumRevision int64) (verdicts []contracts.Verdict, cleanupFailure error) {
 	fail := func(stage string, cause error) {
 		recordErr := o.recordRunDeviceFailure(ctx, run, device, stage, cause)
 		if recordErr != nil {
 			slog.ErrorContext(ctx, "Run device failure could not be recorded", "runId", run.RunID,
 				"deviceId", device, "stage", stage, "cause", cause, "recordError", recordErr)
-			verdicts = append(verdicts, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"run_device_failure_not_durable"}, Flags: []string{}})
+			verdicts = append(verdicts, contracts.Verdict{Headline: "fail", ExitCode: 1, Reasons: []string{"run_device_failure_not_durable"}, Flags: []string{}})
 		}
 		// Candidate preparation history remains in Run.DeviceFailures. The frozen
-		// cells, original attempts and mandatory closure facts decide coverage.
+		// cells and original attempts decide coverage.
 	}
 	if _, _, pending, err := o.nextRunCell(ctx, run, plan, device, minimumRevision); err != nil {
 		fail("assignment", err)
@@ -51,7 +51,7 @@ func (o *Orchestrator) executeRunDevice(ctx context.Context, run contracts.Run, 
 		if hold.HoldID == "" {
 			return
 		}
-		_ = o.retireDeviceExecution(context.Background(), run.WorkspaceID, hold)
+		_ = o.closeDeviceWebResources(context.Background(), run.WorkspaceID, hold)
 		cleanupFailure = o.closeRunDevice(context.Background(), run, device, hold)
 	}()
 	deviceCtx, releaseContext, err := o.deviceExecutionContext(ctx, run, device)

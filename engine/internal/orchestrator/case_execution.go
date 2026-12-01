@@ -19,7 +19,16 @@ func interruptedAttempt(attempt contracts.Attempt) bool {
 			return true
 		}
 	}
-	return attempt.Lifecycle == "interrupted"
+	return false
+}
+
+func assertionFailure(attempt contracts.Attempt) bool {
+	for _, check := range attempt.Checks {
+		if check.Required && check.Status == "fail" && !check.AfterUnknownInput {
+			return true
+		}
+	}
+	return false
 }
 
 // runCase reports whether the device queue may advance, independently of the
@@ -27,7 +36,7 @@ func interruptedAttempt(attempt contracts.Attempt) bool {
 // fresh fixtures, hooks, node handles and Mock state. Recovery never resumes an
 // instruction offset.
 func (o *Orchestrator) runCase(ctx context.Context, run contracts.Run, definition workersup.Definition, test workersup.ManifestTest, device contracts.Device, hold contracts.Hold, network attemptNetwork, assignment contracts.RunCellAssignment) bool {
-	assertionRetries, recoveries := 0, 0
+	assertionRetries := 0
 	qualificationPasses := 0
 	previous, reason := "", ""
 	for index := 0; ctx.Err() == nil; index++ {
@@ -52,20 +61,13 @@ func (o *Orchestrator) runCase(ctx context.Context, run contracts.Run, definitio
 		if contains(attempt.Verdict.Flags, "producer_facts_unavailable") {
 			return false
 		}
-		// RequiredForVerdict preserves business/fixture cleanup failures in the
-		// result. Only an unclosed critical producer prevents another case.
-		for _, resource := range attempt.Cleanup {
-			if resource.Critical && resource.Status != "closed" && (resource.Status != "superseded" || resource.ProofRef == "") {
-				return false
-			}
-		}
 		if run.Kind == "qualification" {
 			if interruptedAttempt(attempt) {
 				return false
 			}
 			// A settled failure ends this case's qualification without retrying it;
 			// its sealed result does not prevent independent cases from running.
-			if attempt.Lifecycle != "completed" || attempt.Verdict.Headline != "pass" {
+			if attempt.Lifecycle != "passed" || attempt.Verdict.Headline != "pass" {
 				return true
 			}
 			qualificationPasses++
@@ -75,15 +77,7 @@ func (o *Orchestrator) runCase(ctx context.Context, run contracts.Run, definitio
 			return true
 		}
 		if interruptedAttempt(attempt) {
-			policy := test.Options.Recovery
-			retry := recoveries < policy.Max && policy.Baseline != "" && (policy.Baseline != "reset" || test.Options.Reset[device.Platform] != "")
-			// Recovery authorizes another attempt of this case. Advancing to an
-			// independent case instead uses the frozen lifecycle settlement budget;
-			// neither path resumes or replays the interrupted command.
 			budget, err := frozenAttemptNetworkLifecycleBudget(definition)
-			if retry {
-				budget, err = authorBudget(policy.TimeoutMs, "INVALID_CASE_RECOVERY_POLICY")
-			}
 			if err != nil {
 				return false
 			}
@@ -97,14 +91,9 @@ func (o *Orchestrator) runCase(ctx context.Context, run contracts.Run, definitio
 			if err != nil {
 				return false
 			}
-			if !retry {
-				return true
-			}
-			recoveries++
-			previous, reason = attempt.AttemptID, "connection"
-			continue
+			return true
 		}
-		if attempt.Verdict.Headline == "fail" && assertionRetries < test.Options.Retry && retryEligible(attempt) {
+		if assertionFailure(attempt) && assertionRetries < test.Options.Retry && retryEligible(attempt) {
 			// Retrying assertions also requires a declared clean starting point.
 			if test.Options.Reset[device.Platform] == "" && test.Options.Recovery.Baseline != "beforeEach" {
 				return true
@@ -115,7 +104,7 @@ func (o *Orchestrator) runCase(ctx context.Context, run contracts.Run, definitio
 		}
 		// The sealed verdict describes this case, not whether the device queue
 		// may advance. Author errors and timeouts retain their failed result;
-		// interrupted inputs and unresolved producers are handled above.
+		// Interrupted inputs are handled above.
 		return true
 	}
 	return false

@@ -91,17 +91,6 @@ export function useStudioController(readOnlyReport = false) {
 
   const [exploreDevices, setExploreDevices] = binding("exploreDevices");
   const [selectedRun, setSelectedRun] = binding("selectedRun");
-  const [attention, setAttention] = binding("attention");
-
-  useEffect(() => {
-    if (!attention) return;
-    const current = devices.find(
-      (device) => device.deviceId === attention.device.deviceId,
-    );
-    if (current !== attention.device) {
-      setAttention(current ? { ...attention, device: current } : null);
-    }
-  }, [devices, attention]);
   const [search, setSearch] = binding("search");
   const [connectionRevision, setConnectionRevision] =
     binding("connectionRevision");
@@ -114,7 +103,7 @@ export function useStudioController(readOnlyReport = false) {
       .catch((reason) => {
         if (!disposed)
           setError(
-            reason instanceof Error ? reason.message : "执行引擎启动结果未确认",
+            reason instanceof Error ? reason.message : "执行引擎启动失败",
           );
       })
       .finally(() => {
@@ -195,7 +184,6 @@ export function useStudioController(readOnlyReport = false) {
         setCandidates([]);
         setReport(null);
         setSelectedRun(null);
-        setAttention(null);
         setDialog(null);
         setExploreDevices([]);
         setDraftOpenRequest(undefined);
@@ -693,7 +681,7 @@ export function useStudioController(readOnlyReport = false) {
     } catch (error) {
       if (mounted.current) {
         setConnection("failed");
-        setError(error instanceof Error ? error.message : "执行引擎启动结果未确认");
+        setError(error instanceof Error ? error.message : "执行引擎启动失败");
       }
     }
   }
@@ -739,7 +727,6 @@ export function useStudioController(readOnlyReport = false) {
       }
       if (e.key === "Escape") {
         setDialog(null);
-        setAttention(null);
         setSearch(false);
       }
       if (
@@ -781,7 +768,6 @@ export function useStudioController(readOnlyReport = false) {
     setReport,
     setExploreDevices,
     setSelectedRun,
-    setAttention,
     setSearch,
     reconnect,
     startLocalEngine,

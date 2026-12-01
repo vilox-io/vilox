@@ -23,10 +23,23 @@ func (n *Netplane) verifyCaptureTrust(ctx context.Context, s Session) (Session, 
 	var err error
 	var guards []store.Doc
 	if c.Facts.Platform == "harmony" {
+		var device contracts.Device
+		if _, err = n.DB.Get(ctx, "device", s.DeviceID, &device); err != nil {
+			return s, err
+		}
 		var material contracts.NetworkCaptureMaterials
 		material, err = n.captureMaterials(ctx, s)
 		if err == nil {
 			observed, readErr := n.harmonyCertificateFacts(ctx, s, material)
+			if errors.Is(readErr, store.ErrNotFound) && harmonyCaptureRequiresCA(s, device) {
+				// A Session prepared before its CA dispatch existed, or whose
+				// dispatch reply was lost, still owns this material. Sending it
+				// again is idempotent, and the Agent's journal is the only
+				// authority for the resulting trust.
+				if readErr = n.prepareHarmonyCertificate(ctx, s); readErr == nil {
+					observed, readErr = n.harmonyCertificateFacts(ctx, s, material)
+				}
+			}
 			err = readErr
 			if readErr == nil {
 				trust := observed.Record.Trust

@@ -12,36 +12,9 @@ export class StudioError extends Error {
     public code: string,
     message: string,
     public data?: unknown,
-    public request?: StudioRequestReference,
   ) {
     super(message);
   }
-}
-// Engine RPC can dispatch a mutation before its encoded/durable response fails.
-// These codes come from api/rpc.go, store.BeginRequest, and this transport.
-export function requestResultUnconfirmed(error: unknown): boolean {
-  return !(error instanceof StudioError) || [
-    "STUDIO_UNREACHABLE", "MUTATION_RESULT_ENCODING_FAILED",
-    "MUTATION_RESULT_NOT_DURABLE", "REQUEST_PENDING_RECONCILIATION",
-  ].includes(error.code);
-}
-export async function readOriginalRequest(reference: StudioRequestReference): Promise<APIResponse> {
-  const record = await call("request.status", reference.workspaceId, {
-    method: reference.method, requestId: reference.requestId,
-  });
-  if (record.status !== "complete" || !record.result)
-    throw new StudioError("REQUEST_PENDING_RECONCILIATION", "原请求尚无完整回执；保留原定位符，没有重新派发。", undefined, reference);
-  if (record.result.error?.code && requestResultUnconfirmed(new StudioError(record.result.error.code, record.result.error.message)))
-    throw new StudioError(record.result.error.code, record.result.error.message, record.result.error.data, reference);
-  return record.result;
-}
-export interface StudioRequestReference {
-  method: string;
-  workspaceId: string;
-  requestId: string;
-}
-export function requestReference(method: string, workspaceId: string): StudioRequestReference {
-  return { method, workspaceId, requestId: Date.now() + ":" + crypto.randomUUID() };
 }
 function native() {
   return "__TAURI_INTERNALS__" in window;
@@ -55,7 +28,7 @@ export async function openDeviceHub(): Promise<void> {
     const messages: Record<string, string> = {
       DEVICE_HUB_XCODE_UNAVAILABLE: "当前选定的 Xcode 无法提供 devicectl，请先选择完整的 Xcode 安装。",
       DEVICE_HUB_UNAVAILABLE: "当前选定的 Xcode 未提供 Device Hub，请在该版本 Xcode 中打开设备管理窗口完成 Apple 设置。",
-      DEVICE_HUB_OPEN_FAILED: "系统未确认打开 Device Hub，请从 Xcode 的 Open Developer Tool 菜单手动打开。",
+      DEVICE_HUB_OPEN_FAILED: "系统未能打开 Device Hub，请从 Xcode 的 Open Developer Tool 菜单手动打开。",
     };
     const code = typeof reason === "string" && Object.hasOwn(messages, reason) ? reason : "DEVICE_HUB_OPEN_FAILED";
     throw new StudioError(code, messages[code]);
@@ -71,14 +44,13 @@ export type MethodCall<M extends MethodName = MethodName> = {
 export async function call<M extends MethodName>(
   ...args: [method: M, ...args: unknown[]] & MethodCall<M>
 ): Promise<MethodResult<M>> {
-  const [method, workspaceId = "", params = {}, requestId = requestReference(method, workspaceId).requestId] = args;
+  const [method, workspaceId = "", params = {}, requestId = Date.now() + ":" + crypto.randomUUID()] = args;
   const request = {
     method,
     workspaceId,
     requestId,
     params,
   };
-  const reference = { method, workspaceId, requestId };
   let response: APIResponse;
   try {
     if (native()) {
@@ -98,12 +70,10 @@ export async function call<M extends MethodName>(
         (!response.error?.code && !Object.hasOwn(response, "result") && typeof response.asOf !== "string"))
       throw new Error("Engine response invalid");
   } catch {
-    // A missing response does not prove a mutation was never dispatched.
-    // Consumers can reconcile this exact request with request.status.
-    throw new StudioError("STUDIO_UNREACHABLE", "Vilox 响应未确认，请读回原请求状态。", undefined, reference);
+    throw new StudioError("STUDIO_UNREACHABLE", "无法连接 Vilox Engine：没有收到响应。");
   }
   if (response.error?.code)
-    throw new StudioError(response.error.code, response.error.message, response.error.data, reference);
+    throw new StudioError(response.error.code, response.error.message, response.error.data);
   if (method === "studio.snapshot" && response.asOf)
     snapshotCursors.set(workspaceId, response.asOf);
   return response.result as MethodResult<M>;
@@ -153,8 +123,8 @@ export async function startEngine(explicit: boolean): Promise<void> {
       STUDIO_ENGINE_START_TIMEOUT: "本机 Vilox Engine 未在启动时限内确认就绪，请重新连接检查服务状态。",
       STUDIO_ENGINE_EXITED: "本机 Vilox Engine 在就绪前已退出。",
       STUDIO_UNSUPPORTED_STATE_FORMAT: "当前本机数据库格式不受此版本支持，执行引擎已退出；原数据库未更改。请保留原数据库并确认后续处理方式。",
-      STUDIO_ENGINE_READY_INVALID: "本机 Vilox Engine 的启动回执与当前应用未能核对，尚未确认就绪。",
-      STUDIO_ENGINE_MONITOR_FAILED: "无法确认本机 Vilox Engine 的进程状态，请检查服务运行状态后重新连接。",
+      STUDIO_ENGINE_READY_INVALID: "本机 Vilox Engine 的启动回执与当前应用不一致，启动失败。",
+      STUDIO_ENGINE_MONITOR_FAILED: "无法获取本机 Vilox Engine 的进程状态，请检查服务运行状态后重新连接。",
     };
     // This private native command returns only fixed codes and numeric process
     // facts. Never copy arbitrary child output, OS errors or rejection text.
@@ -184,6 +154,6 @@ export async function startEngine(explicit: boolean): Promise<void> {
       }
     }
     throw new StudioError("STUDIO_ENGINE_START_FAILED",
-      "本机 Vilox Engine 的启动结果未确认，请检查服务运行状态后重新连接。");
+      "本机 Vilox Engine 启动失败，请检查服务运行状态后重新连接。");
   }
 }

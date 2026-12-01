@@ -2,13 +2,12 @@ import Foundation
 import CryptoKit
 import Darwin
 
-// The generated native DTOs are the wire contract. The shared journal stores
-// these exact values for the App, extension and independent XCTest process.
+// The generated native DTOs are the wire contract. The shared current-capture
+// record stores these exact values for the Agent and PacketTunnel processes.
 enum PacketCapture {
   static let group = "group.dev.vilox.agent"
   static let agentBundle = "dev.vilox.agent"
   static let providerBundle = "dev.vilox.agent.packet-tunnel"
-  static let notification = "dev.vilox.agent.capture-command" as CFString
   static func bytes<T: Encodable>(_ value: T) throws -> Data {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -91,148 +90,4 @@ enum PacketCapture {
 struct PacketInstallationIdentity: Codable {
   let configurationId: String
   let ownerEpoch: String
-}
-
-struct PacketCaptureOperation: Codable {
-  let requestId: String
-  let kind: String
-  let fingerprint: String
-  var foregroundSettled: Bool = false
-  var stage: String // admitted -> applying -> completed/failed; applying is never replayed.
-  var error: String?
-  var authorization: IOSConnectionAuthorization?
-}
-
-struct PacketCaptureEvent: Codable {
-  let sequence: Int
-  let at: String
-  let kind: String
-  let detail: String?
-}
-
-struct PacketCaptureRecord: Codable {
-  let controlBootstrapSHA256: String
-  let owner: NativeNetworkCaptureOwner
-  let plan: IOSPacketTunnelPlan
-  let planHash: String
-  var token: String?
-  var state: String
-  var permission: String
-  var operations: [String: PacketCaptureOperation]
-  var events: [PacketCaptureEvent]
-  var providerRunId: String?
-  var packetPumpState: String
-  var carrierState: String
-  var systemVPNStatus: String
-  var osStatusObservedAt: String?
-  var journalObservedAt: String
-  var stopReason: String?
-  var configurationRestored: Bool
-  var configurationRestoredHash: String?
-  var configurationLeaseSnapshot: JSONValue?
-  var configurationAppliedHash: String?
-  var error: String?
-  var generationFenced: Bool = false
-  var sourceFence: NativeIOSPacketSourceFenceRequest?
-  var sourceFrontierJson: String?
-  var sourceTermination: IOSPacketSourceRetirementProof?
-  var closureStopRequestId: String?
-  var configurationPresence: String = "unknown"
-  var configurationObservedAt: String?
-  var consentRequestId: String?
-  var consentState: String = "not_requested"
-
-  mutating func event(_ kind: String, detail: String? = nil) {
-    let at = PacketCapture.now()
-    events.append(PacketCaptureEvent(sequence: events.count + 1, at: at, kind: kind, detail: detail))
-    journalObservedAt = at
-  }
-
-  func result(requestId: String? = nil, journalOnly: Bool = false) throws -> [String: Any] {
-    var facts: [String: Any] = ["sourceIdentity": try jsonObject(PacketCapture.bytes(plan.sourceIdentity)),
-      "systemVPNStatus": (journalOnly && state != "closed") ? "unknown" : systemVPNStatus, "journalObservedAt": journalObservedAt,
-      "packetPumpState": packetPumpState, "carrierState": carrierState, "configurationRestored": configurationRestored, "configurationPresence": configurationPresence]
-    if let configurationLeaseSnapshot { facts["configurationLease"] = try jsonObject(PacketCapture.bytes(configurationLeaseSnapshot)) }
-    else { facts["configurationLease"] = ["leaseId": plan.configurationLeaseId, "networkSessionId": owner.networkSessionId,
-      "configurationId": plan.sourceIdentity.configurationId, "baselineHash": plan.configurationBaselineHash, "state": "not-acquired"] }
-    if let configurationObservedAt { facts["configurationObservedAt"] = configurationObservedAt }
-    if let providerRunId { facts["providerRunId"] = providerRunId }
-    if let osStatusObservedAt { facts["osStatusObservedAt"] = osStatusObservedAt }
-    if let stopReason { facts["stopReason"] = stopReason }
-    if let configurationRestoredHash { facts["configurationRestoredHash"] = configurationRestoredHash }
-    var value: [String: Any] = ["protocolVersion": "2.0.0", "deviceId": owner.deviceId,
-      "preparationId": owner.preparationId, "networkSessionId": owner.networkSessionId,
-      "routeId": owner.routeId, "captureId": owner.captureId, "generation": owner.generation,
-      "state": state, "planHash": planHash, "actualApps": [], "tunClosed": packetPumpState == "retired",
-      "producersRetired": packetPumpState == "retired", "eventHighWatermark": String(events.count),
-      "platform": "ios", "appScopeApplied": false, "permission": permission,
-      "iosPacketTunnel": facts]
-    var consent: [String: Any] = ["state": consentState]
-    if let consentRequestId { consent["requestId"] = consentRequestId }
-    value["systemConsent"] = consent
-    let requestedStop = requestId.flatMap { operations[$0] }.flatMap { $0.kind == "stop" && $0.stage == "completed" ? $0 : nil }
-    let closingStop = closureStopRequestId.flatMap { operations[$0] }
-    if state == "closed", let stop = requestedStop ?? closingStop {
-      value["admissionProof"] = ["generation": owner.generation, "planHash": planHash,
-        "stopRequestId": stop.requestId, "basis": providerRunId == nil ? "fenced_before_admission" : "admitted_producers_drained"]
-    }
-    if state == "closed", let sourceTermination {
-      var proof: [String: Any] = ["generation": owner.generation, "planHash": planHash,
-        "basis": "ios_packet_source_retired_and_generation_fenced", "iosSourceRetirement": try jsonObject(PacketCapture.bytes(sourceTermination))]
-      if let stopRequestId = sourceFence?.hostStopRequestId { proof["stopRequestId"] = stopRequestId }
-      value["admissionProof"] = proof
-    }
-    if let error { value["error"] = error }
-    if let requestId, let operation = operations[requestId] {
-      value["operation"] = ["requestId": requestId, "kind": operation.kind,
-        "state": ["completed", "failed"].contains(operation.stage) ? operation.stage : "running"]
-    }
-    return value
-  }
-}
-
-struct PacketCaptureHandoff: Codable {
-  let id: String
-  let kind: String
-  let captureKey: String?
-  let requestId: String?
-  let routingRequest: NativeNetworkCaptureRoutingRequest?
-  var configurationRestoreRequest: NativeIOSConfigurationRestoreRequest? = nil
-}
-
-struct PacketForegroundRecord: Codable {
-  let handoff: PacketCaptureHandoff
-  var restoreBundleId: String?
-  var stage: String
-  var activationDispatched: Bool?
-  var activationConfirmed: Bool?
-  var restoreDispatched: Bool?
-  var restoreConfirmed: Bool?
-  var controlQuiescent: Bool? = nil
-  var observedAt: String
-}
-
-struct PacketConfigurationLease: Codable {
-  let leaseId: String
-  let networkSessionId: String
-  let sourceIdentity: IOSPacketTunnelSourceIdentity
-  let baselineHash: String
-  var authorizationPolicyHash: String?
-  var persistentConfigurationInstallRequested: Bool = false
-  var persistentConfigurationObserved: Bool = false
-  var state: String
-  var configurationHash: String?
-  var proposedConfigurationHash: String?
-  var observedAt: String?
-  var activeCaptureKey: String?
-  var operations: [String: PacketCaptureOperation]
-  var restoreRequest: NativeIOSConfigurationRestoreRequest?
-  var restoreResult: JSONValue?
-  func facts() -> [String: Any] {
-    var value: [String: Any] = ["leaseId": leaseId, "networkSessionId": networkSessionId,
-      "configurationId": sourceIdentity.configurationId, "baselineHash": baselineHash, "state": state]
-    if let configurationHash { value["configurationHash"] = configurationHash }
-    if let observedAt { value["observedAt"] = observedAt }
-    return value
-  }
 }

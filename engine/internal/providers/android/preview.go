@@ -52,41 +52,12 @@ func (p *Provider) Video(ctx context.Context, d contracts.Device, artifact strin
 		stop, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		closeErr := p.Registry.Processes.StopAndWait(stop, processKey)
-		if err := transport.verify(stop); err != nil {
-			return errors.Join(closeErr, err)
-		}
-		closeForward := func() error {
-			if port == 0 {
-				// Without a valid allocation receipt, never guess which port to remove.
-				return nil
-			}
-			local := "tcp:" + strconv.Itoa(port)
-			raw, err := transport.run(stop, []string{"forward", "--list"}, 3*time.Second)
-			if err != nil {
-				return err
-			}
-			present, err := androidForwardPresent(raw, d.DebugTarget, local, socket)
-			if err != nil || !present {
-				return err
-			}
-			if _, err = transport.run(stop, []string{"forward", "--remove", local}, 3*time.Second); err != nil {
-				return err
-			}
-			raw, err = transport.run(stop, []string{"forward", "--list"}, 3*time.Second)
-			if err != nil {
-				return err
-			}
-			present, err = androidForwardPresent(raw, d.DebugTarget, local, socket)
-			if err != nil || present {
-				return errors.New("preview forward closure unconfirmed")
-			}
-			return nil
-		}
-		if err := closeForward(); err != nil {
-			closeErr = errors.Join(closeErr, fmt.Errorf("preview forward cleanup: %w", err))
+		var forwardErr error
+		if port != 0 {
+			_, forwardErr = transport.run(stop, []string{"forward", "--remove", "tcp:" + strconv.Itoa(port)}, 3*time.Second)
 		}
 		_, err := transport.shell(stop, []string{"rm", "-f", remote})
-		return errors.Join(closeErr, err)
+		return errors.Join(closeErr, forwardErr, err)
 	}
 	closeOnFailure := cleanup
 	defer func() {
@@ -106,7 +77,7 @@ func (p *Provider) Video(ctx context.Context, d contracts.Device, artifact strin
 	}
 	allocated, err := strconv.Atoi(strings.TrimSpace(string(portBytes)))
 	if err != nil || allocated < 1024 || allocated > 65535 || allocated == 8899 {
-		return nil, errors.New("invalid owned preview forward receipt")
+		return nil, errors.New("invalid preview forward port")
 	}
 	port = allocated
 	args := []string{"-t", transport.id, "shell", "CLASSPATH=" + remote, "app_process", "/", "com.genymobile.scrcpy.Server", "5.0.1", "scid=" + scid, "tunnel_forward=true", "video=true", "video_codec=h264", "audio=false", "control=false", "power_on=false", "show_touches=false", "stay_awake=false", "clipboard_autosync=false", "cleanup=false", "max_size=1280", "max_fps=30", "send_device_meta=true", "send_stream_meta=true", "send_frame_meta=true", "send_dummy_byte=true"}

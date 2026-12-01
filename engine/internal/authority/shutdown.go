@@ -59,7 +59,7 @@ func (a *Authority) CloseIdlePreparations(ctx context.Context) error {
 				continue
 			}
 		}
-		if device.ActiveInputID != "" || device.HoldID != "" && !device.Fenced {
+		if device.ActiveInputID != "" || device.HoldID != "" {
 			failures = append(failures, fmt.Errorf("%s: DEVICE_BUSY", device.DeviceID))
 			continue
 		}
@@ -103,40 +103,4 @@ func (a *Authority) CheckShutdown() error {
 		}
 	}
 	return nil
-}
-
-// A parked run can carry its original device reservation to the next Engine.
-// The reservation stays unresolved. Its fence and separate execution closure
-// must already prevent further work from this host.
-func (a *Authority) CanRetainParkedRunHold(ctx context.Context, run contracts.Run, resource contracts.ResourceClosure) (bool, error) {
-	if !contracts.RunParkedForEngineStop(run) || resource.Kind != "device_hold" || resource.OwnerScope != "run" ||
-		resource.OwnerID != run.RunID || resource.Status != "unresolved" || !containsString(run.DeviceIDs, resource.DeviceID) {
-		return false, nil
-	}
-	hold, err := a.Hold(ctx, resource.ResourceID, run.WorkspaceID)
-	if err != nil {
-		return false, err
-	}
-	if hold.HoldID != resource.ResourceID || hold.OwnerKind != "run" || hold.WorkspaceID != run.WorkspaceID || hold.OwnerID != run.RunID ||
-		hold.DeviceID != resource.DeviceID || hold.SessionID == "" || (hold.State != "active" && hold.State != "needs_attention" && hold.State != "offline_hold") {
-		return false, nil
-	}
-	d, err := a.Device(ctx, hold.DeviceID)
-	if err != nil {
-		return false, err
-	}
-	if !d.Fenced || d.HoldID != hold.HoldID || d.SessionID != hold.SessionID || d.Epoch != hold.Epoch {
-		return false, nil
-	}
-	if d.ActiveInputID != "" {
-		var input contracts.NativeInput
-		if _, err = a.Store.GetInWorkspace(ctx, "input", d.ActiveInputID, run.WorkspaceID, &input); err != nil {
-			return false, err
-		}
-		if input.InputID != d.ActiveInputID || input.HoldID != hold.HoldID || input.OwnerID != run.RunID || input.DeviceID != hold.DeviceID ||
-			input.SessionID != hold.SessionID || input.Epoch != hold.Epoch || input.FinishedAt == "" || pending(input) {
-			return false, nil
-		}
-	}
-	return a.RunDeviceExecutionClosed(ctx, hold)
 }

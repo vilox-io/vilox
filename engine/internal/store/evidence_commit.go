@@ -97,8 +97,8 @@ func (s *Store) writeDocuments(ctx context.Context, tx *sql.Tx, docs []Doc) (str
 			}
 		}
 		if d.Delete {
-			if d.Expected == nil || d.CreateOnly || d.Value != nil || d.Workspace == "" {
-				return "", errors.New("scoped deletion requires an expected revision and no replacement")
+			if d.Expected == nil || d.CreateOnly || d.Value != nil {
+				return "", errors.New("deletion requires an expected revision and no replacement")
 			}
 			result, err := tx.ExecContext(ctx, "DELETE FROM docs WHERE kind=? AND id=? AND workspace=? AND revision=?", d.Kind, d.ID, d.Workspace, *d.Expected)
 			if err != nil {

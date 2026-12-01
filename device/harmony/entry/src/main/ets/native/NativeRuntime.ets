@@ -11,8 +11,7 @@ import { NativeExecutor, Capture } from './NativeExecutor';
 import { UiTestBackend } from './UiTestBackend';
 import { NativeObservationFailure, ObservationFailureCode, CaptureStage, nativeSDKCode } from './NativeReadError';
 import { actNow } from './NativeAct';
-import { CaptureClient, CaptureConsentPresenter } from '../networkcapture/CaptureClient';
-import { captureCode, CaptureStatusLifetime, CaptureReadAbandoned } from '../networkcapture/Journal';
+import { CaptureClient, CaptureConsentPresenter, CaptureStatusLifetime, CaptureReadAbandoned, captureCode } from '../networkcapture/CaptureClient';
 import { runtimeBootIdentity } from './RuntimeBoot';
 import { NativeNetworkCapturePrepareRequest, NativeNetworkCaptureMutationRequest, NativeNetworkCaptureStopRequest,
   NativeNetworkCaptureStatusRequest, NativeNetworkCaptureRoutingRequest, NativeNetworkCaptureEventsRequest,
@@ -43,12 +42,12 @@ export class NativeRuntime {
   // make an accepted action eligible for a second injection.
   private actions: Map<string, ActRecord> = new Map();
   constructor(config: Bootstrap, driver: UiTestBackend, files: string,
-    output: (message: string) => void, presentConsent: CaptureConsentPresenter) {
+    output: (message: string) => void, presentConsent?: CaptureConsentPresenter) {
     this.config = config; this.driver = driver;
     this.certificates = new CertificateSetup(files);
     this.output = output;
     this.network = new CaptureClient({ deviceId: config.deviceId, preparationId: config.preparationId,
-      allowedApps: config.allowedApps }, files, presentConsent);
+      allowedApps: config.allowedApps }, presentConsent);
     this.session = new ExecutionSession(util.generateRandomUUID(true));
     this.executor = new NativeExecutor(this.session, config.allowedApps, driver, output);
   }

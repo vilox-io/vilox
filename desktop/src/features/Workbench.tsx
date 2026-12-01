@@ -1,181 +1,12 @@
-import { useEffect, useRef, useState } from "react";
-import { call } from "../bridge";
-import type { Device, InputReconciliation, NativeInput, Run } from "../generated/protocol";
+import { useEffect, useState } from "react";
 import { useStudio } from "../StudioContext";
-import { deviceLabel, deviceRecoveryPlan, deviceState } from "../device-state";
+import { deviceLabel, deviceState } from "../device-state";
 import { Badge, date, Empty } from "../components/ui";
 import { DeviceCard } from "./Devices";
 import { LiveRun } from "./LiveRun";
 import { useRunSubmission } from "../run-submission";
 import { CoverageTargetChoices, type RunCoverageTarget } from "./Forms";
-import { publicInputReceipt } from "./ManualInputReceipt";
 import { TaskErrorActions } from "./TaskErrorActions";
-
-export function runnableDevice(device: Device) {
-  return (
-    !device.fenced &&
-    !device.holdId &&
-    !device.activeInputId &&
-    device.control?.status === "connected" &&
-    device.readiness.program?.status === "ready"
-  );
-}
-export function closureLabel(run: Run) {
-  if (!run.cleanup?.length) return "尚无资源关闭结果";
-  if (run.cleanup.every((resource) => resource.status === "closed"))
-    return "资源已关闭";
-  return "仍有资源需要确认";
-}
-
-/** Inspect the exact original and use its own receipt protocol without replay. */
-export function InputRecovery({ device }: { device: Device }) {
-  const { workspace, online, busy, perform, setNotice } = useStudio();
-  const current = useRef(true);
-  const request = useRef(0);
-  const [originalId, setOriginalId] = useState<string>();
-  const [input, setInput] = useState<NativeInput | null>(null);
-  const [proof, setProof] = useState<InputReconciliation | null>(null);
-  const [result, setResult] = useState("");
-  // Keep the inspected identity when its old session or active lane changes.
-  const inputId = originalId ?? device.activeInputId;
-  const latest = useRef({ workspace, device, inputId });
-  latest.current = { workspace, device, inputId };
-  useEffect(() => {
-    current.current = true;
-    return () => {
-      current.current = false;
-    };
-  }, []);
-
-  function isCurrent(revision: number, id: string) {
-    return current.current && request.current === revision &&
-      latest.current.workspace === workspace &&
-      latest.current.device.deviceId === device.deviceId &&
-      latest.current.inputId === id;
-  }
-  function sameGeneration(value: Device, original: NativeInput) {
-    return value.deviceId === original.deviceId &&
-      value.sessionId === original.sessionId &&
-      value.holdId === original.holdId && value.epoch === original.epoch &&
-      (!value.activeInputId || value.activeInputId === original.inputId);
-  }
-  const nativeAct = input?.certaintyMode === "native_rpc" && input.operation === "act";
-  const pendingAct = nativeAct && input.studioState === "dispatching" &&
-    (input.settlement === "running" || input.settlement === "interrupted");
-  const canReconcile = pendingAct && sameGeneration(device, input);
-
-  async function inspect() {
-    if (!inputId || !workspace) return;
-    const revision = ++request.current;
-    setOriginalId(inputId);
-    setResult("");
-    setProof(null);
-    const value = await perform(async () => {
-      const answer = await call("input.get", workspace, { inputId });
-      if (answer.inputId !== inputId || answer.deviceId !== device.deviceId)
-        throw new Error("原输入身份与所选设备不一致，未显示该记录。");
-      return answer;
-    });
-    if (value && isCurrent(revision, inputId)) setInput(value);
-  }
-  async function reconcile() {
-    if (!input || !canReconcile || !workspace) return;
-    const original = input;
-    const revision = ++request.current;
-    setResult("");
-    setProof(null);
-    const value = await perform(async () => {
-      const answer = await call("input.reconcile", workspace, {
-        inputId: original.inputId,
-        waitMs: 0,
-      });
-      if (
-        answer.inputId !== original.inputId ||
-        answer.deviceId !== original.deviceId ||
-        answer.actionId !== original.inputId ||
-        answer.sessionId !== original.sessionId ||
-        (answer.result && (answer.result.actionId !== original.inputId ||
-          answer.result.sessionId !== original.sessionId))
-      )
-        throw new Error("原操作读回身份不一致，设备状态未作确认。");
-      return answer;
-    });
-    if (!value || !isCurrent(revision, original.inputId)) return;
-    const message =
-      value.status === "resolved"
-        ? !value.result || value.result.effect === "unknown"
-          ? "原操作效果仍未确认；未重放输入。"
-          : value.evidenceFailure === "ACT_EVIDENCE_FAILED"
-            ? "原操作效果已确认，但截图或差异证据未保存；请核对更新后的设备状态。"
-            : "已取得原操作的确定结果；请核对更新后的设备状态。"
-        : value.status === "running"
-          ? "原生执行器报告原操作仍在执行。"
-          : "原操作结果仍未确认，未重放输入。";
-    setResult(message);
-    setProof(value);
-    setNotice(message);
-  }
-  return (
-    <section className="workbench-recovery" aria-label="原操作恢复诊断">
-      <p>
-        连接：{device.control?.status === "connected" ? "已连接" : "仍需确认"} ·
-        输入：
-        {device.activeInputId
-          ? "存在待核对操作"
-          : device.fenced
-            ? "后续输入已暂停"
-            : "未报告待核对操作"}
-      </p>
-      <p className="muted">
-        读取已保存的原输入不会重放操作；设备在线或画面更新不代表原操作已结束。
-      </p>
-      {inputId && <p>原输入：<code>{inputId}</code> · {device.activeInputId === inputId
-        ? "当前待核对操作" : "历史记录"}</p>}
-      {!workspace && <p className="muted">选择原操作所属项目后才能查看记录。</p>}
-      {inputId && (
-        <button
-          type="button"
-          disabled={!online || busy || !workspace}
-          onClick={() => void inspect()}
-        >
-          {input ? "刷新原输入记录" : "查看原输入记录"}
-        </button>
-      )}
-      {device.activeInputId && device.activeInputId !== inputId && <button
-        type="button" disabled={busy}
-        onClick={() => {
-          ++request.current;
-          setOriginalId(device.activeInputId);
-          setInput(null);
-          setProof(null);
-          setResult("");
-        }}
-      >查看当前待核对操作</button>}
-      {input && <>
-        <p>操作：<code>{input.operation}</code> · 确认模式：<code>{input.certaintyMode ?? "未声明"}</code> · 原结算：<code>{input.settlement}</code></p>
-        <p>原会话：<code>{input.sessionId}</code></p>
-        {input.certaintyMode === "app_sdk" ? <p className="muted">
-          仅查看原扩展已保存的记录，不重新连接 App 或执行工具；此处不再查询其他结束回执。
-        </p> : !nativeAct ? <p className="muted">
-          请在原平台或工具操作的所属流程中核对实际回执与结束状态；此处仅查看已保存记录。
-        </p> : !pendingAct ? <p className="muted">
-          该原生 Act 当前不需要执行中或中断状态核对；以上保留原结算记录。
-        </p> : !canReconcile && <p className="muted">
-          原输入与设备当前会话或占用不一致；可查看历史，不能通过当前会话核对该操作。
-        </p>}
-        {canReconcile && <button type="button" disabled={!online || busy || !workspace}
-          onClick={() => void reconcile()}>核对原生 Act 结果</button>}
-        <details><summary>原输入诊断元数据</summary>
-          <pre>{JSON.stringify({ ...publicInputReceipt(input), attemptId: input.attemptId, epoch: input.epoch }, null, 2)}</pre>
-        </details>
-      </>}
-      {proof && <details><summary>原生 Act 核对回执</summary>
-        <pre>{JSON.stringify(proof, null, 2)}</pre>
-      </details>}
-      {result && <p role="status">{result}</p>}
-    </section>
-  );
-}
 
 function TaskEntry() {
   const studio = useStudio();
@@ -190,10 +21,9 @@ function TaskEntry() {
       <select aria-label="任务目标设备" value={selectedDeviceId} disabled={!online || busy} onChange={event => setSelectedDeviceId(event.target.value)}>
         <option value="">选择设备；独立网络可以不选</option>
         {devices.map(item => <option key={item.deviceId} value={item.deviceId}>{deviceLabel(item)} · {item.platform}</option>)}
-        {selectedDeviceId && !device && <option value={selectedDeviceId}>原设备暂不在当前清单中</option>}
       </select>
     </label>
-    {!online && <p role="status">尚未确认执行引擎连接；设备列表可能是上次读取的状态，执行不可用。<a href="#/settings?tab=engine">检查引擎设置</a>，连接恢复后从原任务读回状态。</p>}
+    {!online && <p role="status">执行引擎未连接；设备与运行状态不可用。<a href="#/settings?tab=engine">检查引擎设置</a>。</p>}
     {online && !devices.length && <p role="status">当前没有已发现的设备。<a href="#/devices">接入与准备设备</a>；固定覆盖任务仍可先创建并等待分配。</p>}
     <p className="muted">智能生成与探索需要对应模型用途，固定用例无需模型。<a href="#/settings?tab=models">模型设置</a> · <a href="#/settings?tab=permissions">权限设置</a> · <a href="#/plugins">查看扩展</a>（普通 App 测试无需业务扩展）。</p>
     {device && <p className="muted">{appId ? `项目 App：${appId}` : "项目尚未声明此平台 App；可在设备 App 管理中检查、安装或启动。"}</p>}
@@ -236,7 +66,6 @@ export function Workbench() {
     setDialog,
     setSelectedRun,
     setReport,
-    setAttention,
     perform,
     openReport,
     openDraft,
@@ -272,11 +101,6 @@ export function Workbench() {
   const taskChoices = task
     ? [task, ...activeRuns.filter((run) => run.runId !== task.runId)]
     : activeRuns;
-  const attention = devices.filter(device => deviceRecoveryPlan(
-    device,
-    preparations.find(item => item.preparationId === device.preparationId),
-    manualHolds.find(item => item.holdId === device.holdId),
-  ).blockers.length > 0);
   const preview = devices.find(device => device.deviceId === studio.selectedDeviceId) ?? chosen[0];
   async function start() {
     if (!online || busy || !canRun || !definition) return;
@@ -284,7 +108,7 @@ export function Workbench() {
       setDialog("run");
       return;
     }
-    await submission.submit({ definitionHash: definition.definitionHash, coverageTargets, deviceIds: workbenchDevices,
+    await submission.submit({ definitionHash: definition.definitionHash, coverageTargets, deviceIds: chosen.map(device => device.deviceId),
       kind: "regression", allowFlaky: false, networkSessions: {} });
   }
   if (!workspace) return <div className="workbench"><TaskEntry /></div>;
@@ -294,24 +118,6 @@ export function Workbench() {
         从问题、用例或设备开始；手工联调、自动执行和网络共用当前项目与事实。
       </p>
       <TaskEntry />
-      {attention.length > 0 && (
-        <section className="workbench-attention" aria-label="待处理设备">
-          <div>
-            <strong>先处理尚未确认的设备</strong>
-            <p>已有输入或连接仍需核对；其他可用设备可以独立运行。</p>
-          </div>
-          <div className="actions">
-            {attention.map((device) => (
-              <button
-                key={device.deviceId}
-                onClick={() => setAttention({ device, unknownInput: false })}
-              >
-                {deviceLabel(device)} · 查看处理要求
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
       <div className="workbench-columns">
         <section
           className="panel workbench-launch"
@@ -402,16 +208,11 @@ export function Workbench() {
                 </label>
               );
             })}
-            {workbenchDevices.filter(id => !devices.some(device => device.deviceId === id)).map(id => <label className="workbench-device-choice is-selected" key={id}>
-              <input type="checkbox" checked disabled={!online || busy || submission.busy}
-                onChange={() => setWorkbenchDevices(before => before.filter(value => value !== id))} />
-              <span><strong>{deviceLabel(undefined, id)}</strong><small>未出现在当前设备清单中；保留候选或明确取消。</small></span>
-            </label>)}
             {!devices.length && (
               <p className="muted">
                 {online
                   ? "还没有可选择的设备。"
-                  : "连接恢复后重新读取设备状态。"}
+                  : "执行引擎未连接。"}
               </p>
             )}
           </fieldset>
@@ -428,7 +229,6 @@ export function Workbench() {
               接入与准备设备
             </button>
           </div>
-          {submission.pending && <p role="status">原运行提交尚未确认。<button disabled={!online || submission.busy} onClick={() => void submission.readback()}>读回原运行提交</button></p>}
           {submission.error && <><p role="alert">{submission.error}</p><TaskErrorActions error={submission.error} code={submission.errorCode} /></>}
           <p className="muted">
             仅运行所选版本与设备。手工网络会话保持原有归属；需要借用时请使用“新建运行”。
@@ -508,26 +308,16 @@ export function Workbench() {
                 <div>
                   <dt>任务进度</dt>
                   <dd>
-                    <Badge
-                      state={
-                        !online && !task.sealedAt ? "unknown" : task.lifecycle
-                      }
-                    >
-                      {!online && !task.sealedAt ? "连接恢复后核对" : undefined}
-                    </Badge>
+                    <Badge state={task.lifecycle} />
                   </dd>
                 </div>
                 <div>
                   <dt>执行结果</dt>
                   <dd>
-                    <Badge state={task.verdict?.headline ?? "undetermined"}>
+                    <Badge state={task.verdict?.headline ?? task.lifecycle}>
                       {task.verdict ? undefined : "尚无结论"}
                     </Badge>
                   </dd>
-                </div>
-                <div>
-                  <dt>资源关闭</dt>
-                  <dd>{closureLabel(task)}</dd>
                 </div>
               </dl>
               {task.sealedAt && (
@@ -600,7 +390,6 @@ export function Workbench() {
             workspace={workspace}
             online={online}
             perform={perform}
-            attention={unknownInput => setAttention({ device: preview, unknownInput: unknownInput ?? false })}
             onDraft={openDraft}
           />
         </details>

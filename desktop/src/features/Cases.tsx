@@ -368,11 +368,6 @@ export function CaseEditor({
         ))}
       </section>
       <section className="panel editor">
-        {submission.pending && <div role="status" className="notice notice-block">
-          <p>原运行提交尚未确认；只能读取原请求，不能再次启动运行。切换草稿不会清除此记录。</p>
-          <p><code>{submission.pending.workspaceId} · {submission.pending.method} · {submission.pending.requestId}</code></p>
-          <button type="button" disabled={!online || submission.busy} onClick={() => void submission.readback()}>读回原运行提交</button>
-        </div>}
         {submission.error && <p role="alert">{submission.error}</p>}
         {preparingReview && <p role="status">正在保存并准备本次精确草稿版本，请等待准备回执。</p>}
         {conflict && <section className="notice notice-block" aria-label="草稿编辑冲突" role="alert">

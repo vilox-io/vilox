@@ -41,7 +41,7 @@ def source_identity(source):
 def validate_source_inputs(source):
     required = ('AgentApp/ViloxAgentApp.swift', 'AgentApp/TunnelController.swift',
                 'PacketTunnel/PacketTunnelProvider.swift', 'PacketTunnel/PacketCarrier.swift',
-                'Shared/PacketCapturePlan.swift', 'Shared/CaptureJournal.swift',
+                'Shared/PacketCapturePlan.swift', 'Shared/CaptureState.swift',
                 'AgentApp/PacketCaptureControl.swift', 'AgentApp/AgentControlMailbox.swift',
                 'Vilox.xcodeproj/project.pbxproj')
     if any(not (source / name).is_file() for name in required):

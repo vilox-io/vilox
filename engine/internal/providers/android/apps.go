@@ -75,17 +75,9 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 	if err != nil {
 		return "", providers.RejectApp(err)
 	}
-	boot, err := transportBoot(ctx, t)
-	if err != nil {
-		return "", providers.RejectApp(err)
-	}
-	t.boot = boot
 	user, err := p.currentUser(ctx, t)
 	if err != nil {
 		return "", providers.RejectApp(err)
-	}
-	if err = commands.Transaction("android-device-context", map[string]string{"hardware": t.identity, "boot": boot, "userId": user, "transportId": t.id, "debugTarget": t.target}); err != nil {
-		return "", err
 	}
 	var args []string
 	switch r.Action {
@@ -136,34 +128,19 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 	if r.Action == "uninstall" && strings.TrimSpace(string(raw)) != "Success" || r.Action == "terminate" && strings.TrimSpace(string(raw)) != "" || (r.Action == "launch" || r.Action == "open-url") && !strings.Contains(string(raw), "Status: ok") {
 		return "", errors.New("ANDROID_APP_TOOL_RECEIPT_UNCONFIRMED")
 	}
-	// After am start returns "Status: ok", verify the app actually reached foreground.
-	// This is a launch-time confirmation, not a runtime behavior change.
-	if r.Action == "launch" {
-		foregroundConfirmed := false
-		for attempt := 0; attempt < 10; attempt++ {
-			time.Sleep(500 * time.Millisecond)
-			dump, dumpErr := t.shell(ctx, []string{"dumpsys", "activity", "activities"})
-			if dumpErr != nil {
-				continue
-			}
-			// mResumedActivity or topResumedActivity contains the foreground component
-			if strings.Contains(string(dump), r.AppID+"/") {
-				foregroundConfirmed = true
-				break
-			}
-		}
-		if !foregroundConfirmed {
-			return "", errors.New("ANDROID_APP_LAUNCH_NOT_FOREGROUND")
-		}
-	}
-	if err := t.verify(ctx); err != nil {
-		return "", err
-	}
 	return "adb-" + r.Action + ":" + r.AppID + ":" + sha(raw), nil
 }
 
 func openURLArgs(user string, r providers.AppRequest) []string {
 	return []string{"am", "start", "-W", "--user", user, "-a", "android.intent.action.VIEW", "-d", r.URL, "-p", r.AppID}
+}
+
+func appShellCommand(t *lifecycleTransport, args []string, timeout time.Duration) providers.Command {
+	words := make([]string, len(args))
+	for n, arg := range args {
+		words[n] = shellWord(arg)
+	}
+	return providers.Command{Tool: t.provider.Tool, Args: []string{"-t", t.id, "shell", strings.Join(words, " ")}, Timeout: timeout}
 }
 
 var openURLUser = regexp.MustCompile(`^'am' 'start' '-W' '--user' '([0-9]+)' `)

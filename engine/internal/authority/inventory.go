@@ -192,7 +192,8 @@ func (a *Authority) publishInventory(ctx context.Context, result discoveryResult
 		if device.Capabilities == nil {
 			device.Capabilities = map[string]contracts.Capability{}
 		}
-		device.Control = contracts.DeviceControl{Status: "needs_attention", Basis: "native executor has not been prepared", CheckedAt: store.Now()}
+		device.Control = contracts.DeviceControl{Status: "disconnected", Basis: "native executor has not been prepared", CheckedAt: store.Now()}
+		ensureDeviceEpoch(&device)
 		err = a.saveDeviceFacts(ctx, device, nil, "device.presence_changed")
 		lock.Unlock()
 		publishErr = errors.Join(publishErr, err)
@@ -273,13 +274,14 @@ func (a *Authority) updateInventoryDevice(ctx context.Context, id string, found 
 	}
 	current.Presence = presenceFor(found, discoveryErr)
 	if current.Presence.Status == "absent" {
-		return a.deleteInventoryDevice(ctx, current)
+		return a.deleteInventoryDevice(ctx, current, revision)
 	}
+	ensureDeviceEpoch(&current)
+	publishLiveIdentity(&current, found)
 	updateAndroidDebugReadiness(&current, found, discoveryErr)
 	kind, kindErr := inventoryGroupKind(current.Kind, found)
 	if kindErr != nil {
-		current.Fenced = true
-		current.Control.Status = "needs_attention"
+		current.Control.Status = "disconnected"
 		current.Control.Basis = "runtime kind changed; explicit preparation required"
 		current.Presence.Status = "unknown"
 		current.Presence.Basis = "conflicting runtime kind for the same stable identity"
@@ -296,7 +298,6 @@ func (a *Authority) updateInventoryDevice(ctx context.Context, id string, found 
 			current.Model = d.Model
 		}
 		if d.OSVersion != "" && current.OSVersion != "" && d.OSVersion != current.OSVersion {
-			current.Fenced = true
 			current.Readiness["program"] = contracts.Readiness{Status: "needs_setup", Basis: "platform inventory observed a changed OS; explicit recovery required"}
 			for name, capability := range current.Capabilities {
 				capability.Status = "needs_setup"
@@ -311,15 +312,60 @@ func (a *Authority) updateInventoryDevice(ctx context.Context, id string, found 
 	return a.saveDeviceFacts(ctx, current, &revision, "device.presence_changed")
 }
 
-func (a *Authority) deleteInventoryDevice(ctx context.Context, device contracts.Device) error {
-	if device.HoldID != "" {
-		if err := a.Store.DeleteDoc(ctx, "hold", device.HoldID); err != nil {
-			return err
+// Epoch scopes a native binding to the device runtime that created it. A row
+// persisted without one cannot own a hold or preparation, so the next
+// discovery observation restores the initial epoch.
+func ensureDeviceEpoch(device *contracts.Device) {
+	if device.Epoch == "" {
+		device.Epoch = "1"
+	}
+}
+
+// Startup reset clears the live identity a present row needs before any
+// preparation can run. Discovery republishes it from the carriers it just
+// observed. The stable device id, platform identity and alias stay untouched;
+// an established connection keeps its pinned carrier when enumeration observes
+// it through another alias.
+func publishLiveIdentity(device *contracts.Device, found []contracts.Device) {
+	carrier := ""
+	for _, d := range found {
+		if d.DebugTarget == "" {
+			continue
+		}
+		if d.DebugTarget == device.DebugTarget {
+			carrier = d.DebugTarget
+			break
+		}
+		if carrier == "" || d.DebugTarget < carrier {
+			carrier = d.DebugTarget
 		}
 	}
-	if err := a.Store.DeleteDoc(ctx, "device", device.DeviceID); err != nil {
-		return err
+	if carrier == "" {
+		return
 	}
+	if device.DebugTarget != carrier {
+		if device.DebugTarget != "" && (device.SessionID != "" || device.PreparationID != "") {
+			// A live native binding owns its pinned carrier. Another carrier of
+			// the same hardware neither replaces it nor supplies its generation.
+			return
+		}
+		device.DebugTarget = carrier
+		device.ConnectionGeneration = ""
+	}
+	for _, d := range found {
+		if d.DebugTarget != carrier {
+			continue
+		}
+		if d.BootIdentity != "" {
+			device.BootIdentity = d.BootIdentity
+		}
+		if d.ConnectionGeneration != "" {
+			device.ConnectionGeneration = d.ConnectionGeneration
+		}
+	}
+}
+
+func (a *Authority) deleteInventoryDevice(ctx context.Context, device contracts.Device, revision int64) error {
 	rows, err := a.Store.List(ctx, "workspace", "")
 	if err != nil {
 		return err
@@ -332,7 +378,100 @@ func (a *Authority) deleteInventoryDevice(ctx context.Context, device contracts.
 		}
 		scopes = append(scopes, workspace.WorkspaceID)
 	}
-	return a.Store.BatchEvents(ctx, nil, "device.presence_changed", device.DeviceID, nil, scopes)
+	now, proof := store.Now(), "device-disconnected:"+device.DeviceID
+	docs := []store.Doc{}
+	released := map[string]bool{}
+	releaseHold := func(id string) error {
+		if id == "" || released[id] {
+			return nil
+		}
+		released[id] = true
+		var hold contracts.Hold
+		holdRevision, err := a.Store.Get(ctx, "hold", id, &hold)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		hold.State, hold.ReleaseProof = "released", proof
+		docs = append(docs, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: hold.WorkspaceID, Value: hold, Expected: &holdRevision})
+		var closure contracts.ResourceClosure
+		closureRevision, closureErr := a.Store.GetInWorkspace(ctx, "closure", hold.HoldID, hold.WorkspaceID, &closure)
+		if closureErr == nil {
+			closure.Status, closure.ProofRef, closure.Reason = "closed", hold.ReleaseProof, "DEVICE_DISCONNECTED"
+			docs = append(docs, store.Doc{Kind: "closure", ID: closure.ResourceID, Workspace: hold.WorkspaceID, Value: closure, Expected: &closureRevision})
+		} else if errors.Is(closureErr, store.ErrNotFound) {
+			closure = contracts.ResourceClosure{ResourceID: hold.HoldID, Kind: "device_hold", OwnerScope: hold.OwnerKind, OwnerID: hold.OwnerID, DeviceID: hold.DeviceID, Critical: true, RequiredForVerdict: true, Status: "closed", ProofRef: hold.ReleaseProof, Reason: "DEVICE_DISCONNECTED"}
+			docs = append(docs, store.Doc{Kind: "closure", ID: hold.HoldID, Workspace: hold.WorkspaceID, Value: closure, CreateOnly: true})
+		} else {
+			return closureErr
+		}
+		return nil
+	}
+	if err = releaseHold(device.HoldID); err != nil {
+		return err
+	}
+	operations, err := a.Store.List(ctx, "app_operation", "")
+	if err != nil {
+		return err
+	}
+	for _, raw := range operations {
+		var operation contracts.AppOperation
+		if err = json.Unmarshal(raw, &operation); err != nil {
+			return err
+		}
+		if operation.DeviceID != device.DeviceID || operation.State != "preparing" && operation.State != "dispatching" && operation.State != "unknown" {
+			continue
+		}
+		operation.State, operation.ErrorCode, operation.Resolution = "failed", "DEVICE_DISCONNECTED", "terminal_error"
+		operation.Proof, operation.UpdatedAt = "failed:DEVICE_DISCONNECTED", now
+		operationRevision, err := a.Store.GetInWorkspace(ctx, "app_operation", operation.OperationID, operation.WorkspaceID, &contracts.AppOperation{})
+		if err != nil {
+			return err
+		}
+		docs = append(docs, store.Doc{Kind: "app_operation", ID: operation.OperationID, Workspace: operation.WorkspaceID, Value: operation, Expected: &operationRevision})
+		if err = releaseHold(operation.HoldID); err != nil {
+			return err
+		}
+		var closure contracts.ResourceClosure
+		closureRevision, closureErr := a.Store.GetInWorkspace(ctx, "closure", operation.OperationID, operation.WorkspaceID, &closure)
+		if closureErr == nil {
+			closure.Status, closure.ProofRef, closure.Reason = "closed", operation.Proof, operation.ErrorCode
+			docs = append(docs, store.Doc{Kind: "closure", ID: closure.ResourceID, Workspace: operation.WorkspaceID, Value: closure, Expected: &closureRevision})
+		} else if errors.Is(closureErr, store.ErrNotFound) {
+			closure = contracts.ResourceClosure{ResourceID: operation.OperationID, Kind: "app_operation", OwnerScope: "management", OwnerID: operation.OperationID, DeviceID: operation.DeviceID, Critical: true, Status: "closed", ProofRef: operation.Proof, Reason: operation.ErrorCode}
+			docs = append(docs, store.Doc{Kind: "closure", ID: operation.OperationID, Workspace: operation.WorkspaceID, Value: closure, CreateOnly: true})
+		} else {
+			return closureErr
+		}
+	}
+	inputs, err := a.Store.List(ctx, "input", "")
+	if err != nil {
+		return err
+	}
+	for _, raw := range inputs {
+		var input contracts.NativeInput
+		if err = json.Unmarshal(raw, &input); err != nil {
+			return err
+		}
+		if input.DeviceID != device.DeviceID || input.Settlement != "running" && input.Settlement != "interrupted" {
+			continue
+		}
+		input.Settlement, input.ErrorCode, input.FinishedAt = "settled_error", "DEVICE_DISCONNECTED", now
+		var hold contracts.Hold
+		if _, err = a.Store.Get(ctx, "hold", input.HoldID, &hold); err != nil {
+			return err
+		}
+		inputRevision, err := a.Store.GetInWorkspace(ctx, "input", input.InputID, hold.WorkspaceID, &contracts.NativeInput{})
+		if err != nil {
+			return err
+		}
+		docs = append(docs, store.Doc{Kind: "input", ID: input.InputID, Value: input, Expected: &inputRevision})
+	}
+	device.HoldID, device.ActiveInputID = "", ""
+	docs = append(docs, store.Doc{Kind: "device", ID: device.DeviceID, Delete: true, Expected: &revision})
+	return a.Store.BatchEvents(ctx, docs, "device.presence_changed", device.DeviceID, map[string]any{"reason": "DEVICE_DISCONNECTED"}, scopes)
 }
 
 // Android discovery reports debug-command health separately from the saved

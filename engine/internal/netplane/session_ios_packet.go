@@ -15,9 +15,6 @@ func isIOSPacketCapture(s Session) bool {
 
 func projectIOSPacketCapture(c *contracts.NetworkSessionCapture, r iosPacketCaptureRecord) {
 	result := r.Result
-	if iosPacketSourceRetirementComplete(r) {
-		result = *r.SourceRetirement.Result
-	}
 	if c.Facts.NativeCaptureID != r.Plan.Owner.CaptureID {
 		c.Facts.TrafficVerified, c.Facts.AppTlsVerified = false, false
 		c.Facts.Permission = "unknown"
@@ -61,7 +58,7 @@ func projectIOSPacketCapture(c *contracts.NetworkSessionCapture, r iosPacketCapt
 		c.State = "preparing"
 	}
 	if r.ErrorCode != "" {
-		c.State = "unresolved"
+		c.State = "failed"
 	}
 }
 

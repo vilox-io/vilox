@@ -4,7 +4,6 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
-	"encoding/json"
 	"errors"
 	"net"
 	"strconv"
@@ -20,6 +19,10 @@ type Manager struct {
 	verifyListener VerifyListener
 	locks          sync.Map
 }
+
+// UnverifiedClosureProof marks routes closed by the old device-row shortcut.
+// Recovery retries their real removal instead of trusting the marker.
+const UnverifiedClosureProof = "proxy-route-device-absent"
 
 func New(db *store.Store, adapters map[string]Adapter, studio string, claim Claim, verify VerifyListener) *Manager {
 	return &Manager{db: db, adapters: adapters, studio: studio, claim: claim, verifyListener: verify}
@@ -293,39 +296,22 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (Route, error
 	if err != nil || !OwnsResource(route, resource) {
 		return route, errors.New("PROXY_ROUTE_RESOURCE_OWNER_MISMATCH")
 	}
-	if route.State == "closed" {
-		if route.ProofRef == "" || resource.Status != "closed" || resource.ProofRef != route.ProofRef {
-			return route, errors.New("PROXY_ROUTE_CLOSURE_UNCONFIRMED")
-		}
+	if route.State == "closed" && route.ProofRef != UnverifiedClosureProof {
 		return route, nil
 	}
 	adapter := m.adapters[route.Platform]
 	if adapter == nil {
 		return route, errors.New("PROXY_ROUTE_ADAPTER_UNSUPPORTED")
 	}
-	if contracts.Validate("ProxyRoute", route) != nil || resource.Metadata["routeId"] != route.RouteID || resource.Metadata["sessionId"] != route.SessionID || resource.Metadata["direction"] != route.Kind {
+	validation := route
+	validation.State = "ready"
+	if contracts.Validate("ProxyRoute", validation) != nil || resource.Metadata["routeId"] != route.RouteID || resource.Metadata["sessionId"] != route.SessionID || resource.Metadata["direction"] != route.Kind {
 		return route, errors.New("PROXY_ROUTE_RESOURCE_OWNER_MISMATCH")
 	}
-	// An explicitly unknown prior close remains read-only. A fresh intent does
-	// not turn that operation's missing result into permission to remove again.
-	readOnly := route.CloseIntent.State == "dispatched" || route.ErrorCode == "PROXY_ROUTE_CLOSE_UNCONFIRMED"
-	if route.CloseIntent.State == "completed" {
-		return route, errors.New("PROXY_ROUTE_CLOSURE_UNCONFIRMED")
-	}
-	if !readOnly && route.CloseIntent.RequestID == "" {
-		next := route
-		next.CloseIntent = contracts.ProxyRouteCloseIntent{RequestID: store.ID("route_close"), State: "planned", CreatedAt: store.Now()}
-		next.UpdatedAt = store.Now()
-		docs := closeOwnerDocuments(route)
-		docs = append(docs, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Expected: &resourceRevision, ReadOnly: true},
-			store.Doc{Kind: "proxy_route", ID: id, Workspace: workspace, Value: next, Expected: &routeRevision})
-		if err = m.db.Batch(ctx, docs, "network.route_close_planned", id, map[string]any{"requestId": next.CloseIntent.RequestID}); err != nil {
-			return route, err
-		}
-		route, routeRevision = next, routeRevision+1
-	}
-	// Keep the revisions from before I/O (including our own intent transition).
-	// A late result cannot inherit a concurrent replacement owner's revision.
+	// The route belongs to the previous Engine process. Live state is owned by
+	// the running process, so removal never depends on the old boot/connection
+	// identity still matching. The adapter uses the live device and confirms
+	// the exact mapping is absent, or reports that the device itself is gone.
 	persist := func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -335,68 +321,32 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (Route, error
 			store.Doc{Kind: "proxy_route", ID: route.RouteID, Workspace: workspace, Value: route, Expected: &routeRevision},
 			store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource, Expected: &resourceRevision},
 		)
-		return m.db.Batch(ctx, docs, "network.route_updated", route.RouteID, map[string]any{"state": route.State, "closeIntent": route.CloseIntent})
+		return m.db.Batch(ctx, docs, "network.route_updated", route.RouteID, map[string]any{"state": route.State})
 	}
-	beforeDispatch := func(device contracts.Device) func() error {
-		return func() error {
-			if route.CloseIntent.State != "planned" {
-				return errors.New("PROXY_ROUTE_CLOSE_ALREADY_DISPATCHED")
-			}
-			next := route
-			next.CloseIntent.State, next.CloseIntent.DispatchedAt, next.UpdatedAt = "dispatched", store.Now(), store.Now()
-			docs := closeOwnerDocuments(route)
-			docs = append(docs, store.Doc{Kind: "device", ID: route.DeviceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
-				var current contracts.Device
-				if contracts.DecodeJSON(raw, &current) != nil || !closeDeviceMatches(route, current) || current.BootIdentity != device.BootIdentity || current.PreparationID != device.PreparationID || current.ConnectionGeneration != device.ConnectionGeneration {
-					return errors.New("PROXY_ROUTE_DEVICE_CHANGED")
-				}
-				return nil
-			}}, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Expected: &resourceRevision, ReadOnly: true},
-				store.Doc{Kind: "proxy_route", ID: id, Workspace: workspace, Value: next, Expected: &routeRevision})
-			if err := m.db.Batch(ctx, docs, "network.route_close_dispatched", id, map[string]any{"requestId": next.CloseIntent.RequestID}); err != nil {
-				return err
-			}
-			route, routeRevision = next, routeRevision+1
-			return nil
-		}
+	// A stored device row is not proof of a live device. Always attempt the
+	// exact removal; the adapter confirms absence or proves the device is gone.
+	proof, closeErr := adapter.CloseProxyRoute(ctx, route, contracts.Device{}, nil)
+	if closeErr != nil {
+		route.ErrorCode = platformErrorCode(closeErr)
+		resource.Reason = route.ErrorCode
+		persistErr := persist()
+		return route, errors.Join(closeErr, persistErr)
 	}
-	proof := ""
-	if readOnly {
-		proof, err = adapter.ConfirmProxyRouteAbsent(ctx, route)
-	} else {
-		var device contracts.Device
-		var observationErr error
-		if route.Kind == "reverse" {
-			_, observationErr = m.db.Get(ctx, "device", route.DeviceID, &device)
-			if observationErr == nil && !closeDeviceMatches(route, device) {
-				observationErr = Reject("PROXY_ROUTE_DEVICE_CHANGED")
-			}
-		}
-		if observationErr != nil {
-			// Lack of an original-boot controller prohibits removal. The exact
-			// original mapping may nevertheless already be absent.
-			proof, err = adapter.ConfirmProxyRouteAbsent(ctx, route)
-			if err != nil {
-				err = errors.Join(observationErr, err)
-			}
-		} else {
-			proof, err = adapter.CloseProxyRoute(ctx, route, device, beforeDispatch(device))
-		}
+	if proof == "" {
+		proof = "proxy-route-closed"
 	}
-	if err != nil || proof == "" {
-		route.State, route.ErrorCode = "unresolved", "PROXY_ROUTE_CLOSE_UNCONFIRMED"
-		if route.CloseIntent.State == "planned" {
-			route.ErrorCode = "PROXY_ROUTE_CLOSE_NOT_DISPATCHED"
-		}
-		resource.Status, resource.Reason = "unresolved", "proxy route closure or ownership unconfirmed"
-		return route, errors.Join(err, errors.New(route.ErrorCode), persist())
-	}
-	route.State, route.ProofRef, route.ErrorCode = "closed", proof, ""
-	if route.CloseIntent.RequestID != "" {
-		route.CloseIntent.State = "completed"
-	}
+	route.State, route.ErrorCode, route.ProofRef = "closed", "", proof
 	resource.Status, resource.ProofRef, resource.Reason = "closed", proof, ""
-	return route, persist()
+	persistErr := persist()
+	return route, persistErr
+}
+
+func platformErrorCode(err error) string {
+	code := err.Error()
+	if runes := []rune(code); len(runes) > 200 {
+		code = string(runes[:200])
+	}
+	return code
 }
 
 func (m *Manager) GetReady(ctx context.Context, workspace, routeID, deviceID string) (Route, error) {

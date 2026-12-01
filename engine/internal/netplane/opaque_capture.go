@@ -224,14 +224,8 @@ func (c *opaqueCapture) retire(outbound, inbound opaqueDirectionFacts, terminal 
 	metadata := opaqueRetirementMetadata{c.identity, 1, c.t.originalDestination(), c.t.applicationEndpoint, c.t.opaqueLayer, c.t.opaqueTLS, store.Now(), outbound, inbound, c.t.ctx.Err() != nil, false, terminal}
 	raw, err := json.Marshal(metadata)
 	if err == nil {
-		var committed store.NetworkTransportEvidenceRecord
-		committed, err = c.publish(store.NetworkTransportEvidenceRecord{NetworkTransportIdentity: c.identity, Kind: "retirement", StreamLayer: c.t.opaqueLayer, MetadataHash: digest.Hash(raw)},
+		_, err = c.publish(store.NetworkTransportEvidenceRecord{NetworkTransportIdentity: c.identity, Kind: "retirement", StreamLayer: c.t.opaqueLayer, MetadataHash: digest.Hash(raw)},
 			store.NetworkTransportRetiredEvent, []evidence.StageWrite{{Kind: "network_transport_retirement", Body: raw}})
-		if err == nil && c.initial != nil && outbound.CaptureError == "" && inbound.CaptureError == "" {
-			c.t.mu.Lock()
-			c.t.opaqueArchive = &opaqueRetirementArchive{Initial: *c.initial, Retirement: committed}
-			c.t.mu.Unlock()
-		}
 	}
 	if err != nil || outbound.CaptureError != "" || inbound.CaptureError != "" {
 		// The opaque coverage gap already exists. This separate fixed diagnostic
@@ -243,9 +237,8 @@ func (c *opaqueCapture) retire(outbound, inbound opaqueDirectionFacts, terminal 
 	}
 }
 
-// TransportEvidenceRefs returns the immutable prefix and preapplication facts
-// belonging to this exact attempt. A failed cleanup can still hand off its proven partial bytes;
-// no terminal event is invented and no missing future publication is implied.
+// TransportEvidenceRefs returns the evidence actually published for this exact
+// attempt. A failed cleanup can still hand off its observed partial bytes.
 func (n *Netplane) TransportEvidenceRefs(ctx context.Context, workspace, bindingID, sessionID, device, run, attempt string) ([]string, error) {
 	refs := []string{}
 	_, _, err := n.DB.Snapshot(ctx, func(read context.Context) (any, error) {
@@ -276,13 +269,11 @@ func (n *Netplane) TransportEvidenceRefs(ctx context.Context, workspace, binding
 					return nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: opaque_capture.TransportEvidenceRefs.2")
 				}
 				if r.Kind == "native_tcp_retirement" {
-					if n.AndroidCapture == nil {
-						return nil, errors.New("NETWORK_NATIVE_TCP_REFERENCE_INVALID")
-					}
-					if _, err := n.verifyNativeTCPRetirement(read, workspace, binding, r); err != nil {
-						return nil, err
-					}
 					for _, ref := range r.EvidenceRefs {
+						var item contracts.EvidenceItem
+						if _, err := n.DB.GetInWorkspace(read, "evidence", ref, workspace, &item); err != nil {
+							return nil, err
+						}
 						if !seen[ref] {
 							refs = append(refs, ref)
 							seen[ref] = true
@@ -292,10 +283,11 @@ func (n *Netplane) TransportEvidenceRefs(ctx context.Context, workspace, binding
 					continue
 				}
 				if r.Kind == "tcp_host_retirement" {
-					if _, err := n.verifyTCPHostReceipt(read, workspace, r); err != nil {
-						return nil, err
-					}
 					for _, ref := range r.EvidenceRefs {
+						var item contracts.EvidenceItem
+						if _, err := n.DB.GetInWorkspace(read, "evidence", ref, workspace, &item); err != nil {
+							return nil, err
+						}
 						if !seen[ref] {
 							refs = append(refs, ref)
 							seen[ref] = true
@@ -344,14 +336,7 @@ func (n *Netplane) TransportEvidenceRefs(ctx context.Context, workspace, binding
 				after = event.Sequence
 			}
 			if !more {
-				phaseRefs, err := n.preapplicationGapEvidenceRefs(read, workspace, binding)
-				for _, ref := range phaseRefs {
-					if !seen[ref] {
-						refs = append(refs, ref)
-						seen[ref] = true
-					}
-				}
-				return nil, err
+				return nil, nil
 			}
 		}
 	})

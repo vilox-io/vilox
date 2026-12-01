@@ -31,7 +31,7 @@ func (o *Orchestrator) storedRun(ctx context.Context, workspace, id string) (con
 
 // The rejection index contains only identities and a public fixed code. Neither
 // a schema error (which can include values) nor the original body is copied.
-func (o *Orchestrator) rejectRecoveryRun(ctx context.Context, source store.RunRecoveryDocument, documentID, code string) error {
+func (o *Orchestrator) rejectRecoveryRun(ctx context.Context, source store.ResetDocument, documentID, code string) error {
 	slog.WarnContext(ctx, "Stored Run is not executable under the current contract", "runId", source.ID, "workspaceId", source.Workspace, "documentId", documentID, "code", code)
 	return o.Store.Put(ctx, "run_rejection", source.ID, source.Workspace, map[string]any{"runId": source.ID, "workspaceId": source.Workspace, "documentId": documentID, "code": code, "schemaHash": contracts.SchemaHash, "bodySha256": digest.Hash(source.Body)})
 }

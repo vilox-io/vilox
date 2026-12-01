@@ -235,7 +235,7 @@ func (s *Server) manualSnapshotHolds(ctx context.Context, principal authz.Princi
 			continue
 		}
 		switch hold.State {
-		case "active", "offline_hold", "needs_attention":
+		case "active":
 			owned = append(owned, hold)
 		}
 	}

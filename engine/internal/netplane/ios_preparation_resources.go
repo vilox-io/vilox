@@ -177,19 +177,6 @@ func (s *IOSPreparationService) publish(ctx context.Context, r iospreparation.Re
 	return s.n.DB.Batch(ctx, docs, "network.ios_preparation_updated", r.Plan.ID, map[string]any{"state": r.State, "restoreVerified": r.RestoreVerified})
 }
 
-func (n *Netplane) abortIOSPreparationClose(l *listener, completion *sessionClose, err error) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if l != nil && l.closeResult == completion {
-		l.captureRestoring = false
-		l.closing = false
-		l.retiring = false
-		completion.err = err
-		close(completion.done)
-	}
-	return err
-}
-
 func iosReceiptProof(kind string, r iospreparation.Record) string {
 	b, _ := json.Marshal(r)
 	return "ios-proxy-" + kind + ":" + r.Plan.ID + ":" + digest.Hash(b)

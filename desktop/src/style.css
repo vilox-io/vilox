@@ -650,9 +650,6 @@ main {
   padding: 16px;
   background: var(--bg);
 }
-.device-card.fenced {
-  border-color: var(--danger);
-}
 .device-card-title {
   display: flex;
   align-items: center;
@@ -713,18 +710,6 @@ main {
 .canvas-empty small {
   color: #a6aeba;
   font-size: 11px;
-}
-.canvas-fence {
-  position: absolute;
-  bottom: 16px;
-  background: var(--amberbg);
-  color: var(--amber);
-  padding: 8px 12px;
-  border-radius: 8px;
-  font-size: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  white-space: nowrap;
 }
 .capture-caption {
   font-size: 11px;

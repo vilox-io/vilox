@@ -6,47 +6,34 @@ import (
 	"errors"
 )
 
-// Neither a closed socket nor a status label alone proves client retirement.
-// Keep uncertain rows in the active index, including rows with missing facts.
-const unretiredEndpoint = `kind='network_endpoint' AND NOT (COALESCE(json_extract(body,'$.retirementStatus'),'')='reclaimable' AND COALESCE(json_extract(body,'$.state'),'')='closed' AND COALESCE(json_extract(body,'$.retirementProofRef'),'')!='')`
+const openEndpoint = `kind='network_endpoint' AND COALESCE(json_extract(body,'$.state'),'')!='closed'`
 
 func (s *Store) installEndpointIndexes(ctx context.Context) error {
 	_, err := s.DB.ExecContext(ctx, `
+DROP INDEX IF EXISTS docs_endpoint_unretired;
 CREATE INDEX IF NOT EXISTS docs_endpoint_attempt ON docs(json_extract(body,'$.attemptId')) WHERE kind='network_endpoint';
-CREATE INDEX IF NOT EXISTS docs_endpoint_run ON docs(json_extract(body,'$.runId'),workspace,json_extract(body,'$.deviceId'),created,id) WHERE kind='network_endpoint';
-CREATE INDEX IF NOT EXISTS docs_endpoint_unretired ON docs(json_extract(body,'$.deviceId'),id) WHERE `+unretiredEndpoint)
+CREATE INDEX IF NOT EXISTS docs_endpoint_run ON docs(json_extract(body,'$.runId'),workspace,json_extract(body,'$.deviceId'),created,id) WHERE kind='network_endpoint'`)
 	return err
 }
 
-type EndpointAdmission struct {
-	AttemptExists   bool
-	DeviceUnretired bool
+// Earlier builds closed endpoints with bare json_set, which returns TEXT and
+// silently changed the column type. Normalize those rows before anything reads
+// them; every other docs.body writer stores a BLOB.
+func (s *Store) RepairNetworkEndpointBodies(ctx context.Context) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE docs SET body=CAST(body AS BLOB)
+ WHERE kind='network_endpoint' AND typeof(body)='text'`)
+	return err
 }
 
-const endpointAdmissionQuery = `SELECT
- EXISTS(SELECT 1 FROM docs INDEXED BY docs_endpoint_attempt WHERE kind='network_endpoint' AND json_extract(body,'$.attemptId')=?1),
- EXISTS(SELECT 1 FROM docs INDEXED BY docs_endpoint_unretired WHERE ` + unretiredEndpoint + ` AND json_extract(body,'$.deviceId')=?2 AND COALESCE(json_extract(body,'$.runId'),'')!=?3)`
-
-func (s *Store) EndpointAdmission(ctx context.Context, attempt, device, run string) (EndpointAdmission, error) {
-	var state EndpointAdmission
-	if attempt == "" || device == "" || run == "" {
-		return state, errors.New("NETWORK_ENDPOINT_SCOPE_REQUIRED")
+// The previous Engine process is gone, so no listener from it can still own an
+// endpoint. Close every leftover row before this process admits new work.
+func (s *Store) CloseInterruptedNetworkEndpoints(ctx context.Context) error {
+	if err := s.RepairNetworkEndpointBodies(ctx); err != nil {
+		return err
 	}
-	err := s.reader(ctx).QueryRowContext(ctx, endpointAdmissionQuery, attempt, device, run).Scan(&state.AttemptExists, &state.DeviceUnretired)
-	return state, err
-}
-
-// The current run retains its addresses until run retirement, as before.
-// Other runs contribute only actually unretired endpoints. The two disjoint
-// indexed sets avoid scanning all retired runs on each attempt allocation.
-const endpointReservationsQuery = `SELECT body FROM docs INDEXED BY docs_endpoint_unretired WHERE ` + unretiredEndpoint + `
- UNION ALL SELECT body FROM docs INDEXED BY docs_endpoint_run WHERE kind='network_endpoint' AND json_extract(body,'$.runId')=? AND NOT (` + unretiredEndpoint + `)`
-
-func (s *Store) ReservedNetworkEndpoints(ctx context.Context, run string) ([]json.RawMessage, error) {
-	if run == "" {
-		return nil, errors.New("NETWORK_ENDPOINT_SCOPE_REQUIRED")
-	}
-	return s.endpointRows(ctx, endpointReservationsQuery, run)
+	_, err := s.DB.ExecContext(ctx, `UPDATE docs SET body=CAST(json_set(body,'$.state','closed','$.closedAt',?) AS BLOB),revision=revision+1
+ WHERE kind='network_endpoint' AND COALESCE(json_extract(body,'$.state'),'')!='closed'`, Now())
+	return err
 }
 
 func (s *Store) RunNetworkEndpoints(ctx context.Context, workspace, run, device string) ([]json.RawMessage, error) {

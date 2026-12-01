@@ -91,12 +91,12 @@ internal class NativeNetworkCapture(
             .put("underlyingNetworkHandle", handle.toString())
         val plan = VpnCapturePlan(owner.getString("captureId"), owner.getString("generation"), owner.getString("networkSessionId"), owner.getString("routeId"),
             captureHash(canonicalCaptureJSON(nativePlan)), apps, proxy, dns, captureHosts.sorted(), handle)
-        plan.validateApps(context)
-        plan.network(context, rejectOtherVpn = true)
         val record = store.create(owner, plan)
         try {
             record.admit(requestId, "prepare")
-            record.latest = controller.prepare(context, plan, VpnCaptureEvents { _, actual -> record.event(actual) })
+            record.latest = controller.prepare(context, plan, VpnCaptureEvents { _, actual -> record.event(actual) }) {
+                store.remove(it)
+            }
             record.live = controller
             record.complete(requestId)
         } catch (error: Throwable) {
@@ -329,6 +329,9 @@ internal class CaptureStore {
     }
     @Synchronized fun remove(record: CaptureRecord) {
         records.entries.removeIf { it.value === record }
+    }
+    @Synchronized fun remove(plan: VpnCapturePlan) {
+        records.values.removeIf { it.plan.captureId == plan.captureId && it.plan.generation == plan.generation }
     }
     companion object {
         private val application = CaptureStore()

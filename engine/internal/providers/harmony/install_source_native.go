@@ -89,9 +89,6 @@ func (p *Provider) DispatchLifecycle(ctx context.Context, binding providers.Life
 }
 func lifecycleInspection(binding providers.LifecycleSourceBinding, s installSourceSnapshot) providers.LifecycleSourceInspection {
 	result := providers.LifecycleSourceInspection{Binding: lifecycleInstallationBinding(binding.Spec, s.Binding), ProducerClosed: s.ProducerClosed, MaterialClosed: s.MaterialClosed, Evidence: s.Evidence}
-	if s.Outcome == "retired_before_effect" && s.ProducerClosed {
-		result.RetirementProof = s.Proof
-	}
 	if s.Outcome == "settled_ok" || s.Outcome == "settled_error" {
 		c := binding.Spec.Command
 		result.Receipt = &contracts.Receipt{InputID: c.RequestID, PayloadHash: binding.Spec.RequestHash, Epoch: binding.Spec.Device.Epoch, SessionID: binding.Spec.Device.SessionID, Source: "verified_tool_receipt", At: s.DoneAt, Outcome: "native_" + s.Outcome, TerminalBasis: s.Proof}
@@ -111,10 +108,14 @@ func (p *Provider) RetireLifecycle(ctx context.Context, binding providers.Lifecy
 	if err != nil {
 		return providers.LifecycleSourceInspection{Binding: binding}, err
 	}
-	s, err := p.retireInstallation(ctx, b, providers.Run)
-	if err == nil && s.ProducerClosed && s.Proof != "" {
-		s, err = p.closeInstallationMaterial(ctx, s, providers.Run)
+	s, err := p.inspectInstallation(ctx, b)
+	if err != nil {
+		return lifecycleInspection(binding, s), err
 	}
+	if !s.ProducerClosed {
+		return lifecycleInspection(binding, s), errors.New("HARMONY_INSTALL_SOURCE_STILL_RUNNING")
+	}
+	s, err = p.closeInstallationMaterial(ctx, s, providers.Run)
 	return lifecycleInspection(binding, s), err
 }
 

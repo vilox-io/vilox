@@ -16,22 +16,25 @@ export default class EntryAbility extends UIAbility {
         if (request.protocolVersion === '2.0.0' && typeof request.requestId === 'string' && request.requestId.length > 0 &&
             typeof request.planHash === 'string' && request.planHash.length > 0 &&
             typeof handoff.uiToken === 'string' && handoff.uiToken.length > 0 &&
+            handoff.callbackAddress === '127.0.0.1' && Number.isInteger(handoff.callbackPort) &&
+            handoff.callbackPort > 0 && handoff.callbackPort <= 65535 &&
+            typeof handoff.callbackToken === 'string' && handoff.callbackToken.length > 0 &&
             [owner.deviceId, owner.preparationId, owner.networkSessionId, owner.routeId, owner.captureId, owner.generation]
               .every((field: string): boolean => typeof field === 'string' && field.length > 0)) {
           binding = JSON.stringify(handoff);
         }
       } catch (error) { console.error('VILOX_CAPTURE_CONSENT_UI_WANT_INVALID'); }
     }
-    // Routing is not authorization: the panel must claim the exact journal
-    // fingerprint and token under the original admission/Stop lock.
+    // The panel calls the runner's process-local callback. The want contains
+    // only the public owner, UI token and callback credentials.
     AppStorage.setOrCreate('viloxCaptureConsentRequest', binding);
   }
   private refreshCertificateSetup(): void {
     refreshCurrentCertificateSetup(this.context.getApplicationContext().filesDir).then(() => {
       AppStorage.setOrCreate('viloxCertificateLocalError', '');
     }).catch(() => {
-      AppStorage.setOrCreate('viloxCertificateLocalError', 'HARMONY_CERTIFICATE_LOCAL_QUERY_UNCONFIRMED');
-      console.error('HARMONY_CERTIFICATE_LOCAL_QUERY_UNCONFIRMED');
+      AppStorage.setOrCreate('viloxCertificateLocalError', 'HARMONY_CERTIFICATE_LOCAL_QUERY_FAILED');
+      console.error('HARMONY_CERTIFICATE_LOCAL_QUERY_FAILED');
       AppStorage.setOrCreate('viloxCertificateRevision', String(Date.now()));
     });
   }

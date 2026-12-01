@@ -1,10 +1,10 @@
 {
   "android": {
-    "sourceHash": "02953088840d0b6e28ff566eb79d26aa527b318ac76c12b0e06ed9bae677ba48",
+    "sourceHash": "94c975eeceb37046f4e6d104faeaa7711f19331d1b7a7dfb147e8dde19a68360",
     "files": [
       {
         "path": "device/android/app/build.gradle.kts",
-        "sha256": "1e0586bcc1f9546ee637e6877465ff503f0a21756fb4c5ca6ea85cd2a0e051f0"
+        "sha256": "196b9ad3fd047268d3a5c230df67491ac6b2eeb518b4e703bd97672dbeb1997d"
       },
       {
         "path": "device/android/app/src/main/AndroidManifest.xml",
@@ -36,11 +36,11 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/ExecutionSession.kt",
-        "sha256": "b7b2ac6c40d86950ce8c6149a97dfb5de76780813cc3c0f2fb7b6c87d7cc5954"
+        "sha256": "eefa953d67b52329d13614d7a4d03b45d0adab55042c7330aca13c0ddb35ca33"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/InputSequence.kt",
-        "sha256": "acbec98f98a5460ca16f52efccf54fd75b998b8bfd71565e8e3564aae895937d"
+        "sha256": "782805381727127dde0c0129f5dd876606dcab62730c91a2c8980e2da66ea163"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/MainActivity.kt",
@@ -48,7 +48,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeAct.kt",
-        "sha256": "2fe7f07b9aeb971f3e5b96792899bf56a47e61cfd2be2a015331249e6afb13e4"
+        "sha256": "c11454d832c76b94ef6c14bece7dab775ca37207a679cdc517367ab24293964d"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeCapture.kt",
@@ -56,7 +56,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeExecutor.kt",
-        "sha256": "cbf961816adefbceba7463e8b66923fc792484cbdcc5a81be70cde148cbf5174"
+        "sha256": "37043a91e59af49008f31d7b1f187c2242f125b19fbae21a79cb4a1a7b4d463b"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeHttp.kt",
@@ -64,7 +64,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeNetworkCapture.kt",
-        "sha256": "ba4945a5ece35303a4a4b4679a840408a050b59bef66e221d8c7c4acd406a173"
+        "sha256": "2aa265c35132ef40bae3a410ffe9fec0ba48195c90be18b3702db8ad678266f1"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativePreflight.kt",
@@ -72,7 +72,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeRuntime.kt",
-        "sha256": "fd34751c016a5f1d8924341193fa7c761952788470eb7922b78017bd2637c8d1"
+        "sha256": "68d7f8902a281b9fd46582e4472772048cffb59201c861a8a0489b1f66968d79"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeSelector.kt",
@@ -92,7 +92,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/RuntimeService.kt",
-        "sha256": "a45220004e87f7e4b40caabc890156b66c160028250b251ec402524eb8955d2f"
+        "sha256": "9725feb7ad3bd86f9b1970f377afade2ec9ecf12505b90473b1d6dacd9412525"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/RuntimeState.kt",
@@ -136,7 +136,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/vpn/VpnCaptureController.kt",
-        "sha256": "ffbb443cf978b32871d1245b66adc00f3b5630c014f3c2e203f63730bc32bac9"
+        "sha256": "ad2d6f8b484c1c1f49d3a8b63b489219ee7aff641d6348e3039eeb1fb83116f8"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/vpn/VpnCapturePlan.kt",
@@ -245,7 +245,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "77b79056f98340aca40f0a8a09f6c6d75d04637d1fe6ab82e872a535c5e35bf0",
+    "sourceHash": "f8756b3188463bcee3e214424c7afc619b5007b01ee20a14bf61c5b6957a67ce",
     "files": [
       {
         "path": "device/ios/AgentApp/Agent.entitlements",
@@ -253,7 +253,7 @@
       },
       {
         "path": "device/ios/AgentApp/AgentControlMailbox.swift",
-        "sha256": "5304c8ecca95105903c19453d403eb3e3bb1c6c99dd0eadac5da23d7671aa413"
+        "sha256": "244bc861d0dc7fe14e6e3147acd3387dd47472402b5c083c4e3c58f3febf3c4e"
       },
       {
         "path": "device/ios/AgentApp/Info.plist",
@@ -261,11 +261,11 @@
       },
       {
         "path": "device/ios/AgentApp/PacketCaptureControl.swift",
-        "sha256": "b80a146bef56a44b76f76c97face0932a4eb7feb798cae4b46be820ca75b6d63"
+        "sha256": "582c448c41cdf64e422f6a96234c4fb41f1ff98a14dc9400d7825ef6052e7233"
       },
       {
         "path": "device/ios/AgentApp/TunnelController.swift",
-        "sha256": "e3e99ebb6f26b34e48b2c00acf4e83718429cfeea4c9be5e36ec95108908f7c8"
+        "sha256": "b57454900e2c5fc6b347d0f628c50415231736004624260368e6b2b9bce5820e"
       },
       {
         "path": "device/ios/AgentApp/ViloxAgentApp.swift",
@@ -297,7 +297,7 @@
       },
       {
         "path": "device/ios/PacketTunnel/PacketTunnelProvider.swift",
-        "sha256": "819e80c258e85c805daf30205bd1556e063a91c69ec84b1bc102feac811b5518"
+        "sha256": "235dab2113d815a2d921d2c4ba11220886390ccd3061d69f1b8dcb2d3519fa13"
       },
       {
         "path": "device/ios/Runner/AppGroup.entitlements",
@@ -309,7 +309,7 @@
       },
       {
         "path": "device/ios/Runner/ExecutionSession.swift",
-        "sha256": "bf99f25c477eba8eba5ef16b7ea654b695024b5ee876cf19710e38f6d000168d"
+        "sha256": "04c984465cee632dd338dfbda5376cacbb14cbb03e51ecf1e04f8f35b2b4877d"
       },
       {
         "path": "device/ios/Runner/NativeEvents.h",
@@ -317,11 +317,11 @@
       },
       {
         "path": "device/ios/Runner/NativeEvents.m",
-        "sha256": "1befe9fa8ba87446707ed6bcd798c3244d061fc26c2854abf4a4e80fdd8eaf8f"
+        "sha256": "0116b56378d4928e6352c20f60dbded03a4c95e2792ee3c3e37c612ffe34daaf"
       },
       {
         "path": "device/ios/Runner/NativeExecutor.swift",
-        "sha256": "0cb9e12cd3cc31e332ab0c8d700f211e0b517be8fdfa9723f960759c8c84ea1f"
+        "sha256": "12dd3cab5b44767948be73023a3702d8ea0182665a074bd5345c3535acac7688"
       },
       {
         "path": "device/ios/Runner/NativeReadError.swift",
@@ -333,15 +333,15 @@
       },
       {
         "path": "device/ios/Runner/NativeServer.swift",
-        "sha256": "fa7fc3a6e574d2fdfd59620a30588ceba1d35e251ff7301800cbccd7e796334d"
+        "sha256": "aad432f87746c939b378348a887973e032d31c9125aa77ef279380d819b51abd"
       },
       {
         "path": "device/ios/Runner/ViloxAutomationTests.swift",
         "sha256": "b96ed50056d7f36473eab84d6f41fba7ff650d81520a0d42c0f9b7a354c0bdd7"
       },
       {
-        "path": "device/ios/Shared/CaptureJournal.swift",
-        "sha256": "b8d7b0399eedeceeb9a6bb2d7343aa4709ff043921484ce88160736ac15ba6bb"
+        "path": "device/ios/Shared/CaptureState.swift",
+        "sha256": "758d743de771592b6ca71fac79184f7e35cb595f4b9472ed4c5fbf6aec09a50c"
       },
       {
         "path": "device/ios/Shared/Generated.swift",
@@ -357,7 +357,7 @@
       },
       {
         "path": "device/ios/Shared/PacketCapturePlan.swift",
-        "sha256": "505cf4ba611e3c9bf2f8067da196516927abc01d9e8d5fdb83b99d4363e4742a"
+        "sha256": "30bede352605547899f1309e6a3e1debee937c4615c684547b303758a75bb76b"
       },
       {
         "path": "device/ios/Shared/schema.json",
@@ -365,7 +365,7 @@
       },
       {
         "path": "device/ios/Vilox.xcodeproj/project.pbxproj",
-        "sha256": "4cf1aa76c1541150ca2d892f11d7372e9da708ed9052b8027d8ebb9e997f8c16"
+        "sha256": "6d0544cee2bd3736d086884e59a92c4ae1c3f6a1ffd40857bd214ccdf27c0160"
       },
       {
         "path": "device/ios/brand-runner.py",
@@ -373,12 +373,12 @@
       },
       {
         "path": "device/ios/generate-project.py",
-        "sha256": "41e6cbe832a3cb8cf6828969ca553b96fbfabdab7c6fc13dcb3d9490f672782f"
+        "sha256": "05249d6a791c4f256dab80ca78fc3d2f849d84ceed065eb9643ce7dc7f18ce57"
       }
     ]
   },
   "harmony": {
-    "sourceHash": "71b66e37184249fbec01eaff9f6c5462fa03edad5b8a1bc912fd7322ccf2b27f",
+    "sourceHash": "01b2a1bd071a18ed4a2e7b8906b6dd472f4ca0f0582dbb549fd760ace8f45856",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -426,7 +426,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/entryability/EntryAbility.ets",
-        "sha256": "dd28b29b1eac76f839a95d5b1b8353e46914a40f56291f94be70f185f9fa4cee"
+        "sha256": "af5ea496e3002b39bdc5fec9266ccc0f4d094c2dd7564fc8be733c2b29b22537"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/AbilityLaunch.ets",
@@ -482,7 +482,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeRuntime.ets",
-        "sha256": "2366b93bc85727967ddf58c9cd1eb660a4ef49016df9ef892f9f0e7a552faccc"
+        "sha256": "1ccf4c8c632ac399db2184209d4bf7757361c73d58409f9682c6c5b2da300824"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeSelector.ets",
@@ -494,7 +494,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeServer.ets",
-        "sha256": "6b84528160b82b90c8c242e276dbc319cc77ffa645b49c6964ccad9bbe3ea75c"
+        "sha256": "d31aa07d860673ceba668fbc13775a697f48a26582b9e130ff690110e9b222f4"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeUiTest.ets",
@@ -522,27 +522,23 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/networkcapture/ActorTransport.ets",
-        "sha256": "03901b7331e22e37c378ab5fe4e6a8f69d9cc2b12011f8e7166952b6f68e5e85"
+        "sha256": "ada60ae0b452929e41233096d8358ca4fb2f385c5563956ba58558263a1fd799"
       },
       {
         "path": "device/harmony/entry/src/main/ets/networkcapture/CaptureActor.ets",
-        "sha256": "ec0cbb0309756938cf29859afb7cf099947ae8f1dbcd25f2a5a614f86ee0e164"
+        "sha256": "a0f6f38d53996fed09662e78eccfe52e7d2bcd05e80fcc1a0dc6fca6eb29bca1"
       },
       {
         "path": "device/harmony/entry/src/main/ets/networkcapture/CaptureClient.ets",
-        "sha256": "3f082a865994eb92a1a1f92ed99b1d41e9cdeaa555173b899adf953a9b4cd244"
+        "sha256": "84227c52098ea797f36e57159d95626d103ec432a3ca702b807b62b793e61ffd"
       },
       {
         "path": "device/harmony/entry/src/main/ets/networkcapture/CapturePanel.ets",
-        "sha256": "3d2c57efddae0784915b7e34d347ecd0b6a11c5190074b1c29c7454b5cc7db27"
-      },
-      {
-        "path": "device/harmony/entry/src/main/ets/networkcapture/Journal.ets",
-        "sha256": "5bd79642e9b55c0b7e0a4b94bc6c675a990e499b51a58cb003f6743deeb24112"
+        "sha256": "82cf9eb75cca6564e48ea5f47dac32b70dd51b8d297f2ed696c7f79d3977f108"
       },
       {
         "path": "device/harmony/entry/src/main/ets/networkcapture/ViloxCaptureAbility.ets",
-        "sha256": "3f2d915f122e5964e6d077ab0cf426112dd9b65087ff35c4d483e87ec1fe40b3"
+        "sha256": "256905103cee36c6a834e2c824a03e907a9b7338da1176213a438af73c5a8e40"
       },
       {
         "path": "device/harmony/entry/src/main/ets/pages/Index.ets",

@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { call, readOriginalRequest, requestReference, requestResultUnconfirmed, StudioError, type StudioRequestReference } from "../bridge";
-import { captureAuthorityMatches, captureHostRoutes, capturePreparationAvailable, capturePreparationScopes, captureReady, captureSourceTerminationSelection } from "../network-capture";
-import type { CaptureAdmissionProof, CaptureSourceTerminationProof, CaptureSystemConsent, Device, HarmonyCertificateTrust, HostServiceRoute, IOSProxyPreparation, NetworkSessionCapture, NetworkCaptureAuthority, NetworkCaptureEnvironment, NetworkCaptureMaterials, NetworkCaptureScope, NetworkCaptureSourceTerminationRequest, NetworkSession } from "../generated/protocol";
+import { call } from "../bridge";
+import { captureAuthorityMatches, captureHostRoutes, capturePreparationAvailable, capturePreparationScopes, captureReady } from "../network-capture";
+import type { Device, HarmonyCertificateTrust, HostServiceRoute, IOSProxyPreparation, NetworkSessionCapture, NetworkCaptureAuthority, NetworkCaptureEnvironment, NetworkCaptureMaterials, NetworkCaptureScope, NetworkSession } from "../generated/protocol";
 import type { Perform } from "../types";
 import { deviceLabel } from "../device-state";
 
-const captureStates = {
+const captureStates: Partial<Record<NetworkSessionCapture["state"], string>> = {
   planned: "正在准备接入范围", authorization_required: "需要确认权限范围", preparing: "正在准备",
   ready: "接入准备已就绪", active: "正在捕获", suspended: "会话已让给运行", closing: "正在收尾与归还",
-  closed: "采集已关闭", unresolved: "接入或归还尚未确认",
+  closed: "采集已关闭",
 };
 const explicitProxyCaptureStates = {
   ...captureStates,
@@ -30,17 +30,6 @@ const captureModes: Record<NetworkCaptureEnvironment["captureMode"], string> = {
   "host-route": "设备反向路由",
 };
 const operations = { attach: "接入捕获", switch: "每次尝试切换", detach: "切离捕获", restore: "归还原配置" };
-const systemConsentStates: Record<CaptureSystemConsent["state"], string> = {
-  not_requested: "尚未发起系统授权请求", pending: "原系统授权请求仍在处理中",
-  observed: "已观察到原系统授权请求的处理结果", unknown: "原系统授权请求状态尚未确认",
-};
-const admissionProofs: Record<CaptureAdmissionProof["basis"], string> = {
-  fenced_before_admission: "采集启动前已取消，后续授权不会启动它",
-  admitted_producers_drained: "采集已停止，相关资源已关闭",
-  source_terminated_and_generation_fenced: "采集源已终止，原采集已确认不会重新启动",
-  ios_packet_source_retired_and_generation_fenced: "iPhone 采集已停止，原采集已确认不会重新启动；会话配置另行恢复",
-};
-
 function IOSPacketConfigurationDetails({ capture }: { capture: NetworkSessionCapture }) {
   const plan = capture.facts.iosPacketTunnelPlan;
   if (!plan) return null;
@@ -78,90 +67,46 @@ function HostProxyConfigurationDetails({ configuration }: { configuration: IOSPr
   </section>;
 }
 
-function SourceTerminationDetails({ proof }: { proof: CaptureSourceTerminationProof }) {
-  return <details><summary>采集源退出确认详情</summary><dl>
-    <dt>源终止请求 ID</dt><dd><code>{proof.requestId}</code></dd>
-    <dt>原设备准备 ID</dt><dd><code>{proof.preparationId}</code></dd>
-    <dt>原连接代次</dt><dd><code>{proof.connectionGeneration}</code></dd>
-    <dt>采集源资源 ID</dt><dd><code>{proof.sourceResourceId}</code></dd>
-    <dt>接入封锁 SHA-256</dt><dd><code>{proof.fenceSha256}</code></dd>
-    <dt>接入封锁证据</dt><dd><code>{proof.fenceProofRef}</code></dd>
-    <dt>源退出证据</dt><dd><code>{proof.terminationProofRef}</code></dd>
-    <dt>平台状态证据</dt><dd><code>{proof.platformStateProofRef}</code></dd>
-  </dl><p>此确认保留原停止操作和系统授权的历史结果，不把未知结果改写为成功或取消。</p></details>;
-}
-
 export function NetworkCaptureStatus({ session, device }: { session: NetworkSession; device?: Device }) {
   const capture = session.capture;
   const explicitProxy = capture?.scope.requested.kind === "explicit-proxy";
   const hostRouteCapture = capture?.scope.requested.kind === "host-route";
   const hostRouteDefinition = hostRouteCapture && capture?.scope.authority.kind === "definition";
-  const retirementRefs = hostRouteCapture && capture?.facts.hostRouteAttachmentId
-    ? capture.facts.evidenceRefs.filter(ref => ref.startsWith("host-route-capture-retired:" + capture.facts.hostRouteAttachmentId + ":")) : [];
-  const routeCaptureClosed = hostRouteCapture && capture?.state === "closed" && retirementRefs.length > 0;
   const scopeApproved = !!capture?.scopeHash && capture.grant?.scopeHash === capture.scopeHash;
   const unsupportedSimulatorVpn = !hostRouteCapture && device?.platform === "harmony" && device.kind === "simulator" && !!capture?.facts.nativeCaptureId;
-  const systemConsent = capture?.facts.systemConsent;
-  const admissionProof = capture?.facts.admissionProof;
-  const sourceTermination = capture?.facts.sourceTermination;
-  return <div className="capture-status" aria-label="网络会话接入与归还状态">
+  return <div className="capture-status" aria-label="网络会话接入状态">
     <p><strong>{session.owner.kind === "run" ? "运行持有网络会话" : "手工持有网络会话"}</strong>{!capture && " · 尚未准备设备流量接入"}</p>
     {session.owner.kind === "run" ? <>
       <p>运行 ID：<code>{session.owner.runId}</code> · 冻结目标：<code>{session.owner.definitionHash}</code></p>
-      <p>{hostRouteCapture ? "运行正在借用所选反向路由；各次尝试独立接入，收尾后归还原手工会话。原手工范围仅在原批准仍有效时恢复。" : "运行正在使用此会话；收尾完成后由引擎归还原有会话及配置。"}</p>
+      <p>{hostRouteCapture ? "运行正在借用所选反向路由。" : "运行拥有此网络会话。"}</p>
     </> : <p>会话持有人：<code>{session.owner.principalId}</code></p>}
     {capture && <>
       <p>{capture.scope.authority.kind === "definition" ? <>已准备的权限绑定冻结目标：<code>{capture.scope.authority.definitionHash}</code></>
         : <>已准备的手工权限主体：<code>{capture.scope.authority.principalId}</code></>}</p>
       <dl className="capture-facts">
-        <div><dt>{hostRouteCapture ? "路由接入状态" : explicitProxy ? "代理接入状态" : "采集状态"}</dt><dd>{unsupportedSimulatorVpn && capture.state !== "closed" ? "此 VPN 采集记录不受模拟器支持" : hostRouteDefinition && capture.state === "ready" ? session.owner.kind === "run" ? "本次尝试正在接入所选路由" : "冻结目标范围已就绪，等待 Run 借用" : (explicitProxy ? explicitProxyCaptureStates : hostRouteCapture ? hostRouteCaptureStates : captureStates)[capture.state]}</dd></div>
-        {!explicitProxy && !hostRouteCapture && <div><dt>原系统授权请求</dt><dd>{systemConsent ? unsupportedSimulatorVpn && systemConsent.state === "pending" ? "原 VPN 系统授权结果尚未确认" : systemConsentStates[systemConsent.state] : "未提供原系统授权请求事实"}</dd></div>}
-        <div><dt>{hostRouteCapture ? "路由捕获资源关闭" : "资源关闭确认"}</dt><dd>{explicitProxy ? capture.state === "closed" && capture.facts.evidenceRefs.some(ref => ref.startsWith("explicit-proxy-route-retired:")) ? "代理监听与路由已关闭，退休引用已读回" : "监听、尝试与路由按各自资源状态收尾" : hostRouteCapture ? routeCaptureClosed ? "本次采集接入已关闭，退休引用已读回" : capture.state === "closed" ? "本次采集已标记关闭，退休引用尚未提供" : "本次路由采集接入尚未关闭" : admissionProof ? admissionProofs[admissionProof.basis] : "尚无关闭确认"}</dd></div>
-        {!explicitProxy && !hostRouteCapture && <div><dt>采集源退出</dt><dd>{sourceTermination ? "采集源已确认终止" : "尚无采集源退出确认"}</dd></div>}
+        <div><dt>{hostRouteCapture ? "路由接入状态" : explicitProxy ? "代理接入状态" : "采集状态"}</dt><dd>{unsupportedSimulatorVpn && capture.state !== "closed" ? "此 VPN 采集记录不受模拟器支持" : hostRouteDefinition && capture.state === "ready" ? session.owner.kind === "run" ? "本次尝试正在接入所选路由" : "冻结目标范围已就绪，等待 Run 借用" : (explicitProxy ? explicitProxyCaptureStates : hostRouteCapture ? hostRouteCaptureStates : captureStates)[capture.state] ?? "采集已结束"}</dd></div>
         <div><dt>{hostRouteCapture || explicitProxy ? "范围批准" : unsupportedSimulatorVpn ? "原 VPN 系统权限记录" : "系统权限"}</dt><dd>{hostRouteCapture || explicitProxy ? scopeApproved ? "已批准" : "尚未批准" : unsupportedSimulatorVpn && capture.facts.permission === "required" ? "原 VPN 采集未取得授权" : permissions[capture.facts.permission]}</dd></div>
         <div><dt>实际归属强度</dt><dd>{strengths[capture.facts.sourceStrength]}</dd></div>
         <div><dt>{hostRouteCapture ? "此路由的新连接流量" : explicitProxy ? "真实请求捕获" : "代理配置"}</dt><dd>{hostRouteCapture ? capture.facts.trafficVerified ? "已读回此路由的流量证据" : "尚无此路由的流量证明" : explicitProxy ? capture.facts.proxyVerified ? "已捕获此连接的真实请求" : "尚无真实请求证明" : capture.facts.proxyVerified ? "已核对" : "未证明"}</dd></div>
         <div><dt>{explicitProxy ? "HTTPS 证书信任" : "证书信任"}</dt><dd>{capture.facts.trustVerified ? "已证明" : "未证明"}</dd></div>
         <div><dt>{explicitProxy ? "App HTTPS 接受情况" : "App TLS"}</dt><dd>{capture.facts.appTlsVerified ? "已证明" : "未证明"}</dd></div>
-        {!explicitProxy && !hostRouteCapture && <div><dt>原配置归还</dt><dd>{capture.facts.restoreVerified ? "已核对" : "尚未证明"}</dd></div>}
       </dl>
       {capture.facts.iosPacketTunnelPlan && <IOSPacketConfigurationDetails capture={capture} />}
       {capture.facts.hostProxyConfiguration && <HostProxyConfigurationDetails configuration={capture.facts.hostProxyConfiguration} />}
-      {explicitProxy && <p>仅接收已批准 HTTP 代理端点上的真实连接。客户端自行使用显式代理；不启动 VPN 或系统扩展，不修改系统代理，不证明 App 进程或 UID 归属。流量、HTTPS 信任和资源关闭分别核验。</p>}
+      {explicitProxy && <p>仅接收已批准 HTTP 代理端点上的真实连接。客户端自行使用显式代理；不启动 VPN 或系统扩展，不修改系统代理，不证明 App 进程或 UID 归属。流量与 HTTPS 信任分别核验。</p>}
       {hostRouteCapture && <>
         <p>所选路由：<code>{capture.scope.requested.hostRouteId}</code> · 接入记录：{capture.facts.hostRouteAttachmentId ? <code>{capture.facts.hostRouteAttachmentId}</code> : "尚未提供"}</p>
         {capture.facts.hostRouteId && <p>实际路由：<code>{capture.facts.hostRouteId}</code></p>}
-        {!!retirementRefs.length && <details><summary>本次采集接入退休引用</summary>{retirementRefs.map(ref => <p key={ref}><code>{ref}</code></p>)}</details>}
-        <p className="muted">关闭确认仅针对本次采集接入；反向路由本身的状态与移除由设备路由管理独立核对。此接入不接管系统网络配置。</p>
         <p className="muted">仅捕获本次采集接入启用后经此路由建立的新连接，旧连接不会自动纳入。路由连接不证明 App UID 归属；不会改写 App 请求或修改这台 Mac 的网络配置。</p>
-        <p className="muted">路由接入、实际流量、HTTPS 证书信任、App 接受 TLS 和本次采集接入关闭分别核对。接入记录存在不证明已经捕获流量或取得 TLS 信任；此范围无需 VPN 系统授权。</p>
+        <p className="muted">路由接入、实际流量、HTTPS 证书信任和 App 接受 TLS 分别核对。接入记录存在不证明已经捕获流量或取得 TLS 信任；此范围无需 VPN 系统授权。</p>
         <p className="muted">可按需读取本会话的 CA 与接入说明；读取或下载不会安装或信任证书。HTTP 无需证书材料，HTTPS 信任与目标 App 接受情况仍需独立证据。</p>
       </>}
-      {hostRouteDefinition && <p className="muted">准备阶段仅表示冻结目标范围已就绪，尚未启用捕获。实际 Run 借用原路由，每次尝试核验真实 App 生命周期并建立独立采集接入；结束后归还原手工会话，原手工范围仅在原批准仍有效时恢复。</p>}
-      {!hostRouteCapture && systemConsent?.requestId && <p>原系统授权请求 ID：<code>{systemConsent.requestId}</code></p>}
-      {!hostRouteCapture && systemConsent?.state === "pending" && <p role="status" className="warning-text">
-        {unsupportedSimulatorVpn ? (capture.state === "closed" ? "原 VPN 采集已关闭；保留原系统授权记录，无需等待或再次批准 VPN。" : "此 VPN 采集记录不受模拟器支持，保留原结果并收尾；无需等待或再次批准 VPN。") : capture.state === "closed" ? "采集已关闭；此前发起的系统授权仍待处理，后续授权不会重新启动这次采集" : "原系统授权请求仍在处理中，尚不能据此认定已取得系统权限或正在捕获。"}
-      </p>}
-      {!hostRouteCapture && systemConsent?.state === "unknown" && <p className="muted">尚未确认原系统授权请求的处理结果，不能据此认定已授权或已取消。</p>}
-      {!hostRouteCapture && admissionProof && <details><summary>资源关闭确认详情</summary>
-        <dl>
-          <dt>采集代次</dt><dd><code>{admissionProof.generation}</code></dd>
-          <dt>采集计划 SHA-256</dt><dd><code>{admissionProof.planHash}</code></dd>
-          <dt>原停止请求 ID</dt><dd>{admissionProof.stopRequestId ? <code>{admissionProof.stopRequestId}</code> : "尚未提供原停止请求 ID"}</dd>
-          <dt>关闭依据</dt><dd>{admissionProofs[admissionProof.basis]}</dd>
-        </dl>
-        <p>此关闭确认只针对所示采集代次，不证明系统已取消授权请求，也不授权后续采集。</p>
-        {admissionProof.sourceTermination && <SourceTerminationDetails proof={admissionProof.sourceTermination} />}
-      </details>}
-      {sourceTermination && <>
-        {capture.state !== "closed" && <p role="status">采集源已终止，会话尚未完成收尾。请先在“设备与 App”重新准备此设备，再回来完成会话收尾；这不会再次终止新的设备连接。</p>}
-        <SourceTerminationDetails proof={sourceTermination} />
-      </>}
+      {hostRouteDefinition && <p className="muted">准备阶段仅表示冻结目标范围已就绪，尚未启用捕获。实际 Run 借用原路由，每次尝试核验真实 App 生命周期并建立独立采集接入。</p>}
       {!hostRouteCapture && !unsupportedSimulatorVpn && capture.facts.platform === "harmony" && capture.facts.nativeCaptureId && capture.facts.permission === "unknown" && <p className="muted">系统接口无法查询留存的 VPN 授权；当前尚未证明系统权限或实际 VPN 接入。</p>}
       {capture.facts.configuredScope && <p className="muted">实际配置范围：{scopes[capture.facts.configuredScope.kind]}{capture.facts.configuredScope.appIds?.length ? ` · ${capture.facts.configuredScope.appIds.join("、")}` : ""}{capture.facts.configuredScope.hostRouteId ? ` · ${capture.facts.configuredScope.hostRouteId}` : ""}。</p>}
       {capture.facts.errorCode && <p role="alert">{capture.facts.errorCode}</p>}
     </>}
-    {session.handover && <p className="muted">原手工会话记录已保留，归还由引擎在关键资源关闭后完成。无需逐用例手动恢复。</p>}
+    {session.handover && <p className="muted">运行结束后由引擎同步原手工会话状态。</p>}
   </div>;
 }
 
@@ -209,32 +154,16 @@ function CaptureMaterials({ value, hostRoute }: { value: NetworkCaptureMaterials
   </section>;
 }
 
-// Only the original transport locator is retained here. Capture state and
-// restoration decisions always come from the Session owned by Engine.
-function readLocator(key: string, workspace: string) {
-  const raw = localStorage.getItem(key);
-  if (!raw) return null;
-  const value = JSON.parse(raw) as StudioRequestReference;
-  if (!value || !["network.prepare", "network.authorize", "network.verify", "network.close"].includes(value.method) || value.workspaceId !== workspace || (typeof value.requestId !== "string" || !value.requestId))
-    throw new Error("原网络请求定位符无效，请保留本机记录并核查原请求。");
-  return value;
-}
-
 export function NetworkCaptureControls({ workspace, session, devices, online, perform, authority, manualPrincipalId, appIds = [], automatic = false, closable = false, onBlocked, onAvailability, onChange }: {
   workspace: string; session: NetworkSession; devices: Device[]; online: boolean; perform: Perform;
   authority: NetworkCaptureAuthority; manualPrincipalId?: string; appIds?: string[]; automatic?: boolean; closable?: boolean; onBlocked?: (blocked: boolean) => void; onAvailability?: (available: boolean) => void; onChange: (session: NetworkSession) => void;
 }) {
-  const storageKey = "vilox:network-capture-request:" + JSON.stringify([workspace, session.sessionId]);
-  const [pending, setPending] = useState<StudioRequestReference | null>(null);
-  const [locatorError, setLocatorError] = useState("");
-  const [locatorLoaded, setLocatorLoaded] = useState(false);
   const [environment, setEnvironment] = useState<NetworkCaptureEnvironment | null>(null);
   const [materials, setMaterials] = useState<{ scope: string; value: NetworkCaptureMaterials } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
   const [routeInventory, setRouteInventory] = useState<{ key: string; routes: HostServiceRoute[]; loading: boolean; error: string } | null>(null);
-  const [sourceReadback, setSourceReadback] = useState<{ key: string; selection?: NetworkCaptureSourceTerminationRequest; loading: boolean; error: string } | null>(null);
   const [requestedHostRouteId, setRequestedHostRouteId] = useState("");
   const [requestedKind, setRequestedKind] = useState<NetworkCaptureScope["kind"] | "">("");
   const [edited, setEdited] = useState(false);
@@ -247,7 +176,7 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
   const preparationAuthority: NetworkCaptureAuthority = manualPreparation && manualPrincipalId
     ? { kind: "manual", principalId: manualPrincipalId } : authority;
   // Authority can change as this Session's request succeeds. That change resets
-  // scope editing, but the same request owner must still settle busy and pending.
+  // scope editing without changing the owning view.
   const owner = useRef({ key, revision: 0, mounted: true });
   if (owner.current.key !== key) owner.current = { key, revision: owner.current.revision + 1, mounted: true };
   const prepared = useRef(new Set<string>());
@@ -266,54 +195,12 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
   const awaitingHarmonyConsentUI = approvedPreparationPending && device?.platform === "harmony" && device.kind === "physical" &&
     capture?.facts.systemConsent?.state === "not_requested";
   const systemConsentPending = !hostRouteCapture && capture?.facts.systemConsent?.state === "pending";
-  const sourceTermination = capture?.facts.sourceTermination;
-  const sourceControls = closable && !hostRouteCapture && !explicitProxy && session.owner.kind === "manual" && capture?.facts.platform === "harmony" &&
-    !!capture.facts.nativeCaptureId && (capture.state !== "closed" || !!sourceTermination) && session.state !== "ended";
-  const sourceKey = JSON.stringify([key, owner.current.revision, revision, online, sourceControls, session.generation, session.state,
-    capture?.scopeHash, capture?.updatedAt, capture?.scope.workspaceId, capture?.scope.sessionId, capture?.scope.deviceId,
-    capture?.scope.deviceIdentity, capture?.scope.bootIdentity, sourceTermination?.preparationId, sourceTermination?.connectionGeneration,
-    device?.deviceId, device?.platform, device?.kind, device?.platformIdentityRef, device?.bootIdentity, device?.preparationId,
-    device?.connectionGeneration, device?.sessionId, device?.debugTarget, device?.epoch]);
-  const sourceOwner = useRef(sourceKey);
-  sourceOwner.current = sourceKey;
-  const sourceSelection = sourceTermination ? captureSourceTerminationSelection(session, device)
-    : sourceReadback?.key === sourceKey ? sourceReadback.selection : undefined;
-  const sourceReadError = sourceReadback?.key === sourceKey ? sourceReadback.error : "";
-  const sourceReading = sourceReadback?.key === sourceKey && sourceReadback.loading;
-  const sourceContinuationReady = !!sourceTermination && !!device && !!device.preparationId && device.preparationId !== sourceTermination.preparationId &&
-    !!device.connectionGeneration && !device.fenced && device.control?.status === "connected" && device.readiness.program?.status === "ready" &&
-    device.platformIdentityRef === capture?.scope.deviceIdentity && device.bootIdentity === capture.scope.bootIdentity;
   const needsSystemAuthorization = !hostRouteCapture && !!capture && ["required", "denied", "revoked"].includes(capture.facts.permission);
   useEffect(() => {
     owner.current.mounted = true;
-    try { setPending(readLocator(storageKey, workspace)); setLocatorError(""); }
-    catch (cause) { setLocatorError(cause instanceof Error ? cause.message : "原网络请求定位符无法读取。"); }
-    setLocatorLoaded(true);
     return () => { owner.current.mounted = false; owner.current.revision++; };
-  }, [storageKey]);
+  }, []);
   useEffect(() => { setMaterials(null); setError(""); setRequestedKind(""); setRequestedHostRouteId(""); setRequestedApps(appIds.join("\n")); setEdited(false); setManualPreparation(false); }, [scopeKey]);
-  useEffect(() => {
-    let active = true;
-    setSourceReadback(null);
-    if (!sourceControls || sourceTermination) return;
-    if (!online || !device?.preparationId) {
-      setSourceReadback({ key: sourceKey, loading: false, error: "当前设备离线或尚无当前接入记录，不能确定原采集源。" });
-      return;
-    }
-    setSourceReadback({ key: sourceKey, loading: true, error: "" });
-    void call("device.preparations", workspace, { deviceId: device.deviceId }).then(records => {
-      if (!active || sourceOwner.current !== sourceKey) return;
-      if (session.workspaceId !== workspace) throw new Error("当前网络会话不属于所选项目，未派发采集源终止。");
-      const matches = records.filter(record => record.preparationId === device.preparationId);
-      if (matches.length !== 1) throw new Error("未读到唯一的当前接入记录，不能推断原采集源。");
-      const selection = captureSourceTerminationSelection(session, device, matches[0]);
-      setSourceReadback({ key: sourceKey, selection, loading: false, error: "" });
-    }).catch(cause => {
-      if (active && sourceOwner.current === sourceKey)
-        setSourceReadback({ key: sourceKey, loading: false, error: cause instanceof Error ? cause.message : "当前接入的配置来源无法读取。" });
-    });
-    return () => { active = false; };
-  }, [sourceKey]);
   useEffect(() => {
     let active = true;
     setEnvironment(null);
@@ -356,7 +243,7 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
     (kind !== "shared-host" || preparationAuthority.kind === "manual") &&
     (kind === "host-route" ? !!selectedRoute : (kind !== "apps" || apps.length > 0) && (kind !== "shared-host" || serviceIds.length > 0));
   const preparationKey = JSON.stringify([key, preparationAuthority, kind, apps, serviceIds, requestedHostRouteId, device?.platformIdentityRef, device?.bootIdentity, device?.connectionGeneration]);
-  const blocked = !locatorLoaded || busy || !!pending || !!locatorError;
+  const blocked = busy;
   useEffect(() => { onBlocked?.(blocked || edited || !!environment?.captureErrorCode && kind !== "host-route" && kind !== "explicit-proxy"); }, [blocked, edited, environment?.captureErrorCode, kind, onBlocked]);
   useEffect(() => { onAvailability?.(currentCaptureAvailable); }, [currentCaptureAvailable, onAvailability]);
   const unavailable = !online || blocked || session.owner.kind !== "manual";
@@ -370,31 +257,22 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
   async function readCurrentSession() {
     const sessions = await call("network.status", workspace, {});
     const current = sessions.find(item => item.sessionId === session.sessionId && item.workspaceId === workspace);
-    if (!current) throw new Error("当前清单未包含原网络会话；保留原请求定位符，归还状态未确认。");
+    if (!current) throw new Error("当前清单未包含此网络会话。");
     return current;
   }
-  async function mutate(request: StudioRequestReference, invoke: () => Promise<NetworkSession>) {
-    if (unavailable || inFlight.current || request.method !== "network.close" && session.state !== "active") return;
+  async function mutate(invoke: () => Promise<NetworkSession>) {
+    if (unavailable || inFlight.current || session.state !== "active") return;
     inFlight.current = true;
     const visit = owner.current.revision;
     const current = () => owner.current.mounted && owner.current.revision === visit;
     setBusy(true); setError("");
     const value = await perform(async () => {
-      // Save before dispatch so a lost response can only be read by original ID.
-      localStorage.setItem(storageKey, JSON.stringify(request));
       try {
         const value = await invoke();
         if (current()) adopt(value);
-        localStorage.removeItem(storageKey);
-        if (current()) setPending(null);
         return value;
       } catch (cause) {
-        const uncertain = requestResultUnconfirmed(cause);
-        if (!uncertain) localStorage.removeItem(storageKey);
-        if (current()) {
-          setPending(uncertain ? request : null);
-          setError(cause instanceof Error ? cause.message : "网络操作结果未确认。");
-        }
+        if (current()) setError(cause instanceof Error ? cause.message : "网络操作失败。");
         throw cause;
       }
     });
@@ -402,27 +280,9 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
     if (current()) setBusy(false);
     return value;
   }
-  async function closeSession(sourceTermination?: NetworkCaptureSourceTerminationRequest, selectedSourceKey?: string) {
-    if (sourceTermination && (!owner.current.mounted || sourceOwner.current !== selectedSourceKey)) {
-      setError("当前设备连接或采集来源已变化，请重新核对；未派发采集源终止。");
-      return;
-    }
-    const request = requestReference("network.close", workspace);
-    const visit = owner.current.revision;
-    await mutate(request, async () => {
-      if (sourceTermination && (!owner.current.mounted || owner.current.revision !== visit || sourceOwner.current !== selectedSourceKey))
-        throw new StudioError("NETWORK_CAPTURE_SOURCE_SELECTION_CHANGED", "当前设备连接或采集来源已变化；未派发采集源终止。");
-      try {
-        await call("network.close", workspace, { sessionId: session.sessionId, ...(sourceTermination ? { sourceTermination } : {}) }, request.requestId);
-      } catch (cause) {
-        // A settled close error may still have durably terminated its source.
-        // Read those facts without replaying an uncertain original request.
-        if (!requestResultUnconfirmed(cause)) {
-          const current = await readCurrentSession();
-          if (owner.current.mounted && owner.current.revision === visit) adopt(current);
-        }
-        throw cause;
-      }
+  async function closeSession() {
+    await mutate(async () => {
+      await call("network.close", workspace, { sessionId: session.sessionId });
       return readCurrentSession();
     });
   }
@@ -430,38 +290,17 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
     if (!canPrepare || !kind) return;
     const visit = owner.current.revision;
     prepared.current.add(preparationKey);
-    const request = requestReference("network.prepare", workspace);
-    const value = await mutate(request, () => call("network.prepare", workspace, {
+    const value = await mutate(() => call("network.prepare", workspace, {
       sessionId: session.sessionId, expectedGeneration: session.generation,
       captureScope: kind === "host-route" ? { kind, hostRouteId: selectedRoute!.routeId } : { kind, ...(kind === "apps" ? { appIds: apps } : {}) }, serviceIds, authority: preparationAuthority,
-    }, request.requestId));
+    }));
     if (value && owner.current.mounted && owner.current.revision === visit) { setEdited(false); setManualPreparation(false); }
   }
   useEffect(() => {
-    if (iosSimulator || kind === "host-route" || kind === "explicit-proxy" || !automatic || edited || disabled || !canPrepare || capture && ["preparing", "closing", "unresolved"].includes(capture.state)) return;
+    if (iosSimulator || kind === "host-route" || kind === "explicit-proxy" || !automatic || edited || disabled || !canPrepare || capture && ["preparing", "closing"].includes(capture.state)) return;
     if (prepared.current.has(preparationKey)) return;
     void prepare();
   }, [automatic, edited, disabled, canPrepare, matching, key, session.generation, kind, requestedApps, environment, hostRouteCapture, authority.kind, iosSimulator]);
-  async function readOriginal() {
-    if (!pending || !online || busy) return;
-    const original = pending;
-    const visit = owner.current.revision;
-    setBusy(true); setError("");
-    await perform(async () => {
-      const result = await readOriginalRequest(original);
-      // A settled receipt ends request uncertainty. Its Session payload is
-      // historical; read the current scope instead of restoring an old grant.
-      localStorage.removeItem(storageKey);
-      if (owner.current.mounted && owner.current.revision === visit) {
-        setPending(null);
-        if (result.error?.code) setError(result.error.message);
-        const current = await readCurrentSession();
-        if (owner.current.mounted && owner.current.revision === visit) adopt(current);
-      }
-      return result;
-    });
-    if (owner.current.mounted && owner.current.revision === visit) setBusy(false);
-  }
   return <section className="capture-controls" aria-label="准备网络会话">
     <h3>{deviceLabel(device, session.deviceId || "独立电脑客户端")} · 网络接入</h3>
     <NetworkCaptureStatus session={session} device={device} />
@@ -522,8 +361,7 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
             : <p>允许引擎：{capture.scope.operations.map(operation => operations[operation]).join("、")}。同一会话和冻结目标的批量尝试复用此批准；范围变化会重新要求确认。</p>}
           {!matching && <p role="status" className="warning-text">已准备范围的设备身份或连接代次与当前设备不一致；请先重新准备并核对范围，再批准。</p>}
           {currentCaptureAvailable && !approvedPreparationPending && !systemConsentPending && (!granted || needsSystemAuthorization) && <button type="button" className="primary" disabled={disabled || !matching || !["authorization_required", "ready"].includes(capture.state)} onClick={() => {
-            const request = requestReference("network.authorize", workspace);
-            void mutate(request, () => call("network.authorize", workspace, { sessionId: session.sessionId, expectedGeneration: session.generation, scopeHash: capture.scopeHash, ...(capture.facts.hostProxyConfiguration ? { configurationPlanHash: capture.facts.hostProxyConfiguration.plan.hash } : capture.facts.iosPacketTunnelPlan ? { configurationPlanHash: capture.facts.iosPacketTunnelPlanHash } : {}) }, request.requestId));
+            void mutate(() => call("network.authorize", workspace, { sessionId: session.sessionId, expectedGeneration: session.generation, scopeHash: capture.scopeHash, ...(capture.facts.hostProxyConfiguration ? { configurationPlanHash: capture.facts.hostProxyConfiguration.plan.hash } : capture.facts.iosPacketTunnelPlan ? { configurationPlanHash: capture.facts.iosPacketTunnelPlanHash } : {}) }));
           }}>{capture.facts.hostProxyConfiguration ? "批准此 Mac 共享代理配置与结束后恢复" : capture.facts.iosPacketTunnelPlan ? "批准此 iPhone Agent 连接与结束后恢复" : hostRouteCapture ? hostRouteDefinition ? "批准此冻结目标的路由捕获范围" : granted ? "核对此路由接入" : "批准此路由的新连接捕获范围" : explicitProxy ? granted ? "核对此代理接入" : "批准此代理捕获范围" : granted ? "完成必要系统授权" : "批准此范围并完成必要系统授权"}</button>}
           {preparationAvailable && (approvedPreparationPending ? <p role="status">{hostRouteCapture ? hostRouteDefinition ? "此冻结目标的路由范围已批准，正在核对原路由准备；实际捕获由 Run 的各次尝试独立接入，此操作不请求 VPN 系统权限。" : "此路由范围已批准，正在接入所选路由。此操作不请求 VPN 系统权限；请读取当前路由接入事实。" : explicitProxy
             ? "此代理范围已批准，正在核对代理路由与监听；可点击“核对代理路由与捕获状态”读取当前事实。"
@@ -547,8 +385,7 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
       }}>改为手工捕获准备</button>}
       <div className="actions">
         <button type="button" disabled={disabled || !currentCaptureAvailable || edited || !capture} onClick={() => {
-          const request = requestReference("network.verify", workspace);
-          void mutate(request, () => call("network.verify", workspace, { sessionId: session.sessionId }, request.requestId));
+          void mutate(() => call("network.verify", workspace, { sessionId: session.sessionId }));
         }}>{hostRouteCapture ? hostRouteDefinition ? "核对冻结目标范围与原路由" : "核对所选路由接入与流量事实" : explicitProxy ? "核对代理路由与捕获状态" : "核对系统授权与当前接入"}</button>
         <button type="button" disabled={!online || busy || !capture} onClick={() => void perform(async () => {
           const requestedScope = scopeKey, visit = owner.current.revision;
@@ -559,33 +396,17 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
       </div>
     </>}
     {closable && session.state === "active" && <>
-      {hostRouteCapture && <p>结束会话只关闭本次路由采集接入；反向路由本身由设备路由管理独立核对。不会把此路由历史连接视为已捕获，也不会修改 App 或 Mac 网络配置。</p>}
-      <button type="button" className="danger" disabled={disabled} onClick={() => void closeSession()}>{hostRouteCapture || explicitProxy ? "结束此捕获会话" : "结束会话并归还原配置"}</button>
+      {hostRouteCapture && <p>结束会话会关闭本次路由采集接入；反向路由本身由设备路由管理独立维护。</p>}
+      <button type="button" className="danger" disabled={disabled} onClick={() => void closeSession()}>{hostRouteCapture || explicitProxy ? "结束此捕获会话" : "结束会话"}</button>
     </>}
-    {sourceControls && <section aria-label="采集源退出与会话收尾">
-      <h4>{sourceTermination ? "完成原会话收尾" : "采集无法正常结束时"}</h4>
-      <p>{sourceTermination
-        ? "原采集源已终止。请在“设备与 App”重新准备此设备，再继续收尾；继续操作只使用已记录的原采集源，不会终止新的设备连接。"
-        : "可以终止本会话对应的 Vilox 采集与控制程序。这会断开该设备的控制连接；旧停止操作和系统授权的未知记录会保留。随后需要在“设备与 App”重新准备设备，再回来完成收尾。"}</p>
-      {sourceSelection ? <details><summary>{sourceTermination ? "已终止的原采集源" : "本次将终止的采集源"}</summary>
-        <dl><dt>设备</dt><dd><code>{session.deviceId}</code></dd>
-          <dt>原配置来源接入 ID</dt><dd><code>{sourceSelection.preparationId}</code></dd>
-          <dt>{sourceTermination ? "原终止请求连接代次" : "当前控制连接代次"}</dt><dd><code>{sourceSelection.connectionGeneration}</code></dd></dl>
-      </details> : <p role="status" className="warning-text">{sourceReadError || (sourceReading ? "正在读取当前接入已冻结的配置来源。" : "尚未核对当前接入的原配置来源，不能推断或终止采集源。")}</p>}
-      {sourceTermination && !sourceContinuationReady && <p role="status">等待同一设备重新准备完成；尚未自动重连或完成收尾。</p>}
-      <button type="button" className="danger" disabled={unavailable || !sourceSelection || !!sourceTermination && !sourceContinuationReady} onClick={() => {
-        if (sourceSelection) void closeSession(sourceSelection, sourceKey);
-      }}>{sourceTermination ? "继续完成原会话收尾" : "终止本会话采集源"}</button>
-    </section>}
     {session.state !== "active" && <button type="button" disabled={!online || busy} onClick={() => void perform(async () => {
       const sessions = await call("network.status", workspace, {});
       const current = sessions.find(item => item.sessionId === session.sessionId);
       if (!current) throw new Error("当前清单未包含原网络会话，归还状态未确认。");
       if (owner.current.mounted) adopt(current);
     })}>读取当前归还状态</button>}
-    {pending && <div role="alert"><p>原网络操作响应未确认。只读取原请求，不重新申请或重复系统操作。</p><button type="button" disabled={!online || busy} onClick={() => void readOriginal()}>读取原网络操作结果</button><details><summary>原请求定位信息</summary><code>{pending.method} · {pending.requestId}</code></details></div>}
     {error.includes("IOS_HOST_PROXY_MAC_CA_NOT_TRUSTED") && <p role="status">尚未更改 Mac 系统代理：Mac 未信任此监听器的 CA。请点击“查看必要接入材料”，核对并下载 ca.cer，在“钥匙串访问”中安装到当前用户登录钥匙串并为 SSL 明确设置信任，然后重新批准原准备。此操作不等于模拟器或目标 App 已接受 HTTPS。</p>}
-    {(error || locatorError) && <p role="alert">{error || locatorError}</p>}
+    {error && <p role="alert">{error}</p>}
     {capture && materials?.scope === scopeKey && <CaptureMaterials key={scopeKey} value={materials.value} hostRoute={hostRouteCapture} />}
   </section>;
 }
@@ -615,7 +436,7 @@ export function TaskNetworkPreparation({ workspace, definitionHash, devices, dev
   const lanes = deviceIds.map(deviceId => {
     const device = devices.find(item => item.deviceId === deviceId);
     const session = chosen.find(item => item.deviceId === deviceId)?.session;
-    const executable = !!device && !device.fenced && !device.holdId && !device.activeInputId && device.control?.status === "connected" && device.readiness.program?.status === "ready" &&
+    const executable = !!device && !device.holdId && !device.activeInputId && device.control?.status === "connected" && device.readiness.program?.status === "ready" &&
       (!selected[deviceId] || !!session && availability[session.sessionId] && confirmed[session.sessionId] === captureKey(session) && captureReady(session, authority, device));
     return { deviceId, executable, hostRoute: executable && session?.capture?.scope.requested.kind === "host-route", explicitProxy: executable && session?.capture?.scope.requested.kind === "explicit-proxy", permissionUnconfirmed: executable && session?.capture?.facts.permission === "unknown" };
   });

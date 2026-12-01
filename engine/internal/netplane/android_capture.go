@@ -27,15 +27,14 @@ type AndroidCaptureService struct {
 // Native plans and operation admissions are private durable state. The public
 // receipt never attributes proxy payloads or a connection to a proven App UID.
 type androidCaptureRecord struct {
-	Capture          contracts.AndroidNetworkCapture `json:"capture"`
-	Ownership        androidCaptureOwnership         `json:"ownership"`
-	Device           contracts.Device                `json:"device"`
-	Route            contracts.ProxyRoute            `json:"route"`
-	Plan             providers.NetworkCapturePlan    `json:"plan"`
-	LastRequestID    string                          `json:"lastRequestId"`
-	LastKind         string                          `json:"lastKind"`
-	Pending          bool                            `json:"pending"`
-	SourceRetirement *androidSourceRetirement        `json:"sourceRetirement,omitempty"`
+	Capture       contracts.AndroidNetworkCapture `json:"capture"`
+	Ownership     androidCaptureOwnership         `json:"ownership"`
+	Device        contracts.Device                `json:"device"`
+	Route         contracts.ProxyRoute            `json:"route"`
+	Plan          providers.NetworkCapturePlan    `json:"plan"`
+	LastRequestID string                          `json:"lastRequestId"`
+	LastKind      string                          `json:"lastKind"`
+	Pending       bool                            `json:"pending"`
 }
 
 // Ownership is admitted, never inferred from a listener's current binding.
@@ -262,10 +261,6 @@ func (s *AndroidCaptureService) mutate(ctx context.Context, p authz.Principal, w
 	if err != nil {
 		s.n.mu.Unlock()
 		return r.Capture, err
-	}
-	if r.SourceRetirement != nil {
-		s.n.mu.Unlock()
-		return r.Capture, errors.New("NETWORK_CAPTURE_SOURCE_RETIREMENT_ADMISSION_CLOSED")
 	}
 	prior, exists, err := s.request(ctx, r.Capture.PrincipalID, workspace, requestID, kind, hash)
 	if err != nil || exists {

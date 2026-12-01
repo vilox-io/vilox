@@ -25,6 +25,8 @@ import (
 var uiTestPreparationID = regexp.MustCompile(`^prepare_[0-9a-f]{32}$`)
 var uiTestHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+const uiTestBridgeStopWait = 3 * time.Second
+
 func uiTestBridgeName(r contracts.PreparationRecord) (string, error) {
 	if !uiTestPreparationID.MatchString(r.PreparationID) {
 		return "", errors.New("HARMONY_UITEST_BRIDGE_OWNER_INVALID")
@@ -269,7 +271,14 @@ func (p *Provider) startUiTestBridge(ctx context.Context, r contracts.Preparatio
 		return uiTestBridgeStartFailure(ctx, "singleton_inventory", "", err, 0, 0)
 	}
 	if len(owners) != 0 {
-		return uiTestBridgeStartFailure(ctx, "singleton_owner", "HARMONY_UITEST_BRIDGE_SINGLETON_OWNED", errors.New("HARMONY_UITEST_BRIDGE_SINGLETON_OWNED"), 0, owners[0].Process.PID)
+		for _, owner := range owners {
+			if owner.PreparationID == r.PreparationID {
+				return uiTestBridgeStartFailure(ctx, "singleton_owner", "HARMONY_UITEST_BRIDGE_SINGLETON_OWNED", errors.New("HARMONY_UITEST_BRIDGE_SINGLETON_OWNED"), 0, owner.Process.PID)
+			}
+		}
+		if err = p.replaceUiTestBridgeOwners(ctx, r.BaseDevice, owners); err != nil {
+			return uiTestBridgeStartFailure(ctx, "singleton_owner", "HARMONY_UITEST_BRIDGE_STOP_FAILED", errors.Join(errors.New("HARMONY_UITEST_BRIDGE_STOP_FAILED"), err), 0, owners[0].Process.PID)
+		}
 	}
 	if _, err = p.shell(ctx, r.BaseDevice, []string{"uitest", "start-daemon", "singleness", "--extension-name", name, r.PreparationID, "37192"}); err != nil {
 		return uiTestBridgeStartFailure(ctx, "launch", "", err, 0, 0)
@@ -312,6 +321,7 @@ type uiTestProcess struct {
 type uiTestBridgeProcessOwner struct {
 	PreparationID string
 	Name          string
+	RemotePort    string
 	Process       uiTestProcess
 }
 
@@ -349,10 +359,60 @@ func (p *Provider) uiTestBridgeOwners(ctx context.Context, carrier contracts.Dev
 		owners = append(owners, uiTestBridgeProcessOwner{
 			PreparationID: preparationID,
 			Name:          name,
+			RemotePort:    process.Args[6],
 			Process:       uiTestProcess{PID: process.PID, Start: start, Arguments: hex.EncodeToString([]byte(strings.Join(process.Args, "\x00") + "\x00"))},
 		})
 	}
 	return owners, nil
+}
+
+// A previous Engine can leave the singleton daemon running. Its owner binding
+// belongs to the old preparation, so use that binding for the bridge's own
+// close protocol instead of requiring the new preparation's identity.
+func (p *Provider) replaceUiTestBridgeOwners(ctx context.Context, carrier contracts.Device, owners []uiTestBridgeProcessOwner) error {
+	for _, owner := range owners {
+		port, err := providers.FreePort()
+		if err != nil {
+			return err
+		}
+		if err = p.closeLeftoverUiTestBridge(ctx, carrier, owner, port, uiTestBridgeStopWait); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *Provider) closeLeftoverUiTestBridge(ctx context.Context, carrier contracts.Device, owner uiTestBridgeProcessOwner, port int, wait time.Duration) (resultErr error) {
+	remote := "tcp:" + owner.RemotePort
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if _, err := p.ClosePreparationForward(cleanup, contracts.PreparationRecord{BaseDevice: carrier}, port, remote); err != nil {
+			resultErr = errors.Join(resultErr, err)
+		}
+	}()
+	if err := p.restoreForwardMapping(ctx, carrier, port, remote); err != nil {
+		return err
+	}
+	_, helloErr := uiTestBridgeIdentityRequest(ctx, port, owner.PreparationID, "hello", 0)
+	_, closeErr := uiTestBridgeIdentityRequest(ctx, port, owner.PreparationID, "close", 0)
+	ended, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	record := contracts.PreparationRecord{PreparationID: owner.PreparationID}
+	for {
+		process, err := p.uiTestBridgeProcess(ended, record, carrier)
+		if err != nil {
+			return errors.Join(helloErr, closeErr, err)
+		}
+		if process.PID == 0 {
+			return nil
+		}
+		select {
+		case <-ended.Done():
+			return errors.Join(errors.New("HARMONY_UITEST_BRIDGE_STOP_FAILED"), helloErr, closeErr, ended.Err())
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 // Only this preparation's single UiTest bridge is considered. Other

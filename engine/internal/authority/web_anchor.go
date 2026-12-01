@@ -52,7 +52,7 @@ func (a *Authority) ObserveWebContext(ctx context.Context, workspace, hold, atte
 }
 
 func (a *Authority) webAnchorCurrent(anchor webview.NativeAnchor, h contracts.Hold, d contracts.Device, inputs store.InputState) error {
-	if anchor.AnchorID == "" || anchor.WorkspaceID != h.WorkspaceID || anchor.HoldID != h.HoldID || anchor.OwnerID != h.OwnerID || anchor.DeviceID != d.DeviceID || anchor.Epoch != d.Epoch || anchor.SessionID != d.SessionID || anchor.StudioInstanceID != a.studioInstance || anchor.StudioMonotonicEnd < 0 || anchor.Origin != observationOrigin(d, h.HoldID) || anchor.EvidenceRef == "" || anchor.InputStateHash != observedInputHash(h.OwnerID, d.DeviceID, inputs) || inputs.Pending || d.ActiveInputID != "" || d.Fenced || d.HoldID != h.HoldID || h.Epoch != d.Epoch || h.State != "active" {
+	if anchor.AnchorID == "" || anchor.WorkspaceID != h.WorkspaceID || anchor.HoldID != h.HoldID || anchor.OwnerID != h.OwnerID || anchor.DeviceID != d.DeviceID || anchor.SessionID != d.SessionID || anchor.StudioInstanceID != a.studioInstance || anchor.StudioMonotonicEnd < 0 || anchor.Origin != observationOrigin(d, h.HoldID) || anchor.EvidenceRef == "" || anchor.InputStateHash != observedInputHash(h.OwnerID, d.DeviceID, inputs) || inputs.Pending || d.ActiveInputID != "" || d.HoldID != h.HoldID || h.State != "active" {
 		return errors.New("WEB_NATIVE_ANCHOR_STALE")
 	}
 	return nil

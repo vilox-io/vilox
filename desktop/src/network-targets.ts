@@ -1,5 +1,4 @@
 import type { Session } from "./types";
-import { requestResultUnconfirmed, StudioError, type StudioRequestReference } from "./bridge";
 import type { NetworkMockStateSelection, MethodParams } from "./generated/protocol";
 
 export type NetworkTarget = Pick<Session, "sessionId" | "workspaceId" | "deviceId" | "generation" | "bindingId" | "mockSetId" | "mockRevision" | "rulesHash" | "ruleRevision" | "mockStates" | "state" | "owner" | "rulesOmitted">;
@@ -11,8 +10,6 @@ export type NetworkApplyResult = {
   state: "applied" | "partial";
   results: { sessionId: string; state: "applied" | "pending_unbound" | "committed_unconfirmed" | "not_started" | "failed";
     generation?: string; bindingId?: string; mockSetId?: string; revision?: string; error?: string }[];
-  receiptPersisted?: false;
-  request?: StudioRequestReference;
 };
 export function networkTargetReason(session: Session, workspace: string): string {
   if (session.workspaceId !== workspace) return "不属于当前项目";
@@ -50,25 +47,8 @@ export async function applyNetworkTargets(
 ): Promise<NetworkApplyResult> {
   const params = networkApplyParams(workspace, selected, sessions, revision);
   if (stateSelections.length) params.stateSelections = [...stateSelections];
-  let result: unknown;
-  let uncertain: StudioError | undefined;
-  try {
-    result = await invoke("network.apply", workspace, params);
-  } catch (error) {
-    if (!(error instanceof StudioError)) throw error;
-    const operation = requestResultUnconfirmed(error)
-      ? object(error.data)?.operationError : error;
-    const operationError = object(operation);
-    const data = object(operationError?.data);
-    if (operationError?.code !== "NETWORK_APPLY_RECEIPT_NOT_DURABLE" || typeof operationError.message !== "string" || data?.receiptPersisted !== false) throw error;
-    if (error.request && (error.request.method !== "network.apply" || error.request.workspaceId !== workspace ||
-        typeof error.request.requestId !== "string" || !error.request.requestId)) throw error;
-    result = data.receipt;
-    uncertain = error;
-  }
-  const receipt = validateReceipt(result, selected, revision);
-  if (uncertain) return { ...receipt, receiptPersisted: false, request: uncertain.request };
-  return receipt;
+  const result = await invoke("network.apply", workspace, params);
+  return validateReceipt(result, selected, revision);
 }
 function object(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -88,6 +68,6 @@ function validateReceipt(value: unknown, selected: readonly NetworkTarget[], rev
           item.mockSetId !== undefined && item.mockSetId !== result.mockSetId ||
           item.revision !== undefined && item.revision !== result.revision;
       }) || expected.size || result.state === "applied" && result.results.some((item: { state: string }) => item.state !== "applied"))
-    throw new Error("Mock 应用响应与所选目标不一致；生效状态未确认，请逐会话读回，不能自动重提。");
+    throw new Error("Mock 应用响应与所选目标不一致。");
   return result as NetworkApplyResult;
 }

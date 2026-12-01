@@ -34,9 +34,6 @@ func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contr
 			return nil, err
 		}
 		return input, nil
-	case "input.reconcile":
-		waitMs, _ := contracts.JSONInteger(x["waitMs"])
-		return s.Authority.ReconcileInput(ctx, ws, p.ID, str(x, "inputId"), waitMs)
 	case "device.candidates":
 		return s.Store.List(ctx, "discovery_candidate", "")
 	case "media.open":

@@ -119,7 +119,7 @@ final class ExecutionSession {
         record.waiters.removeAll()
         active = nil
         stopHandler = nil
-        state = result.effect == "unknown" ? "restart_required" : state == "stopping" ? "stopped" : "idle"
+        state = state == "stopping" ? "stopped" : "idle"
         lock.unlock()
         for waiter in waiters { waiter(result) }
     }
@@ -156,7 +156,6 @@ final class ExecutionSession {
     func beginCaptureControl(requestId: String) throws -> Task {
         lock.lock()
         defer { lock.unlock() }
-        guard state != "restart_required" else { throw Failure.stopping }
         guard active == nil else { throw Failure.busy }
         let task = Task(requestId: requestId)
         active = task
@@ -228,7 +227,7 @@ final class ExecutionSession {
         let settledPartial = partial || (settledStatus != "completed" && task.completedEffect)
         active = nil
         stopHandler = nil
-        state = settledStatus == "interrupted" ? "restart_required" : state == "stopping" ? "stopped" : "idle"
+        state = state == "stopping" ? "stopped" : "idle"
         return NativeExecutionReply(requestId: requestId, sessionId: id, status: settledStatus,
             code: settledCode, partial: settledPartial ? true : nil)
     }
@@ -245,7 +244,7 @@ final class ExecutionSession {
 
     func stop() -> NativeSessionStopResult {
         lock.lock()
-        if state != "restart_required" { state = active == nil ? "stopped" : "stopping" }
+        state = active == nil ? "stopped" : "stopping"
         let result = NativeSessionStopResult(sessionId: id, state: state)
         let handler = stopHandler
         stopHandler = nil

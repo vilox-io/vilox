@@ -106,7 +106,7 @@ func (a *Authority) retireNativeLifecycleSources(ctx context.Context, workspace 
 		lane := a.lane(expected.DeviceID)
 		lane.Lock()
 		current, readErr := a.Device(ctx, expected.DeviceID)
-		if readErr == nil && (!sameRecoveryGeneration(expected, current) || !current.Fenced || current.HoldID != source.Spec.HoldID || !lifecycleDeviceMatches(source.Spec.Device, current)) {
+		if readErr == nil && (!sameRecoveryGeneration(expected, current) || current.HoldID != source.Spec.HoldID || !lifecycleDeviceMatches(source.Spec.Device, current)) {
 			readErr = errors.New("NATIVE_LIFECYCLE_RECOVERY_OWNER_CHANGED")
 		}
 		var i contracts.NativeInput
@@ -136,76 +136,6 @@ func (a *Authority) retireNativeLifecycleSources(ctx context.Context, workspace 
 		}
 		if saved.Phase != "closed" {
 			return errors.New("NATIVE_LIFECYCLE_SOURCE_CLOSURE_UNCONFIRMED")
-		}
-	}
-	return nil
-}
-
-func (a *Authority) reconcileNativeLifecycleSources(ctx context.Context, workspace string, expected contracts.Device) error {
-	sources, err := a.lifecycleSources(ctx, workspace, expected.DeviceID)
-	if err != nil {
-		return err
-	}
-	active := false
-	for _, s := range sources {
-		active = active || s.Phase != "closed"
-	}
-	if !active {
-		return nil
-	}
-	lane := a.lane(expected.DeviceID)
-	lane.Lock()
-	current, readErr := a.Device(ctx, expected.DeviceID)
-	if readErr == nil && (!sameRecoveryGeneration(expected, current) || !current.Fenced) {
-		readErr = errors.New("RECOVERY_STATE_CHANGED")
-	}
-	lane.Unlock()
-	if readErr != nil {
-		return readErr
-	}
-	// A read of the old operation is never a second Dispatch. Reconcile first
-	// permanently closes the original gate, then imports only its original bytes.
-	if err = a.closeLifecycleCalls(ctx, expected.DeviceID); err != nil {
-		return err
-	}
-	return a.retireNativeLifecycleSources(ctx, workspace, expected)
-}
-
-func (a *Authority) recoverNativeLifecycleSources(ctx context.Context) error {
-	devices, err := a.Store.ControlledDevices(ctx)
-	if err != nil {
-		return err
-	}
-	for _, device := range devices {
-		var hold contracts.Hold
-		if _, err = a.Store.Get(ctx, "hold", device.HoldID, &hold); err != nil {
-			return err
-		}
-		sources, err := a.lifecycleSources(ctx, hold.WorkspaceID, device.DeviceID)
-		if err != nil {
-			return err
-		}
-		for _, source := range sources {
-			i, err := a.originalLifecycleInput(ctx, source)
-			if err != nil {
-				return err
-			}
-			if source.Phase == "reserved" {
-				if _, err = a.completeReservedLifecycle(i, source, errors.New("NATIVE_LIFECYCLE_NOT_DISPATCHED")); err != nil && !errs.HasCode(err, "NATIVE_LIFECYCLE_NOT_DISPATCHED") {
-					return err
-				}
-				continue
-			}
-			d, err := a.Device(ctx, i.DeviceID)
-			if err != nil {
-				return err
-			}
-			d.Fenced = true
-			// Restart never renews a permit, resumes a composite phase or reopens the
-			// author path. Only indexed unresolved owners are visited.
-			if err = a.Store.Put(ctx, "device", d.DeviceID, "", d); err != nil {
-				return err
-			}
 		}
 	}
 	return nil

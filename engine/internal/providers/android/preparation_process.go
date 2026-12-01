@@ -2,11 +2,12 @@ package android
 
 import (
 	"context"
-	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/providers"
 	"errors"
 	"strconv"
 	"strings"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
 )
 
 func (p *Provider) currentUser(ctx context.Context, transport *lifecycleTransport) (string, error) {
@@ -19,34 +20,43 @@ func (p *Provider) currentUser(ctx context.Context, transport *lifecycleTranspor
 	return user, nil
 }
 
-func (p *Provider) verifyOwnedInstallation(ctx context.Context, r contracts.PreparationRecord, transport *lifecycleTransport) error {
-	installed, verified := false, false
-	for _, step := range r.Steps {
-		if step.Kind == "install_commit" && step.State == "completed" {
-			installed = true
-		}
-		if step.Kind == "verify_installation" && step.State == "completed" {
-			verified = providers.BindingString(r, "installedArtifactHash") == providers.Parameter(r, "artifactHash")
-		}
-	}
-	session := providers.BindingString(r, "installSessionId")
-	_, sessionErr := strconv.ParseUint(session, 10, 32)
-	installed = installed && sessionErr == nil && strings.HasPrefix(providers.BindingString(r, "installCommitReceipt"), "package-session-commit:"+session+":")
-	if !installed && !verified {
-		return errors.New("ANDROID_OWNED_MOBILE_INSTALL_RECEIPT_REQUIRED")
-	}
-	return verifyMobileArtifact(ctx, r, transport)
-}
-
 func (p *Provider) verifyProcessCarrier(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) (*lifecycleTransport, error) {
 	if carrier.PlatformIdentityRef != r.BaseDevice.PlatformIdentityRef || carrier.Platform != "android" || carrier.Kind != r.BaseDevice.Kind {
 		return nil, errors.New("PREPARATION_CARRIER_IDENTITY_MISMATCH")
 	}
-	transport, err := p.cleanupPreparationTransport(ctx, r)
-	if err != nil {
-		return nil, err
+	return p.cleanupPreparationTransport(ctx, r)
+}
+
+func (p *Provider) forceStopOwnedMobile(ctx context.Context, r contracts.PreparationRecord, transport *lifecycleTransport) error {
+	user := providers.BindingString(r, "androidUserId")
+	if !canonicalDecimal(user, 32, false) {
+		return errors.New("ANDROID_PREPARATION_USER_BINDING_REQUIRED")
 	}
-	return transport, nil
+	out, err := transport.shell(ctx, []string{"am", "force-stop", "--user", user, "dev.vilox.mobile"})
+	if err != nil || strings.TrimSpace(string(out)) != "" {
+		return errors.New("ANDROID_OWNED_MOBILE_STOP_UNCONFIRMED")
+	}
+	return p.verifyMobileProcessAbsent(ctx, transport, user)
+}
+
+// The executor runs under the prepared Android user; other users keep their
+// own process. A remaining process means the stop did not take effect.
+func (p *Provider) verifyMobileProcessAbsent(ctx context.Context, transport *lifecycleTransport, user string) error {
+	userID, err := strconv.ParseUint(user, 10, 32)
+	if err != nil {
+		return errors.New("ANDROID_PREPARATION_USER_BINDING_REQUIRED")
+	}
+	processes, err := nativeProcessInventory(ctx, transport)
+	if err != nil {
+		return err
+	}
+	for _, process := range processes {
+		uid, _ := strconv.ParseUint(process.uid, 10, 32)
+		if uid/100000 == userID && (process.name == "dev.vilox.mobile" || strings.HasPrefix(process.name, "dev.vilox.mobile:")) {
+			return errors.New("ANDROID_OWNED_MOBILE_PROCESS_STILL_PRESENT")
+		}
+	}
+	return nil
 }
 
 func (p *Provider) closeOwnedNativeProcess(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) (string, error) {
@@ -54,55 +64,7 @@ func (p *Provider) closeOwnedNativeProcess(ctx context.Context, r contracts.Prep
 	if err != nil {
 		return "", err
 	}
-	if proof, err := p.retiredNativeProducer(ctx, r, transport); proof != "" || err != nil {
-		return proof, err
-	}
-	if err := p.verifyOwnedInstallation(ctx, r, transport); err != nil {
-		return "", err
-	}
-	// The preparation ID, not a retired ADB handle or a bootstrap hash,
-	// identifies the configured tool runtime being closed.
-	bootstrap := providers.NewBootstrap(r.DeviceID, r.PreparationID, "127.0.0.1", 0, providers.AllowedApps(r))
-	bootstrap.CommandScript, err = appCommandPath(r)
-	if err != nil {
-		return "", err
-	}
-	if err = p.verifyConfiguration(ctx, transport, providers.BindingString(r, "androidUserId"), bootstrap); err != nil {
-		return "", err
-	}
-	if err = transport.verify(ctx); err != nil {
-		return "", err
-	}
-	if current, err := p.currentUser(ctx, transport); err != nil || current != providers.BindingString(r, "androidUserId") {
-		return "", errors.New("ANDROID_PREPARATION_USER_CHANGED_OR_UNCONFIRMED")
-	}
-	user := providers.BindingString(r, "androidUserId")
-	out, err := transport.shell(ctx, []string{"am", "force-stop", "--user", user, "dev.vilox.mobile"})
-	if err != nil || strings.TrimSpace(string(out)) != "" {
-		return "", errors.New("ANDROID_OWNED_MOBILE_STOP_UNCONFIRMED")
-	}
-	processes, err := nativeProcessInventory(ctx, transport)
-	if err != nil {
-		return "", err
-	}
-	// currentUser above validates the frozen user; the shared inventory parser
-	// validates each numeric UID. Other Android users retain their own Agent.
-	userID, _ := strconv.ParseUint(user, 10, 32)
-	for _, process := range processes {
-		uid, _ := strconv.ParseUint(process.uid, 10, 32)
-		if uid/100000 == userID && (process.name == "dev.vilox.mobile" || strings.HasPrefix(process.name, "dev.vilox.mobile:")) {
-			return "", errors.New("ANDROID_OWNED_MOBILE_PROCESS_STILL_PRESENT")
-		}
-	}
-	// Finish on the carrier that performed the stop, never select a second
-	// replacement while assembling this closure proof.
-	if err := transport.verify(ctx); err != nil {
-		return "", err
-	}
-	if user, err := p.currentUser(ctx, transport); err != nil || user != providers.BindingString(r, "androidUserId") {
-		return "", errors.New("ANDROID_PREPARATION_USER_CHANGED_OR_UNCONFIRMED")
-	}
-	if err := p.verifyOwnedInstallation(ctx, r, transport); err != nil {
+	if err = p.forceStopOwnedMobile(ctx, r, transport); err != nil {
 		return "", err
 	}
 	return "owned-android-mobile-process-closed:" + r.PreparationID, nil
@@ -114,9 +76,6 @@ func (p *Provider) ClosePreparationResourceVia(ctx context.Context, r contracts.
 	}
 	if resource.Kind != "android_native_process" {
 		return "", errors.New("PREPARATION_RESOURCE_CARRIER_UNSUPPORTED")
-	}
-	if err := providers.ValidatePreparationCarrier(r, carrier); err != nil {
-		return "", err
 	}
 	return p.closeOwnedNativeProcess(ctx, r, carrier)
 }

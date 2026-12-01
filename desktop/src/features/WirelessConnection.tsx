@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { call, openDeviceHub, readOriginalRequest, requestReference, requestResultUnconfirmed, StudioError } from "../bridge";
-import type { StudioRequestReference } from "../bridge";
+import { call, openDeviceHub, StudioError } from "../bridge";
 import type { WirelessDiscovery, WirelessPairResult, WirelessConnectResult } from "../generated/protocol";
 import { useStudio } from "../StudioContext";
 
 type Platform = WirelessDiscovery["platform"];
 type Action = "pair" | "connect";
-type Pending = { platform: Platform; action: Action; target: string; reference: StudioRequestReference };
+type Pending = { platform: Platform; action: Action; target: string };
 type Receipt = WirelessPairResult | WirelessConnectResult;
 type Candidate = WirelessDiscovery["candidates"][number];
 type Selection = { target: string; source: "automatic" | "candidate" };
@@ -35,46 +34,22 @@ function refreshSelection(selection: Selection, targets: string[]): Selection {
   return { target: targets.length === 1 ? targets[0] : "", source: "automatic" };
 }
 
-function pendingKey(workspace: string) { return `vilox:wireless:pending:v2:${workspace}`; }
-function savedPending(workspace: string): Pending[] {
-  const raw = window.localStorage.getItem(pendingKey(workspace));
-  if (!raw) return [];
-  try {
-    const values = JSON.parse(raw) as unknown;
-    if (!Array.isArray(values)) return [];
-    return values.filter((entry): entry is Pending => {
-      if (!entry || typeof entry !== "object") return false;
-      const value = entry as Partial<Pending>;
-      return ["android", "ios", "harmony"].includes(value.platform ?? "") && ["pair", "connect"].includes(value.action ?? "") &&
-        typeof value.target === "string" && !!value.target && value.reference?.workspaceId === workspace &&
-        value.reference.method === `device.wireless.${value.action}` && typeof value.reference.requestId === "string" && !!value.reference.requestId;
-    });
-  } catch { /* Invalid local display state cannot authorize a device action. */ }
-  return [];
-}
-
-function uncertain(error: unknown): boolean {
-  if (requestResultUnconfirmed(error)) return true;
-  return error instanceof StudioError && !!error.data && typeof error.data === "object" &&
-    "settlement" in error.data && error.data.settlement === "effects_unknown";
-}
-
 function requestErrorMessage(reason: unknown): string {
   if (reason instanceof StudioError && reason.code === "HARMONY_WIRELESS_AUTHORIZATION_REQUIRED")
-    return "手机尚未授权此 HDC 连接。请解锁手机，在系统信任提示中确认后，点击“刷新 HarmonyOS 发现”核对当前状态。原连接请求保留，不会自动重发。";
-  return reason instanceof Error ? reason.message : "连接结果待确认。";
+    return "手机尚未授权此 HDC 连接。请解锁手机，在系统信任提示中确认后，点击“刷新 HarmonyOS 发现”核对当前状态。";
+  return reason instanceof Error ? reason.message : "连接失败。";
 }
 
 function confirmedReceipt(value: unknown, original: Pending): Receipt {
   function unconfirmed(message: string): never {
-    throw new StudioError("WIRELESS_RECEIPT_UNCONFIRMED", message, { settlement: "effects_unknown" }, original.reference);
+    throw new StudioError("WIRELESS_RECEIPT_UNCONFIRMED", message);
   }
   if (!value || typeof value !== "object" || !("platform" in value) || value.platform !== original.platform ||
       !("target" in value) || value.target !== original.target || !("checkedAt" in value) || typeof value.checkedAt !== "string" ||
       !("stage" in value) || value.stage !== (original.action === "pair" ? "paired" : "debug_connected"))
-    unconfirmed("原请求回执的平台、目标或阶段未确认；保留原请求。");
+    unconfirmed("连接回执的平台、目标或阶段不一致。");
   if (original.action === "pair" && original.platform === "harmony")
-    unconfirmed("HarmonyOS 不使用单独配对请求；保留原请求。");
+    unconfirmed("HarmonyOS 不使用单独配对请求。");
   if (original.action === "connect" && (!("transport" in value) || value.transport !== "network" ||
       !("device" in value) || !value.device || typeof value.device !== "object" ||
       !("platform" in value.device) || value.device.platform !== original.platform ||
@@ -94,9 +69,6 @@ export function WirelessConnection({ onOpenDevice }: { onOpenDevice: (connection
   });
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [pending, setPending] = useState<Pending[]>(() => savedPending(workspace));
-  const pendingRef = useRef(pending);
-  pendingRef.current = pending;
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [error, setError] = useState("");
   const [handoff, setHandoff] = useState("");
@@ -124,19 +96,6 @@ export function WirelessConnection({ onOpenDevice }: { onOpenDevice: (connection
   const connectTarget = selectedTarget("connect");
   const iosDevice = devices.find(device => device.deviceId === iosDeviceId && device.platform === "ios" && device.kind === "physical");
   const iosMajor = iosDevice?.osVersion?.match(/^(\d+)(?:\.|$)/)?.[1];
-
-  function remember(value: Pending[]) {
-    if (value.length) window.localStorage.setItem(pendingKey(workspace), JSON.stringify(value));
-    else window.localStorage.removeItem(pendingKey(workspace));
-    pendingRef.current = value;
-    setPending(value);
-  }
-  function addPending(value: Pending) {
-    remember([...pendingRef.current.filter(item => item.reference.requestId !== value.reference.requestId), value]);
-  }
-  function forgetPending(value: Pending) {
-    remember(pendingRef.current.filter(item => item.reference.requestId !== value.reference.requestId));
-  }
 
   async function openAppleSetup() {
     if (busy || active.current) return;
@@ -196,7 +155,6 @@ export function WirelessConnection({ onOpenDevice }: { onOpenDevice: (connection
   async function accept(value: unknown, original: Pending, view: View) {
     const confirmed = confirmedReceipt(value, original);
     setReceipt(confirmed);
-    forgetPending(original);
     if (confirmed.stage === "paired" && confirmed.platform === "android" && view.platform === "android" && isCurrent(view)) {
       try {
         // A confirmed pair may advertise a different connect endpoint. Read it
@@ -212,16 +170,10 @@ export function WirelessConnection({ onOpenDevice }: { onOpenDevice: (connection
     if (disabled || active.current || action === "pair" && platform === "harmony") return;
     const target = (action === "pair" ? pairTarget : connectTarget).trim();
     if (!target || action === "pair" && platform === "android" && !/^[0-9]{6}$/.test(code)) return;
-    const reference = requestReference(`device.wireless.${action}`, workspace);
-    const original: Pending = { platform, action, target, reference };
+    const original: Pending = { platform, action, target };
     const view = currentView.current;
     const pairCode = code;
-    // The code belongs only to this invocation; original-request reads never resend it.
     setCode("");
-    try { addPending(original); } catch {
-      setError("无法保存原请求定位符，尚未发起操作。请检查本机存储。");
-      return;
-    }
     setBusy(true);
     setError("");
     setReceipt(null);
@@ -230,14 +182,13 @@ export function WirelessConnection({ onOpenDevice }: { onOpenDevice: (connection
       await perform(async () => {
         try {
           const result = action === "connect"
-            ? await call("device.wireless.connect", workspace, { platform: original.platform, target }, reference.requestId)
+            ? await call("device.wireless.connect", workspace, { platform: original.platform, target })
             : original.platform === "android"
-              ? await call("device.wireless.pair", workspace, { platform: "android", target, pairCode }, reference.requestId)
-              : await call("device.wireless.pair", workspace, { platform: "ios", target }, reference.requestId);
+              ? await call("device.wireless.pair", workspace, { platform: "android", target, pairCode })
+              : await call("device.wireless.pair", workspace, { platform: "ios", target });
           if (isCurrent(view)) await accept(result, original, view);
         } catch (reason) {
           if (isCurrent(view)) {
-            if (!uncertain(reason)) forgetPending(original);
             setError(requestErrorMessage(reason));
           }
           throw reason;
@@ -249,31 +200,6 @@ export function WirelessConnection({ onOpenDevice }: { onOpenDevice: (connection
     }
   }
 
-  async function readReceipt(original: Pending) {
-    if (disabled || active.current) return;
-    const view = currentView.current;
-    active.current = true;
-    setBusy(true);
-    setError("");
-    try {
-      await perform(async () => {
-        try {
-          const response = await readOriginalRequest(original.reference);
-          if (response.error?.code) throw new StudioError(response.error.code, response.error.message, response.error.data, original.reference);
-          if (isCurrent(view)) await accept(response.result, original, view);
-        } catch (reason) {
-          if (isCurrent(view)) {
-            if (!uncertain(reason)) forgetPending(original);
-            setError(requestErrorMessage(reason));
-          }
-          throw reason;
-        }
-      });
-    } finally {
-      active.current = false;
-      if (mounted.current) setBusy(false);
-    }
-  }
 
   return <details className="panel" open>
     <summary>接入无线调试设备</summary>
@@ -351,24 +277,9 @@ export function WirelessConnection({ onOpenDevice }: { onOpenDevice: (connection
     </>}
     <p>连接目标：{connectTarget ? <code>{connectTarget}</code> : "请从发现列表选择"}。</p>
     <button type="button" disabled={disabled || !connectTarget.trim()} onClick={() => void submit("connect")}>
-      {platform === "ios" ? "核对 Apple 当前无线载体" : pending.some(item => item.platform === platform && item.action === "connect")
-        ? "用当前候选发起新的连接核对" : "连接并核对无线载体"}
+      {platform === "ios" ? "核对 Apple 当前无线载体" : "连接并核对无线载体"}
     </button>
     {platform === "ios" && <p className="muted">此按钮读取 Apple 当前连接并核对同一硬件；网络连接需先在 Device Hub 完成。</p>}
-    {pending.length > 0 && <div role="status" className="warning-text">
-      <p>{pending.length} 个连接结果待确认。系统可能已经执行，但尚未取得确定结果；不会自动重试，也不会用当前发现结果覆盖旧结果。</p>
-      <p>可先查看结果；如需核对另一个目标，请先明确选择当前候选，再发起新的连接核对。</p>
-      <details>
-        <summary>查看结果与诊断详情</summary>
-        <p>以下条目保留原请求定位符和系统操作目标，用于只读查询；不会重新发送操作。</p>
-        {pending.map(item => <div key={item.reference.requestId}>
-          <p>{names[item.platform]} 原{item.action === "pair" ? "系统配对" : "无线连接"}请求：
-            <code>{item.reference.requestId}</code> · <code>{item.target}</code>。</p>
-          <button type="button" disabled={disabled} onClick={() => void readReceipt(item)}>查看此原请求结果</button>
-        </div>)}
-        <p>新的连接核对使用新的定位符；旧条目仍按“连接结果待确认”保留。</p>
-      </details>
-    </div>}
     {receipt && <div role="status">
       <p>{names[receipt.platform]} · {receipt.stage === "paired" ? "系统配对已确认" : "无线调试载体已确认"} · <code>{receipt.target}</code> · {receipt.checkedAt}</p>
       {receipt.stage === "paired" ? <p>连接阶段需另行核对。{receipt.pairingIdentity && <>配对身份：<code>{receipt.pairingIdentity}</code>。</>}</p>

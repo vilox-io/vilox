@@ -19,12 +19,12 @@ type Provider struct {
 	AgentControlDelivery string
 	AgentControlCall     func(context.Context, contracts.Device, string, any, any) error
 	*providers.PlatformProvider
-	WebInspectorHelper                          string
-	plistTool, signTool, processTool, xcodeTool string
+	WebInspectorHelper                string
+	plistTool, processTool, xcodeTool string
 }
 
 func New(tool string, r *providers.AgentRegistry) *Provider {
-	p := &Provider{PlatformProvider: &providers.PlatformProvider{Name: "ios", Tool: tool, Registry: r}, plistTool: "plutil", signTool: "codesign", processTool: "/bin/ps", xcodeTool: "xcodebuild"}
+	p := &Provider{PlatformProvider: &providers.PlatformProvider{Name: "ios", Tool: tool, Registry: r}, plistTool: "plutil", processTool: "/bin/ps", xcodeTool: "xcodebuild"}
 	p.RuntimeBoot = p.runtimeBoot
 	return p
 }
@@ -82,12 +82,8 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 		if e := providers.VerifyIOSSimulator(ctx, p.Tool, r.BaseDevice); e != nil {
 			return r, e
 		}
-		_, scheduled, e := p.runnerState(ctx, r.BaseDevice)
-		if e != nil {
+		if e := p.stopScheduledSimulatorRunner(ctx, r.BaseDevice); e != nil {
 			return r, e
-		}
-		if scheduled {
-			return r, &providers.PrepareError{Code: "IOS_SIMULATOR_RUNNER_ALREADY_PRESENT", BeforeEffect: true}
 		}
 	} else {
 		actualEndpoint, routeErr := p.physicalPreparationRoute(ctx, identity, prep.Transport)
@@ -118,7 +114,7 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	if e != nil {
 		return r, e
 	}
-	if e = p.validateDelivery(ctx, r.BaseDevice, artifact, delivery); e != nil {
+	if e = p.validateDelivery(ctx, artifact, delivery); e != nil {
 		return r, e
 	}
 	r.Parameters["productEntries"] = entries
@@ -134,7 +130,7 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	r.Parameters["runnerBundleId"] = runnerBundleID
 	r.Parameters["runnerExecutableName"] = executable
 	if !simulator {
-		if err := p.requirePhysicalRunnerAbsent(ctx, r); err != nil {
+		if err := p.stopPhysicalRunner(ctx, r); err != nil {
 			return r, err
 		}
 	}
@@ -328,17 +324,13 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 	case "install_agent":
 		return p.installAgentDelivery(ctx, r, index)
 	case "launch":
-		if err := p.requireAgentInstallReceipt(r); err != nil {
-			return providers.PreparationResult{}, err
-		}
 		if simulator {
-			_, scheduled, e := p.runnerState(ctx, r.BaseDevice)
-			if e != nil || scheduled {
-				return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "not-dispatched", false)}, errors.New("IOS_SIMULATOR_RUNNER_ALREADY_PRESENT")
+			if e := p.stopScheduledSimulatorRunner(ctx, r.BaseDevice); e != nil {
+				return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "not-dispatched", false)}, e
 			}
 		}
 		if !simulator {
-			if err := p.requirePhysicalRunnerAbsent(ctx, r); err != nil {
+			if err := p.stopPhysicalRunner(ctx, r); err != nil {
 				return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "not-dispatched", false)}, err
 			}
 			if err := p.ValidatePreparationTransport(ctx, r.BaseDevice, providers.Preparation{Transport: providers.Parameter(r, "transport")}); err != nil {

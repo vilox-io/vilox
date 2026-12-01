@@ -120,7 +120,7 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 			return "", providers.RejectApp(err)
 		}
 		defer cleanup()
-		if err := p.validateBundle(ctx, d, bundle, r.AppID); err != nil {
+		if err := p.validateInstallBundle(ctx, d, bundle, r.AppID); err != nil {
 			return "", providers.RejectApp(err)
 		}
 		return p.installBundle(ctx, d, r.AppID, bundle, commands.Run)

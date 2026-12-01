@@ -15,8 +15,10 @@ import (
 
 // DevEco's official `emulator -list -details` describes local instances.
 // A TCP connect key alone never identifies a simulator: a forwarded physical
-// device can have the same address shape. Only a running instance with an
-// explicit port that matches a connected HDC target supplies that proof.
+// device can have the same address shape. A running instance is classified
+// only from its exact owned emulator process and that process's owned loopback
+// listener. A normal boot has no saved port, so exactly one loopback listener
+// supplies the default.
 type emulatorRuntime struct {
 	Name         string `json:"name"`
 	UUID         string `json:"uuid"`
@@ -31,6 +33,14 @@ type emulatorRuntime struct {
 
 var emulatorUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 var emulatorArchitecture = regexp.MustCompile(`^[A-Za-z0-9_+-]{1,64}$`)
+
+func validEmulatorPort(value string) (string, bool) {
+	port, err := strconv.Atoi(value)
+	if err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != value {
+		return "", false
+	}
+	return value, true
+}
 
 func indexEmulatorInventory(instances []emulatorRuntime) (map[string]emulatorRuntime, []providers.DiscoveryFailure) {
 	result := map[string]emulatorRuntime{}
@@ -48,9 +58,7 @@ func indexEmulatorInventory(instances []emulatorRuntime) (map[string]emulatorRun
 		if instance.Running != "true" {
 			continue
 		}
-		port, err := strconv.Atoi(instance.Port)
-		// The installed official CLI documents -hdcPort as 10000..16555.
-		if err != nil || port < 10000 || port > 16555 || strconv.Itoa(port) != instance.Port {
+		if _, ok := validEmulatorPort(instance.Port); !ok {
 			failures = append(failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_PORT_UNCONFIRMED"})
 			continue
 		}
@@ -107,8 +115,8 @@ func (p *Provider) simulatorInventory(ctx context.Context) (map[string]emulatorR
 	if contracts.DecodeJSON(raw, &listed) != nil || listed == nil {
 		return nil, nil, errors.New("HARMONY_SIMULATOR_INVENTORY_UNCONFIRMED")
 	}
-	live, liveErr := p.liveEmulators(ctx, listed)
-	for _, instance := range live {
+	live, liveErr := p.liveEmulatorInventory(ctx, listed)
+	for _, instance := range live.instances {
 		for index := range listed {
 			if listed[index].UUID == instance.UUID {
 				listed[index] = instance
@@ -117,7 +125,15 @@ func (p *Provider) simulatorInventory(ctx context.Context) (map[string]emulatorR
 			}
 		}
 	}
+	// A process that matched one official instance but failed its owned listener
+	// or process-identity proof must not fall back to the stale official flags.
+	for index := range listed {
+		if live.failedUUIDs[listed[index].UUID] {
+			listed[index].Running = "false"
+		}
+	}
 	result, failures := indexEmulatorInventory(listed)
+	failures = append(failures, live.failures...)
 	if liveErr != nil {
 		failures = append(failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_PROCESS_UNCONFIRMED"})
 	}
@@ -137,12 +153,21 @@ func liveEmulatorPort(command, tool string, instance emulatorRuntime) (string, b
 	if instance.Name == "" || strings.TrimSpace(instance.Name) != instance.Name || strings.ContainsAny(instance.Name, "\t\r\n\x00") {
 		return "", false
 	}
-	var tail string
+	tail, matched := "", false
 	for _, operation := range []string{"-start", "-hvd"} {
-		if rest, ok := strings.CutPrefix(command, tool+" "+operation+" "+instance.Name+" "); ok {
-			tail = rest
+		prefix := tool + " " + operation + " " + instance.Name
+		if command == prefix {
+			matched = true
 			break
 		}
+		if rest, ok := strings.CutPrefix(command, prefix+" "); ok {
+			tail = rest
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return "", false
 	}
 	// ps renders argv without quoting. Match path arguments against DevEco's
 	// inventory before splitting the remaining scalar arguments.
@@ -171,27 +196,38 @@ func liveEmulatorPort(command, tool string, instance emulatorRuntime) (string, b
 	fields := strings.Fields(tail)
 	port := ""
 	seen := map[string]bool{}
-	for index := 0; index < len(fields); index += 2 {
-		if index+1 >= len(fields) || seen[fields[index]] {
+	for index := 0; index < len(fields); {
+		flag := fields[index]
+		if seen[flag] {
 			return "", false
 		}
-		seen[fields[index]] = true
-		switch fields[index] {
+		seen[flag] = true
+		switch flag {
+		case "-noWindow":
+			index++
 		case "-hdcPort":
-			n, err := strconv.Atoi(fields[index+1])
-			if err != nil || n < 10000 || n > 16555 || strconv.Itoa(n) != fields[index+1] {
+			if index+1 >= len(fields) {
 				return "", false
 			}
-			port = fields[index+1]
+			value, ok := validEmulatorPort(fields[index+1])
+			if !ok {
+				return "", false
+			}
+			port = value
+			index += 2
 		case "-bootmode":
+			if index+1 >= len(fields) {
+				return "", false
+			}
 			if mode := fields[index+1]; mode != "coldboot" && mode != "snapshot" && mode != "reset" {
 				return "", false
 			}
+			index += 2
 		default:
 			return "", false
 		}
 	}
-	return port, port != ""
+	return port, true
 }
 
 func consumeEmulatorPath(args, flag, path string) (string, bool) {
@@ -220,49 +256,120 @@ func (p *Provider) emulatorProcess(ctx context.Context, pid string) (string, err
 	return start, nil
 }
 
-func emulatorListener(raw []byte, pid, port string) bool {
+func emulatorListenerPorts(raw []byte, pid string) ([]string, bool) {
 	if len(raw) == 0 || len(raw) >= 4<<20 || raw[len(raw)-1] != '\n' {
-		return false
+		return nil, false
 	}
-	owner, listener, address := "", false, ""
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+	owner, address, listener := "", "", false
+	ports := []string{}
+	seen := map[string]bool{}
+	appendListener := func() {
+		if !listener {
+			return
+		}
+		value, ok := strings.CutPrefix(address, "127.0.0.1:")
+		if !ok {
+			return
+		}
+		port, ok := validEmulatorPort(value)
+		if !ok || seen[port] {
+			return
+		}
+		seen[port] = true
+		ports = append(ports, port)
+	}
+	for _, line := range strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n") {
 		if len(line) < 2 {
-			return false
+			return nil, false
 		}
 		switch line[0] {
 		case 'p':
 			if owner != "" {
-				return false
+				return nil, false
 			}
 			owner = line[1:]
+		case 'f':
+			appendListener()
+			address, listener = "", false
 		case 'n':
 			address = line[1:]
 		case 'T':
-			listener = listener || line == "TST=LISTEN" && address == "127.0.0.1:"+port
+			if line == "TST=LISTEN" {
+				listener = true
+			}
 		}
 	}
-	return owner == pid && listener
+	appendListener()
+	return ports, owner == pid
 }
 
-func (p *Provider) liveEmulators(ctx context.Context, listed []emulatorRuntime) (map[string]emulatorRuntime, error) {
+func emulatorListener(raw []byte, pid, port string) bool {
+	ports, ok := emulatorListenerPorts(raw, pid)
+	if !ok {
+		return false
+	}
+	for _, value := range ports {
+		if value == port {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Provider) ownedEmulatorListeners(ctx context.Context, pid, port string) ([]string, error) {
+	args := []string{"-nP", "-a", "-p", pid}
+	if port == "" {
+		args = append(args, "-iTCP")
+	} else {
+		args = append(args, "-iTCP:"+port)
+	}
+	args = append(args, "-sTCP:LISTEN", "-FpnT")
+	raw, err := providers.Run(ctx, providers.Command{Tool: p.socketTool, Args: args, Timeout: time.Second})
+	if err != nil {
+		return nil, err
+	}
+	ports, ok := emulatorListenerPorts(raw, pid)
+	if !ok {
+		return nil, errors.New("HARMONY_SIMULATOR_LISTENER_UNCONFIRMED")
+	}
+	if port != "" {
+		if len(ports) != 1 || ports[0] != port {
+			return nil, errors.New("HARMONY_SIMULATOR_LISTENER_UNCONFIRMED")
+		}
+	}
+	return ports, nil
+}
+
+type emulatorLiveInventory struct {
+	instances   map[string]emulatorRuntime
+	failures    []providers.DiscoveryFailure
+	failedUUIDs map[string]bool
+}
+
+func (p *Provider) liveEmulatorInventory(ctx context.Context, listed []emulatorRuntime) (emulatorLiveInventory, error) {
+	live := emulatorLiveInventory{
+		instances:   map[string]emulatorRuntime{},
+		failures:    []providers.DiscoveryFailure{},
+		failedUUIDs: map[string]bool{},
+	}
 	raw, err := providers.Run(ctx, providers.Command{Tool: p.processTool, Args: []string{"-axww", "-o", "uid=,pid=,args="}, Timeout: time.Second})
 	if err != nil || len(raw) == 0 || len(raw) >= 4<<20 || raw[len(raw)-1] != '\n' {
-		return nil, errors.New("HARMONY_SIMULATOR_PROCESS_INVENTORY_UNAVAILABLE")
+		return live, errors.New("HARMONY_SIMULATOR_PROCESS_INVENTORY_UNAVAILABLE")
 	}
 	identities := map[string]int{}
 	for _, instance := range listed {
 		identities[instance.UUID]++
 	}
-	result := map[string]emulatorRuntime{}
+	ambiguous := map[string]bool{}
 	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 3 {
-			return nil, errors.New("HARMONY_SIMULATOR_PROCESS_INVENTORY_INVALID")
+			return live, errors.New("HARMONY_SIMULATOR_PROCESS_INVENTORY_INVALID")
 		}
 		uid, uidErr := strconv.Atoi(fields[0])
 		pid, pidErr := strconv.Atoi(fields[1])
 		if uidErr != nil || pidErr != nil || pid < 1 {
-			return nil, errors.New("HARMONY_SIMULATOR_PROCESS_INVENTORY_INVALID")
+			return live, errors.New("HARMONY_SIMULATOR_PROCESS_INVENTORY_INVALID")
 		}
 		if uid != os.Getuid() {
 			continue
@@ -278,26 +385,53 @@ func (p *Provider) liveEmulators(ctx context.Context, listed []emulatorRuntime) 
 			}
 			before, err := p.emulatorProcess(ctx, fields[1])
 			if err != nil {
-				return nil, err
+				live.failedUUIDs[instance.UUID] = true
+				live.failures = append(live.failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_PROCESS_UNCONFIRMED"})
+				continue
 			}
-			listeners, err := providers.Run(ctx, providers.Command{Tool: p.socketTool, Args: []string{"-nP", "-a", "-p", fields[1], "-iTCP:" + port, "-sTCP:LISTEN", "-FpnT"}, Timeout: time.Second})
-			if err != nil || !emulatorListener(listeners, fields[1], port) {
-				return nil, errors.New("HARMONY_SIMULATOR_LISTENER_UNCONFIRMED")
+			listeners, err := p.ownedEmulatorListeners(ctx, fields[1], port)
+			if err != nil || len(listeners) != 1 {
+				live.failedUUIDs[instance.UUID] = true
+				live.failures = append(live.failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_PORT_UNCONFIRMED"})
+				continue
 			}
 			after, err := p.emulatorProcess(ctx, fields[1])
 			if err != nil || before != after {
-				return nil, errors.New("HARMONY_SIMULATOR_PROCESS_CHANGED")
+				live.failedUUIDs[instance.UUID] = true
+				live.failures = append(live.failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_PROCESS_UNCONFIRMED"})
+				continue
 			}
+			port = listeners[0]
 			target := "127.0.0.1:" + port
-			if _, exists := result[target]; exists {
-				return nil, errors.New("HARMONY_SIMULATOR_PORT_AMBIGUOUS")
+			if ambiguous[target] {
+				live.failedUUIDs[instance.UUID] = true
+				continue
+			}
+			if existing, exists := live.instances[target]; exists {
+				delete(live.instances, target)
+				ambiguous[target] = true
+				live.failedUUIDs[existing.UUID] = true
+				live.failedUUIDs[instance.UUID] = true
+				live.failures = append(live.failures, providers.DiscoveryFailure{Kind: "simulator", DebugTarget: target, Code: "HARMONY_SIMULATOR_PORT_AMBIGUOUS"})
+				continue
 			}
 			instance.Port = port
 			instance.HostPID, instance.HostStart = pid, before
-			result[target] = instance
+			live.instances[target] = instance
 		}
 	}
-	return result, nil
+	return live, nil
+}
+
+func (p *Provider) liveEmulators(ctx context.Context, listed []emulatorRuntime) (map[string]emulatorRuntime, error) {
+	live, err := p.liveEmulatorInventory(ctx, listed)
+	if err != nil {
+		return nil, err
+	}
+	if len(live.failures) != 0 {
+		return live.instances, errors.New(live.failures[0].Code)
+	}
+	return live.instances, nil
 }
 
 func (p *Provider) hdcInventory(ctx context.Context) (providers.Discovery, map[string]bool, error) {
@@ -312,17 +446,18 @@ func parseHDCTargets(raw []byte) (providers.Discovery, map[string]bool, error) {
 	report := providers.Discovery{Devices: []contracts.Device{}, CompletedKinds: []string{}, Failures: []providers.DiscoveryFailure{}}
 	local := map[string]bool{}
 	text := strings.TrimSpace(string(raw))
-	if text == "[Empty]" {
-		return report, local, nil
-	}
 	if text == "" {
 		return report, nil, errors.New("HARMONY_HDC_INVENTORY_UNCONFIRMED")
 	}
 	seen := map[string]bool{}
 	// providers.Run already strips the hdc client's own stdout warning lines.
 	lines := strings.Split(text, "\n")
-	if len(lines) == 1 && strings.HasPrefix(strings.TrimSpace(lines[0]), "[Empty]") {
-		return report, local, nil
+	if len(lines) == 1 {
+		// The official client emits "[Empty]\r\thdc" when no targets exist.
+		fields := strings.Fields(lines[0])
+		if (len(fields) == 1 && fields[0] == "[Empty]") || (len(fields) == 2 && fields[0] == "[Empty]" && fields[1] == "hdc") {
+			return report, local, nil
+		}
 	}
 	for _, line := range lines {
 		fields := strings.Fields(line)

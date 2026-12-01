@@ -11,9 +11,9 @@ import (
 var descriptions = map[string]string{
 	"vilox_workspace":   "List projects and explicitly select one workspace for this connection. Selection cannot switch to another workspace.",
 	"vilox_devices":     "Discover devices, inspect readiness and prepare device access.",
-	"vilox_app":         "Manage installed Apps and reconcile an operation whose effect is unknown. Reconciliation never repeats the original operation.",
+	"vilox_app":         "Manage installed Apps, inspect their declared components and use an owned App SDK session.",
 	"vilox_screen":      "Open an owned inspection session, observe its screen and marked tree, renew or close that session.",
-	"vilox_act":         "Perform native actions in an owned session and reconcile unknown input effects without repeating them.",
+	"vilox_act":         "Perform native actions in an owned session and read their saved input facts.",
 	"vilox_assert":      "Wait for native conditions or collect matching elements in an owned inspection session.",
 	"vilox_net_capture": "Open, prepare, verify, inspect and close one owned network Session; read its certificate/profile materials. Product approval uses the separate human-only CLI/Studio authorization action. Run handover and restoration belong to the Session.",
 	"vilox_net_mock":    "Apply scoped network Mock rules and inspect or reset Mock state.",
@@ -28,9 +28,6 @@ var descriptions = map[string]string{
 // Tool membership and authorization remain exclusively in the generated method table.
 func Action(tool, method string) string {
 	prefix := map[string]string{"vilox_workspace": "workspace.", "vilox_devices": "device.", "vilox_app": "device.app.", "vilox_screen": "manual.", "vilox_act": "manual.", "vilox_assert": "manual.", "vilox_net_capture": "network.", "vilox_net_mock": "network.", "vilox_test_run": "run.", "vilox_trace": "report.", "vilox_explore": "explore.", "vilox_recording": "recording."}[tool]
-	if tool == "vilox_act" && method == "input.reconcile" {
-		return "reconcile"
-	}
 	if prefix != "" {
 		return strings.TrimPrefix(method, prefix)
 	}

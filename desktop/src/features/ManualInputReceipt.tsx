@@ -1,5 +1,4 @@
 import { useState } from "react";
-import type { StudioRequestReference } from "../bridge";
 import type { DeviceOperation, NativeInput } from "../generated/protocol";
 
 export interface ManualInputReceiptFacts {
@@ -9,13 +8,12 @@ export interface ManualInputReceiptFacts {
   method: "manual.input" | "recording.input";
   operation: string;
   submittedOperationId?: string;
-  request?: StudioRequestReference;
   recordingId?: string;
   observationId: string;
   screenshotRef?: string;
   operationReceipt?: Pick<DeviceOperation, "operationId" | "state" | "code" | "startedAt" | "updatedAt">;
   input?: ReturnType<typeof publicInputReceipt>;
-  rpcError?: { code?: string; settlement?: string; notAdmitted?: boolean; responseUnconfirmed: boolean };
+  rpcError?: { code?: string; settlement?: string; notAdmitted?: boolean };
 }
 
 // Copy public receipt facts explicitly; input payloads, target text, captures
@@ -52,8 +50,6 @@ export function ManualInputReceipt({ value }: { value: ManualInputReceiptFacts }
   const queries = {
     input: input?.inputId ? { method: "input.get", workspaceId: value.workspaceId, params: { inputId: input.inputId } } : undefined,
     operation: operationId ? { method: "device.operation.get", workspaceId: value.workspaceId, params: { operationId } } : undefined,
-    request: value.request ? { method: "request.status", workspaceId: value.request.workspaceId,
-      params: { method: value.request.method, requestId: value.request.requestId } } : undefined,
   };
   const exported = JSON.stringify({ ...value, readOnlyQueries: queries }, null, 2);
   return <section className="diagnostic" aria-label="原手工输入回执" data-operation-id={operationId} data-input-id={input?.inputId}>
@@ -61,7 +57,6 @@ export function ManualInputReceipt({ value }: { value: ManualInputReceiptFacts }
     <p role={input?.settlement === "settled_ok" && !value.rpcError ? "status" : "alert"}>
       原生结算：<strong>{input?.settlement ?? value.rpcError?.settlement ?? "未返回结算回执"}</strong>
       {value.operationReceipt && <> · 操作状态：{value.operationReceipt.state}</>}
-      {value.rpcError?.responseUnconfirmed && " · 原 RPC 响应未确认"}
     </p>
     <p>项目：<code>{value.workspaceId}</code> · 设备：<code>{value.deviceId}</code><br />
       原控制 hold：<code>{value.holdId}</code></p>
@@ -70,7 +65,6 @@ export function ManualInputReceipt({ value }: { value: ManualInputReceiptFacts }
     {input && <p>原生输入 inputId：<code>{input.inputId}</code> · 原生会话：<code>{input.sessionId}</code>
       {input.holdId && <> · 回执 hold：<code>{input.holdId}</code></>}</p>}
     {input?.execution && <p>原生执行 requestId：<code>{input.execution.requestId}</code> · {input.execution.status}</p>}
-    {value.request && <p>Engine RPC：<code>{value.request.method}</code> · requestId：<code>{value.request.requestId}</code></p>}
     {value.rpcError?.code && <p>RPC／响应诊断码：<code>{value.rpcError.code}</code></p>}
     {value.operationReceipt?.code && <p>操作诊断码：<code>{value.operationReceipt.code}</code></p>}
     {input?.errorCode && <p>输入诊断码：<code>{input.errorCode}</code></p>}
@@ -80,7 +74,6 @@ export function ManualInputReceipt({ value }: { value: ManualInputReceiptFacts }
     {input?.execution?.act && <p>原生 Act：<code>{input.execution.act.actionId}</code> · effect {input.execution.act.effect}
       {input.execution.act.failure && <> · {input.execution.act.failure}</>}</p>}
     {value.screenshotRef && <p>输入依据截图 evidenceRef：<code>{value.screenshotRef}</code></p>}
-    {input?.releaseProofRef && <p>原输入释放证明：<code>{input.releaseProofRef}</code></p>}
     <p className="muted">更新画面或结束控制不会改变这份回执。下方定位只用于查询原记录，不会重放输入；原生 requestId 不用于 Engine RPC 查询。</p>
     <details><summary>复制公开回执与只读查询定位</summary>
       <textarea className="code-editor" aria-label="原输入公开回执 JSON" readOnly rows={10} value={exported} />

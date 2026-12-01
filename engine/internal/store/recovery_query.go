@@ -13,13 +13,12 @@ type WorkerRecoverySource struct {
 	Revision  int64
 }
 
-// A status label without its original retirement proof still owns recovery.
-// This differs from the generic run-resource predicate below.
+// Startup observes every worker closure that has not been closed. It does not
+// depend on a proof reference to decide whether a prior process is settled.
 const workerRecoveryPredicate = `kind='closure' AND json_extract(body,'$.kind') IN ('worker_process','worker_context')
- AND NOT (coalesce(json_extract(body,'$.status'),'') IN ('closed','superseded')
- AND coalesce(json_extract(body,'$.proofRef'),'')!='')`
+ AND coalesce(json_extract(body,'$.status'),'')!='closed'`
 
-const workerSourcesForRecoverySQL = `SELECT workspace,body,revision FROM docs INDEXED BY docs_recovery_worker
+const workerSourcesForRecoverySQL = `SELECT workspace,body,revision FROM docs
  WHERE ` + workerRecoveryPredicate + ` ORDER BY created,id`
 
 // Return the original scope and revision with each unsettled local process.

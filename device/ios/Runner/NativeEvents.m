@@ -3538,8 +3538,9 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         }];
         return YES;
     } @catch (NSException *exception) {
-        // The daemon may already have accepted the event. The session requires a Runner restart.
-        if (error) *error = ViloxEventError(@"XCTest dispatch exception; effect unknown");
+        // The daemon may already have accepted the event. Report the failure
+        // without replaying the submitted record.
+        if (error) *error = ViloxEventError(@"XCTest dispatch exception after submission");
         return NO;
     }
 }
@@ -3629,7 +3630,7 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         // readback must not erase its completion and strand the input lane.
         if (completed) return @{@"dispatched": @YES, @"confirmed": @NO};
         if (!invoking) return @{@"dispatched": @NO, @"confirmed": @NO};
-        if (error) *error = ViloxEventError(@"XCTest lifecycle exception; effect unknown");
+        if (error) *error = ViloxEventError(@"XCTest lifecycle exception after dispatch");
         return nil;
     } @finally {
         if (started) {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useStudio } from "../StudioContext";
-import { call, readOriginalRequest, requestReference, requestResultUnconfirmed, StudioError, type StudioRequestReference } from "../bridge";
+import { call, StudioError } from "../bridge";
 import type { Perform, Draft, Session } from "../types";
 import type {
   Device,
@@ -27,7 +27,7 @@ import {
   names,
 } from "../components/ui";
 import { DevicePreparation } from "./DevicePreparation";
-import { androidDebugIssue, deviceState, deviceRecoveryPlan, canObserve, canInput, deviceCarriers, deviceOccupancyLabel } from "../device-state";
+import { androidDebugIssue, deviceState, canObserve, canInput, deviceCarriers, deviceOccupancyLabel } from "../device-state";
 import { Preview } from "../Preview";
 import { createCanvasGesture, type CanvasCancellation, type CanvasPointer, type CanvasSurface } from "../canvas-gesture";
 import { recordingClient, type RecordingView } from "../recording-client";
@@ -54,7 +54,6 @@ export function DeviceCard({
   workspace,
   online,
   perform,
-  attention,
   onDraft,
   workspaceView = "control",
   wirelessConnection,
@@ -65,7 +64,6 @@ export function DeviceCard({
   workspace: string;
   online: boolean;
   perform: Perform;
-  attention: (unknownInput?: boolean) => void;
   onDraft: (workspaceId: string, reference: CaseDraftBase) => void;
   workspaceView?: "control" | "inspector" | "recording";
   wirelessConnection?: WirelessConnectResult;
@@ -76,7 +74,7 @@ export function DeviceCard({
   const hold = manualHold && manualHold.workspaceId === workspace &&
     manualHold.deviceId === d.deviceId && manualHold.holdId === d.holdId &&
     manualHold.ownerKind === "manual" &&
-    ["active", "offline_hold", "needs_attention"].includes(manualHold.state)
+    manualHold.state === "active"
       ? manualHold : null;
   const nativeReady = canObserve(d);
   const ownerKey = [workspace, d.deviceId, hold?.holdId ?? "", hold?.epoch ?? "", d.epoch].join(":");
@@ -85,7 +83,6 @@ export function DeviceCard({
   const [frame, setFrame] = useState<{ key: string; observation: Observation; image: string } | null>(null);
   const [readyKey, setReadyKey] = useState("");
   const [controlHold, setControlHold] = useState("");
-  const [unknownKey, setUnknownKey] = useState("");
   const [pendingKey, setPendingKey] = useState("");
   const [readingOwner, setReadingOwner] = useState("");
   const [sessionError, setSessionError] = useState<{ owner: string; message: string } | null>(null);
@@ -94,11 +91,9 @@ export function DeviceCard({
   const pending = useRef("");
   const capture = useRef(0);
   const latest = useRef({ key: sessionKey, owner: ownerKey, receiptScope, online, mounted: true, controllable: false, readable: false, activeInputId: d.activeInputId ?? "", observationId: "" });
-  const hasUnknown = unknownKey === ownerKey;
   const state = deviceState(d);
-  const recovery = deviceRecoveryPlan(d, preparation, hold, hasUnknown);
   const debugIssue = androidDebugIssue(d);
-  const readable = !!hold && nativeReady && !d.fenced && hold.state !== "needs_attention" && !hasUnknown;
+  const readable = !!hold && nativeReady;
   const eligible = readable && !d.activeInputId;
   const visibleFrame = frame?.key === sessionKey && eligible ? frame : null;
   const observation = visibleFrame?.observation ?? null;
@@ -107,12 +102,11 @@ export function DeviceCard({
   const [recordNotice, setRecordNotice] = useState("");
   const [recordingView, setRecordingView] = useState<RecordingView>({ key: sessionKey, busy: false, message: "" });
   const recorder = useMemo(() => recordingClient({ workspace, device: d.deviceId, hold: hold?.holdId ?? "", epoch: hold?.epoch ?? d.epoch,
-    session: d.control?.sessionId ?? "", key: sessionKey }, { invoke: call, reference: requestReference,
-    storage: { getItem: key => window.localStorage.getItem(key), setItem: (key,value) => window.localStorage.setItem(key,value) } },
+    session: d.control?.sessionId ?? "", key: sessionKey }, { invoke: call },
     value => { if (latest.current.mounted && latest.current.key === sessionKey) setRecordingView(value); }), [workspace,d.deviceId,sessionKey]);
   const recordingState = recordingView.key === sessionKey ? recordingView : undefined;
   const recorded = recordingState?.value;
-  const recording = recorded?.state === "recording" && !recordingState?.pending;
+  const recording = recorded?.state === "recording";
   const [selection, setSelection] = useState<NativeSelection | null>(null);
   const selected = selectedNativeNode(selection, sessionKey, observation);
   // Portable identity survives a normal fresh capture, but a different App,
@@ -120,15 +114,6 @@ export function DeviceCard({
   const textScope = selection ? JSON.stringify([sessionKey, selection.appContext, selection.selector ?? { nodeId: selection.nodeId }]) : "";
   const [setup, setSetup] = useState(false);
   const setupSection = useRef<HTMLDivElement>(null);
-  const switchStorageKey = `vilox:wireless-switch:${workspace}:${d.deviceId}`;
-  type SwitchRequest = { reference: StudioRequestReference; preparationId: string; sessionId: string };
-  const [switchRequest, setSwitchRequest] = useState<SwitchRequest | null>(() => {
-    try {
-      const value = JSON.parse(window.localStorage.getItem(switchStorageKey) ?? "null") as SwitchRequest | null;
-      return value?.reference?.method === "device.connection.switchWireless" && value.reference.workspaceId === workspace &&
-        typeof value.reference.requestId === "string" && typeof value.preparationId === "string" && typeof value.sessionId === "string" ? value : null;
-    } catch { return null; }
-  });
   const [switchBusy, setSwitchBusy] = useState(false);
   const switchActive = useRef(false);
   const [switchNotice, setSwitchNotice] = useState("");
@@ -143,7 +128,6 @@ export function DeviceCard({
       ? [{ target: wirelessConnection.target, label: "无线入口已确认" }]
       : []),
   ].filter((item, index, all) => all.findIndex(candidate => candidate.target === item.target) === index);
-  useEffect(() => { if (switchRequest) setSetup(true); }, [switchRequest]);
   useEffect(() => {
     if (!wirelessConnection) return;
     setSetup(true);
@@ -154,37 +138,21 @@ export function DeviceCard({
       setupSection.current?.focus({ preventScroll: true });
     }
   }, [setup, wirelessConnection]);
-  async function switchWireless(readOriginal = false) {
-    if (switchActive.current || !online || !readOriginal && (switchRequest || d.holdId || d.fenced || d.activeInputId || preparation?.state !== "completed" || !d.control?.sessionId || !wirelessTargets.length)) return;
-    const original = readOriginal ? switchRequest : { reference: requestReference("device.connection.switchWireless", workspace),
-      preparationId: d.preparationId ?? "", sessionId: d.control?.sessionId ?? "" };
-    if (!original) return;
-    try {
-      window.localStorage.setItem(switchStorageKey, JSON.stringify(original));
-    } catch { setSwitchNotice("无法保存原切换请求定位符，尚未发起操作。"); return; }
-    setSwitchRequest(original);
+  async function switchWireless() {
+    if (switchActive.current || !online || d.holdId || d.activeInputId || preparation?.state !== "completed" || !d.control?.sessionId || !wirelessTargets.length) return;
+    const sessionId = d.control.sessionId;
     switchActive.current = true;
     setSwitchBusy(true);
     setSwitchNotice("");
     await perform(async () => {
       try {
-        const response = readOriginal ? await readOriginalRequest(original.reference) : null;
-        if (response?.error?.code) throw new StudioError(response.error.code, response.error.message, response.error.data, original.reference);
-        const result = response ? response.result as Device : await call("device.connection.switchWireless", workspace,
-          { deviceId: d.deviceId }, original.reference.requestId);
-        if (!result || result.deviceId !== d.deviceId || result.platform !== d.platform || result.control?.sessionId !== original.sessionId)
-          throw new StudioError("WIRELESS_SWITCH_RECEIPT_UNCONFIRMED", "原切换回执尚未核对到同一设备与原生会话。", { settlement: "effects_unknown" }, original.reference);
-        window.localStorage.removeItem(switchStorageKey);
-        setSwitchRequest(null);
-        setSwitchNotice("原切换请求已确认。请核对下方接入进度与当前原生控制状态；拔线后的实际操作仍须另行验证。");
+        const result = await call("device.connection.switchWireless", workspace, { deviceId: d.deviceId });
+        if (!result || result.deviceId !== d.deviceId || result.platform !== d.platform || result.control?.sessionId !== sessionId)
+          throw new StudioError("WIRELESS_SWITCH_RECEIPT_UNCONFIRMED", "切换回执与当前设备或原生会话不一致。");
+        setSwitchNotice("已切换无线连接。请核对下方接入进度与当前原生控制状态。");
         return result;
       } catch (reason) {
-        const effectUnknown = reason instanceof StudioError && reason.data && typeof reason.data === "object" && "settlement" in reason.data && reason.data.settlement === "effects_unknown";
-        if (!requestResultUnconfirmed(reason) && !effectUnknown && !(reason instanceof StudioError && reason.code === "WIRELESS_SWITCH_RECEIPT_UNCONFIRMED")) {
-          window.localStorage.removeItem(switchStorageKey);
-          setSwitchRequest(null);
-        }
-        setSwitchNotice(reason instanceof Error ? reason.message : "切换结果未确认；请读取原请求。");
+        setSwitchNotice(reason instanceof Error ? reason.message : "切换失败。");
         throw reason;
       }
     });
@@ -193,7 +161,7 @@ export function DeviceCard({
   }
   const preparationClosed=preparation?.state==="resources_closed";
   const canvasFrame = useRef<HTMLDivElement>(null);
-  const acting = pendingKey === ownerKey || readingOwner === ownerKey || recordingState?.busy === true || !!recordingState?.pending;
+  const acting = pendingKey === ownerKey || readingOwner === ownerKey || recordingState?.busy === true;
   const blocked = !online || !eligible || readyKey !== sessionKey || !observation || acting;
   const supportedKeys = d.capabilities.key?.supportedKeys ?? [];
   const [canvasNotice, setCanvasNotice] = useState("");
@@ -418,9 +386,9 @@ export function DeviceCard({
         controlHold !== hold.holdId || !eligible || pending.current === ownerKey) return;
     initialRead.current = null;
     void readFrame(hold, sessionKey).catch(unavailable);
-  }, [sessionKey, online, d.fenced, d.activeInputId, hold?.state, unknownKey, pendingKey, controlHold]);
+  }, [sessionKey, online, d.activeInputId, hold?.state, pendingKey, controlHold]);
   useEffect(() => {
-    if (!online || !nativeReady || !hold || controlHold !== hold.holdId || d.fenced || hasUnknown || !["active", "offline_hold"].includes(hold.state)) return;
+    if (!online || !nativeReady || !hold || controlHold !== hold.holdId || hold.state !== "active") return;
     const key = sessionKey; const h = hold; let disposed = false;
     const timer = setInterval(() => {
       if (disposed || !current(key)) return;
@@ -430,7 +398,7 @@ export function DeviceCard({
       });
     }, 10000);
     return () => { disposed = true; clearInterval(timer); };
-  }, [sessionKey, online, nativeReady, d.fenced, hasUnknown, hold?.state, controlHold]);
+  }, [sessionKey, online, nativeReady, hold?.state, controlHold]);
   async function action(fn: (key: string) => Promise<unknown>) {
     const key = sessionKey;
     if (!current(key) || pending.current === ownerKey) return;
@@ -486,54 +454,49 @@ export function DeviceCard({
       }
       if (!current(key) || !latest.current.controllable || version !== capture.current) return;
       const inputId = recording ? "" : crypto.randomUUID();
-      const reference = recording ? undefined : requestReference("manual.input", workspace);
       let facts: ManualInputReceiptFacts = { workspaceId: workspace, deviceId: d.deviceId, holdId: h.holdId,
         method: recording ? "recording.input" : "manual.input", operation, observationId: prepared.obsId,
-        screenshotRef: prepared.screenshotRef, submittedOperationId: inputId || undefined, request: reference };
+        screenshotRef: prepared.screenshotRef, submittedOperationId: inputId || undefined };
       let receipt: NativeInput;
       try {
         const response = recording
           ? await recorder.input(operation as "tap" | "type" | "key" | "swipe" | "launch" | "terminate", dispatchParams, prepared.obsId)
-          : await call("manual.input", workspace, { holdId: h.holdId, operationId: inputId, operation, params: dispatchParams, observationId: prepared.obsId }, reference!.requestId);
+          : await call("manual.input", workspace, { holdId: h.holdId, operationId: inputId, operation, params: dispatchParams, observationId: prepared.obsId });
         let native: NativeInput | undefined;
         if ("recording" in response) {
           if (response.recording.workspaceId !== workspace || response.recording.deviceId !== d.deviceId || response.recording.holdId !== h.holdId)
-            throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "录制回执作用域与原控制不一致；保留原请求，未确认完成。");
+            throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "录制回执与当前控制不一致。");
           facts.recordingId = response.recording.recordingId;
           native = response.input;
         } else {
           if (response.workspaceId !== workspace || response.deviceId !== d.deviceId || response.operationId !== inputId || response.kind !== "native")
-            throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "操作回执作用域与原请求不一致；保留原定位符，未确认完成。");
+            throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "操作回执与当前设备不一致。");
           facts.operationReceipt = { operationId: response.operationId, state: response.state, code: response.code,
             startedAt: response.startedAt, updatedAt: response.updatedAt };
           native = "inputId" in response.result ? response.result : undefined;
         }
         if (!native && "recording" in response && response.recording.state === "incomplete" && !response.recording.pendingOperationId)
           throw new StudioError(response.recording.errorCode || "RECORDING_OPERATION_FAILED", "录制原操作未完成，Engine 未登记待结算输入；未生成成功步骤。");
-        if (!native) throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生操作回执未确认。");
+        if (!native) throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生操作回执缺少输入结果。");
         if (!("settlement" in native) || typeof native.settlement !== "string") throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生操作回执缺少有效结算结果。");
         if (native.deviceId !== d.deviceId || native.holdId !== h.holdId || !recording && native.inputId !== inputId)
-          throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生输入回执不属于原设备与控制；未确认完成。");
+          throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生输入回执不属于当前设备与控制。");
         facts.input = publicInputReceipt(native);
         retainInputReceipt(facts);
         receipt = native;
       } catch (error) {
         const data = error instanceof StudioError && error.data && typeof error.data === "object" && !Array.isArray(error.data)
           ? error.data as Record<string, unknown> : undefined;
-        if (error instanceof StudioError && error.request?.workspaceId === workspace && error.request.method === facts.method)
-          facts.request = error.request;
         facts.rpcError = { code: error instanceof StudioError ? error.code : undefined,
           settlement: typeof data?.settlement === "string" ? data.settlement : undefined,
-          notAdmitted: typeof data?.notAdmitted === "boolean" ? data.notAdmitted : undefined,
-          responseUnconfirmed: requestResultUnconfirmed(error) };
+          notAdmitted: typeof data?.notAdmitted === "boolean" ? data.notAdmitted : undefined };
         retainInputReceipt(facts);
-        const notAdmitted = error instanceof StudioError && !requestResultUnconfirmed(error) && !["NATIVE_EXECUTION_INTERRUPTED", "INPUT_ID_CONFLICT"].includes(error.code) &&
+        const notAdmitted = error instanceof StudioError && !["NATIVE_EXECUTION_INTERRUPTED", "INPUT_ID_CONFLICT"].includes(error.code) &&
           data?.notAdmitted === true && (data.operationId === undefined || data.operationId === "" || data.operationId === inputId) &&
           (data.settlement === undefined || data.settlement === "" || data.settlement === "not_sent");
         if (sameOwner(ownerKey)) {
           unavailable(error);
           if (notAdmitted && current(key)) setRecordNotice(`本次输入未准入${recording ? "，未写入录制" : ""}；请核对新画面后操作，原操作不会自动重发。`);
-          else if (requestResultUnconfirmed(error) || error instanceof StudioError && ["NATIVE_EXECUTION_INTERRUPTED", "INPUT_FENCED"].includes(error.code)) setUnknownKey(ownerKey);
         }
         throw error;
       }
@@ -546,13 +509,12 @@ export function DeviceCard({
         const result = {
           not_sent: "未发送",
           rejected_before_effect: "生效前拒绝",
-          settled_error: "执行失败（结果已确定）",
-          running: "执行中（结果未确认）",
-          interrupted: "执行中断（结果未确认）",
+          settled_error: "执行失败",
+          running: "执行中",
+          interrupted: "执行失败",
         }[receipt.settlement];
-        const error = new StudioError(code, "原生操作" + result + " · " + code, facts, facts.request);
+        const error = new StudioError(code, "原生操作" + result + " · " + code, facts);
         unavailable(error);
-        if (uncertain) setUnknownKey(ownerKey);
         throw error;
       }
       if (current(key)) setRecordNotice("");
@@ -594,7 +556,7 @@ export function DeviceCard({
   }
   return (
     <article
-      className={"device-card " + (state.status === "attention" ? "fenced" : "")}
+      className="device-card"
       data-device-id={d.deviceId}
       data-device-state={state.status}
       data-search={(d.alias ?? "") + " " + d.model + " " + d.platform}
@@ -668,19 +630,12 @@ export function DeviceCard({
         ) : (
           <div className="canvas-empty">
             <span>▣</span>
-            <p>
-              {d.fenced
-                ? "设备已隔离"
-                : hold
-                  ? "取一张新画面开始观察"
-                  : "打开手工控制后观察"}
-            </p>
+            <p>{hold ? "取一张新画面开始观察" : "打开手工控制后观察"}</p>
             <small>按需截图 · 预览不代表回执</small>
           </div>
         )}
         {workspaceView === "inspector" && observation && !preview && <InspectorOverlay observation={observation}
           selected={selected?.nodeId} choose={nodeId => { if (!blocked && current(sessionKey)) setSelection(captureNativeSelection(sessionKey, observation, nodeId)); }} />}
-        {d.fenced && <div className="canvas-fence">! 后续输入已阻断</div>}
       </div>
       <p className="muted" role="status">{preview ? "预览中；停止预览后操作采集画面。" : workspaceView === "inspector" ? "检查模式：画面选择只读取元素事实。需要操作时请明确点击下方操作按钮。" : "采集画面：单击点击，拖动滑动（0.1–3 秒）。"}{canvasNotice && ` ${canvasNotice}`}</p>
       {/* Keep the hint's space when focus leaves, so buttons do not move between pointerdown and pointerup. */}
@@ -695,14 +650,14 @@ export function DeviceCard({
       </div>
       <div className="actions preview-actions">
         <button
-          disabled={!online || !nativeReady || d.fenced}
+          disabled={!online || !nativeReady}
           onClick={() => setPreview("screenshots")}
         >
           实时截图
         </button>
         <button
           disabled={
-            !online || !nativeReady || d.fenced || d.capabilities["preview.h264"]?.status !== "available"
+            !online || !nativeReady || d.capabilities["preview.h264"]?.status !== "available"
           }
           title="视频路径须完成设备与引擎验证；不会静默切换控制通道"
           onClick={() => setPreview("h264")}
@@ -763,7 +718,7 @@ export function DeviceCard({
         ) : (
           <button
             className="primary"
-            disabled={!online || !nativeReady || d.fenced || !!d.holdId || acting}
+            disabled={!online || !nativeReady || !!d.holdId || acting}
             onClick={() => void action(async (key) => {
               try {
                 const opened = await call("manual.open", workspace, { deviceId: d.deviceId });
@@ -775,7 +730,7 @@ export function DeviceCard({
               } catch (error) {
                 if (error instanceof StudioError && error.code === "NATIVE_APP_SCOPE_PREPARATION_REQUIRED") {
                   if (current(key)) setSetup(true);
-                  throw new StudioError(error.code, "当前执行器尚未包含本项目的 App，请先完成下方准备步骤。", error.data, error.request);
+                  throw new StudioError(error.code, "当前执行器尚未包含本项目的 App，请先完成下方准备步骤。", error.data);
                 }
                 throw error;
               }
@@ -784,30 +739,12 @@ export function DeviceCard({
             手工控制
           </button>
         )}
-        {!!recovery.blockers.length && (
-          <button className="attention-button" onClick={() => attention(hasUnknown)}>
-            处理未确认操作
-          </button>
-        )}
-        {recovery.canResetExecution && !hasUnknown && !acting && (
-          <button
-            disabled={!online}
-            onClick={() => void perform(
-              () => call("device.resetExecution", workspace, { deviceId: d.deviceId, holdId: d.holdId }),
-              "执行会话重置请求已完成，请核对更新后的连接状态。",
-            )}
-          >
-            重置执行会话
-          </button>
-        )}
         <button disabled={!online} onClick={() => setSetup(!setup)}>
           准备步骤
         </button>
       </div>
       {hold && <div className="manual-session" role="status" data-hold-id={hold.holdId}>
-        {d.fenced || hold.state === "needs_attention" || hasUnknown
-          ? "原手工会话已保留，后续输入已阻断"
-          : !nativeReady ? "控制连接当前不可用；原手工会话已保留"
+        {!nativeReady ? "控制连接当前不可用；原手工会话已保留"
           : d.activeInputId ? "原生操作尚未结算，暂不接收新输入"
           : readingOwner === ownerKey ? "正在读取本次手工会话画面…"
           : readyKey === sessionKey ? "手工会话已连接 · 续约正常" : "原手工会话已保留，请更新画面后继续"}
@@ -815,9 +752,9 @@ export function DeviceCard({
       </div>}
       {(recordingState?.message || recordNotice) && <p className="warning-text" role="status">{recordNotice || recordingState?.message}</p>}
       {inputReceipt?.scope === receiptScope && <ManualInputReceipt
-        key={inputReceipt.value.request?.requestId ?? inputReceipt.value.input?.inputId ?? inputReceipt.value.submittedOperationId}
+        key={inputReceipt.value.input?.inputId ?? inputReceipt.value.submittedOperationId}
         value={inputReceipt.value} />}
-      {(recorded || recordingState?.pending) && <button disabled={!online || recordingState?.busy} onClick={() => void perform(() => recorder.read())}>只读核查原录制请求</button>}
+      {recorded && <button disabled={!online || recordingState?.busy} onClick={() => void perform(() => recorder.read())}>刷新录制状态</button>}
       <AppSDKTools key={sessionKey} workspace={workspace} device={d} hold={hold} online={online}
         ready={eligible && readyKey === sessionKey && !acting} observedApp={observation?.appContext ?? ""} perform={perform}
         recording={recordingState ? {view:recordingState,call:recorder.sdkCall} : undefined}/>
@@ -861,9 +798,9 @@ export function DeviceCard({
             {d.capabilities.key?.status !== "available" ? "当前设备未提供可用的独立按键能力。"
               : !supportedKeys.includes("Back") ? "当前设备未公布 Back 按键支持，返回不可用。" : ""}
           </p>
-          <button aria-pressed={recording} disabled={!online || recordingState?.busy || !!recordingState?.pending || (!recorded && blocked) || (!!recorded && recorded.state === "stopped")}
+          <button aria-pressed={recording} disabled={!online || recordingState?.busy || (!recorded && blocked) || (!!recorded && recorded.state === "stopped")}
             onClick={() => { setRecordNotice(""); void perform(() => recorded ? recorder.stop() : recorder.start()); }}>
-            {recorded && recorded.state !== "stopped" ? recorded.pendingOperationId ? "■ 停止并结算原录制" : "■ 停止并保存录制" : recorded?.state === "stopped" ? "录制已保存" : "● 录制操作"}
+            {recorded && recorded.state !== "stopped" ? "■ 停止并保存录制" : recorded?.state === "stopped" ? "录制已保存" : "● 录制操作"}
           </button>
           <button disabled={!recorded?.draft || recordingState?.busy || !online} onClick={() => { if (recorded?.draft) openRecordedDraft(recorded.draft); }}>
             查看已保存草稿（{recorded?.steps.length ?? 0}）
@@ -874,9 +811,8 @@ export function DeviceCard({
               condition === "checked" && typeof selected.checked !== "boolean"}
               onClick={() => void recordAssertion(condition)}>{{visible: "添加可见断言", text: "添加文本断言", checked: "添加勾选断言"}[condition]}</button>)}</div>}
           {recorded && <details open={workspaceView === "recording" ? true : undefined}><summary>Engine TypeScript · {recorded.state} · {recorded.steps.length} 步</summary>
-            {recorded.pendingOperationId && <p>尚无完整可保存源码；预览只包含已确认步骤，未确认的 SDK 调用不会成为成功操作或断言。</p>}
             <pre data-testid="recording-source">{recorded.source}</pre>
-            {recorded.pendingOperationId && <p>未结算原操作：<code>{recorded.pendingOperationId}</code>；未生成成功步骤。</p>}</details>}
+          </details>}
 
         </details>
       )}
@@ -956,12 +892,12 @@ export function DeviceCard({
               <p className="muted">当前 Apple 连接：{deviceCarriers(d)}。{d.presence?.basis}
                 准备前会核对所选连接；实际载体由 Apple 管理，Vilox 不会自动切换。</p>
             </>}
-            <button disabled={!online || !!d.holdId || (!!d.preparationId && !preparationClosed) || (d.fenced && !preparationClosed)}>
+            <button disabled={!online || !!d.holdId || (!!d.preparationId && !preparationClosed)}>
               准备此设备
             </button>
           </form>
 
-          <details open={!!wirelessConnection || !!switchRequest}>
+          <details open={!!wirelessConnection}>
             <summary>切换已准备的执行连接到无线载体</summary>
             <p className="muted">先通过无线接入入口完成系统配对与调试连接；这里核对并切换已有 Agent 执行连接。首次接入成功不代表当前执行连接已切换。</p>
             {d.platform === "ios" ? (
@@ -982,14 +918,12 @@ export function DeviceCard({
                   <p>当前设备清单没有可用的无线 carrier endpoint。请先在无线接入入口完成发现、系统配对与调试连接。</p>
                 </div>}
                 <p className="muted">原接入：<code>{d.preparationId || "尚未准备"}</code> · 原生会话：<code>{d.control?.sessionId || "待确认"}</code>。先完成准备并归还占用，再明确切换。</p>
-                <button disabled={!online || !!d.holdId || d.fenced || !!d.activeInputId || preparation?.state !== "completed" || !d.control?.sessionId || switchBusy || !!switchRequest || !wirelessTargets.length}>
-                  切换并核对原执行身份
+                <button disabled={!online || !!d.holdId || !!d.activeInputId || preparation?.state !== "completed" || !d.control?.sessionId || switchBusy || !wirelessTargets.length}>
+                  切换无线连接
                 </button>
               </form>
             )}
           </details>
-          {switchRequest && <div role="status"><p>原无线切换请求：<code>{switchRequest.reference.requestId}</code> · 原接入 <code>{switchRequest.preparationId}</code>。当前结果待核对；不会再次派发。</p>
-            <button type="button" disabled={!online || switchBusy} onClick={() => void switchWireless(true)}>读取原切换请求回执</button></div>}
           {switchNotice && <p role="status">{switchNotice}</p>}
           <p className="muted">
             连接后即可观察与运行任务；抓包和 Mock 按需启用。

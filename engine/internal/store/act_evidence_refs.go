@@ -107,7 +107,7 @@ func (s *Store) liveRunActEvidenceRefs(ctx context.Context, workspace string) ([
 				deviceAllowed = true
 			}
 		}
-		if run.RunID != runID || run.WorkspaceID != workspace || run.SealedAt != "" || input.InputID != inputID || input.OwnerID != runID || input.Operation != "act" || captureID != inputID || capture.InputID != inputID || capture.HoldID != input.HoldID || capture.DeviceID != input.DeviceID || capture.SessionID == "" || capture.SessionID != input.SessionID || hold.HoldID != input.HoldID || hold.WorkspaceID != workspace || hold.OwnerKind != "run" || hold.OwnerID != runID || hold.DeviceID != input.DeviceID || hold.Epoch != input.Epoch || !deviceAllowed || kind != "text" || ref == "" {
+		if run.RunID != runID || run.WorkspaceID != workspace || run.SealedAt != "" || input.InputID != inputID || input.OwnerID != runID || input.Operation != "act" || captureID != inputID || capture.InputID != inputID || capture.HoldID != input.HoldID || capture.DeviceID != input.DeviceID || capture.SessionID == "" || capture.SessionID != input.SessionID || hold.HoldID != input.HoldID || hold.WorkspaceID != workspace || hold.OwnerKind != "run" || hold.OwnerID != runID || hold.DeviceID != input.DeviceID || !deviceAllowed || kind != "text" || ref == "" {
 			return nil, ErrConflict
 		}
 		refs = append(refs, ref)

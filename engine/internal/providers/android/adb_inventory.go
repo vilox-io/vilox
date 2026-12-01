@@ -63,16 +63,3 @@ func lifecycleTransportID(inventory, target string) (string, error) {
 	}
 	return "", errors.New("ANDROID_LIFECYCLE_TRANSPORT_UNCONFIRMED")
 }
-
-func preparationTransportPresent(raw []byte, id string) (bool, error) {
-	rows, err := adbInventory(raw)
-	if err != nil {
-		return false, err
-	}
-	for _, row := range rows {
-		if row.id == id {
-			return true, nil
-		}
-	}
-	return false, nil
-}

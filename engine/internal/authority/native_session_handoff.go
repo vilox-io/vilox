@@ -79,20 +79,19 @@ func (a *Authority) confirmNativeSessionHandoffRead(ctx context.Context, workspa
 		return err
 	}
 	if device.DeviceID != intent.DeviceID || device.SessionID != intent.NewSessionID ||
-		device.PreparationID != intent.PreparationID || device.HoldID != intent.HoldID ||
-		device.Epoch != intent.Epoch || device.Fenced {
+		device.PreparationID != intent.PreparationID || device.HoldID != intent.HoldID {
 		return errors.New("NATIVE_SESSION_HANDOFF_DEVICE_CHANGED")
 	}
 	if attempt.AttemptID != intent.AttemptID || attempt.RunID != intent.RunID ||
 		attempt.DeviceID != intent.DeviceID || attempt.HoldID != intent.HoldID ||
-		attempt.EpochAtStart != intent.Epoch || attempt.SessionIDAtStart == "" ||
+		attempt.SessionIDAtStart == "" ||
 		attempt.SealedAt != "" || attempt.Lifecycle != "running" {
 		return errors.New("NATIVE_SESSION_HANDOFF_ATTEMPT_CHANGED")
 	}
 	if hold.HoldID != intent.HoldID || hold.WorkspaceID != workspace ||
 		hold.DeviceID != intent.DeviceID || hold.OwnerKind != "run" ||
 		hold.OwnerID != intent.RunID || hold.SessionID != intent.NewSessionID ||
-		hold.Epoch != intent.Epoch || hold.State != "active" {
+		hold.State != "active" {
 		return errors.New("NATIVE_SESSION_HANDOFF_HOLD_CHANGED")
 	}
 	if closure.ResourceID != intent.OldClosureID || closure.Kind != "native_session" ||
@@ -121,7 +120,7 @@ func (a *Authority) confirmNativeSessionHandoffRead(ctx context.Context, workspa
 		}
 	} else if head.CurrentSessionID != intent.OldSessionID || head.RunID != intent.RunID ||
 		head.HoldID != intent.HoldID || head.PreparationID != intent.PreparationID ||
-		head.Epoch != intent.Epoch || head.FromSessionID != attempt.SessionIDAtStart {
+		head.FromSessionID != attempt.SessionIDAtStart {
 		return errors.New("NATIVE_SESSION_HANDOFF_CHAIN_CHANGED")
 	}
 
@@ -175,7 +174,7 @@ func (a *Authority) RecoverAppSDKSessionSuccessor(ctx context.Context, workspace
 		return "", err
 	}
 	if current.DeviceID != deviceID || current.PreparationID == "" || current.HoldID != attempt.HoldID ||
-		current.Epoch != attempt.EpochAtStart || current.SessionID == "" || current.SessionID == oldSessionID || current.Fenced {
+		current.SessionID == "" || current.SessionID == oldSessionID {
 		return "", errors.New("NATIVE_SESSION_HANDOFF_DEVICE_CHANGED")
 	}
 	var hold contracts.Hold
@@ -185,7 +184,7 @@ func (a *Authority) RecoverAppSDKSessionSuccessor(ctx context.Context, workspace
 	}
 	if hold.HoldID != attempt.HoldID || hold.WorkspaceID != workspace || hold.DeviceID != deviceID ||
 		hold.OwnerKind != "run" || hold.OwnerID != attempt.RunID || hold.State != "active" ||
-		hold.SessionID != current.SessionID || hold.Epoch != current.Epoch {
+		hold.SessionID != current.SessionID {
 		return "", errors.New("NATIVE_SESSION_HANDOFF_HOLD_CHANGED")
 	}
 	var closure contracts.ResourceClosure

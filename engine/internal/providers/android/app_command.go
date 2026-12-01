@@ -40,15 +40,7 @@ func (p *Provider) closeAppCommand(ctx context.Context, record contracts.Prepara
 	if err != nil {
 		return "", err
 	}
-	// Only this preparation's script; it is removed after its native process.
-	transport, err := p.preparationTransport(record)
-	if err != nil {
-		return "", err
-	}
-	transport.boot = ""
-	if err = transport.verify(ctx); err != nil {
-		transport, err = p.pinTransport(ctx, record.BaseDevice, "")
-	}
+	transport, err := p.verifiedPreparationTransport(ctx, record)
 	if err != nil {
 		return "", err
 	}

@@ -101,11 +101,6 @@ func (p *Provider) closePreparationInstallation(ctx context.Context, r contracts
 	return p.closePreparationInstallationOn(ctx, r, resource, r.BaseDevice)
 }
 
-// Installation is an HDC shell job created before the native/UI session. Its
-// immutable job and private root own retirement even if a candidate was later
-// created. BaseDevice's boot is historical, not a fresh carrier observation;
-// inspectInstallationOn verifies current hardware and the original source's
-// root/script/job/receipts before any retirement or material removal.
 func validatePreparationHardwareCarrier(r contracts.PreparationRecord, carrier contracts.Device) error {
 	expected := r.BaseDevice
 	if expected.DeviceID == "" || expected.PlatformIdentityRef == "" || expected.Kind == "" || carrier.DebugTarget == "" {
@@ -119,16 +114,6 @@ func validatePreparationHardwareCarrier(r contracts.PreparationRecord, carrier c
 	return nil
 }
 
-func checkpointedPreparationInstallation(r contracts.PreparationRecord, b installSourceBinding, test bool) (installSourceSnapshot, error) {
-	_, key, _, _, _ := preparationInstallationNames(test)
-	encoded, encodeErr := json.Marshal(r.BindingProof[key+"Evidence"])
-	var persisted installSourceSnapshot
-	if encodeErr != nil || json.Unmarshal(encoded, &persisted) != nil || validateInstallSourceBinding(persisted.Binding) != nil || sourceBaseHash(persisted.Binding.Plan) != sourceBaseHash(b.Plan) || persisted.Binding.Plan.ArtifactHash != b.Plan.ArtifactHash || persisted.Binding.Plan.ArtifactSize != b.Plan.ArtifactSize || b.RootIdentity != "" && persisted.Binding.RootIdentity != b.RootIdentity {
-		return persisted, errors.New("HARMONY_INSTALL_SOURCE_EVIDENCE_NOT_CHECKPOINTED")
-	}
-	return persisted, nil
-}
-
 func (p *Provider) closePreparationInstallationOn(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device) (string, error) {
 	if err := validatePreparationHardwareCarrier(r, carrier); err != nil {
 		return "", err
@@ -138,159 +123,23 @@ func (p *Provider) closePreparationInstallationOn(ctx context.Context, r contrac
 	if err != nil {
 		return "", err
 	}
-	s, err := checkpointedPreparationInstallation(r, b, test)
+	s, err := p.inspectInstallationOn(ctx, b, carrier)
 	if err != nil {
 		return "", err
 	}
+	if !s.ProducerClosed {
+		return "", errors.New("HARMONY_INSTALL_SOURCE_STILL_RUNNING")
+	}
 	if resource.Kind == "harmony_main_install_source" || resource.Kind == "harmony_test_install_source" {
-		if s.ProducerClosed && s.Proof != "" {
-			s, err = p.closeInstallationMaterialOn(ctx, s, carrier, providers.Run)
-		}
-		if err == nil && (!s.ProducerClosed || !s.MaterialClosed) {
+		s, err = p.closeInstallationMaterialOn(ctx, s, carrier, providers.Run)
+		if err == nil && !s.MaterialClosed {
 			err = errors.New("HARMONY_INSTALL_SOURCE_CLOSURE_UNCONFIRMED")
 		}
-	} else if s.Outcome != "settled_ok" && s.Outcome != "settled_error" && s.Outcome != "retired_before_effect" {
+	} else if s.Outcome != "settled_ok" && s.Outcome != "settled_error" {
 		err = errors.New("HARMONY_INSTALL_EFFECT_COMPLETION_REQUIRED")
 	}
 	if err != nil {
 		return "", err
 	}
 	return s.Proof, nil
-}
-
-// An explicit executor retirement proves the installed package is absent.
-// That is enough to close an old installation resource without inventing the
-// original install result. For copied source material, remove the exact frozen
-// artifact after proving the original producer is closed and the remote root
-// still has its checkpointed identity.
-func (p *Provider) closePreparationInstallationAfterExecutorRetirement(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device, retirement providers.ExecutorResourceRetirementContext) (string, error) {
-	if err := validatePreparationHardwareCarrier(r, carrier); err != nil {
-		return "", err
-	}
-	test := resource.Kind == "harmony_test_installation" || resource.Kind == "harmony_test_install_source"
-	b, err := preparationInstallationBinding(r, test)
-	if err != nil {
-		return "", err
-	}
-	if resource.Kind == "harmony_main_installation" || resource.Kind == "harmony_test_installation" {
-		return retirement.Proof, nil
-	}
-	s, err := checkpointedPreparationInstallation(r, b, test)
-	if err != nil {
-		return "", err
-	}
-	if !s.ProducerClosed || !sourceDirectoryIdentity(s.Binding.RootIdentity) ||
-		s.Binding.Root != sourceRoot(b.Plan) || sourceBaseHash(s.Binding.Plan) != sourceBaseHash(b.Plan) ||
-		s.Binding.Plan.ArtifactHash != b.Plan.ArtifactHash || s.Binding.Plan.ArtifactSize != b.Plan.ArtifactSize ||
-		b.RootIdentity != "" && s.Binding.RootIdentity != b.RootIdentity {
-		return "", errors.New("HARMONY_INSTALL_SOURCE_CLOSURE_UNCONFIRMED")
-	}
-	body := "set -eu; [ ! -L " + word(s.Binding.Root) + " ]; [ \"$(/bin/toybox stat -c '%d:%i:%u:%g:%a' " + word(s.Binding.Root) + ")\" = " + word(s.Binding.RootIdentity) + " ]; " +
-		"if [ -e " + word(s.Binding.Root+"/artifact.hap") + " ] || [ -L " + word(s.Binding.Root+"/artifact.hap") + " ]; then " +
-		"[ -f " + word(s.Binding.Root+"/artifact.hap") + " ]; [ ! -L " + word(s.Binding.Root+"/artifact.hap") + " ]; " +
-		"[ \"$(/bin/toybox sha256sum " + word(s.Binding.Root+"/artifact.hap") + " | /bin/toybox cut -d ' ' -f 1)\" = " + word(s.Binding.Plan.ArtifactHash) + " ]; " +
-		"/bin/toybox rm " + word(s.Binding.Root+"/artifact.hap") + "; fi; /bin/toybox fsync " + word(s.Binding.Root)
-	if _, err = p.installationShellVia(ctx, carrier, body, providers.Run); err != nil {
-		return "", err
-	}
-	return "install-source-cleared-after-executor-retirement:" + retirement.Proof, nil
-}
-
-func (p *Provider) InspectPreparationInstallation(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device) (providers.PreparationResult, error) {
-	switch resource.Kind {
-	case "harmony_main_installation", "harmony_test_installation", "harmony_main_install_source", "harmony_test_install_source":
-	default:
-		return providers.PreparationResult{}, nil
-	}
-	if resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID {
-		return providers.PreparationResult{}, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
-	}
-	if err := validatePreparationHardwareCarrier(r, carrier); err != nil {
-		return providers.PreparationResult{}, err
-	}
-	test := resource.Kind == "harmony_test_installation" || resource.Kind == "harmony_test_install_source"
-	_, key, _, _, _ := preparationInstallationNames(test)
-	b, err := preparationInstallationBinding(r, test)
-	if err != nil {
-		return providers.PreparationResult{}, err
-	}
-	s, err := p.inspectPreparationInstallationSource(ctx, b, carrier)
-	if err != nil {
-		if !incompleteInstallation(err) || !sourceDirectoryIdentity(s.Binding.RootIdentity) || s.Binding.Root != sourceRoot(b.Plan) || sourceBaseHash(s.Binding.Plan) != sourceBaseHash(b.Plan) {
-			return providers.PreparationResult{Binding: map[string]any{key + "InspectionObservation": s, key + "TerminalUnavailable": err.Error()}}, err
-		}
-		return providers.PreparationResult{Binding: map[string]any{key + "Evidence": s, key + "TerminalUnavailable": err.Error()}}, nil
-	}
-	return providers.PreparationResult{Binding: map[string]any{key + "Evidence": s}}, nil
-}
-
-func (p *Provider) RetirePreparationInstallation(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device) (providers.PreparationResult, error) {
-	switch resource.Kind {
-	case "harmony_main_installation", "harmony_test_installation", "harmony_main_install_source", "harmony_test_install_source":
-	default:
-		return providers.PreparationResult{}, nil
-	}
-	if resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID {
-		return providers.PreparationResult{}, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
-	}
-	if err := validatePreparationHardwareCarrier(r, carrier); err != nil {
-		return providers.PreparationResult{}, err
-	}
-	test := resource.Kind == "harmony_test_installation" || resource.Kind == "harmony_test_install_source"
-	_, key, _, _, _ := preparationInstallationNames(test)
-	b, err := preparationInstallationBinding(r, test)
-	if err != nil {
-		return providers.PreparationResult{}, err
-	}
-	checkpoint, err := checkpointedPreparationInstallation(r, b, test)
-	if err != nil {
-		return providers.PreparationResult{}, err
-	}
-	if err := ctx.Err(); err != nil {
-		return providers.PreparationResult{Binding: map[string]any{key + "RetirementUnavailable": err.Error()}}, err
-	}
-	// The caller has persisted this original source observation. Retirement
-	// can only acquire its unclaimed gate; it cannot dispatch a package command.
-	retired, retireErr := p.retireInstallationOn(ctx, checkpoint.Binding, carrier, providers.Run)
-	result := providers.PreparationResult{Binding: map[string]any{key + "RetirementObservation": retired}}
-	if retireErr == nil && checkpoint.Binding.Stage == "ready" {
-		var receipt []byte
-		receipt, retireErr = p.retireUnreservedInstallationPhase(ctx, checkpoint, carrier)
-		if receipt != nil {
-			result.Binding[key+"PhaseRetirementReceipt"] = receipt
-		}
-	}
-	checkpointObservation := func(s installSourceSnapshot, observationErr error) bool {
-		if (observationErr == nil || incompleteInstallation(observationErr)) && len(s.Evidence) > 0 &&
-			validateInstallSourceBinding(s.Binding) == nil && sourceDirectoryIdentity(s.Binding.RootIdentity) &&
-			s.Binding.Root == sourceRoot(b.Plan) && sourceBaseHash(s.Binding.Plan) == sourceBaseHash(b.Plan) &&
-			s.Binding.Plan.ArtifactHash == b.Plan.ArtifactHash && s.Binding.Plan.ArtifactSize == b.Plan.ArtifactSize &&
-			(b.RootIdentity == "" || s.Binding.RootIdentity == b.RootIdentity) {
-			result.Binding[key+"Evidence"] = s
-			return true
-		}
-		return false
-	}
-	if checkpoint.Binding.Stage != "ready" {
-		checkpointObservation(retired, retireErr)
-	}
-	// This is a separate observation after the retirement phase, never a
-	// repeated retirement dispatch, including when that phase returned an
-	// error. A cancelled owner preserves existing observations without new IO.
-	inspectErr := ctx.Err()
-	if inspectErr == nil {
-		var observed installSourceSnapshot
-		observed, inspectErr = p.inspectPreparationInstallationSource(ctx, checkpoint.Binding, carrier)
-		if !checkpointObservation(observed, inspectErr) && inspectErr == nil {
-			inspectErr = errors.New("HARMONY_INSTALL_SOURCE_EVIDENCE_NOT_CHECKPOINTED")
-		}
-		if inspectErr != nil {
-			result.Binding[key+"RetirementInspectionObservation"] = observed
-		}
-	}
-	err = errors.Join(retireErr, inspectErr)
-	if err != nil {
-		result.Binding[key+"RetirementUnavailable"] = err.Error()
-	}
-	return result, err
 }

@@ -6,7 +6,6 @@ import (
 	"sort"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/workersup"
 )
 
@@ -14,12 +13,12 @@ type runLaneResult struct {
 	device   string
 	revision int64
 	verdicts []contracts.Verdict
-	failure  *contracts.ResourceClosure
+	failure  error
 }
 
-// Waiting is part of this Run's existing owner, not a detached queue. Only an
-// explicit assignment wakes a failed lane; completed/unknown attempts never do.
-func (o *Orchestrator) executeAssignments(ctx context.Context, run contracts.Run, definition workersup.Definition, plan RunPlan) ([]contracts.Verdict, []contracts.ResourceClosure) {
+// An unassigned cell keeps the run running while this loop waits for an
+// explicit assignment.
+func (o *Orchestrator) executeAssignments(ctx context.Context, run contracts.Run, definition workersup.Definition, plan RunPlan) ([]contracts.Verdict, error) {
 	executionCtx, cancelExecution := context.WithCancel(ctx)
 	defer cancelExecution()
 	signal := o.assignmentSignal(run.RunID)
@@ -28,7 +27,7 @@ func (o *Orchestrator) executeAssignments(ctx context.Context, run contracts.Run
 	active := map[string]bool{}
 	blocked := map[string]int64{}
 	verdicts := []contracts.Verdict{}
-	failures := []contracts.ResourceClosure{}
+	var failures error
 	cancelled := ctx.Done()
 	fatal := false
 	for {
@@ -39,16 +38,14 @@ func (o *Orchestrator) executeAssignments(ctx context.Context, run contracts.Run
 			result := <-done
 			delete(active, result.device)
 			verdicts = append(verdicts, result.verdicts...)
-			if result.failure != nil {
-				failures = append(failures, *result.failure)
-			}
+			failures = errors.Join(failures, result.failure)
 			continue
 		}
 		current, err := o.Status(context.Background(), run.WorkspaceID, run.RunID)
 		if err != nil {
 			fatal = true
 			cancelExecution()
-			verdicts = append(verdicts, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"run_assignment_state_unavailable"}, Flags: []string{}})
+			verdicts = append(verdicts, contracts.Verdict{Headline: "fail", ExitCode: 1, Reasons: []string{"run_assignment_state_unavailable"}, Flags: []string{}})
 			if len(active) == 0 {
 				return verdicts, failures
 			}
@@ -63,7 +60,7 @@ func (o *Orchestrator) executeAssignments(ctx context.Context, run contracts.Run
 						continue
 					}
 					pending = true
-					if cell.DeviceID == "" || cell.Reason == contracts.DeviceStoppedForRecovery || active[cell.DeviceID] || contains(current.CancelledDeviceIDs, cell.DeviceID) {
+					if cell.DeviceID == "" || active[cell.DeviceID] || contains(current.CancelledDeviceIDs, cell.DeviceID) {
 						continue
 					}
 					if stopped, exists := blocked[cell.DeviceID]; exists && cell.AssignmentRevision <= stopped {
@@ -92,7 +89,7 @@ func (o *Orchestrator) executeAssignments(ctx context.Context, run contracts.Run
 					}
 					fatal = true
 					cancelExecution()
-					verdicts = append(verdicts, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"run_lane_claim_not_durable"}, Flags: []string{}})
+					verdicts = append(verdicts, contracts.Verdict{Headline: "fail", ExitCode: 1, Reasons: []string{"run_lane_claim_not_durable"}, Flags: []string{}})
 					break
 				}
 				if !claimed {
@@ -112,27 +109,13 @@ func (o *Orchestrator) executeAssignments(ctx context.Context, run contracts.Run
 			if len(active) == 0 && (!pending || current.CancelRequested) {
 				return verdicts, failures
 			}
-			state := "running"
-			if len(active) == 0 {
-				state = "waiting_for_devices"
-			}
-			if !current.CancelRequested && current.Lifecycle != state {
-				if _, stateErr := o.transitionRun(context.Background(), run.WorkspaceID, run.RunID, lifecycle.RunEvent{Kind: "assignment_state", State: state}); stateErr != nil {
-					o.reportSealFailed(run, stateErr)
-					fatal = true
-					cancelExecution()
-					continue
-				}
-			}
 		}
 		select {
 		case result := <-done:
 			delete(active, result.device)
 			blocked[result.device] = result.revision
 			verdicts = append(verdicts, result.verdicts...)
-			if result.failure != nil {
-				failures = append(failures, *result.failure)
-			}
+			failures = errors.Join(failures, result.failure)
 			// A sealed case may finish while a resource close settles just after
 			// the attempt snapshot. The lane finalizer has already released its
 			// hold by the time this result arrives. Reassign only untouched cells
@@ -142,7 +125,7 @@ func (o *Orchestrator) executeAssignments(ctx context.Context, run contracts.Run
 				fatal = true
 				cancelExecution()
 				verdicts = append(verdicts, contracts.Verdict{
-					Headline: "undetermined", ExitCode: 2,
+					Headline: "fail", ExitCode: 1,
 					Reasons: []string{"run_continued_cells_not_assignable"}, Flags: []string{},
 				})
 			}
@@ -152,8 +135,8 @@ func (o *Orchestrator) executeAssignments(ctx context.Context, run contracts.Run
 			if errors.Is(context.Cause(ctx), ErrStopping) {
 				continue
 			}
-			if _, err := o.transitionRun(context.Background(), run.WorkspaceID, run.RunID, lifecycle.RunEvent{Kind: "cancel"}); err != nil && !errors.Is(err, context.Canceled) {
-				verdicts = append(verdicts, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"run_cancellation_not_durable"}, Flags: []string{}})
+			if _, err := o.transitionRun(context.Background(), run.WorkspaceID, run.RunID, runTransition{Kind: "cancel"}); err != nil && !errors.Is(err, context.Canceled) {
+				verdicts = append(verdicts, contracts.Verdict{Headline: "fail", ExitCode: 1, Reasons: []string{"run_cancellation_not_durable"}, Flags: []string{}})
 			}
 		}
 	}
@@ -171,7 +154,7 @@ func (o *Orchestrator) continuePendingDeviceCells(ctx context.Context, run contr
 	changes := []contracts.RunAssignmentChange{}
 	for _, assignment := range current.Assignments {
 		if assignment.State == "pending" && assignment.DeviceID == device &&
-			len(assignment.AttemptIDs) == 0 && assignment.Reason != contracts.DeviceStoppedForRecovery {
+			len(assignment.AttemptIDs) == 0 {
 			changes = append(changes, contracts.RunAssignmentChange{CellID: assignment.CellID, DeviceID: device})
 		}
 	}
@@ -195,7 +178,7 @@ func (o *Orchestrator) nextRunCell(ctx context.Context, run contracts.Run, plan 
 		if !exists {
 			return PlannedCase{}, assignment, false, errors.New("RUN_ASSIGNMENT_CELL_INVALID")
 		}
-		if cell.Applicable && assignment.DeviceID == device && assignment.State == "pending" && len(assignment.AttemptIDs) == 0 && assignment.Reason != contracts.DeviceStoppedForRecovery && assignment.AssignmentRevision > minimum {
+		if cell.Applicable && assignment.DeviceID == device && assignment.State == "pending" && len(assignment.AttemptIDs) == 0 && assignment.AssignmentRevision > minimum {
 			return cell, assignment, true, nil
 		}
 	}
@@ -214,7 +197,7 @@ func (o *Orchestrator) finishRunCell(ctx context.Context, run contracts.Run, cel
 	if len(assignment.AttemptIDs) == 0 || assignment.DeviceID != device {
 		return nil
 	}
-	_, err = o.transitionRun(context.WithoutCancel(ctx), run.WorkspaceID, run.RunID, lifecycle.RunEvent{Kind: "cell_finished", CellID: cellID, DeviceID: device})
+	_, err = o.transitionRun(context.WithoutCancel(ctx), run.WorkspaceID, run.RunID, runTransition{Kind: "cell_finished", CellID: cellID, DeviceID: device})
 	return err
 }
 
@@ -234,7 +217,7 @@ func (o *Orchestrator) claimRunLane(ctx context.Context, run contracts.Run, devi
 		return current, false, nil
 	}
 	for _, cell := range current.Assignments {
-		if cell.State == "pending" && cell.DeviceID == device && len(cell.AttemptIDs) == 0 && cell.Reason != contracts.DeviceStoppedForRecovery && cell.AssignmentRevision > minimum {
+		if cell.State == "pending" && cell.DeviceID == device && len(cell.AttemptIDs) == 0 && cell.AssignmentRevision > minimum {
 			o.assignmentLanes.Store(run.RunID+"/"+device, true)
 			return current, true, nil
 		}

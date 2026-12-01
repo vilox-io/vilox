@@ -1,7 +1,7 @@
-import common from '@ohos.app.ability.common';
 import util from '@ohos.util';
-import { CaptureClient, CaptureConsentUIHandoff } from './CaptureClient';
-import { CaptureJournal, CaptureRecord, CaptureOperation, CaptureStatusLifetime, CaptureReadAbandoned, sameOwner } from './Journal';
+import { NativeNetworkCaptureResult, NativeNetworkCaptureStatusRequest } from '../protocol/Generated';
+import { CaptureConsentLaunchRequest, CaptureConsentUIHandoff, CaptureUIStopRequest, LocalCaptureState,
+  captureCallback } from './CaptureClient';
 
 @Component
 export struct CapturePanel {
@@ -13,117 +13,124 @@ export struct CapturePanel {
   @StorageLink('viloxCaptureConsentRequest') @Watch('handoffChanged') handoffJSON: string = '';
   @StorageLink('viloxCaptureConsentForeground') @Watch('handoffChanged') foreground: boolean = false;
   private appeared: boolean = false;
-  private files: string = '';
   private automaticBinding: string = '';
-  private abandonStopRead?: () => void;
+  private refreshTimer: number = -1;
+
   aboutToAppear(): void {
     this.appeared = true;
-    this.files = (getContext(this) as common.UIAbilityContext).getApplicationContext().filesDir;
     this.observeHandoff();
   }
-  aboutToDisappear(): void { this.appeared = false; this.abandonStopRead?.(); }
-  private handoffChanged(): void { if (this.appeared && this.files) { this.observeHandoff(); } }
+
+  aboutToDisappear(): void {
+    this.appeared = false;
+    if (this.refreshTimer >= 0) { clearTimeout(this.refreshTimer); this.refreshTimer = -1; }
+  }
+
+  private handoffChanged(): void {
+    if (this.appeared) { this.observeHandoff(); }
+  }
+
+  private handoff(): CaptureConsentUIHandoff | undefined {
+    if (!this.handoffJSON) { return undefined; }
+    try {
+      const value = JSON.parse(this.handoffJSON) as CaptureConsentUIHandoff;
+      const request = value.request;
+      const owner = request.owner;
+      if (request.protocolVersion !== '2.0.0' || typeof request.requestId !== 'string' || !request.requestId ||
+          typeof request.planHash !== 'string' || !request.planHash || typeof value.uiToken !== 'string' || !value.uiToken ||
+          value.callbackAddress !== '127.0.0.1' || !Number.isInteger(value.callbackPort) ||
+          value.callbackPort <= 0 || value.callbackPort > 65535 ||
+          typeof value.callbackToken !== 'string' || !value.callbackToken ||
+          [owner.deviceId, owner.preparationId, owner.networkSessionId, owner.routeId, owner.captureId, owner.generation]
+            .some((field: string): boolean => typeof field !== 'string' || field.length === 0)) {
+        return undefined;
+      }
+      return value;
+    } catch (error) { return undefined; }
+  }
+
   private async observeHandoff(): Promise<void> {
     const binding = this.handoffJSON;
-    if (this.appeared && this.foreground && binding && this.automaticBinding !== binding) {
+    const handoff = this.handoff();
+    if (this.appeared && this.foreground && binding && handoff && this.automaticBinding !== binding) {
+      this.automaticBinding = binding;
       try {
-        const journal = new CaptureJournal(this.files);
-        if (journal.exists()) {
-          const record = journal.read();
-          const handoff = this.bound(record);
-          const client = this.client(record);
-          if (handoff && client.consentUIReady(record, handoff)) {
-            // Lifecycle admission replaces the extra Agent confirmation click.
-            // The journal still owns the single durable claim; this local
-            // marker prevents concurrent lifecycle notifications or retries.
-            this.automaticBinding = binding;
-            await client.consentFromUI(handoff, (): boolean => this.appeared && this.foreground && this.handoffJSON === binding);
-          }
-        }
+        const request: CaptureConsentLaunchRequest = { request: handoff.request, uiToken: handoff.uiToken };
+        const value = await captureCallback(handoff, 'consent-launch', request) as NativeNetworkCaptureResult;
+        if (this.appeared && this.handoffJSON === binding) { this.applyStatus(value); }
       } catch (error) {
-        if (this.appeared && this.handoffJSON === binding) {
-          this.message = '系统 VPN 启动尚未确认，请在电脑端检查；不会自动重试';
-        }
-        console.error('VILOX_CAPTURE_CONSENT_UI_HANDOFF_UNCONFIRMED');
+        if (this.appeared && this.handoffJSON === binding) { this.message = '系统 VPN 启动失败，请在电脑核对原操作。'; }
       }
+      if (this.appeared && this.handoffJSON === binding) { this.scheduleRefresh(); }
     }
     await this.refresh();
   }
-  private bound(record: CaptureRecord): CaptureConsentUIHandoff | undefined {
-    if (!this.handoffJSON) { return undefined; }
-    const handoff = JSON.parse(this.handoffJSON) as CaptureConsentUIHandoff;
-    if (!sameOwner(record.request.owner, handoff.request.owner) || record.planHash !== handoff.request.planHash) {
-      // An old consent token cannot authorize this owner, but must not hide
-      // the new owner's status or prevent its independent local Stop.
-      return undefined;
+
+  private scheduleRefresh(): void {
+    if (this.refreshTimer >= 0) { clearTimeout(this.refreshTimer); }
+    this.refreshTimer = setTimeout((): void => {
+      this.refreshTimer = -1;
+      if (this.appeared) { this.refresh(); }
+    }, 800);
+  }
+
+  private applyStatus(status: NativeNetworkCaptureResult): void {
+    this.state = status.state;
+    this.apps = status.actualApps.map((app): string => app.appId).join('、');
+    if (status.state === 'active' && status.appScopeApplied) {
+      this.message = '正在捕获所选应用的网络';
+    } else if (status.state === 'consent_required') {
+      this.message = status.systemConsent?.state === 'failed' ? '系统 VPN 授权失败，请在电脑核对原操作。' :
+        '等待系统 VPN 确认；请按系统提示操作';
+    } else if (status.state === 'prepared' && status.permission === 'granted') {
+      this.message = '已获授权，捕获由电脑端管理';
+    } else if (status.state === 'prepared') {
+      this.message = '请在电脑端申请系统 VPN 确认';
+    } else if (status.state === 'starting') {
+      this.message = '正在启动网络捕获';
+    } else if (status.state === 'stopping') {
+      this.message = '正在停止捕获';
+    } else if (status.state === 'closed') {
+      this.message = '捕获已停止';
+    } else if (status.state === 'failed') {
+      this.message = status.error ? '捕获失败：' + status.error : '捕获失败';
+    } else {
+      this.message = '捕获状态：' + status.state;
     }
-    return handoff;
   }
-  private client(record: CaptureRecord): CaptureClient {
-    return new CaptureClient({ deviceId: record.request.owner.deviceId, preparationId: record.request.owner.preparationId,
-      allowedApps: record.request.appIds }, this.files);
+
+  private apply(snapshot: LocalCaptureState): void {
+    this.applyStatus(snapshot.status);
+    this.statistics = '已发送 ' + String(snapshot.packetsFromTun) + ' 个网络包，接收 ' + String(snapshot.packetsToTun) + ' 个网络包';
   }
+
   private async refresh(): Promise<void> {
-    const journal = new CaptureJournal(this.files);
-    if (!journal.exists()) { return; }
+    const handoff = this.handoff();
+    if (!handoff) { return; }
     try {
-      const record = journal.read();
-      const snapshot = await this.client(record).localState(record.request.owner);
-      const current = journal.read();
-      if (!this.appeared || !sameOwner(current.request.owner, record.request.owner) || current.planHash !== record.planHash) { return; }
-      const status = snapshot.status;
-      this.state = status.state; this.apps = record.request.appIds.join('、');
-      this.message = status.state === 'active' && status.appScopeApplied ? '正在捕获所选应用的网络' :
-        status.state === 'consent_required' ? '等待系统 VPN 确认；请按系统提示操作' : status.state === 'prepared' && status.permission === 'granted' ? '已获授权，捕获由电脑端管理' : status.state === 'prepared' ? '请在电脑端申请系统 VPN 确认' :
-        status.state === 'closed' ? '捕获已停止' : status.error ? '捕获状态未确认：' + status.error :
-        status.state === 'stopping' || status.state === 'retiring' ? '正在停止捕获，等待原请求的资源关闭确认' : '捕获状态：' + status.state;
-      this.statistics = '已发送 ' + String(snapshot.packetsFromTun) + ' 个网络包，接收 ' + String(snapshot.packetsToTun) + ' 个网络包';
-    } catch (error) { this.state = 'unresolved'; this.message = '捕获状态未确认，请在 Studio 检查'; }
+      const request: NativeNetworkCaptureStatusRequest = { protocolVersion: '2.0.0', owner: handoff.request.owner };
+      const snapshot = await captureCallback(handoff, 'ui-state', request) as LocalCaptureState;
+      if (this.appeared && this.handoffJSON === JSON.stringify(handoff)) { this.apply(snapshot); }
+    } catch (error) {
+      if (this.appeared) { this.message = '捕获状态读取失败，请在电脑核对原操作。'; }
+    }
   }
+
   private async stop(): Promise<void> {
     if (this.busy) { return; }
+    const handoff = this.handoff();
+    if (!handoff) { return; }
     this.busy = true;
     try {
-      const journal = new CaptureJournal(this.files);
-      const record = journal.read();
-      const client = this.client(record);
-      const original = record.operations.find((entry: CaptureOperation): boolean => entry.operation.kind === 'stop');
-      const requestId = original ? original.operation.requestId : 'capture_ui_' + util.generateRandomUUID(true);
-      // A visible Stop is one durable operation. Returning running, navigating
-      // away, or reconstructing this panel does not authorize another dispatch.
-      if (!original) {
-        await client.mutation('stop', { protocolVersion: '2.0.0', owner: record.request.owner, planHash: record.planHash,
-          requestId: requestId, timeoutMs: 0 });
-      }
-      await this.refresh();
-      if (!this.appeared) { return; }
-      let abandoned: boolean = false;
-      let listener: (() => void) | undefined;
-      const abandon = (): void => { abandoned = true; listener?.(); };
-      this.abandonStopRead = abandon;
-      const lifetime: CaptureStatusLifetime = {
-        current: (): void => {
-          if (abandoned || !this.appeared) { throw new CaptureReadAbandoned(); }
-          const current = journal.read();
-          if (!sameOwner(current.request.owner, record.request.owner) || current.planHash !== record.planHash) {
-            throw new CaptureReadAbandoned();
-          }
-        },
-        onAbandon: (callback: () => void): (() => void) => {
-          listener = callback;
-          if (abandoned) { callback(); }
-          return (): void => { listener = undefined; };
-        }
-      };
-      await client.status({ protocolVersion: '2.0.0', owner: record.request.owner,
-        requestId: requestId, waitForSettlement: true }, lifetime);
+      const request: CaptureUIStopRequest = { owner: handoff.request.owner, planHash: handoff.request.planHash,
+        requestId: 'capture_ui_' + util.generateRandomUUID(true), timeoutMs: 0 };
+      await captureCallback(handoff, 'ui-stop', request);
       await this.refresh();
     } catch (error) {
-      if (error instanceof CaptureReadAbandoned) { if (this.appeared) { await this.refresh(); } }
-      else if (this.appeared) { this.message = '操作尚未确认，请在电脑端检查；不会自动重试'; }
-    }
-    finally { this.abandonStopRead = undefined; this.busy = false; }
+      if (this.appeared) { this.message = '停止捕获失败，请在电脑核对原操作。'; }
+    } finally { this.busy = false; }
   }
+
   build() {
     Column({ space: 10 }) {
       Text('应用网络捕获').fontSize(22).width('100%');
@@ -131,7 +138,8 @@ export struct CapturePanel {
       if (this.apps) { Text('所选应用：' + this.apps).fontSize(14).width('100%'); }
       if (this.statistics) { Text(this.statistics).fontSize(14).width('100%'); }
       Row({ space: 8 }) {
-        Button('停止捕获').enabled(!this.busy && this.state !== '' && this.state !== 'closed').onClick(() => { this.stop(); });
+        Button('停止捕获').enabled(!this.busy && this.state !== '' && this.state !== 'closed')
+          .onClick(() => { this.stop(); });
       }.width('100%');
       Button('刷新捕获状态').enabled(!this.busy).onClick(() => { this.refresh(); });
     }.alignItems(HorizontalAlign.Start).width('100%');

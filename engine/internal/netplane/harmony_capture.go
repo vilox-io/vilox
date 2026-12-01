@@ -52,7 +52,6 @@ type harmonyCaptureRecord struct {
 	Closing          bool                                 `json:"closing"`
 	ProofRef         string                               `json:"proofRef,omitempty"`
 	ErrorCode        string                               `json:"errorCode,omitempty"`
-	SourceRetirement *harmonySourceRetirement             `json:"sourceRetirement,omitempty"`
 }
 type harmonyCaptureOwner struct {
 	DeviceID    string `json:"deviceId"`
@@ -240,7 +239,6 @@ func (s *HarmonyCaptureService) Prepare(ctx context.Context, session Session, b 
 		current.Capture.Facts.AdmissionProof, current.Capture.Facts.SystemConsent = nil, nil
 		docs := []store.Doc{captureDeviceGuard(d), od, {Kind: "network_session", ID: session.SessionID, Workspace: r.WorkspaceID, Expected: &sr, Value: current}, {Kind: "harmony_capture", ID: id, Workspace: r.WorkspaceID, CreateOnly: true, Value: r}, {Kind: "closure", ID: harmonyCaptureResource(r).ResourceID, Workspace: r.WorkspaceID, CreateOnly: true, Value: harmonyCaptureResource(r)}}
 		docs = append(docs, sourceGuards...)
-		docs = append(docs, captureRootSourceDoc(current, b, id, owner.Generation, store.NetworkSourceHarmonyNative))
 		if r.AttemptID != "" {
 			docs = append(docs, store.Doc{Kind: "harmony_attempt_capture", ID: r.AttemptID, Workspace: r.WorkspaceID, CreateOnly: true, Value: map[string]string{"captureId": id, "bindingId": b.BindingID, "runId": r.RunID}})
 		}
@@ -396,46 +394,17 @@ func (s *HarmonyCaptureService) observationDevice(ctx context.Context, r harmony
 	if err != nil {
 		return current, err
 	}
-	expectedBoot := r.Device.BootIdentity
-	sourceRequest, _ := ctx.Value(sourceCaptureObservationKey{}).(string)
-	if q := r.SourceRetirement; q != nil && q.OSRetirement != nil && sourceRequest == q.RequestID && current.PreparationID != q.Controller.PreparationID {
-		if q.OSRetirement.FenceController == nil || q.RetirementController == nil || !sameHarmonyRetirementController(*q.OSRetirement.FenceController, *q.RetirementController) || !sameHarmonyRetirementController(*q.OSRetirement.FenceController, current) {
-			return current, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
-		}
-		// A completed current controller is admitted only after the original OS
-		// producers and preparation retired. Its hello boot is not the old boot.
-		if _, err := s.n.harmonyRunRetirementControllerGuards(ctx, r, current); err != nil {
-			return current, err
-		}
-		expectedBoot = q.OSRetirement.FenceController.BootIdentity
-	}
-	if current.DeviceID != r.Device.DeviceID || current.Platform != "harmony" || current.Kind != r.Device.Kind || r.Device.PlatformIdentityRef == "" || current.PlatformIdentityRef != r.Device.PlatformIdentityRef || expectedBoot == "" || current.BootIdentity != expectedBoot {
+	if current.DeviceID != r.Device.DeviceID || current.Platform != "harmony" || current.Kind != r.Device.Kind || r.Device.PlatformIdentityRef == "" || current.PlatformIdentityRef != r.Device.PlatformIdentityRef || r.Device.BootIdentity == "" || current.BootIdentity != r.Device.BootIdentity {
 		return current, errors.New("HARMONY_CAPTURE_OBSERVATION_IDENTITY_CHANGED")
 	}
-	cleanup, cleanupOK := ctx.Value(preparationCaptureObservationKey{}).(preparationCaptureObservation)
-	cleanupOK = cleanupOK && cleanup.Record.PreparationID == current.PreparationID && cleanup.Record.DeviceID == current.DeviceID && cleanup.Record.State == "closing" && cleanup.Device.ConnectionGeneration == current.ConnectionGeneration && cleanup.Device.SessionID == current.SessionID && cleanup.Device.PlatformIdentityRef == current.PlatformIdentityRef && cleanup.Device.BootIdentity == current.BootIdentity
-	sourceOK := false
-	if q := r.SourceRetirement; q != nil && sourceRequest == q.RequestID {
-		matches := func(d contracts.Device) bool {
-			return d.PreparationID == current.PreparationID && d.ConnectionGeneration == current.ConnectionGeneration && d.SessionID == current.SessionID && d.PlatformIdentityRef == current.PlatformIdentityRef && d.BootIdentity == current.BootIdentity
-		}
-		sourceOK = matches(q.Controller) || q.RetirementController != nil && matches(*q.RetirementController)
-	}
-	// A cancelled Attempt can finish retiring its original source behind the
-	// device fence while the original physical control carrier is still bound.
-	attemptCleanupOK := r.attemptCleanup(ctx) && current.Kind == "physical" && current.ConnectionGeneration == r.Device.ConnectionGeneration
-	if current.PreparationID == "" || current.ConnectionGeneration == "" || !capturePresenceAllowsControlProof(current) || current.Fenced && !cleanupOK && !sourceOK && !attemptCleanupOK || current.PreparationID != r.Device.PreparationID && !sourceOK {
+	if current.PreparationID == "" || current.ConnectionGeneration == "" || current.PreparationID != r.Device.PreparationID {
 		return current, errors.New("HARMONY_CAPTURE_OBSERVATION_NOT_PREPARED")
 	}
 	source, _, err := s.n.captureNativeSource(ctx, r.WorkspaceID, current)
 	if err != nil {
 		return current, err
 	}
-	if q := r.SourceRetirement; sourceOK && q.RetirementController != nil && q.RetirementController.PreparationID == current.PreparationID {
-		if source.PreparationID == r.Plan.Owner.PreparationID {
-			return current, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
-		}
-	} else if source.PreparationID != r.Plan.Owner.PreparationID {
+	if source.PreparationID != r.Plan.Owner.PreparationID {
 		return current, errors.New("NETWORK_CAPTURE_NATIVE_SOURCE_OWNER_CHANGED")
 	}
 	return current, nil
@@ -456,11 +425,8 @@ func (s *HarmonyCaptureService) captureStatus(ctx context.Context, r harmonyCapt
 	if r.Closed || r.LastRequestID == "" {
 		return r, nil
 	}
-	if sourceRetirementComplete(r) {
-		// Native producers cannot change this retained final result. A later
-		// controller transport may already be closed; only unread events still
-		// need that transport before the capture slot can retire.
-		return s.drain(ctx, r)
+	if r.Closed {
+		return r, nil
 	}
 	observer, err := s.observationDevice(ctx, r)
 	if err != nil {
@@ -489,9 +455,6 @@ func (s *HarmonyCaptureService) mutate(ctx context.Context, r harmonyCaptureReco
 	}
 	if r.Closed || r.Plan.PlanHash == "" {
 		return r, errors.New("HARMONY_CAPTURE_RETIRED")
-	}
-	if r.SourceRetirement != nil {
-		return r, errors.New("NETWORK_CAPTURE_SOURCE_RETIREMENT_IN_PROGRESS")
 	}
 	if r.Closing && kind != "stop" {
 		return r, errors.New("HARMONY_CAPTURE_RETIRED")

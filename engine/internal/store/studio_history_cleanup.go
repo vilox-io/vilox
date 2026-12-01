@@ -32,7 +32,7 @@ const studioHistoryOwnershipSQL = `WITH targets(kind,id) AS (
  UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_input_pending WHERE kind='input' AND json_extract(body,'$.settlement') IN ('running')
  UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_recovery_principal WHERE ` + recoveryPrincipalPredicate + `
  UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_recovery_binding WHERE ` + recoveryBindingPredicate + `
- UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_endpoint_unretired WHERE ` + unretiredEndpoint + `
+ UNION ALL SELECT kind,id,workspace,body FROM docs WHERE ` + openEndpoint + `
  )`
 
 // External outcome/teardown obligations remain in the independent canonical

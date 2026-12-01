@@ -41,30 +41,9 @@ func nativeForwardOwner(d contracts.Device, r contracts.PreparationRecord) error
 	return nativeForwardBinding(d, r)
 }
 
-// Retirement can retry after the forward resource was closed while the native
-// process remained alive. The exact historical preparation and its completed
-// forward step still authorize recreating that one owned transport; the native
-// hello must then reprove the original session before any close effect.
-func nativeForwardRetirementBinding(d contracts.Device, r contracts.PreparationRecord) error {
-	return nativeForwardBindingStatus(d, r, true)
-}
-
-func retiredNativeForward(r contracts.PreparationRecord) bool {
-	for _, resource := range r.Resources {
-		if resource.ResourceID == r.PreparationID+":native_forward" {
-			return resource.Status == "closed"
-		}
-	}
-	return false
-}
-
 // The preparation owns this carrier until its closure is proven. Cleanup can
 // restore a lost mapping to identify the old source without reopening inputs.
 func nativeForwardBinding(d contracts.Device, r contracts.PreparationRecord) error {
-	return nativeForwardBindingStatus(d, r, false)
-}
-
-func nativeForwardBindingStatus(d contracts.Device, r contracts.PreparationRecord, allowClosed bool) error {
 	failure := errors.New("HARMONY_NATIVE_FORWARD_OWNER_UNCONFIRMED")
 	if d.Platform != "harmony" || r.PreparationID == "" || r.PreparationID != d.PreparationID || r.DeviceID != d.DeviceID ||
 		r.CandidateDevice.SessionID != d.SessionID || d.SessionID == "" ||
@@ -81,10 +60,8 @@ func nativeForwardBindingStatus(d contracts.Device, r contracts.PreparationRecor
 		if resource.Kind != "native_forward" {
 			continue
 		}
-		statusAllowed := resource.Status == "pending" || resource.Status == "unresolved" ||
-			allowClosed && resource.Status == "closed" && resource.ProofRef != ""
 		if resource.ResourceID != r.PreparationID+":native_forward" || resource.OwnerID != r.PreparationID ||
-			resource.DeviceID != d.DeviceID || !statusAllowed {
+			resource.DeviceID != d.DeviceID || resource.Status != "pending" {
 			return failure
 		}
 		dispatched := false

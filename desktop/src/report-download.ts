@@ -49,8 +49,8 @@ async function saveNative(request: Parameters<Save>[0], progress: Parameters<Sav
       if (error && typeof error === "object" && (error as { archiveOwned?: unknown }).archiveOwned === false) ownership(false);
       const code = error && typeof error === "object" ? (error as { code?: unknown }).code : undefined;
       if (code === "REPORT_SAVE_CANCELLED") throw new Error("REPORT_SAVE_CANCELLED");
-      throw new Error(code === "REPORT_ARCHIVE_CLOSE_UNCONFIRMED" ? "报告归档清理未确认，没有发布文件。" :
-        "报告保存未完成或响应未确认；请核查本机文件，未自动重新保存。");
+      throw new Error(code === "REPORT_ARCHIVE_CLOSE_UNCONFIRMED" ? "报告归档清理失败，没有发布文件。" :
+        "报告保存失败；请核查本机文件。");
     }
   } finally { signal?.removeEventListener("abort", abort); await aborting; stop(); }
 }
@@ -90,7 +90,7 @@ export async function downloadReport(workspace: string, runId: string,
       if (!current()) return;
       if (result === null) { changed({ phase: "cancelled", received: 0 }); return; }
       if (result.downloadId !== downloadId || result.byteLength !== archive.byteLength || !result.path.startsWith("/") || !result.fileName)
-        throw new Error("报告保存结果身份未确认；请核查本机保存状态。");
+        throw new Error("报告保存结果与请求不一致。");
       changed({ phase: "completed", received: archive.byteLength, byteLength: archive.byteLength, fileName: result.fileName, path: result.path, sha256: archive.sha256 });
     } else {
       io.start(workspace, archive, value => { transferred = value; });
@@ -100,7 +100,7 @@ export async function downloadReport(workspace: string, runId: string,
   } finally {
     if (ownedArchive && !transferred) {
       const closed = await io.invoke("report.exportClose", workspace, { archiveId: ownedArchive });
-      if (!closed?.closed) throw new Error("报告暂存归档清理未确认；没有开始下载。");
+      if (!closed?.closed) throw new Error("报告暂存归档清理失败；没有开始下载。");
     }
   }
 }

@@ -75,7 +75,7 @@ func (a *Authority) ResetCaptureSourceController(ctx context.Context, workspace 
 // Resume only an admitted reset which closed the original session but never
 // claimed its new preparation. No Stop/Drain or existing setup step is replayed.
 func (a *Authority) ResumeCaptureSourceController(ctx context.Context, workspace string, expected contracts.Device, plan contracts.PreparationRecord) (contracts.Device, error) {
-	if expected.Platform != "harmony" || expected.ActiveInputID != "" || !expected.Fenced || plan.WorkspaceID != workspace || plan.DeviceID != expected.DeviceID || plan.Kind != "executor" || !plan.KeepFenced || providers.Parameter(plan, "captureSourceControllerHash") != contracts.NativeSourceHashes["harmony"] {
+	if expected.Platform != "harmony" || expected.ActiveInputID != "" || plan.WorkspaceID != workspace || plan.DeviceID != expected.DeviceID || plan.Kind != "executor" || !plan.KeepFenced || providers.Parameter(plan, "captureSourceControllerHash") != contracts.NativeSourceHashes["harmony"] {
 		return expected, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PLAN_CHANGED")
 	}
 	if err := lifecycle.Validate(plan); err != nil {
@@ -87,7 +87,7 @@ func (a *Authority) ResumeCaptureSourceController(ctx context.Context, workspace
 	lock := a.lane(expected.DeviceID)
 	lock.Lock()
 	current, err := a.Device(ctx, expected.DeviceID)
-	if err == nil && (!sameControlIdentity(expected, current) || expected.ConnectionGeneration != current.ConnectionGeneration || expected.BootIdentity != current.BootIdentity || expected.Epoch != current.Epoch || expected.Kind != current.Kind) {
+	if err == nil && (!sameControlIdentity(expected, current) || expected.ConnectionGeneration != current.ConnectionGeneration || expected.BootIdentity != current.BootIdentity || expected.Kind != current.Kind) {
 		err = errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
 	}
 	if err == nil {
@@ -149,10 +149,7 @@ func (a *Authority) FencePreparationCaptureSource(ctx context.Context, workspace
 	if err != nil {
 		return d, err
 	}
-	guards, err := a.replacementGuard(ctx, device)
-	if err != nil {
-		return d, err
-	}
+	var guards []store.Doc
 	matchesSource := (d.Platform == "android" || d.Platform == "harmony") &&
 		d.PreparationID == preparation && d.ConnectionGeneration == sourceGeneration && d.BootIdentity != ""
 	if d.Platform == "ios" && d.Kind == "physical" {
@@ -169,7 +166,7 @@ func (a *Authority) FencePreparationCaptureSource(ctx context.Context, workspace
 		if err != nil {
 			return d, err
 		}
-		if actual.HoldID != expected.HoldID || actual.Epoch != expected.Epoch || actual.SessionID != expected.SessionID || actual.OwnerID != expected.OwnerID || actual.OwnerKind != "run" || actual.DeviceID != device || actual.WorkspaceID != workspace || (actual.State != "active" && actual.State != "needs_attention") || actual.SessionID != d.SessionID || actual.HoldID != d.HoldID || actual.Epoch != d.Epoch {
+		if actual.HoldID != expected.HoldID || actual.SessionID != expected.SessionID || actual.OwnerID != expected.OwnerID || actual.OwnerKind != "run" || actual.DeviceID != device || actual.WorkspaceID != workspace || actual.State != "active" || actual.SessionID != d.SessionID || actual.HoldID != d.HoldID {
 			return d, errors.New("NETWORK_CAPTURE_SOURCE_OWNER_CHANGED")
 		}
 		var run contracts.Run
@@ -206,7 +203,7 @@ func (a *Authority) FencePreparationCaptureSource(ctx context.Context, workspace
 				if err != nil {
 					return d, err
 				}
-				if input.InputID != d.ActiveInputID || input.OwnerID != run.RunID || input.HoldID != actual.HoldID || input.DeviceID != device || input.SessionID != actual.SessionID || input.Epoch != actual.Epoch || input.CertaintyMode != "native_rpc" || input.Settlement != "interrupted" || !containsString(run.AttemptIDs, input.AttemptID) {
+				if input.InputID != d.ActiveInputID || input.OwnerID != run.RunID || input.HoldID != actual.HoldID || input.DeviceID != device || input.SessionID != actual.SessionID || input.CertaintyMode != "native_rpc" || input.Settlement != "interrupted" || !containsString(run.AttemptIDs, input.AttemptID) {
 					return d, errors.New("NATIVE_INPUT_UNSETTLED")
 				}
 				// Retire the original producer while its uncertain input retains the
@@ -226,11 +223,7 @@ func (a *Authority) FencePreparationCaptureSource(ctx context.Context, workspace
 		d.Platform == "ios" && (record.WorkspaceID != workspace || record.Kind != "agent_control" || record.State != "completed") {
 		return d, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
 	}
-	if d.Fenced {
-		return d, nil
-	}
-	d.Fenced = true
-	d.Control = contracts.DeviceControl{Status: "needs_attention", CheckedAt: store.Now(), Basis: "human-authorized capture source termination owns this connection"}
+	d.Control = contracts.DeviceControl{Status: "disconnected", CheckedAt: store.Now(), Basis: "human-authorized capture source termination owns this connection"}
 	guards = append(guards, store.Doc{Kind: "device", ID: device, Value: d, Expected: &dr}, store.Doc{Kind: "preparation", ID: preparation, Workspace: record.WorkspaceID, Expected: &pr, ReadOnly: true})
 	event := map[string]any{"preparationId": preparation}
 	if d.Platform == "ios" {

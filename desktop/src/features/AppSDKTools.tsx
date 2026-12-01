@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { call, requestReference, type StudioRequestReference } from "../bridge";
+import { call } from "../bridge";
 import type {
   AppSDKBridge,
   AppSDKCallResult,
@@ -12,16 +12,6 @@ import type { Perform } from "../types";
 import type { RecordingSDKParams, RecordingView } from "../recording-client";
 import { json } from "../components/ui";
 
-type Pending = {
-  request: StudioRequestReference;
-  kind: "connect" | "call" | "close";
-  app: string;
-  pluginId: string;
-  pluginVersion: string;
-  bridgeId: string;
-  inputId?: string;
-  sdkSessionId?: string;
-};
 const keyOf = (item: AppSDKBridge) =>
   JSON.stringify([item.pluginId, item.pluginVersion, item.bridgeId]);
 
@@ -54,7 +44,6 @@ export function AppSDKTools({
     hold?.epoch,
     device.control?.sessionId,
   ]);
-  const storageKey = "vilox:app-sdk-request:" + identity;
   const [catalog, setCatalog] = useState<AppSDKBridge[]>([]),
     [choice, setChoice] = useState("");
   const [app, setApp] = useState(observedApp),
@@ -63,11 +52,9 @@ export function AppSDKTools({
     [toolId, setToolId] = useState("");
   const [parameters, setParameters] = useState("{}"),
     [result, setResult] = useState<AppSDKCallResult>();
-  const [pending, setPending] = useState<Pending>(),
-    [busy, setBusy] = useState(false),
+  const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  const [attempted, setAttempted] = useState(false),
-    [scopeClosed, setScopeClosed] = useState(false);
+  const [scopeClosed, setScopeClosed] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const visit = useRef(0),
     active = useRef(false);
@@ -75,34 +62,13 @@ export function AppSDKTools({
     const version = ++visit.current;
     setSession(undefined);
     setResult(undefined);
-    setPending(undefined);
     setChoice("");
     setToolId("");
     setApp(observedApp);
     setError("");
     setBusy(false);
-    setAttempted(false);
     setScopeClosed(false);
     active.current = false;
-    try {
-      const raw = window.localStorage.getItem(storageKey);
-      if (raw) {
-        const value = JSON.parse(raw) as Pending;
-        if (
-          value.request.workspaceId !== workspace ||
-          !["connect", "call", "close"].includes(value.kind) ||
-          value.request.method !== "device.app.sdk." + value.kind ||
-          !value.request.requestId
-        )
-          throw new Error("SDK 原请求定位信息无效");
-        setPending(value);
-        setAttempted(true);
-      }
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "SDK 原请求定位信息不可读",
-      );
-    }
     return () => {
       if (visit.current === version) visit.current++;
       active.current = false;
@@ -129,22 +95,18 @@ export function AppSDKTools({
     };
   }, [workspace, online, refresh]);
   useEffect(() => {
-    if (!session && !pending) setApp(observedApp);
+    if (!session) setApp(observedApp);
   }, [observedApp]);
   const selected = catalog.find((item) => keyOf(item) === choice);
   const tool = session?.tools.find((item) => item.id === toolId);
   const recordingMode =
     !!recording &&
-    (!!recording.view.pending ||
-      recording.view.busy ||
+    (recording.view.busy ||
       (!!recording.view.value && recording.view.value.state !== "stopped"));
   const recordingReady =
     !recordingMode ||
     (recording?.view.value?.state === "recording" &&
-      !recording.view.pending &&
-      !recording.view.busy &&
-      !recording.view.value.pendingOperationId &&
-      recording.view.sdk?.result.settlement !== "unknown");
+      !recording.view.busy);
   const recordedSDK = recording?.view.sdk;
   useEffect(() => {
     if (!recordedSDK) return;
@@ -160,45 +122,19 @@ export function AppSDKTools({
     recordingReady &&
     !!hold &&
     !busy &&
-    !pending &&
     !active.current &&
     !scopeClosed &&
-    session?.state !== "closed" &&
-    result?.settlement !== "unknown" &&
-    result?.input?.settlement !== "interrupted";
-  function remember(value: Pending) {
-    // Store the original locator before dispatch; tool arguments stay in Engine.
-    window.localStorage.setItem(storageKey, JSON.stringify(value));
-    setPending(value);
-    setAttempted(true);
-  }
-  function forget() {
-    setPending(undefined);
-    try {
-      window.localStorage.removeItem(storageKey);
-    } catch {
-      setError(
-        "原请求已确认，但本地定位信息未能清除；重新打开时将再次只读核查。",
-      );
-    }
-  }
+    session?.state !== "closed";
   function showCall(receipt: AppSDKCallResult) {
     setResult(receipt);
     setError("");
-    if (
-      receipt.settlement === "unknown" ||
-      receipt.input?.settlement === "interrupted"
-    ) {
-      setSession((previous) =>
-        previous ? { ...previous, state: "unresolved" } : previous,
-      );
+    if (receipt.settlement !== "completed")
       setError(
-        "App 内函数效果未确认；原操作保持 pending/incomplete，不会再次 Call。",
+        `${receipt.errorCode ?? "SDK 调用失败"} · 本次调用未完成。`,
       );
-    }
   }
-  function accept(value: unknown, original: Pending) {
-    if (original.kind === "connect") {
+  function accept(value: unknown, kind: "connect" | "call" | "close", expectedInputId?: string) {
+    if (kind === "connect") {
       const connected = value as AppSDKSession;
       if (
         !hold ||
@@ -206,22 +142,22 @@ export function AppSDKTools({
         connected.holdId !== hold.holdId ||
         connected.epoch !== hold.epoch ||
         connected.nativeSessionId !== device.control?.sessionId ||
-        connected.app !== original.app ||
-        connected.pluginId !== original.pluginId ||
-        connected.pluginVersion !== original.pluginVersion ||
-        connected.bridgeId !== original.bridgeId
+        connected.app !== app.trim() ||
+        connected.pluginId !== selected!.pluginId ||
+        connected.pluginVersion !== selected!.pluginVersion ||
+        connected.bridgeId !== selected!.bridgeId
       )
-        throw new Error("SDK 回执不属于原设备、hold、App 或插件版本");
+        throw new Error("SDK 回执与当前设备、hold、App 或插件版本不一致");
       setSession(connected);
       setToolId("");
       setResult(undefined);
-    } else if (original.kind === "call") {
+    } else if (kind === "call") {
       const receipt = value as AppSDKCallResult;
       if (
-        receipt.sdkSessionId !== original.sdkSessionId ||
-        (receipt.input && receipt.input.inputId !== original.inputId)
+        receipt.sdkSessionId !== session!.sdkSessionId ||
+        (receipt.input && receipt.input.inputId !== expectedInputId)
       )
-        throw new Error("SDK 工具回执与原会话或 inputId 不一致");
+        throw new Error("SDK 工具回执与当前会话或 inputId 不一致");
       showCall(receipt);
     } else {
       if (!(value as { closed?: boolean })?.closed)
@@ -231,10 +167,9 @@ export function AppSDKTools({
         previous ? { ...previous, state: "closed" } : previous,
       );
     }
-    forget();
   }
-  async function execute(kind: Pending["kind"]) {
-    if (active.current || busy || pending || !online || !hold) return;
+  async function execute(kind: "connect" | "call" | "close") {
+    if (active.current || busy || !online || !hold) return;
     if (kind !== "close" && !available) return;
     if (
       kind === "connect" &&
@@ -276,7 +211,7 @@ export function AppSDKTools({
           if (visit.current !== version) return;
           if (!value.sdk) {
             setError(
-              "录制未提供 SDK 终局回执；保留原 operationId，请只读核查录制状态，不会再次 Call。",
+              "录制未提供 SDK 回执。",
             );
             return;
           }
@@ -286,8 +221,7 @@ export function AppSDKTools({
         } catch (cause) {
           if (visit.current === version)
             setError(
-              (cause instanceof Error ? cause.message : "SDK 录制回执未确认") +
-                "；原录制操作不重发，请只读核查原录制请求。",
+              (cause instanceof Error ? cause.message : "SDK 录制请求失败"),
             );
           throw cause;
         } finally {
@@ -299,31 +233,8 @@ export function AppSDKTools({
       });
       return;
     }
-    const method = "device.app.sdk." + kind;
-    const request = requestReference(method, workspace),
-      version = visit.current;
-    const original: Pending = {
-      request,
-      kind,
-      app: kind === "connect" ? app.trim() : (session?.app ?? app),
-      pluginId:
-        kind === "connect" ? selected!.pluginId : (session?.pluginId ?? ""),
-      pluginVersion:
-        kind === "connect"
-          ? selected!.pluginVersion
-          : (session?.pluginVersion ?? ""),
-      bridgeId:
-        kind === "connect" ? selected!.bridgeId : (session?.bridgeId ?? ""),
-      ...(kind === "call"
-        ? { inputId: crypto.randomUUID(), sdkSessionId: session!.sdkSessionId }
-        : {}),
-    };
-    try {
-      remember(original);
-    } catch {
-      setError("无法保留原 SDK 请求定位信息，尚未派发。");
-      return;
-    }
+    const version = visit.current;
+    const inputId = kind === "call" ? crypto.randomUUID() : undefined;
     active.current = true;
     setBusy(true);
     setError("");
@@ -336,17 +247,16 @@ export function AppSDKTools({
             workspace,
             {
               holdId: hold.holdId,
-              app: original.app,
+              app: app.trim(),
               request: {
-                pluginId: original.pluginId,
-                pluginVersion: original.pluginVersion,
-                bridgeId: original.bridgeId,
+                pluginId: selected!.pluginId,
+                pluginVersion: selected!.pluginVersion,
+                bridgeId: selected!.bridgeId,
                 ...(expected.trim()
                   ? { expectedSDKDeviceId: expected.trim() }
                   : {}),
               },
             },
-            request.requestId,
           );
         else if (kind === "call")
           value = await call(
@@ -354,12 +264,12 @@ export function AppSDKTools({
             workspace,
             {
               holdId: hold.holdId,
-              app: original.app,
+              app: session!.app,
               request: {
-                pluginId: original.pluginId,
-                pluginVersion: original.pluginVersion,
-                bridgeId: original.bridgeId,
-                inputId: original.inputId!,
+                pluginId: session!.pluginId,
+                pluginVersion: session!.pluginVersion,
+                bridgeId: session!.bridgeId,
+                inputId: inputId!,
                 tool: tool!.id,
                 params,
                 ...(expected.trim()
@@ -367,62 +277,20 @@ export function AppSDKTools({
                   : {}),
               },
             },
-            request.requestId,
           );
         else
           value = await call(
             "device.app.sdk.close",
             workspace,
             { holdId: hold.holdId },
-            request.requestId,
           );
-        if (visit.current === version) accept(value, original);
+        if (visit.current === version) accept(value, kind, inputId);
       } catch (cause) {
         if (visit.current === version)
           setError(
-            (cause instanceof Error ? cause.message : "SDK 回执未确认") +
-              "；请只读核查原请求，不会自动重发。",
+            (cause instanceof Error ? cause.message : "SDK 请求失败"),
           );
         throw cause;
-      } finally {
-        if (visit.current === version) {
-          active.current = false;
-          setBusy(false);
-        }
-      }
-    });
-  }
-  async function readOriginal() {
-    if (!pending || busy || active.current || !online) return;
-    const original = pending,
-      version = visit.current;
-    active.current = true;
-    setBusy(true);
-    setError("");
-    await perform(async () => {
-      try {
-        const value = await call("request.status", workspace, {
-          method: original.request.method,
-          requestId: original.request.requestId,
-        });
-        if (visit.current !== version) return;
-        if (value.status !== "complete" || !value.result) {
-          setError("原 SDK 请求仍未确认；保留 inputId，不重放。");
-          return;
-        }
-        if (value.result.error) {
-          setError(
-            value.result.error.code +
-              " · 原请求已返回错误；不能据此宣称 App 内函数已停止。",
-          );
-          if (original.kind === "call")
-            setSession((previous) =>
-              previous ? { ...previous, state: "unresolved" } : previous,
-            );
-          forget();
-          return;
-        }
-        accept(value.result.result, original);
       } finally {
         if (visit.current === version) {
           active.current = false;
@@ -436,7 +304,7 @@ export function AppSDKTools({
       <summary>App SDK 工具</summary>
       <p className="muted">
         使用本手工 hold
-        的设备通道。连接后读取实际工具目录；写入与效果未知的工具进入同一持久输入账本。
+        的设备通道。连接后读取实际工具目录；写入或外部作用的调用记录在设备输入账本中。
       </p>
       {!hold || !ready ? (
         <p>
@@ -500,14 +368,14 @@ export function AppSDKTools({
         </button>
         <button
           disabled={
-            !online || busy || !!pending || !hold || !attempted || scopeClosed
+            !online || busy || !hold || scopeClosed
           }
           onClick={() => void execute("close")}
         >
           关闭本 hold 的 SDK 通道
         </button>
         <button
-          disabled={!online || busy || !!pending}
+          disabled={!online || busy}
           onClick={() => setRefresh((value) => value + 1)}
         >
           刷新 bridge 目录
@@ -569,45 +437,20 @@ export function AppSDKTools({
                 onClick={() => void execute("call")}
               >
                 调用选定工具
-                {tool.effect !== "read" ? "（写入或效果未知）" : "（只读）"}
+                {tool.effect !== "read" ? "（写入或外部作用）" : "（只读）"}
               </button>
             </>
           )}
         </>
       )}
-      {pending && (
-        <p role="status">
-          原请求 <code>{pending.request.requestId}</code>
-          {pending.inputId && (
-            <>
-              {" "}
-              · input <code>{pending.inputId}</code>
-            </>
-          )}
-          <button
-            disabled={!online || busy}
-            onClick={() => void readOriginal()}
-          >
-            只读核查原 SDK 请求
-          </button>
-        </p>
-      )}
       {recordingMode && (
         <p role="status">
           SDK 调用通过 Engine 录制：
-          {recording?.view.value?.state || "请求待确认"}
-          {recording?.view.value?.pendingOperationId && (
-            <>
-              {" "}
-              · 原 operationId{" "}
-              <code>{recording.view.value.pendingOperationId}</code> ·
-              pending/incomplete，停止不会将它保存成成功步骤。
-            </>
-          )}
+          {recording?.view.value?.state || "录制中"}
           {recordedSDK && (
             <>
               {" "}
-              · 已读回原操作 <code>{recordedSDK.operationId}</code>
+              · 录制操作 <code>{recordedSDK.operationId}</code>
             </>
           )}
         </p>
@@ -622,12 +465,7 @@ export function AppSDKTools({
         )}
       {error && <p role="alert">{error}</p>}
       {result && (
-        <div
-          role={result.settlement === "unknown" ? "alert" : "status"}
-          className={
-            result.settlement === "unknown" ? "warning-text" : undefined
-          }
-        >
+        <div role="status">
           <p>
             效果分类 {result.effect} · 回执 {result.settlement} · 已派发{" "}
             {String(result.dispatched)}
@@ -643,8 +481,7 @@ export function AppSDKTools({
         </div>
       )}
       <p className="muted">
-        关闭 bridge/socket 只结清本地通道资源；未确认的 App
-        内函数继续保留隔离，不能据此恢复写入。
+        关闭 bridge/socket 只关闭本地通道资源。
       </p>
     </details>
   );

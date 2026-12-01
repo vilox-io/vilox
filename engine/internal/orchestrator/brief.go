@@ -30,7 +30,7 @@ func (o *Orchestrator) writeBrief(ctx context.Context, workspace, runID, attempt
 		return "", err
 	}
 	// Summarize only the bytes whose hash was verified. The report view may
-	// contain later reconciliation; neither it nor current device state can
+	// contain later changes; neither it nor current device state can
 	// replace the original sealed facts in a Dev handoff.
 	payload, err := base64.StdEncoding.DecodeString(envelope["sealedPayloadBase64"].(string))
 	if err != nil {
@@ -178,31 +178,8 @@ func renderBrief(report contracts.RunReport, selected *contracts.Attempt, hash, 
 		}
 		if input.Settlement == "running" || input.Settlement == "interrupted" {
 			unknown = true
-			fmt.Fprintln(&text, "  **效果未知：不得重放该输入或直接重跑用例；先核对原 inputId 的实际效果与归属，取得结算及恢复证据。**")
+			fmt.Fprintln(&text, "  **该原生输入未完成，已按失败处理并保留平台错误；不得重放该输入。**")
 		}
-	}
-	fmt.Fprintln(&text, "\n## 必要资源与复现资产")
-	blocked := false
-	resources := append([]contracts.ResourceClosure{}, run.Cleanup...)
-	for _, attempt := range report.Attempts {
-		if selected == nil || attempt.AttemptID == selected.AttemptID {
-			resources = append(resources, attempt.Cleanup...)
-		}
-	}
-	seen := map[string]bool{}
-	for _, resource := range resources {
-		if selected != nil && (resource.DeviceID != "" && resource.DeviceID != selected.DeviceID || resource.OwnerScope == "attempt" && resource.OwnerID != selected.AttemptID) || seen[resource.ResourceID] {
-			continue
-		}
-		seen[resource.ResourceID] = true
-		if (!resource.Critical && !resource.RequiredForVerdict) || resource.Status == "closed" || resource.Status == "superseded" && resource.ProofRef != "" {
-			continue
-		}
-		blocked = true
-		fmt.Fprintf(&text, "\n- 未关闭必要资源：%s，kind=%s，owner=%s/%s，status=%s，reason=%s，proof=%s。\n", briefText(resource.ResourceID), briefText(resource.Kind), briefText(resource.OwnerScope), briefText(resource.OwnerID), briefText(resource.Status), briefText(resource.Reason), briefText(resource.ProofRef))
-	}
-	if !blocked {
-		fmt.Fprintln(&text, "\n该范围封存事实未列出尚未关闭的必要资源。")
 	}
 	fmt.Fprintln(&text, "\n设备快照记录 Engine 冻结已有事实的阶段和时间；不是当前设备状态或该时刻的新 OS 查询。selection 仅代表原选择期，attempt_start 才对应指定尝试起点。")
 	selections, starts := map[string]bool{}, map[string]bool{}
@@ -277,8 +254,8 @@ func renderBrief(report contracts.RunReport, selected *contracts.Attempt, hash, 
 	fmt.Fprintf(&text, "\n```sh\n%s test status --run-id %s\n%s trace show --run-id %s\nshasum -a 256 %s\n```\n", cli, briefShell(run.RunID), cli, briefShell(run.RunID), briefShell(sealedName))
 	fmt.Fprintln(&text, "\n哈希校验命令在摘要所在目录执行。复现前核对原包、登录/业务数据、环境及 Mock，确认当前设备和资源可用；命令不会重建缺失的前置条件。")
 	switch {
-	case unknown || blocked:
-		fmt.Fprintln(&text, "\n存在未知输入或未关闭必要资源，暂不提供执行重跑命令。")
+	case unknown:
+		fmt.Fprintln(&text, "\n存在未完成的原生输入，本次结果已失败，不提供重跑命令。")
 	case run.Kind == "exploration":
 		fmt.Fprintln(&text, "\n此为探索定义；不能使用 Worker definition 重跑入口。原 explorationDefinition 与生成草稿引用在完整 JSON，需先审阅并冻结可执行用例。")
 	case len(run.NetworkSessions) > 0:

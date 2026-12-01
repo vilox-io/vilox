@@ -3,7 +3,6 @@ package authority
 import (
 	"context"
 	"errors"
-	"os"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
@@ -43,11 +42,21 @@ func (a *Authority) currentPreparation(ctx context.Context, id string, requested
 			return nil, err
 		}
 	}
-	if device.PreparationID == "" || device.Fenced {
+	if device.PreparationID == "" {
+		return nil, nil
+	}
+	var observed contracts.PreparationRecord
+	if _, err := a.Store.Get(ctx, "preparation", device.PreparationID, &observed); err != nil {
+		return nil, err
+	}
+	if observed.State != "completed" {
 		return nil, nil
 	}
 	record, err := a.completedPreparationBinding(ctx, device)
 	if err != nil {
+		if errors.Is(err, errPreparationMustResolve) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	if requested.WorkspaceID != record.WorkspaceID {
@@ -92,75 +101,8 @@ func (a *Authority) currentPreparation(ctx context.Context, id string, requested
 	if err != nil {
 		return nil, err
 	}
-	if !sameControlConnection(device, current) || current.Fenced || RequireControl(current) != nil {
+	if !sameControlConnection(device, current) || RequireControl(current) != nil {
 		return nil, nil
 	}
 	return &providers.Prepared{Device: current, BindingProof: record.BindingProof, Resources: record.Resources}, nil
-}
-
-// An idle source can be replaced or restarted without presenting internal
-// resource IDs to the user. Unknown input and active holds still keep ownership.
-// This is the only path that accepts a non-completed binding: a prior closure
-// that stopped in closing/needs_attention/resources_closed can only be retired
-// here, never reused. Stop exclusion is enforced under the device lane by
-// closePreparation (stopsInFlight) and by Stop (preparation call closing).
-func (a *Authority) retireIdlePreparation(ctx context.Context, id string, requested *providers.Preparation) error {
-	device, err := a.Device(ctx, id)
-	if err != nil {
-		return err
-	}
-	if device.PreparationID == "" || device.HoldID != "" || device.ActiveInputID != "" {
-		return nil
-	}
-	record, err := a.idlePreparationBinding(ctx, device)
-	if err != nil {
-		return err
-	}
-	if requested.Artifact == "" {
-		requested.Artifact = providers.Parameter(record, "artifact")
-	}
-	if requested.TestArtifact == "" {
-		requested.TestArtifact = providers.Parameter(record, "testArtifact")
-	}
-	for _, path := range []string{requested.Artifact, requested.TestArtifact} {
-		if path == "" {
-			continue
-		}
-		info, err := os.Stat(path)
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
-			return errors.New("NATIVE_ARTIFACT_FILE_REQUIRED")
-		}
-	}
-	if validator, ok := a.providers[device.Platform].(providers.PreparationTransportValidator); ok {
-		if err := validator.ValidatePreparationTransport(ctx, device, *requested); err != nil {
-			return err
-		}
-	}
-	_, err = a.closePreparation(ctx, record.WorkspaceID, record.PreparationID, preparationClosure{}, map[string]bool{}, nil)
-	return err
-}
-
-// Retirement-only binding check. It proves the record still describes this
-// exact native binding (same identity, boot and connection generation) in a
-// state that owns effects but is not in use. Never use it for reuse/admission.
-func (a *Authority) idlePreparationBinding(ctx context.Context, d contracts.Device) (contracts.PreparationRecord, error) {
-	var record contracts.PreparationRecord
-	if d.PreparationID == "" {
-		return record, errors.New("PREPARATION_MUST_BE_RESOLVED")
-	}
-	if _, err := a.Store.Get(ctx, "preparation", d.PreparationID, &record); err != nil {
-		return record, err
-	}
-	validState := record.State == "completed" || record.State == "closing" || record.State == "needs_attention" || record.State == "resources_closed"
-	candidate := record.CandidateDevice
-	if !validState || record.PreparationID != d.PreparationID || record.DeviceID != d.DeviceID || record.WorkspaceID == "" ||
-		candidate.PreparationID != record.PreparationID || !sameNativeBindingIdentity(candidate, d) ||
-		candidate.BootIdentity != d.BootIdentity || candidate.ConnectionGeneration != d.ConnectionGeneration ||
-		record.State == "completed" && record.BindingProof == nil {
-		return record, errors.New("PREPARATION_MUST_BE_RESOLVED")
-	}
-	return record, nil
 }

@@ -3,7 +3,6 @@ package authority
 import (
 	"context"
 	"errors"
-	"reflect"
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
@@ -105,12 +104,10 @@ func (a *Authority) Stop(ctx context.Context, workspace string, expected contrac
 // so a blocked SDK call cannot keep this request behind the UI task it stops.
 func (a *Authority) beginStopLocked(ctx context.Context, workspace string, d contracts.Device) (contracts.Device, error) {
 	// A manual owner may exist before native preparation. There is no native
-	// producer to fence or stop in that state; changing Fenced here would make
-	// the hold impossible to release and strand an otherwise unprepared device.
+	// producer to stop in that state.
 	if d.SessionID == "" && d.PreparationID == "" && d.ActiveInputID == "" {
 		return d, nil
 	}
-	d.Fenced = true
 	docs, err := a.interruptPreparation(ctx, d)
 	if err != nil {
 		return d, err
@@ -170,17 +167,6 @@ func (a *Authority) finishStop(ctx context.Context, workspace string, d contract
 	}
 	result, err := p.StopSession(ctx, d)
 	if err != nil {
-		var transport *providers.TransportError
-		var protocol *providers.ProtocolError
-		if (errors.As(err, &transport) || errors.Is(err, providers.ErrNativeBindingUnavailable)) && !errors.As(err, &protocol) {
-			retired, retirementErr := a.retireChangedKernelBoot(ctx, workspace, d)
-			if retirementErr != nil {
-				return d, errors.Join(err, retirementErr)
-			}
-			if retired {
-				return a.Device(ctx, d.DeviceID)
-			}
-		}
 		// Only the read/control carrier is reattached. No SDK input is resent.
 		attached, reconnectErr := a.Reattach(ctx, workspace, d)
 		if reconnectErr != nil {
@@ -327,17 +313,11 @@ func (a *Authority) releaseResolved(ctx context.Context, input contracts.NativeI
 	if input.CertaintyMode == "app_sdk" {
 		return true
 	}
-	if input.Settlement == "interrupted" && a.actReleaseResolved(ctx, input) {
-		return true
-	}
 	if input.CertaintyMode == "verified_tool_receipt" {
 		return !pending(input) && input.Settlement != "interrupted" || a.lifecycleReleaseResolved(ctx, input) || a.webReleaseResolved(ctx, input)
 	}
 	if input.Settlement != "interrupted" {
 		return !pending(input)
-	}
-	if a.terminateReleaseResolved(ctx, input) {
-		return true
 	}
 	var closed contracts.ResourceClosure
 	_, err := a.Store.Get(ctx, "closure", sessionResourceID(input.DeviceID, input.SessionID), &closed)
@@ -404,7 +384,7 @@ func (a *Authority) resumeExecution(ctx context.Context, workspace string, stopp
 		if err != nil {
 			return stopped, err
 		}
-	} else if status.State == "idle" && stopped.Fenced && stopped.ActiveInputID == "" {
+	} else if status.State == "idle" && stopped.ActiveInputID == "" {
 		// An owned executor was replaced while host admission remained closed.
 		hello = contracts.NativeHello{ProtocolVersion: contracts.NativeProtocolVersion, DeviceID: stopped.DeviceID, Platform: stopped.Platform, BootIdentity: stopped.BootIdentity, Session: status, Capabilities: stopped.Capabilities}
 	} else {
@@ -437,7 +417,7 @@ func (a *Authority) publishSessionForRead(ctx context.Context, workspace string,
 	if err != nil {
 		return d, nil, err
 	}
-	if !sameRecoveryGeneration(expected, d) || !d.Fenced || providers.ValidateHello(hello, d) != nil || hello.Session.State != "idle" {
+	if !sameRecoveryGeneration(expected, d) || providers.ValidateHello(hello, d) != nil || hello.Session.State != "idle" {
 		return d, nil, errors.New("NATIVE_SESSION_REPLACEMENT_INVALID")
 	}
 	// The shared connection retains its setup owner when another workspace
@@ -458,7 +438,7 @@ func (a *Authority) publishSessionForRead(ctx context.Context, workspace string,
 			return d, nil, err
 		}
 		if attempt.AttemptID != attemptID || attempt.RunID == "" || attempt.DeviceID != d.DeviceID ||
-			attempt.HoldID != d.HoldID || attempt.EpochAtStart != d.Epoch ||
+			attempt.HoldID != d.HoldID ||
 			attempt.SessionIDAtStart == "" || attempt.SealedAt != "" || attempt.Lifecycle != "running" ||
 			!nativeSessionClosed(closure, d.DeviceID, oldSessionID) ||
 			closure.OwnerScope != "run" || closure.OwnerID != attempt.RunID ||
@@ -474,11 +454,7 @@ func (a *Authority) publishSessionForRead(ctx context.Context, workspace string,
 			OldClosureOwner: closure.OwnerScope, OldClosureOwnerID: closure.OwnerID, CreatedAt: store.Now(),
 		}
 	}
-	d.SessionID, d.NativeSequence, d.ActiveInputID, d.Fenced = hello.Session.SessionID, 0, "", false
-	if readStopVersion != nil {
-		owner := a.deviceLane(d.DeviceID)
-		d.Fenced = owner.stopVersion != *readStopVersion
-	}
+	d.SessionID, d.NativeSequence, d.ActiveInputID = hello.Session.SessionID, 0, ""
 	d.Capabilities = providers.RuntimeCapabilities(d.Platform, hello.Capabilities)
 	d.Control = readyControl(d, "fresh native execution session")
 	preparation.CandidateDevice = d
@@ -528,7 +504,7 @@ func (a *Authority) retireExecutorSource(ctx context.Context, workspace string, 
 		if err != nil {
 			return record, err
 		}
-		if !sameRecoveryGeneration(expected, current) || !current.Fenced {
+		if !sameRecoveryGeneration(expected, current) {
 			return record, errors.New("NATIVE_SESSION_OWNER_CHANGED")
 		}
 		if current.HoldID != "" {
@@ -627,7 +603,7 @@ func (a *Authority) closedExecutorSource(ctx context.Context, d contracts.Device
 		}
 		candidate = r.BaseDevice
 	}
-	if !d.Fenced || r.PreparationID != d.PreparationID || r.DeviceID != d.DeviceID || candidate.PreparationID != r.PreparationID || !sameNativeBindingIdentity(candidate, d) {
+	if r.PreparationID != d.PreparationID || r.DeviceID != d.DeviceID || candidate.PreparationID != r.PreparationID || !sameNativeBindingIdentity(candidate, d) {
 		return r, false, errors.New("NATIVE_PREPARATION_CHANGED")
 	}
 	for _, resource := range r.Resources {
@@ -636,59 +612,4 @@ func (a *Authority) closedExecutorSource(ctx context.Context, d contracts.Device
 		}
 	}
 	return r, true, nil
-}
-
-// RetiredExecutorSource reads the original holder's closed producer chain. It
-// permits finalization to keep the admission fence without starting another
-// executor; it proves neither business App retirement nor command success.
-func (a *Authority) RetiredExecutorSource(ctx context.Context, workspace, run string, expected contracts.Hold, d contracts.Device) (bool, error) {
-	lane := a.lane(d.DeviceID)
-	lane.Lock()
-	defer lane.Unlock()
-	current, err := a.Device(ctx, d.DeviceID)
-	if err != nil {
-		return false, err
-	}
-	hold, err := a.Hold(ctx, expected.HoldID, workspace)
-	if err != nil {
-		return false, err
-	}
-	if !sameRecoveryGeneration(current, d) || !sameNativeBindingIdentity(current, d) || current.ConnectionGeneration != d.ConnectionGeneration || current.BootIdentity != d.BootIdentity || current.Epoch != d.Epoch ||
-		hold.HoldID != expected.HoldID || hold.WorkspaceID != workspace || hold.WorkspaceID != expected.WorkspaceID || hold.OwnerKind != "run" || hold.OwnerKind != expected.OwnerKind || hold.OwnerID != run || hold.OwnerID != expected.OwnerID || hold.DeviceID != d.DeviceID || hold.DeviceID != expected.DeviceID || hold.HoldID != d.HoldID ||
-		hold.Epoch != expected.Epoch || hold.Epoch != d.Epoch || hold.SessionID != expected.SessionID || hold.PrincipalID != expected.PrincipalID || (hold.State != "active" && hold.State != "needs_attention" && hold.State != "offline_hold") {
-		return false, errors.New("NATIVE_EXECUTOR_SOURCE_OWNER_CHANGED")
-	}
-	if current.SessionID != hold.SessionID {
-		if err := a.closedRunExecutorReplacement(ctx, current, hold); err != nil {
-			return false, err
-		}
-	}
-	source, retired, err := a.closedExecutorSource(ctx, current)
-	if err != nil || !retired {
-		return false, err
-	}
-	if source.WorkspaceID != workspace {
-		return false, errors.New("NATIVE_EXECUTOR_SOURCE_OWNER_CHANGED")
-	}
-	for _, resource := range source.Resources {
-		var original contracts.ResourceClosure
-		if _, err := a.Store.GetInWorkspace(ctx, "closure", resource.ResourceID, workspace, &original); err != nil {
-			return false, err
-		}
-		if !reflect.DeepEqual(original, resource) {
-			return false, errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED")
-		}
-	}
-	var session contracts.ResourceClosure
-	if _, err := a.Store.GetInWorkspace(ctx, "closure", sessionResourceID(current.DeviceID, current.SessionID), workspace, &session); err != nil {
-		return false, err
-	}
-	// Session closure belongs either to the device or to the current holder
-	// when an interrupted read drained under that holder's ownership.
-	ownerMatches := session.OwnerScope == "device" && session.OwnerID == current.DeviceID ||
-		session.OwnerScope == hold.OwnerKind && session.OwnerID == hold.OwnerID
-	if !nativeSessionClosed(session, current.DeviceID, current.SessionID) || !ownerMatches {
-		return false, errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED")
-	}
-	return true, nil
 }

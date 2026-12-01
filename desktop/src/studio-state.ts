@@ -55,7 +55,6 @@ export interface StudioState {
   report: RunReport | null;
   exploreDevices: string[];
   selectedRun: Run | null;
-  attention: { device: Device; unknownInput: boolean } | null;
   search: boolean;
   connectionRevision: number;
   runActivity: Record<string, string>;
@@ -95,7 +94,6 @@ export function createStudioStore(workspace: string, startupComplete: boolean) {
     report: null,
     exploreDevices: [],
     selectedRun: null,
-    attention: null,
     search: false,
     connectionRevision: 0,
     runActivity: {},

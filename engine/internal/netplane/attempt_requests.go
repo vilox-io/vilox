@@ -375,7 +375,6 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 	}
 	evaluated := map[string]requestEvaluation{}
 	var after int64
-	var coverageGap bool
 	retainedBytes := 0
 	for {
 		wake := n.DB.Wake()
@@ -457,16 +456,14 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 				after = cursor
 				if !more {
 					result.ReadAt = store.Now()
-					coverage, err := n.requestCaptureWindowCoverage(read, workspace, bindingID, 0, cursor, cursor, plan)
-					coverageGap = coverage.Gap
-					return nil, err
+					return nil, nil
 				}
 			}
 		})
 		if err != nil {
 			return queryError(err)
 		}
-		result.Requests, result.Count, result.Complete = []contracts.NetworkCapturedRequest{}, 0, !coverageGap
+		result.Requests, result.Count, result.Complete = []contracts.NetworkCapturedRequest{}, 0, true
 		ordered := []requestEvaluation{}
 		for _, value := range evaluated {
 			result.Complete = result.Complete && !value.pending
@@ -482,15 +479,13 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 		if nativeCapture {
 			if readOnly {
 				// A zero-wait read returns only committed facts from this
-				// snapshot. Without the native barrier it cannot prove coverage.
+				// snapshot; it has not synchronized the native producer.
 				result.Complete = false
 			} else {
-				var coverage requestCoverage
-				wake, coverage, hostChangedDuringSync, err = n.syncAttemptCaptureWindowRequestFacts(queryCtx, workspace, binding, 0, after, after, plan)
+				wake, hostChangedDuringSync, err = n.syncAttemptCaptureFacts(queryCtx, workspace, binding, after)
 				if err != nil {
 					return queryError(err)
 				}
-				result.Complete = result.Complete && !coverage.Gap
 			}
 		}
 		encoded, err := json.Marshal(result)
@@ -503,8 +498,7 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 		if err := queryCtx.Err(); err != nil {
 			return queryError(err)
 		}
-		// Count includes only proven matches, never pending candidates. A live
-		// minimum can be met even when unrelated capture gaps prevent coverage.
+		// Count includes only proven matches, never pending candidates.
 		if capture && (result.Count > 0 || readOnly) || !capture && (times == 0 || readOnly || result.Count >= times) {
 			return result, nil
 		}
@@ -523,43 +517,21 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 }
 
 // Freeze host facts first, then synchronize the native producer's finite
-// journal prefix. Only completeness is checked afterward: newer host facts
-// belong to the next read, never to the already frozen result/ReadAt. Capturing
-// Wake after synchronization avoids waking on our own journal persistence;
-// checking for newer host facts closes the corresponding lost-wake window.
-func (n *Netplane) syncAttemptCaptureFacts(ctx context.Context, workspace string, binding *runtimeBinding, from, cursor int64) (wake <-chan struct{}, gap, hostChanged bool, err error) {
-	wake, coverage, hostChanged, err := n.syncAttemptCaptureWindowFacts(ctx, workspace, binding, from, cursor, cursor)
-	return wake, coverage.Gap, hostChanged, err
-}
-
-// A stopped recording freezes coverage separately from its update cursor.
-func (n *Netplane) syncAttemptCaptureWindowFacts(ctx context.Context, workspace string, binding *runtimeBinding, from, cursor, coverageThrough int64) (wake <-chan struct{}, coverage requestCoverage, hostChanged bool, err error) {
-	return n.syncAttemptCaptureWindowRequestFacts(ctx, workspace, binding, from, cursor, coverageThrough, nil)
-}
-
-// Request queries and filtered recordings use their exact original matcher.
-// Unfiltered observations and recordings require the whole HTTP domain.
-func (n *Netplane) syncAttemptCaptureWindowRequestFacts(ctx context.Context, workspace string, binding *runtimeBinding, from, cursor, coverageThrough int64, plan *rulePlan) (wake <-chan struct{}, coverage requestCoverage, hostChanged bool, err error) {
-	return n.syncAttemptCaptureRequestFacts(ctx, workspace, binding, from, cursor, coverageThrough, plan, nil)
-}
-
-func (n *Netplane) syncAttemptRecordingRequestFacts(ctx context.Context, workspace string, binding *runtimeBinding, recording attemptRecording, cursor int64, plan *rulePlan) (wake <-chan struct{}, coverage requestCoverage, hostChanged bool, err error) {
-	return n.syncAttemptCaptureRequestFacts(ctx, workspace, binding, recording.AfterSeq, cursor, *recording.ThroughSeq, plan, &recording)
-}
-
-func (n *Netplane) syncAttemptCaptureRequestFacts(ctx context.Context, workspace string, binding *runtimeBinding, from, cursor, coverageThrough int64, plan *rulePlan, recording *attemptRecording) (wake <-chan struct{}, coverage requestCoverage, hostChanged bool, err error) {
+// journal prefix. Newer host facts belong to the next read. Capturing Wake
+// after synchronization closes the corresponding lost-wake window.
+func (n *Netplane) syncAttemptCaptureFacts(ctx context.Context, workspace string, binding *runtimeBinding, cursor int64) (wake <-chan struct{}, hostChanged bool, err error) {
 	err = n.SyncAttemptCapture(ctx, workspace, binding.Info.BindingID)
 	if err != nil {
-		return nil, coverage, false, err
+		return nil, false, err
 	}
 	wake = n.DB.Wake()
 	live, _, err := n.lockAttemptBinding(ctx, workspace, binding.Info.BindingID)
 	if err != nil {
-		return wake, coverage, false, err
+		return wake, false, err
 	}
 	live.admission.Unlock()
 	if live != binding {
-		return wake, coverage, false, errors.New("NETWORK_FACT_BINDING_MISMATCH")
+		return wake, false, errors.New("NETWORK_FACT_BINDING_MISMATCH")
 	}
 	_, _, err = n.DB.Snapshot(ctx, func(read context.Context) (any, error) {
 		if _, err := n.attemptScopeGuards(read, workspace, binding); err != nil {
@@ -570,23 +542,7 @@ func (n *Netplane) syncAttemptCaptureRequestFacts(ctx context.Context, workspace
 			return nil, err
 		}
 		hostChanged = len(changes) != 0
-		seq, err := n.DB.Seq(read)
-		if err != nil {
-			return nil, err
-		}
-		through, err := strconv.ParseInt(seq, 10, 64)
-		if err != nil {
-			return nil, err
-		}
-		if recording != nil {
-			coverage, err = n.requestClosedRecordingCoverage(read, workspace, *recording, through, 0, plan)
-		} else {
-			coverage, err = n.requestCaptureWindowCoverage(read, workspace, binding.Info.BindingID, from, coverageThrough, through, plan)
-		}
-		if err != nil {
-			return nil, err
-		}
 		return nil, nil
 	})
-	return wake, coverage, hostChanged, err
+	return wake, hostChanged, err
 }
