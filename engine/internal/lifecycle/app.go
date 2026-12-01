@@ -14,4 +14,3 @@ type AppRetirement struct {
 	WebInputs      []string `json:"webInputs"`
 	SourceClients  []string `json:"sourceClients,omitempty"`
 }
-

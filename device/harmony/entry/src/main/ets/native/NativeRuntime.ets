@@ -178,22 +178,6 @@ export class NativeRuntime {
     return { actionId: request.actionId, sessionId: request.sessionId, effect: 'not_applied', failure: failure,
       timing: { resolve: 0, wait: 0, act: 0, verify: 0 } };
   }
-  // One admission-bounded wait for a cleanup promise. The race rejects with
-  // TIMEOUT when the owning task deadline arrives first; the original cleanup
-  // rejection passes through unchanged. The underlying promise is never
-  // cancelled or retried, so a lost race means its settlement is unconfirmed.
-  private async cleanupWithinDeadline(task: ExecutionTask): Promise<void> {
-    const cleanup = this.driver.cleanup(true);
-    if (task.deadline === undefined) { await cleanup; return; }
-    let timer: number = -1;
-    try {
-      const timeout = new Promise<void>((resolve, reject): void => {
-        timer = setTimeout((): void => { reject(new ExecutionAdmissionFailure('TIMEOUT')); },
-          Math.max(0, task.deadline! - actNow()));
-      });
-      await Promise.race([cleanup, timeout]);
-    } finally { clearTimeout(timer); }
-  }
   async act(request: NativeActRequest): Promise<NativeActResult> {
     if (request.sessionId !== this.session.id) { return this.actResult(request, 'SESSION_CHANGED'); }
     const fingerprint = canonical(JSON.parse(JSON.stringify(request)) as Object);
@@ -233,7 +217,7 @@ export class NativeRuntime {
       }
       uncertain = task.inFlight || task.resourceUncertain;
       if (!uncertain) {
-        try { await this.cleanupWithinDeadline(task); }
+        try { await this.driver.cleanup(true); }
         catch (error) {
           uncertain = true;
           // Resource closure uncertainty closes admission, but cannot erase a
@@ -283,7 +267,7 @@ export class NativeRuntime {
       }
       uncertain = uncertain || task.resourceUncertain;
       if (!uncertain) {
-        try { await this.cleanupWithinDeadline(task); }
+        try { await this.driver.cleanup(true); }
         catch (error) {
           uncertain = true;
           result = this.session.reply(command, 'interrupted', 'NATIVE_CLEANUP_UNCONFIRMED', task.completedEffects > 0);
@@ -309,9 +293,8 @@ export class NativeRuntime {
     }
     const check = (): void => { this.session.check(task); if (current) { current(); } };
     let uncertain = false;
-    // Admission settles in this finally whatever the read or cleanup does. The
-    // cleanup wait shares the owning deadline when one exists; a lost race or a
-    // cleanup rejection both make resource closure unconfirmed.
+    // Admission settles in this finally whatever the read or cleanup does. A
+    // cleanup rejection makes resource closure unconfirmed.
     try {
       let result: T | undefined;
       let failure: Object | undefined;
@@ -319,7 +302,7 @@ export class NativeRuntime {
       catch (error) {
         failure = this.session.status().state === 'stopping' ? new NativeObservationFailure(ObservationFailureCode.SessionStopping) : error as Object;
       }
-      try { await this.cleanupWithinDeadline(task); }
+      try { await this.driver.cleanup(true); }
       catch (error) {
         uncertain = true;
         if (failure instanceof NativeObservationFailure) { failure.recordStage(CaptureStage.Cleanup, error); }

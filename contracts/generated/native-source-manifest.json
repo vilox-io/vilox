@@ -1,6 +1,6 @@
 {
   "android": {
-    "sourceHash": "94c975eeceb37046f4e6d104faeaa7711f19331d1b7a7dfb147e8dde19a68360",
+    "sourceHash": "925e1d685958a76dedc42e44a3f31a7dc8d9cca7d6f6e8181963b3425c05aae8",
     "files": [
       {
         "path": "device/android/app/build.gradle.kts",
@@ -56,7 +56,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeExecutor.kt",
-        "sha256": "37043a91e59af49008f31d7b1f187c2242f125b19fbae21a79cb4a1a7b4d463b"
+        "sha256": "c25d6d62ab22cab8190315460453f2c6df569c5564c5aed9d0a3d679a1ba7e86"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeHttp.kt",
@@ -84,7 +84,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/PointerPress.kt",
-        "sha256": "a6b743be219b5723e7a2745572134267acfd00322af5f9c9fd8a52c22e69666c"
+        "sha256": "a260886743fb5c857583f9a5b174977769416320321289c36bbfe3d9b692078d"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/RuntimeDiagnostics.kt",
@@ -378,7 +378,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "01b2a1bd071a18ed4a2e7b8906b6dd472f4ca0f0582dbb549fd760ace8f45856",
+    "sourceHash": "e5be0a3231d764e13ac77cf94b76447da82a1085d7051ee18e7096dcbd8bbf1e",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -482,7 +482,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeRuntime.ets",
-        "sha256": "1ccf4c8c632ac399db2184209d4bf7757361c73d58409f9682c6c5b2da300824"
+        "sha256": "d11ea7f9d601a8c27063f436b0e7c644ddc06ce2d3a027667768c2366ee497c0"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeSelector.ets",
