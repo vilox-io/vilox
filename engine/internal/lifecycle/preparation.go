@@ -93,18 +93,6 @@ func Receipt(r contracts.PreparationRecord, index int, resources []contracts.Res
 	if failure != nil && failure.Code == "" {
 		return r, errors.New("PREPARATION_FAILURE_CODE_REQUIRED")
 	}
-	if failure != nil && failure.Proof != "" {
-		closed := map[string]bool{}
-		for _, resource := range resources {
-			if resource.Status != "closed" || closed[resource.ResourceID] {
-				return r, errors.New("PREPARATION_TERMINAL_CLOSURE_UNCONFIRMED")
-			}
-			closed[resource.ResourceID] = true
-		}
-		if len(closed) != len(allowed) {
-			return r, errors.New("PREPARATION_TERMINAL_CLOSURE_UNCONFIRMED")
-		}
-	}
 	for _, v := range resources {
 		if !allowed[v.ResourceID] {
 			return r, errors.New("PREPARATION_RECEIPT_OWNER_MISMATCH")

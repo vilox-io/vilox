@@ -932,9 +932,6 @@ func (n *Netplane) nativeAppCaptureMaterials(ctx context.Context, s Session) (co
 			return contracts.NetworkCaptureMaterials{}, err
 		}
 	}
-	if plan.PlanHash == "" {
-		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIAL_PLAN_UNCONFIRMED")
-	}
 	ca, err := ReadHostCA(n.DB)
 	if err != nil {
 		return contracts.NetworkCaptureMaterials{}, err

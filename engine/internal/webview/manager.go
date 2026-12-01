@@ -737,9 +737,6 @@ func (m *Manager) closeOwner(ctx context.Context, workspace, owner, device strin
 		}
 		if closure.OwnerID == owner && (device == "" || closure.DeviceID == device) && len(closure.Kind) > 8 && closure.Kind[:8] == "webview_" {
 			out = append(out, closure)
-			if closure.Status != "closed" {
-				failures = append(failures, errors.New("WEBVIEW_RESOURCE_CLOSURE_UNCONFIRMED"))
-			}
 		}
 	}
 	return out, errors.Join(failures...)

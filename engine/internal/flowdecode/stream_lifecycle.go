@@ -2,15 +2,11 @@ package flowdecode
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/devicestream"
 	"dev.vilox/engine/internal/extensions"
-	"dev.vilox/engine/internal/processgroup"
-	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 )
 
@@ -130,90 +126,6 @@ func waitStreamEntries(ctx context.Context, entries []*streamEntry) error {
 		case <-e.done:
 			result = errors.Join(result, e.closeErr)
 		}
-	}
-	return result
-}
-func streamProcessRetired(ctx context.Context, owner devicestream.HostOwner) (string, error) {
-	proof, err := (providers.DeviceStreamOwnerObserver{}).ConfirmRetired(ctx, owner)
-	if err != nil {
-		return "", err
-	}
-	boot, err := providers.ReadHostRuntimeBoot()
-	if err != nil {
-		return "", err
-	}
-	if boot == owner.HostBoot {
-		gone, err := processgroup.Gone(owner.PID)
-		if err != nil {
-			return "", err
-		}
-		if !gone {
-			return "", errors.New("NETWORK_STREAM_DECODER_GROUP_STILL_ALIVE")
-		}
-	}
-	return proof, nil
-}
-
-// RecoverReadOnly never starts a decoder or signals an old process. An absent
-// birth identity, a live exact birth or an unretired group stays unresolved.
-func (s *FlowStreamService) RecoverReadOnly(ctx context.Context) error {
-	rows, err := s.db.List(ctx, "network_decode_stream", "")
-	if err != nil {
-		return err
-	}
-	var result error
-	for _, raw := range rows {
-		var d streamStored
-		if err = json.Unmarshal(raw, &d); err != nil {
-			return err
-		}
-		if d.State == "closed" {
-			continue
-		}
-		s.mu.Lock()
-		live := s.entries[d.SessionID] != nil
-		s.mu.Unlock()
-		if live {
-			continue
-		}
-		id, workspace := d.SessionID, d.WorkspaceID
-		d = streamStored{}
-		revision, err := s.db.GetInWorkspace(ctx, "network_decode_stream", id, workspace, &d)
-		if err != nil {
-			result = errors.Join(result, err)
-			continue
-		}
-		if d.State == "closed" {
-			continue
-		}
-		var closure contracts.ResourceClosure
-		cr, err := s.db.GetInWorkspace(ctx, "closure", d.ResourceID, d.WorkspaceID, &closure)
-		if err != nil {
-			result = errors.Join(result, err)
-			continue
-		}
-		proof := "decoder-not-started:" + d.SessionID
-		if d.ProcessOwner != nil {
-			proof, err = streamProcessRetired(ctx, *d.ProcessOwner)
-		} else if d.ProcessAttempted {
-			err = errors.New("NETWORK_STREAM_DECODER_PROCESS_UNCONFIRMED")
-		}
-		// A durable successful end already proves capture coverage. Resource
-		// retirement is a separate fact and cannot erase that immutable result.
-		if !d.Complete {
-			d.Status = "partial"
-			d.Error = &contracts.FlowDecodeError{Code: "NETWORK_STREAM_DECODER_INTERRUPTED", Message: "A former decoder session is never replayed after restart."}
-		}
-		d.State, d.ClosedAt = "closed", store.Now()
-		closure.Status, closure.ProofRef, closure.Reason = "closed", "decoder-retired:"+proof, ""
-		if err != nil {
-			d.State, d.ClosedAt = "unresolved", ""
-			closure.Status, closure.ProofRef, closure.Reason = "unresolved", "", "decoder process group retirement unconfirmed"
-		}
-		// Recovery changes session/closure facts only. Prior immutable outputs stay
-		// byte-for-byte intact, and no synthetic business result claims old stdin ran.
-		saveErr := s.db.Batch(ctx, []store.Doc{{Kind: "network_decode_stream", ID: d.SessionID, Workspace: d.WorkspaceID, Value: d, Expected: &revision}, {Kind: "closure", ID: d.ResourceID, Workspace: d.WorkspaceID, Value: closure, Expected: &cr}}, "network.decoder_stream_recovered", d.SessionID, nil)
-		result = errors.Join(result, saveErr)
 	}
 	return result
 }

@@ -14,15 +14,9 @@ func (m *Manager) retiredCaptureLease(ctx context.Context, selected Selection, i
 	if err != nil {
 		return captureLeaseReceipt{}, nil, err
 	}
-	if route.WorkspaceID != selected.Route.WorkspaceID || selected.OwnerHash == "" || route.RelayID == "" || route.State != "closed" || closure.Status != "closed" {
-		return captureLeaseReceipt{}, nil, errors.New("HOST_ROUTE_CAPTURE_ROUTE_RETIREMENT_UNCONFIRMED")
-	}
 	relay, relayRevision, err := m.relayReceipt(ctx, route)
 	if err != nil {
 		return captureLeaseReceipt{}, nil, err
-	}
-	if relay.State != "closed" {
-		return captureLeaseReceipt{}, nil, errors.New("HOST_ROUTE_RELAY_RETIREMENT_UNCONFIRMED")
 	}
 	var receipt captureLeaseReceipt
 	lr, err := m.db.GetInWorkspace(ctx, "host_route_relay_lease", id, route.WorkspaceID, &receipt)
@@ -31,9 +25,6 @@ func (m *Manager) retiredCaptureLease(ctx context.Context, selected Selection, i
 	}
 	if id == "" {
 		return receipt, nil, errors.New("HOST_ROUTE_CAPTURE_LEASE_CHANGED")
-	}
-	if receipt.State != "claimed" && receipt.State != "released" {
-		return receipt, nil, errors.New("HOST_ROUTE_CAPTURE_LEASE_UNCONFIRMED")
 	}
 	docs := []store.Doc{
 		{Kind: "host_service_route", ID: route.RouteID, Workspace: route.WorkspaceID, Expected: &rr, ReadOnly: true},
@@ -52,20 +43,9 @@ func retiredLeaseProof(receipt captureLeaseReceipt) string {
 // attachment state after the original Engine exits. A replacement Engine may
 // stop source producers, but it must not invent a live relay or reuse its port.
 func (m *Manager) retiredCaptureLeaseIdle(ctx context.Context, selected Selection, id string) error {
-	route, closure, _, _, err := m.load(ctx, selected.Route.WorkspaceID, selected.Route.RouteID)
+	route, _, _, _, err := m.load(ctx, selected.Route.WorkspaceID, selected.Route.RouteID)
 	if err != nil {
 		return err
-	}
-	if route.WorkspaceID != selected.Route.WorkspaceID || selected.OwnerHash == "" ||
-		route.RelayID == "" || route.State != "closed" || closure.Status != "closed" {
-		return errors.New("HOST_ROUTE_CAPTURE_ROUTE_RETIREMENT_UNCONFIRMED")
-	}
-	relay, _, err := m.relayReceipt(ctx, route)
-	if err != nil {
-		return err
-	}
-	if relay.State != "closed" {
-		return errors.New("HOST_ROUTE_RELAY_RETIREMENT_UNCONFIRMED")
 	}
 	if err := m.retiredRelayAttachments(ctx, route); err != nil {
 		return err
@@ -74,7 +54,7 @@ func (m *Manager) retiredCaptureLeaseIdle(ctx context.Context, selected Selectio
 	if _, err := m.db.GetInWorkspace(ctx, "host_route_relay_lease", id, route.WorkspaceID, &receipt); err != nil {
 		return err
 	}
-	if id == "" || receipt.State != "claimed" && receipt.State != "released" {
+	if id == "" {
 		return errors.New("HOST_ROUTE_CAPTURE_LEASE_UNCONFIRMED")
 	}
 	return nil
@@ -101,12 +81,9 @@ func (m *Manager) ClosedCaptureLeaseGuards(ctx context.Context, selected Selecti
 		return nil, err
 	}
 	defer unlock()
-	receipt, docs, err := m.retiredCaptureLease(ctx, selected, id)
+	_, docs, err := m.retiredCaptureLease(ctx, selected, id)
 	if err != nil {
 		return nil, err
-	}
-	if receipt.State != "released" {
-		return nil, errors.New("HOST_ROUTE_CAPTURE_LEASE_UNCONFIRMED")
 	}
 	return docs, nil
 }

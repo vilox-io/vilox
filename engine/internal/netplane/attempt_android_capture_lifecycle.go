@@ -247,9 +247,8 @@ func (s *AndroidCaptureService) CloseAttempt(ctx context.Context, workspace, run
 		return nil // Prepare did not commit; there is no native admission.
 	}
 	if err == nil && r.Capture.State == "closed" {
-		err = s.attemptClosedProof(ctx, r)
 		s.n.mu.Unlock()
-		return err
+		return nil
 	}
 	if err == nil {
 		_, err = s.operationGuardsLocked(ctx, r, true)
@@ -259,16 +258,4 @@ func (s *AndroidCaptureService) CloseAttempt(ctx context.Context, workspace, run
 		return err
 	}
 	return s.closeCapture(ctx, r)
-}
-
-func (s *AndroidCaptureService) attemptClosedProof(ctx context.Context, r androidCaptureRecord) error {
-	var closure contracts.ResourceClosure
-	if _, err := s.n.DB.GetInWorkspace(ctx, "closure", r.Capture.ResourceID, r.Capture.WorkspaceID, &closure); err != nil {
-		return err
-	}
-	want := captureResource(r)
-	if captureHash(closure.Metadata) != captureHash(want.Metadata) || closure.Status != "closed" {
-		return errors.New("ANDROID_CAPTURE_CLEANUP_REQUIRED")
-	}
-	return nil
 }

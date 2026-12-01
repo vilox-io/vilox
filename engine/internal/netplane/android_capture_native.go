@@ -252,7 +252,7 @@ func (s *AndroidCaptureService) drain(ctx context.Context, workspace, id, target
 // caller, and there is no later reconciliation state.
 func (s *AndroidCaptureService) closeCapture(ctx context.Context, r androidCaptureRecord) error {
 	if r.Capture.State == "closed" {
-		return s.attemptClosedProof(ctx, r)
+		return nil
 	}
 	if r.Plan.PlanHash == "" || r.Capture.StopIntent.RequestID != "" {
 		return s.markCaptureClosed(ctx, r, "android-vpn-stop-unavailable:"+r.Capture.CaptureID)

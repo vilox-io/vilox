@@ -122,8 +122,8 @@ func (s *IOSPreparationService) publish(ctx context.Context, r iospreparation.Re
 				resource.ProofRef = iosReceiptProof("not-dispatched", r)
 			} else if previous.State == "closed" && !previous.RestoreVerified {
 				var closed contracts.ResourceClosure
-				if _, e := s.n.DB.GetInWorkspace(ctx, "closure", resource.ResourceID, r.Plan.Binding.WorkspaceID, &closed); e != nil || closed.Status != "closed" {
-					return errors.New("IOS_PREPARATION_PREVIOUS_CLOSURE_UNCONFIRMED")
+				if _, e := s.n.DB.GetInWorkspace(ctx, "closure", resource.ResourceID, r.Plan.Binding.WorkspaceID, &closed); e != nil {
+					return e
 				}
 				resource.Status = "closed"
 				resource.ProofRef = closed.ProofRef
@@ -232,12 +232,9 @@ func (n *Netplane) CloseIOSPreparations(ctx context.Context, workspace, sessionI
 			if n.IOSPreparation == nil {
 				return iospreparation.ErrPhysicalUnavailable
 			}
-			r, err := n.IOSPreparation.Close(ctx, workspace, d.Record.Plan.ID)
+			_, err := n.IOSPreparation.Close(ctx, workspace, d.Record.Plan.ID)
 			if err != nil {
 				return err
-			}
-			if r.State != "closed" {
-				return errors.New("IOS_PREPARATION_CLOSURE_PUBLICATION_REQUIRED")
 			}
 		}
 		if !d.Claimed {
@@ -253,55 +250,10 @@ func (n *Netplane) CloseIOSPreparations(ctx context.Context, workspace, sessionI
 		if n.IOSPreparation == nil {
 			return errors.New("IOS_PREPARATION_COMPONENT_REQUIRED_FOR_RESTORE")
 		}
-		r, e := n.IOSPreparation.Close(ctx, workspace, d.Record.Plan.ID)
+		_, e = n.IOSPreparation.Close(ctx, workspace, d.Record.Plan.ID)
 		if e != nil {
 			return e
 		}
-		if r.State != "closed" {
-			return errors.New("IOS_PREPARATION_RESTORE_UNCONFIRMED")
-		}
-		if _, e = n.DB.GetInWorkspace(ctx, "closure", c.ResourceID, workspace, &c); e != nil || c.Status != "closed" {
-			return preparationError("IOS_PREPARATION_CLOSURE_PUBLICATION_REQUIRED", e)
-		}
 	}
 	return nil
-}
-
-type IOSPreparationRecovery struct {
-	PlanID                 string
-	WorkspaceID            string
-	SessionID              string
-	OriginalEngineInstance string
-	JournalState           string
-	ClosureStatus          string
-	NeedsReconciliation    bool
-}
-
-// RecoverReadOnly is an inventory, not recovery I/O. No SQL resource or platform
-// configuration is updated; a new Engine instance/PID proves no proxy retirement.
-func (s *IOSPreparationService) RecoverReadOnly(ctx context.Context) ([]IOSPreparationRecovery, error) {
-	rows, e := s.n.DB.List(ctx, "ios_capture_preparation", "")
-	if e != nil {
-		return nil, e
-	}
-	out := []IOSPreparationRecovery{}
-	for _, raw := range rows {
-		var d iosPreparationDocument
-		if e = contracts.DecodeJSON(raw, &d); e != nil {
-			return nil, e
-		}
-		if !d.Claimed {
-			continue
-		}
-		r, e := s.Get(ctx, d.Record.Plan.Binding.WorkspaceID, d.Record.Plan.ID)
-		if e != nil {
-			return nil, e
-		}
-		var c contracts.ResourceClosure
-		if _, e = s.n.DB.GetInWorkspace(ctx, "closure", preparationResourceID(r.Plan.ID), r.Plan.Binding.WorkspaceID, &c); e != nil {
-			return nil, e
-		}
-		out = append(out, IOSPreparationRecovery{PlanID: r.Plan.ID, WorkspaceID: r.Plan.Binding.WorkspaceID, SessionID: r.Plan.Binding.SessionID, OriginalEngineInstance: r.Plan.Binding.EngineInstance, JournalState: r.State, ClosureStatus: c.Status, NeedsReconciliation: c.Status != "closed"})
-	}
-	return out, nil
 }

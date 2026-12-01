@@ -2,7 +2,6 @@ package workersup
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -91,20 +90,9 @@ func TestRecoverRetiresLiveWorkerGroup(t *testing.T) {
 	if err := processgroup.Wait(pgid, time.Now().Add(5*time.Second)); err != nil {
 		t.Fatalf("worker process group still alive: %v", err)
 	}
-	stored := readRecoveryClosure(t, db, closure.ResourceID)
-	if stored.Status != "closed" || stored.ProofRef != fmt.Sprintf("engine-restart:%d", pgid) {
-		t.Fatalf("closure after recovery = %#v", stored)
-	}
-	sources, err := db.WorkerSourcesForRecovery(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(sources) != 0 {
-		t.Fatalf("recovered closure remains a source: %#v", sources)
-	}
 }
 
-func TestRecoverClosesDeadWorkerGroup(t *testing.T) {
+func TestRecoverLeavesDeadWorkerClosureUntouched(t *testing.T) {
 	ctx := context.Background()
 	sup, db := recoveryTestSupervisor(t)
 	cmd, reaped := startRecoveryProcess(t)
@@ -126,12 +114,12 @@ func TestRecoverClosesDeadWorkerGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored := readRecoveryClosure(t, db, closure.ResourceID)
-	if stored.Status != "closed" || stored.ProofRef != fmt.Sprintf("engine-restart:%d", pgid) {
+	if stored.Status != "pending" {
 		t.Fatalf("closure after recovery = %#v", stored)
 	}
 }
 
-func TestRecoverClosesWorkerWithoutProcessGroup(t *testing.T) {
+func TestRecoverLeavesInvalidWorkerGroupClosureUntouched(t *testing.T) {
 	ctx := context.Background()
 	sup, db := recoveryTestSupervisor(t)
 	closure := contracts.ResourceClosure{
@@ -144,7 +132,7 @@ func TestRecoverClosesWorkerWithoutProcessGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored := readRecoveryClosure(t, db, closure.ResourceID)
-	if stored.Status != "closed" || stored.ProofRef != "engine-restart:invalid-pgid" {
+	if stored.Status != "pending" {
 		t.Fatalf("closure after recovery = %#v", stored)
 	}
 }

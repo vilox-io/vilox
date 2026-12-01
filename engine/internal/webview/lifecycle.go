@@ -3,9 +3,7 @@ package webview
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"encoding/json"
 	"errors"
-	"strings"
 )
 
 // These lifecycle operations run with the browser owner locked. A failed
@@ -130,21 +128,5 @@ func (m *Manager) CloseAttempt(ctx context.Context, workspace, attempt string) e
 		}
 	}
 	m.mu.Unlock()
-	// An adapter may fail after planning a forward but before returning a
-	// browser. Such a resource has no in-memory browser to close and must not
-	// disappear from this attempt's retirement result.
-	rows, err := m.db.List(ctx, "closure", workspace)
-	if err != nil {
-		return errors.Join(append(failures, err)...)
-	}
-	for _, raw := range rows {
-		var resource contracts.ResourceClosure
-		if json.Unmarshal(raw, &resource) != nil {
-			return errors.Join(append(failures, errors.New("WEBVIEW_CLOSURE_INVALID"))...)
-		}
-		if strings.HasPrefix(resource.Kind, "webview_") && resource.Metadata["attemptId"] == attempt && resource.Status != "closed" {
-			failures = append(failures, errors.New("WEBVIEW_ATTEMPT_RESOURCE_CLOSURE_UNCONFIRMED"))
-		}
-	}
 	return errors.Join(failures...)
 }

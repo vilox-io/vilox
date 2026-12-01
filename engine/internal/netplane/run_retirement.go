@@ -190,8 +190,7 @@ func (n *Netplane) AfterPreparationSourceClose(ctx context.Context, prep contrac
 	if authorization == nil {
 		return nil
 	}
-	if authorization.WorkspaceID != prep.WorkspaceID || resource.ResourceID != authorization.SourceResourceID ||
-		resource.Status != "closed" {
+	if authorization.WorkspaceID != prep.WorkspaceID || resource.ResourceID != authorization.SourceResourceID {
 		return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_UNCONFIRMED")
 	}
 	return nil

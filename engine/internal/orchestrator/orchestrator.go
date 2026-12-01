@@ -849,49 +849,6 @@ func (o *Orchestrator) Brief(ctx context.Context, workspace, runID, attemptID st
 	return o.writeBrief(ctx, workspace, runID, attemptID)
 }
 
-// Recover runs after Authority.ResetOnStart, which already made every
-// unfinished run, attempt and input terminal and released their holds. This
-// pass loads only the runs that reset marked ENGINE_RESTARTED and still lack a
-// report. It never reconstructs attempts, resumes the authored queue, scans
-// completed history, or translates an unsealed log into a result.
-func (o *Orchestrator) Recover(ctx context.Context) error {
-	rows, err := o.Store.InterruptedRunsForReport(ctx)
-	if err != nil {
-		return err
-	}
-	for _, source := range rows {
-		var r contracts.Run
-		documentID, code := "", ""
-		if decodeErr := json.Unmarshal(source.Body, &r); decodeErr != nil || r.WorkspaceID != source.Workspace {
-			documentID, code = source.ID, "STORED_RUN_INVALID"
-		} else {
-			var validationErr error
-			documentID, code, validationErr = o.validateRecoveryRun(ctx, source.Body, r)
-			if validationErr != nil {
-				return validationErr
-			}
-		}
-		if code != "" {
-			if err := o.rejectRecoveryRun(ctx, source, documentID, code); err != nil {
-				return err
-			}
-			continue
-		}
-		if r.SealedAt == "" {
-			return errors.New("RUN_RECOVERY_REQUIRES_RESET_ON_START")
-		}
-		var existing map[string]any
-		if _, err := o.Store.Get(ctx, "report", r.RunID, &existing); errors.Is(err, store.ErrNotFound) {
-			if err = o.sealReport(ctx, r); err != nil {
-				return err
-			}
-		} else if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func defaultStrength(source string) string {
 	switch source {
 	case "ui":

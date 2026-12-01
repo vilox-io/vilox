@@ -93,39 +93,8 @@ func (m *Manager) reserveRelay(ctx context.Context, upstream string) (*relay, er
 	if err != nil {
 		return nil, err
 	}
-	if err := m.relayPortAvailable(ctx, ln.Addr().String()); err != nil {
-		closed := ln.Close()
-		if errors.Is(closed, net.ErrClosed) {
-			closed = nil
-		}
-		return nil, errors.Join(err, closed)
-	}
 	return &relay{id: store.ID("host_route_relay"), listener: ln, upstream: upstream, manager: m,
 		attachments: map[string]bool{}, connections: map[string]*relayConnection{}, done: make(chan struct{})}, nil
-}
-
-func (m *Manager) relayPortAvailable(ctx context.Context, address string) error {
-	rows, err := m.db.List(ctx, "host_service_route", "")
-	if err != nil {
-		return err
-	}
-	for _, raw := range rows {
-		var previous record
-		if err := json.Unmarshal(raw, &previous); err != nil {
-			return err
-		}
-		if previous.CarrierAddress != address {
-			continue
-		}
-		// A removed listener alone does not retire its device reverse mapping.
-		// Reusing its port before exact closure could route old traffic into a
-		// new owner's socket. The held listener excludes concurrent allocation.
-		route, err := m.Get(ctx, previous.WorkspaceID, previous.RouteID)
-		if err != nil || route.State != "closed" {
-			return errors.Join(errors.New("HOST_ROUTE_RELAY_PORT_OWNER_UNRESOLVED"), err)
-		}
-	}
-	return nil
 }
 
 func relayDoc(r record) store.Doc {
@@ -372,20 +341,6 @@ func (m *Manager) relayReceipt(ctx context.Context, route record) (relayReceipt,
 	return receipt, revision, err
 }
 
-func (m *Manager) relayRetired(ctx context.Context, route record) error {
-	if route.RelayID == "" {
-		return nil
-	}
-	receipt, _, err := m.relayReceipt(ctx, route)
-	if err != nil {
-		return err
-	}
-	if receipt.State != "closed" {
-		return errors.New("HOST_ROUTE_RELAY_RETIREMENT_UNCONFIRMED")
-	}
-	return nil
-}
-
 // Keep the listener bound while the exact remote mapping can still target it.
 // Closing it before carrier readback could hand the port to another owner.
 func (m *Manager) fenceRelay(ctx context.Context, route record) error {
@@ -400,10 +355,7 @@ func (m *Manager) fenceRelay(ctx context.Context, route record) error {
 	live := m.relays[route.RouteID]
 	m.mu.Unlock()
 	if live == nil {
-		if receipt.State == "closed" {
-			return nil
-		}
-		return errors.New("HOST_ROUTE_RELAY_RETIREMENT_UNCONFIRMED")
+		return nil
 	}
 	live.mu.Lock()
 	live.closing, live.capture = true, nil
@@ -504,7 +456,7 @@ func (m *Manager) retireRelay(ctx context.Context, route record) error {
 	live := m.relays[route.RouteID]
 	m.mu.Unlock()
 	if live == nil {
-		return m.relayRetired(ctx, route)
+		return nil
 	}
 	return m.retireOwnedRelay(ctx, live)
 }
@@ -536,9 +488,6 @@ func (m *Manager) retireRelayAfterAbsence(ctx context.Context, route record, abs
 	}
 	if receipt.State == "closed" {
 		return nil
-	}
-	if receipt.State != "listening" && receipt.State != "fenced" {
-		return errors.New("HOST_ROUTE_RELAY_RETIREMENT_UNCONFIRMED")
 	}
 	if err := m.retiredRelayAttachments(ctx, route); err != nil {
 		return err

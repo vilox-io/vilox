@@ -34,9 +34,6 @@ func (n *Netplane) mockSnapshotProgram(ctx context.Context, workspace string, bi
 		if err != nil {
 			return result, err
 		}
-		if view.State.ProgramHash != pin.ProgramHash || view.State.RuleRevision != binding.RuleRevision {
-			return result, errors.New("NETWORK_MOCK_STATE_UNCONFIRMED")
-		}
 		count := 0
 		for _, flow := range flows {
 			if flow.MockState == nil || flow.MockState.RuleID != pin.RuleID || flow.MockState.RuleRevision != binding.RuleRevision {

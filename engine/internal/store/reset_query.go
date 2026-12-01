@@ -54,19 +54,6 @@ func (s *Store) UnsettledInputsForReset(ctx context.Context) ([]ResetDocument, e
 	return s.resetDocuments(ctx, resetInputsSQL)
 }
 
-// InterruptedRunsForReport selects only runs this reset made terminal and that
-// still lack their report. Completed history and already-sealed reports are not
-// loaded into Go by the startup report pass.
-const interruptedRunsForReportSQL = `SELECT r.id,r.workspace,r.revision,r.body FROM docs r
- WHERE r.kind='run' AND coalesce(json_extract(r.body,'$.sealedAt'),'')!=''
- AND EXISTS (SELECT 1 FROM json_each(r.body,'$.verdict.reasons') WHERE json_each.value='ENGINE_RESTARTED')
- AND NOT EXISTS (SELECT 1 FROM docs report WHERE report.kind='report' AND report.id=r.id AND report.workspace=r.workspace)
- ORDER BY r.created,r.id`
-
-func (s *Store) InterruptedRunsForReport(ctx context.Context) ([]ResetDocument, error) {
-	return s.resetDocuments(ctx, interruptedRunsForReportSQL)
-}
-
 func (s *Store) resetDocuments(ctx context.Context, query string) ([]ResetDocument, error) {
 	rows, err := s.reader(ctx).QueryContext(ctx, query)
 	if err != nil {

@@ -1144,12 +1144,6 @@ func (n *Netplane) hostCaptureProofLocked(ctx context.Context, s Session) ([]sto
 	if err != nil {
 		return nil, err
 	}
-	if r.State != "closed" || r.Pending != "" {
-		return nil, errors.New("HOST_CAPTURE_CLEANUP_REQUIRED")
-	}
-	if c.Status != "closed" {
-		return nil, errors.New("HOST_CAPTURE_CLEANUP_REQUIRED")
-	}
 	return []store.Doc{{Kind: "host_capture", ID: r.ID, Workspace: s.WorkspaceID, Expected: &revision, ReadOnly: true}, {Kind: "closure", ID: c.ResourceID, Workspace: s.WorkspaceID, Expected: &cr, ReadOnly: true}}, nil
 }
 func (n *Netplane) hostCaptureAdmissionLocked(ctx context.Context, s Session) ([]store.Doc, error) {
@@ -1362,9 +1356,6 @@ func (n *Netplane) awaitHostCaptureConfigure(ctx context.Context, s Session, ori
 	}
 	if r.ErrorCode != "" {
 		return errors.New(r.ErrorCode)
-	}
-	if r.Pending != "" || r.State != "active" {
-		return errors.New("HOST_CAPTURE_CONFIGURE_UNCONFIRMED")
 	}
 	return nil
 }

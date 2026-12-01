@@ -251,8 +251,6 @@ func (a *Authority) reconcileIOSAgentBootstrap(ctx context.Context, r contracts.
 	requiredTools := []struct{ stage, request string }{{"initialize", r.PreparationID + ":initialize"}, {"deliver", id}, {"wake", id}}
 	if reused := providers.BindingString(r, "iosAgentReusedProvisioning"); reused == "" {
 		requiredTools = append(requiredTools, struct{ stage, request string }{"install", r.PreparationID + ":install"})
-	} else if reused != r.BaseDevice.PreparationID || providers.BindingString(r, "iosAgentReusedInventory") == "" {
-		return bootstrap, errors.New("IOS_AGENT_CONTROL_BOOTSTRAP_TOOL_UNCONFIRMED")
 	}
 	for _, required := range requiredTools {
 		toolID := r.PreparationID + ":" + required.request + ":" + required.stage
@@ -260,28 +258,12 @@ func (a *Authority) reconcileIOSAgentBootstrap(ctx context.Context, r contracts.
 		if _, err = a.Store.GetInWorkspace(ctx, "ios_agent_control_tool", toolID, r.WorkspaceID, &tool); err != nil {
 			return bootstrap, err
 		}
-		spec := tool.Binding.Spec
-		request := spec.Request.IOSAgentControl
-		requestHash, err := agentHash(spec.Request)
-		if err != nil {
-			return bootstrap, err
-		}
-		if !tool.Dispatched || tool.Result == nil || tool.Result.Outcome != "settled_ok" || tool.Result.Proof == "" || request == nil || request.Stage != required.stage || request.RequestID != required.request || request.ControlPreparationID != r.PreparationID || spec.WorkspaceID != r.WorkspaceID || spec.PrincipalID != bootstrap.PrincipalID || spec.RequestHash != requestHash || spec.Device.PlatformIdentityRef != d.PlatformIdentityRef || spec.Request.Action != "ios-agent-control" || spec.Request.AppID != "dev.vilox.agent" {
-			return bootstrap, errors.New("IOS_AGENT_CONTROL_BOOTSTRAP_TOOL_UNCONFIRMED")
-		}
 		snapshot, err := a.AppSources.Inspect(ctx, tool.Binding)
 		if err != nil {
 			return bootstrap, err
 		}
 		if !snapshot.Closed || snapshot.Alive || !reflect.DeepEqual(snapshot.Journal.Binding, tool.Binding) || !reflect.DeepEqual(snapshot.Journal.Result, tool.Result) {
 			return bootstrap, errors.New("IOS_AGENT_CONTROL_TOOL_NOT_JOINED")
-		}
-		var closure contracts.ResourceClosure
-		if _, err = a.Store.GetInWorkspace(ctx, "closure", toolID, r.WorkspaceID, &closure); err != nil {
-			return bootstrap, err
-		}
-		if closure.Kind != "ios_agent_control_tool" || closure.Status != "closed" {
-			return bootstrap, errors.New("IOS_AGENT_CONTROL_BOOTSTRAP_TOOL_UNCONFIRMED")
 		}
 	}
 	if err = a.readAgentBootstrapOwner(ctx, r, d, bootstrap, id, operation); err != nil {

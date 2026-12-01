@@ -291,14 +291,6 @@ func (n *Netplane) retireCaptureCarrier(ctx context.Context, workspace, id strin
 		return vpncarrier.Facts{}, err
 	}
 	if c.State == "closed" {
-		var closure contracts.ResourceClosure
-		if _, err := n.DB.GetInWorkspace(ctx, "closure", c.ResourceID, workspace, &closure); err != nil {
-			return vpncarrier.Facts{}, err
-		}
-		want := carrierResource(c)
-		if captureHash(closure.Metadata) != captureHash(want.Metadata) || closure.Status != "closed" {
-			return vpncarrier.Facts{}, errors.New("NETWORK_CAPTURE_CARRIER_RETIRE_UNCONFIRMED")
-		}
 		return vpncarrier.Facts{ListenerClosed: true, SocketClosed: true, TunnelRetired: true, ProducersRetired: true}, nil
 	}
 	facts := vpncarrier.Facts{}

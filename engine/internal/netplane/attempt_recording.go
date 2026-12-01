@@ -327,24 +327,3 @@ func (n *Netplane) cancelRecordingDocs(ctx context.Context, workspace string, bi
 	}
 	return docs, nil
 }
-
-func (n *Netplane) interruptRecordings(ctx context.Context) error {
-	rows, err := n.DB.List(ctx, "network_recording", "")
-	if err != nil {
-		return err
-	}
-	for _, raw := range rows {
-		var recording attemptRecording
-		if err := contracts.DecodeJSON(raw, &recording); err != nil {
-			return err
-		}
-		if recording.State != "recording" {
-			continue
-		}
-		recording.State, recording.StoppedAt = "cancelled", store.Now()
-		if err := n.DB.Batch(ctx, []store.Doc{{Kind: "network_recording", ID: recording.RecordingID, Workspace: recording.WorkspaceID, Value: recording}}, "network.recording_interrupted", recording.RecordingID, nil); err != nil {
-			return err
-		}
-	}
-	return nil
-}

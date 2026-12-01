@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/proxyroute"
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
@@ -108,13 +107,13 @@ func (n *Netplane) ClaimProxyRoute(ctx context.Context, expected Session, route 
 				continue
 			}
 			oldRevision, err := n.DB.GetInWorkspace(ctx, "proxy_route", previous.RouteID, previous.WorkspaceID, &previous)
-			if err != nil || previous.State != "closed" {
-				return errors.New("PROXY_ROUTE_PORT_OWNER_UNRESOLVED")
+			if err != nil {
+				return err
 			}
 			var priorClosure contracts.ResourceClosure
 			closureRevision, err := n.DB.GetInWorkspace(ctx, "closure", previous.ResourceID, previous.WorkspaceID, &priorClosure)
-			if err != nil || !proxyroute.OwnsResource(previous, priorClosure) || priorClosure.Status != "closed" {
-				return errors.New("PROXY_ROUTE_PORT_CLOSURE_UNCONFIRMED")
+			if err != nil {
+				return err
 			}
 			docs = append(docs, store.Doc{Kind: "proxy_route", ID: previous.RouteID, Workspace: previous.WorkspaceID, Expected: &oldRevision, ReadOnly: true},
 				store.Doc{Kind: "closure", ID: previous.ResourceID, Workspace: previous.WorkspaceID, Expected: &closureRevision, ReadOnly: true})
@@ -123,13 +122,13 @@ func (n *Netplane) ClaimProxyRoute(ctx context.Context, expected Session, route 
 	if current.RouteID != "" {
 		var previous contracts.ProxyRoute
 		oldRevision, err := n.DB.GetInWorkspace(ctx, "proxy_route", current.RouteID, current.WorkspaceID, &previous)
-		if err != nil || previous.State != "closed" {
-			return errors.New("PROXY_ROUTE_PREVIOUS_NOT_CLOSED")
+		if err != nil {
+			return err
 		}
 		var oldClosure contracts.ResourceClosure
 		closureRevision, err := n.DB.GetInWorkspace(ctx, "closure", previous.ResourceID, current.WorkspaceID, &oldClosure)
-		if err != nil || !proxyroute.OwnsResource(previous, oldClosure) || oldClosure.OwnerScope != "manual" || oldClosure.Status != "closed" {
-			return errors.New("PROXY_ROUTE_PREVIOUS_CLOSURE_UNCONFIRMED")
+		if err != nil {
+			return err
 		}
 		docs = append(docs, store.Doc{Kind: "proxy_route", ID: previous.RouteID, Workspace: current.WorkspaceID, Expected: &oldRevision, ReadOnly: true},
 			store.Doc{Kind: "closure", ID: oldClosure.ResourceID, Workspace: current.WorkspaceID, Expected: &closureRevision, ReadOnly: true})

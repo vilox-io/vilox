@@ -25,17 +25,6 @@ func (s *Store) RepairNetworkEndpointBodies(ctx context.Context) error {
 	return err
 }
 
-// The previous Engine process is gone, so no listener from it can still own an
-// endpoint. Close every leftover row before this process admits new work.
-func (s *Store) CloseInterruptedNetworkEndpoints(ctx context.Context) error {
-	if err := s.RepairNetworkEndpointBodies(ctx); err != nil {
-		return err
-	}
-	_, err := s.DB.ExecContext(ctx, `UPDATE docs SET body=CAST(json_set(body,'$.state','closed','$.closedAt',?) AS BLOB),revision=revision+1
- WHERE kind='network_endpoint' AND COALESCE(json_extract(body,'$.state'),'')!='closed'`, Now())
-	return err
-}
-
 func (s *Store) RunNetworkEndpoints(ctx context.Context, workspace, run, device string) ([]json.RawMessage, error) {
 	if workspace == "" || run == "" || device == "" {
 		return nil, errors.New("NETWORK_ENDPOINT_SCOPE_REQUIRED")

@@ -177,12 +177,8 @@ func (m *Manager) attachCapture(ctx context.Context, selected Selection, lease, 
 		if live.capture.id != id {
 			return errors.New("HOST_ROUTE_CAPTURE_BUSY")
 		}
-		receipt, _, err := m.attachment(ctx, selected, id)
-		if err != nil {
+		if _, _, err := m.attachment(ctx, selected, id); err != nil {
 			return err
-		}
-		if receipt.State != "attached" {
-			return errors.New("HOST_ROUTE_CAPTURE_ATTACHMENT_UNCONFIRMED")
 		}
 		return nil
 	}
@@ -226,12 +222,8 @@ func (m *Manager) CaptureAttached(ctx context.Context, selected Selection, id st
 	if live.closing || live.closeErr != nil || live.capture == nil || live.capture.id != id || !live.attachments[id] {
 		return errors.New("HOST_ROUTE_CAPTURE_ATTACHMENT_UNCONFIRMED")
 	}
-	receipt, _, err := m.attachment(ctx, selected, id)
-	if err != nil {
+	if _, _, err := m.attachment(ctx, selected, id); err != nil {
 		return err
-	}
-	if receipt.State != "attached" {
-		return errors.New("HOST_ROUTE_CAPTURE_ATTACHMENT_UNCONFIRMED")
 	}
 	return nil
 }
@@ -241,9 +233,6 @@ func (m *Manager) beginAttachmentRetirement(ctx context.Context, selected Select
 	retirement := attachmentRetirement{receipt: receipt, revision: revision}
 	if err != nil {
 		return retirement, err
-	}
-	if receipt.State != "attached" && receipt.State != "retiring" {
-		return retirement, errors.New("HOST_ROUTE_CAPTURE_ATTACHMENT_UNCONFIRMED")
 	}
 	if receipt.State == "retiring" {
 		return retirement, nil
@@ -396,27 +385,13 @@ func (m *Manager) ClaimCaptureLease(ctx context.Context, selected Selection, id 
 }
 
 func (m *Manager) CaptureLeaseGuards(selected Selection, id string) []store.Doc {
-	return append(m.CaptureGuards(selected), captureLeaseGuard(selected, id))
+	return m.CaptureGuards(selected)
 }
 
 // Removing a rule from the original leased relay requires proof of ownership,
 // even after the executor disconnects. It does not admit new traffic.
 func (m *Manager) CaptureLeaseRemovalGuards(selected Selection, id string) []store.Doc {
-	guards := slices.DeleteFunc(m.CaptureGuards(selected), func(guard store.Doc) bool { return guard.Kind == "device" })
-	return append(guards, captureLeaseGuard(selected, id))
-}
-
-func captureLeaseGuard(selected Selection, id string) store.Doc {
-	return store.Doc{Kind: "host_route_relay_lease", ID: id, Workspace: selected.Route.WorkspaceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
-		var receipt captureLeaseReceipt
-		if err := contracts.DecodeJSON(raw, &receipt); err != nil {
-			return err
-		}
-		if receipt.State != "claimed" {
-			return errors.New("HOST_ROUTE_CAPTURE_LEASE_UNCONFIRMED")
-		}
-		return nil
-	}}
+	return slices.DeleteFunc(m.CaptureGuards(selected), func(guard store.Doc) bool { return guard.Kind == "device" })
 }
 
 // Return is authorized by the consumer only after its run's client retirement.

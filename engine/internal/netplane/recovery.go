@@ -23,12 +23,6 @@ func (n *Netplane) Recover(ctx context.Context) error {
 	if err := n.DB.RepairNetworkEndpointBodies(ctx); err != nil {
 		return err
 	}
-	if err := n.interruptRecordings(ctx); err != nil {
-		slog.Warn("interrupt recordings", "error", err)
-	}
-	if err := n.interruptHostRouteAttempts(ctx); err != nil {
-		slog.Warn("interrupt host route attempts", "error", err)
-	}
 	routes, err := n.DB.List(ctx, "proxy_route", "")
 	if err != nil {
 		slog.Warn("list proxy routes left by previous run", "error", err)
@@ -92,33 +86,6 @@ func (n *Netplane) Recover(ctx context.Context) error {
 			}
 		} else if endpoint.RouteID != "" {
 			slog.Warn("close attempt route left by previous run", "endpointId", endpoint.EndpointID, "error", "PROXY_ROUTE_MANAGER_UNAVAILABLE")
-		}
-	}
-	if err := n.DB.CloseInterruptedNetworkEndpoints(ctx); err != nil {
-		slog.Warn("close interrupted network endpoints", "error", err)
-	}
-	flows, err := n.DB.NetworkFlowsForRecovery(ctx)
-	if err != nil {
-		slog.Warn("list flows left by previous run", "error", err)
-	}
-	for _, source := range flows {
-		var flow contracts.Flow
-		if err := contracts.DecodeJSON(source.Body, &flow); err != nil {
-			slog.Warn("decode flow left by previous run", "error", err)
-			continue
-		}
-		if flow.Lifecycle != "open" {
-			continue
-		}
-		flow.Lifecycle = "interrupted"
-		flow.Incomplete = true
-		flow.Error = "host_interrupted_capture"
-		if source.Workspace == "" {
-			slog.Warn("interrupt flow left by previous run", "flowId", flow.FlowID, "error", "FLOW_SCOPE_REQUIRED")
-			continue
-		}
-		if err := n.DB.Put(ctx, "flow", flow.FlowID, source.Workspace, flow); err != nil {
-			slog.Warn("interrupt flow left by previous run", "flowId", flow.FlowID, "error", err)
 		}
 	}
 	n.mu.Lock()

@@ -438,8 +438,7 @@ func (a *Authority) publishSessionForRead(ctx context.Context, workspace string,
 			return d, nil, err
 		}
 		if attempt.RunID == "" ||
-			attempt.SessionIDAtStart == "" || attempt.SealedAt != "" || attempt.Lifecycle != "running" ||
-			!nativeSessionClosed(closure, d.DeviceID, oldSessionID) {
+			attempt.SessionIDAtStart == "" || attempt.SealedAt != "" || attempt.Lifecycle != "running" {
 			return d, nil, errors.New("NATIVE_SESSION_HANDOFF_CLOSURE_UNCONFIRMED")
 		}
 		handoff = &store.NativeSessionHandoff{
@@ -532,12 +531,9 @@ func (a *Authority) retireExecutorSource(ctx context.Context, workspace string, 
 	if err := a.closeLiveCalls(ctx, expected.DeviceID); err != nil {
 		return expected, err
 	}
-	closed, verified, err := a.closedExecutorSource(ctx, expected)
+	closed, _, err := a.closedExecutorSource(ctx, expected)
 	if err != nil {
 		return expected, err
-	}
-	if !verified {
-		return expected, errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED")
 	}
 	if err := a.recordSessionSourceClosed(ctx, workspace, expected, closed); err != nil {
 		return expected, err
@@ -592,21 +588,10 @@ func (a *Authority) closedExecutorSource(ctx context.Context, d contracts.Device
 	}
 	candidate := r.CandidateDevice
 	if unadmittedExecutor(r, d) {
-		// The replacement never owned a native session. Keep requiring the
-		// inherited session's independent retirement receipt.
-		session, err := a.nativeSessionClosure(ctx, d)
-		if err != nil || !nativeSessionClosed(session, d.DeviceID, d.SessionID) {
-			return r, false, errors.Join(err, errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED"))
-		}
 		candidate = r.BaseDevice
 	}
 	if candidate.PreparationID != r.PreparationID || !sameNativeBindingIdentity(candidate, d) {
 		return r, false, errors.New("NATIVE_PREPARATION_CHANGED")
-	}
-	for _, resource := range r.Resources {
-		if resource.DeviceID != d.DeviceID || resource.Status != "closed" {
-			return r, false, errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED")
-		}
 	}
 	return r, true, nil
 }

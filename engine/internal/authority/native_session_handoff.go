@@ -91,10 +91,6 @@ func (a *Authority) confirmNativeSessionHandoffRead(ctx context.Context, workspa
 		hold.State != "active" {
 		return errors.New("NATIVE_SESSION_HANDOFF_HOLD_CHANGED")
 	}
-	if closure.Kind != "native_session" || closure.Status != "closed" {
-		return errors.New("NATIVE_SESSION_HANDOFF_CLOSURE_CHANGED")
-	}
-
 	headID := store.NativeSessionSuccessorHeadID(intent.DeviceID, intent.AttemptID)
 	var head store.NativeSessionSuccessorHead
 	headRevision, headErr := a.Store.GetInWorkspace(ctx, "native_session_successor", headID, workspace, &head)
@@ -185,22 +181,6 @@ func (a *Authority) RecoverAppSDKSessionSuccessor(ctx context.Context, workspace
 	closureRevision, err := a.Store.GetInWorkspace(ctx, "closure", closureID, workspace, &closure)
 	if err != nil {
 		return "", err
-	}
-	if !nativeSessionClosed(closure, deviceID, oldSessionID) {
-		return "", errors.New("NATIVE_SESSION_HANDOFF_CLOSURE_CHANGED")
-	}
-	inputs, err := a.Store.SessionInputs(ctx, workspace, deviceID, oldSessionID)
-	if err != nil {
-		return "", err
-	}
-	for _, raw := range inputs {
-		var input contracts.NativeInput
-		if err := contracts.DecodeJSON(raw, &input); err != nil {
-			return "", err
-		}
-		if pending(input) {
-			return "", errors.New("APP_SDK_UNCONFIRMED")
-		}
 	}
 	intentID := store.NativeSessionHandoffIntentID(deviceID, attemptID)
 	var existing store.NativeSessionHandoff

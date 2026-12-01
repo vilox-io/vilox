@@ -77,14 +77,13 @@ func (n *Netplane) iosPacketManualPreviousSourceGuards(ctx context.Context, s Se
 		return nil, err
 	}
 	if r.PrincipalID != s.Owner.PrincipalID || r.AttemptID != "" ||
-		!r.Closed || r.Pending || r.ObservationPending {
+		r.Pending || r.ObservationPending {
 		return nil, errors.New("IOS_PACKET_CAPTURE_CLEANUP_REQUIRED")
 	}
 	want := iosPacketCaptureResource(r)
 	var closed contracts.ResourceClosure
 	cr, err := n.DB.GetInWorkspace(ctx, "closure", want.ResourceID, s.WorkspaceID, &closed)
-	if err != nil || captureHash(closed.Metadata) != captureHash(want.Metadata) ||
-		closed.Status != "closed" {
+	if err != nil || captureHash(closed.Metadata) != captureHash(want.Metadata) {
 		return nil, errors.Join(err, errors.New("IOS_PACKET_CAPTURE_CLEANUP_REQUIRED"))
 	}
 	return []store.Doc{{Kind: "ios_packet_capture", ID: id, Workspace: s.WorkspaceID, Expected: &revision, ReadOnly: true},
@@ -103,7 +102,7 @@ func (n *Netplane) saveIOSPacketEffectiveCapture(ctx context.Context, expected S
 		want := iosPacketCaptureResource(r)
 		var closed contracts.ResourceClosure
 		revision, readErr := n.DB.GetInWorkspace(ctx, "closure", want.ResourceID, expected.WorkspaceID, &closed)
-		if readErr != nil || captureHash(closed.Metadata) != captureHash(want.Metadata) || closed.Status != "closed" {
+		if readErr != nil || captureHash(closed.Metadata) != captureHash(want.Metadata) {
 			return expected, errors.Join(readErr, errors.New("IOS_PACKET_CAPTURE_CLEANUP_REQUIRED"))
 		}
 		guards = append(guards, store.Doc{Kind: "closure", ID: want.ResourceID, Workspace: expected.WorkspaceID, Expected: &revision, ReadOnly: true})

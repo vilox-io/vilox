@@ -72,60 +72,6 @@ CREATE INDEX IF NOT EXISTS docs_recovery_principal ON docs(workspace,json_extrac
 	return s.installNetworkRecoveryIndexes(ctx)
 }
 
-const runsForRecoverySQL = `WITH owners(workspace,scope,owner) AS (
- SELECT workspace,json_extract(body,'$.ownerScope'),json_extract(body,'$.ownerId')
- FROM docs INDEXED BY docs_recovery_closure WHERE ` + recoveryClosurePredicate + `
- UNION
- SELECT workspace,'attempt',json_extract(body,'$.attemptId')
- FROM docs INDEXED BY docs_recovery_principal WHERE ` + recoveryPrincipalPredicate + `
- UNION
- SELECT workspace,'run',json_extract(body,'$.ownerId')
- FROM docs INDEXED BY docs_runtime_active WHERE (` + activeRuntimePredicate + `)
- AND kind='hold' AND json_extract(body,'$.ownerKind')='run'
-), candidates(workspace,id) AS (
- SELECT workspace,id FROM docs INDEXED BY docs_runtime_active
- WHERE (` + activeRuntimePredicate + `) AND kind='run'
- UNION
- SELECT workspace,owner FROM owners WHERE scope='run'
- UNION
- SELECT o.workspace,json_extract(a.body,'$.runId') FROM owners o
- JOIN docs a ON a.kind='attempt' AND a.id=o.owner AND a.workspace=o.workspace
- WHERE o.scope='attempt'
- UNION
- SELECT r.workspace,r.id FROM docs r WHERE r.kind='run' AND NOT EXISTS (
-   SELECT 1 FROM docs report WHERE report.kind='report' AND report.id=r.id AND report.workspace=r.workspace
- )
-)
-SELECT r.id,r.workspace,r.body FROM candidates c JOIN docs r ON r.kind='run' AND r.id=c.id AND r.workspace=c.workspace
-ORDER BY r.created,r.id`
-
-// RunsForRecovery includes sealed runs with live owners or a missing report.
-// The missing-report anti-join visits run keys once; it never loads every
-// historical run body or repeats a workspace-wide resource scan per owner.
-// This exhaustive recovery query has no UI inventory limit.
-type RunRecoveryDocument struct {
-	ID        string
-	Workspace string
-	Body      json.RawMessage
-}
-
-func (s *Store) RunsForRecovery(ctx context.Context) ([]RunRecoveryDocument, error) {
-	rows, err := s.reader(ctx).QueryContext(ctx, runsForRecoverySQL)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	result := []RunRecoveryDocument{}
-	for rows.Next() {
-		var document RunRecoveryDocument
-		if err := rows.Scan(&document.ID, &document.Workspace, &document.Body); err != nil {
-			return nil, err
-		}
-		result = append(result, document)
-	}
-	return result, rows.Err()
-}
-
 const pendingRecoveryClosuresSQL = `SELECT body FROM docs INDEXED BY docs_recovery_closure
  WHERE ` + recoveryClosurePredicate + ` AND workspace=?
  AND json_extract(body,'$.ownerId') IN (SELECT value FROM json_each(?)) ORDER BY created,id`

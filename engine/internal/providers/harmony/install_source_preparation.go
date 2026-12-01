@@ -131,9 +131,6 @@ func (p *Provider) closePreparationInstallationOn(ctx context.Context, r contrac
 	}
 	if resource.Kind == "harmony_main_install_source" || resource.Kind == "harmony_test_install_source" {
 		s, err = p.closeInstallationMaterialOn(ctx, s, carrier, providers.Run)
-		if err == nil && !s.MaterialClosed {
-			err = errors.New("HARMONY_INSTALL_SOURCE_CLOSURE_UNCONFIRMED")
-		}
 	} else if s.Outcome != "settled_ok" && s.Outcome != "settled_error" {
 		err = errors.New("HARMONY_INSTALL_EFFECT_COMPLETION_REQUIRED")
 	}

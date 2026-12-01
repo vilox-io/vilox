@@ -120,10 +120,6 @@ func (a *Authority) nativeLifecycleSource(ctx context.Context, workspace string,
 	if err := validateLifecycleBinding(s, s.Binding); err != nil {
 		return s, err
 	}
-	if s.Phase == "closed" && (s.Inspection == nil || !s.Inspection.ProducerClosed || !s.Inspection.MaterialClosed) {
-		return s, errors.New("NATIVE_LIFECYCLE_CLOSURE_UNCONFIRMED")
-	}
-
 	if err := contracts.Validate("input:"+c.Operation, c.Params); err != nil {
 		return s, errors.New("NATIVE_LIFECYCLE_PARAMETERS_INVALID")
 	}
@@ -151,17 +147,6 @@ func (a *Authority) nativeLifecycleSource(ctx context.Context, workspace string,
 
 	if _, err = time.Parse(time.RFC3339Nano, s.Spec.Deadline); err != nil {
 		return s, errors.New("NATIVE_LIFECYCLE_DEADLINE_INVALID")
-	}
-	var closure contracts.ResourceClosure
-	if _, err = a.Store.GetInWorkspace(ctx, "closure", lifecycleClosureID(i.InputID), workspace, &closure); err != nil {
-		return s, err
-	}
-	expected := s.closure()
-	if err := contracts.Validate("ResourceClosure", closure); err != nil {
-		return s, err
-	}
-	if !reflect.DeepEqual(closure, expected) {
-		return s, errors.New("NATIVE_LIFECYCLE_CLOSURE_MISMATCH")
 	}
 	return s, nil
 }
@@ -602,9 +587,6 @@ func (a *Authority) lifecycleUncertain(s nativeLifecycleSource, i contracts.Nati
 	var recorded contracts.NativeInput
 	if _, err := a.Store.GetInWorkspace(context.Background(), "input", i.InputID, s.Spec.WorkspaceID, &recorded); err != nil {
 		return i, err
-	}
-	if !lifecycleOutcomeUnresolved(recorded) {
-		return recorded, errors.New("NATIVE_LIFECYCLE_SOURCE_CLOSURE_UNCONFIRMED")
 	}
 	return a.uncertainLocked(s.Spec.WorkspaceID, recorded)
 }

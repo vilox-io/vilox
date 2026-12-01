@@ -75,9 +75,6 @@ func (n *Netplane) reserveHostCaptureRegistry(ctx context.Context, c iossimcaptu
 			return registry, doc, bootErr
 		}
 		if registry.State == "closed" {
-			if len(registry.Entries) != 0 || registry.MutationID != "" || registry.MutationCaptureID != "" {
-				return registry, doc, errors.New("HOST_CAPTURE_REGISTRY_SHUTDOWN_UNCONFIRMED")
-			}
 			// commitHostCaptureLeaseClosed publishes this atomic terminal only
 			// after source/bridge retirement and the last manager's shutdown.
 			// The next lifetime has a new identity, component and host boot.
@@ -584,10 +581,6 @@ func (n *Netplane) finishHostCaptureLease(ctx context.Context, s Session, r host
 	if err != nil {
 		n.hostCaptureRegistryMu.Unlock()
 		return err
-	}
-	if current.Pending != "" {
-		n.hostCaptureRegistryMu.Unlock()
-		return errors.New("HOST_CAPTURE_SOURCE_RETIREMENT_UNCONFIRMED")
 	}
 	current.State = "closed"
 	current.ProofRef = "host-capture-retired:" + current.ID + ":" + current.Configuration.Generation

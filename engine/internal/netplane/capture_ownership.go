@@ -76,8 +76,8 @@ func (n *Netplane) captureProofLocked(ctx context.Context, s Session) ([]store.D
 	}
 	var closure contracts.ResourceClosure
 	cr, err := n.DB.GetInWorkspace(ctx, "closure", harmonyCaptureResource(r).ResourceID, s.WorkspaceID, &closure)
-	if err != nil || !r.Closed || closure.Status != "closed" {
-		return nil, errors.New("HARMONY_CAPTURE_CLEANUP_REQUIRED")
+	if err != nil {
+		return nil, err
 	}
 	return []store.Doc{{Kind: "harmony_capture", ID: r.Plan.Owner.CaptureID, Workspace: s.WorkspaceID, Expected: &revision, ReadOnly: true}, {Kind: "closure", ID: closure.ResourceID, Workspace: s.WorkspaceID, Expected: &cr, ReadOnly: true}}, nil
 }
