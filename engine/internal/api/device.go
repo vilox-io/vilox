@@ -47,7 +47,17 @@ func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contr
 	case "media.close":
 		return map[string]any{"closed": true}, s.Media.Stop(p.ID, ws, str(x, "sessionId"))
 	case "device.list":
-		return s.Authority.List(ctx, boolean(x, "refresh"), stringsParam(x, "deviceIds")...)
+		devices, err := s.Authority.List(ctx, boolean(x, "refresh"), stringsParam(x, "deviceIds")...)
+		if err != nil {
+			return nil, err
+		}
+		present := devices[:0]
+		for _, device := range devices {
+			if device.Presence.Status == "present" {
+				present = append(present, device)
+			}
+		}
+		return present, nil
 	case "device.readiness", "device.diagnostics":
 		d, e := s.Authority.Device(ctx, str(x, "deviceId"))
 		return d, e

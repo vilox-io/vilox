@@ -75,6 +75,17 @@ func (s *Server) snapshot(ctx context.Context, p authz.Principal, workspace stri
 		if err != nil {
 			return nil, err
 		}
+		present := devices[:0]
+		for _, raw := range devices {
+			var device contracts.Device
+			if err = contracts.DecodeJSON(raw, &device); err != nil {
+				return nil, err
+			}
+			if device.Presence.Status == "present" {
+				present = append(present, raw)
+			}
+		}
+		devices = present
 		candidates, err := s.Store.List(ctx, "discovery_candidate", "")
 		if err != nil {
 			return nil, err

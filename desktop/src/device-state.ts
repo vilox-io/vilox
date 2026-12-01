@@ -179,8 +179,7 @@ export function deviceState(device: Device) {
   if (device.control?.status === "disconnected" && device.presence?.status === "present") {
     return { status: "disconnected", badge: "needs_setup", label: "执行器未连接", detail: "设备已发现，但执行器控制连接尚未建立。" };
   }
-  if (device.control?.status === "disconnected" ||
-    (device.presence?.status === "absent" && device.control?.status !== "connected")) {
+  if (device.control?.status === "disconnected") {
     return { status: "offline", badge: "offline", label: "设备离线", detail: "设备或执行器连接已断开，重连后会重新核对。" };
   }
   if (device.control?.status === "needs_attention") {
