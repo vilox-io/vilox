@@ -75,6 +75,10 @@ func (o *Orchestrator) executeRunDevice(ctx context.Context, run contracts.Run, 
 		fail("admission", err)
 		return
 	}
+	if _, err = o.executionDevice(deviceCtx, device); err != nil {
+		fail("control", err)
+		return
+	}
 	d, admittedHold, err := o.Authority.AdmitRunExecution(deviceCtx, run.WorkspaceID, run.RunID, hold)
 	if err != nil {
 		fail("control", err)
