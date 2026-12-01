@@ -13,41 +13,18 @@ import (
 var studioCleanupCollections = map[string]string{"runs": "run", "drafts": "case_draft", "versions": "case_version", "sessions": "network_session"}
 var studioCleanupDefinitions = map[string]string{"runs": "Run", "drafts": "CaseDraft", "versions": "CaseVersion", "sessions": "NetworkSession"}
 
-// Follow canonical ownership, including child attempts, rather than interpreting
-// obsolete history fields as execution authority. Missing old fields neither
-// create an owner nor provide a retirement proof for an existing resource.
-// Historical interrupted inputs stay intact. As in LiveRuntimeResources, their
-// still-live hold/source/closure, rather than the old settlement label, owns
-// any outstanding recovery obligation.
-const studioHistoryOwnershipSQL = `WITH targets(kind,id) AS (
- SELECT json_extract(value,'$.kind'),json_extract(value,'$.id') FROM json_each(?2)
-), owners(kind,target,id) AS (
- SELECT kind,id,id FROM targets
- UNION SELECT t.kind,t.id,a.id FROM targets t JOIN docs a INDEXED BY docs_trace_attempt
- ON a.kind='attempt' AND a.workspace=?1 AND json_extract(a.body,'$.runId')=t.id WHERE t.kind='run'
-), resources(kind,id,workspace,body) AS (
- SELECT kind,id,workspace,body FROM docs INDEXED BY docs_runtime_active WHERE (` + activeRuntimePredicate + `) AND kind='hold'
- UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_recovery_closure WHERE ` + recoveryClosurePredicate + `
- UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_recovery_worker WHERE (` + workerRecoveryPredicate + `) AND coalesce(json_extract(body,'$.status'),'')='closed'
- UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_input_pending WHERE kind='input' AND json_extract(body,'$.settlement') IN ('running')
- UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_recovery_principal WHERE ` + recoveryPrincipalPredicate + `
- UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_recovery_binding WHERE ` + recoveryBindingPredicate + `
- UNION ALL SELECT kind,id,workspace,body FROM docs WHERE ` + openEndpoint + `
- )`
+// A target is blocked when a live runtime row is the target itself or names it
+// as an owner, or when a run target is still referenced by a live run.
+const studioHistoryResourcesSQL = `SELECT DISTINCT json_extract(t.value,'$.kind'),json_extract(t.value,'$.id')
+FROM json_each(?2) t WHERE EXISTS (
+ SELECT 1 FROM docs INDEXED BY docs_runtime_active WHERE (` + activeRuntimePredicate + `) AND workspace=?1
+ AND (id=json_extract(t.value,'$.id')
+  OR json_extract(body,'$.ownerId')=json_extract(t.value,'$.id')
+  OR (json_extract(t.value,'$.kind')='run' AND json_extract(body,'$.runId')=json_extract(t.value,'$.id'))
+ ))`
 
-// External outcome/teardown obligations remain in the independent canonical
-// resource inventory. They do not keep inactive invalid Run display documents
-// alive. Every local authority reference still blocks, and the detailed locator
-// retains the full graph above, including these external facts.
-const studioHistoryResourcesSQL = studioHistoryOwnershipSQL + `, refs(value,external_fact) AS MATERIALIZED (
- SELECT DISTINCT ref.value,CASE WHEN ` + historicalExternalOutcomePredicate + ` THEN 1 ELSE 0 END
- FROM resources r,json_tree(r.body) ref WHERE ref.type='text'
-)
-SELECT DISTINCT o.kind,o.target FROM owners o JOIN refs r ON r.value=o.id
-WHERE o.kind!='run' OR r.external_fact=0`
-
-// Scan the active reference graph once per bounded page/batch, never once for
-// every rejected document. Both callers use one SQLite snapshot/transaction.
+// Scan live runtime rows once per bounded page/batch, never once for every
+// rejected document. Both callers use one SQLite snapshot/transaction.
 func studioHistoryBlockers(ctx context.Context, reader reader, workspace string, documents []contracts.StudioHistoryDeletion) (map[string]string, error) {
 	type target struct {
 		Kind string `json:"kind"`
@@ -163,9 +140,16 @@ type StudioHistoryBlockerRows struct {
 	Next     *StudioHistoryBlockerPosition
 }
 
-const studioHistoryBlockerDetailsSQL = studioHistoryOwnershipSQL + `, matches(kind,id,workspace,matched,path) AS MATERIALIZED (
- SELECT DISTINCT r.kind,r.id,r.workspace,ref.value,ref.fullkey FROM resources r,json_tree(r.body) ref
- JOIN owners o ON ref.type='text' AND ref.value=o.id
+const studioHistoryBlockerDetailsSQL = `WITH targets(kind,id) AS (
+ SELECT json_extract(value,'$.kind'),json_extract(value,'$.id') FROM json_each(?2)
+), resources(kind,id,workspace,body) AS MATERIALIZED (
+ SELECT kind,id,workspace,body FROM docs INDEXED BY docs_runtime_active WHERE (` + activeRuntimePredicate + `) AND workspace=?1
+), matches(kind,id,workspace,matched,path) AS MATERIALIZED (
+ SELECT DISTINCT t.kind,t.id,r.workspace,
+ CASE WHEN r.id=t.id THEN t.id ELSE r.id END,
+ CASE WHEN r.id=t.id THEN '$' WHEN json_extract(r.body,'$.ownerId')=t.id THEN '$.ownerId' ELSE '$.runId' END
+ FROM targets t JOIN resources r ON r.id=t.id OR json_extract(r.body,'$.ownerId')=t.id
+ OR (t.kind='run' AND json_extract(r.body,'$.runId')=t.id)
 )
 SELECT m.kind,m.id,m.workspace,m.matched,m.path,
  CASE WHEN json_type(d.body,'$.deviceId')='text' THEN json_extract(d.body,'$.deviceId') END,

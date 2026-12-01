@@ -6,21 +6,6 @@ import (
 	"errors"
 )
 
-// Selects every worker closure that has not been closed. It does not depend on
-// a proof reference to decide whether a prior process is settled.
-const workerRecoveryPredicate = `kind='closure' AND json_extract(body,'$.kind') IN ('worker_process','worker_context')
- AND coalesce(json_extract(body,'$.status'),'')!='closed'`
-
-const recoveryClosurePredicate = `kind='closure' AND coalesce(json_extract(body,'$.status'),'')!='closed' AND
- NOT (coalesce(json_extract(body,'$.status'),'')='superseded' AND coalesce(json_extract(body,'$.proofRef'),'')!='')`
-
-// These receipts preserve external business outcomes, not local execution
-// authority. Excluding them from display/workspace retirement never settles or
-// deletes the receipt; active owners and critical resources still block.
-const historicalExternalOutcomePredicate = `r.kind='closure'
- AND json_extract(r.body,'$.kind') IN ('fixture','backend_effect','backend_result')
- AND json_type(r.body,'$.critical')='false'`
-
 // Damaged unrelated principals remain outside credential lookups, just as in
 // the exact token index. An attempt principal is selected regardless of role.
 const recoveryPrincipalPredicate = `kind='principal' AND CASE WHEN json_valid(body) THEN
@@ -30,33 +15,13 @@ const recoveryPrincipalPredicate = `kind='principal' AND CASE WHEN json_valid(bo
 // not introduce a recovery owner or rewrite historical state during startup.
 func (s *Store) installRecoveryIndexes(ctx context.Context) error {
 	_, err := s.DB.ExecContext(ctx, `
-CREATE INDEX IF NOT EXISTS docs_recovery_worker ON docs(kind,created,id) WHERE `+workerRecoveryPredicate+`;
-CREATE INDEX IF NOT EXISTS docs_recovery_closure ON docs(workspace,json_extract(body,'$.ownerId'),created,id) WHERE `+recoveryClosurePredicate+`;
+DROP INDEX IF EXISTS docs_recovery_worker;
+DROP INDEX IF EXISTS docs_recovery_closure;
 CREATE INDEX IF NOT EXISTS docs_recovery_principal ON docs(workspace,json_extract(body,'$.attemptId'),created,id) WHERE `+recoveryPrincipalPredicate+`;`)
 	if err != nil {
 		return err
 	}
 	return s.installNetworkRecoveryIndexes(ctx)
-}
-
-const pendingRecoveryClosuresSQL = `SELECT body FROM docs INDEXED BY docs_recovery_closure
- WHERE ` + recoveryClosurePredicate + ` AND workspace=?
- AND json_extract(body,'$.ownerId') IN (SELECT value FROM json_each(?)) ORDER BY created,id`
-
-func (s *Store) PendingRecoveryClosures(ctx context.Context, workspace string, owners ...string) ([]json.RawMessage, error) {
-	if workspace == "" || len(owners) == 0 {
-		return nil, errors.New("RECOVERY_RESOURCE_OWNER_REQUIRED")
-	}
-	for _, owner := range owners {
-		if owner == "" {
-			return nil, errors.New("RECOVERY_RESOURCE_OWNER_REQUIRED")
-		}
-	}
-	raw, err := json.Marshal(owners)
-	if err != nil {
-		return nil, err
-	}
-	return s.recoveryRows(ctx, pendingRecoveryClosuresSQL, workspace, string(raw))
 }
 
 const attemptPrincipalsSQL = `SELECT body FROM docs INDEXED BY docs_recovery_principal
