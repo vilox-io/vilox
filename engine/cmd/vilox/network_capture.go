@@ -64,14 +64,14 @@ func networkCaptureAuthorization(ctx context.Context, c *client.Client, workspac
 		encoder := json.NewEncoder(output)
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(struct {
-			SessionID              string                                 `json:"sessionId"`
-			Generation             string                                 `json:"generation"`
-			Owner                  contracts.NetworkSessionOwner          `json:"owner"`
-			ScopeHash              string                                 `json:"scopeHash"`
-			Scope                  contracts.NetworkCaptureAuthorityScope `json:"scope"`
-			IOSPacketTunnelPlan    *contracts.IOSPacketTunnelPlan          `json:"iosPacketTunnelPlan,omitempty"`
+			SessionID               string                                 `json:"sessionId"`
+			Generation              string                                 `json:"generation"`
+			Owner                   contracts.NetworkSessionOwner          `json:"owner"`
+			ScopeHash               string                                 `json:"scopeHash"`
+			Scope                   contracts.NetworkCaptureAuthorityScope `json:"scope"`
+			IOSPacketTunnelPlan     *contracts.IOSPacketTunnelPlan         `json:"iosPacketTunnelPlan,omitempty"`
 			IOSPacketTunnelPlanHash string                                 `json:"iosPacketTunnelPlanHash,omitempty"`
-			HostProxyConfiguration *contracts.IOSProxyPreparation         `json:"hostProxyConfiguration,omitempty"`
+			HostProxyConfiguration  *contracts.IOSProxyPreparation         `json:"hostProxyConfiguration,omitempty"`
 		}{session.SessionID, session.Generation, session.Owner, session.Capture.ScopeHash, session.Capture.Scope, packetPlan, packetPlanHash, hostConfiguration})
 	}
 	return errors.New("prepared Session not found; inspect net capture status before authorizing")
