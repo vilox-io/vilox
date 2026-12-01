@@ -121,7 +121,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                 synchronizedRotation = rotation
                 if (size != displaySize() || rotation != displayRotation?.invoke()) { invalidated("display-changed"); continue }
             }
-            val source = try { snapshot("act", deadline, current, timing = timing, inputSurfaceSynchronized = pointer) }
+            val source = try { snapshot("act", deadline, current, timing = timing) }
             catch (change: StableCapture.Changed) {
                 // Missing/replaced AX nodes and a remeasured window matrix are
                 // the same discarded read as an event-generation change.
@@ -496,8 +496,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
 
     @Suppress("DEPRECATION")
     private fun snapshot(capture: String, deadline: Long?, current: () -> Unit,
-                         fields: Set<String>? = null, timing: CaptureTiming? = null,
-                         inputSurfaceSynchronized: Boolean = false): Snapshot {
+                         fields: Set<String>? = null, timing: CaptureTiming? = null): Snapshot {
         current()
         timing?.let { it.attempts++ }
         val started = SystemClock.elapsedRealtimeNanos()
@@ -558,7 +557,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                 // table. Only after it completes can strictly older notices be
                 // covered. Equal timestamps and other event types stay strict.
                 windows().also {
-                    if (inputSurfaceSynchronized && cacheCleared) windowFactsReadAfterMs = startedAtUptimeMs
+                    if (cacheCleared) windowFactsReadAfterMs = startedAtUptimeMs
                 }
             }
                 finally { timing?.let { it.windowsNs += SystemClock.elapsedRealtimeNanos() - stageStarted } }
