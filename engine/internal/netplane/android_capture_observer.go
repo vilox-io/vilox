@@ -138,29 +138,3 @@ func (n *Netplane) closeCaptureObservers(ctx context.Context) error {
 	n.mu.Unlock()
 	return result
 }
-
-// The durable source intent has already sealed admission for this exact source.
-// Other devices/captures keep their observers and current shutdown ownership.
-func (n *Netplane) closeAndroidCaptureObservers(ctx context.Context, workspace, captureID string) error {
-	n.mu.Lock()
-	pending := []*androidCaptureObservation{}
-	for observation := range n.captureObservers {
-		if observation.workspace == workspace && observation.captureID == captureID {
-			observation.cancel()
-			pending = append(pending, observation)
-		}
-	}
-	n.mu.Unlock()
-	var result error
-	for _, observation := range pending {
-		select {
-		case <-observation.done:
-			n.mu.Lock()
-			result = errors.Join(result, observation.err)
-			n.mu.Unlock()
-		case <-ctx.Done():
-			return errors.Join(result, ctx.Err())
-		}
-	}
-	return result
-}

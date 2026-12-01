@@ -225,25 +225,10 @@ func (b *Bridge) Close() error { b.cancel(); b.input.Close(); <-b.done; return b
 // process identity evidence, not proof that an SDK operation completed.
 func (b *Bridge) ProcessID() int { return b.command.Process.Pid }
 
-// StderrTruncated exposes diagnostic loss without returning raw process stderr.
-func (b *Bridge) StderrTruncated() bool { return b.stderr.truncated() }
 func (b *Bridge) errUnlessClean() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.retirementError
-}
-
-// EffectForTool deliberately treats absent or unrecognized metadata as unknown.
-// Authority must grant mutation permission to both write and unknown effects.
-func (b *Bridge) EffectForTool(id string) string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for _, t := range b.tools {
-		if t.ID == id && (t.Effect == "read" || t.Effect == "write") {
-			return t.Effect
-		}
-	}
-	return "unknown"
 }
 
 func (b *Bridge) Call(ctx context.Context, request BridgeRequest, progress func(BridgeResponse)) (BridgeResponse, error) {

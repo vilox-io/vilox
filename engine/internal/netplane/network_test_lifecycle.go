@@ -17,7 +17,6 @@ type sessionLifecycleState struct {
 }
 
 type sessionLifecycleContextKey struct{}
-type sessionLifecycleCloseContextKey struct{}
 
 // beginSessionLifecycleOperation admits exactly one mutation for a Session.
 // Nested operations reached through the same context are part of the original
@@ -71,60 +70,6 @@ func (n *Netplane) beginSessionLifecycleOperation(ctx context.Context, id string
 		}
 	}
 	return context.WithValue(ctx, sessionLifecycleContextKey{}, id), release, nil
-}
-
-// beginSessionLifecycleClose installs the exclusive close fence. An in-flight
-// operation is rejected immediately instead of teaching callers to wait behind
-// device I/O. A concurrent close waits on the same result outside n.mu.
-func (n *Netplane) beginSessionLifecycleClose(ctx context.Context, id string) (*sessionLifecycleState, bool, error) {
-	if current, _ := ctx.Value(sessionLifecycleCloseContextKey{}).(string); current == id {
-		return nil, false, errors.New("NETWORK_SESSION_CLOSE_IN_PROGRESS")
-	}
-	n.mu.Lock()
-	if n.sessionLifecycle == nil {
-		n.sessionLifecycle = map[string]*sessionLifecycleState{}
-	}
-	state := n.sessionLifecycle[id]
-	if state == nil {
-		state = &sessionLifecycleState{}
-		n.sessionLifecycle[id] = state
-	}
-	if state.active {
-		n.mu.Unlock()
-		return nil, false, errors.New("NETWORK_SESSION_OPERATION_IN_PROGRESS")
-	}
-	if state.closing {
-		done := state.done
-		n.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return nil, false, ctx.Err()
-		case <-done:
-			return nil, false, state.err
-		}
-	}
-	state.closing = true
-	state.done = make(chan struct{})
-	n.mu.Unlock()
-	return state, true, nil
-}
-
-func markSessionLifecycleClose(ctx context.Context, id string) context.Context {
-	return context.WithValue(ctx, sessionLifecycleCloseContextKey{}, id)
-}
-
-func (n *Netplane) finishSessionLifecycleClose(id string, state *sessionLifecycleState, result error) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if current := n.sessionLifecycle[id]; current != state {
-		return
-	}
-	state.err = result
-	state.closing = false
-	close(state.done)
-	if !state.active {
-		delete(n.sessionLifecycle, id)
-	}
 }
 
 // NetworkTestLifecycle is the single owner of the NetworkTestSession state
@@ -359,20 +304,6 @@ func ComputeNetworkTestLifecycle(s Session, d contracts.Device, deviceFound, tra
 		l.State = "ready"
 	}
 	return l
-}
-
-// closureOutcome is the only constructor of the explicit Cut/Evidence fact.
-// It is written by the closure owner that observed the effects; cutErr is a
-// still-possible local or device-side effect, evidenceErr is history only.
-func closureOutcome(cutErr, evidenceErr error) contracts.NetworkTestSessionRecovery {
-	r := contracts.NetworkTestSessionRecovery{Cut: "clear", Evidence: "complete"}
-	if cutErr != nil {
-		r.Cut, r.CutCode = "blocked", firstCode(cutErr, "CUT_DEVICE_SOURCE_EFFECT_UNRESOLVED")
-	}
-	if evidenceErr != nil {
-		r.Evidence, r.EvidenceCode = "gap", firstCode(evidenceErr, "EVIDENCE_INCOMPLETE")
-	}
-	return r
 }
 
 // firstCode keeps the leading stable code of a joined error for projection.

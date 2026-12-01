@@ -303,8 +303,7 @@ func (d *DecoderStream) Err() error {
 		return nil
 	}
 }
-func (d *DecoderStream) ProcessID() int        { return d.command.Process.Pid }
-func (d *DecoderStream) StderrTruncated() bool { return d.stderr.truncated() }
+func (d *DecoderStream) ProcessID() int { return d.command.Process.Pid }
 func (d *DecoderStream) setError(err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

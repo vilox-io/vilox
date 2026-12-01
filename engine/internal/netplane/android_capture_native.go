@@ -137,10 +137,6 @@ func (s *AndroidCaptureService) ownedStatus(ctx context.Context, p authz.Princip
 	return s.observeStatus(ctx, workspace, id, originalRequestID, wait)
 }
 
-func (s *AndroidCaptureService) status(ctx context.Context, workspace, id, originalRequestID string) (contracts.AndroidNetworkCapture, error) {
-	return s.observeStatus(ctx, workspace, id, originalRequestID, false)
-}
-
 func (s *AndroidCaptureService) waitStatus(ctx context.Context, workspace, id, originalRequestID string) (contracts.AndroidNetworkCapture, error) {
 	return s.observeStatus(ctx, workspace, id, originalRequestID, true)
 }

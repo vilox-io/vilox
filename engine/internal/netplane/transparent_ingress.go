@@ -37,39 +37,39 @@ type transparentRequestKey struct{}
 // A transparent ingress stays inside the accepted listener/binding producer.
 // Its private transport cannot pool one original destination with another.
 type transparentIngress struct {
-	n                      *Netplane
-	l                      *listener
-	c                      *boundConn
-	id                     string
-	parentTunnelID         string
-	nativeConnectionID     string
-	protocol               string
-	original               netip.AddrPort
-	applicationEndpoint    string
-	serverName             string
-	upstreamAddress        string
-	transport              *http.Transport
-	http2Transport         bool
-	connectChannel         *transparentConnectChannel
-	ctx                    context.Context
-	cancel                 context.CancelFunc
-	mu                     sync.Mutex
-	closed                 bool
-	upstream               map[*transparentUpstreamConn]bool
-	closeOnce              sync.Once
-	closeDone              chan struct{}
-	closeErr               error
-	gapOnce                sync.Once
-	gapErr                 error
-	dials                  sync.WaitGroup
-	requests               atomic.Int64
-	readBytes              atomic.Int64
-	writeBytes             atomic.Int64
-	gateway                *gatewayTCP
+	n                   *Netplane
+	l                   *listener
+	c                   *boundConn
+	id                  string
+	parentTunnelID      string
+	nativeConnectionID  string
+	protocol            string
+	original            netip.AddrPort
+	applicationEndpoint string
+	serverName          string
+	upstreamAddress     string
+	transport           *http.Transport
+	http2Transport      bool
+	connectChannel      *transparentConnectChannel
+	ctx                 context.Context
+	cancel              context.CancelFunc
+	mu                  sync.Mutex
+	closed              bool
+	upstream            map[*transparentUpstreamConn]bool
+	closeOnce           sync.Once
+	closeDone           chan struct{}
+	closeErr            error
+	gapOnce             sync.Once
+	gapErr              error
+	dials               sync.WaitGroup
+	requests            atomic.Int64
+	readBytes           atomic.Int64
+	writeBytes          atomic.Int64
+	gateway             *gatewayTCP
 
-	tlsHandshakeError    string
-	tlsHandshakeComplete bool
-	tlsRecordBoundaries  bool
+	tlsHandshakeError          string
+	tlsHandshakeComplete       bool
+	tlsRecordBoundaries        bool
 	opaqueLayer                string
 	opaqueTLS                  *opaqueTLSLayer
 	lastDialDestination        string
@@ -161,10 +161,6 @@ func transparentRoundTrip(fallback *http.Transport, original, outgoing *http.Req
 
 func transparentNoRoute(err error) bool {
 	return errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.ENETUNREACH)
-}
-
-func typedConnectRefused(err error) bool {
-	return errors.Is(err, syscall.ECONNREFUSED)
 }
 
 func transparentIPv6Destination(destination string) (host, port string, ok bool) {

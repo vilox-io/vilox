@@ -85,36 +85,3 @@ func (s *nativeScope) readiness(queries []any, attributes ...string) (nativeRead
 	sort.Strings(policy.fields)
 	return policy, nil
 }
-
-// Only the original selector's dependencies and physical target conditions
-// need to remain stable. Predicates still inspect the complete native facts;
-// omitting a fact from this comparison never asserts it is known or false.
-func (p nativeReadiness) signatureNode(node contracts.UINode) any {
-	if p.snapshot {
-		node.NodeID = ""
-		node.Children = nil
-		if p.omitClickable {
-			node.Clickable = false
-			fields := make([]string, 0, len(node.UnavailableFields))
-			for _, field := range node.UnavailableFields {
-				if field != "clickable" {
-					fields = append(fields, field)
-				}
-			}
-			node.UnavailableFields = fields
-		}
-		return node
-	}
-	result := make(map[string]any, len(p.fields))
-	for _, name := range p.fields {
-		if p.omitClickable && name == "clickable" {
-			continue
-		}
-		value, available := uiselect.Attribute(node, name)
-		result[name] = struct {
-			Available bool
-			Value     any
-		}{available, value}
-	}
-	return result
-}

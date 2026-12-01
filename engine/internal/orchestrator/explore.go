@@ -392,12 +392,6 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 	return sealed
 }
 
-// The recorded source and its producing Attempt become visible together only
-// after the exploration's actual inputs, evidence and cleanup facts are final.
-func (o *Orchestrator) sealExplorationAttempt(ctx context.Context, r contracts.Run, a contracts.Attempt, goal, source string, mockScopes map[string]any) (contracts.Attempt, error) {
-	return o.sealExplorationAttemptWithContext(ctx, r, a, goal, source, mockScopes, nil)
-}
-
 func (o *Orchestrator) sealExplorationAttemptWithContext(ctx context.Context, r contracts.Run, a contracts.Attempt, goal, source string, mockScopes map[string]any, receipt *explorationExecutionReceipt) (contracts.Attempt, error) {
 	failure := func(err error) (contracts.Attempt, error) {
 		a.GeneratedDraft = contracts.CaseDraftBase{}

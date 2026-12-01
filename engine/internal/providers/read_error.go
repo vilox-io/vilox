@@ -67,12 +67,6 @@ func ObservationCaptureChanged(cause error) error {
 	return observationFailure("NATIVE_OBSERVATION_CAPTURE_CHANGED", cause)
 }
 
-// A native read error is a small, exact object. Reject duplicate keys, unknown
-// keys, non-string values and trailing JSON before trusting its canonical code.
-func decodeObservationFailure(response *http.Response, body []byte) error {
-	return decodeReadFailure(response, body, "observe")
-}
-
 func decodeReadFailure(response *http.Response, body []byte, method string) error {
 	invalid := func() error {
 		return observationFailure(observationResponseInvalid, errors.New("invalid native read failure response"))

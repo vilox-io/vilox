@@ -6,7 +6,6 @@ import (
 	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/store"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 )
 
@@ -49,14 +48,4 @@ func verifiedReport(workspace, runID string, report map[string]any) (map[string]
 		return nil, errors.New("SEALED_REPORT_IDENTITY_MISMATCH")
 	}
 	return report, nil
-}
-
-func jsonObject(value any) (map[string]any, error) {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return nil, err
-	}
-	var result map[string]any
-	err = contracts.DecodeJSON(raw, &result)
-	return result, err
 }

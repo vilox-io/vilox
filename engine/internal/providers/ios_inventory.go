@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
-	"runtime"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -218,35 +218,6 @@ func VerifyIOSSimulator(ctx context.Context, tool string, d contracts.Device) er
 		}
 	}
 	return errors.New("IOS_SELECTED_SIMULATOR_NOT_BOOTED")
-}
-
-func VerifyIOSNativeRuntime(expected, reported contracts.Device) error {
-	if expected.Platform != "ios" || reported.Platform != "ios" {
-		return errors.New("IOS_NATIVE_RUNTIME_PLATFORM_MISMATCH")
-	}
-	_, simulator := IOSSimulatorUDID(expected.PlatformIdentityRef)
-	if strings.HasPrefix(expected.PlatformIdentityRef, IOSSimulatorPrefix) || strings.HasPrefix(reported.PlatformIdentityRef, IOSSimulatorPrefix) {
-		if !simulator || expected.Kind != "simulator" || reported.Kind != "simulator" || reported.Platform != "ios" || reported.PlatformIdentityRef != expected.PlatformIdentityRef {
-			return errors.New("IOS_SIMULATOR_NATIVE_IDENTITY_MISMATCH")
-		}
-	}
-	if expected.Kind != "physical" && expected.Kind != "simulator" || reported.Kind != expected.Kind {
-		return errors.New("IOS_NATIVE_RUNTIME_KIND_MISMATCH")
-	}
-	if len(expected.Architectures) > 0 {
-		matched := false
-		for _, actual := range reported.Architectures {
-			for _, supported := range expected.Architectures {
-				if actual == supported {
-					matched = true
-				}
-			}
-		}
-		if !matched {
-			return errors.New("IOS_NATIVE_RUNTIME_ABI_MISMATCH")
-		}
-	}
-	return nil
 }
 
 func coreIOSInventory(ctx context.Context, tool string) ([]coreDevice, error) {

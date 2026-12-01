@@ -9,18 +9,6 @@ import (
 	"dev.vilox/engine/internal/contracts"
 )
 
-// SealNativeReconciliationSupplement binds the new snapshot independently of
-// the original run. The exact bytes are carried for lossless offline hashing.
-func SealNativeReconciliationSupplement(s *contracts.NativeReconciliationSupplement) error {
-	payload, err := nativeSupplementPayload(*s)
-	if err != nil {
-		return err
-	}
-	s.SupplementHash = contentHash(payload)
-	s.SupplementPayloadBase64 = base64.StdEncoding.EncodeToString(payload)
-	return contracts.Validate("NativeReconciliationSupplement", *s)
-}
-
 func nativeSupplementPayload(s contracts.NativeReconciliationSupplement) ([]byte, error) {
 	raw, err := json.Marshal(s)
 	if err != nil {

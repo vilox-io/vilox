@@ -24,10 +24,6 @@ func validateQualificationDefinition(definition workersup.Definition) error {
 	return workersup.ValidateQualification(definition)
 }
 
-func (o *Orchestrator) QualifyDraft(ctx context.Context, workspace, caseID string, revision int64, devices []string, sessions map[string]string, project string) (contracts.Run, error) {
-	return o.QualifyDraftPrepared(ctx, workspace, caseID, revision, devices, sessions, project, "")
-}
-
 func (o *Orchestrator) QualifyDraftPrepared(ctx context.Context, workspace, caseID string, revision int64, devices []string, sessions map[string]string, project, definitionHash string) (contracts.Run, error) {
 	return o.startDraftDefinition(ctx, workspace, caseID, revision, "qualification", devices, sessions, project, definitionHash)
 }

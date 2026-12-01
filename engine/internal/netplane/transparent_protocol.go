@@ -30,10 +30,6 @@ type opaqueTLSLayer struct {
 	NegotiatedProtocol string `json:"negotiatedProtocol"`
 }
 
-func (f *opaqueTLSLayer) valid() bool {
-	return f != nil && f.HandshakeComplete && (f.Version == tls.VersionTLS12 || f.Version == tls.VersionTLS13) && f.CipherSuite != 0 && f.NegotiatedProtocol == ""
-}
-
 // Inspection retains only the bytes actually read, within the existing shared
 // capture budget. Exhaustion stops inspection before another source read.
 type protocolPrefixReader struct {

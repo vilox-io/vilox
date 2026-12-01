@@ -249,10 +249,6 @@ func integer(value any) (int, bool) {
 	return 0, false
 }
 
-// Validate compiles the exact same bounded expression used at runtime.
-// Collection/freeze may call it without a device; it never reads platform state.
-func Validate(value any) error { _, err := (&parser{}).parse(value, 1); return err }
-
 // ValidatePortable checks syntax and excludes capture-local identity.
 // It does not assert that the App's business data or meaning stays unchanged.
 func ValidatePortable(value any) error {

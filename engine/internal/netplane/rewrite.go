@@ -64,18 +64,6 @@ func validateMockWire(ctx context.Context, rule Rule, scope *rewriteScope) error
 	return nil
 }
 
-func mockBody(ctx context.Context, rule Rule) ([]byte, error) {
-	var schemas *Schemas
-	if rule.MessageType != "" && rule.BodyBase64 == "" {
-		var err error
-		schemas, err = LoadProto(ctx, rule.SchemaSources, rule.SchemaRoots, rule.SchemaDescriptorBase64)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return mockBodyWithSchemas(ctx, rule, schemas)
-}
-
 func mockBodyWithSchemas(ctx context.Context, rule Rule, schemas *Schemas) ([]byte, error) {
 	if rule.Grpc {
 		_, err := grpcMockStatus(rule)

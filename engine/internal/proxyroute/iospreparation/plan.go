@@ -104,19 +104,6 @@ func newPlan(req Request, snap Snapshot) (Plan, error) {
 	return p, nil
 }
 
-func configurationEqual(a, b Snapshot) bool {
-	if a.HostID != b.HostID || a.UID != b.UID || a.SetID != b.SetID || len(a.Services) != len(b.Services) || !reflect.DeepEqual(a.PrimaryServices, b.PrimaryServices) || !reflect.DeepEqual(a.PrimaryRoutes, b.PrimaryRoutes) {
-		return false
-	}
-	for i, s := range a.Services {
-		t := b.Services[i]
-		if s.ID != t.ID || s.Name != t.Name || s.Interface != t.Interface || s.Enabled != t.Enabled || s.ProxiesEnabled != t.ProxiesEnabled || !equalJSON(s.Proxies, t.Proxies) {
-			return false
-		}
-	}
-	return true
-}
-
 func desiredSnapshot(p Plan) Snapshot {
 	b, _ := json.Marshal(p.Original)
 	var s Snapshot
@@ -172,18 +159,6 @@ func authorized(p Plan, a Authorization) bool {
 	}
 	for i, c := range p.Changes {
 		if ids[i] != c.ServiceID {
-			return false
-		}
-	}
-	return true
-}
-
-func frozenEqual(a, b Snapshot) bool {
-	if !configurationEqual(a, b) || !equalJSON(a.EffectiveProxies, b.EffectiveProxies) {
-		return false
-	}
-	for i, s := range a.Services {
-		if !equalJSON(s.AppliedProxies, b.Services[i].AppliedProxies) {
 			return false
 		}
 	}

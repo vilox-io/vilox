@@ -72,10 +72,6 @@ func draftCollectionConfig(draft collectionDraft) (map[string]any, error) {
 	return config, nil
 }
 
-func (o *Orchestrator) TryDraft(ctx context.Context, workspace, caseID string, expectedRevision int64, devices []string, networkSessions map[string]string, project string) (contracts.Run, error) {
-	return o.TryDraftPrepared(ctx, workspace, caseID, expectedRevision, devices, networkSessions, project, "")
-}
-
 func (o *Orchestrator) TryDraftPrepared(ctx context.Context, workspace, caseID string, expectedRevision int64, devices []string, networkSessions map[string]string, project, definitionHash string) (contracts.Run, error) {
 	return o.startDraftDefinition(ctx, workspace, caseID, expectedRevision, "draft", devices, networkSessions, project, definitionHash)
 }

@@ -717,20 +717,6 @@ type executedCheckRequest struct {
 	params    map[string]any
 }
 
-func equalAssertionJSON(a, b any) bool {
-	normalize := func(value any) []byte {
-		raw, err := json.Marshal(value)
-		var decoded any
-		if err != nil || contracts.DecodeJSON(raw, &decoded) != nil {
-			return nil
-		}
-		raw, _ = json.Marshal(decoded)
-		return raw
-	}
-	x, y := normalize(a), normalize(b)
-	return x != nil && y != nil && bytes.Equal(x, y)
-}
-
 func captureExecutedAssertion(check contracts.CheckResult, requests ...executedCheckRequest) *contracts.ExecutedCheckAssertion {
 	unavailable := func(reason string) *contracts.ExecutedCheckAssertion {
 		return &contracts.ExecutedCheckAssertion{State: "unavailable", Reason: reason}

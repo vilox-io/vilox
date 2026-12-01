@@ -1,53 +1,10 @@
 package netplane
 
 import (
-	"encoding/json"
 	"net/netip"
 
 	"dev.vilox/engine/internal/vpntunnel"
 )
-
-func captureGap(r androidCaptureRecord, reason string) map[string]any {
-	c := r.Capture
-	return map[string]any{"reason": reason, "captureSourceId": c.CaptureID, "captureId": c.CaptureID, "sessionId": c.SessionID, "bindingId": c.BindingID, "deviceId": c.Owner.DeviceID, "generation": c.Owner.Generation}
-}
-
-// This is the native transport producer's protocol, not an App payload parser.
-// Even recognized HTTP/TLS observations do not assert a decoded request; their
-// actual host ingress independently owns decoding and any capture gaps.
-func captureNativeGap(raw string) string {
-	var event struct {
-		vpntunnel.Event
-		Facts struct {
-			State string `json:"state"`
-			Error string `json:"error"`
-		} `json:"facts"`
-	}
-	if json.Unmarshal([]byte(raw), &event) != nil {
-		return "android_native_event_unrecognized"
-	}
-	switch event.Kind {
-	case "capture_state":
-		switch event.Facts.State {
-		case "prepared", "consent_required", "consent_denied", "starting", "active", "stopping", "retiring", "closed":
-			if event.Facts.Error == "" {
-				return ""
-			}
-		case "failed", "unresolved":
-		default:
-			return "android_native_event_unrecognized"
-		}
-		if event.Facts.Error != "" || event.Facts.State == "failed" || event.Facts.State == "unresolved" {
-			return "android_native_capture_unconfirmed"
-		}
-		return "android_native_event_unrecognized"
-	default:
-		if reason := nativeTransportGap(event.Event); reason != "" {
-			return "android_" + reason
-		}
-		return ""
-	}
-}
 
 // Both native journals and host carriers consume the same transport contract.
 // A local DNS result excludes only the explicitly advertised service tuple;

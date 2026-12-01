@@ -66,16 +66,6 @@ func requestHostsMatch(hosts []string, host string) bool {
 	})
 }
 
-func requestPlanExcludesHost(plan *rulePlan, host string) bool {
-	if plan == nil || len(plan.rules) != 1 || host == "" {
-		return false
-	}
-	if len(plan.requestHosts) != 0 {
-		return !requestHostsMatch(plan.requestHosts, host)
-	}
-	return plan.rules[0].Host != "" && !strings.EqualFold(plan.rules[0].Host, host)
-}
-
 func flowFact(flow contracts.Flow) contracts.NetworkFlowFact {
 	return contracts.NetworkFlowFact{FlowID: flow.FlowID, Method: flow.Method, URL: flow.URL, Status: flow.Status, RuleID: flow.RuleID, Lifecycle: flow.Lifecycle, Incomplete: flow.Incomplete, Truncated: flow.Truncated, Error: flow.Error, RuleRevision: flow.RuleRevision, RuleSnapshotID: flow.RuleSnapshotID, RulesHash: flow.RulesHash, RequestComplete: flow.RequestComplete, AppIdentity: flow.AppIdentity, SourceLevel: flow.SourceLevel}
 }

@@ -1,8 +1,6 @@
 package proxyroute
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"net"
 	"strconv"
@@ -133,11 +131,6 @@ func HDCUnambiguous(mappings []Mapping, target, device, host string) error {
 		}
 	}
 	return nil
-}
-
-func Proof(kind string, route Route) string {
-	hash := sha256.Sum256([]byte(route.RouteID + "\x00" + route.PlatformIdentityRef + "\x00" + route.DebugTarget + "\x00" + route.BootIdentity + "\x00" + route.HostAddress + "\x00" + route.ProxyAddress))
-	return kind + ":" + hex.EncodeToString(hash[:])
 }
 
 func DirectPlan() map[string]string { return map[string]string{"direction": "direct"} }

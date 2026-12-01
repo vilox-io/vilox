@@ -64,13 +64,6 @@ type androidCaptureRequest struct {
 	Hash        string `json:"hash"`
 }
 
-// Only created after the uncertainty and resource fence are durably saved.
-// Recovery may isolate it to this device; a storage error never has this type.
-type androidCaptureUncertainty struct{ cause error }
-
-func (e *androidCaptureUncertainty) Error() string { return "ANDROID_CAPTURE_UNCONFIRMED" }
-func (e *androidCaptureUncertainty) Unwrap() error { return e.cause }
-
 type androidCaptureNativeReadError struct{ cause error }
 
 func (e *androidCaptureNativeReadError) Error() string {
