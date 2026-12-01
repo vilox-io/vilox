@@ -392,7 +392,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             return runPointerInput(expected, evidence, contactCurrent, {
                 check(target, contactCurrent)
                 destination?.let { check(it, contactCurrent) }
-            }, body, checkFirstContact = contactAdmission)
+            }, body, checkFirstContact = contactAdmission, checkLaterContacts = action.kind != "doubleTap")
         }
     }
 
@@ -400,7 +400,8 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
 
     private fun runPointerInput(expected: InputDisplayGeometry, evidence: JSONObject, current: () -> Unit,
         checkNextContact: () -> Unit,
-        body: (InputSequence) -> Boolean, checkFirstContact: Boolean = false): InputCompletion {
+        body: (InputSequence) -> Boolean, checkFirstContact: Boolean = false,
+        checkLaterContacts: Boolean = true): InputCompletion {
         // Keep the admitted frame/target throughout this sequence. These
         // public display reads do not query AX or infer an app receiver.
         val facts = mutableListOf<InputGeometryFact>()
@@ -427,10 +428,12 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         }
         val guarded = object : InputSink {
             override fun beforeInject(event: NativeEvent) {
-                // Each guarded contact has live target/window/hit admission.
+                // Each guarded contact has live target/window/hit admission;
+                // a doubleTap's second contact does not repeat that admission.
                 // UP closes its existing touch focus and needs only the owner,
                 // deadline and display checks, not another AX-root roundtrip.
-                if (event.kind == "touch" && event.action == "down" && (checkFirstContact || sequence.completedTouchContacts > 0)) {
+                if (event.kind == "touch" && event.action == "down" &&
+                    (if (sequence.completedTouchContacts == 0) checkFirstContact else checkLaterContacts)) {
                     try { checkNextContact() }
                     catch (error: NativePreflight.Rejected) {
                         downGuardRejected = true
@@ -805,7 +808,8 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         val current = { session.checkCurrent(admitted) }
         val completion = pointerGeometry?.let { runPointerInput(it, requireNotNull(pointerEvidence), current,
             { capture.validate(command, allowed, current) }, body,
-            checkFirstContact = operation in setOf("tap", "longPress", "doubleTap")) }
+            checkFirstContact = operation in setOf("tap", "longPress", "doubleTap"),
+            checkLaterContacts = operation != "doubleTap") }
             ?: InputSequence(sink, current).run(body)
         return session.finish(admitted, if (completion.status == "interrupted") "failed" else completion.status,
             completion.code, completion.partial)
