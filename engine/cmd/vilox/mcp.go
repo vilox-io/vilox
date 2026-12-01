@@ -283,10 +283,6 @@ type mcpRequest struct {
 	Params  map[string]any  `json:"params"`
 }
 
-func serveMCP(input io.Reader, output io.Writer, bootstrap func() (*client.Client, error), workspace string) int {
-	return serveMCPContext(context.Background(), input, output, func(context.Context) (*client.Client, error) { return bootstrap() }, workspace)
-}
-
 func mcpID(raw json.RawMessage) string {
 	var id any
 	decoder := json.NewDecoder(bytes.NewReader(raw))

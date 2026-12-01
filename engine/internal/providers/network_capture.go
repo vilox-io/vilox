@@ -166,11 +166,6 @@ func WithSourceRetirementAuthorization(ctx context.Context, authorization Source
 	return context.WithValue(ctx, sourceAuthorizationKey{}, authorization)
 }
 
-func SourceRetirementAuthorizationFrom(ctx context.Context) (SourceRetirementAuthorization, bool) {
-	value, ok := ctx.Value(sourceAuthorizationKey{}).(SourceRetirementAuthorization)
-	return value, ok
-}
-
 // PreparationSourceLifecycle is composed by the Engine. Dependency IO happens
 // outside the Authority device lane, before its transport/source is destroyed.
 type PreparationSourceLifecycle interface {

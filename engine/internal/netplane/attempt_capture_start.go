@@ -175,33 +175,6 @@ func (n *Netplane) closeAttemptCapture(ctx context.Context, workspace string, en
 	return true, n.AndroidCapture.CloseAttempt(ctx, workspace, endpoint.RunID, endpoint.AttemptID, endpoint.BindingID)
 }
 
-func (n *Netplane) captureBlockedEndpoint(ctx context.Context, workspace string, endpoint *attemptEndpoint, cause error) error {
-	persist, cancel := capturePersistence(ctx)
-	defer cancel()
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	var stored contracts.NetworkAttemptEndpoint
-	revision, err := n.DB.GetInWorkspace(persist, "network_endpoint", endpoint.info.EndpointID, workspace, &stored)
-	if err != nil {
-		return errors.Join(cause, err)
-	}
-	var resource contracts.ResourceClosure
-	cr, err := n.DB.GetInWorkspace(persist, "closure", stored.EndpointID, workspace, &resource)
-	if err != nil {
-		return errors.Join(cause, err)
-	}
-	if resource.Status == "closed" {
-		return errors.Join(cause, errors.New("NETWORK_ENDPOINT_OWNER_CHANGED"))
-	}
-	stored.State = "unresolved"
-	resource.Status, resource.Reason = "unresolved", cause.Error()
-	err = n.DB.Batch(persist, []store.Doc{{Kind: "network_endpoint", ID: stored.EndpointID, Workspace: workspace, Value: stored, Expected: &revision}, {Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource, Expected: &cr}}, "network.endpoint_capture_unconfirmed", stored.EndpointID, map[string]any{"closed": false})
-	if err == nil {
-		endpoint.info = stored
-	}
-	return errors.Join(cause, err)
-}
-
 // A session shutdown must not kill the base listener or producers while an
 // attempt's VPN may still use them. Fence new admissions durably first, then
 // let the ordinary exact endpoint closure consume its native proof.

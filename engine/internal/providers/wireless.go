@@ -89,17 +89,6 @@ func (p *PlatformProvider) executeWireless(ctx context.Context, r contracts.Prep
 		return PreparationResult{}, errors.New("UNKNOWN_PREPARATION_STEP")
 	}
 }
-func incrementGeneration(s string) string {
-	if s == "" {
-		return "1"
-	}
-	n, e := strconv.ParseUint(s, 10, 64)
-	if e != nil || n == ^uint64(0) {
-		return ""
-	}
-	return strconv.FormatUint(n+1, 10)
-}
-
 func (p *PlatformProvider) debugTargetPresent(ctx context.Context, target string) (bool, error) {
 	args := []string{"devices", "-l"}
 	if p.Name == "harmony" {

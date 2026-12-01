@@ -20,10 +20,6 @@ func boundConnectionGeneration(s Session) string {
 	return s.Capture.Scope.ConnectionGeneration
 }
 
-// BoundConnectionGeneration exposes the same carrier guard to the API
-// projection so readiness and admission never compare different generations.
-func BoundConnectionGeneration(s Session) string { return boundConnectionGeneration(s) }
-
 // runRebindOwner is the exact borrowed identity a Run-owned rebind must keep:
 // the Session is paused between attempts under the Run that the handover
 // recorded, and its grant is the frozen definition grant for that Run. Rebind

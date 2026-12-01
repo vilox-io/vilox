@@ -32,7 +32,6 @@ func RootID(root string) string {
 	b := sha256.Sum256([]byte(root))
 	return hex.EncodeToString(b[:8])
 }
-func ClientID(root, kind string) string { return kind + "@" + RootID(root) }
 func Socket(root string) string {
 	return filepath.Join("/tmp", "dev.vilox.runtime-"+strconv.Itoa(os.Getuid()), RootID(root)+".sock")
 }

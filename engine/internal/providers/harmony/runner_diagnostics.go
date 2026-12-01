@@ -68,28 +68,6 @@ func (p *Provider) runnerDiagnosticDir(r contracts.PreparationRecord) string {
 	return filepath.Join(providers.PreparationDir(p.Registry, r), "runner-diagnostics")
 }
 
-// Match the preparation diagnostic receipt/checkpoint used by the iOS runner.
-// Exclusive creation keeps each observed preflight independent. It is never
-// a mutable stop intent or a replacement for an earlier diagnostic.
-func createRunnerReceipt(path string, value any) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	err = json.NewEncoder(f).Encode(value)
-	if err == nil {
-		err = f.Sync()
-	}
-	if err = errors.Join(err, f.Close()); err != nil {
-		return err
-	}
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	return errors.Join(dir.Sync(), dir.Close())
-}
-
 func writeRunnerReceipt(path string, value any) error {
 	raw, err := json.Marshal(value)
 	if err != nil {

@@ -162,19 +162,6 @@ type NetworkBindingSourceReadReuse struct {
 	stats     NetworkBindingSourceReadReuseStats
 }
 
-func WithNetworkBindingSourceReadReuse(ctx context.Context, workspace string, acquire func(int) bool, release func(int)) (context.Context, *NetworkBindingSourceReadReuse) {
-	reuse := &NetworkBindingSourceReadReuse{workspace: workspace, acquire: acquire, release: release, rows: map[string]verifiedNetworkBindingSourceRow{}}
-	return context.WithValue(ctx, networkBindingSourceReadReuseKey{}, reuse), reuse
-}
-
-func (r *NetworkBindingSourceReadReuse) Stats() NetworkBindingSourceReadReuseStats { return r.stats }
-
-func (r *NetworkBindingSourceReadReuse) Close() {
-	r.release(r.stats.RetainedBytes)
-	r.stats.RetainedBytes = 0
-	r.rows = nil
-}
-
 func (r *NetworkBindingSourceReadReuse) decode(workspace, id string, raw []byte) (NetworkBindingSource, error) {
 	if r != nil {
 		r.stats.Rows++

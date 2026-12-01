@@ -573,27 +573,3 @@ func (n *Netplane) closeHostRouteSessionCapture(ctx context.Context, workspace, 
 	}
 	return n.closeHostRouteCapture(ctx, s)
 }
-
-// Retain uncertainty after interruption. Startup cannot reconnect an old
-// attachment to a newly allocated carrier or silently fall back to a VPN.
-func (n *Netplane) interruptHostRouteCapture(ctx context.Context, s Session) error {
-	if !isHostRouteCapture(s) {
-		return nil
-	}
-	r, revision, err := n.hostRouteRecord(ctx, s)
-	if err != nil {
-		return err
-	}
-	if r.State == "closed" {
-		return nil
-	}
-	r.State = "unresolved"
-	var c contracts.ResourceClosure
-	cr, err := n.DB.GetInWorkspace(ctx, "closure", r.ID, s.WorkspaceID, &c)
-	if err != nil {
-		return err
-	}
-	c.Status = "unresolved"
-	c.Reason = "HOST_ROUTE_CAPTURE_HOST_INTERRUPTED"
-	return n.DB.Batch(ctx, []store.Doc{{Kind: "host_route_capture", ID: r.ID, Workspace: s.WorkspaceID, Value: r, Expected: &revision}, {Kind: "closure", ID: r.ID, Workspace: s.WorkspaceID, Value: c, Expected: &cr}}, "network.host_route_capture_interrupted", r.ID, nil)
-}

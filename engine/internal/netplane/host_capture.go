@@ -1171,9 +1171,6 @@ func (n *Netplane) hostCaptureMaterials(ctx context.Context, s Session) (contrac
 	return contracts.NetworkCaptureMaterials{Platform: device.Platform, CaDer: base64.StdEncoding.EncodeToString(ca.Cert.Raw), GuideHtml: guide, Sha256: map[string]string{"ca.cer": digest.Hash(ca.Cert.Raw)}, Installed: false, TrustVerified: false}, nil
 }
 
-func hostCaptureSetupSteps() []string {
-	return []string{"Build the reviewed provider using engine/internal/proxyroute/iossimcapture/build.py. Its preflight reports the existing Apple Development identity, cached paid Xcode team and exact missing macOS profiles/capabilities.", "Use the reviewed existing host/provider Network Extension profiles and shared App Group; the host requires System Extension install. Compilation alone does not prove OS activation or an accepted source scope.", "Sign using the two exact profiles, install the containing app under /Applications, and explicitly configure VILOX_IOS_SIMULATOR_CAPTURE_APP to that signed bundle. Vilox verifies its embedded build identity and code signature before use.", "Authorize the frozen NetworkSession App/simulator scope. The controller requests normal macOS system-extension approval and configures only matched source audit tokens. UDP/QUIC, unidentifiable delegated flows and unknown protocols are not HTTP capture; HTTPS acceptance still needs actual App traffic."}
-}
 func (n *Netplane) startHostCaptureAttempt(ctx context.Context, s Session, b contracts.Binding) error {
 	if s.Owner.Kind != "run" || s.Capture.Grant.ScopeHash != s.Capture.ScopeHash {
 		return errors.New("NETWORK_CAPTURE_RUN_SCOPE_CHANGED")

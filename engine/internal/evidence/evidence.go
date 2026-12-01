@@ -11,8 +11,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"html"
 	"io"
 	"os"
 	"strconv"
@@ -302,14 +300,6 @@ func hashArchiveFile(file *os.File) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
-}
-func SafeText(b []byte) string { return html.EscapeString(string(b)) }
-func CopyLimited(w io.Writer, r io.Reader, max int64) (int64, error) {
-	n, e := io.Copy(w, io.LimitReader(r, max+1))
-	if n > max {
-		return n, fmt.Errorf("object exceeds limit")
-	}
-	return n, e
 }
 func JSON(v any) []byte {
 	b, e := json.Marshal(v)

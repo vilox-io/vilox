@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"os"
 	"sort"
 	"sync"
 	"time"
@@ -65,10 +64,6 @@ type agentModelSession struct {
 // SetModel wires the single Engine model gateway after construction. Keeping
 // this explicit prevents worker code from creating an out-of-band provider.
 func (o *Orchestrator) SetModel(g *model.Gateway) { o.Model = g }
-
-func (o *Orchestrator) agentModel(ctx context.Context, workspace, attemptID string) (model.Config, *model.Session, error) {
-	return o.agentModelCapability(ctx, workspace, attemptID, "generate")
-}
 
 func (o *Orchestrator) agentModelCapability(ctx context.Context, workspace, attemptID, role string) (model.Config, *model.Session, error) {
 	if o.Model == nil {
@@ -317,38 +312,6 @@ func (o *Orchestrator) Freeze(ctx context.Context, workspace, caseID, collection
 		docs = append(docs, *guard)
 	}
 	return frozen, o.Store.Batch(ctx, docs, "case.frozen", caseID, nil)
-}
-
-// Recollection can change JSON object insertion order without changing any
-// author content. Validate both immutable envelopes, then compare their full
-// canonical payloads. The selected original DefinitionHash is never rewritten.
-func (o *Orchestrator) sameCollectedDefinition(ctx context.Context, original, collected workersup.Definition) (bool, error) {
-	for _, definition := range []workersup.Definition{original, collected} {
-		if err := o.validateDefinition(ctx, definition, "draft"); err != nil {
-			return false, err
-		}
-	}
-	if original.WorkspaceID != collected.WorkspaceID || !sameVerificationSnapshot(original.Config, collected.Config) || !sameVerificationSnapshot(original.Manifest, collected.Manifest) {
-		return false, nil
-	}
-	snapshots := []map[string]any{}
-	for _, definition := range []workersup.Definition{original, collected} {
-		raw, err := os.ReadFile(definition.SnapshotPath)
-		if err != nil {
-			return false, err
-		}
-		_, err = workersup.VerifySnapshot(raw)
-		if err != nil {
-			return false, err
-		}
-		var snapshot map[string]any
-		if err = contracts.DecodeJSON(raw, &snapshot); err != nil {
-			return false, err
-		}
-		delete(snapshot, "hash")
-		snapshots = append(snapshots, snapshot)
-	}
-	return sameVerificationSnapshot(snapshots[0], snapshots[1]), nil
 }
 
 type StartOptions struct {

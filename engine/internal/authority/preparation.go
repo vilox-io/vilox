@@ -887,16 +887,6 @@ func (a *Authority) interruptPreparation(ctx context.Context, d contracts.Device
 	return []store.Doc{{Kind: "preparation", ID: r.PreparationID, Workspace: r.WorkspaceID, Value: r, Expected: &revision}}, nil
 }
 
-// A binding remains usable only while the operation that published it is complete.
-// In particular P-a cannot open an interrupted/closing setup that still owns effects.
-func (a *Authority) preparationBindingReady(ctx context.Context, d contracts.Device) error {
-	if d.PreparationID == "" {
-		return nil
-	}
-	_, err := a.completedPreparationRecord(ctx, d)
-	return err
-}
-
 // The current preparation publishes the connection and its binding atomically.
 // Its workspace records ownership of setup effects, not the scope of the machine's connection.
 func (a *Authority) completedPreparationBinding(ctx context.Context, d contracts.Device) (contracts.PreparationRecord, error) {

@@ -61,13 +61,6 @@ func BindInput(ctx context.Context, input string) context.Context {
 	return context.WithValue(ctx, key{}, i)
 }
 
-func Copy(to, from context.Context) context.Context {
-	if i, ok := from.Value(key{}).(identity); ok {
-		return context.WithValue(to, key{}, i)
-	}
-	return to
-}
-
 func TraceID(ctx context.Context) string {
 	i, _ := ctx.Value(key{}).(identity)
 	return i.trace

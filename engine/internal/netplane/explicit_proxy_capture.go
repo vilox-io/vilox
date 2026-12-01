@@ -278,17 +278,3 @@ func (n *Netplane) explicitProxyMaterials(ctx context.Context, s Session) (contr
 	guide := fmt.Sprintf("<!doctype html><meta charset=utf-8><title>Explicit HTTP proxy CA</title><p>Session %s · CA SHA-256 %s</p><p>Configure only the owned client's explicit HTTP proxy. Capture covers the approved endpoint sockets, never App process identity. No system proxy, VPN, certificate installation or trust change is performed. HTTPS trust and actual App TLS acceptance require independent evidence.</p>", html.EscapeString(s.SessionID), hash)
 	return contracts.NetworkCaptureMaterials{Platform: s.Capture.Facts.Platform, CaDer: base64.StdEncoding.EncodeToString(der), GuideHtml: guide, Sha256: map[string]string{"ca.cer": hash, "guide.html": digest.Hash([]byte(guide))}}, nil
 }
-
-func (n *Netplane) explicitProxyClosureFacts(ctx context.Context, s Session) (contracts.NetworkSessionCapture, error) {
-	c := s.Capture
-	var route contracts.ProxyRoute
-	if _, err := n.DB.GetInWorkspace(ctx, "proxy_route", s.RouteID, s.WorkspaceID, &route); err != nil {
-		return c, err
-	}
-	c.State = "closed"
-	c.UpdatedAt = store.Now()
-	c.Facts.ConfiguredScope = contracts.NetworkCaptureScope{}
-	c.Facts.ProxyVerified = false
-	c.Facts.EvidenceRefs = append(c.Facts.EvidenceRefs, "explicit-proxy-route-retired:"+route.RouteID+":"+route.ProofRef)
-	return c, nil
-}

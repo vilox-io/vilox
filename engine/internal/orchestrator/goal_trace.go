@@ -21,20 +21,6 @@ func appendUnique(values []string, extra ...string) []string {
 	return values
 }
 
-// Compile only recorded actions and caller-supplied expectations into the same
-// TypeScript generator used for model plans. Capture-local coordinates never
-// become portable intent, and observations never become expected values.
-func compileGoalTypeScript(goal contracts.GoalSpec, result contracts.GoalResult, networkScope string) (string, error) {
-	plan, err := recordedGoalPlan(goal, result)
-	if err != nil {
-		return "", err
-	}
-	if networkScope != "" {
-		plan.Options["network"] = map[string]any{"scope": networkScope}
-	}
-	return compileRecordedGoalPlan(goal.Goal, plan)
-}
-
 func compileRecordedGoalPlan(title string, plan authorPlan) (string, error) {
 	source, err := compileAuthorPlan(title, plan)
 	if err != nil {

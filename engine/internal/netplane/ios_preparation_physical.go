@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"slices"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/proxyroute/iospreparation"
@@ -384,20 +383,4 @@ func physicalConfigurationFacts(r iospreparation.Record) *contracts.IOSNetworkCo
 		}
 	}
 	return out
-}
-
-func physicalPlanResourceKey(r iospreparation.Record) string {
-	return "ios-wifi-proxy-plan:" + r.Plan.ID + ":" + r.Plan.Hash
-}
-
-func bindPhysicalCapturePlan(c *contracts.NetworkSessionCapture, r iospreparation.Record) {
-	if r.Plan.Scope != iospreparation.PhysicalSettingsScope || r.Plan.Physical == nil || r.Plan.Physical.Original == nil {
-		return
-	}
-	key := physicalPlanResourceKey(r)
-	if !slices.Contains(c.Scope.ResourceKeys, key) {
-		c.Scope.ResourceKeys = append(slices.Clone(c.Scope.ResourceKeys), key)
-		slices.Sort(c.Scope.ResourceKeys)
-	}
-	c.ScopeHash = captureHash(c.Scope)
 }

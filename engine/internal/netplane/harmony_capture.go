@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -57,36 +56,6 @@ type harmonyCaptureOwner struct {
 	DeviceID    string `json:"deviceId"`
 	WorkspaceID string `json:"workspaceId"`
 	CaptureID   string `json:"captureId"`
-}
-
-func harmonyPrepareRejectedBeforeAdmission(r harmonyCaptureRecord) bool {
-	return r.LastKind == "prepare" && !r.Pending && r.ErrorCode != "" && r.Plan.PlanHash == "" && reflect.DeepEqual(r.Result, contracts.NativeNetworkCaptureResult{})
-}
-
-// A consent cancellation can be followed by a Stop whose terminal status was
-// persisted after the host lost the operation reply. The native journal still
-// gives one exact pre-admission proof: the current generation is closed, its
-// finite journal is fully drained, its TUN and producers are retired, and the
-// admission proof binds this capture's generation and plan. The terminal Stop
-// may have been admitted under an earlier request ID; that ID is not the
-// authority once the full terminal generation event is the observed answer.
-// Treat that immutable result as terminal instead of reopening a source carrier
-// that no longer exists merely to replay the same closure.
-func harmonyCapturePreAdmissionClosed(r harmonyCaptureRecord) bool {
-	proof := r.Result.AdmissionProof
-	consent := r.Result.SystemConsent
-	return r.StopRequestID != "" &&
-		r.EventAfter != "" && r.EventAfter == r.EventHigh && r.EventHigh == r.Result.EventHighWatermark &&
-		!reflect.DeepEqual(r.Result, contracts.NativeNetworkCaptureResult{}) &&
-		r.Plan.PlanHash != "" && r.Result.PlanHash == r.Plan.PlanHash &&
-		r.Result.State == "closed" && r.Result.TunClosed && r.Result.ProducersRetired &&
-		r.Result.Error == "HARMONY_CAPTURE_CONSENT_ADMISSION_CANCELLED" &&
-		proof != nil && proof.Basis == "fenced_before_admission" &&
-		proof.Generation == r.Plan.Owner.Generation && proof.PlanHash == r.Plan.PlanHash &&
-		proof.StopRequestID != "" &&
-		consent != nil && consent.RequestID != "" &&
-		r.Result.Operation.Kind == "consent" && r.Result.Operation.State == "failed" &&
-		r.Result.Operation.RequestID == consent.RequestID
 }
 
 func (n *Netplane) ConfigureHarmonyCapture(c HarmonyCaptureConfig) error {

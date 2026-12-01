@@ -303,19 +303,6 @@ func emulatorListenerPorts(raw []byte, pid string) ([]string, bool) {
 	return ports, owner == pid
 }
 
-func emulatorListener(raw []byte, pid, port string) bool {
-	ports, ok := emulatorListenerPorts(raw, pid)
-	if !ok {
-		return false
-	}
-	for _, value := range ports {
-		if value == port {
-			return true
-		}
-	}
-	return false
-}
-
 func (p *Provider) ownedEmulatorListeners(ctx context.Context, pid, port string) ([]string, error) {
 	args := []string{"-nP", "-a", "-p", pid}
 	if port == "" {
@@ -421,17 +408,6 @@ func (p *Provider) liveEmulatorInventory(ctx context.Context, listed []emulatorR
 		}
 	}
 	return live, nil
-}
-
-func (p *Provider) liveEmulators(ctx context.Context, listed []emulatorRuntime) (map[string]emulatorRuntime, error) {
-	live, err := p.liveEmulatorInventory(ctx, listed)
-	if err != nil {
-		return nil, err
-	}
-	if len(live.failures) != 0 {
-		return live.instances, errors.New(live.failures[0].Code)
-	}
-	return live.instances, nil
 }
 
 func (p *Provider) hdcInventory(ctx context.Context) (providers.Discovery, map[string]bool, error) {

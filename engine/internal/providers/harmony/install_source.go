@@ -395,10 +395,6 @@ func installationPhasesOutcome(operation string, phases []installSourcePhase) st
 type installationIncomplete struct{ Code string }
 
 func (e *installationIncomplete) Error() string { return e.Code }
-func incompleteInstallation(err error) bool {
-	var incomplete *installationIncomplete
-	return errors.As(err, &incomplete)
-}
 
 func (p *Provider) inspectInstallation(ctx context.Context, b installSourceBinding) (installSourceSnapshot, error) {
 	return p.inspectInstallationOn(ctx, b, b.Plan.Device)

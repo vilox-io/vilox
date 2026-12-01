@@ -3,7 +3,6 @@ package providers
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/store"
 	"errors"
 )
 
@@ -88,7 +87,6 @@ func FinishedResources(r contracts.PreparationRecord, index int, proof string, p
 	}
 	return out
 }
-func Reference(r contracts.PreparationRecord) string { return "preparation/" + r.PreparationID }
 func ProcessKey(r contracts.PreparationRecord) string {
 	return r.BaseDevice.Platform + "/" + r.DeviceID + "/" + r.PreparationID
 }
@@ -107,7 +105,6 @@ func BindingInt(r contracts.PreparationRecord, key string) int {
 	}
 	return int(value)
 }
-func PreparationTime() string { return store.Now() }
 
 // Read-only evidence for the already-owned installation source. It cannot
 // return device/publication changes or resource closure; Authority checkpoints

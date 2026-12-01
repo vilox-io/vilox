@@ -231,11 +231,6 @@ func Visible(node contracts.UINode) bool {
 	return node.Visible != nil && *node.Visible && len(node.Bounds) == 4 && node.Bounds[2] > node.Bounds[0] && node.Bounds[3] > node.Bounds[1]
 }
 
-func equalGeometry(a, b map[string]any) bool {
-	x, _ := json.Marshal(a)
-	y, _ := json.Marshal(b)
-	return string(x) == string(y)
-}
 func (a *Authority) Renew(ctx context.Context, workspace, hold, owner string) error {
 	h, e := a.Hold(ctx, hold, workspace)
 	if e != nil {

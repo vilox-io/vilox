@@ -117,21 +117,3 @@ func installFailure(stdout, stderr []byte, app, artifact string) *providers.AppT
 	}
 	return &providers.AppTerminalError{Code: errorCode, Proof: "hdc-install-failed:" + app + ":bms:" + code + ":" + digest.Hash(stdout), Stdout: append([]byte(nil), stdout...), Stderr: append([]byte(nil), stderr...)}
 }
-
-func installResult(output []byte, err error, app, artifact string) error {
-	var stderr []byte
-	if err != nil {
-		var failure *providers.CommandError
-		if !errors.As(err, &failure) || failure.ContextErr != nil || failure.Signal != nil || failure.ExitCode <= 0 || !failure.OutputComplete {
-			return errors.New("HARMONY_INSTALL_RECEIPT_UNCONFIRMED")
-		}
-		output, stderr = failure.Stdout, failure.Stderr
-	}
-	if failure := installFailure(output, stderr, app, artifact); failure != nil {
-		return failure
-	}
-	if err != nil || !installComplete(output) {
-		return errors.New("HARMONY_INSTALL_RECEIPT_UNCONFIRMED")
-	}
-	return nil
-}

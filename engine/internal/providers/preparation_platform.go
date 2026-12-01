@@ -458,16 +458,6 @@ func ArtifactHash(path string) (string, error) {
 	}
 	return hex.EncodeToString(digest.Sum(nil)), nil
 }
-func VerifyArtifact(r contracts.PreparationRecord) error {
-	hash, err := ArtifactHash(Parameter(r, "artifact"))
-	if err != nil {
-		return err
-	}
-	if hash != Parameter(r, "artifactHash") {
-		return errors.New("PREPARATION_ARTIFACT_CHANGED")
-	}
-	return nil
-}
 
 // SystemConfigurationApps declares configuration applications whose native
 // access is prepared once. This is capability, not workspace authority.

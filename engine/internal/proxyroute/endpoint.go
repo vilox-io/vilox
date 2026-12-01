@@ -22,11 +22,6 @@ func OwnsResource(route Route, resource contracts.ResourceClosure) bool {
 	return route.RunID == "" && route.AttemptID == "" && resource.OwnerScope == "manual"
 }
 
-func closeDeviceMatches(route Route, d contracts.Device) bool {
-	return d.DeviceID == route.DeviceID && d.Platform == route.Platform && d.Kind == route.RuntimeKind && d.PlatformIdentityRef == route.PlatformIdentityRef &&
-		d.DebugTarget == route.DebugTarget && (route.BootIdentity == "" || d.BootIdentity == route.BootIdentity)
-}
-
 // Return read guards for the actual control owner. A transport-only projection
 // supplies routeAddress; it is never written back over the manual session.
 func (m *Manager) ownerDocuments(ctx context.Context, route Route) ([]store.Doc, contracts.NetworkSession, error) {

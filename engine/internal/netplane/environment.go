@@ -1,7 +1,6 @@
 package netplane
 
 import (
-	"context"
 	"errors"
 	"maps"
 	"net"
@@ -107,16 +106,6 @@ func (environment *networkEnvironment) effectiveAddress(address string) (string,
 		return net.JoinHostPort(target.String(), port), nil
 	}
 	return address, nil
-}
-
-func (environment *networkEnvironment) dial(dialer *net.Dialer) func(context.Context, string, string) (net.Conn, error) {
-	return func(ctx context.Context, network, address string) (net.Conn, error) {
-		address, err := environment.effectiveAddress(address)
-		if err != nil {
-			return nil, err
-		}
-		return dialer.DialContext(ctx, network, address)
-	}
 }
 
 func (environment *networkEnvironment) applyHeaders(header http.Header) {

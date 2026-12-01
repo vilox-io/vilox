@@ -128,22 +128,6 @@ func (m Manager) List() ([]Installed, error) {
 	return result, nil
 }
 
-func (m Manager) Get(id string) (Installed, error) {
-	all, err := m.List()
-	if err != nil {
-		return Installed{}, err
-	}
-	for _, p := range all {
-		if p.ID == id {
-			if p.Problem != "" {
-				return Installed{}, errors.New("PLUGIN_PACKAGE_UNAVAILABLE")
-			}
-			return p, nil
-		}
-	}
-	return Installed{}, errors.New("PLUGIN_NOT_INSTALLED")
-}
-
 // Install accepts an unpacked local package or a ZIP with its manifest at root.
 // Versions are immutable; replacing the active version never rewrites old assets.
 func (m Manager) Install(ctx context.Context, source string, reserved []string) (Installed, error) {

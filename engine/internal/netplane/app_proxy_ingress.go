@@ -60,15 +60,6 @@ func (t *transparentIngress) addEndpointFacts(data map[string]any) {
 	}
 }
 
-func validStreamEndpoint(original, application string) bool {
-	return (original != "") != (application != "")
-}
-
-func sameStreamEndpoint(original, application, otherOriginal, otherApplication string) bool {
-	return validStreamEndpoint(original, application) && validStreamEndpoint(otherOriginal, otherApplication) &&
-		original == otherOriginal && application == otherApplication
-}
-
 func validApplicationEndpointHost(host string) bool {
 	if _, err := netip.ParseAddr(host); err == nil {
 		return true

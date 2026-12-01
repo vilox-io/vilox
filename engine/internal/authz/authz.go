@@ -61,13 +61,6 @@ func Token() string {
 }
 func Hash(t string) string { h := sha256.Sum256([]byte(t)); return hex.EncodeToString(h[:]) }
 
-// Client issues an automatic connection identity, without a saved bearer credential or OS authorization.
-func (a *Auth) Client(ctx context.Context, id, kind string, scopes []string) (string, error) {
-	token := Token()
-	p := Principal{ID: id, Kind: kind, Scopes: scopes, Workspaces: []string{"*"}, TokenHash: Hash(token)}
-	return token, a.Store.Batch(ctx, []store.Doc{{Kind: "principal", ID: id, Value: p, CreateOnly: true}}, "", "", nil)
-}
-
 func (a *Auth) Attempt(ctx context.Context, attempt, workspace string) (string, error) {
 	token := Token()
 	p := Principal{ID: store.ID("worker"), Kind: "worker", Scopes: []string{"attempt"}, Workspaces: []string{workspace}, AttemptID: attempt, TokenHash: Hash(token)}
