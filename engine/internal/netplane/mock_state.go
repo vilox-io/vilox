@@ -218,9 +218,6 @@ func (n *Netplane) MockState(ctx context.Context, workspace, ref, generation str
 }
 
 func (n *Netplane) ResetMockState(ctx context.Context, workspace, ref, expected string) (contracts.NetworkMockStateView, error) {
-	if err := n.DB.DispatchError(); err != nil {
-		return contracts.NetworkMockStateView{}, err
-	}
 	return n.DB.ResetMockState(ctx, workspace, ref, expected)
 }
 

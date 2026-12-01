@@ -43,13 +43,6 @@ import (
 func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result error) {
 	startup := newStartupMetrics(slog.Default(), time.Now)
 	defer func() { startup.finish(result) }()
-	// Leftovers belong to a process that is gone. Cleanup already attempted the
-	// real platform calls; a failure is reported and startup continues.
-	recoverPhase := func(phase string, fn func(context.Context) error) {
-		if err := startup.run(ctx, phase, fn); err != nil {
-			slog.Warn("Engine startup recovery failed; continuing", "phase", phase, "error", err)
-		}
-	}
 	if err := c.paths.Prepare(c.root); err != nil {
 		return err
 	}
@@ -188,19 +181,6 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	n.HostRoutes = hostRoutes
 	defer func() { result = errors.Join(result, hostRoutes.CloseOwned(context.Background())) }()
 	defer func() { result = errors.Join(result, n.Close()) }()
-	recoverPhase("netplane.recover", n.Recover)
-	if n.AndroidCapture != nil {
-		recoverPhase("android_capture.recover", func(ctx context.Context) error {
-			_, err := n.AndroidCapture.RecoverReadOnly(ctx)
-			return err
-		})
-	}
-	if n.HarmonyCapture != nil {
-		recoverPhase("harmony_capture.recover", n.HarmonyCapture.RecoverReadOnly)
-	}
-	if n.IOSPacketCapture != nil {
-		recoverPhase("ios_packet_capture.recover", n.IOSPacketCapture.RecoverReadOnly)
-	}
 
 	streamCarriers := map[string]devicestream.Carrier{"ios": &providers.IOSDeviceStreamCarrier{Tool: providers.InstalledTool("xcrun")}}
 	for _, provider := range ps {
@@ -240,7 +220,6 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		defer cancel()
 		result = errors.Join(result, supervisor.Close(cleanup))
 	}()
-	recoverPhase("workers.recover", supervisor.Recover)
 	if e = startup.run(ctx, "runtime.reset", db.ResetRuntimeState); e != nil {
 		return e
 	}
@@ -298,7 +277,6 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	for _, task := range []func(){
 		func() { a.Monitor(ctx) },
 		func() { maintain(ctx, db, a, ev, n) },
-		func() { db.MaintainWAL(ctx) },
 	} {
 		background.Go(task)
 	}

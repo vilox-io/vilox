@@ -201,7 +201,6 @@ func (s *Store) CommitEvidenceGroups(ctx context.Context, groups []EvidenceCommi
 	}
 	defer func() {
 		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
-			s.QuarantineWrites(err)
 			result = errors.Join(result, err)
 		}
 	}()

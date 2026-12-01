@@ -179,7 +179,7 @@ func (record *flowCapture) publishStage(ctx context.Context, view contracts.Flow
 func (record *flowCapture) publicationFailed(err error) {
 	// Overload and a cancelled request belong to this flow. A real storage or
 	// ownership failure still seals the binding, since later facts cannot be trusted.
-	if record.n.DB.DispatchError() != nil || !(errors.Is(err, evidence.ErrPublicationCapacity) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+	if !(errors.Is(err, evidence.ErrPublicationCapacity) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 		record.binding.stop()
 	}
 }

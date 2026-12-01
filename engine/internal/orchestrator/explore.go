@@ -26,9 +26,6 @@ func (o *Orchestrator) Explore(ctx context.Context, workspace, hash string, netw
 			finishRun()
 		}
 	}()
-	if err := o.Store.DispatchError(); err != nil {
-		return contracts.Run{}, err
-	}
 	var definition ExplorationDefinition
 	if _, err := o.Store.GetInWorkspace(ctx, "exploration_definition", hash, workspace, &definition); err != nil {
 		return contracts.Run{}, err

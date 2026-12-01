@@ -222,9 +222,6 @@ func (o *Orchestrator) deviceExecutionContext(ctx context.Context, r contracts.R
 	o.mu.Lock()
 	current, err := o.Status(ctx, r.WorkspaceID, r.RunID)
 	if err == nil {
-		err = o.Store.DispatchError()
-	}
-	if err == nil {
 		if o.deviceExecutions == nil {
 			o.deviceExecutions = map[string]*deviceExecution{}
 		}

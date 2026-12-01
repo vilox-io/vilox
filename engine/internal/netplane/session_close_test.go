@@ -88,21 +88,3 @@ func TestCloseSessionPreservesBorrowedRunOwner(t *testing.T) {
 		t.Fatalf("borrowed session was changed: %#v", session)
 	}
 }
-
-func TestRecoveryEndsSessionsLeftByPreviousProcess(t *testing.T) {
-	ctx := context.Background()
-	db := netplaneTestStore(t)
-	n := New(db, nil)
-	workspace, id := "workspace_test", "session_test"
-	putSession(t, db, contracts.NetworkSession{
-		SessionID: id, WorkspaceID: workspace, DeviceID: "device_test", State: "paused", Generation: "1",
-		Owner: contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: "operator_test"},
-	})
-	if err := n.Recover(ctx); err != nil {
-		t.Fatal(err)
-	}
-	session := loadSession(t, db, workspace, id)
-	if session.State != "ended" {
-		t.Fatalf("recovery left a dead session in state %q", session.State)
-	}
-}

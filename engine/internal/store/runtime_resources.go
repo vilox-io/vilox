@@ -48,20 +48,6 @@ const controlledDevicesQuery = `SELECT d.body FROM
  JOIN docs d ON d.kind='device' AND d.id=json_extract(h.body,'$.deviceId')
  AND json_extract(d.body,'$.holdId')=h.id`
 
-func (s *Store) HasLiveDeviceHolds(ctx context.Context) (bool, error) {
-	var active bool
-	err := s.reader(ctx).QueryRowContext(ctx, `SELECT EXISTS(`+controlledDevicesQuery+`)`).Scan(&active)
-	return active, err
-}
-
-// HasUnsealedRuns is an exhaustive existence check, independent of the bounded
-// resource listing. Recovery obligations must never hide an unfinished run.
-func (s *Store) HasUnsealedRuns(ctx context.Context) (bool, error) {
-	var active bool
-	err := s.reader(ctx).QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM docs INDEXED BY docs_runtime_active WHERE (`+activeRuntimePredicate+`) AND kind='run')`).Scan(&active)
-	return active, err
-}
-
 // A parked queue must remain in the live inventory for startup recovery, but
 // it does not own an execution to drain. Scan every unsealed record; do not use
 // the bounded public resource inventory as a shutdown gate.

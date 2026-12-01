@@ -381,7 +381,7 @@ func (a *Authority) permitLifecycle(ctx context.Context, i contracts.NativeInput
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if a.poisoned.Load() || a.Store.DispatchError() != nil {
+	if a.poisoned.Load() {
 		return errors.New("STUDIO_DURABILITY_UNAVAILABLE")
 	}
 	original, err := a.nativeLifecycleSource(ctx, s.Spec.WorkspaceID, i)

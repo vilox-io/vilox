@@ -169,9 +169,6 @@ func attemptRunning(c contracts.AndroidNetworkCapture) error {
 // session. A subsequent attempt cannot overwrite it or borrow its proof.
 func (s *AndroidCaptureService) prepareAttemptLocked(ctx context.Context, workspace, run, attempt, bindingID string, routing AndroidAttemptCaptureRouting) (androidCaptureRecord, error) {
 	var r androidCaptureRecord
-	if err := s.n.DB.DispatchError(); err != nil {
-		return r, err
-	}
 	var binding contracts.Binding
 	if _, err := s.n.DB.GetInWorkspace(ctx, "binding", bindingID, workspace, &binding); err != nil {
 		return r, err

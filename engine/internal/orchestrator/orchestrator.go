@@ -339,9 +339,6 @@ func (o *Orchestrator) startRun(ctx context.Context, workspace, definition strin
 			finishRun()
 		}
 	}()
-	if err := o.Store.DispatchError(); err != nil {
-		return contracts.Run{}, err
-	}
 	if options.SourceRunID != "" {
 		var source map[string]any
 		if _, err := o.Store.Get(ctx, "report", options.SourceRunID, &source); err != nil {
@@ -584,9 +581,6 @@ func (o *Orchestrator) Report(ctx context.Context, workspace, runID string) (map
 	return view, nil
 }
 func (o *Orchestrator) sealReport(ctx context.Context, r contracts.Run) error {
-	if err := o.Store.DispatchError(); err != nil {
-		return err
-	}
 	if r.SealedAt == "" {
 		return errors.New("REPORT_REQUIRES_TERMINAL_RUN")
 	}
@@ -796,7 +790,6 @@ func (o *Orchestrator) reportSealFailed(r contracts.Run, cause error) {
 	defer o.mu.Unlock()
 	latest, err := o.Status(context.Background(), r.WorkspaceID, r.RunID)
 	if err != nil {
-		o.Store.QuarantineWrites(err)
 		return
 	}
 	if latest.SealedAt != "" {
@@ -804,9 +797,7 @@ func (o *Orchestrator) reportSealFailed(r contracts.Run, cause error) {
 	}
 	latest.Lifecycle = "failed"
 	latest.Verdict = contracts.Verdict{Headline: "fail", ExitCode: 1, Reasons: []string{"report_seal_failed"}, Flags: []string{}}
-	if err = o.Store.Put(context.Background(), "run", latest.RunID, latest.WorkspaceID, latest); err != nil {
-		o.Store.QuarantineWrites(err)
-	}
+	_ = o.Store.Put(context.Background(), "run", latest.RunID, latest.WorkspaceID, latest)
 }
 func (o *Orchestrator) Brief(ctx context.Context, workspace, runID, attemptID string) (string, error) {
 	return o.writeBrief(ctx, workspace, runID, attemptID)

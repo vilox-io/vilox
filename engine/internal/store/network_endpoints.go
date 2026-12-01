@@ -16,15 +16,6 @@ CREATE INDEX IF NOT EXISTS docs_endpoint_run ON docs(json_extract(body,'$.runId'
 	return err
 }
 
-// Earlier builds closed endpoints with bare json_set, which returns TEXT and
-// silently changed the column type. Normalize those rows before anything reads
-// them; every other docs.body writer stores a BLOB.
-func (s *Store) RepairNetworkEndpointBodies(ctx context.Context) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE docs SET body=CAST(body AS BLOB)
- WHERE kind='network_endpoint' AND typeof(body)='text'`)
-	return err
-}
-
 func (s *Store) RunNetworkEndpoints(ctx context.Context, workspace, run, device string) ([]json.RawMessage, error) {
 	if workspace == "" || run == "" || device == "" {
 		return nil, errors.New("NETWORK_ENDPOINT_SCOPE_REQUIRED")

@@ -163,8 +163,6 @@ func (s *FlowStreamService) Read(ctx context.Context, workspace string, p authz.
 			select {
 			case <-ctx.Done():
 				return page, release, ctx.Err()
-			case <-s.db.DurabilityDone():
-				return page, release, s.db.DispatchError()
 			case <-wake:
 				continue
 			}

@@ -92,7 +92,7 @@ func (a *Authority) restoreReusedPreparationFence(ctx context.Context, id string
 // runPreparation is the sole setup writer. Adapters see immutable snapshots and never receive a save callback.
 func (a *Authority) runPreparation(ctx context.Context, id string, p providers.Preparation, kind string, parameters map[string]any, keepFenced bool, expected *contracts.Device) (contracts.PreparationRecord, error) {
 	var zero contracts.PreparationRecord
-	if a.poisoned.Load() || a.Store.DispatchError() != nil {
+	if a.poisoned.Load() {
 		return zero, errors.New("STUDIO_DURABILITY_UNAVAILABLE")
 	}
 	d, err := a.Device(ctx, id)
@@ -406,9 +406,6 @@ func (a *Authority) commitPreparation(ctx context.Context, r contracts.Preparati
 		docs = append(docs, deviceDoc)
 	}
 	if err := a.Store.Batch(ctx, docs, event, r.DeviceID, map[string]any{"preparationId": r.PreparationID, "state": r.State}); err != nil {
-		if a.Store.DispatchError() != nil {
-			a.poisoned.Store(true)
-		}
 		return err
 	}
 	return nil

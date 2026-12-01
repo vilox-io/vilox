@@ -16,15 +16,6 @@ func sqliteURI(path string, query url.Values) string {
 	return (&url.URL{Scheme: "file", Path: path, RawQuery: query.Encode()}).String()
 }
 
-func syncStateDirectory(path string) error {
-	file, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	syncError := file.Sync()
-	return errors.Join(syncError, file.Close())
-}
-
 // Probe a pre-existing root without opening a writer or changing its schema,
 // journal settings or objects. There is one final storage format, no implicit
 // migration and no legacy file reader/deleter.

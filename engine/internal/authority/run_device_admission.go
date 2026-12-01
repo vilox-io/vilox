@@ -12,7 +12,7 @@ import (
 // an idle candidate does not need a fresh action-admission control timestamp.
 func (a *Authority) ValidateRunDevice(ctx context.Context, workspace, deviceID, runID string) (contracts.Device, error) {
 	var device contracts.Device
-	if a.poisoned.Load() || a.Store.DispatchError() != nil {
+	if a.poisoned.Load() {
 		return device, errors.New("STUDIO_DURABILITY_UNAVAILABLE")
 	}
 	lock := a.lane(deviceID)

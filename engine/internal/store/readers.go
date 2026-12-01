@@ -9,20 +9,6 @@ import (
 	"strings"
 )
 
-func verifyWriterSettings(db *sql.DB) error {
-	var journal string
-	if err := db.QueryRow("PRAGMA journal_mode").Scan(&journal); err != nil || journal != "wal" {
-		return errors.New("SQLITE_WAL_REQUIRED")
-	}
-	for pragma, wanted := range map[string]int{"synchronous": 2, "fullfsync": 1, "foreign_keys": 1, "secure_delete": 0, "wal_autocheckpoint": 0} {
-		var actual int
-		if err := db.QueryRow("PRAGMA " + pragma).Scan(&actual); err != nil || actual != wanted {
-			return errors.New("SQLITE_DURABILITY_SETTING_UNAVAILABLE:" + pragma)
-		}
-	}
-	return nil
-}
-
 func (s *Store) openReaders() error {
 	var version string
 	if err := s.DB.QueryRow("SELECT sqlite_version()").Scan(&version); err != nil {
@@ -61,12 +47,9 @@ func (s *Store) openReaders() error {
 }
 
 func (s *Store) closeDatabases() error {
-	var checkpointError, readerError error
-	if s.checkpointDB != nil {
-		checkpointError = s.checkpointDB.Close()
-	}
+	var readerError error
 	if s.readDB != nil {
 		readerError = s.readDB.Close()
 	}
-	return errors.Join(checkpointError, readerError, s.DB.Close())
+	return errors.Join(readerError, s.DB.Close())
 }

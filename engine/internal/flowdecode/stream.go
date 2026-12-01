@@ -61,9 +61,6 @@ func (s *FlowStreamService) Open(ctx context.Context, workspace string, p authz.
 	if q.FlowID == "" || q.PluginID == "" || q.PluginVersion == "" || q.DecoderID == "" {
 		return StreamSession{}, errors.New("NETWORK_STREAM_DECODER_REQUEST_INVALID")
 	}
-	if err := s.db.DispatchError(); err != nil {
-		return StreamSession{}, err
-	}
 	var flow contracts.Flow
 	revision, err := s.db.GetInWorkspace(ctx, "flow", q.FlowID, workspace, &flow)
 	if err != nil {
@@ -291,9 +288,6 @@ func (s *FlowStreamService) run(e *streamEntry) {
 			return
 		case <-e.life.Done():
 			cause = e.life.Err()
-			return
-		case <-s.db.DurabilityDone():
-			cause = s.db.DispatchError()
 			return
 		case <-wake:
 		}
