@@ -41,6 +41,23 @@ type NativeCaptureSourceIdentity struct {
 	IOSPacketTunnel *contracts.IOSPacketTunnelSourceIdentity `json:"iosPacketTunnel,omitempty"`
 }
 
+// HarmonySimulatorInstance is the capture-relevant fact of one live emulator:
+// its exact official instance UUID and owning host process. It is a discovery
+// read, never a mutation; starting or stopping emulators stays with the user.
+type HarmonySimulatorInstance struct {
+	UUID    string
+	HostPID int
+}
+
+// HarmonySimulatorInventoryProvider is an optional adapter capability. The
+// macOS transparent capture of a Harmony simulator must freeze the exact VM
+// host process, and that process identity is the inventory proof discovery
+// already owns. Implementations return instances keyed by HDC target and must
+// fail closed when the live process or its listener is ambiguous.
+type HarmonySimulatorInventoryProvider interface {
+	HarmonySimulatorInventory(context.Context) (map[string]HarmonySimulatorInstance, error)
+}
+
 // Identity is a pure read of the original source receipt. Verification also
 // proves the current carrier reaches that same process; neither opens a session.
 type NetworkCaptureSourceProvider interface {

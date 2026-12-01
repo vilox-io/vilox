@@ -8,11 +8,17 @@ struct CaptureTarget: Codable {
     let simulatorID: String?
     let appIDs: [String]?
 
+    // kind "apps" targets exact signed guest applications inside an iOS
+    // simulator; kind "vm" targets the single signed host VM process itself.
+    // A VM target carries the guest traffic through the emulator's user-mode
+    // NAT, so its only reliable unit of attribution is that frozen host
+    // process. simulatorID remains the exact emulator instance identity.
     var valid: Bool {
-        kind == "apps" && simulatorID.flatMap(UUID.init(uuidString:)) != nil &&
-            appIDs.map { !$0.isEmpty && $0.allSatisfy { !$0.isEmpty } } == true
+        simulatorID.flatMap(UUID.init(uuidString:)) == nil ? false :
+            kind == "apps" && appIDs.map { !$0.isEmpty && $0.allSatisfy { !$0.isEmpty } } == true ||
+            kind == "vm" && appIDs == nil
     }
-    var key: String { "apps:" + (simulatorID ?? "").uppercased() }
+    var key: String { kind + ":" + (simulatorID ?? "").uppercased() }
 }
 
 // Prepared before any NE preferences become effective. VM identity is a single
@@ -70,22 +76,44 @@ struct CaptureConfiguration: Codable {
               Set(executableScope.map { $0.key }).count == executableScope.count,
               executableScope.allSatisfy({ executable in
                   guard !executable.signingID.isEmpty, !executable.designatedRequirement.isEmpty, !executable.codeHashes.isEmpty,
-                        executable.codeHashes.allSatisfy({ !$0.isEmpty }) else { return false }
-                  guard executable.kind == "apps",
-                        let simulatorID = executable.simulatorID, let appID = executable.appID,
-                        let target = targets.first(where: { $0.kind == "apps" && $0.simulatorID?.caseInsensitiveCompare(simulatorID) == .orderedSame }),
-                        target.appIDs?.contains(appID) == true else { return false }
-                  let components = URL(fileURLWithPath: executable.path).standardized.pathComponents
-                  guard let index = components.firstIndex(of: "Devices"), index > 0,
-                        components[index - 1] == "CoreSimulator", components.count > index + 7,
-                        components[index + 1].caseInsensitiveCompare(simulatorID) == .orderedSame,
-                        Array(components[(index + 2)...(index + 5)]) == ["data", "Containers", "Bundle", "Application"],
-                        components[index + 7].hasSuffix(".app") else { return false }
-                  return executable.path.hasPrefix("/")
+                        executable.codeHashes.allSatisfy({ !$0.isEmpty }),
+                        executable.path.hasPrefix("/") else { return false }
+                  switch executable.kind {
+                  case "apps":
+                      guard let simulatorID = executable.simulatorID, let appID = executable.appID,
+                            let target = targets.first(where: { $0.kind == "apps" && $0.simulatorID?.caseInsensitiveCompare(simulatorID) == .orderedSame }),
+                            target.appIDs?.contains(appID) == true else { return false }
+                      let components = URL(fileURLWithPath: executable.path).standardized.pathComponents
+                      guard let index = components.firstIndex(of: "Devices"), index > 0,
+                            components[index - 1] == "CoreSimulator", components.count > index + 7,
+                            components[index + 1].caseInsensitiveCompare(simulatorID) == .orderedSame,
+                            Array(components[(index + 2)...(index + 5)]) == ["data", "Containers", "Bundle", "Application"],
+                            components[index + 7].hasSuffix(".app") else { return false }
+                      return true
+                  case "vm":
+                      // One target, one frozen signed VM host process. Guest
+                      // identity does not exist at this layer; a host path
+                      // inside any user data directory is never a VM binary.
+                      guard executable.appID == nil, let simulatorID = executable.simulatorID,
+                            targets.contains(where: { $0.kind == "vm" && $0.simulatorID?.caseInsensitiveCompare(simulatorID) == .orderedSame }),
+                            !executable.path.contains("/CoreSimulator/"), !executable.path.contains("/.Huawei/") else { return false }
+                      return true
+                  default:
+                      return false
+                  }
               }), targets.allSatisfy({ target in
-                  target.appIDs!.allSatisfy { appID in executableScope.contains {
-                      $0.kind == "apps" && $0.simulatorID?.caseInsensitiveCompare(target.simulatorID!) == .orderedSame && $0.appID == appID
-                  } }
+                  switch target.kind {
+                  case "apps":
+                      return target.appIDs!.allSatisfy { appID in executableScope.contains {
+                          $0.kind == "apps" && $0.simulatorID?.caseInsensitiveCompare(target.simulatorID!) == .orderedSame && $0.appID == appID
+                      } }
+                  case "vm":
+                      return executableScope.filter {
+                          $0.kind == "vm" && $0.simulatorID?.caseInsensitiveCompare(target.simulatorID!) == .orderedSame
+                      }.count == 1
+                  default:
+                      return false
+                  }
               }) else { throw NSError(domain: "PREPARED_EXECUTABLE_SCOPE_REQUIRED", code: 1) }
     }
 

@@ -19,6 +19,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/evidence"
+	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/proxyroute/iossimcapture"
 	"dev.vilox/engine/internal/store"
 )
@@ -1171,10 +1172,19 @@ func (n *Netplane) verifyHostCapture(ctx context.Context, s Session) (Session, e
 					continue
 				}
 				c.Facts.TrafficVerified = true
+				// The attribution strength is exactly what the frozen target
+				// proves: a guest application on iOS, the VM host process on a
+				// NAT emulator. Neither may claim the other.
 				if r.Configuration.Targets[0].Kind == "apps" {
 					c.Facts.SourceStrength = "targetApp"
 				}
+				if r.Configuration.Targets[0].Kind == "vm" {
+					c.Facts.SourceStrength = "targetVM"
+				}
 				if r.Configuration.Targets[0].Kind == "apps" && transport.Protocol == "tls" && flow.SourceLevel == "L3" {
+					c.Facts.AppTlsVerified = true
+				}
+				if r.Configuration.Targets[0].Kind == "vm" && transport.Protocol == "tls" && flow.SourceLevel == "L3" {
 					c.Facts.AppTlsVerified = true
 				}
 				for _, ref := range []string{"flow:" + flow.FlowID, r.Connections[transport.NativeConnectionID]} {
@@ -1397,7 +1407,7 @@ func (n *Netplane) startHostCaptureAttempt(ctx context.Context, s Session, b con
 	configuration := r.Configuration
 	configuration.Generation = b.BindingID
 	_ = port
-	if configuration.Targets[0].Kind == "apps" {
+	if configuration.Targets[0].Kind == "apps" && d.Platform == "ios" {
 		configuration.Targets = []iossimcapture.Target{{Kind: "apps", SimulatorID: d.DebugTarget, AppIDs: []string{endpoint.AppID}}}
 	}
 	if err := n.validateHostCaptureTarget(ctx, d, s.Capture.Scope, configuration, boundConnectionGeneration(s)); err != nil {
@@ -1460,7 +1470,7 @@ func (n *Netplane) restoreHostCaptureManual(ctx context.Context, s Session) (Ses
 		return s, err
 	}
 	manualConfiguration := r.Configuration
-	if len(manualConfiguration.Targets) == 1 && manualConfiguration.Targets[0].Kind == "apps" {
+	if len(manualConfiguration.Targets) == 1 && manualConfiguration.Targets[0].Kind == "apps" && d.Platform == "ios" {
 		manualConfiguration.Targets = []iossimcapture.Target{{Kind: "apps", SimulatorID: d.DebugTarget, AppIDs: slices.Clone(manual.Scope.Requested.AppIDs)}}
 	}
 	if err := n.validateHostCaptureTarget(ctx, d, manual.Scope, manualConfiguration, boundConnectionGeneration(s)); err != nil {
@@ -1551,16 +1561,57 @@ func (n *Netplane) awaitHostCaptureConfigure(ctx context.Context, s Session, ori
 	return nil
 }
 
-// Host capture is the single internal adapter for the iOS simulator. Every
-// other target (including the Harmony simulator) uses the Agent VPN apps path.
-func (n *Netplane) hostCaptureTarget(_ context.Context, d contracts.Device, scope contracts.NetworkCaptureScope) (iossimcapture.Target, error) {
-	if d.Kind != "simulator" || d.Platform != "ios" {
+// Host capture is the single internal adapter for the iOS simulator and the
+// Harmony simulator. The iOS guest runs signed applications the source can
+// attribute individually. The Harmony guest reaches the network only through
+// its host emulator's user-mode NAT, so its capture target is that signed VM
+// host process: kind "vm". Its simulator identity is the exact official
+// emulator instance UUID, which the Harmony provider has already established
+// as part of discovery.
+func (n *Netplane) hostCaptureTarget(ctx context.Context, d contracts.Device, scope contracts.NetworkCaptureScope) (iossimcapture.Target, error) {
+	if d.Kind != "simulator" {
 		return iossimcapture.Target{}, errors.New("HOST_CAPTURE_SIMULATOR_REQUIRED")
 	}
 	if scope.Kind != "apps" || len(scope.AppIDs) == 0 {
 		return iossimcapture.Target{}, errors.New("HOST_CAPTURE_APP_SCOPE_REQUIRED")
 	}
-	return iossimcapture.Target{Kind: "apps", SimulatorID: d.DebugTarget, AppIDs: slices.Clone(scope.AppIDs)}, nil
+	switch d.Platform {
+	case "ios":
+		return iossimcapture.Target{Kind: "apps", SimulatorID: d.DebugTarget, AppIDs: slices.Clone(scope.AppIDs)}, nil
+	case "harmony":
+		uuid, err := n.harmonySimulatorInstanceUUID(ctx, d)
+		if err != nil {
+			return iossimcapture.Target{}, err
+		}
+		return iossimcapture.Target{Kind: "vm", SimulatorID: uuid, AppIDs: slices.Clone(scope.AppIDs)}, nil
+	}
+	return iossimcapture.Target{}, errors.New("HOST_CAPTURE_SIMULATOR_REQUIRED")
+}
+
+// The capture configuration freezes this emulator's exact instance identity.
+// Resolve it through the same inventory proof discovery uses, and require the
+// device's current HDC target to be its owned listener. An instance that is
+// not live, or whose listener is owned by another process, never captures.
+func (n *Netplane) harmonySimulatorInstanceUUID(ctx context.Context, d contracts.Device) (string, error) {
+	if d.Platform != "harmony" || d.Kind != "simulator" || d.DebugTarget == "" {
+		return "", errors.New("HOST_CAPTURE_HARMONY_SIMULATOR_REQUIRED")
+	}
+	if n.HarmonyCapture == nil {
+		return "", errors.New("HARMONY_CAPTURE_UNAVAILABLE")
+	}
+	provider, ok := n.HarmonyCapture.config.Adapter.(providers.HarmonySimulatorInventoryProvider)
+	if !ok {
+		return "", errors.New("HOST_CAPTURE_HARMONY_INVENTORY_UNAVAILABLE")
+	}
+	inventory, err := provider.HarmonySimulatorInventory(ctx)
+	if err != nil {
+		return "", err
+	}
+	instance, ok := inventory[d.DebugTarget]
+	if !ok || instance.UUID == "" || instance.HostPID == 0 {
+		return "", errors.New("HOST_CAPTURE_HARMONY_INSTANCE_UNCONFIRMED")
+	}
+	return instance.UUID, nil
 }
 
 func (n *Netplane) validateHostCaptureSource(ctx context.Context, s Session, d contracts.Device) error {
@@ -1609,7 +1660,7 @@ func hostCaptureFlowTarget(configuration iossimcapture.Configuration, event map[
 		return errors.New("HOST_CAPTURE_FLOW_TARGET_UNCONFIRMED")
 	}
 	target := configuration.Targets[0]
-	if event["targetKind"] != target.Kind || target.Kind != "apps" {
+	if event["targetKind"] != target.Kind || (target.Kind != "apps" && target.Kind != "vm") {
 		return errors.New("HOST_CAPTURE_FLOW_TARGET_UNCONFIRMED")
 	}
 	if event["simulatorID"] != target.SimulatorID {

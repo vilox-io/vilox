@@ -65,12 +65,19 @@ func (n *Netplane) captureScope(ctx context.Context, s Session, params contracts
 	if _, err = n.DB.Get(ctx, "device", s.DeviceID, &device); err != nil {
 		return
 	}
+	// Harmony simulators cannot run the Agent VPN. Their apps scope instead
+	// selects the signed host VM process through the macOS transparent capture,
+	// the same carrier the iOS simulator uses; the guest NAT makes that VM
+	// process the only reliable unit of attribution.
 	if device.Platform == "harmony" && device.Kind == "simulator" &&
-		params.CaptureScope.Kind != "host-route" && params.CaptureScope.Kind != "explicit-proxy" {
+		params.CaptureScope.Kind != "host-route" && params.CaptureScope.Kind != "explicit-proxy" && params.CaptureScope.Kind != "apps" {
 		return scope, device, errors.New("HARMONY_EMULATOR_VPN_UNSUPPORTED")
 	}
+	if device.Platform == "harmony" && device.Kind == "simulator" && params.CaptureScope.Kind == "apps" && len(params.CaptureScope.AppIDs) == 0 {
+		return scope, device, errors.New("HOST_CAPTURE_APP_SCOPE_REQUIRED")
+	}
 	// An independently owned host route does not require a Native execution session.
-	nativeIdentityRequired := params.CaptureScope.Kind != "host-route" && !(device.Platform == "ios" && device.Kind == "physical" && params.CaptureScope.Kind == "connection")
+	nativeIdentityRequired := params.CaptureScope.Kind != "host-route" && !(device.Platform == "ios" && device.Kind == "physical" && params.CaptureScope.Kind == "connection") && !(device.Platform == "harmony" && device.Kind == "simulator")
 	if device.DeviceID != s.DeviceID || device.PlatformIdentityRef == "" || device.Presence.Status != "present" || nativeIdentityRequired && (device.BootIdentity == "" || device.ConnectionGeneration == "") {
 		err = errors.New("NETWORK_CAPTURE_DEVICE_IDENTITY_REQUIRED")
 		return
@@ -167,7 +174,7 @@ func (n *Netplane) captureScope(ctx context.Context, s Session, params contracts
 		}
 		resources = []string{"proxy-route:" + s.RouteID}
 	}
-	if device.Platform == "ios" && device.Kind == "simulator" && params.CaptureScope.Kind == "apps" {
+	if device.Kind == "simulator" && (device.Platform == "ios" || device.Platform == "harmony") && params.CaptureScope.Kind == "apps" {
 		resources = append(resources, "host-transparent-provider")
 	}
 	if params.CaptureScope.Kind == "host-route" {
@@ -230,6 +237,9 @@ func (n *Netplane) androidSessionCapturePreparation(ctx context.Context, session
 }
 
 func nativeCaptureNeedsControl(device contracts.Device, scope contracts.NetworkCaptureScope) bool {
+	if device.Platform == "harmony" && device.Kind == "simulator" {
+		return false
+	}
 	return scope.Kind == "apps" && (device.Platform == "android" || device.Platform == "harmony")
 }
 
@@ -296,7 +306,7 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 	}
 	if s.Capture.ScopeHash != "" {
 		if s.Capture.ScopeHash == captureHash(scope) {
-			if platform == "harmony" && scope.Requested.Kind == "apps" {
+			if platform == "harmony" && device.Kind != "simulator" && scope.Requested.Kind == "apps" {
 				material, materialErr := n.captureMaterials(ctx, s)
 				if materialErr != nil {
 					return s, materialErr
@@ -349,6 +359,10 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 				return s, errors.New("IOS_PACKET_CONNECTION_CAPTURE_REQUIRED")
 			}
 		case "harmony":
+			if device.Kind == "simulator" && scope.Requested.Kind == "apps" {
+				// Host transparent capture preparation owns this source.
+				break
+			}
 			if n.HarmonyCapture == nil || scope.Requested.Kind != "apps" {
 				return s, errors.New("NETWORK_CAPTURE_APP_SCOPE_REQUIRED")
 			}
@@ -394,7 +408,7 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 		}
 		return s, err
 	}
-	if device.Kind == "simulator" && platform == "ios" && scope.Requested.Kind == "apps" {
+	if device.Kind == "simulator" && (platform == "ios" || platform == "harmony") && scope.Requested.Kind == "apps" {
 		if isHostCapture(s) {
 			if err = n.closeHostCaptureSessionCapture(ctx, workspace, s.SessionID, false); err != nil {
 				return s, err
@@ -402,7 +416,7 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 		}
 		return n.prepareHostCapture(ctx, s, scope, device)
 	}
-	if platform == "ios" && device.Kind == "simulator" && isHostCapture(s) {
+	if device.Kind == "simulator" && (platform == "ios" || platform == "harmony") && isHostCapture(s) {
 		if err = n.closeHostCaptureSessionCapture(ctx, workspace, s.SessionID, false); err != nil {
 			return s, err
 		}
@@ -1043,9 +1057,15 @@ func (n *Netplane) CaptureEnvironment(ctx context.Context, p authz.Principal, wo
 		}
 	case "harmony":
 		if device.Kind == "simulator" {
-			out.CaptureMode = "host-route"
+			out.CaptureMode = "transparent-proxy"
 			out.CaptureAvailable = out.HostRouteAvailable
-			out.Limitations = []string{"This Harmony simulator does not support Agent VPN capture. Use an owned reverse service route or a configured client proxy."}
+			out.Limitations = []string{"This Harmony simulator does not support Agent VPN capture. Lab fixtures use an owned reverse service route; app traffic is captured through the signed host VM process by the macOS transparent capture. UDP/QUIC remain outside this carrier."}
+			if _, setupErr := iossimcapture.Resolve(ctx); setupErr == nil {
+				out.CaptureAvailable = true
+				out.RequestedScopes = append(out.RequestedScopes, "apps")
+			} else {
+				out.CaptureErrorCode = setupErr.Error()
+			}
 			break
 		}
 		out.CaptureMode = "app-vpn"
@@ -1101,7 +1121,7 @@ func (n *Netplane) validateCaptureSelection(ctx context.Context, workspace, sess
 	if _, err := n.DB.Get(ctx, "device", deviceID, &device); err != nil {
 		return s, err
 	}
-	if device.Platform == "ios" && device.Kind == "simulator" && c.Scope.Requested.Kind != "host-route" && !isExplicitProxyCapture(s) && !isHostCapture(s) {
+	if device.Kind == "simulator" && (device.Platform == "ios" || device.Platform == "harmony") && c.Scope.Requested.Kind != "host-route" && !isExplicitProxyCapture(s) && !isHostCapture(s) {
 		return reject(iossimcapture.SetupRequired)
 	}
 	if device.Platform == "android" && c.Scope.Requested.Kind == "apps" {
