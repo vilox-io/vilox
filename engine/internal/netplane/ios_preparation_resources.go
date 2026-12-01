@@ -14,9 +14,6 @@ import (
 func (s *IOSPreparationService) claim(ctx context.Context, r iospreparation.Record) error {
 	s.n.mu.Lock()
 	defer s.n.mu.Unlock()
-	if e := s.n.DB.DispatchError(); e != nil {
-		return e
-	}
 	b := r.Plan.Binding
 	_, _, docs, e := s.liveBindingLocked(ctx, b.WorkspaceID, b.SessionID, b.AppID)
 	if e != nil {

@@ -31,11 +31,7 @@ func (s *Server) systemOperation(ctx context.Context, p authz.Principal, r contr
 	case "auth.revokeProgram":
 		return map[string]any{"revoked": true}, s.Auth.RevokeProgram(ctx, p, ws, str(x, "principalId"))
 	case "studio.status":
-		state := "ready"
-		if s.Store.DispatchError() != nil {
-			state = "durability_unavailable"
-		}
-		return map[string]any{"protocolVersion": contracts.ProtocolVersion, "schemaHash": contracts.SchemaHash, "state": state, "workspaceAuthority": "studio", "lanControl": false}, nil
+		return map[string]any{"protocolVersion": contracts.ProtocolVersion, "schemaHash": contracts.SchemaHash, "state": "ready", "workspaceAuthority": "studio", "lanControl": false}, nil
 	case "studio.snapshot":
 		request, err := decodeParams[studioSnapshotRequest](x)
 		if err != nil {

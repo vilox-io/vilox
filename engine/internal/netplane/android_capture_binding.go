@@ -16,9 +16,6 @@ import (
 // transaction as the native intent, closure, and session claim.
 func (s *AndroidCaptureService) prepareLocked(ctx context.Context, p authz.Principal, workspace, sessionID, requestID string, apps []string, dns, underlying string, captureHosts []string) (androidCaptureRecord, []store.Doc, error) {
 	var r androidCaptureRecord
-	if err := s.n.DB.DispatchError(); err != nil {
-		return r, nil, err
-	}
 	var session Session
 	sr, err := s.n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session)
 	if err != nil {

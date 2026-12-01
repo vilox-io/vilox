@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	_ "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 	"net/url"
@@ -18,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -26,15 +24,12 @@ var ErrConflict = errors.New("revision conflict")
 var ErrNotFound = errors.New("not found")
 
 type Store struct {
-	DB             *sql.DB
-	readDB         *sql.DB
-	checkpointDB   *sql.DB
-	Root           string
-	mu             sync.Mutex
-	wake           chan struct{}
-	failed         atomic.Bool
-	durabilityDone chan struct{}
-	evidence       EvidenceState
+	DB       *sql.DB
+	readDB   *sql.DB
+	Root     string
+	mu       sync.Mutex
+	wake     chan struct{}
+	evidence EvidenceState
 }
 type Doc struct {
 	Kind, ID, Workspace string
@@ -93,16 +88,12 @@ func Open(root string) (*Store, error) {
 	if err = os.Chmod(root, 0700); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", sqliteURI(filepath.Join(root, "state.sqlite"), url.Values{"mode": {"rwc"}, "_pragma": {"journal_mode(WAL)", "synchronous(FULL)", "fullfsync(ON)", "busy_timeout(5000)", "foreign_keys(ON)", "secure_delete(OFF)", "wal_autocheckpoint(0)"}}))
+	db, err := sql.Open("sqlite", sqliteURI(filepath.Join(root, "state.sqlite"), url.Values{"mode": {"rwc"}, "_pragma": {"journal_mode(WAL)", "synchronous(NORMAL)", "busy_timeout(5000)", "foreign_keys(ON)"}}))
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{DB: db, Root: root, wake: make(chan struct{}), durabilityDone: make(chan struct{}), evidence: EvidenceState{Leases: map[string]int{}}}
-	if err = verifyWriterSettings(db); err != nil {
-		db.Close()
-		return nil, err
-	}
+	s := &Store{DB: db, Root: root, wake: make(chan struct{}), evidence: EvidenceState{Leases: map[string]int{}}}
 	if !existing {
 		schema := `CREATE TABLE state_format(id INTEGER PRIMARY KEY CHECK(id=1),format TEXT NOT NULL);
  CREATE TABLE docs(kind TEXT NOT NULL,id TEXT NOT NULL,workspace TEXT NOT NULL,body BLOB NOT NULL,revision INTEGER NOT NULL DEFAULT 1,created TEXT NOT NULL,PRIMARY KEY(kind,id));
@@ -188,21 +179,9 @@ func Open(root string) (*Store, error) {
 			return nil, err
 		}
 	}
-	if !existing {
-		if err = syncStateDirectory(root); err == nil {
-			err = syncStateDirectory(filepath.Dir(root))
-		}
-		if err != nil {
-			db.Close()
-			return nil, err
-		}
-	}
 	if err = s.openReaders(); err != nil {
 		db.Close()
 		return nil, err
-	}
-	if err = s.openWALCheckpointer(); err != nil {
-		return nil, errors.Join(err, s.closeDatabases())
 	}
 	return s, nil
 }
@@ -305,7 +284,6 @@ func (s *Store) batchEvents(ctx context.Context, docs []Doc, event, subject stri
 	}
 	defer func() {
 		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
-			s.QuarantineWrites(err)
 			result = errors.Join(result, err)
 		}
 	}()
@@ -432,9 +410,6 @@ func (s *Store) BeginWorkspaceRequest(ctx context.Context, principal, workspace,
 }
 
 func (s *Store) beginRequest(ctx context.Context, principal, workspace, method, id, hash string, requireActive bool) (json.RawMessage, bool, error) {
-	if err := s.DispatchError(); err != nil {
-		return nil, false, err
-	}
 	p := strings.SplitN(id, ":", 2)
 	if len(p) != 2 || len(p[1]) < 16 {
 		return nil, false, errors.New("INVALID_REQUEST_ID")
@@ -618,28 +593,5 @@ func (s *Store) writeResult(ctx context.Context, err error) error {
 			err = canceled
 		}
 	}
-	if err != nil && !onlyGuardRejections(err) && !errors.Is(err, ErrConflict) && !errors.Is(err, ErrDeviceRoutePortBusy) && !errors.Is(err, ErrEvidenceQuota) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-		s.QuarantineWrites(err)
-	}
 	return err
-}
-
-// Once a durable write failed, no new external operation is admitted in this host
-// instance. Readback and closure receipts remain available; restart verifies SQLite.
-func (s *Store) DispatchError() error {
-	if s.failed.Load() {
-		return errors.New("STUDIO_DURABILITY_UNAVAILABLE")
-	}
-	return nil
-}
-
-// DurabilityDone closes when this store can no longer admit durable writes.
-// Waiting producers use the notification rather than polling DispatchError.
-func (s *Store) DurabilityDone() <-chan struct{} { return s.durabilityDone }
-
-func (s *Store) QuarantineWrites(cause error) {
-	if s.failed.CompareAndSwap(false, true) {
-		slog.Error("state writes quarantined", "error", cause)
-		close(s.durabilityDone)
-	}
 }

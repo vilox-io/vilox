@@ -60,9 +60,6 @@ func (g *Gateway) generate(ctx context.Context, workspace, owner string, c Confi
 	if !supports(c.Protocol, GenerateCapability) {
 		return nil, errors.New("MODEL_GENERATION_PROTOCOL_REQUIRED")
 	}
-	if err := g.Store.DispatchError(); err != nil {
-		return nil, err
-	}
 	if c.WorkspaceID != workspace {
 		return nil, errors.New("MODEL_CONFIG_WORKSPACE_MISMATCH")
 	}

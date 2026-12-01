@@ -194,9 +194,6 @@ func (m *Manager) Open(ctx context.Context, workspace string, request Request) (
 	stop := context.AfterFunc(m.life, cancel)
 	defer stop()
 	defer cancel()
-	if err := m.db.DispatchError(); err != nil {
-		return Record{}, err
-	}
 	var ws contracts.Workspace
 	wr, err := m.db.Get(ctx, "workspace", workspace, &ws)
 	if err != nil {

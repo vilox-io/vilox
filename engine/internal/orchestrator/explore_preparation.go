@@ -63,9 +63,6 @@ func explorationPreparation(hash string, definition ExplorationDefinition) contr
 }
 
 func (o *Orchestrator) PrepareExploration(ctx context.Context, workspace string, devices []string, spec contracts.ExplorationSpec) (contracts.ExplorationPreparation, error) {
-	if err := o.Store.DispatchError(); err != nil {
-		return contracts.ExplorationPreparation{}, err
-	}
 	if len(devices) == 0 {
 		return contracts.ExplorationPreparation{}, errors.New("EXPLORATION_GOAL_AND_DEVICES_REQUIRED")
 	}

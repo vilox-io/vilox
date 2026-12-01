@@ -94,7 +94,7 @@ func (a *Authority) SetAlias(ctx context.Context, device, alias string) (contrac
 	return d, a.Store.Put(ctx, "device_alias", device, "", map[string]string{"alias": alias})
 }
 func (a *Authority) Acquire(ctx context.Context, workspace, device, owner, kind string) (contracts.Hold, error) {
-	if a.poisoned.Load() || a.Store.DispatchError() != nil {
+	if a.poisoned.Load() {
 		return contracts.Hold{}, errors.New("STUDIO_DURABILITY_UNAVAILABLE")
 	}
 	m := a.lane(device)
@@ -171,7 +171,7 @@ func (a *Authority) RetireRunApp(ctx context.Context, workspace, hold, id, app s
 }
 
 func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op string, params map[string]any, sourceID, requestHash string, settledState *store.InputState, retiring bool) (contracts.NativeInput, error) {
-	if a.poisoned.Load() || a.Store.DispatchError() != nil {
+	if a.poisoned.Load() {
 		return contracts.NativeInput{}, errors.New("STUDIO_DURABILITY_UNAVAILABLE")
 	}
 	h, e := a.Hold(ctx, hold, workspace)
@@ -332,10 +332,9 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 func RequiresObservation(operation string) bool { return contracts.InputRequiresObservation[operation] }
 
 // Store preserves a successful Commit even when the caller is then cancelled;
-// cancelled admission errors describe failed effect-free transactions. A real
-// store fault remains fatal even if cancellation happened in the same interval.
+// cancelled admission errors describe failed effect-free transactions.
 func (a *Authority) cancelledAdmission(err error) bool {
-	return (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) && a.Store.DispatchError() == nil
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // Called under the device lane, only before entering any external producer.
@@ -468,54 +467,6 @@ func (a *Authority) Inputs(ctx context.Context, owner string) ([]contracts.Nativ
 		}
 	}
 	return out, e
-}
-func (a *Authority) ClosuresClear(ctx context.Context, owner string) (bool, error) {
-	return a.ClosuresClearDevice(ctx, owner, "")
-}
-func (a *Authority) ClosuresClearDevice(ctx context.Context, owner, device string) (bool, error) {
-	owners := map[string]string{owner: ""}
-	var run contracts.Run
-	if _, err := a.Store.Get(ctx, "run", owner, &run); err == nil {
-		for _, id := range run.AttemptIDs {
-			var attempt contracts.Attempt
-			if _, err = a.Store.Get(ctx, "attempt", id, &attempt); err != nil {
-				return false, err
-			}
-			owners[id] = attempt.DeviceID
-		}
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return false, err
-	}
-	for closureOwner := range owners {
-		rows, e := a.Store.ListOwned(ctx, "closure", "", closureOwner)
-		if e != nil {
-			return false, e
-		}
-		for _, r := range rows {
-			var c contracts.ResourceClosure
-			if e = contracts.DecodeJSON(r, &c); e != nil {
-				return false, e
-			}
-			if c.Kind == "device_hold" {
-				continue
-			}
-			ownerDevice, related := owners[c.OwnerID]
-			if !related {
-				continue
-			}
-			closureDevice := c.DeviceID
-			if closureDevice == "" {
-				closureDevice = ownerDevice
-			}
-			if device != "" && closureDevice != "" && closureDevice != device {
-				continue
-			}
-			if c.Critical && c.Status != "closed" && c.Status != "superseded" {
-				return false, nil
-			}
-		}
-	}
-	return true, nil
 }
 func (a *Authority) Release(ctx context.Context, workspace, hold string) error {
 	h, e := a.Hold(ctx, hold, workspace)

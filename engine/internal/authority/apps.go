@@ -105,7 +105,7 @@ func (a *Authority) AppOperation(ctx context.Context, workspace, id string) (con
 // or replays the operation. The immutable absolute deadline is not renewed.
 func (a *Authority) ManageApp(ctx context.Context, workspace, principal, id, device string, request providers.AppRequest) (contracts.AppOperation, error) {
 	var zero contracts.AppOperation
-	if a.poisoned.Load() || a.Store.DispatchError() != nil {
+	if a.poisoned.Load() {
 		return zero, errors.New("STUDIO_DURABILITY_UNAVAILABLE")
 	}
 	if id == "" || device == "" || principal == "" {

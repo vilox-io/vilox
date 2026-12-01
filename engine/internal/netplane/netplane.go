@@ -410,9 +410,6 @@ func (n *Netplane) ActivateRun(ctx context.Context, workspace, device, owner, se
 	if err != nil {
 		return contracts.Binding{}, err
 	}
-	if err := n.DB.DispatchError(); err != nil {
-		return contracts.Binding{}, err
-	}
 	if err := ValidateRules(ctx, rules); err != nil {
 		return contracts.Binding{}, err
 	}
@@ -452,9 +449,6 @@ func (n *Netplane) ActivateRun(ctx context.Context, workspace, device, owner, se
 }
 func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope, sessionID, revision, ruleRevision string, rules []Rule, expected *Session, guard func(contracts.Binding) ([]store.Doc, error), endpoint *attemptEndpoint, environment *networkEnvironment) (info contracts.Binding, err error) {
 	defer func() { info.Environment = cloneNetworkEnvironment(info.Environment) }()
-	if err = n.DB.DispatchError(); err != nil {
-		return info, err
-	}
 	plan, err := compileRulePlan(ctx, n.ruleMemory, workspace, rules)
 	if err != nil {
 		return info, err
@@ -983,9 +977,6 @@ func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run
 			return "", err
 		}
 	}
-	if err := n.DB.DispatchError(); err != nil {
-		return "", err
-	}
 	wsRevision, days, e := n.snapshotPolicy(ctx, workspace)
 	if e != nil {
 		return "", e
@@ -1078,9 +1069,6 @@ func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run
 // found without its listener is a leftover of a previous Engine process: its
 // device-side capture is removed and the borrow ends instead of being resumed.
 func (n *Netplane) Resume(ctx context.Context, workspace string, expected Session) (Session, error) {
-	if err := n.DB.DispatchError(); err != nil {
-		return Session{}, err
-	}
 	if expected.WorkspaceID != workspace {
 		return Session{}, errors.New("FORBIDDEN")
 	}

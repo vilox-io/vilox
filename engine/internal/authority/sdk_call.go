@@ -88,7 +88,7 @@ func sdkProofMatches(command SDKCommand, proof SDKProof) bool {
 // Its result proof has its own certainty domain; it never impersonates Act or
 // a platform tool receipt. A repeated ID only reads its original result.
 func (a *Authority) SDKCall(ctx context.Context, workspace, hold, attempt, id, app string, payload map[string]any, dispatch SDKDispatch) (contracts.NativeInput, any, error) {
-	if a.poisoned.Load() || a.Store.DispatchError() != nil {
+	if a.poisoned.Load() {
 		return contracts.NativeInput{}, nil, errors.New("STUDIO_DURABILITY_UNAVAILABLE")
 	}
 	h, err := a.Hold(ctx, hold, workspace)

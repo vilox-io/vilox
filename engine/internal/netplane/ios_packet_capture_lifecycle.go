@@ -169,44 +169,6 @@ func (s *IOSPacketCaptureService) SyncAttempt(ctx context.Context, workspace, bi
 	return err
 }
 
-// RecoverReadOnly closes every iOS packet capture and configuration lease left
-// by a previous Engine process.
-func (s *IOSPacketCaptureService) RecoverReadOnly(ctx context.Context) error {
-	rows, err := s.n.DB.List(ctx, "ios_packet_capture", "")
-	if err != nil {
-		return err
-	}
-	for _, raw := range rows {
-		var r iosPacketCaptureRecord
-		if err := contracts.DecodeJSON(raw, &r); err != nil {
-			return err
-		}
-		if r.Closed {
-			continue
-		}
-		if err := s.Close(ctx, r.WorkspaceID, r.Plan.Owner.CaptureID); err != nil {
-			slog.Warn("ios packet capture left by previous run", "captureId", r.Plan.Owner.CaptureID, "error", err)
-		}
-	}
-	leaseRows, err := s.n.DB.List(ctx, "ios_packet_configuration_lease", "")
-	if err != nil {
-		return err
-	}
-	for _, raw := range leaseRows {
-		var lease iosPacketConfigurationLease
-		if err := contracts.DecodeJSON(raw, &lease); err != nil {
-			return err
-		}
-		if lease.Closed {
-			continue
-		}
-		if err := s.RestoreSession(ctx, lease.WorkspaceID, lease.SessionID); err != nil {
-			slog.Warn("ios packet configuration lease left by previous run", "sessionId", lease.SessionID, "error", err)
-		}
-	}
-	return nil
-}
-
 // boundSourceController returns the current Agent control source that owns the
 // capture's persistent extension generation.
 func (s *IOSPacketCaptureService) boundSourceController(ctx context.Context, r iosPacketCaptureRecord, restoringConfiguration bool) (contracts.Device, string, []store.Doc, error) {

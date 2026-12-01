@@ -126,13 +126,9 @@ func (p *publisher) failed() error {
 	p.mu.Lock()
 	err := p.fatal
 	p.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	return p.db.DispatchError()
+	return err
 }
 func (p *publisher) fail(err error) {
-	p.db.QuarantineWrites(err)
 	p.mu.Lock()
 	if p.fatal == nil {
 		p.fatal = err
@@ -232,9 +228,6 @@ func (p *publisher) submit(ctx context.Context, owner *Store, workspace string, 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := p.db.DispatchError(); err != nil {
-		return nil, err
-	}
 	slots := 1
 	if len(writes) > contracts.MaxEvidenceStageWrites || len(writes) == 0 && build == nil && initial == nil && boundary == nil {
 		return nil, errors.New("EVIDENCE_STAGE_BUDGET")
@@ -324,9 +317,6 @@ func (p *publisher) reserveAdmissionLocked(ctx context.Context, job *publication
 	if p.closed || p.fatal != nil {
 		return errors.New("EVIDENCE_PUBLISHER_CLOSED")
 	}
-	if err := p.db.DispatchError(); err != nil {
-		return err
-	}
 	bytes, workspace := job.bytes, job.workspace
 	if bytes > contracts.MaxEvidencePublishMemoryBytes-p.bytes || bytes > contracts.MaxWorkspaceEvidencePublishMemoryBytes-p.workspaceBytes[workspace] || p.active == contracts.MaxEvidencePublishJobs && (!wait || p.waiting == contracts.MaxEvidencePublishJobs) {
 		return ErrPublicationCapacity
@@ -341,9 +331,6 @@ func (p *publisher) reserveAdmissionLocked(ctx context.Context, job *publication
 			err := ctx.Err()
 			if err == nil && (p.closed || p.fatal != nil) {
 				err = errors.New("EVIDENCE_PUBLISHER_CLOSED")
-			}
-			if err == nil {
-				err = p.db.DispatchError()
 			}
 			if err != nil {
 				p.waiting--
@@ -360,7 +347,6 @@ func (p *publisher) reserveAdmissionLocked(ctx context.Context, job *publication
 			select {
 			case <-ctx.Done():
 			case <-changed:
-			case <-p.db.DurabilityDone():
 			}
 			p.mu.Lock()
 		}

@@ -226,11 +226,6 @@ func (s *IOSPreparationService) Apply(ctx context.Context, workspace, id string,
 	if r.Plan.Scope == iospreparation.PhysicalSettingsScope {
 		return s.applyPhysical(ctx, r, a)
 	}
-	if r.State == "planned" {
-		if e = s.n.DB.DispatchError(); e != nil {
-			return r, e
-		}
-	}
 	if r.State == "planned" && r.Plan.Scope == "shared-mac-host" {
 		ctx, e = iospreparation.WithHumanSystemAuthorization(ctx, r.Plan, a, iospreparation.SystemApply)
 		if e != nil {

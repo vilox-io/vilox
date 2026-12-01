@@ -295,9 +295,6 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return contracts.HostServiceRoute{}, err
 	}
-	if err := m.db.DispatchError(); err != nil {
-		return contracts.HostServiceRoute{}, err
-	}
 	var device contracts.Device
 	_, err = m.db.Get(ctx, "device", request.DeviceID, &device)
 	if err != nil {

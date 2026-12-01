@@ -45,9 +45,6 @@ func (o *Orchestrator) operations(id string) *attemptOperations {
 }
 
 func (o *Orchestrator) enterAttemptOp(id string) (func(), error) {
-	if err := o.Store.DispatchError(); err != nil {
-		return nil, err
-	}
 	ops := o.operations(id)
 	ops.mu.Lock()
 	defer ops.mu.Unlock()
