@@ -88,7 +88,10 @@ func (a *Authority) SetAlias(ctx context.Context, device, alias string) (contrac
 		return d, e
 	}
 	d.Alias = alias
-	return d, a.Store.Put(ctx, "device", device, "", d)
+	if e = a.Store.Put(ctx, "device", device, "", d); e != nil {
+		return d, e
+	}
+	return d, a.Store.Put(ctx, "device_alias", device, "", map[string]string{"alias": alias})
 }
 func (a *Authority) Acquire(ctx context.Context, workspace, device, owner, kind string) (contracts.Hold, error) {
 	if a.poisoned.Load() || a.Store.DispatchError() != nil {

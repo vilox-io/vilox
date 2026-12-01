@@ -17,12 +17,16 @@ import (
 func maintain(ctx context.Context, db *store.Store, a *authority.Authority, ev *evidence.Store, n *netplane.Netplane) {
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
+	refresh := time.NewTicker(3 * time.Second)
+	defer refresh.Stop()
 	ticks := 0
 	var requestCursor int64
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-refresh.C:
+			_, _ = a.List(ctx, true)
 		case now := <-ticker.C:
 			a.SweepManual(ctx, now)
 			if next, err := db.CompactRequests(ctx, now, requestCursor); err == nil {

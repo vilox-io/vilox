@@ -176,6 +176,14 @@ func (a *Authority) publishInventory(ctx context.Context, result discoveryResult
 			}
 			continue
 		}
+		var alias map[string]string
+		if _, aliasErr := a.Store.Get(ctx, "device_alias", device.DeviceID, &alias); aliasErr == nil {
+			device.Alias = alias["alias"]
+		} else if !errors.Is(aliasErr, store.ErrNotFound) {
+			lock.Unlock()
+			publishErr = errors.Join(publishErr, aliasErr)
+			continue
+		}
 		device.Presence = presenceFor(found, nil)
 		if device.Readiness == nil {
 			device.Readiness = map[string]contracts.Readiness{}
@@ -260,6 +268,9 @@ func (a *Authority) updateInventoryDevice(ctx context.Context, id string, found 
 		}
 	}
 	current.Presence = presenceFor(found, discoveryErr)
+	if current.Presence.Status == "absent" {
+		return a.deleteInventoryDevice(ctx, current)
+	}
 	updateAndroidDebugReadiness(&current, found, discoveryErr)
 	kind, kindErr := inventoryGroupKind(current.Kind, found)
 	if kindErr != nil {
@@ -294,6 +305,30 @@ func (a *Authority) updateInventoryDevice(ctx context.Context, id string, found 
 		}
 	}
 	return a.saveDeviceFacts(ctx, current, &revision, "device.presence_changed")
+}
+
+func (a *Authority) deleteInventoryDevice(ctx context.Context, device contracts.Device) error {
+	if device.HoldID != "" {
+		if err := a.Store.DeleteDoc(ctx, "hold", device.HoldID); err != nil {
+			return err
+		}
+	}
+	if err := a.Store.DeleteDoc(ctx, "device", device.DeviceID); err != nil {
+		return err
+	}
+	rows, err := a.Store.List(ctx, "workspace", "")
+	if err != nil {
+		return err
+	}
+	scopes := []string{}
+	for _, raw := range rows {
+		var workspace contracts.Workspace
+		if err = json.Unmarshal(raw, &workspace); err != nil {
+			return err
+		}
+		scopes = append(scopes, workspace.WorkspaceID)
+	}
+	return a.Store.BatchEvents(ctx, nil, "device.presence_changed", device.DeviceID, nil, scopes)
 }
 
 // Android discovery reports debug-command health separately from the saved

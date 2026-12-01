@@ -279,6 +279,10 @@ func (s *Store) List(ctx context.Context, kind, workspace string) ([]json.RawMes
 func (s *Store) Put(ctx context.Context, kind, id, workspace string, value any) error {
 	return s.Batch(ctx, []Doc{{Kind: kind, ID: id, Workspace: workspace, Value: value}}, kind+".updated", id, nil)
 }
+func (s *Store) DeleteDoc(ctx context.Context, kind, id string) error {
+	_, err := s.DB.ExecContext(ctx, "DELETE FROM docs WHERE kind=? AND id=?", kind, id)
+	return s.writeResult(ctx, err)
+}
 func (s *Store) Batch(ctx context.Context, docs []Doc, event, subject string, data any) (result error) {
 	return s.batchEvents(ctx, docs, event, subject, data, nil, nil)
 }
