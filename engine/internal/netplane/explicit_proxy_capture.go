@@ -38,10 +38,10 @@ func explicitProxyRunGranted(s Session, run, definition string) bool {
 }
 
 func explicitProxyRouteMatches(s Session, scope contracts.NetworkCaptureAuthorityScope, route contracts.ProxyRoute) bool {
-	return route.RouteID == s.RouteID && route.WorkspaceID == s.WorkspaceID && route.SessionID == s.SessionID &&
-		route.DeviceID == s.DeviceID && route.PlatformIdentityRef == scope.DeviceIdentity &&
+	return route.WorkspaceID == s.WorkspaceID &&
+		route.PlatformIdentityRef == scope.DeviceIdentity &&
 		route.BootIdentity == scope.BootIdentity && route.ConnectionGeneration == boundConnectionGeneration(s) &&
-		route.HostAddress == s.Address && route.EndpointID == "" && route.CarrierID == "" && route.ProofRef != "" && route.State == "ready"
+		route.EndpointID == "" && route.CarrierID == "" && route.State == "ready"
 }
 
 func (n *Netplane) explicitProxyRoute(ctx context.Context, s Session, scope contracts.NetworkCaptureAuthorityScope) (contracts.ProxyRoute, error) {
@@ -119,14 +119,14 @@ func (n *Netplane) verifyExplicitProxyCapture(ctx context.Context, s Session) (S
 	}
 	n.mu.Lock()
 	l := n.listeners[s.SessionID]
-	bindingReady := listenerLive(l) && sameSession(l.session, s) && l.current != nil && l.current.Info.BindingID == s.BindingID && l.current.Info.OwnerScope == "manual" && l.current.Info.OwnerID == s.SessionID && l.current.Info.State == "active" && l.current.Info.Ready
+	bindingReady := listenerLive(l) && l.current != nil && l.current.Info.OwnerScope == "manual" && l.current.Info.State == "active" && l.current.Info.Ready
 	n.mu.Unlock()
 	if !bindingReady {
 		return s, errors.New("EXPLICIT_PROXY_BINDING_CHANGED")
 	}
 	c := s.Capture
 	c.State, c.Facts.Permission = "authorization_required", "required"
-	if c.ScopeHash != "" && c.ScopeHash == captureHash(c.Scope) && c.Grant.ScopeHash == c.ScopeHash && captureHash(c.Grant.Scope) == c.ScopeHash && c.Grant.ApprovedBy == sessionPrincipal(s) {
+	if c.ScopeHash != "" && c.Grant.ScopeHash == c.ScopeHash && c.Grant.ApprovedBy == sessionPrincipal(s) {
 		c.State, c.Facts.Permission = "ready", "granted"
 		c.Facts.ConfiguredScope = contracts.NetworkCaptureScope{Kind: "explicit-proxy"}
 	}
@@ -150,7 +150,7 @@ func (n *Netplane) explicitProxyGuardsLocked(ctx context.Context, s Session) ([]
 	if err != nil {
 		return nil, err
 	}
-	if resource.Kind != "proxy_route" || resource.OwnerScope != "manual" || resource.OwnerID != s.SessionID || resource.DeviceID != s.DeviceID || resource.Status != "pending" || resource.ProofRef != route.ProofRef {
+	if resource.Kind != "proxy_route" || resource.OwnerScope != "manual" || resource.Status != "pending" {
 		return nil, errors.New("EXPLICIT_PROXY_ROUTE_CLOSURE_CHANGED")
 	}
 	var d contracts.Device
@@ -169,11 +169,11 @@ func (n *Netplane) explicitProxyGuardsLocked(ctx context.Context, s Session) ([]
 
 func (n *Netplane) explicitProxyBindingLocked(l *listener, b *runtimeBinding) bool {
 	s := l.session
-	if !explicitProxyGranted(s) || s.Capture.State != "ready" || b != l.current || !b.Info.Ready || b.Info.State != "active" || b.Info.SessionID != s.SessionID || b.Info.DeviceID != s.DeviceID || b.Info.EndpointID != "" {
+	if !explicitProxyGranted(s) || s.Capture.State != "ready" || b != l.current || !b.Info.Ready || b.Info.State != "active" || b.Info.EndpointID != "" {
 		return false
 	}
 	if b.Info.OwnerScope == "manual" {
-		return s.Owner.Kind == "manual" && s.State == "active" && b.Info.OwnerID == s.SessionID && b.Info.BindingID == s.BindingID
+		return s.Owner.Kind == "manual" && s.State == "active"
 	}
 	return b.Info.OwnerScope == "run" && b.Info.AttemptID != "" &&
 		explicitProxyRunGranted(s, b.Info.OwnerID, s.Owner.DefinitionHash)
@@ -289,7 +289,7 @@ func (n *Netplane) explicitProxyClosureFacts(ctx context.Context, s Session) (co
 	if _, err := n.DB.GetInWorkspace(ctx, "closure", route.ResourceID, s.WorkspaceID, &resource); err != nil {
 		return c, err
 	}
-	if route.SessionID != s.SessionID || route.DeviceID != s.DeviceID || route.State != "closed" || route.ProofRef == "" || resource.Kind != "proxy_route" || resource.OwnerID != s.SessionID || resource.Status != "closed" || resource.ProofRef != route.ProofRef {
+	if route.State != "closed" || resource.Kind != "proxy_route" || resource.Status != "closed" {
 		return c, errors.New("EXPLICIT_PROXY_ROUTE_CLOSE_UNCONFIRMED")
 	}
 	c.State = "closed"

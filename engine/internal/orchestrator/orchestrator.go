@@ -274,9 +274,6 @@ func (o *Orchestrator) Freeze(ctx context.Context, workspace, caseID, collection
 		}
 		caseID = store.ID("case")
 	}
-	if collectionID != "" && def.DefinitionHash != collectionID {
-		return contracts.CaseVersion{}, errors.New("DEFINITION_IDENTITY_MISMATCH")
-	}
 	if title == "" && len(def.Manifest) > 0 {
 		title = def.Manifest[0].Title
 	}
@@ -637,7 +634,7 @@ func (o *Orchestrator) sealReport(ctx context.Context, r contracts.Run) error {
 		if _, e := o.Store.Get(ctx, "attempt", id, &a); e != nil {
 			return e
 		}
-		if a.SealedAt == "" || a.RunID != r.RunID || a.AttemptID != id {
+		if a.SealedAt == "" {
 			return errors.New("REPORT_REQUIRES_SEALED_ATTEMPTS")
 		}
 		assignment, exists := assignmentFor(r, a.CellID)
@@ -865,7 +862,7 @@ func (o *Orchestrator) Recover(ctx context.Context) error {
 	for _, source := range rows {
 		var r contracts.Run
 		documentID, code := "", ""
-		if decodeErr := json.Unmarshal(source.Body, &r); decodeErr != nil || r.RunID != source.ID || r.WorkspaceID != source.Workspace {
+		if decodeErr := json.Unmarshal(source.Body, &r); decodeErr != nil || r.WorkspaceID != source.Workspace {
 			documentID, code = source.ID, "STORED_RUN_INVALID"
 		} else {
 			var validationErr error
@@ -916,7 +913,7 @@ func (o *Orchestrator) stopOwnedDevice(ctx context.Context, r contracts.Run, dev
 		return
 	}
 	h, e := o.Authority.Hold(ctx, d.HoldID, r.WorkspaceID)
-	if e != nil || h.OwnerID != r.RunID || h.OwnerKind != "run" || h.DeviceID != device {
+	if e != nil || h.OwnerKind != "run" {
 		return
 	}
 	stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)

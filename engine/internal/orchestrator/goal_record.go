@@ -35,7 +35,7 @@ func (o *Orchestrator) beginGoal(ctx context.Context, workspace string, a contra
 	if err == nil {
 		left, _ := json.Marshal(artifact.Request)
 		right, _ := json.Marshal(request)
-		if artifact.OwnerID != a.RunID || artifact.AttemptID != a.AttemptID || artifact.HoldID != a.HoldID || !bytes.Equal(left, right) {
+		if !bytes.Equal(left, right) {
 			return "", 0, nil, errors.New("GOAL_ID_CONFLICT")
 		}
 		if artifact.Result == nil {

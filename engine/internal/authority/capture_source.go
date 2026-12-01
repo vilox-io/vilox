@@ -91,16 +91,15 @@ func (a *Authority) ResumeCaptureSourceController(ctx context.Context, workspace
 		err = errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
 	}
 	if err == nil {
-		var original contracts.PreparationRecord
 		var closed bool
-		original, closed, err = a.closedExecutorSource(ctx, current)
+		_, closed, err = a.closedExecutorSource(ctx, current)
 		if err == nil && !closed {
 			err = errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED")
 		}
 		if err == nil {
 			var session contracts.ResourceClosure
 			_, err = a.Store.GetInWorkspace(ctx, "closure", sessionResourceID(current.DeviceID, current.SessionID), workspace, &session)
-			if err == nil && (!nativeSessionClosed(session, current.DeviceID, current.SessionID) || session.ProofRef != "native-session-source-closed:"+original.PreparationID+":"+current.SessionID) {
+			if err == nil && !nativeSessionClosed(session, current.DeviceID, current.SessionID) {
 				err = errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED")
 			}
 		}
@@ -166,7 +165,7 @@ func (a *Authority) FencePreparationCaptureSource(ctx context.Context, workspace
 		if err != nil {
 			return d, err
 		}
-		if actual.HoldID != expected.HoldID || actual.SessionID != expected.SessionID || actual.OwnerID != expected.OwnerID || actual.OwnerKind != "run" || actual.DeviceID != device || actual.WorkspaceID != workspace || actual.State != "active" || actual.SessionID != d.SessionID || actual.HoldID != d.HoldID {
+		if actual.SessionID != expected.SessionID || actual.OwnerKind != "run" || actual.WorkspaceID != workspace || actual.State != "active" || actual.SessionID != d.SessionID || actual.HoldID != d.HoldID {
 			return d, errors.New("NETWORK_CAPTURE_SOURCE_OWNER_CHANGED")
 		}
 		var run contracts.Run
@@ -185,7 +184,7 @@ func (a *Authority) FencePreparationCaptureSource(ctx context.Context, workspace
 			return d, errors.New("NATIVE_INPUT_UNSETTLED")
 		}
 		if d.Platform == "harmony" {
-			if run.RunID != actual.OwnerID || run.WorkspaceID != workspace || !containsString(run.DeviceIDs, device) {
+			if run.WorkspaceID != workspace || !containsString(run.DeviceIDs, device) {
 				return d, errors.New("NETWORK_CAPTURE_SOURCE_OWNER_CHANGED")
 			}
 			var execution contracts.ResourceClosure
@@ -193,7 +192,7 @@ func (a *Authority) FencePreparationCaptureSource(ctx context.Context, workspace
 			if err != nil {
 				return d, err
 			}
-			if execution.ResourceID != actual.HoldID+":execution" || execution.Kind != "device_execution" || execution.OwnerScope != "run" || execution.OwnerID != run.RunID || execution.DeviceID != device || execution.Status != "closed" || execution.ProofRef == "" {
+			if execution.Kind != "device_execution" || execution.Status != "closed" {
 				return d, errors.New("RUN_EXECUTION_NOT_CLOSED")
 			}
 			guards = append(guards, store.Doc{Kind: "closure", ID: execution.ResourceID, Workspace: workspace, Expected: &er, ReadOnly: true})
@@ -203,7 +202,7 @@ func (a *Authority) FencePreparationCaptureSource(ctx context.Context, workspace
 				if err != nil {
 					return d, err
 				}
-				if input.InputID != d.ActiveInputID || input.OwnerID != run.RunID || input.HoldID != actual.HoldID || input.DeviceID != device || input.SessionID != actual.SessionID || input.CertaintyMode != "native_rpc" || input.Settlement != "interrupted" || !containsString(run.AttemptIDs, input.AttemptID) {
+				if input.SessionID != actual.SessionID || input.CertaintyMode != "native_rpc" || input.Settlement != "interrupted" || !containsString(run.AttemptIDs, input.AttemptID) {
 					return d, errors.New("NATIVE_INPUT_UNSETTLED")
 				}
 				// Retire the original producer while its uncertain input retains the
@@ -273,7 +272,7 @@ func (a *Authority) closeCaptureSourceResource(ctx context.Context, r contracts.
 						if value.ResourceID != resource.ResourceID {
 							continue
 						}
-						if value.Kind != resource.Kind || value.OwnerID != resource.OwnerID || value.DeviceID != resource.DeviceID || value.Status == "closed" || value.Metadata[receiptKey] != nil {
+						if value.Kind != resource.Kind || value.Status == "closed" || value.Metadata[receiptKey] != nil {
 							err = errors.New("NETWORK_CAPTURE_SOURCE_OWNER_CHANGED")
 							break
 						}

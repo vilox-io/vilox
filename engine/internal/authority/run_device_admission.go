@@ -56,7 +56,7 @@ func (a *Authority) ValidateRunDevice(ctx context.Context, workspace, deviceID, 
 		if _, err = a.Store.Get(ctx, "hold", device.HoldID, &own); err != nil {
 			return device, err
 		}
-		if runID == "" || own.WorkspaceID != workspace || own.HoldID != device.HoldID || own.DeviceID != deviceID || own.OwnerKind != "run" || own.OwnerID != runID ||
+		if runID == "" || own.WorkspaceID != workspace || own.OwnerKind != "run" ||
 			own.State != "active" || own.SessionID != device.SessionID {
 			return device, errors.New("DEVICE_BUSY")
 		}

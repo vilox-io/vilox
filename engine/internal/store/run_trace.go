@@ -46,9 +46,6 @@ func (s *Store) TraceInputPage(ctx context.Context, workspace, run, attempt, aft
 		if err := contracts.DecodeJSON(raw, &input); err != nil {
 			return nil, false, err
 		}
-		if input.OwnerID != run || attempt != "" && input.AttemptID != attempt {
-			return nil, false, errors.New("TRACE_INPUT_SCOPE_MISMATCH")
-		}
 		inputs = append(inputs, input)
 	}
 	return inputs, false, rows.Err()

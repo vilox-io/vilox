@@ -30,11 +30,6 @@ func (r hostCaptureReadOwner) cursorID() string {
 }
 
 func hostCaptureReadStatusOwner(r hostCaptureReadOwner, status iossimcapture.Status) error {
-	if status.Registry.RegistryID != r.Registry.RegistryID || status.Registry.RegistryEpoch != r.Registry.RegistryEpoch ||
-		r.Registry.ProviderEpoch != "" && status.Registry.ProviderEpoch != r.Registry.ProviderEpoch ||
-		status.ConfigurationHash != r.ConfigurationHash || !sameHostCapturePublicConfiguration(status.Configuration, r.Configuration) {
-		return errors.New("HOST_CAPTURE_SOURCE_READBACK_CHANGED")
-	}
 	if !status.EntryPresent && !status.Removed {
 		return errors.New("HOST_CAPTURE_ENTRY_MISSING")
 	}

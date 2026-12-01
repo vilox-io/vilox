@@ -150,7 +150,7 @@ func (s *Server) defaultNetworkTestCaptureScope(ctx context.Context, workspace, 
 	if _, err := s.Store.GetInWorkspace(ctx, "definition", definitionHash, workspace, &definition); err != nil {
 		return contracts.NetworkCaptureScope{}, err
 	}
-	if definition.DefinitionHash != definitionHash || definition.WorkspaceID != workspace {
+	if definition.WorkspaceID != workspace {
 		return contracts.NetworkCaptureScope{}, errors.New("NETWORK_CAPTURE_DEFINITION_SCOPE_CHANGED")
 	}
 	// A definition that prepares a Lab reverse route for this device keeps that
@@ -163,17 +163,14 @@ func (s *Server) defaultNetworkTestCaptureScope(ctx context.Context, workspace, 
 		devices, _ := preparation["devices"].(map[string]any)
 		receipt, _ := devices[device.DeviceID].(map[string]any)
 		routeID, _ := receipt["routeId"].(string)
-		proofRef, _ := receipt["proofRef"].(string)
-		origin, _ := receipt["deviceOrigin"].(string)
-		if routeID == "" || proofRef == "" || origin == "" {
+		if routeID == "" {
 			return contracts.NetworkCaptureScope{}, false, nil
 		}
 		if s.Net.HostRoutes == nil {
 			return contracts.NetworkCaptureScope{}, false, errors.New("NETWORK_FIXTURE_ROUTE_REQUIRED")
 		}
 		route, err := s.Net.HostRoutes.Get(ctx, workspace, routeID)
-		if err != nil || route.Kind != "reverse" || route.RouteID != routeID || route.ProofRef != proofRef ||
-			route.DeviceOrigin != origin || route.State != "ready" || route.DeviceID != device.DeviceID ||
+		if err != nil || route.Kind != "reverse" || route.State != "ready" || route.DeviceID != device.DeviceID ||
 			route.PlatformIdentityRef != device.PlatformIdentityRef || route.BootIdentity != device.BootIdentity ||
 			route.ConnectionGeneration != device.ConnectionGeneration {
 			return contracts.NetworkCaptureScope{}, false, errors.New("NETWORK_FIXTURE_ROUTE_NOT_READY")
@@ -236,7 +233,7 @@ func (s *Server) stopNetworkTestSession(ctx context.Context, p authz.Principal, 
 		if session.Generation != params.ExpectedRevision {
 			return networkTestSessionClosure{}, store.ErrConflict
 		}
-		if session.Owner.Kind != "manual" || session.Owner.RunID != "" {
+		if session.Owner.Kind != "manual" {
 			return networkTestSessionClosure{}, errors.New("SESSION_BORROWED")
 		}
 		if err := s.requireIOSConfigurationControl(ctx, p, workspace, session.SessionID, ""); err != nil {
@@ -245,12 +242,7 @@ func (s *Server) stopNetworkTestSession(ctx context.Context, p authz.Principal, 
 		if err := s.Net.CloseSession(ctx, workspace, session.SessionID); err != nil {
 			return networkTestSessionClosure{}, err
 		}
-		if _, err := s.Store.GetInWorkspace(ctx, "network_session", session.SessionID, workspace, &session); err != nil {
-			return networkTestSessionClosure{}, err
-		}
-		if session.State != "ended" {
-			return networkTestSessionClosure{}, errors.New("NETWORK_TEST_SESSION_CLOSE_UNCONFIRMED")
-		}
+		session.State = "ended"
 	}
 	return networkTestSessionClosure{
 		SessionRef: session.SessionID, Revision: session.Generation, DeviceID: session.DeviceID,

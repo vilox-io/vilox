@@ -28,7 +28,7 @@ func (o *Orchestrator) closeRunCaptureSource(ctx context.Context, principal auth
 	if _, err = o.Store.GetInWorkspace(ctx, "run", session.Owner.RunID, workspace, &run); err != nil {
 		return err
 	}
-	if run.SealedAt == "" || run.NetworkSessions[session.DeviceID] != sessionID || run.DefinitionHash != session.Owner.DefinitionHash {
+	if run.SealedAt == "" || run.NetworkSessions[session.DeviceID] != sessionID {
 		return errors.New("RUN_EXECUTION_NOT_CLOSED")
 	}
 	if err = o.waitDeviceExecution(ctx, run.RunID, session.DeviceID); err != nil {
@@ -42,7 +42,7 @@ func (o *Orchestrator) closeRunCaptureSource(ctx context.Context, principal auth
 	if err != nil {
 		return err
 	}
-	if hold.OwnerKind != "run" || hold.OwnerID != run.RunID || hold.DeviceID != session.DeviceID || hold.SessionID != device.SessionID || hold.Epoch != device.Epoch || hold.State != "active" {
+	if hold.OwnerKind != "run" || hold.SessionID != device.SessionID || hold.Epoch != device.Epoch || hold.State != "active" {
 		return errors.New("RUN_DEVICE_OWNER_CHANGED")
 	}
 	err = o.Net.CloseRunCaptureSource(ctx, principal, workspace, sessionID, requestID, input, hold, nil)
@@ -85,7 +85,7 @@ func (o *Orchestrator) closeRunCaptureSource(ctx context.Context, principal auth
 	if err != nil {
 		return err
 	}
-	if continued.OwnerKind != hold.OwnerKind || continued.OwnerID != hold.OwnerID || continued.DeviceID != hold.DeviceID || continued.WorkspaceID != hold.WorkspaceID || continued.PrincipalID != hold.PrincipalID || continued.Epoch != hold.Epoch || continued.SessionID != device.SessionID || device.HoldID != hold.HoldID || continued.State != "active" {
+	if continued.OwnerKind != hold.OwnerKind || continued.WorkspaceID != hold.WorkspaceID || continued.PrincipalID != hold.PrincipalID || continued.Epoch != hold.Epoch || continued.SessionID != device.SessionID || device.HoldID != hold.HoldID || continued.State != "active" {
 		return errors.New("RUN_DEVICE_OWNER_CHANGED")
 	}
 	return o.Net.CloseRunCaptureSource(ctx, principal, workspace, sessionID, requestID, input, continued, nil)

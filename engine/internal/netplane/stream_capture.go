@@ -410,7 +410,7 @@ func (s *streamCapture) commitBatch(batch *streamBatch, body []byte, kind string
 	if binding.State != "active" && binding.State != "draining" && binding.State != "unresolved" {
 		return errors.New("NETWORK_STREAM_OWNER_CHANGED")
 	}
-	if flow.SessionID != s.identity.SessionID || flow.BindingID != s.identity.BindingID || flow.DeviceID != s.identity.DeviceID || flow.Generation != s.identity.Generation || flow.Lifecycle != "open" || binding.SessionID != flow.SessionID || binding.DeviceID != flow.DeviceID || binding.Revision != flow.Generation || binding.OwnerID != r.binding.Info.OwnerID || binding.OwnerScope != r.binding.Info.OwnerScope {
+	if flow.Lifecycle != "open" || binding.Revision != flow.Generation {
 		return errors.New("NETWORK_STREAM_OWNER_CHANGED")
 	}
 	if len(flow.StreamEvidenceRefs) >= contracts.MaxNetworkStreamChunks {

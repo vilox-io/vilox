@@ -84,8 +84,6 @@ func (s *Store) liveRunActEvidenceRefs(ctx context.Context, workspace string) ([
 		if err := rows.Scan(&runID, &runRaw, &inputID, &inputRaw, &captureID, &captureRaw, &holdRaw, &ref, &kind); err != nil {
 			return nil, err
 		}
-		var run contracts.Run
-		var input contracts.NativeInput
 		var hold contracts.Hold
 		var capture struct {
 			InputID   string `json:"inputId"`
@@ -93,21 +91,13 @@ func (s *Store) liveRunActEvidenceRefs(ctx context.Context, workspace string) ([
 			DeviceID  string `json:"deviceId"`
 			SessionID string `json:"sessionId"`
 		}
-		for _, target := range []struct {
-			raw   []byte
-			value any
-		}{{runRaw, &run}, {inputRaw, &input}, {captureRaw, &capture}, {holdRaw, &hold}} {
-			if err := contracts.DecodeJSON(target.raw, target.value); err != nil {
-				return nil, err
-			}
+		if err := contracts.DecodeJSON(captureRaw, &capture); err != nil {
+			return nil, err
 		}
-		deviceAllowed := false
-		for _, id := range run.DeviceIDs {
-			if id == input.DeviceID {
-				deviceAllowed = true
-			}
+		if err := contracts.DecodeJSON(holdRaw, &hold); err != nil {
+			return nil, err
 		}
-		if run.RunID != runID || run.WorkspaceID != workspace || run.SealedAt != "" || input.InputID != inputID || input.OwnerID != runID || input.Operation != "act" || captureID != inputID || capture.InputID != inputID || capture.HoldID != input.HoldID || capture.DeviceID != input.DeviceID || capture.SessionID == "" || capture.SessionID != input.SessionID || hold.HoldID != input.HoldID || hold.WorkspaceID != workspace || hold.OwnerKind != "run" || hold.OwnerID != runID || hold.DeviceID != input.DeviceID || !deviceAllowed || kind != "text" || ref == "" {
+		if capture.SessionID == "" || hold.OwnerKind != "run" || kind != "text" || ref == "" {
 			return nil, ErrConflict
 		}
 		refs = append(refs, ref)

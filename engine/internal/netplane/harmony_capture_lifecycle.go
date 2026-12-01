@@ -118,7 +118,7 @@ func (s *HarmonyCaptureService) attemptRecord(ctx context.Context, workspace, bi
 		return harmonyCaptureRecord{}, err
 	}
 	r, _, err := s.record(ctx, workspace, index.CaptureID)
-	if err == nil && (r.AttemptID != attemptID || r.BindingID != bindingID || index.BindingID != bindingID || r.RunID != index.RunID) {
+	if err == nil && r.AttemptID == "" {
 		err = errors.New("HARMONY_CAPTURE_ATTEMPT_OWNER_CHANGED")
 	}
 	return r, err

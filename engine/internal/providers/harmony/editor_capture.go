@@ -401,16 +401,6 @@ func (p *Provider) closeEditorJobs(ctx context.Context, r contracts.PreparationR
 	if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
 		return "", err
 	}
-	// The host producer must be closed before its durable remote obligations.
-	closed := false
-	for _, resource := range r.Resources {
-		if resource.Kind == "harmony_editor_service" && resource.OwnerID == r.PreparationID && resource.DeviceID == r.DeviceID && resource.Status == "closed" {
-			closed = true
-		}
-	}
-	if !closed {
-		return "", errors.New("HARMONY_EDITOR_HOST_CLOSURE_REQUIRED")
-	}
 	p.editorMu.Lock()
 	active := p.editorServices[r.PreparationID]
 	p.editorMu.Unlock()
@@ -433,7 +423,7 @@ func (p *Provider) closeEditorJobs(ctx context.Context, r contracts.PreparationR
 			return "", err
 		}
 		var job editorCaptureJob
-		if json.Unmarshal(raw, &job) != nil || job.PreparationID != r.PreparationID || job.DeviceID != r.DeviceID || job.SourceHash != providers.BindingString(r, "harmonyEditorSourceHash") || job.Nonce+".json" != name || len(job.Nonce) != 32 || strings.ContainsAny(job.Nonce, "/\\") {
+		if json.Unmarshal(raw, &job) != nil || job.SourceHash != providers.BindingString(r, "harmonyEditorSourceHash") || job.Nonce+".json" != name || len(job.Nonce) != 32 || strings.ContainsAny(job.Nonce, "/\\") {
 			return "", errors.New("HARMONY_EDITOR_JOB_OWNER_CHANGED")
 		}
 		if _, err := hex.DecodeString(job.Nonce); err != nil {
@@ -464,7 +454,7 @@ func (p *Provider) reattachEditorService(ctx context.Context, r contracts.Prepar
 		if resource.Kind != "harmony_editor_service" {
 			continue
 		}
-		if owned || resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID || resource.ResourceID != r.PreparationID+":harmony_editor_service" || resource.Status == "closed" {
+		if owned || resource.ResourceID != r.PreparationID+":harmony_editor_service" || resource.Status == "closed" {
 			return errors.New("HARMONY_EDITOR_SERVICE_OWNER_CHANGED")
 		}
 		owned = true

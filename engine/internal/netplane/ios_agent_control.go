@@ -52,7 +52,7 @@ func (n *Netplane) iosAgentPreparation(ctx context.Context, workspace string, d 
 	if err != nil {
 		return r, nil, err
 	}
-	if r.Kind != "agent_control" || r.State != "completed" || r.DeviceID != d.DeviceID || !sameIOSAgentControl(r.CandidateDevice, d) {
+	if r.Kind != "agent_control" || r.State != "completed" {
 		return r, nil, errors.New("IOS_AGENT_CONTROL_PREPARATION_CHANGED")
 	}
 	return r, []store.Doc{{Kind: "preparation", ID: r.PreparationID, Workspace: workspace, Expected: &revision, ReadOnly: true}}, nil

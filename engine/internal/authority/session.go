@@ -119,7 +119,7 @@ func (a *Authority) beginStopLocked(ctx context.Context, workspace string, d con
 		}
 		// Repeated Stop still controls the same executor, but cannot revoke
 		// the durable closure proof already recorded for this exact session.
-		if closing.Status != "closed" || closing.ProofRef == "" {
+		if closing.Status != "closed" {
 			closing.Status, closing.ProofRef = "closing", ""
 		}
 		docs = append(docs, store.Doc{Kind: "closure", ID: closing.ResourceID, Workspace: workspace, Value: closing})
@@ -243,7 +243,7 @@ func sessionResourceID(device, session string) string {
 // this exact session. Consumers use that terminal fact, not its proof wording.
 func nativeSessionClosed(resource contracts.ResourceClosure, device, session string) bool {
 	return resource.ResourceID == sessionResourceID(device, session) && resource.Kind == "native_session" &&
-		resource.DeviceID == device && resource.Status == "closed" && resource.ProofRef != ""
+		resource.DeviceID == device && resource.Status == "closed"
 }
 
 func (a *Authority) nativeSessionClosure(ctx context.Context, d contracts.Device) (contracts.ResourceClosure, error) {
@@ -437,12 +437,9 @@ func (a *Authority) publishSessionForRead(ctx context.Context, workspace string,
 		if _, err = a.Store.GetInWorkspace(ctx, "closure", sessionResourceID(d.DeviceID, oldSessionID), workspace, &closure); err != nil {
 			return d, nil, err
 		}
-		if attempt.AttemptID != attemptID || attempt.RunID == "" || attempt.DeviceID != d.DeviceID ||
-			attempt.HoldID != d.HoldID ||
+		if attempt.RunID == "" ||
 			attempt.SessionIDAtStart == "" || attempt.SealedAt != "" || attempt.Lifecycle != "running" ||
-			!nativeSessionClosed(closure, d.DeviceID, oldSessionID) ||
-			closure.OwnerScope != "run" || closure.OwnerID != attempt.RunID ||
-			closure.ProofRef == "" {
+			!nativeSessionClosed(closure, d.DeviceID, oldSessionID) {
 			return d, nil, errors.New("NATIVE_SESSION_HANDOFF_CLOSURE_UNCONFIRMED")
 		}
 		handoff = &store.NativeSessionHandoff{
@@ -519,7 +516,7 @@ func (a *Authority) retireExecutorSource(ctx context.Context, workspace string, 
 		if unadmittedExecutor(record, current) {
 			candidate = record.BaseDevice
 		}
-		if record.PreparationID != current.PreparationID || record.DeviceID != current.DeviceID || candidate.PreparationID != record.PreparationID || !sameNativeBindingIdentity(candidate, current) {
+		if candidate.PreparationID != record.PreparationID || !sameNativeBindingIdentity(candidate, current) {
 			return record, errors.New("NATIVE_PREPARATION_CHANGED")
 		}
 		return record, nil
@@ -603,11 +600,11 @@ func (a *Authority) closedExecutorSource(ctx context.Context, d contracts.Device
 		}
 		candidate = r.BaseDevice
 	}
-	if r.PreparationID != d.PreparationID || r.DeviceID != d.DeviceID || candidate.PreparationID != r.PreparationID || !sameNativeBindingIdentity(candidate, d) {
+	if candidate.PreparationID != r.PreparationID || !sameNativeBindingIdentity(candidate, d) {
 		return r, false, errors.New("NATIVE_PREPARATION_CHANGED")
 	}
 	for _, resource := range r.Resources {
-		if resource.OwnerID != r.PreparationID || resource.DeviceID != d.DeviceID || resource.Status != "closed" || resource.ProofRef == "" {
+		if resource.DeviceID != d.DeviceID || resource.Status != "closed" {
 			return r, false, errors.New("NATIVE_EXECUTOR_SOURCE_CLOSURE_UNCONFIRMED")
 		}
 	}

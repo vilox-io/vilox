@@ -27,7 +27,7 @@ func (o *Orchestrator) prepareAttemptSourceClient(ctx context.Context, run contr
 	if !required {
 		return nil
 	}
-	if source.SourceID == "" || source.WorkspaceID != run.WorkspaceID || source.RunID != run.RunID || source.AttemptID != attempt.AttemptID || source.DeviceID != attempt.DeviceID || source.SessionID != session || source.ClientGeneration != hold.HoldID || source.DefinitionHash != client.DefinitionHash || source.AppID != client.AppID {
+	if source.SourceID == "" || source.WorkspaceID != run.WorkspaceID || source.SessionID != session || source.AppID != client.AppID {
 		return errors.New("SOURCE_CLIENT_OWNER_UNCONFIRMED")
 	}
 	input, err := o.Authority.Input(ctx, run.WorkspaceID, hold.HoldID, attempt.AttemptID, store.ID("app_source_terminate"), "terminate", map[string]any{"app": client.AppID}, "")

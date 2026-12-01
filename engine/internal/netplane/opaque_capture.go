@@ -246,7 +246,7 @@ func (n *Netplane) TransportEvidenceRefs(ctx context.Context, workspace, binding
 		if _, err := n.DB.GetInWorkspace(read, "binding", bindingID, workspace, &binding); err != nil {
 			return nil, err
 		}
-		if binding.BindingID != bindingID || binding.SessionID != sessionID || binding.DeviceID != device || binding.OwnerScope != "run" || binding.OwnerID != run || binding.AttemptID != attempt {
+		if binding.OwnerScope != "run" {
 			return nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: opaque_capture.TransportEvidenceRefs.1")
 		}
 		seen := map[string]bool{}

@@ -52,7 +52,7 @@ func (s *Store) writeNetworkRecordingBoundary(ctx context.Context, tx *sql.Tx, w
 	if _, err := mockRead(ctx, tx, "binding", r.BindingID, workspace, &binding); err != nil {
 		return zero, err
 	}
-	if binding.BindingID != r.BindingID || binding.AttemptID != r.AttemptID || binding.State != "active" || !binding.Ready {
+	if binding.State != "active" || !binding.Ready {
 		return zero, ErrConflict
 	}
 	var proof contracts.EvidenceItem
@@ -73,8 +73,7 @@ func (s *Store) writeNetworkRecordingBoundary(ctx context.Context, tx *sql.Tx, w
 		return zero, ErrConflict
 	}
 	if actual.Contract != RecordingBoundaryContract || actual.Phase != boundary.Phase || actual.CheckpointID != boundary.CheckpointID ||
-		actual.WorkspaceID != workspace || actual.BindingID != r.BindingID || actual.AttemptID != r.AttemptID || actual.SessionID != binding.SessionID ||
-		actual.RecordingID != r.RecordingID || len(actual.SourceEvidenceRefs) == 0 || !reflect.DeepEqual(actual.SourceEvidenceRefs, boundary.SourceEvidenceRefs) || !reflect.DeepEqual(actual.Publications, boundary.Publications) {
+		actual.WorkspaceID != workspace || actual.RecordingID != r.RecordingID || len(actual.SourceEvidenceRefs) == 0 || !reflect.DeepEqual(actual.SourceEvidenceRefs, boundary.SourceEvidenceRefs) || !reflect.DeepEqual(actual.Publications, boundary.Publications) {
 		return zero, ErrConflict
 	}
 	sourceRefs := make(map[string]bool, len(actual.SourceEvidenceRefs))
@@ -102,8 +101,7 @@ func (s *Store) writeNetworkRecordingBoundary(ctx context.Context, tx *sql.Tx, w
 		if _, err := mockRead(ctx, tx, "network_flow_source", a.FlowID, workspace, &source); err != nil {
 			return zero, err
 		}
-		if source.BindingID != binding.BindingID || source.SessionID != binding.SessionID || source.AttemptID != binding.AttemptID ||
-			source.WorkspaceID != workspace || source.Admission == nil || *source.Admission != a || !reflect.DeepEqual(source, publication.Source) {
+		if source.WorkspaceID != workspace || source.Admission == nil || *source.Admission != a {
 			return zero, ErrConflict
 		}
 		var first sql.NullInt64

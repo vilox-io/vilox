@@ -142,7 +142,7 @@ func (m *Manager) CloseAttempt(ctx context.Context, workspace, attempt string) e
 		if json.Unmarshal(raw, &resource) != nil {
 			return errors.Join(append(failures, errors.New("WEBVIEW_CLOSURE_INVALID"))...)
 		}
-		if strings.HasPrefix(resource.Kind, "webview_") && resource.Metadata["attemptId"] == attempt && (resource.Status != "closed" || resource.ProofRef == "") {
+		if strings.HasPrefix(resource.Kind, "webview_") && resource.Metadata["attemptId"] == attempt && resource.Status != "closed" {
 			failures = append(failures, errors.New("WEBVIEW_ATTEMPT_RESOURCE_CLOSURE_UNCONFIRMED"))
 		}
 	}

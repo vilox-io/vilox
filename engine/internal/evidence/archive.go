@@ -289,7 +289,7 @@ func (s *Store) removeArchiveLocked(ctx context.Context, record archiveRecord, r
 	if err != nil {
 		return err
 	}
-	if current.Workspace != record.Workspace || current.Principal != record.Principal || current.Archive.ArchiveID != id || current.Archive.RunID != record.Archive.RunID {
+	if current.Workspace != record.Workspace || current.Principal != record.Principal {
 		return errors.New("FORBIDDEN")
 	}
 	if removeFile {

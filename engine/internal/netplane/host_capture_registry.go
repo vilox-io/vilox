@@ -52,10 +52,6 @@ func newHostCaptureLease(r hostCaptureRecord) hostCaptureLease {
 func (n *Netplane) hostCaptureLease(ctx context.Context, r hostCaptureRecord) (hostCaptureLease, int64, error) {
 	var lease hostCaptureLease
 	revision, err := n.DB.GetInWorkspace(ctx, "host_capture_lease", r.ID, r.WorkspaceID, &lease)
-	want := newHostCaptureLease(r)
-	if err == nil && (lease.RegistryID != want.RegistryID || lease.RegistryEpoch != want.RegistryEpoch || lease.ProviderEpoch != want.ProviderEpoch || lease.CaptureID != want.CaptureID || lease.WorkspaceID != want.WorkspaceID || lease.SessionID != want.SessionID || lease.DeviceID != want.DeviceID || lease.Generation != want.Generation || lease.ConfigurationHash != want.ConfigurationHash) {
-		err = errors.New("HOST_CAPTURE_LEASE_OWNER_CHANGED")
-	}
 	return lease, revision, err
 }
 
@@ -153,7 +149,7 @@ func (n *Netplane) launchHostCaptureOperation(ctx context.Context, s Session, r 
 			release()
 			return r, err
 		}
-		if current.Pending != "" || current.SessionID != r.SessionID || current.Registry.RegistryID != r.Registry.RegistryID || current.Registry.RegistryEpoch != r.Registry.RegistryEpoch {
+		if current.Pending != "" {
 			n.hostCaptureRegistryMu.Unlock()
 			release()
 			return r, errors.New("HOST_CAPTURE_OPERATION_OWNER_CHANGED")
@@ -171,11 +167,6 @@ func (n *Netplane) launchHostCaptureOperation(ctx context.Context, s Session, r 
 			release()
 			return r, err
 		}
-		if !sameSessionControl(session, s) || session.Capture.Facts.HostCaptureID != r.ID || session.Capture.ScopeHash != r.ScopeHash {
-			n.hostCaptureRegistryMu.Unlock()
-			release()
-			return r, errors.New("HOST_CAPTURE_SESSION_OWNER_CHANGED")
-		}
 		request := n.hostCaptureRequest(r, action)
 		request.OperationID = store.ID("host_capture_" + action)
 		if r.SourceCursor != nil {
@@ -183,8 +174,8 @@ func (n *Netplane) launchHostCaptureOperation(ctx context.Context, s Session, r 
 		}
 		docs := []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: s.WorkspaceID, Expected: &sr, ReadOnly: true}}
 		if membership {
-			member, ok := registry.Entries[r.ID]
-			if !ok || member.WorkspaceID != r.WorkspaceID || member.SessionID != r.SessionID || member.DeviceID != r.DeviceID || registry.Identity.RegistryID != r.Registry.RegistryID || registry.Identity.RegistryEpoch != r.Registry.RegistryEpoch {
+			_, ok := registry.Entries[r.ID]
+			if !ok || registry.Identity.RegistryID != r.Registry.RegistryID || registry.Identity.RegistryEpoch != r.Registry.RegistryEpoch {
 				n.hostCaptureRegistryMu.Unlock()
 				release()
 				return r, errors.New("HOST_CAPTURE_REGISTRY_ENTRY_OWNER_CHANGED")
@@ -195,9 +186,9 @@ func (n *Netplane) launchHostCaptureOperation(ctx context.Context, s Session, r 
 			docs = append(docs, store.Doc{Kind: "host_capture_registry", ID: hostCaptureRegistryID, Value: registry, Expected: &registryRevision})
 		}
 		if action == "add" {
-			birthID, owner := session.BindingID, session.SessionID
+			birthID := session.BindingID
 			if session.Owner.Kind == "run" {
-				birthID, owner = r.Configuration.Generation, session.Owner.RunID
+				birthID = r.Configuration.Generation
 			}
 			var birth contracts.Binding
 			br, readErr := n.DB.GetInWorkspace(ctx, "binding", birthID, r.WorkspaceID, &birth)
@@ -206,7 +197,7 @@ func (n *Netplane) launchHostCaptureOperation(ctx context.Context, s Session, r 
 				release()
 				return r, readErr
 			}
-			if birth.BindingID != birthID || birth.SessionID != r.SessionID || birth.DeviceID != r.DeviceID || birth.OwnerScope != session.Owner.Kind || birth.OwnerID != owner || !birth.Ready || birth.State != "active" {
+			if !birth.Ready || birth.State != "active" {
 				n.hostCaptureRegistryMu.Unlock()
 				release()
 				return r, errors.New("HOST_CAPTURE_SOURCE_BIRTH_BINDING_CHANGED")
@@ -251,7 +242,7 @@ func (n *Netplane) launchHostCaptureOperation(ctx context.Context, s Session, r 
 			if readErr != nil {
 				return readErr
 			}
-			if current.SessionID != r.SessionID || current.DeviceID != r.DeviceID || current.Pending != action || current.ConfigureOperation == nil || current.ConfigureOperation.ID != operation.ID || current.ConfigureOperation.Process != nil || current.OperationRequest == nil || captureHash(*current.OperationRequest) != captureHash(request) || current.SourceOperationID != r.SourceOperationID || current.Configuration.Generation != r.Configuration.Generation || current.Registry != r.Registry || current.LostEvents {
+			if current.Pending != action || current.ConfigureOperation == nil || current.ConfigureOperation.ID != operation.ID || current.ConfigureOperation.Process != nil || current.OperationRequest == nil || current.LostEvents {
 				return errors.New("HOST_CAPTURE_ADMISSION_OWNER_CHANGED")
 			}
 			current.ConfigureOperation = &admitted
@@ -259,9 +250,6 @@ func (n *Netplane) launchHostCaptureOperation(ctx context.Context, s Session, r 
 			sessionRevision, readErr := n.DB.GetInWorkspace(ctx, "network_session", s.SessionID, s.WorkspaceID, &latest)
 			if readErr != nil {
 				return readErr
-			}
-			if !sameSessionControl(latest, s) || latest.Capture.Facts.HostCaptureID != r.ID || latest.Capture.ScopeHash != r.ScopeHash {
-				return errors.New("HOST_CAPTURE_SESSION_OWNER_CHANGED")
 			}
 			r = current
 			admittedDocs := []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: s.WorkspaceID, Expected: &sessionRevision, ReadOnly: true}, {Kind: "host_capture", ID: current.ID, Workspace: current.WorkspaceID, Value: current, Expected: &currentRevision}}
@@ -312,7 +300,7 @@ func (n *Netplane) launchHostCaptureOperation(ctx context.Context, s Session, r 
 
 func (n *Netplane) completeHostCaptureOperation(ctx context.Context, r *hostCaptureRecord, status iossimcapture.Status) error {
 	request := r.OperationRequest
-	if request == nil || r.ConfigureOperation == nil || request.OperationID != r.ConfigureOperation.ID || status.OperationID != request.OperationID || status.OperationAction != request.Action || status.OperationState != "completed" {
+	if request == nil || r.ConfigureOperation == nil || status.OperationState != "completed" {
 		return errors.New("HOST_CAPTURE_OPERATION_RECEIPT_CHANGED")
 	}
 	if err := hostCaptureStatusOwner(*r, status); err != nil {
@@ -373,7 +361,7 @@ func (n *Netplane) commitHostCaptureOperation(ctx context.Context, r *hostCaptur
 	if err != nil {
 		return err
 	}
-	if current.ConfigureOperation == nil || current.ConfigureOperation.ID != request.OperationID || current.Pending != request.Action || current.OperationRequest == nil || captureHash(*current.OperationRequest) != captureHash(*request) {
+	if current.ConfigureOperation == nil || current.ConfigureOperation.ID != request.OperationID || current.Pending != request.Action || current.OperationRequest == nil {
 		return errors.New("HOST_CAPTURE_OPERATION_OWNER_CHANGED")
 	}
 	_, lr, err := n.hostCaptureLease(ctx, current)
@@ -387,7 +375,7 @@ func (n *Netplane) commitHostCaptureOperation(ctx context.Context, r *hostCaptur
 		if err != nil {
 			return err
 		}
-		if registry.MutationID != request.OperationID || registry.MutationCaptureID != r.ID || registry.Identity.RegistryID != status.Registry.RegistryID || registry.Identity.RegistryEpoch != status.Registry.RegistryEpoch || registry.Identity.ProviderEpoch != "" && registry.Identity.ProviderEpoch != status.Registry.ProviderEpoch || status.Registry.ProviderEpoch == "" || status.Registry.RegistryRevision < registry.Identity.RegistryRevision {
+		if registry.MutationID != request.OperationID || registry.MutationCaptureID != r.ID || status.Registry.ProviderEpoch == "" || status.Registry.RegistryRevision < registry.Identity.RegistryRevision {
 			return errors.New("HOST_CAPTURE_REGISTRY_RECEIPT_CHANGED")
 		}
 		registry.Identity = status.Registry
@@ -422,7 +410,7 @@ func (n *Netplane) releaseHostCaptureUnappliedOperation(ctx context.Context, r *
 	if err != nil {
 		return err
 	}
-	if current.ConfigureOperation == nil || r.ConfigureOperation == nil || current.ConfigureOperation.ID != r.ConfigureOperation.ID || current.Pending != r.Pending || hostCaptureMembershipAction(current.Pending) || current.OperationRequest == nil || captureHash(*current.OperationRequest) != captureHash(*r.OperationRequest) {
+	if current.ConfigureOperation == nil || r.ConfigureOperation == nil || current.ConfigureOperation.ID != r.ConfigureOperation.ID || current.Pending != r.Pending || hostCaptureMembershipAction(current.Pending) || current.OperationRequest == nil {
 		return errors.New("HOST_CAPTURE_OPERATION_OWNER_CHANGED")
 	}
 	_, lr, err := n.hostCaptureLease(ctx, current)
@@ -472,11 +460,6 @@ func (n *Netplane) rejectHostCaptureUnstarted(
 		if beforeEffects != nil || admission.Process == nil || current.ConfigureOperation.Process != nil {
 			return errors.New("HOST_CAPTURE_ADMISSION_OWNER_CHANGED")
 		}
-		expected := *current.ConfigureOperation
-		expected.Process = admission.Process
-		if captureHash(expected) != captureHash(*admission) {
-			return errors.New("HOST_CAPTURE_ADMISSION_OWNER_CHANGED")
-		}
 		current.ConfigureOperation = admission
 		previous = current
 		previous.Pending, previous.ConfigureStage = "", ""
@@ -486,14 +469,14 @@ func (n *Netplane) rejectHostCaptureUnstarted(
 			return errors.New("HOST_CAPTURE_LAUNCH_OWNER_CHANGED")
 		}
 	} else {
-		if beforeEffects.BeforeEffectsFailure == nil || beforeEffects.Receipt == nil || !beforeEffects.Exited || beforeEffects.ExitCode == nil || current.ConfigureOperation.Process == nil || captureHash(current.ConfigureOperation) != captureHash(dispatched.ConfigureOperation) {
+		if beforeEffects.BeforeEffectsFailure == nil || beforeEffects.Receipt == nil || !beforeEffects.Exited || beforeEffects.ExitCode == nil || current.ConfigureOperation.Process == nil {
 			return errors.New("HOST_CAPTURE_BEFORE_EFFECT_OWNER_CHANGED")
 		}
 		request := current.OperationRequest
-		if request == nil || captureHash(request) != captureHash(dispatched.OperationRequest) || captureHash(request) != current.ConfigureOperation.ConfigurationHash || request.Action != "add" || request.Registry != current.Registry || request.OperationID != current.ConfigureOperation.ID || current.SourceOperationID != current.ConfigureOperation.ID {
+		if request == nil || request.Action != "add" {
 			return errors.New("HOST_CAPTURE_BEFORE_EFFECT_OWNER_CHANGED")
 		}
-		if current.Pending != "add" || current.State != "prepared" || captureHash(current.Configuration) != captureHash(dispatched.Configuration) || current.After != 0 || len(current.Connections) != 0 || current.LostEvents {
+		if current.Pending != "add" || current.State != "prepared" || current.After != 0 || len(current.Connections) != 0 || current.LostEvents {
 			return errors.New("HOST_CAPTURE_BEFORE_EFFECT_OWNER_CHANGED")
 		}
 		var cursor hostCaptureSourceCursor
@@ -533,9 +516,6 @@ func (n *Netplane) rejectHostCaptureUnstarted(
 		if err != nil {
 			return err
 		}
-		if session.DeviceID != dispatched.DeviceID || session.Capture.Facts.HostCaptureID != dispatched.ID || session.Capture.ScopeHash != dispatched.ScopeHash {
-			return errors.New("HOST_CAPTURE_SOURCE_BIRTH_OWNER_CHANGED")
-		}
 		docs = append(docs, store.Doc{Kind: "network_session", ID: session.SessionID, Workspace: session.WorkspaceID, Expected: &sr, ReadOnly: true})
 	}
 	if hostCaptureMembershipAction(dispatched.Pending) {
@@ -553,8 +533,8 @@ func (n *Netplane) rejectHostCaptureUnstarted(
 			if current.OperationRequest.Bootstrap {
 				registryState = "reserved"
 			}
-			member, ok := registry.Entries[current.ID]
-			if !ok || member.WorkspaceID != current.WorkspaceID || member.SessionID != current.SessionID || member.DeviceID != current.DeviceID || registry.Identity != current.Registry || registry.Identity != current.OperationRequest.Registry || registry.State != registryState {
+			_, ok := registry.Entries[current.ID]
+			if !ok || registry.Identity != current.Registry || registry.Identity != current.OperationRequest.Registry || registry.State != registryState {
 				return errors.New("HOST_CAPTURE_BEFORE_EFFECT_REGISTRY_CHANGED")
 			}
 		}
@@ -586,8 +566,8 @@ func (n *Netplane) finishHostCaptureLease(ctx context.Context, s Session, r host
 		n.hostCaptureRegistryMu.Unlock()
 		return err
 	}
-	member, ok := registry.Entries[r.ID]
-	if !ok || member.WorkspaceID != r.WorkspaceID || member.SessionID != r.SessionID || member.DeviceID != r.DeviceID {
+	_, ok := registry.Entries[r.ID]
+	if !ok {
 		n.hostCaptureRegistryMu.Unlock()
 		return errors.New("HOST_CAPTURE_LEASE_OWNER_CHANGED")
 	}

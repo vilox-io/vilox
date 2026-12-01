@@ -39,9 +39,6 @@ func (o *Orchestrator) Goal(ctx context.Context, workspace, attemptID, operation
 	if _, err := o.Store.GetInWorkspace(ctx, "goal", attemptID+":"+operationID, workspace, &artifact); err != nil {
 		return nil, err
 	}
-	if artifact.AttemptID != attemptID || artifact.OwnerID != attempt.RunID || artifact.Request.OperationID != operationID {
-		return nil, errors.New("GOAL_OWNER_MISMATCH")
-	}
 	view := o.goalView(artifact, attempt)
 	return view, contracts.Validate("GoalView", view)
 }
@@ -62,7 +59,7 @@ func (o *Orchestrator) runGoals(ctx context.Context, workspace string, run contr
 			return nil, err
 		}
 		attempt, exists := index[artifact.AttemptID]
-		if !exists || artifact.OwnerID != run.RunID || artifact.HoldID != attempt.HoldID {
+		if !exists {
 			return nil, errors.New("GOAL_OWNER_MISMATCH")
 		}
 		view := o.goalView(artifact, attempt)

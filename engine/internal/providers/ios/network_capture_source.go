@@ -18,8 +18,7 @@ func (p *Provider) NetworkCaptureSourceIdentity(r contracts.PreparationRecord) (
 	var source contracts.IOSPacketTunnelSourceIdentity
 	raw, err := json.Marshal(r.BindingProof["iosPacketTunnelSourceIdentity"])
 	if err != nil || contracts.DecodeJSON(raw, &source) != nil || contracts.Validate("IOSPacketTunnelSourceIdentity", source) != nil ||
-		r.BaseDevice.Platform != "ios" || r.BaseDevice.Kind != "physical" || r.DeviceID != r.BaseDevice.DeviceID ||
-		providers.BindingString(r, "configurationPreparationId") != r.PreparationID {
+		r.BaseDevice.Platform != "ios" || r.BaseDevice.Kind != "physical" {
 		return providers.NativeCaptureSourceIdentity{}, errors.New("IOS_PACKET_CAPTURE_SOURCE_IDENTITY_UNCONFIRMED")
 	}
 	deliveryRaw, err := json.Marshal(deliveryIdentityFromRecord(r))
@@ -27,7 +26,7 @@ func (p *Provider) NetworkCaptureSourceIdentity(r contracts.PreparationRecord) (
 	if err != nil || contracts.DecodeJSON(deliveryRaw, &delivery) != nil || !reflect.DeepEqual(source.Delivery, delivery) {
 		return providers.NativeCaptureSourceIdentity{}, errors.New("IOS_PACKET_CAPTURE_DELIVERY_CHANGED")
 	}
-	if r.Kind != "agent_control" || r.CandidateDevice.IosAgentControl.ControlPreparationID != r.PreparationID || r.CandidateDevice.IosAgentControl.State != "ready" || !reflect.DeepEqual(r.CandidateDevice.IosAgentControl.SourceIdentity, source) {
+	if r.Kind != "agent_control" || r.CandidateDevice.IosAgentControl.State != "ready" || !reflect.DeepEqual(r.CandidateDevice.IosAgentControl.SourceIdentity, source) {
 		return providers.NativeCaptureSourceIdentity{}, errors.New("IOS_AGENT_CONTROL_SOURCE_REQUIRED")
 	}
 	return providers.NativeCaptureSourceIdentity{

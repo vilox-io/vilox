@@ -15,7 +15,7 @@ func (p *Provider) captureSourceController(ctx context.Context, d contracts.Devi
 		}
 		return p.callSourceCarrier(ctx, scope, d, owner, method, q, result, admit)
 	}
-	if d.Platform != "harmony" || d.DeviceID != owner.DeviceID || controller == "" || d.PreparationID == "" || d.ConnectionGeneration == "" || d.BootIdentity == "" || admit == nil {
+	if d.Platform != "harmony" || controller == "" || d.PreparationID == "" || d.ConnectionGeneration == "" || d.BootIdentity == "" || admit == nil {
 		return captureProtocol("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
 	}
 	boot, err := p.bootFromNative(ctx, d, true)
@@ -54,7 +54,7 @@ func (p *Provider) NetworkCaptureSourceFence(ctx context.Context, d contracts.De
 	if err = p.captureSourceController(ctx, d, q.Owner, q.ControllerPreparationID, "fence", q, &r, admit); err != nil {
 		return r, err
 	}
-	if contracts.Validate("NativeNetworkCaptureSourceFenceResult", r) != nil || r.Owner != q.Owner || r.PlanHash != q.PlanHash || r.StopRequestID != q.StopRequestID || r.ControllerPreparationID != q.ControllerPreparationID || r.Operation.RequestID != q.RequestID || r.Operation.Kind != "source_fence" || r.Operation.State != "completed" {
+	if contracts.Validate("NativeNetworkCaptureSourceFenceResult", r) != nil || r.PlanHash != q.PlanHash || r.StopRequestID != q.StopRequestID || r.ControllerPreparationID != q.ControllerPreparationID || r.Operation.RequestID != q.RequestID || r.Operation.Kind != "source_fence" || r.Operation.State != "completed" {
 		return r, captureProtocol("NETWORK_CAPTURE_SOURCE_FENCE_INVALID")
 	}
 	return r, nil

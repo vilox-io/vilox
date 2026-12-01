@@ -99,7 +99,7 @@ func (o *Orchestrator) ResolveAIAction(ctx context.Context, workspace string, at
 	if err != nil {
 		return contracts.AIActionResolution{}, err
 	}
-	if current.SealedAt != "" || current.RunID != attempt.RunID || current.HoldID != attempt.HoldID || current.DeviceID != attempt.DeviceID {
+	if current.SealedAt != "" {
 		return contracts.AIActionResolution{}, errors.New("AI_LOCK_ATTEMPT_CHANGED")
 	}
 	current.EvidenceRefs = appendUnique(current.EvidenceRefs, refs...)

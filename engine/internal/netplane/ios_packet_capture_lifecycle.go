@@ -146,9 +146,6 @@ func (s *IOSPacketCaptureService) attemptRecord(ctx context.Context, workspace, 
 		return iosPacketCaptureRecord{}, err
 	}
 	r, _, err := s.record(ctx, workspace, window.CaptureID)
-	if err == nil && (r.AttemptID != attemptID || r.BindingID != window.BindingID || r.RunID != window.RunID || r.Plan.Owner.NetworkSessionID != window.SessionID) {
-		err = errors.New("IOS_PACKET_CAPTURE_ATTEMPT_OWNER_CHANGED")
-	}
 	return r, err
 }
 
@@ -232,7 +229,7 @@ func (s *IOSPacketCaptureService) boundSourceController(ctx context.Context, r i
 	if (carrier.State != "completed" && !closingForRestore) || original.DeviceID != current.DeviceID || carrier.DeviceID != current.DeviceID {
 		return current, "", nil, errors.New("IOS_PACKET_SOURCE_CONTROLLER_NOT_READY")
 	}
-	docs := []store.Doc{{Kind: "preparation", ID: original.PreparationID, Workspace: r.WorkspaceID, ReadOnly: true}}
+	var docs []store.Doc
 	if carrier.PreparationID != original.PreparationID {
 		docs = append(docs, store.Doc{Kind: "preparation", ID: carrier.PreparationID, Workspace: r.WorkspaceID, Expected: &cr, ReadOnly: true})
 	}
@@ -256,7 +253,7 @@ func (s *IOSPacketCaptureService) controlSourceClosed(ctx context.Context, r ios
 	docs := []store.Doc{{Kind: "preparation", ID: prep.PreparationID, Workspace: r.WorkspaceID, Expected: &revision, ReadOnly: true}}
 	var proofs []string
 	for _, resource := range prep.Resources {
-		if resource.Status != "closed" || resource.ProofRef == "" {
+		if resource.Status != "closed" {
 			return nil, nil, false, errors.New("IOS_AGENT_CONTROL_SOURCE_UNCONFIRMED")
 		}
 		if resource.Kind != "ios_agent_control" {

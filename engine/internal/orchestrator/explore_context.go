@@ -163,7 +163,7 @@ func (o *Orchestrator) attemptExecutionDefinition(ctx context.Context, workspace
 	if _, err = o.Store.GetInWorkspace(ctx, "definition", hash, workspace, &definition); err != nil {
 		return definition, err
 	}
-	if definition.DefinitionHash != hash || definition.WorkspaceID != workspace {
+	if definition.WorkspaceID != workspace {
 		return definition, errors.New("DEFINITION_ENVELOPE_MISMATCH")
 	}
 	return definition, nil
@@ -183,7 +183,7 @@ func (o *Orchestrator) explorationRecordedGoal(ctx context.Context, workspace st
 		if artifact.AttemptID != a.AttemptID {
 			continue
 		}
-		if result != nil || artifact.OwnerID != a.RunID || artifact.HoldID != a.HoldID || artifact.Result == nil {
+		if result != nil || artifact.Result == nil {
 			return contracts.GoalResult{}, errors.New("EXPLORATION_GOAL_RESULT_INCOMPLETE")
 		}
 		result = artifact.Result

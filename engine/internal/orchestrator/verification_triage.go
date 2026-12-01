@@ -43,7 +43,7 @@ func (o *Orchestrator) TriageFailure(ctx context.Context, workspace, runID, atte
 			break
 		}
 	}
-	if attempt.AttemptID == "" || attempt.RunID != runID || attempt.SealedAt == "" {
+	if attempt.AttemptID == "" || attempt.SealedAt == "" {
 		return contracts.FailureTriage{}, errors.New("TRIAGE_SEALED_ATTEMPT_REQUIRED")
 	}
 	if attempt.Verdict.Headline == "pass" || attempt.Verdict.Headline == "explored" {
@@ -54,7 +54,7 @@ func (o *Orchestrator) TriageFailure(ctx context.Context, workspace, runID, atte
 	if err != nil {
 		return contracts.FailureTriage{}, err
 	}
-	if definition.WorkspaceID != workspace || definition.DefinitionHash != attempt.DefinitionHash {
+	if definition.WorkspaceID != workspace {
 		return contracts.FailureTriage{}, errors.New("DEFINITION_IDENTITY_MISMATCH")
 	}
 	raw, err := os.ReadFile(definition.SnapshotPath)

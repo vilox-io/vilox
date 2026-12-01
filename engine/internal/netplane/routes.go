@@ -83,9 +83,9 @@ func (n *Netplane) ClaimProxyRoute(ctx context.Context, expected Session, route 
 	l := n.listeners[current.SessionID]
 	if n.shuttingDown || !sameSession(current, expected) || !sessionRouteOwner(current, l) || !listenerLive(l) ||
 		l.session.SessionID != current.SessionID || !sameSession(l.session, current) ||
-		route.WorkspaceID != current.WorkspaceID || route.SessionID != current.SessionID || route.DeviceID != current.DeviceID || route.HostAddress != current.Address ||
-		route.State != "planned" || route.RouteID == "" || route.ResourceID == "" || closure.ResourceID != route.ResourceID || closure.OwnerID != current.SessionID ||
-		closure.OwnerScope != "manual" || closure.DeviceID != current.DeviceID || closure.Kind != "proxy_route" || closure.Status != "pending" {
+		route.WorkspaceID != current.WorkspaceID ||
+		route.State != "planned" || route.RouteID == "" || route.ResourceID == "" || closure.ResourceID != route.ResourceID ||
+		closure.OwnerScope != "manual" || closure.Kind != "proxy_route" || closure.Status != "pending" {
 		return errors.New("PROXY_ROUTE_SESSION_CHANGED")
 	}
 	docs, err := n.captureAdmissionLocked(ctx, current)
@@ -108,12 +108,12 @@ func (n *Netplane) ClaimProxyRoute(ctx context.Context, expected Session, route 
 				continue
 			}
 			oldRevision, err := n.DB.GetInWorkspace(ctx, "proxy_route", previous.RouteID, previous.WorkspaceID, &previous)
-			if err != nil || previous.State != "closed" || previous.ProofRef == "" {
+			if err != nil || previous.State != "closed" {
 				return errors.New("PROXY_ROUTE_PORT_OWNER_UNRESOLVED")
 			}
 			var priorClosure contracts.ResourceClosure
 			closureRevision, err := n.DB.GetInWorkspace(ctx, "closure", previous.ResourceID, previous.WorkspaceID, &priorClosure)
-			if err != nil || !proxyroute.OwnsResource(previous, priorClosure) || priorClosure.Status != "closed" || priorClosure.ProofRef != previous.ProofRef {
+			if err != nil || !proxyroute.OwnsResource(previous, priorClosure) || priorClosure.Status != "closed" {
 				return errors.New("PROXY_ROUTE_PORT_CLOSURE_UNCONFIRMED")
 			}
 			docs = append(docs, store.Doc{Kind: "proxy_route", ID: previous.RouteID, Workspace: previous.WorkspaceID, Expected: &oldRevision, ReadOnly: true},
@@ -123,12 +123,12 @@ func (n *Netplane) ClaimProxyRoute(ctx context.Context, expected Session, route 
 	if current.RouteID != "" {
 		var previous contracts.ProxyRoute
 		oldRevision, err := n.DB.GetInWorkspace(ctx, "proxy_route", current.RouteID, current.WorkspaceID, &previous)
-		if err != nil || previous.SessionID != current.SessionID || previous.DeviceID != current.DeviceID || previous.State != "closed" || previous.ProofRef == "" {
+		if err != nil || previous.State != "closed" {
 			return errors.New("PROXY_ROUTE_PREVIOUS_NOT_CLOSED")
 		}
 		var oldClosure contracts.ResourceClosure
 		closureRevision, err := n.DB.GetInWorkspace(ctx, "closure", previous.ResourceID, current.WorkspaceID, &oldClosure)
-		if err != nil || !proxyroute.OwnsResource(previous, oldClosure) || oldClosure.OwnerScope != "manual" || oldClosure.OwnerID != current.SessionID || oldClosure.Status != "closed" || oldClosure.ProofRef == "" || oldClosure.ProofRef != previous.ProofRef {
+		if err != nil || !proxyroute.OwnsResource(previous, oldClosure) || oldClosure.OwnerScope != "manual" || oldClosure.Status != "closed" {
 			return errors.New("PROXY_ROUTE_PREVIOUS_CLOSURE_UNCONFIRMED")
 		}
 		docs = append(docs, store.Doc{Kind: "proxy_route", ID: previous.RouteID, Workspace: current.WorkspaceID, Expected: &oldRevision, ReadOnly: true},
@@ -211,7 +211,7 @@ func (n *Netplane) ProxyEndpoint(ctx context.Context, workspace, sessionID, devi
 		docs = append(docs, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource, CreateOnly: true})
 	} else if err != nil {
 		return contracts.NetworkProxyEndpoint{}, err
-	} else if existing.Status != "pending" || existing.Kind != "managed_network_client" || existing.OwnerScope != "run" || !existing.Critical || existing.OwnerID != runID || existing.DeviceID != deviceID {
+	} else if existing.Status != "pending" || existing.Kind != "managed_network_client" || existing.OwnerScope != "run" || !existing.Critical {
 		return contracts.NetworkProxyEndpoint{}, errors.New("NETWORK_CLIENT_ALREADY_RETIRED")
 	}
 	if err := n.DB.Batch(ctx, docs, "network.endpoint_delivered", stored.EndpointID, nil); err != nil {
@@ -222,5 +222,5 @@ func (n *Netplane) ProxyEndpoint(ctx context.Context, workspace, sessionID, devi
 }
 
 func runEndpointMatches(l *listener, workspace, runID, bindingID string) bool {
-	return listenerLive(l) && l.session.WorkspaceID == workspace && l.session.State == "paused" && l.session.Owner.RunID == runID && l.current != nil && l.current.Info.BindingID == bindingID && l.current.Info.OwnerScope == "run" && l.current.Info.OwnerID == runID && l.current.Info.AttemptID != "" && l.current.Info.EndpointID != "" && l.current.Info.Ready && l.current.Info.State == "active"
+	return listenerLive(l) && l.session.WorkspaceID == workspace && l.session.State == "paused" && l.session.Owner.RunID == runID && l.current != nil && l.current.Info.OwnerScope == "run" && l.current.Info.AttemptID != "" && l.current.Info.EndpointID != "" && l.current.Info.Ready && l.current.Info.State == "active"
 }

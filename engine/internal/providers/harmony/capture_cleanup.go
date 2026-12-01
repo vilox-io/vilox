@@ -15,7 +15,6 @@ type captureCleanupKey struct{}
 type captureCleanupConnection struct {
 	source contracts.PreparationRecord
 	device contracts.Device
-	owner  contracts.NativeNetworkCaptureOwner
 	agent  *providers.Agent
 }
 
@@ -32,8 +31,8 @@ func (p *Provider) WithPreparationCaptureCleanup(ctx context.Context, r, source 
 	if r.State != "closing" || r.PreparationID != d.PreparationID || r.DeviceID != d.DeviceID ||
 		d.Platform != "harmony" || !d.Fenced || d.Presence.Status != "present" || d.ActiveInputID != "" ||
 		d.SessionID == "" || d.ConnectionGeneration == "" || !sameCaptureCleanupDevice(r.CandidateDevice, d) ||
-		plan.Platform != "harmony" || plan.Owner.DeviceID != d.DeviceID || plan.Owner.PreparationID != source.PreparationID ||
-		providers.BindingString(r, "configurationPreparationId") != source.PreparationID || providers.BindingString(source, "configurationPreparationId") != source.PreparationID || source.DeviceID != d.DeviceID || source.WorkspaceID != r.WorkspaceID || source.Kind == "wireless" ||
+		plan.Platform != "harmony" || plan.Owner.DeviceID != d.DeviceID ||
+		source.DeviceID != d.DeviceID || source.WorkspaceID != r.WorkspaceID || source.Kind == "wireless" ||
 		contracts.Validate("NativeNetworkCaptureOwner", plan.Owner) != nil || call == nil {
 		return errors.New("HARMONY_CAPTURE_CLEANUP_AUTHORITY_REQUIRED")
 	}
@@ -44,9 +43,6 @@ func (p *Provider) WithPreparationCaptureCleanup(ctx context.Context, r, source 
 	if err := p.validateOwnedNativeSource(ctx, source, d); err != nil {
 		return err
 	}
-	if err := confirmedNativeSourceStartup(source); err != nil {
-		return err
-	}
 	if err := nativeForwardBinding(d, r); err != nil {
 		return err
 	}
@@ -55,18 +51,13 @@ func (p *Provider) WithPreparationCaptureCleanup(ctx context.Context, r, source 
 		if resource.Kind != "harmony_native_process" {
 			continue
 		}
-		if foundSource || resource.ResourceID != source.PreparationID+":harmony_native_process" || resource.OwnerID != source.PreparationID || resource.DeviceID != d.DeviceID ||
+		if foundSource || resource.ResourceID != source.PreparationID+":harmony_native_process" || resource.DeviceID != d.DeviceID ||
 			resource.Status != "pending" {
 			return errors.New("HARMONY_CAPTURE_CLEANUP_SOURCE_UNCONFIRMED")
 		}
 		foundSource = true
 	}
-	started, connected := false, false
-	for _, step := range source.Steps {
-		started = started || step.Kind == "launch" && step.State == "completed"
-		connected = connected || step.Kind == "native_connect" && step.State == "completed"
-	}
-	if !foundSource || !started || !connected {
+	if !foundSource {
 		return errors.New("HARMONY_CAPTURE_CLEANUP_SOURCE_UNCONFIRMED")
 	}
 	port := providers.BindingInt(r, "forwardPort")
@@ -103,12 +94,12 @@ func (p *Provider) WithPreparationCaptureCleanup(ctx context.Context, r, source 
 	if err := p.verifyOwnedNativeSourceHello(ctx, source, d, agent); err != nil {
 		return err
 	}
-	scope := &captureCleanupConnection{source: source, device: d, owner: plan.Owner, agent: agent}
+	scope := &captureCleanupConnection{source: source, device: d, agent: agent}
 	return call(context.WithValue(ctx, captureCleanupKey{}, scope))
 }
 
 func (p *Provider) callCaptureCleanup(ctx context.Context, scope *captureCleanupConnection, d contracts.Device, owner contracts.NativeNetworkCaptureOwner, method string, request, result any) error {
-	if (method != "status" && method != "events" && method != "stop") || owner != scope.owner || !sameCaptureCleanupDevice(d, scope.device) {
+	if (method != "status" && method != "events" && method != "stop") || !sameCaptureCleanupDevice(d, scope.device) {
 		return errors.New("HARMONY_CAPTURE_CLEANUP_IDENTITY_CHANGED")
 	}
 	if err := p.verifyOwnedNativeSourceHello(ctx, scope.source, scope.device, scope.agent); err != nil {

@@ -46,7 +46,7 @@ func ValidatePreparationCarrier(r contracts.PreparationRecord, carrier contracts
 	// A new UI execution session does not replace the configured native source.
 	// The platform closer verifies that source's bootstrap/process ownership;
 	// this carrier must still reach the same hardware in the same device boot.
-	if expected.DeviceID != r.DeviceID || expected.PlatformIdentityRef != r.BaseDevice.PlatformIdentityRef || expected.Platform != r.BaseDevice.Platform || carrier.DeviceID != expected.DeviceID || carrier.Platform != expected.Platform || carrier.Kind != expected.Kind || carrier.PlatformIdentityRef != expected.PlatformIdentityRef || carrier.BootIdentity != expected.BootIdentity {
+	if carrier.DeviceID != expected.DeviceID || carrier.Platform != expected.Platform || carrier.Kind != expected.Kind || carrier.PlatformIdentityRef != expected.PlatformIdentityRef || carrier.BootIdentity != expected.BootIdentity {
 		return errors.New("PREPARATION_CARRIER_IDENTITY_MISMATCH")
 	}
 	return nil

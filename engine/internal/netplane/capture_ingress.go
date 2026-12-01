@@ -60,7 +60,7 @@ func (n *Netplane) captureProxyDial(ctx context.Context, source captureIngressSo
 		return nil, errors.New("NETWORK_CAPTURE_INGRESS_OWNER_CHANGED")
 	}
 	b := l.current
-	if b == nil || !source.Manual && b.Info.BindingID != bindingID || source.Manual && (l.session.Owner.Kind != "manual" || b.Info.OwnerScope != "manual" || b.Info.OwnerID != l.session.SessionID) || !b.Info.Ready || b.Info.State != "active" || b.ctx.Err() != nil {
+	if b == nil || !source.Manual && b.Info.BindingID != bindingID || source.Manual && (l.session.Owner.Kind != "manual" || b.Info.OwnerScope != "manual") || !b.Info.Ready || b.Info.State != "active" || b.ctx.Err() != nil {
 		n.mu.Unlock()
 		return nil, errors.New("NETWORK_CAPTURE_INGRESS_BINDING_CHANGED")
 	}

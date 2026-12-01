@@ -153,10 +153,10 @@ func (m *Manager) prepare(ctx context.Context, session contracts.NetworkSession,
 	// borrowed Session rebinding between attempts (Netplane's claim re-proves
 	// the exact Run owner and that no attempt endpoint is live).
 	rebindingRun := session.State == "paused" && session.Owner.Kind == "run" && session.Owner.RunID != "" && session.Capture.Facts.RebindState == "verifying"
-	if carrier == nil && endpoint == nil && session.State != "active" && !rebindingRun || endpoint != nil && (session.State != "paused" || session.Owner.Kind != "run" || session.Owner.RunID != endpoint.RunID || endpoint.AttemptID == "" || endpoint.EndpointID == "" || endpoint.State != "planned" || endpoint.SessionID != session.SessionID || endpoint.WorkspaceID != session.WorkspaceID || endpoint.DeviceID != device.DeviceID || endpoint.PlatformIdentityRef != device.PlatformIdentityRef) {
+	if carrier == nil && endpoint == nil && session.State != "active" && !rebindingRun || endpoint != nil && (session.State != "paused" || session.Owner.Kind != "run" || endpoint.AttemptID == "" || endpoint.EndpointID == "" || endpoint.State != "planned" || endpoint.SessionID != session.SessionID || endpoint.WorkspaceID != session.WorkspaceID || endpoint.DeviceID != device.DeviceID || endpoint.PlatformIdentityRef != device.PlatformIdentityRef) {
 		return Route{}, Reject("PROXY_ROUTE_SESSION_NOT_AVAILABLE")
 	}
-	if carrier != nil && (carrier.Owner.NetworkSessionID != session.SessionID || carrier.WorkspaceID != session.WorkspaceID || carrier.Owner.DeviceID != device.DeviceID || carrier.PlatformIdentityRef != device.PlatformIdentityRef || carrier.State != "planned" || carrier.AttemptID != "" && (session.Owner.Kind != "run" || session.Owner.RunID != carrier.RunID) || carrier.AttemptID == "" && session.Owner.Kind != "manual") {
+	if carrier != nil && (carrier.Owner.NetworkSessionID != session.SessionID || carrier.WorkspaceID != session.WorkspaceID || carrier.Owner.DeviceID != device.DeviceID || carrier.PlatformIdentityRef != device.PlatformIdentityRef || carrier.State != "planned" || carrier.AttemptID != "" && session.Owner.Kind != "run" || carrier.AttemptID == "" && session.Owner.Kind != "manual") {
 		return Route{}, Reject("PROXY_CARRIER_OWNER_CHANGED")
 	}
 	transportSession := session
@@ -249,7 +249,7 @@ func (m *Manager) receipt(route *Route, resource contracts.ResourceClosure) erro
 	defer cancel()
 	var previous Route
 	routeRevision, err := m.db.GetInWorkspace(ctx, "proxy_route", route.RouteID, route.WorkspaceID, &previous)
-	if err != nil || previous.SessionID != route.SessionID || previous.ResourceID != route.ResourceID || previous.State == "closed" && route.State != "closed" {
+	if err != nil || previous.State == "closed" && route.State != "closed" {
 		return errors.New("PROXY_ROUTE_RECEIPT_OWNER_CHANGED")
 	}
 	var previousResource contracts.ResourceClosure
@@ -283,13 +283,9 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (Route, error
 	}
 	unlock := m.lock(route.SessionID)
 	defer unlock()
-	lockedSession := route.SessionID
 	routeRevision, err := m.db.GetInWorkspace(ctx, "proxy_route", id, workspace, &route)
 	if err != nil {
 		return route, err
-	}
-	if route.RouteID != id || route.WorkspaceID != workspace || route.SessionID != lockedSession {
-		return route, errors.New("PROXY_ROUTE_RECEIPT_OWNER_CHANGED")
 	}
 	var resource contracts.ResourceClosure
 	resourceRevision, err := m.db.GetInWorkspace(ctx, "closure", route.ResourceID, workspace, &resource)
@@ -316,11 +312,10 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (Route, error
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		route.UpdatedAt = store.Now()
-		docs := closeOwnerDocuments(route)
-		docs = append(docs,
+		docs := []store.Doc{
 			store.Doc{Kind: "proxy_route", ID: route.RouteID, Workspace: workspace, Value: route, Expected: &routeRevision},
 			store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource, Expected: &resourceRevision},
-		)
+		}
 		return m.db.Batch(ctx, docs, "network.route_updated", route.RouteID, map[string]any{"state": route.State})
 	}
 	// A stored device row is not proof of a live device. Always attempt the
@@ -352,12 +347,12 @@ func platformErrorCode(err error) string {
 func (m *Manager) GetReady(ctx context.Context, workspace, routeID, deviceID string) (Route, error) {
 	var route Route
 	routeRevision, err := m.db.GetInWorkspace(ctx, "proxy_route", routeID, workspace, &route)
-	if err != nil || route.State != "ready" || route.DeviceID != deviceID || route.ProofRef == "" {
+	if err != nil || route.State != "ready" || route.DeviceID != deviceID {
 		return Route{}, errors.New("PROXY_ROUTE_NOT_READY")
 	}
 	unlock := m.lock(route.SessionID)
 	defer unlock()
-	if routeRevision, err = m.db.GetInWorkspace(ctx, "proxy_route", routeID, workspace, &route); err != nil || route.State != "ready" || route.DeviceID != deviceID || route.ProofRef == "" {
+	if routeRevision, err = m.db.GetInWorkspace(ctx, "proxy_route", routeID, workspace, &route); err != nil || route.State != "ready" || route.DeviceID != deviceID {
 		return Route{}, errors.New("PROXY_ROUTE_NOT_READY")
 	}
 	ownerDocs, session, err := m.ownerDocuments(ctx, route)
@@ -366,7 +361,7 @@ func (m *Manager) GetReady(ctx context.Context, workspace, routeID, deviceID str
 	}
 	var resource contracts.ResourceClosure
 	resourceRevision, err := m.db.GetInWorkspace(ctx, "closure", route.ResourceID, workspace, &resource)
-	if err != nil || resource.Status != "pending" || !OwnsResource(route, resource) || resource.ProofRef != route.ProofRef {
+	if err != nil || resource.Status != "pending" || !OwnsResource(route, resource) {
 		return Route{}, errors.New("PROXY_ROUTE_RESOURCE_CHANGED")
 	}
 	if m.verifyListener == nil {

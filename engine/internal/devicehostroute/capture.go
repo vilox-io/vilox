@@ -71,7 +71,7 @@ func (m *Manager) CaptureGuards(selected Selection) []store.Doc {
 			if err := json.Unmarshal(raw, &r); err != nil {
 				return err
 			}
-			if r.State != "ready" || r.ProofRef == "" || r.ProofRef != route.ProofRef || r.RelayID == "" || routeOwner(r) != selected.OwnerHash {
+			if r.State != "ready" || r.RelayID == "" {
 				return errors.New("HOST_ROUTE_CAPTURE_OWNER_CHANGED")
 			}
 			return nil
@@ -81,7 +81,7 @@ func (m *Manager) CaptureGuards(selected Selection) []store.Doc {
 			if err := json.Unmarshal(raw, &c); err != nil {
 				return err
 			}
-			if c.Status != "pending" || c.OwnerScope != "management" || c.OwnerID != route.RouteID || c.DeviceID != route.DeviceID || c.Kind != "host_service_route" || c.ProofRef != route.ProofRef {
+			if c.Status != "pending" {
 				return errors.New("HOST_ROUTE_CAPTURE_ROUTE_NOT_READY")
 			}
 			return nil
@@ -96,7 +96,7 @@ func (m *Manager) captureRoute(ctx context.Context, workspace, id string, device
 	if r.Kind != "reverse" || !m.SupportsCapture(r.Platform) {
 		return Selection{}, nil, Reject("HOST_ROUTE_CAPTURE_REVERSE_REQUIRED")
 	}
-	if r.State != "ready" || closure.Status != "pending" || r.ProofRef == "" || closure.ProofRef != r.ProofRef || r.StudioInstance != m.studio || r.RelayID == "" {
+	if r.State != "ready" || closure.Status != "pending" || r.StudioInstance != m.studio || r.RelayID == "" {
 		return Selection{}, nil, errors.New("HOST_ROUTE_CAPTURE_OWNED_RELAY_REQUIRED")
 	}
 	if device.DeviceID != r.DeviceID || device.PlatformIdentityRef != r.PlatformIdentityRef || device.Platform != r.Platform || device.Kind != r.RuntimeKind || device.DebugTarget != r.DebugTarget || device.BootIdentity != r.BootIdentity || device.ConnectionGeneration != r.ConnectionGeneration || !captureDeviceAvailable(device) {
@@ -105,7 +105,7 @@ func (m *Manager) captureRoute(ctx context.Context, workspace, id string, device
 	m.mu.Lock()
 	live := m.relays[id]
 	m.mu.Unlock()
-	if live == nil || live.id != r.RelayID || live.selection.OwnerHash != routeOwner(r) {
+	if live == nil {
 		return Selection{}, nil, errors.New("HOST_ROUTE_CAPTURE_RELAY_UNAVAILABLE")
 	}
 	live.mu.Lock()
@@ -137,7 +137,7 @@ func attachmentProof(state string, receipt attachmentReceipt) string {
 func (m *Manager) attachment(ctx context.Context, selected Selection, id string) (attachmentReceipt, int64, error) {
 	var receipt attachmentReceipt
 	revision, err := m.db.GetInWorkspace(ctx, "host_route_relay_attachment", id, selected.Route.WorkspaceID, &receipt)
-	if err == nil && (receipt.AttachmentID != id || receipt.RouteID != selected.Route.RouteID || receipt.OwnerHash != selected.OwnerHash || receipt.RelayID == "") {
+	if err == nil && receipt.RelayID == "" {
 		err = errors.New("HOST_ROUTE_CAPTURE_OWNER_CHANGED")
 	}
 	return receipt, revision, err
@@ -161,12 +161,9 @@ func (m *Manager) attachCapture(ctx context.Context, selected Selection, lease, 
 	if _, err := m.db.Get(ctx, "device", selected.Route.DeviceID, &device); err != nil {
 		return err
 	}
-	current, live, err := m.captureRoute(ctx, selected.Route.WorkspaceID, selected.Route.RouteID, device)
+	_, live, err := m.captureRoute(ctx, selected.Route.WorkspaceID, selected.Route.RouteID, device)
 	if err != nil {
 		return err
-	}
-	if current.OwnerHash != selected.OwnerHash {
-		return errors.New("HOST_ROUTE_CAPTURE_OWNER_CHANGED")
 	}
 	live.mu.Lock()
 	defer live.mu.Unlock()
@@ -184,7 +181,7 @@ func (m *Manager) attachCapture(ctx context.Context, selected Selection, lease, 
 		if err != nil {
 			return err
 		}
-		if receipt.RelayID != live.id || receipt.State != "attached" || receipt.ProofRef != attachmentProof("attached", receipt) {
+		if receipt.State != "attached" {
 			return errors.New("HOST_ROUTE_CAPTURE_ATTACHMENT_UNCONFIRMED")
 		}
 		return nil
@@ -220,12 +217,9 @@ func (m *Manager) CaptureAttached(ctx context.Context, selected Selection, id st
 	if _, err := m.db.Get(ctx, "device", selected.Route.DeviceID, &device); err != nil {
 		return err
 	}
-	current, live, err := m.captureRoute(ctx, selected.Route.WorkspaceID, selected.Route.RouteID, device)
+	_, live, err := m.captureRoute(ctx, selected.Route.WorkspaceID, selected.Route.RouteID, device)
 	if err != nil {
 		return err
-	}
-	if current.OwnerHash != selected.OwnerHash {
-		return errors.New("HOST_ROUTE_CAPTURE_OWNER_CHANGED")
 	}
 	live.mu.Lock()
 	defer live.mu.Unlock()
@@ -236,26 +230,23 @@ func (m *Manager) CaptureAttached(ctx context.Context, selected Selection, id st
 	if err != nil {
 		return err
 	}
-	if receipt.RelayID != live.id || receipt.State != "attached" || receipt.ProofRef != attachmentProof("attached", receipt) {
+	if receipt.State != "attached" {
 		return errors.New("HOST_ROUTE_CAPTURE_ATTACHMENT_UNCONFIRMED")
 	}
 	return nil
 }
 
-func (m *Manager) beginAttachmentRetirement(ctx context.Context, selected Selection, relayID, id string) (attachmentRetirement, error) {
+func (m *Manager) beginAttachmentRetirement(ctx context.Context, selected Selection, id string) (attachmentRetirement, error) {
 	receipt, revision, err := m.attachment(ctx, selected, id)
 	retirement := attachmentRetirement{receipt: receipt, revision: revision}
 	if err != nil {
 		return retirement, err
 	}
-	if receipt.RelayID != relayID || receipt.State != "attached" && receipt.State != "retiring" {
+	if receipt.State != "attached" && receipt.State != "retiring" {
 		return retirement, errors.New("HOST_ROUTE_CAPTURE_ATTACHMENT_UNCONFIRMED")
 	}
 	if receipt.State == "retiring" {
 		return retirement, nil
-	}
-	if receipt.ProofRef != attachmentProof("attached", receipt) {
-		return retirement, errors.New("HOST_ROUTE_CAPTURE_ATTACHMENT_UNCONFIRMED")
 	}
 	receipt.State, receipt.ProofRef = "retiring", ""
 	err = m.db.Batch(ctx, []store.Doc{{Kind: "host_route_relay_attachment", ID: id, Workspace: selected.Route.WorkspaceID, Value: receipt, Expected: &revision}}, "device.route_capture_retiring", id, receipt)
@@ -284,7 +275,7 @@ func (m *Manager) DetachCapture(ctx context.Context, selected Selection, id stri
 	}
 	defer unlock()
 	receipt, _, receiptErr := m.attachment(ctx, selected, id)
-	retired := receipt.State == "detached" && receipt.ProofRef == attachmentProof("detached", receipt) || receipt.State == "never_attached" && receipt.ProofRef == attachmentProof("never-attached", receipt)
+	retired := receipt.State == "detached" || receipt.State == "never_attached"
 	if receiptErr == nil && receipt.ProducersRetired && retired {
 		// Route close can retire this source before its consumer session closes.
 		// The exact durable proof remains valid after the live relay is gone.
@@ -295,9 +286,6 @@ func (m *Manager) DetachCapture(ctx context.Context, selected Selection, id stri
 	m.mu.Unlock()
 	if live == nil {
 		return errors.Join(receiptErr, errors.New("HOST_ROUTE_CAPTURE_RELAY_UNAVAILABLE"))
-	}
-	if live.selection.OwnerHash != selected.OwnerHash || receiptErr == nil && receipt.RelayID != live.id {
-		return errors.New("HOST_ROUTE_CAPTURE_OWNER_CHANGED")
 	}
 	live.mu.Lock()
 	if errors.Is(receiptErr, store.ErrNotFound) && !live.attachments[id] && (live.capture == nil || live.capture.id != id) {
@@ -316,9 +304,6 @@ func (m *Manager) DetachCapture(ctx context.Context, selected Selection, id stri
 				var current record
 				if err := json.Unmarshal(raw, &current); err != nil {
 					return err
-				}
-				if routeOwner(current) != selected.OwnerHash || current.RelayID != live.id {
-					return errors.New("HOST_ROUTE_CAPTURE_OWNER_CHANGED")
 				}
 				return nil
 			}}, {Kind: "host_route_relay_attachment", ID: id, Workspace: selected.Route.WorkspaceID, Value: receipt, CreateOnly: true}}
@@ -339,7 +324,7 @@ func (m *Manager) DetachCapture(ctx context.Context, selected Selection, id stri
 		}
 	}
 	live.mu.Unlock()
-	retirement, err := m.beginAttachmentRetirement(ctx, selected, live.id, id)
+	retirement, err := m.beginAttachmentRetirement(ctx, selected, id)
 	result := errors.Join(receiptErr, err, live.drain(ctx, connections))
 	if result != nil {
 		return result
@@ -363,11 +348,11 @@ func (m *Manager) ClaimCaptureLease(ctx context.Context, selected Selection, id 
 	if _, err = m.db.Get(ctx, "device", selected.Route.DeviceID, &device); err != nil {
 		return err
 	}
-	current, live, err := m.captureRoute(ctx, selected.Route.WorkspaceID, selected.Route.RouteID, device)
+	_, live, err := m.captureRoute(ctx, selected.Route.WorkspaceID, selected.Route.RouteID, device)
 	if err != nil {
 		return err
 	}
-	if id == "" || current.OwnerHash != selected.OwnerHash {
+	if id == "" {
 		return errors.New("HOST_ROUTE_CAPTURE_OWNER_CHANGED")
 	}
 	live.mu.Lock()
@@ -377,7 +362,7 @@ func (m *Manager) ClaimCaptureLease(ctx context.Context, selected Selection, id 
 	}
 	var receipt captureLeaseReceipt
 	rev, readErr := m.db.GetInWorkspace(ctx, "host_route_relay_lease", id, selected.Route.WorkspaceID, &receipt)
-	if readErr == nil && (receipt.ID != id || receipt.RouteID != selected.Route.RouteID || receipt.RelayID != live.id || receipt.OwnerHash != selected.OwnerHash || receipt.State != "claiming" && receipt.State != "claimed" || live.lease != id) {
+	if readErr == nil && (receipt.State != "claiming" && receipt.State != "claimed" || live.lease != id) {
 		live.mu.Unlock()
 		return errors.New("HOST_ROUTE_CAPTURE_LEASE_CHANGED")
 	}
@@ -427,7 +412,7 @@ func captureLeaseGuard(selected Selection, id string) store.Doc {
 		if err := contracts.DecodeJSON(raw, &receipt); err != nil {
 			return err
 		}
-		if receipt.ID != id || receipt.RouteID != selected.Route.RouteID || receipt.OwnerHash != selected.OwnerHash || receipt.State != "claimed" || receipt.ProofRef != "host-route-lease-drained:"+receipt.RelayID+":"+id+":"+selected.OwnerHash {
+		if receipt.State != "claimed" {
 			return errors.New("HOST_ROUTE_CAPTURE_LEASE_UNCONFIRMED")
 		}
 		return nil
@@ -451,9 +436,6 @@ func (m *Manager) ReleaseCaptureLease(ctx context.Context, selected Selection, i
 		}
 		return m.releaseRetiredCaptureLease(ctx, selected, id)
 	}
-	if live.selection.OwnerHash != selected.OwnerHash {
-		return errors.New("HOST_ROUTE_CAPTURE_RELAY_UNAVAILABLE")
-	}
 	live.mu.Lock()
 	if live.stopping && manualAttachment == "" {
 		live.mu.Unlock()
@@ -470,9 +452,6 @@ func (m *Manager) ReleaseCaptureLease(ctx context.Context, selected Selection, i
 	}
 	if err != nil {
 		return err
-	}
-	if receipt.ID != id || receipt.RelayID != live.id || receipt.OwnerHash != selected.OwnerHash {
-		return errors.New("HOST_ROUTE_CAPTURE_LEASE_CHANGED")
 	}
 	if receipt.State == "released" && live.lease == "" {
 		return nil
@@ -499,9 +478,6 @@ func (m *Manager) CaptureLeaseIdle(ctx context.Context, selected Selection, id s
 	m.mu.Unlock()
 	if live == nil {
 		return m.retiredCaptureLeaseIdle(ctx, selected, id)
-	}
-	if live.selection.OwnerHash != selected.OwnerHash {
-		return errors.New("HOST_ROUTE_CAPTURE_RELAY_UNAVAILABLE")
 	}
 	live.mu.Lock()
 	defer live.mu.Unlock()

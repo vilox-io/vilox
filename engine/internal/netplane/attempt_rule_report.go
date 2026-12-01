@@ -35,12 +35,12 @@ func (n *Netplane) FreezeAttemptRuleSnapshots(ctx context.Context, workspace str
 			if _, err := n.DB.GetInWorkspace(read, "binding", id, workspace, &binding); err != nil {
 				return nil, err
 			}
-			if binding.BindingID != id || binding.OwnerScope != "run" || binding.AttemptID == "" {
+			if binding.OwnerScope != "run" || binding.AttemptID == "" {
 				return nil, errors.New("NETWORK_RULE_SNAPSHOT_IDENTITY_INVALID")
 			}
 			for _, record := range records {
 				var snapshot, published contracts.NetworkRuleSnapshot
-				if contracts.DecodeJSON(record.Body, &snapshot) != nil || contracts.Validate("NetworkRuleSnapshot", snapshot) != nil || contracts.DecodeJSON(record.Publication, &published) != nil || !reflect.DeepEqual(snapshot, published) || snapshot.Version != record.Version || snapshot.BindingID != id || snapshot.AttemptID != binding.AttemptID || snapshot.BaseRevision != binding.RuleRevision || record.AttemptID != snapshot.AttemptID {
+				if contracts.DecodeJSON(record.Body, &snapshot) != nil || contracts.Validate("NetworkRuleSnapshot", snapshot) != nil || contracts.DecodeJSON(record.Publication, &published) != nil || !reflect.DeepEqual(snapshot, published) || snapshot.Version != record.Version || snapshot.BaseRevision != binding.RuleRevision {
 					return nil, errors.New("NETWORK_RULE_SNAPSHOT_IDENTITY_INVALID")
 				}
 				var rules []Rule

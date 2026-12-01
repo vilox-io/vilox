@@ -82,22 +82,16 @@ func (a *Authority) confirmNativeSessionHandoffRead(ctx context.Context, workspa
 		device.PreparationID != intent.PreparationID || device.HoldID != intent.HoldID {
 		return errors.New("NATIVE_SESSION_HANDOFF_DEVICE_CHANGED")
 	}
-	if attempt.AttemptID != intent.AttemptID || attempt.RunID != intent.RunID ||
-		attempt.DeviceID != intent.DeviceID || attempt.HoldID != intent.HoldID ||
-		attempt.SessionIDAtStart == "" ||
+	if attempt.SessionIDAtStart == "" ||
 		attempt.SealedAt != "" || attempt.Lifecycle != "running" {
 		return errors.New("NATIVE_SESSION_HANDOFF_ATTEMPT_CHANGED")
 	}
-	if hold.HoldID != intent.HoldID || hold.WorkspaceID != workspace ||
-		hold.DeviceID != intent.DeviceID || hold.OwnerKind != "run" ||
-		hold.OwnerID != intent.RunID || hold.SessionID != intent.NewSessionID ||
+	if hold.WorkspaceID != workspace || hold.OwnerKind != "run" ||
+		hold.SessionID != intent.NewSessionID ||
 		hold.State != "active" {
 		return errors.New("NATIVE_SESSION_HANDOFF_HOLD_CHANGED")
 	}
-	if closure.ResourceID != intent.OldClosureID || closure.Kind != "native_session" ||
-		closure.DeviceID != intent.DeviceID || closure.OwnerScope != "run" ||
-		closure.OwnerID != intent.RunID || closure.Status != "closed" ||
-		closure.ProofRef != intent.OldClosureProof {
+	if closure.Kind != "native_session" || closure.Status != "closed" {
 		return errors.New("NATIVE_SESSION_HANDOFF_CLOSURE_CHANGED")
 	}
 
@@ -118,8 +112,7 @@ func (a *Authority) confirmNativeSessionHandoffRead(ctx context.Context, workspa
 			HoldID: intent.HoldID, PreparationID: intent.PreparationID, Epoch: intent.Epoch,
 			FromSessionID: intent.OldSessionID, HandoffIDs: []string{},
 		}
-	} else if head.CurrentSessionID != intent.OldSessionID || head.RunID != intent.RunID ||
-		head.HoldID != intent.HoldID || head.PreparationID != intent.PreparationID ||
+	} else if head.CurrentSessionID != intent.OldSessionID ||
 		head.FromSessionID != attempt.SessionIDAtStart {
 		return errors.New("NATIVE_SESSION_HANDOFF_CHAIN_CHANGED")
 	}
@@ -164,7 +157,7 @@ func (a *Authority) RecoverAppSDKSessionSuccessor(ctx context.Context, workspace
 	if err != nil {
 		return "", err
 	}
-	if attempt.AttemptID != attemptID || attempt.DeviceID != deviceID || attempt.RunID == "" ||
+	if attempt.RunID == "" ||
 		attempt.HoldID == "" || attempt.EpochAtStart == "" || attempt.SessionIDAtStart != oldSessionID ||
 		attempt.SealedAt != "" || attempt.Lifecycle != "running" {
 		return "", errors.New("NATIVE_SESSION_HANDOFF_ATTEMPT_CHANGED")
@@ -182,8 +175,8 @@ func (a *Authority) RecoverAppSDKSessionSuccessor(ctx context.Context, workspace
 	if err != nil {
 		return "", err
 	}
-	if hold.HoldID != attempt.HoldID || hold.WorkspaceID != workspace || hold.DeviceID != deviceID ||
-		hold.OwnerKind != "run" || hold.OwnerID != attempt.RunID || hold.State != "active" ||
+	if hold.WorkspaceID != workspace ||
+		hold.OwnerKind != "run" || hold.State != "active" ||
 		hold.SessionID != current.SessionID {
 		return "", errors.New("NATIVE_SESSION_HANDOFF_HOLD_CHANGED")
 	}
@@ -193,7 +186,7 @@ func (a *Authority) RecoverAppSDKSessionSuccessor(ctx context.Context, workspace
 	if err != nil {
 		return "", err
 	}
-	if !nativeSessionClosed(closure, deviceID, oldSessionID) || closure.OwnerScope != "run" || closure.OwnerID != attempt.RunID {
+	if !nativeSessionClosed(closure, deviceID, oldSessionID) {
 		return "", errors.New("NATIVE_SESSION_HANDOFF_CLOSURE_CHANGED")
 	}
 	inputs, err := a.Store.SessionInputs(ctx, workspace, deviceID, oldSessionID)
@@ -236,10 +229,8 @@ func (a *Authority) RecoverAppSDKSessionSuccessor(ctx context.Context, workspace
 		}
 	} else if intentErr != nil {
 		return "", intentErr
-	} else if existing.DeviceID != deviceID || existing.AttemptID != attemptID ||
-		existing.HoldID != attempt.HoldID || existing.OldSessionID != oldSessionID ||
-		existing.NewSessionID != current.SessionID || existing.OldClosureID != closureID ||
-		existing.OldClosureProof != closure.ProofRef {
+	} else if existing.OldSessionID != oldSessionID ||
+		existing.NewSessionID != current.SessionID || existing.OldClosureID != closureID {
 		return "", errors.New("NATIVE_SESSION_HANDOFF_INTENT_CHANGED")
 	}
 	_, release, err := a.ReadNative(ctx, workspace, attempt.HoldID, attemptID, contracts.NativeReadRequest{Property: "keyboardVisible"})

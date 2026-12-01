@@ -61,13 +61,13 @@ func (n *Netplane) ReplaceRebindListener(ctx context.Context, workspace, session
 	l := n.listeners[sessionID]
 	// The persisted Session is authoritative for capture facts; the listener
 	// must still serve exactly this owner, binding and old address.
-	if !listenerLive(l) || l.captureRestoring || len(l.endpoints) != 0 || l.session.SessionID != s.SessionID ||
-		l.session.WorkspaceID != s.WorkspaceID || l.session.DeviceID != s.DeviceID || l.session.Owner != s.Owner ||
+	if !listenerLive(l) || l.captureRestoring || len(l.endpoints) != 0 ||
+		l.session.WorkspaceID != s.WorkspaceID ||
 		l.session.BindingID != s.BindingID || l.session.Address != s.Address || l.sourceAddress != s.SourceAddress {
 		return fail(errors.New("NETWORK_PREVIOUS_ATTEMPT_NOT_CLOSED"))
 	}
 	if s.Owner.Kind == "run" && l.current != nil ||
-		s.Owner.Kind == "manual" && (l.current == nil || l.current.Info.BindingID != s.BindingID || l.current.Info.OwnerScope != "manual") {
+		s.Owner.Kind == "manual" && (l.current == nil || l.current.Info.OwnerScope != "manual") {
 		return fail(errors.New("NETWORK_PREVIOUS_ATTEMPT_NOT_CLOSED"))
 	}
 	for _, carrier := range n.carriers {
@@ -130,9 +130,6 @@ func (n *Netplane) RetireRebindIOSPacketCapture(ctx context.Context, workspace, 
 	if err != nil {
 		return err
 	}
-	if r.Plan.Owner.NetworkSessionID != sessionID || r.Device.DeviceID != s.DeviceID {
-		return errors.New("IOS_PACKET_CAPTURE_SESSION_OWNER_CHANGED")
-	}
 	if s.Owner.Kind == "run" {
 		if !r.Closed {
 			return errors.New("IOS_PACKET_CAPTURE_RECONCILIATION_REQUIRED")
@@ -163,7 +160,7 @@ func (n *Netplane) VerifyRebindIOSPacketCapture(ctx context.Context, p authz.Pri
 		if _, err = n.DB.GetInWorkspace(ctx, "binding", s.BindingID, workspace, &binding); err != nil {
 			return s, err
 		}
-		if binding.SessionID != s.SessionID || binding.OwnerScope != "manual" || binding.AttemptID != "" {
+		if binding.OwnerScope != "manual" || binding.AttemptID != "" {
 			return s, errors.New("IOS_PACKET_CAPTURE_BINDING_CHANGED")
 		}
 		if _, err = n.IOSPacketCapture.Prepare(ctx, s, binding); err != nil {

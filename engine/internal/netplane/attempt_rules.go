@@ -141,13 +141,13 @@ func (n *Netplane) lockAttemptBindingForRules(ctx context.Context, workspace, bi
 	return binding, guards, nil
 }
 
-func attemptNetworkOwnerGuard(workspace string, attempt contracts.Attempt, binding contracts.Binding) store.Doc {
+func attemptNetworkOwnerGuard(workspace string, attempt contracts.Attempt) store.Doc {
 	return store.Doc{Kind: "attempt", ID: attempt.AttemptID, Workspace: workspace, ReadOnly: true, Check: func(raw json.RawMessage) error {
 		var current contracts.Attempt
 		if err := contracts.DecodeJSON(raw, &current); err != nil {
 			return err
 		}
-		if current.AttemptID != attempt.AttemptID || current.BindingID != binding.BindingID || current.RunID != binding.OwnerID || current.DeviceID != binding.DeviceID || current.SealedAt != "" || current.Lifecycle != "running" || current.DefinitionHash != attempt.DefinitionHash || current.HoldID != attempt.HoldID || current.EpochAtStart != attempt.EpochAtStart || current.SessionIDAtStart != attempt.SessionIDAtStart || current.CellID != attempt.CellID || current.AssignmentRevision != attempt.AssignmentRevision {
+		if current.SealedAt != "" || current.Lifecycle != "running" || current.EpochAtStart != attempt.EpochAtStart || current.SessionIDAtStart != attempt.SessionIDAtStart || current.CellID != attempt.CellID || current.AssignmentRevision != attempt.AssignmentRevision {
 			return errors.New("NETWORK_ATTEMPT_SEALED")
 		}
 		return nil
@@ -164,7 +164,7 @@ func (n *Netplane) attemptBindingGuards(ctx context.Context, workspace string, b
 	if err != nil {
 		return nil, err
 	}
-	if attempt.BindingID != binding.Info.BindingID || attempt.RunID != binding.Info.OwnerID || attempt.DeviceID != binding.Info.DeviceID || attempt.SealedAt != "" || attempt.Lifecycle != "running" {
+	if attempt.SealedAt != "" || attempt.Lifecycle != "running" {
 		return nil, errors.New("NETWORK_ATTEMPT_SEALED")
 	}
 	var run contracts.Run
@@ -179,13 +179,13 @@ func (n *Netplane) attemptBindingGuards(ctx context.Context, workspace string, b
 	// Check the same live owner in the publication transaction; progress and
 	// evidence updates are not changes to the admitted attempt or definition.
 	docs := []store.Doc{
-		attemptNetworkOwnerGuard(workspace, attempt, binding.Info),
+		attemptNetworkOwnerGuard(workspace, attempt),
 		{Kind: "run", ID: attempt.RunID, Workspace: workspace, ReadOnly: true, Check: func(raw json.RawMessage) error {
 			var current contracts.Run
 			if err := contracts.DecodeJSON(raw, &current); err != nil {
 				return err
 			}
-			if current.RunID != run.RunID || current.WorkspaceID != run.WorkspaceID || current.DefinitionHash != run.DefinitionHash || current.Kind != run.Kind || current.NetworkSessions[attempt.DeviceID] != run.NetworkSessions[attempt.DeviceID] || current.SealedAt != "" {
+			if current.WorkspaceID != run.WorkspaceID || current.NetworkSessions[attempt.DeviceID] != run.NetworkSessions[attempt.DeviceID] || current.SealedAt != "" {
 				return errors.New("NETWORK_ATTEMPT_SEALED")
 			}
 			if current.CancelRequested || slices.Contains(current.CancelledDeviceIDs, attempt.DeviceID) {
@@ -195,7 +195,7 @@ func (n *Netplane) attemptBindingGuards(ctx context.Context, workspace string, b
 		}},
 	}
 	if source, rev, e := n.hostRouteAttempt(ctx, workspace, attempt.AttemptID); e == nil {
-		if source.State != "active" || source.BindingID != binding.Info.BindingID || source.RunID != attempt.RunID {
+		if source.State != "active" {
 			return nil, errors.New("HOST_ROUTE_ATTEMPT_OWNER_CHANGED")
 		}
 		docs = append(docs, store.Doc{Kind: "host_route_attempt", ID: source.SourceID, Workspace: workspace, Expected: &rev, ReadOnly: true})

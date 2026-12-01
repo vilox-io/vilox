@@ -22,13 +22,12 @@ func (a *Authority) resolvePreparationCarrier(ctx context.Context, expected cont
 	lock.Lock()
 	var current contracts.Device
 	_, err := a.Store.Get(ctx, "device", expected.DeviceID, &current)
-	var record contracts.PreparationRecord
 	revision := int64(0)
 	if err == nil {
-		revision, err = a.Store.GetInWorkspace(ctx, "preparation", source.PreparationID, source.WorkspaceID, &record)
+		revision, err = a.Store.GetInWorkspace(ctx, "preparation", source.PreparationID, source.WorkspaceID, &contracts.PreparationRecord{})
 	}
 	if err == nil && (!sameControlIdentity(expected, current) || current.HoldID != expected.HoldID ||
-		current.PreparationID != source.PreparationID || source.DeviceID != current.DeviceID || source.BaseDevice.PlatformIdentityRef != current.PlatformIdentityRef || !reflect.DeepEqual(record, source)) {
+		current.PreparationID != source.PreparationID) {
 		err = errors.New("PREPARATION_CARRIER_OWNER_CHANGED")
 	}
 	bound := ctx

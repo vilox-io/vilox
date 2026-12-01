@@ -13,9 +13,7 @@ func preapplicationBindingGuard(workspace string, binding contracts.Binding) sto
 		Check: func(raw json.RawMessage) error {
 			var actual contracts.Binding
 			if contracts.DecodeJSON(raw, &actual) != nil || actual.BindingID != binding.BindingID ||
-				actual.SessionID != binding.SessionID || actual.DeviceID != binding.DeviceID ||
-				actual.Revision != binding.Revision || actual.OwnerScope != binding.OwnerScope ||
-				actual.OwnerID != binding.OwnerID || actual.AttemptID != binding.AttemptID {
+				actual.Revision != binding.Revision {
 				return errors.New("NETWORK_PREAPPLICATION_OWNER_CHANGED")
 			}
 			return nil

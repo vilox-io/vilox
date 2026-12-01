@@ -128,9 +128,6 @@ func (s *Server) snapshot(ctx context.Context, p authz.Principal, workspace stri
 			if record.WorkspaceID != workspace {
 				return nil, errors.New("PREPARATION_SNAPSHOT_IDENTITY_MISMATCH")
 			}
-			if record.DeviceID != device.DeviceID || record.PreparationID != device.PreparationID {
-				return nil, errors.New("PREPARATION_SNAPSHOT_IDENTITY_MISMATCH")
-			}
 			preparations = append(preparations, contracts.PreparationSummary{PreparationID: record.PreparationID, DeviceID: record.DeviceID, State: record.State, Steps: record.Steps})
 		}
 		result["preparations"] = preparations
@@ -196,9 +193,6 @@ func (s *Server) snapshotDeviceOccupancies(ctx context.Context, devices []json.R
 		if !visible[hold.WorkspaceID] {
 			continue
 		}
-		if hold.HoldID != device.HoldID || hold.DeviceID != device.DeviceID {
-			return nil, errors.New("DEVICE_OCCUPANCY_SNAPSHOT_IDENTITY_MISMATCH")
-		}
 		if hold.State == "released" {
 			continue
 		}
@@ -228,7 +222,7 @@ func (s *Server) manualSnapshotHolds(ctx context.Context, principal authz.Princi
 		} else if err != nil {
 			return nil, err
 		}
-		if hold.HoldID != device.HoldID || hold.DeviceID != device.DeviceID || hold.WorkspaceID != workspace {
+		if hold.WorkspaceID != workspace {
 			return nil, errors.New("HOLD_SNAPSHOT_IDENTITY_MISMATCH")
 		}
 		if hold.OwnerKind != "manual" || hold.PrincipalID != principal.ID {

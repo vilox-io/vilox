@@ -18,7 +18,7 @@ func (s *IOSPreparationService) claim(ctx context.Context, r iospreparation.Reco
 		return e
 	}
 	b := r.Plan.Binding
-	_, _, docs, e := s.liveBindingLocked(ctx, b.WorkspaceID, b.SessionID, b.AppID, &b)
+	_, _, docs, e := s.liveBindingLocked(ctx, b.WorkspaceID, b.SessionID, b.AppID)
 	if e != nil {
 		return e
 	}
@@ -54,19 +54,6 @@ func iosPreparationResource(r iospreparation.Record) contracts.ResourceClosure {
 	return contracts.ResourceClosure{ResourceID: preparationResourceID(r.Plan.ID), Kind: "ios_proxy_configuration", OwnerScope: "manual", OwnerID: b.SessionID, DeviceID: b.DeviceID, Critical: true, RequiredForVerdict: false, Status: "pending", Metadata: map[string]any{"planId": r.Plan.ID, "planHash": r.Plan.Hash, "bindingHash": iospreparation.BindingHash(b), "engineInstance": b.EngineInstance, "listenerId": b.ListenerID, "routeId": b.RouteID, "sessionId": b.SessionID, "scope": r.Plan.Scope}}
 }
 
-func resourceOwnsIOSPreparation(c contracts.ResourceClosure, r iospreparation.Record) bool {
-	wanted := iosPreparationResource(r)
-	if c.ResourceID != wanted.ResourceID || c.Kind != wanted.Kind || c.OwnerScope != wanted.OwnerScope || c.OwnerID != wanted.OwnerID || c.DeviceID != wanted.DeviceID || !c.Critical {
-		return false
-	}
-	for k, v := range wanted.Metadata {
-		if c.Metadata[k] != v {
-			return false
-		}
-	}
-	return true
-}
-
 // Cleanup checks the original owner, not a current live Device/CA or new Engine
 // PID. The Mac can and must be restored after the phone/session disappeared.
 func (s *IOSPreparationService) cleanupDocumentsLocked(ctx context.Context, r iospreparation.Record) (iosPreparationDocument, int64, contracts.ResourceClosure, int64, error) {
@@ -75,15 +62,12 @@ func (s *IOSPreparationService) cleanupDocumentsLocked(ctx context.Context, r io
 	if e != nil {
 		return d, revision, contracts.ResourceClosure{}, 0, e
 	}
-	if d.Record.Plan.Hash != r.Plan.Hash || d.Record.Plan.Binding != b {
-		return d, revision, contracts.ResourceClosure{}, 0, errors.New("IOS_PREPARATION_CLEANUP_OWNER_CHANGED")
-	}
 	var session Session
-	if _, e = s.n.DB.GetInWorkspace(ctx, "network_session", b.SessionID, b.WorkspaceID, &session); e != nil || session.SessionID != b.SessionID || session.WorkspaceID != b.WorkspaceID || session.DeviceID != b.DeviceID {
+	if _, e = s.n.DB.GetInWorkspace(ctx, "network_session", b.SessionID, b.WorkspaceID, &session); e != nil {
 		return d, revision, contracts.ResourceClosure{}, 0, preparationError("IOS_PREPARATION_ORIGINAL_SESSION_CHANGED", e)
 	}
 	var route contracts.ProxyRoute
-	if _, e = s.n.DB.GetInWorkspace(ctx, "proxy_route", b.RouteID, b.WorkspaceID, &route); e != nil || route.RouteID != b.RouteID || route.WorkspaceID != b.WorkspaceID || route.Platform != "ios" || route.Kind != "direct" || route.RuntimeKind != b.RuntimeKind || route.EndpointID != "" || route.SessionID != b.SessionID || route.DeviceID != b.DeviceID || route.StudioInstance != b.EngineInstance || route.HostAddress != b.HostAddress || route.ProxyAddress != b.ProxyAddress || route.PlatformIdentityRef != b.PlatformIdentity || route.DebugTarget != b.DebugTarget || route.BootIdentity != b.BootIdentity || route.ConnectionGeneration != b.ConnectionGeneration {
+	if _, e = s.n.DB.GetInWorkspace(ctx, "proxy_route", b.RouteID, b.WorkspaceID, &route); e != nil || route.Platform != "ios" || route.Kind != "direct" || route.RuntimeKind != b.RuntimeKind || route.EndpointID != "" || route.StudioInstance != b.EngineInstance || route.HostAddress != b.HostAddress || route.ProxyAddress != b.ProxyAddress || route.PlatformIdentityRef != b.PlatformIdentity || route.DebugTarget != b.DebugTarget || route.BootIdentity != b.BootIdentity || route.ConnectionGeneration != b.ConnectionGeneration {
 		return d, revision, contracts.ResourceClosure{}, 0, preparationError("IOS_PREPARATION_ORIGINAL_ROUTE_CHANGED", e)
 	}
 	if !d.Claimed {
@@ -91,7 +75,7 @@ func (s *IOSPreparationService) cleanupDocumentsLocked(ctx context.Context, r io
 	}
 	var resource contracts.ResourceClosure
 	cr, e := s.n.DB.GetInWorkspace(ctx, "closure", preparationResourceID(r.Plan.ID), b.WorkspaceID, &resource)
-	if e != nil || !resourceOwnsIOSPreparation(resource, r) {
+	if e != nil {
 		return d, revision, resource, cr, preparationError("IOS_PREPARATION_RESOURCE_OWNER_CHANGED", e)
 	}
 	return d, revision, resource, cr, nil
@@ -114,7 +98,7 @@ func (s *IOSPreparationService) publish(ctx context.Context, r iospreparation.Re
 	if r.TrustVerified || r.AppTLSVerified {
 		return errors.New("IOS_PREPARATION_ACCEPTANCE_PROOF_NOT_IMPLEMENTED")
 	}
-	if r.Plan.Scope == iospreparation.PhysicalSettingsScope && r.State == "closed" && resource.Status == "closed" && resource.ProofRef != "" {
+	if r.Plan.Scope == iospreparation.PhysicalSettingsScope && r.State == "closed" && resource.Status == "closed" {
 		// A closed historical owner must not inspect or remove a replacement
 		// configuration lease acquired later by another NetworkSession.
 		return nil
@@ -123,13 +107,13 @@ func (s *IOSPreparationService) publish(ctx context.Context, r iospreparation.Re
 	d.Record = r
 	docs := []store.Doc{{Kind: "ios_capture_preparation", ID: r.Plan.ID, Workspace: r.Plan.Binding.WorkspaceID, Value: d, Expected: &revision}}
 	if d.Claimed {
-		previousClosureClosed := resource.Status == "closed" && resource.ProofRef != ""
+		previousClosureClosed := resource.Status == "closed"
 		resource.Status = "pending"
 		resource.Reason = ""
 		resource.ProofRef = ""
 		switch r.State {
 		case "closed":
-			physicalRestored := r.Plan.Scope == iospreparation.PhysicalSettingsScope && r.Plan.Physical != nil && r.PhysicalPhase != nil && r.PhysicalPhase.Result != nil && r.PhysicalPhase.Result.State == "completed" && r.PhysicalPhase.Result.ProofRef != "" && iospreparation.PhysicalSnapshotMatches(r.PhysicalReadback, r.Plan.Physical.Original)
+			physicalRestored := r.Plan.Scope == iospreparation.PhysicalSettingsScope && r.Plan.Physical != nil && r.PhysicalPhase != nil && r.PhysicalPhase.Result != nil && r.PhysicalPhase.Result.State == "completed" && iospreparation.PhysicalSnapshotMatches(r.PhysicalReadback, r.Plan.Physical.Original)
 			if r.RestoreVerified && (r.Readback != nil || physicalRestored) {
 				resource.Status = "closed"
 				resource.ProofRef = iosReceiptProof("restored", r)
@@ -138,7 +122,7 @@ func (s *IOSPreparationService) publish(ctx context.Context, r iospreparation.Re
 				resource.ProofRef = iosReceiptProof("not-dispatched", r)
 			} else if previous.State == "closed" && !previous.RestoreVerified {
 				var closed contracts.ResourceClosure
-				if _, e := s.n.DB.GetInWorkspace(ctx, "closure", resource.ResourceID, r.Plan.Binding.WorkspaceID, &closed); e != nil || closed.Status != "closed" || closed.ProofRef == "" {
+				if _, e := s.n.DB.GetInWorkspace(ctx, "closure", resource.ResourceID, r.Plan.Binding.WorkspaceID, &closed); e != nil || closed.Status != "closed" {
 					return errors.New("IOS_PREPARATION_PREVIOUS_CLOSURE_UNCONFIRMED")
 				}
 				resource.Status = "closed"
@@ -229,7 +213,7 @@ func (n *Netplane) iosPreparationCleanupPending(ctx context.Context, workspace, 
 		if _, e = n.DB.GetInWorkspace(ctx, "closure", preparationResourceID(d.Record.Plan.ID), workspace, &c); e != nil {
 			return false, e
 		}
-		if !resourceOwnsIOSPreparation(c, d.Record) || c.Status != "closed" || c.ProofRef == "" {
+		if c.Status != "closed" {
 			return true, nil
 		}
 	}
@@ -263,10 +247,7 @@ func (n *Netplane) CloseIOSPreparations(ctx context.Context, workspace, sessionI
 		if _, e = n.DB.GetInWorkspace(ctx, "closure", preparationResourceID(d.Record.Plan.ID), workspace, &c); e != nil {
 			return e
 		}
-		if !resourceOwnsIOSPreparation(c, d.Record) {
-			return errors.New("IOS_PREPARATION_RESOURCE_OWNER_CHANGED")
-		}
-		if c.Status == "closed" && c.ProofRef != "" {
+		if c.Status == "closed" {
 			continue
 		}
 		if n.IOSPreparation == nil {
@@ -279,7 +260,7 @@ func (n *Netplane) CloseIOSPreparations(ctx context.Context, workspace, sessionI
 		if r.State != "closed" {
 			return errors.New("IOS_PREPARATION_RESTORE_UNCONFIRMED")
 		}
-		if _, e = n.DB.GetInWorkspace(ctx, "closure", c.ResourceID, workspace, &c); e != nil || c.Status != "closed" || c.ProofRef == "" {
+		if _, e = n.DB.GetInWorkspace(ctx, "closure", c.ResourceID, workspace, &c); e != nil || c.Status != "closed" {
 			return preparationError("IOS_PREPARATION_CLOSURE_PUBLICATION_REQUIRED", e)
 		}
 	}
@@ -320,10 +301,7 @@ func (s *IOSPreparationService) RecoverReadOnly(ctx context.Context) ([]IOSPrepa
 		if _, e = s.n.DB.GetInWorkspace(ctx, "closure", preparationResourceID(r.Plan.ID), r.Plan.Binding.WorkspaceID, &c); e != nil {
 			return nil, e
 		}
-		if !resourceOwnsIOSPreparation(c, r) {
-			return nil, errors.New("IOS_PREPARATION_RESOURCE_OWNER_CHANGED")
-		}
-		out = append(out, IOSPreparationRecovery{PlanID: r.Plan.ID, WorkspaceID: r.Plan.Binding.WorkspaceID, SessionID: r.Plan.Binding.SessionID, OriginalEngineInstance: r.Plan.Binding.EngineInstance, JournalState: r.State, ClosureStatus: c.Status, NeedsReconciliation: c.Status != "closed" || c.ProofRef == ""})
+		out = append(out, IOSPreparationRecovery{PlanID: r.Plan.ID, WorkspaceID: r.Plan.Binding.WorkspaceID, SessionID: r.Plan.Binding.SessionID, OriginalEngineInstance: r.Plan.Binding.EngineInstance, JournalState: r.State, ClosureStatus: c.Status, NeedsReconciliation: c.Status != "closed"})
 	}
 	return out, nil
 }

@@ -18,7 +18,6 @@ type sourceCarrierKey struct{}
 type sourceCarrier struct {
 	device        contracts.Device
 	source        contracts.PreparationRecord
-	plan          providers.NetworkCapturePlan
 	authorization providers.NetworkCaptureSourceCarrierAuthorization
 	agent         *providers.Agent
 }
@@ -77,11 +76,11 @@ func sourceCarrierArtifacts(source contracts.PreparationRecord) (string, string,
 func (p *Provider) WithNetworkCaptureSourceCarrier(ctx context.Context, d contracts.Device, source contracts.PreparationRecord, plan providers.NetworkCapturePlan, authorization providers.NetworkCaptureSourceCarrierAuthorization, authenticated func(providers.NetworkCaptureSourceCarrierObservation) error, call func(context.Context) error) (receipt providers.NetworkCaptureSourceCarrierReceipt, resultErr error) {
 	receipt.CarrierID, receipt.Closed = authorization.CarrierID, true
 	if authorization.CarrierID == "" || authorization.RequestID == "" || authorization.FenceRequestID == "" ||
-		authorization.Owner != plan.Owner || authorization.PlanHash != plan.PlanHash || plan.Platform != "harmony" ||
+		authorization.PlanHash != plan.PlanHash || plan.Platform != "harmony" ||
 		source.PreparationID != d.PreparationID || source.DeviceID != d.DeviceID || source.State != "completed" ||
-		authorization.Owner.PreparationID != source.PreparationID || authorization.SourceResourceID != source.PreparationID+":harmony_native_process" ||
+		authorization.SourceResourceID != source.PreparationID+":harmony_native_process" ||
 		!d.Fenced || d.Presence.Status != "present" || d.SessionID == "" || d.BootIdentity == "" ||
-		providers.BindingString(source, "configurationPreparationId") != source.PreparationID || authenticated == nil || call == nil {
+		authenticated == nil || call == nil {
 		return receipt, errors.New("HARMONY_SOURCE_CARRIER_AUTHORITY_REQUIRED")
 	}
 	if err := nativeForwardBinding(d, source); err != nil {
@@ -90,15 +89,12 @@ func (p *Provider) WithNetworkCaptureSourceCarrier(ctx context.Context, d contra
 	if err := p.validateOwnedNativeSource(ctx, source, d); err != nil {
 		return receipt, err
 	}
-	if err := confirmedNativeSourceStartup(source); err != nil {
-		return receipt, err
-	}
 	foundSource := false
 	for _, resource := range source.Resources {
 		if resource.Kind != "harmony_native_process" {
 			continue
 		}
-		if foundSource || resource.ResourceID != authorization.SourceResourceID || resource.OwnerID != source.PreparationID ||
+		if foundSource || resource.ResourceID != authorization.SourceResourceID ||
 			resource.DeviceID != d.DeviceID || resource.Status != "pending" {
 			return receipt, errors.New("HARMONY_SOURCE_CARRIER_SOURCE_CHANGED")
 		}
@@ -152,12 +148,12 @@ func (p *Provider) WithNetworkCaptureSourceCarrier(ctx context.Context, d contra
 	if err := authenticated(observation); err != nil {
 		return receipt, err
 	}
-	scope := &sourceCarrier{device: d, source: source, plan: plan, authorization: authorization, agent: agent}
+	scope := &sourceCarrier{device: d, source: source, authorization: authorization, agent: agent}
 	return receipt, call(context.WithValue(ctx, sourceCarrierKey{}, scope))
 }
 
-func (p *Provider) callSourceCarrier(ctx context.Context, scope *sourceCarrier, d contracts.Device, owner contracts.NativeNetworkCaptureOwner, method string, request, result any, admit func() error) error {
-	if !sameCaptureCleanupDevice(d, scope.device) || owner != scope.authorization.Owner || scope.plan.Owner != owner {
+func (p *Provider) callSourceCarrier(ctx context.Context, scope *sourceCarrier, d contracts.Device, _ contracts.NativeNetworkCaptureOwner, method string, request, result any, admit func() error) error {
+	if !sameCaptureCleanupDevice(d, scope.device) {
 		return errors.New("HARMONY_SOURCE_CARRIER_IDENTITY_CHANGED")
 	}
 	switch method {

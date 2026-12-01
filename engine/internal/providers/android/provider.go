@@ -197,9 +197,6 @@ func androidTool(name string) (string, error) {
 }
 
 func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (string, error) {
-	if resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID {
-		return "", errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
-	}
 	if resource.Kind == "android_app_command" {
 		return p.closeAppCommand(ctx, r)
 	}

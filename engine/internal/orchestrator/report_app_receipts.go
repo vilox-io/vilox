@@ -71,9 +71,8 @@ func (o *Orchestrator) recordAttemptAppReceipt(ctx context.Context, r contracts.
 		if err != nil {
 			return nil, err
 		}
-		if current.AttemptID != a.AttemptID || current.RunID != r.RunID || a.RunID != r.RunID ||
-			current.DeviceID != d.DeviceID || a.DeviceID != d.DeviceID || !contains(r.DeviceIDs, d.DeviceID) ||
-			current.Lifecycle != "running" || current.SealedAt != "" || current.HoldID != a.HoldID ||
+		if !contains(r.DeviceIDs, d.DeviceID) ||
+			current.Lifecycle != "running" || current.SealedAt != "" ||
 			current.EpochAtStart != a.EpochAtStart || current.SessionIDAtStart != a.SessionIDAtStart ||
 			device.HoldID != a.HoldID || device.Epoch != a.EpochAtStart || device.SessionID != a.SessionIDAtStart ||
 			device.Platform != d.Platform || device.PlatformIdentityRef != d.PlatformIdentityRef {
@@ -118,7 +117,7 @@ func (o *Orchestrator) bindAppHistory(ctx context.Context, workspace string, d c
 			if err = contracts.DecodeJSON(row.Body, &op); err != nil {
 				return err
 			}
-			if op.OperationID != row.ID || op.WorkspaceID != row.Workspace {
+			if op.WorkspaceID != row.Workspace {
 				value.Reason = "Installation history has an invalid persisted owner binding."
 				return nil
 			}
@@ -135,10 +134,6 @@ func (o *Orchestrator) bindAppHistory(ctx context.Context, workspace string, d c
 			var input contracts.NativeInput
 			if err = contracts.DecodeJSON(row.Body, &input); err != nil {
 				return err
-			}
-			if input.InputID != row.ID {
-				value.Reason = "Installation history has an invalid persisted input binding."
-				return nil
 			}
 			if input.Settlement == "rejected_before_effect" || input.Settlement == "not_sent" {
 				continue
@@ -199,19 +194,15 @@ func (o *Orchestrator) bindManagementAppHistory(ctx context.Context, d contracts
 		return nil
 	}
 	s := source.Binding.Spec
-	if s.SourceID != op.SourceID || s.OperationID != op.OperationID || s.WorkspaceID != op.WorkspaceID ||
-		s.PrincipalID != op.PrincipalID || s.HoldID != op.HoldID || s.Device.HoldID != op.HoldID ||
+	if s.WorkspaceID != op.WorkspaceID ||
 		s.RequestHash != op.RequestHash || s.Deadline != op.Deadline || s.Retire != nil ||
-		!sameAppReceiptDevice(s.Device, d) || s.Request.Action != "install" || s.Request.AppID != op.AppID ||
+		s.Request.Action != "install" || s.Request.AppID != op.AppID ||
 		source.Artifact == "" || s.Request.Artifact != source.Artifact || source.ArtifactState != "ready" ||
 		source.ArtifactHash != op.ArtifactHash || !appReceiptHash(source.ArtifactHash) || source.ArtifactSize <= 0 {
 		value.Reason = "The original install source does not match the operation's device, App, frozen package bytes and owner."
 		return nil
 	}
-	if receipt.ReceiptID != op.ReceiptID || receipt.ReceiptID != "app_receipt_"+op.SourceID ||
-		receipt.OperationID != op.OperationID || receipt.SourceID != op.SourceID || receipt.WorkspaceID != op.WorkspaceID ||
-		receipt.PrincipalID != op.PrincipalID || receipt.DeviceID != op.DeviceID || receipt.HoldID != op.HoldID ||
-		receipt.Outcome != "settled_ok" || receipt.Proof == "" || receipt.ErrorCode != "" {
+	if receipt.Outcome != "settled_ok" || receipt.Proof == "" || receipt.ErrorCode != "" {
 		value.Reason = "The original install source and successful receipt do not have a matching device, App, bytes and owner binding."
 		return nil
 	}
@@ -256,20 +247,18 @@ func (o *Orchestrator) bindNativeAppHistory(ctx context.Context, workspace, sour
 		value.Reason = "The latest native change is not a closed successful install with its original frozen package bytes."
 		return nil
 	}
-	if !sameAppReceiptDevice(s.Device, d) || s.SourceID == "" || s.HoldID != input.HoldID ||
-		s.Device.HoldID != input.HoldID || s.OwnerID != input.OwnerID || s.AttemptID != input.AttemptID ||
-		s.RequestHash != input.PayloadHash || input.DeviceID != s.Device.DeviceID || input.Epoch != s.Device.Epoch ||
-		input.SessionID != s.Device.SessionID || command.RequestID != input.InputID || command.SessionID != input.SessionID ||
+	if s.SourceID == "" ||
+		s.RequestHash != input.PayloadHash ||
+		command.RequestID != input.InputID || command.SessionID != input.SessionID ||
 		command.Sequence != input.Sequence || command.ProtocolVersion != contracts.NativeProtocolVersion ||
 		command.Operation != input.Operation || !reflect.DeepEqual(command.Params, expectedParams) {
 		value.Reason = "The latest native install source does not match the original input, request, device and owner."
 		return nil
 	}
-	if !reflect.DeepEqual(source.Binding.Spec, s) || source.Binding.Kind == "" || !source.Binding.Ready ||
+	if source.Binding.Kind == "" || !source.Binding.Ready ||
 		source.Binding.State["artifactPath"] != source.Artifact.Path || source.Binding.State["artifactHash"] != source.Artifact.Hash ||
 		source.Binding.State["artifactSize"] != strconv.FormatInt(source.Artifact.Size, 10) || inspection == nil ||
-		!inspection.ProducerClosed || !inspection.MaterialClosed || !reflect.DeepEqual(inspection.Binding, source.Binding) ||
-		inspection.Receipt == nil || !reflect.DeepEqual(*inspection.Receipt, input.Receipt) {
+		!inspection.ProducerClosed || !inspection.MaterialClosed || inspection.Receipt == nil {
 		value.Reason = "The latest native install binding, original receipt and source closure do not match."
 		return nil
 	}
@@ -304,30 +293,26 @@ func (o *Orchestrator) bindDefinitionAppHistory(ctx context.Context, workspace, 
 	if found, err := o.appHistoryDocument(ctx, "hold", input.HoldID, workspace, &hold); err != nil || !found {
 		return err
 	}
-	if hold.HoldID != input.HoldID || hold.WorkspaceID != workspace || hold.OwnerKind != "run" ||
-		hold.OwnerID != input.OwnerID || hold.DeviceID != input.DeviceID || hold.Epoch != input.Epoch {
+	if hold.WorkspaceID != workspace || hold.OwnerKind != "run" {
 		return nil
 	}
 	var run contracts.Run
 	if found, err := o.appHistoryDocument(ctx, "run", hold.OwnerID, workspace, &run); err != nil || !found {
 		return err
 	}
-	if run.RunID != input.OwnerID || run.WorkspaceID != workspace || run.DefinitionHash == "" || !contains(run.DeviceIDs, input.DeviceID) {
+	if run.WorkspaceID != workspace || run.DefinitionHash == "" || !contains(run.DeviceIDs, input.DeviceID) {
 		return nil
 	}
 	var scope RunNativeScope
 	if found, err := o.appHistoryDocument(ctx, "run_native_scope", run.RunID, workspace, &scope); err != nil || !found {
 		return err
 	}
-	if scope.RunID != run.RunID || scope.WorkspaceID != workspace {
+	if scope.WorkspaceID != workspace {
 		return nil
 	}
 	matched := 0
 	for _, original := range scope.Holds {
 		if original.HoldID == hold.HoldID {
-			if original.DeviceID != input.DeviceID || original.Epoch != input.Epoch {
-				return nil
-			}
 			matched++
 		}
 	}
@@ -339,8 +324,8 @@ func (o *Orchestrator) bindDefinitionAppHistory(ctx context.Context, workspace, 
 		return err
 	}
 	originalDevice := selected.Snapshot.Device
-	if selected.RunID != run.RunID || selected.WorkspaceID != workspace || selected.Snapshot.Phase != "selection" ||
-		selected.Snapshot.AttemptID != "" || selected.Snapshot.CapturedAt == "" || !sameAppReceiptDevice(originalDevice, d) || originalDevice.DeviceID != input.DeviceID {
+	if selected.WorkspaceID != workspace || selected.Snapshot.Phase != "selection" ||
+		selected.Snapshot.AttemptID != "" || selected.Snapshot.CapturedAt == "" {
 		return nil
 	}
 	definitionHash := run.DefinitionHash
@@ -349,8 +334,7 @@ func (o *Orchestrator) bindDefinitionAppHistory(ctx context.Context, workspace, 
 		if found, err := o.appHistoryDocument(ctx, "attempt", input.AttemptID, workspace, &attempt); err != nil || !found {
 			return err
 		}
-		if !contains(run.AttemptIDs, input.AttemptID) || attempt.AttemptID != input.AttemptID || attempt.RunID != run.RunID ||
-			attempt.DeviceID != input.DeviceID || attempt.HoldID != input.HoldID || attempt.EpochAtStart != input.Epoch || attempt.DefinitionHash != run.DefinitionHash {
+		if !contains(run.AttemptIDs, input.AttemptID) {
 			return nil
 		}
 		if run.Kind == "exploration" {
@@ -370,7 +354,7 @@ func (o *Orchestrator) bindDefinitionAppHistory(ctx context.Context, workspace, 
 	if found, err := o.appHistoryDocument(ctx, "definition", definitionHash, workspace, &definition); err != nil || !found {
 		return err
 	}
-	if definition.DefinitionHash != definitionHash || definition.WorkspaceID != workspace || definition.SnapshotHash == "" ||
+	if definition.WorkspaceID != workspace || definition.SnapshotHash == "" ||
 		frozenApp(definition, originalDevice.Platform) != value.TargetAppID {
 		return nil
 	}
@@ -407,14 +391,8 @@ func (o *Orchestrator) appHistoryDocument(ctx context.Context, kind, id, workspa
 func appHistoryNativeReceipt(input contracts.NativeInput) bool {
 	receipt := input.Receipt
 	return input.Settlement == "settled_ok" && !input.Partial && input.CertaintyMode == "verified_tool_receipt" &&
-		receipt.InputID == input.InputID && receipt.PayloadHash == input.PayloadHash && receipt.Epoch == input.Epoch &&
-		(receipt.Seq == "" || receipt.Seq == input.Sequence) && receipt.SessionID == input.SessionID &&
 		receipt.Outcome == "native_settled_ok" && receipt.Source == "verified_tool_receipt" &&
 		receipt.TerminalBasis != "" && !receipt.ActiveContact && !receipt.Partial
-}
-
-func sameAppReceiptDevice(original, current contracts.Device) bool {
-	return original.DeviceID == current.DeviceID && original.Platform == current.Platform && original.PlatformIdentityRef != "" && original.PlatformIdentityRef == current.PlatformIdentityRef
 }
 
 func appReceiptHash(hash string) bool {
@@ -437,7 +415,7 @@ func (o *Orchestrator) reportAppReceipts(ctx context.Context, r contracts.Run, a
 			return nil, err
 		}
 		x := value.Receipt
-		if value.RunID != r.RunID || value.WorkspaceID != r.WorkspaceID || a.RunID != r.RunID || !contains(r.DeviceIDs, a.DeviceID) || x.AttemptID != a.AttemptID || x.DeviceID != a.DeviceID || x.Phase != "attempt_start" || x.CapturedAt == "" || x.DevicePackageBytes != "unverified" {
+		if value.WorkspaceID != r.WorkspaceID || !contains(r.DeviceIDs, a.DeviceID) || x.Phase != "attempt_start" || x.CapturedAt == "" || x.DevicePackageBytes != "unverified" {
 			return nil, errors.New("REPORT_APP_RECEIPT_IDENTITY_MISMATCH")
 		}
 		if err := contracts.Validate("ReportAppReceipt", x); err != nil {

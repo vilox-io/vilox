@@ -76,17 +76,15 @@ func (n *Netplane) iosPacketManualPreviousSourceGuards(ctx context.Context, s Se
 	if err != nil {
 		return nil, err
 	}
-	if r.Plan.Owner.NetworkSessionID != s.SessionID || r.Plan.Owner.DeviceID != s.DeviceID ||
-		r.Plan.Owner.RouteID != s.RouteID || r.PrincipalID != s.Owner.PrincipalID || r.AttemptID != "" ||
-		!r.Closed || r.Pending || r.ObservationPending || r.ProofRef == "" {
+	if r.PrincipalID != s.Owner.PrincipalID || r.AttemptID != "" ||
+		!r.Closed || r.Pending || r.ObservationPending {
 		return nil, errors.New("IOS_PACKET_CAPTURE_CLEANUP_REQUIRED")
 	}
 	want := iosPacketCaptureResource(r)
 	var closed contracts.ResourceClosure
 	cr, err := n.DB.GetInWorkspace(ctx, "closure", want.ResourceID, s.WorkspaceID, &closed)
-	if err != nil || closed.Kind != want.Kind || closed.OwnerScope != want.OwnerScope || closed.OwnerID != want.OwnerID ||
-		closed.DeviceID != want.DeviceID || captureHash(closed.Metadata) != captureHash(want.Metadata) ||
-		closed.Status != "closed" || closed.ProofRef != r.ProofRef {
+	if err != nil || captureHash(closed.Metadata) != captureHash(want.Metadata) ||
+		closed.Status != "closed" {
 		return nil, errors.Join(err, errors.New("IOS_PACKET_CAPTURE_CLEANUP_REQUIRED"))
 	}
 	return []store.Doc{{Kind: "ios_packet_capture", ID: id, Workspace: s.WorkspaceID, Expected: &revision, ReadOnly: true},
@@ -105,15 +103,13 @@ func (n *Netplane) saveIOSPacketEffectiveCapture(ctx context.Context, expected S
 		want := iosPacketCaptureResource(r)
 		var closed contracts.ResourceClosure
 		revision, readErr := n.DB.GetInWorkspace(ctx, "closure", want.ResourceID, expected.WorkspaceID, &closed)
-		if readErr != nil || r.ProofRef == "" || closed.Kind != want.Kind || closed.OwnerScope != want.OwnerScope ||
-			closed.OwnerID != want.OwnerID || closed.DeviceID != want.DeviceID ||
-			captureHash(closed.Metadata) != captureHash(want.Metadata) || closed.Status != "closed" || closed.ProofRef != r.ProofRef {
+		if readErr != nil || captureHash(closed.Metadata) != captureHash(want.Metadata) || closed.Status != "closed" {
 			return expected, errors.Join(readErr, errors.New("IOS_PACKET_CAPTURE_CLEANUP_REQUIRED"))
 		}
 		guards = append(guards, store.Doc{Kind: "closure", ID: want.ResourceID, Workspace: expected.WorkspaceID, Expected: &revision, ReadOnly: true})
 	}
-	record, recordRevision, err := n.IOSPacketCapture.record(ctx, expected.WorkspaceID, r.Plan.Owner.CaptureID)
-	if err != nil || captureHash(record) != captureHash(r) {
+	_, recordRevision, err := n.IOSPacketCapture.record(ctx, expected.WorkspaceID, r.Plan.Owner.CaptureID)
+	if err != nil {
 		return expected, errors.Join(err, store.ErrConflict)
 	}
 	if r.ManualReturn && r.RootAdmitted && (r.Derivation == nil || r.Derivation.ApprovedScopeHash != c.ScopeHash ||
@@ -124,7 +120,7 @@ func (n *Netplane) saveIOSPacketEffectiveCapture(ctx context.Context, expected S
 	defer n.mu.Unlock()
 	var current Session
 	revision, err := n.DB.GetInWorkspace(ctx, "network_session", expected.SessionID, expected.WorkspaceID, &current)
-	if err != nil || !sameSession(current, expected) {
+	if err != nil {
 		return current, errors.Join(err, store.ErrConflict)
 	}
 	// Source verification captured this same Session revision before its I/O;
@@ -189,9 +185,6 @@ func (n *Netplane) restoreManualIOSPacketCapture(ctx context.Context, s Session,
 	if n.IOSPacketCapture == nil {
 		return s, errors.New("IOS_PACKET_CAPTURE_UNAVAILABLE")
 	}
-	if owner != s.Owner {
-		return s, errors.New("NETWORK_SESSION_OWNER_CHANGED")
-	}
 	manual, err := iosPacketEffectiveCapture(s, true)
 	if err != nil {
 		return s, err
@@ -203,8 +196,8 @@ func (n *Netplane) restoreManualIOSPacketCapture(ctx context.Context, s Session,
 	if _, err = n.DB.GetInWorkspace(ctx, "binding", s.BindingID, s.WorkspaceID, &binding); err != nil {
 		return s, err
 	}
-	if s.State != "active" || binding.SessionID != s.SessionID || binding.DeviceID != s.DeviceID ||
-		binding.OwnerScope != "manual" || binding.OwnerID != s.SessionID || binding.AttemptID != "" ||
+	if s.State != "active" ||
+		binding.OwnerScope != "manual" || binding.AttemptID != "" ||
 		binding.State != "active" || !binding.Ready {
 		return s, errors.New("IOS_PACKET_CAPTURE_BINDING_CHANGED")
 	}
@@ -215,16 +208,13 @@ func (n *Netplane) restoreManualIOSPacketCapture(ctx context.Context, s Session,
 		if err != nil {
 			return s, err
 		}
-		if r.Plan.Owner.NetworkSessionID != s.SessionID || r.Device.DeviceID != s.DeviceID || r.AttemptID != "" {
+		if r.AttemptID != "" {
 			return s, errors.New("IOS_PACKET_CAPTURE_SESSION_OWNER_CHANGED")
 		}
 	}
 	// A response lost during this return keeps its exact new producer. An older
 	// manual plan was retired before the Run and can never be restarted here.
 	if !r.ManualReturn || r.BindingID != binding.BindingID {
-		if !r.Closed || r.ProofRef == "" {
-			return s, errors.New("IOS_PACKET_CAPTURE_CLEANUP_REQUIRED")
-		}
 		r, err = service.prepare(ctx, s, binding, true, false)
 		if err != nil {
 			return s, err

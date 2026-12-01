@@ -106,13 +106,13 @@ func (o *Orchestrator) verifyTestFixture(ctx context.Context, def workersup.Defi
 }
 
 func (o *Orchestrator) fixtureRoute(ctx context.Context, workspace string, device contracts.Device, selected fixtureRoute, scheme string) (contracts.HostServiceRoute, error) {
-	if selected.RouteID == "" || selected.RouteProofRef == "" || selected.Origin == "" {
+	if selected.RouteID == "" {
 		return contracts.HostServiceRoute{}, errors.New("NETWORK_FIXTURE_ROUTE_REQUIRED")
 	}
 	route, err := o.Net.HostRoutes.Get(ctx, workspace, selected.RouteID)
 	origin, parseErr := url.Parse(route.HostOrigin)
 	if err != nil || parseErr != nil || origin.Scheme != scheme || route.State != "ready" ||
-		route.RouteID != selected.RouteID || route.ProofRef != selected.RouteProofRef || route.DeviceOrigin != selected.Origin ||
+		route.DeviceOrigin != selected.Origin ||
 		route.DeviceID != device.DeviceID || route.PlatformIdentityRef != device.PlatformIdentityRef ||
 		route.BootIdentity != device.BootIdentity || route.ConnectionGeneration != device.ConnectionGeneration {
 		return contracts.HostServiceRoute{}, errors.New("NETWORK_FIXTURE_ROUTE_NOT_READY")

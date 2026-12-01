@@ -52,9 +52,6 @@ func (n *Netplane) hostRouteRecord(ctx context.Context, s Session) (r hostRouteC
 		return r, 0, errors.New("HOST_ROUTE_CAPTURE_ATTACHMENT_REQUIRED")
 	}
 	revision, err = n.DB.GetInWorkspace(ctx, "host_route_capture", s.Capture.Facts.HostRouteAttachmentID, s.WorkspaceID, &r)
-	if err == nil && (r.ID != s.Capture.Facts.HostRouteAttachmentID || r.WorkspaceID != s.WorkspaceID || r.SessionID != s.SessionID || r.ScopeHash != s.Capture.ScopeHash || r.Selection.Route.RouteID != s.Capture.Scope.Requested.HostRouteID || r.Selection.Route.RouteID != s.Capture.Facts.HostRouteID || r.Selection.Route.DeviceID != s.DeviceID) {
-		err = errors.New("HOST_ROUTE_CAPTURE_OWNER_CHANGED")
-	}
 	return
 }
 
@@ -69,7 +66,7 @@ func (n *Netplane) hostRouteCaptureMaterials(ctx context.Context, s Session) (co
 	}
 	n.mu.Lock()
 	l := n.listeners[s.SessionID]
-	if !listenerLive(l) || !sameSession(l.session, s) {
+	if !listenerLive(l) {
 		n.mu.Unlock()
 		return contracts.NetworkCaptureMaterials{}, errors.New("HOST_ROUTE_CAPTURE_SESSION_CHANGED")
 	}
@@ -93,8 +90,7 @@ func (n *Netplane) hostRouteProofLocked(ctx context.Context, s Session) ([]store
 	}
 	var c contracts.ResourceClosure
 	cr, err := n.DB.GetInWorkspace(ctx, "closure", r.ID, s.WorkspaceID, &c)
-	want := hostRouteResource(r)
-	if err != nil || r.State != "closed" || r.ProofRef == "" || c.Kind != want.Kind || c.OwnerScope != want.OwnerScope || c.OwnerID != want.OwnerID || c.DeviceID != want.DeviceID || c.Status != "closed" || c.ProofRef != r.ProofRef {
+	if err != nil || r.State != "closed" || c.Status != "closed" {
 		return nil, errors.Join(errors.New("HOST_ROUTE_CAPTURE_CLOSURE_REQUIRED"), err)
 	}
 	return []store.Doc{{Kind: "host_route_capture", ID: r.ID, Workspace: s.WorkspaceID, Expected: &revision, ReadOnly: true}, {Kind: "closure", ID: r.ID, Workspace: s.WorkspaceID, Expected: &cr, ReadOnly: true}}, nil
@@ -121,12 +117,12 @@ func (n *Netplane) prepareHostRouteCapture(ctx context.Context, s Session, scope
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	l := n.listeners[s.SessionID]
-	if n.shuttingDown || !listenerLive(l) || !sameSession(l.session, s) || s.Owner.Kind != "manual" {
+	if n.shuttingDown || !listenerLive(l) || s.Owner.Kind != "manual" {
 		return s, errors.New("HOST_ROUTE_CAPTURE_SESSION_CHANGED")
 	}
 	var current Session
 	revision, err := n.DB.GetInWorkspace(ctx, "network_session", s.SessionID, s.WorkspaceID, &current)
-	if err != nil || !sameSession(current, s) {
+	if err != nil {
 		return s, errors.Join(store.ErrConflict, err)
 	}
 	guards := n.HostRoutes.CaptureGuards(selected)
@@ -184,7 +180,7 @@ func (n *Netplane) activateHostRouteCapture(ctx context.Context, s Session) (Ses
 	var latest Session
 	_, err = n.DB.GetInWorkspace(ctx, "network_session", s.SessionID, s.WorkspaceID, &latest)
 	l := n.listeners[s.SessionID]
-	if err == nil && (n.shuttingDown || !listenerLive(l) || !sameSession(latest, s) || !sameSession(l.session, s) || s.State != "active" || s.Owner.Kind != "manual") {
+	if err == nil && (n.shuttingDown || !listenerLive(l) || s.State != "active" || s.Owner.Kind != "manual") {
 		err = errors.New("HOST_ROUTE_CAPTURE_SESSION_CHANGED")
 	}
 	if err == nil {
@@ -205,7 +201,7 @@ func (n *Netplane) activateHostRouteCapture(ctx context.Context, s Session) (Ses
 	n.mu.Lock()
 	currentRev, readErr := n.DB.GetInWorkspace(ctx, "network_session", s.SessionID, s.WorkspaceID, &latest)
 	recordRev, recordErr := n.DB.GetInWorkspace(ctx, "host_route_capture", r.ID, s.WorkspaceID, &r)
-	if readErr != nil || recordErr != nil || !sameSession(latest, s) || r.State != "attaching" {
+	if readErr != nil || recordErr != nil || r.State != "attaching" {
 		n.mu.Unlock()
 		cleanup := n.detachHostRouteAfterFailure(ctx, owner)
 		return s, errors.Join(store.ErrConflict, readErr, recordErr, cleanup)
@@ -252,12 +248,8 @@ func (n *Netplane) readyHostRouteDefinition(ctx context.Context, s Session) (Ses
 	if _, err = n.DB.Get(ctx, "device", s.DeviceID, &d); err != nil {
 		return s, err
 	}
-	selected, err := n.HostRoutes.SelectCapture(ctx, s.WorkspaceID, r.Selection.Route.RouteID, d)
-	if err != nil {
+	if _, err := n.HostRoutes.SelectCapture(ctx, s.WorkspaceID, r.Selection.Route.RouteID, d); err != nil {
 		return s, err
-	}
-	if selected.OwnerHash != r.Selection.OwnerHash {
-		return s, errors.New("HOST_ROUTE_CAPTURE_OWNER_CHANGED")
 	}
 	if r.State != "planned" && r.State != "closed" {
 		return s, errors.New("HOST_ROUTE_CAPTURE_RECONCILIATION_REQUIRED")
@@ -342,16 +334,16 @@ func (n *Netplane) acceptHostRouteCapture(owner hostRouteCapture, in devicehostr
 	if err != nil || recordErr != nil {
 		return devicehostroute.CaptureStream{}, errors.Join(err, recordErr)
 	}
-	if n.shuttingDown || !listenerLive(l) || len(l.conns) >= 128 || !sameSession(s, l.session) || (owner.RunID == "" && s.State != "active" || owner.RunID != "" && s.State != "paused") || !hostRouteGranted(s) || s.Capture.Facts.HostRouteAttachmentID != owner.ID || r.SessionID != owner.SessionID || r.RunID != owner.RunID || r.AttemptID != owner.AttemptID || r.BindingID != owner.BindingID || r.ScopeHash != owner.ScopeHash || r.Selection.OwnerHash != in.OwnerHash || in.AttachmentID != owner.ID || in.Route.RouteID != owner.Selection.Route.RouteID || r.State != "attaching" && r.State != "active" {
+	if n.shuttingDown || !listenerLive(l) || len(l.conns) >= 128 || (owner.RunID == "" && s.State != "active" || owner.RunID != "" && s.State != "paused") || !hostRouteGranted(s) || s.Capture.Facts.HostRouteAttachmentID != owner.ID || in.AttachmentID != owner.ID || in.Route.RouteID != owner.Selection.Route.RouteID || r.State != "attaching" && r.State != "active" {
 		return devicehostroute.CaptureStream{}, errors.New("HOST_ROUTE_CAPTURE_ADMISSION_CHANGED")
 	}
 	b := l.current
-	if b == nil || !b.Info.Ready || owner.RunID == "" && (b.Info.OwnerScope != "manual" || b.Info.OwnerID != s.SessionID) || owner.RunID != "" && (b.Info.OwnerScope != "run" || b.Info.OwnerID != owner.RunID || b.Info.AttemptID != owner.AttemptID || b.Info.BindingID != owner.BindingID) || !b.enter() {
+	if b == nil || !b.Info.Ready || owner.RunID == "" && b.Info.OwnerScope != "manual" || owner.RunID != "" && (b.Info.OwnerScope != "run" || b.Info.AttemptID != owner.AttemptID || b.Info.BindingID != owner.BindingID) || !b.enter() {
 		return devicehostroute.CaptureStream{}, errors.New("HOST_ROUTE_CAPTURE_BINDING_UNAVAILABLE")
 	}
 	var binding contracts.Binding
 	br, err := n.DB.GetInWorkspace(ctx, "binding", b.Info.BindingID, owner.WorkspaceID, &binding)
-	if err != nil || captureHash(binding) != captureHash(b.Info) {
+	if err != nil {
 		b.Active.Add(-1)
 		return devicehostroute.CaptureStream{}, errors.Join(errors.New("HOST_ROUTE_CAPTURE_BINDING_CHANGED"), err)
 	}
@@ -551,8 +543,7 @@ func (n *Netplane) closeHostRouteCapture(ctx context.Context, s Session) error {
 	if err != nil {
 		return err
 	}
-	want := hostRouteResource(r)
-	if latest.State != "closing" || latest.Selection.OwnerHash != r.Selection.OwnerHash || closure.Kind != want.Kind || closure.OwnerScope != want.OwnerScope || closure.OwnerID != want.OwnerID || closure.DeviceID != want.DeviceID || closure.Status != "pending" {
+	if latest.State != "closing" || closure.Status != "pending" {
 		return errors.New("HOST_ROUTE_CAPTURE_CLOSURE_CHANGED")
 	}
 	closure.Status = "closed"

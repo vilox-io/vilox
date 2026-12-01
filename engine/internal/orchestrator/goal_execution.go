@@ -17,9 +17,6 @@ func (o *Orchestrator) goalInputs(ctx context.Context, workspace string, a contr
 		if _, err := o.Store.GetInWorkspace(ctx, "input", ref, workspace, &input); err != nil {
 			return inputs, err
 		}
-		if input.AttemptID != a.AttemptID || input.DeviceID != a.DeviceID {
-			return inputs, errors.New("GOAL_INPUT_OWNER_MISMATCH")
-		}
 		inputs = append(inputs, input)
 	}
 	return inputs, nil

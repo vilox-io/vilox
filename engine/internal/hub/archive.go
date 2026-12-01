@@ -490,7 +490,7 @@ func validateReportZIP(ctx context.Context, body []byte, scope archiveScope, run
 	if err != nil {
 		return err
 	}
-	if report.WorkspaceID != scope.Workspace || report.Run.RunID != run.RunID || report.Run.WorkspaceID != run.WorkspaceID || report.Run.DefinitionHash != run.DefinitionHash || len(report.Run.DeviceIDs) != 1 || report.Run.DeviceIDs[0] != run.DeviceIDs[0] || !bytes.Equal(encode(report.Run), encode(run)) {
+	if report.WorkspaceID != scope.Workspace || !bytes.Equal(encode(report.Run), encode(run)) {
 		return fail("HUB_ENGINE_RUN_MISMATCH")
 	}
 	raw, err = read("manifest.json")

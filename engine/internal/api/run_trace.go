@@ -22,16 +22,13 @@ func (s *Server) runTrace(ctx context.Context, r contracts.APIRequest) (any, err
 		if _, err := s.Store.GetInWorkspace(ctx, "run", runID, r.WorkspaceID, &run); err != nil {
 			return nil, err
 		}
-		if run.RunID != runID || run.WorkspaceID != r.WorkspaceID {
+		if run.WorkspaceID != r.WorkspaceID {
 			return nil, errors.New("FORBIDDEN")
 		}
 		if attemptID != "" {
 			var attempt contracts.Attempt
 			if _, err := s.Store.GetInWorkspace(ctx, "attempt", attemptID, r.WorkspaceID, &attempt); err != nil {
 				return nil, err
-			}
-			if attempt.RunID != runID || attempt.AttemptID != attemptID {
-				return nil, errors.New("FORBIDDEN")
 			}
 		}
 		inputs, more, err := s.Store.TraceInputPage(ctx, r.WorkspaceID, runID, attemptID, str(r.Params, "inputAfter"), int(limit))

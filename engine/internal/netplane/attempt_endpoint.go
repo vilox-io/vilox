@@ -74,7 +74,7 @@ func (n *Netplane) ensureAttemptEndpoint(ctx context.Context, workspace, device,
 		return nil, errors.New("DEVICE_CARRIER_REBINDING")
 	}
 	if existing := l.endpoints[attempt]; existing != nil {
-		valid := !existing.closing && existing.info.RunID == run && existing.info.AppID == client.AppID && existing.info.DefinitionHash == client.DefinitionHash && existing.info.ClientGeneration == client.ClientGeneration && existing.info.State == "active"
+		valid := !existing.closing && existing.info.AppID == client.AppID && existing.info.DefinitionHash == client.DefinitionHash && existing.info.ClientGeneration == client.ClientGeneration && existing.info.State == "active"
 		n.mu.Unlock()
 		if !valid {
 			return nil, errors.New("NETWORK_ENDPOINT_OWNER_CHANGED")
@@ -168,11 +168,11 @@ func (n *Netplane) claimEndpointRoute(ctx context.Context, expected Session, rou
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	l := n.listeners[expected.SessionID]
-	if n.shuttingDown || !listenerLive(l) || !sameSession(l.session, expected) || expected.State != "paused" || expected.Owner.RunID != route.RunID {
+	if n.shuttingDown || !listenerLive(l) || !sameSession(l.session, expected) || expected.State != "paused" {
 		return errors.New("PROXY_ENDPOINT_OWNER_CHANGED")
 	}
 	e := l.endpoints[route.AttemptID]
-	if e == nil || e.closing || e.info.EndpointID != route.EndpointID || e.info.State != "planned" || e.info.RouteID != "" || e.info.HostAddress != route.HostAddress || e.info.ProxyAddress != route.ProxyAddress || e.info.PlatformIdentityRef != route.PlatformIdentityRef || route.SessionID != expected.SessionID || route.WorkspaceID != expected.WorkspaceID || route.DeviceID != expected.DeviceID || route.State != "planned" || route.RouteID == "" || closure.ResourceID != route.ResourceID || closure.OwnerScope != "attempt" || closure.OwnerID != route.AttemptID || closure.Kind != "proxy_route" || closure.DeviceID != expected.DeviceID || closure.Status != "pending" {
+	if e == nil || e.closing || e.info.State != "planned" || e.info.RouteID != "" || e.info.PlatformIdentityRef != route.PlatformIdentityRef || route.WorkspaceID != expected.WorkspaceID || route.State != "planned" || route.RouteID == "" || closure.ResourceID != route.ResourceID || closure.OwnerScope != "attempt" || closure.Status != "pending" {
 		return errors.New("PROXY_ENDPOINT_OWNER_CHANGED")
 	}
 	var stored contracts.NetworkAttemptEndpoint
@@ -182,7 +182,7 @@ func (n *Netplane) claimEndpointRoute(ctx context.Context, expected Session, rou
 	}
 	var session Session
 	sessionRevision, err := n.DB.GetInWorkspace(ctx, "network_session", expected.SessionID, expected.WorkspaceID, &session)
-	if err != nil || !sameSession(session, expected) {
+	if err != nil {
 		return errors.New("PROXY_ENDPOINT_OWNER_CHANGED")
 	}
 	stored.RouteID = route.RouteID

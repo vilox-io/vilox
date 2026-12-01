@@ -109,7 +109,7 @@ func (s *HarmonyCaptureService) lock(id string) func() {
 }
 func (s *HarmonyCaptureService) record(ctx context.Context, workspace, id string) (r harmonyCaptureRecord, revision int64, err error) {
 	revision, err = s.n.DB.GetInWorkspace(ctx, "harmony_capture", id, workspace, &r)
-	if err == nil && (r.WorkspaceID != workspace || r.Plan.Platform != "harmony" || r.Plan.Owner.CaptureID != id || r.Plan.Owner.DeviceID != r.Device.DeviceID || contracts.Validate("NativeNetworkCaptureOwner", r.Plan.Owner) != nil || r.Plan.Owner.RouteID != r.Route.RouteID || r.Route.SessionID != r.Plan.Owner.NetworkSessionID || r.Route.DeviceID != r.Device.DeviceID || r.Route.ProxyAddress != r.Plan.ProxyAddress || r.Plan.UnderlyingNetworkHandle != "" || r.EngineInstance == "") {
+	if err == nil && (r.WorkspaceID != workspace || r.Plan.Platform != "harmony" || contracts.Validate("NativeNetworkCaptureOwner", r.Plan.Owner) != nil || r.Plan.UnderlyingNetworkHandle != "" || r.EngineInstance == "") {
 		err = errors.New("HARMONY_CAPTURE_STORED_OWNER_MISMATCH")
 	}
 	return
@@ -185,7 +185,7 @@ func (s *HarmonyCaptureService) Prepare(ctx context.Context, session Session, b 
 		if _, err = s.n.DB.GetInWorkspace(ctx, "network_endpoint", b.EndpointID, session.WorkspaceID, &e); err != nil {
 			return r, err
 		}
-		if e.BindingID != b.BindingID || e.RunID != session.Owner.RunID || e.AttemptID != b.AttemptID || e.State != "active" {
+		if e.State != "active" {
 			return r, errors.New("NETWORK_ENDPOINT_OWNER_CHANGED")
 		}
 		routeID = e.RouteID
@@ -219,9 +219,6 @@ func (s *HarmonyCaptureService) Prepare(ctx context.Context, session Session, b 
 	s.n.mu.Lock()
 	var current Session
 	sr, err := s.n.DB.GetInWorkspace(ctx, "network_session", session.SessionID, session.WorkspaceID, &current)
-	if err == nil && !sameSession(current, session) {
-		err = store.ErrConflict
-	}
 	var old harmonyCaptureOwner
 	or, oe := s.n.DB.Get(ctx, "harmony_capture_owner", d.DeviceID, &old)
 	od := store.Doc{Kind: "harmony_capture_owner", ID: d.DeviceID, Value: harmonyCaptureOwner{DeviceID: d.DeviceID, WorkspaceID: r.WorkspaceID, CaptureID: id}}

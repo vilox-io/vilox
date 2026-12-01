@@ -41,8 +41,7 @@ func (s *Store) writeInitialNetworkFlow(ctx context.Context, tx *sql.Tx, workspa
 	}
 	docs := []Doc{{Kind: "flow", ID: flow.FlowID, Workspace: workspace, CreateOnly: true}}
 	if source := start.Source; source != nil {
-		if source.WorkspaceID != workspace || source.FlowID != flow.FlowID || source.BindingID != flow.BindingID ||
-			source.SessionID != flow.SessionID || !source.SourceKind.valid() {
+		if source.WorkspaceID != workspace || source.FlowID != flow.FlowID || source.BindingID != flow.BindingID || !source.SourceKind.valid() {
 			return NetworkFlowStartReceipt{}, ErrConflict
 		}
 		docs = append(docs, Doc{Kind: "network_flow_source", ID: flow.FlowID, Workspace: workspace, Value: *source, CreateOnly: true})

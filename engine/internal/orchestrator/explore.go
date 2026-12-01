@@ -114,7 +114,7 @@ func (o *Orchestrator) explore(ctx context.Context, r contracts.Run, definition 
 			continue
 		}
 		hold, err := o.Authority.Hold(context.Background(), d.HoldID, r.WorkspaceID)
-		if err == nil && hold.OwnerKind == "run" && hold.OwnerID == r.RunID {
+		if err == nil && hold.OwnerKind == "run" {
 			holds[device] = hold
 		}
 	}
@@ -417,8 +417,7 @@ func (o *Orchestrator) sealExplorationAttemptWithContext(ctx context.Context, r 
 	if current.SealedAt != "" || current.GeneratedDraft.CaseID != "" {
 		return failure(errors.New("ATTEMPT_SEALED"))
 	}
-	if a.RunID != r.RunID || a.DefinitionHash != r.DefinitionHash || a.TestID != "exploration" ||
-		!contains(r.DeviceIDs, a.DeviceID) || current.AttemptID != a.AttemptID || current.RunID != a.RunID || current.DeviceID != a.DeviceID || current.TestID != a.TestID || current.DefinitionHash != a.DefinitionHash {
+	if a.TestID != "exploration" || !contains(r.DeviceIDs, a.DeviceID) {
 		return failure(errors.New("EXPLORATION_ATTEMPT_OWNER_MISMATCH"))
 	}
 	// Drained author operations may have committed evidence to the persisted

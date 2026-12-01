@@ -18,27 +18,18 @@ import (
 // Run-owned installation consumes only the exact asset selected by its frozen
 // definition. Manual installation opens only within its explicit workspace.
 // Both paths hand one descriptor to the shared deterministic snapshot writer.
-func (a *Authority) nativeLifecycleArtifactOrigin(ctx context.Context, s *nativeLifecycleSource, h contracts.Hold) error {
-	if h.OwnerKind != "run" {
+func (a *Authority) nativeLifecycleArtifactOrigin(ctx context.Context, s *nativeLifecycleSource) error {
+	if s.OwnerScope != "run" {
 		return nil
 	}
 	var run contracts.Run
-	if _, err := a.Store.GetInWorkspace(ctx, "run", h.OwnerID, s.Spec.WorkspaceID, &run); err != nil {
+	if _, err := a.Store.GetInWorkspace(ctx, "run", s.Spec.OwnerID, s.Spec.WorkspaceID, &run); err != nil {
 		return err
 	}
-	if run.RunID != h.OwnerID || run.WorkspaceID != s.Spec.WorkspaceID || run.DefinitionHash == "" {
+	if run.WorkspaceID != s.Spec.WorkspaceID || run.DefinitionHash == "" {
 		return errors.New("NATIVE_INSTALL_ASSET_OWNER_MISMATCH")
 	}
 	definitionID := run.DefinitionHash
-	if s.Spec.AttemptID != "" {
-		var attempt contracts.Attempt
-		if _, err := a.Store.GetInWorkspace(ctx, "attempt", s.Spec.AttemptID, s.Spec.WorkspaceID, &attempt); err != nil {
-			return err
-		}
-		if attempt.AttemptID != s.Spec.AttemptID || attempt.RunID != run.RunID || attempt.HoldID != h.HoldID || attempt.DeviceID != h.DeviceID || attempt.DefinitionHash != definitionID {
-			return errors.New("NATIVE_INSTALL_ASSET_OWNER_MISMATCH")
-		}
-	}
 	var definition struct {
 		DefinitionHash string         `json:"definitionHash"`
 		WorkspaceID    string         `json:"workspaceId"`
@@ -47,7 +38,7 @@ func (a *Authority) nativeLifecycleArtifactOrigin(ctx context.Context, s *native
 	if _, err := a.Store.GetInWorkspace(ctx, "definition", definitionID, s.Spec.WorkspaceID, &definition); err != nil {
 		return err
 	}
-	if definition.DefinitionHash != definitionID || definition.WorkspaceID != s.Spec.WorkspaceID {
+	if definition.WorkspaceID != s.Spec.WorkspaceID {
 		return errors.New("NATIVE_INSTALL_ASSET_OWNER_MISMATCH")
 	}
 	asset, err := contracts.InstallArtifactFor(definition.Config, s.Spec.Device)

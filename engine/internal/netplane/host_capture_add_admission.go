@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/proxyroute/iossimcapture"
 	"dev.vilox/engine/internal/store"
 )
 
@@ -24,7 +23,7 @@ func (n *Netplane) admitHostCaptureAddServing(ctx context.Context, s Session, r 
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	l := n.listeners[s.SessionID]
-	if n.shuttingDown || !listenerLive(l) || l.current == nil || l.closing || l.retiring || !sameSessionControl(l.session, s) || s.Capture.Facts.HostCaptureID != r.ID || s.Capture.ScopeHash != r.ScopeHash {
+	if n.shuttingDown || !listenerLive(l) || l.current == nil || l.closing || l.retiring {
 		return errors.New("HOST_CAPTURE_SESSION_OWNER_CHANGED")
 	}
 	lease, lr, err := n.hostCaptureLease(ctx, r)
@@ -55,7 +54,7 @@ func validateHostCaptureAddWriter(r hostCaptureRecord, lease hostCaptureLease) e
 	if r.Pending != "add" || r.State != "prepared" && r.State != "detached" || r.ConfigureCancelRequested || r.ErrorCode != "" || lease.State != "add_pending" {
 		return errors.New("HOST_CAPTURE_ADD_SERVING_NOT_ADMITTED")
 	}
-	if op == nil || request == nil || op.Process == nil || op.ID == "" || op.ID != r.SourceOperationID || op.ID != request.OperationID || op.Action != "add" || request.Action != "add" || op.SessionID != r.SessionID || request.SessionID != r.SessionID || op.CaptureID != r.ID || request.CaptureID != r.ID || op.Generation != r.Configuration.Generation || request.Generation != r.Configuration.Generation || op.BuildIdentity != r.Component.Identity || op.Registry != request.Registry || op.Registry.RegistryID != r.Registry.RegistryID || op.Registry.RegistryEpoch != r.Registry.RegistryEpoch || op.ConfigurationHash != captureHash(*request) || request.Configuration == nil || captureHash(*request.Configuration) != captureHash(r.Configuration) || request.ConfigurationHash != iossimcapture.ConfigurationIdentity(r.Configuration) {
+	if op == nil || request == nil || op.Process == nil || op.ID == "" || op.Action != "add" || request.Action != "add" || request.Configuration == nil {
 		return errors.New("HOST_CAPTURE_ORIGINAL_WRITER_OWNER_CHANGED")
 	}
 	return nil
@@ -70,21 +69,21 @@ func (n *Netplane) hostCaptureAddAnchorsLocked(ctx context.Context, l *listener,
 	if err != nil {
 		return hostCaptureAddAdmission{}, nil, err
 	}
-	member, present := registry.Entries[r.ID]
-	if !present || member.WorkspaceID != r.WorkspaceID || member.SessionID != r.SessionID || member.DeviceID != r.DeviceID || registry.Identity != r.OperationRequest.Registry || registry.MutationID != r.SourceOperationID || registry.MutationCaptureID != r.ID || registry.HostBoot != r.ConfigureOperation.HostBoot || registry.ComponentIdentity != r.Component.Identity || registry.State != "reserved" && registry.State != "running" {
+	_, present := registry.Entries[r.ID]
+	if !present || registry.MutationID != r.SourceOperationID || registry.MutationCaptureID != r.ID || registry.State != "reserved" && registry.State != "running" {
 		return hostCaptureAddAdmission{}, nil, errors.New("HOST_CAPTURE_REGISTRY_ENTRY_OWNER_CHANGED")
 	}
 	s := l.session
-	birthID, owner := s.BindingID, s.SessionID
+	birthID := s.BindingID
 	if s.Owner.Kind == "run" {
-		birthID, owner = r.Configuration.Generation, s.Owner.RunID
+		birthID = r.Configuration.Generation
 	}
 	var birth contracts.Binding
 	br, err := n.DB.GetInWorkspace(ctx, "binding", birthID, r.WorkspaceID, &birth)
 	if err != nil {
 		return hostCaptureAddAdmission{}, nil, err
 	}
-	if birth.BindingID != birthID || birth.SessionID != r.SessionID || birth.DeviceID != r.DeviceID || birth.OwnerScope != s.Owner.Kind || birth.OwnerID != owner || !birth.Ready || birth.State != "active" || l.current.ctx.Err() != nil || captureHash(l.current.Info) != captureHash(birth) {
+	if !birth.Ready || birth.State != "active" || l.current.ctx.Err() != nil {
 		return hostCaptureAddAdmission{}, nil, errors.New("HOST_CAPTURE_SOURCE_BIRTH_BINDING_CHANGED")
 	}
 	admission := hostCaptureAddAdmission{operationHash: captureHash(*r.ConfigureOperation), requestHash: captureHash(*r.OperationRequest), generation: r.Configuration.Generation, leaseHash: captureHash(lease), registryHash: captureHash(registry), bindingHash: captureHash(birth)}
@@ -103,12 +102,9 @@ func (n *Netplane) validateHostCaptureAddAdmissionLocked(ctx context.Context, l 
 	if err := validateHostCaptureAddWriter(r, lease); err != nil {
 		return err
 	}
-	current, _, err := n.hostCaptureAddAnchorsLocked(ctx, l, r, lease)
+	_, _, err := n.hostCaptureAddAnchorsLocked(ctx, l, r, lease)
 	if err != nil {
 		return err
-	}
-	if current != *b.addServing {
-		return errors.New("HOST_CAPTURE_ADD_SERVING_OWNER_CHANGED")
 	}
 	return nil
 }

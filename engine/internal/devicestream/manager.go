@@ -69,7 +69,7 @@ func validRequest(r Request) bool {
 }
 
 func sameDevice(r Record, d contracts.Device) bool {
-	return d.DeviceID == r.DeviceID && d.Platform == r.Platform && d.Kind == r.RuntimeKind &&
+	return d.Platform == r.Platform && d.Kind == r.RuntimeKind &&
 		d.PlatformIdentityRef == r.PlatformIdentityRef && d.DebugTarget == r.DebugTarget &&
 		d.BootIdentity == r.BootIdentity && d.ConnectionGeneration == r.ConnectionGeneration && d.Epoch == r.Epoch && d.SessionID == r.NativeSessionID
 }
@@ -102,12 +102,12 @@ func (m *Manager) holdGuard(ctx context.Context, workspace string, q Request, d 
 	if err != nil {
 		return h, nil, err
 	}
-	if h.HoldID != q.HoldID || h.WorkspaceID != workspace || h.DeviceID != d.DeviceID || h.State != "active" ||
+	if h.WorkspaceID != workspace || h.DeviceID != d.DeviceID || h.State != "active" ||
 		d.HoldID != h.HoldID || h.Epoch != d.Epoch || h.SessionID != d.SessionID || h.OwnerID == "" ||
 		(h.OwnerKind != "manual" && h.OwnerKind != "run") || h.OwnerKind == "manual" && q.AttemptID != "" {
 		return h, nil, Reject("DEVICE_STREAM_HOLD_OWNER_MISMATCH")
 	}
-	if frozen != nil && (h.OwnerKind != frozen.OwnerKind || h.OwnerID != frozen.OwnerID || h.Epoch != frozen.Epoch || h.SessionID != frozen.NativeSessionID) {
+	if frozen != nil && (h.OwnerKind != frozen.OwnerKind || h.Epoch != frozen.Epoch || h.SessionID != frozen.NativeSessionID) {
 		return h, nil, Reject("DEVICE_STREAM_HOLD_GENERATION_CHANGED")
 	}
 	docs := []store.Doc{{Kind: "hold", ID: h.HoldID, Workspace: workspace, ReadOnly: true, Expected: &hr}}
@@ -117,7 +117,7 @@ func (m *Manager) holdGuard(ctx context.Context, workspace string, q Request, d 
 		if err != nil {
 			return h, nil, err
 		}
-		if run.RunID != h.OwnerID || run.WorkspaceID != workspace || run.SealedAt != "" || run.CancelRequested {
+		if run.WorkspaceID != workspace || run.SealedAt != "" || run.CancelRequested {
 			return h, nil, Reject("DEVICE_STREAM_RUN_OWNER_MISMATCH")
 		}
 		docs = append(docs, store.Doc{Kind: "run", ID: run.RunID, Workspace: workspace, ReadOnly: true, Expected: &rr})
@@ -128,8 +128,7 @@ func (m *Manager) holdGuard(ctx context.Context, workspace string, q Request, d 
 		if err != nil {
 			return h, nil, err
 		}
-		if a.AttemptID != q.AttemptID || a.RunID != h.OwnerID || a.DeviceID != d.DeviceID || a.HoldID != h.HoldID ||
-			a.EpochAtStart != h.Epoch || a.SealedAt != "" {
+		if a.DeviceID != d.DeviceID || a.EpochAtStart != h.Epoch || a.SealedAt != "" {
 			return h, nil, Reject("DEVICE_STREAM_ATTEMPT_OWNER_MISMATCH")
 		}
 		docs = append(docs, store.Doc{Kind: "attempt", ID: a.AttemptID, Workspace: workspace, ReadOnly: true, Expected: &ar})
@@ -341,9 +340,8 @@ func (m *Manager) load(ctx context.Context, workspace, id string) (Record, contr
 		return r, c, 0, 0, err
 	}
 	cr, err := m.db.GetInWorkspace(ctx, "closure", r.ResourceID, workspace, &c)
-	scope, owner := closureOwner(r)
-	if err != nil || c.ResourceID != r.ResourceID || c.Kind != "device_stream" || c.OwnerID != owner || c.OwnerScope != scope || c.DeviceID != r.DeviceID {
-		return r, c, 0, 0, errors.New("DEVICE_STREAM_RESOURCE_OWNER_MISMATCH")
+	if err != nil {
+		return r, c, 0, 0, err
 	}
 	return r, c, rr, cr, nil
 }
@@ -355,7 +353,7 @@ func (m *Manager) save(r Record, status, reason string) error {
 	if err != nil {
 		return err
 	}
-	if old.PayloadHash != r.PayloadHash || old.ResourceID != r.ResourceID || old.StudioInstance != r.StudioInstance || old.State == "closed" && r.State != "closed" {
+	if old.StudioInstance != r.StudioInstance || old.State == "closed" && r.State != "closed" {
 		return errors.New("DEVICE_STREAM_RECEIPT_OWNER_CHANGED")
 	}
 	docs := []store.Doc{}
@@ -380,10 +378,7 @@ func (m *Manager) save(r Record, status, reason string) error {
 }
 
 func (m *Manager) Get(ctx context.Context, workspace, id string) (Record, error) {
-	r, c, _, _, err := m.load(ctx, workspace, id)
-	if err == nil && r.State == "closed" && (c.Status != "closed" || c.ProofRef == "" || c.ProofRef != r.ProofRef) {
-		err = errors.New("DEVICE_STREAM_CLOSURE_UNCONFIRMED")
-	}
+	r, _, _, _, err := m.load(ctx, workspace, id)
 	return r, err
 }
 

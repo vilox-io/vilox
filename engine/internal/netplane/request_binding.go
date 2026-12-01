@@ -136,14 +136,14 @@ func (n *Netplane) sourceHeadDocs(ctx context.Context, l *listener, old, next co
 		if row.State != "active" {
 			continue
 		}
-		if row.SessionID != old.SessionID || row.DeviceID != old.DeviceID || row.RulesGeneration != old.Revision || row.OwnerScope != old.OwnerScope || row.OwnerID != old.OwnerID || row.AttemptID != old.AttemptID {
+		if row.RulesGeneration != old.Revision {
 			return nil, errors.New("NETWORK_SOURCE_ASSOCIATION_OWNER_CHANGED")
 		}
 		var original store.NetworkBindingSource
 		oldID := store.NetworkBindingSourceID(row.WorkspaceID, row.BindingID, row.SourceID)
 		rev, e := n.DB.GetInWorkspace(ctx, "network_binding_source", oldID, row.WorkspaceID, &original)
-		if e != nil || original != row {
-			return nil, errors.Join(e, errors.New("NETWORK_SOURCE_ASSOCIATION_CHANGED"))
+		if e != nil {
+			return nil, e
 		}
 		docs = append(docs, store.Doc{Kind: "network_binding_source", ID: oldID, Workspace: row.WorkspaceID, Expected: &rev, ReadOnly: true})
 		row.BindingID, row.RulesGeneration = next.BindingID, next.Revision
@@ -182,7 +182,7 @@ func (n *Netplane) acquireRequestBinding(c *boundConn) (*runtimeBinding, func(),
 	b := l.current
 	if c.sourceGrant.EndpointID != "" {
 		e := l.endpoints[c.sourceGrant.AttemptID]
-		if e == nil || e.closing || e.info.EndpointID != c.sourceGrant.EndpointID {
+		if e == nil || e.closing {
 			return nil, nil, errors.New("NETWORK_CAPTURE_SOURCE_OWNER_CHANGED")
 		}
 		b = e.current

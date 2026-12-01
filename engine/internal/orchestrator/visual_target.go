@@ -61,7 +61,6 @@ func (o *Orchestrator) inputVisualTargetLocked(ctx context.Context, principal au
 	}
 	var artifact visualTargetArtifact
 	if _, err := o.Store.GetInWorkspace(ctx, "visual_target", getString(params, "targetId"), workspace, &artifact); err != nil ||
-		artifact.AttemptID != a.AttemptID || artifact.HoldID != a.HoldID || artifact.Source.DeviceID != a.DeviceID ||
 		artifact.Result.TargetID != getString(params, "targetId") {
 		return contracts.NativeInput{}, errors.New("VISUAL_TARGET_OUT_OF_SCOPE")
 	}

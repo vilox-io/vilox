@@ -23,7 +23,7 @@ func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, devic
 		n.mu.Unlock()
 		return n.closeRecoveredRunEndpoints(ctx, workspace, sessionID, device, run, attempt)
 	}
-	if l.session.WorkspaceID != workspace || l.session.DeviceID != device {
+	if l.session.WorkspaceID != workspace {
 		n.mu.Unlock()
 		return errors.New("NETWORK_SESSION_OWNER_CHANGED")
 	}
@@ -39,7 +39,7 @@ func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, devic
 		n.mu.Unlock()
 		return n.closeRecoveredRunEndpoints(ctx, workspace, sessionID, device, run, attempt)
 	}
-	if e.info.WorkspaceID != workspace || e.info.RunID != run || e.info.DeviceID != device {
+	if e.info.WorkspaceID != workspace {
 		n.mu.Unlock()
 		return errors.New("NETWORK_ENDPOINT_OWNER_CHANGED")
 	}
@@ -146,10 +146,6 @@ func (n *Netplane) markEndpointClosed(ctx context.Context, workspace string, ide
 	if err != nil {
 		return err
 	}
-	if stored.EndpointID != identity.EndpointID || stored.SessionID != identity.SessionID ||
-		stored.DeviceID != identity.DeviceID || stored.RunID != identity.RunID || stored.AttemptID != identity.AttemptID {
-		return errors.New("NETWORK_ENDPOINT_OWNER_CHANGED")
-	}
 	if stored.State == "closed" {
 		return nil
 	}
@@ -171,7 +167,7 @@ func (n *Netplane) markEndpointClosed(ctx context.Context, workspace string, ide
 func (n *Netplane) CloseRun(ctx context.Context, workspace, sessionID, device, owner string) (contracts.Binding, error) {
 	n.mu.Lock()
 	listener := n.listeners[sessionID]
-	if listener != nil && (listener.session.WorkspaceID != workspace || listener.session.DeviceID != device) {
+	if listener != nil && listener.session.WorkspaceID != workspace {
 		n.mu.Unlock()
 		return contracts.Binding{}, errors.New("NETWORK_SESSION_OWNER_CHANGED")
 	}
@@ -181,7 +177,7 @@ func (n *Netplane) CloseRun(ctx context.Context, workspace, sessionID, device, o
 		if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session); err != nil {
 			return contracts.Binding{}, err
 		}
-		if session.DeviceID != device || session.Owner.Kind != "run" || session.Owner.RunID != owner {
+		if session.Owner.Kind != "run" {
 			return contracts.Binding{}, errors.New("NETWORK_SESSION_OWNER_CHANGED")
 		}
 		if err := n.closeHostRouteRunProducers(ctx, workspace, sessionID, device, owner); err != nil {

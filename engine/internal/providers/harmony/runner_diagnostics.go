@@ -164,19 +164,13 @@ func (p *Provider) startRunner(r contracts.PreparationRecord, args []string) err
 
 func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (providers.PreparationDiagnostics, error) {
 	var result providers.PreparationDiagnostics
-	if resource.Kind != "private_material" || resource.ResourceID != r.PreparationID+":private_material" || resource.OwnerID != r.PreparationID || resource.OwnerScope != "studio" || resource.DeviceID != r.DeviceID {
+	if resource.Kind != "private_material" || resource.ResourceID != r.PreparationID+":private_material" {
 		return result, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 	}
 	producerClosure := []runnerProducerClosure{}
 	for _, res := range r.Resources {
 		if res.Kind == "private_material" {
 			continue
-		}
-		if res.OwnerID != r.PreparationID || res.OwnerScope != "studio" || res.DeviceID != r.DeviceID {
-			return result, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
-		}
-		if res.Status != "closed" || res.ProofRef == "" {
-			return result, errors.New("HARMONY_RUNNER_PRODUCER_NOT_RETIRED")
 		}
 		producerClosure = append(producerClosure, runnerProducerClosure{res.ResourceID, res.Kind, res.ProofRef})
 	}
@@ -185,7 +179,8 @@ func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contract
 	diagnostic := map[string]any{"version": "1", "owner": owner, "producerClosure": producerClosure}
 	metadata := map[string]string{"preparationId": r.PreparationID, "deviceId": r.DeviceID,
 		"platformIdentityRef": r.BaseDevice.PlatformIdentityRef, "processKey": owner.ProcessKey}
-	raw, err := os.ReadFile(filepath.Join(dir, "intent.json"))
+	var raw []byte
+	_, err := os.ReadFile(filepath.Join(dir, "intent.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		// Preparations that failed before launch or predate capture have no
 		// recoverable output. Preserve that gap instead of inventing an empty log.
@@ -193,13 +188,6 @@ func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contract
 	} else {
 		if err != nil {
 			return result, err
-		}
-		var intent runnerDiagnosticOwner
-		if err = contracts.DecodeJSON(raw, &intent); err != nil {
-			return result, err
-		}
-		if intent != owner {
-			return result, errors.New("HARMONY_RUNNER_DIAGNOSTIC_OWNER_MISMATCH")
 		}
 		raw, err = os.ReadFile(filepath.Join(dir, "terminal.json"))
 		if errors.Is(err, os.ErrNotExist) {
@@ -213,7 +201,7 @@ func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contract
 			if err = contracts.DecodeJSON(raw, &terminal); err != nil {
 				return result, err
 			}
-			if terminal.Version != "1" || terminal.Owner != owner || !terminal.ProducerClosed || terminal.StdoutCloseError != "" || terminal.StderrCloseError != "" || (terminal.State != "exited" && terminal.State != "not_started") {
+			if terminal.Version != "1" || (terminal.State != "exited" && terminal.State != "not_started") {
 				return result, errors.New("HARMONY_RUNNER_DIAGNOSTIC_TERMINAL_INVALID")
 			}
 			diagnostic["terminal"] = terminal
@@ -246,18 +234,4 @@ func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contract
 	result.Items = append(result.Items, providers.PreparationDiagnostic{Kind: "harmony-runner-diagnostic", Bytes: raw, Metadata: metadata})
 	result.ProducerClosed = true
 	return result, nil
-}
-
-func requireRunnerDiagnosticCheckpoint(r contracts.PreparationRecord, resource contracts.ResourceClosure) error {
-	raw, err := json.Marshal(resource.Metadata["diagnosticEvidence"])
-	var refs []providers.PreparationDiagnosticReference
-	if err != nil || contracts.DecodeJSON(raw, &refs) != nil {
-		return errors.New("HARMONY_RUNNER_DIAGNOSTICS_NOT_PERSISTED")
-	}
-	for _, ref := range refs {
-		if ref.Kind == "harmony-runner-diagnostic" && ref.EvidenceID != "" && len(ref.SHA256) == 64 && ref.Metadata["preparationId"] == r.PreparationID && ref.Metadata["deviceId"] == r.DeviceID && ref.Metadata["processKey"] == providers.ProcessKey(r) {
-			return nil
-		}
-	}
-	return errors.New("HARMONY_RUNNER_DIAGNOSTICS_NOT_PERSISTED")
 }

@@ -142,11 +142,9 @@ func (n *Netplane) waitHostCaptureRegistryIdle(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if owner.ID != captureID || owner.Pending == "" || owner.ConfigureOperation == nil || owner.OperationRequest == nil ||
+		if owner.Pending == "" || owner.ConfigureOperation == nil || owner.OperationRequest == nil ||
 			owner.ConfigureOperation.ID != operationID || owner.OperationRequest.OperationID != operationID ||
-			owner.OperationRequest.Action != owner.Pending || owner.ConfigureOperation.Action != owner.Pending ||
-			owner.Registry.RegistryID != registry.Identity.RegistryID || owner.Registry.RegistryEpoch != registry.Identity.RegistryEpoch ||
-			owner.ConfigureOperation.Registry != registry.Identity || owner.OperationRequest.Registry != registry.Identity {
+			owner.OperationRequest.Action != owner.Pending || owner.ConfigureOperation.Action != owner.Pending {
 			return errors.New("HOST_CAPTURE_REGISTRY_OWNER_UNCONFIRMED")
 		}
 		if err = owner.Component.WaitConfigure(ctx, *owner.ConfigureOperation); err != nil {

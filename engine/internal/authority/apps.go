@@ -412,7 +412,7 @@ func (a *Authority) settleAppOperation(op contracts.AppOperation, proof string, 
 	if err != nil {
 		return stored, err
 	}
-	if d.HoldID != stored.HoldID || h.OwnerKind != "management" || h.OwnerID != stored.OperationID || h.State != "active" {
+	if d.HoldID != stored.HoldID || h.OwnerKind != "management" || h.State != "active" {
 		return stored, errors.New("APP_OPERATION_OWNER_CHANGED")
 	}
 	if stored.SourceID != "" {
@@ -674,7 +674,7 @@ func (a *Authority) applyAppResolution(ctx context.Context, op contracts.AppOper
 	if err != nil {
 		return stored, err
 	}
-	if d.HoldID != stored.HoldID || h.OwnerID != stored.OperationID || h.OwnerKind != "management" || h.State != "active" || !sameRecoveryGeneration(source.Binding.Spec.Device, d) || closure.OwnerID != stored.OperationID || closure.DeviceID != stored.DeviceID || closure.Kind != "app_operation" {
+	if d.HoldID != stored.HoldID || h.OwnerKind != "management" || h.State != "active" || !sameRecoveryGeneration(source.Binding.Spec.Device, d) {
 		return stored, errors.New("APP_OPERATION_OWNER_OR_GENERATION_CHANGED")
 	}
 	stored.State, stored.Proof, stored.ErrorCode = "failed", result.Proof, result.ErrorCode

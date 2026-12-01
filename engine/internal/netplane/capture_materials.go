@@ -143,7 +143,7 @@ func (n *Netplane) publishCaptureMaterials(ctx context.Context, s Session, mater
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	l = n.listeners[s.SessionID]
-	if n.shuttingDown || !listenerLive(l) || !sameSession(l.session, s) || l.current == nil || l.current.Info.OwnerScope != "manual" || l.current.Info.OwnerID != s.SessionID || l.CA == nil || !bytes.Equal(l.CA.Cert.Raw, page.ca) {
+	if n.shuttingDown || !listenerLive(l) || l.current == nil || l.current.Info.OwnerScope != "manual" || l.CA == nil || !bytes.Equal(l.CA.Cert.Raw, page.ca) {
 		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIAL_OWNER_CHANGED")
 	}
 	if !n.materialRouteLiveLocked(ctx, page) {
@@ -158,18 +158,18 @@ func (n *Netplane) materialRouteLiveLocked(ctx context.Context, page *captureMat
 	if _, err := n.DB.GetInWorkspace(ctx, "proxy_route", page.route.RouteID, page.session.WorkspaceID, &route); err != nil {
 		return false
 	}
-	if route.State != "ready" || route.ProofRef != page.route.ProofRef || route.SessionID != page.session.SessionID || route.DeviceID != page.session.DeviceID || route.HostAddress != page.session.Address || route.ProxyAddress != page.address || route.ResourceID != page.route.ResourceID {
+	if route.State != "ready" || route.ResourceID != page.route.ResourceID {
 		return false
 	}
 	var resource contracts.ResourceClosure
 	_, err := n.DB.GetInWorkspace(ctx, "closure", route.ResourceID, page.session.WorkspaceID, &resource)
-	return err == nil && resource.Status == "pending" && resource.Kind == "proxy_route" && resource.OwnerScope == "manual" && resource.OwnerID == page.session.SessionID && resource.DeviceID == page.session.DeviceID && resource.ProofRef == route.ProofRef
+	return err == nil && resource.Status == "pending" && resource.Kind == "proxy_route" && resource.OwnerScope == "manual"
 }
 
 // Rule edits and capture readback do not retire a stable CA page. A different
 // capture source, scope or controller does; its setup text belongs to that owner.
 func materialSessionMatches(current, original Session) bool {
-	return current.State == "active" && current.SessionID == original.SessionID && current.WorkspaceID == original.WorkspaceID && current.DeviceID == original.DeviceID && current.Address == original.Address && current.RouteID == original.RouteID && current.Owner == original.Owner &&
+	return current.State == "active" && current.SessionID == original.SessionID && current.WorkspaceID == original.WorkspaceID && current.DeviceID == original.DeviceID && current.Address == original.Address && current.RouteID == original.RouteID &&
 		current.Capture.ScopeHash == original.Capture.ScopeHash && current.Capture.Facts.NativeCaptureID == original.Capture.Facts.NativeCaptureID &&
 		current.Capture.Facts.IosPlanID == original.Capture.Facts.IosPlanID && current.Capture.Facts.HostCaptureID == original.Capture.Facts.HostCaptureID
 }
@@ -181,7 +181,7 @@ func (n *Netplane) serveCaptureMaterials(l *listener, w http.ResponseWriter, r *
 		n.mu.Unlock()
 		return false
 	}
-	live := !n.shuttingDown && listenerLive(l) && materialSessionMatches(l.session, page.session) && l.current != nil && l.current.Info.OwnerScope == "manual" && l.current.Info.OwnerID == page.session.SessionID && l.CA != nil && bytes.Equal(l.CA.Cert.Raw, page.ca) && n.materialRouteLiveLocked(r.Context(), page)
+	live := !n.shuttingDown && listenerLive(l) && materialSessionMatches(l.session, page.session) && l.current != nil && l.current.Info.OwnerScope == "manual" && l.CA != nil && bytes.Equal(l.CA.Cert.Raw, page.ca) && n.materialRouteLiveLocked(r.Context(), page)
 	n.mu.Unlock()
 	if !live {
 		http.NotFound(w, r)

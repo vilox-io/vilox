@@ -151,7 +151,7 @@ func (a *Authority) restrictInputPolicy(ctx context.Context, workspace, attempt 
 		if _, e := a.Store.Get(ctx, "run", record.RunID, &run); e != nil {
 			return current, e
 		}
-		if holder.OwnerKind != "run" || run.RunID != holder.OwnerID || record.DeviceID != holder.DeviceID || record.HoldID != holder.HoldID {
+		if holder.OwnerKind != "run" {
 			return current, errors.New("ATTEMPT_OWNER_MISMATCH")
 		}
 	}

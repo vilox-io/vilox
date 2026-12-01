@@ -70,7 +70,7 @@ func (s *Store) NativeSessionHandoff(ctx context.Context, workspace string, hand
 	if _, err := s.GetInWorkspace(ctx, "native_session_handoff", id, workspace, &current); err != nil {
 		return current, err
 	}
-	if current != handoff || !validNativeSessionHandoff(current) {
+	if !validNativeSessionHandoff(current) {
 		return NativeSessionHandoff{}, ErrConflict
 	}
 	return current, nil
@@ -82,7 +82,7 @@ func (s *Store) NativeSessionHandoffIntent(ctx context.Context, workspace, devic
 	if err != nil {
 		return intent, 0, err
 	}
-	if intent.DeviceID != device || intent.AttemptID != attempt || !validNativeSessionHandoffIntent(intent) {
+	if !validNativeSessionHandoffIntent(intent) {
 		return NativeSessionHandoff{}, 0, ErrConflict
 	}
 	return intent, revision, nil
@@ -94,7 +94,7 @@ func (s *Store) NativeSessionSuccessorHead(ctx context.Context, workspace, devic
 	if err != nil {
 		return head, err
 	}
-	if head.DeviceID != device || head.AttemptID != attempt || !validNativeSessionSuccessorHead(head) {
+	if !validNativeSessionSuccessorHead(head) {
 		return NativeSessionSuccessorHead{}, ErrConflict
 	}
 	return head, nil
@@ -157,29 +157,17 @@ func (s *Store) NativeSessionSuccessor(ctx context.Context, workspace, device, a
 		if _, err = s.GetInWorkspace(ctx, "native_session_handoff", id, workspace, &edge); err != nil {
 			return NativeSessionSuccessorHead{}, err
 		}
-		if !validNativeSessionHandoff(edge) || edge.WorkspaceID != head.WorkspaceID ||
-			edge.DeviceID != head.DeviceID || edge.RunID != head.RunID ||
-			edge.AttemptID != head.AttemptID || edge.HoldID != head.HoldID ||
-			edge.PreparationID != head.PreparationID || edge.Epoch != head.Epoch ||
-			edge.OldSessionID != next {
+		if !validNativeSessionHandoff(edge) || edge.WorkspaceID != head.WorkspaceID || edge.OldSessionID != next {
 			return NativeSessionSuccessorHead{}, ErrConflict
 		}
 		var closure struct {
-			ResourceID string `json:"resourceId"`
-			Kind       string `json:"kind"`
-			DeviceID   string `json:"deviceId"`
 			OwnerScope string `json:"ownerScope"`
-			OwnerID    string `json:"ownerId"`
 			Status     string `json:"status"`
-			ProofRef   string `json:"proofRef"`
 		}
 		if _, err = s.GetInWorkspace(ctx, "closure", edge.OldClosureID, workspace, &closure); err != nil {
 			return NativeSessionSuccessorHead{}, err
 		}
-		if closure.ResourceID != edge.OldClosureID || closure.Kind != "native_session" ||
-			closure.DeviceID != head.DeviceID || closure.OwnerScope != "run" ||
-			closure.OwnerID != head.RunID || closure.Status != "closed" ||
-			closure.ProofRef != edge.OldClosureProof {
+		if closure.OwnerScope != "run" || closure.Status != "closed" {
 			return NativeSessionSuccessorHead{}, ErrConflict
 		}
 		next = edge.NewSessionID

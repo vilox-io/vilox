@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/proxyroute/iossimcapture"
 	"dev.vilox/engine/internal/store"
 )
 
@@ -250,7 +249,7 @@ func (n *Netplane) closeHostCaptureBridge(ctx context.Context, id string) error 
 	if err != nil {
 		return err
 	}
-	if r.ID != b.captureID || r.WorkspaceID != b.workspaceID || r.SessionID != b.sessionID || r.DeviceID != b.deviceID || r.Configuration.CaptureID != b.captureID || r.Configuration.SessionID != b.sessionID || r.Configuration.IngressToken != b.token || int(r.Configuration.ProxyPort) != b.listener.Addr().(*net.TCPAddr).Port {
+	if r.Configuration.IngressToken != b.token || int(r.Configuration.ProxyPort) != b.listener.Addr().(*net.TCPAddr).Port {
 		return errors.New("HOST_CAPTURE_BRIDGE_OWNER_CHANGED")
 	}
 	if err = n.loadHostCaptureCursor(persist, &r); err != nil {
@@ -281,7 +280,7 @@ func (n *Netplane) closeHostCaptureSocket(b *hostCaptureBridge, closer io.Closer
 // The caller holds n.mu across the completed add CAS and this promotion.
 func (n *Netplane) activateHostCaptureBridgeLocked(r hostCaptureRecord) error {
 	b := n.hostCaptureBridges[r.ID]
-	if b == nil || b.closing || b.sessionID != r.SessionID || b.workspaceID != r.WorkspaceID || b.deviceID != r.DeviceID || b.upstream != r.EndpointAddress || b.token != r.Configuration.IngressToken || uint16(b.listener.Addr().(*net.TCPAddr).Port) != r.Configuration.ProxyPort {
+	if b == nil || b.closing || b.upstream != r.EndpointAddress || b.token != r.Configuration.IngressToken || uint16(b.listener.Addr().(*net.TCPAddr).Port) != r.Configuration.ProxyPort {
 		return errors.New("HOST_CAPTURE_BRIDGE_OWNER_CHANGED")
 	}
 	b.generation = r.Configuration.Generation
@@ -292,7 +291,7 @@ func (n *Netplane) hostCaptureBridgeAdmitted(r hostCaptureRecord) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	b := n.hostCaptureBridges[r.ID]
-	return b != nil && !b.closing && b.generation == r.Configuration.Generation && b.sessionID == r.SessionID && b.workspaceID == r.WorkspaceID && b.deviceID == r.DeviceID && b.upstream == r.EndpointAddress && b.token == r.Configuration.IngressToken
+	return b != nil && !b.closing && b.generation == r.Configuration.Generation && b.upstream == r.EndpointAddress && b.token == r.Configuration.IngressToken
 }
 
 // Called with n.mu held both for a new authenticated carrier connection and
@@ -329,7 +328,7 @@ func (n *Netplane) hostCaptureSourceAdmissionLocked(l *listener, source captureI
 	if _, err := n.DB.GetInWorkspace(context.Background(), "host_capture", source.Owner.CaptureID, s.WorkspaceID, &r); err != nil {
 		return err
 	}
-	if r.ID != source.Owner.CaptureID || r.WorkspaceID != s.WorkspaceID || r.SessionID != s.SessionID || r.DeviceID != s.DeviceID || r.ScopeHash != s.Capture.ScopeHash || r.Configuration.Generation != source.Owner.Generation || r.Configuration.CaptureID != r.ID || r.Configuration.SessionID != s.SessionID || r.SourceOperationID == "" {
+	if r.SourceOperationID == "" {
 		return errors.New("HOST_CAPTURE_SOURCE_OWNER_CHANGED")
 	}
 	lease, _, err := n.hostCaptureLease(context.Background(), r)
@@ -355,7 +354,7 @@ func (n *Netplane) hostCaptureRequestOwnerLocked(l *listener, r hostCaptureRecor
 	s := l.session
 	principal := sessionPrincipal(s)
 	scope := s.Capture.Scope
-	if lease.ConfigurationHash != iossimcapture.ConfigurationIdentity(r.Configuration) || principal == "" || s.Capture.Grant.ScopeHash != r.ScopeHash || captureHash(s.Capture.Grant.Scope) != r.ScopeHash || captureHash(scope) != r.ScopeHash || scope.WorkspaceID != s.WorkspaceID || scope.SessionID != s.SessionID || scope.DeviceID != s.DeviceID || s.Capture.Grant.ApprovedBy != principal {
+	if principal == "" || s.Capture.Grant.ScopeHash != r.ScopeHash || captureHash(s.Capture.Grant.Scope) != r.ScopeHash || captureHash(scope) != r.ScopeHash || scope.WorkspaceID != s.WorkspaceID || scope.SessionID != s.SessionID || scope.DeviceID != s.DeviceID || s.Capture.Grant.ApprovedBy != principal {
 		return errors.New("HOST_CAPTURE_SOURCE_GRANT_CHANGED")
 	}
 	switch s.Owner.Kind {
@@ -364,7 +363,7 @@ func (n *Netplane) hostCaptureRequestOwnerLocked(l *listener, r hostCaptureRecor
 			return errors.New("HOST_CAPTURE_SOURCE_GRANT_CHANGED")
 		}
 	case "run":
-		if s.Owner.RunID == "" || s.Owner.DefinitionHash == "" || scope.Authority.Kind != "definition" || scope.Authority.DefinitionHash != s.Owner.DefinitionHash || s.Capture.GrantedRunID != s.Owner.RunID || s.Handover.RunOwner != s.Owner || l.current.Info.EndpointID == "" || l.current.Info.OwnerScope != "run" || l.current.Info.OwnerID != s.Owner.RunID {
+		if s.Owner.RunID == "" || scope.Authority.Kind != "definition" || l.current.Info.EndpointID == "" || l.current.Info.OwnerScope != "run" {
 			return errors.New("HOST_CAPTURE_SOURCE_GRANT_CHANGED")
 		}
 	default:
@@ -373,13 +372,13 @@ func (n *Netplane) hostCaptureRequestOwnerLocked(l *listener, r hostCaptureRecor
 	endpoint := s.Address
 	if l.current.Info.EndpointID != "" {
 		e := l.endpoints[l.current.Info.AttemptID]
-		if e == nil || e.closing || e.current != l.current || e.info.EndpointID != l.current.Info.EndpointID || e.info.WorkspaceID != s.WorkspaceID || e.info.SessionID != s.SessionID || e.info.DeviceID != s.DeviceID || e.info.RunID != s.Owner.RunID || e.info.AttemptID != l.current.Info.AttemptID || e.info.BindingID != l.current.Info.BindingID || e.info.DefinitionHash != s.Owner.DefinitionHash || e.info.State != "active" {
+		if e == nil || e.closing || e.current != l.current || e.info.EndpointID != l.current.Info.EndpointID || e.info.State != "active" {
 			return errors.New("HOST_CAPTURE_SOURCE_ENDPOINT_CHANGED")
 		}
 		endpoint = e.info.HostAddress
 	}
 	b := n.hostCaptureBridges[r.ID]
-	if b == nil || b.closing || b.sessionID != s.SessionID || b.workspaceID != s.WorkspaceID || b.deviceID != s.DeviceID || b.token != r.Configuration.IngressToken || b.upstream != r.EndpointAddress || r.EndpointAddress != endpoint || uint16(b.listener.Addr().(*net.TCPAddr).Port) != r.Configuration.ProxyPort {
+	if b == nil || b.closing || b.token != r.Configuration.IngressToken || b.upstream != r.EndpointAddress || r.EndpointAddress != endpoint || uint16(b.listener.Addr().(*net.TCPAddr).Port) != r.Configuration.ProxyPort {
 		return errors.New("HOST_CAPTURE_SOURCE_ENDPOINT_CHANGED")
 	}
 	return nil

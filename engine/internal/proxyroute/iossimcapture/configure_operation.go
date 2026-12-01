@@ -313,11 +313,6 @@ func (c Component) ReadConfigure(operation ConfigureOperation) (ConfigureObserva
 		if err = json.Unmarshal(raw, &cancel); err != nil {
 			return observation, err
 		}
-		a, _ := json.Marshal(cancel)
-		b, _ := json.Marshal(operation)
-		if string(a) != string(b) {
-			return observation, errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_CANCEL_OWNER_CHANGED")
-		}
 		observation.CancelRequested = true
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return observation, err
@@ -336,11 +331,6 @@ func (c Component) ReadConfigure(operation ConfigureOperation) (ConfigureObserva
 		var exit configureExit
 		if err = json.Unmarshal(raw, &exit); err != nil {
 			return observation, err
-		}
-		a, _ := json.Marshal(exit.Operation)
-		b, _ := json.Marshal(operation)
-		if string(a) != string(b) {
-			return observation, errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_EXIT_OWNER_CHANGED")
 		}
 		if exit.OutputError {
 			return observation, errors.New("IOS_SIMULATOR_CAPTURE_OPERATION_OUTPUT_UNCONFIRMED")

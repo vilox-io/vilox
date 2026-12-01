@@ -216,9 +216,6 @@ func (s *FlowStreamService) readRecord(ctx context.Context, d streamStored, seq 
 	if _, err := s.db.GetInWorkspace(ctx, "network_decode_stream_output", streamRecordID(d.SessionID, seq), d.WorkspaceID, &index); err != nil {
 		return StreamRecord{}, nil, err
 	}
-	if index.SessionID != d.SessionID || index.Sequence != seq {
-		return StreamRecord{}, nil, errors.New("NETWORK_STREAM_DECODER_OUTPUT_IDENTITY_MISMATCH")
-	}
 	body, item, release, err := s.evidence.ReadOwned(ctx, index.EvidenceID, d.WorkspaceID)
 	if err != nil {
 		return StreamRecord{}, nil, err
@@ -236,7 +233,7 @@ func (s *FlowStreamService) readRecord(ctx context.Context, d streamStored, seq 
 	if err = contracts.DecodeJSON(body, &artifact); err != nil {
 		return StreamRecord{}, nil, err
 	}
-	if artifact.SessionID != d.SessionID || artifact.WorkspaceID != d.WorkspaceID || artifact.PrincipalID != d.PrincipalID || artifact.PluginID != d.PluginID || artifact.PluginVersion != d.PluginVersion || artifact.DecoderID != d.DecoderID || artifact.ManifestHash != d.ManifestHash || artifact.ContextHash != d.ContextHash || artifact.InitEvidenceID != d.InitEvidenceID || artifact.Record.Sequence != strconv.FormatInt(seq, 10) || artifact.Record.Output.FlowID != d.FlowID {
+	if artifact.WorkspaceID != d.WorkspaceID || artifact.Record.Sequence != strconv.FormatInt(seq, 10) || artifact.Record.Output.FlowID != d.FlowID {
 		return StreamRecord{}, nil, errors.New("NETWORK_STREAM_DECODER_OUTPUT_IDENTITY_MISMATCH")
 	}
 	artifact.Record.EvidenceID = index.EvidenceID

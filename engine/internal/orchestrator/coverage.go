@@ -362,7 +362,7 @@ func (o *Orchestrator) coverageDefinition(ctx context.Context, workspace, hash s
 		return value, err
 	}
 	d := value.definition
-	if d.WorkspaceID != workspace || d.DefinitionHash != hash || filepath.Clean(d.SnapshotPath) != filepath.Join(o.Store.Root, "definitions", hash, "snapshot.json") {
+	if d.WorkspaceID != workspace || filepath.Clean(d.SnapshotPath) != filepath.Join(o.Store.Root, "definitions", hash, "snapshot.json") {
 		value.issue = "COVERAGE_DEFINITION_MISMATCH"
 		return value, nil
 	}

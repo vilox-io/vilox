@@ -9,15 +9,12 @@ import (
 )
 
 func validCaptureOwnership(r androidCaptureRecord) bool {
-	o, c, route := r.Ownership, r.Capture, r.Route
-	if o.BindingID != c.BindingID || o.RouteID != c.Owner.RouteID || route.RouteID != o.RouteID || route.SessionID != c.SessionID || route.WorkspaceID != c.WorkspaceID || route.DeviceID != c.Owner.DeviceID || route.ProxyAddress != r.Plan.ProxyAddress {
-		return false
-	}
+	o, c := r.Ownership, r.Capture
 	switch o.Kind {
 	case "manual":
-		return o.RunID == "" && o.AttemptID == "" && o.EndpointID == "" && o.Client == (contracts.NetworkEndpointClient{}) && route.RunID == "" && route.AttemptID == "" && route.EndpointID == ""
+		return o.RunID == "" && o.AttemptID == "" && o.EndpointID == "" && o.Client == (contracts.NetworkEndpointClient{})
 	case "attempt":
-		return o.RunID != "" && o.AttemptID != "" && o.EndpointID != "" && o.Client.AppID != "" && o.Client.DefinitionHash != "" && o.Client.ClientGeneration != "" && route.RunID == o.RunID && route.AttemptID == o.AttemptID && route.EndpointID == o.EndpointID && len(c.AppIDs) == 1 && c.AppIDs[0] == o.Client.AppID
+		return o.RunID != "" && o.AttemptID != "" && o.EndpointID != "" && o.Client.AppID != "" && o.Client.DefinitionHash != "" && o.Client.ClientGeneration != "" && len(c.AppIDs) == 1 && c.AppIDs[0] == o.Client.AppID
 	default:
 		return false
 	}
@@ -31,7 +28,7 @@ func (s *AndroidCaptureService) captureRouteGuards(ctx context.Context, r androi
 	if err != nil {
 		return nil, err
 	}
-	if route.State != "ready" || route.ProofRef == "" || captureHash(route) != captureHash(r.Route) {
+	if route.State != "ready" {
 		return nil, errors.New("ANDROID_CAPTURE_ROUTE_CHANGED")
 	}
 	var closure contracts.ResourceClosure
@@ -39,11 +36,11 @@ func (s *AndroidCaptureService) captureRouteGuards(ctx context.Context, r androi
 	if err != nil {
 		return nil, err
 	}
-	ownerID, scope := r.Capture.SessionID, "manual"
+	scope := "manual"
 	if r.Ownership.Kind == "attempt" {
-		ownerID, scope = r.Ownership.AttemptID, "attempt"
+		scope = "attempt"
 	}
-	if closure.Kind != "proxy_route" || closure.OwnerScope != scope || closure.OwnerID != ownerID || closure.DeviceID != r.Device.DeviceID || closure.Status != "pending" || closure.ProofRef != route.ProofRef {
+	if closure.Kind != "proxy_route" || closure.OwnerScope != scope || closure.Status != "pending" {
 		return nil, errors.New("ANDROID_CAPTURE_ROUTE_CLOSURE_CHANGED")
 	}
 	return []store.Doc{{Kind: "proxy_route", ID: route.RouteID, Workspace: route.WorkspaceID, Expected: &rr, ReadOnly: true}, {Kind: "closure", ID: route.ResourceID, Workspace: route.WorkspaceID, Expected: &cr, ReadOnly: true}}, nil

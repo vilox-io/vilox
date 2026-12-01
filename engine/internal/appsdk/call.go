@@ -16,8 +16,8 @@ func sdkCallPayload(s Session, q CallRequest) map[string]any {
 	return map[string]any{"sessionId": s.SessionID, "pluginId": s.PluginID, "pluginVersion": s.PluginVersion, "manifestHash": s.ManifestHash, "sdkSessionId": s.SDKSessionID, "bridgeId": s.BridgeID, "tool": q.Tool, "params": q.Params}
 }
 
-func sameSDKCall(input contracts.NativeInput, hold, attempt, app string, payload map[string]any) bool {
-	if input.CertaintyMode != "app_sdk" || input.Operation != "app_sdk" || input.HoldID != hold || input.AttemptID != attempt || input.AuthoredRequestHash != "" {
+func sameSDKCall(input contracts.NativeInput, app string, payload map[string]any) bool {
+	if input.CertaintyMode != "app_sdk" || input.Operation != "app_sdk" || input.AuthoredRequestHash != "" {
 		return false
 	}
 	actual, err := json.Marshal(input.Payload)
@@ -67,7 +67,7 @@ func (m *Manager) priorCall(ctx context.Context, workspace, hold, attempt, input
 		return empty, true, err
 	}
 	inputPayload, ok := input.Payload.(map[string]any)
-	if !ok || input.CertaintyMode != "app_sdk" || input.Operation != "app_sdk" || input.HoldID != hold || input.AttemptID != attempt || inputPayload["app"] != app {
+	if !ok || input.CertaintyMode != "app_sdk" || input.Operation != "app_sdk" || inputPayload["app"] != app {
 		return conflict()
 	}
 	payload, ok := inputPayload["payload"].(map[string]any)
@@ -82,10 +82,10 @@ func (m *Manager) priorCall(ctx context.Context, workspace, hold, attempt, input
 	if _, err = m.db.GetInWorkspace(ctx, "app_sdk_session", sessionID, workspace, &s); err != nil {
 		return empty, true, err
 	}
-	if s.SessionID != sessionID || s.WorkspaceID != workspace || s.HoldID != hold || s.AttemptID != attempt || s.App != app {
+	if s.WorkspaceID != workspace || s.App != app {
 		return conflict()
 	}
-	if s.DeviceID != input.DeviceID || s.Epoch != input.Epoch || s.NativeSessionID != input.SessionID || s.OwnerID != input.OwnerID {
+	if s.DeviceID != input.DeviceID || s.Epoch != input.Epoch || s.NativeSessionID != input.SessionID {
 		return conflict()
 	}
 	if s.PluginID != q.PluginID || s.PluginVersion != q.PluginVersion || s.BridgeID != q.BridgeID || s.ManifestHash != payload["manifestHash"] || s.SDKSessionID == "" || s.SDKSessionID != payload["sdkSessionId"] || s.SDKDeviceID == "" {
@@ -98,7 +98,7 @@ func (m *Manager) priorCall(ctx context.Context, workspace, hold, attempt, input
 	if err != nil {
 		return empty, true, err
 	}
-	if holder.HoldID != input.HoldID || holder.DeviceID != input.DeviceID || holder.Epoch != input.Epoch || holder.OwnerID != input.OwnerID || holder.OwnerKind != s.OwnerKind {
+	if holder.OwnerKind != s.OwnerKind {
 		return conflict()
 	}
 	effect := ""
@@ -112,7 +112,7 @@ func (m *Manager) priorCall(ctx context.Context, workspace, hold, attempt, input
 		return conflict()
 	}
 	request := sdkCallPayload(s, q)
-	if !sameSDKCall(input, hold, attempt, app, request) {
+	if !sameSDKCall(input, app, request) {
 		return conflict()
 	}
 	input, value, err := m.authority.SDKCall(ctx, workspace, hold, attempt, inputID, app, request, nil)
@@ -241,7 +241,7 @@ func (m *Manager) Call(ctx context.Context, workspace, hold, attempt, inputID, a
 		}
 		return answer, nil
 	})
-	if input.InputID != "" && !sameSDKCall(input, hold, attempt, app, payload) {
+	if input.InputID != "" && !sameSDKCall(input, app, payload) {
 		return CallResult{Effect: "unknown", Settlement: "not_dispatched"}, errors.New("INPUT_ID_CONFLICT")
 	}
 	return inputCallResult(s, result.Effect, input, value), callErr

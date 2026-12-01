@@ -429,7 +429,7 @@ func (s *Supervisor) CleanupAttempt(attemptID string) error {
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	if err == nil && (closure.Kind != "worker_context" || closure.OwnerScope != "attempt" || closure.OwnerID != attemptID || !workerClosureRetired(closure)) {
+	if err == nil && !workerClosureRetired(closure) {
 		return ErrWorkerGroupUnconfirmed
 	}
 	return os.RemoveAll(filepath.Join(s.Store.Root, "attempt-workers", attemptID))

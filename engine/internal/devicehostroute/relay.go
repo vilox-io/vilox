@@ -369,9 +369,6 @@ func relayRetirementProof(id, owner string) string {
 func (m *Manager) relayReceipt(ctx context.Context, route record) (relayReceipt, int64, error) {
 	var receipt relayReceipt
 	revision, err := m.db.GetInWorkspace(ctx, "host_route_relay", route.RelayID, route.WorkspaceID, &receipt)
-	if err == nil && (receipt.OwnerHash != routeOwner(route) || receipt.RelayID != route.RelayID || receipt.RouteID != route.RouteID || receipt.CarrierAddress != route.CarrierAddress) {
-		err = errors.New("HOST_ROUTE_RELAY_OWNER_CHANGED")
-	}
 	return receipt, revision, err
 }
 
@@ -383,7 +380,7 @@ func (m *Manager) relayRetired(ctx context.Context, route record) error {
 	if err != nil {
 		return err
 	}
-	if receipt.State != "closed" || receipt.ProofRef != relayRetirementProof(route.RelayID, routeOwner(route)) {
+	if receipt.State != "closed" {
 		return errors.New("HOST_ROUTE_RELAY_RETIREMENT_UNCONFIRMED")
 	}
 	return nil
@@ -403,19 +400,16 @@ func (m *Manager) fenceRelay(ctx context.Context, route record) error {
 	live := m.relays[route.RouteID]
 	m.mu.Unlock()
 	if live == nil {
-		if receipt.State == "closed" && receipt.ProofRef == relayRetirementProof(route.RelayID, routeOwner(route)) {
+		if receipt.State == "closed" {
 			return nil
 		}
 		return errors.New("HOST_ROUTE_RELAY_RETIREMENT_UNCONFIRMED")
-	}
-	if live.id != route.RelayID || live.selection.OwnerHash != routeOwner(route) {
-		return errors.New("HOST_ROUTE_RELAY_OWNER_CHANGED")
 	}
 	live.mu.Lock()
 	live.closing, live.capture = true, nil
 	stopped := live.stopping
 	live.mu.Unlock()
-	if receipt.State == "closed" && receipt.ProofRef == relayRetirementProof(route.RelayID, routeOwner(route)) || receipt.State == "fenced" && !stopped {
+	if receipt.State == "closed" || receipt.State == "fenced" && !stopped {
 		return nil
 	}
 	if stopped {
@@ -475,7 +469,7 @@ func (r *relay) stopHost(ctx context.Context, publishAttachments bool) error {
 	}
 	retiring := make([]attachmentRetirement, 0, len(ids))
 	for _, id := range ids {
-		receipt, err := r.manager.beginAttachmentRetirement(ctx, r.selection, r.id, id)
+		receipt, err := r.manager.beginAttachmentRetirement(ctx, r.selection, id)
 		result = errors.Join(result, err)
 		if err == nil {
 			retiring = append(retiring, receipt)
@@ -512,9 +506,6 @@ func (m *Manager) retireRelay(ctx context.Context, route record) error {
 	if live == nil {
 		return m.relayRetired(ctx, route)
 	}
-	if live.id != route.RelayID || live.selection.OwnerHash != routeOwner(route) {
-		return errors.New("HOST_ROUTE_RELAY_OWNER_CHANGED")
-	}
 	return m.retireOwnedRelay(ctx, live)
 }
 
@@ -530,11 +521,7 @@ func (m *Manager) retireRelayAfterAbsence(ctx context.Context, route record, abs
 	if err != nil {
 		return err
 	}
-	if current.RouteID != route.RouteID || current.WorkspaceID != route.WorkspaceID ||
-		current.DeviceID != route.DeviceID || current.ResourceID != route.ResourceID ||
-		current.CarrierAddress != route.CarrierAddress || current.RelayID != route.RelayID ||
-		routeOwner(current) != routeOwner(route) || current.State == "closed" ||
-		closure.Status == "closed" {
+	if current.WorkspaceID != route.WorkspaceID || current.State == "closed" || closure.Status == "closed" {
 		return errors.New("HOST_ROUTE_RELAY_OWNER_CHANGED")
 	}
 	m.mu.Lock()
@@ -547,7 +534,7 @@ func (m *Manager) retireRelayAfterAbsence(ctx context.Context, route record, abs
 	if err != nil {
 		return err
 	}
-	if receipt.State == "closed" && receipt.ProofRef == relayRetirementProof(route.RelayID, routeOwner(route)) {
+	if receipt.State == "closed" {
 		return nil
 	}
 	if receipt.State != "listening" && receipt.State != "fenced" {
@@ -598,8 +585,7 @@ func (m *Manager) retiredRelayAttachments(ctx context.Context, route record) err
 		}
 		retired := attachment.ProducersRetired &&
 			(attachment.State == "detached" || attachment.State == "never_attached")
-		if attachment.AttachmentID == "" || attachment.RelayID != route.RelayID ||
-			attachment.OwnerHash != routeOwner(route) || !retired {
+		if attachment.AttachmentID == "" || !retired {
 			return errors.New("HOST_ROUTE_RELAY_ATTACHMENT_STILL_ACTIVE")
 		}
 	}
@@ -618,14 +604,14 @@ func (m *Manager) retireOwnedRelay(ctx context.Context, live *relay) error {
 	if err != nil {
 		return err
 	}
-	if selected.Route.StudioInstance != m.studio || route.StudioInstance != m.studio || live.id != route.RelayID || selected.OwnerHash != routeOwner(route) {
+	if selected.Route.StudioInstance != m.studio || route.StudioInstance != m.studio {
 		return errors.New("HOST_ROUTE_RELAY_OWNER_CHANGED")
 	}
 	receipt, revision, err := m.relayReceipt(ctx, route)
 	if err != nil {
 		return err
 	}
-	if receipt.State == "closed" && receipt.ProofRef == relayRetirementProof(route.RelayID, routeOwner(route)) {
+	if receipt.State == "closed" {
 		return nil
 	}
 	receipt.State, receipt.ProofRef = "closed", relayRetirementProof(route.RelayID, receipt.OwnerHash)

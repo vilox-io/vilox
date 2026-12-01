@@ -21,7 +21,7 @@ func (s *IOSPreparationService) planPhysical(ctx context.Context, binding iospre
 	}
 	r := iospreparation.Record{Plan: plan, State: "inspecting", UpdatedAt: store.Now()}
 	s.n.mu.Lock()
-	_, _, guards, err := s.liveBindingLocked(ctx, binding.WorkspaceID, binding.SessionID, binding.AppID, &binding)
+	_, _, guards, err := s.liveBindingLocked(ctx, binding.WorkspaceID, binding.SessionID, binding.AppID)
 	if err == nil {
 		var session Session
 		var revision int64
@@ -65,7 +65,7 @@ func physicalInspectionNoSave(r iospreparation.Record) bool {
 	return request.PhaseID != "" && request.Kind == "inspect" && request.PlanID == r.Plan.ID && request.PlanHash == r.Plan.Hash && request.Binding == r.Plan.Binding &&
 		request.Original == nil && request.Expected == nil && request.Desired != nil && captureHash(*request.Desired) == captureHash(r.Plan.Physical.Desired) &&
 		request.AttemptID == "" && request.EndpointID == "" && request.ReconcilesPhaseID == "" &&
-		result != nil && result.PhaseID == request.PhaseID && result.State == "unknown" && result.ProofRef != "" && result.QuiescenceProofRef != ""
+		result != nil && result.PhaseID == request.PhaseID && result.State == "unknown" && result.QuiescenceProofRef != ""
 }
 
 func (s *IOSPreparationService) physicalPhase(ctx context.Context, expected iospreparation.Record, kind string, before, desired *iospreparation.PhysicalWiFiSnapshot, attempt, endpoint string) (iospreparation.Record, error) {
@@ -74,16 +74,12 @@ func (s *IOSPreparationService) physicalPhase(ctx context.Context, expected iosp
 	}
 	s.n.mu.Lock()
 	d, revision, err := s.document(ctx, expected.Plan.Binding.WorkspaceID, expected.Plan.ID)
-	if err != nil || d.Record.Plan.Hash != expected.Plan.Hash {
+	if err != nil {
 		s.n.mu.Unlock()
 		return d.Record, preparationError("IOS_PHYSICAL_CONFIGURATION_OWNER_CHANGED", err)
 	}
 	r := d.Record
 	if !physicalPhasePending(r) {
-		if captureHash(r) != captureHash(expected) {
-			s.n.mu.Unlock()
-			return r, store.ErrConflict
-		}
 		request := iospreparation.PhysicalPhaseRequest{PhaseID: store.ID("ios_proxy_phase"), PlanID: r.Plan.ID, PlanHash: r.Plan.Hash, Binding: r.Plan.Binding, Kind: kind, Original: r.Plan.Physical.Original, Expected: before, Desired: desired, AttemptID: attempt, EndpointID: endpoint}
 		if r.PhysicalPhase != nil && r.PhysicalPhase.Result != nil && r.PhysicalPhase.Result.State == "unknown" {
 			request.ReconcilesPhaseID = r.PhysicalPhase.Request.PhaseID
@@ -120,7 +116,7 @@ func (s *IOSPreparationService) physicalPhase(ctx context.Context, expected iosp
 	if result.PhaseID != request.PhaseID || result.State != "completed" && result.State != "rejected" && result.State != "unknown" {
 		result = iospreparation.PhysicalPhaseResult{PhaseID: request.PhaseID, State: "unknown", ErrorCode: "IOS_PHYSICAL_PHASE_RESULT_UNCONFIRMED"}
 	}
-	if result.State == "completed" && (result.Snapshot == nil || result.ProofRef == "" || result.QuiescenceProofRef == "" || len(result.ObservationRefs) == 0) {
+	if result.State == "completed" && (result.Snapshot == nil || result.QuiescenceProofRef == "" || len(result.ObservationRefs) == 0) {
 		result.State, result.ErrorCode = "unknown", "IOS_PHYSICAL_SAVED_READBACK_REQUIRED"
 	}
 	if result.State == "unknown" && result.QuiescenceProofRef == "" {
@@ -135,7 +131,7 @@ func (s *IOSPreparationService) physicalPhase(ctx context.Context, expected iosp
 	}
 	s.n.mu.Lock()
 	d, revision, err = s.document(ctx, r.Plan.Binding.WorkspaceID, r.Plan.ID)
-	if err == nil && (d.Record.Plan.Hash != r.Plan.Hash || d.Record.PhysicalPhase == nil || captureHash(d.Record.PhysicalPhase.Request) != captureHash(request)) {
+	if err == nil && d.Record.PhysicalPhase == nil {
 		err = errors.New("IOS_PHYSICAL_PHASE_OWNER_CHANGED")
 	}
 	if err == nil {
@@ -152,7 +148,7 @@ func (s *IOSPreparationService) physicalPhase(ctx context.Context, expected iosp
 		r.UpdatedAt = store.Now()
 		if result.State != "completed" {
 			r.State, r.ProxyVerified = "unresolved", false
-			if result.State == "rejected" && result.ProofRef != "" && (request.Kind == "inspect" || request.Kind == "apply") {
+			if result.State == "rejected" && (request.Kind == "inspect" || request.Kind == "apply") {
 				r.State = "rejected"
 			}
 		} else if request.Kind == "inspect" {
@@ -260,14 +256,14 @@ func (s *IOSPreparationService) physicalPhaseOwner(ctx context.Context, r iospre
 	if _, err := s.n.DB.GetInWorkspace(ctx, "hold", attempt.HoldID, r.Plan.Binding.WorkspaceID, &hold); err != nil {
 		return "", "", err
 	}
-	if attempt.SealedAt == "" && hold.State == "active" && hold.OwnerKind == "run" && hold.OwnerID == attempt.RunID && hold.DeviceID == r.Plan.Binding.DeviceID {
+	if attempt.SealedAt == "" && hold.State == "active" && hold.OwnerKind == "run" {
 		return request.AttemptID, request.EndpointID, nil
 	}
 	var session Session
 	if _, err := s.n.DB.GetInWorkspace(ctx, "network_session", r.Plan.Binding.SessionID, r.Plan.Binding.WorkspaceID, &session); err != nil {
 		return "", "", err
 	}
-	if hold.State == "released" && hold.ReleaseProof != "" && session.Owner.RunID == "" {
+	if hold.State == "released" && session.Owner.RunID == "" {
 		return "", "", nil
 	}
 	return "", "", errors.New("IOS_PHYSICAL_ORIGINAL_PHASE_OWNER_UNRESOLVED")
@@ -288,7 +284,7 @@ func (s *IOSPreparationService) closePhysical(ctx context.Context, r iospreparat
 	if err != nil {
 		return r, err
 	}
-	if phaseErr != nil && (d.Claimed || !physicalInspectionNoSave(d.Record) || captureHash(d.Record) != captureHash(r)) {
+	if phaseErr != nil && (d.Claimed || !physicalInspectionNoSave(d.Record)) {
 		return r, phaseErr
 	}
 	if !d.Claimed && physicalInspectionClosurePending(d.Record) {

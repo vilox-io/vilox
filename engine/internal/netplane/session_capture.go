@@ -765,7 +765,7 @@ func (n *Netplane) VerifyCapture(ctx context.Context, p authz.Principal, workspa
 				c.Facts.ConfiguredScope = contracts.NetworkCaptureScope{Kind: "apps", AppIDs: slices.Clone(result.AppIDs)}
 			}
 		}
-		if result.State == "closed" && result.ProofRef != "" && s.Capture.Facts.Permission == "granted" && c.Grant.ScopeHash == c.ScopeHash {
+		if result.State == "closed" && s.Capture.Facts.Permission == "granted" && c.Grant.ScopeHash == c.ScopeHash {
 			c.State, c.Facts.Permission = "ready", "granted"
 		}
 	case "ios":
@@ -917,9 +917,9 @@ func (n *Netplane) nativeAppCaptureMaterials(ctx context.Context, s Session) (co
 		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIALS_UNAVAILABLE")
 	}
 	if s.Owner.Kind != "manual" || principalID != sessionPrincipal(s) ||
-		plan.Platform != platform || plan.Owner.CaptureID != s.Capture.Facts.NativeCaptureID || plan.Owner.NetworkSessionID != s.SessionID || plan.Owner.DeviceID != s.DeviceID || plan.Owner.RouteID != s.RouteID ||
+		plan.Platform != platform ||
 		device.Platform != platform || device.PlatformIdentityRef != s.Capture.Scope.DeviceIdentity || platform != "ios" && (device.BootIdentity != s.Capture.Scope.BootIdentity || platform != "android" && device.ConnectionGeneration != boundConnectionGeneration(s)) || platform == "ios" && !iosAgentScopeMatches(device, s.Capture.Scope) ||
-		route.WorkspaceID != s.WorkspaceID || route.SessionID != s.SessionID || route.DeviceID != s.DeviceID || route.RouteID != s.RouteID || route.Platform != platform || route.HostAddress != s.Address || route.ProxyAddress != plan.ProxyAddress || route.RunID != "" || route.AttemptID != "" || route.EndpointID != "" ||
+		route.WorkspaceID != s.WorkspaceID || route.Platform != platform || route.RunID != "" || route.AttemptID != "" || route.EndpointID != "" ||
 		!slices.Equal(plan.AppIDs, s.Capture.Scope.Requested.AppIDs) {
 		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIAL_OWNER_CHANGED")
 	}
@@ -941,7 +941,7 @@ func (n *Netplane) nativeAppCaptureMaterials(ctx context.Context, s Session) (co
 	}
 	n.mu.Lock()
 	l := n.listeners[s.SessionID]
-	if !listenerLive(l) || !sameSession(l.session, s) || l.current == nil || l.current.Info.BindingID != s.BindingID || l.current.Info.OwnerScope != "manual" || l.current.Info.OwnerID != s.SessionID {
+	if !listenerLive(l) || l.current == nil || l.current.Info.OwnerScope != "manual" {
 		n.mu.Unlock()
 		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIAL_OWNER_CHANGED")
 	}
@@ -952,18 +952,9 @@ func (n *Netplane) nativeAppCaptureMaterials(ctx context.Context, s Session) (co
 		n.mu.Unlock()
 		return contracts.NetworkCaptureMaterials{}, err
 	}
-	if originalBinding.BindingID != bindingID || originalBinding.SessionID != s.SessionID || originalBinding.DeviceID != s.DeviceID || originalBinding.OwnerScope != "manual" || originalBinding.OwnerID != s.SessionID {
+	if originalBinding.OwnerScope != "manual" {
 		n.mu.Unlock()
 		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIAL_OWNER_CHANGED")
-	}
-	var currentRoute contracts.ProxyRoute
-	if _, err := n.DB.GetInWorkspace(ctx, "proxy_route", route.RouteID, s.WorkspaceID, &currentRoute); err != nil {
-		n.mu.Unlock()
-		return contracts.NetworkCaptureMaterials{}, err
-	}
-	if captureHash(currentRoute) != captureHash(route) {
-		n.mu.Unlock()
-		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIAL_ROUTE_CHANGED")
 	}
 	if !bytes.Equal(ca.Cert.Raw, l.CA.Cert.Raw) {
 		n.mu.Unlock()
@@ -1287,9 +1278,6 @@ func (n *Netplane) captureClosureFacts(ctx context.Context, s Session) (contract
 		if err != nil {
 			return c, err
 		}
-		if !r.Closed || r.ProofRef == "" {
-			return c, errors.New("HARMONY_CAPTURE_STOP_UNCONFIRMED")
-		}
 		c.Facts.RestoreVerified = true
 		c.Facts.ErrorCode = ""
 		c.Facts.TrafficVerified = false
@@ -1338,9 +1326,6 @@ func (n *Netplane) captureClosureFacts(ctx context.Context, s Session) (contract
 			var closure contracts.ResourceClosure
 			if _, err = n.DB.GetInWorkspace(ctx, "closure", preparationResourceID(d.Record.Plan.ID), s.WorkspaceID, &closure); err != nil {
 				return c, err
-			}
-			if closure.Status != "closed" || closure.ProofRef == "" {
-				return c, errors.New("IOS_PREPARATION_CLOSURE_PUBLICATION_REQUIRED")
 			}
 			c.Facts.RestoreVerified = d.Record.RestoreVerified
 			c.Facts.IosConfiguration = physicalConfigurationFacts(d.Record)

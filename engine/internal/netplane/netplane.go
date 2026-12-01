@@ -471,7 +471,7 @@ func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope
 		n.mu.Unlock()
 		return info, errors.New("NETWORK_NOT_CONFIGURED")
 	}
-	if l.session.SessionID != sessionID || l.session.WorkspaceID != workspace || scope == "manual" && sessionID != owner {
+	if l.session.WorkspaceID != workspace || scope == "manual" && sessionID != owner {
 		n.mu.Unlock()
 		return info, errors.New("NETWORK_SESSION_OWNER_CHANGED")
 	}
@@ -487,8 +487,8 @@ func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope
 		n.mu.Unlock()
 		return info, store.ErrConflict
 	}
-	if scope == "run" && (session.DeviceID != device || session.State != "paused" || session.Owner.RunID != owner ||
-		l.current != nil && (l.current.Info.OwnerScope != "run" || l.current.Info.OwnerID != owner)) {
+	if scope == "run" && (session.State != "paused" || session.Owner.RunID != owner ||
+		l.current != nil && l.current.Info.OwnerScope != "run") {
 		n.mu.Unlock()
 		return info, errors.New("NETWORK_RUN_ADMISSION_CHANGED")
 	}
@@ -545,7 +545,7 @@ func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope
 		next.Info.MockSetID = l.session.MockSetID
 		next.Info.MockRevision = l.session.MockRevision
 	}
-	if scope == "manual" && endpoint == nil && previous != nil && previous.Info.OwnerScope == "manual" && previous.Info.OwnerID == sessionID &&
+	if scope == "manual" && endpoint == nil && previous != nil && previous.Info.OwnerScope == "manual" &&
 		session.Owner.Kind == "manual" && previous.Info.Revision != session.Generation && sourceGrant(sourceSession, previous.Info) == sourceGrant(session, next.Info) {
 		info, err = n.publishRulesHeadLocked(ctx, l, previous, next, sessionRevision, guard)
 		owned = err == nil
@@ -950,7 +950,7 @@ func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run
 	if captureErr != nil {
 		return "", captureErr
 	}
-	if before.Owner.Kind != "manual" || before.DeviceID != device {
+	if before.Owner.Kind != "manual" {
 		return "", errors.New("NETWORK_SESSION_OWNER_CHANGED")
 	}
 	if err := n.captureRunAdmissionLocked(ctx, before, run); err != nil {
@@ -1020,12 +1020,12 @@ func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run
 	}
 	if !isHostRouteCapture(s) && s.RouteID != "" {
 		var route contracts.ProxyRoute
-		if _, err := n.DB.GetInWorkspace(ctx, "proxy_route", s.RouteID, workspace, &route); err != nil || route.State != "ready" || route.SessionID != s.SessionID || route.ProofRef == "" {
+		if _, err := n.DB.GetInWorkspace(ctx, "proxy_route", s.RouteID, workspace, &route); err != nil || route.State != "ready" {
 			n.mu.Unlock()
 			return "", errors.New("PROXY_ROUTE_NOT_READY")
 		}
 	}
-	if l.current == nil || l.current.Info.OwnerScope != "manual" || l.current.Info.OwnerID != s.SessionID || l.current.Info.BindingID != s.BindingID {
+	if l.current == nil || l.current.Info.OwnerScope != "manual" {
 		n.mu.Unlock()
 		return "", errors.New("NETWORK_SESSION_OWNER_CHANGED")
 	}

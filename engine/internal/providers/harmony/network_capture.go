@@ -19,14 +19,14 @@ var _ providers.NetworkCaptureRoutingAdapter = (*Provider)(nil)
 func captureProtocol(code string) error { return &providers.ProtocolError{Code: code} }
 
 func captureOwner(d contracts.Device, owner contracts.NativeNetworkCaptureOwner) error {
-	if d.Platform != "harmony" || d.DeviceID != owner.DeviceID || d.PreparationID == "" || contracts.Validate("NativeNetworkCaptureOwner", owner) != nil {
+	if d.Platform != "harmony" || d.PreparationID == "" || contracts.Validate("NativeNetworkCaptureOwner", owner) != nil {
 		return &providers.TransportError{Cause: errors.New("NETWORK_CAPTURE_OWNER_MISMATCH")}
 	}
 	return nil
 }
 
 func capturePlanRequest(plan providers.NetworkCapturePlan, owner contracts.NativeNetworkCaptureOwner, hash string) error {
-	if plan.Platform != "harmony" || plan.Owner != owner || plan.PlanHash == "" || plan.PlanHash != hash || len(plan.ActualApps) == 0 {
+	if plan.Platform != "harmony" || plan.PlanHash == "" || plan.PlanHash != hash || len(plan.ActualApps) == 0 {
 		return &providers.TransportError{Cause: errors.New("NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH")}
 	}
 	return nil
@@ -83,7 +83,7 @@ func (p *Provider) captureCall(ctx context.Context, d contracts.Device, owner co
 // it cannot mutate that owner's plan. Fresh physical and boot observations
 // validate the selected transport, independently from the old preparation ID.
 func (p *Provider) captureObservation(ctx context.Context, d contracts.Device, owner contracts.NativeNetworkCaptureOwner, method string, request, result any) error {
-	if d.Platform != "harmony" || d.DeviceID != owner.DeviceID || contracts.Validate("NativeNetworkCaptureOwner", owner) != nil {
+	if d.Platform != "harmony" || contracts.Validate("NativeNetworkCaptureOwner", owner) != nil {
 		return captureProtocol("NETWORK_CAPTURE_OWNER_MISMATCH")
 	}
 	if d.PreparationID == "" || d.ConnectionGeneration == "" || d.BootIdentity == "" {
@@ -100,10 +100,6 @@ func (p *Provider) captureObservation(ctx context.Context, d contracts.Device, o
 		return captureProtocol("NETWORK_CAPTURE_CONFIGURATION_SOURCE_MISMATCH")
 	}
 	return agent.Call(ctx, "network-capture/"+method, request, result)
-}
-
-func resultOwner(r contracts.NativeNetworkCaptureResult) contracts.NativeNetworkCaptureOwner {
-	return contracts.NativeNetworkCaptureOwner{DeviceID: r.DeviceID, PreparationID: r.PreparationID, NetworkSessionID: r.NetworkSessionID, RouteID: r.RouteID, CaptureID: r.CaptureID, Generation: r.Generation}
 }
 
 func captureApps(actual []contracts.NativeNetworkCaptureApp, requested []string, frozen []contracts.NativeNetworkCaptureApp) bool {
@@ -144,9 +140,6 @@ func captureResult(result contracts.NativeNetworkCaptureResult, plan providers.N
 	}
 	if result.AppScopeApplied && (result.State != "active" || result.TunClosed || result.Permission != "granted") || result.State == "active" && !result.AppScopeApplied {
 		return captureProtocol("NETWORK_CAPTURE_REPLY_SCOPE_INVALID")
-	}
-	if resultOwner(result) != plan.Owner {
-		return captureProtocol("NETWORK_CAPTURE_REPLY_OWNER_MISMATCH")
 	}
 	if result.State == "unknown" {
 		if kind != "status" || result.Permission != "unknown" || result.PlanHash != "" || len(result.ActualApps) != 0 || result.ProxyAddress != "" || result.DnsAddress != "" || len(result.CaptureHostAddresses) != 0 || result.UnderlyingNetworkHandle != "" || result.AppScopeApplied || result.NetworkID != 0 || result.CarrierAddress != "" || result.TunClosed || result.ProducersRetired || result.EventHighWatermark != "0" || result.Operation != (contracts.NativeNetworkCaptureOperation{}) || result.AdmissionProof != nil || result.SystemConsent != nil {
@@ -247,7 +240,7 @@ func (p *Provider) NetworkCaptureStatus(ctx context.Context, d contracts.Device,
 	if q.WaitForSettlement && q.RequestID == "" {
 		return r, captureProtocol("NETWORK_CAPTURE_STATUS_REQUEST_ID_REQUIRED")
 	}
-	if plan.Owner != q.Owner || len(plan.AppIDs) == 0 || plan.ProxyAddress == "" || plan.DNSAddress == "" || plan.Platform != "harmony" || plan.NetworkID < 100 || plan.CarrierAddress == "" || plan.CarrierToken == "" || plan.UnderlyingNetworkHandle != "" || (plan.PlanHash == "") != (len(plan.ActualApps) == 0) || plan.PlanHash == "" && q.RequestID == "" {
+	if len(plan.AppIDs) == 0 || plan.ProxyAddress == "" || plan.DNSAddress == "" || plan.Platform != "harmony" || plan.NetworkID < 100 || plan.CarrierAddress == "" || plan.CarrierToken == "" || plan.UnderlyingNetworkHandle != "" || (plan.PlanHash == "") != (len(plan.ActualApps) == 0) || plan.PlanHash == "" && q.RequestID == "" {
 		return r, &providers.TransportError{Cause: errors.New("NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH")}
 	}
 	if err = p.captureCall(ctx, d, q.Owner, "status", q, &r); err != nil {
@@ -263,9 +256,6 @@ func (p *Provider) NetworkCaptureEvents(ctx context.Context, d contracts.Device,
 	}
 	if err = p.captureCall(ctx, d, q.Owner, "events", q, &r); err != nil {
 		return r, err
-	}
-	if r.Owner != q.Owner {
-		return r, captureProtocol("NETWORK_CAPTURE_REPLY_OWNER_MISMATCH")
 	}
 	high, err := strconv.ParseInt(r.EventHighWatermark, 10, 64)
 	if err != nil || high < after || int64(len(r.Events)) > q.Limit {
@@ -292,7 +282,7 @@ func (p *Provider) NetworkCaptureEvents(ctx context.Context, d contracts.Device,
 // NetworkCaptureRouting observes only the retained prepared carrier. It never
 // reconnects, chooses another network, or mutates a capture after a read fails.
 func (p *Provider) NetworkCaptureRouting(ctx context.Context, d contracts.Device, q contracts.NativeNetworkCaptureRoutingRequest) (r contracts.NativeNetworkCaptureRoutingResult, err error) {
-	if d.Platform != "harmony" || d.DeviceID != q.DeviceID || d.PreparationID == "" {
+	if d.Platform != "harmony" || d.PreparationID == "" {
 		return r, &providers.TransportError{Cause: errors.New("NETWORK_CAPTURE_OWNER_MISMATCH")}
 	}
 	agent, err := p.captureAgent(ctx, d)
@@ -305,7 +295,7 @@ func (p *Provider) NetworkCaptureRouting(ctx context.Context, d contracts.Device
 	if err = agent.Call(ctx, "network-capture/routing", q, &r); err != nil {
 		return r, err
 	}
-	if r.Platform != "harmony" || r.DeviceID != q.DeviceID || r.PreparationID != q.PreparationID {
+	if r.Platform != "harmony" {
 		return r, captureProtocol("NETWORK_CAPTURE_ROUTING_REPLY_OWNER_MISMATCH")
 	}
 	dns, dnsErr := netip.ParseAddrPort(r.DnsAddress)

@@ -22,7 +22,7 @@ func (s *HarmonyCaptureService) guards(ctx context.Context, r harmonyCaptureReco
 	if err != nil {
 		return nil, err
 	}
-	if session.SessionID != r.Plan.Owner.NetworkSessionID || session.DeviceID != r.Device.DeviceID || sessionPrincipal(session) != r.PrincipalID {
+	if sessionPrincipal(session) != r.PrincipalID {
 		return nil, errors.New("HARMONY_CAPTURE_SESSION_OWNER_CHANGED")
 	}
 	docs := []store.Doc{{Kind: "network_session", ID: session.SessionID, Workspace: r.WorkspaceID, ReadOnly: true, Expected: &sr}}
@@ -33,13 +33,13 @@ func (s *HarmonyCaptureService) guards(ctx context.Context, r harmonyCaptureReco
 	docs = append(docs, sourceGuards...)
 	var owner harmonyCaptureOwner
 	or, err := s.n.DB.Get(ctx, "harmony_capture_owner", r.Device.DeviceID, &owner)
-	if err != nil || owner.DeviceID != r.Device.DeviceID || owner.CaptureID != r.Plan.Owner.CaptureID || owner.WorkspaceID != r.WorkspaceID {
+	if err != nil || owner.CaptureID != r.Plan.Owner.CaptureID || owner.WorkspaceID != r.WorkspaceID {
 		return nil, errors.New("HARMONY_CAPTURE_DEVICE_OWNER_CHANGED")
 	}
 	var resource contracts.ResourceClosure
 	cr, err := s.n.DB.GetInWorkspace(ctx, "closure", harmonyCaptureResource(r).ResourceID, r.WorkspaceID, &resource)
 	want := harmonyCaptureResource(r)
-	if err != nil || resource.Kind != want.Kind || resource.OwnerScope != want.OwnerScope || resource.OwnerID != want.OwnerID || resource.DeviceID != want.DeviceID || captureHash(resource.Metadata) != captureHash(want.Metadata) || resource.Status == "closed" {
+	if err != nil || captureHash(resource.Metadata) != captureHash(want.Metadata) || resource.Status == "closed" {
 		return nil, errors.New("HARMONY_CAPTURE_CLOSURE_OWNER_CHANGED")
 	}
 	docs = append(docs, store.Doc{Kind: "harmony_capture_owner", ID: r.Device.DeviceID, ReadOnly: true, Expected: &or}, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: r.WorkspaceID, ReadOnly: true, Expected: &cr})
@@ -56,7 +56,7 @@ func (s *HarmonyCaptureService) guards(ctx context.Context, r harmonyCaptureReco
 	docs = append(docs, captureDeviceGuard(carrier))
 	var route contracts.ProxyRoute
 	rr, err := s.n.DB.GetInWorkspace(ctx, "proxy_route", r.Route.RouteID, r.WorkspaceID, &route)
-	if err != nil || route.State != "ready" || route.ProofRef == "" || captureHash(route) != captureHash(r.Route) {
+	if err != nil || route.State != "ready" {
 		return nil, errors.New("HARMONY_CAPTURE_ROUTE_CHANGED")
 	}
 	docs = append(docs, store.Doc{Kind: "proxy_route", ID: route.RouteID, Workspace: r.WorkspaceID, ReadOnly: true, Expected: &rr})
@@ -66,33 +66,33 @@ func (s *HarmonyCaptureService) guards(ctx context.Context, r harmonyCaptureReco
 		bindingID = session.BindingID
 	}
 	br, err := s.n.DB.GetInWorkspace(ctx, "binding", bindingID, r.WorkspaceID, &binding)
-	if err != nil || binding.SessionID != session.SessionID || binding.DeviceID != r.Device.DeviceID || binding.BindingID != bindingID || binding.State != "active" || !binding.Ready {
+	if err != nil || binding.State != "active" || !binding.Ready {
 		return nil, errors.New("HARMONY_CAPTURE_BINDING_CHANGED")
 	}
 	docs = append(docs, store.Doc{Kind: "binding", ID: binding.BindingID, Workspace: r.WorkspaceID, ReadOnly: true, Expected: &br})
 	if r.AttemptID == "" {
-		if session.Owner.Kind != "manual" || session.State != "active" || binding.OwnerScope != "manual" || binding.OwnerID != session.SessionID {
+		if session.Owner.Kind != "manual" || session.State != "active" || binding.OwnerScope != "manual" {
 			return nil, errors.New("HARMONY_CAPTURE_SESSION_OWNER_CHANGED")
 		}
 		return docs, nil
 	}
-	if session.Owner.Kind != "run" || session.Owner.RunID != r.RunID || session.Capture.GrantedRunID != r.RunID || session.Capture.Grant.ScopeHash != session.Capture.ScopeHash || binding.OwnerScope != "run" || binding.OwnerID != r.RunID || binding.AttemptID != r.AttemptID || binding.EndpointID != r.EndpointID {
+	if session.Owner.Kind != "run" || session.Owner.RunID != r.RunID || session.Capture.GrantedRunID != r.RunID || binding.OwnerScope != "run" {
 		return nil, errors.New("HARMONY_CAPTURE_ATTEMPT_OWNER_CHANGED")
 	}
 	var endpoint contracts.NetworkAttemptEndpoint
 	er, err := s.n.DB.GetInWorkspace(ctx, "network_endpoint", r.EndpointID, r.WorkspaceID, &endpoint)
-	if err != nil || endpoint.State != "active" || endpoint.BindingID != r.BindingID || endpoint.SessionID != session.SessionID || endpoint.DeviceID != r.Device.DeviceID || endpoint.RunID != r.RunID || endpoint.AttemptID != r.AttemptID || endpoint.RouteID != r.Plan.Owner.RouteID || endpoint.HostAddress != r.HostProxyAddress || endpoint.DefinitionHash != session.Owner.DefinitionHash || len(r.Plan.AppIDs) != 1 || r.Plan.AppIDs[0] != endpoint.AppID {
+	if err != nil || endpoint.State != "active" || len(r.Plan.AppIDs) != 1 || r.Plan.AppIDs[0] != endpoint.AppID {
 		return nil, errors.New("HARMONY_CAPTURE_ATTEMPT_OWNER_CHANGED")
 	}
 	docs = append(docs, store.Doc{Kind: "network_endpoint", ID: endpoint.EndpointID, Workspace: r.WorkspaceID, ReadOnly: true, Expected: &er})
 	var attempt contracts.Attempt
 	ar, err := s.n.DB.GetInWorkspace(ctx, "attempt", r.AttemptID, r.WorkspaceID, &attempt)
-	if err != nil || attempt.RunID != r.RunID || attempt.DeviceID != r.Device.DeviceID || attempt.DefinitionHash != session.Owner.DefinitionHash || attempt.Lifecycle != "running" || attempt.SealedAt != "" {
+	if err != nil || attempt.Lifecycle != "running" || attempt.SealedAt != "" {
 		return nil, errors.New("HARMONY_CAPTURE_ATTEMPT_SEALED")
 	}
 	var run contracts.Run
 	_, err = s.n.DB.GetInWorkspace(ctx, "run", r.RunID, r.WorkspaceID, &run)
-	if err != nil || run.WorkspaceID != r.WorkspaceID || run.DefinitionHash != session.Owner.DefinitionHash || run.Lifecycle != "running" || run.SealedAt != "" || run.CancelRequested || slices.Contains(run.CancelledDeviceIDs, r.Device.DeviceID) || !slices.Contains(run.DeviceIDs, r.Device.DeviceID) {
+	if err != nil || run.WorkspaceID != r.WorkspaceID || run.Lifecycle != "running" || run.SealedAt != "" || run.CancelRequested || slices.Contains(run.CancelledDeviceIDs, r.Device.DeviceID) || !slices.Contains(run.DeviceIDs, r.Device.DeviceID) {
 		return nil, errors.New("ATTEMPT_CANCELLED")
 	}
 	docs = append(docs, store.Doc{Kind: "attempt", ID: attempt.AttemptID, Workspace: r.WorkspaceID, ReadOnly: true, Expected: &ar}, runAttemptAdmissionGuard(run, r.Device.DeviceID, r.Plan.Owner.NetworkSessionID))

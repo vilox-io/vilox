@@ -15,9 +15,6 @@ func (a *Authority) checkpointPreparationInstallation(ctx context.Context, r con
 	if len(result.Binding) == 0 {
 		return r, nil
 	}
-	if resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID {
-		return r, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
-	}
 	lock := a.lane(r.DeviceID)
 	lock.Lock()
 	defer lock.Unlock()

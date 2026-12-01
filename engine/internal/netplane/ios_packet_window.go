@@ -21,9 +21,7 @@ func (n *Netplane) iosPacketWindow(ctx context.Context, b contracts.Binding) (w 
 		return w, 0, err
 	}
 	revision, err = n.DB.GetInWorkspace(ctx, "ios_packet_window", b.AttemptID, s.WorkspaceID, &w)
-	if err == nil && (b.OwnerScope != "run" || w.SessionID != b.SessionID || w.DeviceID != b.DeviceID ||
-		w.RunID != b.OwnerID || w.AttemptID != b.AttemptID || w.BindingID != b.BindingID || w.EndpointID != b.EndpointID ||
-		w.CaptureID == "" || w.CarrierID == "") {
+	if err == nil && (b.OwnerScope != "run" || w.CaptureID == "" || w.CarrierID == "") {
 		err = errors.New("IOS_PACKET_CAPTURE_WINDOW_OWNER_CHANGED")
 	}
 	return
@@ -37,20 +35,17 @@ func (n *Netplane) openIOSPacketWindow(ctx context.Context, r iosPacketCaptureRe
 	n.mu.Lock()
 	l, carrier := n.listeners[b.SessionID], n.carriers[r.CarrierID]
 	if !listenerLive(l) || l.current == nil || l.current.Info.BindingID != b.BindingID ||
-		l.session.WorkspaceID != r.WorkspaceID || l.session.Owner.RunID != r.RunID ||
-		l.session.Capture.Facts.NativeCaptureID != r.Plan.Owner.CaptureID ||
+		l.session.WorkspaceID != r.WorkspaceID ||
 		carrier == nil || carrier.host == nil || carrier.closing || !r.runScoped() {
 		n.mu.Unlock()
 		return errors.New("IOS_PACKET_CAPTURE_WINDOW_NOT_ADMISSIBLE")
 	}
 	endpointRevision, err := n.DB.GetInWorkspace(ctx, "network_endpoint", b.EndpointID, r.WorkspaceID, &endpoint)
-	if err == nil && (endpoint.SessionID != w.SessionID || endpoint.DeviceID != w.DeviceID ||
-		endpoint.RunID != w.RunID || endpoint.AttemptID != w.AttemptID || endpoint.BindingID != w.BindingID ||
-		endpoint.EndpointID != w.EndpointID || endpoint.State != "active") {
+	if err == nil && endpoint.State != "active" {
 		err = errors.New("IOS_PACKET_CAPTURE_WINDOW_OWNER_CHANGED")
 	}
 	if err == nil {
-		old, _, readErr := n.iosPacketWindow(ctx, b)
+		_, _, readErr := n.iosPacketWindow(ctx, b)
 		switch {
 		case errors.Is(readErr, store.ErrNotFound):
 			docs := []store.Doc{
@@ -60,8 +55,6 @@ func (n *Netplane) openIOSPacketWindow(ctx context.Context, r iosPacketCaptureRe
 			err = n.DB.Batch(ctx, docs, "network.ios_packet_window_open", w.AttemptID, w)
 		case readErr != nil:
 			err = readErr
-		case old != w:
-			err = errors.New("IOS_PACKET_CAPTURE_WINDOW_OWNER_CHANGED")
 		}
 	}
 	host := carrier.host
@@ -90,7 +83,7 @@ func (n *Netplane) closeIOSPacketWindow(ctx context.Context, workspace string, e
 	if err != nil {
 		return true, err
 	}
-	if w.State == "closed" && w.ProofRef != "" {
+	if w.State == "closed" {
 		return true, nil
 	}
 	if n.IOSPacketCapture == nil {
@@ -100,12 +93,11 @@ func (n *Netplane) closeIOSPacketWindow(ctx context.Context, workspace string, e
 	if err != nil {
 		return true, err
 	}
-	if !r.runScoped() || r.RunID != w.RunID || r.Plan.Owner.NetworkSessionID != w.SessionID ||
-		r.Device.DeviceID != w.DeviceID || r.CarrierID != w.CarrierID {
+	if !r.runScoped() {
 		return true, errors.New("IOS_PACKET_CAPTURE_WINDOW_OWNER_CHANGED")
 	}
 	var evidenceErr error
-	if !r.Closed || r.ProofRef == "" {
+	if !r.Closed {
 		n.mu.Lock()
 		carrier := n.carriers[w.CarrierID]
 		n.mu.Unlock()

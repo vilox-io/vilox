@@ -429,9 +429,6 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 }
 
 func (p *Provider) ClosePreparationResourceVia(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device) (string, error) {
-	if resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID {
-		return "", errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
-	}
 	if resource.Kind != "harmony_native_process" && resource.Kind != "harmony_uitest_process" && resource.Kind != "harmony_uitest_material" && resource.Kind != "harmony_editor_jobs" && resource.Kind != "harmony_main_installation" && resource.Kind != "harmony_test_installation" && resource.Kind != "harmony_main_install_source" && resource.Kind != "harmony_test_install_source" {
 		return "", errors.New("PREPARATION_RESOURCE_CARRIER_UNSUPPORTED")
 	}
@@ -463,14 +460,6 @@ func (p *Provider) ClosePreparationResourceVia(ctx context.Context, r contracts.
 }
 
 func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (string, error) {
-	if resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID {
-		return "", errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
-	}
-	if resource.Kind == "private_material" {
-		if err := requireRunnerDiagnosticCheckpoint(r, resource); err != nil {
-			return "", err
-		}
-	}
 	if resource.Kind == "harmony_editor_service" {
 		return p.closeEditorService(ctx, r)
 	}

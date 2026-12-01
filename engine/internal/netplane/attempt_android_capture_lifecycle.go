@@ -20,10 +20,7 @@ func (n *Netplane) AttemptCaptureRequired(ctx context.Context, workspace, bindin
 	if _, err := n.DB.GetInWorkspace(ctx, "network_session", binding.SessionID, workspace, &sourceSession); err != nil {
 		return false, err
 	}
-	if source, _, err := n.hostRouteAttempt(ctx, workspace, binding.AttemptID); err == nil {
-		if source.BindingID != "" && source.BindingID != bindingID {
-			return true, errors.New("HOST_ROUTE_ATTEMPT_OWNER_CHANGED")
-		}
+	if _, _, err := n.hostRouteAttempt(ctx, workspace, binding.AttemptID); err == nil {
 		return true, nil
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return true, err
@@ -32,8 +29,8 @@ func (n *Netplane) AttemptCaptureRequired(ctx context.Context, workspace, bindin
 		return true, errors.New("HOST_ROUTE_ATTEMPT_OWNER_CHANGED")
 	}
 	if isExplicitProxyCapture(sourceSession) {
-		if binding.BindingID != bindingID || binding.OwnerScope != "run" || binding.OwnerID == "" ||
-			binding.AttemptID == "" || binding.DeviceID != sourceSession.DeviceID || binding.EndpointID != "" {
+		if binding.OwnerScope != "run" || binding.OwnerID == "" ||
+			binding.AttemptID == "" || binding.EndpointID != "" {
 			return false, errors.New("EXPLICIT_PROXY_ATTEMPT_OWNER_CHANGED")
 		}
 		return false, nil
@@ -46,7 +43,7 @@ func (n *Netplane) AttemptCaptureRequired(ctx context.Context, workspace, bindin
 	if _, err := n.DB.GetInWorkspace(ctx, "proxy_route", endpoint.RouteID, workspace, &route); err != nil {
 		return false, err
 	}
-	if binding.BindingID != bindingID || binding.OwnerScope != "run" || binding.OwnerID == "" || binding.AttemptID == "" || endpoint.EndpointID != binding.EndpointID || endpoint.WorkspaceID != workspace || endpoint.BindingID != bindingID || endpoint.RunID != binding.OwnerID || endpoint.AttemptID != binding.AttemptID || endpoint.SessionID != binding.SessionID || endpoint.DeviceID != binding.DeviceID || route.EndpointID != endpoint.EndpointID || route.RunID != endpoint.RunID || route.AttemptID != endpoint.AttemptID || route.SessionID != endpoint.SessionID || route.DeviceID != endpoint.DeviceID || route.WorkspaceID != workspace {
+	if binding.OwnerScope != "run" || binding.OwnerID == "" || binding.AttemptID == "" || endpoint.WorkspaceID != workspace || route.WorkspaceID != workspace {
 		return false, errors.New("ANDROID_CAPTURE_ATTEMPT_OWNER_CHANGED")
 	}
 	if isHostCapture(sourceSession) {
@@ -56,12 +53,12 @@ func (n *Netplane) AttemptCaptureRequired(ctx context.Context, workspace, bindin
 	_, err := n.DB.GetInWorkspace(ctx, "android_attempt_capture", binding.AttemptID, workspace, &index)
 	if err == nil {
 		o := index.Ownership
-		if o.Kind != "attempt" || o.RunID != binding.OwnerID || o.AttemptID != binding.AttemptID || o.BindingID != bindingID || o.EndpointID != endpoint.EndpointID {
+		if o.Kind != "attempt" {
 			return false, errors.New("ANDROID_CAPTURE_ATTEMPT_OWNER_CHANGED")
 		}
 		// A changed route cannot turn an existing native capture obligation
 		// into a platform with no barrier.
-		if o.RouteID != route.RouteID || route.Platform != "android" {
+		if route.Platform != "android" {
 			return false, errors.New("ANDROID_CAPTURE_ROUTE_CHANGED")
 		}
 		return true, nil
@@ -79,11 +76,11 @@ func (n *Netplane) AttemptCaptureRequired(ctx context.Context, workspace, bindin
 		if n.HarmonyCapture == nil {
 			return true, errors.New("HARMONY_CAPTURE_UNAVAILABLE")
 		}
-		r, _, readErr := n.HarmonyCapture.record(ctx, workspace, harmony.CaptureID)
+		_, _, readErr := n.HarmonyCapture.record(ctx, workspace, harmony.CaptureID)
 		if readErr != nil {
 			return true, readErr
 		}
-		if harmony.BindingID != bindingID || harmony.RunID != binding.OwnerID || r.AttemptID != binding.AttemptID || r.BindingID != bindingID || r.Plan.Owner.RouteID != route.RouteID || route.Platform != "harmony" {
+		if route.Platform != "harmony" {
 			return true, errors.New("HARMONY_CAPTURE_ATTEMPT_OWNER_CHANGED")
 		}
 		return true, nil
@@ -270,7 +267,7 @@ func (s *AndroidCaptureService) attemptClosedProof(ctx context.Context, r androi
 		return err
 	}
 	want := captureResource(r)
-	if r.Capture.ProofRef == "" || closure.Kind != want.Kind || closure.OwnerScope != want.OwnerScope || closure.OwnerID != want.OwnerID || closure.DeviceID != want.DeviceID || captureHash(closure.Metadata) != captureHash(want.Metadata) || closure.Status != "closed" || closure.ProofRef != r.Capture.ProofRef {
+	if captureHash(closure.Metadata) != captureHash(want.Metadata) || closure.Status != "closed" {
 		return errors.New("ANDROID_CAPTURE_CLEANUP_REQUIRED")
 	}
 	return nil

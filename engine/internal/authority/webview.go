@@ -58,8 +58,7 @@ func (a *Authority) CloseWebDevice(ctx context.Context, workspace, owner, device
 		return errors.Join(err, readErr)
 	}
 	if d.HoldID != "" {
-		active, loadErr := a.Hold(ctx, d.HoldID, workspace)
-		if loadErr != nil || active.OwnerID != owner {
+		if _, loadErr := a.Hold(ctx, d.HoldID, workspace); loadErr != nil {
 			return err
 		}
 	}

@@ -323,7 +323,7 @@ func (s *Store) GetNetworkFlowSource(ctx context.Context, workspace, flowID stri
 	if err != nil {
 		return source, err
 	}
-	if source.FlowID != flowID || source.WorkspaceID != workspace || source.BindingID == "" || source.SessionID == "" || !source.SourceKind.valid() {
+	if source.WorkspaceID != workspace || source.BindingID == "" || source.SessionID == "" || !source.SourceKind.valid() {
 		return source, errors.New("NETWORK_FLOW_SOURCE_INVALID")
 	}
 	return source, nil

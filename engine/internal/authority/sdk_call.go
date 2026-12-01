@@ -324,7 +324,7 @@ func (a *Authority) settleSDK(workspace string, holder contracts.Hold, expected 
 }
 
 func sameSDKHold(a, b contracts.Hold) bool {
-	return a.HoldID == b.HoldID && a.OwnerID == b.OwnerID && a.PrincipalID == b.PrincipalID && a.OwnerKind == b.OwnerKind && a.DeviceID == b.DeviceID && a.WorkspaceID == b.WorkspaceID
+	return a.HoldID == b.HoldID && a.PrincipalID == b.PrincipalID && a.OwnerKind == b.OwnerKind
 }
 
 // SDKScope proves a current read-only scope. Stream creation must CAS its

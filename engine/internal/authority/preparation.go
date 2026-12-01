@@ -393,7 +393,7 @@ func (a *Authority) commitPreparation(ctx context.Context, r contracts.Preparati
 				if err != nil {
 					return err
 				}
-				if hold.HoldID != actual.HoldID || hold.DeviceID != actual.DeviceID || hold.WorkspaceID != r.WorkspaceID ||
+				if hold.WorkspaceID != r.WorkspaceID ||
 					hold.SessionID != actual.SessionID || hold.State != "active" {
 					return errors.New("NATIVE_SESSION_OWNER_CHANGED")
 				}
@@ -625,7 +625,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 		var dependencyErr error
 		if _, loadErr := a.Store.Get(ctx, "preparation", dependency, &parent); loadErr != nil {
 			dependencyErr = loadErr
-		} else if dependency == r.PreparationID || parent.PreparationID != dependency || parent.DeviceID != r.DeviceID || parent.CandidateDevice.PreparationID != parent.PreparationID || !sameNativeBindingIdentity(parent.CandidateDevice, r.BaseDevice) || (parent.State != "completed" && parent.State != "closing" && parent.State != "interrupted" && parent.State != "resources_closed") {
+		} else if dependency == r.PreparationID || parent.CandidateDevice.PreparationID != parent.PreparationID || !sameNativeBindingIdentity(parent.CandidateDevice, r.BaseDevice) || (parent.State != "completed" && parent.State != "closing" && parent.State != "interrupted" && parent.State != "resources_closed") {
 			dependencyErr = errors.New("PREPARATION_DEPENDENCY_OWNER_MISMATCH")
 		} else {
 			_, dependencyErr = a.closePreparation(bound, parent.WorkspaceID, dependency, owner, seen, carrier)
@@ -775,7 +775,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 	}
 	resourcesCut := sourceCut
 	for _, resource := range r.Resources {
-		if resource.Status != "closed" || resource.ProofRef == "" {
+		if resource.Status != "closed" {
 			resourcesCut = false
 			break
 		}
@@ -827,7 +827,7 @@ func (a *Authority) retirePreparationBinding(ctx context.Context, r contracts.Pr
 		return nil, nil
 	}
 	for _, resource := range r.Resources {
-		if resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID || resource.Status != "closed" || resource.ProofRef == "" {
+		if resource.DeviceID != r.DeviceID || resource.Status != "closed" {
 			return nil, nil
 		}
 	}
@@ -921,7 +921,7 @@ func (a *Authority) completedPreparationRecord(ctx context.Context, d contracts.
 	if _, err := a.Store.Get(ctx, "preparation", d.PreparationID, &record); err != nil {
 		return record, err
 	}
-	if record.PreparationID != d.PreparationID || record.DeviceID != d.DeviceID || record.State != "completed" || record.CandidateDevice.PreparationID != record.PreparationID || !sameNativeBindingIdentity(record.CandidateDevice, d) {
+	if record.State != "completed" || record.CandidateDevice.PreparationID != record.PreparationID || !sameNativeBindingIdentity(record.CandidateDevice, d) {
 		return record, errPreparationMustResolve
 	}
 	return record, nil

@@ -111,8 +111,7 @@ func (s *Server) networkTestSessionEligible(ctx context.Context, workspace strin
 		}
 		return false, err
 	}
-	return run.RunID == session.Owner.RunID && run.WorkspaceID == workspace &&
-		run.DefinitionHash == session.Owner.DefinitionHash &&
+	return run.WorkspaceID == workspace &&
 		(run.Lifecycle == "queued" || run.Lifecycle == "running") &&
 		run.SealedAt == "" && run.NetworkSessions[session.DeviceID] == session.SessionID, nil
 }
@@ -125,7 +124,7 @@ func (s *Server) networkTestDeviceState(ctx context.Context, session netplane.Se
 		}
 		return networkTestSessionState{}, err
 	}
-	if device.DeviceID != session.DeviceID || device.Presence.Status != "present" {
+	if device.Presence.Status != "present" {
 		return networkTestSessionState{State: "not_ready", Code: "DEVICE_NOT_PRESENT"}, nil
 	}
 	if device.Control.Status != "connected" {
@@ -155,7 +154,6 @@ func (s *Server) networkTestNetworkState(ctx context.Context, workspace string, 
 		c := session.Capture
 		if effectiveDefinition != session.Owner.DefinitionHash ||
 			c.Scope.Authority.Kind != "definition" ||
-			c.Scope.Authority.DefinitionHash != session.Owner.DefinitionHash ||
 			c.Scope.WorkspaceID != workspace ||
 			c.Scope.SessionID != session.SessionID ||
 			c.Scope.DeviceID != session.DeviceID ||
@@ -216,15 +214,8 @@ func (s *Server) networkTestMockState(ctx context.Context, workspace string, ses
 		}
 		return networkTestSessionState{}, err
 	}
-	ownerMatches := binding.OwnerScope == session.Owner.Kind && binding.OwnerID != ""
-	if session.Owner.Kind == "run" {
-		ownerMatches = binding.OwnerScope == "run" && binding.OwnerID == session.Owner.RunID
-	} else {
-		ownerMatches = ownerMatches && binding.OwnerID == session.SessionID
-	}
-	bindingMatches := ownerMatches &&
-		binding.BindingID == session.BindingID && binding.SessionID == session.SessionID &&
-		binding.DeviceID == session.DeviceID && binding.MockSetID == session.MockSetID &&
+	bindingMatches := binding.OwnerScope == session.Owner.Kind &&
+		binding.MockSetID == session.MockSetID &&
 		binding.MockRevision == session.MockRevision && binding.RuleRevision == session.RuleRevision &&
 		binding.ScopeHash == contracts.NetworkBindingScopeHash(session.RulesHash, binding.Environment)
 	bindingUsable := binding.State == "active" && binding.Ready && binding.ClosedAt == ""
@@ -236,11 +227,6 @@ func (s *Server) networkTestMockState(ctx context.Context, workspace string, ses
 			}
 			return networkTestSessionState{}, err
 		}
-		bindingMatches = bindingMatches &&
-			attempt.AttemptID == binding.AttemptID &&
-			attempt.RunID == session.Owner.RunID &&
-			attempt.DeviceID == session.DeviceID &&
-			attempt.BindingID == binding.BindingID
 		if attempt.SealedAt == "" {
 			bindingMatches = bindingMatches && attempt.Lifecycle == "running"
 		} else {

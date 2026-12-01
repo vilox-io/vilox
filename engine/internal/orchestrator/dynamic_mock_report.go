@@ -30,7 +30,7 @@ func (o *Orchestrator) reportBindingSnapshots(ctx context.Context, run contracts
 				return nil, err
 			}
 			var binding contracts.Binding
-			if contracts.Validate("Binding", original) != nil || contracts.DecodeJSON(original, &binding) != nil || binding.BindingID != attempt.BindingID || binding.OwnerScope != "run" || binding.OwnerID != run.RunID || binding.AttemptID != attempt.AttemptID || binding.RuleRevision == "" {
+			if contracts.Validate("Binding", original) != nil || contracts.DecodeJSON(original, &binding) != nil || binding.OwnerScope != "run" || binding.RuleRevision == "" {
 				return nil, errors.New("REPORT_NETWORK_BINDING_OWNER_MISMATCH")
 			}
 			if binding.Environment != nil {
@@ -54,11 +54,9 @@ func (o *Orchestrator) reportBindingSnapshots(ctx context.Context, run contracts
 
 func (o *Orchestrator) reportRuleSnapshots(ctx context.Context, run contracts.Run, attempts []contracts.Attempt) ([]contracts.NetworkRuleSnapshot, error) {
 	bindings := []string{}
-	owners := map[string]string{}
 	for _, attempt := range attempts {
 		if attempt.BindingID != "" {
 			bindings = append(bindings, attempt.BindingID)
-			owners[attempt.BindingID] = attempt.AttemptID
 		}
 	}
 	if len(bindings) == 0 {
@@ -75,9 +73,6 @@ func (o *Orchestrator) reportRuleSnapshots(ctx context.Context, run contracts.Ru
 		var binding contracts.Binding
 		if _, err := o.Store.GetInWorkspace(ctx, "binding", snapshot.BindingID, run.WorkspaceID, &binding); err != nil {
 			return nil, err
-		}
-		if owners[snapshot.BindingID] != snapshot.AttemptID || binding.OwnerID != run.RunID {
-			return nil, errors.New("REPORT_NETWORK_SNAPSHOT_OWNER_MISMATCH")
 		}
 	}
 	return snapshots, nil
