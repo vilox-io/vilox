@@ -2,8 +2,6 @@
 
 本地优先的移动 App 验证工作台，面向开发自测、测试回归、抓包联调和故障复现。Android、iOS、HarmonyOS 共用执行语义，Studio、Web、CLI、MCP 共用运行时。
 
-**产品方向只读 [产品方案](docs/PRODUCT-PLAN.md)，实现与验收只读 [落实清单](docs/IMPLEMENTATION-MATRIX.md)。** 当前在既有 v2 工程收敛；设计修订 v3 不代表新建产品或自动发布 3.0.0。已有实现不等于完整产品已经验收。
-
 | 目录 | 内容 |
 |---|---|
 | contracts | 权威公共/原生合同及生成器 |
