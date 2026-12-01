@@ -43,7 +43,7 @@ internal fun pointerPress(sequence: InputSequence, x: Float, y: Float, doubleTap
     if (!contact(false)) return false
     if (!doubleTap) return true
     // SDK dispatch/drain has already spent part of the inter-tap interval.
-    // Wait only its remainder, then let second-contact live admission run.
+    // Wait only its remainder; the second contact belongs to this admission.
     val remaining = requireNotNull(firstUp) + 100 - now()
     if (remaining > 0) wait(remaining)
     return contact(true)
