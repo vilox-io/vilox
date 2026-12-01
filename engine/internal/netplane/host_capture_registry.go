@@ -27,10 +27,6 @@ type hostCaptureRegistry struct {
 	ShutdownResult                     *iossimcapture.Status
 	ShutdownHistory                    []iossimcapture.ConfigureOperation
 }
-type hostCaptureLease struct {
-	RegistryID, RegistryEpoch, ProviderEpoch, CaptureID, WorkspaceID, SessionID, DeviceID string
-	Generation, ConfigurationHash, State                                                  string
-}
 
 func (n *Netplane) lockHostCapture(id string) func() {
 	n.hostCaptureLocksMu.Lock()
@@ -45,14 +41,6 @@ func (n *Netplane) lockHostCapture(id string) func() {
 	n.hostCaptureLocksMu.Unlock()
 	lock.Lock()
 	return lock.Unlock
-}
-func newHostCaptureLease(r hostCaptureRecord) hostCaptureLease {
-	return hostCaptureLease{RegistryID: r.Registry.RegistryID, RegistryEpoch: r.Registry.RegistryEpoch, ProviderEpoch: r.Registry.ProviderEpoch, CaptureID: r.ID, WorkspaceID: r.WorkspaceID, SessionID: r.SessionID, DeviceID: r.DeviceID, Generation: r.Configuration.Generation, ConfigurationHash: iossimcapture.ConfigurationIdentity(r.Configuration), State: r.State}
-}
-func (n *Netplane) hostCaptureLease(ctx context.Context, r hostCaptureRecord) (hostCaptureLease, int64, error) {
-	var lease hostCaptureLease
-	revision, err := n.DB.GetInWorkspace(ctx, "host_capture_lease", r.ID, r.WorkspaceID, &lease)
-	return lease, revision, err
 }
 
 // Called only under the short registry mutex.
@@ -151,12 +139,6 @@ func (n *Netplane) launchHostCaptureOperation(ctx context.Context, s Session, r 
 			release()
 			return r, errors.New("HOST_CAPTURE_OPERATION_OWNER_CHANGED")
 		}
-		lease, lr, err := n.hostCaptureLease(ctx, current)
-		if err != nil {
-			n.hostCaptureRegistryMu.Unlock()
-			release()
-			return r, err
-		}
 		var session Session
 		sr, err := n.DB.GetInWorkspace(ctx, "network_session", s.SessionID, s.WorkspaceID, &session)
 		if err != nil {
@@ -219,9 +201,7 @@ func (n *Netplane) launchHostCaptureOperation(ctx context.Context, s Session, r 
 			r.After = 0
 			r.Connections = nil
 		}
-		lease = newHostCaptureLease(r)
-		lease.State = action + "_pending"
-		docs = append(docs, store.Doc{Kind: "host_capture", ID: r.ID, Workspace: r.WorkspaceID, Value: r, Expected: &revision}, store.Doc{Kind: "host_capture_lease", ID: r.ID, Workspace: r.WorkspaceID, Value: lease, Expected: &lr})
+		docs = append(docs, store.Doc{Kind: "host_capture", ID: r.ID, Workspace: r.WorkspaceID, Value: r, Expected: &revision})
 		err = n.DB.Batch(ctx, docs, "network.host_capture_operation_intent", r.ID, map[string]any{"operationId": operation.ID, "action": action, "registryId": r.Registry.RegistryID})
 		n.hostCaptureRegistryMu.Unlock()
 		if err != nil {
@@ -361,10 +341,6 @@ func (n *Netplane) commitHostCaptureOperation(ctx context.Context, r *hostCaptur
 	if current.ConfigureOperation == nil || current.ConfigureOperation.ID != request.OperationID || current.Pending != request.Action || current.OperationRequest == nil {
 		return errors.New("HOST_CAPTURE_OPERATION_OWNER_CHANGED")
 	}
-	_, lr, err := n.hostCaptureLease(ctx, current)
-	if err != nil {
-		return err
-	}
 	docs := []store.Doc{}
 	if hostCaptureMembershipAction(request.Action) {
 		var registry hostCaptureRegistry
@@ -382,7 +358,7 @@ func (n *Netplane) commitHostCaptureOperation(ctx context.Context, r *hostCaptur
 	}
 	r.Pending = ""
 	r.LastResult = &status
-	docs = append(docs, store.Doc{Kind: "host_capture", ID: r.ID, Workspace: r.WorkspaceID, Value: *r, Expected: &revision}, store.Doc{Kind: "host_capture_lease", ID: r.ID, Workspace: r.WorkspaceID, Value: newHostCaptureLease(*r), Expected: &lr})
+	docs = append(docs, store.Doc{Kind: "host_capture", ID: r.ID, Workspace: r.WorkspaceID, Value: *r, Expected: &revision})
 	if request.Action == "add" {
 		n.mu.Lock()
 		defer n.mu.Unlock()
@@ -410,14 +386,10 @@ func (n *Netplane) releaseHostCaptureUnappliedOperation(ctx context.Context, r *
 	if current.ConfigureOperation == nil || r.ConfigureOperation == nil || current.ConfigureOperation.ID != r.ConfigureOperation.ID || current.Pending != r.Pending || hostCaptureMembershipAction(current.Pending) || current.OperationRequest == nil {
 		return errors.New("HOST_CAPTURE_OPERATION_OWNER_CHANGED")
 	}
-	_, lr, err := n.hostCaptureLease(ctx, current)
-	if err != nil {
-		return err
-	}
 	operationID, action := r.ConfigureOperation.ID, r.Pending
 	docs := []store.Doc{}
 	r.Pending = ""
-	docs = append(docs, store.Doc{Kind: "host_capture", ID: r.ID, Workspace: r.WorkspaceID, Value: *r, Expected: &revision}, store.Doc{Kind: "host_capture_lease", ID: r.ID, Workspace: r.WorkspaceID, Value: newHostCaptureLease(*r), Expected: &lr})
+	docs = append(docs, store.Doc{Kind: "host_capture", ID: r.ID, Workspace: r.WorkspaceID, Value: *r, Expected: &revision})
 	return n.DB.Batch(ctx, docs, "network.host_capture_operation_not_applied", r.ID, map[string]any{"operationId": operationID, "action": action, "registryId": r.Registry.RegistryID})
 }
 
@@ -487,13 +459,6 @@ func (n *Netplane) rejectHostCaptureUnstarted(
 		previous.Pending, previous.ConfigureStage = "", "failed"
 		previous.ErrorCode = beforeEffects.BeforeEffectsFailure.Domain
 	}
-	lease, lr, err := n.hostCaptureLease(ctx, current)
-	if err != nil {
-		return err
-	}
-	if beforeEffects != nil && lease.State != "add_pending" {
-		return errors.New("HOST_CAPTURE_BEFORE_EFFECT_LEASE_CHANGED")
-	}
 	docs := []store.Doc{}
 	if dispatched.Pending == "add" {
 		// Keep rules publication out of this exact reservation rollback;
@@ -543,7 +508,7 @@ func (n *Netplane) rejectHostCaptureUnstarted(
 		previous.ConfigureHistory = append(previous.ConfigureHistory, *dispatched.ConfigureOperation)
 		previous.ErrorCode = "HOST_CAPTURE_OPERATION_NOT_DISPATCHED"
 	}
-	docs = append(docs, store.Doc{Kind: "host_capture", ID: previous.ID, Workspace: previous.WorkspaceID, Value: previous, Expected: &revision}, store.Doc{Kind: "host_capture_lease", ID: previous.ID, Workspace: previous.WorkspaceID, Value: newHostCaptureLease(previous), Expected: &lr})
+	docs = append(docs, store.Doc{Kind: "host_capture", ID: previous.ID, Workspace: previous.WorkspaceID, Value: previous, Expected: &revision})
 	var evidence map[string]any
 	if beforeEffects != nil {
 		evidence = map[string]any{"operationId": current.ConfigureOperation.ID, "lastStage": beforeEffects.Receipt.LastStage, "errorDomain": beforeEffects.Receipt.ErrorDomain, "errorCode": beforeEffects.Receipt.ErrorCode, "writerExited": true}

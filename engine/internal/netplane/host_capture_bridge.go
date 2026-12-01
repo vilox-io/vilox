@@ -331,26 +331,22 @@ func (n *Netplane) hostCaptureSourceAdmissionLocked(l *listener, source captureI
 	if r.SourceOperationID == "" {
 		return errors.New("HOST_CAPTURE_SOURCE_OWNER_CHANGED")
 	}
-	lease, _, err := n.hostCaptureLease(context.Background(), r)
-	if err != nil {
-		return err
-	}
-	if err := n.hostCaptureRequestOwnerLocked(l, r, lease); err != nil {
+	if err := n.hostCaptureRequestOwnerLocked(l, r); err != nil {
 		return err
 	}
 	b := n.hostCaptureBridges[r.ID]
-	if r.State == "active" && r.Pending == "" && r.Registry.ProviderEpoch != "" && lease.State == "active" && b.generation == r.Configuration.Generation {
+	if r.State == "active" && r.Pending == "" && r.Registry.ProviderEpoch != "" && b.generation == r.Configuration.Generation {
 		return nil
 	}
 	if allowAdd {
-		return n.validateHostCaptureAddAdmissionLocked(context.Background(), l, r, lease)
+		return n.validateHostCaptureAddAdmissionLocked(context.Background(), l, r)
 	}
 	return errors.New("HOST_CAPTURE_SOURCE_NOT_ACTIVE")
 }
 
 // Shared identity, approved scope, credentials and endpoint checks apply to
 // both native-completed activation and the original pending add writer.
-func (n *Netplane) hostCaptureRequestOwnerLocked(l *listener, r hostCaptureRecord, lease hostCaptureLease) error {
+func (n *Netplane) hostCaptureRequestOwnerLocked(l *listener, r hostCaptureRecord) error {
 	s := l.session
 	principal := sessionPrincipal(s)
 	scope := s.Capture.Scope

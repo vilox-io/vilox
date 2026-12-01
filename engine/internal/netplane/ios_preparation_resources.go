@@ -31,22 +31,29 @@ func (s *IOSPreparationService) claim(ctx context.Context, r iospreparation.Reco
 	}
 	d.Claimed = true
 	resource := iosPreparationResource(r)
+	leaseID := ""
 	if r.Plan.Scope == iospreparation.PhysicalSettingsScope {
-		leaseID := digest.Hash([]byte(b.PlatformIdentity))
-		var lease struct {
-			PlanID string `json:"planId"`
-		}
-		_, leaseErr := s.n.DB.Get(ctx, "ios_physical_proxy_lease", leaseID, &lease)
-		if leaseErr == nil {
+		leaseID = digest.Hash([]byte(b.PlatformIdentity))
+		s.physicalMu.Lock()
+		if held := s.physicalLeases[leaseID]; held != "" && held != r.Plan.ID {
+			s.physicalMu.Unlock()
 			return errors.New("IOS_PHYSICAL_PROXY_CONFIGURATION_LEASE_OCCUPIED")
 		}
-		if !errors.Is(leaseErr, store.ErrNotFound) {
-			return leaseErr
-		}
-		docs = append(docs, store.Doc{Kind: "ios_physical_proxy_lease", ID: leaseID, Workspace: b.WorkspaceID, Value: map[string]string{"planId": r.Plan.ID, "planHash": r.Plan.Hash, "sessionId": b.SessionID, "deviceId": b.DeviceID, "platformIdentity": b.PlatformIdentity}, CreateOnly: true})
+		s.physicalLeases[leaseID] = r.Plan.ID
+		s.physicalMu.Unlock()
 	}
 	docs = append(docs, store.Doc{Kind: "ios_capture_preparation", ID: r.Plan.ID, Workspace: b.WorkspaceID, Value: d, Expected: &revision}, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: b.WorkspaceID, Value: resource, CreateOnly: true})
-	return s.n.DB.Batch(ctx, docs, "network.ios_preparation_claimed", r.Plan.ID, nil)
+	if e := s.n.DB.Batch(ctx, docs, "network.ios_preparation_claimed", r.Plan.ID, nil); e != nil {
+		if leaseID != "" {
+			s.physicalMu.Lock()
+			if s.physicalLeases[leaseID] == r.Plan.ID {
+				delete(s.physicalLeases, leaseID)
+			}
+			s.physicalMu.Unlock()
+		}
+		return e
+	}
+	return nil
 }
 
 func iosPreparationResource(r iospreparation.Record) contracts.ResourceClosure {
@@ -106,8 +113,8 @@ func (s *IOSPreparationService) publish(ctx context.Context, r iospreparation.Re
 	previous := d.Record
 	d.Record = r
 	docs := []store.Doc{{Kind: "ios_capture_preparation", ID: r.Plan.ID, Workspace: r.Plan.Binding.WorkspaceID, Value: d, Expected: &revision}}
+	releaseLeaseID := ""
 	if d.Claimed {
-		previousClosureClosed := resource.Status == "closed"
 		resource.Status = "pending"
 		resource.Reason = ""
 		resource.ProofRef = ""
@@ -139,26 +146,20 @@ func (s *IOSPreparationService) publish(ctx context.Context, r iospreparation.Re
 		}
 		docs = append(docs, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: r.Plan.Binding.WorkspaceID, Value: resource, Expected: &cr})
 		if r.Plan.Scope == iospreparation.PhysicalSettingsScope && resource.Status == "closed" {
-			leaseID := digest.Hash([]byte(r.Plan.Binding.PlatformIdentity))
-			var lease struct {
-				PlanID    string `json:"planId"`
-				PlanHash  string `json:"planHash"`
-				SessionID string `json:"sessionId"`
-			}
-			leaseRevision, leaseErr := s.n.DB.Get(ctx, "ios_physical_proxy_lease", leaseID, &lease)
-			if leaseErr == nil {
-				if lease.PlanID != r.Plan.ID || lease.PlanHash != r.Plan.Hash || lease.SessionID != r.Plan.Binding.SessionID {
-					return errors.New("IOS_PHYSICAL_PROXY_CONFIGURATION_LEASE_CHANGED")
-				}
-				docs = append(docs, store.Doc{Kind: "ios_physical_proxy_lease", ID: leaseID, Workspace: r.Plan.Binding.WorkspaceID, Delete: true, Expected: &leaseRevision})
-			} else if !errors.Is(leaseErr, store.ErrNotFound) {
-				return leaseErr
-			} else if !previousClosureClosed {
-				return errors.New("IOS_PHYSICAL_PROXY_CONFIGURATION_LEASE_REQUIRED")
-			}
+			releaseLeaseID = digest.Hash([]byte(r.Plan.Binding.PlatformIdentity))
 		}
 	}
-	return s.n.DB.Batch(ctx, docs, "network.ios_preparation_updated", r.Plan.ID, map[string]any{"state": r.State, "restoreVerified": r.RestoreVerified})
+	if e := s.n.DB.Batch(ctx, docs, "network.ios_preparation_updated", r.Plan.ID, map[string]any{"state": r.State, "restoreVerified": r.RestoreVerified}); e != nil {
+		return e
+	}
+	if releaseLeaseID != "" {
+		s.physicalMu.Lock()
+		if s.physicalLeases[releaseLeaseID] == r.Plan.ID {
+			delete(s.physicalLeases, releaseLeaseID)
+		}
+		s.physicalMu.Unlock()
+	}
+	return nil
 }
 
 func iosReceiptProof(kind string, r iospreparation.Record) string {

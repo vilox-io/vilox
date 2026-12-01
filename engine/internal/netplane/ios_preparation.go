@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"dev.vilox/engine/internal/proxyroute/iospreparation"
 )
@@ -34,10 +35,12 @@ type IOSPreparationPlanOptions struct {
 }
 
 type IOSPreparationService struct {
-	n       *Netplane
-	manager *iospreparation.Manager
-	config  IOSPreparationConfig
-	qr      func(context.Context, string) ([]byte, error)
+	n              *Netplane
+	manager        *iospreparation.Manager
+	config         IOSPreparationConfig
+	qr             func(context.Context, string) ([]byte, error)
+	physicalMu     sync.Mutex
+	physicalLeases map[string]string
 }
 
 type iosPreparationDocument struct {
@@ -85,7 +88,7 @@ func (n *Netplane) installIOSPreparation(c IOSPreparationConfig, p iospreparatio
 	if rel, e := filepath.Rel(n.DB.Root, c.SharedLeaseDirectory); e != nil || rel == "." || rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return errors.New("IOS_HOST_PROXY_LEASE_MUST_BE_SHARED_ACROSS_ENGINE_ROOTS")
 	}
-	s := &IOSPreparationService{n: n, config: c}
+	s := &IOSPreparationService{n: n, config: c, physicalLeases: map[string]string{}}
 	if p != nil {
 		s.qr = p.QRCode
 		m, e := iospreparation.New(c.SharedLeaseDirectory, p, iospreparation.Hooks{ValidateLive: s.validateLive, ValidateCleanup: s.validateCleanup, Claim: s.claim, Publish: s.publish, BeforeRestore: s.authorizeWriter})
