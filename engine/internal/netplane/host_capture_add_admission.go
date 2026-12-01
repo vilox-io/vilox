@@ -12,7 +12,7 @@ import (
 // never recovered as native activation and carries no invented ProviderEpoch.
 type hostCaptureAddAdmission struct {
 	operationHash, requestHash, generation string
-	leaseHash, registryHash, bindingHash   string
+	registryHash, bindingHash              string
 }
 
 // LaunchRegistry has checked the real writer identity and still owns its empty
@@ -26,21 +26,16 @@ func (n *Netplane) admitHostCaptureAddServing(ctx context.Context, s Session, r 
 	if n.shuttingDown || !listenerLive(l) || l.current == nil || l.closing || l.retiring {
 		return errors.New("HOST_CAPTURE_SESSION_OWNER_CHANGED")
 	}
-	lease, lr, err := n.hostCaptureLease(ctx, r)
+	if err := validateHostCaptureAddWriter(r); err != nil {
+		return err
+	}
+	if err := n.hostCaptureRequestOwnerLocked(l, r); err != nil {
+		return err
+	}
+	admission, anchors, err := n.hostCaptureAddAnchorsLocked(ctx, l, r)
 	if err != nil {
 		return err
 	}
-	if err = validateHostCaptureAddWriter(r, lease); err != nil {
-		return err
-	}
-	if err = n.hostCaptureRequestOwnerLocked(l, r, lease); err != nil {
-		return err
-	}
-	admission, anchors, err := n.hostCaptureAddAnchorsLocked(ctx, l, r, lease)
-	if err != nil {
-		return err
-	}
-	docs = append(docs, store.Doc{Kind: "host_capture_lease", ID: r.ID, Workspace: r.WorkspaceID, Expected: &lr, ReadOnly: true})
 	docs = append(docs, anchors...)
 	if err = n.DB.Batch(ctx, docs, "network.host_capture_writer_admitted", r.ID, nil); err != nil {
 		return err
@@ -49,9 +44,9 @@ func (n *Netplane) admitHostCaptureAddServing(ctx context.Context, s Session, r 
 	return nil
 }
 
-func validateHostCaptureAddWriter(r hostCaptureRecord, lease hostCaptureLease) error {
+func validateHostCaptureAddWriter(r hostCaptureRecord) error {
 	op, request := r.ConfigureOperation, r.OperationRequest
-	if r.Pending != "add" || r.State != "prepared" && r.State != "detached" || r.ConfigureCancelRequested || r.ErrorCode != "" || lease.State != "add_pending" {
+	if r.Pending != "add" || r.State != "prepared" && r.State != "detached" || r.ConfigureCancelRequested || r.ErrorCode != "" {
 		return errors.New("HOST_CAPTURE_ADD_SERVING_NOT_ADMITTED")
 	}
 	if op == nil || request == nil || op.Process == nil || op.ID == "" || op.Action != "add" || request.Action != "add" || request.Configuration == nil {
@@ -63,7 +58,7 @@ func validateHostCaptureAddWriter(r hostCaptureRecord, lease hostCaptureLease) e
 // n.mu is held. Read only the exact global membership, birth binding and typed
 // root created by this add's intent. These guards join the writer CAS; later
 // data admissions must still match the same immutable anchors.
-func (n *Netplane) hostCaptureAddAnchorsLocked(ctx context.Context, l *listener, r hostCaptureRecord, lease hostCaptureLease) (hostCaptureAddAdmission, []store.Doc, error) {
+func (n *Netplane) hostCaptureAddAnchorsLocked(ctx context.Context, l *listener, r hostCaptureRecord) (hostCaptureAddAdmission, []store.Doc, error) {
 	var registry hostCaptureRegistry
 	rr, err := n.DB.Get(ctx, "host_capture_registry", hostCaptureRegistryID, &registry)
 	if err != nil {
@@ -86,7 +81,7 @@ func (n *Netplane) hostCaptureAddAnchorsLocked(ctx context.Context, l *listener,
 	if !birth.Ready || birth.State != "active" || l.current.ctx.Err() != nil {
 		return hostCaptureAddAdmission{}, nil, errors.New("HOST_CAPTURE_SOURCE_BIRTH_BINDING_CHANGED")
 	}
-	admission := hostCaptureAddAdmission{operationHash: captureHash(*r.ConfigureOperation), requestHash: captureHash(*r.OperationRequest), generation: r.Configuration.Generation, leaseHash: captureHash(lease), registryHash: captureHash(registry), bindingHash: captureHash(birth)}
+	admission := hostCaptureAddAdmission{operationHash: captureHash(*r.ConfigureOperation), requestHash: captureHash(*r.OperationRequest), generation: r.Configuration.Generation, registryHash: captureHash(registry), bindingHash: captureHash(birth)}
 	docs := []store.Doc{
 		{Kind: "host_capture_registry", ID: hostCaptureRegistryID, Expected: &rr, ReadOnly: true},
 		{Kind: "binding", ID: birthID, Workspace: r.WorkspaceID, Expected: &br, ReadOnly: true},
@@ -94,15 +89,15 @@ func (n *Netplane) hostCaptureAddAnchorsLocked(ctx context.Context, l *listener,
 	return admission, docs, nil
 }
 
-func (n *Netplane) validateHostCaptureAddAdmissionLocked(ctx context.Context, l *listener, r hostCaptureRecord, lease hostCaptureLease) error {
+func (n *Netplane) validateHostCaptureAddAdmissionLocked(ctx context.Context, l *listener, r hostCaptureRecord) error {
 	b := n.hostCaptureBridges[r.ID]
 	if b.addServing == nil {
 		return errors.New("HOST_CAPTURE_ADD_SERVING_NOT_ADMITTED")
 	}
-	if err := validateHostCaptureAddWriter(r, lease); err != nil {
+	if err := validateHostCaptureAddWriter(r); err != nil {
 		return err
 	}
-	_, _, err := n.hostCaptureAddAnchorsLocked(ctx, l, r, lease)
+	_, _, err := n.hostCaptureAddAnchorsLocked(ctx, l, r)
 	if err != nil {
 		return err
 	}

@@ -183,12 +183,11 @@ func (n *Netplane) prepareHostCapture(ctx context.Context, s Session, scope cont
 			r.EndpointAddress = s.Address
 			r.Configuration.IngressToken = bridge.token
 			r.Configuration.ProxyPort = uint16(bridge.listener.Addr().(*net.TCPAddr).Port)
-			lease := newHostCaptureLease(r)
 			registry.Entries[id] = hostCaptureRegistryMember{WorkspaceID: s.WorkspaceID, SessionID: s.SessionID, DeviceID: s.DeviceID}
 			registryDoc.Value = registry
 			c := contracts.NetworkSessionCapture{State: "authorization_required", Scope: scope, ScopeHash: r.ScopeHash, CreatedAt: store.Now(), UpdatedAt: store.Now(), Facts: contracts.NetworkCaptureFacts{Platform: d.Platform, Permission: "required", SourceStrength: "connection", HostCaptureID: id, ResourceIDs: []string{hostCaptureResource(r).ResourceID}, EvidenceRefs: []string{"host-capture-component:" + component.Identity}}}
 			s.Capture = c
-			err = n.DB.Batch(ctx, []store.Doc{registryDoc, {Kind: "host_capture_lease", ID: id, Workspace: s.WorkspaceID, Value: lease, CreateOnly: true}, {Kind: "host_capture", ID: id, Workspace: s.WorkspaceID, Value: r, CreateOnly: true}, {Kind: "network_session", ID: s.SessionID, Workspace: s.WorkspaceID, Value: s, Expected: &revision}, {Kind: "closure", ID: hostCaptureResource(r).ResourceID, Workspace: s.WorkspaceID, Value: hostCaptureResource(r), CreateOnly: true}}, "network.host_capture_prepared", id, nil)
+			err = n.DB.Batch(ctx, []store.Doc{registryDoc, {Kind: "host_capture", ID: id, Workspace: s.WorkspaceID, Value: r, CreateOnly: true}, {Kind: "network_session", ID: s.SessionID, Workspace: s.WorkspaceID, Value: s, Expected: &revision}, {Kind: "closure", ID: hostCaptureResource(r).ResourceID, Workspace: s.WorkspaceID, Value: hostCaptureResource(r), CreateOnly: true}}, "network.host_capture_prepared", id, nil)
 			if err == nil {
 				l.session = s
 			} else {
@@ -1154,14 +1153,7 @@ func (n *Netplane) hostCaptureAdmissionLocked(ctx context.Context, s Session) ([
 	if r.Pending != "" || r.State != "detached" && r.State != "closed" {
 		return nil, errors.New("HOST_CAPTURE_DETACH_REQUIRED")
 	}
-	lease, leaseRevision, err := n.hostCaptureLease(ctx, r)
-	if err != nil {
-		return nil, err
-	}
-	if lease.State != "detached" {
-		return nil, errors.New("HOST_CAPTURE_DETACH_REQUIRED")
-	}
-	return []store.Doc{{Kind: "host_capture_lease", ID: r.ID, Workspace: r.WorkspaceID, Expected: &leaseRevision, ReadOnly: true}, {Kind: "host_capture", ID: r.ID, Workspace: s.WorkspaceID, Expected: &revision, ReadOnly: true}}, nil
+	return []store.Doc{{Kind: "host_capture", ID: r.ID, Workspace: s.WorkspaceID, Expected: &revision, ReadOnly: true}}, nil
 }
 func (n *Netplane) hostCaptureMaterials(ctx context.Context, s Session) (contracts.NetworkCaptureMaterials, error) {
 	ca, err := ReadHostCA(n.DB)
