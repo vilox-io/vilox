@@ -17,15 +17,17 @@
 | packaging | 运行时、安装包和交付工具 |
 | docs/research | 有日期/来源/限制的历史研究，不是实施指令 |
 
-公共命令、参数和 MCP 映射以 [生成操作表](contracts/generated/operations.md) 和安装版本的帮助为准：
+### 把 App 装到一台设备
+
+在本机终端刷新清单，找到目标的 `deviceId`。模拟器和插线真机可同时在线，请核对 `platform`、`kind` 和 `presence.status`。在 Studio 的设备页，点该设备卡片上的「管理 App」可以完成同一件事。
 
 ~~~sh
-vilox help
-vilox version
-vilox help device app install
+vilox devices --refresh true
+vilox app install --device DEVICE_ID --file ./app.apk
+vilox doctor
 ~~~
 
-设备、普通 App 管理和独立平台查询按实际范围使用，不强迫创建测试项目。项目用例、Mock 和报告才绑定对应项目。
+APK、IPA 和 HAP 使用同一安装命令。普通 App 管理只需设备和包。执行已保存的测试、应用项目 Mock 或查看项目报告时，再用 `--workspace ID` 或 `VILOX_WORKSPACE` 选择项目。`vilox help app install` 显示安装参数，完整接口见[操作表](contracts/generated/operations.md)。
 
 源码构建入口仍为本仓库 Makefile 和 packaging 工具，不新增平行工程。修改权威合同后生成输出；验证严格区分源码、构建、安装和实际运行。后续工作先读落实任务卡，遵守当轮用户明确的构建、测试与设备范围。
 

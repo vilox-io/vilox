@@ -89,57 +89,38 @@ func Diagnose(ctx context.Context, c Caller, workspace string) (Diagnosis, error
 	if len(d.Devices) == 0 {
 		d.Suggestions = append(d.Suggestions, "No discovered devices. Connect a device or start a simulator, then run vilox devices --refresh true.")
 	}
-	for _, device := range d.Devices {
-		// Inventory facts stay intact even if the device disappears or its next
-		// read fails. Never derive another identity or initiate preparation.
-		check := DeviceDiagnosis{DeviceID: device.DeviceID, PlatformIdentityRef: device.PlatformIdentityRef}
+	for index := range d.Devices {
+		device := &d.Devices[index]
+		// device.list already returns the same stored readiness snapshot as
+		// device.readiness. Keep the report tied to this inventory refresh.
+		check := DeviceDiagnosis{DeviceID: device.DeviceID, PlatformIdentityRef: device.PlatformIdentityRef, Readiness: device}
 		d.DeviceChecks = append(d.DeviceChecks, check)
-		current := &d.DeviceChecks[len(d.DeviceChecks)-1]
 		if device.DeviceID == "" {
 			fail("device.list", "", errors.New("DEVICE_RESPONSE_INVALID"))
 			continue
 		}
-		raw, err = call("device.readiness", workspace, map[string]any{"deviceId": device.DeviceID})
-		if err == nil {
-			var readiness contracts.Device
-			if contracts.DecodeJSON(raw, &readiness) != nil || readiness.DeviceID != device.DeviceID {
-				err = errors.New("DEVICE_RESPONSE_INVALID")
-			} else {
-				current.Readiness = &readiness
-			}
-		}
-		if err != nil {
-			fail("device.readiness", device.DeviceID, err)
-			if ctx.Err() != nil {
-				return finish("partial")
-			}
-		}
 		if workspace == "" {
-			err = errors.New("WORKSPACE_REQUIRED: pass --workspace to inspect device preparations")
-		} else {
-			raw, err = call("device.preparations", workspace, map[string]any{"deviceId": device.DeviceID})
+			continue
 		}
+		raw, err = call("device.preparations", workspace, map[string]any{"deviceId": device.DeviceID})
 		if err != nil {
 			fail("device.preparations", device.DeviceID, err)
 			if ctx.Err() != nil {
 				return finish("partial")
 			}
 		} else {
-			current.Preparations = raw
+			d.DeviceChecks[index].Preparations = raw
 		}
 	}
 	// Suggestions describe the reported facts; even an unresolved native
 	// session is only reported, never reset, released or replayed by doctor.
-	for index, device := range d.Devices {
-		if d.DeviceChecks[index].Readiness != nil {
-			device = *d.DeviceChecks[index].Readiness
-		}
+	for _, device := range d.Devices {
 		if device.Fenced {
 			d.Suggestions = append(d.Suggestions, "Device "+device.DeviceID+" has unresolved execution ownership; inspect the original operation before recovery.")
 		}
 		for capability, ready := range device.Readiness {
 			if ready.Status != "ready" {
-				d.Suggestions = append(d.Suggestions, "Device "+device.DeviceID+" capability "+capability+" is "+ready.Status+"; inspect devices readiness and agent status before agent install.")
+				d.Suggestions = append(d.Suggestions, "Device "+device.DeviceID+" capability "+capability+" is "+ready.Status+": "+ready.Basis)
 			}
 		}
 	}

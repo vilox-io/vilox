@@ -25,6 +25,18 @@ func parameterFlag(key string, schema map[string]any) string {
 	return strings.ToLower(camelBoundary.ReplaceAllString(key, "${1}-${2}"))
 }
 
+// Device and App selectors use the same two spellings throughout the CLI.
+// Other flags keep their declared name.
+func selectorFlag(key string) string {
+	switch key {
+	case "deviceId":
+		return "device"
+	case "appId":
+		return "app"
+	}
+	return ""
+}
+
 func catalogMethod(args []string) (string, int) {
 	best, count := "", 0
 	for method, info := range contracts.Methods {
@@ -78,7 +90,9 @@ func catalogInvocation(args []string) (string, map[string]any, error) {
 				continue
 			}
 			property := resolveCLIParameter(raw.(map[string]any), schema)
-			if flag == "--"+parameterFlag(candidate, property) {
+			name := parameterFlag(candidate, property)
+			short := selectorFlag(candidate)
+			if flag == "--"+name || short != "" && (flag == "--"+short || flag == "--"+short+"-id") {
 				key, definition = candidate, property
 				break
 			}
@@ -157,7 +171,7 @@ func catalogHelp(output io.Writer, args []string) int {
 		}
 	}
 	if query == "" || query == "doctor" {
-		fmt.Fprintln(output, "vilox doctor\n  Inspect Engine status, refresh device discovery and read agent preparation facts.")
+		fmt.Fprintln(output, "vilox doctor [--workspace ID]\n  Check the Engine and connected devices. With a project, also read its Agent preparation records.")
 	}
 	if query == "doctor" {
 		return 0
@@ -178,6 +192,9 @@ func catalogHelp(output io.Writer, args []string) int {
 		fmt.Fprintf(output, "vilox %s\n  %s\n", info.CLI, info.Description)
 		if info.CLI != query {
 			continue
+		}
+		if info.Workspace == "required" {
+			fmt.Fprintln(output, "  Project context: --workspace ID or VILOX_WORKSPACE.")
 		}
 		schema := commandParameterSchema(method)
 		props, _ := schema["properties"].(map[string]any)
@@ -205,7 +222,11 @@ func catalogHelp(output io.Writer, args []string) int {
 			if valueType == nil {
 				valueType = "JSON"
 			}
-			fmt.Fprintf(output, "  --%s <%v> (%s)\n", parameterFlag(key, property), valueType, kind)
+			label := "--" + parameterFlag(key, property)
+			if short := selectorFlag(key); short != "" {
+				label = "--" + short + ", --" + short + "-id"
+			}
+			fmt.Fprintf(output, "  %s <%v> (%s)\n", label, valueType, kind)
 			if description, ok := property["description"].(string); ok {
 				fmt.Fprintf(output, "    %s\n", description)
 			}

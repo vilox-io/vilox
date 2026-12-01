@@ -10,9 +10,9 @@ conversation. The canonical method table is `contracts/schema.json`; Desktop,
 CLI and MCP use the same authenticated host. Do not invent old tool aliases,
 profiles, migration readers or a second execution path.
 MCP exposes semantic tool groups with an `action` and method `params`, rather than
-one tool per Engine method. Use `vilox_workspace` with `action: "list"`, then
-`action: "select"` and the exact `workspaceId`; selection delegates through
-the host's canonical `auth.delegateMcp` method.
+one tool per Engine method. For ordinary App management, start directly with
+`vilox_devices` and `vilox_app`. For project tests, use `vilox_workspace` with
+`action: "list"`, then `action: "select"` and the intended `workspaceId`.
 
 ## Choose the entry and scope
 

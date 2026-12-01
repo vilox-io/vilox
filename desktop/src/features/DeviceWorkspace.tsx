@@ -17,7 +17,7 @@ export function DeviceWorkspace({ deviceId = "", initialView = "control" }: { de
   const [wirelessHandoff, setWirelessHandoff] = useState<WirelessConnectResult>();
   const selectedId = wirelessHandoff?.device.deviceId || deviceId || selectedDeviceId;
   useEffect(() => { if (deviceId) setSelectedId(deviceId); }, [deviceId]);
-  const [view, setView] = useState<"control" | "inspector" | "recording">(initialView);
+  const [view, setView] = useState<"apps" | "control" | "inspector" | "recording">(workspace ? initialView : "apps");
   const [streams, setStreams] = useState(false);
   const [recoveryId, setRecoveryId] = useState("");
   const recordsSection = useRef<HTMLElement>(null);
@@ -61,7 +61,9 @@ export function DeviceWorkspace({ deviceId = "", initialView = "control" }: { de
         {device.fenced && <p className={preparation?.state === "preparing" || state.status === "unprepared" ? "muted" : "warning-text"}>
           {preparation?.state === "preparing" ? "正在准备执行连接，暂不接受新输入。" : state.status === "unprepared"
             ? "执行器尚未连接；完成准备后才能输入。" : "后续输入已阻断，请核对原操作与接入记录。"}</p>}
-        <div className="actions">{(["control", "inspector", "recording"] as const).map(mode =>
+        <div className="actions"><button type="button" disabled={!online} onClick={() => {
+          setStreams(false); setSelectedId(device.deviceId); setView("apps");
+        }}>管理 App</button>{(["control", "inspector", "recording"] as const).map(mode =>
           <button key={mode} type="button" disabled={!workspace} onClick={() => { setStreams(false); setSelectedId(device.deviceId); setView(mode); }}>
             {{control: "控制设备", inspector: "检查元素", recording: "录制用例"}[mode]}
           </button>)}<button type="button" disabled={!workspace} onClick={() => { setRecoveryId(device.deviceId); focusRecords(); }}>原操作与接入记录</button></div>
@@ -81,7 +83,7 @@ export function DeviceWorkspace({ deviceId = "", initialView = "control" }: { de
     }} />
     {selectedId && !selected && <p role="alert" className="warning-text">当前设备清单没有请求的设备 {selectedId}；未打开其他设备或控制会话。</p>}
     {!selected && <>
-      <div className="actions"><p className="page-description">选择设备进入控制、检查器和录制。实时预览不授予控制权。</p>
+      <div className="actions"><p className="page-description">选定设备可安装或启动 App。选择项目后可检查界面和录制用例。</p>
         <button type="button" disabled={!online || !workspace} aria-pressed={streams} onClick={() => setStreams(value => !value)}>
           {streams ? "停止设备墙预览" : "开启设备墙实时预览"}
         </button></div>
@@ -110,15 +112,16 @@ export function DeviceWorkspace({ deviceId = "", initialView = "control" }: { de
     {selected && <>
       <div className="actions"><button onClick={() => { setWirelessHandoff(undefined); setSelectedId(""); setPage("devices"); }}>← 设备墙</button>
         <button type="button" onClick={() => { setRecoveryId(selected.deviceId); focusRecords(); }}>原操作与接入记录</button>
-        <div className="view-tabs" role="tablist" aria-label="设备工作区">{(["control", "inspector", "recording"] as const).map(mode =>
-          <button key={mode} role="tab" aria-selected={view === mode} onClick={() => setView(mode)}>
-            {{control: "手工控制", inspector: "检查器", recording: "录制到 TypeScript"}[mode]}</button>)}</div></div>
+        <div className="view-tabs" role="tablist" aria-label="设备工作区">{(["apps", "control", "inspector", "recording"] as const).map(mode =>
+          <button key={mode} role="tab" disabled={mode !== "apps" && !workspace} aria-selected={view === mode} onClick={() => setView(mode)}>
+            {{apps: "App 管理", control: "手工控制", inspector: "检查器", recording: "录制到 TypeScript"}[mode]}</button>)}</div></div>
+      {view === "apps" ? <AppManagement key={selected.deviceId} device={selected} online={online} /> :
       <div className={"device-workspace view-" + view}><DeviceCard key={workspace + ":" + selected.deviceId}
         device={selected} preparation={preparations.find(item => item.preparationId === selected.preparationId)}
         manualHold={manualHolds.find(item => item.workspaceId === workspace && item.deviceId === selected.deviceId && item.holdId === selected.holdId)}
         workspace={workspace} online={online} perform={perform}
         attention={unknownInput => setAttention({ device: selected, unknownInput: unknownInput ?? false })} onDraft={openDraft} workspaceView={view}
-        wirelessConnection={wirelessHandoff?.device.deviceId === selected.deviceId ? wirelessHandoff : undefined} /></div>
+        wirelessConnection={wirelessHandoff?.device.deviceId === selected.deviceId ? wirelessHandoff : undefined} /></div>}
     </>}
     <section className="panel" ref={recordsSection} tabIndex={-1} aria-label="设备原记录入口"><h2>原操作与接入记录</h2>
       <label>核对原记录的设备<select aria-label="核对原记录的设备" value={recoveryId} onChange={event => setRecoveryId(event.target.value)}>
@@ -127,6 +130,5 @@ export function DeviceWorkspace({ deviceId = "", initialView = "control" }: { de
       {recoveryId && !recoveryDevice && <p role="alert">原设备 {recoveryId} 不在当前清单中，没有替换为其他设备。</p>}
       {recoveryDevice && <DeviceRecovery key={workspace + ":" + recoveryDevice.deviceId} workspace={workspace} device={recoveryDevice} online={online} />}
     </section>
-    <details className="panel"><summary>App 管理 · 安装、启动与恢复</summary><AppManagement key={selected?.deviceId ?? "wall"} devices={selected ? [selected] : devices} online={online} /></details>
   </>;
 }

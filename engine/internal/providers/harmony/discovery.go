@@ -42,19 +42,23 @@ func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (
 		instances, failures, err := p.simulatorInventory(ctx)
 		inventory <- inventoryResult{instances, failures, err}
 	}()
-	runtimes := <-inventory
-	if runtimes.err == nil {
-		// The hdc server owns no persistent device table. It starts empty and,
-		// on this platform, exits after a short idle timeout; a restarted server
-		// forgets every target it ever connected. Discovery therefore cannot
-		// rely on a connection established by any earlier caller. It connects
-		// each verified emulator's owned loopback endpoint itself, then confirms
-		// that exact target is registered before trusting the shared inventory.
-		for target := range runtimes.instances {
-			p.connectEmulatorTarget(ctx, target)
-		}
-	}
 	report, local, err := p.hdcInventory(ctx)
+	runtimes := <-inventory
+	// A restarted HDC server may have forgotten a running emulator. Recover
+	// missing targets and use the verbose inventory as the connection receipt.
+	for attempt := 0; runtimes.err == nil && attempt < 2 && ctx.Err() == nil; attempt++ {
+		reconnect := false
+		for target := range runtimes.instances {
+			if _, registered := local[target]; !registered {
+				reconnect = true
+				_, _ = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"tconn", target}, Timeout: 5 * time.Second})
+			}
+		}
+		if !reconnect {
+			break
+		}
+		report, local, err = p.hdcInventory(ctx)
+	}
 	if err != nil {
 		return providers.Discovery{}, err
 	}
@@ -112,40 +116,6 @@ func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (
 	}
 	report.Devices = result
 	return report, nil
-}
-
-// connectEmulatorTarget establishes exactly one emulator's loopback target and
-// requires the shared inventory to register it. tconn success alone is not
-// proof: a concurrent server restart can still drop the connection before the
-// inventory is read, and using hdc here is only safe when the target is visible.
-func (p *Provider) connectEmulatorTarget(ctx context.Context, target string) {
-	connect := func() error {
-		_, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"tconn", target}, Timeout: 5 * time.Second})
-		return err
-	}
-	registered := func() bool {
-		out, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"list", "targets"}, Timeout: 3 * time.Second})
-		if err != nil {
-			return false
-		}
-		for line := range strings.Lines(string(out)) {
-			if strings.Fields(line) != nil && len(strings.Fields(line)) > 0 && strings.Fields(line)[0] == target {
-				return true
-			}
-		}
-		return false
-	}
-	// One reconnect covers the ordinary race with the server's idle exit; it
-	// is not a retry of an uncertain effect, only a re-read of an explicitly
-	// connectable local endpoint. Persistent failure stays undiscovered.
-	for attempt := 0; attempt < 2; attempt++ {
-		if err := connect(); err != nil {
-			continue
-		}
-		if registered() {
-			return
-		}
-	}
 }
 
 func (p *Provider) verifyPreparationIdentity(ctx context.Context, r contracts.PreparationRecord) error {

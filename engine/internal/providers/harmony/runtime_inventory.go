@@ -4,7 +4,6 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -26,18 +25,14 @@ type emulatorRuntime struct {
 	Architecture string `json:"hw.cpu.arch"`
 	InstancePath string `json:"instancePath"`
 	ImageRoot    string `json:"imageRoot"`
-	HostPID      int
-	HostStart    string
+	HostPID      int    `json:"-"`
+	HostStart    string `json:"-"`
 }
 
 var emulatorUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 var emulatorArchitecture = regexp.MustCompile(`^[A-Za-z0-9_+-]{1,64}$`)
 
-func parseEmulatorInventory(raw []byte) (map[string]emulatorRuntime, []providers.DiscoveryFailure, error) {
-	var instances []emulatorRuntime
-	if contracts.DecodeJSON(raw, &instances) != nil || instances == nil {
-		return nil, nil, errors.New("HARMONY_SIMULATOR_INVENTORY_UNCONFIRMED")
-	}
+func indexEmulatorInventory(instances []emulatorRuntime) (map[string]emulatorRuntime, []providers.DiscoveryFailure) {
 	result := map[string]emulatorRuntime{}
 	failures := []providers.DiscoveryFailure{}
 	identities := map[string]int{}
@@ -68,7 +63,7 @@ func parseEmulatorInventory(raw []byte) (map[string]emulatorRuntime, []providers
 		}
 		result[target] = instance
 	}
-	return result, failures, nil
+	return result, failures
 }
 
 // SimulatorInventory is the exported inventory proof shared with the capture
@@ -104,44 +99,27 @@ func (p *Provider) simulatorInventory(ctx context.Context) (map[string]emulatorR
 	if err != nil {
 		return nil, nil, errors.New("HARMONY_SIMULATOR_INVENTORY_UNAVAILABLE")
 	}
-	instances, failures, err := parseEmulatorInventory(raw)
-	if err != nil {
-		return nil, nil, err
-	}
 	// DevEco's running flag and saved port may disagree with its live process.
 	// Establish live instances from the exact executable, startup arguments and
 	// owned listener, then validate the combined inventory. Keep original data
 	// for every instance that has no such independent runtime proof.
 	var listed []emulatorRuntime
-	if contracts.DecodeJSON(raw, &listed) != nil {
+	if contracts.DecodeJSON(raw, &listed) != nil || listed == nil {
 		return nil, nil, errors.New("HARMONY_SIMULATOR_INVENTORY_UNCONFIRMED")
 	}
 	live, liveErr := p.liveEmulators(ctx, listed)
-	if liveErr != nil {
-		failures = append(failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_PROCESS_UNCONFIRMED"})
-		return instances, failures, nil
-	}
 	for _, instance := range live {
 		for index := range listed {
 			if listed[index].UUID == instance.UUID {
+				listed[index] = instance
 				listed[index].Running = "true"
-				listed[index].Port = instance.Port
+				break
 			}
 		}
 	}
-	merged, err := json.Marshal(listed)
-	if err != nil {
-		return nil, nil, err
-	}
-	result, failures, err := parseEmulatorInventory(merged)
-	if err != nil {
-		return nil, nil, err
-	}
-	for target, observed := range live {
-		if instance, ok := result[target]; ok && instance.UUID == observed.UUID {
-			instance.HostPID, instance.HostStart = observed.HostPID, observed.HostStart
-			result[target] = instance
-		}
+	result, failures := indexEmulatorInventory(listed)
+	if liveErr != nil {
+		failures = append(failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_PROCESS_UNCONFIRMED"})
 	}
 	return result, failures, nil
 }

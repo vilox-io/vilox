@@ -210,7 +210,7 @@ export function App() {
             setPage(page); chooseWorkspace(e.target.value);
           }}
         >
-          <option value="">选择工作区</option>
+          <option value="">本机设备 · 无项目</option>
           {workspaces.map((w) => (
             <option key={w.workspaceId} value={w.workspaceId}>
               {w.name}
