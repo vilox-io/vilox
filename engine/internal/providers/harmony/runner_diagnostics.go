@@ -2,6 +2,8 @@ package harmony
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -40,6 +42,27 @@ type runnerProducerClosure struct {
 	ResourceID string `json:"resourceId"`
 	Kind       string `json:"kind"`
 	ProofRef   string `json:"proofRef"`
+}
+
+// Runner stdout/stderr can grow without bound when a test emits verbose device
+// output. Evidence publication budgets a single pinned write at roughly three
+// times its length, so an unbounded stream can exceed the workspace capacity and
+// leave the owning preparation impossible to close. Diagnostics only need the
+// leading and trailing context to reconstruct what happened, so cap each stream
+// to a bounded head+tail window and record the exact truncation facts alongside
+// it. The original bytes are never claimed to be complete; the recorded hash and
+// byte count preserve integrity evidence for whatever was cut away.
+const runnerStreamArchiveBytes = 4 << 20
+
+func boundRunnerStream(raw []byte) ([]byte, bool) {
+	if len(raw) <= runnerStreamArchiveBytes {
+		return raw, false
+	}
+	half := runnerStreamArchiveBytes / 2
+	out := make([]byte, 0, runnerStreamArchiveBytes)
+	out = append(out, raw[:half]...)
+	out = append(out, raw[len(raw)-half:]...)
+	return out, true
 }
 
 func (p *Provider) runnerDiagnosticDir(r contracts.PreparationRecord) string {
@@ -209,7 +232,14 @@ func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contract
 			}
 			diagnostic[stream+"Bytes"] = len(raw)
 			if len(raw) > 0 {
-				result.Items = append(result.Items, providers.PreparationDiagnostic{Kind: "harmony-runner-" + stream, Bytes: raw, Metadata: metadata})
+				archived, truncated := boundRunnerStream(raw)
+				if truncated {
+					digest := sha256.Sum256(raw)
+					diagnostic[stream+"Truncated"] = true
+					diagnostic[stream+"OriginalBytes"] = len(raw)
+					diagnostic[stream+"OriginalSha256"] = hex.EncodeToString(digest[:])
+				}
+				result.Items = append(result.Items, providers.PreparationDiagnostic{Kind: "harmony-runner-" + stream, Bytes: archived, Metadata: metadata})
 			}
 		}
 	}
