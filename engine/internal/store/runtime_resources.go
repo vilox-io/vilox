@@ -11,7 +11,7 @@ import (
 type RuntimeResource struct{ Kind, ID, Workspace string }
 
 const activeRuntimePredicate = `(kind='run' AND coalesce(json_extract(body,'$.sealedAt'),'')='') OR
- (kind='hold' AND coalesce(json_extract(body,'$.state'),'')!='released') OR
+ (kind='hold' AND json_extract(body,'$.state')='active') OR
  (kind='network_session' AND coalesce(json_extract(body,'$.state'),'') NOT IN ('ended','paused')) OR
  (kind='closure' AND json_extract(body,'$.critical')=1 AND
    NOT (coalesce(json_extract(body,'$.status'),'')='closed' OR (coalesce(json_extract(body,'$.status'),'')='superseded' AND coalesce(json_extract(body,'$.proofRef'),'')!='')))`
@@ -109,10 +109,9 @@ func (s *Store) ControlledDevices(ctx context.Context) ([]contracts.Device, erro
 	return devices, rows.Err()
 }
 
-// Expiry maintenance visits only live manual owners. Released history and
-// unknown owners already awaiting an explicit recovery are not sweep work.
+// Expiry maintenance visits only active manual owners.
 func (s *Store) ManualHoldsForSweep(ctx context.Context) ([]json.RawMessage, error) {
-	rows, err := s.reader(ctx).QueryContext(ctx, `SELECT body FROM docs INDEXED BY docs_runtime_active WHERE (`+activeRuntimePredicate+`) AND kind='hold' AND json_extract(body,'$.ownerKind')='manual' AND COALESCE(json_extract(body,'$.state'),'')!='needs_attention' ORDER BY id`)
+	rows, err := s.reader(ctx).QueryContext(ctx, `SELECT body FROM docs INDEXED BY docs_runtime_active WHERE (`+activeRuntimePredicate+`) AND kind='hold' AND json_extract(body,'$.ownerKind')='manual' ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}

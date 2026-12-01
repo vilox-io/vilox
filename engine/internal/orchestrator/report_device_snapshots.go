@@ -76,7 +76,7 @@ func (o *Orchestrator) reportDeviceSnapshots(ctx context.Context, r contracts.Ru
 		if errors.Is(err, store.ErrNotFound) {
 			// Admission/definition/cancellation failures can precede the first
 			// execution facts. Absence is retained, never filled from current state.
-			if len(a.Inputs) == 0 && (a.Lifecycle == "prepare_failed" || a.Lifecycle == "cancelled" || a.Lifecycle == "definition_mismatch" || a.Lifecycle == "host_interrupted") {
+			if len(a.Inputs) == 0 && (a.Lifecycle == "failed" || a.Lifecycle == "cancelled") {
 				continue
 			}
 			return nil, nil, errors.New("REPORT_ATTEMPT_DEVICE_SNAPSHOT_REQUIRED")

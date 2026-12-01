@@ -95,7 +95,7 @@ func (a *Authority) readAgentControlResponse(ctx context.Context, r contracts.Pr
 		if err := contracts.DecodeJSON(raw, &current); err != nil {
 			return err
 		}
-		if current.DeviceID != d.DeviceID || current.Platform != d.Platform || current.Kind != d.Kind || current.PlatformIdentityRef != d.PlatformIdentityRef || current.Epoch != d.Epoch || current.HoldID != operation.HoldID || current.ActiveInputID != "" || !reflect.DeepEqual(current.IosAgentControl, d.IosAgentControl) {
+		if current.DeviceID != d.DeviceID || current.Platform != d.Platform || current.Kind != d.Kind || current.PlatformIdentityRef != d.PlatformIdentityRef || current.HoldID != operation.HoldID || current.ActiveInputID != "" || !reflect.DeepEqual(current.IosAgentControl, d.IosAgentControl) {
 			return errors.New("IOS_AGENT_CONTROL_RESPONSE_OWNER_CHANGED")
 		}
 		return nil
@@ -176,7 +176,7 @@ func (a *Authority) readAgentBootstrapOwner(ctx context.Context, r contracts.Pre
 			if err := contracts.DecodeJSON(raw, &current); err != nil {
 				return err
 			}
-			if current.DeviceID != d.DeviceID || current.Platform != d.Platform || current.Kind != d.Kind || current.PlatformIdentityRef != d.PlatformIdentityRef || current.Epoch != d.Epoch || current.HoldID != original.HoldID || current.ActiveInputID != "" || !reflect.DeepEqual(current.IosAgentControl, d.IosAgentControl) {
+			if current.DeviceID != d.DeviceID || current.Platform != d.Platform || current.Kind != d.Kind || current.PlatformIdentityRef != d.PlatformIdentityRef || current.HoldID != original.HoldID || current.ActiveInputID != "" || !reflect.DeepEqual(current.IosAgentControl, d.IosAgentControl) {
 				return errors.New("IOS_AGENT_CONTROL_RESPONSE_OWNER_CHANGED")
 			}
 			return nil
@@ -245,7 +245,7 @@ func (a *Authority) reconcileIOSAgentBootstrap(ctx context.Context, r contracts.
 	if err != nil {
 		return bootstrap, err
 	}
-	if hold.DeviceID != r.DeviceID || hold.WorkspaceID != r.WorkspaceID || hold.Epoch != d.Epoch || hold.OwnerKind != "management" || hold.OwnerID != r.PreparationID || hold.PrincipalID != bootstrap.PrincipalID || hold.State != "active" && hold.State != "needs_attention" {
+	if hold.DeviceID != r.DeviceID || hold.WorkspaceID != r.WorkspaceID || hold.OwnerKind != "management" || hold.OwnerID != r.PreparationID || hold.PrincipalID != bootstrap.PrincipalID || hold.State != "active" {
 		return bootstrap, errors.New("IOS_AGENT_CONTROL_FOREGROUND_OWNER_CHANGED")
 	}
 	requiredTools := []struct{ stage, request string }{{"initialize", r.PreparationID + ":initialize"}, {"deliver", id}, {"wake", id}}

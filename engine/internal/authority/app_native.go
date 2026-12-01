@@ -124,50 +124,25 @@ func (a *Authority) reconcileNativeApp(ctx context.Context, op contracts.AppOper
 	if result.At == "" {
 		result.At = input.CreatedAt
 	}
-	retirement := false
 	switch input.Settlement {
 	case "settled_ok", "settled_error", "rejected_before_effect":
 		result.Outcome = input.Settlement
 	case "not_sent":
 		result.Outcome = "rejected_before_effect"
 	case "interrupted":
-		if !a.releaseResolved(ctx, input) {
-			stored, settleErr := a.settleAppOperation(op, "", errors.New("APP_NATIVE_INPUT_UNCONFIRMED"))
-			if settleErr != nil {
-				return stored, settleErr
-			}
-			return stored, errors.New("APP_NATIVE_SESSION_RETIREMENT_REQUIRED")
+		result.Outcome = "settled_error"
+		if result.ErrorCode == "" {
+			result.ErrorCode = "APP_NATIVE_INPUT_UNCONFIRMED"
 		}
-		result.Outcome, retirement = "retired_effects_unknown", true
 	default:
-		return op, errors.New("APP_NATIVE_INPUT_UNCONFIRMED")
+		result.Outcome = "settled_error"
+		result.ErrorCode = "APP_NATIVE_INPUT_UNCONFIRMED"
 	}
-	result.Proof, err = a.nativeAppInputProof(ctx, input, retirement)
-	if err != nil {
-		return op, err
-	}
-	return a.applyAppResolution(ctx, op, source, result, retirement)
+	result.Proof = a.nativeAppInputProof(input)
+	return a.applyAppResolution(ctx, op, source, result)
 }
 
-func (a *Authority) nativeAppInputProof(ctx context.Context, input contracts.NativeInput, retired bool) (string, error) {
-	proof := struct {
-		Input      contracts.NativeInput      `json:"input"`
-		Retirement *contracts.ResourceClosure `json:"retirement,omitempty"`
-	}{Input: input}
-	if retired {
-		var closed contracts.ResourceClosure
-		_, err := a.Store.Get(ctx, "closure", sessionResourceID(input.DeviceID, input.SessionID), &closed)
-		if err != nil {
-			return "", err
-		}
-		if !nativeSessionClosed(closed, input.DeviceID, input.SessionID) {
-			return "", errors.New("APP_NATIVE_SESSION_RETIREMENT_REQUIRED")
-		}
-		proof.Retirement = &closed
-	}
-	raw, err := json.Marshal(proof)
-	if err != nil {
-		return "", err
-	}
-	return "native-input:" + input.InputID + ":" + digest.Hash(raw), nil
+func (a *Authority) nativeAppInputProof(input contracts.NativeInput) string {
+	raw, _ := json.Marshal(input)
+	return "native-input:" + input.InputID + ":" + digest.Hash(raw)
 }

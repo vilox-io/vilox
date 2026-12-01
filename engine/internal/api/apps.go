@@ -10,15 +10,23 @@ import (
 
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/providers"
 )
 
 type appOperationError struct {
 	operationID string
 	state       string
+	code        string
+	detail      string
 }
 
-func (e *appOperationError) Error() string { return "APP_OPERATION_RESULT_UNCONFIRMED" }
+func (e *appOperationError) Error() string {
+	if e.code != "" {
+		return e.code
+	}
+	return "APP_OPERATION_RESULT_UNCONFIRMED"
+}
 
 // Only ManageApp's explicit no-operation return can establish this boundary.
 // A missing transport response or a failed read after admission cannot.
@@ -55,8 +63,26 @@ func (s *Server) appOperation(ctx context.Context, p authz.Principal, r contract
 		read, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 		state := "unconfirmed"
-		if stored, readErr := s.Authority.AppOperation(read, r.WorkspaceID, id); readErr == nil {
+		stored, readErr := s.Authority.AppOperation(read, r.WorkspaceID, id)
+		if readErr == nil {
 			state = stored.State
+			switch stored.State {
+			case "settled_ok":
+				return stored, nil
+			case "failed", "rejected_before_effect", "settled_error":
+				code := stored.ErrorCode
+				if code == "" {
+					code = errs.CodeOf(err)
+				}
+				if code == "" {
+					code = "APP_OPERATION_FAILED"
+				}
+				detail := stored.Proof
+				if detail == "" {
+					detail = err.Error()
+				}
+				return nil, &appOperationError{operationID: id, state: state, code: code, detail: detail}
+			}
 		}
 		return nil, &appOperationError{operationID: id, state: state}
 	}

@@ -37,9 +37,6 @@ func (p *Provider) preparedAndroidUser(ctx context.Context, d contracts.Device) 
 	if err != nil {
 		return "", err
 	}
-	if agent.ConnectionGeneration() != d.ConnectionGeneration {
-		return "", providers.ErrNativeControlIdentityChanged
-	}
 	user := agent.AndroidUserID
 	number, err := strconv.ParseUint(user, 10, 32)
 	if err != nil || strconv.FormatUint(number, 10) != user {

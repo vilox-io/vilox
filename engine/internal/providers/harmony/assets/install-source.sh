@@ -50,16 +50,12 @@ state() {
   verify_root
   if [ ! -e "$root/claim" ] && [ ! -L "$root/claim" ]; then printf 'unclaimed\n'; return; fi
   ci=$(dir_identity "$root/claim")
-  if [ -f "$root/claim/retired" ]; then
-    [ "$(small "$root/claim/retired")" = "$(printf 'retired-v1\n%s\n%s\n%s\n%s\n' "$nonce" "$base_hash" "$metadata" "$ci")" ] || fail SOURCE_RETIREMENT_CHANGED
-    printf 'retire\n'; return
-  fi
-  if [ ! -f "$root/claim/owner" ] || [ ! -f "$root/claim/decision" ]; then printf 'unknown_claim\n'; return; fi
+  if [ ! -f "$root/claim/owner" ] || [ ! -f "$root/claim/decision" ]; then fail SOURCE_CLAIM_INCOMPLETE; fi
   owner=$(small "$root/claim/owner"); oldifs=$IFS; IFS='
 '; set -- $owner; IFS=$oldifs
   [ "$#" = 8 ] || fail SOURCE_CLAIM_INVALID
   selected=$3; token=$4; claimant=$5
-  case "$selected" in dispatch) [ "$token" = "$ready_hash" ] && [ -n "$ready_hash" ] || fail SOURCE_DISPATCH_BINDING_CHANGED;; retire) [ "$token" = "$job_hash" ] || fail SOURCE_RETIRE_BINDING_CHANGED;; *) fail SOURCE_CLAIM_INVALID;; esac
+  [ "$selected" = dispatch ] && [ "$token" = "$ready_hash" ] && [ -n "$ready_hash" ] || fail SOURCE_DISPATCH_BINDING_CHANGED
   case "$claimant" in ''|*[!0-9]*) fail SOURCE_CLAIM_INVALID;; esac
   [ "$owner" = "$(printf 'owner-v1\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$nonce" "$selected" "$token" "$claimant" "$job_hash" "$metadata" "$ci")" ] || fail SOURCE_CLAIM_CHANGED
   [ "$(small "$root/claim/decision")" = "$(printf 'decision-v1\n%s\n%s\n%s\n%s\n%s\n' "$nonce" "$selected" "$token" "$(source_digest "$root/claim/owner")" "$ci")" ] || fail SOURCE_DECISION_CHANGED
@@ -179,17 +175,12 @@ worker)
   publish "$root" ready "$metadata"
   read_ready
   selected=unclaimed
-  while [ "$(tb date +%s)" -lt "$deadline" ]; do selected=$(state); case "$selected" in dispatch|retire) break;; esac; tb sleep 1; done
-  # Expiry uses the same exclusive decision gate; a missing claimant is not a
-  # retirement proof, and a claim-only crash is never taken over.
-  if [ "$selected" = unclaimed ]; then
-    /bin/sh "$root/source.sh" claim "$root" "$nonce" "$script_hash" "$job_hash" retire || :
-    selected=$(state)
-  fi
+  while [ "$(tb date +%s)" -lt "$deadline" ]; do selected=$(state); [ "$selected" = dispatch ] && break; tb sleep 1; done
   phases=0; decision_hash=none
-  case "$selected" in dispatch|retire)
-    if [ -f "$root/claim/retired" ]; then tb fsync "$root/claim/retired" "$root/claim" "$root"; decision_hash=$(source_digest "$root/claim/retired")
-    else tb fsync "$root/claim/owner" "$root/claim/decision" "$root/claim" "$root"; decision_hash=$(source_digest "$root/claim/decision"); fi;; esac
+  if [ "$selected" = dispatch ]; then
+    tb fsync "$root/claim/owner" "$root/claim/decision" "$root/claim" "$root"
+    decision_hash=$(source_digest "$root/claim/decision")
+  fi
   if [ "$selected" = dispatch ]; then
     [ "$(source_digest "$root/artifact.hap")" = "$artifact_hash" ] || fail SOURCE_ARTIFACT_CHANGED
     if [ "$operation" = reinstall ]; then
@@ -202,7 +193,12 @@ worker)
   publish "$root" done "$metadata"
   ;;
 claim)
-  case "$choice" in dispatch) [ "$(tb date +%s)" -lt "$deadline" ] || fail SOURCE_DEADLINE_ELAPSED; check_prepared; read_ready; [ "$ready_hash" = "$expected_ready" ] || fail SOURCE_READY_CHANGED; token=$ready_hash;; retire) token=$job_hash; if [ -f "$root/ready" ]; then read_ready; fi;; *) fail SOURCE_CHOICE_INVALID;; esac
+  [ "$choice" = dispatch ] || fail SOURCE_CHOICE_INVALID
+  [ "$(tb date +%s)" -lt "$deadline" ] || fail SOURCE_DEADLINE_ELAPSED
+  check_prepared
+  read_ready
+  [ "$ready_hash" = "$expected_ready" ] || fail SOURCE_READY_CHANGED
+  token=$ready_hash
   if ! tb mkdir -m 700 "$root/claim"; then selected=$(state); printf 'existing %s\n' "$selected"; exit 10; fi
   ci=$(dir_identity "$root/claim"); tb fsync "$root"
   printf 'owner-v1\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$nonce" "$choice" "$token" "$$" "$job_hash" "$metadata" "$ci" > "$root/claim/owner.tmp"
@@ -248,7 +244,7 @@ complete-command)
   publish "$root" "phase$choice.capture" "$metadata"
   ;;
 inspect)
-  for name in job prepared ready claim/owner claim/decision claim/retired phase0.intent phase0.not-dispatched phase0.result phase0.stdout phase0.stderr phase1.intent phase1.not-dispatched phase1.result phase1.stdout phase1.stderr done; do
+  for name in job prepared ready claim/owner claim/decision phase0.intent phase0.not-dispatched phase0.result phase0.stdout phase0.stderr phase1.intent phase1.not-dispatched phase1.result phase1.stdout phase1.stderr done; do
     if [ -f "$root/$name" ] && [ ! -L "$root/$name" ]; then
       size=$(tb wc -c < "$root/$name"); [ "$size" -le 1048576 ] || fail SOURCE_CAPTURE_BUDGET
       printf 'record %s %s %s\n' "$name" "$size" "$(source_digest "$root/$name")"

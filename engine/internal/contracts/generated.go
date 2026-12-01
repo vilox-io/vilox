@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "f7c9afbfdb84c6ece23f2c8fe08bff01e79fda99fe53ed98418e354089b5a51b"
+const SchemaHash = "f4524af84e96144caa3d25cc7a0f05743355531510747e74d0290771452a8b5b"
 const NativeSchemaHash = "70f06a92d08963f7b65236559514a0ca6d7802a5ac376db32bf05e752bd1aeb6"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -4315,12 +4315,11 @@ type RunCoverageTarget struct {
 	RequiredDeviceID string `json:"requiredDeviceId,omitempty,omitzero"`
 }
 type RunDetails struct {
-	Run                   Run                       `json:"run"`
-	Attempts              []Attempt                 `json:"attempts"`
-	Matrix                []CaseResult              `json:"matrix"`
-	Goals                 []GoalView                `json:"goals"`
-	DeviceRecoveryTargets []RunDeviceRecoveryTarget `json:"deviceRecoveryTargets"`
-	AsOf                  string                    `json:"asOf"`
+	Run      Run          `json:"run"`
+	Attempts []Attempt    `json:"attempts"`
+	Matrix   []CaseResult `json:"matrix"`
+	Goals    []GoalView   `json:"goals"`
+	AsOf     string       `json:"asOf"`
 }
 type RunDeviceFailure struct {
 	DeviceID string   `json:"deviceId"`
@@ -4328,10 +4327,6 @@ type RunDeviceFailure struct {
 	Code     string   `json:"code"`
 	Causes   []string `json:"causes"`
 	At       string   `json:"at"`
-}
-type RunDeviceRecoveryTarget struct {
-	DeviceID string `json:"deviceId"`
-	HoldID   string `json:"holdId"`
 }
 type RunNativeScope struct {
 	RunID       string           `json:"runId"`
@@ -4966,8 +4961,7 @@ var Methods = map[string]MethodInfo{
 	"goal.get":                         {"view", false, false, "required", "explore status", "vilox_explore", "view", "Read one attempt goal, recorded actions and its actual terminal result.", "rpc", false},
 	"case.qualify":                     {"run", true, false, "required", "", "vilox_test_run", "run", "Run a saved TypeScript draft in two fresh attempts per applicable case and device with model calls forbidden; qualification never accepts a baseline.", "rpc", false},
 	"goal.decide":                      {"run", true, false, "required", "explore decide", "vilox_explore", "run", "Answer the current Engine-issued goal questions; commands and targets cannot be supplied by the host. Read goal.get after an uncertain response.", "rpc", false},
-	"input.get":                        {"view", false, false, "required", "input get", "vilox_act", "view", "Read the exact saved input in this workspace without dispatching, reconnecting, reconciling or releasing its owner.", "rpc", false},
-	"input.reconcile":                  {"control.manual", true, false, "required", "", "vilox_act", "device", "Read and durably reconcile one original device Act without replaying input; only matching definitive evidence can release its unknown fence.", "caller", false},
+	"input.get":                        {"view", false, false, "required", "input get", "vilox_act", "view", "Read the exact saved input in this workspace without dispatching, reconnecting or releasing its owner.", "rpc", false},
 	"auth.closeMcp":                    {"view", true, false, "optional", "", "", "", "Revoke the calling MCP connection credential and close only resources actually owned by that principal, retaining unconfirmed closure state.", "caller", false},
 	"network.decoders":                 {"view", false, false, "required", "net capture decoders", "vilox_net_capture", "view", "Read declared decoder contributions.", "caller", false},
 	"network.decodeFlow":               {"network.manual", true, false, "required", "net capture decode", "vilox_net_capture", "network", "Decode one workspace-owned network flow through an explicitly selected, enabled plugin decoder contribution.", "caller", false},
@@ -5019,4 +5013,4 @@ var Methods = map[string]MethodInfo{
 	"device.connection.switchWireless": {"control.manual", true, true, "required", "devices connection switch-wireless", "", "", "Switch an already prepared Android or Harmony native execution session to the network carrier the Engine currently discovers for the same hardware identity, preserving its native identity, ownership, closure obligations and unknown-input fence. The caller never supplies an IP or port; zero or several discovered carriers return WIRELESS_CARRIER_NOT_DISCOVERED or WIRELESS_CARRIER_AMBIGUOUS. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "02953088840d0b6e28ff566eb79d26aa527b318ac76c12b0e06ed9bae677ba48", "ios": "77b79056f98340aca40f0a8a09f6c6d75d04637d1fe6ab82e872a535c5e35bf0", "harmony": "71b66e37184249fbec01eaff9f6c5462fa03edad5b8a1bc912fd7322ccf2b27f"}
+var NativeSourceHashes = map[string]string{"android": "94c975eeceb37046f4e6d104faeaa7711f19331d1b7a7dfb147e8dde19a68360", "ios": "f8756b3188463bcee3e214424c7afc619b5007b01ee20a14bf61c5b6957a67ce", "harmony": "01b2a1bd071a18ed4a2e7b8906b6dd472f4ca0f0582dbb549fd760ace8f45856"}

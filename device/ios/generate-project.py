@@ -14,7 +14,7 @@ def add(key, body):
     return ID(key)
 
 shared = ['Shared/JSONValue.swift', 'Shared/Generated.swift', 'Shared/NativeIdentity.swift',
-          'Shared/PacketCapturePlan.swift', 'Shared/CaptureJournal.swift', 'Shared/NativeNetworkFacts.swift']
+          'Shared/PacketCapturePlan.swift', 'Shared/CaptureState.swift', 'Shared/NativeNetworkFacts.swift']
 runner = ['Runner/ExecutionSession.swift', 'Runner/NativeSelector.swift', 'Runner/NativeEvents.m',
           'Runner/NativeReadError.swift', 'Runner/NativeExecutor.swift', 'Runner/NativeServer.swift',
           'Runner/ViloxAutomationTests.swift']

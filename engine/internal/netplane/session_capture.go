@@ -306,13 +306,11 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 	}
 	if s.Capture.ScopeHash != "" {
 		if s.Capture.ScopeHash == captureHash(scope) {
-			if platform == "harmony" && device.Kind != "simulator" && scope.Requested.Kind == "apps" {
-				material, materialErr := n.captureMaterials(ctx, s)
-				if materialErr != nil {
-					return s, materialErr
-				}
-				if _, materialErr = n.harmonyCertificateFacts(ctx, s, material); materialErr != nil {
-					return s, materialErr
+			// The unchanged scope still owns its material dispatch; prepare
+			// resends this Session's own CA so a restarted Agent is repaired.
+			if harmonyCaptureRequiresCA(s, device) {
+				if err = n.prepareHarmonyCertificate(ctx, s); err != nil {
+					return s, err
 				}
 			}
 			return n.VerifyCapture(ctx, p, workspace, contracts.NetworkCaptureSessionParams{SessionID: s.SessionID})
@@ -414,7 +412,11 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 				return s, err
 			}
 		}
-		return n.prepareHostCapture(ctx, s, scope, device)
+		s, err = n.prepareHostCapture(ctx, s, scope, device)
+		if err == nil && harmonyCaptureRequiresCA(s, device) {
+			err = n.prepareHarmonyCertificate(ctx, s)
+		}
+		return s, err
 	}
 	if device.Kind == "simulator" && (platform == "ios" || platform == "harmony") && isHostCapture(s) {
 		if err = n.closeHostCaptureSessionCapture(ctx, workspace, s.SessionID, false); err != nil {
@@ -1311,7 +1313,7 @@ func (n *Netplane) captureClosureFacts(ctx context.Context, s Session) (contract
 		// The exact capture/closure proof can also be committed by verified
 		// executor retirement. It ends the resource without changing the old
 		// native Stop receipt or certifying its unfinished traffic.
-		c.Facts.RestoreVerified = androidSourceRetirementComplete(record) || record.Capture.NativeResult.TunClosed && record.Capture.NativeResult.ProducersRetired
+		c.Facts.RestoreVerified = record.Capture.State == "closed" || record.Capture.NativeResult.TunClosed && record.Capture.NativeResult.ProducersRetired
 		c.Facts.ConfiguredScope = contracts.NetworkCaptureScope{}
 		c.Facts.TrafficVerified = false
 		c.Facts.EvidenceRefs = append(c.Facts.EvidenceRefs, record.Capture.ProofRef)

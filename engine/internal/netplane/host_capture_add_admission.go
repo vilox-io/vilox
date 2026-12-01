@@ -12,9 +12,8 @@ import (
 // This process-local permission serves only the original admitted add. It is
 // never recovered as native activation and carries no invented ProviderEpoch.
 type hostCaptureAddAdmission struct {
-	operationHash, requestHash, generation         string
-	leaseHash, registryHash, bindingHash, rootHash string
-	grant                                          requestSourceGrant
+	operationHash, requestHash, generation string
+	leaseHash, registryHash, bindingHash   string
 }
 
 // LaunchRegistry has checked the real writer identity and still owns its empty
@@ -53,7 +52,7 @@ func (n *Netplane) admitHostCaptureAddServing(ctx context.Context, s Session, r 
 
 func validateHostCaptureAddWriter(r hostCaptureRecord, lease hostCaptureLease) error {
 	op, request := r.ConfigureOperation, r.OperationRequest
-	if r.Pending != "add" || r.State != "prepared" && r.State != "detached" || r.ConfigureCancelRequested || r.ErrorCode != "" || r.SourceRetirement != nil || r.Retirement != nil || r.RegistryShutdown != nil || lease.State != "add_pending" {
+	if r.Pending != "add" || r.State != "prepared" && r.State != "detached" || r.ConfigureCancelRequested || r.ErrorCode != "" || lease.State != "add_pending" {
 		return errors.New("HOST_CAPTURE_ADD_SERVING_NOT_ADMITTED")
 	}
 	if op == nil || request == nil || op.Process == nil || op.ID == "" || op.ID != r.SourceOperationID || op.ID != request.OperationID || op.Action != "add" || request.Action != "add" || op.SessionID != r.SessionID || request.SessionID != r.SessionID || op.CaptureID != r.ID || request.CaptureID != r.ID || op.Generation != r.Configuration.Generation || request.Generation != r.Configuration.Generation || op.BuildIdentity != r.Component.Identity || op.Registry != request.Registry || op.Registry.RegistryID != r.Registry.RegistryID || op.Registry.RegistryEpoch != r.Registry.RegistryEpoch || op.ConfigurationHash != captureHash(*request) || request.Configuration == nil || captureHash(*request.Configuration) != captureHash(r.Configuration) || request.ConfigurationHash != iossimcapture.ConfigurationIdentity(r.Configuration) {
@@ -88,20 +87,10 @@ func (n *Netplane) hostCaptureAddAnchorsLocked(ctx context.Context, l *listener,
 	if birth.BindingID != birthID || birth.SessionID != r.SessionID || birth.DeviceID != r.DeviceID || birth.OwnerScope != s.Owner.Kind || birth.OwnerID != owner || !birth.Ready || birth.State != "active" || l.current.ctx.Err() != nil || captureHash(l.current.Info) != captureHash(birth) {
 		return hostCaptureAddAdmission{}, nil, errors.New("HOST_CAPTURE_SOURCE_BIRTH_BINDING_CHANGED")
 	}
-	root := captureRootSourceDoc(s, birth, r.ID, r.Configuration.Generation, store.NetworkSourceHostCapture)
-	var actual store.NetworkBindingSource
-	rootRevision, err := n.DB.GetInWorkspace(ctx, root.Kind, root.ID, root.Workspace, &actual)
-	if err != nil {
-		return hostCaptureAddAdmission{}, nil, err
-	}
-	if actual != root.Value.(store.NetworkBindingSource) {
-		return hostCaptureAddAdmission{}, nil, errors.New("HOST_CAPTURE_SOURCE_BIRTH_CHANGED")
-	}
-	admission := hostCaptureAddAdmission{operationHash: captureHash(*r.ConfigureOperation), requestHash: captureHash(*r.OperationRequest), generation: r.Configuration.Generation, leaseHash: captureHash(lease), registryHash: captureHash(registry), bindingHash: captureHash(birth), rootHash: captureHash(actual), grant: sourceGrant(s, birth)}
+	admission := hostCaptureAddAdmission{operationHash: captureHash(*r.ConfigureOperation), requestHash: captureHash(*r.OperationRequest), generation: r.Configuration.Generation, leaseHash: captureHash(lease), registryHash: captureHash(registry), bindingHash: captureHash(birth)}
 	docs := []store.Doc{
 		{Kind: "host_capture_registry", ID: hostCaptureRegistryID, Expected: &rr, ReadOnly: true},
 		{Kind: "binding", ID: birthID, Workspace: r.WorkspaceID, Expected: &br, ReadOnly: true},
-		{Kind: root.Kind, ID: root.ID, Workspace: root.Workspace, Expected: &rootRevision, ReadOnly: true},
 	}
 	return admission, docs, nil
 }

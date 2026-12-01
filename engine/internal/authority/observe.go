@@ -4,7 +4,6 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
-	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/executiontrace"
 	"dev.vilox/engine/internal/providers"
@@ -215,7 +214,7 @@ func (a *Authority) validateCapture(ctx context.Context, workspace, hold string,
 	end, err := strconv.ParseInt(observation.StudioMonotonicEnd, 10, 64)
 	start, startErr := strconv.ParseInt(observation.StudioMonotonicStart, 10, 64)
 	age := time.Since(a.start) - time.Duration(end)
-	if err != nil || startErr != nil || start < 0 || end < start || age < 0 || maxAge > 0 && age > maxAge || observation.StudioInstanceID != a.studioInstance || observation.DeviceID != d.DeviceID || observation.SessionID != d.SessionID || observation.Epoch != d.Epoch || !matchesObservationOrigin(observation, d, hold) || !observation.AfterSettled || d.ActiveInputID != "" || d.Fenced || d.HoldID != h.HoldID || h.State != "active" {
+	if err != nil || startErr != nil || start < 0 || end < start || age < 0 || maxAge > 0 && age > maxAge || observation.StudioInstanceID != a.studioInstance || observation.DeviceID != d.DeviceID || observation.SessionID != d.SessionID || !matchesObservationOrigin(observation, d, hold) || !observation.AfterSettled || d.ActiveInputID != "" || d.HoldID != h.HoldID || h.State != "active" {
 		return errors.New("STALE_OBSERVATION")
 	}
 	inputs, err := a.Store.InputState(ctx, h.OwnerID, d.DeviceID)
@@ -250,7 +249,7 @@ func (a *Authority) Renew(ctx context.Context, workspace, hold, owner string) er
 	if e != nil {
 		return e
 	}
-	if h.HoldID != hold || h.DeviceID != expectedDevice || h.WorkspaceID != workspace || h.OwnerKind != "manual" || h.PrincipalID != owner || (h.State != "active" && h.State != "offline_hold") {
+	if h.HoldID != hold || h.DeviceID != expectedDevice || h.WorkspaceID != workspace || h.OwnerKind != "manual" || h.PrincipalID != owner || h.State != "active" {
 		return errors.New("FORBIDDEN")
 	}
 	var current contracts.Device
@@ -258,17 +257,14 @@ func (a *Authority) Renew(ctx context.Context, workspace, hold, owner string) er
 	if e != nil {
 		return e
 	}
-	if current.HoldID != h.HoldID || current.Epoch != h.Epoch || current.Fenced {
-		return errors.New("HOLD_OWNER_OR_EPOCH_CHANGED")
+	if current.HoldID != h.HoldID {
+		return errors.New("HOLD_OWNER_CHANGED")
 	}
 	expires, e := time.Parse(time.RFC3339Nano, h.ExpiresAt)
 	if e != nil {
 		return errors.New("HOLD_EXPIRY_INVALID")
 	}
-	deadline := expires
-	if h.State == "active" {
-		deadline = expires.Add(5 * time.Minute)
-	}
+	deadline := expires.Add(5 * time.Minute)
 	now := time.Now()
 	if !deadline.After(now) {
 		return errors.New("HOLD_GRACE_EXPIRED")
@@ -289,7 +285,7 @@ func (a *Authority) SweepManual(ctx context.Context, now time.Time) error {
 		if e = json.Unmarshal(r, &h); e != nil {
 			return e
 		}
-		if h.OwnerKind != "manual" || h.State == "released" || h.State == "needs_attention" {
+		if h.OwnerKind != "manual" || h.State != "active" {
 			continue
 		}
 		expiry, e := time.Parse(time.RFC3339Nano, h.ExpiresAt)
@@ -299,32 +295,8 @@ func (a *Authority) SweepManual(ctx context.Context, now time.Time) error {
 		if expiry.After(now) {
 			continue
 		}
-		if h.State == "active" {
-			lock := a.lane(h.DeviceID)
-			lock.Lock()
-			fresh, err := a.Hold(ctx, h.HoldID, h.WorkspaceID)
-			if err != nil {
-				lock.Unlock()
-				return err
-			}
-			freshExpiry, err := time.Parse(time.RFC3339Nano, fresh.ExpiresAt)
-			if err != nil {
-				lock.Unlock()
-				return err
-			}
-			if fresh.State == "active" && !freshExpiry.After(now) {
-				fresh.State = "offline_hold"
-				fresh.ExpiresAt = freshExpiry.Add(5 * time.Minute).UTC().Format(time.RFC3339Nano)
-				err = a.Store.Put(ctx, "hold", fresh.HoldID, fresh.WorkspaceID, fresh)
-			}
-			lock.Unlock()
-			if err != nil {
-				return err
-			}
-		} else {
-			if e = a.ReleaseExpired(ctx, h.WorkspaceID, h.HoldID, now); e != nil && !errs.HasCode(e, "CRITICAL_RESOURCE_UNRESOLVED") {
-				return e
-			}
+		if e = a.Release(ctx, h.WorkspaceID, h.HoldID); e != nil {
+			return e
 		}
 	}
 	return nil

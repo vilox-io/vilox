@@ -124,16 +124,6 @@ func (n *Netplane) ObserveAttempt(ctx context.Context, workspace, bindingID stri
 				result.AfterSeq = change.Sequence
 			}
 			result.AfterSeq = cursor
-			var from int64
-			if q.AfterSeq != nil {
-				from = *q.AfterSeq
-			}
-			coverage, err := n.requestCaptureCoverage(read, workspace, bindingID, from, cursor)
-			if err != nil {
-				return nil, err
-			}
-			result.Complete = result.Complete && !coverage.Gap
-			changed = changed || coverage.Gap
 			encoded, err := json.Marshal(result)
 			if err != nil {
 				return nil, err
@@ -155,12 +145,7 @@ func (n *Netplane) ObserveAttempt(ctx context.Context, workspace, bindingID stri
 			return result, err
 		}
 		if nativeCapture {
-			var from int64
-			if q.AfterSeq != nil {
-				from = *q.AfterSeq
-			}
-			var gap bool
-			wake, gap, hostChangedDuringSync, err = n.syncAttemptCaptureFacts(queryCtx, workspace, binding, from, result.AfterSeq)
+			wake, hostChangedDuringSync, err = n.syncAttemptCaptureFacts(queryCtx, workspace, binding, result.AfterSeq)
 			if err != nil {
 				result.Complete = false
 				if readCtx.Err() != nil {
@@ -168,8 +153,6 @@ func (n *Netplane) ObserveAttempt(ctx context.Context, workspace, bindingID stri
 				}
 				return result, err
 			}
-			result.Complete = result.Complete && !gap
-			changed = changed || gap
 		}
 		if changed || q.TimeoutMs != nil && *q.TimeoutMs == 0 {
 			return result, nil

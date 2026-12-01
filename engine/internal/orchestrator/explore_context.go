@@ -341,13 +341,13 @@ func (o *Orchestrator) executeExplorationContext(ctx context.Context, run contra
 	case ctx.Err() != nil:
 		a.Lifecycle = "cancelled"
 	case errors.Is(executeErr, workersup.ErrWorkerTimedOut):
-		a.Lifecycle = "timed_out"
+		a.Lifecycle = "failed"
 	case goal.Status == "no_progress":
-		a.Lifecycle = "no_progress"
+		a.Lifecycle = "failed"
 	case goal.Status == "interrupted" || goal.Status == "failed":
-		a.Lifecycle = "input_failed"
+		a.Lifecycle = "failed"
 	case executeErr != nil || failureErr != nil || len(failures) > 0:
-		a.Lifecycle = "author_error"
+		a.Lifecycle = "failed"
 	}
 	if err = errors.Join(executeErr, failureErr, goalErr); err != nil {
 		return goal, nil, err

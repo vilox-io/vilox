@@ -5,8 +5,6 @@ import { Badge } from "../components/ui";
 
 const phases: Record<string, string> = {
   preparing: "正在接入",
-  needs_attention: "接入未完成",
-  interrupted: "已中断",
   completed: "接入已完成",
   closing: "正在清理",
   resources_closed: "资源已关闭",
@@ -37,7 +35,6 @@ const outcomes: Record<string, string> = {
   dispatching: "执行中",
   completed: "已完成",
   failed: "已失败",
-  unknown: "结果未确认",
 };
 
 // Device state and setup progress come from the same Studio snapshot/asOf.
@@ -65,13 +62,13 @@ export function DevicePreparation({
   return (
     <section aria-label="设备接入进度">
       <strong>本次接入</strong>{" "}
-      <Badge state={preparation.state === "completed" ? "pass" : preparation.state === "preparing" ? "running" : "undetermined"}>
-        {phases[preparation.state]}
+      <Badge state={preparation.state === "completed" ? "pass" : preparation.state === "preparing" ? "running" : "fail"}>
+        {phases[preparation.state] ?? "接入失败"}
       </Badge>
       <ol>
         {preparation.steps.map((step) => (
           <li key={step.stepId}>
-            {device.platform === "ios" && step.kind === "launch" ? "启动 iOS 执行连接" : steps[step.kind] ?? "设备接入步骤"} · {outcomes[step.state]}
+            {device.platform === "ios" && step.kind === "launch" ? "启动 iOS 执行连接" : steps[step.kind] ?? "设备接入步骤"} · {outcomes[step.state] ?? "已失败"}
           </li>
         ))}
       </ol>
@@ -85,9 +82,6 @@ export function DevicePreparation({
         >
           断开执行连接
         </button>
-      )}
-      {preparation.state !== "completed" && preparation.state !== "resources_closed" && (
-        <p className="muted">未确认的步骤不会自动重试。先关闭本次接入的资源，再重新准备设备。</p>
       )}
       {preparation.state === "completed" && (
         <p className="muted">执行器已连接。完成原生验证并核对项目 App 范围与权限后，再判断本次界面任务是否可以开始。</p>

@@ -436,9 +436,6 @@ func (p *Provider) ClosePreparationResourceVia(ctx context.Context, r contracts.
 		return "", errors.New("PREPARATION_RESOURCE_CARRIER_UNSUPPORTED")
 	}
 	if resource.Kind == "harmony_main_installation" || resource.Kind == "harmony_test_installation" || resource.Kind == "harmony_main_install_source" || resource.Kind == "harmony_test_install_source" {
-		if retirement, ok := providers.ExecutorResourceRetirement(ctx); ok {
-			return p.closePreparationInstallationAfterExecutorRetirement(ctx, r, resource, carrier, retirement)
-		}
 		return p.closePreparationInstallationOn(ctx, r, resource, carrier)
 	}
 	if resource.Kind == "harmony_editor_jobs" {
@@ -470,13 +467,6 @@ func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.Pre
 		return "", errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 	}
 	if resource.Kind == "private_material" {
-		if retirement, ok := providers.ExecutorResourceRetirement(ctx); ok {
-			path := providers.PreparationDir(p.Registry, r)
-			if err := os.RemoveAll(path); err != nil {
-				return "", err
-			}
-			return "private-material-cleared-after-executor-retirement:" + retirement.Proof, nil
-		}
 		if err := requireRunnerDiagnosticCheckpoint(r, resource); err != nil {
 			return "", err
 		}

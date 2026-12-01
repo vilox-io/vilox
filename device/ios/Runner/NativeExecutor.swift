@@ -1051,10 +1051,10 @@ final class NativeExecutor {
                     terminal("rejected", "NATIVE_LIFECYCLE_REJECTED"); return
                 }
                 let confirmed = lifecycle["confirmed"] as? Bool == true
-                terminal(confirmed ? "completed" : "failed", confirmed ? nil : "NATIVE_LIFECYCLE_STATE_UNCONFIRMED", partial: !confirmed)
+                terminal(confirmed ? "completed" : "failed", confirmed ? nil : "NATIVE_LIFECYCLE_STATE_FAILED", partial: !confirmed)
             } catch let error as NativeActFailureError {
                 terminal(completedEffect ? "failed" : "rejected", error.code, partial: completedEffect)
-            } catch { terminal("interrupted", "NATIVE_LIFECYCLE_INTERRUPTED") }
+            } catch { terminal("failed", "NATIVE_LIFECYCLE_FAILED") }
             return
         }
         let steps: [Step]
@@ -1149,9 +1149,7 @@ final class NativeExecutor {
                         guard !finished else { return }
                         measured?("input_to_ack", submittedAt, acknowledgedAt, success)
                         measured?("input_handoff", acknowledgedAt, handledAt, nil)
-                        // The callback reports failure without proving every
-                        // contact closed. Only a local Runner restart is safe.
-                        guard success else { finish("interrupted", "NATIVE_EVENT_COMPLETION_UNCONFIRMED"); return }
+                        guard success else { finish("failed", "NATIVE_EVENT_COMPLETION_FAILED"); return }
                         completed += 1
                         self.session.recordCompletedEffect(task)
                         // SDK acknowledgement closes this record. Application-wide
@@ -1197,7 +1195,7 @@ final class NativeExecutor {
                 measured?("input_dispatch", submittedAt, DispatchTime.now().uptimeNanoseconds, true)
             } catch {
                 measured?("input_dispatch", submittedAt, DispatchTime.now().uptimeNanoseconds, false)
-                finish("interrupted", "NATIVE_EVENT_DISPATCH_INTERRUPTED")
+                finish("failed", "NATIVE_EVENT_DISPATCH_FAILED")
             }
         }
         next()
@@ -1228,11 +1226,11 @@ final class NativeExecutor {
             let confirmed = ViloxNativeEvents.confirmBackground(for: app, timeout: try remainingCommandTimeout(deadline))
             try checkCommand(task)
             guard confirmed else {
-                terminal("failed", "NATIVE_BACKGROUND_STATE_UNCONFIRMED", partial: true); return
+                terminal("failed", "NATIVE_BACKGROUND_STATE_FAILED", partial: true); return
             }
         } catch let error as NativeActFailureError {
             terminal(completedEffect ? "failed" : "rejected", error.code, partial: completedEffect); return
-        } catch { terminal("interrupted", "NATIVE_BACKGROUND_INTERRUPTED"); return }
+        } catch { terminal("failed", "NATIVE_BACKGROUND_FAILED"); return }
         guard let duration = params["durationMs"] as? Double else { terminal("completed"); return }
         let resume = DispatchWorkItem {
             self.session.onStop(task, nil)
@@ -1249,11 +1247,11 @@ final class NativeExecutor {
                     terminal("failed", "NATIVE_BACKGROUND_PROCESS_UNAVAILABLE", partial: true); return
                 }
                 guard lifecycle["confirmed"] as? Bool == true else {
-                    terminal("failed", "NATIVE_FOREGROUND_STATE_UNCONFIRMED", partial: true); return
+                    terminal("failed", "NATIVE_FOREGROUND_STATE_FAILED", partial: true); return
                 }
                 terminal("completed")
             } catch let error as NativeActFailureError { terminal("failed", error.code, partial: true) }
-            catch { terminal("interrupted", "NATIVE_ACTIVATION_INTERRUPTED", partial: true) }
+            catch { terminal("failed", "NATIVE_ACTIVATION_FAILED", partial: true) }
         }
         session.onStop(task) {
             // Home has already returned and this task is only waiting. There
@@ -2117,7 +2115,10 @@ extension NativeExecutor {
                 }
             }
             if request.action.kind == "scrollUntil" { scrollInputsCompleted += completion.2 }
-            if completion.0 == "interrupted" { result.effect = "unknown"; throw NativeActFailureError.code("INJECTION_UNCONFIRMED") }
+            if completion.0 != "completed", completion.2 == 0,
+               ["NATIVE_EVENT_COMPLETION_FAILED", "NATIVE_EVENT_DISPATCH_FAILED"].contains(completion.1 ?? "") {
+                result.effect = "applied"
+            }
             if completion.2 > 0 { result.effect = "applied" }
             if let targetFailure = completion.3 {
                 // A fresh admission may replace only an unsubmitted batch.
@@ -2131,6 +2132,9 @@ extension NativeExecutor {
             guard completion.0 == "completed" else {
                 let code = completion.1 ?? ""
                 if ["TIMEOUT", "CANCELLED", "APP_NOT_FOREGROUND", "TARGET_NOT_STABLE", "TARGET_FACT_UNAVAILABLE"].contains(code) { throw NativeActFailureError.code(code) }
+                if ["NATIVE_EVENT_COMPLETION_FAILED", "NATIVE_EVENT_DISPATCH_FAILED"].contains(code) {
+                    throw NativeActFailureError.code(code)
+                }
                 throw NativeActFailureError.code(code == "NATIVE_READBACK_FAILED" ? "VERIFY_FAILED" : "INJECTION_FAILED")
             }
             try check()
@@ -2472,7 +2476,7 @@ extension NativeExecutor {
                         } catch NativeTargetValidation.Failure.changed {
                             // inject propagates this only when the current
                             // batch submitted no record. Re-admit the same
-                            // action; completed or uncertain inputs never loop.
+                            // action; a submitted input is never replayed.
                             phase("wait")
                             try check(); await yieldForSampling()
                             frame = try await admissionSample()

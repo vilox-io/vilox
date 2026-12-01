@@ -34,7 +34,6 @@ type IOSPacketCaptureService struct {
 // Private journal: the carrier token is never copied to a public Session,
 // evidence or event. Public facts contain only exact native and route locators.
 type iosPacketCaptureRecord struct {
-	SourceRetirement     *iosPacketSourceRetirement                   `json:"sourceRetirement,omitempty"`
 	Derivation           *iosPacketPlanDerivation                     `json:"derivation,omitempty"`
 	ObservationRequestID string                                       `json:"observationRequestId"`
 	ObservationPending   bool                                         `json:"observationPending"`
@@ -451,7 +450,6 @@ func (s *IOSPacketCaptureService) prepare(ctx context.Context, session Session, 
 		} else {
 			guards = append(guards, leaseDocs...)
 		}
-		guards = append(guards, captureRootSourceDoc(admitted, b, id, owner.Generation, store.NetworkSourceIOSPacket))
 		r.RootAdmitted = true
 		if c.Grant.ScopeHash == c.ScopeHash && captureHash(c.Grant.Scope) == c.ScopeHash {
 			r.Derivation = iosPacketDerivation(r, admitted, c)
@@ -508,7 +506,7 @@ func (s *IOSPacketCaptureService) receive(ctx context.Context, r iosPacketCaptur
 	if readErr != nil {
 		return r, readErr
 	}
-	if current.Closed || current.SourceRetirement != nil || current.LastRequestID != r.LastRequestID || current.LastKind != r.LastKind {
+	if current.Closed || current.LastRequestID != r.LastRequestID || current.LastKind != r.LastKind {
 		return current, store.ErrConflict
 	}
 	r = current
@@ -589,9 +587,6 @@ func (s *IOSPacketCaptureService) awaitConsent(ctx context.Context, r iosPacketC
 }
 
 func (s *IOSPacketCaptureService) captureStatus(ctx context.Context, r iosPacketCaptureRecord, wait bool) (iosPacketCaptureRecord, error) {
-	if r.SourceRetirement != nil {
-		return r, errors.New("IOS_PACKET_SOURCE_RETIREMENT_IN_PROGRESS")
-	}
 	if r.Closed {
 		return r, nil
 	}
@@ -659,9 +654,6 @@ func (s *IOSPacketCaptureService) mutate(ctx context.Context, r iosPacketCapture
 	guards, guardErr := s.guards(ctx, r, kind == "stop")
 	if guardErr != nil {
 		return r, guardErr
-	}
-	if r.SourceRetirement != nil {
-		return r, errors.New("IOS_PACKET_SOURCE_RETIREMENT_IN_PROGRESS")
 	}
 	var authorization *contracts.IOSConnectionAuthorization
 	if kind != "stop" {

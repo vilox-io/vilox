@@ -35,7 +35,7 @@ import {
 import { cacheEvidence, cachedEvidence, EvidenceCacheWriteError, type EvidenceValue, type Report } from "../cache";
 import { downloadReport, type ReportDownloadProgress } from "../report-download";
 import { RunTrace } from "./RunTrace";
-import { coverageTargetLabel, RunCoverageMatrix, RunQueueSummary } from "./LiveRun";
+import { coverageTargetLabel, RunCoverageMatrix, RunQueueSummary, runWaitingForDevices } from "./LiveRun";
 import { GoalTrace } from "./GoalTrace";
 import { RunComparison, reportNativeInputs } from "./RunComparison";
 import { ReportDeviceSnapshots } from "./ReportDeviceSnapshots";
@@ -62,11 +62,8 @@ const authorStages: Record<AuthorFailure["stage"], string> = {
   operation: "作者操作 operation",
 };
 
-function VerdictBadge({ verdict, state = "incomplete" }: { verdict?: Verdict; state?: string }) {
-  const preparationFailed = verdict?.headline === "incomplete" && verdict.reasons.includes("prepare_failed");
-  return <Badge state={preparationFailed ? "fail" : verdict?.headline ?? state}>
-    {preparationFailed ? "准备失败" : undefined}
-  </Badge>;
+function VerdictBadge({ verdict, state }: { verdict?: Verdict; state: string }) {
+  return <Badge state={verdict?.headline ?? state} />;
 }
 
 function validRegion(bounds?: readonly number[]): bounds is readonly number[] {
@@ -114,12 +111,12 @@ function ScreenshotEvidence({ base64, attachment }: { base64: string; attachment
 }
 
 const nativeInputStates: Record<NativeInput["settlement"], { state: string; label: string }> = {
-  not_sent: { state: "incomplete", label: "未发送" },
+  not_sent: { state: "unverified", label: "未发送" },
   rejected_before_effect: { state: "fail", label: "生效前拒绝" },
   settled_ok: { state: "pass", label: "执行完成" },
   settled_error: { state: "fail", label: "执行失败（结果已确定）" },
-  running: { state: "undetermined", label: "执行中（结果未确认）" },
-  interrupted: { state: "undetermined", label: "执行中断（结果未确认）" },
+  running: { state: "running", label: "执行中" },
+  interrupted: { state: "fail", label: "执行中断" },
 };
 function inputState(input: NativeInput) {
   return nativeInputStates[input.settlement].state;
@@ -130,7 +127,7 @@ function inputResult(input: NativeInput) {
 function attemptInputSummary(inputs: NativeInput[]) {
   if (inputs.length === 0) return { state: "unverified", label: "无输入记录" };
   const states = inputs.map(inputState);
-  const state = ["undetermined", "fail", "incomplete"].find((value) => states.includes(value)) ?? "pass";
+  const state = ["fail", "running", "unverified"].find((value) => states.includes(value)) ?? "pass";
   const counts = new Map<NativeInput["settlement"], number>();
   for (const input of inputs) counts.set(input.settlement, (counts.get(input.settlement) ?? 0) + 1);
   return { state, label: [...counts].map(([settlement, count]) => `${nativeInputStates[settlement].label} ${count}`).join(" · ") };
@@ -223,7 +220,7 @@ export function RunTable({
   open: (r: Run) => void;
 }) {
   const [queueFilter, setQueueFilter] = useState("all");
-  const visibleRuns = runs.filter(run => queueFilter === "all" || (queueFilter === "waiting" ? !run.sealedAt && run.lifecycle === "waiting_for_devices" : queueFilter === "active" ? !run.sealedAt : !!run.sealedAt));
+  const visibleRuns = runs.filter(run => queueFilter === "all" || (queueFilter === "waiting" ? runWaitingForDevices(run) : queueFilter === "active" ? !run.sealedAt : !!run.sealedAt));
   const devicesById = new Map(devices.map(device => [device.deviceId, device]));
   const platformNames: Record<Device["platform"], string> = { android: "Android", ios: "iOS", harmony: "HarmonyOS" };
   if (!runs.length)
@@ -263,7 +260,7 @@ export function RunTable({
             return (
               <tr key={r.runId} data-search={r.runId + " " + r.kind}>
                 <td>
-                  <Badge state={r.sealedAt ? r.verdict?.headline ?? r.lifecycle : r.lifecycle}>{r.lifecycle === "waiting_for_devices" ? "等待设备" : undefined}</Badge>
+                  <Badge state={r.sealedAt ? r.verdict?.headline ?? r.lifecycle : r.lifecycle}>{runWaitingForDevices(r) ? "等待设备" : undefined}</Badge>
                 </td>
                 <td>
                   <strong>
@@ -421,8 +418,7 @@ export function GeneratedDraftLink({ attempt, workspace, reportWorkspace, online
 
 export function firstReportFailure(report: Report) {
   return report.attempts.find(attempt => attempt.verdict?.headline === "fail" || attempt.checks.some(check => check.status === "fail"))
-    ?? report.attempts.find(attempt => attempt.lifecycle === "prepare_failed" || attempt.authorFailures?.length)
-    ?? report.attempts.find(attempt => attempt.verdict && ["undetermined", "incomplete"].includes(attempt.verdict.headline));
+    ?? report.attempts.find(attempt => attempt.lifecycle === "failed" || attempt.authorFailures?.length);
 }
 
 function ReportEvidenceReferences({ evidenceRefs, label, openEvidence }: {
@@ -600,7 +596,7 @@ export function ReportView({
         <button className="subtle" onClick={back}>
           {archive ? "关闭归档" : "← 返回运行"}
         </button>
-        <Badge state={report.run.verdict?.headline ?? "undetermined"} />
+        <Badge state={report.run.verdict?.headline ?? report.run.lifecycle} />
         {!archive && <div className="actions">
           {prepareRerun && report.run.kind === "regression" && <button disabled={!engineOnline || !report.definition} onClick={() => prepareRerun(report.run)}>按此冻结版本准备复跑</button>}
           <button
@@ -677,13 +673,13 @@ export function ReportView({
         {Object.entries(report.run.networkSessions ?? {}).map(([deviceId, sessionId]) => {
           const session = sessions.find(item => item.workspaceId === workspace && item.sessionId === sessionId);
           return <section key={sessionId}><h4>{deviceLabel(report.devices?.find(item => item.deviceId === deviceId), deviceId)}</h4>
-            {session ? <NetworkCaptureStatus session={session} /> : <p>当前清单未提供原会话；归还状态尚未确认。</p>}</section>;
+            {session ? <NetworkCaptureStatus session={session} /> : <p>当前清单未提供原会话。</p>}</section>;
         })}
         <a href="#/network">查看流量、Mock 与接入归还事实</a>
       </details>}
       {firstFailure && <section className="notice notice-block" aria-label="首个有效失败">
         <strong>首个有效失败 · {deviceLabel(report.devices?.find(device => device.deviceId === firstFailure.deviceId), firstFailure.deviceId)} · {firstFailure.testId}</strong>
-        <p>{firstFailure.lifecycle === "prepare_failed" ? "准备失败，业务步骤尚未执行。" : firstFailure.checks.find(check => check.status === "fail")?.message ?? firstFailure.authorFailures?.[0]?.message ?? "结果与必需检查未形成通过结论；查看原始记录与证据。"}</p>
+        <p>{firstFailure.checks.find(check => check.status === "fail")?.message ?? firstFailure.authorFailures?.[0]?.message ?? "结果与必需检查未形成通过结论；查看原始记录与证据。"}</p>
         <button onClick={() => { evidenceRequest.current++; setSelected(firstFailure); setEvidence(null); setUnavailable(""); }}>定位失败尝试与证据</button>
       </section>}
       {prepareRerun && report.run.kind === "regression" && <p className="muted">复跑会建立新运行并保留本报告。原网络会话会重新核对当前归属、冻结目标和系统权限；尚未归还的会话不能再次借用。</p>}
@@ -711,20 +707,20 @@ export function ReportView({
           <details className="panel"><summary>此尝试开始时已有的 Engine 安装历史</summary><ReportAppReceipts report={report} attemptId={selected.attemptId} /></details>
           {!archive && <RunTrace key={workspace+":"+report.run.runId+":"+selected.attemptId} workspace={workspace} runId={report.run.runId} attemptId={selected.attemptId} online={engineOnline} />}
           <GoalTrace goals={report.goals ?? []} devices={report.devices} attemptId={selected.attemptId} />
-          {selected.lifecycle === "prepare_failed" && <p className="warning-text" role="status">
-            准备阶段失败，本次用例步骤和断言未执行。尝试证据记录了具体阶段与原因。
+          {selected.lifecycle === "failed" && selected.checks.length === 0 && !selected.authorFailures?.length && <p className="warning-text" role="status">
+            本次尝试未执行任何业务检查，通常在准备阶段失败。尝试证据记录了具体阶段与原因。
           </p>}
           {!archive && selected.generatedDraft && <GeneratedDraftLink attempt={selected} workspace={workspace} reportWorkspace={report.workspaceId} online={engineOnline} openDraft={openDraft} />}
           <div className="dimension-row">
             <Badge
-              state={selected.lifecycle === "completed" ? "pass" : "incomplete"}
+              state={{ running: "running", passed: "pass", failed: "fail", cancelled: "fail" }[selected.lifecycle]}
             >
               生命周期：{names[selected.lifecycle] ?? selected.lifecycle}
             </Badge>
             <Badge
               state={
                 selected.checks.length === 0 ? "unverified" : selected.checks.some((c) => c.required && c.status !== "pass")
-                  ? "undetermined"
+                  ? "fail"
                   : "pass"
               }
             >
@@ -736,13 +732,13 @@ export function ReportView({
             <Badge state={selectedInputSummary.state}>
               输入：{selectedInputSummary.label}
             </Badge>
-            <Badge state={selected.evidenceComplete ? "pass" : "undetermined"}>
+            <Badge state={selected.evidenceComplete ? "pass" : "fail"}>
               证据：{selected.evidenceComplete ? "封存时完整" : "不完整"}
             </Badge>
             <Badge
               state={
                 selected.cleanup.some((c) => c.status !== "closed")
-                  ? "undetermined"
+                  ? "fail"
                   : "pass"
               }
             >
@@ -760,7 +756,7 @@ export function ReportView({
                         ? "pass"
                         : c.status === "fail"
                           ? "fail"
-                          : "undetermined"
+                          : "unverified"
                     }
                   />
                   <strong>{c.obligationId}</strong>
@@ -825,7 +821,7 @@ export function ReportView({
                 selected.cleanup.map((c) => (
                   <div key={c.resourceId} className="closure">
                     <Badge
-                      state={c.status === "closed" ? "pass" : "undetermined"}
+                      state={c.status === "closed" ? "pass" : "fail"}
                     />
                     {c.kind}
                     <small>{c.reason ?? c.status}</small>
@@ -842,7 +838,7 @@ export function ReportView({
         <>
           <Empty
             title="没有已封存的尝试"
-            detail="请查看运行层面的准备和恢复原因。"
+            detail="请查看运行层面的准备原因。"
           />
           {archive && evidenceViewer}
         </>

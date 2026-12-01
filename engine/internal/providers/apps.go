@@ -14,8 +14,9 @@ import (
 // native UI executor, observations, test definitions, or a test worker.
 type AppManager interface {
 	Apps(context.Context, contracts.Device) (contracts.AppInventory, error)
-	// Parse identity only. ExecuteApp validates the frozen package's complete
-	// platform/install prerequisites once, before invoking a mutating tool.
+	// Parse identity only. ExecuteApp retains frozen-path and bundle-identity
+	// admission; the platform installer owns signature, ABI and platform
+	// admission.
 	AppArtifactIdentity(context.Context, contracts.Device, string) (string, error)
 	// ExecuteApp receives the admitted source's immutable absolute deadline.
 	// Platform transfers must not renew it or impose an earlier receipt cutoff.

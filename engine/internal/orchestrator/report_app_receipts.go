@@ -434,7 +434,7 @@ func (o *Orchestrator) reportAppReceipts(ctx context.Context, r contracts.Run, a
 	for _, a := range attempts {
 		var value runAppReceipt
 		_, err := o.Store.GetInWorkspace(ctx, "run_app_receipt", a.AttemptID, r.WorkspaceID, &value)
-		if errors.Is(err, store.ErrNotFound) && len(a.Inputs) == 0 && (a.Lifecycle == "prepare_failed" || a.Lifecycle == "cancelled" || a.Lifecycle == "definition_mismatch" || a.Lifecycle == "host_interrupted") {
+		if errors.Is(err, store.ErrNotFound) && len(a.Inputs) == 0 && (a.Lifecycle == "failed" || a.Lifecycle == "cancelled") {
 			continue
 		}
 		if errors.Is(err, store.ErrNotFound) {

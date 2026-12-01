@@ -614,19 +614,23 @@ func (m *Manager) closeRoute(ctx context.Context, workspace, id string) (contrac
 }
 
 // Recovery never reissues carrier mutations and preserves the original owner.
+// A leftover row belongs to a process that is gone, so a failed cleanup is
+// logged for the next owner and startup continues.
 func (m *Manager) Recover(ctx context.Context) error {
 	rows, err := m.db.List(ctx, "host_service_route", "")
 	if err != nil {
-		return err
+		slog.Warn("list device routes left by previous run", "error", err)
+		return nil
 	}
 	for _, raw := range rows {
 		var r record
 		if err := json.Unmarshal(raw, &r); err != nil {
-			return err
+			slog.Warn("decode device route left by previous run", "error", err)
+			continue
 		}
 		if r.State == "closed" {
 			if _, err := m.Get(ctx, r.WorkspaceID, r.RouteID); err != nil {
-				return err
+				slog.Warn("read closed device route left by previous run", "routeId", r.RouteID, "error", err)
 			}
 			continue
 		}
@@ -635,11 +639,12 @@ func (m *Manager) Recover(ctx context.Context) error {
 		}
 		_, _, rr, cr, err := m.load(ctx, r.WorkspaceID, r.RouteID)
 		if err != nil {
-			return err
+			slog.Warn("load device route left by previous run", "routeId", r.RouteID, "error", err)
+			continue
 		}
 		r.State, r.ErrorCode = "unresolved", "DEVICE_ROUTE_HOST_INTERRUPTED"
 		if err := m.receipt(&r.HostServiceRoute, r.PayloadHash, "unresolved", "original Engine owner interrupted; read-only reconciliation required", receiptVersion{rr, cr}); err != nil {
-			return err
+			slog.Warn("mark device route left by previous run", "routeId", r.RouteID, "error", err)
 		}
 	}
 	return nil

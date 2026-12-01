@@ -36,12 +36,6 @@ func NativeFailed(method string, raw json.RawMessage) bool {
 	case "recording.status":
 		var result contracts.RecordingSession
 		return json.Unmarshal(raw, &result) != nil || result.State == "incomplete" || result.ErrorCode != ""
-	case "input.reconcile":
-		var result contracts.InputReconciliation
-		if json.Unmarshal(raw, &result) != nil {
-			return true
-		}
-		return result.Status != "resolved" || result.Result == nil || result.Result.Effect != "applied"
 	}
 	return false
 }

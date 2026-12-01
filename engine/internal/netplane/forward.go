@@ -26,8 +26,6 @@ type flowCapture struct {
 	ctx                                              context.Context
 	cancel                                           context.CancelFunc
 	flow                                             contracts.Flow
-	firstPublicationSeq                              int64
-	admission                                        *requestAdmissionTicket
 	exchange                                         contracts.NetworkExchange
 	request, outgoing                                *http.Request
 	response                                         *http.Response
@@ -193,34 +191,6 @@ func (record *flowCapture) publicationFailed(err error) {
 // in that same accepted job; no second writer transaction runs on the handler.
 func (record *flowCapture) start(allocation *store.MockAllocation) (result error) {
 	defer func() { record.initialPublicationError = result }()
-	if ticket := record.admission; ticket != nil && ticket.http2Resolution != nil {
-		proof, release, err := ticket.http2Resolution()
-		if err != nil {
-			return err
-		}
-		defer release()
-		if proof != nil {
-			bound, boundErr := evidence.MetadataSizeBound(proof)
-			if boundErr != nil {
-				return boundErr
-			}
-			if !record.n.captureMemory.acquire(record.l.workspaceID, int(bound)) {
-				return errors.New("HTTP2_ADMISSION_RESOLUTION_MEMORY_BUDGET")
-			}
-			defer record.n.captureMemory.release(record.l.workspaceID, int(bound))
-			raw, err := json.Marshal(proof)
-			if err != nil {
-				return err
-			}
-			item, pin, err := record.n.Evidence.PutPinned(record.ctx, record.l.workspaceID, "network_http2_original_admission_resolution", raw)
-			if err != nil {
-				return err
-			}
-			record.pins = append(record.pins, pin)
-			record.source.HTTP2OriginEvidenceRef = item.EvidenceID
-		}
-		ticket.http2Resolution = nil
-	}
 
 	view := record.flow
 	view.Lifecycle, view.Incomplete = "open", true
@@ -243,17 +213,10 @@ func (record *flowCapture) start(allocation *store.MockAllocation) (result error
 	}
 	receipt, release, err := record.n.Evidence.PutNetworkFlowStartPinned(publication, record.l.workspaceID, store.InitialNetworkFlow{Flow: view, Mock: allocation, Source: &record.source}, exchange)
 	if err != nil {
-		if record.admission != nil {
-			record.admission.fail(err)
-		}
 		return err
 	}
 	record.flow.ExchangeRef, record.flow.MockState = receipt.Flow.ExchangeRef, receipt.Flow.MockState
-	record.firstPublicationSeq = receipt.FirstPublicationSeq
 	record.pins = append(record.pins, release)
-	if record.admission != nil {
-		return record.admission.committed(receipt, record.source)
-	}
 	return nil
 }
 
@@ -537,30 +500,13 @@ func clearBodyHeaders(headers http.Header) {
 }
 
 func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *http.Request) {
-	admission := requestPublicationAdmission(r)
-	failAdmission := func(err error) {
-		if admission != nil {
-			admission.fail(err)
-		}
-	}
-	if admission != nil {
-		// Every return before a successful initial commit is a failed handoff,
-		// including cancellation and failures before a flowCapture exists.
-		defer failAdmission(errRequestPublicationUncommitted)
-		if _, settled := admission.snapshot(); settled {
-			http.Error(w, "capture request admission unavailable", http.StatusServiceUnavailable)
-			return
-		}
-	}
 	binding, releaseBinding, err := n.acquireRequestBinding(c)
 	if err != nil {
-		failAdmission(err)
 		http.Error(w, "binding sealed", 503)
 		return
 	}
 	defer releaseBinding()
 	if !c.enterRequest() {
-		failAdmission(errors.New("NETWORK_BINDING_DRAINING"))
 		http.Error(w, "binding draining", 503)
 		return
 	}
@@ -577,40 +523,24 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 	}
 	rules, releaseRules, err := binding.acquireRules()
 	if err != nil {
-		failAdmission(err)
 		http.Error(w, "binding sealed", 503)
 		return
 	}
 	defer releaseRules()
 	hasAttempt := r.Header.Get("X-VILOX-Attempt") != ""
 	r.Header.Del("X-VILOX-Attempt")
-	var flowID string
-	if admission != nil {
-		flowID = admission.facts().FlowID
-	} else {
-		flowID = store.ID("flow")
-	}
+	flowID := store.ID("flow")
 	flow := contracts.Flow{FlowID: flowID, SessionID: binding.Info.SessionID, Generation: binding.Info.Revision, BindingID: binding.Info.BindingID, DeviceID: l.deviceID, Method: r.Method, URL: r.URL.String(), SourceLevel: "L2", At: store.Now(), Protocol: r.Proto, MockSetID: binding.Info.MockSetID, MockRevision: binding.Info.MockRevision, RequestHeaders: headerMap(r.Header), RequestContentType: r.Header.Get("Content-Type"), RequestContentEncoding: r.Header.Get("Content-Encoding")}
 	ctx, err = n.upstreamRouteContext(ctx, c, binding, flow.FlowID)
 	if err != nil {
-		failAdmission(err)
 		http.Error(w, "capture upstream ownership unavailable", http.StatusServiceUnavailable)
 		return
 	}
 
-	if request, ok := r.Context().Value(httpConnectSourceKey{}).(httpConnectRequest); ok {
-		request.source.mu.Lock()
-		if request.source.flowErr == nil {
-			request.source.flowIDs = append(request.source.flowIDs, flow.FlowID)
-			_, _ = request.source.acknowledgments.Write(request.metadata)
-		}
-		request.source.mu.Unlock()
-	}
 	if source := c.capture; source != nil {
 		// Only the authenticated in-process carrier can attach this owner.
 		// The policy and transport origin do not invent per-flow App identity.
 		if err := n.DB.Append(context.WithoutCancel(ctx), l.workspaceID, "network.capture_ingress", flow.FlowID, map[string]any{"flowId": flow.FlowID, "bindingId": flow.BindingID, "captureSourceId": source.Owner.CaptureID, "owner": source.Owner, "planHash": source.PlanHash, "carrierId": source.CarrierID, "sourceStrength": "connection"}); err != nil {
-			failAdmission(err)
 			binding.stop()
 			http.Error(w, "capture provenance unavailable", http.StatusServiceUnavailable)
 			return
@@ -630,11 +560,7 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 		flow.AppIdentity = "unverified_token"
 	}
 	source := c.requestSource(binding.Info, flow.FlowID)
-	if admission != nil {
-		facts := admission.facts()
-		source.Admission = &facts
-	}
-	capture := &flowCapture{n: n, l: l, binding: binding, source: source, ctx: ctx, cancel: cancel, flow: flow, admission: admission, request: r, requestBody: newCapture(r.Body, n.captureMemory, l.workspaceID), scope: &rewriteScope{pool: n.captureMemory, workspace: l.workspaceID}}
+	capture := &flowCapture{n: n, l: l, binding: binding, source: source, ctx: ctx, cancel: cancel, flow: flow, request: r, requestBody: newCapture(r.Body, n.captureMemory, l.workspaceID), scope: &rewriteScope{pool: n.captureMemory, workspace: l.workspaceID}}
 	capture.exchange = contracts.NetworkExchange{Version: 1, FlowID: flow.FlowID, Request: requestMetadata(r)}
 	capture.requestBody.expected = r.ContentLength
 	if r.ContentLength != 0 {

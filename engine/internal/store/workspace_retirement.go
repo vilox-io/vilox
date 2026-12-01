@@ -45,7 +45,7 @@ const workspaceRetirementResourcesSQL = `WITH resources(kind,id,workspace,body) 
  UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_input_pending WHERE kind='input' AND json_extract(body,'$.settlement') IN ('running')
  UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_recovery_principal WHERE ` + recoveryPrincipalPredicate + `
  UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_recovery_binding WHERE ` + recoveryBindingPredicate + `
- UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_endpoint_unretired WHERE ` + unretiredEndpoint + `
+ UNION ALL SELECT kind,id,workspace,body FROM docs WHERE ` + openEndpoint + `
  UNION ALL SELECT kind,id,workspace,body FROM docs INDEXED BY docs_recovery_open_flow WHERE ` + recoveryOpenFlowPredicate + `
 )
 SELECT EXISTS(SELECT 1 FROM resources r WHERE NOT (` + historicalExternalOutcomePredicate + `)

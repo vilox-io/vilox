@@ -66,6 +66,49 @@ func sameWebKitExecutable(a, b os.FileInfo) bool {
 	return a.Mode().IsRegular() && b.Mode().IsRegular() && os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
+func machoPlatform(file *macho.File, kind string) (string, error) {
+	expected := uint32(2)
+	if kind == "simulator" {
+		expected = 7
+	} else if kind != "physical" {
+		return "", errors.New("IOS_TARGET_KIND_REQUIRED")
+	}
+	platformFound := false
+	for _, load := range file.Loads {
+		raw := load.Raw()
+		if len(raw) < 8 {
+			return "", errors.New("IOS_MACHO_LOAD_INVALID")
+		}
+		if file.ByteOrder.Uint32(raw[:4]) == 0x32 {
+			if len(raw) < 24 || platformFound || file.ByteOrder.Uint32(raw[8:12]) != expected {
+				return "", errors.New("IOS_ARTIFACT_PLATFORM_MISMATCH")
+			}
+			platformFound = true
+		}
+	}
+	if !platformFound {
+		return "", errors.New("IOS_MACHO_PLATFORM_REQUIRED")
+	}
+	return machoArchitecture(file)
+}
+
+func machoArchitecture(file *macho.File) (string, error) {
+	switch file.Cpu {
+	case macho.CpuArm64:
+		if file.SubCpu&0x00ffffff == 2 {
+			return "arm64e", nil
+		}
+		if file.SubCpu&0x00ffffff <= 1 {
+			return "arm64", nil
+		}
+		return "", errors.New("IOS_MACHO_ABI_UNSUPPORTED")
+	case macho.CpuAmd64:
+		return "x86_64", nil
+	default:
+		return "", errors.New("IOS_MACHO_ABI_UNSUPPORTED")
+	}
+}
+
 func validateSimulatorWebKitExecutable(reader io.ReaderAt, size int64, architectures []string) error {
 	invalid := errors.New("IOS_SIMULATOR_MACHO_INVALID")
 	if err := boundedSimulatorMachO(reader, size); err != nil {

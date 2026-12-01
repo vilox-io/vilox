@@ -5,6 +5,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"errors"
+	"fmt"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -188,13 +189,30 @@ func (p *Provider) physicalRunnerProcess(ctx context.Context, r contracts.Prepar
 	}
 	return inventory, main, nil
 }
-func (p *Provider) requirePhysicalRunnerAbsent(ctx context.Context, r contracts.PreparationRecord) error {
+
+// A Runner process left installed and running by a previous Engine process is
+// replaced, not refused.
+func (p *Provider) stopPhysicalRunner(ctx context.Context, r contracts.PreparationRecord) error {
 	_, process, err := p.physicalRunnerProcess(ctx, r)
 	if err != nil {
 		return err
 	}
-	if process != nil {
-		return &providers.PrepareError{Code: "IOS_PHYSICAL_RUNNER_ALREADY_PRESENT", BeforeEffect: true}
+	if process == nil {
+		return nil
+	}
+	udid, simulator, err := iosTarget(r.BaseDevice)
+	if err != nil || simulator || r.BaseDevice.DebugTarget != udid {
+		return errors.New("IOS_PHYSICAL_RUNNER_TARGET_REQUIRED")
+	}
+	if err := p.terminatePhysicalProcess(ctx, udid, process.PID, providers.Run); err != nil {
+		return fmt.Errorf("IOS_PHYSICAL_RUNNER_STOP_FAILED: %w", err)
+	}
+	_, again, err := p.physicalRunnerProcess(ctx, r)
+	if err != nil {
+		return err
+	}
+	if again != nil {
+		return errors.New("IOS_PHYSICAL_RUNNER_STOP_FAILED: runner still present")
 	}
 	return nil
 }

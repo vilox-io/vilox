@@ -188,7 +188,7 @@ func (a *Authority) SDKCall(ctx context.Context, workspace, hold, attempt, id, a
 		} else if !errors.Is(e, store.ErrNotFound) {
 			return e
 		}
-		if h.State != "active" || !sameSDKHold(h, expectedHold) || device.HoldID != hold || device.Epoch != h.Epoch || device.Fenced || device.ActiveInputID != "" || !sameControlConnection(preview, device) {
+		if h.State != "active" || !sameSDKHold(h, expectedHold) || device.HoldID != hold || device.ActiveInputID != "" || !sameControlConnection(preview, device) {
 			return &Error{Code: "INPUT_FENCED", InputID: id, Settlement: "not_sent", NotAdmitted: true}
 		}
 		if e = RequireControl(device); e != nil {
@@ -288,7 +288,7 @@ func (a *Authority) settleSDK(workspace string, holder contracts.Hold, expected 
 	if err != nil {
 		return uncertain()
 	}
-	if !sameControlConnection(expected, current) || current.HoldID != holder.HoldID || current.Epoch != input.Epoch || !sameSDKHold(hold, holder) || current.ActiveInputID != input.InputID {
+	if !sameControlConnection(expected, current) || current.HoldID != holder.HoldID || !sameSDKHold(hold, holder) || current.ActiveInputID != input.InputID {
 		return uncertain()
 	}
 	docs := []store.Doc{}
@@ -324,7 +324,7 @@ func (a *Authority) settleSDK(workspace string, holder contracts.Hold, expected 
 }
 
 func sameSDKHold(a, b contracts.Hold) bool {
-	return a.HoldID == b.HoldID && a.OwnerID == b.OwnerID && a.PrincipalID == b.PrincipalID && a.OwnerKind == b.OwnerKind && a.Epoch == b.Epoch && a.DeviceID == b.DeviceID && a.WorkspaceID == b.WorkspaceID
+	return a.HoldID == b.HoldID && a.OwnerID == b.OwnerID && a.PrincipalID == b.PrincipalID && a.OwnerKind == b.OwnerKind && a.DeviceID == b.DeviceID && a.WorkspaceID == b.WorkspaceID
 }
 
 // SDKScope proves a current read-only scope. Stream creation must CAS its
@@ -342,7 +342,7 @@ func (a *Authority) SDKScope(ctx context.Context, workspace, hold, attempt, app 
 	if err != nil {
 		return d, h, err
 	}
-	if current.HoldID != d.HoldID || current.Epoch != d.Epoch || current.SessionID != d.SessionID || current.Platform != d.Platform || current.Fenced {
+	if current.HoldID != d.HoldID || current.SessionID != d.SessionID || current.Platform != d.Platform {
 		return d, h, store.ErrConflict
 	}
 	guards := []store.Doc{{Kind: "device", ID: d.DeviceID, Expected: &revision, ReadOnly: true}}
@@ -365,7 +365,7 @@ func (a *Authority) sdkScope(ctx context.Context, workspace, hold, attempt, app 
 	if err != nil {
 		return d, h, inputScope{}, err
 	}
-	if h.State != "active" || d.Fenced || d.HoldID != h.HoldID || d.Epoch != h.Epoch || d.SessionID == "" {
+	if h.State != "active" || d.HoldID != h.HoldID || d.SessionID == "" {
 		return d, h, inputScope{}, &Error{Code: "INPUT_FENCED", NotAdmitted: true}
 	}
 	d, err = a.ConfirmControl(ctx, d)

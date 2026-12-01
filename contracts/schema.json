@@ -253,10 +253,7 @@
           "type": "string",
           "enum": [
             "active",
-            "offline_hold",
-            "needs_attention",
-            "released",
-            "expiring"
+            "released"
           ]
         },
         "renewedAt": {
@@ -663,8 +660,6 @@
           "enum": [
             "pass",
             "fail",
-            "undetermined",
-            "incomplete",
             "flaky",
             "explored"
           ]
@@ -725,7 +720,13 @@
           "type": "string"
         },
         "lifecycle": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "running",
+            "passed",
+            "failed",
+            "cancelled"
+          ]
         },
         "checks": {
           "type": "array",
@@ -864,7 +865,12 @@
         },
         "lifecycle": {
           "type": "string",
-          "description": "Includes waiting_for_devices while applicable never-started cells have no runnable explicit assignment. Waiting is not a sealed result."
+          "enum": [
+            "running",
+            "passed",
+            "failed",
+            "cancelled"
+          ]
         },
         "attemptIds": {
           "type": "array",
@@ -4070,8 +4076,8 @@
         },
         "status": {
           "enum": [
-            "closed",
-            "unresolved"
+            "ok",
+            "failed"
           ]
         }
       },
@@ -15383,12 +15389,6 @@
             "$ref": "#/$defs/GoalView"
           }
         },
-        "deviceRecoveryTargets": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/RunDeviceRecoveryTarget"
-          }
-        },
         "asOf": {
           "type": "string"
         }
@@ -15398,24 +15398,7 @@
         "attempts",
         "matrix",
         "goals",
-        "deviceRecoveryTargets",
         "asOf"
-      ],
-      "additionalProperties": false
-    },
-    "RunDeviceRecoveryTarget": {
-      "type": "object",
-      "properties": {
-        "deviceId": {
-          "type": "string"
-        },
-        "holdId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "deviceId",
-        "holdId"
       ],
       "additionalProperties": false
     },
@@ -27934,40 +27917,9 @@
       "cli": "input get",
       "mcp": "vilox_act",
       "mcpPolicy": "view",
-      "description": "Read the exact saved input in this workspace without dispatching, reconnecting, reconciling or releasing its owner.",
+      "description": "Read the exact saved input in this workspace without dispatching, reconnecting or releasing its owner.",
       "result": {
         "$ref": "#/$defs/NativeInput"
-      }
-    },
-    "input.reconcile": {
-      "scope": "control.manual",
-      "mutates": true,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {
-          "inputId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "waitMs": {
-            "type": "integer",
-            "minimum": 0
-          }
-        },
-        "required": [
-          "inputId"
-        ],
-        "additionalProperties": false
-      },
-      "workspace": "required",
-      "cli": "",
-      "mcp": "vilox_act",
-      "mcpPolicy": "device",
-      "description": "Read and durably reconcile one original device Act without replaying input; only matching definitive evidence can release its unknown fence.",
-      "lifetime": "caller",
-      "result": {
-        "$ref": "#/$defs/InputReconciliation"
       }
     },
     "auth.closeMcp": {

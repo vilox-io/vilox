@@ -8,7 +8,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
@@ -204,11 +203,8 @@ func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contract
 		}
 		raw, err = os.ReadFile(filepath.Join(dir, "terminal.json"))
 		if errors.Is(err, os.ErrNotExist) {
-			// The independent resource proofs above establish retirement after
-			// host loss. They cannot reconstruct the missing exit/drain receipt;
-			// archive the surviving bytes without claiming complete output.
+			// Host loss cannot reconstruct the missing exit/drain receipt.
 			diagnostic["gap"] = "HARMONY_RUNNER_DIAGNOSTIC_TERMINAL_MISSING"
-			diagnostic["outputCompleteness"] = "unknown"
 		} else {
 			if err != nil {
 				return result, err
@@ -243,90 +239,6 @@ func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contract
 			}
 		}
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return result, err
-	}
-	for _, entry := range entries {
-		if !strings.HasPrefix(entry.Name(), "os_preflight_") || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		body, readErr := os.ReadFile(filepath.Join(dir, entry.Name()))
-		if readErr != nil {
-			return result, readErr
-		}
-		var preflight preparationOSClosePreflight
-		if err = contracts.DecodeJSON(body, &preflight); err != nil {
-			return result, err
-		}
-		if preflight.Owner != owner || entry.Name() != preflight.DiagnosticID+".json" {
-			return result, errors.New("HARMONY_OS_CLOSE_OWNER_CHANGED")
-		}
-		result.Items = append(result.Items, providers.PreparationDiagnostic{Kind: "harmony-os-close-preflight", Bytes: body, Metadata: metadata})
-	}
-	// Archive the actual OS retirement records through the existing evidence
-	// checkpoint before private_material removes their original directory.
-	osIntent, intentErr := os.ReadFile(filepath.Join(dir, "os-close-intent.json"))
-	if intentErr == nil {
-		var intent preparationOSCloseIntent
-		if err = contracts.DecodeJSON(osIntent, &intent); err != nil {
-			return result, err
-		}
-		if intent.Owner != owner {
-			return result, errors.New("HARMONY_OS_CLOSE_OWNER_CHANGED")
-		}
-		files, missing := []string{}, []string{}
-		for _, name := range []string{"intent", "dispatch", "stop", "observation"} {
-			filename := "os-close-" + name + ".json"
-			body, readErr := os.ReadFile(filepath.Join(dir, filename))
-			if errors.Is(readErr, os.ErrNotExist) && name != "intent" && name != "observation" {
-				// No ack is an evidence gap, not a fabricated successful command.
-				missing = append(missing, filename)
-				continue
-			}
-			if readErr != nil {
-				return result, readErr
-			}
-			result.Items = append(result.Items, providers.PreparationDiagnostic{Kind: "harmony-os-close-" + name, Bytes: body, Metadata: metadata})
-			files = append(files, filename)
-		}
-		diagnostic["osCloseOperationId"] = intent.OperationID
-		diagnostic["osCloseFiles"], diagnostic["osCloseMissingFiles"] = files, missing
-		if intent.ScopeBasis == osCloseExtensionRestart {
-			bridgeIntent, readErr := os.ReadFile(filepath.Join(dir, "os-close-bridge-intent.json"))
-			if readErr == nil {
-				var bridge extensionBridgeCloseIntent
-				if err := contracts.DecodeJSON(bridgeIntent, &bridge); err != nil || intent.Extension == nil ||
-					bridge.Owner != owner || bridge.OperationID != intent.OperationID || bridge.Bridge != intent.Extension.Bridge {
-					return result, errors.New("HARMONY_OS_CLOSE_OWNER_CHANGED")
-				}
-				result.Items = append(result.Items, providers.PreparationDiagnostic{Kind: "harmony-os-close-bridge-intent", Bytes: bridgeIntent, Metadata: metadata})
-			} else if !errors.Is(readErr, os.ErrNotExist) {
-				return result, readErr
-			}
-		}
-	} else if !errors.Is(intentErr, os.ErrNotExist) {
-		return result, intentErr
-	}
-	if providers.BindingString(r, "harmonyUiTestBackend") == "extension" {
-		// Keep the original graceful attempt's facts even when the OS chain
-		// independently closes. A missing receipt is never reconstructed.
-		for _, name := range []string{"dispose-intent", "dispose-response"} {
-			body, readErr := os.ReadFile(filepath.Join(dir, name+".json"))
-			if errors.Is(readErr, os.ErrNotExist) {
-				continue
-			}
-			if readErr != nil {
-				return result, readErr
-			}
-			result.Items = append(result.Items, providers.PreparationDiagnostic{Kind: "harmony-" + name, Bytes: body, Metadata: metadata})
-		}
-	}
-	editorItems, err := p.editorRetirementDiagnostics(r, metadata)
-	if err != nil {
-		return result, err
-	}
-	result.Items = append(result.Items, editorItems...)
 	raw, err = json.Marshal(diagnostic)
 	if err != nil {
 		return result, err

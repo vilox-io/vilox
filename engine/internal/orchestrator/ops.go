@@ -128,7 +128,7 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 		return o.networkFacts(ctx, workspace, a, operation, params)
 	case "net.proxy":
 		// This route-only endpoint names the frozen App as a managed run client.
-		// Run cleanup retires that App process once; it never clears App data.
+		// Run finalization closes this capture endpoint; it never clears App data.
 		if r.CancelRequested || contains(r.CancelledDeviceIDs, a.DeviceID) {
 			return nil, errors.New("ATTEMPT_CANCELLED")
 		}
@@ -396,21 +396,17 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 		if name == "" {
 			return nil, errors.New("FIXTURE_NAME_REQUIRED")
 		}
-		c := contracts.ResourceClosure{ResourceID: attemptID + ":fixture:" + name, Kind: "fixture", OwnerScope: "attempt", OwnerID: attemptID, DeviceID: a.DeviceID, Critical: false, RequiredForVerdict: true, Status: "pending"}
-		return c, o.Store.Put(ctx, "closure", c.ResourceID, workspace, c)
+		return map[string]any{"name": name, "status": "ok"}, nil
 	case "fixture.close":
-		id := attemptID + ":fixture:" + getString(params, "name")
-		var c contracts.ResourceClosure
-		if _, e := o.Store.Get(ctx, "closure", id, &c); e != nil {
-			return nil, e
+		name := getString(params, "name")
+		if name == "" {
+			return nil, errors.New("FIXTURE_NAME_REQUIRED")
 		}
 		status := getString(params, "status")
-		if status != "closed" && status != "unresolved" {
-			return nil, errors.New("INVALID_CLOSURE_STATUS")
+		if status != "ok" && status != "failed" {
+			return nil, errors.New("INVALID_FIXTURE_STATUS")
 		}
-		c.Status = status
-		c.ProofRef = "worker_teardown:" + attemptID
-		return c, o.Store.Put(ctx, "closure", id, workspace, c)
+		return map[string]any{"name": name, "status": status}, nil
 	default:
 		return nil, errors.New("UNKNOWN_OPERATION")
 	}
@@ -1133,7 +1129,7 @@ func selectBackendOrigin(origins []string, params map[string]any) (string, *url.
 	return selected, base, nil
 }
 
-func (o *Orchestrator) exchangeBackend(ctx context.Context, w contracts.Workspace, a contracts.Attempt, p map[string]any, captureRaw bool) (exchange *backendExchange, resultErr error) {
+func (o *Orchestrator) exchangeBackend(ctx context.Context, w contracts.Workspace, a contracts.Attempt, p map[string]any, captureRaw bool) (*backendExchange, error) {
 	method := getString(p, "method")
 	if method != "GET" && method != "POST" && method != "DELETE" && method != "PUT" {
 		return nil, errors.New("BACKEND_METHOD_NOT_ALLOWED")
@@ -1165,72 +1161,28 @@ func (o *Orchestrator) exchangeBackend(ctx context.Context, w contracts.Workspac
 	}
 	req.GetBody = nil
 	req.Header.Set("Content-Type", "application/json")
-	// Remote effect certainty and a local request producer are distinct facts.
-	// A lost mutation response keeps the fixture/attempt unresolved after the
-	// original local request scope has closed; it cannot be retried blindly.
-	resource := contracts.ResourceClosure{ResourceID: store.ID("backend"), Kind: "backend_effect", OwnerScope: "attempt", OwnerID: a.AttemptID, DeviceID: a.DeviceID, RequiredForVerdict: true, Status: "pending"}
-	producer := resource
-	producer.ResourceID += ":transport"
-	producer.Kind = "backend_transport"
-	producer.Critical = true
-	result := resource
-	result.ResourceID += ":result"
-	result.Kind = "backend_result"
-	if e = o.Store.Batch(ctx, []store.Doc{guard, {Kind: "closure", ID: resource.ResourceID, Workspace: w.WorkspaceID, Value: resource}, {Kind: "closure", ID: producer.ResourceID, Workspace: w.WorkspaceID, Value: producer}, {Kind: "closure", ID: result.ResourceID, Workspace: w.WorkspaceID, Value: result}}, "backend.planned", resource.ResourceID, nil); e != nil {
+	if e = o.Store.Batch(ctx, []store.Doc{guard}, "backend.planned", a.AttemptID, nil); e != nil {
 		return nil, e
 	}
-	withhold := func(cause error) (*backendExchange, error) {
-		// This records local disclosure failure, not a new assertion about the
-		// already-dispatched business effect. Neither fact authorizes a replay.
-		result.Status = "unresolved"
-		result.Reason = "author response was not completed to the author"
-		persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if err := o.Store.Put(persist, "closure", result.ResourceID, w.WorkspaceID, result); err != nil {
-			return nil, err
-		}
-		return nil, cause
-	}
 	transport := &http.Transport{Proxy: nil, DisableKeepAlives: true}
-	defer func() {
-		transport.CloseIdleConnections()
-		if closeErr := o.retireExecutionResource(context.Background(), w.WorkspaceID, producer, nil); closeErr != nil {
-			exchange = nil
-			resultErr = closeErr
-		}
-	}()
+	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, e := client.Do(req)
 	if e != nil {
-		resource.Status = "unresolved"
-		resource.Reason = "unknown_effect"
-		if writeErr := o.Store.Put(context.Background(), "closure", resource.ResourceID, w.WorkspaceID, resource); writeErr != nil {
-			return nil, writeErr
-		}
-		return withhold(errors.New("BACKEND_UNKNOWN_EFFECT"))
+		return nil, fmt.Errorf("BACKEND_REQUEST_FAILED: %w", e)
 	}
 	defer resp.Body.Close()
 	b, e := io.ReadAll(io.LimitReader(resp.Body, 2<<20+1))
 	if e != nil || len(b) > 2<<20 {
-		resource.Status = "unresolved"
-		resource.Reason = "response_incomplete"
-		if writeErr := o.Store.Put(context.Background(), "closure", resource.ResourceID, w.WorkspaceID, resource); writeErr != nil {
-			return nil, writeErr
-		}
-		return withhold(errors.New("BACKEND_RESPONSE_INCOMPLETE"))
-	}
-	resource.Status = "closed"
-	resource.ProofRef = "http-response:" + workersup.Hash(b)
-	if e = o.Store.Put(ctx, "closure", resource.ResourceID, w.WorkspaceID, resource); e != nil {
-		return nil, e
+		return nil, errors.New("BACKEND_RESPONSE_INCOMPLETE")
 	}
 	_, guard, e = o.workspaceBoundary(ctx, w.WorkspaceID)
 	if e != nil {
-		return withhold(e)
+		return nil, e
 	}
 	receipt := map[string]any{"method": method, "origin": origin, "path": rel.String(), "requestHash": workersup.Hash(bytesBody), "responseHash": workersup.Hash(b), "status": resp.StatusCode}
 	if e = o.Store.Batch(ctx, []store.Doc{guard}, "backend.receipt", a.AttemptID, receipt); e != nil {
-		return withhold(e)
+		return nil, e
 	}
 	var responseErr error
 	var rawValue any
@@ -1245,26 +1197,21 @@ func (o *Orchestrator) exchangeBackend(ctx context.Context, w contracts.Workspac
 	if captureRaw && responseErr == nil {
 		item, releaseEvidence, err := o.Evidence.PutPinned(ctx, w.WorkspaceID, "response_body", b)
 		if err != nil {
-			return withhold(err)
+			return nil, err
 		}
 		defer releaseEvidence()
 		rawRef = item.EvidenceID
 		if err := o.addAttemptEvidence(ctx, w.WorkspaceID, a.AttemptID, []string{rawRef}); err != nil {
-			return withhold(err)
+			return nil, err
 		}
 	}
-	// Receipt persistence and returning a result to the author are separate
-	// boundaries; the result receipt records whether delivery completed.
 	_, guard, e = o.workspaceBoundary(ctx, w.WorkspaceID)
 	if e != nil {
-		return withhold(e)
+		return nil, e
 	}
 	public := rawValue
-	result.Status = "closed"
-	result.ProofRef = "response-ready:" + workersup.Hash(evidenceJSON(public))
-	if e = o.Store.Batch(ctx, []store.Doc{guard, {Kind: "closure", ID: result.ResourceID, Workspace: w.WorkspaceID, Value: result}}, "backend.response_ready", a.AttemptID, map[string]any{"responseError": responseErr != nil}); e != nil {
-		result.ProofRef = ""
-		return withhold(e)
+	if e = o.Store.Batch(ctx, []store.Doc{guard}, "backend.response_ready", a.AttemptID, map[string]any{"responseError": responseErr != nil}); e != nil {
+		return nil, e
 	}
 	if responseErr != nil {
 		return nil, responseErr

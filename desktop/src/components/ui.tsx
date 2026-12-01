@@ -4,8 +4,6 @@ import { deviceState, deviceLabel } from "../device-state";
 const icons: Record<string, string> = {
   pass: "✓",
   fail: "✕",
-  undetermined: "◐",
-  incomplete: "○",
   flaky: "◐",
   explored: "◇",
   running: "▶",
@@ -16,18 +14,16 @@ const icons: Record<string, string> = {
   unknown: "○",
   unavailable: "✕",
   needs_setup: "◐",
-  offline: "○",
 };
 export const names: Record<string, string> = {
   completed: "已结束",
   cancelled: "已取消",
   author_error: "脚本异常",
   definition_mismatch: "定义不一致",
-  prepare_failed: "准备失败",
   pass: "通过",
+  passed: "通过",
   fail: "未通过",
-  undetermined: "未决",
-  incomplete: "未完成",
+  failed: "未通过",
   flaky: "通过（不稳定）",
   explored: "探索完成",
   running: "执行中",
@@ -38,7 +34,6 @@ export const names: Record<string, string> = {
   unknown: "未检查",
   unavailable: "不可用",
   needs_setup: "需要设置",
-  offline: "离线",
   active: "活动",
   paused: "暂停",
   ended: "已结束",
@@ -147,7 +142,7 @@ export function DeviceChoices({ devices, selected = [], allowUnready = false }: 
             type="checkbox"
             value={d.deviceId}
             defaultChecked={selected.includes(d.deviceId)}
-            disabled={!allowUnready && (d.fenced || !!d.holdId || !!d.activeInputId || d.control?.status !== "connected" || d.readiness.program?.status !== "ready")}
+            disabled={!allowUnready && (!!d.holdId || !!d.activeInputId || d.control?.status !== "connected" || d.readiness.program?.status !== "ready")}
           />
           {deviceLabel(d)} · {d.platform}
           {" · " + deviceState(d).label}

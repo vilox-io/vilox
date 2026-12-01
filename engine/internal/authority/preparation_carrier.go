@@ -27,12 +27,9 @@ func (a *Authority) resolvePreparationCarrier(ctx context.Context, expected cont
 	if err == nil {
 		revision, err = a.Store.GetInWorkspace(ctx, "preparation", source.PreparationID, source.WorkspaceID, &record)
 	}
-	if err == nil && (!sameReplacementGeneration(expected, current) || current.HoldID != expected.HoldID ||
+	if err == nil && (!sameControlIdentity(expected, current) || current.HoldID != expected.HoldID ||
 		current.PreparationID != source.PreparationID || source.DeviceID != current.DeviceID || source.BaseDevice.PlatformIdentityRef != current.PlatformIdentityRef || !reflect.DeepEqual(record, source)) {
 		err = errors.New("PREPARATION_CARRIER_OWNER_CHANGED")
-	}
-	if err == nil {
-		_, err = a.replacementGuard(ctx, current.DeviceID)
 	}
 	bound := ctx
 	owned := closing
@@ -74,12 +71,8 @@ func (a *Authority) resolvePreparationCarrier(ctx context.Context, expected cont
 	defer lock.Unlock()
 	var latest contracts.Device
 	deviceRevision, err := a.Store.Get(ctx, "device", current.DeviceID, &latest)
-	if err == nil && (!sameReplacementGeneration(current, latest) || current.HoldID != latest.HoldID) {
+	if err == nil && (!sameControlIdentity(current, latest) || current.HoldID != latest.HoldID) {
 		err = errors.New("PREPARATION_CARRIER_OWNER_CHANGED")
-	}
-	var guards []store.Doc
-	if err == nil {
-		guards, err = a.replacementGuard(ctx, current.DeviceID)
 	}
 	a.mu.Lock()
 	reserved := a.preparations[source.PreparationID] == owned
@@ -95,11 +88,10 @@ func (a *Authority) resolvePreparationCarrier(ctx context.Context, expected cont
 			return expected, errors.New("DEVICE_BUSY")
 		}
 		latest.DebugTarget = selected.DebugTarget
-		latest.Control = contracts.DeviceControl{Status: "needs_attention", CheckedAt: store.Now(), Basis: "current debug carrier selected for preparation lifecycle; native connection remains unqualified", SessionID: latest.SessionID}
+		latest.Control = contracts.DeviceControl{Status: "disconnected", CheckedAt: store.Now(), Basis: "current debug carrier selected for preparation lifecycle; native connection remains unqualified", SessionID: latest.SessionID}
 	}
 	// Even an unchanged carrier must not escape an intervening source revision.
 	docs := []store.Doc{{Kind: "preparation", ID: source.PreparationID, Workspace: source.WorkspaceID, Expected: &revision, ReadOnly: true}}
-	docs = append(docs, guards...)
 	if selected.DebugTarget == current.DebugTarget {
 		docs = append(docs, store.Doc{Kind: "device", ID: current.DeviceID, Expected: &deviceRevision, ReadOnly: true})
 		return latest, a.Store.Batch(ctx, docs, "", "", nil)

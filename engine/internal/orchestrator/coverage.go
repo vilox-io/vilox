@@ -20,6 +20,15 @@ import (
 	"dev.vilox/engine/internal/workersup"
 )
 
+func sameReportJSON(a, b any) bool {
+	left, err := json.Marshal(a)
+	if err != nil {
+		return false
+	}
+	right, err := json.Marshal(b)
+	return err == nil && bytes.Equal(left, right)
+}
+
 func coverageKey(workspace, id string) string {
 	raw, _ := json.Marshal([]string{workspace, id})
 	return digest.Hash(raw)

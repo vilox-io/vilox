@@ -1,79 +1,94 @@
 import VpnExtensionAbility from '@ohos.app.ability.VpnExtensionAbility';
 import Want from '@ohos.app.ability.Want';
 import util from '@ohos.util';
-import { BusinessError } from '@ohos.base';
-import { NativeNetworkCaptureOwner } from '../protocol/Generated';
-import { CaptureJournal, captureCode } from './Journal';
 import { CaptureActor } from './CaptureActor';
+import { HarmonyCapturePrepareRequest, captureCode, capturePlanHash } from './CaptureClient';
 
-interface CaptureExtensionOwner { owner: NativeNetworkCaptureOwner; planHash: string; requestId?: string; }
-interface CaptureExtensionWant { captureId: string; generation: string; planHash: string; }
+interface CaptureExtensionStart {
+  plan: HarmonyCapturePrepareRequest;
+  planHash: string;
+  controlToken: string;
+  callbackAddress: string;
+  callbackPort: number;
+  callbackToken: string;
+}
+
 export default class ViloxCaptureAbility extends VpnExtensionAbility {
   private actor?: CaptureActor;
   private closing: boolean = false;
-  private diagnosticOwner?: CaptureExtensionOwner;
-  private diagnosticWant?: CaptureExtensionWant;
-  private diagnostic(phase: string, error?: Object, want?: CaptureExtensionWant): void {
-    const code = typeof error === 'object' && error !== null ? (error as BusinessError).code : undefined;
-    console.info('VILOX_CAPTURE_EXTENSION ' + JSON.stringify({ phase: phase, want: want ?? this.diagnosticWant, source: this.diagnosticOwner,
-      failure: error === undefined ? undefined : captureCode(error, 'HARMONY_CAPTURE_EXTENSION_OPEN_UNCONFIRMED'),
-      sdkCode: typeof code === 'number' && Number.isSafeInteger(code) ? code : undefined }));
-  }
+  private opening: boolean = false;
+  private started: boolean = false;
+
   onCreate(want: Want): void {
-    this.diagnostic('onCreate');
     this.receiveStart(want);
   }
+
   onRequest(want: Want, startId: number): void {
-    this.diagnostic('onRequest');
     this.receiveStart(want);
   }
+
   private receiveStart(want: Want): void {
-    if (this.closing || this.actor || !want.parameters) { this.diagnostic('request_not_admitted'); return; }
-    const captureId = want.parameters['captureId'];
-    const generation = want.parameters['generation'];
-    const planHash = want.parameters['planHash'];
-    if (typeof captureId !== 'string' || !captureId || typeof generation !== 'string' || !generation ||
-        typeof planHash !== 'string' || !planHash) { this.diagnostic('request_not_admitted'); return; }
-    const owner: CaptureExtensionWant = { captureId: captureId, generation: generation, planHash: planHash };
-    // The first start can arrive through onCreate alone. A separate command
-    // may also deliver it; only the journal can claim a dispatched generation.
-    this.open(owner).catch((error: Error) => this.diagnostic('start_unconfirmed', error, owner));
+    if (this.closing || this.opening || this.started || !want.parameters) { return; }
+    let start: CaptureExtensionStart | undefined;
+    try { start = this.parse(want); }
+    catch (error) {
+      console.error('VILOX_CAPTURE_EXTENSION_START_INVALID ' + captureCode(error, 'HARMONY_CAPTURE_EXTENSION_START_INVALID'));
+      return;
+    }
+    this.opening = true;
+    this.open(start).catch((error: Error): void => {
+      const reason = captureCode(error, 'HARMONY_CAPTURE_EXTENSION_OPEN_FAILED');
+      console.error('VILOX_CAPTURE_EXTENSION_OPEN_FAILED ' + reason);
+      if (this.actor) { this.actor.reportOpenFailure(reason).catch((): void => {}); }
+    }).finally((): void => { this.opening = false; });
   }
-  private async open(want: CaptureExtensionWant): Promise<void> {
-    const journal = new CaptureJournal(this.context.getApplicationContext().filesDir);
+
+  private parse(want: Want): CaptureExtensionStart {
+    const planJson = want.parameters!['viloxCapturePlan'];
+    const planHash = want.parameters!['viloxCapturePlanHash'];
+    const controlToken = want.parameters!['viloxCaptureControlToken'];
+    const callbackAddress = want.parameters!['viloxCaptureCallbackAddress'];
+    const callbackPort = want.parameters!['viloxCaptureCallbackPort'];
+    const callbackToken = want.parameters!['viloxCaptureCallbackToken'];
+    if (typeof planJson !== 'string' || planJson.length === 0 || planJson.length > 131072 ||
+        typeof planHash !== 'string' || !/^[0-9a-f]{64}$/.test(planHash) ||
+        typeof controlToken !== 'string' || controlToken.length === 0 ||
+        callbackAddress !== '127.0.0.1' || typeof callbackPort !== 'number' ||
+        !Number.isInteger(callbackPort) || callbackPort <= 0 || callbackPort > 65535 ||
+        typeof callbackToken !== 'string' || callbackToken.length === 0) {
+      throw new Error('HARMONY_CAPTURE_EXTENSION_START_INVALID');
+    }
+    const plan = JSON.parse(planJson) as HarmonyCapturePrepareRequest;
+    const owner = plan.owner;
+    if (plan.platform !== 'harmony' || plan.protocolVersion !== '2.0.0' ||
+        typeof plan.carrierToken !== 'string' || plan.carrierToken.length === 0 ||
+        [owner.deviceId, owner.preparationId, owner.networkSessionId, owner.routeId, owner.captureId, owner.generation]
+          .some((field: string): boolean => typeof field !== 'string' || field.length === 0) ||
+        capturePlanHash(plan) !== planHash) {
+      throw new Error('HARMONY_CAPTURE_EXTENSION_START_INVALID');
+    }
+    return { plan: plan, planHash: planHash, controlToken: controlToken, callbackAddress: '127.0.0.1',
+      callbackPort: callbackPort, callbackToken: callbackToken };
+  }
+
+  private async open(start: CaptureExtensionStart): Promise<void> {
     const bytes = await this.context.resourceManager.getRawFileContent('schema.json');
-    if (this.closing) { throw new Error('HARMONY_CAPTURE_EXTENSION_DESTROYING'); }
+    if (this.closing) { throw new Error('HARMONY_CAPTURE_EXTENSION_DESTROYED'); }
     const schema = util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(bytes);
-    const admitted = await journal.admitWant(want.captureId, want.generation, want.planHash, () => {
-      if (this.closing) { throw new Error('HARMONY_CAPTURE_EXTENSION_DESTROYING'); }
-      this.actor = new CaptureActor(journal, this.context, schema);
-      this.diagnosticWant = want;
-      // This read is still under admitWant's owner/generation lock, after the
-      // actor claimed that source. Never attribute an unadmitted Want to it.
-      const record = journal.read();
-      this.diagnosticOwner = { owner: record.request.owner, planHash: record.planHash,
-        requestId: record.systemConsent?.requestId };
-    });
-    if (!admitted) { this.diagnostic('want_not_admitted', undefined, want); return; }
-    this.diagnostic('actor_admitted');
-    const actor = this.actor!;
-    try {
-      await actor.open();
-      this.diagnostic('opened');
-    } catch (error) {
-      this.diagnostic('open_failed', error as Error);
-      if (!this.closing) { await actor.openFailed(); }
+    const actor = new CaptureActor(this.context, schema, { plan: start.plan, planHash: start.planHash,
+      controlToken: start.controlToken, callbackAddress: start.callbackAddress,
+      callbackPort: start.callbackPort, callbackToken: start.callbackToken });
+    this.actor = actor;
+    await actor.open();
+    if (this.closing) {
+      actor.destroyed();
+      throw new Error('HARMONY_CAPTURE_EXTENSION_DESTROYED');
     }
+    this.started = true;
   }
+
   onDestroy(): void {
-    this.diagnostic('onDestroy');
     this.closing = true;
-    // The system may unload this runtime immediately after this void callback.
-    // Never defer its final receipt behind opening, a file-lock Promise or SDK.
-    if (this.actor) {
-      this.actor.cancelOpening();
-      try { this.actor.destroyed(); }
-      catch (error) { this.diagnostic('destroy_journal_unconfirmed', error as Error); }
-    }
+    if (this.actor) { this.actor.destroyed(); }
   }
 }

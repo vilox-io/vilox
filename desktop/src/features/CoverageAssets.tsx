@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { call, readOriginalRequest, requestReference, requestResultUnconfirmed, StudioError, type StudioRequestReference } from "../bridge";
+import { call, StudioError } from "../bridge";
 import { Modal, json } from "../components/ui";
 import { PathPicker } from "../native-picker";
 import type {
@@ -24,32 +24,17 @@ const example: CoverageManifest = {
       readiness: "pending", reason: "需求原文、预期及测试绑定尚待人工确认。", bindings: [], staticProofs: [] }] }],
 };
 type Reviewed = Pick<CoveragePreview, "coverageId" | "sourcePath" | "sourceHash" | "baseRevision">;
-type Pending = { reference: StudioRequestReference; reviewed: Reviewed; failure?: string };
 type RunHistory = Pick<StudioRunsPage, "revision" | "asOf" | "nextCursor"> & {
   rejected: StudioRejectedDocument[];
   stale: boolean;
 };
-const pendingKey = (workspace: string) => `vilox:coverage-import:${workspace}`;
 function message(error: unknown) { return error instanceof Error ? error.message : "操作失败"; }
-function savedPending(workspace: string): Pending | undefined {
-  const text = localStorage.getItem(pendingKey(workspace));
-  if (!text) return;
-  const value = JSON.parse(text) as Pending;
-  if (value?.reference?.workspaceId !== workspace || value.reference.method !== "coverage.import" ||
-      typeof value.reference.requestId !== "string" || !value.reference.requestId ||
-      typeof value.reviewed?.coverageId !== "string" || typeof value.reviewed.sourcePath !== "string" ||
-      typeof value.reviewed.sourceHash !== "string" || !Number.isSafeInteger(value.reviewed.baseRevision) || value.reviewed.baseRevision < 0 ||
-      value.failure !== undefined && typeof value.failure !== "string")
-    throw new Error("原导入请求定位符无效；请保留此浏览器记录并检查，未再次派发导入。");
-  return value;
-}
-function confirmedRevision(value: unknown, pending: Pending): CoverageRevision {
+function confirmedRevision(value: unknown, reviewed: Reviewed): CoverageRevision {
   const revision = value as CoverageRevision;
-  const { reviewed, reference } = pending;
-  if (!revision || revision.workspaceId !== reference.workspaceId || revision.coverageId !== reviewed.coverageId ||
+  if (!revision || revision.coverageId !== reviewed.coverageId ||
       revision.sourceHash !== reviewed.sourceHash || revision.sourcePath !== reviewed.sourcePath ||
       revision.previousRevision !== reviewed.baseRevision || revision.revision !== reviewed.baseRevision + 1)
-    throw new Error("原导入回执与预览身份不一致；保留原请求定位符。");
+    throw new Error("导入回执与预览身份不一致。");
   return revision;
 }
 function Delta({ delta }: { delta: CoverageDelta }) {
@@ -133,9 +118,7 @@ function CoverageWorkspace({ workspace, workspaceRoot, online, openReport }: {
   const [filter, setFilter] = useState("");
   const [platform, setPlatform] = useState("");
   const [search, setSearch] = useState("");
-  const [pending, setPending] = useState<Pending>();
-  const [pendingError, setPendingError] = useState("");
-  const [receipt, setReceipt] = useState<{ revision: CoverageRevision; reference: StudioRequestReference }>();
+  const [receipt, setReceipt] = useState<CoverageRevision>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const mounted = useRef(true), generation = useRef(0), inFlight = useRef(false);
@@ -143,7 +126,6 @@ function CoverageWorkspace({ workspace, workspaceRoot, online, openReport }: {
   const current = (visit: number) => mounted.current && generation.current === visit && onlineRef.current;
   useEffect(() => {
     mounted.current = true;
-    try { setPending(savedPending(workspace)); } catch (error) { setPendingError(message(error)); }
     return () => { mounted.current = false; generation.current++; };
   }, [workspace]);
   useEffect(() => { generation.current++; setPreview(undefined); setReviewed(false); setMatrix(undefined); }, [online]);
@@ -206,50 +188,23 @@ function CoverageWorkspace({ workspace, workspaceRoot, online, openReport }: {
     } catch (error) { if (current(visit)) setError(message(error)); }
     finally { inFlight.current = false; if (mounted.current) setBusy(""); }
   }
-  function savePending(value: Pending) {
-    localStorage.setItem(pendingKey(workspace), JSON.stringify(value));
-    if (mounted.current) setPending(value);
-  }
-  function acceptReceipt(value: unknown, original: Pending, visit: number) {
-    const result = confirmedRevision(value, original);
-    localStorage.removeItem(pendingKey(workspace));
+  function acceptReceipt(result: CoverageRevision, visit: number) {
     if (mounted.current) {
-      setPending(undefined);
-      if (current(visit)) setReceipt({ revision: result, reference: original.reference });
+      if (current(visit)) setReceipt(result);
       setPreview(undefined); setReviewed(false); setMatrix(undefined); setListed(false);
     }
   }
   async function importFile() {
-    if (!online || inFlight.current || pending || pendingError || !preview || !reviewed) return;
-    const original: Pending = { reference: requestReference("coverage.import", workspace), reviewed: {
+    if (!online || inFlight.current || !preview || !reviewed) return;
+    const reviewedValue: Reviewed = {
       coverageId: preview.coverageId, sourcePath: preview.sourcePath, sourceHash: preview.sourceHash, baseRevision: preview.baseRevision,
-    } };
+    };
     changed(); const visit = generation.current;
     inFlight.current = true; setBusy("import"); setReceipt(undefined);
     try {
-      // Persist the original locator before dispatch. An unknown result is never replayed.
-      savePending(original);
-      let result: CoverageRevision;
-      try {
-        result = await call("coverage.import", workspace, { path: original.reviewed.sourcePath,
-          sourceHash: original.reviewed.sourceHash, expectedRevision: original.reviewed.baseRevision }, original.reference.requestId);
-      } catch (error) {
-        if (!requestResultUnconfirmed(error)) savePending({ ...original, failure: message(error) });
-        throw error;
-      }
-      acceptReceipt(result, original, visit);
-    } catch (error) { if (current(visit)) setError(message(error)); }
-    finally { inFlight.current = false; if (mounted.current) setBusy(""); }
-  }
-  async function readback() {
-    if (!online || !pending || inFlight.current) return;
-    const original = pending;
-    changed(); const visit = generation.current;
-    inFlight.current = true; setBusy("readback");
-    try {
-      const response = await readOriginalRequest(original.reference);
-      if (response.error) { savePending({ ...original, failure: response.error.message }); throw new Error(response.error.message); }
-      acceptReceipt(response.result, original, visit);
+      const result = await call("coverage.import", workspace, { path: reviewedValue.sourcePath,
+        sourceHash: reviewedValue.sourceHash, expectedRevision: reviewedValue.baseRevision });
+      acceptReceipt(confirmedRevision(result, reviewedValue), visit);
     } catch (error) { if (current(visit)) setError(message(error)); }
     finally { inFlight.current = false; if (mounted.current) setBusy(""); }
   }
@@ -279,21 +234,10 @@ function CoverageWorkspace({ workspace, workspaceRoot, online, openReport }: {
   return <div className="baseline-assets">
     <p>工作区 <code>{workspace}</code>。此面板索引明确选择的项目 JSON 文件并读取已有运行结果。源文件在项目中编辑；索引快照只读。导入不生成用例、不调用模型或设备，也不证明业务覆盖通过。</p>
     {error && <p role="alert" className="warning-text">{error}</p>}
-    {pendingError && <p role="alert">{pendingError}</p>}
-    {pending && <div className="notice notice-block" role="status">
-      <p>{pending.failure ? "原导入已有失败回执；保留原定位符，重新预览后才能发起新的导入。" : "原导入结果尚未确认；只读回此请求，不重放导入。"}</p>
-      <p><code>{pending.reference.workspaceId} · {pending.reference.method} · {pending.reference.requestId}</code></p>
-      <p><code>{pending.reviewed.sourcePath}</code> · SHA-256 <code>{pending.reviewed.sourceHash}</code> · 基于 r{pending.reviewed.baseRevision}</p>
-      {pending.failure && <p>{pending.failure}</p>}
-      <button disabled={blocked} onClick={() => void readback()}>读回原导入请求</button>
-      {pending.failure && <button disabled={blocked} onClick={() => {
-        localStorage.removeItem(pendingKey(workspace)); setPending(undefined); setPreview(undefined); setReviewed(false); setError("");
-      }}>已确认失败，关闭此原请求</button>}
-    </div>}
-    {receipt && <section aria-label="索引导入回执"><h3>已创建不可变索引 r{receipt.revision.revision}</h3>
-      <p>资产 <code>{receipt.revision.coverageId}</code> · SHA-256 <code>{receipt.revision.sourceHash}</code> · {receipt.revision.createdAt}</p>
-      <p>原请求 <code>{receipt.reference.requestId}</code>。导入仅记录需求及映射，尚未产生运行检查通过证明。</p>
-      <button disabled={blocked} onClick={() => { setAssetId(receipt.revision.coverageId); setRevision(String(receipt.revision.revision)); void refresh(); }}>刷新资产列表并选择此版本</button>
+    {receipt && <section aria-label="索引导入回执"><h3>已创建不可变索引 r{receipt.revision}</h3>
+      <p>资产 <code>{receipt.coverageId}</code> · SHA-256 <code>{receipt.sourceHash}</code> · {receipt.createdAt}</p>
+      <p>导入仅记录需求及映射，尚未产生运行检查通过证明。</p>
+      <button disabled={blocked} onClick={() => { setAssetId(receipt.coverageId); setRevision(String(receipt.revision)); void refresh(); }}>刷新资产列表并选择此版本</button>
     </section>}
     <section><h3>1 · 在项目中编写来源 JSON</h3>
       <p>将来源文档和 coverage JSON 放入当前项目。sources 声明每份文档的相对路径与实际 UTF-8 文件 SHA-256；requirements 指向 sourceId 和原文 locator，逐条填写经确认的 expected、平台、变体参数和 readiness。未确认预期应保持 pending；冲突与不适用分别说明原因。</p>
@@ -308,8 +252,8 @@ function CoverageWorkspace({ workspace, workspaceRoot, online, openReport }: {
       }}>选择项目 JSON</PathPicker>
       <button disabled={blocked || !path.trim()} onClick={() => void previewFile()}>{busy === "preview" ? "正在预览…" : "预览文件与版本差异"}</button>
       {preview && <><Preview value={preview} />
-        <label className="check-label"><input type="checkbox" checked={reviewed} disabled={blocked || !!pending || !!pendingError} onChange={event => setReviewed(event.target.checked)} />我已核对以上来源、原文、预期、绑定、问题与差异，仅导入此 SHA 和基准版本的索引。</label>
-        <button disabled={blocked || !reviewed || !!pending || !!pendingError} onClick={() => void importFile()}>{busy === "import" ? "正在导入索引…" : `导入已审阅索引（基于 r${preview.baseRevision}）`}</button>
+        <label className="check-label"><input type="checkbox" checked={reviewed} disabled={blocked} onChange={event => setReviewed(event.target.checked)} />我已核对以上来源、原文、预期、绑定、问题与差异，仅导入此 SHA 和基准版本的索引。</label>
+        <button disabled={blocked || !reviewed} onClick={() => void importFile()}>{busy === "import" ? "正在导入索引…" : `导入已审阅索引（基于 r${preview.baseRevision}）`}</button>
       </>}
     </section>
     <section><h3>2 · 查看索引矩阵与明确选中的运行</h3>

@@ -150,7 +150,7 @@ func (a *Authority) reattach(ctx context.Context, workspace string, expected con
 	current.Readiness["boot"] = attached.Readiness["boot"]
 	current.BootIdentity, current.ConnectionGeneration = attached.BootIdentity, attached.ConnectionGeneration
 	current.Control = readyControl(current, "same executor reattached through its pinned native connection")
-	if attached.Control.Status == "needs_attention" {
+	if attached.Control.Status == "disconnected" {
 		current.Control = attached.Control
 	}
 	source.CandidateDevice = current
@@ -185,7 +185,7 @@ func (a *Authority) connectionFailed(ctx context.Context, expected contracts.Dev
 	current.Control.CheckedAt = store.Now()
 	current.Control.Basis = "the current carrier could not reach the original executor; inputs were not replayed"
 	if _, err := a.completedPreparationBinding(ctx, current); err != nil {
-		current.Control.Status = "needs_attention"
+		current.Control.Status = "disconnected"
 		current.Control.Basis = "the executor preparation is no longer complete"
 	}
 	_ = a.saveDeviceFacts(ctx, current, &revision, "device.connection_changed")

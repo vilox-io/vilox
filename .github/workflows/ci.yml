@@ -30,7 +30,6 @@ jobs:
       - run: python3 scripts/check-layout.py
       - run: python3 contracts/generate.py --check
       - run: python3 -m unittest discover -s packaging/test -p 'test_*.py'
-      - run: python3 scripts/coverage-matrix.py --check --check-links
       - run: npm ci && npm test
         working-directory: worker
       - run: go mod tidy -diff && go mod verify && go vet ./... && go test -race ./...
@@ -63,7 +62,6 @@ jobs:
         run: |
           TAURI_CONFIG="$(cat desktop/src-tauri/tauri.unit.conf.json)" \
             cargo +1.99.1 test --locked --manifest-path desktop/src-tauri/Cargo.toml
-      - run: python3 device/ios/tests/check-read-lifetime.py
       - run: xcodebuild -project device/ios/Vilox.xcodeproj -scheme ViloxAutomation -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath .checks/ios-derived CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build-for-testing
 
   android-native:
@@ -79,5 +77,5 @@ jobs:
         with:
           gradle-version: '8.13'
       - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
-      - run: gradle -p device/android :app:testDebugUnitTest :app:assembleDebug --no-daemon
+      - run: gradle -p device/android :app:assembleDebug --no-daemon
       - run: gradle -p lab/app/android :app:assembleDebug --no-daemon

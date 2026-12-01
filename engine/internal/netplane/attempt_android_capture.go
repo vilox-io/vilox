@@ -135,8 +135,11 @@ func (s *AndroidCaptureService) startPreparedAttempt(ctx context.Context, worksp
 	if err != nil {
 		return r.Capture, err
 	}
-	if r.Pending || r.Capture.ErrorCode != "" || r.Capture.NativeResult.Error != "" {
-		return r.Capture, errors.New("ANDROID_CAPTURE_RECONCILIATION_REQUIRED")
+	if r.Capture.ErrorCode != "" {
+		return r.Capture, errors.New(r.Capture.ErrorCode)
+	}
+	if r.Capture.NativeResult.Error != "" {
+		return r.Capture, errors.New("ANDROID_CAPTURE_NATIVE_FAILED")
 	}
 	if r.Capture.State == "running" {
 		return r.Capture, attemptRunning(r.Capture)
@@ -156,15 +159,7 @@ func (s *AndroidCaptureService) startPreparedAttempt(ctx context.Context, worksp
 
 func attemptRunning(c contracts.AndroidNetworkCapture) error {
 	native := c.NativeResult
-	if c.State != "running" || c.ErrorCode != "" || native.State != "active" || !native.AppScopeApplied || native.Error != "" || native.Operation.Kind != "start" || native.Operation.State != "completed" {
-		return errors.New("ANDROID_CAPTURE_NOT_RUNNING")
-	}
-	// A page can observe new traffic while draining the active receipt. The
-	// receipt owns a finite prefix; the live journal need not become idle.
-	activeThrough, activeErr := captureSequence(native.EventHighWatermark)
-	after, afterErr := captureSequence(c.EventAfter)
-	high, highErr := captureSequence(c.EventHigh)
-	if activeErr != nil || afterErr != nil || highErr != nil || activeThrough == 0 || after < activeThrough || after > high {
+	if c.State != "running" || c.ErrorCode != "" || native.State != "active" || !native.AppScopeApplied || native.Error != "" {
 		return errors.New("ANDROID_CAPTURE_NOT_RUNNING")
 	}
 	return nil
@@ -252,7 +247,6 @@ func (s *AndroidCaptureService) prepareAttemptLocked(ctx context.Context, worksp
 		store.Doc{Kind: "android_capture", ID: id, Workspace: workspace, Value: r, CreateOnly: true},
 		store.Doc{Kind: "closure", ID: r.Capture.ResourceID, Workspace: workspace, Value: captureResource(r), CreateOnly: true},
 		captureRequestDoc(r, requestID, "prepare", captureHash([]any{r.Ownership, routing, captureHosts})))
-	docs = append(docs, captureRootSourceDoc(session, binding, id, owner.Generation, store.NetworkSourceAndroidNative))
 	return r, s.n.DB.Batch(ctx, docs, "network.android_capture_prepare_intent", bindingID, captureEvent(r))
 }
 

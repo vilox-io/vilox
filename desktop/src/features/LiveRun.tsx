@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { call, readOriginalRequest, requestReference, requestResultUnconfirmed, StudioError, type StudioRequestReference } from "../bridge";
+import { call, StudioError } from "../bridge";
 import type { Attempt, Device, MethodParams, Run, RunDetails, RunAssignmentChange, RunCoverageTarget, NetworkSession } from "../generated/protocol";
 import type { Perform } from "../types";
 import { Badge, names } from "../components/ui";
@@ -14,6 +14,10 @@ export function coverageTargetLabel(target: RunCoverageTarget) {
     (target.runtimeKind === "physical" ? "真机" : "模拟器") + (target.requiredDeviceId ? " · 指定设备 " + target.requiredDeviceId : "");
 }
 
+export function runWaitingForDevices(run: Run) {
+  return !run.sealedAt && run.assignments.some(cell => cell.state === "pending" && !cell.deviceId);
+}
+
 function coverageTargetKey(target: RunCoverageTarget) {
   return JSON.stringify([target.platform, target.runtimeKind, target.requiredDeviceId ?? null]);
 }
@@ -23,29 +27,24 @@ function matchesCoverage(device: Device, target: RunCoverageTarget) {
     (!target.requiredDeviceId || target.requiredDeviceId === device.deviceId);
 }
 
-function waitingForRecovery(cell: Run["assignments"][number]) {
-  return cell.state === "pending" && cell.reason === "device_stopped_for_recovery";
-}
-
 export function RunQueueSummary({ run, devices, compact = false }: { run: Run; devices: Device[]; compact?: boolean }) {
   const counts = {
     waiting: run.assignments.filter(cell => cell.state === "pending" && !cell.deviceId).length,
-    recovering: run.assignments.filter(waitingForRecovery).length,
-    queued: run.assignments.filter(cell => cell.state === "pending" && !!cell.deviceId && !waitingForRecovery(cell)).length,
+    queued: run.assignments.filter(cell => cell.state === "pending" && !!cell.deviceId).length,
     started: run.assignments.filter(cell => cell.state === "started").length,
     finished: run.assignments.filter(cell => cell.state === "finished").length,
     notRun: run.assignments.filter(cell => cell.state === "not_run").length,
   };
   if (compact) return <div className="run-queue">
     <span>{run.assignments.length} 个覆盖单元</span>
-    <small>待分配 {counts.waiting} · 排队 {counts.queued}{counts.recovering > 0 && ` · 待原机继续 ${counts.recovering}`} · 执行中 {counts.started} · 已结束 {counts.finished} · 未运行 {counts.notRun}</small>
+    <small>待分配 {counts.waiting} · 排队 {counts.queued} · 执行中 {counts.started} · 已结束 {counts.finished} · 未运行 {counts.notRun}</small>
   </div>;
   return <section className="run-queue" aria-label="运行队列与设备分片">
     <h3>队列与设备分片</h3>
     <p>{run.coverageTargets.map(coverageTargetLabel).join(" / ")}</p>
-    {run.lifecycle === "waiting_for_devices" && <p role="status"><Badge state="waiting_device">等待继续</Badge> 已结束的用例已保留。接回原设备后可以继续剩余用例。</p>}
+    {runWaitingForDevices(run) && <p role="status"><Badge state="waiting_device">等待设备</Badge> 已结束的用例已保留。</p>}
     <dl className="run-queue-stats">
-      {[["待分配", counts.waiting], ["已排队", counts.queued], ...(counts.recovering ? [["待原机继续", counts.recovering]] : []), ["执行中", counts.started], ["已结束", counts.finished], ["未运行", counts.notRun]].map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}
+      {[["待分配", counts.waiting], ["已排队", counts.queued], ["执行中", counts.started], ["已结束", counts.finished], ["未运行", counts.notRun]].map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}
     </dl>
     <details>
       <summary>候选池 {run.deviceIds.length} 台 · 查看各设备分片</summary>
@@ -75,17 +74,16 @@ export function RunCoverageMatrix({ run, matrix, attempts, devices, selectAttemp
         <th scope="row">{matrix.find(cell => cell.testId === testId)?.title}</th>
         {run.coverageTargets.map(target => {
           const cell = matrix.find(row => row.testId === testId && row.platform === target.platform && row.runtimeKind === target.runtimeKind && row.requiredDeviceId === target.requiredDeviceId);
-          if (!cell) return <td key={coverageTargetKey(target)}><Badge state="incomplete">单元尚未读取</Badge></td>;
+          if (!cell) return <td key={coverageTargetKey(target)}><Badge state="unverified">单元尚未读取</Badge></td>;
           const assignment = run.assignments.find(row => row.cellId === cell.cellId);
           const cellAttempts = attempts.filter(attempt => attempt.cellId === cell.cellId).sort((a, b) => a.index - b.index);
           const attempt = cellAttempts.at(-1);
           const deviceId = assignment ? assignment.deviceId : cell.deviceId;
           const pending = !run.sealedAt && assignment?.state === "pending";
-          const recovering = !!assignment && waitingForRecovery(assignment);
-          const state = !cell.applicable ? "skip" : pending ? deviceId && !recovering ? "queued" : "waiting_device" :
+          const state = !cell.applicable ? "skip" : pending ? deviceId ? "queued" : "waiting_device" :
             attempt && !attempt.sealedAt ? attempt.lifecycle : assignment?.state === "started" ? "running" : assignment?.state === "not_run" ? "not_run" : cell.verdict.headline;
           return <td key={cell.cellId} data-cell-id={cell.cellId}>
-            <Badge state={state}>{!cell.applicable ? "平台不适用" : state === "waiting_device" ? recovering ? "待原机继续" : "等待分配设备" : undefined}</Badge>
+            <Badge state={state}>{!cell.applicable ? "平台不适用" : state === "waiting_device" ? "等待分配设备" : undefined}</Badge>
             <small>{deviceId ? deviceLabel(devices.find(device => device.deviceId === deviceId), deviceId) : "尚未分配设备"}</small>
             {attempt && selectAttempt && <button type="button" className="subtle" onClick={() => selectAttempt(attempt)}>查看尝试 {attempt.index + 1}</button>}
             <details><summary>单元与尝试</summary><small className="mono">{cell.cellId}</small>
@@ -100,72 +98,13 @@ export function RunCoverageMatrix({ run, matrix, attempts, devices, selectAttemp
   </section>;
 }
 
-interface PendingAssignment {
-  runId: string;
-  definitionHash: string;
-  params: MethodParams<"run.assign">;
-  reference: StudioRequestReference;
-}
-
-const assignmentRequestPrefix = "vilox:run-assignment-request:";
-const assignmentRequestChanged = "vilox:run-assignment-request-changed";
-function readAssignmentRequest(workspace: string, runId: string) {
-  const raw = localStorage.getItem(assignmentRequestPrefix + workspace + ":" + runId);
-  if (!raw) return undefined;
-  const value = JSON.parse(raw) as PendingAssignment;
-  if (!value || value.runId !== runId || !value.reference || value.reference.method !== "run.assign" ||
-      value.reference.workspaceId !== workspace || typeof value.reference.requestId !== "string" || !value.reference.requestId ||
-      typeof value.definitionHash !== "string" || !value.definitionHash || value.params?.runId !== runId || !Array.isArray(value.params.assignments))
-    throw new Error("原分配请求定位符或参数无效，请保留本机记录并核查原请求。");
-  return value;
-}
-
-function useAssignmentSubmission(workspace: string, run: Pick<Run, "runId" | "definitionHash">, perform: Perform, updated: (run: Run) => void, refresh: () => void) {
-  const storageKey = assignmentRequestPrefix + workspace + ":" + run.runId;
-  const [pending, setPending] = useState<PendingAssignment>();
-  const [loaded, setLoaded] = useState(false);
+function useAssignmentSubmission(workspace: string, perform: Perform, updated: (run: Run) => void, refresh: () => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const inFlight = useRef(false), visit = useRef(0);
-  function original() {
-    const value = readAssignmentRequest(workspace, run.runId);
-    if (value && value.definitionHash !== run.definitionHash)
-      throw new Error("原分配请求与当前冻结目标不一致，请保留本机记录并核查原请求。");
-    return value;
-  }
-  useEffect(() => {
-    visit.current++;
-    const read = () => {
-      try { setPending(original()); setLoaded(true); }
-      catch (cause) { setLoaded(false); setError(cause instanceof Error ? cause.message : "原分配请求无法读取。"); }
-    };
-    read();
-    window.addEventListener("storage", read);
-    window.addEventListener(assignmentRequestChanged, read);
-    return () => {
-      visit.current++;
-      window.removeEventListener("storage", read);
-      window.removeEventListener(assignmentRequestChanged, read);
-    };
-  }, [storageKey]);
-  function changed() { window.dispatchEvent(new Event(assignmentRequestChanged)); }
-  function clear(request: PendingAssignment) {
-    if (original()?.reference.requestId === request.reference.requestId) localStorage.removeItem(storageKey);
-    changed();
-  }
-  function confirmed(value: unknown, request: PendingAssignment): Run {
-    const result = value as Run;
-    const expected = request.params;
-    if (!result || result.workspaceId !== workspace || result.runId !== request.runId || result.definitionHash !== request.definitionHash ||
-        result.assignmentRevision !== expected.expectedAssignmentRevision + 1 || !Array.isArray(result.assignments) ||
-        expected.assignments.some(change => !result.assignments.some(cell => cell.cellId === change.cellId &&
-          cell.deviceId === change.deviceId && cell.assignmentRevision === result.assignmentRevision)) ||
-        Object.entries(expected.networkSessions ?? {}).some(([deviceId, sessionId]) => result.networkSessions?.[deviceId] !== sessionId))
-      throw new Error("分配回执与当前运行身份不一致；请读回原请求核查。");
-    return result;
-  }
+  useEffect(() => () => { visit.current++; }, []);
   async function execute(action: () => Promise<Run>, message?: string) {
-    if (!loaded || inFlight.current) return;
+    if (inFlight.current) return;
     const currentVisit = visit.current;
     inFlight.current = true; setBusy(true); setError("");
     try {
@@ -191,86 +130,9 @@ function useAssignmentSubmission(workspace: string, run: Pick<Run, "runId" | "de
     }
   }
   async function submit(params: MethodParams<"run.assign">) {
-    await execute(async () => {
-      const previous = original();
-      if (previous) { setPending(previous); throw new Error("原分配请求仍待确认，请先读回原结果。"); }
-      const request: PendingAssignment = { runId: run.runId, definitionHash: run.definitionHash, params, reference: requestReference("run.assign", workspace) };
-      localStorage.setItem(storageKey, JSON.stringify(request)); changed();
-      let result: Run;
-      try { result = await call("run.assign", workspace, request.params, request.reference.requestId); }
-      catch (cause) { if (!requestResultUnconfirmed(cause)) clear(request); throw cause; }
-      const received = confirmed(result, request);
-      clear(request);
-      return received;
-    }, "分配已保存；执行进度以运行快照为准。");
+    await execute(() => call("run.assign", workspace, params), "分配已保存；执行进度以运行快照为准。");
   }
-  async function readback() {
-    await execute(async () => {
-      const request = original();
-      if (!request) throw new Error("没有待确认的原分配请求。");
-      const response = await readOriginalRequest(request.reference);
-      if (response.error?.code) { clear(request); throw new Error(response.error.message); }
-      const result = confirmed(response.result, request);
-      clear(request);
-      return result;
-    }, "原分配请求回执已核对；当前运行进度仍以实际快照和报告为准。");
-  }
-  return { submit, readback, pending, busy, error, blocked: !loaded || busy || !!pending };
-}
-
-function AssignmentRequestRecovery({ request, workspace, online, perform }: {
-  request: PendingAssignment; workspace: string; online: boolean; perform: Perform;
-}) {
-  const submission = useAssignmentSubmission(workspace, request, perform, () => {}, () => {});
-  return <div className="check-card" data-run-id={request.runId}>
-    <strong>原运行：<code>{request.runId}</code></strong>
-    <p>原分配请求：<code>{request.reference.requestId}</code></p>
-    <p>运行已封存或已结束也不能代替这次分配的原请求回执。</p>
-    <details><summary>查看原分配参数</summary><pre>{JSON.stringify({ definitionHash: request.definitionHash, ...request.params }, null, 2)}</pre></details>
-    {submission.error && <p role="alert">{submission.error}</p>}
-    <button disabled={!online || submission.busy || !submission.pending} onClick={() => void submission.readback()}>读回原分配结果</button>
-  </div>;
-}
-
-// Request recovery belongs to the workspace, including Runs that have sealed
-// or are outside the currently loaded history page.
-export function PendingRunAssignments({ workspace, online, perform }: { workspace: string; online: boolean; perform: Perform }) {
-  const [requests, setRequests] = useState<PendingAssignment[]>([]);
-  const [errors, setErrors] = useState<string[]>([]);
-  useEffect(() => {
-    const prefix = assignmentRequestPrefix + workspace + ":";
-    const read = () => {
-      const found: PendingAssignment[] = [], invalid: string[] = [];
-      try {
-        for (let index = 0; index < localStorage.length; index++) {
-          const key = localStorage.key(index);
-          if (!key?.startsWith(prefix)) continue;
-          const runId = key.slice(prefix.length);
-          try {
-            const request = readAssignmentRequest(workspace, runId);
-            if (request) found.push(request);
-          } catch (cause) { invalid.push(runId + "：" + (cause instanceof Error ? cause.message : "原分配请求无法读取。")); }
-        }
-      } catch (cause) { invalid.push(cause instanceof Error ? cause.message : "原分配请求无法读取。"); }
-      setRequests(found); setErrors(invalid);
-    };
-    read();
-    window.addEventListener("storage", read);
-    window.addEventListener(assignmentRequestChanged, read);
-    return () => {
-      window.removeEventListener("storage", read);
-      window.removeEventListener(assignmentRequestChanged, read);
-    };
-  }, [workspace]);
-  if (!requests.length && !errors.length) return null;
-  return <section className="run-assignments" aria-label="未确认分配请求恢复">
-    <h2>待核对的设备分配</h2>
-    <p>以下原分配请求尚未核对完整回执。读回只查询原请求，不会再次提交分配。</p>
-    {!online && <p role="status">连接恢复后可读回原分配结果；本机原参数和请求记录保持保留。</p>}
-    {errors.map((error, index) => <p role="alert" key={index}>{error}</p>)}
-    {requests.map(request => <AssignmentRequestRecovery key={request.runId + ":" + request.reference.requestId}
-      request={request} workspace={workspace} online={online} perform={perform} />)}
-  </section>;
+  return { submit, busy, error, blocked: busy };
 }
 
 function RunAssignmentEditor({ run, matrix, attempts, devices, sessions, workspace, online, perform, updated, refresh }: {
@@ -283,7 +145,7 @@ function RunAssignmentEditor({ run, matrix, attempts, devices, sessions, workspa
   const [batchDevice, setBatchDevice] = useState("");
   const [networks, setNetworks] = useState<Record<string, string>>({});
   const [resumeDeviceId, setResumeDeviceId] = useState("");
-  const submission = useAssignmentSubmission(workspace, run, perform, value => {
+  const submission = useAssignmentSubmission(workspace, perform, value => {
     setDraft(undefined); setSelected([]); setNetworks({}); updated(value);
   }, refresh);
   const cells = matrix.filter(cell => cell.applicable && (!target || coverageTargetKey(cell) === target));
@@ -318,12 +180,11 @@ function RunAssignmentEditor({ run, matrix, attempts, devices, sessions, workspa
     !availableNetworks(deviceId).some(session => session.sessionId === sessionId));
   const waiting = matrix.filter(cell => {
     const assignment = run.assignments.find(item => item.cellId === cell.cellId);
-    return cell.applicable && editable(cell.cellId) && assignment &&
-      (run.lifecycle === "waiting_for_devices" || !assignment.deviceId || waitingForRecovery(assignment));
+    return cell.applicable && editable(cell.cellId) && assignment && !assignment.deviceId;
   });
   const assignedDevice = new Map(run.assignments.map(cell => [cell.cellId, cell.deviceId]));
   const originalIds = new Set(waiting.map(cell => assignedDevice.get(cell.cellId)).filter(Boolean));
-  const resumeCandidates = devices.filter(device => !device.fenced && !device.holdId && !device.activeInputId &&
+  const resumeCandidates = devices.filter(device => !device.holdId && !device.activeInputId &&
     device.control?.status === "connected" && device.readiness.program?.status === "ready" &&
     waiting.some(cell => matchesCoverage(device, cell)));
   const originalCandidates = resumeCandidates.filter(device => originalIds.size ? originalIds.has(device.deviceId) : run.deviceIds.includes(device.deviceId));
@@ -337,9 +198,6 @@ function RunAssignmentEditor({ run, matrix, attempts, devices, sessions, workspa
   return <section className="run-assignments" aria-label="显式设备分配">
     <h3>继续运行</h3>
     {submission.error && <p role="alert">{submission.error}</p>}
-    {submission.pending && <div role="status"><p>分配请求结果尚未确认。原请求 {submission.pending.reference.requestId}</p>
-      <button disabled={!online || submission.busy} onClick={() => void submission.readback()}>读回原分配结果</button>
-    </div>}
     {stale && <p role="alert">分配版本已变化。请核对最新快照，清除草稿后重新选择；不会自动重提。</p>}
     {invalid && <p role="alert">单元状态或设备目标已变化，请核对最新快照后重新选择。</p>}
     {invalidNetwork && <p role="alert">所选网络会话的批准、冻结目标、设备身份或借用状态已变化。请重新选择或明确取消本次网络选择。</p>}
@@ -400,7 +258,7 @@ function RunAssignmentEditor({ run, matrix, attempts, devices, sessions, workspa
           {value && !candidates.some(device => device.deviceId === value) && <option value={value}>{value} · 当前设备未读取</option>}
           {candidates.map(device => <option key={device.deviceId} value={device.deviceId}>{deviceOption(device)}</option>)}
         </select> : assignment?.deviceId ? deviceLabel(devices.find(device => device.deviceId === assignment.deviceId), assignment.deviceId) : "未分配"}</td>
-        <td>{assignment?.state === "pending" ? waitingForRecovery(assignment) ? "待原机继续" : assignment.deviceId ? "已排队" : "等待设备" : assignment?.state === "started" ? "执行中，归属已固定" : assignment?.state === "finished" ? "已结束，归属已固定" : "未运行"}
+        <td>{assignment?.state === "pending" ? assignment.deviceId ? "已排队" : "等待设备" : assignment?.state === "started" ? "执行中，归属已固定" : assignment?.state === "finished" ? "已结束，归属已固定" : "未运行"}
           {!!assignment?.attemptIds.length && <small>{assignment.attemptIds.length} 次原尝试</small>}{assignment?.reason && <small>{assignment.reason}</small>}</td>
       </tr>;
     })}</tbody></table></div>
@@ -430,62 +288,12 @@ function RunAssignmentEditor({ run, matrix, attempts, devices, sessions, workspa
       <button disabled={locked || invalid || invalidNetwork || !changes.length} onClick={() => void submission.submit({
         runId: run.runId, expectedAssignmentRevision: draft!.revision, assignments: changes,
         ...(Object.keys(selectedNetworks).length ? { networkSessions: selectedNetworks } : {}),
-      })}>{submission.busy ? "正在确认…" : `提交 ${changes.length} 项分配`}</button>
+      })}>{submission.busy ? "提交中…" : `提交 ${changes.length} 项分配`}</button>
       <button disabled={submission.busy || !draft} onClick={() => { setDraft(undefined); setSelected([]); setNetworks({}); }}>清除分配草稿</button>
       <button disabled={!online || submission.busy} onClick={refresh}>刷新运行快照</button>
     </div>
     </details>
   </section>;
-}
-
-function RecoverRunDevice({ target, device, workspace, perform, refresh }: {
-  target: RunDetails["deviceRecoveryTargets"][number]; device?: Device; workspace: string;
-  perform: Perform; refresh: () => void;
-}) {
-  const key = `vilox:device-recovery:${workspace}:${target.holdId}`;
-  const [pending, setPending] = useState(() => sessionStorage.getItem(key) ?? "");
-  const [busy, setBusy] = useState(false);
-  const inFlight = useRef(false);
-  async function recover() {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setBusy(true);
-    try {
-      await perform(async () => {
-        const original = sessionStorage.getItem(key);
-        const reference = original
-          ? { method: "device.resetExecution", workspaceId: workspace, requestId: original }
-          : requestReference("device.resetExecution", workspace);
-        if (!original) {
-          sessionStorage.setItem(key, reference.requestId);
-          setPending(reference.requestId);
-        }
-        try {
-          if (original) {
-            const response = await readOriginalRequest(reference);
-            if (response.error) throw new StudioError(response.error.code, response.error.message);
-          } else {
-            await call("device.resetExecution", workspace, { deviceId: target.deviceId, holdId: target.holdId }, reference.requestId);
-          }
-        } catch (error) {
-          if (requestResultUnconfirmed(error)) throw error;
-          sessionStorage.removeItem(key);
-          setPending("");
-          throw error;
-        }
-        sessionStorage.removeItem(key);
-        setPending("");
-      }, "原执行任务已收尾。设备就绪后可继续本轮尚未开始的用例。");
-      refresh();
-    } finally {
-      inFlight.current = false;
-      setBusy(false);
-    }
-  }
-  return <div className="run-assignments-toolbar">
-    <p>{deviceLabel(device, target.deviceId)}：先完成原执行会话的收尾，再继续本轮。</p>
-    <button type="button" disabled={busy} onClick={() => void recover()}>{pending ? "核对原恢复结果" : "恢复原设备"}</button>
-  </div>;
 }
 
 export function LiveRun({
@@ -538,7 +346,7 @@ export function LiveRun({
     <section className="panel run-live">
       <div className="panel-heading">
         <h2>当前运行 · {current.runId.slice(-12)}</h2>
-        <Badge state={current.sealedAt ? current.verdict?.headline ?? current.lifecycle : current.lifecycle}>{current.lifecycle === "waiting_for_devices" ? "等待设备" : undefined}</Badge>
+        <Badge state={current.sealedAt ? current.verdict?.headline ?? current.lifecycle : current.lifecycle}>{runWaitingForDevices(current) ? "等待设备" : undefined}</Badge>
       </div>
       {error && <p role="alert">{error}</p>}
       {!online && <p>执行引擎连接尚未就绪，执行详情暂不可用。已封存报告仍可从本机读取。</p>}
@@ -604,9 +412,6 @@ export function LiveRun({
           {details?.goals && <GoalTrace goals={details.goals} devices={devices} />}
           <RunQueueSummary run={current} devices={devices} />
           {details ? <>
-            {details.deviceRecoveryTargets.map(target => <RecoverRunDevice key={workspace + ":" + target.holdId}
-              target={target} device={devices.find(item => item.deviceId === target.deviceId)}
-              workspace={workspace} perform={perform} refresh={refresh} />)}
             <RunAssignmentEditor key={workspace + ":" + current.runId} run={current} matrix={details.matrix} attempts={details.attempts}
               devices={devices} sessions={sessions} workspace={workspace} online={online} perform={perform} refresh={refresh}
               updated={value => { setDetails(previous => previous ? { ...previous, run: value } : previous); refresh(); }} />
@@ -631,24 +436,8 @@ export function LiveRun({
                   }
                   /{attempt.checks.length}
                 </span>
-                <span>
-                  未确认输入{" "}
-                  {
-                    attempt.inputs.filter((input) =>
-                      input.settlement === "interrupted" || input.settlement === "running",
-                    ).length
-                  }
-                </span>
-                <span>
-                  待结算资源{" "}
-                  {
-                    attempt.cleanup.filter(
-                      (resource) => resource.status !== "closed",
-                    ).length
-                  }
-                </span>
                 <small>
-                  执行中的结果尚未封存；停止请求的完成情况以各设备的执行和资源收尾结果为准。
+                  执行中的结果尚未封存。
                 </small>
               </div>
             ))}

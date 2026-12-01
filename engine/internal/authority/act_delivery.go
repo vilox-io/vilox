@@ -9,6 +9,10 @@ import (
 	"dev.vilox/engine/internal/providers"
 )
 
+type actQuerier interface {
+	QueryAct(context.Context, contracts.Device, contracts.NativeActQuery) (contracts.NativeActQueryResult, error)
+}
+
 // A broken carrier does not finish the action on the phone. Keep the original
 // dispatch alive within its existing deadline and read only that action's
 // retained result. No path here calls Execute a second time or opens a session.
@@ -79,7 +83,7 @@ func (a *Authority) waitOriginalConnection(ctx context.Context, expected contrac
 		if err != nil {
 			return current, err
 		}
-		if !sameRecoveryGeneration(expected, current) || current.Fenced || current.ActiveInputID != expected.ActiveInputID {
+		if !sameRecoveryGeneration(expected, current) || current.ActiveInputID != expected.ActiveInputID {
 			return current, errors.New("NATIVE_OWNER_CHANGED")
 		}
 		if current.Readiness["program"].Status != "ready" {

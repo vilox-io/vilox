@@ -46,24 +46,32 @@ class VpnCaptureController {
     }
     private var current: Session? = null
 
-    @Synchronized
-    fun prepare(context: Context, requested: VpnCapturePlan, events: VpnCaptureEvents): VpnCaptureReceipt {
+    fun prepare(
+        context: Context,
+        requested: VpnCapturePlan,
+        events: VpnCaptureEvents,
+        onReplaced: (VpnCapturePlan) -> Unit = {},
+    ): VpnCaptureReceipt {
         check(Build.VERSION.SDK_INT >= 29) { "VPN_PLATFORM_DNS_UNAVAILABLE" }
         val plan = requested.frozen()
-        val previous = current
-        if (previous != null) {
-            synchronized(previous.changed) {
-                if (previous.plan == plan) return previous.receipt()
-                check(previous.tunClosed && previous.producersRetired() && previous.state in setOf("closed", "failed")) {
-                    "VPN_CAPTURE_OWNER_BUSY"
-                }
-            }
+        val previous = synchronized(this) { current }
+        if (previous != null && synchronized(previous.changed) { previous.plan == plan }) {
+            return synchronized(previous.changed) { previous.receipt() }
         }
         plan.validateApps(context)
+        if (previous != null) {
+            plan.network(context, rejectOtherVpn = false)
+            val previousPlan = synchronized(previous.changed) { previous.plan }
+            stop(previousPlan.captureId, previousPlan.generation)
+            onReplaced(previousPlan)
+        }
         plan.network(context, rejectOtherVpn = true)
         val session = Session(plan, events)
         session.state = if (VpnService.prepare(context) == null) "prepared" else "consent_required"
-        current = session
+        synchronized(this) {
+            check(current === previous) { "VPN_CAPTURE_OWNER_BUSY" }
+            current = session
+        }
         return session.receipt()
     }
 
@@ -340,16 +348,9 @@ class VpnCaptureController {
     internal fun serviceDestroyed(service: VpnCaptureService, cleanupError: String?) {
         val session = synchronized(this) { current } ?: return
         synchronized(session.changed) {
-            if (session.service == null) {
-                if (session.state in setOf("starting", "stopping")) {
-                    addError(session, "VPN_SERVICE_DESTROYED")
-                    session.state = "failed"
-                    session.finished.countDown()
-                }
-            } else if (session.service === service) {
-                session.service = null
-                if (cleanupError != null) addError(session, cleanupError)
-            }
+            if (session.service !== service) return
+            session.service = null
+            if (cleanupError != null) addError(session, cleanupError)
             session.changed.notifyAll()
         }
     }

@@ -11,10 +11,8 @@ import (
 	"crypto/tls"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
-	"dev.vilox/engine/internal/vpntunnel"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"github.com/andybalholm/brotli"
 	"golang.org/x/net/http/httpguts"
@@ -23,7 +21,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -54,7 +51,6 @@ type boundConn struct {
 	sourceNativeID       string
 	sourceErr            error
 	sourceRetirementErr  error
-	liveInputOwners      map[string]*transparentIngress // mu; actual protocol owners, never inferred from Flow
 	active               atomic.Int64
 	upgraded             atomic.Bool
 	mu                   sync.Mutex
@@ -155,7 +151,7 @@ func (c *boundConn) Close() error {
 		c.closeErr = err
 		c.sourceCloseConfirmed = err == nil || errors.Is(err, net.ErrClosed)
 		c.mu.Unlock()
-		c.finishSource(false)
+		c.finishSource()
 	})
 	return c.closeErr
 }
@@ -574,161 +570,6 @@ func (n *Netplane) handle(l *listener, w http.ResponseWriter, r *http.Request) {
 	n.forward(l, c, w, r)
 }
 
-const httpConnectWireProducer = "go_http_connect_source"
-
-type httpConnectSourceKey struct{}
-type httpConnectRequest struct {
-	source   *httpConnectSource
-	metadata []byte
-}
-
-type httpConnectRequestFacts struct {
-	Producer            string   `json:"producer"`
-	Authority           string   `json:"authority"`
-	RequestFlowIDs      []string `json:"requestFlowIds"`
-	AcknowledgedSHA256  string   `json:"acknowledgedSha256"`
-	Error               string   `json:"error"`
-	WireReadErrors      int64    `json:"wireReadErrors"`
-	OwnedWireReadErrors int64    `json:"ownedWireReadErrors"`
-}
-
-// This identity belongs to the host's accepted CONNECT, not a native kernel
-// connection or an application-proxy endpoint. Each actual Flow is linked while
-// its original handler still owns the request metadata.
-type httpConnectSource struct {
-	mu              sync.Mutex
-	transport       *http.Transport
-	wire            *vpntunnel.TCPStreamObserver
-	authority       string
-	flowIDs         []string
-	acknowledgments hash.Hash
-	flowErr         error
-	readErrors      []error
-	requestProtocol int
-}
-
-func (s *httpConnectSource) request(in *http.Request) *http.Request {
-	var metadata bytes.Buffer
-	var err error
-	if retiring, ok := in.Context().Value(tunnelHTTPRetirementKey{}).(*retiringTunnelHTTPConn); ok {
-		retiring.mu.Lock()
-		switch in.ProtoMajor {
-		case 1:
-			if retiring.http1 == nil || retiring.http1.failure != "" || retiring.http1Upgraded {
-				err = errors.New("HTTP_CONNECT_REQUEST_PREFIX_UNCONFIRMED")
-			}
-		case 2:
-			// The original H2 framing owner bounds the complete request set;
-			// this handler owns its separate canonical metadata acknowledgment.
-			if retiring.http2 == nil {
-				err = errors.New("HTTP_CONNECT_REQUEST_PREFIX_UNCONFIRMED")
-			}
-		default:
-			err = errors.New("HTTP_CONNECT_REQUEST_PREFIX_UNCONFIRMED")
-		}
-		retiring.mu.Unlock()
-	} else {
-		err = errors.New("HTTP_CONNECT_REQUEST_OWNER_UNCONFIRMED")
-	}
-	if err == nil && in.ProtoMajor == 1 {
-		err = http1RequestAcknowledgment(in, &metadata)
-	}
-	if err == nil && in.ProtoMajor == 2 {
-		var acknowledgment []byte
-		acknowledgment, err = httpConnectHTTP2Acknowledgment(requestMetadata(in))
-		if err == nil {
-			_, _ = metadata.Write(acknowledgment)
-		}
-	}
-	s.mu.Lock()
-	if s.requestProtocol != 0 && s.requestProtocol != in.ProtoMajor {
-		err = errors.New("HTTP_CONNECT_REQUEST_PROTOCOL_CHANGED")
-	}
-	s.requestProtocol = in.ProtoMajor
-	s.mu.Unlock()
-	if err != nil {
-		s.mu.Lock()
-		if s.flowErr == nil {
-			s.flowErr = err
-		}
-		s.flowIDs = nil
-		s.mu.Unlock()
-	}
-	return in.WithContext(context.WithValue(in.Context(), httpConnectSourceKey{}, httpConnectRequest{source: s, metadata: metadata.Bytes()}))
-}
-
-// H2 has no HTTP/1 wire metadata digest. Bind each original handler's
-// persisted request projection instead, then fold these fixed-size digests in
-// the same owner order as RequestFlowIDs. Trailers are intentionally excluded:
-// they are not present at admission. The source and exchange use the same
-// existing private-header projection; no credential is added to diagnostics.
-func httpConnectHTTP2Acknowledgment(request contracts.NetworkRequestMetadata) ([]byte, error) {
-	parsed, err := url.Parse(request.URL)
-	if err != nil || request.Method == "" || request.Protocol != "HTTP/2.0" {
-		return nil, errors.New("HTTP_CONNECT_HTTP2_METADATA_INVALID")
-	}
-	headers := http.Header(exchangeHeaders(http.Header(request.Headers)))
-	headers.Del("Host")
-	metadata := struct {
-		Method, RequestURI, Proto, Host, ContentLength string
-		TransferEncoding                               []string
-		Headers                                        http.Header
-	}{request.Method, parsed.RequestURI(), request.Protocol, request.Host, request.ContentLength, append([]string(nil), request.TransferEncoding...), headers}
-	raw, err := json.Marshal(metadata)
-	if err != nil {
-		return nil, err
-	}
-	acknowledgment := sha256.Sum256(raw)
-	return acknowledgment[:], nil
-}
-
-func (s *httpConnectSource) facts(retirement tunnelHTTPRetirement) *httpConnectRequestFacts {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	facts := &httpConnectRequestFacts{Producer: "go_http_connect_requests_v1", Authority: s.authority,
-		RequestFlowIDs: append([]string{}, s.flowIDs...), AcknowledgedSHA256: hex.EncodeToString(s.acknowledgments.Sum(nil)),
-		WireReadErrors: int64(len(s.readErrors))}
-	if s.requestProtocol == 2 {
-		facts.Producer = "go_http_connect_http2_requests_v2"
-	}
-	if s.flowErr != nil {
-		facts.Error = s.flowErr.Error()
-	}
-	for _, err := range s.readErrors {
-		// Match actual error objects propagated through the original TLS/HTTP
-		// reader, never a timeout's text or a past deadline alone.
-		owned := errors.Is(retirement.http1ReadInterruptErr, err) || errors.Is(retirement.http1IdleReadErr, err)
-		if !owned && retirement.readInterruptDeadlineSet && retirement.readDeadlineWasClear && retirement.applicationHandoffBytes == 0 &&
-			errors.Is(retirement.applicationHandoffErr, err) && errors.Is(err, os.ErrDeadlineExceeded) {
-			owned = true
-		}
-		if owned {
-			facts.OwnedWireReadErrors++
-		}
-	}
-	return facts
-}
-
-type httpConnectSourceConn struct {
-	net.Conn
-	source *httpConnectSource
-}
-
-func (c *httpConnectSourceConn) Read(raw []byte) (int, error) {
-	n, err := c.Conn.Read(raw)
-	c.source.wire.Observe(raw[:n], err)
-	if err != nil && err != io.EOF {
-		c.source.mu.Lock()
-		c.source.readErrors = append(c.source.readErrors, err)
-		c.source.mu.Unlock()
-	}
-	return n, err
-}
-func (c *httpConnectSourceConn) Close() error {
-	c.source.wire.BeforeLocalClose()
-	return c.Conn.Close()
-}
-
 func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *http.Request) {
 	if _, present := r.Header[http.CanonicalHeaderKey(appProxyProtocolHeader)]; present {
 		n.connectAppProxy(l, c, w, r)
@@ -775,26 +616,12 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 	}
 	var tunnelTLS *tls.Conn
 	tunnelID := store.ID("tunnel")
-	if err := n.identifySource(c, tunnelID, ""); err != nil {
-		c.recordSourceFailure(err)
-		return
-	}
-	owner := &httpConnectSource{authority: r.Host, wire: vpntunnel.NewTCPStreamObserver(httpConnectWireProducer, true), acknowledgments: sha256.New()}
-	defer func() {
-		if owner.transport != nil {
-			owner.transport.CloseIdleConnections()
-		}
-	}()
 	protocol := "http"
-	var tlsPreapplication *tlsPreapplicationFailure
 	var clientHelloSeen bool
 	var clientHelloSNI string
 	var clientHelloSupportedVersions []uint16
 	recordGap := func(reason string, cause error) {
 		data := map[string]any{"reason": reason, "captureSourceId": tunnelID, "tunnelId": tunnelID, "protocol": protocol, "sessionId": c.binding.Info.SessionID, "bindingId": c.binding.Info.BindingID, "deviceId": l.deviceID, "generation": c.binding.Info.Revision, "connectAuthority": r.Host}
-		if reason == "http_tunnel_tls_handshake_failed" && tlsPreapplication != nil {
-			data["tlsPreapplication"] = tlsPreapplication
-		}
 		if cause != nil {
 			data["error"] = cause.Error()
 		}
@@ -809,18 +636,20 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 			data["tlsNegotiatedProtocol"] = state.NegotiatedProtocol
 			data["tlsHandshakeComplete"] = state.HandshakeComplete
 		}
-		var err error
-		if tlsPreapplication != nil && reason == "http_tunnel_tls_handshake_failed" {
-			err = n.publishTLSPreapplicationGap(l.workspaceID, c.binding.Info, data)
-		} else {
-			err = n.DB.Append(context.Background(), l.workspaceID, "network.capture_gap", c.binding.Info.BindingID, data)
-		}
+		err := n.DB.Append(context.Background(), l.workspaceID, "network.capture_gap", c.binding.Info.BindingID, data)
 		if err != nil {
 			c.recordSourceFailure(err)
 			c.cancelSource()
 		}
 	}
-	source := net.Conn(&httpConnectSourceConn{Conn: &bufferedConn{Conn: raw, reader: rw.Reader}, source: owner})
+	if l.deviceID != "" {
+		if err := n.identifySource(c, tunnelID, ""); err != nil {
+			recordGap("http_connect_source_identity_failed", err)
+			c.recordSourceFailure(err)
+			return
+		}
+	}
+	source := net.Conn(&bufferedConn{Conn: raw, reader: rw.Reader})
 	if e = source.SetDeadline(time.Now().Add(10 * time.Second)); e != nil {
 		recordGap("http_tunnel_protocol_deadline_failed", e)
 		return
@@ -862,7 +691,6 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 			return
 		}
 		protocol = "tls"
-		source = newTLSRecordBoundaryConn(source, tunnelID)
 		tunnelTLS = tls.Server(source, &tls.Config{
 			MinVersion:   tls.VersionTLS12,
 			Certificates: []tls.Certificate{*leaf},
@@ -876,14 +704,11 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 				return nil, nil
 			},
 		})
-		if tlsPreapplication, e = handshakeTLSBeforeHTTP(tunnelCtx, tunnelTLS, tunnelID); e != nil {
-			if tlsPreapplication == nil && tunnelCtx.Err() == nil {
-				tlsPreapplication = initialTLSHandshakeEOFFromWire(tunnelTLS, e, tunnelID, owner.wire, httpConnectWireProducer)
-			}
+		if e = tunnelTLS.HandshakeContext(tunnelCtx); e != nil {
 			recordGap("http_tunnel_tls_handshake_failed", e)
 			return
 		}
-		conn, scheme, useH2 = newTLSApplicationConn(tunnelCtx, tunnelTLS, tlsCheckpointOwner(source)), "https", tunnelTLS.ConnectionState().NegotiatedProtocol == "h2"
+		conn, scheme, useH2 = tunnelTLS, "https", tunnelTLS.ConnectionState().NegotiatedProtocol == "h2"
 	} else if !httpguts.ValidHeaderFieldName(string(first)) {
 		// An HTTP method starts with a token character. net/http validates the
 		// complete request; other tunnel protocols are never passed through.
@@ -913,71 +738,14 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 			http.Error(out, "HTTP_TUNNEL_H2C_UNSUPPORTED", http.StatusHTTPVersionNotSupported)
 			return
 		}
-		if in.ProtoMajor != 2 {
-			in = owner.request(in)
-		}
 		in.URL.Scheme = scheme
 		in.URL.Host = r.Host
 		if in.Host == "" {
 			in.Host = r.Host
 		}
-		if in.ProtoMajor == 2 {
-			// Acknowledge the same canonical URL/authority that the existing
-			// forwarding path will persist in this original exchange.
-			in = owner.request(in)
-		}
 		n.forward(l, c, out, in)
 	})
-	httpContext := context.WithValue(tunnelCtx, tunnelHTTPInputOwnerKey{}, tunnelHTTPInputOwner{domainID: tunnelID})
-	retirement := n.serveTunnelHTTP(c, httpContext, conn, handler, useH2)
-	httpFacts, marshalErr := json.Marshal(retirement.facts())
-	publicationErr := marshalErr
-	if publicationErr == nil {
-		receipt := tcpHostReceipt{NetworkTransportIdentity: store.NetworkTransportIdentity{
-			WorkspaceID: l.workspaceID, SessionID: c.binding.Info.SessionID, BindingID: c.binding.Info.BindingID,
-			DeviceID: c.binding.Info.DeviceID, Generation: c.binding.Info.Revision, OwnerScope: c.binding.Info.OwnerScope,
-			OwnerID: c.binding.Info.OwnerID, AttemptID: c.binding.Info.AttemptID, TunnelID: tunnelID},
-			Version: 2, Protocol: protocol, Wire: owner.wire.Snapshot(), TLSHandshakeComplete: tunnelTLS != nil && tunnelTLS.ConnectionState().HandshakeComplete,
-			TLSRecordBoundaries: protocol == "tls", HTTPRetirement: httpFacts, Cancelled: tunnelCtx.Err() != nil,
-			Connect: owner.facts(retirement)}
-		receipt.WireReadErrors = receipt.Connect.WireReadErrors
-		owner.mu.Lock()
-		for _, readErr := range owner.readErrors {
-			if errors.Is(retirement.http1ReadInterruptErr, readErr) {
-				receipt.HTTP1ReadInterruptWireErrors++
-			}
-		}
-		owner.mu.Unlock()
-		receipt.DecodedRequests = int64(len(receipt.Connect.RequestFlowIDs))
-		if retirement.actualCloseErr != nil {
-			receipt.CloseError = retirement.actualCloseErr.Error()
-		}
-		publicationErr = n.publishTCPHostReceipt(c.binding.Info, receipt)
-	}
-	if publicationErr != nil {
-		c.recordSourceFailure(errors.Join(errors.New("HTTP_CONNECT_RECEIPT_PUBLICATION_UNCONFIRMED"), publicationErr))
-		recordGap("http_tunnel_receipt_unconfirmed", publicationErr)
-	}
-	if retirement.drainErr != nil {
-		recordGap("http_tunnel_drain_failed", retirement.drainErr)
-	}
-	if retirement.actualCloseErr != nil {
-		c.recordSourceFailure(errors.Join(errors.New("NETWORK_SOURCE_CLOSE_UNCONFIRMED"), retirement.actualCloseErr))
-	}
-	if retirement.sourceRetired() {
-		// Keep the original gap above. Only a window starting after this exact
-		// source's retirement can stop inheriting its failed protocol interval.
-		if err := n.DB.Append(context.Background(), l.workspaceID, "network.tunnel_closed", c.binding.Info.BindingID, map[string]any{
-			"captureSourceId": tunnelID, "tunnelId": tunnelID,
-			"sessionId": c.binding.Info.SessionID, "bindingId": c.binding.Info.BindingID,
-			"deviceId": l.deviceID, "generation": c.binding.Info.Revision,
-			"captureSourceRetired": true, "producersRetired": true,
-			"httpRetirement": retirement.facts(),
-		}); err != nil {
-			c.recordSourceFailure(err)
-			c.cancelSource()
-		}
-	}
+	n.serveTunnelHTTP(c, tunnelCtx, conn, handler, useH2)
 }
 
 type bufferedConn struct {
@@ -1063,7 +831,7 @@ func (n *Netplane) websocket(l *listener, c *boundConn, binding *runtimeBinding,
 	if !ok {
 		return false, errors.New("upgrade unavailable")
 	}
-	down, rw, e := tunnelHTTPHijack(r.Context(), h)
+	down, rw, e := h.Hijack()
 	if e != nil {
 		return false, e
 	}
@@ -1117,7 +885,7 @@ func (n *Netplane) websocket(l *listener, c *boundConn, binding *runtimeBinding,
 		// Hijack transfers net/http's reader too. Bytes read past the peer's
 		// terminal Close frame are not covered by the close handshake.
 		tail, _ := rw.Reader.Peek(rw.Reader.Buffered())
-		websocketTerminal(down, tail)
+		_ = tail
 	}
 	down.Close()
 	up.Close()

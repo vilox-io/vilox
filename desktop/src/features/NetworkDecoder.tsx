@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { call, requestReference, type StudioRequestReference } from "../bridge";
+import { call } from "../bridge";
 import { formatLosslessJSON, parseLosslessJSON } from "../lossless-json";
 import { StreamDecoder } from "./StreamDecoder";
 import type {
@@ -86,8 +86,6 @@ export function NetworkDecoderPanel({
   const [contextId, setContextId] = useState("");
   const [configuration, setConfiguration] = useState("{}");
   const [contextError, setContextError] = useState("");
-  const [pendingContext, setPendingContext] =
-    useState<StudioRequestReference>();
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -164,10 +162,9 @@ export function NetworkDecoderPanel({
       value,
     ]);
     setContextId(value.contextId);
-    setPendingContext(undefined);
   }
   async function createContext() {
-    if (!online || !selected || busy || pendingContext) return;
+    if (!online || !selected || busy) return;
     let value: unknown;
     try {
       value = JSON.parse(configuration);
@@ -177,14 +174,9 @@ export function NetworkDecoderPanel({
       setContextError(failure instanceof Error ? failure.message : "JSON 无效");
       return;
     }
-    const request = requestReference(
-        "network.decoder.context.create",
-        workspace,
-      ),
-      version = generation.current;
+    const version = generation.current;
     setBusy(true);
     setContextError("");
-    setPendingContext(request);
     try {
       const created = await call(
         "network.decoder.context.create",
@@ -195,44 +187,12 @@ export function NetworkDecoderPanel({
           decoderId: selected.decoderId,
           configuration: value as Record<string, unknown>,
         },
-        request.requestId,
       );
       if (generation.current === version) acceptContext(created);
     } catch (failure) {
       if (generation.current === version)
         setContextError(
-          (failure instanceof Error ? failure.message : "创建未确认") +
-            "；请核查原请求，不会自动重新创建。",
-        );
-    } finally {
-      if (generation.current === version) setBusy(false);
-    }
-  }
-  async function readContext() {
-    if (!pendingContext || busy || !online) return;
-    const request = pendingContext,
-      version = generation.current;
-    setBusy(true);
-    try {
-      const receipt = await call("request.status", request.workspaceId, {
-        method: request.method,
-        requestId: request.requestId,
-      });
-      if (generation.current !== version) return;
-      if (receipt.status !== "complete" || !receipt.result) {
-        setContextError("原上下文创建仍未确认。");
-        return;
-      }
-      if (receipt.result.error) {
-        setContextError("原创建已失败：" + receipt.result.error.code);
-        setPendingContext(undefined);
-        return;
-      }
-      acceptContext(receipt.result.result as unknown as NetworkDecoderContext);
-    } catch (failure) {
-      if (generation.current === version)
-        setContextError(
-          failure instanceof Error ? failure.message : "原请求读取失败",
+          failure instanceof Error ? failure.message : "创建上下文失败",
         );
     } finally {
       if (generation.current === version) setBusy(false);
@@ -278,7 +238,7 @@ export function NetworkDecoderPanel({
         解码器
         <select
           aria-label="选择业务解码器"
-          disabled={!online || loading || busy || !!pendingContext}
+          disabled={!online || loading || busy}
           value={choice}
           onChange={(event) => {
             setChoice(event.target.value);
@@ -340,31 +300,20 @@ export function NetworkDecoderPanel({
             className="code-editor"
             aria-label="新解码上下文 JSON"
             value={configuration}
-            disabled={busy || !!pendingContext}
+            disabled={busy}
             onChange={(event) => setConfiguration(event.target.value)}
           />
           <button
-            disabled={!online || busy || !!pendingContext}
+            disabled={!online || busy}
             onClick={() => void createContext()}
           >
             创建并选定不可变上下文
           </button>
-          {pendingContext && (
-            <p>
-              <code>{pendingContext.requestId}</code>
-              <button
-                disabled={!online || busy}
-                onClick={() => void readContext()}
-              >
-                只读核查上下文创建
-              </button>
-            </p>
-          )}
           {contextError && <p role="alert">{contextError}</p>}
         </details>
       )}
       <button
-        disabled={!online || loading || busy || !!pendingContext}
+        disabled={!online || loading || busy}
         onClick={() => setRefresh((value) => value + 1)}
       >
         刷新解码器

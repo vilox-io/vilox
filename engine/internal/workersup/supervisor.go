@@ -82,7 +82,6 @@ type Supervisor struct {
 	Bootstrap  string
 	Socket     string
 	admission  workerAdmission
-	recovery   workerRecovery
 	poolMu     sync.Mutex
 	lanes      map[string]*laneSlot
 	poolClosed bool
@@ -407,12 +406,6 @@ func workerEnvironment(explicit []string) []string {
 func (s *Supervisor) execute(ctx context.Context, args, env []string, timeout time.Duration) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if err := s.recovery.check(ctx, s.Store); err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, ErrWorkerTimedOut
-		}
-		return nil, err
-	}
 	release, err := s.admission.acquire(ctx, compilation(args))
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {

@@ -123,15 +123,6 @@ func (s *IOSPacketCaptureService) guards(ctx context.Context, r iosPacketCapture
 	if err != nil || binding.SessionID != session.SessionID || binding.DeviceID != r.Device.DeviceID || binding.BindingID != bindingID || binding.State != "active" || !binding.Ready {
 		return nil, errors.New("IOS_PACKET_CAPTURE_BINDING_CHANGED")
 	}
-	if bindingID != r.BindingID {
-		var link store.NetworkBindingSource
-		id := store.NetworkBindingSourceID(r.WorkspaceID, bindingID, captureRootSourceID(r.Plan.Owner.CaptureID, r.Plan.Owner.Generation))
-		lr, e := s.n.DB.GetInWorkspace(ctx, "network_binding_source", id, r.WorkspaceID, &link)
-		if e != nil || link.SourceBindingID != r.BindingID || link.CaptureID != r.Plan.Owner.CaptureID || link.SourceGeneration != r.Plan.Owner.Generation || link.State != "active" || link.RulesGeneration != binding.Revision {
-			return nil, errors.Join(e, errors.New("NETWORK_SOURCE_ASSOCIATION_CHANGED"))
-		}
-		docs = append(docs, store.Doc{Kind: "network_binding_source", ID: id, Workspace: r.WorkspaceID, Expected: &lr, ReadOnly: true})
-	}
 	docs = append(docs, store.Doc{Kind: "binding", ID: binding.BindingID, Workspace: r.WorkspaceID, ReadOnly: true, Expected: &br})
 	if r.AttemptID == "" {
 		if session.Owner.Kind != "manual" || session.State != "active" || binding.OwnerScope != "manual" || binding.OwnerID != session.SessionID {

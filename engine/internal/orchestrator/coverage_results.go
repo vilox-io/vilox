@@ -155,7 +155,7 @@ func (o *Orchestrator) coverageRun(ctx context.Context, workspace, id string) (c
 		return value, nil
 	}
 	// The original hash-verified report is authoritative for sealed facts. A
-	// current Device or a later reconciliation cannot rewrite this result.
+	// current Device cannot rewrite this result.
 	value.plan, value.attempts, value.snapshots = report.ExecutionPlan, report.Attempts, report.DeviceSnapshots
 	value.issue = ""
 	if len(report.Attempts) != len(run.AttemptIDs) {
@@ -388,8 +388,8 @@ func coverageAttemptResult(cell contracts.CoverageCell, binding contracts.Covera
 		result.Reason = strings.Join(coverageSortedKeys(reasons), "; ")
 		return result
 	}
-	if attempt.Lifecycle != "completed" || !attempt.EvidenceComplete || attempt.Verdict.Headline != "pass" || attempt.Verdict.ExitCode != 0 || Verdict(attempt).Headline != "pass" || runCleanupUnresolvedForDevice(run.run.Cleanup, attempt.DeviceID) || runCleanupUnresolved(attempt.Cleanup) {
-		result.Reason = "COVERAGE_ATTEMPT_VERDICT_OR_CLEANUP_INCOMPLETE"
+	if attempt.Lifecycle != "passed" || !attempt.EvidenceComplete || attempt.Verdict.Headline != "pass" || attempt.Verdict.ExitCode != 0 || Verdict(attempt).Headline != "pass" {
+		result.Reason = "COVERAGE_ATTEMPT_NOT_PASSED"
 		return result
 	}
 	result.Verdict, result.Reason = "passed", "All linked required obligations have sealed passing checks and complete evidence."

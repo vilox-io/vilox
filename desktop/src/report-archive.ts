@@ -60,7 +60,7 @@ export async function openReportArchive(readerId: string): Promise<ReportArchive
     if (native()) {
       try { await closeReportArchive(readerId); }
       catch (cleanup) {
-        throw new Error(`${error instanceof Error ? error.message : "归档打开失败"}；归档资源关闭未确认：${cleanup instanceof Error ? cleanup.message : String(cleanup)}`);
+        throw new Error(`${error instanceof Error ? error.message : "归档打开失败"}；归档资源关闭失败：${cleanup instanceof Error ? cleanup.message : String(cleanup)}`);
       }
     }
     throw error;

@@ -327,12 +327,12 @@ func deadlineOf(ctx context.Context) time.Time { deadline, _ := ctx.Deadline(); 
 func (p *Provider) editorJobExit(ctx context.Context, r contracts.PreparationRecord, job editorCaptureJob) (int, error) {
 	raw, err := p.installationShell(ctx, r.BaseDevice, "cat "+word(editorJobRoot(job)+"/done")+" 2>&1")
 	if err != nil {
-		return 0, &editorExitReadError{Code: "HARMONY_EDITOR_EXIT_UNCONFIRMED", Output: raw, Cause: err}
+		return 0, fmt.Errorf("HARMONY_EDITOR_EXIT_UNCONFIRMED: %w", err)
 	}
 	text := strings.TrimSpace(string(raw))
 	value, err := strconv.Atoi(text)
 	if err != nil || value < 0 || value > 255 || strconv.Itoa(value) != text {
-		return 0, &editorExitReadError{Code: "HARMONY_EDITOR_EXIT_UNCONFIRMED", Output: raw}
+		return 0, errors.New("HARMONY_EDITOR_EXIT_UNCONFIRMED")
 	}
 	return value, nil
 }
@@ -344,14 +344,10 @@ func (p *Provider) settleEditorJob(ctx context.Context, r contracts.PreparationR
 		}
 		job.ExitCode = &status
 	}
-	// Preserve the confirmed terminal fact before deleting its remote receipt.
-	// A lost removal reply can then be reconciled without inventing CLI exit.
 	if err := writeRunnerReceipt(local, job); err != nil {
 		return err
 	}
 	remote := word(editorJobRoot(job))
-	// Only this exclusively owned root is considered. Absence proves cleanup
-	// after confirmed exit; it never proves exit for an unknown job.
 	script := "set -eu\nif [ -e " + remote + " ] || [ -L " + remote + " ]; then\nrm -r " + remote + "\nfi\n[ ! -e " + remote + " ]\n[ ! -L " + remote + " ]\n"
 	_, err := p.installationShell(ctx, r.BaseDevice, script)
 	if err != nil {
@@ -447,24 +443,9 @@ func (p *Provider) closeEditorJobs(ctx context.Context, r contracts.PreparationR
 			return "", errors.New("HARMONY_EDITOR_EXIT_INVALID")
 		}
 		if job.ExitCode == nil {
-			// An existing retirement never reads/recreates done or removes its
-			// dispatch gate. A terminal exit and a retired unknown read differ.
-			retired, err := p.editorJobRetirementExists(r, job)
+			status, err := p.editorJobExit(ctx, transportRecord, job)
 			if err != nil {
 				return "", err
-			}
-			if retired {
-				if err := p.retireEditorJob(ctx, transportRecord, job, nil); err != nil {
-					return "", err
-				}
-				continue
-			}
-			status, exitErr := p.editorJobExit(ctx, transportRecord, job)
-			if exitErr != nil {
-				if err := p.retireEditorJob(ctx, transportRecord, job, exitErr); err != nil {
-					return "", err
-				}
-				continue
 			}
 			job.ExitCode = &status
 		}

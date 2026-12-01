@@ -42,31 +42,41 @@ func (a *Authority) readOperation(snapshot context.Context, workspace, id string
 			if err := contracts.DecodeJSON(raw, &op); err != nil {
 				return result, err
 			}
-			state := "unknown"
+			state, code := "failed", op.ErrorCode
 			switch op.State {
 			case "preparing":
-				state = "not_sent"
+				state = "running"
 			case "dispatching":
 				state = "running"
 			case "settled_ok":
 				state = "succeeded"
 			case "settled_error":
 				state = "failed"
-			case "rejected_before_effect":
-				state = "rejected"
+			case "failed":
+				state = "failed"
 			}
-			result = contracts.DeviceOperation{OperationID: op.OperationID, DeviceID: op.DeviceID, WorkspaceID: op.WorkspaceID, Kind: "app", State: state, StartedAt: op.CreatedAt, UpdatedAt: op.UpdatedAt, Code: op.ErrorCode, Result: op}
+			if state == "failed" && code == "" {
+				code = "APP_OPERATION_FAILED"
+			}
+			result = contracts.DeviceOperation{OperationID: op.OperationID, DeviceID: op.DeviceID, WorkspaceID: op.WorkspaceID, Kind: "app", State: state, StartedAt: op.CreatedAt, UpdatedAt: op.UpdatedAt, Code: code, Result: op}
 		case "native_operation":
 			var op contracts.NativeOperationJournal
 			if err := contracts.DecodeJSON(raw, &op); err != nil {
 				return result, err
 			}
-			state := op.Outcome.Status
+			state, code := op.Outcome.Status, op.Outcome.Code
 			switch state {
 			case "noop":
 				state = "succeeded"
+			case "running":
+			case "succeeded":
+			default:
+				state = "failed"
+				if code == "" {
+					code = "NATIVE_OPERATION_FAILED"
+				}
 			}
-			result = contracts.DeviceOperation{OperationID: op.OperationID, DeviceID: op.DeviceID, WorkspaceID: op.WorkspaceID, Kind: "native", State: state, StartedAt: op.StartedAt, UpdatedAt: op.FinishedAt, Code: op.Outcome.Code, Result: op.Outcome}
+			result = contracts.DeviceOperation{OperationID: op.OperationID, DeviceID: op.DeviceID, WorkspaceID: op.WorkspaceID, Kind: "native", State: state, StartedAt: op.StartedAt, UpdatedAt: op.FinishedAt, Code: code, Result: op.Outcome}
 		case "input":
 			var op contracts.NativeInput
 			if err := contracts.DecodeJSON(raw, &op); err != nil {
@@ -85,24 +95,21 @@ func (a *Authority) readOperation(snapshot context.Context, workspace, id string
 }
 
 func OperationInput(workspace string, input contracts.NativeInput) contracts.DeviceOperation {
-	state := "unknown"
+	state, code := "failed", input.ErrorCode
 	switch input.Settlement {
-	case "not_sent":
-		state = "not_sent"
 	case "running":
 		state = "running"
-	case "interrupted":
-		state = "interrupted"
 	case "settled_ok":
 		state = "succeeded"
 	case "settled_error":
 		state = "failed"
-	case "rejected_before_effect":
-		state = "rejected"
+	}
+	if state == "failed" && code == "" {
+		code = "NATIVE_INPUT_FAILED"
 	}
 	updated := input.FinishedAt
 	if updated == "" {
 		updated = input.CreatedAt
 	}
-	return contracts.DeviceOperation{OperationID: input.InputID, DeviceID: input.DeviceID, WorkspaceID: workspace, Kind: "native", State: state, StartedAt: input.CreatedAt, UpdatedAt: updated, Result: input}
+	return contracts.DeviceOperation{OperationID: input.InputID, DeviceID: input.DeviceID, WorkspaceID: workspace, Kind: "native", State: state, StartedAt: input.CreatedAt, UpdatedAt: updated, Code: code, Result: input}
 }

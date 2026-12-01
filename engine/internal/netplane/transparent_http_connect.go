@@ -3,7 +3,6 @@ package netplane
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,7 +22,6 @@ type transparentConnectChannel struct {
 	conn        net.Conn
 	destination string
 	host        string
-	owner       *connectLiveInputOwner
 }
 
 func (c *transparentConnectChannel) take() (net.Conn, error) {
@@ -152,7 +150,7 @@ func (record *flowCapture) serveTransparentConnect(w http.ResponseWriter) bool {
 		record.fail(w, 502, "transparent_connect_hijack_unavailable", "Vilox CONNECT handoff unavailable")
 		return true
 	}
-	down, buffered, err := tunnelHTTPHijack(record.request.Context(), hijacker)
+	down, buffered, err := hijacker.Hijack()
 	if err != nil {
 		record.flow.Incomplete = true
 		record.flow.Error = "transparent_connect_hijack_failed"
@@ -179,55 +177,20 @@ func (record *flowCapture) serveTransparentConnect(w http.ResponseWriter) bool {
 	record.deliveredStatus = record.response.StatusCode
 	record.deliveredHeaders = record.response.Header
 	record.deliveredKnown = true
-	retiring := record.request.Context().Value(tunnelHTTPRetirementKey{}).(*retiringTunnelHTTPConn)
 	child := newTransparentIngress(t.n, t.l, t.c, "http", t.original)
 	child.parentTunnelID = t.id
 	child.nativeConnectionID = t.nativeConnectionID
 	child.applicationEndpoint = t.applicationEndpoint
-	protocol := &connectProtocolRetirement{Contract: connectProtocolContract, PhysicalSource: newOpaqueCapture(t).identity, ParentTunnelID: t.id, TunnelID: child.id, Layer: connectProtocolLayer, Authority: record.request.Host}
-	input, finish, err := retiring.transferHTTPConnect(buffered.Reader, t, child, protocol, requestPublicationAdmission(record.request), record.deliveredStatus)
-	if err != nil {
-		_ = child.close()
-		record.flow.Incomplete = true
-		record.flow.Error = "transparent_connect_owner_transfer_failed"
-		return true
-	}
-	child.connectChannel = &transparentConnectChannel{conn: upstream, destination: upstream.RemoteAddr().String(), host: record.request.URL.Hostname(), owner: retiring.connectLive}
-	t.c.registerLiveInputOwner(child)
-	t.signalWireChanged()
+	child.connectChannel = &transparentConnectChannel{conn: upstream, destination: upstream.RemoteAddr().String(), host: record.request.URL.Hostname()}
 	child.transport.MaxConnsPerHost = 1
-	source := net.Conn(&transparentSourceConn{Conn: input, owner: child})
+	source := net.Conn(&transparentSourceConn{Conn: &bufferedConn{Conn: down, reader: buffered.Reader}, owner: child})
 	terminal := "transparent_connect_protocol_read_failed"
 	defer func() {
 		cancelled := child.ctx.Err() != nil
 		if err != nil {
-			_ = child.event("network.tunnel_protocol_failed", "unknown", err.Error())
+			_ = child.event("network.tunnel_protocol_failed", "failed", err.Error())
 		}
 		child.retire(source, terminal, cancelled)
-		child.mu.Lock()
-		retirement := child.httpRetirement
-		protocol.TLSHandshakeComplete, protocol.TLSRecordBoundaries = child.tlsHandshakeComplete, child.tlsRecordBoundaries
-		protocol.TLSHandshakeRetired = terminal == "transparent_tls_handshake_failed" &&
-			child.tlsHandshakeError != "" && !child.tlsHandshakeComplete &&
-			retirement == nil && child.sourceCloseCompleted && child.upstreamCloseCompleted
-		child.mu.Unlock()
-		protocol.Protocol, protocol.Input = child.protocol, input.snapshot()
-		protocol.DecodedRequests, protocol.Cancelled, protocol.Terminal = child.requests.Load(), cancelled, terminal
-		if child.closeErr != nil {
-			protocol.UpstreamCloseError = child.closeErr.Error()
-		}
-		if err != nil {
-			protocol.ProtocolReadError = err.Error()
-		}
-		if retirement != nil {
-			var marshalErr error
-			protocol.HTTPRetirement, marshalErr = json.Marshal(retirement.facts())
-			err = errors.Join(err, marshalErr)
-		}
-		if err != nil && protocol.ProtocolReadError == "" {
-			protocol.ProtocolReadError = err.Error()
-		}
-		finish(tunnelHTTPConnectRetirement{protocol: protocol, terminal: terminal, protocolErr: err, nested: retirement})
 		if terminal != "" || cancelled || child.closeErr != nil {
 			record.flow.Incomplete = true
 			record.flow.Error = "transparent_connect_tunnel_incomplete"
@@ -240,11 +203,8 @@ func (record *flowCapture) serveTransparentConnect(w http.ResponseWriter) bool {
 	first, err := reader.Peek(1)
 	emptyInput := false
 	if err != nil {
-		// A client may close its write side immediately after CONNECT. Only
-		// the original child reader can prove EOF before any tunnel byte and
-		// before local close; the normal HTTP owner then joins its retirement.
-		observed := input.snapshot()
-		emptyInput = errors.Is(err, io.EOF) && observed.ReadEOFBeforeLocalClose && observed.ReadBytes == 0 && observed.ReadError == ""
+		// A client may close its write side immediately after CONNECT.
+		emptyInput = errors.Is(err, io.EOF)
 		if !emptyInput {
 			return true
 		}
@@ -269,14 +229,32 @@ func (record *flowCapture) serveTransparentConnect(w http.ResponseWriter) bool {
 	} else if child.protocol == "opaque" {
 		terminal = child.relayOpaque(bufferedSource, transportLayerTCP, nil)
 	} else {
-		var protocolSource net.Conn = bufferedSource
-		if child.protocol == "tls" {
-			protocolSource = newTLSRecordBoundaryConn(bufferedSource, child.id)
-			child.mu.Lock()
-			child.tlsRecordBoundaries = true
-			child.mu.Unlock()
-		}
-		terminal = child.serveHTTP(protocolSource)
+		terminal = child.serveHTTP(bufferedSource)
 	}
 	return true
+}
+
+// tunnelHTTPWriteCloser returns the socket's half-close owner, if any.
+func tunnelHTTPWriteCloser(conn net.Conn) (interface{ CloseWrite() error }, error) {
+	for {
+		switch typed := conn.(type) {
+		case *boundConn:
+			conn = typed.Conn
+		case *bufferedConn:
+			conn = typed.Conn
+		case *protocolReplayConn:
+			conn = typed.Conn
+		case *transparentSourceConn:
+			conn = typed.Conn
+		case *transparentUpstreamConn:
+			conn = typed.Conn
+		case *writeConn:
+			conn = typed.Conn
+		default:
+			if half, ok := conn.(interface{ CloseWrite() error }); ok {
+				return half, nil
+			}
+			return nil, errors.New("TUNNEL_WRITE_CLOSE_UNAVAILABLE")
+		}
+	}
 }

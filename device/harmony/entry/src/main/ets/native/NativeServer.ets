@@ -4,7 +4,7 @@ import util from '@ohos.util';
 import systemDateTime from '@ohos.systemDateTime';
 import { BusinessError } from '@ohos.base';
 import { NativeCommand, NativeActRequest, NativeActQuery, NativePreparationDisposeRequest } from '../protocol/Generated';
-import { CaptureConsentPresenter } from '../networkcapture/CaptureClient';
+import { CaptureConsentPresenter, CaptureStatusLifetime, CaptureReadAbandoned } from '../networkcapture/CaptureClient';
 import { NativeRuntime } from './NativeRuntime';
 import { ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
 import { LocalRuntime } from './LocalRuntime';
@@ -13,7 +13,6 @@ import { Bootstrap } from './Connection';
 import { UiTestBackend } from './UiTestBackend';
 import { NativeObservationFailure, ObservationFailureCode } from './NativeReadError';
 import { NativeReadAbandoned } from './NativeUiTest';
-import { CaptureStatusLifetime, CaptureReadAbandoned } from '../networkcapture/Journal';
 interface ResponseError { code: string; method: string; }
 interface RequestFields { deviceId: string; sessionId: string; projection: string; fields: Array<string>; verifySDK?: boolean; }
 enum RequestStage { Handle = 'HANDLE', Send = 'RESPONSE_SEND', Dispose = 'PREPARATION_DISPOSE' }

@@ -18,7 +18,6 @@ import (
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
-	"dev.vilox/engine/internal/vpntunnel"
 )
 
 const transparentProtocolHeader = "Vilox-Tunnel-Protocol"
@@ -63,29 +62,14 @@ type transparentIngress struct {
 	gapOnce                sync.Once
 	gapErr                 error
 	dials                  sync.WaitGroup
-	dialLifecycle          transparentDialLifecycle
-	opaquePump             *opaquePumpLifecycle
-	opaqueArchive          *opaqueRetirementArchive
-	sourceCloseCompleted   bool
-	upstreamCloseCompleted bool
 	requests               atomic.Int64
 	readBytes              atomic.Int64
 	writeBytes             atomic.Int64
-	wire                   *vpntunnel.TCPStreamObserver
-	wireReadErrors         []error
-	wireChanged            chan struct{}
-	wireVersion            uint64
-	retirementStarted      bool
-	retirementDone         chan struct{}
 	gateway                *gatewayTCP
 
-	tlsHandshakeError          string
-	tlsHandshakeComplete       bool
-	tlsRecordBoundaries        bool
-	tlsPreapplicationPublished bool
-	httpRetirement             *tunnelHTTPRetirement
-	liveTLS                    *tlsInputCheckpoint
-	liveHTTP                   *retiringTunnelHTTPConn
+	tlsHandshakeError    string
+	tlsHandshakeComplete bool
+	tlsRecordBoundaries  bool
 	opaqueLayer                string
 	opaqueTLS                  *opaqueTLSLayer
 	lastDialDestination        string
@@ -93,26 +77,6 @@ type transparentIngress struct {
 	dialFallbackReason         string
 	dialFallbackHost           string
 	dialFallbackSelected       string
-}
-
-func (t *transparentIngress) setLiveTLSOwner(owner *tlsInputCheckpoint) {
-	t.mu.Lock()
-	t.liveTLS = owner
-	t.mu.Unlock()
-}
-
-func (t *transparentIngress) setLiveHTTPOwner(owner *retiringTunnelHTTPConn) {
-	t.mu.Lock()
-	t.liveHTTP = owner
-	t.mu.Unlock()
-}
-
-// Copy pointers under the ingress lock; callers must release it before taking
-// a TLS/parser/ticket lock or waiting for an admission result.
-func (t *transparentIngress) liveInputOwners() (*tlsInputCheckpoint, *retiringTunnelHTTPConn, bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.liveTLS, t.liveHTTP, t.closed
 }
 
 func transparentTarget(r *http.Request) (string, netip.AddrPort, error) {
@@ -130,7 +94,7 @@ func transparentTarget(r *http.Request) (string, netip.AddrPort, error) {
 func newTransparentIngress(n *Netplane, l *listener, c *boundConn, protocol string, target netip.AddrPort) *transparentIngress {
 	ctx, cancel := context.WithCancel(c.sourceContext)
 	t := &transparentIngress{n: n, l: l, c: c, id: store.ID("tunnel"), protocol: protocol, original: target,
-		ctx: ctx, cancel: cancel, upstream: map[*transparentUpstreamConn]bool{}, closeDone: make(chan struct{}), retirementDone: make(chan struct{})}
+		ctx: ctx, cancel: cancel, upstream: map[*transparentUpstreamConn]bool{}, closeDone: make(chan struct{})}
 	t.transport = c.binding.Transport.Clone()
 	t.transport.Proxy = nil
 	t.transport.DialContext = t.dial
@@ -186,9 +150,6 @@ func transparentRequestFacts(r *http.Request) *contracts.NativeStreamTransportFa
 }
 
 func transparentRoundTrip(fallback *http.Transport, original, outgoing *http.Request) (*http.Response, error) {
-	if request, ok := original.Context().Value(httpConnectSourceKey{}).(httpConnectRequest); ok && request.source.transport != nil {
-		return request.source.transport.RoundTrip(outgoing)
-	}
 	if p, ok := original.Context().Value(proxyHTTP2IngressKey{}).(*proxyHTTP2Ingress); ok {
 		return p.transport.RoundTrip(outgoing)
 	}
@@ -200,6 +161,10 @@ func transparentRoundTrip(fallback *http.Transport, original, outgoing *http.Req
 
 func transparentNoRoute(err error) bool {
 	return errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.ENETUNREACH)
+}
+
+func typedConnectRefused(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED)
 }
 
 func transparentIPv6Destination(destination string) (host, port string, ok bool) {
@@ -275,10 +240,8 @@ func (t *transparentIngress) dial(ctx context.Context, network, authority string
 		return nil, context.Canceled
 	}
 	t.dials.Add(1)
-	task := t.beginDialTask(network)
 	t.mu.Unlock()
 	defer t.dials.Done()
-	defer func() { t.endDialTask(task, result, resultErr) }()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(t.ctx, cancel)
@@ -305,34 +268,17 @@ func (t *transparentIngress) dial(ctx context.Context, network, authority string
 			}
 			if err == nil {
 				conn, routeSelected, err = t.n.dialUpstream(ctx, dialer, network, destination)
-				task.DirectReturned = !routeSelected && t.gateway == nil && t.connectChannel == nil && t.upstreamAddress == "" && t.parentTunnelID == ""
 			}
 		}
-	}
-	task.Destination = destination
-	task.ConnectRefused = task.DirectReturned && typedConnectRefused(err)
-	task.ContextLiveAtResult = ctx.Err() == nil
-	task.ConnectionReturned = conn != nil
-	if conn != nil {
-		t.mu.Lock()
-		t.dialLifecycle.ConnectionsReturned++
-		t.mu.Unlock()
 	}
 	attemptedDestination := destination
 	initialErr := err
 	fallbackReason, fallbackHost, fallbackSelected := "", "", ""
 	if err != nil && !routeSelected && t.applicationEndpoint == "" && transparentNoRoute(err) && (t.c.capture == nil || !t.c.capture.GatewayTCP) {
-		task.FallbackStarted = true
 		if override != "" {
 			fallbackReason = "ipv6_no_route_explicit_override_preserved"
 		} else {
 			conn, fallbackHost, fallbackReason, fallbackSelected, err = t.dialIPv4AfterNoRoute(ctx, network, destination, authority, err)
-			if conn != nil {
-				task.ConnectionReturned = true
-				t.mu.Lock()
-				t.dialLifecycle.ConnectionsReturned++
-				t.mu.Unlock()
-			}
 			if fallbackSelected != "" {
 				destination = fallbackSelected
 			}
@@ -353,7 +299,6 @@ func (t *transparentIngress) dial(ctx context.Context, network, authority string
 		owned = &transparentUpstreamConn{Conn: conn, owner: t}
 		t.mu.Lock()
 		t.upstream[owned] = true
-		t.dialLifecycle.ConnectionsRegistered++
 		t.mu.Unlock()
 	}
 	data := map[string]any{"tunnelId": t.id, "sessionId": t.c.binding.Info.SessionID, "bindingId": t.c.binding.Info.BindingID,
@@ -397,7 +342,6 @@ func (t *transparentIngress) dial(ctx context.Context, network, authority string
 		}
 		return nil, eventErr
 	}
-	task.ResultPublished = true
 	if err != nil {
 		return nil, err
 	}
@@ -417,7 +361,6 @@ func (t *transparentIngress) close() error {
 		t.mu.Lock()
 		t.closed = true
 		t.mu.Unlock()
-		t.signalWireChanged()
 		t.cancel()
 		t.mu.Lock()
 		gateway := t.gateway
@@ -427,7 +370,6 @@ func (t *transparentIngress) close() error {
 		}
 		t.dials.Wait()
 		t.mu.Lock()
-		t.dialLifecycle.TasksJoined = true
 		conns := make([]*transparentUpstreamConn, 0, len(t.upstream))
 		for conn := range t.upstream {
 			conns = append(conns, conn)
@@ -471,19 +413,6 @@ type transparentSourceConn struct {
 func (c *transparentSourceConn) Read(b []byte) (int, error) {
 	n, err := c.Conn.Read(b)
 	c.owner.readBytes.Add(int64(n))
-	if c.owner.wire != nil {
-		c.owner.mu.Lock()
-		c.owner.wire.Observe(b[:n], err)
-		if err != nil && err != io.EOF {
-			c.owner.wireReadErrors = append(c.owner.wireReadErrors, err)
-		}
-		c.owner.wireVersion++
-		if c.owner.wireChanged != nil {
-			close(c.owner.wireChanged)
-			c.owner.wireChanged = nil
-		}
-		c.owner.mu.Unlock()
-	}
 	return n, err
 }
 func (c *transparentSourceConn) Write(b []byte) (int, error) {
@@ -536,7 +465,6 @@ func (t *transparentIngress) event(kind, lifecycle, code string) error {
 	}
 	t.mu.Lock()
 	handshakeError, handshakeComplete := t.tlsHandshakeError, t.tlsHandshakeComplete
-	httpRetirement := t.httpRetirement
 	opaqueLayer, opaqueTLS := t.opaqueLayer, t.opaqueTLS
 	t.mu.Unlock()
 	if opaqueLayer != "" {
@@ -546,23 +474,10 @@ func (t *transparentIngress) event(kind, lifecycle, code string) error {
 			data["tlsApplication"] = opaqueTLS
 		}
 	}
-	if httpRetirement != nil {
-		data["httpRetirement"] = httpRetirement.facts()
-		data["applicationReadBytes"] = httpRetirement.applicationReadBytes
-		data["applicationReadEOF"] = httpRetirement.applicationReadEOF
-		data["applicationReadFailed"] = httpRetirement.applicationReadErr != nil
-		data["cleanEmptyHttp"] = httpRetirement.cleanEmpty()
-	}
 	if handshakeError != "" {
 		data["tlsHandshakeStage"] = "downstream"
 		data["tlsHandshakeError"] = handshakeError
 		data["tlsHandshakeComplete"] = handshakeComplete
-	}
-	if kind == "network.tunnel_closed" || kind == "network.tunnel_retirement_unknown" {
-		data["producersRetired"] = kind == "network.tunnel_closed"
-	}
-	if kind == "network.tunnel_closed" {
-		data["captureSourceRetired"] = true
 	}
 	if err := t.n.DB.Append(context.Background(), t.l.workspaceID, kind, t.c.binding.Info.BindingID, data); err != nil {
 		t.c.binding.stop()
@@ -573,12 +488,12 @@ func (t *transparentIngress) event(kind, lifecycle, code string) error {
 
 func (t *transparentIngress) gap(reason string) error {
 	t.gapOnce.Do(func() {
-		t.gapErr = t.appendGap(reason, nil)
+		t.gapErr = t.appendGap(reason)
 	})
 	return t.gapErr
 }
 
-func (t *transparentIngress) appendGap(reason string, proof *tlsPreapplicationFailure) error {
+func (t *transparentIngress) appendGap(reason string) error {
 	data := map[string]any{"reason": reason, "captureSourceId": t.id, "tunnelId": t.id, "sessionId": t.c.binding.Info.SessionID,
 		"bindingId": t.c.binding.Info.BindingID, "deviceId": t.l.deviceID, "generation": t.c.binding.Info.Revision,
 		"protocol": t.protocol}
@@ -589,21 +504,7 @@ func (t *transparentIngress) appendGap(reason string, proof *tlsPreapplicationFa
 	if t.parentTunnelID != "" {
 		data["parentTunnelId"], data["protocolLayer"] = t.parentTunnelID, connectProtocolLayer
 	}
-	t.mu.Lock()
-	httpRetirement := t.httpRetirement
-	t.mu.Unlock()
-	if httpRetirement != nil {
-		data["httpRetirement"] = httpRetirement.facts()
-	}
-	if proof != nil {
-		data["tlsPreapplication"] = proof
-	}
-	var err error
-	if proof != nil {
-		err = t.n.publishTLSPreapplicationGap(t.l.workspaceID, t.c.binding.Info, data)
-	} else {
-		err = t.n.DB.Append(context.Background(), t.l.workspaceID, "network.capture_gap", t.c.binding.Info.BindingID, data)
-	}
+	err := t.n.DB.Append(context.Background(), t.l.workspaceID, "network.capture_gap", t.c.binding.Info.BindingID, data)
 	if err != nil {
 		t.c.binding.stop()
 		return err
@@ -612,55 +513,30 @@ func (t *transparentIngress) appendGap(reason string, proof *tlsPreapplicationFa
 }
 
 func (t *transparentIngress) retire(source net.Conn, terminal string, cancelled bool) {
-	defer close(t.retirementDone)
-	defer t.c.unregisterLiveInputOwner(t)
 	if cancelled && terminal == "" {
 		terminal = "tunnel_cancelled"
 	}
-	t.mu.Lock()
-	t.retirementStarted = true
-	retirement := t.httpRetirement
 	opaque := t.protocol == "opaque" || t.opaqueLayer != ""
-	preapplicationPublished := t.tlsPreapplicationPublished
-	t.mu.Unlock()
-	t.signalWireChanged()
-	cleanEmpty := retirement != nil && retirement.cleanEmpty()
 	if cancelled && !opaque {
 		_ = t.gap("transparent_tunnel_cancelled")
 	}
-	if !opaque && (terminal != "" || t.requests.Load() == 0 && !cleanEmpty) {
-		if terminal != "transparent_tls_handshake_failed" || !preapplicationPublished || cancelled {
-			_ = t.gap("transparent_http_capture_incomplete")
-		}
+	if !opaque && terminal != "" && terminal != "transparent_tls_handshake_failed" {
+		_ = t.gap("transparent_http_capture_incomplete")
 	}
 	var cleanupErr error
 	sourceErr := source.Close()
-	t.mu.Lock()
-	t.sourceCloseCompleted = sourceErr == nil || errors.Is(sourceErr, net.ErrClosed)
-	t.mu.Unlock()
 	if sourceErr != nil && !errors.Is(sourceErr, net.ErrClosed) {
 		cleanupErr = errors.Join(errors.New("TRANSPARENT_SOURCE_CLOSE_UNCONFIRMED"), sourceErr)
 	}
 	upstreamErr := t.close()
-	t.mu.Lock()
-	t.upstreamCloseCompleted = upstreamErr == nil
-	t.mu.Unlock()
 	if err := upstreamErr; err != nil {
 		cleanupErr = errors.Join(cleanupErr, errors.New("TRANSPARENT_UPSTREAM_CLOSE_UNCONFIRMED"), err)
-	}
-	if t.wire != nil {
-		if err := t.publishTCPHostReceipt(terminal, cancelled, cleanupErr); err != nil {
-			t.c.recordSourceFailure(err)
-			_ = t.gap("transparent_tcp_receipt_unconfirmed")
-		}
 	}
 	if cleanupErr != nil {
 		t.c.recordSourceFailure(cleanupErr)
 		_ = t.gap("transparent_tunnel_cleanup_unconfirmed")
-		_ = t.event("network.tunnel_retirement_unknown", "unknown", cleanupErr.Error())
-		return
-	}
-	if err := t.event("network.tunnel_closed", "closed", terminal); err != nil {
+		_ = t.event("network.tunnel_closed", "failed", cleanupErr.Error())
+	} else if err := t.event("network.tunnel_closed", "closed", terminal); err != nil {
 		t.c.recordSourceFailure(err)
 	}
 }
@@ -726,10 +602,6 @@ func (n *Netplane) connectStream(l *listener, c *boundConn, w http.ResponseWrite
 		c.recordSourceFailure(err)
 		return
 	}
-	c.registerLiveInputOwner(t)
-	// Only this fresh original carrier owns offset-zero TCP observations.
-	// Nested HTTP CONNECT children retain the native ID but a different layer.
-	t.wire = vpntunnel.NewTCPStreamObserver(tcpHostStreamProducer, false)
 	cancelDone := make(chan struct{})
 	stop := context.AfterFunc(t.ctx, func() {
 		defer close(cancelDone)
@@ -782,9 +654,6 @@ func (n *Netplane) connectStream(l *listener, c *boundConn, w http.ResponseWrite
 			capture := newOpaqueCapture(t)
 			reader := capture.reader("device_to_upstream", replay)
 			captureUnrelayedPrefix(reader, replay)
-			wire := t.wire.Snapshot()
-			reader.facts.ReadEOF = wire.ReadEOF && t.ctx.Err() == nil
-			reader.facts.ReadError = wire.ReadError
 			capture.retire(reader.finish(0, nil), opaqueDirectionFacts{Direction: "upstream_to_device"}, terminal)
 		}()
 		if err = raw.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
@@ -840,8 +709,6 @@ func closeTransparentWrite(conn net.Conn) {
 			conn = typed.Conn
 		case *transparentUpstreamConn:
 			conn = typed.Conn
-		case *tlsRecordBoundaryConn:
-			conn = typed.Conn
 		default:
 			if half, ok := conn.(interface{ CloseWrite() error }); ok {
 				_ = half.CloseWrite()
@@ -864,11 +731,6 @@ func (t *transparentIngress) pumpOpaque(source net.Conn) (terminal string) {
 		return "transparent_tunnel_draining"
 	}
 	defer t.c.leaveRequest()
-	pump := &opaquePumpLifecycle{}
-	t.mu.Lock()
-	t.opaquePump = pump
-	t.mu.Unlock()
-	defer func() { t.mu.Lock(); pump.Returned = true; t.mu.Unlock() }()
 	capture := newOpaqueCapture(t)
 	outbound := opaqueDirectionFacts{Direction: "device_to_upstream"}
 	inbound := opaqueDirectionFacts{Direction: "upstream_to_device"}
@@ -876,11 +738,6 @@ func (t *transparentIngress) pumpOpaque(source net.Conn) (terminal string) {
 	outboundReader := capture.reader(outbound.Direction, source)
 	upstream, err := t.opaqueUpstream()
 	if err != nil {
-		t.mu.Lock()
-		// This positive branch observation belongs to the synchronous original
-		// pump. No copy task has been launched, rather than merely zero IO counts.
-		pump.FailedDialWithoutRelay = upstream == nil
-		t.mu.Unlock()
 		// Protocol inspection already observed this prefix. Retain those real
 		// bytes even if no upstream connection can accept them; no additional
 		// source read or successful relay is implied.
@@ -898,15 +755,9 @@ func (t *transparentIngress) pumpOpaque(source net.Conn) (terminal string) {
 		closeTransparentWrite(destination)
 		done <- relayResult{reader.finish(written, err), err}
 	}
-	t.mu.Lock()
-	pump.RelayStarted = 2
-	t.mu.Unlock()
 	go relay(upstream, outboundReader)
 	go relay(source, capture.reader(inbound.Direction, upstream))
 	accept := func(result relayResult) {
-		t.mu.Lock()
-		pump.RelayJoined++
-		t.mu.Unlock()
 		if result.facts.Direction == outbound.Direction {
 			outbound = result.facts
 		} else {

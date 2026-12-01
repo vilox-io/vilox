@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { call } from "./bridge";
-import { Empty, Modal, json } from "./components/ui";
+import { Empty, Modal } from "./components/ui";
 import { WorkspaceForm, RunForm } from "./features/Forms";
 import { DeviceWorkspace } from "./features/DeviceWorkspace";
 import { GoalExecution } from "./features/GoalExecution";
@@ -12,14 +12,13 @@ import { RunTable, ReportView } from "./features/Runs";
 import { NetworkPage } from "./features/Network";
 import { Settings } from "./features/Settings";
 import { PluginCenter } from "./features/Plugins";
-import { LiveRun, PendingRunAssignments } from "./features/LiveRun";
-import { Workbench, InputRecovery } from "./features/Workbench";
+import { LiveRun } from "./features/LiveRun";
+import { Workbench } from "./features/Workbench";
 import { downloadMessage } from "./native-download";
 import { openReportArchive, closeReportArchive, type ReportArchiveSource } from "./report-archive";
 import { PAGES, MAIN_PAGES, CONTEXT_PAGES, routeTarget } from "./navigation";
 import type { StudioCollection } from "./snapshot-refresh";
 import { StudioContext, useStudioController } from "./StudioContext";
-import { deviceRecoveryPlan } from "./device-state";
 export { openCurrentReport } from "./studio-state";
 
 export function App() {
@@ -121,8 +120,6 @@ export function App() {
     setExploreDevices,
     selectedRun,
     setSelectedRun,
-    attention,
-    setAttention,
     search,
     setSearch,
     reconnect,
@@ -167,27 +164,6 @@ export function App() {
   useEffect(() => {
     if (page !== "runs" && archiveOwner.current) closeImportedReport();
   }, [page]);
-  const problem = devices.filter(device => deviceRecoveryPlan(
-    device,
-    preparations.find(item => item.preparationId === device.preparationId),
-    manualHolds.find(item => item.holdId === device.holdId),
-  ).blockers.length > 0);
-  const attentionDevice = attention?.device;
-  const attentionRecovery = attentionDevice
-    ? deviceRecoveryPlan(
-        attentionDevice,
-        preparations.find(item => item.preparationId === attentionDevice.preparationId),
-        manualHolds.find(item => item.holdId === attentionDevice.holdId),
-        attention?.unknownInput,
-      )
-    : undefined;
-  function openAttentionDevice() {
-    if (!attentionDevice) return;
-    const deviceId = attentionDevice.deviceId;
-    setAttention(null);
-    studio.setSelectedDeviceId(deviceId);
-    setPage("devices");
-  }
   return (
     <StudioContext.Provider value={studio}><div className="app">
       <aside className="sidebar">
@@ -259,13 +235,6 @@ export function App() {
           <div className="top-actions">
             <button className="subtle" onClick={() => setSearch(true)}>
               搜索 <kbd>⌘K</kbd>
-            </button>
-            <button
-              className={problem.length ? "attention-button" : "subtle"}
-              disabled={!!archive || !problem.length}
-              onClick={() => setAttention({ device: problem[0], unknownInput: false })}
-            >
-              ! 需要处理 {problem.length}
             </button>
           </div>
         </header>
@@ -374,7 +343,6 @@ export function App() {
             <button onClick={() => setPage("runs")}>运行与证据</button>
           </div>}
           {archiveError && <div className="error-banner" role="alert">{archiveError}<button aria-label="关闭报告归档提示" onClick={() => setArchiveError("")}>×</button></div>}
-          {!archive && workspace && <PendingRunAssignments key={workspace} workspace={workspace} online={online} perform={perform} />}
           {!archive && !workspace && online && !["devices", "settings", "plugins", "overview"].includes(page) && (
             <Empty
               title="建立第一个工作区"
@@ -557,51 +525,6 @@ export function App() {
                 setSelectedRun(run); setReport(null); setDialog(null); setPage("runs");
               }} />
           </>)}
-        </Modal>
-      )}
-      {attentionDevice && (
-        <Modal
-          title={attentionDevice.alias ?? attentionDevice.model ?? "设备需要处理"}
-          close={() => setAttention(null)}
-        >
-          <p>这里保留设备、原操作、接入与连接事实。恢复动作按当前阻断原因提供；未知操作不会被自动重试。</p>
-          {attentionRecovery?.blockers.map(blocker => (
-            <p key={blocker.code} role="status">{blocker.detail}</p>
-          ))}
-          {attentionDevice.activeInputId && <InputRecovery key={workspace + ":" + attentionDevice.deviceId} device={attentionDevice} />}
-          <div className="actions">
-            {attentionRecovery?.canResetExecution && (
-              <button disabled={!online} onClick={() => void perform(
-                () => call("device.resetExecution", workspace, { deviceId: attentionDevice.deviceId, holdId: attentionDevice.holdId }),
-                "执行会话重置请求已完成，请核对更新后的连接与占用状态。",
-              )}>重置执行会话</button>
-            )}
-            {attentionRecovery?.actions
-              .filter(action => action.kind === "review_preparation" || action.kind === "review_device")
-              .map(action => (
-                <button key={action.kind} type="button" onClick={openAttentionDevice}>
-                  {action.label}
-                </button>
-              ))}
-          </div>
-          {attentionRecovery?.actions
-            .filter(action => action.kind === "review_preparation" || action.kind === "review_device")
-            .map(action => <p key={action.kind + ":detail"} className="muted">{action.detail}</p>)}
-          {!attentionRecovery?.actions.length && (
-            <p className="muted">当前没有可由本弹窗安全执行的动作；请保留以上原因并按设备原记录继续核对。</p>
-          )}
-          <details>
-            <summary>诊断详情</summary>
-            <pre>
-              {json({
-                deviceId: attentionDevice.deviceId,
-                sessionId: attentionDevice.sessionId,
-                control: attentionDevice.control,
-                blockers: attentionRecovery?.blockers,
-                actions: attentionRecovery?.actions,
-              })}
-            </pre>
-          </details>
         </Modal>
       )}
       {search && (

@@ -42,10 +42,7 @@ func (s *AndroidCaptureService) sourceObservation(ctx context.Context, r android
 		}
 	}
 	s.n.mu.Lock()
-	current, _, admissionErr := s.record(ctx, r.Capture.WorkspaceID, r.Capture.CaptureID)
-	if admissionErr == nil && current.SourceRetirement != nil {
-		admissionErr = errors.New("NETWORK_CAPTURE_SOURCE_RETIREMENT_ADMISSION_CLOSED")
-	}
+	_, _, admissionErr := s.record(ctx, r.Capture.WorkspaceID, r.Capture.CaptureID)
 	s.n.mu.Unlock()
 	if admissionErr != nil {
 		return ctx, noop, admissionErr
@@ -72,11 +69,7 @@ func (s *AndroidCaptureService) sourceObservation(ctx context.Context, r android
 		err = errors.New("ANDROID_CAPTURE_DEVICE_OWNER_CHANGED")
 	}
 	if err == nil {
-		current, _, readErr := s.record(ctx, r.Capture.WorkspaceID, r.Capture.CaptureID)
-		err = readErr
-		if err == nil && current.SourceRetirement != nil {
-			err = errors.New("NETWORK_CAPTURE_SOURCE_RETIREMENT_ADMISSION_CLOSED")
-		}
+		_, _, err = s.record(ctx, r.Capture.WorkspaceID, r.Capture.CaptureID)
 	}
 	cleanup, _ := ctx.Value(androidCaptureCleanupKey{}).(bool)
 	if err == nil && (n.captureObserversDraining || n.shuttingDown && !cleanup) {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { call, readOriginalRequest, requestReference, requestResultUnconfirmed, type StudioRequestReference } from "../bridge";
+import { call } from "../bridge";
 import { Modal } from "../components/ui";
 import type { BaselineContext, BaselineRecord, BaselineSource, EvidencePayload } from "../generated/protocol";
 
@@ -106,23 +106,13 @@ function contextFrom(form: FormData): BaselineContext {
 function confirmedRecord(value: unknown, workspace: string, name?: string): BaselineRecord {
   const approval = approvalValue(value), record = object(value, "原基线批准回执");
   if (approval.workspaceId !== workspace || name !== undefined && approval.name !== name)
-    throw new Error("原基线批准回执身份不一致，保留原请求定位符。");
+    throw new Error("基线批准回执身份不一致。");
   if (record.importSource !== undefined) {
     const source = object(record.importSource, "导入源回执");
-    if (typeof source.sha256 !== "string" || typeof source.evidenceId !== "string" || !source.evidenceId.trim()) throw new Error("导入源回执不完整，保留原请求定位符。");
+    if (typeof source.sha256 !== "string" || typeof source.evidenceId !== "string" || !source.evidenceId.trim()) throw new Error("导入源回执不完整。");
     approvalValue(source.importedApproval); contextValue(source.declaredContext);
   }
   return record as unknown as BaselineRecord;
-}
-
-const pendingKey = (workspace: string) => `vilox:baseline-request:${workspace}`;
-function savedPending(workspace: string): StudioRequestReference | undefined {
-  const text = localStorage.getItem(pendingKey(workspace));
-  if (!text) return;
-  const value = object(JSON.parse(text), "原基线请求");
-  if (value.workspaceId !== workspace || !["baseline.accept", "baseline.import"].includes(value.method as string) || typeof value.requestId !== "string" || !value.requestId)
-    throw new Error("原基线请求定位符无效；请保留记录并检查，未派发新批准。");
-  return value as unknown as StudioRequestReference;
 }
 
 export function BaselineAssets({ workspace, online }: { workspace: string; online: boolean }) {
@@ -139,8 +129,6 @@ export function BaselineAssets({ workspace, online }: { workspace: string; onlin
   const [importReady, setImportReady] = useState(false);
   const [importChecked, setImportChecked] = useState(false);
   const [receipt, setReceipt] = useState<BaselineRecord>();
-  const [pending, setPending] = useState<StudioRequestReference>();
-  const [pendingError, setPendingError] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const scope = useRef({ workspace, version: 0 });
@@ -151,8 +139,7 @@ export function BaselineAssets({ workspace, online }: { workspace: string; onlin
     mounted.current = true;
     setOpen(false); setName(""); setEvidenceId(""); setEvidence(undefined); setEvidenceReady(false); setAcceptChecked(false);
     setSourceType(""); setExported(undefined); setImported(undefined); setImportName(""); setImportReady(false); setImportChecked(false);
-    setReceipt(undefined); setError(""); setBusy(""); setPending(undefined); setPendingError("");
-    try { setPending(savedPending(workspace)); } catch (error) { setPendingError(message(error)); }
+    setReceipt(undefined); setError(""); setBusy("");
     return () => { mounted.current = false; generation.current++; };
   }, [workspace]);
   useEffect(() => () => { if (exported) URL.revokeObjectURL(exported.url); }, [exported]);
@@ -171,58 +158,29 @@ export function BaselineAssets({ workspace, online }: { workspace: string; onlin
     finally { inFlight.current = false; if (mounted.current) setBusy(""); }
   }
   async function approve(method: "baseline.accept" | "baseline.import") {
-    if (!online || inFlight.current || pending || pendingError) return;
+    if (!online || inFlight.current) return;
     if (method === "baseline.accept" && (!evidence || !evidenceReady || !acceptChecked) || method === "baseline.import" && (!imported || !importReady || !importChecked)) return;
-    const reference = requestReference(method, workspace), version = scope.current.version;
+    const version = scope.current.version;
     changed(); const visit = generation.current;
     const chosenName = (method === "baseline.accept" ? name : importName).trim();
     inFlight.current = true; setBusy(method); setReceipt(undefined);
     try {
-      // Only the locator is durable; unknown approval results are read back, never replayed.
-      localStorage.setItem(pendingKey(workspace), JSON.stringify(reference)); setPending(reference);
-      let record: BaselineRecord;
-      try {
-        record = method === "baseline.accept"
-          ? await call("baseline.accept", workspace, { name: chosenName, evidenceId: evidence!.item.evidenceId }, reference.requestId)
-          : await call("baseline.import", workspace, { name: chosenName, source: imported!.text }, reference.requestId);
-      } catch (error) {
-        if (!requestResultUnconfirmed(error)) { localStorage.removeItem(pendingKey(workspace)); if (mounted.current && scope.current.version === version) setPending(undefined); }
-        throw error;
-      }
+      const record = method === "baseline.accept"
+        ? await call("baseline.accept", workspace, { name: chosenName, evidenceId: evidence!.item.evidenceId })
+        : await call("baseline.import", workspace, { name: chosenName, source: imported!.text });
       const confirmed = confirmedRecord(record, workspace, chosenName);
       if (method === "baseline.accept" && confirmed.evidenceId !== evidence!.item.evidenceId ||
           method === "baseline.import" && confirmed.importSource?.sha256 !== imported!.hash)
-        throw new Error("基线批准回执与原截图或来源文件不一致，保留原请求定位符。");
-      localStorage.removeItem(pendingKey(workspace));
-      if (mounted.current && scope.current.version === version) setPending(undefined);
+        throw new Error("基线批准回执与原截图或来源文件不一致。");
       if (current(version, visit)) { setReceipt(confirmed); setAcceptChecked(false); setImportChecked(false); }
     } catch (error) { if (current(version, visit)) setError(message(error)); }
     finally { inFlight.current = false; if (mounted.current) setBusy(""); }
   }
-  async function readback() {
-    if (!online || !pending || inFlight.current) return;
-    const reference = pending, version = scope.current.version;
-    inFlight.current = true; setBusy("readback"); setError("");
-    try {
-      const response = await readOriginalRequest(reference);
-      if (response.error) {
-        localStorage.removeItem(pendingKey(reference.workspaceId));
-        if (mounted.current && scope.current.version === version) setPending(undefined);
-        throw new Error(response.error.message);
-      }
-      const result = confirmedRecord(response.result, reference.workspaceId);
-      localStorage.removeItem(pendingKey(reference.workspaceId));
-      if (mounted.current && scope.current.version === version) { setPending(undefined); setReceipt(result); }
-    } catch (error) { if (mounted.current && scope.current.version === version) setError(message(error)); }
-    finally { inFlight.current = false; if (mounted.current) setBusy(""); }
-  }
-  const blocked = !online || !!busy || !!pending || !!pendingError;
+  const blocked = !online || !!busy;
   return <>
     <button type="button" onClick={() => setOpen(true)}>视觉基线</button>
     {open && <Modal title="测试资产 · 视觉基线" close={() => setOpen(false)}><div className="baseline-assets">
       <p>当前工作区 <code>{workspace}</code>。视觉基线只表达人工批准的静态视觉预期，不证明业务逻辑或本次运行通过。本面板只读取已有截图证据，不操作设备。</p>
-      {pendingError && <p role="alert">{pendingError}</p>}
-      {pending && <div className="notice notice-block" role="status"><p>原批准请求尚未确认；保留原定位符，不能再次批准。</p><p><code>{pending.workspaceId} · {pending.method} · {pending.requestId}</code></p><button disabled={!online || !!busy} onClick={() => void readback()}>读回原基线批准请求</button></div>}
       {error && <p role="alert" className="warning-text">{error}</p>}
       {receipt && <section aria-label="本地人工批准回执"><h3>本地人工批准回执</h3><ApprovalFacts record={receipt} />
         {receipt.importSource && <><p>导入源文件证据 ID <code>{receipt.importSource.evidenceId}</code> · SHA-256 <code>{receipt.importSource.sha256}</code>。源文件的原批准身份仍是导入声明；以上批准人为本次本地回执。</p>

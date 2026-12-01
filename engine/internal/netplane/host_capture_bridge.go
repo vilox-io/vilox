@@ -340,8 +340,7 @@ func (n *Netplane) hostCaptureSourceAdmissionLocked(l *listener, source captureI
 		return err
 	}
 	b := n.hostCaptureBridges[r.ID]
-	// A checkpoint writer preserves the same completed active source/lease.
-	if r.State == "active" && (r.Pending == "" || hostCaptureCheckpointWriter(r.Pending)) && r.Registry.ProviderEpoch != "" && lease.State == "active" && b.generation == r.Configuration.Generation {
+	if r.State == "active" && r.Pending == "" && r.Registry.ProviderEpoch != "" && lease.State == "active" && b.generation == r.Configuration.Generation {
 		return nil
 	}
 	if allowAdd {

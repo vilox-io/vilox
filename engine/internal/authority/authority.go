@@ -104,9 +104,6 @@ func (a *Authority) Acquire(ctx context.Context, workspace, device, owner, kind 
 	if e != nil {
 		return contracts.Hold{}, e
 	}
-	if d.Fenced {
-		return contracts.Hold{}, &Error{Code: "INPUT_FENCED", NotAdmitted: true}
-	}
 	if d.HoldID != "" {
 		return contracts.Hold{}, errors.New("DEVICE_BUSY")
 	}
@@ -156,13 +153,8 @@ func pending(i contracts.NativeInput) bool {
 	return i.Settlement == "running"
 }
 
-// Ownership expiry does not quarantine a device. Keep quarantine and old-epoch
-// rejection distinct, while preserving the finalizer's existing hold exception.
 func inputOwnershipError(h contracts.Hold, d contracts.Device, id string, retiring bool) error {
-	if !retiring && (d.Fenced || d.Epoch != h.Epoch) || retiring && d.HoldID != h.HoldID {
-		return &Error{Code: "INPUT_FENCED", InputID: id, Settlement: "not_sent", NotAdmitted: true}
-	}
-	if !retiring && (h.State != "active" || d.HoldID != h.HoldID) {
+	if h.State != "active" || d.HoldID != h.HoldID {
 		return &Error{Code: "HOLD_NOT_ACTIVE", InputID: id, Settlement: "not_sent", NotAdmitted: true}
 	}
 	return nil
@@ -175,22 +167,7 @@ func (a *Authority) Input(ctx context.Context, workspace, hold, attempt, id, op 
 // RetireRunApp admits only the finalizer's preclaimed termination of the
 // frozen App after managed producers have closed. It keeps the original hold.
 func (a *Authority) RetireRunApp(ctx context.Context, workspace, hold, id, app string) (contracts.NativeInput, error) {
-	input, err := a.input(ctx, workspace, hold, "", id, "terminate", map[string]any{"app": app}, "", "", nil, true)
-	if err == nil || !appRetirementCanUsePlatformManager(err) {
-		return input, err
-	}
-	// An interrupted terminate may be provable through independent evidence:
-	// the App's end state does not require the dead executor. Reconcile first;
-	// it never dispatches another terminate and leaves an unprovable input
-	// untouched for the platform-manager path below.
-	if reconciled, ok, reconcileErr := a.retireRunAppReconciled(ctx, workspace, hold, id, app); reconcileErr == nil && ok {
-		return reconciled, nil
-	}
-	managed, managedErr := a.retireRunAppWithPlatformManager(ctx, workspace, hold, id, app)
-	if managedErr == nil {
-		return managed, nil
-	}
-	return managed, errors.Join(err, managedErr)
+	return a.input(ctx, workspace, hold, "", id, "terminate", map[string]any{"app": app}, "", "", nil, true)
 }
 
 func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op string, params map[string]any, sourceID, requestHash string, settledState *store.InputState, retiring bool) (contracts.NativeInput, error) {
@@ -262,11 +239,7 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	if preview.ActiveInputID != "" {
 		return contracts.NativeInput{}, &Error{Code: "DEVICE_BUSY", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
 	}
-	if retiring && preview.Fenced {
-		e = RequireControl(preview)
-	} else {
-		preview, e = a.ConfirmControl(ctx, preview)
-	}
+	preview, e = a.ConfirmControl(ctx, preview)
 	if e != nil {
 		return contracts.NativeInput{}, e
 	}
@@ -391,7 +364,9 @@ func (a *Authority) uncertainLocked(workspace string, i contracts.NativeInput) (
 	}
 	d, e := a.Device(context.Background(), i.DeviceID)
 	if e == nil {
-		d.Fenced = true
+		if d.ActiveInputID == i.InputID {
+			d.ActiveInputID = ""
+		}
 		e = a.Store.Batch(context.Background(), []store.Doc{{Kind: "input", ID: i.InputID, Workspace: workspace, Value: i}, {Kind: "device", ID: d.DeviceID, Value: d}}, "input.uncertain", i.InputID, nil)
 	}
 	if e != nil {
@@ -411,7 +386,7 @@ func (a *Authority) StopManual(ctx context.Context, workspace, device, expectedH
 	if err != nil {
 		return err
 	}
-	if h.HoldID != expectedHold || h.DeviceID != device || h.WorkspaceID != workspace || h.PrincipalID != principal || h.OwnerKind != "manual" || (h.State != "active" && h.State != "offline_hold" && h.State != "needs_attention") {
+	if h.HoldID != expectedHold || h.DeviceID != device || h.WorkspaceID != workspace || h.PrincipalID != principal || h.OwnerKind != "manual" || h.State != "active" {
 		return errors.New("MANUAL_STOP_FORBIDDEN")
 	}
 	return a.StopOwned(ctx, workspace, h)
@@ -443,8 +418,7 @@ func (a *Authority) stopOwned(ctx context.Context, workspace string, expected co
 		hold, err = a.Hold(ctx, expected.HoldID, workspace)
 		if err == nil && (d.DeviceID != expected.DeviceID || d.HoldID != expected.HoldID || hold.HoldID != expected.HoldID || hold.DeviceID != expected.DeviceID ||
 			hold.WorkspaceID != expected.WorkspaceID || hold.OwnerID != expected.OwnerID || hold.OwnerKind != expected.OwnerKind ||
-			hold.PrincipalID != expected.PrincipalID || hold.Epoch != expected.Epoch ||
-			(hold.State != "active" && hold.State != "offline_hold" && hold.State != "needs_attention")) {
+			hold.PrincipalID != expected.PrincipalID || hold.State != "active") {
 			err = errors.New("STOP_OWNER_CHANGED")
 		}
 		if err == nil && cancelledNetwork {
@@ -454,7 +428,7 @@ func (a *Authority) stopOwned(ctx context.Context, workspace string, expected co
 				err = errors.New("STOP_OWNER_REQUIRED")
 			}
 			cancelled := run.CancelRequested || containsString(run.CancelledDeviceIDs, expected.DeviceID)
-			if err == nil && cancelled && !d.Fenced && d.ActiveInputID == "" {
+			if err == nil && cancelled && d.ActiveInputID == "" {
 				var inputs []contracts.NativeInput
 				inputs, err = a.Inputs(ctx, expected.OwnerID)
 				unknown := false
@@ -566,37 +540,11 @@ func (a *Authority) Release(ctx context.Context, workspace, hold string) error {
 	if e != nil {
 		return e
 	}
-	inputs, e := a.Inputs(ctx, h.OwnerID)
-	if e != nil {
-		return e
-	}
-	unknown := false
-	for _, i := range inputs {
-		if i.DeviceID == h.DeviceID && !a.releaseResolved(ctx, i) {
-			unknown = true
-		}
-	}
-	clear, e := a.ClosuresClearDevice(ctx, h.OwnerID, h.DeviceID)
-	if e != nil {
-		return e
-	}
-	// Releasing an owner requires resolved inputs and closed producers. Fencing
-	// controls admission to the native connection, not ownership of a finished
-	// task. Keep that fence for explicit preparation/reset after releasing the
-	// hold; its presence alone must not create a Release/Prepare deadlock.
-	if unknown || !clear {
-		h.State = "needs_attention"
-		if e = a.Store.Put(ctx, "hold", hold, workspace, h); e != nil {
-			return e
-		}
-		return errors.New("CRITICAL_RESOURCE_UNRESOLVED")
-	}
 	h.State = "released"
 	h.ReleaseProof = store.ID("release")
 	if d.HoldID == hold {
 		d.HoldID = ""
 		d.ActiveInputID = ""
-		d.Fenced = false
 	}
 	return a.Store.Batch(ctx, []store.Doc{{Kind: "closure", ID: hold, Workspace: workspace, Value: contracts.ResourceClosure{ResourceID: hold, Kind: "device_hold", OwnerScope: h.OwnerKind, OwnerID: h.OwnerID, DeviceID: h.DeviceID, Critical: true, RequiredForVerdict: true, Status: "closed", ProofRef: h.ReleaseProof}}, {Kind: "hold", ID: hold, Workspace: workspace, Value: h}, {Kind: "device", ID: d.DeviceID, Value: d}}, "hold.released", hold, map[string]any{"proof": h.ReleaseProof})
 }

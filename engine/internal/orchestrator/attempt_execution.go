@@ -12,17 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 )
-
-// WebView transports retain the run as their authority owner, while their
-// lifetime and closure receipts belong to exactly one attempt on one device.
-func attemptCleanupResource(r contracts.Run, a contracts.Attempt, resource contracts.ResourceClosure) bool {
-	return resource.OwnerID == a.AttemptID ||
-		strings.HasPrefix(resource.Kind, "webview_") && resource.OwnerScope == "run" &&
-			resource.OwnerID == r.RunID && resource.DeviceID == a.DeviceID && resource.Metadata["attemptId"] == a.AttemptID
-}
 
 type attemptNetwork struct {
 	sessionID string
@@ -35,7 +26,7 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 	var preparationError error
 	workerDispatched := false
 	failPreparation := func(stage string, cause error) {
-		a.Lifecycle = "prepare_failed"
+		a.Lifecycle = "failed"
 		if ctx.Err() != nil {
 			a.Lifecycle = "cancelled"
 		}
@@ -49,7 +40,7 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 		a.Checks = append(a.Checks, contracts.CheckResult{ObligationID: v.ObligationID, Required: v.Required, Source: v.Source, SourceStrength: strength, Method: "deterministic", Status: "not_run", EvidenceRefs: []string{}})
 	}
 	if definitionErr != nil {
-		a.Lifecycle = "definition_mismatch"
+		a.Lifecycle = "failed"
 	}
 	// Registration is atomic with the parent run, before network activation, tokens or worker launch.
 	if err := o.registerAttempt(ctx, r, a); err != nil {
@@ -144,7 +135,7 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 		} else {
 			timeout, budgetErr := authorBudget(t.Options.TimeoutMs, "INVALID_TEST_TIMEOUT")
 			if budgetErr != nil {
-				a.Lifecycle = "definition_mismatch"
+				a.Lifecycle = "failed"
 			} else {
 				execution, cancelExecution := context.WithTimeout(ctx, timeout)
 				o.boundAttemptExecution(a.AttemptID, execution)
@@ -157,18 +148,18 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 				case ctx.Err() != nil:
 					a.Lifecycle = "cancelled"
 				case errors.Is(executeErr, workersup.ErrWorkerTimedOut):
-					a.Lifecycle = "timed_out"
+					a.Lifecycle = "failed"
 				case failureErr != nil:
-					a.Lifecycle = "author_error"
+					a.Lifecycle = "failed"
 				case executeErr != nil:
-					a.Lifecycle = "author_error"
+					a.Lifecycle = "failed"
 					if errs.HasCode(executeErr, "DEFINITION_MISMATCH") || errs.HasCode(executeErr, "DEFINITION_RUNTIME_MISMATCH") || result != nil && result["error"] == "DEFINITION_MISMATCH" {
-						a.Lifecycle = "definition_mismatch"
+						a.Lifecycle = "failed"
 					}
 				case len(failures) > 0:
-					a.Lifecycle = "author_error"
+					a.Lifecycle = "failed"
 				default:
-					a.Lifecycle = "completed"
+					a.Lifecycle = "passed"
 				}
 			}
 		}
@@ -239,19 +230,29 @@ func (o *Orchestrator) finishAttempt(r contracts.Run, def workersup.Definition, 
 	defer o.clearAgentModel(a.AttemptID)
 	// The durable source record remains critical until credentials and all
 	// already-accepted handlers are closed. Read that receipt with the facts below.
-	if err := o.retireAttemptOperations(context.Background(), r.WorkspaceID, a); err != nil && o.Store.DispatchError() != nil {
-		return failedAttempt(a, "attempt_producer_closure_not_durable")
+	if err := o.closeAttemptResources(context.Background(), r.WorkspaceID, a); err != nil {
+		a.Lifecycle = "failed"
+		a.EvidenceComplete = false
 	}
-	if !workerDispatched {
-		if err := o.retireUnstartedAttemptWorker(context.Background(), r.WorkspaceID, a); err != nil {
-			return failedAttempt(a, "attempt_unstarted_worker_closure_not_durable")
-		}
+	if !workerDispatched && o.Workers != nil {
+		_ = o.Workers.CleanupAttempt(a.AttemptID)
 	}
 	traceSummary, traceErr := o.sealStepTrace(a.AttemptID)
 	if err := o.closeAttemptNetwork(r, def, a); err != nil {
 		a.EvidenceComplete = false
 		if evidenceErr := o.recordPreparationFailure(context.Background(), r.WorkspaceID, a, "network.cleanup", err); evidenceErr != nil {
 			slog.Error("Attempt network cleanup diagnostic unavailable", "attemptId", a.AttemptID, "cause", err, "evidenceError", evidenceErr)
+		}
+	}
+	inputs, err := o.Authority.Inputs(context.Background(), r.RunID)
+	producerFactsUnavailable := err != nil
+	if err != nil {
+		a.EvidenceComplete = false
+	}
+	if !producerFactsUnavailable {
+		termination := o.terminateAttemptApp(context.Background(), r.WorkspaceID, &a, frozenApp(def, d.Platform), inputs)
+		if termination.InputID != "" {
+			inputs = append(inputs, termination)
 		}
 	}
 	var recorded contracts.Attempt
@@ -270,30 +271,9 @@ func (o *Orchestrator) finishAttempt(r contracts.Run, def workersup.Definition, 
 	if traceErr != nil {
 		a.EvidenceComplete = false
 	}
-	resources, err := o.Store.ListOwned(context.Background(), "closure", r.WorkspaceID, a.AttemptID, r.RunID)
-	producerFactsUnavailable := err != nil
-	if err != nil {
-		a.EvidenceComplete = false
-	}
-	for _, raw := range resources {
-		var resource contracts.ResourceClosure
-		if e := json.Unmarshal(raw, &resource); e != nil {
-			a.EvidenceComplete = false
-			producerFactsUnavailable = true
-			continue
-		}
-		if attemptCleanupResource(r, a, resource) {
-			a.Cleanup = append(a.Cleanup, resource)
-		}
-	}
 	// Inputs are Engine step traces. A new attempt owns its own baseline;
 	// finishing this attempt never mutates the device to prepare its successor.
 
-	inputs, err := o.Authority.Inputs(context.Background(), r.RunID)
-	if err != nil {
-		a.EvidenceComplete = false
-		producerFactsUnavailable = true
-	}
 	a.Inputs = []contracts.NativeInput{}
 	for _, input := range inputs {
 		if input.AttemptID == a.AttemptID {
@@ -301,7 +281,10 @@ func (o *Orchestrator) finishAttempt(r contracts.Run, def workersup.Definition, 
 		}
 	}
 	if interruptedAttempt(a) {
-		a.Lifecycle = "interrupted"
+		a.Lifecycle = "failed"
+	}
+	if producerFactsUnavailable || traceErr != nil {
+		a.Lifecycle = "failed"
 	}
 
 	a.FinishedAt = store.Now()
@@ -315,6 +298,7 @@ func (o *Orchestrator) finishAttempt(r contracts.Run, def workersup.Definition, 
 	if traceErr != nil && !contains(a.Verdict.Flags, "trace_incomplete") {
 		a.Verdict.Flags = append(a.Verdict.Flags, "trace_incomplete")
 	}
+	a.Lifecycle = attemptLifecycle(a)
 	var sealData any
 	if traceSummary.Expected != 0 {
 		sealData = map[string]any{"stepTrace": traceSummary}
@@ -323,14 +307,9 @@ func (o *Orchestrator) finishAttempt(r contracts.Run, def workersup.Definition, 
 		return failedAttempt(a, "attempt_seal_failed")
 	}
 	o.stepTraces.Delete(a.AttemptID)
-	for _, resource := range a.Cleanup {
-		if resource.ResourceID == a.AttemptID+":worker" && resource.Kind == "worker_context" && resource.Status == "closed" && resource.ProofRef != "" {
-			if err := o.Workers.CleanupAttempt(a.AttemptID); err != nil {
-				// Sealing an incomplete attempt does not prove producer closure.
-				// Only this context's retirement receipt permits file removal.
-				slog.Error("Attempt temporary files remain after sealing", "attemptId", a.AttemptID, "error", err)
-			}
-			break
+	if workerDispatched {
+		if err := o.Workers.CleanupAttempt(a.AttemptID); err != nil {
+			slog.Error("Attempt temporary files remain after sealing", "attemptId", a.AttemptID, "error", err)
 		}
 	}
 	return a

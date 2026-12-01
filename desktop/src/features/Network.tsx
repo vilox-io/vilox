@@ -45,11 +45,10 @@ import {
   names,
 } from "../components/ui";
 export type NetworkSnapshot = NetworkSnapshotSummary;
-const snapshotState = {
+const snapshotState: Partial<Record<NetworkSnapshotSummary["state"], string>> = {
   captured: "时点记录",
   sealing: "正在封存",
   sealed: "已封存",
-  unresolved: "封存未决",
 };
 const rulesUnavailable = "当前连接仅能查看会话状态，规则正文未提供";
 const automaticNetworkErrors: Record<string, string> = {
@@ -149,17 +148,10 @@ export function NetworkApplyTargets({ workspace, sessions, devices, sourceId, se
   </fieldset>;
 }
 export function NetworkApplyReceipt({ result, devices, sessions }: { result: NetworkApplyResult; devices: Device[]; sessions: Session[] }) {
-  const labels: Record<string, string> = { applied: "已应用", pending_unbound: "修订已保存，绑定未生效", committed_unconfirmed: "本次修订已提交，当前绑定或归属未确认", not_started: "取消前未开始处理此目标", failed: "应用失败" };
-  const unpersisted = result.receiptPersisted === false;
-  return <div className="notice notice-block" role={unpersisted ? "alert" : "status"}>
+  const labels: Record<string, string> = { applied: "已应用", pending_unbound: "修订已保存，绑定未生效", committed_unconfirmed: "本次修订已提交", not_started: "取消前未开始处理此目标", failed: "应用失败" };
+  return <div className="notice notice-block" role="status">
     <p>已保存规则 <code>{result.ruleRevision}</code> · MockSet <code>{result.mockSetId}</code> · {result.state}</p>
-    {unpersisted ? <>
-      <p className="warning-text">回执存储未确认。以下仅为本次操作的已知结果，不能视为整体成功。请按原请求读回并核对各会话；禁止自动重试。</p>
-      {result.request ? <details open><summary>原请求定位符 · request.status 只读查询</summary>
-        <dl><dt>项目</dt><dd><code>{result.request.workspaceId}</code></dd><dt>原方法</dt><dd><code>{result.request.method}</code></dd>
-          <dt>原请求 ID</dt><dd><code>{result.request.requestId}</code></dd></dl>
-      </details> : <p className="warning-text">原请求定位符未提供，请保留以上 MockSet ID 并逐会话核对，不要重新应用。</p>}
-    </> : <p>{result.state === "applied" && result.results.every((item) => item.state === "applied") ? "所有所选会话均返回已应用回执。" : "并非所有所选会话已生效；每台设备的结果如下，不会自动重试。"}</p>}
+    <p>{result.state === "applied" && result.results.every((item) => item.state === "applied") ? "所有所选会话均返回已应用。" : "并非所有所选会话已生效；每台设备的结果如下。"}</p>
     <ul>{result.results.map((item) => {
       const session = sessions.find((candidate) => candidate.sessionId === item.sessionId);
       const device = devices.find((candidate) => candidate.deviceId === session?.deviceId);
@@ -194,7 +186,7 @@ const networkTestSessionMessages: Record<string, string> = {
   NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED: "重新连接设备后刷新状态。",
   NETWORK_CAPTURE_SOURCE_SELECTION_CHANGED: "重新连接设备后完成网络测试准备。",
   NETWORK_CAPTURE_PLATFORM_UNAVAILABLE: "当前设备不支持所需网络测试，请更换设备。",
-  NETWORK_CAPTURE_RECONCILIATION_REQUIRED: "打开诊断区核对上一次网络操作后重试。",
+  NETWORK_CAPTURE_RECONCILIATION_REQUIRED: "上一次网络操作未完成，请重试。",
   PROXY_ROUTE_NOT_READY: "打开诊断区重新准备设备网络连接。",
   PROXY_ROUTE_RESOURCE_CHANGED: "打开诊断区重新准备设备网络连接。",
   PROXY_ROUTE_LISTENER_UNAVAILABLE: "重新连接设备后刷新状态。",
@@ -207,33 +199,28 @@ const networkTestSessionMessages: Record<string, string> = {
   NETWORK_CAPTURE_AUTHORIZATION_REQUIRED: "打开诊断区确认网络测试权限范围。",
   IOS_PACKET_EXACT_CONFIGURATION_PLAN_AUTHORIZATION_REQUIRED: "打开诊断区确认 iPhone 网络配置方案。",
   IOS_HOST_PROXY_EXACT_CONFIGURATION_PLAN_AUTHORIZATION_REQUIRED: "打开诊断区确认共享代理配置方案。",
-  DEVICE_CONTROL_NOT_CONNECTED: "设备连接已中断，恢复后会自动重新接入。",
-  DEVICE_IDENTITY_CHANGED: "检测到不同设备，原网络测试环境正在收尾。",
-  DEVICE_BOOT_CHANGED: "设备已重启，原网络测试环境正在收尾，完成后请重新准备。",
-  NETWORK_TRANSPORT_NOT_SERVING: "Engine 已重启或网络通道已中断，正在等待重新接入。",
-  NETWORK_CAPTURE_SUSPENDED: "网络测试已暂停，等待设备重新接入。",
-  NETWORK_SESSION_RUN_OWNER_SEALED: "所属测试已结束，网络测试环境正在收尾。",
+  DEVICE_CONTROL_NOT_CONNECTED: "设备连接已中断。",
+  DEVICE_IDENTITY_CHANGED: "检测到不同设备，原网络测试环境已关闭。",
+  DEVICE_BOOT_CHANGED: "设备已重启，原网络测试环境已关闭，请重新准备。",
+  NETWORK_TRANSPORT_NOT_SERVING: "Engine 已重启或网络通道已中断。",
+  NETWORK_CAPTURE_SUSPENDED: "网络测试已暂停。",
+  NETWORK_SESSION_RUN_OWNER_SEALED: "所属测试已结束，网络测试环境正在关闭。",
   CUT_LOCAL_CLOSURE_RUNNING: "正在关闭本机网络通道。",
-  CUT_DEVICE_SOURCE_EFFECT_UNRESOLVED: "无法确认设备上的旧网络通道已关闭，请在设备上断开 Vilox VPN 后刷新。",
+  CUT_DEVICE_SOURCE_EFFECT_UNRESOLVED: "设备上的旧网络通道可能未关闭，请在设备上断开 Vilox VPN 后刷新。",
   CA_TRUST_UNVERIFIED: "尚未验证设备是否信任当前 Vilox CA，请在诊断区查看证书状态。",
   CA_FINGERPRINT_MISMATCH: "设备上的 Vilox CA 与当前 Engine 不一致，请重新安装。",
-  WIRELESS_CARRIER_LOST: "无线连接已断开，Engine 会自动重新发现并连接。",
-  DEVICE_CARRIER_REBINDING: "同一设备已通过新连接重新出现，请点击“重新接入”恢复网络测试环境。",
-  NETWORK_TEST_SESSION_REBIND_CHANGED: "重新接入期间连接再次变化，请刷新后重试。",
-  NETWORK_TEST_SESSION_NOT_REBINDING: "当前状态无需重新接入，请刷新状态。",
+  WIRELESS_CARRIER_LOST: "无线连接已断开。",
+  DEVICE_CARRIER_REBINDING: "同一设备已通过新连接重新出现，请重新准备网络测试。",
 };
 function networkTestSessionMessage(code?: string) {
   return networkTestSessionMessages[code ?? ""] ?? "准备失败，请打开诊断区检查后重试。";
 }
-const networkTestLifecycleLabels: Record<NetworkTestSession["state"], string> = {
+const networkTestLifecycleLabels: Partial<Record<NetworkTestSession["state"], string>> = {
   preparing: "正在准备",
   authorization_required: "等待确认权限",
   ca_required: "CA 信任待确认",
   ready: "可用于测试",
   borrowed: "测试运行中",
-  carrier_lost: "连接中断，等待重新接入",
-  rebinding: "正在重新接入",
-  cut_pending: "正在收尾",
   closed: "已结束",
 };
 function NetworkTestSessionsOverview({ workspace, devices, online }: {
@@ -245,24 +232,9 @@ function NetworkTestSessionsOverview({ workspace, devices, online }: {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const request = useRef(0);
-  const [rebinding, setRebinding] = useState("");
-  async function rebind(session: NetworkTestSession) {
-    if (!online || rebinding) return;
-    setRebinding(session.sessionRef);
-    try {
-      await call("network.testSession.rebind", workspace, { sessionRef: session.sessionRef, expectedRevision: session.revision });
-      setError("");
-    } catch (cause) {
-      const code = cause instanceof Error ? cause.message : "";
-      setError(networkTestSessionMessage(code));
-    } finally {
-      setRebinding("");
-      void refresh();
-    }
-  }
   async function refresh() {
     if (!online) {
-      setError("当前连接已断开，恢复后请重试。");
+      setError("当前连接已断开，请重试。");
       return;
     }
     const requestId = ++request.current;
@@ -324,7 +296,7 @@ function NetworkTestSessionsOverview({ workspace, devices, online }: {
           ? "存在多个网络测试环境，无法确定当前 Mock。"
           : session
           ? networkTestSessionMessage(session.mock.code)
-          : "尚未确认 Mock 状态，请打开诊断区检查。";
+          : "Mock 状态未读取，请打开诊断区检查。";
         const deviceCode = session?.device.code;
         const key = device?.deviceId ?? session?.deviceId ?? "unknown-device";
         return <article className="device-card" key={key}>
@@ -345,8 +317,7 @@ function NetworkTestSessionsOverview({ workspace, devices, online }: {
             {session && <>
               <dt>状态</dt>
               <dd>
-                <strong>{networkTestLifecycleLabels[session.state]}</strong>
-                {session.state === "rebinding" && <button disabled={!online || loading || rebinding !== ""} onClick={() => void rebind(session)}>{rebinding === session.sessionRef ? "正在重新接入…" : "重新接入"}</button>}
+                <strong>{networkTestLifecycleLabels[session.state] ?? "会话已结束"}</strong>
               </dd>
               <dt>Vilox CA</dt>
               <dd>
@@ -358,14 +329,6 @@ function NetworkTestSessionsOverview({ workspace, devices, online }: {
                 <dd>
                   <strong>{session.wireless.state === "ready" ? "无线连接正常" : "无线连接中断"}</strong>
                   {session.wireless.state === "not_ready" && <small>{networkTestSessionMessage(session.wireless.code)}</small>}
-                </dd>
-              </>}
-              {(session.recovery.cut !== "clear" || session.recovery.evidence === "gap") && <>
-                <dt>收尾</dt>
-                <dd>
-                  <strong>{session.recovery.cut === "clear" ? "设备可继续使用" : session.recovery.cut === "pending" ? "正在关闭旧通道" : "旧通道未确认关闭"}</strong>
-                  {session.recovery.cut !== "clear" && <small>{networkTestSessionMessage(session.recovery.cutCode)}</small>}
-                  {session.recovery.evidence === "gap" && <small>部分历史记录缺失，仅影响报告，不影响设备使用。</small>}
                 </dd>
               </>}
             </>}
@@ -822,7 +785,7 @@ export function NetworkPage({
                   if (!deviceId) throw new Error("请选择要连接的设备。");
                   const value = await call("network.open", workspace, { automatic: true, deviceId, rules: [] }).catch((error: unknown) => {
                     if (error instanceof StudioError && automaticNetworkErrors[error.code])
-                      throw new StudioError(error.code, automaticNetworkErrors[error.code], error.data, error.request);
+                      throw new StudioError(error.code, automaticNetworkErrors[error.code], error.data);
                     throw error;
                   });
                   if (current(version)) {
@@ -918,7 +881,7 @@ export function NetworkPage({
           <p className="muted">同一台 Mac 的工作区与抓包窗口共用此测试 CA。读取证书不会安装或信任它，目标 App 是否接受 HTTPS 仍需实际验证。</p>
           <textarea readOnly aria-label="本机测试 CA 公共证书" value={ca} />
         </>}
-        <h3>当前与待处理会话 · {currentSessions.length}</h3>
+        <h3>当前会话 · {currentSessions.length}</h3>
         {currentSessions.map(sessionRow)}
         {!currentSessions.length && <p className="muted">没有当前活动或待处理的会话。可在上方选择设备建立网络会话。</p>}
         <details key={workspace + ":ended"}>
@@ -960,7 +923,7 @@ export function NetworkPage({
             >
               <strong>{item.deviceId ? deviceLabel(devices.find((device) => device.deviceId === item.deviceId), item.deviceId) : "独立网络会话"}</strong>
               <small>{date(item.createdAt)} · 修订 {item.generation}</small>
-              <span>{item.reason === "borrow" ? "运行借用前" : "手工保存"} · {snapshotState[item.state as keyof typeof snapshotState]}</span>
+              <span>{item.reason === "borrow" ? "运行借用前" : "手工保存"} · {snapshotState[item.state] ?? "保存失败"}</span>
             </button>
           ))}
           {historyCursor && <button disabled={!online || pageBusy} onClick={() => void perform(moreHistory)}>加载更多快照</button>}
@@ -981,23 +944,20 @@ export function NetworkPage({
         </p>
         {snapshotId ? snapshot ? (
           <div className="network-status">
-            <Badge state={snapshot.state === "unresolved" ? "undetermined" : "skip"}>{snapshotState[snapshot.state as keyof typeof snapshotState]}</Badge>
+            <Badge state={snapshot.state === "sealed" ? "pass" : snapshot.state === "sealing" ? "running" : "skip"}>{snapshotState[snapshot.state] ?? "保存失败"}</Badge>
             <span>保存于 {date(snapshot.createdAt)} · 修订 {snapshot.generation} · 在途 {snapshot.inFlight}</span>
             <p className="muted">{snapshot.reason === "borrow" ? "运行借用前的原手工绑定" : "手工保存的单个时点"}；仅此记录的流量，不跟随当前会话变化。</p>
             {snapshot.state === "captured" && <p className="muted">这是单个时点记录；之后的流量不会追加到此记录。</p>}
             {snapshot.state === "sealing" && <p className="warning-text">仍在等待原绑定的流量生产者关闭，尚未封存。</p>}
-            {snapshot.state === "unresolved" && <p className="warning-text">原绑定的流量收尾未决；此记录不能作为完整封存结果。</p>}
             <FrozenMockStates snapshot={snapshot.mockState} />
           </div>
         ) : <p className="warning-text" role="status">所选历史快照不可用；没有替换成当前会话。</p> : session && (
           <div className="network-status">
-            <Badge state={session.state === "active" ? "ready" : "unknown"} />
+            <Badge state={session.state === "active" ? "ready" : "finished"} />
             <span>
               {session.address} · 修订 {session.generation}
             </span>
-            {session.state === "paused" && (
-              <strong>配置保留，恢复等待相关关键资源闭合。</strong>
-            )}
+            {session.state === "paused" && <strong>配置已保留，等待当前运行继续。</strong>}
           </div>
         )}
         {loadError && <p className="warning-text" role="status">{loadError}</p>}

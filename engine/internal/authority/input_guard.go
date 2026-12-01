@@ -46,7 +46,7 @@ func (a *Authority) recordingInputGuard(ctx context.Context, workspace, device s
 			deviceGuard = true
 		}
 	}
-	if !deviceGuard || revision != guard.revision || record.State != "recording" || record.DeviceID != device || current.HoldID != record.HoldID || current.Epoch != record.Epoch || current.SessionID != record.SessionID {
+	if !deviceGuard || revision != guard.revision || record.State != "recording" || record.DeviceID != device || current.HoldID != record.HoldID || current.SessionID != record.SessionID {
 		return nil, store.ErrConflict
 	}
 	return &store.Doc{Kind: "recording_session", ID: guard.id, Workspace: workspace, Expected: &guard.revision, ReadOnly: true}, nil

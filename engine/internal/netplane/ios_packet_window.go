@@ -57,9 +57,6 @@ func (n *Netplane) openIOSPacketWindow(ctx context.Context, r iosPacketCaptureRe
 				{Kind: "network_endpoint", ID: endpoint.EndpointID, Workspace: r.WorkspaceID, Expected: &endpointRevision, ReadOnly: true},
 				{Kind: "ios_packet_window", ID: w.AttemptID, Workspace: r.WorkspaceID, Value: w, CreateOnly: true},
 			}
-			if b.BindingID != r.BindingID {
-				docs = append(docs, captureRootSourceDoc(l.session, b, w.CaptureID, r.Plan.Owner.Generation, store.NetworkSourceIOSPacket))
-			}
 			err = n.DB.Batch(ctx, docs, "network.ios_packet_window_open", w.AttemptID, w)
 		case readErr != nil:
 			err = readErr
@@ -123,29 +120,8 @@ func (n *Netplane) closeIOSPacketWindow(ctx context.Context, workspace string, e
 	}
 	persist, cancel := capturePersistence(ctx)
 	defer cancel()
-	sourceID := captureRootSourceID(w.CaptureID, r.Plan.Owner.Generation)
-	rootID := store.NetworkBindingSourceID(workspace, w.BindingID, sourceID)
-	var root store.NetworkBindingSource
-	rootRevision, err := n.DB.GetInWorkspace(persist, "network_binding_source", rootID, workspace, &root)
-	if err != nil {
-		return true, err
-	}
-	if root.SourceID != sourceID || root.SourceKind != store.NetworkSourceIOSPacket ||
-		root.SourceBindingID != b.BindingID || root.BindingID != b.BindingID ||
-		root.SourceRulesGeneration != b.Revision || root.RulesGeneration != b.Revision ||
-		root.SessionID != w.SessionID || root.DeviceID != w.DeviceID || root.AttemptID != w.AttemptID ||
-		root.OwnerScope != "run" || root.OwnerID != w.RunID || root.CaptureID != w.CaptureID ||
-		root.SourceGeneration != r.Plan.Owner.Generation || root.TunnelID != "" || root.NativeConnectionID != "" {
-		return true, errors.New("NETWORK_SOURCE_ROOT_OWNER_CHANGED")
-	}
 	w.State, w.ProofRef = "closed", "ios-packet-window-closed:"+w.AttemptID+":"+w.CarrierID
 	docs := []store.Doc{{Kind: "ios_packet_window", ID: w.AttemptID, Workspace: workspace, Expected: &revision, Value: w}}
-	if root.State == "active" {
-		root.State, root.RetiredAt = "retired", store.Now()
-		docs = append(docs, store.Doc{Kind: "network_binding_source", ID: rootID, Workspace: workspace, Expected: &rootRevision, Value: root})
-	} else if root.State != "retired" || root.RetiredAt == "" {
-		return true, errors.New("NETWORK_SOURCE_ROOT_RETIREMENT_UNCONFIRMED")
-	}
 	if evidenceErr != nil {
 		gap := iosPacketCaptureEvent(r)
 		gap["bindingId"] = w.BindingID

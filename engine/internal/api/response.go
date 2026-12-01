@@ -27,6 +27,14 @@ func (s *Server) writeMutationFailure(w http.ResponseWriter, operation contracts
 	if operation.Error.Code == "APP_OPERATION_RESULT_UNCONFIRMED" {
 		response.Error.Data = operation.Error.Data
 	}
+	// A terminal App operation reports its platform failure code rather than
+	// the transport uncertainty code. Preserve its locator and failure detail
+	// when saving the request receipt itself is what failed.
+	if data, ok := operation.Error.Data.(map[string]any); ok {
+		if _, ok := data["operationId"].(string); ok {
+			response.Error.Data = data
+		}
+	}
 	if op, ok := operation.Result.(contracts.AppOperation); ok && op.OperationID != "" {
 		response.Error.Data = map[string]any{"operationId": op.OperationID}
 	}
@@ -80,7 +88,14 @@ func (s *Server) response(result any, e error) contracts.APIResponse {
 	}
 	var appErr *appOperationError
 	if errors.As(e, &appErr) {
-		data = map[string]any{"operationId": appErr.operationID, "state": appErr.state}
+		fields := map[string]any{"operationId": appErr.operationID, "state": appErr.state}
+		if appErr.code != "" {
+			fields["errorCode"] = appErr.code
+		}
+		if appErr.detail != "" {
+			fields["errorDetail"] = appErr.detail
+		}
+		data = fields
 	}
 	var applyErr *netplane.ApplyError
 	if errors.As(e, &applyErr) {

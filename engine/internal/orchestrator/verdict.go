@@ -27,25 +27,16 @@ func Verdict(a contracts.Attempt) contracts.Verdict {
 			business = true
 		}
 	}
-	unknown, critical, cleanup := false, false, false
+	unknown := ""
 	for _, i := range a.Inputs {
 		if i.Settlement == "interrupted" || i.Settlement == "running" {
-			unknown = true
+			unknown = i.ErrorCode
+			if unknown == "" {
+				unknown = "INPUT_NOT_SETTLED"
+			}
 		}
 	}
-	for _, c := range a.Cleanup {
-		closed := c.Status == "closed" || c.Status == "superseded" && c.ProofRef != ""
-		if !closed {
-			if c.Critical {
-				critical = true
-			}
-			if c.RequiredForVerdict {
-				cleanup = true
-			}
-			v.Flags = append(v.Flags, "cleanup_incomplete")
-		}
-	}
-	if unknown {
+	if unknown != "" {
 		v.Flags = append(v.Flags, "interrupted")
 	}
 	if a.Lifecycle == "cancelled" {
@@ -56,24 +47,28 @@ func Verdict(a contracts.Attempt) contracts.Verdict {
 		v.Headline = "fail"
 		v.ExitCode = 1
 		v.Reasons = append(v.Reasons, "required_check_failed")
-	case unknown || critical:
-		v.Headline = "undetermined"
-		v.ExitCode = 2
-		v.Reasons = append(v.Reasons, "unsettled_input_or_critical_resource")
-	case a.Lifecycle == "cancelled" || a.Lifecycle == "timed_out" || a.Lifecycle == "prepare_failed" || a.Lifecycle == "no_progress" || a.Lifecycle == "definition_mismatch" || a.Lifecycle == "host_interrupted" || allSkip:
-		v.Headline = "incomplete"
-		v.ExitCode = 3
-		v.Reasons = append(v.Reasons, a.Lifecycle)
+	case unknown != "":
+		v.Headline = "fail"
+		v.ExitCode = 1
+		v.Reasons = append(v.Reasons, unknown)
+	case a.Lifecycle == "cancelled":
+		v.Headline = "fail"
+		v.ExitCode = 1
+		v.Reasons = append(v.Reasons, "cancelled")
+	case a.Lifecycle == "failed" || allSkip:
+		v.Headline = "fail"
+		v.ExitCode = 1
+		v.Reasons = append(v.Reasons, "attempt_failed")
 		if allSkip {
 			v.Reasons = append(v.Reasons, "all_skipped")
 		}
-	case a.Lifecycle != "completed":
-		v.Headline = "undetermined"
-		v.ExitCode = 2
-		v.Reasons = append(v.Reasons, "author_execution_not_completed")
-	case missing || !a.EvidenceComplete || cleanup || !business:
-		v.Headline = "undetermined"
-		v.ExitCode = 2
+	case a.Lifecycle != "passed":
+		v.Headline = "fail"
+		v.ExitCode = 1
+		v.Reasons = append(v.Reasons, "attempt_not_passed")
+	case missing || !a.EvidenceComplete || !business:
+		v.Headline = "fail"
+		v.ExitCode = 1
 		if missing {
 			v.Reasons = append(v.Reasons, "required_check_missing_or_unverified")
 		}
@@ -83,15 +78,12 @@ func Verdict(a contracts.Attempt) contracts.Verdict {
 		if !a.EvidenceComplete {
 			v.Reasons = append(v.Reasons, "evidence_incomplete")
 		}
-		if cleanup {
-			v.Reasons = append(v.Reasons, "required_cleanup_incomplete")
-		}
 	}
 	return v
 }
 func FoldRetry(attempts []contracts.Attempt, allowFlaky bool) contracts.Verdict {
 	if len(attempts) == 0 {
-		return contracts.Verdict{Headline: "incomplete", ExitCode: 3, Reasons: []string{"no_attempts"}, Flags: []string{}}
+		return contracts.Verdict{Headline: "fail", ExitCode: 1, Reasons: []string{"no_attempts"}, Flags: []string{}}
 	}
 	last := attempts[len(attempts)-1].Verdict
 	if last.Headline == "pass" {
@@ -117,9 +109,9 @@ func FoldRetry(attempts []contracts.Attempt, allowFlaky bool) contracts.Verdict 
 }
 func Aggregate(vs []contracts.Verdict) contracts.Verdict {
 	if len(vs) == 0 {
-		return contracts.Verdict{Headline: "incomplete", ExitCode: 3, Reasons: []string{"no_cases"}, Flags: []string{}}
+		return contracts.Verdict{Headline: "fail", ExitCode: 1, Reasons: []string{"no_cases"}, Flags: []string{}}
 	}
-	rank := map[string]int{"fail": 5, "undetermined": 4, "incomplete": 3, "flaky": 2, "pass": 1, "explored": 0}
+	rank := map[string]int{"fail": 4, "flaky": 2, "pass": 1, "explored": 0}
 	v := vs[0]
 	flags := []string{}
 	seen := map[string]bool{}

@@ -6,7 +6,6 @@ import (
 	"dev.vilox/engine/internal/providers"
 	"encoding/json"
 	"errors"
-	"reflect"
 )
 
 func checkpointForInstallation(owner providers.AppInstallationOwner, b installSourceBinding) providers.AppInstallationCheckpoint {
@@ -93,58 +92,4 @@ func (p *Provider) executeInstallationApp(ctx context.Context, d contracts.Devic
 	default:
 		return "", errors.New("HARMONY_INSTALL_SOURCE_OUTCOME_UNCONFIRMED")
 	}
-}
-func appInstallationBinding(d contracts.Device, r providers.AppRequest, c providers.AppInstallationCheckpoint) (installSourceBinding, error) {
-	b, err := decodeInstallation(string(c.Binding))
-	if err != nil {
-		return b, err
-	}
-	if c.Kind != harmonyInstallationSource || b.Plan.OwnerKind != "management" || b.Plan.SourceID != c.SourceID || b.Plan.OwnerID != c.OperationID || b.Plan.RequestHash != c.RequestHash || b.Plan.Deadline != c.Deadline || !reflect.DeepEqual(b.Plan.Device, d) || b.Plan.AppID != r.AppID || b.Plan.Artifact != r.Artifact || r.Action != "install" {
-		return b, errors.New("APP_INSTALLATION_BINDING_MISMATCH")
-	}
-	return b, nil
-}
-func (p *Provider) InspectAppInstallation(ctx context.Context, d contracts.Device, r providers.AppRequest, c providers.AppInstallationCheckpoint) (providers.AppInstallationCheckpoint, error) {
-	b, err := appInstallationBinding(d, r, c)
-	if err != nil {
-		return c, err
-	}
-	s, err := p.inspectInstallation(ctx, b)
-	return checkpointInstallationResult(c, s), err
-}
-func (p *Provider) RetireAppInstallation(ctx context.Context, d contracts.Device, r providers.AppRequest, c providers.AppInstallationCheckpoint, commands providers.AppCommands) (providers.AppInstallationCheckpoint, error) {
-	recorder, ok := commands.(providers.AppInstallationRecorder)
-	if !ok {
-		return c, errors.New("APP_INSTALLATION_CHECKPOINT_REQUIRED")
-	}
-	b, err := appInstallationBinding(d, r, c)
-	if err != nil {
-		return c, err
-	}
-	if err = recorder.CheckpointInstallation(c); err != nil {
-		return c, err
-	}
-	s, err := p.retireInstallation(ctx, b, commands.Run)
-	if err != nil {
-		return c, err
-	}
-	if s.Proof == "" || !s.ProducerClosed {
-		s, err = p.awaitInstallation(ctx, b)
-		if err != nil {
-			return c, err
-		}
-	}
-	c = checkpointInstallationResult(c, s)
-	if err = recorder.CheckpointInstallation(c); err != nil {
-		return c, err
-	}
-	s, err = p.closeInstallationMaterial(ctx, s, commands.Run)
-	if err != nil {
-		return c, err
-	}
-	c = checkpointInstallationResult(c, s)
-	if err = recorder.CheckpointInstallation(c); err != nil {
-		return c, err
-	}
-	return c, nil
 }

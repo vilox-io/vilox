@@ -138,7 +138,7 @@ func (a *Authority) nativeLifecycleSource(ctx context.Context, workspace string,
 	if _, err = a.Store.GetInWorkspace(ctx, "hold", s.Spec.HoldID, workspace, &h); err != nil {
 		return s, err
 	}
-	if h.DeviceID != i.DeviceID || h.OwnerID != i.OwnerID || h.OwnerKind != s.OwnerScope || h.Epoch != i.Epoch {
+	if h.DeviceID != i.DeviceID || h.OwnerID != i.OwnerID || h.OwnerKind != s.OwnerScope {
 		return s, errors.New("NATIVE_LIFECYCLE_OWNER_MISMATCH")
 	}
 	path, err := a.appArtifactPath(s.Spec.SourceID, d.Platform)
@@ -421,7 +421,7 @@ func (a *Authority) permitLifecycle(ctx context.Context, i contracts.NativeInput
 	if err != nil {
 		return err
 	}
-	if h.State != "active" || d.Fenced || !sameControlIdentity(expected, d) || d.ActiveInputID != i.InputID || d.HoldID != h.HoldID || h.OwnerID != i.OwnerID || h.Epoch != i.Epoch {
+	if h.State != "active" || !sameControlIdentity(expected, d) || d.ActiveInputID != i.InputID || d.HoldID != h.HoldID || h.OwnerID != i.OwnerID {
 		return errors.New("NATIVE_LIFECYCLE_OWNER_CHANGED")
 	}
 	scope, err := a.inputPolicy(ctx, s.Spec.WorkspaceID, i.AttemptID, h)
@@ -575,9 +575,6 @@ func (a *Authority) applyLifecycleInspection(ctx context.Context, i contracts.Na
 	}
 	// ActiveInputID owns the lane while the source drains, including after a
 	// terminal tool receipt. Its late cleanup cannot reopen explicit Stop.
-	if closed && lifecycleOutcomeUnresolved(recorded) {
-		d.Fenced = true
-	}
 	if closed && d.ActiveInputID == i.InputID {
 		d.ActiveInputID = ""
 	}
@@ -592,7 +589,7 @@ func (a *Authority) applyLifecycleInspection(ctx context.Context, i contracts.Na
 }
 
 func sameLifecycleInput(a, b contracts.NativeInput) bool {
-	return a.InputID == b.InputID && a.OwnerID == b.OwnerID && a.DeviceID == b.DeviceID && a.AttemptID == b.AttemptID && a.Epoch == b.Epoch && a.SessionID == b.SessionID && a.PayloadHash == b.PayloadHash && a.Operation == b.Operation && a.CertaintyMode == b.CertaintyMode
+	return a.InputID == b.InputID && a.OwnerID == b.OwnerID && a.DeviceID == b.DeviceID && a.AttemptID == b.AttemptID && a.SessionID == b.SessionID && a.PayloadHash == b.PayloadHash && a.Operation == b.Operation && a.CertaintyMode == b.CertaintyMode
 }
 
 func (a *Authority) lifecycleReleaseResolved(ctx context.Context, i contracts.NativeInput) bool {
@@ -691,7 +688,7 @@ func (a *Authority) guardLifecyclePreparation(ctx context.Context, i contracts.N
 	if err != nil {
 		return err
 	}
-	if h.State != "active" || d.Fenced || !sameControlIdentity(expected, d) || d.ActiveInputID != i.InputID || h.OwnerID != i.OwnerID || h.Epoch != i.Epoch {
+	if h.State != "active" || !sameControlIdentity(expected, d) || d.ActiveInputID != i.InputID || h.OwnerID != i.OwnerID {
 		return errors.New("NATIVE_LIFECYCLE_OWNER_CHANGED")
 	}
 	scope, err := a.inputPolicy(ctx, s.Spec.WorkspaceID, i.AttemptID, h)

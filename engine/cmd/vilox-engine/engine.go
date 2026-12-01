@@ -43,6 +43,13 @@ import (
 func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result error) {
 	startup := newStartupMetrics(slog.Default(), time.Now)
 	defer func() { startup.finish(result) }()
+	// Leftovers belong to a process that is gone. Cleanup already attempted the
+	// real platform calls; a failure is reported and startup continues.
+	recoverPhase := func(phase string, fn func(context.Context) error) {
+		if err := startup.run(ctx, phase, fn); err != nil {
+			slog.Warn("Engine startup recovery failed; continuing", "phase", phase, "error", err)
+		}
+	}
 	if err := c.paths.Prepare(c.root); err != nil {
 		return err
 	}
@@ -131,9 +138,6 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	web := webview.New(db, ev, adapters)
 	a.SetWebViews(web)
 	defer func() { result = errors.Join(result, web.Close(context.Background())) }()
-	if e = startup.run(ctx, "authority.recover", a.Recover); e != nil {
-		return e
-	}
 	n := netplane.New(db, ev)
 	a.PreparationSources = n
 	n.ConfirmCaptureControl = a.ConfirmPinnedControl
@@ -182,39 +186,20 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	// roots plus the single Vilox CA, hostname and chain always verified.
 	hostRoutes.Roots = func() (*x509.CertPool, error) { return netplane.UpstreamRoots(db) }
 	n.HostRoutes = hostRoutes
-	if err := startup.run(ctx, "host_routes.recover", hostRoutes.Recover); err != nil {
-		return err
-	}
 	defer func() { result = errors.Join(result, hostRoutes.CloseOwned(context.Background())) }()
 	defer func() { result = errors.Join(result, n.Close()) }()
-	if e = startup.run(ctx, "netplane.recover", n.Recover); e != nil {
-		return e
-	}
-	if n.IOSPreparation != nil {
-		if e = startup.run(ctx, "ios_preparation.recover", func(ctx context.Context) error {
-			_, err := n.IOSPreparation.RecoverReadOnly(ctx)
-			return err
-		}); e != nil {
-			return e
-		}
-	}
+	recoverPhase("netplane.recover", n.Recover)
 	if n.AndroidCapture != nil {
-		if e = startup.run(ctx, "android_capture.recover", func(ctx context.Context) error {
+		recoverPhase("android_capture.recover", func(ctx context.Context) error {
 			_, err := n.AndroidCapture.RecoverReadOnly(ctx)
 			return err
-		}); e != nil {
-			return e
-		}
+		})
 	}
 	if n.HarmonyCapture != nil {
-		if e = startup.run(ctx, "harmony_capture.recover", n.HarmonyCapture.RecoverReadOnly); e != nil {
-			return e
-		}
+		recoverPhase("harmony_capture.recover", n.HarmonyCapture.RecoverReadOnly)
 	}
 	if n.IOSPacketCapture != nil {
-		if e = startup.run(ctx, "ios_packet_capture.recover", n.IOSPacketCapture.RecoverReadOnly); e != nil {
-			return e
-		}
+		recoverPhase("ios_packet_capture.recover", n.IOSPacketCapture.RecoverReadOnly)
 	}
 
 	streamCarriers := map[string]devicestream.Carrier{"ios": &providers.IOSDeviceStreamCarrier{Tool: providers.InstalledTool("xcrun")}}
@@ -225,9 +210,6 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	}
 	plugins := extensions.Manager{Root: db.Root, Kind: "cli"}
 	decodeStreams := flowdecode.NewFlowStreamService(db, ev, n)
-	if e = startup.run(ctx, "decoder_streams.recover", decodeStreams.RecoverReadOnly); e != nil {
-		return e
-	}
 	defer func() { result = errors.Join(result, decodeStreams.Close(context.Background())) }()
 	streams, streamErr := devicestream.New(db, streamCarriers, func(ctx context.Context, workspace, id, version, bridgeID string) (devicestream.Declaration, error) {
 		plugin, release, err := plugins.Acquire(id, version)
@@ -249,14 +231,8 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	if streamErr != nil {
 		return streamErr
 	}
-	if streamErr = startup.run(ctx, "device_streams.recover", streams.Recover); streamErr != nil {
-		return streamErr
-	}
 	defer func() { result = errors.Join(result, streams.CloseOwned(context.Background())) }()
 	sdk := appsdk.New(db, a, streams, plugins)
-	if err := startup.run(ctx, "app_sdk.recover", sdk.Recover); err != nil {
-		return err
-	}
 	defer func() { result = errors.Join(result, sdk.Close(context.Background())) }()
 	supervisor := &workersup.Supervisor{Store: db, Node: c.node, Bootstrap: c.worker, Socket: c.socket}
 	defer func() {
@@ -264,14 +240,12 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		defer cancel()
 		result = errors.Join(result, supervisor.Close(cleanup))
 	}()
-	if e = startup.run(ctx, "workers.recover", supervisor.Recover); e != nil {
+	recoverPhase("workers.recover", supervisor.Recover)
+	if e = startup.run(ctx, "runtime.reset", db.ResetRuntimeState); e != nil {
 		return e
 	}
 	orch := orchestrator.New(db, a, auth, ev, n, supervisor)
 	orch.SDK = sdk
-	if e = startup.run(ctx, "orchestrator.recover", orch.Recover); e != nil {
-		return e
-	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}

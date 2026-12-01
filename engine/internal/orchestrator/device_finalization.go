@@ -76,30 +76,11 @@ func (o *Orchestrator) stopOwnedRunHold(ctx context.Context, workspace string, h
 		return err
 	}
 	defer leave()
-	endpoints, err := o.Net.RunEndpoints(ctx, workspace, hold.OwnerID, hold.DeviceID)
-	if err != nil {
-		return err
-	}
-	for _, endpoint := range endpoints {
-		if endpoint.Delivered && endpoint.RetirementStatus != "reclaimable" {
-			return o.Authority.StopCancelledNetworkOwner(ctx, workspace, hold)
-		}
-	}
-	sources, err := o.Net.RunSourceClients(ctx, workspace, hold.OwnerID, hold.DeviceID)
-	if err != nil {
-		return err
-	}
-	for _, source := range sources {
-		if source.RetirementStatus != "reclaimable" {
-			return o.Authority.StopCancelledNetworkOwner(ctx, workspace, hold)
-		}
-	}
 	return o.Authority.StopOwned(ctx, workspace, hold)
 }
 
 // The caller holds the run/device completion gate. The same owner-bound reset
-// serves case recovery, independent case continuation and final owner cleanup.
-// Authority alone proves retirement of the original native/SDK generation.
+// serves an interrupted case and independent case continuation.
 func (o *Orchestrator) resetOwnedRunDevice(ctx context.Context, run contracts.Run, hold contracts.Hold) (contracts.Device, error) {
 	current, err := o.Authority.Device(ctx, hold.DeviceID)
 	if err != nil {
@@ -112,7 +93,7 @@ func (o *Orchestrator) resetOwnedRunDevice(ctx context.Context, run contracts.Ru
 		}
 		if hold.OwnerKind != "run" || hold.OwnerID != run.RunID || hold.WorkspaceID != run.WorkspaceID ||
 			actual.OwnerKind != "run" || actual.OwnerID != run.RunID || actual.DeviceID != hold.DeviceID ||
-			actual.State != hold.State || (actual.State != "active" && actual.State != "needs_attention") || actual.Epoch != hold.Epoch || d.Epoch != hold.Epoch ||
+			actual.State != hold.State || actual.State != "active" || actual.Epoch != hold.Epoch || d.Epoch != hold.Epoch ||
 			d.HoldID != hold.HoldID || actual.SessionID != d.SessionID {
 			return errors.New("RUN_DEVICE_OWNER_CHANGED")
 		}
@@ -155,26 +136,16 @@ func (o *Orchestrator) ResetDeviceExecution(ctx context.Context, workspace strin
 	if current.HoldID != hold.HoldID {
 		return current, errors.New("RUN_DEVICE_OWNER_CHANGED")
 	}
-	// Stop the old lane, leaving unstarted work assigned to this device. An
-	// obsolete recovery request cannot stop a new lane behind this gate.
-	if _, err := o.stopDeviceExecution(ctx, workspace, hold.OwnerID, hold.DeviceID, "stop_device_for_recovery"); err != nil {
-		return current, err
-	}
-	if current.Fenced && current.PreparationID != "" && (current.Platform == "android" || current.Platform == "harmony") {
-		// A prior reset may have closed the control transport before it could
-		// retire the remote executor. Finish that same close under this device's
-		// completion gate so Drain can use its proof instead of requiring a reply
-		// from a retired transport. The run may still have pending cases.
-		if err = o.Authority.ContinueRunPreparationClose(ctx, workspace, hold.OwnerID, hold, current, false); err != nil {
-			return current, err
-		}
-	}
-	stopped, err := o.Authority.DrainExecution(ctx, workspace, current)
-	if err != nil {
-		return stopped, err
+	o.StopDebugDevice(hold.OwnerID, hold.DeviceID)
+	o.notifyAssignments(hold.OwnerID)
+	o.mu.Lock()
+	execution := o.deviceExecutions[hold.OwnerID+"/"+hold.DeviceID]
+	o.mu.Unlock()
+	if execution != nil {
+		execution.cancel()
 	}
 	if err := o.waitDeviceExecution(ctx, hold.OwnerID, hold.DeviceID); err != nil {
-		return stopped, err
+		return current, err
 	}
 	current, err = o.Authority.Device(ctx, expected.DeviceID)
 	if err != nil {
@@ -183,22 +154,5 @@ func (o *Orchestrator) ResetDeviceExecution(ctx context.Context, workspace strin
 	if current.HoldID != hold.HoldID {
 		return current, errors.New("RUN_DEVICE_OWNER_CHANGED")
 	}
-	// Finalization owns the choice between reopening a stopped source and
-	// releasing a proven retired source. Do not rebuild a retired executor
-	// from historical artifacts just to release this run's hold.
-	run, err := o.Status(ctx, workspace, hold.OwnerID)
-	if err != nil {
-		return current, err
-	}
-	if resource := o.finalizeRunDevice(ctx, run, hold.DeviceID, hold); resource != nil {
-		return current, errors.New(resource.Reason)
-	}
-	released, err := o.Authority.Hold(ctx, hold.HoldID, workspace)
-	if err != nil {
-		return current, err
-	}
-	if released.State != "released" {
-		return current, errors.New("RUN_DEVICE_RESOURCES_UNRESOLVED")
-	}
-	return o.Authority.Device(ctx, hold.DeviceID)
+	return o.Authority.ResetExecution(ctx, workspace, current)
 }

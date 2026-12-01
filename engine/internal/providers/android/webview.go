@@ -34,17 +34,13 @@ func (a *androidWebViewAdapter) process(ctx context.Context, d contracts.Device,
 	if foreground != app {
 		return webview.Owner{}, errors.New("ANDROID_WEBVIEW_FOREGROUND_UNCONFIRMED")
 	}
-	// Identity and process facts are read on one selected stream. The runtime
-	// checks replace repeated host subprocesses and AVD-console discovery in
-	// this hot path; they never substitute for process/socket ownership.
+	// Identity and process facts are read on one selected stream.
 	commands := [][]string{
-		{"cat", "/proc/sys/kernel/random/boot_id"},
 		{"ps", "-A", "-o", "PID,UID,NAME"},
 		{"cat", "/proc/" + socket.PID + "/stat"},
 		{"cat", "/proc/" + socket.PID + "/status"},
 		{"cat", "/proc/net/unix"},
 		{"run-as", app, "ls", "-l", "/proc/" + socket.PID + "/fd"},
-		{"cat", "/proc/sys/kernel/random/boot_id"},
 	}
 	var script strings.Builder
 	script.WriteString("set -e\n")
@@ -75,10 +71,6 @@ func (a *androidWebViewAdapter) process(ctx context.Context, d contracts.Device,
 	if len(facts) != len(commands) {
 		return webview.Owner{}, errors.New("ANDROID_WEBVIEW_PROCESS_SNAPSHOT_INVALID")
 	}
-	if strings.TrimSpace(string(facts[0])) != t.runtimeBoot || strings.TrimSpace(string(facts[len(facts)-1])) != t.runtimeBoot {
-		return webview.Owner{}, errors.New("ANDROID_WEBVIEW_RUNTIME_CHANGED")
-	}
-	facts = facts[1 : len(facts)-1]
 	processes, err := webview.ProcessTable(facts[0], app)
 	if err != nil {
 		return webview.Owner{}, err
@@ -121,46 +113,19 @@ func (a *androidWebViewAdapter) process(ctx context.Context, d contracts.Device,
 	return webview.Owner{App: app, ProcessID: socket.PID, ProcessStart: start, Proof: webview.Proof(map[string]any{"uid": uid, "processes": processes, "socket": socket, "start": start, "hardware": d.PlatformIdentityRef, "boot": t.runtimeBoot})}, nil
 }
 
-// App UID and FD ownership are established when this browser is opened. Their
-// proof belongs to that exact process and listener, not to an observation's age.
-// Verify the live process incarnation and listening inode around each protocol
-// read; a restarted process or replaced socket needs a new full binding.
 func (a *androidWebViewAdapter) verifyProcess(ctx context.Context, d contracts.Device, t *webViewTransport, app string, socket webview.UnixSocket, owner webview.Owner) (webview.Owner, error) {
 	defer executiontrace.Stage(ctx, "webview.owner")()
-	foreground, err := a.provider.AppContext(ctx, d)
-	if err != nil {
-		return webview.Owner{}, &androidWebViewContextError{cause: err}
-	}
-	if foreground != app {
-		return webview.Owner{}, errors.New("ANDROID_WEBVIEW_FOREGROUND_UNCONFIRMED")
-	}
 	read := executiontrace.Stage(ctx, "webview.owner.process")
-	raw, err := t.read(ctx, "set -e\ncat /proc/sys/kernel/random/boot_id\nprintf '\\000'\ncat "+shellWord("/proc/"+socket.PID+"/stat")+"\nprintf '\\000'\ncat /proc/net/unix\nprintf '\\000'\ncat /proc/sys/kernel/random/boot_id")
+	raw, err := t.read(ctx, "cat "+shellWord("/proc/"+socket.PID+"/stat"))
 	read()
 	if err != nil {
 		return webview.Owner{}, err
 	}
-	facts := bytes.Split(raw, []byte{0})
-	if len(facts) != 4 {
-		return webview.Owner{}, errors.New("ANDROID_WEBVIEW_PROCESS_SNAPSHOT_INVALID")
-	}
-	if strings.TrimSpace(string(facts[0])) != t.runtimeBoot || strings.TrimSpace(string(facts[3])) != t.runtimeBoot {
-		return webview.Owner{}, errors.New("ANDROID_WEBVIEW_RUNTIME_CHANGED")
-	}
-	start, err := webview.ProcessStart(facts[1], socket.PID)
+	start, err := webview.ProcessStart(raw, socket.PID)
 	if err != nil || start != owner.ProcessStart {
 		return webview.Owner{}, errors.New("ANDROID_WEBVIEW_APP_RESTARTED")
 	}
-	sockets, err := webview.AndroidSockets(facts[2], []webview.LinuxProcess{{PID: socket.PID}})
-	if err != nil {
-		return webview.Owner{}, err
-	}
-	for _, current := range sockets {
-		if current == socket {
-			return owner, nil
-		}
-	}
-	return webview.Owner{}, errors.New("ANDROID_WEBVIEW_SOCKET_CHANGED")
+	return owner, nil
 }
 
 func androidForwardPresent(raw []byte, serial, local, remote string) (bool, error) {
@@ -212,20 +177,13 @@ func (a *androidWebViewAdapter) ConfirmForwardAbsent(ctx context.Context, metada
 
 func (a *androidWebViewAdapter) closeForward(ctx context.Context, t *lifecycleTransport, metadata map[string]any) (string, error) {
 	local, _ := metadata["local"].(string)
-	remote, _ := metadata["remote"].(string)
-	present, err := a.forwardPresent(ctx, t.target, local, remote)
-	if err != nil {
+	if local == "" {
+		return "", errors.New("ANDROID_WEBVIEW_FORWARD_BINDING_REQUIRED")
+	}
+	if _, err := t.run(ctx, []string{"forward", "--remove", local}, 3*time.Second); err != nil {
 		return "", err
 	}
-	if present {
-		if err := t.verify(ctx); err != nil {
-			return "", err
-		}
-		if _, err := t.run(ctx, []string{"forward", "--remove", local}, 3*time.Second); err != nil {
-			return "", err
-		}
-	}
-	return a.ConfirmForwardAbsent(ctx, metadata)
+	return "owned-adb-forward-removed:" + local, nil
 }
 
 func (a *androidWebViewAdapter) Open(ctx context.Context, d contracts.Device, app string, _ webview.Options, resources webview.Resources) (result webview.Browser, resultErr error) {
@@ -290,14 +248,6 @@ func (a *androidWebViewAdapter) Open(ctx context.Context, d contracts.Device, ap
 			return resources.Closed(closeCtx, resource, proof)
 		}
 		if _, err := t.run(ctx, []string{"forward", "--no-rebind", local, remote}, 3*time.Second); err != nil {
-			closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = closeRoute(closeCtx)
-			cancel()
-			return nil, errors.New("ANDROID_WEBVIEW_FORWARD_CREATION_UNCONFIRMED")
-		}
-		raw, err = t.run(ctx, []string{"forward", "--list"}, 3*time.Second)
-		present, verifyErr := androidForwardPresent(raw, t.target, local, remote)
-		if err != nil || verifyErr != nil || !present {
 			closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			_ = closeRoute(closeCtx)
 			cancel()

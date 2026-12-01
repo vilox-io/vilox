@@ -312,19 +312,19 @@ export async function makeContext(
       for (const [index, name] of dependenciesFirst.reverse().entries()) {
         const f = fixtures.get(name)!;
         f.release();
-        let status: OperationParams<"fixture.close">["status"] = "closed";
+        let status: OperationParams<"fixture.close">["status"] = "ok";
         let cause: unknown;
         try {
           await f.finished;
         } catch (error) {
           cause = error;
-          status = "unresolved";
+          status = "failed";
         }
         if (f.opened) {
           try { await op("fixture.close", { name, status }); }
-          catch (error) { cause ??= error; status = "unresolved"; }
+          catch (error) { cause ??= error; status = "failed"; }
         }
-        if (status !== "closed") {
+        if (status !== "ok") {
           failures.push(name);
           r.execution?.failures.push({ stage: "fixture", index, code: "FIXTURE_CLEANUP_UNRESOLVED", ...errorDiagnostics(cause) });
         }

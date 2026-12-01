@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { call, requestReference, StudioError, type StudioRequestReference } from "../bridge";
+import { call, StudioError } from "../bridge";
 import { DeviceChoices, names } from "../components/ui";
 import type { CaseDraftBase, Device, Run, MethodParams } from "../generated/protocol";
 import type { Draft, Perform } from "../types";
@@ -9,7 +9,7 @@ import { parseEditorJSON } from "../editor-json";
 import { GoalExecution } from "./GoalExecution";
 import { TaskErrorActions, taskErrorMessage } from "./TaskErrorActions";
 
-export type VerificationLocator = { verificationId: string } | { request: StudioRequestReference };
+export type VerificationLocator = { verificationId: string };
 export type VerificationStatus = {
   verificationId: string;
   workspaceId?: string;
@@ -24,7 +24,6 @@ export type VerificationView = {
   locator?: VerificationLocator;
   status?: VerificationStatus;
   report?: VerificationReport;
-  requestState?: string;
   error: string;
 };
 type Context = { workspace: string; online: boolean };
@@ -33,11 +32,9 @@ const verificationID = (value: unknown): value is string => typeof value === "st
 
 export function verificationLocator(value: unknown, workspace: string): VerificationLocator | undefined {
   if (!value || typeof value !== "object") return;
-  const locator = value as Partial<{ verificationId: string; request: StudioRequestReference }>;
+  const locator = value as Partial<{ verificationId: string }>;
   if (verificationID(locator.verificationId)) return { verificationId: locator.verificationId };
-  if (locator.request?.method === "verification.submit" && locator.request.workspaceId === workspace &&
-      typeof locator.request.requestId === "string" && locator.request.requestId)
-    return { request: { method: locator.request.method, workspaceId: locator.request.workspaceId, requestId: locator.request.requestId } };
+  void workspace;
 }
 function objectJSON(source: string, label: string): Record<string, unknown> | undefined {
   if (!source.trim()) return;
@@ -66,8 +63,7 @@ export function verificationParams(form: FormData, baseCase?: CaseDraftBase): Me
   return baseCase ? { ...params, baseCase: { caseId: baseCase.caseId, revision: baseCase.revision } } : params;
 }
 
-// Engine owns task facts. This controller stores only their scoped locator and
-// refreshes on the App's existing event/snapshot stream or an explicit readback.
+// Engine owns task facts; this controller keeps only the verification identity.
 export function createVerification(
   context: () => Context,
   notify: (value: VerificationView) => void,
@@ -87,7 +83,7 @@ export function createVerification(
       throw new Error("验证响应缺少可核对的当前工作区任务身份。");
     const locator = { verificationId: result.verificationId };
     persist(locator);
-    update({ locator, status: result, report: undefined, requestState: undefined });
+    update({ locator, status: result, report: undefined });
     return result.draft;
   }
 
@@ -98,33 +94,6 @@ export function createVerification(
     const current = () => request === revision && scope === selected() && context().online;
     update({ busy: true });
     try {
-      if ("request" in view.locator!) {
-        const reference = view.locator!.request;
-        const record = await invoke("request.status", owner.workspace, {
-          method: reference.method, requestId: reference.requestId,
-        });
-        if (!current()) return;
-        update({ requestState: record.status });
-        if (record.status !== "complete" || !record.result) {
-          update({ error: "原请求尚无完整回执；不会自动重新提交。可在服务恢复后再次读回。" });
-          return;
-        }
-        if (record.result.error?.code) {
-          const error = record.result.error;
-          const data = error.data as Partial<VerificationStatus> | undefined;
-          if (!verificationID(data?.verificationId)) {
-            update({ error: `${error.code}: ${error.message}；原请求已结束，未返回验证任务身份。` });
-            return;
-          }
-          adopt(data as VerificationStatus);
-          submissionError = `${error.code}: ${error.message}`;
-          update({ error: submissionError });
-        } else {
-          adopt(record.result.result as VerificationStatus);
-          update({ error: "" });
-        }
-      }
-      if (!("verificationId" in view.locator!)) return;
       const id = view.locator!.verificationId;
       const status = await invoke("verification.status", owner.workspace, { verificationId: id });
       if (!current()) return;
@@ -150,19 +119,14 @@ export function createVerification(
     }
   }
   async function submit(params: MethodParams<"verification.submit">): Promise<Draft | undefined> {
-    if (!context().online || view.busy || (view.locator && "request" in view.locator && view.requestState !== "complete")) return;
+    if (!context().online || view.busy) return;
     const owner = { ...context() }, scope = selected(), request = ++revision;
     const current = () => request === revision && scope === selected() && context().online;
-    const reference = requestReference("verification.submit", owner.workspace);
-    const locator = { request: reference };
-    // Persist before dispatch so reloading a tab cannot silently lose an
-    // in-flight submission or turn response loss into a second test run.
-    persist(locator);
     submissionError = "";
-    update({ locator, busy: true, status: undefined, report: undefined, requestState: undefined, error: "" });
+    update({ busy: true, status: undefined, report: undefined, error: "" });
     let draft: Draft | undefined;
     try {
-      const result = await invoke("verification.submit", owner.workspace, params, reference.requestId);
+      const result = await invoke("verification.submit", owner.workspace, params);
       if (!current()) return;
       draft = adopt(result);
     } catch (error) {
@@ -189,11 +153,8 @@ export function VerificationDetails({ view, online, loadDraft, openRun, openRepo
   const status = view.status, run = status?.run;
   return <>
     {view.locator && <div className="notice notice-block" role="status">
-      {"verificationId" in view.locator ? <>验证任务 <code>{view.locator.verificationId}</code></> : <>
-        提交请求 <code>{view.locator.request.requestId}</code> · {view.requestState ?? "回执待确认"}
-        <p>保持原请求身份，只读回状态，不会自动重新提交。</p>
-      </>}
-      {!online && <p>执行引擎连接尚未就绪；保留任务定位符，以下为上次读回状态。</p>}
+      验证任务 <code>{view.locator.verificationId}</code>
+      {!online && <p>执行引擎连接尚未就绪；以下为上次读取的状态。</p>}
       {status && <p>状态：{status.state === "review_required" ? "待审阅" : names[status.state] ?? status.state}{run?.sealedAt && run.verdict ? ` · ${names[run.verdict.headline] ?? run.verdict.headline}` : ""}</p>}
       {status?.state === "review_required" && <p>候选已保存；原有检查已改变或差异无法可靠计算，尚未自动执行。请查看差异，再明确试跑该版本。</p>}
       {status?.error && <><p className="warning-text">任务错误：{status.error}</p><TaskErrorActions error={status.error} /></>}
@@ -238,7 +199,7 @@ export function Verification({ workspace, sessions, workspaceRoot = "", devices,
     {baseCase && <p className="notice" role="status">续写用例 <code>{baseCase.caseId}</code> · 草稿 revision {baseCase.revision}。
       规划期间原稿被修改将报冲突；旧冻结版本和运行结果不变。
       <button type="button" onClick={clearBase}>改为创建新用例</button></p>}
-    {!online && <p role="status">执行引擎连接尚未就绪，提交不可用。<a href="#/settings?tab=engine">检查引擎设置</a>；保留原任务定位符，连接恢复后读回。</p>}
+    {!online && <p role="status">执行引擎连接尚未就绪，提交不可用。<a href="#/settings?tab=engine">检查引擎设置</a>；连接恢复后可刷新任务状态。</p>}
     {online && !devices.length && <p role="status">当前没有已发现的设备。<a href="#/devices">接入与准备设备</a>，或选择“只生成待复核草稿”；草稿不代表执行通过。</p>}
     <p className="muted">生成草稿需要生成模型。<a href="#/settings?tab=models">打开设置，配置模型连接与用途</a>；用到业务扩展时在<a href="#/plugins">插件页</a>检查对应能力，普通 App 无需业务扩展。</p>
     <form key={baseCase ? `${baseCase.caseId}:${baseCase.revision}` : "new"} onSubmit={(event) => {
@@ -265,9 +226,9 @@ export function Verification({ workspace, sessions, workspaceRoot = "", devices,
       <p className="muted">只生成待复核草稿时无需选择设备；实际执行验证时必须选择设备。草稿不会产生测试通过结论。</p>
       <p className="muted">上下文均可不填。给定 Mock 会保留在本次草稿快照中；不会自动应用到其他手工抓包会话。业务通过由 UI、网络、后端和视觉检查项决定。</p>
       {formError && <p className="warning-text" role="alert">{formError}</p>}
-      <button className="primary" disabled={!online || view.busy || submissionMode === "run" && !devices.length || !!view.locator && "request" in view.locator && view.requestState !== "complete"}>提交智能验证</button>
+      <button className="primary" disabled={!online || view.busy || submissionMode === "run" && !devices.length}>提交智能验证</button>
     </form>
     <VerificationDetails view={view} online={online} loadDraft={loadDraft} openRun={openRun} openReport={openReport} />
-    {view.locator && <button type="button" disabled={!online || view.busy} onClick={() => void controller.refresh()}>读回当前任务状态</button>}
+    {view.locator && <button type="button" disabled={!online || view.busy} onClick={() => void controller.refresh()}>刷新任务状态</button>}
   </details></>;
 }

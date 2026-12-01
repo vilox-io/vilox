@@ -3,7 +3,6 @@ package orchestrator
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/model"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/workersup"
@@ -50,7 +49,7 @@ func (o *Orchestrator) Explore(ctx context.Context, workspace, hash string, netw
 	if err != nil {
 		return contracts.Run{}, err
 	}
-	r := contracts.Run{RunID: runID, WorkspaceID: workspace, DefinitionHash: hash, DeviceIDs: append([]string(nil), definition.DeviceIDs...), Kind: "exploration", Lifecycle: "queued", AttemptIDs: []string{}, CreatedAt: store.Now(), NetworkSessions: networkSessions, Cleanup: []contracts.ResourceClosure{}, CoverageTargets: targets, Assignments: []contracts.RunCellAssignment{}}
+	r := contracts.Run{RunID: runID, WorkspaceID: workspace, DefinitionHash: hash, DeviceIDs: append([]string(nil), definition.DeviceIDs...), Kind: "exploration", Lifecycle: "running", AttemptIDs: []string{}, CreatedAt: store.Now(), NetworkSessions: networkSessions, Cleanup: []contracts.ResourceClosure{}, CoverageTargets: targets, Assignments: []contracts.RunCellAssignment{}}
 	for _, target := range targets {
 		r.Assignments = append(r.Assignments, contracts.RunCellAssignment{CellID: runCellID("exploration", target), DeviceID: target.RequiredDeviceID, State: "pending", AttemptIDs: []string{}})
 	}
@@ -79,7 +78,7 @@ func (o *Orchestrator) explore(ctx context.Context, r contracts.Run, definition 
 	var group sync.WaitGroup
 	var mu sync.Mutex
 	verdicts := []contracts.Verdict{}
-	latest, startErr := o.transitionRun(context.Background(), r.WorkspaceID, r.RunID, lifecycle.RunEvent{Kind: "start"})
+	latest, startErr := o.transitionRun(context.Background(), r.WorkspaceID, r.RunID, runTransition{Kind: "start"})
 	if startErr != nil {
 		o.reportSealFailed(r, startErr)
 		return
@@ -94,13 +93,13 @@ func (o *Orchestrator) explore(ctx context.Context, r contracts.Run, definition 
 			defer releaseContext()
 			if contextErr != nil {
 				mu.Lock()
-				verdicts = append(verdicts, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"run_device_state_unavailable"}, Flags: []string{}})
+				verdicts = append(verdicts, contracts.Verdict{Headline: "fail", ExitCode: 1, Reasons: []string{"run_device_state_unavailable"}, Flags: []string{}})
 				mu.Unlock()
 				return
 			}
 			attempt := o.exploreDevice(deviceCtx, r, device, definition, configs)
 			if err := o.finishRunCell(deviceCtx, r, attempt.CellID, device); err != nil {
-				attempt.Verdict = contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"run_assignment_finish_not_durable"}, Flags: []string{}}
+				attempt.Verdict = contracts.Verdict{Headline: "fail", ExitCode: 1, Reasons: []string{"run_assignment_finish_not_durable"}, Flags: []string{}}
 			}
 			mu.Lock()
 			verdicts = append(verdicts, attempt.Verdict)
@@ -119,17 +118,16 @@ func (o *Orchestrator) explore(ctx context.Context, r contracts.Run, definition 
 			holds[device] = hold
 		}
 	}
-	cleanup := o.closeRunDevices(context.Background(), r, holds)
-	if runCleanupUnresolved(cleanup) {
-		verdicts = append(verdicts, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"run_cleanup_unresolved"}, Flags: []string{}})
+	if err := o.closeRunDevices(context.Background(), r, holds); err != nil {
+		verdicts = append(verdicts, contracts.Verdict{Headline: "fail", ExitCode: 1, Reasons: []string{"run_cleanup_failed"}, Flags: []string{}})
 	}
 	o.mu.Lock()
 	current, e := o.Status(context.Background(), r.WorkspaceID, r.RunID)
 	if e == nil {
 		r = current
-		r.Cleanup = cleanup
+		r.Cleanup = nil
 		r.Verdict = Aggregate(verdicts)
-		r.Lifecycle = "finished"
+		r.Lifecycle = runLifecycle(r)
 		r.SealedAt = store.Now()
 		e = o.sealReport(context.Background(), r)
 	}
@@ -187,10 +185,11 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 	var draftError error
 	var preparationStage string
 	var preparationError error
+	managedApp := ""
 	workerDispatched := false
 	var executionReceipt *explorationExecutionReceipt
 	failPreparation := func(stage string, cause error) {
-		a.Lifecycle = "prepare_failed"
+		a.Lifecycle = "failed"
 		if ctx.Err() != nil {
 			a.Lifecycle = "cancelled"
 		}
@@ -199,7 +198,7 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 	if e != nil {
 		failPreparation("device.admission", e)
 	} else {
-		defer o.retireDeviceExecution(context.Background(), r.WorkspaceID, hold)
+		defer o.closeDeviceWebResources(context.Background(), r.WorkspaceID, hold)
 		a.HoldID = hold.HoldID
 		a.EpochAtStart = hold.Epoch
 		a.SessionIDAtStart = hold.SessionID
@@ -226,6 +225,7 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 			if definition.Execution != nil {
 				app = frozenApp(definition.Execution.Definition, executionDevice.Platform)
 			}
+			managedApp = app
 			if err := o.recordAttemptDeviceSnapshot(ctx, r, a, executionDevice); err != nil {
 				failPreparation("device.snapshot", err)
 			} else if err := o.recordAttemptAppReceipt(ctx, r, a, executionDevice, app, executionTest.Options.Reset[executionDevice.Platform] == "reinstall"); err != nil {
@@ -285,15 +285,15 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 					case "cancelled":
 						a.Lifecycle = "cancelled"
 					case "no_progress":
-						a.Lifecycle = "no_progress"
+						a.Lifecycle = "failed"
 					case "interrupted", "failed":
-						a.Lifecycle = "input_failed"
+						a.Lifecycle = "failed"
 					default:
-						a.Lifecycle = "model_unverified"
+						a.Lifecycle = "failed"
 					}
 				}
 			} else {
-				a.Lifecycle = "completed"
+				a.Lifecycle = "passed"
 				plan, mocks, planErr := explorationRecordedPlan(definition, executionDevice, result)
 				draftMocks = mocks
 				err = planErr
@@ -326,7 +326,7 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 					draftSource, err = compileRecordedGoalPlan(goal.Goal, plan)
 				}
 				if err != nil {
-					a.Lifecycle = "draft_recording_failed"
+					a.Lifecycle = "failed"
 					draftError = err
 				}
 			}
@@ -338,13 +338,11 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 			a.EvidenceComplete = false
 		}
 	}
-	if err := o.retireAttemptOperations(context.Background(), r.WorkspaceID, a); err != nil {
+	if err := o.closeAttemptResources(context.Background(), r.WorkspaceID, a); err != nil {
 		a.EvidenceComplete = false
 	}
-	if !workerDispatched {
-		if err := o.retireUnstartedAttemptWorker(context.Background(), r.WorkspaceID, a); err != nil {
-			return failedAttempt(a, "exploration_unstarted_worker_closure_not_durable")
-		}
+	if !workerDispatched && o.Workers != nil {
+		_ = o.Workers.CleanupAttempt(a.AttemptID)
 	}
 	trace, traceErr := o.sealStepTrace(a.AttemptID)
 	defer o.stepTraces.Delete(a.AttemptID)
@@ -357,7 +355,7 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 		// operation outside that source cannot become an unrecorded draft step.
 		draftError = errors.Join(traceErr, errors.New("GOAL_TRACE_UNRECORDED_OPERATION"))
 		draftSource = ""
-		a.Lifecycle = "draft_recording_failed"
+		a.Lifecycle = "failed"
 	}
 	if draftError != nil {
 		ref, release, err := o.explorationDraftFailure(context.Background(), r, a, draftError)
@@ -374,32 +372,21 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 			slog.Error("Exploration network cleanup diagnostic unavailable", "attemptId", a.AttemptID, "cause", err, "evidenceError", evidenceErr)
 		}
 	}
-	rows, readErr := o.Store.ListOwned(context.Background(), "closure", r.WorkspaceID, a.AttemptID, r.RunID)
-	if readErr != nil {
-		a.EvidenceComplete = false
-	}
-	for _, raw := range rows {
-		var resource contracts.ResourceClosure
-		if json.Unmarshal(raw, &resource) != nil {
+	if managedApp != "" {
+		inputs, err := o.Authority.Inputs(context.Background(), r.RunID)
+		if err != nil {
 			a.EvidenceComplete = false
-			continue
-		}
-		if attemptCleanupResource(r, a, resource) {
-			a.Cleanup = append(a.Cleanup, resource)
+		} else {
+			o.terminateAttemptApp(context.Background(), r.WorkspaceID, &a, managedApp, inputs)
 		}
 	}
 	sealed, err := o.sealExplorationAttemptWithContext(context.Background(), r, a, definition.Goal, draftSource, draftMocks, executionReceipt)
 	if err != nil {
 		return failedAttempt(a, "exploration_seal_failed")
 	}
-	if definition.Execution != nil {
-		for _, resource := range sealed.Cleanup {
-			if resource.ResourceID == a.AttemptID+":worker" && resource.Kind == "worker_context" && resource.Status == "closed" && resource.ProofRef != "" {
-				if err := o.Workers.CleanupAttempt(a.AttemptID); err != nil {
-					slog.Error("Exploration worker files remain after sealing", "attemptId", a.AttemptID, "error", err)
-				}
-				break
-			}
+	if definition.Execution != nil && workerDispatched {
+		if err := o.Workers.CleanupAttempt(a.AttemptID); err != nil {
+			slog.Error("Exploration worker files remain after sealing", "attemptId", a.AttemptID, "error", err)
 		}
 	}
 	return sealed
@@ -500,16 +487,16 @@ func (o *Orchestrator) sealExplorationAttemptWithContext(ctx context.Context, r 
 			a.EvidenceRefs = refs
 		}
 		source = ""
-		a.Lifecycle = "draft_recording_failed"
+		a.Lifecycle = "failed"
 	}
 	if interruptedAttempt(a) {
-		a.Lifecycle = "interrupted"
+		a.Lifecycle = "failed"
 	}
 	a.FinishedAt = store.Now()
 	a.SealedAt = a.FinishedAt
 	a.Verdict = Verdict(a)
 	if receipt != nil {
-		if a.Lifecycle != "completed" || !a.EvidenceComplete || runCleanupUnresolved(a.Cleanup) {
+		if a.Lifecycle != "passed" || !a.EvidenceComplete {
 			source = ""
 		}
 		for _, check := range a.Checks {
@@ -518,11 +505,12 @@ func (o *Orchestrator) sealExplorationAttemptWithContext(ctx context.Context, r 
 			}
 		}
 	}
-	if a.Lifecycle == "completed" && a.EvidenceComplete && !runCleanupUnresolved(a.Cleanup) && (len(a.Checks) == 0 || a.Verdict.Headline == "pass") {
+	if a.Lifecycle == "passed" && a.EvidenceComplete && (len(a.Checks) == 0 || a.Verdict.Headline == "pass") {
 		a.Verdict.Headline = "explored"
 		a.Verdict.ExitCode = 0
 		a.Verdict.Reasons = []string{"exploration_lifecycle_only"}
 	}
+	a.Lifecycle = attemptLifecycle(a)
 	docs := []store.Doc{}
 	if source != "" {
 		origin := contracts.ExplorationOrigin{RunID: r.RunID, AttemptID: a.AttemptID, DeviceID: a.DeviceID, DefinitionHash: a.DefinitionHash, RecordedRevision: 1, EvidenceRefs: append([]string{}, refs...)}

@@ -37,7 +37,7 @@ func (a *Authority) appRetirementPolicy(ctx context.Context, workspace, attempt,
 func (a *Authority) appRetirementGrant(ctx context.Context, workspace, attempt, inputID, operation, obsID string, params map[string]any, hold contracts.Hold, device contracts.Device) (inputScope, error) {
 	deny := errors.New("APP_RETIREMENT_SCOPE_INVALID")
 	app, ok := params["app"].(string)
-	if attempt != "" || operation != "terminate" || obsID != "" || !ok || app == "" || len(params) != 1 || inputID == "" || hold.OwnerKind != "run" || (hold.State != "active" && hold.State != "offline_hold" && hold.State != "needs_attention") || !device.Fenced && hold.Epoch != device.Epoch || hold.HoldID != device.HoldID || hold.DeviceID != device.DeviceID {
+	if attempt != "" || operation != "terminate" || obsID != "" || !ok || app == "" || len(params) != 1 || inputID == "" || hold.OwnerKind != "run" || hold.State != "active" || hold.HoldID != device.HoldID || hold.DeviceID != device.DeviceID {
 		return inputScope{}, deny
 	}
 	var run contracts.Run

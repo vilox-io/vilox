@@ -168,7 +168,6 @@ export function RunForm({
     <label className="check-label"><input name="debug" type="checkbox" />在每项 SDK 操作前暂停，使用调试页逐步放行</label>
     <label className="check-label"><input name="flaky" type="checkbox" />允许不稳定结果使用退出码 0（仍标为不稳定）</label>
     {(error || submission.error) && <p role="alert">{error || submission.error}</p>}
-    {submission.pending && <p role="status">原运行提交尚未确认；设备与网络归属由引擎核对。<button type="button" disabled={!online || submission.busy} onClick={() => void submission.readback()}>读回原运行提交</button></p>}
     <button className="primary" disabled={!online || submission.blocked || !definitionHash || !coverageTargets.length || needsNetworkApproval && !networkReady}>{!deviceIds.length ? "创建任务并等待分配" : partialReady ? "运行并记录未就绪候选" : "发起回归"}</button>
   </form>;
 }

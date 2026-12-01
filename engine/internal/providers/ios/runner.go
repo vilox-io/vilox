@@ -18,9 +18,8 @@ func plannedRunner(record contracts.PreparationRecord) (string, error) {
 	return name, nil
 }
 
-// The persisted launch intent owns only this preparation's Runner. Native
-// hello is deliberately absent here: failed startup must have the same cleanup
-// path as successful startup, after the original host launcher really exits.
+// The persisted launch intent owns only this preparation's Runner. Cleanup
+// observes the live platform process instead of requiring another receipt.
 func ownedRunnerResource(record contracts.PreparationRecord, resource contracts.ResourceClosure, kind string) error {
 	if _, err := plannedRunner(record); err != nil {
 		return err
@@ -30,27 +29,5 @@ func ownedRunnerResource(record contracts.PreparationRecord, resource contracts.
 		resource.DeviceID != record.DeviceID || record.BaseDevice.DeviceID != record.DeviceID {
 		return errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 	}
-	launched := false
-	for _, step := range record.Steps {
-		if step.Kind != "launch" || (step.State != "dispatching" && step.State != "completed" && step.State != "unknown") {
-			continue
-		}
-		ownsRunner, ownsLauncher := false, false
-		for _, id := range step.ResourceIDs {
-			ownsRunner = ownsRunner || id == resource.ResourceID
-			ownsLauncher = ownsLauncher || id == record.PreparationID+":native_launcher"
-		}
-		launched = launched || ownsRunner && ownsLauncher
-	}
-	if !launched {
-		return errors.New("IOS_RUNNER_LAUNCH_NOT_DISPATCHED")
-	}
-	for _, launcher := range record.Resources {
-		if launcher.Kind == "native_launcher" && launcher.ResourceID == record.PreparationID+":native_launcher" &&
-			launcher.OwnerScope == "studio" && launcher.OwnerID == record.PreparationID && launcher.DeviceID == record.DeviceID &&
-			launcher.Status == "closed" && launcher.ProofRef != "" {
-			return nil
-		}
-	}
-	return errors.New("IOS_RUNNER_LAUNCHER_NOT_CLOSED")
+	return nil
 }

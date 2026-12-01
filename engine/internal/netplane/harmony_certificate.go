@@ -159,6 +159,27 @@ func (n *Netplane) certificateAdapter() (harmonyCertificateAdapter, error) {
 	}
 	return adapter, nil
 }
+
+// The Vilox CA is material wherever HarmonyOS must accept the Engine's TLS
+// leaf: the Agent VPN, an owned HTTPS host route, or the macOS transparent
+// capture a simulator uses for its app scope. A Harmony VM cannot start the
+// Agent VPN, so its apps scope is that host capture.
+func harmonyCaptureRequiresCA(s Session, device contracts.Device) bool {
+	if device.Platform != "harmony" {
+		return false
+	}
+	if isExplicitProxyCapture(s) {
+		return true
+	}
+	if isHostRouteCapture(s) {
+		return s.Capture.Facts.HostRouteTransport == "https"
+	}
+	if isHostCapture(s) {
+		return device.Kind == "simulator"
+	}
+	return s.Capture.Scope.Requested.Kind == "apps"
+}
+
 func (n *Netplane) prepareHarmonyCertificate(ctx context.Context, s Session) error {
 	material, err := n.captureMaterials(ctx, s)
 	if err != nil {
@@ -172,18 +193,29 @@ func (n *Netplane) prepareHarmonyCertificate(ctx context.Context, s Session) err
 	if err != nil {
 		return err
 	}
-	var old harmonyCertificateRecord
-	if _, err = n.DB.GetInWorkspace(ctx, "harmony_certificate", harmonyCertificateID(s), s.WorkspaceID, &old); err == nil {
-		// Existing admission is never another material send, even after a lost reply.
-		_, err = n.harmonyCertificateFacts(ctx, s, material)
-		return err
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return err
-	}
 	r := harmonyCertificateRecord{Device: device, Request: contracts.HarmonyCertificateMaterial{
 		OperationID: store.ID("certificate"), DeviceID: s.DeviceID, PreparationID: preparationID,
 		NetworkSessionID: s.SessionID, CaDer: material.CaDer, CaSha256: material.Sha256["ca.cer"]},
 		CaptureID: captureID, BindingID: s.BindingID, ScopeHash: s.Capture.ScopeHash, DispatchedAt: store.Now()}
+	// A prepare that still holds this Session's own material re-sends that
+	// identical operation; receive is idempotent for it, so a lost reply or a
+	// restarted Agent is repaired by resending rather than by trusting an old
+	// answer. Anything else is a new operation that replaces the admission.
+	var prior harmonyCertificateRecord
+	priorRevision, readErr := n.DB.GetInWorkspace(ctx, "harmony_certificate", harmonyCertificateID(s), s.WorkspaceID, &prior)
+	if readErr != nil && !errors.Is(readErr, store.ErrNotFound) {
+		return readErr
+	}
+	if readErr == nil && sameHarmonyCertificateDispatch(prior, r) {
+		r = prior
+		r.Device, r.BindingID, r.DispatchedAt = device, s.BindingID, store.Now()
+	}
+	certificate := store.Doc{Kind: "harmony_certificate", ID: harmonyCertificateID(s), Workspace: s.WorkspaceID, Value: r}
+	if readErr != nil {
+		certificate.CreateOnly = true
+	} else {
+		certificate.Expected = &priorRevision
+	}
 	d, err := n.captureControlDevice(ctx, r.Device)
 	if err != nil {
 		return err
@@ -199,7 +231,7 @@ func (n *Netplane) prepareHarmonyCertificate(ctx context.Context, s Session) err
 		docs := append(guards, []store.Doc{
 			captureDeviceGuard(d),
 			{Kind: "network_session", ID: s.SessionID, Workspace: s.WorkspaceID, Expected: &rev, ReadOnly: true},
-			{Kind: "harmony_certificate", ID: harmonyCertificateID(s), Workspace: s.WorkspaceID, Value: r, CreateOnly: true},
+			certificate,
 		}...)
 		err = n.DB.Batch(ctx, docs, "network.harmony_certificate_dispatched", s.SessionID, map[string]string{"operationId": r.Request.OperationID, "caSha256": r.Request.CaSha256})
 	}
@@ -214,6 +246,21 @@ func (n *Netplane) prepareHarmonyCertificate(ctx context.Context, s Session) err
 	}
 	return validateHarmonyCertificate(r, response.CaMaterial)
 }
+
+// The re-send only owns the exact original operation: same capture, prepared
+// control source, session and CA material.
+func sameHarmonyCertificateDispatch(prior, next harmonyCertificateRecord) bool {
+	return prior.Request.OperationID != "" &&
+		prior.Device.DeviceID == next.Device.DeviceID &&
+		prior.CaptureID == next.CaptureID &&
+		prior.ScopeHash == next.ScopeHash &&
+		prior.Request.PreparationID == next.Request.PreparationID &&
+		prior.Request.NetworkSessionID == next.Request.NetworkSessionID &&
+		prior.Request.DeviceID == next.Request.DeviceID &&
+		prior.Request.CaDer == next.Request.CaDer &&
+		prior.Request.CaSha256 == next.Request.CaSha256
+}
+
 func validateHarmonyCertificate(r harmonyCertificateRecord, result contracts.HarmonyCertificateOperation) error {
 	if contracts.Validate("HarmonyCertificateOperation", result) != nil || result.OperationID != r.Request.OperationID || result.Record.Request != r.Request {
 		return errors.New("HARMONY_CERTIFICATE_OPERATION_CHANGED")

@@ -134,12 +134,8 @@ func (a *Authority) drainNativeRead(ctx context.Context, workspace string, hold 
 		owner.state.Unlock()
 		return nil, errors.Join(errors.New("NATIVE_SESSION_OWNER_CHANGED"), currentErr)
 	}
-	resume := !current.Fenced && owner.stopVersion == stopVersion
-	current.Fenced = true
-	err = a.Store.Batch(ctx, []store.Doc{{Kind: "device", ID: current.DeviceID, Value: current}}, "observation.read_draining", hold.HoldID, nil)
-	if err == nil {
-		current, err = a.beginStopLocked(ctx, workspace, current)
-	}
+	resume := owner.stopVersion == stopVersion
+	current, err = a.beginStopLocked(ctx, workspace, current)
 	owner.state.Unlock()
 	if err != nil {
 		return nil, err
@@ -193,10 +189,11 @@ func (a *Authority) drainNativeRead(ctx context.Context, workspace string, hold 
 	if err != nil {
 		return nil, err
 	}
-	resumed = !fresh.Fenced
-	if fresh.Fenced {
-		// An explicit Stop arrived during reopen. Publish the new identity still
-		// fenced and stop it too, so the control request retains ownership.
+	owner.state.Lock()
+	resumed = owner.stopVersion == stopVersion
+	owner.state.Unlock()
+	if !resumed {
+		// An explicit Stop arrived during reopen. Stop the new identity too.
 		_, err = a.finishStop(ctx, workspace, fresh)
 		confirmedHandoff = nil
 	}

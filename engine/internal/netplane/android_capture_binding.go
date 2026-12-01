@@ -126,12 +126,11 @@ func (s *AndroidCaptureService) prepareLocked(ctx context.Context, p authz.Princ
 	session.Capture.Facts.NativeCaptureID = id
 	docs := append(previous, store.Doc{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &wr, ReadOnly: true}, store.DeviceBindingGuard(device), store.Doc{Kind: "binding", ID: binding.BindingID, Workspace: workspace, Expected: &br, ReadOnly: true}, store.Doc{Kind: "proxy_route", ID: route.RouteID, Workspace: workspace, Expected: &rr, ReadOnly: true}, store.Doc{Kind: "closure", ID: route.ResourceID, Workspace: workspace, Expected: &cr, ReadOnly: true}, store.Doc{Kind: "network_session", ID: sessionID, Workspace: workspace, Expected: &sr, Value: session}, store.Doc{Kind: "android_capture", ID: id, Workspace: workspace, Value: r, CreateOnly: true}, store.Doc{Kind: "closure", ID: r.Capture.ResourceID, Workspace: workspace, Value: captureResource(r), CreateOnly: true}, ownerDoc)
 	docs = append(docs, sourceGuards...)
-	docs = append(docs, captureRootSourceDoc(session, binding, id, owner.Generation, store.NetworkSourceAndroidNative))
 	return r, docs, nil
 }
 
-// A closed native result alone is insufficient: the journal and closure proof
-// must already have been committed. Include these guards in Borrow/route CAS.
+// A device owner blocks only while its capture record is live. A closed or
+// missing capture releases the stale owner in the same admission CAS.
 func (n *Netplane) androidCaptureAdmissionLocked(ctx context.Context, session Session) ([]store.Doc, error) {
 	var owner androidCaptureOwner
 	or, err := n.DB.Get(ctx, "android_capture_owner", session.DeviceID, &owner)
@@ -147,9 +146,18 @@ func (n *Netplane) androidCaptureAdmissionLocked(ctx context.Context, session Se
 			return nil, errors.New("ANDROID_CAPTURE_DEVICE_OWNER_CHANGED")
 		}
 		if owner.CaptureID != "" {
-			return nil, errors.New("ANDROID_CAPTURE_CLEANUP_REQUIRED")
+			var capture androidCaptureRecord
+			_, err := n.DB.GetInWorkspace(ctx, "android_capture", owner.CaptureID, owner.WorkspaceID, &capture)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return nil, err
+			}
+			if err == nil && capture.Capture.State != "closed" {
+				return nil, errors.New("ANDROID_CAPTURE_CLEANUP_REQUIRED")
+			}
+			guards = append(guards, store.Doc{Kind: "android_capture_owner", ID: session.DeviceID, Value: androidCaptureOwner{DeviceID: session.DeviceID}, Expected: &or})
+		} else {
+			guards = append(guards, store.Doc{Kind: "android_capture_owner", ID: session.DeviceID, Expected: &or, ReadOnly: true})
 		}
-		guards = append(guards, store.Doc{Kind: "android_capture_owner", ID: session.DeviceID, Expected: &or, ReadOnly: true})
 	}
 	proof, err := n.androidCaptureProofLocked(ctx, session)
 	return append(guards, proof...), err

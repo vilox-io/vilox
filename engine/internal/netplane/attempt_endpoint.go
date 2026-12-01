@@ -15,13 +15,12 @@ import (
 )
 
 type attemptEndpoint struct {
-	info        contracts.NetworkAttemptEndpoint
-	net         net.Listener
-	server      *http.Server
-	done        chan struct{}
-	current     *runtimeBinding
-	closing     bool
-	closeResult *sessionClose
+	info    contracts.NetworkAttemptEndpoint
+	net     net.Listener
+	server  *http.Server
+	done    chan struct{}
+	current *runtimeBinding
+	closing bool
 }
 
 func bindingResource(b contracts.Binding) contracts.ResourceClosure {
@@ -36,29 +35,26 @@ func endpointResource(e contracts.NetworkAttemptEndpoint) contracts.ResourceClos
 	return contracts.ResourceClosure{ResourceID: e.EndpointID, Kind: "network_endpoint", OwnerScope: "attempt", OwnerID: e.AttemptID, DeviceID: e.DeviceID, Critical: true, RequiredForVerdict: true, Status: "pending"}
 }
 
-// Historical reservations are released only by a durable managed-client
-// retirement receipt. Closed sockets alone never make an address reusable.
-func (n *Netplane) endpointReservations(ctx context.Context, run string) (map[string]bool, error) {
-	rows, err := n.DB.ReservedNetworkEndpoints(ctx, run)
-	if err != nil {
-		return nil, err
-	}
+// Only listeners owned by this process reserve an address. Rows left by a
+// previous process have no listener and are closed at startup.
+func (n *Netplane) endpointReservations() map[string]bool {
 	reserved := map[string]bool{}
-	for _, raw := range rows {
-		var e contracts.NetworkAttemptEndpoint
-		if err := contracts.DecodeJSON(raw, &e); err != nil {
-			return nil, err
-		}
-		_, port, err := net.SplitHostPort(e.HostAddress)
-		if err != nil {
-			return nil, err
-		}
-		reserved["host:"+port] = true
-		if e.Kind == "reverse" {
-			reserved[e.PlatformIdentityRef+":"+e.ProxyAddress] = true
+	for _, l := range n.listeners {
+		for _, e := range l.endpoints {
+			if e == nil || e.closing || e.info.State == "closed" {
+				continue
+			}
+			_, port, err := net.SplitHostPort(e.info.HostAddress)
+			if err != nil {
+				continue
+			}
+			reserved["host:"+port] = true
+			if e.info.Kind == "reverse" {
+				reserved[e.info.PlatformIdentityRef+":"+e.info.ProxyAddress] = true
+			}
 		}
 	}
-	return reserved, nil
+	return reserved
 }
 
 func (n *Netplane) ensureAttemptEndpoint(ctx context.Context, workspace, device, run, sessionID, attempt string, client contracts.NetworkEndpointClient) (*attemptEndpoint, error) {
@@ -112,29 +108,7 @@ func (n *Netplane) ensureAttemptEndpoint(ctx context.Context, workspace, device,
 		return nil, errors.New("NETWORK_RUN_ADMISSION_CHANGED")
 	}
 	defer n.mu.Unlock()
-	admission, err := n.DB.EndpointAdmission(ctx, attempt, device, run)
-	if err != nil {
-		return nil, err
-	}
-	if admission.AttemptExists {
-		return nil, errors.New("NETWORK_ENDPOINT_ATTEMPT_RETIRED")
-	}
-	if admission.DeviceUnretired {
-		return nil, errors.New("NETWORK_PREVIOUS_CLIENT_NOT_RETIRED")
-	}
-	reserved, err := n.endpointReservations(ctx, run)
-	if err != nil {
-		return nil, err
-	}
-	if route.Kind == "reverse" {
-		addresses, err := n.DB.ReservedDeviceReverseAddresses(ctx, route.PlatformIdentityRef)
-		if err != nil {
-			return nil, err
-		}
-		for _, address := range addresses {
-			reserved[route.PlatformIdentityRef+":"+address] = true
-		}
-	}
+	reserved := n.endpointReservations()
 	host, _, err := net.SplitHostPort(session.Address)
 	if err != nil {
 		return nil, err
@@ -145,8 +119,8 @@ func (n *Netplane) ensureAttemptEndpoint(ctx context.Context, workspace, device,
 	}
 	var ln net.Listener
 	proxy := ""
-	// A bounded deterministic allocation scans available addresses before Serve
-	// or carrier mutation. An unresolved reservation is never bypassed by chance.
+	// A bounded deterministic allocation scans live addresses before Serve or
+	// carrier mutation. The operating system arbitrates any remaining race.
 	for port := 49152; port <= 65535; port++ {
 		p := strconv.Itoa(port)
 		candidate := net.JoinHostPort(advertised, p)

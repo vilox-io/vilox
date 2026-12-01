@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"time"
@@ -137,21 +136,5 @@ func (n *Netplane) serveProxyHTTP2(l *listener, c *boundConn, w http.ResponseWri
 		}
 		n.handle(l, out, in)
 	})
-	retirement := n.serveTunnelHTTP(c, ctx, conn, handler, true)
-	if retirement.drainErr != nil {
-		gap("proxy_http2_drain_failed", retirement.drainErr)
-	}
-	if retirement.actualCloseErr != nil {
-		c.recordSourceFailure(errors.Join(errors.New("NETWORK_SOURCE_CLOSE_UNCONFIRMED"), retirement.actualCloseErr))
-	}
-	if retirement.sourceRetired() {
-		if err := n.DB.Append(context.Background(), l.workspaceID, "network.tunnel_closed", c.binding.Info.BindingID, map[string]any{
-			"captureSourceId": id, "tunnelId": id, "sourceId": c.sourceID, "sessionId": c.binding.Info.SessionID,
-			"bindingId": c.binding.Info.BindingID, "deviceId": l.deviceID, "generation": c.binding.Info.Revision,
-			"captureSourceRetired": true, "producersRetired": true, "httpRetirement": retirement.facts(),
-		}); err != nil {
-			c.recordSourceFailure(err)
-			c.cancelSource()
-		}
-	}
+	n.serveTunnelHTTP(c, ctx, conn, handler, true)
 }

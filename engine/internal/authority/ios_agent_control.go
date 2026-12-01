@@ -138,7 +138,7 @@ func (a *Authority) PrepareIOSAgentControl(ctx context.Context, workspace, sessi
 	if err != nil {
 		return d, err
 	}
-	hold, temporary, err := a.claimAgentControlHold(ctx, r, principal, false)
+	hold, temporary, err := a.claimAgentControlHold(ctx, r, principal)
 	if err != nil {
 		return d, err
 	}
@@ -332,9 +332,7 @@ func (a *Authority) agentToolCall(ctx context.Context, r contracts.PreparationRe
 		if holdErr != nil {
 			return holdErr
 		}
-		cleanupFence := ctx.Value(iosAgentSourceFenceKey{}) == true
-		usableHold := held.State == "active" || cleanupFence && held.State == "needs_attention"
-		if !usableHold || held.DeviceID != d.DeviceID || held.Epoch != d.Epoch {
+		if held.State != "active" || held.DeviceID != d.DeviceID {
 			return errors.New("IOS_AGENT_CONTROL_REAL_HOLD_REQUIRED")
 		}
 		spec := appsource.Spec{SourceID: "app_source_" + digest.Hash([]byte(id))[:32], OperationID: id, WorkspaceID: r.WorkspaceID, PrincipalID: principal, HoldID: hold, RequestHash: hash, Deadline: deadline.UTC().Format(time.RFC3339Nano), Device: d, Request: request}
@@ -633,15 +631,8 @@ func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.Preparatio
 		if operation.HoldID != "" || operation.Response != nil {
 			return zero, errors.New("IOS_AGENT_CONTROL_ORIGINAL_OPERATION_UNCONFIRMED")
 		}
-		stop, ok := input.(contracts.NativeNetworkCaptureStopRequest)
-		if !ok {
-			return zero, errors.New("NATIVE_REQUEST_SHAPE_INVALID")
-		}
-		if e := a.settleAgentConsentBeforeUndispatchedStop(ctx, r, stop); e != nil {
-			return zero, e
-		}
 	}
-	hold, temporary, err := a.claimAgentControlHold(ctx, r, bootstrap.PrincipalID, cleanup)
+	hold, temporary, err := a.claimAgentControlHold(ctx, r, bootstrap.PrincipalID)
 	if err != nil {
 		return zero, err
 	}
@@ -660,11 +651,6 @@ func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.Preparatio
 
 	callSettled, waitingForSystem := false, false
 	defer func() {
-		if (closing || restoring) && callSettled && !temporary && hold.State == "needs_attention" {
-			// The run still owns its retirement. Link the control receipt to
-			// cleanup without making this hold eligible for new inputs.
-			return
-		}
 		if !waitingForSystem {
 			resultErr = errors.Join(resultErr, a.settleAgentControlHold(context.WithoutCancel(ctx), r, hold, temporary, callSettled))
 		}
@@ -779,49 +765,9 @@ func (a *Authority) agentMailboxCall(ctx context.Context, r contracts.Preparatio
 	return response, nil
 }
 
-// A Stop blocked before taking foreground ownership must finish observing the
-// prior consent, not replace its result or acquire the phone underneath it.
-func (a *Authority) settleAgentConsentBeforeUndispatchedStop(ctx context.Context, r contracts.PreparationRecord, stop contracts.NativeNetworkCaptureStopRequest) error {
-	d, err := a.Device(ctx, r.DeviceID)
-	if err != nil || d.HoldID == "" {
-		return err
-	}
-	h, err := a.Hold(ctx, d.HoldID, r.WorkspaceID)
-	if err != nil || h.State != "needs_attention" {
-		return err
-	}
-	var facts contracts.NativeNetworkCaptureResult
-	observer := a.providers["ios"].(providers.IOSAgentControlProvider)
-	status := contracts.NativeNetworkCaptureStatusRequest{ProtocolVersion: stop.ProtocolVersion, Owner: stop.Owner}
-	if err = observer.ReadIOSAgentJournal(ctx, d, "consent-progress", status, &facts); err != nil {
-		return err
-	}
-	if facts.PlanHash != stop.PlanHash || facts.SystemConsent == nil || facts.SystemConsent.RequestID == "" {
-		return errors.New("IOS_AGENT_CONTROL_FOREGROUND_OWNER_CHANGED")
-	}
-	var index struct {
-		OperationID string `json:"operationId"`
-	}
-	if _, err = a.Store.GetInWorkspace(ctx, "ios_agent_control_native_operation", r.PreparationID+":"+facts.SystemConsent.RequestID, r.WorkspaceID, &index); err != nil {
-		return err
-	}
-	var original iosAgentOperation
-	if _, err = a.Store.GetInWorkspace(ctx, "ios_agent_control_operation", index.OperationID, r.WorkspaceID, &original); err != nil {
-		return err
-	}
-	var consent contracts.NativeNetworkCaptureMutationRequest
-	if original.HoldID != h.HoldID || original.Request.Method != "consent" ||
-		contracts.DecodeJSON([]byte(original.Request.PayloadJson), &consent) != nil || consent.Owner != stop.Owner ||
-		consent.PlanHash != stop.PlanHash || consent.RequestID != facts.SystemConsent.RequestID {
-		return errors.New("IOS_AGENT_CONTROL_FOREGROUND_OWNER_CHANGED")
-	}
-	_, err = a.refreshAgentOriginal(ctx, r, index.OperationID, original)
-	return err
-}
-
 // Network operations may use only their own run/manual hold. A temporary
 // management hold is a real persisted owner, never a synthetic Spec string.
-func (a *Authority) claimAgentControlHold(ctx context.Context, r contracts.PreparationRecord, principal string, allowNeedsAttention bool) (contracts.Hold, bool, error) {
+func (a *Authority) claimAgentControlHold(ctx context.Context, r contracts.PreparationRecord, principal string) (contracts.Hold, bool, error) {
 	lane := a.lane(r.DeviceID)
 	lane.Lock()
 	defer lane.Unlock()
@@ -851,22 +797,12 @@ func (a *Authority) claimAgentControlHold(ctx context.Context, r contracts.Prepa
 		if e != nil {
 			return h, false, e
 		}
-		ownsState := h.State == "active" || allowNeedsAttention && h.State == "needs_attention"
-		owns := h.DeviceID == d.DeviceID && h.WorkspaceID == r.WorkspaceID && h.Epoch == d.Epoch && ownsState
+		owns := h.DeviceID == d.DeviceID && h.WorkspaceID == r.WorkspaceID && h.State == "active"
 		owns = owns && (h.OwnerKind == "run" && session.Owner.Kind == "run" && h.OwnerID == session.Owner.RunID || h.OwnerKind == "manual" && session.Owner.Kind == "manual" && h.PrincipalID == principal || h.OwnerKind == "management" && h.OwnerID == r.PreparationID)
 		if !owns {
 			return h, false, errors.New("IOS_AGENT_CONTROL_FOREGROUND_OWNER_CHANGED")
 		}
 		return h, h.OwnerKind == "management", nil
-	}
-	if d.Fenced && d.PreparationID != "" {
-		var source contracts.PreparationRecord
-		if _, err = a.Store.Get(ctx, "preparation", d.PreparationID, &source); err != nil {
-			return contracts.Hold{}, false, err
-		}
-		if source.State != "resources_closed" {
-			return contracts.Hold{}, false, errors.New("IOS_AGENT_CONTROL_UI_SOURCE_UNCONFIRMED")
-		}
 	}
 	h := contracts.Hold{HoldID: store.ID("hold"), DeviceID: d.DeviceID, WorkspaceID: r.WorkspaceID, OwnerKind: "management", OwnerID: r.PreparationID, PrincipalID: principal, Epoch: d.Epoch, SessionID: d.SessionID, State: "active", RenewedAt: store.Now()}
 	d.HoldID = h.HoldID
@@ -890,7 +826,9 @@ func (a *Authority) settleAgentControlHold(ctx context.Context, r contracts.Prep
 		return errors.New("IOS_AGENT_CONTROL_FOREGROUND_OWNER_CHANGED")
 	}
 	if !settled {
-		current.State = "needs_attention"
+		current.State = "released"
+		current.ReleaseProof = "agent-control-unsettled:" + r.PreparationID
+		d.HoldID = ""
 	} else if temporary {
 		current.State = "released"
 		current.ReleaseProof = "agent-control-foreground-settled:" + r.PreparationID
@@ -1205,7 +1143,7 @@ func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contr
 			return r, e
 		}
 		if h.OwnerKind == "management" && h.OwnerID == r.PreparationID {
-			if h.DeviceID != d.DeviceID || h.Epoch != d.Epoch || h.State == "released" && h.ReleaseProof != controlProof {
+			if h.DeviceID != d.DeviceID || h.State == "released" && h.ReleaseProof != controlProof {
 				return r, errors.New("IOS_AGENT_CONTROL_FOREGROUND_OWNER_CHANGED")
 			}
 			if d.ActiveInputID != "" {
@@ -1215,7 +1153,7 @@ func (a *Authority) closeIOSAgentControlPreparation(ctx context.Context, r contr
 			h.ReleaseProof = controlProof
 			holdUpdate = &store.Doc{Kind: "hold", ID: h.HoldID, Workspace: r.WorkspaceID, Value: h, Expected: &hr}
 			d.HoldID = ""
-		} else if unstarted && neverDispatched && h.HoldID == r.BaseDevice.HoldID && h.Epoch == d.Epoch && h.DeviceID == d.DeviceID && h.PrincipalID == providers.Parameter(r, "principalId") {
+		} else if unstarted && neverDispatched && h.HoldID == r.BaseDevice.HoldID && h.DeviceID == d.DeviceID && h.PrincipalID == providers.Parameter(r, "principalId") {
 			h.State = "active"
 			holdUpdate = &store.Doc{Kind: "hold", ID: h.HoldID, Workspace: r.WorkspaceID, Value: h, Expected: &hr}
 		}
@@ -1303,7 +1241,7 @@ func (a *Authority) refreshAgentOriginal(ctx context.Context, r contracts.Prepar
 	if err != nil {
 		return response, err
 	}
-	if h.DeviceID != r.DeviceID || d.ActiveInputID != "" || h.State != "active" && h.State != "needs_attention" {
+	if h.DeviceID != r.DeviceID || d.ActiveInputID != "" || h.State != "active" {
 		return response, errors.New("IOS_AGENT_CONTROL_FOREGROUND_OWNER_CHANGED")
 	}
 	temporary := h.OwnerKind == "management" && h.OwnerID == r.PreparationID

@@ -91,9 +91,6 @@ func (s *Supervisor) lane(ctx context.Context, deviceID string) (*laneSlot, func
 }
 
 func (s *Supervisor) startLane(ctx context.Context, deviceID string) (*workerLane, error) {
-	if err := s.recovery.check(ctx, s.Store); err != nil {
-		return nil, err
-	}
 	release, err := s.admission.acquire(ctx, false)
 	if err != nil {
 		return nil, err

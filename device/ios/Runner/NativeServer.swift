@@ -474,7 +474,6 @@ final class NativeServer {
     let previous = runtime
     runtimeLock.unlock()
     // Admission stays closed throughout handle disposal and replacement. A
-    // restart_required runtime cannot enter this path: its Runner must exit.
     DispatchQueue.main.async {
       let selectedApp = previous.executor.close()
       do {

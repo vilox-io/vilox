@@ -88,7 +88,6 @@ func (p *PlatformProvider) executeWireless(ctx context.Context, r contracts.Prep
 	default:
 		return PreparationResult{}, errors.New("UNKNOWN_PREPARATION_STEP")
 	}
-	return PreparationResult{}, nil
 }
 func incrementGeneration(s string) string {
 	if s == "" {

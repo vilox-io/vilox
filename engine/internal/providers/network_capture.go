@@ -174,8 +174,6 @@ func SourceRetirementAuthorizationFrom(ctx context.Context) (SourceRetirementAut
 // PreparationSourceLifecycle is composed by the Engine. Dependency IO happens
 // outside the Authority device lane, before its transport/source is destroyed.
 type PreparationSourceLifecycle interface {
-	BeforeExecutorRetirement(context.Context, contracts.PreparationRecord, contracts.Device, ExecutorReplacementScope) error
-	AfterExecutorRetirement(context.Context, contracts.PreparationRecord, contracts.Device, ExecutorReplacementScope, string) error
 	// BeforePreparationClose closes the device-scoped network source. The bool
 	// proves that the source can no longer affect the device; an error without
 	// that proof must keep the preparation fenced.

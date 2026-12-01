@@ -106,9 +106,6 @@ func (s *IOSPacketCaptureService) windowEvents(r iosPacketCaptureRecord, binding
 		if !pending && nativeTransportGap(event) != "" {
 			kind = "network.capture_gap"
 			data["reason"] = "ios_packet_transport_undecoded"
-			if nativePreapplicationRetainable(event) {
-				return s.n.publishNativePreapplicationGap(context.Background(), r.WorkspaceID, bindingID, nil, data, nil)
-			}
 		}
 		return s.n.DB.Append(context.Background(), r.WorkspaceID, kind, bindingID, data)
 	}

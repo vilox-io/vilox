@@ -26,7 +26,7 @@ func (a *Authority) EnableWebBinding(ctx context.Context, workspace, hold string
 	if err != nil {
 		return err
 	}
-	if d.Fenced || d.ActiveInputID != "" || d.HoldID != hold || d.Epoch != binding.Epoch || d.SessionID != binding.SessionID || d.DeviceID != binding.DeviceID || anchor.AppContext != binding.App {
+	if d.ActiveInputID != "" || d.HoldID != hold || d.SessionID != binding.SessionID || d.DeviceID != binding.DeviceID || anchor.AppContext != binding.App {
 		return errors.New("WEBVIEW_BINDING_GENERATION_CHANGED")
 	}
 	inputs, readErr := a.Store.InputState(ctx, h.OwnerID, d.DeviceID)

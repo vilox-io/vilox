@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
-	"strconv"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
@@ -40,24 +39,8 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 	defer cancel()
 	stop := context.AfterFunc(binding.ctx, cancel)
 	defer stop()
-	// Membership stays closed, but source retirement facts can arrive after
-	// Stop. Import the original producer's finite journal before evaluating
-	// those facts at the new read snapshot; a later concurrent gap stays a gap.
-	var coverageKnowledgeThrough, coverageProofThrough int64
 	if admitted.State != "cancelled" {
-		hostBoundary, isHost, err := n.recordingHostSourceBoundary(readCtx, workspace, admitted)
-		if err != nil {
-			return result, err
-		}
-		if isHost {
-			if hostBoundary.KnowledgeThrough <= 0 || hostBoundary.ProofThrough < hostBoundary.KnowledgeThrough || hostBoundary.ReleaseThrough == 0 {
-				return result, errors.New("NETWORK_RECORDING_SOURCE_BOUNDARY_INVALID")
-			}
-			coverageKnowledgeThrough, coverageProofThrough = hostBoundary.KnowledgeThrough, hostBoundary.ProofThrough
-		} else {
-			err = n.SyncAttemptCapture(readCtx, workspace, bindingID)
-		}
-		if err != nil {
+		if err := n.SyncAttemptCapture(readCtx, workspace, bindingID); err != nil {
 			return result, err
 		}
 	}
@@ -105,17 +88,12 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 			request contracts.NetworkCapturedRequest
 			order   int64
 		}
-		membershipWindow, releaseMembership, membershipErr := n.recordingMembershipWindow(read, workspace, recording, coverageKnowledgeThrough, coverageProofThrough)
-		if membershipErr != nil {
-			return nil, membershipErr
-		}
-		defer releaseMembership()
 		members := []member{}
 		retainedBytes := 0
 		pending := false
 		var cursor int64
 		for {
-			changes, next, more, err := n.recordingFlowChanges(read, workspace, bindingID, cursor, coverageKnowledgeThrough, 100)
+			changes, next, more, err := n.recordingFlowChanges(read, workspace, bindingID, cursor, 100)
 			if err != nil {
 				return nil, err
 			}
@@ -125,29 +103,9 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 				if err := contracts.DecodeJSON(change.Body, &flow); err != nil {
 					return nil, err
 				}
-				includedMember, membershipKnown, membershipErr := n.recordingFlowMembership(read, workspace, recording, membershipWindow, flow, change.StartedSequence)
-				if membershipErr != nil {
-					return nil, membershipErr
-				}
-				if !membershipKnown {
-					// Unknown membership is a coverage gap only for traffic
-					// that can still satisfy the frozen matcher. A durable
-					// method/URL/query/header nonmatch makes the flow irrelevant
-					// to this recording even when its byte-cut membership is not
-					// provable.
-					nonmatch, evaluateErr := n.evaluateRequest(read, workspace, flow, original, nil, false)
-					if evaluateErr != nil {
-						return nil, evaluateErr
-					}
-					if nonmatch.metadataNonmatch {
-						continue
-					}
-					pending = true
-				}
-				if !includedMember {
+				if change.StartedSequence <= recording.AfterSeq || change.StartedSequence > *recording.ThroughSeq {
 					continue
 				}
-
 				if flow.BindingID != bindingID || flow.SessionID != binding.Info.SessionID || flow.DeviceID != binding.Info.DeviceID || flow.Generation != binding.Info.Revision {
 					return nil, errors.New("NETWORK_FACT_BINDING_MISMATCH")
 				}
@@ -185,29 +143,8 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 		for _, member := range members {
 			result.Requests = append(result.Requests, member.request)
 		}
-		var coverage requestCoverage
-		if membershipWindow != nil {
-			coverage, err = n.requestVerifiedRecordingWindowCoverage(read, workspace, recording, membershipWindow, original)
-		} else {
-			knowledgeThrough := coverageKnowledgeThrough
-			if knowledgeThrough == 0 {
-				seq, seqErr := n.DB.Seq(read)
-				if seqErr != nil {
-					return nil, seqErr
-				}
-				var parseErr error
-				knowledgeThrough, parseErr = strconv.ParseInt(seq, 10, 64)
-				if parseErr != nil {
-					return nil, parseErr
-				}
-			}
-			coverage, err = n.requestClosedRecordingCoverage(read, workspace, recording, knowledgeThrough, coverageProofThrough, original)
-		}
-		if err != nil {
-			return nil, err
-		}
 		refs := map[string]bool{}
-		for _, ref := range append(result.Window.EvidenceRefs, coverage.EvidenceRefs...) {
+		for _, ref := range result.Window.EvidenceRefs {
 			refs[ref] = true
 		}
 		for _, request := range result.Requests {
@@ -220,7 +157,7 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 			result.Window.EvidenceRefs = append(result.Window.EvidenceRefs, ref)
 		}
 		sort.Strings(result.Window.EvidenceRefs)
-		result.Count, result.Complete = int64(len(result.Requests)), !pending && !coverage.Gap
+		result.Count, result.Complete = int64(len(result.Requests)), !pending
 		return nil, nil
 	})
 	if err == nil {

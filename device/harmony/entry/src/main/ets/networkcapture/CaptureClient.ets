@@ -1,29 +1,129 @@
 import connection from '@ohos.net.connection';
 import vpnExtension from '@ohos.net.vpnExtension';
 import util from '@ohos.util';
+import cryptoFramework from '@ohos.security.cryptoFramework';
 import { BusinessError } from '@ohos.base';
 import { NativeNetworkCaptureOwner, NativeNetworkCapturePrepareRequest, NativeNetworkCaptureMutationRequest,
   NativeNetworkCaptureStopRequest, NativeNetworkCaptureStatusRequest, NativeNetworkCaptureRoutingRequest,
   NativeNetworkCaptureRoutingResult, NativeNetworkCaptureResult, NativeNetworkCaptureEventsRequest,
   NativeNetworkCaptureEventsResult, NativeNetworkCaptureSourceFenceRequest, NativeNetworkCaptureSourceFenceResult,
-  NativeNetworkCaptureSourceRetirementRequest } from '../protocol/Generated';
-import { CaptureJournal, CaptureRecord, CaptureOperation, CaptureStatusLifetime, CaptureRecoveryFacts, LocalCaptureState, HarmonyCapturePrepareRequest, admit, result, sameOwner, canonical, hash, endpoint, unadmittedWithoutStop, sourceFenceForHostStop } from './Journal';
-import { actorCall } from './ActorTransport';
+  NativeNetworkCaptureSourceRetirementRequest, NativeNetworkCaptureApp, CaptureSystemConsent,
+  NativeNetworkCaptureOperation } from '../protocol/Generated';
+import { ActorServer, actorCall } from './ActorTransport';
 
 export const VPN_BUNDLE: string = 'dev.vilox.mobile';
 export const VPN_ABILITY: string = 'ViloxCaptureAbility';
-export interface CaptureConsentUIHandoff { request: NativeNetworkCaptureMutationRequest; uiToken: string; }
-export type CaptureConsentPresenter = (handoff: CaptureConsentUIHandoff) => Promise<void>;
+
 export interface CaptureAuthority { deviceId: string; preparationId: string; allowedApps: Array<string>; }
-function publicApiFailure(method: string, error: Object | null | undefined): number | undefined {
-  const code = typeof error === 'object' && error !== null ? (error as BusinessError).code : undefined;
-  const sdkCode = typeof code === 'number' && Number.isSafeInteger(code) ? code : undefined;
-  console.error('VILOX_CAPTURE_PUBLIC_API_FAILED method=' + method + (sdkCode === undefined ? '' : ' sdkCode=' + String(sdkCode)));
-  return sdkCode;
+export interface CaptureConsentUIHandoff {
+  request: NativeNetworkCaptureMutationRequest;
+  uiToken: string;
+  callbackAddress: string;
+  callbackPort: number;
+  callbackToken: string;
+}
+export type CaptureConsentPresenter = (handoff: CaptureConsentUIHandoff) => Promise<void>;
+export interface CaptureStatusLifetime {
+  current: () => void;
+  onAbandon: (listener: () => void) => () => void;
+}
+export interface LocalCaptureState { status: NativeNetworkCaptureResult; packetsFromTun: number; packetsToTun: number; }
+export interface HarmonyCapturePrepareRequest extends NativeNetworkCapturePrepareRequest {
+  platform: 'harmony';
+  appIds: Array<string>;
+  proxyAddress: string;
+  dnsAddress: string;
+  captureHostAddresses: Array<string>;
+  networkId: number;
+  carrierAddress: string;
+  carrierToken: string;
+}
+export interface CaptureConsentLaunchRequest {
+  request: NativeNetworkCaptureMutationRequest;
+  uiToken: string;
+}
+export interface CaptureUIStopRequest {
+  owner: NativeNetworkCaptureOwner;
+  planHash: string;
+  requestId: string;
+  timeoutMs: number;
+}
+
+interface Endpoint { host: string; port: number; family: number; }
+interface CaptureOperation { operation: NativeNetworkCaptureOperation; fingerprint: string; error: string; uiToken?: string; }
+interface CaptureSession {
+  request: HarmonyCapturePrepareRequest;
+  planHash: string;
+  controlToken: string;
+  actorPort: number;
+  actorReady: boolean;
+  state: string;
+  permission: string;
+  appScopeApplied: boolean;
+  tunClosed: boolean;
+  producersRetired: boolean;
+  systemConsent: CaptureSystemConsent;
+  operations: Array<CaptureOperation>;
+  packetsFromTun: number;
+  packetsToTun: number;
+  error: string;
+  uiToken: string;
+  consentLaunched: boolean;
 }
 interface FrozenPlan {
   owner: NativeNetworkCaptureOwner; platform: string; appIds: Array<string>; networkId: number;
-  dnsAddress: string; proxyAddress: string; captureHostAddresses: Array<string>; carrierAddress: string; carrierTokenHash: string;
+  dnsAddress: string; proxyAddress: string; captureHostAddresses: Array<string>; carrierAddress: string;
+  carrierTokenHash: string;
+}
+export interface CaptureRegisterRequest {
+  owner: NativeNetworkCaptureOwner;
+  planHash: string;
+  controlToken: string;
+  actorPort: number;
+}
+export interface CaptureOpenFailureRequest {
+  owner: NativeNetworkCaptureOwner;
+  error: string;
+}
+interface CaptureAccepted { ok: boolean; }
+
+export class CaptureReadAbandoned extends Error {
+  constructor() { super('HARMONY_CAPTURE_READ_ABANDONED'); }
+}
+export function captureCode(error: Object | null | undefined, fallback: string): string {
+  if (typeof error !== 'object' || error === null) { return fallback; }
+  const message = (error as Error).message;
+  return typeof message === 'string' && /^(?:HARMONY_CAPTURE|NETWORK_CAPTURE)_[A-Z0-9_]+$/.test(message) ? message : fallback;
+}
+export function endpoint(address: string): Endpoint {
+  const match = /^(?:\[([0-9A-Fa-f:]+)\]|([0-9.]+)):([0-9]+)$/.exec(address);
+  if (!match) { throw new Error('HARMONY_CAPTURE_LITERAL_ENDPOINT_REQUIRED'); }
+  const port = Number(match[3]);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) { throw new Error('HARMONY_CAPTURE_ENDPOINT_PORT_INVALID'); }
+  return { host: match[1] || match[2], port: port, family: match[1] ? 2 : 1 };
+}
+export function canonical(value: Object): string {
+  if (value === null || typeof value !== 'object') { return JSON.stringify(value); }
+  if (Array.isArray(value)) { return '[' + (value as Array<Object>).map((item: Object): string => canonical(item)).join(',') + ']'; }
+  const object = value as Record<string, Object>;
+  return '{' + Object.keys(object).sort().map((key: string): string => JSON.stringify(key) + ':' + canonical(object[key])).join(',') + '}';
+}
+export function hash(value: string): string {
+  const md = cryptoFramework.createMd('SHA256');
+  md.updateSync({ data: new util.TextEncoder().encodeInto(value) });
+  return Array.from(md.digestSync().data).map((item: number): string => item.toString(16).padStart(2, '0')).join('');
+}
+export function sameOwner(a: NativeNetworkCaptureOwner, b: NativeNetworkCaptureOwner): boolean {
+  return a.deviceId === b.deviceId && a.preparationId === b.preparationId && a.networkSessionId === b.networkSessionId &&
+    a.routeId === b.routeId && a.captureId === b.captureId && a.generation === b.generation;
+}
+export function capturePlanHash(request: NativeNetworkCapturePrepareRequest): string {
+  const plan = request as HarmonyCapturePrepareRequest;
+  const frozen: FrozenPlan = { owner: plan.owner, platform: plan.platform, appIds: plan.appIds,
+    networkId: plan.networkId, dnsAddress: plan.dnsAddress, proxyAddress: plan.proxyAddress,
+    captureHostAddresses: plan.captureHostAddresses.slice(), carrierAddress: plan.carrierAddress,
+    carrierTokenHash: hash(plan.carrierToken) };
+  return hash(canonical(frozen));
 }
 function literalCaptureHost(address: string): void {
   const ipv4 = /^(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){3}$/.exec(address);
@@ -33,6 +133,13 @@ function literalCaptureHost(address: string): void {
       /^[0-9A-Fa-f:]+$/.test(address)) { return; }
   throw new Error('HARMONY_CAPTURE_LITERAL_HOST_REQUIRED');
 }
+function publicApiFailure(method: string, error: Object | null | undefined): number | undefined {
+  const code = typeof error === 'object' && error !== null ? (error as BusinessError).code : undefined;
+  const sdkCode = typeof code === 'number' && Number.isSafeInteger(code) ? code : undefined;
+  console.error('VILOX_CAPTURE_PUBLIC_API_FAILED method=' + method + (sdkCode === undefined ? '' : ' sdkCode=' + String(sdkCode)));
+  return sdkCode;
+}
+
 export async function routingFacts(): Promise<NativeNetworkCaptureRoutingResult> {
   const network = await connection.getDefaultNet();
   if (network.netId <= 0) { throw new Error('HARMONY_CAPTURE_NETWORK_UNAVAILABLE'); }
@@ -44,390 +151,469 @@ export async function routingFacts(): Promise<NativeNetworkCaptureRoutingResult>
   return { platform: 'harmony', deviceId: '', preparationId: '', networkId: network.netId,
     dnsAddress: (dns.address.indexOf(':') >= 0 ? '[' + dns.address + ']' : dns.address) + ':53', permission: 'unknown' };
 }
-export class CaptureClient {
-  private journal: CaptureJournal;
-  private preparing: boolean = false;
-  private config: CaptureAuthority;
-  private presentConsent?: CaptureConsentPresenter;
-  constructor(config: CaptureAuthority, directory: string, presentConsent?: CaptureConsentPresenter) {
-    this.presentConsent = presentConsent; this.config = config; this.journal = new CaptureJournal(directory);
+
+function emptyResult(owner: NativeNetworkCaptureOwner, state: string): NativeNetworkCaptureResult {
+  return { protocolVersion: '2.0.0', platform: 'harmony', deviceId: owner.deviceId, preparationId: owner.preparationId,
+    networkSessionId: owner.networkSessionId, routeId: owner.routeId, captureId: owner.captureId, generation: owner.generation,
+    state: state, actualApps: [], tunClosed: state === 'closed', producersRetired: state === 'closed',
+    eventHighWatermark: '0', appScopeApplied: false, permission: 'unknown' };
+}
+function result(record: CaptureSession, requestId?: string): NativeNetworkCaptureResult {
+  const owner = record.request.owner;
+  const value: NativeNetworkCaptureResult = {
+    protocolVersion: '2.0.0', platform: 'harmony', deviceId: owner.deviceId, preparationId: owner.preparationId,
+    networkSessionId: owner.networkSessionId, routeId: owner.routeId, captureId: owner.captureId, generation: owner.generation,
+    state: record.state, planHash: record.planHash,
+    actualApps: record.request.appIds.map((id: string): NativeNetworkCaptureApp => { return { appId: id }; }),
+    proxyAddress: record.request.proxyAddress, dnsAddress: record.request.dnsAddress, networkId: record.request.networkId,
+    captureHostAddresses: record.request.captureHostAddresses.slice(), carrierAddress: record.request.carrierAddress,
+    permission: record.permission, tunClosed: record.tunClosed, producersRetired: record.producersRetired,
+    appScopeApplied: record.appScopeApplied, eventHighWatermark: '0', systemConsent: record.systemConsent
+  };
+  if (record.error) { value.error = record.error; }
+  if (requestId) {
+    const entry = record.operations.find((item: CaptureOperation): boolean => item.operation.requestId === requestId);
+    if (entry) { value.operation = entry.operation; if (entry.error) { value.error = entry.error; } }
   }
-  private consentDiagnostic(request: NativeNetworkCaptureMutationRequest, phase: string, sdkCode?: number): void {
-    // Correlate the original public dispatch without logging the carrier or
-    // actor tokens. A resolved SDK call is not an observed Extension admission.
-    console.info('VILOX_CAPTURE_CONSENT ' + JSON.stringify({ phase: phase, requestId: request.requestId,
-      owner: request.owner, planHash: request.planHash, sdkCode: sdkCode,
-      vpnSyscap: phase === 'sdk_invoking' ? canIUse('SystemCapability.Communication.NetManager.Vpn') : undefined,
-      abilitySyscap: phase === 'sdk_invoking' ? canIUse('SystemCapability.Ability.AbilityRuntime.Core') : undefined }));
+  return value;
+}
+function applyResult(record: CaptureSession, value: NativeNetworkCaptureResult): void {
+  record.state = value.state;
+  record.permission = value.permission;
+  record.appScopeApplied = value.appScopeApplied;
+  record.tunClosed = value.tunClosed;
+  record.producersRetired = value.producersRetired;
+  record.error = value.error ?? '';
+  if (value.systemConsent !== undefined) { record.systemConsent = value.systemConsent; }
+}
+function operation(record: CaptureSession, requestId: string): CaptureOperation | undefined {
+  return record.operations.find((item: CaptureOperation): boolean => item.operation.requestId === requestId);
+}
+function admit(record: CaptureSession, requestId: string, kind: string, request: Object): CaptureOperation | undefined {
+  const fingerprint = hash(canonical(request));
+  const prior = record.operations.find((item: CaptureOperation): boolean => item.operation.requestId === requestId);
+  if (prior) {
+    if (prior.fingerprint !== fingerprint || prior.operation.kind !== kind) { throw new Error('NETWORK_CAPTURE_REQUEST_ID_REUSED'); }
+    return undefined;
   }
-  private owner(owner: NativeNetworkCaptureOwner): void {
-    if (owner.deviceId !== this.config.deviceId || owner.preparationId !== this.config.preparationId) {
-      throw new Error('NETWORK_CAPTURE_OWNER_MISMATCH');
+  const entry: CaptureOperation = { operation: { requestId: requestId, kind: kind, state: 'running' }, fingerprint: fingerprint, error: '' };
+  record.operations.push(entry);
+  return entry;
+}
+function closeRecord(record: CaptureSession, requestId: string): void {
+  record.state = 'closed';
+  record.permission = 'unknown';
+  record.appScopeApplied = false;
+  record.tunClosed = true;
+  record.producersRetired = true;
+  record.actorReady = false;
+  record.actorPort = 0;
+  record.error = '';
+  for (const entry of record.operations) {
+    if (entry.operation.state === 'running') {
+      entry.operation.state = entry.operation.requestId === requestId || entry.operation.kind === 'stop' ? 'completed' : 'failed';
+      if (entry.operation.state === 'failed') { entry.error = record.error || 'HARMONY_CAPTURE_STOPPED'; }
     }
   }
+}
+
+export async function captureCallback(handoff: CaptureConsentUIHandoff, method: string, request: Object): Promise<Object> {
+  if (handoff.callbackAddress !== '127.0.0.1' || !Number.isInteger(handoff.callbackPort) ||
+      handoff.callbackPort <= 0 || handoff.callbackPort > 65535 ||
+      typeof handoff.callbackToken !== 'string' || handoff.callbackToken.length === 0) {
+    throw new Error('HARMONY_CAPTURE_UI_HANDOFF_INVALID');
+  }
+  return await actorCall(handoff.callbackPort, { token: handoff.callbackToken, method: method, request: request });
+}
+
+export class CaptureClient {
+  private config: CaptureAuthority;
+  private presentConsent?: CaptureConsentPresenter;
+  private active?: CaptureSession;
+  private preparing: boolean = false;
+  private callbackServer?: ActorServer;
+  private callbackToken: string = '';
+  private callbackPort: number = 0;
+  private callbackStarting?: Promise<void>;
+
+  constructor(config: CaptureAuthority, presentConsent?: CaptureConsentPresenter) {
+    this.config = config;
+    this.presentConsent = presentConsent;
+  }
+
   async routing(request: NativeNetworkCaptureRoutingRequest): Promise<NativeNetworkCaptureRoutingResult> {
-    if (request.deviceId !== this.config.deviceId || request.preparationId !== this.config.preparationId) { throw new Error('NETWORK_CAPTURE_OWNER_MISMATCH'); }
-    const facts = await routingFacts(); facts.deviceId = request.deviceId; facts.preparationId = request.preparationId;
+    if (request.deviceId !== this.config.deviceId || request.preparationId !== this.config.preparationId) {
+      throw new Error('NETWORK_CAPTURE_OWNER_MISMATCH');
+    }
+    const facts = await routingFacts();
+    facts.deviceId = request.deviceId;
+    facts.preparationId = request.preparationId;
     return facts;
   }
+
   async prepare(input: NativeNetworkCapturePrepareRequest): Promise<NativeNetworkCaptureResult> {
-    this.owner(input.owner);
     if (this.preparing) { throw new Error('HARMONY_CAPTURE_PREPARE_BUSY'); }
     this.preparing = true;
     try {
-      if (input.platform !== 'harmony' || input.networkId === undefined || !input.carrierAddress || !input.carrierToken ||
-          !input.proxyAddress || !input.dnsAddress || !input.appIds ||
-          input.appIds.length === 0 || input.appIds.length > 256 || new Set(input.appIds).size !== input.appIds.length ||
-          input.appIds.some((id: string): boolean => id === VPN_BUNDLE || this.config.allowedApps.indexOf(id) < 0) ||
-          input.captureHostAddresses === undefined || input.captureHostAddresses.length > 64 ||
-          new Set(input.captureHostAddresses).size !== input.captureHostAddresses.length) {
-        throw new Error('HARMONY_CAPTURE_SCOPE_NOT_AUTHORIZED');
-      }
-      const request = input as HarmonyCapturePrepareRequest;
-      endpoint(request.proxyAddress); endpoint(request.dnsAddress); endpoint(request.carrierAddress);
-      request.captureHostAddresses.forEach(literalCaptureHost);
-      if (this.journal.exists()) {
-        const previous = this.journal.read();
-        if (sameOwner(previous.request.owner, request.owner)) {
-          if (canonical(previous.request) !== canonical(request)) {
-            // requestId is deliberately excluded below; a new request may
-            // observe the same plan but must never replace its frozen fields.
-            const original = JSON.parse(JSON.stringify(previous.request)) as NativeNetworkCapturePrepareRequest;
-            original.requestId = request.requestId;
-            if (canonical(original) !== canonical(request)) { throw new Error('NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH'); }
-          }
-          let current = previous;
-          let relay: boolean = false;
-          await this.journal.transact(() => {
-            current = this.selected(request.owner);
-            if (current.state === 'closed') {
-              const prior = current.operations.find((entry: CaptureOperation): boolean => entry.operation.requestId === request.requestId);
-              if (!prior) { throw new Error('HARMONY_CAPTURE_RETIRED'); }
-              admit(current, request.requestId, 'prepare', request); return;
-            }
-            relay = current.controlPort > 0 && !current.actorRetired;
-            if (!relay) {
-              const operation = admit(current, request.requestId, 'prepare', request);
-              if (operation) { operation.operation.state = 'completed'; this.journal.event(current, 'prepare_observed'); }
-            }
-          });
-          if (relay) { return await this.remote('prepare', request, current) as NativeNetworkCaptureResult; }
-          return result(current, request.requestId);
-        }
-        if (previous.state !== 'closed' || !previous.tunClosed || !previous.producersRetired || !previous.actorRetired) {
-          throw new Error('HARMONY_CAPTURE_PREVIOUS_OWNER_UNRETIRED');
-        }
-      }
-      const actual = await routingFacts();
-      if (actual.networkId !== request.networkId || actual.dnsAddress !== request.dnsAddress) { throw new Error('HARMONY_CAPTURE_ROUTING_CHANGED'); }
-      const frozen: FrozenPlan = { owner: request.owner, platform: 'harmony', appIds: request.appIds,
-        networkId: request.networkId, dnsAddress: request.dnsAddress, proxyAddress: request.proxyAddress,
-        captureHostAddresses: request.captureHostAddresses.slice(),
-        carrierAddress: request.carrierAddress, carrierTokenHash: hash(request.carrierToken) };
-      const planHash = hash(canonical(frozen));
-      const record: CaptureRecord = { version: 1, request: request, planHash: planHash,
-        actorToken: util.generateRandomUUID(true) + util.generateRandomUUID(true), actorInstance: '',
-        admission: { version: 1, generation: request.owner.generation, planHash: planHash, state: 'never_admitted', actorInstance: '' },
-        systemConsent: { state: 'not_requested' }, controlPort: 0,
-        state: 'prepared', permission: 'unknown', tunClosed: true, producersRetired: true, appScopeApplied: false,
-        actorRetired: true, vpnDestroyed: true, bridgeId: '', originalFdClosed: true, packetsFromTun: 0, packetsToTun: 0,
-        operations: [], events: [], error: '' };
-      const operation = admit(record, request.requestId, 'prepare', request)!;
-      operation.operation.state = 'completed'; await this.journal.install(record); return result(record, request.requestId);
-    } finally { this.preparing = false; }
-  }
-  private selected(owner: NativeNetworkCaptureOwner): CaptureRecord {
-    this.owner(owner);
-    const current = this.journal.read();
-    if (!sameOwner(owner, current.request.owner)) { throw new Error('NETWORK_CAPTURE_OWNER_MISMATCH'); }
-    return current;
-  }
-  private observationOwner(owner: NativeNetworkCaptureOwner): void {
-    if (owner.deviceId !== this.config.deviceId) { throw new Error('NETWORK_CAPTURE_OWNER_MISMATCH'); }
-  }
-  // Reads retain the journal's exact original owner after the UI preparation
-  // changes. Mutation admission still requires this.owner's preparation match.
-  private observed(owner: NativeNetworkCaptureOwner): CaptureRecord {
-    this.observationOwner(owner);
-    const record = this.journal.observed(owner);
-    if (!record) { throw new Error('NETWORK_CAPTURE_OWNER_UNKNOWN'); }
-    if (!sameOwner(owner, record.request.owner)) { throw new Error('NETWORK_CAPTURE_OWNER_MISMATCH'); }
-    return record;
-  }
-  private recoveryRecord(request: NativeNetworkCaptureSourceFenceRequest | NativeNetworkCaptureSourceRetirementRequest): CaptureRecord {
-    // Only these explicit recovery mutations use a current controller distinct
-    // from the immutable original capture preparation. Ordinary mutation
-    // admission continues to require this.owner's exact preparation.
-    if (request.owner.deviceId !== this.config.deviceId || request.controllerPreparationId !== this.config.preparationId) {
+    if (input.owner.deviceId !== this.config.deviceId || input.owner.preparationId !== this.config.preparationId) {
       throw new Error('NETWORK_CAPTURE_OWNER_MISMATCH');
     }
-    if (!this.journal.exists()) { throw new Error('NETWORK_CAPTURE_OWNER_UNKNOWN'); }
-    const record = this.journal.read();
-    if (!sameOwner(record.request.owner, request.owner)) { throw new Error('NETWORK_CAPTURE_OWNER_MISMATCH'); }
-    if (record.planHash !== request.planHash) { throw new Error('NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH'); }
-    return record;
-  }
-  async sourceFence(request: NativeNetworkCaptureSourceFenceRequest): Promise<NativeNetworkCaptureSourceFenceResult> {
-    let record = this.recoveryRecord(request);
-    let fenceSha256: string = '';
-    await this.journal.transact(() => {
-      record = this.recoveryRecord(request);
-      const stop = record.operations.find((entry: CaptureOperation): boolean => entry.operation.kind === 'stop');
-      const hostOnlyStop = !stop && request.stopRequestId !== undefined;
-      if (stop?.operation.requestId !== request.stopRequestId && (!hostOnlyStop || !unadmittedWithoutStop(record))) {
-        throw new Error('NETWORK_CAPTURE_STOP_IDENTITY_MISMATCH');
-      }
-      const operation = admit(record, request.requestId, 'source_fence', request);
-      fenceSha256 = this.journal.sourceFence(record, request.requestId);
-      if (operation) {
-        if (hostOnlyStop) {
-          for (const entry of record.operations) {
-            if (entry.operation.kind === 'consent' && entry.operation.state === 'running') {
-              entry.operation.state = 'failed';
-              entry.error = 'HARMONY_CAPTURE_CONSENT_ADMISSION_CANCELLED';
-            }
-          }
-        }
-        operation.operation.state = 'completed';
-        const facts: CaptureRecoveryFacts = { requestId: request.requestId, owner: request.owner, stopRequestId: request.stopRequestId,
-          controllerPreparationId: request.controllerPreparationId, fenceSha256: fenceSha256 };
-        this.journal.event(record, 'source_generation_fenced', undefined, facts);
-      }
-    });
-    const operation = record.operations.find((entry: CaptureOperation): boolean => entry.operation.requestId === request.requestId)!;
-    return { protocolVersion: '2.0.0', owner: record.request.owner, planHash: record.planHash, stopRequestId: request.stopRequestId,
-      controllerPreparationId: request.controllerPreparationId, operation: operation.operation, fenceSha256: fenceSha256,
-      eventHighWatermark: String(record.events.length), systemConsent: record.systemConsent ? record.systemConsent : { state: 'unknown' } };
-  }
-  async retireSource(request: NativeNetworkCaptureSourceRetirementRequest): Promise<NativeNetworkCaptureResult> {
-    const proof = request.sourceTermination;
-    if (proof.requestId !== request.requestId || proof.preparationId === request.controllerPreparationId) {
-      throw new Error('NETWORK_CAPTURE_SOURCE_TERMINATION_IDENTITY_MISMATCH');
+    if (input.platform !== 'harmony' || input.networkId === undefined || !input.carrierAddress || !input.carrierToken ||
+        !input.proxyAddress || !input.dnsAddress || !input.appIds || input.appIds.length === 0 || input.appIds.length > 256 ||
+        new Set(input.appIds).size !== input.appIds.length ||
+        input.appIds.some((id: string): boolean => id === VPN_BUNDLE || this.config.allowedApps.indexOf(id) < 0) ||
+        input.captureHostAddresses === undefined || input.captureHostAddresses.length > 64 ||
+        new Set(input.captureHostAddresses).size !== input.captureHostAddresses.length) {
+      throw new Error('HARMONY_CAPTURE_SCOPE_NOT_AUTHORIZED');
     }
-    let record = this.recoveryRecord(request);
-    await this.journal.transact(() => {
-      record = this.recoveryRecord(request);
-      const stop = record.operations.find((entry: CaptureOperation): boolean => entry.operation.kind === 'stop');
-      if (stop?.operation.requestId !== request.stopRequestId && (stop || request.stopRequestId === undefined ||
-          !sourceFenceForHostStop(record, request.stopRequestId, proof.fenceSha256))) {
-        throw new Error('NETWORK_CAPTURE_STOP_IDENTITY_MISMATCH');
-      }
-      if (this.journal.fenceSha256(record) !== proof.fenceSha256) {
-        throw new Error('HARMONY_CAPTURE_GENERATION_FENCE_CHANGED');
-      }
-      if (record.sourceRetirement && record.sourceRetirement.sourceTermination.requestId !== request.requestId) {
-        throw new Error('NETWORK_CAPTURE_SOURCE_RETIREMENT_ALREADY_ADMITTED');
-      }
-      const operation = admit(record, request.requestId, 'source_retirement', request);
-      if (!operation) { return; }
-      // These refs originate in the Host's owned-source termination/exit
-      // operation. Preserve them without inventing an Extension callback or
-      // interpreting the separate platform readback as an OS disconnect.
-      record.sourceRetirement = { controllerPreparationId: request.controllerPreparationId,
-        stopRequestId: request.stopRequestId, sourceTermination: proof };
-      record.controlPort = 0; record.actorRetired = true; record.producersRetired = true;
-      record.tunClosed = true; record.originalFdClosed = true; record.appScopeApplied = false;
-      record.state = 'closed'; record.error = ''; operation.operation.state = 'completed';
-      const facts: CaptureRecoveryFacts = { requestId: request.requestId, owner: request.owner, stopRequestId: request.stopRequestId,
-        controllerPreparationId: request.controllerPreparationId, fenceSha256: proof.fenceSha256, sourceTermination: proof };
-      this.journal.event(record, 'source_terminated_and_generation_fenced', undefined, facts);
-    });
-    return result(record, request.requestId);
+    const request = input as HarmonyCapturePrepareRequest;
+    endpoint(request.proxyAddress); endpoint(request.dnsAddress); endpoint(request.carrierAddress);
+    request.captureHostAddresses.forEach(literalCaptureHost);
+    if (this.active && sameOwner(this.active.request.owner, request.owner)) {
+      const original = JSON.parse(JSON.stringify(this.active.request)) as NativeNetworkCapturePrepareRequest;
+      original.requestId = request.requestId;
+      if (canonical(original) !== canonical(request)) { throw new Error('NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH'); }
+      const entry = admit(this.active, request.requestId, 'prepare', request);
+      if (entry) { entry.operation.state = 'completed'; }
+      return result(this.active, request.requestId);
+    }
+    if (this.active && this.active.state !== 'closed' && this.active.state !== 'failed') {
+      throw new Error('HARMONY_CAPTURE_PREVIOUS_OWNER_ACTIVE');
+    }
+    const actual = await routingFacts();
+    if (actual.networkId !== request.networkId || actual.dnsAddress !== request.dnsAddress) {
+      throw new Error('HARMONY_CAPTURE_ROUTING_CHANGED');
+    }
+    await this.ensureCallbackServer();
+    this.active = {
+      request: request, planHash: capturePlanHash(request), controlToken: util.generateRandomUUID(true) + util.generateRandomUUID(true),
+      actorPort: 0, actorReady: false, state: 'prepared', permission: 'unknown',
+      appScopeApplied: false, tunClosed: true, producersRetired: true,
+      systemConsent: { state: 'not_requested' }, operations: [], packetsFromTun: 0, packetsToTun: 0, error: '',
+      uiToken: '', consentLaunched: false
+    };
+    const entry = admit(this.active, request.requestId, 'prepare', request)!;
+    entry.operation.state = 'completed';
+    return result(this.active, request.requestId);
+    } finally { this.preparing = false; }
   }
-  private async remote(method: string, request: Object, record: CaptureRecord): Promise<Object> {
-    if (record.controlPort <= 0 || record.actorRetired) { throw new Error('HARMONY_CAPTURE_ACTOR_UNAVAILABLE'); }
-    return actorCall(record.controlPort, { token: record.actorToken, method: method, request: request });
-  }
+
   async consent(request: NativeNetworkCaptureMutationRequest): Promise<NativeNetworkCaptureResult> {
-    let record = this.selected(request.owner);
-    let relay: boolean = false;
-    let presentation: Promise<void> | undefined;
-    await this.journal.transact(() => {
-      record = this.selected(request.owner);
-      if (request.planHash !== record.planHash) { throw new Error('NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH'); }
-      relay = record.controlPort > 0 && !record.actorRetired;
-      if (relay) { return; }
-      const prior = record.operations.find((item: CaptureOperation): boolean => item.operation.requestId === request.requestId);
-      if (prior) { admit(record, request.requestId, 'consent', request); return; }
-      if (record.operations.some((item: CaptureOperation): boolean => item.operation.kind === 'consent' && item.operation.state === 'running')) {
-        throw new Error('HARMONY_CAPTURE_CONSENT_PENDING');
-      }
-      if (record.state !== 'prepared') { throw new Error('HARMONY_CAPTURE_CONSENT_STATE_INVALID'); }
-      const admission = record.admission;
-      if (!admission || admission.version !== 1 || admission.generation !== request.owner.generation || admission.planHash !== record.planHash ||
-          admission.state !== 'never_admitted' || admission.actorInstance !== '') { throw new Error('HARMONY_CAPTURE_ADMISSION_UNCONFIRMED'); }
-      if (!this.presentConsent) { throw new Error('HARMONY_CAPTURE_CONSENT_UI_UNAVAILABLE'); }
-      const entry = admit(record, request.requestId, 'consent', request)!;
-      entry.consentDispatch = { phase: 'awaiting_ui', uiToken: util.generateRandomUUID(true) };
-      record.state = 'consent_required';
-      this.journal.event(record, 'consent_awaiting_ui');
-      // This launch is owned by the admitted request and Stop lock. Its Promise
-      // is not foreground proof and never grants permission or invokes VPN.
-      try { presentation = this.presentConsent({ request: request, uiToken: entry.consentDispatch.uiToken }); }
-      catch (error) { presentation = Promise.reject(error); }
-    });
-    if (relay) { return await this.remote('consent', request, record) as NativeNetworkCaptureResult; }
-    if (presentation) {
-      presentation.catch(async (error: Error) => {
-        const sdkCode = publicApiFailure('consentUI.startAbility', error);
-        await this.journal.transact(() => {
-          const latest = this.selected(request.owner);
-          const entry = latest.operations.find((item: CaptureOperation): boolean => item.operation.requestId === request.requestId);
-          if (!entry || entry.operation.state !== 'running' || entry.consentDispatch?.phase !== 'awaiting_ui' ||
-              latest.operations.some((item: CaptureOperation): boolean => item.operation.kind === 'stop') ||
-              this.journal.fenced(request.owner.captureId, request.owner.generation, request.planHash)) { return; }
-          entry.operation.state = 'failed'; entry.error = 'HARMONY_CAPTURE_CONSENT_UI_UNCONFIRMED';
-          latest.state = 'unresolved'; latest.error = entry.error;
-          this.journal.event(latest, 'consent_ui_unconfirmed', sdkCode);
-        });
-      }).catch(() => { console.error('VILOX_CAPTURE_CONSENT_UI_JOURNAL_UNCONFIRMED'); });
+    const record = this.selected(request.owner);
+    if (request.planHash !== record.planHash) { throw new Error('NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH'); }
+    const entry = admit(record, request.requestId, 'consent', request);
+    if (!entry) { return result(record, request.requestId); }
+    if (record.state !== 'prepared') {
+      entry.operation.state = 'failed';
+      entry.error = 'HARMONY_CAPTURE_CONSENT_STATE_INVALID';
+      throw new Error(entry.error);
     }
-    return result(this.selected(request.owner), request.requestId);
-  }
-  consentUIReady(record: CaptureRecord, handoff: CaptureConsentUIHandoff): boolean {
-    const request = handoff.request;
-    this.owner(request.owner);
-    const entry = record.operations.find((item: CaptureOperation): boolean => item.operation.requestId === request.requestId);
-    return sameOwner(record.request.owner, request.owner) && request.planHash === record.planHash &&
-      request.protocolVersion === '2.0.0' && record.state === 'consent_required' && record.controlPort === 0 && record.actorInstance === '' &&
-      !record.operations.some((item: CaptureOperation): boolean => item.operation.kind === 'stop') &&
-      !this.journal.fenced(request.owner.captureId, request.owner.generation, request.planHash) &&
-      entry !== undefined && entry.operation.kind === 'consent' && entry.operation.state === 'running' &&
-      entry.fingerprint === hash(canonical(request)) && entry.consentDispatch?.phase === 'awaiting_ui' &&
-      entry.consentDispatch.uiToken === handoff.uiToken && handoff.uiToken.length > 0;
-  }
-  async consentFromUI(handoff: CaptureConsentUIHandoff, visible: () => boolean): Promise<NativeNetworkCaptureResult> {
-    const request = handoff.request;
-    let dispatched: Promise<void> | undefined;
-    await this.journal.transact(() => {
-      const record = this.selected(request.owner);
-      if (!visible() || !this.consentUIReady(record, handoff)) { throw new Error('HARMONY_CAPTURE_CONSENT_UI_NOT_ADMITTED'); }
-      const admission = record.admission;
-      if (!admission || admission.version !== 1 || admission.generation !== request.owner.generation || admission.planHash !== record.planHash ||
-          admission.state !== 'never_admitted' || admission.actorInstance !== '') { throw new Error('HARMONY_CAPTURE_ADMISSION_UNCONFIRMED'); }
-      const entry = record.operations.find((item: CaptureOperation): boolean => item.operation.requestId === request.requestId)!;
-      // Persist the one dispatch claim before calling the SDK. Missing private
-      // state, including an older pending operation, never grants a claim.
-      entry.consentDispatch!.phase = 'sdk_dispatched';
-      record.actorRetired = false; record.producersRetired = false;
-      record.systemConsent = { state: 'pending', requestId: request.requestId };
-      this.journal.event(record, 'consent_dispatched');
-      // Admit the public dispatch under the same lock as the Stop fence.
-      // Its asynchronous result never holds the lock or the caller's read.
-      try {
-        this.consentDiagnostic(request, 'sdk_invoking');
-        dispatched = vpnExtension.startVpnExtensionAbility({ bundleName: VPN_BUNDLE, abilityName: VPN_ABILITY,
-          parameters: { captureId: request.owner.captureId, generation: request.owner.generation, planHash: record.planHash } });
-        this.consentDiagnostic(request, 'sdk_returned_promise');
-      } catch (error) {
-        this.consentDiagnostic(request, 'sdk_threw'); dispatched = Promise.reject(error);
-      }
-    });
-    if (!dispatched) { throw new Error('HARMONY_CAPTURE_CONSENT_DISPATCH_UNCONFIRMED'); }
-    dispatched.then(() => {
-      this.consentDiagnostic(request, 'sdk_resolved');
-    }, async (error: Error) => {
-      const sdkCode = publicApiFailure('startVpnExtensionAbility', error);
-      this.consentDiagnostic(request, 'sdk_rejected', sdkCode);
-      await this.journal.transact(() => {
-        const latest = this.selected(request.owner);
-        // A real onCreate observed before the dispatch reply is stronger than
-        // that reply's transport failure. The live actor owns subsequent writes.
-        if (latest.controlPort > 0 || latest.actorInstance !== '' || latest.actorRetired) { return; }
-        const entry = latest.operations.find((item: CaptureOperation): boolean => item.operation.requestId === request.requestId);
-        if (!entry || entry.consentDispatch?.phase !== 'sdk_dispatched' ||
-            entry.consentDispatch.uiToken !== handoff.uiToken || entry.operation.state !== 'running') { return; }
-        entry.operation.state = 'failed'; entry.error = 'HARMONY_CAPTURE_CONSENT_DISPATCH_UNCONFIRMED';
-        latest.state = 'unresolved'; latest.error = entry.error;
-        if (latest.systemConsent) { latest.systemConsent.state = 'unknown'; }
-        this.journal.event(latest, 'consent_dispatch_unconfirmed', sdkCode);
-      });
-    }).catch((error: Error) => {
-      this.consentDiagnostic(request, 'rejection_journal_unconfirmed');
-      console.error('VILOX_CAPTURE_CONSENT_JOURNAL_UNCONFIRMED');
-    });
-    return result(this.selected(request.owner), request.requestId);
-  }
-  async mutation(kind: string, request: NativeNetworkCaptureMutationRequest | NativeNetworkCaptureStopRequest): Promise<NativeNetworkCaptureResult> {
-    let record = this.selected(request.owner);
-    let relay: boolean = false;
-    let stopExtension: boolean = false;
-    await this.journal.transact(() => {
-      record = this.selected(request.owner);
-      if (request.planHash !== record.planHash) { throw new Error('NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH'); }
-      relay = record.controlPort > 0 && !record.actorRetired;
-      if (relay) { return; }
-      if (kind !== 'stop') { throw new Error('HARMONY_CAPTURE_CONSENT_REQUIRED'); }
-      const originalStop = record.operations.find((entry: CaptureOperation): boolean => entry.operation.kind === 'stop');
-      if (originalStop && originalStop.operation.requestId !== request.requestId) { throw new Error('NETWORK_CAPTURE_STOP_ALREADY_ADMITTED'); }
-      const operation = admit(record, request.requestId, kind, request);
-      if (!operation) { return; }
-      if (this.journal.closeAdmission(record)) { return; }
-      record.state = 'stopping'; this.journal.event(record, 'stopping');
-      this.journal.stopFence(record);
-      // An admitted actor observes the durable Stop before publishing its
-      // control port and performs its own exact cleanup. Do not race it with
-      // a second ability-wide Stop from the runner.
-      stopExtension = record.actorInstance === '';
-    });
-    if (relay) { return await this.remote(kind, request, record) as NativeNetworkCaptureResult; }
-    if (stopExtension) {
-      try {
-        let stopping: Promise<void> | undefined;
-        await this.journal.transact(() => {
-          this.journal.owned(record, () => { stopping = vpnExtension.stopVpnExtensionAbility({ bundleName: VPN_BUNDLE, abilityName: VPN_ABILITY }); });
-        });
-        await stopping!;
-      }
-      catch (error) {
-        const sdkCode = publicApiFailure('stopVpnExtensionAbility', error as Error);
-        await this.journal.transact(() => {
-          const latest = this.selected(request.owner);
-          if (latest.controlPort > 0 || latest.actorInstance !== '' || latest.actorRetired) { return; }
-          latest.error = 'HARMONY_CAPTURE_EXTENSION_RETIREMENT_UNCONFIRMED'; this.journal.event(latest, 'stop_unconfirmed', sdkCode);
-        });
-      }
+    if (!this.presentConsent) {
+      entry.operation.state = 'failed';
+      entry.error = 'HARMONY_CAPTURE_CONSENT_UI_UNAVAILABLE';
+      throw new Error(entry.error);
     }
-    return result(this.selected(request.owner), request.requestId);
-  }
-  async status(request: NativeNetworkCaptureStatusRequest, lifetime?: CaptureStatusLifetime): Promise<NativeNetworkCaptureResult> {
-    this.observationOwner(request.owner);
-    if (request.waitForSettlement && (!request.requestId || !lifetime)) { throw new Error('NETWORK_CAPTURE_STATUS_LIFETIME_REQUIRED'); }
-    if (!this.journal.observed(request.owner)) { return this.unknown(request.owner); }
-    const record = request.waitForSettlement ? await this.journal.waitForOperation(request.owner, request.requestId!, lifetime!) : this.observed(request.owner);
-    if (lifetime) { lifetime.current(); }
-    if (!record) { return this.unknown(request.owner); }
-    // Settlement is observed by the Runner's file watcher, never by a handler
-    // that the retiring actor must join before its destruction callback.
-    if (request.waitForSettlement) { return result(record, request.requestId); }
-    if (record.controlPort > 0 && !record.actorRetired) {
-      try { return await this.remote('status', request, record) as NativeNetworkCaptureResult; }
-      catch (error) {
-        const value = result(record, request.requestId); value.state = 'unresolved'; value.producersRetired = false;
-        value.appScopeApplied = false;
-        value.error = 'HARMONY_CAPTURE_ACTOR_LIVENESS_UNCONFIRMED'; return value;
-      }
+    entry.uiToken = util.generateRandomUUID(true);
+    record.uiToken = entry.uiToken;
+    record.consentLaunched = false;
+    record.state = 'consent_required';
+    record.systemConsent = { state: 'pending', requestId: request.requestId };
+    try {
+      await this.ensureCallbackServer();
+      const handoff: CaptureConsentUIHandoff = { request: request, uiToken: record.uiToken,
+        callbackAddress: '127.0.0.1', callbackPort: this.callbackPort, callbackToken: this.callbackToken };
+      await this.presentConsent(handoff);
+    } catch (error) {
+      entry.operation.state = 'failed';
+      entry.error = 'HARMONY_CAPTURE_CONSENT_UI_FAILED';
+      record.state = 'failed';
+      record.error = entry.error;
+      throw error as Error;
     }
     return result(record, request.requestId);
   }
+
+  async mutation(kind: string, request: NativeNetworkCaptureMutationRequest | NativeNetworkCaptureStopRequest): Promise<NativeNetworkCaptureResult> {
+    if (kind === 'stop') { return await this.captureStop(request as NativeNetworkCaptureStopRequest); }
+    if (kind !== 'start') { throw new Error('NETWORK_CAPTURE_METHOD_UNSUPPORTED'); }
+    const record = this.selected(request.owner);
+    if (request.planHash !== record.planHash) { throw new Error('NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH'); }
+    const entry = admit(record, request.requestId, kind, request);
+    if (!entry) { return result(record, request.requestId); }
+    if (record.state !== 'prepared' || !record.actorReady) {
+      entry.operation.state = 'failed';
+      entry.error = 'HARMONY_CAPTURE_START_STATE_INVALID';
+      throw new Error(entry.error);
+    }
+    try {
+      const value = await this.remote(record, 'start', request) as NativeNetworkCaptureResult;
+      applyResult(record, value);
+      const remoteEntry = value.operation === undefined ? undefined : operation(record, value.operation.requestId);
+      if (remoteEntry) { remoteEntry.operation = value.operation!; }
+      else { entry.operation.state = 'completed'; }
+      record.error = value.error ?? '';
+      return result(record, request.requestId);
+    } catch (error) {
+      entry.operation.state = 'failed';
+      entry.error = captureCode(error as Error, 'HARMONY_CAPTURE_START_FAILED');
+      record.state = 'failed';
+      record.error = entry.error;
+      throw error as Error;
+    }
+  }
+
+  async status(request: NativeNetworkCaptureStatusRequest, lifetime?: CaptureStatusLifetime): Promise<NativeNetworkCaptureResult> {
+    const record = this.observation(request.owner);
+    if (!record) { return emptyResult(request.owner, 'closed'); }
+    if (lifetime) { lifetime.current(); }
+    if (record.state === 'closed') { return result(record, request.requestId); }
+    if (record.actorReady) {
+      try {
+        const statusRequest: NativeNetworkCaptureStatusRequest = { protocolVersion: '2.0.0', owner: record.request.owner };
+        const value = await this.remote(record, 'status', statusRequest) as NativeNetworkCaptureResult;
+        applyResult(record, value);
+        if (record.state === 'closed') { closeRecord(record, request.requestId ?? ''); }
+      } catch (error) {
+        record.error = captureCode(error as Error, 'HARMONY_CAPTURE_EXTENSION_UNAVAILABLE');
+        record.state = 'failed';
+        record.appScopeApplied = false;
+      }
+    }
+    if (lifetime) { lifetime.current(); }
+    return result(record, request.requestId);
+  }
+
   async localState(owner: NativeNetworkCaptureOwner): Promise<LocalCaptureState> {
-    const record = this.selected(owner);
-    const request: NativeNetworkCaptureStatusRequest = { protocolVersion: '2.0.0', owner: owner };
-    if (record.controlPort > 0 && !record.actorRetired) { return await this.remote('summary', request, record) as LocalCaptureState; }
+    const record = this.observation(owner);
+    if (!record || record.state === 'closed') {
+      return { status: emptyResult(owner, 'closed'), packetsFromTun: 0, packetsToTun: 0 };
+    }
+    if (record.actorReady) {
+      try {
+        const request: NativeNetworkCaptureStatusRequest = { protocolVersion: '2.0.0', owner: owner };
+        const value = await this.remote(record, 'summary', request) as LocalCaptureState;
+        applyResult(record, value.status);
+        record.packetsFromTun = value.packetsFromTun;
+        record.packetsToTun = value.packetsToTun;
+        return value;
+      } catch (error) {
+        record.error = captureCode(error as Error, 'HARMONY_CAPTURE_EXTENSION_UNAVAILABLE');
+        record.state = 'failed';
+        record.appScopeApplied = false;
+      }
+    }
     return { status: result(record), packetsFromTun: record.packetsFromTun, packetsToTun: record.packetsToTun };
   }
-  private unknown(owner: NativeNetworkCaptureOwner): NativeNetworkCaptureResult {
-    return { protocolVersion: '2.0.0', platform: 'harmony', deviceId: owner.deviceId, preparationId: owner.preparationId,
-      networkSessionId: owner.networkSessionId, routeId: owner.routeId, captureId: owner.captureId, generation: owner.generation,
-      state: 'unknown', actualApps: [], permission: 'unknown', tunClosed: false, producersRetired: false,
-      appScopeApplied: false, eventHighWatermark: '0' };
-  }
+
   async events(request: NativeNetworkCaptureEventsRequest): Promise<NativeNetworkCaptureEventsResult> {
-    const record = this.observed(request.owner);
-    const after = Number(request.after);
-    if (!Number.isSafeInteger(after) || after < 0 || after > record.events.length) { throw new Error('NETWORK_CAPTURE_CURSOR_INVALID'); }
-    const events = record.events.slice(after, after + request.limit);
-    return { protocolVersion: '2.0.0', owner: request.owner, eventHighWatermark: String(record.events.length), events: events,
-      nextAfter: events.length > 0 ? events[events.length - 1].sequence : request.after };
+    return { protocolVersion: '2.0.0', owner: request.owner, eventHighWatermark: '0', events: [], nextAfter: request.after };
+  }
+
+  async sourceFence(request: NativeNetworkCaptureSourceFenceRequest): Promise<NativeNetworkCaptureSourceFenceResult> {
+    if (request.owner.deviceId !== this.config.deviceId) { throw new Error('NETWORK_CAPTURE_OWNER_MISMATCH'); }
+    const record = this.active && sameOwner(this.active.request.owner, request.owner) ? this.active : undefined;
+    return { protocolVersion: '2.0.0', owner: request.owner, planHash: request.planHash,
+      stopRequestId: request.stopRequestId, controllerPreparationId: request.controllerPreparationId,
+      operation: { requestId: request.requestId, kind: 'source_fence', state: 'completed' },
+      fenceSha256: hash(canonical(request)), eventHighWatermark: '0',
+      systemConsent: record ? record.systemConsent : { state: 'observed' } };
+  }
+
+  async retireSource(request: NativeNetworkCaptureSourceRetirementRequest): Promise<NativeNetworkCaptureResult> {
+    if (request.owner.deviceId !== this.config.deviceId) { throw new Error('NETWORK_CAPTURE_OWNER_MISMATCH'); }
+    const value = emptyResult(request.owner, 'closed');
+    value.planHash = request.planHash;
+    value.operation = { requestId: request.requestId, kind: 'source_retirement', state: 'completed' };
+    value.systemConsent = { state: 'observed' };
+    return value;
+  }
+
+  private selected(owner: NativeNetworkCaptureOwner): CaptureSession {
+    if (owner.deviceId !== this.config.deviceId || owner.preparationId !== this.config.preparationId) {
+      throw new Error('NETWORK_CAPTURE_OWNER_MISMATCH');
+    }
+    if (!this.active) { throw new Error('NETWORK_CAPTURE_OWNER_UNKNOWN'); }
+    if (!sameOwner(this.active.request.owner, owner)) { throw new Error('NETWORK_CAPTURE_OWNER_MISMATCH'); }
+    return this.active;
+  }
+
+  private observation(owner: NativeNetworkCaptureOwner): CaptureSession | undefined {
+    if (owner.deviceId !== this.config.deviceId) { throw new Error('NETWORK_CAPTURE_OWNER_MISMATCH'); }
+    return this.active && sameOwner(this.active.request.owner, owner) ? this.active : undefined;
+  }
+
+  private async remote(record: CaptureSession, method: string, request: Object): Promise<Object> {
+    if (!record.actorReady || record.actorPort <= 0) { throw new Error('HARMONY_CAPTURE_EXTENSION_NOT_READY'); }
+    return actorCall(record.actorPort, { token: record.controlToken, method: method, request: request });
+  }
+
+  private async captureStop(request: NativeNetworkCaptureStopRequest): Promise<NativeNetworkCaptureResult> {
+    const record = this.observation(request.owner);
+    if (!record) { return emptyResult(request.owner, 'closed'); }
+    if (request.planHash !== record.planHash) { throw new Error('NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH'); }
+    const entry = admit(record, request.requestId, 'stop', request);
+    if (!entry) { return result(record, request.requestId); }
+    record.state = 'stopping';
+    record.appScopeApplied = false;
+    let remoteFailure = '';
+    let remoteClosed = false;
+    if (record.actorReady) {
+      try {
+        const value = await this.remote(record, 'stop', request) as NativeNetworkCaptureResult;
+        applyResult(record, value);
+        remoteClosed = record.state === 'closed' && record.tunClosed && record.producersRetired;
+        if (!remoteClosed) { remoteFailure = value.error || 'HARMONY_CAPTURE_STOP_FAILED'; }
+        record.state = 'stopping';
+      } catch (error) {
+        remoteFailure = captureCode(error as Error, 'HARMONY_CAPTURE_STOP_FAILED');
+      }
+    }
+    if (this.active !== record || !sameOwner(record.request.owner, request.owner)) {
+      entry.operation.state = 'failed';
+      entry.error = 'HARMONY_CAPTURE_STOP_SUPERSEDED';
+      record.state = 'failed';
+      record.error = entry.error;
+      throw new Error(entry.error);
+    }
+    let extensionStopped = false;
+    try {
+      await vpnExtension.stopVpnExtensionAbility({ bundleName: VPN_BUNDLE, abilityName: VPN_ABILITY });
+      extensionStopped = true;
+    } catch (error) {
+      const code = publicApiFailure('stopVpnExtensionAbility', error);
+      extensionStopped = code === 16000001;
+    }
+    const failure = remoteFailure || (!extensionStopped ?
+      'HARMONY_CAPTURE_EXTENSION_STOP_FAILED' : '');
+    if (failure || record.actorReady && !remoteClosed) {
+      entry.operation.state = 'failed';
+      entry.error = failure || 'HARMONY_CAPTURE_STOP_FAILED';
+      record.state = 'failed';
+      record.error = entry.error;
+      throw new Error(entry.error);
+    }
+    entry.operation.state = 'completed';
+    closeRecord(record, request.requestId);
+    return result(record, request.requestId);
+  }
+
+  private async ensureCallbackServer(): Promise<void> {
+    if (this.callbackServer) { return; }
+    if (this.callbackStarting) { await this.callbackStarting; return; }
+    this.callbackToken = util.generateRandomUUID(true) + util.generateRandomUUID(true);
+    const server = new ActorServer(this.callbackToken, (method: string, request: Object): Promise<Object> =>
+      this.handleCallback(method, request));
+    this.callbackStarting = server.start().then((port: number): void => {
+      this.callbackServer = server;
+      this.callbackPort = port;
+    });
+    try { await this.callbackStarting; }
+    finally { this.callbackStarting = undefined; }
+  }
+
+  private async handleCallback(method: string, input: Object): Promise<Object> {
+    if (method === 'register') {
+      const request = input as CaptureRegisterRequest;
+      const record = this.active;
+      if (!record || !sameOwner(record.request.owner, request.owner) || record.planHash !== request.planHash ||
+          record.controlToken !== request.controlToken || !Number.isInteger(request.actorPort) || request.actorPort <= 0) {
+        throw new Error('HARMONY_CAPTURE_EXTENSION_OWNER_MISMATCH');
+      }
+      if (record.state !== 'consent_required' && record.state !== 'prepared') {
+        throw new Error('HARMONY_CAPTURE_EXTENSION_STATE_INVALID');
+      }
+      record.actorPort = request.actorPort;
+      record.actorReady = true;
+      record.permission = 'granted';
+      record.state = 'prepared';
+      const consentRequestId = record.systemConsent.requestId;
+      record.systemConsent = { state: 'observed', requestId: consentRequestId };
+      if (consentRequestId) {
+        const entry = operation(record, consentRequestId);
+        if (entry && entry.operation.state === 'running') { entry.operation.state = 'completed'; }
+      }
+      return result(record);
+    }
+    if (method === 'state') {
+      const value = input as NativeNetworkCaptureResult;
+      const record = this.active;
+      const owner: NativeNetworkCaptureOwner = {
+        deviceId: value.deviceId, preparationId: value.preparationId, networkSessionId: value.networkSessionId,
+        routeId: value.routeId, captureId: value.captureId, generation: value.generation
+      };
+      if (!record || !sameOwner(record.request.owner, owner)) { throw new Error('NETWORK_CAPTURE_OWNER_MISMATCH'); }
+      applyResult(record, value);
+      if (record.state === 'closed') { closeRecord(record, ''); }
+      return result(record);
+    }
+    if (method === 'open-failed') {
+      const request = input as CaptureOpenFailureRequest;
+      const record = this.active;
+      if (!record) {
+        const accepted: CaptureAccepted = { ok: true };
+        return accepted;
+      }
+      if (!sameOwner(record.request.owner, request.owner)) { throw new Error('NETWORK_CAPTURE_OWNER_MISMATCH'); }
+      const consentRequestId = record.systemConsent.requestId;
+      if (consentRequestId) {
+        const entry = operation(record, consentRequestId);
+        if (entry && entry.operation.state === 'running') {
+          entry.operation.state = 'failed';
+          entry.error = request.error;
+        }
+      }
+      record.state = 'failed';
+      record.error = request.error;
+      record.systemConsent = { state: 'failed', requestId: consentRequestId };
+      return result(record);
+    }
+    if (method === 'consent-launch') {
+      return await this.consentLaunch(input as CaptureConsentLaunchRequest);
+    }
+    if (method === 'ui-state') {
+      return await this.localState((input as NativeNetworkCaptureStatusRequest).owner);
+    }
+    if (method === 'ui-stop') {
+      const request = input as CaptureUIStopRequest;
+      return await this.captureStop({ protocolVersion: '2.0.0', owner: request.owner, planHash: request.planHash,
+        requestId: request.requestId, timeoutMs: request.timeoutMs });
+    }
+    throw new Error('HARMONY_CAPTURE_CALLBACK_METHOD_INVALID');
+  }
+
+  private async consentLaunch(request: CaptureConsentLaunchRequest): Promise<NativeNetworkCaptureResult> {
+    const record = this.selected(request.request.owner);
+    if (request.request.planHash !== record.planHash || request.uiToken !== record.uiToken ||
+        request.request.requestId !== record.systemConsent.requestId) {
+      throw new Error('HARMONY_CAPTURE_CONSENT_UI_NOT_ADMITTED');
+    }
+    if (record.state !== 'consent_required') {
+      throw new Error('HARMONY_CAPTURE_CONSENT_STATE_INVALID');
+    }
+    if (record.consentLaunched) { return result(record, request.request.requestId); }
+    record.consentLaunched = true;
+    try {
+      await vpnExtension.startVpnExtensionAbility({ bundleName: VPN_BUNDLE, abilityName: VPN_ABILITY,
+        parameters: {
+          viloxCapturePlan: JSON.stringify(record.request),
+          viloxCapturePlanHash: record.planHash,
+          viloxCaptureControlToken: record.controlToken,
+          viloxCaptureCallbackAddress: '127.0.0.1',
+          viloxCaptureCallbackPort: this.callbackPort,
+          viloxCaptureCallbackToken: this.callbackToken
+        } });
+    } catch (error) {
+      const entry = operation(record, request.request.requestId);
+      if (entry && entry.operation.state === 'running') {
+        entry.operation.state = 'failed';
+        entry.error = 'HARMONY_CAPTURE_EXTENSION_START_FAILED';
+      }
+      record.state = 'failed';
+      record.error = 'HARMONY_CAPTURE_EXTENSION_START_FAILED';
+      record.systemConsent = { state: 'failed', requestId: request.request.requestId };
+      publicApiFailure('startVpnExtensionAbility', error);
+      throw new Error(record.error);
+    }
+    return result(record, request.request.requestId);
   }
 }

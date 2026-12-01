@@ -81,14 +81,6 @@ func (o *Orchestrator) recordRunHold(ctx context.Context, run contracts.Run, hol
 			previous.DeviceID != existing.DeviceID || previous.Epoch != existing.Epoch || previous.State != "released" || previous.ReleaseProof == "" {
 			return errors.New("RUN_NATIVE_HOLD_CONFLICT")
 		}
-		var closure contracts.ResourceClosure
-		if _, err := o.Store.GetInWorkspace(ctx, "closure", existing.HoldID, run.WorkspaceID, &closure); err != nil {
-			return err
-		}
-		if closure.ResourceID != existing.HoldID || closure.Kind != "device_hold" || closure.OwnerScope != "run" ||
-			closure.OwnerID != run.RunID || closure.DeviceID != existing.DeviceID || closure.Status != "closed" || closure.ProofRef != previous.ReleaseProof {
-			return errors.New("RUN_NATIVE_HOLD_CONFLICT")
-		}
 	}
 	scope.Holds = append(scope.Holds, RunNativeHold{HoldID: hold.HoldID, DeviceID: hold.DeviceID, Epoch: hold.Epoch})
 	sort.Slice(scope.Holds, func(i, j int) bool {

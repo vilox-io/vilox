@@ -35,7 +35,7 @@ func (p *Provider) PlanIOSAgentControl(ctx context.Context, r contracts.Preparat
 	if err != nil {
 		return r, err
 	}
-	if err = p.validateDelivery(ctx, r.BaseDevice, artifact, delivery); err != nil {
+	if err = p.validateDelivery(ctx, artifact, delivery); err != nil {
 		return r, err
 	}
 	if err = p.SetupParameters(ctx, &r, providers.Preparation{WorkspaceID: r.WorkspaceID}, artifact); err != nil {
@@ -71,7 +71,7 @@ func (p *Provider) InitializeIOSAgentControl(ctx context.Context, r contracts.Pr
 	if err = contracts.DecodeJSON(raw, &identity); err != nil {
 		return bootstrap, err
 	}
-	if err = p.validateDelivery(ctx, r.BaseDevice, providers.Parameter(r, "artifact"), delivery); err != nil {
+	if err = p.validateDelivery(ctx, providers.Parameter(r, "artifact"), delivery); err != nil {
 		return bootstrap, err
 	}
 	nonce := make([]byte, 32)
@@ -111,7 +111,7 @@ func (p *Provider) executeAgentControlTool(ctx context.Context, d contracts.Devi
 		if e != nil {
 			return "", providers.RejectApp(e)
 		}
-		if e = p.validateDelivery(ctx, d, q.Source, delivery); e != nil {
+		if e = p.validateDelivery(ctx, q.Source, delivery); e != nil {
 			return "", providers.RejectApp(e)
 		}
 		bundle, e := deliveryPath(filepath.Dir(q.Source), componentByRole(delivery, "agent").Path)
@@ -461,15 +461,6 @@ func agentControlFileAbsent(raw []byte) bool {
 func (p *Provider) CloseIOSAgentControlMaterial(ctx context.Context, r contracts.PreparationRecord, c contracts.ResourceClosure) (string, error) {
 	if r.Kind != "agent_control" || c.Kind != "private_material" {
 		return "", errors.New("IOS_AGENT_CONTROL_MATERIAL_OWNER_CHANGED")
-	}
-	closed := false
-	for _, resource := range r.Resources {
-		if resource.Kind == "ios_agent_control" && resource.Status == "closed" && resource.ProofRef != "" {
-			closed = true
-		}
-	}
-	if !closed {
-		return "", errors.New("IOS_AGENT_CONTROL_ADMISSION_STILL_OPEN")
 	}
 	return p.PlatformProvider.ClosePreparationResource(ctx, r, c)
 }

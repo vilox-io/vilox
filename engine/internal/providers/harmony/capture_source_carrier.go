@@ -99,7 +99,7 @@ func (p *Provider) WithNetworkCaptureSourceCarrier(ctx context.Context, d contra
 			continue
 		}
 		if foundSource || resource.ResourceID != authorization.SourceResourceID || resource.OwnerID != source.PreparationID ||
-			resource.DeviceID != d.DeviceID || resource.Status != "pending" && resource.Status != "unresolved" {
+			resource.DeviceID != d.DeviceID || resource.Status != "pending" {
 			return receipt, errors.New("HARMONY_SOURCE_CARRIER_SOURCE_CHANGED")
 		}
 		foundSource = true

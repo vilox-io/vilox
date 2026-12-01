@@ -27,7 +27,7 @@ func captureOwner(d contracts.Device, owner contracts.NativeNetworkCaptureOwner)
 
 func capturePlanRequest(plan providers.NetworkCapturePlan, owner contracts.NativeNetworkCaptureOwner, hash string) error {
 	if plan.Platform != "android" || plan.Owner != owner || plan.PlanHash == "" || plan.PlanHash != hash || len(plan.ActualApps) == 0 {
-		return &providers.TransportError{Cause: errors.New("NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH")}
+		return errors.New("NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH")
 	}
 	return nil
 }
@@ -101,30 +101,8 @@ func captureResult(result contracts.NativeNetworkCaptureResult, plan providers.N
 	if resultOwner(result) != plan.Owner {
 		return captureProtocol("NETWORK_CAPTURE_REPLY_OWNER_MISMATCH")
 	}
-	if result.State == "unknown" {
-		if kind != "status" || result.PlanHash != "" || len(result.ActualApps) != 0 || result.ProxyAddress != "" || result.DnsAddress != "" || len(result.CaptureHostAddresses) != 0 || result.UnderlyingNetworkHandle != "" || result.TunClosed || result.ProducersRetired || result.EventHighWatermark != "0" || result.Operation != (contracts.NativeNetworkCaptureOperation{}) {
-			return captureProtocol("NETWORK_CAPTURE_UNKNOWN_FACTS_INVALID")
-		}
-		return nil
-	}
 	if result.PlanHash == "" || plan.PlanHash != "" && result.PlanHash != plan.PlanHash || !captureApps(result.ActualApps, plan.AppIDs, plan.ActualApps) || result.ProxyAddress != plan.ProxyAddress || result.DnsAddress != plan.DNSAddress || !slices.Equal(result.CaptureHostAddresses, plan.CaptureHostAddresses) || result.UnderlyingNetworkHandle != plan.UnderlyingNetworkHandle {
 		return captureProtocol("NETWORK_CAPTURE_REPLY_PLAN_MISMATCH")
-	}
-	operation := result.Operation
-	if kind == "status" {
-		if plan.PlanHash == "" && (operation.RequestID != requestID || operation.Kind != "prepare") {
-			return captureProtocol("NETWORK_CAPTURE_REPLY_OPERATION_MISMATCH")
-		}
-		// Missing operation means this request ID has no observed admission;
-		// it must not become permission to replay the original mutation.
-		if operation == (contracts.NativeNetworkCaptureOperation{}) {
-			return nil
-		}
-		if requestID == "" || operation.RequestID != requestID {
-			return captureProtocol("NETWORK_CAPTURE_REPLY_OPERATION_MISMATCH")
-		}
-	} else if operation.RequestID != requestID || operation.Kind != kind {
-		return captureProtocol("NETWORK_CAPTURE_REPLY_OPERATION_MISMATCH")
 	}
 	return nil
 }
@@ -174,7 +152,7 @@ func (p *Provider) NetworkCaptureEvents(ctx context.Context, d contracts.Device,
 }
 
 func captureStatus(call captureReadCall, ctx context.Context, d contracts.Device, plan providers.NetworkCapturePlan, q contracts.NativeNetworkCaptureStatusRequest) (r contracts.NativeNetworkCaptureResult, err error) {
-	if plan.Owner != q.Owner || len(plan.AppIDs) == 0 || plan.ProxyAddress == "" || plan.DNSAddress == "" || plan.UnderlyingNetworkHandle == "" || (plan.PlanHash == "") != (len(plan.ActualApps) == 0) || plan.PlanHash == "" && q.RequestID == "" {
+	if plan.Platform != "android" || plan.Owner != q.Owner {
 		return r, &providers.TransportError{Cause: errors.New("NETWORK_CAPTURE_FROZEN_PLAN_MISMATCH")}
 	}
 	if err = call(ctx, d, q.Owner, "status", q, &r); err != nil {

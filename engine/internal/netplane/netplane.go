@@ -113,7 +113,6 @@ type listener struct {
 	serveDone        chan struct{}
 	closing          bool
 	retiring         bool
-	closeResult      *sessionClose
 	captureRestoring bool
 	iosLifetimeID    string
 	endpoints        map[string]*attemptEndpoint
@@ -1075,8 +1074,9 @@ func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run
 	return s.SessionID, errors.Join(closeErr, finishErr)
 }
 
-// Resume consumes the captured session whose borrower closure was checked by
-// Orchestrator. It never substitutes a later owner with the same rules revision.
+// Resume activates a paused Session whose listener is still live. A Session
+// found without its listener is a leftover of a previous Engine process: its
+// device-side capture is removed and the borrow ends instead of being resumed.
 func (n *Netplane) Resume(ctx context.Context, workspace string, expected Session) (Session, error) {
 	if err := n.DB.DispatchError(); err != nil {
 		return Session{}, err
@@ -1087,7 +1087,6 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 	n.mu.Lock()
 	var s Session
 	rev, e := n.DB.GetInWorkspace(ctx, "network_session", expected.SessionID, workspace, &s)
-
 	hasListener := n.listeners[s.SessionID] != nil
 	listenerMatches := !hasListener || n.listeners[s.SessionID].session.SessionID == s.SessionID
 	n.mu.Unlock()
@@ -1100,85 +1099,30 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 	if !sameSessionControl(s, expected) {
 		return Session{}, store.ErrConflict
 	}
-	retiredIOSPacket := false
-	if s.State == "unresolved" && s.Owner.Kind == "run" && isIOSPacketCapture(s) && s.Capture.Facts.NativeCaptureID != "" && n.IOSPacketCapture != nil {
-		r, _, err := n.IOSPacketCapture.record(ctx, workspace, s.Capture.Facts.NativeCaptureID)
-		if err != nil {
-			return s, err
-		}
-		retiredIOSPacket = r.Closed && r.RunID == s.Owner.RunID && r.Plan.Owner.NetworkSessionID == s.SessionID &&
-			r.Plan.Owner.DeviceID == s.DeviceID && iosPacketSourceRetirementComplete(r)
-	}
-	retiredHarmonyListener := hasListener && listenerMatches && s.State == "unresolved" && s.Owner.Kind == "run" && s.Capture.Facts.Platform == "harmony" && s.Capture.Facts.SourceTermination != nil
-	if retiredIOSPacket || retiredHarmonyListener {
-		// Source retirement fences the borrowed session before stopping its
-		// tunnel. Complete that session's configuration and route closure before
-		// the existing listener-free return consumes the borrow.
-		if err := n.closeSession(ctx, workspace, s.SessionID, true); err != nil {
-			return s, err
-		}
-		n.mu.Lock()
-		_, e = n.DB.GetInWorkspace(ctx, "network_session", s.SessionID, workspace, &s)
-		hasListener = n.listeners[s.SessionID] != nil
-		listenerMatches = !hasListener || n.listeners[s.SessionID].session.SessionID == s.SessionID
-		n.mu.Unlock()
-		if e != nil {
-			return s, e
-		}
-		if retiredIOSPacket {
-			expected.State = "paused"
-			if hasListener || !sameSessionControl(s, expected) {
-				return s, store.ErrConflict
-			}
-		}
-	}
-	retiredHarmony := !hasListener && (s.State == "unresolved" || s.State == "paused") && s.Owner.Kind == "run" && s.Capture.Facts.Platform == "harmony" && s.Capture.Facts.SourceTermination != nil
-	if retiredHarmony {
-		if _, _, err := n.retiredHarmonyResumeFacts(ctx, s); err != nil {
-			return s, err
-		}
-	}
-	if s.State != "paused" && !retiredHarmony {
+	if s.State != "paused" && s.State != "unresolved" {
 		return s, errors.New("SESSION_NOT_PAUSED")
 	}
 	if !listenerMatches {
 		return s, errors.New("NETWORK_BUSY")
 	}
 	if !hasListener {
-		original := s
-		if isHostRouteCapture(s) {
-			return s, errors.New("HOST_ROUTE_CAPTURE_RECONCILIATION_REQUIRED")
-		}
-		// Engine loss invalidates the listener/client lifetime. Restore original
-		// resources, but never resurrect capture under a new address/generation.
-		if e = n.closeHostCaptureSessionCapture(ctx, workspace, s.SessionID, true); e != nil {
-			return s, e
+		for _, closeSource := range []func(context.Context, string, string, bool) error{
+			n.closeHostCaptureSessionCapture, n.closeHostRouteSessionCapture, n.closeHarmonySessionCapture,
+			n.closeAndroidCapture, n.closeSessionAttemptCaptures, n.closeIOSPacketSessionCapture,
+		} {
+			if err := closeSource(ctx, workspace, s.SessionID, true); err != nil {
+				slog.Warn("close session left without listener", "sessionId", s.SessionID, "error", err)
+			}
 		}
 		if e = n.CloseIOSPreparations(ctx, workspace, s.SessionID); e != nil {
 			return s, e
 		}
-		if retiredHarmony {
-			// The verified source is already retired. Close its carrier route
-			// without rewriting the control snapshot used to return the borrow.
-			e = n.HarmonyCapture.Close(ctx, workspace, s.Capture.Facts.NativeCaptureID)
-		} else {
-			e = n.closeHarmonySessionCapture(ctx, workspace, s.SessionID, true)
-		}
-		if e != nil {
-			return s, e
-		}
-		if e = n.closeAndroidCapture(ctx, workspace, s.SessionID, true); e != nil {
-			return s, e
-		}
-		if e = n.closeSessionAttemptCaptures(ctx, workspace, s.SessionID, true); e != nil {
-			return s, e
-		}
-		if e = n.closeIOSPacketSessionCapture(ctx, workspace, s.SessionID, true); e != nil {
-			return s, e
-		}
-		if retiredHarmony {
-			if e = n.closeRetiredSessionRoute(ctx, original); e != nil {
-				return s, e
+		if s.RouteID != "" && n.Routes != nil {
+			persist, cancel := capturePersistence(ctx)
+			_, routeErr := n.Routes.Close(persist, workspace, s.RouteID)
+			cancel()
+			if routeErr != nil {
+				slog.Warn("close session route left without listener", "sessionId", s.SessionID, "error", routeErr)
 			}
 		}
 		n.mu.Lock()
@@ -1187,28 +1131,15 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 		if e != nil {
 			return s, e
 		}
-		original.State = s.State
-		if n.listeners[s.SessionID] != nil || (s.State != "paused" && s.State != "unresolved") || !sameSessionControl(s, original) {
+		if n.listeners[s.SessionID] != nil || (s.State != "paused" && s.State != "unresolved") || !sameSessionControl(s, expected) {
 			return s, store.ErrConflict
-		}
-		var closureGuards []store.Doc
-		if retiredHarmony {
-			s.Capture, closureGuards, e = n.retiredHarmonyResumeFacts(ctx, s)
-			if e != nil {
-				return s, e
-			}
-		} else {
-			s.Capture, e = n.captureClosureFacts(ctx, s)
-			if e != nil {
-				return s, e
-			}
 		}
 		principal := sessionPrincipal(s)
 		s.State = "ended"
 		s.Capture.State = "closed"
 		s.Capture.GrantedRunID = ""
 		s.Owner = contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: principal}
-		e = n.DB.Batch(ctx, append(closureGuards, store.Doc{Kind: "network_session", ID: s.SessionID, Workspace: workspace, Value: s, Expected: &rev}), "network.original_environment_restored", s.SessionID, nil)
+		e = n.DB.Batch(ctx, []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: workspace, Value: s, Expected: &rev}}, "network.original_environment_restored", s.SessionID, nil)
 		return s, e
 	}
 	var final Session

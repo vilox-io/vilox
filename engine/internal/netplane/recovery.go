@@ -2,132 +2,111 @@ package netplane
 
 import (
 	"context"
-	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
-	"time"
+	"log/slog"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/proxyroute"
 )
 
-// A stopped local listener does not prove removal of a remote reverse mapping.
-// This function records uncertainty without dispatching a platform operation.
-func (n *Netplane) interruptProxyRoute(session Session, reason string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	var route contracts.ProxyRoute
-	revision, err := n.DB.GetInWorkspace(ctx, "proxy_route", session.RouteID, session.WorkspaceID, &route)
-	if err != nil || route.SessionID != session.SessionID || route.DeviceID != session.DeviceID {
-		return errors.Join(errors.New("PROXY_ROUTE_RECOVERY_OWNER_UNCONFIRMED"), err)
-	}
-	if route.State == "closed" && route.ProofRef != "" {
-		return nil
-	}
-	var closure contracts.ResourceClosure
-	closureRevision, err := n.DB.GetInWorkspace(ctx, "closure", route.ResourceID, session.WorkspaceID, &closure)
-	if err != nil || closure.OwnerID != session.SessionID && (route.EndpointID == "" || closure.OwnerID != route.AttemptID) || closure.DeviceID != session.DeviceID || closure.Kind != "proxy_route" {
-		return errors.Join(errors.New("PROXY_ROUTE_RECOVERY_RESOURCE_UNCONFIRMED"), err)
-	}
-	route.State, route.ErrorCode, route.UpdatedAt = "unresolved", reason, store.Now()
-	closure.Status, closure.Reason = "unresolved", reason
-	return n.DB.Batch(ctx, []store.Doc{{Kind: "proxy_route", ID: route.RouteID, Workspace: session.WorkspaceID, Value: route, Expected: &revision},
-		{Kind: "closure", ID: route.ResourceID, Workspace: session.WorkspaceID, Value: closure, Expected: &closureRevision}}, "network.route_interrupted", route.RouteID, nil)
-}
-
-// Called only at host startup after acquiring the UID singleton: old TCP listeners and Go handlers no longer exist.
-// Remote business effects and missing capture buffers are not declared settled by this local transport proof.
+// Recover runs once at Engine start. Capture sessions are live state: a
+// listener and its device-side forward cannot survive a new process, so every
+// leftover session is closed instead of resumed.
 func (n *Netplane) Recover(ctx context.Context) error {
 	n.mu.Lock()
-	defer n.mu.Unlock()
 	if len(n.listeners) != 0 {
+		n.mu.Unlock()
 		return errors.New("NETWORK_RECOVERY_REQUIRES_STARTUP")
 	}
-	if err := n.interruptRecordings(ctx); err != nil {
+	n.mu.Unlock()
+	// Repair TEXT endpoint bodies before any read can trip the durability gate.
+	if err := n.DB.RepairNetworkEndpointBodies(ctx); err != nil {
 		return err
 	}
+	if err := n.interruptRecordings(ctx); err != nil {
+		slog.Warn("interrupt recordings", "error", err)
+	}
 	if err := n.interruptHostRouteAttempts(ctx); err != nil {
-		return err
+		slog.Warn("interrupt host route attempts", "error", err)
+	}
+	routes, err := n.DB.List(ctx, "proxy_route", "")
+	if err != nil {
+		slog.Warn("list proxy routes left by previous run", "error", err)
+	}
+	for _, raw := range routes {
+		var route contracts.ProxyRoute
+		if err := contracts.DecodeJSON(raw, &route); err != nil {
+			slog.Warn("decode proxy route left by previous run", "error", err)
+			continue
+		}
+		if route.State == "closed" && route.ProofRef != proxyroute.UnverifiedClosureProof {
+			continue
+		}
+		if n.Routes == nil {
+			slog.Warn("close proxy route left by previous run", "routeId", route.RouteID, "error", "PROXY_ROUTE_MANAGER_UNAVAILABLE")
+			continue
+		}
+		persist, cancel := capturePersistence(ctx)
+		_, routeErr := n.Routes.Close(persist, route.WorkspaceID, route.RouteID)
+		cancel()
+		if routeErr != nil {
+			slog.Warn("close proxy route left by previous run", "routeId", route.RouteID, "error", routeErr)
+		}
 	}
 	rows, err := n.DB.List(ctx, "network_session", "")
 	if err != nil {
-		return err
+		slog.Warn("list sessions left by previous run", "error", err)
 	}
 	for _, raw := range rows {
 		var session Session
 		if err = json.Unmarshal(raw, &session); err != nil {
-			return err
+			slog.Warn("decode session left by previous run", "error", err)
+			continue
 		}
 		if session.State == "ended" {
 			continue
 		}
-		if err := n.interruptHostRouteCapture(ctx, session); err != nil {
-			return err
-		}
-		if session.RouteID != "" {
-			// Even a direct route must be explicitly prepared against the new
-			// listener. Reverse routes may still exist on their remote carrier.
-			if err := n.interruptProxyRoute(session, "PROXY_ROUTE_HOST_INTERRUPTED"); err != nil {
-				return err
-			}
-		}
-		session.State = "paused"
-		docs := []store.Doc{{Kind: "network_session", ID: session.SessionID, Workspace: session.WorkspaceID, Value: session}}
-		bindings, err := n.DB.SessionBindingsForRecovery(ctx, session.WorkspaceID, session.SessionID)
-		if err != nil {
-			return err
-		}
-		for _, raw := range bindings {
-			var binding contracts.Binding
-			if err = json.Unmarshal(raw, &binding); err != nil {
-				return err
-			}
-			if binding.SessionID != session.SessionID || binding.State == "sealed" {
-				continue
-			}
-			binding.State = "sealed"
-			binding.Ready = false
-			binding.ClosedAt = store.Now()
-			docs = append(docs, store.Doc{Kind: "binding", ID: binding.BindingID, Workspace: session.WorkspaceID, Value: binding})
-			resource := bindingResource(binding)
-			resource.Status = "closed"
-			resource.ProofRef = "host-restarted-transport-closed:" + binding.BindingID
-			docs = append(docs, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: session.WorkspaceID, Value: resource})
-		}
-		if err = n.DB.Batch(ctx, docs, "network.host_interrupted", session.SessionID, map[string]any{"captureMayBeIncomplete": true, "manualResumeRequired": true}); err != nil {
-			return err
+		if err = n.closeSession(ctx, session.WorkspaceID, session.SessionID, true); err != nil {
+			slog.Warn("close session left by previous run", "sessionId", session.SessionID, "error", err)
 		}
 	}
 	endpoints, err := n.DB.List(ctx, "network_endpoint", "")
 	if err != nil {
-		return err
+		slog.Warn("list endpoints left by previous run", "error", err)
 	}
 	for _, raw := range endpoints {
 		var endpoint contracts.NetworkAttemptEndpoint
 		if err := contracts.DecodeJSON(raw, &endpoint); err != nil {
-			return err
+			slog.Warn("decode endpoint left by previous run", "error", err)
+			continue
 		}
 		if endpoint.State == "closed" {
 			continue
 		}
-		if endpoint.RouteID != "" {
-			if err := n.interruptProxyRoute(Session{WorkspaceID: endpoint.WorkspaceID, SessionID: endpoint.SessionID, DeviceID: endpoint.DeviceID, RouteID: endpoint.RouteID}, "PROXY_ENDPOINT_HOST_INTERRUPTED"); err != nil {
-				return err
+		if endpoint.RouteID != "" && n.Routes != nil {
+			persist, cancel := capturePersistence(ctx)
+			_, routeErr := n.Routes.Close(persist, endpoint.WorkspaceID, endpoint.RouteID)
+			cancel()
+			if routeErr != nil {
+				slog.Warn("close attempt route left by previous run", "endpointId", endpoint.EndpointID, "error", routeErr)
 			}
+		} else if endpoint.RouteID != "" {
+			slog.Warn("close attempt route left by previous run", "endpointId", endpoint.EndpointID, "error", "PROXY_ROUTE_MANAGER_UNAVAILABLE")
 		}
-		endpoint.State = "unresolved"
-		resource := endpointResource(endpoint)
-		resource.Status, resource.Reason = "unresolved", "host transport stopped; attempt route closure and client retirement still require proof"
-		if err := n.DB.Batch(ctx, []store.Doc{{Kind: "network_endpoint", ID: endpoint.EndpointID, Workspace: endpoint.WorkspaceID, Value: endpoint}, {Kind: "closure", ID: resource.ResourceID, Workspace: endpoint.WorkspaceID, Value: resource}}, "network.endpoint_interrupted", endpoint.EndpointID, nil); err != nil {
-			return err
-		}
+	}
+	if err := n.DB.CloseInterruptedNetworkEndpoints(ctx); err != nil {
+		slog.Warn("close interrupted network endpoints", "error", err)
 	}
 	flows, err := n.DB.NetworkFlowsForRecovery(ctx)
 	if err != nil {
-		return err
+		slog.Warn("list flows left by previous run", "error", err)
 	}
 	for _, source := range flows {
 		var flow contracts.Flow
 		if err := contracts.DecodeJSON(source.Body, &flow); err != nil {
-			return err
+			slog.Warn("decode flow left by previous run", "error", err)
+			continue
 		}
 		if flow.Lifecycle != "open" {
 			continue
@@ -136,12 +115,15 @@ func (n *Netplane) Recover(ctx context.Context) error {
 		flow.Incomplete = true
 		flow.Error = "host_interrupted_capture"
 		if source.Workspace == "" {
-			return errors.New("FLOW_SCOPE_REQUIRED")
+			slog.Warn("interrupt flow left by previous run", "flowId", flow.FlowID, "error", "FLOW_SCOPE_REQUIRED")
+			continue
 		}
 		if err := n.DB.Put(ctx, "flow", flow.FlowID, source.Workspace, flow); err != nil {
-			return err
+			slog.Warn("interrupt flow left by previous run", "flowId", flow.FlowID, "error", err)
 		}
 	}
+	n.mu.Lock()
 	n.shuttingDown = false
+	n.mu.Unlock()
 	return nil
 }
