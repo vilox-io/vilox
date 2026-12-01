@@ -5,6 +5,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
+	"errors"
 )
 
 // Engine restart closes host attempts, not a phone. The next execution reset
@@ -97,7 +98,35 @@ func (a *Authority) recoverAppOperations(ctx context.Context) error {
 			continue
 		}
 		operation.State, operation.ErrorCode, operation.UpdatedAt = "failed", "ENGINE_RESTARTED", store.Now()
-		if err = a.Store.Put(ctx, "app_operation", operation.OperationID, operation.WorkspaceID, operation); err != nil {
+		docs := []store.Doc{{Kind: "app_operation", ID: operation.OperationID, Workspace: operation.WorkspaceID, Value: operation}}
+		var hold contracts.Hold
+		holdRevision, holdErr := a.Store.GetInWorkspace(ctx, "hold", operation.HoldID, operation.WorkspaceID, &hold)
+		var device contracts.Device
+		deviceRevision, deviceErr := a.Store.Get(ctx, "device", operation.DeviceID, &device)
+		var closure contracts.ResourceClosure
+		closureRevision, closureErr := a.Store.GetInWorkspace(ctx, "closure", operation.OperationID, operation.WorkspaceID, &closure)
+		for _, loadErr := range []error{holdErr, deviceErr, closureErr} {
+			if loadErr != nil && !errors.Is(loadErr, store.ErrNotFound) {
+				return loadErr
+			}
+		}
+		if holdErr == nil && deviceErr == nil && closureErr == nil &&
+			device.HoldID == operation.HoldID &&
+			hold.OwnerKind == "management" && hold.OwnerID == operation.OperationID &&
+			(hold.State == "active" || hold.State == "needs_attention") &&
+			closure.Kind == "app_operation" && closure.OwnerID == operation.OperationID && closure.DeviceID == operation.DeviceID {
+			operation.Resolution, operation.Proof = "unresolved", "failed:"+operation.ErrorCode
+			docs[0].Value = operation
+			hold.State, hold.ReleaseProof = "released", operation.Proof
+			device.HoldID = ""
+			closure.Status, closure.ProofRef, closure.Reason = "closed", operation.Proof, operation.ErrorCode
+			docs = append(docs,
+				store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: operation.WorkspaceID, Value: hold, Expected: &holdRevision},
+				store.Doc{Kind: "device", ID: device.DeviceID, Value: device, Expected: &deviceRevision},
+				store.Doc{Kind: "closure", ID: operation.OperationID, Workspace: operation.WorkspaceID, Value: closure, Expected: &closureRevision},
+			)
+		}
+		if err = a.Store.Batch(ctx, docs, "device.app_result", operation.OperationID, map[string]any{"state": operation.State}); err != nil {
 			return err
 		}
 	}

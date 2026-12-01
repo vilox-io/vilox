@@ -450,7 +450,10 @@ func (a *Authority) settleAppOperation(op contracts.AppOperation, proof string, 
 		closure.Status, closure.ProofRef = "closed", stored.Proof
 	} else {
 		stored.State, stored.Resolution = "failed", "unresolved"
-		h.State, closure.Status, closure.Reason = "needs_attention", "unresolved", stored.ErrorCode
+		stored.Proof = "failed:" + stored.ErrorCode
+		h.State, h.ReleaseProof = "released", stored.Proof
+		d.HoldID = ""
+		closure.Status, closure.ProofRef, closure.Reason = "closed", stored.Proof, stored.ErrorCode
 	}
 	err = a.Store.Batch(ctx, []store.Doc{{Kind: "app_operation", ID: stored.OperationID, Workspace: stored.WorkspaceID, Value: stored, Expected: &or}, {Kind: "hold", ID: h.HoldID, Workspace: stored.WorkspaceID, Value: h, Expected: &hr}, {Kind: "device", ID: d.DeviceID, Value: d, Expected: &dr}, {Kind: "closure", ID: stored.OperationID, Workspace: stored.WorkspaceID, Value: closure, Expected: &cr}}, "device.app_result", stored.OperationID, map[string]any{"state": stored.State})
 	return stored, err
