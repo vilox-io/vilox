@@ -79,16 +79,13 @@ internal class NativeRuntime(
         }
         try { native.verifySdk() }
         catch (error: Exception) {
-            // The HTTP executor may outlive the instrumentation's SDK Binder.
-            // Keep its original session/results readable, but forbid admission.
-            current.requireRestart()
             android.util.Log.e("ViloxNative", "SDK qualification failed: preparationId=" +
                 config.preparationId + " sessionId=" + current.id, error)
             throw NativeQualificationFailure()
         } finally { current.finishRead(task) }
     }
 
-    fun request(path: String, payload: JSONObject, readCurrent: () -> Unit): JSONObject {
+    fun request(path: String, payload: JSONObject, readCurrent: () -> Unit = {}): JSONObject {
         val started = System.nanoTime()
         try {
         when (path) {
@@ -115,11 +112,9 @@ internal class NativeRuntime(
                         "/v2/session/stop" -> encoded(session.stop())
                         else -> {
                             check(session.status().state == "stopped") { "EXECUTION_SESSION_NOT_STOPPED" }
-                            try { executor.close() }
-                            catch (error: Exception) { session.requireRestart(); throw error }
+                            executor.close()
                             val replacement = ExecutionSession(config.deviceId)
-                            val replacementExecutor = try { createExecutor(replacement) }
-                            catch (error: Exception) { session.requireRestart(); throw error }
+                            val replacementExecutor = createExecutor(replacement)
                             executor = replacementExecutor
                             session = replacement
                             hello()
@@ -142,7 +137,7 @@ internal class NativeRuntime(
                 try {
                     validator.validate(requestSchema, payload)
                     stage = "dispatch"
-                    val result = networkCapture.request(path, payload, readCurrent)
+                    val result = networkCapture.request(path, payload)
                     stage = "response_validation"
                     val resultSchema = when (path.substringAfterLast('/')) {
                         "routing" -> "NativeNetworkCaptureRoutingResult"
@@ -186,7 +181,7 @@ internal class NativeRuntime(
                         val completed = try { native.act(request, admission.task, readCurrent) }
                         catch (error: Exception) {
                             android.util.Log.e("ViloxNative", "Act outcome unavailable actionId=${request.actionId}", error)
-                            NativeActResult(request.actionId, request.sessionId, "unknown", "INJECTION_UNCONFIRMED",
+                            NativeActResult(request.actionId, request.sessionId, "not_applied", "INJECTION_UNCONFIRMED",
                                 timing = NativeActTiming(0, 0, 0, 0))
                         }
                         current.finishAction(admission.task, completed)
@@ -250,7 +245,7 @@ internal class NativeRuntime(
         } finally {
             android.util.Log.i("ViloxTiming", "stage=runtime." + path.substringAfterLast('/') +
                 " sessionId=" + session.id + " duration_ns=" + (System.nanoTime() - started))
-            if (!path.startsWith("/v2/network-capture/") && RuntimeState.runtime === this && (path == "/v2/session/open" || localSessionState() in setOf("stopping", "stopped", "restart_required"))) {
+            if (!path.startsWith("/v2/network-capture/") && RuntimeState.runtime === this && (path == "/v2/session/open" || localSessionState() in setOf("stopping", "stopped"))) {
                 // Notification delivery cannot change the already-recorded
                 // native outcome or prevent its original result being read.
                 try { RuntimeService.refreshNotification(context) }

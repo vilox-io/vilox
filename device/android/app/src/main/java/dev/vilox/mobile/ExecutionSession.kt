@@ -21,7 +21,6 @@ internal class ExecutionSession(val deviceId: String) {
     private val lock = Any()
     private var active: Task? = null
     private var stopping = false
-    private var restartRequired = false
     private var highestSequence = "0"
     private data class ActionRecord(val request: String, var result: NativeActResult? = null)
     private val actions = linkedMapOf<String, ActionRecord>()
@@ -58,7 +57,6 @@ internal class ExecutionSession(val deviceId: String) {
         check(active === task)
         checkNotNull(actions[task.requestId]).result = result
         active = null
-        if (result.effect == "unknown") { stopping = true; restartRequired = true }
         (lock as java.lang.Object).notifyAll()
     }
 
@@ -98,10 +96,7 @@ internal class ExecutionSession(val deviceId: String) {
         Task(UUID.randomUUID().toString(), null).also { active = it }
     }
 
-    // A stopped session can qualify its original SDK before replacement, but
-    // an unconfirmed executor must be prepared again rather than reopened.
     fun beginQualification(): Task = synchronized(lock) {
-        if (restartRequired) throw Stopped()
         check(active == null) { "EXECUTION_SESSION_BUSY" }
         Task(UUID.randomUUID().toString(), null).also { active = it }
     }
@@ -123,19 +118,12 @@ internal class ExecutionSession(val deviceId: String) {
     }
 
     fun finish(task: Task, status: String, code: String, partial: Boolean = false): NativeExecutionReply = synchronized(lock) {
-        require(status in listOf("completed", "failed", "rejected", "interrupted"))
+        require(status in listOf("completed", "failed", "rejected"))
         check(active === task) { "EXECUTION_TASK_CHANGED" }
-        // A synchronous SDK call and owned input cleanup must actually return
-        // before this slot is released. Their late success remains a partial
-        // effect, while an unconfirmed SDK outcome stays interrupted.
         val expired = task.expired()
         val terminalStatus = if (expired && status == "completed") "failed" else status
-        val terminalCode = if (expired && status != "interrupted") "EXECUTION_TIMEOUT" else code
+        val terminalCode = if (expired) "EXECUTION_TIMEOUT" else code
         active = null
-        if (terminalStatus == "interrupted") {
-            stopping = true
-            restartRequired = true
-        }
         reply(task.requestId, terminalStatus, terminalCode).copy(partial = partial || expired && status == "completed")
     }
 
@@ -144,20 +132,16 @@ internal class ExecutionSession(val deviceId: String) {
         active = null
     }
 
-    fun requireRestart() = synchronized(lock) { stopping = true; restartRequired = true }
-
     fun stop(): NativeSessionStopResult = synchronized(lock) {
         stopping = true
         NativeSessionStopResult(id, when {
             active != null -> "stopping"
-            restartRequired -> "restart_required"
             else -> "stopped"
         })
     }
 
     fun status(): NativeExecutionStatus = synchronized(lock) {
         NativeExecutionStatus(id, when {
-            stopping && active == null && restartRequired -> "restart_required"
             stopping && active == null -> "stopped"
             stopping -> "stopping"
             active != null -> "running"

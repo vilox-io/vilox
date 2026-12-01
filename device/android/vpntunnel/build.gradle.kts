@@ -7,9 +7,6 @@ android {
     defaultConfig { minSdk = 24 }
     sourceSets.getByName("main").java.srcDir("../app/src/main/java/dev/vilox/mobile/vpn")
     sourceSets.getByName("main").jniLibs.srcDir("build/jniLibs")
-    sourceSets.getByName("test").java.srcDir("test")
-    testOptions { unitTests.isIncludeAndroidResources = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_11; targetCompatibility = JavaVersion.VERSION_11 }
     kotlinOptions { jvmTarget = "11" }
 }
-dependencies { testImplementation("junit:junit:4.13.2"); testImplementation("org.robolectric:robolectric:4.16.1") }

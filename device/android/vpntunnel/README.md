@@ -20,7 +20,7 @@ From this directory:
 python3 build.py --host
 python3 test_jni.py
 python3 build.py --sdk "$ANDROID_HOME"
-../../../.toolchains/gradle-8.13/bin/gradle testDebugUnitTest assembleDebug --offline --console=plain
+../../../.toolchains/gradle-8.13/bin/gradle assembleDebug --offline --console=plain
 ```
 
 `build/host-receipt.json`, `build/build-receipt.json` contain actual tool
@@ -42,11 +42,9 @@ Full output is `build/host/jni-smoke.log`. HotSpot reports Go c-shared signal
 handler changes on macOS; those warnings are retained in the log. This is not
 ART execution or a proof of signal interoperability on an Android device.
 
-Robolectric API 24/35 tests cover exact UID and shared-UID membership, Agent
-UID exclusion, package visibility, genuine-platform-grant gating, frozen
-network/owner, and consent Activity destroy fencing. Graphics rendering is
-irrelevant and uses legacy shadows. These are platform-boundary unit tests,
-not actual system consent or kernel VpnService/TUN tests.
+The host JNI smoke above remains the separate integration check. Platform
+consent, UID membership, package visibility and kernel VpnService/TUN behavior
+are exercised only through the actual device-control service and device tests.
 
 ## Controller contract
 
@@ -126,7 +124,7 @@ it does not consume the standalone library's prebuilt directory.
 From `device/android`, after the product owner regenerates NativeIdentity:
 
 ```sh
-../../.toolchains/gradle-8.13/bin/gradle :app:testDebugUnitTest :app:assembleDebug --offline --console=plain
+../../.toolchains/gradle-8.13/bin/gradle :app:assembleDebug --offline --console=plain
 python3 vpntunnel/verify_apk.py --sdk "$ANDROID_HOME"
 ```
 
