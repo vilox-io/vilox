@@ -911,7 +911,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
         "TARGET_COVERED", "TARGET_NOT_STABLE" -> completion.code
         "TIMEOUT", "CANCELLED", "VERIFY_FAILED", "APP_NOT_FOREGROUND" -> completion.code
         "EXECUTION_SESSION_STOPPING" -> "CANCELLED"
-        else -> if (completion.effect == "unknown") "INJECTION_UNCONFIRMED" else "INJECTION_FAILED"
+        else -> if (completion.status == "interrupted") "INJECTION_UNCONFIRMED" else "INJECTION_FAILED"
     }
     private fun safeDownGuardRetry(completion: InputCompletion): Boolean {
         val diagnostics = completion.diagnostics ?: return false

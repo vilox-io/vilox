@@ -15,8 +15,6 @@ android {
     ndkVersion = "27.2.12479018"
     defaultConfig { applicationId = "dev.vilox.mobile"; minSdk = 24; targetSdk = 35; versionCode = 4; versionName = "1.1.1"; testInstrumentationRunner = "dev.vilox.mobile.ViloxInstrumentation" }
     buildFeatures { compose = true }
-    testOptions { unitTests.isIncludeAndroidResources = true }
-    sourceSets.getByName("test").resources.srcDir("../../../contracts/testdata")
     compileOptions { isCoreLibraryDesugaringEnabled = true; sourceCompatibility = JavaVersion.VERSION_11; targetCompatibility = JavaVersion.VERSION_11 }
     kotlinOptions { jvmTarget = "11" }
 }
@@ -129,6 +127,4 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("org.robolectric:robolectric:4.16.1")
 }

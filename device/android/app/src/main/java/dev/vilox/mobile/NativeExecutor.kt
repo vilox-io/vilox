@@ -466,13 +466,11 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         val completion = sequence.run(body)
         record("end", guardActive = sequence.contactOpen)
         val result = if ((changed || geometryUnavailable) && completion.effect != "not_applied") completion.copy(
-            // The legacy command reply has no separate effect field. Preserve
-            // the same unknown/quarantine semantics as portable NativeAct.
             status = "interrupted",
             code = if (completion.status == "completed") {
                 if (geometryUnavailable) "INPUT_GEOMETRY_UNAVAILABLE" else "INPUT_GEOMETRY_CHANGED"
             } else completion.code,
-            partial = true, effect = "unknown") else if (completion.effect == "not_applied" &&
+            partial = true) else if (completion.effect == "not_applied" &&
                 completion.code in setOf("INPUT_GEOMETRY_CHANGED", "INPUT_GEOMETRY_UNAVAILABLE"))
             completion.copy(status = "rejected") else completion
         facts.forEach { fact ->
@@ -546,7 +544,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         }
         result.put("act", JSONObject().put("operation", "act").put("status", "available")
             .put("protocolVersion", PROTOCOL_VERSION).put("certaintyMode", "native_rpc")
-            .put("basis", "Device-side portable exact/contains selectors; capture-local nodeId and RE2 regex unsupported. Pointer actions require API 30 and validate window touch regions and clickable blockers exposed by AX. Native selectors compare target identity, facts and safe geometry across samples, then refresh and hit-check the live target; window frame statistics are not a native-target prerequisite. Pure coordinates retain equal completed presentation timestamps. Pointer sequences retain capture rotation and dimensions, reject observed changes before the first dispatch, and retain unknown after any input when a geometry change is observed. Equal sampled endpoints do not exclude an unobserved transient rotation. AX cannot prove raw pointerInput or custom dispatch consumers; completed input injection does not prove business target consumption. Text keys require native KeyCharacterMap encoding. Outcomes retained until session replacement or process exit.")
+            .put("basis", "Device-side portable exact/contains selectors; capture-local nodeId and RE2 regex unsupported. Pointer actions require API 30 and validate window touch regions and clickable blockers exposed by AX. Native selectors compare target identity, facts and safe geometry across samples, then refresh and hit-check the live target; window frame statistics are not a native-target prerequisite. Pure coordinates retain equal completed presentation timestamps. Pointer sequences retain capture rotation and dimensions, reject observed changes before the first dispatch, and report applied when any event was accepted by the OS. Equal sampled endpoints do not exclude an unobserved transient rotation. AX cannot prove raw pointerInput or custom dispatch consumers; completed input injection does not prove business target consumption. Text keys require native KeyCharacterMap encoding. Outcomes retained until session replacement or process exit.")
             .put("actSupport", nativeActSupport(Build.VERSION.SDK_INT)))
         return result
     }
@@ -609,7 +607,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             " operation=" + command.getString("operation"), error)
         val code = if (error is AppCommandCompletionUnavailable) "APP_COMMAND_COMPLETION_UNCONFIRMED"
             else "SDK_COMPLETION_UNAVAILABLE"
-        session.finish(task, "interrupted", code, partial = true)
+        session.finish(task, "failed", code, partial = true)
     }
 
     private fun executeAppCommand(command:JSONObject,admitted:ExecutionSession.Task):NativeExecutionReply {
@@ -809,7 +807,8 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             { capture.validate(command, allowed, current) }, body,
             checkFirstContact = operation in setOf("tap", "longPress", "doubleTap")) }
             ?: InputSequence(sink, current).run(body)
-        return session.finish(admitted, completion.status, completion.code, completion.partial)
+        return session.finish(admitted, if (completion.status == "interrupted") "failed" else completion.status,
+            completion.code, completion.partial)
     }
 
     private fun awaitForeground(task: ExecutionSession.Task, accepts: (String) -> Boolean): String? {

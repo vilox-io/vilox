@@ -17,20 +17,19 @@ interface InputSink {
 }
 /** One operation's temporary event ownership; nothing is written to disk. */
 internal data class InputCompletion(val status: String, val code: String, val partial: Boolean,
-    val effect: String = if (partial) "unknown" else if (status == "completed") "applied" else "not_applied",
+    val effect: String = if (status == "completed") "applied" else "not_applied",
     val diagnostics: NativeActInputDiagnostics? = null, val failureOrigin: InputFailureOrigin? = null,
     val exceptionType: String? = null, val preflightCode: String? = null)
 
 class InputSequence(private val sink: InputSink, private val checkActive: () -> Unit) {
     private var contact: NativeEvent? = null
     private val keys = linkedMapOf<Int, NativeEvent>()
-    private var events = 0
     private var acceptedEvents = 0
     private var mutationsStarted = 0
+    private var effectStarted = false
     private var exceptionType: String? = null
     private var preflightCode: String? = null
     private var completionUnavailable = false
-    private var rejectedMutation = false
     private var failed = false
     private var closed = false
     val contactOpen: Boolean get() = contact != null
@@ -60,9 +59,8 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
         checkActive()
         mutationsStarted++
         val accepted = try { action() } catch (error: Exception) { recordFailure(error); completionUnavailable = true; throw error }
-        events++
-        if (accepted) acceptedEvents++
-        if (!accepted) { failed = true; rejectedMutation = true }
+        if (accepted) { acceptedEvents++; effectStarted = true }
+        if (!accepted) failed = true
         return accepted
     }
 
@@ -81,7 +79,7 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
         if (event.kind == "key" && event.action == "down") keys[event.code] = event
         mutationsStarted++
         val accepted = try { injectOwned(event) } catch (error: Exception) { completionUnavailable = true; throw error }
-        if (!accepted) { failed = true; rejectedMutation = true }
+        if (!accepted) failed = true
         return accepted
     }
 
@@ -92,8 +90,9 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
             val result = sink.inject(event)
             accepted = result
             if (result) {
-                events++
                 acceptedEvents++
+                if (event.kind != "touch" || event.action in setOf("down", "pointerDown", "move", "pointerUp"))
+                    effectStarted = true
                 if (event.kind == "touch" && event.action in listOf("up", "cancel")) {
                     contact = null
                     if (event.action == "up") completedTouchContacts++
@@ -147,21 +146,11 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
             completionUnavailable -> "SDK_COMPLETION_UNAVAILABLE"
             stopped -> "EXECUTION_SESSION_STOPPING"
             aborted != null -> aborted!!
-            // An unconfirmed closing event keeps the effect unknown, but
-            // must not replace the reason the admitted sequence stopped.
             !cleanupConfirmed -> "SDK_COMPLETION_UNAVAILABLE"
             status == "completed" -> "SDK_COMPLETED"
             else -> "SDK_OR_READBACK_FAILED"
         }
-        val effect = when {
-            mutationsStarted == 0 -> "not_applied"
-            completionUnavailable || !cleanupConfirmed || rejectedMutation -> "unknown"
-            // A changed coordinate system after DOWN leaves receiver/effect
-            // unknown even when every emitted SDK event completed normally.
-            aborted in setOf("INPUT_GEOMETRY_CHANGED", "INPUT_GEOMETRY_UNAVAILABLE") -> "unknown"
-            events > 0 -> "applied"
-            else -> "unknown"
-        }
+        val effect = if (effectStarted) "applied" else "not_applied"
         val diagnostics = NativeActInputDiagnostics(mutationsStarted.toLong(), acceptedEvents.toLong(),
             contactOpen, keys.isNotEmpty(), completedTouchContacts.toLong(), cleanupConfirmed, status, code, effect)
         return InputCompletion(status, code, status != "completed" && mutationsStarted > 0, effect,

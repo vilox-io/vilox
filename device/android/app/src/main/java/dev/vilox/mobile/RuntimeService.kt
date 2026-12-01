@@ -70,9 +70,8 @@ class RuntimeService : Service() {
             }
             val text = when (state) {
                 null -> "Vilox Agent 正在启动"
-                "stopping" -> "正在停止设备控制；当前操作仍需核对"
-                "stopped" -> "设备控制已停止；结果请在电脑核对"
-                "restart_required" -> "操作结果待核对；请在电脑处理"
+                "stopping" -> "正在停止设备控制"
+                "stopped" -> "设备控制已停止"
                 else -> "Vilox 正在控制此设备"
             }
             return builder.setSmallIcon(R.drawable.ic_runtime_notification).setContentTitle("Vilox Agent")
