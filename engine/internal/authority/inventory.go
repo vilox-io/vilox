@@ -160,7 +160,7 @@ func (a *Authority) publishInventory(ctx context.Context, result discoveryResult
 		}
 		device.Kind = kind
 		if device.DeviceID == "" {
-			device.DeviceID = store.ID("device")
+			device.DeviceID = stableDeviceID(device.Platform, device.PlatformIdentityRef)
 		}
 		lock := a.lane(device.DeviceID)
 		if !lock.TryLock() {
@@ -198,6 +198,10 @@ func (a *Authority) publishInventory(ctx context.Context, result discoveryResult
 		publishErr = errors.Join(publishErr, err)
 	}
 	return publishErr
+}
+
+func stableDeviceID(platform, identityRef string) string {
+	return "device_" + digest.Hash([]byte(platform + ":" + identityRef))[:32]
 }
 
 // Runtime kind belongs to the canonical hardware, not its selected carrier.
