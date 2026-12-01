@@ -572,15 +572,6 @@ func (a *Authority) Release(ctx context.Context, workspace, hold string) error {
 	}
 	unknown := false
 	for _, i := range inputs {
-		if h.OwnerKind == "manual" && sdkUnresolved(i) {
-			retired, retireErr := a.retireUnknownSDKInputLocked(ctx, workspace, h, d, i)
-			if retireErr != nil {
-				return retireErr
-			}
-			if retired {
-				continue
-			}
-		}
 		if i.DeviceID == h.DeviceID && !a.releaseResolved(ctx, i) {
 			unknown = true
 		}

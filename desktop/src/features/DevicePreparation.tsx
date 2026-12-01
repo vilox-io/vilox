@@ -2,7 +2,6 @@ import { call } from "../bridge";
 import type { Device, PreparationSummary } from "../generated/protocol";
 import type { Perform } from "../types";
 import { Badge } from "../components/ui";
-import { ExecutorReplacement } from "./ExecutorReplacement";
 
 const phases: Record<string, string> = {
   preparing: "正在接入",
@@ -93,7 +92,6 @@ export function DevicePreparation({
       {preparation.state === "completed" && (
         <p className="muted">执行器已连接。完成原生验证并核对项目 App 范围与权限后，再判断本次界面任务是否可以开始。</p>
       )}
-      <ExecutorReplacement workspace={workspace} device={device} online={online} />
     </section>
   );
 }

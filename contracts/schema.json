@@ -8662,6 +8662,7 @@
             "settled_ok",
             "settled_error",
             "rejected_before_effect",
+            "failed",
             "unknown"
           ]
         },
@@ -9959,66 +9960,6 @@
         "attemptId",
         "operation",
         "params"
-      ],
-      "additionalProperties": false
-    },
-    "AppRecoveryPlan": {
-      "type": "object",
-      "properties": {
-        "planId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1024
-        },
-        "operationId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1024
-        },
-        "deviceId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1024
-        },
-        "workspaceId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1024
-        },
-        "createdAt": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1024
-        },
-        "operationRevision": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "status": {
-          "type": "string",
-          "enum": [
-            "reconcilable",
-            "closable_before_dispatch",
-            "unresolved",
-            "already_closed",
-            "retirable_transaction"
-          ]
-        },
-        "sourceId": {
-          "type": "string"
-        },
-        "reason": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "planId",
-        "operationId",
-        "deviceId",
-        "workspaceId",
-        "operationRevision",
-        "status",
-        "createdAt"
       ],
       "additionalProperties": false
     },
@@ -22986,41 +22927,6 @@
       ],
       "additionalProperties": false
     },
-    "AppSDKReconciliation": {
-      "type": "object",
-      "properties": {
-        "input": {
-          "$ref": "#/$defs/NativeInput"
-        },
-        "sdkSessionId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "status": {
-          "enum": [
-            "unknown",
-            "resolved"
-          ],
-          "type": "string"
-        },
-        "checkedAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "result": {},
-        "errorCode": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "input",
-        "sdkSessionId",
-        "status",
-        "checkedAt"
-      ],
-      "additionalProperties": false
-    },
     "AppLaunchTarget": {
       "type": "object",
       "properties": {
@@ -23551,23 +23457,6 @@
       ],
       "additionalProperties": false
     },
-    "StudioHistoryDeleted": {
-      "type": "object",
-      "properties": {
-        "deleted": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/StudioHistoryDeletion"
-          },
-          "minItems": 1,
-          "maxItems": 100
-        }
-      },
-      "required": [
-        "deleted"
-      ],
-      "additionalProperties": false
-    },
     "StudioHistoryBlocker": {
       "type": "object",
       "description": "One current canonical resource reference or live owner registry entry. Optional ownership/status fields are emitted only when actually present; referencePath identifies the exact current-ledger field matching matchedOwnerId. Registry entries are sampled separately from the SQLite asOf and grant no cleanup authority.",
@@ -23620,54 +23509,6 @@
         "documentId",
         "workspaceId",
         "matchedOwnerId"
-      ],
-      "additionalProperties": false
-    },
-    "StudioHistoryBlockersPage": {
-      "type": "object",
-      "properties": {
-        "collection": {
-          "$ref": "#/$defs/StudioCollection"
-        },
-        "documentId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "revision": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "asOf": {
-          "type": "string",
-          "pattern": "^(0|[1-9][0-9]*)$"
-        },
-        "blockers": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/StudioHistoryBlocker"
-          },
-          "maxItems": 100
-        },
-        "registryBlockers": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/StudioHistoryBlocker"
-          },
-          "maxItems": 1
-        },
-        "nextCursor": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 8192
-        }
-      },
-      "required": [
-        "collection",
-        "documentId",
-        "revision",
-        "asOf",
-        "blockers",
-        "registryBlockers"
       ],
       "additionalProperties": false
     },
@@ -23771,45 +23612,6 @@
         "revision",
         "bodySha256",
         "resource"
-      ],
-      "additionalProperties": false
-    },
-    "StudioResourcesPage": {
-      "type": "object",
-      "properties": {
-        "workspaceId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "asOf": {
-          "type": "string",
-          "pattern": "^(0|[1-9][0-9]*)$"
-        },
-        "items": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/StudioResourceDocument"
-          },
-          "maxItems": 100
-        },
-        "nextCursor": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 8192
-        },
-        "rejected": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/StudioRejectedResource"
-          },
-          "maxItems": 100
-        }
-      },
-      "required": [
-        "workspaceId",
-        "asOf",
-        "items",
-        "rejected"
       ],
       "additionalProperties": false
     },
@@ -27564,89 +27366,6 @@
         "$ref": "#/$defs/NativeOperationOutcome"
       }
     },
-    "device.app.recovery.plan": {
-      "scope": "view",
-      "mutates": false,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {
-          "operationId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 1024
-          }
-        },
-        "required": [
-          "operationId"
-        ],
-        "additionalProperties": false
-      },
-      "workspace": "optional",
-      "cli": "app recovery plan",
-      "mcp": "vilox_app",
-      "description": "Inspect recovery of the exact original App operation without dispatching a new action.",
-      "mcpPolicy": "view",
-      "result": {
-        "$ref": "#/$defs/AppRecoveryPlan"
-      }
-    },
-    "device.app.reconcile": {
-      "scope": "device.manage",
-      "mutates": true,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {
-          "operationId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 1024
-          }
-        },
-        "required": [
-          "operationId"
-        ],
-        "additionalProperties": false
-      },
-      "workspace": "optional",
-      "cli": "app reconcile",
-      "mcp": "vilox_app",
-      "description": "Import an original App operation result without repeating its action.",
-      "mcpPolicy": "device",
-      "result": {
-        "$ref": "#/$defs/AppOperation"
-      }
-    },
-    "device.app.recovery.execute": {
-      "scope": "device.manage",
-      "mutates": true,
-      "human": true,
-      "params": {
-        "type": "object",
-        "properties": {
-          "planId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 1024
-          }
-        },
-        "required": [
-          "planId"
-        ],
-        "additionalProperties": false
-      },
-      "workspace": "optional",
-      "cli": "app recovery execute",
-      "mcp": "",
-      "description": "Retire only the original execution source or its exact platform transaction under the measured recovery plan.",
-      "mcpPolicy": "",
-      "lifetime": "caller",
-      "destructive": true,
-      "result": {
-        "$ref": "#/$defs/AppOperation"
-      }
-    },
     "network.rules.save": {
       "scope": "network.manual",
       "mutates": true,
@@ -28193,33 +27912,6 @@
       "mcp": "vilox_explore",
       "description": "Answer the current Engine-issued goal questions; commands and targets cannot be supplied by the host. Read goal.get after an uncertain response.",
       "mcpPolicy": "run"
-    },
-    "device.app.releaseUnknown": {
-      "scope": "device.manage",
-      "mutates": true,
-      "human": true,
-      "params": {
-        "type": "object",
-        "properties": {
-          "operationId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 1024
-          }
-        },
-        "required": [
-          "operationId"
-        ],
-        "additionalProperties": false
-      },
-      "workspace": "optional",
-      "cli": "app release-unknown",
-      "mcp": "",
-      "description": "Human-only release of an unknown App operation after local producer closure; preserve the unknown outcome without replay or a claim of remote completion.",
-      "mcpPolicy": "",
-      "result": {
-        "$ref": "#/$defs/AppOperation"
-      }
     },
     "input.get": {
       "scope": "view",
@@ -29237,112 +28929,6 @@
       "description": "Version-pinned, principal-owned incremental decoding of immutable Flow evidence. Source completeness and actual process retirement are independent facts.",
       "lifetime": "caller"
     },
-    "device.executorReplacement.plan": {
-      "scope": "policy.admin",
-      "mutates": true,
-      "human": false,
-      "params": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "replacementId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          },
-          "deviceId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          },
-          "preparationId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          },
-          "artifact": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 4096
-          },
-          "testArtifact": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 4096,
-            "description": "Explicit signed Harmony test HAP paired with artifact. Required for Harmony; not applicable to Android. No companion path is inferred."
-          }
-        },
-        "required": [
-          "replacementId",
-          "deviceId",
-          "preparationId",
-          "artifact"
-        ]
-      },
-      "workspace": "required",
-      "cli": "agent replacement-plan",
-      "mcp": "",
-      "mcpPolicy": "",
-      "description": "Freeze the exact dedicated Agent replacement scope and validate the explicit Android APK or Harmony main/test HAP pair without retiring or uninstalling it.",
-      "result": {
-        "$ref": "#/$defs/ExecutorReplacement"
-      }
-    },
-    "device.executorReplacement.execute": {
-      "scope": "policy.admin",
-      "mutates": true,
-      "human": true,
-      "params": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "replacementId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
-        },
-        "required": [
-          "replacementId"
-        ]
-      },
-      "workspace": "required",
-      "cli": "agent replace",
-      "mcp": "",
-      "mcpPolicy": "",
-      "description": "Explicitly retire this plan's dedicated Agent package and discard its private data, prove source/package absence, close only covered resources, and prepare the frozen Android APK or Harmony HAP pair. Unknown stop or uninstall is never replayed.",
-      "result": {
-        "$ref": "#/$defs/ExecutorReplacement"
-      },
-      "destructive": true
-    },
-    "device.executorReplacement.get": {
-      "scope": "policy.admin",
-      "mutates": true,
-      "human": false,
-      "params": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "replacementId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
-        },
-        "required": [
-          "replacementId"
-        ]
-      },
-      "workspace": "required",
-      "cli": "agent replacement-status",
-      "mcp": "",
-      "mcpPolicy": "",
-      "description": "Read back only the original dedicated Agent replacement transaction, both applicable artifact identities and its recorded preparation; never repeat stop, uninstall or install.",
-      "result": {
-        "$ref": "#/$defs/ExecutorReplacement"
-      }
-    },
     "network.prepare": {
       "scope": "network.manual",
       "mutates": true,
@@ -29720,33 +29306,6 @@
         "$ref": "#/$defs/CoverageMatrix"
       }
     },
-    "device.app.sdk.reconcile": {
-      "scope": "control.manual",
-      "mutates": true,
-      "human": false,
-      "workspace": "required",
-      "params": {
-        "type": "object",
-        "properties": {
-          "inputId": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "required": [
-          "inputId"
-        ],
-        "additionalProperties": false
-      },
-      "result": {
-        "$ref": "#/$defs/AppSDKReconciliation"
-      },
-      "cli": "app sdk reconcile",
-      "mcp": "vilox_app",
-      "mcpPolicy": "device",
-      "description": "Read the original SDK bridge receipt without connecting to the App or invoking its tool. Persist a matching terminal proof separately from the original unknown input; absence or a lost App reply never releases the fence.",
-      "lifetime": "caller"
-    },
     "device.app.inspect": {
       "scope": "view",
       "mutates": false,
@@ -29832,113 +29391,6 @@
       "description": "Atomically replace explicit assignments for never-started cells at the expected revision. Omitted deviceId unassigns a cell; any original attempt permanently prevents reassignment. This does not replay unknown input.",
       "result": {
         "$ref": "#/$defs/Run"
-      }
-    },
-    "studio.history.delete": {
-      "scope": "policy.admin",
-      "mutates": true,
-      "human": true,
-      "workspace": "required",
-      "cli": "history delete",
-      "mcp": "",
-      "mcpPolicy": "",
-      "lifetime": "rpc",
-      "destructive": true,
-      "description": "Permanently delete only the explicitly listed incompatible canonical history documents at their exact storage revisions. Recheck current ownership atomically; active or unknown resource owners block the entire batch. Inputs, resources, reports and evidence are retained. No compatibility conversion or resource release.",
-      "params": {
-        "type": "object",
-        "properties": {
-          "documents": {
-            "type": "array",
-            "items": {
-              "$ref": "#/$defs/StudioHistoryDeletion"
-            },
-            "minItems": 1,
-            "maxItems": 100,
-            "uniqueItems": true
-          }
-        },
-        "required": [
-          "documents"
-        ],
-        "additionalProperties": false
-      },
-      "result": {
-        "$ref": "#/$defs/StudioHistoryDeleted"
-      }
-    },
-    "studio.history.blockers": {
-      "scope": "view",
-      "mutates": false,
-      "human": false,
-      "workspace": "required",
-      "cli": "history blockers",
-      "mcp": "",
-      "mcpPolicy": "",
-      "lifetime": "rpc",
-      "destructive": false,
-      "description": "Inspect one exact stored history identity through the current active resource ledger and live owner registry. Return bounded concrete blockers and exact matched ownership references; never interpret obsolete history fields, release resources or repair data. Registry facts are sampled separately from the SQLite asOf. A changed ledger invalidates pagination.",
-      "params": {
-        "type": "object",
-        "properties": {
-          "collection": {
-            "$ref": "#/$defs/StudioCollection"
-          },
-          "documentId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "limit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 100
-          },
-          "cursor": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 8192
-          }
-        },
-        "required": [
-          "collection",
-          "documentId"
-        ],
-        "additionalProperties": false
-      },
-      "result": {
-        "$ref": "#/$defs/StudioHistoryBlockersPage"
-      }
-    },
-    "studio.resources.page": {
-      "scope": "view",
-      "mutates": false,
-      "human": false,
-      "workspace": "required",
-      "cli": "resources list",
-      "mcp": "",
-      "mcpPolicy": "",
-      "lifetime": "rpc",
-      "destructive": false,
-      "description": "Read a bounded workspace page of current canonical resource closures, including original unresolved and closed facts, without requiring or decoding a Run/history document. No resource settlement or release. Each page has its own SQLite asOf; workspace-bound stable creation-key pagination continues through unrelated writes, while newly inserted rows require an explicit first-page refresh. Storage body digest and revision identify unchanged resource bytes.",
-      "params": {
-        "type": "object",
-        "properties": {
-          "limit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 100
-          },
-          "cursor": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 8192
-          }
-        },
-        "required": [],
-        "additionalProperties": false
-      },
-      "result": {
-        "$ref": "#/$defs/StudioResourcesPage"
       }
     },
     "workspace.retire": {

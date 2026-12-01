@@ -13,9 +13,6 @@ func (s *Server) appSDKOperation(ctx context.Context, p authz.Principal, r contr
 	if s.SDK == nil {
 		return nil, errors.New("APP_SDK_UNAVAILABLE")
 	}
-	if r.Method == "device.app.sdk.reconcile" {
-		return s.SDK.Reconcile(ctx, r.WorkspaceID, p.ID, str(r.Params, "inputId"))
-	}
 	hold := str(r.Params, "holdId")
 	h, err := s.Authority.Hold(ctx, hold, r.WorkspaceID)
 	if err != nil {

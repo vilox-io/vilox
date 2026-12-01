@@ -295,13 +295,10 @@ func (a *Authority) recordSessionEnded(ctx context.Context, workspace string, ex
 		return err
 	}
 	docs := []store.Doc{}
-	externalUnresolved := false
 	if d.ActiveInputID != "" {
-		var active contracts.NativeInput
-		if _, err := a.Store.GetInWorkspace(ctx, "input", d.ActiveInputID, workspace, &active); err != nil {
+		if _, err := a.Store.GetInWorkspace(ctx, "input", d.ActiveInputID, workspace, &contracts.NativeInput{}); err != nil {
 			return err
 		}
-		externalUnresolved = sdkUnresolved(active) && !a.sdkReleaseResolved(ctx, active)
 	}
 	for _, raw := range rows {
 		var input contracts.NativeInput
@@ -312,13 +309,8 @@ func (a *Authority) recordSessionEnded(ctx context.Context, workspace string, ex
 			input.Settlement, input.ErrorCode, input.FinishedAt = "interrupted", code, store.Now()
 			docs = append(docs, store.Doc{Kind: "input", ID: input.InputID, Workspace: workspace, Value: input})
 		}
-		if sdkUnresolved(input) && !a.sdkReleaseResolved(ctx, input) {
-			externalUnresolved = true
-		}
 	}
-	if !externalUnresolved {
-		d.ActiveInputID = ""
-	}
+	d.ActiveInputID = ""
 	resource, err := a.nativeSessionClosure(ctx, d)
 	if err != nil {
 		return err
@@ -328,15 +320,12 @@ func (a *Authority) recordSessionEnded(ctx context.Context, workspace string, ex
 	if err := a.Store.Batch(ctx, docs, "device.session_stopped", d.DeviceID, map[string]any{"sessionId": d.SessionID}); err != nil {
 		return err
 	}
-	if externalUnresolved {
-		return errors.New("APP_SDK_UNCONFIRMED")
-	}
 	return nil
 }
 
 func (a *Authority) releaseResolved(ctx context.Context, input contracts.NativeInput) bool {
 	if input.CertaintyMode == "app_sdk" {
-		return !sdkUnresolved(input) || a.sdkReleaseResolved(ctx, input)
+		return true
 	}
 	if input.Settlement == "interrupted" && a.actReleaseResolved(ctx, input) {
 		return true
@@ -450,9 +439,6 @@ func (a *Authority) publishSessionForRead(ctx context.Context, workspace string,
 	}
 	if !sameRecoveryGeneration(expected, d) || !d.Fenced || providers.ValidateHello(hello, d) != nil || hello.Session.State != "idle" {
 		return d, nil, errors.New("NATIVE_SESSION_REPLACEMENT_INVALID")
-	}
-	if unresolved, err := a.sdkSessionUnresolved(ctx, workspace, d); err != nil || unresolved {
-		return d, nil, errors.Join(errors.New("APP_SDK_UNCONFIRMED"), err)
 	}
 	// The shared connection retains its setup owner when another workspace
 	// resumes it. Validate the old binding before publishing the new session.

@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"time"
@@ -448,7 +449,7 @@ func (a *Authority) settleAppOperation(op contracts.AppOperation, proof string, 
 		d.HoldID = ""
 		closure.Status, closure.ProofRef = "closed", stored.Proof
 	} else {
-		stored.State, stored.Resolution = "unknown", "unresolved"
+		stored.State, stored.Resolution = "failed", "unresolved"
 		h.State, closure.Status, closure.Reason = "needs_attention", "unresolved", stored.ErrorCode
 	}
 	err = a.Store.Batch(ctx, []store.Doc{{Kind: "app_operation", ID: stored.OperationID, Workspace: stored.WorkspaceID, Value: stored, Expected: &or}, {Kind: "hold", ID: h.HoldID, Workspace: stored.WorkspaceID, Value: h, Expected: &hr}, {Kind: "device", ID: d.DeviceID, Value: d, Expected: &dr}, {Kind: "closure", ID: stored.OperationID, Workspace: stored.WorkspaceID, Value: closure, Expected: &cr}}, "device.app_result", stored.OperationID, map[string]any{"state": stored.State})
@@ -620,4 +621,198 @@ func copyFrozenAppArtifact(ctx context.Context, input *os.File, destination stri
 		return "", 0, true, err
 	}
 	return hex.EncodeToString(hash.Sum(nil)), info.Size(), true, nil
+}
+
+func (a *Authority) appSource(ctx context.Context, op contracts.AppOperation) (appSourceRecord, error) {
+	var source appSourceRecord
+	if op.SourceID == "" {
+		return source, errors.New("APP_ORIGINAL_SOURCE_NOT_RECORDED")
+	}
+	_, err := a.Store.GetInWorkspace(ctx, "app_source", op.SourceID, op.WorkspaceID, &source)
+	if err != nil {
+		return source, err
+	}
+	s := source.Binding.Spec
+	if s.SourceID != op.SourceID || s.OperationID != op.OperationID || s.HoldID != op.HoldID || s.PrincipalID != op.PrincipalID || s.WorkspaceID != op.WorkspaceID || s.RequestHash != op.RequestHash || s.Device.DeviceID != op.DeviceID || s.Request.Action != op.Action || s.Deadline != op.Deadline {
+		return source, errors.New("APP_ORIGINAL_SOURCE_BINDING_MISMATCH")
+	}
+	if op.AppID != "" && s.Request.AppID != op.AppID {
+		return source, errors.New("APP_ORIGINAL_SOURCE_APP_MISMATCH")
+	}
+	if source.Native != nil {
+		expected := "terminate"
+		if op.Action == "launch" {
+			expected = "activate"
+		}
+		if (op.Action != "launch" && op.Action != "terminate") || source.Native.Operation != expected || source.Native.InputID != "app_native_"+op.SourceID || source.Artifact != "" || s.Device.SessionID == "" {
+			return source, errors.New("APP_NATIVE_SOURCE_BINDING_MISMATCH")
+		}
+	}
+	return source, nil
+}
+
+func (a *Authority) importAppResult(ctx context.Context, op contracts.AppOperation, source appSourceRecord, snapshot appsource.Snapshot) (contracts.AppOperation, error) {
+	if !snapshot.Closed || snapshot.Journal.Result == nil || snapshot.Journal.Result.Outcome == "unknown" || !reflect.DeepEqual(snapshot.Journal.Binding.Spec, source.Binding.Spec) {
+		return op, errors.New("APP_ORIGINAL_TERMINAL_RESULT_UNCONFIRMED")
+	}
+	closed, err := a.closeAppSource(ctx, source.Binding, nil)
+	if err != nil || !closed.Closed {
+		return op, errors.New("APP_ORIGINAL_SOURCE_CLOSURE_UNCONFIRMED")
+	}
+	return a.applyAppResolution(ctx, op, source, *snapshot.Journal.Result, false)
+}
+
+func (a *Authority) applyAppResolution(ctx context.Context, op contracts.AppOperation, source appSourceRecord, result appsource.Result, retirement bool) (contracts.AppOperation, error) {
+	if result.Proof == "" || result.At == "" {
+		return op, errors.New("APP_TERMINAL_PROOF_REQUIRED")
+	}
+	resolution := ""
+	switch result.Outcome {
+	case "settled_ok":
+		resolution = "terminal_ok"
+	case "settled_error":
+		resolution = "terminal_error"
+	case "rejected_before_effect":
+		resolution = "not_dispatched"
+	case "retired_effects_unknown":
+		if retirement {
+			resolution = "retired_effects_unknown"
+		}
+	}
+	if resolution == "" {
+		return op, errors.New("APP_TERMINAL_OUTCOME_INVALID")
+	}
+	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	lock := a.lane(op.DeviceID)
+	lock.Lock()
+	defer lock.Unlock()
+	var stored contracts.AppOperation
+	or, err := a.Store.GetInWorkspace(persist, "app_operation", op.OperationID, op.WorkspaceID, &stored)
+	if err != nil {
+		return op, err
+	}
+	if stored.SourceID != source.Binding.Spec.SourceID || stored.HoldID != source.Binding.Spec.HoldID || stored.RequestHash != source.Binding.Spec.RequestHash || stored.PrincipalID != source.Binding.Spec.PrincipalID {
+		return stored, errors.New("APP_OPERATION_SOURCE_CHANGED")
+	}
+	if stored.ReceiptID != "" && stored.Resolution == resolution {
+		return stored, nil
+	}
+	if stored.State != "preparing" && stored.State != "dispatching" && stored.State != "unknown" && stored.State != "failed" {
+		return stored, errors.New("APP_OPERATION_STATE_CHANGED")
+	}
+	var d contracts.Device
+	dr, err := a.Store.Get(persist, "device", stored.DeviceID, &d)
+	if err != nil {
+		return stored, err
+	}
+	var h contracts.Hold
+	hr, err := a.Store.GetInWorkspace(persist, "hold", stored.HoldID, stored.WorkspaceID, &h)
+	if err != nil {
+		return stored, err
+	}
+	var closure contracts.ResourceClosure
+	cr, err := a.Store.GetInWorkspace(persist, "closure", stored.OperationID, stored.WorkspaceID, &closure)
+	if err != nil {
+		return stored, err
+	}
+	if d.HoldID != stored.HoldID || h.OwnerID != stored.OperationID || h.OwnerKind != "management" || (h.State != "active" && h.State != "needs_attention") || !sameRecoveryGeneration(source.Binding.Spec.Device, d) || closure.OwnerID != stored.OperationID || closure.DeviceID != stored.DeviceID || closure.Kind != "app_operation" {
+		return stored, errors.New("APP_OPERATION_OWNER_OR_GENERATION_CHANGED")
+	}
+	if source.Native != nil {
+		if d.ActiveInputID != "" {
+			return stored, errors.New("APP_NATIVE_INPUT_STILL_ACTIVE")
+		}
+		var original contracts.NativeInput
+		if _, err := a.Store.GetInWorkspace(persist, "input", source.Native.InputID, stored.WorkspaceID, &original); err != nil {
+			return stored, err
+		}
+		proof, err := a.nativeAppInputProof(persist, original, retirement)
+		if err != nil {
+			return stored, err
+		}
+		if proof != result.Proof {
+			return stored, errors.New("APP_NATIVE_RECEIPT_CHANGED")
+		}
+	}
+	receiptID := "app_receipt_" + source.Binding.Spec.SourceID
+	if retirement {
+		receiptID = "app_retirement_" + source.Binding.Spec.SourceID
+	}
+	receipt := appExecutionReceipt{ReceiptID: receiptID, OperationID: stored.OperationID, SourceID: stored.SourceID, WorkspaceID: stored.WorkspaceID, PrincipalID: stored.PrincipalID, DeviceID: stored.DeviceID, HoldID: stored.HoldID, Outcome: result.Outcome, Proof: result.Proof, At: result.At, ErrorCode: result.ErrorCode}
+	if stored.State != "unknown" {
+		if retirement {
+			stored.State, stored.ErrorCode = "unknown", "APP_EFFECT_UNCONFIRMED"
+		} else {
+			stored.State, stored.Proof, stored.ErrorCode = result.Outcome, result.Proof, result.ErrorCode
+		}
+	}
+	stored.Resolution, stored.ReceiptID, stored.UpdatedAt = resolution, receiptID, store.Now()
+	h.State, h.ReleaseProof = "released", receiptID
+	d.HoldID = ""
+	closure.Status, closure.ProofRef, closure.Reason = "closed", receiptID, ""
+	var priorReceipt appExecutionReceipt
+	_, receiptErr := a.Store.GetInWorkspace(persist, "app_execution_receipt", receiptID, stored.WorkspaceID, &priorReceipt)
+	if errors.Is(receiptErr, store.ErrNotFound) {
+		receiptErr = a.Store.Batch(persist, []store.Doc{{Kind: "app_execution_receipt", ID: receiptID, Workspace: stored.WorkspaceID, Value: receipt, CreateOnly: true}}, "device.app_terminal_recorded", stored.OperationID, nil)
+	} else if receiptErr == nil && !reflect.DeepEqual(priorReceipt, receipt) {
+		receiptErr = errors.New("APP_TERMINAL_RECEIPT_CHANGED")
+	}
+	if receiptErr != nil {
+		return stored, receiptErr
+	}
+	if source.Artifact != "" {
+		if err := removeAppArtifact(source); err != nil {
+			return stored, err
+		}
+	}
+	err = a.Store.Batch(persist, []store.Doc{{Kind: "app_operation", ID: stored.OperationID, Workspace: stored.WorkspaceID, Value: stored, Expected: &or}, {Kind: "hold", ID: h.HoldID, Workspace: stored.WorkspaceID, Value: h, Expected: &hr}, {Kind: "device", ID: d.DeviceID, Value: d, Expected: &dr}, {Kind: "closure", ID: stored.OperationID, Workspace: stored.WorkspaceID, Value: closure, Expected: &cr}}, "device.app_reconciled", stored.OperationID, map[string]any{"receiptId": receiptID, "resolution": resolution})
+	return stored, err
+}
+
+func removeAppArtifact(source appSourceRecord) error {
+	path := source.Artifact
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if source.ArtifactState != "ready" || source.ArtifactHash == "" || source.ArtifactSize <= 0 {
+		return errors.New("APP_ARTIFACT_OWNERSHIP_UNCONFIRMED")
+	}
+	if !info.Mode().IsRegular() || info.Size() != source.ArtifactSize {
+		return errors.New("APP_ARTIFACT_CLOSURE_IDENTITY_CHANGED")
+	}
+	input, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	opened, err := input.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		input.Close()
+		return errors.New("APP_ARTIFACT_CLOSURE_IDENTITY_CHANGED")
+	}
+	hash := sha256.New()
+	_, readErr := io.Copy(hash, input)
+	closeErr := input.Close()
+	if readErr != nil {
+		return readErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if hex.EncodeToString(hash.Sum(nil)) != source.ArtifactHash {
+		return errors.New("APP_ARTIFACT_CLOSURE_IDENTITY_CHANGED")
+	}
+	if err = os.Remove(path); err != nil {
+		return err
+	}
+	directory, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	return directory.Sync()
 }

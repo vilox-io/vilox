@@ -198,8 +198,8 @@ func workspaceActivity(request contracts.APIRequest, mutates bool) bool {
 		}
 		switch request.Method {
 		case "report.export", "report.brief", "report.open", "report.renew", "report.close", "report.exportClose",
-			"media.close", "input.reconcile", "device.app.reconcile", "device.app.recovery.execute", "device.app.sdk.reconcile",
-			"auth.revokeProgram", "network.decoder.context.delete", "device.executorReplacement.get":
+			"media.close", "input.reconcile",
+			"auth.revokeProgram", "network.decoder.context.delete":
 			return false
 		}
 		return true

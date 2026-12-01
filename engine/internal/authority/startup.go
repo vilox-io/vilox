@@ -4,6 +4,7 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
+	"encoding/json"
 )
 
 // Engine restart closes host attempts, not a phone. The next execution reset
@@ -76,6 +77,48 @@ func (a *Authority) Recover(ctx context.Context) error {
 		}
 		preparationDocs = append(preparationDocs, store.Doc{Kind: "device", ID: d.DeviceID, Value: d})
 		if err := a.Store.Batch(ctx, preparationDocs, "device.startup_recovered", d.DeviceID, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *Authority) recoverAppOperations(ctx context.Context) error {
+	rows, err := a.Store.List(ctx, "app_operation", "")
+	if err != nil {
+		return err
+	}
+	for _, raw := range rows {
+		var operation contracts.AppOperation
+		if err = json.Unmarshal(raw, &operation); err != nil {
+			return err
+		}
+		if operation.State != "preparing" && operation.State != "dispatching" && operation.State != "unknown" {
+			continue
+		}
+		operation.State, operation.ErrorCode, operation.UpdatedAt = "failed", "ENGINE_RESTARTED", store.Now()
+		if err = a.Store.Put(ctx, "app_operation", operation.OperationID, operation.WorkspaceID, operation); err != nil {
+			return err
+		}
+	}
+	rows, err = a.Store.List(ctx, "input", "")
+	if err != nil {
+		return err
+	}
+	for _, raw := range rows {
+		var input contracts.NativeInput
+		if err = json.Unmarshal(raw, &input); err != nil {
+			return err
+		}
+		if !sdkUnresolved(input) {
+			continue
+		}
+		input.Settlement, input.ErrorCode, input.FinishedAt = "settled_error", "ENGINE_RESTARTED", store.Now()
+		var hold contracts.Hold
+		if _, err = a.Store.Get(ctx, "hold", input.HoldID, &hold); err != nil {
+			return err
+		}
+		if err = a.Store.Put(ctx, "input", input.InputID, hold.WorkspaceID, input); err != nil {
 			return err
 		}
 	}

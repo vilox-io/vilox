@@ -23,9 +23,8 @@ const resolvedOperationLabels: Record<string, string> = {
   terminal_error: "已核实失败",
   not_dispatched: "已核实未派发",
   retired_effects_unknown: "执行已结束，结果仍未知",
-  manually_released: "占用已释放，结果仍未知",
 };
-const terminal = (operation?: AppOperation) => !!operation && (["settled_ok", "settled_error", "rejected_before_effect"].includes(operation.state) ||
+const terminal = (operation?: AppOperation) => !!operation && (["settled_ok", "settled_error", "rejected_before_effect", "failed"].includes(operation.state) ||
   operation.state === "unknown" && !!operation.receiptId && Object.hasOwn(resolvedOperationLabels, operation.resolution ?? ""));
 const text = (value: unknown): value is string => typeof value === "string" && !!value && value.length <= 4096 && !/[\x00-\x1f\x7f]/.test(value);
 export const terminalLocator = (value?: AppLocator, operation?: AppOperation) =>
@@ -44,7 +43,7 @@ function operation(value: AppOperation, owner: AppLocator) {
   if (owner.admissionRejected || !value || value.deviceId !== owner.deviceId || value.workspaceId !== "" || value.action !== owner.action ||
       !text(value.operationId) || owner.operationId && value.operationId !== owner.operationId ||
       owner.appId && value.appId !== owner.appId ||
-      !["preparing", "dispatching", "settled_ok", "settled_error", "rejected_before_effect", "unknown"].includes(value.state))
+      !["preparing", "dispatching", "settled_ok", "settled_error", "rejected_before_effect", "failed", "unknown"].includes(value.state))
     throw new Error("App 操作回执与所选设备或原请求不一致。");
   return value;
 }
@@ -161,19 +160,7 @@ export function createAppManagement(context: () => Context, notify: (view: AppMa
     } catch (error) { if (current()) update({ error: message(error) }); }
     finally { if (current()) update({ busy: false }); }
   }
-  async function releaseUnknown(confirmedOperationId: string) {
-    if (!context().online || view.busy) return;
-    const original = view.locator, result = view.operation;
-    if (!original || !result || result.operationId !== confirmedOperationId || result.state !== "unknown" || result.resolution !== "unresolved")
-      throw new Error("待释放的原操作已变化，请重新查询；没有释放占用。");
-    const { current } = owner(); update({ busy: true, error: "" });
-    try {
-      const value = await invoke("device.app.releaseUnknown", "", { operationId: confirmedOperationId });
-      if (current()) adopt(value, original);
-    } catch (error) { if (current()) update({ error: message(error) + " 请查询原操作，释放请求不会自动重试。" }); }
-    finally { if (current()) update({ busy: false }); }
-  }
-  return { select, list, execute, readOriginal, releaseUnknown, invalidate: () => { revision++; } };
+  return { select, list, execute, readOriginal, invalidate: () => { revision++; } };
 }
 
 export function AppManagement({ device: selected, online }: { device: Device; online: boolean }) {
@@ -185,7 +172,6 @@ export function AppManagement({ device: selected, online }: { device: Device; on
   const [target, setTarget] = useState("");
   const inspectionRevision = useRef(0);
   const [confirm, setConfirm] = useState<{ deviceId: string; appId: string }>();
-  const [release, setRelease] = useState<{ deviceId: string; operationId: string }>();
   const [formError, setFormError] = useState("");
   const [picking, setPicking] = useState(false);
   const context = useRef({ deviceId, online }); context.current = { deviceId, online };
@@ -196,7 +182,7 @@ export function AppManagement({ device: selected, online }: { device: Device; on
   const controller = useMemo(() => createAppManagement(() => context.current, setView, {
     getItem: key => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, value),
   }), []);
-  useEffect(() => { setAppId(""); setConfirm(undefined); setRelease(undefined); setFormError(""); controller.select(); return controller.invalidate; }, [controller, deviceId, online]);
+  useEffect(() => { setAppId(""); setConfirm(undefined); setFormError(""); controller.select(); return controller.invalidate; }, [controller, deviceId, online]);
   useEffect(() => {
     clearInspection();
     return () => { inspectionRevision.current++; };
@@ -244,7 +230,7 @@ export function AppManagement({ device: selected, online }: { device: Device; on
     } catch (error) { if (owner === context.current.deviceId) setFormError(message(error)); }
     finally { setPicking(false); }
   }
-  const labels: Record<AppOperation["state"], string> = { preparing: "准备中", dispatching: "已派发", settled_ok: "已完成", settled_error: "已结束，操作失败", rejected_before_effect: "未派发", unknown: "结果未知" };
+  const labels: Record<AppOperation["state"], string> = { preparing: "准备中", dispatching: "已派发", settled_ok: "已完成", settled_error: "已结束，操作失败", rejected_before_effect: "未派发", failed: "操作失败", unknown: "结果未知" };
   const resolvedLabel = view.operation?.state === "unknown" && terminal(view.operation)
     ? resolvedOperationLabels[view.operation.resolution ?? ""] : undefined;
   return <section className="panel" aria-label="App 管理">
@@ -283,21 +269,10 @@ export function AppManagement({ device: selected, online }: { device: Device; on
       {view.locator.admissionRejected && <p>{view.locator.errorCode}</p>}
       {view.operation?.errorCode && <p>{resolvedLabel ? "原操作记录：" : ""}{view.operation.errorCode === "HARMONY_INSTALL_INSUFFICIENT_DISK_SPACE" ? "鸿蒙设备存储空间不足。请释放设备空间后重新安装。" : view.operation.errorCode}</p>}
       <button disabled={!online || view.busy} onClick={() => void controller.readOriginal()}>查询原操作</button>
-      {view.operation?.state === "unknown" && view.operation.resolution === "unresolved" && <button disabled={!online || view.busy}
-        onClick={() => setRelease({ deviceId, operationId: view.operation!.operationId })}>人工释放占用…</button>}
       {!terminalLocator(view.locator, view.operation) && <p>只读取这次操作的状态，不会重复安装或重新执行。</p>}
     </div>}
     {(view.error || formError) && <p role="alert">{formError || view.error}</p>}
     {view.storageUnconfirmed && <p role="alert">原 App 操作的本机定位符尚未核查，新的 App 操作已暂停。</p>}
-    {release && <Modal title="人工释放未知操作的占用" close={() => setRelease(undefined)}>
-      <p>原操作 {release.operationId} 的结果仍未知。引擎会核实本地执行源和子进程已经关闭，再记录人工决定并释放设备占用。</p>
-      <p>这不会证明手机上的操作已完成或停止，也不会重放原操作。若平台记录了独立安装事务，须先按该事务的正式恢复流程处理。</p>
-      <button disabled={!online || view.busy || release.deviceId !== deviceId} onClick={() => {
-        const confirmed = release; setRelease(undefined);
-        if (context.current.deviceId !== confirmed.deviceId) { setFormError("所选设备已变化，没有释放占用。"); return; }
-        void perform(() => controller.releaseUnknown(confirmed.operationId));
-      }}>保留未知结果并释放占用</button>
-    </Modal>}
     {confirm && <Modal title="确认卸载 App" close={() => setConfirm(undefined)}><p>将从 {selected.model || confirm.deviceId} 卸载 <strong>{confirm.appId}</strong> 并删除这个 App 的本地数据。</p>
       <button disabled={effectBlocked || confirm.deviceId !== deviceId} onClick={() => {
         const confirmed = confirm; setConfirm(undefined);

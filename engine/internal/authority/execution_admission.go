@@ -119,13 +119,6 @@ func (a *Authority) runExecutionSnapshot(ctx context.Context, workspace, run str
 }
 
 func (a *Authority) runExecutionInputsClear(ctx context.Context, workspace string, d contracts.Device) error {
-	unresolved, err := a.sdkSessionUnresolved(ctx, workspace, d)
-	if err != nil {
-		return err
-	}
-	if unresolved {
-		return errors.New("APP_SDK_UNCONFIRMED")
-	}
 	return nil
 }
 
