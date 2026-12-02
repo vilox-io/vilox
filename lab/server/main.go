@@ -99,7 +99,7 @@ func serveOrdinary(ctx context.Context, lab *Lab, addresses []string, cert, key 
 		}
 		certificate, plain, secure = &pair, nil, listeners
 	}
-	return serveListeners(ctx, lab, plain, secure, certificate, func() error {
+	return serveListeners(ctx, lab, plain, secure, certificate, nil, nil, func() error {
 		return json.NewEncoder(os.Stdout).Encode(map[string]string{"instance": lab.instance})
 	})
 }

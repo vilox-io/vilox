@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -28,15 +29,16 @@ import (
 // FixtureTLS is public preparation material. No private key leaves the fresh
 // material directory except the Lab leaf key. Engine owns the Vilox CA key.
 type FixtureTLS struct {
-	Version     string   `json:"version"`
-	Instance    string   `json:"instance"`
-	PID         int      `json:"pid"`
-	CADERBase64 string   `json:"caDerBase64"`
-	CASHA256    string   `json:"caSha256"`
-	LeafSHA256  string   `json:"leafSha256"`
-	NotAfter    string   `json:"notAfter"`
-	HTTPOrigins []string `json:"httpOrigins"`
-	TLSOrigins  []string `json:"tlsOrigins"`
+	Version             string   `json:"version"`
+	Instance            string   `json:"instance"`
+	PID                 int      `json:"pid"`
+	CADERBase64         string   `json:"caDerBase64"`
+	CASHA256            string   `json:"caSha256"`
+	LeafSHA256          string   `json:"leafSha256"`
+	NotAfter            string   `json:"notAfter"`
+	HTTPOrigins         []string `json:"httpOrigins"`
+	TLSOrigins          []string `json:"tlsOrigins"`
+	UntrustedTLSOrigins []string `json:"untrustedTlsOrigins"`
 }
 
 type labCertificateResponse struct {
@@ -48,7 +50,7 @@ type labCertificateResponse struct {
 	NotAfter       string `json:"notAfter"`
 }
 
-func fixtureCertificates(directory, instance string, ips []string, httpPort, tlsPort string, operatorSockets ...string) (*FixtureTLS, error) {
+func fixtureCertificates(directory, instance string, ips []string, httpPort, tlsPort, untrustedTLSPort string, operatorSockets ...string) (*FixtureTLS, error) {
 	if directory == "" || len(ips) == 0 {
 		return nil, errors.New("fixture TLS requires a new material directory and explicit certificate IPs")
 	}
@@ -110,6 +112,7 @@ func fixtureCertificates(directory, instance string, ips []string, httpPort, tls
 	for _, ip := range addresses {
 		receipt.HTTPOrigins = append(receipt.HTTPOrigins, "http://"+net.JoinHostPort(ip.String(), httpPort))
 		receipt.TLSOrigins = append(receipt.TLSOrigins, "https://"+net.JoinHostPort(ip.String(), tlsPort))
+		receipt.UntrustedTLSOrigins = append(receipt.UntrustedTLSOrigins, "https://"+net.JoinHostPort(ip.String(), untrustedTLSPort))
 	}
 	raw, err := json.MarshalIndent(receipt, "", "  ")
 	if err != nil {
@@ -298,7 +301,24 @@ func serveFixture(ctx context.Context, lab *Lab, addresses, tlsAddresses []strin
 		return err
 	}
 	defer func() { err = errors.Join(err, closeListeners(secure)) }()
-	receipt, err := fixtureCertificates(directory, lab.instance, ips, hostPort, tlsPort, engineOperatorSocket)
+	untrustedAddresses := make([]string, 0, len(ips))
+	for _, ip := range ips {
+		untrustedAddresses = append(untrustedAddresses, net.JoinHostPort(ip, "0"))
+	}
+	untrustedPlan, err := parseListenAddresses(untrustedAddresses)
+	if err != nil {
+		return err
+	}
+	untrusted, untrustedTLSPort, err := untrustedPlan.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, closeListeners(untrusted)) }()
+	untrustedCertificate, err := untrustedFixtureCertificate(ips)
+	if err != nil {
+		return err
+	}
+	receipt, err := fixtureCertificates(directory, lab.instance, ips, hostPort, tlsPort, untrustedTLSPort, engineOperatorSocket)
 	if err != nil {
 		return err
 	}
@@ -307,7 +327,46 @@ func serveFixture(ctx context.Context, lab *Lab, addresses, tlsAddresses []strin
 	if err != nil {
 		return err
 	}
-	return serveListeners(ctx, lab, host, secure, &certificate, func() error {
+	return serveListeners(ctx, lab, host, secure, &certificate, untrusted, untrustedCertificate, func() error {
 		return json.NewEncoder(os.Stdout).Encode(receipt)
 	})
+}
+
+func untrustedFixtureCertificate(ips []string) (*tls.Certificate, error) {
+	addresses := make([]net.IP, 0, len(ips))
+	for _, host := range ips {
+		address := net.ParseIP(host)
+		if address == nil {
+			return nil, fmt.Errorf("invalid untrusted fixture TLS IP: %q", host)
+		}
+		addresses = append(addresses, address)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		return nil, err
+	}
+	if serial.Sign() == 0 {
+		serial.SetInt64(1)
+	}
+	now := time.Now()
+	template := &x509.Certificate{
+		SerialNumber:          serial,
+		Subject:               pkix.Name{CommonName: "Vilox Lab untrusted TLS"},
+		NotBefore:             now.Add(-time.Minute),
+		NotAfter:              now.Add(12 * time.Hour),
+		IPAddresses:           addresses,
+		IsCA:                  false,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		return nil, err
+	}
+	return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
 }

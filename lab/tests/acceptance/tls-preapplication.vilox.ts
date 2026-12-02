@@ -6,7 +6,7 @@ interface QualificationPreparation {
   serverInstance: string;
   deviceId: string;
   httpOrigin: string;
-  tlsRoute: { routeId: string; deviceOrigin: string; hostOrigin: string; state: string; proofRef: string };
+  tlsOrigin: string;
 }
 
 test.afterEach(async context => { await context.app.terminate(); });
@@ -18,10 +18,8 @@ test('TLS 资格：原始握手 alert 空 application 域与历史录制边界�
     httpBackendOnce: 'value', recording: 'value', httpOnce: 'network' },
 }, async context => {
   const prepared = runtime().projectConfig?.tlsPreapplicationQualification as QualificationPreparation | undefined;
-  if (!prepared || prepared.deviceId !== context.deviceId || prepared.tlsRoute.state !== 'ready' ||
-      !prepared.tlsRoute.routeId || !prepared.tlsRoute.proofRef ||
-      prepared.tlsRoute.deviceOrigin !== prepared.tlsRoute.hostOrigin ||
-      new URL(prepared.tlsRoute.deviceOrigin).protocol !== 'https:') {
+  if (!prepared || prepared.deviceId !== context.deviceId ||
+      new URL(prepared.tlsOrigin).protocol !== 'https:') {
     throw new Error('TLS_QUALIFICATION_PREPARATION_REQUIRED');
   }
   const tlsRun = randomUUID();
@@ -29,10 +27,10 @@ test('TLS 资格：原始握手 alert 空 application 域与历史录制边界�
   if (args.labServer !== prepared.httpOrigin || args.labServerInstance !== prepared.serverInstance) {
     throw new Error('TLS_QUALIFICATION_FROZEN_ORIGIN_CHANGED');
   }
-  // Only this independent qualification selects HTTPS. The App's ordinary REST
-  // implementation, system trust and original request path remain unchanged.
+  // This endpoint is self-signed by the fixture and untrusted by the device;
+  // the App's ordinary REST implementation and system trust remain unchanged.
   await context.app.terminate();
-  await context.app.launch({ arguments: { ...args, labServer: prepared.tlsRoute.deviceOrigin } });
+  await context.app.launch({ arguments: { ...args, labServer: prepared.tlsOrigin } });
   await id(context, 'lab-nav-network').scrollIntoViewIfNeeded({ direction: 'up' });
   await id(context, 'lab-nav-network').click();
   await id(context, 'lab-net-rest').click();
@@ -40,7 +38,7 @@ test('TLS 资格：原始握手 alert 空 application 域与历史录制边界�
   await tlsResult.waitFor();
   const observed = await tlsResult.textContent();
   await context.testInfo.attach('tls-preapplication-trigger', { contentType: 'application/json',
-    body: JSON.stringify({ tlsRun, origin: prepared.tlsRoute.deviceOrigin, observed }) });
+    body: JSON.stringify({ tlsRun, origin: prepared.tlsOrigin, observed }) });
   if (observed !== 'REST: network error') {
     throw new Error('TLS_PREAPPLICATION_BRANCH_NOT_COVERED: expected system TLS rejection; observed ' + observed);
   }

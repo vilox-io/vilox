@@ -184,14 +184,14 @@ def read_tls_fixture(path, host_origin, instance):
     if (not isinstance(value, dict) or value.get('version') != 'vilox-lab-fixture-tls-2'
             or value.get('instance') != instance):
         raise ValueError('TLS fixture receipt/control server identity mismatch')
-    for name in ('httpOrigins', 'tlsOrigins'):
+    for name in ('httpOrigins', 'tlsOrigins', 'untrustedTlsOrigins'):
         entries = value.get(name)
         if (not isinstance(entries, list) or not entries or any(not isinstance(entry, str) for entry in entries)
                 or len(set(entries)) != len(entries)):
             raise ValueError('TLS fixture origins missing/duplicated')
         for entry in entries:
             origin(entry)
-            if urlsplit(entry).scheme != ('https' if name == 'tlsOrigins' else 'http'):
+            if urlsplit(entry).scheme != ('https' if name in ('tlsOrigins', 'untrustedTlsOrigins') else 'http'):
                 raise ValueError('TLS fixture origin scheme mismatch')
     if host_origin not in value['httpOrigins'] or server_preparation(host_origin).get('tlsFixture') != value:
         raise ValueError('TLS fixture receipt/control server identity mismatch')
@@ -372,9 +372,11 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
             lan_http = selected_lan_origin('auto', host_origin, declaration, network)
             if read_instance(lan_http) != instance:
                 raise ValueError('the selected LAN origin is a different Lab server process')
-            qualification_tls = probe_tls_fixture(fixture, tls_context, lan_http)
-            if qualification_tls not in workspace.get('backendOrigins', []):
-                raise ValueError('TLS fixture origins are not authorized by the workspace')
+            matching = [entry for entry in fixture['untrustedTlsOrigins']
+                        if urlsplit(entry).hostname == urlsplit(lan_http).hostname]
+            if len(matching) != 1:
+                raise ValueError('TLS fixture requires one untrusted endpoint for this LAN host')
+            qualification_tls = matching[0]
         plans.append((device_id, selected_origin, request, tls_endpoint, primary_tls, qualification_tls))
     # Recheck the process before any effects. Only preparations that use a
     # LAN endpoint depend on the fixture's LAN declaration.
@@ -413,17 +415,11 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
                     'origin': tls_endpoint, 'controlOrigin': selected_origin,
                     'routeId': tls_route['routeId'], 'routeProofRef': tls_route['proofRef']}
             if qualification_tls is not None:
-                # tls-preapplication needs one direct HTTPS route to the fixture's
-                # LAN endpoint, alongside the device's ordinary primary route.
-                qualification = create_route(engine, output, receipt, {
-                    'routeId': 'lab-route-' + uuid.uuid4().hex, 'deviceId': device_id, 'kind': 'direct',
-                    'hostOrigin': qualification_tls})
-                if qualification.get('deviceOrigin') != qualification_tls or qualification.get('state') != 'ready':
-                    raise ValueError('Engine qualification route does not expose the fixture TLS origin')
+                # The device does not trust this self-signed endpoint; the App
+                # connects directly and the Engine creates no route.
                 receipt['collectionConfig']['tlsPreapplicationQualification'] = {
                     'serverInstance': instance, 'deviceId': device_id, 'httpOrigin': endpoint,
-                    'tlsRoute': {name: qualification[name] for name in
-                                 ('routeId', 'deviceOrigin', 'hostOrigin', 'state', 'proofRef')}}
+                    'tlsOrigin': qualification_tls}
             write_receipt(output, receipt)
         receipt['lifecycle']['state'] = 'ready'
         for address in {plan[1] for plan in plans} | {host_origin}:
