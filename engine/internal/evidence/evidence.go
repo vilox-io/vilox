@@ -11,7 +11,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -268,11 +267,7 @@ func (s *Store) writeExport(ctx context.Context, workspace, runID, actor string,
 	if err = file.Sync(); err != nil {
 		return err
 	}
-	hash, err := hashArchiveFile(file)
-	if err != nil {
-		return err
-	}
-	return s.DB.Batch(ctx, []store.Doc{{Kind: "audit", ID: store.ID("audit"), Workspace: workspace, Value: map[string]any{"event": "report.export", "subject": runID, "at": store.Now(), "data": map[string]any{"actor": actor, "archiveHash": hash}}}}, "report.export", runID, map[string]any{"actor": actor})
+	return s.DB.BatchEvents(ctx, nil, "report.export", runID, map[string]any{"actor": actor}, []string{workspace})
 }
 func findRefs(v any, refs map[string]bool) {
 	switch x := v.(type) {
@@ -289,17 +284,6 @@ func findRefs(v any, refs map[string]bool) {
 			findRefs(i, refs)
 		}
 	}
-}
-func hashArchiveFile(file *os.File) (string, error) {
-	info, err := file.Stat()
-	if err != nil {
-		return "", err
-	}
-	hash := sha256.New()
-	if _, err := io.Copy(hash, io.NewSectionReader(file, 0, info.Size())); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 func JSON(v any) []byte {
 	b, e := json.Marshal(v)
