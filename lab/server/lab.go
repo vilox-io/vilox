@@ -84,9 +84,11 @@ func NewLab() *Lab {
 	l.reset()
 	m := l.mux
 	m.HandleFunc("GET /qa/preparation", func(w http.ResponseWriter, request *http.Request) {
-		value := map[string]any{"instance": l.instance, "network": l.fixtureNetwork(request.Context())}
+		value := map[string]any{"instance": l.instance, "network": l.fixtureNetwork(request.Context()),
+			"untrustedTlsOrigins": []string{}}
 		if l.tlsFixture != nil {
 			value["tlsFixture"] = l.tlsFixture
+			value["untrustedTlsOrigins"] = append([]string{}, l.tlsFixture.UntrustedTLSOrigins...)
 		}
 		writeJSON(w, 200, value)
 	})
