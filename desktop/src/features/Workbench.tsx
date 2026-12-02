@@ -288,7 +288,6 @@ export function Workbench() {
           <button className="subtle" onClick={() => setPage("runs")}>
             全部运行 →
           </button>
-          <button className="subtle" disabled={!online} onClick={() => setPage("agents")}>查看代理活动</button>
         </div>
         {task ? (
           <>

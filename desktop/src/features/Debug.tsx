@@ -5,9 +5,8 @@ import type { DebugCheckpoint, DebugStatus } from "../generated/protocol";
 import { Badge, date, json } from "../components/ui";
 
 export function Debug({ runId: requested = "" }: {runId?: string}) {
-  const {workspace, runs, online, runActivity, perform} = useStudio();
-  const [chosen, setChosen] = useState(requested);
-  const runId = chosen || requested;
+  const {workspace, online, runActivity} = useStudio();
+  const runId = requested;
   const [status, setStatus] = useState<DebugStatus>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -40,14 +39,11 @@ export function Debug({ runId: requested = "" }: {runId?: string}) {
       if (visit === scope.current) {mutation.current=false;setBusy(false);setRevision(value => value+1);}
     }
   }
+  if (status?.enabled === false) return null;
   return <section className="panel" aria-label="SDK 调试门禁">
     <h2>SDK 操作断点</h2>
     <p className="muted">运行创建时开启调试，Engine 会在每个真实 SDK 操作前暂停。这里不能暂停任意 JavaScript；单步仅放行当前尝试的一项操作。</p>
-    <label>调试运行<select aria-label="调试运行" value={runId} disabled={!online || busy} onChange={event => setChosen(event.target.value)}>
-      <option value="">选择运行</option>{runId && !runs.some(run => run.runId === runId) && <option value={runId}>{runId}（链接指定）</option>}
-      {runs.map(run => <option key={run.runId} value={run.runId}>{run.runId} · {run.lifecycle}</option>)}</select></label>
-    <div className="actions"><button disabled={!online || !runId || busy} onClick={() => setRevision(value => value+1)}>只读刷新断点</button>
-      <button disabled={!online || !runId || busy} className="danger" onClick={() => void perform(() => call("run.cancel",workspace,{runId}),"已请求停止运行。")}>请求停止此运行</button></div>
+    <div className="actions"><button disabled={!online || !runId || busy} onClick={() => setRevision(value => value+1)}>只读刷新断点</button></div>
     {!online && <p role="status">执行引擎连接尚未就绪，暂时无法读取或放行操作。</p>}
     {error && <p role="alert">{error}</p>}
     {status?.runId === runId && <>

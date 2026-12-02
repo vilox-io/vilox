@@ -4,7 +4,6 @@ import { Empty, Modal } from "./components/ui";
 import { WorkspaceForm, RunForm } from "./features/Forms";
 import { DeviceWorkspace } from "./features/DeviceWorkspace";
 import { GoalExecution } from "./features/GoalExecution";
-import { AgentSessions } from "./features/AgentSessions";
 import { Debug } from "./features/Debug";
 import { updateTray } from "./native-tray";
 import { CaseEditor } from "./features/Cases";
@@ -139,7 +138,7 @@ export function App() {
     if (dialog !== "run" || rerunSource?.workspaceId !== workspace) setRerunSource(undefined);
   }, [dialog, workspace, rerunSource?.workspaceId]);
   useEffect(() => {
-    if (["inspect", "record", "debug"].includes(target.page) && target.workspaceId && target.workspaceId !== workspace &&
+    if (["inspect", "record"].includes(target.page) && target.workspaceId && target.workspaceId !== workspace &&
         workspaces.some(item => item.workspaceId === target.workspaceId)) chooseWorkspace(target.workspaceId);
   }, [target.page, target.workspaceId, workspace, workspaces]);
   function historyControls(collection: StudioCollection, label: string) {
@@ -359,11 +358,9 @@ export function App() {
           {(["devices", "inspect", "record"].includes(page)) && (!target.workspaceId || target.workspaceId === workspace) &&
             <DeviceWorkspace key={[workspace, page, target.deviceId].join(":")} deviceId={target.deviceId}
               initialView={page === "inspect" ? "inspector" : page === "record" ? "recording" : "control"} />}
-          {["inspect", "record", "debug"].includes(page) && target.workspaceId && target.workspaceId !== workspace &&
+          {["inspect", "record"].includes(page) && target.workspaceId && target.workspaceId !== workspace &&
             <p role="alert">正在查找请求的工作区 {target.workspaceId}；工作区未匹配前不会打开设备控制或运行。</p>}
           {page === "overview" && <Workbench key={workspace} />}
-          {page === "agents" && workspace && <AgentSessions key={workspace} />}
-          {page === "debug" && workspace && (!target.workspaceId || target.workspaceId === workspace) && <Debug key={workspace + ":" + target.runId} runId={target.runId} />}
           {page === "cases" && workspace && (<>
             {historyControls("drafts", "草稿")}{historyControls("versions", "冻结版本")}
             <CaseEditor
@@ -411,20 +408,23 @@ export function App() {
             ) : (
               <>
                 {selectedRun && !selectedRun.sealedAt && (
-                  <LiveRun
-                    activityRevision={runActivity[selectedRun.runId]}
-                    key={workspace + ":" + selectedRun.runId}
-                    run={
-                      runs.find((run) => run.runId === selectedRun.runId) ??
-                      selectedRun
-                    }
-                    devices={devices}
-                    sessions={sessions}
-                    workspace={workspace}
-                    online={online}
-                    perform={perform}
-                    openReport={(id) => void openReport(id)}
-                  />
+                  <>
+                    <LiveRun
+                      activityRevision={runActivity[selectedRun.runId]}
+                      key={workspace + ":" + selectedRun.runId}
+                      run={
+                        runs.find((run) => run.runId === selectedRun.runId) ??
+                        selectedRun
+                      }
+                      devices={devices}
+                      sessions={sessions}
+                      workspace={workspace}
+                      online={online}
+                      perform={perform}
+                      openReport={(id) => void openReport(id)}
+                    />
+                    {selectedRun.debug && <Debug key={workspace + ":" + selectedRun.runId} runId={selectedRun.runId} />}
+                  </>
                 )}
                 {historyControls("runs", "运行")}
                 <RunTable
