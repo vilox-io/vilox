@@ -171,6 +171,13 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 	}
 	if s.Capture.ScopeHash != "" {
 		if s.Capture.ScopeHash == captureHash(scope) {
+			// The unchanged scope still owns its material dispatch; prepare
+			// resends this Session's own CA so a restarted Agent is repaired.
+			if harmonyCaptureRequiresCA(s, device) {
+				if err = n.prepareHarmonyCertificate(ctx, s); err != nil {
+					return s, err
+				}
+			}
 			return n.VerifyCapture(ctx, p, workspace, contracts.NetworkCaptureSessionParams{SessionID: s.SessionID})
 		}
 		if s.Capture.State != "ready" && s.Capture.State != "active" && s.Capture.State != "authorization_required" {
@@ -196,6 +203,9 @@ func (n *Netplane) PrepareCapture(ctx context.Context, p authz.Principal, worksp
 		}
 	}
 	s, err = n.prepareHostRouteCapture(ctx, s, scope, device)
+	if err == nil && device.Platform == "harmony" && s.Capture.Facts.HostRouteTransport == "https" {
+		err = n.prepareHarmonyCertificate(ctx, s)
+	}
 	return s, err
 }
 

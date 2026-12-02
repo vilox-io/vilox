@@ -100,6 +100,9 @@ func (n *Netplane) prepareExplicitProxyCapture(ctx context.Context, s Session, s
 		next.RuleRevision, next.MockStates = binding.RuleRevision, binding.MockStates
 		return []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: s.WorkspaceID, Expected: &revision, Value: next}}, nil
 	}, nil, &networkEnvironment{})
+	if err == nil && d.Platform == "harmony" && d.Kind == "simulator" {
+		err = n.prepareHarmonyCertificate(ctx, next)
+	}
 	return next, err
 }
 

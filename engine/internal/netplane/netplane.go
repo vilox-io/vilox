@@ -116,11 +116,12 @@ type listener struct {
 	materials        *captureMaterialPage
 }
 type Netplane struct {
-	DB               *store.Store
-	Evidence         *evidence.Store
-	Routes           *proxyroute.Manager
-	HostRoutes       *devicehostroute.Manager
-	ReadCaptureTrust func(context.Context, contracts.Device, contracts.NativeCaptureTrustRequest) (bool, error)
+	DB                  *store.Store
+	Evidence            *evidence.Store
+	Routes              *proxyroute.Manager
+	HostRoutes          *devicehostroute.Manager
+	ReadCaptureTrust    func(context.Context, contracts.Device, contracts.NativeCaptureTrustRequest) (bool, error)
+	HarmonyCertificates harmonyCertificateAdapter
 	// Serializes source intents across route calls, which must run outside mu.
 	hostRouteMu   sync.Mutex
 	mu            sync.Mutex
