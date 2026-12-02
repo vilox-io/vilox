@@ -1,6 +1,6 @@
 {
   "android": {
-    "sourceHash": "b94db920e5841ee06ccef6cbe87dc0c20beaa54025a77caa05dcfbeec1167ba7",
+    "sourceHash": "53efbfa00f58ee79693d743059ab3284e026c66fe77e3addcfd8f4835bd9da75",
     "files": [
       {
         "path": "device/android/app/build.gradle.kts",
@@ -52,7 +52,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeCapture.kt",
-        "sha256": "4e3d727ecf5e30a4e274c962ace02fe1fece459ee076f1b45e4de362005c1634"
+        "sha256": "e5e7b19ac791f04107f72254f5f2cc7785914b54f174afabd8e8b69c06155f19"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeExecutor.kt",
@@ -104,7 +104,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/StableCapture.kt",
-        "sha256": "4f4278c909961aa4213e866bc4b2804157cc1bc7d4d2b59581710062f2a0d844"
+        "sha256": "8c4ccf170c6ed6d7d87f68c2e5cb2cbf3e36da8eafbe9a07a57e6cb9aec0383f"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/TextEdit.kt",
