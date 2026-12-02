@@ -241,7 +241,7 @@ func (m *Manager) Open(ctx context.Context, workspace string, request Request) (
 		ResourceID: request.StreamID + ":device_stream", StudioInstance: m.studio, HostOwner: hostOwner, PayloadHash: requestHash(request), CreatedAt: now, UpdatedAt: now}
 	scope, owner := closureOwner(r)
 	closure := contracts.ResourceClosure{ResourceID: r.ResourceID, Kind: "device_stream", OwnerScope: scope, OwnerID: owner,
-		DeviceID: r.DeviceID, Critical: true, Status: "pending", Metadata: map[string]any{"streamId": r.StreamID, "holdId": r.HoldID}}
+		DeviceID: r.DeviceID, Status: "pending", Metadata: map[string]any{"streamId": r.StreamID, "holdId": r.HoldID}}
 	guards = append(guards, []store.Doc{
 		{Kind: "workspace", ID: workspace, Workspace: workspace, ReadOnly: true, Expected: &wr},
 		deviceGuard(r),
@@ -257,7 +257,7 @@ func (m *Manager) Open(ctx context.Context, workspace string, request Request) (
 		return r, store.DeviceRoutePortError(err)
 	}
 	if err := ctx.Err(); err != nil {
-		r.State, r.ErrorCode, r.ProofRef = "closed", "DEVICE_STREAM_NOT_DISPATCHED", Proof("stream-not-dispatched", r)
+		r.State, r.ErrorCode = "closed", "DEVICE_STREAM_NOT_DISPATCHED"
 		return r, errors.Join(err, m.save(r, "closed", ""))
 	}
 	conn, proof, err := carrier.Open(ctx, r)
@@ -266,12 +266,12 @@ func (m *Manager) Open(ctx context.Context, workspace string, request Request) (
 			_ = conn.Close()
 		}
 		if BeforeEffect(err) {
-			r.State, r.ErrorCode, r.ProofRef = "closed", "DEVICE_STREAM_NOT_DISPATCHED", Proof("stream-not-dispatched", r)
+			r.State, r.ErrorCode = "closed", "DEVICE_STREAM_NOT_DISPATCHED"
 			return r, errors.Join(err, m.save(r, "closed", ""))
 		}
 		var failure *Error
 		if errors.As(err, &failure) && failure.ClosedProof != "" {
-			r.State, r.ErrorCode, r.ProofRef = "closed", failure.Code, failure.ClosedProof
+			r.State, r.ErrorCode = "closed", failure.Code
 			return r, errors.Join(err, m.save(r, "closed", ""))
 		}
 		r.State, r.ErrorCode = "unresolved", "DEVICE_STREAM_CREATE_UNCONFIRMED"
@@ -289,9 +289,9 @@ func (m *Manager) Open(ctx context.Context, workspace string, request Request) (
 		live, err = newRelay(r.HostAddress, conn)
 		if err != nil {
 			closeErr := conn.Close()
-			r.State, r.ErrorCode, r.ProofRef = "closed", "DEVICE_STREAM_LISTENER_UNAVAILABLE", Proof("owned-stream-sockets-closed", r)
+			r.State, r.ErrorCode = "closed", "DEVICE_STREAM_LISTENER_UNAVAILABLE"
 			if closeErr != nil {
-				r.State, r.ProofRef = "unresolved", ""
+				r.State = "unresolved"
 			}
 			return r, errors.Join(err, closeErr, m.save(r, r.State, "listener did not open"))
 		}
@@ -300,7 +300,7 @@ func (m *Manager) Open(ctx context.Context, workspace string, request Request) (
 	m.live[r.StreamID] = live
 	closing = m.closing
 	m.mu.Unlock()
-	r.State, r.ProofRef = "ready", proof
+	r.State = "ready"
 	if err := carrier.Verify(ctx, r); err != nil {
 		r.State, r.ErrorCode = "unresolved", "DEVICE_STREAM_CREATE_UNCONFIRMED"
 		return r, errors.Join(err, m.save(r, "unresolved", "carrier changed before publication"))
@@ -354,7 +354,7 @@ func (m *Manager) save(r Record, status, reason string) error {
 		docs = append(docs, guards...)
 		docs = append(docs, deviceGuard(r))
 	}
-	c.Status, c.Reason, c.ProofRef = status, reason, r.ProofRef
+	c.Status, c.Reason = status, reason
 	r.UpdatedAt = store.Now()
 	docs = append(docs, store.Doc{Kind: "device_stream", ID: r.StreamID, Workspace: r.WorkspaceID, Value: r, Expected: &rr},
 		store.Doc{Kind: "closure", ID: r.ResourceID, Workspace: r.WorkspaceID, Value: c, Expected: &cr})
@@ -480,7 +480,7 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (Record, erro
 		}
 		return r, errors.Join(err, errors.New(r.ErrorCode), m.save(r, "unresolved", "exact resource closure unconfirmed"))
 	}
-	r.State, r.Operation, r.ProofRef, r.ErrorCode = "closed", "close", proof, ""
+	r.State, r.Operation, r.ErrorCode = "closed", "close", ""
 	err = m.save(r, "closed", "")
 	if err == nil {
 		m.mu.Lock()

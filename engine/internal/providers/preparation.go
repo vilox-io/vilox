@@ -62,7 +62,7 @@ func AddStep(r *contracts.PreparationRecord, kind string, kinds ...string) {
 	for _, resourceKind := range kinds {
 		id := r.PreparationID + ":" + resourceKind
 		step.ResourceIDs = append(step.ResourceIDs, id)
-		r.Resources = append(r.Resources, contracts.ResourceClosure{ResourceID: id, Kind: resourceKind, OwnerScope: "studio", OwnerID: r.PreparationID, DeviceID: r.DeviceID, Critical: true, Status: "pending", Metadata: map[string]any{"preparationId": r.PreparationID, "studioInstance": r.StudioInstance}})
+		r.Resources = append(r.Resources, contracts.ResourceClosure{ResourceID: id, Kind: resourceKind, OwnerScope: "studio", OwnerID: r.PreparationID, DeviceID: r.DeviceID, Status: "pending", Metadata: map[string]any{"preparationId": r.PreparationID, "studioInstance": r.StudioInstance}})
 	}
 	r.Steps = append(r.Steps, step)
 }
@@ -80,7 +80,6 @@ func StepResources(r contracts.PreparationRecord, index int) []contracts.Resourc
 func FinishedResources(r contracts.PreparationRecord, index int, proof string, persistent bool) []contracts.ResourceClosure {
 	out := StepResources(r, index)
 	for i := range out {
-		out[i].ProofRef = proof
 		if !persistent {
 			out[i].Status = "closed"
 		}

@@ -210,7 +210,7 @@ func (n *Netplane) retireRulesBinding(l *listener, b *runtimeBinding) {
 	resource := bindingResource(b.Info)
 	err := b.cleanupResult()
 	b.Info.State, b.Info.Ready, b.Info.ClosedAt = "sealed", false, store.Now()
-	resource.Status, resource.ProofRef = "closed", "sealed-binding:"+b.Info.BindingID
+	resource.Status = "closed"
 	if err != nil {
 		resource.Reason = err.Error()
 	}

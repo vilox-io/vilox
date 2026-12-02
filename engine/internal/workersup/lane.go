@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -130,7 +129,7 @@ func (s *Supervisor) startLane(ctx context.Context, deviceID string) (*workerLan
 	cmd.ExtraFiles = []*os.File{controlR, resultW}
 	cmd.Stdout, cmd.Stderr = outputW, outputW
 	id := store.ID("worker-lane")
-	closure := contracts.ResourceClosure{ResourceID: id, Kind: "worker_process", OwnerScope: "studio", OwnerID: id, DeviceID: deviceID, Critical: true, Status: "pending", Metadata: map[string]any{"operation": "lane", "deviceId": deviceID}}
+	closure := contracts.ResourceClosure{ResourceID: id, Kind: "worker_process", OwnerScope: "studio", OwnerID: id, DeviceID: deviceID, Status: "pending", Metadata: map[string]any{"operation": "lane", "deviceId": deviceID}}
 	if s.Store != nil {
 		if err = s.Store.Batch(ctx, []store.Doc{{Kind: "closure", ID: id, Value: closure, CreateOnly: true}}, "worker.start_planned", id, nil); err != nil {
 			controlW.Close()
@@ -270,7 +269,7 @@ func (s *Supervisor) executeLane(ctx context.Context, snapshot, testID, attemptI
 		}
 	}
 	lane := slot.worker
-	closure := contracts.ResourceClosure{ResourceID: attemptID + ":worker", Kind: "worker_context", OwnerScope: "attempt", OwnerID: attemptID, DeviceID: deviceID, Critical: true, Status: "pending", Metadata: map[string]any{"processGroupId": lane.cmd.Process.Pid}}
+	closure := contracts.ResourceClosure{ResourceID: attemptID + ":worker", Kind: "worker_context", OwnerScope: "attempt", OwnerID: attemptID, DeviceID: deviceID, Status: "pending", Metadata: map[string]any{"processGroupId": lane.cmd.Process.Pid}}
 	if s.Store != nil {
 		if err = s.Store.Batch(ctx, []store.Doc{{Kind: "closure", ID: closure.ResourceID, Workspace: workspace, Value: closure, CreateOnly: true}}, "worker.context_planned", attemptID, nil); err != nil {
 			return nil, err
@@ -316,15 +315,12 @@ func (s *Supervisor) executeLane(ctx context.Context, snapshot, testID, attemptI
 		}
 	}
 	closure.Status = "closed"
-	closure.ProofRef = fmt.Sprintf("worker-context-retired:%s:%d:%d", attemptID, lane.cmd.Process.Pid, threadID)
 	if threadID > 0 {
 		closure.Metadata["contextThreadId"] = threadID
 	}
 	if err != nil || retire {
-		if lane.groupErr == nil {
-			closure.ProofRef = "worker-group-retired:" + attemptID
-		} else {
-			closure.Status, closure.ProofRef, closure.Reason = "unresolved", "", ErrWorkerGroupUnconfirmed.Error()
+		if lane.groupErr != nil {
+			closure.Status, closure.Reason = "unresolved", ErrWorkerGroupUnconfirmed.Error()
 		}
 	}
 	if s.Store != nil {

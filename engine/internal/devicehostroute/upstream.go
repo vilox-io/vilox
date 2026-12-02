@@ -16,9 +16,9 @@ type UpstreamOwner struct {
 }
 
 type UpstreamUse struct {
-	Owner                                               UpstreamOwner
-	RouteID, RelayID, ConnectionID, OwnerHash, ProofRef string
-	DeviceAddress, HostAddress, CarrierAddress          string
+	Owner                                      UpstreamOwner
+	RouteID, RelayID, ConnectionID, OwnerHash  string
+	DeviceAddress, HostAddress, CarrierAddress string
 }
 
 type upstreamAdmission struct {
@@ -92,7 +92,7 @@ func (m *Manager) DialUpstream(ctx context.Context, owner UpstreamOwner, network
 		live.mu.Unlock()
 		return nil, true, err
 	}
-	a := &upstreamAdmission{done: make(chan struct{}), use: UpstreamUse{Owner: owner, RouteID: route.RouteID, RelayID: live.id, OwnerHash: routeOwner(route), ProofRef: route.ProofRef, DeviceAddress: route.DeviceAddress, HostAddress: route.HostAddress, CarrierAddress: route.CarrierAddress}}
+	a := &upstreamAdmission{done: make(chan struct{}), use: UpstreamUse{Owner: owner, RouteID: route.RouteID, RelayID: live.id, OwnerHash: routeOwner(route), DeviceAddress: route.DeviceAddress, HostAddress: route.HostAddress, CarrierAddress: route.CarrierAddress}}
 	if live.upstreamAdmissions == nil {
 		live.upstreamAdmissions = map[string]*upstreamAdmission{}
 	}

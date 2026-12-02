@@ -461,7 +461,7 @@ func (s *Supervisor) execute(ctx context.Context, args, env []string, timeout ti
 	var worker contracts.ResourceClosure
 	if s.Store != nil {
 		id := store.ID("worker")
-		worker = contracts.ResourceClosure{ResourceID: id, Kind: "worker_process", OwnerScope: "studio", OwnerID: id, Critical: true, Status: "pending"}
+		worker = contracts.ResourceClosure{ResourceID: id, Kind: "worker_process", OwnerScope: "studio", OwnerID: id, Status: "pending"}
 	}
 	if s.Store != nil {
 		worker.Metadata = map[string]any{}
@@ -556,18 +556,18 @@ func (s *Supervisor) execute(ctx context.Context, args, env []string, timeout ti
 }
 
 func workerRetirementClosure(worker contracts.ResourceClosure, startErr error, state *os.ProcessState, groupErr error) (contracts.ResourceClosure, error) {
-	worker.Status, worker.ProofRef, worker.Reason = "closed", "worker-group-retired:"+worker.OwnerID, ""
-	if startErr != nil {
-		worker.ProofRef = "worker-not-started:" + worker.OwnerID
-	} else if state == nil {
-		worker.Status, worker.ProofRef, worker.Reason = "unresolved", "", "WORKER_WAIT_UNCONFIRMED"
-		return worker, errors.New("WORKER_WAIT_UNCONFIRMED")
-	} else if groupErr != nil {
-		worker.Status, worker.ProofRef, worker.Reason = "unresolved", "", ErrWorkerGroupUnconfirmed.Error()
-		if errors.Is(groupErr, ErrWorkerOutputUnconfirmed) {
-			worker.Reason = ErrWorkerOutputUnconfirmed.Error()
+	worker.Status, worker.Reason = "closed", ""
+	if startErr == nil {
+		if state == nil {
+			worker.Status, worker.Reason = "unresolved", "WORKER_WAIT_UNCONFIRMED"
+			return worker, errors.New("WORKER_WAIT_UNCONFIRMED")
+		} else if groupErr != nil {
+			worker.Status, worker.Reason = "unresolved", ErrWorkerGroupUnconfirmed.Error()
+			if errors.Is(groupErr, ErrWorkerOutputUnconfirmed) {
+				worker.Reason = ErrWorkerOutputUnconfirmed.Error()
+			}
+			return worker, errors.Join(ErrWorkerGroupUnconfirmed, groupErr)
 		}
-		return worker, errors.Join(ErrWorkerGroupUnconfirmed, groupErr)
 	}
 	return worker, nil
 }

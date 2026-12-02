@@ -258,9 +258,7 @@ type closureBody struct {
 	OwnerScope string `json:"ownerScope"`
 	OwnerID    string `json:"ownerId"`
 	RunID      string `json:"runId"`
-	Critical   bool   `json:"critical"`
 	Status     string `json:"status"`
-	ProofRef   string `json:"proofRef"`
 	DeviceID   string `json:"deviceId"`
 }
 
@@ -272,7 +270,7 @@ func decodeClosureBody(body json.RawMessage) closureBody {
 
 func closureActive(body json.RawMessage) bool {
 	value := decodeClosureBody(body)
-	return value.Critical && value.Status != "closed" && !(value.Status == "superseded" && value.ProofRef != "")
+	return value.Status != "closed"
 }
 
 func closureOwnedBy(body json.RawMessage, owners []string) bool {

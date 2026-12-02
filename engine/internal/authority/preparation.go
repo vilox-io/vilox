@@ -530,7 +530,6 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 			}
 		}
 		resource.Status = "closed"
-		resource.ProofRef = proof
 		resource.Reason = ""
 		if closeErr != nil || proof == "" {
 			resource.Status = "failed"

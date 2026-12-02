@@ -72,7 +72,7 @@ func TestNativePreparationPublishesUnfencedControl(t *testing.T) {
 		Steps: []contracts.PreparationStep{}, Dependencies: []string{},
 		Resources: []contracts.ResourceClosure{{
 			ResourceID: priorID + ":native_transport", Kind: "native_transport", OwnerScope: "studio",
-			OwnerID: priorID, DeviceID: deviceID, Critical: true, Status: "closed", ProofRef: "closed",
+			OwnerID: priorID, DeviceID: deviceID, Status: "closed",
 		}},
 	}
 	putTestDocument(t, db, "device", deviceID, "", d)
@@ -119,7 +119,7 @@ func TestPrepareReplacesInterruptedPreparationAcrossBootIdentity(t *testing.T) {
 		Steps: []contracts.PreparationStep{}, Dependencies: []string{},
 		Resources: []contracts.ResourceClosure{{
 			ResourceID: oldID + ":native_transport", Kind: "native_transport", OwnerScope: "studio",
-			OwnerID: oldID, DeviceID: deviceID, Critical: true, Status: "pending",
+			OwnerID: oldID, DeviceID: deviceID, Status: "pending",
 		}},
 	}
 	putTestDocument(t, db, "device", deviceID, "", current)

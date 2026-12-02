@@ -679,9 +679,6 @@ func (s *Store) protectAndroidSourceRetirement(ctx context.Context, workspace st
 		if !found {
 			return errors.New("CAPTURE_SOURCE_RETENTION_RESOURCE_MISSING")
 		}
-		if q.ProofRef != "" {
-			protected[q.ProofRef] = true
-		}
 	}
 	return nil
 }

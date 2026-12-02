@@ -20,10 +20,6 @@ type Manager struct {
 	locks          sync.Map
 }
 
-// UnverifiedClosureProof marks routes closed by the old device-row shortcut.
-// Recovery retries their real removal instead of trusting the marker.
-const UnverifiedClosureProof = "proxy-route-device-absent"
-
 func New(db *store.Store, adapters map[string]Adapter, studio string, claim Claim, verify VerifyListener) *Manager {
 	return &Manager{db: db, adapters: adapters, studio: studio, claim: claim, verifyListener: verify}
 }
@@ -194,7 +190,7 @@ func (m *Manager) prepare(ctx context.Context, session contracts.NetworkSession,
 	if err := contracts.Validate("ProxyRoute", route); err != nil {
 		return Route{}, Reject("PROXY_ROUTE_PLAN_INVALID")
 	}
-	resource := contracts.ResourceClosure{ResourceID: route.ResourceID, Kind: "proxy_route", OwnerScope: "manual", OwnerID: session.SessionID, DeviceID: device.DeviceID, Critical: true, Status: "pending", Metadata: map[string]any{"routeId": id, "sessionId": session.SessionID, "direction": request.Kind}}
+	resource := contracts.ResourceClosure{ResourceID: route.ResourceID, Kind: "proxy_route", OwnerScope: "manual", OwnerID: session.SessionID, DeviceID: device.DeviceID, Status: "pending", Metadata: map[string]any{"routeId": id, "sessionId": session.SessionID, "direction": request.Kind}}
 	if endpoint != nil {
 		resource.OwnerScope, resource.OwnerID = "attempt", endpoint.AttemptID
 	}
@@ -208,8 +204,8 @@ func (m *Manager) prepare(ctx context.Context, session contracts.NetworkSession,
 		return route, store.DeviceRoutePortError(err)
 	}
 	if err := m.verifyListener(ctx, route.WorkspaceID, route.SessionID, route.DeviceID, route.HostAddress); err != nil {
-		route.State, route.ErrorCode, route.ProofRef = "closed", "PROXY_ROUTE_LISTENER_UNAVAILABLE", "proxy-route-not-dispatched:"+id
-		resource.Status, resource.ProofRef = "closed", route.ProofRef
+		route.State, route.ErrorCode = "closed", "PROXY_ROUTE_LISTENER_UNAVAILABLE"
+		resource.Status = "closed"
 		return route, errors.Join(Reject(route.ErrorCode), m.receipt(&route, resource))
 	}
 	proof, err := adapter.OpenProxyRoute(ctx, route)
@@ -217,8 +213,7 @@ func (m *Manager) prepare(ctx context.Context, session contracts.NetworkSession,
 		var rejected *Error
 		if errors.As(err, &rejected) && rejected.BeforeEffect {
 			route.State, resource.Status = "closed", "closed"
-			route.ErrorCode, resource.ProofRef = rejected.Code, "proxy-route-not-dispatched:"+id
-			route.ProofRef = resource.ProofRef
+			route.ErrorCode = rejected.Code
 		} else {
 			route.State, resource.Status = "unresolved", "unresolved"
 			route.ErrorCode, resource.Reason = "PROXY_ROUTE_OPEN_UNCONFIRMED", "proxy route dispatch or readback unconfirmed"
@@ -235,7 +230,7 @@ func (m *Manager) prepare(ctx context.Context, session contracts.NetworkSession,
 		resource.Status, resource.Reason = "unresolved", "owned proxy listener lost while route dispatch completed"
 		return route, errors.Join(errors.New(route.ErrorCode), m.receipt(&route, resource))
 	}
-	route.State, route.ProofRef, resource.ProofRef = "ready", proof, proof
+	route.State = "ready"
 	if err := m.receipt(&route, resource); err != nil {
 		route.State, route.ErrorCode = "unresolved", "PROXY_ROUTE_READY_NOT_PUBLISHED"
 		resource.Status, resource.Reason = "unresolved", "route dispatch completed but current session ownership was not published"
@@ -292,7 +287,7 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (Route, error
 	if err != nil || !OwnsResource(route, resource) {
 		return route, errors.New("PROXY_ROUTE_RESOURCE_OWNER_MISMATCH")
 	}
-	if route.State == "closed" && route.ProofRef != UnverifiedClosureProof {
+	if route.State == "closed" {
 		return route, nil
 	}
 	adapter := m.adapters[route.Platform]
@@ -320,18 +315,15 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (Route, error
 	}
 	// A stored device row is not proof of a live device. Always attempt the
 	// exact removal; the adapter confirms absence or proves the device is gone.
-	proof, closeErr := adapter.CloseProxyRoute(ctx, route, contracts.Device{}, nil)
+	_, closeErr := adapter.CloseProxyRoute(ctx, route, contracts.Device{}, nil)
 	if closeErr != nil {
 		route.ErrorCode = platformErrorCode(closeErr)
 		resource.Reason = route.ErrorCode
 		persistErr := persist()
 		return route, errors.Join(closeErr, persistErr)
 	}
-	if proof == "" {
-		proof = "proxy-route-closed"
-	}
-	route.State, route.ErrorCode, route.ProofRef = "closed", "", proof
-	resource.Status, resource.ProofRef, resource.Reason = "closed", proof, ""
+	route.State, route.ErrorCode = "closed", ""
+	resource.Status, resource.Reason = "closed", ""
 	persistErr := persist()
 	return route, persistErr
 }

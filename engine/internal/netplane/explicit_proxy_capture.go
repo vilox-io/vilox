@@ -83,7 +83,7 @@ func (n *Netplane) prepareExplicitProxyCapture(ctx context.Context, s Session, s
 	}
 	now := store.Now()
 	next.Capture = contracts.NetworkSessionCapture{State: "authorization_required", Scope: scope, ScopeHash: captureHash(scope), CreatedAt: now, UpdatedAt: now,
-		Facts: contracts.NetworkCaptureFacts{Platform: d.Platform, SourceStrength: "route-only", Permission: "required", ResourceIDs: []string{route.ResourceID}, EvidenceRefs: []string{"proxy-route:" + route.RouteID + ":" + route.ProofRef}}}
+		Facts: contracts.NetworkCaptureFacts{Platform: d.Platform, SourceStrength: "route-only", Permission: "required", ResourceIDs: []string{route.ResourceID}, EvidenceRefs: []string{"proxy-route:" + route.RouteID}}}
 	// Reuse the ordinary binding transition to fence/drain old keepalive,
 	// HTTP/2 and upgraded producers before publishing a new approval scope.
 	_, err = n.activate(ctx, s.WorkspaceID, s.DeviceID, s.SessionID, "manual", s.SessionID, s.Generation, s.RuleRevision, s.Rules, &s, func(binding contracts.Binding) ([]store.Doc, error) {

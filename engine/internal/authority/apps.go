@@ -193,7 +193,7 @@ func (a *Authority) ManageApp(ctx context.Context, workspace, principal, id, dev
 	}
 	d.HoldID = h.HoldID
 	source.Binding.Spec.Device = d
-	closure := contracts.ResourceClosure{ResourceID: id, Kind: "app_operation", OwnerScope: "management", OwnerID: id, DeviceID: device, Critical: true, Status: "pending"}
+	closure := contracts.ResourceClosure{ResourceID: id, Kind: "app_operation", OwnerScope: "management", OwnerID: id, DeviceID: device, Status: "pending"}
 	err = a.Store.Batch(ctx, []store.Doc{{Kind: "app_operation", ID: id, Workspace: workspace, Value: op, CreateOnly: true}, {Kind: "app_source", ID: op.SourceID, Workspace: workspace, Value: source, CreateOnly: true}, {Kind: "hold", ID: h.HoldID, Workspace: workspace, Value: h, CreateOnly: true}, {Kind: "device", ID: device, Value: d}, {Kind: "closure", ID: id, Workspace: workspace, Value: closure, CreateOnly: true}}, "device.app_preparing", id, nil)
 	lock.Unlock()
 	if err != nil {
@@ -444,9 +444,9 @@ func (a *Authority) settleAppOperation(op contracts.AppOperation, proof string, 
 	if errors.As(effectErr, &rejected) {
 		stored.Resolution = "not_dispatched"
 	}
-	h.State, h.ReleaseProof = "released", stored.Proof
+	h.State = "released"
 	d.HoldID = ""
-	closure.Status, closure.ProofRef, closure.Reason = "closed", stored.Proof, stored.ErrorCode
+	closure.Status, closure.Reason = "closed", stored.ErrorCode
 	err = a.Store.Batch(ctx, []store.Doc{{Kind: "app_operation", ID: stored.OperationID, Workspace: stored.WorkspaceID, Value: stored, Expected: &or}, {Kind: "hold", ID: h.HoldID, Workspace: stored.WorkspaceID, Value: h, Expected: &hr}, {Kind: "device", ID: d.DeviceID, Value: d, Expected: &dr}, {Kind: "closure", ID: stored.OperationID, Workspace: stored.WorkspaceID, Value: closure, Expected: &cr}}, "device.app_result", stored.OperationID, map[string]any{"state": stored.State})
 	return stored, err
 }
@@ -689,9 +689,9 @@ func (a *Authority) applyAppResolution(ctx context.Context, op contracts.AppOper
 		stored.ReceiptID = receiptID
 		receipt = store.Doc{Kind: "app_execution_receipt", ID: receiptID, Workspace: stored.WorkspaceID, Value: record, CreateOnly: true}
 	}
-	h.State, h.ReleaseProof = "released", result.Proof
+	h.State = "released"
 	d.HoldID = ""
-	closure.Status, closure.ProofRef, closure.Reason = "closed", result.Proof, result.ErrorCode
+	closure.Status, closure.Reason = "closed", result.ErrorCode
 	docs := []store.Doc{{Kind: "app_operation", ID: stored.OperationID, Workspace: stored.WorkspaceID, Value: stored, Expected: &or}, {Kind: "hold", ID: h.HoldID, Workspace: stored.WorkspaceID, Value: h, Expected: &hr}, {Kind: "device", ID: d.DeviceID, Value: d, Expected: &dr}, {Kind: "closure", ID: stored.OperationID, Workspace: stored.WorkspaceID, Value: closure, Expected: &cr}}
 	if receipt.Kind != "" {
 		docs = append(docs, receipt)

@@ -77,7 +77,7 @@ func (o *Orchestrator) recordRunHold(ctx context.Context, run contracts.Run, hol
 		if err != nil {
 			return err
 		}
-		if previous.OwnerKind != "run" || previous.State != "released" || previous.ReleaseProof == "" {
+		if previous.OwnerKind != "run" || previous.State != "released" {
 			return errors.New("RUN_NATIVE_HOLD_CONFLICT")
 		}
 	}

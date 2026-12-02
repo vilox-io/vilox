@@ -114,7 +114,7 @@ func (a *Authority) drainNativeRead(ctx context.Context, workspace string, hold 
 		return nil
 	}
 	resource.OwnerScope, resource.OwnerID = hold.OwnerKind, hold.OwnerID
-	resource.Critical, resource.Status = true, "closing"
+	resource.Status = "closing"
 	resource.Reason = "native read carrier ended before session settlement"
 	resource.Metadata = map[string]any{"sessionId": expected.SessionID, "method": method, "readError": cause.Error(), "startedAt": store.Now()}
 	if err = a.Store.Put(ctx, "closure", resource.ResourceID, workspace, resource); err != nil {

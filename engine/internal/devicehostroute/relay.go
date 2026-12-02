@@ -76,13 +76,13 @@ type relayConnection struct {
 
 type relayReceipt struct {
 	RelayID, RouteID, OwnerHash, CarrierAddress string
-	State, ProofRef                             string
+	State                                       string
 }
 
 func routeOwner(r record) string {
 	// Readiness and closure update these fields; none may change the target or
 	// the original carrier generation admitted by Create.
-	r.State, r.Operation, r.ProofRef, r.ErrorCode, r.UpdatedAt = "", "", "", "", ""
+	r.State, r.Operation, r.ErrorCode, r.UpdatedAt = "", "", "", ""
 	b, _ := json.Marshal(r)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
@@ -331,10 +331,6 @@ func (r *relay) drain(ctx context.Context, connections []*relayConnection) error
 	return errors.Join(cleanup, observationErr)
 }
 
-func relayRetirementProof(id, owner string) string {
-	return "host-route-relay-retired:" + id + ":" + owner
-}
-
 func (m *Manager) relayReceipt(ctx context.Context, route record) (relayReceipt, int64, error) {
 	var receipt relayReceipt
 	revision, err := m.db.GetInWorkspace(ctx, "host_route_relay", route.RelayID, route.WorkspaceID, &receipt)
@@ -367,7 +363,7 @@ func (m *Manager) fenceRelay(ctx context.Context, route record) error {
 	if stopped {
 		return errors.New("HOST_ROUTE_RELAY_RETIREMENT_UNCONFIRMED")
 	}
-	receipt.State, receipt.ProofRef = "fenced", ""
+	receipt.State = "fenced"
 	return m.db.Batch(ctx, []store.Doc{{Kind: "host_route_relay", ID: route.RelayID, Workspace: route.WorkspaceID, Value: receipt, Expected: &revision}}, "device.route_relay_fenced", route.RouteID, receipt)
 }
 
@@ -502,7 +498,7 @@ func (m *Manager) retireRelayAfterAbsence(ctx context.Context, route record, abs
 	if err := probe.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 		return err
 	}
-	receipt.State, receipt.ProofRef = "closed", relayRetirementProof(route.RelayID, routeOwner(route))
+	receipt.State = "closed"
 	return m.db.Batch(ctx, []store.Doc{
 		{Kind: "host_service_route", ID: route.RouteID, Workspace: route.WorkspaceID, Expected: &routeRevision, ReadOnly: true},
 		{Kind: "closure", ID: route.ResourceID, Workspace: route.WorkspaceID, Expected: &closureRevision, ReadOnly: true},
@@ -563,7 +559,7 @@ func (m *Manager) retireOwnedRelay(ctx context.Context, live *relay) error {
 	if receipt.State == "closed" {
 		return nil
 	}
-	receipt.State, receipt.ProofRef = "closed", relayRetirementProof(route.RelayID, receipt.OwnerHash)
+	receipt.State = "closed"
 	return m.db.Batch(ctx, []store.Doc{
 		{Kind: "host_service_route", ID: route.RouteID, Workspace: route.WorkspaceID, Expected: &routeRevision, ReadOnly: true},
 		{Kind: "closure", ID: resource.ResourceID, Workspace: route.WorkspaceID, Expected: &closureRevision, ReadOnly: true},

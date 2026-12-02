@@ -656,7 +656,7 @@ func (r *resourceSink) Prepare(ctx context.Context, kind string, metadata map[st
 	if r.scope.AttemptID != "" {
 		boundMetadata["attemptId"] = r.scope.AttemptID
 	}
-	closure := contracts.ResourceClosure{ResourceID: id, Kind: "webview_" + kind, OwnerScope: r.scope.OwnerScope, OwnerID: r.scope.OwnerID, DeviceID: r.device.DeviceID, Critical: true, Status: "pending", Metadata: boundMetadata}
+	closure := contracts.ResourceClosure{ResourceID: id, Kind: "webview_" + kind, OwnerScope: r.scope.OwnerScope, OwnerID: r.scope.OwnerID, DeviceID: r.device.DeviceID, Status: "pending", Metadata: boundMetadata}
 	err := r.manager.db.Batch(ctx, []store.Doc{{Kind: "closure", ID: id, Workspace: r.scope.WorkspaceID, Value: closure, CreateOnly: true}}, "webview.resource_planned", id, nil)
 	return id, err
 }
@@ -669,7 +669,6 @@ func (r *resourceSink) Closed(ctx context.Context, id, proof string) error {
 		return err
 	}
 	resource.Status = "closed"
-	resource.ProofRef = proof
 	return r.manager.db.Put(ctx, "closure", id, r.scope.WorkspaceID, resource)
 }
 

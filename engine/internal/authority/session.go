@@ -120,7 +120,7 @@ func (a *Authority) beginStopLocked(ctx context.Context, workspace string, d con
 		// Repeated Stop still controls the same executor, but cannot revoke
 		// the durable closure proof already recorded for this exact session.
 		if closing.Status != "closed" {
-			closing.Status, closing.ProofRef = "closing", ""
+			closing.Status = "closing"
 		}
 		docs = append(docs, store.Doc{Kind: "closure", ID: closing.ResourceID, Workspace: workspace, Value: closing})
 	}
@@ -284,7 +284,7 @@ func (a *Authority) recordSessionEnded(ctx context.Context, workspace string, ex
 	if err != nil {
 		return err
 	}
-	resource.Status, resource.ProofRef = "closed", proof
+	resource.Status = "closed"
 	docs = append(docs, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource}, store.Doc{Kind: "device", ID: d.DeviceID, Value: d})
 	if err := a.Store.Batch(ctx, docs, "device.session_stopped", d.DeviceID, map[string]any{"sessionId": d.SessionID}); err != nil {
 		return err

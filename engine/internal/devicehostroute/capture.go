@@ -14,7 +14,7 @@ import (
 // separate host_route_capture record owns the decoding session and rule binding.
 type attachmentReceipt struct {
 	AttachmentID, RelayID, RouteID, OwnerHash string
-	State, ProofRef                           string
+	State                                     string
 	NewConnectionsOnly, ProducersRetired      bool
 }
 
@@ -127,10 +127,6 @@ func (m *Manager) SelectCapture(ctx context.Context, workspace, id string, devic
 	return selected, err
 }
 
-func attachmentProof(state string, receipt attachmentReceipt) string {
-	return "host-route-capture-" + state + ":" + receipt.RelayID + ":" + receipt.AttachmentID + ":" + receipt.OwnerHash
-}
-
 func (m *Manager) attachment(ctx context.Context, selected Selection, id string) (attachmentReceipt, int64, error) {
 	var receipt attachmentReceipt
 	revision, err := m.db.GetInWorkspace(ctx, "host_route_relay_attachment", id, selected.Route.WorkspaceID, &receipt)
@@ -188,7 +184,6 @@ func (m *Manager) attachCapture(ctx context.Context, selected Selection, lease, 
 		return err
 	}
 	receipt := attachmentReceipt{AttachmentID: id, RelayID: live.id, RouteID: selected.Route.RouteID, OwnerHash: selected.OwnerHash, State: "attached", NewConnectionsOnly: true}
-	receipt.ProofRef = attachmentProof("attached", receipt)
 	docs := append(m.CaptureGuards(selected), store.Doc{Kind: "host_route_relay_attachment", ID: id, Workspace: selected.Route.WorkspaceID, Value: receipt, CreateOnly: true})
 	if err := m.db.Batch(ctx, docs, "device.route_capture_attached", id, receipt); err != nil {
 		return err
@@ -234,7 +229,7 @@ func (m *Manager) beginAttachmentRetirement(ctx context.Context, selected Select
 	if receipt.State == "retiring" {
 		return retirement, nil
 	}
-	receipt.State, receipt.ProofRef = "retiring", ""
+	receipt.State = "retiring"
 	err = m.db.Batch(ctx, []store.Doc{{Kind: "host_route_relay_attachment", ID: id, Workspace: selected.Route.WorkspaceID, Value: receipt, Expected: &revision}}, "device.route_capture_retiring", id, receipt)
 	retirement.receipt, retirement.revision = receipt, revision+1
 	return retirement, err
@@ -242,7 +237,7 @@ func (m *Manager) beginAttachmentRetirement(ctx context.Context, selected Select
 
 func (m *Manager) finishAttachmentRetirement(ctx context.Context, live *relay, retirement attachmentRetirement) error {
 	receipt := retirement.receipt
-	receipt.State, receipt.ProofRef = "detached", attachmentProof("detached", receipt)
+	receipt.State = "detached"
 	receipt.ProducersRetired = true
 	err := m.db.Batch(ctx, []store.Doc{{Kind: "host_route_relay_attachment", ID: receipt.AttachmentID, Workspace: live.selection.Route.WorkspaceID, Value: receipt, Expected: &retirement.revision}}, "device.route_capture_detached", receipt.AttachmentID, receipt)
 	live.mu.Lock()
@@ -285,7 +280,6 @@ func (m *Manager) DetachCapture(ctx context.Context, selected Selection, id stri
 			// missing receipt or a missing Engine alone.
 			receipt = attachmentReceipt{AttachmentID: id, RelayID: live.id, RouteID: selected.Route.RouteID, OwnerHash: selected.OwnerHash,
 				State: "never_attached", NewConnectionsOnly: true, ProducersRetired: true}
-			receipt.ProofRef = attachmentProof("never-attached", receipt)
 			docs := []store.Doc{{Kind: "host_service_route", ID: selected.Route.RouteID, Workspace: selected.Route.WorkspaceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
 				var current record
 				if err := json.Unmarshal(raw, &current); err != nil {

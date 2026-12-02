@@ -329,9 +329,9 @@ func (n *Netplane) closeHostRouteAttempt(ctx context.Context, w, session, device
 	if err != nil {
 		return true, err
 	}
-	r.State, r.ProofRef = "closed", "host-route-attempt-producers-retired:"+r.SourceID+":"+r.RouteOwnerHash
+	r.State = "closed"
 	c := lifecycle.SourceClientResource(r.SourceClient)
-	c.Status, c.ProofRef = "closed", r.ProofRef
+	c.Status = "closed"
 	err = n.DB.Batch(persist, []store.Doc{{Kind: "host_route_attempt", ID: r.SourceID, Workspace: w, Value: r, Expected: &rev}, {Kind: "closure", ID: r.SourceID, Workspace: w, Value: c}}, "network.host_route_attempt_closed", r.SourceID, nil)
 	return true, err
 }
@@ -586,7 +586,7 @@ func (n *Netplane) resumeHostRouteRun(ctx context.Context, w string, expected Se
 		next.Capture.Facts.TrafficVerified = false
 		next.Capture.Facts.ProxyVerified = false
 		next.Capture.Facts.ConfiguredScope = contracts.NetworkCaptureScope{}
-		next.Capture.Facts.EvidenceRefs = []string{lease.Selection.Route.ProofRef}
+		next.Capture.Facts.EvidenceRefs = nil
 		capture = hostRouteCapture{ID: store.ID("host_route_capture"), WorkspaceID: w, SessionID: s.SessionID, PreparedGeneration: s.Generation, ScopeHash: manual.ScopeHash, Selection: lease.Selection, LeaseID: lease.LeaseID, State: "planned"}
 		next.Capture.Facts.HostRouteAttachmentID = capture.ID
 		next.Capture.Facts.ResourceIDs = []string{capture.ID}
@@ -638,7 +638,7 @@ func (n *Netplane) resumeHostRouteRun(ctx context.Context, w string, expected Se
 }
 
 func hostRouteRunResource(r hostRouteRun) contracts.ResourceClosure {
-	return contracts.ResourceClosure{ResourceID: r.ID, Kind: "host_route_handover", OwnerScope: "run", OwnerID: r.RunID, DeviceID: r.DeviceID, Critical: true, Status: "pending", Metadata: map[string]any{"sessionId": r.SessionID, "leaseId": r.LeaseID, "routeId": r.Selection.Route.RouteID}}
+	return contracts.ResourceClosure{ResourceID: r.ID, Kind: "host_route_handover", OwnerScope: "run", OwnerID: r.RunID, DeviceID: r.DeviceID, Status: "pending", Metadata: map[string]any{"sessionId": r.SessionID, "leaseId": r.LeaseID, "routeId": r.Selection.Route.RouteID}}
 }
 func (n *Netplane) closeHostRouteRunProducers(ctx context.Context, w, session, device, run string) error {
 	var r hostRouteRun
@@ -680,7 +680,7 @@ func (n *Netplane) closeHostRouteRunProducers(ctx context.Context, w, session, d
 		docs = append(docs, store.Doc{Kind: "host_route_attempt", ID: source.SourceID, Workspace: w, Expected: &sr, ReadOnly: true})
 	}
 	c := hostRouteRunResource(r)
-	c.Status, c.ProofRef = "closed", "host-route-run-producers-retired:"+r.ID+":"+r.Selection.OwnerHash
+	c.Status = "closed"
 	r.State = "retired"
 	docs = append(docs, store.Doc{Kind: "host_route_run", ID: r.ID, Workspace: w, Value: r, Expected: &rev}, store.Doc{Kind: "closure", ID: r.ID, Workspace: w, Value: c})
 	return n.DB.Batch(ctx, docs, "network.host_route_run_producers_retired", r.ID, nil)
@@ -707,7 +707,7 @@ func (n *Netplane) rollbackHostRouteBorrow(ctx context.Context, s Session, run s
 	}
 	owner.State = "returned"
 	c := hostRouteRunResource(owner)
-	c.Status, c.ProofRef = "closed", "host-route-borrow-not-transferred:"+owner.ID+":"+owner.Selection.OwnerHash
+	c.Status = "closed"
 	return n.DB.Batch(ctx, []store.Doc{{Kind: "host_route_run", ID: owner.ID, Workspace: s.WorkspaceID, Value: owner, Expected: &rev}, {Kind: "closure", ID: owner.ID, Workspace: s.WorkspaceID, Value: c}}, "network.host_route_borrow_returned", owner.ID, nil)
 }
 

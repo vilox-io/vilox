@@ -1,10 +1,10 @@
 {
   "android": {
-    "sourceHash": "5a0a33088d8deb77681f3e961202fc93fd785a1467c5087027c2b1531f8cd7f1",
+    "sourceHash": "8890bd3729688c5dbd9064eb382543a92cdeecb8568df274ae07e1e8b2d661c5",
     "files": [
       {
         "path": "device/android/app/build.gradle.kts",
-        "sha256": "761fe1d6c6a003837b2b1cafda96922bad27355e2574a002b66b6a7616edd991"
+        "sha256": "1118c5b136fb50549168bc932dc6cdef7a2bb9a0b53280b1f0039fe0427d4f84"
       },
       {
         "path": "device/android/app/src/main/AndroidManifest.xml",
