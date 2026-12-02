@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build an unsigned local HAP with the installed official DevEco SDK; no device commands."""
 from pathlib import Path
-import argparse,hashlib,json,os,subprocess,tempfile,zipfile
+import argparse,hashlib,json,os,subprocess,tempfile,time,zipfile
 ROOT=Path(__file__).resolve().parent.parent
 parser=argparse.ArgumentParser();parser.add_argument('--project',default='device/harmony',choices=['device/harmony','lab/app/harmony']);parser.add_argument('--target',default='default',choices=['default','ohosTest']);parser.add_argument('--deveco',default='/Applications/DevEco-Studio.app/Contents')
 parser.add_argument('--sdk',help='OpenHarmony SDK root containing 26.0.0; defaults to OHOS_BASE_SDK_HOME for Mobile/runner')
@@ -44,8 +44,18 @@ if args.project == 'device/harmony':
   finally:
    Path(temporary).unlink(missing_ok=True)
 if args.bridge_only:print('Harmony UiTest bridge material '+('verified' if args.check_bridge else 'generated'));raise SystemExit(0)
-with log.open('wb') as out:
- result=subprocess.run([str(devecoRoot/'tools/hvigor/bin/hvigorw'),'--mode','module','-p','product=default','-p','module=entry@'+args.target,'assembleHap','--no-incremental','--no-daemon'],cwd=project,env=environment,stdout=out,stderr=subprocess.STDOUT)
+app_manifest=project/'AppScope/app.json5'
+original_manifest=app_manifest.read_bytes() if args.project == 'device/harmony' else None
+try:
+ if original_manifest is not None:
+  document=json.loads(original_manifest)
+  document['app']['versionCode']=int(time.time())-1_700_000_000
+  app_manifest.write_text(json.dumps(document,ensure_ascii=False,indent=2)+'\n')
+ with log.open('wb') as out:
+  result=subprocess.run([str(devecoRoot/'tools/hvigor/bin/hvigorw'),'--mode','module','-p','product=default','-p','module=entry@'+args.target,'assembleHap','--no-incremental','--no-daemon'],cwd=project,env=environment,stdout=out,stderr=subprocess.STDOUT)
+finally:
+ if original_manifest is not None:
+  app_manifest.write_bytes(original_manifest)
 if result.returncode:
  # Keep the actual failure in the caller's immutable verification log too.
  print(log.read_text(errors='replace'),end='')
