@@ -1,6 +1,4 @@
-import { call } from "../bridge";
 import type { Device, PreparationSummary } from "../generated/protocol";
-import type { Perform } from "../types";
 import { Badge } from "../components/ui";
 
 const phases: Record<string, string> = {
@@ -41,15 +39,9 @@ const outcomes: Record<string, string> = {
 export function DevicePreparation({
   device,
   preparation,
-  workspace,
-  online,
-  perform,
 }: {
   device: Device;
   preparation?: PreparationSummary;
-  workspace: string;
-  online: boolean;
-  perform: Perform;
 }) {
   if (!preparation)
     return (
@@ -72,17 +64,6 @@ export function DevicePreparation({
           </li>
         ))}
       </ol>
-      {preparation.state !== "resources_closed" && (
-        <button
-          disabled={!online || !!device.holdId || !!device.activeInputId}
-          onClick={() => void perform(
-            () => call("device.closePreparationResources", workspace, { preparationId: preparation.preparationId }),
-            "执行连接已关闭，历史操作记录已保留。",
-          )}
-        >
-          断开执行连接
-        </button>
-      )}
       {preparation.state === "completed" && (
         <p className="muted">执行器已连接。完成原生验证并核对项目 App 范围与权限后，再判断本次界面任务是否可以开始。</p>
       )}

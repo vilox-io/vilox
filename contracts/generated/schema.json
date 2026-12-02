@@ -33297,31 +33297,6 @@
         "$ref": "#/$defs/RunDetails"
       }
     },
-    "device.closePreparationResources": {
-      "scope": "policy.admin",
-      "mutates": true,
-      "human": true,
-      "params": {
-        "type": "object",
-        "properties": {
-          "preparationId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "preparationId"
-        ],
-        "additionalProperties": false
-      },
-      "workspace": "required",
-      "cli": "agent stop",
-      "mcp": "",
-      "description": "device.closePreparationResources through the authoritative Vilox Engine.",
-      "mcpPolicy": "",
-      "result": {
-        "$ref": "#/$defs/PreparationRecord"
-      }
-    },
     "network.snapshots": {
       "scope": "view",
       "mutates": false,
@@ -34257,36 +34232,6 @@
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/DeviceOperation"
-      }
-    },
-    "device.resetExecution": {
-      "scope": "control.manual",
-      "human": false,
-      "workspace": "required",
-      "cli": "devices reset-execution",
-      "mcp": "vilox_act",
-      "description": "Recover the specified execution session without rebooting, clearing App data or replaying inputs. Supply the exact holdId when the device is occupied.",
-      "params": {
-        "type": "object",
-        "required": [
-          "deviceId"
-        ],
-        "additionalProperties": false,
-        "properties": {
-          "deviceId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "holdId": {
-            "type": "string",
-            "minLength": 1
-          }
-        }
-      },
-      "mutates": true,
-      "mcpPolicy": "device",
-      "result": {
-        "$ref": "#/$defs/Device"
       }
     },
     "plugin.list": {

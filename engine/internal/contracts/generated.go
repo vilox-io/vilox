@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "af0980adf1b48b155cd1f5d4e51c14806cbc228185ac1eff4ebda83345da413c"
+const SchemaHash = "5c7521e5569561157ee55e03e85007201cdcc744cc3b72ca1275431d69d4df2a"
 const NativeSchemaHash = "f0b7e67fd60e788b54101a804b6a415ee82e03adc88ee5488af500994802690d"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -4904,7 +4904,6 @@ var Methods = map[string]MethodInfo{
 	"case.tryDraft":                    {"run", true, false, "required", "", "vilox_test_run", "run", "case.tryDraft through the authoritative Vilox Engine.", "rpc", false},
 	"case.planDraft":                   {"run", true, false, "required", "", "vilox_test_run", "run", "case.planDraft through the authoritative Vilox Engine.", "caller", false},
 	"run.details":                      {"view", false, false, "required", "test details", "vilox_test_run", "view", "run.details through the authoritative Vilox Engine.", "rpc", false},
-	"device.closePreparationResources": {"policy.admin", true, true, "required", "agent stop", "", "", "device.closePreparationResources through the authoritative Vilox Engine.", "rpc", false},
 	"network.snapshots":                {"view", false, false, "required", "net capture snapshots", "vilox_net_capture", "view", "network.snapshots through the authoritative Vilox Engine.", "rpc", false},
 	"network.decodeProto":              {"view", false, true, "required", "", "", "", "network.decodeProto through the authoritative Vilox Engine.", "rpc", false},
 	"device.candidates":                {"view", false, false, "optional", "", "vilox_devices", "view", "device.candidates through the authoritative Vilox Engine.", "rpc", false},
@@ -4935,7 +4934,6 @@ var Methods = map[string]MethodInfo{
 	"network.mockState.get":            {"view", false, false, "required", "net mock status", "vilox_net_mock", "view", "Read a pinned Mock state generation.", "rpc", false},
 	"network.mockState.reset":          {"network.manual", true, false, "required", "net mock reset", "vilox_net_mock", "network", "Create a new Mock state generation; existing bindings keep their pins until explicit apply.", "rpc", true},
 	"device.operation.get":             {"view", false, false, "optional", "app status", "vilox_app", "view", "Read the original device operation and its recorded outcome without dispatching or replaying effects.", "rpc", false},
-	"device.resetExecution":            {"control.manual", true, false, "required", "devices reset-execution", "vilox_act", "device", "Recover the specified execution session without rebooting, clearing App data or replaying inputs. Supply the exact holdId when the device is occupied.", "rpc", false},
 	"plugin.list":                      {"view", false, false, "optional", "plugin list", "vilox_config", "view", "Manage installed CLI and testing extension packages.", "rpc", false},
 	"plugin.install":                   {"policy.admin", true, false, "optional", "plugin install", "", "", "Manage installed CLI and testing extension packages.", "rpc", false},
 	"plugin.enable":                    {"policy.admin", true, false, "optional", "plugin enable", "", "", "Manage installed CLI and testing extension packages.", "rpc", false},

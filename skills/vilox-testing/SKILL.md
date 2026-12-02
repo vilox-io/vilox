@@ -122,8 +122,7 @@ install the fixture CA in the system. Check the actual request scheme and the
 target App's trust result before diagnosing a certificate failure.
 
 An unknown preparation step is not automatically retried. Keep its durable
-ledger and resources. `device.closePreparationResources` is a separate human
-operation and closes only confirmed owned resources; it does not establish
+ledger and resources; closing confirmed owned resources does not establish
 that unknown native input or installation work terminated. A disconnected
 endpoint, absent process or absent package alone is not terminal evidence.
 

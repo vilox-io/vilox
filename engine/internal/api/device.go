@@ -57,8 +57,6 @@ func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contr
 		return d, e
 	case "device.connection.switchWireless":
 		return s.Authority.ConnectWireless(ctx, ws, str(x, "deviceId"))
-	case "device.closePreparationResources":
-		return s.Authority.ClosePreparationResources(ctx, ws, str(x, "preparationId"))
 	case "device.prepare":
 		prepared, err := s.Authority.Prepare(ctx, str(x, "deviceId"), providers.Preparation{WorkspaceID: ws, Artifact: str(x, "artifact"), TestArtifact: str(x, "testArtifact"), TeamID: str(x, "teamId"), Transport: str(x, "transport")})
 		if err != nil {
@@ -155,30 +153,6 @@ func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contr
 			return outcome, err
 		}
 		return s.manualInput(ctx, p, ws, h, x)
-	case "device.resetExecution":
-		device, err := s.Authority.Device(ctx, str(x, "deviceId"))
-		if err != nil {
-			return nil, err
-		}
-		requestedHold := str(x, "holdId")
-		if device.HoldID != "" {
-			hold, err := s.Authority.Hold(ctx, device.HoldID, ws)
-			if err != nil {
-				return nil, err
-			}
-			if hold.OwnerKind == "manual" && hold.PrincipalID != p.ID {
-				return nil, errors.New("FORBIDDEN")
-			}
-			if requestedHold != hold.HoldID {
-				return nil, errors.New("DEVICE_EXECUTION_OWNER_CHANGED")
-			}
-			if hold.OwnerKind == "run" {
-				return s.Orchestrator.ResetDeviceExecution(ctx, ws, device, hold)
-			}
-		} else if requestedHold != "" {
-			return nil, errors.New("DEVICE_EXECUTION_OWNER_CHANGED")
-		}
-		return s.Authority.ResetExecution(ctx, ws, device)
 	case "device.operation.get":
 		return s.Authority.Operation(ctx, ws, str(x, "operationId"))
 	default:
