@@ -92,6 +92,10 @@ advertised HTTP/TLS IP origins, process PID, random Lab instance, expiry, CA DER
 CA DER SHA256 and leaf DER SHA256. Receipt version `vilox-lab-fixture-tls-2`
 identifies this provenance. All listeners expose the same public `tlsFixture`
 declaration at `GET /qa/preparation`. That declaration contains no private key.
+`untrustedTlsOrigins` lists an additional ephemeral HTTPS listener per fixture IP.
+It uses a generated self-signed leaf certificate that no device trusts and is
+only for the `tls-preapplication` rejection case; it is not a product CA and the
+Engine creates no route to it.
 
 The endpoint also exposes `network.state`, `network.lanOrigins` and
 `network.unavailableOrigins`. Automatic fixture mode checks whether its selected
