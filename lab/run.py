@@ -183,8 +183,6 @@ def main():
         manifest = selected_manifest(collected, test_ids)
         params = {'definitionHash': definition, 'deviceIds': args.device, 'kind': 'draft',
                   'coverageTargets': targets}
-        if test_ids is not None:
-            params['testIds'] = test_ids
         started = engine.call('run.start', params)
         if not isinstance(started, dict) or not isinstance(started.get('runId'), str) or not started['runId']:
             raise ValueError('Engine did not return the started Lab run')
