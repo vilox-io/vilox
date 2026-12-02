@@ -34,7 +34,7 @@ test('期限：显式短动作超时不续期、不输入，后续正常动作�
 
 // A long action wait must outlast the removed thirty-second cap and end without input.
 test('期限：长动作等待超过旧的三十秒上限，到期不输入', {
-  timeoutMs: 60000, retry: 0, requires: { timeout: 'value', effect: 'value', waited: 'value' },
+  timeoutMs: 60000, retry: 0, requires: { timeout: 'value', effect: 'value', waited: 'value', untouched: 'ui' },
 }, async context => {
   await open(context, 'anim');
   const started = Date.now();
@@ -50,6 +50,7 @@ test('期限：长动作等待超过旧的三十秒上限，到期不输入', {
   await expect(code, 'timeout').toEqual('TIMEOUT');
   await expect(effect, 'effect').toEqual('not_applied');
   await expect(Date.now() - started > 30000, 'waited').toEqual(true);
+  await expect(id(context, 'lab-anim-count'), 'untouched').toHaveText('Taps: 0');
 });
 
 test('期限续跑：前一用例到期后独立用例仍可完成', {
