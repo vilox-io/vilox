@@ -230,7 +230,7 @@ def verify_ios_agent_delivery(runtime):
     return receipt
 
 
-def build(output, sign_identity=None, include_hub=False, unsigned=False,
+def build(output, sign_identity=None, unsigned=False,
           ios_runner_profile=None, ios_device_udids=()):
     selection = signing_selection(sign_identity, unsigned)
     import ios_agent
@@ -255,10 +255,10 @@ def build(output, sign_identity=None, include_hub=False, unsigned=False,
     # Frozen compile inputs and intermediate outputs belong to this build only;
     # final payloads, logs and provenance stay in the caller's candidate root.
     with tempfile.TemporaryDirectory(prefix='vilox-plugin-build-') as temporary:
-        _build_plugin(output, Path(temporary), before, build_id, selection, sign_identity, include_hub, physical_signing)
+        _build_plugin(output, Path(temporary), before, build_id, selection, sign_identity, physical_signing)
 
 
-def _build_plugin(output, work, before, build_id, selection, sign_identity, include_hub, physical_signing=None):
+def _build_plugin(output, work, before, build_id, selection, sign_identity, physical_signing=None):
     plugin = output / 'plugin'
     runtime = plugin / 'runtime'
     plugin.mkdir()
@@ -277,10 +277,6 @@ def _build_plugin(output, work, before, build_id, selection, sign_identity, incl
         if name == 'vilox':
             command += ['-ldflags', '-X main.buildVersion=' + version + ' -X main.buildSourceHash=' + source_hash]
         run(command + ['-o', runtime / 'bin' / name, './cmd/' + name], cwd=host)
-    hub_component = None
-    if include_hub:
-        from hub import build_component
-        hub_component = build_component(output / 'components/hub', before, version, build_id, engine=host)
     if sign_identity:
         write_json(output / 'development-signing.json', sign_binaries(runtime / 'bin', sign_identity))
     signing = verify_binaries(runtime / 'bin', selection)
@@ -389,7 +385,6 @@ def _build_plugin(output, work, before, build_id, selection, sign_identity, incl
                'plugin': str(plugin), 'version': version, 'buildId': build_id, 'sourceTreeSha256': source_hash,
                'sourceAfterSha256': after['sourceTreeSha256'], 'sourceStable': stable,
                'nativeQualificationAccepted': False, 'productionSigned': False,
-               'includeHub': include_hub, 'hub': hub_component,
                'developmentSigningPerformed': bool(sign_identity), 'localSigning': signing, 'iosAgentDelivery': ios_agent_delivery}
     if not stable:
         write_json(output / 'build-receipt.json', receipt)
@@ -695,7 +690,6 @@ def main():
     signing = item.add_mutually_exclusive_group(required=True)
     signing.add_argument('--sign-identity', help='explicit local Apple signing identity; no account changes or notarization')
     signing.add_argument('--unsigned', action='store_true', help='explicit unsigned development candidate; cannot replace an existing certificate-backed identity')
-    item.add_argument('--include-hub', action='store_true', help='also build a separate Hub component; never install or start it')
     item.add_argument('--ios-runner-profile', type=Path, help='exact physical XCTest Runner development profile')
     item.add_argument('--ios-device-udid', action='append', default=[], help='iPhone UDID covered by the Runner profile; repeat for each intended device')
     for name in ['verify', 'install', 'install-cli']:
@@ -708,7 +702,7 @@ def main():
     if args.action == 'build':
         output_existed = args.output.exists()
         try:
-            build(args.output, args.sign_identity, include_hub=args.include_hub, unsigned=args.unsigned,
+            build(args.output, args.sign_identity, unsigned=args.unsigned,
                   ios_runner_profile=args.ios_runner_profile, ios_device_udids=args.ios_device_udid)
         except BaseException as error:
             # Preserve failed compilation and changed-source attempts as well
