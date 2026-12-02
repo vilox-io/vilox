@@ -368,9 +368,9 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
         if primary_tls:
             request['hostOrigin'] = tls_endpoint
         qualification_tls = None
-        if fixture is not None and kind == 'simulator' and not any(plan[5] for plan in plans):
+        if fixture is not None and not any(plan[5] for plan in plans):
             qualification_origin = selected_origin
-            if platform == 'harmony':
+            if kind == 'physical' or platform == 'harmony':
                 qualification_origin = selected_lan_origin('auto', host_origin, declaration, network)
                 if read_instance(qualification_origin) != instance:
                     raise ValueError('the selected LAN origin is a different Lab server process')
