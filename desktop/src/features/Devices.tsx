@@ -820,7 +820,7 @@ export function DeviceCard({
         <div className="preparation" ref={setupSection} tabIndex={-1}>
           <h3>接入 {d.platform}</h3>
           {wirelessConnection && <p role="status">来自无线入口：<code>{wirelessConnection.target}</code> · {wirelessConnection.checkedAt} 已确认调试网络载体，设备 <code>{d.deviceId}</code>。当前原生控制：{d.control?.status ?? "未准备"}；仍需核对下面的准备或切换结果。</p>}
-          <DevicePreparation device={d} preparation={preparation} workspace={workspace} online={online} perform={perform} />
+          <DevicePreparation device={d} preparation={preparation} />
           {d.platform === "ios" && <p className="muted">iOS Agent 由本机 Vilox 准备执行连接时启动。请选择匹配的 .xctestrun 产物，从这里接入；设备桌面图标不提供独立启动入口。</p>}
           <ol>
             {(d.kind === "simulator"

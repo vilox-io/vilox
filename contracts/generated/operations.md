@@ -37,14 +37,12 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `device.app.terminate` | `vilox app terminate` | `vilox_app` | device | optional | `device.manage` |
 | `device.app.uninstall` | `vilox app uninstall` | `vilox_app` | device | optional | `device.manage` |
 | `device.candidates` | — | `vilox_devices` | view | optional | `view` |
-| `device.closePreparationResources` | `vilox agent stop` | — | — | required | `policy.admin` |
 | `device.connection.switchWireless` | `vilox devices connection switch-wireless` | — | — | required | `control.manual` |
 | `device.diagnostics` | `vilox devices diagnostics` | `vilox_devices` | view | optional | `view` |
 | `device.list` | `vilox devices` | `vilox_devices` | view | optional | `view` |
 | `device.operation.get` | `vilox app status` | `vilox_app` | view | optional | `view` |
 | `device.prepare` | `vilox agent install` | `vilox_devices` | device | required | `control.manual` |
 | `device.readiness` | `vilox devices readiness` | `vilox_devices` | view | optional | `view` |
-| `device.resetExecution` | `vilox devices reset-execution` | `vilox_act` | device | required | `control.manual` |
 | `device.route.close` | `vilox devices route close` | `vilox_devices` | device | required | `device.manage` |
 | `device.route.create` | `vilox devices route create` | `vilox_devices` | device | required | `device.manage` |
 | `device.route.get` | `vilox devices route get` | `vilox_devices` | device | required | `device.manage` |

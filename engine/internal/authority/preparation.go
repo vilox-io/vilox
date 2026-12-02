@@ -436,10 +436,6 @@ func (a *Authority) Preparations(ctx context.Context, workspace, device string) 
 
 // Closure runs only after the original executor has returned, in reverse resource order.
 // It cannot release input holds or turn an uncertain native effect into a success.
-func (a *Authority) ClosePreparationResources(ctx context.Context, workspace, id string) (contracts.PreparationRecord, error) {
-	return a.closePreparation(ctx, workspace, id, preparationClosure{}, map[string]bool{}, nil)
-}
-
 func (a *Authority) ClosePreparationCaptureSource(ctx context.Context, workspace, id string, authorization providers.SourceRetirementAuthorization) (contracts.PreparationRecord, error) {
 	if authorization.WorkspaceID != workspace || authorization.PreparationID == "" || a.PreparationSources == nil {
 		return contracts.PreparationRecord{}, errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
