@@ -34,7 +34,7 @@ type NetworkRequestAdmission struct {
 	Ordinal            uint64 `json:"ordinal"`
 }
 
-func (s *Store) writeInitialNetworkFlow(ctx context.Context, tx *sql.Tx, closures *closureTxn, workspace string, start InitialNetworkFlow) (NetworkFlowStartReceipt, error) {
+func (s *Store) writeInitialNetworkFlow(ctx context.Context, tx *sql.Tx, memory *memoryTxn, workspace string, start InitialNetworkFlow) (NetworkFlowStartReceipt, error) {
 	flow := start.Flow
 	if flow.FlowID == "" || flow.BindingID == "" || flow.SessionID == "" || flow.Lifecycle != "open" || !flow.Incomplete || flow.MockState != nil {
 		return NetworkFlowStartReceipt{}, ErrConflict
@@ -51,7 +51,7 @@ func (s *Store) writeInitialNetworkFlow(ctx context.Context, tx *sql.Tx, closure
 		if request.Workspace != workspace || request.FlowID != flow.FlowID || request.BindingID != flow.BindingID || request.RuleRevision != flow.RuleRevision || request.Pin.RuleID != flow.RuleID {
 			return NetworkFlowStartReceipt{}, ErrConflict
 		}
-		decision, err := s.allocateNetworkFlowState(ctx, tx, closures, request)
+		decision, err := s.allocateNetworkFlowState(ctx, tx, memory, request)
 		if errors.Is(err, ErrMockState) || errors.Is(err, ErrNotFound) {
 			return NetworkFlowStartReceipt{}, errors.Join(ErrConflict, ErrMockState)
 		}
@@ -61,7 +61,7 @@ func (s *Store) writeInitialNetworkFlow(ctx context.Context, tx *sql.Tx, closure
 		flow.MockState = &decision
 	}
 	docs[0].Value = flow
-	if _, err := s.writeDocuments(ctx, tx, closures, docs); err != nil {
+	if _, err := s.writeDocuments(ctx, tx, memory, docs); err != nil {
 		return NetworkFlowStartReceipt{}, err
 	}
 	event, err := tx.ExecContext(ctx, "INSERT INTO events(workspace,kind,subject,body,at) VALUES(?,?,?,?,?)", workspace, "flow.updated", flow.FlowID, []byte("{}"), Now())
@@ -87,10 +87,10 @@ func (s *Store) AssignNetworkFlowState(ctx context.Context, request MockAllocati
 		return decision, err
 	}
 	defer tx.Rollback()
-	txn := s.beginClosures()
+	txn := s.beginMemory()
 	defer txn.done()
 	var flow contracts.Flow
-	revision, err := mockRead(ctx, tx, "flow", request.FlowID, request.Workspace, &flow)
+	revision, err := s.mockRead(ctx, tx, txn, "flow", request.FlowID, request.Workspace, &flow)
 	if err != nil {
 		return decision, err
 	}

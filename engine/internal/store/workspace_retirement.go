@@ -62,13 +62,13 @@ func (s *Store) RetireWorkspace(ctx context.Context, source contracts.Workspace,
 		return retired, err
 	}
 	defer tx.Rollback()
-	txn := s.beginClosures()
+	txn := s.beginMemory()
 	defer txn.done()
 	var active bool
 	if err = tx.QueryRowContext(ctx, workspaceRetirementResourcesSQL, source.WorkspaceID).Scan(&active); err != nil {
 		return retired, err
 	}
-	if active || len(txn.active(source.WorkspaceID)) > 0 {
+	if active || len(txn.activeClosures(source.WorkspaceID)) > 0 {
 		return retired, errors.New("WORKSPACE_RESOURCE_ACTIVE")
 	}
 	source.RetiredInto = target.WorkspaceID

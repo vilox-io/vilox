@@ -35,8 +35,8 @@ func (s *Store) ListOwned(ctx context.Context, kind, workspace string, owners ..
 		}
 		args = append(args, owner)
 	}
-	if kind == "closure" {
-		return s.listClosures(workspace, owners), nil
+	if memoryKind(kind) {
+		return s.listMemory(kind, workspace, owners), nil
 	}
 	// The workspace index can otherwise win SQLite's cost estimate and scan
 	// every historical owner in the workspace before applying this predicate.

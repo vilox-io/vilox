@@ -29,7 +29,14 @@ func mockOrdinal(value string) (uint64, error) {
 	return n, nil
 }
 
-func mockRead(ctx context.Context, tx *sql.Tx, kind, id, workspace string, out any) (int64, error) {
+func (s *Store) mockRead(ctx context.Context, tx *sql.Tx, memory *memoryTxn, kind, id, workspace string, out any) (int64, error) {
+	if memoryKind(kind) {
+		row, ok := memory.lookup(kind, id)
+		if !ok || row.workspace != workspace {
+			return 0, ErrNotFound
+		}
+		return row.revision, contracts.DecodeJSON(row.body, out)
+	}
 	var raw []byte
 	var revision int64
 	err := tx.QueryRowContext(ctx, "SELECT body,revision FROM docs WHERE kind=? AND id=? AND workspace=?", kind, id, workspace).Scan(&raw, &revision)
@@ -42,8 +49,8 @@ func mockRead(ctx context.Context, tx *sql.Tx, kind, id, workspace string, out a
 	return revision, err
 }
 
-func (s *Store) commitMockState(ctx context.Context, tx *sql.Tx, closures *closureTxn, workspace, event, subject string, docs []Doc) error {
-	if _, err := s.writeDocuments(ctx, tx, closures, docs); err != nil {
+func (s *Store) commitMockState(ctx context.Context, tx *sql.Tx, memory *memoryTxn, workspace, event, subject string, docs []Doc) error {
+	if _, err := s.writeDocuments(ctx, tx, memory, docs); err != nil {
 		return err
 	}
 	if err := writeEvents(ctx, tx, []EventData{{Workspace: workspace, Kind: event, Subject: subject}}); err != nil {
@@ -52,7 +59,7 @@ func (s *Store) commitMockState(ctx context.Context, tx *sql.Tx, closures *closu
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	closures.commit()
+	memory.commit()
 	s.notify()
 	return nil
 }
@@ -66,15 +73,15 @@ func (s *Store) EnsureMockState(ctx context.Context, desired contracts.NetworkMo
 		return state, err
 	}
 	defer tx.Rollback()
-	txn := s.beginClosures()
+	txn := s.beginMemory()
 	defer txn.done()
-	_, err = mockRead(ctx, tx, "network_mock_state", desired.StateRef, desired.WorkspaceID, &state)
+	_, err = s.mockRead(ctx, tx, txn, "network_mock_state", desired.StateRef, desired.WorkspaceID, &state)
 	if err == nil {
 		if state.StateRef != desired.StateRef || state.WorkspaceID != desired.WorkspaceID || state.Scope != desired.Scope || state.RuleRevision != desired.RuleRevision || state.ProgramHash != desired.ProgramHash || state.StateID != desired.StateID || state.OriginBindingID != desired.OriginBindingID || state.OriginSessionID != desired.OriginSessionID || state.RuleID != desired.RuleID {
 			return state, ErrMockState
 		}
 		var generation contracts.NetworkMockStateGeneration
-		if _, err := mockRead(ctx, tx, "network_mock_generation", mockGenerationID(state.StateRef, state.HeadGeneration), state.WorkspaceID, &generation); err != nil {
+		if _, err := s.mockRead(ctx, tx, txn, "network_mock_generation", mockGenerationID(state.StateRef, state.HeadGeneration), state.WorkspaceID, &generation); err != nil {
 			return state, err
 		}
 		return state, nil
@@ -117,9 +124,9 @@ func (s *Store) ResetMockState(ctx context.Context, workspace, ref, expected str
 		return view, err
 	}
 	defer tx.Rollback()
-	txn := s.beginClosures()
+	txn := s.beginMemory()
 	defer txn.done()
-	revision, err := mockRead(ctx, tx, "network_mock_state", ref, workspace, &view.State)
+	revision, err := s.mockRead(ctx, tx, txn, "network_mock_state", ref, workspace, &view.State)
 	if err != nil {
 		return view, err
 	}
@@ -128,7 +135,7 @@ func (s *Store) ResetMockState(ctx context.Context, workspace, ref, expected str
 		return view, ErrConflict
 	}
 	var previous contracts.NetworkMockStateGeneration
-	if _, err := mockRead(ctx, tx, "network_mock_generation", mockGenerationID(ref, expected), workspace, &previous); err != nil {
+	if _, err := s.mockRead(ctx, tx, txn, "network_mock_generation", mockGenerationID(ref, expected), workspace, &previous); err != nil {
 		return view, err
 	}
 	if _, err := mockOrdinal(previous.Allocated); err != nil || previous.StateRef != ref || previous.Generation != expected {
@@ -154,7 +161,7 @@ type MockAllocation struct {
 // allocateNetworkFlowState runs inside the Flow selection transaction.
 // Header-only rules select at creation; body predicates select after the body
 // arrives. No counter or decision is visible before the same atomic commit.
-func (s *Store) allocateNetworkFlowState(ctx context.Context, tx *sql.Tx, closures *closureTxn, request MockAllocation) (decision contracts.NetworkMockDecision, err error) {
+func (s *Store) allocateNetworkFlowState(ctx context.Context, tx *sql.Tx, memory *memoryTxn, request MockAllocation) (decision contracts.NetworkMockDecision, err error) {
 	// Read only this selected pin; a binding may contain many unrelated rules.
 	// Bound Go memory independently of the binding's entire JSON document.
 	var state, revision, bindingID string
@@ -186,7 +193,7 @@ func (s *Store) allocateNetworkFlowState(ctx context.Context, tx *sql.Tx, closur
 		return decision, ErrMockState
 	}
 	var head contracts.NetworkMockState
-	if _, err := mockRead(ctx, tx, "network_mock_state", request.Pin.StateRef, request.Workspace, &head); err != nil {
+	if _, err := s.mockRead(ctx, tx, memory, "network_mock_state", request.Pin.StateRef, request.Workspace, &head); err != nil {
 		return decision, err
 	}
 	if head.StateRef != request.Pin.StateRef || head.RuleRevision != request.RuleRevision || head.ProgramHash != request.Pin.ProgramHash {
@@ -194,7 +201,7 @@ func (s *Store) allocateNetworkFlowState(ctx context.Context, tx *sql.Tx, closur
 	}
 	var generation contracts.NetworkMockStateGeneration
 	genID := mockGenerationID(head.StateRef, request.Pin.Generation)
-	genRevision, err := mockRead(ctx, tx, "network_mock_generation", genID, request.Workspace, &generation)
+	genRevision, err := s.mockRead(ctx, tx, memory, "network_mock_generation", genID, request.Workspace, &generation)
 	if err != nil {
 		return decision, err
 	}
@@ -224,7 +231,7 @@ func (s *Store) allocateNetworkFlowState(ctx context.Context, tx *sql.Tx, closur
 		return decision, ErrMockState
 	}
 	generation.Allocated = decision.Ordinal
-	_, err = s.writeDocuments(ctx, tx, closures, []Doc{
+	_, err = s.writeDocuments(ctx, tx, memory, []Doc{
 		{Kind: "network_mock_generation", ID: genID, Workspace: request.Workspace, Value: generation, Expected: &genRevision},
 		{Kind: "network_mock_allocation", ID: request.FlowID, Workspace: request.Workspace, Value: decision, CreateOnly: true},
 	})

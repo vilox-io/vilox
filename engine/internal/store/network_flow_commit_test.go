@@ -33,7 +33,7 @@ func TestInitialNetworkFlowAcceptsHostProxySourceWithoutDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	txn := db.beginClosures()
+	txn := db.beginMemory()
 	defer txn.done()
 	receipt, err := db.writeInitialNetworkFlow(ctx, tx, txn, workspace, InitialNetworkFlow{Flow: flow, Source: &source})
 	if err != nil {
@@ -88,7 +88,7 @@ func TestGetNetworkFlowSourceAcceptsHostProxySourceWithoutDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	txn := db.beginClosures()
+	txn := db.beginMemory()
 	defer txn.done()
 	if _, err := db.writeInitialNetworkFlow(ctx, tx, txn, workspace, InitialNetworkFlow{Flow: flow, Source: &source}); err != nil {
 		t.Fatalf("initial host-proxy flow: %v", err)
