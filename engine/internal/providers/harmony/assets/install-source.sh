@@ -50,7 +50,7 @@ state() {
   verify_root
   if [ ! -e "$root/claim" ] && [ ! -L "$root/claim" ]; then printf 'unclaimed\n'; return; fi
   ci=$(dir_identity "$root/claim")
-  if [ ! -f "$root/claim/owner" ] || [ ! -f "$root/claim/decision" ]; then fail SOURCE_CLAIM_INCOMPLETE; fi
+  if [ ! -f "$root/claim/owner" ] || [ ! -f "$root/claim/decision" ]; then printf 'claiming\n'; return; fi
   owner=$(small "$root/claim/owner"); oldifs=$IFS; IFS='
 '; set -- $owner; IFS=$oldifs
   [ "$#" = 8 ] || fail SOURCE_CLAIM_INVALID
