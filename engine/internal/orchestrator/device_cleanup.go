@@ -65,6 +65,13 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 				result = errors.Join(result, err)
 			}
 		}
+		d, err := o.Authority.Device(ctx, device)
+		if err != nil {
+			result = errors.Join(result, err)
+		} else {
+			result = errors.Join(result, o.Net.CloseSession(ctx, r.WorkspaceID, sessionID))
+			result = errors.Join(result, o.Authority.ClearDeviceNetwork(ctx, d))
+		}
 	}
 	if current.State != "released" {
 		result = errors.Join(result, o.Authority.Release(ctx, r.WorkspaceID, hold.HoldID))

@@ -43,10 +43,6 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `device.operation.get` | `vilox app status` | `vilox_app` | view | optional | `view` |
 | `device.prepare` | `vilox agent install` | `vilox_devices` | device | required | `control.manual` |
 | `device.readiness` | `vilox devices readiness` | `vilox_devices` | view | optional | `view` |
-| `device.route.close` | `vilox devices route close` | `vilox_devices` | device | required | `device.manage` |
-| `device.route.create` | `vilox devices route create` | `vilox_devices` | device | required | `device.manage` |
-| `device.route.get` | `vilox devices route get` | `vilox_devices` | device | required | `device.manage` |
-| `device.route.list` | `vilox devices route list` | `vilox_devices` | device | required | `device.manage` |
 | `device.wireless.connect` | `vilox devices wireless connect` | `vilox_devices` | device | required | `control.manual` |
 | `device.wireless.discover` | `vilox devices wireless discover` | `vilox_devices` | view | optional | `view` |
 | `device.wireless.pair` | `vilox devices wireless pair` | `vilox_devices` | device | required | `control.manual` |
@@ -95,7 +91,6 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `network.mockState.reset` | `vilox net mock reset` | `vilox_net_mock` | network | required | `network.manual` |
 | `network.open` | `vilox net capture start` | `vilox_net_capture` | network | required | `network.manual` |
 | `network.prepare` | `vilox net capture prepare` | `vilox_net_capture` | network | required | `network.manual` |
-| `network.prepareRoute` | `vilox net capture prepare-route` | `vilox_net_capture` | network | required | `network.manual` |
 | `network.recording.export` | `vilox net recording export` | `vilox_net_capture` | view | required | `view` |
 | `network.review` | `vilox net capture review` | `vilox_net_capture` | network | required | `network.manual` |
 | `network.route` | `vilox net capture route` | `vilox_net_capture` | view | required | `view` |
@@ -106,10 +101,6 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `network.snapshots` | `vilox net capture snapshots` | `vilox_net_capture` | view | required | `view` |
 | `network.status` | `vilox net capture status` | `vilox_net_capture` | view | required | `view` |
 | `network.streamChunks` | `vilox net capture stream-chunks` | `vilox_net_capture` | view | required | `view` |
-| `network.testSession.rebind` | `vilox net test-session rebind` | — | — | required | `network.manual` |
-| `network.testSession.start` | `vilox net test-session start` | — | — | required | `network.manual` |
-| `network.testSession.stop` | `vilox net test-session stop` | — | — | required | `network.manual` |
-| `network.testSessions` | `vilox net test-sessions` | `vilox_net_capture` | view | required | `view` |
 | `network.verify` | `vilox net capture verify` | `vilox_net_capture` | network | required | `network.manual` |
 | `plugin.copyAsset` | — | — | — | required | `run` |
 | `plugin.createCase` | — | — | — | required | `run` |

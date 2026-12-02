@@ -1,15 +1,14 @@
 // Original AI-generated case: case_9fadf4720c431210c8232ba25c79b366 revision 1.
 // Source SHA-256: e23d127c4df5932845c5929a749b5fdf95693bd957852329794c02ce62b4bb96
 // Current environment adaptation; original required checks and business expectations are preserved.
-import { test, expect, op, runtime, type TestContext } from '@vilox/test';
-import { deviceBackendURL, open, type LabPreparation } from '../lab';
+import { test, expect, op, type TestContext } from '@vilox/test';
+import { deviceBackendURL, HOST_ORIGIN, open } from '../lab';
 import { createAccount, removeAccount } from '../accounts';
 
 let runId: string;
 let accountCreated = false;
 let productsMock: Awaited<ReturnType<TestContext['net']['mock']>> | undefined;
-// open() validates this frozen preparation and the live server instance first.
-const controlOrigin = () => (runtime().projectConfig!.labPreparation as LabPreparation).hostOrigin;
+const controlOrigin = () => HOST_ORIGIN;
 const requestHost = (context: TestContext) => new URL(deviceBackendURL(context, '/')).hostname;
 
 test.beforeEach(async context => {

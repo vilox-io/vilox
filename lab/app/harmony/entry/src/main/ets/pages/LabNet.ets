@@ -38,6 +38,13 @@ export function labServer(): string {
   return server;
 }
 
+function labProxy(): http.HttpProxy | undefined {
+  const value = AppStorage.get<string>('labProxy') ?? '';
+  if (value.length === 0) { return undefined; }
+  const index = value.lastIndexOf(':');
+  return { host: value.substring(0, index), port: Number(value.substring(index + 1)), exclusionList: [] };
+}
+
 function headers(json: boolean): Record<string, string> {
   const h: Record<string, string> = {
     'X-Lab-Client': 'harmony',
@@ -62,6 +69,8 @@ export async function labRequest(method: http.RequestMethod, path: string, body?
       connectTimeout: 10000,
       expectDataType: http.HttpDataType.STRING,
     };
+    const proxy = labProxy();
+    if (proxy !== undefined) { options.usingProxy = proxy; }
     if (h2 === true) { options.usingProtocol = http.HttpProtocol.HTTP2; }
     const res = await client.request(labServer() + path, options);
     return { code: res.responseCode, body: typeof res.result === 'string' ? res.result : '' };
@@ -99,7 +108,10 @@ export function labWsEcho(text: string): Promise<string> {
       resolve(reply);
     });
     ws.on('error', (err) => { reject(err); });
-    ws.connect(url, { header: headers(false) });
+    const options: webSocket.WebSocketRequestOptions = { header: headers(false) };
+    const proxy = labProxy();
+    if (proxy !== undefined) { options.proxy = proxy; }
+    ws.connect(url, options);
   });
 }
 
@@ -146,8 +158,11 @@ function labStream(path: string, onChunk: (chunk: Uint8Array) => void,
       }
     });
     client.on('dataEnd', () => { ended = true; finish(); });
-    client.requestInStream(labServer() + path, { method: http.RequestMethod.GET, header: headers(false),
-      readTimeout: 30000, connectTimeout: 10000 })
+    const options: http.HttpRequestOptions = { method: http.RequestMethod.GET, header: headers(false),
+      readTimeout: 30000, connectTimeout: 10000 };
+    const proxy = labProxy();
+    if (proxy !== undefined) { options.usingProxy = proxy; }
+    client.requestInStream(labServer() + path, options)
       .then((code: number) => {
         status = code;
         if (code !== 200) { fail(new Error('HTTP ' + code)); } else { finish(); }
@@ -299,7 +314,7 @@ export async function labGrpcEcho(message: string): Promise<LabGrpcReply> {
     stage = 'tls_policy';
     const caPem = await grpcFixtureCA(origin);
     stage = 'system_proxy';
-    const proxy = await connection.getDefaultHttpProxy();
+    const proxy = labProxy() ?? await connection.getDefaultHttpProxy();
     stage = 'request'; requestInvoked = true;
     const res = await grpc.post(util.generateRandomUUID(true), origin + '/vilox.lab.v1.Lab/Echo',
       h, frame.buffer, proxy, caPem);

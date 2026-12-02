@@ -1,9 +1,7 @@
 import { defineConfig } from '@vilox/test';
 
-// Vilox Lab suite. Ids and texts come from ../spec.yaml; the backend is ../server.
-// ../prepare.py prepares authorized routes, collects/freezes labPreparation and
-// closes those routes after the consumer exits. open() rejects stale/missing routes.
-// Never load environment variables or a mutable endpoint file during attempts.
+// Vilox Lab suite. The suite reaches the backend at https://lab.vilox.test:9443
+// through the device proxy; lab/run.py configures the workspace.
 export default defineConfig({
   app: {
     android: { id: 'dev.vilox.lab' },

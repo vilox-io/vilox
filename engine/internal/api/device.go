@@ -16,9 +16,6 @@ func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contr
 	if strings.HasPrefix(r.Method, "device.wireless.") {
 		return s.wirelessDebugOperation(ctx, r)
 	}
-	if strings.HasPrefix(r.Method, "device.route.") {
-		return s.deviceRouteOperation(ctx, r)
-	}
 	if strings.HasPrefix(r.Method, "device.app.sdk.") {
 		return s.appSDKOperation(ctx, p, r)
 	}

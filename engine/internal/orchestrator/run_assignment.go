@@ -189,7 +189,7 @@ func (o *Orchestrator) Assign(ctx context.Context, workspace, runID string, expe
 			needs[change.DeviceID] = true
 		}
 	}
-	resolved, err := o.requireNetworkSessions(added, selected, needs)
+	resolved, err := o.requireNetworkSessions(ctx, workspace, run.DefinitionHash, added, selected, needs)
 	if err != nil {
 		return run, err
 	}

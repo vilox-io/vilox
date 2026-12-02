@@ -44,7 +44,7 @@ func runtimeMethod(method string) bool {
 }
 func closureMethod(method string) bool {
 	switch method {
-	case "run.cancel", "run.cancelDevice", "network.close", "network.decodeStream.close", "manual.close", "manual.stop", "device.route.close", "device.app.sdk.close", "recording.stop":
+	case "run.cancel", "run.cancelDevice", "network.close", "network.decodeStream.close", "manual.close", "manual.stop", "device.app.sdk.close", "recording.stop":
 		return true
 	}
 	return false

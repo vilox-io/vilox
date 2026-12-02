@@ -7,6 +7,8 @@ import (
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
+	"net"
+	"strconv"
 )
 
 // Compare wire values, not Go's incidental numeric containers: stored dynamic
@@ -159,8 +161,22 @@ func (n *Netplane) ProxyEndpoint(ctx context.Context, workspace, sessionID, devi
 	if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &sourceSession); err != nil {
 		return contracts.NetworkProxyEndpoint{}, err
 	}
-	if isHostRouteCapture(sourceSession) || isExplicitProxyCapture(sourceSession) {
+	if isHostRouteCapture(sourceSession) {
 		return contracts.NetworkProxyEndpoint{}, errors.New("SOURCE_HAS_NO_PROXY_ENDPOINT")
+	}
+	if isExplicitProxyCapture(sourceSession) {
+		_, portText, err := net.SplitHostPort(sourceSession.Address)
+		if err != nil {
+			return contracts.NetworkProxyEndpoint{}, err
+		}
+		port, err := strconv.Atoi(portText)
+		if err != nil {
+			return contracts.NetworkProxyEndpoint{}, err
+		}
+		return contracts.NetworkProxyEndpoint{
+			RouteID: sourceSession.RouteID, SessionID: sourceSession.SessionID,
+			BindingID: bindingID, ProxyAddress: "127.0.0.1:" + strconv.Itoa(port), SourceStrength: "route-only",
+		}, nil
 	}
 
 	if n.Routes == nil {
