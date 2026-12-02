@@ -5080,7 +5080,6 @@
                 },
                 "then": {
                   "required": [
-                    "admissionProof",
                     "systemConsent"
                   ]
                 }

@@ -1,6 +1,6 @@
 {
   "android": {
-    "sourceHash": "03eb031ee28dc99d4ff681d9507c9d5ce56dfe21255492c162bd990a252d6564",
+    "sourceHash": "dc81ffc454bf95b0b10d392e3a214b78242fa4a31a9845b7416666ffa6e7ab1d",
     "files": [
       {
         "path": "device/android/app/build.gradle.kts",
@@ -12,7 +12,7 @@
       },
       {
         "path": "device/android/app/src/main/assets/schema.json",
-        "sha256": "70f06a92d08963f7b65236559514a0ca6d7802a5ac376db32bf05e752bd1aeb6"
+        "sha256": "f0b7e67fd60e788b54101a804b6a415ee82e03adc88ee5488af500994802690d"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/AccessibilityNodes.kt",
@@ -245,7 +245,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "d1db37c186a48f33236616e336b0f7131695358d42d841c544a8ecef4605fa76",
+    "sourceHash": "ee90c92b966b459d69a97dc0dce963e18df0bbeabda18401ad417692a4433b56",
     "files": [
       {
         "path": "device/ios/AgentApp/Agent.entitlements",
@@ -361,7 +361,7 @@
       },
       {
         "path": "device/ios/Shared/schema.json",
-        "sha256": "70f06a92d08963f7b65236559514a0ca6d7802a5ac376db32bf05e752bd1aeb6"
+        "sha256": "f0b7e67fd60e788b54101a804b6a415ee82e03adc88ee5488af500994802690d"
       },
       {
         "path": "device/ios/Vilox.xcodeproj/project.pbxproj",
@@ -378,7 +378,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "e5be0a3231d764e13ac77cf94b76447da82a1085d7051ee18e7096dcbd8bbf1e",
+    "sourceHash": "ee0b1ac0a2356cd1b738a7c4f7375421c75eb5dfd44a5f6cdc0f21e3e2f61ace",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -570,7 +570,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/resources/rawfile/schema.json",
-        "sha256": "70f06a92d08963f7b65236559514a0ca6d7802a5ac376db32bf05e752bd1aeb6"
+        "sha256": "f0b7e67fd60e788b54101a804b6a415ee82e03adc88ee5488af500994802690d"
       },
       {
         "path": "device/harmony/entry/src/ohosTest/ets/pages/Index.ets",
