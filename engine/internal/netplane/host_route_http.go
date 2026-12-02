@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"golang.org/x/net/http2"
-	h2server "golang.org/x/net/viloxhttp2server"
 )
 
 type hostRouteProxyFormKey struct{}
@@ -86,12 +85,12 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 	serveH2 := func(h2conn net.Conn, upgrade *http.Request, settings []byte) {
 		locked := &writeConn{Conn: h2conn}
 		base := &http.Server{ConnState: func(_ net.Conn, state http.ConnState) { c.connectionState(state) }}
-		h2 := &h2server.Server{MaxConcurrentStreams: 32, MaxReadFrameSize: 1 << 20, IdleTimeout: 60 * time.Second}
+		h2 := &http2.Server{MaxConcurrentStreams: 32, MaxReadFrameSize: 1 << 20, IdleTimeout: 60 * time.Second}
 		if _, direct := ctx.Value(proxyHTTP2IngressKey{}).(*proxyHTTP2Ingress); direct {
 			base.MaxHeaderBytes, base.ReadHeaderTimeout = http.DefaultMaxHeaderBytes, 10*time.Second
 			h2.MaxDecoderHeaderTableSize = 4096
 		}
-		if err := h2server.ConfigureServer(base, h2); err != nil {
+		if err := http2.ConfigureServer(base, h2); err != nil {
 			return
 		}
 		c.mu.Lock()
@@ -114,7 +113,7 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 			in = in.WithContext(context.WithValue(in.Context(), tunnelHTTP2Key{}, true))
 			ownedHandler.ServeHTTP(out, in)
 		})
-		h2.ServeConn(locked, &h2server.ServeConnOpts{Context: ctx, Handler: h2Handler, UpgradeRequest: upgrade, Settings: settings})
+		h2.ServeConn(locked, &http2.ServeConnOpts{Context: ctx, Handler: h2Handler, UpgradeRequest: upgrade, Settings: settings})
 		admission.Lock()
 		sealed = true
 		admission.Unlock()
