@@ -130,6 +130,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	n := netplane.New(db, ev)
 	a.PreparationSources = n
 	n.ReadCaptureTrust = registry.ReadCaptureTrust
+	n.HarmonyCertificates = harmonyProvider
 	routeAdapters := map[string]proxyroute.Adapter{}
 	for _, provider := range ps {
 		if adapter, ok := provider.(proxyroute.Adapter); ok {

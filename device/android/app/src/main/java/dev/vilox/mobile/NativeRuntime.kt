@@ -1,5 +1,10 @@
 package dev.vilox.mobile
 
+import java.security.cert.X509Certificate
+import java.security.cert.CertificateFactory
+import java.security.MessageDigest
+import java.security.KeyStore
+import android.util.Base64
 import android.app.UiAutomation
 import android.content.Context
 import dev.vilox.mobile.protocol.PROTOCOL_VERSION
@@ -35,6 +40,37 @@ internal class NativeRuntime(
         .put("deviceId", config.deviceId).put("platform", "android")
         .put("session", encoded(session.status())).put("capabilities", executor.capabilities())
 
+    private fun captureTrust(payload: JSONObject): JSONObject {
+        validator.validate("NativeCaptureTrustRequest", payload)
+        require(payload.getString("deviceId") == config.deviceId &&
+            payload.getString("preparationId") == config.preparationId) { "NETWORK_CAPTURE_TRUST_BINDING_CHANGED" }
+        val expected = payload.getString("caSha256")
+        val expectedDigest = expected.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val certificateFactory = CertificateFactory.getInstance("X.509")
+        val rootDER = Base64.decode(payload.getString("caDer"), Base64.DEFAULT)
+        val digest = MessageDigest.getInstance("SHA-256")
+        require(MessageDigest.isEqual(digest.digest(rootDER), expectedDigest)) {
+            "NETWORK_CAPTURE_TRUST_REQUEST_INVALID"
+        }
+        val leafDER = Base64.decode(payload.getString("leafDer"), Base64.DEFAULT)
+        val leaf = certificateFactory.generateCertificate(leafDER.inputStream()) as X509Certificate
+        val trustedRoots = KeyStore.getInstance("AndroidCAStore").apply { load(null) }
+        // Match the actual trust store certificate bytes to the admitted root.
+        // Certificate aliases are provider metadata, not the CA identity.
+        val trusted = trustedRoots.aliases().asSequence().any { alias ->
+            val installedRoot = trustedRoots.getCertificate(alias) as? X509Certificate ?: return@any false
+            if (!MessageDigest.isEqual(digest.digest(installedRoot.encoded), expectedDigest)) return@any false
+            runCatching {
+                installedRoot.checkValidity()
+                leaf.checkValidity()
+                leaf.verify(installedRoot.publicKey)
+            }.isSuccess
+        }
+        return JSONObject().put("deviceId", config.deviceId).put("preparationId", config.preparationId)
+            .put("caSha256", expected).put("trustVerified", trusted)
+            .also { validator.validate("NativeCaptureTrustResult", it) }
+    }
+
     private fun verifySdk(expectedSessionId: String? = null) {
         val (current, native, task) = synchronized(lifecycle) {
             if (expectedSessionId != null) require(expectedSessionId == session.id) { "EXECUTION_SESSION_CHANGED" }
@@ -52,6 +88,7 @@ internal class NativeRuntime(
         val started = System.nanoTime()
         try {
         when (path) {
+            "/v2/network-capture/trust" -> return captureTrust(payload)
             "/v2/hello" -> {
                 validator.validate("NativeHelloRequest", payload)
                 require(payload.getString("deviceId") == config.deviceId) { "EXECUTION_DEVICE_CHANGED" }
