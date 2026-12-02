@@ -191,6 +191,12 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	if e = startup.run(ctx, "runtime.reset", db.ResetRuntimeState); e != nil {
 		return e
 	}
+	if e = startup.run(ctx, "network.ca", func(context.Context) error {
+		_, err := netplane.EnsureHostCA(db)
+		return err
+	}); e != nil {
+		return e
+	}
 	orch := orchestrator.New(db, a, ev, n, supervisor)
 	orch.SDK = sdk
 	if err := ctx.Err(); err != nil {
