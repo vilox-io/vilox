@@ -12,13 +12,13 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `case.collect` | `vilox test collect` | `vilox_test_run` | run | required | `run` |
 | `case.exportTS` | `vilox test export` | `vilox_test_run` | view | required | `view` |
 | `case.freeze` | `vilox test freeze` | `vilox_test_run` | freeze | required | `run` |
-| `case.get` | — | `vilox_test_run` | view | required | `view` |
-| `case.list` | — | `vilox_test_run` | view | required | `view` |
-| `case.planDraft` | — | `vilox_test_run` | run | required | `run` |
+| `case.get` | `vilox case get` | `vilox_test_run` | view | required | `view` |
+| `case.list` | `vilox case list` | `vilox_test_run` | view | required | `view` |
+| `case.planDraft` | `vilox case plan` | `vilox_test_run` | run | required | `run` |
 | `case.prepareDraft` | `vilox test prepare-draft` | `vilox_test_run` | run | required | `run` |
-| `case.qualify` | — | `vilox_test_run` | run | required | `run` |
-| `case.save` | — | `vilox_test_run` | run | required | `run` |
-| `case.tryDraft` | — | `vilox_test_run` | run | required | `run` |
+| `case.qualify` | `vilox case qualify` | `vilox_test_run` | run | required | `run` |
+| `case.save` | `vilox case save` | `vilox_test_run` | run | required | `run` |
+| `case.tryDraft` | `vilox case try` | `vilox_test_run` | run | required | `run` |
 | `coverage.get` | `vilox coverage get` | `vilox_test_run` | view | required | `view` |
 | `coverage.import` | `vilox coverage import` | `vilox_test_run` | run | required | `run` |
 | `coverage.list` | `vilox coverage list` | `vilox_test_run` | view | required | `view` |
@@ -36,7 +36,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `device.app.sdk.connect` | `vilox app sdk connect` | `vilox_app` | device | required | `control.manual` |
 | `device.app.terminate` | `vilox app terminate` | `vilox_app` | device | optional | `device.manage` |
 | `device.app.uninstall` | `vilox app uninstall` | `vilox_app` | device | optional | `device.manage` |
-| `device.candidates` | — | `vilox_devices` | view | optional | `view` |
+| `device.candidates` | `vilox devices candidates` | `vilox_devices` | view | optional | `view` |
 | `device.connection.switchWireless` | `vilox devices connection switch-wireless` | — | — | required | `control.manual` |
 | `device.diagnostics` | `vilox devices diagnostics` | `vilox_devices` | view | optional | `view` |
 | `device.list` | `vilox devices` | `vilox_devices` | view | optional | `view` |
@@ -48,27 +48,27 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `device.wireless.pair` | `vilox devices wireless pair` | `vilox_devices` | device | required | `control.manual` |
 | `engine.status` | — | — | — | optional | `view` |
 | `engine.stop` | — | — | — | optional | `engine.manage` |
-| `evidence.read` | — | `vilox_trace` | view | required | `view` |
+| `evidence.read` | `vilox trace evidence` | `vilox_trace` | view | required | `view` |
 | `explore.prepare` | `vilox explore prepare` | `vilox_explore` | run | required | `run` |
 | `explore.start` | `vilox explore start` | `vilox_explore` | run | required | `run` |
 | `goal.decide` | `vilox explore decide` | `vilox_explore` | run | required | `run` |
 | `goal.get` | `vilox explore status` | `vilox_explore` | view | required | `view` |
 | `input.get` | `vilox input get` | `vilox_act` | view | required | `view` |
-| `manual.action` | — | `vilox_act` | device | required | `control.manual` |
-| `manual.close` | — | `vilox_screen` | device | required | `control.manual` |
-| `manual.collect` | — | `vilox_assert` | device | required | `control.manual` |
+| `manual.action` | `vilox screen act` | `vilox_act` | device | required | `control.manual` |
+| `manual.close` | `vilox screen close` | `vilox_screen` | device | required | `control.manual` |
+| `manual.collect` | `vilox screen collect` | `vilox_assert` | device | required | `control.manual` |
 | `manual.input` | — | — | — | required | `control.manual` |
-| `manual.observe` | — | `vilox_screen` | device | required | `control.manual` |
-| `manual.open` | — | `vilox_screen` | device | required | `control.manual` |
-| `manual.renew` | — | `vilox_screen` | device | required | `control.manual` |
-| `manual.scroll` | — | `vilox_act` | device | required | `control.manual` |
-| `manual.stop` | — | `vilox_screen` | device | required | `control.manual` |
-| `manual.wait` | — | `vilox_assert` | device | required | `control.manual` |
+| `manual.observe` | `vilox screen observe` | `vilox_screen` | device | required | `control.manual` |
+| `manual.open` | `vilox screen open` | `vilox_screen` | device | required | `control.manual` |
+| `manual.renew` | `vilox screen renew` | `vilox_screen` | device | required | `control.manual` |
+| `manual.scroll` | `vilox screen scroll` | `vilox_act` | device | required | `control.manual` |
+| `manual.stop` | `vilox screen stop` | `vilox_screen` | device | required | `control.manual` |
+| `manual.wait` | `vilox screen wait` | `vilox_assert` | device | required | `control.manual` |
 | `media.close` | — | — | — | required | `control.manual` |
 | `media.open` | — | — | — | required | `control.manual` |
 | `model.configure` | `vilox config model-set` | — | — | required | `policy.admin` |
 | `model.get` | `vilox config model` | `vilox_config` | view | required | `view` |
-| `model.review` | — | `vilox_config` | run | required | `run` |
+| `model.review` | `vilox config model-review` | `vilox_config` | run | required | `run` |
 | `network.apply` | `vilox net mock apply` | `vilox_net_mock` | network | required | `network.manual` |
 | `network.authorize` | `vilox net capture authorize` | — | — | required | `network.manual` |
 | `network.ca` | `vilox net capture ca` | `vilox_net_capture` | network | required | `network.manual` |
@@ -112,33 +112,33 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `plugin.remove` | `vilox plugin remove` | — | — | optional | `policy.admin` |
 | `policy.get` | `vilox config policy` | `vilox_config` | view | required | `view` |
 | `policy.update` | `vilox config policy-set` | — | — | required | `policy.admin` |
-| `recording.input` | — | `vilox_recording` | device | required | `control.manual` |
-| `recording.start` | — | `vilox_recording` | device | required | `control.manual` |
-| `recording.status` | — | `vilox_recording` | device | required | `control.manual` |
-| `recording.stop` | — | `vilox_recording` | device | required | `control.manual` |
+| `recording.input` | `vilox recording input` | `vilox_recording` | device | required | `control.manual` |
+| `recording.start` | `vilox recording start` | `vilox_recording` | device | required | `control.manual` |
+| `recording.status` | `vilox recording status` | `vilox_recording` | device | required | `control.manual` |
+| `recording.stop` | `vilox recording stop` | `vilox_recording` | device | required | `control.manual` |
 | `report.brief` | `vilox trace brief` | `vilox_trace` | view | required | `view` |
-| `report.close` | — | `vilox_trace` | view | required | `view` |
+| `report.close` | `vilox trace report-close` | `vilox_trace` | view | required | `view` |
 | `report.export` | `vilox trace export` | `vilox_trace` | view | required | `view` |
-| `report.exportClose` | — | `vilox_trace` | view | required | `view` |
-| `report.exportRead` | — | `vilox_trace` | view | required | `view` |
+| `report.exportClose` | `vilox trace export-close` | `vilox_trace` | view | required | `view` |
+| `report.exportRead` | `vilox trace export-read` | `vilox_trace` | view | required | `view` |
 | `report.get` | `vilox trace show` | `vilox_trace` | view | required | `view` |
-| `report.open` | — | `vilox_trace` | view | required | `view` |
-| `report.renew` | — | `vilox_trace` | view | required | `view` |
+| `report.open` | `vilox trace report-open` | `vilox_trace` | view | required | `view` |
+| `report.renew` | `vilox trace report-renew` | `vilox_trace` | view | required | `view` |
 | `run.assign` | `vilox test assign` | `vilox_test_run` | run | required | `run` |
 | `run.cancel` | `vilox test cancel` | `vilox_test_run` | run | required | `run` |
 | `run.cancelDevice` | `vilox test cancel-device` | `vilox_test_run` | run | required | `run` |
 | `run.details` | `vilox test details` | `vilox_test_run` | view | required | `view` |
 | `run.list` | `vilox test list` | `vilox_test_run` | view | required | `view` |
-| `run.start` | — | `vilox_test_run` | run | required | `run` |
+| `run.start` | `vilox test start` | `vilox_test_run` | run | required | `run` |
 | `run.status` | `vilox test status` | `vilox_test_run` | view | required | `view` |
-| `run.trace` | — | `vilox_trace` | view | required | `view` |
+| `run.trace` | `vilox trace run` | `vilox_trace` | view | required | `view` |
 | `run.triage` | `vilox trace triage` | `vilox_trace` | run | required | `run` |
 | `studio.page` | `vilox history list` | — | — | required | `view` |
 | `studio.snapshot` | — | — | — | optional | `view` |
 | `studio.status` | — | — | — | optional | `view` |
-| `verification.report` | — | `vilox_test_run` | view | required | `view` |
-| `verification.status` | — | `vilox_test_run` | view | required | `view` |
-| `verification.submit` | — | `vilox_test_run` | run | required | `run` |
+| `verification.report` | `vilox verify report` | `vilox_test_run` | view | required | `view` |
+| `verification.status` | `vilox verify status` | `vilox_test_run` | view | required | `view` |
+| `verification.submit` | `vilox verify submit` | `vilox_test_run` | run | required | `run` |
 | `workspace.create` | `vilox workspace create` | — | — | optional | `policy.admin` |
 | `workspace.fileRead` | — | — | — | required | `view` |
 | `workspace.files` | — | — | — | required | `view` |

@@ -24239,7 +24239,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "screen open",
       "mcp": "vilox_screen",
       "description": "manual.open through the authoritative Vilox Engine.",
       "mcpPolicy": "device",
@@ -24264,7 +24264,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "screen renew",
       "mcp": "vilox_screen",
       "description": "manual.renew through the authoritative Vilox Engine.",
       "mcpPolicy": "device",
@@ -24299,7 +24299,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "screen close",
       "mcp": "vilox_screen",
       "description": "manual.close through the authoritative Vilox Engine.",
       "mcpPolicy": "device",
@@ -24329,7 +24329,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "screen stop",
       "mcp": "vilox_screen",
       "description": "manual.stop through the authoritative Vilox Engine.",
       "mcpPolicy": "device",
@@ -24373,7 +24373,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "screen observe",
       "mcp": "vilox_screen",
       "description": "manual.observe through the authoritative Vilox Engine.",
       "mcpPolicy": "device",
@@ -24457,7 +24457,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "case list",
       "mcp": "vilox_test_run",
       "description": "case.list through the authoritative Vilox Engine.",
       "mcpPolicy": "view",
@@ -24557,7 +24557,7 @@
         ]
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "case save",
       "mcp": "vilox_test_run",
       "description": "case.save through the authoritative Vilox Engine.",
       "mcpPolicy": "run",
@@ -24894,7 +24894,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "verify submit",
       "mcp": "vilox_test_run",
       "description": "verification.submit through the authoritative Vilox Engine.",
       "mcpPolicy": "run",
@@ -24920,7 +24920,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "verify status",
       "mcp": "vilox_test_run",
       "description": "verification.status through the authoritative Vilox Engine.",
       "mcpPolicy": "view",
@@ -24945,7 +24945,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "verify report",
       "mcp": "vilox_test_run",
       "description": "verification.report through the authoritative Vilox Engine.",
       "mcpPolicy": "view",
@@ -25068,7 +25068,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "test start",
       "mcp": "vilox_test_run",
       "description": "Freeze case × coverage-target cells and assign them across the explicit compatible device pool; candidate count never changes coverage.",
       "mcpPolicy": "run",
@@ -25274,7 +25274,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "trace evidence",
       "mcp": "vilox_trace",
       "description": "evidence.read through the authoritative Vilox Engine.",
       "mcpPolicy": "view",
@@ -25770,7 +25770,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "config model-review",
       "mcp": "vilox_config",
       "description": "model.review through the authoritative Vilox Engine.",
       "mcpPolicy": "run",
@@ -25922,7 +25922,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "trace report-open",
       "mcp": "vilox_trace",
       "description": "report.open through the authoritative Vilox Engine.",
       "mcpPolicy": "view",
@@ -25947,7 +25947,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "trace report-renew",
       "mcp": "vilox_trace",
       "description": "report.renew through the authoritative Vilox Engine.",
       "mcpPolicy": "view",
@@ -25972,7 +25972,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "trace report-close",
       "mcp": "vilox_trace",
       "description": "report.close through the authoritative Vilox Engine.",
       "mcpPolicy": "view",
@@ -26034,7 +26034,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "case try",
       "mcp": "vilox_test_run",
       "description": "case.tryDraft through the authoritative Vilox Engine.",
       "mcpPolicy": "run",
@@ -26060,7 +26060,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "case plan",
       "mcp": "vilox_test_run",
       "description": "case.planDraft through the authoritative Vilox Engine.",
       "mcpPolicy": "run",
@@ -26154,7 +26154,7 @@
         "additionalProperties": false
       },
       "workspace": "optional",
-      "cli": "",
+      "cli": "devices candidates",
       "mcp": "vilox_devices",
       "description": "device.candidates through the authoritative Vilox Engine.",
       "mcpPolicy": "view"
@@ -26209,7 +26209,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "trace export-read",
       "mcp": "vilox_trace",
       "description": "report.exportRead through the authoritative Vilox Engine.",
       "mcpPolicy": "view",
@@ -26235,7 +26235,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "trace export-close",
       "mcp": "vilox_trace",
       "description": "report.exportClose through the authoritative Vilox Engine.",
       "mcpPolicy": "view",
@@ -26743,7 +26743,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "case get",
       "mcp": "vilox_test_run",
       "description": "Read one current draft by exact workspace and case identity, including its actual CAS revision. A missing draft is NOT_FOUND; no other drafts or versions are scanned.",
       "mcpPolicy": "view",
@@ -26774,7 +26774,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "screen wait",
       "mcp": "vilox_assert",
       "description": "Native wait through the shared Vilox Device execution path.",
       "mcpPolicy": "device",
@@ -26806,7 +26806,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "screen act",
       "mcp": "vilox_act",
       "description": "Native action through the shared Vilox Device execution path.",
       "mcpPolicy": "device",
@@ -26838,7 +26838,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "screen scroll",
       "mcp": "vilox_act",
       "description": "Native scroll through the shared Vilox Device execution path.",
       "mcpPolicy": "device",
@@ -26870,7 +26870,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "screen collect",
       "mcp": "vilox_assert",
       "description": "Native collect through the shared Vilox Device execution path.",
       "mcpPolicy": "device",
@@ -27346,7 +27346,7 @@
         "additionalProperties": false
       },
       "workspace": "required",
-      "cli": "",
+      "cli": "case qualify",
       "mcp": "vilox_test_run",
       "description": "Run a saved TypeScript draft in two fresh attempts per applicable case and device with model calls forbidden; qualification never accepts a baseline.",
       "mcpPolicy": "run",
@@ -27716,7 +27716,7 @@
       "result": {
         "$ref": "#/$defs/RunTracePage"
       },
-      "cli": "",
+      "cli": "trace run",
       "mcp": "vilox_trace",
       "mcpPolicy": "view",
       "description": "Page persisted, provably run-owned event history separately from current input facts. after/next are event sequence cursors; inputAfter/inputNext are current-input cursors. Only explicit afterInput links supply frames. Generic worker-step and device-log producers are not available."
@@ -27747,7 +27747,7 @@
       "result": {
         "$ref": "#/$defs/RecordingSession"
       },
-      "cli": "",
+      "cli": "recording start",
       "mcp": "vilox_recording",
       "mcpPolicy": "device",
       "description": "Durable principal-bound recording; exact original inputs only, never replay unresolved effects."
@@ -27773,7 +27773,7 @@
       "result": {
         "$ref": "#/$defs/RecordingSession"
       },
-      "cli": "",
+      "cli": "recording status",
       "mcp": "vilox_recording",
       "mcpPolicy": "device",
       "description": "Durable principal-bound recording; exact original inputs only, never replay unresolved effects."
@@ -27825,7 +27825,7 @@
       "result": {
         "$ref": "#/$defs/RecordingInputResult"
       },
-      "cli": "",
+      "cli": "recording input",
       "mcp": "vilox_recording",
       "mcpPolicy": "device",
       "description": "Durable principal-bound recording; exact original inputs only, never replay unresolved effects."
@@ -27851,7 +27851,7 @@
       "result": {
         "$ref": "#/$defs/RecordingSession"
       },
-      "cli": "",
+      "cli": "recording stop",
       "mcp": "vilox_recording",
       "mcpPolicy": "device",
       "description": "Durable principal-bound recording; exact original inputs only, never replay unresolved effects."
