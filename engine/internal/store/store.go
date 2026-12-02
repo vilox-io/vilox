@@ -89,7 +89,7 @@ func Open(root string) (*Store, error) {
 	if err = os.Chmod(root, 0700); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", sqliteURI(filepath.Join(root, "state.sqlite"), url.Values{"mode": {"rwc"}, "_pragma": {"journal_mode(WAL)", "synchronous(NORMAL)", "busy_timeout(5000)", "foreign_keys(ON)"}}))
+	db, err := sql.Open("sqlite", sqliteURI(filepath.Join(root, StateFile), url.Values{"mode": {"rwc"}, "_pragma": {"journal_mode(WAL)", "synchronous(NORMAL)", "busy_timeout(5000)", "foreign_keys(ON)"}}))
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +166,7 @@ func Open(root string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	for _, f := range []string{"state.sqlite", "state.sqlite-wal", "state.sqlite-shm"} {
+	for _, f := range []string{StateFile, StateFile + "-wal", StateFile + "-shm"} {
 		if err = os.Chmod(filepath.Join(root, f), 0600); err != nil && !os.IsNotExist(err) {
 			db.Close()
 			return nil, err
