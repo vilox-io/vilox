@@ -237,7 +237,15 @@ export struct HybridScreen {
   @StorageProp('labHybridFrom') fromWeb: string = '';
   private controller: webview.WebviewController = new webview.WebviewController();
 
-  aboutToAppear(): void { webview.WebviewController.setWebDebuggingAccess(true, 9222); }
+  aboutToAppear(): void {
+    webview.WebviewController.setWebDebuggingAccess(true, 9222);
+    const value = AppStorage.get<string>('labProxy') ?? '';
+    if (value.length > 0) {
+      const config = new webview.ProxyConfig();
+      config.insertProxyRule('http://' + value, webview.ProxySchemeFilter.MATCH_ALL_SCHEMES);
+      webview.ProxyController.applyProxyOverride(config, () => {});
+    }
+  }
 
   build() {
     Column({ space: 8 }) {
