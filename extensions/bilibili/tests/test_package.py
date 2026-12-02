@@ -129,7 +129,7 @@ class BilibiliPackageTest(unittest.TestCase):
                          ["trailers"]["grpc-status"], ["8"])
         self.command("plugin", "remove", "--id", "vilox-bilibili")
         self.assertEqual(self.command("plugin", "list"), [])
-        self.assertFalse((self.state / "state.sqlite").exists())
+        self.assertFalse((self.state / "vilox.sqlite").exists())
 
     def test_installed_hassan_header_filter_keeps_scope_and_mixed_diagnostics(self):
         source = {"id": 2, "scene_type": 2, "status": 0, "path": "reg:/feed/.*",

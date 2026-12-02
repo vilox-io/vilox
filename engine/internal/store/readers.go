@@ -31,7 +31,7 @@ func (s *Store) openReaders() error {
 	if !fixed {
 		return errors.New("SQLITE_WAL_RUNTIME_UNSUPPORTED")
 	}
-	db, err := sql.Open("sqlite", sqliteURI(filepath.Join(s.Root, "state.sqlite"), url.Values{"mode": {"ro"}, "_pragma": {"query_only(ON)", "busy_timeout(5000)"}}))
+	db, err := sql.Open("sqlite", sqliteURI(filepath.Join(s.Root, StateFile), url.Values{"mode": {"ro"}, "_pragma": {"query_only(ON)", "busy_timeout(5000)"}}))
 	if err != nil {
 		return err
 	}
