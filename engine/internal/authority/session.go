@@ -280,6 +280,7 @@ func (a *Authority) recordSessionEnded(ctx context.Context, workspace string, ex
 		}
 	}
 	d.ActiveInputID = ""
+	d.Control = contracts.DeviceControl{Status: "disconnected", CheckedAt: store.Now(), Basis: "native execution is stopped", SessionID: d.SessionID}
 	resource, err := a.nativeSessionClosure(ctx, d)
 	if err != nil {
 		return err

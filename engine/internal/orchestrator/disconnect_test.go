@@ -130,7 +130,7 @@ func newDisconnectHarness(t *testing.T, count int) *disconnectHarness {
 		if err := db.Put(ctx, "device", device.DeviceID, "", device); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Put(ctx, "preparation", preparationID, "", contracts.PreparationRecord{
+		if err := db.Put(ctx, "preparation", preparationID, workspace, contracts.PreparationRecord{
 			PreparationID: preparationID, WorkspaceID: workspace, DeviceID: device.DeviceID, Kind: "run",
 			State: "completed", BaseDevice: device, CandidateDevice: device,
 			BindingProof: map[string]any{"identity": "test"}, Resources: []contracts.ResourceClosure{},
