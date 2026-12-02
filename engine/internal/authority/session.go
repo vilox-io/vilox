@@ -405,50 +405,26 @@ func (a *Authority) ResetExecution(ctx context.Context, workspace string, expect
 }
 
 func (a *Authority) publishSession(ctx context.Context, workspace string, expected contracts.Device, hello contracts.NativeHello) (contracts.Device, error) {
-	d, _, err := a.publishSessionForRead(ctx, workspace, expected, hello, "", nil)
+	d, err := a.publishSessionForRead(ctx, workspace, expected, hello, "", nil)
 	return d, err
 }
 
-func (a *Authority) publishSessionForRead(ctx context.Context, workspace string, expected contracts.Device, hello contracts.NativeHello, attemptID string, readStopVersion *uint64) (contracts.Device, *store.NativeSessionHandoff, error) {
+func (a *Authority) publishSessionForRead(ctx context.Context, workspace string, expected contracts.Device, hello contracts.NativeHello, attemptID string, readStopVersion *uint64) (contracts.Device, error) {
 	lane := a.lane(expected.DeviceID)
 	lane.Lock()
 	defer lane.Unlock()
 	d, err := a.Device(ctx, expected.DeviceID)
 	if err != nil {
-		return d, nil, err
+		return d, err
 	}
 	if !sameRecoveryGeneration(expected, d) || providers.ValidateHello(hello, d) != nil || hello.Session.State != "idle" {
-		return d, nil, errors.New("NATIVE_SESSION_REPLACEMENT_INVALID")
+		return d, errors.New("NATIVE_SESSION_REPLACEMENT_INVALID")
 	}
 	// The shared connection retains its setup owner when another workspace
 	// resumes it. Validate the old binding before publishing the new session.
 	preparation, err := a.completedPreparationBinding(ctx, d)
 	if err != nil {
-		return d, nil, err
-	}
-	oldSessionID := d.SessionID
-	var handoff *store.NativeSessionHandoff
-	if readStopVersion != nil && attemptID != "" {
-		var attempt contracts.Attempt
-		if _, err = a.Store.GetInWorkspace(ctx, "attempt", attemptID, workspace, &attempt); err != nil {
-			return d, nil, err
-		}
-		var closure contracts.ResourceClosure
-		if _, err = a.Store.GetInWorkspace(ctx, "closure", sessionResourceID(d.DeviceID, oldSessionID), workspace, &closure); err != nil {
-			return d, nil, err
-		}
-		if attempt.RunID == "" ||
-			attempt.SessionIDAtStart == "" || attempt.SealedAt != "" || attempt.Lifecycle != "running" {
-			return d, nil, errors.New("NATIVE_SESSION_HANDOFF_CLOSURE_UNCONFIRMED")
-		}
-		handoff = &store.NativeSessionHandoff{
-			Contract: store.NativeSessionHandoffContract, WorkspaceID: workspace,
-			DeviceID: d.DeviceID, RunID: attempt.RunID, AttemptID: attemptID,
-			HoldID: d.HoldID, PreparationID: d.PreparationID, Epoch: d.Epoch,
-			OldSessionID: oldSessionID, NewSessionID: hello.Session.SessionID,
-			OldClosureID: closure.ResourceID, OldClosureProof: closure.ProofRef,
-			OldClosureOwner: closure.OwnerScope, OldClosureOwnerID: closure.OwnerID, CreatedAt: store.Now(),
-		}
+		return d, err
 	}
 	d.SessionID, d.NativeSequence, d.ActiveInputID = hello.Session.SessionID, 0, ""
 	d.Capabilities = providers.RuntimeCapabilities(d.Platform, hello.Capabilities)
@@ -459,16 +435,10 @@ func (a *Authority) publishSessionForRead(ctx context.Context, workspace string,
 	if d.HoldID != "" {
 		hold, err := a.Hold(ctx, d.HoldID, workspace)
 		if err != nil {
-			return d, nil, err
+			return d, err
 		}
 		hold.SessionID = d.SessionID
 		docs = append(docs, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: workspace, Value: hold})
-	}
-	if handoff != nil {
-		docs = append(docs, store.Doc{
-			Kind: "native_session_handoff_intent", ID: store.NativeSessionHandoffIntentID(d.DeviceID, attemptID),
-			Workspace: workspace, Value: *handoff, CreateOnly: true,
-		})
 	}
 	err = a.Store.BatchEvents(ctx, docs, "device.session_opened", d.DeviceID, map[string]any{"sessionId": d.SessionID}, []string{workspace, preparation.WorkspaceID})
 	if err == nil && readStopVersion != nil {
@@ -477,9 +447,9 @@ func (a *Authority) publishSessionForRead(ctx context.Context, workspace string,
 		}
 	}
 	if err != nil {
-		return d, nil, err
+		return d, err
 	}
-	return d, handoff, nil
+	return d, nil
 }
 
 func (a *Authority) retireExecutorSource(ctx context.Context, workspace string, expected contracts.Device) (contracts.Device, error) {

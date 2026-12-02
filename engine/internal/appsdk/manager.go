@@ -168,7 +168,6 @@ func (m *Manager) Connect(ctx context.Context, workspace, hold, attempt string, 
 			unlock(e)
 			return e.session, err
 		}
-		oldNativeSession := e.session.NativeSessionID
 		closeErr := m.closeEntry(ctx, e)
 		unlock(e)
 		if closeErr != nil {
@@ -182,9 +181,6 @@ func (m *Manager) Connect(ctx context.Context, workspace, hold, attempt string, 
 			delete(m.byID, e.session.SessionID)
 		}
 		m.mu.Unlock()
-		if _, err = m.authority.RecoverAppSDKSessionSuccessor(ctx, workspace, d.DeviceID, attempt, oldNativeSession); err != nil {
-			return e.session, err
-		}
 		return m.Connect(ctx, workspace, hold, attempt, q)
 	}
 	defer unlock(e)
