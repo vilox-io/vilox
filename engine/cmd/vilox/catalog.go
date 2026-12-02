@@ -236,14 +236,11 @@ func catalogHelp(output io.Writer, args []string) int {
 		} else {
 			fmt.Fprintln(output, "  --params '{...}' accepts the complete canonical parameter object instead of named flags.")
 		}
-		fmt.Fprintln(output, "  --params-file <path> reads one canonical JSON object from a file or /dev/fd/N, keeping values out of command arguments. It cannot be mixed with --params or named flags; interactive confirmation still uses stdin.")
+		fmt.Fprintln(output, "  --params-file <path> reads one canonical JSON object from a file or /dev/fd/N, keeping values out of command arguments. It cannot be mixed with --params or named flags.")
 		if method == "network.recording.export" {
 			fmt.Fprintln(output, "  --output <new file> (required): preserve the exact complete replay archive; existing files are never overwritten.")
 		}
 		networkCaptureHelp(output, method)
-		if info.Human {
-			fmt.Fprintln(output, "  Requires a human in an interactive terminal.")
-		}
 	}
 	return 0
 }
