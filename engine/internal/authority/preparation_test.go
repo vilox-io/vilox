@@ -48,97 +48,6 @@ func androidCaptureAdmissionCompatible(d contracts.Device) bool {
 		d.BootIdentity != "" && d.ConnectionGeneration != ""
 }
 
-func TestCompletedExecutorPreparationPublishesAndReleasesControlFence(t *testing.T) {
-	ctx := context.Background()
-	db := testStore(t)
-	a := New(db, nil, nil)
-	provider := &preparationTestProvider{PlatformProvider: &providers.PlatformProvider{Name: "android"}}
-	a.providers["android"] = provider
-
-	workspace := "workspace_test"
-	deviceID := "device_test"
-	priorID := "prepare_prior"
-	sessionID := "session_exec"
-	d := contracts.Device{
-		DeviceID: deviceID, Platform: "android", Kind: "simulator", Epoch: "1", Fenced: true,
-		PreparationID: priorID, SessionID: sessionID, PlatformIdentityRef: "identity_test",
-		DebugTarget: "emulator-5554", BootIdentity: "boot_test", ConnectionGeneration: "connection_test",
-		Presence: contracts.DevicePresence{Status: "present"},
-		Readiness: map[string]contracts.Readiness{
-			"program": {Status: "ready", Basis: "test preparation"},
-		},
-		Control: contracts.DeviceControl{Status: "connected", CheckedAt: store.Now(), SessionID: sessionID},
-	}
-	prior := contracts.PreparationRecord{
-		PreparationID: priorID, WorkspaceID: workspace, DeviceID: deviceID, Kind: "executor",
-		State: "resources_closed", BaseDevice: d, CandidateDevice: d,
-		Parameters: map[string]any{}, BindingProof: map[string]any{},
-		Steps: []contracts.PreparationStep{}, Dependencies: []string{},
-		Resources: []contracts.ResourceClosure{{
-			ResourceID: priorID + ":native_transport", Kind: "native_transport", OwnerScope: "studio",
-			OwnerID: priorID, DeviceID: deviceID, Critical: true, Status: "closed", ProofRef: "closed",
-		}},
-	}
-	putTestDocument(t, db, "device", deviceID, "", d)
-	putTestDocument(t, db, "preparation", priorID, workspace, prior)
-
-	record, err := a.runPreparation(ctx, deviceID, providers.Preparation{WorkspaceID: workspace}, "executor", nil, true, &d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !record.CandidateDevice.Fenced {
-		t.Fatal("completed executor preparation did not retain its admission fence")
-	}
-	current, err := a.Device(ctx, deviceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !current.Fenced || current.PreparationID != record.PreparationID || current.HoldID != "" {
-		t.Fatalf("published executor control = %#v", current)
-	}
-
-	current.HoldID = "hold_live"
-	putTestDocument(t, db, "device", deviceID, "", current)
-	observed, err := a.Device(ctx, deviceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = a.restoreReusedPreparationFence(ctx, deviceID, observed); err != nil {
-		t.Fatal(err)
-	}
-	current, err = a.Device(ctx, deviceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !current.Fenced || current.HoldID != "hold_live" {
-		t.Fatalf("live hold lost its control fence: %#v", current)
-	}
-
-	current.HoldID = ""
-	putTestDocument(t, db, "device", deviceID, "", current)
-	observed, err = a.Device(ctx, deviceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reused, err := a.restoreReusedPreparationFence(ctx, deviceID, observed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if reused.Fenced {
-		t.Fatal("released executor preparation retained its stale fence")
-	}
-	if !androidCaptureAdmissionCompatible(reused) {
-		t.Fatalf("reused preparation is not network-admission compatible: %#v", reused)
-	}
-	var stored contracts.PreparationRecord
-	if _, err := db.GetInWorkspace(ctx, "preparation", record.PreparationID, workspace, &stored); err != nil {
-		t.Fatal(err)
-	}
-	if stored.State != "completed" || stored.CandidateDevice.Fenced {
-		t.Fatalf("preparation record kept a stale fence: %#v", stored)
-	}
-}
-
 func TestNativePreparationPublishesUnfencedControl(t *testing.T) {
 	ctx := context.Background()
 	db := testStore(t)
@@ -169,7 +78,7 @@ func TestNativePreparationPublishesUnfencedControl(t *testing.T) {
 	putTestDocument(t, db, "device", deviceID, "", d)
 	putTestDocument(t, db, "preparation", priorID, workspace, prior)
 
-	record, err := a.runPreparation(ctx, deviceID, providers.Preparation{WorkspaceID: workspace}, "native", nil, false, nil)
+	record, err := a.runPreparation(ctx, deviceID, providers.Preparation{WorkspaceID: workspace}, "native", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

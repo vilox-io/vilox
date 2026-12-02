@@ -76,6 +76,6 @@ func (a *Authority) ConnectWireless(ctx context.Context, workspace, device strin
 	parameters := maps.Clone(source.Parameters)
 	parameters["address"] = address
 	parameters["binding"] = maps.Clone(source.BindingProof)
-	record, err := a.runPreparation(ctx, device, providers.Preparation{WorkspaceID: workspace}, "wireless", parameters, false, &d)
+	record, err := a.runPreparation(ctx, device, providers.Preparation{WorkspaceID: workspace}, "wireless", parameters, &d)
 	return record.CandidateDevice, err
 }

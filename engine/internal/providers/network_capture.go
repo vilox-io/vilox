@@ -29,18 +29,6 @@ type NetworkCapturePlan struct {
 	IOSPacketTunnelPlan     *contracts.IOSPacketTunnelPlan
 }
 
-// NativeCaptureSourceIdentity names the configured executor incarnation. UI
-// sessions, host carriers, rule bindings and capture generations are not source
-// identity. Android's provider validates every field against its preparation.
-type NativeCaptureSourceIdentity struct {
-	PreparationID, DeviceID, Platform, RuntimeKind, Hardware, Boot   string
-	UserID, UID, PID, StartTicks, Endpoint, ArtifactHash, SignerHash string
-	// iOS records the independently installed Agent/extension and actual
-	// configuration epoch. The generic process fields still describe control;
-	// they cannot stand in for a PacketTunnel extension incarnation.
-	IOSPacketTunnel *contracts.IOSPacketTunnelSourceIdentity `json:"iosPacketTunnel,omitempty"`
-}
-
 // HarmonySimulatorInstance is the capture-relevant fact of one live emulator:
 // its exact official instance UUID and owning host process. It is a discovery
 // read, never a mutation; starting or stopping emulators stays with the user.
@@ -56,13 +44,6 @@ type HarmonySimulatorInstance struct {
 // fail closed when the live process or its listener is ambiguous.
 type HarmonySimulatorInventoryProvider interface {
 	HarmonySimulatorInventory(context.Context) (map[string]HarmonySimulatorInstance, error)
-}
-
-// Identity is a pure read of the original source receipt. Verification also
-// proves the current carrier reaches that same process; neither opens a session.
-type NetworkCaptureSourceProvider interface {
-	NetworkCaptureSourceIdentity(contracts.PreparationRecord) (NativeCaptureSourceIdentity, error)
-	VerifyNetworkCaptureSource(context.Context, contracts.Device, contracts.PreparationRecord, contracts.PreparationRecord) (NativeCaptureSourceIdentity, error)
 }
 
 // NetworkCaptureAdapter is optional. Calls use an already prepared native
@@ -94,34 +75,6 @@ type NetworkCaptureSourceObserver interface {
 // return and its caller's registered scope continues to fence host shutdown.
 type NetworkCaptureSourceObserverProvider interface {
 	OpenNetworkCaptureSourceObserver(context.Context, contracts.Device, contracts.PreparationRecord, NetworkCapturePlan) (NetworkCaptureSourceObserver, error)
-}
-
-// A source-fence carrier is private to one admitted source retirement. It is
-// not a replacement execution binding and cannot open sessions or execute input.
-type NetworkCaptureSourceCarrierAuthorization struct {
-	CarrierID, RequestID, FenceRequestID, SourceResourceID string
-	Owner                                                  contracts.NativeNetworkCaptureOwner
-	PlanHash                                               string
-}
-
-type NetworkCaptureSourceCarrierObservation struct {
-	CarrierID, PreparationID, DeviceID, SessionID, BootIdentity string
-	Endpoint, ArtifactHash, TestArtifactHash                    string
-	NativeSchemaHash, NativeSourceHash                          string
-	ForwardPort                                                 int
-}
-
-type NetworkCaptureSourceCarrierReceipt struct {
-	CarrierID    string
-	AgentCreated bool
-	Closed       bool
-	Observation  *NetworkCaptureSourceCarrierObservation
-}
-
-type NetworkCaptureSourceCarrierProvider interface {
-	WithNetworkCaptureSourceCarrier(context.Context, contracts.Device, contracts.PreparationRecord, NetworkCapturePlan,
-		NetworkCaptureSourceCarrierAuthorization, func(NetworkCaptureSourceCarrierObservation) error,
-		func(context.Context) error) (NetworkCaptureSourceCarrierReceipt, error)
 }
 
 // NetworkCaptureRoutingAdapter is independent so manual capture adapters need
@@ -246,18 +199,4 @@ type AndroidCaptureSourceFacts struct {
 type PreparationCaptureSourceCloser interface {
 	TerminatePreparationCaptureSource(context.Context, contracts.PreparationRecord, contracts.ResourceClosure, contracts.Device, func() error) (SourceTerminationReceipt, error)
 	ObservePreparationCaptureSource(context.Context, contracts.PreparationRecord, contracts.ResourceClosure, contracts.Device, SourceTerminationReceipt) (SourceTerminationReceipt, error)
-}
-
-type NetworkCaptureSourceAdapter interface {
-	NetworkCaptureSourceFence(context.Context, contracts.Device, NetworkCapturePlan, contracts.NativeNetworkCaptureSourceFenceRequest, func() error) (contracts.NativeNetworkCaptureSourceFenceResult, error)
-	NetworkCaptureSourceRetirement(context.Context, contracts.Device, NetworkCapturePlan, contracts.NativeNetworkCaptureSourceRetirementRequest, func() error) (contracts.NativeNetworkCaptureResult, error)
-}
-
-// IOSPacketSourceAdapter separates the persistent PacketTunnel owner from a
-// replaceable Runner. Observation never dispatches the original capture Stop.
-type IOSPacketSourceAdapter interface {
-	IOSPacketSourceFence(context.Context, contracts.Device, NetworkCapturePlan, contracts.NativeIOSPacketSourceFenceRequest, func() error) (contracts.NativeIOSPacketSourceFenceResult, error)
-	IOSPacketSourceObserve(context.Context, contracts.Device, NetworkCapturePlan, contracts.NativeIOSPacketSourceObserveRequest) (contracts.NativeIOSPacketSourceObserveResult, error)
-	IOSPacketSourceEvents(context.Context, contracts.Device, contracts.NativeIOSPacketSourceEventsRequest) (contracts.NativeNetworkCaptureEventsResult, error)
-	IOSPacketSourceRetirement(context.Context, contracts.Device, NetworkCapturePlan, contracts.NativeIOSPacketSourceRetirementRequest, func() error) (contracts.NativeNetworkCaptureResult, error)
 }

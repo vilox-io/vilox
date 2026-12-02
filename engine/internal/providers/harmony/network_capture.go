@@ -55,12 +55,6 @@ func (p *Provider) captureAgent(ctx context.Context, d contracts.Device) (*provi
 }
 
 func (p *Provider) captureCall(ctx context.Context, d contracts.Device, owner contracts.NativeNetworkCaptureOwner, method string, request, result any) error {
-	if scope, ok := ctx.Value(sourceCarrierKey{}).(*sourceCarrier); ok {
-		return p.callSourceCarrier(ctx, scope, d, owner, method, request, result, nil)
-	}
-	if scope, ok := ctx.Value(captureCleanupKey{}).(*captureCleanupConnection); ok {
-		return p.callCaptureCleanup(ctx, scope, d, owner, method, request, result)
-	}
 	if method == "status" || method == "events" {
 		return p.captureObservation(ctx, d, owner, method, request, result)
 	}

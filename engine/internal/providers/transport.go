@@ -151,19 +151,6 @@ func networkCaptureShapes(method string) (request, response string) {
 		return "NativeNetworkCaptureStatusRequest", "NativeNetworkCaptureResult"
 	case "network-capture/events":
 		return "NativeNetworkCaptureEventsRequest", "NativeNetworkCaptureEventsResult"
-	// Harmony and iOS expose these distinct current canonical source paths.
-	case "network-capture/fence":
-		return "NativeNetworkCaptureSourceFenceRequest", "NativeNetworkCaptureSourceFenceResult"
-	case "network-capture/retire-source":
-		return "NativeNetworkCaptureSourceRetirementRequest", "NativeNetworkCaptureResult"
-	case "network-capture/source-fence":
-		return "NativeIOSPacketSourceFenceRequest", "NativeIOSPacketSourceFenceResult"
-	case "network-capture/source-observe":
-		return "NativeIOSPacketSourceObserveRequest", "NativeIOSPacketSourceObserveResult"
-	case "network-capture/source-events":
-		return "NativeIOSPacketSourceEventsRequest", "NativeNetworkCaptureEventsResult"
-	case "network-capture/source-retirement":
-		return "NativeIOSPacketSourceRetirementRequest", "NativeNetworkCaptureResult"
 	}
 	return "", ""
 }
