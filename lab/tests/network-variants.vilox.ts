@@ -3,7 +3,6 @@ import { accountJourney, accountState, enterAccount, login } from './accounts';
 import { backendState, deviceBackendURL, id, open } from './lab';
 
 test('Mock REST：同一入口先请求真实列表，再显示 Mock 列表', {
-  network: { environment: {} },
   requires: { live: 'ui', mocked: 'ui', window: 'value', calls: 'network', backend: 'value' },
 }, async context => {
   const run = await open(context, 'network', { renderDelay: 'off' });
@@ -30,7 +29,7 @@ test('Mock REST：同一入口先请求真实列表，再显示 Mock 列表', {
 });
 
 test('Mock 登录：401、429、成功按有限顺序推进，首页与资料来自变体且后端未执行', {
-  network: { environment: {} }, timeoutMs: 180000,
+  timeoutMs: 180000,
   requires: { rejected: 'ui', throttled: 'ui', cleared: 'value', name: 'ui', badge: 'ui', window: 'value', calls: 'network', backend: 'value' },
 }, async context => {
   const { run, first } = await context.use(accountJourney);
@@ -73,7 +72,7 @@ test('Mock 登录：401、429、成功按有限顺序推进，首页与资料来
 });
 
 test('Mock 资料：手机显示变体，真实资料接口零请求且账号没有被修改', {
-  network: { environment: {} }, timeoutMs: 120000,
+  timeoutMs: 120000,
   requires: { badge: 'ui', calls: 'network', window: 'value', backend: 'value' },
 }, async context => {
   const { run, first } = await context.use(accountJourney);
@@ -99,7 +98,7 @@ test('Mock 资料：手机显示变体，真实资料接口零请求且账号没
 });
 
 test('Mock 搜索：有限序列的错误、Unicode、空结果、完整长值与尾项均替换旧状态', {
-  network: { environment: {} }, timeoutMs: 240000,
+  timeoutMs: 240000,
   requires: { firstError: 'ui', unicode: 'ui', secondError: 'ui', cleared: 'value', empty: 'ui', noOld: 'value', long: 'ui', tail: 'ui', noExtra: 'value', window: 'value', calls: 'network', backend: 'value' },
 }, async context => {
   const { run, first } = await context.use(accountJourney);
@@ -144,7 +143,7 @@ test('Mock 搜索：有限序列的错误、Unicode、空结果、完整长值�
 });
 
 test('Mock 尝试隔离：相同状态标识在独立尝试重新从首个响应开始', {
-  network: { environment: {} }, timeoutMs: 120000,
+  timeoutMs: 120000,
   requires: { initial: 'ui', next: 'ui', backend: 'value' },
 }, async context => {
   const { run, first } = await context.use(accountJourney);

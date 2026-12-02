@@ -11,7 +11,6 @@ test.afterEach(async context => { await context.app.terminate(); });
 
 test('TLS 资格：原始握手 alert 空 application 域与历史录制边界重验', {
   platforms: ['android', 'ios', 'harmony'], runtimeKinds: ['simulator', 'physical'], retry: 0, timeoutMs: 180000,
-  network: { environment: {} },
   requires: { tlsError: 'ui', tlsBackendZero: 'value', httpResult: 'ui',
     httpBackendOnce: 'value', recording: 'value', httpOnce: 'network' },
 }, async context => {
