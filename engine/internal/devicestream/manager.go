@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
-	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -133,16 +132,7 @@ func (m *Manager) holdGuard(ctx context.Context, workspace string, q Request, d 
 		}
 		docs = append(docs, store.Doc{Kind: "attempt", ID: a.AttemptID, Workspace: workspace, ReadOnly: true, Expected: &ar})
 		if a.SessionIDAtStart != d.SessionID {
-			head, successorErr := m.db.NativeSessionSuccessor(ctx, workspace, d.DeviceID, a.AttemptID, a.SessionIDAtStart, d.SessionID)
-			if successorErr != nil {
-				return h, nil, errors.Join(Reject("DEVICE_STREAM_TRANSPORT_SUCCESSOR_UNPROVEN"), successorErr)
-			}
-			var current store.NativeSessionSuccessorHead
-			headRevision, successorErr := m.db.GetInWorkspace(ctx, "native_session_successor", store.NativeSessionSuccessorHeadID(d.DeviceID, a.AttemptID), workspace, &current)
-			if successorErr != nil || !reflect.DeepEqual(current, head) {
-				return h, nil, errors.Join(successorErr, Reject("DEVICE_STREAM_TRANSPORT_SUCCESSOR_CHANGED"))
-			}
-			docs = append(docs, store.Doc{Kind: "native_session_successor", ID: store.NativeSessionSuccessorHeadID(d.DeviceID, a.AttemptID), Workspace: workspace, ReadOnly: true, Expected: &headRevision})
+			return h, nil, Reject("DEVICE_STREAM_SESSION_CHANGED")
 		}
 	}
 	return h, docs, nil
