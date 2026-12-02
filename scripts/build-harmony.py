@@ -4,7 +4,7 @@ from pathlib import Path
 import argparse,hashlib,json,os,subprocess,tempfile,time,zipfile
 ROOT=Path(__file__).resolve().parent.parent
 parser=argparse.ArgumentParser();parser.add_argument('--project',default='device/harmony',choices=['device/harmony','lab/app/harmony']);parser.add_argument('--target',default='default',choices=['default','ohosTest']);parser.add_argument('--deveco',default='/Applications/DevEco-Studio.app/Contents')
-parser.add_argument('--sdk',help='OpenHarmony SDK root containing 26.0.0; defaults to OHOS_BASE_SDK_HOME for Mobile/runner')
+parser.add_argument('--version-code',type=int,default=int(time.time())-1_700_000_000,help='build number; pass the same value when building the main and ohosTest HAPs of one executor');parser.add_argument('--sdk',help='OpenHarmony SDK root containing 26.0.0; defaults to OHOS_BASE_SDK_HOME for Mobile/runner')
 parser.add_argument('--bridge-only',action='store_true',help='compile or check both official UiTest bridge ABIs without building a HAP');parser.add_argument('--check-bridge',action='store_true',help='require byte-identical existing bridge ABIs without changing source');args=parser.parse_args()
 if args.project!='device/harmony' and (args.bridge_only or args.check_bridge):parser.error('UiTest bridge options require device/harmony')
 devecoRoot=Path(args.deveco);project=ROOT/args.project
@@ -49,7 +49,7 @@ original_manifest=app_manifest.read_bytes() if args.project == 'device/harmony' 
 try:
  if original_manifest is not None:
   document=json.loads(original_manifest)
-  document['app']['versionCode']=int(time.time())-1_700_000_000
+  document['app']['versionCode']=args.version_code
   app_manifest.write_text(json.dumps(document,ensure_ascii=False,indent=2)+'\n')
  with log.open('wb') as out:
   result=subprocess.run([str(devecoRoot/'tools/hvigor/bin/hvigorw'),'--mode','module','-p','product=default','-p','module=entry@'+args.target,'assembleHap','--no-incremental','--no-daemon'],cwd=project,env=environment,stdout=out,stderr=subprocess.STDOUT)
