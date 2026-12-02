@@ -32,7 +32,7 @@ type EvidenceCommit struct {
 	Objects           []EvidenceObject
 }
 
-func (s *Store) writeDocuments(ctx context.Context, tx *sql.Tx, closures *closureTxn, docs []Doc) (string, error) {
+func (s *Store) writeDocuments(ctx context.Context, tx *sql.Tx, memory *memoryTxn, docs []Doc) (string, error) {
 	workspace := ""
 	for index := 0; index < len(docs); {
 		d := docs[index]
@@ -46,8 +46,8 @@ func (s *Store) writeDocuments(ctx context.Context, tx *sql.Tx, closures *closur
 		if d.OwnerGuard != nil && d.GuardedWorkspace() == "" {
 			return "", errors.New("document owner requires a checked workspace and existing global revision")
 		}
-		if d.Kind == "closure" {
-			if err := closures.write(d); err != nil {
+		if memoryKind(d.Kind) {
+			if err := memory.write(d); err != nil {
 				return "", err
 			}
 			continue
@@ -210,7 +210,7 @@ func (s *Store) CommitEvidenceGroups(ctx context.Context, groups []EvidenceCommi
 			result = errors.Join(result, err)
 		}
 	}()
-	txn := s.beginClosures()
+	txn := s.beginMemory()
 	defer txn.done()
 	isolate := len(groups) > 1
 	for index, group := range groups {

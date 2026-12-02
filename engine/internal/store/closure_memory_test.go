@@ -224,6 +224,47 @@ func TestResetRuntimeStateClearsClosures(t *testing.T) {
 	}
 }
 
+func TestRecordingSessionUsesMemoryStore(t *testing.T) {
+	ctx := context.Background()
+	db := openClosureTestStore(t)
+	const workspace, id = "workspace_test", "recording_session"
+	session := contracts.RecordingSession{RecordingID: id, WorkspaceID: workspace, State: "recording"}
+
+	if err := db.Put(ctx, "recording_session", id, workspace, session); err != nil {
+		t.Fatal(err)
+	}
+	var current contracts.RecordingSession
+	if revision, err := db.Get(ctx, "recording_session", id, &current); err != nil || revision != 1 {
+		t.Fatalf("get revision = %d, err = %v", revision, err)
+	}
+	if current.RecordingID != id || current.State != "recording" {
+		t.Fatalf("recording session = %#v", current)
+	}
+	var count int
+	if err := db.DB.QueryRowContext(ctx, "SELECT count(*) FROM docs WHERE kind='recording_session'").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("durable recording_session rows = %d, want 0", count)
+	}
+
+	revision := int64(1)
+	current.State = "stopped"
+	if err := db.Batch(ctx, []Doc{{Kind: "recording_session", ID: id, Workspace: workspace, Value: current, Expected: &revision}}, "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.Get(ctx, "recording_session", id, &current); err != nil || got != 2 || current.State != "stopped" {
+		t.Fatalf("updated revision = %d, session = %#v, err = %v", got, current, err)
+	}
+
+	if err := db.DeleteDoc(ctx, "recording_session", id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Get(ctx, "recording_session", id, &current); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("deleted recording session get = %v, want ErrNotFound", err)
+	}
+}
+
 func TestClosureBlocksStudioHistory(t *testing.T) {
 	ctx := context.Background()
 	db := openClosureTestStore(t)

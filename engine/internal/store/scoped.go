@@ -12,8 +12,8 @@ func (s *Store) GetScoped(ctx context.Context, kind, id, workspace string, out a
 	if workspace == "" {
 		return 0, errors.New("WORKSPACE_REQUIRED")
 	}
-	if kind == "closure" {
-		return s.getClosure(id, workspace, true, out)
+	if memoryKind(kind) {
+		return s.getMemory(kind, id, workspace, true, out)
 	}
 	var body []byte
 	var revision int64

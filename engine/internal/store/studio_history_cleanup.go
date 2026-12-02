@@ -92,7 +92,7 @@ func (s *Store) DeleteInvalidStudioHistory(ctx context.Context, workspace string
 		return err
 	}
 	defer tx.Rollback()
-	txn := s.beginClosures()
+	txn := s.beginMemory()
 	defer txn.done()
 	docs := make([]Doc, 0, len(documents))
 	seen := map[string]bool{}
@@ -120,7 +120,7 @@ func (s *Store) DeleteInvalidStudioHistory(ctx context.Context, workspace string
 		}
 		docs = append(docs, Doc{Kind: kind, ID: document.DocumentID, Workspace: workspace, Expected: &document.Revision, Delete: true})
 	}
-	blocked, err := studioHistoryBlockers(ctx, tx, workspace, documents, txn.active(workspace))
+	blocked, err := studioHistoryBlockers(ctx, tx, workspace, documents, txn.activeClosures(workspace))
 	if err != nil {
 		return err
 	}

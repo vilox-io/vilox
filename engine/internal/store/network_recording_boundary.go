@@ -41,7 +41,7 @@ type NetworkRecordingBoundaryReceipt struct {
 	BoundarySeq  int64
 }
 
-func (s *Store) writeNetworkRecordingBoundary(ctx context.Context, tx *sql.Tx, closures *closureTxn, workspace string, boundary NetworkRecordingBoundary) (NetworkRecordingBoundaryReceipt, error) {
+func (s *Store) writeNetworkRecordingBoundary(ctx context.Context, tx *sql.Tx, memory *memoryTxn, workspace string, boundary NetworkRecordingBoundary) (NetworkRecordingBoundaryReceipt, error) {
 	var zero NetworkRecordingBoundaryReceipt
 	r := boundary.Recording
 	if workspace == "" || r.WorkspaceID != workspace || r.RecordingID == "" || r.BindingID == "" || r.AttemptID == "" ||
@@ -49,14 +49,14 @@ func (s *Store) writeNetworkRecordingBoundary(ctx context.Context, tx *sql.Tx, c
 		return zero, ErrConflict
 	}
 	var binding contracts.Binding
-	if _, err := mockRead(ctx, tx, "binding", r.BindingID, workspace, &binding); err != nil {
+	if _, err := s.mockRead(ctx, tx, memory, "binding", r.BindingID, workspace, &binding); err != nil {
 		return zero, err
 	}
 	if binding.State != "active" || !binding.Ready {
 		return zero, ErrConflict
 	}
 	var proof contracts.EvidenceItem
-	if _, err := mockRead(ctx, tx, "evidence", boundary.ProofEvidenceID, workspace, &proof); err != nil {
+	if _, err := s.mockRead(ctx, tx, memory, "evidence", boundary.ProofEvidenceID, workspace, &proof); err != nil {
 		return zero, err
 	}
 	if proof.WorkspaceID != workspace || proof.Kind != "network_recording_boundary" || proof.Availability != "available" {
@@ -83,7 +83,7 @@ func (s *Store) writeNetworkRecordingBoundary(ctx context.Context, tx *sql.Tx, c
 		}
 		sourceRefs[id] = true
 		var item contracts.EvidenceItem
-		if _, err := mockRead(ctx, tx, "evidence", id, workspace, &item); err != nil {
+		if _, err := s.mockRead(ctx, tx, memory, "evidence", id, workspace, &item); err != nil {
 			return zero, err
 		}
 		if item.WorkspaceID != workspace || item.Availability != "available" {
@@ -98,7 +98,7 @@ func (s *Store) writeNetworkRecordingBoundary(ctx context.Context, tx *sql.Tx, c
 		}
 		seen[a.FlowID] = true
 		var source NetworkFlowSource
-		if _, err := mockRead(ctx, tx, "network_flow_source", a.FlowID, workspace, &source); err != nil {
+		if _, err := s.mockRead(ctx, tx, memory, "network_flow_source", a.FlowID, workspace, &source); err != nil {
 			return zero, err
 		}
 		if source.WorkspaceID != workspace || source.Admission == nil || *source.Admission != a {
@@ -128,7 +128,7 @@ func (s *Store) writeNetworkRecordingBoundary(ctx context.Context, tx *sql.Tx, c
 			return zero, ErrConflict
 		}
 		var original NetworkRecordingDocument
-		revision, err := mockRead(ctx, tx, "network_recording", r.RecordingID, workspace, &original)
+		revision, err := s.mockRead(ctx, tx, memory, "network_recording", r.RecordingID, workspace, &original)
 		if err != nil {
 			return zero, err
 		}
@@ -154,7 +154,7 @@ func (s *Store) writeNetworkRecordingBoundary(ctx context.Context, tx *sql.Tx, c
 		return zero, ErrConflict
 	}
 	doc.Value = r
-	if _, err := s.writeDocuments(ctx, tx, closures, []Doc{doc}); err != nil {
+	if _, err := s.writeDocuments(ctx, tx, memory, []Doc{doc}); err != nil {
 		return zero, err
 	}
 	event := "network.recording_started"

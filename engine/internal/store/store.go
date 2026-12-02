@@ -23,14 +23,14 @@ var ErrConflict = errors.New("revision conflict")
 var ErrNotFound = errors.New("not found")
 
 type Store struct {
-	DB        *sql.DB
-	readDB    *sql.DB
-	Root      string
-	mu        sync.Mutex
-	wake      chan struct{}
-	evidence  EvidenceState
-	closureMu sync.RWMutex
-	closures  map[string]closureRow
+	DB       *sql.DB
+	readDB   *sql.DB
+	Root     string
+	mu       sync.Mutex
+	wake     chan struct{}
+	evidence EvidenceState
+	memoryMu sync.RWMutex
+	memory   map[string]memoryRow
 }
 type Doc struct {
 	Kind, ID, Workspace string
@@ -94,7 +94,7 @@ func Open(root string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{DB: db, Root: root, wake: make(chan struct{}), evidence: EvidenceState{Leases: map[string]int{}}, closures: map[string]closureRow{}}
+	s := &Store{DB: db, Root: root, wake: make(chan struct{}), evidence: EvidenceState{Leases: map[string]int{}}, memory: map[string]memoryRow{}}
 	if !existing {
 		schema := `CREATE TABLE state_format(id INTEGER PRIMARY KEY CHECK(id=1),format TEXT NOT NULL);
  CREATE TABLE docs(kind TEXT NOT NULL,id TEXT NOT NULL,workspace TEXT NOT NULL,body BLOB NOT NULL,revision INTEGER NOT NULL DEFAULT 1,created TEXT NOT NULL,PRIMARY KEY(kind,id));
@@ -205,8 +205,8 @@ func (s *Store) Close() error {
 func (s *Store) Wake() <-chan struct{} { s.mu.Lock(); defer s.mu.Unlock(); return s.wake }
 func (s *Store) notify()               { s.mu.Lock(); close(s.wake); s.wake = make(chan struct{}); s.mu.Unlock() }
 func (s *Store) Get(ctx context.Context, kind, id string, out any) (int64, error) {
-	if kind == "closure" {
-		return s.getClosure(id, "", false, out)
+	if memoryKind(kind) {
+		return s.getMemory(kind, id, "", false, out)
 	}
 	var b []byte
 	var rev int64
@@ -220,8 +220,8 @@ func (s *Store) Get(ctx context.Context, kind, id string, out any) (int64, error
 	return rev, contracts.DecodeJSON(b, out)
 }
 func (s *Store) GetInWorkspace(ctx context.Context, kind, id, workspace string, out any) (int64, error) {
-	if kind == "closure" {
-		return s.getClosure(id, workspace, true, out)
+	if memoryKind(kind) {
+		return s.getMemory(kind, id, workspace, true, out)
 	}
 	var body []byte
 	var revision int64
@@ -236,8 +236,8 @@ func (s *Store) GetInWorkspace(ctx context.Context, kind, id, workspace string, 
 }
 
 func (s *Store) List(ctx context.Context, kind, workspace string) ([]json.RawMessage, error) {
-	if kind == "closure" {
-		return s.listClosures(workspace, nil), nil
+	if memoryKind(kind) {
+		return s.listMemory(kind, workspace, nil), nil
 	}
 	q := "SELECT body FROM docs WHERE kind=?"
 	args := []any{kind}
@@ -265,10 +265,10 @@ func (s *Store) Put(ctx context.Context, kind, id, workspace string, value any) 
 	return s.Batch(ctx, []Doc{{Kind: kind, ID: id, Workspace: workspace, Value: value}}, kind+".updated", id, nil)
 }
 func (s *Store) DeleteDoc(ctx context.Context, kind, id string) error {
-	if kind == "closure" {
-		s.closureMu.Lock()
-		delete(s.closures, id)
-		s.closureMu.Unlock()
+	if memoryKind(kind) {
+		s.memoryMu.Lock()
+		delete(s.memory, memoryKey(kind, id))
+		s.memoryMu.Unlock()
 		return nil
 	}
 	_, err := s.DB.ExecContext(ctx, "DELETE FROM docs WHERE kind=? AND id=?", kind, id)
@@ -299,7 +299,7 @@ func (s *Store) batchEvents(ctx context.Context, docs []Doc, event, subject stri
 			result = errors.Join(result, err)
 		}
 	}()
-	txn := s.beginClosures()
+	txn := s.beginMemory()
 	defer txn.done()
 	if evidenceGuard != nil && evidenceGuard.ReferenceRevision != nil {
 		var actual int64
