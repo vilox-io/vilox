@@ -210,13 +210,13 @@ func failedAttempt(a contracts.Attempt, reason string) contracts.Attempt {
 }
 
 type deviceExecution struct {
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 }
 
 // Device cancellation is linked under the same lock as cancellation transitions;
 // a failed read cancels execution instead of manufacturing an empty run snapshot.
 func (o *Orchestrator) deviceExecutionContext(ctx context.Context, r contracts.Run, device string) (context.Context, func(), error) {
-	bound, cancel := context.WithCancel(ctx)
+	bound, cancel := context.WithCancelCause(ctx)
 	key := r.RunID + "/" + device
 	o.mu.Lock()
 	current, err := o.Status(ctx, r.WorkspaceID, r.RunID)
@@ -228,7 +228,7 @@ func (o *Orchestrator) deviceExecutionContext(ctx context.Context, r contracts.R
 			err = errors.New("DEVICE_EXECUTION_ALREADY_RUNNING")
 		}
 		if current.CancelRequested || contains(current.CancelledDeviceIDs, device) {
-			cancel()
+			cancel(context.Canceled)
 		}
 	}
 	execution := &deviceExecution{cancel: cancel}
@@ -237,13 +237,13 @@ func (o *Orchestrator) deviceExecutionContext(ctx context.Context, r contracts.R
 	}
 	o.mu.Unlock()
 	if err != nil {
-		cancel()
+		cancel(context.Canceled)
 		return bound, func() {}, err
 	}
 	var once sync.Once
 	return bound, func() {
 		once.Do(func() {
-			cancel()
+			cancel(nil)
 			o.mu.Lock()
 			if o.deviceExecutions[key] == execution {
 				delete(o.deviceExecutions, key)

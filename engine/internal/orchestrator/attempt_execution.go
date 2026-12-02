@@ -49,6 +49,7 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 		}
 		if ctx.Err() != nil || cancelledRegistration(err) {
 			a.Lifecycle = "cancelled"
+			markDeviceDisconnected(ctx, &a)
 			a.Verdict = Verdict(a)
 			return a, nil
 		}
@@ -165,7 +166,22 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 			slog.Error("Attempt preparation diagnostic unavailable", "attemptId", a.AttemptID, "stage", preparationStage, "cause", preparationError, "evidenceError", err)
 		}
 	}
+	markDeviceDisconnected(ctx, &a)
 	return o.finishAttempt(r, def, t, d, h, a, workerDispatched), nil
+}
+
+func markDeviceDisconnected(ctx context.Context, a *contracts.Attempt) {
+	if !errors.Is(context.Cause(ctx), errDeviceDisconnected) {
+		return
+	}
+	for _, failure := range a.AuthorFailures {
+		if failure.Code == "DEVICE_DISCONNECTED" {
+			return
+		}
+	}
+	a.AuthorFailures = append(a.AuthorFailures, contracts.AuthorFailure{
+		Stage: "operation", Code: "DEVICE_DISCONNECTED", Message: "device disconnected during the attempt",
+	})
 }
 
 // Preparation runs before the author, so its errors are Engine evidence rather
