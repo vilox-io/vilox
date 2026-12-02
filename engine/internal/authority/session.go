@@ -152,19 +152,6 @@ func (a *Authority) finishStop(ctx context.Context, workspace string, d contract
 	if d.SessionID == "" {
 		return d, a.closeLiveCalls(ctx, d.DeviceID)
 	}
-	if source, closed, err := a.closedExecutorSource(ctx, d); err != nil {
-		return d, err
-	} else if closed {
-		// The original endpoint is gone. Its fully closed producer chain is
-		// terminal evidence; asking that endpoint to acknowledge Stop cannot work.
-		if err := a.closeLiveCalls(ctx, d.DeviceID); err != nil {
-			return d, err
-		}
-		if err := a.recordSessionSourceClosed(ctx, workspace, d, source); err != nil {
-			return d, err
-		}
-		return a.Device(ctx, d.DeviceID)
-	}
 	result, err := p.StopSession(ctx, d)
 	if err != nil {
 		// Only the read/control carrier is reattached. No SDK input is resent.
@@ -261,10 +248,6 @@ func (a *Authority) recordSessionClosed(ctx context.Context, workspace string, e
 	return a.recordSessionEnded(ctx, workspace, expected, "native-session-stopped:"+expected.SessionID, "NATIVE_SESSION_STOPPED")
 }
 
-func (a *Authority) recordSessionSourceClosed(ctx context.Context, workspace string, expected contracts.Device, source contracts.PreparationRecord) error {
-	return a.recordSessionEnded(ctx, workspace, expected, "native-session-source-closed:"+source.PreparationID+":"+expected.SessionID, "NATIVE_EXECUTOR_SOURCE_CLOSED")
-}
-
 func (a *Authority) recordSessionEnded(ctx context.Context, workspace string, expected contracts.Device, proof, code string) error {
 	lane := a.lane(expected.DeviceID)
 	lane.Lock()
@@ -314,26 +297,7 @@ func (a *Authority) recordSessionEnded(ctx context.Context, workspace string, ex
 // It never reruns a command or treats the previous attempt as successful.
 func (a *Authority) DrainExecution(ctx context.Context, workspace string, expected contracts.Device) (contracts.Device, error) {
 	stopped, err := a.Stop(ctx, workspace, expected)
-	if errors.Is(err, ErrExecutorRestartRequired) {
-		return a.retireExecutorSource(ctx, workspace, stopped)
-	}
-	if err != nil {
-		var transport *providers.TransportError
-		var protocol *providers.ProtocolError
-		drainExpired := errors.Is(err, errNativeSessionDrainUnconfirmed) && errors.Is(err, context.DeadlineExceeded)
-		if ctx.Err() == nil && (drainExpired || errors.As(err, &transport) || errors.Is(err, providers.ErrNativeBindingUnavailable)) && !errors.As(err, &protocol) {
-			// The original session did not acknowledge a completed Stop. Reset
-			// can still retire its verified producer chain. That proof ends the
-			// lane, without settling the abandoned operation's business effect.
-			retired, closeErr := a.retireExecutorSource(ctx, workspace, stopped)
-			if closeErr != nil {
-				return retired, errors.Join(err, closeErr)
-			}
-			return retired, nil
-		}
-		return stopped, err
-	}
-	return stopped, nil
+	return stopped, err
 }
 
 func (a *Authority) ResumeExecution(ctx context.Context, workspace string, stopped contracts.Device) (contracts.Device, error) {
@@ -350,14 +314,6 @@ func (a *Authority) ResumeExecution(ctx context.Context, workspace string, stopp
 
 // The caller owns the native lane across the complete identity handoff.
 func (a *Authority) resumeExecution(ctx context.Context, workspace string, stopped contracts.Device) (contracts.Device, error) {
-	if _, closed, err := a.closedExecutorSource(ctx, stopped); err != nil {
-		return stopped, err
-	} else if closed {
-		stopped, err = a.restartExecutor(ctx, workspace, stopped)
-		if err != nil {
-			return stopped, err
-		}
-	}
 	p := a.providers[stopped.Platform]
 	status, err := p.SessionStatus(ctx, stopped)
 	if err != nil {
@@ -435,115 +391,4 @@ func (a *Authority) publishSessionForRead(ctx context.Context, workspace string,
 		return d, err
 	}
 	return d, nil
-}
-
-func (a *Authority) retireExecutorSource(ctx context.Context, workspace string, expected contracts.Device) (contracts.Device, error) {
-	// The platform adapter closes only this preparation's executor/test process.
-	// It does not reboot the operating system or clear App data.
-	if _, bounded := ctx.Deadline(); !bounded {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, a.lifecycleSettle)
-		defer cancel()
-	}
-	lane := a.lane(expected.DeviceID)
-	if err := lane.LockContext(ctx); err != nil {
-		return expected, err
-	}
-	record, err := func() (contracts.PreparationRecord, error) {
-		var record contracts.PreparationRecord
-		current, err := a.Device(ctx, expected.DeviceID)
-		if err != nil {
-			return record, err
-		}
-		if !sameRecoveryGeneration(expected, current) {
-			return record, errors.New("NATIVE_SESSION_OWNER_CHANGED")
-		}
-		if current.HoldID != "" {
-			if _, err := a.Hold(ctx, current.HoldID, workspace); err != nil {
-				return record, err
-			}
-		}
-		if _, err := a.Store.Get(ctx, "preparation", current.PreparationID, &record); err != nil {
-			return record, err
-		}
-		candidate := record.CandidateDevice
-		if unadmittedExecutor(record, current) {
-			candidate = record.BaseDevice
-		}
-		if candidate.PreparationID != record.PreparationID || !sameNativeBindingIdentity(candidate, current) {
-			return record, errors.New("NATIVE_PREPARATION_CHANGED")
-		}
-		return record, nil
-	}()
-	lane.Unlock()
-	if err != nil {
-		return expected, err
-	}
-	owner := preparationClosure{holdID: expected.HoldID, retainBinding: true}
-	if _, err := a.closePreparation(ctx, record.WorkspaceID, record.PreparationID, owner, map[string]bool{}, nil); err != nil {
-		return expected, err
-	}
-	if err := a.closeLiveCalls(ctx, expected.DeviceID); err != nil {
-		return expected, err
-	}
-	closed, _, err := a.closedExecutorSource(ctx, expected)
-	if err != nil {
-		return expected, err
-	}
-	if err := a.recordSessionSourceClosed(ctx, workspace, expected, closed); err != nil {
-		return expected, err
-	}
-	return a.Device(ctx, expected.DeviceID)
-}
-
-func (a *Authority) restartExecutor(ctx context.Context, workspace string, expected contracts.Device) (contracts.Device, error) {
-	stopped, err := a.retireExecutorSource(ctx, workspace, expected)
-	if err != nil {
-		return stopped, err
-	}
-	var record contracts.PreparationRecord
-	if _, err := a.Store.Get(ctx, "preparation", stopped.PreparationID, &record); err != nil {
-		return stopped, err
-	}
-	expected = stopped
-	prep := providers.Preparation{WorkspaceID: workspace, Artifact: providers.Parameter(record, "artifact"), TestArtifact: providers.Parameter(record, "testArtifact"), TeamID: providers.Parameter(record, "teamId")}
-	fresh, err := a.runPreparation(ctx, expected.DeviceID, prep, "executor", nil, true, &expected)
-	if err != nil {
-		return fresh.CandidateDevice, err
-	}
-	lane := a.lane(expected.DeviceID)
-	lane.Lock()
-	defer lane.Unlock()
-	d, err := a.Device(ctx, expected.DeviceID)
-	if err != nil {
-		return d, err
-	}
-	if d.PreparationID != fresh.PreparationID || d.HoldID != expected.HoldID || d.SessionID == expected.SessionID || d.SessionID == "" {
-		return d, errors.New("NATIVE_EXECUTOR_REPLACEMENT_INVALID")
-	}
-	d.ActiveInputID = ""
-	return d, a.Store.Put(ctx, "device", d.DeviceID, "", d)
-}
-
-// This is a proof about the exact executor's producers, not about the outcome
-// of its last command. All original input results remain interrupted/unknown.
-func (a *Authority) closedExecutorSource(ctx context.Context, d contracts.Device) (contracts.PreparationRecord, bool, error) {
-	var r contracts.PreparationRecord
-	if d.PreparationID == "" {
-		return r, false, nil
-	}
-	if _, err := a.Store.Get(ctx, "preparation", d.PreparationID, &r); err != nil {
-		return r, false, err
-	}
-	if r.State != "resources_closed" {
-		return r, false, nil
-	}
-	candidate := r.CandidateDevice
-	if unadmittedExecutor(r, d) {
-		candidate = r.BaseDevice
-	}
-	if candidate.PreparationID != r.PreparationID || !sameNativeBindingIdentity(candidate, d) {
-		return r, false, errors.New("NATIVE_PREPARATION_CHANGED")
-	}
-	return r, true, nil
 }

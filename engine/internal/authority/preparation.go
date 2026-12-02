@@ -34,7 +34,7 @@ func (a *Authority) Prepare(ctx context.Context, id string, p providers.Preparat
 	if err := a.retirePreviousPreparation(ctx, id, &p); err != nil {
 		return providers.Prepared{}, err
 	}
-	record, err := a.runPreparation(ctx, id, p, "native", nil, false, nil)
+	record, err := a.runPreparation(ctx, id, p, "native", nil, nil)
 	return providers.Prepared{Device: record.CandidateDevice, BindingProof: record.BindingProof, Resources: record.Resources}, err
 }
 
@@ -89,7 +89,7 @@ func (a *Authority) restoreReusedPreparationFence(ctx context.Context, id string
 }
 
 // runPreparation is the sole setup writer. Adapters see immutable snapshots and never receive a save callback.
-func (a *Authority) runPreparation(ctx context.Context, id string, p providers.Preparation, kind string, parameters map[string]any, keepFenced bool, expected *contracts.Device) (contracts.PreparationRecord, error) {
+func (a *Authority) runPreparation(ctx context.Context, id string, p providers.Preparation, kind string, parameters map[string]any, expected *contracts.Device) (contracts.PreparationRecord, error) {
 	var zero contracts.PreparationRecord
 	if a.poisoned.Load() {
 		return zero, errors.New("STUDIO_DURABILITY_UNAVAILABLE")
@@ -98,7 +98,7 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 	if err != nil {
 		return zero, err
 	}
-	if (kind == "wireless" || kind == "executor") && (expected == nil || !sameRecoveryGeneration(*expected, d)) {
+	if kind == "wireless" && (expected == nil || !sameRecoveryGeneration(*expected, d)) {
 		return zero, errors.New("NATIVE_OWNER_CHANGED")
 	}
 	adapter := a.providers[d.Platform]
@@ -113,7 +113,7 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 		parameters = map[string]any{}
 	}
 	preparationID := store.ID("prepare")
-	record := contracts.PreparationRecord{PreparationID: preparationID, WorkspaceID: p.WorkspaceID, DeviceID: id, Kind: kind, State: "preparing", BaseDevice: d, Parameters: parameters, Resources: []contracts.ResourceClosure{}, Steps: []contracts.PreparationStep{}, Dependencies: []string{}, StudioInstance: host, KeepFenced: keepFenced, CreatedAt: store.Now(), UpdatedAt: store.Now()}
+	record := contracts.PreparationRecord{PreparationID: preparationID, WorkspaceID: p.WorkspaceID, DeviceID: id, Kind: kind, State: "preparing", BaseDevice: d, Parameters: parameters, Resources: []contracts.ResourceClosure{}, Steps: []contracts.PreparationStep{}, Dependencies: []string{}, StudioInstance: host, CreatedAt: store.Now(), UpdatedAt: store.Now()}
 	if kind == "wireless" {
 		parameters["sourcePreparationId"] = expected.PreparationID
 		if binding, ok := parameters["binding"].(map[string]any); ok {
@@ -290,13 +290,9 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 	next := record.CandidateDevice
 	next.Alias = current.Alias
 	next.PreparationID = record.PreparationID
-	next.Fenced = keepFenced
-	next.HoldID = current.HoldID
-	next.ActiveInputID = current.ActiveInputID
-	if !keepFenced {
-		next.HoldID = ""
-		next.ActiveInputID = ""
-	}
+	next.Fenced = false
+	next.HoldID = ""
+	next.ActiveInputID = ""
 	next.Presence = current.Presence
 	next.Control = readyControl(next, "native preparation verified this executor and pinned control connection")
 	record.CandidateDevice = next
@@ -325,32 +321,7 @@ func (a *Authority) commitPreparation(ctx context.Context, r contracts.Preparati
 		docs = append(docs, store.Doc{Kind: "closure", ID: v.ResourceID, Workspace: r.WorkspaceID, Value: v})
 	}
 	if d != nil {
-		deviceDoc := store.Doc{Kind: "device", ID: d.DeviceID, Value: *d}
-		transfersHold := event == "device.prepared" && r.Kind == "executor" && r.KeepFenced && d.HoldID != "" && d.SessionID != r.BaseDevice.SessionID
-		if transfersHold {
-			var actual contracts.Device
-			revision, err := a.Store.Get(ctx, "device", d.DeviceID, &actual)
-			if err != nil {
-				return err
-			}
-			if !preparationOwns(r, actual) || actual.HoldID != d.HoldID || d.SessionID == "" {
-				return errors.New("NATIVE_SESSION_OWNER_CHANGED")
-			}
-			var hold contracts.Hold
-			holdRevision, err := a.Store.GetInWorkspace(ctx, "hold", actual.HoldID, r.WorkspaceID, &hold)
-			if err != nil {
-				return err
-			}
-			if hold.WorkspaceID != r.WorkspaceID ||
-				hold.SessionID != actual.SessionID || hold.State != "active" {
-				return errors.New("NATIVE_SESSION_OWNER_CHANGED")
-			}
-			// Publish the replacement and its owner together while admission is fenced.
-			hold.SessionID = d.SessionID
-			docs = append(docs, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: r.WorkspaceID, Expected: &holdRevision, Value: hold})
-			deviceDoc.Expected = &revision
-		}
-		docs = append(docs, deviceDoc)
+		docs = append(docs, store.Doc{Kind: "device", ID: d.DeviceID, Value: *d})
 	}
 	if err := a.Store.Batch(ctx, docs, event, r.DeviceID, map[string]any{"preparationId": r.PreparationID, "state": r.State}); err != nil {
 		return err
@@ -375,7 +346,7 @@ func (a *Authority) alignPreparation(ctx context.Context, r contracts.Preparatio
 
 type preparationClosure struct {
 	holdID            string
-	retainBinding     bool // Executor replacement must record closure before publishing its new session, including when idle.
+	retainBinding     bool // Keep the published binding; the owner records the retirement itself.
 	hostOnly          bool // Shutdown may drain local producers while preserving an unresolved shared device source.
 	sourceTermination *providers.SourceRetirementAuthorization
 }
@@ -710,16 +681,6 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 // may become an unprepared device available to independent App management.
 func (a *Authority) retirePreparationBinding(ctx context.Context, r contracts.PreparationRecord, d contracts.Device, recovering bool) (*contracts.Device, error) {
 	if recovering || r.State != "resources_closed" || d.PreparationID != r.PreparationID || d.DeviceID != r.DeviceID {
-		return nil, nil
-	}
-	// KeepFenced protects retirement only while a live owner still holds the
-	// replacement's admission fence: closing its binding must not publish an
-	// unfenced device that an old hold could no longer govern. When the device
-	// itself carries no hold and no input — because the run already released
-	// its owner — the fence has no owner left to protect and the binding must
-	// retire like any other. The original hold record remains authoritative;
-	// this never clears a live hold.
-	if r.KeepFenced && (d.HoldID != "" || d.ActiveInputID != "") {
 		return nil, nil
 	}
 	for _, resource := range r.Resources {

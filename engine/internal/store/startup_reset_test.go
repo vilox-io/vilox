@@ -135,7 +135,6 @@ func seedRuntimeRows(t *testing.T, db *Store) {
 	}{
 		{"INSERT INTO docs(kind,id,workspace,body,created) VALUES(?,?,?,?,?)", []any{"evidence", "evidence_old", "workspace_reset", `{"evidenceId":"evidence_old","workspaceId":"workspace_reset"}`, "2026-01-01T00:00:00.000000000Z"}},
 		{"INSERT INTO events(workspace,kind,subject,body,at) VALUES(?,?,?,?,?)", []any{"workspace_reset", "run.started", "run_old", "{}", "2026-01-01T00:00:00Z"}},
-		{"INSERT INTO requests(principal,workspace,method,id,payload_hash,status,result,created) VALUES(?,?,?,?,?,?,?,?)", []any{"operator", "workspace_reset", "run.start", "request_old", "hash", "done", nil, int64(1)}},
 		{"INSERT INTO evidence_objects(hash,size,data) VALUES(?,?,?)", []any{"evidence_hash", int64(1), []byte{0}}},
 		{"INSERT INTO evidence_index(id,workspace,hash,size,created_ns,expires_ns) VALUES(?,?,?,?,?,?)", []any{"evidence_old", "workspace_reset", "evidence_hash", int64(1), int64(1), int64(2)}},
 		{"INSERT INTO network_index(kind,id,workspace,session_id,binding_id,flow_id) VALUES(?,?,?,?,?,?)", []any{"flow", "flow_old", "workspace_reset", "session_old", "binding_old", "flow_old"}},

@@ -121,17 +121,3 @@ func nativeSourceAppPresent(rows map[int]string) bool {
 	}
 	return false
 }
-
-func (p *Provider) verifyOwnedNativeSourceHello(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device, agent *providers.Agent) error {
-	var hello contracts.NativeHello
-	if err := agent.Call(ctx, "hello", map[string]any{"deviceId": r.DeviceID}, &hello); err != nil {
-		return err
-	}
-	if err := providers.ValidateHello(hello, carrier); err != nil {
-		return err
-	}
-	if carrier.SessionID == "" || hello.Session.SessionID != carrier.SessionID || hello.BootIdentity != carrier.BootIdentity || hello.BootIdentity != providers.BindingString(r, "bootIdentity") {
-		return errors.New("HARMONY_NATIVE_SOURCE_IDENTITY_CHANGED")
-	}
-	return p.verifyDeviceIdentity(ctx, carrier)
-}

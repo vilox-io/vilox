@@ -203,15 +203,8 @@ func Claim(r contracts.PreparationRecord, d contracts.Device, prior *contracts.P
 			return r, d, errors.New("EXISTING_BINDING_REQUIRED")
 		}
 		r.BindingProof["preparationId"] = r.PreparationID
-	case "executor":
-		if !closed || !d.Fenced || d.ActiveInputID != "" || r.BaseDevice.SessionID == "" || d.SessionID != r.BaseDevice.SessionID {
-			return r, d, errors.New("CLOSED_EXECUTOR_SESSION_REQUIRED")
-		}
 	default:
 		return r, d, errors.New("UNKNOWN_PREPARATION_KIND")
-	}
-	if r.KeepFenced != (r.Kind == "executor") {
-		return r, d, errors.New("INVALID_PREPARATION_FENCE_POLICY")
 	}
 	d.Fenced = true
 	d.PreparationID = r.PreparationID
