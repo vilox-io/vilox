@@ -22,13 +22,6 @@ func (n *Netplane) mockSnapshotProgram(ctx context.Context, workspace string, bi
 	id := binding.BindingID
 	result := contracts.NetworkMockSnapshot{BindingID: id, States: []contracts.NetworkMockCounterSnapshot{}}
 	result.RuleRevision = binding.RuleRevision
-	var revision RuleRevision
-	if _, err := n.DB.GetInWorkspace(ctx, "network_rule_revision", binding.RuleRevision, workspace, &revision); err != nil {
-		return result, err
-	}
-	if revision.Revision != binding.RuleRevision || revision.WorkspaceID != workspace || contracts.NetworkBindingScopeHash(revision.RulesHash, binding.Environment) != binding.ScopeHash {
-		return result, errors.New("NETWORK_RULE_REVISION_MISMATCH")
-	}
 	for _, pin := range binding.MockStates {
 		view, err := n.DB.MockState(ctx, workspace, pin.StateRef, pin.Generation)
 		if err != nil {
