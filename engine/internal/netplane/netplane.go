@@ -1027,7 +1027,7 @@ func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run
 	s.Handover.SnapshotID = snapshot.SnapshotID
 	s.Capture.GrantedRunID = run
 	s.Owner = contracts.NetworkSessionOwner{Kind: "run", RunID: run, DefinitionHash: s.Capture.Scope.Authority.DefinitionHash}
-	restore := contracts.ResourceClosure{ResourceID: run + ":restore:" + s.SessionID, Kind: "manual_network_restore", OwnerScope: "run", OwnerID: run, DeviceID: device, RequiredForVerdict: true, Status: "pending", Metadata: map[string]any{"snapshotId": snapshot.SnapshotID}}
+	restore := contracts.ResourceClosure{ResourceID: run + ":restore:" + s.SessionID, Kind: "manual_network_restore", OwnerScope: "run", OwnerID: run, DeviceID: device, Status: "pending", Metadata: map[string]any{"snapshotId": snapshot.SnapshotID}}
 	if e = n.DB.Batch(ctx, append(captureGuards, store.Doc{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &wsRevision, ReadOnly: true}, store.Doc{Kind: "network_session", ID: s.SessionID, Workspace: workspace, Value: s, Expected: &rev}, store.Doc{Kind: "closure", ID: restore.ResourceID, Workspace: workspace, Value: restore}, store.Doc{Kind: "manual_network_snapshot", ID: snapshot.SnapshotID, Workspace: workspace, Value: snapshot, CreateOnly: true}), "network.borrowed", s.SessionID, map[string]any{"snapshotId": snapshot.SnapshotID}); e != nil {
 		n.mu.Unlock()
 		return "", e

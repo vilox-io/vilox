@@ -270,7 +270,7 @@ func (s *Supervisor) executeLane(ctx context.Context, snapshot, testID, attemptI
 		}
 	}
 	lane := slot.worker
-	closure := contracts.ResourceClosure{ResourceID: attemptID + ":worker", Kind: "worker_context", OwnerScope: "attempt", OwnerID: attemptID, DeviceID: deviceID, Critical: true, RequiredForVerdict: true, Status: "pending", Metadata: map[string]any{"processGroupId": lane.cmd.Process.Pid}}
+	closure := contracts.ResourceClosure{ResourceID: attemptID + ":worker", Kind: "worker_context", OwnerScope: "attempt", OwnerID: attemptID, DeviceID: deviceID, Critical: true, Status: "pending", Metadata: map[string]any{"processGroupId": lane.cmd.Process.Pid}}
 	if s.Store != nil {
 		if err = s.Store.Batch(ctx, []store.Doc{{Kind: "closure", ID: closure.ResourceID, Workspace: workspace, Value: closure, CreateOnly: true}}, "worker.context_planned", attemptID, nil); err != nil {
 			return nil, err

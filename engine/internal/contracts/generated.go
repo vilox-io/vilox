@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "bf0b03c5b611ccd3a44519a81d9938748516a503f995c4dd44c9930c56510d53"
+const SchemaHash = "15ce54da06892312e448fecd3c5f106c2c72cf4776df60cbfe89d52a17d8bda8"
 const NativeSchemaHash = "f0b7e67fd60e788b54101a804b6a415ee82e03adc88ee5488af500994802690d"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -4256,17 +4256,16 @@ type RequestBodyMatch struct {
 	Arrays      []RequestBodyArrayMatch `json:"arrays,omitempty,omitzero"`
 }
 type ResourceClosure struct {
-	ResourceID         string         `json:"resourceId"`
-	Kind               string         `json:"kind"`
-	OwnerScope         string         `json:"ownerScope"`
-	OwnerID            string         `json:"ownerId"`
-	Critical           bool           `json:"critical"`
-	RequiredForVerdict bool           `json:"requiredForVerdict"`
-	Status             string         `json:"status"`
-	ProofRef           string         `json:"proofRef,omitempty,omitzero"`
-	Reason             string         `json:"reason,omitempty,omitzero"`
-	DeviceID           string         `json:"deviceId,omitempty,omitzero"`
-	Metadata           map[string]any `json:"metadata,omitempty,omitzero"`
+	ResourceID string         `json:"resourceId"`
+	Kind       string         `json:"kind"`
+	OwnerScope string         `json:"ownerScope"`
+	OwnerID    string         `json:"ownerId"`
+	Critical   bool           `json:"critical"`
+	Status     string         `json:"status"`
+	ProofRef   string         `json:"proofRef,omitempty,omitzero"`
+	Reason     string         `json:"reason,omitempty,omitzero"`
+	DeviceID   string         `json:"deviceId,omitempty,omitzero"`
+	Metadata   map[string]any `json:"metadata,omitempty,omitzero"`
 }
 type Run struct {
 	RunID              string              `json:"runId"`

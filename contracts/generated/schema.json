@@ -27679,9 +27679,6 @@
         "critical": {
           "type": "boolean"
         },
-        "requiredForVerdict": {
-          "type": "boolean"
-        },
         "status": {
           "type": "string",
           "enum": [
@@ -27712,7 +27709,6 @@
         "ownerScope",
         "ownerId",
         "critical",
-        "requiredForVerdict",
         "status"
       ],
       "additionalProperties": false

@@ -194,14 +194,14 @@ func (m *Manager) prepare(ctx context.Context, session contracts.NetworkSession,
 	if err := contracts.Validate("ProxyRoute", route); err != nil {
 		return Route{}, Reject("PROXY_ROUTE_PLAN_INVALID")
 	}
-	resource := contracts.ResourceClosure{ResourceID: route.ResourceID, Kind: "proxy_route", OwnerScope: "manual", OwnerID: session.SessionID, DeviceID: device.DeviceID, Critical: true, RequiredForVerdict: false, Status: "pending", Metadata: map[string]any{"routeId": id, "sessionId": session.SessionID, "direction": request.Kind}}
+	resource := contracts.ResourceClosure{ResourceID: route.ResourceID, Kind: "proxy_route", OwnerScope: "manual", OwnerID: session.SessionID, DeviceID: device.DeviceID, Critical: true, Status: "pending", Metadata: map[string]any{"routeId": id, "sessionId": session.SessionID, "direction": request.Kind}}
 	if endpoint != nil {
-		resource.OwnerScope, resource.OwnerID, resource.RequiredForVerdict = "attempt", endpoint.AttemptID, true
+		resource.OwnerScope, resource.OwnerID = "attempt", endpoint.AttemptID
 	}
 	if carrier != nil {
 		resource.OwnerScope = "network_session"
 		if carrier.AttemptID != "" {
-			resource.OwnerScope, resource.OwnerID, resource.RequiredForVerdict = "attempt", carrier.AttemptID, true
+			resource.OwnerScope, resource.OwnerID = "attempt", carrier.AttemptID
 		}
 	}
 	if err := m.claim(ctx, session, route, resource); err != nil {

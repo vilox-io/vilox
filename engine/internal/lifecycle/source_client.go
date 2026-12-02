@@ -30,5 +30,5 @@ type SourceClient struct {
 }
 
 func SourceClientResource(source SourceClient) contracts.ResourceClosure {
-	return contracts.ResourceClosure{ResourceID: source.SourceID, Kind: "host_route_attempt", OwnerScope: "attempt", OwnerID: source.AttemptID, DeviceID: source.DeviceID, Critical: true, RequiredForVerdict: true, Status: "pending", Metadata: map[string]any{"sessionId": source.SessionID, "bindingId": source.BindingID, "routeId": source.RouteID, "ownerHash": source.RouteOwnerHash, "sourceStrength": "route-only"}}
+	return contracts.ResourceClosure{ResourceID: source.SourceID, Kind: "host_route_attempt", OwnerScope: "attempt", OwnerID: source.AttemptID, DeviceID: source.DeviceID, Critical: true, Status: "pending", Metadata: map[string]any{"sessionId": source.SessionID, "bindingId": source.BindingID, "routeId": source.RouteID, "ownerHash": source.RouteOwnerHash, "sourceStrength": "route-only"}}
 }

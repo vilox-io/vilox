@@ -51,7 +51,7 @@ func lifecycleOutcomeUnresolved(input contracts.NativeInput) bool {
 }
 
 func (s nativeLifecycleSource) closure() contracts.ResourceClosure {
-	c := contracts.ResourceClosure{ResourceID: lifecycleClosureID(s.Spec.Command.RequestID), Kind: "native_lifecycle_source", OwnerScope: s.OwnerScope, OwnerID: s.Spec.OwnerID, DeviceID: s.Spec.Device.DeviceID, Critical: true, RequiredForVerdict: true, Status: "pending", Metadata: map[string]any{"sourceId": s.Spec.SourceID, "inputId": s.Spec.Command.RequestID}}
+	c := contracts.ResourceClosure{ResourceID: lifecycleClosureID(s.Spec.Command.RequestID), Kind: "native_lifecycle_source", OwnerScope: s.OwnerScope, OwnerID: s.Spec.OwnerID, DeviceID: s.Spec.Device.DeviceID, Critical: true, Status: "pending", Metadata: map[string]any{"sourceId": s.Spec.SourceID, "inputId": s.Spec.Command.RequestID}}
 	if s.Phase == "closed" && s.Inspection != nil {
 		c.Status = "closed"
 		c.ProofRef = s.Inspection.RetirementProof

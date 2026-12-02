@@ -32,7 +32,7 @@ func bindingResource(b contracts.Binding) contracts.ResourceClosure {
 }
 
 func endpointResource(e contracts.NetworkAttemptEndpoint) contracts.ResourceClosure {
-	return contracts.ResourceClosure{ResourceID: e.EndpointID, Kind: "network_endpoint", OwnerScope: "attempt", OwnerID: e.AttemptID, DeviceID: e.DeviceID, Critical: true, RequiredForVerdict: true, Status: "pending"}
+	return contracts.ResourceClosure{ResourceID: e.EndpointID, Kind: "network_endpoint", OwnerScope: "attempt", OwnerID: e.AttemptID, DeviceID: e.DeviceID, Critical: true, Status: "pending"}
 }
 
 // Only listeners owned by this process reserve an address. Rows left by a

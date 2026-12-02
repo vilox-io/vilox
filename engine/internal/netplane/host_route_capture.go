@@ -39,7 +39,7 @@ type hostRouteCapture struct {
 func hostRouteResource(r hostRouteCapture) contracts.ResourceClosure {
 	c := contracts.ResourceClosure{ResourceID: r.ID, Kind: "host_route_capture", OwnerScope: "manual", OwnerID: r.SessionID, DeviceID: r.Selection.Route.DeviceID, Critical: true, Status: "pending", Metadata: map[string]any{"routeId": r.Selection.Route.RouteID, "ownerHash": r.Selection.OwnerHash, "sourceStrength": "route-only"}}
 	if r.AttemptID != "" {
-		c.OwnerScope, c.OwnerID, c.RequiredForVerdict = "attempt", r.AttemptID, true
+		c.OwnerScope, c.OwnerID = "attempt", r.AttemptID
 	}
 	return c
 }

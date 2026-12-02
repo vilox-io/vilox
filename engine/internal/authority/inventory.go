@@ -402,7 +402,7 @@ func (a *Authority) deleteInventoryDevice(ctx context.Context, device contracts.
 			closure.Status, closure.ProofRef, closure.Reason = "closed", hold.ReleaseProof, "DEVICE_DISCONNECTED"
 			docs = append(docs, store.Doc{Kind: "closure", ID: closure.ResourceID, Workspace: hold.WorkspaceID, Value: closure, Expected: &closureRevision})
 		} else if errors.Is(closureErr, store.ErrNotFound) {
-			closure = contracts.ResourceClosure{ResourceID: hold.HoldID, Kind: "device_hold", OwnerScope: hold.OwnerKind, OwnerID: hold.OwnerID, DeviceID: hold.DeviceID, Critical: true, RequiredForVerdict: true, Status: "closed", ProofRef: hold.ReleaseProof, Reason: "DEVICE_DISCONNECTED"}
+			closure = contracts.ResourceClosure{ResourceID: hold.HoldID, Kind: "device_hold", OwnerScope: hold.OwnerKind, OwnerID: hold.OwnerID, DeviceID: hold.DeviceID, Critical: true, Status: "closed", ProofRef: hold.ReleaseProof, Reason: "DEVICE_DISCONNECTED"}
 			docs = append(docs, store.Doc{Kind: "closure", ID: hold.HoldID, Workspace: hold.WorkspaceID, Value: closure, CreateOnly: true})
 		} else {
 			return closureErr
