@@ -82,42 +82,55 @@ in place. Preserve pending request identities instead of resending tools.
 Read `device.list`, `device.readiness` and `device.diagnostics`. Bind the exact
 hardware identity, OS, selected transport,
 App ID and native runtime. Never substitute a simulator for a requested phone.
-System debug trust, device presence, native control, target App and optional network route
-are separate facts. USB/network aliases share one physical input owner. There is
-no separate Mobile pairing, ticket, approval or status-heartbeat requirement.
+System debug trust, device presence, native control, target App and network
+capture are separate facts. USB/network aliases share one physical input owner.
+There is no separate Mobile pairing, ticket, approval or status-heartbeat
+requirement.
 
 `device.prepare` records a complete preparation plan before effects. Android and
-Harmony use Vilox Agent (`dev.vilox.mobile`). The iOS delivery is
-`vilox-ios-agent-delivery.json`, which freezes the actual Agent application
-(`dev.vilox.agent`), its embedded PacketTunnel extension, and the independent
-XCTest control Runner. A bare xctestrun is not a complete preparation artifact.
-These components have separate installation, signing and source identities;
-the Runner process is not the VPN source. The target App comes from the explicitly selected
-workspace; the executor package is separate from that target. Vilox Lab
-(`dev.vilox.lab`) validates the execution stack only when it is the selected App.
-iOS and Harmony require matching development signatures for the actual artifacts.
-Do not register certificates/profiles, reboot, uninstall, change accounts or
-terminate another producer without the applicable human authorization.
+Harmony use the installed platform test packages. There is no device VPN or
+separately installed Vilox VPN on any platform. Android has one APK
+(`dev.vilox.mobile`). iOS has only the XCUITest Runner (`ViloxAutomation`); a
+bare xctestrun is not a complete preparation artifact. Harmony has the main HAP
+plus the uitest HAP. These components have separate installation, signing and
+source identities; the Runner is not a network source. The target App comes
+from the explicitly selected workspace; the executor package is separate from
+that target. Vilox Lab (`dev.vilox.lab`) validates the execution stack only when
+it is the selected App. iOS and Harmony require matching development signatures
+for the actual artifacts. Do not register certificates/profiles, reboot,
+uninstall, change accounts or terminate another producer without the applicable
+human authorization.
 
-For a physical iPhone, the Agent VPN uses an explicitly approved connection
-scope. Do not turn a selected test App into a per-App routing claim, or fall back
-to entering a Wi-Fi HTTP proxy. Missing Network Extension/App Group signing
-capabilities remain preparation blockers. An unsigned build, installed Agent,
-system VPN permission, authenticated carrier, actual packet traffic and target
-App HTTPS acceptance are separate evidence.
+A physical iPhone that needs capture requires a manually installed CA profile
+and a manually set Wi-Fi HTTP proxy. Missing setup returns
+`IOS_CA_PROFILE_INSTALL_REQUIRED`. A selected test App does not create a per-App
+network path. An uninstalled profile, untrusted CA, proxy setting, actual packet
+traffic and target App HTTPS acceptance are separate evidence.
 
-Keep reusable test setup when stopping capture. On iPhone, the first approved
-session may install the Vilox Agent VPN profile. At final close, verify that
-the profile is present, disconnected, and has its persistent settings, with no
-session owner or on-demand connection. A later session needs its own scope
-approval but can reuse this profile. Removing the profile in Settings revokes
-that setup. On Android and Harmony, leave system VPN consent, installed test
-CAs, and device pairing in place. Stop each session's packet producers and
-release only its routes, sockets and controls.
+Network capture and Mock use one Mac-side HTTP(S) proxy and the single Vilox CA.
+The Engine creates the CA at startup. When a run needs network, the Engine opens
+the network session for each device, points the device at the proxy and installs
+the CA. Callers never pass a network-session option, create network paths, or
+call authorize/verify for a run. No separate network-session or per-device
+network-control RPC exists.
 
-Devices that need HTTPS interception use the current Engine's capture CA.
+On an Android emulator, the Engine installs the CA silently and sets the system
+proxy with `settings put global http_proxy`. On a physical Android device, it
+pushes the CA to `Download/vilox-ca.crt`; the user must install it once from
+system settings. Missing installation returns
+`ANDROID_CA_USER_INSTALL_REQUIRED`. On an iOS simulator, the Engine adds the CA
+with `simctl keychain add-root-cert`.
+
+Not capturable: HTTP/3, direct sockets and apps that ignore the system proxy.
+
+Keep reusable test setup when stopping capture. On iPhone, leave the installed
+CA profile and Wi-Fi HTTP proxy in place. Removing the profile in Settings
+revokes that setup. On Android and Harmony, leave the installed test CA in
+place. Stop each session's packet producers and release only its sockets and
+controls.
+
 Lab's HTTPS fixture CA verifies its own server; the fixture prepares that
-certificate for the upstream route and the Lab client. Do not ask users to
+certificate for its upstream connection and the Lab client. Do not ask users to
 install the fixture CA in the system. Check the actual request scheme and the
 target App's trust result before diagnosing a certificate failure.
 
@@ -133,7 +146,7 @@ simulator with a Bilibili debug build, open **我的 → 设置 → Debug设置 
 DD调试工具 → MOCK决策值**. Set `ighttp_proxy_enable` to `true` and
 `ighttp_check_certs_enable` to `false`. Read back each override with
 **查询决策过程**, then relaunch the App before starting the search. Use the
-simulator's current network and Vilox's automatic connection route.
+simulator's current network and Vilox's automatic network setup.
 
 These debug overrides let the Bilibili client use the proxy with certificate
 checking disabled. Keep the overrides on this dedicated simulator across
@@ -166,15 +179,15 @@ verify normal CA trust separately with certificate checking enabled.
    or MCP `run.assign` to assign never-started cells with that exact revision.
    Assignment does not replay an attempt, change coverage, or grant device access;
    stale revisions require a fresh read and explicit decision.
-   For a network-enabled run, use
-   `--network-sessions '{"DEVICE":"SESSION"}'` to select an existing capture
-   Session for each selected device. Prepare and approve its exact frozen
-   definition scope through the normal capture workflow first; the test command
-   does not choose a Session or grant permissions automatically. The same option
-   applies to collection and watch, where each new definition still undergoes
-   the Engine scope check. Multiple devices may run
+   When a run needs network, the Engine opens the network session for each
+   device. Callers do not pass a network-session option, create network paths,
+   or authorize or verify a run. Multiple devices may run
    concurrently with independent ownership and cancellation. Unknown input on
    one device must not be replayed or redirected to another transport.
+
+   For the Lab, run
+   `python3 lab/run.py --engine-socket … --workspace … --device … --entry-point …`;
+   see `lab/README.md`. There is no separate Lab preparation script.
 4. Exploration uses `explore.start` with an explicit goal. Its completed
    lifecycle is not a passing business test. Review generated checks and drafts
    before freezing regression definitions.
@@ -201,9 +214,10 @@ mask, encrypt local data or manage a Keychain secret registry. HTTPS capture CA
 installation and trust remain required for TLS capture. Offline reports are sealed
 and read-only; never queue control commands while offline.
 
-Network sessions own their listeners, routing, rules and cleanup separately.
-UI-only tests need no proxy. Do not touch an existing 8899 service, CA or data.
-Phone proxy probes cannot prove target-App TLS trust or actual Mock matching.
+The Engine owns the Mac-side proxy listeners, capture rules and per-device
+cleanup. UI-only tests need no proxy. Do not touch an existing 8899 service, CA
+or data. Phone proxy probes cannot prove target-App TLS trust or actual Mock
+matching.
 
 `report.export` exports the original report and its available evidence. `report.brief` writes
 only a diagnostic handoff under the selected project's `.vilox/briefs`; it does
