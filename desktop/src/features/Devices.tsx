@@ -821,14 +821,14 @@ export function DeviceCard({
           <h3>接入 {d.platform}</h3>
           {wirelessConnection && <p role="status">来自无线入口：<code>{wirelessConnection.target}</code> · {wirelessConnection.checkedAt} 已确认调试网络载体，设备 <code>{d.deviceId}</code>。当前原生控制：{d.control?.status ?? "未准备"}；仍需核对下面的准备或切换结果。</p>}
           <DevicePreparation device={d} preparation={preparation} />
-          {d.platform === "ios" && <p className="muted">iOS Agent 由本机 Vilox 准备执行连接时启动。请选择匹配的 .xctestrun 产物，从这里接入；设备桌面图标不提供独立启动入口。</p>}
+          {d.platform === "ios" && <p className="muted">iOS 执行器由本机 Vilox 准备执行连接时启动。请选择匹配的 .xctestrun 产物，从这里接入；设备桌面图标不提供独立启动入口。</p>}
           <ol>
             {(d.kind === "simulator"
               ? ["启动选定模拟器", "选择与模拟器 SDK 和 CPU 匹配的当前产物", "准备执行连接，使用 Vilox Lab 验证操作"]
               : d.platform === "ios"
               ? [
                   "开启开发者模式并信任这台电脑",
-                  "选择自己的 Apple Team，构建并安装 Vilox Agent",
+                  "选择自己的 Apple Team，构建并安装 Vilox 执行器",
                   "验证设备程序和原生操作",
                   "需要无线使用时在 Device Hub 完成 Apple 设置，再核对 CoreDevice 网络载体和原生通道",
                 ]
@@ -836,12 +836,12 @@ export function DeviceCard({
                 ? [
                     "完成 hdc 调试授权",
                     "使用自己的证书与 profile 签名 HAP",
-                    "安装 Vilox Agent 并验证 UiTest",
+                    "安装 Vilox 执行器并验证 UiTest",
                     "需要无线使用时连接 hdc 网络调试",
                   ]
                 : [
                     "完成 USB 调试授权",
-                    "安装 Vilox Agent，并启动设备程序",
+                    "安装 Vilox 执行器，并启动设备程序",
                     "验证原生能力后配对无线调试",
                     "需要无线使用时验证拔线运行",
                   ]
@@ -870,7 +870,7 @@ export function DeviceCard({
             }}
           >
             <label>
-              {d.platform === "ios" ? "Vilox Agent 安装清单" : "设备程序产物"}
+              {d.platform === "ios" ? "Vilox 执行器安装清单" : "设备程序产物"}
               <input name="artifact" required placeholder={d.platform === "ios" ? "选择匹配当前设备的 vilox-ios-agent-delivery.json" : "选择已构建的本机产物路径"} />
             </label>
             {d.platform === "harmony" && <label>签名测试 HAP 产物<input name="testArtifact" required placeholder="entry-ohosTest-signed.hap" /></label>}
@@ -899,7 +899,7 @@ export function DeviceCard({
 
           <details open={!!wirelessConnection}>
             <summary>切换已准备的执行连接到无线载体</summary>
-            <p className="muted">先通过无线接入入口完成系统配对与调试连接；这里核对并切换已有 Agent 执行连接。首次接入成功不代表当前执行连接已切换。</p>
+            <p className="muted">先通过无线接入入口完成系统配对与调试连接；这里核对并切换已准备的执行连接。首次接入成功不代表当前执行连接已切换。</p>
             {d.platform === "ios" ? (
               <p className="muted">
                 Apple 管理此设备的 CoreDevice 网络连接，无需 Android/Harmony 的载体切换。请完成 Device Hub 设置，核对当前接入与原生控制；经明确授权拔线后，再验证 Runner 和实际原生操作。
