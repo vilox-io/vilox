@@ -902,7 +902,9 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 		// should receive 502. Every other captured request, including Android's
 		// system-proxy loopback traffic that bypasses the TUN, must observe the
 		// origin failure exactly as it would without capture.
-		if c.explicitProxy == nil && !proxyForm && r.Method != http.MethodConnect {
+		// Inside a decrypted tunnel the client talks to the origin, not to the
+		// proxy, so it must see the origin failure itself.
+		if r.TLS != nil || c.explicitProxy == nil && !proxyForm && r.Method != http.MethodConnect {
 			// An origin transport failure has no HTTP response to deliver. Let
 			// the protocol owner close H1 or reset only this H2 stream; persist
 			// the real failure without manufacturing status, headers or a body.
