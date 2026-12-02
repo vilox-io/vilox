@@ -245,7 +245,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "ee90c92b966b459d69a97dc0dce963e18df0bbeabda18401ad417692a4433b56",
+    "sourceHash": "0e22d71293bd0e59002881c0b9cf9308be1044c1e037132e14865b70aeecd022",
     "files": [
       {
         "path": "device/ios/AgentApp/Agent.entitlements",
@@ -265,7 +265,7 @@
       },
       {
         "path": "device/ios/AgentApp/TunnelController.swift",
-        "sha256": "b57454900e2c5fc6b347d0f628c50415231736004624260368e6b2b9bce5820e"
+        "sha256": "6520b2a44f104cfd95be0dec149fee7a6b649bc14ebd4891eb56ab92f051b7e1"
       },
       {
         "path": "device/ios/AgentApp/ViloxAgentApp.swift",
