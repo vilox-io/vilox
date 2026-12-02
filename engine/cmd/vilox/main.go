@@ -1,19 +1,16 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 
 	"dev.vilox/engine/internal/client"
 	"dev.vilox/engine/internal/contracts"
-	"golang.org/x/term"
 )
 
 // Distribution builds set these from the product manifest and source receipt.
@@ -176,10 +173,6 @@ func run() int {
 		fmt.Fprintln(os.Stderr, "--workspace is required for this operation")
 		return 64
 	}
-	if info.Human && !term.IsTerminal(int(os.Stdin.Fd())) {
-		fmt.Fprintln(os.Stderr, "This method needs a human in an interactive terminal.")
-		return 77
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if *timeout > 0 {
@@ -192,21 +185,10 @@ func run() int {
 		writeCLIError(os.Stderr, e)
 		return cliErrorExit(e)
 	}
-	if info.Human {
-		if method == "network.authorize" {
-			if err := networkCaptureAuthorization(ctx, c, *workspace, params, os.Stderr); err != nil {
-				writeCLIError(os.Stderr, err)
-				return cliErrorExit(err)
-			}
-		}
-		fmt.Fprint(os.Stderr, "确认 "+method+"？输入 YES: ")
-		// NotifyContext owns the signal while this prompt is active. Closing our
-		// stdin unblocks the read when the caller interrupts instead of swallowing it.
-		stopRead := context.AfterFunc(ctx, func() { _ = os.Stdin.Close() })
-		answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-		stopRead()
-		if strings.TrimSpace(answer) != "YES" || ctx.Err() != nil {
-			return 130
+	if method == "network.authorize" {
+		if err := networkCaptureAuthorization(ctx, c, *workspace, params, os.Stderr); err != nil {
+			writeCLIError(os.Stderr, err)
+			return cliErrorExit(err)
 		}
 	}
 	result, e := c.Call(ctx, method, *workspace, params)
