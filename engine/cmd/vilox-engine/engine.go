@@ -199,6 +199,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	}
 	orch := orchestrator.New(db, a, ev, n, supervisor)
 	orch.SDK = sdk
+	a.OnDeviceDisconnected = orch.DeviceDisconnected
 	if err := ctx.Err(); err != nil {
 		return err
 	}

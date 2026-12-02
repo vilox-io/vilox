@@ -3,11 +3,16 @@ package orchestrator
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sort"
+	"strings"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/workersup"
 )
+
+var errDeviceDisconnected = errors.New("DEVICE_DISCONNECTED")
 
 type runLaneResult struct {
 	device   string
@@ -121,7 +126,12 @@ func (o *Orchestrator) executeAssignments(ctx context.Context, run contracts.Run
 			// hold by the time this result arrives. Reassign only untouched cells
 			// to the same device so the original queue can continue without an
 			// operator click; the new revision is the durable wake-up.
-			if _, continueErr := o.continuePendingDeviceCells(context.WithoutCancel(ctx), run, result.device); continueErr != nil {
+			if o.disconnectedDevice(context.WithoutCancel(ctx), result.device) {
+				if _, reassignErr := o.reassignDisconnectedCells(context.WithoutCancel(ctx), run, result.device); reassignErr != nil {
+					slog.ErrorContext(ctx, "Disconnected run cells could not be reassigned", "runId", run.RunID,
+						"deviceId", result.device, "error", reassignErr)
+				}
+			} else if _, continueErr := o.continuePendingDeviceCells(context.WithoutCancel(ctx), run, result.device); continueErr != nil {
 				fatal = true
 				cancelExecution()
 				verdicts = append(verdicts, contracts.Verdict{
@@ -140,6 +150,102 @@ func (o *Orchestrator) executeAssignments(ctx context.Context, run contracts.Run
 			}
 		}
 	}
+}
+
+// DeviceDisconnected cancels only the lanes currently running on this device.
+// The cancellation cause lets the sealed attempt distinguish a device loss
+// from an ordinary run or case cancellation.
+func (o *Orchestrator) DeviceDisconnected(deviceID string) {
+	if deviceID == "" {
+		return
+	}
+	suffix := "/" + deviceID
+	executions := []*deviceExecution{}
+	o.mu.Lock()
+	for key, execution := range o.deviceExecutions {
+		if strings.HasSuffix(key, suffix) {
+			executions = append(executions, execution)
+		}
+	}
+	o.mu.Unlock()
+	for _, execution := range executions {
+		execution.cancel(errDeviceDisconnected)
+	}
+}
+
+func (o *Orchestrator) disconnectedDevice(ctx context.Context, device string) bool {
+	_, err := o.Authority.Device(ctx, device)
+	return errors.Is(err, store.ErrNotFound)
+}
+
+// reassignDisconnectedCells moves only never-started cells to another device
+// already selected for the same frozen target. Absence of a candidate leaves
+// the cells pending; it is not a run-level assignment failure.
+func (o *Orchestrator) reassignDisconnectedCells(ctx context.Context, run contracts.Run, device string) (bool, error) {
+	current, err := o.Status(ctx, run.WorkspaceID, run.RunID)
+	if err != nil || current.SealedAt != "" || current.CancelRequested {
+		return false, err
+	}
+	plan, err := o.runPlan(ctx, current)
+	if err != nil {
+		return false, err
+	}
+	cells := map[string]PlannedCase{}
+	for _, cell := range plan.Cells {
+		cells[cell.CellID] = cell
+	}
+	counts := map[string]int{}
+	for _, assignment := range current.Assignments {
+		if assignment.State == "pending" && len(assignment.AttemptIDs) == 0 {
+			counts[assignment.DeviceID]++
+		}
+	}
+	selected := map[string]string{}
+	changes := []contracts.RunAssignmentChange{}
+	for _, assignment := range current.Assignments {
+		if assignment.State != "pending" || assignment.DeviceID != device || len(assignment.AttemptIDs) != 0 {
+			continue
+		}
+		cell, exists := cells[assignment.CellID]
+		if !exists {
+			return false, errors.New("RUN_ASSIGNMENT_CELL_INVALID")
+		}
+		key := cell.Platform + "/" + cell.RuntimeKind + "/" + cell.RequiredDeviceID
+		candidate, chosen := selected[key]
+		if !chosen {
+			candidate = o.reassignmentCandidate(ctx, current, device, cell, counts)
+			selected[key] = candidate
+		}
+		if candidate == "" {
+			continue
+		}
+		changes = append(changes, contracts.RunAssignmentChange{CellID: assignment.CellID, DeviceID: candidate})
+	}
+	if len(changes) == 0 {
+		return false, nil
+	}
+	_, err = o.Assign(ctx, current.WorkspaceID, current.RunID, current.AssignmentRevision, changes, nil)
+	return err == nil, err
+}
+
+func (o *Orchestrator) reassignmentCandidate(ctx context.Context, run contracts.Run, exclude string, cell PlannedCase, counts map[string]int) string {
+	candidate, fewest := "", 0
+	for _, id := range run.DeviceIDs {
+		if id == exclude || contains(run.CancelledDeviceIDs, id) {
+			continue
+		}
+		if cell.RequiredDeviceID != "" && cell.RequiredDeviceID != id {
+			continue
+		}
+		device, err := o.Authority.Device(ctx, id)
+		if err != nil || device.Platform != cell.Platform || device.Kind != cell.RuntimeKind {
+			continue
+		}
+		if candidate == "" || counts[id] < fewest || counts[id] == fewest && id < candidate {
+			candidate, fewest = id, counts[id]
+		}
+	}
+	return candidate
 }
 
 // continuePendingDeviceCells reopens only never-started cells already assigned

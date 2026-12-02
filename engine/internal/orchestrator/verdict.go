@@ -7,6 +7,13 @@ import (
 func Verdict(a contracts.Attempt) contracts.Verdict {
 	v := contracts.Verdict{Headline: "pass", ExitCode: 0, Reasons: []string{}, Flags: []string{}}
 	validFail, missing, business, allSkip := false, false, false, len(a.Checks) > 0
+	disconnected := false
+	for _, failure := range a.AuthorFailures {
+		if failure.Code == "DEVICE_DISCONNECTED" {
+			disconnected = true
+			break
+		}
+	}
 	for _, c := range a.Checks {
 		if c.Status != "skip" {
 			allSkip = false
@@ -43,6 +50,10 @@ func Verdict(a contracts.Attempt) contracts.Verdict {
 		v.Flags = append(v.Flags, "cancelled")
 	}
 	switch {
+	case disconnected:
+		v.Headline = "fail"
+		v.ExitCode = 1
+		v.Reasons = append(v.Reasons, "device_disconnected")
 	case validFail:
 		v.Headline = "fail"
 		v.ExitCode = 1

@@ -471,7 +471,13 @@ func (a *Authority) deleteInventoryDevice(ctx context.Context, device contracts.
 	}
 	device.HoldID, device.ActiveInputID = "", ""
 	docs = append(docs, store.Doc{Kind: "device", ID: device.DeviceID, Delete: true, Expected: &revision})
-	return a.Store.BatchEvents(ctx, docs, "device.presence_changed", device.DeviceID, map[string]any{"reason": "DEVICE_DISCONNECTED"}, scopes)
+	if err = a.Store.BatchEvents(ctx, docs, "device.presence_changed", device.DeviceID, map[string]any{"reason": "DEVICE_DISCONNECTED"}, scopes); err != nil {
+		return err
+	}
+	if a.OnDeviceDisconnected != nil {
+		a.OnDeviceDisconnected(device.DeviceID)
+	}
+	return nil
 }
 
 // Android discovery reports debug-command health separately from the saved

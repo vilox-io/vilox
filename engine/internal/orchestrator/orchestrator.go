@@ -850,7 +850,7 @@ func (o *Orchestrator) stopDeviceExecution(ctx context.Context, workspace, id, d
 	execution := o.deviceExecutions[id+"/"+device]
 	o.mu.Unlock()
 	if execution != nil {
-		execution.cancel()
+		execution.cancel(context.Canceled)
 	}
 	return r, nil
 }
