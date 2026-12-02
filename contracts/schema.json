@@ -13559,16 +13559,6 @@
             "scope": {
               "type": "string"
             },
-            "transport": {
-              "type": "string",
-              "enum": ["tls", "h2c"],
-              "description": "Required transport for the frozen test service route. TLS requires a verified fixture issued by Vilox CA before a Run starts."
-            },
-            "protocol": {
-              "type": "string",
-              "const": "http2",
-              "description": "HTTP/2 capability required from the service. Declare the transport explicitly. TLS must negotiate h2."
-            },
             "vars": {
               "type": "object"
             },
@@ -13579,9 +13569,6 @@
             }
           },
           "required": [],
-          "dependentRequired": {
-            "protocol": ["transport"]
-          },
           "additionalProperties": false
         },
         "retry": {

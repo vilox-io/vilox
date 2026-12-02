@@ -12,8 +12,6 @@ export interface TestOptions {
   runtimeKinds?: Array<"physical" | "simulator">;
   network?: {
     scope?: string;
-    transport?: "tls" | "h2c";
-    protocol?: "http2";
     environment?: NetworkEnvironment;
     vars?:
       | Record<string, unknown>

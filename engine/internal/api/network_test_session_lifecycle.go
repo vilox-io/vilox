@@ -145,35 +145,6 @@ func (s *Server) defaultNetworkTestCaptureScope(ctx context.Context, workspace, 
 	if definition.WorkspaceID != workspace {
 		return contracts.NetworkCaptureScope{}, false, errors.New("NETWORK_CAPTURE_DEFINITION_SCOPE_CHANGED")
 	}
-	// A definition whose Lab preparation owns a reverse route for this device
-	// captures through that route. Definitions without one fall back below.
-	fixtureScope := func() (contracts.NetworkCaptureScope, bool, error) {
-		preparation, _ := definition.Config["labPreparation"].(map[string]any)
-		devices, _ := preparation["devices"].(map[string]any)
-		receipt, _ := devices[device.DeviceID].(map[string]any)
-		routeID, _ := receipt["routeId"].(string)
-		if routeID == "" {
-			return contracts.NetworkCaptureScope{}, false, nil
-		}
-		if s.Net.HostRoutes == nil {
-			return contracts.NetworkCaptureScope{}, false, errors.New("NETWORK_FIXTURE_ROUTE_REQUIRED")
-		}
-		route, err := s.Net.HostRoutes.Get(ctx, workspace, routeID)
-		if err == nil && route.Kind == "direct" {
-			return contracts.NetworkCaptureScope{}, false, nil
-		}
-		if err != nil || route.Kind != "reverse" || route.State != "ready" || route.DeviceID != device.DeviceID ||
-			route.PlatformIdentityRef != device.PlatformIdentityRef || route.BootIdentity != device.BootIdentity ||
-			route.ConnectionGeneration != device.ConnectionGeneration {
-			return contracts.NetworkCaptureScope{}, false, errors.New("NETWORK_FIXTURE_ROUTE_NOT_READY")
-		}
-		return contracts.NetworkCaptureScope{Kind: "host-route", HostRouteID: routeID}, true, nil
-	}
-	if scope, ok, err := fixtureScope(); err != nil {
-		return contracts.NetworkCaptureScope{}, false, err
-	} else if ok {
-		return scope, true, nil
-	}
 	return contracts.NetworkCaptureScope{}, false, nil
 }
 
