@@ -75,6 +75,7 @@ func fixtureCertificates(directory, instance string, ips []string, httpPort, tls
 	}
 	csr := &x509.CertificateRequest{
 		Subject:     pkix.Name{CommonName: "Vilox Lab", Organization: []string{"Vilox"}},
+		DNSNames:    []string{"lab.vilox.test"},
 		IPAddresses: addresses,
 	}
 	csrDER, err := x509.CreateCertificateRequest(rand.Reader, csr, leafKey)
@@ -226,7 +227,7 @@ func validateLabCertificate(issued labCertificateResponse, publicKey *ecdsa.Publ
 	if !ok || !leafKey.Equal(publicKey) {
 		return nil, nil, nil, errors.New("LAB_CERTIFICATE_KEY_MISMATCH")
 	}
-	if leaf.IsCA || len(leaf.DNSNames) != 0 || !sameIPs(leaf.IPAddresses, addresses) ||
+	if leaf.IsCA || len(leaf.DNSNames) != 1 || leaf.DNSNames[0] != "lab.vilox.test" || !sameIPs(leaf.IPAddresses, addresses) ||
 		leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 ||
 		len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth {
 		return nil, nil, nil, errors.New("LAB_CERTIFICATE_SCOPE_INVALID")
@@ -241,6 +242,9 @@ func validateLabCertificate(issued labCertificateResponse, publicKey *ecdsa.Publ
 		Roots: roots, CurrentTime: time.Now(), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}); err != nil {
 		return nil, nil, nil, errors.New("LAB_CERTIFICATE_CHAIN_INVALID")
+	}
+	if err := leaf.VerifyHostname("lab.vilox.test"); err != nil {
+		return nil, nil, nil, errors.New("LAB_CERTIFICATE_HOSTNAME_INVALID")
 	}
 	for _, address := range addresses {
 		if err := leaf.VerifyHostname(address.String()); err != nil {
