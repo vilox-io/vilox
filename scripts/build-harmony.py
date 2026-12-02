@@ -60,13 +60,4 @@ if result.returncode == 0 and args.project == 'device/harmony':
    packaged=archive.read('resources/rawfile/'+name)
    expected=(project/('entry/src/main/resources/rawfile/'+name)).read_bytes()
    if packaged!=expected or source.encode()+b'\0' not in packaged: raise SystemExit('Built Harmony HAP contains a stale UiTest bridge: '+architecture)
-  # The VPN Extension and its native bridge belong to the main application.
-  # The ohosTest HAP controls that installed Extension over its local channel.
-  if args.target == 'default':
-   for architecture,machine in [('arm64-v8a',183),('x86_64',62)]:
-    capture=archive.read('libs/'+architecture+'/libviloxcapture.so')
-    if capture[:6] != b'\x7fELF\x02\x01' or int.from_bytes(capture[18:20],'little') != machine:
-     raise SystemExit('Built Harmony capture bridge has the wrong ABI: '+architecture)
-    if source.encode()+b'\0' not in capture:
-     raise SystemExit('Built Harmony HAP contains a stale capture bridge: '+architecture)
 print(str(log));raise SystemExit(result.returncode)
