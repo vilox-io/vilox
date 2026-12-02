@@ -904,7 +904,7 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 		// origin failure exactly as it would without capture.
 		// Inside a decrypted tunnel the client talks to the origin, not to the
 		// proxy, so it must see the origin failure itself.
-		if r.TLS != nil || c.explicitProxy == nil && !proxyForm && r.Method != http.MethodConnect {
+		if r.URL.Scheme == "https" || c.explicitProxy == nil && !proxyForm && r.Method != http.MethodConnect {
 			// An origin transport failure has no HTTP response to deliver. Let
 			// the protocol owner close H1 or reset only this H2 stream; persist
 			// the real failure without manufacturing status, headers or a body.
