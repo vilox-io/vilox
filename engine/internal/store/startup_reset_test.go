@@ -31,9 +31,6 @@ func TestResetRuntimeStateKeepsCasesConfigurationAndDeviceIdentity(t *testing.T)
 		Control:        contracts.DeviceControl{Status: "ready", Basis: "old process", SessionID: "session_old"},
 		Readiness:      map[string]contracts.Readiness{"debug": {Status: "ready"}},
 		Capabilities:   map[string]contracts.Capability{"ui": {Status: "ready"}},
-		IosAgentControl: contracts.IOSAgentControlBinding{
-			DeviceID: deviceID, State: "ready", EngineIdentity: "engine_old",
-		},
 	}
 	if err = db.Put(ctx, "device", deviceID, "", device); err != nil {
 		t.Fatal(err)
@@ -89,7 +86,7 @@ func TestResetRuntimeStateKeepsCasesConfigurationAndDeviceIdentity(t *testing.T)
 	if stored.Presence.Status != "absent" || stored.Control.Status != "disconnected" || stored.Fenced ||
 		stored.HoldID != "" || stored.ActiveInputID != "" || stored.PreparationID != "" || stored.SessionID != "" ||
 		stored.ConnectionGeneration != "" || stored.DebugTarget != "" || stored.NativeSequence != 0 ||
-		stored.IosAgentControl != (contracts.IOSAgentControlBinding{}) || len(stored.Readiness) != 0 || len(stored.Capabilities) != 0 {
+		len(stored.Readiness) != 0 || len(stored.Capabilities) != 0 {
 		t.Fatalf("device runtime was not reset: %#v", stored)
 	}
 	var healed contracts.Device

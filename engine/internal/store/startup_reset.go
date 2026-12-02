@@ -108,7 +108,6 @@ func resetDeviceRuntime(device contracts.Device, now string) contracts.Device {
 	device.PreparationID = ""
 	device.SessionID = ""
 	device.NativeSequence = 0
-	device.IosAgentControl = contracts.IOSAgentControlBinding{}
 	device.Readiness = map[string]contracts.Readiness{}
 	device.Capabilities = map[string]contracts.Capability{}
 	device.Presence = contracts.DevicePresence{Status: "absent", CheckedAt: now, Basis: "engine restarted; live discovery repopulates presence", Carriers: []contracts.DeviceCarrier{}}

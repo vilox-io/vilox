@@ -11,9 +11,6 @@ import (
 	"dev.vilox/engine/internal/providers"
 )
 
-const agentBundleID = "dev.vilox.agent"
-const packetTunnelBundleID = "dev.vilox.agent.packet-tunnel"
-const agentAppGroup = "group.dev.vilox.agent"
 const deliveryFormat = "vilox-ios-agent-delivery/v1"
 
 var deliveryHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -45,7 +42,7 @@ func readDelivery(artifact string) (agentDelivery, error) {
 	var value agentDelivery
 	raw, err := os.ReadFile(artifact)
 	if err != nil || len(raw) > 1<<20 || contracts.DecodeJSON(raw, &value) != nil ||
-		value.Format != deliveryFormat || value.Descriptor == "" || len(value.Components) != 4 ||
+		value.Format != deliveryFormat || value.Descriptor == "" || len(value.Components) != 2 ||
 		len(value.SourceSHA256) == 0 {
 		return value, errors.New("IOS_AGENT_DELIVERY_REQUIRED")
 	}
@@ -60,8 +57,8 @@ func readDelivery(artifact string) (agentDelivery, error) {
 	return value, nil
 }
 
-// The manifest is the artifact. Both authored Agent products and the hostless
-// XCTest graph are frozen together before any device effect.
+// The manifest is the artifact. The Runner and hostless XCTest graph are
+// frozen together before any device effect.
 func (p *Provider) deliveryProducts(ctx context.Context, artifact string) (agentDelivery, string, []providers.ProductEntry, error) {
 	delivery, err := readDelivery(artifact)
 	if err != nil {
@@ -78,7 +75,7 @@ func (p *Provider) deliveryProducts(ctx context.Context, artifact string) (agent
 	}
 	// TestProductPlan owns traversal, symlink, size and immutable byte checks.
 	paths := []any{descriptor}
-	expected := map[string]string{"agent": agentBundleID, "packet-tunnel": packetTunnelBundleID, "runner": runnerBundleID, "automation-test": "dev.vilox.automation"}
+	expected := map[string]string{"runner": runnerBundleID, "automation-test": "dev.vilox.automation"}
 	seen := map[string]string{}
 	for _, component := range delivery.Components {
 		path, pathErr := deliveryPath(root, component.Path)
@@ -88,8 +85,7 @@ func (p *Provider) deliveryProducts(ctx context.Context, artifact string) (agent
 		seen[component.Role] = path
 		paths = append(paths, path)
 	}
-	if seen["packet-tunnel"] != filepath.Join(seen["agent"], "PlugIns", "ViloxPacketTunnel.appex") ||
-		seen["automation-test"] != filepath.Join(seen["runner"], "PlugIns", "ViloxAutomation.xctest") {
+	if seen["automation-test"] != filepath.Join(seen["runner"], "PlugIns", "ViloxAutomation.xctest") {
 		return delivery, "", nil, errors.New("IOS_DELIVERY_EMBED_GRAPH_INVALID")
 	}
 	// Retain the actual test graph as well; arbitrary declared paths cannot
