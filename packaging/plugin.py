@@ -335,12 +335,6 @@ def _build_plugin(output, work, before, build_id, selection, sign_identity, phys
     android_command = [gradle, '-p', android, ':app:assembleDebug', '--no-daemon']
     with (output / 'android-build.log').open('wb') as log:
         run(android_command, env=android_environment, stdout=log, stderr=subprocess.STDOUT)
-    android_version_file = android / 'app/build/generated/agent-version/metadata.properties'
-    android_version = dict(line.split('=', 1) for line in android_version_file.read_text().splitlines())
-    android_version_code = int(android_version['versionCode'])
-    if android_version_code <= max(int(android_version['previousVersionCode']), int(android_version['minimumVersionCode'])):
-        raise SystemExit('Android Agent build did not reserve an increasing versionCode')
-    shutil.copy2(android_version_file, output / 'android-build-version.properties')
     shutil.copy2(android / 'app/build/outputs/apk/debug/app-debug.apk', native / 'vilox-device.apk')
     expected_android = json.loads((ROOT / 'contracts/generated/native-source-manifest.json').read_text())['android']['sourceHash']
     expected_schema = digest(ROOT / 'contracts/generated/native-schema.json')
@@ -356,11 +350,8 @@ def _build_plugin(output, work, before, build_id, selection, sign_identity, phys
         actual_package = re.match(r"package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']*)'", badging)
         if not actual_package or actual_package[1] != package:
             raise SystemExit('Actual APK package identity differs: ' + name)
-        if int(actual_package[2]) != android_version_code or actual_package[3] != android_version['versionName']:
-            raise SystemExit('Actual Android Agent APK version differs from its reserved build version')
-    android_proof['versionCode'] = android_version_code
-    android_proof['versionName'] = android_version['versionName']
-    android_proof['previousVersionCode'] = int(android_version['previousVersionCode'])
+        android_proof['versionCode'] = int(actual_package[2])
+        android_proof['versionName'] = actual_package[3]
     android_proof['sourceTreeSha256'] = source_hash
     android_proof['buildLogSha256'] = digest(output / 'android-build.log')
     android_proof['basis'] = 'Isolated current-source Gradle build of Mobile; compiled source/schema identity verified'

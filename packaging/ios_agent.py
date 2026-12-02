@@ -10,6 +10,7 @@ import plistlib
 import re
 import shutil
 import subprocess
+import time
 import tempfile
 
 FORMAT = 'vilox-ios-agent-delivery/v1'
@@ -399,7 +400,7 @@ def build(source, destination, *, kind='physical', derived=None, physical_signin
                          'CODE_SIGN_STYLE=Manual', 'DEVELOPMENT_TEAM=', 'PROVISIONING_PROFILE_SPECIFIER='])
         command = ['xcodebuild', '-quiet', '-project', str(source / 'Vilox.xcodeproj'), '-configuration', 'Debug',
                    '-sdk', sdk, '-destination', 'generic/platform=' + platform, '-derivedDataPath', str(derived),
-                   *signing]
+                   'CURRENT_PROJECT_VERSION=' + str(int(time.time()) - 1_700_000_000), *signing]
         environment = dict(os.environ)
         # Only the explicit delivery configuration supplies phone signing.
         environment.pop('VILOX_RUNNER_SIGNING_IDENTITY', None)

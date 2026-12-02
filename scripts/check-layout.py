@@ -69,26 +69,18 @@ rust = tomllib.loads((ROOT / 'desktop/src-tauri/Cargo.toml').read_text())
 rust_lock = tomllib.loads((ROOT / 'desktop/src-tauri/Cargo.lock').read_text())
 if rust['package']['version'] != release or [item['version'] for item in rust_lock['package'] if item['name'] == 'vilox-desktop'] != [release]:
     errors.append('Studio Rust version/lock differs')
-build_numbers = []
 for name in ['device/android/app/build.gradle.kts', 'lab/app/android/app/build.gradle.kts']:
     text = (ROOT / name).read_text()
     version = re.search(r'versionName\s*=\s*"([^"]+)"', text)
-    number = re.search(r'versionCode\s*=\s*(\d+)', text)
-    if version is None or version[1] != release or number is None:
+    if version is None or version[1] != release:
         errors.append(f'Android release metadata differs: {name}')
-    else:
-        build_numbers.append(int(number[1]))
 for name in ['device/harmony/AppScope/app.json5', 'lab/app/harmony/AppScope/app.json5']:
     app = load(name)['app']
     if app['versionName'] != release:
         errors.append(f'Harmony product version differs: {name}')
-    build_numbers.append(app['versionCode'])
 project = (ROOT / 'device/ios/Vilox.xcodeproj/project.pbxproj').read_text()
 if set(re.findall(r'"MARKETING_VERSION" = "([^"]+)"', project)) != {release}:
     errors.append('generated iOS target versions differ')
-build_numbers.extend(int(value) for value in re.findall(r'"CURRENT_PROJECT_VERSION" = "(\d+)"', project))
-if not build_numbers or len(set(build_numbers)) != 1 or build_numbers[0] < 1:
-    errors.append('native build numbers differ')
 
 # These are responsibility boundaries, not a second Go package resolver. The
 # compiler still checks imports/cycles; this check prevents valid imports from
