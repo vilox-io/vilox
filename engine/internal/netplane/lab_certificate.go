@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+const LabHostname = "lab.vilox.test"
+
 const labLeafLifetime = 365 * 24 * time.Hour
 
 // IssueLabServer signs only a same-user, private lab's leaf. The requester's
@@ -50,7 +52,7 @@ func (c *CA) IssueLabServer(csrDER []byte, addresses []string) ([]byte, time.Tim
 	expires := now.Add(labLeafLifetime)
 	template := &x509.Certificate{SerialNumber: serial,
 		Subject:   pkix.Name{CommonName: "Vilox Lab", Organization: []string{"Vilox"}},
-		NotBefore: now.Add(-time.Minute), NotAfter: expires, IPAddresses: ips,
+		NotBefore: now.Add(-time.Minute), NotAfter: expires, DNSNames: []string{LabHostname}, IPAddresses: ips,
 		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	der, err := x509.CreateCertificate(rand.Reader, template, c.Cert, key, c.Key)
