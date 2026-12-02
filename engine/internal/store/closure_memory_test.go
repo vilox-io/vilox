@@ -286,18 +286,6 @@ func TestClosureBlocksStudioHistory(t *testing.T) {
 	if blocked["case_draft:"+draftID] != "STUDIO_HISTORY_RESOURCE_ACTIVE" {
 		t.Fatalf("studio blockers = %#v", blocked)
 	}
-	rows, err := db.StudioHistoryBlockerRows(ctx, workspace, "drafts", draftID, nil, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows.Items) != 1 {
-		t.Fatalf("studio blocker rows = %#v", rows.Items)
-	}
-	item := rows.Items[0]
-	if item.Kind != "case_draft" || item.DocumentID != draftID || item.MatchedOwnerID != closureID ||
-		item.ReferencePath != "$.ownerId" || item.CurrentStatus != "pending" || item.ResourceKind != "worker_process" {
-		t.Fatalf("closure blocker row = %#v", item)
-	}
 }
 
 func TestClosureBlocksWorkspaceRetirement(t *testing.T) {

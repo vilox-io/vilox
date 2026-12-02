@@ -155,31 +155,13 @@ END;
 CREATE TRIGGER IF NOT EXISTS harmony_source_evidence_delete AFTER DELETE ON docs WHEN OLD.kind='harmony_capture' AND OLD.workspace!='' BEGIN
  INSERT INTO evidence_reference_revision VALUES(OLD.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
 END;
-CREATE TRIGGER IF NOT EXISTS harmony_source_preparation_insert AFTER INSERT ON docs WHEN NEW.kind='preparation' BEGIN
- INSERT INTO evidence_reference_revision SELECT DISTINCT workspace,1 FROM docs WHERE kind='harmony_capture' AND workspace!='' AND json_extract(body,'$.sourceRetirement.input.preparationId')=NEW.id ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
-END;
-CREATE TRIGGER IF NOT EXISTS harmony_source_preparation_update AFTER UPDATE ON docs WHEN NEW.kind='preparation' BEGIN
- INSERT INTO evidence_reference_revision SELECT DISTINCT workspace,1 FROM docs WHERE kind='harmony_capture' AND workspace!='' AND json_extract(body,'$.sourceRetirement.input.preparationId') IN (NEW.id,OLD.id) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
-END;
-CREATE TRIGGER IF NOT EXISTS harmony_source_preparation_delete AFTER DELETE ON docs WHEN OLD.kind='preparation' BEGIN
- INSERT INTO evidence_reference_revision SELECT DISTINCT workspace,1 FROM docs WHERE kind='harmony_capture' AND workspace!='' AND json_extract(body,'$.sourceRetirement.input.preparationId')=OLD.id ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
-END;
-CREATE TRIGGER IF NOT EXISTS capture_source_preparation_insert AFTER INSERT ON docs WHEN NEW.kind='preparation' BEGIN
- INSERT INTO evidence_reference_revision SELECT DISTINCT workspace,1 FROM docs WHERE kind='android_capture' AND workspace!='' AND json_extract(body,'$.sourceRetirement.input.preparationId')=NEW.id ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
-END;
-CREATE TRIGGER IF NOT EXISTS capture_source_preparation_update AFTER UPDATE ON docs WHEN NEW.kind='preparation' BEGIN
- INSERT INTO evidence_reference_revision SELECT DISTINCT workspace,1 FROM docs WHERE kind='android_capture' AND workspace!='' AND json_extract(body,'$.sourceRetirement.input.preparationId') IN (NEW.id,OLD.id) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
-END;
-CREATE TRIGGER IF NOT EXISTS capture_source_preparation_delete AFTER DELETE ON docs WHEN OLD.kind='preparation' BEGIN
- INSERT INTO evidence_reference_revision SELECT DISTINCT workspace,1 FROM docs WHERE kind='android_capture' AND workspace!='' AND json_extract(body,'$.sourceRetirement.input.preparationId')=OLD.id ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
-END;
-CREATE TRIGGER IF NOT EXISTS evidence_references_insert AFTER INSERT ON docs WHEN NEW.kind IN ('run','attempt','baseline','view_lease','manual_network_snapshot','observation','hold') AND NEW.workspace!='' BEGIN
+CREATE TRIGGER IF NOT EXISTS evidence_references_insert AFTER INSERT ON docs WHEN NEW.kind IN ('run','attempt','baseline','view_lease','manual_network_snapshot','observation') AND NEW.workspace!='' BEGIN
  INSERT INTO evidence_reference_revision VALUES(NEW.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
 END;
-CREATE TRIGGER IF NOT EXISTS evidence_references_update AFTER UPDATE ON docs WHEN NEW.kind IN ('run','attempt','baseline','view_lease','manual_network_snapshot','observation','hold') AND NEW.workspace!='' BEGIN
+CREATE TRIGGER IF NOT EXISTS evidence_references_update AFTER UPDATE ON docs WHEN NEW.kind IN ('run','attempt','baseline','view_lease','manual_network_snapshot','observation') AND NEW.workspace!='' BEGIN
  INSERT INTO evidence_reference_revision VALUES(NEW.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
 END;
-CREATE TRIGGER IF NOT EXISTS evidence_references_delete AFTER DELETE ON docs WHEN OLD.kind IN ('run','attempt','baseline','view_lease','manual_network_snapshot','observation','hold') AND OLD.workspace!='' BEGIN
+CREATE TRIGGER IF NOT EXISTS evidence_references_delete AFTER DELETE ON docs WHEN OLD.kind IN ('run','attempt','baseline','view_lease','manual_network_snapshot','observation') AND OLD.workspace!='' BEGIN
  INSERT INTO evidence_reference_revision VALUES(OLD.workspace,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1;
 END;`
 

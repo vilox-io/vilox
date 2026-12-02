@@ -25,7 +25,6 @@ var startupRuntimeTables = []string{
 	"evidence_workspace_usage",
 	"evidence_reference_revision",
 	"network_index",
-	"input_generation",
 }
 
 // ResetRuntimeState removes every document and index row that belongs to a

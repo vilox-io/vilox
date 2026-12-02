@@ -1,45 +1,73 @@
 package store
 
-import "context"
+import (
+	"context"
+	"dev.vilox/engine/internal/contracts"
+)
 
-// Seek only captures belonging to current live holds. Historical captures and
-// foreign workspaces never become a scan/decoding cost for retention pressure.
-const liveObservationRefsQuery = `SELECT o.id,o.workspace,
-json_extract(o.body,'$.obsId'),json_extract(o.body,'$.origin.holdId'),json_extract(o.body,'$.deviceId'),
-json_extract(o.body,'$.treeRef'),json_extract(o.body,'$.screenshotRef'),
-h.id,h.workspace,json_extract(h.body,'$.holdId'),json_extract(h.body,'$.workspaceId'),json_extract(h.body,'$.deviceId')
-FROM (SELECT id,workspace,body FROM docs INDEXED BY docs_runtime_active
-WHERE (` + activeRuntimePredicate + `) AND kind='hold' AND workspace=?) h
-CROSS JOIN docs o INDEXED BY docs_observation_hold
-WHERE o.kind='observation' AND o.workspace=h.workspace AND json_extract(o.body,'$.origin.holdId')=h.id`
+type observationRefBody struct {
+	ObsID  string `json:"obsId"`
+	Origin struct {
+		HoldID string `json:"holdId"`
+	} `json:"origin"`
+	DeviceID      string `json:"deviceId"`
+	TreeRef       string `json:"treeRef"`
+	ScreenshotRef string `json:"screenshotRef"`
+}
 
+// LiveObservationEvidenceRefs seeks only captures belonging to current live
+// holds. Historical captures and foreign workspaces never become a scan cost
+// for retention pressure.
 func (s *Store) LiveObservationEvidenceRefs(ctx context.Context, workspace string) ([]string, error) {
-	rows, err := s.reader(ctx).QueryContext(ctx, liveObservationRefsQuery, workspace)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	// Project identity and evidence IDs only: no full tree, pixels, authored
-	// request or collected result is copied into the retention protection set.
+	holds := activeMemoryHolds(workspace, s.memoryDocuments(nil, "hold", workspace))
 	out := []string{}
-	for rows.Next() {
-		var id, scope, observationID, originHold, device, tree, shot string
-		var holdID, holdScope, bodyHold, holdWorkspace, holdDevice string
-		if err = rows.Scan(&id, &scope, &observationID, &originHold, &device, &tree, &shot,
-			&holdID, &holdScope, &bodyHold, &holdWorkspace, &holdDevice); err != nil {
+	if len(holds) > 0 {
+		ids := make([]string, 0, len(holds))
+		args := []any{workspace}
+		for id := range holds {
+			ids = append(ids, id)
+			args = append(args, id)
+		}
+		rows, err := s.reader(ctx).QueryContext(ctx, `SELECT id,workspace,body FROM docs
+WHERE kind='observation' AND workspace=? AND json_extract(body,'$.origin.holdId') IN (`+sqlPlaceholders(len(ids))+`)
+ORDER BY created,id`, args...)
+		if err != nil {
 			return nil, err
 		}
-		if observationID != id || scope != workspace || originHold != holdID || bodyHold != holdID ||
-			holdWorkspace != workspace || holdScope != workspace || device == "" || device != holdDevice || tree == "" || shot == "" {
-			return nil, ErrConflict
+		// Project identity and evidence IDs only: no full tree, pixels, authored
+		// request or collected result is copied into the retention protection set.
+		for rows.Next() {
+			var id, scope string
+			var raw []byte
+			if err := rows.Scan(&id, &scope, &raw); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			var observation observationRefBody
+			if err := contracts.DecodeJSON(raw, &observation); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			hold, ok := holds[observation.Origin.HoldID]
+			if !ok {
+				rows.Close()
+				return nil, ErrConflict
+			}
+			if observation.ObsID != id || scope != workspace || observation.Origin.HoldID != hold.doc.ID ||
+				hold.body.HoldID != hold.doc.ID || hold.body.WorkspaceID != workspace || hold.doc.Workspace != workspace ||
+				observation.DeviceID == "" || observation.DeviceID != hold.body.DeviceID || observation.TreeRef == "" || observation.ScreenshotRef == "" {
+				rows.Close()
+				return nil, ErrConflict
+			}
+			out = append(out, observation.TreeRef, observation.ScreenshotRef)
 		}
-		out = append(out, tree, shot)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
 	}
 	actRefs, err := s.liveActEvidenceRefs(ctx, workspace)
 	return append(out, actRefs...), err

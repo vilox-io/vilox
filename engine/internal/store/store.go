@@ -130,10 +130,6 @@ func Open(root string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if err = s.installInputState(context.Background()); err != nil {
-		db.Close()
-		return nil, err
-	}
 	if err = s.installAppInstallHistoryIndexes(context.Background()); err != nil {
 		db.Close()
 		return nil, err
@@ -310,6 +306,9 @@ func (s *Store) batchEvents(ctx context.Context, docs []Doc, event, subject stri
 			return ErrConflict
 		}
 	}
+	if err = bumpEvidenceReferenceRevisionsForMemoryDocs(ctx, tx, txn, docs); err != nil {
+		return err
+	}
 	workspace, err := s.writeDocuments(ctx, tx, txn, docs)
 	if err != nil {
 		return err
@@ -371,6 +370,73 @@ func (s *Store) batchEvents(ctx context.Context, docs []Doc, event, subject stri
 	reconcile()
 	if publishEvent {
 		s.notify()
+	}
+	return nil
+}
+
+func bumpEvidenceReferenceRevisionsForMemoryDocs(ctx context.Context, tx *sql.Tx, txn *memoryTxn, docs []Doc) error {
+	workspaces := map[string]struct{}{}
+	for _, doc := range docs {
+		if doc.ReadOnly {
+			continue
+		}
+		var stored memoryRow
+		var hasStored bool
+		if doc.Delete {
+			stored, hasStored = txn.lookup(doc.Kind, doc.ID)
+			if !hasStored {
+				continue
+			}
+		}
+		affected := doc.Kind == "hold" || doc.Kind == "preparation"
+		if doc.Kind == "input" {
+			body := stored.body
+			if !doc.Delete {
+				encoded, err := json.Marshal(doc.Value)
+				if err != nil {
+					return err
+				}
+				body = encoded
+			}
+			var input struct {
+				Operation string `json:"operation"`
+			}
+			if json.Unmarshal(body, &input) == nil && input.Operation == "act" {
+				affected = true
+			}
+		}
+		if !affected {
+			continue
+		}
+		workspace := doc.Workspace
+		if doc.Delete {
+			workspace = stored.workspace
+		}
+		workspaces[workspace] = struct{}{}
+		if doc.Kind != "preparation" {
+			continue
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT workspace FROM docs WHERE kind IN ('harmony_capture','android_capture') AND json_extract(body,'$.sourceRetirement.input.preparationId')=?`, doc.ID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			if err = rows.Scan(&workspace); err != nil {
+				rows.Close()
+				return err
+			}
+			workspaces[workspace] = struct{}{}
+		}
+		if err = rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+	}
+	for workspace := range workspaces {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO evidence_reference_revision VALUES(?,1) ON CONFLICT(workspace) DO UPDATE SET revision=revision+1", workspace); err != nil {
+			return err
+		}
 	}
 	return nil
 }
