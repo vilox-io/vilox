@@ -93,8 +93,7 @@ if not build_numbers or len(set(build_numbers)) != 1 or build_numbers[0] < 1:
 # These are responsibility boundaries, not a second Go package resolver. The
 # compiler still checks imports/cycles; this check prevents valid imports from
 # quietly reintroducing a second owner or pulling device execution into parsing.
-# digest/executiontrace carry no execution policy; runtimecontrol uses only the
-# simulator companion identity constants from proxyroute/iossimcapture.
+# digest/executiontrace carry no execution policy.
 allowed_imports = {
     'selector': {'contracts'},
     'store': {'contracts', 'digest'},
