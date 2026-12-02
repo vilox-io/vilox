@@ -7,6 +7,7 @@ import (
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/errs"
+	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/workersup"
 )
 
@@ -75,7 +76,20 @@ func (o *Orchestrator) executeRunDevice(ctx context.Context, run contracts.Run, 
 		fail("admission", err)
 		return
 	}
-	if _, err = o.executionDevice(deviceCtx, device); err != nil {
+	// The previous run stopped this executor; this run starts it again.
+	if _, err = o.executionDevice(deviceCtx, device); errors.Is(err, providers.ErrNativeExecutionStopped) {
+		var stopped contracts.Device
+		if stopped, err = o.Authority.Device(deviceCtx, device); err == nil {
+			_, err = o.Authority.ResumeExecution(deviceCtx, run.WorkspaceID, stopped)
+		}
+		if err == nil {
+			hold, err = o.Authority.Hold(deviceCtx, hold.HoldID, run.WorkspaceID)
+		}
+		if err == nil {
+			_, err = o.executionDevice(deviceCtx, device)
+		}
+	}
+	if err != nil {
 		fail("control", err)
 		return
 	}
