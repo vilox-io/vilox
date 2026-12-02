@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -348,84 +347,6 @@ func (t *hostRouteIngress) retire(source net.Conn, terminal string, cancelled bo
 	} else if err := t.event("network.tunnel_closed", "closed", terminal); err != nil {
 		t.c.recordSourceFailure(err)
 	}
-}
-
-func closeHostRouteWrite(conn net.Conn) {
-	for {
-		switch typed := conn.(type) {
-		case *boundConn:
-			conn = typed.Conn
-		case *bufferedConn:
-			conn = typed.Conn
-		case *protocolReplayConn:
-			conn = typed.Conn
-		case *hostRouteSourceConn:
-			conn = typed.Conn
-		case *hostRouteUpstreamConn:
-			conn = typed.Conn
-		default:
-			if half, ok := conn.(interface{ CloseWrite() error }); ok {
-				_ = half.CloseWrite()
-			}
-			return
-		}
-	}
-}
-
-func (t *hostRouteIngress) pumpOpaque(source net.Conn) (terminal string) {
-	if !t.c.enterRequest() {
-		return "host_route_tunnel_draining"
-	}
-	defer t.c.leaveRequest()
-	capture := newOpaqueCapture(t)
-	outbound := opaqueDirectionFacts{Direction: "device_to_upstream"}
-	inbound := opaqueDirectionFacts{Direction: "upstream_to_device"}
-	defer func() { capture.retire(outbound, inbound, terminal) }()
-	outboundReader := capture.reader(outbound.Direction, source)
-	upstream, err := t.opaqueUpstream()
-	if err != nil {
-		outbound = outboundReader.finish(0, nil)
-		return "host_route_upstream_unavailable"
-	}
-	type relayResult struct {
-		facts opaqueDirectionFacts
-		err   error
-	}
-	done := make(chan relayResult, 2)
-	relay := func(destination net.Conn, reader *opaqueCaptureReader) {
-		written, err := io.Copy(destination, reader)
-		closeHostRouteWrite(destination)
-		done <- relayResult{reader.finish(written, err), err}
-	}
-	go relay(upstream, outboundReader)
-	go relay(source, capture.reader(inbound.Direction, upstream))
-	accept := func(result relayResult) {
-		if result.facts.Direction == outbound.Direction {
-			outbound = result.facts
-		} else {
-			inbound = result.facts
-		}
-	}
-	code := ""
-	for count := 0; count < 2; count++ {
-		select {
-		case result := <-done:
-			accept(result)
-			if result.err != nil {
-				code = "host_route_opaque_copy_failed"
-				_ = source.Close()
-				t.close()
-			}
-		case <-t.ctx.Done():
-			_ = source.Close()
-			t.close()
-			for ; count < 2; count++ {
-				accept(<-done)
-			}
-			return "host_route_tunnel_cancelled"
-		}
-	}
-	return code
 }
 
 func (t *hostRouteIngress) originalDestination() string {

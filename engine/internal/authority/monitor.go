@@ -253,64 +253,6 @@ func (a *Authority) ConfirmControl(ctx context.Context, observed contracts.Devic
 	return current, err
 }
 
-// ConfirmPinnedControl qualifies the exact capture carrier once. Unlike run
-// admission, it never reconnects or restores an executor behind an approved source.
-func (a *Authority) ConfirmPinnedControl(ctx context.Context, observed contracts.Device) (contracts.Device, error) {
-	if err := ctx.Err(); err != nil {
-		return observed, err
-	}
-	probe, err := a.probeControlWithRecovery(ctx, observed, true)
-	if err != nil {
-		return observed, err
-	}
-	current, err := a.Device(ctx, observed.DeviceID)
-	if err != nil {
-		return current, err
-	}
-	if !samePinnedControlConnection(observed, current) {
-		return current, &Error{Code: "DEVICE_CONTROL_CONNECTION_CHANGED", NotAdmitted: true, Settlement: "not_sent"}
-	}
-	err = RequireControl(current)
-	if current.Control == probe.control {
-		var unavailable *Error
-		if errors.As(err, &unavailable) {
-			unavailable.Cause = probe.cause
-		}
-	}
-	return current, err
-}
-
-// A later capture read can fail after its preflight succeeded. Publish only
-// that exact carrier's transport failure; a newer native response wins.
-func (a *Authority) RecordPinnedControlFailure(ctx context.Context, observed contracts.Device, cause error) error {
-	var transport *providers.TransportError
-	if ctx.Err() != nil || observed.Control.Status != "connected" || !errors.As(cause, &transport) {
-		return nil
-	}
-	lock := a.lane(observed.DeviceID)
-	if err := lock.LockContext(ctx); err != nil {
-		return err
-	}
-	defer lock.Unlock()
-	var current contracts.Device
-	revision, err := a.Store.Get(ctx, "device", observed.DeviceID, &current)
-	if err != nil {
-		return err
-	}
-	if !samePinnedControlConnection(observed, current) || current.Control != observed.Control {
-		return nil
-	}
-	current.Control = contracts.DeviceControl{Status: "disconnected", CheckedAt: store.Now(), Basis: "the pinned capture carrier failed to return a native response; its source remains unresolved", SessionID: observed.SessionID}
-	return a.saveDeviceFacts(ctx, current, &revision, "device.control_changed")
-}
-
-func (a *Authority) ProbeControls(ctx context.Context) error {
-	devices, err := a.List(ctx, false)
-	if err != nil {
-		return err
-	}
-	return a.probeControls(ctx, devices)
-}
 func (a *Authority) probeControls(ctx context.Context, devices []contracts.Device) error {
 	var wg sync.WaitGroup
 	errorsCh := make(chan error, len(devices))

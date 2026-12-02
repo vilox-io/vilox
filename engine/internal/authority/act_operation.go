@@ -24,7 +24,7 @@ func (n *nativeOperation) act(ctx context.Context, params map[string]any) (contr
 	if err := n.save(ctx); err != nil {
 		return contracts.NativeInput{}, err
 	}
-	input, inputErr := n.scope.authority.input(ctx, n.scope.workspace, n.scope.hold.HoldID, n.scope.attempt, childID, "act", params, "", hash, nil, false)
+	input, inputErr := n.scope.authority.input(ctx, n.scope.workspace, n.scope.hold.HoldID, n.scope.attempt, childID, "act", params, "", hash, nil)
 	if input.InputID == "" {
 		n.journal.Outcome.InputRefs = n.journal.Outcome.InputRefs[:ordinal]
 	}

@@ -571,15 +571,6 @@ func sameLifecycleInput(a, b contracts.NativeInput) bool {
 	return a.InputID == b.InputID && a.PayloadHash == b.PayloadHash && a.Operation == b.Operation && a.CertaintyMode == b.CertaintyMode
 }
 
-func (a *Authority) lifecycleReleaseResolved(ctx context.Context, i contracts.NativeInput) bool {
-	var s nativeLifecycleSource
-	if _, err := a.Store.Get(ctx, "native_lifecycle_source", i.InputID, &s); err != nil {
-		return false
-	}
-	verified, err := a.nativeLifecycleSource(ctx, s.Spec.WorkspaceID, i)
-	return err == nil && verified.Phase == "closed" && verified.Inspection != nil && verified.Inspection.ProducerClosed && verified.Inspection.MaterialClosed && verified.Inspection.RetirementProof != "" && reflect.DeepEqual(verified.Spec, verified.Inspection.Binding.Spec)
-}
-
 func (a *Authority) lifecycleUncertain(s nativeLifecycleSource, i contracts.NativeInput) (contracts.NativeInput, error) {
 	lane := a.lane(i.DeviceID)
 	lane.Lock()

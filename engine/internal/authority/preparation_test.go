@@ -12,7 +12,6 @@ import (
 
 type preparationTestProvider struct {
 	*providers.PlatformProvider
-	failStep bool
 }
 
 func (p *preparationTestProvider) StudioInstance() string { return "studio_test" }
@@ -22,16 +21,10 @@ func (p *preparationTestProvider) PlanPreparation(_ context.Context, r contracts
 	if r.CandidateDevice.SessionID == "" {
 		r.CandidateDevice.SessionID = "session_exec"
 	}
-	if p.failStep {
-		providers.AddStep(&r, "test_fail", "test_resource")
-	}
 	return r, nil
 }
 
 func (p *preparationTestProvider) ExecutePreparation(_ context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
-	if p.failStep && r.Steps[index].Kind == "test_fail" {
-		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "failed-proof", false)}, &providers.PrepareError{Code: "TEST_STEP_FAILED", Proof: "failed-proof"}
-	}
 	return providers.PreparationResult{}, errors.New("unexpected preparation effect")
 }
 
@@ -246,51 +239,5 @@ func TestPrepareReplacesInterruptedPreparationAcrossBootIdentity(t *testing.T) {
 	}
 	if retired.State != "resources_closed" && retired.State != "superseded" {
 		t.Fatalf("previous preparation state = %q", retired.State)
-	}
-}
-
-func TestFailedPreparationStepLeavesDeviceUnfenced(t *testing.T) {
-	ctx := context.Background()
-	db := testStore(t)
-	a := New(db, nil, nil)
-	provider := &preparationTestProvider{PlatformProvider: &providers.PlatformProvider{Name: "android"}, failStep: true}
-	a.providers["android"] = provider
-
-	workspace, deviceID := "workspace_test", "device_test"
-	d := contracts.Device{
-		DeviceID: deviceID, Platform: "android", Kind: "simulator", Epoch: "1",
-		PlatformIdentityRef: "identity_test", DebugTarget: "emulator-5554",
-		BootIdentity: "boot_test", ConnectionGeneration: "connection_test",
-		Presence:  contracts.DevicePresence{Status: "present"},
-		Readiness: map[string]contracts.Readiness{"program": {Status: "needs_setup"}},
-		Control:   contracts.DeviceControl{Status: "disconnected", CheckedAt: store.Now()},
-	}
-	putTestDocument(t, db, "device", deviceID, "", d)
-
-	if _, err := a.Prepare(ctx, deviceID, providers.Preparation{WorkspaceID: workspace}); err == nil {
-		t.Fatal("failed preparation step was reported as success")
-	}
-	failed, err := a.Device(ctx, deviceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if failed.Fenced || failed.PreparationID != "" {
-		t.Fatalf("failed preparation left the device fenced: %#v", failed)
-	}
-	rows, err := a.Preparations(ctx, workspace, deviceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 1 || len(rows[0].Steps) == 0 || rows[0].Steps[0].State != "failed" {
-		t.Fatalf("failed preparation record = %#v", rows)
-	}
-
-	provider.failStep = false
-	prepared, err := a.Prepare(ctx, deviceID, providers.Preparation{WorkspaceID: workspace})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if prepared.Device.PreparationID == "" || prepared.Device.Fenced {
-		t.Fatalf("retry prepared device = %#v", prepared.Device)
 	}
 }

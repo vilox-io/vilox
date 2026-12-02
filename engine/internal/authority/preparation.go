@@ -6,7 +6,6 @@ import (
 	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -122,43 +121,12 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 			delete(parameters, "binding")
 		}
 	}
-	if planned, ok := ctx.Value(captureSourceControllerPlanKey{}).(*contracts.PreparationRecord); ok {
-		birth := planned.BaseDevice
-		if kind != "executor" || planned.WorkspaceID != p.WorkspaceID || planned.DeviceID != id || planned.Kind != kind || planned.State != "preparing" || !planned.KeepFenced || planned.StudioInstance == "" || providers.Parameter(*planned, "artifact") != p.Artifact || providers.Parameter(*planned, "testArtifact") != p.TestArtifact || providers.Parameter(*planned, "captureSourceControllerHash") != contracts.NativeSourceHashes["harmony"] ||
-			birth.PreparationID != d.PreparationID || birth.SessionID != d.SessionID || birth.HoldID != d.HoldID || birth.ConnectionGeneration != d.ConnectionGeneration || birth.BootIdentity != d.BootIdentity || birth.PlatformIdentityRef != d.PlatformIdentityRef || birth.Platform != d.Platform || birth.Kind != d.Kind || d.ActiveInputID != "" || !d.Fenced {
-			return zero, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PLAN_CHANGED")
-		}
-		record, err = lifecycle.Copy(*planned)
-		if err != nil {
-			return zero, err
-		}
-		if _, err := replacementProducts(record); err != nil {
-			return zero, err
-		}
-		// The immutable plan owns products, not an unstarted host process.
-		// Bind only this new claim's copy to the provider executing its steps.
-		if providers.BindingString(record, "studioInstance") != planned.StudioInstance {
-			return zero, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PLAN_CHANGED")
-		}
-		record.StudioInstance = host
-		record.BindingProof["studioInstance"] = host
-		for i := range record.Resources {
-			if record.Resources[i].Metadata["studioInstance"] != planned.StudioInstance {
-				return zero, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PLAN_CHANGED")
-			}
-			record.Resources[i].Metadata["studioInstance"] = host
-		}
-		// The original source's closure released the uncertain input lane.
-		// Claim still verifies that source's complete resource chain below.
-		record.BaseDevice = d
-	} else {
-		// Preflight may inspect artifacts/tools, but cannot create credentials, forwards, processes or device effects.
-		record, err = adapter.PlanPreparation(ctx, record, p)
-		if err != nil {
-			return zero, err
-		}
-		providers.AddStep(&record, "native_session")
+	// Preflight may inspect artifacts/tools, but cannot create credentials, forwards, processes or device effects.
+	record, err = adapter.PlanPreparation(ctx, record, p)
+	if err != nil {
+		return zero, err
 	}
+	providers.AddStep(&record, "native_session")
 	if err = lifecycle.Validate(record); err != nil {
 		return zero, err
 	}
@@ -349,49 +317,37 @@ func (a *Authority) finishPreparation(id string, call *preparationCall) {
 }
 func (a *Authority) commitPreparation(ctx context.Context, r contracts.PreparationRecord, revision int64, d *contracts.Device, event string) error {
 	doc := store.Doc{Kind: "preparation", ID: r.PreparationID, Workspace: r.WorkspaceID, Value: r}
-	controllerPlan, sourceController := ctx.Value(captureSourceControllerPlanKey{}).(*contracts.PreparationRecord)
-	claim := sourceController && revision == 0
-	doc.CreateOnly = claim
 	if revision > 0 {
 		doc.Expected = &revision
 	}
 	docs := []store.Doc{doc}
 	for _, v := range r.Resources {
-		docs = append(docs, store.Doc{Kind: "closure", ID: v.ResourceID, Workspace: r.WorkspaceID, Value: v, CreateOnly: claim})
+		docs = append(docs, store.Doc{Kind: "closure", ID: v.ResourceID, Workspace: r.WorkspaceID, Value: v})
 	}
 	if d != nil {
 		deviceDoc := store.Doc{Kind: "device", ID: d.DeviceID, Value: *d}
 		transfersHold := event == "device.prepared" && r.Kind == "executor" && r.KeepFenced && d.HoldID != "" && d.SessionID != r.BaseDevice.SessionID
-		if claim || transfersHold {
+		if transfersHold {
 			var actual contracts.Device
 			revision, err := a.Store.Get(ctx, "device", d.DeviceID, &actual)
 			if err != nil {
 				return err
 			}
-			if claim {
-				before := *d
-				before.PreparationID = controllerPlan.BaseDevice.PreparationID
-				if !sameControlIdentity(before, actual) || before.ConnectionGeneration != actual.ConnectionGeneration || before.BootIdentity != actual.BootIdentity || before.Kind != actual.Kind || before.DebugTarget != actual.DebugTarget {
-					return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
-				}
+			if !preparationOwns(r, actual) || actual.HoldID != d.HoldID || d.SessionID == "" {
+				return errors.New("NATIVE_SESSION_OWNER_CHANGED")
 			}
-			if transfersHold {
-				if !preparationOwns(r, actual) || actual.HoldID != d.HoldID || d.SessionID == "" {
-					return errors.New("NATIVE_SESSION_OWNER_CHANGED")
-				}
-				var hold contracts.Hold
-				holdRevision, err := a.Store.GetInWorkspace(ctx, "hold", actual.HoldID, r.WorkspaceID, &hold)
-				if err != nil {
-					return err
-				}
-				if hold.WorkspaceID != r.WorkspaceID ||
-					hold.SessionID != actual.SessionID || hold.State != "active" {
-					return errors.New("NATIVE_SESSION_OWNER_CHANGED")
-				}
-				// Publish the replacement and its owner together while admission is fenced.
-				hold.SessionID = d.SessionID
-				docs = append(docs, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: r.WorkspaceID, Expected: &holdRevision, Value: hold})
+			var hold contracts.Hold
+			holdRevision, err := a.Store.GetInWorkspace(ctx, "hold", actual.HoldID, r.WorkspaceID, &hold)
+			if err != nil {
+				return err
 			}
+			if hold.WorkspaceID != r.WorkspaceID ||
+				hold.SessionID != actual.SessionID || hold.State != "active" {
+				return errors.New("NATIVE_SESSION_OWNER_CHANGED")
+			}
+			// Publish the replacement and its owner together while admission is fenced.
+			hold.SessionID = d.SessionID
+			docs = append(docs, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: r.WorkspaceID, Expected: &holdRevision, Value: hold})
 			deviceDoc.Expected = &revision
 		}
 		docs = append(docs, deviceDoc)
@@ -415,41 +371,6 @@ func (a *Authority) alignPreparation(ctx context.Context, r contracts.Preparatio
 	}
 	next.NativeSequence = 0
 	return providers.PreparationResult{Device: next, Binding: map[string]any{"sessionId": next.SessionID}}, nil
-}
-func (a *Authority) Preparations(ctx context.Context, workspace, device string) ([]contracts.PreparationRecord, error) {
-	rows, err := a.Store.List(ctx, "preparation", workspace)
-	if err != nil {
-		return nil, err
-	}
-	out := []contracts.PreparationRecord{}
-	for _, raw := range rows {
-		var record contracts.PreparationRecord
-		if err = json.Unmarshal(raw, &record); err != nil {
-			return nil, err
-		}
-		if record.DeviceID == device {
-			out = append(out, record)
-		}
-	}
-	return out, nil
-}
-
-// Closure runs only after the original executor has returned, in reverse resource order.
-// It cannot release input holds or turn an uncertain native effect into a success.
-func (a *Authority) ClosePreparationCaptureSource(ctx context.Context, workspace, id string, authorization providers.SourceRetirementAuthorization) (contracts.PreparationRecord, error) {
-	if authorization.WorkspaceID != workspace || authorization.PreparationID == "" || a.PreparationSources == nil {
-		return contracts.PreparationRecord{}, errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
-	}
-	var carrier contracts.PreparationRecord
-	if _, err := a.Store.GetInWorkspace(ctx, "preparation", id, workspace, &carrier); err != nil {
-		return carrier, err
-	}
-	if providers.BindingString(carrier, "configurationPreparationId") != authorization.PreparationID {
-		return carrier, errors.New("NETWORK_CAPTURE_SOURCE_AUTHORITY_REQUIRED")
-	}
-	// Admission still starts at the current preparation. Its existing dependency
-	// closure reaches the immutable native configuration and its process resource.
-	return a.closePreparation(ctx, workspace, id, preparationClosure{sourceTermination: &authorization, holdID: authorization.HoldID, retainBinding: authorization.HoldID != ""}, map[string]bool{}, nil)
 }
 
 type preparationClosure struct {
@@ -989,25 +910,4 @@ func (a *Authority) supersedePreparationBinding(ctx context.Context, id, prepara
 // Epoch/fence/hold state may change while this connection remains the same.
 func sameNativeBindingIdentity(a, b contracts.Device) bool {
 	return a.DeviceID == b.DeviceID && a.Platform == b.Platform && a.Kind == b.Kind && a.PlatformIdentityRef == b.PlatformIdentityRef && a.SessionID == b.SessionID
-}
-
-// The provider planner is the authority for the actual product roles.
-func replacementProducts(planned contracts.PreparationRecord) ([]providers.ProductEntry, error) {
-	if planned.BaseDevice.Platform != "harmony" {
-		return nil, nil
-	}
-	raw, err := json.Marshal(planned.Parameters["productEntries"])
-	var products []providers.ProductEntry
-	if err != nil || contracts.DecodeJSON(raw, &products) != nil || len(products) != 2 {
-		return nil, errors.New("EXECUTOR_REPLACEMENT_PRODUCTS_INVALID")
-	}
-	for i, role := range []string{"artifact.hap", "test-artifact.hap"} {
-		if products[i].Path != role || products[i].Directory || products[i].Link != "" || products[i].Hash == "" {
-			return nil, errors.New("EXECUTOR_REPLACEMENT_PRODUCTS_INVALID")
-		}
-	}
-	if products[0].Hash != providers.Parameter(planned, "artifactHash") || products[1].Hash != providers.Parameter(planned, "testArtifactHash") {
-		return nil, errors.New("EXECUTOR_REPLACEMENT_PRODUCTS_INVALID")
-	}
-	return products, nil
 }

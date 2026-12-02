@@ -57,7 +57,7 @@ func (a *Authority) inputPolicy(ctx context.Context, workspace, attempt string, 
 			attemptOwner = &record
 		}
 	}
-	narrowed, err := a.restrictInputPolicy(ctx, workspace, attempt, holder, current, false)
+	narrowed, err := a.restrictInputPolicy(ctx, workspace, attempt, holder, current)
 	return inputScope{workspace: narrowed, revision: revision, guards: guards, run: runOwner, attempt: attemptOwner}, err
 }
 
@@ -103,7 +103,7 @@ func (a *Authority) commitInputAdmission(ctx context.Context, scope *inputScope,
 	}
 	return a.Store.Batch(ctx, all, event, id, nil)
 }
-func (a *Authority) restrictInputPolicy(ctx context.Context, workspace, attempt string, holder contracts.Hold, current contracts.Workspace, retiring bool) (contracts.Workspace, error) {
+func (a *Authority) restrictInputPolicy(ctx context.Context, workspace, attempt string, holder contracts.Hold, current contracts.Workspace) (contracts.Workspace, error) {
 	var record contracts.Attempt
 	var run contracts.Run
 	if attempt == "" {
@@ -133,7 +133,7 @@ func (a *Authority) restrictInputPolicy(ctx context.Context, workspace, attempt 
 	if run.WorkspaceID != workspace {
 		return current, errors.New("FORBIDDEN")
 	}
-	if !retiring && (run.CancelRequested || containsString(run.CancelledDeviceIDs, record.DeviceID)) {
+	if run.CancelRequested || containsString(run.CancelledDeviceIDs, record.DeviceID) {
 		return current, errors.New("ATTEMPT_CANCELLED")
 	}
 	if run.Kind == "exploration" {

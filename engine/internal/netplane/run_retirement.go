@@ -30,23 +30,6 @@ func (n *Netplane) ValidateSessionSelection(ctx context.Context, workspace, sess
 	return lifecycle.AdmissionError()
 }
 
-type RunCaptureSourceProductsRequired struct{ Device contracts.Device }
-
-func (*RunCaptureSourceProductsRequired) Error() string {
-	return "NETWORK_CAPTURE_SOURCE_CONTROLLER_PRODUCTS_REQUIRED"
-}
-
-type RunCaptureSourceControllerRequired struct {
-	Preparation   contracts.PreparationRecord
-	Device        contracts.Device
-	ResetAdmitted bool
-	ResumeOnly    bool
-}
-
-func (*RunCaptureSourceControllerRequired) Error() string {
-	return "NETWORK_CAPTURE_SOURCE_CONTROLLER_REQUIRED"
-}
-
 // CloseRunCaptureSource closes the actual source and its run-owned routes. The
 // operation is idempotent; controller artifacts are accepted only for Harmony.
 func (n *Netplane) CloseRunCaptureSource(ctx context.Context, p authz.Principal, workspace, sessionID, requestID string, input contracts.NetworkCaptureSourceTerminationRequest, hold contracts.Hold, controllerPlan *contracts.PreparationRecord) error {

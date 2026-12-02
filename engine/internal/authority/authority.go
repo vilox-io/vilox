@@ -59,10 +59,6 @@ func New(s *store.Store, ev *evidence.Store, ps []providers.Provider) *Authority
 	}
 	return &Authority{preparations: map[string]*preparationCall{}, connections: map[string]*connectionCall{}, Store: s, Evidence: ev, providers: m, discovery: deviceLock{token: make(chan struct{}, 1)}, lanes: map[string]*deviceLane{}, live: map[string]map[string]*liveCall{}, settle: 20 * time.Second, lifecycleSettle: 3 * time.Minute, start: time.Now(), studioInstance: store.ID("studio")}
 }
-func (a *Authority) SetSettleTimeoutForTest(t time.Duration) {
-	a.settle = t
-	a.lifecycleSettle = t
-}
 func (a *Authority) deviceLane(id string) *deviceLane {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -153,7 +149,7 @@ func pending(i contracts.NativeInput) bool {
 	return i.Settlement == "running"
 }
 
-func inputOwnershipError(h contracts.Hold, d contracts.Device, id string, retiring bool) error {
+func inputOwnershipError(h contracts.Hold, d contracts.Device, id string) error {
 	if h.State != "active" || d.HoldID != h.HoldID {
 		return &Error{Code: "HOLD_NOT_ACTIVE", InputID: id, Settlement: "not_sent", NotAdmitted: true}
 	}
@@ -161,16 +157,10 @@ func inputOwnershipError(h contracts.Hold, d contracts.Device, id string, retiri
 }
 
 func (a *Authority) Input(ctx context.Context, workspace, hold, attempt, id, op string, params map[string]any, sourceID string) (contracts.NativeInput, error) {
-	return a.input(ctx, workspace, hold, attempt, id, op, params, sourceID, "", nil, false)
+	return a.input(ctx, workspace, hold, attempt, id, op, params, sourceID, "", nil)
 }
 
-// RetireRunApp admits only the finalizer's preclaimed termination of the
-// frozen App after managed producers have closed. It keeps the original hold.
-func (a *Authority) RetireRunApp(ctx context.Context, workspace, hold, id, app string) (contracts.NativeInput, error) {
-	return a.input(ctx, workspace, hold, "", id, "terminate", map[string]any{"app": app}, "", "", nil, true)
-}
-
-func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op string, params map[string]any, sourceID, requestHash string, settledState *store.InputState, retiring bool) (contracts.NativeInput, error) {
+func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op string, params map[string]any, sourceID, requestHash string, settledState *store.InputState) (contracts.NativeInput, error) {
 	if a.poisoned.Load() {
 		return contracts.NativeInput{}, errors.New("STUDIO_DURABILITY_UNAVAILABLE")
 	}
@@ -230,7 +220,7 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	if e != nil {
 		return contracts.NativeInput{}, e
 	}
-	if e = inputOwnershipError(h, preview, id, retiring); e != nil {
+	if e = inputOwnershipError(h, preview, id); e != nil {
 		return contracts.NativeInput{}, e
 	}
 	if preview.Readiness["program"].Status != "ready" {
@@ -248,12 +238,7 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 		return contracts.NativeInput{}, e
 	}
 	defer releaseNative()
-	var scope inputScope
-	if retiring {
-		scope, e = a.appRetirementPolicy(ctx, workspace, attempt, id, op, sourceID, params, h, preview)
-	} else {
-		scope, e = a.inputPolicy(ctx, workspace, attempt, h)
-	}
+	scope, e := a.inputPolicy(ctx, workspace, attempt, h)
 	if e != nil {
 		return contracts.NativeInput{}, e
 	}
@@ -310,7 +295,7 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	for key, value := range params {
 		auditPayload[key] = value
 	}
-	admission := &inputAdmission{authority: a, workspace: workspace, attempt: attempt, id: id, operation: op, sourceID: sourceID, requestHash: requestHash, payloadHash: hash, holder: h, preview: preview, scope: scope, params: params, wireParams: wireParams, auditPayload: auditPayload, app: app, provider: provider, budget: settleBudget, retiring: retiring}
+	admission := &inputAdmission{authority: a, workspace: workspace, attempt: attempt, id: id, operation: op, sourceID: sourceID, requestHash: requestHash, payloadHash: hash, holder: h, preview: preview, scope: scope, params: params, wireParams: wireParams, auditPayload: auditPayload, app: app, provider: provider, budget: settleBudget}
 	dispatch, prior, err := admission.admit(ctx)
 	if err != nil || dispatch == nil {
 		return prior, err
@@ -390,17 +375,10 @@ func (a *Authority) StopManual(ctx context.Context, workspace, device, expectedH
 // StopOwned admits a delayed execution stop only while its exact original
 // holder still owns the lane. The caller's earlier reads are not a grant.
 func (a *Authority) StopOwned(ctx context.Context, workspace string, expected contracts.Hold) error {
-	return a.stopOwned(ctx, workspace, expected, false)
+	return a.stopOwned(ctx, workspace, expected)
 }
 
-// A canceled managed-network client needs its original idle generation for the
-// run's final terminate. This check shares the input admission lane: an active
-// or unknown native input still takes the original immediate stop/fence path.
-func (a *Authority) StopCancelledNetworkOwner(ctx context.Context, workspace string, expected contracts.Hold) error {
-	return a.stopOwned(ctx, workspace, expected, true)
-}
-
-func (a *Authority) stopOwned(ctx context.Context, workspace string, expected contracts.Hold, cancelledNetwork bool) error {
+func (a *Authority) stopOwned(ctx context.Context, workspace string, expected contracts.Hold) error {
 	if expected.HoldID == "" || expected.DeviceID == "" || expected.OwnerID == "" || expected.WorkspaceID != workspace ||
 		(expected.OwnerKind != "run" && expected.OwnerKind != "manual") {
 		return errors.New("STOP_OWNER_REQUIRED")
@@ -415,28 +393,6 @@ func (a *Authority) stopOwned(ctx context.Context, workspace string, expected co
 			hold.WorkspaceID != expected.WorkspaceID || hold.OwnerKind != expected.OwnerKind ||
 			hold.PrincipalID != expected.PrincipalID || hold.State != "active") {
 			err = errors.New("STOP_OWNER_CHANGED")
-		}
-		if err == nil && cancelledNetwork {
-			var run contracts.Run
-			_, err = a.Store.GetInWorkspace(ctx, "run", expected.OwnerID, workspace, &run)
-			if err == nil && expected.OwnerKind != "run" {
-				err = errors.New("STOP_OWNER_REQUIRED")
-			}
-			cancelled := run.CancelRequested || containsString(run.CancelledDeviceIDs, expected.DeviceID)
-			if err == nil && cancelled && d.ActiveInputID == "" {
-				var inputs []contracts.NativeInput
-				inputs, err = a.Inputs(ctx, expected.OwnerID)
-				unknown := false
-				for _, input := range inputs {
-					if input.DeviceID == d.DeviceID && pending(input) && !a.releaseResolved(ctx, input) {
-						unknown = true
-					}
-				}
-				if err == nil && !unknown {
-					lane.Unlock()
-					return nil
-				}
-			}
 		}
 		if err == nil {
 			d, err = a.beginStopLocked(ctx, workspace, d)

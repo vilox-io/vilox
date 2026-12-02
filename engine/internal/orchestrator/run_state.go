@@ -211,7 +211,6 @@ func failedAttempt(a contracts.Attempt, reason string) contracts.Attempt {
 
 type deviceExecution struct {
 	cancel context.CancelFunc
-	done   chan struct{}
 }
 
 // Device cancellation is linked under the same lock as cancellation transitions;
@@ -232,7 +231,7 @@ func (o *Orchestrator) deviceExecutionContext(ctx context.Context, r contracts.R
 			cancel()
 		}
 	}
-	execution := &deviceExecution{cancel: cancel, done: make(chan struct{})}
+	execution := &deviceExecution{cancel: cancel}
 	if err == nil {
 		o.deviceExecutions[key] = execution
 	}
@@ -249,23 +248,7 @@ func (o *Orchestrator) deviceExecutionContext(ctx context.Context, r contracts.R
 			if o.deviceExecutions[key] == execution {
 				delete(o.deviceExecutions, key)
 			}
-			close(execution.done)
 			o.mu.Unlock()
 		})
 	}, nil
-}
-
-func (o *Orchestrator) waitDeviceExecution(ctx context.Context, run, device string) error {
-	o.mu.Lock()
-	execution := o.deviceExecutions[run+"/"+device]
-	o.mu.Unlock()
-	if execution == nil {
-		return nil
-	}
-	select {
-	case <-execution.done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
 }

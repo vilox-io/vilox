@@ -29,11 +29,3 @@ func decodeParams[T any](p any) (T, error) {
 	e = decoder.Decode(&t)
 	return t, e
 }
-func contains(ss []string, s string) bool {
-	for _, v := range ss {
-		if s == v {
-			return true
-		}
-	}
-	return false
-}

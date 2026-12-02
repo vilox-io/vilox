@@ -36,7 +36,6 @@ type inputAdmission struct {
 	app          string
 	provider     providers.Provider
 	budget       time.Duration
-	retiring     bool
 }
 
 type inputDispatch struct {
@@ -58,7 +57,7 @@ func (n *inputAdmission) admit(ctx context.Context) (*inputDispatch, contracts.N
 	h, preview, scope := n.holder, n.preview, n.scope
 	hold, hash, requestHash := h.HoldID, n.payloadHash, n.requestHash
 	params, wireParams, auditPayload, app := n.params, n.wireParams, n.auditPayload, n.app
-	policy, retiring := scope.workspace, n.retiring
+	policy := scope.workspace
 	m := a.lane(h.DeviceID)
 	if err := m.LockContext(ctx); err != nil {
 		return nil, contracts.NativeInput{}, err
@@ -87,7 +86,7 @@ func (n *inputAdmission) admit(ctx context.Context) (*inputDispatch, contracts.N
 	if !errors.Is(e, store.ErrNotFound) {
 		return nil, old, e
 	}
-	if e = inputOwnershipError(h, d, id, retiring); e != nil {
+	if e = inputOwnershipError(h, d, id); e != nil {
 		return nil, old, e
 	}
 	if d.ActiveInputID != "" {

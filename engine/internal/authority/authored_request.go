@@ -73,5 +73,5 @@ func (a *Authority) InputForRequest(ctx context.Context, workspace, hold, attemp
 	if err != nil {
 		return contracts.NativeInput{}, err
 	}
-	return a.input(ctx, workspace, hold, attempt, id, operation, params, sourceID, hash, nil, false)
+	return a.input(ctx, workspace, hold, attempt, id, operation, params, sourceID, hash, nil)
 }

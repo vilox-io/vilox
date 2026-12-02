@@ -309,21 +309,6 @@ func (a *Authority) recordSessionEnded(ctx context.Context, workspace string, ex
 	return nil
 }
 
-func (a *Authority) releaseResolved(ctx context.Context, input contracts.NativeInput) bool {
-	if input.CertaintyMode == "app_sdk" {
-		return true
-	}
-	if input.CertaintyMode == "verified_tool_receipt" {
-		return !pending(input) && input.Settlement != "interrupted" || a.lifecycleReleaseResolved(ctx, input) || a.webReleaseResolved(ctx, input)
-	}
-	if input.Settlement != "interrupted" {
-		return !pending(input)
-	}
-	var closed contracts.ResourceClosure
-	_, err := a.Store.Get(ctx, "closure", sessionResourceID(input.DeviceID, input.SessionID), &closed)
-	return err == nil && nativeSessionClosed(closed, input.DeviceID, input.SessionID)
-}
-
 // ResetExecution is the execution-lane boundary for an interrupted attempt.
 // Its caller prepares fixtures and creates a new attempt after this returns.
 // It never reruns a command or treats the previous attempt as successful.
@@ -522,9 +507,6 @@ func (a *Authority) restartExecutor(ctx context.Context, workspace string, expec
 	}
 	expected = stopped
 	prep := providers.Preparation{WorkspaceID: workspace, Artifact: providers.Parameter(record, "artifact"), TestArtifact: providers.Parameter(record, "testArtifact"), TeamID: providers.Parameter(record, "teamId")}
-	if plan, ok := ctx.Value(captureSourceControllerPlanKey{}).(*contracts.PreparationRecord); ok {
-		prep.Artifact, prep.TestArtifact, prep.TeamID = providers.Parameter(*plan, "artifact"), providers.Parameter(*plan, "testArtifact"), providers.Parameter(*plan, "teamId")
-	}
 	fresh, err := a.runPreparation(ctx, expected.DeviceID, prep, "executor", nil, true, &expected)
 	if err != nil {
 		return fresh.CandidateDevice, err
