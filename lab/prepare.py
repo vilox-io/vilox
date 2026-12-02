@@ -368,14 +368,16 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
         if primary_tls:
             request['hostOrigin'] = tls_endpoint
         qualification_tls = None
-        if fixture is not None and platform == 'harmony' and kind == 'simulator' and not any(plan[5] for plan in plans):
-            lan_http = selected_lan_origin('auto', host_origin, declaration, network)
-            if read_instance(lan_http) != instance:
-                raise ValueError('the selected LAN origin is a different Lab server process')
+        if fixture is not None and kind == 'simulator' and not any(plan[5] for plan in plans):
+            qualification_origin = selected_origin
+            if platform == 'harmony':
+                qualification_origin = selected_lan_origin('auto', host_origin, declaration, network)
+                if read_instance(qualification_origin) != instance:
+                    raise ValueError('the selected LAN origin is a different Lab server process')
             matching = [entry for entry in fixture['untrustedTlsOrigins']
-                        if urlsplit(entry).hostname == urlsplit(lan_http).hostname]
+                        if urlsplit(entry).hostname == urlsplit(qualification_origin).hostname]
             if len(matching) != 1:
-                raise ValueError('TLS fixture requires one untrusted endpoint for this LAN host')
+                raise ValueError('TLS fixture requires one untrusted endpoint for this host')
             qualification_tls = matching[0]
         plans.append((device_id, selected_origin, request, tls_endpoint, primary_tls, qualification_tls))
     # Recheck the process before any effects. Only preparations that use a
