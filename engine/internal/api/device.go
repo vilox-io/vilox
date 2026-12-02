@@ -57,14 +57,6 @@ func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contr
 		return d, e
 	case "device.connection.switchWireless":
 		return s.Authority.ConnectWireless(ctx, ws, str(x, "deviceId"))
-	case "device.reattach":
-		d, err := s.Authority.Device(ctx, str(x, "deviceId"))
-		if err != nil {
-			return nil, err
-		}
-		return s.Authority.Reattach(ctx, ws, d)
-	case "device.preparations":
-		return s.Authority.Preparations(ctx, ws, str(x, "deviceId"))
 	case "device.closePreparationResources":
 		return s.Authority.ClosePreparationResources(ctx, ws, str(x, "preparationId"))
 	case "device.prepare":

@@ -42,10 +42,8 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `device.diagnostics` | `vilox devices diagnostics` | `vilox_devices` | view | optional | `view` |
 | `device.list` | `vilox devices` | `vilox_devices` | view | optional | `view` |
 | `device.operation.get` | `vilox app status` | `vilox_app` | view | optional | `view` |
-| `device.preparations` | `vilox agent status` | `vilox_devices` | view | required | `view` |
 | `device.prepare` | `vilox agent install` | `vilox_devices` | device | required | `control.manual` |
 | `device.readiness` | `vilox devices readiness` | `vilox_devices` | view | optional | `view` |
-| `device.reattach` | `vilox devices reattach` | `vilox_devices` | device | required | `control.manual` |
 | `device.resetExecution` | `vilox devices reset-execution` | `vilox_act` | device | required | `control.manual` |
 | `device.route.close` | `vilox devices route close` | `vilox_devices` | device | required | `device.manage` |
 | `device.route.create` | `vilox devices route create` | `vilox_devices` | device | required | `device.manage` |
