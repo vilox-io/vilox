@@ -8,7 +8,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 )
 
-func TestResetRuntimeStateKeepsCasesConfigurationAndDeviceIdentity(t *testing.T) {
+func TestResetRuntimeStateKeepsCasesConfigurationAndDeviceAlias(t *testing.T) {
 	ctx := context.Background()
 	db, err := Open(t.TempDir())
 	if err != nil {
@@ -73,28 +73,10 @@ func TestResetRuntimeStateKeepsCasesConfigurationAndDeviceIdentity(t *testing.T)
 			t.Fatalf("%s documents = %d, want 0", kind, count)
 		}
 	}
-	var stored contracts.Device
-	if _, err := db.Get(ctx, "device", deviceID, &stored); err != nil {
-		t.Fatalf("kept device: %v", err)
-	}
-	if stored.Alias != "lab phone" || stored.PlatformIdentityRef != "ios:keep" || stored.BootIdentity != "boot_keep" {
-		t.Fatalf("device identity/alias changed: %#v", stored)
-	}
-	if stored.Epoch != "epoch_old" {
-		t.Fatalf("device epoch = %q, want preserved epoch", stored.Epoch)
-	}
-	if stored.Presence.Status != "absent" || stored.Control.Status != "disconnected" ||
-		stored.HoldID != "" || stored.ActiveInputID != "" || stored.PreparationID != "" || stored.SessionID != "" ||
-		stored.ConnectionGeneration != "" || stored.DebugTarget != "" || stored.NativeSequence != 0 ||
-		len(stored.Readiness) != 0 || len(stored.Capabilities) != 0 {
-		t.Fatalf("device runtime was not reset: %#v", stored)
-	}
-	var healed contracts.Device
-	if _, err := db.Get(ctx, "device", healedID, &healed); err != nil {
-		t.Fatalf("kept device without an epoch: %v", err)
-	}
-	if healed.Epoch != "1" {
-		t.Fatalf("device epoch = %q, want default epoch", healed.Epoch)
+	for _, id := range []string{deviceID, healedID} {
+		if _, err := db.Get(ctx, "device", id, &contracts.Device{}); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("device %s after restart = %v, want live-only (ErrNotFound)", id, err)
+		}
 	}
 	var alias map[string]string
 	if _, err := db.Get(ctx, "device_alias", deviceID, &alias); err != nil {
@@ -116,7 +98,7 @@ func TestResetRuntimeStateKeepsCasesConfigurationAndDeviceIdentity(t *testing.T)
 		}
 	}
 	var kindCount int64
-	if err := db.DB.QueryRowContext(ctx, "SELECT count(*) FROM docs WHERE kind NOT IN ('definition','device','device_alias')").Scan(&kindCount); err != nil {
+	if err := db.DB.QueryRowContext(ctx, "SELECT count(*) FROM docs WHERE kind NOT IN ('definition','device_alias')").Scan(&kindCount); err != nil {
 		t.Fatal(err)
 	}
 	if kindCount != 0 {

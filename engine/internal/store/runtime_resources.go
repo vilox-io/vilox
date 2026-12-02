@@ -128,17 +128,8 @@ func (s *Store) ControlledDevices(ctx context.Context) ([]contracts.Device, erro
 	if len(active) == 0 {
 		return []contracts.Device{}, nil
 	}
-	rows, err := s.reader(ctx).QueryContext(ctx, `SELECT body FROM docs WHERE kind='device' ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	devices := []contracts.Device{}
-	for rows.Next() {
-		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
-		}
+	for _, raw := range s.listMemory("device", "", nil) {
 		var device contracts.Device
 		if err := contracts.DecodeJSON(raw, &device); err != nil {
 			return nil, err
@@ -147,7 +138,8 @@ func (s *Store) ControlledDevices(ctx context.Context) ([]contracts.Device, erro
 			devices = append(devices, device)
 		}
 	}
-	return devices, rows.Err()
+	sort.Slice(devices, func(i, j int) bool { return devices[i].DeviceID < devices[j].DeviceID })
+	return devices, nil
 }
 
 // Expiry maintenance visits only active manual owners.
