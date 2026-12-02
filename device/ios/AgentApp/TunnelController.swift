@@ -204,14 +204,20 @@ final class TunnelController: ObservableObject {
     }
   }
 
-  private func unavailable(_ request: NativeNetworkCaptureRoutingRequest, reason: String) -> [String: Any] {
-    ["deviceId": request.deviceId, "preparationId": request.preparationId, "platform": "ios", "permission": "unknown",
+  private func unavailable(_ request: NativeNetworkCaptureRoutingRequest, reason: String) throws -> [String: Any] {
+    var value: [String: Any] = ["deviceId": request.deviceId, "preparationId": request.preparationId, "platform": "ios",
+      "permission": "unknown", "observationKind": request.observationKind!,
       "iosPacketTunnel": ["supported": false, "minimumOSVersion": "17.4", "systemVPNStatus": "unknown", "unavailableReason": reason]]
+    if request.observationKind == "vpn-configuration" {
+      value["owner"] = try jsonObject(PacketCapture.bytes(request.owner!))
+      value["requestId"] = request.requestId!
+    }
+    return value
   }
 
   private func route(_ request: NativeNetworkCaptureRoutingRequest) async throws -> [String: Any] {
     guard #available(iOS 17.4, *) else {
-      return unavailable(request, reason: "IOS_PACKET_REQUIRES_IOS_17_4")
+      return try unavailable(request, reason: "IOS_PACKET_REQUIRES_IOS_17_4")
     }
     guard let delivery = request.iosPacketTunnelDeliveryIdentity else { throw ViloxError.invalid("IOS_PACKET_DELIVERY_MISSING") }
     try PacketCapture.validateDelivery(delivery, agent: .main)
@@ -224,7 +230,11 @@ final class TunnelController: ObservableObject {
       "ownerEpoch": installation.ownerEpoch]
     selectedManager = existing
     return ["deviceId": request.deviceId, "preparationId": request.preparationId, "platform": "ios",
-      "permission": existing == nil ? "required" : "granted", "iosPacketTunnel": ["supported": true,
+      "permission": existing == nil ? "required" : "granted", "observationKind": "vpn-configuration",
+      "owner": try jsonObject(PacketCapture.bytes(request.owner!)), "requestId": request.requestId!,
+      "iosForegroundHandoff": ["requestId": request.requestId!, "returnState": "not-requested",
+        "observedAt": PacketCapture.now(), "controlQuiescent": true],
+      "iosPacketTunnel": ["supported": true,
       "minimumOSVersion": "17.4", "sourceIdentity": source,
       "configurationBaselineHash": try configurationHash(existing), "persistentConfigurationHash": persistentHash,
       "systemVPNStatus": status(existing?.connection.status ?? .invalid), "osStatusObservedAt": PacketCapture.now(),
