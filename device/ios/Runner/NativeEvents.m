@@ -1665,13 +1665,10 @@ static NSNumber *ViloxScrollHitOwnsRegion(id target, id hit, id source, id clien
             parentKey = ViloxNativeParentKey(client, &visibility, error);
             if (!parentKey) return nil;
         }
-        BOOL parentAbsent = NO;
-        current = ViloxNativeParent(client, current, parentKey, &parentAbsent, error);
+        current = ViloxNativeParent(client, current, parentKey, NULL, error);
         if (!current) {
-            // A hit absent from the fresh App tree (count == 0) whose parent
-            // read succeeded with no parent has left the AX hierarchy. A
-            // failed read, or any still-present element, stays unavailable.
-            if (count == 0 && parentAbsent) {
+            // A hit absent from the fresh App tree (count == 0) whose parent is absent or no longer readable has left the AX hierarchy; a still-present element stays unavailable.
+            if (count == 0) {
                 if (error) *error = ViloxNativeError(@"XCTest scroll hit element left the fresh hierarchy", ViloxNativeErrorCodeCaptureChanged);
             }
             return nil;
