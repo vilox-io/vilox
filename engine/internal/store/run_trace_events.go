@@ -101,14 +101,9 @@ subjects(id,category) AS MATERIALIZED (
  AND json_extract(f.body,'$.sessionId')=json_extract(b.body,'$.sessionId')
  AND (COALESCE(json_extract(f.body,'$.deviceId'),'')='' OR json_extract(f.body,'$.deviceId')=json_extract(b.body,'$.deviceId'))
  UNION ALL
- SELECT c.id,'closure' FROM docs c INDEXED BY docs_closure_owner
- WHERE c.kind='closure' AND c.workspace=?1
- AND json_extract(c.body,'$.ownerId') IN (SELECT id FROM attempts)
- AND json_extract(c.body,'$.ownerScope')='attempt' AND json_extract(c.body,'$.resourceId')=c.id
- UNION ALL
- SELECT c.id,'closure' FROM docs c INDEXED BY docs_closure_owner
- WHERE c.kind='closure' AND c.workspace=?1 AND json_extract(c.body,'$.ownerId')=?2
- AND json_extract(c.body,'$.ownerScope')='run' AND json_extract(c.body,'$.resourceId')=c.id AND ?3=''
+ SELECT json_extract(j.value,'$.id'),'closure' FROM json_each(?7) j
+ WHERE (json_extract(j.value,'$.scope')='attempt' AND json_extract(j.value,'$.owner') IN (SELECT id FROM attempts))
+ OR (json_extract(j.value,'$.scope')='run' AND json_extract(j.value,'$.owner')=?2 AND ?3='')
  UNION ALL
  SELECT n.id,'native' FROM holds h
  JOIN docs n INDEXED BY docs_trace_native_operation
@@ -175,7 +170,11 @@ func (s *Store) TraceEventPage(ctx context.Context, workspace, run, attempt, aft
 	if err != nil || low > high || workspace == "" || run == "" || limit < 1 || limit > 100 {
 		return nil, false, errors.New("TRACE_CURSOR_INVALID")
 	}
-	rows, err := s.reader(ctx).QueryContext(ctx, runTraceEventsSQL, workspace, run, attempt, low, high, limit+1)
+	closures, err := s.closureTraceSubjects(workspace)
+	if err != nil {
+		return nil, false, err
+	}
+	rows, err := s.reader(ctx).QueryContext(ctx, runTraceEventsSQL, workspace, run, attempt, low, high, limit+1, closures)
 	if err != nil {
 		return nil, false, err
 	}

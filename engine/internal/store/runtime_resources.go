@@ -6,15 +6,14 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"encoding/json"
 	"errors"
+	"sort"
 )
 
 type RuntimeResource struct{ Kind, ID, Workspace string }
 
 const activeRuntimePredicate = `(kind='run' AND coalesce(json_extract(body,'$.sealedAt'),'')='') OR
  (kind='hold' AND json_extract(body,'$.state')='active') OR
- (kind='network_session' AND coalesce(json_extract(body,'$.state'),'') NOT IN ('ended','paused')) OR
- (kind='closure' AND json_extract(body,'$.critical')=1 AND
-   NOT (coalesce(json_extract(body,'$.status'),'')='closed' OR (coalesce(json_extract(body,'$.status'),'')='superseded' AND coalesce(json_extract(body,'$.proofRef'),'')!='')))`
+ (kind='network_session' AND coalesce(json_extract(body,'$.state'),'') NOT IN ('ended','paused'))`
 
 func (s *Store) installRuntimeIndexes(ctx context.Context) error {
 	const definition = "CREATE INDEX docs_runtime_active ON docs(kind,id,workspace) WHERE " + activeRuntimePredicate
@@ -129,5 +128,20 @@ func (s *Store) LiveRuntimeResources(ctx context.Context) ([]RuntimeResource, er
 		}
 		resources = append(resources, r)
 	}
-	return resources, rows.Err()
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, closure := range s.activeClosures("") {
+		resources = append(resources, RuntimeResource{Kind: "closure", ID: closure.ID, Workspace: closure.workspace})
+	}
+	sort.Slice(resources, func(i, j int) bool {
+		if resources[i].Kind != resources[j].Kind {
+			return resources[i].Kind < resources[j].Kind
+		}
+		return resources[i].ID < resources[j].ID
+	})
+	if len(resources) > 1001 {
+		resources = resources[:1001]
+	}
+	return resources, nil
 }

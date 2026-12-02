@@ -32,7 +32,7 @@ type EvidenceCommit struct {
 	Objects           []EvidenceObject
 }
 
-func (s *Store) writeDocuments(ctx context.Context, tx *sql.Tx, docs []Doc) (string, error) {
+func (s *Store) writeDocuments(ctx context.Context, tx *sql.Tx, closures *closureTxn, docs []Doc) (string, error) {
 	workspace := ""
 	for index := 0; index < len(docs); {
 		d := docs[index]
@@ -45,6 +45,12 @@ func (s *Store) writeDocuments(ctx context.Context, tx *sql.Tx, docs []Doc) (str
 		}
 		if d.OwnerGuard != nil && d.GuardedWorkspace() == "" {
 			return "", errors.New("document owner requires a checked workspace and existing global revision")
+		}
+		if d.Kind == "closure" {
+			if err := closures.write(d); err != nil {
+				return "", err
+			}
+			continue
 		}
 		if plainDocumentWrite(d) && index < len(docs) && plainDocumentWrite(docs[index]) && d.CreateOnly == docs[index].CreateOnly {
 			start := index - 1
@@ -204,9 +210,12 @@ func (s *Store) CommitEvidenceGroups(ctx context.Context, groups []EvidenceCommi
 			result = errors.Join(result, err)
 		}
 	}()
+	txn := s.beginClosures()
+	defer txn.done()
 	isolate := len(groups) > 1
 	for index, group := range groups {
 		name := fmt.Sprintf("evidence_job_%d", index)
+		m := txn.mark()
 		if isolate {
 			if _, err = tx.ExecContext(ctx, "SAVEPOINT "+name); err != nil {
 				return nil, err
@@ -228,21 +237,21 @@ func (s *Store) CommitEvidenceGroups(ctx context.Context, groups []EvidenceCommi
 			if err := s.writeEvidenceObjects(ctx, tx, group.Objects); err != nil {
 				return err
 			}
-			if _, err := s.writeDocuments(ctx, tx, group.Docs); err != nil {
+			if _, err := s.writeDocuments(ctx, tx, txn, group.Docs); err != nil {
 				return err
 			}
 			if group.InitialFlow != nil {
 				if group.RecordingBoundary != nil {
 					return ErrConflict
 				}
-				receipt, e := s.writeInitialNetworkFlow(ctx, tx, group.Guard.Workspace, *group.InitialFlow)
+				receipt, e := s.writeInitialNetworkFlow(ctx, tx, txn, group.Guard.Workspace, *group.InitialFlow)
 				if e != nil {
 					return e
 				}
 				results[index].FlowStart = &receipt
 			}
 			if group.RecordingBoundary != nil {
-				receipt, e := s.writeNetworkRecordingBoundary(ctx, tx, group.Guard.Workspace, *group.RecordingBoundary)
+				receipt, e := s.writeNetworkRecordingBoundary(ctx, tx, txn, group.Guard.Workspace, *group.RecordingBoundary)
 				if e != nil {
 					return e
 				}
@@ -272,6 +281,7 @@ func (s *Store) CommitEvidenceGroups(ctx context.Context, groups []EvidenceCommi
 			if _, err = tx.ExecContext(ctx, "ROLLBACK TO "+name); err != nil {
 				return nil, err
 			}
+			txn.restore(m)
 			results[index] = EvidenceCommitResult{Err: jobErr}
 		}
 		if isolate {
@@ -287,6 +297,7 @@ func (s *Store) CommitEvidenceGroups(ctx context.Context, groups []EvidenceCommi
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
+	txn.commit()
 	reconcile()
 	s.notify()
 	return results, nil

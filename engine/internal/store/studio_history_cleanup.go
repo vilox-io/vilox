@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 
 	"dev.vilox/engine/internal/contracts"
@@ -25,7 +26,7 @@ FROM json_each(?2) t WHERE EXISTS (
 
 // Scan live runtime rows once per bounded page/batch, never once for every
 // rejected document. Both callers use one SQLite snapshot/transaction.
-func studioHistoryBlockers(ctx context.Context, reader reader, workspace string, documents []contracts.StudioHistoryDeletion) (map[string]string, error) {
+func studioHistoryBlockers(ctx context.Context, reader reader, workspace string, documents []contracts.StudioHistoryDeletion, closures []closureRecord) (map[string]string, error) {
 	type target struct {
 		Kind string `json:"kind"`
 		ID   string `json:"id"`
@@ -54,13 +55,25 @@ func studioHistoryBlockers(ctx context.Context, reader reader, workspace string,
 		}
 		blocked[kind+":"+id] = "STUDIO_HISTORY_RESOURCE_ACTIVE"
 	}
-	return blocked, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, closure := range closures {
+		body := decodeClosureBody(closure.body)
+		for _, target := range targets {
+			if closure.ID != target.ID && body.OwnerID != target.ID && !(target.Kind == "run" && body.RunID == target.ID) {
+				continue
+			}
+			blocked[target.Kind+":"+target.ID] = "STUDIO_HISTORY_RESOURCE_ACTIVE"
+		}
+	}
+	return blocked, nil
 }
 
 // Eligibility in a read page is advisory. Delete rechecks the same graph in its
 // write transaction, under the execution owners' registry gates.
 func (s *Store) StudioHistoryBlockers(ctx context.Context, workspace string, documents []contracts.StudioHistoryDeletion) (map[string]string, error) {
-	return studioHistoryBlockers(ctx, s.reader(ctx), workspace, documents)
+	return studioHistoryBlockers(ctx, s.reader(ctx), workspace, documents, s.activeClosures(workspace))
 }
 
 func (s *Store) DeleteInvalidStudioHistory(ctx context.Context, workspace string, documents []contracts.StudioHistoryDeletion) (result error) {
@@ -79,6 +92,8 @@ func (s *Store) DeleteInvalidStudioHistory(ctx context.Context, workspace string
 		return err
 	}
 	defer tx.Rollback()
+	txn := s.beginClosures()
+	defer txn.done()
 	docs := make([]Doc, 0, len(documents))
 	seen := map[string]bool{}
 	for _, document := range documents {
@@ -105,14 +120,14 @@ func (s *Store) DeleteInvalidStudioHistory(ctx context.Context, workspace string
 		}
 		docs = append(docs, Doc{Kind: kind, ID: document.DocumentID, Workspace: workspace, Expected: &document.Revision, Delete: true})
 	}
-	blocked, err := studioHistoryBlockers(ctx, tx, workspace, documents)
+	blocked, err := studioHistoryBlockers(ctx, tx, workspace, documents, txn.active(workspace))
 	if err != nil {
 		return err
 	}
 	if len(blocked) > 0 {
 		return errors.New("STUDIO_HISTORY_RESOURCE_ACTIVE")
 	}
-	if _, err = s.writeDocuments(ctx, tx, docs); err != nil {
+	if _, err = s.writeDocuments(ctx, tx, txn, docs); err != nil {
 		return err
 	}
 	if err = writeEvents(ctx, tx, []EventData{{Workspace: workspace, Kind: "studio.history_deleted", Subject: workspace, Data: map[string]any{"deleted": documents}}}); err != nil {
@@ -121,6 +136,7 @@ func (s *Store) DeleteInvalidStudioHistory(ctx context.Context, workspace string
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	txn.commit()
 	s.notify()
 	return nil
 }
@@ -193,20 +209,93 @@ func (s *Store) StudioHistoryBlockerRows(ctx context.Context, workspace, collect
 		return result, err
 	}
 	defer rows.Close()
-	var previous StudioHistoryBlockerPosition
+	items := []contracts.StudioHistoryBlocker{}
 	for rows.Next() {
 		var item contracts.StudioHistoryBlocker
 		var device, scope, owner, status, resourceKind sql.NullString
 		if err = rows.Scan(&item.Kind, &item.DocumentID, &item.WorkspaceID, &item.MatchedOwnerID, &item.ReferencePath, &device, &scope, &owner, &status, &resourceKind); err != nil {
 			return result, err
 		}
-		if len(result.Items) == limit {
-			result.Next = &previous
-			break
-		}
 		item.DeviceID, item.OwnerScope, item.OwnerID, item.CurrentStatus, item.ResourceKind = device.String, scope.String, owner.String, status.String, resourceKind.String
-		result.Items = append(result.Items, item)
-		previous = StudioHistoryBlockerPosition{item.Kind, item.DocumentID, item.MatchedOwnerID, item.ReferencePath}
+		items = append(items, item)
 	}
-	return result, rows.Err()
+	if err = rows.Err(); err != nil {
+		return result, err
+	}
+	for _, closure := range s.activeClosures(workspace) {
+		body := decodeClosureBody(closure.body)
+		path := ""
+		switch {
+		case closure.ID == id:
+			path = "$"
+		case body.OwnerID == id:
+			path = "$.ownerId"
+		case kind == "run" && body.RunID == id:
+			path = "$.runId"
+		}
+		if path == "" {
+			continue
+		}
+		matched := closure.ID
+		if closure.ID == id {
+			matched = id
+		}
+		item := contracts.StudioHistoryBlocker{
+			Kind: kind, DocumentID: id, WorkspaceID: closure.workspace,
+			MatchedOwnerID: matched, ReferencePath: path, DeviceID: body.DeviceID,
+			OwnerScope: body.OwnerScope, OwnerID: body.OwnerID, CurrentStatus: body.Status,
+			ResourceKind: body.Kind,
+		}
+		if after != nil && !studioBlockerPositionAfter(item, *after) {
+			continue
+		}
+		items = append(items, item)
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return studioBlockerLess(items[i], items[j])
+	})
+	deduped := items[:0]
+	seen := map[StudioHistoryBlockerPosition]bool{}
+	for _, item := range items {
+		position := StudioHistoryBlockerPosition{item.Kind, item.DocumentID, item.MatchedOwnerID, item.ReferencePath}
+		if seen[position] {
+			continue
+		}
+		seen[position] = true
+		deduped = append(deduped, item)
+	}
+	items = deduped
+	if len(items) > limit {
+		next := StudioHistoryBlockerPosition{items[limit-1].Kind, items[limit-1].DocumentID, items[limit-1].MatchedOwnerID, items[limit-1].ReferencePath}
+		result.Next = &next
+		items = items[:limit]
+	}
+	result.Items = append(result.Items, items...)
+	return result, nil
+}
+
+func studioBlockerLess(a, b contracts.StudioHistoryBlocker) bool {
+	if a.Kind != b.Kind {
+		return a.Kind < b.Kind
+	}
+	if a.DocumentID != b.DocumentID {
+		return a.DocumentID < b.DocumentID
+	}
+	if a.MatchedOwnerID != b.MatchedOwnerID {
+		return a.MatchedOwnerID < b.MatchedOwnerID
+	}
+	return a.ReferencePath < b.ReferencePath
+}
+
+func studioBlockerPositionAfter(item contracts.StudioHistoryBlocker, after StudioHistoryBlockerPosition) bool {
+	if item.Kind != after.Kind {
+		return item.Kind > after.Kind
+	}
+	if item.DocumentID != after.ID {
+		return item.DocumentID > after.ID
+	}
+	if item.MatchedOwnerID != after.MatchedOwnerID {
+		return item.MatchedOwnerID > after.MatchedOwnerID
+	}
+	return item.ReferencePath > after.ReferencePath
 }

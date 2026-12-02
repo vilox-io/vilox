@@ -66,6 +66,9 @@ func (s *Store) ResetRuntimeState(ctx context.Context) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	s.closureMu.Lock()
+	s.closures = map[string]closureRow{}
+	s.closureMu.Unlock()
 	s.notify()
 	return nil
 }
