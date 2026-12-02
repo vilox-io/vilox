@@ -3,7 +3,7 @@ import { accountJourney, accountState, enterAccount, login } from './accounts';
 import { deviceBackendURL, id } from './lab';
 
 for (const tier of ['basic', 'premium'] as const) test(`账号 ${tier}：真实登录、首页与资料各收到一次，UI 和独立后端状态一致`, {
-  network: { environment: {} }, timeoutMs: 120000,
+  timeoutMs: 120000,
   requires: { name: 'ui', tier: 'ui', badge: 'ui', window: 'value', loginOnce: 'network', homeOnce: 'network', profileOnce: 'network', backend: 'value' },
 }, async context => {
   const journey = await context.use(accountJourney);
@@ -31,7 +31,7 @@ for (const tier of ['basic', 'premium'] as const) test(`账号 ${tier}：真实�
 });
 
 test('账号搜索：Unicode 查询原样传输，成功与空结果清理前一轮内容', {
-  network: { environment: {} }, timeoutMs: 120000,
+  timeoutMs: 120000,
   requires: { result: 'ui', empty: 'ui', cleared: 'value', query: 'network', backend: 'value' },
 }, async context => {
   const { run, first } = await context.use(accountJourney);
@@ -54,7 +54,7 @@ test('账号搜索：Unicode 查询原样传输，成功与空结果清理前一
 });
 
 test('账号隔离：退出后换号使用新令牌，失败登录清理原会话入口', {
-  network: { environment: {} }, timeoutMs: 180000,
+  timeoutMs: 180000,
   requires: { first: 'ui', second: 'ui', wrong: 'ui', cleared: 'value', window: 'value', tokens: 'value', prior: 'value', accounts: 'value' },
 }, async context => {
   const { run, first, second } = await context.use(accountJourney);
