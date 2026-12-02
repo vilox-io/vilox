@@ -191,37 +191,6 @@ def inventory(runtime, host_source):
     (compliance / 'NOTICE.txt').write_text((ROOT / 'NOTICE').read_text() + '\nSee sbom.json and licenses/ for the actual plugin runtime dependencies.\n')
 
 
-def build_ios_proxy_component(host, runtime):
-    """Build the pinned macOS read/QR component from the frozen Engine copy.
-
-    This does not deploy a privileged writer or execute a preferences command.
-    Runtime selection uses only these two exact manifest-declared paths.
-    """
-    source = host / 'internal/proxyroute/iospreparation'
-    component = runtime / 'native/vilox-proxy-preferences'
-    receipt_path = runtime / 'native/macos-proxy-component.json'
-    raw = json.loads(subprocess.check_output(
-        ['python3', str(source / 'build.py'), '--output', str(component)],
-        cwd=host, text=True))
-    expected = {'path', 'sha256', 'sourceSha256', 'architectures',
-                'minimumMacOS', 'signature', 'systemWriteExecuted'}
-    if (not isinstance(raw, dict) or set(raw) != expected
-            or raw['path'] != str(component.resolve())
-            or raw['sha256'] != digest(component)
-            or raw['sourceSha256'] != digest(source / 'ProxyPreferences.swift')
-            or not isinstance(raw['architectures'], list)
-            or sorted(raw['architectures']) != ['arm64', 'x86_64']
-            or raw['minimumMacOS'] != '13.0' or raw['signature'] != 'ad-hoc'
-            or raw['systemWriteExecuted'] is not False):
-        raise SystemExit('macOS proxy component build receipt differs from frozen material')
-    receipt = {'path': 'native/vilox-proxy-preferences', 'sha256': raw['sha256'],
-               'sourceHash': raw['sourceSha256'], 'architectures': raw['architectures'],
-               'minimumMacOS': raw['minimumMacOS'], 'signature': raw['signature'],
-               'systemWriteExecuted': False}
-    write_json(receipt_path, receipt)
-    return receipt
-
-
 def build_ios_agent_delivery(runtime, work, physical_signing=None):
     import ios_agent
     source = work / 'ios-agent-source'
@@ -356,7 +325,6 @@ def _build_plugin(output, work, before, build_id, selection, sign_identity, incl
     native = runtime / 'native'
     native.mkdir()
     ios_agent_delivery = build_ios_agent_delivery(runtime, work, physical_signing)
-    build_ios_proxy_component(host, runtime)
     # Build the executor from this runtime's frozen source copy. Lab is a
     # separately built test target, not a dependency of the generic runtime.
     # Keep the production source graph: Android's JNI builder resolves its
