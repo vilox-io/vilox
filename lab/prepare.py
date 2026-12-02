@@ -329,9 +329,8 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
         primary_tls = fixture is not None and platform in ('android', 'harmony')
         if platform in ('android', 'harmony'):
             auto_lan = (device_id not in device_ports and
-                        ((primary_tls and platform == 'android') or
-                         (platform == 'harmony' and kind == 'physical' and
-                          isinstance(declaration.get('tlsFixture'), dict))))
+                        platform == 'harmony' and kind == 'physical' and
+                        isinstance(declaration.get('tlsFixture'), dict))
             if device_id in lan_origins or auto_lan:
                 if device_id in device_ports:
                     raise ValueError('direct LAN routes do not take a reverse port')
@@ -370,7 +369,7 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
         qualification_tls = None
         if fixture is not None and not any(plan[5] for plan in plans):
             qualification_origin = selected_origin
-            if kind == 'physical' or platform == 'harmony':
+            if kind == 'physical' or platform in ('android', 'harmony'):
                 qualification_origin = selected_lan_origin('auto', host_origin, declaration, network)
                 if read_instance(qualification_origin) != instance:
                     raise ValueError('the selected LAN origin is a different Lab server process')
