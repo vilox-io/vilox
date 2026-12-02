@@ -234,10 +234,42 @@ export class CaptureClient {
   private callbackToken: string = '';
   private callbackPort: number = 0;
   private callbackStarting?: Promise<void>;
+  private settleListeners: Array<() => void> = [];
 
   constructor(config: CaptureAuthority, presentConsent?: CaptureConsentPresenter) {
     this.config = config;
     this.presentConsent = presentConsent;
+  }
+
+  private notifySettled(): void {
+    for (const listener of this.settleListeners.slice()) { listener(); }
+  }
+
+  private isSettled(record: CaptureSession, requestId: string): boolean {
+    if (record.state === 'closed' || record.state === 'failed') { return true; }
+    const entry = operation(record, requestId);
+    return !entry || entry.operation.state !== 'running';
+  }
+
+  private waitForSettlement(record: CaptureSession, requestId: string, lifetime?: CaptureStatusLifetime): Promise<void> {
+    if (this.isSettled(record, requestId)) { return Promise.resolve(); }
+    return new Promise<void>((resolve, reject) => {
+      let settled: boolean = false;
+      let release: () => void = (): void => {};
+      const listener = (): void => { if (this.isSettled(record, requestId)) { finish(); } };
+      const finish = (failure?: Error): void => {
+        if (settled) { return; }
+        settled = true;
+        this.settleListeners = this.settleListeners.filter((item: () => void): boolean => item !== listener);
+        release();
+        if (failure) { reject(failure); } else { resolve(); }
+      };
+      this.settleListeners.push(listener);
+      if (lifetime) {
+        release = lifetime.onAbandon((): void => { finish(new CaptureReadAbandoned() as Error); });
+        if (settled) { release(); }
+      }
+    });
   }
 
   async routing(request: NativeNetworkCaptureRoutingRequest): Promise<NativeNetworkCaptureRoutingResult> {
@@ -305,11 +337,13 @@ export class CaptureClient {
     if (record.state !== 'prepared') {
       entry.operation.state = 'failed';
       entry.error = 'HARMONY_CAPTURE_CONSENT_STATE_INVALID';
+      this.notifySettled();
       throw new Error(entry.error);
     }
     if (!this.presentConsent) {
       entry.operation.state = 'failed';
       entry.error = 'HARMONY_CAPTURE_CONSENT_UI_UNAVAILABLE';
+      this.notifySettled();
       throw new Error(entry.error);
     }
     entry.uiToken = util.generateRandomUUID(true);
@@ -327,6 +361,7 @@ export class CaptureClient {
       entry.error = 'HARMONY_CAPTURE_CONSENT_UI_FAILED';
       record.state = 'failed';
       record.error = entry.error;
+      this.notifySettled();
       throw error as Error;
     }
     return result(record, request.requestId);
@@ -342,6 +377,7 @@ export class CaptureClient {
     if (record.state !== 'prepared' || !record.actorReady) {
       entry.operation.state = 'failed';
       entry.error = 'HARMONY_CAPTURE_START_STATE_INVALID';
+      this.notifySettled();
       throw new Error(entry.error);
     }
     try {
@@ -351,12 +387,14 @@ export class CaptureClient {
       if (remoteEntry) { remoteEntry.operation = value.operation!; }
       else { entry.operation.state = 'completed'; }
       record.error = value.error ?? '';
+      this.notifySettled();
       return result(record, request.requestId);
     } catch (error) {
       entry.operation.state = 'failed';
       entry.error = captureCode(error as Error, 'HARMONY_CAPTURE_START_FAILED');
       record.state = 'failed';
       record.error = entry.error;
+      this.notifySettled();
       throw error as Error;
     }
   }
@@ -366,16 +404,22 @@ export class CaptureClient {
     if (!record) { return emptyResult(request.owner, 'closed'); }
     if (lifetime) { lifetime.current(); }
     if (record.state === 'closed') { return result(record, request.requestId); }
+    if (request.waitForSettlement && request.requestId) {
+      await this.waitForSettlement(record, request.requestId, lifetime);
+      if (lifetime) { lifetime.current(); }
+      return result(record, request.requestId);
+    }
     if (record.actorReady) {
       try {
         const statusRequest: NativeNetworkCaptureStatusRequest = { protocolVersion: '2.0.0', owner: record.request.owner };
         const value = await this.remote(record, 'status', statusRequest) as NativeNetworkCaptureResult;
         applyResult(record, value);
-        if (record.state === 'closed') { closeRecord(record, request.requestId ?? ''); }
+        if (record.state === 'closed') { closeRecord(record, request.requestId ?? ''); this.notifySettled(); }
       } catch (error) {
         record.error = captureCode(error as Error, 'HARMONY_CAPTURE_EXTENSION_UNAVAILABLE');
         record.state = 'failed';
         record.appScopeApplied = false;
+        this.notifySettled();
       }
     }
     if (lifetime) { lifetime.current(); }
@@ -399,6 +443,7 @@ export class CaptureClient {
         record.error = captureCode(error as Error, 'HARMONY_CAPTURE_EXTENSION_UNAVAILABLE');
         record.state = 'failed';
         record.appScopeApplied = false;
+        this.notifySettled();
       }
     }
     return { status: result(record), packetsFromTun: record.packetsFromTun, packetsToTun: record.packetsToTun };
@@ -473,6 +518,7 @@ export class CaptureClient {
       entry.error = 'HARMONY_CAPTURE_STOP_SUPERSEDED';
       record.state = 'failed';
       record.error = entry.error;
+      this.notifySettled();
       throw new Error(entry.error);
     }
     let extensionStopped = false;
@@ -490,10 +536,12 @@ export class CaptureClient {
       entry.error = failure || 'HARMONY_CAPTURE_STOP_FAILED';
       record.state = 'failed';
       record.error = entry.error;
+      this.notifySettled();
       throw new Error(entry.error);
     }
     entry.operation.state = 'completed';
     closeRecord(record, request.requestId);
+    this.notifySettled();
     return result(record, request.requestId);
   }
 
@@ -530,7 +578,10 @@ export class CaptureClient {
       record.systemConsent = { state: 'observed', requestId: consentRequestId };
       if (consentRequestId) {
         const entry = operation(record, consentRequestId);
-        if (entry && entry.operation.state === 'running') { entry.operation.state = 'completed'; }
+        if (entry && entry.operation.state === 'running') {
+          entry.operation.state = 'completed';
+          this.notifySettled();
+        }
       }
       return result(record);
     }
@@ -544,6 +595,7 @@ export class CaptureClient {
       if (!record || !sameOwner(record.request.owner, owner)) { throw new Error('NETWORK_CAPTURE_OWNER_MISMATCH'); }
       applyResult(record, value);
       if (record.state === 'closed') { closeRecord(record, ''); }
+      this.notifySettled();
       return result(record);
     }
     if (method === 'open-failed') {
@@ -565,6 +617,7 @@ export class CaptureClient {
       record.state = 'failed';
       record.error = request.error;
       record.systemConsent = { state: 'failed', requestId: consentRequestId };
+      this.notifySettled();
       return result(record);
     }
     if (method === 'consent-launch') {
@@ -611,6 +664,7 @@ export class CaptureClient {
       record.state = 'failed';
       record.error = 'HARMONY_CAPTURE_EXTENSION_START_FAILED';
       record.systemConsent = { state: 'failed', requestId: request.request.requestId };
+      this.notifySettled();
       publicApiFailure('startVpnExtensionAbility', error);
       throw new Error(record.error);
     }
