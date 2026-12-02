@@ -7,13 +7,11 @@ export const PAGES = [
   { id: "plugins", label: "插件", icon: "◇" },
   { id: "inspect", label: "检查器", icon: "⌖" },
   { id: "record", label: "录制", icon: "●" },
-  { id: "debug", label: "调试", icon: "▷" },
-  { id: "agents", label: "代理会话", icon: "◉" },
   { id: "settings", label: "设置", icon: "⚙" },
 ] as const;
 
 // These routes remain directly addressable from CLI and task context.
-export const CONTEXT_PAGES = new Set<string>(["inspect", "record", "debug", "agents"]);
+export const CONTEXT_PAGES = new Set<string>(["inspect", "record"]);
 export const MAIN_PAGES = PAGES.filter(page => !CONTEXT_PAGES.has(page.id));
 
 export type Page = typeof PAGES[number]["id"];
@@ -39,7 +37,7 @@ export function createNavigation(browser: Pick<Window, "location" | "history" | 
   const canonicalize = () => {
     const route = routeTarget(browser.location.hash);
     const query = new URLSearchParams();
-    if (["inspect", "record", "debug"].includes(route.page)) {
+    if (["inspect", "record"].includes(route.page)) {
       for (const key of ["workspaceId", "deviceId", "runId"] as const) if (route[key]) query.set(key, route[key]);
     }
     if (route.settingsTab) query.set("tab", route.settingsTab);

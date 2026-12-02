@@ -165,7 +165,7 @@ export function RunForm({
       emptyDeviceHint="候选池为空，可以先创建任务并等待后续分配设备。选择设备后，再按需准备网络会话；未选择会话不需要网络授权。"
       online={online} perform={perform} deviceApps={deviceApps} onReady={(ready, partial) => { setNetworkReady(ready); setPartialReady(partial); }}
       onSelect={(deviceId, sessionId) => { setNetworkSessions(before => ({ ...before, [deviceId]: sessionId })); setNetworkReady(false); }} />}
-    <label className="check-label"><input name="debug" type="checkbox" />在每项 SDK 操作前暂停，使用调试页逐步放行</label>
+    <label className="check-label"><input name="debug" type="checkbox" />在每项 SDK 操作前暂停，在运行页逐步放行</label>
     <label className="check-label"><input name="flaky" type="checkbox" />允许不稳定结果使用退出码 0（仍标为不稳定）</label>
     {(error || submission.error) && <p role="alert">{error || submission.error}</p>}
     <button className="primary" disabled={!online || submission.blocked || !definitionHash || !coverageTargets.length || needsNetworkApproval && !networkReady}>{!deviceIds.length ? "创建任务并等待分配" : partialReady ? "运行并记录未就绪候选" : "发起回归"}</button>

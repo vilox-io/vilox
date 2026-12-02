@@ -407,7 +407,6 @@ export function LiveRun({
             })}
             <p><a href="#/network">查看请求、Mock 和接入归还事实</a></p>
           </section>}
-          {current.debug && <p><a href={"#/debug?" + new URLSearchParams({ workspaceId: workspace, runId: current.runId })}>打开此运行的逐步调试</a></p>}
           <RunTrace key={workspace+":"+current.runId} workspace={workspace} runId={current.runId} online={online} />
           {details?.goals && <GoalTrace goals={details.goals} devices={devices} />}
           <RunQueueSummary run={current} devices={devices} />
