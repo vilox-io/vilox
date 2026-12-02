@@ -321,10 +321,6 @@ func (o *Orchestrator) executeExplorationContext(ctx context.Context, run contra
 	if err := o.Store.Put(ctx, "attempt", a.AttemptID, run.WorkspaceID, *a); err != nil {
 		return contracts.GoalResult{}, nil, err
 	}
-	token, err := o.Auth.Attempt(ctx, a.AttemptID, run.WorkspaceID)
-	if err != nil {
-		return contracts.GoalResult{}, nil, err
-	}
 	timeout, err := authorBudget(test.Options.TimeoutMs, "INVALID_TEST_TIMEOUT")
 	if err != nil {
 		return contracts.GoalResult{}, nil, err
@@ -332,7 +328,7 @@ func (o *Orchestrator) executeExplorationContext(ctx context.Context, run contra
 	execution, cancel := context.WithTimeout(ctx, timeout)
 	o.boundAttemptExecution(a.AttemptID, execution)
 	*workerDispatched = true
-	value, executeErr := o.Workers.ExecuteAttempt(execution, frozen, test.TestID, a.AttemptID, a.DeviceID, token, timeout)
+	value, executeErr := o.Workers.ExecuteAttempt(execution, frozen, test.TestID, a.AttemptID, a.DeviceID, timeout)
 	cancel()
 	failures, failureErr := authorFailures(value)
 	a.AuthorFailures = failures

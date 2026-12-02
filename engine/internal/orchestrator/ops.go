@@ -50,7 +50,7 @@ func (o *Orchestrator) Op(ctx context.Context, principal authz.Principal, worksp
 }
 
 func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, workspace, attemptID, operation string, params map[string]any, authoredRequest map[string]any) (result any, operationErr error) {
-	if principal.Kind != "worker" || principal.AttemptID != attemptID || !principal.Has("attempt", workspace) {
+	if principal.Kind != "worker" || principal.AttemptID != attemptID {
 		return nil, errors.New("FORBIDDEN")
 	}
 	leave, err := o.enterAttemptOp(attemptID)

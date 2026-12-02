@@ -12,31 +12,21 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 type programCommand struct {
-	scopes []string
-	cwd    string
-	args   []string
+	cwd  string
+	args []string
 }
 
 func parseProgramCommand(workspace string, args []string) (programCommand, error) {
 	f := flag.NewFlagSet("exec", flag.ContinueOnError)
-	scopesJSON := f.String("scopes", "[]", "requested domains as a JSON array: view, device, network, run (default: read-only)")
 	cwd := f.String("cwd", "", "program working directory (default: invoking directory)")
 	if err := f.Parse(args); err != nil {
 		return programCommand{}, err
 	}
 	if workspace == "" || f.NArg() == 0 {
-		return programCommand{}, errors.New("Use vilox --workspace ID exec [--scopes JSON] [--cwd DIR] COMMAND [ARG...].")
-	}
-	var scopes []string
-	if err := json.Unmarshal([]byte(*scopesJSON), &scopes); err != nil || scopes == nil {
-		return programCommand{}, errors.New("PROGRAM_SCOPES_MUST_BE_JSON_ARRAY")
-	}
-	if err := contracts.Validate("method:auth.delegateProgram", map[string]any{"scopes": scopes}); err != nil {
-		return programCommand{}, errors.New("PROGRAM_SCOPE_INVALID")
+		return programCommand{}, errors.New("Use vilox --workspace ID exec [--cwd DIR] COMMAND [ARG...].")
 	}
 	directory := *cwd
 	if directory == "" {
@@ -58,7 +48,7 @@ func parseProgramCommand(workspace string, args []string) (programCommand, error
 	if err != nil || !info.IsDir() {
 		return programCommand{}, errors.New("PROGRAM_DIRECTORY_REQUIRED")
 	}
-	return programCommand{scopes: scopes, cwd: directory, args: f.Args()}, nil
+	return programCommand{cwd: directory, args: f.Args()}, nil
 }
 
 func runProgramCommand(ctx context.Context, c *client.Client, workspace string, program programCommand) (code int) {
@@ -75,29 +65,6 @@ func runProgramCommand(ctx context.Context, c *client.Client, workspace string, 
 		}
 		return 69
 	}
-	body, err = c.Call(ctx, "auth.delegateProgram", workspace, map[string]any{"scopes": program.scopes})
-	if err != nil {
-		writeCLIError(os.Stderr, err)
-		return cliErrorExit(err)
-	}
-	var grant struct {
-		PrincipalID, Token, WorkspaceID string
-		Scopes                          []string
-	}
-	if json.Unmarshal(body, &grant) != nil || grant.PrincipalID == "" || grant.Token == "" || grant.WorkspaceID != workspace || len(grant.Scopes) == 0 {
-		fmt.Fprintln(os.Stderr, "PROGRAM_CREDENTIAL_INVALID")
-		return 70
-	}
-	defer func() {
-		cleanup, done := context.WithTimeout(context.Background(), 5*time.Second)
-		defer done()
-		if _, err := c.Call(cleanup, "auth.revokeProgram", workspace, map[string]any{"principalId": grant.PrincipalID}); err != nil {
-			writeCLIError(os.Stderr, err)
-			if code == 0 {
-				code = 70
-			}
-		}
-	}()
 	command := exec.CommandContext(ctx, program.args[0], program.args[1:]...)
 	command.Dir = program.cwd
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -110,8 +77,7 @@ func runProgramCommand(ctx context.Context, c *client.Client, workspace string, 
 	if socket == "" {
 		socket = c.Socket
 	}
-	scopes, _ := json.Marshal(grant.Scopes)
-	command.Env = append(command.Env, "VILOX_ENGINE_SOCKET="+socket, "VILOX_ENGINE_TOKEN="+grant.Token, "VILOX_WORKSPACE_ID="+workspace, "VILOX_ENGINE_SCOPES="+string(scopes))
+	command.Env = append(command.Env, "VILOX_ENGINE_SOCKET="+socket, "VILOX_WORKSPACE_ID="+workspace)
 	if err := command.Run(); err != nil {
 		if ctx.Err() != nil {
 			return cliErrorExit(ctx.Err())

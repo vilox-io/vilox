@@ -57,7 +57,7 @@ if(process.argv[2]!=='lane'){await import('./case.js')}else{
  for await(const frame of frames()){
   if(frame.type==='cancel'){if(!active||active.attemptId!==frame.attemptId)throw Error('WORKER_INVALID_REQUEST');active.worker.postMessage('cancel');continue}
   if(frame.type!=='attempt'||active)throw Error('WORKER_INVALID_REQUEST');
-  const worker=new Worker(new URL('fixture-attempt.js',import.meta.url),{workerData:frame,env:{...process.env,VILOX_SOCKET:frame.socket,VILOX_ATTEMPT_TOKEN:frame.token,VILOX_ATTEMPT_ID:frame.attemptId,VILOX_DEVICE_ID:frame.deviceId,VILOX_WORKSPACE:frame.workspaceId}}),threadId=worker.threadId;
+  const worker=new Worker(new URL('fixture-attempt.js',import.meta.url),{workerData:frame,env:{...process.env,VILOX_SOCKET:frame.socket,VILOX_ATTEMPT_ID:frame.attemptId,VILOX_DEVICE_ID:frame.deviceId,VILOX_WORKSPACE:frame.workspaceId}}),threadId=worker.threadId;
   let response,crashed=false;
   const done=new Promise(resolve=>{worker.on('message',message=>{response=message});worker.on('error',()=>{crashed=true});worker.once('exit',code=>{active=undefined;writeFrame({type:'attemptResult',attemptId:frame.attemptId,pid:process.pid,threadId,retireLane:crashed||code!==0||!response,...(code===0&&response?response:{error:'WORKER_CONTEXT_CRASHED'})});resolve()})});
   active={attemptId:frame.attemptId,worker,done};

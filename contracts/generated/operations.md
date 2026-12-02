@@ -6,11 +6,6 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 |---|---|---|---|---|---|
 | `ai.lock.review` | `vilox ai lock review` | — | — | required | `run` |
 | `attempt.op` | — | — | — | required | `attempt` |
-| `auth.closeMcp` | — | — | — | optional | `view` |
-| `auth.delegateDevice` | — | — | — | optional | `bootstrap.mcp` |
-| `auth.delegateMcp` | — | — | — | required | `bootstrap.mcp` |
-| `auth.delegateProgram` | — | — | — | required | `view` |
-| `auth.revokeProgram` | — | — | — | required | `view` |
 | `baseline.accept` | — | — | — | required | `policy.admin` |
 | `baseline.export` | — | — | — | required | `view` |
 | `baseline.import` | — | — | — | required | `policy.admin` |
@@ -59,7 +54,6 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `device.wireless.connect` | `vilox devices wireless connect` | `vilox_devices` | device | required | `control.manual` |
 | `device.wireless.discover` | `vilox devices wireless discover` | `vilox_devices` | view | optional | `view` |
 | `device.wireless.pair` | `vilox devices wireless pair` | `vilox_devices` | device | required | `control.manual` |
-| `engine.shutdownStatus` | — | — | — | optional | `view` |
 | `engine.status` | — | — | — | optional | `view` |
 | `engine.stop` | — | — | — | optional | `engine.manage` |
 | `evidence.read` | — | `vilox_trace` | view | required | `view` |

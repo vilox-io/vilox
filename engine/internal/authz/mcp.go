@@ -19,7 +19,7 @@ func MCPAllowed(info contracts.MethodInfo, scopes []string, policy map[string]an
 	return policy[info.MCPPolicy] == true && (!info.Human || info.MCPPolicy == "freeze")
 }
 
-func mcpScopes(policy map[string]any) []string {
+func MCPScopes(policy map[string]any) []string {
 	scopes := []string{"view"}
 	for _, info := range contracts.Methods {
 		if MCPAllowed(info, []string{info.Scope}, policy) && !slices.Contains(scopes, info.Scope) {

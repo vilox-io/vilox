@@ -105,7 +105,7 @@ async function request<T>(client: EngineClientConfig, input: EngineRequest, read
           path: "/rpc",
           method: "POST",
           headers: {
-            authorization: `Bearer ${client.token}`,
+            "x-vilox-client": "program",
             "content-type": "application/json",
             "content-length": Buffer.byteLength(body),
           },
@@ -181,18 +181,14 @@ async function request<T>(client: EngineClientConfig, input: EngineRequest, read
 
 export interface EngineClientConfig {
   readonly socket: string;
-  readonly token: string;
   readonly workspaceId?: string;
 }
 
 function configuredClient(): EngineClientConfig | undefined {
   const socket = process.env.VILOX_ENGINE_SOCKET;
-  const token = process.env.VILOX_ENGINE_TOKEN;
-  if (socket || token) {
-    if (!socket || !token) throw new Error("ENGINE_HOST_CREDENTIAL_INCOMPLETE");
+  if (socket) {
     return {
       socket,
-      token,
       workspaceId: process.env.VILOX_WORKSPACE_ID ?? process.env.VILOX_WORKSPACE,
     };
   }
@@ -202,7 +198,7 @@ function configuredClient(): EngineClientConfig | undefined {
 export function createEnginePort(client?: EngineClientConfig): EnginePort {
   const selected = client ?? (() => {
     const configured = configuredClient();
-    if (!configured) throw new Error("ENGINE_PORT_REQUIRES_HOST_CREDENTIAL");
+    if (!configured) throw new Error("ENGINE_PORT_REQUIRES_SOCKET");
     return configured;
   })();
   let handshake: Promise<void> | undefined;

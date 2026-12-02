@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "2179d3c3ebd3de88371aa23b44d7d9a160b5059d06c8a9885fcb8cc8ecbfe9db"
+const SchemaHash = "9e09ac1a535e62dd95aca719f56cf5d9291ca08d540b7b35ec13ed6b9750e279"
 const NativeSchemaHash = "f0b7e67fd60e788b54101a804b6a415ee82e03adc88ee5488af500994802690d"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -4912,13 +4912,10 @@ var Methods = map[string]MethodInfo{
 	"case.planDraft":                   {"run", true, false, "required", "", "vilox_test_run", "run", "case.planDraft through the authoritative Vilox Engine.", "caller", false},
 	"run.details":                      {"view", false, false, "required", "test details", "vilox_test_run", "view", "run.details through the authoritative Vilox Engine.", "rpc", false},
 	"request.status":                   {"view", false, false, "optional", "inspect request", "vilox_act", "view", "request.status through the authoritative Vilox Engine.", "rpc", false},
-	"auth.delegateMcp":                 {"bootstrap.mcp", true, false, "required", "", "", "", "auth.delegateMcp through the authoritative Vilox Engine.", "rpc", false},
 	"device.reattach":                  {"control.manual", true, false, "required", "devices reattach", "vilox_devices", "device", "device.reattach through the authoritative Vilox Engine.", "rpc", false},
 	"device.preparations":              {"view", false, false, "required", "agent status", "vilox_devices", "view", "device.preparations through the authoritative Vilox Engine.", "rpc", false},
 	"device.closePreparationResources": {"policy.admin", true, true, "required", "agent stop", "", "", "device.closePreparationResources through the authoritative Vilox Engine.", "rpc", false},
 	"network.snapshots":                {"view", false, false, "required", "net capture snapshots", "vilox_net_capture", "view", "network.snapshots through the authoritative Vilox Engine.", "rpc", false},
-	"auth.delegateProgram":             {"view", true, false, "required", "", "", "", "Delegate explicitly requested device, network or run domains to a local program in one workspace; read-only by default.", "rpc", false},
-	"auth.revokeProgram":               {"view", true, false, "required", "", "", "", "auth.revokeProgram through the authoritative Vilox Engine.", "rpc", false},
 	"network.decodeProto":              {"view", false, true, "required", "", "", "", "network.decodeProto through the authoritative Vilox Engine.", "rpc", false},
 	"device.candidates":                {"view", false, false, "optional", "", "vilox_devices", "view", "device.candidates through the authoritative Vilox Engine.", "rpc", false},
 	"network.prepareRoute":             {"network.manual", true, false, "required", "net capture prepare-route", "vilox_net_capture", "network", "network.prepareRoute through the authoritative Vilox Engine.", "rpc", false},
@@ -4932,14 +4929,12 @@ var Methods = map[string]MethodInfo{
 	"network.flowRead":                 {"view", false, false, "required", "net capture read", "vilox_net_capture", "view", "network.flowRead through the authoritative Vilox Engine.", "rpc", false},
 	"engine.status":                    {"view", false, false, "optional", "", "", "", "engine.status through the authoritative Vilox Engine.", "rpc", false},
 	"engine.stop":                      {"engine.manage", true, false, "optional", "", "", "", "engine.stop through the authoritative Vilox Engine.", "rpc", false},
-	"engine.shutdownStatus":            {"view", false, false, "optional", "", "", "", "engine.shutdownStatus through the authoritative Vilox Engine.", "rpc", false},
 	"device.app.list":                  {"view", false, false, "optional", "app list", "vilox_app", "view", "List apps from the selected platform tool without preparing a UI executor.", "rpc", false},
 	"device.app.install":               {"device.manage", true, false, "optional", "app install", "vilox_app", "device", "Install the exact APK, IPA or HAP on one selected device. Parse the package identity and freeze its bytes before dispatch. No test workspace or UI executor is required.", "caller", false},
 	"device.app.uninstall":             {"device.manage", true, false, "optional", "app uninstall", "vilox_app", "device", "Uninstall an exact app, deleting its local data. Requires device management permission.", "caller", true},
 	"device.app.launch":                {"device.manage", true, false, "optional", "app launch", "vilox_app", "device", "Launch an exact app without a test session. Harmony requires an explicit ability and module.", "caller", false},
 	"device.app.terminate":             {"device.manage", true, false, "optional", "app terminate", "vilox_app", "device", "Terminate the exact app using the selected platform management tool.", "caller", false},
 	"device.app.open-url":              {"device.manage", true, false, "optional", "app open-url", "vilox_app", "device", "Open a URL in an explicitly selected app, subject to platform support.", "caller", false},
-	"auth.delegateDevice":              {"bootstrap.mcp", true, false, "optional", "", "", "", "auth.delegateDevice through the authoritative Vilox Engine.", "rpc", false},
 	"studio.page":                      {"view", false, false, "required", "history list", "", "", "Read one bounded current history page, including incompatible document IDs, storage revisions and cleanup eligibility. Omit cursor for the first page. A changed collection returns STUDIO_PAGE_STALE; history is never implicitly unbounded.", "rpc", false},
 	"case.get":                         {"view", false, false, "required", "", "vilox_test_run", "view", "Read one current draft by exact workspace and case identity, including its actual CAS revision. A missing draft is NOT_FOUND; no other drafts or versions are scanned.", "rpc", false},
 	"manual.wait":                      {"control.manual", false, false, "required", "", "vilox_assert", "device", "Native wait through the shared Vilox Device execution path.", "caller", false},
@@ -4962,7 +4957,6 @@ var Methods = map[string]MethodInfo{
 	"case.qualify":                     {"run", true, false, "required", "", "vilox_test_run", "run", "Run a saved TypeScript draft in two fresh attempts per applicable case and device with model calls forbidden; qualification never accepts a baseline.", "rpc", false},
 	"goal.decide":                      {"run", true, false, "required", "explore decide", "vilox_explore", "run", "Answer the current Engine-issued goal questions; commands and targets cannot be supplied by the host. Read goal.get after an uncertain response.", "rpc", false},
 	"input.get":                        {"view", false, false, "required", "input get", "vilox_act", "view", "Read the exact saved input in this workspace without dispatching, reconnecting or releasing its owner.", "rpc", false},
-	"auth.closeMcp":                    {"view", true, false, "optional", "", "", "", "Revoke the calling MCP connection credential and close only resources actually owned by that principal, retaining unconfirmed closure state.", "caller", false},
 	"network.decoders":                 {"view", false, false, "required", "net capture decoders", "vilox_net_capture", "view", "Read declared decoder contributions.", "caller", false},
 	"network.decodeFlow":               {"network.manual", true, false, "required", "net capture decode", "vilox_net_capture", "network", "Decode one workspace-owned network flow through an explicitly selected, enabled plugin decoder contribution.", "caller", false},
 	"device.route.create":              {"device.manage", true, false, "required", "devices route create", "vilox_devices", "device", "Manage an owned device-to-host service route; no NetworkSession or device-connectivity proof.", "rpc", false},

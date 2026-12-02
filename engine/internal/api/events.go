@@ -14,7 +14,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	workspace := r.URL.Query().Get("workspace")
 	permitted := func() bool {
 		principal, err := s.authenticate(r)
-		if err != nil || principal.Kind == "mcp-bootstrap" || !principal.Has("view", workspace) || workspace == "" && !contains(principal.Workspaces, "*") {
+		if err != nil || !principal.Has("view", workspace) || workspace == "" && !principal.IsOperator() {
 			return false
 		}
 		if principal.Kind == "mcp" || principal.Kind == "program" {

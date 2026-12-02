@@ -79,7 +79,6 @@ interface RuntimeState {
   tests: Registration[];
   assets: Record<string, Asset>;
   currentFile: string;
-  token?: string;
   socket?: string;
   workspaceId?: string;
   attemptId?: string;

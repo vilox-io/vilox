@@ -51,27 +51,8 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	selfClose := request.Method == "auth.closeMcp"
-	if selfClose && principal.Kind != "mcp" && principal.Kind != "mcp-device" {
-		s.write(w, nil, errors.New("FORBIDDEN"), 403)
-		return
-	}
-	finishMCP, err := s.Auth.BeginMCPRequest(r.Context(), principal, selfClose)
-	if err != nil {
-		s.write(w, nil, err, 403)
-		return
-	}
-	defer finishMCP()
-	if principal.Kind == "mcp-bootstrap" && request.Method != "auth.delegateMcp" && request.Method != "auth.delegateDevice" && request.Method != "studio.status" && request.Method != "workspace.list" {
-		s.write(w, nil, errors.New("MCP_PROJECT_DELEGATION_REQUIRED"), 403)
-		return
-	}
-	if (principal.Kind == "mcp" || principal.Kind == "program") && request.WorkspaceID == "" && request.Method != "studio.status" && request.Method != "workspace.list" && !selfClose {
+	if (principal.Kind == "mcp" || principal.Kind == "program") && request.WorkspaceID == "" && request.Method != "studio.status" && request.Method != "workspace.list" && !(principal.Kind == "mcp" && contracts.DeviceManagementMethod(request.Method)) {
 		s.write(w, nil, errors.New("WORKSPACE_REQUIRED"), 403)
-		return
-	}
-	if principal.Kind == "mcp-device" && (request.WorkspaceID != "" || !selfClose && !contracts.DeviceManagementMethod(request.Method)) {
-		s.write(w, nil, errors.New("MCP_DEVICE_SCOPE_REQUIRED"), 403)
 		return
 	}
 	if request.WorkspaceID == "" && info.Workspace == "required" {
@@ -79,7 +60,7 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	humanRequired := info.Human
-	if principal.Kind == "mcp" && request.WorkspaceID != "" && !selfClose {
+	if principal.Kind == "mcp" && request.WorkspaceID != "" {
 		var ws contracts.Workspace
 		if _, err := s.Store.Get(r.Context(), "workspace", request.WorkspaceID, &ws); err != nil {
 			s.write(w, nil, err, 403)
@@ -90,7 +71,7 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 			s.write(w, nil, errors.New("MCP_PROJECT_VIEW_DENIED"), 403)
 			return
 		}
-		if !authz.MCPAllowed(info, principal.Scopes, mcp) {
+		if !authz.MCPAllowed(info, authz.MCPScopes(mcp), mcp) {
 			s.write(w, nil, errors.New("MCP_ACTION_POLICY_DENIED"), 403)
 			return
 		}
@@ -100,7 +81,7 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 		s.write(w, nil, e, 403)
 		return
 	}
-	if request.WorkspaceID != "" && !selfClose {
+	if request.WorkspaceID != "" {
 		var ws contracts.Workspace
 		if _, e = s.Store.Get(r.Context(), "workspace", request.WorkspaceID, &ws); e != nil {
 			s.write(w, nil, e, 404)
@@ -108,7 +89,7 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 		}
 		if principal.Kind == "program" {
 			policy, _ := ws.Policy["program"].(map[string]any)
-			if !authz.ProgramAllowed(request.Method, info, principal.Scopes, policy) {
+			if !authz.ProgramAllowed(request.Method, info, authz.ProgramScopes(), policy) {
 				s.write(w, nil, errors.New("PROGRAM_ACTION_POLICY_DENIED"), 403)
 				return
 			}
@@ -199,7 +180,7 @@ func workspaceActivity(request contracts.APIRequest, mutates bool) bool {
 		switch request.Method {
 		case "report.export", "report.brief", "report.open", "report.renew", "report.close", "report.exportClose",
 			"media.close",
-			"auth.revokeProgram", "network.decoder.context.delete":
+			"network.decoder.context.delete":
 			return false
 		}
 		return true
