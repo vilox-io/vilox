@@ -378,7 +378,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "ee0b1ac0a2356cd1b738a7c4f7375421c75eb5dfd44a5f6cdc0f21e3e2f61ace",
+    "sourceHash": "5ead11b377790ca3d78d26f187ee10e506c28fb0ebff9ac518ee32370da678ab",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -530,7 +530,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/networkcapture/CaptureClient.ets",
-        "sha256": "84227c52098ea797f36e57159d95626d103ec432a3ca702b807b62b793e61ffd"
+        "sha256": "a61e2f3115d5277e0baeeb25d08395af62aa3613561e325e4813e107a70ef235"
       },
       {
         "path": "device/harmony/entry/src/main/ets/networkcapture/CapturePanel.ets",

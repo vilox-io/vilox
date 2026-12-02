@@ -184,7 +184,6 @@ function applyResult(record: CaptureSession, value: NativeNetworkCaptureResult):
   record.tunClosed = value.tunClosed;
   record.producersRetired = value.producersRetired;
   record.error = value.error ?? '';
-  if (value.systemConsent !== undefined) { record.systemConsent = value.systemConsent; }
 }
 function operation(record: CaptureSession, requestId: string): CaptureOperation | undefined {
   return record.operations.find((item: CaptureOperation): boolean => item.operation.requestId === requestId);
@@ -416,15 +415,16 @@ export class CaptureClient {
       stopRequestId: request.stopRequestId, controllerPreparationId: request.controllerPreparationId,
       operation: { requestId: request.requestId, kind: 'source_fence', state: 'completed' },
       fenceSha256: hash(canonical(request)), eventHighWatermark: '0',
-      systemConsent: record ? record.systemConsent : { state: 'observed' } };
+      systemConsent: record ? record.systemConsent : { state: 'unknown' } };
   }
 
   async retireSource(request: NativeNetworkCaptureSourceRetirementRequest): Promise<NativeNetworkCaptureResult> {
     if (request.owner.deviceId !== this.config.deviceId) { throw new Error('NETWORK_CAPTURE_OWNER_MISMATCH'); }
+    const record = this.observation(request.owner);
     const value = emptyResult(request.owner, 'closed');
     value.planHash = request.planHash;
     value.operation = { requestId: request.requestId, kind: 'source_retirement', state: 'completed' };
-    value.systemConsent = { state: 'observed' };
+    value.systemConsent = record ? record.systemConsent : { state: 'unknown' };
     return value;
   }
 
