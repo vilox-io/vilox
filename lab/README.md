@@ -2,9 +2,9 @@
 
 `tests/acceptance/deadlines.vilox.ts` verifies the actual three-platform deadline
 path: default action inheritance, an explicit short action budget, outer-case
-expiry and independent continuation. Its outer-expiry counterexample must retain
-a raw failed attempt; acceptance separately checks native settlement and absence
-of input. Collect it with current sources and `run.timeouts.assertion` to verify
+expiry and independent continuation. A long explicit action wait must outlast the
+removed thirty-second cap and report TIMEOUT with no input applied.
+Collect it with current sources and `run.timeouts.assertion` to verify
 the configurable assertion default. It does not reuse historical definitions.
 
 Android native UI/performance acceptance uses the non-debuggable Release Lab, signed with the

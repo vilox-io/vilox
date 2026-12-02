@@ -29,15 +29,14 @@ test('遮挡处置：识别遮罩，按目标移除后重新定位并核对业�
   await expect(id(context, 'lab-overlay-masked-count'), 'counted').toHaveText('Masked taps: 1');
 });
 
-// This must remain a real failed attempt. The parent acceptance checks the exact
-// timeout, untouched UI, absence of target input and the next independent case.
+// A persistent blocker must time out, keep the mask and leave the covered target untouched.
 test('持续阻挡：等待超时保留失败且不点击目标', {
   retry: 0,
-  requires: { blocker: 'ui', unblocked: 'value', untouched: 'ui', retained: 'ui' },
+  requires: { blocker: 'ui', timedOut: 'value', untouched: 'ui', retained: 'ui' },
 }, async context => {
   await openOverlay(context);
   await expect(id(context, 'lab-overlay-mask'), 'blocker').toBeVisible();
-  let cleared = true;
+  let code: unknown;
   try {
     await context.ui.handleInterruption({
       id: 'persistent-blocker', source: { kind: 'app', app: 'dev.vilox.lab' },
@@ -48,15 +47,14 @@ test('持续阻挡：等待超时保留失败且不点击目标', {
     // Only a confirmed visibility-condition timeout is an observed blocker
     // failure. Transport/read errors retain their original undetermined result.
     if (!(error instanceof Error) || !('code' in error) || error.code !== 'OBSERVATION_WAIT_TIMEOUT') throw error;
-    cleared = false;
+    code = error.code;
     await context.testInfo.attach('persistent-blocker-timeout', {
       contentType: 'application/json', body: JSON.stringify({ code: error.code, message: error.message }),
     });
   }
-  await expect(cleared, 'unblocked').toEqual(true);
+  await expect(code, 'timedOut').toEqual('OBSERVATION_WAIT_TIMEOUT');
   await expect(id(context, 'lab-overlay-masked-count'), 'untouched').toHaveText('Masked taps: 0');
   await expect(id(context, 'lab-overlay-mask'), 'retained').toBeVisible();
-  if (cleared) await id(context, 'lab-overlay-masked').click();
 });
 
 test('独立续跑：重新进入后移除遮挡并核对点击业务结果', {

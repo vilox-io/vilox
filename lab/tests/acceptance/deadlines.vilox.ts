@@ -32,18 +32,24 @@ test('期限：显式短动作超时不续期、不输入，后续正常动作�
   await expect(id(context, 'lab-anim-count'), 'counted').toHaveText('Taps: 1');
 });
 
-// This is an intentional raw timeout. Parent acceptance must inspect the sealed
-// failure, original native settlement and independent continuation, not count it
-// as a passed business case or replay its input.
-test('期限反例：默认动作持续等待到用例截止，不被旧的三十秒提前截断', {
-  timeoutMs: 45000, retry: 0, requires: { mustRemainUnreached: 'value' },
+// A long action wait must outlast the removed thirty-second cap and end without input.
+test('期限：长动作等待超过旧的三十秒上限，到期不输入', {
+  timeoutMs: 60000, retry: 0, requires: { timeout: 'value', effect: 'value', waited: 'value' },
 }, async context => {
   await open(context, 'anim');
-  await context.testInfo.attach('deadline-before-expiry', {
-    contentType: 'application/json', body: JSON.stringify({ remainingMs: context.timeouts.remainingMs() }),
-  });
-  await id(context, 'lab-deadline-never-present').click();
-  await expect(true, 'mustRemainUnreached').toEqual(false);
+  const started = Date.now();
+  let code: unknown, effect: unknown;
+  try {
+    await id(context, 'lab-deadline-never-present').click({ timeoutMs: 40000 });
+  } catch (error) {
+    if (!(error instanceof OpError) || error.code !== 'TIMEOUT') throw error;
+    const outcome = error.details as { code?: unknown; act?: { effect?: unknown } };
+    code = outcome.code;
+    effect = outcome.act?.effect;
+  }
+  await expect(code, 'timeout').toEqual('TIMEOUT');
+  await expect(effect, 'effect').toEqual('not_applied');
+  await expect(Date.now() - started > 30000, 'waited').toEqual(true);
 });
 
 test('期限续跑：前一用例到期后独立用例仍可完成', {
