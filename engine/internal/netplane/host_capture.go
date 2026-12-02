@@ -715,10 +715,12 @@ func (n *Netplane) settleHostCaptureSourceStop(ctx context.Context, r *hostCaptu
 // The provider rejected this add before changing the registry when it reports a
 // rejection other than a lost readback, the registry revision and membership
 // are those the request was built against, and no entry of this capture exists.
+// The scope-preparation stage also precedes any provider message.
 // A committed add always advances the revision.
 func (n *Netplane) settleRejectedHostCaptureAdd(ctx context.Context, r *hostCaptureRecord, observation iossimcapture.ConfigureObservation) error {
 	receipt, request := observation.Receipt, r.OperationRequest
-	if receipt.LastStage != "dispatching_registry_operation" || receipt.ErrorDomain == "" || receipt.ErrorDomain == "REGISTRY_OPERATION_READBACK_UNCONFIRMED" || request.Registry.ProviderEpoch == "" {
+	rejectedBeforeDispatch := receipt.LastStage == "preparing_executable_scope" || receipt.LastStage == "dispatching_registry_operation"
+	if !rejectedBeforeDispatch || receipt.ErrorDomain == "" || receipt.ErrorDomain == "REGISTRY_OPERATION_READBACK_UNCONFIRMED" || request.Registry.ProviderEpoch == "" {
 		return errors.New("HOST_CAPTURE_OPERATION_UNCONFIRMED")
 	}
 	var registry hostCaptureRegistry
