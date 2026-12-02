@@ -128,21 +128,7 @@ func (n *Netplane) materializeRules(ctx context.Context, workspace, origin strin
 			_, err = n.DB.GetInWorkspace(ctx, "network_rule_revision", revision, workspace, &saved)
 		}
 	}
-	if err == nil && (saved.Revision != revision || saved.WorkspaceID != workspace || saved.RulesHash != rulesHash(rules)) {
-		err = errors.New("NETWORK_RULE_REVISION_MISMATCH")
-	}
 	return saved, err
-}
-
-func (n *Netplane) checkRuleRevision(ctx context.Context, workspace, revision string, rules []Rule) error {
-	var saved RuleRevision
-	if _, err := n.DB.GetInWorkspace(ctx, "network_rule_revision", revision, workspace, &saved); err != nil {
-		return err
-	}
-	if saved.Revision != revision || saved.WorkspaceID != workspace || saved.RulesHash != rulesHash(rules) {
-		return errors.New("NETWORK_RULE_REVISION_MISMATCH")
-	}
-	return nil
 }
 
 // A pin continues only through the same manual publication, or an explicit

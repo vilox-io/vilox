@@ -154,66 +154,10 @@ func (s *Server) networkTestNetworkState(ctx context.Context, workspace string, 
 	return networkTestSessionState{State: "ready"}, nil
 }
 
-// Mock is ready only when the Session pins a saved rule revision that the
-// stored Mock set still publishes under the same hash.
+// Mock readiness only records whether the Session pins a Mock set.
 func (s *Server) networkTestMockState(ctx context.Context, workspace string, session netplane.Session) (networkTestSessionState, error) {
-	if session.MockSetID == "" && session.MockRevision == "" {
+	if session.MockSetID == "" {
 		return networkTestSessionState{State: "not_required"}, nil
-	}
-	if session.MockSetID == "" || session.MockRevision == "" || session.RuleRevision == "" ||
-		session.RulesHash == "" || session.BindingID == "" {
-		return networkTestSessionState{State: "not_ready", Code: "NETWORK_MOCK_PIN_INCOMPLETE"}, nil
-	}
-	var published struct {
-		Revision     string `json:"revision"`
-		WorkspaceID  string `json:"workspaceId"`
-		RuleRevision string `json:"ruleRevision"`
-		RulesHash    string `json:"rulesHash"`
-	}
-	if _, err := s.Net.DB.GetInWorkspace(ctx, "mock_set", session.MockSetID, workspace, &published); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return networkTestSessionState{State: "not_ready", Code: "NETWORK_MOCK_SET_NOT_FOUND"}, nil
-		}
-		return networkTestSessionState{}, err
-	}
-	if published.WorkspaceID != workspace || published.Revision != session.RulesHash ||
-		published.RuleRevision != session.RuleRevision || published.RulesHash != session.RulesHash ||
-		session.MockRevision != session.RulesHash {
-		return networkTestSessionState{State: "not_ready", Code: "NETWORK_MOCK_REVISION_MISMATCH"}, nil
-	}
-	var binding contracts.Binding
-	if _, err := s.Net.DB.GetInWorkspace(ctx, "binding", session.BindingID, workspace, &binding); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return networkTestSessionState{State: "not_ready", Code: "NETWORK_MOCK_BINDING_NOT_FOUND"}, nil
-		}
-		return networkTestSessionState{}, err
-	}
-	bindingMatches := binding.OwnerScope == session.Owner.Kind &&
-		binding.MockSetID == session.MockSetID &&
-		binding.MockRevision == session.MockRevision && binding.RuleRevision == session.RuleRevision &&
-		binding.ScopeHash == contracts.NetworkBindingScopeHash(session.RulesHash, binding.Environment)
-	bindingUsable := binding.State == "active" && binding.Ready && binding.ClosedAt == ""
-	if session.Owner.Kind == "run" && binding.AttemptID != "" {
-		var attempt contracts.Attempt
-		if _, err := s.Net.DB.GetInWorkspace(ctx, "attempt", binding.AttemptID, workspace, &attempt); err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				return networkTestSessionState{State: "not_ready", Code: "NETWORK_MOCK_BINDING_MISMATCH"}, nil
-			}
-			return networkTestSessionState{}, err
-		}
-		if attempt.SealedAt == "" {
-			bindingMatches = bindingMatches && attempt.Lifecycle == "running"
-		} else {
-			// A Run Session is paused between attempts. Its exact last binding
-			// remains the committed Mock proof after the attempt is sealed.
-			bindingMatches = bindingMatches && attempt.Lifecycle != "running"
-			bindingUsable = binding.State == "sealed" && !binding.Ready && binding.ClosedAt != ""
-		}
-	} else if session.Owner.Kind == "run" {
-		bindingMatches = false
-	}
-	if !bindingMatches || !bindingUsable {
-		return networkTestSessionState{State: "not_ready", Code: "NETWORK_MOCK_BINDING_MISMATCH"}, nil
 	}
 	return networkTestSessionState{State: "ready"}, nil
 }
