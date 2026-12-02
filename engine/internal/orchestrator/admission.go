@@ -18,6 +18,9 @@ func (o *Orchestrator) requireNetworkSessions(ctx context.Context, workspace, de
 	result := maps.Clone(selected)
 	for _, id := range devices {
 		if needs[id] && result[id] == "" {
+			if _, err := o.startExecution(ctx, workspace, id); err != nil {
+				return nil, err
+			}
 			sessionID, err := o.EnsureRunNetwork(ctx, workspace, id, definitionHash)
 			if err != nil {
 				return nil, err

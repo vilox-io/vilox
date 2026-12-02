@@ -26,6 +26,23 @@ func (o *Orchestrator) executionDevice(ctx context.Context, device string) (cont
 	return d, nil
 }
 
+// A run starts an executor the previous run stopped. Reports whether it resumed one.
+func (o *Orchestrator) startExecution(ctx context.Context, workspace, device string) (bool, error) {
+	_, err := o.executionDevice(ctx, device)
+	if !errors.Is(err, providers.ErrNativeExecutionStopped) {
+		return false, err
+	}
+	stopped, err := o.Authority.Device(ctx, device)
+	if err != nil {
+		return false, err
+	}
+	if _, err = o.Authority.ResumeExecution(ctx, workspace, stopped); err != nil {
+		return false, err
+	}
+	_, err = o.executionDevice(ctx, device)
+	return true, err
+}
+
 // One device owns preparation through finalization. The run coordinates these
 // independent lanes; it never rolls back another device because this one is
 // busy or its selected network session cannot be borrowed.
@@ -76,18 +93,10 @@ func (o *Orchestrator) executeRunDevice(ctx context.Context, run contracts.Run, 
 		fail("admission", err)
 		return
 	}
-	// The previous run stopped this executor; this run starts it again.
-	if _, err = o.executionDevice(deviceCtx, device); errors.Is(err, providers.ErrNativeExecutionStopped) {
-		var stopped contracts.Device
-		if stopped, err = o.Authority.Device(deviceCtx, device); err == nil {
-			_, err = o.Authority.ResumeExecution(deviceCtx, run.WorkspaceID, stopped)
-		}
-		if err == nil {
-			hold, err = o.Authority.Hold(deviceCtx, hold.HoldID, run.WorkspaceID)
-		}
-		if err == nil {
-			_, err = o.executionDevice(deviceCtx, device)
-		}
+	var resumed bool
+	resumed, err = o.startExecution(deviceCtx, run.WorkspaceID, device)
+	if err == nil && resumed {
+		hold, err = o.Authority.Hold(deviceCtx, hold.HoldID, run.WorkspaceID)
 	}
 	if err != nil {
 		fail("control", err)
