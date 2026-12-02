@@ -11,9 +11,7 @@ import (
 
 const runTraceIndexSQL = `
 CREATE INDEX IF NOT EXISTS docs_trace_attempt ON docs(workspace,json_extract(body,'$.runId'),id) WHERE kind='attempt';
-CREATE INDEX IF NOT EXISTS docs_trace_hold ON docs(workspace,json_extract(body,'$.ownerId'),id) WHERE kind='hold' AND json_extract(body,'$.ownerKind')='run';
 CREATE INDEX IF NOT EXISTS docs_trace_binding ON docs(workspace,json_extract(body,'$.ownerId'),id) WHERE kind='binding' AND json_extract(body,'$.ownerScope')='run';
-CREATE INDEX IF NOT EXISTS docs_trace_native_operation ON docs(workspace,json_extract(body,'$.holdId'),id) WHERE kind='native_operation';
 CREATE INDEX IF NOT EXISTS docs_trace_sdk_session ON docs(workspace,json_extract(body,'$.holdId'),id) WHERE kind='app_sdk_session';
 CREATE INDEX IF NOT EXISTS docs_trace_route ON docs(workspace,json_extract(body,'$.runId'),id) WHERE kind='proxy_route';
 CREATE INDEX IF NOT EXISTS docs_trace_recording ON docs(workspace,json_extract(body,'$.bindingId'),id) WHERE kind='network_recording';
@@ -36,24 +34,11 @@ attempts AS MATERIALIZED (
  AND json_extract(body,'$.attemptId')=id AND (?3='' OR id=?3)
 ),
 holds AS MATERIALIZED (
- SELECT id,body FROM docs INDEXED BY docs_trace_hold
- WHERE kind='hold' AND workspace=?1 AND json_extract(body,'$.ownerKind')='run'
- AND json_extract(body,'$.ownerId')=?2 AND json_extract(body,'$.holdId')=id
- AND json_extract(body,'$.workspaceId')=?1
- AND (?3='' OR id IN (SELECT json_extract(body,'$.holdId') FROM attempts))
+ SELECT json_extract(value,'$.id') AS id,json_extract(value,'$.deviceId') AS deviceId
+ FROM json_each(?8)
 ),
 inputs AS MATERIALIZED (
- SELECT i.id,i.body FROM docs i INDEXED BY docs_input_trace
- WHERE i.kind='input' AND i.workspace=?1 AND json_extract(i.body,'$.ownerId')=?2
- AND json_extract(i.body,'$.inputId')=i.id
- AND (?3='' OR json_extract(i.body,'$.attemptId')=?3)
- AND (COALESCE(json_extract(i.body,'$.attemptId'),'')='' OR EXISTS (
-  SELECT 1 FROM attempts a WHERE a.id=json_extract(i.body,'$.attemptId')
-  AND json_extract(a.body,'$.deviceId')=json_extract(i.body,'$.deviceId')
-  AND (COALESCE(json_extract(i.body,'$.holdId'),'')='' OR json_extract(a.body,'$.holdId')=json_extract(i.body,'$.holdId'))))
- AND (COALESCE(json_extract(i.body,'$.holdId'),'')='' OR EXISTS (
-  SELECT 1 FROM holds h WHERE h.id=json_extract(i.body,'$.holdId')
-  AND json_extract(h.body,'$.deviceId')=json_extract(i.body,'$.deviceId')))
+ SELECT value AS id FROM json_each(?9)
 )`
 
 const runTraceEventsSQL = runTraceScopeSQL + `,
@@ -105,21 +90,13 @@ subjects(id,category) AS MATERIALIZED (
  WHERE (json_extract(j.value,'$.scope')='attempt' AND json_extract(j.value,'$.owner') IN (SELECT id FROM attempts))
  OR (json_extract(j.value,'$.scope')='run' AND json_extract(j.value,'$.owner')=?2 AND ?3='')
  UNION ALL
- SELECT n.id,'native' FROM holds h
- JOIN docs n INDEXED BY docs_trace_native_operation
- ON n.kind='native_operation' AND n.workspace=?1 AND json_extract(n.body,'$.holdId')=h.id
- WHERE json_extract(n.body,'$.operationId')=n.id AND json_extract(n.body,'$.workspaceId')=?1
- AND json_extract(n.body,'$.deviceId')=json_extract(h.body,'$.deviceId')
- AND (?3='' OR json_extract(n.body,'$.attemptId')=?3)
- AND (COALESCE(json_extract(n.body,'$.attemptId'),'')='' OR EXISTS (
-  SELECT 1 FROM attempts a WHERE a.id=json_extract(n.body,'$.attemptId')
-  AND json_extract(a.body,'$.holdId')=h.id AND json_extract(a.body,'$.deviceId')=json_extract(n.body,'$.deviceId')))
+ SELECT value,'native' FROM json_each(?10)
  UNION ALL
  SELECT s.id,'sdk' FROM holds h
  JOIN docs s INDEXED BY docs_trace_sdk_session
  ON s.kind='app_sdk_session' AND s.workspace=?1 AND json_extract(s.body,'$.holdId')=h.id
  WHERE json_extract(s.body,'$.sessionId')=s.id AND json_extract(s.body,'$.workspaceId')=?1
- AND json_extract(s.body,'$.deviceId')=json_extract(h.body,'$.deviceId')
+ AND json_extract(s.body,'$.deviceId')=h.deviceId
  AND (?3='' OR json_extract(s.body,'$.attemptId')=?3)
  AND (COALESCE(json_extract(s.body,'$.attemptId'),'')='' OR EXISTS (
   SELECT 1 FROM attempts a WHERE a.id=json_extract(s.body,'$.attemptId')
@@ -170,11 +147,44 @@ func (s *Store) TraceEventPage(ctx context.Context, workspace, run, attempt, aft
 	if err != nil || low > high || workspace == "" || run == "" || limit < 1 || limit > 100 {
 		return nil, false, errors.New("TRACE_CURSOR_INVALID")
 	}
+	attempts, err := s.runTraceAttempts(ctx, workspace, run, attempt)
+	if err != nil {
+		return nil, false, err
+	}
+	holds, err := s.runTraceHolds(workspace, run, attempt, attempts)
+	if err != nil {
+		return nil, false, err
+	}
+	inputs, err := s.runTraceInputs(workspace, run, attempt, attempts, holds)
+	if err != nil {
+		return nil, false, err
+	}
+	native, err := s.runTraceNativeOperations(workspace, attempt, attempts, holds)
+	if err != nil {
+		return nil, false, err
+	}
 	closures, err := s.closureTraceSubjects(workspace)
 	if err != nil {
 		return nil, false, err
 	}
-	rows, err := s.reader(ctx).QueryContext(ctx, runTraceEventsSQL, workspace, run, attempt, low, high, limit+1, closures)
+	holdsJSON, err := json.Marshal(holds)
+	if err != nil {
+		return nil, false, err
+	}
+	inputIDs := make([]string, 0, len(inputs))
+	for _, input := range inputs {
+		inputIDs = append(inputIDs, input.InputID)
+	}
+	inputsJSON, err := json.Marshal(inputIDs)
+	if err != nil {
+		return nil, false, err
+	}
+	nativeJSON, err := json.Marshal(native)
+	if err != nil {
+		return nil, false, err
+	}
+	rows, err := s.reader(ctx).QueryContext(ctx, runTraceEventsSQL, workspace, run, attempt, low, high, limit+1,
+		closures, string(holdsJSON), string(inputsJSON), string(nativeJSON))
 	if err != nil {
 		return nil, false, err
 	}
@@ -197,6 +207,112 @@ func (s *Store) TraceEventPage(ctx context.Context, workspace, run, attempt, aft
 		result = append(result, event)
 	}
 	return result, false, rows.Err()
+}
+
+type traceHold struct {
+	ID       string `json:"id"`
+	DeviceID string `json:"deviceId"`
+}
+
+func (s *Store) runTraceAttempts(ctx context.Context, workspace, run, attempt string) (map[string]contracts.Attempt, error) {
+	rows, err := s.reader(ctx).QueryContext(ctx, `SELECT id,body FROM docs INDEXED BY docs_trace_attempt
+ WHERE kind='attempt' AND workspace=? AND json_extract(body,'$.runId')=?
+ AND json_extract(body,'$.attemptId')=id AND (?='' OR id=?)`, workspace, run, attempt, attempt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	attempts := map[string]contracts.Attempt{}
+	for rows.Next() {
+		var id string
+		var raw json.RawMessage
+		if err := rows.Scan(&id, &raw); err != nil {
+			return nil, err
+		}
+		var value contracts.Attempt
+		if err := contracts.DecodeJSON(raw, &value); err != nil {
+			return nil, err
+		}
+		attempts[id] = value
+	}
+	return attempts, rows.Err()
+}
+
+func (s *Store) runTraceHolds(workspace, run, attempt string, attempts map[string]contracts.Attempt) ([]traceHold, error) {
+	attemptHolds := map[string]bool{}
+	for _, value := range attempts {
+		attemptHolds[value.HoldID] = true
+	}
+	holds := []traceHold{}
+	for _, raw := range s.listMemory("hold", workspace, nil) {
+		var hold contracts.Hold
+		if err := contracts.DecodeJSON(raw, &hold); err != nil {
+			return nil, err
+		}
+		if hold.HoldID == "" || hold.OwnerKind != "run" || hold.OwnerID != run || hold.WorkspaceID != workspace {
+			continue
+		}
+		if attempt != "" && !attemptHolds[hold.HoldID] {
+			continue
+		}
+		holds = append(holds, traceHold{ID: hold.HoldID, DeviceID: hold.DeviceID})
+	}
+	return holds, nil
+}
+
+func (s *Store) runTraceInputs(workspace, run, attempt string, attempts map[string]contracts.Attempt, holds []traceHold) ([]contracts.NativeInput, error) {
+	holdDevices := map[string]string{}
+	for _, hold := range holds {
+		holdDevices[hold.ID] = hold.DeviceID
+	}
+	inputs := []contracts.NativeInput{}
+	for _, raw := range s.listMemory("input", workspace, nil) {
+		var input contracts.NativeInput
+		if err := contracts.DecodeJSON(raw, &input); err != nil {
+			return nil, err
+		}
+		if input.InputID == "" || input.OwnerID != run || attempt != "" && input.AttemptID != attempt {
+			continue
+		}
+		if input.AttemptID != "" {
+			value, ok := attempts[input.AttemptID]
+			if !ok || value.DeviceID != input.DeviceID || input.HoldID != "" && value.HoldID != input.HoldID {
+				continue
+			}
+		}
+		if input.HoldID != "" && holdDevices[input.HoldID] != input.DeviceID {
+			continue
+		}
+		inputs = append(inputs, input)
+	}
+	return inputs, nil
+}
+
+func (s *Store) runTraceNativeOperations(workspace, attempt string, attempts map[string]contracts.Attempt, holds []traceHold) ([]string, error) {
+	holdDevices := map[string]string{}
+	for _, hold := range holds {
+		holdDevices[hold.ID] = hold.DeviceID
+	}
+	native := []string{}
+	for _, raw := range s.listMemory("native_operation", workspace, nil) {
+		var operation contracts.NativeOperationJournal
+		if err := contracts.DecodeJSON(raw, &operation); err != nil {
+			return nil, err
+		}
+		device, ok := holdDevices[operation.HoldID]
+		if !ok || operation.OperationID == "" || operation.WorkspaceID != workspace ||
+			operation.DeviceID != device || attempt != "" && operation.AttemptID != attempt {
+			continue
+		}
+		if operation.AttemptID != "" {
+			value, ok := attempts[operation.AttemptID]
+			if !ok || value.HoldID != operation.HoldID || value.DeviceID != operation.DeviceID {
+				continue
+			}
+		}
+		native = append(native, operation.OperationID)
+	}
+	return native, nil
 }
 
 func traceSequence(value string) (int64, error) {

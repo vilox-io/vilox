@@ -15,40 +15,37 @@ func (s *Store) TraceInputPage(ctx context.Context, workspace, run, attempt, aft
 	if workspace == "" || run == "" || limit < 1 || limit > 100 {
 		return nil, false, errors.New("STUDIO_PAGE_INVALID")
 	}
-	where := ""
-	args := []any{workspace, run, attempt}
-	join := "inputs i JOIN docs d ON d.kind='input' AND d.id=i.id AND d.workspace=?1"
-	if after != "" {
-		var created string
-		query := runTraceScopeSQL + " SELECT d.created FROM " + join + " WHERE i.id=?4"
-		if err := s.reader(ctx).QueryRowContext(ctx, query, append(append([]any{}, args...), after)...).Scan(&created); err != nil {
-			return nil, false, errors.New("TRACE_CURSOR_INVALID")
-		}
-		where = " WHERE d.created>?4 OR (d.created=?4 AND i.id>?5)"
-		args = append(args, created, after)
-	}
-	args = append(args, limit+1)
-	rows, err := s.reader(ctx).QueryContext(ctx, runTraceScopeSQL+" SELECT i.body FROM "+join+where+" ORDER BY d.created,i.id LIMIT ?", args...)
+	attempts, err := s.runTraceAttempts(ctx, workspace, run, attempt)
 	if err != nil {
 		return nil, false, err
 	}
-	defer rows.Close()
-	inputs := []contracts.NativeInput{}
-	for rows.Next() {
-		var raw json.RawMessage
-		if err := rows.Scan(&raw); err != nil {
-			return nil, false, err
-		}
-		if len(inputs) == limit {
-			return inputs, true, nil
-		}
-		var input contracts.NativeInput
-		if err := contracts.DecodeJSON(raw, &input); err != nil {
-			return nil, false, err
-		}
-		inputs = append(inputs, input)
+	holds, err := s.runTraceHolds(workspace, run, attempt, attempts)
+	if err != nil {
+		return nil, false, err
 	}
-	return inputs, false, rows.Err()
+	inputs, err := s.runTraceInputs(workspace, run, attempt, attempts, holds)
+	if err != nil {
+		return nil, false, err
+	}
+	start := 0
+	if after != "" {
+		start = -1
+		for index, input := range inputs {
+			if input.InputID == after {
+				start = index + 1
+				break
+			}
+		}
+		if start < 0 {
+			return nil, false, errors.New("TRACE_CURSOR_INVALID")
+		}
+	}
+	end := len(inputs)
+	more := len(inputs)-start > limit
+	if more {
+		end = start + limit
+	}
+	return append([]contracts.NativeInput{}, inputs[start:end]...), more, nil
 }
 
 // EvidenceAfterInputs uses explicit producer linkage, never a temporal join.

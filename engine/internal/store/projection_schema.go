@@ -21,10 +21,10 @@ func (s *Store) verifyProjectionSchema(ctx context.Context) error {
 	}
 	var tables int
 	if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN
- ('evidence_index','evidence_object_refs','evidence_workspace_objects','evidence_workspace_usage','evidence_reference_revision','input_generation','network_index','studio_collection_revision')`).Scan(&tables); err != nil {
+ ('evidence_index','evidence_object_refs','evidence_workspace_objects','evidence_workspace_usage','evidence_reference_revision','network_index','studio_collection_revision')`).Scan(&tables); err != nil {
 		return err
 	}
-	if tables != 8 {
+	if tables != 7 {
 		return ErrProjectionSchemaMissing
 	}
 	return nil

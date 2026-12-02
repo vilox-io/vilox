@@ -11,9 +11,6 @@ import (
 // ledger. SQLite maintains them in the same transaction as every document.
 func (s *Store) installOwnerIndexes(ctx context.Context) error {
 	_, err := s.DB.ExecContext(ctx, `
-CREATE INDEX IF NOT EXISTS docs_hold_device ON docs(json_extract(body,'$.deviceId'),created,id,json_extract(body,'$.ownerId')) WHERE kind='hold';
-CREATE INDEX IF NOT EXISTS docs_input_owner ON docs(json_extract(body,'$.ownerId'),created,id) WHERE kind='input';
-CREATE INDEX IF NOT EXISTS docs_input_unsettled ON docs(json_extract(body,'$.ownerId'),json_extract(body,'$.deviceId'),created,id) WHERE kind='input' AND json_extract(body,'$.settlement') IN ('running','interrupted');
 DROP INDEX IF EXISTS docs_closure_owner;
 CREATE INDEX IF NOT EXISTS docs_goal_owner ON docs(json_extract(body,'$.ownerId'),created,id) WHERE kind='goal';`)
 	return err
