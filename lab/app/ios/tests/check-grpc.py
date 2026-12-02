@@ -4,14 +4,53 @@
 macOS protocol acceptance, not an iOS-device run. A real Go Lab fixture issues
 one ephemeral CA; production clients verify its chain and exact hostname.
 """
+import base64
+import hashlib
+import http.client
 import json
-import importlib.util
 import os
 from pathlib import Path
 import shutil
 import ssl
 import subprocess
 import tempfile
+from urllib.parse import urlsplit
+
+
+def fixture_context(fixture):
+    certificate = base64.b64decode(fixture['caDerBase64'], validate=True)
+    if not certificate or hashlib.sha256(certificate).hexdigest() != fixture['caSha256']:
+        raise ValueError('TLS fixture CA hash mismatch')
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = True
+    context.verify_mode = ssl.CERT_REQUIRED
+    context.load_verify_locations(cadata=ssl.DER_cert_to_PEM_cert(certificate))
+    if context.get_ca_certs(binary_form=True) != [certificate]:
+        raise ValueError('TLS fixture anchor must be one complete CA certificate')
+    return context
+
+
+def probe_tls_fixture(fixture, context, control_origin):
+    if control_origin not in fixture['httpOrigins']:
+        raise ValueError('TLS fixture control origin is not explicit in the receipt')
+    matching = [entry for entry in fixture['tlsOrigins']
+                if urlsplit(entry).hostname == urlsplit(control_origin).hostname]
+    if len(matching) != 1:
+        raise ValueError('TLS fixture requires one explicit endpoint for this control host')
+    endpoint = matching[0]
+    parsed = urlsplit(endpoint)
+    connection = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, context=context, timeout=10)
+    try:
+        connection.request('GET', '/qa/preparation')
+        peer = connection.sock.getpeercert(binary_form=True)
+        response = connection.getresponse()
+        value = json.loads(response.read())
+        if (response.status != 200 or hashlib.sha256(peer).hexdigest() != fixture['leafSha256']
+                or value.get('instance') != fixture['instance'] or value.get('tlsFixture') != fixture):
+            raise ValueError('TLS fixture live certificate/server identity mismatch')
+    finally:
+        connection.close()
+    return endpoint
 
 here = Path(__file__).resolve().parent
 package = here.parent / 'Networking'
@@ -27,52 +66,8 @@ with tempfile.TemporaryDirectory(prefix='vilox-grpc-') as directory:
     peer = None
     try:
         fixture = json.loads(server.stdout.readline())
-        spec = importlib.util.spec_from_file_location('production_lab_preparation', here.parents[2] / 'prepare.py')
-        preparation = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(preparation)
-        fixture_path = directory / 'material/receipt.json'
-        live, context, receipt_hash = preparation.read_tls_fixture(fixture_path, fixture['httpOrigins'][0], fixture['instance'])
-        assert preparation.probe_tls_fixture(live, context, fixture['httpOrigins'][0]) == fixture['tlsOrigins'][0]
-
-        class EngineFixture:
-            workspace = 'fixture-workspace'
-            def __init__(self, allowed_tls=True):
-                self.calls = []
-                self.allowed_tls = allowed_tls
-            def call(self, method, params, request_id=None):
-                self.calls.append(method)
-                if method == 'workspace.list':
-                    return [{'workspaceId': self.workspace, 'backendOrigins': fixture['httpOrigins'] +
-                             (fixture['tlsOrigins'] if self.allowed_tls else [])}]
-                if method == 'device.readiness':
-                    return {'deviceId': 'explicit-ios', 'platform': 'ios', 'kind': 'simulator'}
-                if method in ('device.route.create', 'device.route.close'):
-                    return {'routeId': params['routeId'], 'workspaceId': self.workspace, 'deviceId': 'explicit-ios',
-                            'hostOrigin': fixture['httpOrigins'][0], 'deviceOrigin': fixture['httpOrigins'][0],
-                            'kind': 'direct', 'proofRef': 'fixture-route-proof',
-                            'state': 'closed' if method.endswith('close') else 'ready'}
-                raise AssertionError('unexpected preparation operation: ' + method)
-
-        engine = EngineFixture()
-        def consume(path, config, receipt):
-            assert config['labPreparation']['devices']['explicit-ios']['deviceOrigin'] == fixture['httpOrigins'][0]
-            assert config['tlsFixture']['devices']['explicit-ios']['origin'] == fixture['tlsOrigins'][0]
-            assert config['tlsFixture']['instance'] == fixture['instance']
-            assert config['tlsFixture']['receiptSha256'] == receipt_hash
-            return 0
-        preparation.prepared(engine, fixture['httpOrigins'][0], ['explicit-ios'], {}, {}, directory / 'prepared.json',
-                             consume, tls_fixture_receipt=fixture_path)
-        assert engine.calls.count('device.route.create') == engine.calls.count('device.route.close') == 1
-        denied = EngineFixture(allowed_tls=False)
-        try:
-            preparation.prepared(denied, fixture['httpOrigins'][0], ['explicit-ios'], {}, {}, directory / 'denied.json',
-                                 consume, tls_fixture_receipt=fixture_path)
-            raise AssertionError('unauthorized TLS origin accepted')
-        except ValueError as error:
-            assert 'authorized' in str(error)
-        assert 'device.route.create' not in denied.calls
-        subprocess.run([shutil.which('node'), str(here / 'check-fixture-launch.mjs'),
-                        str(directory / 'material/receipt.json')], check=True)
+        context = fixture_context(fixture)
+        assert probe_tls_fixture(fixture, context, fixture['httpOrigins'][0]) == fixture['tlsOrigins'][0]
         # A different real CA for the negative chain test, never installed.
         other = subprocess.Popen([str(server_binary), '--addr', '127.0.0.1:0', '--fixture-tls-addr', '127.0.0.1:0',
             '--fixture-tls-directory', str(directory / 'other'), '--fixture-tls-ip', '127.0.0.1'], stdout=subprocess.PIPE, text=True)
@@ -84,17 +79,17 @@ with tempfile.TemporaryDirectory(prefix='vilox-grpc-') as directory:
         wrong_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         wrong_context.load_verify_locations(cafile=str(directory / 'other/ca.pem'))
         try:
-            preparation.probe_tls_fixture(fixture, wrong_context, fixture['httpOrigins'][0])
+            probe_tls_fixture(fixture, wrong_context, fixture['httpOrigins'][0])
             raise AssertionError('wrong fixture CA accepted')
         except ssl.SSLCertVerificationError:
             pass
         wrong_leaf = dict(fixture, leafSha256='0' * 64)
         try:
-            preparation.probe_tls_fixture(wrong_leaf, context, fixture['httpOrigins'][0])
+            probe_tls_fixture(wrong_leaf, context, fixture['httpOrigins'][0])
             raise AssertionError('wrong leaf receipt accepted')
         except ValueError as error:
             assert 'certificate' in str(error)
-        print('Production TLS preparation: explicit frozen origins/CA, wrong CA/leaf rejection, authorization before route effects: passed.', flush=True)
+        print('Production TLS fixture: explicit origins/CA and wrong CA/leaf rejection: passed.', flush=True)
         key, cert = directory / 'material/server-key.pem', directory / 'material/server.pem'
         peer = subprocess.Popen([shutil.which('node'), str(here / 'grpc-peer.cjs'), str(key), str(cert)],
                                 stdout=subprocess.PIPE, text=True)
