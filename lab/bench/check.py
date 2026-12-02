@@ -4,12 +4,12 @@ import argparse
 import base64
 import copy
 import hashlib
-import http.server
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
-import threading
 import unittest
 
 DIRECTORY = Path(__file__).resolve().parent
@@ -149,96 +149,74 @@ class BenchmarkTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'duplicate'):
                 analyze.analyze(directory)
 
-    def test_real_prepare_driver_collect_freeze_run_export_and_route_closure(self):
-        class Server(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                if self.path != '/qa/preparation':
-                    self.send_error(404)
-                    return
-                raw = encoded({'instance': 'fixture-server'})
-                self.send_response(200)
-                self.send_header('Content-Length', str(len(raw)))
-                self.end_headers()
-                self.wfile.write(raw)
+    def test_real_run_driver_run_export_and_analysis(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            selected = run.plan(3, 1, 10000, ['tap'])
+            self.fixture(directory)
+            exported_metadata = json.loads((directory / 'metadata.json').read_text())
+            report = json.loads((directory / 'report.json').read_text())
+            native_proof = directory / 'native-proof.json'
+            native_proof.write_bytes(encoded({'identity': {'sourceHash': 'a' * 64, 'schemaHash': 'b' * 64}}))
+            materials = directory / 'fixture-package-and-cli'
+            materials.write_bytes(b'fixture file, not a real native package')
 
-            def log_message(self, *args):
-                pass
+            class Engine:
+                workspace = 'workspace-fixture'
 
-        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Server)
-        thread = threading.Thread(target=server.serve_forever)
-        thread.start()
-        try:
-            origin = 'http://127.0.0.1:' + str(server.server_port)
-            with tempfile.TemporaryDirectory() as temporary:
-                directory = Path(temporary)
-                selected = run.plan(3, 1, 10000, ['tap'])
-                self.fixture(directory)
-                exported_metadata = json.loads((directory / 'metadata.json').read_text())
-                report = json.loads((directory / 'report.json').read_text())
-                native_proof = directory / 'native-proof.json'
-                native_proof.write_bytes(encoded({'identity': {'sourceHash': 'a' * 64, 'schemaHash': 'b' * 64}}))
-                materials = directory / 'fixture-package-and-cli'
-                materials.write_bytes(b'fixture file, not a real native package')
+                def __init__(self):
+                    self.calls = []
 
-                class Engine:
-                    workspace = 'workspace-fixture'
+                def call(self, method, params, request_id=None):
+                    self.calls.append((method, copy.deepcopy(params), request_id))
+                    if method == 'workspace.list':
+                        return [{'workspaceId': self.workspace, 'root': str(run.LAB),
+                                 'apps': {platform: 'dev.vilox.lab' for platform in ('ios', 'android', 'harmony')}}]
+                    if method == 'device.diagnostics':
+                        return {'deviceId': 'device-fixture', 'platform': 'ios', 'kind': 'simulator', 'fenced': False,
+                                'readiness': {'program': {'status': 'ready'}}}
+                    if method == 'engine.status':
+                        return {'runtimeId': 'fixture-runtime', 'payloadId': 'fixture-payload', 'schemaHash': 'c' * 64}
+                    if method == 'report.get':
+                        return report
+                    if method == 'evidence.read':
+                        item = next(item for item in report['evidenceManifest'] if item['evidenceId'] == params['evidenceId'])
+                        sample = next(item for item in exported_metadata['sampleEvidence'] if item['evidenceId'] == params['evidenceId'])
+                        return {'item': item, 'base64': base64.b64encode(Path(sample['path']).read_bytes()).decode()}
+                    raise AssertionError('unexpected method: ' + method)
 
-                    def __init__(self):
-                        self.calls = []
+            engine = Engine()
+            args = argparse.Namespace(output=directory / 'result', iterations=3, warmup=1, case_timeout_ms=10000,
+                metric=['tap'], label='fixture-local-only', device='device-fixture', cli=materials,
+                native_proof=native_proof, app_package=materials, attribution_receipt=[materials],
+                engine_socket='/fixture/operator.sock', workspace=engine.workspace, deadline_seconds=1)
+            invocation = []
 
-                    def call(self, method, params, request_id=None):
-                        self.calls.append((method, copy.deepcopy(params), request_id))
-                        if method == 'workspace.list':
-                            return [{'workspaceId': self.workspace, 'root': str(run.LAB),
-                                     'apps': {platform: 'dev.vilox.lab' for platform in ('ios', 'android', 'harmony')}}]
-                        if method in ('device.diagnostics', 'device.readiness'):
-                            return {'deviceId': 'device-fixture', 'platform': 'ios', 'kind': 'simulator', 'fenced': False,
-                                    'readiness': {'program': {'status': 'ready'}}}
-                        if method == 'engine.status':
-                            return {'runtimeId': 'fixture-runtime', 'payloadId': 'fixture-payload', 'schemaHash': 'c' * 64}
-                        if method in ('device.route.create', 'device.route.close'):
-                            return {'routeId': params['routeId'], 'deviceId': 'device-fixture', 'workspaceId': self.workspace,
-                                    'hostOrigin': origin, 'deviceOrigin': origin, 'kind': 'direct',
-                                    'state': 'closed' if method.endswith('close') else 'ready', 'proofRef': 'fixture-proof'}
-                        if method in ('case.collect', 'case.freeze'):
-                            if method == 'case.collect':
-                                self.entry = run.LAB / params['entryPoints'][0]
-                                self.config = params['config']
-                            return {'definitionHash': 'def-fixture'}
-                        if method == 'run.start':
-                            return {**report['run'], 'workspaceId': self.workspace, 'deviceIds': ['device-fixture'], 'sealedAt': 'fixture-sealed'}
-                        if method == 'report.get':
-                            return report
-                        if method == 'evidence.read':
-                            item = next(item for item in report['evidenceManifest'] if item['evidenceId'] == params['evidenceId'])
-                            sample = next(item for item in exported_metadata['sampleEvidence'] if item['evidenceId'] == params['evidenceId'])
-                            return {'item': item, 'base64': base64.b64encode(Path(sample['path']).read_bytes()).decode()}
-                        raise AssertionError('unexpected method: ' + method)
+            def command(argv, check=False):
+                invocation.extend(argv)
+                output = Path(argv[argv.index('--output') + 1])
+                output.write_bytes(encoded({'runId': report['run']['runId'],
+                                            'definitionHash': report['run']['definitionHash'],
+                                            'verdict': report['run']['verdict']}))
+                return subprocess.CompletedProcess(argv, 1)
 
-                engine = Engine()
-                args = argparse.Namespace(output=directory / 'result', iterations=3, warmup=1, case_timeout_ms=10000,
-                    metric=['tap'], label='fixture-local-only', device='device-fixture', cli=materials,
-                    native_proof=native_proof, app_package=materials, attribution_receipt=[materials],
-                    host_origin=origin, lan_origin=[], device_port=[], settle_timeout=1)
-                try:
-                    self.assertEqual(run.execute(args, engine), 1)
-                    summary = json.loads((args.output / 'summary.json').read_text())
-                    self.assertEqual(summary['groups'][0]['failed'], 1)
-                    self.assertEqual(summary['groups'][0]['missing'], 1)
-                    self.assertEqual(engine.config['nativeBenchmark'], selected)
-                    self.assertEqual([method for method, _, _ in engine.calls].count('run.start'), 1)
-                    self.assertEqual([method for method, _, _ in engine.calls].count('case.freeze'), 1)
-                    self.assertEqual([method for method, _, _ in engine.calls].count('device.route.close'), 1)
-                    self.assertNotIn('run.cancel', [method for method, _, _ in engine.calls])
-                    self.assertEqual(json.loads((args.output / 'lifecycle.json').read_text())['lifecycle']['state'], 'closed')
-                finally:
-                    if hasattr(engine, 'entry'):
-                        engine.entry.unlink(missing_ok=True)
-                        engine.entry.parent.rmdir()
-        finally:
-            server.shutdown()
-            server.server_close()
-            thread.join()
+            try:
+                self.assertEqual(run.execute(args, engine, command), 1)
+                self.assertEqual(invocation[:2], [sys.executable, str(run.LAB / 'run.py')])
+                entry = invocation[invocation.index('--entry-point') + 1]
+                self.assertTrue(entry.startswith('bench/.checks/'))
+                summary = json.loads((args.output / 'summary.json').read_text())
+                self.assertEqual(summary['groups'][0]['failed'], 1)
+                self.assertEqual(summary['groups'][0]['missing'], 1)
+                self.assertEqual([method for method, _, _ in engine.calls].count('report.get'), 1)
+                self.assertEqual({method for method, _, _ in engine.calls},
+                                 {'workspace.list', 'device.diagnostics', 'engine.status', 'report.get', 'evidence.read'})
+                self.assertEqual(json.loads((args.output / 'lifecycle.json').read_text())['lifecycle']['state'], 'closed')
+            finally:
+                if '--entry-point' in invocation:
+                    entry = run.LAB / invocation[invocation.index('--entry-point') + 1]
+                    entry.unlink(missing_ok=True)
+                    entry.parent.rmdir()
 
 
 if __name__ == '__main__':

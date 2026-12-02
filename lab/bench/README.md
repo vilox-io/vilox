@@ -7,16 +7,16 @@ Engine. Use an already authorized, ready Engine and an already installed Lab and
 native executor. An unresolved input/preparation is a blocker, not a retry signal.
 
 The workspace root must be the exact `lab` directory, with `dev.vilox.lab` as all
-three platform Apps and the current backend origins authorized. `lab/tests` cannot
-contain the benchmark entry. The driver reuses `lab/prepare.py` for formal route
-ownership, collect/freeze/run and cleanup; `tests/lab.ts` supplies the same frozen
-route/server identity checks and launch path used by the business suite.
+three platform Apps. `lab/tests` cannot contain the benchmark entry. The driver
+invokes `lab/run.py` for collection, execution and Engine-owned network setup,
+then exports the sealed report and samples; `tests/lab.ts` supplies the same
+fixed server identity checks and launch path used by the business suite.
 
 ## Workload and timing
 
 Select metrics explicitly using repeated `--metric`; counts, warmup and per-case
 timeout are also required. These values become literal TypeScript in a unique
-`bench/.checks/<id>/native.vilox.ts` and `nativeBenchmark` in the frozen definition.
+`bench/.checks/<id>/native.vilox.ts` and are recorded in the benchmark metadata.
 The Engine freezes the complete source graph. No attempt reads ambient variables
 or a mutable plan file. Every test has retry zero.
 
@@ -46,8 +46,8 @@ Each returned sample is attached as official `application/json` evidence. A
 failure stops that attempt and is retained. Already attached prefixes survive a
 later failure. Cancellation/unknown delivery may prevent the final attachment;
 the analyzer reports the missing sample rather than imputing a success. It never
-replays a failed/unknown input. Unknown run/route settlement retains the original
-ownership receipt according to `prepare.py`.
+replays a failed/unknown input. Unknown run settlement remains Engine-owned and
+is not replayed by the benchmark driver.
 
 ## Reproduce an original/new package comparison
 
@@ -69,7 +69,6 @@ From the repository root, the original iOS simulator package recipe is:
 python3 lab/bench/run.py \
   --engine-socket /tmp/dev.vilox.runtime-503/60b058016dcaffec.sock.operator \
   --workspace workspace_71731c274323e99112c37654fafd8f3c \
-  --host-origin http://127.0.0.1:60125 \
   --device device_726f1fb9097cca3697630aeccba2137f \
   --label ios-original-f558d1d \
   --metric tap --metric type20 --metric visible --metric tree \
@@ -84,17 +83,18 @@ python3 lab/bench/run.py \
 
 After the coordinator has generated/frozen the new native identity, built and
 inspected that actual package, activated the matching candidate and completed
-formal preparation, use the same command with a new label/output, the actual new
-CLI/native proof and the actual new preparation receipt. Keep the **same Lab App
+the Engine-owned network prerequisites, use the same command with a new
+label/output, the actual new CLI/native proof and the actual new installation
+receipt. Keep the **same Lab App
 package**, device/OS, benchmark source, helper source, counts and assertions for a
 native/Engine performance comparison. Use the real current socket/backend origin;
 the addresses above are historical live inputs, not a discovery fallback.
 
 The native build proof must contain `identity.sourceHash` and
 `identity.schemaHash` as actual lowercase SHA256 strings. CLI, Lab package, native
-proof, installation/preparation receipts and source files are all hashed in
+proof, installation receipts and source files are all hashed in
 `metadata.json`. Supplied file identity alone does not establish which bytes are
-installed: review the linked official installation/preparation receipts. The
+installed: review the linked official installation receipts. The
 Engine's runtime ID, payload ID, schema, device identity, OS, architecture, session
 and capabilities are read before/after the run. The driver never changes them.
 
@@ -115,9 +115,9 @@ refuses a speed ratio for failures, missing samples, incomplete cleanup, changed
 device/OS/App/source/workload or an Engine change during a run.
 
 Android and Harmony use the identical TS workload and metric flags with their
-explicit device, package/native proof and official preparation receipts. Physical
-iOS additionally needs `--lan-origin DEVICE_ID=ACTUAL_LAN_ORIGIN` for the same
-authorized Lab server process. No other device is auto-selected.
+explicit device, package/native proof and installation receipts. The Engine opens
+each run's network itself; per-device origin and port flags are not accepted. No
+other device is auto-selected.
 
 For an explicitly authorized **action pressure run**, select only the intended
 metric/device, e.g. `--metric tap --iterations 1000 --warmup 3` with an appropriate
@@ -140,7 +140,7 @@ git diff --check -- lab/bench
 The JavaScript checks use the actual public SDK over a real Unix HTTP fixture and
 the actual collector, including strict TypeScript, changing 20-character values,
 unknown input with no replay, failed validation and incomplete/ambiguous trees.
-Python checks run the production prepare/collect/freeze/run/export driver against
-a controlled Engine boundary and a real loopback Lab-preparation HTTP endpoint;
-they verify failed/missing samples, hash/attribution rejection and owned cleanup.
+Python checks mock the `lab/run.py` subprocess, then run the production
+report/evidence/export path against a controlled Engine boundary. They verify
+failed/missing samples, hash/attribution rejection and closed run reporting.
 These are integration checks, not platform/runtime performance results.

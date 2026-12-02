@@ -107,16 +107,14 @@ the preparation client silently moves an existing run or regenerates its CA.
 Ordinary server mode retains explicit-address preparation; automatic per-device
 LAN selection requires fixture TLS mode.
 
-Authorize the selected actual HTTP and HTTPS origins in a dedicated workspace.
-Use the HTTP origin for Engine backend assertions and formal `device.route`
-preparation. For example:
+Use a workspace rooted at `lab/tests`; `run.py` opens the run's network and
+points the Lab App at the fixture through the device proxy. For example:
 
 ```sh
-python3 lab/prepare.py \
+python3 lab/run.py \
   --engine-socket ACTUAL_OPERATOR_SOCKET --workspace EXACT_WORKSPACE_ID \
-  --host-origin ACTUAL_HTTP_LOOPBACK_ORIGIN --device EXACT_IOS_DEVICE_ID \
-  --tls-fixture-receipt /absolute/new-output/fresh-tls-material/receipt.json \
-  --output /absolute/new-output/new-preparation-receipt.json \
+  --device EXACT_IOS_DEVICE_ID \
+  --output /absolute/new-output/new-run.json \
   --entry-point flows.vilox.ts
 ```
 

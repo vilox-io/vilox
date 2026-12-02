@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Freeze one explicit benchmark plan and run it through Lab's owned lifecycle."""
+"""Freeze one explicit benchmark plan and run it through lab/run.py."""
 import argparse
 import base64
 import hashlib
@@ -7,7 +7,8 @@ import importlib.util
 import json
 import math
 from pathlib import Path
-import signal
+import subprocess
+import sys
 import uuid
 
 DIRECTORY = Path(__file__).resolve().parent
@@ -22,7 +23,15 @@ def load_module(name, path):
     return module
 
 
-prepare = load_module('vilox_lab_prepare', LAB / 'prepare.py')
+runner = load_module('vilox_lab_run', LAB / 'run.py')
+
+
+def write_receipt(path, receipt):
+    temporary = path.with_name(path.name + '.next')
+    with temporary.open('w', encoding='utf-8') as output:
+        json.dump(receipt, output, indent=2)
+        output.write('\n')
+    temporary.replace(path)
 
 
 def file_proof(path):
@@ -83,9 +92,17 @@ def export_samples(engine, report, output):
     return exported
 
 
-def execute(args, engine):
+def run_command(args, entry, output):
+    return [sys.executable, str(LAB / 'run.py'),
+            '--engine-socket', args.engine_socket, '--workspace', args.workspace,
+            '--device', args.device, '--entry-point', str(entry.relative_to(LAB)),
+            '--output', str(output), '--deadline-seconds', str(args.deadline_seconds)]
+
+
+def execute(args, engine=None, command=subprocess.run):
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
+    engine = engine or runner.Engine(args.engine_socket, args.workspace)
     selected = plan(args.iterations, args.warmup, args.case_timeout_ms, args.metric)
     workspaces = engine.call('workspace.list', {})
     workspace = next((item for item in workspaces if item.get('workspaceId') == engine.workspace), None)
@@ -117,7 +134,7 @@ def execute(args, engine):
                 'deviceInputPath': 'SDK -> Engine -> native Act; no direct native requests',
                 'timingBoundary': 'author monotonic SDK invocation through returned result; excludes later validation and attachment',
                 'engineIngressLatencyMeasured': False, 'compactTreeEndpointMeasured': False}
-    prepare.write_receipt(output / 'metadata.json', metadata)
+    write_receipt(output / 'metadata.json', metadata)
     generated = DIRECTORY / '.checks' / uuid.uuid4().hex
     generated.mkdir(parents=True)
     entry = generated / 'native.vilox.ts'
@@ -126,49 +143,44 @@ def execute(args, engine):
     metadata['benchmarkSource'] = file_proof(DIRECTORY / 'native.ts')
     metadata['labHelper'] = file_proof(LAB / 'tests' / 'lab.ts')
     metadata['driverSource'] = file_proof(Path(__file__))
-    metadata['routeDriverSource'] = file_proof(LAB / 'prepare.py')
+    metadata['runDriverSource'] = file_proof(LAB / 'run.py')
     metadata['analyzerSource'] = file_proof(DIRECTORY / 'analyze.py')
-    prepare.write_receipt(output / 'metadata.json', metadata)
+    write_receipt(output / 'metadata.json', metadata)
 
-    def consume(path, config, receipt):
-        config['nativeBenchmark'] = selected
-        config['app'] = {'android': {'id': 'dev.vilox.lab'}, 'ios': {'id': 'dev.vilox.lab'},
-                         'harmony': {'id': 'dev.vilox.lab', 'abilityName': 'EntryAbility',
-                                     'launchType': 'singleton', 'webviewPort': 9222}}
-        config['run'] = {'retry': {'max': 0}}
-        prepare.write_receipt(path, receipt)
-        return prepare.collect_and_run(engine, [str(entry.relative_to(LAB))], device_ids, path, config, receipt)
-
-    receipt_path = output / 'lifecycle.json'
-    exit_code = prepare.prepared(engine, args.host_origin, device_ids,
-                                prepare.assignments(args.lan_origin, prepare.lan_origin),
-                                prepare.assignments(args.device_port, int), receipt_path, consume,
-                                settle_timeout=args.settle_timeout)
-    receipt = json.loads(receipt_path.read_text())
-    run_id = receipt['lifecycle']['run']['runId']
+    run_output = output / 'run.json'
+    completed = command(run_command(args, entry, run_output), check=False)
+    if completed.returncode not in (0, 1) or not run_output.exists():
+        raise ValueError('lab/run.py did not produce a completed run result')
+    run_result = json.loads(run_output.read_text())
+    run_id, definition = run_result.get('runId'), run_result.get('definitionHash')
+    verdict = run_result.get('verdict')
+    if (not isinstance(run_id, str) or not run_id or not isinstance(definition, str) or not definition
+            or not isinstance(verdict, dict)):
+        raise ValueError('lab/run.py returned an invalid run result')
     report = engine.call('report.get', {'runId': run_id})
     if (not report.get('sealedAt') or report.get('run', {}).get('runId') != run_id
-            or report.get('workspaceId') != engine.workspace):
+            or report.get('run', {}).get('definitionHash') != definition
+            or report.get('run', {}).get('verdict') != verdict or report.get('workspaceId') != engine.workspace):
         raise ValueError('benchmark report is not the exact sealed owned run')
-    prepare.write_receipt(output / 'report.json', report)
+    write_receipt(output / 'report.json', report)
+    write_receipt(output / 'lifecycle.json', {'lifecycle': {
+        'state': 'closed', 'run': {'runId': run_id, 'definitionHash': definition}}})
     evidence_directory = output / 'samples'
     evidence_directory.mkdir()
     metadata['sampleEvidence'] = export_samples(engine, report, evidence_directory)
     metadata['devicesAfter'] = [engine.call('device.diagnostics', {'deviceId': device_id}) for device_id in device_ids]
     metadata['engineAfter'] = engine.call('engine.status', {})
-    prepare.write_receipt(output / 'metadata.json', metadata)
+    write_receipt(output / 'metadata.json', metadata)
     analyze = load_module('vilox_bench_analyze', DIRECTORY / 'analyze.py')
-    prepare.write_receipt(output / 'summary.json', analyze.analyze(output))
-    return exit_code
+    write_receipt(output / 'summary.json', analyze.analyze(output))
+    return completed.returncode
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for flag in ('engine-socket', 'workspace', 'host-origin', 'label'):
+    for flag in ('engine-socket', 'workspace', 'label'):
         parser.add_argument('--' + flag, required=True)
     parser.add_argument('--device', required=True, help='one exact device per invocation; never auto-selects another device')
-    parser.add_argument('--lan-origin', action='append', default=[], metavar='DEVICE_ID=ORIGIN|auto')
-    parser.add_argument('--device-port', action='append', default=[], metavar='DEVICE_ID=PORT')
     parser.add_argument('--metric', action='append', choices=METRICS, required=True)
     parser.add_argument('--iterations', type=int, required=True)
     parser.add_argument('--warmup', type=int, required=True)
@@ -177,23 +189,18 @@ def main():
         parser.add_argument('--' + flag, type=Path, required=True)
     parser.add_argument('--app-package', type=Path, required=True)
     parser.add_argument('--attribution-receipt', type=Path, action='append', required=True,
-                        help='original preparation/install receipts; supplied file hashes do not prove installation')
+                        help='original installation receipts; supplied file hashes do not prove installation')
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--settle-timeout', type=float, default=30)
+    parser.add_argument('--deadline-seconds', type=float, default=3600)
     args = parser.parse_args()
-    if not math.isfinite(args.settle_timeout) or args.settle_timeout <= 0:
-        parser.error('--settle-timeout must be positive')
+    if not math.isfinite(args.deadline_seconds) or args.deadline_seconds <= 0:
+        parser.error('--deadline-seconds must be positive')
     if not args.label.strip():
         parser.error('select a nonempty label')
-    def interrupted(_signum, _frame):
-        raise InterruptedError('BENCH_CANCELLED')
-    previous = signal.signal(signal.SIGTERM, interrupted)
     try:
-        return execute(args, prepare.Engine(args.engine_socket, args.workspace))
-    except (ValueError, prepare.RPCError, RuntimeError, OSError) as error:
+        return execute(args)
+    except (ValueError, runner.RPCError, RuntimeError, OSError, subprocess.SubprocessError) as error:
         parser.exit(1, str(error) + '\n')
-    finally:
-        signal.signal(signal.SIGTERM, previous)
 
 
 if __name__ == '__main__':
