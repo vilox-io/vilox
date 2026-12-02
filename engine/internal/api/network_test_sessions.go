@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"sort"
 	"strings"
 
 	"dev.vilox/engine/internal/contracts"
@@ -17,31 +16,6 @@ import (
 // netplane.ComputeNetworkTestLifecycle on every read.
 type networkTestSessionState = contracts.NetworkTestCapabilityState
 type networkTestSession = contracts.NetworkTestSession
-
-func (s *Server) networkTestSessions(ctx context.Context, workspace string, params map[string]any) ([]networkTestSession, error) {
-	deviceID, definitionHash, appID := str(params, "deviceId"), str(params, "definitionHash"), str(params, "appId")
-	sessions, err := s.Net.Sessions(ctx, workspace)
-	if err != nil {
-		return nil, err
-	}
-	out := []networkTestSession{}
-	for _, session := range sessions {
-		// Every non-ended Session is listed, including carrier_lost, rebinding
-		// and cut_pending ones: after an Engine restart or a lost carrier the
-		// caller must still see the one Session that owns the device.
-		if session.WorkspaceID != workspace || session.DeviceID == "" || session.State == "ended" ||
-			deviceID != "" && session.DeviceID != deviceID {
-			continue
-		}
-		projected, err := s.projectNetworkTestSession(ctx, workspace, session, definitionHash, appID)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, projected)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].SessionRef < out[j].SessionRef })
-	return out, nil
-}
 
 // projectNetworkTestSession is the one readiness projection shared by the list
 // and the start facade, so both report the same current facts.

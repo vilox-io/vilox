@@ -22,21 +22,6 @@ type networkTestSessionStartParams struct {
 	ConfigurationPlanHash string                            `json:"configurationPlanHash"`
 }
 
-type networkTestSessionStopParams struct {
-	SessionRef       string `json:"sessionRef"`
-	ExpectedRevision string `json:"expectedRevision"`
-}
-
-// networkTestSessionClosure is the final fact of a stopped NetworkTestSession.
-type networkTestSessionClosure struct {
-	SessionRef   string `json:"sessionRef"`
-	Revision     string `json:"revision"`
-	DeviceID     string `json:"deviceId"`
-	State        string `json:"state"`
-	CaptureState string `json:"captureState,omitempty"`
-	Closed       bool   `json:"closed"`
-}
-
 // startNetworkTestSession orchestrates the existing open, prepare, authorize
 // and verify lifecycle for one frozen-definition scope. A failure
 // before the Session is authorized closes the Session created by this call.
@@ -214,32 +199,4 @@ func sameStringSet(a, b []string) bool {
 	slices.Sort(a)
 	slices.Sort(b)
 	return slices.Equal(slices.Compact(a), slices.Compact(b))
-}
-
-// stopNetworkTestSession uses the existing formal close. An ended Session is
-// returned unchanged, so a repeated stop reports the same final facts.
-func (s *Server) stopNetworkTestSession(ctx context.Context, p authz.Principal, workspace string, params networkTestSessionStopParams) (networkTestSessionClosure, error) {
-	var session netplane.Session
-	if _, err := s.Store.GetInWorkspace(ctx, "network_session", params.SessionRef, workspace, &session); err != nil {
-		return networkTestSessionClosure{}, err
-	}
-	if session.State != "ended" {
-		if session.Generation != params.ExpectedRevision {
-			return networkTestSessionClosure{}, store.ErrConflict
-		}
-		if session.Owner.Kind != "manual" {
-			return networkTestSessionClosure{}, errors.New("SESSION_BORROWED")
-		}
-		if err := s.requireIOSConfigurationControl(ctx, p, workspace, session.SessionID, ""); err != nil {
-			return networkTestSessionClosure{}, err
-		}
-		if err := s.Net.CloseSession(ctx, workspace, session.SessionID); err != nil {
-			return networkTestSessionClosure{}, err
-		}
-		session.State = "ended"
-	}
-	return networkTestSessionClosure{
-		SessionRef: session.SessionID, Revision: session.Generation, DeviceID: session.DeviceID,
-		State: session.State, CaptureState: session.Capture.State, Closed: true,
-	}, nil
 }
