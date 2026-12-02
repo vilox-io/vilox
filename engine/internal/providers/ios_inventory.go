@@ -233,22 +233,15 @@ func coreIOSInventory(ctx context.Context, tool string) ([]coreDevice, error) {
 	if contracts.DecodeJSON(raw, &response) != nil || response.Result.Devices == nil {
 		return nil, errors.New("IOS_PLATFORM_INVENTORY_UNCONFIRMED")
 	}
+	kept := []coreDevice{}
 	for _, device := range response.Result.Devices {
 		value := device.Properties
-		if value.Hardware.Platform != "iOS" {
-			if value.Hardware.Platform == "" {
-				return nil, errors.New("IOS_PLATFORM_INVENTORY_UNCONFIRMED")
-			}
+		if value.Hardware.Platform != "iOS" || value.Hardware.Reality != "physical" && value.Hardware.Reality != "simulated" || value.Hardware.UDID == "" || value.Connection.State == "" || strings.ContainsAny(value.Hardware.UDID, " ,\t\r\n") {
 			continue
 		}
-		if value.Hardware.Reality == "" || value.Hardware.UDID == "" || value.Connection.State == "" {
-			return nil, errors.New("IOS_PLATFORM_INVENTORY_UNCONFIRMED")
-		}
-		if value.Hardware.Reality != "physical" && value.Hardware.Reality != "simulated" || strings.ContainsAny(value.Hardware.UDID, " ,\t\r\n") {
-			return nil, errors.New("IOS_PLATFORM_INVENTORY_UNCONFIRMED")
-		}
+		kept = append(kept, device)
 	}
-	return response.Result.Devices, nil
+	return kept, nil
 }
 
 func iosCarrierKind(transport string) string {
