@@ -375,7 +375,7 @@ func (s *Store) batchEvents(ctx context.Context, docs []Doc, event, subject stri
 	return nil
 }
 func (s *Store) Append(ctx context.Context, workspace, event, subject string, data any) error {
-	return s.Batch(ctx, []Doc{{Kind: "audit", ID: ID("audit"), Workspace: workspace, Value: map[string]any{"event": event, "subject": subject, "at": Now(), "data": data}}}, event, subject, data)
+	return s.BatchEvents(ctx, nil, event, subject, data, []string{workspace})
 }
 func (s *Store) Seq(ctx context.Context) (string, error) {
 	var n int64
