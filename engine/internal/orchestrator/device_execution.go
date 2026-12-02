@@ -184,8 +184,7 @@ func (o *Orchestrator) executeRunDevice(ctx context.Context, run contracts.Run, 
 		if !advance || deviceCtx.Err() != nil {
 			return
 		}
-		current, err := o.Authority.Device(deviceCtx, device)
-		if err != nil || current.Fenced {
+		if _, err := o.Authority.Device(deviceCtx, device); err != nil {
 			return
 		}
 	}

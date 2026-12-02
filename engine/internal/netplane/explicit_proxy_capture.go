@@ -157,7 +157,7 @@ func (n *Netplane) explicitProxyGuardsLocked(ctx context.Context, s Session) ([]
 	if _, err := n.DB.Get(ctx, "device", s.DeviceID, &d); err != nil {
 		return nil, err
 	}
-	if d.Fenced || d.Presence.Status != "present" || d.PlatformIdentityRef != s.Capture.Scope.DeviceIdentity || d.BootIdentity != s.Capture.Scope.BootIdentity || d.ConnectionGeneration != boundConnectionGeneration(s) {
+	if d.Presence.Status != "present" || d.PlatformIdentityRef != s.Capture.Scope.DeviceIdentity || d.BootIdentity != s.Capture.Scope.BootIdentity || d.ConnectionGeneration != boundConnectionGeneration(s) {
 		return nil, errors.New("NETWORK_CAPTURE_DEVICE_IDENTITY_CHANGED")
 	}
 	return []store.Doc{

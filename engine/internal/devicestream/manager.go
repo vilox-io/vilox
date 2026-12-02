@@ -81,7 +81,7 @@ func deviceGuard(r Record) store.Doc {
 		if err := contracts.DecodeJSON(raw, &current); err != nil {
 			return err
 		}
-		if !sameDevice(r, current) || current.Fenced || current.HoldID != r.HoldID {
+		if !sameDevice(r, current) || current.HoldID != r.HoldID {
 			return store.ErrConflict
 		}
 		return nil
@@ -196,9 +196,6 @@ func (m *Manager) Open(ctx context.Context, workspace string, request Request) (
 	}
 	if d.DeviceID != request.DeviceID || d.PlatformIdentityRef == "" || d.DebugTarget == "" || d.ConnectionGeneration == "" {
 		return Record{}, Reject("DEVICE_STREAM_DEVICE_BINDING_REQUIRED")
-	}
-	if d.Fenced {
-		return Record{}, Reject("DEVICE_STREAM_DEVICE_FENCED")
 	}
 	hold, guards, err := m.holdGuard(ctx, workspace, request, d, nil)
 	if err != nil {
@@ -347,7 +344,7 @@ func (m *Manager) save(r Record, status, reason string) error {
 	if r.State == "ready" {
 		var d contracts.Device
 		_, err := m.db.Get(ctx, "device", r.DeviceID, &d)
-		if err != nil || !sameDevice(r, d) || d.Fenced {
+		if err != nil || !sameDevice(r, d) {
 			return errors.New("DEVICE_STREAM_DEVICE_CHANGED")
 		}
 		_, guards, err := m.holdGuard(ctx, r.WorkspaceID, r.Request, d, &r)
@@ -397,7 +394,7 @@ func (m *Manager) Verify(ctx context.Context, workspace, id string) (Record, err
 	if _, err := m.db.Get(ctx, "device", r.DeviceID, &d); err != nil {
 		return r, err
 	}
-	if !sameDevice(r, d) || d.Fenced {
+	if !sameDevice(r, d) {
 		return r, Reject("DEVICE_STREAM_DEVICE_CHANGED")
 	}
 	if _, _, err := m.holdGuard(ctx, workspace, r.Request, d, &r); err != nil {

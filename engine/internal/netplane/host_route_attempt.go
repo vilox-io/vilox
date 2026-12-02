@@ -238,7 +238,7 @@ func (n *Netplane) ConfirmAttemptSourceClient(ctx context.Context, w, id, inputI
 	if err != nil {
 		return err
 	}
-	if device.HoldID != r.ClientGeneration || device.ActiveInputID != "" || device.Fenced || device.PlatformIdentityRef != r.Selection.Route.PlatformIdentityRef || device.BootIdentity != r.Selection.Route.BootIdentity || device.ConnectionGeneration != r.Selection.Route.ConnectionGeneration || input.SessionID != device.SessionID || input.Epoch != device.Epoch || input.Sequence != strconv.FormatInt(device.NativeSequence, 10) {
+	if device.HoldID != r.ClientGeneration || device.ActiveInputID != "" || device.PlatformIdentityRef != r.Selection.Route.PlatformIdentityRef || device.BootIdentity != r.Selection.Route.BootIdentity || device.ConnectionGeneration != r.Selection.Route.ConnectionGeneration || input.SessionID != device.SessionID || input.Epoch != device.Epoch || input.Sequence != strconv.FormatInt(device.NativeSequence, 10) {
 		return errors.New("HOST_ROUTE_CLIENT_RETIREMENT_CHANGED")
 	}
 	ownerGuards, err := n.hostRouteSourceGuards(ctx, r, false)
@@ -739,7 +739,7 @@ func (n *Netplane) hostRouteSourceGuards(ctx context.Context, r hostRouteAttempt
 	if err != nil {
 		return nil, err
 	}
-	if s.Owner.Kind != "run" || s.State != "paused" || !hostRouteGranted(s) || s.Capture.Scope.Requested.HostRouteID != r.RouteID || run.CancelRequested || slices.Contains(run.CancelledDeviceIDs, r.DeviceID) || hold.OwnerKind != "run" || hold.State != "active" || device.HoldID != hold.HoldID || device.Epoch != hold.Epoch || device.Fenced || device.PlatformIdentityRef != r.Selection.Route.PlatformIdentityRef || device.BootIdentity != r.Selection.Route.BootIdentity || device.ConnectionGeneration != r.Selection.Route.ConnectionGeneration || attempt.Lifecycle != "running" || attempt.SealedAt != "" || bound && attempt.BindingID != r.BindingID {
+	if s.Owner.Kind != "run" || s.State != "paused" || !hostRouteGranted(s) || s.Capture.Scope.Requested.HostRouteID != r.RouteID || run.CancelRequested || slices.Contains(run.CancelledDeviceIDs, r.DeviceID) || hold.OwnerKind != "run" || hold.State != "active" || device.HoldID != hold.HoldID || device.Epoch != hold.Epoch || device.PlatformIdentityRef != r.Selection.Route.PlatformIdentityRef || device.BootIdentity != r.Selection.Route.BootIdentity || device.ConnectionGeneration != r.Selection.Route.ConnectionGeneration || attempt.Lifecycle != "running" || attempt.SealedAt != "" || bound && attempt.BindingID != r.BindingID {
 		return nil, errors.New("HOST_ROUTE_ATTEMPT_OWNER_CHANGED")
 	}
 	// Other devices advance this Run while a prepared source is confirmed.
@@ -785,7 +785,7 @@ func (n *Netplane) hostRouteSourceGuards(ctx context.Context, r hostRouteAttempt
 				if err := contracts.DecodeJSON(raw, &current); err != nil {
 					return err
 				}
-				if current.DeviceID != r.DeviceID || current.HoldID != r.ClientGeneration || current.Epoch != hold.Epoch || current.Fenced || current.PlatformIdentityRef != r.Selection.Route.PlatformIdentityRef || current.BootIdentity != r.Selection.Route.BootIdentity || current.ConnectionGeneration != r.Selection.Route.ConnectionGeneration {
+				if current.DeviceID != r.DeviceID || current.HoldID != r.ClientGeneration || current.Epoch != hold.Epoch || current.PlatformIdentityRef != r.Selection.Route.PlatformIdentityRef || current.BootIdentity != r.Selection.Route.BootIdentity || current.ConnectionGeneration != r.Selection.Route.ConnectionGeneration {
 					return errors.New("HOST_ROUTE_ATTEMPT_OWNER_CHANGED")
 				}
 				return nil
@@ -815,7 +815,7 @@ func hostRouteDeviceBarrier(expected contracts.Device) store.Doc {
 		if err := contracts.DecodeJSON(raw, &current); err != nil {
 			return err
 		}
-		if current.DeviceID != expected.DeviceID || current.Platform != expected.Platform || current.Kind != expected.Kind || current.PlatformIdentityRef != expected.PlatformIdentityRef || current.DebugTarget != expected.DebugTarget || current.BootIdentity != expected.BootIdentity || current.ConnectionGeneration != expected.ConnectionGeneration || current.PreparationID != expected.PreparationID || current.SessionID != expected.SessionID || current.HoldID != expected.HoldID || current.Epoch != expected.Epoch || current.NativeSequence != expected.NativeSequence || current.ActiveInputID != expected.ActiveInputID || current.Fenced {
+		if current.DeviceID != expected.DeviceID || current.Platform != expected.Platform || current.Kind != expected.Kind || current.PlatformIdentityRef != expected.PlatformIdentityRef || current.DebugTarget != expected.DebugTarget || current.BootIdentity != expected.BootIdentity || current.ConnectionGeneration != expected.ConnectionGeneration || current.PreparationID != expected.PreparationID || current.SessionID != expected.SessionID || current.HoldID != expected.HoldID || current.Epoch != expected.Epoch || current.NativeSequence != expected.NativeSequence || current.ActiveInputID != expected.ActiveInputID {
 			return errors.New("HOST_ROUTE_CLIENT_RETIREMENT_CHANGED")
 		}
 		return nil

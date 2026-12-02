@@ -109,7 +109,7 @@ func (o *Orchestrator) resetOwnedRunDevice(ctx context.Context, run contracts.Ru
 	if err := checkOwner(fresh); err != nil {
 		return fresh, err
 	}
-	if fresh.SessionID == "" || fresh.SessionID == current.SessionID || fresh.Fenced || fresh.ActiveInputID != "" {
+	if fresh.SessionID == "" || fresh.SessionID == current.SessionID || fresh.ActiveInputID != "" {
 		return fresh, errors.New("NATIVE_SESSION_REPLACEMENT_INVALID")
 	}
 	return fresh, nil

@@ -63,18 +63,7 @@ func (a *Authority) CloseIdlePreparations(ctx context.Context) error {
 			failures = append(failures, fmt.Errorf("%s: DEVICE_BUSY", device.DeviceID))
 			continue
 		}
-		ownerHold := device.HoldID
-		if ownerHold != "" {
-			// Setup effects and the current input hold may belong to different
-			// workspaces; shutdown owns the attached producer, not either hold.
-			var hold contracts.Hold
-			_, err := a.Store.Get(ctx, "hold", ownerHold, &hold)
-			if err != nil || hold.WorkspaceID == "" || (hold.OwnerKind != "run" && hold.OwnerKind != "manual") {
-				failures = append(failures, fmt.Errorf("%s: PREPARATION_OWNER_UNCONFIRMED", device.DeviceID))
-				continue
-			}
-		}
-		owner := preparationClosure{holdID: ownerHold, retainBinding: ownerHold != ""}
+		owner := preparationClosure{}
 		if _, err := a.closePreparation(remote, record.WorkspaceID, record.PreparationID, owner, map[string]bool{}, nil); err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", device.DeviceID, err))
 			// A remote capture can remain unresolved across an Engine update.

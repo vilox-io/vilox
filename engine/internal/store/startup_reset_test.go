@@ -23,7 +23,7 @@ func TestResetRuntimeStateKeepsCasesConfigurationAndDeviceIdentity(t *testing.T)
 	}
 	device := contracts.Device{
 		DeviceID: deviceID, PlatformIdentityRef: "ios:keep", Platform: "ios", Model: "iPhone", OSVersion: "18.0",
-		Alias: "lab phone", BootIdentity: "boot_keep", Kind: "physical", Epoch: "epoch_old", Fenced: true,
+		Alias: "lab phone", BootIdentity: "boot_keep", Kind: "physical", Epoch: "epoch_old",
 		HoldID: "hold_old", ConnectionGeneration: "generation_old", ActiveInputID: "input_old",
 		DebugTarget: "target_old", PreparationID: "preparation_old", SessionID: "session_old",
 		NativeSequence: 7,
@@ -83,7 +83,7 @@ func TestResetRuntimeStateKeepsCasesConfigurationAndDeviceIdentity(t *testing.T)
 	if stored.Epoch != "epoch_old" {
 		t.Fatalf("device epoch = %q, want preserved epoch", stored.Epoch)
 	}
-	if stored.Presence.Status != "absent" || stored.Control.Status != "disconnected" || stored.Fenced ||
+	if stored.Presence.Status != "absent" || stored.Control.Status != "disconnected" ||
 		stored.HoldID != "" || stored.ActiveInputID != "" || stored.PreparationID != "" || stored.SessionID != "" ||
 		stored.ConnectionGeneration != "" || stored.DebugTarget != "" || stored.NativeSequence != 0 ||
 		len(stored.Readiness) != 0 || len(stored.Capabilities) != 0 {

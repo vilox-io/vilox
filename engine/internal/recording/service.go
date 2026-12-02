@@ -71,7 +71,7 @@ func (s *Service) Start(ctx context.Context, ws, principal, holdID, title string
 	if err != nil {
 		return contracts.RecordingSession{}, err
 	}
-	if h.State != "active" || d.HoldID != h.HoldID || d.Epoch != h.Epoch || d.Fenced || d.ActiveInputID != "" || d.SessionID == "" {
+	if h.State != "active" || d.HoldID != h.HoldID || d.Epoch != h.Epoch || d.ActiveInputID != "" || d.SessionID == "" {
 		return contracts.RecordingSession{}, errors.New("RECORDING_HOLD_UNAVAILABLE")
 	}
 	if title == "" {
@@ -185,7 +185,7 @@ func (s *Service) currentSession(ctx context.Context, record session) (session, 
 		return record, errors.Join(he, de)
 	}
 	if he != nil || de != nil || h.PrincipalID != record.Principal || h.OwnerID != record.Owner || h.OwnerKind != "manual" || h.State != "active" ||
-		h.Epoch != record.Epoch || h.DeviceID != record.DeviceID || d.HoldID != record.HoldID || d.Epoch != record.Epoch || d.SessionID != record.SessionID || d.Fenced {
+		h.Epoch != record.Epoch || h.DeviceID != record.DeviceID || d.HoldID != record.HoldID || d.Epoch != record.Epoch || d.SessionID != record.SessionID {
 		record.State = "incomplete"
 		if record.Failure == "" {
 			record.Failure = "RECORDING_HOLD_CHANGED"
