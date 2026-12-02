@@ -27652,37 +27652,6 @@
       ],
       "additionalProperties": false
     },
-    "RequestStatus": {
-      "type": "object",
-      "properties": {
-        "status": {
-          "type": "string"
-        },
-        "result": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/APIResponse"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "createdAt": {
-          "type": "string"
-        },
-        "resubmissionExpired": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "status",
-        "result",
-        "createdAt",
-        "resubmissionExpired"
-      ],
-      "additionalProperties": false
-    },
     "ResourceClosure": {
       "type": "object",
       "properties": {
@@ -33330,35 +33299,6 @@
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/RunDetails"
-      }
-    },
-    "request.status": {
-      "scope": "view",
-      "mutates": false,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {
-          "method": {
-            "type": "string"
-          },
-          "requestId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "method",
-          "requestId"
-        ],
-        "additionalProperties": false
-      },
-      "workspace": "optional",
-      "cli": "inspect request",
-      "mcp": "vilox_act",
-      "description": "request.status through the authoritative Vilox Engine.",
-      "mcpPolicy": "view",
-      "result": {
-        "$ref": "#/$defs/RequestStatus"
       }
     },
     "device.reattach": {

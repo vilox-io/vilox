@@ -20,7 +20,6 @@ func maintain(ctx context.Context, db *store.Store, a *authority.Authority, ev *
 	refresh := time.NewTicker(3 * time.Second)
 	defer refresh.Stop()
 	ticks := 0
-	var requestCursor int64
 	for {
 		select {
 		case <-ctx.Done():
@@ -29,9 +28,6 @@ func maintain(ctx context.Context, db *store.Store, a *authority.Authority, ev *
 			_, _ = a.List(ctx, true)
 		case now := <-ticker.C:
 			a.SweepManual(ctx, now)
-			if next, err := db.CompactRequests(ctx, now, requestCursor); err == nil {
-				requestCursor = next
-			}
 			ticks++
 			if ticks%6 == 0 {
 				workspaces, err := db.List(ctx, "workspace", "")

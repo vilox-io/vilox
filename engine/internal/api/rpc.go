@@ -2,9 +2,6 @@ package api
 
 import (
 	"bytes"
-	"context"
-	"dev.vilox/engine/internal/digest"
-	"dev.vilox/engine/internal/errs"
 	"encoding/json"
 	"errors"
 	"io"
@@ -113,36 +110,6 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 	if finishWorkspace != nil {
 		defer finishWorkspace()
 	}
-	if info.Mutates {
-		fingerprint := request.Params
-		if request.Method == "device.wireless.pair" {
-			// The six-digit proof is ephemeral, including its enumerable hash.
-			// Reusing this request ID with another code returns the original
-			// addressed intent's result; it never dispatches pairing again.
-			fingerprint = make(map[string]any, len(request.Params)-1)
-			for key, value := range request.Params {
-				if key != "pairCode" {
-					fingerprint[key] = value
-				}
-			}
-		}
-		payload, _ := json.Marshal(fingerprint)
-		digest := digest.Hash(payload)
-		cached, fresh, err := s.Store.BeginWorkspaceRequest(r.Context(), principal.ID, request.WorkspaceID, request.Method, request.RequestID, digest, workspaceActivity(request, true))
-		if err != nil {
-			status := 409
-			if errs.HasCode(err, "REQUEST_EXPIRED") {
-				status = 410
-			}
-			s.write(w, nil, err, status)
-			return
-		}
-		if !fresh {
-			w.Header().Set("Content-Type", "application/json")
-			w.Write(cached)
-			return
-		}
-	}
 	if !info.Mutates && request.WorkspaceID != "" && workspaceActivity(request, false) {
 		if err := s.Store.RequireActiveWorkspace(r.Context(), request.WorkspaceID); err != nil {
 			s.write(w, nil, err, 409)
@@ -155,17 +122,6 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 		result = owned.value
 	}
 	response := s.response(result, e)
-	if info.Mutates {
-		encoded, encodeErr := json.Marshal(response)
-		if encodeErr != nil {
-			s.writeMutationFailure(w, response, "MUTATION_RESULT_ENCODING_FAILED")
-			return
-		}
-		if err := s.Store.FinishRequest(context.Background(), principal.ID, request.WorkspaceID, request.Method, request.RequestID, json.RawMessage(encoded)); err != nil {
-			s.writeMutationFailure(w, response, "MUTATION_RESULT_NOT_DURABLE")
-			return
-		}
-	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(response)
 }

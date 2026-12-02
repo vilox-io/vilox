@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "9e09ac1a535e62dd95aca719f56cf5d9291ca08d540b7b35ec13ed6b9750e279"
+const SchemaHash = "bf0b03c5b611ccd3a44519a81d9938748516a503f995c4dd44c9930c56510d53"
 const NativeSchemaHash = "f0b7e67fd60e788b54101a804b6a415ee82e03adc88ee5488af500994802690d"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -4255,12 +4255,6 @@ type RequestBodyMatch struct {
 	Fields      json.RawMessage         `json:"fields,omitempty,omitzero"`
 	Arrays      []RequestBodyArrayMatch `json:"arrays,omitempty,omitzero"`
 }
-type RequestStatus struct {
-	Status              string `json:"status"`
-	Result              any    `json:"result"`
-	CreatedAt           string `json:"createdAt"`
-	ResubmissionExpired bool   `json:"resubmissionExpired"`
-}
 type ResourceClosure struct {
 	ResourceID         string         `json:"resourceId"`
 	Kind               string         `json:"kind"`
@@ -4911,7 +4905,6 @@ var Methods = map[string]MethodInfo{
 	"case.tryDraft":                    {"run", true, false, "required", "", "vilox_test_run", "run", "case.tryDraft through the authoritative Vilox Engine.", "rpc", false},
 	"case.planDraft":                   {"run", true, false, "required", "", "vilox_test_run", "run", "case.planDraft through the authoritative Vilox Engine.", "caller", false},
 	"run.details":                      {"view", false, false, "required", "test details", "vilox_test_run", "view", "run.details through the authoritative Vilox Engine.", "rpc", false},
-	"request.status":                   {"view", false, false, "optional", "inspect request", "vilox_act", "view", "request.status through the authoritative Vilox Engine.", "rpc", false},
 	"device.reattach":                  {"control.manual", true, false, "required", "devices reattach", "vilox_devices", "device", "device.reattach through the authoritative Vilox Engine.", "rpc", false},
 	"device.preparations":              {"view", false, false, "required", "agent status", "vilox_devices", "view", "device.preparations through the authoritative Vilox Engine.", "rpc", false},
 	"device.closePreparationResources": {"policy.admin", true, true, "required", "agent stop", "", "", "device.closePreparationResources through the authoritative Vilox Engine.", "rpc", false},

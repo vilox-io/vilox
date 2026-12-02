@@ -26,8 +26,6 @@ class Fixture:
         self.run = None
         self.start_request = None
         self.start_response_error = None
-        self.start_ledger_error = None
-        self.start_ledger_pending = False
         self.closed_before_sealed = []
         self.started = threading.Event()
         self.instance = 'actual-http-process'
@@ -97,9 +95,8 @@ class Fixture:
                         error = 'NOT_FOUND'
                 elif method == 'run.start':
                     fixture.start_request = request['requestId']
-                    if fixture.mode in ('start-refused', 'unknown-start-refused'):
+                    if fixture.mode == 'start-refused':
                         result = None
-                        fixture.start_ledger_error = {'code': 'NOT_FOUND'}
                         error = 'NOT_FOUND'
                     else:
                         result = {'runId': 'exact-owned-run', 'workspaceId': request['workspaceId'],
@@ -114,14 +111,6 @@ class Fixture:
                     if fixture.mode.startswith('unknown-start'):
                         self.close_connection = True
                         return
-                elif method == 'request.status':
-                    assert params == {'method': 'run.start', 'requestId': fixture.start_request}
-                    if fixture.mode == 'unknown-start-pending' or fixture.start_ledger_pending:
-                        result = {'status': 'pending', 'result': None}
-                    elif fixture.start_ledger_error is not None:
-                        result = {'status': 'complete', 'result': {'error': fixture.start_ledger_error}}
-                    else:
-                        result = {'status': 'complete', 'result': {'result': fixture.run}}
                 elif method == 'run.status':
                     assert params['runId'] == fixture.run['runId']
                     result = fixture.run
@@ -269,21 +258,6 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(failure.exception.code, 'NOT_FOUND')
         self.assertFalse(failure.exception.unknown)
         self.assertEqual(len(self.fixture.methods('run.start')), 1)
-        self.assertFalse(self.fixture.methods('request.status'))
-        self.assertFalse(self.fixture.methods('run.cancel'))
-        self.assertEqual(len(self.fixture.methods('device.route.close')), 1)
-        self.assertEqual(self.receipt()['lifecycle']['run']['state'], 'start_rejected')
-        self.assertEqual(self.receipt()['lifecycle']['run']['startError'], 'NOT_FOUND')
-        self.assertEqual(self.receipt()['lifecycle']['state'], 'closed')
-
-    def test_lost_start_response_with_confirmed_ledger_refusal_closes_routes(self):
-        self.fixture.mode = 'unknown-start-refused'
-        with self.assertRaises(prepare.RPCError) as failure:
-            self.run_suite()
-        self.assertEqual(failure.exception.code, 'NOT_FOUND')
-        self.assertFalse(failure.exception.unknown)
-        self.assertEqual(len(self.fixture.methods('run.start')), 1)
-        self.assertEqual(len(self.fixture.methods('request.status')), 1)
         self.assertFalse(self.fixture.methods('run.cancel'))
         self.assertEqual(len(self.fixture.methods('device.route.close')), 1)
         self.assertEqual(self.receipt()['lifecycle']['run']['state'], 'start_rejected')
@@ -296,51 +270,20 @@ class PreparationTests(unittest.TestCase):
                 self.output = self.directory / (code + '.json')
                 self.fixture.calls.clear()
                 self.fixture.start_response_error = code
-                self.fixture.start_ledger_pending = True
                 with self.assertRaisesRegex(RuntimeError, 'LAB_RUN_UNSETTLED'):
                     self.run_suite()
                 self.assertEqual(len(self.fixture.methods('run.start')), 1)
-                self.assertEqual(len(self.fixture.methods('request.status')), 1)
                 self.assertFalse(self.fixture.methods('run.cancel'))
                 self.assertFalse(self.fixture.methods('device.route.close'))
                 self.assertEqual(self.receipt()['lifecycle']['state'], 'unresolved')
                 self.assertEqual(self.receipt()['lifecycle']['run']['state'], 'starting')
                 self.assertEqual(self.receipt()['lifecycle']['run']['startError'], code)
 
-    def test_ledger_unknown_or_malformed_error_does_not_prove_start_refusal(self):
-        for index, error in enumerate([*({'code': code} for code in prepare.UNKNOWN_RPC_CODES), {'code': ''}, {'code': 42}]):
-            with self.subTest(error=error):
-                self.output = self.directory / ('ledger-error-' + str(index) + '.json')
-                self.fixture.calls.clear()
-                self.fixture.mode = 'unknown-start-complete'
-                self.fixture.start_ledger_error = error
-                with self.assertRaisesRegex(RuntimeError, 'LAB_RUN_UNSETTLED'):
-                    self.run_suite()
-                self.assertEqual(len(self.fixture.methods('run.start')), 1)
-                self.assertEqual(len(self.fixture.methods('request.status')), 1)
-                self.assertFalse(self.fixture.methods('run.cancel'))
-                self.assertFalse(self.fixture.methods('device.route.close'))
-                self.assertEqual(self.receipt()['lifecycle']['state'], 'unresolved')
-                self.assertEqual(self.receipt()['lifecycle']['run']['state'], 'starting')
-
-    def test_unknown_start_is_read_once_never_replayed_and_exact_run_is_settled(self):
-        self.fixture.mode = 'unknown-start-complete'
-        with self.assertRaises(prepare.RPCError):
-            self.run_suite()
-        self.assertEqual(len(self.fixture.methods('run.start')), 1)
-        self.assertEqual(len(self.fixture.methods('request.status')), 1)
-        self.assertEqual(len(self.fixture.methods('run.cancel')), 1)
-        self.assertEqual(self.receipt()['lifecycle']['run']['state'], 'sealed')
-        self.assertEqual(len(self.fixture.methods('device.route.close')), 1)
-        methods = [request['method'] for request in self.fixture.calls]
-        self.assertLess(methods.index('run.status'), methods.index('device.route.close'))
-
     def test_pending_unknown_start_retains_locator_and_all_route_closures(self):
         self.fixture.mode = 'unknown-start-pending'
         with self.assertRaisesRegex(RuntimeError, 'LAB_RUN_UNSETTLED'):
             self.run_suite()
         self.assertEqual(len(self.fixture.methods('run.start')), 1)
-        self.assertEqual(len(self.fixture.methods('request.status')), 1)
         self.assertFalse(self.fixture.methods('run.cancel'))
         self.assertFalse(self.fixture.methods('device.route.close'))
         self.assertEqual(self.receipt()['lifecycle']['state'], 'unresolved')

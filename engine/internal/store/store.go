@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -101,7 +100,7 @@ func Open(root string) (*Store, error) {
  CREATE TABLE docs(kind TEXT NOT NULL,id TEXT NOT NULL,workspace TEXT NOT NULL,body BLOB NOT NULL,revision INTEGER NOT NULL DEFAULT 1,created TEXT NOT NULL,PRIMARY KEY(kind,id));
  CREATE INDEX docs_workspace ON docs(kind,workspace);
  CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT,workspace TEXT NOT NULL,kind TEXT NOT NULL,subject TEXT NOT NULL,body BLOB NOT NULL,at TEXT NOT NULL);
- CREATE TABLE requests(principal TEXT NOT NULL,workspace TEXT NOT NULL,method TEXT NOT NULL,id TEXT NOT NULL,payload_hash TEXT NOT NULL,status TEXT NOT NULL,result BLOB,created INTEGER NOT NULL,PRIMARY KEY(principal,workspace,method,id));`
+`
 		tx, beginErr := db.Begin()
 		if beginErr != nil {
 			db.Close()
@@ -414,82 +413,6 @@ func (s *Store) Events(ctx context.Context, after int64, workspace string, limit
 	return out, rows.Err()
 }
 
-// BeginRequest reserves an immutable intent before the mutation. Pending intents never reexecute.
-func (s *Store) BeginRequest(ctx context.Context, principal, workspace, method, id, hash string) (json.RawMessage, bool, error) {
-	return s.beginRequest(ctx, principal, workspace, method, id, hash, false)
-}
-
-// BeginWorkspaceRequest checks active metadata in the receipt transaction.
-// The caller's workspace gate covers dispatch through receipt completion.
-func (s *Store) BeginWorkspaceRequest(ctx context.Context, principal, workspace, method, id, hash string, requireActive bool) (json.RawMessage, bool, error) {
-	return s.beginRequest(ctx, principal, workspace, method, id, hash, requireActive)
-}
-
-func (s *Store) beginRequest(ctx context.Context, principal, workspace, method, id, hash string, requireActive bool) (json.RawMessage, bool, error) {
-	p := strings.SplitN(id, ":", 2)
-	if len(p) != 2 || len(p[1]) < 16 {
-		return nil, false, errors.New("INVALID_REQUEST_ID")
-	}
-	stamp, err := strconv.ParseInt(p[0], 10, 64)
-	if err != nil {
-		return nil, false, errors.New("INVALID_REQUEST_ID")
-	}
-	now := time.Now().UnixMilli()
-	if stamp > now+5*60*1000 {
-		return nil, false, errors.New("REQUEST_IN_FUTURE")
-	}
-	if stamp < now-24*60*60*1000 {
-		return nil, false, errors.New("REQUEST_EXPIRED")
-	}
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, false, err
-	}
-	defer tx.Rollback()
-	var old, status string
-	var result []byte
-	err = tx.QueryRowContext(ctx, "SELECT payload_hash,status,result FROM requests WHERE principal=? AND workspace=? AND method=? AND id=?", principal, workspace, method, id).Scan(&old, &status, &result)
-	if err == nil {
-		if old != hash {
-			return nil, false, errors.New("IDEMPOTENCY_CONFLICT")
-		}
-		if status != "complete" {
-			return nil, false, errors.New("REQUEST_PENDING_RECONCILIATION")
-		}
-		return json.RawMessage(result), false, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return nil, false, err
-	}
-	if requireActive && workspace != "" {
-		if err := requireActiveWorkspace(ctx, tx, workspace); err != nil {
-			return nil, false, err
-		}
-	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO requests(principal,workspace,method,id,payload_hash,status,created) VALUES(?,?,?,?,?,'pending',?)", principal, workspace, method, id, hash, stamp); err != nil {
-		return nil, false, err
-	}
-	if err = tx.Commit(); err != nil {
-		return nil, false, err
-	}
-	return nil, true, nil
-}
-func (s *Store) FinishRequest(ctx context.Context, principal, workspace, method, id string, response any) error {
-	b, err := json.Marshal(response)
-	if err != nil {
-		return err
-	}
-	res, err := s.DB.ExecContext(ctx, "UPDATE requests SET status='complete',result=? WHERE principal=? AND workspace=? AND method=? AND id=? AND status='pending'", b, principal, workspace, method, id)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if n != 1 && err == nil {
-		return ErrConflict
-	}
-	return err
-}
-
 // Snapshot gives pure read callbacks one SQLite view and an asOf from that SAME view.
 type reader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -522,77 +445,6 @@ func (s *Store) Snapshot(ctx context.Context, read func(context.Context) (any, e
 		return nil, "", e
 	}
 	return value, seq, nil
-}
-
-// RequestStatus is read-only and remains queryable after the resubmission window.
-func (s *Store) RequestStatus(ctx context.Context, principal, workspace, method, id string) (any, error) {
-	var state string
-	var result []byte
-	var created int64
-	err := s.DB.QueryRowContext(ctx, "SELECT status,result,created FROM requests WHERE principal=? AND workspace=? AND method=? AND id=?", principal, workspace, method, id).Scan(&state, &result, &created)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	var decoded any
-	if len(result) > 0 {
-		if err = contracts.DecodeJSON(result, &decoded); err != nil {
-			return nil, err
-		}
-	}
-	return map[string]any{"status": state, "result": decoded, "createdAt": strconv.FormatInt(created, 10), "resubmissionExpired": time.Now().UnixMilli()-created > 24*60*60*1000}, nil
-}
-
-// CompactRequests scans a bounded page without borrowing the writer. The
-// writer visits only the selected row IDs and rechecks their eligibility.
-func (s *Store) CompactRequests(ctx context.Context, now time.Time, after int64) (int64, error) {
-	const scanLimit, writeLimit = 1024, 32
-	cutoff := now.Add(-7 * 24 * time.Hour).UnixMilli()
-	rows, err := s.readDB.QueryContext(ctx, `
-		SELECT rowid, status='complete' AND created<? FROM requests
-		WHERE rowid>? ORDER BY rowid LIMIT ?`, cutoff, after, scanLimit)
-	if err != nil {
-		return after, err
-	}
-	defer rows.Close()
-
-	next, scanned := after, 0
-	targets := make([]int64, 0, writeLimit)
-	for len(targets) < writeLimit && rows.Next() {
-		var eligible bool
-		if err := rows.Scan(&next, &eligible); err != nil {
-			return after, err
-		}
-		scanned++
-		if eligible {
-			targets = append(targets, next)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return after, err
-	}
-	if err := rows.Close(); err != nil {
-		return after, err
-	}
-	if len(targets) > 0 {
-		ids, err := json.Marshal(targets)
-		if err != nil {
-			return after, err
-		}
-		if _, err := s.DB.ExecContext(ctx, `
-			UPDATE requests SET status='tombstone',result=NULL
-			WHERE rowid IN (SELECT value FROM json_each(?))
-			AND status='complete' AND created<?`, string(ids), cutoff); err != nil {
-			return after, err
-		}
-	}
-	if scanned < scanLimit && len(targets) < writeLimit {
-		// A later pass can pick up requests that completed after this scan.
-		next = 0
-	}
-	return next, nil
 }
 
 func (s *Store) writeResult(ctx context.Context, err error) error {

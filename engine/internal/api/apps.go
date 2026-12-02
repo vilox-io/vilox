@@ -46,8 +46,8 @@ func (s *Server) appOperation(ctx context.Context, p authz.Principal, r contract
 		return s.Authority.InspectApp(ctx, str(r.Params, "deviceId"), str(r.Params, "appId"))
 	}
 	// The original API request is also the stable management operation locator.
-	// A disconnected caller can derive it or query request.status; no retry is
-	// needed to manufacture a new device effect.
+	// A disconnected caller can derive it; no retry is needed to manufacture a
+	// new device effect.
 	if r.RequestID == "" {
 		return nil, errors.New("REQUEST_ID_REQUIRED")
 	}

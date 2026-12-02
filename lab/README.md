@@ -122,10 +122,9 @@ and draft execution retain their ordinary permissions.
 SIGINT/SIGTERM or an observation failure admits one `run.cancel`, then observes
 `run.status` until `sealedAt` confirms settlement. Only then are routes retired.
 `--settle-timeout` controls that cancellation wait (30 seconds by default). A lost
-start response is queried once through the original `request.status`; it never
-causes another `run.start`. A confirmed Engine rejection, received directly or
-read as the original request's complete API error, records `start_rejected` and
-allows route cleanup without cancellation. RPC delivery/persistence errors
+start response fails the preparation; it is never replayed. A confirmed Engine
+rejection records `start_rejected` and allows route cleanup without cancellation.
+RPC delivery errors
 (`MUTATION_RESULT_ENCODING_FAILED`, `MUTATION_RESULT_NOT_DURABLE`) and
 `REQUEST_PENDING_RECONCILIATION` remain unknown and retain the route obligations.
 A lost cancellation is followed only by status reads,
