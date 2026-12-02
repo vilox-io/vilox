@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "41b8378d9a4c06c16f304beaf00b60970faf5a22a25582913ef1d6ee68efd974"
+const SchemaHash = "68099541c53383f00838049513d4c1591b6349471067ce3e7da2085f8a5952fe"
 const NativeSchemaHash = "f0b7e67fd60e788b54101a804b6a415ee82e03adc88ee5488af500994802690d"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1475,7 +1475,6 @@ type Device struct {
 	Alias                string                 `json:"alias,omitempty,omitzero"`
 	BootIdentity         string                 `json:"bootIdentity,omitempty,omitzero"`
 	Epoch                string                 `json:"epoch"`
-	Fenced               bool                   `json:"fenced"`
 	HoldID               string                 `json:"holdId,omitempty,omitzero"`
 	ConnectionGeneration string                 `json:"connectionGeneration,omitempty,omitzero"`
 	Readiness            map[string]Readiness   `json:"readiness"`
@@ -4020,7 +4019,6 @@ type PreparationRecord struct {
 	UpdatedAt       string            `json:"updatedAt"`
 	ErrorCode       string            `json:"errorCode,omitempty,omitzero"`
 	Steps           []PreparationStep `json:"steps"`
-	KeepFenced      bool              `json:"keepFenced"`
 	Dependencies    []string          `json:"dependencies"`
 }
 type PreparationStep struct {

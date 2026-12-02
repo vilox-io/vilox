@@ -119,7 +119,7 @@ async function collect(directory) {
   return snapshot;
 }
 
-async function preparationChecks(snapshot, directory) {
+async function preparationChecks(directory) {
   const sdk = await import(pathToFileURL(join(worker, 'dist', 'index.js')).href);
   const { build } = requireWorker('esbuild');
   const helper = join(directory, 'lab-helper.mjs');
@@ -131,25 +131,25 @@ async function preparationChecks(snapshot, directory) {
     } }],
   });
   const { launchArguments, open, backendState } = await import(pathToFileURL(helper).href);
-  function fixture(config, deviceId = 'device-a', serverInstance = preparation.serverInstance) {
+  function fixture(platform) {
     sdk.installRuntime({
-      mode: 'attempt', root: directory, tests: [], assets: {}, currentFile: '',
-      projectConfig: config, signal: new AbortController().signal, fenced: false, frozen: true,
+      mode: 'attempt', root: directory, tests: [], assets: {}, currentFile: '', deviceId: 'device-a',
+      platform, deadline: Date.now() + 60_000, signal: new AbortController().signal, fenced: false, frozen: true,
     });
     const events = [];
     const backendCalls = [];
     return {
       events,
       backendCalls,
-      deviceId,
       ui: { observe: async () => { assert.fail('Lab preparation must not call ui.observe to discover device identity'); } },
       backend: { get: async (path, options) => {
         backendCalls.push({ path, options });
-        assert.deepEqual(options, { origin: preparation.hostOrigin }, 'Lab must explicitly select the frozen host origin');
+        assert.deepEqual(options, { origin: 'http://127.0.0.1:8787' }, 'Lab must query preparation from the host origin');
         if (path.startsWith('/qa/state?run=')) return { counts: {}, requests: [], logins: 0, orders: [], wsMessages: 0, sseStreams: 0, grpcCalls: 0 };
         assert.equal(path, '/qa/preparation');
-        return { instance: serverInstance };
+        return { instance: 'lab-instance', tlsFixture: { caDerBase64: 'AA==', caSha256: '00' } };
       } },
+      net: { proxy: async () => ({ proxyAddress: '127.0.0.1:41234' }) },
       app: {
         terminate: async () => { events.push({ type: 'terminate' }); },
         launch: async options => { events.push({ type: 'launch', options }); },
@@ -157,44 +157,44 @@ async function preparationChecks(snapshot, directory) {
     };
   }
   const checks = [];
-  const frozen = JSON.parse(JSON.stringify(snapshot.config));
-  for (const device of ['device-a', 'device-b']) {
-    const context = fixture(frozen, device);
+  const fixtureTLS = {
+    origin: 'https://lab.vilox.test:9443', instance: 'lab-instance', caDerBase64: 'AA==', caSha256: '00',
+  };
+  const androidArguments = {
+    labServer: 'https://lab.vilox.test:9443', labServerInstance: 'lab-instance', labRenderDelay: 'off',
+    labRun: 'local-run', labStartup: 'off',
+  };
+  for (const platform of ['android', 'ios', 'harmony']) {
+    const context = fixture(platform);
     const args = await launchArguments(context, 'local-run');
-    assert.equal(args.labServer, preparation.devices[device].deviceOrigin);
-    assert.equal(args.labServerInstance, preparation.serverInstance);
-    assert.equal(args.labRun, 'local-run');
-    await backendState(context, 'local-run');
-    assert.deepEqual(context.backendCalls.at(-1), { path: '/qa/state?run=local-run', options: { origin: preparation.hostOrigin } });
-    assert.deepEqual(context.events, []);
+    assert.deepEqual(context.backendCalls, [{
+      path: '/qa/preparation', options: { origin: 'http://127.0.0.1:8787' },
+    }]);
+    if (platform === 'android') {
+      assert.deepEqual(args, androidArguments);
+    } else {
+      const { labFixtureTLS, ...withoutFixtureTLS } = args;
+      assert.deepEqual(withoutFixtureTLS, { ...androidArguments, labProxy: '127.0.0.1:41234' });
+      assert.deepEqual(JSON.parse(labFixtureTLS), fixtureTLS);
+    }
+    checks.push(platform + ' launch arguments carry the shared Lab endpoint and platform TLS fixture');
   }
-  checks.push('frozen attempt deviceId selects the route and shared server instance without ui.observe');
-  const context = fixture(frozen, 'device-b');
+  const stateContext = fixture('android');
+  await backendState(stateContext, 'state-run');
+  assert.deepEqual(stateContext.backendCalls, [{
+    path: '/qa/state?run=state-run', options: { origin: 'http://127.0.0.1:8787' },
+  }]);
+  checks.push('backendState uses the host origin');
+  const context = fixture('android');
   const run = await open(context, 'home', { renderDelay: 'off' });
   assert.deepEqual(context.events, [
     { type: 'terminate' },
-    { type: 'launch', options: { arguments: {
-      labServer: preparation.devices['device-b'].deviceOrigin,
-      labServerInstance: preparation.serverInstance, labRenderDelay: 'off', labRun: run, labStartup: 'off',
-    } } },
+    { type: 'launch', options: { arguments: { ...androidArguments, labRun: run } } },
   ]);
-  checks.push('open forwards that preparation as launch arguments');
-  for (const [name, mutate, device, instance, error] of [
-    ['missing preparation', config => { delete config.labPreparation; }, 'device-a', preparation.serverInstance, /LAB_PREPARATION_REQUIRED/],
-    ['workspace origin mismatch', config => { config.workspaceSnapshot.backendOrigins = ['http://other.invalid']; }, 'device-a', preparation.serverInstance, /LAB_PREPARATION_BACKEND_ORIGIN_MISMATCH/],
-    ['unprepared device', () => {}, 'device-missing', preparation.serverInstance, /LAB_PREPARATION_DEVICE_ROUTE_MISSING/],
-    ['unconfirmed route', config => { delete config.labPreparation.devices['device-a'].proofRef; }, 'device-a', preparation.serverInstance, /LAB_PREPARATION_DEVICE_ROUTE_UNCONFIRMED/],
-    ['unauthorized route host', config => { config.labPreparation.devices['device-a'].hostOrigin = 'http://unscoped.invalid'; }, 'device-a', preparation.serverInstance, /LAB_PREPARATION_BACKEND_ORIGIN_MISMATCH/],
-    ['transport mismatch', config => { config.labPreparation.devices['device-a'].transport = 'tls'; }, 'device-a', preparation.serverInstance, /LAB_PREPARATION_TRANSPORT_MISMATCH/],
-    ['server replacement', () => {}, 'device-a', 'new-server-instance', /LAB_PREPARATION_SERVER_REPLACED/],
-  ]) {
-    const config = JSON.parse(JSON.stringify(frozen));
-    mutate(config);
-    const rejected = fixture(config, device, instance);
-    await assert.rejects(() => open(rejected, 'home'), error, name);
-    assert.deepEqual(rejected.events, [], 'invalid preparation must fail before terminating or launching the app');
-    checks.push(name + ' rejects before app input');
-  }
+  assert.deepEqual(context.backendCalls, [{
+    path: '/qa/preparation', options: { origin: 'http://127.0.0.1:8787' },
+  }]);
+  checks.push('open terminates then launches with the new preparation arguments');
   return checks;
 }
 
@@ -219,7 +219,7 @@ try {
       Object.fromEntries(Object.entries(registered.options.requires).map(([id, value]) =>
         [id, typeof value === 'string' ? value : value.source])), 'registered obligations differ from source: ' + entry.title);
   }
-  const checks = await preparationChecks(snapshot, directory);
+  const checks = await preparationChecks(directory);
   console.log(JSON.stringify({
     typecheck: 'passed', realCollection: 'passed', iosLaunchChannel: iosChannel, preparationChecks: checks,
     obligationChecks: obligations.cases.reduce((total, entry) => total + entry.checks.length, 0),

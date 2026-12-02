@@ -66,9 +66,6 @@
         "epoch": {
           "type": "string"
         },
-        "fenced": {
-          "type": "boolean"
-        },
         "holdId": {
           "type": "string"
         },
@@ -135,7 +132,6 @@
         "platformIdentityRef",
         "platform",
         "epoch",
-        "fenced",
         "readiness",
         "capabilities",
         "kind"
@@ -2401,9 +2397,6 @@
             "$ref": "#/$defs/PreparationStep"
           }
         },
-        "keepFenced": {
-          "type": "boolean"
-        },
         "dependencies": {
           "type": "array",
           "items": {
@@ -2424,7 +2417,6 @@
         "createdAt",
         "updatedAt",
         "steps",
-        "keepFenced",
         "dependencies"
       ],
       "additionalProperties": false
@@ -28910,32 +28902,6 @@
       "result": {
         "$ref": "#/$defs/Device"
       }
-    }
-  },
-  "x-state-transitions": {
-    "device": {
-      "idle": [
-        "held"
-      ],
-      "held": [
-        "closing",
-        "fenced"
-      ],
-      "closing": [
-        "idle",
-        "fenced"
-      ],
-      "fenced": [
-        "reconciling",
-        "attested_fenced"
-      ],
-      "reconciling": [
-        "idle",
-        "fenced"
-      ],
-      "attested_fenced": [
-        "reconciling"
-      ]
     }
   },
   "x-limits": {
