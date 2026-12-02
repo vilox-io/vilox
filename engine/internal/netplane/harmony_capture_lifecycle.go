@@ -83,20 +83,6 @@ func (s *HarmonyCaptureService) markClosed(ctx context.Context, workspace, id st
 	return s.n.DB.Batch(persist, docs, "network.harmony_capture_retired", r.BindingID, harmonyCaptureEvent(r))
 }
 
-// drain reads the remaining native events into the capture cursor. The packet
-// carrier already delivers the traffic that matters; this only keeps the
-// native journal position current.
-func (s *HarmonyCaptureService) drain(ctx context.Context, r harmonyCaptureRecord) (harmonyCaptureRecord, error) {
-	latest, _, err := s.record(ctx, r.WorkspaceID, r.Plan.Owner.CaptureID)
-	if err != nil {
-		return r, err
-	}
-	if latest.Closed {
-		return latest, nil
-	}
-	return s.status(ctx, latest)
-}
-
 func (s *HarmonyCaptureService) running(ctx context.Context, r harmonyCaptureRecord) error {
 	latest, _, err := s.record(ctx, r.WorkspaceID, r.Plan.Owner.CaptureID)
 	if err != nil {

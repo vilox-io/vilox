@@ -348,7 +348,7 @@ func (s *HarmonyCaptureService) receive(ctx context.Context, r harmonyCaptureRec
 	}
 	unlock()
 	locked = false
-	return s.drain(ctx, r)
+	return r, nil
 }
 
 // Observation follows the current formally prepared transport, while the
