@@ -1,6 +1,6 @@
 {
   "android": {
-    "sourceHash": "729c94ebcdc58ec6265d1c02bb05aa9ba93ed957d2c74aaa7b03701ea1012d20",
+    "sourceHash": "25047ca992576b50a98d94ee982232af96df51aee7151baa35241fcf9f27b40b",
     "files": [
       {
         "path": "device/android/app/build.gradle.kts",
@@ -112,7 +112,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/ViloxIme.kt",
-        "sha256": "ba8549e702b76e7296986c16f57ba84ac8d109f9bcc19f8d87867f658928eecb"
+        "sha256": "6e50448ffe614f4b9a02a63fbbc6c2db6d9053b6804de3e66bf35a5c7887ee35"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/ViloxInstrumentation.kt",
