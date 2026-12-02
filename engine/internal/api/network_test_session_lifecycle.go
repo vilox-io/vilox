@@ -153,11 +153,8 @@ func (s *Server) defaultNetworkTestCaptureScope(ctx context.Context, workspace, 
 	if definition.WorkspaceID != workspace {
 		return contracts.NetworkCaptureScope{}, errors.New("NETWORK_CAPTURE_DEFINITION_SCOPE_CHANGED")
 	}
-	// A definition that prepares a Lab reverse route for this device keeps that
-	// exact owned route as its capture source: the fixture is the only endpoint
-	// the case may reach, and the route is already bound to this boot. Business
-	// definitions have no such receipt; their traffic belongs to the platform's
-	// app-scoped source below.
+	// A definition whose Lab preparation owns a reverse route for this device
+	// captures through that route. Definitions without one fall back below.
 	fixtureScope := func() (contracts.NetworkCaptureScope, bool, error) {
 		preparation, _ := definition.Config["labPreparation"].(map[string]any)
 		devices, _ := preparation["devices"].(map[string]any)
@@ -177,14 +174,12 @@ func (s *Server) defaultNetworkTestCaptureScope(ctx context.Context, workspace, 
 		}
 		return contracts.NetworkCaptureScope{Kind: "host-route", HostRouteID: routeID}, true, nil
 	}
-	switch {
-	case device.Platform == "harmony" && device.Kind == "simulator":
-		if scope, ok, err := fixtureScope(); err != nil {
-			return contracts.NetworkCaptureScope{}, err
-		} else if ok {
-			return scope, nil
-		}
-	case device.Platform == "ios" && device.Kind == "physical":
+	if scope, ok, err := fixtureScope(); err != nil {
+		return contracts.NetworkCaptureScope{}, err
+	} else if ok {
+		return scope, nil
+	}
+	if device.Platform == "ios" && device.Kind == "physical" {
 		return contracts.NetworkCaptureScope{Kind: "connection"}, nil
 	}
 	var ws contracts.Workspace
