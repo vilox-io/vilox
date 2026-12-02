@@ -405,6 +405,16 @@ func (o *Orchestrator) startRun(ctx context.Context, workspace, definition strin
 	if e != nil {
 		return contracts.Run{}, e
 	}
+	// Network preparation updates the device rows; guard the state it left.
+	guards, snapshots = guards[:0], snapshots[:0]
+	for _, id := range devices {
+		device, guard, err := o.assignmentDevice(ctx, r, id)
+		if err != nil {
+			return contracts.Run{}, err
+		}
+		snapshots = append(snapshots, selectionDeviceSnapshotDocument(r, device))
+		guards = append(guards, guard)
+	}
 	docs := []store.Doc{{Kind: "run", ID: r.RunID, Workspace: workspace, Value: r, CreateOnly: true}, {Kind: "run_plan", ID: r.RunID, Workspace: workspace, Value: plan, CreateOnly: true}, {Kind: "run_native_scope", ID: r.RunID, Workspace: workspace, Value: emptyNativeScope(r), CreateOnly: true}}
 	docs = append(docs, snapshots...)
 	docs = append(docs, guards...)
