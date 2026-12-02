@@ -11,11 +11,7 @@ import { NativeExecutor, Capture } from './NativeExecutor';
 import { UiTestBackend } from './UiTestBackend';
 import { NativeObservationFailure, ObservationFailureCode, CaptureStage, nativeSDKCode } from './NativeReadError';
 import { actNow } from './NativeAct';
-import { CaptureClient, CaptureConsentPresenter, CaptureStatusLifetime, CaptureReadAbandoned, captureCode } from '../networkcapture/CaptureClient';
 import { runtimeBootIdentity } from './RuntimeBoot';
-import { NativeNetworkCapturePrepareRequest, NativeNetworkCaptureMutationRequest, NativeNetworkCaptureStopRequest,
-  NativeNetworkCaptureStatusRequest, NativeNetworkCaptureRoutingRequest, NativeNetworkCaptureEventsRequest,
-  NativeNetworkCaptureSourceFenceRequest, NativeNetworkCaptureSourceRetirementRequest } from '../protocol/Generated';
 
 interface ActRecord { fingerprint: string; promise?: Promise<NativeActResult>; result?: NativeActResult; }
 function canonical(value: Object): string {
@@ -34,7 +30,6 @@ export class NativeRuntime {
   private driver: UiTestBackend;
   private opening: boolean = false;
   private disposing: boolean = false;
-  private network: CaptureClient;
   private certificates: CertificateSetup;
   private output: (message: string) => void;
   // Receipts live for this entire session. Opening a new session discards the
@@ -42,33 +37,12 @@ export class NativeRuntime {
   // make an accepted action eligible for a second injection.
   private actions: Map<string, ActRecord> = new Map();
   constructor(config: Bootstrap, driver: UiTestBackend, files: string,
-    output: (message: string) => void, presentConsent?: CaptureConsentPresenter) {
+    output: (message: string) => void) {
     this.config = config; this.driver = driver;
     this.certificates = new CertificateSetup(files);
     this.output = output;
-    this.network = new CaptureClient({ deviceId: config.deviceId, preparationId: config.preparationId,
-      allowedApps: config.allowedApps }, presentConsent);
     this.session = new ExecutionSession(util.generateRandomUUID(true));
     this.executor = new NativeExecutor(this.session, config.allowedApps, driver, output);
-  }
-  async networkCapture(method: string, request: Object, lifetime?: CaptureStatusLifetime): Promise<Object> {
-    if (this.disposing) { throw new ExecutionAdmissionFailure('NATIVE_PREPARATION_DISPOSING'); }
-    try {
-      if (method === 'routing') { return await this.network.routing(request as NativeNetworkCaptureRoutingRequest); }
-      if (method === 'prepare') { return await this.network.prepare(request as NativeNetworkCapturePrepareRequest); }
-      if (method === 'consent') { return await this.network.consent(request as NativeNetworkCaptureMutationRequest); }
-      if (method === 'start' || method === 'stop') {
-        return await this.network.mutation(method, request as NativeNetworkCaptureMutationRequest | NativeNetworkCaptureStopRequest);
-      }
-      if (method === 'status') { return await this.network.status(request as NativeNetworkCaptureStatusRequest, lifetime); }
-      if (method === 'events') { return await this.network.events(request as NativeNetworkCaptureEventsRequest); }
-      if (method === 'fence') { return await this.network.sourceFence(request as NativeNetworkCaptureSourceFenceRequest); }
-      if (method === 'retire-source') { return await this.network.retireSource(request as NativeNetworkCaptureSourceRetirementRequest); }
-      throw new Error('NETWORK_CAPTURE_METHOD_UNSUPPORTED');
-    } catch (error) {
-      if (error instanceof CaptureReadAbandoned) { throw error; }
-      throw new ExecutionAdmissionFailure(captureCode(error as Error, 'HARMONY_CAPTURE_PLATFORM_OPERATION_FAILED'));
-    }
   }
   async certificate(method: string, input: NativeHarmonyCertificateMaterialRequest | NativeHarmonyCertificateReadRequest): Promise<NativeHarmonyCertificateResult> {
     if (this.disposing || input.deviceId !== this.config.deviceId || input.preparationId !== this.config.preparationId) {

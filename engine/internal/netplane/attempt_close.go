@@ -122,9 +122,6 @@ func (n *Netplane) closeRecoveredRunEndpoints(ctx context.Context, workspace, se
 
 func (n *Netplane) closeAttemptRouteAndCapture(ctx context.Context, workspace string, endpoint contracts.NetworkAttemptEndpoint) error {
 	var result error
-	if _, err := n.detachIOSAttemptCapture(ctx, workspace, endpoint); err != nil {
-		result = errors.Join(result, err)
-	}
 	if _, err := n.closeAttemptCapture(ctx, workspace, endpoint); err != nil {
 		result = errors.Join(result, err)
 	}
@@ -211,7 +208,6 @@ func (n *Netplane) CloseRun(ctx context.Context, workspace, sessionID, device, o
 	for _, endpoint := range endpoints {
 		result = errors.Join(result, n.CloseAttempt(ctx, workspace, sessionID, device, owner, endpoint.AttemptID))
 	}
-	result = errors.Join(result, n.closeIOSPacketRunCapture(ctx, workspace, sessionID, owner))
 	binding, err := n.closeBindings(ctx, listener, owner)
 	result = errors.Join(result, err)
 	if result == nil {

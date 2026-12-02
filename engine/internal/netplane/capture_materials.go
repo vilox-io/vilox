@@ -133,24 +133,7 @@ func (n *Netplane) publishCaptureMaterials(ctx context.Context, s Session, mater
 		}
 		return materialWithoutDevicePage(material, "This HarmonyOS emulator capture uses an exact selected VM-process host source. Its Mac loopback listener is not reachable from the device browser, so no device material URL or QR is published. Use the exported public CA and the simulator setup instructions; downloading or installing it does not prove target-App HTTPS acceptance or TLS trust."), nil
 	}
-	if n.IOSPreparation == nil || n.IOSPreparation.qr == nil {
-		return material, errors.New("NETWORK_CAPTURE_QR_COMPONENT_UNAVAILABLE")
-	}
-	page, material, err := newCaptureMaterialPage(ctx, s, route, material, n.IOSPreparation.qr)
-	if err != nil {
-		return material, err
-	}
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	l = n.listeners[s.SessionID]
-	if n.shuttingDown || !listenerLive(l) || l.current == nil || l.current.Info.OwnerScope != "manual" || l.CA == nil || !bytes.Equal(l.CA.Cert.Raw, page.ca) {
-		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIAL_OWNER_CHANGED")
-	}
-	if !n.materialRouteLiveLocked(ctx, page) {
-		return contracts.NetworkCaptureMaterials{}, errors.New("NETWORK_CAPTURE_MATERIAL_ROUTE_CHANGED")
-	}
-	l.materials = page
-	return material, nil
+	return materialWithoutDevicePage(material, "This capture has no device material page. Use the exported public CA and the platform setup instructions."), nil
 }
 
 func (n *Netplane) materialRouteLiveLocked(ctx context.Context, page *captureMaterialPage) bool {

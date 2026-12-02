@@ -727,10 +727,7 @@ def start_network_sessions(engine, output, receipt, devices, definition):
                          and status.get('code')), None)
             if result.get('state') == 'preparing':
                 verify = intent.get('verify', {})
-                consent = verify.get('systemConsent') or {}
-                code = verify.get('code') or (
-                    'LAB_SYSTEM_VPN_CONSENT_PENDING' if consent.get('state') == 'pending'
-                    else 'LAB_NETWORK_SESSION_PREPARATION_TIMEOUT')
+                code = verify.get('code') or 'LAB_NETWORK_SESSION_PREPARATION_TIMEOUT'
             code = code or (result.get('code') if isinstance(result, dict) else None) or 'NETWORK_TEST_SESSION_NOT_READY'
             raise RuntimeError(f'{device_id}: {code}')
         intent['state'] = 'ready'

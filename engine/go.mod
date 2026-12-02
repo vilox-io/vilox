@@ -3,7 +3,6 @@ module dev.vilox/engine
 go 1.26.0
 
 require (
-	dev.vilox/engine/internal/vpntunnel v0.0.0
 	github.com/andybalholm/brotli v1.2.0
 	github.com/bufbuild/protocompile v0.14.1
 	github.com/danielpaulus/go-ios v1.3.2
@@ -45,7 +44,5 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 	software.sslmate.com/src/go-pkcs12 v0.7.2 // indirect
 )
-
-replace dev.vilox/engine/internal/vpntunnel => ./internal/vpntunnel
 
 replace golang.org/x/net/viloxhttp2server => ./internal/http2server

@@ -99,34 +99,6 @@ func (s *Server) runNetworkTestSessionRebind(ctx context.Context, p authz.Princi
 	if err != nil {
 		return result, err
 	}
-	requireActive := false
-	if route.AddressPair {
-		// The PacketTunnel source stays bound to the same Agent control and
-		// persistent VPN configuration; only the listener address pair, the
-		// direct route and the packet carrier move to the current network.
-		var facts []contracts.NativeNetworkInterface
-		device, facts, err = s.Authority.RebindNetworkInterfaces(ctx, device, workspace, session.SessionID, p.ID, "rebind:"+session.SessionID+":"+device.ConnectionGeneration)
-		if err != nil {
-			return result, err
-		}
-		listen, source, pairErr := route.listenPair(ctx, facts)
-		if pairErr != nil {
-			return result, pairErr
-		}
-		requireActive = session.Capture.State == "active"
-		if err = s.Net.RetireRebindIOSPacketCapture(ctx, workspace, session.SessionID); err != nil {
-			return result, err
-		}
-		if session.RouteID != "" {
-			if _, err = s.Net.Routes.Close(ctx, workspace, session.RouteID); err != nil {
-				return result, err
-			}
-			session.RouteID = ""
-		}
-		if session, err = s.Net.ReplaceRebindListener(ctx, workspace, session.SessionID, listen, source); err != nil {
-			return result, err
-		}
-	}
 	request, err := route.request(session.Address)
 	if err != nil {
 		return result, err
@@ -141,7 +113,7 @@ func (s *Server) runNetworkTestSessionRebind(ctx context.Context, p authz.Princi
 	if _, err = s.Net.PrepareProxyRoute(ctx, workspace, session.SessionID, device, request); err != nil {
 		return result, err
 	}
-	if err = s.verifyNetworkTestRoute(ctx, p, workspace, session, route, requireActive); err != nil {
+	if err = s.verifyNetworkTestRoute(ctx, p, workspace, session, route, false); err != nil {
 		return result, err
 	}
 	if err = s.Net.PrepareHostRouteRunRebind(ctx, workspace, session.SessionID, device); err != nil {

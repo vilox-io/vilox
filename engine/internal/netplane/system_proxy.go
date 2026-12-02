@@ -32,9 +32,6 @@ var systemProxyCache struct {
 // loopback destinations stay direct so fixture and device routes never leave
 // the host.
 func (b *runtimeBinding) proxyForRequest(request *http.Request) (*url.URL, error) {
-	if policy := b.hostProxy.Load(); policy != nil {
-		return policy.forRequest(request)
-	}
 	if request == nil || request.URL == nil || systemProxyBypassed(request.URL.Hostname()) {
 		return nil, nil
 	}

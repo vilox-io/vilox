@@ -56,11 +56,12 @@ func (s *Server) startNetworkTestSession(ctx context.Context, p authz.Principal,
 	if err != nil {
 		return result, err
 	}
+	captureRequested := true
 	if params.CaptureScope.Kind == "" {
 		if len(params.ServiceIDs) != 0 {
 			return result, errors.New("NETWORK_TEST_SESSION_SCOPE_INVALID")
 		}
-		params.CaptureScope, err = s.defaultNetworkTestCaptureScope(ctx, workspace, params.DefinitionHash, device)
+		params.CaptureScope, captureRequested, err = s.defaultNetworkTestCaptureScope(ctx, workspace, params.DefinitionHash, device)
 		if err != nil {
 			return result, err
 		}
@@ -92,6 +93,12 @@ func (s *Server) startNetworkTestSession(ctx context.Context, p authz.Principal,
 	}()
 	if openErr != nil {
 		return result, openErr
+	}
+	if !captureRequested {
+		if _, err = s.Store.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session); err != nil {
+			return result, err
+		}
+		return s.projectNetworkTestSession(ctx, workspace, session, params.DefinitionHash, "")
 	}
 	if err = s.requireIOSConfigurationControl(ctx, p, workspace, sessionID, params.CaptureScope.Kind); err != nil {
 		return result, err
@@ -145,13 +152,13 @@ func (s *Server) startNetworkTestSession(ctx context.Context, p authz.Principal,
 	return result, nil
 }
 
-func (s *Server) defaultNetworkTestCaptureScope(ctx context.Context, workspace, definitionHash string, device contracts.Device) (contracts.NetworkCaptureScope, error) {
+func (s *Server) defaultNetworkTestCaptureScope(ctx context.Context, workspace, definitionHash string, device contracts.Device) (contracts.NetworkCaptureScope, bool, error) {
 	var definition workersup.Definition
 	if _, err := s.Store.GetInWorkspace(ctx, "definition", definitionHash, workspace, &definition); err != nil {
-		return contracts.NetworkCaptureScope{}, err
+		return contracts.NetworkCaptureScope{}, false, err
 	}
 	if definition.WorkspaceID != workspace {
-		return contracts.NetworkCaptureScope{}, errors.New("NETWORK_CAPTURE_DEFINITION_SCOPE_CHANGED")
+		return contracts.NetworkCaptureScope{}, false, errors.New("NETWORK_CAPTURE_DEFINITION_SCOPE_CHANGED")
 	}
 	// A definition whose Lab preparation owns a reverse route for this device
 	// captures through that route. Definitions without one fall back below.
@@ -178,22 +185,11 @@ func (s *Server) defaultNetworkTestCaptureScope(ctx context.Context, workspace, 
 		return contracts.NetworkCaptureScope{Kind: "host-route", HostRouteID: routeID}, true, nil
 	}
 	if scope, ok, err := fixtureScope(); err != nil {
-		return contracts.NetworkCaptureScope{}, err
+		return contracts.NetworkCaptureScope{}, false, err
 	} else if ok {
-		return scope, nil
+		return scope, true, nil
 	}
-	if device.Platform == "ios" && device.Kind == "physical" {
-		return contracts.NetworkCaptureScope{Kind: "connection"}, nil
-	}
-	var ws contracts.Workspace
-	if _, err := s.Store.GetInWorkspace(ctx, "workspace", workspace, workspace, &ws); err != nil {
-		return contracts.NetworkCaptureScope{}, err
-	}
-	appID := ws.Apps[device.Platform]
-	if appID == "" {
-		return contracts.NetworkCaptureScope{}, errors.New("NETWORK_CAPTURE_APP_SCOPE_REQUIRED")
-	}
-	return contracts.NetworkCaptureScope{Kind: "apps", AppIDs: []string{appID}}, nil
+	return contracts.NetworkCaptureScope{}, false, nil
 }
 
 // networkTestSessionScopeMatches compares the persisted scope with the request

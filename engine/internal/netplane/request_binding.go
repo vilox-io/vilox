@@ -102,9 +102,6 @@ func (c *boundConn) finishSource() {
 
 func (c *boundConn) sourceAssociation(b contracts.Binding) store.NetworkBindingSource {
 	generation, captureID := "", ""
-	if c.capture != nil {
-		generation, captureID = c.capture.Owner.Generation, c.capture.Owner.CaptureID
-	}
 	if c.hostRoute != nil {
 		captureID = c.hostRoute.AttachmentID
 	}
@@ -190,14 +187,6 @@ func (n *Netplane) acquireRequestBinding(c *boundConn) (*runtimeBinding, func(),
 	if b == nil || b.Info.OwnerScope == "manual" && l.session.State != "active" || !b.Info.Ready || b.Info.State != "active" || c.sourceGrant != sourceGrant(l.session, b.Info) {
 		return nil, nil, errors.New("NETWORK_CAPTURE_SOURCE_GRANT_CHANGED")
 	}
-	if c.capture != nil && c.capture.Owner.CaptureID == l.session.Capture.Facts.HostCaptureID {
-		if err := n.hostCaptureRequestAdmissionLocked(l, *c.capture); err != nil {
-			return nil, nil, err
-		}
-	}
-	if err := n.admitIOSPacketRequestLocked(c); err != nil {
-		return nil, nil, err
-	}
 	if !b.enter() {
 		return nil, nil, errors.New("NETWORK_BINDING_SEALED")
 	}
@@ -205,24 +194,6 @@ func (n *Netplane) acquireRequestBinding(c *boundConn) (*runtimeBinding, func(),
 		b.Active.Add(-1)
 		n.retireRulesBinding(c.listener, b)
 	}, nil
-}
-
-// The public material listener is not a packet source. Validate the authenticated
-// carrier and consume its persisted revision guards before admitting any dial.
-func (n *Netplane) admitIOSPacketRequestLocked(c *boundConn) error {
-	if !isIOSPacketCapture(c.listener.session) {
-		return nil
-	}
-	if c.capture == nil {
-		return errors.New("IOS_PACKET_CAPTURE_AUTHENTICATED_SOURCE_REQUIRED")
-	}
-	ctx, cancel := capturePersistence(c.sourceContext)
-	defer cancel()
-	guards, err := n.iosPacketRequestAdmissionLocked(ctx, c.listener, *c.capture)
-	if err != nil {
-		return err
-	}
-	return n.DB.Batch(ctx, guards, "", "", nil)
 }
 
 // Called by the final request publisher, never by a detached background job.

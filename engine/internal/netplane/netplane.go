@@ -8,7 +8,6 @@ import (
 	"dev.vilox/engine/internal/devicehostroute"
 	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/proxyroute"
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
@@ -23,7 +22,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -67,7 +65,6 @@ type runtimeBinding struct {
 	ruleIDs         map[string]bool
 	Ready           chan struct{}
 	Transport       *http.Transport
-	hostProxy       atomic.Pointer[hostProxyUpstream]
 	ctx             context.Context
 	cancel          context.CancelFunc
 }
@@ -117,53 +114,32 @@ type listener struct {
 	iosLifetimeID    string
 	endpoints        map[string]*attemptEndpoint
 	materials        *captureMaterialPage
-	hostProxy        *hostProxyUpstream
 }
 type Netplane struct {
-	DB                           *store.Store
-	Evidence                     *evidence.Store
-	Routes                       *proxyroute.Manager
-	HostRoutes                   *devicehostroute.Manager
-	IOSPreparation               *IOSPreparationService
-	AndroidCapture               *AndroidCaptureService
-	HarmonyCapture               *HarmonyCaptureService
-	IOSPacketCapture             *IOSPacketCaptureService
-	ConfirmCaptureControl        func(context.Context, contracts.Device) (contracts.Device, error)
-	ConfirmPendingCaptureHandoff func(context.Context, string, string, string) error
-	ReadCaptureTrust             func(context.Context, contracts.Device, contracts.NativeCaptureTrustRequest) (bool, error)
-	CaptureControlFailure        func(context.Context, contracts.Device, error) error
-	CloseCaptureSource           func(context.Context, string, string, providers.SourceRetirementAuthorization) (contracts.PreparationRecord, error)
-	FenceCaptureSource           func(context.Context, string, string, string, string, contracts.Hold) (contracts.Device, error)
-	RunCaptureSourceRetirement   func(context.Context, authz.Principal, string, string, string, contracts.NetworkCaptureSourceTerminationRequest) error
+	DB               *store.Store
+	Evidence         *evidence.Store
+	Routes           *proxyroute.Manager
+	HostRoutes       *devicehostroute.Manager
+	ReadCaptureTrust func(context.Context, contracts.Device, contracts.NativeCaptureTrustRequest) (bool, error)
 	// Serializes source intents across route calls, which must run outside mu.
-	hostRouteMu             sync.Mutex
-	mu                      sync.Mutex
-	listeners               map[string]*listener
-	hostCaptureBridges      map[string]*hostCaptureBridge
-	hostCaptureRegistryMu   sync.Mutex
-	hostCaptureRegistryGate hostCaptureRegistryGate
-	hostCaptureLocksMu      sync.Mutex
-	hostCaptureLocks        map[string]*sync.Mutex
-	carriers                map[string]*captureCarrierRuntime
-	drain                   time.Duration
-	captureMemory           *captureMemory
-	ruleMemory              *captureMemory
-	shuttingDown            bool
-	cursorKey               [32]byte
+	hostRouteMu   sync.Mutex
+	mu            sync.Mutex
+	listeners     map[string]*listener
+	drain         time.Duration
+	captureMemory *captureMemory
+	ruleMemory    *captureMemory
+	shuttingDown  bool
+	cursorKey     [32]byte
 	// Memory-only count of closures running in this process, keyed by
 	// Session. Guarded by mu. Zero after an Engine restart by construction.
 	closuresInFlight map[string]int
 	// Serializes one source lifecycle mutation and closure per Session without
 	// holding a non-reentrant mutex across device I/O. Guarded by mu.
 	sessionLifecycle map[string]*sessionLifecycleState
-
-	captureObservers         map[*androidCaptureObservation]struct{}
-	captureObserversDraining bool
 }
 
 func New(s *store.Store, e *evidence.Store) *Netplane {
 	n := &Netplane{DB: s, Evidence: e, listeners: map[string]*listener{}, drain: 5 * time.Second,
-		carriers:         map[string]*captureCarrierRuntime{},
 		sessionLifecycle: map[string]*sessionLifecycleState{},
 		captureMemory:    newCaptureMemory(contracts.MaxCaptureMemoryBytes, contracts.MaxWorkspaceCaptureMemoryBytes),
 		ruleMemory:       newCaptureMemory(contracts.MaxCaptureMemoryBytes, contracts.MaxWorkspaceCaptureMemoryBytes)}
@@ -260,6 +236,37 @@ func rulesHash(rules []Rule) string {
 	raw, _ := json.Marshal(rules)
 	return digest.Hash(raw)
 }
+
+func captureHash(value any) string {
+	raw, _ := json.Marshal(value)
+	return digest.Hash(raw)
+}
+
+// Receipt persistence has its own short durability deadline, not a native task
+// timeout. Cancellation cannot erase the already committed operation intent.
+func capturePersistence(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+}
+
+func captureAuthorize(p authz.Principal, workspace, scope string) error {
+	if p.ID == "" || p.Revoked {
+		return errors.New("FORBIDDEN")
+	}
+	return p.Require(scope, workspace, false)
+}
+
+func capturePermissionAdmissible(c contracts.NetworkSessionCapture) bool {
+	return c.Facts.Permission == "granted" || c.Facts.Platform == "harmony" && c.Facts.Permission == "unknown"
+}
+
+// NetworkTestDeviceScopeMatches compares the prepared execution carrier.
+func NetworkTestDeviceScopeMatches(s Session, d contracts.Device) bool {
+	scope := s.Capture.Scope
+	return scope.DeviceIdentity != "" && scope.DeviceIdentity == d.PlatformIdentityRef &&
+		scope.BootIdentity != "" && scope.BootIdentity == d.BootIdentity &&
+		boundConnectionGeneration(s) != "" && boundConnectionGeneration(s) == d.ConnectionGeneration
+}
+
 func (n *Netplane) open(ctx context.Context, s Session, expected *int64) (Session, error) {
 	if s.Owner.Kind == "" {
 		return s, errors.New("NETWORK_SESSION_OWNER_REQUIRED")
@@ -325,9 +332,6 @@ func (n *Netplane) open(ctx context.Context, s Session, expected *int64) (Sessio
 	if _, ok := n.listeners[s.SessionID]; ok {
 		return s, errors.New("NETWORK_BUSY")
 	}
-	if err := n.iosPreparationAdmissionLocked(ctx, s.WorkspaceID, s.SessionID); err != nil {
-		return s, err
-	}
 	ca, e := EnsureHostCA(n.DB)
 	if e != nil {
 		return s, e
@@ -382,7 +386,6 @@ func (n *Netplane) newBinding(device, session, owner, scope string, plan *rulePl
 	mockSet := "mockset:" + digest.Hash([]byte(scope + ":" + ruleRevision))[:16]
 	b := &runtimeBinding{Info: contracts.Binding{BindingID: store.ID("binding"), SessionID: session, DeviceID: device, OwnerID: owner, OwnerScope: scope, ScopeHash: contracts.NetworkBindingScopeHash(ruleRevision, &environment.value), Environment: cloneNetworkEnvironment(&environment.value), Revision: revision, MockSetID: mockSet, MockRevision: ruleRevision, State: "prepared", AcceptedAt: store.Now()}, Rules: rules, plan: plan, baseRulesHash: ruleRevision, environment: environment, ruleIDs: map[string]bool{}, Ready: make(chan struct{}), Transport: &http.Transport{Proxy: nil, DisableCompression: true, ForceAttemptHTTP2: true, DialContext: n.upstreamDial(environment, &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}), MaxConnsPerHost: 8, MaxIdleConns: 32, ResponseHeaderTimeout: 30 * time.Second, TLSHandshakeTimeout: 10 * time.Second, TLSClientConfig: n.upstreamTLSClientConfig()}, ctx: ctx, cancel: cancel}
 	if l := n.listeners[session]; l != nil {
-		b.hostProxy.Store(l.hostProxy)
 	}
 	b.Transport.Proxy = b.proxyForRequest
 	for _, rule := range rules {
@@ -431,21 +434,7 @@ func (n *Netplane) ActivateRun(ctx context.Context, workspace, device, owner, se
 		return n.activate(ctx, workspace, device, owner, "run", sessionID, attemptID, saved.Revision, rules, &sourceSession,
 			func(contracts.Binding) ([]store.Doc, error) { return n.explicitProxyGuardsLocked(ctx, sourceSession) }, nil, environmentPlan)
 	}
-	endpoint, err := n.ensureAttemptEndpoint(ctx, workspace, device, owner, sessionID, attemptID, client)
-	if err != nil {
-		return contracts.Binding{}, err
-	}
-	current, reused, err := n.reuseAndroidAttemptBinding(ctx, workspace, endpoint, saved.Revision, contracts.NetworkBindingScopeHash(rulesHash(rules), &environmentPlan.value))
-	if err != nil {
-		return current, err
-	}
-	if !reused {
-		current, err = n.activate(ctx, workspace, device, owner, "run", sessionID, attemptID, saved.Revision, rules, nil, nil, endpoint, environmentPlan)
-		if err != nil {
-			return current, err
-		}
-	}
-	return current, n.startAttemptCapture(ctx, workspace, current)
+	return contracts.Binding{}, errors.New("NETWORK_CAPTURE_SCOPE_UNAVAILABLE")
 }
 func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope, sessionID, revision, ruleRevision string, rules []Rule, expected *Session, guard func(contracts.Binding) ([]store.Doc, error), endpoint *attemptEndpoint, environment *networkEnvironment) (info contracts.Binding, err error) {
 	defer func() { info.Environment = cloneNetworkEnvironment(info.Environment) }()
@@ -950,18 +939,6 @@ func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run
 	if err := n.captureRunAdmissionLocked(ctx, before, run); err != nil {
 		return "", err
 	}
-	if !isHostRouteCapture(before) && !isExplicitProxyCapture(before) && before.Capture.Facts.Platform == "android" {
-		routing, err := n.readCaptureRouting(ctx, before)
-		if err != nil {
-			return "", err
-		}
-		if routing.Permission != "granted" {
-			capture := before.Capture
-			capture.State, capture.Facts.Permission = "authorization_required", "required"
-			updated, persistErr := n.saveSessionCapture(ctx, before, capture, "network.capture_permission_revoked")
-			return "", errors.Join(&CapturePreparationError{Session: updated, Code: "NETWORK_CAPTURE_RUN_AUTHORIZATION_REQUIRED"}, persistErr)
-		}
-	}
 	if err := n.suspendSessionCapture(ctx, before); err != nil {
 		return "", err
 	}
@@ -1095,15 +1072,11 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 	}
 	if !hasListener {
 		for _, closeSource := range []func(context.Context, string, string, bool) error{
-			n.closeHostCaptureSessionCapture, n.closeHostRouteSessionCapture, n.closeHarmonySessionCapture,
-			n.closeAndroidCapture, n.closeSessionAttemptCaptures, n.closeIOSPacketSessionCapture,
+			n.closeHostRouteSessionCapture,
 		} {
 			if err := closeSource(ctx, workspace, s.SessionID, true); err != nil {
 				slog.Warn("close session left without listener", "sessionId", s.SessionID, "error", err)
 			}
-		}
-		if e = n.CloseIOSPreparations(ctx, workspace, s.SessionID); e != nil {
-			return s, e
 		}
 		if s.RouteID != "" && n.Routes != nil {
 			persist, cancel := capturePersistence(ctx)
@@ -1238,7 +1211,6 @@ func (n *Netplane) Close() error {
 	var result error
 	for _, session := range sessions {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		ctx = context.WithValue(ctx, androidCaptureCleanupKey{}, true)
 		closeErr := n.closeSession(ctx, session.WorkspaceID, session.SessionID, true)
 		result = errors.Join(result, closeErr)
 		cancel()
@@ -1248,9 +1220,6 @@ func (n *Netplane) Close() error {
 			done()
 		}
 	}
-	local, done := context.WithTimeout(context.Background(), 10*time.Second)
-	result = errors.Join(result, n.stopHostCaptureBridges(local), n.stopCaptureCarrierHosts(local), n.closeCaptureObservers(local))
-	done()
 	n.mu.Lock()
 	localErr := n.shutdownErrorLocked()
 	n.mu.Unlock()
@@ -1267,20 +1236,8 @@ func (n *Netplane) Close() error {
 // any listener, connection or accepted request can still produce local work.
 // Caller holds n.mu; stopped bindings have permanently closed admission.
 func (n *Netplane) shutdownErrorLocked() error {
-	if len(n.hostCaptureBridges) != 0 {
-		return errors.New("HOST_CAPTURE_BRIDGE_CLOSE_UNCONFIRMED")
-	}
-	if len(n.captureObservers) != 0 {
-		return errors.New("NETWORK_CAPTURE_OBSERVER_STILL_ACTIVE")
-	}
 	if !n.shuttingDown {
 		return errors.New("NETWORK_ADMISSION_STILL_OPEN")
-	}
-	for _, carrier := range n.carriers {
-		retired := carrier.retired != nil && carrier.retired.ListenerClosed && carrier.retired.SocketClosed && carrier.retired.TunnelRetired && carrier.retired.ProducersRetired
-		if !retired && (carrier.host == nil || !carrier.host.Snapshot().ProducersRetired) {
-			return errors.New("NETWORK_CAPTURE_CARRIER_PRODUCER_STILL_ACTIVE")
-		}
 	}
 	closed := func(done <-chan struct{}) bool {
 		select {

@@ -109,11 +109,6 @@ func (n *Netplane) prepareHostRouteCapture(ctx context.Context, s Session, scope
 	if err != nil || deviceOrigin.Scheme != "http" && deviceOrigin.Scheme != "https" {
 		return s, errors.New("HOST_ROUTE_CAPTURE_TRANSPORT_UNCONFIRMED")
 	}
-	if d.Platform == "harmony" && deviceOrigin.Scheme == "https" {
-		if _, _, err = n.harmonyCertificatePreparation(ctx, s.WorkspaceID, d); err != nil {
-			return s, err
-		}
-	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	l := n.listeners[s.SessionID]
@@ -454,7 +449,7 @@ func (n *Netplane) serveHostRouteHTTP(l *listener, c *boundConn, route contracts
 	if tlsConfig != nil {
 		protocol = "tls"
 	}
-	t := newTransparentIngress(n, l, c, protocol, target)
+	t := newHostRouteIngress(n, l, c, protocol, target)
 	if err = n.identifySource(c, t.id, ""); err != nil {
 		c.recordSourceFailure(err)
 		return
@@ -474,7 +469,7 @@ func (n *Netplane) serveHostRouteHTTP(l *listener, c *boundConn, route contracts
 		return
 	}
 	// A raw h2/h1 carrier starts with the client's bytes. It has no CONNECT ack.
-	terminal = t.serveHTTP(&transparentSourceConn{Conn: c, owner: t})
+	terminal = t.serveHTTP(&hostRouteSourceConn{Conn: c, owner: t})
 }
 func (n *Netplane) drainHostRouteConnection(ctx context.Context, c *boundConn, done <-chan struct{}) error {
 	drain, cancel := context.WithTimeout(ctx, n.drain)

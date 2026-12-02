@@ -85,20 +85,5 @@ func (o *Orchestrator) closeAttemptNetwork(r contracts.Run, def workersup.Defini
 		resultErr = errors.Join(resultErr, err, handoffErr)
 	}()
 	ctx := context.Background()
-	if attempt.BindingID != "" {
-		required, err := o.Net.AttemptCaptureRequired(ctx, r.WorkspaceID, attempt.BindingID)
-		if err != nil {
-			return err
-		}
-		if required {
-			budget, err := frozenAttemptNetworkLifecycleBudget(def)
-			if err != nil {
-				return err
-			}
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, budget)
-			defer cancel()
-		}
-	}
 	return o.Net.CloseAttempt(ctx, r.WorkspaceID, r.NetworkSessions[attempt.DeviceID], attempt.DeviceID, r.RunID, attempt.AttemptID)
 }

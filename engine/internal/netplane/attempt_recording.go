@@ -32,13 +32,6 @@ func (n *Netplane) StartAttemptRecording(ctx context.Context, workspace, binding
 		return contracts.NetworkRecording{}, err
 	}
 	defer plan.close()
-	// Drain the native journal's observed finite prefix before fixing the
-	// first host publication boundary, just as Stop does for the last one.
-	// Native IO holds no binding admission lock; lockAttemptBinding below
-	// revalidates the owner before publishing the recording.
-	if err := n.SyncAttemptCapture(ctx, workspace, bindingID); err != nil {
-		return contracts.NetworkRecording{}, err
-	}
 	binding, guards, err := n.lockAttemptBinding(ctx, workspace, bindingID)
 	if err != nil {
 		return contracts.NetworkRecording{}, err
@@ -68,26 +61,12 @@ func (n *Netplane) StartAttemptRecording(ctx context.Context, workspace, binding
 // binding. Open responses in the fixed window may finish later; caller or
 // attempt cancellation interrupts the wait without inventing a complete file.
 func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingID string, q contracts.AttemptNetRecordStopParams) (contracts.NetworkRecording, error) {
-	stopUnlock := n.lockHostCapture("network-recording-stop:" + q.RecordingID)
-	defer stopUnlock()
 	binding, guards, err := n.lockAttemptBinding(ctx, workspace, bindingID)
 	if err != nil {
 		return contracts.NetworkRecording{}, err
 	}
 	var recording attemptRecording
 	revision, err := n.DB.GetInWorkspace(ctx, "network_recording", q.RecordingID, workspace, &recording)
-	if err == nil && recording.State == "recording" && recording.ThroughSeq == nil {
-		binding.admission.Unlock()
-		err = n.SyncAttemptCapture(ctx, workspace, bindingID)
-		if err != nil {
-			return recording.NetworkRecording, err
-		}
-		binding, guards, err = n.lockAttemptBinding(ctx, workspace, bindingID)
-		if err != nil {
-			return recording.NetworkRecording, err
-		}
-		revision, err = n.DB.GetInWorkspace(ctx, "network_recording", q.RecordingID, workspace, &recording)
-	}
 	if err == nil && recording.State == "recording" && recording.ThroughSeq == nil {
 		var seq string
 		seq, err = n.DB.Seq(ctx)
@@ -103,9 +82,6 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 	}
 	binding.admission.Unlock()
 	if err != nil || recording.State != "recording" {
-		return recording.NetworkRecording, err
-	}
-	if err := n.SyncAttemptCapture(ctx, workspace, bindingID); err != nil {
 		return recording.NetworkRecording, err
 	}
 	readCtx, cancel := context.WithCancel(ctx)

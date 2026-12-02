@@ -33,11 +33,6 @@ func (n *Netplane) ObserveAttempt(ctx context.Context, workspace, bindingID stri
 	defer cancel()
 	stop := context.AfterFunc(binding.ctx, cancel)
 	defer stop()
-	nativeCapture, err := n.AttemptCaptureRequired(readCtx, workspace, bindingID)
-	if err != nil {
-		result.Complete = false
-		return result, err
-	}
 	queryCtx := readCtx
 	if q.TimeoutMs != nil && *q.TimeoutMs > 0 {
 		var cancelBudget context.CancelFunc
@@ -50,7 +45,6 @@ func (n *Netplane) ObserveAttempt(ctx context.Context, workspace, bindingID stri
 	for {
 		wake := n.DB.Wake()
 		changed := false
-		hostChangedDuringSync := false
 		_, _, err := n.DB.Snapshot(queryCtx, func(read context.Context) (any, error) {
 			if _, err := n.attemptScopeGuards(read, workspace, binding); err != nil {
 				return nil, err
@@ -134,9 +128,6 @@ func (n *Netplane) ObserveAttempt(ctx context.Context, workspace, bindingID stri
 			return nil, nil
 		})
 		if err != nil {
-			if nativeCapture {
-				result.Complete = false
-			}
 			if readCtx.Err() != nil {
 				return result, readCtx.Err()
 			}
@@ -144,35 +135,13 @@ func (n *Netplane) ObserveAttempt(ctx context.Context, workspace, bindingID stri
 			// Return its error; temporary range uncertainty is not terminal loss.
 			return result, err
 		}
-		if nativeCapture {
-			wake, hostChangedDuringSync, err = n.syncAttemptCaptureFacts(queryCtx, workspace, binding, result.AfterSeq)
-			if err != nil {
-				result.Complete = false
-				if readCtx.Err() != nil {
-					return result, readCtx.Err()
-				}
-				return result, err
-			}
-		}
 		if changed || q.TimeoutMs != nil && *q.TimeoutMs == 0 {
 			return result, nil
 		}
-		if hostChangedDuringSync {
-			continue
-		}
 		select {
 		case <-queryCtx.Done():
-			if nativeCapture {
-				result.Complete = false
-			}
 			if readCtx.Err() != nil {
 				return result, readCtx.Err()
-			}
-			if nativeCapture {
-				if err := n.SyncAttemptCapture(queryCtx, workspace, bindingID); err != nil {
-					return result, err
-				}
-				return result, queryCtx.Err()
 			}
 			return result, nil
 		case <-wake:

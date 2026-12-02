@@ -31,7 +31,6 @@ import (
 
 type boundKey struct{}
 type boundConn struct {
-	capture       *captureIngressSource
 	hostRoute     *contracts.HostRouteFlowSource
 	explicitProxy *contracts.ExplicitProxyFlowSource
 	net.Conn
@@ -547,13 +546,6 @@ func (n *Netplane) handle(l *listener, w http.ResponseWriter, r *http.Request) {
 	if n.serveCaptureMaterials(l, w, r) {
 		return
 	}
-	n.mu.Lock()
-	packetAdmissionErr := n.admitIOSPacketRequestLocked(c)
-	n.mu.Unlock()
-	if packetAdmissionErr != nil {
-		http.Error(w, packetAdmissionErr.Error(), http.StatusForbidden)
-		return
-	}
 	if !n.explicitProxyRequestAllowed(l, c) {
 		http.Error(w, "explicit proxy scope is not admitted", http.StatusForbidden)
 		return
@@ -571,18 +563,6 @@ func (n *Netplane) handle(l *listener, w http.ResponseWriter, r *http.Request) {
 }
 
 func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *http.Request) {
-	if _, present := r.Header[http.CanonicalHeaderKey(appProxyProtocolHeader)]; present {
-		n.connectAppProxy(l, c, w, r)
-		return
-	}
-	if _, present := r.Header[http.CanonicalHeaderKey(transparentProtocolHeader)]; present {
-		if c.explicitProxy != nil {
-			http.Error(w, "EXPLICIT_PROXY_STANDARD_CONNECT_REQUIRED", http.StatusBadRequest)
-			return
-		}
-		n.connectTransparent(l, c, w, r)
-		return
-	}
 	if !c.enterSource() {
 		http.Error(w, "binding sealed", 503)
 		return

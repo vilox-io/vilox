@@ -534,18 +534,9 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 		return
 	}
 
-	if source := c.capture; source != nil {
-		// Only the authenticated in-process carrier can attach this owner.
-		// The policy and transport origin do not invent per-flow App identity.
-		if err := n.DB.Append(context.WithoutCancel(ctx), l.workspaceID, "network.capture_ingress", flow.FlowID, map[string]any{"flowId": flow.FlowID, "bindingId": flow.BindingID, "captureSourceId": source.Owner.CaptureID, "owner": source.Owner, "planHash": source.PlanHash, "carrierId": source.CarrierID, "sourceStrength": "connection"}); err != nil {
-			binding.stop()
-			http.Error(w, "capture provenance unavailable", http.StatusServiceUnavailable)
-			return
-		}
-	}
 	flow.ExplicitProxySource = c.explicitProxy
 	flow.HostRouteSource = c.hostRoute
-	flow.TransportFacts = transparentRequestFacts(r)
+	flow.TransportFacts = hostRouteRequestFacts(r)
 	flow.RuleRevision = binding.Info.RuleRevision
 	flow.RequestComplete = r.ContentLength == 0
 	flow.RuleSnapshotID, flow.RulesHash = rules.version, rules.hash
@@ -722,11 +713,6 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 				capture.fail(w, 400, "grpc_trailers_only_requires_http2", "Vilox trailers-only gRPC Mock requires HTTP/2")
 				return
 			}
-			if err := retireUnusedGateway(r); err != nil {
-				capture.flow.Incomplete = true
-				capture.fail(w, 503, "gateway_transport_unconfirmed", "Vilox could not confirm unused gateway transport retirement")
-				return
-			}
 			if _, err := io.Copy(io.Discard, capture.requestBody); err != nil {
 				capture.flow.Incomplete = true
 				if capture.requestBody.completionError() != nil {
@@ -897,7 +883,7 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 	outgoing.Body = capture.trace.body(outgoing.Body)
 	outgoing = outgoing.WithContext(capture.trace.context(ctx))
 	capture.outgoing = outgoing
-	response, err := transparentRoundTrip(binding.Transport, r, outgoing)
+	response, err := hostRouteRoundTrip(binding.Transport, r, outgoing)
 	capture.trace.returnedFromTransport()
 	if facts := capture.flow.TransportFacts; facts != nil {
 		facts.DialDestination = capture.trace.destination()
@@ -910,9 +896,9 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 			capture.fail(w, 503, "request_capture_unavailable", "Vilox request capture could not be persisted")
 			return
 		}
-		proxyForm, _ := r.Context().Value(transparentProxyFormKey{}).(bool)
+		proxyForm, _ := r.Context().Value(hostRouteProxyFormKey{}).(bool)
 		// Only a registered explicit proxy (iOS simulator, Harmony VM) or a
-		// proxy-form request to a transparent ingress is a real proxy client that
+		// proxy-form request to a host-route ingress is a real proxy client that
 		// should receive 502. Every other captured request, including Android's
 		// system-proxy loopback traffic that bypasses the TUN, must observe the
 		// origin failure exactly as it would without capture.
@@ -941,9 +927,6 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 		capture.publicationFailed(err)
 		capture.flow.Incomplete = true
 		capture.fail(w, 503, "capture_checkpoint_unavailable", "Vilox response headers could not be persisted")
-		return
-	}
-	if capture.serveTransparentConnect(w) {
 		return
 	}
 	if websocket && response.StatusCode == 101 {
