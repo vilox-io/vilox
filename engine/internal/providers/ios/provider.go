@@ -16,8 +16,6 @@ import (
 )
 
 type Provider struct {
-	AgentControlDelivery string
-	AgentControlCall     func(context.Context, contracts.Device, string, any, any) error
 	*providers.PlatformProvider
 	WebInspectorHelper                string
 	plistTool, processTool, xcodeTool string
@@ -120,7 +118,6 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	r.Parameters["productEntries"] = entries
 	r.Parameters["iosAgentDelivery"] = delivery
 	r.Parameters["testDescriptor"] = delivery.Descriptor
-	r.Parameters["agentBundlePath"] = componentByRole(delivery, "agent").Path
 	runnerHash := componentByRole(delivery, "runner").ExecutableSHA256
 	r.Parameters["runnerExecutableHash"] = runnerHash
 	executable, e := p.runnerProductExecutable(ctx, descriptor, entries, runnerHash)
@@ -146,7 +143,6 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	}
 	r.Parameters["artifactHash"] = hash
 	providers.AddStep(&r, "configure", "private_material")
-	providers.AddStep(&r, "install_agent")
 	if simulator {
 		providers.AddStep(&r, "launch", "ios_simulator_process", "native_launcher")
 	} else {
@@ -291,9 +287,6 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		if e = json.Unmarshal(base, &bootstrapJSON); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		if !simulator {
-			bootstrapJSON["iosPacketTunnelDeliveryIdentity"] = deliveryIdentityFromRecord(r)
-		}
 		payload, e := json.Marshal(bootstrapJSON)
 		if e != nil {
 			return providers.PreparationResult{}, e
@@ -317,12 +310,9 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		if e = os.Chmod(xmlFile, 0600); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		// The Runner bootstrap owns this UI carrier. The capture sources
-		// keep their independent preparation and configuration identities.
+		// The Runner bootstrap owns this UI carrier.
 		binding := map[string]any{"endpoint": endpointText, "configurationPreparationId": r.PreparationID}
 		return providers.PreparationResult{Binding: binding, Resources: providers.FinishedResources(r, index, "scoped-xctestrun:"+r.PreparationID, true)}, nil
-	case "install_agent":
-		return p.installAgentDelivery(ctx, r, index)
 	case "launch":
 		if simulator {
 			if e := p.stopScheduledSimulatorRunner(ctx, r.BaseDevice); e != nil {
@@ -343,7 +333,7 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		}
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "owned-xcodebuild:"+r.PreparationID, true)}, nil
 	case "native_connect":
-		return p.connectAgentDelivery(ctx, r, index, providers.BindingString(r, "endpoint"))
+		return p.ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"))
 	default:
 		return providers.PreparationResult{}, errors.New("UNKNOWN_PREPARATION_STEP")
 	}

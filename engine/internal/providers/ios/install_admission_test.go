@@ -75,16 +75,6 @@ func TestOrdinaryIPAAdmissionSkipsPlatformBinaryChecks(t *testing.T) {
 	}
 }
 
-func TestAgentIPAAdmissionUsesPlatformInstaller(t *testing.T) {
-	artifact := writeTestIPA(t, agentBundleID, nil)
-	provider := New("xcrun", nil)
-	provider.plistTool = testPlists(t)
-	device := contracts.Device{Platform: "ios", Kind: "physical", PlatformIdentityRef: "ios:test-device", Architectures: []string{"arm64"}}
-	if err := provider.ValidateInstallArtifact(context.Background(), device, agentBundleID, artifact); err != nil {
-		t.Fatalf("agent IPA admission reimplemented platform checks: %v", err)
-	}
-}
-
 func TestUnpackIPAContainsEveryEntry(t *testing.T) {
 	artifact := writeTestIPA(t, "com.example.app", map[string]string{"../escaped": "outside"})
 	if _, _, err := unpackIPA(artifact); err == nil || err.Error() != "IPA_ENTRY_OUT_OF_SCOPE" {

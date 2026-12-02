@@ -108,10 +108,6 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	ps := []providers.Provider{android.New(providers.InstalledTool("adb"), registry), iosProvider, harmonyProvider}
 	providersFinished(nil)
 	a := authority.New(db, ev, ps)
-	iosProvider.AgentControlCall = a.IOSAgentControlCall
-	if c.payloadManifest != "" {
-		iosProvider.AgentControlDelivery = filepath.Join(filepath.Dir(c.payloadManifest), "native", "ios-agent", "physical", "vilox-ios-agent-delivery.json")
-	}
 	executable, err := os.Executable()
 	if err != nil {
 		return err

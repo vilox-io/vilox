@@ -137,11 +137,6 @@ func (a *Authority) FencePreparationCaptureSource(ctx context.Context, workspace
 	var guards []store.Doc
 	matchesSource := (d.Platform == "android" || d.Platform == "harmony") &&
 		d.PreparationID == preparation && d.ConnectionGeneration == sourceGeneration && d.BootIdentity != ""
-	if d.Platform == "ios" && d.Kind == "physical" {
-		control := d.IosAgentControl
-		matchesSource = control.State == "ready" && control.WorkspaceID == workspace &&
-			control.ControlPreparationID == preparation && control.BootstrapSHA256 == sourceGeneration
-	}
 	if !matchesSource || preparation == "" || sourceGeneration == "" || d.HoldID != expected.HoldID || d.ActiveInputID != "" && (d.Platform != "harmony" || expected.HoldID == "") {
 		return d, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
 	}
@@ -204,18 +199,12 @@ func (a *Authority) FencePreparationCaptureSource(ctx context.Context, workspace
 	if err != nil {
 		return d, err
 	}
-	if record.DeviceID != device || record.State == "resources_closed" ||
-		d.Platform == "ios" && (record.WorkspaceID != workspace || record.Kind != "agent_control" || record.State != "completed") {
+	if record.DeviceID != device || record.State == "resources_closed" {
 		return d, errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_MISMATCH")
 	}
 	d.Control = contracts.DeviceControl{Status: "disconnected", CheckedAt: store.Now(), Basis: "human-authorized capture source termination owns this connection"}
 	guards = append(guards, store.Doc{Kind: "device", ID: device, Value: d, Expected: &dr}, store.Doc{Kind: "preparation", ID: preparation, Workspace: record.WorkspaceID, Expected: &pr, ReadOnly: true})
-	event := map[string]any{"preparationId": preparation}
-	if d.Platform == "ios" {
-		event["iosAgentControlBootstrapSHA256"] = sourceGeneration
-	} else {
-		event["connectionGeneration"] = sourceGeneration
-	}
+	event := map[string]any{"preparationId": preparation, "connectionGeneration": sourceGeneration}
 	err = a.Store.Batch(ctx, guards, "device.capture_source_fenced", device, event)
 	return d, err
 }

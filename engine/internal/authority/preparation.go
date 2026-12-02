@@ -235,15 +235,6 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 		var result providers.PreparationResult
 		var effectErr error
 		effectCtx, finishEffect := bound, func() {}
-		if record.Steps[index].Kind == "install_agent" {
-			started, err := time.Parse(time.RFC3339Nano, record.Steps[index].StartedAt)
-			if err != nil {
-				return record, err
-			}
-			// Agent deployment owns the same installation budget as ordinary
-			// App deployment, measured from its durable dispatch admission.
-			effectCtx, finishEffect = context.WithDeadline(bound, started.Add(appInstallTimeout))
-		}
 		if record.Steps[index].Kind == "native_session" {
 			result, effectErr = a.alignPreparation(effectCtx, record)
 		} else {
@@ -483,9 +474,6 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 	}
 	if r.WorkspaceID != workspace {
 		return r, errors.New("FORBIDDEN")
-	}
-	if r.Kind == "agent_control" {
-		return a.closeIOSAgentControlPreparation(ctx, r)
 	}
 	a.mu.Lock()
 	call := a.preparations[id]
