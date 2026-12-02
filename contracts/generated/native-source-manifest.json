@@ -1,6 +1,6 @@
 {
   "android": {
-    "sourceHash": "7c2d7ec16b2b6b273ae3609bdccd3ac4fca16c0be7c7a1f6a136ba012f8ba850",
+    "sourceHash": "03eb031ee28dc99d4ff681d9507c9d5ce56dfe21255492c162bd990a252d6564",
     "files": [
       {
         "path": "device/android/app/build.gradle.kts",
@@ -52,7 +52,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeCapture.kt",
-        "sha256": "802339b5902f4075a2de665412ae0404c839cf9f14fa09cec6680ef02ce615dc"
+        "sha256": "3b450c8d6125b3a093339fe28b9937199853bf978fec88936c632c84d088bf70"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeExecutor.kt",
@@ -245,7 +245,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "f8756b3188463bcee3e214424c7afc619b5007b01ee20a14bf61c5b6957a67ce",
+    "sourceHash": "d1db37c186a48f33236616e336b0f7131695358d42d841c544a8ecef4605fa76",
     "files": [
       {
         "path": "device/ios/AgentApp/Agent.entitlements",
@@ -317,7 +317,7 @@
       },
       {
         "path": "device/ios/Runner/NativeEvents.m",
-        "sha256": "0116b56378d4928e6352c20f60dbded03a4c95e2792ee3c3e37c612ffe34daaf"
+        "sha256": "50345727802a083fc49a915d4bc828b79824939028b70e47b2d51f4b739f65a1"
       },
       {
         "path": "device/ios/Runner/NativeExecutor.swift",
