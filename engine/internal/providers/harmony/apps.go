@@ -72,7 +72,7 @@ func (p *Provider) InterpretAppFailure(d contracts.Device, r providers.AppReques
 		return p.interpretLaunchFailure(d, r, c, stdout, stderr)
 	}
 	expected := strings.TrimPrefix(d.PlatformIdentityRef, "harmony:")
-	if r.Action != "install" || providers.ValidateAppRequest(r) != nil || d.Platform != "harmony" || d.PlatformIdentityRef != "harmony:"+expected || !hardwareUDID.MatchString(expected) || d.DebugTarget == "" || strings.ContainsAny(d.DebugTarget, " \t\r\n\x00") || r.Artifact == "" || !filepath.IsAbs(r.Artifact) || filepath.Clean(r.Artifact) != r.Artifact || c.Tool != p.Tool || len(c.Stdin) != 0 || !slices.Equal(c.Args, []string{"-t", d.DebugTarget, "install", "-r", r.Artifact}) {
+	if r.Action != "install" || providers.ValidateAppRequest(r) != nil || d.Platform != "harmony" || d.PlatformIdentityRef != "harmony:"+expected || !hardwareUDID.MatchString(expected) || d.DebugTarget == "" || strings.ContainsAny(d.DebugTarget, " \t\r\n\x00") || r.Artifact == "" || !filepath.IsAbs(r.Artifact) || filepath.Clean(r.Artifact) != r.Artifact || c.Tool != p.Tool || len(c.Stdin) != 0 || !slices.Equal(c.Args, harmonyInstallArgs(d.DebugTarget, r.Artifact)) {
 		return nil, errors.New("HARMONY_INSTALL_RECEIPT_BINDING_MISMATCH")
 	}
 	if failure := installFailure(stdout, stderr, r.AppID, r.Artifact); failure != nil {

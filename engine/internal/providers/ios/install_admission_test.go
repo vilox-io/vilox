@@ -131,3 +131,28 @@ exit 9
 		t.Fatal("simctl failure lost its original command error")
 	}
 }
+
+func TestSimulatorInstallGrantsPrivacy(t *testing.T) {
+	var got providers.Command
+	run := func(_ context.Context, command providers.Command) ([]byte, error) {
+		got = command
+		return nil, nil
+	}
+	if err := grantSimulatorPrivacy(context.Background(), "xcrun", "00000000-0000-0000-0000-000000000001", "com.example.app", run); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join([]string{"simctl", "privacy", "00000000-0000-0000-0000-000000000001", "grant", "all", "com.example.app"}, "\x00")
+	if got.Tool != "xcrun" || strings.Join(got.Args, "\x00") != want {
+		t.Fatalf("privacy command = %q %#v", got.Tool, got.Args)
+	}
+}
+
+func TestSimulatorPrivacyFailureIsUnconfirmed(t *testing.T) {
+	run := func(context.Context, providers.Command) ([]byte, error) {
+		return nil, errors.New("privacy unavailable")
+	}
+	err := grantSimulatorPrivacy(context.Background(), "xcrun", "00000000-0000-0000-0000-000000000001", "com.example.app", run)
+	if err == nil || !strings.Contains(err.Error(), "IOS_SIMULATOR_PRIVACY_GRANT_UNCONFIRMED") {
+		t.Fatalf("privacy failure = %v", err)
+	}
+}

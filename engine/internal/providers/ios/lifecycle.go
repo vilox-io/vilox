@@ -70,6 +70,9 @@ func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, b
 		if _, err := run(ctx, providers.Command{Tool: p.Tool, Args: []string{"simctl", "install", identity, bundle}}); err != nil {
 			return "", platformInstallError("IOS_SIMULATOR_INSTALL_UNCONFIRMED", err)
 		}
+		if err := grantSimulatorPrivacy(ctx, p.Tool, identity, app, run); err != nil {
+			return "", err
+		}
 		raw, err := p.simulator(ctx, d, "get_app_container", app, "app")
 		if err != nil {
 			return "", err
@@ -154,6 +157,13 @@ func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, b
 	// A later inventory read cannot strengthen it and must not erase success
 	// if that unrelated query disconnects or reaches the operation deadline.
 	return "devicectl-install:" + core + ":" + app, nil
+}
+
+func grantSimulatorPrivacy(ctx context.Context, tool, udid, app string, run func(context.Context, providers.Command) ([]byte, error)) error {
+	if _, err := run(ctx, providers.Command{Tool: tool, Args: []string{"simctl", "privacy", udid, "grant", "all", app}}); err != nil {
+		return errors.Join(errors.New("IOS_SIMULATOR_PRIVACY_GRANT_UNCONFIRMED"), err)
+	}
+	return nil
 }
 
 func physicalInstallArgs(udid, bundle string) []string {

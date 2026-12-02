@@ -12,10 +12,13 @@ import (
 	"dev.vilox/engine/internal/providers"
 )
 
-type Provider struct{ *providers.PlatformProvider }
+type Provider struct {
+	*providers.PlatformProvider
+	ime imeSessions
+}
 
 func New(tool string, r *providers.AgentRegistry) *Provider {
-	p := &Provider{&providers.PlatformProvider{Name: "android", Tool: tool, Registry: r}}
+	p := &Provider{PlatformProvider: &providers.PlatformProvider{Name: "android", Tool: tool, Registry: r}}
 	p.DialAgent = p.openNativeAgent
 	p.RuntimeBoot = func(ctx context.Context, device contracts.Device, _ contracts.NativeHello) (providers.RuntimeBootIdentity, error) {
 		value, err := p.Boot(ctx, device)
@@ -76,6 +79,7 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 		return r, e
 	}
 	providers.AddStep(&r, "configure", "private_material")
+	providers.AddStep(&r, "hide_error_dialogs")
 	if installedHash == hash {
 		providers.AddStep(&r, "verify_installation")
 	} else {
@@ -120,6 +124,11 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 			return providers.PreparationResult{}, e
 		}
 		return providers.PreparationResult{Binding: map[string]any{"artifactSnapshot": snapshot}, Resources: providers.FinishedResources(r, index, "connection-settings:"+r.PreparationID, true)}, nil
+	case "hide_error_dialogs":
+		if e = p.hideAndroidErrorDialogs(ctx, transport); e != nil {
+			return providers.PreparationResult{}, e
+		}
+		return providers.PreparationResult{}, nil
 	case "install":
 		return p.preparationInstall(ctx, r, index, transport)
 	case "verify_installation":
@@ -172,6 +181,13 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 	}
 }
 
+func (p *Provider) hideAndroidErrorDialogs(ctx context.Context, transport *lifecycleTransport) error {
+	if _, err := transport.shell(ctx, []string{"settings", "put", "global", "hide_error_dialogs", "1"}); err != nil {
+		return &providers.PrepareError{Code: "ANDROID_HIDE_ERROR_DIALOGS_UNCONFIRMED", Cause: err}
+	}
+	return nil
+}
+
 func androidTool(name string) (string, error) {
 	roots := []string{os.Getenv("ANDROID_HOME"), os.Getenv("ANDROID_SDK_ROOT")}
 	home, e := os.UserHomeDir()
@@ -197,13 +213,19 @@ func androidTool(name string) (string, error) {
 }
 
 func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (string, error) {
+	var proof string
+	var err error
 	if resource.Kind == "android_app_command" {
-		return p.closeAppCommand(ctx, r)
+		proof, err = p.closeAppCommand(ctx, r)
+	} else if resource.Kind == "android_native_process" {
+		proof, err = p.closeOwnedNativeProcess(ctx, r, r.BaseDevice)
+	} else {
+		proof, err = p.PlatformProvider.ClosePreparationResource(ctx, r, resource)
 	}
-	if resource.Kind == "android_native_process" {
-		return p.closeOwnedNativeProcess(ctx, r, r.BaseDevice)
+	if err == nil && (resource.Kind == "android_native_process" || resource.Kind == "native_launcher") {
+		err = p.endSessionIME(ctx, preparationDevice(r))
 	}
-	return p.PlatformProvider.ClosePreparationResource(ctx, r, resource)
+	return proof, err
 }
 
 func (p *Provider) executeCarrierPreparation(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
