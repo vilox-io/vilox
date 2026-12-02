@@ -117,7 +117,7 @@ func (m *Manager) validate(ctx context.Context, s Scope, d contracts.Device, anc
 		return errors.New("WEBVIEW_HOLD_CHANGED")
 	}
 	var current contracts.Device
-	if _, err := m.db.Get(ctx, "device", d.DeviceID, &current); err != nil || current.HoldID != s.HoldID || current.Epoch != d.Epoch || current.SessionID != d.SessionID || current.Fenced || !allowActive && current.ActiveInputID != "" {
+	if _, err := m.db.Get(ctx, "device", d.DeviceID, &current); err != nil || current.HoldID != s.HoldID || current.Epoch != d.Epoch || current.SessionID != d.SessionID || !allowActive && current.ActiveInputID != "" {
 		return errors.New("WEBVIEW_DEVICE_CONTEXT_CHANGED")
 	}
 	if anchor.AnchorID == "" || anchor.WorkspaceID != s.WorkspaceID || anchor.HoldID != s.HoldID || anchor.OwnerID != s.OwnerID || anchor.DeviceID != d.DeviceID || anchor.AppContext != s.App || anchor.Epoch != d.Epoch || anchor.SessionID != d.SessionID || anchor.InputStateHash == "" {

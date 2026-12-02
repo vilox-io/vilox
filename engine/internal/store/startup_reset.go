@@ -99,7 +99,6 @@ func resetDeviceRuntime(device contracts.Device, now string) contracts.Device {
 	if device.Epoch == "" {
 		device.Epoch = "1"
 	}
-	device.Fenced = false
 	device.HoldID = ""
 	device.ConnectionGeneration = ""
 	device.ActiveInputID = ""

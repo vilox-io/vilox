@@ -111,14 +111,6 @@ type SourceRetirementAuthorization struct {
 	RunID                string
 }
 
-type sourceAuthorizationKey struct{}
-
-// The preparation owner supplies this internal capability to its platform
-// closer; it is never decoded from a native request or a device response.
-func WithSourceRetirementAuthorization(ctx context.Context, authorization SourceRetirementAuthorization) context.Context {
-	return context.WithValue(ctx, sourceAuthorizationKey{}, authorization)
-}
-
 // PreparationSourceLifecycle is composed by the Engine. Dependency IO happens
 // outside the Authority device lane, before its transport/source is destroyed.
 type PreparationSourceLifecycle interface {
@@ -149,16 +141,6 @@ type SourceTerminationReceipt struct {
 	Android             *AndroidCaptureSourceFacts            `json:"android,omitempty"`
 	IOSPacketTunnel     *contracts.IOSPacketTunnelSourceFacts `json:"iosPacketTunnel,omitempty"`
 }
-
-// CaptureSourceDiagnosticError carries a private observation from a failed
-// source operation. It preserves the original error and grants no closure proof.
-type CaptureSourceDiagnosticError struct {
-	Cause      error
-	Diagnostic PreparationDiagnostic
-}
-
-func (e *CaptureSourceDiagnosticError) Error() string { return e.Cause.Error() }
-func (e *CaptureSourceDiagnosticError) Unwrap() error { return e.Cause }
 
 // Harmony OS retirement is independent of a native generation tombstone.
 // BootIdentity in the outer receipt identifies the original source, not a fresh
@@ -194,9 +176,4 @@ type AndroidCaptureSourceFacts struct {
 	NetworkAbsent            bool              `json:"networkAbsent"`
 	InterfaceAbsent          bool              `json:"interfaceAbsent"`
 	InventoryHashes          map[string]string `json:"inventoryHashes"`
-}
-
-type PreparationCaptureSourceCloser interface {
-	TerminatePreparationCaptureSource(context.Context, contracts.PreparationRecord, contracts.ResourceClosure, contracts.Device, func() error) (SourceTerminationReceipt, error)
-	ObservePreparationCaptureSource(context.Context, contracts.PreparationRecord, contracts.ResourceClosure, contracts.Device, SourceTerminationReceipt) (SourceTerminationReceipt, error)
 }

@@ -101,9 +101,6 @@ func Diagnose(ctx context.Context, c Caller, workspace string) (Diagnosis, error
 	// Suggestions describe the reported facts; even an unresolved native
 	// session is only reported, never reset, released or replayed by doctor.
 	for _, device := range d.Devices {
-		if device.Fenced {
-			d.Suggestions = append(d.Suggestions, "Device "+device.DeviceID+" has unresolved execution ownership; inspect the original operation before recovery.")
-		}
 		for capability, ready := range device.Readiness {
 			if ready.Status != "ready" {
 				d.Suggestions = append(d.Suggestions, "Device "+device.DeviceID+" capability "+capability+" is "+ready.Status+": "+ready.Basis)

@@ -43,7 +43,7 @@ func (p *preparationTestProvider) ClosePreparationResource(context.Context, cont
 }
 
 func androidCaptureAdmissionCompatible(d contracts.Device) bool {
-	return d.Platform == "android" && !d.Fenced && d.Presence.Status == "present" &&
+	return d.Platform == "android" && d.Presence.Status == "present" &&
 		d.PreparationID != "" && d.PlatformIdentityRef != "" && d.DebugTarget != "" &&
 		d.BootIdentity != "" && d.ConnectionGeneration != ""
 }
@@ -56,7 +56,7 @@ func TestNativePreparationPublishesUnfencedControl(t *testing.T) {
 
 	workspace, deviceID, priorID := "workspace_test", "device_test", "prepare_prior"
 	d := contracts.Device{
-		DeviceID: deviceID, Platform: "android", Kind: "simulator", Epoch: "1", Fenced: true,
+		DeviceID: deviceID, Platform: "android", Kind: "simulator", Epoch: "1",
 		PreparationID: priorID, SessionID: "session_old", PlatformIdentityRef: "identity_test",
 		DebugTarget: "emulator-5554", BootIdentity: "boot_test", ConnectionGeneration: "connection_test",
 		Presence: contracts.DevicePresence{Status: "present"},
@@ -78,18 +78,15 @@ func TestNativePreparationPublishesUnfencedControl(t *testing.T) {
 	putTestDocument(t, db, "device", deviceID, "", d)
 	putTestDocument(t, db, "preparation", priorID, workspace, prior)
 
-	record, err := a.runPreparation(ctx, deviceID, providers.Preparation{WorkspaceID: workspace}, "native", nil, nil)
+	_, err := a.runPreparation(ctx, deviceID, providers.Preparation{WorkspaceID: workspace}, "native", nil, nil)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if record.CandidateDevice.Fenced {
-		t.Fatal("native preparation retained the admission fence")
 	}
 	current, err := a.Device(ctx, deviceID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if current.Fenced || current.HoldID != "" || current.ActiveInputID != "" {
+	if current.HoldID != "" || current.ActiveInputID != "" {
 		t.Fatalf("published native control = %#v", current)
 	}
 	if !androidCaptureAdmissionCompatible(current) {
@@ -105,7 +102,7 @@ func TestPrepareReplacesInterruptedPreparationAcrossBootIdentity(t *testing.T) {
 
 	workspace, deviceID, oldID := "workspace_test", "device_test", "prepare_interrupted"
 	old := contracts.Device{
-		DeviceID: deviceID, Platform: "android", Kind: "simulator", Epoch: "1", Fenced: true,
+		DeviceID: deviceID, Platform: "android", Kind: "simulator", Epoch: "1",
 		PreparationID: oldID, SessionID: "session_old", PlatformIdentityRef: "identity_test",
 		DebugTarget: "emulator-5554", BootIdentity: "boot_old", ConnectionGeneration: "connection_old",
 		Presence:  contracts.DevicePresence{Status: "present"},
@@ -132,14 +129,14 @@ func TestPrepareReplacesInterruptedPreparationAcrossBootIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if prepared.Device.PreparationID == "" || prepared.Device.PreparationID == oldID || prepared.Device.Fenced {
+	if prepared.Device.PreparationID == "" || prepared.Device.PreparationID == oldID {
 		t.Fatalf("prepared device = %#v", prepared.Device)
 	}
 	stored, err := a.Device(ctx, deviceID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.Fenced || stored.PreparationID != prepared.Device.PreparationID {
+	if stored.PreparationID != prepared.Device.PreparationID {
 		t.Fatalf("stored device = %#v", stored)
 	}
 	var retired contracts.PreparationRecord

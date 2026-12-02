@@ -103,6 +103,12 @@ func (a *Authority) Acquire(ctx context.Context, workspace, device, owner, kind 
 	if d.HoldID != "" {
 		return contracts.Hold{}, errors.New("DEVICE_BUSY")
 	}
+	a.mu.Lock()
+	preparing := d.PreparationID != "" && a.preparations[d.PreparationID] != nil
+	a.mu.Unlock()
+	if preparing {
+		return contracts.Hold{}, errors.New("DEVICE_PREPARING")
+	}
 	guards := []store.Doc{}
 	if kind == "manual" && d.SessionID != "" {
 		policy, revision, err := a.workspaceSnapshot(ctx, workspace)

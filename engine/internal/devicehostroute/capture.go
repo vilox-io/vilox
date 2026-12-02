@@ -32,9 +32,6 @@ func (m *Manager) SupportsCapture(platform string) bool {
 }
 
 func captureDeviceAvailable(device contracts.Device) bool {
-	if device.Fenced {
-		return false
-	}
 	if device.Presence.Status == "present" {
 		return true
 	}

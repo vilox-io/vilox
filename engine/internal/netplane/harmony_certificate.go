@@ -73,7 +73,7 @@ func captureNativeProcess(preparation contracts.PreparationRecord) (contracts.Re
 // Harmony certificate control uses the retained native source, not a new
 // carrier selection.
 func (n *Netplane) harmonyCertificatePreparation(ctx context.Context, workspace string, device contracts.Device) (contracts.PreparationRecord, []store.Doc, error) {
-	if device.Platform != "harmony" || device.PreparationID == "" || device.Fenced {
+	if device.Platform != "harmony" || device.PreparationID == "" {
 		return contracts.PreparationRecord{}, nil, errors.New("CURRENT_PREPARATION_REQUIRED")
 	}
 	var carrier contracts.PreparationRecord
@@ -83,6 +83,9 @@ func (n *Netplane) harmonyCertificatePreparation(ctx context.Context, workspace 
 	}
 	if err != nil {
 		return carrier, nil, err
+	}
+	if carrier.State != "completed" {
+		return carrier, nil, errors.New("CURRENT_PREPARATION_REQUIRED")
 	}
 	if carrier.PreparationID != device.PreparationID || carrier.DeviceID != device.DeviceID || carrier.WorkspaceID != workspace ||
 		carrier.BaseDevice.Platform != device.Platform || carrier.BaseDevice.Kind != device.Kind || carrier.BaseDevice.PlatformIdentityRef != device.PlatformIdentityRef ||

@@ -24,11 +24,6 @@ func (a *Authority) Prepare(ctx context.Context, id string, p providers.Preparat
 	if ready, err := a.currentPreparation(ctx, id, p); err != nil {
 		return providers.Prepared{}, err
 	} else if ready != nil {
-		device, err := a.restoreReusedPreparationFence(ctx, id, ready.Device)
-		if err != nil {
-			return providers.Prepared{}, err
-		}
-		ready.Device = device
 		return *ready, nil
 	}
 	if err := a.retirePreviousPreparation(ctx, id, &p); err != nil {
@@ -36,56 +31,6 @@ func (a *Authority) Prepare(ctx context.Context, id string, p providers.Preparat
 	}
 	record, err := a.runPreparation(ctx, id, p, "native", nil, nil)
 	return providers.Prepared{Device: record.CandidateDevice, BindingProof: record.BindingProof, Resources: record.Resources}, err
-}
-
-// A completed preparation left by a build that retained the native fence after
-// its owner released the device is still the same verified binding. Clear that
-// stale fence only for the exact current binding, with no live hold or input,
-// and publish the device and its preparation record together under the lane.
-func (a *Authority) restoreReusedPreparationFence(ctx context.Context, id string, observed contracts.Device) (contracts.Device, error) {
-	if observed.PreparationID == "" || !observed.Fenced {
-		return observed, nil
-	}
-	lock := a.lane(id)
-	lock.Lock()
-	defer lock.Unlock()
-	var current contracts.Device
-	deviceRevision, err := a.Store.Get(ctx, "device", id, &current)
-	if err != nil {
-		return observed, err
-	}
-	if current.DeviceID != observed.DeviceID || current.PlatformIdentityRef != observed.PlatformIdentityRef ||
-		current.Platform != observed.Platform || current.Kind != observed.Kind || current.PreparationID != observed.PreparationID ||
-		current.SessionID != observed.SessionID || current.ConnectionGeneration != observed.ConnectionGeneration ||
-		current.BootIdentity != observed.BootIdentity {
-		return current, errors.New("NATIVE_OWNER_CHANGED")
-	}
-	if current.HoldID != "" || current.ActiveInputID != "" {
-		return current, nil
-	}
-	var preparation contracts.PreparationRecord
-	revision, err := a.Store.Get(ctx, "preparation", current.PreparationID, &preparation)
-	if err != nil {
-		return current, err
-	}
-	if preparation.State != "completed" || preparation.CandidateDevice.PreparationID != preparation.PreparationID ||
-		!sameNativeBindingIdentity(preparation.CandidateDevice, current) {
-		return current, errors.New("NATIVE_OWNER_CHANGED")
-	}
-	if !current.Fenced && !preparation.CandidateDevice.Fenced {
-		return current, nil
-	}
-	current.Fenced = false
-	preparation.CandidateDevice.Fenced = false
-	preparation.UpdatedAt = store.Now()
-	err = a.Store.Batch(ctx, []store.Doc{
-		{Kind: "device", ID: current.DeviceID, Value: current, Expected: &deviceRevision},
-		{Kind: "preparation", ID: preparation.PreparationID, Workspace: preparation.WorkspaceID, Value: preparation, Expected: &revision},
-	}, "device.preparation_fence_restored", id, map[string]any{"preparationId": preparation.PreparationID})
-	if err != nil {
-		return observed, err
-	}
-	return current, nil
 }
 
 // runPreparation is the sole setup writer. Adapters see immutable snapshots and never receive a save callback.
@@ -249,7 +194,7 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 			releaseRevision, loadErr = a.Store.Get(persist, "preparation", record.PreparationID, &record)
 			if loadErr == nil {
 				record.State, record.UpdatedAt = "interrupted", store.Now()
-				current.PreparationID, current.Fenced = "", false
+				current.PreparationID = ""
 				if current.Readiness == nil {
 					current.Readiness = map[string]contracts.Readiness{}
 				}
@@ -290,7 +235,6 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 	next := record.CandidateDevice
 	next.Alias = current.Alias
 	next.PreparationID = record.PreparationID
-	next.Fenced = false
 	next.HoldID = ""
 	next.ActiveInputID = ""
 	next.Presence = current.Presence
@@ -345,10 +289,8 @@ func (a *Authority) alignPreparation(ctx context.Context, r contracts.Preparatio
 }
 
 type preparationClosure struct {
-	holdID            string
-	retainBinding     bool // Keep the published binding; the owner records the retirement itself.
-	hostOnly          bool // Shutdown may drain local producers while preserving an unresolved shared device source.
-	sourceTermination *providers.SourceRetirementAuthorization
+	retainBinding bool // Keep the published binding; the owner records the retirement itself.
+	hostOnly      bool // Shutdown may drain local producers while preserving an unresolved shared device source.
 }
 
 func (a *Authority) closePreparation(ctx context.Context, workspace, id string, owner preparationClosure, seen map[string]bool, carrier *contracts.Device) (contracts.PreparationRecord, error) {
@@ -397,7 +339,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 	// still drains the session published by this binding. The gate is the
 	// in-memory Stop lifetime under this lane, not a durable closure state that
 	// a failed Stop could leave behind forever.
-	if owner.holdID == "" && owner.sourceTermination == nil && !owner.retainBinding && a.deviceLane(r.DeviceID).stopsInFlight != 0 {
+	if !owner.retainBinding && a.deviceLane(r.DeviceID).stopsInFlight != 0 {
 		lock.Unlock()
 		return r, errors.New("PREPARATION_CLOSURE_IN_PROGRESS")
 	}
@@ -409,7 +351,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 		}
 		return r, a.commitPreparation(ctx, r, revision, retired, "device.preparation_binding_retired")
 	}
-	if (d.HoldID != "" || d.ActiveInputID != "") && (owner.holdID == "" || !d.Fenced || d.HoldID != owner.holdID) {
+	if d.HoldID != "" || d.ActiveInputID != "" {
 		lock.Unlock()
 		return r, errors.New("DEVICE_BUSY")
 	}
@@ -429,7 +371,6 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 	a.preparations[id] = call
 	a.mu.Unlock()
 	defer a.finishPreparation(id, call)
-	d.Fenced = true
 	// Retire the published connection before closing any of its producers.
 	// Keep the native identity for closure proofs, but late replies must not
 	// advertise this draining connection as usable again.
@@ -470,7 +411,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 		// while the native transport is still alive. Preserve that
 		// uncertainty, but continue into the resource closers so the
 		// host-side cut and device-side process termination are not skipped.
-		sourceCut, err = a.PreparationSources.BeforePreparationClose(bound, r, d, owner.sourceTermination)
+		sourceCut, err = a.PreparationSources.BeforePreparationClose(bound, r, d, nil)
 		evidenceErr = errors.Join(evidenceErr, err)
 	}
 	// Keep the current wireless carrier and credentials alive until all earlier
@@ -483,7 +424,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 		copy := r.CandidateDevice
 		carrier = &copy
 	}
-	// The record is already committed as closing and the device fenced. A
+	// The record is already committed as closing. A
 	// dependency that cannot be proven or closed is a Cut fact (the parent's
 	// producers may still affect the device), never a reason to skip this
 	// record's own resource closers below.
@@ -528,7 +469,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 		}
 		if resource.Status == "closed" {
 			if a.PreparationSources != nil {
-				evidenceErr = errors.Join(evidenceErr, a.PreparationSources.AfterPreparationSourceClose(bound, r, resource, owner.sourceTermination))
+				evidenceErr = errors.Join(evidenceErr, a.PreparationSources.AfterPreparationSourceClose(bound, r, resource, nil))
 			}
 			continue
 		}
@@ -577,18 +518,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 				}
 			}
 			remote := resource.Kind == "android_native_process" || resource.Kind == "harmony_key_probe" || resource.Kind == "harmony_native_process" || resource.Kind == "harmony_uitest_process" || resource.Kind == "harmony_uitest_material" || resource.Kind == "harmony_editor_jobs" || resource.Kind == "harmony_main_installation" || resource.Kind == "harmony_test_installation" || resource.Kind == "harmony_main_install_source" || resource.Kind == "harmony_test_install_source"
-			if owner.sourceTermination != nil && resource.ResourceID == owner.sourceTermination.SourceResourceID {
-				closer, ok := adapter.(providers.PreparationCaptureSourceCloser)
-				if !ok || a.Evidence == nil {
-					closeErr = errors.New("NETWORK_CAPTURE_SOURCE_CLOSER_UNAVAILABLE")
-				} else {
-					selected := d
-					if carrier != nil {
-						selected = *carrier
-					}
-					r, resource, proof, releaseProof, closeErr = a.closeCaptureSourceResource(bound, r, resource, selected, closer, *owner.sourceTermination)
-				}
-			} else if carrier != nil && remote {
+			if carrier != nil && remote {
 				closer, ok := adapter.(providers.PreparationCarrierCloser)
 				if !ok {
 					closeErr = errors.New("PREPARATION_RESOURCE_CARRIER_UNSUPPORTED")
@@ -633,7 +563,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 			evidenceErr = errors.Join(evidenceErr, errors.New("PREPARATION_CLOSURE_UNCONFIRMED"))
 		}
 		if a.PreparationSources != nil {
-			evidenceErr = errors.Join(evidenceErr, a.PreparationSources.AfterPreparationSourceClose(bound, r, resource, owner.sourceTermination))
+			evidenceErr = errors.Join(evidenceErr, a.PreparationSources.AfterPreparationSourceClose(bound, r, resource, nil))
 		}
 	}
 	lock.Lock()
@@ -696,7 +626,6 @@ func (a *Authority) retirePreparationBinding(ctx context.Context, r contracts.Pr
 	}
 	next := d
 	next.PreparationID, next.SessionID, next.ConnectionGeneration = "", "", ""
-	next.Fenced = false
 	next.Readiness = make(map[string]contracts.Readiness, len(d.Readiness)+1)
 	for key, value := range d.Readiness {
 		next.Readiness[key] = value
@@ -856,7 +785,7 @@ func (a *Authority) supersedePreparationBinding(ctx context.Context, id, prepara
 			record.ErrorCode = "PREPARATION_SUPERSEDED"
 		}
 	}
-	device.PreparationID, device.Fenced = "", false
+	device.PreparationID = ""
 	if device.Readiness == nil {
 		device.Readiness = map[string]contracts.Readiness{}
 	}

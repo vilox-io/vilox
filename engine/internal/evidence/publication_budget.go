@@ -19,13 +19,6 @@ func stageMetadataBudget(docs []store.Doc, events []store.EventData) (int64, err
 	return metadataBudget(docs, events, false)
 }
 
-// MetadataSizeBound lets a multi-step producer charge metadata before calling
-// json.Marshal, including the escaping of embedded RawMessages. It does not
-// reserve or publish anything; the caller owns its capture-memory reservation.
-func MetadataSizeBound(value any) (int64, error) {
-	return metadataBudget([]store.Doc{{Value: value}}, nil, true)
-}
-
 // Printable ASCII without JSON or HTML escape characters encodes at its
 // original length. The fixed allowance still covers quotes, field separators
 // and the extra quoting of a Go `json:",string"` field. Keep the worst-case
