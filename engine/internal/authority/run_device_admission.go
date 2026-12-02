@@ -35,7 +35,8 @@ func (a *Authority) ValidateRunDevice(ctx context.Context, workspace, deviceID, 
 	if device.Readiness["program"].Status != "ready" {
 		return device, errors.New("NATIVE_TRANSPORT_NOT_REATTACHED")
 	}
-	if device.SessionID == "" || device.Control.Status != "connected" || device.Control.SessionID != device.SessionID {
+	// A stopped executor is admitted; the run lane starts it after acquiring the device.
+	if device.SessionID == "" {
 		return device, &Error{Code: "DEVICE_CONTROL_UNAVAILABLE", NotAdmitted: true, Settlement: "not_sent"}
 	}
 	policy, _, err := a.workspaceSnapshot(ctx, workspace)
