@@ -382,7 +382,8 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                               windowFactsReadAfterMs: Long? = null,
                               rootWindowId: Int? = null): List<CaptureGeneration.Change> {
         val changes = read.changes(after, through)
-            .filterNot { coveredPriorChange(it.event, windowFactsReadAfterMs) }
+            // WINDOWS_CHANGED is covered by re-measuring the window table and root identity.
+            .filterNot { coveredPriorChange(it.event, windowFactsReadAfterMs) || it.event.type == AccessibilityEvent.TYPE_WINDOWS_CHANGED }
             // The tree reads only the root window; changes in other windows are
             // discovered by re-measuring the window table before accepting.
             .filter { rootWindowId == null || it.event.windowId == rootWindowId }
