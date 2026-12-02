@@ -125,19 +125,20 @@ final class AgentControlMailbox {
       throw ViloxError.invalid("IOS_AGENT_CONTROL_OPERATION_RUNNING")
     }
     guard active == nil else { throw ViloxError.invalid("IOS_AGENT_CONTROL_FOREGROUND_BUSY") }
-    if let owner = try read("owner.json", Owner.self) {
-      if owner.closed {
-        guard request.method == "hello" else { throw ViloxError.invalid("IOS_AGENT_CONTROL_CLOSED") }
-        try save("owner.json", Owner(bootstrap: request.bootstrap, hash: request.bootstrapSHA256, closed: false))
-      } else {
-        guard owner.hash == request.bootstrapSHA256,
-              try PacketCapture.same(owner.bootstrap, request.bootstrap) else {
-          throw ViloxError.invalid("IOS_AGENT_CONTROL_OWNER_CHANGED")
-        }
+    let owner = try read("owner.json", Owner.self)
+    if request.method == "hello" {
+      if let owner {
+        let same = try PacketCapture.same(owner.bootstrap, request.bootstrap)
+        if owner.hash != request.bootstrapSHA256 || !same { capture = nil }
       }
-    } else {
-      guard request.method == "hello" else { throw ViloxError.invalid("IOS_AGENT_CONTROL_BOOTSTRAP_REQUIRED") }
       try save("owner.json", Owner(bootstrap: request.bootstrap, hash: request.bootstrapSHA256, closed: false))
+    } else {
+      guard let owner else { throw ViloxError.invalid("IOS_AGENT_CONTROL_BOOTSTRAP_REQUIRED") }
+      guard !owner.closed else { throw ViloxError.invalid("IOS_AGENT_CONTROL_CLOSED") }
+      guard owner.hash == request.bootstrapSHA256,
+            try PacketCapture.same(owner.bootstrap, request.bootstrap) else {
+        throw ViloxError.invalid("IOS_AGENT_CONTROL_OWNER_CHANGED")
+      }
     }
     try save(operationName, Operation(request: request, fingerprint: fingerprint))
     active = locator

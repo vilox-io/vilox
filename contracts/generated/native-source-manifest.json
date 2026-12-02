@@ -245,7 +245,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "0e22d71293bd0e59002881c0b9cf9308be1044c1e037132e14865b70aeecd022",
+    "sourceHash": "8eb685b049166bd5816a8b956990c49faa26a94c29470d2acf59da8876587902",
     "files": [
       {
         "path": "device/ios/AgentApp/Agent.entitlements",
@@ -253,7 +253,7 @@
       },
       {
         "path": "device/ios/AgentApp/AgentControlMailbox.swift",
-        "sha256": "244bc861d0dc7fe14e6e3147acd3387dd47472402b5c083c4e3c58f3febf3c4e"
+        "sha256": "a24a508ecc4f56c7bf421cac7cad4458b3604b948df2d75c55fe71d520535afc"
       },
       {
         "path": "device/ios/AgentApp/Info.plist",
@@ -378,7 +378,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "5ead11b377790ca3d78d26f187ee10e506c28fb0ebff9ac518ee32370da678ab",
+    "sourceHash": "b9b8f8628f2c3816c398a7f8c8f7bcc1a5761567f9d4e28bc2a7a99871405930",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -530,7 +530,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/networkcapture/CaptureClient.ets",
-        "sha256": "a61e2f3115d5277e0baeeb25d08395af62aa3613561e325e4813e107a70ef235"
+        "sha256": "bb5826e5fbb56fb70c2f79751cb751bbc261bf343c935ea4764b5808b02ee2f1"
       },
       {
         "path": "device/harmony/entry/src/main/ets/networkcapture/CapturePanel.ets",
