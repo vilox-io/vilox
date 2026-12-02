@@ -88,8 +88,8 @@ func routeOwner(r record) string {
 	return hex.EncodeToString(h[:])
 }
 
-func (m *Manager) reserveRelay(ctx context.Context, upstream string) (*relay, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+func (m *Manager) reserveRelay(ctx context.Context, listen, upstream string) (*relay, error) {
+	ln, err := net.Listen("tcp", listen)
 	if err != nil {
 		return nil, err
 	}
