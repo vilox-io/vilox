@@ -12,14 +12,6 @@ func (s *Server) systemOperation(ctx context.Context, p authz.Principal, r contr
 	x := r.Params
 	ws := r.WorkspaceID
 	switch r.Method {
-	case "request.status":
-		status, err := s.Store.RequestStatus(ctx, p.ID, ws, str(x, "method"), str(x, "requestId"))
-		if err != nil {
-			return nil, err
-		}
-		record := status.(map[string]any)
-
-		return record, nil
 	case "studio.status":
 		return map[string]any{"protocolVersion": contracts.ProtocolVersion, "schemaHash": contracts.SchemaHash, "state": "ready", "workspaceAuthority": "studio", "lanControl": false}, nil
 	case "studio.snapshot":

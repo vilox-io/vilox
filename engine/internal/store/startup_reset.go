@@ -18,7 +18,6 @@ const startupKeepPredicate = `kind IN (
 
 var startupRuntimeTables = []string{
 	"events",
-	"requests",
 	"evidence_index",
 	"evidence_objects",
 	"evidence_object_refs",

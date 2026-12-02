@@ -73,8 +73,8 @@ type RequestReference struct {
 	Dispatch    DispatchState `json:"dispatch"`
 }
 
-// CallError retains the exact request.status locator and canonical public
-// API error. It never contains the request body or raw transport error.
+// CallError retains the request reference for diagnostics and the canonical
+// public API error. It never contains the request body or raw transport error.
 // Transport ambiguity is not permission to replay a mutation.
 type CallError struct {
 	Request    RequestReference   `json:"request"`

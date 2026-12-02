@@ -557,7 +557,7 @@ def verify(plugin, *, emit=True):
     catalog = read_json(runtime / 'worker/dist/generated/schema.json')['x-methods']
     expected = {'vilox_workspace'} | {info['mcp'] for name, info in catalog.items()
         if info['mcp'] and (name in {'studio.status', 'workspace.list'} or
-            info['workspace'] == 'optional' and (name.startswith('device.') or name == 'request.status'))}
+            info['workspace'] == 'optional' and name.startswith('device.'))}
     if tools != expected:
         raise SystemExit('Unbound MCP differs from the bundled device/bootstrap catalog')
     receipt = {'status': 'verified', 'plugin': str(plugin), 'version': metadata['version'],

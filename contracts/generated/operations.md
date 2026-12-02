@@ -137,7 +137,6 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `report.get` | `vilox trace show` | `vilox_trace` | view | required | `view` |
 | `report.open` | — | `vilox_trace` | view | required | `view` |
 | `report.renew` | — | `vilox_trace` | view | required | `view` |
-| `request.status` | `vilox inspect request` | `vilox_act` | view | optional | `view` |
 | `run.assign` | `vilox test assign` | `vilox_test_run` | run | required | `run` |
 | `run.cancel` | `vilox test cancel` | `vilox_test_run` | run | required | `run` |
 | `run.cancelDevice` | `vilox test cancel-device` | `vilox_test_run` | run | required | `run` |

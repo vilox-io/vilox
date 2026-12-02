@@ -16,43 +16,6 @@ import (
 	"dev.vilox/engine/internal/workersup"
 )
 
-func (s *Server) writeMutationFailure(w http.ResponseWriter, operation contracts.APIResponse, code string) {
-	response := s.response(nil, errors.New(code))
-	// This receipt contains only MockSet identity and per-target outcomes. Keep
-	// it even if sealing/storing the request result also fails; never copy a
-	// generic successful result.
-	if operation.Error.Code == "NETWORK_APPLY_RECEIPT_NOT_DURABLE" {
-		response.Error.Data = map[string]any{"operationError": operation.Error}
-	}
-	if operation.Error.Code == "APP_OPERATION_RESULT_UNCONFIRMED" {
-		response.Error.Data = operation.Error.Data
-	}
-	// A terminal App operation reports its platform failure code rather than
-	// the transport uncertainty code. Preserve its locator and failure detail
-	// when saving the request receipt itself is what failed.
-	if data, ok := operation.Error.Data.(map[string]any); ok {
-		if _, ok := data["operationId"].(string); ok {
-			response.Error.Data = data
-		}
-	}
-	if op, ok := operation.Result.(contracts.AppOperation); ok && op.OperationID != "" {
-		response.Error.Data = map[string]any{"operationId": op.OperationID}
-	}
-	if data, ok := operation.Error.Data.(map[string]any); ok {
-		if receipt, ok := data["reportExport"].(contracts.ExportFailureReceipt); ok {
-			response.Error.Data = map[string]any{"reportExport": receipt}
-		}
-	}
-	if archive, ok := operation.Result.(contracts.ReportArchive); ok && archive.ArchiveID != "" {
-		// The descriptor was published even if the request receipt was not.
-		// Preserve only its cleanup identity, never claim a successful export.
-		response.Error.Data = map[string]any{"reportExport": contracts.ExportFailureReceipt{ArchiveID: archive.ArchiveID, RunID: archive.RunID, Retired: false}}
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusServiceUnavailable)
-	json.NewEncoder(w).Encode(response)
-}
-
 // Evidence memory stays reserved until the HTTP writer has consumed the
 // encoded response, including client-disconnect and encoding-error paths.
 type ownedResponse struct {

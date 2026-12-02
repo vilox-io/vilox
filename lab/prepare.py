@@ -539,19 +539,7 @@ def settle_run(engine, output, receipt, timeout):
     if not intent or intent['state'] in ('not_started', 'start_rejected', 'sealed'):
         return
     if not intent.get('runId'):
-        # Read the original RPC intent; an unknown start never authorizes replay.
-        status = engine.call('request.status', {'method': 'run.start', 'requestId': intent['startRequestId']})
-        result = status.get('result') if isinstance(status, dict) and status.get('status') == 'complete' else None
-        failure = result.get('error') if isinstance(result, dict) else None
-        if (isinstance(failure, dict) and isinstance(failure.get('code'), str)
-                and failure['code'] and failure['code'] not in UNKNOWN_RPC_CODES):
-            intent['state'], intent['startError'] = 'start_rejected', failure['code']
-            write_receipt(output, receipt)
-            return failure['code']
-        if not isinstance(result, dict) or 'result' not in result or result.get('error'):
-            raise RuntimeError('LAB_RUN_START_UNCONFIRMED: ' + intent['startRequestId'])
-        read_run(result['result'], engine, intent)
-        write_receipt(output, receipt)
+        raise RuntimeError('LAB_RUN_START_UNCONFIRMED: ' + intent['startRequestId'])
     if intent['state'] == 'sealed':
         return
     # One cancellation attempt. Even a lost/error response is followed only by
@@ -576,23 +564,6 @@ def settle_run(engine, output, receipt, timeout):
         time.sleep(min(0.2, max(0, deadline - time.monotonic())))
 
 
-def recover_request(engine, method, request_id):
-    status = engine.call('request.status', {'method': method, 'requestId': request_id})
-    if not isinstance(status, dict) or status.get('status') != 'complete':
-        raise RuntimeError(f'{method.upper().replace(".", "_")}_UNCONFIRMED: {request_id}')
-    result = status.get('result')
-    if not isinstance(result, dict):
-        raise RuntimeError(f'{method.upper().replace(".", "_")}_RESPONSE_INVALID: {request_id}')
-    failure = result.get('error')
-    if failure:
-        if not isinstance(failure, dict) or not isinstance(failure.get('code'), str) or not failure['code']:
-            raise RuntimeError(f'{method.upper().replace(".", "_")}_RESPONSE_INVALID: {request_id}')
-        raise RPCError(failure['code'], method, request_id, failure['code'] in UNKNOWN_RPC_CODES)
-    if 'result' not in result:
-        raise RuntimeError(f'{method.upper().replace(".", "_")}_RESPONSE_INVALID: {request_id}')
-    return result['result']
-
-
 def mutation(engine, intent, method, params):
     request_id = intent['requestId']
     try:
@@ -603,9 +574,7 @@ def mutation(engine, intent, method, params):
             intent['state'] = 'rejected'
             raise
         intent['state'] = 'unknown'
-        result = recover_request(engine, method, request_id)
-        intent['state'] = 'response_recovered'
-        return result
+        raise
 
 
 def projected_network_session(engine, device_id, definition, session_ref):
