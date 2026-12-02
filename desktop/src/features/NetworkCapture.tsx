@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { call } from "../bridge";
-import { captureAuthorityMatches, captureHostRoutes, capturePreparationAvailable, capturePreparationScopes, captureReady } from "../network-capture";
-import type { Device, HarmonyCertificateTrust, HostServiceRoute, IOSProxyPreparation, NetworkSessionCapture, NetworkCaptureAuthority, NetworkCaptureEnvironment, NetworkCaptureMaterials, NetworkCaptureScope, NetworkSession } from "../generated/protocol";
+import { captureAuthorityMatches, capturePreparationScopes, captureReady } from "../network-capture";
+import type { Device, HarmonyCertificateTrust, IOSProxyPreparation, NetworkSessionCapture, NetworkCaptureAuthority, NetworkCaptureEnvironment, NetworkCaptureMaterials, NetworkCaptureScope, NetworkSession } from "../generated/protocol";
 import type { Perform } from "../types";
 import { deviceLabel } from "../device-state";
 
@@ -110,17 +110,6 @@ export function NetworkCaptureStatus({ session, device }: { session: NetworkSess
   </div>;
 }
 
-function HostRouteServerTrust({ route }: { route: HostServiceRoute }) {
-  // Upstream trust is decided by the Engine from the certificate chain (system
-  // roots or the single Vilox CA; hostname and chain always verified). Only the
-  // outcome is shown, never a trust choice.
-  const state = !route.hostOrigin.startsWith("https://") ? "HTTP 服务，无需证书校验"
-    : route.errorCode ? route.errorCode : route.state === "ready" ? "证书校验正常" : "尚未完成证书校验";
-  return <section aria-label="服务器证书校验">
-    <p><strong>服务器证书校验</strong> · <code>{route.hostOrigin}</code>：{state}</p>
-  </section>;
-}
-
 const harmonyCertificateStates: Record<HarmonyCertificateTrust["state"], string> = {
   enabled: "已找到并启用本次 CA，无需重复安装",
   disabled: "已找到本次 CA，但尚未启用",
@@ -163,8 +152,6 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
-  const [routeInventory, setRouteInventory] = useState<{ key: string; routes: HostServiceRoute[]; loading: boolean; error: string } | null>(null);
-  const [requestedHostRouteId, setRequestedHostRouteId] = useState("");
   const [requestedKind, setRequestedKind] = useState<NetworkCaptureScope["kind"] | "">("");
   const [edited, setEdited] = useState(false);
   const [manualPreparation, setManualPreparation] = useState(false);
@@ -189,7 +176,6 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
   const authorityMatches = captureAuthorityMatches(session, authority);
   const matching = authorityMatches && (!device || !!capture &&
     capture.scope.deviceIdentity === device.platformIdentityRef && capture.scope.bootIdentity === device.bootIdentity && capture.scope.connectionGeneration === device.connectionGeneration);
-  const ready = (hostRouteCapture ? !!environment?.hostRouteAvailable : capturePreparationAvailable(environment) && !environment?.captureErrorCode) && captureReady(session, authority, device);
   const granted = !!capture?.scopeHash && capture.grant?.scopeHash === capture.scopeHash;
   const approvedPreparationPending = granted && capture?.state === "preparing";
   const awaitingHarmonyConsentUI = approvedPreparationPending && device?.platform === "harmony" && device.kind === "physical" &&
@@ -200,7 +186,7 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
     owner.current.mounted = true;
     return () => { owner.current.mounted = false; owner.current.revision++; };
   }, []);
-  useEffect(() => { setMaterials(null); setError(""); setRequestedKind(""); setRequestedHostRouteId(""); setRequestedApps(appIds.join("\n")); setEdited(false); setManualPreparation(false); }, [scopeKey]);
+  useEffect(() => { setMaterials(null); setError(""); setRequestedKind(""); setRequestedApps(appIds.join("\n")); setEdited(false); setManualPreparation(false); }, [scopeKey]);
   useEffect(() => {
     let active = true;
     setEnvironment(null);
@@ -210,39 +196,20 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
     }).catch(cause => { if (active) setError(cause instanceof Error ? cause.message : "当前接入环境无法读取。"); });
     return () => { active = false; };
   }, [workspace, session.sessionId, session.owner.kind, session.state, online, revision]);
-  const routeKey = JSON.stringify([key, session.deviceId, device?.platformIdentityRef, device?.platform, device?.bootIdentity, device?.connectionGeneration, session.owner.kind, session.state, online, revision]);
-  const routeOwner = useRef(routeKey);
-  routeOwner.current = routeKey;
-  useEffect(() => {
-    let active = true;
-    setRouteInventory(null);
-    if (!online || !environment?.hostRouteAvailable || session.owner.kind !== "manual" || session.state !== "active" || !device) return;
-    setRouteInventory({ key: routeKey, routes: [], loading: true, error: "" });
-    void call("device.route.list", workspace, {}).then(routes => {
-      if (active && routeOwner.current === routeKey) setRouteInventory({ key: routeKey, routes, loading: false, error: "" });
-    }).catch(cause => {
-      if (active && routeOwner.current === routeKey) setRouteInventory({ key: routeKey, routes: [], loading: false, error: cause instanceof Error ? cause.message : String(cause) });
-    });
-    return () => { active = false; };
-  }, [routeKey, environment?.hostRouteAvailable]);
-  const routes = captureHostRoutes(routeInventory?.key === routeKey ? routeInventory.routes : [], workspace, session, device);
-  const selectedRoute = routes.find(route => route.routeId === requestedHostRouteId);
-  const preparedRoute = matching && hostRouteCapture && capture?.scope.workspaceId === workspace &&
-    capture.scope.sessionId === session.sessionId && capture.scope.deviceId === session.deviceId
-    ? routes.find(route => route.routeId === capture.scope.requested.hostRouteId && route.routeId === capture.facts.hostRouteId) : undefined;
-  const available = capturePreparationScopes(environment);
-  const defaultScopes = available.filter(value => value !== "host-route" && value !== "explicit-proxy");
+  const available: NetworkCaptureScope["kind"][] = capturePreparationScopes(environment).filter(value => value !== "host-route");
+  const defaultScopes = available.filter(value => value !== "explicit-proxy");
   const iosSimulator = device?.platform === "ios" && device.kind === "simulator";
   const existingKind = capture?.scope.requested.kind;
   const kind = requestedKind || (existingKind && available.includes(existingKind) ? existingKind : iosSimulator ? "" : defaultScopes.includes("apps") && requestedApps.trim() ? "apps" : defaultScopes.includes("connection") ? "connection" : defaultScopes.length === 1 ? defaultScopes[0] : "");
   const apps = requestedApps.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
   const serviceIds = kind === "shared-host" ? environment?.hostProxy?.primaryServices ?? [] : [];
-  const preparationAvailable = capturePreparationAvailable(environment);
-  const currentCaptureAvailable = kind === "host-route" ? !!environment?.hostRouteAvailable : kind === "explicit-proxy" ? !!environment?.explicitProxyAvailable : !!environment?.captureAvailable && environment.requestedScopes.some(scope => scope === kind);
+  const preparationAvailable = available.length > 0;
+  const ready = preparationAvailable && !environment?.captureErrorCode && captureReady(session, authority, device);
+  const currentCaptureAvailable = kind === "explicit-proxy" ? !!environment?.explicitProxyAvailable : !!environment?.captureAvailable && environment.requestedScopes.some(scope => scope === kind);
   const canPrepare = preparationAvailable && !!environment && !!kind && available.includes(kind) &&
     (kind !== "shared-host" || preparationAuthority.kind === "manual") &&
-    (kind === "host-route" ? !!selectedRoute : (kind !== "apps" || apps.length > 0) && (kind !== "shared-host" || serviceIds.length > 0));
-  const preparationKey = JSON.stringify([key, preparationAuthority, kind, apps, serviceIds, requestedHostRouteId, device?.platformIdentityRef, device?.bootIdentity, device?.connectionGeneration]);
+    (kind !== "apps" || apps.length > 0) && (kind !== "shared-host" || serviceIds.length > 0);
+  const preparationKey = JSON.stringify([key, preparationAuthority, kind, apps, serviceIds, device?.platformIdentityRef, device?.bootIdentity, device?.connectionGeneration]);
   const blocked = busy;
   useEffect(() => { onBlocked?.(blocked || edited || !!environment?.captureErrorCode && kind !== "host-route" && kind !== "explicit-proxy"); }, [blocked, edited, environment?.captureErrorCode, kind, onBlocked]);
   useEffect(() => { onAvailability?.(currentCaptureAvailable); }, [currentCaptureAvailable, onAvailability]);
@@ -292,31 +259,29 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
     prepared.current.add(preparationKey);
     const value = await mutate(() => call("network.prepare", workspace, {
       sessionId: session.sessionId, expectedGeneration: session.generation,
-      captureScope: kind === "host-route" ? { kind, hostRouteId: selectedRoute!.routeId } : { kind, ...(kind === "apps" ? { appIds: apps } : {}) }, serviceIds, authority: preparationAuthority,
+      captureScope: { kind, ...(kind === "apps" ? { appIds: apps } : {}) }, serviceIds, authority: preparationAuthority,
     }));
     if (value && owner.current.mounted && owner.current.revision === visit) { setEdited(false); setManualPreparation(false); }
   }
   useEffect(() => {
-    if (iosSimulator || kind === "host-route" || kind === "explicit-proxy" || !automatic || edited || disabled || !canPrepare || capture && ["preparing", "closing"].includes(capture.state)) return;
+    if (iosSimulator || kind === "explicit-proxy" || !automatic || edited || disabled || !canPrepare || capture && ["preparing", "closing"].includes(capture.state)) return;
     if (prepared.current.has(preparationKey)) return;
     void prepare();
-  }, [automatic, edited, disabled, canPrepare, matching, key, session.generation, kind, requestedApps, environment, hostRouteCapture, authority.kind, iosSimulator]);
+  }, [automatic, edited, disabled, canPrepare, matching, key, session.generation, kind, requestedApps, environment, authority.kind, iosSimulator]);
   return <section className="capture-controls" aria-label="准备网络会话">
     <h3>{deviceLabel(device, session.deviceId || "独立电脑客户端")} · 网络接入</h3>
     <NetworkCaptureStatus session={session} device={device} />
-    {preparedRoute && <HostRouteServerTrust route={preparedRoute} />}
     {!session.deviceId && <p>此会话只开启独立代理。设备权限准备需要明确关联设备；电脑客户端按当前代理地址自行接入。</p>}
     {environment && <>
       <dl className="capture-facts">
-        <div><dt>{kind === "host-route" || iosSimulator ? "所选接入方式" : "平台默认接入方式"}</dt><dd>{kind === "explicit-proxy" ? "客户端显式 HTTP 代理连接" : kind === "host-route" ? "已拥有的设备反向路由（显式选择）" : kind === "shared-host" ? "Mac 共享系统 HTTP(S) 代理（明确选择）" : iosSimulator && kind === "apps" ? captureModes["transparent-proxy"] : captureModes[environment.captureMode]}</dd></div>
-        <div><dt>产品支持的准备范围</dt><dd>{capturePreparationAvailable(environment) ? capturePreparationScopes(environment).map(value => scopes[value]).join("、") : "暂无可用范围"}</dd></div>
+        <div><dt>{iosSimulator ? "所选接入方式" : "平台默认接入方式"}</dt><dd>{kind === "explicit-proxy" ? "客户端显式 HTTP 代理连接" : kind === "shared-host" ? "Mac 共享系统 HTTP(S) 代理（明确选择）" : iosSimulator && kind === "apps" ? captureModes["transparent-proxy"] : captureModes[environment.captureMode]}</dd></div>
+        <div><dt>产品支持的准备范围</dt><dd>{preparationAvailable ? available.map(value => scopes[value]).join("、") : "暂无可用范围"}</dd></div>
       </dl>
-      {kind !== "explicit-proxy" && environment.captureErrorCode && <p role="status" className="warning-text">平台默认接入方式（{captureModes[environment.captureMode]}）配置或就绪错误：<code>{environment.captureErrorCode}</code>。默认方式尚未就绪；已拥有的反向路由仍按实际清单、范围批准和接入事实独立核对。</p>}
+      {kind !== "explicit-proxy" && environment.captureErrorCode && <p role="status" className="warning-text">平台默认接入方式（{captureModes[environment.captureMode]}）配置或就绪错误：<code>{environment.captureErrorCode}</code>。默认方式尚未就绪。</p>}
       {!preparationAvailable && <p role="status" className="warning-text">当前设备接入暂不可用，不能准备新的抓包。已有会话仍可读取结果并收尾。</p>}
     </>}
     {kind === "shared-host" && <p>此范围会修改所选 Mac 网络连接的 HTTP(S) 系统代理，结束或原事务退出后按完整原值恢复；不需要填写 IP 或端口。请先检查准备后的完整配置，再明确批准。它只用于手工抓包与 Mock。</p>}
     {kind === "explicit-proxy" && <p>客户端须已支持显式 HTTP 代理，并使用当前会话或尝试提供的端点。此模式只捕获该端点的真实连接；范围批准后可开始 Run，实际请求仍须流量证据。不修改系统网络配置。</p>}
-    {environment?.hostRouteAvailable && preparationAuthority.kind === "definition" && <p className="muted">冻结目标可使用明确选择的原反向路由。请手工选择并准备路由范围，再按读回范围批准；准备不会自动选择路由、授权或启用捕获。</p>}
     {kind !== "host-route" && kind !== "explicit-proxy" && environment?.limitations.map((item, index) => <p className="warning-text" key={index}>{item}</p>)}
     {session.owner.kind === "manual" && session.deviceId && session.state === "active" && <>
       {preparationAvailable && !matching && <p>可为{authority.kind === "definition" ? "本次冻结目标" : "手工联调"}准备接入。批准仅绑定本会话、设备及所示范围。</p>}
@@ -329,24 +294,9 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
           <option value="">选择实际支持的范围</option>{available.map(value => <option value={value} key={value} disabled={value === "shared-host" && preparationAuthority.kind !== "manual"}>{scopes[value]}{value === "shared-host" ? "（仅手工联调）" : ""}</option>)}
         </select></label>
         {kind === "apps" && <label>允许捕获的 App（每行一个）<textarea aria-label="允许捕获的 App" value={requestedApps} disabled={disabled || !preparationAvailable} onChange={event => { setRequestedApps(event.target.value); setEdited(true); }} /></label>}
-        {kind === "host-route" && <section aria-label="选择已拥有的设备反向路由">
-          <label>已就绪的反向路由<select aria-label="路由捕获范围" value={requestedHostRouteId} disabled={disabled || routeInventory?.loading || !environment.hostRouteAvailable} onChange={event => { setRequestedHostRouteId(event.target.value); setEdited(true); }}>
-            <option value="">明确选择此会话设备的路由</option>
-            {routes.map(route => <option key={route.routeId} value={route.routeId}>{route.routeId} · {route.deviceAddress} → {route.hostAddress}</option>)}
-            {requestedHostRouteId && !selectedRoute && <option value={requestedHostRouteId}>原所选路由当前不在匹配清单中</option>}
-          </select></label>
-          {routeInventory?.key === routeKey && routeInventory.loading && <p role="status">正在读取当前设备的路由清单…</p>}
-          {routeInventory?.key === routeKey && routeInventory.error && <p role="alert">路由清单读取失败：{routeInventory.error}</p>}
-          {routeInventory?.key === routeKey && !routeInventory.loading && !routeInventory.error && !routes.length && <p role="status">当前没有与此设备身份及现有路由记录匹配的已就绪反向路由。请先在设备服务中建立所需路由，再刷新接入环境。</p>}
-          {selectedRoute && <>
-            <p>仅此路由：<code>{selectedRoute.routeId}</code> · 设备地址 <code>{selectedRoute.deviceAddress}</code> · 本机目标 <code>{selectedRoute.hostAddress}</code></p>
-            <HostRouteServerTrust route={selectedRoute} />
-          </>}
-          <p>仅捕获此路由在本次采集接入启用后建立的新连接，旧连接不自动纳入；不证明 App UID 归属，不改写 App 请求，不修改这台 Mac 的网络配置。路由就绪不证明已有流量或 TLS 信任。</p>
-        </section>}
-        {(!automatic || iosSimulator || edited ||  kind === "host-route" || kind === "explicit-proxy") && <button type="button" disabled={disabled || !canPrepare} onClick={() => void prepare()}>{manualPreparation ? "准备手工捕获范围" : "准备设备流量接入"}</button>}
+        {(!automatic || iosSimulator || edited || kind === "explicit-proxy") && <button type="button" disabled={disabled || !canPrepare} onClick={() => void prepare()}>{manualPreparation ? "准备手工捕获范围" : "准备设备流量接入"}</button>}
         {edited && <p role="status">范围已修改，请先准备新范围，再按引擎读回的范围批准。</p>}
-        {automatic && preparationAvailable && !canPrepare && <p className="warning-text">请补齐实际支持的范围、App 或所选路由；iOS 模拟器、路由捕获与客户端显式代理须点击按钮明确准备，尚未发起运行。</p>}
+        {automatic && preparationAvailable && !canPrepare && <p className="warning-text">请补齐实际支持的范围或 App；iOS 模拟器与客户端显式代理须点击按钮明确准备，尚未发起运行。</p>}
       </div>}
       {capture && authorityMatches && !edited && <>
         <div className="capture-authorization" aria-label="本次网络权限范围">
@@ -376,11 +326,11 @@ export function NetworkCaptureControls({ workspace, session, devices, online, pe
             : "网络准备可继续；每台设备执行前引擎仍会核对冻结 App、设备身份和完整权限。"}</p>}
         </div>
       </>}
-      {matching && !edited && <button type="button" disabled={disabled || !preparationAvailable} onClick={() => {
-        setRequestedKind(capture!.scope.requested.kind); setRequestedHostRouteId(capture!.scope.requested.hostRouteId ?? ""); setRequestedApps(capture!.scope.requested.appIds?.join("\n") ?? ""); setEdited(true);
+      {matching && !edited && !hostRouteCapture && <button type="button" disabled={disabled || !preparationAvailable} onClick={() => {
+        setRequestedKind(capture!.scope.requested.kind); setRequestedApps(capture!.scope.requested.appIds?.join("\n") ?? ""); setEdited(true);
       }}>调整本次捕获范围</button>}
-      {manualPrincipalId && authority.kind === "definition" && !manualPreparation && <button type="button" disabled={disabled || !capturePreparationAvailable(environment)} onClick={() => {
-        setRequestedKind(capture?.scope.requested.kind ?? ""); setRequestedHostRouteId(capture?.scope.requested.hostRouteId ?? ""); setRequestedApps(capture?.scope.requested.appIds?.join("\n") ?? appIds.join("\n"));
+      {manualPrincipalId && authority.kind === "definition" && !manualPreparation && !hostRouteCapture && <button type="button" disabled={disabled || !preparationAvailable} onClick={() => {
+        setRequestedKind(capture?.scope.requested.kind ?? ""); setRequestedApps(capture?.scope.requested.appIds?.join("\n") ?? appIds.join("\n"));
         setManualPreparation(true); setEdited(true);
       }}>改为手工捕获准备</button>}
       <div className="actions">

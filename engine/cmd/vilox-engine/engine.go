@@ -228,6 +228,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	// rebind executor for that device's existing Sessions.
 	a.ConnectionChanged = server.AutoRebindDevice
 	orch.RebindRunSession = server.RebindRunSession
+	orch.EnsureRunNetwork = server.EnsureRunNetwork
 	instance := runtimecontrol.Instance{RuntimeID: runtimecontrol.ID("runtime"), StoreID: storeIdentity.ID, StateRoot: c.root, Socket: c.socket, OperatorSocket: server.OperatorSocket, PID: os.Getpid(), StartedAt: store.Now(), Phase: "ready", ProtocolVersion: contracts.ProtocolVersion, SchemaHash: contracts.SchemaHash, WebURL: browserURL}
 	if c.payloadManifest != "" {
 		manifest, err := payload.Load(c.payloadManifest)

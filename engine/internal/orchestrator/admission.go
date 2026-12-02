@@ -8,19 +8,27 @@ import (
 	"dev.vilox/engine/internal/workersup"
 )
 
-// A Run consumes only the NetworkTestSession the caller explicitly selected
-// (networkSessions[deviceId] = sessionRef). The Engine never scans for, picks
-// or creates a Session on the caller's behalf: one Run binds and verifies one
-// device identity, route, CA, Mock pin and grant exactly once, through that
-// explicit sessionRef. Validation of the selected Session itself happens in
+// A Run consumes the NetworkTestSession the caller selected
+// (networkSessions[deviceId] = sessionRef), or the Engine opens one when the
+// caller did not select a Session for a device that needs network. One Run
+// still binds and verifies one device identity, route, CA, Mock pin and grant
+// exactly once. Validation of the selected Session itself happens in
 // validateDeviceAdmission before any device input.
-func (o *Orchestrator) requireNetworkSessions(devices []string, selected map[string]string, needs map[string]bool) (map[string]string, error) {
+func (o *Orchestrator) requireNetworkSessions(ctx context.Context, workspace, definitionHash string, devices []string, selected map[string]string, needs map[string]bool) (map[string]string, error) {
+	result := maps.Clone(selected)
 	for _, id := range devices {
-		if needs[id] && selected[id] == "" {
-			return nil, errors.New("NETWORK_TEST_SESSION_REQUIRED")
+		if needs[id] && result[id] == "" {
+			sessionID, err := o.EnsureRunNetwork(ctx, workspace, id, definitionHash)
+			if err != nil {
+				return nil, err
+			}
+			if result == nil {
+				result = map[string]string{}
+			}
+			result[id] = sessionID
 		}
 	}
-	return maps.Clone(selected), nil
+	return result, nil
 }
 
 func (o *Orchestrator) validateDeviceAdmission(ctx context.Context, definition workersup.Definition, devices []string, networkSessions map[string]string) error {

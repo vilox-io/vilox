@@ -31,6 +31,7 @@ type Orchestrator struct {
 	Workers          *workersup.Supervisor
 	Model            *model.Gateway
 	RebindRunSession func(context.Context, contracts.Run, string) error
+	EnsureRunNetwork func(ctx context.Context, workspace, deviceID, definitionHash string) (string, error)
 	mu               sync.Mutex
 	runMu            sync.Mutex
 	active           map[string]managedRun
@@ -400,7 +401,7 @@ func (o *Orchestrator) startRun(ctx context.Context, workspace, definition strin
 			needs[r.Assignments[i].DeviceID] = true
 		}
 	}
-	r.NetworkSessions, e = o.requireNetworkSessions(devices, networkSessions, needs)
+	r.NetworkSessions, e = o.requireNetworkSessions(ctx, workspace, r.DefinitionHash, devices, networkSessions, needs)
 	if e != nil {
 		return contracts.Run{}, e
 	}

@@ -116,26 +116,6 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 			return nil, err
 		}
 		return sessions, nil
-	case "network.testSessions":
-		return s.networkTestSessions(ctx, ws, x)
-	case "network.testSession.start":
-		params, err := decodeParams[networkTestSessionStartParams](x)
-		if err != nil {
-			return nil, err
-		}
-		return s.startNetworkTestSession(ctx, p, ws, r.RequestID, params)
-	case "network.testSession.rebind":
-		params, err := decodeParams[networkTestSessionRebindParams](x)
-		if err != nil {
-			return nil, err
-		}
-		return s.rebindNetworkTestSession(ctx, p, ws, params)
-	case "network.testSession.stop":
-		params, err := decodeParams[networkTestSessionStopParams](x)
-		if err != nil {
-			return nil, err
-		}
-		return s.stopNetworkTestSession(ctx, p, ws, params)
 	case "network.flows":
 		return s.Net.FlowPage(ctx, ws, str(x, "sessionId"), str(x, "bindingId"), str(x, "cursor"), networkPageLimit(x))
 	case "network.decodeProto":
@@ -185,23 +165,6 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 		}
 		_, e = s.Store.GetInWorkspace(ctx, "network_session", session.SessionID, ws, &session)
 		return session, e
-	case "network.prepareRoute":
-		var session netplane.Session
-		if _, e := s.Store.GetInWorkspace(ctx, "network_session", str(x, "sessionId"), ws, &session); e != nil {
-			return nil, e
-		}
-		if session.DeviceID == "" {
-			return nil, errors.New("NETWORK_DEVICE_ASSOCIATION_REQUIRED")
-		}
-		device, e := s.Authority.Device(ctx, session.DeviceID)
-		if e != nil {
-			return nil, e
-		}
-		request, e := decodeParams[contracts.ProxyRouteRequest](x["route"])
-		if e != nil {
-			return nil, e
-		}
-		return s.Net.PrepareProxyRoute(ctx, ws, session.SessionID, device, request)
 	case "network.route":
 		if s.Net.Routes == nil {
 			return nil, errors.New("PROXY_ROUTE_MANAGER_UNAVAILABLE")
