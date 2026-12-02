@@ -27,10 +27,10 @@ test('TLS 资格：原始握手 alert 空 application 域与历史录制边界�
   if (args.labServer !== prepared.httpOrigin || args.labServerInstance !== prepared.serverInstance) {
     throw new Error('TLS_QUALIFICATION_FROZEN_ORIGIN_CHANGED');
   }
-  // This endpoint is self-signed by the fixture and untrusted by the device;
-  // the App's ordinary REST implementation and system trust remain unchanged.
+  // 这次启动不带 fixture 锚点，App 只用系统信任访问 fixture 自签名、设备不信任的端点。
   await context.app.terminate();
-  await context.app.launch({ arguments: { ...args, labServer: prepared.tlsOrigin } });
+  const { labFixtureTLS: _fixture, ...systemTrustArgs } = args;
+  await context.app.launch({ arguments: { ...systemTrustArgs, labServer: prepared.tlsOrigin } });
   await id(context, 'lab-nav-network').scrollIntoViewIfNeeded({ direction: 'up' });
   await id(context, 'lab-nav-network').click();
   await id(context, 'lab-net-rest').click();
