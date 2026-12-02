@@ -6,7 +6,7 @@
   "files": {
     "desktop/src-tauri/src/generated_limits.rs": "305e1ef6de5df9faa5582a13ffbadac4bfc77a112446dfa4354fd57769df2bd7",
     "contracts/generated/operations.md": "1f22845d29612b94bda6c286fe4fcec8aa4834bbd105959bc71fb25f599c8caa",
-    "engine/internal/contracts/generated.go": "fef409deea26d9daded9ddb482a47f6257c272e7dd84d4829ecc562224374499",
+    "engine/internal/contracts/generated.go": "94fbd64a043bb1d8be2b5b950595c64862d9e41de9653b72dca3c0f2a5994e56",
     "engine/internal/contracts/schema.json": "f4524af84e96144caa3d25cc7a0f05743355531510747e74d0290771452a8b5b",
     "contracts/generated/protocol.ts": "c33b125e4c67ba8c13fa911708d84cb8b30fb7cfcf9607baeb456a96b1da5b44",
     "contracts/generated/schema.json": "f4524af84e96144caa3d25cc7a0f05743355531510747e74d0290771452a8b5b",
@@ -21,9 +21,9 @@
     "device/ios/Shared/schema.json": "70f06a92d08963f7b65236559514a0ca6d7802a5ac376db32bf05e752bd1aeb6",
     "device/harmony/entry/src/main/ets/protocol/Generated.ets": "ae81c566376d28e08ae9a6890e1653c91575cca5a81472f6d6f542827ca80e5a",
     "device/harmony/entry/src/main/resources/rawfile/schema.json": "70f06a92d08963f7b65236559514a0ca6d7802a5ac376db32bf05e752bd1aeb6",
-    "device/android/app/src/main/java/dev/vilox/mobile/NativeIdentity.kt": "97ae569a8443b7b6dcb0805da22fad183b05d92236b275133caa70a27430ea60",
-    "device/ios/Shared/NativeIdentity.swift": "63476d978c872a32ef33a0f179b318657ce79f32ba5a007262d1e362014d4a4f",
+    "device/android/app/src/main/java/dev/vilox/mobile/NativeIdentity.kt": "4f71854c6fb94723e177d650ed74500639b0f99bff36f889c3dda956ca071908",
+    "device/ios/Shared/NativeIdentity.swift": "1d66333b2c17adda317e5ef797b6b923a31b462b81ee3366e0db3e905f1921e4",
     "device/harmony/entry/src/main/ets/native/NativeIdentity.ets": "0c44493872a3f7815925233b3cb4cd244433f28ffe7b1f24d5429c0258b53e72",
-    "contracts/generated/native-source-manifest.json": "ed9807aecebb8eedd5311459d96fb71a428fa640a9ac151921ae24fd17a2fb8d"
+    "contracts/generated/native-source-manifest.json": "21f856189c79e2dab871599162fbdc3040e5160bf1c957d0e8e0cfd34fa3bb8c"
   }
 }
