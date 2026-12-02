@@ -154,30 +154,7 @@ func captureResult(result contracts.NativeNetworkCaptureResult, plan providers.N
 		return captureProtocol("NETWORK_CAPTURE_REPLY_CONSENT_INVALID")
 	}
 	if result.State == "closed" {
-		proof := result.AdmissionProof
-		if proof == nil || proof.Generation != plan.Owner.Generation || proof.PlanHash != result.PlanHash || proof.Basis != "source_terminated_and_generation_fenced" && proof.StopRequestID == "" || !result.TunClosed || !result.ProducersRetired || result.AppScopeApplied {
-			return captureProtocol("NETWORK_CAPTURE_REPLY_ADMISSION_INVALID")
-		}
-		switch proof.Basis {
-		case "fenced_before_admission":
-			if result.SystemConsent.State == "observed" {
-				return captureProtocol("NETWORK_CAPTURE_REPLY_ADMISSION_INVALID")
-			}
-		case "admitted_producers_drained":
-			if result.SystemConsent.State != "observed" {
-				return captureProtocol("NETWORK_CAPTURE_REPLY_ADMISSION_INVALID")
-			}
-		case "source_terminated_and_generation_fenced":
-			if proof.SourceTermination == nil || contracts.Validate("CaptureSourceTerminationProof", proof.SourceTermination) != nil {
-				return captureProtocol("NETWORK_CAPTURE_REPLY_ADMISSION_INVALID")
-			}
-			if result.Operation.Kind == "source_retirement" && (result.Operation.RequestID != proof.SourceTermination.RequestID || result.Operation.State != "completed") {
-				return captureProtocol("NETWORK_CAPTURE_REPLY_ADMISSION_INVALID")
-			}
-		default:
-			return captureProtocol("NETWORK_CAPTURE_REPLY_ADMISSION_INVALID")
-		}
-		if proof.Basis != "source_terminated_and_generation_fenced" && result.Operation.Kind == "stop" && (result.Operation.RequestID != proof.StopRequestID || result.Operation.State != "completed") {
+		if !result.TunClosed || !result.ProducersRetired || result.AppScopeApplied {
 			return captureProtocol("NETWORK_CAPTURE_REPLY_ADMISSION_INVALID")
 		}
 	} else if result.AdmissionProof != nil {

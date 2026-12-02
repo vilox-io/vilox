@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "f4524af84e96144caa3d25cc7a0f05743355531510747e74d0290771452a8b5b"
-const NativeSchemaHash = "70f06a92d08963f7b65236559514a0ca6d7802a5ac376db32bf05e752bd1aeb6"
+const SchemaHash = "2179d3c3ebd3de88371aa23b44d7d9a160b5059d06c8a9885fcb8cc8ecbfe9db"
+const NativeSchemaHash = "f0b7e67fd60e788b54101a804b6a415ee82e03adc88ee5488af500994802690d"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -5013,4 +5013,4 @@ var Methods = map[string]MethodInfo{
 	"device.connection.switchWireless": {"control.manual", true, true, "required", "devices connection switch-wireless", "", "", "Switch an already prepared Android or Harmony native execution session to the network carrier the Engine currently discovers for the same hardware identity, preserving its native identity, ownership, closure obligations and unknown-input fence. The caller never supplies an IP or port; zero or several discovered carriers return WIRELESS_CARRIER_NOT_DISCOVERED or WIRELESS_CARRIER_AMBIGUOUS. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "03eb031ee28dc99d4ff681d9507c9d5ce56dfe21255492c162bd990a252d6564", "ios": "d1db37c186a48f33236616e336b0f7131695358d42d841c544a8ecef4605fa76", "harmony": "e5be0a3231d764e13ac77cf94b76447da82a1085d7051ee18e7096dcbd8bbf1e"}
+var NativeSourceHashes = map[string]string{"android": "dc81ffc454bf95b0b10d392e3a214b78242fa4a31a9845b7416666ffa6e7ab1d", "ios": "ee90c92b966b459d69a97dc0dce963e18df0bbeabda18401ad417692a4433b56", "harmony": "ee0b1ac0a2356cd1b738a7c4f7375421c75eb5dfd44a5f6cdc0f21e3e2f61ace"}

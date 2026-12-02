@@ -18419,7 +18419,6 @@
                 },
                 "then": {
                   "required": [
-                    "admissionProof",
                     "systemConsent"
                   ]
                 }
