@@ -2,7 +2,6 @@ package dev.vilox.mobile
 
 import android.app.UiAutomation
 import android.content.Context
-import android.util.Base64
 import dev.vilox.mobile.protocol.PROTOCOL_VERSION
 import dev.vilox.mobile.protocol.NativeActRequest
 import dev.vilox.mobile.protocol.NativeActResult
@@ -11,10 +10,6 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.json.JSONObject
-import java.security.KeyStore
-import java.security.MessageDigest
-import java.security.cert.CertificateFactory
-import java.security.cert.X509Certificate
 
 /** The current execution session owns the single UI slot, including observation reads. */
 internal class NativeRuntime(
@@ -25,7 +20,6 @@ internal class NativeRuntime(
 ) {
     private val lifecycle = Any()
     private val validator = SchemaValidator(context)
-    private val networkCapture = NativeNetworkCapture(context, config)
     private val createExecutor = { session: ExecutionSession ->
         NativeExecutor(ui, session, config.allowedApps, context, userId, config.commandScript)
     }
@@ -40,37 +34,6 @@ internal class NativeRuntime(
     private fun hello(): JSONObject = JSONObject().put("protocolVersion", PROTOCOL_VERSION)
         .put("deviceId", config.deviceId).put("platform", "android")
         .put("session", encoded(session.status())).put("capabilities", executor.capabilities())
-
-    private fun captureTrust(payload: JSONObject): JSONObject {
-        validator.validate("NativeCaptureTrustRequest", payload)
-        require(payload.getString("deviceId") == config.deviceId &&
-            payload.getString("preparationId") == config.preparationId) { "NETWORK_CAPTURE_TRUST_BINDING_CHANGED" }
-        val expected = payload.getString("caSha256")
-        val expectedDigest = expected.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-        val certificateFactory = CertificateFactory.getInstance("X.509")
-        val rootDER = Base64.decode(payload.getString("caDer"), Base64.DEFAULT)
-        val digest = MessageDigest.getInstance("SHA-256")
-        require(MessageDigest.isEqual(digest.digest(rootDER), expectedDigest)) {
-            "NETWORK_CAPTURE_TRUST_REQUEST_INVALID"
-        }
-        val leafDER = Base64.decode(payload.getString("leafDer"), Base64.DEFAULT)
-        val leaf = certificateFactory.generateCertificate(leafDER.inputStream()) as X509Certificate
-        val trustedRoots = KeyStore.getInstance("AndroidCAStore").apply { load(null) }
-        // Match the actual trust store certificate bytes to the admitted root.
-        // Certificate aliases are provider metadata, not the CA identity.
-        val trusted = trustedRoots.aliases().asSequence().any { alias ->
-            val installedRoot = trustedRoots.getCertificate(alias) as? X509Certificate ?: return@any false
-            if (!MessageDigest.isEqual(digest.digest(installedRoot.encoded), expectedDigest)) return@any false
-            runCatching {
-                installedRoot.checkValidity()
-                leaf.checkValidity()
-                leaf.verify(installedRoot.publicKey)
-            }.isSuccess
-        }
-        return JSONObject().put("deviceId", config.deviceId).put("preparationId", config.preparationId)
-            .put("caSha256", expected).put("trustVerified", trusted)
-            .also { validator.validate("NativeCaptureTrustResult", it) }
-    }
 
     private fun verifySdk(expectedSessionId: String? = null) {
         val (current, native, task) = synchronized(lifecycle) {
@@ -89,7 +52,6 @@ internal class NativeRuntime(
         val started = System.nanoTime()
         try {
         when (path) {
-            "/v2/network-capture/trust" -> return captureTrust(payload)
             "/v2/hello" -> {
                 validator.validate("NativeHelloRequest", payload)
                 require(payload.getString("deviceId") == config.deviceId) { "EXECUTION_DEVICE_CHANGED" }
@@ -120,35 +82,6 @@ internal class NativeRuntime(
                             hello()
                         }
                     }
-                }
-            }
-            "/v2/network-capture/routing", "/v2/network-capture/prepare", "/v2/network-capture/consent", "/v2/network-capture/start",
-            "/v2/network-capture/status", "/v2/network-capture/stop", "/v2/network-capture/events" -> {
-                val requestSchema = when (path.substringAfterLast('/')) {
-                    "routing" -> "NativeNetworkCaptureRoutingRequest"
-                    "prepare" -> "NativeNetworkCapturePrepareRequest"
-                    "status" -> "NativeNetworkCaptureStatusRequest"
-                    "stop" -> "NativeNetworkCaptureStopRequest"
-                    "events" -> "NativeNetworkCaptureEventsRequest"
-                    else -> "NativeNetworkCaptureMutationRequest"
-                }
-                val method = path.substringAfterLast('/')
-                var stage = "request_validation"
-                try {
-                    validator.validate(requestSchema, payload)
-                    stage = "dispatch"
-                    val result = networkCapture.request(path, payload)
-                    stage = "response_validation"
-                    val resultSchema = when (path.substringAfterLast('/')) {
-                        "routing" -> "NativeNetworkCaptureRoutingResult"
-                        "events" -> "NativeNetworkCaptureEventsResult"
-                        else -> "NativeNetworkCaptureResult"
-                    }
-                    validator.validate(resultSchema, result)
-                    return result
-                } catch (error: Exception) {
-                    android.util.Log.w("ViloxNative", "network_capture_failed method=$method stage=$stage category=${networkCaptureFailureCategory(error)}")
-                    throw error
                 }
             }
             "/v2/execute" -> {
@@ -245,7 +178,7 @@ internal class NativeRuntime(
         } finally {
             android.util.Log.i("ViloxTiming", "stage=runtime." + path.substringAfterLast('/') +
                 " sessionId=" + session.id + " duration_ns=" + (System.nanoTime() - started))
-            if (!path.startsWith("/v2/network-capture/") && RuntimeState.runtime === this && (path == "/v2/session/open" || localSessionState() in setOf("stopping", "stopped"))) {
+            if (RuntimeState.runtime === this && (path == "/v2/session/open" || localSessionState() in setOf("stopping", "stopped"))) {
                 // Notification delivery cannot change the already-recorded
                 // native outcome or prevent its original result being read.
                 try { RuntimeService.refreshNotification(context) }

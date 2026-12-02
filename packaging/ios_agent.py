@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and freeze the real iOS Agent delivery; never access developer accounts."""
+"""Build and freeze the iOS XCTest Runner delivery; never access developer accounts."""
 from pathlib import Path
 import argparse
 import datetime
@@ -15,15 +15,11 @@ import tempfile
 FORMAT = 'vilox-ios-agent-delivery/v1'
 MANIFEST = 'vilox-ios-agent-delivery.json'
 COMPONENTS = (
-    ('agent', 'dev.vilox.agent', 'ViloxAgent.app'),
-    ('packet-tunnel', 'dev.vilox.agent.packet-tunnel', 'ViloxAgent.app/PlugIns/ViloxPacketTunnel.appex'),
     ('runner', 'dev.vilox.automation.xctrunner', 'ViloxAutomation-Runner.app'),
     ('automation-test', 'dev.vilox.automation', 'ViloxAutomation-Runner.app/PlugIns/ViloxAutomation.xctest'),
 )
 APP_GROUP = 'group.dev.vilox.agent'
 PROCESS_ENTITLEMENTS = {
-    'agent': 'AgentApp/Agent.entitlements',
-    'packet-tunnel': 'PacketTunnel/PacketTunnel.entitlements',
     'runner': 'Runner/AppGroup.entitlements',
 }
 
@@ -39,31 +35,21 @@ def source_identity(source):
 
 
 def validate_source_inputs(source):
-    required = ('AgentApp/ViloxAgentApp.swift', 'AgentApp/TunnelController.swift',
-                'PacketTunnel/PacketTunnelProvider.swift', 'PacketTunnel/PacketCarrier.swift',
-                'Shared/PacketCapturePlan.swift', 'Shared/CaptureState.swift',
-                'AgentApp/PacketCaptureControl.swift', 'AgentApp/AgentControlMailbox.swift',
+    required = ('Runner/ViloxAutomationTests.swift', 'Runner/ExecutionSession.swift',
+                'Runner/NativeServer.swift', 'Shared/Generated.swift', 'Shared/NativeNetworkFacts.swift',
+                'Runner/AppGroup.entitlements',
                 'Vilox.xcodeproj/project.pbxproj')
     if any(not (source / name).is_file() for name in required):
-        raise RuntimeError('The authored Agent, extension and Runner bridge source graph is incomplete')
-    for relative, extension in [('AgentApp/Agent.entitlements', True),
-                                ('PacketTunnel/PacketTunnel.entitlements', True),
-                                ('Runner/AppGroup.entitlements', False)]:
-        value = plistlib.loads((source / relative).read_bytes())
-        if ('group.dev.vilox.agent' not in value.get('com.apple.security.application-groups', [])
-                or extension and 'packet-tunnel-provider' not in value.get(
-                    'com.apple.developer.networking.networkextension', [])):
-            raise RuntimeError('iOS Agent source entitlement contract differs: ' + relative)
-    info = plistlib.loads((source / 'PacketTunnel/Info.plist').read_bytes())
-    if info.get('NSExtension', {}).get('NSExtensionPointIdentifier') != 'com.apple.networkextension.packet-tunnel':
-        raise RuntimeError('iOS PacketTunnel extension point differs')
+        raise RuntimeError('The authored XCTest Runner source graph is incomplete')
+    entitlements = plistlib.loads((source / 'Runner/AppGroup.entitlements').read_bytes())
+    if entitlements.get('com.apple.security.application-groups') != [APP_GROUP]:
+        raise RuntimeError('iOS Runner source entitlement contract differs')
     project = (source / 'Vilox.xcodeproj/project.pbxproj').read_text()
-    for token in ('com.apple.product-type.application', 'com.apple.product-type.app-extension',
-                  'com.apple.product-type.bundle.ui-testing', 'Embed App Extensions'):
+    for token in ('com.apple.product-type.bundle.ui-testing',):
         if token not in project:
-            raise RuntimeError('The generated iOS target/embed graph is incomplete: ' + token)
+            raise RuntimeError('The generated iOS target graph is incomplete: ' + token)
     return {'format': FORMAT, 'sourceSHA256': source_identity(source),
-            'targets': ['ViloxAgent', 'ViloxPacketTunnel', 'ViloxAutomation']}
+            'targets': ['ViloxAutomation']}
 
 
 def component_code_role(bundle, role):
@@ -120,16 +106,14 @@ def authorized_entitlements(claims, allowed, role):
             raise RuntimeError('iOS process entitlement is not authorized: ' + role + ':' + key)
 
 
-def physical_signing_inputs(identity=None, agent_profile=None, packet_tunnel_profile=None,
-                            runner_profile=None, device_udids=()):
-    profiles = {'agent': agent_profile, 'packet-tunnel': packet_tunnel_profile, 'runner': runner_profile}
-    if not identity and not any(profiles.values()) and not device_udids:
+def physical_signing_inputs(identity=None, runner_profile=None, device_udids=()):
+    if not identity and not runner_profile and not device_udids:
         return None
-    if (not identity or identity == '-' or not identity.strip() or not all(profiles.values())
+    if (not identity or identity == '-' or not identity.strip() or not runner_profile
             or not device_udids or any(not isinstance(device, str) or not device for device in device_udids)
             or len(set(device_udids)) != len(device_udids)):
-        raise ValueError('Physical iOS signing requires one explicit certificate identity, all three profiles and unique device UDIDs')
-    return {'identity': identity, 'profiles': {role: Path(path).resolve(strict=True) for role, path in profiles.items()},
+        raise ValueError('Physical iOS signing requires one explicit certificate identity, the Runner profile and unique device UDIDs')
+    return {'identity': identity, 'profiles': {'runner': Path(runner_profile).resolve(strict=True)},
             'deviceUDIDs': list(device_udids)}
 
 
@@ -161,9 +145,7 @@ def physical_signing_configuration(source, inputs):
             raise RuntimeError('Physical iOS profiles must match the selected certificate and Team and cover every configured device: ' + role)
         team, certificate = actual_team, certs[0]
         claims = plistlib.loads((source / PROCESS_ENTITLEMENTS[role]).read_bytes())
-        if (claims.get('com.apple.security.application-groups') != [APP_GROUP]
-                or claims.get('com.apple.developer.networking.networkextension', []) !=
-                ([] if role == 'runner' else ['packet-tunnel-provider'])):
+        if claims.get('com.apple.security.application-groups') != [APP_GROUP]:
             raise RuntimeError('Physical iOS source capability differs: ' + role)
         claims.update({'application-identifier': team + '.' + bundle_ids[role],
                        'com.apple.developer.team-identifier': team, 'get-task-allow': True})
@@ -190,7 +172,7 @@ def sign_physical_products(source, products, configuration):
                 profile = configuration['profiles'][role]
                 (bundle / 'embedded.mobileprovision').write_bytes(profile['bytes'])
                 (claims_root / (role + '.plist')).write_bytes(plistlib.dumps(profile['claims']))
-        # Nested loadable code has no process profile or Agent entitlements.
+        # Nested loadable code has no process profile or Runner entitlements.
         # Sign inner containers first, never --deep-sign the ownership graph.
         nested = sorted((path for path in root.rglob('*') if path.suffix in ('.framework', '.dylib')),
                         key=lambda path: len(path.parts), reverse=True)
@@ -199,7 +181,7 @@ def sign_physical_products(source, products, configuration):
             if actual_entitlements(path):
                 raise RuntimeError('Nested iOS loadable code must not claim process entitlements: ' + str(path))
         by_role = {role: relative for role, _, relative in COMPONENTS}
-        for role in ('automation-test', 'packet-tunnel', 'agent', 'runner'):
+        for role in ('automation-test', 'runner'):
             claims = ([] if role == 'automation-test' else
                       ['--generate-entitlement-der', '--entitlements', str(claims_root / (role + '.plist'))])
             subprocess.run(['codesign', '--force', '--sign', configuration['identity'], '--timestamp=none',
@@ -227,9 +209,6 @@ def process_entitlements(bundle, role, mode, certificate):
         return
     if entitlement.get('com.apple.security.application-groups') != [APP_GROUP]:
         raise RuntimeError('iOS process lacks its actual App Group entitlement: ' + role)
-    network = entitlement.get('com.apple.developer.networking.networkextension', [])
-    if network != ([] if role == 'runner' else ['packet-tunnel-provider']):
-        raise RuntimeError('iOS process Network Extension entitlement differs: ' + role)
     profile_path = bundle / 'embedded.mobileprovision'
     if mode == 'ad-hoc':
         if profile_path.exists():
@@ -298,7 +277,7 @@ def signature(bundle, role, *, unsigned_build=False, profile_records=None):
 def matching_process_profiles(profiles):
     if (set(profiles) != set(PROCESS_ENTITLEMENTS)
             or len({tuple(profile['TeamIdentifier']) for profile in profiles.values()}) != 1):
-        raise RuntimeError('iOS Agent, PacketTunnel and Runner profiles must authorize the same Team')
+        raise RuntimeError('The iOS Runner profile must authorize one Team')
 
 
 def freeze(source, products, destination, kind, *, source_build_verified=False, signing_intent=None):
@@ -316,7 +295,7 @@ def freeze(source, products, destination, kind, *, source_build_verified=False, 
     destination.mkdir(parents=True, exist_ok=False)
     target = destination / suffix
     target.mkdir()
-    for name in ('ViloxAgent.app', 'ViloxAutomation-Runner.app'):
+    for name in ('ViloxAutomation-Runner.app',):
         shutil.copytree(products / suffix / name, target / name, symlinks=True)
     shutil.copy2(descriptors[0], destination / descriptors[0].name)
     components, profiles = [], {}
@@ -335,11 +314,11 @@ def freeze(source, products, destination, kind, *, source_build_verified=False, 
     modes = {c['signatureMode'] for c in components}
     state = 'signed' if modes == {'certificate'} else 'ad-hoc' if modes == {'ad-hoc'} else 'unsigned'
     if signing_intent == 'simulator-ad-hoc' and (kind != 'simulator' or state != 'ad-hoc'):
-        raise RuntimeError('Simulator delivery requires four fully signed ad-hoc components')
+        raise RuntimeError('Simulator delivery requires fully signed ad-hoc Runner components')
     if signing_intent == 'unsigned' and state != 'unsigned':
         raise RuntimeError('Explicitly unsigned build unexpectedly produced a signed delivery')
     if signing_intent == 'physical-certificate' and (kind != 'physical' or state != 'signed'):
-        raise RuntimeError('Physical certificate delivery requires four certificate-signed iPhoneOS components')
+        raise RuntimeError('Physical certificate delivery requires certificate-signed iPhoneOS Runner components')
     if state == 'signed' and len({c['signerSHA256'] for c in components}) != 1:
         raise RuntimeError('iOS process and loadable XCTest must use the same signing certificate')
     if state == 'signed':
@@ -358,14 +337,14 @@ def freeze(source, products, destination, kind, *, source_build_verified=False, 
 def verify(root):
     value = json.loads((root / MANIFEST).read_text())
     if value.get('format') != FORMAT or len(value.get('components', [])) != len(COMPONENTS):
-        raise RuntimeError('Invalid iOS Agent delivery manifest')
+        raise RuntimeError('Invalid iOS Runner delivery manifest')
     provenance = value.get('buildProvenance', {})
     if (provenance.get('mode') not in ('current-source-build', 'external-products-source-unverified')
             or provenance.get('sourceBuildVerified') is not
             (provenance.get('mode') == 'current-source-build')
             or provenance.get('signingIntent') not in
             (('unsigned', 'simulator-ad-hoc', 'physical-certificate') if provenance['sourceBuildVerified'] else ('external-products',))):
-        raise RuntimeError('Invalid iOS Agent build provenance')
+        raise RuntimeError('Invalid iOS Runner build provenance')
     unsigned_build = provenance['signingIntent'] == 'unsigned'
     declared = {c['role']: c for c in value['components']}
     profiles = {}
@@ -373,31 +352,29 @@ def verify(root):
         component = declared[role]
         relative = Path(component['path'])
         if relative.is_absolute() or '..' in relative.parts or component['bundleId'] != bundle_id:
-            raise RuntimeError('Invalid iOS Agent component path or bundle')
+            raise RuntimeError('Invalid iOS Runner component path or bundle')
         bundle = root / relative
         info = plistlib.loads((bundle / 'Info.plist').read_bytes())
         observed_signature = signature(bundle, role, unsigned_build=unsigned_build, profile_records=profiles)
         if (info['CFBundleIdentifier'] != bundle_id
                 or digest(bundle / info['CFBundleExecutable']) != component['executableSHA256']
                 or observed_signature != {k: component.get(k) for k in observed_signature}):
-            raise RuntimeError('iOS Agent product changed: ' + role)
+            raise RuntimeError('iOS Runner product changed: ' + role)
         if provenance['signingIntent'] == 'physical-certificate' and info.get('CFBundleSupportedPlatforms') != ['iPhoneOS']:
             raise RuntimeError('Physical certificate delivery requires actual iPhoneOS products')
-    agent = Path(declared['agent']['path'])
     runner = Path(declared['runner']['path'])
-    if (Path(declared['packet-tunnel']['path']) != agent / 'PlugIns/ViloxPacketTunnel.appex'
-            or Path(declared['automation-test']['path']) != runner / 'PlugIns/ViloxAutomation.xctest'):
-        raise RuntimeError('iOS Agent embed graph differs')
+    if Path(declared['automation-test']['path']) != runner / 'PlugIns/ViloxAutomation.xctest':
+        raise RuntimeError('iOS Runner embed graph differs')
     descriptor = Path(value['descriptor'])
     if descriptor.name != str(descriptor) or descriptor.suffix != '.xctestrun' or not (root / descriptor).is_file():
-        raise RuntimeError('iOS Agent xctestrun missing')
+        raise RuntimeError('iOS Runner xctestrun missing')
     modes = {component['signatureMode'] for component in value['components']}
     state = 'signed' if modes == {'certificate'} else 'ad-hoc' if modes == {'ad-hoc'} else 'unsigned'
     if (value.get('signingState') != state
             or provenance['signingIntent'] == 'simulator-ad-hoc' and state != 'ad-hoc'
             or provenance['signingIntent'] == 'physical-certificate' and state != 'signed'
             or unsigned_build and state != 'unsigned'):
-        raise RuntimeError('iOS Agent delivery signing state differs from actual components')
+        raise RuntimeError('iOS Runner delivery signing state differs from actual components')
     if state == 'signed' and len({c['signerSHA256'] for c in value['components']}) != 1:
         raise RuntimeError('iOS process and loadable XCTest must use the same signing certificate')
     if state == 'signed':
@@ -407,13 +384,13 @@ def verify(root):
 
 def build(source, destination, *, kind='physical', derived=None, physical_signing=None):
     if not (source / 'Vilox.xcodeproj/project.pbxproj').is_file():
-        raise RuntimeError('Generate the authoritative iOS project before building Agent delivery')
+        raise RuntimeError('Generate the authoritative iOS project before building Runner delivery')
     before = source_identity(source)
     validate_source_inputs(source)
     if physical_signing is not None and kind != 'physical':
         raise ValueError('Physical signing configuration cannot be used for an iOS simulator')
     signing_configuration = physical_signing_configuration(source, physical_signing) if physical_signing is not None else None
-    with tempfile.TemporaryDirectory(prefix='vilox-ios-agent-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vilox-ios-runner-') as temporary:
         derived = derived or Path(temporary) / 'DerivedData'
         sdk = 'iphoneos' if kind == 'physical' else 'iphonesimulator'
         platform = 'iOS' if kind == 'physical' else 'iOS Simulator'
@@ -428,19 +405,8 @@ def build(source, destination, *, kind='physical', derived=None, physical_signin
         environment.pop('VILOX_RUNNER_SIGNING_IDENTITY', None)
         environment.pop('VILOX_RUNNER_PROFILE', None)
         # Compilation does not run XCTest or install/launch an application.
-        for scheme, action in [('ViloxAgent', 'build'), ('ViloxAutomation', 'build-for-testing')]:
+        for scheme, action in [('ViloxAutomation', 'build-for-testing')]:
             subprocess.run(command + ['-scheme', scheme, action], check=True, env=environment)
-        if kind == 'simulator':
-            # Xcode's simulator signing may omit these authored capabilities.
-            # Sign the actual extension process first, then its containing app;
-            # brand-runner owns the distinct Runner process and loadable test.
-            for role, relative, entitlements in (
-                    ('packet-tunnel', COMPONENTS[1][2], 'PacketTunnel/PacketTunnel.entitlements'),
-                    ('agent', COMPONENTS[0][2], 'AgentApp/Agent.entitlements')):
-                bundle = derived / 'Build/Products/Debug-iphonesimulator' / relative
-                component_code_role(bundle, role)
-                subprocess.run(['codesign', '--force', '--sign', '-', '--entitlements',
-                                str(source / entitlements), str(bundle)], check=True)
         if signing_configuration is not None:
             sign_physical_products(source, derived / 'Build/Products', signing_configuration)
         if source_identity(source) != before:
@@ -458,16 +424,13 @@ def main():
     parser.add_argument('--products', type=Path,
                         help='freeze existing explicitly built/signed Build/Products without signing')
     parser.add_argument('--sign-identity', help='explicit existing Apple certificate identity for a physical source build')
-    parser.add_argument('--agent-profile', type=Path, help='exact Agent development profile')
-    parser.add_argument('--packet-tunnel-profile', type=Path, help='exact embedded PacketTunnel development profile')
     parser.add_argument('--runner-profile', type=Path, help='exact XCTest Runner development profile')
-    parser.add_argument('--device-udid', action='append', default=[], help='iPhone UDID which every profile must cover; repeat for each intended device')
+    parser.add_argument('--device-udid', action='append', default=[], help='iPhone UDID which the Runner profile must cover; repeat for each intended device')
     parser.add_argument('--check-inputs', action='store_true',
                         help='validate source, entitlement and generated target inputs without building')
     args = parser.parse_args()
     try:
-        signing = physical_signing_inputs(args.sign_identity, args.agent_profile, args.packet_tunnel_profile,
-                                         args.runner_profile, args.device_udid)
+        signing = physical_signing_inputs(args.sign_identity, args.runner_profile, args.device_udid)
         if signing is not None and (args.kind != 'physical' or args.products is not None):
             parser.error('physical signing options apply only to a physical source build, never --products or simulator')
     except (ValueError, OSError) as error:

@@ -89,7 +89,7 @@ func (n *Netplane) serveH2CUpgrade(c *boundConn, out http.ResponseWriter, in *ht
 // This transport belongs to one accepted ingress, never to the binding or a
 // sibling connection. Clone before changing protocols even when preceding H1
 // requests have already initialized the old transport's pools.
-func (t *transparentIngress) enableHTTP2Transport() error {
+func (t *hostRouteIngress) enableHTTP2Transport() error {
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()

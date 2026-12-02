@@ -133,28 +133,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	defer func() { result = errors.Join(result, web.Close(context.Background())) }()
 	n := netplane.New(db, ev)
 	a.PreparationSources = n
-	n.ConfirmCaptureControl = a.ConfirmPinnedControl
-	n.ConfirmPendingCaptureHandoff = a.ConfirmPendingNativeSessionHandoff
 	n.ReadCaptureTrust = registry.ReadCaptureTrust
-	n.CaptureControlFailure = a.RecordPinnedControlFailure
-	n.CloseCaptureSource = a.ClosePreparationCaptureSource
-	n.FenceCaptureSource = a.FencePreparationCaptureSource
-	for _, provider := range ps {
-		if adapter, ok := provider.(providers.NetworkCaptureAdapter); ok {
-			var err error
-			switch provider.Platform() {
-			case "android":
-				err = n.ConfigureAndroidCapture(netplane.AndroidCaptureConfig{Adapter: adapter, EngineInstance: registry.InstanceID})
-			case "harmony":
-				err = n.ConfigureHarmonyCapture(netplane.HarmonyCaptureConfig{Adapter: adapter, EngineInstance: registry.InstanceID})
-			case "ios":
-				err = n.ConfigureIOSPacketCapture(netplane.IOSPacketCaptureConfig{Adapter: adapter, EngineInstance: registry.InstanceID, EnsureControl: a.PrepareIOSAgentControl, CloseControl: a.CloseIOSAgentControl})
-			}
-			if err != nil {
-				return err
-			}
-		}
-	}
 	routeAdapters := map[string]proxyroute.Adapter{}
 	for _, provider := range ps {
 		if adapter, ok := provider.(proxyroute.Adapter); ok {
@@ -162,9 +141,6 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		}
 	}
 	n.Routes = proxyroute.New(db, routeAdapters, registry.InstanceID, n.ClaimProxyRoute, n.VerifyProxyListener)
-	if err := configureIOSPreparation(ctx, n, a, c, registry.InstanceID); err != nil {
-		return err
-	}
 	hostAdapters := map[string]devicehostroute.Adapter{}
 	for _, provider := range ps {
 		if adapter, ok := provider.(devicehostroute.Adapter); ok {

@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Brand the XCTest execution component and verify its actual App Group signature.
-
-The authored ViloxAgent.app embeds the VPN extension. This script never embeds
-an extension in Xcode's wrapper and never selects a certificate/profile itself.
-"""
+"""Brand the XCTest execution component and verify its actual App Group signature."""
 from pathlib import Path
 import argparse
 import datetime
@@ -88,8 +84,6 @@ def checked(bundle):
         raise SystemExit('Runner product identity/display name does not identify the automation component')
     if not info.get('CFBundleIcons', {}).get('CFBundlePrimaryIcon') or not list(bundle.glob('AppIcon*.png')) or not (bundle / 'Assets.car').is_file():
         raise SystemExit('Runner execution component is missing its compiled icon')
-    if list(bundle.glob('PlugIns/*.appex')):
-        raise SystemExit('A VPN extension belongs in the authored Agent app, never the XCTest wrapper')
     if not unsigned and actual_entitlements(test):
         raise SystemExit('XCTest loadable code must not claim process entitlements')
     if simulator_adhoc:
@@ -200,4 +194,4 @@ with tempfile.TemporaryDirectory(prefix='.vilox-runner-brand-', dir=products) as
         backup.rename(runner)
         raise
 checked(runner)
-print('Vilox Automation wrapper verified; authored Vilox Agent remains the sole VPN containing app')
+print('Vilox Automation wrapper verified')

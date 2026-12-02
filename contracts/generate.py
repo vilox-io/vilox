@@ -202,7 +202,7 @@ out['device/harmony/entry/src/main/resources/rawfile/schema.json']=native_raw
 # Embed an identity of the actual native source/build graph. Identity source files
 # are excluded from their own digest; generated protocol/schema bytes use this run's outputs.
 native_patterns={
- 'android':['engine/internal/providers/android/assets/app-command.sh','device/android/app/src/main/**/*.png','device/android/app/src/main/**/*.kt','device/android/app/src/main/**/*.java','device/android/app/src/main/**/*.xml','device/android/app/src/main/**/*.json','device/android/app/build.gradle.kts','device/android/build.gradle.kts','device/android/settings.gradle.kts','device/android/gradle.properties','device/android/vpntunnel/build.py','engine/internal/vpntunnel/go.mod','engine/internal/vpntunnel/go.sum','engine/internal/vpntunnel/**/*.go','engine/internal/vpntunnel/**/*.c','engine/internal/vpntunnel/**/*.h'],
+ 'android':['engine/internal/providers/android/assets/app-command.sh','device/android/app/src/main/**/*.png','device/android/app/src/main/**/*.kt','device/android/app/src/main/**/*.java','device/android/app/src/main/**/*.xml','device/android/app/src/main/**/*.json','device/android/app/build.gradle.kts','device/android/build.gradle.kts','device/android/settings.gradle.kts','device/android/gradle.properties'],
  'ios':['device/ios/Assets.xcassets/**/*','device/ios/brand-runner.py','device/ios/Runner/**/*.m','device/ios/Runner/**/*.h','device/ios/Runner/**/*.swift','device/ios/Shared/**/*.swift','device/ios/Shared/**/*.json','device/ios/Runner/*.entitlements','device/ios/generate-project.py','device/ios/Vilox.xcodeproj/project.pbxproj'],
  # The application-level build profile owns SDK aliases and signing material.
  # Those values affect how a HAP is built or signed, not its runtime protocol.
@@ -211,14 +211,6 @@ native_patterns={
  # the runtime identity. Android and iOS likewise exclude their top-level build
  # drivers. Only device-resident sources and resources belong here.
  'harmony':['device/harmony/uitest/*.cpp','device/harmony/uitest/*.h','device/harmony/AppScope/**/*.png','device/harmony/entry/src/main/resources/**/*.png','device/harmony/AppScope/**/*.json5','device/harmony/AppScope/**/*.json','device/harmony/entry/src/main/**/*.ets','device/harmony/entry/src/main/**/*.json5','device/harmony/entry/src/main/**/*.json','device/harmony/entry/src/ohosTest/**/*.ets','device/harmony/entry/src/ohosTest/module.json5','device/harmony/entry/build-profile.json5','device/harmony/entry/oh-package.json5','device/harmony/oh-package.json5','device/harmony/hvigor/hvigor-config.json5']}
-native_patterns['ios'] += [
- 'device/ios/AgentApp/**/*.swift',
- 'device/ios/AgentApp/**/*.plist',
- 'device/ios/AgentApp/**/*.entitlements',
- 'device/ios/PacketTunnel/**/*.swift',
- 'device/ios/PacketTunnel/**/*.plist',
- 'device/ios/PacketTunnel/**/*.entitlements',
-]
 native_patterns['harmony'] += [
  'device/harmony/entry/src/main/cpp/**/*.cpp',
  'device/harmony/entry/src/main/cpp/**/*.h',

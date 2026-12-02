@@ -4,7 +4,6 @@ import util from '@ohos.util';
 import systemDateTime from '@ohos.systemDateTime';
 import { BusinessError } from '@ohos.base';
 import { NativeCommand, NativeActRequest, NativeActQuery, NativePreparationDisposeRequest } from '../protocol/Generated';
-import { CaptureConsentPresenter, CaptureStatusLifetime, CaptureReadAbandoned } from '../networkcapture/CaptureClient';
 import { NativeRuntime } from './NativeRuntime';
 import { ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
 import { LocalRuntime } from './LocalRuntime';
@@ -19,7 +18,7 @@ enum RequestStage { Handle = 'HANDLE', Send = 'RESPONSE_SEND', Dispose = 'PREPAR
 function requestMethod(path: string): string {
   if (path.startsWith('/v2/network-capture/')) {
     const method = path.substring('/v2/network-capture/'.length);
-    return ['certificate-material', 'certificate-read', 'certificate-query', 'routing', 'prepare', 'consent', 'start', 'stop', 'status', 'events', 'fence', 'retire-source'].includes(method) ?
+    return ['certificate-material', 'certificate-read', 'certificate-query'].includes(method) ?
       'network-capture/' + method : 'unknown';
   }
   switch (path) {
@@ -41,9 +40,7 @@ export class NativeServer {
   private stopped?: () => void;
   private stopFailed?: (error: Error) => void;
   private closed: Promise<void>;
-  private captureReadsClosed: boolean = false;
   private connectionSequence: number = 0;
-  private captureReadClosers: Set<() => void> = new Set<() => void>();
   async waitUntilClosed(): Promise<void> { await this.closed; }
   private server: socket.TCPSocketServer = socket.constructTCPSocketServerInstance();
   private runtime: NativeRuntime;
@@ -52,7 +49,7 @@ export class NativeServer {
   private files: string;
   private output: (message: string) => void;
   constructor(config: Bootstrap, files: string, schema: string, driver: UiTestBackend,
-    output: (message: string) => void, presentConsent: CaptureConsentPresenter) {
+    output: (message: string) => void) {
     this.config = config;
     this.closed = new Promise<void>((resolve: () => void, reject: (error: Error) => void) => {
       this.stopped = resolve; this.stopFailed = reject;
@@ -60,7 +57,7 @@ export class NativeServer {
     this.files = files;
     this.output = output;
     this.validator = new SchemaValidator(schema);
-    this.runtime = new NativeRuntime(config, driver, files, output, presentConsent);
+    this.runtime = new NativeRuntime(config, driver, files, output);
     LocalRuntime.record(this.files, 'prepared');
   }
   private failureDiagnostic(message: string): void {
@@ -98,38 +95,26 @@ export class NativeServer {
         sdkCode: error?.code, sdkMessage: typeof error?.message === 'string' ? error.message.substring(0, 512) : undefined,
         sdkMessageTruncated: typeof error?.message === 'string' && error.message.length > 512 }));
     };
-    const captureReadClosers: Set<() => void> = new Set<() => void>();
-    const abandonCaptureReads = (): void => {
-      unavailable = true;
-      Array.from(captureReadClosers).forEach((listener: () => void): void => { listener(); });
-    };
-    const captureLifetime: CaptureStatusLifetime = {
-      current: (): void => { if (unavailable || this.captureReadsClosed) { throw new CaptureReadAbandoned(); } },
-      onAbandon: (listener: () => void): () => void => {
-        if (unavailable || this.captureReadsClosed) { listener(); return (): void => {}; }
-        captureReadClosers.add(listener); this.captureReadClosers.add(listener);
-        return (): void => { captureReadClosers.delete(listener); this.captureReadClosers.delete(listener); };
-      }
-    };
+    const abandonReads = (): void => { unavailable = true; };
     const detach = (): void => {
       if (listenersDetached) { return; }
       listenersDetached = true;
       connection.off('message'); connection.off('close', closed); connection.off('error', failed);
     };
     const closed = (): void => {
-      closeEventObserved = true; abandonCaptureReads(); diagnostic('socket_close_observed');
+      closeEventObserved = true; abandonReads(); diagnostic('socket_close_observed');
       // The SDK has already retired this client. Calling close() from its
       // close event asks it to close a client that no longer exists.
       detach();
     };
     const failed = (error: BusinessError): void => {
-      abandonCaptureReads(); diagnostic('socket_error', error);
+      abandonReads(); diagnostic('socket_error', error);
       if (!handling) { close(); }
     };
     connection.on('close', closed);
     connection.on('error', failed);
     const close = async (): Promise<void> => {
-      abandonCaptureReads();
+      abandonReads();
       if (closePromise !== undefined) { await closePromise; return; }
       if (closeEventObserved) { detach(); return; }
       closeRequested = true;
@@ -198,16 +183,14 @@ export class NativeServer {
         method = requestMethod(first[1]); requestSequence++;
         sendStarted = false; sendCompleted = false; diagnostic('request_received');
         const pureRead = method === 'observe' || method === 'candidate' || method === 'app-context';
-        const captureRead = method === 'network-capture/status' && readLifetime === 'connection';
         const dispose = method === 'preparation/dispose';
-        const keep = !connectionClose && !pureRead && !captureRead && !dispose;
+        const keep = !connectionClose && !pureRead && !dispose;
         const current = pureRead && readLifetime === 'connection' ? (): void => {
           if (unavailable) { throw new NativeReadAbandoned(); }
         } : undefined;
         let stage: RequestStage = RequestStage.Handle;
-        this.handle(first[1], body, current, captureRead ? captureLifetime : undefined).then(async (result: Object) => {
+        this.handle(first[1], body, current).then(async (result: Object) => {
           if (current) { current(); }
-          if (captureRead) { captureLifetime.current(); }
           stage = RequestStage.Send;
           await respond('200 OK', result, keep);
           if (!keep || unavailable) { await close(); }
@@ -219,7 +202,7 @@ export class NativeServer {
             await this.close();
           }
         }).catch(async (error: Error) => {
-          if (error instanceof NativeReadAbandoned || error instanceof CaptureReadAbandoned) { await close(); return; }
+          if (error instanceof NativeReadAbandoned) { await close(); return; }
           const failedStage = stage;
           this.failureDiagnostic('VILOX_NATIVE_REQUEST_FAILED method=' + method + ' stage=' + failedStage + ' connectionId=' + connectionId);
           let readFailure: NativeObservationFailure | undefined;
@@ -260,7 +243,7 @@ export class NativeServer {
       pump();
     });
   }
-  private async handle(path: string, body: string, current?: () => void, captureLifetime?: CaptureStatusLifetime): Promise<Object> {
+  private async handle(path: string, body: string, current?: () => void): Promise<Object> {
     if (path === '/v2/network-capture/certificate-material' || path === '/v2/network-capture/certificate-read' || path === '/v2/network-capture/certificate-query') {
       const material = path.endsWith('/certificate-material');
       const request = JSON.parse(body) as NativeHarmonyCertificateMaterialRequest | NativeHarmonyCertificateReadRequest;
@@ -284,23 +267,6 @@ export class NativeServer {
       // Only decoding and schema validation establish an invalid read request.
       if (readSchema !== undefined) { throw new NativeObservationFailure(ObservationFailureCode.RequestInvalid); }
       throw error as Error;
-    }
-    if (path.startsWith('/v2/network-capture/')) {
-      const method = path.substring('/v2/network-capture/'.length);
-      let schema: string = '';
-      switch (method) {
-        case 'routing': schema = 'NativeNetworkCaptureRoutingRequest'; break;
-        case 'prepare': schema = 'NativeNetworkCapturePrepareRequest'; break;
-        case 'consent': case 'start': schema = 'NativeNetworkCaptureMutationRequest'; break;
-        case 'stop': schema = 'NativeNetworkCaptureStopRequest'; break;
-        case 'status': schema = 'NativeNetworkCaptureStatusRequest'; break;
-        case 'events': schema = 'NativeNetworkCaptureEventsRequest'; break;
-        case 'fence': schema = 'NativeNetworkCaptureSourceFenceRequest'; break;
-        case 'retire-source': schema = 'NativeNetworkCaptureSourceRetirementRequest'; break;
-      }
-      if (!schema) { throw new ExecutionAdmissionFailure('NATIVE_METHOD_UNSUPPORTED'); }
-      this.validator.validate(schema, request);
-      return this.runtime.networkCapture(method, request, captureLifetime);
     }
     if (path === '/v2/hello') {
       this.validator.validate('NativeHelloRequest', request);
@@ -333,8 +299,6 @@ export class NativeServer {
   }
   async close(): Promise<void> {
     try {
-      this.captureReadsClosed = true;
-      Array.from(this.captureReadClosers).forEach((listener: () => void): void => { listener(); });
       await this.server.close();
       this.output('VILOX_PREPARATION_DISPOSE ' + this.config.preparationId + ' listener_closed');
       await this.runtime.dispose();

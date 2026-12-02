@@ -15,15 +15,15 @@ import (
 	h2server "golang.org/x/net/viloxhttp2server"
 )
 
-type transparentProxyFormKey struct{}
+type hostRouteProxyFormKey struct{}
 
-func (t *transparentIngress) transparentHTTPHandler(useH2 bool) http.Handler {
+func (t *hostRouteIngress) hostRouteHTTPHandler(useH2 bool) http.Handler {
 	if t.protocol == "http" && !useH2 {
 		// Absolute-form requests address the original HTTP proxy. Keep that
 		// hop and request-target form instead of sending origin-form to it.
 		proxy := &url.URL{Scheme: "http", Host: t.endpoint()}
 		t.transport.Proxy = func(request *http.Request) (*url.URL, error) {
-			if form, _ := request.Context().Value(transparentProxyFormKey{}).(bool); form {
+			if form, _ := request.Context().Value(hostRouteProxyFormKey{}).(bool); form {
 				return proxy, nil
 			}
 			return nil, nil
@@ -44,14 +44,8 @@ func (t *transparentIngress) transparentHTTPHandler(useH2 bool) http.Handler {
 			}
 			in.URL.Host = in.Host
 		}
-		ctx := context.WithValue(in.Context(), transparentRequestKey{}, t)
-		in = in.WithContext(context.WithValue(ctx, transparentProxyFormKey{}, proxyForm))
-		defer func() {
-			if err := retireUnusedGateway(in); err != nil {
-				t.c.recordSourceFailure(err)
-				_ = t.gap("transparent_gateway_retirement_failed")
-			}
-		}()
+		ctx := context.WithValue(in.Context(), hostRouteRequestKey{}, t)
+		in = in.WithContext(context.WithValue(ctx, hostRouteProxyFormKey{}, proxyForm))
 		t.requests.Add(1)
 		t.n.forward(t.l, t.c, out, in)
 	})
@@ -72,7 +66,7 @@ func tunnelHTTP2PriorKnowledge(reader *bufio.Reader) (bool, error) {
 	return true, nil
 }
 
-// Both explicit and transparent CONNECT use the same protocol owner.
+// Both explicit and host-route CONNECT use the same protocol owner.
 func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.Conn, handler http.Handler, useH2 bool) {
 	var admission sync.Mutex
 	var handlers sync.WaitGroup
@@ -168,7 +162,7 @@ func tunnelTLSUnderlying(conn net.Conn) *tls.Conn {
 			conn = typed.Conn
 		case *protocolReplayConn:
 			conn = typed.Conn
-		case *transparentSourceConn:
+		case *hostRouteSourceConn:
 			conn = typed.Conn
 		case *tls.Conn:
 			return typed
@@ -179,24 +173,11 @@ func tunnelTLSUnderlying(conn net.Conn) *tls.Conn {
 }
 
 // Raw owned service routes and native CONNECT share one HTTP and protocol owner.
-func (t *transparentIngress) serveHTTP(source net.Conn) (terminal string) {
+func (t *hostRouteIngress) serveHTTP(source net.Conn) (terminal string) {
 	terminal = "tunnel_not_established"
 	conn := net.Conn(source)
 	useH2 := false
 	if t.protocol == "tls" {
-		// A native TLS carrier has no HTTP contract. Inspect ClientHello before
-		// writing a synthetic TLS response; non-HTTP ALPN and unparsed TLS stay
-		// on their original encrypted byte stream. Owned HTTP service routes
-		// already supply their protocol contract and retain the existing path.
-		if t.nativeConnectionID != "" {
-			prefix := t.protocolPrefix()
-			defer prefix.close()
-			var httpCandidate bool
-			source, httpCandidate = t.inspectTLSHello(source, prefix)
-			if !httpCandidate {
-				return t.relayOpaque(source, transportLayerTCP, nil)
-			}
-		}
 		config := &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 			t.mu.Lock()
 			if t.closed {
@@ -207,14 +188,9 @@ func (t *transparentIngress) serveHTTP(source net.Conn) (terminal string) {
 			name := hello.ServerName
 			if name == "" {
 				name = t.endpointHost()
-				if t.connectChannel != nil {
-					// The numeric destination still identifies the original proxy;
-					// CONNECT's accepted authority identifies the tunneled peer.
-					name = t.connectChannel.host
-				}
 			} else if !validEnvironmentHost(name) {
 				t.mu.Unlock()
-				return nil, errors.New("TRANSPARENT_SERVER_NAME_INVALID")
+				return nil, errors.New("HOST_ROUTE_SERVER_NAME_INVALID")
 			}
 			if t.upstreamAddress == "" {
 				t.transport.TLSClientConfig.ServerName = name
@@ -231,8 +207,8 @@ func (t *transparentIngress) serveHTTP(source net.Conn) (terminal string) {
 			t.mu.Lock()
 			t.tlsHandshakeError, t.tlsHandshakeComplete = err.Error(), state.HandshakeComplete
 			t.mu.Unlock()
-			terminal = "transparent_tls_handshake_failed"
-			_ = t.gap("transparent_http_capture_incomplete")
+			terminal = "host_route_tls_handshake_failed"
+			_ = t.gap("host_route_http_capture_incomplete")
 			return
 		}
 		if err := tlsConn.SetDeadline(time.Time{}); err != nil {
@@ -245,15 +221,6 @@ func (t *transparentIngress) serveHTTP(source net.Conn) (terminal string) {
 			return
 		}
 		conn, useH2 = tlsConn, tlsConn.ConnectionState().NegotiatedProtocol == "h2"
-		if t.nativeConnectionID != "" && tlsConn.ConnectionState().NegotiatedProtocol == "" {
-			prefix := t.protocolPrefix()
-			defer prefix.close()
-			var httpProtocol bool
-			conn, httpProtocol, useH2 = t.inspectTLSApplication(conn, prefix)
-			if !httpProtocol {
-				return t.relayOpaque(conn, transportLayerTLSApplication, tlsConn)
-			}
-		}
 	} else {
 		if err := source.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
 			return
@@ -262,7 +229,7 @@ func (t *transparentIngress) serveHTTP(source net.Conn) (terminal string) {
 		var err error
 		useH2, err = tunnelHTTP2PriorKnowledge(reader)
 		if err != nil {
-			terminal = "transparent_http_protocol_read_failed"
+			terminal = "host_route_http_protocol_read_failed"
 			_ = t.gap(terminal)
 			return
 		}
@@ -279,8 +246,8 @@ func (t *transparentIngress) serveHTTP(source net.Conn) (terminal string) {
 	return t.serveHTTPInput(conn, useH2)
 }
 
-func (t *transparentIngress) serveHTTPInput(conn net.Conn, useH2 bool) (terminal string) {
-	handler := t.transparentHTTPHandler(useH2)
+func (t *hostRouteIngress) serveHTTPInput(conn net.Conn, useH2 bool) (terminal string) {
+	handler := t.hostRouteHTTPHandler(useH2)
 	t.n.serveTunnelHTTP(t.c, t.ctx, conn, handler, useH2)
 	return
 }

@@ -36,11 +36,6 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 	defer cancel()
 	stop := context.AfterFunc(binding.ctx, cancel)
 	defer stop()
-	if admitted.State != "cancelled" {
-		if err := n.SyncAttemptCapture(readCtx, workspace, bindingID); err != nil {
-			return result, err
-		}
-	}
 	live, _, err := n.lockAttemptBinding(readCtx, workspace, bindingID)
 	if err != nil {
 		return result, err

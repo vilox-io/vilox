@@ -44,12 +44,6 @@ func (n *Netplane) VerifyProxyListener(ctx context.Context, workspace, sessionID
 	if l.session.Address == address {
 		return nil
 	}
-	for _, carrier := range n.carriers {
-		c := carrier.info
-		if c.Owner.NetworkSessionID == sessionID && c.WorkspaceID == workspace && c.Owner.DeviceID == deviceID && c.HostAddress == address && !carrier.closing && carrier.net != nil {
-			return nil
-		}
-	}
 	for _, e := range l.endpoints {
 		if !e.closing && e.info.HostAddress == address && (e.info.State == "planned" || e.info.State == "active") {
 			select {
@@ -66,9 +60,6 @@ func (n *Netplane) VerifyProxyListener(ctx context.Context, workspace, sessionID
 // ClaimProxyRoute runs before a platform mutation. The exact session snapshot,
 // route plan and cleanup obligation are published as one transaction.
 func (n *Netplane) ClaimProxyRoute(ctx context.Context, expected Session, route contracts.ProxyRoute, closure contracts.ResourceClosure) error {
-	if route.CarrierID != "" {
-		return n.claimCarrierRoute(ctx, expected, route, closure)
-	}
 	if route.EndpointID != "" {
 		return n.claimEndpointRoute(ctx, expected, route, closure)
 	}

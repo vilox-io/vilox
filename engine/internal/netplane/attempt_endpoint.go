@@ -92,12 +92,6 @@ func (n *Netplane) ensureAttemptEndpoint(ctx context.Context, workspace, device,
 		return nil, err
 	}
 	routeDevice := proxyroute.Device(route)
-	if route.Platform == "android" && session.Capture.Scope.Requested.Kind == "apps" {
-		ctx, routeDevice, err = n.proveAndroidCaptureCarrier(ctx, session)
-		if err != nil {
-			return nil, err
-		}
-	}
 	occupied, err := n.Routes.OccupiedPorts(ctx, route)
 	if err != nil {
 		return nil, err
@@ -187,17 +181,6 @@ func (n *Netplane) claimEndpointRoute(ctx context.Context, expected Session, rou
 	}
 	stored.RouteID = route.RouteID
 	docs := []store.Doc{{Kind: "network_session", ID: session.SessionID, Workspace: session.WorkspaceID, Expected: &sessionRevision, ReadOnly: true}, {Kind: "network_endpoint", ID: stored.EndpointID, Workspace: session.WorkspaceID, Value: stored, Expected: &revision}, {Kind: "proxy_route", ID: route.RouteID, Workspace: session.WorkspaceID, Value: route, CreateOnly: true}, {Kind: "closure", ID: closure.ResourceID, Workspace: session.WorkspaceID, Value: closure, CreateOnly: true}}
-	if route.Platform == "android" && session.Capture.Scope.Requested.Kind == "apps" {
-		proof, ok := ctx.Value(androidCaptureCarrierProofKey{}).(androidCaptureCarrierProof)
-		if !ok || route.ConnectionGeneration != proof.device.ConnectionGeneration || route.DebugTarget != proof.device.DebugTarget {
-			return errors.New("ANDROID_CAPTURE_CURRENT_CARRIER_PROOF_REQUIRED")
-		}
-		guards, err := androidCaptureCarrierGuards(ctx, session, proof.device)
-		if err != nil {
-			return err
-		}
-		docs = append(docs, guards...)
-	}
 	if err := n.DB.Batch(ctx, docs, "network.endpoint_route_planned", stored.EndpointID, nil); err != nil {
 		return err
 	}

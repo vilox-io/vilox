@@ -1,5 +1,4 @@
 /// <reference path="../../../main/ets/native/UiTestApi26.d.ts" />
-import { CaptureConsentUIHandoff } from '../../../main/ets/networkcapture/CaptureClient';
 import { abilityDelegatorRegistry, TestRunner } from '@kit.TestKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import application from '@ohos.app.ability.application';
@@ -125,14 +124,7 @@ export default class ViloxTestRunner implements TestRunner {
       }
       const server = new native.NativeServer(config, context.filesDir,
         util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(schema), driver,
-        (message: string): void => { output.write(message); },
-        async (handoff: CaptureConsentUIHandoff): Promise<void> => {
-          if (handoff.request.owner.deviceId !== config.deviceId || handoff.request.owner.preparationId !== config.preparationId) {
-            throw new Error('NETWORK_CAPTURE_OWNER_MISMATCH');
-          }
-          await delegator.startAbility({ bundleName: 'dev.vilox.mobile', moduleName: 'entry', abilityName: 'EntryAbility',
-            parameters: { viloxCaptureConsent: JSON.stringify(handoff) } });
-        });
+        (message: string): void => { output.write(message); });
       report('listen');
       await server.start();
       report('serving');

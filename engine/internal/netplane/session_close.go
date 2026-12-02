@@ -26,17 +26,12 @@ func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutd
 
 	var sourceErr error
 	for _, closeSource := range []func(context.Context, string, string, bool) error{
-		n.closeHostCaptureSessionCapture, n.closeHostRouteSessionCapture, n.closeHarmonySessionCapture,
-		n.closeAndroidCapture, n.closeSessionAttemptCaptures, n.closeIOSPacketSessionCapture,
+		n.closeHostRouteSessionCapture,
 	} {
 		if err := closeSource(ctx, workspace, id, shutdown); err != nil {
 			slog.Warn("network capture source close failed", "sessionId", id, "error", err)
 			sourceErr = errors.Join(sourceErr, err)
 		}
-	}
-	if err := n.CloseIOSPreparations(ctx, workspace, id); err != nil {
-		slog.Warn("ios preparation close failed", "sessionId", id, "error", err)
-		sourceErr = errors.Join(sourceErr, err)
 	}
 
 	n.mu.Lock()

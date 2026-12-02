@@ -17,7 +17,7 @@ import (
 // Opaque transport is not an HTTP request. Keep its byte-stream identity,
 // explicit protocol layer and evidence in the original binding.
 type opaqueCapture struct {
-	t        *transparentIngress
+	t        *hostRouteIngress
 	identity store.NetworkTransportIdentity
 	initial  *store.NetworkTransportEvidenceRecord
 }
@@ -60,7 +60,7 @@ type opaqueCaptureReader struct {
 	facts   opaqueDirectionFacts
 }
 
-func newOpaqueCapture(t *transparentIngress) *opaqueCapture {
+func newOpaqueCapture(t *hostRouteIngress) *opaqueCapture {
 	b := t.c.binding
 	return &opaqueCapture{t: t, identity: store.NetworkTransportIdentity{
 		WorkspaceID: t.l.workspaceID, SessionID: b.Info.SessionID, BindingID: b.Info.BindingID,

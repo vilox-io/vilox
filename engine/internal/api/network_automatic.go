@@ -13,21 +13,10 @@ import (
 
 type networkAddressPair struct{ host, device netip.Addr }
 
-// iosPacketListenPair is the one rule shared by open and rebind: the
-// Session listener binds the selected host address on a system port and
-// admits only the selected device address as its source.
-func iosPacketListenPair(ctx context.Context, facts []contracts.NativeNetworkInterface) (listen, source string, err error) {
-	pair, err := iosPacketNetworkAddress(ctx, facts)
-	if err != nil {
-		return "", "", err
-	}
-	return net.JoinHostPort(pair.host.String(), "0"), pair.device.String(), nil
-}
-
-// PacketTunnel needs an ordinary data path to the Mac. A CoreDevice
-// point-to-point address can carry Apple debugging without accepting the
-// extension's TCP connection.
-func iosPacketNetworkAddress(ctx context.Context, facts []contracts.NativeNetworkInterface) (networkAddressPair, error) {
+// The iOS physical explicit-proxy route needs an ordinary LAN data path to
+// the Mac. A CoreDevice point-to-point address can carry Apple debugging
+// without accepting the device's TCP connection.
+func iosLANNetworkAddress(ctx context.Context, facts []contracts.NativeNetworkInterface) (networkAddressPair, error) {
 	interfaces, err := net.Interfaces()
 	if err != nil {
 		return networkAddressPair{}, err
@@ -122,9 +111,9 @@ func (s *Server) openAutomaticNetwork(ctx context.Context, principal authz.Princ
 	}
 	var intent netplane.Session
 	var facts []contracts.NativeNetworkInterface
-	if route.AddressPair {
-		// The address pair comes from this Session's own Agent hello, so the
-		// owner is persisted before any device effect.
+	if device.Platform == "ios" && device.Kind == "physical" {
+		// The LAN pair comes from this Session's own Agent hello, so the owner
+		// is persisted before any device effect.
 		if err = principal.Require("control.manual", workspace, true); err != nil {
 			return nil, err
 		}

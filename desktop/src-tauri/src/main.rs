@@ -1,5 +1,4 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-mod capture_component;
 mod download;
 #[path = "engine_start.rs"]
 mod engine_startup;
@@ -292,7 +291,6 @@ async fn engine_status(
 }
 
 fn main() {
-    if let Some(code) = capture_component::dispatch() { std::process::exit(code); }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(picker::Pickers::default())

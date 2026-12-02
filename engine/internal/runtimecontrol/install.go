@@ -12,11 +12,14 @@ import (
 )
 
 type Installed struct {
-	Manifest                string                   `json:"manifest"`
-	Version                 string                   `json:"version"`
-	BuildID                 string                   `json:"buildId"`
-	InstallationID          string                   `json:"installationId"`
-	SimulatorCapturePending *SimulatorCapturePending `json:"simulatorCapturePending,omitempty"`
+	Manifest       string `json:"manifest"`
+	Version        string `json:"version"`
+	BuildID        string `json:"buildId"`
+	InstallationID string `json:"installationId"`
+}
+
+func (p Paths) publishInstalled(_ context.Context, installed Installed) (Installed, error) {
+	return installed, p.Write("active", installed)
 }
 
 // Install publishes one complete versioned runtime outside App and plugin caches.

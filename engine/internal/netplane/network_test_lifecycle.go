@@ -168,62 +168,15 @@ type ConfigurationPlanReviewError struct{ Code string }
 
 func (e *ConfigurationPlanReviewError) Error() string { return e.Code }
 
-const (
-	codeIOSPacketPlanReview    = "IOS_PACKET_EXACT_CONFIGURATION_PLAN_AUTHORIZATION_REQUIRED"
-	codeIOSHostProxyPlanReview = "IOS_HOST_PROXY_EXACT_CONFIGURATION_PLAN_AUTHORIZATION_REQUIRED"
-)
-
 // authorizationRequiredCode computes the exact reason a prepared capture is
 // waiting for approval from the persisted scope, so every read reports the same
 // code the authorize call returned; nothing is stored as a static override.
 func authorizationRequiredCode(s Session) string {
-	c := s.Capture
-	switch {
-	case isIOSPacketCapture(s):
-		return codeIOSPacketPlanReview
-	case c.Facts.Platform == "ios" && c.Facts.IosPlanID != "" &&
-		c.Scope.Requested.Kind == "shared-host" && c.Scope.Authority.Kind == "manual":
-		return codeIOSHostProxyPlanReview
-	}
 	return "NETWORK_CAPTURE_AUTHORIZATION_REQUIRED"
 }
 
-// NetworkTestAuthorization projects the exact review pair required by the
-// existing network.authorize operation. Each current iOS source has one
-// explicit plan hash; missing or ambiguous facts are an API error.
 func NetworkTestAuthorization(s Session) (*contracts.NetworkTestSessionAuthorization, error) {
-	if s.Capture.State != "authorization_required" {
-		return nil, nil
-	}
-	c := s.Capture
-	var planHash string
-	switch authorizationRequiredCode(s) {
-	case codeIOSPacketPlanReview:
-		if c.Facts.IosPacketTunnelPlan == nil {
-			return nil, errors.New("NETWORK_TEST_SESSION_AUTHORIZATION_PACKET_PLAN_MISSING")
-		}
-		planHash = c.Facts.IosPacketTunnelPlanHash
-	case codeIOSHostProxyPlanReview:
-		host := c.Facts.HostProxyConfiguration
-		if host == nil {
-			return nil, errors.New("NETWORK_TEST_SESSION_AUTHORIZATION_HOST_PLAN_MISSING")
-		}
-		planHash = host.Plan.Hash
-	default:
-		return nil, nil
-	}
-	if c.ScopeHash == "" || strings.TrimSpace(planHash) != planHash || len(planHash) != 64 {
-		return nil, errors.New("NETWORK_TEST_SESSION_AUTHORIZATION_FACTS_INVALID")
-	}
-	for _, value := range planHash {
-		if (value < '0' || value > '9') && (value < 'a' || value > 'f') {
-			return nil, errors.New("NETWORK_TEST_SESSION_AUTHORIZATION_FACTS_INVALID")
-		}
-	}
-	return &contracts.NetworkTestSessionAuthorization{
-		ScopeHash:             c.ScopeHash,
-		ConfigurationPlanHash: planHash,
-	}, nil
+	return nil, nil
 }
 
 // ComputeNetworkTestLifecycle derives the one external state. deviceFound is

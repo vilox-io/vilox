@@ -331,14 +331,6 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 	defer cancel()
 	stop := context.AfterFunc(binding.ctx, cancel)
 	defer stop()
-	var nativeCapture bool
-	if !readOnly {
-		nativeCapture, err = n.AttemptCaptureRequired(readCtx, workspace, bindingID)
-		if err != nil {
-			result.Complete = false
-			return result, err
-		}
-	}
 	queryCtx := readCtx
 	if timeout != nil && *timeout > 0 {
 		var stopBudget context.CancelFunc
@@ -346,9 +338,6 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 		defer stopBudget()
 	}
 	queryError := func(err error) (contracts.NetworkRequestResult, error) {
-		if nativeCapture {
-			result.Complete = false
-		}
 		if readCtx.Err() != nil {
 			return result, readCtx.Err()
 		}
@@ -368,7 +357,6 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 	retainedBytes := 0
 	for {
 		wake := n.DB.Wake()
-		hostChangedDuringSync := false
 		_, _, err := n.DB.Snapshot(queryCtx, func(read context.Context) (any, error) {
 			guards, err := n.attemptScopeGuards(read, workspace, binding)
 			if err != nil {
@@ -396,11 +384,6 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 							return nil, err
 						}
 					}
-				}
-				nativeCapture, err = n.AttemptCaptureRequired(read, workspace, bindingID)
-				if err != nil {
-					result.Complete = false
-					return nil, err
 				}
 			}
 			for {
@@ -466,18 +449,6 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 			result.Requests = append(result.Requests, value.request)
 		}
 		result.Count = int64(len(result.Requests))
-		if nativeCapture {
-			if readOnly {
-				// A zero-wait read returns only committed facts from this
-				// snapshot; it has not synchronized the native producer.
-				result.Complete = false
-			} else {
-				wake, hostChangedDuringSync, err = n.syncAttemptCaptureFacts(queryCtx, workspace, binding, after)
-				if err != nil {
-					return queryError(err)
-				}
-			}
-		}
 		encoded, err := json.Marshal(result)
 		if err != nil {
 			return queryError(err)
@@ -492,9 +463,6 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 		if capture && (result.Count > 0 || readOnly) || !capture && (times == 0 || readOnly || result.Count >= times) {
 			return result, nil
 		}
-		if hostChangedDuringSync {
-			continue
-		}
 		select {
 		case <-queryCtx.Done():
 			// Only this query's expired budget can return partial facts. The
@@ -504,35 +472,4 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 		case <-wake:
 		}
 	}
-}
-
-// Freeze host facts first, then synchronize the native producer's finite
-// journal prefix. Newer host facts belong to the next read. Capturing Wake
-// after synchronization closes the corresponding lost-wake window.
-func (n *Netplane) syncAttemptCaptureFacts(ctx context.Context, workspace string, binding *runtimeBinding, cursor int64) (wake <-chan struct{}, hostChanged bool, err error) {
-	err = n.SyncAttemptCapture(ctx, workspace, binding.Info.BindingID)
-	if err != nil {
-		return nil, false, err
-	}
-	wake = n.DB.Wake()
-	live, _, err := n.lockAttemptBinding(ctx, workspace, binding.Info.BindingID)
-	if err != nil {
-		return wake, false, err
-	}
-	live.admission.Unlock()
-	if live != binding {
-		return wake, false, errors.New("NETWORK_FACT_BINDING_MISMATCH")
-	}
-	_, _, err = n.DB.Snapshot(ctx, func(read context.Context) (any, error) {
-		if _, err := n.attemptScopeGuards(read, workspace, binding); err != nil {
-			return nil, err
-		}
-		changes, _, _, err := n.DB.NetworkFlowChanges(read, workspace, binding.Info.BindingID, cursor, 1)
-		if err != nil {
-			return nil, err
-		}
-		hostChanged = len(changes) != 0
-		return nil, nil
-	})
-	return wake, hostChanged, err
 }
