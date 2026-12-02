@@ -1,12 +1,10 @@
-import { expect, runtime, test, type TestContext } from '@vilox/test';
+import { expect, test } from '@vilox/test';
 import { randomUUID } from 'node:crypto';
-import { backendState, id, launchArguments, open } from '../lab';
+import { DEVICE_ORIGIN, HOST_ORIGIN, backendState, id, launchArguments, open } from '../lab';
 
-interface QualificationPreparation {
-  serverInstance: string;
-  deviceId: string;
-  httpOrigin: string;
-  tlsOrigin: string;
+interface Preparation {
+  instance: string;
+  untrustedTlsOrigins: string[];
 }
 
 test.afterEach(async context => { await context.app.terminate(); });
@@ -17,20 +15,18 @@ test('TLS 资格：原始握手 alert 空 application 域与历史录制边界�
   requires: { tlsError: 'ui', tlsBackendZero: 'value', httpResult: 'ui',
     httpBackendOnce: 'value', recording: 'value', httpOnce: 'network' },
 }, async context => {
-  const prepared = runtime().projectConfig?.tlsPreapplicationQualification as QualificationPreparation | undefined;
-  if (!prepared || prepared.deviceId !== context.deviceId ||
-      new URL(prepared.tlsOrigin).protocol !== 'https:') {
-    throw new Error('TLS_QUALIFICATION_PREPARATION_REQUIRED');
+  const prepared = await context.backend.get<Preparation>('/qa/preparation', { origin: HOST_ORIGIN });
+  const tlsOrigin = prepared.untrustedTlsOrigins?.[0];
+  if (!tlsOrigin || new URL(tlsOrigin).protocol !== 'https:') {
+    throw new Error('TLS_PREAPPLICATION_FIXTURE_REQUIRED');
   }
   const tlsRun = randomUUID();
   const args = await launchArguments(context, tlsRun, 'off');
-  if (args.labServer !== prepared.httpOrigin || args.labServerInstance !== prepared.serverInstance) {
-    throw new Error('TLS_QUALIFICATION_FROZEN_ORIGIN_CHANGED');
-  }
-  // 这次启动不带 fixture 锚点，App 只用系统信任访问 fixture 自签名、设备不信任的端点。
+  // 这次启动不带 fixture 锚点；Engine 代理按上游信任拒绝 fixture 的自签名证书。
   await context.app.terminate();
   const { labFixtureTLS: _fixture, ...systemTrustArgs } = args;
-  await context.app.launch({ arguments: { ...systemTrustArgs, labServer: prepared.tlsOrigin } });
+  await context.app.launch({ arguments: { ...systemTrustArgs, labServer: tlsOrigin,
+    labServerInstance: prepared.instance } });
   await id(context, 'lab-nav-network').scrollIntoViewIfNeeded({ direction: 'up' });
   await id(context, 'lab-nav-network').click();
   await id(context, 'lab-net-rest').click();
@@ -38,16 +34,16 @@ test('TLS 资格：原始握手 alert 空 application 域与历史录制边界�
   await tlsResult.waitFor();
   const observed = await tlsResult.textContent();
   await context.testInfo.attach('tls-preapplication-trigger', { contentType: 'application/json',
-    body: JSON.stringify({ tlsRun, origin: prepared.tlsOrigin, observed }) });
+    body: JSON.stringify({ tlsRun, origin: tlsOrigin, observed }) });
   if (observed !== 'REST: network error') {
-    throw new Error('TLS_PREAPPLICATION_BRANCH_NOT_COVERED: expected system TLS rejection; observed ' + observed);
+    throw new Error('TLS_PREAPPLICATION_BRANCH_NOT_COVERED: expected untrusted-certificate rejection; observed ' + observed);
   }
   await expect(tlsResult, 'tlsError').toHaveText('REST: network error');
   await expect((await backendState(context, tlsRun)).counts['GET /api/items'] ?? 0, 'tlsBackendZero').toEqual(0);
 
   // A start boundary must account for the already terminal TLS source. The
   // subsequent recordingId query re-reads the immutable historical boundaries.
-  const host = new URL(prepared.httpOrigin).hostname;
+  const host = new URL(DEVICE_ORIGIN).hostname;
   const recording = await context.net.record({ match: { host } });
   const httpRun = await open(context, 'network', { renderDelay: 'off' });
   await id(context, 'lab-net-rest').click();
