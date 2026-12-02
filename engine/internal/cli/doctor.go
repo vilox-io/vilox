@@ -25,7 +25,6 @@ type DeviceDiagnosis struct {
 	DeviceID            string            `json:"deviceId"`
 	PlatformIdentityRef string            `json:"platformIdentityRef"`
 	Readiness           *contracts.Device `json:"readiness,omitempty"`
-	Preparations        json.RawMessage   `json:"preparations,omitempty"`
 }
 
 type DiagnosisFailure struct {
@@ -97,19 +96,6 @@ func Diagnose(ctx context.Context, c Caller, workspace string) (Diagnosis, error
 		d.DeviceChecks = append(d.DeviceChecks, check)
 		if device.DeviceID == "" {
 			fail("device.list", "", errors.New("DEVICE_RESPONSE_INVALID"))
-			continue
-		}
-		if workspace == "" {
-			continue
-		}
-		raw, err = call("device.preparations", workspace, map[string]any{"deviceId": device.DeviceID})
-		if err != nil {
-			fail("device.preparations", device.DeviceID, err)
-			if ctx.Err() != nil {
-				return finish("partial")
-			}
-		} else {
-			d.DeviceChecks[index].Preparations = raw
 		}
 	}
 	// Suggestions describe the reported facts; even an unresolved native

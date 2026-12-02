@@ -26282,56 +26282,6 @@
         "$ref": "#/$defs/RunDetails"
       }
     },
-    "device.reattach": {
-      "scope": "control.manual",
-      "mutates": true,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {
-          "deviceId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "deviceId"
-        ],
-        "additionalProperties": false
-      },
-      "workspace": "required",
-      "cli": "devices reattach",
-      "mcp": "vilox_devices",
-      "description": "device.reattach through the authoritative Vilox Engine.",
-      "mcpPolicy": "device"
-    },
-    "device.preparations": {
-      "scope": "view",
-      "mutates": false,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {
-          "deviceId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "deviceId"
-        ],
-        "additionalProperties": false
-      },
-      "workspace": "required",
-      "cli": "agent status",
-      "mcp": "vilox_devices",
-      "description": "device.preparations through the authoritative Vilox Engine.",
-      "mcpPolicy": "view",
-      "result": {
-        "type": "array",
-        "items": {
-          "$ref": "#/$defs/PreparationRecord"
-        }
-      }
-    },
     "device.closePreparationResources": {
       "scope": "policy.admin",
       "mutates": true,

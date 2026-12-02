@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "15ce54da06892312e448fecd3c5f106c2c72cf4776df60cbfe89d52a17d8bda8"
+const SchemaHash = "af0980adf1b48b155cd1f5d4e51c14806cbc228185ac1eff4ebda83345da413c"
 const NativeSchemaHash = "f0b7e67fd60e788b54101a804b6a415ee82e03adc88ee5488af500994802690d"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -4904,8 +4904,6 @@ var Methods = map[string]MethodInfo{
 	"case.tryDraft":                    {"run", true, false, "required", "", "vilox_test_run", "run", "case.tryDraft through the authoritative Vilox Engine.", "rpc", false},
 	"case.planDraft":                   {"run", true, false, "required", "", "vilox_test_run", "run", "case.planDraft through the authoritative Vilox Engine.", "caller", false},
 	"run.details":                      {"view", false, false, "required", "test details", "vilox_test_run", "view", "run.details through the authoritative Vilox Engine.", "rpc", false},
-	"device.reattach":                  {"control.manual", true, false, "required", "devices reattach", "vilox_devices", "device", "device.reattach through the authoritative Vilox Engine.", "rpc", false},
-	"device.preparations":              {"view", false, false, "required", "agent status", "vilox_devices", "view", "device.preparations through the authoritative Vilox Engine.", "rpc", false},
 	"device.closePreparationResources": {"policy.admin", true, true, "required", "agent stop", "", "", "device.closePreparationResources through the authoritative Vilox Engine.", "rpc", false},
 	"network.snapshots":                {"view", false, false, "required", "net capture snapshots", "vilox_net_capture", "view", "network.snapshots through the authoritative Vilox Engine.", "rpc", false},
 	"network.decodeProto":              {"view", false, true, "required", "", "", "", "network.decodeProto through the authoritative Vilox Engine.", "rpc", false},

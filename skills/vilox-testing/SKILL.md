@@ -79,8 +79,8 @@ in place. Preserve pending request identities instead of resending tools.
 
 ## Bind and prepare the actual device
 
-Read `device.list`, `device.readiness`, `device.diagnostics` and
-`device.preparations`. Bind the exact hardware identity, OS, selected transport,
+Read `device.list`, `device.readiness` and `device.diagnostics`. Bind the exact
+hardware identity, OS, selected transport,
 App ID and native runtime. Never substitute a simulator for a requested phone.
 System debug trust, device presence, native control, target App and optional network route
 are separate facts. USB/network aliases share one physical input owner. There is
