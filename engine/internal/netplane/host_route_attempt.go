@@ -654,7 +654,7 @@ func (n *Netplane) resumeHostRouteRun(ctx context.Context, w string, expected Se
 }
 
 func hostRouteRunResource(r hostRouteRun) contracts.ResourceClosure {
-	return contracts.ResourceClosure{ResourceID: r.ID, Kind: "host_route_handover", OwnerScope: "run", OwnerID: r.RunID, DeviceID: r.DeviceID, Critical: true, RequiredForVerdict: true, Status: "pending", Metadata: map[string]any{"sessionId": r.SessionID, "leaseId": r.LeaseID, "routeId": r.Selection.Route.RouteID}}
+	return contracts.ResourceClosure{ResourceID: r.ID, Kind: "host_route_handover", OwnerScope: "run", OwnerID: r.RunID, DeviceID: r.DeviceID, Critical: true, Status: "pending", Metadata: map[string]any{"sessionId": r.SessionID, "leaseId": r.LeaseID, "routeId": r.Selection.Route.RouteID}}
 }
 func (n *Netplane) closeHostRouteRunProducers(ctx context.Context, w, session, device, run string) error {
 	var r hostRouteRun

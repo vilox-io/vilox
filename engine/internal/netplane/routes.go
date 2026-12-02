@@ -194,7 +194,7 @@ func (n *Netplane) ProxyEndpoint(ctx context.Context, workspace, sessionID, devi
 		return contracts.NetworkProxyEndpoint{}, errors.New("NETWORK_RUN_ENDPOINT_CHANGED")
 	}
 	stored.Delivered = true
-	resource := contracts.ResourceClosure{ResourceID: runID + ":" + deviceID + ":network_clients", Kind: "managed_network_client", OwnerScope: "run", OwnerID: runID, DeviceID: deviceID, Critical: true, RequiredForVerdict: true, Status: "pending"}
+	resource := contracts.ResourceClosure{ResourceID: runID + ":" + deviceID + ":network_clients", Kind: "managed_network_client", OwnerScope: "run", OwnerID: runID, DeviceID: deviceID, Critical: true, Status: "pending"}
 	docs := []store.Doc{{Kind: "network_endpoint", ID: stored.EndpointID, Workspace: workspace, Value: stored, Expected: &revision}}
 	var existing contracts.ResourceClosure
 	if _, err := n.DB.GetInWorkspace(ctx, "closure", resource.ResourceID, workspace, &existing); errors.Is(err, store.ErrNotFound) {

@@ -244,7 +244,7 @@ func (m *Manager) Open(ctx context.Context, workspace string, request Request) (
 		ResourceID: request.StreamID + ":device_stream", StudioInstance: m.studio, HostOwner: hostOwner, PayloadHash: requestHash(request), CreatedAt: now, UpdatedAt: now}
 	scope, owner := closureOwner(r)
 	closure := contracts.ResourceClosure{ResourceID: r.ResourceID, Kind: "device_stream", OwnerScope: scope, OwnerID: owner,
-		DeviceID: r.DeviceID, Critical: true, RequiredForVerdict: true, Status: "pending", Metadata: map[string]any{"streamId": r.StreamID, "holdId": r.HoldID}}
+		DeviceID: r.DeviceID, Critical: true, Status: "pending", Metadata: map[string]any{"streamId": r.StreamID, "holdId": r.HoldID}}
 	guards = append(guards, []store.Doc{
 		{Kind: "workspace", ID: workspace, Workspace: workspace, ReadOnly: true, Expected: &wr},
 		deviceGuard(r),

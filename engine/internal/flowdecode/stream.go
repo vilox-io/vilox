@@ -182,7 +182,7 @@ func (s *FlowStreamService) Open(ctx context.Context, workspace string, p authz.
 }
 
 func (s *FlowStreamService) closure(d streamStored, status, proof string) contracts.ResourceClosure {
-	c := contracts.ResourceClosure{ResourceID: d.ResourceID, Kind: "network_decode_stream", OwnerScope: "manual", OwnerID: d.PrincipalID, DeviceID: d.Flow.DeviceID, Status: status, Critical: true, RequiredForVerdict: true, ProofRef: proof, Metadata: map[string]any{"sessionId": d.SessionID, "flowId": d.FlowID, "pluginId": d.PluginID, "pluginVersion": d.PluginVersion, "decoderId": d.DecoderID}}
+	c := contracts.ResourceClosure{ResourceID: d.ResourceID, Kind: "network_decode_stream", OwnerScope: "manual", OwnerID: d.PrincipalID, DeviceID: d.Flow.DeviceID, Status: status, Critical: true, ProofRef: proof, Metadata: map[string]any{"sessionId": d.SessionID, "flowId": d.FlowID, "pluginId": d.PluginID, "pluginVersion": d.PluginVersion, "decoderId": d.DecoderID}}
 	if status == "unresolved" {
 		c.Reason = "decoder process group retirement unconfirmed"
 	}

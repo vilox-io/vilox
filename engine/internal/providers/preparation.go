@@ -62,7 +62,7 @@ func AddStep(r *contracts.PreparationRecord, kind string, kinds ...string) {
 	for _, resourceKind := range kinds {
 		id := r.PreparationID + ":" + resourceKind
 		step.ResourceIDs = append(step.ResourceIDs, id)
-		r.Resources = append(r.Resources, contracts.ResourceClosure{ResourceID: id, Kind: resourceKind, OwnerScope: "studio", OwnerID: r.PreparationID, DeviceID: r.DeviceID, Critical: true, RequiredForVerdict: false, Status: "pending", Metadata: map[string]any{"preparationId": r.PreparationID, "studioInstance": r.StudioInstance}})
+		r.Resources = append(r.Resources, contracts.ResourceClosure{ResourceID: id, Kind: resourceKind, OwnerScope: "studio", OwnerID: r.PreparationID, DeviceID: r.DeviceID, Critical: true, Status: "pending", Metadata: map[string]any{"preparationId": r.PreparationID, "studioInstance": r.StudioInstance}})
 	}
 	r.Steps = append(r.Steps, step)
 }
