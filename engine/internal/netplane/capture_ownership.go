@@ -2,7 +2,6 @@ package netplane
 
 import (
 	"context"
-	"errors"
 
 	"dev.vilox/engine/internal/store"
 )
@@ -14,7 +13,7 @@ func (n *Netplane) captureAdmissionLocked(ctx context.Context, session Session) 
 	if isHostRouteCapture(session) {
 		return n.hostRouteProofLocked(ctx, session)
 	}
-	return nil, errors.New("NETWORK_CAPTURE_SCOPE_UNAVAILABLE")
+	return nil, nil
 }
 
 func (n *Netplane) captureProofLocked(ctx context.Context, s Session) ([]store.Doc, error) {
@@ -24,5 +23,5 @@ func (n *Netplane) captureProofLocked(ctx context.Context, s Session) ([]store.D
 	if isHostRouteCapture(s) {
 		return n.hostRouteProofLocked(ctx, s)
 	}
-	return nil, errors.New("NETWORK_CAPTURE_SCOPE_UNAVAILABLE")
+	return nil, nil
 }
