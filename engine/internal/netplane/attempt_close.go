@@ -151,7 +151,7 @@ func (n *Netplane) markEndpointClosed(ctx context.Context, workspace string, ide
 	var resource contracts.ResourceClosure
 	resourceRevision, readErr := n.DB.GetInWorkspace(ctx, "closure", stored.EndpointID, workspace, &resource)
 	if readErr == nil {
-		resource.Status, resource.ProofRef = "closed", "endpoint-cleaned:"+stored.EndpointID
+		resource.Status = "closed"
 		docs = append(docs, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource, Expected: &resourceRevision})
 	} else if !errors.Is(readErr, store.ErrNotFound) {
 		return readErr

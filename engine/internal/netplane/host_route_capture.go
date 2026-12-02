@@ -29,7 +29,6 @@ type hostRouteCapture struct {
 	ScopeHash          string                    `json:"scopeHash"`
 	Selection          devicehostroute.Selection `json:"selection"`
 	State              string                    `json:"state"`
-	ProofRef           string                    `json:"proofRef,omitempty"`
 	LeaseID            string                    `json:"leaseId,omitempty"`
 	RunID              string                    `json:"runId,omitempty"`
 	AttemptID          string                    `json:"attemptId,omitempty"`
@@ -37,7 +36,7 @@ type hostRouteCapture struct {
 }
 
 func hostRouteResource(r hostRouteCapture) contracts.ResourceClosure {
-	c := contracts.ResourceClosure{ResourceID: r.ID, Kind: "host_route_capture", OwnerScope: "manual", OwnerID: r.SessionID, DeviceID: r.Selection.Route.DeviceID, Critical: true, Status: "pending", Metadata: map[string]any{"routeId": r.Selection.Route.RouteID, "ownerHash": r.Selection.OwnerHash, "sourceStrength": "route-only"}}
+	c := contracts.ResourceClosure{ResourceID: r.ID, Kind: "host_route_capture", OwnerScope: "manual", OwnerID: r.SessionID, DeviceID: r.Selection.Route.DeviceID, Status: "pending", Metadata: map[string]any{"routeId": r.Selection.Route.RouteID, "ownerHash": r.Selection.OwnerHash, "sourceStrength": "route-only"}}
 	if r.AttemptID != "" {
 		c.OwnerScope, c.OwnerID = "attempt", r.AttemptID
 	}
@@ -136,7 +135,7 @@ func (n *Netplane) prepareHostRouteCapture(ctx context.Context, s Session, scope
 	now := store.Now()
 	r := hostRouteCapture{ID: store.ID("host_route_capture"), WorkspaceID: s.WorkspaceID, SessionID: s.SessionID, PreparedGeneration: s.Generation, ScopeHash: captureHash(scope), Selection: selected, State: "planned"}
 	previousDefinition := s.Handover.DefinitionCapture
-	s.Capture = contracts.NetworkSessionCapture{State: "authorization_required", Scope: scope, ScopeHash: r.ScopeHash, CreatedAt: now, UpdatedAt: now, Facts: contracts.NetworkCaptureFacts{Platform: d.Platform, SourceStrength: "route-only", Permission: "required", HostRouteID: selected.Route.RouteID, HostRouteAttachmentID: r.ID, HostRouteTransport: deviceOrigin.Scheme, ResourceIDs: []string{r.ID}, EvidenceRefs: []string{selected.Route.ProofRef}}}
+	s.Capture = contracts.NetworkSessionCapture{State: "authorization_required", Scope: scope, ScopeHash: r.ScopeHash, CreatedAt: now, UpdatedAt: now, Facts: contracts.NetworkCaptureFacts{Platform: d.Platform, SourceStrength: "route-only", Permission: "required", HostRouteID: selected.Route.RouteID, HostRouteAttachmentID: r.ID, HostRouteTransport: deviceOrigin.Scheme, ResourceIDs: []string{r.ID}, EvidenceRefs: nil}}
 	if scope.Authority.Kind == "definition" && previousDefinition.ScopeHash == r.ScopeHash && previousDefinition.Grant.ScopeHash == r.ScopeHash && captureHash(previousDefinition.Grant.Scope) == r.ScopeHash && previousDefinition.Grant.ApprovedBy == sessionPrincipal(s) {
 		var prior hostRouteCapture
 		if _, e := n.DB.GetInWorkspace(ctx, "host_route_capture", previousDefinition.Facts.HostRouteAttachmentID, s.WorkspaceID, &prior); e == nil && prior.State == "closed" && prior.Selection.OwnerHash == r.Selection.OwnerHash {
@@ -532,7 +531,6 @@ func (n *Netplane) closeHostRouteCapture(ctx context.Context, s Session) error {
 		}
 	}
 	r.State = "closed"
-	r.ProofRef = "host-route-capture-retired:" + r.ID + ":" + r.Selection.OwnerHash
 	var latest hostRouteCapture
 	revision, err = n.DB.GetInWorkspace(ctx, "host_route_capture", r.ID, s.WorkspaceID, &latest)
 	if err != nil {
@@ -547,7 +545,6 @@ func (n *Netplane) closeHostRouteCapture(ctx context.Context, s Session) error {
 		return errors.New("HOST_ROUTE_CAPTURE_CLOSURE_CHANGED")
 	}
 	closure.Status = "closed"
-	closure.ProofRef = r.ProofRef
 	rootDocs, e := n.retireCaptureRootDocs(ctx, s.WorkspaceID, r.ID, r.PreparedGeneration)
 	if e != nil {
 		return e

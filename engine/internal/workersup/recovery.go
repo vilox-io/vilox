@@ -5,5 +5,5 @@ import (
 )
 
 func workerClosureRetired(closure contracts.ResourceClosure) bool {
-	return closure.Status == "closed" || closure.Status == "superseded"
+	return closure.Status != "closed"
 }

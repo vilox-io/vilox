@@ -22,7 +22,7 @@ func openClosureTestStore(t *testing.T) *Store {
 func testClosure(id, owner string) contracts.ResourceClosure {
 	return contracts.ResourceClosure{
 		ResourceID: id, Kind: "worker_process", OwnerScope: "run", OwnerID: owner,
-		Critical: true, Status: "pending",
+		Status: "pending",
 	}
 }
 
@@ -81,12 +81,12 @@ func TestClosureCreateOnlyAndExpectedConflicts(t *testing.T) {
 	}
 	revision := int64(1)
 	updated := testClosure(id, "run_owner")
-	updated.Status = "superseded"
+	updated.Status = "closed"
 	if err := db.Batch(ctx, []Doc{{Kind: "closure", ID: id, Workspace: workspace, Value: updated, Expected: &revision}}, "", "", nil); err != nil {
 		t.Fatalf("expected update: %v", err)
 	}
 	var current contracts.ResourceClosure
-	if got, err := db.Get(ctx, "closure", id, &current); err != nil || got != 2 || current.Status != "superseded" {
+	if got, err := db.Get(ctx, "closure", id, &current); err != nil || got != 2 || current.Status != "closed" {
 		t.Fatalf("expected update result revision=%d closure=%#v err=%v", got, current, err)
 	}
 }

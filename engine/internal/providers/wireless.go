@@ -68,7 +68,6 @@ func (p *PlatformProvider) executeWireless(ctx context.Context, r contracts.Prep
 		if strings.Contains(text, "already connected") || strings.Contains(text, "target is connected") {
 			for i := range resources {
 				resources[i].Status = "closed"
-				resources[i].ProofRef = "existing-debug-connection-not-owned"
 			}
 		}
 		return PreparationResult{Resources: resources}, nil

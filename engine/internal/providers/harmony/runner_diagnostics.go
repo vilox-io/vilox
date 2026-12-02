@@ -40,7 +40,6 @@ type runnerTerminal struct {
 type runnerProducerClosure struct {
 	ResourceID string `json:"resourceId"`
 	Kind       string `json:"kind"`
-	ProofRef   string `json:"proofRef"`
 }
 
 // Runner stdout/stderr can grow without bound when a test emits verbose device
@@ -150,7 +149,7 @@ func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contract
 		if res.Kind == "private_material" {
 			continue
 		}
-		producerClosure = append(producerClosure, runnerProducerClosure{res.ResourceID, res.Kind, res.ProofRef})
+		producerClosure = append(producerClosure, runnerProducerClosure{res.ResourceID, res.Kind})
 	}
 	owner := diagnosticOwner(r)
 	dir := p.runnerDiagnosticDir(r)

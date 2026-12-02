@@ -111,17 +111,13 @@ func (m *Manager) save(ctx context.Context, e *entry, closed bool) error {
 	if owner == "" {
 		scope, owner = e.holder.OwnerKind, e.holder.OwnerID
 	}
-	c := contracts.ResourceClosure{ResourceID: s.SessionID + ":app_sdk_session", Kind: "app_sdk_session", OwnerScope: scope, OwnerID: owner, DeviceID: s.DeviceID, Critical: true, Status: "pending", Metadata: map[string]any{"sessionId": s.SessionID, "streamId": s.StreamID, "holdId": s.HoldID, "pluginId": s.PluginID, "pluginVersion": s.PluginVersion}}
+	c := contracts.ResourceClosure{ResourceID: s.SessionID + ":app_sdk_session", Kind: "app_sdk_session", OwnerScope: scope, OwnerID: owner, DeviceID: s.DeviceID, Status: "pending", Metadata: map[string]any{"sessionId": s.SessionID, "streamId": s.StreamID, "holdId": s.HoldID, "pluginId": s.PluginID, "pluginVersion": s.PluginVersion}}
 	if s.State == "unresolved" {
 		c.Status = "unresolved"
 		c.Reason = "SDK bridge or device stream retirement unconfirmed"
 	}
 	if closed {
 		c.Status = "closed"
-		c.ProofRef = "app-sdk-bridge-reaped:" + s.SessionID
-		if e.bridge == nil {
-			c.ProofRef = "app-sdk-bridge-not-started:" + s.SessionID
-		}
 	}
 	return m.db.Batch(ctx, []store.Doc{{Kind: "app_sdk_session", ID: s.SessionID, Workspace: s.WorkspaceID, Value: s}, {Kind: "closure", ID: c.ResourceID, Workspace: s.WorkspaceID, Value: c}}, "app_sdk.updated", s.SessionID, nil)
 }

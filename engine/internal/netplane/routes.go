@@ -210,14 +210,14 @@ func (n *Netplane) ProxyEndpoint(ctx context.Context, workspace, sessionID, devi
 		return contracts.NetworkProxyEndpoint{}, errors.New("NETWORK_RUN_ENDPOINT_CHANGED")
 	}
 	stored.Delivered = true
-	resource := contracts.ResourceClosure{ResourceID: runID + ":" + deviceID + ":network_clients", Kind: "managed_network_client", OwnerScope: "run", OwnerID: runID, DeviceID: deviceID, Critical: true, Status: "pending"}
+	resource := contracts.ResourceClosure{ResourceID: runID + ":" + deviceID + ":network_clients", Kind: "managed_network_client", OwnerScope: "run", OwnerID: runID, DeviceID: deviceID, Status: "pending"}
 	docs := []store.Doc{{Kind: "network_endpoint", ID: stored.EndpointID, Workspace: workspace, Value: stored, Expected: &revision}}
 	var existing contracts.ResourceClosure
 	if _, err := n.DB.GetInWorkspace(ctx, "closure", resource.ResourceID, workspace, &existing); errors.Is(err, store.ErrNotFound) {
 		docs = append(docs, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource, CreateOnly: true})
 	} else if err != nil {
 		return contracts.NetworkProxyEndpoint{}, err
-	} else if existing.Status != "pending" || existing.Kind != "managed_network_client" || existing.OwnerScope != "run" || !existing.Critical {
+	} else if existing.Status != "pending" || existing.Kind != "managed_network_client" || existing.OwnerScope != "run" {
 		return contracts.NetworkProxyEndpoint{}, errors.New("NETWORK_CLIENT_ALREADY_RETIRED")
 	}
 	if err := n.DB.Batch(ctx, docs, "network.endpoint_delivered", stored.EndpointID, nil); err != nil {

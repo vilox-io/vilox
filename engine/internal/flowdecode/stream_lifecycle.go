@@ -29,10 +29,8 @@ func (s *FlowStreamService) finish(e *streamEntry, cause error) {
 	}()
 	e.cancel()
 	var closeErr, publicationErr error
-	proof := "decoder-not-started:" + e.data.SessionID
 	if e.decoder != nil {
 		closeErr = e.decoder.Close()
-		proof = "decoder-process-group-reaped:" + e.data.SessionID
 	}
 	if e.data.InitEvidenceID == "" {
 		e.closeErr = closeErr
@@ -51,9 +49,8 @@ func (s *FlowStreamService) finish(e *streamEntry, cause error) {
 	e.data.State, e.data.ClosedAt = "closed", store.Now()
 	if closeErr != nil {
 		e.data.State, e.data.ClosedAt = "unresolved", ""
-		proof = ""
 	}
-	e.closeErr = errors.Join(closeErr, publicationErr, s.db.Batch(context.Background(), []store.Doc{{Kind: "network_decode_stream", ID: e.data.SessionID, Workspace: e.data.WorkspaceID, Value: e.data}, {Kind: "closure", ID: e.data.ResourceID, Workspace: e.data.WorkspaceID, Value: s.closure(e.data, e.data.State, proof)}}, "network.decoder_stream_closed", e.data.SessionID, nil))
+	e.closeErr = errors.Join(closeErr, publicationErr, s.db.Batch(context.Background(), []store.Doc{{Kind: "network_decode_stream", ID: e.data.SessionID, Workspace: e.data.WorkspaceID, Value: e.data}, {Kind: "closure", ID: e.data.ResourceID, Workspace: e.data.WorkspaceID, Value: s.closure(e.data, e.data.State)}}, "network.decoder_stream_closed", e.data.SessionID, nil))
 }
 func (s *FlowStreamService) CloseSession(ctx context.Context, workspace string, p authz.Principal, id string) error {
 	if err := streamAccess(p, workspace); err != nil {

@@ -301,8 +301,6 @@ func (n *Netplane) open(ctx context.Context, s Session, expected *int64) (Sessio
 			return s, err
 		}
 		s.RuleRevision = saved.Revision
-	} else if err := n.checkRuleRevision(ctx, s.WorkspaceID, s.RuleRevision, s.Rules); err != nil {
-		return s, err
 	}
 	if s.Generation == "" {
 		s.Generation = "1"
@@ -687,7 +685,6 @@ func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope
 		docs = append(docs, store.Doc{Kind: "binding", ID: retired.BindingID, Workspace: l.session.WorkspaceID, Value: retired})
 		closed := bindingResource(retired)
 		closed.Status = "closed"
-		closed.ProofRef = "sealed-binding:" + retired.BindingID
 		docs = append(docs, store.Doc{Kind: "closure", ID: closed.ResourceID, Workspace: l.session.WorkspaceID, Value: closed})
 	}
 	if guard != nil {
@@ -749,9 +746,6 @@ func (n *Netplane) edit(ctx context.Context, workspace, id, generation string, r
 	if mockSetID != "" {
 		if _, err := n.DB.GetInWorkspace(ctx, "mock_set", mockSetID, workspace, &source); err != nil {
 			return Session{}, err
-		}
-		if source.WorkspaceID != workspace || source.RuleRevision == "" || source.RulesHash != rulesHash(rules) {
-			return Session{}, errors.New("NETWORK_RULE_REVISION_MISMATCH")
 		}
 	} else {
 		saved, err := n.materializeRules(ctx, workspace, "manual-edit:"+id+":"+generation, rules)

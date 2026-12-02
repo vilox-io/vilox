@@ -32,7 +32,7 @@ func (a *Authority) lifecycleSources(ctx context.Context, workspace, device stri
 		if err = contracts.DecodeJSON(raw, &closure); err != nil {
 			return nil, err
 		}
-		if closure.Status == "closed" || closure.Status == "superseded" {
+		if closure.Status == "closed" {
 			continue
 		}
 		if closure.Kind != "native_lifecycle_source" || closure.DeviceID != device {

@@ -258,9 +258,6 @@
         "expiresAt": {
           "type": "string"
         },
-        "releaseProof": {
-          "type": "string"
-        },
         "principalId": {
           "type": "string"
         },
@@ -487,9 +484,6 @@
         "ownerId": {
           "type": "string"
         },
-        "critical": {
-          "type": "boolean"
-        },
         "status": {
           "type": "string",
           "enum": [
@@ -497,12 +491,8 @@
             "closing",
             "closed",
             "failed",
-            "unresolved",
-            "superseded"
+            "unresolved"
           ]
-        },
-        "proofRef": {
-          "type": "string"
         },
         "reason": {
           "type": "string"
@@ -519,7 +509,6 @@
         "kind",
         "ownerScope",
         "ownerId",
-        "critical",
         "status"
       ],
       "additionalProperties": false
@@ -6106,11 +6095,6 @@
             "type": "string",
             "maxLength": 8192
           }
-        },
-        "proofRef": {
-          "type": "string",
-          "maxLength": 1000,
-          "minLength": 1
         },
         "errorCode": {
           "type": "string",
@@ -16846,11 +16830,6 @@
             "maxLength": 8192
           }
         },
-        "proofRef": {
-          "type": "string",
-          "maxLength": 1000,
-          "minLength": 1
-        },
         "errorCode": {
           "type": "string",
           "maxLength": 200,
@@ -19734,10 +19713,6 @@
         "stopIntent": {
           "$ref": "#/$defs/AndroidCaptureStopIntent"
         },
-        "proofRef": {
-          "type": "string",
-          "minLength": 1
-        },
         "errorCode": {
           "type": "string",
           "minLength": 1
@@ -19867,11 +19842,6 @@
           ]
         },
         "errorCode": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "proofRef": {
           "type": "string",
           "minLength": 1,
           "maxLength": 200

@@ -26,9 +26,8 @@ type SourceClient struct {
 	RetirementInputID  string `json:"retirementInputId,omitempty"`
 	RetirementStatus   string `json:"retirementStatus"`
 	RetirementProofRef string `json:"retirementProofRef,omitempty"`
-	ProofRef           string `json:"proofRef,omitempty"`
 }
 
 func SourceClientResource(source SourceClient) contracts.ResourceClosure {
-	return contracts.ResourceClosure{ResourceID: source.SourceID, Kind: "host_route_attempt", OwnerScope: "attempt", OwnerID: source.AttemptID, DeviceID: source.DeviceID, Critical: true, Status: "pending", Metadata: map[string]any{"sessionId": source.SessionID, "bindingId": source.BindingID, "routeId": source.RouteID, "ownerHash": source.RouteOwnerHash, "sourceStrength": "route-only"}}
+	return contracts.ResourceClosure{ResourceID: source.SourceID, Kind: "host_route_attempt", OwnerScope: "attempt", OwnerID: source.AttemptID, DeviceID: source.DeviceID, Status: "pending", Metadata: map[string]any{"sessionId": source.SessionID, "bindingId": source.BindingID, "routeId": source.RouteID, "ownerHash": source.RouteOwnerHash, "sourceStrength": "route-only"}}
 }

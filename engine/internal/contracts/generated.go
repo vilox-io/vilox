@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "68099541c53383f00838049513d4c1591b6349471067ce3e7da2085f8a5952fe"
+const SchemaHash = "926a867fdc6be5030244292672b2353f0b6e00b465bf77007ecf6bfcdfd59334"
 const NativeSchemaHash = "f0b7e67fd60e788b54101a804b6a415ee82e03adc88ee5488af500994802690d"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -122,7 +122,6 @@ type AndroidNetworkCapture struct {
 	EventAfter       string                     `json:"eventAfter"`
 	EventHigh        string                     `json:"eventHigh"`
 	StopIntent       AndroidCaptureStopIntent   `json:"stopIntent,omitempty,omitzero"`
-	ProofRef         string                     `json:"proofRef,omitempty,omitzero"`
 	ErrorCode        string                     `json:"errorCode,omitempty,omitzero"`
 	CreatedAt        string                     `json:"createdAt"`
 	UpdatedAt        string                     `json:"updatedAt"`
@@ -1672,7 +1671,6 @@ type ExecutorReplacement struct {
 	State               string   `json:"state"`
 	Stage               string   `json:"stage"`
 	ErrorCode           string   `json:"errorCode,omitempty,omitzero"`
-	ProofRef            string   `json:"proofRef,omitempty,omitzero"`
 	ReleasedAt          string   `json:"releasedAt,omitempty,omitzero"`
 	TestArtifactHash    string   `json:"testArtifactHash,omitempty,omitzero"`
 }
@@ -1971,18 +1969,17 @@ type HarmonyCertificateValidation struct {
 	NotAfter     string `json:"notAfter"`
 }
 type Hold struct {
-	HoldID       string `json:"holdId"`
-	DeviceID     string `json:"deviceId"`
-	WorkspaceID  string `json:"workspaceId"`
-	OwnerID      string `json:"ownerId"`
-	OwnerKind    string `json:"ownerKind"`
-	Epoch        string `json:"epoch"`
-	State        string `json:"state"`
-	RenewedAt    string `json:"renewedAt,omitempty,omitzero"`
-	ExpiresAt    string `json:"expiresAt,omitempty,omitzero"`
-	ReleaseProof string `json:"releaseProof,omitempty,omitzero"`
-	PrincipalID  string `json:"principalId,omitempty,omitzero"`
-	SessionID    string `json:"sessionId,omitempty,omitzero"`
+	HoldID      string `json:"holdId"`
+	DeviceID    string `json:"deviceId"`
+	WorkspaceID string `json:"workspaceId"`
+	OwnerID     string `json:"ownerId"`
+	OwnerKind   string `json:"ownerKind"`
+	Epoch       string `json:"epoch"`
+	State       string `json:"state"`
+	RenewedAt   string `json:"renewedAt,omitempty,omitzero"`
+	ExpiresAt   string `json:"expiresAt,omitempty,omitzero"`
+	PrincipalID string `json:"principalId,omitempty,omitzero"`
+	SessionID   string `json:"sessionId,omitempty,omitzero"`
 }
 type HostRouteFlowSource struct {
 	RouteID        string `json:"routeId"`
@@ -2006,7 +2003,6 @@ type HostServiceRoute struct {
 	State                string            `json:"state"`
 	HostAddress          string            `json:"hostAddress"`
 	Metadata             map[string]string `json:"metadata"`
-	ProofRef             string            `json:"proofRef,omitempty,omitzero"`
 	ErrorCode            string            `json:"errorCode,omitempty,omitzero"`
 	CreatedAt            string            `json:"createdAt"`
 	UpdatedAt            string            `json:"updatedAt"`
@@ -4074,7 +4070,6 @@ type ProxyRoute struct {
 	HostAddress          string                `json:"hostAddress"`
 	ProxyAddress         string                `json:"proxyAddress"`
 	Metadata             map[string]string     `json:"metadata"`
-	ProofRef             string                `json:"proofRef,omitempty,omitzero"`
 	ErrorCode            string                `json:"errorCode,omitempty,omitzero"`
 	CreatedAt            string                `json:"createdAt"`
 	UpdatedAt            string                `json:"updatedAt"`
@@ -4258,9 +4253,7 @@ type ResourceClosure struct {
 	Kind       string         `json:"kind"`
 	OwnerScope string         `json:"ownerScope"`
 	OwnerID    string         `json:"ownerId"`
-	Critical   bool           `json:"critical"`
 	Status     string         `json:"status"`
-	ProofRef   string         `json:"proofRef,omitempty,omitzero"`
 	Reason     string         `json:"reason,omitempty,omitzero"`
 	DeviceID   string         `json:"deviceId,omitempty,omitzero"`
 	Metadata   map[string]any `json:"metadata,omitempty,omitzero"`
@@ -4984,4 +4977,4 @@ var Methods = map[string]MethodInfo{
 	"device.connection.switchWireless": {"control.manual", true, true, "required", "devices connection switch-wireless", "", "", "Switch an already prepared Android or Harmony native execution session to the network carrier the Engine currently discovers for the same hardware identity, preserving its native identity, ownership, closure obligations and unknown-input fence. The caller never supplies an IP or port; zero or several discovered carriers return WIRELESS_CARRIER_NOT_DISCOVERED or WIRELESS_CARRIER_AMBIGUOUS. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "5a0a33088d8deb77681f3e961202fc93fd785a1467c5087027c2b1531f8cd7f1", "ios": "f3fb5f198afb36daa536f1256680ed2f219dee35cf685745a530f5926a3772a8", "harmony": "f9b3503897f6c4f3e43ae07a189bbd1db9b120659e06d1ed8026051924b5bd0e"}
+var NativeSourceHashes = map[string]string{"android": "8890bd3729688c5dbd9064eb382543a92cdeecb8568df274ae07e1e8b2d661c5", "ios": "f3fb5f198afb36daa536f1256680ed2f219dee35cf685745a530f5926a3772a8", "harmony": "f9b3503897f6c4f3e43ae07a189bbd1db9b120659e06d1ed8026051924b5bd0e"}

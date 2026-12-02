@@ -378,7 +378,7 @@ func (a *Authority) deleteInventoryDevice(ctx context.Context, device contracts.
 		}
 		scopes = append(scopes, workspace.WorkspaceID)
 	}
-	now, proof := store.Now(), "device-disconnected:"+device.DeviceID
+	now := store.Now()
 	docs := []store.Doc{}
 	released := map[string]bool{}
 	releaseHold := func(id string) error {
@@ -394,15 +394,15 @@ func (a *Authority) deleteInventoryDevice(ctx context.Context, device contracts.
 		if err != nil {
 			return err
 		}
-		hold.State, hold.ReleaseProof = "released", proof
+		hold.State = "released"
 		docs = append(docs, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: hold.WorkspaceID, Value: hold, Expected: &holdRevision})
 		var closure contracts.ResourceClosure
 		closureRevision, closureErr := a.Store.GetInWorkspace(ctx, "closure", hold.HoldID, hold.WorkspaceID, &closure)
 		if closureErr == nil {
-			closure.Status, closure.ProofRef, closure.Reason = "closed", hold.ReleaseProof, "DEVICE_DISCONNECTED"
+			closure.Status, closure.Reason = "closed", "DEVICE_DISCONNECTED"
 			docs = append(docs, store.Doc{Kind: "closure", ID: closure.ResourceID, Workspace: hold.WorkspaceID, Value: closure, Expected: &closureRevision})
 		} else if errors.Is(closureErr, store.ErrNotFound) {
-			closure = contracts.ResourceClosure{ResourceID: hold.HoldID, Kind: "device_hold", OwnerScope: hold.OwnerKind, OwnerID: hold.OwnerID, DeviceID: hold.DeviceID, Critical: true, Status: "closed", ProofRef: hold.ReleaseProof, Reason: "DEVICE_DISCONNECTED"}
+			closure = contracts.ResourceClosure{ResourceID: hold.HoldID, Kind: "device_hold", OwnerScope: hold.OwnerKind, OwnerID: hold.OwnerID, DeviceID: hold.DeviceID, Status: "closed", Reason: "DEVICE_DISCONNECTED"}
 			docs = append(docs, store.Doc{Kind: "closure", ID: hold.HoldID, Workspace: hold.WorkspaceID, Value: closure, CreateOnly: true})
 		} else {
 			return closureErr
@@ -437,10 +437,10 @@ func (a *Authority) deleteInventoryDevice(ctx context.Context, device contracts.
 		var closure contracts.ResourceClosure
 		closureRevision, closureErr := a.Store.GetInWorkspace(ctx, "closure", operation.OperationID, operation.WorkspaceID, &closure)
 		if closureErr == nil {
-			closure.Status, closure.ProofRef, closure.Reason = "closed", operation.Proof, operation.ErrorCode
+			closure.Status, closure.Reason = "closed", operation.ErrorCode
 			docs = append(docs, store.Doc{Kind: "closure", ID: closure.ResourceID, Workspace: operation.WorkspaceID, Value: closure, Expected: &closureRevision})
 		} else if errors.Is(closureErr, store.ErrNotFound) {
-			closure = contracts.ResourceClosure{ResourceID: operation.OperationID, Kind: "app_operation", OwnerScope: "management", OwnerID: operation.OperationID, DeviceID: operation.DeviceID, Critical: true, Status: "closed", ProofRef: operation.Proof, Reason: operation.ErrorCode}
+			closure = contracts.ResourceClosure{ResourceID: operation.OperationID, Kind: "app_operation", OwnerScope: "management", OwnerID: operation.OperationID, DeviceID: operation.DeviceID, Status: "closed", Reason: operation.ErrorCode}
 			docs = append(docs, store.Doc{Kind: "closure", ID: operation.OperationID, Workspace: operation.WorkspaceID, Value: closure, CreateOnly: true})
 		} else {
 			return closureErr

@@ -368,7 +368,7 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 		return route, Reject("DEVICE_ROUTE_PLAN_INVALID")
 	}
 	resource := contracts.ResourceClosure{ResourceID: route.ResourceID, Kind: "host_service_route", OwnerScope: "management", OwnerID: route.RouteID,
-		DeviceID: route.DeviceID, Critical: true, Status: "pending", Metadata: map[string]any{"routeId": route.RouteID}}
+		DeviceID: route.DeviceID, Status: "pending", Metadata: map[string]any{"routeId": route.RouteID}}
 	stored := record{HostServiceRoute: route, PayloadHash: payload}
 	if ingress != nil {
 		stored.CarrierAddress, stored.RelayID = carrier, ingress.id
@@ -408,7 +408,7 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 		route.State, route.ErrorCode = "unresolved", "DEVICE_ROUTE_CREATE_UNCONFIRMED"
 		return route, errors.Join(errors.New(route.ErrorCode), err, m.receipt(&route, "unresolved", "carrier completed; host service or receipt unconfirmed", receiptVersion{1, 1}))
 	}
-	route.State, route.ProofRef = "ready", proof
+	route.State = "ready"
 	if err := m.receipt(&route, "pending", "", receiptVersion{1, 1}); err != nil {
 		route.State, route.ErrorCode = "unresolved", "DEVICE_ROUTE_READY_NOT_PUBLISHED"
 		return route, errors.Join(err, m.receipt(&route, "unresolved", "carrier completed; ready publication unconfirmed", receiptVersion{1, 1}))
@@ -421,7 +421,7 @@ func (m *Manager) notDispatched(route contracts.HostServiceRoute, stored record,
 		route.State, route.ErrorCode = "unresolved", "DEVICE_ROUTE_RELAY_RETIREMENT_UNCONFIRMED"
 		return route, errors.Join(cause, err, m.receipt(&route, "unresolved", "carrier not dispatched; owned relay retirement unconfirmed", receiptVersion{1, 1}))
 	}
-	route.State, route.ErrorCode, route.ProofRef = "closed", code, "host-route-not-dispatched:"+route.RouteID
+	route.State, route.ErrorCode = "closed", code
 	return route, errors.Join(cause, m.receipt(&route, "closed", "", receiptVersion{1, 1}))
 }
 
@@ -453,7 +453,7 @@ func (m *Manager) receipt(route *contracts.HostServiceRoute, status, reason stri
 	if route.State == "ready" {
 		docs = admissionGuards(*route)
 	}
-	resource.Status, resource.ProofRef, resource.Reason = status, route.ProofRef, reason
+	resource.Status, resource.Reason = status, reason
 	route.UpdatedAt = store.Now()
 	previous.HostServiceRoute = *route
 	docs = append(docs, store.Doc{Kind: "host_service_route", ID: route.RouteID, Workspace: route.WorkspaceID, Value: previous, Expected: &revision},
@@ -590,7 +590,7 @@ func (m *Manager) closeRoute(ctx context.Context, workspace, id string) (contrac
 		}
 		return route, closeErr
 	}
-	route.State, route.Operation, route.ProofRef, route.ErrorCode = "closed", "close", proof, ""
+	route.State, route.Operation, route.ErrorCode = "closed", "close", ""
 	return route, m.receipt(&route, "closed", "", version)
 }
 

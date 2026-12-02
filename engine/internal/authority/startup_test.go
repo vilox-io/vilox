@@ -45,7 +45,7 @@ func TestSettleAppFailureReleasesExactOwner(t *testing.T) {
 	})
 	putTestDocument(t, db, "closure", operationID, workspace, contracts.ResourceClosure{
 		ResourceID: operationID, Kind: "app_operation", OwnerScope: "management", OwnerID: operationID,
-		DeviceID: deviceID, Critical: true, Status: "pending",
+		DeviceID: deviceID, Status: "pending",
 	})
 
 	op := contracts.AppOperation{OperationID: operationID, DeviceID: deviceID, WorkspaceID: workspace, HoldID: holdID}
@@ -93,7 +93,7 @@ func TestSettleAppFailureDoesNotClobberNewerOwner(t *testing.T) {
 	})
 	putTestDocument(t, db, "closure", operationID, workspace, contracts.ResourceClosure{
 		ResourceID: operationID, Kind: "app_operation", OwnerScope: "management", OwnerID: operationID,
-		DeviceID: deviceID, Critical: true, Status: "pending",
+		DeviceID: deviceID, Status: "pending",
 	})
 
 	op := contracts.AppOperation{OperationID: operationID, DeviceID: deviceID, WorkspaceID: workspace, HoldID: oldHoldID}

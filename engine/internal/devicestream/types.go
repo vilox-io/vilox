@@ -60,7 +60,6 @@ type Record struct {
 	StudioInstance       string            `json:"studioInstance"`
 	Metadata             map[string]string `json:"metadata"`
 	PayloadHash          string            `json:"payloadHash"`
-	ProofRef             string            `json:"proofRef,omitempty"`
 	ErrorCode            string            `json:"errorCode,omitempty"`
 	HostOwner            *HostOwner        `json:"hostOwner,omitempty"`
 	CreatedAt            string            `json:"createdAt"`
