@@ -11,7 +11,7 @@ internal class CaptureGeneration {
     }
     @Volatile private var latest = Event(0, 0, -1, 0, 0)
     data class Change(val event: Event, val source: AccessibilityNodeInfo?, val sourceFailure: Exception?)
-    private var activeRead: Read? = null
+    @Volatile private var activeRead: Read? = null
 
     /** One capture operation owns its event handles, including screenshot bookends. */
     inner class Read internal constructor() : java.io.Closeable {
@@ -42,7 +42,8 @@ internal class CaptureGeneration {
     // SCROLLED source subtree. Neither event proves that captured facts stayed
     // equal: the consumer must independently remeasure that complete subtree,
     // just as for content changes (including zero and SUBTREE).
-    fun scoped(event: Event): Boolean = when (event.type) {
+    fun scoped(event: Event): Boolean = scoped(event.type)
+    private fun scoped(type: Int): Boolean = when (type) {
         AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
         AccessibilityEvent.TYPE_VIEW_SCROLLED,
         AccessibilityEvent.TYPE_VIEW_SELECTED -> true
@@ -59,24 +60,35 @@ internal class CaptureGeneration {
         if (eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ||
             eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED ||
             eventType == AccessibilityEvent.TYPE_ANNOUNCEMENT) return false
+        val scoped = scoped(eventType)
+        var node: AccessibilityNodeInfo? = null
+        var failure: Exception? = null
+        if (scoped && activeRead != null) {
+            try { node = source() } catch (error: Exception) { failure = error }
+        }
         synchronized(this) {
             // Publish one immutable record. A generation must never be paired
             // with another event's window/type while a read is being discarded.
+            // The source IPC runs outside this monitor so it never blocks capture reads.
             latest = Event(latest.generation + 1, eventType, windowId, contentChanges, timeMs)
-            activeRead?.let { read ->
+            val read = activeRead
+            if (read == null) {
+                recycle(node)
+            } else {
                 // Bound the same operation that owns the existing 10k-node
                 // tree budget. Overflow cannot silently forget a mutation.
-                if (read.events.size >= 10000) read.overflow = true
-                else {
-                    var node: AccessibilityNodeInfo? = null
-                    var failure: Exception? = null
-                    if (scoped(latest)) try { node = source() } catch (error: Exception) { failure = error }
+                if (read.events.size >= 10000) {
+                    read.overflow = true
+                    recycle(node)
+                } else {
                     read.events.add(Change(latest, node, failure))
                 }
             }
         }
         return true
     }
+    @Suppress("DEPRECATION")
+    private fun recycle(node: AccessibilityNodeInfo?) = node?.recycle()
 }
 
 /** The caller owns cancellation/deadlines; only invalidated reads are resampled. */
