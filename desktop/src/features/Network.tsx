@@ -12,16 +12,9 @@ import { applyNetworkTargets, networkTargetChanged, networkTargetReason, selectN
 import { FlowEvidenceInspector, GRPCMockTerminalEditor, JSONPatchEditor, ProtoInspector, SavedMetadataInspector } from "./NetworkInspection";
 import { NetworkDecoderPanel } from "./NetworkDecoder";
 import { NetworkCaptureControls, NetworkCaptureStatus } from "./NetworkCapture";
-import type { Perform, Draft, Session } from "../types";
+import type { Perform, Session } from "../types";
 import type {
   Device,
-  Workspace,
-  Run,
-  Hold,
-  Observation,
-  UINode,
-  Attempt,
-  CaseVersion,
   Flow,
   EvidencePayload,
   JSONPatchOperation,
@@ -30,15 +23,12 @@ import type {
   ProxyRoute,
   ProxyRouteRequest,
   NetworkReview,
-  NetworkFlowPage,
   NetworkFlowSummary,
   NetworkSnapshotSummary,
 } from "../generated/protocol";
 import {
   Badge,
   Empty,
-  Modal,
-  DeviceChoices,
   date,
   json,
   names,
