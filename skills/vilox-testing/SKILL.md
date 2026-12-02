@@ -32,13 +32,6 @@ and validates the package identity and platform before dispatch. Uninstall
 removes that App's data and requires the user's scoped authorization. Existing
 manual/test ownership is never preempted. An unknown result retains its
 operation ID and ownership; do not repeat the command to guess success.
-For ordinary App management only, a human may explicitly choose
-`vilox app release-unknown --operation-id ID` after the local source and
-all its children have closed and no independent platform transaction remains.
-This human-only command is not an MCP tool. It records a separate release
-decision and preserves `state=unknown`; `resolution=manually_released` is not
-proof of remote completion or cancellation. Never choose it automatically or
-apply it to native input/test-session quarantine.
 
 For testing and other project work, read the projects, match the user's intended
 App/project, and explicitly select it through `vilox_workspace` with that workspace ID.
@@ -61,6 +54,28 @@ actual discovered tool names; neither path grants another domain or interactive
 recovery authority.
 Human actions remain in Desktop or an interactive CLI. Missing capabilities are
 blockers, not permission to call another control stack.
+
+## CLI 与 MCP 对应
+
+MCP 工具按功能分组，CLI 使用 `contracts/schema.json` 中每个方法的 `cli` 名称：
+
+- `vilox_workspace` -> `workspace`
+- `vilox_devices` -> `devices`
+- `vilox_app` -> `app`
+- `vilox_screen` -> `screen`
+- `vilox_act` -> `screen act` / `screen scroll` + `input`
+- `vilox_assert` -> `screen wait` / `screen collect`
+- `vilox_net_capture` -> `net capture`
+- `vilox_net_mock` -> `net mock`
+- `vilox_test_run` -> `test` / `case` / `verify`
+- `vilox_trace` -> `trace`
+- `vilox_explore` -> `explore`
+- `vilox_recording` -> `recording`
+- `vilox_config` -> `config` / `plugin`
+
+通过 catalog 分派的 CLI 操作默认输出 JSON：`main.go` 将 Engine 响应原样写到
+stdout，`--json` 只是显式标明默认格式。`vilox help`、无参数首页和 `vilox exec`
+等本地命令不保证 JSON。
 
 The packaged MCP uses its own `runtime/bin/vilox` and the matching Vilox Studio engine at
 `~/Library/Application Support/dev.vilox.studio`. An offline engine does not prevent
