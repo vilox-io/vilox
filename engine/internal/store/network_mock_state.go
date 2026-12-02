@@ -42,8 +42,8 @@ func mockRead(ctx context.Context, tx *sql.Tx, kind, id, workspace string, out a
 	return revision, err
 }
 
-func (s *Store) commitMockState(ctx context.Context, tx *sql.Tx, workspace, event, subject string, docs []Doc) error {
-	if _, err := s.writeDocuments(ctx, tx, docs); err != nil {
+func (s *Store) commitMockState(ctx context.Context, tx *sql.Tx, closures *closureTxn, workspace, event, subject string, docs []Doc) error {
+	if _, err := s.writeDocuments(ctx, tx, closures, docs); err != nil {
 		return err
 	}
 	if err := writeEvents(ctx, tx, []EventData{{Workspace: workspace, Kind: event, Subject: subject}}); err != nil {
@@ -52,6 +52,7 @@ func (s *Store) commitMockState(ctx context.Context, tx *sql.Tx, workspace, even
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	closures.commit()
 	s.notify()
 	return nil
 }
@@ -65,6 +66,8 @@ func (s *Store) EnsureMockState(ctx context.Context, desired contracts.NetworkMo
 		return state, err
 	}
 	defer tx.Rollback()
+	txn := s.beginClosures()
+	defer txn.done()
 	_, err = mockRead(ctx, tx, "network_mock_state", desired.StateRef, desired.WorkspaceID, &state)
 	if err == nil {
 		if state.StateRef != desired.StateRef || state.WorkspaceID != desired.WorkspaceID || state.Scope != desired.Scope || state.RuleRevision != desired.RuleRevision || state.ProgramHash != desired.ProgramHash || state.StateID != desired.StateID || state.OriginBindingID != desired.OriginBindingID || state.OriginSessionID != desired.OriginSessionID || state.RuleID != desired.RuleID {
@@ -82,7 +85,7 @@ func (s *Store) EnsureMockState(ctx context.Context, desired contracts.NetworkMo
 	state = desired
 	state.HeadGeneration, state.CreatedAt = "1", Now()
 	generation := contracts.NetworkMockStateGeneration{StateRef: state.StateRef, Generation: "1", Allocated: "0", CreatedAt: state.CreatedAt}
-	err = s.commitMockState(ctx, tx, state.WorkspaceID, "network.mock_state_created", state.StateRef, []Doc{
+	err = s.commitMockState(ctx, tx, txn, state.WorkspaceID, "network.mock_state_created", state.StateRef, []Doc{
 		{Kind: "network_mock_state", ID: state.StateRef, Workspace: state.WorkspaceID, Value: state, CreateOnly: true},
 		{Kind: "network_mock_generation", ID: mockGenerationID(state.StateRef, "1"), Workspace: state.WorkspaceID, Value: generation, CreateOnly: true},
 	})
@@ -114,6 +117,8 @@ func (s *Store) ResetMockState(ctx context.Context, workspace, ref, expected str
 		return view, err
 	}
 	defer tx.Rollback()
+	txn := s.beginClosures()
+	defer txn.done()
 	revision, err := mockRead(ctx, tx, "network_mock_state", ref, workspace, &view.State)
 	if err != nil {
 		return view, err
@@ -131,7 +136,7 @@ func (s *Store) ResetMockState(ctx context.Context, workspace, ref, expected str
 	}
 	view.State.HeadGeneration = strconv.FormatUint(n+1, 10)
 	view.Generation = contracts.NetworkMockStateGeneration{StateRef: ref, Generation: view.State.HeadGeneration, Allocated: "0", CreatedAt: Now()}
-	err = s.commitMockState(ctx, tx, workspace, "network.mock_state_reset", ref, []Doc{
+	err = s.commitMockState(ctx, tx, txn, workspace, "network.mock_state_reset", ref, []Doc{
 		{Kind: "network_mock_state", ID: ref, Workspace: workspace, Value: view.State, Expected: &revision},
 		{Kind: "network_mock_generation", ID: mockGenerationID(ref, view.Generation.Generation), Workspace: workspace, Value: view.Generation, CreateOnly: true},
 	})
@@ -149,7 +154,7 @@ type MockAllocation struct {
 // allocateNetworkFlowState runs inside the Flow selection transaction.
 // Header-only rules select at creation; body predicates select after the body
 // arrives. No counter or decision is visible before the same atomic commit.
-func (s *Store) allocateNetworkFlowState(ctx context.Context, tx *sql.Tx, request MockAllocation) (decision contracts.NetworkMockDecision, err error) {
+func (s *Store) allocateNetworkFlowState(ctx context.Context, tx *sql.Tx, closures *closureTxn, request MockAllocation) (decision contracts.NetworkMockDecision, err error) {
 	// Read only this selected pin; a binding may contain many unrelated rules.
 	// Bound Go memory independently of the binding's entire JSON document.
 	var state, revision, bindingID string
@@ -219,7 +224,7 @@ func (s *Store) allocateNetworkFlowState(ctx context.Context, tx *sql.Tx, reques
 		return decision, ErrMockState
 	}
 	generation.Allocated = decision.Ordinal
-	_, err = s.writeDocuments(ctx, tx, []Doc{
+	_, err = s.writeDocuments(ctx, tx, closures, []Doc{
 		{Kind: "network_mock_generation", ID: genID, Workspace: request.Workspace, Value: generation, Expected: &genRevision},
 		{Kind: "network_mock_allocation", ID: request.FlowID, Workspace: request.Workspace, Value: decision, CreateOnly: true},
 	})

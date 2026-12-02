@@ -62,15 +62,17 @@ func (s *Store) RetireWorkspace(ctx context.Context, source contracts.Workspace,
 		return retired, err
 	}
 	defer tx.Rollback()
+	txn := s.beginClosures()
+	defer txn.done()
 	var active bool
 	if err = tx.QueryRowContext(ctx, workspaceRetirementResourcesSQL, source.WorkspaceID).Scan(&active); err != nil {
 		return retired, err
 	}
-	if active {
+	if active || len(txn.active(source.WorkspaceID)) > 0 {
 		return retired, errors.New("WORKSPACE_RESOURCE_ACTIVE")
 	}
 	source.RetiredInto = target.WorkspaceID
-	if _, err = s.writeDocuments(ctx, tx, []Doc{
+	if _, err = s.writeDocuments(ctx, tx, txn, []Doc{
 		{Kind: "workspace", ID: target.WorkspaceID, Workspace: target.WorkspaceID, Expected: &targetRevision, ReadOnly: true},
 		{Kind: "workspace", ID: source.WorkspaceID, Workspace: source.WorkspaceID, Expected: &sourceRevision, Value: source},
 	}); err != nil {
@@ -82,6 +84,7 @@ func (s *Store) RetireWorkspace(ctx context.Context, source contracts.Workspace,
 	if err = tx.Commit(); err != nil {
 		return retired, err
 	}
+	txn.commit()
 	s.notify()
 	return source, nil
 }

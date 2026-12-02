@@ -33,13 +33,16 @@ func TestInitialNetworkFlowAcceptsHostProxySourceWithoutDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	receipt, err := db.writeInitialNetworkFlow(ctx, tx, workspace, InitialNetworkFlow{Flow: flow, Source: &source})
+	txn := db.beginClosures()
+	defer txn.done()
+	receipt, err := db.writeInitialNetworkFlow(ctx, tx, txn, workspace, InitialNetworkFlow{Flow: flow, Source: &source})
 	if err != nil {
 		t.Fatalf("initial host-proxy flow: %v", err)
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
+	txn.commit()
 	if receipt.Flow.FlowID != flow.FlowID || receipt.FirstPublicationSeq == 0 {
 		t.Fatalf("receipt = %#v", receipt)
 	}
@@ -85,12 +88,15 @@ func TestGetNetworkFlowSourceAcceptsHostProxySourceWithoutDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err := db.writeInitialNetworkFlow(ctx, tx, workspace, InitialNetworkFlow{Flow: flow, Source: &source}); err != nil {
+	txn := db.beginClosures()
+	defer txn.done()
+	if _, err := db.writeInitialNetworkFlow(ctx, tx, txn, workspace, InitialNetworkFlow{Flow: flow, Source: &source}); err != nil {
 		t.Fatalf("initial host-proxy flow: %v", err)
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
+	txn.commit()
 
 	stored, err := db.GetNetworkFlowSource(ctx, workspace, flow.FlowID)
 	if err != nil {

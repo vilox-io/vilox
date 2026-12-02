@@ -34,7 +34,7 @@ type NetworkRequestAdmission struct {
 	Ordinal            uint64 `json:"ordinal"`
 }
 
-func (s *Store) writeInitialNetworkFlow(ctx context.Context, tx *sql.Tx, workspace string, start InitialNetworkFlow) (NetworkFlowStartReceipt, error) {
+func (s *Store) writeInitialNetworkFlow(ctx context.Context, tx *sql.Tx, closures *closureTxn, workspace string, start InitialNetworkFlow) (NetworkFlowStartReceipt, error) {
 	flow := start.Flow
 	if flow.FlowID == "" || flow.BindingID == "" || flow.SessionID == "" || flow.Lifecycle != "open" || !flow.Incomplete || flow.MockState != nil {
 		return NetworkFlowStartReceipt{}, ErrConflict
@@ -51,7 +51,7 @@ func (s *Store) writeInitialNetworkFlow(ctx context.Context, tx *sql.Tx, workspa
 		if request.Workspace != workspace || request.FlowID != flow.FlowID || request.BindingID != flow.BindingID || request.RuleRevision != flow.RuleRevision || request.Pin.RuleID != flow.RuleID {
 			return NetworkFlowStartReceipt{}, ErrConflict
 		}
-		decision, err := s.allocateNetworkFlowState(ctx, tx, request)
+		decision, err := s.allocateNetworkFlowState(ctx, tx, closures, request)
 		if errors.Is(err, ErrMockState) || errors.Is(err, ErrNotFound) {
 			return NetworkFlowStartReceipt{}, errors.Join(ErrConflict, ErrMockState)
 		}
@@ -61,7 +61,7 @@ func (s *Store) writeInitialNetworkFlow(ctx context.Context, tx *sql.Tx, workspa
 		flow.MockState = &decision
 	}
 	docs[0].Value = flow
-	if _, err := s.writeDocuments(ctx, tx, docs); err != nil {
+	if _, err := s.writeDocuments(ctx, tx, closures, docs); err != nil {
 		return NetworkFlowStartReceipt{}, err
 	}
 	event, err := tx.ExecContext(ctx, "INSERT INTO events(workspace,kind,subject,body,at) VALUES(?,?,?,?,?)", workspace, "flow.updated", flow.FlowID, []byte("{}"), Now())
@@ -87,6 +87,8 @@ func (s *Store) AssignNetworkFlowState(ctx context.Context, request MockAllocati
 		return decision, err
 	}
 	defer tx.Rollback()
+	txn := s.beginClosures()
+	defer txn.done()
 	var flow contracts.Flow
 	revision, err := mockRead(ctx, tx, "flow", request.FlowID, request.Workspace, &flow)
 	if err != nil {
@@ -96,7 +98,7 @@ func (s *Store) AssignNetworkFlowState(ctx context.Context, request MockAllocati
 		flow.RuleRevision != request.RuleRevision && (request.ApplicationID == "" || request.SnapshotID == "" || flow.RuleSnapshotID != request.SnapshotID) {
 		return decision, ErrConflict
 	}
-	decision, err = s.allocateNetworkFlowState(ctx, tx, request)
+	decision, err = s.allocateNetworkFlowState(ctx, tx, txn, request)
 	if err != nil {
 		return decision, err
 	}
@@ -104,6 +106,6 @@ func (s *Store) AssignNetworkFlowState(ctx context.Context, request MockAllocati
 	if err = contracts.Validate("Flow", flow); err != nil {
 		return decision, err
 	}
-	err = s.commitMockState(ctx, tx, request.Workspace, "flow.updated", flow.FlowID, []Doc{{Kind: "flow", ID: flow.FlowID, Workspace: request.Workspace, Value: flow, Expected: &revision}})
+	err = s.commitMockState(ctx, tx, txn, request.Workspace, "flow.updated", flow.FlowID, []Doc{{Kind: "flow", ID: flow.FlowID, Workspace: request.Workspace, Value: flow, Expected: &revision}})
 	return decision, err
 }

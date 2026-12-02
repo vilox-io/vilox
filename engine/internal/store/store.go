@@ -24,12 +24,14 @@ var ErrConflict = errors.New("revision conflict")
 var ErrNotFound = errors.New("not found")
 
 type Store struct {
-	DB       *sql.DB
-	readDB   *sql.DB
-	Root     string
-	mu       sync.Mutex
-	wake     chan struct{}
-	evidence EvidenceState
+	DB        *sql.DB
+	readDB    *sql.DB
+	Root      string
+	mu        sync.Mutex
+	wake      chan struct{}
+	evidence  EvidenceState
+	closureMu sync.RWMutex
+	closures  map[string]closureRow
 }
 type Doc struct {
 	Kind, ID, Workspace string
@@ -93,7 +95,7 @@ func Open(root string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{DB: db, Root: root, wake: make(chan struct{}), evidence: EvidenceState{Leases: map[string]int{}}}
+	s := &Store{DB: db, Root: root, wake: make(chan struct{}), evidence: EvidenceState{Leases: map[string]int{}}, closures: map[string]closureRow{}}
 	if !existing {
 		schema := `CREATE TABLE state_format(id INTEGER PRIMARY KEY CHECK(id=1),format TEXT NOT NULL);
  CREATE TABLE docs(kind TEXT NOT NULL,id TEXT NOT NULL,workspace TEXT NOT NULL,body BLOB NOT NULL,revision INTEGER NOT NULL DEFAULT 1,created TEXT NOT NULL,PRIMARY KEY(kind,id));
@@ -208,6 +210,9 @@ func (s *Store) Close() error {
 func (s *Store) Wake() <-chan struct{} { s.mu.Lock(); defer s.mu.Unlock(); return s.wake }
 func (s *Store) notify()               { s.mu.Lock(); close(s.wake); s.wake = make(chan struct{}); s.mu.Unlock() }
 func (s *Store) Get(ctx context.Context, kind, id string, out any) (int64, error) {
+	if kind == "closure" {
+		return s.getClosure(id, "", false, out)
+	}
 	var b []byte
 	var rev int64
 	err := s.reader(ctx).QueryRowContext(ctx, "SELECT body,revision FROM docs WHERE kind=? AND id=?", kind, id).Scan(&b, &rev)
@@ -220,6 +225,9 @@ func (s *Store) Get(ctx context.Context, kind, id string, out any) (int64, error
 	return rev, contracts.DecodeJSON(b, out)
 }
 func (s *Store) GetInWorkspace(ctx context.Context, kind, id, workspace string, out any) (int64, error) {
+	if kind == "closure" {
+		return s.getClosure(id, workspace, true, out)
+	}
 	var body []byte
 	var revision int64
 	err := s.reader(ctx).QueryRowContext(ctx, "SELECT body,revision FROM docs WHERE kind=? AND id=? AND workspace=?", kind, id, workspace).Scan(&body, &revision)
@@ -233,6 +241,9 @@ func (s *Store) GetInWorkspace(ctx context.Context, kind, id, workspace string, 
 }
 
 func (s *Store) List(ctx context.Context, kind, workspace string) ([]json.RawMessage, error) {
+	if kind == "closure" {
+		return s.listClosures(workspace, nil), nil
+	}
 	q := "SELECT body FROM docs WHERE kind=?"
 	args := []any{kind}
 	if workspace != "" {
@@ -259,6 +270,12 @@ func (s *Store) Put(ctx context.Context, kind, id, workspace string, value any) 
 	return s.Batch(ctx, []Doc{{Kind: kind, ID: id, Workspace: workspace, Value: value}}, kind+".updated", id, nil)
 }
 func (s *Store) DeleteDoc(ctx context.Context, kind, id string) error {
+	if kind == "closure" {
+		s.closureMu.Lock()
+		delete(s.closures, id)
+		s.closureMu.Unlock()
+		return nil
+	}
 	_, err := s.DB.ExecContext(ctx, "DELETE FROM docs WHERE kind=? AND id=?", kind, id)
 	return s.writeResult(ctx, err)
 }
@@ -287,6 +304,8 @@ func (s *Store) batchEvents(ctx context.Context, docs []Doc, event, subject stri
 			result = errors.Join(result, err)
 		}
 	}()
+	txn := s.beginClosures()
+	defer txn.done()
 	if evidenceGuard != nil && evidenceGuard.ReferenceRevision != nil {
 		var actual int64
 		if err := tx.QueryRowContext(ctx, "SELECT coalesce((SELECT revision FROM evidence_reference_revision WHERE workspace=?),0)", evidenceGuard.Workspace).Scan(&actual); err != nil {
@@ -296,7 +315,7 @@ func (s *Store) batchEvents(ctx context.Context, docs []Doc, event, subject stri
 			return ErrConflict
 		}
 	}
-	workspace, err := s.writeDocuments(ctx, tx, docs)
+	workspace, err := s.writeDocuments(ctx, tx, txn, docs)
 	if err != nil {
 		return err
 	}
@@ -353,6 +372,7 @@ func (s *Store) batchEvents(ctx context.Context, docs []Doc, event, subject stri
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	txn.commit()
 	reconcile()
 	if publishEvent {
 		s.notify()

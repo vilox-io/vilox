@@ -41,7 +41,7 @@ type NetworkRecordingBoundaryReceipt struct {
 	BoundarySeq  int64
 }
 
-func (s *Store) writeNetworkRecordingBoundary(ctx context.Context, tx *sql.Tx, workspace string, boundary NetworkRecordingBoundary) (NetworkRecordingBoundaryReceipt, error) {
+func (s *Store) writeNetworkRecordingBoundary(ctx context.Context, tx *sql.Tx, closures *closureTxn, workspace string, boundary NetworkRecordingBoundary) (NetworkRecordingBoundaryReceipt, error) {
 	var zero NetworkRecordingBoundaryReceipt
 	r := boundary.Recording
 	if workspace == "" || r.WorkspaceID != workspace || r.RecordingID == "" || r.BindingID == "" || r.AttemptID == "" ||
@@ -154,7 +154,7 @@ func (s *Store) writeNetworkRecordingBoundary(ctx context.Context, tx *sql.Tx, w
 		return zero, ErrConflict
 	}
 	doc.Value = r
-	if _, err := s.writeDocuments(ctx, tx, []Doc{doc}); err != nil {
+	if _, err := s.writeDocuments(ctx, tx, closures, []Doc{doc}); err != nil {
 		return zero, err
 	}
 	event := "network.recording_started"
