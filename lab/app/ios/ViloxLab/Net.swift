@@ -18,6 +18,15 @@ enum Net {
         c.httpAdditionalHeaders = ["X-Lab-Client": "ios", "X-Lab-Run": LabConfig.run,
                                   "X-Lab-Server-Instance": LabConfig.serverInstance]
         c.requestCachePolicy = .reloadIgnoringLocalCacheData
+        if !LabConfig.proxy.isEmpty {
+            let parts = LabConfig.proxy.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2, !parts[0].isEmpty, let port = Int(parts[1]), (1...65535).contains(port) else {
+                preconditionFailure("LAB_PROXY_INVALID")
+            }
+            // kCFNetworkProxiesHTTPS* are unavailable on iOS; dictionary keys are strings.
+            c.connectionProxyDictionary = ["HTTPEnable": 1, "HTTPProxy": String(parts[0]), "HTTPPort": port,
+                                           "HTTPSEnable": 1, "HTTPSProxy": String(parts[0]), "HTTPSPort": port]
+        }
         return fixture?.session(configuration: c) ?? URLSession(configuration: c)
     }
     static var serverDescription: String {
@@ -116,7 +125,8 @@ enum Net {
     static func grpcEcho(_ message: String) async throws -> LabEchoReply {
         let response = try await LabGRPC.echo(url: url("/vilox.lab.v1.Lab/Echo"), message: message,
             headers: ["X-Lab-Client": "ios", "X-Lab-Run": LabConfig.run,
-                      "X-Lab-Server-Instance": LabConfig.serverInstance], fixtureTLS: fixtureTLS.get())
+                      "X-Lab-Server-Instance": LabConfig.serverInstance], fixtureTLS: fixtureTLS.get(),
+            proxy: LabConfig.proxy.isEmpty ? nil : LabConfig.proxy)
         return try response.echoReply()
     }
 

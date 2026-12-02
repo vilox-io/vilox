@@ -12,12 +12,14 @@ public enum LabGRPCError: Error, LocalizedError {
     case status(Int, String, [String: [String]])
     case truncated
     case timeout
+    case proxyConnectFailed(String)
     public var errorDescription: String? {
         switch self {
         case .invalidResponse(let reason): return "LAB_GRPC_INVALID_RESPONSE: " + reason
         case .status(let status, let message, _): return "grpc-status \(status): \(message)"
         case .truncated: return "LAB_GRPC_TRUNCATED"
         case .timeout: return "LAB_GRPC_TIMEOUT"
+        case .proxyConnectFailed(let statusLine): return "LAB_GRPC_PROXY_CONNECT_FAILED: " + statusLine
         }
     }
 }
@@ -165,28 +167,24 @@ private struct EchoProtoReader {
 public enum LabGRPC {
     private static let group = NIOTSEventLoopGroup(loopCount: 1)
 
-    public static func echo(url: URL, message: String, headers: [String: String], fixtureTLS: LabFixtureTLS? = nil) async throws -> LabGRPCResponse {
+    public static func echo(url: URL, message: String, headers: [String: String], fixtureTLS: LabFixtureTLS? = nil,
+                            proxy: String? = nil) async throws -> LabGRPCResponse {
         guard ["http", "https"].contains(url.scheme), let host = url.host else { throw URLError(.badURL) }
         let secure = url.scheme == "https", port = url.port ?? (secure ? 443 : 80)
         let deadline = NIODeadline.now() + .seconds(10)
-        var bootstrap = NIOTSConnectionBootstrap(group: group).connectTimeout(.seconds(10))
-            .channelOption(NIOTSChannelOptions.waitForActivity, value: false)
-        if secure {
-            let tls = NWProtocolTLS.Options()
-            sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, "h2")
-            sec_protocol_options_set_tls_server_name(tls.securityProtocolOptions, host)
-            if let fixtureTLS { try fixtureTLS.configure(tls, url: url) }
-            bootstrap = bootstrap.tlsOptions(tls)
-        } else if fixtureTLS != nil {
-            throw LabFixtureTLSError.originMismatch
-        }
-        let connection = try await bootstrap.channelInitializer { channel in
-            let validation = secure ? channel.pipeline.addHandler(RequireHTTP2()) : channel.eventLoop.makeSucceededVoidFuture()
-            return validation.flatMap {
-                channel.configureHTTP2Pipeline(mode: .client, inboundStreamInitializer: nil).map { _ in () }
+        var cleanups: [() -> Void] = []
+        let connection: Channel
+        if let proxy, !proxy.isEmpty {
+            guard let endpoint = ProxyEndpoint(proxy) else {
+                throw LabGRPCError.proxyConnectFailed("invalid proxy \(proxy)")
             }
-        }.connect(host: host, port: port).get()
-        defer { connection.close(promise: nil) }
+            connection = try await connectThroughProxy(endpoint, url: url, host: host, port: port,
+                secure: secure, fixtureTLS: fixtureTLS, cleanups: &cleanups)
+        } else {
+            connection = try await connectDirect(url: url, host: host, port: port, secure: secure,
+                fixtureTLS: fixtureTLS)
+        }
+        defer { connection.close(promise: nil); cleanups.forEach { $0() } }
         return try await withTaskCancellationHandler(operation: {
             try Task.checkCancellation()
             let response = connection.eventLoop.makePromise(of: LabGRPCResponse.self)
@@ -232,6 +230,210 @@ public enum LabGRPC {
                 handler.finish(.failure(error)); throw error
             }
         }, onCancel: { connection.close(promise: nil) })
+    }
+
+    private struct ProxyEndpoint {
+        let host: String
+        let port: Int
+
+        init?(_ raw: String) {
+            guard let colon = raw.lastIndex(of: ":") else { return nil }
+            let host = String(raw[..<colon])
+            guard !host.isEmpty, let port = Int(raw[raw.index(after: colon)...]), (1...65535).contains(port) else {
+                return nil
+            }
+            self.host = host
+            self.port = port
+        }
+    }
+
+    private static func bootstrap(secure: Bool, url: URL, host: String,
+                                  fixtureTLS: LabFixtureTLS?) throws -> NIOTSConnectionBootstrap {
+        var bootstrap = NIOTSConnectionBootstrap(group: group).connectTimeout(.seconds(10))
+            .channelOption(NIOTSChannelOptions.waitForActivity, value: false)
+        if secure {
+            let tls = NWProtocolTLS.Options()
+            sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, "h2")
+            sec_protocol_options_set_tls_server_name(tls.securityProtocolOptions, host)
+            if let fixtureTLS { try fixtureTLS.configure(tls, url: url) }
+            bootstrap = bootstrap.tlsOptions(tls)
+        } else if fixtureTLS != nil {
+            throw LabFixtureTLSError.originMismatch
+        }
+        return bootstrap
+    }
+
+    private static func addHTTP2(_ channel: Channel, secure: Bool) -> EventLoopFuture<Void> {
+        let validation = secure ? channel.pipeline.addHandler(RequireHTTP2()) : channel.eventLoop.makeSucceededVoidFuture()
+        return validation.flatMap {
+            channel.configureHTTP2Pipeline(mode: .client, inboundStreamInitializer: nil).map { _ in () }
+        }
+    }
+
+    private static func connectDirect(url: URL, host: String, port: Int, secure: Bool,
+                                      fixtureTLS: LabFixtureTLS?) async throws -> Channel {
+        try await bootstrap(secure: secure, url: url, host: host, fixtureTLS: fixtureTLS)
+            .channelInitializer { addHTTP2($0, secure: secure) }
+            .connect(host: host, port: port).get()
+    }
+
+    private static func connectThroughProxy(_ proxy: ProxyEndpoint, url: URL, host: String, port: Int, secure: Bool,
+                                            fixtureTLS: LabFixtureTLS?, cleanups: inout [() -> Void]) async throws -> Channel {
+        let connected = group.next().makePromise(of: Void.self)
+        let tunnel = try await bootstrap(secure: false, url: url, host: host, fixtureTLS: nil)
+            .channelInitializer { channel in
+                channel.pipeline.addHandler(ProxyConnectHandler(authority: "\(host):\(port)", promise: connected))
+            }
+            .connect(host: proxy.host, port: proxy.port).get()
+        do {
+            try await connected.futureResult.get()
+            if !secure {
+                try await addHTTP2(tunnel, secure: false).get()
+                return tunnel
+            }
+            // Network.framework applies TLS when the connection is created and
+            // cannot upgrade an established CONNECT tunnel. The target TLS leg
+            // is therefore bridged over loopback through the same TLS options
+            // and HTTP/2 pipeline as the direct path; SNI, ALPN and hostname
+            // verification remain the target origin's.
+            let (connection, closeBridge) = try await bridge(tunnel, url: url, host: host, fixtureTLS: fixtureTLS)
+            cleanups.append(closeBridge)
+            return connection
+        } catch {
+            tunnel.close(promise: nil)
+            throw error
+        }
+    }
+
+    private static func bridge(_ tunnel: Channel, url: URL, host: String,
+                               fixtureTLS: LabFixtureTLS?) async throws -> (Channel, () -> Void) {
+        let toTarget = TunnelRelay()
+        let toProxy = TunnelRelay()
+        let listener = try await NIOTSListenerBootstrap(group: group)
+            .childChannelInitializer { child in
+                child.pipeline.addHandler(toProxy).map {
+                    toProxy.setPeer(tunnel)
+                    toTarget.setPeer(child)
+                }
+            }
+            .bind(host: "127.0.0.1", port: 0).get()
+        guard let localPort = listener.localAddress?.port else {
+            listener.close(promise: nil)
+            throw LabGRPCError.invalidResponse("loopback bridge port unavailable")
+        }
+        do {
+            try await tunnel.eventLoop.submit { try tunnel.pipeline.syncOperations.addHandler(toTarget) }.get()
+            let connection = try await bootstrap(secure: true, url: url, host: host, fixtureTLS: fixtureTLS)
+                .channelInitializer { addHTTP2($0, secure: true) }
+                .connect(host: "127.0.0.1", port: localPort).get()
+            return (connection, {
+                listener.close(promise: nil)
+                tunnel.close(promise: nil)
+            })
+        } catch {
+            listener.close(promise: nil)
+            throw error
+        }
+    }
+}
+
+/// Performs the HTTP CONNECT exchange on a freshly connected proxy channel.
+/// The proxy's reply is buffered until the header terminator, then the handler
+/// removes itself and completes the promise with the observed status.
+private final class ProxyConnectHandler: ChannelInboundHandler, RemovableChannelHandler, @unchecked Sendable {
+    typealias InboundIn = ByteBuffer
+    private let authority: String
+    private let promise: EventLoopPromise<Void>
+    private var response = ""
+    private var finished = false
+
+    init(authority: String, promise: EventLoopPromise<Void>) {
+        self.authority = authority
+        self.promise = promise
+    }
+
+    func channelActive(context: ChannelHandlerContext) {
+        var buffer = context.channel.allocator.buffer(capacity: 128)
+        buffer.writeString("CONNECT \(authority) HTTP/1.1\r\nHost: \(authority)\r\n\r\n")
+        context.write(NIOAny(buffer), promise: nil)
+        context.flush()
+        context.fireChannelActive()
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        guard !finished else { return }
+        response += String(decoding: unwrapInboundIn(data).readableBytesView, as: UTF8.self)
+        guard let terminator = response.range(of: "\r\n\r\n") else { return }
+        finished = true
+        let statusLine = response[..<terminator.lowerBound]
+            .split(separator: "\r\n", maxSplits: 1, omittingEmptySubsequences: false)
+            .first.map(String.init) ?? ""
+        context.pipeline.removeHandler(self, promise: nil)
+        if statusLine.hasPrefix("HTTP/1.1 200") {
+            promise.succeed(())
+        } else {
+            promise.fail(LabGRPCError.proxyConnectFailed(statusLine))
+            context.close(promise: nil)
+        }
+    }
+
+    func errorCaught(context: ChannelHandlerContext, error: Error) {
+        if !finished {
+            finished = true
+            promise.fail(error)
+        }
+        context.close(promise: nil)
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        if !finished {
+            finished = true
+            promise.fail(LabGRPCError.proxyConnectFailed("connection closed before CONNECT response"))
+        }
+        context.fireChannelInactive()
+    }
+}
+
+/// Copies tunnel bytes to the other side of the loopback bridge.
+private final class TunnelRelay: ChannelInboundHandler, @unchecked Sendable {
+    typealias InboundIn = ByteBuffer
+    private let lock = NSLock()
+    private var peer: Channel?
+    private var pending: [ByteBuffer] = []
+
+    func setPeer(_ channel: Channel) {
+        lock.lock()
+        peer = channel
+        for buffer in pending { channel.writeAndFlush(buffer, promise: nil) }
+        pending.removeAll()
+        lock.unlock()
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        let buffer = unwrapInboundIn(data)
+        lock.lock()
+        if let peer {
+            peer.writeAndFlush(buffer, promise: nil)
+        } else {
+            pending.append(buffer)
+        }
+        lock.unlock()
+    }
+
+    func errorCaught(context: ChannelHandlerContext, error: Error) {
+        lock.lock()
+        let peer = self.peer
+        lock.unlock()
+        peer?.close(promise: nil)
+        context.close(promise: nil)
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        lock.lock()
+        let peer = self.peer
+        lock.unlock()
+        peer?.close(promise: nil)
+        context.fireChannelInactive()
     }
 }
 
