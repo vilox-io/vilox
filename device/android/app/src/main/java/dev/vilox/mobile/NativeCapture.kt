@@ -349,6 +349,13 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         } finally { nativeWindows.forEach { it.recycle() } }
     }
 
+    @Suppress("DEPRECATION")
+    private fun activeRoot(): AccessibilityNodeInfo? {
+        val nativeWindows = ui.windows
+        try { return nativeWindows.firstOrNull { it.isActive }?.root }
+        finally { nativeWindows.forEach { it.recycle() } }
+    }
+
     private fun syncInputSurface(capture: String, deadline: Long, current: () -> Unit) {
         val started = SystemClock.elapsedRealtimeNanos()
         try {
@@ -419,7 +426,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         finally { timing?.let { it.cacheNs += SystemClock.elapsedRealtimeNanos() - stageStarted } }
         stageStarted = SystemClock.elapsedRealtimeNanos()
         timing?.stage = "root"
-        val root = try { ui.rootInActiveWindow }
+        val root = try { activeRoot() }
             finally { timing?.let { it.rootNs += SystemClock.elapsedRealtimeNanos() - stageStarted } }
             ?: throw StableCapture.Changed("root_unavailable")
         rootWindow = root.windowId
@@ -907,7 +914,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         NativePreflight.require(selected.size == 1, NativePreflight.Code.SELECTOR_NOT_UNIQUE)
         NativePreflight.require(selected[0].getBoolean("enabled"), NativePreflight.Code.TARGET_NOT_ENABLED)
         NativePreflight.require(selected[0].getBoolean("visible"), NativePreflight.Code.TARGET_NOT_VISIBLE)
-        val live = temporaryTree(ui.rootInActiveWindow, source.width, source.height, "live", source.targets.values)
+        val live = temporaryTree(activeRoot(), source.width, source.height, "live", source.targets.values)
         val fields = targetFields(command)
         NativePreflight.require(matching(live, selected[0], fields).size == 1, NativePreflight.Code.TARGET_STATE_CHANGED)
         val target = source.targets[selected[0].getString("nodeId")] ?: throw NativePreflight.Rejected(NativePreflight.Code.TARGET_HANDLE_MISSING)
