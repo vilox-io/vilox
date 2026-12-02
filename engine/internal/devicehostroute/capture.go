@@ -24,7 +24,7 @@ type attachmentRetirement struct {
 }
 
 func (m *Manager) SupportsCapture(platform string) bool {
-	if m == nil || platform != "android" && platform != "harmony" {
+	if m == nil || platform != "android" && platform != "harmony" && platform != "ios" {
 		return false
 	}
 	_, ok := m.adapters[platform].(ReverseAdapter)

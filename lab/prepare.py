@@ -326,7 +326,7 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
         platform, kind = device.get('platform'), device.get('kind')
         selected_origin = host_origin
         request = {'routeId': 'lab-route-' + uuid.uuid4().hex, 'deviceId': device_id}
-        primary_tls = fixture is not None and platform in ('android', 'harmony')
+        primary_tls = fixture is not None and (platform in ('android', 'harmony') or platform == 'ios' and kind == 'simulator')
         if platform in ('android', 'harmony'):
             auto_lan = (device_id not in device_ports and
                         platform == 'harmony' and kind == 'physical' and
@@ -345,17 +345,23 @@ def prepared(engine, host_origin, devices, lan_origins, device_ports, output, co
                     if not isinstance(port, int) or isinstance(port, bool) or not 1025 <= port <= 65535:
                         raise ValueError('explicit reverse device port must be in 1025..65535')
                     request['devicePort'] = port
-        elif platform == 'ios' and kind in ('simulator', 'physical'):
+        elif platform == 'ios' and kind == 'simulator':
+            if device_id in lan_origins:
+                raise ValueError('iOS simulator uses the explicit host origin, not a per-device LAN override')
+            request['kind'] = 'reverse'
+            if device_id in device_ports:
+                port = device_ports[device_id]
+                if not isinstance(port, int) or isinstance(port, bool) or not 1025 <= port <= 65535:
+                    raise ValueError('explicit reverse device port must be in 1025..65535')
+                request['devicePort'] = port
+        elif platform == 'ios' and kind == 'physical':
             if device_id in device_ports:
                 raise ValueError('iOS direct routes do not take a reverse port')
             request['kind'] = 'direct'
-            if kind == 'physical':
-                selected_origin = selected_lan_origin(lan_origins.get(device_id, 'auto'), host_origin,
-                                                      declaration, network)
-                if read_instance(selected_origin) != instance:
-                    raise ValueError('the selected LAN origin is a different Lab server process')
-            elif device_id in lan_origins:
-                raise ValueError('iOS simulator uses the explicit host origin, not a per-device LAN override')
+            selected_origin = selected_lan_origin(lan_origins.get(device_id, 'auto'), host_origin,
+                                                  declaration, network)
+            if read_instance(selected_origin) != instance:
+                raise ValueError('the selected LAN origin is a different Lab server process')
         else:
             raise ValueError('selected device platform/runtime cannot express the route')
         request['hostOrigin'] = selected_origin

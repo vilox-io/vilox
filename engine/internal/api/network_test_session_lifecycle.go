@@ -167,6 +167,9 @@ func (s *Server) defaultNetworkTestCaptureScope(ctx context.Context, workspace, 
 			return contracts.NetworkCaptureScope{}, false, errors.New("NETWORK_FIXTURE_ROUTE_REQUIRED")
 		}
 		route, err := s.Net.HostRoutes.Get(ctx, workspace, routeID)
+		if err == nil && route.Kind == "direct" {
+			return contracts.NetworkCaptureScope{}, false, nil
+		}
 		if err != nil || route.Kind != "reverse" || route.State != "ready" || route.DeviceID != device.DeviceID ||
 			route.PlatformIdentityRef != device.PlatformIdentityRef || route.BootIdentity != device.BootIdentity ||
 			route.ConnectionGeneration != device.ConnectionGeneration {

@@ -133,7 +133,7 @@ func hostAddress(device contracts.Device, request Request) (string, string, erro
 		return "", "", Reject("DEVICE_ROUTE_PORT_INVALID")
 	}
 	host := net.JoinHostPort(ip.String(), port)
-	if request.Kind == "reverse" && (device.Platform == "android" || device.Platform == "harmony") {
+	if request.Kind == "reverse" && (device.Platform == "android" || device.Platform == "harmony" || device.Platform == "ios" && device.Kind == "simulator") {
 		if u.Hostname() != "127.0.0.1" {
 			return "", "", Reject("DEVICE_ROUTE_REVERSE_LOOPBACK_REQUIRED")
 		}
@@ -333,7 +333,11 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 	var ingress *relay
 	carrier := host
 	if request.Kind == "reverse" {
-		ingress, err = m.reserveRelay(ctx, host)
+		listen := "127.0.0.1:0"
+		if device.Platform == "ios" {
+			listen = destination
+		}
+		ingress, err = m.reserveRelay(ctx, listen, host)
 		if err != nil {
 			return contracts.HostServiceRoute{}, err
 		}
