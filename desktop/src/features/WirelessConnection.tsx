@@ -216,7 +216,7 @@ export function WirelessConnection({ onOpenDevice }: { onOpenDevice: (connection
       <ol><li>确认手机为 Android 11 或更高版本，电脑与手机连接同一 Wi-Fi。</li>
         <li>在手机「设置 → 开发者选项 → 无线调试」开启服务，在下方发现并选择连接目标。</li>
         <li>首次配对时，在手机打开「使用配对码配对设备」，选择发现的配对服务并输入六位码；已配对则直接选择连接服务。</li></ol>
-      <p className="muted">通常无需抄写地址。配对服务与连接服务分别发现，不能混用端口；配对确认后会再读取一次连接服务。首次 ADB 配对无需 USB 或 Agent。</p>
+      <p className="muted">通常无需抄写地址。配对服务与连接服务分别发现，不能混用端口；配对确认后会再读取一次连接服务。首次 ADB 配对无需 USB。</p>
     </>}
     {platform === "ios" && <>
       <label>查看已登记设备的系统版本<select value={iosDevice?.deviceId ?? ""} disabled={busy} onChange={event => setIOSDeviceId(event.target.value)}>
@@ -244,7 +244,7 @@ export function WirelessConnection({ onOpenDevice }: { onOpenDevice: (connection
     <button type="button" disabled={discoveryDisabled} onClick={() => void discover()}>{busy ? "正在等待当前请求" : `刷新 ${names[platform]} 发现`}</button>
     {!currentDiscovery && <p role="status">联网就绪后会自动读取一次本平台发现结果，也可手动刷新；无需先填写地址。</p>}
     {currentDiscovery && <>
-      <p className="muted">最近发现：{currentDiscovery.checkedAt}。候选和广播本身不证明无线连接或 Agent 控制已就绪。</p>
+      <p className="muted">最近发现：{currentDiscovery.checkedAt}。候选和广播本身不证明无线连接或执行器控制已就绪。</p>
       <p className="muted">唯一兼容端点可预选，多个端点请点选。发现和选择均不会自动配对或连接。</p>
       {!currentDiscovery.candidates.length && <p>本次未发现目标。{platform === "ios" ? "请在 Device Hub 完成 Apple 设置后刷新；只能选择 Apple 实际发现的设备。" : "请核对手机无线调试设置与网络后刷新；这里只使用平台实际发现的端点。"}</p>}
       <ul>{currentDiscovery.candidates.map((candidate, index) => <li key={candidate.kind + ":" + candidate.target + ":" + index}>
@@ -283,7 +283,7 @@ export function WirelessConnection({ onOpenDevice }: { onOpenDevice: (connection
     {receipt && <div role="status">
       <p>{names[receipt.platform]} · {receipt.stage === "paired" ? "系统配对已确认" : "无线调试载体已确认"} · <code>{receipt.target}</code> · {receipt.checkedAt}</p>
       {receipt.stage === "paired" ? <p>连接阶段需另行核对。{receipt.pairingIdentity && <>配对身份：<code>{receipt.pairingIdentity}</code>。</>}</p>
-        : <><p>网络载体 · 设备 <code>{receipt.device.deviceId}</code> 已合并到清单；Agent 控制仍需单独准备或切换。</p>
+        : <><p>网络载体 · 设备 <code>{receipt.device.deviceId}</code> 已合并到清单；执行器控制仍需单独准备或切换。</p>
           <h3>4. 准备或切换此设备的执行连接</h3>
           <button type="button" disabled={disabled} onClick={() => onOpenDevice(receipt)}>打开此设备的接入与原生验证</button>
           <p className="muted">进入后核对当前占用、接入记录及原生控制状态；已有 Android/Harmony 执行连接使用独立的无线切换操作。拔线后的实际操作仍需另行验证。</p></>}
