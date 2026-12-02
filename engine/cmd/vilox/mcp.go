@@ -69,8 +69,8 @@ func mcpRPCError(err error) map[string]any {
 	return result
 }
 
-// A connection begins with bootstrap reads. Explicit selection exchanges the
-// bootstrap credential for one project token; a bound connection cannot switch.
+// A connection begins with bootstrap reads. Explicit selection binds it to one
+// project; a bound connection cannot switch.
 type mcpConnection struct {
 	bootstrap      func(context.Context) (*client.Client, error)
 	client         *client.Client
@@ -83,21 +83,8 @@ type mcpConnection struct {
 	deviceError    error
 }
 
-func closeMCPClient(ctx context.Context, c *client.Client) error {
+func closeMCPClient(_ context.Context, c *client.Client) error {
 	defer c.HTTP.CloseIdleConnections()
-	raw, err := c.Call(ctx, "auth.closeMcp", "", map[string]any{})
-	if err != nil {
-		return err
-	}
-	var result struct {
-		Revoked             bool     `json:"revoked"`
-		RemainingHoldIDs    []string `json:"remainingHoldIds"`
-		RemainingSessionIDs []string `json:"remainingSessionIds"`
-		CleanupErrors       []any    `json:"cleanupErrors"`
-	}
-	if json.Unmarshal(raw, &result) != nil || !result.Revoked || len(result.RemainingHoldIDs) > 0 || len(result.RemainingSessionIDs) > 0 || len(result.CleanupErrors) > 0 {
-		return fmt.Errorf("MCP_CLEANUP_INCOMPLETE: %s", raw)
-	}
 	return nil
 }
 func (s *mcpConnection) close() error {
@@ -128,8 +115,8 @@ func (s *mcpConnection) selectWorkspace(ctx context.Context, workspace string) (
 	if s.selectionError != nil {
 		return s.selectionError
 	}
-	// Selection may create a delegated principal even when its response is lost.
-	// Preserve that attempt's original error; only a new connection may retry.
+	// Selection may bind the connection even when its response is lost. Preserve
+	// that attempt's original error; only a new connection may retry.
 	defer func() {
 		if err != nil {
 			s.selectionError = err
@@ -161,19 +148,7 @@ func (s *mcpConnection) selectWorkspace(ctx context.Context, workspace string) (
 	if json.Unmarshal(body, &status) != nil || status.Protocol != contracts.ProtocolVersion || status.Schema != contracts.SchemaHash {
 		return errors.New("STUDIO_SCHEMA_MISMATCH: reconnect Vilox MCP using matching installed Engine and plugin artifacts")
 	}
-	body, err = root.Call(ctx, "auth.delegateMcp", workspace, map[string]any{})
-	if err != nil {
-		return err
-	}
-	var credential struct {
-		Token     string   `json:"token"`
-		Workspace string   `json:"workspaceId"`
-		Scopes    []string `json:"scopes"`
-	}
-	if json.Unmarshal(body, &credential) != nil || credential.Token == "" || credential.Workspace != workspace {
-		return errors.New("MCP_DELEGATION_INVALID")
-	}
-	delegated := root.Delegated(credential.Token)
+	delegated := root.As("mcp")
 	defer func() {
 		if err != nil {
 			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -192,8 +167,8 @@ func (s *mcpConnection) selectWorkspace(ctx context.Context, workspace string) (
 		return errors.New("MCP_POLICY_INVALID")
 	}
 	s.client, s.workspace = delegated, workspace
-	s.scopes = credential.Scopes
 	s.policy, _ = policy.Policy["mcp"].(map[string]any)
+	s.scopes = authz.MCPScopes(s.policy)
 	return nil
 }
 
@@ -218,20 +193,11 @@ func (s *mcpConnection) deviceConnection(ctx context.Context) (*client.Client, e
 	if err == nil && (json.Unmarshal(body, &status) != nil || status.Protocol != contracts.ProtocolVersion || status.Schema != contracts.SchemaHash) {
 		err = errors.New("STUDIO_SCHEMA_MISMATCH: reconnect Vilox MCP using matching installed Engine and plugin artifacts")
 	}
-	if err == nil {
-		body, err = root.Call(ctx, "auth.delegateDevice", "", map[string]any{})
-	}
-	var credential struct {
-		Token string `json:"token"`
-	}
-	if err == nil && (json.Unmarshal(body, &credential) != nil || credential.Token == "") {
-		err = errors.New("MCP_DELEGATION_INVALID")
-	}
 	if err != nil {
 		s.deviceError = err
 		return nil, err
 	}
-	s.deviceClient = root.Delegated(credential.Token)
+	s.deviceClient = root.As("mcp")
 	return s.deviceClient, nil
 }
 func (s *mcpConnection) ready(ctx context.Context) error {
@@ -498,7 +464,7 @@ func serveMCPContext(parent context.Context, input io.Reader, output io.Writer, 
 }
 
 // Connection preparation follows wire order, while engine RPCs run independently.
-// Only this phase accesses mutable scope/credential state; finish releases the
+// Only this phase accesses mutable connection scope state; finish releases the
 // next request before a potentially long tool call enters its owner.
 func (s *mcpConnection) handle(ctx context.Context, req mcpRequest, release func()) (result any, rpcErr any, becameBound bool) {
 	wasUnbound := s.workspace == ""
@@ -522,7 +488,7 @@ func (s *mcpConnection) handle(ctx context.Context, req mcpRequest, release func
 		result = map[string]any{}
 	case "tools/list":
 		// An unselected connection exposes bootstrap tools without I/O.
-		// A failed selection must remain visible instead of delegating again.
+		// A failed selection must remain visible instead of selecting again.
 		if s.selectionError != nil {
 			rpcErr = mcpRPCError(s.selectionError)
 			break
@@ -565,7 +531,7 @@ func (s *mcpConnection) handle(ctx context.Context, req mcpRequest, release func
 		}
 		ws, _ := args["workspaceId"].(string)
 		if ws != "" && ws != s.workspace {
-			rpcErr = map[string]any{"code": -32602, "message": "Workspace outside delegated scope"}
+			rpcErr = map[string]any{"code": -32602, "message": "Workspace outside selected scope"}
 			break
 		}
 		for key := range args {

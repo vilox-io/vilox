@@ -18,24 +18,33 @@ func (s *Server) authenticate(r *http.Request) (authz.Principal, error) {
 			return authz.Principal{}, errors.New("LOCAL_PEER_REJECTED")
 		}
 		if identity.Operator {
-			if r.Header.Get("Authorization") != "" {
-				return authz.Principal{}, errors.New("OPERATOR_BEARER_REJECTED")
+			return authz.Operator(), nil
+		}
+		switch r.Header.Get("X-Vilox-Client") {
+		case "mcp":
+			return authz.Client("mcp"), nil
+		case "worker":
+			attempt := r.Header.Get("X-Vilox-Attempt")
+			if attempt == "" {
+				return authz.Principal{}, errors.New("ATTEMPT_REQUIRED")
 			}
-			return s.Auth.Operator(r.Context())
+			return authz.Worker(attempt), nil
+		default:
+			return authz.Client("program"), nil
 		}
 	}
-	return s.Auth.Authenticate(r.Context(), r.Header.Get("Authorization"))
+	return authz.Principal{}, errors.New("LOCAL_PEER_REJECTED")
 }
 func runtimeMethod(method string) bool {
 	switch method {
-	case "engine.status", "engine.stop", "engine.shutdownStatus":
+	case "engine.status", "engine.stop":
 		return true
 	}
 	return false
 }
 func closureMethod(method string) bool {
 	switch method {
-	case "auth.closeMcp", "run.cancel", "run.cancelDevice", "network.close", "network.decodeStream.close", "manual.close", "manual.stop", "device.closePreparationResources", "device.route.close", "device.app.sdk.close", "recording.stop":
+	case "run.cancel", "run.cancelDevice", "network.close", "network.decodeStream.close", "manual.close", "manual.stop", "device.closePreparationResources", "device.route.close", "device.app.sdk.close", "recording.stop":
 		return true
 	}
 	return false
@@ -56,12 +65,6 @@ func (s *Server) runtimeOperation(ctx context.Context, r contracts.APIRequest) (
 			s.cancelArchiveStreams()
 		}
 		return ownedResponse{value: status, release: s.Runtime.StartStop}, nil
-	case "engine.shutdownStatus":
-		status, err := s.Runtime.Status(ctx)
-		if err == nil && status.ShutdownID != str(r.Params, "shutdownId") {
-			err = errors.New("SHUTDOWN_ID_MISMATCH")
-		}
-		return status, err
 	}
 	return nil, errors.New("UNKNOWN_METHOD")
 }

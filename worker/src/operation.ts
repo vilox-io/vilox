@@ -96,7 +96,7 @@ export async function sendOperation<T>(
   readSignal?: AbortSignal,
 ): Promise<T> {
   const r = runtime();
-  if (r.mode !== "attempt" || !r.token || !r.socket || !r.attemptId)
+  if (r.mode !== "attempt" || !r.socket || !r.attemptId)
     throw new Error("Collection has no device/network authority");
   const nativeInput = (INPUT_OPERATIONS as readonly string[]).includes(operation) ||
     operation === "agent.act" || operation === "agent.targetInput" ||
@@ -175,7 +175,8 @@ export async function sendOperation<T>(
         method: "POST",
         signal: readSignal,
         headers: {
-          authorization: `Bearer ${r.token}`,
+          "x-vilox-client": "worker",
+          "x-vilox-attempt": r.attemptId,
           "content-type": "application/json",
           "content-length": Buffer.byteLength(payload),
         },

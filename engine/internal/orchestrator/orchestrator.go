@@ -4,7 +4,6 @@ import (
 	"context"
 	"dev.vilox/engine/internal/appsdk"
 	"dev.vilox/engine/internal/authority"
-	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/evidence"
@@ -27,7 +26,6 @@ type Orchestrator struct {
 	SDK              *appsdk.Manager
 	Store            *store.Store
 	Authority        *authority.Authority
-	Auth             *authz.Auth
 	Evidence         *evidence.Store
 	Net              *netplane.Netplane
 	Workers          *workersup.Supervisor
@@ -93,8 +91,8 @@ func (o *Orchestrator) clearAgentModel(attemptID string) {
 	o.agentActions.Delete(attemptID)
 }
 
-func New(s *store.Store, a *authority.Authority, auth *authz.Auth, e *evidence.Store, n *netplane.Netplane, w *workersup.Supervisor) *Orchestrator {
-	o := &Orchestrator{Store: s, Authority: a, Auth: auth, Evidence: e, Net: n, Workers: w, active: map[string]managedRun{}, deviceExecutions: map[string]*deviceExecution{}}
+func New(s *store.Store, a *authority.Authority, e *evidence.Store, n *netplane.Netplane, w *workersup.Supervisor) *Orchestrator {
+	o := &Orchestrator{Store: s, Authority: a, Evidence: e, Net: n, Workers: w, active: map[string]managedRun{}, deviceExecutions: map[string]*deviceExecution{}}
 	return o
 }
 func (o *Orchestrator) Workspace(ctx context.Context, id string) (contracts.Workspace, error) {

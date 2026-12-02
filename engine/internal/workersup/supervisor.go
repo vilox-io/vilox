@@ -313,7 +313,7 @@ func VerifySnapshot(raw []byte) (Snapshot, error) {
 	}
 	return s, nil
 }
-func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, testID, attemptID, deviceID, token string, timeout time.Duration) (map[string]any, error) {
+func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, testID, attemptID, deviceID string, timeout time.Duration) (map[string]any, error) {
 	if strings.TrimSpace(deviceID) == "" {
 		return nil, errors.New("ATTEMPT_DEVICE_ID_REQUIRED")
 	}
@@ -361,7 +361,7 @@ func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, testID, a
 	if expected.TestID == "" {
 		return nil, errors.New("DEFINITION_MISMATCH")
 	}
-	result, err := s.executeLane(ctx, snapshot, testID, attemptID, deviceID, device.Platform, d.WorkspaceID, token, boundRun.Debug, timeout)
+	result, err := s.executeLane(ctx, snapshot, testID, attemptID, deviceID, device.Platform, d.WorkspaceID, boundRun.Debug, timeout)
 	if err != nil {
 		return result, err
 	}

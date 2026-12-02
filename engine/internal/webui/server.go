@@ -1,5 +1,5 @@
 // Package webui exposes the Studio UI over an exact local browser origin.
-// The browser never receives the Engine's local control token.
+// The browser never sets the Engine's local client identity directly.
 package webui
 
 import (
@@ -43,8 +43,8 @@ func Handler(c *client.Client, origin, prefix string, assets fs.FS) (http.Handle
 			http.Error(w, "invalid archive scope", 400)
 			return
 		}
-		if c.Token != "" {
-			up.Header.Set("Authorization", "Bearer "+c.Token)
+		if c.Kind != "" {
+			up.Header.Set("X-Vilox-Client", c.Kind)
 		}
 		transport := *c.HTTP
 		transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -108,12 +108,12 @@ func Handler(c *client.Client, origin, prefix string, assets fs.FS) (http.Handle
 		if e != nil {
 			return
 		}
-		if c.Token != "" {
-			up.Header.Set("Authorization", "Bearer "+c.Token)
+		if c.Kind != "" {
+			up.Header.Set("X-Vilox-Client", c.Kind)
 		}
 		up.Header.Set("Content-Type", "application/json")
 		transport := *c.HTTP
-		// A redirect could resend this exact mutation or expose its local token.
+		// A redirect could resend this exact mutation.
 		transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		response, e := transport.Do(up)
 		if e != nil {

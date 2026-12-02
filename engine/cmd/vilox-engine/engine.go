@@ -16,7 +16,6 @@ import (
 	"dev.vilox/engine/internal/appsdk"
 	"dev.vilox/engine/internal/appsource"
 	"dev.vilox/engine/internal/authority"
-	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/client"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/devicehostroute"
@@ -66,10 +65,6 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	defer func() { result = errors.Join(result, db.Close()) }()
 	ev, e := evidence.New(db)
 	if e != nil {
-		return e
-	}
-	auth := authz.New(db)
-	if _, e = auth.Operator(ctx); e != nil {
 		return e
 	}
 	var storeIdentity struct {
@@ -196,7 +191,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	if e = startup.run(ctx, "runtime.reset", db.ResetRuntimeState); e != nil {
 		return e
 	}
-	orch := orchestrator.New(db, a, auth, ev, n, supervisor)
+	orch := orchestrator.New(db, a, ev, n, supervisor)
 	orch.SDK = sdk
 	if err := ctx.Err(); err != nil {
 		return err
@@ -222,7 +217,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return e
 	}
 	defer media.Close()
-	server := &api.Server{DecodeStreams: decodeStreams, Media: media, Store: db, Auth: auth, Authority: a, Orchestrator: orch, Net: n, HostRoutes: hostRoutes, SDK: sdk, Evidence: ev, Model: gateway, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
+	server := &api.Server{DecodeStreams: decodeStreams, Media: media, Store: db, Authority: a, Orchestrator: orch, Net: n, HostRoutes: hostRoutes, SDK: sdk, Evidence: ev, Model: gateway, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
 	// A committed reattach on a new connection generation drives the same
 	// rebind executor for that device's existing Sessions.
 	a.ConnectionChanged = server.AutoRebindDevice

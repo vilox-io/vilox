@@ -97,7 +97,7 @@ func (o *Orchestrator) executeGoalVision(ctx context.Context, workspace string, 
 		return nil, nil, err
 	}
 	step.Params = map[string]any{"description": request.Goal, "targetId": target.TargetID}
-	principal := authz.Principal{Kind: "worker", AttemptID: a.AttemptID, Scopes: []string{"attempt"}, Workspaces: []string{workspace}}
+	principal := authz.Worker(a.AttemptID)
 	params := map[string]any{"operation": "tap"}
 	authored := map[string]any{"operation": "agent.act", "params": map[string]any{"operationId": request.OperationID, "step": step.OperationID, "description": request.Goal}}
 	input, current, err := o.executeGroundedVisual(ctx, principal, workspace, a, source, target, store.ID("input"), params, authored)

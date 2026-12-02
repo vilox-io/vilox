@@ -26346,22 +26346,6 @@
         "$ref": "#/$defs/RequestStatus"
       }
     },
-    "auth.delegateMcp": {
-      "scope": "bootstrap.mcp",
-      "mutates": true,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {},
-        "required": [],
-        "additionalProperties": false
-      },
-      "workspace": "required",
-      "cli": "",
-      "mcp": "",
-      "description": "auth.delegateMcp through the authoritative Vilox Engine.",
-      "mcpPolicy": ""
-    },
     "device.reattach": {
       "scope": "control.manual",
       "mutates": true,
@@ -26470,60 +26454,6 @@
       "result": {
         "$ref": "#/$defs/NetworkSnapshotPage"
       }
-    },
-    "auth.delegateProgram": {
-      "scope": "view",
-      "mutates": true,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {
-          "scopes": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "view",
-                "device",
-                "network",
-                "run"
-              ]
-            },
-            "maxItems": 4,
-            "uniqueItems": true
-          }
-        },
-        "required": [],
-        "additionalProperties": false
-      },
-      "workspace": "required",
-      "cli": "",
-      "mcp": "",
-      "description": "Delegate explicitly requested device, network or run domains to a local program in one workspace; read-only by default.",
-      "mcpPolicy": ""
-    },
-    "auth.revokeProgram": {
-      "scope": "view",
-      "mutates": true,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {
-          "principalId": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "required": [
-          "principalId"
-        ],
-        "additionalProperties": false
-      },
-      "workspace": "required",
-      "cli": "",
-      "mcp": "",
-      "description": "auth.revokeProgram through the authoritative Vilox Engine.",
-      "mcpPolicy": ""
     },
     "network.decodeProto": {
       "scope": "view",
@@ -26897,33 +26827,6 @@
         "$ref": "#/$defs/EngineStatus"
       }
     },
-    "engine.shutdownStatus": {
-      "scope": "view",
-      "mutates": false,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {
-          "shutdownId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
-        },
-        "required": [
-          "shutdownId"
-        ],
-        "additionalProperties": false
-      },
-      "workspace": "optional",
-      "cli": "",
-      "mcp": "",
-      "description": "engine.shutdownStatus through the authoritative Vilox Engine.",
-      "mcpPolicy": "",
-      "result": {
-        "$ref": "#/$defs/EngineStatus"
-      }
-    },
     "device.app.list": {
       "scope": "view",
       "mutates": false,
@@ -27143,22 +27046,6 @@
       "result": {
         "$ref": "#/$defs/AppOperation"
       }
-    },
-    "auth.delegateDevice": {
-      "scope": "bootstrap.mcp",
-      "mutates": true,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {},
-        "required": [],
-        "additionalProperties": false
-      },
-      "workspace": "optional",
-      "cli": "",
-      "mcp": "",
-      "description": "auth.delegateDevice through the authoritative Vilox Engine.",
-      "mcpPolicy": ""
     },
     "studio.page": {
       "scope": "view",
@@ -27921,22 +27808,6 @@
       "result": {
         "$ref": "#/$defs/NativeInput"
       }
-    },
-    "auth.closeMcp": {
-      "scope": "view",
-      "mutates": true,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      },
-      "workspace": "optional",
-      "cli": "",
-      "mcp": "",
-      "mcpPolicy": "",
-      "description": "Revoke the calling MCP connection credential and close only resources actually owned by that principal, retaining unconfirmed closure state.",
-      "lifetime": "caller"
     },
     "network.decoders": {
       "scope": "view",

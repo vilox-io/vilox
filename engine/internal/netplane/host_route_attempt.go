@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"time"
 
-	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/devicehostroute"
 	"dev.vilox/engine/internal/lifecycle"
@@ -563,23 +562,6 @@ func (n *Netplane) resumeHostRouteRun(ctx context.Context, w string, expected Se
 	}
 	manual := s.Handover.ManualCapture
 	restore := manual.Scope.Requested.Kind == "host-route" && manual.Scope.Authority.Kind == "manual" && manual.Scope.Authority.PrincipalID == sessionPrincipal(s) && manual.Grant.ApprovedBy == sessionPrincipal(s) && manual.Scope.Requested.HostRouteID == lease.Selection.Route.RouteID
-	var principal authz.Principal
-	pr, err := n.DB.Get(ctx, "principal", sessionPrincipal(s), &principal)
-	if err != nil {
-		return s, err
-	}
-	if principal.Revoked {
-		restore = false
-	}
-	if principal.ExpiresAt != "" {
-		expiry, e := time.Parse(time.RFC3339Nano, principal.ExpiresAt)
-		if e != nil {
-			return s, e
-		}
-		if !time.Now().Before(expiry) {
-			restore = false
-		}
-	}
 	var device contracts.Device
 	_, err = n.DB.Get(ctx, "device", s.DeviceID, &device)
 	if err != nil {
@@ -634,7 +616,7 @@ func (n *Netplane) resumeHostRouteRun(ctx context.Context, w string, expected Se
 		next.BindingID = binding.BindingID
 		next.MockSetID, next.MockRevision = binding.MockSetID, binding.MockRevision
 		next.RuleRevision, next.MockStates = binding.RuleRevision, binding.MockStates
-		docs := append(n.HostRoutes.CaptureLeaseGuards(lease.Selection, lease.LeaseID), store.Doc{Kind: "network_session", ID: next.SessionID, Workspace: w, Value: next, Expected: &rev}, store.Doc{Kind: "principal", ID: principal.ID, Expected: &pr, ReadOnly: true}, store.DeviceBindingGuard(device))
+		docs := append(n.HostRoutes.CaptureLeaseGuards(lease.Selection, lease.LeaseID), store.Doc{Kind: "network_session", ID: next.SessionID, Workspace: w, Value: next, Expected: &rev}, store.DeviceBindingGuard(device))
 		if restore {
 			docs = append(docs, store.Doc{Kind: "host_route_capture", ID: capture.ID, Workspace: w, Value: capture, CreateOnly: true}, store.Doc{Kind: "closure", ID: capture.ID, Workspace: w, Value: hostRouteResource(capture), CreateOnly: true})
 		}
@@ -776,23 +758,6 @@ func (n *Netplane) hostRouteSourceGuards(ctx context.Context, r hostRouteAttempt
 	if s.Owner.Kind != "run" || s.State != "paused" || !hostRouteGranted(s) || s.Capture.Scope.Requested.HostRouteID != r.RouteID || run.CancelRequested || slices.Contains(run.CancelledDeviceIDs, r.DeviceID) || hold.OwnerKind != "run" || hold.State != "active" || device.HoldID != hold.HoldID || device.Epoch != hold.Epoch || device.Fenced || device.PlatformIdentityRef != r.Selection.Route.PlatformIdentityRef || device.BootIdentity != r.Selection.Route.BootIdentity || device.ConnectionGeneration != r.Selection.Route.ConnectionGeneration || attempt.Lifecycle != "running" || attempt.SealedAt != "" || bound && attempt.BindingID != r.BindingID {
 		return nil, errors.New("HOST_ROUTE_ATTEMPT_OWNER_CHANGED")
 	}
-	var principal authz.Principal
-	pr, err := n.DB.Get(ctx, "principal", s.Capture.Grant.ApprovedBy, &principal)
-	if err != nil {
-		return nil, err
-	}
-	if principal.Revoked {
-		return nil, errors.New("NETWORK_CAPTURE_SCOPE_APPROVAL_REQUIRED")
-	}
-	if principal.ExpiresAt != "" {
-		expiry, e := time.Parse(time.RFC3339Nano, principal.ExpiresAt)
-		if e != nil {
-			return nil, e
-		}
-		if !time.Now().Before(expiry) {
-			return nil, errors.New("NETWORK_CAPTURE_SCOPE_APPROVAL_REQUIRED")
-		}
-	}
 	// Other devices advance this Run while a prepared source is confirmed.
 	// Check its ownership in the write transaction, independently of progress.
 	runGuard := store.Doc{Kind: "run", ID: r.RunID, Workspace: r.WorkspaceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
@@ -815,7 +780,7 @@ func (n *Netplane) hostRouteSourceGuards(ctx context.Context, r hostRouteAttempt
 				if err := contracts.DecodeJSON(raw, &current); err != nil {
 					return err
 				}
-				if current.Owner.Kind != "run" || current.State != "paused" || !hostRouteGranted(current) || current.Capture.Grant.ApprovedBy != principal.ID || current.Capture.Scope.Requested.HostRouteID != r.RouteID {
+				if current.Owner.Kind != "run" || current.State != "paused" || !hostRouteGranted(current) || current.Capture.Grant.ApprovedBy != s.Capture.Grant.ApprovedBy || current.Capture.Scope.Requested.HostRouteID != r.RouteID {
 					return errors.New("HOST_ROUTE_ATTEMPT_OWNER_CHANGED")
 				}
 				return nil
@@ -851,19 +816,9 @@ func (n *Netplane) hostRouteSourceGuards(ctx context.Context, r hostRouteAttempt
 				}
 				return nil
 			}},
-			{Kind: "principal", ID: principal.ID, ReadOnly: true, Check: func(raw json.RawMessage) error {
-				var current authz.Principal
-				if err := contracts.DecodeJSON(raw, &current); err != nil {
-					return err
-				}
-				if current.ID != principal.ID || current.Revoked || current.ExpiresAt != principal.ExpiresAt {
-					return errors.New("NETWORK_CAPTURE_SCOPE_APPROVAL_REQUIRED")
-				}
-				return nil
-			}},
 		}, nil
 	}
-	return []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: r.WorkspaceID, Expected: &sr, ReadOnly: true}, runGuard, {Kind: "hold", ID: hold.HoldID, Workspace: r.WorkspaceID, Expected: &hr, ReadOnly: true}, hostRouteDeviceBarrier(device), {Kind: "attempt", ID: attempt.AttemptID, Workspace: r.WorkspaceID, Expected: &ar, ReadOnly: true}, {Kind: "principal", ID: principal.ID, Expected: &pr, ReadOnly: true}}, nil
+	return []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: r.WorkspaceID, Expected: &sr, ReadOnly: true}, runGuard, {Kind: "hold", ID: hold.HoldID, Workspace: r.WorkspaceID, Expected: &hr, ReadOnly: true}, hostRouteDeviceBarrier(device), {Kind: "attempt", ID: attempt.AttemptID, Workspace: r.WorkspaceID, Expected: &ar, ReadOnly: true}}, nil
 }
 
 // Source preparation needs the same execution generation and input barrier,

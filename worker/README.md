@@ -42,14 +42,11 @@ through the Engine's `case.freeze` method. The program delegation cannot
 approve a draft, so the SDK does not expose a misleading `freeze()` shortcut.
 
 When author code calls `plan`, `explore`, `replay` or `report` outside an attempt,
-`vilox --workspace ID exec` injects `VILOX_ENGINE_SOCKET` and `VILOX_ENGINE_TOKEN` (and optionally
-`VILOX_WORKSPACE_ID`). `exec` defaults to read-only access (`report`); requests
-that plan or start a run need explicit `--scopes '["run"]'` and the workspace
-`program.run` policy. Device and Network domains are independent and use the
-same Engine API without this author module. The author API performs the Engine schema handshake before the
-first request and fails closed if either host credential is missing or the
-protocol/schema hash differs. Attempt workers continue to use their scoped
-`VILOX_SOCKET`/`VILOX_ATTEMPT_TOKEN` credential.
+`vilox --workspace ID exec` injects `VILOX_ENGINE_SOCKET` and `VILOX_WORKSPACE_ID`.
+Requests are identified as `program` and follow the workspace `program` policy.
+Device and Network domains are independent and use the same Engine API without this
+author module. The author API performs the Engine schema handshake before the first
+request. Attempt workers identify themselves with their attempt ID over `VILOX_SOCKET`.
 
 Vilox 内置的测试作者模块，随匹配的 Runtime 提供，不单独发布 npm 包。使用 `test`、`test.each(data.csv(...))`、test 级 `fixture`、`expect.ui`、`net.expectHit` 编写用例。
 

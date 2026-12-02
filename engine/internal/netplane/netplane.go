@@ -250,7 +250,7 @@ func capturePersistence(ctx context.Context) (context.Context, context.CancelFun
 }
 
 func captureAuthorize(p authz.Principal, workspace, scope string) error {
-	if p.ID == "" || p.Revoked {
+	if p.ID == "" {
 		return errors.New("FORBIDDEN")
 	}
 	return p.Require(scope, workspace, false)

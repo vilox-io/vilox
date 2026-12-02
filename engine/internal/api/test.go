@@ -208,7 +208,7 @@ func (s *Server) selectedNetworkSessions(ctx context.Context, p authz.Principal,
 	if err != nil {
 		return nil, err
 	}
-	if len(selected) > 0 && !p.IsOperator() && p.Kind != "desktop" && p.Kind != "cli" {
+	if len(selected) > 0 && !p.IsOperator() {
 		w, err := s.workspace(ctx, r.WorkspaceID)
 		if err != nil {
 			return nil, err

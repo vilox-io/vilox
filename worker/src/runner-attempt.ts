@@ -37,7 +37,6 @@ export async function attempt(snapshotPath: string, testId: string, signal: Abor
     tests: [],
     assets: s.assets,
     currentFile: "",
-    token: process.env.VILOX_ATTEMPT_TOKEN,
     socket: process.env.VILOX_SOCKET,
     workspaceId: process.env.VILOX_WORKSPACE,
     attemptId: process.env.VILOX_ATTEMPT_ID,

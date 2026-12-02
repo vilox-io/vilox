@@ -11,7 +11,6 @@ import (
 
 	"dev.vilox/engine/internal/appsdk"
 	"dev.vilox/engine/internal/authority"
-	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/devicehostroute"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/flowdecode"
@@ -28,7 +27,6 @@ type Server struct {
 	SDK                *appsdk.Manager
 	Media              *authority.Media
 	Store              *store.Store
-	Auth               *authz.Auth
 	Authority          *authority.Authority
 	Orchestrator       *orchestrator.Orchestrator
 	Net                *netplane.Netplane

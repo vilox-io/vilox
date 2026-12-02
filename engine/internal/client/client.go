@@ -41,15 +41,15 @@ func OperatorSocket(socket string) string { return socket + ".operator" }
 type Client struct {
 	Socket           string
 	RestrictedSocket string
-	Token            string
+	Kind             string
 	HTTP             *http.Client
 }
 
-func (c *Client) Delegated(token string) *Client {
+func (c *Client) As(kind string) *Client {
 	if c.RestrictedSocket != "" {
-		return New(c.RestrictedSocket, token)
+		return New(c.RestrictedSocket, kind)
 	}
-	child := New(c.Socket, token)
+	child := New(c.Socket, kind)
 	child.HTTP = c.HTTP
 	return child
 }
@@ -74,7 +74,7 @@ type RequestReference struct {
 }
 
 // CallError retains the exact request.status locator and canonical public
-// API error. It never contains the token, request body or raw transport error.
+// API error. It never contains the request body or raw transport error.
 // Transport ambiguity is not permission to replay a mutation.
 type CallError struct {
 	Request    RequestReference   `json:"request"`
@@ -92,8 +92,8 @@ func (e *CallError) Error() string {
 
 func (e *CallError) Unwrap() error { return e.cause }
 
-func New(socket, token string) *Client {
-	return &Client{Socket: socket, Token: token, HTTP: &http.Client{Transport: &http.Transport{Proxy: nil, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+func New(socket, kind string) *Client {
+	return &Client{Socket: socket, Kind: kind, HTTP: &http.Client{Transport: &http.Transport{Proxy: nil, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "unix", socket)
 	}}}}
 }
@@ -146,8 +146,8 @@ func (c *Client) Call(ctx context.Context, method, workspace string, params map[
 	if e != nil {
 		return nil, failure("STUDIO_REQUEST_INVALID", "The RPC request could not be created.", 0)
 	}
-	if c.Token != "" {
-		r.Header.Set("Authorization", "Bearer "+c.Token)
+	if c.Kind != "" {
+		r.Header.Set("X-Vilox-Client", c.Kind)
 	}
 	r.Header.Set("Content-Type", "application/json")
 	if ctx.Err() != nil {
@@ -203,8 +203,8 @@ func (c *Client) OpenEvents(ctx context.Context, query, lastID string) (*http.Re
 	if err != nil {
 		return nil, err
 	}
-	if c.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Token)
+	if c.Kind != "" {
+		req.Header.Set("X-Vilox-Client", c.Kind)
 	}
 	if lastID != "" {
 		req.Header.Set("Last-Event-ID", lastID)

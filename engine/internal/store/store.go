@@ -143,10 +143,6 @@ func Open(root string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if err = s.installPrincipalIndex(context.Background()); err != nil {
-		db.Close()
-		return nil, err
-	}
 	if err = s.installNetworkIndex(context.Background()); err != nil {
 		db.Close()
 		return nil, err

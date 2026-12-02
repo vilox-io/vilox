@@ -215,31 +215,10 @@ func firstErrorCode(err error) string {
 	return err.Error()
 }
 
-// autoRebindPrincipal loads the Session's own manual principal and applies
-// the same credential checks as a request from it: present, not revoked, not
-// expired, live parent, and the network.manual scope in this workspace.
-func (s *Server) autoRebindPrincipal(ctx context.Context, workspace, id string) (authz.Principal, error) {
-	var p authz.Principal
+// autoRebindPrincipal restores the Session's per-request manual caller.
+func (s *Server) autoRebindPrincipal(_ context.Context, _ string, id string) (authz.Principal, error) {
 	if id == "" {
-		return p, errors.New("NETWORK_SESSION_OWNER_CHANGED")
+		return authz.Principal{}, errors.New("NETWORK_SESSION_OWNER_CHANGED")
 	}
-	if _, err := s.Store.Get(ctx, "principal", id, &p); err != nil {
-		return p, err
-	}
-	if p.ID != id || p.Revoked {
-		return p, errors.New("UNAUTHENTICATED")
-	}
-	if p.ExpiresAt != "" {
-		expiry, err := time.Parse(time.RFC3339Nano, p.ExpiresAt)
-		if err != nil || !time.Now().Before(expiry) {
-			return p, errors.New("CREDENTIAL_EXPIRED")
-		}
-	}
-	if p.ParentID != "" {
-		var parent authz.Principal
-		if _, err := s.Store.Get(ctx, "principal", p.ParentID, &parent); err != nil || parent.Revoked {
-			return p, errors.New("UNAUTHENTICATED")
-		}
-	}
-	return p, p.Require("network.manual", workspace, false)
+	return authz.Principal{ID: id, Kind: "operator"}, nil
 }

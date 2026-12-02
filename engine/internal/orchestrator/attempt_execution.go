@@ -42,7 +42,7 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 	if definitionErr != nil {
 		a.Lifecycle = "failed"
 	}
-	// Registration is atomic with the parent run, before network activation, tokens or worker launch.
+	// Registration is atomic with the parent run, before network activation or worker launch.
 	if err := o.registerAttempt(ctx, r, a); err != nil {
 		if errs.HasCode(err, "RUN_ASSIGNMENT_CHANGED") {
 			return contracts.Attempt{}, &authority.Error{Code: "RUN_ASSIGNMENT_CHANGED", NotAdmitted: true, Settlement: "not_sent"}
@@ -129,38 +129,33 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 		return failedAttempt(a, "attempt_preparation_not_durable"), nil
 	}
 	if a.Lifecycle == "running" {
-		token, err := o.Auth.Attempt(ctx, a.AttemptID, r.WorkspaceID)
-		if err != nil {
-			failPreparation("authorization", err)
+		timeout, budgetErr := authorBudget(t.Options.TimeoutMs, "INVALID_TEST_TIMEOUT")
+		if budgetErr != nil {
+			a.Lifecycle = "failed"
 		} else {
-			timeout, budgetErr := authorBudget(t.Options.TimeoutMs, "INVALID_TEST_TIMEOUT")
-			if budgetErr != nil {
+			execution, cancelExecution := context.WithTimeout(ctx, timeout)
+			o.boundAttemptExecution(a.AttemptID, execution)
+			workerDispatched = true
+			result, executeErr := o.Workers.ExecuteAttempt(execution, def, t.TestID, a.AttemptID, a.DeviceID, timeout)
+			cancelExecution()
+			failures, failureErr := authorFailures(result)
+			a.AuthorFailures = failures
+			switch {
+			case ctx.Err() != nil:
+				a.Lifecycle = "cancelled"
+			case errors.Is(executeErr, workersup.ErrWorkerTimedOut):
 				a.Lifecycle = "failed"
-			} else {
-				execution, cancelExecution := context.WithTimeout(ctx, timeout)
-				o.boundAttemptExecution(a.AttemptID, execution)
-				workerDispatched = true
-				result, executeErr := o.Workers.ExecuteAttempt(execution, def, t.TestID, a.AttemptID, a.DeviceID, token, timeout)
-				cancelExecution()
-				failures, failureErr := authorFailures(result)
-				a.AuthorFailures = failures
-				switch {
-				case ctx.Err() != nil:
-					a.Lifecycle = "cancelled"
-				case errors.Is(executeErr, workersup.ErrWorkerTimedOut):
+			case failureErr != nil:
+				a.Lifecycle = "failed"
+			case executeErr != nil:
+				a.Lifecycle = "failed"
+				if errs.HasCode(executeErr, "DEFINITION_MISMATCH") || errs.HasCode(executeErr, "DEFINITION_RUNTIME_MISMATCH") || result != nil && result["error"] == "DEFINITION_MISMATCH" {
 					a.Lifecycle = "failed"
-				case failureErr != nil:
-					a.Lifecycle = "failed"
-				case executeErr != nil:
-					a.Lifecycle = "failed"
-					if errs.HasCode(executeErr, "DEFINITION_MISMATCH") || errs.HasCode(executeErr, "DEFINITION_RUNTIME_MISMATCH") || result != nil && result["error"] == "DEFINITION_MISMATCH" {
-						a.Lifecycle = "failed"
-					}
-				case len(failures) > 0:
-					a.Lifecycle = "failed"
-				default:
-					a.Lifecycle = "passed"
 				}
+			case len(failures) > 0:
+				a.Lifecycle = "failed"
+			default:
+				a.Lifecycle = "passed"
 			}
 		}
 	}

@@ -20,7 +20,7 @@ func (s *Server) writeMutationFailure(w http.ResponseWriter, operation contracts
 	response := s.response(nil, errors.New(code))
 	// This receipt contains only MockSet identity and per-target outcomes. Keep
 	// it even if sealing/storing the request result also fails; never copy a
-	// generic successful result, which may contain a delegated credential.
+	// generic successful result.
 	if operation.Error.Code == "NETWORK_APPLY_RECEIPT_NOT_DURABLE" {
 		response.Error.Data = map[string]any{"operationError": operation.Error}
 	}

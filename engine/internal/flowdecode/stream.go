@@ -19,7 +19,7 @@ import (
 )
 
 func streamAccess(p authz.Principal, workspace string) error {
-	if workspace == "" || p.ID == "" || p.Revoked {
+	if workspace == "" || p.ID == "" {
 		return errors.New("FORBIDDEN")
 	}
 	return p.Require("view", workspace, false)

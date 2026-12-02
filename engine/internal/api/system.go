@@ -20,16 +20,6 @@ func (s *Server) systemOperation(ctx context.Context, p authz.Principal, r contr
 		record := status.(map[string]any)
 
 		return record, nil
-	case "auth.closeMcp":
-		return s.closeMCP(ctx, p)
-	case "auth.delegateMcp":
-		return s.Auth.DelegateMCP(ctx, p, ws)
-	case "auth.delegateDevice":
-		return s.Auth.DelegateDevice(ctx, p)
-	case "auth.delegateProgram":
-		return s.Auth.DelegateProgram(ctx, p, ws, stringsParam(x, "scopes"))
-	case "auth.revokeProgram":
-		return map[string]any{"revoked": true}, s.Auth.RevokeProgram(ctx, p, ws, str(x, "principalId"))
 	case "studio.status":
 		return map[string]any{"protocolVersion": contracts.ProtocolVersion, "schemaHash": contracts.SchemaHash, "state": "ready", "workspaceAuthority": "studio", "lanControl": false}, nil
 	case "studio.snapshot":
