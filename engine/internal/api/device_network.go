@@ -18,6 +18,13 @@ func (s *Server) EnsureRunNetwork(ctx context.Context, workspace, deviceID, defi
 	if err != nil {
 		return "", err
 	}
+	ca, err := netplane.ReadHostCA(s.Store)
+	if err != nil {
+		return "", err
+	}
+	if err := s.Authority.InstallDeviceCA(ctx, device, ca.PEM); err != nil {
+		return "", err
+	}
 	session, err := s.startNetworkTestSession(ctx, authz.Operator(), workspace, store.ID("request"), networkTestSessionStartParams{
 		DeviceID:       deviceID,
 		DefinitionHash: definitionHash,
@@ -45,11 +52,7 @@ func (s *Server) EnsureRunNetwork(ctx context.Context, workspace, deviceID, defi
 	if err != nil || port < 1 {
 		return "", closeSession(fmt.Errorf("NETWORK_TEST_SESSION_ADDRESS_INVALID: %s", stored.Address))
 	}
-	ca, err := netplane.ReadHostCA(s.Store)
-	if err != nil {
-		return "", closeSession(err)
-	}
-	if err := s.Authority.PrepareDeviceNetwork(ctx, device, port, ca.PEM); err != nil {
+	if err := s.Authority.SetDeviceProxy(ctx, device, port); err != nil {
 		return "", closeSession(err)
 	}
 	return session.SessionRef, nil

@@ -12,15 +12,21 @@ type deviceNetworkProvider interface {
 	InstallHostCA(context.Context, contracts.Device, []byte) error
 }
 
-// PrepareDeviceNetwork points the device's system proxy at devicePort and installs the CA.
-// Platforms without system-proxy control (iOS, Harmony) return nil.
-func (a *Authority) PrepareDeviceNetwork(ctx context.Context, d contracts.Device, devicePort int, caPEM []byte) error {
+// InstallDeviceCA installs the Vilox CA before a capture session verifies
+// device trust. Platforms that install it through the session (Harmony) return nil.
+func (a *Authority) InstallDeviceCA(ctx context.Context, d contracts.Device, caPEM []byte) error {
 	provider, ok := a.providers[d.Platform].(deviceNetworkProvider)
 	if !ok {
 		return nil
 	}
-	if err := provider.InstallHostCA(ctx, d, caPEM); err != nil {
-		return err
+	return provider.InstallHostCA(ctx, d, caPEM)
+}
+
+// SetDeviceProxy points the device's system proxy at the session port.
+func (a *Authority) SetDeviceProxy(ctx context.Context, d contracts.Device, devicePort int) error {
+	provider, ok := a.providers[d.Platform].(deviceNetworkProvider)
+	if !ok {
+		return nil
 	}
 	return provider.SetDeviceProxy(ctx, d, devicePort)
 }
