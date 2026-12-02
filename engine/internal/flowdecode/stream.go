@@ -102,7 +102,7 @@ func (s *FlowStreamService) Open(ctx context.Context, workspace string, p authz.
 		return StreamSession{}, errors.New("PLUGIN_DECODER_STREAM_NOT_DECLARED")
 	}
 	s.mu.Lock()
-	if s.closing || s.closedOwners[p.ID] {
+	if s.closing {
 		s.mu.Unlock()
 		return StreamSession{}, errors.New("NETWORK_STREAM_DECODER_OWNER_CLOSED")
 	}

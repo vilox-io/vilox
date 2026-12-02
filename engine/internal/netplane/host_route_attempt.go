@@ -510,22 +510,6 @@ func (n *Netplane) startHostRouteAttempt(ctx context.Context, w string, binding 
 	}
 	return err
 }
-func (n *Netplane) syncHostRouteAttempt(ctx context.Context, w string, binding contracts.Binding, source hostRouteAttempt) error {
-	if source.State != "active" {
-		return errors.New("HOST_ROUTE_ATTEMPT_OWNER_CHANGED")
-	}
-	if err := n.HostRoutes.CaptureAttached(ctx, source.Selection, source.AttachmentID); err != nil {
-		return err
-	}
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	l := n.listeners[source.SessionID]
-	if !listenerLive(l) || l.current == nil || l.current.Info.BindingID != binding.BindingID || !l.current.Info.Ready || l.current.Info.State != "active" {
-		return errors.New("HOST_ROUTE_ATTEMPT_OWNER_CHANGED")
-	}
-	return nil
-}
-
 func (n *Netplane) resumeHostRouteRun(ctx context.Context, w string, expected Session) (Session, error) {
 	var s Session
 	if _, err := n.DB.GetInWorkspace(ctx, "network_session", expected.SessionID, w, &s); err != nil {

@@ -296,13 +296,3 @@ func (a *Authority) SweepManual(ctx context.Context, now time.Time) error {
 	}
 	return nil
 }
-func (a *Authority) Reset(ctx context.Context, workspace, hold, mode, artifact, app string) (string, error) {
-	input, e := a.Input(ctx, workspace, hold, "", store.ID("reset"), "reset", map[string]any{"mode": mode, "artifact": artifact, "app": app}, "")
-	if e != nil {
-		return "", e
-	}
-	if input.Settlement != "settled_ok" {
-		return "", errors.New("RESET_NOT_COMPLETED")
-	}
-	return input.InputID, nil
-}

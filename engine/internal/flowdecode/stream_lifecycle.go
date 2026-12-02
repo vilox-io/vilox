@@ -90,21 +90,6 @@ func (s *FlowStreamService) CloseSession(ctx context.Context, workspace string, 
 	}
 }
 
-// CloseOwned seals all future admissions for this principal before cancelling
-// its sessions. Each producer settles independently, outside the service lock.
-func (s *FlowStreamService) CloseOwned(ctx context.Context, principalID string) error {
-	s.mu.Lock()
-	s.closedOwners[principalID] = true
-	entries := []*streamEntry{}
-	for _, e := range s.entries {
-		if e.principalID == principalID {
-			e.cancel()
-			entries = append(entries, e)
-		}
-	}
-	s.mu.Unlock()
-	return waitStreamEntries(ctx, entries)
-}
 func (s *FlowStreamService) Close(ctx context.Context) error {
 	s.mu.Lock()
 	s.closing = true

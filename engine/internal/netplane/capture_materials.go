@@ -3,12 +3,10 @@ package netplane
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"errors"
 	"html"
 	"net"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -30,43 +28,6 @@ type captureMaterialPage struct {
 	address string
 	prefix  string
 	files   map[string]captureMaterialFile
-}
-
-func newCaptureMaterialPage(ctx context.Context, s Session, route contracts.ProxyRoute, material contracts.NetworkCaptureMaterials, qr func(context.Context, string) ([]byte, error)) (*captureMaterialPage, contracts.NetworkCaptureMaterials, error) {
-	prefix := "/.vilox/materials/" + url.PathEscape(s.SessionID) + "/" + url.PathEscape(route.RouteID) + "/"
-	// Initial CA delivery must work before this CA is trusted. Only public
-	// certificate/setup bytes use HTTP; this is not an Engine API endpoint.
-	address := "http://" + route.ProxyAddress + prefix
-	der, err := base64.StdEncoding.DecodeString(material.CaDer)
-	if err != nil {
-		return nil, material, err
-	}
-	profile, err := base64.StdEncoding.DecodeString(material.Profile)
-	if err != nil {
-		return nil, material, err
-	}
-	guide := material.GuideHtml + "<section><h2>Download public capture materials</h2><p>This page is served by the selected Engine session. Closing that session closes this endpoint; Studio does not need to remain open.</p><p>Initial certificate delivery uses HTTP so it does not require this CA to be trusted already. Compare the CA SHA-256 with the Engine before installing. Downloading does not install or trust the CA and does not prove target-App TLS acceptance.</p><p><a href=\"" + html.EscapeString(address+"ca.cer") + "\">Download public CA</a></p>"
-	if len(profile) != 0 {
-		guide += "<p><a href=\"" + html.EscapeString(address+"capture.mobileconfig") + "\">Download CA installation profile</a></p>"
-	}
-	guide += "<p>CA SHA-256: <code>" + html.EscapeString(material.Sha256["ca.cer"]) + "</code></p></section>"
-	png, err := qr(ctx, address)
-	if err != nil {
-		return nil, material, err
-	}
-	if len(png) == 0 {
-		return nil, material, errors.New("NETWORK_CAPTURE_QR_EMPTY")
-	}
-	material.GuideHtml, material.QrURL, material.QrPng = guide, address, base64.StdEncoding.EncodeToString(png)
-	material.Sha256["guide.html"], material.Sha256["qr.png"] = digest.Hash([]byte(guide)), digest.Hash(png)
-	p := &captureMaterialPage{session: s, route: route, ca: der, address: route.ProxyAddress, prefix: prefix, files: map[string]captureMaterialFile{
-		"": {[]byte(guide), "text/html; charset=utf-8"}, "guide.html": {[]byte(guide), "text/html; charset=utf-8"},
-		"ca.cer": {der, "application/pkix-cert"}, "qr.png": {png, "image/png"},
-	}}
-	if len(profile) != 0 {
-		p.files["capture.mobileconfig"] = captureMaterialFile{profile, "application/x-apple-aspen-config"}
-	}
-	return p, material, nil
 }
 
 func (p *captureMaterialPage) matches(r *http.Request) bool {

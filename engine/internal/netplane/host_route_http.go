@@ -159,8 +159,6 @@ func tunnelTLSUnderlying(conn net.Conn) *tls.Conn {
 			conn = typed.Conn
 		case *bufferedConn:
 			conn = typed.Conn
-		case *protocolReplayConn:
-			conn = typed.Conn
 		case *hostRouteSourceConn:
 			conn = typed.Conn
 		case *tls.Conn:

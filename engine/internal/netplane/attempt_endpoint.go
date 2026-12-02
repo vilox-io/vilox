@@ -4,14 +4,10 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/lifecycle"
-	"dev.vilox/engine/internal/proxyroute"
 	"dev.vilox/engine/internal/store"
 	"errors"
 	"net"
 	"net/http"
-	"strconv"
-	"syscall"
-	"time"
 )
 
 type attemptEndpoint struct {
@@ -29,133 +25,6 @@ func bindingResource(b contracts.Binding) contracts.ResourceClosure {
 		r.OwnerScope, r.OwnerID = "attempt", b.AttemptID
 	}
 	return r
-}
-
-func endpointResource(e contracts.NetworkAttemptEndpoint) contracts.ResourceClosure {
-	return contracts.ResourceClosure{ResourceID: e.EndpointID, Kind: "network_endpoint", OwnerScope: "attempt", OwnerID: e.AttemptID, DeviceID: e.DeviceID, Critical: true, Status: "pending"}
-}
-
-// Only listeners owned by this process reserve an address. Rows left by a
-// previous process have no listener and are closed at startup.
-func (n *Netplane) endpointReservations() map[string]bool {
-	reserved := map[string]bool{}
-	for _, l := range n.listeners {
-		for _, e := range l.endpoints {
-			if e == nil || e.closing || e.info.State == "closed" {
-				continue
-			}
-			_, port, err := net.SplitHostPort(e.info.HostAddress)
-			if err != nil {
-				continue
-			}
-			reserved["host:"+port] = true
-			if e.info.Kind == "reverse" {
-				reserved[e.info.PlatformIdentityRef+":"+e.info.ProxyAddress] = true
-			}
-		}
-	}
-	return reserved
-}
-
-func (n *Netplane) ensureAttemptEndpoint(ctx context.Context, workspace, device, run, sessionID, attempt string, client contracts.NetworkEndpointClient) (*attemptEndpoint, error) {
-	if n.Routes == nil {
-		return nil, errors.New("PROXY_ROUTE_MANAGER_UNAVAILABLE")
-	}
-	n.mu.Lock()
-	l := n.listeners[sessionID]
-	if n.shuttingDown || !listenerLive(l) || l.session.WorkspaceID != workspace || l.session.SessionID != sessionID || l.session.DeviceID != device || l.session.State != "paused" || l.session.Owner.RunID != run {
-		n.mu.Unlock()
-		return nil, errors.New("NETWORK_RUN_ADMISSION_CHANGED")
-	}
-	// No attempt is admitted while the borrowed Session is moving to a new
-	// carrier; the next attempt starts only after the rebind is verified.
-	if l.session.Capture.Facts.RebindState != "" {
-		n.mu.Unlock()
-		return nil, errors.New("DEVICE_CARRIER_REBINDING")
-	}
-	if existing := l.endpoints[attempt]; existing != nil {
-		valid := !existing.closing && existing.info.AppID == client.AppID && existing.info.DefinitionHash == client.DefinitionHash && existing.info.ClientGeneration == client.ClientGeneration && existing.info.State == "active"
-		n.mu.Unlock()
-		if !valid {
-			return nil, errors.New("NETWORK_ENDPOINT_OWNER_CHANGED")
-		}
-		return existing, nil
-	}
-	if len(l.endpoints) != 0 || l.current != nil {
-		n.mu.Unlock()
-		return nil, errors.New("NETWORK_PREVIOUS_ATTEMPT_NOT_CLOSED")
-	}
-	session := l.session
-	n.mu.Unlock()
-	route, err := n.Routes.GetReady(ctx, workspace, session.RouteID, device)
-	if err != nil {
-		return nil, err
-	}
-	routeDevice := proxyroute.Device(route)
-	occupied, err := n.Routes.OccupiedPorts(ctx, route)
-	if err != nil {
-		return nil, err
-	}
-	n.mu.Lock()
-	if n.shuttingDown || !listenerLive(l) || n.listeners[sessionID] != l || !sameSession(l.session, session) || len(l.endpoints) != 0 || l.current != nil {
-		n.mu.Unlock()
-		return nil, errors.New("NETWORK_RUN_ADMISSION_CHANGED")
-	}
-	defer n.mu.Unlock()
-	reserved := n.endpointReservations()
-	host, _, err := net.SplitHostPort(session.Address)
-	if err != nil {
-		return nil, err
-	}
-	advertised, _, err := net.SplitHostPort(route.ProxyAddress)
-	if err != nil {
-		return nil, err
-	}
-	var ln net.Listener
-	proxy := ""
-	// A bounded deterministic allocation scans live addresses before Serve or
-	// carrier mutation. The operating system arbitrates any remaining race.
-	for port := 49152; port <= 65535; port++ {
-		p := strconv.Itoa(port)
-		candidate := net.JoinHostPort(advertised, p)
-		if occupied[port] || reserved["host:"+p] || route.Kind == "reverse" && reserved[route.PlatformIdentityRef+":"+candidate] || candidate == route.ProxyAddress {
-			continue
-		}
-		ln, err = listenAttemptEndpoint(ctx, net.JoinHostPort(host, p))
-		if err == nil {
-			proxy = candidate
-			break
-		}
-		if !errors.Is(err, syscall.EADDRINUSE) {
-			return nil, err
-		}
-	}
-	if ln == nil {
-		return nil, errors.New("NETWORK_ENDPOINT_PORT_SPACE_EXHAUSTED")
-	}
-	e := &attemptEndpoint{info: contracts.NetworkAttemptEndpoint{EndpointID: store.ID("endpoint"), WorkspaceID: workspace, SessionID: sessionID, DeviceID: device, RunID: run, AttemptID: attempt, PlatformIdentityRef: route.PlatformIdentityRef, Kind: route.Kind, HostAddress: ln.Addr().String(), ProxyAddress: proxy, AppID: client.AppID, DefinitionHash: client.DefinitionHash, ClientGeneration: client.ClientGeneration, State: "planned", RetirementStatus: "reserved", CreatedAt: store.Now()}, net: ln, done: make(chan struct{})}
-	resource := endpointResource(e.info)
-	if err := n.DB.Batch(ctx, []store.Doc{{Kind: "network_endpoint", ID: e.info.EndpointID, Workspace: workspace, Value: e.info, CreateOnly: true}, {Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource, CreateOnly: true}}, "network.endpoint_planned", e.info.EndpointID, nil); err != nil {
-		ln.Close()
-		return nil, err
-	}
-	e.server = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { n.handle(l, w, r) }), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20, ConnContext: func(ctx context.Context, c net.Conn) context.Context {
-		return context.WithValue(ctx, boundKey{}, c.(*boundConn))
-	}, ConnState: func(c net.Conn, state http.ConnState) { c.(*boundConn).connectionState(state) }}
-	l.endpoints[attempt] = e
-	go func() { defer close(e.done); _ = e.server.Serve(&boundListener{Listener: ln, n: n, l: l, endpoint: e}) }()
-	// Route preparation calls back into the listener owner and cannot hold mu.
-	endpointSnapshot := e.info
-	n.mu.Unlock()
-	prepared, prepareErr := n.Routes.PrepareEndpoint(ctx, session, routeDevice, endpointSnapshot)
-	n.mu.Lock()
-	if prepareErr != nil {
-		return e, prepareErr
-	}
-	if e.closing || l.endpoints[attempt] != e || e.info.RouteID != prepared.RouteID {
-		return e, errors.New("NETWORK_ENDPOINT_ROUTE_CHANGED")
-	}
-	return e, nil
 }
 
 func (n *Netplane) claimEndpointRoute(ctx context.Context, expected Session, route contracts.ProxyRoute, closure contracts.ResourceClosure) error {

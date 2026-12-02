@@ -211,56 +211,6 @@ func (n *Netplane) explicitProxyRequestAllowed(l *listener, c *boundConn) bool {
 	return err == nil
 }
 
-// HTTP producers persist directly into the binding journal. Synchronizing reads
-// only actual socket-attributed flows; it never dispatches native operations.
-func (n *Netplane) syncExplicitProxyCapture(ctx context.Context, workspace, bindingID string) (bool, error) {
-	var b contracts.Binding
-	if _, err := n.DB.GetInWorkspace(ctx, "binding", bindingID, workspace, &b); err != nil {
-		return false, err
-	}
-	s, err := captureCurrentSession(ctx, n, workspace, b.SessionID)
-	if err != nil || !isExplicitProxyCapture(s) {
-		return false, err
-	}
-	flows, err := n.storedFlows(ctx, workspace, bindingID)
-	if err != nil {
-		return true, err
-	}
-	for _, flow := range flows {
-		source := flow.ExplicitProxySource
-		if source == nil || source.ScopeHash != s.Capture.ScopeHash || source.RouteID != s.RouteID ||
-			source.EndpointID != "" || source.AttemptID != "" || flow.BindingID != b.BindingID ||
-			flow.SessionID != b.SessionID || flow.DeviceID != b.DeviceID || flow.Generation != b.Revision {
-			continue
-		}
-		n.mu.Lock()
-		defer n.mu.Unlock()
-		var current Session
-		revision, err := n.DB.GetInWorkspace(ctx, "network_session", s.SessionID, workspace, &current)
-		if err != nil {
-			return true, err
-		}
-		if !sameSessionControl(current, s) {
-			return true, store.ErrConflict
-		}
-		ref := "explicit-proxy-flow:" + flow.FlowID
-		if slices.Contains(current.Capture.Facts.EvidenceRefs, ref) {
-			return true, nil
-		}
-		current.Capture.Facts.ProxyVerified, current.Capture.Facts.TrafficVerified = true, true
-		current.Capture.Facts.EvidenceRefs = append(current.Capture.Facts.EvidenceRefs, ref)
-		current.Capture.UpdatedAt = store.Now()
-		err = n.DB.Batch(ctx, []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: workspace, Expected: &revision, Value: current}}, "network.explicit_proxy_traffic_observed", s.SessionID, map[string]any{"flowId": flow.FlowID, "sourceStrength": "route-only"})
-		if err == nil {
-			if l := n.listeners[s.SessionID]; l != nil {
-				l.session = current
-			}
-		}
-		return true, err
-	}
-	return true, nil
-}
-
 func (n *Netplane) explicitProxyMaterials(ctx context.Context, s Session) (contracts.NetworkCaptureMaterials, error) {
 	ca, err := ReadHostCA(n.DB)
 	if err != nil {

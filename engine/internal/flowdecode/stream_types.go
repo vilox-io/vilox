@@ -94,19 +94,18 @@ type streamEntry struct {
 // FlowStreamService owns only decoder sessions. The netplane retains transport,
 // chunk publication and source completeness; extensions retain process groups.
 type FlowStreamService struct {
-	db           *store.Store
-	evidence     *evidence.Store
-	net          *netplane.Netplane
-	plugins      extensions.Manager
-	life         context.Context
-	cancel       context.CancelFunc
-	mu           sync.Mutex
-	entries      map[string]*streamEntry
-	closedOwners map[string]bool
-	closing      bool
+	db       *store.Store
+	evidence *evidence.Store
+	net      *netplane.Netplane
+	plugins  extensions.Manager
+	life     context.Context
+	cancel   context.CancelFunc
+	mu       sync.Mutex
+	entries  map[string]*streamEntry
+	closing  bool
 }
 
 func NewFlowStreamService(db *store.Store, ev *evidence.Store, network *netplane.Netplane) *FlowStreamService {
 	life, cancel := context.WithCancel(context.Background())
-	return &FlowStreamService{db: db, evidence: ev, net: network, plugins: extensions.Manager{Root: db.Root, Kind: "cli"}, life: life, cancel: cancel, entries: map[string]*streamEntry{}, closedOwners: map[string]bool{}}
+	return &FlowStreamService{db: db, evidence: ev, net: network, plugins: extensions.Manager{Root: db.Root, Kind: "cli"}, life: life, cancel: cancel, entries: map[string]*streamEntry{}}
 }
