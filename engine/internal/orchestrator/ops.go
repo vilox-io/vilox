@@ -132,7 +132,7 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 		if r.CancelRequested || contains(r.CancelledDeviceIDs, a.DeviceID) {
 			return nil, errors.New("ATTEMPT_CANCELLED")
 		}
-		return o.Net.ProxyEndpoint(ctx, workspace, r.NetworkSessions[a.DeviceID], a.DeviceID, a.RunID, a.BindingID)
+		return o.Net.ProxyEndpoint(ctx, workspace, r.NetworkSessions[a.DeviceID], a.DeviceID, a.RunID, a.AttemptID, a.BindingID)
 	case "web.targets", "web.bind", "web.inspect":
 		if r.CancelRequested || contains(r.CancelledDeviceIDs, a.DeviceID) {
 			return nil, errors.New("ATTEMPT_CANCELLED")

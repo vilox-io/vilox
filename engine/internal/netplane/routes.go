@@ -156,7 +156,7 @@ func (n *Netplane) PrepareProxyRoute(ctx context.Context, workspace, sessionID s
 
 // ProxyEndpoint delivers an already prepared endpoint to a managed attempt
 // client. Explicit proxy clients use their session route before the Run starts.
-func (n *Netplane) ProxyEndpoint(ctx context.Context, workspace, sessionID, deviceID, runID, bindingID string) (contracts.NetworkProxyEndpoint, error) {
+func (n *Netplane) ProxyEndpoint(ctx context.Context, workspace, sessionID, deviceID, runID, attemptID, bindingID string) (contracts.NetworkProxyEndpoint, error) {
 	var sourceSession Session
 	if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &sourceSession); err != nil {
 		return contracts.NetworkProxyEndpoint{}, err
@@ -174,7 +174,7 @@ func (n *Netplane) ProxyEndpoint(ctx context.Context, workspace, sessionID, devi
 			return contracts.NetworkProxyEndpoint{}, err
 		}
 		return contracts.NetworkProxyEndpoint{
-			RouteID: sourceSession.RouteID, SessionID: sourceSession.SessionID,
+			RouteID: sourceSession.RouteID, SessionID: sourceSession.SessionID, AttemptID: attemptID, EndpointID: bindingID,
 			BindingID: bindingID, ProxyAddress: "127.0.0.1:" + strconv.Itoa(port), SourceStrength: "route-only",
 		}, nil
 	}
