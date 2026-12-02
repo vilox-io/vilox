@@ -74,5 +74,9 @@ func (p *Provider) ClosePreparationResourceVia(ctx context.Context, r contracts.
 	if resource.Kind != "android_native_process" {
 		return "", errors.New("PREPARATION_RESOURCE_CARRIER_UNSUPPORTED")
 	}
-	return p.closeOwnedNativeProcess(ctx, r, carrier)
+	proof, err := p.closeOwnedNativeProcess(ctx, r, carrier)
+	if err != nil {
+		return proof, err
+	}
+	return proof, p.endSessionIME(ctx, carrier)
 }

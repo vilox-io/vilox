@@ -70,7 +70,7 @@ func (p *Provider) ExecuteTool(ctx context.Context, d contracts.Device, c contra
 		}
 		receipt.TerminalBasis = proof
 	} else {
-		output, err := transport.run(ctx, []string{"install", "--user", user, "-r", artifact}, 2*time.Minute)
+		output, err := transport.run(ctx, androidAppInstallArgs(user, artifact), 2*time.Minute)
 		if err != nil || !installSucceeded(output) {
 			return receipt, errors.New("ANDROID_INSTALL_UNCONFIRMED")
 		}
@@ -143,7 +143,7 @@ func resetOnTransport(ctx context.Context, transport *lifecycleTransport, user s
 		if err = transport.verify(ctx); err != nil {
 			return "", err
 		}
-		out, err := transport.run(ctx, []string{"install", "--user", user, request.Artifact}, 2*time.Minute)
+		out, err := transport.run(ctx, androidAppReinstallArgs(user, request.Artifact), 2*time.Minute)
 		if err != nil || !installSucceeded(out) {
 			return "", errors.New("ANDROID_REINSTALL_UNCONFIRMED")
 		}

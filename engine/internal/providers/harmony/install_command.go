@@ -75,7 +75,7 @@ func (p *Provider) executeInstallationCommand(ctx context.Context, b installSour
 	}
 	args := []string{"-t", b.Plan.Device.DebugTarget, "uninstall", b.Plan.AppID}
 	if kind == "install" {
-		args = []string{"-t", b.Plan.Device.DebugTarget, "install", "-r", b.Plan.Artifact}
+		args = harmonyInstallArgsFor(b.Plan.Device.DebugTarget, b.Plan.Artifact, b.Plan.OwnerKind != "preparation")
 	}
 	commandCtx, cancel := context.WithDeadline(ctx, deadline)
 	stdout, commandErr := run(commandCtx, providers.Command{Tool: p.Tool, Args: args, Timeout: time.Until(deadline), OutputLimit: 256 << 10, RequireEmptyStderr: true})

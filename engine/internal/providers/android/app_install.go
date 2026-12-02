@@ -21,7 +21,7 @@ func (p *Provider) installApp(ctx context.Context, d contracts.Device, r provide
 	}
 	out, err := commands.Run(ctx, providers.Command{
 		Tool:    p.Tool,
-		Args:    []string{"-t", t.id, "install", "-r", "--user", user, r.Artifact},
+		Args:    append([]string{"-t", t.id}, androidAppInstallArgs(user, r.Artifact)...),
 		Timeout: 2 * time.Minute,
 	})
 	if err != nil {
@@ -31,4 +31,12 @@ func (p *Provider) installApp(ctx context.Context, d contracts.Device, r provide
 		return "", errors.New("ANDROID_INSTALL_UNCONFIRMED: " + strings.TrimSpace(string(out)))
 	}
 	return "adb-install:" + r.AppID + ":" + sha(out), nil
+}
+
+func androidAppInstallArgs(user, artifact string) []string {
+	return []string{"install", "-r", "--user", user, "-g", artifact}
+}
+
+func androidAppReinstallArgs(user, artifact string) []string {
+	return []string{"install", "--user", user, "-g", artifact}
 }
