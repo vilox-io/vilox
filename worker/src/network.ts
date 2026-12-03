@@ -70,6 +70,16 @@ export function createNetworkScope() {
     registrations.add(handle);
     return handle;
   };
+  function mock(rules: NetworkRule[]): Promise<NetworkMockHandle>;
+  function mock(ruleName: string, responseName: string): Promise<NetworkMockHandle>;
+  function mock(input: NetworkRule[] | string, responseName?: string): Promise<NetworkMockHandle> {
+    return ownOperation(async () => {
+      const params = typeof input === "string"
+        ? { selections: [{ ruleName: input, responseName: responseName as string }] }
+        : { rules: input };
+      return trackMock(await op<NetworkMockRegistration>("net.mock", params));
+    });
+  }
   return {
     request: (match: NetworkRequestMatch, obligationId?: string) => new NetworkRequestExpectation(structuredClone(match), obligationId),
     observe: (params: AttemptNetObserveParams, options: {signal?: AbortSignal} = {}): Promise<NetworkRequestObservation> =>
@@ -78,9 +88,7 @@ export function createNetworkScope() {
       ownOperation(() => sendOperation<NetworkCapturedRequest>("net.capture", {
         match, ...(options.timeoutMs === undefined ? {} : {timeoutMs:options.timeoutMs}), ...(options.decode ? { decode: options.decode } : {}),
       }, readSignal(options.signal))),
-    mock: (rules: NetworkRule[]): Promise<NetworkMockHandle> => ownOperation(async () => {
-      return trackMock(await op<NetworkMockRegistration>("net.mock", { rules }));
-    }),
+    mock,
     decode: (flowId: string, decoder: Omit<AttemptNetDecodeParams,"flowId">, options: {signal?: AbortSignal} = {}): Promise<NetworkDecodedFlowResult> =>
       ownOperation(async () => {
         if(decoder.contextAsset!==undefined)asset(decoder.contextAsset);

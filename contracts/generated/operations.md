@@ -66,6 +66,17 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `manual.wait` | `vilox screen wait` | `vilox_assert` | device | required | `control.manual` |
 | `media.close` | — | — | — | required | `control.manual` |
 | `media.open` | — | — | — | required | `control.manual` |
+| `mock.fromFlow` | — | `vilox_net_mock` | network | required | `network.manual` |
+| `mock.fromFlowField` | — | `vilox_net_mock` | network | required | `network.manual` |
+| `mock.library.export` | — | `vilox_net_mock` | view | required | `view` |
+| `mock.library.get` | — | `vilox_net_mock` | view | required | `view` |
+| `mock.library.import` | — | `vilox_net_mock` | network | required | `network.manual` |
+| `mock.rule.delete` | — | `vilox_net_mock` | network | required | `network.manual` |
+| `mock.rule.save` | — | `vilox_net_mock` | network | required | `network.manual` |
+| `mock.scene.activate` | — | `vilox_net_mock` | network | required | `network.manual` |
+| `mock.scene.delete` | — | `vilox_net_mock` | network | required | `network.manual` |
+| `mock.scene.save` | — | `vilox_net_mock` | network | required | `network.manual` |
+| `mock.select` | — | `vilox_net_mock` | network | required | `network.manual` |
 | `model.configure` | `vilox config model-set` | — | — | required | `policy.admin` |
 | `model.get` | `vilox config model` | `vilox_config` | view | required | `view` |
 | `model.review` | `vilox config model-review` | `vilox_config` | run | required | `run` |

@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "303f89e8f7c154744137368b15e000a3bcd384ffb4cc2cb5533b8d14065a617e"
+const SchemaHash = "6098391ea5f4e24f5843cd4e246b8dd6e3b6d1c788fd75b1a2be0e658e9da9cd"
 const NativeSchemaHash = "5e36e95b6953084c8c7d04103e1881a402aabf8d41af1d49c4d60a23a2867029"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -638,7 +638,8 @@ type AttemptNetMock struct {
 	Params    AttemptNetMockParams `json:"params"`
 }
 type AttemptNetMockParams struct {
-	Rules []NetworkRule `json:"rules"`
+	Rules      []NetworkRule   `json:"rules,omitempty,omitzero"`
+	Selections []MockSelection `json:"selections,omitempty,omitzero"`
 }
 type AttemptNetObserve struct {
 	AttemptID string                  `json:"attemptId"`
@@ -2382,6 +2383,68 @@ type MediaTicket struct {
 	ExpiresAt string `json:"expiresAt"`
 	Mode      string `json:"mode"`
 	Evidence  bool   `json:"evidence"`
+}
+type MockLibrary struct {
+	Rules         []MockRule  `json:"rules"`
+	Scenes        []MockScene `json:"scenes"`
+	ActiveSceneID string      `json:"activeSceneId"`
+	ScenesHash    string      `json:"scenesHash"`
+}
+type MockLibraryApplied struct {
+	SessionID string `json:"sessionId"`
+	DeviceID  string `json:"deviceId"`
+	State     string `json:"state"`
+}
+type MockLibraryExport struct {
+	SchemaVersion int64       `json:"schemaVersion"`
+	Sha256        string      `json:"sha256"`
+	Library       MockLibrary `json:"library"`
+}
+type MockLibraryWriteResult struct {
+	Library MockLibrary          `json:"library"`
+	Applied []MockLibraryApplied `json:"applied"`
+}
+type MockMatch struct {
+	Method         string            `json:"method"`
+	Host           string            `json:"host"`
+	Path           string            `json:"path"`
+	QueryContains  map[string]string `json:"queryContains,omitempty,omitzero"`
+	HeaderContains map[string]string `json:"headerContains,omitempty,omitzero"`
+}
+type MockResponse struct {
+	Kind        string               `json:"kind"`
+	ResponseID  string               `json:"responseId"`
+	Name        string               `json:"name"`
+	Status      int64                `json:"status,omitempty,omitzero"`
+	Headers     map[string][]string  `json:"headers,omitempty,omitzero"`
+	Body        string               `json:"body,omitempty,omitzero"`
+	BodyKind    string               `json:"bodyKind,omitempty,omitzero"`
+	MessageType string               `json:"messageType,omitempty,omitzero"`
+	SchemaRef   string               `json:"schemaRef,omitempty,omitzero"`
+	DelayMs     int64                `json:"delayMs,omitempty,omitzero"`
+	GrpcStatus  int64                `json:"grpcStatus,omitempty,omitzero"`
+	Trailers    map[string][]string  `json:"trailers,omitempty,omitzero"`
+	JsonPatches []JSONPatchOperation `json:"jsonPatches,omitempty,omitzero"`
+	Patches     []ProtoPatch         `json:"patches,omitempty,omitzero"`
+	Grpc        bool                 `json:"grpc,omitempty,omitzero"`
+}
+type MockRule struct {
+	RuleID    string         `json:"ruleId"`
+	Name      string         `json:"name,omitempty,omitzero"`
+	Starred   bool           `json:"starred,omitempty,omitzero"`
+	Hash      string         `json:"hash,omitempty,omitzero"`
+	Hits      int64          `json:"hits,omitempty,omitzero"`
+	Match     MockMatch      `json:"match"`
+	Responses []MockResponse `json:"responses"`
+}
+type MockScene struct {
+	SceneID    string         `json:"sceneId"`
+	Name       string         `json:"name"`
+	Selections map[string]any `json:"selections"`
+}
+type MockSelection struct {
+	RuleName     string `json:"ruleName"`
+	ResponseName string `json:"responseName"`
 }
 type ModelBindings struct {
 	Generate string `json:"generate,omitempty,omitzero"`
@@ -4877,6 +4940,17 @@ var Methods = map[string]MethodInfo{
 	"manual.scroll":                    {"control.manual", true, false, "required", "screen scroll", "vilox_act", "device", "Native scroll through the shared Vilox Device execution path.", "caller", false},
 	"manual.collect":                   {"control.manual", true, false, "required", "screen collect", "vilox_assert", "device", "Native collect through the shared Vilox Device execution path.", "caller", false},
 	"network.rules.save":               {"network.manual", true, false, "required", "net mock save", "vilox_net_mock", "network", "Save an immutable workspace rule revision without requiring a traffic preview.", "rpc", false},
+	"mock.library.get":                 {"view", false, false, "required", "", "vilox_net_mock", "view", "Read the workspace Mock library, scenes and current scene.", "rpc", false},
+	"mock.fromFlow":                    {"network.manual", true, false, "required", "", "vilox_net_mock", "network", "Create a Mock rule and response from one captured flow, or append a response to an existing rule.", "rpc", false},
+	"mock.fromFlowField":               {"network.manual", true, false, "required", "", "vilox_net_mock", "network", "Create or append a field patch response from one captured flow field.", "rpc", false},
+	"mock.rule.save":                   {"network.manual", true, false, "required", "", "vilox_net_mock", "network", "Create or replace one Mock rule including all of its responses.", "rpc", false},
+	"mock.rule.delete":                 {"network.manual", true, false, "required", "", "vilox_net_mock", "network", "Delete one Mock rule and its selections from every scene.", "rpc", true},
+	"mock.select":                      {"network.manual", true, false, "required", "", "vilox_net_mock", "network", "Select a response for one rule in the current scene, or null to disable it.", "rpc", false},
+	"mock.scene.save":                  {"network.manual", true, false, "required", "", "vilox_net_mock", "network", "Create or replace one Mock scene.", "rpc", false},
+	"mock.scene.delete":                {"network.manual", true, false, "required", "", "vilox_net_mock", "network", "Delete one non-active Mock scene.", "rpc", true},
+	"mock.scene.activate":              {"network.manual", true, false, "required", "", "vilox_net_mock", "network", "Activate one Mock scene for the workspace.", "rpc", false},
+	"mock.library.export":              {"view", false, false, "required", "", "vilox_net_mock", "view", "Export the Mock library with a schema version and content hash.", "rpc", false},
+	"mock.library.import":              {"network.manual", true, false, "required", "", "vilox_net_mock", "network", "Import a Mock library after verifying its schema version and content hash.", "rpc", true},
 	"network.mockState.get":            {"view", false, false, "required", "net mock status", "vilox_net_mock", "view", "Read a pinned Mock state generation.", "rpc", false},
 	"network.mockState.reset":          {"network.manual", true, false, "required", "net mock reset", "vilox_net_mock", "network", "Create a new Mock state generation; existing bindings keep their pins until explicit apply.", "rpc", true},
 	"device.operation.get":             {"view", false, false, "optional", "app status", "vilox_app", "view", "Read the original device operation and its recorded outcome without dispatching or replaying effects.", "rpc", false},

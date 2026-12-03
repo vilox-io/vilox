@@ -681,6 +681,7 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 	if rule != nil {
 		capture.flow.RuleID = rule.ID
 		capture.flow.SourceLevel = "L4"
+		n.recordMockHit(l.workspaceID, rule.ID)
 		if rule.DelayMs > 0 {
 			select {
 			case <-time.After(time.Duration(rule.DelayMs) * time.Millisecond):

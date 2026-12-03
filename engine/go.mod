@@ -17,6 +17,8 @@ require (
 	modernc.org/sqlite v1.60.1
 )
 
+require github.com/fsnotify/fsnotify v1.10.1
+
 require (
 	github.com/Masterminds/semver v1.5.0 // indirect
 	github.com/cenkalti/backoff v2.2.1+incompatible // indirect
@@ -43,4 +45,3 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 	software.sslmate.com/src/go-pkcs12 v0.7.2 // indirect
 )
-
