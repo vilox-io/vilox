@@ -1,11 +1,9 @@
 package netplane
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
-	"io"
 	"strings"
 )
 
@@ -16,31 +14,6 @@ func ruleHeader(rule Rule, name string) string {
 		}
 	}
 	return ""
-}
-
-// Immutable plain/wire mocks can stream without allocating another body-sized
-// buffer. Capture memory pressure therefore cannot change a valid static mock.
-func mockReader(rule Rule, compiled *compiledRule) (io.Reader, int, error) {
-	if rule.BodyBase64 != "" {
-		characters, padding := 0, 0
-		for _, value := range rule.BodyBase64 {
-			if value == '\r' || value == '\n' {
-				continue
-			}
-			characters++
-			if value == '=' {
-				padding++
-			}
-		}
-		return base64.NewDecoder(base64.StdEncoding, strings.NewReader(rule.BodyBase64)), characters/4*3 - padding, nil
-	}
-	if rule.MessageType == "" {
-		return strings.NewReader(rule.Body), len(rule.Body), nil
-	}
-	if compiled == nil || !compiled.mock {
-		return nil, 0, errors.New("COMPILED_MOCK_REQUIRED")
-	}
-	return bytes.NewReader(compiled.wire), len(compiled.wire), nil
 }
 
 func validateMockWire(ctx context.Context, rule Rule, scope *rewriteScope) error {

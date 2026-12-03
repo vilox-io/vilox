@@ -208,11 +208,6 @@ func (p *Provider) AppContext(ctx context.Context, d contracts.Device) (string, 
 	return "dev.vilox.fixture", nil
 }
 
-func (p *Provider) ObserveCandidate(ctx context.Context, d contracts.Device, options providers.CaptureOptions) (contracts.NativeCandidate, error) {
-	facts, err := p.observationFacts(ctx, d)
-	return contracts.NativeCandidate{CaptureSeq: facts.CaptureSeq, SessionID: facts.SessionID, AppContext: facts.AppContext, Viewport: facts.Viewport, Tree: facts.Tree, TreeStructure: facts.TreeStructure, TreeComplete: true}, err
-}
-
 func (p *Provider) Execute(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
 	if c.Operation == "act" {
 		return p.executeAct(ctx, d, c)

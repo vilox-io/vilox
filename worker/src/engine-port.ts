@@ -43,9 +43,6 @@ export class EnginePortError extends Error {
 
 export interface EnginePort {
   call<T = unknown>(request: EngineRequest): Promise<T>;
-  submitVerification<T = unknown>(params: Record<string, unknown>): Promise<T>;
-  startExploration<T = unknown>(params: Record<string, unknown>): Promise<T>;
-  report<T = unknown>(runId: string): Promise<T>;
 }
 
 function envelope(value: unknown): value is EngineResponse {
@@ -209,8 +206,5 @@ export function createEnginePort(client?: EngineClientConfig): EnginePort {
   const call = <T>(input: EngineRequest) => request<T>(selected, input, ensureHandshake);
   return {
     call,
-    submitVerification: <T>(params: Record<string, unknown>) => call<T>({ method: "verification.submit", params }),
-    startExploration: <T>(params: Record<string, unknown>) => call<T>({ method: "explore.start", params }),
-    report: <T>(runId: string) => call<T>({ method: "report.get", params: { runId } }),
   };
 }

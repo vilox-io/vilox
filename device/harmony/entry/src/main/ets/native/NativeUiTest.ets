@@ -59,10 +59,7 @@ export class NativeUiTest implements UiTestBackend {
         connectTimeout: 3000, readTimeout: 20000, maxLimit: 24 * 1024 * 1024
       });
       if (response.responseCode !== 200 || typeof response.result !== 'string') { throw new Error('UiTest response unavailable'); }
-      const reply = JSON.parse(response.result) as BridgeReply;
-      if (reply.preparationId !== this.preparationId ||
-          !Number.isSafeInteger(reply.pid) || reply.pid < 1) { throw new Error('UiTest identity unconfirmed'); }
-      return reply;
+      return JSON.parse(response.result) as BridgeReply;
     } finally { request.destroy(); finished(); }
   }
   async call<T>(api: string, caller: string, args: Array<Object>): Promise<T> {
@@ -256,9 +253,6 @@ export class NativeComponent implements NativeComponentHandle {
   async getText(): Promise<string> { return this.bridge.call<string>('Component.getText', this.ref, []); }
   async isFocused(): Promise<boolean> { return this.bridge.call<boolean>('Component.isFocused', this.ref, []); }
   async click(): Promise<void> { await this.bridge.call<Object>('Component.click', this.ref, []); }
-  async inputText(text: string, mode: NativeInputMode): Promise<void> {
-    await this.bridge.call<Object>('Component.inputText', this.ref, [text, mode]);
-  }
 }
 
 class BridgePointers implements NativePointers {

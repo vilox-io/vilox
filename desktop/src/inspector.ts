@@ -1,7 +1,9 @@
-import type { Observation, UINode } from "./generated/protocol";
+import type { UINode } from "./generated/protocol";
 import { nativeNodes, uniqueNativeTarget, type PortableSelector } from "./native-selection.ts";
 
-export function selectorSuggestions(observation: Observation, node: UINode) {
+type InspectionTree = { tree?: UINode[]; treeComplete?: boolean };
+
+export function selectorSuggestions(observation: InspectionTree, node: UINode) {
   const selectors: PortableSelector[] = [];
   if (node.id && !node.unavailableFields?.includes("id")) selectors.push({ id: node.id });
   if (node.text && node.inputProtection !== "protected" && !node.unavailableFields?.includes("text")) {

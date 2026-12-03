@@ -74,7 +74,7 @@ interface NodeEntry {
 const dialogRecoveryScope = new AsyncLocalStorage<boolean>();
 const RECOVERABLE_OPERATIONS = new Set([
   "tap","type","swipe","longPress","doubleTap","drag","pinch","key",
-  "wait","resolve","native.read","native.action","native.scroll","native.collect","observe",
+  "wait","resolve","native.read","native.action","native.scroll","observe",
 ]);
 const SYSTEM_PACKAGES: Record<string,readonly string[]> = {
   android: ["com.android.permissioncontroller","com.google.android.permissioncontroller","com.android.packageinstaller","android"],

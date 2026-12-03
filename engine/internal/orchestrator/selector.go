@@ -2,14 +2,15 @@ package orchestrator
 
 import (
 	"context"
-	"dev.vilox/engine/internal/contracts"
-	uiselect "dev.vilox/engine/internal/selector"
 	"encoding/json"
 	"errors"
+
+	"dev.vilox/engine/internal/contracts"
+	uiselect "dev.vilox/engine/internal/selector"
 )
 
 // Read consumers need a complete answer. Unknown native facts must not become
-// an empty match set, a passing negative assertion, or permission to crop.
+// an empty match set or a passing negative assertion.
 func resolveCapturedSelector(observation contracts.Observation, selector any) ([]contracts.UINode, error) {
 	resolved, err := uiselect.Resolve(observation, selector)
 	if err != nil {
@@ -21,35 +22,34 @@ func resolveCapturedSelector(observation contracts.Observation, selector any) ([
 	return resolved.Nodes, nil
 }
 
-// resolveSelectors reads one already-bound attempt observation. It neither
-// captures another frame nor grants permission to dispatch an input.
-func (o *Orchestrator) resolveSelectors(ctx context.Context, workspace string, attempt contracts.Attempt, params map[string]any) (contracts.AttemptResolveResult, error) {
-	result := contracts.AttemptResolveResult{Results: []contracts.SelectorQueryResult{}}
-	if err := contracts.Validate("AttemptResolveParams", params); err != nil {
-		return result, errors.New("SELECTOR_QUERIES_INVALID")
-	}
+// resolveSelectors answers queries against one observation captured earlier in
+// this same cell. It never captures another frame.
+func (o *Orchestrator) resolveSelectors(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
 	raw, err := json.Marshal(params)
-	var request contracts.AttemptResolveParams
-	if err != nil || json.Unmarshal(raw, &request) != nil {
-		return result, errors.New("SELECTOR_QUERIES_INVALID")
-	}
-	observation, err := o.boundObservation(ctx, workspace, attempt, request.ObservationID)
 	if err != nil {
-		return result, err
+		return stepOutcome{Err: errors.New("SELECTOR_QUERIES_INVALID")}
+	}
+	var request contracts.AttemptResolveParams
+	if err := json.Unmarshal(raw, &request); err != nil || contracts.Validate("AttemptResolveParams", params) != nil {
+		return stepOutcome{Err: errors.New("SELECTOR_QUERIES_INVALID")}
+	}
+	observation, err := c.storedObservation(request.ObservationID)
+	if err != nil {
+		return stepOutcome{Err: err}
 	}
 	seen := map[string]bool{}
-	result.ObservationID = observation.ObsID
+	result := contracts.AttemptResolveResult{ObservationID: observation.ObsID, Results: []contracts.SelectorQueryResult{}}
 	for _, query := range request.Queries {
 		if err := ctx.Err(); err != nil {
-			return contracts.AttemptResolveResult{}, err
+			return stepOutcome{Err: err}
 		}
 		if seen[query.QueryID] {
-			return contracts.AttemptResolveResult{}, errors.New("SELECTOR_QUERY_ID_DUPLICATE")
+			return stepOutcome{Err: errors.New("SELECTOR_QUERY_ID_DUPLICATE")}
 		}
 		seen[query.QueryID] = true
 		resolved, err := uiselect.Resolve(observation, query.Selector)
 		if err != nil {
-			return contracts.AttemptResolveResult{}, err
+			return stepOutcome{Err: err}
 		}
 		item := contracts.SelectorQueryResult{QueryID: query.QueryID, NodeIDs: []string{}, Complete: resolved.Complete, UnavailableReasons: resolved.UnavailableReasons}
 		for _, node := range resolved.Nodes {
@@ -57,10 +57,5 @@ func (o *Orchestrator) resolveSelectors(ctx context.Context, workspace string, a
 		}
 		result.Results = append(result.Results, item)
 	}
-	// A concurrent admitted input, policy change or released owner invalidates
-	// the whole read result. Never publish a mixed-scope partial batch.
-	if err := o.Authority.CurrentObservation(ctx, workspace, attempt.HoldID, observation); err != nil {
-		return contracts.AttemptResolveResult{}, err
-	}
-	return result, nil
+	return stepOutcome{Value: result}
 }

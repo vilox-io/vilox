@@ -26,26 +26,26 @@ func sortWirelessCandidates(services []contracts.WirelessCandidate) {
 	})
 }
 
-func (p *Provider) DiscoverWireless(ctx context.Context) (contracts.WirelessDiscovery, error) {
+func (p *Provider) DiscoverWireless(ctx context.Context) (providers.WirelessDiscovery, error) {
 	services, err := p.discoverWirelessServices(ctx)
 	if err != nil {
-		return contracts.WirelessDiscovery{}, &providers.CodedCause{Code: "ANDROID_WIRELESS_DISCOVERY_UNAVAILABLE", Cause: err}
+		return providers.WirelessDiscovery{}, &providers.CodedCause{Code: "ANDROID_WIRELESS_DISCOVERY_UNAVAILABLE", Cause: err}
 	}
-	return contracts.WirelessDiscovery{Platform: "android", Candidates: services, CheckedAt: store.Now()}, nil
+	return providers.WirelessDiscovery{Platform: "android", Candidates: services, CheckedAt: store.Now()}, nil
 }
 
-func (p *Provider) PairWireless(ctx context.Context, address, code string) (contracts.WirelessPairResult, error) {
+func (p *Provider) PairWireless(ctx context.Context, address, code string) (providers.WirelessPairResult, error) {
 	if !providers.WirelessNetworkAddress(address) || !wirelessPairCode.MatchString(code) {
-		return contracts.WirelessPairResult{}, &providers.WirelessDebugError{Code: "ANDROID_WIRELESS_PAIRING_FIELDS_REQUIRED"}
+		return providers.WirelessPairResult{}, &providers.WirelessDebugError{Code: "ANDROID_WIRELESS_PAIRING_FIELDS_REQUIRED"}
 	}
 	if err := ctx.Err(); err != nil {
-		return contracts.WirelessPairResult{}, &providers.WirelessDebugError{Code: "ANDROID_WIRELESS_PAIRING_NOT_DISPATCHED", Cause: err}
+		return providers.WirelessPairResult{}, &providers.WirelessDebugError{Code: "ANDROID_WIRELESS_PAIRING_NOT_DISPATCHED", Cause: err}
 	}
 	// Keep the code out of process arguments. adb owns platform trust and may
 	// auto-connect after pairing; this result claims only the confirmed pairing.
 	raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"pair", address}, Stdin: []byte(code + "\n"), Timeout: 20 * time.Second})
 	if err != nil {
-		return contracts.WirelessPairResult{}, err
+		return providers.WirelessPairResult{}, err
 	}
 	// adb's interactive prompt and final response share stdout when stdin is a
 	// pipe. Require the exact addressed success response, including its peer ID.
@@ -54,13 +54,13 @@ func (p *Provider) PairWireless(ctx context.Context, address, code string) (cont
 	prefix := "Successfully paired to " + address + " [guid="
 	identity, ok := strings.CutPrefix(text, prefix)
 	if !ok || !strings.HasSuffix(identity, "]") {
-		return contracts.WirelessPairResult{}, errors.New("adb pair returned an unexpected response")
+		return providers.WirelessPairResult{}, errors.New("adb pair returned an unexpected response")
 	}
 	identity = strings.TrimSuffix(identity, "]")
 	if identity == "" || len(identity) > 256 || strings.ContainsAny(identity, " \t\r\n[]\x00") {
-		return contracts.WirelessPairResult{}, errors.New("adb pair returned an invalid identity")
+		return providers.WirelessPairResult{}, errors.New("adb pair returned an invalid identity")
 	}
-	return contracts.WirelessPairResult{Platform: "android", Stage: "paired", Target: address, PairingIdentity: identity, CheckedAt: store.Now()}, nil
+	return providers.WirelessPairResult{Platform: "android", Stage: "paired", Target: address, PairingIdentity: identity, CheckedAt: store.Now()}, nil
 }
 
 func (p *Provider) ConnectWirelessDebug(ctx context.Context, address string) (providers.WirelessDebugConnection, error) {

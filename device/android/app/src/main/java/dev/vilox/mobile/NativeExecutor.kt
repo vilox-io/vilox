@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
-import android.os.Bundle
 import android.view.InputDevice
 import android.view.InputEvent
 import android.view.KeyEvent
@@ -96,7 +95,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             override fun input(action: NativeActAction, target: ActTarget?, destination: ActTarget?, current: () -> Unit): InputCompletion {
                 val scopedCurrent = {
                     current()
-                    ui.withActiveAccessibilityRoot { root ->
+                    ui.withApplicationRoot { root ->
                         if (root?.packageName?.toString() != request.app) throw NativeActAbort("APP_NOT_FOREGROUND")
                     }
                 }
@@ -151,7 +150,6 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
 
         override fun check(target: ActTarget, current: () -> Unit) {
             val source = checkNotNull(nativeFrames[target.frame])
-            capture.validateActFrame(source, target.point != null, target.node != null, current)
             val node = target.ref?.let { source.targets[it] }
             if (node != null) {
                 if (!node.refresh()) throw NativeActAbort("TARGET_NOT_FOUND")
@@ -237,7 +235,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                     val text = if (action.mode == "keys") null else try {
                         TextEdit.value(action.mode == "replace", original, action.text!!, protectedInput)
                     } catch (_: Exception) { throw NativeActAbort("TEXT_ACTION_UNSUPPORTED") }
-                    if (action.mode != "keys" && node.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT })
+                    if (action.mode != "keys" && !TextInput.supported(node, action.mode == "replace"))
                         throw NativeActAbort("TEXT_ACTION_UNSUPPORTED")
                     val keys = if (action.mode == "keys") android.view.KeyCharacterMap.load(android.view.KeyCharacterMap.VIRTUAL_KEYBOARD)
                         .getEvents(action.text!!.toCharArray()) ?: throw NativeActAbort("TEXT_ACTION_UNSUPPORTED") else null
@@ -262,8 +260,9 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                                     accepted
                                 }
                             }
-                            else sequence.perform { node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
-                                Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }) }
+                            else sequence.perform {
+                                TextInput.perform(context, node, text!!, action.text!!, action.mode == "replace")
+                            }
                     }
                 }
                 "swipe", "drag", "scrollUntil" -> {
@@ -692,15 +691,12 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                         } && (target.isFocused || sequence.perform {
                             target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
                         }) && sequence.verify {
-                            // SET_TEXT alone leaves keyboard input on the previous control.
                             // Focus the same native handle so a following Enter addresses this editor.
                             target.refresh() && target.isFocused
                         } && sequence.perform {
-                            target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
-                                Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })
+                            TextInput.perform(context, target, text, params.getString("text"), replace)
                         } && sequence.verify {
-                            // Native ACTION_SET_TEXT supports Unicode and empty strings without
-                            // IME encoding or caret guessing. Password values remain on the wire.
+                            // Password values remain on the wire.
                             target.isPassword || target.refresh() && TextEdit.exposedValue(target.text?.toString(), target.isEditable, semantics.isShowingHintText) == text
                         }
                     }

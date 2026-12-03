@@ -1,4 +1,3 @@
-import {AILockError} from "./ai-lock.js";
 import {DefinitionMismatchError} from "./author-error.js";
 import {UnsafeJSONInteger} from "./json.js";
 import http from "node:http";
@@ -10,7 +9,6 @@ import type {NativeInputArgs,OperationArgs} from "./operation-contract.js";
 import {runtime} from "./runtime.js";
 import {parseJSON} from "./json.js";
 import {SelectorError} from "./selector.js";
-import {CollectError} from "./collect.js";
 import {AgentWaitError} from "./agent.js";
 import {WebWaitError,WebOperationError} from "./webview.js";
 export class OpError extends Error {
@@ -30,7 +28,7 @@ const failureCodes = new Set([
 export function authorFailureCode(error: unknown, operation = false): string {
   if (error instanceof Error) {
     if (error.name === "AbortError") return "CANCELLED";
-    if (error instanceof AILockError || error instanceof SelectorError || error instanceof CollectError) return error.code;
+    if (error instanceof SelectorError) return error.code;
     if (error instanceof AgentWaitError || error instanceof WebWaitError || error instanceof WebOperationError) return error.code;
     if (error instanceof UnsafeJSONInteger) return "UNSAFE_JSON_INTEGER";
     if (error instanceof DefinitionMismatchError) return "DEFINITION_MISMATCH";
@@ -121,7 +119,7 @@ function withDialogRecovery<T>(operation: string, params: object, send: () => Pr
 // before dispatch with LOCATOR_UNAVAILABLE/OBSERVATION_WAIT_TIMEOUT, so neither
 // its operationId nor inputId may be replayed.
 function retryParams(operation: string, params: object, deadline?: number): object {
-  const timed = ["native.action","native.scroll","native.collect","native.read","wait","check.ui"].includes(operation);
+  const timed = ["native.action","native.scroll","native.read","wait","check.ui"].includes(operation);
   if (!("operationId" in params) && !("inputId" in params) && !timed) return params;
   const copy: Record<string,unknown> = {...params};
   if (typeof copy.operationId === "string") copy.operationId = randomUUID();
@@ -138,8 +136,7 @@ export async function sendOperation<T>(
   if (r.mode !== "attempt" || !r.socket || !r.attemptId)
     throw new Error("Collection has no device/network authority");
   const nativeInput = (INPUT_OPERATIONS as readonly string[]).includes(operation) ||
-    operation === "agent.act" || operation === "agent.targetInput" ||
-    operation === "native.action" || operation === "native.scroll" || operation === "native.collect" || operation === "app.sdk.call";
+    operation === "native.action" || operation === "native.scroll";
   // Cancelling a read closes only this HTTP request. Dispatched native input
   // must still await its actual settlement, regardless of a caller's budget.
   if (readSignal && operation !== "observe" && operation !== "native.read" && operation !== "net.request" && operation !== "net.capture" && operation !== "net.decode" && operation !== "net.record.stop" && operation !== "net.observe" && operation !== "debug.checkpoint") throw new Error("READ_CANCELLATION_REQUIRES_READ_OPERATION");
@@ -161,38 +158,11 @@ export async function sendOperation<T>(
     if (r.signal.aborted) throw new OpError("CANCELLED",{notAdmitted:true});
     if (readSignal?.aborted) throw readSignal.reason;
   }
-  const timings = operation === "debug.checkpoint" ? undefined : r.rpcTimings;
-  // attempt.op is mutation-journal free. A fresh correlation ID never changes
-  // input ownership, provides no replay key, and is absent when tracing is off.
-  const requestId = timings ? `${Date.now()}:worker_${randomUUID().replaceAll("-", "")}` : undefined;
   const payload = JSON.stringify({
-    requestId,
     method: "attempt.op",
     workspaceId: r.workspaceId,
     params: { attemptId: r.attemptId, operation, params:wireParams },
   });
-  const sequence = timings ? ++timings.started : undefined;
-  let responseReceived = false;
-  const inputRefs: string[] = [];
-  let omittedInputRefs = 0;
-  // Serialization, author work and debug pauses precede this transport boundary.
-  const started = timings ? process.hrtime.bigint() : undefined;
-  const recordTiming = (outcome: "success" | "engine_error" | "transport_error" | "cancelled") => {
-    if (!timings || started === undefined || sequence === undefined || !requestId) return;
-    const finished = process.hrtime.bigint();
-    const startNs = Number(started - timings.origin);
-    const endNs = Number(finished - timings.origin);
-    const durationNs = Number(finished - started);
-    timings.finished++;
-    // Keep the existing framed result bounded. Every omitted record/reference
-    // remains explicit diagnostic missing data, never a zero-duration sample.
-    if (timings.records.length >= 1024 || ![startNs, endNs, durationNs].every(Number.isSafeInteger)) {
-      timings.dropped++;
-      return;
-    }
-    timings.records.push({ sequence, operation, requestId, startNs, endNs, durationNs,
-      roundTripNs: responseReceived ? durationNs : null, outcome, inputRefs, omittedInputRefs });
-  };
   const result = new Promise<T>((res, rej) => {
     let complete = false;
     const fail = (error: unknown) => {
@@ -277,7 +247,6 @@ export async function sendOperation<T>(
               // Admission errors (invalid author parameters, denied scope,
               // lifecycle conflicts) use non-200 HTTP statuses with the same
               // canonical error envelope. Preserve that actual Engine error.
-              responseReceived = true;
               complete = true;
               rej(new OpError(result.error.code, result.error.data, result.error.message));
             } else {
@@ -286,23 +255,13 @@ export async function sendOperation<T>(
               // A backend payload cannot claim similarly named references.
               const value = result.result as Record<string, unknown> | undefined;
               const refs = r.inputRefs ??= new Set<string>();
-              const addInputRef = (id: string) => {
-                refs.add(id);
-                if (timings) {
-                  if (inputRefs.length < 64 && id.length <= 128) inputRefs.push(id);
-                  else omittedInputRefs++;
-                }
-              };
               if (value && typeof value === "object") {
-                if ((INPUT_OPERATIONS as readonly string[]).includes(operation) || operation === "agent.targetInput") {
-                  if (typeof value.inputId === "string") addInputRef(value.inputId);
-                } else if (["native.action", "native.scroll", "native.collect"].includes(operation) && Array.isArray(value.inputRefs)) {
-                  for (const id of value.inputRefs) if (typeof id === "string") addInputRef(id);
-                } else if (operation === "agent.act" && Array.isArray(value.inputs)) {
-                  for (const input of value.inputs) if (input && typeof input.inputId === "string") addInputRef(input.inputId);
+                if ((INPUT_OPERATIONS as readonly string[]).includes(operation)) {
+                  if (typeof value.inputId === "string") refs.add(value.inputId);
+                } else if (["native.action", "native.scroll"].includes(operation) && Array.isArray(value.inputRefs)) {
+                  for (const id of value.inputRefs) if (typeof id === "string") refs.add(id);
                 }
               }
-              responseReceived = true;
               complete = true;
               res(result.result as T);
             }
@@ -318,12 +277,5 @@ export async function sendOperation<T>(
     if (operation !== "debug.checkpoint") r.rpcCount = (r.rpcCount ?? 0) + 1;
     req.end(payload);
   });
-  if (!timings) return await result;
-  return await result.then(value => {
-    recordTiming("success");
-    return value;
-  }, error => {
-    recordTiming(responseReceived ? "engine_error" : readSignal?.aborted ? "cancelled" : "transport_error");
-    throw error;
-  });
+  return await result;
 }

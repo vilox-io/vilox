@@ -15,23 +15,23 @@ import (
 	"time"
 )
 
-func (p *Provider) DiscoverWireless(ctx context.Context) (contracts.WirelessDiscovery, error) {
+func (p *Provider) DiscoverWireless(ctx context.Context) (providers.WirelessDiscovery, error) {
 	// HDC advertises the count on stdout and adds the returned endpoints to
 	// its daemon map as Ready. The following inventory is the endpoint source;
 	// discovery does not connect, authorize, or establish hardware identity.
 	out, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"discover"}, RequireEmptyStderr: true})
 	if err != nil {
-		return contracts.WirelessDiscovery{}, &providers.CodedCause{Code: "HARMONY_WIRELESS_DISCOVERY_INVALID", Cause: err}
+		return providers.WirelessDiscovery{}, &providers.CodedCause{Code: "HARMONY_WIRELESS_DISCOVERY_INVALID", Cause: err}
 	}
 	if _, err = parseHDCDiscover(out); err != nil {
-		return contracts.WirelessDiscovery{}, err
+		return providers.WirelessDiscovery{}, err
 	}
 	raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"list", "targets", "-v"}, Timeout: 3 * time.Second, RequireEmptyStderr: true})
 	if err != nil {
-		return contracts.WirelessDiscovery{}, &providers.CodedCause{Code: "HARMONY_WIRELESS_DISCOVERY_INVALID", Cause: err}
+		return providers.WirelessDiscovery{}, &providers.CodedCause{Code: "HARMONY_WIRELESS_DISCOVERY_INVALID", Cause: err}
 	}
 	if _, _, err = parseHDCTargets(raw); err != nil {
-		return contracts.WirelessDiscovery{}, &providers.CodedCause{Code: "HARMONY_WIRELESS_DISCOVERY_INVALID", Cause: err}
+		return providers.WirelessDiscovery{}, &providers.CodedCause{Code: "HARMONY_WIRELESS_DISCOVERY_INVALID", Cause: err}
 	}
 	candidates := []contracts.WirelessCandidate{}
 	seen := map[string]int{}
@@ -49,7 +49,7 @@ func (p *Provider) DiscoverWireless(ctx context.Context) (contracts.WirelessDisc
 			var local bool
 			target, local, err = hdcWirelessEndpoint(target)
 			if err != nil {
-				return contracts.WirelessDiscovery{}, err
+				return providers.WirelessDiscovery{}, err
 			}
 			transport = "network"
 			if local {
@@ -71,7 +71,7 @@ func (p *Provider) DiscoverWireless(ctx context.Context) (contracts.WirelessDisc
 				candidate.ConnectionState = "disconnected"
 			}
 		default:
-			return contracts.WirelessDiscovery{}, errors.New("HARMONY_WIRELESS_DISCOVERY_INVALID")
+			return providers.WirelessDiscovery{}, errors.New("HARMONY_WIRELESS_DISCOVERY_INVALID")
 		}
 		if index, exists := seen[target]; exists {
 			if candidate.ConnectionState == "connected" {
@@ -80,13 +80,13 @@ func (p *Provider) DiscoverWireless(ctx context.Context) (contracts.WirelessDisc
 			continue
 		}
 		if len(candidates) == 1024 {
-			return contracts.WirelessDiscovery{}, errors.New("HARMONY_WIRELESS_DISCOVERY_INVALID")
+			return providers.WirelessDiscovery{}, errors.New("HARMONY_WIRELESS_DISCOVERY_INVALID")
 		}
 		seen[target] = len(candidates)
 		candidates = append(candidates, candidate)
 	}
 	sort.Slice(candidates, func(i, j int) bool { return candidates[i].Target < candidates[j].Target })
-	return contracts.WirelessDiscovery{Platform: "harmony", Candidates: candidates, CheckedAt: store.Now()}, nil
+	return providers.WirelessDiscovery{Platform: "harmony", Candidates: candidates, CheckedAt: store.Now()}, nil
 }
 
 var hdcDiscoverNotice = regexp.MustCompile(`^\[Info\]Please add HDC server's firewall ruler to allow udp incoming, udpport:([0-9]+)$`)

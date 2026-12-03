@@ -11,10 +11,6 @@
     <service android:name=".RuntimeService" android:exported="false" android:foregroundServiceType="specialUse">
       <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Operator-started device test executor; runs only while its instrumentation connection is active"/>
     </service>
-    <service android:name=".ViloxIme" android:permission="android.permission.BIND_INPUT_METHOD" android:exported="true">
-      <intent-filter><action android:name="android.view.InputMethod"/></intent-filter>
-      <meta-data android:name="android.view.im" android:resource="@xml/vilox_ime"/>
-    </service>
   </application>
   <instrumentation android:name=".ViloxInstrumentation" android:targetPackage="dev.vilox.mobile" android:functionalTest="true" android:label="Vilox native runner"/>
 </manifest>

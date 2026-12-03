@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/exec"
+	"runtime"
 )
 
 func webCommand(root, socket string, args []string) int {
@@ -38,4 +40,14 @@ func webCommand(root, socket string, args []string) int {
 	}
 	_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"webURL": target.String(), "runtimeId": status.RuntimeID, "storeId": status.StoreID})
 	return 0
+}
+
+func launchBrowser(ctx context.Context, target string) error {
+	program := "xdg-open"
+	if runtime.GOOS == "darwin" {
+		program = "/usr/bin/open"
+	} else if runtime.GOOS == "windows" {
+		return exec.CommandContext(ctx, "rundll32", "url.dll,FileProtocolHandler", target).Run()
+	}
+	return exec.CommandContext(ctx, program, target).Run()
 }

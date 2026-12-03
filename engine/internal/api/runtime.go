@@ -43,11 +43,7 @@ func runtimeMethod(method string) bool {
 	return false
 }
 func closureMethod(method string) bool {
-	switch method {
-	case "run.cancel", "run.cancelDevice", "network.close", "network.decodeStream.close", "manual.close", "manual.stop", "device.app.sdk.close", "recording.stop":
-		return true
-	}
-	return false
+	return method == "run.cancel"
 }
 func (s *Server) runtimeOperation(ctx context.Context, r contracts.APIRequest) (any, error) {
 	if s.Runtime == nil {
@@ -57,12 +53,9 @@ func (s *Server) runtimeOperation(ctx context.Context, r contracts.APIRequest) (
 	case "engine.status":
 		return s.Runtime.Status(ctx)
 	case "engine.stop":
-		status, err := s.Runtime.Stop(ctx, str(r.Params, "expectedRuntimeId"), boolean(r.Params, "drain"))
+		status, err := s.Runtime.Stop(ctx, true)
 		if err != nil {
 			return status, err
-		}
-		if boolean(r.Params, "drain") {
-			s.cancelArchiveStreams()
 		}
 		return ownedResponse{value: status, release: s.Runtime.StartStop}, nil
 	}

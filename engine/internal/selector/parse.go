@@ -248,33 +248,3 @@ func integer(value any) (int, bool) {
 	}
 	return 0, false
 }
-
-// ValidatePortable checks syntax and excludes capture-local identity.
-// It does not assert that the App's business data or meaning stays unchanged.
-func ValidatePortable(value any) error {
-	expression, err := (&parser{}).parse(value, 1)
-	if err != nil {
-		return err
-	}
-	var captureLocal func(*expressionNode) bool
-	captureLocal = func(node *expressionNode) bool {
-		if node == nil {
-			return false
-		}
-		for _, predicate := range node.predicates {
-			if predicate.field == "nodeId" {
-				return true
-			}
-		}
-		for _, child := range node.children {
-			if captureLocal(child) {
-				return true
-			}
-		}
-		return captureLocal(node.ancestor) || captureLocal(node.locator) || captureLocal(node.has) || captureLocal(node.hasNot)
-	}
-	if captureLocal(expression) {
-		return errors.New("SELECTOR_CAPTURE_REFERENCE_FORBIDDEN")
-	}
-	return nil
-}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -13,42 +14,43 @@ import (
 	"dev.vilox/engine/internal/contracts"
 )
 
-// Distribution builds set these from the product manifest and source receipt.
 var buildVersion = "1.1.1"
 var buildSourceHash = "unversioned"
 
 func main() { os.Exit(run()) }
+
+func takeWait(args []string) ([]string, bool) {
+	out := make([]string, 0, len(args))
+	wait := false
+	for _, arg := range args {
+		if arg == "--wait" {
+			wait = true
+			continue
+		}
+		out = append(out, arg)
+	}
+	return out, wait
+}
+
 func run() int {
 	f := flag.NewFlagSet("vilox", flag.ContinueOnError)
 	root := f.String("state", client.DefaultRoot(), "state root")
 	socket := f.String("socket", "", "UDS endpoint")
 	workspace := f.String("workspace", os.Getenv("VILOX_WORKSPACE"), "workspace ID (or explicit VILOX_WORKSPACE)")
-	output := f.String("output", "", "report directory for test, or new file for trace/network recording export")
 	_ = f.Bool("json", false, "emit JSON (the default output format)")
-	timeout := f.Duration("timeout", 0, "caller deadline for test (0 waits without a deadline)")
 	global, args := globalFlags(os.Args[1:])
 	if f.Parse(global) != nil {
 		return 64
 	}
 	if len(args) == 0 {
-		fmt.Print(`Vilox · 移动 App 验证工作台
+		fmt.Print(`Vilox · mobile App verification workbench
 
-设备与 App
-  vilox devices --refresh true
-  vilox app install --device ID --file app.apk
-  vilox doctor
-
-项目回归
-  vilox workspace list
-  vilox help test
-
-打开工作台   vilox web open
-全部命令     vilox help
+  vilox device list
+  vilox run start --json '{"cases":["cases/home.vilox.ts"],"deviceIds":["..."]}'
+  vilox help
+  vilox mcp
 `)
 		return 0
-	}
-	if args[0] == "migrate" {
-		return migrateCommand(args[1:], *output)
 	}
 	if args[0] == "version" {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"version": buildVersion, "sourceTreeSha256": buildSourceHash, "protocolVersion": contracts.ProtocolVersion, "schemaHash": contracts.SchemaHash})
@@ -56,49 +58,21 @@ func run() int {
 	}
 	if args[0] == "help" {
 		if len(args) == 1 {
-			code := catalogHelp(os.Stdout, nil)
-			_, extra := pluginHelp(*root, nil)
-			if extra != 0 {
-				return extra
-			}
-			return code
-		}
-		if handled, code := pluginHelp(*root, args[1:]); handled {
-			return code
+			return catalogHelp(os.Stdout, nil)
 		}
 		return catalogHelp(os.Stdout, args[1:])
 	}
-	if mcpCLISelected(args) {
+	if args[0] == "mcp" {
 		if *socket == "" {
 			*socket = client.Socket(*root)
 		}
-		return mcpCLICommand(*root, *socket, *workspace, args, os.Stdout)
-	}
-	if args[0] == "repro" && len(args) > 1 && args[1] == "open" {
-		if *socket == "" {
-			*socket = client.Socket(*root)
-		}
-		return reproOpenCommand(*root, *socket, *workspace, args[2:], os.Stdout)
-	}
-	if method, _ := catalogMethod(args); method == "plugin.list" || method == "plugin.install" || method == "plugin.enable" || method == "plugin.remove" {
-		return pluginCommand(*root, args)
-	}
-	if method, _ := catalogMethod(args); method == "" && args[0] != "engine" && args[0] != "web" && args[0] != "mcp" && args[0] != "exec" && args[0] != "test" && args[0] != "doctor" && args[0] != "record" && args[0] != "inspect" && args[0] != "net" {
-		if handled, code := runExtension(*root, args); handled {
-			return code
-		}
-	}
-	if *socket == "" {
-		*socket = client.Socket(*root)
-	}
-	if args[0] == "engine" {
-		return engineCommand(*root, *socket, args[1:])
+		return mcpCommand(os.Stdin, os.Stdout, *root, *socket, *workspace, args[1:])
 	}
 	if args[0] == "web" {
+		if *socket == "" {
+			*socket = client.Socket(*root)
+		}
 		return webCommand(*root, *socket, args[1:])
-	}
-	if args[0] == "mcp" {
-		return mcpCommand(os.Stdin, os.Stdout, *root, *socket, *workspace, args[1:])
 	}
 	if args[0] == "exec" {
 		program, err := parseProgramCommand(*workspace, args[1:])
@@ -115,122 +89,90 @@ func run() int {
 		}
 		return runProgramCommand(ctx, c, *workspace, program)
 	}
-
-	if args[0] == "trace" && len(args) > 1 && args[1] == "open" {
-		return traceCommand(*root, *socket, *workspace, args[1:], *output, *timeout)
-	}
-
-	if args[0] == "test" {
+	args, wait := takeWait(args)
+	if args[0] == "engine" {
 		if method, _ := catalogMethod(args); method == "" {
-			if *timeout < 0 {
-				fmt.Fprintln(os.Stderr, "test --timeout must be non-negative")
-				return 64
-			}
-			return testCommand(*root, *socket, *workspace, args[1:], *output, *timeout)
+			return engineCommand(*root, *socket, args[1:])
 		}
 	}
-	if args[0] == "doctor" {
-		if len(args) != 1 || *timeout != 0 || *output != "" {
-			return 64
-		}
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		c, err := connectEngineContext(ctx, *root, *socket, false)
-		if err != nil {
-			writeCLIError(os.Stderr, err)
-			return cliErrorExit(err)
-		}
-		defer c.HTTP.CloseIdleConnections()
-		return doctorCommand(ctx, c, *workspace, os.Stdout, os.Stderr)
-	}
-	catalogName, _ := catalogMethod(args)
-	if (args[0] == "record" || args[0] == "inspect") && catalogName == "" {
-		if *output != "" || *timeout != 0 {
-			return 64
-		}
-		return studioCommand(*root, *socket, *workspace, args[0], args[1:])
-	}
-
 	method, params, parseErr := catalogInvocation(args)
 	if parseErr != nil {
 		fmt.Fprintln(os.Stderr, parseErr)
 		return 64
 	}
-	if params == nil {
-		params = map[string]any{}
-	}
 	if method == "" {
 		fmt.Fprintln(os.Stderr, "Unknown command; use vilox help")
 		return 64
 	}
-	timeoutSet := false
-	f.Visit(func(option *flag.Flag) {
-		if option.Name == "timeout" {
-			timeoutSet = true
-		}
-	})
-	if *output != "" && method != "report.export" && method != "network.recording.export" || timeoutSet {
-		fmt.Fprintln(os.Stderr, "--output requires test reporters, trace export or net recording export; --timeout requires test")
-		return 64
-	}
-	if method == "network.recording.export" && *output == "" {
-		fmt.Fprintln(os.Stderr, "net recording export requires --output NEW_FILE")
-		return 64
-	}
-	info, ok := contracts.Methods[method]
-	if !ok {
-		return 64
-	}
+	info := contracts.Methods[method]
 	if info.Workspace == "required" && *workspace == "" {
 		fmt.Fprintln(os.Stderr, "--workspace is required for this operation")
 		return 64
 	}
+	if *socket == "" {
+		*socket = client.Socket(*root)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if *timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, *timeout)
-		defer cancel()
+	c, err := connectEngineContext(ctx, *root, *socket, true)
+	if err != nil {
+		writeCLIError(os.Stderr, err)
+		return cliErrorExit(err)
 	}
-	c, e := connectEngineContext(ctx, *root, *socket, method != "studio.status")
-	if e != nil {
-		writeCLIError(os.Stderr, e)
-		return cliErrorExit(e)
-	}
-	if method == "network.authorize" {
-		if err := networkCaptureAuthorization(ctx, c, *workspace, params, os.Stderr); err != nil {
+	defer c.HTTP.CloseIdleConnections()
+	if method != "engine.status" {
+		if err := checkEngine(ctx, c); err != nil {
 			writeCLIError(os.Stderr, err)
 			return cliErrorExit(err)
 		}
 	}
-	result, e := c.Call(ctx, method, *workspace, params)
-	if e != nil {
-		writeCLIError(os.Stderr, e)
-		return cliErrorExit(e)
+	if method == "engine.events" {
+		return eventsCommand(ctx, c, *workspace, os.Stdout)
 	}
-	if method == "network.recording.export" {
-		item, err := writeNetworkRecordingExport(result, *workspace, *output)
-		if err != nil {
-			writeCLIError(os.Stderr, err)
-			return 74
-		}
-		if json.NewEncoder(os.Stdout).Encode(map[string]any{"path": *output, "evidence": item}) != nil {
-			return 74
-		}
-		return 0
+	result, err := c.Call(ctx, method, *workspace, params)
+	if err != nil {
+		writeCLIError(os.Stderr, err)
+		return cliErrorExit(err)
 	}
-	if method == "report.export" {
-		path, err := downloadReportContext(ctx, c, *workspace, result, *output)
+	if method == "run.start" && wait {
+		result, err = waitForRun(ctx, c, *workspace, result)
 		if err != nil {
-			writeCLIError(os.Stderr, err)
-			if ctx.Err() != nil {
-				return cliErrorExit(ctx.Err())
-			}
-			return 74
+			writeRunWaitError(os.Stderr, result, err)
+			return cliErrorExit(err)
 		}
-		_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"path": path})
-		return 0
 	}
 	fmt.Println(string(result))
-	return appOperationExit(method, result)
+	return 0
+}
+
+func checkEngine(ctx context.Context, c *client.Client) error {
+	body, err := c.Call(ctx, "engine.status", "", map[string]any{})
+	if err != nil {
+		return err
+	}
+	var status struct {
+		Protocol string `json:"protocolVersion"`
+		Schema   string `json:"schemaHash"`
+	}
+	if json.Unmarshal(body, &status) != nil || status.Protocol != contracts.ProtocolVersion || status.Schema != contracts.SchemaHash {
+		return fmt.Errorf("ENGINE_HANDSHAKE_FAILED: engine and CLI contracts do not match")
+	}
+	return nil
+}
+
+func eventsCommand(ctx context.Context, c *client.Client, workspace string, output io.Writer) int {
+	response, err := c.OpenEvents(ctx, "workspace="+workspace, "")
+	if err != nil {
+		writeCLIError(os.Stderr, err)
+		return cliErrorExit(err)
+	}
+	defer response.Body.Close()
+	if _, err := io.Copy(output, response.Body); err != nil {
+		if ctx.Err() != nil {
+			return cliErrorExit(ctx.Err())
+		}
+		fmt.Fprintln(os.Stderr, err)
+		return 74
+	}
+	return 0
 }

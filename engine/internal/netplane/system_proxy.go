@@ -26,28 +26,6 @@ var systemProxyCache struct {
 	policy   systemProxyPolicy
 }
 
-// proxyForRequest retains the shared-host capture snapshot as the only source
-// while that lifecycle owns the Mac proxy. Otherwise, external test traffic
-// follows the Mac's current fixed HTTP(S) proxy automatically. Private and
-// loopback destinations stay direct so fixture and device routes never leave
-// the host.
-func (b *runtimeBinding) proxyForRequest(request *http.Request) (*url.URL, error) {
-	if request == nil || request.URL == nil {
-		return nil, nil
-	}
-	host := request.URL.Hostname()
-	if target, pinned := b.environment.hosts[strings.ToLower(host)]; pinned {
-		// hostsOverrides pins the destination address; a system proxy would
-		// resolve the name itself and lose the pin.
-		host = target.String()
-	}
-	if systemProxyBypassed(host) {
-		return nil, nil
-	}
-	policy := currentSystemProxy(request.Context())
-	return policy.forRequest(request)
-}
-
 func (p systemProxyPolicy) forRequest(request *http.Request) (*url.URL, error) {
 	if request == nil || request.URL == nil {
 		return nil, nil

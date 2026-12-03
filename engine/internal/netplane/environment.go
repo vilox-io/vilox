@@ -2,8 +2,6 @@ package netplane
 
 import (
 	"errors"
-	"maps"
-	"net"
 	"net/http"
 	"net/netip"
 	"net/textproto"
@@ -82,30 +80,6 @@ func compileNetworkEnvironment(value contracts.NetworkEnvironment) (*networkEnvi
 func ValidateNetworkEnvironment(value contracts.NetworkEnvironment) error {
 	_, err := compileNetworkEnvironment(value)
 	return err
-}
-
-func cloneNetworkEnvironment(value *contracts.NetworkEnvironment) *contracts.NetworkEnvironment {
-	if value == nil {
-		return nil
-	}
-	copy := *value
-	copy.HostsOverrides = maps.Clone(value.HostsOverrides)
-	copy.RequestHeaderOverrides = map[string][]string{}
-	for name, values := range value.RequestHeaderOverrides {
-		copy.RequestHeaderOverrides[name] = slices.Clone(values)
-	}
-	return &copy
-}
-
-func (environment *networkEnvironment) effectiveAddress(address string) (string, error) {
-	host, port, err := net.SplitHostPort(address)
-	if err != nil {
-		return "", err
-	}
-	if target, exists := environment.hosts[strings.ToLower(host)]; exists {
-		return net.JoinHostPort(target.String(), port), nil
-	}
-	return address, nil
 }
 
 func (environment *networkEnvironment) applyHeaders(header http.Header) {

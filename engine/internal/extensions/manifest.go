@@ -34,12 +34,47 @@ type DeviceBridge struct {
 	DevicePort int    `json:"devicePort,omitempty"`
 }
 
-type DescriptorSource struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Repository    string `json:"repository"`
-	DefaultBranch string `json:"defaultBranch"`
-	Directory     string `json:"directory"`
+// Source is a data source declared by a plugin. The Engine routes knowledge
+// and code reads to the plugin command declared by Context and protocol
+// descriptors to Descriptor; it never imports a plugin implementation.
+type Source struct {
+	ID          string `json:"id"`
+	Kind        string `json:"kind"`
+	Name        string `json:"name,omitempty"`
+	Repository  string `json:"repository,omitempty"`
+	Directory   string `json:"directory,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+// ResolveApp maps tested-package facts to the commit of every plugin source:
+// stdin {platform, source, build, commit, workspace}; stdout
+// {commits: {<sourceId>: sha}, fallback: {<sourceId>: true}}.
+type ResolveApp struct {
+	Command string `json:"command"`
+}
+
+// Descriptor compiles one protocol commit. The Engine invokes it as
+// "<command> --commit <sha> --out <file>" and reads the written file.
+type DescriptorCommand struct {
+	Command string `json:"command"`
+}
+
+// ContextCommands read and publish plugin sources. Search receives
+// {query, kinds} and returns {results}; read receives {ref} and returns
+// {ref, body, commit?}; publish receives {title, body, source, ref, tags}
+// and returns {url}.
+type ContextCommands struct {
+	Search  string `json:"search"`
+	Read    string `json:"read"`
+	Publish string `json:"publish"`
+}
+
+type Action struct {
+	ID          string          `json:"id"`
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	Command     string          `json:"command"`
+	Input       json.RawMessage `json:"input,omitempty"`
 }
 
 type Migration struct {
@@ -77,24 +112,28 @@ type Family struct {
 }
 
 type Manifest struct {
-	SchemaVersion     int                `json:"schemaVersion"`
-	ID                string             `json:"id"`
-	Name              string             `json:"name"`
-	Version           string             `json:"version"`
-	Kind              string             `json:"kind"`
-	Description       string             `json:"description"`
-	Family            *Family            `json:"family,omitempty"`
-	Command           string             `json:"command,omitempty"`
-	Entrypoint        string             `json:"entrypoint,omitempty"`
-	Runtime           string             `json:"runtime,omitempty"`
-	Commands          []Command          `json:"commands,omitempty"`
-	Decoders          []Decoder          `json:"decoders,omitempty"`
-	DeviceBridges     []DeviceBridge     `json:"deviceBridges,omitempty"`
-	DescriptorSources []DescriptorSource `json:"descriptorSources,omitempty"`
-	Migrations        []Migration        `json:"migrations,omitempty"`
-	Environment       *Environment       `json:"environment,omitempty"`
-	Templates         []Template         `json:"templates,omitempty"`
-	Assets            []Asset            `json:"assets,omitempty"`
+	SchemaVersion int                `json:"schemaVersion"`
+	ID            string             `json:"id"`
+	Name          string             `json:"name"`
+	Version       string             `json:"version"`
+	Kind          string             `json:"kind"`
+	Description   string             `json:"description"`
+	Family        *Family            `json:"family,omitempty"`
+	Command       string             `json:"command,omitempty"`
+	Entrypoint    string             `json:"entrypoint,omitempty"`
+	Runtime       string             `json:"runtime,omitempty"`
+	Commands      []Command          `json:"commands,omitempty"`
+	Decoders      []Decoder          `json:"decoders,omitempty"`
+	DeviceBridges []DeviceBridge     `json:"deviceBridges,omitempty"`
+	Sources       []Source           `json:"sources,omitempty"`
+	ResolveApp    *ResolveApp        `json:"resolveApp,omitempty"`
+	Descriptor    *DescriptorCommand `json:"descriptor,omitempty"`
+	Context       *ContextCommands   `json:"context,omitempty"`
+	Actions       []Action           `json:"actions,omitempty"`
+	Migrations    []Migration        `json:"migrations,omitempty"`
+	Environment   *Environment       `json:"environment,omitempty"`
+	Templates     []Template         `json:"templates,omitempty"`
+	Assets        []Asset            `json:"assets,omitempty"`
 }
 
 type Installed struct {
@@ -196,22 +235,54 @@ func ReadManifest(directory string) (Manifest, error) {
 			}
 		}
 		seen = map[string]bool{}
-		for _, source := range m.DescriptorSources {
-			if !identifier.MatchString(source.ID) || seen[source.ID] || strings.TrimSpace(source.Name) == "" || strings.TrimSpace(source.Repository) == "" || source.Repository != strings.TrimSpace(source.Repository) || strings.TrimSpace(source.DefaultBranch) == "" || !RelativePath(source.Directory) {
-				return m, errors.New("PLUGIN_DESCRIPTOR_SOURCE_INVALID")
+		protocolSources := false
+		for _, source := range m.Sources {
+			if !identifier.MatchString(source.ID) || seen[source.ID] || source.Kind != "protocol" && source.Kind != "code" && source.Kind != "knowledge" {
+				return m, errors.New("PLUGIN_SOURCE_INVALID")
+			}
+			if source.Repository != strings.TrimSpace(source.Repository) || source.Directory != "" && !RelativePath(source.Directory) {
+				return m, errors.New("PLUGIN_SOURCE_INVALID")
+			}
+			if source.Kind == "protocol" {
+				protocolSources = true
 			}
 			seen[source.ID] = true
 		}
+		if m.ResolveApp != nil {
+			if !declaredCommand(m.Commands, m.ResolveApp.Command) {
+				return m, errors.New("PLUGIN_RESOLVE_APP_INVALID")
+			}
+		}
+		if m.Descriptor != nil {
+			if !declaredCommand(m.Commands, m.Descriptor.Command) {
+				return m, errors.New("PLUGIN_DESCRIPTOR_INVALID")
+			}
+		}
+		if protocolSources && m.Descriptor == nil {
+			return m, errors.New("PLUGIN_DESCRIPTOR_REQUIRED")
+		}
+		if m.Context != nil {
+			if !declaredCommand(m.Commands, m.Context.Search) || !declaredCommand(m.Commands, m.Context.Read) || !declaredCommand(m.Commands, m.Context.Publish) {
+				return m, errors.New("PLUGIN_CONTEXT_INVALID")
+			}
+		}
 		seen = map[string]bool{}
-		for _, migration := range m.Migrations {
-			declared := 0
-			for _, command := range m.Commands {
-				if command.Name == migration.Command {
-					declared++
+		for _, action := range m.Actions {
+			if !identifier.MatchString(action.ID) || seen[action.ID] || strings.TrimSpace(action.Name) == "" || !declaredCommand(m.Commands, action.Command) {
+				return m, errors.New("PLUGIN_ACTION_INVALID")
+			}
+			if len(action.Input) != 0 {
+				var input map[string]any
+				if json.Unmarshal(action.Input, &input) != nil || input == nil {
+					return m, errors.New("PLUGIN_ACTION_INVALID")
 				}
 			}
+			seen[action.ID] = true
+		}
+		seen = map[string]bool{}
+		for _, migration := range m.Migrations {
 			var input map[string]any
-			if !identifier.MatchString(migration.ID) || seen[migration.ID] || strings.TrimSpace(migration.Name) == "" || declared != 1 || json.Unmarshal(migration.Input, &input) != nil || input == nil {
+			if !identifier.MatchString(migration.ID) || seen[migration.ID] || strings.TrimSpace(migration.Name) == "" || !declaredCommand(m.Commands, migration.Command) || json.Unmarshal(migration.Input, &input) != nil || input == nil {
 				return m, errors.New("PLUGIN_MIGRATION_INVALID")
 			}
 			seen[migration.ID] = true
@@ -240,7 +311,7 @@ func ReadManifest(directory string) (Manifest, error) {
 			}
 		}
 	case "testing":
-		if m.Command != "" || m.Entrypoint != "" || m.Runtime != "" || len(m.Commands) != 0 || len(m.Decoders) != 0 || len(m.DeviceBridges) != 0 || len(m.DescriptorSources) != 0 || len(m.Migrations) != 0 || m.Environment != nil || len(m.Templates) == 0 && len(m.Assets) == 0 {
+		if m.Command != "" || m.Entrypoint != "" || m.Runtime != "" || len(m.Commands) != 0 || len(m.Decoders) != 0 || len(m.DeviceBridges) != 0 || len(m.Sources) != 0 || m.ResolveApp != nil || m.Descriptor != nil || m.Context != nil || len(m.Actions) != 0 || len(m.Migrations) != 0 || m.Environment != nil || len(m.Templates) == 0 && len(m.Assets) == 0 {
 			return m, errors.New("PLUGIN_TESTING_MANIFEST_INVALID")
 		}
 		seen := map[string]bool{}
@@ -277,4 +348,16 @@ func regularFile(root, path string) error {
 		return errors.New("PLUGIN_REGULAR_FILE_REQUIRED")
 	}
 	return nil
+}
+
+func declaredCommand(commands []Command, name string) bool {
+	if name == "" || strings.Join(strings.Fields(name), " ") != name {
+		return false
+	}
+	for _, command := range commands {
+		if command.Name == name {
+			return true
+		}
+	}
+	return false
 }

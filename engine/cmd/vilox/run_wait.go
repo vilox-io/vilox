@@ -7,34 +7,57 @@ import (
 	"io"
 	"time"
 
-	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/errs"
+	"dev.vilox/engine/internal/client"
 )
 
 var errRunResponseInvalid = errors.New("RUN_RESPONSE_INVALID")
 
-// Waiting observes an Engine-owned run. A caller timeout or interruption stops
-// observation and retains its locator; it does not claim the run was cancelled.
-func waitForRun(ctx context.Context, c reportCaller, workspace string, result json.RawMessage) (json.RawMessage, error) {
-	var run contracts.Run
-	if json.Unmarshal(result, &run) != nil || run.RunID == "" {
+func runStatus(value map[string]any) string {
+	for _, key := range []string{"status", "state", "lifecycle"} {
+		if status, _ := value[key].(string); status != "" {
+			return status
+		}
+	}
+	return ""
+}
+
+func runFinished(raw json.RawMessage) bool {
+	var payload struct {
+		Run    map[string]any `json:"run"`
+		Result map[string]any `json:"result"`
+	}
+	if json.Unmarshal(raw, &payload) != nil {
+		return false
+	}
+	status := runStatus(payload.Run)
+	if status == "" {
+		status = runStatus(payload.Result)
+	}
+	switch status {
+	case "passed", "failed", "skipped", "cancelled":
+		return true
+	}
+	return false
+}
+
+func waitForRun(ctx context.Context, c *client.Client, workspace string, result json.RawMessage) (json.RawMessage, error) {
+	var started struct {
+		RunID string `json:"runId"`
+	}
+	if json.Unmarshal(result, &started) != nil || started.RunID == "" {
 		return result, errRunResponseInvalid
 	}
-	for run.SealedAt == "" {
+	for {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		next, err := c.Call(ctx, "run.status", workspace, map[string]any{"runId": run.RunID})
+		next, err := c.Call(ctx, "run.get", workspace, map[string]any{"runId": started.RunID})
 		if err != nil {
 			return result, err
 		}
-		var status contracts.Run
-		if json.Unmarshal(next, &status) != nil || status.RunID != run.RunID {
-			return result, errRunResponseInvalid
-		}
-		result, run = next, status
-		if run.SealedAt != "" {
-			break
+		result = next
+		if runFinished(result) {
+			return result, nil
 		}
 		timer := time.NewTimer(200 * time.Millisecond)
 		select {
@@ -44,58 +67,17 @@ func waitForRun(ctx context.Context, c reportCaller, workspace string, result js
 		case <-timer.C:
 		}
 	}
-	return result, nil
 }
 
 func writeRunWaitError(output io.Writer, result json.RawMessage, err error) {
-	var run contracts.Run
-	_ = json.Unmarshal(result, &run)
-	var details any = map[string]string{"message": err.Error()}
-	if call := structuredCallError(err); call != nil {
-		details = call
+	var started struct {
+		RunID string `json:"runId"`
 	}
-	response := map[string]any{"runId": run.RunID, "error": details}
-	if run.RunID != "" {
+	_ = json.Unmarshal(result, &started)
+	response := map[string]any{"error": map[string]string{"message": err.Error()}}
+	if started.RunID != "" {
+		response["runId"] = started.RunID
 		response["lastObservedRun"] = result
 	}
 	_ = json.NewEncoder(output).Encode(response)
-}
-
-// Engine verdicts retain their richer states in JSON. The human CLI maps those
-// states to product exit categories using typed author diagnostics, never text.
-func runVerdictExit(ctx context.Context, c reportCaller, workspace string, run contracts.Run) (int, error) {
-	if run.Verdict.ExitCode == 0 {
-		return 0, nil
-	}
-	for _, flag := range run.Verdict.Flags {
-		if flag == "cancelled" {
-			return 130, nil
-		}
-	}
-	raw, err := c.Call(ctx, "run.details", workspace, map[string]any{"runId": run.RunID})
-	if err != nil {
-		return 0, err
-	}
-	var details struct {
-		Run      contracts.Run       `json:"run"`
-		Attempts []contracts.Attempt `json:"attempts"`
-	}
-	if json.Unmarshal(raw, &details) != nil || details.Run.RunID != run.RunID {
-		return 0, errRunResponseInvalid
-	}
-	for _, attempt := range details.Attempts {
-		for _, failure := range attempt.AuthorFailures {
-			code := failure.Code
-			if errs.IsCode(failure.CauseCode) {
-				code = failure.CauseCode
-			}
-			if cliExitCodes[code] == 64 {
-				return 64, nil
-			}
-		}
-	}
-	if run.Verdict.Headline == "fail" || run.Verdict.Headline == "flaky" {
-		return 1, nil
-	}
-	return 69, nil
 }

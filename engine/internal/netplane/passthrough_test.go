@@ -8,27 +8,6 @@ import (
 	"time"
 )
 
-func TestListenerDecrypts(t *testing.T) {
-	if !(&listener{}).decrypts("a.test") {
-		t.Fatal("nil decryptHosts must decrypt every host")
-	}
-	l := &listener{decryptHosts: []string{"*.bilibili.com", "exact.test"}}
-	for _, host := range []string{"app.bilibili.com", "bilibili.com", "Exact.test."} {
-		if !l.decrypts(host) {
-			t.Fatalf("decrypts(%q) = false, want true", host)
-		}
-	}
-	for _, host := range []string{"evilbilibili.com", "other.test"} {
-		if l.decrypts(host) {
-			t.Fatalf("decrypts(%q) = true, want false", host)
-		}
-	}
-	empty := &listener{decryptHosts: []string{}}
-	if empty.decrypts("a.test") {
-		t.Fatal("empty decryptHosts must decrypt no host")
-	}
-}
-
 func TestDialTunnelDirect(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

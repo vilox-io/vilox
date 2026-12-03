@@ -117,7 +117,7 @@ func NewAgentWithDialer(endpoint string, dial func(context.Context, string, stri
 		return &http.Client{Transport: &http.Transport{Proxy: nil, DialContext: trackedDial, DisableKeepAlives: !keepAlive, MaxConnsPerHost: limit, MaxIdleConns: limit, MaxIdleConnsPerHost: limit, IdleConnTimeout: 20 * time.Second}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	root, cancel := context.WithCancel(context.Background())
-	return &Agent{root: root, cancel: cancel, BaseURL: endpoint, Control: client(2, true), Read: client(2, false), InputClient: client(1, true)}, nil
+	return &Agent{root: root, cancel: cancel, BaseURL: endpoint, Control: client(2, true), Read: client(2, true), InputClient: client(1, true)}, nil
 }
 
 func networkCaptureShapes(method string) (request, response string) {
@@ -149,7 +149,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	if captureRequest != "" && contracts.Validate(captureRequest, in) != nil {
 		return &TransportError{Cause: &ProtocolError{Code: "NATIVE_REQUEST_SHAPE_INVALID"}}
 	}
-	read := method == "observe" || method == "candidate" || method == "app-context"
+	read := method == "observe" || method == "app-context"
 	captureWait := false
 	if request, ok := in.(contracts.NativeNetworkCaptureStatusRequest); method == "network-capture/status" && ok {
 		captureWait = request.WaitForSettlement
@@ -282,11 +282,10 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		return &ProtocolError{Code: "NATIVE_HTTP_RESPONSE_INVALID", Cause: cause}
 	}
 	shape := map[string]string{
-		"hello": "NativeHello", "session/open": "NativeHello", "session/status": "NativeExecutionStatus",
 		"session/stop": "NativeSessionStopResult", "execute": "NativeExecutionReply",
 		"preparation/dispose": "NativePreparationDisposeResult",
 		"act":                 "NativeActResult", "act/query": "NativeActQueryResult",
-		"candidate": "NativeCandidate", "app-context": "NativeAppContext",
+		"app-context": "NativeAppContext",
 	}[method]
 	if captureResponse != "" {
 		shape = captureResponse
@@ -544,49 +543,30 @@ func (r *AgentRegistry) Get(d contracts.Device) (*Agent, error) {
 }
 
 func bindingKey(d contracts.Device) string {
-	return d.DeviceID + "/" + d.PreparationID
+	return d.DeviceID
 }
 func (r *AgentRegistry) Bind(d contracts.Device, a *Agent) error {
-	if d.DeviceID == "" || d.PreparationID == "" || d.SessionID == "" {
-		return errors.New("NATIVE_BINDING_IDENTITY_REQUIRED")
+	if d.DeviceID == "" || a == nil {
+		return errors.New("NATIVE_BINDING_DEVICE_REQUIRED")
 	}
 	r.mu.Lock()
 	key := bindingKey(d)
 	old := r.agents[key]
-	if old == nil {
-		r.agents[key] = a
-	}
+	r.agents[key] = a
 	r.mu.Unlock()
 	if old != nil && old != a {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		return errors.Join(errors.New("NATIVE_BINDING_ALREADY_EXISTS"), a.Close(ctx))
+		return old.Close(ctx)
 	}
 	return nil
 }
 
-// Replace publishes a newly verified connection to the same executor. Closing
-// the old host streams does not stop or reissue work in the native executor.
+// Replace publishes the newly verified connection for one device. A device has
+// one persistent executor connection; closing the old host streams does not
+// stop or reissue work in the native executor.
 func (r *AgentRegistry) Replace(ctx context.Context, d contracts.Device, agent *Agent) error {
-	if d.DeviceID == "" || d.PreparationID == "" || d.SessionID == "" || agent == nil {
-		return errors.New("NATIVE_BINDING_IDENTITY_REQUIRED")
-	}
-	key := bindingKey(d)
-	r.mu.RLock()
-	old := r.agents[key]
-	r.mu.RUnlock()
-	if old != nil && old != agent {
-		if err := old.Close(ctx); err != nil {
-			return err
-		}
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	r.agents[key] = agent
-	return nil
+	return r.Bind(d, agent)
 }
 func (r *AgentRegistry) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
 	if command.Operation == "act" {
@@ -617,33 +597,27 @@ func (r *AgentRegistry) Execute(ctx context.Context, d contracts.Device, command
 }
 func (r *AgentRegistry) SessionStatus(ctx context.Context, d contracts.Device) (contracts.NativeExecutionStatus, error) {
 	var result contracts.NativeExecutionStatus
-	return result, r.sessionCall(ctx, d, "session/status", "NativeExecutionStatus", &result)
+	return result, r.sessionCall(ctx, d, "session/status", &result)
 }
 func (r *AgentRegistry) StopSession(ctx context.Context, d contracts.Device) (contracts.NativeSessionStopResult, error) {
 	var result contracts.NativeSessionStopResult
-	return result, r.sessionCall(ctx, d, "session/stop", "NativeSessionStopResult", &result)
+	return result, r.sessionCall(ctx, d, "session/stop", &result)
 }
 func (r *AgentRegistry) OpenSession(ctx context.Context, d contracts.Device) (contracts.NativeHello, error) {
 	var result contracts.NativeHello
-	err := r.sessionCall(ctx, d, "session/open", "NativeHello", &result)
+	err := r.sessionCall(ctx, d, "session/open", &result)
 	if err == nil {
 		err = ValidateHello(result, d)
-		if err == nil && result.Session.SessionID == d.SessionID {
-			err = errors.New("NATIVE_SESSION_NOT_REPLACED")
-		}
 	}
 	return result, err
 }
-func (r *AgentRegistry) sessionCall(ctx context.Context, d contracts.Device, method, shape string, out any) error {
+func (r *AgentRegistry) sessionCall(ctx context.Context, d contracts.Device, method string, out any) error {
 	agent, err := r.Get(d)
 	if err != nil {
 		return err
 	}
 	if err = agent.Call(ctx, method, contracts.NativeSessionRequest{SessionID: d.SessionID}, out); err != nil {
 		return err
-	}
-	if err = contracts.Validate(shape, out); err != nil {
-		return errors.New("NATIVE_SESSION_RESPONSE_INVALID")
 	}
 	return nil
 }
@@ -654,32 +628,12 @@ func (r *AgentRegistry) Observe(ctx context.Context, d contracts.Device, project
 	}
 	var result RawObservation
 	request := contracts.NativeObservationRequest{SessionID: d.SessionID, Projection: projection}
-	for _, field := range options.Fields {
-		if field == "clickable" {
-			request.Fields = []string{"clickable"}
-			break
-		}
-	}
 	err = agent.Call(ctx, "observe", request, &result)
 	if err == nil && result.Projection != projection {
 		err = observationFailure(observationResponseInvalid, errors.New("NATIVE_OBSERVATION_PROJECTION_MISMATCH"))
 	}
 	return result, err
 }
-func (r *AgentRegistry) ObserveCandidate(ctx context.Context, d contracts.Device, options CaptureOptions) (contracts.NativeCandidate, error) {
-	agent, err := r.Get(d)
-	if err != nil {
-		return contracts.NativeCandidate{}, observationFailure(observationBindingFailed, err)
-	}
-	var result contracts.NativeCandidate
-	if err = agent.Call(ctx, "candidate", contracts.NativeCandidateRequest{SessionID: d.SessionID, Fields: options.CandidateFields(), Selectors: append([]contracts.Selector{}, options.Selectors...)}, &result); err == nil {
-		if err = ValidateCandidate(result, d, options); err != nil {
-			err = observationFailure(observationValidationFailed, err)
-		}
-	}
-	return result, err
-}
-
 func (a *Agent) Close(ctx context.Context) error {
 	a.mu.Lock()
 	a.closed = true

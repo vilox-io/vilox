@@ -155,10 +155,6 @@ func (p *PlatformProvider) Observe(c context.Context, d contracts.Device, projec
 	return p.Registry.Observe(c, d, projection, options)
 }
 
-func (p *PlatformProvider) ObserveCandidate(c context.Context, d contracts.Device, options CaptureOptions) (contracts.NativeCandidate, error) {
-	return p.Registry.ObserveCandidate(c, d, options)
-}
-
 var ErrNativeControlIdentityChanged = errors.New("NATIVE_CONTROL_IDENTITY_CHANGED")
 var ErrNativeExecutorRestartRequired = errors.New("NATIVE_EXECUTOR_RESTART_REQUIRED")
 var ErrNativeExecutionStopped = errors.New("NATIVE_EXECUTION_STOPPED")
@@ -209,9 +205,6 @@ func (p *PlatformProvider) CurrentHello(ctx context.Context, d contracts.Device)
 	}
 	if err = agent.Call(ctx, "hello", map[string]any{"deviceId": d.DeviceID}, &hello); err != nil {
 		return hello, err
-	}
-	if contracts.Validate("NativeHello", hello) != nil {
-		return hello, errors.New("NATIVE_HELLO_INVALID")
 	}
 	switch hello.Session.State {
 	case "restart_required":

@@ -20,8 +20,6 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 	x := r.Params
 	ws := r.WorkspaceID
 	switch r.Method {
-	case "workspace.files", "workspace.fileRead":
-		return s.workspaceFiles(ctx, r)
 	case "workspace.list":
 		return s.allowedWorkspaces(ctx, p, boolean(x, "includeRetired"))
 	case "workspace.create":
@@ -63,57 +61,20 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 				return nil, e
 			}
 		}
-		if x["allowedApps"] != nil {
-			w.AllowedApps, e = decodeParams[map[string][]string](x["allowedApps"])
+		if x["plugins"] != nil {
+			w.Plugins = stringsParam(x, "plugins")
+		}
+		if x["environment"] != nil {
+			w.Environment, e = decodeParams[map[string]any](x["environment"])
 			if e != nil {
 				return nil, e
 			}
-		}
-		if x["devices"] != nil {
-			w.Devices, e = decodeParams[map[string]string](x["devices"])
-			if e != nil {
-				return nil, e
-			}
-		}
-		if x["backendOrigins"] != nil {
-			w.BackendOrigins = stringsParam(x, "backendOrigins")
-		}
-		captureHostsChanged := false
-		if x["captureHosts"] != nil {
-			w.CaptureHosts, e = decodeParams[[]string](x["captureHosts"])
-			if e != nil {
-				return nil, e
-			}
-			if e = netplane.ValidateCaptureHosts(w.CaptureHosts); e != nil {
-				return nil, e
-			}
-			captureHostsChanged = true
-		}
-		environmentChanged := false
-		if raw, exists := x["networkEnvironment"]; exists {
-			value, err := decodeParams[contracts.NetworkEnvironment](raw)
-			if err != nil {
-				return nil, err
-			}
-			w.NetworkEnvironment = &value
-			w.NetworkEnvironmentSelection = contracts.NetworkEnvironmentSelection{}
-			environmentChanged = true
 		}
 		if err := validateWorkspace(w); err != nil {
 			return nil, err
 		}
 		if err := s.Store.Put(ctx, "workspace", ws, ws, w); err != nil {
 			return nil, err
-		}
-		if captureHostsChanged {
-			if err := s.Net.SetCaptureHosts(ctx, ws, w.CaptureHosts); err != nil {
-				return nil, err
-			}
-		}
-		if environmentChanged {
-			if _, err := s.Net.ApplyEnvironment(ctx, ws); err != nil {
-				return nil, err
-			}
 		}
 		return w, nil
 	case "policy.get":

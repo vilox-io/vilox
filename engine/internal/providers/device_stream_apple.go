@@ -129,16 +129,16 @@ func (c *IOSDeviceStreamCarrier) Verify(ctx context.Context, r devicestream.Reco
 	return nil
 }
 
-func (c *IOSDeviceStreamCarrier) Open(ctx context.Context, r devicestream.Record) (net.Conn, string, error) {
+func (c *IOSDeviceStreamCarrier) Open(ctx context.Context, r devicestream.Record) (net.Conn, error) {
 	if err := c.Verify(ctx, r); err != nil {
-		return nil, "", &devicestream.Error{Code: "IOS_DEVICE_STREAM_PRECHECK_FAILED", BeforeEffect: true, Cause: err}
+		return nil, &devicestream.Error{Code: "IOS_DEVICE_STREAM_PRECHECK_FAILED", BeforeEffect: true, Cause: err}
 	}
 	if r.RuntimeKind == "simulator" {
 		return c.openSimulatorAppSocket(ctx, r)
 	}
 	mux, raw, stop, err := OpenIOSMux(ctx)
 	if err != nil {
-		return nil, "", &devicestream.Error{Code: "IOS_DEVICE_STREAM_PRECHECK_FAILED", BeforeEffect: true, Cause: err}
+		return nil, &devicestream.Error{Code: "IOS_DEVICE_STREAM_PRECHECK_FAILED", BeforeEffect: true, Cause: err}
 	}
 	defer stop()
 	id, err := exactMuxDevice(mux, r.DebugTarget)
@@ -155,12 +155,9 @@ func (c *IOSDeviceStreamCarrier) Open(ctx context.Context, r devicestream.Record
 	if err != nil {
 		closeErr := raw.Close()
 		if closeErr != nil {
-			return nil, "", errors.Join(err, closeErr)
+			return nil, errors.Join(err, closeErr)
 		}
-		return nil, "", &devicestream.Error{Code: "IOS_DEVICE_STREAM_OPEN_FAILED_CLOSED", ClosedProof: devicestream.Proof("owned-usbmux-stream-closed", r), Cause: err}
+		return nil, &devicestream.Error{Code: "IOS_DEVICE_STREAM_OPEN_FAILED", Cause: err}
 	}
-	return raw, devicestream.Proof("paired-usbmux-stream", r), nil
-}
-func (*IOSDeviceStreamCarrier) Close(context.Context, devicestream.Record) (string, error) {
-	return "", devicestream.Reject("DEVICE_STREAM_LOCAL_SOCKET_OWNER_REQUIRED")
+	return raw, nil
 }

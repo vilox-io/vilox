@@ -1,7 +1,6 @@
 """Explicit local Apple signing; never selects a certificate or changes Keychain ACLs."""
 from pathlib import Path
 import argparse
-import hashlib
 import json
 import os
 import plistlib
@@ -304,8 +303,6 @@ def sign_binaries(directory, identity):
     receipts = [_sign(path, identity) for path in paths]
     if len({row['designatedRequirement'] for row in receipts}) != 1:
         raise RuntimeError('Studio local clients have different signing identities')
-    for row, path in zip(receipts, paths):
-        row['sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
     return receipts
 
 

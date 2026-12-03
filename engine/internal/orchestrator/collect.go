@@ -2,12 +2,17 @@ package orchestrator
 
 import (
 	"context"
-	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/workersup"
 	"encoding/json"
 	"errors"
 	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/recording"
+	"dev.vilox/engine/internal/workersup"
 )
 
 type WorkspaceSnapshot struct {
@@ -45,20 +50,6 @@ func (o *Orchestrator) collectTypeScript(ctx context.Context, workspace string, 
 	}
 	copyConfig["workspaceSnapshot"] = snapshot
 	copyConfig["authoring"] = map[string]any{"kind": "typescript", "entryPoints": append([]string{}, entries...)}
-	baselines, e := o.Store.List(ctx, "baseline", workspace)
-	if e != nil {
-		return workersup.Definition{}, e
-	}
-	frozenBaselines := map[string]any{}
-	for _, raw := range baselines {
-		var baseline map[string]any
-		if json.Unmarshal(raw, &baseline) != nil {
-			return workersup.Definition{}, errors.New("BASELINE_CORRUPT")
-		}
-		name, _ := baseline["name"].(string)
-		frozenBaselines[name] = baseline
-	}
-	copyConfig["frozenBaselines"] = frozenBaselines
 	var d workersup.Definition
 	if source == nil {
 		d, e = o.Workers.Collect(ctx, workspace, w.Root, entries, copyConfig)
@@ -81,44 +72,45 @@ func (o *Orchestrator) collectTypeScript(ctx context.Context, workspace string, 
 	}
 	return d, nil
 }
-func (o *Orchestrator) frozenWorkspace(ctx context.Context, a contracts.Attempt, w contracts.Workspace) (contracts.Workspace, error) {
-	run, err := o.Status(ctx, w.WorkspaceID, a.RunID)
+
+type CaseParseError struct {
+	Line    int    `json:"line"`
+	Message string `json:"message"`
+}
+
+type CaseOutline struct {
+	Title     string           `json:"title"`
+	Platforms []string         `json:"platforms"`
+	Editable  bool             `json:"editable"`
+	Steps     []recording.Step `json:"steps"`
+	BodyStart int              `json:"bodyStart"`
+	BodyEnd   int              `json:"bodyEnd"`
+	Indent    string           `json:"indent"`
+	Errors    []CaseParseError `json:"errors"`
+}
+
+// outlineCase runs the Worker's TypeScript outline subcommand. The Worker
+// reads the same workspace file that case.read returns, so source ranges and
+// diagnostics refer to the exact bytes on disk.
+func (o *Orchestrator) outlineCase(ctx context.Context, file string) (CaseOutline, error) {
+	if o.Workers == nil || o.Workers.Node == "" || o.Workers.Bootstrap == "" {
+		return CaseOutline{}, errors.New("WORKER_UNAVAILABLE")
+	}
+	base := filepath.Dir(o.Workers.Bootstrap)
+	outline := filepath.Join(base, "outline.js")
+	if _, err := os.Stat(outline); err != nil {
+		return CaseOutline{}, err
+	}
+	command := exec.CommandContext(ctx, o.Workers.Node, outline, file)
+	command.Dir = base
+	command.Env = os.Environ()
+	output, err := command.Output()
 	if err != nil {
-		return w, err
+		return CaseOutline{}, err
 	}
-	if run.Kind == "exploration" {
-		var definition ExplorationDefinition
-		if _, err := o.Store.Get(ctx, "exploration_definition", a.DefinitionHash, &definition); err != nil {
-			return w, err
-		}
-		if definition.Workspace.WorkspaceID != w.WorkspaceID {
-			return w, errors.New("DEFINITION_WORKSPACE_SCOPE_MISSING")
-		}
-		w.Apps = definition.Workspace.Apps
-		w.AllowedApps = definition.Workspace.AllowedApps
-		w.BackendOrigins = definition.Workspace.BackendOrigins
-		w.Policy = definition.Workspace.Policy
-		w.NetworkEnvironment = definition.Workspace.NetworkEnvironment
-		return w, nil
+	var result CaseOutline
+	if err := json.Unmarshal(output, &result); err != nil {
+		return CaseOutline{}, err
 	}
-	var def workersup.Definition
-	if _, e := o.Store.Get(ctx, "definition", a.DefinitionHash, &def); e != nil {
-		return w, e
-	}
-	raw, e := json.Marshal(def.Config["workspaceSnapshot"])
-	if e != nil {
-		return w, e
-	}
-	var snapshot WorkspaceSnapshot
-	if e = json.Unmarshal(raw, &snapshot); e != nil || snapshot.Apps == nil {
-		return w, errors.New("DEFINITION_WORKSPACE_SCOPE_MISSING")
-	}
-	w.Apps = snapshot.Apps
-	w.AllowedApps = snapshot.AllowedApps
-	w.BackendOrigins = snapshot.BackendOrigins
-	if snapshot.Policy != nil {
-		w.Policy = snapshot.Policy
-	}
-	w.NetworkEnvironment = snapshot.NetworkEnvironment
-	return w, nil
+	return result, nil
 }

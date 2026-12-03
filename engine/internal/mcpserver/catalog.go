@@ -9,85 +9,49 @@ import (
 )
 
 var descriptions = map[string]string{
-	"vilox_workspace":   "List projects and explicitly select one workspace for this connection. Selection cannot switch to another workspace.",
-	"vilox_devices":     "Discover devices, inspect readiness and prepare device access.",
-	"vilox_app":         "Manage installed Apps, inspect their declared components and use an owned App SDK session.",
-	"vilox_screen":      "Open an owned inspection session, observe its screen and marked tree, renew or close that session.",
-	"vilox_act":         "Perform native actions in an owned session and read their saved input facts.",
-	"vilox_assert":      "Wait for native conditions or collect matching elements in an owned inspection session.",
-	"vilox_net_capture": "Open, inspect and close one owned network Session; read its certificate.",
-	"vilox_net_mock":    "Apply scoped network Mock rules and inspect or reset Mock state.",
-	"vilox_test_run":    "Collect and maintain cases, version requirement coverage assets, map exact run checks, and inspect or cancel existing runs.",
-	"vilox_trace":       "Read run reports and evidence, or open and close report export resources.",
-	"vilox_explore":     "Start goal exploration and inspect or answer an outstanding goal decision.",
-	"vilox_recording":   "Record an explicitly owned device session and save or close that recording. Starting a recording never implies device input.",
-	"vilox_config":      "Inspect the selected workspace policy, model configuration and installed extensions.",
-	"vilox_repro":       "Export a sealed attempt as a reproduction package, or import a package into the selected workspace without activating its scene or environment.",
+	"vilox_workspace": "List, create and update workspaces.",
+	"vilox_device":    "Discover, prepare, connect and rename devices; inspect the screen and tree; perform native actions; read the live screen and logs.",
+	"vilox_app":       "List, install, uninstall, launch and stop Apps on a device.",
+	"vilox_case":      "List, read, save, delete and check cases; qualify them; save baselines; record device actions.",
+	"vilox_run":       "Start, inspect, cancel and rerun runs; step through a run; triage failures; export and import reproduction bundles.",
+	"vilox_capture":   "Start and stop capture; read flows and certificates.",
+	"vilox_mock":      "List, save and delete Mock rules; select responses and scenes; create rules from captured flows.",
+	"vilox_env":       "Read and set the current environment and capture host allowlist.",
+	"vilox_context":   "List, search and read protocol, code and knowledge sources; publish knowledge entries.",
+	"vilox_plugin":    "List, install, remove, enable and call plugins.",
+	"vilox_task":      "Plan, start and inspect test tasks.",
+	"vilox_model":     "Read and update model settings.",
+	"vilox_engine":    "Read Engine status and stop the Engine.",
 }
 
-// ToolInfo is the stable name and description shared by MCP discovery and the
-// CLI catalog. Action schemas remain derived from the authoritative contracts.
-type ToolInfo struct {
-	Name        string
-	Description string
-}
-
-// Catalog returns every MCP tool in name order.
-func Catalog() []ToolInfo {
-	names := ToolNames()
-	tools := make([]ToolInfo, 0, len(names))
-	for _, name := range names {
-		tools = append(tools, ToolInfo{Name: name, Description: descriptions[name]})
-	}
-	return tools
-}
-
-// ToolNames returns the complete MCP tool set, including workspace discovery
-// which has no generated method group of its own.
-func ToolNames() []string {
-	groups := map[string]bool{"vilox_workspace": true}
-	for _, info := range contracts.Methods {
-		if info.MCP != "" {
-			groups[info.MCP] = true
-		}
-	}
-	names := make([]string, 0, len(groups))
-	for name := range groups {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
-}
-
-// Action preserves meaningful subdomains (case.*, verification.*, evidence.*).
-// Tool membership and authorization remain exclusively in the generated method table.
+// Action is the method name without its resource prefix.
 func Action(tool, method string) string {
-	prefix := map[string]string{"vilox_workspace": "workspace.", "vilox_devices": "device.", "vilox_app": "device.app.", "vilox_screen": "manual.", "vilox_act": "manual.", "vilox_assert": "manual.", "vilox_net_capture": "network.", "vilox_net_mock": "network.", "vilox_test_run": "run.", "vilox_trace": "report.", "vilox_explore": "explore.", "vilox_recording": "recording.", "vilox_repro": "repro."}[tool]
-	if prefix != "" {
-		return strings.TrimPrefix(method, prefix)
-	}
-	return method
+	prefix := strings.TrimPrefix(tool, "vilox_") + "."
+	return strings.TrimPrefix(method, prefix)
 }
 
 func Resolve(tool, action string) string {
 	for method, info := range contracts.Methods {
-		if info.MCP == tool && Action(tool, method) == action {
+		if exposed(tool, method) && info.MCP == tool && Action(tool, method) == action {
 			return method
 		}
 	}
 	return ""
 }
 
-// Tools derives each action schema and annotations after per-method policy filtering.
-func Tools(permits func(string, contracts.MethodInfo) bool) []any {
+// engine.events is an SSE endpoint for CLI and Studio, not a request/response
+// MCP action. AI callers poll run.get instead.
+func exposed(tool, method string) bool {
+	return !(tool == "vilox_engine" && method == "engine.events")
+}
+
+// Tools derives each action schema and annotations from the method contract.
+func Tools() []any {
 	groups := map[string][]string{}
 	for method, info := range contracts.Methods {
-		if info.MCP != "" && permits(method, info) {
+		if info.MCP != "" && exposed(info.MCP, method) {
 			groups[info.MCP] = append(groups[info.MCP], method)
 		}
-	}
-	if _, ok := groups["vilox_workspace"]; !ok {
-		groups["vilox_workspace"] = nil
 	}
 	names := make([]string, 0, len(groups))
 	for name := range groups {
@@ -102,11 +66,6 @@ func Tools(permits func(string, contracts.MethodInfo) bool) []any {
 		variants := []any{}
 		definitions := map[string]any{}
 		readOnly, destructive := true, false
-		if name == "vilox_workspace" {
-			actions = append(actions, "select")
-			variants = append(variants, map[string]any{"properties": map[string]any{"action": map[string]any{"const": "select"}, "workspaceId": map[string]any{"type": "string", "minLength": 1}, "params": map[string]any{"type": "object", "maxProperties": 0}}, "required": []string{"workspaceId"}})
-			readOnly = false
-		}
 		for _, method := range methods {
 			action, info := Action(name, method), contracts.Methods[method]
 			params := contracts.MethodParameters(method)

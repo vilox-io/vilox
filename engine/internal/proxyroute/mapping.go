@@ -2,22 +2,12 @@ package proxyroute
 
 import (
 	"errors"
-	"net"
 	"strconv"
 	"strings"
 )
 
 type Mapping struct {
 	Target, First, Second, Direction string
-}
-
-func TCPPort(address string) (string, error) {
-	_, port, err := net.SplitHostPort(address)
-	number, parseErr := strconv.Atoi(port)
-	if err != nil || parseErr != nil || number < 1 || number > 65535 || strconv.Itoa(number) != port {
-		return "", errors.New("PROXY_ROUTE_PORT_INVALID")
-	}
-	return "tcp:" + port, nil
 }
 
 func validTCP(value string) bool {
@@ -97,22 +87,3 @@ func ReverseMatch(mappings []Mapping, target, device, host string) (bool, error)
 	}
 	return found, nil
 }
-
-// HDC deletes by endpoint strings in its server-wide task table. A matching
-// tuple must designate only this target and reverse direction.
-func HDCUnambiguous(mappings []Mapping, target, device, host string) error {
-	for _, mapping := range mappings {
-		if mapping.First != device || mapping.Second != host {
-			continue
-		}
-		if mapping.Target != "" && mapping.Target != target {
-			return errors.New("HDC_PROXY_REVERSE_TARGET_AMBIGUOUS")
-		}
-		if mapping.Direction != "reverse" {
-			return errors.New("HDC_PROXY_REVERSE_DIRECTION_AMBIGUOUS")
-		}
-	}
-	return nil
-}
-
-func DirectPlan() map[string]string { return map[string]string{"direction": "direct"} }

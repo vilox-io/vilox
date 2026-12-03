@@ -12,13 +12,6 @@ const startupKeepPredicate = `kind IN (
 
 var startupRuntimeTables = []string{
 	"events",
-	"evidence_index",
-	"evidence_objects",
-	"evidence_object_refs",
-	"evidence_workspace_objects",
-	"evidence_workspace_usage",
-	"evidence_reference_revision",
-	"network_index",
 }
 
 // ResetRuntimeState removes every document and index row that belongs to a

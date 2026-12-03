@@ -47,13 +47,6 @@
 - (id)elementSnapshotAttributeDataSource;
 - (int)processID;
 - (id)accessibilityInterface;
-- (id)applicationImpl;
-- (id)currentProcess;
-- (void)waitForQuiescenceIncludingAnimationsIdle:(BOOL)animations isPreEvent:(BOOL)preEvent;
-- (BOOL)eventLoopHasIdled;
-- (BOOL)animationsHaveFinished;
-- (BOOL)isQuiescent;
-- (BOOL)isIdleAnimationWaitEnabled;
 - (NSDictionary *)defaultParameters;
 - (id)requestSnapshotForElement:(id)element attributes:(NSArray *)attributes parameters:(NSDictionary *)parameters error:(NSError **)error;
 - (NSDictionary *)attributesForElement:(id)element attributes:(NSArray *)attributes error:(NSError **)error;
@@ -273,60 +266,6 @@ static NSString *ViloxCanonicalReadValue(NSDictionary *before, NSDictionary *ful
     return ViloxValueProjectionMatches(before, value) && ViloxValueProjectionMatches(after, value) ? value : nil;
 }
 
-// Only a change between bookends from the same capture channel proves that
-// the frame moved while it was read. A disagreement between the standard and
-// visibility channels can also mean an unsupported value projection and must
-// leave text unknown without claiming a retryable UI change.
-static BOOL ViloxEditableCaptureChanged(NSDictionary *before, NSDictionary *full,
-                                         NSDictionary *fullAfter, NSDictionary *after) {
-    if (!before || !full || !fullAfter || !after) return NO;
-    NSArray *keys = @[@"identity", @"type", @"frame", @"id", @"placeholder", @"value", @"truncated",
-                      @"enabled", @"selected", @"focused"];
-    for (NSArray *pair in @[@[before, after], @[full, fullAfter]]) {
-        for (NSString *key in keys) {
-            id first = pair[0][key], last = pair[1][key];
-            if (!first || !last) return NO;
-        }
-    }
-    for (NSArray *pair in @[@[before, after], @[full, fullAfter]]) {
-        for (NSString *key in keys) if (![pair[0][key] isEqual:pair[1][key]]) return YES;
-    }
-    return NO;
-}
-
-static BOOL ViloxValidateEditableIdentities(NSDictionary *before, NSDictionary *after, NSDictionary *visible, NSError **error) {
-    if (![before isKindOfClass:NSDictionary.class] || ![after isKindOfClass:NSDictionary.class] ||
-        ![visible isKindOfClass:NSDictionary.class]) return ViloxCaptureReject(error, @"XCTest editable identity bookend invalid");
-    for (NSDictionary *fields in @[before, after, visible]) {
-        for (id identity in fields) {
-            id facts = fields[identity];
-            if (![identity isKindOfClass:NSString.class] || [identity length] == 0 ||
-                ![facts isKindOfClass:NSDictionary.class] || ![identity isEqual:facts[@"identity"]] ||
-                ![facts[@"type"] isKindOfClass:NSNumber.class] ||
-                !ViloxEditableType([facts[@"type"] unsignedIntegerValue]))
-                return ViloxCaptureReject(error, @"XCTest editable identity bookend invalid");
-        }
-    }
-    if (![[NSSet setWithArray:before.allKeys] isEqualToSet:[NSSet setWithArray:after.allKeys]]) {
-        if (error) *error = ViloxNativeError(@"XCTest standard editable identities changed", ViloxNativeErrorCodeCaptureChanged);
-        return NO;
-    }
-    NSSet *identities = [NSSet setWithArray:visible.allKeys];
-    NSArray *bookends = @[before, after];
-    NSArray *emptyStages = @[@"XCTest standard-before snapshot lacks editable descendants", @"XCTest standard-after snapshot lacks editable descendants"];
-    NSArray *countStages = @[@"XCTest standard-before editable count differs", @"XCTest standard-after editable count differs"];
-    NSArray *identityStages = @[@"XCTest standard-before editable identities differ", @"XCTest standard-after editable identities differ"];
-    for (NSUInteger index = 0; index < bookends.count; index++) {
-        NSDictionary *fields = bookends[index];
-        if (![identities isEqualToSet:[NSSet setWithArray:fields.allKeys]]) {
-            if (error) *error = ViloxEventError(fields.count == 0 && identities.count > 0 ? emptyStages[index] :
-                fields.count != identities.count ? countStages[index] : identityStages[index]);
-            return NO;
-        }
-    }
-    return YES;
-}
-
 static NSString *ViloxCanonicalValue(NSDictionary *before, NSDictionary *full, NSDictionary *fullAfter, NSDictionary *after) {
     if (!ViloxSameCapturedElement(before, full) || !ViloxSameCapturedElement(fullAfter, after) ||
         !ViloxSameCompleteEditable(full, fullAfter)) return nil;
@@ -335,8 +274,8 @@ static NSString *ViloxCanonicalValue(NSDictionary *before, NSDictionary *full, N
         ![before[@"truncated"] isEqual:after[@"truncated"]]) return nil;
     if (first.length == 0) {
         if ([before[@"truncated"] boolValue]) return nil;
-        // Only the raw standard bookends establish empty. Text equal to the
-        // placeholder is still user content when the raw standard value is set.
+        // Only the raw value establishes empty. Text equal to the placeholder
+        // is still user content when the raw value is set.
         return value.length == 0 || [value isEqualToString:full[@"placeholder"]] ? @"" : nil;
     }
     return ViloxValueProjectionMatches(before, value) && ViloxValueProjectionMatches(after, value) ? value : nil;
@@ -657,24 +596,7 @@ static NSDictionary<NSString *, NSNumber *> *ViloxIdentityCounts(NSArray<NSDicti
 typedef NS_ENUM(NSUInteger, ViloxHierarchyProjection) {
     ViloxHierarchyComplete,
     ViloxHierarchyReadiness,
-    ViloxHierarchyEditableBookend,
 };
-
-static NSDictionary *ViloxHierarchyFacts(id<XCUIElementSnapshot> snapshot, NSDictionary *visibility,
-                                        ViloxHierarchyProjection projection, NSUInteger depth, NSSet<NSString *> *fields, NSError **error) {
-    if (projection == ViloxHierarchyEditableBookend && depth > 0) {
-        XCUIElementType type = snapshot.elementType;
-        if (!ViloxEditableType(type)) {
-            NSString *identity = ViloxSnapshotIdentity(snapshot);
-            if (!identity) { ViloxCaptureReject(error, @"XCTest snapshot native AX identity unavailable"); return nil; }
-            // Standard bookends consume full facts only for the root and
-            // editable nodes. Keep every other occurrence for traversal and
-            // AX alias counting without faulting unused attributes through AX.
-            return @{@"identity": identity, @"type": @(type)};
-        }
-    }
-    return ViloxSnapshotFacts(snapshot, visibility, projection != ViloxHierarchyReadiness, fields, error);
-}
 
 static BOOL ViloxMaterializeHierarchy(id<XCUIElementSnapshot> snapshot, NSDictionary *visibility, NSUInteger depth,
                                       ViloxHierarchyProjection projection,
@@ -682,7 +604,7 @@ static BOOL ViloxMaterializeHierarchy(id<XCUIElementSnapshot> snapshot, NSDictio
                                       NSHashTable *ancestors, NSSet<NSString *> *fields, NSError **error) {
     if (depth >= 100 || facts.count >= 10000) return ViloxCaptureReject(error, @"XCTest snapshot hierarchy exceeds budget");
     if ([ancestors containsObject:snapshot]) return ViloxCaptureReject(error, @"XCTest snapshot hierarchy contains a cycle");
-    NSDictionary *node = ViloxHierarchyFacts(snapshot, visibility, projection, depth, fields, error);
+    NSDictionary *node = ViloxSnapshotFacts(snapshot, visibility, projection != ViloxHierarchyReadiness, fields, error);
     if (!node) return NO;
     [ancestors addObject:snapshot];
     // Read children once, while this channel is being materialized. No lazy
@@ -713,7 +635,7 @@ static BOOL ViloxMaterializeHierarchy(id<XCUIElementSnapshot> snapshot, NSDictio
 static NSArray<NSDictionary *> *ViloxCaptureFacts(id<XCUIElementSnapshot> root, NSDictionary *visibility,
                                                  ViloxHierarchyProjection projection,
                                                  NSMutableArray *snapshots, NSMutableArray *children,
-                                                 NSMutableDictionary *editables, NSSet<NSString *> *fields, NSError **error) {
+                                                 NSSet<NSString *> *fields, NSError **error) {
     @try {
         NSMutableArray *facts = [NSMutableArray new];
         NSHashTable *ancestors = [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality];
@@ -722,12 +644,11 @@ static NSArray<NSDictionary *> *ViloxCaptureFacts(id<XCUIElementSnapshot> root, 
         for (NSDictionary *node in facts) {
             if (!ViloxEditableType([node[@"type"] unsignedIntegerValue]) || !ViloxWantsField(fields, @"text")) continue;
             NSString *identity = node[@"identity"];
-            // Full-value queries are AX-bound. Never overwrite an editable or
-            // choose one occurrence when any node shares its native identity.
+            // Full-value queries are AX-bound. Never choose one occurrence
+            // when any node shares its native identity.
             if ([counts[identity] unsignedIntegerValue] != 1) {
                 ViloxCaptureReject(error, @"XCTest editable native AX identity is ambiguous"); return nil;
             }
-            editables[identity] = node;
         }
         return [facts copy];
     } @catch (NSException *exception) {
@@ -912,8 +833,7 @@ static id<XCUIElementSnapshot> ViloxStandardApplicationSnapshot(XCUIApplication 
     }
 }
 
-static NSDictionary *ViloxSampleRootGeometry(id<XCUIElementSnapshot> snapshot, NSInteger orientation,
-                                            NSString **identity, NSError **error) {
+static NSDictionary *ViloxSampleRootGeometry(id<XCUIElementSnapshot> snapshot, NSInteger orientation, NSError **error) {
     NSString *rootIdentity = snapshot ? ViloxSnapshotIdentity(snapshot) : nil;
     if (!rootIdentity) { ViloxCaptureReject(error, @"XCTest sample root native AX identity unavailable"); return nil; }
     CGRect frame = snapshot.frame;
@@ -924,14 +844,13 @@ static NSDictionary *ViloxSampleRootGeometry(id<XCUIElementSnapshot> snapshot, N
         frame.size.width <= 0 || frame.size.height <= 0) {
         ViloxCaptureReject(error, @"foreground application geometry unavailable"); return nil;
     }
-    *identity = rootIdentity;
     return @{@"orientation": @(orientation), @"width": @(frame.size.width),
              @"height": @(frame.size.height), @"foreground": @YES};
 }
 
 // A raw AX hierarchy has no attribute source. XCTest's ordinary query attaches
 // its current process so activationPoint can fault and transform in the native
-// hosting/orientation domain. Keep that same process for both visible bookends.
+// hosting/orientation domain. Keep that same process for the visibility read.
 static id ViloxSnapshotAttributeDataSource(id query, id rootElement, NSError **error) {
     if (!ViloxHasTypedGetter(query, @selector(elementSnapshotAttributeDataSource), @encode(id)) ||
         !ViloxHasTypedGetter(rootElement, @selector(processIdentifier), @encode(int))) {
@@ -1311,7 +1230,7 @@ static BOOL ViloxAlertActionOwnsHit(id<XCUIElementSnapshot> target, id<XCUIEleme
     for (id<XCUIElementSnapshot> subtree in @[currentTarget, hitSnapshot]) {
         NSMutableArray *snapshots = [NSMutableArray new], *children = [NSMutableArray new];
         NSArray<NSDictionary *> *facts = ViloxCaptureFacts(subtree, visibility, ViloxHierarchyReadiness,
-            snapshots, children, [NSMutableDictionary new], fields, error);
+            snapshots, children, fields, error);
         if (!facts) return NO;
         NSUInteger buttonCount = 0, otherCount = 0, textCount = 0, otherControlCount = 0;
         for (NSDictionary *fact in facts) {
@@ -1796,36 +1715,8 @@ static NSNumber *ViloxActivationHitTestReject(NSError **error, ViloxActivationHi
     return nil;
 }
 
-// Diagnose capture invalidation without logging AX identities, application
-// strings, field values, or exception descriptions. Every returned stage is
-// fixed here; the capture is still rejected in its entirety.
-static NSString *ViloxCaptureChange(NSArray<NSDictionary *> *before, NSArray<NSDictionary *> *after,
-                                    NSArray *beforeChildren, NSArray *afterChildren) {
-    if (!after) return @"XCTest screenshot AX after-snapshot unavailable";
-    if (before.count != after.count) return @"XCTest screenshot AX occurrence count changed";
-    if (![beforeChildren isEqualToArray:afterChildren]) return @"XCTest screenshot AX hierarchy changed";
-    NSArray *groups = @[
-        @[@"identity", @"type"], @[@"frame"], @[@"focused"],
-        @[@"id", @"label", @"placeholder", @"value", @"truncated"],
-        @[@"hittable", @"hitPoint", @"activationCandidates"], @[@"enabled", @"selected"], @[@"visible"], @[@"children"]];
-    NSArray *stages = @[
-        @"XCTest screenshot AX identity changed", @"XCTest screenshot AX geometry changed",
-        @"XCTest screenshot AX focus changed", @"XCTest screenshot AX content changed",
-        @"XCTest screenshot AX hitpoint changed", @"XCTest screenshot AX interaction state changed",
-        @"XCTest screenshot AX visibility changed", @"XCTest screenshot AX child identities changed"];
-    for (NSUInteger index = 0; index < before.count; index++) {
-        for (NSUInteger group = 0; group < groups.count; group++) {
-            for (NSString *key in groups[group]) {
-                id first = before[index][key], last = after[index][key];
-                if (first != last && ![first isEqual:last]) return stages[group];
-            }
-        }
-    }
-    return @"XCTest screenshot AX bookends changed";
-}
-
 // Serialize only facts already frozen by their own snapshot channel. This
-// function must not query AX or substitute the other bookend's captured facts.
+// function must not query AX or substitute another capture's facts.
 static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *children, NSString *confirmed) {
     NSArray *frame = facts[@"frame"];
     CGRect rect = CGRectMake([frame[0] doubleValue], [frame[1] doubleValue], [frame[2] doubleValue], [frame[3] doubleValue]);
@@ -1875,29 +1766,6 @@ static NSDictionary *ViloxCandidatePlanInput(NSArray<NSDictionary *> *facts, NSA
     for (NSUInteger index = 0; index < facts.count; index++)
         [nodes addObject:ViloxSerializeCaptureNode(facts[index], children[index], nil)];
     return ViloxFrozenPlanInput(nodes, geometry);
-}
-
-// Preserve each query's complete ordered occurrence list, including aliases
-// and unknown matches. Unrelated nodes may move without requiring page idle.
-static NSArray *ViloxCandidateQueryFacts(NSArray<NSDictionary *> *facts, NSArray<NSDictionary<NSString *, NSIndexSet *> *> *queries, NSError **error) {
-    if (queries.count == 0) { ViloxCaptureReject(error, @"XCTest candidate query plan unavailable"); return nil; }
-    NSMutableArray *result = [NSMutableArray new];
-    for (NSDictionary<NSString *, NSIndexSet *> *query in queries) {
-        NSIndexSet *indices = query[@"matches"], *certain = query[@"certain"];
-        if (indices.count && indices.lastIndex >= facts.count) {
-            ViloxCaptureReject(error, @"XCTest candidate query plan occurrence invalid"); return nil;
-        }
-        NSMutableArray *matches = [NSMutableArray new];
-        [indices enumerateIndexesUsingBlock:^(NSUInteger index, __unused BOOL *stop) {
-            NSMutableDictionary *node = [facts[index] mutableCopy];
-            // The selector independently evaluates hierarchy at both bookends.
-            // This comparison owns only the selected occurrence's scalar facts.
-            [node removeObjectForKey:@"children"];
-            [matches addObject:@{@"facts": [node copy], @"certain": @([certain containsIndex:index])}];
-        }];
-        [result addObject:[matches copy]];
-    }
-    return [result copy];
 }
 
 // These two channels can represent an unchanged native rectangle with a double
@@ -1976,8 +1844,9 @@ static NSDictionary *ViloxScrollVisibility(XCUIApplication *app, XCUIElementQuer
         ViloxRecordScrollReadPlan(@"full", reason, before.count, needed, 1);
         return completePlan;
     };
-    // Editable values require their original standard B/V/A canonicalization;
-    // do not mix a truncated editable channel into a scoped progress read.
+    // A scoped merge compares every needed fact across the standard and
+    // visibility channels. Editable values must not become a cross-channel
+    // stability gate, so read the complete visibility tree instead.
     for (NSDictionary *node in before) if (ViloxEditableType([node[@"type"] unsignedIntegerValue])) return complete(@"editable", NSNotFound);
     NSDictionary *counts = ViloxIdentityCounts(before);
     NSDictionary *plan = planner(ViloxCandidatePlanInput(before, children, geometry), error);
@@ -2064,7 +1933,7 @@ static NSDictionary *ViloxScrollVisibility(XCUIApplication *app, XCUIElementQuer
         id<XCUIElementSnapshot> root = ViloxVisibleSnapshot(elements[index], visibility, source, app, depth, error);
         NSMutableArray *parts = [NSMutableArray new], *partChildren = [NSMutableArray new];
         NSArray *facts = root ? ViloxCaptureFacts(root, visibility, ViloxHierarchyReadiness, parts, partChildren,
-            [NSMutableDictionary new], fields, error) : nil;
+            fields, error) : nil;
         if (!facts) return nil;
         if (![facts[0][@"identity"] isEqual:before[index][@"identity"]]) {
             if (error) *error = ViloxNativeError(@"XCTest scroll visibility root changed", ViloxNativeErrorCodeCaptureChanged);
@@ -2113,41 +1982,12 @@ static NSDictionary *ViloxScrollVisibility(XCUIApplication *app, XCUIElementQuer
     NSLog(@"Vilox native diagnostic: event=scroll_visibility_plan requestId=%@ scope=scroll node_count=%lu visible_count=%lu roots=%lu stem_depth=%lu",
         NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"", (unsigned long)before.count,
         (unsigned long)needed.count, (unsigned long)roots.count, (unsigned long)stemDepth);
-    return @{@"scope": @"scroll", @"facts": [merged copy], @"snapshots": [snapshots copy], @"before": before,
-        @"children": children, @"plan": plan, @"needed": needed, @"source": source};
+    return @{@"scope": @"scroll", @"facts": [merged copy], @"snapshots": [snapshots copy], @"children": children};
 }
 
-static BOOL ViloxScrollVisibilityBookend(NSDictionary *scoped, NSArray *after, NSArray *children,
-    NSDictionary *geometry, NSDictionary *(^planner)(NSDictionary *, NSError **), NSError **error) {
-    NSArray *before = scoped[@"before"];
-    if (before.count != after.count || ![scoped[@"children"] isEqual:children]) {
-        if (error) *error = ViloxNativeError(@"XCTest scroll query structure changed", ViloxNativeErrorCodeCaptureChanged);
-        return NO;
-    }
-    NSDictionary *plan = planner(ViloxCandidatePlanInput(after, children, geometry), error);
-    if (!plan) return NO;
-    if (![scoped[@"plan"] isEqual:plan]) {
-        if (error) *error = ViloxNativeError(@"XCTest scroll query occurrences changed", ViloxNativeErrorCodeCaptureChanged);
-        return NO;
-    }
-    NSIndexSet *needed = scoped[@"needed"];
-    for (NSUInteger index = 0; index < before.count; index++) {
-        for (NSString *key in @[@"identity", @"type", @"id", @"children"]) {
-            if (![before[index][key] isEqual:after[index][key]]) {
-                if (error) *error = ViloxNativeError(@"XCTest scroll standard structure changed", ViloxNativeErrorCodeCaptureChanged);
-                return NO;
-            }
-        }
-        if ([needed containsIndex:index] && !ViloxScopedFactsEqual(before[index], after[index], geometry, YES)) {
-            if (error) *error = ViloxNativeError(@"XCTest scroll standard facts changed", ViloxNativeErrorCodeCaptureChanged);
-            return NO;
-        }
-    }
-    return YES;
-}
-
-// Both bookends inspect the retained target. A changed target can be sampled
-// again before any record; an unreadable snapshot supplies no such evidence.
+// Both scroll checks inspect the retained target. A changed target can be
+// sampled again before any record; an unreadable snapshot supplies no such
+// evidence.
 static BOOL ViloxValidateScrollTarget(id<XCUIElementSnapshot> target,
                                       NSString *expectedIdentity, CGRect expectedFrame, CGPoint point,
                                       XCUIElementType expectedType, NSString *phase, NSError **error) {
@@ -2189,7 +2029,7 @@ static BOOL ViloxValidateScrollTarget(id<XCUIElementSnapshot> target,
 
 // The retained query resolves AX identity only. Its ordinary snapshot and the
 // explicit visibility snapshot can represent the same geometry with different
-// floating-point coordinates. Read both scroll bookends through the same
+// floating-point coordinates. Read both scroll checks through the same
 // visibility channel that supplies targetState's original nativeFrame.
 static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XCUIApplication *app,
                                                        NSString *expectedIdentity, NSString *phase,
@@ -2225,58 +2065,6 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
 }
 
 @implementation ViloxNativeEvents
-+ (NSNumber *)waitForQuiescenceForApplication:(XCUIApplication *)app timeout:(NSTimeInterval)timeout error:(NSError **)error {
-    uint64_t started = mach_absolute_time();
-    NSString *requestId = NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"";
-    @try {
-        if (!NSThread.isMainThread || !ViloxRequires(app, @[@"applicationImpl"])) {
-            if (error) *error = ViloxEventError(@"XCTest quiescence application interface unavailable");
-            return nil;
-        }
-        if (!ViloxHasTypedGetter(app, @selector(isIdleAnimationWaitEnabled), @encode(BOOL))) {
-            if (error) *error = ViloxEventError(@"XCTest quiescence animation policy unavailable");
-            return nil;
-        }
-        // Match XCUIApplication's own quiescence policy on this App instance.
-        BOOL waitAnimations = [(id)app isIdleAnimationWaitEnabled];
-        id implementation = [app applicationImpl];
-        id process = ViloxRequires(implementation, @[@"currentProcess"]) ? [implementation currentProcess] : nil;
-        if (!ViloxRequires(process, @[@"waitForQuiescenceIncludingAnimationsIdle:isPreEvent:",
-                                      @"eventLoopHasIdled", @"animationsHaveFinished", @"isQuiescent"])) {
-            if (error) *error = ViloxEventError(@"XCTest quiescence process interface unavailable");
-            return nil;
-        }
-        double (*getTimeout)(void) = dlsym(RTLD_DEFAULT, "_XCTApplicationStateTimeout");
-        void (*setTimeout)(double) = dlsym(RTLD_DEFAULT, "_XCTSetApplicationStateTimeout");
-        if (!getTimeout || !setTimeout) {
-            if (error) *error = ViloxEventError(@"XCTest quiescence timeout interface unavailable");
-            return nil;
-        }
-        NSLog(@"Vilox native diagnostic: event=quiescence_begin requestId=%@ budget_ms=%.3f waitAnimations=%d", requestId, timeout * 1000, waitAnimations);
-        // One XCTest lane owns this SDK call. Restore its process-wide setting
-        // even if XCTest raises; the action owns the original absolute deadline.
-        double previous = getTimeout();
-        @try {
-            setTimeout(timeout);
-            [process waitForQuiescenceIncludingAnimationsIdle:waitAnimations isPreEvent:NO];
-        } @finally {
-            setTimeout(previous);
-        }
-        BOOL quiescent = [process isQuiescent];
-        NSLog(@"Vilox native diagnostic: event=quiescence_end requestId=%@ duration_ms=%.3f waitAnimations=%d event_loop_idle=%d animations_finished=%d quiescent=%d",
-            requestId, ViloxCaptureMilliseconds(started, mach_absolute_time()), waitAnimations,
-            [process eventLoopHasIdled], [process animationsHaveFinished], quiescent);
-        // XCTest can continue after a monitor error. This flag is an SDK
-        // diagnostic, never proof of hit delivery or application-side success.
-        return @(quiescent);
-    } @catch (__unused NSException *exception) {
-        NSLog(@"Vilox native diagnostic: event=quiescence_exception requestId=%@ duration_ms=%.3f",
-            requestId, ViloxCaptureMilliseconds(started, mach_absolute_time()));
-        if (error) *error = ViloxEventError(@"XCTest quiescence wait raised an exception");
-        return nil;
-    }
-}
-
 + (NSNumber *)foregroundForApplication:(XCUIApplication *)app error:(NSError **)error {
     @try {
         XCUIApplicationState state = app.state;
@@ -2309,39 +2097,6 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                  @"foreground": @(foreground)};
     } @catch (NSException *exception) {
         if (error) *error = ViloxEventError(@"XCTest geometry exception");
-        return nil;
-    }
-}
-+ (NSDictionary *)screenshotForApplication:(XCUIApplication *)app error:(NSError **)error {
-    @try {
-        NSDictionary *before = [self geometryForApplication:app error:error];
-        if (!before || ![before[@"foreground"] boolValue]) {
-            if (error && !*error) *error = ViloxEventError(@"Visual guard application is not foreground");
-            return nil;
-        }
-        // Use the same physical screen coordinate space as capture, without
-        // cropping status bars/windows or publishing another AX observation.
-        XCUIScreenshot *shot = XCUIScreen.mainScreen.screenshot;
-        CGImageRef pixels = shot.image.CGImage;
-        size_t width = pixels ? CGImageGetWidth(pixels) : 0;
-        size_t height = pixels ? CGImageGetHeight(pixels) : 0;
-        if (width == 0 || height == 0 || width > 40000000 / height) {
-            if (error) *error = ViloxEventError(@"Visual guard screenshot geometry unavailable or outside budget");
-            return nil;
-        }
-        NSData *png = shot.PNGRepresentation;
-        if (png.length == 0 || png.length > 32 * 1024 * 1024) {
-            if (error) *error = ViloxEventError(@"Visual guard screenshot unavailable or outside budget");
-            return nil;
-        }
-        NSDictionary *after = [self geometryForApplication:app error:error];
-        if (!after || ![before isEqualToDictionary:after]) {
-            if (error && !*error) *error = ViloxEventError(@"Visual guard application or orientation changed");
-            return nil;
-        }
-        return @{@"geometry": before, @"png": png, @"width": @(width), @"height": @(height)};
-    } @catch (NSException *exception) {
-        if (error) *error = ViloxEventError(@"Visual guard screenshot exception");
         return nil;
     }
 }
@@ -2401,43 +2156,33 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             foreground = [geometry[@"foreground"] boolValue];
             orientation = [geometry[@"orientation"] integerValue];
         }
-        NSString *rootIdentity = nil;
-        id<XCUIElementSnapshot> after = nil;
         XCUIElementQuery *query = foreground ? [app query] : nil;
         NSMutableArray *nodes = [NSMutableArray new], *identities = [NSMutableArray new];
         NSMutableDictionary *bindings = [NSMutableDictionary new];
         NSMutableDictionary *hitPoints = [NSMutableDictionary new], *activationCandidates = [NSMutableDictionary new];
         BOOL keyboardVisible = NO;
         NSUInteger keyboardCount = 0;
-        NSArray *queryFacts = nil;
         NSDictionary *scopedVisibility = nil;
         if (foreground) {
-            NSMutableDictionary *beforeFields = [NSMutableDictionary new], *afterFields = [NSMutableDictionary new];
             NSMutableArray *snapshots = [NSMutableArray new], *children = [NSMutableArray new];
             NSArray *plannedFacts = nil;
             NSArray<NSDictionary<NSString *, NSIndexSet *> *> *queries = nil;
             NSMutableIndexSet *selected = [NSMutableIndexSet new];
             NSMutableArray *selectedElements = [NSMutableArray new];
             id<XCUIElementSnapshot> standard = nil;
-            if (!includeVisibility || wantsText || targeted || visibilityPlan) {
-                // Text consumes the standard raw-value bookend. Without visibility,
-                // the standard hierarchy also supplies the actual node facts.
-                ViloxCapturePhase(&timing, "candidate-standard-before-request");
+            if (!includeVisibility || targeted || visibilityPlan) {
+                ViloxCapturePhase(&timing, "candidate-standard-request");
                 if (current && !current(error)) return nil;
                 standard = ViloxStandardApplicationSnapshot(app, query, error);
-                ViloxCapturePhase(&timing, "candidate-standard-before-materialize");
-                geometry = standard ? ViloxSampleRootGeometry(standard, orientation, &rootIdentity, error) : nil;
+                ViloxCapturePhase(&timing, "candidate-standard-materialize");
+                geometry = standard ? ViloxSampleRootGeometry(standard, orientation, error) : nil;
                 if (!geometry) return nil;
-                NSArray *beforeFacts = wantsText ? ViloxCaptureFacts(standard, nil, ViloxHierarchyEditableBookend,
-                    [NSMutableArray new], [NSMutableArray new], beforeFields, nil, error) : nil;
-                if (wantsText && !beforeFacts) return nil;
                 if (targeted) {
                     plannedFacts = ViloxCaptureFacts(standard, nil, ViloxHierarchyReadiness,
-                        snapshots, children, [NSMutableDictionary new], fields, error);
+                        snapshots, children, fields, error);
                     if (!plannedFacts) return nil;
                     queries = matchingIndices(ViloxCandidatePlanInput(plannedFacts, children, geometry), error);
-                    queryFacts = queries ? ViloxCandidateQueryFacts(plannedFacts, queries, error) : nil;
-                    if (!queryFacts) return nil;
+                    if (!queries) return nil;
                     for (NSDictionary *query in queries) [selected addIndexes:query[@"matches"]];
                     // A query needing every occurrence already requests the
                     // complete V domain; there is no narrower projection here.
@@ -2457,7 +2202,6 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                     // Remote AX roots require the App hierarchy's source. Select
                     // that complete V plan before issuing any target request.
                     if (!targeted) {
-                        queryFacts = nil;
                         [snapshots removeAllObjects]; [children removeAllObjects];
                     }
                     NSLog(@"Vilox native diagnostic: event=candidate_read_plan requestId=%@ scope=%@ query_count=%lu selected_count=%lu",
@@ -2468,7 +2212,7 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             if (visibilityPlan && includeVisibility && bindingIndices && ![fields containsObject:@"clickable"]) {
                 NSMutableArray *standardSnapshots = [NSMutableArray new], *standardChildren = [NSMutableArray new];
                 NSArray *standardFacts = ViloxCaptureFacts(standard, nil, ViloxHierarchyReadiness,
-                    standardSnapshots, standardChildren, [NSMutableDictionary new], fields, error);
+                    standardSnapshots, standardChildren, fields, error);
                 if (!standardFacts) return nil;
                 ViloxCapturePhase(&timing, "scroll-visibility");
                 scopedVisibility = ViloxScrollVisibility(app, query, standardFacts, standardSnapshots, standardChildren,
@@ -2486,15 +2230,12 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                 if (!visibilityPlan || !bindingIndices || [fields containsObject:@"clickable"])
                     ViloxRecordScrollReadPlan(@"full", @"complete_projection", NSNotFound, NSNotFound, 1);
                 ViloxCapturePhase(&timing, "candidate-visibility-context");
-                id rootElement = nil;
                 NSString *requestedIdentity = nil;
-                if (wantsText) {
-                    rootElement = [(id)standard accessibilityElement];
-                } else {
-                    if (!ViloxHasTypedGetter(app, @selector(accessibilityElement), @encode(id))) {
-                        ViloxCaptureReject(error, @"XCTest sample process root ABI unavailable"); return nil;
-                    }
-                    rootElement = [(id)app accessibilityElement];
+                if (!ViloxHasTypedGetter(app, @selector(accessibilityElement), @encode(id))) {
+                    ViloxCaptureReject(error, @"XCTest sample process root ABI unavailable"); return nil;
+                }
+                id rootElement = [(id)app accessibilityElement];
+                if (!wantsText) {
                     requestedIdentity = ViloxAXIdentity(rootElement);
                     if (!requestedIdentity) {
                         ViloxCaptureReject(error, @"XCTest sample process root native AX identity unavailable"); return nil;
@@ -2507,23 +2248,22 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                 ViloxCapturePhase(&timing, "candidate-visibility");
                 if (current && !current(error)) return nil;
                 root = visibility ? ViloxVisibleSnapshot(rootElement, visibility, source, app, 64, error) : nil;
-                if (!wantsText) {
-                    // This projection publishes only V facts. Bind its initial
-                    // geometry to that same root and the frozen requested AX identity.
-                    ViloxCapturePhase(&timing, "candidate-visibility-root");
-                    geometry = root ? ViloxSampleRootGeometry(root, orientation, &rootIdentity, error) : nil;
-                    if (!geometry) return nil;
-                    if (![requestedIdentity isEqualToString:rootIdentity]) {
-                        if (error) *error = ViloxNativeError(@"XCTest sample process root changed", ViloxNativeErrorCodeCaptureChanged);
-                        return nil;
-                    }
+                // Bind the sample geometry to the same root as its published
+                // facts. The requested identity additionally proves the
+                // visibility projection still starts at the App process root.
+                ViloxCapturePhase(&timing, "candidate-visibility-root");
+                geometry = root ? ViloxSampleRootGeometry(root, orientation, error) : nil;
+                if (!geometry) return nil;
+                if (!wantsText && ![requestedIdentity isEqualToString:ViloxSnapshotIdentity(root)]) {
+                    if (error) *error = ViloxNativeError(@"XCTest sample process root changed", ViloxNativeErrorCodeCaptureChanged);
+                    return nil;
                 }
             }
             ViloxCapturePhase(&timing, "candidate-materialize");
             ViloxHierarchyProjection projection = bindTargets && [fields containsObject:@"clickable"]
                 ? ViloxHierarchyComplete : ViloxHierarchyReadiness;
             NSArray *facts = scopedVisibility ? scopedVisibility[@"facts"] : targeted ? plannedFacts : root ? ViloxCaptureFacts(root, visibility, projection,
-                snapshots, children, [NSMutableDictionary new], fields, error) : nil;
+                snapshots, children, fields, error) : nil;
             if (!facts) return nil;
             if (targeted && selected.count) {
                 id rootElement = [(id)standard accessibilityElement];
@@ -2636,56 +2376,32 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                 return YES;
             };
             if (bindTargets && !bindingIndices && !bindSelected([NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, facts.count)], error)) return nil;
-            NSMutableDictionary *fullFields = [NSMutableDictionary new], *targets = [NSMutableDictionary new];
+            NSMutableDictionary *texts = [NSMutableDictionary new];
             for (NSUInteger index = 0; wantsText && index < facts.count; index++) {
-                NSDictionary *node = facts[index], *before = beforeFields[node[@"identity"]];
-                if (!ViloxEditableType([node[@"type"] unsignedIntegerValue]) || !ViloxSameEditableValueTarget(before, node)) continue;
+                NSDictionary *node = facts[index];
+                if (!ViloxEditableType([node[@"type"] unsignedIntegerValue])) continue;
                 XCUIElement *target = nil;
-                if ([before[@"truncated"] boolValue]) {
+                if ([node[@"truncated"] boolValue]) {
                     XCUIElementQuery *scope = index == 0 ? query : descendants;
                     if (!ViloxRequires(scope, @[@"_elementMatchingAccessibilityElementOfSnapshot:"])) {
                         ViloxCaptureReject(error, @"XCTest semantic value binding unavailable"); return nil;
                     }
                     target = [scope _elementMatchingAccessibilityElementOfSnapshot:snapshots[index]];
-                    if (target) targets[node[@"identity"]] = target;
                 }
-                NSDictionary *full = ViloxCompleteEditableFacts(target, before, NO, error);
+                NSDictionary *full = ViloxCompleteEditableFacts(target, node, NO, error);
                 if (!full) return nil;
-                fullFields[node[@"identity"]] = full;
+                NSString *text = ViloxCanonicalReadValue(node, full, full, node);
+                if (text) texts[@(index)] = text;
             }
-            if (wantsText) {
-                ViloxCapturePhase(&timing, "candidate-standard-after-request");
-                after = ViloxStandardApplicationSnapshot(app, query, error);
-                ViloxCapturePhase(&timing, "candidate-standard-after-materialize");
-                if (!after || !ViloxCaptureFacts(after, nil, ViloxHierarchyEditableBookend,
-                    [NSMutableArray new], [NSMutableArray new], afterFields, nil, error)) return nil;
-            }
-            ViloxCapturePhase(&timing, "candidate-semantic-after");
+            ViloxCapturePhase(&timing, "candidate-serialize");
             for (NSUInteger index = 0; index < facts.count; index++) {
                 NSDictionary *node = facts[index];
                 XCUIElementType type = [node[@"type"] unsignedIntegerValue];
-                NSString *text = nil;
-                if (wantsText && ViloxEditableType(type)) {
-                    NSString *identity = node[@"identity"];
-                    NSDictionary *before = beforeFields[identity], *last = afterFields[identity];
-                    if (fullFields[identity] && ViloxSameEditableValueTarget(node, last) &&
-                        [before[@"truncated"] isEqual:last[@"truncated"]]) {
-                        NSDictionary *fullAfter = ViloxCompleteEditableFacts(targets[identity], last, NO, error);
-                        if (!fullAfter) return nil;
-                        // Completing a truncated value resolves its AX target after A.
-                        // Invalidate only the geometry source; afterFields stays frozen.
-                        // The final root read neither repeats nor retries this value read.
-                        if ([last[@"truncated"] boolValue]) after = nil;
-                        text = ViloxCanonicalReadValue(before, fullFields[identity], fullAfter, last);
-                    }
-                    // A changing editor's text is unknown for this read. Its
-                    // unrelated ID/geometry still belong to the actual tree.
-                }
                 if (type == XCUIElementTypeKeyboard) {
                     keyboardCount++;
                     if ([node[@"visible"] boolValue]) keyboardVisible = YES;
                 }
-                [nodes addObject:ViloxSerializeCaptureNode(node, children[index], text)];
+                [nodes addObject:ViloxSerializeCaptureNode(node, children[index], texts[@(index)])];
             }
             if (bindingIndices) {
                 // Select over the final canonical, frozen facts. Keep every
@@ -2701,49 +2417,6 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             NSLog(@"Vilox native diagnostic: event=sample_facts requestId=%@ text=%d bindTargets=%d node_count=%lu keyboard_count=%lu keyboard_visible=%d",
                 NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"", wantsText, bindTargets,
                 (unsigned long)nodes.count, (unsigned long)keyboardCount, targeted ? -1 : keyboardVisible);
-        }
-        NSDictionary *afterGeometry = nil;
-        NSString *afterIdentity = nil;
-        if (foreground) {
-            // Text's A can supply final geometry unless a later native value
-            // completion invalidated it. Reads without text also need this bookend.
-            if (!after) {
-                ViloxCapturePhase(&timing, "candidate-geometry-after-request");
-                if (current && !current(error)) return nil;
-                after = ViloxStandardApplicationSnapshot(app, query, error);
-                if (!after) return nil;
-            }
-            if (scopedVisibility) {
-                ViloxCapturePhase(&timing, "scroll-standard-after-materialize");
-                NSMutableArray *afterSnapshots = [NSMutableArray new], *afterChildren = [NSMutableArray new];
-                NSArray *afterFacts = ViloxCaptureFacts(after, nil, ViloxHierarchyReadiness,
-                    afterSnapshots, afterChildren, [NSMutableDictionary new], fields, error);
-                if (!afterFacts || !ViloxScrollVisibilityBookend(scopedVisibility, afterFacts, afterChildren, geometry, visibilityPlan, error)) return nil;
-            }
-            if (targeted) {
-                ViloxCapturePhase(&timing, "candidate-query-after-materialize");
-                NSMutableArray *afterSnapshots = [NSMutableArray new], *afterChildren = [NSMutableArray new];
-                NSArray *afterFacts = ViloxCaptureFacts(after, nil, ViloxHierarchyReadiness,
-                    afterSnapshots, afterChildren, [NSMutableDictionary new], fields, error);
-                if (!afterFacts) return nil;
-                NSArray *afterQueries = matchingIndices(ViloxCandidatePlanInput(afterFacts, afterChildren, geometry), error);
-                NSArray *afterQueryFacts = afterQueries ? ViloxCandidateQueryFacts(afterFacts, afterQueries, error) : nil;
-                if (!afterQueryFacts) return nil;
-                if (![queryFacts isEqualToArray:afterQueryFacts]) {
-                    if (error) *error = ViloxNativeError(@"XCTest candidate query bookends changed", ViloxNativeErrorCodeCaptureChanged);
-                    return nil;
-                }
-            }
-            ViloxCapturePhase(&timing, "candidate-context-after");
-            afterGeometry = ViloxSampleRootGeometry(after, [(id)app interfaceOrientation], &afterIdentity, error);
-            if (!afterGeometry) return nil;
-        } else {
-            afterGeometry = [self geometryForApplication:app error:error];
-        }
-        if (![geometry isEqualToDictionary:afterGeometry] ||
-            (foreground && (![rootIdentity isEqualToString:afterIdentity] || app.state != XCUIApplicationStateRunningForeground))) {
-            if (error) *error = ViloxNativeError(@"XCTest candidate geometry changed", ViloxNativeErrorCodeCaptureChanged);
-            return nil;
         }
         // Screenshot coordinates use the rendered surface, which can differ
         // from a downsampled panel's nativeBounds. Read its actual UIKit scale.
@@ -2778,9 +2451,9 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
     ViloxCaptureTiming timing = {.started = mach_absolute_time()};
     @try {
         BOOL foreground = app.state == XCUIApplicationStateRunningForeground;
-        // A tree capture already resolves genuine application snapshots at
-        // both bookends. app.frame would resolve that same query again,
-        // so take its size from the frozen root.
+        // A tree capture already resolves a genuine application snapshot.
+        // app.frame would resolve that same query again, so take its size from
+        // the frozen root.
         NSDictionary *geometry = foreground && !wantsTree ? [self geometryForApplication:app error:error] : nil;
         NSInteger treeOrientation = 0;
         if (foreground && wantsTree) {
@@ -2804,48 +2477,34 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         }
         NSMutableArray<id<XCUIElementSnapshot>> *snapshots = [NSMutableArray new];
         NSMutableArray<NSArray<NSNumber *> *> *children = [NSMutableArray new];
-        NSMutableDictionary *editables = [NSMutableDictionary new];
         NSError *visibilityError = nil;
         NSDictionary *visibility = foreground && wantsTree ? ViloxVisibilityAttributes(&visibilityError) : nil;
-        NSMutableDictionary *beforeFields = [NSMutableDictionary new], *fullFields = [NSMutableDictionary new];
-        NSMutableDictionary *afterFields = [NSMutableDictionary new], *visibleAfterFields = [NSMutableDictionary new];
-        NSMutableDictionary *fullAfterFields = [NSMutableDictionary new];
         NSMutableDictionary<NSNumber *, XCUIElement *> *elements = [NSMutableDictionary new];
-        NSMutableDictionary<NSString *, XCUIElement *> *editableTargets = [NSMutableDictionary new];
-        NSMutableArray<NSString *> *editableIdentities = [NSMutableArray new];
-        NSArray<NSDictionary *> *captureFacts = @[], *afterFacts = @[];
-        NSMutableArray *visibleAfterChildren = [NSMutableArray new];
+        NSArray<NSDictionary *> *captureFacts = @[];
         if (foreground && wantsTree) {
-            ViloxCapturePhase(&timing, "standard-before-request");
-            id<XCUIElementSnapshot> before = ViloxStandardApplicationSnapshot(app, rootQuery, error);
-            ViloxCapturePhase(&timing, "standard-before-materialize");
-            NSArray *beforeFacts = before ? ViloxCaptureFacts(before, nil, ViloxHierarchyEditableBookend, [NSMutableArray new], [NSMutableArray new], beforeFields, nil, error) : nil;
-            if (!beforeFacts) return nil;
-            // Materialization validated every root frame component for
-            // finiteness. Its application size must also be nonempty.
-            NSArray *frame = beforeFacts.firstObject[@"frame"];
-            if ([frame[2] doubleValue] <= 0 || [frame[3] doubleValue] <= 0) {
-                if (error) *error = ViloxEventError(@"foreground application geometry unavailable");
+            if (!ViloxHasTypedGetter(app, @selector(accessibilityElement), @encode(id))) {
+                if (error) *error = ViloxEventError(@"XCTest process root ABI unavailable");
                 return nil;
             }
-            geometry = @{@"orientation": @(treeOrientation), @"width": frame[2], @"height": frame[3], @"foreground": @YES};
-            ViloxRecordScrollReadPlan(@"full", @"tree_projection", beforeFacts.count, NSNotFound, 1);
-            ViloxCapturePhase(&timing, "visible-before-context");
-            id rootElement = [(id)before accessibilityElement];
+            id rootElement = [(id)app accessibilityElement];
+            ViloxCapturePhase(&timing, "visible-context");
             __attribute__((objc_precise_lifetime)) id attributeSource = rootElement ? ViloxSnapshotAttributeDataSource(rootQuery, rootElement, &visibilityError) : nil;
-            ViloxCapturePhase(&timing, "visible-before-request");
+            ViloxCapturePhase(&timing, "visible-request");
             id<XCUIElementSnapshot> root = attributeSource && visibility ? ViloxVisibleSnapshot(rootElement, visibility, attributeSource, app, 100, &visibilityError) : nil;
-            ViloxCapturePhase(&timing, "facts-before");
+            ViloxCapturePhase(&timing, "facts");
             // The hierarchy request already contains every structural/scalar
             // fact. hitPoint/suggestedHitpoints would fault AX and transform
             // coordinates separately for every occurrence, including nodes no
             // input selects. Only an explicit clickability query pays this
             // cost; input otherwise establishes its own bound target anchor.
-            captureFacts = root ? ViloxCaptureFacts(root, visibility, hierarchyProjection, snapshots, children, editables, nil, &visibilityError) : nil;
-            if (!captureFacts || !ViloxSameCapturedElement(beforeFacts.firstObject, captureFacts.firstObject)) {
-                if (error && !*error) *error = visibilityError ?: ViloxEventError(@"XCTest complete native visibility root unavailable or changed");
+            captureFacts = root ? ViloxCaptureFacts(root, visibility, hierarchyProjection, snapshots, children,
+                nil, &visibilityError) : nil;
+            geometry = captureFacts ? ViloxSampleRootGeometry(root, treeOrientation, error) : nil;
+            if (!captureFacts || !geometry) {
+                if (error && !*error) *error = visibilityError ?: ViloxEventError(@"XCTest native visibility tree unavailable");
                 return nil;
             }
+            ViloxRecordScrollReadPlan(@"full", @"tree_projection", captureFacts.count, NSNotFound, 1);
             NSDictionary *identityCounts = ViloxIdentityCounts(captureFacts);
             // The SDK identity-binding primitive filters its receiver's current
             // scope. Root and descendants therefore use different receivers.
@@ -2862,61 +2521,8 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                     return nil;
                 }
                 elements[@(index)] = target;
-                if (ViloxEditableType([facts[@"type"] unsignedIntegerValue])) {
-                    editableTargets[identity] = target;
-                    [editableIdentities addObject:identity];
-                }
             }
-            for (NSString *identity in editableIdentities) {
-                NSDictionary *expected = wantsPixels ? editables[identity] : beforeFields[identity];
-                if (!wantsPixels && !ViloxSameEditableValueTarget(expected, editables[identity])) continue;
-                NSDictionary *full = ViloxCompleteEditableFacts(editableTargets[identity], expected, wantsPixels, error);
-                if (!full) return nil;
-                fullFields[identity] = full;
-            }
-            // Image association needs both visibility channels around the PNG.
-            // A tree-only input anchor has no image; its actual target is
-            // checked again at dispatch, without comparing the whole page.
-            if (wantsPixels) {
-                ViloxCapturePhase(&timing, "screenshot");
-                shot = XCUIScreen.mainScreen.screenshot;
-                ViloxCapturePhase(&timing, "visible-after");
-                id<XCUIElementSnapshot> visibleAfter = ViloxVisibleSnapshot(rootElement, visibility, attributeSource, app, 100, &visibilityError);
-                ViloxCapturePhase(&timing, "facts-after");
-                afterFacts = visibleAfter ? ViloxCaptureFacts(visibleAfter, visibility, hierarchyProjection,
-                    [NSMutableArray new], visibleAfterChildren, visibleAfterFields, nil, &visibilityError) : nil;
-                if (![captureFacts isEqualToArray:afterFacts] || ![children isEqualToArray:visibleAfterChildren]) {
-                    if (error && !*error) *error = visibilityError ?: ViloxNativeError(
-                        ViloxCaptureChange(captureFacts, afterFacts, children, visibleAfterChildren),
-                        afterFacts ? ViloxNativeErrorCodeCaptureChanged : ViloxNativeErrorCodeFailure);
-                    return nil;
-                }
-                for (NSString *identity in editableIdentities) {
-                    NSDictionary *full = ViloxCompleteEditableFacts(editableTargets[identity], visibleAfterFields[identity], YES, error);
-                    if (!full) return nil;
-                    fullAfterFields[identity] = full;
-                }
-            }
-            ViloxCapturePhase(&timing, "standard-after-request");
-            id<XCUIElementSnapshot> after = ViloxStandardApplicationSnapshot(app, rootQuery, error);
-            ViloxCapturePhase(&timing, "standard-after-materialize");
-            NSArray *standardAfterFacts = after ? ViloxCaptureFacts(after, nil, ViloxHierarchyEditableBookend,
-                [NSMutableArray new], [NSMutableArray new], afterFields, nil, error) : nil;
-            if (!ViloxSameCapturedElement(captureFacts.firstObject, standardAfterFacts.firstObject)) {
-                if (error && !*error) *error = ViloxEventError(@"XCTest standard-after root changed or identity unavailable");
-                return nil;
-            }
-            if (wantsPixels) {
-                if (!ViloxValidateEditableIdentities(beforeFields, afterFields, editables, error)) return nil;
-            } else {
-                for (NSString *identity in editableIdentities) {
-                    NSDictionary *last = afterFields[identity];
-                    if (!fullFields[identity] || !ViloxSameEditableValueTarget(editables[identity], last)) continue;
-                    NSDictionary *full = ViloxCompleteEditableFacts(editableTargets[identity], last, NO, error);
-                    if (!full) return nil;
-                    fullAfterFields[identity] = full;
-                }
-            }
+            if (wantsPixels) shot = XCUIScreen.mainScreen.screenshot;
             ViloxCapturePhase(&timing, NULL);
         } else {
             ViloxCapturePhase(&timing, "screenshot");
@@ -2936,71 +2542,26 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         NSUInteger pixelWidth = wantsPixels ? CGImageGetWidth(pixels) : (NSUInteger)llround([geometry[@"width"] doubleValue] * UIScreen.mainScreen.scale);
         NSUInteger pixelHeight = wantsPixels ? CGImageGetHeight(pixels) : (NSUInteger)llround([geometry[@"height"] doubleValue] * UIScreen.mainScreen.scale);
         NSMutableArray *nodes = [NSMutableArray arrayWithCapacity:snapshots.count];
-        NSMutableArray *peerNodes = [NSMutableArray arrayWithCapacity:afterFacts.count];
+        NSMutableDictionary<NSNumber *, NSString *> *texts = [NSMutableDictionary new];
+        for (NSUInteger index = 0; index < captureFacts.count; index++) {
+            NSDictionary *facts = captureFacts[index];
+            if (!ViloxEditableType([facts[@"type"] unsignedIntegerValue])) continue;
+            XCUIElement *target = elements[@(index)];
+            if (!target && [facts[@"truncated"] boolValue]) {
+                if (error) *error = ViloxEventError(@"XCTest captured editable target unavailable");
+                return nil;
+            }
+            NSDictionary *full = ViloxCompleteEditableFacts(target, facts, YES, error);
+            if (!full) return nil;
+            NSString *text = ViloxCanonicalReadValue(facts, full, full, facts);
+            if (text) texts[@(index)] = text;
+        }
         BOOL keyboardVisible = NO;
         for (NSUInteger index = 0; index < snapshots.count; index++) {
             NSDictionary *facts = captureFacts[index];
             XCUIElementType type = [facts[@"type"] unsignedIntegerValue];
-            NSString *confirmed = nil;
-            if (ViloxEditableType(type)) {
-                NSString *identity = facts[@"identity"];
-                NSDictionary *full = fullFields[identity];
-                if (wantsPixels) {
-                    // The standard channel proves semantic identity and value;
-                    // its frame need not use the visibility channel's geometry.
-                    // Bind that value to each screenshot bookend separately.
-                    confirmed = ViloxCanonicalReadValue(beforeFields[identity], full, fullAfterFields[identity], afterFields[identity]);
-                    BOOL valuePositionBound = ViloxSameCompleteEditable(full, fullAfterFields[identity]) &&
-                        ViloxSameCapturedElement(full, facts) &&
-                        ViloxSameCapturedElement(fullAfterFields[identity], visibleAfterFields[identity]);
-                    BOOL changed = ViloxEditableCaptureChanged(beforeFields[identity], full, fullAfterFields[identity], afterFields[identity]);
-                    if (changed || !confirmed || !valuePositionBound ||
-                        !ViloxValueProjectionMatches(facts, confirmed) || !ViloxValueProjectionMatches(visibleAfterFields[identity], confirmed)) {
-                        // Keep cross-channel failures distinguishable without
-                        // exposing editable contents or native AX identities.
-                        NSLog(@"Vilox native diagnostic: event=editable_capture_reject before_target=%d before_frame=%d after_target=%d after_frame=%d complete_state=%d complete_value=%d standard_value=%d standard_truncation=%d visible_target=%d before_projection=%d after_projection=%d visible_before_projection=%d visible_after_projection=%d semantic_value=%d visible_after_target=%d",
-                            ViloxSameCapturedElement(beforeFields[identity], full),
-                            [beforeFields[identity][@"frame"] isEqual:full[@"frame"]],
-                            ViloxSameCapturedElement(fullAfterFields[identity], afterFields[identity]),
-                            [fullAfterFields[identity][@"frame"] isEqual:afterFields[identity][@"frame"]],
-                            ViloxSameCompleteEditable(full, fullAfterFields[identity]),
-                            [ViloxRawString(full[@"value"]) isEqualToString:ViloxRawString(fullAfterFields[identity][@"value"])],
-                            [ViloxRawString(beforeFields[identity][@"value"]) isEqualToString:ViloxRawString(afterFields[identity][@"value"])],
-                            [beforeFields[identity][@"truncated"] isEqual:afterFields[identity][@"truncated"]],
-                            ViloxSameCapturedElement(full, facts),
-                            ViloxValueProjectionMatches(beforeFields[identity], ViloxRawString(full[@"value"])),
-                            ViloxValueProjectionMatches(afterFields[identity], ViloxRawString(full[@"value"])),
-                            ViloxValueProjectionMatches(facts, ViloxRawString(full[@"value"])),
-                            ViloxValueProjectionMatches(visibleAfterFields[identity], ViloxRawString(full[@"value"])),
-                            confirmed != nil,
-                            ViloxSameCapturedElement(fullAfterFields[identity], visibleAfterFields[identity]));
-                        if (changed) {
-                            if (error) *error = ViloxNativeError(@"XCTest editable value bookends changed", ViloxNativeErrorCodeCaptureChanged);
-                            return nil;
-                        }
-                        // Visibility bookends already prove the structure and
-                        // screenshot association. A stable disagreement with
-                        // the raw-value channel makes only this editor's text
-                        // unknown; neither channel may supply guessed content.
-                        NSLog(@"Vilox native diagnostic: XCTest complete raw editable value unconfirmed");
-                        confirmed = nil;
-                    }
-                } else {
-                    confirmed = ViloxCanonicalReadValue(beforeFields[identity], full, fullAfterFields[identity], afterFields[identity]);
-                }
-            }
             if (type == XCUIElementTypeKeyboard && [facts[@"visible"] boolValue]) keyboardVisible = YES;
-            [nodes addObject:ViloxSerializeCaptureNode(facts, children[index], confirmed)];
-            if (wantsPixels) [peerNodes addObject:ViloxSerializeCaptureNode(afterFacts[index], visibleAfterChildren[index], confirmed)];
-        }
-        // Root equality already compared the standard-before, visible and
-        // standard-after frames in the same screen coordinate space. Keep the
-        // independent foreground/orientation bookends without another AX read.
-        if ((app.state == XCUIApplicationStateRunningForeground) != foreground ||
-            (foreground && (wantsTree ? [(id)app interfaceOrientation] != treeOrientation :
-                ![geometry isEqualToDictionary:[self geometryForApplication:app error:error]]))) {
-            if (error) *error = ViloxEventError(@"Application or orientation changed during capture");
-            return nil;
+            [nodes addObject:ViloxSerializeCaptureNode(facts, children[index], texts[@(index)])];
         }
         NSMutableArray *nativeIdentities = [NSMutableArray arrayWithCapacity:captureFacts.count];
         NSMutableDictionary<NSNumber *, NSArray<NSNumber *> *> *hitPoints = [NSMutableDictionary new];
@@ -3023,7 +2584,7 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                  @"hitPoints": [hitPoints copy], @"activationCandidates": [activationCandidates copy],
                  @"keyboardVisible": @(keyboardVisible), @"png": wantsPixels ? shot.PNGRepresentation : [NSData data],
                  @"width": @(pixelWidth), @"height": @(pixelHeight)} mutableCopy];
-        if (foreground && wantsTree && wantsPixels) result[@"peerNodes"] = [peerNodes copy];
+        if (foreground && wantsTree && wantsPixels) result[@"peerNodes"] = [nodes copy];
         return [result copy];
     } @catch (NSException *exception) {
         if (error) *error = ViloxEventError(@"XCTest capture exception");

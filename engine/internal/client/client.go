@@ -45,15 +45,6 @@ type Client struct {
 	HTTP             *http.Client
 }
 
-func (c *Client) As(kind string) *Client {
-	if c.RestrictedSocket != "" {
-		return New(c.RestrictedSocket, kind)
-	}
-	child := New(c.Socket, kind)
-	child.HTTP = c.HTTP
-	return child
-}
-
 // DispatchState describes only this client's RPC transport. Even an HTTP
 // response does not establish whether a mutation reached native dispatch or
 // settled: callers must inspect the original request and its durable records.
@@ -199,7 +190,7 @@ func (c *Client) OpenEvents(ctx context.Context, query, lastID string) (*http.Re
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://vilox/events?"+values.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://vilox/v1/events?"+values.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}

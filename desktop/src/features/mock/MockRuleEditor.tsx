@@ -8,11 +8,12 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { call, StudioError } from "../../bridge";
+import { StudioError } from "../../bridge";
 import { toast } from "../../ui";
 import { CodeEditor } from "../../ui/CodeEditor";
-import type { JSONPatchOperation, MockLibraryWriteResult, MockResponse, MockRule, ProtoPatch } from "../../generated/protocol";
+import type { JSONPatchOperation, MockResponse, MockRule, ProtoPatch } from "../../generated/protocol";
 import { cloneRule, headerRows, newResponse, rowsToHeaders } from "./model";
+import { mockSave, type MockSaveResult } from "./rpc";
 
 interface HeaderRow {
   name: string;
@@ -101,7 +102,7 @@ export function MockRuleEditor({
   fileChanged,
   onReload,
   onFileChanged,
-  onResult,
+  onSaved,
   onClose,
 }: {
   rule: MockRule;
@@ -110,7 +111,7 @@ export function MockRuleEditor({
   fileChanged: boolean;
   onReload: () => void;
   onFileChanged: () => void;
-  onResult: (result: MockLibraryWriteResult) => void;
+  onSaved: (result: MockSaveResult) => Promise<void>;
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState<MockRule>(() => cloneRule(rule));
@@ -223,16 +224,16 @@ export function MockRuleEditor({
     savingRef.current = true;
     setSaving(true);
     try {
-      const result = await call("mock.rule.save", workspace, { expectedHash: baseHash.current, rule: next });
-      const saved = result.library.rules.find((item) => item.ruleId === next.ruleId) ?? next;
-      baseHash.current = saved.hash ?? "";
+      const result = await mockSave(workspace, next, baseHash.current);
+      const saved = result.rule;
+      baseHash.current = result.hash;
       setDraft(cloneRule(saved));
       setResponses(responseDrafts(saved));
       setQueryRows(ruleQueryRows(saved));
       setDirty(false);
       dirtyRef.current = false;
-      onResult(result);
-      toast(`已生效到 ${result.applied.length} 台设备`, "ok");
+      await onSaved(result);
+      toast("规则已保存,已热生效", "ok");
     } catch (reason) {
       if (reason instanceof StudioError && reason.code === "MOCK_FILE_CHANGED") {
         onFileChanged();

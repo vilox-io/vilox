@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"os"
+	"strings"
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
@@ -27,6 +29,53 @@ type Settings struct {
 	settingsData
 	Revision int64 `json:"revision"`
 }
+
+type connectionView struct {
+	WorkspaceID        string            `json:"workspaceId"`
+	ConnectionID       string            `json:"connectionId"`
+	Provider           string            `json:"provider"`
+	Protocol           string            `json:"protocol"`
+	ExperimentalImages bool              `json:"experimentalImages,omitempty"`
+	ReasoningEffort    string            `json:"reasoningEffort,omitempty"`
+	OutputTokenLimit   int64             `json:"outputTokenLimit,omitempty"`
+	Endpoint           string            `json:"endpoint"`
+	Model              string            `json:"model"`
+	APIKeyEnv          string            `json:"apiKeyEnv,omitempty"`
+	APIKeySet          bool              `json:"apiKeySet"`
+	Headers            map[string]string `json:"headers,omitempty"`
+}
+
+func (s Settings) MarshalJSON() ([]byte, error) {
+	connections := make([]connectionView, len(s.Connections))
+	for index, connection := range s.Connections {
+		connections[index] = connectionView{
+			WorkspaceID:        connection.WorkspaceID,
+			ConnectionID:       connection.ConnectionID,
+			Provider:           connection.Provider,
+			Protocol:           connection.Protocol,
+			ExperimentalImages: connection.ExperimentalImages,
+			ReasoningEffort:    connection.ReasoningEffort,
+			OutputTokenLimit:   connection.OutputTokenLimit,
+			Endpoint:           connection.Endpoint,
+			Model:              connection.Model,
+			APIKeyEnv:          connection.APIKeyEnv,
+			APIKeySet:          connection.APIKey != "" || os.Getenv(connection.APIKeyEnv) != "",
+			Headers:            connection.Headers,
+		}
+	}
+	return json.Marshal(struct {
+		WorkspaceID string            `json:"workspaceId"`
+		Connections []connectionView  `json:"connections"`
+		Bindings    map[string]string `json:"bindings"`
+		Revision    int64             `json:"revision"`
+	}{
+		WorkspaceID: s.WorkspaceID,
+		Connections: connections,
+		Bindings:    s.Bindings,
+		Revision:    s.Revision,
+	})
+}
+
 type SettingsUpdate struct {
 	ExpectedRevision int64             `json:"expectedRevision"`
 	Connections      []Config          `json:"connections"`
@@ -85,9 +134,6 @@ func supports(protocol, capability string) bool {
 // Configure replaces a reviewed settings revision atomically, including its
 // capability assignments. There is no partial save-then-bind state.
 func (g *Gateway) Configure(ctx context.Context, workspace string, params map[string]any) (Settings, error) {
-	if err := contracts.Validate("method:model.configure", params); err != nil {
-		return Settings{}, err
-	}
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return Settings{}, err
@@ -157,6 +203,92 @@ func (g *Gateway) Configure(ctx context.Context, workspace string, params map[st
 	}
 	g.retireClients(workspace)
 	return Settings{settingsData: data, Revision: update.ExpectedRevision + 1}, nil
+}
+
+// Set updates the generation connection. With no connection configured it
+// creates one from provider, baseUrl, model and optional apiKeyEnv.
+func (g *Gateway) Set(ctx context.Context, workspace string, params map[string]any) (Settings, error) {
+	current, err := g.Configuration(ctx, workspace)
+	if err != nil {
+		return Settings{}, err
+	}
+	if len(current.Connections) == 0 {
+		provider := strings.ToLower(strings.TrimSpace(stringParam(params, "provider")))
+		baseURL := strings.TrimSpace(stringParam(params, "baseUrl"))
+		modelName := strings.TrimSpace(stringParam(params, "model"))
+		if provider == "" || baseURL == "" || modelName == "" {
+			return Settings{}, errors.New("MODEL_CONNECTION_PARAMETERS_REQUIRED")
+		}
+		protocol, ok := providerProtocol(provider)
+		if !ok || !supports(protocol, GenerateCapability) {
+			return Settings{}, errors.New("MODEL_PROTOCOL_UNSUPPORTED")
+		}
+		connection := Config{
+			WorkspaceID:     workspace,
+			ConnectionID:    "default",
+			Provider:        provider,
+			Protocol:        protocol,
+			Endpoint:        baseURL,
+			Model:           modelName,
+			ReasoningEffort: stringParam(params, "reasoning"),
+			APIKeyEnv:       strings.TrimSpace(stringParam(params, "apiKeyEnv")),
+		}
+		return g.Configure(ctx, workspace, map[string]any{
+			"expectedRevision": current.Revision,
+			"connections":      []Config{connection},
+			"bindings":         map[string]string{GenerateCapability: connection.ConnectionID},
+		})
+	}
+	index := 0
+	if id := current.Bindings[GenerateCapability]; id != "" {
+		for i, connection := range current.Connections {
+			if connection.ConnectionID == id {
+				index = i
+				break
+			}
+		}
+	}
+	if value, ok := params["provider"].(string); ok && value != "" {
+		current.Connections[index].Provider = value
+	}
+	if value, ok := params["model"].(string); ok && value != "" {
+		current.Connections[index].Model = value
+	}
+	if value, ok := params["reasoning"].(string); ok {
+		current.Connections[index].ReasoningEffort = value
+	}
+	bindings := current.Bindings
+	if bindings == nil {
+		bindings = map[string]string{}
+	}
+	bindings[GenerateCapability] = current.Connections[index].ConnectionID
+	return g.Configure(ctx, workspace, map[string]any{
+		"expectedRevision": current.Revision,
+		"connections":      current.Connections,
+		"bindings":         bindings,
+	})
+}
+
+func providerProtocol(provider string) (string, bool) {
+	switch provider {
+	case "openai":
+		return "openai-responses", true
+	case "anthropic":
+		return "anthropic-messages", true
+	case "local":
+		return "chat-completions", true
+	case "typesafe":
+		return "typesafe-systemone", true
+	case "rapidocr":
+		return "rapidocr-api", true
+	default:
+		return "", false
+	}
+}
+
+func stringParam(params map[string]any, key string) string {
+	value, _ := params[key].(string)
+	return value
 }
 
 func (g *Gateway) Start(ctx context.Context, workspace, capability string) (Config, *Session, error) {

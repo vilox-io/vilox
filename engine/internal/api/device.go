@@ -2,209 +2,131 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
-	"time"
 
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
+	"dev.vilox/engine/internal/recording"
 )
 
-func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
-	if strings.HasPrefix(r.Method, "device.wireless.") {
-		return s.wirelessDebugOperation(ctx, r)
-	}
-	if strings.HasPrefix(r.Method, "device.app.sdk.") {
-		return s.appSDKOperation(ctx, p, r)
-	}
-	if strings.HasPrefix(r.Method, "device.app.") {
-		return s.appOperation(ctx, p, r)
-	}
+func (s *Server) deviceOperation(ctx context.Context, _ authz.Principal, r contracts.APIRequest) (any, error) {
 	x := r.Params
-	ws := r.WorkspaceID
 	switch r.Method {
-	case "input.get":
-		var input contracts.NativeInput
-		if _, err := s.Store.GetInWorkspace(ctx, "input", str(x, "inputId"), ws, &input); err != nil {
-			return nil, err
-		}
-		return input, nil
-	case "device.candidates":
-		return s.Store.List(ctx, "discovery_candidate", "")
-	case "media.open":
-		return s.Media.Open(ctx, p.ID, ws, str(x, "deviceId"), str(x, "mode"))
-	case "media.close":
-		return map[string]any{"closed": true}, s.Media.Stop(p.ID, ws, str(x, "sessionId"))
-	case "device.logs.open":
-		return s.Logs.Open(ctx, p.ID, ws, str(x, "deviceId"))
 	case "device.list":
-		devices, err := s.Authority.List(ctx, boolean(x, "refresh"), stringsParam(x, "deviceIds")...)
-		if err != nil {
-			return nil, err
-		}
-		present := devices[:0]
-		for _, device := range devices {
-			if device.Presence.Status == "present" {
-				present = append(present, device)
-			}
-		}
-		for index := range present {
-			present[index] = s.withDeviceProxy(ctx, present[index])
-		}
-		return present, nil
-	case "device.readiness", "device.diagnostics":
-		d, e := s.Authority.Device(ctx, str(x, "deviceId"))
-		if e != nil {
-			return d, e
-		}
-		return s.withDeviceProxy(ctx, d), nil
-	case "device.connection.switchWireless":
-		d, e := s.Authority.ConnectWireless(ctx, ws, str(x, "deviceId"))
-		if e != nil {
-			return d, e
-		}
-		return s.withDeviceProxy(ctx, d), nil
+		return s.Authority.Devices(ctx)
 	case "device.prepare":
-		prepared, err := s.Authority.Prepare(ctx, str(x, "deviceId"), providers.Preparation{WorkspaceID: ws, Artifact: str(x, "artifact"), TestArtifact: str(x, "testArtifact"), TeamID: str(x, "teamId"), Transport: str(x, "transport")})
+		prepared, err := s.Authority.PrepareDevice(ctx, str(x, "deviceId"), providers.Preparation{
+			WorkspaceID:  r.WorkspaceID,
+			Artifact:     str(x, "artifact"),
+			TestArtifact: str(x, "testArtifact"),
+			TeamID:       str(x, "teamId"),
+			Transport:    str(x, "transport"),
+		})
+		if err != nil {
+			return map[string]any{"ok": false, "reason": err.Error()}, nil
+		}
+		_ = prepared
+		return map[string]any{"ok": true}, nil
+	case "device.connect":
+		return s.Authority.ConnectDevice(ctx, str(x, "platform"), str(x, "address"), str(x, "pairingCode"))
+	case "device.rename":
+		return s.Authority.RenameDevice(ctx, str(x, "deviceId"), str(x, "name"))
+	case "device.observe":
+		observation, err := s.Authority.ObserveDevice(ctx, str(x, "deviceId"), boolean(x, "tree"))
 		if err != nil {
 			return nil, err
 		}
-		return s.withDeviceProxy(ctx, prepared.Device), nil
-	case "device.alias":
-		d, e := s.Authority.SetAlias(ctx, str(x, "deviceId"), str(x, "alias"))
-		if e != nil {
-			return d, e
+		result := map[string]any{
+			"screenshot": base64.StdEncoding.EncodeToString(observation.Screenshot),
+			"appId":      observation.AppID,
 		}
-		return s.withDeviceProxy(ctx, d), nil
-	case "manual.open":
-		return s.Authority.Acquire(ctx, ws, str(x, "deviceId"), p.ID, "manual")
-	case "manual.renew":
-		return map[string]any{"renewed": true}, s.Authority.Renew(ctx, ws, str(x, "holdId"), p.ID)
-	case "manual.close":
-		h, e := s.Authority.Hold(ctx, str(x, "holdId"), ws)
-		if e != nil {
-			return nil, e
+		if boolean(x, "tree") {
+			result["tree"] = observation.Tree
 		}
-		if h.PrincipalID != p.ID {
-			return nil, errors.New("FORBIDDEN")
+		return result, nil
+	case "device.act":
+		result, err := s.deviceAct(ctx, x)
+		if err == nil {
+			recording.Default.Capture(r.WorkspaceID, str(x, "deviceId"), str(x, "action"), x)
 		}
-		if s.SDK != nil {
-			if err := s.SDK.CloseHold(ctx, ws, h.HoldID); err != nil {
-				return nil, err
-			}
-		}
-		if err := s.Authority.CloseWebDevice(ctx, ws, h.OwnerID, h.DeviceID); err != nil {
+		return result, err
+	case "device.screen":
+		url, err := s.Media.Screen(ctx, str(x, "deviceId"), int(number(x, "fps")), int(number(x, "maxSide")))
+		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"closed": true}, s.Authority.Release(ctx, ws, h.HoldID)
-	case "manual.stop":
-		device := str(x, "deviceId")
-		err := s.Authority.StopManual(ctx, ws, device, str(x, "holdId"), p.ID)
-		if err == nil && s.SDK != nil {
-			err = s.SDK.CloseHold(ctx, ws, str(x, "holdId"))
-		}
-		return map[string]any{"requested": true, "nativeStopped": false}, err
-	case "manual.observe", "manual.input", "manual.wait", "manual.action", "manual.scroll", "manual.collect":
-		hold := str(x, "holdId")
-		h, e := s.Authority.Hold(ctx, hold, ws)
-		if e != nil {
-			return nil, e
-		}
-		if h.PrincipalID != p.ID {
-			return nil, errors.New("FORBIDDEN")
-		}
-		if r.Method == "manual.observe" {
-			projection := str(x, "projection")
-			if projection == "" {
-				projection = contracts.ObserveCombined
-			}
-			return s.Authority.Observe(ctx, ws, hold, projection, providers.CaptureOptions{Keyboard: true})
-		}
-		switch r.Method {
-		case "manual.wait":
-			request, err := decodeParams[contracts.NativeWaitRequest](x["request"])
-			if err != nil {
-				return nil, err
-			}
-			result, err := s.Authority.WaitNative(ctx, ws, hold, "", request)
-			// Code is set only after entering the wait; earlier admission errors
-			// must remain API errors rather than unavailable wait results.
-			if result.Code != "" {
-				return result, nil
-			}
-			return result, err
-		case "manual.action", "manual.scroll", "manual.collect":
-			var outcome contracts.NativeOperationOutcome
-			var err error
-			switch r.Method {
-			case "manual.action":
-				request, decodeErr := decodeParams[contracts.NativeActionRequest](x["request"])
-				if decodeErr != nil {
-					return nil, decodeErr
-				}
-				outcome, err = s.Authority.ActionNative(ctx, ws, hold, "", request)
-			case "manual.scroll":
-				request, decodeErr := decodeParams[contracts.NativeScrollRequest](x["request"])
-				if decodeErr != nil {
-					return nil, decodeErr
-				}
-				outcome, err = s.Authority.ScrollNative(ctx, ws, hold, "", request)
-			case "manual.collect":
-				request, decodeErr := decodeParams[contracts.NativeCollectRequest](x["request"])
-				if decodeErr != nil {
-					return nil, decodeErr
-				}
-				outcome, err = s.Authority.CollectNative(ctx, ws, hold, "", request)
-			}
-			if outcome.Status == "interrupted" && outcome.Act == nil {
-				stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				_ = s.Authority.StopManual(stopCtx, ws, h.DeviceID, h.HoldID, p.ID)
-				cancel()
-			}
-			return outcome, err
-		}
-		return s.manualInput(ctx, p, ws, h, x)
-	case "device.operation.get":
-		return s.Authority.Operation(ctx, ws, str(x, "operationId"))
+		return map[string]any{"url": url}, nil
+	case "device.logs":
+		return s.Logs.Open(ctx, str(x, "deviceId"), str(x, "since"))
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}
 }
 
-// Manual input gets the same App scope and persisted authority path as workers.
-func (s *Server) manualInput(ctx context.Context, p authz.Principal, ws string, h contracts.Hold, x map[string]any) (any, error) {
-	w, e := s.workspace(ctx, ws)
-	if e != nil {
-		return nil, e
+func (s *Server) deviceAct(ctx context.Context, params map[string]any) (any, error) {
+	request := authority.ActRequest{
+		Action:   str(params, "action"),
+		Selector: params["selector"],
+		Text:     str(params, "text"),
+		Key:      str(params, "key"),
 	}
-	d, e := s.Authority.Device(ctx, h.DeviceID)
-	if e != nil {
-		return nil, e
+	if params["x"] != nil {
+		value := number(params, "x")
+		request.X = &value
 	}
-	params := object(x, "params")
-	if params == nil {
-		params = map[string]any{}
+	if params["y"] != nil {
+		value := number(params, "y")
+		request.Y = &value
 	}
-	target := contracts.AppID(w.Apps, d.Platform, d.Kind)
-	if target == "" {
-		return nil, errors.New("WORKSPACE_APP_NOT_DECLARED")
+	if request.X == nil || request.Y == nil {
+		request.X, request.Y = nil, nil
 	}
-	op := str(x, "operation")
-	if op != "act" {
-		params["app"] = target
-	}
-	obsID := str(x, "observationId")
-
-	result, e := s.Authority.Input(ctx, ws, h.HoldID, "", str(x, "operationId"), op, params, obsID)
-	if e != nil && op != "act" {
-		var unknown *authority.Error
-		if errors.As(e, &unknown) && unknown.Code == "NATIVE_EXECUTION_INTERRUPTED" {
-			stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			s.Authority.StopOwned(stop, ws, h)
-			cancel()
+	if to := str(params, "to"); to != "" {
+		point, err := parsePoint(to)
+		if err != nil {
+			return nil, err
 		}
+		request.To = point
 	}
-	return authority.OperationInput(ws, result), e
+	if err := s.Authority.ActDevice(ctx, str(params, "deviceId"), request); err != nil {
+		return nil, err
+	}
+	return map[string]any{"ok": true}, nil
+}
+
+func number(params map[string]any, key string) float64 {
+	switch value := params[key].(type) {
+	case float64:
+		return value
+	case int:
+		return float64(value)
+	case int64:
+		return float64(value)
+	case json.Number:
+		parsed, _ := value.Float64()
+		return parsed
+	}
+	return 0
+}
+
+func parsePoint(raw string) (*authority.Point, error) {
+	parts := strings.Split(raw, ",")
+	if len(parts) != 2 {
+		return nil, errors.New("DEVICE_POINT_INVALID")
+	}
+	x, err := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+	if err != nil {
+		return nil, errors.New("DEVICE_POINT_INVALID")
+	}
+	y, err := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+	if err != nil {
+		return nil, errors.New("DEVICE_POINT_INVALID")
+	}
+	return &authority.Point{X: x, Y: y}, nil
 }

@@ -52,10 +52,6 @@ export class EditorLayoutReader {
       });
       if (response.responseCode !== 200 || typeof response.result !== 'string') { throw new Error('editor capture response unavailable'); }
       const result = JSON.parse(response.result) as EditorLayoutReply;
-      if (result.preparationId !== this.config.preparationId || result.deviceId !== this.config.deviceId ||
-          result.sourceHash !== this.config.editorSourceHash || typeof result.settled !== 'boolean') {
-        throw new Error('editor capture identity unconfirmed');
-      }
       this.uncertain = !result.settled;
       if (result.editorFailure !== undefined) {
         const failure = result.editorFailure;

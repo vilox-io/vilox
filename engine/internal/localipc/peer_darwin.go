@@ -9,7 +9,3 @@ func peerUID(fd int) (uint32, error) {
 	}
 	return credentials.Uid, nil
 }
-
-func peerPID(fd int) (int, error) {
-	return unix.GetsockoptInt(fd, unix.SOL_LOCAL, unix.LOCAL_PEERPID)
-}

@@ -1,9 +1,9 @@
-// Package protocolsource owns the machine-wide bare clones and compiled
-// protobuf descriptor sets contributed by CLI plugins.
+// Package protocolsource routes protocol descriptor compilation and source
+// reads to CLI plugins. The Engine keeps no repository list or compiler of its
+// own; a plugin resolves app commits and writes the descriptor file it owns.
 package protocolsource
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -13,59 +13,81 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
-	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
-	"time"
 
-	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/extensions"
-	"dev.vilox/engine/internal/netplane/bilibili"
 	"dev.vilox/engine/internal/protodescriptor"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 
+type App struct {
+	Platform  string `json:"platform,omitempty"`
+	Source    string `json:"source,omitempty"`
+	Build     string `json:"build,omitempty"`
+	Commit    string `json:"commit,omitempty"`
+	Workspace string `json:"workspace,omitempty"`
+}
+
+type Resolution struct {
+	Commits  map[string]string `json:"commits"`
+	Fallback map[string]bool   `json:"fallback,omitempty"`
+}
+
+type SourceInfo struct {
+	ID         string
+	Kind       string
+	Plugin     string
+	Name       string
+	Repository string
+	Commit     string
+	Fallback   bool
+}
+
+type SearchResult struct {
+	Source  string `json:"source"`
+	Ref     string `json:"ref"`
+	Title   string `json:"title"`
+	Snippet string `json:"snippet"`
+	Commit  string `json:"commit,omitempty"`
+}
+
+type Document struct {
+	Ref    string `json:"ref"`
+	Body   string `json:"body"`
+	Commit string `json:"commit,omitempty"`
+}
+
+type PublishInput struct {
+	Title  string   `json:"title"`
+	Body   string   `json:"body"`
+	Source string   `json:"source"`
+	Ref    string   `json:"ref"`
+	Tags   []string `json:"tags"`
+}
+
 type Manager struct {
 	Root    string
 	Plugins extensions.Manager
 
-	mu          sync.Mutex
-	runMu       sync.Mutex
-	updating    map[string]bool
-	failures    map[string]contracts.ProtocolSourceError
-	mergedKey   string
-	mergedValue Current
-
-	messageCache map[string]string
+	mu        sync.Mutex
+	compileMu sync.Mutex
+	lastRaw   []byte
+	commits   map[string]string
+	fallbacks map[string]bool
 }
 
-type Current struct {
-	Base64  string
-	SHA256  string
-	Commits map[string]string
-	Sources []contracts.ProtocolSource
-	raw     []byte
-}
-
-type selection struct {
-	Branch     string `json:"branch"`
-	Commit     string `json:"commit"`
-	CompiledAt string `json:"compiledAt"`
-}
-
-type source struct {
+type binding struct {
 	plugin extensions.Installed
-	def    extensions.DescriptorSource
+	source extensions.Source
 }
 
 func New(root string, plugins extensions.Manager) *Manager {
-	return &Manager{Root: root, Plugins: plugins, updating: map[string]bool{}, failures: map[string]contracts.ProtocolSourceError{}, messageCache: map[string]string{}}
+	return &Manager{Root: root, Plugins: plugins, commits: map[string]string{}, fallbacks: map[string]bool{}}
 }
 
 func NewForUser(plugins extensions.Manager) (*Manager, error) {
@@ -76,24 +98,242 @@ func NewForUser(plugins extensions.Manager) (*Manager, error) {
 	return New(filepath.Join(home, ".vilox"), plugins), nil
 }
 
-func (m *Manager) List() ([]contracts.ProtocolSource, error) {
-	sources, err := m.sources()
+func (m *Manager) Resolve(ctx context.Context, app App) (Resolution, error) {
+	result := Resolution{Commits: map[string]string{}, Fallback: map[string]bool{}}
+	plugins, err := m.contextPlugins()
 	if err != nil {
-		return nil, err
+		return result, err
 	}
-	result := make([]contracts.ProtocolSource, 0, len(sources))
-	for _, item := range sources {
-		result = append(result, m.inspect(item))
+	for _, plugin := range plugins {
+		if plugin.ResolveApp == nil {
+			continue
+		}
+		input, err := json.Marshal(app)
+		if err != nil {
+			return result, err
+		}
+		_, output, err := m.Plugins.RunCommand(ctx, plugin.ID, plugin.Version, plugin.ResolveApp.Command, input)
+		if err != nil {
+			return result, err
+		}
+		raw, err := json.Marshal(output)
+		if err != nil {
+			return result, err
+		}
+		var resolved Resolution
+		if json.Unmarshal(raw, &resolved) != nil || resolved.Commits == nil {
+			return result, errors.New("PLUGIN_RESOLVE_APP_OUTPUT_INVALID")
+		}
+		for id, commit := range resolved.Commits {
+			if !validCommit(commit) {
+				return result, errors.New("PLUGIN_RESOLVE_APP_COMMIT_INVALID")
+			}
+			key := sourceKey(plugin.ID, id)
+			result.Commits[id] = commit
+			m.mu.Lock()
+			m.commits[key] = commit
+			m.fallbacks[key] = resolved.Fallback[id]
+			m.mu.Unlock()
+		}
 	}
 	return result, nil
 }
 
+// Descriptor returns the cached descriptor for the app commit. A protocol
+// source with no resolved commit falls back to master.
+func (m *Manager) Descriptor(ctx context.Context, workspace, appCommit string) (string, error) {
+	m.compileMu.Lock()
+	defer m.compileMu.Unlock()
+	bindings, err := m.protocolBindings()
+	if err != nil {
+		return "", err
+	}
+	if len(bindings) == 0 {
+		return "", errors.New("PROTOCOL_SOURCE_NOT_FOUND")
+	}
+	resolved := Resolution{Commits: map[string]string{}, Fallback: map[string]bool{}}
+	if appCommit != "" {
+		resolved, err = m.Resolve(ctx, App{Commit: appCommit, Workspace: workspace})
+		if err != nil {
+			return "", err
+		}
+	}
+	paths := make([]string, 0, len(bindings))
+	for _, item := range bindings {
+		commit := resolved.Commits[item.source.ID]
+		fallback := resolved.Fallback[item.source.ID]
+		if commit == "" {
+			commit = "master"
+			fallback = true
+		}
+		if !validCommit(commit) {
+			return "", errors.New("PROTOCOL_SOURCE_COMMIT_INVALID")
+		}
+		key := sourceKey(item.plugin.ID, item.source.ID)
+		m.mu.Lock()
+		m.commits[key] = commit
+		m.fallbacks[key] = fallback
+		m.mu.Unlock()
+		path := m.descriptorPath(item.plugin.ID, commit)
+		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+			if err = m.compile(ctx, item.plugin, commit, path); err != nil {
+				return "", err
+			}
+		} else if err != nil {
+			return "", err
+		}
+		paths = append(paths, path)
+	}
+	path, raw, err := m.mergedDescriptor(paths)
+	if err != nil {
+		return "", err
+	}
+	m.mu.Lock()
+	m.lastRaw = raw
+	m.mu.Unlock()
+	return path, nil
+}
+
+func (m *Manager) Sources() ([]SourceInfo, error) {
+	bindings, err := m.bindings()
+	if err != nil {
+		return nil, err
+	}
+	result := make([]SourceInfo, 0, len(bindings))
+	for _, item := range bindings {
+		key := sourceKey(item.plugin.ID, item.source.ID)
+		m.mu.Lock()
+		commit, fallback := m.commits[key], m.fallbacks[key]
+		m.mu.Unlock()
+		name := item.source.Name
+		if name == "" {
+			name = item.source.ID
+		}
+		result = append(result, SourceInfo{ID: item.source.ID, Kind: item.source.Kind, Plugin: item.plugin.ID, Name: name, Repository: item.source.Repository, Commit: commit, Fallback: fallback})
+	}
+	return result, nil
+}
+
+// Commits returns the most recent resolved commit per source ID for run.json.
+func (m *Manager) Commits() map[string]string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	result := make(map[string]string, len(m.commits))
+	for key, commit := range m.commits {
+		_, id, ok := strings.Cut(key, "/")
+		if ok {
+			result[id] = commit
+		}
+	}
+	return result
+}
+
+func (m *Manager) Search(ctx context.Context, query string, kinds []string, commit string) ([]SearchResult, error) {
+	plugins, err := m.contextPlugins()
+	if err != nil {
+		return nil, err
+	}
+	payload := map[string]any{"query": query, "commit": commit}
+	if len(kinds) != 0 {
+		payload["kinds"] = kinds
+	}
+	input, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	result := []SearchResult{}
+	for _, plugin := range plugins {
+		if plugin.Context == nil {
+			continue
+		}
+		_, output, err := m.Plugins.RunCommand(ctx, plugin.ID, plugin.Version, plugin.Context.Search, input)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := json.Marshal(output["results"])
+		if err != nil {
+			return nil, err
+		}
+		var values []SearchResult
+		if output["results"] == nil || json.Unmarshal(raw, &values) != nil {
+			return nil, errors.New("PLUGIN_CONTEXT_SEARCH_OUTPUT_INVALID")
+		}
+		for index := range values {
+			values[index].Commit = commit
+		}
+		result = append(result, values...)
+	}
+	return result, nil
+}
+
+func (m *Manager) Read(ctx context.Context, ref, commit string) (Document, error) {
+	plugins, err := m.contextPlugins()
+	if err != nil {
+		return Document{}, err
+	}
+	input, err := json.Marshal(map[string]string{"ref": ref, "commit": commit})
+	if err != nil {
+		return Document{}, err
+	}
+	var last error
+	for _, plugin := range plugins {
+		if plugin.Context == nil {
+			continue
+		}
+		_, output, err := m.Plugins.RunCommand(ctx, plugin.ID, plugin.Version, plugin.Context.Read, input)
+		if err != nil {
+			last = err
+			continue
+		}
+		raw, err := json.Marshal(output)
+		if err != nil {
+			return Document{}, err
+		}
+		var document Document
+		if json.Unmarshal(raw, &document) != nil || document.Ref == "" {
+			return Document{}, errors.New("PLUGIN_CONTEXT_READ_OUTPUT_INVALID")
+		}
+		document.Commit = commit
+		return document, nil
+	}
+	if last != nil {
+		return Document{}, last
+	}
+	return Document{}, errors.New("CONTEXT_READ_FAILED")
+}
+
+func (m *Manager) Publish(ctx context.Context, input PublishInput) (string, error) {
+	plugins, err := m.contextPlugins()
+	if err != nil {
+		return "", err
+	}
+	for _, plugin := range plugins {
+		if plugin.Context == nil || !hasKind(plugin.Sources, "knowledge") {
+			continue
+		}
+		payload, err := json.Marshal(input)
+		if err != nil {
+			return "", err
+		}
+		_, output, err := m.Plugins.RunCommand(ctx, plugin.ID, plugin.Version, plugin.Context.Publish, payload)
+		if err != nil {
+			return "", err
+		}
+		url, _ := output["url"].(string)
+		if url == "" {
+			return "", errors.New("PLUGIN_CONTEXT_PUBLISH_OUTPUT_INVALID")
+		}
+		return url, nil
+	}
+	return "", errors.New("PLUGIN_CONTEXT_PUBLISH_UNAVAILABLE")
+}
+
 func (m *Manager) HasSources(pluginID string) bool {
-	sources, err := m.sources()
+	bindings, err := m.protocolBindings()
 	if err != nil {
 		return false
 	}
-	for _, item := range sources {
+	for _, item := range bindings {
 		if item.plugin.ID == pluginID {
 			return true
 		}
@@ -101,83 +341,28 @@ func (m *Manager) HasSources(pluginID string) bool {
 	return false
 }
 
-func (m *Manager) Update(ctx context.Context, sourceID, branch string) (contracts.ProtocolSource, error) {
-	item, err := m.source(sourceID)
-	if err != nil {
-		return contracts.ProtocolSource{}, err
-	}
-	if branch == "" {
-		branch = item.def.DefaultBranch
-	}
-	if !validBranch(branch) {
-		return contracts.ProtocolSource{}, errors.New("PROTOCOL_SOURCE_BRANCH_INVALID")
-	}
-
-	m.runMu.Lock()
-	defer m.runMu.Unlock()
-	key := m.sourceKey(item)
+// CurrentDescriptor and DescriptorForMessage remain for the capture decoder
+// until it reads a descriptor from the selected run.
+func (m *Manager) CurrentDescriptor(context.Context) (string, error) {
 	m.mu.Lock()
-	m.updating[key] = true
-	delete(m.failures, key)
-	m.mu.Unlock()
-
-	if err := m.prepare(ctx, item); err != nil {
-		m.recordFailure(key, protocolError(err))
-		return m.finish(item, key), nil
+	defer m.mu.Unlock()
+	if len(m.lastRaw) == 0 {
+		return "", nil
 	}
-	commit, err := m.resolve(ctx, item, branch)
-	if err != nil {
-		m.recordFailure(key, protocolError(err))
-		return m.finish(item, key), nil
-	}
-	data, err := m.compile(ctx, item, commit)
-	if err != nil {
-		m.recordFailure(key, protocolError(err))
-		return m.finish(item, key), nil
-	}
-	if err := writeAtomic(m.descriptorPath(item, commit), data); err != nil {
-		m.recordFailure(key, protocolError(err))
-		return m.finish(item, key), nil
-	}
-	value := selection{Branch: branch, Commit: commit, CompiledAt: time.Now().UTC().Format(time.RFC3339Nano)}
-	raw, err := json.MarshalIndent(value, "", "  ")
-	if err == nil {
-		err = writeAtomic(m.selectionPath(item), append(raw, '\n'))
-	}
-	if err != nil {
-		m.recordFailure(key, protocolError(err))
-		return m.finish(item, key), nil
-	}
-	m.mu.Lock()
-	m.mergedKey = ""
-	m.mergedValue = Current{}
-	m.messageCache = map[string]string{}
-	m.mu.Unlock()
-	return m.finish(item, key), nil
-}
-
-func (m *Manager) CurrentDescriptor(ctx context.Context) (string, error) {
-	current, err := m.Current(ctx)
-	if err != nil {
-		return "", err
-	}
-	return current.Base64, nil
+	return base64.StdEncoding.EncodeToString(m.lastRaw), nil
 }
 
 func (m *Manager) DescriptorForMessage(ctx context.Context, message string) (string, error) {
-	current, err := m.Current(ctx)
-	if err != nil || current.Base64 == "" {
+	current, err := m.CurrentDescriptor(ctx)
+	if err != nil || current == "" || message == "" {
 		return "", err
 	}
-	m.mu.Lock()
-	key := m.mergedKey + "\x00" + message
-	if cached, ok := m.messageCache[key]; ok {
-		m.mu.Unlock()
-		return cached, nil
+	raw, err := base64.StdEncoding.DecodeString(current)
+	if err != nil {
+		return "", err
 	}
-	m.mu.Unlock()
 	var set descriptorpb.FileDescriptorSet
-	if err := proto.Unmarshal(current.raw, &set); err != nil {
+	if err := proto.Unmarshal(raw, &set); err != nil {
 		return "", err
 	}
 	file := descriptorMessage(&set, message)
@@ -210,318 +395,160 @@ func (m *Manager) DescriptorForMessage(ctx context.Context, message string) (str
 	if err != nil {
 		return "", err
 	}
-	value := base64.StdEncoding.EncodeToString(data)
-	m.mu.Lock()
-	m.messageCache[key] = value
-	m.mu.Unlock()
-	return value, nil
+	return base64.StdEncoding.EncodeToString(data), nil
 }
 
-func (m *Manager) Current(ctx context.Context) (Current, error) {
-	if err := ctx.Err(); err != nil {
-		return Current{}, err
-	}
-	sources, err := m.sources()
-	if err != nil {
-		return Current{}, err
-	}
-	type ready struct {
-		source
-		value selection
-		desc  string
-		info  fs.FileInfo
-	}
-	values := []ready{}
-	for _, item := range sources {
-		value, err := readSelection(m.selectionPath(item))
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return Current{}, err
-		}
-		desc := m.descriptorPath(item, value.Commit)
-		info, err := os.Stat(desc)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return Current{}, err
-		}
-		values = append(values, ready{source: item, value: value, desc: desc, info: info})
-	}
-	sort.Slice(values, func(i, j int) bool {
-		return values[i].def.ID < values[j].def.ID || values[i].def.ID == values[j].def.ID && values[i].plugin.ID < values[j].plugin.ID
-	})
-	var key strings.Builder
-	for _, item := range values {
-		fmt.Fprintf(&key, "%s/%s@%s:%d:%d\x00", item.plugin.ID, item.def.ID, item.value.Commit, item.info.Size(), item.info.ModTime().UnixNano())
+func (m *Manager) DecoderContext(ctx context.Context) ([]byte, error) {
+	current, err := m.CurrentDescriptor(ctx)
+	if err != nil || current == "" {
+		return nil, err
 	}
 	m.mu.Lock()
-	if m.mergedKey != "" && m.mergedKey == key.String() {
-		cached := Current{Base64: m.mergedValue.Base64, SHA256: m.mergedValue.SHA256, Commits: cloneMap(m.mergedValue.Commits), Sources: append([]contracts.ProtocolSource{}, m.mergedValue.Sources...), raw: append([]byte(nil), m.mergedValue.raw...)}
-		m.mu.Unlock()
-		return cached, nil
+	commits := make([]string, 0, len(m.commits))
+	for key, commit := range m.commits {
+		commits = append(commits, key+"@"+commit)
 	}
 	m.mu.Unlock()
+	sort.Strings(commits)
+	return json.Marshal(map[string]any{"descriptorBase64": current, "source": map[string]any{"kind": "desc", "reference": strings.Join(commits, ",")}, "complete": true})
+}
 
+func (m *Manager) compile(ctx context.Context, plugin extensions.Installed, commit, path string) error {
+	if plugin.Descriptor == nil {
+		return errors.New("PLUGIN_DESCRIPTOR_UNAVAILABLE")
+	}
+	directory := filepath.Dir(path)
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(directory, ".desc-")
+	if err != nil {
+		return err
+	}
+	tempPath := temp.Name()
+	if err := temp.Close(); err != nil {
+		os.Remove(tempPath)
+		return err
+	}
+	if err := os.Remove(tempPath); err != nil {
+		return err
+	}
+	args := []string{"--commit", commit, "--out", tempPath}
+	if _, _, err := m.Plugins.RunDeclared(ctx, plugin.ID, plugin.Version, plugin.Descriptor.Command, args, nil); err != nil {
+		os.Remove(tempPath)
+		return err
+	}
+	info, err := os.Stat(tempPath)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		os.Remove(tempPath)
+		return errors.New("PLUGIN_DESCRIPTOR_FILE_INVALID")
+	}
+	if err := os.Rename(tempPath, path); err != nil {
+		os.Remove(tempPath)
+		return err
+	}
+	return nil
+}
+
+func (m *Manager) mergedDescriptor(paths []string) (string, []byte, error) {
+	if len(paths) == 1 {
+		raw, err := os.ReadFile(paths[0])
+		if err != nil {
+			return "", nil, err
+		}
+		if _, err := protodescriptor.Parse(raw); err != nil {
+			return "", nil, fmt.Errorf("PROTOCOL_DESCRIPTOR_INVALID: %s", err)
+		}
+		return paths[0], raw, nil
+	}
 	set := &descriptorpb.FileDescriptorSet{}
 	byName := map[string]*descriptorpb.FileDescriptorProto{}
-	commits := map[string]string{}
-	reported := []contracts.ProtocolSource{}
-	for _, item := range values {
-		raw, err := os.ReadFile(item.desc)
+	for _, path := range paths {
+		raw, err := os.ReadFile(path)
 		if err != nil {
-			return Current{}, err
+			return "", nil, err
 		}
 		var part descriptorpb.FileDescriptorSet
 		if err := proto.Unmarshal(raw, &part); err != nil {
-			return Current{}, fmt.Errorf("PROTOCOL_DESCRIPTOR_INVALID: %s", item.desc)
+			return "", nil, fmt.Errorf("PROTOCOL_DESCRIPTOR_INVALID: %s", path)
 		}
 		for _, file := range part.File {
-			name := file.GetName()
-			if previous := byName[name]; previous != nil {
+			if previous := byName[file.GetName()]; previous != nil {
 				if !proto.Equal(previous, file) {
-					return Current{}, fmt.Errorf("PROTOCOL_DESCRIPTOR_CONFLICT: %s", name)
+					return "", nil, fmt.Errorf("PROTOCOL_DESCRIPTOR_CONFLICT: %s", file.GetName())
 				}
 				continue
 			}
-			byName[name] = file
+			byName[file.GetName()] = file
 			set.File = append(set.File, file)
 		}
-		commits[item.def.ID] = item.value.Commit
-		description := contracts.ProtocolSource{SourceID: item.def.ID, PluginID: item.plugin.ID, Name: item.def.Name, Repository: item.def.Repository,
-			Branch: item.value.Branch, Commit: item.value.Commit, CompiledAt: item.value.CompiledAt, Branches: []string{}, State: "ready"}
-		reported = append(reported, description)
-	}
-	if len(set.File) == 0 {
-		return Current{Commits: map[string]string{}, Sources: []contracts.ProtocolSource{}}, nil
 	}
 	sort.Slice(set.File, func(i, j int) bool { return set.File[i].GetName() < set.File[j].GetName() })
 	raw, err := proto.MarshalOptions{Deterministic: true}.Marshal(set)
 	if err != nil {
-		return Current{}, err
+		return "", nil, err
 	}
 	if _, err := protodescriptor.Parse(raw); err != nil {
-		return Current{}, fmt.Errorf("PROTOCOL_DESCRIPTOR_INVALID: %s", err)
+		return "", nil, fmt.Errorf("PROTOCOL_DESCRIPTOR_INVALID: %s", err)
 	}
 	sum := sha256.Sum256(raw)
-	current := Current{Base64: base64.StdEncoding.EncodeToString(raw), SHA256: hex.EncodeToString(sum[:]), Commits: commits, Sources: reported, raw: append([]byte(nil), raw...)}
-	m.mu.Lock()
-	m.mergedKey = key.String()
-	m.mergedValue = Current{Base64: current.Base64, SHA256: current.SHA256, Commits: cloneMap(current.Commits), Sources: append([]contracts.ProtocolSource{}, current.Sources...), raw: append([]byte(nil), raw...)}
-	m.messageCache = map[string]string{}
-	m.mu.Unlock()
-	return current, nil
+	path := filepath.Join(m.Root, "protocol", "descriptors", hex.EncodeToString(sum[:8])+".desc")
+	if err := writeAtomic(path, raw); err != nil {
+		return "", nil, err
+	}
+	return path, raw, nil
 }
 
-func (m *Manager) Commits() map[string]string {
-	current, err := m.Current(context.Background())
-	if err != nil {
-		return map[string]string{}
-	}
-	return cloneMap(current.Commits)
-}
-
-func (m *Manager) DecoderContext(ctx context.Context) ([]byte, error) {
-	current, err := m.Current(ctx)
-	if err != nil || current.Base64 == "" {
-		return nil, err
-	}
-	references := make([]string, 0, len(current.Sources))
-	for _, item := range current.Sources {
-		references = append(references, item.SourceID+"@"+item.Commit)
-	}
-	sort.Strings(references)
-	source := map[string]any{"kind": "desc", "reference": strings.Join(references, ","), "sha256": current.SHA256}
-	if len(current.Sources) == 1 {
-		source["commit"] = current.Sources[0].Commit
-		source["endpoint"] = current.Sources[0].Repository
-	}
-	return json.Marshal(map[string]any{"descriptorBase64": current.Base64, "source": source, "complete": true})
-}
-
-func (m *Manager) sources() ([]source, error) {
+func (m *Manager) bindings() ([]binding, error) {
 	plugins, err := m.Plugins.List()
 	if err != nil {
 		return nil, err
 	}
-	result := []source{}
+	result := []binding{}
 	for _, plugin := range plugins {
-		if plugin.Problem != "" {
+		if !plugin.Enabled || plugin.Problem != "" {
 			continue
 		}
-		for _, item := range plugin.DescriptorSources {
-			result = append(result, source{plugin: plugin, def: item})
+		for _, source := range plugin.Sources {
+			result = append(result, binding{plugin: plugin, source: source})
 		}
 	}
 	sort.Slice(result, func(i, j int) bool {
-		return result[i].def.ID < result[j].def.ID || result[i].def.ID == result[j].def.ID && result[i].plugin.ID < result[j].plugin.ID
+		return result[i].source.ID < result[j].source.ID || result[i].source.ID == result[j].source.ID && result[i].plugin.ID < result[j].plugin.ID
 	})
 	return result, nil
 }
 
-func (m *Manager) source(sourceID string) (source, error) {
-	sources, err := m.sources()
-	if err != nil {
-		return source{}, err
-	}
-	var found *source
-	for index := range sources {
-		if sources[index].def.ID != sourceID {
-			continue
-		}
-		if found != nil {
-			return source{}, errors.New("PROTOCOL_SOURCE_AMBIGUOUS")
-		}
-		found = &sources[index]
-	}
-	if found == nil {
-		return source{}, errors.New("PROTOCOL_SOURCE_NOT_FOUND")
-	}
-	return *found, nil
-}
-
-func (m *Manager) inspect(item source) contracts.ProtocolSource {
-	key := m.sourceKey(item)
-	m.mu.Lock()
-	updating := m.updating[key]
-	failure, failed := m.failures[key]
-	m.mu.Unlock()
-	result := contracts.ProtocolSource{SourceID: item.def.ID, PluginID: item.plugin.ID, Name: item.def.Name, Repository: item.def.Repository,
-		Branches: branches(context.Background(), m.repositoryPath(item)), State: "missing"}
-	if updating {
-		result.State = "updating"
-		return result
-	}
-	value, err := readSelection(m.selectionPath(item))
-	if err == nil {
-		result.Branch, result.Commit, result.CompiledAt = value.Branch, value.Commit, value.CompiledAt
-		if info, statErr := os.Stat(m.descriptorPath(item, value.Commit)); statErr == nil && !info.IsDir() {
-			result.State = "ready"
-		} else {
-			result.State = "failed"
-			result.Error = contracts.ProtocolSourceError{Message: "descriptor file is missing"}
-		}
-	}
-	if failed {
-		result.State = "failed"
-		result.Error = failure
-	}
-	return result
-}
-
-func (m *Manager) prepare(ctx context.Context, item source) error {
-	directory := m.pluginDirectory(item)
-	if err := os.MkdirAll(filepath.Join(directory, "descriptors"), 0o700); err != nil {
-		return err
-	}
-	repository := m.repositoryPath(item)
-	if _, err := os.Stat(repository); errors.Is(err, fs.ErrNotExist) {
-		if err = gitClone(ctx, item.def.Repository, repository); err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
-	}
-	return gitFetch(ctx, repository)
-}
-
-func (m *Manager) resolve(ctx context.Context, item source, branch string) (string, error) {
-	out, err := gitOutput(ctx, m.repositoryPath(item), "rev-parse", "--verify", "--end-of-options", "refs/heads/"+branch+"^{commit}")
-	if err != nil {
-		return "", errors.New("PROTOCOL_SOURCE_BRANCH_UNAVAILABLE")
-	}
-	commit := strings.TrimSpace(string(out))
-	if len(commit) != 40 && len(commit) != 64 {
-		return "", errors.New("PROTOCOL_SOURCE_COMMIT_INVALID")
-	}
-	if _, err := hex.DecodeString(commit); err != nil {
-		return "", errors.New("PROTOCOL_SOURCE_COMMIT_INVALID")
-	}
-	return commit, nil
-}
-
-func (m *Manager) compile(ctx context.Context, item source, commit string) ([]byte, error) {
-	paths, err := tree(ctx, m.repositoryPath(item), commit, item.def.Directory)
+func (m *Manager) protocolBindings() ([]binding, error) {
+	values, err := m.bindings()
 	if err != nil {
 		return nil, err
 	}
-	roots := []string{}
-	for _, name := range paths {
-		if strings.HasSuffix(name, ".proto") {
-			roots = append(roots, name)
+	result := []binding{}
+	for _, item := range values {
+		if item.source.Kind == "protocol" {
+			result = append(result, item)
 		}
 	}
-	if len(roots) == 0 {
-		return nil, errors.New("PROTOCOL_SOURCE_NO_PROTOS")
-	}
-	includes := map[string]string{}
-	thirdParty, err := tree(ctx, m.repositoryPath(item), commit, "third_party")
+	return result, nil
+}
+
+func (m *Manager) contextPlugins() ([]extensions.Installed, error) {
+	plugins, err := m.Plugins.List()
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range thirdParty {
-		if !strings.HasSuffix(name, ".proto") {
-			continue
+	result := []extensions.Installed{}
+	for _, plugin := range plugins {
+		if plugin.Enabled && plugin.Problem == "" && (plugin.Context != nil || plugin.ResolveApp != nil) {
+			result = append(result, plugin)
 		}
-		raw, err := gitOutput(ctx, m.repositoryPath(item), "show", commit+":"+name)
-		if err != nil {
-			return nil, err
-		}
-		includes[strings.TrimPrefix(name, "third_party/")] = string(raw)
 	}
-	bundle, err := bilibili.CompileBapis(ctx, bilibili.BapisInput{Repository: m.repositoryPath(item), Reference: commit, Roots: roots, Includes: includes})
-	if err != nil {
-		return nil, err
-	}
-	return bundle.Descriptor, nil
+	return result, nil
 }
 
-func (m *Manager) pluginDirectory(item source) string {
-	return filepath.Join(m.Root, item.plugin.ID)
-}
-
-func (m *Manager) repositoryPath(item source) string {
-	return filepath.Join(m.pluginDirectory(item), item.def.ID+".git")
-}
-
-func (m *Manager) selectionPath(item source) string {
-	return filepath.Join(m.pluginDirectory(item), item.def.ID+".json")
-}
-
-func (m *Manager) descriptorPath(item source, commit string) string {
-	return filepath.Join(m.pluginDirectory(item), "descriptors", commit+".desc")
-}
-
-func (m *Manager) sourceKey(item source) string {
-	return item.plugin.ID + "/" + item.def.ID
-}
-
-func (m *Manager) recordFailure(key string, value contracts.ProtocolSourceError) {
-	m.mu.Lock()
-	m.failures[key] = value
-	m.mergedKey = ""
-	m.mergedValue = Current{}
-	m.messageCache = map[string]string{}
-	m.mu.Unlock()
-}
-
-func (m *Manager) finish(item source, key string) contracts.ProtocolSource {
-	m.mu.Lock()
-	delete(m.updating, key)
-	m.mu.Unlock()
-	return m.inspect(item)
-}
-
-func readSelection(name string) (selection, error) {
-	var value selection
-	raw, err := os.ReadFile(name)
-	if err != nil {
-		return value, err
-	}
-	err = json.Unmarshal(raw, &value)
-	return value, err
+func (m *Manager) descriptorPath(pluginID, commit string) string {
+	return filepath.Join(m.Root, pluginID, "descriptors", commit+".desc")
 }
 
 func writeAtomic(name string, data []byte) error {
@@ -547,97 +574,23 @@ func writeAtomic(name string, data []byte) error {
 	return os.Rename(temp, name)
 }
 
-func branches(ctx context.Context, repository string) []string {
-	out, err := gitOutput(ctx, repository, "for-each-ref", "--format=%(refname:short)", "refs/heads")
-	if err != nil {
-		return []string{}
-	}
-	result := []string{}
-	for _, line := range strings.Split(string(out), "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			result = append(result, line)
+func sourceKey(pluginID, sourceID string) string {
+	return pluginID + "/" + sourceID
+}
+
+func hasKind(sources []extensions.Source, kind string) bool {
+	for _, source := range sources {
+		if source.Kind == kind {
+			return true
 		}
 	}
-	sort.Strings(result)
-	return result
+	return false
 }
 
-func tree(ctx context.Context, repository, commit, directory string) ([]string, error) {
-	out, err := gitOutput(ctx, repository, "ls-tree", "-r", "-z", "--name-only", commit, "--", directory)
-	if err != nil {
-		if strings.Contains(err.Error(), "Not a valid object name") || strings.Contains(err.Error(), "pathspec") {
-			return []string{}, nil
-		}
-		return nil, err
-	}
-	result := []string{}
-	for _, name := range strings.Split(string(out), "\x00") {
-		if name != "" && path.Clean(name) == name {
-			result = append(result, name)
-		}
-	}
-	sort.Strings(result)
-	return result, nil
-}
+var commitPattern = regexp.MustCompile(`^(?:[0-9a-f]{4,64}|master)$`)
 
-func gitClone(ctx context.Context, repository, directory string) error {
-	command := exec.CommandContext(ctx, "git", "clone", "--bare", "--quiet", "--", repository, directory)
-	var stderr bytes.Buffer
-	command.Stderr = &stderr
-	if err := command.Run(); err != nil {
-		return fmt.Errorf("PROTOCOL_SOURCE_CLONE_FAILED: %s", strings.TrimSpace(stderr.String()))
-	}
-	return nil
-}
-
-func gitFetch(ctx context.Context, repository string) error {
-	return gitRun(ctx, repository, "fetch", "--quiet", "origin", "+refs/heads/*:refs/heads/*")
-}
-
-func gitRun(ctx context.Context, repository string, args ...string) error {
-	_, err := gitOutput(ctx, repository, args...)
-	return err
-}
-
-func gitOutput(ctx context.Context, repository string, args ...string) ([]byte, error) {
-	command := exec.CommandContext(ctx, "git", append([]string{"-C", repository}, args...)...)
-	var stderr bytes.Buffer
-	command.Stderr = &stderr
-	out, err := command.Output()
-	if err != nil {
-		message := strings.TrimSpace(stderr.String())
-		if message == "" {
-			message = err.Error()
-		}
-		return nil, errors.New(message)
-	}
-	return out, nil
-}
-
-func validBranch(value string) bool {
-	return value != "" && !strings.HasPrefix(value, "-") && !strings.ContainsAny(value, " ~^:?*[\\\x00") && !strings.Contains(value, "..") && !strings.HasSuffix(value, "/") && !strings.HasSuffix(value, ".lock")
-}
-
-var protocolPosition = regexp.MustCompile(`([^\s:]+\.proto):(\d+):(\d+):\s*(.+)`)
-
-func protocolError(err error) contracts.ProtocolSourceError {
-	message := err.Error()
-	line := int64(0)
-	file := ""
-	if match := protocolPosition.FindStringSubmatch(message); match != nil {
-		file = match[1]
-		line, _ = strconv.ParseInt(match[2], 10, 64)
-		message = strings.TrimSpace(match[4])
-	}
-	return contracts.ProtocolSourceError{File: file, Line: line, Message: message}
-}
-
-func cloneMap(source map[string]string) map[string]string {
-	result := make(map[string]string, len(source))
-	for key, value := range source {
-		result[key] = value
-	}
-	return result
+func validCommit(value string) bool {
+	return commitPattern.MatchString(value)
 }
 
 func descriptorMessage(set *descriptorpb.FileDescriptorSet, name string) *descriptorpb.FileDescriptorProto {

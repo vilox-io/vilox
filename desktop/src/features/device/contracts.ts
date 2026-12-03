@@ -1,16 +1,5 @@
-import { StudioError, call } from "../../bridge";
-import type { Device, MediaTicket } from "../../generated/protocol";
-
-export type LiveMode = MediaTicket["mode"] | "mjpeg";
-
-export type LiveMediaTicket = Omit<MediaTicket, "mode"> & { mode: LiveMode };
-
-export type DeviceLogRow = {
-  ts: string;
-  level: string;
-  tag: string;
-  message: string;
-};
+import { call, StudioError } from "../../bridge";
+import type { UINode } from "../../generated/protocol";
 
 type FeatureCall = (
   method: string,
@@ -18,50 +7,152 @@ type FeatureCall = (
   params: Record<string, unknown>,
 ) => Promise<unknown>;
 
-// W5 lands these methods in the generated protocol after the UI branch. Keep
-// the untyped boundary here so the rest of Studio still uses contract names.
 const featureCall = call as unknown as FeatureCall;
 
-export async function openLiveMedia(
+export type DeviceScreenTicket = { url: string };
+export type DeviceLogsTicket = { url: string };
+export type DeviceObservation = {
+  screenshot: string;
+  appId: string;
+  tree?: UINode[];
+};
+export type DeviceConnectResult = {
+  deviceId?: string;
+  name?: string;
+  platform?: "android" | "ios" | "harmony";
+};
+export type InstalledApp = {
+  appId: string;
+  name?: string;
+  version?: string;
+};
+
+function ticket(value: unknown, code: string, message: string): { url: string } {
+  if (!value || typeof value !== "object" || typeof (value as { url?: unknown }).url !== "string")
+    throw new StudioError(code, message);
+  return { url: (value as { url: string }).url };
+}
+
+export async function openDeviceScreen(
   workspace: string,
   deviceId: string,
-  mode: LiveMode,
   options?: { fps?: number; maxSide?: number },
-): Promise<LiveMediaTicket> {
-  const value = await featureCall("media.open", workspace, {
-    deviceId,
-    mode,
-    ...(mode === "mjpeg" && options ? options : {}),
-  });
-  if (!value || typeof value !== "object" || typeof (value as { url?: unknown }).url !== "string")
-    throw new StudioError("MEDIA_TICKET_INVALID", "Engine 没有返回有效画面地址。");
-  return value as LiveMediaTicket;
+): Promise<DeviceScreenTicket> {
+  return ticket(
+    await featureCall("device.screen", workspace, {
+      deviceId,
+      ...(options?.fps ? { fps: options.fps } : {}),
+      ...(options?.maxSide ? { maxSide: options.maxSide } : {}),
+    }),
+    "DEVICE_SCREEN_UNAVAILABLE",
+    "设备画面暂不可用。",
+  );
+}
+
+export async function observeDevice(
+  workspace: string,
+  deviceId: string,
+  tree = false,
+): Promise<DeviceObservation> {
+  const value = await featureCall("device.observe", workspace, { deviceId, tree });
+  if (!value || typeof value !== "object" || typeof (value as { screenshot?: unknown }).screenshot !== "string")
+    throw new StudioError("DEVICE_OBSERVE_INVALID", "设备没有返回有效画面。");
+  const observation = value as { screenshot: string; appId?: unknown; tree?: unknown };
+  return {
+    screenshot: observation.screenshot,
+    appId: typeof observation.appId === "string" ? observation.appId : "",
+    tree: Array.isArray(observation.tree) ? observation.tree as UINode[] : undefined,
+  };
+}
+
+export async function actOnDevice(
+  workspace: string,
+  deviceId: string,
+  params: Record<string, unknown>,
+) {
+  return await featureCall("device.act", workspace, { deviceId, ...params });
 }
 
 export async function openDeviceLogs(
   workspace: string,
   deviceId: string,
-): Promise<{ url: string; expiresAt?: string }> {
-  const value = await featureCall("device.logs.open", workspace, { deviceId });
-  if (!value || typeof value !== "object" || typeof (value as { url?: unknown }).url !== "string")
-    throw new StudioError("DEVICE_LOGS_UNAVAILABLE", "当前引擎尚未提供设备日志流。");
-  return value as { url: string; expiresAt?: string };
+  since?: string,
+): Promise<DeviceLogsTicket> {
+  return ticket(
+    await featureCall("device.logs", workspace, { deviceId, ...(since ? { since } : {}) }),
+    "DEVICE_LOGS_UNAVAILABLE",
+    "当前设备日志流不可用。",
+  );
 }
 
-export function liveModeFor(device: Device): LiveMode {
-  if (device.platform === "android")
-    return device.capabilities["preview.h264"]?.status === "available" ? "h264" : "screenshots";
-  return "mjpeg";
+export async function prepareDevice(workspace: string, deviceId: string) {
+  return await featureCall("device.prepare", workspace, { deviceId });
 }
 
-export function thumbnailModeFor(device: Device): LiveMode {
-  return device.platform === "android" ? "screenshots" : "mjpeg";
+export async function renameDevice(workspace: string, deviceId: string, name: string) {
+  return await featureCall("device.rename", workspace, { deviceId, name });
 }
 
-export function readLogRow(value: unknown): DeviceLogRow | null {
-  if (!value || typeof value !== "object") return null;
-  const row = value as Record<string, unknown>;
-  if (typeof row.ts !== "string" || typeof row.level !== "string" ||
-      typeof row.tag !== "string" || typeof row.message !== "string") return null;
-  return { ts: row.ts, level: row.level, tag: row.tag, message: row.message };
+export async function connectDevice(
+  workspace: string,
+  platform: "android" | "ios" | "harmony",
+  address: string,
+  pairingCode?: string,
+): Promise<DeviceConnectResult> {
+  const value = await featureCall("device.connect", workspace, {
+    platform,
+    ...(address.trim() ? { address: address.trim() } : {}),
+    ...(pairingCode?.trim() ? { pairingCode: pairingCode.trim() } : {}),
+  });
+  return value && typeof value === "object" ? value as DeviceConnectResult : {};
+}
+
+export async function listApps(workspace: string, deviceId: string): Promise<InstalledApp[]> {
+  const value = await featureCall("app.list", workspace, { deviceId });
+  const source = Array.isArray(value)
+    ? value
+    : value && typeof value === "object" && Array.isArray((value as { apps?: unknown }).apps)
+      ? (value as { apps: unknown[] }).apps
+      : [];
+  return source.flatMap((item): InstalledApp[] => {
+    if (!item || typeof item !== "object") return [];
+    const app = item as Record<string, unknown>;
+    const appId = typeof app.appId === "string" ? app.appId : typeof app.id === "string" ? app.id : "";
+    if (!appId) return [];
+    return [{
+      appId,
+      ...(typeof app.name === "string" ? { name: app.name } : {}),
+      ...(typeof app.version === "string" ? { version: app.version } : {}),
+    }];
+  });
+}
+
+export async function installApp(workspace: string, deviceId: string, path: string) {
+  return await featureCall("app.install", workspace, { deviceId, path });
+}
+
+export async function uninstallApp(workspace: string, deviceId: string, appId: string) {
+  return await featureCall("app.uninstall", workspace, { deviceId, appId });
+}
+
+export async function launchApp(workspace: string, deviceId: string, appId: string) {
+  return await featureCall("app.launch", workspace, { deviceId, appId });
+}
+
+export async function stopApp(workspace: string, deviceId: string, appId: string) {
+  return await featureCall("app.stop", workspace, { deviceId, appId });
+}
+
+export async function startRecording(
+  workspace: string,
+  deviceId: string,
+  path?: string,
+): Promise<string> {
+  const value = await featureCall("case.record.start", workspace, {
+    deviceId,
+    ...(path ? { path } : {}),
+  });
+  if (!value || typeof value !== "object" || typeof (value as { recordingId?: unknown }).recordingId !== "string")
+    throw new StudioError("RECORDING_START_INVALID", "录制没有返回有效编号。");
+  return (value as { recordingId: string }).recordingId;
 }

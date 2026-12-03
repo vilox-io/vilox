@@ -1,122 +1,86 @@
-import type { MethodParams } from "../generated/protocol";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft,
   ChevronDown,
   ChevronRight,
-  FileText,
+  Download,
+  GitCompare,
   MoreHorizontal,
   Plus,
   RotateCcw,
+  Search,
 } from "lucide-react";
-import { call } from "../bridge";
-import type { Perform } from "../types";
-import type {
-  Device,
-  Run,
-  RunDeviceFailure,
-  Attempt,
-  EvidenceItem,
-  NativeInput,
-  AttemptAttachment,
-  AuthorFailure,
-  CheckResult,
-  CaseDraftBase,
-} from "../generated/protocol";
-import { date, json } from "../components/ui";
+import { subscribe } from "../bridge";
+import { useStudio } from "../StudioContext";
+import {
+  type CaseSummary,
+  type DeviceLike,
+  type RunCell,
+  type RunFlow,
+  type RunGet,
+  type RunPlan,
+  type RunResult,
+  type RunStep,
+  type RunSummary,
+  cancelRun,
+  caseFileName,
+  cellDirectory,
+  cellKey,
+  deviceKindLabel,
+  deviceName,
+  exportRun,
+  formatDuration,
+  getRun,
+  importRun,
+  isRunActive,
+  listCases,
+  listRuns,
+  platformLabel,
+  rpc,
+  rerunRun,
+  runCasePaths,
+  runDeviceIds,
+  runDuration,
+  runFilePath,
+  runStartedAt,
+  saveFlowAsMock,
+} from "../run-submission";
+import { downloadEngineFile, fileName, readEngineText } from "../report-download";
+import { pickRunBundle } from "../report-archive";
 import {
   Badge,
   Button,
-  Drawer,
+  Dialog,
   EmptyState,
   Menu,
   PageHeader,
-  SegmentedControl,
+  Skeleton,
   StatStrip,
-  StatusDot,
   Table,
   Tabs,
   toast,
   type TableColumn,
 } from "../ui";
-import { cacheEvidence, cachedEvidence, EvidenceCacheWriteError, type EvidenceValue, type Report } from "../cache";
-import { downloadReport, type ReportDownloadProgress } from "../report-download";
-import { RunTrace } from "./RunTrace";
-import {
-  coverageTargetLabel,
-  RunQueueSummary,
-  runCounts,
-  runDurationLabel,
-  runKindLabel,
-  runState,
-  runStateLabel,
-  runStateTone,
-} from "./LiveRun";
-import { GoalTrace } from "./GoalTrace";
-import { RunComparison, reportNativeInputs } from "./RunComparison";
-import { ReportDeviceSnapshots } from "./ReportDeviceSnapshots";
+import { LiveRun, RunStats, RunStatusBadge, countCells, runStatusLabel } from "./LiveRun";
+import { AssertionSummary, RunTrace, useEngineFile } from "./RunTrace";
 import { ReportAppReceipts } from "./ReportAppReceipts";
-import { CoverageAssets } from "./CoverageAssets";
+import { ReportDeviceSnapshots } from "./ReportDeviceSnapshots";
+import { RunComparison } from "./RunComparison";
 import { RunLauncher } from "./RunLauncher";
-import { deviceLabel } from "../device-state";
-import type { ReportArchiveSource } from "../report-archive";
-import { useStudio } from "../StudioContext";
-import { AttemptReproActions } from "./settings/AttemptReproActions";
 import "../styles/runs.css";
 
-export async function reviewRecordedCheck(workspace: string, attemptId: string, check: CheckResult, invoke: typeof call = call): Promise<string> {
-  if (check.status === "not_run" || check.status === "skip" || check.assertion?.state !== "available")
-    throw new Error("此检查没有可复核的已执行断言。");
-  if (check.assertion.value || check.assertion.web)
-    throw new Error("此检查的证据类型尚不支持模型复核。");
-  const result = await invoke("model.review", workspace, { attemptId, obligationId: check.obligationId });
-  if (!["pass", "fail", "unverified"].includes(result.status) || typeof result.publicExplanation !== "string")
-    throw new Error("模型复核返回了无效结果。");
-  return `${result.status} · ${result.publicExplanation}`;
-}
+type DetailTab = "steps" | "screenshot" | "tree" | "logs" | "flows";
 
-const authorStages: Record<AuthorFailure["stage"], string> = {
-  beforeEach: "前置步骤 beforeEach",
-  body: "用例正文 body",
-  afterEach: "后置步骤 afterEach",
-  fixture: "fixture 收尾",
-  operation: "作者操作 operation",
+type RunGroup = {
+  root: RunSummary;
+  children: RunSummary[];
 };
 
-type RunListState = {
-  value: "pass" | "failed" | "skipped" | "running" | "cancelled" | "queued";
-  label: "通过" | "失败" | "跳过" | "运行中" | "已取消" | "排队中";
-  tone: "ok" | "err" | "muted" | "info";
+type MatrixRow = {
+  caseId: string;
+  title: string;
+  cells: Record<string, RunCell | undefined>;
+  failed: number;
 };
-
-function runListState(run: Run): RunListState {
-  if (!run.sealedAt) {
-    const started = run.assignments.some(cell =>
-      cell.state === "started" || cell.state === "finished" || cell.attemptIds.length > 0);
-    return started
-      ? { value: "running", label: "运行中", tone: "info" }
-      : { value: "queued", label: "排队中", tone: "muted" };
-  }
-  if (run.lifecycle === "cancelled") return { value: "cancelled", label: "已取消", tone: "muted" };
-  if (run.lifecycle === "passed") return { value: "pass", label: "通过", tone: "ok" };
-  if (run.lifecycle === "failed") return { value: "failed", label: "失败", tone: "err" };
-  const verdict = (run.verdict?.headline ?? "").toLowerCase();
-  if (["skip", "skipped", "not_run", "not-run"].includes(verdict))
-    return { value: "skipped", label: "跳过", tone: "muted" };
-  if (["pass", "passed", "settled_ok"].includes(verdict))
-    return { value: "pass", label: "通过", tone: "ok" };
-  if (["fail", "failed", "flaky", "author_error"].includes(verdict))
-    return { value: "failed", label: "失败", tone: "err" };
-  if (verdict === "cancelled") return { value: "cancelled", label: "已取消", tone: "muted" };
-  return { value: "skipped", label: "跳过", tone: "muted" };
-}
-
-function runKindShort(kind: Run["kind"]) {
-  return kind === "regression" ? "回归"
-    : kind === "exploration" ? "探索"
-      : kind === "draft" ? "草稿"
-        : "复跑";
-}
 
 function formatWhen(value?: string) {
   if (!value) return "—";
@@ -131,1369 +95,1230 @@ function formatWhen(value?: string) {
   });
 }
 
-function relativeWhen(value: string, now = Date.now()) {
-  const parsed = new Date(value).getTime();
-  if (Number.isNaN(parsed)) return "—";
-  const seconds = Math.max(0, Math.floor((now - parsed) / 1000));
+function relativeWhen(value?: string) {
+  if (!value) return "—";
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) return "—";
+  const seconds = Math.max(0, Math.floor((Date.now() - parsed) / 1000));
   if (seconds < 60) return "刚刚";
   if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)} 小时前`;
-  if (seconds < 604800) return `${Math.floor(seconds / 86400)} 天前`;
+  if (seconds < 86_400) return `${Math.floor(seconds / 3600)} 小时前`;
+  if (seconds < 604_800) return `${Math.floor(seconds / 86_400)} 天前`;
   return formatWhen(value);
 }
 
-function caseSummary(titles: string[] | undefined) {
-  if (!titles?.length) return "—";
+function activityTime(run: RunSummary) {
+  return Date.parse(run.finishedAt ?? run.startedAt ?? run.createdAt ?? "") || 0;
+}
+
+function runKindLabel(kind?: string) {
+  if (kind === "qualify" || kind === "qualification") return "资格验证";
+  if (kind === "regression") return "回归运行";
+  return "运行";
+}
+
+function summaryTitle(titles: string[]) {
+  if (!titles.length) return "未记录用例";
   if (titles.length <= 2) return titles.join("、");
   return `${titles[0]} 等 ${titles.length} 个用例`;
 }
 
-function validRegion(bounds?: readonly number[]): bounds is readonly number[] {
-  return !!bounds && bounds.length === 4 && bounds.every((value) => Number.isSafeInteger(value) && value >= 0) &&
-    bounds[2] > bounds[0] && bounds[3] > bounds[1];
-}
-function regionDescription(bounds: readonly number[]) {
-  return `左 ${bounds[0]}、上 ${bounds[1]}、右 ${bounds[2]}、下 ${bounds[3]}（${bounds[2] - bounds[0]} × ${bounds[3] - bounds[1]} 像素）`;
-}
-
-// Bounds refer to the original screenshot. A viewBox clips that same
-// evidence without inventing another screenshot or changing its content hash.
-export function ScreenshotRegion({ source, bounds, width, height, name }: {
-  source: string; bounds: readonly number[]; width: number; height: number; name: string;
-}) {
-  if (!validRegion(bounds) || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0 || bounds[2] > width || bounds[3] > height)
-    return <p className="warning-text">附件范围超出原截图，裁剪预览不可用。</p>;
-  return <svg className="report-screenshot-region" role="img" aria-label={`${name} · 原截图的附件区域`}
-    viewBox={`${bounds[0]} ${bounds[1]} ${bounds[2] - bounds[0]} ${bounds[3] - bounds[1]}`}
-    width={bounds[2] - bounds[0]} height={bounds[3] - bounds[1]} overflow="hidden">
-    <title>{`${name} · 附件区域 ${regionDescription(bounds)}`}</title>
-    <image href={source} width={width} height={height} />
-  </svg>;
-}
-function ScreenshotEvidence({ base64, attachment }: { base64: string; attachment?: AttemptAttachment }) {
-  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
-  const [imageError, setImageError] = useState(false);
-  const source = "data:image/png;base64," + base64;
-  const bounds = attachment?.bounds;
-  const region = validRegion(bounds) ? bounds : null;
-  const canCrop = !!(region && size && region[2] <= size.width && region[3] <= size.height && !imageError);
-  return <figure className="report-screenshot">
-    {bounds && <figcaption>
-      {region ? `附件区域 · ${regionDescription(region)}` : "附件区域不可用"}
-    </figcaption>}
-    {canCrop && size && region && <ScreenshotRegion source={source} bounds={region} width={size.width} height={size.height} name={attachment?.name ?? "附件"} />}
-    {region && size && !canCrop && !imageError && <p className="warning-text">附件范围超出原截图，未生成裁剪预览。</p>}
-    {imageError && <p className="warning-text">原截图无法显示，附件区域预览不可用。</p>}
-    <img hidden={canCrop} src={source} alt="运行截图"
-      onLoad={(event) => setSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
-      onError={() => setImageError(true)} />
-    {canCrop && <details><summary>查看原截图</summary><img src={source} alt="附件所引用的完整原截图" /></details>}
-  </figure>;
+function groupsOf(runs: RunSummary[]) {
+  const byId = new Map(runs.map(run => [run.runId, run]));
+  const groups = new Map<string, RunGroup>();
+  for (const run of runs) {
+    let root = run;
+    const seen = new Set<string>();
+    while (root.rerunOf && byId.has(root.rerunOf) && !seen.has(root.runId)) {
+      seen.add(root.runId);
+      root = byId.get(root.rerunOf)!;
+    }
+    const group = groups.get(root.runId) ?? { root, children: [] };
+    if (run.runId !== root.runId) group.children.push(run);
+    groups.set(root.runId, group);
+  }
+  return [...groups.values()]
+    .map(group => ({
+      ...group,
+      children: group.children.sort((a, b) => activityTime(b) - activityTime(a)),
+    }))
+    .sort((a, b) => Math.max(activityTime(b.root), ...b.children.map(activityTime)) -
+      Math.max(activityTime(a.root), ...a.children.map(activityTime)));
 }
 
-const nativeInputStates: Record<NativeInput["settlement"], { state: string; label: string }> = {
-  not_sent: { state: "unverified", label: "未发送" },
-  rejected_before_effect: { state: "fail", label: "生效前拒绝" },
-  settled_ok: { state: "pass", label: "执行完成" },
-  settled_error: { state: "fail", label: "执行失败（结果已确定）" },
-  running: { state: "running", label: "执行中" },
-  interrupted: { state: "fail", label: "执行中断" },
-};
-function inputState(input: NativeInput) {
-  return nativeInputStates[input.settlement].state;
+function groupRootId(runId: string, groups: RunGroup[]) {
+  return groups.find(group => group.root.runId === runId || group.children.some(run => run.runId === runId))
+    ?.root.runId ?? "";
 }
-function inputResult(input: NativeInput) {
-  return nativeInputStates[input.settlement].label;
+
+function caseTitle(caseId: string, caseIndex: Map<string, CaseSummary>) {
+  return caseIndex.get(caseId)?.title || caseFileName(caseId);
 }
-const nativeDiagnosticStages: Record<NonNullable<NativeInput["diagnostic"]>["stage"], string> = {
-  dispatch: "请求派发", reply: "记录校验", state: "执行关联", persist: "记录持久化",
-};
-const deviceFailureStages: Record<RunDeviceFailure["stage"], string> = {
-  admission: "设备接入", control: "设备连接", network: "网络准备", install: "App 安装", target: "运行目标",
-};
-function ReportNativeTimeline({ report, inputs }: { report: Report; inputs: NativeInput[] }) {
-  const deviceName = (id: string) =>
-    deviceLabel(report.devices?.find((device) => device.deviceId === id), id);
-  const attemptName = (id: string) => {
-    const attempt = report.attempts.find((item) => item.attemptId === id);
-    return attempt ? `第 ${attempt.index + 1} 次尝试 · ${attempt.testId}` : id;
+
+function runCaseTitle(run: RunPlan | undefined, caseId: string, caseIndex: Map<string, CaseSummary>) {
+  const planned = run?.cases?.find(item => typeof item !== "string" && item.path === caseId);
+  return planned && typeof planned !== "string" && planned.title
+    ? planned.title
+    : caseTitle(caseId, caseIndex);
+}
+
+function runTitles(run: RunPlan | RunSummary, caseIndex: Map<string, CaseSummary>) {
+  return (run.cases ?? []).map(item => typeof item === "string"
+    ? caseTitle(item, caseIndex)
+    : item.title || caseTitle(item.path, caseIndex));
+}
+
+function buildMatrix(
+  run: RunPlan | undefined,
+  result: RunResult | null | undefined,
+  caseIndex: Map<string, CaseSummary>,
+) {
+  if (!run) return { rows: [] as MatrixRow[], deviceIds: [] as string[], cells: [] as RunCell[] };
+  const resultCells = result?.cells ?? [];
+  const plannedCells = run.cells?.filter(cell => cell.caseId && cell.deviceId) ?? [];
+  const plannedKeys = plannedCells.length
+    ? new Set(plannedCells.map(cell => cellKey(cell.caseId, cell.deviceId)))
+    : null;
+  const latestResults = new Map<string, RunCell>();
+  for (const cell of resultCells) latestResults.set(cellKey(cell.caseId, cell.deviceId), cell);
+  const caseIds = [...new Set([
+    ...(plannedCells.length ? plannedCells.map(cell => cell.caseId) : runCasePaths(run)),
+    ...resultCells.map(cell => cell.caseId),
+  ])];
+  const deviceIds = [...new Set([
+    ...(plannedCells.length ? plannedCells.map(cell => cell.deviceId) : runDeviceIds(run)),
+    ...resultCells.map(cell => cell.deviceId),
+  ])];
+  const fallback = isRunActive(run.status) ? "queued" : run.status === "cancelled" ? "cancelled" : "skipped";
+  const rows = caseIds.map(caseId => {
+    const cells: Record<string, RunCell | undefined> = {};
+    for (const deviceId of deviceIds) {
+      const key = cellKey(caseId, deviceId);
+      if (plannedKeys && !plannedKeys.has(key) && !latestResults.has(key)) continue;
+      cells[deviceId] = latestResults.get(key) ?? { caseId, deviceId, status: fallback };
+    }
+    const failed = Object.values(cells).filter(cell => cell?.status === "failed").length;
+    const title = resultCells.find(cell => cell.caseId === caseId)?.title
+      || runCaseTitle(run, caseId, caseIndex);
+    return { caseId, title, cells, failed };
+  }).sort((a, b) => b.failed - a.failed || a.title.localeCompare(b.title, "zh-CN"));
+  return {
+    rows,
+    deviceIds,
+    cells: rows.flatMap(row => deviceIds.map(deviceId => row.cells[deviceId]))
+      .filter((cell): cell is RunCell => Boolean(cell)),
   };
+}
+
+function parseJsonLines<T>(text: string) {
+  const values: T[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      values.push(JSON.parse(line) as T);
+    } catch {
+      // A live file can end in a partially written line.
+    }
+  }
+  return values;
+}
+
+function flowId(flow: RunFlow) {
+  return flow.id ?? flow.flowId ?? "";
+}
+
+function flowHost(flow: RunFlow) {
+  if (flow.host) return flow.host;
+  try {
+    return new URL(flow.url ?? "").host;
+  } catch {
+    return flow.url ?? "请求";
+  }
+}
+
+function flowPath(flow: RunFlow) {
+  if (flow.path) return flow.path;
+  try {
+    const url = new URL(flow.url ?? "");
+    return url.pathname + url.search;
+  } catch {
+    return "";
+  }
+}
+
+function flowTone(status?: number | string) {
+  const code = Number(status);
+  if (Number.isFinite(code)) {
+    if (code >= 200 && code < 300) return "ok" as const;
+    if (code >= 400) return "err" as const;
+  }
+  return "muted" as const;
+}
+
+function RunHistory({
+  groups,
+  selectedRunId,
+  onSelect,
+  caseIndex,
+  loading,
+  error,
+  query,
+  setQuery,
+  onNew,
+  canCreate,
+  emptyDescription,
+}: {
+  groups: RunGroup[];
+  selectedRunId: string;
+  onSelect: (runId: string) => void;
+  caseIndex: Map<string, CaseSummary>;
+  loading: boolean;
+  error: string;
+  query: string;
+  setQuery: (value: string) => void;
+  onNew: () => void;
+  canCreate: boolean;
+  emptyDescription: string;
+}) {
+  const selectedRoot = groupRootId(selectedRunId, groups);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(selectedRoot ? [selectedRoot] : []));
+  useEffect(() => {
+    if (!selectedRoot) return;
+    setExpanded(current => current.has(selectedRoot) ? current : new Set(current).add(selectedRoot));
+  }, [selectedRoot]);
   return (
-    <details className="panel">
-      <summary>运行原生时间线 · {inputs.length} 条</summary>
-      <p className="muted">包括运行准备、各次尝试与重试前重置；相同输入只记录一次。</p>
-      <ol className="timeline">
-        {inputs.map((input) => {
-          const origin = report.nativeInputOrigins.find((item) => item.inputId === input.inputId);
-          const attemptId = origin?.attemptId ?? input.attemptId;
+    <aside className="s4-runs-history s4-runs-pane" aria-label="运行历史">
+      <div className="s4-pane-head">
+        <span className="s4-pane-title">运行历史</span>
+        <span className="s4-pane-count">{groups.reduce((total, group) => total + group.children.length + 1, 0)}</span>
+      </div>
+      <div className="s4-history-search">
+        <label className="s4-search">
+          <Search size={14} strokeWidth={1.75} aria-hidden="true" />
+          <input
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+            placeholder="搜索用例或运行"
+            aria-label="搜索运行"
+          />
+        </label>
+      </div>
+      <div className="s4-runs-scroll s4-history-scroll">
+        {loading && !groups.length ? (
+          <div className="s4-pane-pad"><Skeleton lines={7} /></div>
+        ) : error ? (
+          <p className="s4-inline-error s4-pane-pad" role="alert">{error}</p>
+        ) : !groups.length ? (
+          <EmptyState
+            title={query ? "没有匹配的运行" : canCreate ? "还没有运行" : "运行记录暂不可用"}
+            description={query ? "换一个用例名或运行 ID 试试。" : emptyDescription}
+            action={query || !canCreate ? undefined : <Button variant="secondary" size="sm" icon={<Plus size={16} strokeWidth={1.75} />} onClick={onNew}>新建运行</Button>}
+          />
+        ) : groups.map(group => {
+          const open = expanded.has(group.root.runId);
+          const titles = runTitles(group.root, caseIndex);
+          const children = group.children;
           return (
-            <li key={input.inputId} data-input-id={input.inputId}>
-              <span className={"timeline-dot " + inputState(input)} />
-              <time>{date(input.createdAt)}</time>
-              <strong>{input.operation}</strong>
-              <p>{deviceName(input.deviceId)} · {attemptId ? attemptName(attemptId) : "运行层"}{origin?.purpose ? ` · ${origin.purpose}` : ""}</p>
-              <p>{inputResult(input)} · <span className="mono">{input.inputId}</span></p>
-              <p className="muted">{input.execution ? `原生调用：${input.execution.status} · ${input.execution.code ?? ""}` : input.receipt ? `平台工具：${input.receipt.terminalBasis ?? input.receipt.outcome}` : `执行记录：未返回${input.errorCode ? ` · ${input.errorCode}` : ""}`}</p>
-              {input.diagnostic && <p className="warning-text">失败阶段：{nativeDiagnosticStages[input.diagnostic.stage]}，原始原因见详情。</p>}
-              <details>
-                <summary>记录与关联详情</summary>
-                <pre>{json({
-                  inputId: input.inputId,
-                  ownerId: input.ownerId,
-                  deviceId: input.deviceId,
-                  attemptId: input.attemptId,
-                  epoch: input.epoch,
-                  origin,
-                  studioState: input.studioState,
-                  settlement: input.settlement,
-                  certaintyMode: input.certaintyMode,
-                  receipt: input.receipt,
-                  execution: input.execution,
-                  sessionId: input.sessionId,
-                  errorCode: input.errorCode,
-                  diagnostic: input.diagnostic,
-                })}</pre>
-              </details>
-            </li>
+            <div className="s4-history-group" key={group.root.runId}>
+              <div className="s4-history-row-wrap">
+                <button
+                  type="button"
+                  className={"s4-history-row" + (selectedRunId === group.root.runId ? " is-selected" : "")}
+                  onClick={() => onSelect(group.root.runId)}
+                >
+                  <div className="s4-history-row-top">
+                    <RunStatusBadge status={group.root.status} />
+                    <span className="s4-history-time">{relativeWhen(runStartedAt(group.root))}</span>
+                  </div>
+                  <strong>{summaryTitle(titles)}</strong>
+                  <span className="s4-history-meta">
+                    {runKindLabel(group.root.kind)}
+                    {" · "}
+                    {formatDuration(runDuration(group.root))}
+                    {runDeviceIds(group.root).length ? ` · ${runDeviceIds(group.root).length} 台设备` : ""}
+                    {children.length ? ` · ${children.length} 次重跑` : ""}
+                  </span>
+                </button>
+                {!!children.length && (
+                  <button
+                    type="button"
+                    className="s4-history-toggle"
+                    aria-label={open ? "收起重跑记录" : "展开重跑记录"}
+                    aria-expanded={open}
+                    onClick={() => setExpanded(current => {
+                      const next = new Set(current);
+                      if (next.has(group.root.runId)) next.delete(group.root.runId);
+                      else next.add(group.root.runId);
+                      return next;
+                    })}
+                  >
+                    {open ? <ChevronDown size={14} strokeWidth={1.75} /> : <ChevronRight size={14} strokeWidth={1.75} />}
+                  </button>
+                )}
+              </div>
+              {open && children.map(child => (
+                <button
+                  type="button"
+                  className={"s4-history-row s4-history-child" + (selectedRunId === child.runId ? " is-selected" : "")}
+                  key={child.runId}
+                  onClick={() => onSelect(child.runId)}
+                >
+                  <div className="s4-history-row-top">
+                    <RunStatusBadge status={child.status} />
+                    <span className="s4-history-time">{relativeWhen(runStartedAt(child))}</span>
+                  </div>
+                  <strong>重跑 {child.runId.slice(0, 8)}</strong>
+                  <span className="s4-history-meta">{formatDuration(runDuration(child))}</span>
+                </button>
+              ))}
+            </div>
           );
         })}
-      </ol>
-      {!inputs.length && <p className="muted">此运行没有已记录的原生输入。</p>}
-      {!!report.retryLinks.length && (
-        <>
-          <h3>重试因果</h3>
-          {report.retryLinks.map((link) => {
-            const reset = inputs.find((input) => input.inputId === link.baselineInputId);
-            return (
-              <div className="check-card" key={link.attemptId} data-retry-attempt={link.attemptId}>
-                <strong>{deviceName(link.deviceId)} · {link.testId}</strong>
-                <p>{attemptName(link.previousAttemptId)} → {link.reason === "connection" ? "连接恢复后从头执行" : "断言失败后重试"} → {attemptName(link.attemptId)}</p>
-                <p className={!link.baselineInputId || reset?.settlement === "settled_ok" ? "muted" : "warning-text"}>
-                  {link.baselineInputId
-                    ? reset ? `${inputResult(reset)} · ${reset.execution?.code ?? reset.receipt?.terminalBasis ?? "平台调用已返回"}` : "关联的重置记录不可用"
-                    : "新尝试重新运行 fixtures 和 beforeEach；原尝试保留。"}
-                </p>
-                <details><summary>重试关联详情</summary><pre>{json(link)}</pre></details>
-              </div>
-            );
-          })}
-        </>
-      )}
-    </details>
+      </div>
+    </aside>
   );
 }
 
-export function RunTable({
-  runs,
+function ResultMatrix({
+  run,
+  rows,
+  deviceIds,
   devices,
-  open,
+  selectedKey,
+  onSelect,
 }: {
-  runs: Run[];
-  devices: Device[];
-  open: (r: Run) => void;
+  run: RunPlan;
+  rows: MatrixRow[];
+  deviceIds: string[];
+  devices: readonly DeviceLike[];
+  selectedKey: string;
+  onSelect: (cell: RunCell) => void;
 }) {
-  const studio = useStudio();
-  const [launcherOpen, setLauncherOpen] = useState(false);
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [deviceFilter, setDeviceFilter] = useState("all");
-  const [caseTitles, setCaseTitles] = useState<Record<string, string[]>>({});
-  const caseTitlesRef = useRef(caseTitles);
-  caseTitlesRef.current = caseTitles;
-  const detailMode = !!studio.selectedRun && !studio.selectedRun.sealedAt;
-  useEffect(() => {
-    if (!studio.online || !studio.workspace) return;
-    let active = true;
-    for (const run of runs) {
-      if (caseTitlesRef.current[run.runId]) continue;
-      void call("run.details", studio.workspace, { runId: run.runId }).then(details => {
-        if (!active) return;
-        const titles = [...new Map(details.matrix
-          .filter(cell => cell.title?.trim())
-          .map(cell => [cell.testId, cell.title.trim()] as const)).values()];
-        if (titles.length) setCaseTitles(current =>
-          current[run.runId] ? current : { ...current, [run.runId]: titles });
-      }).catch(() => {});
-    }
-    return () => { active = false; };
-  }, [runs, studio.online, studio.workspace]);
-  const deviceChoices = [...new Map(runs.flatMap(run => run.deviceIds.map(id => [id, deviceLabel(devices.find(device => device.deviceId === id), id)]))).entries()];
-  const visibleRuns = runs.filter(run =>
-    (statusFilter === "all" || runListState(run).value === statusFilter) &&
-    (deviceFilter === "all" || run.deviceIds.includes(deviceFilter)));
-  const statusCounts = runs.reduce((counts, run) => {
-    const state = runListState(run).value;
-    if (state === "running" || state === "failed" || state === "pass") counts[state]++;
-    return counts;
-  }, { running: 0, failed: 0, pass: 0 });
-  const statusItems = [
-    { id: "all", label: "全部", count: runs.length },
-    { id: "running", label: "运行中", count: statusCounts.running },
-    { id: "failed", label: "失败", count: statusCounts.failed },
-    { id: "pass", label: "通过", count: statusCounts.pass },
-  ];
-  const newRunReason = !studio.online ? "引擎未连接" : !studio.workspace ? "先选择工作区" : "";
-  const filters = <>
-    <SegmentedControl
-      items={statusItems}
-      value={statusFilter}
-      onChange={setStatusFilter}
-      ariaLabel="筛选运行状态"
-    />
-    <Menu
-      ariaLabel="筛选运行设备"
-      trigger={<><span>设备：{deviceFilter === "all" ? "全部" : deviceChoices.find(([id]) => id === deviceFilter)?.[1] ?? "全部"}</span><ChevronDown size={16} strokeWidth={1.75} /></>}
-      items={[
-        { label: "全部设备", onSelect: () => setDeviceFilter("all") },
-        ...deviceChoices.map(([id, label]) => ({ label, onSelect: () => setDeviceFilter(id) })),
-      ]}
-    />
-  </>;
-  const resetFilters = () => { setStatusFilter("all"); setDeviceFilter("all"); };
-  const columns: Array<TableColumn<Run>> = [
+  const columns: Array<TableColumn<MatrixRow>> = [
     {
-      key: "status",
-      label: "状态",
-      width: 110,
-      render: run => {
-        const state = runListState(run);
-        return <StatusDot tone={state.tone} label={state.label} />;
+      key: "case",
+      label: "用例",
+      width: 230,
+      render: row => (
+        <div className="s4-case-cell">
+          <strong>{row.title}</strong>
+          <small>{row.caseId}</small>
+        </div>
+      ),
+    },
+    ...deviceIds.map(deviceId => ({
+      key: deviceId,
+      label: (
+        <span className="s4-device-column">
+          <strong>{deviceName(deviceId, devices)}</strong>
+          <small>
+            {platformLabel(devices.find(device => device.deviceId === deviceId)?.platform)}
+            {" · "}
+            {deviceKindLabel(devices.find(device => device.deviceId === deviceId)?.kind)}
+          </small>
+        </span>
+      ),
+      width: 178,
+      render: (row: MatrixRow) => {
+        const cell = row.cells[deviceId];
+        if (!cell) return <span className="s4-matrix-cell is-empty" aria-label="未包含此格">—</span>;
+        return (
+          <button
+            type="button"
+            className={"s4-matrix-cell is-" + cell.status + (selectedKey === cellKey(cell.caseId, cell.deviceId) ? " is-selected" : "")}
+            onClick={() => onSelect(cell)}
+          >
+            <RunStatusBadge status={cell.status} />
+            <span>
+              {cell.durationMs !== undefined ? formatDuration(cell.durationMs) : cell.reason ?? "—"}
+            </span>
+            {(cell.failedStep ?? 0) > 0 && <small>步骤 {cell.failedStep}</small>}
+          </button>
+        );
       },
-    },
-    {
-      key: "name",
-      label: "用例 / 名称",
-      width: "38%",
-      render: run => {
-        const titles = caseTitles[run.runId];
-        return <div className="run-name-cell">
-          <strong
-            data-search={`${run.runId} ${run.kind} ${titles?.join(" ") ?? ""}`}
-            title={titles?.join("、") ?? "正在读取用例"}
-          >{caseSummary(titles)}</strong>
-          <small>{runKindShort(run.kind)} · {run.deviceIds.length ? `${run.deviceIds.length} 台设备` : "未分配设备"}</small>
-        </div>;
-      },
-    },
-    {
-      key: "device",
-      label: "设备",
-      render: run => <span className="run-device-cell">{run.deviceIds.length
-        ? run.deviceIds.map(id => deviceLabel(devices.find(device => device.deviceId === id), id)).join("、")
-        : "未分配"}</span>,
-    },
-    {
-      key: "createdAt",
-      label: "开始时间",
-      width: 124,
-      render: run => <time
-        className="run-time"
-        dateTime={run.createdAt}
-        title={formatWhen(run.createdAt)}
-      >{relativeWhen(run.createdAt)}</time>,
-    },
-    {
-      key: "duration",
-      label: "耗时",
-      width: 140,
-      render: run => {
-        const state = runListState(run).value;
-        const label = state === "queued" ? "—"
-          : state === "running" ? `已运行 ${runDurationLabel(run)}`
-            : runDurationLabel(run);
-        return <span className="run-duration">{label}</span>;
-      },
-    },
+    })),
   ];
   return (
-    <div className="runs-page">
-      <PageHeader
-        title={detailMode ? "其他运行" : "运行"}
-        description={detailMode ? undefined : "查看运行进度与结果。"}
-        actions={<>
-          <div className="run-list-filters">{filters}</div>
-          <Button
-            variant="primary"
-            icon={<Plus size={16} strokeWidth={1.75} />}
-            disabledReason={newRunReason}
-            onClick={() => setLauncherOpen(true)}
-          >新建运行</Button>
-        </>}
-      />
-      {!runs.length
-        ? <EmptyState
-          icon={<FileText size={32} strokeWidth={1.75} />}
-          title="还没有运行"
-          description="选用例和设备后开始。"
-          action={<Button onClick={() => setLauncherOpen(true)} disabledReason={newRunReason}>新建运行</Button>}
-        />
-        : !visibleRuns.length
-          ? <EmptyState
-            icon={<FileText size={32} strokeWidth={1.75} />}
-            title="没有匹配的运行"
-            description="调整状态或设备筛选。"
-            action={<Button variant="secondary" onClick={resetFilters}>清除筛选</Button>}
-          />
-          : <Table columns={columns} rows={visibleRuns} onRowClick={open} />}
-      <RunLauncher open={launcherOpen} onClose={() => setLauncherOpen(false)} />
+    <Table
+      columns={columns}
+      rows={rows}
+      empty={<span>这次运行还没有结果格。</span>}
+    />
+  );
+}
+
+function ScreenshotView({
+  workspace,
+  runId,
+  cell,
+  step,
+}: {
+  workspace: string;
+  runId: string;
+  cell: RunCell;
+  step?: RunStep;
+}) {
+  const path = runFilePath(runId, cell, step?.screenshot);
+  const file = useEngineFile(workspace, path, "blob");
+  if (!step) return <EmptyState title="先选择一个步骤" description="步骤列表里会标出失败和断言步骤。" />;
+  if (!step.screenshot) return <EmptyState title="这一步没有截图" description="失败步骤和断言步骤会保存截图。" />;
+  if (file.loading) return <Skeleton lines={6} />;
+  if (file.error) return <p className="s4-inline-error" role="alert">{file.error}</p>;
+  if (!file.url) return <Skeleton lines={6} />;
+  return (
+    <figure className="s4-screenshot">
+      <img src={file.url} alt={`步骤 ${step.index} 截图`} />
+      <figcaption>步骤 {step.index} · {step.action}</figcaption>
+    </figure>
+  );
+}
+
+function TreeView({
+  workspace,
+  runId,
+  cell,
+  step,
+}: {
+  workspace: string;
+  runId: string;
+  cell: RunCell;
+  step?: RunStep;
+}) {
+  const path = runFilePath(runId, cell, step?.tree);
+  const file = useEngineFile(workspace, path, "text");
+  if (!step) return <EmptyState title="先选择一个步骤" description="界面树来自失败步骤和断言步骤。" />;
+  if (!step.tree) return <EmptyState title="这一步没有界面树" description="失败步骤和断言步骤会保存界面树。" />;
+  if (file.loading) return <Skeleton lines={8} />;
+  if (file.error) return <p className="s4-inline-error" role="alert">{file.error}</p>;
+  let content = file.text;
+  try {
+    content = JSON.stringify(JSON.parse(content), null, 2);
+  } catch {
+    // Keep the original tree text when it is not JSON.
+  }
+  return <pre className="s4-code-block s4-tree">{content}</pre>;
+}
+
+function LogsView({ workspace, runId, cell }: { workspace: string; runId: string; cell: RunCell }) {
+  const path = cellDirectory(runId, cell) + "/device.log";
+  const file = useEngineFile(workspace, path, "text");
+  if (file.loading) return <Skeleton lines={8} />;
+  if (file.error === "文件不存在") return <EmptyState title="没有设备日志" description="运行结束或写入日志后会显示在这里。" />;
+  if (file.error) return <p className="s4-inline-error" role="alert">{file.error}</p>;
+  return <pre className="s4-code-block s4-log">{file.text}</pre>;
+}
+
+function FlowsView({
+  workspace,
+  flows,
+  loading,
+  error,
+  selectedFlowId,
+  onSelectFlow,
+  onSaveMock,
+  saveBusy,
+}: {
+  workspace: string;
+  flows: RunFlow[];
+  loading: boolean;
+  error: string;
+  selectedFlowId: string;
+  onSelectFlow: (flowId: string) => void;
+  onSaveMock: (flowId: string) => void;
+  saveBusy: boolean;
+}) {
+  const [detail, setDetail] = useState<unknown>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState("");
+  useEffect(() => {
+    if (!selectedFlowId) {
+      setDetail(null);
+      setDetailError("");
+      return;
+    }
+    let active = true;
+    setDetailLoading(true);
+    setDetailError("");
+    void (async () => {
+      try {
+        const value = await rpc<unknown>("capture.flow", workspace, { flowId: selectedFlowId });
+        if (active) setDetail(value);
+      } catch (reason) {
+        if (active) setDetailError(reason instanceof Error ? reason.message : "流量读取失败");
+      } finally {
+        if (active) setDetailLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [workspace, selectedFlowId]);
+  if (loading && !flows.length) return <Skeleton lines={7} />;
+  if (error) return <p className="s4-inline-error" role="alert">{error}</p>;
+  if (!flows.length) return <EmptyState title="没有流量" description="这一格期间的网络请求会显示在这里。" />;
+  return (
+    <div className="s4-flows">
+      <div className="s4-flow-list">
+        {flows.map((flow, index) => {
+          const id = flowId(flow);
+          const selected = id === selectedFlowId;
+          return (
+            <button
+              type="button"
+              key={id || index}
+              className={"s4-flow-row" + (selected ? " is-selected" : "")}
+              onClick={() => id && onSelectFlow(id)}
+            >
+              <Badge tone={flowTone(flow.status)}>{flow.method ?? "REQ"}</Badge>
+              <span className="s4-flow-copy">
+                <strong>{flowHost(flow)}</strong>
+                <small>{flowPath(flow)}</small>
+              </span>
+              <span className="s4-flow-status">{flow.status ?? "—"}</span>
+            </button>
+          );
+        })}
+      </div>
+      {selectedFlowId ? (
+        <div className="s4-flow-detail">
+          <div className="s4-flow-detail-head">
+            <strong>请求详情</strong>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={saveBusy}
+              onClick={() => onSaveMock(selectedFlowId)}
+            >
+              {saveBusy ? "保存中…" : "存成 Mock"}
+            </Button>
+          </div>
+          {detailLoading ? <Skeleton lines={5} /> : detailError ? (
+            <p className="s4-inline-error" role="alert">{detailError}</p>
+          ) : (
+            <pre className="s4-code-block">{JSON.stringify(detail, null, 2)}</pre>
+          )}
+        </div>
+      ) : (
+        <p className="s4-pane-note">选择一条流量查看请求和响应。</p>
+      )}
     </div>
   );
 }
-export type ReportProtection = { state: "pending" | "protected" | "unprotected"; expiresAt?: string; error?: string };
-type ReportLease = { leaseId: string; workspaceId: string; runId: string; expiresAt: string };
-type ReportLeaseArgs = [method: "report.open", params: MethodParams<"report.open">] |
-  [method: "report.renew", params: MethodParams<"report.renew">] |
-  [method: "report.close", params: MethodParams<"report.close">];
-export function protectReport(workspace: string, runId: string, changed: (value: ReportProtection) => void, io = {
-  invoke: (...[method, params]: ReportLeaseArgs) => method === "report.open" ? call(method, workspace, params)
-    : method === "report.renew" ? call(method, workspace, params) : call(method, workspace, params),
-  schedule: (callback: () => void, ms: number) => setTimeout(callback, ms),
-  clear: (timer: ReturnType<typeof setTimeout>) => clearTimeout(timer),
-  now: () => Date.now(),
-}) {
-  let disposed = false, failed = false, leaseId = "";
-  let renewal: ReturnType<typeof setTimeout> | undefined, expiry: ReturnType<typeof setTimeout> | undefined;
-  const closed = new Set<string>();
-  function clearTimers() {
-    if (renewal !== undefined) io.clear(renewal);
-    if (expiry !== undefined) io.clear(expiry);
-    renewal = expiry = undefined;
-  }
-  function close(id: string) {
-    if (closed.has(id)) return;
-    closed.add(id);
-    void io.invoke("report.close", { leaseId: id }).catch(() => {});
-  }
-  function fail(error: unknown) {
-    if (disposed || failed) return;
-    failed = true;
-    clearTimers();
-    changed({ state: "unprotected", error: error instanceof Error ? error.message : "证据保留保护不可用" });
-  }
-  function validate(value: ReportLease, expected?: string) {
-    if (!value || typeof value.leaseId !== "string" || !value.leaseId || value.workspaceId !== workspace || value.runId !== runId ||
-        expected !== undefined && value.leaseId !== expected || !Number.isFinite(Date.parse(value.expiresAt)) || Date.parse(value.expiresAt) <= io.now())
-      throw new Error("证据保留保护身份或到期时间无效");
-    return value;
-  }
-  function protectedUntil(value: ReportLease) {
-    clearTimers();
-    changed({ state: "protected", expiresAt: value.expiresAt });
-    expiry = io.schedule(() => fail(new Error("证据保留保护已到期；未确认续约")), Date.parse(value.expiresAt) - io.now());
-    renewal = io.schedule(() => {
-      renewal = undefined;
-      void io.invoke("report.renew", { leaseId }).then((renewed) => {
-        if (!disposed && !failed) protectedUntil(validate(renewed, leaseId));
-      }).catch(fail);
-    }, Math.min(30000, Math.max(1, (Date.parse(value.expiresAt) - io.now()) / 2)));
-  }
-  changed({ state: "pending" });
-  void io.invoke("report.open", { runId }).then((value) => {
-    const valid = validate(value);
-    leaseId = valid.leaseId;
-    if (disposed) close(leaseId);
-    else protectedUntil(valid);
-  }).catch(fail);
-  return () => { disposed = true; clearTimers(); if (leaseId) close(leaseId); };
-}
-export function ReportProtectionNotice({ protection }: { protection: ReportProtection }) {
-  return <p className={protection.state === "unprotected" ? "run-warning-text" : "run-muted"} role="status" data-report-protection={protection.state}>
-    {protection.state === "pending" ? "正在检查证据保留状态…" : protection.state === "protected"
-      ? `证据保留至 ${date(protection.expiresAt)}`
-      : `证据保留不可用${protection.error ? `：${protection.error}` : ""}`}
-  </p>;
-}
-export async function openCurrentEvidence({ workspace, evidenceId, online, current, opened, unavailable, cacheUnavailable }: {
-  workspace: string; evidenceId: string; online: boolean; current: () => boolean;
-  opened: (value: EvidenceValue) => void; unavailable: (message: string) => void; cacheUnavailable: (message: string) => void;
-}, io = {
-  read: (workspace: string, evidenceId: string) => call("evidence.read", workspace, { evidenceId }),
-  remember: cacheEvidence,
-  cached: cachedEvidence,
-}) {
-  if (!current()) return;
-  try {
-    let cacheWarning = "";
-    let value = online ? await io.read(workspace, evidenceId) : await io.cached(evidenceId);
-    if (!current()) return;
-    if (value.item.evidenceId !== evidenceId || value.item.workspaceId !== workspace)
-      throw new Error("证据身份与当前报告工作区不一致");
-    if (online) {
-      try {
-        value = await io.remember(value);
-      } catch (error) {
-        if (!(error instanceof EvidenceCacheWriteError)) throw error;
-        value = error.evidence;
-        cacheWarning = error.message;
-      }
-      if (!current()) return;
-      if (value.item.evidenceId !== evidenceId || value.item.workspaceId !== workspace)
-        throw new Error("已校验证据身份与当前报告工作区不一致");
-    }
-    if (current()) opened(value);
-    if (cacheWarning && current()) cacheUnavailable(cacheWarning);
-  } catch (error) {
-    if (current()) unavailable(error instanceof Error ? error.message : "证据未保存");
-  }
-}
-export function GeneratedDraftLink({ attempt, workspace, reportWorkspace, online, openDraft }: {
-  attempt: Attempt; workspace: string; reportWorkspace: string; online: boolean;
-  openDraft?: (workspaceId: string, reference: CaseDraftBase) => void;
-}) {
-  const reference = attempt.generatedDraft;
-  if (!reference) return null;
-  const valid = reportWorkspace === workspace && !!reference.caseId && Number.isSafeInteger(reference.revision) && reference.revision > 0;
-  return <section className="run-draft-link" aria-label="探索生成草稿">
-    <div>
-      <strong>探索生成的草稿</strong>
-      <small>{reference.caseId} · r{reference.revision}</small>
-    </div>
-    <Button
-      size="sm"
-      variant="secondary"
-      disabledReason={!online ? "引擎未连接" : !valid ? "草稿来源与当前工作区不一致" : !openDraft ? "当前不可打开" : ""}
-      onClick={() => openDraft?.(reportWorkspace, { caseId: reference.caseId, revision: reference.revision })}
-    >打开草稿</Button>
-  </section>;
-}
 
-export function firstReportFailure(report: Report) {
-  return report.attempts.find(attempt => attempt.verdict?.headline === "fail" || attempt.checks.some(check => check.status === "fail"))
-    ?? report.attempts.find(attempt => attempt.lifecycle === "failed" || attempt.authorFailures?.length);
-}
-
-function ReportEvidenceReferences({ evidenceRefs, label, openEvidence }: {
-  evidenceRefs?: string[]; label: string; openEvidence: (id: string) => Promise<void>;
-}) {
-  const ids = Array.from(new Set(evidenceRefs));
-  if (!ids.length) return null;
-  return <div className="run-evidence-links" aria-label={label}>
-    {ids.map(id => <Button size="sm" variant="ghost" key={id} title={id} onClick={() => void openEvidence(id)}>
-      查看{label} {id.slice(-8)}
-    </Button>)}
-  </div>;
-}
-
-type EvidenceEntry = {
-  id: string;
-  item?: EvidenceItem;
-  attachment?: AttemptAttachment;
-};
-
-type AttemptEvidenceTab = "overview" | "screenshots" | "ui" | "network" | "logs";
-
-function attemptResultState(attempt: Attempt) {
-  return attempt.verdict?.headline ?? attempt.lifecycle;
-}
-
-function attemptSucceeded(attempt: Attempt) {
-  return ["pass", "passed"].includes(attemptResultState(attempt).toLowerCase());
-}
-
-function attemptFailed(attempt: Attempt) {
-  return ["fail", "failed", "cancelled"].includes(attemptResultState(attempt).toLowerCase()) ||
-    attempt.checks.some(check => check.status === "fail") || !!attempt.authorFailures?.length;
-}
-
-function attemptFailureMessage(attempt: Attempt) {
-  return attempt.checks.find(check => check.status === "fail")?.message ??
-    attempt.authorFailures?.find(failure => failure.message)?.message ??
-    "没有形成通过结论，查看证据。";
-}
-
-function evidenceIncompleteReason(attempt: Attempt) {
-  const reasons: Record<string, string> = {
-    required_evidence_unavailable_at_seal: "封存时所需证据不可用",
-  };
-  const reason = attempt.verdict?.reasons?.find(value =>
-    value !== "evidence_incomplete" && value !== "attempt_failed" && value !== "required_check_missing_or_unverified");
-  if (reason) return reasons[reason] ?? reason;
-  return attempt.evidenceRefs?.length ? "" : "没有记录证据引用";
-}
-
-function attemptDuration(attempt: Attempt) {
-  if (!attempt.startedAt) return "—";
-  const start = Date.parse(attempt.startedAt);
-  const end = attempt.finishedAt ? Date.parse(attempt.finishedAt) : Date.now();
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return "—";
-  const seconds = Math.max(0, Math.round((end - start) / 1000));
-  if (seconds < 60) return `${seconds} 秒`;
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes} 分 ${seconds % 60} 秒`;
-}
-
-export function AttemptOutcome({
-  attempt,
-  evidence,
+function RunDetail({
+  workspace,
+  run,
+  cell,
+  devices,
+  cells,
+  steps,
+  stepsLoading,
+  stepsError,
+  selectedStepIndex,
+  onSelectStep,
+  flows,
+  flowsLoading,
+  flowsError,
+  selectedFlowId,
+  onSelectFlow,
+  onSaveMock,
+  mockBusy,
+  onExportCell,
+  exportBusy,
 }: {
-  attempt: Attempt;
-  evidence?: {
-    open: (id: string) => Promise<void>;
-    review: string;
-    reviewReason: (check: CheckResult) => string;
-    onReview: (check: CheckResult) => void;
-  };
+  workspace: string;
+  run: RunPlan;
+  cell: RunCell;
+  devices: readonly DeviceLike[];
+  cells: RunCell[];
+  steps: RunStep[];
+  stepsLoading: boolean;
+  stepsError: string;
+  selectedStepIndex: number;
+  onSelectStep: (index: number) => void;
+  flows: RunFlow[];
+  flowsLoading: boolean;
+  flowsError: string;
+  selectedFlowId: string;
+  onSelectFlow: (id: string) => void;
+  onSaveMock: (id: string) => void;
+  mockBusy: boolean;
+  onExportCell: () => void;
+  exportBusy: boolean;
 }) {
-  const evidenceReason = evidenceIncompleteReason(attempt);
-  return <>
-    {attempt.lifecycle === "failed" && attempt.checks.length === 0 && !attempt.authorFailures?.length &&
-      <p className="run-warning-text">本次尝试没有业务检查，通常在准备阶段失败。</p>}
-    <div className="run-badge-row">
-      <Badge tone={runStateTone(attemptResultState(attempt))}>{runStateLabel(attemptResultState(attempt))}</Badge>
-      <Badge tone={attempt.checks.length && attempt.checks.every(check => check.status === "pass") ? "ok" : "warn"}>
-        检查 {attempt.checks.filter(check => check.status === "pass").length}/{attempt.checks.length}
-      </Badge>
-    </div>
-    {!attempt.evidenceComplete && <p className="run-warning-text">证据不完整{evidenceReason ? `：${evidenceReason}` : ""}</p>}
-    <section className="run-check-list">
-      <h3>检查项</h3>
-      {attempt.checks.map(check => <article className="run-check" key={check.obligationId}>
-        <div className="run-check-head">
-          <Badge tone={check.status === "pass" ? "ok" : check.status === "fail" ? "err" : "warn"}>
-            {check.status === "pass" ? "通过" : check.status === "fail" ? "失败" : check.status === "skip" ? "跳过" : "需要准备"}
-          </Badge>
-          <strong>{check.obligationId}</strong>
-          <small>{check.required ? "必选" : "可选"} · {check.source} · {check.method}</small>
-        </div>
-        {check.afterUnknownInput && <p className="run-warning-text">发生在未知输入之后，不作为干净结论。</p>}
-        {check.message && <p>{check.message}</p>}
-        {evidence && <>
-          <ReportEvidenceReferences key={attempt.attemptId + check.obligationId} evidenceRefs={check.evidenceRefs} label="检查证据" openEvidence={evidence.open} />
-          <div className="run-inline-actions">
+  const [tab, setTab] = useState<DetailTab>("steps");
+  const selectedStep = steps.find(step => step.index === selectedStepIndex);
+  const failedAssertion = steps.find(step => step.index === cell.failedStep)?.assertion;
+  useEffect(() => {
+    setTab("steps");
+  }, [cell.caseId, cell.deviceId]);
+  return (
+    <aside className="s4-runs-detail s4-runs-pane" aria-label="结果详情">
+      <div className="s4-pane-head">
+        <span className="s4-pane-title">详情</span>
+        <RunStatusBadge status={cell.status} />
+      </div>
+      <div className="s4-detail-scroll">
+        <div className="s4-detail-head">
+          <div className="s4-detail-title">
+            <strong>{cell.title || caseFileName(cell.caseId)}</strong>
             <Button
               size="sm"
               variant="ghost"
-              disabledReason={evidence.reviewReason(check)}
-              onClick={() => evidence.onReview(check)}
-            >只读复核</Button>
+              icon={<Download size={16} strokeWidth={1.75} />}
+              disabled={exportBusy}
+              onClick={onExportCell}
+            >
+              导出此格
+            </Button>
           </div>
-        </>}
-      </article>)}
-      {!attempt.checks.length && <p className="run-muted">没有业务检查。</p>}
-      {evidence?.review && <p className="run-review-note">复核：{evidence.review}</p>}
-    </section>
-    {!!attempt.authorFailures?.length && <section className="run-check-list">
-      <h3>执行错误</h3>
-      {attempt.authorFailures.map((failure, index) => <article className="run-check" key={index}>
-        <strong>{authorStages[failure.stage]}</strong>
-        <small>第 {failure.index + 1} 项 · <code>{failure.code}</code></small>
-        {failure.message && <p>{failure.message}</p>}
-      </article>)}
-    </section>}
-  </>;
-}
+          <p>
+            {deviceName(cell.deviceId, devices)}
+            {" · "}
+            {formatDuration(cell.durationMs)}
+            {(cell.failedStep ?? 0) > 0 ? ` · 失败在步骤 ${cell.failedStep}` : ""}
+          </p>
+          {cell.reason && <p className="s4-detail-reason">{cell.reason}</p>}
+          {(cell.failedStep ?? 0) > 0 && failedAssertion && <AssertionSummary assertion={failedAssertion} />}
+        </div>
 
-function attemptEvidence(report: Report, attempt: Attempt): EvidenceEntry[] {
-  const attachments = new Map((attempt.attachments ?? []).map(attachment => [attachment.evidenceId, attachment]));
-  const ids = new Set([
-    ...(attempt.evidenceRefs ?? []),
-    ...(attempt.attachments ?? []).map(attachment => attachment.evidenceId),
-  ]);
-  return [...ids].map(id => ({
-    id,
-    item: report.evidenceManifest?.find(item => item.evidenceId === id),
-    attachment: attachments.get(id),
-  }));
-}
-
-function evidenceKind(entry: EvidenceEntry) {
-  return (entry.item?.kind ?? entry.attachment?.contentType ?? "").toLowerCase();
-}
-
-function screenshotEvidence(entries: EvidenceEntry[]) {
-  return entries.filter(entry => evidenceKind(entry).includes("screenshot") || evidenceKind(entry).startsWith("image/"));
-}
-
-function uiEvidence(entries: EvidenceEntry[]) {
-  return entries.filter(entry => /(^|\/)(tree|ui|element|node)|\bview\b/.test(evidenceKind(entry)));
-}
-
-function networkEvidence(entries: EvidenceEntry[]) {
-  return entries.filter(entry => /network|http|grpc|flow|request|response/.test(evidenceKind(entry)));
-}
-
-function attemptTitle(report: Report, attempt: Attempt) {
-  return report.matrix?.find(cell => cell.cellId === attempt.cellId)?.title ??
-    report.executionPlan?.cells.find(cell => cell.cellId === attempt.cellId)?.title ??
-    attempt.testId;
-}
-
-function evidenceText(base64: string) {
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(base64), char => char.charCodeAt(0)));
-  } catch {
-    return "此证据不是可显示的文本。";
-  }
-}
-
-function evidenceLabel(kind: string) {
-  const value = kind.toLowerCase();
-  if (value.includes("screenshot") || value.startsWith("image/")) return "截图";
-  if (value.includes("network") || value.includes("http") || value.includes("request") || value.includes("response")) return "网络";
-  if (value.includes("tree") || value.includes("view") || value.includes("ui")) return "界面树";
-  if (value.includes("log") || value.includes("trace")) return "日志";
-  return "证据";
-}
-
-function ReportFailureCard({
-  report,
-  attempt,
-  devices,
-  workspace,
-  online,
-  archive,
-  open,
-}: {
-  report: Report;
-  attempt: Attempt;
-  devices?: Device[];
-  workspace: string;
-  online: boolean;
-  archive?: ReportArchiveSource;
-  open: () => void;
-}) {
-  const entries = attemptEvidence(report, attempt);
-  const screenshot = screenshotEvidence(entries)[0]?.id ??
-    (attempt.attachments ?? []).find(attachment => attachment.contentType === "image/png")?.evidenceId ??
-    "";
-  const [thumbnail, setThumbnail] = useState("");
-  useEffect(() => {
-    setThumbnail("");
-    if (!screenshot) return;
-    let active = true;
-    if (archive) {
-      void archive.evidence(screenshot).then(value => {
-        if (active) setThumbnail("data:image/png;base64," + value.base64);
-      }).catch(() => {});
-      return () => { active = false; };
-    }
-    void openCurrentEvidence({
-      workspace,
-      evidenceId: screenshot,
-      online,
-      current: () => active,
-      opened: value => { if (active) setThumbnail("data:image/png;base64," + value.base64); },
-      unavailable: () => {},
-      cacheUnavailable: () => {},
-    });
-    return () => { active = false; };
-  }, [screenshot, workspace, online, archive]);
-  return <div className={"run-failure-card has-actions" + (thumbnail ? " has-thumb" : "")}>
-    <button type="button" className={"run-failure-main" + (thumbnail ? " has-thumb" : "")} onClick={open}>
-      {thumbnail && <span className="run-failure-thumb" aria-hidden="true">
-        <img src={thumbnail} alt="" />
-      </span>}
-      <span className="run-failure-copy">
-        <span className="run-failure-heading">
-          <StatusDot tone="err" label="失败" />
-          <strong>{attemptTitle(report, attempt)}</strong>
-          <small>{deviceLabel(devices?.find(device => device.deviceId === attempt.deviceId), attempt.deviceId)}</small>
-        </span>
-        <span className="run-failure-message">{attemptFailureMessage(attempt)}</span>
-      </span>
-      <ChevronRight size={16} strokeWidth={1.75} />
-    </button>
-    {!archive && <div className="run-failure-actions">
-      <AttemptReproActions
-        workspace={workspace}
-        runId={report.run.runId}
-        attemptId={attempt.attemptId}
-        online={online}
-        compact
-      />
-    </div>}
-  </div>;
-}
-
-function ReportDeviceFailureCard({ report, failure }: { report: Report; failure: RunDeviceFailure }) {
-  return <div className="run-failure-card is-static">
-    <span className="run-failure-copy">
-      <span className="run-failure-heading">
-        <StatusDot tone="warn" label="需要准备" />
-        <strong>{deviceLabel(report.devices?.find(device => device.deviceId === failure.deviceId), failure.deviceId)}</strong>
-        <small>{deviceFailureStages[failure.stage]}</small>
-      </span>
-      <span className="run-failure-message">{failure.causes[0] ?? failure.code}</span>
-    </span>
-  </div>;
-}
-
-type ResultCell = {
-  key: string;
-  testId: string;
-  title: string;
-  deviceId: string;
-  caseResult?: NonNullable<Report["matrix"]>[number];
-  attempt?: Attempt;
-};
-
-function reportResultCells(report: Report): ResultCell[] {
-  const deviceIds = [...new Set([
-    ...report.run.deviceIds,
-    ...(report.matrix ?? []).flatMap(row => row.deviceId ? [row.deviceId] : []),
-    ...report.attempts.map(attempt => attempt.deviceId),
-  ])];
-  const tests = new Map<string, string>();
-  for (const row of report.matrix ?? []) tests.set(row.testId, row.title);
-  for (const cell of report.executionPlan?.cells ?? []) {
-    if (!tests.has(cell.testId)) tests.set(cell.testId, cell.title);
-  }
-  for (const attempt of report.attempts) {
-    if (!tests.has(attempt.testId)) tests.set(attempt.testId, attemptTitle(report, attempt));
-  }
-  return [...tests].flatMap(([testId, title]) => deviceIds.map(deviceId => {
-    const caseResult = report.matrix?.find(row => row.testId === testId && row.deviceId === deviceId);
-    const attempt = report.attempts
-      .filter(item => item.testId === testId && item.deviceId === deviceId)
-      .sort((left, right) => left.index - right.index)
-      .at(-1);
-    return { key: `${testId}:${deviceId}`, testId, title, deviceId, caseResult, attempt };
-  }));
-}
-
-function ReportResultMatrix({ report, devices, open }: {
-  report: Report;
-  devices?: Device[];
-  open: (attempt: Attempt) => void;
-}) {
-  const deviceIds = [...new Set([
-    ...report.run.deviceIds,
-    ...(report.matrix ?? []).flatMap(row => row.deviceId ? [row.deviceId] : []),
-    ...report.attempts.map(attempt => attempt.deviceId),
-  ])];
-  const cells = reportResultCells(report);
-  const tests = [...new Set(cells.map(cell => cell.testId))];
-  if (!tests.length) return <p className="run-empty-line">没有结果记录。</p>;
-  return <div className="run-table-scroll">
-    <table className="run-data-table run-result-matrix">
-      <thead>
-        <tr>
-          <th scope="col">用例</th>
-          {deviceIds.map(deviceId => <th scope="col" key={deviceId}>{deviceLabel(devices?.find(device => device.deviceId === deviceId), deviceId)}</th>)}
-        </tr>
-      </thead>
-      <tbody>
-        {tests.map(testId => {
-          const title = cells.find(cell => cell.testId === testId)?.title ?? testId;
-          return <tr key={testId}>
-            <th scope="row"><strong>{title}</strong><small>{testId}</small></th>
-            {deviceIds.map(deviceId => {
-              const cell = cells.find(item => item.testId === testId && item.deviceId === deviceId);
-              if (!cell?.attempt && !cell?.caseResult) return <td key={deviceId}><span className="run-muted">—</span></td>;
-              const state = cell.attempt ? attemptResultState(cell.attempt) : cell.caseResult?.verdict.headline ?? cell.caseResult?.status ?? "not_run";
-              const content = <span className="run-result-state">
-                <StatusDot tone={cell.caseResult?.applicable === false ? "muted" : runStateTone(state)} label={cell.caseResult?.applicable === false ? "跳过" : runStateLabel(state)} />
-                {cell.attempt && <small>第 {cell.attempt.index + 1} 次</small>}
-              </span>;
-              return <td key={deviceId}>{cell.attempt
-                ? <button type="button" className="run-result-cell" onClick={() => open(cell.attempt!)}>{content}</button>
-                : content}</td>;
-            })}
-          </tr>;
-        })}
-      </tbody>
-    </table>
-  </div>;
-}
-
-function ReportResultList({ report, devices, open }: {
-  report: Report;
-  devices?: Device[];
-  open: (attempt: Attempt) => void;
-}) {
-  const rows = reportResultCells(report);
-  const columns: Array<TableColumn<ResultCell>> = [
-    {
-      key: "status",
-      label: "状态",
-      width: 104,
-      render: row => {
-        const state = row.attempt ? attemptResultState(row.attempt) : row.caseResult?.verdict.headline ?? row.caseResult?.status ?? "not_run";
-        return <StatusDot tone={row.caseResult?.applicable === false ? "muted" : runStateTone(state)} label={row.caseResult?.applicable === false ? "跳过" : runStateLabel(state)} />;
-      },
-    },
-    {
-      key: "title",
-      label: "用例",
-      render: row => <div className="run-name-cell"><strong>{row.title}</strong><small>{row.testId}</small></div>,
-    },
-    {
-      key: "device",
-      label: "设备",
-      render: row => deviceLabel(devices?.find(device => device.deviceId === row.deviceId), row.deviceId),
-    },
-    {
-      key: "checks",
-      label: "检查",
-      width: 90,
-      render: row => row.attempt
-        ? `${row.attempt.checks.filter(check => check.status === "pass").length}/${row.attempt.checks.length}`
-        : "—",
-    },
-    {
-      key: "duration",
-      label: "耗时",
-      width: 96,
-      render: row => <span className="run-duration">{row.attempt ? attemptDuration(row.attempt) : "—"}</span>,
-    },
-    {
-      key: "action",
-      label: "",
-      width: 64,
-      render: row => row.attempt ? <ChevronRight size={16} strokeWidth={1.75} /> : null,
-    },
-  ];
-  if (!rows.length) return <p className="run-empty-line">没有结果记录。</p>;
-  return <Table
-    columns={columns}
-    rows={rows}
-    onRowClick={row => { if (row.attempt) open(row.attempt); }}
-  />;
-}
-
-function ReportAttemptDrawer({
-  open,
-  onClose,
-  report,
-  attempt,
-  devices,
-  workspace,
-  online,
-  archive,
-  initialTab,
-  perform,
-  openDraft,
-}: {
-  open: boolean;
-  onClose: () => void;
-  report: Report;
-  attempt?: Attempt;
-  devices?: Device[];
-  workspace: string;
-  online: boolean;
-  archive?: ReportArchiveSource;
-  initialTab: AttemptEvidenceTab;
-  perform: Perform;
-  openDraft?: (workspaceId: string, reference: CaseDraftBase) => void;
-}) {
-  const [tab, setTab] = useState<AttemptEvidenceTab>(initialTab);
-  const [payload, setPayload] = useState<EvidenceValue | null>(null);
-  const [unavailable, setUnavailable] = useState("");
-  const [cacheWarning, setCacheWarning] = useState("");
-  const [review, setReview] = useState("");
-  const request = useRef(0);
-  const autoRead = useRef("");
-  const attemptId = attempt?.attemptId ?? "";
-  useEffect(() => {
-    setTab(initialTab);
-    setPayload(null);
-    setUnavailable("");
-    setCacheWarning("");
-    setReview("");
-    autoRead.current = "";
-    request.current++;
-  }, [attemptId, initialTab]);
-  useEffect(() => () => { request.current++; }, []);
-  const entries = attempt ? attemptEvidence(report, attempt) : [];
-  const screenshots = screenshotEvidence(entries);
-  const trees = uiEvidence(entries);
-  const network = networkEvidence(entries);
-  useEffect(() => {
-    setPayload(null);
-    setUnavailable("");
-    setCacheWarning("");
-    autoRead.current = "";
-    request.current++;
-  }, [tab]);
-  useEffect(() => {
-    if (!open || tab !== "screenshots" || !screenshots.length) return;
-    const key = attemptId + ":screenshots";
-    if (autoRead.current === key) return;
-    autoRead.current = key;
-    void readEvidence(screenshots[0]);
-  }, [open, tab, attemptId, screenshots.length]);
-  async function readEvidence(entry: EvidenceEntry) {
-    const visit = ++request.current;
-    setPayload(null);
-    setUnavailable("");
-    setCacheWarning("");
-    if (archive) {
-      try {
-        const value = await archive.evidence(entry.id);
-        if (visit === request.current) setPayload({ ...value, item: { ...value.item, evidenceId: entry.id } } as EvidenceValue);
-      } catch (error) {
-        if (visit === request.current) setUnavailable(error instanceof Error ? error.message : "证据不可读");
-      }
-      return;
-    }
-    await openCurrentEvidence({
-      workspace,
-      evidenceId: entry.id,
-      online,
-      current: () => visit === request.current,
-      opened: setPayload,
-      unavailable: setUnavailable,
-      cacheUnavailable: setCacheWarning,
-    });
-  }
-  function evidencePreview() {
-    if (!payload) return null;
-    const screenshot = payload.item.kind.includes("screenshot") || payload.item.kind.startsWith("image/") ||
-      entries.find(entry => entry.id === payload.item.evidenceId)?.attachment?.contentType === "image/png";
-    const attachment = entries.find(entry => entry.id === payload.item.evidenceId)?.attachment;
-    return <div className="run-evidence-preview">
-      <div className="run-evidence-preview-head">
-        <strong>{evidenceLabel(payload.item.kind)}</strong>
-        {attachment?.name && <small>{attachment.name}</small>}
-      </div>
-      {screenshot
-        ? <ScreenshotEvidence base64={payload.base64} attachment={attachment} />
-        : <pre>{evidenceText(payload.base64)}</pre>}
-    </div>;
-  }
-  function evidenceButtons(items: EvidenceEntry[], empty: string) {
-    if (!items.length) return <p className="run-empty-line">{empty}</p>;
-    if (items.length === 1 && payload?.item.evidenceId === items[0].id) return null;
-    return <div className="run-evidence-list">
-      {items.map((entry, index) => <button type="button" key={entry.id} className="run-evidence-item" onClick={() => void readEvidence(entry)}>
-        <span>
-          <strong>{entry.item?.kind ? evidenceLabel(entry.item.kind) : "证据"}{items.length > 1 ? ` ${index + 1}` : ""}</strong>
-          {entry.attachment?.name && <small>{entry.attachment.name}</small>}
-        </span>
-        <ChevronRight size={16} strokeWidth={1.75} />
-      </button>)}
-    </div>;
-  }
-  return <Drawer
-    open={open && !!attempt}
-    onClose={onClose}
-    title={attempt ? `${attemptTitle(report, attempt)} · ${deviceLabel(devices?.find(device => device.deviceId === attempt.deviceId), attempt.deviceId)}` : "运行证据"}
-    width={760}
-    footer={<Button variant="secondary" onClick={onClose}>关闭</Button>}
-  >
-    {attempt && <div className="run-evidence-drawer">
-      <Tabs
-        items={[
-          { id: "overview", label: "概览" },
-          { id: "screenshots", label: "截图", count: screenshots.length },
-          { id: "ui", label: "界面树", count: trees.length },
-          { id: "network", label: "网络", count: network.length },
-          { id: "logs", label: "日志" },
-        ]}
-        value={tab}
-        onChange={value => setTab(value as AttemptEvidenceTab)}
-      />
-      {cacheWarning && <p className="run-muted" role="status">{cacheWarning}</p>}
-      {unavailable && <p className="run-warning-text" role="alert">{unavailable}</p>}
-      {evidencePreview()}
-
-      {tab === "overview" && <div className="run-evidence-overview">
-        {!archive && <GeneratedDraftLink attempt={attempt} workspace={workspace} reportWorkspace={report.workspaceId} online={online} openDraft={openDraft} />}
-        <AttemptOutcome
-          attempt={attempt}
-          evidence={!archive ? {
-            open: async id => {
-              const entry = entries.find(item => item.id === id) ?? { id };
-              await readEvidence(entry);
-            },
-            review,
-            reviewReason: check => !online ? "引擎未连接"
-              : !check.evidenceRefs?.length ? "没有证据"
-                : check.status === "not_run" || check.status === "skip" || check.assertion?.state !== "available" ? "没有可复核的断言"
-                  : check.assertion.value || check.assertion.web ? "此证据类型不支持复核" : "",
-            onReview: check => void perform(async () => {
-              setReview(await reviewRecordedCheck(workspace, attempt.attemptId, check));
-            }, "只读复核已记录，不改变原结论。"),
-          } : undefined}
-        />
-        {!archive && attemptFailed(attempt) && <AttemptReproActions
-          workspace={workspace}
-          runId={report.run.runId}
-          attemptId={attempt.attemptId}
-          online={online}
-        />}
-        {!!attempt.attachments?.length && <section className="run-check-list">
-          <h3>附件</h3>
-          {attempt.attachments.map(attachment => <button type="button" className="run-evidence-item" key={attachment.evidenceId} onClick={() => void readEvidence({ id: attachment.evidenceId, attachment })}>
-            <span><strong>{attachment.name}</strong><small>{attachment.contentType}</small></span>
-            <ChevronRight size={16} strokeWidth={1.75} />
-          </button>)}
-        </section>}
-        <GoalTrace goals={report.goals ?? []} devices={devices} attemptId={attempt.attemptId} />
-      </div>}
-
-      {tab === "screenshots" && evidenceButtons(screenshots, "没有截图证据。")}
-      {tab === "ui" && evidenceButtons(trees, "没有界面树证据。")}
-      {tab === "network" && evidenceButtons(network, "没有网络证据。")}
-      {tab === "logs" && <div className="run-evidence-logs">
-        {!archive && <RunTrace
-          key={workspace + ":" + report.run.runId + ":" + attempt.attemptId}
-          workspace={workspace}
-          runId={report.run.runId}
-          attemptId={attempt.attemptId}
-          online={online}
-        />}
-        <section className="run-info-section">
-          <h3>设备记录</h3>
-          <ReportDeviceSnapshots report={report} attemptId={attempt.attemptId} />
-        </section>
-        <section className="run-info-section">
-          <h3>App 安装记录</h3>
-          <ReportAppReceipts report={report} attemptId={attempt.attemptId} />
-        </section>
-      </div>}
-    </div>}
-  </Drawer>;
-}
-
-function ReportInfoDrawer({
-  open,
-  onClose,
-  report,
-  devices,
-  archive,
-  online,
-  protection,
-}: {
-  open: boolean;
-  onClose: () => void;
-  report: Report;
-  devices?: Device[];
-  archive?: ReportArchiveSource;
-  online: boolean;
-  protection: ReportProtection;
-}) {
-  return <Drawer open={open} onClose={onClose} title="报告信息" width={680} footer={<Button variant="secondary" onClick={onClose}>关闭</Button>}>
-    <div className="run-report-info">
-      {archive
-        ? <section className="run-info-section">
-          <h3>报告归档</h3>
-          <p><strong>{archive.fileName}</strong></p>
-          <p className="run-muted">只读 · {archive.objectCount} 个对象</p>
-          <details><summary>归档证据 {archive.evidenceItems.length} 项</summary>
-            {archive.evidenceItems.map(item => <p key={item.evidenceId}><code>{item.kind}</code> · {item.evidenceId}</p>)}
-          </details>
-        </section>
-        : <section className="run-info-section"><h3>证据保留</h3><ReportProtectionNotice protection={protection} /></section>}
-      {!!report.evidenceIssues?.length && <section className="run-info-section">
-        <h3>证据问题</h3>
-        <p className="run-warning-text">{report.evidenceIssues.length} 项证据不可用或未通过校验。</p>
-      </section>}
-      <section className="run-info-section">
-        <h3>时间与来源</h3>
-        <dl className="run-facts-list">
-          <div><dt>开始</dt><dd>{date(report.run.createdAt)}</dd></div>
-          <div><dt>结束</dt><dd>{date(report.sealedAt)}</dd></div>
-          <div><dt>耗时</dt><dd>{runDurationLabel(report.run)}</dd></div>
-          <div><dt>平台</dt><dd>{report.run.coverageTargets.map(coverageTargetLabel).join(" · ")}</dd></div>
-          {report.run.sourceRunId && <div><dt>复跑来源</dt><dd><code>{report.run.sourceRunId}</code></dd></div>}
-        </dl>
-      </section>
-      {report.definition?.selectedProject && <section className="run-info-section">
-        <h3>项目</h3>
-        <p><strong>{report.definition.selectedProject.name}</strong> · {report.definition.selectedProject.platform}</p>
-        {!!report.definition.selectedProject.deviceIds?.length && <p className="run-muted">设备：{report.definition.selectedProject.deviceIds.join("、")}</p>}
-      </section>}
-      {!!report.run.deviceFailures?.length && <section className="run-info-section">
-        <h3>设备准备</h3>
-        {report.run.deviceFailures.map(failure => <div className="run-cleanup-row" key={failure.deviceId + failure.stage + failure.at}>
-          <StatusDot tone="warn" label={deviceFailureStages[failure.stage]} />
-          <span>{deviceLabel(devices?.find(device => device.deviceId === failure.deviceId), failure.deviceId)}</span>
-          <small>{failure.code}</small>
-        </div>)}
-      </section>}
-      {report.qualification && <section className="run-info-section">
-        <h3>{report.qualification.status === "qualified" ? "测试驱动复跑已验证" : "测试驱动复跑未通过"}</h3>
-        <p className="run-muted">用例 {report.qualification.caseId} · r{report.qualification.revision}</p>
-        <ul className="run-plain-list">{report.qualification.coverage.map(row => <li key={`${row.testId}:${row.deviceId}`}>
-          {deviceLabel(devices?.find(device => device.deviceId === row.deviceId), row.deviceId)} · {runStateLabel(row.state)} · {row.attempts} 次尝试
-        </li>)}</ul>
-      </section>}
-      <section className="run-info-section">
-        <RunQueueSummary run={report.run} devices={devices ?? []} />
-      </section>
-      <section className="run-info-section">
-        <ReportNativeTimeline report={report} inputs={reportNativeInputs(report)} />
-      </section>
-      <section className="run-info-section">
-        <h3>设备记录</h3>
-        <ReportDeviceSnapshots report={report} />
-      </section>
-      <section className="run-info-section">
-        <h3>App 安装记录</h3>
-        <ReportAppReceipts report={report} />
-      </section>
-      {archive?.supplement && <section className="run-info-section">
-        <h3>补充材料</h3>
-        <p className="run-muted">另有校验，不改变原报告结论。</p>
-        <pre>{json({ ...archive.supplement, supplementPayloadBase64: undefined })}</pre>
-      </section>}
-      <section className="run-info-section">
-        <details><summary>报告与运行清单</summary>
-          <pre>{json({ manifestHash: report.manifestHash, nativeScope: report.nativeScope, verdict: report.run.verdict, cleanup: report.run.cleanup })}</pre>
+        <details className="s4-run-facts-block">
+          <summary>App 与环境</summary>
+          <ReportAppReceipts run={run} />
+          <ReportDeviceSnapshots run={run} devices={devices} cells={cells} />
         </details>
-      </section>
-      {!online && <p className="run-muted">离线只读。</p>}
-    </div>
-  </Drawer>;
-}
 
-export function ReportView({
-  report,
-  online,
-  workspace,
-  perform,
-  back,
-  openDraft,
-  prepareRerun,
-  runs = [],
-  archive,
-}: {
-  report: Report;
-  online: boolean;
-  workspace: string;
-  perform: Perform;
-  back: () => void;
-  openDraft?: (workspaceId: string, reference: CaseDraftBase) => void;
-  prepareRerun?: (run: Run) => void;
-  runs?: Run[];
-  archive?: ReportArchiveSource;
-}) {
-  const engineOnline = online && !archive;
-  const firstFailure = firstReportFailure(report);
-  const offlineProtection: ReportProtection = { state: "unprotected", error: "执行引擎连接尚未就绪，当前仅可读取本机已保存内容" };
-  const [protection, setProtection] = useState<ReportProtection>(engineOnline ? { state: "pending" } : offlineProtection);
-  useEffect(() => {
-    if (!engineOnline) { setProtection(offlineProtection); return; }
-    return protectReport(workspace, report.run.runId, setProtection);
-  }, [engineOnline, workspace, report.run.runId]);
-  const [selected, setSelected] = useState<Attempt | undefined>(firstFailure ?? report.attempts[0]);
-  const [download, setDownload] = useState<ReportDownloadProgress | null>(null);
-  const [downloading, setDownloading] = useState(false);
-  const downloadBusy = useRef(false);
-  const downloadAbort = useRef<AbortController | null>(null);
-  const downloadScope = useRef({ key: "", revision: 0, mounted: true });
-  const downloadKey = [archive?.readerId ?? workspace, report.run.runId, engineOnline].join("\n");
-  if (downloadScope.current.key !== downloadKey) downloadScope.current = {
-    key: downloadKey, revision: downloadScope.current.revision + 1, mounted: true,
-  };
-  useEffect(() => {
-    downloadScope.current.mounted = true;
-    return () => { downloadScope.current.mounted = false; downloadScope.current.revision++; downloadAbort.current?.abort(); };
-  }, []);
-  useEffect(() => {
-    downloadAbort.current?.abort(); downloadAbort.current = null;
-    downloadBusy.current = false;
-    setDownloading(false);
-    setDownload(null);
-  }, [downloadKey]);
-  function exportReport() {
-    if (!engineOnline || downloadBusy.current) return;
-    const revision = downloadScope.current.revision;
-    const current = () => downloadScope.current.mounted && downloadScope.current.revision === revision;
-    downloadBusy.current = true;
-    const abort = new AbortController(); downloadAbort.current = abort;
-    setDownloading(true);
-    setDownload(null);
-    void perform(async () => {
-      try { return await downloadReport(workspace, report.run.runId, current, (progress) => {
-        if (!current()) return;
-        setDownload(progress);
-        if (progress.phase === "completed") toast("报告已保存", "ok");
-      }, undefined, abort.signal); }
-      catch (error) { if (current()) { setDownload(null); throw error; } }
-    }).finally(() => {
-      if (downloadAbort.current === abort) downloadAbort.current = null;
-      if (current()) { downloadBusy.current = false; setDownloading(false); }
-    });
-  }
-  const studio = useStudio();
-  const [reportTab, setReportTab] = useState<"results" | "compare">("results");
-  const [resultView, setResultView] = useState<"matrix" | "list">("matrix");
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<AttemptEvidenceTab>("overview");
-  const [infoOpen, setInfoOpen] = useState(false);
-  const [coverageOpen, setCoverageOpen] = useState(false);
-  const counts = runCounts(report.matrix, report.attempts);
-  const failures = report.attempts.filter(attemptFailed);
-  const state = runState(report.run);
-  const rerunReason = !engineOnline ? "引擎未连接" : !report.definition ? "缺少版本信息" : "当前报告不可重跑";
-  const openAttempt = (attempt: Attempt, tab: AttemptEvidenceTab = "overview") => {
-    setSelected(attempt);
-    setDrawerTab(tab);
-    setDrawerOpen(true);
-  };
-  const moreItems = [
-    ...(!archive ? [{
-      label: downloading ? "正在导出…" : "导出报告",
-      onSelect: exportReport,
-      disabledReason: !engineOnline ? "引擎未连接" : downloading ? "正在导出" : undefined,
-    }, {
-      label: "生成修复提案",
-      onSelect: () => { void perform(() => call("report.brief", workspace, {
-        runId: report.run.runId,
-        ...(selected ? { attemptId: selected.attemptId } : {}),
-      }), "修复提案已写入工作区 .vilox/briefs。"); },
-      disabledReason: !engineOnline ? "引擎未连接" : undefined,
-    }] : []),
-    { label: "报告信息", onSelect: () => setInfoOpen(true) },
-    { label: "需求覆盖", onSelect: () => setCoverageOpen(true) },
-  ];
-  return (
-    <div className="runs-page report-page">
-      <div className="report-topbar">
-        <Button variant="ghost" size="sm" icon={<ArrowLeft size={16} strokeWidth={1.75} />} onClick={back}>
-          {archive ? "关闭归档" : "返回运行"}
-        </Button>
-        <Menu
-          ariaLabel="更多报告操作"
-          trigger={<><MoreHorizontal size={16} strokeWidth={1.75} /><span>更多</span></>}
-          items={moreItems}
-        />
-      </div>
-
-      <section className="report-summary" aria-label="报告摘要">
-        <div className="report-summary-main">
-          <div className="report-summary-status">
-            <div>
-              <StatusDot tone={runStateTone(state)} label={runStateLabel(state)} />
-              <span>{runKindLabel(report.run.kind)}{archive ? " · 只读归档" : ""}</span>
-            </div>
-          </div>
-          <StatStrip
-            ariaLabel="运行结果"
-            items={[
-              { label: "通过", value: counts.passed, tone: "ok" },
-              { label: "失败", value: counts.failed, tone: counts.failed ? "err" : "muted" },
-              { label: "跳过", value: counts.skipped, tone: "muted" },
-              { label: "耗时", value: runDurationLabel(report.run), tone: "muted" },
-            ]}
-          />
-          <div className="report-facts">
-            <span><strong>设备</strong>{report.run.deviceIds.length
-              ? report.run.deviceIds.map(id => deviceLabel(report.devices?.find(device => device.deviceId === id), id)).join("、")
-              : "未分配"}</span>
-            <span><strong>开始</strong>{date(report.run.createdAt)}</span>
-          </div>
-        </div>
-        <div className="report-summary-actions">
-          {archive
-            ? <Badge tone="muted">只读</Badge>
-            : <Button
-              variant="primary"
-              icon={<RotateCcw size={16} strokeWidth={1.75} />}
-              disabledReason={!prepareRerun ? "当前报告不可重跑" : !engineOnline ? "引擎未连接" : ""}
-              onClick={() => prepareRerun?.(report.run)}
-            >{failures.length ? "重跑失败的" : "重跑"}</Button>}
-          {downloading && <Button size="sm" variant="ghost" onClick={() => downloadAbort.current?.abort()}>取消导出</Button>}
-        </div>
-      </section>
-
-      <div className="report-meta">
-        <span>{date(report.sealedAt)}</span>
-        <span>·</span>
-        <span>{archive ? "已校验归档" : engineOnline ? "已校验" : "本机只读"}</span>
-        {!archive && <ReportProtectionNotice protection={engineOnline ? protection : offlineProtection} />}
-      </div>
-      {!!report.evidenceIssues?.length && <p className="run-warning-text" role="status">
-        {report.evidenceIssues.length} 项证据不可用或未通过校验；原结果保持不变。
-      </p>}
-      {download && <p className="run-download-status" role="status" data-report-download={download.phase}>
-        {download.phase === "preparing" ? "正在生成报告归档…" : download.phase === "reading"
-          ? `正在校验 ${download.received} / ${download.byteLength} bytes`
-          : download.phase === "completed" ? `已保存：${download.path}`
-          : download.phase === "cancelled" ? "已取消导出"
-          : `下载已开始：${download.fileName}`}
-        {download.sha256 && <> · <code>{download.sha256}</code></>}
-      </p>}
-
-      {(failures.length > 0 || !!report.run.deviceFailures?.length) && <section className="report-failures" aria-label="失败">
-        <div className="run-section-heading">
-          <h2>失败</h2>
-          <Badge tone="err">{failures.length + (report.run.deviceFailures?.length ?? 0)}</Badge>
-        </div>
-        <div className="run-failure-grid">
-          {failures.map(attempt => <ReportFailureCard
-            key={attempt.attemptId}
-            report={report}
-            attempt={attempt}
-            devices={report.devices}
-            workspace={workspace}
-            online={engineOnline}
-            archive={archive}
-            open={() => openAttempt(attempt, "screenshots")}
-          />)}
-          {(report.run.deviceFailures ?? []).map(failure => <ReportDeviceFailureCard
-            key={failure.deviceId + failure.stage + failure.at}
-            report={report}
-            failure={failure}
-          />)}
-        </div>
-      </section>}
-
-      <div className="report-content-tabs">
-        <Tabs
-          items={[
-            { id: "results", label: "全部结果", count: reportResultCells(report).length },
-            ...(!archive ? [{ id: "compare", label: "对比" }] : []),
-          ]}
-          value={reportTab}
-          onChange={value => setReportTab(value as "results" | "compare")}
-        />
-      </div>
-
-      {reportTab === "results" ? <section className="report-results" aria-label="全部结果">
-        <div className="run-section-heading">
-          <h2>结果</h2>
+        <div className="s4-detail-tabs">
           <Tabs
             items={[
-              { id: "matrix", label: "设备矩阵" },
-              { id: "list", label: "列表" },
+              { id: "steps", label: "步骤", count: steps.length },
+              { id: "screenshot", label: "截图" },
+              { id: "tree", label: "界面树" },
+              { id: "logs", label: "日志" },
+              { id: "flows", label: "流量", count: flows.length },
             ]}
-            value={resultView}
-            onChange={value => setResultView(value as "matrix" | "list")}
+            value={tab}
+            onChange={id => setTab(id as DetailTab)}
           />
         </div>
-        {resultView === "matrix"
-          ? <ReportResultMatrix report={report} devices={report.devices} open={attempt => openAttempt(attempt)} />
-          : <ReportResultList report={report} devices={report.devices} open={attempt => openAttempt(attempt)} />}
-      </section> : !archive && <RunComparison
-        key={workspace + ":" + report.run.runId}
-        workspace={workspace}
-        report={report}
-        runs={runs}
-        online={engineOnline}
-      />}
 
-      <ReportAttemptDrawer
-        open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
-        report={report}
-        attempt={selected}
-        devices={report.devices}
+        <div className="s4-detail-body">
+          {tab === "steps" && (
+            <RunTrace
+              steps={steps}
+              loading={stepsLoading}
+              error={stepsError}
+              selectedIndex={selectedStepIndex}
+              onSelect={onSelectStep}
+            />
+          )}
+          {tab === "screenshot" && (
+            <ScreenshotView workspace={workspace} runId={run.runId} cell={cell} step={selectedStep} />
+          )}
+          {tab === "tree" && (
+            <TreeView workspace={workspace} runId={run.runId} cell={cell} step={selectedStep} />
+          )}
+          {tab === "logs" && <LogsView workspace={workspace} runId={run.runId} cell={cell} />}
+          {tab === "flows" && (
+            <FlowsView
+              workspace={workspace}
+              flows={flows}
+              loading={flowsLoading}
+              error={flowsError}
+              selectedFlowId={selectedFlowId}
+              onSelectFlow={onSelectFlow}
+              onSaveMock={onSaveMock}
+              saveBusy={mockBusy}
+            />
+          )}
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+export default function RunsPage() {
+  const { workspace, workspaceInfo, devices, online, setPage } = useStudio();
+  const [runs, setRuns] = useState<RunSummary[]>([]);
+  const [caseIndex, setCaseIndex] = useState<Map<string, CaseSummary>>(new Map());
+  const [selectedRunId, setSelectedRunId] = useState("");
+  const [selectedCellKey, setSelectedCellKey] = useState("");
+  const [loaded, setLoaded] = useState<RunGet | null>(null);
+  const [listLoading, setListLoading] = useState(false);
+  const [listError, setListError] = useState("");
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const [query, setQuery] = useState("");
+  const [launcherOpen, setLauncherOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const [rerunBusy, setRerunBusy] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [importBusy, setImportBusy] = useState(false);
+  const [mockBusy, setMockBusy] = useState(false);
+  const [steps, setSteps] = useState<RunStep[]>([]);
+  const [stepsLoading, setStepsLoading] = useState(false);
+  const [stepsError, setStepsError] = useState("");
+  const [selectedStepIndex, setSelectedStepIndex] = useState(-1);
+  const [flows, setFlows] = useState<RunFlow[]>([]);
+  const [flowsLoading, setFlowsLoading] = useState(false);
+  const [flowsError, setFlowsError] = useState("");
+  const [selectedFlowId, setSelectedFlowId] = useState("");
+  const eventTimer = useRef<number | undefined>(undefined);
+
+  const deviceList = devices as unknown as DeviceLike[];
+
+  useEffect(() => {
+    setRuns([]);
+    setSelectedRunId("");
+    setSelectedCellKey("");
+    setLoaded(null);
+    setListError("");
+    setDetailError("");
+  }, [workspace]);
+
+  useEffect(() => {
+    if (!workspace || !online) return;
+    let stopped = false;
+    let unsubscribe: (() => void) | undefined;
+    void subscribe(workspace, () => {
+      window.clearTimeout(eventTimer.current);
+      eventTimer.current = window.setTimeout(() => setRevision(value => value + 1), 300);
+    }, () => {}).then(stop => {
+      if (stopped) stop();
+      else unsubscribe = stop;
+    });
+    return () => {
+      stopped = true;
+      window.clearTimeout(eventTimer.current);
+      unsubscribe?.();
+    };
+  }, [workspace, online]);
+
+  useEffect(() => {
+    if (!workspace || !online) return;
+    let active = true;
+    setListLoading(true);
+    setListError("");
+    void listRuns(workspace)
+      .then(value => {
+        if (!active) return;
+        const sorted = [...value].sort((a, b) => activityTime(b) - activityTime(a));
+        setRuns(sorted);
+        setSelectedRunId(current => sorted.some(run => run.runId === current) ? current : sorted[0]?.runId ?? "");
+      })
+      .catch(reason => active && setListError(reason instanceof Error ? reason.message : "运行列表读取失败"))
+      .finally(() => active && setListLoading(false));
+    return () => {
+      active = false;
+    };
+  }, [workspace, online, revision]);
+
+  useEffect(() => {
+    if (!workspace || !online) return;
+    let active = true;
+    void listCases(workspace)
+      .then(values => {
+        if (!active) return;
+        const index = new Map<string, CaseSummary>();
+        for (const value of values) {
+          index.set(value.path, value);
+          index.set(caseFileName(value.path), value);
+        }
+        setCaseIndex(index);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [workspace, online]);
+
+  useEffect(() => {
+    setLoaded(null);
+  }, [selectedRunId]);
+
+  useEffect(() => {
+    if (!workspace || !online || !selectedRunId) {
+      setLoaded(null);
+      return;
+    }
+    let active = true;
+    setDetailLoading(true);
+    setDetailError("");
+    void getRun(workspace, selectedRunId)
+      .then(value => active && setLoaded(value))
+      .catch(reason => active && setDetailError(reason instanceof Error ? reason.message : "运行详情读取失败"))
+      .finally(() => active && setDetailLoading(false));
+    return () => {
+      active = false;
+    };
+  }, [workspace, online, selectedRunId, revision]);
+
+  const selectedRun = loaded?.run.runId === selectedRunId ? loaded.run : undefined;
+  const selectedResult = selectedRun ? loaded?.result ?? null : null;
+  const matrix = useMemo(
+    () => buildMatrix(selectedRun, selectedResult, caseIndex),
+    [selectedRun, selectedResult, caseIndex],
+  );
+  const selectedCell = useMemo(() => {
+    for (const row of matrix.rows) {
+      for (const deviceId of matrix.deviceIds) {
+        const cell = row.cells[deviceId];
+        if (!cell) continue;
+        if (cellKey(cell.caseId, cell.deviceId) === selectedCellKey) return cell;
+      }
+    }
+    return undefined;
+  }, [matrix, selectedCellKey]);
+
+  useEffect(() => {
+    if (!matrix.cells.length) {
+      if (selectedCellKey) setSelectedCellKey("");
+      return;
+    }
+    if (matrix.cells.some(cell => cellKey(cell.caseId, cell.deviceId) === selectedCellKey)) return;
+    const first = matrix.cells.find(cell => cell.status === "failed") ?? matrix.cells[0];
+    setSelectedCellKey(cellKey(first.caseId, first.deviceId));
+  }, [matrix, selectedCellKey]);
+
+  useEffect(() => {
+    setSelectedStepIndex(-1);
+    setSelectedFlowId("");
+  }, [selectedCell?.caseId, selectedCell?.deviceId, selectedRunId]);
+
+  useEffect(() => {
+    if (!workspace || !selectedRunId || !selectedCell) {
+      setSteps([]);
+      setStepsError("");
+      setStepsLoading(false);
+      return;
+    }
+    const directory = cellDirectory(selectedRunId, selectedCell);
+    let active = true;
+    setStepsLoading(true);
+    setStepsError("");
+    void readEngineText(workspace, directory + "/steps.jsonl")
+      .then(text => {
+        if (!active) return;
+        const value = parseJsonLines<RunStep>(text);
+        setSteps(value);
+        setSelectedStepIndex(current => {
+          if (value.some(step => step.index === current)) return current;
+          const failed = value.find(step => ["failed", "fail", "error"].includes(step.status.toLowerCase()));
+          return failed?.index ?? value.at(-1)?.index ?? -1;
+        });
+      })
+      .catch(reason => {
+        if (!active) return;
+        if (reason instanceof Error && reason.message === "文件不存在") {
+          setSteps([]);
+          setStepsError("");
+        } else {
+          setStepsError(reason instanceof Error ? reason.message : "步骤读取失败");
+        }
+      })
+      .finally(() => active && setStepsLoading(false));
+    return () => {
+      active = false;
+    };
+  }, [workspace, selectedRunId, selectedCell, revision]);
+
+  useEffect(() => {
+    if (!workspace || !selectedRunId || !selectedCell) {
+      setFlows([]);
+      setFlowsError("");
+      setFlowsLoading(false);
+      return;
+    }
+    const directory = cellDirectory(selectedRunId, selectedCell);
+    let active = true;
+    setFlowsLoading(true);
+    setFlowsError("");
+    void readEngineText(workspace, directory + "/flows.jsonl")
+      .then(text => {
+        if (active) setFlows(parseJsonLines<RunFlow>(text));
+      })
+      .catch(reason => {
+        if (!active) return;
+        if (reason instanceof Error && reason.message === "文件不存在") setFlows([]);
+        else setFlowsError(reason instanceof Error ? reason.message : "流量读取失败");
+      })
+      .finally(() => active && setFlowsLoading(false));
+    return () => {
+      active = false;
+    };
+  }, [workspace, selectedRunId, selectedCell, revision]);
+
+  const groups = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const filtered = !needle ? runs : runs.filter(run => {
+      const titles = runTitles(run, caseIndex).join(" ");
+      return (titles + " " + run.runId + " " + runKindLabel(run.kind)).toLowerCase().includes(needle);
+    });
+    return groupsOf(filtered);
+  }, [runs, query, caseIndex]);
+
+  const selectedSummary = runs.find(run => run.runId === selectedRunId);
+  const selectedCellWithTitle = selectedCell
+    ? { ...selectedCell, title: selectedCell.title || runCaseTitle(selectedRun, selectedCell.caseId, caseIndex) }
+    : undefined;
+  const active = isRunActive(selectedRun?.status);
+  const counts = countCells(matrix.cells);
+  const failedCells = matrix.cells.filter(cell => cell.status === "failed");
+  const statsRun: RunPlan = selectedRun ?? {
+    runId: selectedRunId,
+    status: selectedSummary?.status,
+    cases: selectedSummary?.cases,
+    devices: selectedSummary?.devices,
+    deviceIds: selectedSummary?.deviceIds,
+    startedAt: selectedSummary?.startedAt,
+    finishedAt: selectedSummary?.finishedAt,
+    createdAt: selectedSummary?.createdAt,
+    rerunOf: selectedSummary?.rerunOf,
+  };
+
+  function bump() {
+    setRevision(value => value + 1);
+  }
+
+  async function handleRerun() {
+    if (!workspace || !selectedRunId || rerunBusy) return;
+    setRerunBusy(true);
+    try {
+      const result = await rerunRun(workspace, { runId: selectedRunId });
+      setSelectedRunId(result.runId);
+      bump();
+      toast("已开始重跑失败的格", "ok");
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : "重跑失败", "err");
+    } finally {
+      setRerunBusy(false);
+    }
+  }
+
+  async function handleCancel() {
+    if (!workspace || !selectedRunId || cancelBusy) return;
+    setCancelBusy(true);
+    try {
+      await cancelRun(workspace, selectedRunId);
+      setCancelOpen(false);
+      bump();
+      toast("已取消运行", "ok");
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : "取消失败", "err");
+    } finally {
+      setCancelBusy(false);
+    }
+  }
+
+  async function handleExport(cell?: RunCell) {
+    if (!workspace || !selectedRunId || exportBusy) return;
+    setExportBusy(true);
+    try {
+      const result = await exportRun(workspace, {
+        runId: selectedRunId,
+        ...(cell ? { cells: [{ caseId: cell.caseId, deviceId: cell.deviceId }] } : {}),
+      });
+      const root = workspaceInfo?.root?.replace(/\/+$/, "");
+      const path = root && result.file.startsWith(root + "/")
+        ? result.file.slice(root.length + 1)
+        : result.file;
+      await downloadEngineFile(workspace, path, fileName(result.file));
+      toast(cell ? "这一格的复现包已导出" : "复现包已导出", "ok");
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : "导出失败", "err");
+    } finally {
+      setExportBusy(false);
+    }
+  }
+
+  async function handleImport() {
+    if (!workspace || importBusy) return;
+    setImportBusy(true);
+    try {
+      const file = await pickRunBundle();
+      if (!file) return;
+      const result = await importRun(workspace, file);
+      bump();
+      toast(
+        `已导入 ${result.cases.length} 个用例、${result.mocks.length} 条 Mock`
+          + (result.runId ? `，来源运行 ${result.runId.slice(0, 8)}` : ""),
+        "ok",
+      );
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : "导入失败", "err");
+    } finally {
+      setImportBusy(false);
+    }
+  }
+
+  async function handleSaveMock(id: string) {
+    if (!workspace || mockBusy) return;
+    setMockBusy(true);
+    try {
+      await saveFlowAsMock(workspace, id);
+      toast("已存成 Mock", "ok");
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : "保存 Mock 失败", "err");
+    } finally {
+      setMockBusy(false);
+    }
+  }
+
+  const rerunReason = !online
+    ? "引擎未连接"
+    : !selectedRunId
+      ? "先选择一次运行"
+      : active
+        ? "运行结束后可重跑"
+        : !failedCells.length
+          ? "这次运行没有失败格"
+          : "";
+  const newRunReason = !workspace ? "先选择工作区" : !online ? "引擎未连接" : "";
+
+  return (
+    <div className="s4-runs-page">
+      <PageHeader
+        title="运行"
+        description="历史、用例 × 设备结果与失败证据。"
+        actions={online ? (
+          <>
+            <Menu
+              ariaLabel="更多运行操作"
+              trigger={<MoreHorizontal size={16} strokeWidth={1.75} />}
+              items={[
+                {
+                  label: importBusy ? "导入中…" : "导入复现包…",
+                  onSelect: () => void handleImport(),
+                  disabledReason: !workspace ? "先选择工作区" : !online ? "引擎未连接" : importBusy ? "正在导入" : undefined,
+                },
+                {
+                  label: "把选中的流量存成 Mock",
+                  onSelect: () => selectedFlowId && void handleSaveMock(selectedFlowId),
+                  disabledReason: !selectedFlowId ? "先在右侧选择一条流量" : undefined,
+                },
+              ]}
+            />
+            {selectedRun && (
+              <Button
+                variant="secondary"
+                icon={<Download size={16} strokeWidth={1.75} />}
+                disabled={exportBusy}
+                onClick={() => void handleExport()}
+              >
+                {exportBusy ? "导出中…" : "导出"}
+              </Button>
+            )}
+            {runs.length > 1 && (
+              <Button
+                variant="secondary"
+                icon={<GitCompare size={16} strokeWidth={1.75} />}
+                onClick={() => setCompareOpen(true)}
+              >
+                对比
+              </Button>
+            )}
+            {selectedRun && (
+              <Button
+                variant="secondary"
+                icon={<RotateCcw size={16} strokeWidth={1.75} />}
+                disabledReason={rerunReason || undefined}
+                onClick={() => void handleRerun()}
+              >
+                {rerunBusy ? "提交中…" : "重跑失败的"}
+              </Button>
+            )}
+            <Button
+              variant="primary"
+              icon={<Plus size={16} strokeWidth={1.75} />}
+              disabledReason={newRunReason || undefined}
+              onClick={() => setLauncherOpen(true)}
+            >
+              新建运行
+            </Button>
+          </>
+        ) : undefined}
+      />
+
+      <div className="s4-runs-stats">
+        {selectedRunId ? (
+          <RunStats run={statsRun} result={selectedResult} cells={matrix.cells} />
+        ) : (
+          <StatStrip
+            ariaLabel="运行统计"
+            items={[
+              { label: "通过", value: "—" },
+              { label: "失败", value: "—" },
+              { label: "跳过", value: "—" },
+              { label: "耗时", value: "—" },
+            ]}
+          />
+        )}
+      </div>
+
+      <div className="s4-runs-body">
+        <RunHistory
+          groups={groups}
+          selectedRunId={selectedRunId}
+          onSelect={setSelectedRunId}
+          caseIndex={caseIndex}
+          loading={listLoading}
+          error={listError}
+          query={query}
+          setQuery={setQuery}
+          onNew={() => setLauncherOpen(true)}
+          canCreate={online && Boolean(workspace)}
+          emptyDescription={!online
+            ? "连接引擎后显示历史。"
+            : !workspace
+              ? "先选择工作区，再开始第一次运行。"
+              : "选择用例和设备开始第一次运行。"}
+        />
+
+        <main className="s4-runs-main s4-runs-pane" aria-label="运行结果">
+          <div className="s4-pane-head">
+            <span className="s4-pane-title">结果</span>
+            {selectedRun && (
+              <span className="s4-pane-count">
+                {matrix.rows.length} 个用例 · {matrix.deviceIds.length} 台设备
+              </span>
+            )}
+          </div>
+          <div className="s4-runs-scroll">
+            {!online ? (
+              <p className="s4-pane-note">引擎未连接，运行记录暂不可用。</p>
+            ) : detailLoading && !selectedRun ? (
+              <div className="s4-pane-pad"><Skeleton lines={8} /></div>
+            ) : detailError ? (
+              <p className="s4-inline-error s4-pane-pad" role="alert">{detailError}</p>
+            ) : !selectedRun ? (
+              <EmptyState
+                title="还没有运行记录"
+                description={!workspace ? "先选择工作区，再开始第一次运行。" : "选择用例和设备，开始第一次运行。"}
+                action={workspace
+                  ? <Button variant="secondary" size="sm" icon={<Plus size={16} strokeWidth={1.75} />} onClick={() => setLauncherOpen(true)}>新建运行</Button>
+                  : undefined}
+              />
+            ) : (
+              <>
+                <div className="s4-run-head">
+                  <div className="s4-run-head-main">
+                    <div className="s4-run-head-title">
+                      <h2>{runKindLabel(selectedRun.kind)}</h2>
+                      <RunStatusBadge status={selectedRun.status} />
+                      {selectedRun.rerunOf && <Badge tone="muted">重跑 {selectedRun.rerunOf.slice(0, 8)}</Badge>}
+                    </div>
+                    <p>
+                      {summaryTitle(runTitles(selectedRun, caseIndex))}
+                      {" · "}
+                      {formatWhen(runStartedAt(selectedRun))}
+                      {" · "}
+                      {formatDuration(runDuration(selectedRun, selectedResult, matrix.cells))}
+                    </p>
+                  </div>
+                  <code className="s4-run-id">{selectedRun.runId.slice(0, 12)}</code>
+                </div>
+                <LiveRun
+                  run={selectedRun}
+                  result={selectedResult}
+                  cells={matrix.cells}
+                  cancelBusy={cancelBusy}
+                  onCancel={() => setCancelOpen(true)}
+                />
+                <div className="s4-run-summary-line">
+                  <span>{counts.passed} 通过</span>
+                  <span>{counts.failed} 失败</span>
+                  <span>{counts.skipped} 跳过</span>
+                  <span>{counts.running + counts.queued} 未结束</span>
+                </div>
+                <div className="s4-matrix-wrap">
+                  <ResultMatrix
+                    run={selectedRun}
+                    rows={matrix.rows}
+                    deviceIds={matrix.deviceIds}
+                    devices={deviceList}
+                    selectedKey={selectedCellKey}
+                    onSelect={cell => setSelectedCellKey(cellKey(cell.caseId, cell.deviceId))}
+                  />
+                </div>
+              </>
+            )}
+          </div>
+        </main>
+
+        {!online ? (
+          <aside className="s4-runs-detail s4-runs-pane" aria-label="结果详情">
+            <div className="s4-pane-head"><span className="s4-pane-title">详情</span></div>
+            <p className="s4-pane-note">引擎未连接，证据暂不可用。</p>
+          </aside>
+        ) : selectedRun && selectedCellWithTitle ? (
+          <RunDetail
+            workspace={workspace}
+            run={selectedRun}
+            cell={selectedCellWithTitle}
+            devices={deviceList}
+            cells={matrix.cells}
+            steps={steps}
+            stepsLoading={stepsLoading}
+            stepsError={stepsError}
+            selectedStepIndex={selectedStepIndex}
+            onSelectStep={setSelectedStepIndex}
+            flows={flows}
+            flowsLoading={flowsLoading}
+            flowsError={flowsError}
+            selectedFlowId={selectedFlowId}
+            onSelectFlow={setSelectedFlowId}
+            onSaveMock={id => void handleSaveMock(id)}
+            mockBusy={mockBusy}
+            onExportCell={() => void handleExport(selectedCellWithTitle)}
+            exportBusy={exportBusy}
+          />
+        ) : (
+          <aside className="s4-runs-detail s4-runs-pane" aria-label="结果详情">
+            <div className="s4-pane-head"><span className="s4-pane-title">详情</span></div>
+            <EmptyState
+              title="选择一个结果格"
+              description="查看步骤、截图、界面树、日志和流量。"
+            />
+          </aside>
+        )}
+      </div>
+
+      <RunLauncher
+        open={launcherOpen}
+        onClose={() => setLauncherOpen(false)}
+        onStarted={runId => {
+          setSelectedRunId(runId);
+          bump();
+        }}
+      />
+      <RunComparison
+        open={compareOpen}
+        onClose={() => setCompareOpen(false)}
         workspace={workspace}
-        online={engineOnline}
-        archive={archive}
-        initialTab={drawerTab}
-        perform={perform}
-        openDraft={openDraft}
+        runs={runs}
+        currentRunId={selectedRunId}
+        devices={deviceList}
       />
-      <ReportInfoDrawer
-        open={infoOpen}
-        onClose={() => setInfoOpen(false)}
-        report={report}
-        devices={report.devices}
-        archive={archive}
-        online={engineOnline}
-        protection={engineOnline ? protection : offlineProtection}
-      />
-      <CoverageAssets
-        workspace={workspace}
-        workspaceRoot={studio.workspaces.find(item => item.workspaceId === workspace)?.root ?? ""}
-        online={engineOnline}
-        openReport={id => { setCoverageOpen(false); void studio.openReport(id); }}
-        open={coverageOpen}
-        onOpenChange={setCoverageOpen}
-      />
+      <Dialog
+        open={cancelOpen}
+        onClose={() => setCancelOpen(false)}
+        title="取消这次运行？"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setCancelOpen(false)}>保留运行</Button>
+            <Button variant="danger" disabled={cancelBusy} onClick={() => void handleCancel()}>
+              {cancelBusy ? "取消中…" : "取消运行"}
+            </Button>
+          </>
+        }
+      >
+        <p>已结束的格保留结果；正在执行的格会标记为已取消。</p>
+      </Dialog>
     </div>
   );
 }
+
+export const Runs = RunsPage;

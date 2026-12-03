@@ -49,9 +49,6 @@ export async function attempt(snapshotPath: string, testId: string, signal: Abor
     debug: process.env.VILOX_DEBUG === "1",
     signal,
     frozen: true,
-    rpcTimings: process.env.VILOX_EXECUTION_TIMINGS === "1"
-      ? { origin: process.hrtime.bigint(), started: 0, finished: 0, dropped: 0, records: [] }
-      : undefined,
   };
   installRuntime(r);
   const bundlePath = snapshotPath + ".attempt.mjs";
@@ -78,10 +75,5 @@ export async function attempt(snapshotPath: string, testId: string, signal: Abor
       failures,
       operationCount: r.rpcCount ?? 0,
       inputRefs: [...(r.inputRefs ?? [])],
-      ...(r.rpcTimings ? { rpcTimings: {
-        version: 1, clock: "worker_monotonic", started: r.rpcTimings.started,
-        finished: r.rpcTimings.finished, dropped: r.rpcTimings.dropped,
-        records: r.rpcTimings.records,
-      } } : {}),
   };
 }

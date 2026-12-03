@@ -2,28 +2,22 @@ package main
 
 import (
 	"context"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"log"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sync"
 	"time"
 
 	"dev.vilox/engine/internal/api"
-	"dev.vilox/engine/internal/appsdk"
-	"dev.vilox/engine/internal/appsource"
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/client"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/devicehostroute"
 	"dev.vilox/engine/internal/devicestream"
 	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/extensions"
-	"dev.vilox/engine/internal/flowdecode"
 	"dev.vilox/engine/internal/model"
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/orchestrator"
@@ -33,7 +27,6 @@ import (
 	"dev.vilox/engine/internal/providers/android"
 	"dev.vilox/engine/internal/providers/harmony"
 	"dev.vilox/engine/internal/providers/ios"
-	"dev.vilox/engine/internal/proxyroute"
 	"dev.vilox/engine/internal/runtimecontrol"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/webview"
@@ -109,17 +102,15 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	androidTool := providers.InstalledTool("adb")
 	ps := []providers.Provider{android.New(androidTool, registry), iosProvider, harmonyProvider}
 	providersFinished(nil)
-	a := authority.New(db, ev, ps)
-	executable, err := os.Executable()
-	if err != nil {
-		return err
+	a := authority.New(ps)
+	a.Emit = func(event map[string]any) {
+		workspace, _ := event["workspaceId"].(string)
+		kind, _ := event["type"].(string)
+		deviceID, _ := event["deviceId"].(string)
+		if err := db.Append(context.Background(), workspace, kind, deviceID, event); err != nil {
+			log.Printf("emit %s: %v", kind, err)
+		}
 	}
-	// Owned source processes retain their immutable payload executable even
-	// when a later Engine upgrade replaces the stable main executable.
-	if c.payloadManifest != "" {
-		executable = filepath.Join(filepath.Dir(c.payloadManifest), "bin/vilox-engine")
-	}
-	a.AppSources = appsource.New(filepath.Join(c.root, "app-sources"), executable)
 	adapters := map[string]webview.Adapter{}
 	for _, provider := range ps {
 		if v, ok := provider.(interface{ WebViewAdapter() webview.Adapter }); ok {
@@ -127,38 +118,14 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		}
 	}
 	web := webview.New(db, ev, adapters)
-	a.SetWebViews(web)
 	defer func() { result = errors.Join(result, web.Close(context.Background())) }()
 	n := netplane.New(db, ev)
-	a.PreparationSources = n
 	plugins := extensions.Manager{Root: db.Root, Kind: "cli"}
 	protocolSources, err := protocolsource.NewForUser(plugins)
 	if err != nil {
 		return err
 	}
 	n.Descriptors = protocolSources
-	routeAdapters := map[string]proxyroute.Adapter{}
-	for _, provider := range ps {
-		if adapter, ok := provider.(proxyroute.Adapter); ok {
-			routeAdapters[provider.Platform()] = adapter
-		}
-	}
-	n.Routes = proxyroute.New(db, routeAdapters, registry.InstanceID, n.ClaimProxyRoute, n.VerifyProxyListener)
-	hostAdapters := map[string]devicehostroute.Adapter{}
-	for _, provider := range ps {
-		if adapter, ok := provider.(devicehostroute.Adapter); ok {
-			hostAdapters[provider.Platform()] = adapter
-		}
-	}
-	hostRoutes, err := devicehostroute.New(db, hostAdapters, registry.InstanceID)
-	if err != nil {
-		return err
-	}
-	// Upstream TLS trust is decided by the Engine per certificate chain: system
-	// roots plus the single Vilox CA, hostname and chain always verified.
-	hostRoutes.Roots = func() (*x509.CertPool, error) { return netplane.UpstreamRoots(db) }
-	n.HostRoutes = hostRoutes
-	defer func() { result = errors.Join(result, hostRoutes.CloseOwned(context.Background())) }()
 	defer func() { result = errors.Join(result, n.Close()) }()
 
 	streamCarriers := map[string]devicestream.Carrier{"ios": &providers.IOSDeviceStreamCarrier{Tool: providers.InstalledTool("xcrun")}}
@@ -167,9 +134,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 			streamCarriers[provider.Platform()] = carrier.DeviceStreamCarrier()
 		}
 	}
-	decodeStreams := flowdecode.NewFlowStreamService(db, ev, n)
-	defer func() { result = errors.Join(result, decodeStreams.Close(context.Background())) }()
-	streams, streamErr := devicestream.New(db, streamCarriers, func(ctx context.Context, workspace, id, version, bridgeID string) (devicestream.Declaration, error) {
+	streams := devicestream.New(streamCarriers, func(ctx context.Context, workspace, id, version, bridgeID string) (devicestream.Declaration, error) {
 		plugin, release, err := plugins.Acquire(id, version)
 		if err != nil {
 			return devicestream.Declaration{}, err
@@ -177,21 +142,12 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		defer release()
 		for _, bridge := range plugin.DeviceBridges {
 			if bridge.ID == bridgeID {
-				raw, err := os.ReadFile(filepath.Join(plugin.Directory, "vilox-plugin.json"))
-				if err != nil {
-					return devicestream.Declaration{}, err
-				}
-				return devicestream.Declaration{DevicePort: bridge.DevicePort, ManifestSHA256: digest.Hash(raw)}, nil
+				return devicestream.Declaration{DevicePort: bridge.DevicePort}, nil
 			}
 		}
 		return devicestream.Declaration{}, errors.New("PLUGIN_BRIDGE_NOT_DECLARED")
-	}, registry.InstanceID)
-	if streamErr != nil {
-		return streamErr
-	}
-	defer func() { result = errors.Join(result, streams.CloseOwned(context.Background())) }()
-	sdk := appsdk.New(db, a, streams, plugins)
-	defer func() { result = errors.Join(result, sdk.Close(context.Background())) }()
+	}, a.LiveDevice)
+	defer func() { result = errors.Join(result, streams.CloseAll(context.Background())) }()
 	supervisor := &workersup.Supervisor{Store: db, Node: c.node, Bootstrap: c.worker, Socket: c.socket}
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), orchestrator.ShutdownTimeout)
@@ -213,9 +169,11 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return e
 	}
 	orch := orchestrator.New(db, a, ev, n, supervisor)
-	orch.DescriptorCommits = protocolSources.Commits
-	orch.SDK = sdk
-	a.OnDeviceDisconnected = orch.DeviceDisconnected
+	orch.SetProviders(ps)
+	orch.SetWebViews(web)
+	orch.Protocol = protocolSources
+	n.Descriptor = protocolSources.Descriptor
+	n.AppCommit = orch.DeviceAppCommit
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -240,12 +198,12 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return e
 	}
 	defer media.Close()
-	logs, e := devicestream.NewLogs(a.Device, devicestream.LogTools{Android: androidTool, Harmony: harmonyTool, IOS: providers.InstalledTool("xcrun")}, origins)
+	logs, e := devicestream.NewLogs(a.Device, devicestream.LogTools{Android: androidTool, Harmony: harmonyTool, IOS: providers.InstalledTool("xcrun")})
 	if e != nil {
 		return e
 	}
 	defer logs.Close()
-	server := &api.Server{DecodeStreams: decodeStreams, Media: media, Logs: logs, Store: db, Authority: a, Orchestrator: orch, Net: n, HostRoutes: hostRoutes, SDK: sdk, Evidence: ev, Model: gateway, Protocol: protocolSources, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
+	server := &api.Server{Media: media, Logs: logs, Store: db, Authority: a, Orchestrator: orch, Net: n, Model: gateway, Protocol: protocolSources, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
 	orch.EnsureRunNetwork = server.EnsureRunNetwork
 	instance := runtimecontrol.Instance{RuntimeID: runtimecontrol.ID("runtime"), StoreID: storeIdentity.ID, StateRoot: c.root, Socket: c.socket, OperatorSocket: server.OperatorSocket, PID: os.Getpid(), StartedAt: store.Now(), Phase: "ready", ProtocolVersion: contracts.ProtocolVersion, SchemaHash: contracts.SchemaHash, WebURL: browserURL}
 	if c.payloadManifest != "" {
@@ -263,17 +221,8 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	server.Runtime = lifecycle
 	lifecycle.ShutdownTimeout = orchestrator.ShutdownTimeout
 	lifecycle.SetShutdown(func(ctx context.Context) error {
-		decodeErr := decodeStreams.Close(ctx)
-		return errors.Join(decodeErr, shutdownEngine(ctx, orch, a, n, registry.Processes, db), hostRoutes.CloseOwned(ctx), streams.CloseOwned(ctx))
+		return errors.Join(shutdownEngine(ctx, orch, n, registry.Processes, db), streams.CloseAll(ctx))
 	}, cancel)
-	var background sync.WaitGroup
-	for _, task := range []func(){
-		func() { a.Monitor(ctx) },
-		func() { maintain(ctx, db, a, ev, n) },
-	} {
-		background.Go(task)
-	}
-	defer func() { cancel(); background.Wait() }()
 	var browserDone <-chan error
 	if studio != nil {
 		browserDone = studio.Serve(cancel)
@@ -300,36 +249,11 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		}
 		return err
 	})
-	return errors.Join(e, a.CheckShutdown(), registry.Processes.CheckShutdown(), checkRunShutdown(context.Background(), db))
+	return errors.Join(e, registry.Processes.CheckShutdown())
 }
 
-func shutdownEngine(ctx context.Context, orch *orchestrator.Orchestrator, a *authority.Authority, n *netplane.Netplane, processes *providers.ManagedProcesses, db *store.Store) error {
+func shutdownEngine(ctx context.Context, orch *orchestrator.Orchestrator, n *netplane.Netplane, processes *providers.ManagedProcesses, db *store.Store) error {
 	macErr := netplane.RestoreMacSystemProxy(ctx, db.Root)
 	runErr := orch.Close(ctx)
-	var sdkErr error
-	if orch.SDK != nil {
-		sdkErr = orch.SDK.Close(ctx)
-	}
-	// Capture retirement needs the current native control source. Keep it
-	// available until Netplane confirms that its host producers have closed.
-	if networkErr := n.Close(); networkErr != nil {
-		return errors.Join(macErr, runErr, sdkErr, networkErr, a.CheckShutdown(), processes.CheckShutdown(), checkRunShutdown(ctx, db))
-	}
-	if err := a.CloseIdlePreparations(ctx); err != nil {
-		// Pending device resources stay in the store and the stopped instance
-		// receipt. Actual host producers and unparked runs still prevent exit.
-		log.Printf("Device cleanup remains pending during Engine shutdown: %v", err)
-	}
-	return errors.Join(macErr, runErr, sdkErr, a.CheckShutdown(), processes.CheckShutdown(), checkRunShutdown(ctx, db))
-}
-
-func checkRunShutdown(ctx context.Context, db *store.Store) error {
-	unsealed, err := db.HasUnparkedRuns(ctx)
-	if err != nil {
-		return err
-	}
-	if unsealed {
-		return errors.New("RUN_SHUTDOWN_UNSEALED")
-	}
-	return nil
+	return errors.Join(macErr, runErr, n.Close(), processes.CheckShutdown())
 }

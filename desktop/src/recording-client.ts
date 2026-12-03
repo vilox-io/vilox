@@ -1,154 +1,59 @@
-import type {
-  AppSDKCallParams,
-  AppSDKCallResult,
-  MethodName,
-  MethodParams,
-  MethodResult,
-  RecordingInputResult,
-  RecordingSession,
-} from "./generated/protocol";
+import { call, subscribe, type EngineEvent } from "./bridge";
 
-type Invoke = <M extends MethodName>(
-  method: M,
+export type CaseRecordingState = "preparing" | "recording" | "failed";
+
+export interface CaseRecordingSkip {
+  action: string;
+  reason: string;
+}
+
+export interface CaseRecordingUpdate {
+  state: CaseRecordingState;
+  error?: string;
+}
+
+export function startCaseRecording(
   workspace: string,
-  params: MethodParams<M>,
-  requestId?: string,
-) => Promise<MethodResult<M>>;
-type Identity = {
-  workspace: string;
-  device: string;
-  hold: string;
-  epoch: string;
-  session: string;
-  key: string;
-};
-type Locator = { recordingId?: string };
-export type RecordingSDKParams = Omit<AppSDKCallParams, "inputId">;
-export type RecordingView = {
-  key: string;
-  value?: RecordingSession;
-  busy: boolean;
-  message: string;
-  sdk?: { operationId: string; result: AppSDKCallResult };
-};
+  params: { deviceId: string; path: string; fromStep?: number },
+): Promise<{ recordingId: string; state: "preparing" | "recording" }> {
+  return call("case.record.start", workspace, {
+    deviceId: params.deviceId,
+    path: params.path,
+    ...(params.fromStep === undefined ? {} : { fromStep: params.fromStep }),
+  });
+}
 
-export function recordingClient(
-  owner: Identity,
-  io: {
-    invoke: Invoke;
-  },
-  changed: (value: RecordingView) => void,
-) {
-  let attached = true,
-    locator: Locator = {},
-    view: RecordingView = { key: owner.key, busy: false, message: "" };
-  function update(patch: Partial<RecordingView>) {
-    view = { ...view, ...patch };
-    if (attached) changed(view);
-  }
-  function accept(value: RecordingSession) {
-    if (
-      value.workspaceId !== owner.workspace ||
-      value.deviceId !== owner.device ||
-      value.holdId !== owner.hold ||
-      value.epoch !== owner.epoch ||
-      value.sessionId !== owner.session ||
-      !value.recordingId ||
-      (locator.recordingId && locator.recordingId !== value.recordingId)
-    )
-      throw new Error("录制回执与当前 hold/session 不一致。");
-    locator = { recordingId: value.recordingId };
-    update({
-      value,
-      message: value.errorCode
-        ? `录制未完整完成：${value.errorCode}。`
-        : value.state === "stopped"
-          ? "录制已结算并保存为 TypeScript 草稿。"
-          : "",
+export function stopCaseRecording(
+  workspace: string,
+  recordingId: string,
+): Promise<{ path: string; source: string; skipped: CaseRecordingSkip[] }> {
+  return call("case.record.stop", workspace, { recordingId });
+}
+
+function caseRecordingUpdate(event: EngineEvent, recordingId: string): CaseRecordingUpdate | undefined {
+  const data = event.data as { type?: unknown; recordingId?: unknown; state?: unknown; error?: unknown } | undefined;
+  if (event.kind !== "case.record" || data?.type !== "case.record" || data.recordingId !== recordingId) return;
+  if (data.state !== "preparing" && data.state !== "recording" && data.state !== "failed") return;
+  return {
+    state: data.state,
+    ...(typeof data.error === "string" && data.error ? { error: data.error } : {}),
+  };
+}
+
+export async function watchCaseRecording(
+  workspace: string,
+  recordingId: string,
+  onChange: (update: CaseRecordingUpdate) => void,
+): Promise<() => void> {
+  const deliver = (event: EngineEvent) => {
+    const update = caseRecordingUpdate(event, recordingId);
+    if (update) onChange(update);
+  };
+  if ("__TAURI_INTERNALS__" in window) {
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<{ event?: EngineEvent }>("vilox:change", ({ payload }) => {
+      if (payload?.event) deliver(payload.event);
     });
   }
-  function acceptInput(value: RecordingInputResult, operationId?: string) {
-    if (
-      value.sdk &&
-      (!operationId ||
-        (value.input && value.input.inputId !== operationId) ||
-        (value.sdk.input && value.sdk.input.inputId !== operationId))
-    )
-      throw new Error("录制输入回执不属于当前操作。");
-    accept(value.recording);
-    if (value.sdk && operationId)
-      update({ sdk: { operationId, result: value.sdk } });
-  }
-  async function mutation<
-    M extends "recording.start" | "recording.stop" | "recording.input",
-  >(method: M, params: MethodParams<M>, operationId?: string) {
-    if (view.busy) throw new Error("录制操作正在进行。");
-    update({ busy: true, message: "" });
-    try {
-      const result = await io.invoke(method, owner.workspace, params);
-      if ("recording" in result) acceptInput(result, operationId);
-      else accept(result);
-      return result;
-    } catch (error) {
-      update({ message: error instanceof Error ? error.message : "录制请求失败。" });
-      throw error;
-    } finally {
-      update({ busy: false });
-    }
-  }
-  return {
-    snapshot: () => view,
-    attach() {
-      attached = true;
-      update({});
-    },
-    detach() {
-      attached = false;
-    },
-    async read() {
-      if (view.busy) return;
-      update({ busy: true });
-      try {
-        if (locator.recordingId)
-          accept(
-            await io.invoke("recording.status", owner.workspace, {
-              recordingId: locator.recordingId,
-            }),
-          );
-      } finally {
-        update({ busy: false });
-      }
-    },
-    start: () => mutation("recording.start", { holdId: owner.hold }),
-    stop: () => {
-      if (!locator.recordingId) throw new Error("录制身份尚未确认");
-      return mutation("recording.stop", { recordingId: locator.recordingId });
-    },
-    input,
-    sdkCall: (params: RecordingSDKParams) => input("app.sdk.call", params),
-  };
-  function input(
-    operation: MethodParams<"recording.input">["operation"],
-    params: Record<string, unknown>,
-    observationId?: string,
-  ) {
-    if (
-      !locator.recordingId ||
-      view.value?.state !== "recording" ||
-      view.value.pendingOperationId
-    )
-      throw new Error("录制未准入或当前 SDK 操作未完成");
-    const operationId = crypto.randomUUID();
-    return mutation(
-      "recording.input",
-      {
-        recordingId: locator.recordingId,
-        operationId,
-        operation,
-        params,
-        ...(observationId ? { observationId } : {}),
-      },
-      operationId,
-    );
-  }
+  return subscribe(workspace, deliver, () => {}, "0");
 }

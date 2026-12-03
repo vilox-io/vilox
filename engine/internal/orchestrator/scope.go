@@ -111,22 +111,6 @@ func substitute(v any, vars map[string]any) (any, error) {
 	}
 }
 
-func requiresNetwork(t workersup.ManifestTest) bool {
-	for _, raw := range t.Options.Requires {
-		var source string
-		if json.Unmarshal(raw, &source) == nil && source == "network" {
-			return true
-		}
-		var ob struct {
-			Source   string
-			Required *bool
-		}
-		if json.Unmarshal(raw, &ob) == nil && ob.Source == "network" && (ob.Required == nil || *ob.Required) {
-			return true
-		}
-	}
-	return false
-}
 func frozenApp(d workersup.Definition, platform, kind string) string {
 	snapshot, _ := d.Config["workspaceSnapshot"].(map[string]any)
 	apps, _ := snapshot["apps"].(map[string]any)

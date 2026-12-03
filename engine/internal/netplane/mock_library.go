@@ -16,7 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"unicode/utf8"
 
 	"dev.vilox/engine/internal/contracts"
@@ -31,14 +31,16 @@ const (
 	mockDefaultSceneName = "默认"
 )
 
-var errMockFileChanged = errors.New("MOCK_FILE_CHANGED")
+var (
+	errMockFileChanged = errors.New("MOCK_FILE_CHANGED")
+	mockWriteMu        sync.Mutex
+)
 
 type mockLibraryState struct {
 	Library    contracts.MockLibrary
 	RuleFiles  map[string]string
 	RuleHashes map[string]string
 	ScenesPath string
-	Descriptor func(string) (string, error)
 }
 
 type mockScenesDocument struct {
@@ -97,18 +99,13 @@ func (n *Netplane) mockRoot(ctx context.Context, workspace string) (string, erro
 	return filepath.Join(ws.Root, "mocks"), nil
 }
 
-func (n *Netplane) loadMockLibrary(ctx context.Context, workspace string) (*mockLibraryState, error) {
-	root, err := n.mockRoot(ctx, workspace)
-	if err != nil {
-		return nil, err
-	}
+func readMockLibrary(root string) (*mockLibraryState, error) {
 	state := &mockLibraryState{
 		Library:    emptyMockLibrary(),
 		RuleFiles:  map[string]string{},
 		RuleHashes: map[string]string{},
 		ScenesPath: filepath.Join(root, mockScenesFileName),
 	}
-	state.Descriptor = func(message string) (string, error) { return n.descriptorForMessage(ctx, message) }
 	if err := filepath.WalkDir(root, func(filePath string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -163,188 +160,200 @@ func (n *Netplane) loadMockLibrary(ctx context.Context, workspace string) (*mock
 		}
 		return left.RuleID < right.RuleID
 	})
+	return state, nil
+}
+
+func (n *Netplane) loadMockLibrary(ctx context.Context, workspace string) (*mockLibraryState, error) {
+	root, err := n.mockRoot(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	state, err := readMockLibrary(root)
+	if err != nil {
+		return nil, err
+	}
 	if err := validateMockLibrary(ctx, state); err != nil {
 		return nil, err
 	}
 	return state, nil
 }
 
-func (n *Netplane) MockLibrary(ctx context.Context, workspace string) (contracts.MockLibrary, error) {
-	n.mockMu.Lock()
-	defer n.mockMu.Unlock()
-	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
-		return contracts.MockLibrary{}, err
-	}
-	state, err := n.loadMockLibrary(ctx, workspace)
+// CompileScene compiles the selected responses of the workspace's current
+// scene into proxy rules. workspaceRoot contains vilox.config.ts, cases/ and mocks/.
+func CompileScene(workspaceRoot string) ([]Rule, error) {
+	state, err := readMockLibrary(filepath.Join(workspaceRoot, "mocks"))
 	if err != nil {
-		return contracts.MockLibrary{}, err
+		return nil, err
 	}
-	n.addMockHits(workspace, &state.Library)
-	return state.Library, nil
-}
-
-func (n *Netplane) MockFromFlow(ctx context.Context, workspace, expectedHash, flowID, ruleID string) (contracts.MockLibraryWriteResult, error) {
-	if flowID == "" {
-		return contracts.MockLibraryWriteResult{}, errors.New("MOCK_FLOW_REQUIRED")
-	}
-	n.mockMu.Lock()
-	defer n.mockMu.Unlock()
-	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	state, err := n.loadMockLibrary(ctx, workspace)
-	if err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	flow, err := n.mockFlow(ctx, workspace, flowID)
-	if err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+	if err := validateMockLibrary(context.Background(), state); err != nil {
+		return nil, err
 	}
 	scene, err := activeMockScene(&state.Library)
 	if err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+		return nil, err
 	}
-	target := findMockRule(state.Library.Rules, ruleID)
-	if ruleID != "" {
-		if target == nil {
-			return contracts.MockLibraryWriteResult{}, errors.New("NOT_FOUND")
-		}
-		if state.RuleHashes[ruleID] != expectedHash {
-			return contracts.MockLibraryWriteResult{}, errMockFileChanged
-		}
-	} else if state.Library.ScenesHash != expectedHash {
-		return contracts.MockLibraryWriteResult{}, errMockFileChanged
-	}
-	response, match, err := n.mockResponseFromFlow(ctx, workspace, flow, target, scene)
+	return compileMockScene(context.Background(), state.Library, scene.Selections)
+}
+
+// CompileNamed compiles rules selected by rule and response name for one
+// running case. It does not consult the workspace's current scene.
+func CompileNamed(workspaceRoot string, selections []contracts.MockSelection) ([]Rule, error) {
+	state, err := readMockLibrary(filepath.Join(workspaceRoot, "mocks"))
 	if err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+		return nil, err
+	}
+	if err := validateMockLibrary(context.Background(), state); err != nil {
+		return nil, err
+	}
+	rules := make([]Rule, 0, len(selections))
+	for _, selection := range selections {
+		var rule *contracts.MockRule
+		for index := range state.Library.Rules {
+			if state.Library.Rules[index].Name != selection.RuleName {
+				continue
+			}
+			if rule != nil {
+				return nil, fmt.Errorf("MOCK_RULE_NAME_AMBIGUOUS: %s", selection.RuleName)
+			}
+			rule = &state.Library.Rules[index]
+		}
+		if rule == nil {
+			return nil, fmt.Errorf("MOCK_RULE_NOT_FOUND: %s", selection.RuleName)
+		}
+		var response *contracts.MockResponse
+		for index := range rule.Responses {
+			if rule.Responses[index].Name != selection.ResponseName {
+				continue
+			}
+			if response != nil {
+				return nil, fmt.Errorf("MOCK_RESPONSE_NAME_AMBIGUOUS: %s/%s", selection.RuleName, selection.ResponseName)
+			}
+			response = &rule.Responses[index]
+		}
+		if response == nil {
+			return nil, fmt.Errorf("MOCK_RESPONSE_NOT_FOUND: %s/%s", selection.RuleName, selection.ResponseName)
+		}
+		compiled, err := compileMockResponse(context.Background(), rule.Match, *response)
+		if err != nil {
+			return nil, err
+		}
+		compiled.ID = rule.RuleID
+		rules = append(rules, compiled)
+	}
+	if err := ValidateRules(context.Background(), rules); err != nil {
+		return nil, err
+	}
+	return rules, nil
+}
+
+func (n *Netplane) MockList(ctx context.Context, workspace string) (contracts.MockListResult, error) {
+	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
+		return contracts.MockListResult{}, err
+	}
+	state, err := n.loadMockLibrary(ctx, workspace)
+	if err != nil {
+		return contracts.MockListResult{}, err
+	}
+	scene, err := activeMockScene(&state.Library)
+	if err != nil {
+		return contracts.MockListResult{}, err
+	}
+	addMockHits(n, workspace, &state.Library)
+	return contracts.MockListResult{Rules: state.Library.Rules, Scenes: state.Library.Scenes, CurrentScene: scene.Name}, nil
+}
+
+func (n *Netplane) MockFromFlow(ctx context.Context, workspace, flowID string, patch *contracts.MockFlowPatch) (contracts.MockRuleResult, error) {
+	if flowID == "" {
+		return contracts.MockRuleResult{}, errors.New("MOCK_FLOW_REQUIRED")
+	}
+	flow, err := n.Flow(flowID)
+	if err != nil {
+		return contracts.MockRuleResult{}, err
+	}
+	match := mockFlowMatch(flow)
+	if match.Host == "" || match.Path == "" {
+		return contracts.MockRuleResult{}, errors.New("MOCK_FLOW_URL_INVALID")
+	}
+	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
+		return contracts.MockRuleResult{}, err
+	}
+	mockWriteMu.Lock()
+	state, err := n.loadMockLibrary(ctx, workspace)
+	if err != nil {
+		mockWriteMu.Unlock()
+		return contracts.MockRuleResult{}, err
+	}
+	scene, err := activeMockScene(&state.Library)
+	if err != nil {
+		mockWriteMu.Unlock()
+		return contracts.MockRuleResult{}, err
+	}
+	var target *contracts.MockRule
+	for index := range state.Library.Rules {
+		if mockMatchKey(state.Library.Rules[index].Match) == mockMatchKey(match) {
+			target = &state.Library.Rules[index]
+			break
+		}
+	}
+	var response contracts.MockResponse
+	if patch != nil {
+		response, err = mockPatchResponse(flow, target, patch)
+	} else {
+		response, err = mockReplaceResponse(flow, target, scene)
+	}
+	if err != nil {
+		mockWriteMu.Unlock()
+		return contracts.MockRuleResult{}, err
 	}
 	if target == nil {
 		target = &contracts.MockRule{
 			RuleID:    store.ID("mock_rule"),
-			Name:      mockFlowName(flow.URL),
+			Name:      uniqueMockRuleName(state.Library.Rules, mockFlowName(flow.URL)),
 			Match:     match,
 			Responses: []contracts.MockResponse{response},
 		}
 		state.Library.Rules = append(state.Library.Rules, *target)
-		scene.Selections[target.RuleID] = response.ResponseID
 	} else {
+		response.Name = uniqueMockResponseName(target.Responses, response.Name)
 		target.Responses = append(target.Responses, response)
 	}
-	if err := n.writeChangedMockRule(ctx, workspace, state, target, ""); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+	scene.Selections[target.RuleID] = response.ResponseID
+	if err := validateMockLibrary(ctx, state); err != nil {
+		mockWriteMu.Unlock()
+		return contracts.MockRuleResult{}, err
 	}
-	if ruleID == "" {
-		if err := n.writeMockScenes(state); err != nil {
-			return contracts.MockLibraryWriteResult{}, err
-		}
+	hash, err := n.writeChangedMockRule(state, target, "")
+	if err == nil {
+		err = n.writeMockScenes(state)
 	}
-	return n.publishMockLibrary(ctx, workspace)
+	result := contracts.MockRuleResult{}
+	if err == nil {
+		target.Hash = hash
+		result.Rule = *target
+	}
+	mockWriteMu.Unlock()
+	if err != nil {
+		return contracts.MockRuleResult{}, err
+	}
+	n.resetMockHits(workspace, state.Library)
+	if err := n.ReloadScene(); err != nil {
+		return result, err
+	}
+	return result, nil
 }
 
-func (n *Netplane) MockFromFlowField(ctx context.Context, workspace, expectedHash, flowID, fieldPath string, value json.RawMessage, ruleID string) (contracts.MockLibraryWriteResult, error) {
-	if flowID == "" {
-		return contracts.MockLibraryWriteResult{}, errors.New("MOCK_FLOW_REQUIRED")
+func (n *Netplane) SaveMockRule(ctx context.Context, workspace, expectedHash string, rule contracts.MockRule) (contracts.MockSaveResult, error) {
+	if len(rule.Responses) == 0 {
+		return contracts.MockSaveResult{}, errors.New("MOCK_RESPONSE_REQUIRED")
 	}
-	tokens, err := pointerTokens(fieldPath)
-	if err != nil || len(tokens) == 0 {
-		return contracts.MockLibraryWriteResult{}, errors.New("MOCK_FIELD_PATH_INVALID")
-	}
-	if _, err := strictJSON(value); err != nil {
-		return contracts.MockLibraryWriteResult{}, errors.New("MOCK_FIELD_VALUE_INVALID")
-	}
-	n.mockMu.Lock()
-	defer n.mockMu.Unlock()
 	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+		return contracts.MockSaveResult{}, err
 	}
+	mockWriteMu.Lock()
 	state, err := n.loadMockLibrary(ctx, workspace)
 	if err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	flow, err := n.mockFlow(ctx, workspace, flowID)
-	if err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	scene, err := activeMockScene(&state.Library)
-	if err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	target := findMockRule(state.Library.Rules, ruleID)
-	if ruleID != "" {
-		if target == nil {
-			return contracts.MockLibraryWriteResult{}, errors.New("NOT_FOUND")
-		}
-		if state.RuleHashes[ruleID] != expectedHash {
-			return contracts.MockLibraryWriteResult{}, errMockFileChanged
-		}
-	} else if state.Library.ScenesHash != expectedHash {
-		return contracts.MockLibraryWriteResult{}, errMockFileChanged
-	}
-	headers, _, _, _, err := n.mockFlowResponseMetadata(ctx, workspace, flow)
-	if err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	grpc := flow.Grpc || grpcMediaType(firstHeaderValue(headers, "Content-Type"))
-	protobuf := grpc || protobufMediaType(firstHeaderValue(headers, "Content-Type"))
-	response := contracts.MockResponse{
-		ResponseID: store.ID("mock_response"),
-		Name:       mockFieldName(tokens),
-		Kind:       "patch",
-	}
-	if protobuf {
-		var schemaResponse *contracts.MockResponse
-		if target != nil {
-			schemaResponse = mockFlowSchemaResponse(target, scene)
-		}
-		if schemaResponse == nil {
-			return contracts.MockLibraryWriteResult{}, errors.New("MOCK_RESPONSE_SCHEMA_REQUIRED")
-		}
-		response.MessageType = schemaResponse.MessageType
-		response.SchemaRef, err = n.descriptorOrMessage(ctx, schemaResponse.MessageType, schemaResponse.SchemaRef)
-		if err != nil {
-			return contracts.MockLibraryWriteResult{}, err
-		}
-		if response.SchemaRef == "" {
-			return contracts.MockLibraryWriteResult{}, errors.New("MOCK_RESPONSE_SCHEMA_REQUIRED")
-		}
-		response.Grpc = grpc
-		response.Patches = []contracts.ProtoPatch{{Path: tokens, Op: "set", Value: value}}
-	} else {
-		response.JsonPatches = []contracts.JSONPatchOperation{{Op: "replace", Path: fieldPath, Value: value}}
-	}
-	if target == nil {
-		target = &contracts.MockRule{
-			RuleID:    store.ID("mock_rule"),
-			Name:      mockFlowName(flow.URL),
-			Match:     mockFlowMatch(flow),
-			Responses: []contracts.MockResponse{response},
-		}
-		state.Library.Rules = append(state.Library.Rules, *target)
-		scene.Selections[target.RuleID] = response.ResponseID
-	} else {
-		target.Responses = append(target.Responses, response)
-	}
-	if err := n.writeChangedMockRule(ctx, workspace, state, target, ""); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	if ruleID == "" {
-		if err := n.writeMockScenes(state); err != nil {
-			return contracts.MockLibraryWriteResult{}, err
-		}
-	}
-	return n.publishMockLibrary(ctx, workspace)
-}
-
-func (n *Netplane) SaveMockRule(ctx context.Context, workspace, expectedHash string, rule contracts.MockRule) (contracts.MockLibraryWriteResult, error) {
-	n.mockMu.Lock()
-	defer n.mockMu.Unlock()
-	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	state, err := n.loadMockLibrary(ctx, workspace)
-	if err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+		mockWriteMu.Unlock()
+		return contracts.MockSaveResult{}, err
 	}
 	if rule.RuleID == "" {
 		rule.RuleID = store.ID("mock_rule")
@@ -366,7 +375,8 @@ func (n *Netplane) SaveMockRule(ctx context.Context, workspace, expectedHash str
 	oldPath := ""
 	if existing != nil {
 		if state.RuleHashes[rule.RuleID] != expectedHash {
-			return contracts.MockLibraryWriteResult{}, errMockFileChanged
+			mockWriteMu.Unlock()
+			return contracts.MockSaveResult{}, errMockFileChanged
 		}
 		oldPath = state.RuleFiles[rule.RuleID]
 		for index := range state.Library.Rules {
@@ -377,28 +387,50 @@ func (n *Netplane) SaveMockRule(ctx context.Context, workspace, expectedHash str
 		}
 	} else {
 		if expectedHash != "" {
-			return contracts.MockLibraryWriteResult{}, errMockFileChanged
+			mockWriteMu.Unlock()
+			return contracts.MockSaveResult{}, errMockFileChanged
 		}
 		state.Library.Rules = append(state.Library.Rules, rule)
 	}
-	if err := n.writeChangedMockRule(ctx, workspace, state, &rule, oldPath); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+	scene, err := activeMockScene(&state.Library)
+	if err == nil {
+		for index := range state.Library.Scenes {
+			normalizeSceneSelection(&state.Library.Scenes[index], rule)
+		}
+		if existing == nil {
+			scene.Selections[rule.RuleID] = rule.Responses[0].ResponseID
+		}
+		err = validateMockLibrary(ctx, state)
 	}
-	return n.publishMockLibrary(ctx, workspace)
+	var hash string
+	if err == nil {
+		hash, err = n.writeChangedMockRule(state, &rule, oldPath)
+	}
+	if err == nil {
+		err = n.writeMockScenes(state)
+	}
+	mockWriteMu.Unlock()
+	if err != nil {
+		return contracts.MockSaveResult{}, err
+	}
+	rule.Hash = hash
+	n.resetMockHits(workspace, state.Library)
+	result := contracts.MockSaveResult{Rule: rule, Hash: hash}
+	if err := n.ReloadScene(); err != nil {
+		return result, err
+	}
+	return result, nil
 }
 
-func (n *Netplane) DeleteMockRule(ctx context.Context, workspace, expectedHash, ruleID string) (contracts.MockLibraryWriteResult, error) {
-	n.mockMu.Lock()
-	defer n.mockMu.Unlock()
+func (n *Netplane) DeleteMockRule(ctx context.Context, workspace, ruleID string) (contracts.MockAck, error) {
 	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+		return contracts.MockAck{}, err
 	}
+	mockWriteMu.Lock()
 	state, err := n.loadMockLibrary(ctx, workspace)
 	if err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	if state.RuleHashes[ruleID] != expectedHash {
-		return contracts.MockLibraryWriteResult{}, errMockFileChanged
+		mockWriteMu.Unlock()
+		return contracts.MockAck{}, err
 	}
 	index := -1
 	for candidate := range state.Library.Rules {
@@ -408,200 +440,242 @@ func (n *Netplane) DeleteMockRule(ctx context.Context, workspace, expectedHash, 
 		}
 	}
 	if index < 0 {
-		return contracts.MockLibraryWriteResult{}, errors.New("NOT_FOUND")
+		mockWriteMu.Unlock()
+		return contracts.MockAck{}, errors.New("NOT_FOUND")
 	}
+	filePath := state.RuleFiles[ruleID]
 	state.Library.Rules = append(state.Library.Rules[:index], state.Library.Rules[index+1:]...)
 	for sceneIndex := range state.Library.Scenes {
 		delete(state.Library.Scenes[sceneIndex].Selections, ruleID)
 	}
 	if err := validateMockLibrary(ctx, state); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+		mockWriteMu.Unlock()
+		return contracts.MockAck{}, err
 	}
 	if err := n.writeMockScenes(state); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+		mockWriteMu.Unlock()
+		return contracts.MockAck{}, err
 	}
-	if err := os.Remove(state.RuleFiles[ruleID]); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+	if err := os.Remove(filePath); err != nil {
+		mockWriteMu.Unlock()
+		return contracts.MockAck{}, err
 	}
-	return n.publishMockLibrary(ctx, workspace)
+	mockWriteMu.Unlock()
+	n.resetMockHits(workspace, state.Library)
+	if err := n.ReloadScene(); err != nil {
+		return contracts.MockAck{}, err
+	}
+	return contracts.MockAck{Ok: true}, nil
 }
 
-func (n *Netplane) SelectMockResponse(ctx context.Context, workspace, expectedHash, ruleID string, responseID *string) (contracts.MockLibraryWriteResult, error) {
-	n.mockMu.Lock()
-	defer n.mockMu.Unlock()
+func (n *Netplane) SelectMockResponse(ctx context.Context, workspace, ruleID string, responseID *string) (contracts.MockScene, error) {
 	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+		return contracts.MockScene{}, err
 	}
+	mockWriteMu.Lock()
 	state, err := n.loadMockLibrary(ctx, workspace)
 	if err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	if state.Library.ScenesHash != expectedHash {
-		return contracts.MockLibraryWriteResult{}, errMockFileChanged
+		mockWriteMu.Unlock()
+		return contracts.MockScene{}, err
 	}
 	rule := findMockRule(state.Library.Rules, ruleID)
 	if rule == nil {
-		return contracts.MockLibraryWriteResult{}, errors.New("NOT_FOUND")
+		mockWriteMu.Unlock()
+		return contracts.MockScene{}, errors.New("NOT_FOUND")
 	}
 	if responseID != nil && findMockResponse(rule.Responses, *responseID) == nil {
-		return contracts.MockLibraryWriteResult{}, errors.New("NOT_FOUND")
+		mockWriteMu.Unlock()
+		return contracts.MockScene{}, errors.New("NOT_FOUND")
 	}
 	scene, err := activeMockScene(&state.Library)
+	if err == nil {
+		if responseID == nil {
+			scene.Selections[ruleID] = nil
+		} else {
+			scene.Selections[ruleID] = *responseID
+		}
+		err = validateMockLibrary(ctx, state)
+	}
+	if err == nil {
+		err = n.writeMockScenes(state)
+	}
+	var result contracts.MockScene
+	if err == nil {
+		result = *scene
+	}
+	mockWriteMu.Unlock()
 	if err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+		return contracts.MockScene{}, err
 	}
-	if responseID == nil {
-		scene.Selections[ruleID] = nil
-	} else {
-		scene.Selections[ruleID] = *responseID
+	n.resetMockHits(workspace, state.Library)
+	if err := n.ReloadScene(); err != nil {
+		return result, err
 	}
-	if err := validateMockLibrary(ctx, state); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	if err := n.writeMockScenes(state); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	return n.publishMockLibrary(ctx, workspace)
+	return result, nil
 }
 
-func (n *Netplane) SaveMockScene(ctx context.Context, workspace, expectedHash string, scene contracts.MockScene) (contracts.MockLibraryWriteResult, error) {
-	n.mockMu.Lock()
-	defer n.mockMu.Unlock()
-	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+func (n *Netplane) SaveMockScene(ctx context.Context, workspace, name string) (contracts.MockScene, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return contracts.MockScene{}, errors.New("MOCK_SCENE_NAME_REQUIRED")
 	}
+	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
+		return contracts.MockScene{}, err
+	}
+	mockWriteMu.Lock()
 	state, err := n.loadMockLibrary(ctx, workspace)
 	if err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+		mockWriteMu.Unlock()
+		return contracts.MockScene{}, err
 	}
-	if state.Library.ScenesHash != expectedHash {
-		return contracts.MockLibraryWriteResult{}, errMockFileChanged
+	current, err := activeMockScene(&state.Library)
+	if err != nil {
+		mockWriteMu.Unlock()
+		return contracts.MockScene{}, err
 	}
-	if scene.SceneID == "" {
-		scene.SceneID = store.ID("mock_scene")
-	}
-	if scene.Selections == nil {
-		scene.Selections = map[string]any{}
-	}
-	found := false
+	selections := cloneMockSelections(current.Selections)
+	var scene *contracts.MockScene
 	for index := range state.Library.Scenes {
-		if state.Library.Scenes[index].SceneID == scene.SceneID {
-			state.Library.Scenes[index] = scene
-			found = true
+		if state.Library.Scenes[index].Name == name {
+			scene = &state.Library.Scenes[index]
+			scene.Selections = selections
 			break
 		}
 	}
-	if !found {
-		state.Library.Scenes = append(state.Library.Scenes, scene)
+	if scene == nil {
+		created := contracts.MockScene{SceneID: store.ID("mock_scene"), Name: name, Selections: selections}
+		state.Library.Scenes = append(state.Library.Scenes, created)
+		scene = &state.Library.Scenes[len(state.Library.Scenes)-1]
 	}
 	if err := validateMockLibrary(ctx, state); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+		mockWriteMu.Unlock()
+		return contracts.MockScene{}, err
 	}
 	if err := n.writeMockScenes(state); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+		mockWriteMu.Unlock()
+		return contracts.MockScene{}, err
 	}
-	return n.publishMockLibrary(ctx, workspace)
+	result := *scene
+	mockWriteMu.Unlock()
+	if err := n.ReloadScene(); err != nil {
+		return result, err
+	}
+	return result, nil
 }
 
-func (n *Netplane) DeleteMockScene(ctx context.Context, workspace, expectedHash, sceneID string) (contracts.MockLibraryWriteResult, error) {
-	n.mockMu.Lock()
-	defer n.mockMu.Unlock()
+func (n *Netplane) ActivateMockScene(ctx context.Context, workspace, name string) (contracts.MockScene, error) {
+	name = strings.TrimSpace(name)
 	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+		return contracts.MockScene{}, err
 	}
+	mockWriteMu.Lock()
 	state, err := n.loadMockLibrary(ctx, workspace)
 	if err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+		mockWriteMu.Unlock()
+		return contracts.MockScene{}, err
 	}
-	if state.Library.ScenesHash != expectedHash {
-		return contracts.MockLibraryWriteResult{}, errMockFileChanged
+	var scene *contracts.MockScene
+	for index := range state.Library.Scenes {
+		if state.Library.Scenes[index].Name == name {
+			scene = &state.Library.Scenes[index]
+			break
+		}
+	}
+	if scene == nil {
+		mockWriteMu.Unlock()
+		return contracts.MockScene{}, errors.New("NOT_FOUND")
+	}
+	state.Library.ActiveSceneID = scene.SceneID
+	if err := validateMockLibrary(ctx, state); err != nil {
+		mockWriteMu.Unlock()
+		return contracts.MockScene{}, err
+	}
+	if err := n.writeMockScenes(state); err != nil {
+		mockWriteMu.Unlock()
+		return contracts.MockScene{}, err
+	}
+	result := *scene
+	mockWriteMu.Unlock()
+	n.resetMockHits(workspace, state.Library)
+	if err := n.ReloadScene(); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
+func (n *Netplane) DeleteMockScene(ctx context.Context, workspace, name string) (contracts.MockScene, error) {
+	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
+		return contracts.MockScene{}, err
+	}
+	mockWriteMu.Lock()
+	state, err := n.loadMockLibrary(ctx, workspace)
+	if err != nil {
+		mockWriteMu.Unlock()
+		return contracts.MockScene{}, err
 	}
 	index := -1
 	for candidate := range state.Library.Scenes {
-		if state.Library.Scenes[candidate].SceneID == sceneID {
+		if state.Library.Scenes[candidate].Name == name {
 			index = candidate
 			break
 		}
 	}
 	if index < 0 {
-		return contracts.MockLibraryWriteResult{}, errors.New("NOT_FOUND")
+		mockWriteMu.Unlock()
+		return contracts.MockScene{}, errors.New("NOT_FOUND")
 	}
 	if len(state.Library.Scenes) == 1 {
-		return contracts.MockLibraryWriteResult{}, errors.New("MOCK_SCENE_REQUIRED")
+		mockWriteMu.Unlock()
+		return contracts.MockScene{}, errors.New("MOCK_SCENE_REQUIRED")
 	}
+	removed := state.Library.Scenes[index]
 	state.Library.Scenes = append(state.Library.Scenes[:index], state.Library.Scenes[index+1:]...)
-	if state.Library.ActiveSceneID == sceneID {
+	if state.Library.ActiveSceneID == removed.SceneID {
 		state.Library.ActiveSceneID = state.Library.Scenes[0].SceneID
 	}
 	if err := validateMockLibrary(ctx, state); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+		mockWriteMu.Unlock()
+		return contracts.MockScene{}, err
 	}
 	if err := n.writeMockScenes(state); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+		mockWriteMu.Unlock()
+		return contracts.MockScene{}, err
 	}
-	return n.publishMockLibrary(ctx, workspace)
-}
-
-func (n *Netplane) ActivateMockScene(ctx context.Context, workspace, expectedHash, sceneID string) (contracts.MockLibraryWriteResult, error) {
-	n.mockMu.Lock()
-	defer n.mockMu.Unlock()
-	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	state, err := n.loadMockLibrary(ctx, workspace)
+	scene, err := activeMockScene(&state.Library)
 	if err != nil {
-		return contracts.MockLibraryWriteResult{}, err
+		mockWriteMu.Unlock()
+		return contracts.MockScene{}, err
 	}
-	if state.Library.ScenesHash != expectedHash {
-		return contracts.MockLibraryWriteResult{}, errMockFileChanged
+	result := *scene
+	mockWriteMu.Unlock()
+	n.resetMockHits(workspace, state.Library)
+	if err := n.ReloadScene(); err != nil {
+		return result, err
 	}
-	found := false
-	for _, scene := range state.Library.Scenes {
-		if scene.SceneID == sceneID {
-			found = true
-			break
-		}
-	}
-	if !found {
-		return contracts.MockLibraryWriteResult{}, errors.New("NOT_FOUND")
-	}
-	state.Library.ActiveSceneID = sceneID
-	if err := validateMockLibrary(ctx, state); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	if err := n.writeMockScenes(state); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	return n.publishMockLibrary(ctx, workspace)
+	return result, nil
 }
 
-func (n *Netplane) writeChangedMockRule(ctx context.Context, workspace string, state *mockLibraryState, rule *contracts.MockRule, oldPath string) error {
+func (n *Netplane) writeChangedMockRule(state *mockLibraryState, rule *contracts.MockRule, oldPath string) (string, error) {
 	root := filepath.Dir(state.ScenesPath)
 	rulePath, err := mockRulePath(root, *rule)
 	if err != nil {
-		return err
-	}
-	for ruleID, candidate := range state.RuleFiles {
-		if ruleID != rule.RuleID && filepath.Clean(candidate) == filepath.Clean(rulePath) {
-			return errors.New("MOCK_RULE_NAME_DUPLICATE")
-		}
+		return "", err
 	}
 	if existing := state.RuleFiles[rule.RuleID]; existing != "" {
 		oldPath = existing
 	}
 	state.RuleFiles[rule.RuleID] = rulePath
-	if err := validateMockLibrary(ctx, state); err != nil {
-		return err
+	hash, err := writeMockRuleFile(rulePath, *rule)
+	if err != nil {
+		return "", err
 	}
-	if err := writeMockRuleFile(rulePath, *rule); err != nil {
-		return err
-	}
+	state.RuleHashes[rule.RuleID] = hash
 	if oldPath != "" && filepath.Clean(oldPath) != filepath.Clean(rulePath) {
 		if err := os.Remove(oldPath); err != nil {
-			return err
+			return "", err
 		}
 	}
-	return nil
+	return hash, nil
 }
 
 func (n *Netplane) writeMockScenes(state *mockLibraryState) error {
@@ -621,15 +695,18 @@ func (n *Netplane) writeMockScenes(state *mockLibraryState) error {
 	return nil
 }
 
-func writeMockRuleFile(filePath string, rule contracts.MockRule) error {
+func writeMockRuleFile(filePath string, rule contracts.MockRule) (string, error) {
 	rule.Hash, rule.Hits = "", 0
 	normalizeMockRule(&rule)
 	raw, err := json.MarshalIndent(rule, "", "  ")
 	if err != nil {
-		return err
+		return "", err
 	}
 	raw = append(raw, '\n')
-	return writeMockFile(filePath, raw)
+	if err := writeMockFile(filePath, raw); err != nil {
+		return "", err
+	}
+	return digest.Hash(raw), nil
 }
 
 func writeMockFile(filePath string, raw []byte) error {
@@ -670,82 +747,6 @@ func mockRulePath(root string, rule contracts.MockRule) (string, error) {
 	return filepath.Join(root, host, name+mockRuleSuffix), nil
 }
 
-func (n *Netplane) publishMockLibrary(ctx context.Context, workspace string) (contracts.MockLibraryWriteResult, error) {
-	state, err := n.loadMockLibrary(ctx, workspace)
-	if err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	rules, err := n.compileActiveScene(ctx, state.Library)
-	if err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	saved, err := n.SaveRules(ctx, workspace, rules)
-	if err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	applied, err := n.applyMockLibraryRules(ctx, workspace, saved, rules)
-	if err != nil {
-		return contracts.MockLibraryWriteResult{Library: state.Library, Applied: applied}, err
-	}
-	applyKey := mockApplyKey(state.Library, rules)
-	if n.mockApplied[workspace] != applyKey {
-		n.resetMockHits(workspace, state.Library)
-		n.mockApplied[workspace] = applyKey
-	}
-	n.addMockHits(workspace, &state.Library)
-	return contracts.MockLibraryWriteResult{Library: state.Library, Applied: applied}, nil
-}
-
-func mockApplyKey(library contracts.MockLibrary, rules []Rule) string {
-	return library.ActiveSceneID + "\x00" + rulesHash(rules)
-}
-
-func (n *Netplane) applyMockLibraryRules(ctx context.Context, workspace string, saved RuleRevision, rules []Rule) ([]contracts.MockLibraryApplied, error) {
-	sessions, err := n.Sessions(ctx, workspace)
-	if err != nil {
-		return nil, err
-	}
-	applied := []contracts.MockLibraryApplied{}
-	targets := []string{}
-	generations := map[string]string{}
-	deferred := []contracts.MockLibraryApplied{}
-	for _, session := range sessions {
-		if session.State == "ended" {
-			continue
-		}
-		if session.Owner.Kind == "manual" {
-			if session.State == "active" {
-				targets = append(targets, session.SessionID)
-				generations[session.SessionID] = session.Generation
-			}
-			continue
-		}
-		if session.Owner.Kind == "run" && session.Handover.ManualOwner.Kind == "manual" {
-			deferred = append(deferred, contracts.MockLibraryApplied{SessionID: session.SessionID, DeviceID: session.DeviceID, State: "deferred"})
-		}
-	}
-	sort.Strings(targets)
-	if len(targets) != 0 {
-		receipt, applyErr := n.ApplyRevision(ctx, workspace, saved.Revision, targets, generations)
-		if applyErr != nil {
-			return deferred, applyErr
-		}
-		if receipt["state"] == "partial" {
-			return deferred, errors.New("MOCK_APPLY_PARTIAL")
-		}
-		for _, sessionID := range targets {
-			var session contracts.NetworkSession
-			if _, readErr := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session); readErr != nil {
-				return deferred, readErr
-			}
-			applied = append(applied, contracts.MockLibraryApplied{SessionID: sessionID, DeviceID: session.DeviceID, State: "applied"})
-		}
-	}
-	applied = append(applied, deferred...)
-	sort.Slice(applied, func(i, j int) bool { return applied[i].SessionID < applied[j].SessionID })
-	return applied, nil
-}
-
 func activeMockScene(library *contracts.MockLibrary) (*contracts.MockScene, error) {
 	for index := range library.Scenes {
 		if library.Scenes[index].SceneID == library.ActiveSceneID {
@@ -773,9 +774,38 @@ func findMockResponse(responses []contracts.MockResponse, responseID string) *co
 	return nil
 }
 
+func normalizeSceneSelection(scene *contracts.MockScene, rule contracts.MockRule) {
+	raw, exists := scene.Selections[rule.RuleID]
+	if !exists || raw == nil {
+		return
+	}
+	responseID, ok := raw.(string)
+	if !ok || findMockResponse(rule.Responses, responseID) == nil {
+		delete(scene.Selections, rule.RuleID)
+	}
+}
+
+func cloneMockSelections(source map[string]any) map[string]any {
+	result := make(map[string]any, len(source))
+	for ruleID, selection := range source {
+		result[ruleID] = selection
+	}
+	return result
+}
+
 func validateMockLibrary(ctx context.Context, state *mockLibraryState) error {
-	if err := contracts.Validate("MockLibrary", state.Library); err != nil {
-		return fmt.Errorf("INVALID_MOCK_LIBRARY: %w", err)
+	if len(state.Library.Rules) > 1000 || len(state.Library.Scenes) > 1000 {
+		return errors.New("INVALID_MOCK_LIBRARY: too many rules or scenes")
+	}
+	for _, rule := range state.Library.Rules {
+		if err := contracts.Validate("MockRule", rule); err != nil {
+			return fmt.Errorf("INVALID_MOCK_LIBRARY: %w", err)
+		}
+	}
+	for _, scene := range state.Library.Scenes {
+		if err := contracts.Validate("MockScene", scene); err != nil {
+			return fmt.Errorf("INVALID_MOCK_LIBRARY: %w", err)
+		}
 	}
 	if len(state.Library.Scenes) == 0 {
 		return errors.New("MOCK_SCENE_REQUIRED")
@@ -816,17 +846,22 @@ func validateMockLibrary(ctx context.Context, state *mockLibraryState) error {
 				return fmt.Errorf("MOCK_RESPONSE_DUPLICATE_ID: rules[%d].responses[%d]", ruleIndex, responseIndex)
 			}
 			responseIDs[response.ResponseID] = true
-			if err := validateMockResponse(ctx, response, state.Descriptor); err != nil {
+			if err := validateMockResponse(ctx, response); err != nil {
 				return fmt.Errorf("rules[%d].responses[%d]: %w", ruleIndex, responseIndex, err)
 			}
 		}
 	}
 	sceneIDs := map[string]bool{}
+	sceneNames := map[string]bool{}
 	for sceneIndex, scene := range state.Library.Scenes {
 		if scene.SceneID == "" || sceneIDs[scene.SceneID] {
 			return fmt.Errorf("MOCK_SCENE_DUPLICATE_ID: scenes[%d]", sceneIndex)
 		}
+		if scene.Name == "" || sceneNames[scene.Name] {
+			return fmt.Errorf("MOCK_SCENE_DUPLICATE_NAME: scenes[%d]", sceneIndex)
+		}
 		sceneIDs[scene.SceneID] = true
+		sceneNames[scene.Name] = true
 		for ruleID, raw := range scene.Selections {
 			rule := findMockRule(state.Library.Rules, ruleID)
 			if rule == nil {
@@ -857,17 +892,7 @@ func mockMatchKey(match contracts.MockMatch) string {
 	return string(raw)
 }
 
-func mockResponseDescriptor(descriptor func(string) (string, error), response contracts.MockResponse) (string, error) {
-	if response.SchemaRef != "" {
-		return response.SchemaRef, nil
-	}
-	if descriptor == nil || response.MessageType == "" {
-		return "", nil
-	}
-	return descriptor(response.MessageType)
-}
-
-func validateMockResponse(ctx context.Context, response contracts.MockResponse, descriptor func(string) (string, error)) error {
+func validateMockResponse(ctx context.Context, response contracts.MockResponse) error {
 	switch response.Kind {
 	case "replace":
 		switch response.BodyKind {
@@ -880,17 +905,13 @@ func validateMockResponse(ctx context.Context, response contracts.MockResponse, 
 				return errors.New("MOCK_RESPONSE_TEXT_INVALID")
 			}
 		case "protobuf":
-			schema, err := mockResponseDescriptor(descriptor, response)
-			if err != nil {
-				return err
-			}
-			if response.MessageType == "" || schema == "" {
+			if response.MessageType == "" || response.SchemaRef == "" {
 				return errors.New("MOCK_RESPONSE_SCHEMA_REQUIRED")
 			}
 			if !json.Valid([]byte(response.Body)) {
 				return errors.New("MOCK_RESPONSE_JSON_INVALID")
 			}
-			schemas, err := LoadProto(ctx, nil, nil, schema)
+			schemas, err := LoadProto(ctx, nil, nil, response.SchemaRef)
 			if err != nil {
 				return fmt.Errorf("MOCK_RESPONSE_ENCODE_FAILED: %w", err)
 			}
@@ -907,20 +928,13 @@ func validateMockResponse(ctx context.Context, response contracts.MockResponse, 
 	case "patch":
 		if len(response.JsonPatches) != 0 {
 			rule := Rule{Action: "jsonPatch", JsonPatches: response.JsonPatches}
-			if err := validateJSONPatchRule(rule); err != nil {
-				return err
-			}
-			return nil
+			return validateJSONPatchRule(rule)
 		}
 		if len(response.Patches) != 0 {
-			schema, err := mockResponseDescriptor(descriptor, response)
-			if err != nil {
-				return err
-			}
-			if response.MessageType == "" || schema == "" {
+			if response.MessageType == "" || response.SchemaRef == "" {
 				return errors.New("MOCK_RESPONSE_SCHEMA_REQUIRED")
 			}
-			schemas, err := LoadProto(ctx, nil, nil, schema)
+			schemas, err := LoadProto(ctx, nil, nil, response.SchemaRef)
 			if err != nil {
 				return fmt.Errorf("MOCK_RESPONSE_ENCODE_FAILED: %w", err)
 			}
@@ -938,23 +952,16 @@ func validateMockResponse(ctx context.Context, response contracts.MockResponse, 
 	return nil
 }
 
-func compileActiveScene(ctx context.Context, library contracts.MockLibrary) ([]Rule, error) {
-	return compileActiveSceneWithDescriptor(ctx, library, nil)
-}
-
-func (n *Netplane) compileActiveScene(ctx context.Context, library contracts.MockLibrary) ([]Rule, error) {
-	return compileActiveSceneWithDescriptor(ctx, library, func(message string) (string, error) { return n.descriptorForMessage(ctx, message) })
-}
-
-func compileActiveSceneWithDescriptor(ctx context.Context, library contracts.MockLibrary, descriptor func(string) (string, error)) ([]Rule, error) {
-	scene, err := activeMockScene(&library)
-	if err != nil {
-		return nil, err
-	}
+func compileMockScene(ctx context.Context, library contracts.MockLibrary, selections map[string]any) ([]Rule, error) {
+	known := map[string]bool{}
 	rules := []Rule{}
 	for _, mockRule := range library.Rules {
-		raw, selected := scene.Selections[mockRule.RuleID]
-		if !selected || raw == nil {
+		raw, selected := selections[mockRule.RuleID]
+		if !selected {
+			continue
+		}
+		known[mockRule.RuleID] = true
+		if raw == nil {
 			continue
 		}
 		responseID, ok := raw.(string)
@@ -965,12 +972,17 @@ func compileActiveSceneWithDescriptor(ctx context.Context, library contracts.Moc
 		if response == nil {
 			return nil, fmt.Errorf("MOCK_SCENE_SELECTION_INVALID: %s", mockRule.RuleID)
 		}
-		compiled, err := compileMockResponseWithDescriptor(ctx, mockRule.Match, *response, descriptor)
+		compiled, err := compileMockResponse(ctx, mockRule.Match, *response)
 		if err != nil {
 			return nil, err
 		}
 		compiled.ID = mockRule.RuleID
 		rules = append(rules, compiled)
+	}
+	for ruleID := range selections {
+		if !known[ruleID] {
+			return nil, fmt.Errorf("MOCK_SCENE_SELECTION_INVALID: %s", ruleID)
+		}
 	}
 	if err := ValidateRules(ctx, rules); err != nil {
 		return nil, err
@@ -979,10 +991,6 @@ func compileActiveSceneWithDescriptor(ctx context.Context, library contracts.Moc
 }
 
 func compileMockResponse(ctx context.Context, match contracts.MockMatch, response contracts.MockResponse) (Rule, error) {
-	return compileMockResponseWithDescriptor(ctx, match, response, nil)
-}
-
-func compileMockResponseWithDescriptor(ctx context.Context, match contracts.MockMatch, response contracts.MockResponse, descriptor func(string) (string, error)) (Rule, error) {
 	rule := Rule{ID: "", Method: strings.ToUpper(match.Method), Host: match.Host, Path: match.Path,
 		Query: match.QueryContains, RequestHeaders: match.HeaderContains, DelayMs: response.DelayMs}
 	switch response.Kind {
@@ -994,14 +1002,10 @@ func compileMockResponseWithDescriptor(ctx context.Context, match contracts.Mock
 		case "json", "text":
 			rule.Body = response.Body
 		case "protobuf":
-			schema, err := mockResponseDescriptor(descriptor, response)
-			if err != nil {
-				return Rule{}, err
-			}
-			if response.MessageType == "" || schema == "" {
+			if response.MessageType == "" || response.SchemaRef == "" {
 				return Rule{}, errors.New("MOCK_RESPONSE_SCHEMA_REQUIRED")
 			}
-			schemas, err := LoadProto(ctx, nil, nil, schema)
+			schemas, err := LoadProto(ctx, nil, nil, response.SchemaRef)
 			if err != nil {
 				return Rule{}, fmt.Errorf("MOCK_RESPONSE_ENCODE_FAILED: %w", err)
 			}
@@ -1010,7 +1014,7 @@ func compileMockResponseWithDescriptor(ctx context.Context, match contracts.Mock
 			}
 			rule.Body = response.Body
 			rule.MessageType = response.MessageType
-			rule.SchemaDescriptorBase64 = schema
+			rule.SchemaDescriptorBase64 = response.SchemaRef
 		case "binaryBase64":
 			rule.BodyBase64 = response.Body
 		default:
@@ -1033,17 +1037,13 @@ func compileMockResponseWithDescriptor(ctx context.Context, match contracts.Mock
 			return rule, nil
 		}
 		if len(response.Patches) != 0 {
+			if response.SchemaRef == "" {
+				return Rule{}, errors.New("MOCK_RESPONSE_SCHEMA_REQUIRED")
+			}
 			rule.Action = "patch"
 			rule.Patches = append([]contracts.ProtoPatch{}, response.Patches...)
 			rule.MessageType = response.MessageType
-			schema, err := mockResponseDescriptor(descriptor, response)
-			if err != nil {
-				return Rule{}, err
-			}
-			if schema == "" {
-				return Rule{}, errors.New("MOCK_RESPONSE_SCHEMA_REQUIRED")
-			}
-			rule.SchemaDescriptorBase64 = schema
+			rule.SchemaDescriptorBase64 = response.SchemaRef
 			rule.Grpc = response.Grpc
 			return rule, nil
 		}
@@ -1081,7 +1081,10 @@ func mockFlowName(raw string) string {
 		if name != "." && name != "/" && name != "" {
 			return name
 		}
-		return parsed.Path
+		if host := parsed.Hostname(); host != "" {
+			return host
+		}
+		return "index"
 	}
 	return raw
 }
@@ -1093,100 +1096,97 @@ func mockFieldName(tokens []string) string {
 	return tokens[len(tokens)-1]
 }
 
-func (n *Netplane) mockFlow(ctx context.Context, workspace, flowID string) (contracts.Flow, error) {
-	var flow contracts.Flow
-	if _, err := n.DB.GetInWorkspace(ctx, "flow", flowID, workspace, &flow); err != nil {
-		return contracts.Flow{}, err
+func mockFlowMatch(flow Flow) contracts.MockMatch {
+	parsed, err := url.Parse(flow.URL)
+	if err != nil {
+		return contracts.MockMatch{}
 	}
-	return flow, nil
+	return contracts.MockMatch{Method: strings.ToUpper(flow.Method), Host: parsed.Hostname(), Path: parsed.Path}
 }
 
-func (n *Netplane) mockResponseFromFlow(ctx context.Context, workspace string, flow contracts.Flow, rule *contracts.MockRule, scene *contracts.MockScene) (contracts.MockResponse, contracts.MockMatch, error) {
-	match := mockFlowMatch(flow)
-	if match.Host == "" || match.Path == "" {
-		return contracts.MockResponse{}, contracts.MockMatch{}, errors.New("MOCK_FLOW_URL_INVALID")
+func uniqueMockRuleName(rules []contracts.MockRule, base string) string {
+	names := map[string]bool{}
+	for _, rule := range rules {
+		names[rule.Name] = true
 	}
-	headers, trailers, status, grpcTrailersOnly, err := n.mockFlowResponseMetadata(ctx, workspace, flow)
+	if !names[base] {
+		return base
+	}
+	for suffix := 2; ; suffix++ {
+		candidate := fmt.Sprintf("%s-%d", base, suffix)
+		if !names[candidate] {
+			return candidate
+		}
+	}
+}
+
+func uniqueMockResponseName(responses []contracts.MockResponse, base string) string {
+	names := map[string]bool{}
+	for _, response := range responses {
+		names[response.Name] = true
+	}
+	if !names[base] {
+		return base
+	}
+	for suffix := 2; ; suffix++ {
+		candidate := fmt.Sprintf("%s-%d", base, suffix)
+		if !names[candidate] {
+			return candidate
+		}
+	}
+}
+
+func mockReplaceResponse(flow Flow, rule *contracts.MockRule, scene *contracts.MockScene) (contracts.MockResponse, error) {
+	body, err := mockFlowBody(flow)
 	if err != nil {
-		return contracts.MockResponse{}, contracts.MockMatch{}, err
+		return contracts.MockResponse{}, err
 	}
-	rawBody, bodyHash, bodySize := flow.ResponseBodyRef, flow.ResponseHash, flow.ResponseSize
-	if flow.DeliveredResponseBodyRef != "" {
-		rawBody, bodyHash, bodySize = flow.DeliveredResponseBodyRef, flow.DeliveredResponseHash, flow.DeliveredResponseSize
-	}
-	body := []byte{}
-	if rawBody != "" {
-		readBody, item, release, readErr := n.Evidence.ReadOwned(ctx, rawBody, workspace)
-		if readErr != nil {
-			return contracts.MockResponse{}, contracts.MockMatch{}, readErr
-		}
-		defer release()
-		body = readBody
-		if item.Truncated || bodyHash != "" && (item.Hash != bodyHash || item.Size != bodySize) {
-			return contracts.MockResponse{}, contracts.MockMatch{}, errors.New("MOCK_FLOW_BODY_MISMATCH")
-		}
-	}
+	headers := mockFlowHeaders(flow.ResponseHeaders)
 	contentType := firstHeaderValue(headers, "Content-Type")
-	if contentType == "" {
-		contentType = flow.ResponseContentType
+	grpc := grpcMediaType(contentType)
+	response := contracts.MockResponse{
+		Kind:       "replace",
+		ResponseID: store.ID("mock_response"),
+		Name:       mockFlowName(flow.URL),
+		Status:     flow.Status,
+		Headers:    mockResponseHeaders(headers),
 	}
-	contentEncoding := firstHeaderValue(headers, "Content-Encoding")
-	if contentEncoding == "" {
-		contentEncoding = flow.ResponseContentEncoding
-	}
-	grpc := flow.Grpc || grpcMediaType(contentType)
 	decoded := body
-	if !grpc && contentEncoding != "" && contentEncoding != "identity" {
-		if value, decodeErr := DecodeHTTPContent(body, contentEncoding); decodeErr == nil {
-			decoded = value
+	if grpc {
+		if payload, decodeErr := DecodeUnary(body, firstHeaderValue(headers, "Grpc-Encoding")); decodeErr == nil {
+			decoded = payload
 		}
 	}
-	response := contracts.MockResponse{Kind: "replace", ResponseID: store.ID("mock_response"), Name: mockFlowName(flow.URL), Status: status, Headers: mockResponseHeaders(headers), Body: string(decoded), BodyKind: "binaryBase64"}
 	schemaResponse := mockFlowSchemaResponse(rule, scene)
-	if grpc || protobufMediaType(contentType) {
-		if schemaResponse != nil {
-			schema, err := n.descriptorOrMessage(ctx, schemaResponse.MessageType, schemaResponse.SchemaRef)
-			if err != nil {
-				return contracts.MockResponse{}, contracts.MockMatch{}, err
-			}
-			if schema == "" {
-				return contracts.MockResponse{}, contracts.MockMatch{}, errors.New("MOCK_RESPONSE_SCHEMA_REQUIRED")
-			}
-			payload := body
-			if grpc {
-				payload, err = DecodeUnary(body, firstHeaderValue(headers, "Grpc-Encoding"))
-			}
-			if err == nil {
-				schemas, loadErr := LoadProto(ctx, nil, nil, schema)
-				if loadErr == nil {
-					var encoded []byte
-					encoded, err = schemas.ToJSON(schemaResponse.MessageType, payload)
-					if err == nil {
-						response.Body = string(encoded)
-						response.BodyKind = "protobuf"
-						response.MessageType = schemaResponse.MessageType
-						response.SchemaRef = schema
-					}
-				}
+	encoded := false
+	if (grpc || protobufMediaType(contentType)) && schemaResponse != nil {
+		schemas, loadErr := LoadProto(context.Background(), nil, nil, schemaResponse.SchemaRef)
+		if loadErr == nil {
+			if jsonBody, encodeErr := schemas.ToJSON(schemaResponse.MessageType, decoded); encodeErr == nil {
+				response.Body = string(jsonBody)
+				response.BodyKind = "protobuf"
+				response.MessageType = schemaResponse.MessageType
+				response.SchemaRef = schemaResponse.SchemaRef
+				encoded = true
 			}
 		}
-		if response.BodyKind == "binaryBase64" && !grpc {
-			response.Body = base64.StdEncoding.EncodeToString(decoded)
-		} else if response.BodyKind == "binaryBase64" {
+	}
+	if !encoded {
+		switch {
+		case (contentType == "" || jsonMediaType(contentType)) && (len(decoded) == 0 || json.Valid(decoded)):
+			response.BodyKind = "json"
+			response.Body = string(decoded)
+		case strings.HasPrefix(strings.ToLower(contentType), "text/") && utf8.Valid(decoded):
+			response.BodyKind = "text"
+			response.Body = string(decoded)
+		default:
+			response.BodyKind = "binaryBase64"
 			response.Body = base64.StdEncoding.EncodeToString(body)
 		}
-	} else if jsonMediaType(contentType) && (len(decoded) == 0 || json.Valid(decoded)) {
-		response.BodyKind = "json"
-	} else if strings.HasPrefix(strings.ToLower(contentType), "text/") && utf8.Valid(decoded) {
-		response.BodyKind = "text"
-	} else {
-		response.Body = base64.StdEncoding.EncodeToString(decoded)
 	}
 	if grpc {
-		response.Trailers = mockResponseTrailers(trailers)
-		statusValue := mockGRPCStatus(firstHeaderValue(headers, "Grpc-Status"), firstHeaderValue(response.Trailers, "grpc-status"), flow.GrpcStatus)
-		response.GrpcStatus = statusValue
-		response.Trailers["grpc-status"] = []string{strconv.FormatInt(statusValue, 10)}
+		response.GrpcStatus = mockGRPCStatus(firstHeaderValue(headers, "Grpc-Status"), flow.Status)
+		response.Trailers = map[string][]string{"grpc-status": []string{strconv.FormatInt(response.GrpcStatus, 10)}}
 		for _, name := range []string{"grpc-status", "grpc-message", "grpc-status-details-bin"} {
 			for key, values := range response.Headers {
 				if strings.EqualFold(key, name) {
@@ -1195,73 +1195,72 @@ func (n *Netplane) mockResponseFromFlow(ctx context.Context, workspace string, f
 				}
 			}
 		}
-		if grpcTrailersOnly == nil || !*grpcTrailersOnly {
-			delete(response.Headers, "Trailer")
-		}
 	}
-	return response, match, nil
+	return response, nil
 }
 
-func mockFlowMatch(flow contracts.Flow) contracts.MockMatch {
-	parsed, err := url.Parse(flow.URL)
-	if err != nil {
-		return contracts.MockMatch{}
+func mockPatchResponse(flow Flow, rule *contracts.MockRule, patch *contracts.MockFlowPatch) (contracts.MockResponse, error) {
+	tokens, err := pointerTokens(patch.FieldPath)
+	if err != nil || len(tokens) == 0 {
+		return contracts.MockResponse{}, errors.New("MOCK_FIELD_PATH_INVALID")
 	}
-	return contracts.MockMatch{Method: strings.ToUpper(flow.Method), Host: parsed.Hostname(), Path: parsed.Path}
+	if _, err := strictJSON(patch.Value); err != nil {
+		return contracts.MockResponse{}, errors.New("MOCK_FIELD_VALUE_INVALID")
+	}
+	headers := mockFlowHeaders(flow.ResponseHeaders)
+	contentType := firstHeaderValue(headers, "Content-Type")
+	grpc := grpcMediaType(contentType)
+	response := contracts.MockResponse{
+		Kind:       "patch",
+		ResponseID: store.ID("mock_response"),
+		Name:       mockFieldName(tokens),
+	}
+	if grpc || protobufMediaType(contentType) {
+		if rule == nil {
+			return contracts.MockResponse{}, errors.New("MOCK_RESPONSE_SCHEMA_REQUIRED")
+		}
+		schemaResponse := mockFlowSchemaResponse(rule, nil)
+		if schemaResponse == nil {
+			return contracts.MockResponse{}, errors.New("MOCK_RESPONSE_SCHEMA_REQUIRED")
+		}
+		response.MessageType = schemaResponse.MessageType
+		response.SchemaRef = schemaResponse.SchemaRef
+		response.Grpc = grpc
+		response.Patches = []contracts.ProtoPatch{{Path: tokens, Op: "set", Value: patch.Value}}
+		return response, nil
+	}
+	response.JsonPatches = []contracts.JSONPatchOperation{{Op: "replace", Path: patch.FieldPath, Value: patch.Value}}
+	return response, nil
 }
 
-func (n *Netplane) mockFlowResponseMetadata(ctx context.Context, workspace string, flow contracts.Flow) (map[string][]string, map[string][]string, int64, *bool, error) {
-	status := flow.Status
-	headers := map[string][]string{}
-	for name, value := range flow.DeliveredResponseHeaders {
-		headers[name] = []string{value}
+func mockFlowBody(flow Flow) ([]byte, error) {
+	if flow.Truncated {
+		return nil, errors.New("MOCK_FLOW_BODY_MISMATCH")
 	}
-	if len(headers) == 0 {
-		for name, value := range flow.ResponseHeaders {
-			headers[name] = []string{value}
-		}
+	if flow.ResponseBodyBase64 {
+		return base64.StdEncoding.DecodeString(flow.ResponseBody)
 	}
-	trailers := map[string][]string{}
-	for name, value := range flow.ResponseTrailers {
-		trailers[name] = []string{value}
+	return []byte(flow.ResponseBody), nil
+}
+
+func mockFlowHeaders(headers map[string]string) map[string][]string {
+	result := make(map[string][]string, len(headers))
+	for name, value := range headers {
+		result[name] = []string{value}
 	}
-	var grpcTrailersOnly *bool
-	if flow.ExchangeRef != "" {
-		raw, _, release, err := n.Evidence.ReadOwned(ctx, flow.ExchangeRef, workspace)
-		if err != nil {
-			return nil, nil, 0, nil, err
-		}
-		defer release()
-		var exchange contracts.NetworkExchange
-		if err = contracts.DecodeJSON(raw, &exchange); err != nil {
-			return nil, nil, 0, nil, err
-		}
-		response := exchange.DeliveredResponse
-		if response.Status == 0 {
-			response = exchange.Response
-		}
-		if response.Status != 0 {
-			status = response.Status
-		}
-		if len(response.Headers) != 0 {
-			headers = cloneHeaderValues(response.Headers)
-		}
-		if len(response.Trailers) != 0 {
-			trailers = cloneHeaderValues(response.Trailers)
-		}
-		grpcTrailersOnly = response.GrpcTrailersOnly
-	}
-	return headers, trailers, status, grpcTrailersOnly, nil
+	return result
 }
 
 func mockFlowSchemaResponse(rule *contracts.MockRule, scene *contracts.MockScene) *contracts.MockResponse {
 	if rule == nil {
 		return nil
 	}
-	if raw, ok := scene.Selections[rule.RuleID]; ok {
-		if responseID, valid := raw.(string); valid {
-			if response := findMockResponse(rule.Responses, responseID); response != nil && response.BodyKind == "protobuf" {
-				return response
+	if scene != nil {
+		if raw, ok := scene.Selections[rule.RuleID]; ok {
+			if responseID, valid := raw.(string); valid {
+				if response := findMockResponse(rule.Responses, responseID); response != nil && response.BodyKind == "protobuf" {
+					return response
+				}
 			}
 		}
 	}
@@ -1290,110 +1289,22 @@ func mockResponseHeaders(source map[string][]string) map[string][]string {
 	return result
 }
 
-func mockResponseTrailers(source map[string][]string) map[string][]string {
-	result := map[string][]string{}
-	for name, values := range source {
-		result[strings.ToLower(name)] = append([]string{}, values...)
-	}
-	return result
-}
-
-func mockGRPCStatus(values ...string) int64 {
+func mockGRPCStatus(values ...any) int64 {
 	for _, raw := range values {
-		if raw == "" {
-			continue
-		}
-		value, err := strconv.ParseInt(raw, 10, 64)
-		if err == nil && value >= 0 && value <= 16 {
-			return value
+		switch value := raw.(type) {
+		case string:
+			if value == "" {
+				continue
+			}
+			parsed, err := strconv.ParseInt(value, 10, 64)
+			if err == nil && parsed >= 0 && parsed <= 16 {
+				return parsed
+			}
+		case int64:
+			if value >= 0 && value <= 16 {
+				return value
+			}
 		}
 	}
 	return 0
-}
-
-func (n *Netplane) resetMockHits(workspace string, library contracts.MockLibrary) {
-	hits := map[string]*atomic.Int64{}
-	scene, err := activeMockScene(&library)
-	if err == nil {
-		for ruleID, raw := range scene.Selections {
-			if raw == nil {
-				continue
-			}
-			if _, ok := raw.(string); ok {
-				hits[ruleID] = &atomic.Int64{}
-			}
-		}
-	}
-	n.mockHitsMu.Lock()
-	n.mockHits[workspace] = hits
-	n.mockHitsMu.Unlock()
-}
-
-func (n *Netplane) addMockHits(workspace string, library *contracts.MockLibrary) {
-	n.mockHitsMu.RLock()
-	hits := n.mockHits[workspace]
-	for index := range library.Rules {
-		if counter := hits[library.Rules[index].RuleID]; counter != nil {
-			library.Rules[index].Hits = counter.Load()
-		} else {
-			library.Rules[index].Hits = 0
-		}
-	}
-	n.mockHitsMu.RUnlock()
-}
-
-func (n *Netplane) recordMockHit(workspace, ruleID string) {
-	if ruleID == "" {
-		return
-	}
-	n.mockHitsMu.RLock()
-	counter := n.mockHits[workspace][ruleID]
-	n.mockHitsMu.RUnlock()
-	if counter != nil {
-		counter.Add(1)
-	}
-}
-
-func (n *Netplane) compileNamedMocks(ctx context.Context, workspace string, selections []contracts.MockSelection) ([]Rule, error) {
-	n.mockMu.Lock()
-	defer n.mockMu.Unlock()
-	state, err := n.loadMockLibrary(ctx, workspace)
-	if err != nil {
-		return nil, err
-	}
-	rules := make([]Rule, 0, len(selections))
-	for _, selection := range selections {
-		var rule *contracts.MockRule
-		for index := range state.Library.Rules {
-			if state.Library.Rules[index].Name == selection.RuleName {
-				rule = &state.Library.Rules[index]
-				break
-			}
-		}
-		if rule == nil {
-			return nil, fmt.Errorf("MOCK_RULE_NOT_FOUND: %s", selection.RuleName)
-		}
-		response := findMockResponseByName(rule.Responses, selection.ResponseName)
-		if response == nil {
-			return nil, fmt.Errorf("MOCK_RESPONSE_NOT_FOUND: %s/%s", selection.RuleName, selection.ResponseName)
-		}
-		compiled, err := compileMockResponseWithDescriptor(ctx, rule.Match, *response, func(message string) (string, error) {
-			return n.descriptorForMessage(ctx, message)
-		})
-		if err != nil {
-			return nil, err
-		}
-		compiled.ID = rule.RuleID
-		rules = append(rules, compiled)
-	}
-	return rules, nil
-}
-
-func findMockResponseByName(responses []contracts.MockResponse, name string) *contracts.MockResponse {
-	for index := range responses {
-		if responses[index].Name == name {
-			return &responses[index]
-		}
-	}
-	return nil
 }

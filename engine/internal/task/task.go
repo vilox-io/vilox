@@ -1,0 +1,864 @@
+package task
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"dev.vilox/engine/internal/rundir"
+	"dev.vilox/engine/internal/store"
+)
+
+const (
+	StatusPlanned = "planned"
+	StatusRunning = "running"
+	StatusDone    = "done"
+)
+
+type Input struct {
+	Text string `json:"text,omitempty"`
+	Tapd string `json:"tapd,omitempty"`
+	MR   string `json:"mr,omitempty"`
+}
+
+type App struct {
+	Platform string `json:"platform,omitempty"`
+	Source   string `json:"source,omitempty"`
+	Build    string `json:"build,omitempty"`
+	Commit   string `json:"commit,omitempty"`
+}
+
+type Basis struct {
+	Type string `json:"type"`
+	Ref  string `json:"ref"`
+}
+
+type Point struct {
+	ID    string   `json:"id"`
+	Text  string   `json:"text"`
+	Basis *Basis   `json:"basis"`
+	Cases []string `json:"cases"`
+	New   bool     `json:"new"`
+	Mocks []string `json:"mocks"`
+}
+
+type PlannedMock struct {
+	Name  string         `json:"name"`
+	Point string         `json:"point"`
+	Rule  map[string]any `json:"rule"`
+}
+
+type Task struct {
+	ID           string        `json:"id"`
+	Title        string        `json:"title"`
+	Input        Input         `json:"input"`
+	App          App           `json:"app"`
+	Points       []Point       `json:"points"`
+	Devices      []string      `json:"devices"`
+	Runs         []string      `json:"runs"`
+	Status       string        `json:"status"`
+	Warnings     []string      `json:"warnings,omitempty"`
+	PlannedMocks []PlannedMock `json:"plannedMocks,omitempty"`
+}
+
+// Service is the smart-test task layer. It reaches the rest of the Engine
+// through the same method names the CLI and MCP use.
+type Service struct {
+	Root  func(ctx context.Context, workspace string) (string, error)
+	Call  func(ctx context.Context, workspace, method string, params map[string]any) (any, error)
+	Model func(ctx context.Context, workspace, system, prompt string) ([]byte, error)
+}
+
+type SearchHit struct {
+	Source  string `json:"source"`
+	Ref     string `json:"ref"`
+	Title   string `json:"title"`
+	Snippet string `json:"snippet"`
+}
+
+type DeviceSummary struct {
+	DeviceID string `json:"deviceId"`
+	Name     string `json:"name"`
+	Platform string `json:"platform"`
+	Kind     string `json:"kind"`
+	State    string `json:"state"`
+}
+
+type CaseSummary struct {
+	Path      string   `json:"path"`
+	Title     string   `json:"title"`
+	Platforms []string `json:"platforms"`
+}
+
+type planModel struct {
+	Title   string   `json:"title"`
+	App     App      `json:"app"`
+	Devices []string `json:"devices"`
+	Points  []struct {
+		Text  string   `json:"text"`
+		Basis *Basis   `json:"basis"`
+		Cases []string `json:"cases"`
+		New   bool     `json:"new"`
+		Mocks []string `json:"mocks"`
+	} `json:"points"`
+	Mocks []struct {
+		Name string         `json:"name"`
+		Rule map[string]any `json:"rule"`
+	} `json:"mocks"`
+}
+
+type authoredCase struct {
+	Source string `json:"source"`
+}
+
+func (s *Service) Plan(ctx context.Context, workspace string, params map[string]any) (Task, error) {
+	input := Input{Text: stringParam(params, "text"), Tapd: stringParam(params, "tapd"), MR: stringParam(params, "mr")}
+	if strings.TrimSpace(input.Text) == "" && strings.TrimSpace(input.Tapd) == "" && strings.TrimSpace(input.MR) == "" {
+		return Task{}, errors.New("TASK_INPUT_REQUIRED")
+	}
+	root, err := s.Root(ctx, workspace)
+	if err != nil {
+		return Task{}, err
+	}
+	app := map[string]any{}
+	if raw, ok := params["app"]; ok {
+		switch value := raw.(type) {
+		case map[string]any:
+			app = value
+		case string:
+			app["platform"] = value
+		}
+	}
+	queries := []string{}
+	for _, value := range []string{input.Text, input.Tapd, input.MR} {
+		if value = strings.TrimSpace(value); value != "" {
+			queries = append(queries, value)
+		}
+	}
+	evidence, err := s.searchAll(ctx, workspace, queries, []string{"knowledge"})
+	if err != nil {
+		return Task{}, err
+	}
+	code, err := s.searchAll(ctx, workspace, queries, []string{"code"})
+	if err != nil {
+		return Task{}, err
+	}
+	cases, err := s.cases(ctx, workspace)
+	if err != nil {
+		return Task{}, err
+	}
+	devices, err := s.devices(ctx, workspace)
+	if err != nil {
+		return Task{}, err
+	}
+	mocks, err := s.mockNames(ctx, workspace)
+	if err != nil {
+		return Task{}, err
+	}
+	output, err := s.Model(ctx, workspace, planSystemPrompt, planPrompt(input, app, evidence, code, cases, devices, mocks))
+	if err != nil {
+		return Task{}, err
+	}
+	var planned planModel
+	if err := decodeModelJSON(output, &planned); err != nil {
+		return Task{}, errors.New("TASK_PLAN_MODEL_OUTPUT_INVALID")
+	}
+	return s.normalizePlan(root, workspace, planned, input, app, evidence, cases, devices, mocks)
+}
+
+func (s *Service) normalizePlan(root, workspace string, planned planModel, input Input, app map[string]any, evidence []SearchHit, cases []CaseSummary, devices []DeviceSummary, mocks map[string]bool) (Task, error) {
+	if strings.TrimSpace(planned.Title) == "" {
+		return Task{}, errors.New("TASK_PLAN_TITLE_REQUIRED")
+	}
+	id := store.ID("task")
+	task := Task{
+		ID:      id,
+		Title:   strings.TrimSpace(planned.Title),
+		Input:   input,
+		App:     planned.App,
+		Points:  []Point{},
+		Devices: []string{},
+		Runs:    []string{},
+		Status:  StatusPlanned,
+	}
+	if task.App.Platform == "" {
+		task.App.Platform = strings.ToLower(stringValue(app["platform"]))
+	}
+	if task.App.Source == "" {
+		task.App.Source = stringValue(app["source"])
+	}
+	if task.App.Build == "" {
+		task.App.Build = stringValue(app["build"])
+	}
+	if task.App.Commit == "" {
+		task.App.Commit = stringValue(app["commit"])
+	}
+	if planned.App.Platform != "" {
+		task.App.Platform = planned.App.Platform
+	}
+	switch strings.ToLower(task.App.Platform) {
+	case "android", "ios", "harmony":
+		task.App.Platform = strings.ToLower(task.App.Platform)
+	default:
+		task.App.Platform = ""
+	}
+	if task.App.Platform == "" && len(devices) > 0 {
+		platform := devices[0].Platform
+		same := true
+		for _, device := range devices[1:] {
+			if device.Platform != platform {
+				same = false
+				break
+			}
+		}
+		if same {
+			switch strings.ToLower(platform) {
+			case "android", "ios", "harmony":
+				task.App.Platform = strings.ToLower(platform)
+			}
+		}
+	}
+	existingCases := map[string]bool{}
+	for _, item := range cases {
+		existingCases[normalizePath(item.Path)] = true
+	}
+	evidenceRefs := map[string]bool{}
+	for _, hit := range evidence {
+		if hit.Ref != "" {
+			evidenceRefs[hit.Ref] = true
+		}
+	}
+	plannedMocks := map[string]PlannedMock{}
+	for _, mock := range planned.Mocks {
+		name := mockReference(mock.Name, mock.Rule)
+		if name == "" || mock.Rule == nil {
+			task.Warnings = append(task.Warnings, "模型给出的新 Mock 缺少名称或规则，已忽略")
+			continue
+		}
+		plannedMocks[name] = PlannedMock{Name: name, Rule: mock.Rule}
+	}
+	seenPoints := map[string]bool{}
+	for index, source := range planned.Points {
+		text := strings.TrimSpace(source.Text)
+		if text == "" || seenPoints[text] {
+			continue
+		}
+		seenPoints[text] = true
+		point := Point{ID: fmt.Sprintf("p%d", index+1), Text: text, Cases: []string{}, Mocks: []string{}}
+		if source.Basis != nil {
+			basis := &Basis{Type: strings.TrimSpace(source.Basis.Type), Ref: strings.TrimSpace(source.Basis.Ref)}
+			switch basis.Type {
+			case "requirement", "knowledge":
+				if !evidenceRefs[basis.Ref] {
+					basis = nil
+				}
+			case "user":
+				if strings.TrimSpace(input.Text) == "" {
+					basis = nil
+				} else if basis.Ref == "" {
+					basis.Ref = "input.text"
+				}
+			default:
+				basis = nil
+			}
+			point.Basis = basis
+		}
+		if point.Basis == nil {
+			task.Warnings = append(task.Warnings, fmt.Sprintf("%s 缺少断言依据，不执行：%s", point.ID, text))
+		}
+		seenCase := map[string]bool{}
+		for _, declared := range source.Cases {
+			path := normalizePath(declared)
+			if path == "" || seenCase[path] {
+				continue
+			}
+			seenCase[path] = true
+			point.Cases = append(point.Cases, path)
+		}
+		if len(point.Cases) == 0 {
+			point.Cases = append(point.Cases, generatedCasePath(id, point.ID))
+		}
+		point.New = false
+		for _, path := range point.Cases {
+			if !existingCases[path] {
+				point.New = true
+			}
+		}
+		if point.New && !source.New {
+			task.Warnings = append(task.Warnings, fmt.Sprintf("%s 声明的用例不存在，按新用例处理", point.ID))
+		}
+		if !point.New && source.New {
+			task.Warnings = append(task.Warnings, fmt.Sprintf("%s 复用了已有用例，new 已改为 false", point.ID))
+		}
+		seenMock := map[string]bool{}
+		for _, name := range source.Mocks {
+			name = strings.TrimSpace(name)
+			if name == "" || seenMock[name] {
+				continue
+			}
+			seenMock[name] = true
+			point.Mocks = append(point.Mocks, name)
+			if mocks[name] {
+				continue
+			}
+			if mock, ok := plannedMocks[name]; ok {
+				mock.Point = point.ID
+				plannedMocks[name] = mock
+				continue
+			}
+			task.Warnings = append(task.Warnings, fmt.Sprintf("%s 引用的 Mock 未定义：%s", point.ID, name))
+		}
+		task.Points = append(task.Points, point)
+	}
+	if len(task.Points) == 0 {
+		return Task{}, errors.New("TASK_PLAN_POINTS_REQUIRED")
+	}
+	names := make([]string, 0, len(plannedMocks))
+	for name := range plannedMocks {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		mock := plannedMocks[name]
+		if mock.Point == "" {
+			task.Warnings = append(task.Warnings, fmt.Sprintf("新 Mock 未被任何 point 使用：%s", name))
+		}
+		task.PlannedMocks = append(task.PlannedMocks, mock)
+	}
+	task.Devices = s.selectDevices(planned.Devices, task.App.Platform, devices)
+	if len(task.Devices) == 0 {
+		task.Warnings = append(task.Warnings, "没有可用设备，运行前需要连接设备")
+	}
+	if err := s.write(root, id, &task); err != nil {
+		return Task{}, err
+	}
+	return task, nil
+}
+
+func (s *Service) Start(ctx context.Context, workspace string, params map[string]any) (map[string]any, error) {
+	root, err := s.Root(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	id := stringParam(params, "taskId")
+	task, err := read(root, id)
+	if err != nil {
+		return nil, err
+	}
+	confirm := boolParam(params, "confirm")
+	executable := []Point{}
+	for _, point := range task.Points {
+		if point.Basis != nil {
+			executable = append(executable, point)
+		}
+	}
+	if len(executable) == 0 {
+		return nil, errors.New("TASK_NO_EXECUTABLE_POINTS")
+	}
+	pendingCases := map[string][]Point{}
+	qualifyCases := map[string][]Point{}
+	existing := map[string]bool{}
+	for _, point := range executable {
+		for _, path := range point.Cases {
+			_, statErr := os.Stat(filepath.Join(root, filepath.FromSlash(path)))
+			if statErr == nil && !point.New {
+				existing[path] = true
+			} else if point.New {
+				qualifyCases[path] = append(qualifyCases[path], point)
+				if statErr != nil {
+					pendingCases[path] = append(pendingCases[path], point)
+				}
+			} else {
+				return nil, fmt.Errorf("TASK_CASE_MISSING: %s", path)
+			}
+		}
+	}
+	usedMocks := map[string]bool{}
+	for _, point := range executable {
+		for _, name := range point.Mocks {
+			usedMocks[name] = true
+		}
+	}
+	existingMocks, err := s.mockNames(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	mocks := []PlannedMock{}
+	for _, mock := range task.PlannedMocks {
+		if usedMocks[mock.Name] {
+			if !existingMocks[mock.Name] {
+				mocks = append(mocks, mock)
+			}
+			delete(usedMocks, mock.Name)
+		}
+	}
+	for name := range usedMocks {
+		if !existingMocks[name] {
+			return nil, fmt.Errorf("TASK_MOCK_UNDEFINED: %s", name)
+		}
+	}
+	if (len(pendingCases) > 0 || len(mocks) > 0) && !confirm {
+		return nil, errors.New("TASK_CONFIRM_REQUIRED")
+	}
+	if len(task.Devices) == 0 {
+		return nil, errors.New("TASK_DEVICES_REQUIRED")
+	}
+	for _, mock := range mocks {
+		if _, err := s.Call(ctx, workspace, "mock.save", map[string]any{"rule": mock.Rule}); err != nil {
+			return nil, err
+		}
+	}
+	paths := make([]string, 0, len(qualifyCases))
+	for path := range qualifyCases {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	pendingPaths := make([]string, 0, len(pendingCases))
+	for path := range pendingCases {
+		pendingPaths = append(pendingPaths, path)
+	}
+	sort.Strings(pendingPaths)
+	for _, path := range pendingPaths {
+		if err := s.authorCase(ctx, workspace, root, task, path, pendingCases[path], mocks); err != nil {
+			return nil, err
+		}
+	}
+	existingPaths := make([]string, 0, len(existing))
+	for path := range existing {
+		existingPaths = append(existingPaths, path)
+	}
+	sort.Strings(existingPaths)
+	type runStep struct {
+		method string
+		params map[string]any
+	}
+	steps := []runStep{}
+	if len(existingPaths) > 0 {
+		params := map[string]any{"cases": existingPaths, "deviceIds": task.Devices, "kind": "run"}
+		if task.App != (App{}) {
+			params["app"] = task.App
+		}
+		steps = append(steps, runStep{method: "run.start", params: params})
+	}
+	for _, path := range paths {
+		steps = append(steps, runStep{method: "case.qualify", params: map[string]any{"path": path, "deviceIds": task.Devices}})
+	}
+	started := []string{}
+	for _, step := range steps {
+		result, err := s.Call(ctx, workspace, step.method, step.params)
+		if err != nil {
+			return nil, err
+		}
+		runID, err := runIDOf(result)
+		if err != nil {
+			return nil, err
+		}
+		started = append(started, runID)
+		task.Runs = append(task.Runs, runID)
+		task.Status = StatusRunning
+		if err := s.write(root, id, &task); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"runIds": started}, nil
+}
+
+func (s *Service) authorCase(ctx context.Context, workspace, root string, task Task, path string, points []Point, mocks []PlannedMock) error {
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(path))); err == nil {
+		return nil
+	}
+	existing, _ := s.cases(ctx, workspace)
+	examples := []map[string]any{}
+	for _, item := range existing {
+		if len(examples) == 2 {
+			break
+		}
+		value, err := s.Call(ctx, workspace, "case.read", map[string]any{"path": item.Path})
+		if err != nil {
+			continue
+		}
+		var view struct {
+			Path   string `json:"path"`
+			Source string `json:"source"`
+		}
+		if convert(value, &view) == nil && view.Source != "" {
+			if len(view.Source) > 4000 {
+				view.Source = view.Source[:4000]
+			}
+			examples = append(examples, map[string]any{"path": view.Path, "source": view.Source})
+		}
+	}
+	queries := []string{}
+	for _, point := range points {
+		queries = append(queries, point.Text)
+	}
+	code, _ := s.searchAll(ctx, workspace, queries, []string{"code"})
+	output, err := s.Model(ctx, workspace, caseSystemPrompt, casePrompt(task, path, points, mocks, examples, code))
+	if err != nil {
+		return err
+	}
+	var authored authoredCase
+	if err := decodeModelJSON(output, &authored); err != nil || strings.TrimSpace(authored.Source) == "" {
+		return errors.New("TASK_CASE_MODEL_OUTPUT_INVALID")
+	}
+	if _, err := s.Call(ctx, workspace, "case.save", map[string]any{"path": path, "source": authored.Source}); err != nil {
+		return err
+	}
+	checked, err := s.Call(ctx, workspace, "case.check", map[string]any{"path": path})
+	if err != nil {
+		return err
+	}
+	if !checkOK(checked) {
+		return fmt.Errorf("TASK_CASE_CHECK_FAILED: %s", checkErrors(checked))
+	}
+	return nil
+}
+
+func (s *Service) Get(ctx context.Context, workspace string, params map[string]any) (Task, error) {
+	root, err := s.Root(ctx, workspace)
+	if err != nil {
+		return Task{}, err
+	}
+	task, err := read(root, stringParam(params, "taskId"))
+	if err != nil {
+		return Task{}, err
+	}
+	s.refresh(root, &task)
+	return task, nil
+}
+
+func (s *Service) List(ctx context.Context, workspace string) ([]Task, error) {
+	root, err := s.Root(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "tasks"))
+	if errors.Is(err, os.ErrNotExist) {
+		return []Task{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	type listed struct {
+		task Task
+		mod  int64
+	}
+	items := []listed{}
+	for _, entry := range entries {
+		if !entry.IsDir() || !validID(entry.Name()) {
+			continue
+		}
+		task, err := read(root, entry.Name())
+		if err != nil {
+			continue
+		}
+		s.refresh(root, &task)
+		info, _ := os.Stat(filepath.Join(root, "tasks", entry.Name(), "task.json"))
+		var mod int64
+		if info != nil {
+			mod = info.ModTime().UnixNano()
+		}
+		items = append(items, listed{task: task, mod: mod})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].mod > items[j].mod })
+	tasks := make([]Task, 0, len(items))
+	for _, item := range items {
+		tasks = append(tasks, item.task)
+	}
+	return tasks, nil
+}
+
+func (s *Service) refresh(root string, task *Task) {
+	if task.Status != StatusRunning || len(task.Runs) == 0 {
+		return
+	}
+	allDone := true
+	for _, runID := range task.Runs {
+		run, err := rundir.Open(root, runID)
+		if err != nil {
+			allDone = false
+			continue
+		}
+		if !terminal(run.Record().Status) {
+			allDone = false
+		}
+	}
+	if allDone {
+		task.Status = StatusDone
+		_ = s.write(root, task.ID, task)
+	}
+}
+
+func (s *Service) search(ctx context.Context, workspace, query string, kinds []string) ([]SearchHit, error) {
+	if strings.TrimSpace(query) == "" {
+		return []SearchHit{}, nil
+	}
+	value, err := s.Call(ctx, workspace, "context.search", map[string]any{"query": query, "kinds": kinds})
+	if err != nil {
+		return nil, err
+	}
+	var hits []SearchHit
+	if err := convert(value, &hits); err != nil {
+		return nil, errors.New("CONTEXT_SEARCH_RESULT_INVALID")
+	}
+	return hits, nil
+}
+
+func (s *Service) searchAll(ctx context.Context, workspace string, queries, kinds []string) ([]SearchHit, error) {
+	result := []SearchHit{}
+	seen := map[string]bool{}
+	for _, query := range queries {
+		hits, err := s.search(ctx, workspace, query, kinds)
+		if err != nil {
+			return nil, err
+		}
+		for _, hit := range hits {
+			key := hit.Source + "\x00" + hit.Ref
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			result = append(result, hit)
+		}
+	}
+	return result, nil
+}
+
+func (s *Service) cases(ctx context.Context, workspace string) ([]CaseSummary, error) {
+	value, err := s.Call(ctx, workspace, "case.list", map[string]any{})
+	if err != nil {
+		return nil, err
+	}
+	var cases []CaseSummary
+	if err := convert(value, &cases); err != nil {
+		return nil, errors.New("CASE_LIST_RESULT_INVALID")
+	}
+	return cases, nil
+}
+
+func (s *Service) devices(ctx context.Context, workspace string) ([]DeviceSummary, error) {
+	value, err := s.Call(ctx, workspace, "device.list", map[string]any{})
+	if err != nil {
+		return nil, err
+	}
+	var devices []DeviceSummary
+	if err := convert(value, &devices); err != nil {
+		return nil, errors.New("DEVICE_LIST_RESULT_INVALID")
+	}
+	return devices, nil
+}
+
+func (s *Service) mockNames(ctx context.Context, workspace string) (map[string]bool, error) {
+	value, err := s.Call(ctx, workspace, "mock.list", map[string]any{})
+	if err != nil {
+		return nil, err
+	}
+	var library struct {
+		Rules []map[string]any `json:"rules"`
+	}
+	if err := convert(value, &library); err != nil {
+		return nil, errors.New("MOCK_LIST_RESULT_INVALID")
+	}
+	names := map[string]bool{}
+	for _, rule := range library.Rules {
+		for _, key := range []string{"id", "ruleId", "name"} {
+			if value, ok := rule[key].(string); ok && value != "" {
+				names[value] = true
+			}
+		}
+		if name, ok := rule["name"].(string); ok && name != "" {
+			if match, ok := rule["match"].(map[string]any); ok {
+				if host, ok := match["host"].(string); ok && host != "" {
+					names[host+"/"+name] = true
+				}
+			}
+		}
+	}
+	return names, nil
+}
+
+func (s *Service) selectDevices(declared []string, platform string, devices []DeviceSummary) []string {
+	valid := map[string]DeviceSummary{}
+	for _, device := range devices {
+		valid[device.DeviceID] = device
+	}
+	result := []string{}
+	seen := map[string]bool{}
+	for _, id := range declared {
+		if _, ok := valid[id]; ok && !seen[id] {
+			result = append(result, id)
+			seen[id] = true
+		}
+	}
+	if len(result) > 0 {
+		return result
+	}
+	for _, device := range devices {
+		if platform != "" && !strings.EqualFold(device.Platform, platform) {
+			continue
+		}
+		if device.State != "" && device.State != "idle" {
+			continue
+		}
+		if !seen[device.DeviceID] {
+			result = append(result, device.DeviceID)
+			seen[device.DeviceID] = true
+		}
+	}
+	if len(result) > 0 {
+		return result
+	}
+	for _, device := range devices {
+		if platform == "" || strings.EqualFold(device.Platform, platform) {
+			result = append(result, device.DeviceID)
+		}
+	}
+	return result
+}
+
+func (s *Service) write(root, id string, task *Task) error {
+	dir := filepath.Join(root, "tasks", id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(task, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "task.json"), append(raw, '\n'), 0o644)
+}
+
+func read(root, id string) (Task, error) {
+	var task Task
+	if !validID(id) {
+		return task, errors.New("TASK_ID_INVALID")
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "tasks", id, "task.json"))
+	if err != nil {
+		return task, err
+	}
+	if err := json.Unmarshal(raw, &task); err != nil {
+		return task, errors.New("TASK_FILE_INVALID")
+	}
+	task.ID = id
+	return task, nil
+}
+
+var idPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+func validID(id string) bool { return idPattern.MatchString(id) }
+
+func generatedCasePath(taskID, pointID string) string {
+	return "cases/tasks/" + taskID + "/" + pointID + ".vilox.ts"
+}
+
+func mockReference(declared string, rule map[string]any) string {
+	name := strings.TrimSpace(declared)
+	if name == "" {
+		return ""
+	}
+	if strings.Contains(name, "/") {
+		return name
+	}
+	ruleName, _ := rule["name"].(string)
+	if match, ok := rule["match"].(map[string]any); ok {
+		host, _ := match["host"].(string)
+		if host != "" && ruleName != "" {
+			return host + "/" + ruleName
+		}
+	}
+	return name
+}
+
+func normalizePath(path string) string {
+	path = filepath.ToSlash(filepath.Clean(strings.TrimSpace(path)))
+	path = strings.TrimPrefix(path, "./")
+	if !strings.HasPrefix(path, "cases/") || !strings.HasSuffix(path, ".vilox.ts") || strings.Contains(path, "..") {
+		return ""
+	}
+	return path
+}
+
+func runIDOf(value any) (string, error) {
+	var result struct {
+		RunID string `json:"runId"`
+	}
+	if err := convert(value, &result); err != nil || result.RunID == "" {
+		return "", errors.New("RUN_ID_MISSING")
+	}
+	return result.RunID, nil
+}
+
+func terminal(status string) bool {
+	switch status {
+	case "passed", "failed", "skipped", "cancelled":
+		return true
+	default:
+		return false
+	}
+}
+
+func checkOK(value any) bool {
+	var result struct {
+		OK bool `json:"ok"`
+	}
+	return convert(value, &result) == nil && result.OK
+}
+
+func checkErrors(value any) string {
+	var result struct {
+		Errors []struct {
+			Line    int    `json:"line"`
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if convert(value, &result) != nil {
+		return "CASE_CHECK_FAILED"
+	}
+	parts := []string{}
+	for _, item := range result.Errors {
+		parts = append(parts, fmt.Sprintf("%d: %s", item.Line, item.Message))
+	}
+	return strings.Join(parts, "; ")
+}
+
+func convert(value any, out any) error {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, out)
+}
+
+func decodeModelJSON(data []byte, out any) error {
+	text := strings.TrimSpace(string(data))
+	text = strings.TrimPrefix(text, "```json")
+	text = strings.TrimPrefix(text, "```")
+	text = strings.TrimSuffix(text, "```")
+	start, end := strings.IndexByte(text, '{'), strings.LastIndexByte(text, '}')
+	if start < 0 || end < start {
+		return errors.New("MODEL_JSON_MISSING")
+	}
+	return json.Unmarshal([]byte(text[start:end+1]), out)
+}
+
+func stringParam(params map[string]any, key string) string {
+	value, _ := params[key].(string)
+	return value
+}
+
+func boolParam(params map[string]any, key string) bool {
+	value, _ := params[key].(bool)
+	return value
+}
+
+func stringValue(value any) string {
+	text, _ := value.(string)
+	return text
+}

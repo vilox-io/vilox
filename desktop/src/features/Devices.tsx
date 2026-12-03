@@ -1,1012 +1,839 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { Smartphone } from "lucide-react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import {
+  Apple,
+  ArrowLeft,
+  Bot,
+  Cable,
+  CirclePlay,
+  CornerDownLeft,
+  Ellipsis,
+  Hexagon,
+  House,
+  Keyboard,
+  Plus,
+  RefreshCw,
+  ScanSearch,
+  ShieldCheck,
+  Smartphone,
+  Wifi,
+} from "lucide-react";
+import {
+  actOnDevice,
+  observeDevice,
+  prepareDevice,
+  renameDevice,
+  startRecording,
+} from "./device/contracts";
+import type { UINode } from "../generated/protocol";
+import type { DeviceView } from "../studio-state";
 import { useStudio } from "../StudioContext";
-import { call, StudioError } from "../bridge";
-import type { Perform, Draft, Session } from "../types";
-import type {
-  Device,
-  PreparationSummary,
-  Workspace,
-  Run,
-  Hold,
-  Observation,
-  Attempt,
-  CaseVersion,
-  Flow,
-  EvidenceItem,
-  CaseDraftBase,
-  NativeInput,
-  WirelessConnectResult,
-} from "../generated/protocol";
-import { Badge, EmptyState } from "../ui";
-import { DevicePreparation } from "./DevicePreparation";
-import { androidDebugIssue, deviceState, canObserve, canInput, deviceCarriers, deviceLabel, deviceOccupancyLabel } from "../device-state";
+import { localizeDeviceReason } from "../device-state";
+import { canvasPoint } from "../geometry";
+import { AppManagement } from "./AppManagement";
+import {
+  InspectorElementTree,
+  InspectorOverlay,
+  InspectorProperties,
+  inspectorNodes,
+  type InspectionSnapshot,
+} from "./Inspector";
+import { LogPanel } from "./device/LogPanel";
+import { WirelessConnection } from "./WirelessConnection";
 import { Preview } from "../Preview";
-import { createCanvasGesture, type CanvasCancellation, type CanvasPointer, type CanvasSurface } from "../canvas-gesture";
-import { recordingClient, type RecordingView } from "../recording-client";
+import { consoleState } from "./device/status";
+import {
+  Badge,
+  Banner,
+  Button,
+  Dialog,
+  Drawer,
+  EmptyState,
+  Field,
+  Menu,
+  PageHeader,
+  StatusDot,
+  Tabs,
+  toast,
+} from "../ui";
+import "../styles/devices.css";
 
-import { captureNativeSelection, nativeNodes, prepareNativeSelection, rebindNativeSelection, selectedNativeNode, type NativeSelection } from "../native-selection";
-import { manualCanvasKey, type ManualTextRequest } from "../manual-text";
-import { ManualTextInput } from "./ManualTextInput";
-import { InspectorOverlay, InspectorSelection } from "./Inspector";
-import { selectorSuggestions } from "../inspector";
-import { AppSDKTools } from "./AppSDKTools";
-import { ManualInputReceipt, publicInputReceipt, type ManualInputReceiptFacts } from "./ManualInputReceipt";
+type Panel = "inspect" | "logs" | "apps";
+type AddTab = "usb" | "wireless";
 
-function moment(value?: string) {
-  return value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—";
-}
+const platformNames = { android: "Android", ios: "iOS", harmony: "HarmonyOS" };
+const platformIcons = { android: Bot, ios: Apple, harmony: Hexagon };
+const panelItems = [
+  { id: "inspect", label: "元素检查" },
+  { id: "logs", label: "日志" },
+  { id: "apps", label: "App" },
+];
 
-function resolutionLabel(observation: Observation | null) {
-  const size = observation?.viewport.physicalSize;
-  if (!Array.isArray(size) || size.length < 2) return "";
-  const [width, height] = size.map(Number);
-  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return "";
-  return `${Math.trunc(width)} × ${Math.trunc(height)}`;
-}
-
-export function DeviceProxyLine({ device, compact = false }: { device: Device; compact?: boolean }) {
-  const proxy = device.proxy;
-  if (!proxy) {
-    if (!compact) return null;
-    return (
-      <p className="device-proxy is-compact">
-        <span>代理</span>
-        <code>未配置</code>
-      </p>
-    );
-  }
-  if (compact) {
-    const mode = proxy.mode === "automatic" ? "自动代理" : proxy.mode === "mac_system" ? "Mac 系统代理" : "手动代理";
-    return (
-      <p className="device-proxy is-compact" title={`${mode} · ${proxy.address}`}>
-        <span>代理</span>
-        <code>{proxy.address}</code>
-      </p>
-    );
-  }
-  return (
-    <p className="device-proxy">
-      {proxy.mode === "automatic" ? <>代理：自动（<code>{proxy.address}</code>）</>
-        : proxy.mode === "mac_system" ? <>代理：Mac 系统代理（<code>{proxy.address}</code>）</>
-        : <>代理：请在设备 WLAN 设置里手动填 <code>{proxy.address}</code></>}
-      {proxy.mode === "manual" && <button type="button" className="subtle" onClick={() => {
-        void navigator.clipboard.writeText(proxy.address).then(() => deviceToast("代理地址已复制"));
-      }}>复制</button>}
-    </p>
-  );
-}
-
-// ui2_foundation: replace with the shared toast export once it lands.
-export function deviceToast(message: string) {
-  window.dispatchEvent(new CustomEvent("vilox:toast", { detail: { message } }));
-}
-
-const canvasCancellationNotice: Record<CanvasCancellation, string> = {
-  pointer: "主指针或按键状态已变化",
-  surface: "采集画面、布局或操作资格已变化",
-  outside: "指针已离开设备画面范围",
-  clock: "指针事件时序无效",
-  duration: "滑动须持续 0.1–3 秒",
-  returned: "拖动回到起点",
+const kindNames: Record<string, string> = {
+  physical: "真机",
+  simulator: "模拟器",
+  unknown: "环境待确认",
 };
-export function DeviceCard({
-  device: d,
-  preparation,
-  manualHold,
-  workspace,
-  online,
-  perform,
-  onDraft,
-  workspaceView = "control",
-  wirelessConnection,
-  setupRequest = 0,
-}: {
-  device: Device;
-  preparation?: PreparationSummary;
-  manualHold?: Hold;
-  workspace: string;
-  online: boolean;
-  perform: Perform;
-  onDraft: (workspaceId: string, reference: CaseDraftBase) => void;
-  workspaceView?: "control" | "inspector" | "recording";
-  wirelessConnection?: WirelessConnectResult;
-  setupRequest?: number;
-}) {
-  const { deviceOccupancies, workspaces } = useStudio();
-  const [preview, setPreview] = useState<"h264" | "screenshots" | null>(null);
-  // Permission comes only from the current authenticated Studio snapshot.
-  const hold = manualHold && manualHold.workspaceId === workspace &&
-    manualHold.deviceId === d.deviceId && manualHold.holdId === d.holdId &&
-    manualHold.ownerKind === "manual" &&
-    manualHold.state === "active"
-      ? manualHold : null;
-  const nativeReady = canObserve(d);
-  const ownerKey = [workspace, d.deviceId, hold?.holdId ?? "", hold?.epoch ?? "", d.epoch].join(":");
-  const receiptScope = JSON.stringify([workspace, d.deviceId]);
-  const sessionKey = [ownerKey, d.control?.sessionId ?? "", d.control?.status ?? "unprepared", nativeReady].join(":");
-  const [frame, setFrame] = useState<{ key: string; observation: Observation; image: string } | null>(null);
-  const [readyKey, setReadyKey] = useState("");
-  const [controlHold, setControlHold] = useState("");
-  const [pendingKey, setPendingKey] = useState("");
-  const [readingOwner, setReadingOwner] = useState("");
-  const [sessionError, setSessionError] = useState<{ owner: string; message: string } | null>(null);
-  const initialRead = useRef<{ owner: string; holdId: string } | null>(null);
-  const [inputReceipt, setInputReceipt] = useState<{ scope: string; value: ManualInputReceiptFacts } | null>(null);
-  const pending = useRef("");
-  const capture = useRef(0);
-  const latest = useRef({ key: sessionKey, owner: ownerKey, receiptScope, online, mounted: true, controllable: false, readable: false, activeInputId: d.activeInputId ?? "", observationId: "" });
-  const state = deviceState(d);
-  const debugIssue = androidDebugIssue(d);
-  const readable = !!hold && nativeReady;
-  const eligible = readable && !d.activeInputId;
-  const visibleFrame = frame?.key === sessionKey && eligible ? frame : null;
-  const observation = visibleFrame?.observation ?? null;
-  const image = visibleFrame?.image ?? "";
-  const resolution = resolutionLabel(observation);
-  latest.current = { ...latest.current, key: sessionKey, owner: ownerKey, receiptScope, online, controllable: eligible, readable, activeInputId: d.activeInputId ?? "", observationId: observation?.obsId ?? "" };
-  const [recordNotice, setRecordNotice] = useState("");
-  const [recordingView, setRecordingView] = useState<RecordingView>({ key: sessionKey, busy: false, message: "" });
-  const recorder = useMemo(() => recordingClient({ workspace, device: d.deviceId, hold: hold?.holdId ?? "", epoch: hold?.epoch ?? d.epoch,
-    session: d.control?.sessionId ?? "", key: sessionKey }, { invoke: call },
-    value => { if (latest.current.mounted && latest.current.key === sessionKey) setRecordingView(value); }), [workspace,d.deviceId,sessionKey]);
-  const recordingState = recordingView.key === sessionKey ? recordingView : undefined;
-  const recorded = recordingState?.value;
-  const recording = recorded?.state === "recording";
-  const [selection, setSelection] = useState<NativeSelection | null>(null);
-  const selected = selectedNativeNode(selection, sessionKey, observation);
-  // Portable identity survives a normal fresh capture, but a different App,
-  // selected node or control session starts a new local text draft.
-  const textScope = selection ? JSON.stringify([sessionKey, selection.appContext, selection.selector ?? { nodeId: selection.nodeId }]) : "";
-  const [setup, setSetup] = useState(false);
-  const setupSection = useRef<HTMLDivElement>(null);
+
+const connectionNames: Record<string, string> = {
+  usb: "USB",
+  wireless: "无线",
+  wifi: "无线",
+  network: "网络",
+  local: "本机",
+  simulator: "模拟器",
+};
+
+function deviceLabel(device?: DeviceView, deviceId = device?.deviceId ?? "") {
+  const name = device?.name.trim();
+  if (name) return name;
+  if (!device) return deviceId.slice(-8);
+  return `${platformNames[device.platform]} · ${kindNames[device.kind] ?? "环境待确认"} · ${deviceId.slice(-8)}`;
+}
+
+function deviceKindLabel(device: DeviceView) {
+  return kindNames[device.kind] ?? "环境待确认";
+}
+
+function deviceConnectionText(device: DeviceView) {
+  return connectionNames[device.connection] || device.connection || "连接方式未提供";
+}
+
+function deviceOccupiedText(device: DeviceView) {
+  return device.occupiedBy ? `由 ${device.occupiedBy} 占用` : "未占用";
+}
+
+function imageDimensions(source: string): Promise<{ width: number; height: number }> {
+  return new Promise(resolve => {
+    const image = new Image();
+    image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
+    image.onerror = () => resolve({ width: 0, height: 0 });
+    image.src = source;
+  });
+}
+
+function screenshotSource(base64: string) {
+  if (!base64) return "";
+  return base64.startsWith("data:") ? base64 : "data:image/jpeg;base64," + base64;
+}
+
+function timestamp() {
+  return new Date().toLocaleTimeString("zh-CN", { hour12: false });
+}
+
+function PlatformIcon({ device }: { device: DeviceView }) {
+  const Icon = platformIcons[device.platform];
+  return <Icon size={17} strokeWidth={1.75} aria-hidden="true" />;
+}
+
+export interface DevicesPageProps {
+  initialDeviceId?: string;
+  initialPanel?: Panel;
+}
+
+export function DevicesPage({
+  initialDeviceId = "",
+  initialPanel = "inspect",
+}: DevicesPageProps) {
+  const {
+    workspace,
+    devices,
+    online,
+    refreshDevices,
+    setPage,
+    navigate,
+  } = useStudio();
+  const visibleDevices = devices;
+  const [selectedId, setSelectedId] = useState(initialDeviceId);
+  const [panel, setPanel] = useState<Panel>(initialPanel);
+  const [addOpen, setAddOpen] = useState(false);
+  const [addTab, setAddTab] = useState<AddTab>("usb");
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
+  const [renameError, setRenameError] = useState("");
+  const [preparingId, setPreparingId] = useState("");
+  const [prepareError, setPrepareError] = useState("");
+  const [recordingBusy, setRecordingBusy] = useState(false);
+  const [frameRevision, setFrameRevision] = useState(0);
+  const [frameBusy, setFrameBusy] = useState(false);
+  const [frameError, setFrameError] = useState("");
+  const [screenSize, setScreenSize] = useState({ width: 1080, height: 2340 });
+  const [inspection, setInspection] = useState<InspectionSnapshot>();
+  const [inspectionBusy, setInspectionBusy] = useState(false);
+  const [inspectionError, setInspectionError] = useState("");
+  const [selectedNodeId, setSelectedNodeId] = useState("");
+  const [treeQuery, setTreeQuery] = useState("");
+  const [text, setText] = useState("");
+  const stage = useRef<HTMLDivElement>(null);
+  const initialSelection = useRef(initialDeviceId);
+  const gesture = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startedAt: number;
+    point: { x: number; y: number };
+  } | undefined>(undefined);
+  const inspectionRequest = useRef(0);
+
   useEffect(() => {
-    if (!setupRequest) return;
-    setSetup(true);
-    const frame = requestAnimationFrame(() => {
-      setupSection.current?.scrollIntoView({ block: "start" });
-      setupSection.current?.focus({ preventScroll: true });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [setupRequest]);
-  const [switchBusy, setSwitchBusy] = useState(false);
-  const switchActive = useRef(false);
-  const [switchNotice, setSwitchNotice] = useState("");
-  const wirelessTargets = [
-    ...(d.presence?.carriers ?? [])
-      .filter(carrier => ["wifi", "network"].includes(carrier.kind) && carrier.state === "available")
-      .map(carrier => ({
-        target: carrier.debugTarget,
-        label: carrier.kind === "wifi" ? "Wi-Fi 调试连接" : "网络调试连接",
-      })),
-    ...(wirelessConnection && wirelessConnection.platform !== "ios"
-      ? [{ target: wirelessConnection.target, label: "无线入口已确认" }]
-      : []),
-  ].filter((item, index, all) => all.findIndex(candidate => candidate.target === item.target) === index);
+    initialSelection.current = initialDeviceId;
+    setSelectedId(initialDeviceId);
+  }, [initialDeviceId]);
+
   useEffect(() => {
-    if (!wirelessConnection) return;
-    setSetup(true);
-  }, [wirelessConnection]);
-  useEffect(() => {
-    if (setup && wirelessConnection) {
-      setupSection.current?.scrollIntoView({ block: "start" });
-      setupSection.current?.focus({ preventScroll: true });
-    }
-  }, [setup, wirelessConnection]);
-  async function switchWireless() {
-    if (switchActive.current || !online || d.holdId || d.activeInputId || preparation?.state !== "completed" || !d.control?.sessionId || !wirelessTargets.length) return;
-    const sessionId = d.control.sessionId;
-    switchActive.current = true;
-    setSwitchBusy(true);
-    setSwitchNotice("");
-    await perform(async () => {
-      try {
-        const result = await call("device.connection.switchWireless", workspace, { deviceId: d.deviceId });
-        if (!result || result.deviceId !== d.deviceId || result.platform !== d.platform || result.control?.sessionId !== sessionId)
-          throw new StudioError("WIRELESS_SWITCH_RECEIPT_UNCONFIRMED", "切换结果与当前设备或原生会话不一致。");
-        setSwitchNotice("已切换无线连接。请核对下方接入进度与当前原生控制状态。");
-        return result;
-      } catch (reason) {
-        setSwitchNotice(reason instanceof Error ? reason.message : "切换失败。");
-        throw reason;
-      }
-    });
-    switchActive.current = false;
-    setSwitchBusy(false);
-  }
-  const preparationClosed=preparation?.state==="resources_closed";
-  const canvasFrame = useRef<HTMLDivElement>(null);
-  const acting = pendingKey === ownerKey || readingOwner === ownerKey || recordingState?.busy === true;
-  const blocked = !online || !eligible || readyKey !== sessionKey || !observation || acting;
-  const supportedKeys = d.capabilities.key?.supportedKeys ?? [];
-  const [canvasNotice, setCanvasNotice] = useState("");
-  const gesture = useRef(createCanvasGesture());
-  const canvasSequence = useRef<{ frame: HTMLDivElement; surface: HTMLImageElement; pointerId: number; cleanup: () => void; cancelled?: string } | null>(null);
-  const viewportKey = JSON.stringify(observation?.viewport ?? null);
-  const canvasPermissions = [canInput(d, "tap"), canInput(d, "swipe")].join(":");
-  const canvasContext = useRef({ allowed: false, sessionKey, ownerKey, observationId: "", viewport: viewportKey,
-    physicalSize: [] as number[], image: "", permissions: canvasPermissions });
-  if (canvasContext.current.permissions !== canvasPermissions) {
-    if (canvasSequence.current) canvasSequence.current.cancelled ??= "操作权限已变化";
-    gesture.current.cancel();
-  }
-  canvasContext.current = { allowed: workspaceView !== "inspector" && !blocked && !preview && (canInput(d, "tap") || canInput(d, "swipe")), sessionKey, ownerKey, observationId: observation?.obsId ?? "",
-    viewport: viewportKey, physicalSize: Array.isArray(observation?.viewport.physicalSize) ? observation.viewport.physicalSize : [], image, permissions: canvasPermissions };
-  // Invalidate synchronously even when a blocked render is immediately followed
-  // by an eligible one. A gesture never resumes across an upstream block.
-  if (blocked || preview || workspaceView === "inspector") {
-    if (canvasSequence.current) canvasSequence.current.cancelled ??= "当前画面或操作资格已变化";
-    gesture.current.cancel();
-  }
-  function cancelCanvasGesture(reason?: string) {
-    gesture.current.cancel();
-    const sequence = canvasSequence.current;
-    canvasSequence.current = null;
-    if (!sequence) return;
-    sequence.cleanup();
-    try { if (sequence.frame.hasPointerCapture(sequence.pointerId)) sequence.frame.releasePointerCapture(sequence.pointerId); }
-    catch { /* Cancellation never submits an input. */ }
-    if (reason && latest.current.mounted) setCanvasNotice(`尚未派发：${sequence.cancelled ?? reason}，未提交输入。`);
-  }
-  function canvasSurface(frame: HTMLDivElement, surface: HTMLImageElement): CanvasSurface | null {
-    const context = canvasContext.current;
-    if (!context.allowed || !latest.current.mounted || !latest.current.online || pending.current === context.ownerKey ||
-        context.sessionKey !== latest.current.key || context.observationId !== latest.current.observationId ||
-        frame.querySelector("img[data-control-surface]") !== surface || !frame.contains(surface) ||
-        surface.getAttribute("src") !== context.image || !surface.complete || surface.naturalWidth <= 0 || surface.naturalHeight <= 0) return null;
-    const sequence = canvasSequence.current;
-    if (sequence?.frame === frame) {
-      try { if (!frame.hasPointerCapture(sequence.pointerId)) return null; }
-      catch { return null; }
-    }
-    const { left, top, width, height } = surface.getBoundingClientRect();
-    return { sessionKey: context.sessionKey, observationId: context.observationId, viewport: context.viewport,
-      physicalSize: context.physicalSize, image: context.image, element: surface, rect: { left, top, width, height } };
-  }
-  function canvasPointer(event: ReactPointerEvent<HTMLDivElement> | PointerEvent): CanvasPointer {
-    return { pointerId: event.pointerId, pointerType: event.pointerType, isPrimary: event.isPrimary,
-      button: event.button, buttons: event.buttons, clientX: event.clientX, clientY: event.clientY, timeStamp: event.timeStamp };
-  }
-  function beginCanvasGesture(event: ReactPointerEvent<HTMLDivElement>) {
-    if (canvasSequence.current) { cancelCanvasGesture("出现了另一段指针手势"); return; }
-    const frame = event.currentTarget;
-    const surface = frame.querySelector<HTMLImageElement>("img[data-control-surface]");
-    if (!surface || event.target !== surface) return;
-    const snapshot = canvasSurface(frame, surface);
-    if (!snapshot) { setCanvasNotice("尚未派发：当前画面或操作资格不可用，未提交输入。"); return; }
-    if (!gesture.current.begin(snapshot, canvasPointer(event))) {
-      setCanvasNotice("尚未派发：未形成有效画布起点，请使用画面范围内的单个主指针。");
+    if (!visibleDevices.length) {
+      if (!initialSelection.current) setSelectedId("");
       return;
     }
-    event.preventDefault();
-    // Keep focus and feedback changes from scheduling a React layout update
-    // between this geometry snapshot and pointerup.
-    const interrupt = (reason: string) => { if (canvasSequence.current === sequence) cancelCanvasGesture(reason); };
-    const blur = () => interrupt("窗口失去焦点");
-    const resize = () => interrupt("窗口尺寸已变化");
-    const otherPointer = (next: PointerEvent) => {
-      if (next.pointerId !== event.pointerId || !next.isPrimary || next.button !== 0) interrupt("出现了其他指针或按键");
-    };
-    let resized: ResizeObserver | undefined;
-    const cleanup = () => {
-      window.removeEventListener("blur", blur);
-      window.removeEventListener("resize", resize);
-      window.removeEventListener("pointerdown", otherPointer, true);
-      resized?.disconnect();
-    };
-    const sequence = { frame, surface, pointerId: event.pointerId, cleanup };
-    canvasSequence.current = sequence;
-    try {
-      if (typeof frame.setPointerCapture !== "function" || typeof frame.hasPointerCapture !== "function" ||
-          typeof frame.releasePointerCapture !== "function") throw new Error("POINTER_CAPTURE_UNAVAILABLE");
-      frame.setPointerCapture(event.pointerId);
-      if (!frame.hasPointerCapture(event.pointerId)) throw new Error("POINTER_CAPTURE_UNAVAILABLE");
-      window.addEventListener("blur", blur);
-      window.addEventListener("resize", resize);
-      window.addEventListener("pointerdown", otherPointer, true);
-      if (typeof ResizeObserver === "function") {
-        resized = new ResizeObserver(() => {
-          const currentSurface = canvasSurface(frame, surface);
-          if (!currentSurface) interrupt("画面、操作资格或指针捕获已变化");
-          else if (currentSurface.rect.left !== snapshot.rect.left || currentSurface.rect.top !== snapshot.rect.top ||
-              currentSurface.rect.width !== snapshot.rect.width || currentSurface.rect.height !== snapshot.rect.height) interrupt("画布布局已变化");
-        });
-        resized.observe(surface);
+    if (initialSelection.current) {
+      if (visibleDevices.some(device => device.deviceId === initialSelection.current)) {
+        setSelectedId(initialSelection.current);
+        initialSelection.current = "";
+        return;
       }
-      frame.focus({ preventScroll: true });
-    } catch {
-      cancelCanvasGesture("当前画布无法保持指针捕获或焦点，请使用元素控件操作");
+      initialSelection.current = "";
     }
-  }
-  function moveCanvasGesture(event: ReactPointerEvent<HTMLDivElement>) {
-    const sequence = canvasSequence.current;
-    if (!sequence || !gesture.current.active()) {
-      if (sequence) cancelCanvasGesture(sequence.cancelled ?? "手势已中断");
-      return;
-    }
-    event.preventDefault();
+    if (selectedId && visibleDevices.some(device => device.deviceId === selectedId)) return;
+    setSelectedId(visibleDevices[0].deviceId);
+  }, [initialDeviceId, selectedId, visibleDevices]);
+
+  const selected = visibleDevices.find(device => device.deviceId === selectedId);
+  const state = selected ? consoleState(selected) : undefined;
+  const inspectionNodes = useMemo(
+    () => inspection ? inspectorNodes(inspection.tree) : [],
+    [inspection],
+  );
+  const selectedNode = inspectionNodes.find(node => node.nodeId === selectedNodeId) ?? null;
+  const filteredNodes = useMemo(() => {
+    const query = treeQuery.trim().toLowerCase();
+    if (!query) return inspectionNodes;
+    return inspectionNodes.filter(node =>
+      [node.id, node.text, node.class, node.label, node.nodeId]
+        .some(value => value?.toLowerCase().includes(query)),
+    );
+  }, [inspectionNodes, treeQuery]);
+
+  useEffect(() => {
+    inspectionRequest.current++;
+    setInspection(undefined);
+    setSelectedNodeId("");
+    setInspectionError("");
+    setTreeQuery("");
+    setFrameError("");
+    setScreenSize({ width: 1080, height: 2340 });
+  }, [workspace, selectedId]);
+
+  useEffect(() => {
+    if (panel !== "inspect" || !selected || inspection || inspectionBusy ||
+        state?.word === "需要准备" || state?.word === "出错") return;
+    void inspectTree();
+  }, [panel, selectedId, state?.word]);
+
+  async function inspectTree() {
+    if (!selected || !online || inspectionBusy) return;
+    const deviceId = selected.deviceId;
+    const request = ++inspectionRequest.current;
+    setInspectionBusy(true);
+    setInspectionError("");
     try {
-      const coalesced = event.nativeEvent.getCoalescedEvents?.() ?? [];
-      for (const sample of [...coalesced, event.nativeEvent]) {
-        const rejected = gesture.current.move(canvasSurface(sequence.frame, sequence.surface), canvasPointer(sample));
-        if (rejected) { cancelCanvasGesture(canvasCancellationNotice[rejected]); return; }
-      }
-    } catch {
-      cancelCanvasGesture("无法确认完整指针轨迹");
-    }
-  }
-  function finishCanvasGesture(event: ReactPointerEvent<HTMLDivElement>) {
-    const sequence = canvasSequence.current;
-    if (!sequence) return;
-    event.preventDefault();
-    const snapshot = canvasSurface(sequence.frame, sequence.surface);
-    const result = gesture.current.finish(snapshot, canvasPointer(event));
-    cancelCanvasGesture();
-    if (!result) { setCanvasNotice(`尚未派发：${sequence.cancelled ?? "手势已中断"}，未提交输入。`); return; }
-    if ("cancelled" in result) {
-      setCanvasNotice(`尚未派发：${canvasCancellationNotice[result.cancelled]}，未提交输入。`);
-      return;
-    }
-    if (!snapshot || snapshot.sessionKey !== sessionKey || snapshot.observationId !== observation?.obsId) {
-      setCanvasNotice("尚未派发：控制来源或采集画面已变化，未提交输入。"); return;
-    }
-    if (!canInput(d, result.operation) || recorded && !["recording", "stopped"].includes(recorded.state)) {
-      setCanvasNotice("尚未派发：当前操作权限或录制状态不允许此手势，未提交输入。"); return;
-    }
-    setCanvasNotice("");
-    void input(result.operation, result.params);
-  }
-  useEffect(() => {
-    cancelCanvasGesture(canvasSequence.current?.cancelled ?? "采集画面、视口或控制状态已变化");
-  }, [sessionKey, observation?.obsId, viewportKey, image, blocked, preview, canvasPermissions, workspaceView]);
-  useEffect(() => () => cancelCanvasGesture(), []);
-  function current(key: string) {
-    return latest.current.mounted && latest.current.online && latest.current.key === key;
-  }
-  function openRecordedDraft(reference: Partial<CaseDraftBase>) {
-    if (!current(sessionKey) || typeof reference.caseId !== "string" || !reference.caseId ||
-        typeof reference.revision !== "number" || !Number.isSafeInteger(reference.revision) || reference.revision < 1) return;
-    onDraft(workspace, { caseId: reference.caseId, revision: reference.revision });
-  }
-  function sameOwner(owner: string) {
-    return latest.current.mounted && latest.current.owner === owner;
-  }
-  function retainInputReceipt(value: ManualInputReceiptFacts) {
-    if (latest.current.mounted && latest.current.receiptScope === receiptScope)
-      setInputReceipt({ scope: receiptScope, value });
-  }
-  useEffect(() => {
-    latest.current.mounted = true;
-    return () => { latest.current.mounted = false; capture.current++; initialRead.current = null; };
-  }, []);
-  useEffect(() => {
-    capture.current++;
-    setFrame(null); setReadyKey(""); setPreview(null); setSelection(null);
-    setRecordNotice(""); canvasFrame.current?.blur();
-  }, [sessionKey]);
-  useEffect(() => {
-    setReadingOwner(""); setSessionError(null);
-  }, [ownerKey]);
-  useEffect(() => {
-    recorder.attach(); setRecordingView(recorder.snapshot());
-    if (online && hold) void recorder.read().catch(error => { if (current(sessionKey)) setRecordNotice(error instanceof Error ? error.message : "录制状态不可用"); });
-    return () => recorder.detach();
-  }, [recorder, online]);
-  async function observe(h: Hold, key: string, alive = () => current(key), captured?: Observation, settledInputId?: string) {
-    const version = ++capture.current;
-    // The settled RPC may arrive before the snapshot clears that exact input.
-    // Only this confirmed input can bridge that display lag; input admission
-    // and frame visibility still require the full idle/eligible predicate.
-    const usable = () => alive() && version === capture.current && (settledInputId
-      ? latest.current.readable && (!latest.current.activeInputId || latest.current.activeInputId === settledInputId)
-      : latest.current.controllable);
-    const obs = captured ?? await call("manual.observe", workspace, { holdId: h.holdId });
-    if (!usable() || settledInputId && (!obs.afterSettled || obs.afterInput !== settledInputId)) return false;
-    let nextImage = "";
-    if (obs.screenshotRef) {
-      const ev = await call("evidence.read", workspace, { evidenceId: obs.screenshotRef });
-      if (!usable()) return false;
-      nextImage = "data:image/png;base64," + ev.base64;
-    }
-    setSelection((previous) => usable() ? rebindNativeSelection(previous, key, obs) : previous);
-    setFrame({ key, observation: obs, image: nextImage });
-    setReadyKey(key); setSessionError(null);
-    return true;
-  }
-  function unavailable(error: unknown) {
-    if (!sameOwner(ownerKey)) return;
-    capture.current++;
-    setReadyKey(""); setFrame(null); setSelection(null);
-    setSessionError({ owner: ownerKey, message: error instanceof StudioError ? `${error.code}：${error.message}`
-      : error instanceof Error ? error.message : "会话不可用，请核对执行引擎状态" });
-  }
-  async function readFrame(h: Hold, key: string) {
-    setReadingOwner(ownerKey); setSessionError(null);
-    try {
-      await call("manual.renew", workspace, { holdId: h.holdId });
-      if (!sameOwner(ownerKey)) return;
-      const captured = current(key) && latest.current.controllable && await observe(h, key);
-      if (!captured && sameOwner(ownerKey)) throw new StudioError("MANUAL_READ_CONTEXT_CHANGED",
-        "执行器或控制资格已变化，本次画面读取已结束；请核对状态后更新画面。");
-    } finally {
-      if (sameOwner(ownerKey)) setReadingOwner("");
-    }
-  }
-  // Merely viewing devices must not join or renew a CLI-owned session. Only
-  // an explicit open creates one initial read. Consume it before dispatch so
-  // session replacement cannot retry a failed read or hide its owner-scoped error.
-  useEffect(() => {
-    const request = initialRead.current;
-    if (!request || request.owner !== ownerKey || !online || !hold || request.holdId !== hold.holdId ||
-        controlHold !== hold.holdId || !eligible || pending.current === ownerKey) return;
-    initialRead.current = null;
-    void readFrame(hold, sessionKey).catch(unavailable);
-  }, [sessionKey, online, d.activeInputId, hold?.state, pendingKey, controlHold]);
-  useEffect(() => {
-    if (!online || !nativeReady || !hold || controlHold !== hold.holdId || hold.state !== "active") return;
-    const key = sessionKey; const h = hold; let disposed = false;
-    const timer = setInterval(() => {
-      if (disposed || !current(key)) return;
-      void call("manual.renew", workspace, { holdId: h.holdId }).catch((error) => {
-        clearInterval(timer);
-        if (!disposed) unavailable(error);
+      const observation = await observeDevice(workspace, deviceId, true);
+      const source = screenshotSource(observation.screenshot);
+      const dimensions = source ? await imageDimensions(source) : { width: 0, height: 0 };
+      if (request !== inspectionRequest.current) return;
+      const width = dimensions.width || screenSize.width;
+      const height = dimensions.height || screenSize.height;
+      if (dimensions.width && dimensions.height) setScreenSize(dimensions);
+      setInspection({
+        appId: observation.appId,
+        tree: observation.tree ?? [],
+        treeComplete: observation.tree !== undefined,
+        width,
+        height,
+        capturedAt: timestamp(),
       });
-    }, 10000);
-    return () => { disposed = true; clearInterval(timer); };
-  }, [sessionKey, online, nativeReady, hold?.state, controlHold]);
-  async function action(fn: (key: string) => Promise<unknown>) {
-    const key = sessionKey;
-    if (!current(key) || pending.current === ownerKey) return;
-    pending.current = ownerKey; setPendingKey(ownerKey);
-    try { await perform(async () => { if (current(key)) return await fn(key); }); }
-    finally { if (pending.current === ownerKey) pending.current = ""; if (sameOwner(ownerKey)) setPendingKey(""); }
-  }
-  async function updateFrame() {
-    if (!hold || !eligible || acting) return;
-    const h = hold;
-    await action(async (key) => {
-      setControlHold(h.holdId);
-      capture.current++;
-      setReadyKey(""); setFrame(null);
-      try {
-        await readFrame(h, key);
-      } catch (error) { unavailable(error); throw error; }
-    });
-  }
-  async function input(operation: string, params: Record<string, unknown>) {
-    if (!hold || blocked || !observation || !canInput(d, operation) || recorded && !["recording","stopped"].includes(recorded.state)) return;
-    if (operation === "key" && (typeof params.key !== "string" || !supportedKeys.includes(params.key))) {
-      setCanvasNotice("尚未派发：当前设备未公布此按键支持，未提交输入。"); return;
+    } catch (reason) {
+      if (request === inspectionRequest.current) {
+        setInspectionError(reason instanceof Error ? reason.message : "界面树读取失败。");
+      }
+    } finally {
+      if (request === inspectionRequest.current) setInspectionBusy(false);
     }
-    const h = hold; const observed = observation;
-    let dispatchParams = params;
-    const selector = dispatchParams.selector as { nodeId?: string } | undefined;
-    const intent = ["tap", "type"].includes(operation) && typeof selector?.nodeId === "string"
-      ? selection?.nodeId === selector.nodeId && selectedNativeNode(selection, sessionKey, observed)
-        ? selection : captureNativeSelection(sessionKey, observed, selector.nodeId)
-      : null;
-    await action(async (key) => {
-      if (!latest.current.controllable || latest.current.observationId !== observed.obsId) return;
-      setRecordNotice(""); setCanvasNotice("");
-      setControlHold(h.holdId);
-      const version = ++capture.current;
-      setReadyKey(""); setFrame(null);
-      let prepared = observed;
-      if (intent?.selector) {
-        // Keep the new capture local and dispatch without waiting for its PNG.
-        // Re-read only; no input is retried and no old coordinates are moved.
-        try { prepared = await call("manual.observe", workspace, { holdId: h.holdId }); }
-        catch (error) { unavailable(error); throw error; }
-        if (!current(key) || !latest.current.controllable || version !== capture.current) return;
-        const target = prepareNativeSelection(intent, key, observed, prepared);
-        const node = selectedNativeNode(target, key, prepared);
-        if (!target || (d.platform === "ios" && node?.clickable === false && !node.unavailableFields?.includes("clickable"))) {
-          await observe(h, key, () => current(key), prepared);
-          if (current(key)) setRecordNotice("尚未提交：目标、控制来源或操作历史已变化，请核对新画面并重新选择；录制草稿保留。");
-          return;
-        }
-        dispatchParams = { ...dispatchParams, selector: target.selector };
-      }
-      if (!current(key) || !latest.current.controllable || version !== capture.current) return;
-      const inputId = recording ? "" : crypto.randomUUID();
-      let facts: ManualInputReceiptFacts = { workspaceId: workspace, deviceId: d.deviceId, holdId: h.holdId,
-        method: recording ? "recording.input" : "manual.input", operation, observationId: prepared.obsId,
-        screenshotRef: prepared.screenshotRef, submittedOperationId: inputId || undefined };
-      let receipt: NativeInput;
-      try {
-        const response = recording
-          ? await recorder.input(operation as "tap" | "type" | "key" | "swipe" | "launch" | "terminate", dispatchParams, prepared.obsId)
-          : await call("manual.input", workspace, { holdId: h.holdId, operationId: inputId, operation, params: dispatchParams, observationId: prepared.obsId });
-        let native: NativeInput | undefined;
-        if ("recording" in response) {
-          if (response.recording.workspaceId !== workspace || response.recording.deviceId !== d.deviceId || response.recording.holdId !== h.holdId)
-            throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "录制结果与当前控制不一致。");
-          facts.recordingId = response.recording.recordingId;
-          native = response.input;
-        } else {
-          if (response.workspaceId !== workspace || response.deviceId !== d.deviceId || response.operationId !== inputId || response.kind !== "native")
-            throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "操作结果与当前设备不一致。");
-          facts.operationReceipt = { operationId: response.operationId, state: response.state, code: response.code,
-            startedAt: response.startedAt, updatedAt: response.updatedAt };
-          native = "inputId" in response.result ? response.result : undefined;
-        }
-        if (!native && "recording" in response && response.recording.state === "incomplete" && !response.recording.pendingOperationId)
-          throw new StudioError(response.recording.errorCode || "RECORDING_OPERATION_FAILED", "录制原操作未完成，Engine 未登记待结算输入；未生成成功步骤。");
-        if (!native) throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生操作结果缺少输入结果。");
-        if (!("settlement" in native) || typeof native.settlement !== "string") throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生操作结果缺少有效结算结果。");
-        if (native.deviceId !== d.deviceId || native.holdId !== h.holdId || !recording && native.inputId !== inputId)
-          throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生输入结果不属于当前设备与控制。");
-        facts.input = publicInputReceipt(native);
-        retainInputReceipt(facts);
-        receipt = native;
-      } catch (error) {
-        const data = error instanceof StudioError && error.data && typeof error.data === "object" && !Array.isArray(error.data)
-          ? error.data as Record<string, unknown> : undefined;
-        facts.rpcError = { code: error instanceof StudioError ? error.code : undefined,
-          settlement: typeof data?.settlement === "string" ? data.settlement : undefined,
-          notAdmitted: typeof data?.notAdmitted === "boolean" ? data.notAdmitted : undefined };
-        retainInputReceipt(facts);
-        const notAdmitted = error instanceof StudioError && !["NATIVE_EXECUTION_INTERRUPTED", "INPUT_ID_CONFLICT"].includes(error.code) &&
-          data?.notAdmitted === true && (data.operationId === undefined || data.operationId === "" || data.operationId === inputId) &&
-          (data.settlement === undefined || data.settlement === "" || data.settlement === "not_sent");
-        if (sameOwner(ownerKey)) {
-          unavailable(error);
-          if (notAdmitted && current(key)) setRecordNotice(`本次输入未准入${recording ? "，未写入录制" : ""}；请核对新画面后操作，原操作不会自动重发。`);
-        }
-        throw error;
-      }
-      // The actual native receipt is independent of this view's lifetime and
-      // of whether the artifact save succeeds. Never replay an input to save it.
-      if (!sameOwner(ownerKey)) return;
-      if (receipt.settlement !== "settled_ok") {
-        const uncertain = receipt.settlement === "running" || receipt.settlement === "interrupted";
-        const code = receipt.errorCode || receipt.execution?.code || facts.operationReceipt?.code || (uncertain ? "NATIVE_EXECUTION_INTERRUPTED" : "NATIVE_OPERATION_FAILED");
-        const result = {
-          not_sent: "未发送",
-          rejected_before_effect: "生效前拒绝",
-          settled_error: "执行失败",
-          running: "执行中",
-          interrupted: "执行失败",
-        }[receipt.settlement];
-        const error = new StudioError(code, "原生操作" + result + " · " + code, facts);
-        unavailable(error);
-        throw error;
-      }
-      if (current(key)) setRecordNotice("");
-      if (current(key) && latest.current.readable && (!latest.current.activeInputId || latest.current.activeInputId === receipt.inputId)) {
-        try { await observe(h, key, () => current(key), undefined, receipt.inputId); }
-        catch (error) { unavailable(error); throw error; }
-      }
-    });
-  }
-  async function submitText(request: ManualTextRequest) {
-    if (request.target.scope !== textScope || !observation || !selected || blocked ||
-        request.target.observationId !== observation.obsId || request.target.nodeId !== selected.nodeId) return;
-    await input("type", { selector: { nodeId: selected.nodeId }, text: request.text, replace: request.replace });
-  }
-  async function recordAssertion(condition: "visible" | "text" | "checked") {
-    if (!hold || !observation || !selected || !recording || blocked) return;
-    const target = selected;
-    const selector = selectorSuggestions(observation, target).find(item => item.unique)?.selector;
-    if (!selector || target.unavailableFields?.includes(condition) ||
-        condition === "text" && (target.inputProtection === "protected" || typeof target.text !== "string") ||
-        condition === "checked" && typeof target.checked !== "boolean") return;
-    const expected = condition === "text" ? target.text : condition === "checked" ? target.checked : undefined;
-    const observed = observation;
-    await action(async key => {
-      const result = await recorder.input("assert", { selector, condition, ...(expected !== undefined ? {expected} : {}) }, observed.obsId);
-      if (current(key) && result.assertion?.status !== "matched") throw new Error("断言未获匹配证据，未写入成功步骤。");
-    });
   }
 
-  function stop() {
-    const key = sessionKey;
-    if (!hold || !current(key)) return;
-    initialRead.current = null;
-    capture.current++;
-    setReadyKey(""); setFrame(null); setSelection(null);
-    void perform(async () => {
-      if (current(key)) return await call("manual.stop", workspace, { deviceId: d.deviceId, holdId: hold.holdId });
-    }, "停止请求已登记，等待原生结算。");
+  async function performPrepare() {
+    if (!selected || !online || preparingId) return;
+    const deviceId = selected.deviceId;
+    setPreparingId(deviceId);
+    setPrepareError("");
+    try {
+      const result = await prepareDevice(workspace, deviceId);
+      const outcome = result && typeof result === "object"
+        ? result as { ok?: boolean; reason?: string }
+        : undefined;
+      if (outcome?.ok !== true)
+        throw new Error(localizeDeviceReason(outcome?.reason) || "准备失败。");
+      await refreshDevices();
+      toast("设备已准备", "ok");
+      if (panel === "inspect") void inspectTree();
+    } catch (reason) {
+      setPrepareError(reason instanceof Error
+        ? localizeDeviceReason(reason.message) || "准备失败。"
+        : "准备失败。");
+    } finally {
+      setPreparingId("");
+    }
   }
-  function toggleSetup() {
-    const next = !setup;
-    setSetup(next);
-    if (!next) return;
-    requestAnimationFrame(() => {
-      setupSection.current?.scrollIntoView({ block: "start" });
-      setupSection.current?.focus({ preventScroll: true });
-    });
+
+  async function beginRecording() {
+    if (!selected || !online || !workspace || recordingBusy) return;
+    setRecordingBusy(true);
+    try {
+      await startRecording(workspace, selected.deviceId);
+      toast("录制已开始", "ok");
+      setPage("cases");
+    } catch (reason) {
+      setFrameError(reason instanceof Error
+        ? localizeDeviceReason(reason.message) || "无法开始录制。"
+        : "无法开始录制。");
+    } finally {
+      setRecordingBusy(false);
+    }
   }
-  return (
-    <article
-      className="device-card devices-workspace-card"
-      data-device-id={d.deviceId}
-      data-device-state={state.status}
-      data-search={(d.alias ?? "") + " " + d.model + " " + d.platform}
+
+  async function saveRename() {
+    if (!selected || !online) return;
+    const name = renameValue.trim();
+    if (!name) {
+      setRenameError("名称不能为空。");
+      return;
+    }
+    try {
+      await renameDevice(workspace, selected.deviceId, name);
+      await refreshDevices();
+      setRenameOpen(false);
+      setRenameError("");
+      toast("设备名称已更新", "ok");
+    } catch (reason) {
+      setRenameError(reason instanceof Error ? reason.message : "改名失败。");
+    }
+  }
+
+  async function act(params: Record<string, unknown>) {
+    if (!selected || !online || frameBusy) return false;
+    setFrameBusy(true);
+    setFrameError("");
+    try {
+      const result = await actOnDevice(workspace, selected.deviceId, params);
+      const outcome = result && typeof result === "object" ? result as { ok?: boolean } : undefined;
+      if (outcome?.ok === false) throw new Error("设备没有执行这次操作。");
+      setInspection(undefined);
+      setSelectedNodeId("");
+      if (panel === "inspect") void inspectTree();
+      return true;
+    } catch (reason) {
+      setFrameError(reason instanceof Error
+        ? localizeDeviceReason(reason.message) || "设备操作失败。"
+        : "设备操作失败。");
+      return false;
+    } finally {
+      setFrameBusy(false);
+    }
+  }
+
+  function pointFromEvent(clientX: number, clientY: number) {
+    const image = stage.current?.querySelector<HTMLImageElement>("img.preview-media");
+    if (!image) return null;
+    const rect = image.getBoundingClientRect();
+    return canvasPoint(clientX, clientY, rect, [screenSize.width, screenSize.height]);
+  }
+
+  function pointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || panel === "inspect") return;
+    const point = pointFromEvent(event.clientX, event.clientY);
+    if (!point) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    gesture.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      startedAt: performance.now(),
+      point,
+    };
+  }
+
+  function pointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    const active = gesture.current;
+    if (!active || active.pointerId !== event.pointerId) return;
+    gesture.current = undefined;
+    event.preventDefault();
+    try {
+      if (event.currentTarget.hasPointerCapture(event.pointerId))
+        event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      // The operation itself is not replayed when pointer capture is already gone.
+    }
+    const end = pointFromEvent(event.clientX, event.clientY);
+    if (!end) return;
+    const distance = Math.hypot(event.clientX - active.startX, event.clientY - active.startY);
+    const elapsed = performance.now() - active.startedAt;
+    if (distance < 8) {
+      void act(elapsed >= 550
+        ? { action: "longPress", x: active.point.x, y: active.point.y }
+        : { action: "tap", x: active.point.x, y: active.point.y });
+    } else {
+      void act({
+        action: "swipe",
+        x: active.point.x,
+        y: active.point.y,
+        to: `${end.x},${end.y}`,
+      });
+    }
+  }
+
+  function cancelGesture() {
+    gesture.current = undefined;
+  }
+
+  function tapSelectedNode() {
+    if (!selectedNode) return;
+    const x = Math.round((selectedNode.bounds[0] + selectedNode.bounds[2]) / 2);
+    const y = Math.round((selectedNode.bounds[1] + selectedNode.bounds[3]) / 2);
+    void act({ action: "tap", x, y });
+  }
+
+  async function submitText(event: FormEvent) {
+    event.preventDefault();
+    if (!text.trim()) return;
+    if (await act({ action: "type", text })) setText("");
+  }
+
+  const addDrawer = (
+    <Drawer
+      open={addOpen}
+      onClose={() => setAddOpen(false)}
+      title="添加设备"
+      width={560}
+      footer={addTab === "usb"
+        ? <Button
+            size="sm"
+            variant="ghost"
+            icon={<Wifi size={16} strokeWidth={1.75} />}
+            onClick={() => setAddTab("wireless")}
+          >
+            无线连接
+          </Button>
+        : undefined}
     >
-      {d.holdId && <p role="status" aria-label="设备占用状态">{deviceOccupancyLabel(d, deviceOccupancies, workspaces, workspace)} · <code>{d.holdId}</code></p>}
-      <div className="actions device-actions">
-        {hold ? (
-          <>
-            <button
-              disabled={!online || !eligible || acting}
-              onClick={() => void updateFrame()}
-            >
-              更新画面
-            </button>
-            <button
-              disabled={!online || acting}
-              onClick={() => void action(async (key) => {
-                initialRead.current = null;
-                capture.current++;
-                setReadyKey(""); setFrame(null); setSelection(null);
-                await call("manual.close", workspace, { holdId: hold.holdId });
-                if (current(key)) { setFrame(null); setReadyKey(""); }
-              })}
-            >
-              结束控制
-            </button>
-            <button
-              className="danger"
-              disabled={!online}
-              onClick={stop}
-            >
-              停止
-            </button>
-          </>
-        ) : (
-          <button
-            className="primary"
-            disabled={!online || !nativeReady || !!d.holdId || acting}
-            onClick={() => void action(async (key) => {
-              try {
-                const opened = await call("manual.open", workspace, { deviceId: d.deviceId });
-                const openedOwner = [workspace, d.deviceId, opened.holdId, opened.epoch, d.epoch].join(":");
-                if (sameOwner(ownerKey) || sameOwner(openedOwner)) {
-                  initialRead.current = { owner: openedOwner, holdId: opened.holdId };
-                  setControlHold(opened.holdId);
-                }
-              } catch (error) {
-                if (error instanceof StudioError && error.code === "NATIVE_APP_SCOPE_PREPARATION_REQUIRED") {
-                  if (current(key)) setSetup(true);
-                  throw new StudioError(error.code, "当前执行器尚未包含本项目的 App，请先完成下方准备步骤。", error.data);
-                }
-                throw error;
-              }
-            })}
-          >
-            手工控制
-          </button>
-        )}
-        <button disabled={!online} onClick={toggleSetup}>
-          准备步骤
-        </button>
-      </div>
-      {debugIssue && <p className="warning-text">{debugIssue}</p>}
-      <div
-        ref={canvasFrame}
-        className="phone-frame"
-        tabIndex={!blocked ? 0 : -1}
-        aria-label={
-          (d.alias ?? d.model ?? d.platform) +
-          "设备画布；按 Control Option Escape 退出焦点"
-        }
-        onBlur={() => cancelCanvasGesture("画布失去焦点")}
-        onPointerDown={beginCanvasGesture}
-        onPointerMove={moveCanvasGesture}
-        onPointerUp={finishCanvasGesture}
-        onPointerCancel={() => cancelCanvasGesture("系统取消了指针手势")}
-        onLostPointerCapture={() => cancelCanvasGesture("指针捕获已丢失")}
-        onKeyDown={(e) => {
-          if (e.target !== e.currentTarget) return;
-          if (e.ctrlKey && e.altKey && e.key === "Escape") {
-            e.preventDefault();
-            e.currentTarget.blur();
-            return;
-          }
-          if (e.metaKey && e.key === ".") {
-            e.preventDefault();
-            stop();
-            return;
-          }
-          if (blocked || document.activeElement !== e.currentTarget || workspaceView === "inspector") return;
-          const key = manualCanvasKey({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey,
-            altKey: e.altKey, isComposing: e.nativeEvent.isComposing });
-          if (key) {
-            e.preventDefault();
-            void input("key", { key });
-          }
-        }}
-        onClick={(event) => {
-          if (event.target === event.currentTarget.querySelector("img[data-control-surface]")) event.preventDefault();
-        }}
-      >
-        {preview && nativeReady ? (
-          <Preview
-            workspace={workspace}
-            deviceId={d.deviceId}
-            mode={preview}
-            close={() => setPreview(null)}
-          />
-        ) : image ? (
-          <img
-            src={image}
-            data-control-surface="true"
-            draggable={false}
-            onDragStart={(event) => event.preventDefault()}
-            alt={`${d.alias ?? d.model}，采集于 ${moment(observation?.studioEnd)}`}
-          />
-        ) : (
-          <div className="canvas-empty">
-            <Smartphone size={32} strokeWidth={1.75} />
-            <p>{hold ? "取一张新画面开始观察" : "打开手工控制后观察"}</p>
-            <small>按需截图 · 预览不是操作结果</small>
-          </div>
-        )}
-        {workspaceView === "inspector" && observation && !preview && <InspectorOverlay observation={observation}
-          selected={selected?.nodeId} choose={nodeId => { if (!blocked && current(sessionKey)) setSelection(captureNativeSelection(sessionKey, observation, nodeId)); }} />}
-      </div>
-      <p className="devices-device-caption" role="status" aria-live="off">
-        {deviceLabel(d)}{resolution ? ` · ${resolution}` : observation ? " · 分辨率待确认" : " · 等待画面"}
-      </p>
-      <p className="muted" role="status">{preview ? "预览中。" : workspaceView === "inspector" ? "检查模式：选择元素只读取界面。" : "点击，拖动滑动。"}{canvasNotice && ` ${canvasNotice}`}</p>
-      {/* Keep the hint's space when focus leaves, so buttons do not move between pointerdown and pointerup. */}
-      <div className="focus-hint">
-        回车／退格／Esc · ⌃⌥Esc 退出 · ⌘. 停止
-      </div>
-      <div className="capture-caption">
-        {observation
-          ? `新采集 #${observation.captureSeq} · ${moment(observation.studioEnd)}`
-          : "尚无画面"}
-        <span>预览 ≠ 操作结果</span>
-      </div>
-      <div className="actions preview-actions">
-        <button
-          disabled={!online || !nativeReady}
-          onClick={() => setPreview("screenshots")}
-        >
-          实时截图
-        </button>
-        <button
-          disabled={
-            !online || !nativeReady || d.capabilities["preview.h264"]?.status !== "available"
-          }
-          title="视频路径须完成设备与引擎验证；不会静默切换控制通道"
-          onClick={() => setPreview("h264")}
-        >
-          H.264 视频
-        </button>
-      </div>
-      <details className="device-diagnostics">
-        <summary>连接诊断</summary>
-        <ul className="readiness">
-          {[
-            ["debug", "系统调试"],
-            ["program", "设备程序"],
-            ["native", "原生能力"],
-            ["proxy", "可选网络代理"],
-          ].map(([key, title]) => (
-            <li key={key}>
-              <span>{title}</span>
-              <span title={d.readiness[key]?.basis}>
-                <Badge tone={
-                  d.readiness[key]?.status === "ready" ? "ok"
-                    : d.readiness[key]?.status === "needs_setup" ? "warn"
-                    : d.readiness[key]?.status === "unavailable" || d.readiness[key]?.status === "offline" ? "err"
-                    : "muted"
-                }>{
-                  { ready: "就绪", needs_setup: "需要设置", unavailable: "不可用", offline: "不可用", unknown: "待确认" }[d.readiness[key]?.status ?? "unknown"]
-                }</Badge>
-              </span>
-            </li>
-          ))}
-        </ul>
-        <p className="muted">设备发现：{d.presence?.basis ?? "尚未确认"} · {moment(d.presence?.checkedAt)}</p>
-        <p className="muted">执行器：{d.control?.basis ?? "尚未准备"} · {moment(d.control?.checkedAt)}</p>
-        <p className="muted">代理与证书仅用于抓包和 Mock，不影响纯界面测试。</p>
-      </details>
-      {hold && <div className="manual-session" role="status" data-hold-id={hold.holdId}>
-        {!nativeReady ? "控制连接当前不可用；原手工会话已保留"
-          : d.activeInputId ? "原生操作尚未结算，暂不接收新输入"
-          : readingOwner === ownerKey ? "正在读取本次手工会话画面…"
-          : readyKey === sessionKey ? "手工会话已连接 · 续约正常" : "原手工会话已保留，请更新画面后继续"}
-        {sessionError?.owner === ownerKey && <p className="warning-text">{sessionError.message}</p>}
-      </div>}
-      {(recordingState?.message || recordNotice) && <p className="warning-text" role="status">{recordNotice || recordingState?.message}</p>}
-      {inputReceipt?.scope === receiptScope && <ManualInputReceipt
-        key={inputReceipt.value.input?.inputId ?? inputReceipt.value.submittedOperationId}
-        value={inputReceipt.value} />}
-      {recorded && <button disabled={!online || recordingState?.busy} onClick={() => void perform(() => recorder.read())}>刷新录制状态</button>}
-      <AppSDKTools key={sessionKey} workspace={workspace} device={d} hold={hold} online={online}
-        ready={eligible && readyKey === sessionKey && !acting} observedApp={observation?.appContext ?? ""} perform={perform}
-        recording={recordingState ? {view:recordingState,call:recorder.sdkCall} : undefined}/>
-      {!hold && workspaceView !== "control" && (
-        <section className="device-tools">
-          <EmptyState
-            icon={<Smartphone size={32} strokeWidth={1.75} />}
-            title="还没有接管设备"
-            description="点击上方“手工控制”后读取画面和元素树。"
-          />
-        </section>
-      )}
-      {hold && (
-        <section className="device-tools">
-          <div className="section-heading">
-            <div><h3>元素树与录制</h3><p>检查原生节点、发送离散输入，或把当前操作保存为可复审的用例。</p></div>
-          </div>
-          {observation && <InspectorSelection observation={observation} selected={selected} />}
-          {recording && <p className="muted">录制中：画布点击会选择可识别的控件。重叠或自定义控件请从元素树明确选择后点击。</p>}
-          <ul className="tree-list">
-            {nativeNodes(observation?.tree ?? []).map((n) => (
-              <li key={n.nodeId}>
-                <button
-                  className={selected?.nodeId === n.nodeId ? "selected" : ""}
-                  disabled={blocked}
-                  onClick={() => {
-                    if (observation && current(sessionKey) && !blocked)
-                      setSelection(captureNativeSelection(sessionKey, observation, n.nodeId));
-                  }}
-                >
-                  {n.id || n.class || n.nodeId}{" "}
-                  {n.text}
-                </button>
-              </li>
+      <Tabs
+        items={[{ id: "usb", label: "USB" }, { id: "wireless", label: "无线" }]}
+        value={addTab}
+        onChange={id => setAddTab(id as AddTab)}
+      />
+      {addTab === "usb" ? (
+        <div className="devices-add-usb">
+          <p className="devices-add-intro">用数据线连接手机或启动模拟器,设备会自动出现。</p>
+          <div className="devices-usb-list" aria-label="各平台需要打开的开关">
+            {[
+              ["Android", "USB 调试 + 信任此电脑"],
+              ["iOS", "开发者模式 + 信任此电脑"],
+              ["HarmonyOS", "HDC 调试 + 授权此电脑"],
+            ].map(([name, detail]) => (
+              <div className="devices-usb-row" key={name}>
+                <strong>{name}</strong>
+                <span>{detail}</span>
+              </div>
             ))}
-          </ul>
-          <button type="button"
-            disabled={blocked || !canInput(d, "tap") || !selected?.clickable || !selected.enabled ||
-              selected.visible !== true || (recording && !selection?.selector)}
-            onClick={() => { if (selected) void input("tap", { selector: { nodeId: selected.nodeId } }); }}
-          >点击选中控件</button>
-          <ManualTextInput scope={textScope}
-            target={selected && observation ? { scope: textScope, observationId: observation.obsId, nodeId: selected.nodeId } : null}
-            enabled={!blocked && canInput(d, "type")} submit={submitText} />
-          <div className="actions" aria-label="设备离散按键">
-            {[["Enter", "回车"], ["Backspace", "退格"], ["Escape", "Esc（Escape）"], ["Back", "返回（Back）"]].map(([key, label]) =>
-              <button type="button" key={key} disabled={blocked || !canInput(d, "key") || !supportedKeys.includes(key)}
-                title={!supportedKeys.includes(key) ? "当前设备未公布此按键支持" : undefined}
-                onClick={() => void input("key", { key })}>{label}</button>)}
           </div>
-          <p className="muted">Esc 发送 Escape 按键，返回发送 Back 按键。
-            {d.capabilities.key?.status !== "available" ? "当前设备未提供可用的独立按键能力。"
-              : !supportedKeys.includes("Back") ? "当前设备未公布 Back 按键支持，返回不可用。" : ""}
-          </p>
-          <button aria-pressed={recording} disabled={!online || recordingState?.busy || (!recorded && blocked) || (!!recorded && recorded.state === "stopped")}
-            onClick={() => { setRecordNotice(""); void perform(() => recorded ? recorder.stop() : recorder.start()); }}>
-            {recorded && recorded.state !== "stopped" ? "停止并保存录制" : recorded?.state === "stopped" ? "录制已保存" : "开始录制"}
-          </button>
-          <button disabled={!recorded?.draft || recordingState?.busy || !online} onClick={() => { if (recorded?.draft) openRecordedDraft(recorded.draft); }}>
-            查看已保存草稿（{recorded?.steps.length ?? 0}）
-          </button>
-          {recording && <div className="actions" aria-label="录制只读断言">{(["visible", "text", "checked"] as const).map(condition =>
-            <button key={condition} disabled={blocked || !selected || !observation || !selectorSuggestions(observation, selected).some(item => item.unique) ||
-              selected.unavailableFields?.includes(condition) || condition === "text" && (selected.inputProtection === "protected" || !selected.text) ||
-              condition === "checked" && typeof selected.checked !== "boolean"}
-              onClick={() => void recordAssertion(condition)}>{{visible: "添加可见断言", text: "添加文本断言", checked: "添加勾选断言"}[condition]}</button>)}</div>}
-          {recorded && <details open={workspaceView === "recording" ? true : undefined}><summary>Engine TypeScript · {recorded.state} · {recorded.steps.length} 步</summary>
-            <pre data-testid="recording-source">{recorded.source}</pre>
-          </details>}
-
-        </section>
-      )}
-      {setup && (
-        <div className="preparation" ref={setupSection} tabIndex={-1}>
-          <h3>接入 {d.platform}</h3>
-          {wirelessConnection && <p role="status">来自无线入口：<code>{wirelessConnection.target}</code> · {wirelessConnection.checkedAt} 已确认调试网络连接，设备 <code>{d.deviceId}</code>。当前原生控制：{d.control?.status ?? "未准备"}；仍需核对下面的准备或切换结果。</p>}
-          <DevicePreparation device={d} preparation={preparation} />
-          {d.platform === "ios" && <p className="muted">iOS 执行器由本机 Vilox 在准备时启动。请选择匹配的 .xctestrun 产物，从这里接入；设备桌面图标不提供独立启动入口。</p>}
-          <ol>
-            {(d.kind === "simulator"
-              ? ["启动选定模拟器", "选择与模拟器 SDK 和 CPU 匹配的当前产物", "准备执行器，使用 Vilox Lab 验证操作"]
-              : d.platform === "ios"
-              ? [
-                  "开启开发者模式并信任这台电脑",
-                  "选择自己的 Apple Team，构建并安装 Vilox 执行器",
-                  "验证设备程序和原生操作",
-                  "需要无线使用时在 Device Hub 完成 Apple 设置，再核对 CoreDevice 网络连接和原生通道",
-                ]
-              : d.platform === "harmony"
-                ? [
-                    "完成 hdc 调试授权",
-                    "使用自己的证书与 profile 签名 HAP",
-                    "安装 Vilox 执行器并验证 UiTest",
-                    "需要无线使用时连接 hdc 网络调试",
-                  ]
-                : [
-                    "完成 USB 调试授权",
-                    "安装 Vilox 执行器，并启动设备程序",
-                    "验证原生能力后配对无线调试",
-                    "需要无线使用时验证拔线运行",
-                  ]
-            ).map((step) => (
-              <li key={step}>{step}</li>
-            ))}
-          </ol>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const f = new FormData(e.currentTarget);
-              const teamId = String(f.get("teamId") ?? "").trim();
-              void perform(
-                () =>
-                  call("device.prepare", workspace, {
-                    deviceId: d.deviceId,
-                    artifact: String(f.get("artifact") ?? "").trim(),
-                    ...(d.platform === "harmony" ? {testArtifact: String(f.get("testArtifact") ?? "")} : {}),
-                    ...(teamId ? {teamId} : {}),
-                    ...(d.platform === "ios"
-                      ? d.kind === "physical" ? { transport: String(f.get("transport") ?? "") } : {}
-                      : { transport: "usb" }),
-                  }),
-                "准备结果已登记。",
-              );
-            }}
-          >
-            <label>
-              {d.platform === "ios" ? "Vilox 执行器安装清单" : "设备程序产物"}
-              <input name="artifact" required placeholder={d.platform === "ios" ? "选择匹配当前设备的 vilox-ios-agent-delivery.json" : "选择已构建的本机产物路径"} />
-            </label>
-            {d.platform === "harmony" && <label>签名测试 HAP 产物<input name="testArtifact" required placeholder="entry-ohosTest-signed.hap" /></label>}
-            {d.platform === "ios" && (
-              <label>
-                Apple Team ID
-                <input name="teamId" />
-              </label>
-            )}
-            {d.platform === "ios" && d.kind === "physical" && <>
-              <label>
-                准备时要求的 Apple 连接
-                <select name="transport" required defaultValue="">
-                  <option value="" disabled>选择 USB 或无线</option>
-                  <option value="usb">USB</option>
-                  <option value="network">无线</option>
-                </select>
-              </label>
-              <p className="muted">当前 Apple 连接：{deviceCarriers(d)}。{d.presence?.basis}
-                准备前会核对所选连接；实际连接由 Apple 管理，Vilox 不会自动切换。</p>
-            </>}
-            <button disabled={!online || !!d.holdId || (!!d.preparationId && !preparationClosed)}>
-              准备此设备
-            </button>
-          </form>
-
-          <section className="device-subsection">
-            <div className="section-heading">
-              <div><h3>切换执行器到无线连接</h3><p>先完成系统配对与调试连接，再切换执行器。</p></div>
+          <p className="devices-note">连接后会自动发现,不需要填写地址。</p>
+          {visibleDevices.length > 0 && (
+            <div className="devices-discovered">
+              <span>已发现 {visibleDevices.length} 台设备</span>
+              <span>{visibleDevices.map(device => deviceLabel(device)).join(" · ")}</span>
             </div>
-            <p className="muted">先通过无线入口完成系统配对与调试连接，再切换执行器。首次准备成功不代表已经切换。</p>
-            {d.platform === "ios" ? (
-              <p className="muted">
-                Apple 管理此设备的 CoreDevice 网络连接，无需 Android/Harmony 的连接切换。请完成 Device Hub 设置，核对当前接入与原生控制；经明确授权拔线后，再验证 Runner 和实际原生操作。
-              </p>
-            ) : (
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void switchWireless();
-                }}
-              >
-                {wirelessTargets.length ? <>
-                  <p>Engine 当前发现的无线调试连接：{wirelessTargets.map(target => <code key={target.target}>{target.target} · {target.label}</code>)}</p>
-                  <p className="muted">连接由 Engine 按同一设备身份自动发现并选择；无需也不能手工填写 IP:端口。发现多个连接时返回 WIRELESS_CARRIER_AMBIGUOUS。</p>
-                </> : <div role="status">
-                  <p>当前设备清单没有可用的无线 carrier endpoint。请先在无线接入入口完成发现、系统配对与调试连接。</p>
-                </div>}
-                <p className="muted">原准备：<code>{d.preparationId || "尚未准备"}</code> · 原生会话：<code>{d.control?.sessionId || "待确认"}</code>。先完成准备并结束占用，再明确切换。</p>
-                <button disabled={!online || !!d.holdId || !!d.activeInputId || preparation?.state !== "completed" || !d.control?.sessionId || switchBusy || !wirelessTargets.length}>
-                  切换无线连接
-                </button>
+          )}
+        </div>
+      ) : (
+        <WirelessConnection
+          key={workspace}
+          onConnected={result => {
+            setAddOpen(false);
+            if (result.deviceId) setSelectedId(result.deviceId);
+          }}
+        />
+      )}
+    </Drawer>
+  );
+
+  const detailDrawer = selected && (
+    <Drawer
+      open={detailOpen}
+      onClose={() => setDetailOpen(false)}
+      title={deviceLabel(selected)}
+      width={560}
+    >
+      <div className="devices-detail">
+        <section className="devices-section">
+          <h3>基本信息</h3>
+          <dl className="devices-kv">
+            <div><dt>平台</dt><dd>{platformNames[selected.platform]} · {deviceKindLabel(selected)}</dd></div>
+            <div><dt>系统</dt><dd>{selected.osVersion || "—"}</dd></div>
+            <div><dt>连接</dt><dd>{deviceConnectionText(selected)}</dd></div>
+            <div><dt>占用</dt><dd>{deviceOccupiedText(selected)}</dd></div>
+            <div><dt>设备 ID</dt><dd><code>{selected.deviceId}</code></dd></div>
+          </dl>
+        </section>
+        <section className="devices-section">
+          <div className="devices-section-head">
+            <h3>执行器</h3>
+            {state && <StatusDot tone={state.tone} label={state.word} />}
+          </div>
+          <p className="devices-note">{state?.detail || "执行器状态待确认。"}</p>
+        </section>
+        <section className="devices-section">
+          <h3>代理与证书</h3>
+          <div className="devices-inline">
+            <ShieldCheck size={16} strokeWidth={1.75} />
+            <span className="devices-note">代理和抓包证书在抓包页管理。</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                const deviceId = selected.deviceId;
+                setDetailOpen(false);
+                navigate("network", { deviceId });
+              }}
+            >
+              打开抓包
+            </Button>
+          </div>
+        </section>
+      </div>
+    </Drawer>
+  );
+
+  return (
+    <div className="devices-page" data-testid="devices-page">
+      <PageHeader
+        title={<span className="devices-title-count">设备 <span>{visibleDevices.length}</span></span>}
+        actions={online
+          ? <Button
+              variant="primary"
+              icon={<Plus size={16} strokeWidth={1.75} />}
+              onClick={() => { setAddTab("usb"); setAddOpen(true); }}
+            >
+              添加设备
+            </Button>
+          : undefined}
+      />
+
+      {!online ? (
+        <div className="devices-unavailable">
+          <Smartphone size={16} strokeWidth={1.75} />
+          <span>引擎未连接,设备暂不可用。</span>
+        </div>
+      ) : !visibleDevices.length ? (
+        <EmptyState
+          icon={<Smartphone size={32} strokeWidth={1.75} />}
+          title="还没有设备"
+          description="用 USB 连上手机或启动模拟器,会自动出现在这里。"
+          action={<Button onClick={() => { setAddTab("wireless"); setAddOpen(true); }}>无线连接</Button>}
+        />
+      ) : (
+        <div className="device-studio">
+          <aside className="device-list" aria-label="设备列表">
+            <div className="device-list-head">
+              <span>在线设备</span>
+              <Badge tone="muted">{visibleDevices.length}</Badge>
+            </div>
+            <div className="device-list-rows">
+              {visibleDevices.map(device => {
+                const itemState = consoleState(device);
+                const occupied = deviceOccupiedText(device);
+                return (
+                  <button
+                    type="button"
+                    key={device.deviceId}
+                    className={"device-list-row" + (device.deviceId === selectedId ? " is-selected" : "")}
+                    onClick={() => setSelectedId(device.deviceId)}
+                  >
+                    <span className="device-list-platform"><PlatformIcon device={device} /></span>
+                    <span className="device-list-copy">
+                      <strong>{deviceLabel(device)}</strong>
+                      <span>{platformNames[device.platform]} · {deviceKindLabel(device)}</span>
+                      <span>
+                        {[deviceConnectionText(device), occupied !== "未占用" ? occupied : ""]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    </span>
+                    <StatusDot tone={itemState.tone} label={itemState.word} />
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              className="device-list-add"
+              onClick={() => { setAddTab("wireless"); setAddOpen(true); }}
+            >
+              <Wifi size={16} strokeWidth={1.75} />
+              <span>无线连接</span>
+            </button>
+          </aside>
+
+          <section className="device-stage-panel" aria-label="设备实时画面">
+            <header className="device-stage-toolbar">
+              <div className="device-stage-identity">
+                {selected && <PlatformIcon device={selected} />}
+                <div>
+                  <strong>{selected ? deviceLabel(selected) : "选择设备"}</strong>
+                  <span>{selected ? `${platformNames[selected.platform]} · ${deviceKindLabel(selected)} · ${selected.osVersion || "系统待确认"}` : ""}</span>
+                </div>
+                {state && <StatusDot tone={state.tone} label={state.word} />}
+              </div>
+              <div className="device-stage-actions">
+                <Button
+                  size="sm"
+                  icon={<Cable size={15} strokeWidth={1.75} />}
+                  disabled={!selected || !online || !!preparingId}
+                  onClick={() => void performPrepare()}
+                >
+                  {preparingId ? "准备中..." : "准备设备"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<Wifi size={15} strokeWidth={1.75} />}
+                  onClick={() => { setAddTab("wireless"); setAddOpen(true); }}
+                >
+                  无线连接
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<CirclePlay size={15} strokeWidth={1.75} />}
+                  disabled={!selected || !online || recordingBusy}
+                  onClick={() => void beginRecording()}
+                >
+                  {recordingBusy ? "正在开始" : "开始录制"}
+                </Button>
+                <Menu
+                  ariaLabel="设备操作"
+                  trigger={<Ellipsis size={16} strokeWidth={1.75} />}
+                  items={[
+                    {
+                      label: "设备详情",
+                      onSelect: () => setDetailOpen(true),
+                      disabledReason: selected ? undefined : "先选择设备",
+                    },
+                    {
+                      label: "改名...",
+                      onSelect: () => {
+                        if (!selected) return;
+                        setRenameValue(deviceLabel(selected));
+                        setRenameError("");
+                        setRenameOpen(true);
+                      },
+                      disabledReason: selected ? undefined : "先选择设备",
+                    },
+                    {
+                      label: "刷新画面",
+                      onSelect: () => setFrameRevision(value => value + 1),
+                      disabledReason: selected ? undefined : "先选择设备",
+                    },
+                  ]}
+                />
+              </div>
+            </header>
+
+            <div className="device-stage-notices">
+              {prepareError && <Banner tone="err">{prepareError}</Banner>}
+              {frameError && <Banner tone="err">{frameError}</Banner>}
+            </div>
+
+            <div className="device-stage-body" ref={stage}>
+              {selected ? (
+                <>
+                  <div
+                    className="device-live-frame"
+                    style={{ aspectRatio: `${screenSize.width} / ${screenSize.height}` }}
+                  >
+                    <Preview
+                      key={`${workspace}:${selected.deviceId}:${frameRevision}`}
+                      workspace={workspace}
+                      deviceId={selected.deviceId}
+                      onGeometry={(width, height) => setScreenSize({ width, height })}
+                    />
+                    {panel === "inspect" && inspection && (
+                      <InspectorOverlay
+                        snapshot={inspection}
+                        selected={selectedNodeId}
+                        choose={setSelectedNodeId}
+                      />
+                    )}
+                    <div
+                      className={"device-touch-surface" + (panel === "inspect" ? " is-disabled" : "")}
+                      tabIndex={panel === "inspect" ? -1 : 0}
+                      aria-label="设备操作画面,点击、滑动或长按"
+                      onPointerDown={pointerDown}
+                      onPointerUp={pointerUp}
+                      onPointerCancel={cancelGesture}
+                      onLostPointerCapture={cancelGesture}
+                    />
+                    {frameBusy && <span className="device-frame-busy">正在操作...</span>}
+                  </div>
+                  <p className="device-frame-caption">
+                    {selected.name || platformNames[selected.platform]} · {screenSize.width} × {screenSize.height}
+                  </p>
+                </>
+              ) : (
+                <EmptyState
+                  icon={<Smartphone size={32} strokeWidth={1.75} />}
+                  title="选择一台设备"
+                  description="从左侧设备列表选择要操作的设备。"
+                />
+              )}
+            </div>
+
+            <footer className="device-controls">
+              <form className="device-text-entry" onSubmit={event => void submitText(event)}>
+                <Keyboard size={15} strokeWidth={1.75} aria-hidden="true" />
+                <input
+                  value={text}
+                  onChange={event => setText(event.target.value)}
+                  placeholder="输入文字后发送到当前设备"
+                  aria-label="要输入的文字"
+                  disabled={!selected || !online || frameBusy}
+                />
+                <Button size="sm" type="submit" disabled={!selected || !online || frameBusy || !text.trim()}>
+                  发送
+                </Button>
               </form>
-            )}
+              <div className="device-key-row" aria-label="设备按键">
+                <Button size="sm" variant="ghost" disabled={!selected || frameBusy} onClick={() => void act({ action: "back" })}>
+                  <ArrowLeft size={14} strokeWidth={1.75} /> 返回
+                </Button>
+                <Button size="sm" variant="ghost" disabled={!selected || frameBusy} onClick={() => void act({ action: "home" })}>
+                  <House size={14} strokeWidth={1.75} /> 主页
+                </Button>
+                <Button size="sm" variant="ghost" disabled={!selected || frameBusy} onClick={() => void act({ action: "key", key: "Enter" })}>
+                  <CornerDownLeft size={14} strokeWidth={1.75} /> 回车
+                </Button>
+              </div>
+            </footer>
           </section>
-          {switchNotice && <p role="status">{switchNotice}</p>}
-          <p className="muted">
-            连接后即可观察与运行任务；抓包和 Mock 按需启用。
-            重启和账号变更不会隐式执行。
-          </p>
+
+          <aside className="device-side-panel">
+            <Tabs items={panelItems} value={panel} onChange={id => setPanel(id as Panel)} />
+            <div className="device-side-content">
+              {panel === "inspect" && (
+                <div className="device-inspect-panel">
+                  <div className="device-panel-actions">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon={<RefreshCw size={15} strokeWidth={1.75} />}
+                      disabled={!selected || !online || inspectionBusy}
+                      onClick={() => void inspectTree()}
+                    >
+                      {inspectionBusy ? "读取中..." : "刷新界面"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={!selectedNode || !online || frameBusy}
+                      onClick={tapSelectedNode}
+                    >
+                      点击所选
+                    </Button>
+                  </div>
+                  {inspectionError && <Banner tone="err">{inspectionError}</Banner>}
+                  {!inspection ? (
+                    <EmptyState
+                      icon={<ScanSearch size={32} strokeWidth={1.75} />}
+                      title={inspectionBusy ? "正在读取界面" : "还没有界面树"}
+                      description={inspectionBusy ? "稍后显示元素和定位建议。" : "点击刷新界面读取当前元素。"}
+                    />
+                  ) : (
+                    <>
+                      <div className="device-tree-search">
+                        <ScanSearch size={14} strokeWidth={1.75} aria-hidden="true" />
+                        <input
+                          value={treeQuery}
+                          onChange={event => setTreeQuery(event.target.value)}
+                          placeholder="筛选元素"
+                          aria-label="筛选元素"
+                        />
+                        <span>{filteredNodes.length}</span>
+                      </div>
+                      <div className="device-tree-scroll">
+                        {filteredNodes.length
+                          ? <InspectorElementTree
+                              nodes={filteredNodes}
+                              selectedId={selectedNodeId}
+                              onSelect={setSelectedNodeId}
+                            />
+                          : <p className="devices-note">没有匹配的元素。</p>}
+                      </div>
+                      <InspectorProperties snapshot={inspection} selected={selectedNode} />
+                    </>
+                  )}
+                </div>
+              )}
+              {panel === "logs" && selected && (
+                <LogPanel
+                  key={selected.deviceId}
+                  workspace={workspace}
+                  deviceId={selected.deviceId}
+                  active
+                />
+              )}
+              {panel === "apps" && selected && (
+                <AppManagement
+                  key={selected.deviceId}
+                  workspace={workspace}
+                  device={selected}
+                  online={online}
+                />
+              )}
+            </div>
+          </aside>
         </div>
       )}
-    </article>
+
+      {addDrawer}
+      {detailDrawer}
+      <Dialog
+        open={renameOpen}
+        onClose={() => setRenameOpen(false)}
+        title="设备名称"
+        footer={
+          <>
+            <Button size="sm" onClick={() => setRenameOpen(false)}>取消</Button>
+            <Button size="sm" variant="primary" onClick={() => void saveRename()}>保存</Button>
+          </>
+        }
+      >
+        <Field label="名称" error={renameError}>
+          <input
+            className="devices-control"
+            value={renameValue}
+            onChange={event => setRenameValue(event.target.value)}
+            autoFocus
+          />
+        </Field>
+      </Dialog>
+    </div>
   );
 }
+
+export const Devices = DevicesPage;
+export default DevicesPage;

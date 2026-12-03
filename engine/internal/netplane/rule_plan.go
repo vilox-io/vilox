@@ -6,7 +6,6 @@ import (
 	"errors"
 	"reflect"
 	"regexp"
-	"strconv"
 	"sync"
 
 	"dev.vilox/engine/internal/contracts"
@@ -23,7 +22,6 @@ var errRuleMemory = errors.New("NETWORK_RULE_MEMORY_BUDGET_EXCEEDED")
 var validationRuleMemory = newCaptureMemory(contracts.MaxCaptureMemoryBytes, contracts.MaxWorkspaceCaptureMemoryBytes)
 
 type compiledRule struct {
-	state          *compiledState
 	schemas        *Schemas
 	wire           []byte
 	mock           bool
@@ -130,31 +128,6 @@ func compileRulePlan(ctx context.Context, pool *captureMemory, workspace string,
 	return compileFrozenRulePlan(ctx, pool, workspace, frozen, release)
 }
 
-// State responses are views of the caller-isolated parent graph. Copying that
-// graph through JSON again duplicates every immutable payload and charges its
-// serialization bound twice. Only the child plan's new records belong here;
-// shared strings/maps/slices stay covered until the parent closes this child.
-func compileStateResponsePlan(ctx context.Context, pool *captureMemory, workspace string, rule Rule) (*rulePlan, error) {
-	// The response rules plus the state's appended response/compiled/count
-	// slices include their growth capacity. Map entries and generated IDs have
-	// a per-response allowance; schema/wire allocations are admitted below.
-	overhead := int(reflect.TypeFor[rulePlan]().Size()+reflect.TypeFor[compiledState]().Size()) + 256
-	perResponse := int(3*reflect.TypeFor[Rule]().Size()+reflect.TypeFor[compiledRule]().Size()+2*reflect.TypeFor[*compiledRule]().Size()+2*reflect.TypeFor[int64]().Size()) + 256
-	if len(rule.State.Sequence) > (contracts.MaxWorkspaceCaptureMemoryBytes-overhead)/perResponse {
-		return nil, errRuleMemory
-	}
-	charge := overhead + len(rule.State.Sequence)*perResponse
-	if !pool.acquire(workspace, charge) {
-		return nil, errRuleMemory
-	}
-	responses := make([]Rule, len(rule.State.Sequence))
-	for i, step := range rule.State.Sequence {
-		responses[i] = responseRule(rule, step.Response)
-		responses[i].ID = "state-response-" + strconv.Itoa(i)
-	}
-	return compileFrozenRulePlan(ctx, pool, workspace, responses, func() { pool.release(workspace, charge) })
-}
-
 // Both entry points admit their graph before allocation. Frozen response views
 // still pass the same shape, schema, matcher and wire validation as root rules.
 func compileFrozenRulePlan(ctx context.Context, pool *captureMemory, workspace string, rules []Rule, releaseGraph func()) (_ *rulePlan, err error) {
@@ -193,8 +166,6 @@ func compileFrozenRulePlan(ctx context.Context, pool *captureMemory, workspace s
 		p.compilations++
 		return compiled, nil
 	}
-	states := map[string]string{}
-	statePrograms := map[string]*compiledState{}
 	for _, rule := range p.rules {
 		if rule.URL != "" {
 			if err := validateReplayURL(rule.URL); err != nil {
@@ -250,29 +221,6 @@ func compileFrozenRulePlan(ctx context.Context, pool *captureMemory, workspace s
 		if err != nil {
 			return nil, err
 		}
-		if rule.State != nil {
-			hash := stateProgramHash(rule.State)
-			state := statePrograms[hash]
-			if state == nil {
-				var plan *rulePlan
-				state, plan, err = compileState(ctx, pool, workspace, rule)
-				if err != nil {
-					return nil, err
-				}
-				p.releases = append(p.releases, plan.close)
-				p.compilations += plan.compilations
-				statePrograms[hash] = state
-			}
-			if id := rule.State.StateID; id != "" {
-				if prior := states[id]; prior != "" && prior != state.hash {
-					return nil, errors.New("NETWORK_MOCK_STATE_PROGRAM_CONFLICT")
-				}
-				states[id] = state.hash
-			}
-			entry.state = state
-			p.compiled[rule.ID] = entry
-			continue
-		}
 		if rule.Action == "patch" || rule.Action == "mock" && rule.MessageType != "" && rule.BodyBase64 == "" {
 			entry.schemas, err = schemaFor(rule)
 			if err != nil {
@@ -313,37 +261,4 @@ func compileFrozenRulePlan(ctx context.Context, pool *captureMemory, workspace s
 		p.compiled[rule.ID] = entry
 	}
 	return p, nil
-}
-
-// Keep the existing Add/Load producer contract, while attaching allocation
-// retirement to the same producer count. A stopped binding cannot enter again;
-// nested transport producers remain covered by their still-active parent.
-type bindingActivity struct {
-	mu      sync.Mutex
-	count   int64
-	stopped bool
-	done    chan struct{}
-	release func()
-}
-
-func (a *bindingActivity) Add(delta int64) int64 {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.count += delta
-	a.finish()
-	return a.count
-}
-func (a *bindingActivity) Load() int64 { a.mu.Lock(); defer a.mu.Unlock(); return a.count }
-func (a *bindingActivity) retire() {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.stopped = true
-	a.finish()
-}
-func (a *bindingActivity) finish() {
-	if a.stopped && a.count == 0 && a.release != nil {
-		a.release()
-		a.release = nil
-		close(a.done)
-	}
 }

@@ -3,30 +3,23 @@ package devicestream
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/store"
-	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os/exec"
 	"sync"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"dev.vilox/engine/internal/contracts"
 )
 
 type LogTools struct {
 	Android string
 	Harmony string
 	IOS     string
-}
-
-type logTicket struct {
-	Actor, Workspace, Device string
-	Expires                  time.Time
 }
 
 type logSession struct {
@@ -37,23 +30,19 @@ type Logs struct {
 	resolve func(context.Context, string) (contracts.Device, error)
 	tools   LogTools
 	mu      sync.Mutex
-	tickets map[string]logTicket
-	live    map[string]logSession
+	live    map[int64]logSession
+	next    int64
 	server  *http.Server
 	address string
-	origins map[string]bool
 }
 
-func NewLogs(resolve func(context.Context, string) (contracts.Device, error), tools LogTools, origins []string) (*Logs, error) {
+func NewLogs(resolve func(context.Context, string) (contracts.Device, error), tools LogTools) (*Logs, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
-	l := &Logs{resolve: resolve, tools: tools, tickets: map[string]logTicket{}, live: map[string]logSession{},
-		address: listener.Addr().String(), origins: map[string]bool{}}
-	for _, origin := range origins {
-		l.origins[origin] = true
-	}
+	l := &Logs{resolve: resolve, tools: tools, live: map[int64]logSession{},
+		address: listener.Addr().String()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /logs", l.stream)
 	l.server = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 8192}
@@ -61,69 +50,60 @@ func NewLogs(resolve func(context.Context, string) (contracts.Device, error), to
 	return l, nil
 }
 
-func (l *Logs) Open(ctx context.Context, actor, workspace, deviceID string) (map[string]any, error) {
+func (l *Logs) Open(ctx context.Context, deviceID, since string) (map[string]any, error) {
 	d, err := l.resolve(ctx, deviceID)
 	if err != nil {
 		return nil, err
 	}
-	if _, err = l.command(context.Background(), d); err != nil {
+	if _, err = l.command(context.Background(), d, since); err != nil {
 		return nil, err
 	}
-	raw := make([]byte, 32)
-	if _, err = rand.Read(raw); err != nil {
-		return nil, err
+	values := url.Values{"deviceId": []string{deviceID}}
+	if since != "" {
+		values.Set("since", since)
 	}
-	secret := hex.EncodeToString(raw)
-	hash := sha256.Sum256(raw)
-	key := hex.EncodeToString(hash[:])
-	expires := time.Now().Add(30 * time.Second)
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for k, ticket := range l.tickets {
-		if time.Now().After(ticket.Expires) {
-			delete(l.tickets, k)
-		}
-	}
-	if len(l.tickets) >= 64 {
-		return nil, errors.New("DEVICE_LOGS_TICKET_BUDGET")
-	}
-	l.tickets[key] = logTicket{Actor: actor, Workspace: workspace, Device: deviceID, Expires: expires}
-	return map[string]any{"url": "ws://" + l.address + "/logs?ticket=" + secret, "expiresAt": expires.UTC().Format(time.RFC3339Nano)}, nil
+	return map[string]any{"url": "http://" + l.address + "/logs?" + values.Encode()}, nil
 }
 
 func (l *Logs) stream(w http.ResponseWriter, r *http.Request) {
-	if !l.origins[r.Header.Get("Origin")] {
-		http.Error(w, "origin denied", 403)
+	deviceID := r.URL.Query().Get("deviceId")
+	if deviceID == "" {
+		http.Error(w, "deviceId required", http.StatusBadRequest)
 		return
 	}
-	raw, err := hex.DecodeString(r.URL.Query().Get("ticket"))
-	if err != nil || len(raw) != 32 {
-		http.Error(w, "ticket denied", 403)
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
-	hash := sha256.Sum256(raw)
-	key := hex.EncodeToString(hash[:])
-	l.mu.Lock()
-	ticket, ok := l.tickets[key]
-	if ok {
-		delete(l.tickets, key)
-	}
-	l.mu.Unlock()
-	if !ok || time.Now().After(ticket.Expires) {
-		http.Error(w, "ticket expired or consumed", 403)
-		return
-	}
-	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return l.origins[r.Header.Get("Origin")] }, HandshakeTimeout: 5 * time.Second}
-	socket, err := upgrader.Upgrade(w, r, nil)
-	if err != nil {
-		return
-	}
-	defer socket.Close()
-	socket.SetReadLimit(1024)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	id := store.ID("logs")
+	d, err := l.resolve(ctx, deviceID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	cmd, err := l.command(ctx, d, r.URL.Query().Get("since"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err = cmd.Start(); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer func() {
+		cancel()
+		_ = cmd.Wait()
+	}()
 	l.mu.Lock()
+	l.next++
+	id := l.next
 	l.live[id] = logSession{cancel: cancel}
 	l.mu.Unlock()
 	defer func() {
@@ -131,37 +111,12 @@ func (l *Logs) stream(w http.ResponseWriter, r *http.Request) {
 		delete(l.live, id)
 		l.mu.Unlock()
 	}()
-	go func() {
-		for {
-			if _, _, err := socket.ReadMessage(); err != nil {
-				cancel()
-				return
-			}
-		}
-	}()
-	socket.SetWriteDeadline(time.Now().Add(2 * time.Second))
-	if err = socket.WriteJSON(map[string]any{"sessionId": id}); err != nil {
-		return
-	}
-	d, err := l.resolve(ctx, ticket.Device)
-	if err != nil {
-		return
-	}
-	cmd, err := l.command(ctx, d)
-	if err != nil {
-		return
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return
-	}
-	if err = cmd.Start(); err != nil {
-		return
-	}
-	defer func() {
-		cancel()
-		_ = cmd.Wait()
-	}()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 64<<10), 1<<20)
 	for scanner.Scan() {
@@ -169,14 +124,18 @@ func (l *Logs) stream(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			continue
 		}
-		socket.SetWriteDeadline(time.Now().Add(2 * time.Second))
-		if err = socket.WriteJSON(line); err != nil {
+		data, marshalErr := json.Marshal(line)
+		if marshalErr != nil {
+			continue
+		}
+		if _, err = fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
 			return
 		}
+		flusher.Flush()
 	}
 }
 
-func (l *Logs) command(ctx context.Context, d contracts.Device) (*exec.Cmd, error) {
+func (l *Logs) command(ctx context.Context, d contracts.Device, since string) (*exec.Cmd, error) {
 	target := d.DebugTarget
 	if target == "" {
 		return nil, errors.New("DEVICE_LOGS_UNSUPPORTED")
@@ -186,7 +145,11 @@ func (l *Logs) command(ctx context.Context, d contracts.Device) (*exec.Cmd, erro
 		if l.tools.Android == "" {
 			return nil, errors.New("DEVICE_LOGS_UNSUPPORTED")
 		}
-		return exec.CommandContext(ctx, l.tools.Android, "-s", target, "logcat", "-v", "threadtime"), nil
+		args := []string{"-s", target, "logcat", "-v", "threadtime"}
+		if since != "" {
+			args = append(args, "-T", since)
+		}
+		return exec.CommandContext(ctx, l.tools.Android, args...), nil
 	case "harmony":
 		if l.tools.Harmony == "" {
 			return nil, errors.New("DEVICE_LOGS_UNSUPPORTED")
@@ -196,7 +159,11 @@ func (l *Logs) command(ctx context.Context, d contracts.Device) (*exec.Cmd, erro
 		if d.Kind != "simulator" || l.tools.IOS == "" {
 			return nil, errors.New("DEVICE_LOGS_UNSUPPORTED")
 		}
-		return exec.CommandContext(ctx, l.tools.IOS, "simctl", "spawn", target, "log", "stream", "--style", "compact"), nil
+		args := []string{"simctl", "spawn", target, "log", "stream", "--style", "compact"}
+		if since != "" {
+			args = append(args, "--start", since)
+		}
+		return exec.CommandContext(ctx, l.tools.IOS, args...), nil
 	default:
 		return nil, errors.New("DEVICE_LOGS_UNSUPPORTED")
 	}

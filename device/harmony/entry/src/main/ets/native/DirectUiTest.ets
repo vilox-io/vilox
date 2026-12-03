@@ -192,13 +192,6 @@ class DirectComponent implements NativeComponentHandle {
   async getText(): Promise<string> { return this.owner.invoke('UiComponent.getText', () => this.component.getText()); }
   async isFocused(): Promise<boolean> { return this.owner.invoke('UiComponent.isFocused', () => this.component.isFocused()); }
   async click(): Promise<void> { await this.owner.invoke('UiComponent.click', () => this.component.click()); }
-  async inputText(text: string, mode: NativeInputMode): Promise<void> {
-    // The legacy accessibility handle has no mode overload. The executor has
-    // already selected all text for replace or moved the caret to the end for
-    // append, so the focused component receives the exact literal at the
-    // intended insertion point.
-    await this.owner.invoke('UiComponent.inputText', () => this.component.inputText(text));
-  }
 }
 
 class DirectResourceComponent implements NativeComponentHandle {
@@ -221,9 +214,6 @@ class DirectResourceComponent implements NativeComponentHandle {
   async getText(): Promise<string> { return this.owner.invoke('Component.getText', () => this.component.getText()); }
   async isFocused(): Promise<boolean> { return this.owner.invoke('Component.isFocused', () => this.component.isFocused()); }
   async click(): Promise<void> { await this.owner.invoke('Component.click', () => this.component.click()); }
-  async inputText(text: string, mode: NativeInputMode): Promise<void> {
-    await this.owner.invoke('Component.inputText', () => this.component.inputText(text, mode));
-  }
 }
 
 class DirectPointers implements NativePointers {

@@ -4,7 +4,6 @@ package localipc
 
 import (
 	"errors"
-	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -74,25 +73,4 @@ func SameUser(connection net.Conn) bool {
 	var peerErr error
 	err = raw.Control(func(fd uintptr) { uid, peerErr = peerUID(int(fd)) })
 	return err == nil && peerErr == nil && uid == uint32(os.Getuid())
-}
-
-// PeerPID binds a startup receipt to the process on the local Unix connection.
-func PeerPID(connection net.Conn) (int, error) {
-	if !SameUser(connection) {
-		return 0, errors.New("RUNTIME_PEER_INVALID")
-	}
-	raw, err := connection.(*net.UnixConn).SyscallConn()
-	if err != nil {
-		return 0, err
-	}
-	var pid int
-	var peerErr error
-	err = raw.Control(func(fd uintptr) { pid, peerErr = peerPID(int(fd)) })
-	if err != nil {
-		return 0, err
-	}
-	if peerErr != nil || pid <= 0 {
-		return 0, fmt.Errorf("RUNTIME_PEER_INVALID: pid=%d error=%v", pid, peerErr)
-	}
-	return pid, nil
 }

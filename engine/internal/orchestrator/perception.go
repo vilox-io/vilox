@@ -2,76 +2,348 @@ package orchestrator
 
 import (
 	"context"
-	"dev.vilox/engine/internal/contracts"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
+	"dev.vilox/engine/internal/rundir"
+	uiselect "dev.vilox/engine/internal/selector"
+	"dev.vilox/engine/internal/store"
 )
 
-// Read-only perception shares attempt admission and cancellation. Native
-// dispatch and the goal loop remain in their existing execution owners.
-func (o *Orchestrator) perceptionOperation(ctx context.Context, workspace contracts.Workspace, attempt contracts.Attempt, operation string, params map[string]any) (any, error) {
-	switch operation {
-	case "agent.check":
-		return o.agentCheck(ctx, workspace.WorkspaceID, workspace, attempt, params)
-	case "agent.query":
-		return o.agentQuery(ctx, workspace.WorkspaceID, attempt, params)
-	case "agent.watch":
-		return o.agentWatch(ctx, workspace.WorkspaceID, attempt, params)
-	case "agent.readText":
-		var request contracts.AttemptAgentReadTextParams
-		if err := decodeOperationParams(params, &request); err != nil {
-			return nil, err
-		}
-		return o.readText(ctx, workspace.WorkspaceID, attempt, request)
-	case "agent.locate":
-		return o.locateVisualTarget(ctx, workspace.WorkspaceID, attempt, params)
+func (c *cellRun) observe(ctx context.Context, projection contracts.ObservationProjection) (contracts.Observation, providers.RawObservation, error) {
+	options := providers.CaptureOptions{Keyboard: contracts.ObservationHasTree(projection)}
+	raw, err := c.provider.Observe(ctx, c.device, projection, options)
+	if err != nil {
+		return contracts.Observation{}, providers.RawObservation{}, err
+	}
+	if err := providers.ValidateObservation(raw, c.device); err != nil {
+		return contracts.Observation{}, providers.RawObservation{}, err
+	}
+	observation := normalizeObservation(c, raw)
+	c.mu.Lock()
+	c.observations[observation.ObsID] = observation
+	c.mu.Unlock()
+	return observation, raw, nil
+}
+
+func (c *cellRun) observeTree(ctx context.Context) (contracts.Observation, error) {
+	observation, _, err := c.observe(ctx, contracts.ObserveTree)
+	return observation, err
+}
+
+func (c *cellRun) observeCombined(ctx context.Context) (contracts.Observation, providers.RawObservation, error) {
+	return c.observe(ctx, contracts.ObserveCombined)
+}
+
+func (c *cellRun) storedObservation(id string) (contracts.Observation, error) {
+	if id == "" {
+		return contracts.Observation{}, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	observation, ok := c.observations[id]
+	if !ok {
+		return contracts.Observation{}, errors.New("OBSERVATION_NOT_FOUND")
+	}
+	return observation, nil
+}
+
+func (o *Orchestrator) observeOperation(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
+	projection := contracts.ObservationProjection(getString(params, "projection"))
+	switch projection {
+	case contracts.ObserveTree, contracts.ObservePixels, contracts.ObserveCombined:
 	default:
-		return nil, errors.New("PERCEPTION_OPERATION_UNSUPPORTED")
+		return stepOutcome{Err: errors.New("OBSERVATION_PROJECTION_INVALID")}
+	}
+	observation, _, err := c.observe(ctx, projection)
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
+	return stepOutcome{Value: observation, Target: string(projection)}
+}
+
+func (o *Orchestrator) waitOperation(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
+	condition := getString(params, "condition")
+	if condition == "" {
+		condition = "visible"
+		if _, exists := params["expected"]; !exists {
+			params = cloneParams(params)
+			params["expected"] = true
+		}
+	}
+	app := getString(params, "app")
+	selector := params["selector"]
+	expected := params["expected"]
+	timeout := durationParam(params, 10000)
+	deadline := time.Now().Add(timeout)
+	var lastActual string
+	for {
+		observation, err := c.observeTree(ctx)
+		if err != nil {
+			return stepOutcome{Target: operationTarget("wait", params), Err: err}
+		}
+		matched, known, actual, err := uiCondition(observation, condition, expected, selector, app)
+		if err != nil {
+			return stepOutcome{Target: operationTarget("wait", params), Err: err}
+		}
+		if known && matched {
+			return stepOutcome{Value: observation, Target: operationTarget("wait", params)}
+		}
+		if known {
+			lastActual = actual
+		}
+		if time.Now().After(deadline) {
+			if lastActual == "" {
+				lastActual = "condition was not observable"
+			}
+			return stepOutcome{Target: operationTarget("wait", params), Err: fmt.Errorf("OBSERVATION_WAIT_TIMEOUT: %s", lastActual)}
+		}
+		select {
+		case <-ctx.Done():
+			return stepOutcome{Target: operationTarget("wait", params), Err: ctx.Err()}
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
 }
 
-func (o *Orchestrator) perceptionObservation(ctx context.Context, workspace string, attempt contracts.Attempt, projection contracts.ObservationProjection, reference string) (contracts.Observation, []string, error) {
-	var observation contracts.Observation
-	if reference == "" {
-		var err error
-		observation, err = o.agentObservation(ctx, workspace, attempt, projection)
+func (o *Orchestrator) checkUI(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
+	id := getString(params, "obligationId")
+	matcher := getString(params, "matcher")
+	selector := params["selector"]
+	expected := params["expected"]
+	target := operationTarget("check.ui", params)
+	assertion := rundirAssertion(id, "ui", expected, "")
+	if observationID := getString(params, "observationId"); observationID != "" {
+		observation, err := c.storedObservation(observationID)
 		if err != nil {
-			return observation, nil, err
+			return stepOutcome{Target: target, Assertion: assertion, Err: err}
 		}
-	} else {
-		if _, err := o.Store.GetInWorkspace(ctx, "observation", reference, workspace, &observation); err != nil {
-			return observation, nil, err
-		}
-		if err := o.Authority.ValidateCaptureRead(ctx, workspace, attempt.HoldID, observation); err != nil {
-			return observation, nil, err
-		}
-		w, err := o.Workspace(ctx, workspace)
+		matched, known, actual, err := uiCondition(observation, matcher, expected, selector, getString(params, "app"))
+		return uiAssertionOutcome(assertion, target, matched, known, actual, err)
+	}
+	timeout := durationParam(params, 10000)
+	deadline := time.Now().Add(timeout)
+	var lastActual string
+	for {
+		observation, err := c.observeTree(ctx)
 		if err != nil {
-			return observation, nil, err
+			return stepOutcome{Target: target, Assertion: assertion, Err: err}
 		}
-		w, err = o.frozenWorkspace(ctx, attempt, w)
+		matched, known, actual, err := uiCondition(observation, matcher, expected, selector, getString(params, "app"))
 		if err != nil {
-			return observation, nil, err
+			return stepOutcome{Target: target, Assertion: assertion, Err: err}
 		}
-		device, err := o.Authority.Device(ctx, attempt.DeviceID)
-		if err != nil {
-			return observation, nil, err
+		lastActual = actual
+		if known && matched {
+			assertion.Actual = actual
+			return stepOutcome{Target: target, Assertion: assertion, Value: map[string]any{"status": "pass", "obligationId": id}}
 		}
-		if observation.AppContext != contracts.AppID(w.Apps, device.Platform, device.Kind) && !contains(w.AllowedApps[device.Platform], observation.AppContext) {
-			return observation, nil, errors.New("AGENT_APP_CONTEXT_OUT_OF_SCOPE")
+		if time.Now().After(deadline) {
+			assertion.Actual = lastActual
+			message := "element did not satisfy the expectation"
+			if lastActual != "" {
+				message += ": " + lastActual
+			}
+			return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("ASSERTION_FAILED: " + message)}
+		}
+		select {
+		case <-ctx.Done():
+			return stepOutcome{Target: target, Assertion: assertion, Err: ctx.Err()}
+		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	refs := []string{}
-	if contracts.ObservationHasTree(projection) {
-		if observation.TreeRef == "" {
-			return observation, nil, errors.New("PERCEPTION_PROJECTION_UNAVAILABLE")
-		}
-		refs = append(refs, observation.TreeRef)
+}
+
+// nativeReadOperation reads one element fact. It is a tree read, never a
+// device RPC; wait=true re-reads until the target and attribute exist.
+func (o *Orchestrator) nativeReadOperation(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
+	var request contracts.NativeReadRequest
+	if err := decodeOperationParams(params, &request); err != nil {
+		return stepOutcome{Err: err}
 	}
-	if contracts.ObservationHasPixels(projection) {
-		if observation.ScreenshotRef == "" {
-			return observation, nil, errors.New("PERCEPTION_PROJECTION_UNAVAILABLE")
-		}
-		refs = append(refs, observation.ScreenshotRef)
+	if err := contracts.Validate("NativeReadRequest", params); err != nil {
+		return stepOutcome{Err: err}
 	}
-	return observation, refs, nil
+	waiting := request.Wait && request.Property != "count" && request.Property != "keyboardVisible"
+	timeout := 10 * time.Second
+	if request.TimeoutMs != nil {
+		if *request.TimeoutMs <= 0 {
+			waiting = false
+		} else {
+			timeout = time.Duration(*request.TimeoutMs) * time.Millisecond
+		}
+	}
+	deadline := time.Now().Add(timeout)
+	result := contracts.NativeReadResult{ReadID: store.ID("read"), Property: request.Property, EvidenceRefs: []string{}}
+	for {
+		observation, err := c.observeTree(ctx)
+		if err != nil {
+			return stepOutcome{Err: err}
+		}
+		read, err := readObservationProperty(observation, request)
+		if err != nil {
+			return stepOutcome{Err: err}
+		}
+		if read.Available || !waiting || time.Now().After(deadline) {
+			read.ReadID = result.ReadID
+			return stepOutcome{Value: read, Target: operationTarget("native.read", params)}
+		}
+		select {
+		case <-ctx.Done():
+			return stepOutcome{Err: ctx.Err()}
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func readObservationProperty(observation contracts.Observation, request contracts.NativeReadRequest) (contracts.NativeReadResult, error) {
+	result := contracts.NativeReadResult{Property: request.Property, EvidenceRefs: []string{}}
+	if request.Property == "keyboardVisible" {
+		if observation.KeyboardVisible == nil {
+			result.Code = "KEYBOARD_STATE_UNAVAILABLE"
+			return result, nil
+		}
+		result.Available, result.Value = true, *observation.KeyboardVisible
+		return result, nil
+	}
+	resolved, err := uiselect.Resolve(observation, request.Selector)
+	if err != nil {
+		return result, err
+	}
+	switch {
+	case !resolved.Complete:
+		result.Code = "SELECTOR_RESOLUTION_UNVERIFIED"
+	case request.Property == "count":
+		result.Available, result.Value = true, int64(len(resolved.Nodes))
+	case len(resolved.Nodes) > 1:
+		return result, errors.New("LOCATOR_AMBIGUOUS")
+	case len(resolved.Nodes) == 0:
+		result.Code = "LOCATOR_NOT_FOUND"
+	default:
+		value, available := uiselect.Attribute(resolved.Nodes[0], request.Property)
+		if !available {
+			result.Code = "ATTRIBUTE_UNAVAILABLE"
+			break
+		}
+		result.Available, result.Value = true, value
+	}
+	return result, nil
+}
+
+func uiAssertionOutcome(assertion *rundir.Assertion, target string, matched, known bool, actual string, err error) stepOutcome {
+	if assertion != nil {
+		assertion.Actual = actual
+	}
+	if err != nil {
+		return stepOutcome{Target: target, Assertion: assertion, Err: err}
+	}
+	if !known {
+		return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("ASSERTION_UNVERIFIED: " + actual)}
+	}
+	if !matched {
+		return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("ASSERTION_FAILED: " + actual)}
+	}
+	return stepOutcome{Target: target, Assertion: assertion, Value: map[string]any{"status": "pass"}}
+}
+
+// uiCondition evaluates one assertion matcher on one actual tree.
+func uiCondition(observation contracts.Observation, matcher string, expected any, selector any, app string) (matched, known bool, actual string, err error) {
+	if app != "" && observation.AppContext != app {
+		return false, true, "app " + observation.AppContext + " is not " + app, nil
+	}
+	if matcher == "keyboardVisible" {
+		want, ok := expected.(bool)
+		if !ok {
+			return false, false, "", errors.New("UI_KEYBOARD_EXPECTATION_REQUIRED")
+		}
+		if observation.KeyboardVisible == nil {
+			return false, false, "keyboard state unavailable", nil
+		}
+		return *observation.KeyboardVisible == want, true, fmt.Sprintf("keyboardVisible=%v", *observation.KeyboardVisible), nil
+	}
+	if matcher != "text" && matcher != "visible" && matcher != "checked" {
+		return false, false, "", errors.New("UNKNOWN_UI_MATCHER")
+	}
+	resolved, err := uiselect.Resolve(observation, selector)
+	if err != nil {
+		return false, false, "", err
+	}
+	if !resolved.Complete {
+		return false, false, strings.Join(resolved.UnavailableReasons, ","), nil
+	}
+	if matcher == "visible" {
+		want := true
+		if value, ok := expected.(bool); ok {
+			want = value
+		}
+		if len(resolved.Nodes) == 0 {
+			return !want, true, "element absent", nil
+		}
+		if len(resolved.Nodes) > 1 {
+			return false, true, fmt.Sprintf("%d elements matched", len(resolved.Nodes)), nil
+		}
+		node := resolved.Nodes[0]
+		if node.Visible == nil {
+			return false, false, "visibility unavailable", nil
+		}
+		return *node.Visible == want, true, fmt.Sprintf("visible=%v", *node.Visible), nil
+	}
+	if len(resolved.Nodes) == 0 {
+		return false, true, "element absent", nil
+	}
+	if len(resolved.Nodes) > 1 {
+		return false, true, fmt.Sprintf("%d elements matched", len(resolved.Nodes)), nil
+	}
+	node := resolved.Nodes[0]
+	if matcher == "text" {
+		want, ok := expected.(string)
+		if !ok {
+			return false, false, "", errors.New("UI_TEXT_EXPECTATION_REQUIRED")
+		}
+		return node.Text == want, true, node.Text, nil
+	}
+	want, ok := expected.(bool)
+	if !ok {
+		return false, false, "", errors.New("UI_CHECKED_EXPECTATION_REQUIRED")
+	}
+	if node.Checked == nil {
+		return false, false, "checked state unavailable", nil
+	}
+	return *node.Checked == want, true, fmt.Sprintf("checked=%v", *node.Checked), nil
+}
+
+func cloneParams(params map[string]any) map[string]any {
+	cloned := make(map[string]any, len(params)+1)
+	for key, value := range params {
+		cloned[key] = value
+	}
+	return cloned
+}
+
+func rundirAssertion(id, kind string, expected any, actual string) *rundir.Assertion {
+	encoded, _ := json.Marshal(expected)
+	return &rundir.Assertion{ID: id, Kind: kind, Expected: string(encoded), Actual: actual}
+}
+
+func checkValue(params map[string]any) stepOutcome {
+	id := getString(params, "obligationId")
+	expected, _ := json.Marshal(params["expected"])
+	actual, _ := json.Marshal(params["actual"])
+	assertion := &rundir.Assertion{ID: id, Kind: "value", Expected: string(expected), Actual: string(actual)}
+	if string(expected) == string(actual) {
+		return stepOutcome{Assertion: assertion, Value: map[string]any{"status": "pass", "obligationId": id}}
+	}
+	return stepOutcome{Assertion: assertion, Err: fmt.Errorf("ASSERTION_FAILED: expected %s, got %s", expected, actual)}
+}
+
+func durationParam(params map[string]any, fallback time.Duration) time.Duration {
+	if value, ok := contracts.JSONInteger(params["timeoutMs"]); ok && value > 0 {
+		return time.Duration(value) * time.Millisecond
+	}
+	return fallback
 }

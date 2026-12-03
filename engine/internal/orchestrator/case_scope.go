@@ -2,33 +2,498 @@ package orchestrator
 
 import (
 	"context"
-	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/store"
-	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/recording"
+	"dev.vilox/engine/internal/rundir"
+	"dev.vilox/engine/internal/workersup"
 )
 
-func (o *Orchestrator) caseWorkspace(ctx context.Context, workspace, id string) error {
-	var draft struct{ WorkspaceID string }
-	if _, err := o.Store.Get(ctx, "case_draft", id, &draft); err == nil {
-		if draft.WorkspaceID != workspace {
-			return errors.New("FORBIDDEN")
-		}
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return err
+type CaseSummary struct {
+	Path      string   `json:"path"`
+	Title     string   `json:"title"`
+	Platforms []string `json:"platforms"`
+	Verified  bool     `json:"verified"`
+	LastRunID string   `json:"lastRunId,omitempty"`
+}
+
+type CaseView struct {
+	Path     string           `json:"path"`
+	Source   string           `json:"source"`
+	Steps    []recording.Step `json:"steps,omitempty"`
+	Editable bool             `json:"editable"`
+}
+
+type CaseCheck struct {
+	OK     bool             `json:"ok"`
+	Errors []CaseParseError `json:"errors"`
+}
+
+type caseMarks struct {
+	verified  bool
+	lastRunID string
+}
+
+func (o *Orchestrator) caseRoot(ctx context.Context, workspace string) (contracts.Workspace, *os.Root, error) {
+	w, err := o.workspaceRecord(ctx, workspace)
+	if err != nil {
+		return contracts.Workspace{}, nil, err
 	}
-	versions, err := o.Store.List(ctx, "case_version", "")
+	root, err := os.OpenRoot(w.Root)
+	if err != nil {
+		return contracts.Workspace{}, nil, err
+	}
+	return w, root, nil
+}
+
+func normalizeCasePath(root, given string) (string, error) {
+	name := strings.TrimSpace(given)
+	if name == "" {
+		return "", errors.New("CASE_PATH_REQUIRED")
+	}
+	if filepath.IsAbs(name) {
+		relative, err := filepath.Rel(root, name)
+		if err != nil {
+			return "", errors.New("CASE_PATH_INVALID")
+		}
+		name = relative
+	}
+	name = filepath.ToSlash(filepath.Clean(name))
+	if !fs.ValidPath(name) || name == "." || strings.Contains(name, "\\") {
+		return "", errors.New("CASE_PATH_INVALID")
+	}
+	if !strings.HasPrefix(name, "cases/") || !strings.HasSuffix(name, ".vilox.ts") {
+		return "", errors.New("CASE_PATH_INVALID")
+	}
+	for _, segment := range strings.Split(name, "/") {
+		if segment == "__baselines__" || segment == ".." || segment == "." {
+			return "", errors.New("CASE_PATH_INVALID")
+		}
+	}
+	return name, nil
+}
+
+var (
+	caseTitlePattern     = regexp.MustCompile(`(?s)\btest\s*\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')`)
+	casePlatformsPattern = regexp.MustCompile(`(?s)\bplatforms\s*:\s*\[([^\]]*)\]`)
+	caseStringPattern    = regexp.MustCompile(`(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')`)
+)
+
+func unquoteCaseString(value string) string {
+	if strings.HasPrefix(value, `"`) {
+		if decoded, err := strconv.Unquote(value); err == nil {
+			return decoded
+		}
+	}
+	return value
+}
+
+func caseMetadata(source string) (string, []string) {
+	title := ""
+	if match := caseTitlePattern.FindStringSubmatch(source); len(match) == 3 {
+		value := match[1]
+		if value == "" {
+			value = match[2]
+		}
+		title = unquoteCaseString(value)
+	}
+	platforms := []string{}
+	if match := casePlatformsPattern.FindStringSubmatch(source); len(match) == 2 {
+		for _, item := range caseStringPattern.FindAllStringSubmatch(match[1], -1) {
+			value := item[1]
+			if value == "" {
+				value = item[2]
+			}
+			if value != "" {
+				platforms = append(platforms, unquoteCaseString(value))
+			}
+		}
+	}
+	return title, platforms
+}
+
+func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string) (map[string]caseMarks, error) {
+	w, err := o.workspaceRecord(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	runs, err := rundir.List(w.Root)
+	if err != nil {
+		return nil, err
+	}
+	marks := map[string]caseMarks{}
+	for _, summary := range runs {
+		if summary.Kind != "qualify" {
+			continue
+		}
+		run, err := rundir.Open(w.Root, summary.RunID)
+		if err != nil {
+			return nil, err
+		}
+		results := run.Results()
+		for _, item := range run.Plan().Cases {
+			if _, exists := marks[item.CaseID]; exists {
+				continue
+			}
+			cells := 0
+			verified := summary.Status == rundir.StatusPassed
+			for _, result := range results {
+				if result.CaseID != item.CaseID {
+					continue
+				}
+				cells++
+				if result.Status != rundir.StatusPassed {
+					verified = false
+				}
+			}
+			if cells == 0 {
+				verified = false
+			}
+			marks[item.CaseID] = caseMarks{verified: verified, lastRunID: summary.RunID}
+		}
+	}
+	return marks, nil
+}
+
+func (o *Orchestrator) ListCases(ctx context.Context, workspace string) ([]CaseSummary, error) {
+	_, root, err := o.caseRoot(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	marks, err := o.qualificationMarks(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	items := []CaseSummary{}
+	err = fs.WalkDir(root.FS(), "cases", func(name string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if errors.Is(walkErr, fs.ErrNotExist) && name == "cases" {
+				return fs.SkipAll
+			}
+			return walkErr
+		}
+		if entry.IsDir() {
+			if entry.Name() == "__baselines__" {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		relative := filepath.ToSlash(name)
+		if !strings.HasSuffix(relative, ".vilox.ts") {
+			return nil
+		}
+		body, err := root.ReadFile(filepath.FromSlash(relative))
+		if err != nil {
+			return err
+		}
+		title, platforms := caseMetadata(string(body))
+		item := CaseSummary{Path: relative, Title: title, Platforms: platforms}
+		if mark, exists := marks[relative]; exists {
+			item.Verified, item.LastRunID = mark.verified, mark.lastRunID
+		}
+		items = append(items, item)
+		return nil
+	})
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Path < items[j].Path })
+	return items, nil
+}
+
+func (o *Orchestrator) ReadCase(ctx context.Context, workspace, original string) (CaseView, error) {
+	w, root, err := o.caseRoot(ctx, workspace)
+	if err != nil {
+		return CaseView{}, err
+	}
+	defer root.Close()
+	name, err := normalizeCasePath(w.Root, original)
+	if err != nil {
+		return CaseView{}, err
+	}
+	body, err := root.ReadFile(filepath.FromSlash(name))
+	if err != nil {
+		return CaseView{}, err
+	}
+	outline, err := o.outlineCase(ctx, filepath.Join(w.Root, filepath.FromSlash(name)))
+	if err != nil {
+		return CaseView{}, err
+	}
+	view := CaseView{Path: name, Source: string(body), Editable: outline.Editable}
+	if outline.Editable {
+		view.Steps = outline.Steps
+	}
+	return view, nil
+}
+
+func (o *Orchestrator) CheckCase(ctx context.Context, workspace, original string) (CaseCheck, error) {
+	w, root, err := o.caseRoot(ctx, workspace)
+	if err != nil {
+		return CaseCheck{}, err
+	}
+	defer root.Close()
+	name, err := normalizeCasePath(w.Root, original)
+	if err != nil {
+		return CaseCheck{}, err
+	}
+	if _, err := root.Stat(filepath.FromSlash(name)); err != nil {
+		return CaseCheck{}, err
+	}
+	outline, err := o.outlineCase(ctx, filepath.Join(w.Root, filepath.FromSlash(name)))
+	if err != nil {
+		return CaseCheck{}, err
+	}
+	if len(outline.Errors) > 0 {
+		return CaseCheck{OK: false, Errors: outline.Errors}, nil
+	}
+	_, err = o.Collect(ctx, workspace, []string{name}, nil, "")
+	if err != nil {
+		return CaseCheck{OK: false, Errors: []CaseParseError{collectCaseError(err)}}, nil
+	}
+	return CaseCheck{OK: true, Errors: []CaseParseError{}}, nil
+}
+
+var collectLinePattern = regexp.MustCompile(`:(\d+):(\d+):`)
+
+func collectCaseError(err error) CaseParseError {
+	message := err.Error()
+	var author *workersup.AuthorError
+	if errors.As(err, &author) {
+		if author.Message != "" {
+			message = author.Code + ": " + author.Message
+		}
+	}
+	line := 1
+	if match := collectLinePattern.FindStringSubmatch(message); len(match) == 3 {
+		if parsed, parseErr := strconv.Atoi(match[1]); parseErr == nil && parsed > 0 {
+			line = parsed
+		}
+	}
+	return CaseParseError{Line: line, Message: message}
+}
+
+func (o *Orchestrator) DeleteCase(ctx context.Context, workspace, original string) error {
+	w, root, err := o.caseRoot(ctx, workspace)
 	if err != nil {
 		return err
 	}
-	for _, raw := range versions {
-		var version contracts.CaseVersion
-		if err = json.Unmarshal(raw, &version); err != nil {
-			return err
+	defer root.Close()
+	name, err := normalizeCasePath(w.Root, original)
+	if err != nil {
+		return err
+	}
+	info, err := root.Stat(filepath.FromSlash(name))
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return errors.New("CASE_PATH_IS_DIRECTORY")
+	}
+	return root.Remove(filepath.FromSlash(name))
+}
+
+func (o *Orchestrator) SaveCase(ctx context.Context, workspace, original string, source *string, steps []recording.Step) (CaseView, error) {
+	w, root, err := o.caseRoot(ctx, workspace)
+	if err != nil {
+		return CaseView{}, err
+	}
+	defer root.Close()
+	name, err := normalizeCasePath(w.Root, original)
+	if err != nil {
+		return CaseView{}, err
+	}
+	if source != nil {
+		if steps != nil {
+			return CaseView{}, errors.New("CASE_SOURCE_AND_STEPS_EXCLUSIVE")
 		}
-		if version.CaseID == id && version.WorkspaceID != workspace {
-			return errors.New("FORBIDDEN")
+		if err := writeCaseFile(root, name, []byte(*source)); err != nil {
+			return CaseView{}, err
+		}
+		return o.ReadCase(ctx, workspace, name)
+	}
+	if steps == nil {
+		return CaseView{}, errors.New("CASE_SOURCE_OR_STEPS_REQUIRED")
+	}
+	existing, readErr := root.ReadFile(filepath.FromSlash(name))
+	var generated string
+	if errors.Is(readErr, os.ErrNotExist) {
+		title := strings.TrimSuffix(path.Base(name), ".vilox.ts")
+		generated, err = recording.Source(title, steps)
+		if err != nil {
+			return CaseView{}, err
+		}
+	} else if readErr != nil {
+		return CaseView{}, readErr
+	} else {
+		outline, err := o.outlineCase(ctx, filepath.Join(w.Root, filepath.FromSlash(name)))
+		if err != nil {
+			return CaseView{}, err
+		}
+		if !outline.Editable {
+			return CaseView{}, errors.New("CASE_NOT_LINEAR")
+		}
+		generated, err = replaceCaseBody(string(existing), outline, steps)
+		if err != nil {
+			return CaseView{}, err
 		}
 	}
+	if err := writeCaseFile(root, name, []byte(generated)); err != nil {
+		return CaseView{}, err
+	}
+	return o.ReadCase(ctx, workspace, name)
+}
+
+// ExecuteRecordingPrefix replays the selected step and everything before it
+// through the normal TypeScript executor. The temporary run lives below
+// .vilox so a recording gesture never becomes a visible run.
+func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, workspace, original, deviceID string, fromStep int) error {
+	w, root, err := o.caseRoot(ctx, workspace)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	name, err := normalizeCasePath(w.Root, original)
+	if err != nil {
+		return err
+	}
+	body, err := root.ReadFile(filepath.FromSlash(name))
+	if err != nil {
+		return err
+	}
+	outline, err := o.outlineCase(ctx, filepath.Join(w.Root, filepath.FromSlash(name)))
+	if err != nil {
+		return err
+	}
+	if !outline.Editable || fromStep < 0 || fromStep >= len(outline.Steps) {
+		return errors.New("RECORDING_FROM_STEP_INVALID")
+	}
+	prefix, err := replaceCaseBody(string(body), outline, outline.Steps[:fromStep+1])
+	if err != nil {
+		return err
+	}
+	definition, err := o.CollectSource(ctx, workspace, prefix, nil, "")
+	if err != nil {
+		return err
+	}
+	if len(definition.Manifest) != 1 {
+		return errors.New("RECORDING_PREFIX_TEST_REQUIRED")
+	}
+	device, err := o.Authority.LiveDevice(ctx, deviceID)
+	if err != nil {
+		return err
+	}
+	provider := o.Providers[device.Platform]
+	if provider == nil {
+		return errors.New("PROVIDER_UNAVAILABLE")
+	}
+	cacheRoot := filepath.Join(w.Root, ".vilox")
+	if err := os.MkdirAll(cacheRoot, 0755); err != nil {
+		return err
+	}
+	tempRoot, err := os.MkdirTemp(cacheRoot, "recording-prefix-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tempRoot)
+	test := definition.Manifest[0]
+	run, err := rundir.Create(tempRoot, rundir.Plan{
+		Kind: "recording",
+		Cases: []rundir.Case{{
+			CaseID: name, Path: name, Title: outline.Title, TestID: test.TestID,
+		}},
+		Devices: []string{deviceID},
+	})
+	if err != nil {
+		return err
+	}
+	release, err := o.Authority.AcquireDevice(deviceID, "recording-prefix")
+	if err != nil {
+		return err
+	}
+	defer release()
+	o.appCommits.Store(deviceID, "master")
+	defer o.appCommits.Delete(deviceID)
+	if err := run.Begin(); err != nil {
+		return err
+	}
+	cell := run.Cell(name, deviceID)
+	if err := o.ExecuteCell(ctx, CellJob{
+		Run: run, Cell: cell, Definition: definition, Test: test,
+		CasePath: name, Device: device, Provider: provider,
+	}); err != nil {
+		return err
+	}
+	result := lastCellResult(run, name, deviceID)
+	if result.Status != rundir.StatusPassed {
+		if result.Reason != "" {
+			return fmt.Errorf("RECORDING_PREFIX_FAILED: %s", result.Reason)
+		}
+		return errors.New("RECORDING_PREFIX_FAILED")
+	}
 	return nil
+}
+
+func writeCaseFile(root *os.Root, name string, body []byte) error {
+	full := filepath.FromSlash(name)
+	if err := root.MkdirAll(filepath.Dir(full), 0755); err != nil {
+		return err
+	}
+	return root.WriteFile(full, body, 0644)
+}
+
+func replaceCaseBody(source string, outline CaseOutline, steps []recording.Step) (string, error) {
+	if outline.BodyStart < 0 || outline.BodyEnd < outline.BodyStart || outline.BodyEnd > len(source) {
+		return "", errors.New("CASE_BODY_UNAVAILABLE")
+	}
+	body, err := recording.RenderBody(steps, outline.Indent)
+	if err != nil {
+		return "", err
+	}
+	closing := ""
+	if lineStart := strings.LastIndex(source[:outline.BodyEnd], "\n") + 1; lineStart < outline.BodyEnd {
+		prefix := source[lineStart:outline.BodyEnd]
+		if strings.TrimSpace(prefix) == "" {
+			closing = prefix
+		}
+	}
+	if closing == "" {
+		closing = strings.TrimSuffix(outline.Indent, "  ")
+	}
+	replacement := "\n"
+	if body != "" {
+		replacement += body + "\n"
+	}
+	replacement += closing
+	generated := source[:outline.BodyStart] + replacement + source[outline.BodyEnd:]
+	if strings.Contains(body, "expect(") && !strings.Contains(source[:outline.BodyStart], "expect") {
+		generated = ensureExpectImport(generated)
+	}
+	return generated, nil
+}
+
+func ensureExpectImport(source string) string {
+	pattern := regexp.MustCompile(`import\s*\{\s*([^}]*)\}\s*from\s*['"]@vilox/test['"]`)
+	if !pattern.MatchString(source) {
+		return source
+	}
+	return pattern.ReplaceAllStringFunc(source, func(line string) string {
+		match := pattern.FindStringSubmatch(line)
+		for _, name := range strings.Split(match[1], ",") {
+			if strings.TrimSpace(name) == "expect" {
+				return line
+			}
+		}
+		return strings.Replace(line, match[1], "expect, "+match[1], 1)
+	})
 }

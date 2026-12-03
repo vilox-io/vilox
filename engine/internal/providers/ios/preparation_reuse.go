@@ -2,29 +2,30 @@ package ios
 
 import (
 	"context"
+
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
-	"slices"
 )
 
-// xctestrun descriptors commonly remain byte-identical across native builds.
-// Reuse therefore includes the exact product graph frozen at preparation, not
-// just the descriptor. This work is only needed for an explicitly supplied build.
+// Reuse requires the prepared Runner to still be installed with the same
+// CFBundleVersion as the package now being requested.
 func (p *Provider) PreparationArtifactsMatch(ctx context.Context, record contracts.PreparationRecord, requested providers.Preparation) (bool, error) {
-	match, err := p.PlatformProvider.PreparationArtifactsMatch(ctx, record, requested)
-	if err != nil || requested.Artifact == "" {
-		return match, err
+	if requested.Artifact == "" {
+		return true, nil
 	}
-	_, _, actual, err := p.deliveryProducts(ctx, requested.Artifact)
+	_, runner, err := p.runnerBundle(ctx, requested.Artifact)
 	if err != nil {
 		return false, err
 	}
-	if !match {
-		return false, nil
-	}
-	expected, err := providers.PreparedTestProducts(record)
+	inventory, err := p.Apps(ctx, record.BaseDevice)
 	if err != nil {
 		return false, err
 	}
-	return slices.Equal(actual, expected), nil
+	for _, app := range inventory.Apps {
+		if app.AppID != runnerBundleID {
+			continue
+		}
+		return app.Version != "" && app.Version == runner.Version, nil
+	}
+	return false, nil
 }

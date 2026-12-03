@@ -267,296 +267,6 @@
         }
       ]
     },
-    "HarmonyCertificateMaterial": {
-      "type": "object",
-      "properties": {
-        "operationId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "deviceId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "preparationId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "networkSessionId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "caDer": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 12000
-        },
-        "caSha256": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        }
-      },
-      "required": [
-        "operationId",
-        "deviceId",
-        "preparationId",
-        "networkSessionId",
-        "caDer",
-        "caSha256"
-      ],
-      "additionalProperties": false
-    },
-    "HarmonyCertificateOperation": {
-      "type": "object",
-      "properties": {
-        "operationId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "currentOperationId": {
-          "type": "string"
-        },
-        "record": {
-          "$ref": "#/$defs/HarmonyCertificateRecord"
-        }
-      },
-      "required": [
-        "operationId",
-        "currentOperationId",
-        "record"
-      ],
-      "additionalProperties": false
-    },
-    "HarmonyCertificateRecord": {
-      "type": "object",
-      "properties": {
-        "version": {
-          "type": "integer",
-          "const": 1
-        },
-        "request": {
-          "$ref": "#/$defs/HarmonyCertificateMaterial"
-        },
-        "material": {
-          "$ref": "#/$defs/HarmonyCertificateValidation"
-        },
-        "trust": {
-          "$ref": "#/$defs/HarmonyCertificateTrust"
-        },
-        "lastCompleteTrust": {
-          "$ref": "#/$defs/HarmonyCertificateTrust",
-          "x-preserve-presence": true
-        },
-        "querySequence": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "actions": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/HarmonyCertificateUIAction"
-          }
-        },
-        "updatedAt": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "version",
-        "request",
-        "material",
-        "trust",
-        "querySequence",
-        "actions",
-        "updatedAt"
-      ],
-      "additionalProperties": false
-    },
-    "HarmonyCertificateTrust": {
-      "type": "object",
-      "properties": {
-        "state": {
-          "type": "string",
-          "enum": [
-            "not_queried",
-            "absent",
-            "enabled",
-            "disabled",
-            "unsupported",
-            "permission_denied",
-            "unknown"
-          ]
-        },
-        "scope": {
-          "type": "string",
-          "const": "current_user"
-        },
-        "observedAt": {
-          "type": "string"
-        },
-        "matches": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/HarmonyCertificateTrustMatch"
-          }
-        },
-        "sdkCode": {
-          "type": "integer",
-          "x-preserve-presence": true
-        },
-        "error": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "state",
-        "scope",
-        "observedAt",
-        "matches"
-      ],
-      "additionalProperties": false
-    },
-    "HarmonyCertificateTrustMatch": {
-      "type": "object",
-      "properties": {
-        "uri": {
-          "type": "string",
-          "minLength": 1
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "systemCaDer": {
-          "type": "string",
-          "minLength": 1
-        },
-        "derSha256": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "fingerprintSha256": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "subjectName": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "uri",
-        "enabled",
-        "systemCaDer",
-        "derSha256",
-        "fingerprintSha256",
-        "subjectName"
-      ],
-      "additionalProperties": false
-    },
-    "HarmonyCertificateUIAction": {
-      "type": "object",
-      "properties": {
-        "actionId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "kind": {
-          "type": "string",
-          "enum": [
-            "export",
-            "manager"
-          ]
-        },
-        "stage": {
-          "type": "string",
-          "enum": [
-            "file_dialog",
-            "file_write",
-            "manager_page"
-          ]
-        },
-        "state": {
-          "type": "string",
-          "enum": [
-            "dispatched",
-            "saved",
-            "opened",
-            "cancelled",
-            "unsupported",
-            "permission_denied",
-            "blocked",
-            "unknown"
-          ]
-        },
-        "admittedAt": {
-          "type": "string",
-          "minLength": 1
-        },
-        "observedAt": {
-          "type": "string",
-          "minLength": 1
-        },
-        "uri": {
-          "type": "string",
-          "minLength": 1
-        },
-        "fileSha256": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "sdkCode": {
-          "type": "integer",
-          "x-preserve-presence": true
-        },
-        "error": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "actionId",
-        "kind",
-        "stage",
-        "state",
-        "admittedAt"
-      ],
-      "additionalProperties": false
-    },
-    "HarmonyCertificateValidation": {
-      "type": "object",
-      "properties": {
-        "derBytes": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 8196
-        },
-        "selfSignedCA": {
-          "type": "boolean",
-          "const": true
-        },
-        "checkedAt": {
-          "type": "string",
-          "minLength": 1
-        },
-        "notBefore": {
-          "type": "string",
-          "minLength": 1
-        },
-        "notAfter": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "derBytes",
-        "selfSignedCA",
-        "checkedAt",
-        "notBefore",
-        "notAfter"
-      ],
-      "additionalProperties": false
-    },
     "IOSAgentControlBinding": {
       "type": "object",
       "properties": {
@@ -588,9 +298,6 @@
           "type": "string",
           "minLength": 1
         },
-        "sourceIdentity": {
-          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
-        },
         "state": {
           "type": "string",
           "enum": [
@@ -615,7 +322,6 @@
         "engineIdentity",
         "bootstrapSHA256",
         "agentIncarnationId",
-        "sourceIdentity",
         "state",
         "observedAt"
       ],
@@ -659,9 +365,6 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
         },
-        "delivery": {
-          "$ref": "#/$defs/IOSPacketTunnelDeliveryIdentity"
-        },
         "networkSessionId": {
           "type": "string",
           "minLength": 1
@@ -676,7 +379,6 @@
         "principalId",
         "engineIdentity",
         "nonce",
-        "delivery",
         "networkSessionId"
       ],
       "additionalProperties": false
@@ -784,9 +486,6 @@
           "type": "string",
           "minLength": 1
         },
-        "sourceIdentity": {
-          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
-        },
         "state": {
           "type": "string",
           "enum": [
@@ -821,7 +520,6 @@
         "nonce",
         "payloadSHA256",
         "agentIncarnationId",
-        "sourceIdentity",
         "state",
         "quiescent",
         "observedAt",
@@ -950,9 +648,6 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
         },
-        "sourceIdentity": {
-          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
-        },
         "fenceRequestId": {
           "type": "string",
           "minLength": 1
@@ -979,7 +674,6 @@
       "required": [
         "owner",
         "planHash",
-        "sourceIdentity",
         "fenceRequestId",
         "eventHighWatermark",
         "generationFenced",
@@ -1115,677 +809,6 @@
       ],
       "additionalProperties": false,
       "description": "Independent retirement of the exact current iOS PacketTunnel source. Agent-control bootstrap/incarnation ownership and quiescence are separate from actual extension packet producers, joined Host carrier and Session configuration baseline restoration. Does not settle an original unknown Stop or infer a kernel boot from a process UUID."
-    },
-    "IOSPacketTunnelCaptureScope": {
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "connection"
-        }
-      },
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "description": "Ordinary unmanaged iPhone destination-IP VPN scope. This is not per-App attribution or approval."
-    },
-    "IOSPacketTunnelCarrierTLS": {
-      "type": "object",
-      "properties": {
-        "version": {
-          "type": "string",
-          "const": "tls13"
-        },
-        "serverSPKISHA256": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "protocol": {
-          "type": "string",
-          "const": "vilox-ip-v1"
-        }
-      },
-      "required": [
-        "version",
-        "serverSPKISHA256",
-        "protocol"
-      ],
-      "additionalProperties": false,
-      "description": "Authenticated carrier identity delivered over the already paired control path. This server SPKI identity is independent of the HTTP interception CA."
-    },
-    "IOSPacketTunnelConfigurationLeaseFacts": {
-      "type": "object",
-      "properties": {
-        "leaseId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "networkSessionId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "configurationId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "baselineHash": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "state": {
-          "type": "string",
-          "enum": [
-            "not-acquired",
-            "held",
-            "retained-inactive",
-            "restoring",
-            "restored",
-            "unknown"
-          ]
-        },
-        "configurationHash": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "observedAt": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "leaseId",
-        "networkSessionId",
-        "configurationId",
-        "baselineHash",
-        "state"
-      ],
-      "additionalProperties": false,
-      "description": "Session-owned temporary settings evidence. leaseId equals networkSessionId and the plan configurationLeaseId. configurationId identifies the installation's exact Vilox profile. baselineHash records the initial preflight configuration, including genuine absence. configurationHash is an actual readback. retained-inactive means the OS is disconnected with on-demand disabled between captures of this Session. Session closure drops its temporary settings and confirms the ownerless persistent configuration, or true absence if the first profile was never installed.",
-      "allOf": [
-        {
-          "if": {
-            "properties": {
-              "state": {
-                "enum": [
-                  "held",
-                  "retained-inactive",
-                  "restored"
-                ]
-              }
-            },
-            "required": [
-              "state"
-            ]
-          },
-          "then": {
-            "required": [
-              "configurationHash",
-              "observedAt"
-            ]
-          }
-        }
-      ]
-    },
-    "IOSPacketTunnelDNSPolicy": {
-      "type": "object",
-      "properties": {
-        "source": {
-          "type": "string",
-          "const": "macos-primary-service-unicast"
-        },
-        "primaryServiceId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "networkIdentity": {
-          "type": "string",
-          "minLength": 1
-        },
-        "resolverAddress": {
-          "type": "string",
-          "minLength": 1
-        },
-        "hash": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        }
-      },
-      "required": [
-        "source",
-        "primaryServiceId",
-        "networkIdentity",
-        "resolverAddress",
-        "hash"
-      ],
-      "additionalProperties": false,
-      "description": "Frozen ordinary unicast DNS from the actual Mac primary service. resolverAddress is its selected numeric IP:port endpoint; hash binds source/service/network/endpoint. No implicit resolver failover, split-DNS equivalence, or synthetic OS lookup response is implied."
-    },
-    "IOSPacketTunnelDeliveryIdentity": {
-      "type": "object",
-      "properties": {
-        "agentBundleId": {
-          "type": "string",
-          "const": "dev.vilox.agent"
-        },
-        "providerBundleId": {
-          "type": "string",
-          "const": "dev.vilox.agent.packet-tunnel"
-        },
-        "agentExecutableSHA256": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "providerExecutableSHA256": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "agentSignerSHA256": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "providerSignerSHA256": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        }
-      },
-      "required": [
-        "agentBundleId",
-        "providerBundleId",
-        "agentExecutableSHA256",
-        "providerExecutableSHA256",
-        "agentSignerSHA256",
-        "providerSignerSHA256"
-      ],
-      "additionalProperties": false,
-      "description": "Frozen host-verified delivery identity from the exact signed App and embedded extension plus installation receipt. Signer hashes are host artifact evidence, not an iPhone public-API signature observation. Native checks actual own and embedded executable hashes during the explicit foreground VPN configuration observation; a source-only shared-journal read does not claim that readback."
-    },
-    "IOSPacketTunnelIPv4": {
-      "type": "object",
-      "properties": {
-        "address": {
-          "type": "string",
-          "format": "ipv4"
-        },
-        "subnetMask": {
-          "type": "string",
-          "format": "ipv4"
-        }
-      },
-      "required": [
-        "address",
-        "subnetMask"
-      ],
-      "additionalProperties": false,
-      "description": "Local virtual IPv4 interface settings. includeAllNetworks owns the route policy; ignored includedRoutes/excludedRoutes are not accepted as a second policy."
-    },
-    "IOSPacketTunnelIPv6": {
-      "type": "object",
-      "properties": {
-        "address": {
-          "type": "string",
-          "format": "ipv6"
-        },
-        "prefixLength": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 128
-        }
-      },
-      "required": [
-        "address",
-        "prefixLength"
-      ],
-      "additionalProperties": false,
-      "description": "Local virtual IPv6 interface settings under the same includeAllNetworks policy."
-    },
-    "IOSPacketTunnelPlan": {
-      "type": "object",
-      "properties": {
-        "sourceIdentity": {
-          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
-        },
-        "configurationBaselineHash": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$",
-          "description": "The actual original configuration fingerprint observed when this network Session first acquires its configuration lease. It remains the original baseline for every derived capture plan, never the retained profile fingerprint from an intervening capture stop."
-        },
-        "persistentConfigurationHash": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$",
-          "description": "The exact ownerless, non-on-demand Vilox configuration this installation retains between sessions. This target is separate from the actual preflight baseline, which can be absent on first use."
-        },
-        "captureScope": {
-          "$ref": "#/$defs/IOSPacketTunnelCaptureScope"
-        },
-        "routingMethod": {
-          "type": "string",
-          "const": "destination-ip"
-        },
-        "engineIdentity": {
-          "type": "string",
-          "minLength": 1
-        },
-        "carrierAddress": {
-          "type": "string",
-          "minLength": 1
-        },
-        "carrierTLS": {
-          "$ref": "#/$defs/IOSPacketTunnelCarrierTLS"
-        },
-        "carrierTokenSHA256": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "ipv4": {
-          "$ref": "#/$defs/IOSPacketTunnelIPv4"
-        },
-        "ipv6": {
-          "$ref": "#/$defs/IOSPacketTunnelIPv6"
-        },
-        "dnsServers": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "uniqueItems": true,
-          "minItems": 2
-        },
-        "dnsPolicy": {
-          "$ref": "#/$defs/IOSPacketTunnelDNSPolicy"
-        },
-        "mtu": {
-          "type": "integer",
-          "const": 1280
-        },
-        "includeAllNetworks": {
-          "type": "boolean",
-          "const": true
-        },
-        "excludeLocalNetworks": {
-          "type": "boolean",
-          "const": false
-        },
-        "excludeDeviceCommunication": {
-          "type": "boolean",
-          "const": true
-        },
-        "excludeAPNs": {
-          "type": "boolean"
-        },
-        "excludeCellularServices": {
-          "type": "boolean"
-        },
-        "mandatoryPlatformExceptions": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "uniqueItems": true,
-          "minItems": 1
-        },
-        "authorizationPolicyHash": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$",
-          "description": "Stable authorization policy SHA256. Compute over canonical JSON of the complete IOSPacketTunnelPlan object after removing authorizationPolicyHash and carrierTokenSHA256 and replacing carrierAddress with its parsed numeric host only, without port or IPv6 brackets. Normalize that IP through inet_pton/inet_ntop semantics (compressed lowercase IPv6); all remaining fields, including captureCASHA256, source/configuration baseline, Engine/TLS identity, DNS and route settings, are retained exactly. The policy projection excludes owner; the separate complete plan hash retains the exact original owner and all plan fields."
-        },
-        "captureCASHA256": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$",
-          "description": "SHA256 of the actual capture interception CA DER certificate bytes (the ca.cer material), independent of the carrier TLS SPKI. Changes require a new approved policy and do not imply device or App trust."
-        },
-        "configurationLeaseId": {
-          "type": "string",
-          "minLength": 1,
-          "description": "The exact owning networkSessionId. The Session owns the original VPN configuration baseline and reusable inactive profile independently of each capture owner/generation. This lease identity is retained in authorizationPolicyHash."
-        }
-      },
-      "required": [
-        "sourceIdentity",
-        "configurationBaselineHash",
-        "persistentConfigurationHash",
-        "captureScope",
-        "routingMethod",
-        "engineIdentity",
-        "carrierAddress",
-        "carrierTLS",
-        "carrierTokenSHA256",
-        "ipv4",
-        "ipv6",
-        "dnsServers",
-        "dnsPolicy",
-        "mtu",
-        "includeAllNetworks",
-        "excludeLocalNetworks",
-        "excludeDeviceCommunication",
-        "excludeAPNs",
-        "excludeCellularServices",
-        "mandatoryPlatformExceptions",
-        "authorizationPolicyHash",
-        "captureCASHA256",
-        "configurationLeaseId"
-      ],
-      "additionalProperties": false,
-      "description": "Frozen iOS >=17.4 connection plan. Both IP families are claimed by includeAllNetworks, with explicit supported OS exclusions; route-list policy fields are intentionally absent. The hash is SHA256 of UTF-8 canonical JSON {owner,iosPacketTunnelPlan}: recursive lexicographic object keys, no whitespace, no slash/HTML/non-ASCII escaping, integer JSON numbers, absent optional fields omitted. Only the authentication token fingerprint is public; carrierToken remains protected mutation input. The initial user approval reviews this exact complete plan/hash. A frozen definition may derive a new exact owner/plan/token and owned listener port within the same Engine/session/binding only when the approved authorizationPolicyHash and source remain unchanged and the Engine proves that transition by its original binding/definition CAS. Any source or policy change requires new authorization; policy equality never migrates a grant to another session, binding or definition."
-    },
-    "IOSPacketTunnelRoutingFacts": {
-      "type": "object",
-      "properties": {
-        "supported": {
-          "type": "boolean"
-        },
-        "minimumOSVersion": {
-          "type": "string",
-          "const": "17.4"
-        },
-        "sourceIdentity": {
-          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
-        },
-        "configurationBaselineHash": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "persistentConfigurationHash": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$",
-          "description": "Canonical idle settings for the installation's Vilox test profile. A present idle configuration must match this target. When preflight observes absence, the target only describes what a subsequent approved install may create."
-        },
-        "systemVPNStatus": {
-          "type": "string",
-          "enum": [
-            "invalid",
-            "disconnected",
-            "connecting",
-            "connected",
-            "reasserting",
-            "disconnecting",
-            "unknown"
-          ]
-        },
-        "osStatusObservedAt": {
-          "type": "string",
-          "minLength": 1
-        },
-        "unavailableReason": {
-          "type": "string",
-          "minLength": 1
-        },
-        "configurationPresence": {
-          "type": "string",
-          "enum": [
-            "present",
-            "absent",
-            "unknown"
-          ],
-          "description": "Present/absent only after a successful current NETunnelProviderManager preference load for this exact owned configuration; invalid status alone cannot establish absence."
-        },
-        "configurationObservedAt": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "supported",
-        "minimumOSVersion",
-        "systemVPNStatus"
-      ],
-      "additionalProperties": false,
-      "description": "Explicit source or VPN-configuration observation. source-identity reads the actual shared Agent configuration epoch and frozen host installation receipt without foreground UI or an OS-status claim. vpn-configuration is the separately journaled foreground Agent executable verification and current manager observation. Unsupported/unavailable facts never manufacture a configuration identity or timestamp.",
-      "allOf": [
-        {
-          "if": {
-            "properties": {
-              "supported": {
-                "const": true
-              }
-            },
-            "required": [
-              "supported"
-            ]
-          },
-          "then": {
-            "required": [
-              "sourceIdentity"
-            ],
-            "not": {
-              "anyOf": [
-                {
-                  "required": [
-                    "unavailableReason"
-                  ]
-                }
-              ]
-            }
-          },
-          "else": {
-            "required": [
-              "unavailableReason"
-            ]
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "configurationPresence": {
-                "enum": [
-                  "present",
-                  "absent"
-                ]
-              }
-            },
-            "required": [
-              "configurationPresence"
-            ]
-          },
-          "then": {
-            "required": [
-              "configurationObservedAt"
-            ]
-          }
-        }
-      ]
-    },
-    "IOSPacketTunnelSourceFacts": {
-      "type": "object",
-      "properties": {
-        "sourceIdentity": {
-          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
-        },
-        "providerRunId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "systemVPNStatus": {
-          "type": "string",
-          "enum": [
-            "invalid",
-            "disconnected",
-            "connecting",
-            "connected",
-            "reasserting",
-            "disconnecting",
-            "unknown"
-          ]
-        },
-        "osStatusObservedAt": {
-          "type": "string",
-          "minLength": 1
-        },
-        "journalObservedAt": {
-          "type": "string",
-          "minLength": 1
-        },
-        "packetPumpState": {
-          "type": "string",
-          "enum": [
-            "not-started",
-            "running",
-            "retiring",
-            "retired",
-            "unknown"
-          ]
-        },
-        "carrierState": {
-          "type": "string",
-          "enum": [
-            "not-connected",
-            "authenticated",
-            "closed",
-            "unknown"
-          ]
-        },
-        "stopReason": {
-          "type": "string",
-          "enum": [
-            "requested",
-            "user-system-stop",
-            "transport-lost",
-            "provider-failed"
-          ]
-        },
-        "configurationRestored": {
-          "type": "boolean",
-          "description": "True only after the independent Session configuration-restore operation verifies the original baseline. A runtime-only capture stop with a retained inactive Session profile is closed with this false."
-        },
-        "configurationRestoredHash": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
-        "configurationPresence": {
-          "type": "string",
-          "enum": [
-            "present",
-            "absent",
-            "unknown"
-          ],
-          "description": "Present/absent only after a successful current NETunnelProviderManager preference load for this exact owned configuration; invalid status alone cannot establish absence."
-        },
-        "configurationObservedAt": {
-          "type": "string",
-          "minLength": 1
-        },
-        "configurationLease": {
-          "$ref": "#/$defs/IOSPacketTunnelConfigurationLeaseFacts"
-        }
-      },
-      "required": [
-        "sourceIdentity",
-        "systemVPNStatus",
-        "journalObservedAt",
-        "packetPumpState",
-        "carrierState",
-        "configurationRestored",
-        "configurationPresence",
-        "configurationLease"
-      ],
-      "additionalProperties": false,
-      "description": "Independent actual extension/configuration facts for this owner and plan. providerRunId identifies one real extension process incarnation. A journal read refreshes journalObservedAt only; it cannot establish current OS connected/disconnected. osStatusObservedAt exists only for an actual foreground Agent manager readback. Host carrier closure and Runner exit cannot fill these fields. Configuration absence and OS invalid status are independent facts; only a successful actual manager load can prove absence.",
-      "allOf": [
-        {
-          "if": {
-            "properties": {
-              "configurationRestored": {
-                "const": true
-              }
-            },
-            "required": [
-              "configurationRestored"
-            ]
-          },
-          "then": {
-            "required": [
-              "configurationRestoredHash"
-            ]
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "systemVPNStatus": {
-                "enum": [
-                  "connected",
-                  "disconnected"
-                ]
-              }
-            },
-            "required": [
-              "systemVPNStatus"
-            ]
-          },
-          "then": {
-            "required": [
-              "osStatusObservedAt"
-            ]
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "packetPumpState": {
-                "const": "running"
-              }
-            },
-            "required": [
-              "packetPumpState"
-            ]
-          },
-          "then": {
-            "required": [
-              "providerRunId"
-            ]
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "configurationPresence": {
-                "enum": [
-                  "present",
-                  "absent"
-                ]
-              }
-            },
-            "required": [
-              "configurationPresence"
-            ]
-          },
-          "then": {
-            "required": [
-              "configurationObservedAt"
-            ]
-          }
-        }
-      ]
-    },
-    "IOSPacketTunnelSourceIdentity": {
-      "type": "object",
-      "properties": {
-        "delivery": {
-          "$ref": "#/$defs/IOSPacketTunnelDeliveryIdentity"
-        },
-        "configurationId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "appGroupId": {
-          "type": "string",
-          "const": "group.dev.vilox.agent"
-        },
-        "ownerEpoch": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "delivery",
-        "configurationId",
-        "appGroupId",
-        "ownerEpoch"
-      ],
-      "additionalProperties": false,
-      "description": "The installed Agent/extension delivery and actual AppGroup configuration epoch, independent of the Runner process and UI execution session. configurationId and ownerEpoch are read from the Agent-owned persisted configuration, never invented by a host adapter."
     },
     "NativeActAction": {
       "type": "object",
@@ -3645,103 +2668,6 @@
       ],
       "additionalProperties": false
     },
-    "NativeHarmonyCertificateMaterialRequest": {
-      "type": "object",
-      "properties": {
-        "protocolVersion": {
-          "type": "string",
-          "const": "2.0.0"
-        },
-        "deviceId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "preparationId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "sessionId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "caMaterial": {
-          "$ref": "#/$defs/HarmonyCertificateMaterial"
-        }
-      },
-      "required": [
-        "protocolVersion",
-        "deviceId",
-        "preparationId",
-        "sessionId",
-        "caMaterial"
-      ],
-      "additionalProperties": false
-    },
-    "NativeHarmonyCertificateReadRequest": {
-      "type": "object",
-      "properties": {
-        "protocolVersion": {
-          "type": "string",
-          "const": "2.0.0"
-        },
-        "deviceId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "preparationId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "sessionId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "operationId": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "protocolVersion",
-        "deviceId",
-        "preparationId",
-        "sessionId",
-        "operationId"
-      ],
-      "additionalProperties": false
-    },
-    "NativeHarmonyCertificateResult": {
-      "type": "object",
-      "properties": {
-        "protocolVersion": {
-          "type": "string",
-          "const": "2.0.0"
-        },
-        "deviceId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "preparationId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "sessionId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "caMaterial": {
-          "$ref": "#/$defs/HarmonyCertificateOperation"
-        }
-      },
-      "required": [
-        "protocolVersion",
-        "deviceId",
-        "preparationId",
-        "sessionId",
-        "caMaterial"
-      ],
-      "additionalProperties": false
-    },
     "NativeHello": {
       "type": "object",
       "properties": {
@@ -3867,9 +2793,6 @@
           "type": "string",
           "minLength": 1
         },
-        "sourceIdentity": {
-          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
-        },
         "baselineHash": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
@@ -3892,7 +2815,6 @@
         "queryOnly",
         "networkSessionId",
         "leaseId",
-        "sourceIdentity",
         "baselineHash",
         "persistentConfigurationHash",
         "controllerPreparationId"
@@ -3927,19 +2849,12 @@
           "type": "string",
           "minLength": 1
         },
-        "sourceIdentity": {
-          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
-        },
         "baselineHash": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
         },
         "operation": {
           "$ref": "#/$defs/NativeIOSConfigurationRestoreOperation"
-        },
-        "configurationLease": {
-          "$ref": "#/$defs/IOSPacketTunnelConfigurationLeaseFacts",
-          "x-preserve-presence": true
         },
         "systemVPNStatus": {
           "type": "string",
@@ -3993,7 +2908,6 @@
         "requestId",
         "networkSessionId",
         "leaseId",
-        "sourceIdentity",
         "baselineHash",
         "operation",
         "systemVPNStatus",
@@ -4023,7 +2937,6 @@
           },
           "then": {
             "required": [
-              "configurationLease",
               "osStatusObservedAt",
               "configurationObservedAt",
               "configurationRestoredHash",
@@ -4032,18 +2945,6 @@
             "properties": {
               "configurationRestored": {
                 "const": true
-              },
-              "configurationLease": {
-                "properties": {
-                  "state": {
-                    "const": "restored"
-                  }
-                },
-                "required": [
-                  "state",
-                  "configurationHash",
-                  "observedAt"
-                ]
               }
             },
             "oneOf": [
@@ -4097,9 +2998,6 @@
           "type": "string",
           "minLength": 1
         },
-        "sourceIdentity": {
-          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
-        },
         "after": {
           "type": "string",
           "pattern": "^(0|[1-9][0-9]{0,18})$"
@@ -4115,7 +3013,6 @@
         "owner",
         "planHash",
         "controllerPreparationId",
-        "sourceIdentity",
         "after",
         "limit"
       ],
@@ -4140,9 +3037,6 @@
           "type": "string",
           "minLength": 1
         },
-        "sourceIdentity": {
-          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
-        },
         "requestId": {
           "type": "string",
           "minLength": 1
@@ -4157,7 +3051,6 @@
         "owner",
         "planHash",
         "controllerPreparationId",
-        "sourceIdentity",
         "requestId"
       ],
       "additionalProperties": false,
@@ -4180,9 +3073,6 @@
         "controllerPreparationId": {
           "type": "string",
           "minLength": 1
-        },
-        "sourceIdentity": {
-          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
         },
         "operation": {
           "$ref": "#/$defs/NativeNetworkCaptureOperation"
@@ -4212,7 +3102,6 @@
         "owner",
         "planHash",
         "controllerPreparationId",
-        "sourceIdentity",
         "operation",
         "frontierJson",
         "frontierSHA256",
@@ -4240,9 +3129,6 @@
           "type": "string",
           "minLength": 1
         },
-        "sourceIdentity": {
-          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
-        },
         "requestId": {
           "type": "string",
           "minLength": 1
@@ -4253,7 +3139,6 @@
         "owner",
         "planHash",
         "controllerPreparationId",
-        "sourceIdentity",
         "requestId"
       ],
       "additionalProperties": false,
@@ -4277,9 +3162,6 @@
           "type": "string",
           "minLength": 1
         },
-        "sourceIdentity": {
-          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
-        },
         "requestId": {
           "type": "string",
           "minLength": 1
@@ -4296,7 +3178,6 @@
         "owner",
         "planHash",
         "controllerPreparationId",
-        "sourceIdentity",
         "requestId",
         "capture"
       ],
@@ -4321,9 +3202,6 @@
           "type": "string",
           "minLength": 1
         },
-        "sourceIdentity": {
-          "$ref": "#/$defs/IOSPacketTunnelSourceIdentity"
-        },
         "requestId": {
           "type": "string",
           "minLength": 1
@@ -4337,7 +3215,6 @@
         "owner",
         "planHash",
         "controllerPreparationId",
-        "sourceIdentity",
         "requestId",
         "proof"
       ],
@@ -4617,10 +3494,6 @@
           },
           "uniqueItems": true,
           "x-preserve-presence": true
-        },
-        "iosPacketTunnelPlan": {
-          "$ref": "#/$defs/IOSPacketTunnelPlan",
-          "x-preserve-presence": true
         }
       },
       "required": [
@@ -4668,9 +3541,7 @@
                   ]
                 },
                 {
-                  "required": [
-                    "iosPacketTunnelPlan"
-                  ]
+                  "required": []
                 }
               ]
             }
@@ -4705,9 +3576,7 @@
                   ]
                 },
                 {
-                  "required": [
-                    "iosPacketTunnelPlan"
-                  ]
+                  "required": []
                 }
               ]
             }
@@ -4726,7 +3595,6 @@
           },
           "then": {
             "required": [
-              "iosPacketTunnelPlan",
               "carrierToken"
             ],
             "not": {
@@ -4908,10 +3776,6 @@
           "$ref": "#/$defs/CaptureSystemConsent",
           "x-preserve-presence": true
         },
-        "iosPacketTunnel": {
-          "$ref": "#/$defs/IOSPacketTunnelSourceFacts",
-          "x-preserve-presence": true
-        },
         "iosForegroundHandoff": {
           "$ref": "#/$defs/IOSForegroundHandoffFacts",
           "x-preserve-presence": true
@@ -4970,9 +3834,7 @@
                   ]
                 },
                 {
-                  "required": [
-                    "iosPacketTunnel"
-                  ]
+                  "required": []
                 },
                 {
                   "required": [
@@ -5014,9 +3876,7 @@
                   ]
                 },
                 {
-                  "required": [
-                    "iosPacketTunnel"
-                  ]
+                  "required": []
                 },
                 {
                   "required": [
@@ -5171,7 +4031,6 @@
                 },
                 "then": {
                   "required": [
-                    "iosPacketTunnel",
                     "systemConsent"
                   ]
                 }
@@ -5188,21 +4047,7 @@
                   ]
                 },
                 "then": {
-                  "properties": {
-                    "iosPacketTunnel": {
-                      "properties": {
-                        "packetPumpState": {
-                          "const": "running"
-                        },
-                        "carrierState": {
-                          "const": "authenticated"
-                        }
-                      },
-                      "required": [
-                        "providerRunId"
-                      ]
-                    }
-                  }
+                  "properties": {}
                 }
               },
               {
@@ -5223,114 +4068,6 @@
                     },
                     "producersRetired": {
                       "const": true
-                    },
-                    "iosPacketTunnel": {
-                      "properties": {
-                        "packetPumpState": {
-                          "const": "retired"
-                        },
-                        "carrierState": {
-                          "const": "closed"
-                        }
-                      },
-                      "required": [
-                        "osStatusObservedAt",
-                        "configurationObservedAt",
-                        "configurationLease"
-                      ],
-                      "oneOf": [
-                        {
-                          "properties": {
-                            "systemVPNStatus": {
-                              "const": "disconnected"
-                            },
-                            "configurationPresence": {
-                              "const": "present"
-                            },
-                            "configurationRestored": {
-                              "const": false
-                            },
-                            "configurationLease": {
-                              "properties": {
-                                "state": {
-                                  "const": "retained-inactive"
-                                }
-                              },
-                              "required": [
-                                "state",
-                                "configurationHash",
-                                "observedAt"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "systemVPNStatus",
-                            "configurationPresence",
-                            "configurationLease"
-                          ]
-                        },
-                        {
-                          "properties": {
-                            "systemVPNStatus": {
-                              "const": "invalid"
-                            },
-                            "configurationPresence": {
-                              "const": "absent"
-                            },
-                            "configurationRestored": {
-                              "const": false
-                            },
-                            "configurationLease": {
-                              "properties": {
-                                "state": {
-                                  "const": "not-acquired"
-                                }
-                              },
-                              "required": [
-                                "state",
-                                "configurationHash",
-                                "observedAt"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "systemVPNStatus",
-                            "configurationPresence",
-                            "configurationLease"
-                          ]
-                        },
-                        {
-                          "properties": {
-                            "systemVPNStatus": {
-                              "const": "disconnected"
-                            },
-                            "configurationPresence": {
-                              "const": "present"
-                            },
-                            "configurationRestored": {
-                              "const": false
-                            },
-                            "configurationLease": {
-                              "properties": {
-                                "state": {
-                                  "const": "not-acquired"
-                                }
-                              },
-                              "required": [
-                                "state",
-                                "configurationHash",
-                                "observedAt"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "systemVPNStatus",
-                            "configurationPresence",
-                            "configurationLease"
-                          ],
-                          "description": "No lease acquisition/save occurred and the actual inactive original profile hash still equals baselineHash. Native must verify that equality and the no-admission fence; not-acquired alone proves neither profile identity nor absence."
-                        }
-                      ]
                     }
                   },
                   "required": [
@@ -5365,9 +4102,6 @@
             "harmony",
             "ios"
           ]
-        },
-        "iosPacketTunnelDeliveryIdentity": {
-          "$ref": "#/$defs/IOSPacketTunnelDeliveryIdentity"
         },
         "observationKind": {
           "type": "string",
@@ -5410,7 +4144,6 @@
           },
           "then": {
             "required": [
-              "iosPacketTunnelDeliveryIdentity",
               "observationKind"
             ],
             "allOf": [
@@ -5486,9 +4219,7 @@
             "not": {
               "anyOf": [
                 {
-                  "required": [
-                    "iosPacketTunnelDeliveryIdentity"
-                  ]
+                  "required": []
                 },
                 {
                   "required": [
@@ -5559,10 +4290,6 @@
           ],
           "description": "Current platform permission evidence, independent of product scope approval. Android observes VpnService.prepare. Harmony has no public permission query: unknown until this capture receives the actual Extension onCreate; absence of a live actor or an old receipt does not prove that system approval is required. Granted does not prove App scope or a running TUN. iOS permission is an Agent manager/system authorization observation; a journal timestamp or granted connection scope cannot establish system VPN approval."
         },
-        "iosPacketTunnel": {
-          "$ref": "#/$defs/IOSPacketTunnelRoutingFacts",
-          "x-preserve-presence": true
-        },
         "observationKind": {
           "type": "string",
           "enum": [
@@ -5615,9 +4342,7 @@
                   ]
                 },
                 {
-                  "required": [
-                    "iosPacketTunnel"
-                  ]
+                  "required": []
                 },
                 {
                   "required": [
@@ -5667,9 +4392,7 @@
                   ]
                 },
                 {
-                  "required": [
-                    "iosPacketTunnel"
-                  ]
+                  "required": []
                 },
                 {
                   "required": [
@@ -5708,7 +4431,6 @@
           },
           "then": {
             "required": [
-              "iosPacketTunnel",
               "observationKind"
             ],
             "not": {
@@ -5762,44 +4484,7 @@
                       }
                     ]
                   },
-                  "properties": {
-                    "iosPacketTunnel": {
-                      "properties": {
-                        "systemVPNStatus": {
-                          "const": "unknown"
-                        }
-                      },
-                      "not": {
-                        "anyOf": [
-                          {
-                            "required": [
-                              "configurationBaselineHash"
-                            ]
-                          },
-                          {
-                            "required": [
-                              "persistentConfigurationHash"
-                            ]
-                          },
-                          {
-                            "required": [
-                              "osStatusObservedAt"
-                            ]
-                          },
-                          {
-                            "required": [
-                              "configurationPresence"
-                            ]
-                          },
-                          {
-                            "required": [
-                              "configurationObservedAt"
-                            ]
-                          }
-                        ]
-                      }
-                    }
-                  }
+                  "properties": {}
                 }
               },
               {
@@ -5821,37 +4506,14 @@
                   "allOf": [
                     {
                       "if": {
-                        "properties": {
-                          "iosPacketTunnel": {
-                            "properties": {
-                              "supported": {
-                                "const": true
-                              }
-                            },
-                            "required": [
-                              "supported"
-                            ]
-                          }
-                        },
-                        "required": [
-                          "iosPacketTunnel"
-                        ]
+                        "properties": {},
+                        "required": []
                       },
                       "then": {
                         "required": [
                           "iosForegroundHandoff"
                         ],
-                        "properties": {
-                          "iosPacketTunnel": {
-                            "required": [
-                              "configurationBaselineHash",
-                              "persistentConfigurationHash",
-                              "osStatusObservedAt",
-                              "configurationPresence",
-                              "configurationObservedAt"
-                            ]
-                          }
-                        }
+                        "properties": {}
                       }
                     }
                   ]

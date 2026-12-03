@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/devicehostroute"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/proxyroute"
 )
@@ -76,27 +75,103 @@ func editorJobRoot(job editorCaptureJob) string {
 func editorJobsDir(p *Provider, r contracts.PreparationRecord) string {
 	return filepath.Join(providers.PreparationDir(p.Registry, r), "editor-jobs")
 }
-func (p *Provider) editorRoute(r contracts.PreparationRecord) (devicehostroute.Binding, error) {
+
+type editorCarrier struct {
+	hostAddress string
+	deviceNode  string
+	hostNode    string
+}
+
+func (p *Provider) editorForward(r contracts.PreparationRecord) (editorCarrier, error) {
 	host := providers.BindingInt(r, "harmonyEditorHostPort")
 	remote := providers.BindingInt(r, "harmonyEditorDevicePort")
 	if !uiTestPreparationID.MatchString(r.PreparationID) || host < 1024 || host > 65535 || remote < editorDevicePortFirst || remote > editorDevicePortLast ||
 		!uiTestHash.MatchString(providers.BindingString(r, "harmonyEditorSourceHash")) {
-		return devicehostroute.Binding{}, errors.New("HARMONY_EDITOR_BINDING_INVALID")
+		return editorCarrier{}, errors.New("HARMONY_EDITOR_BINDING_INVALID")
 	}
-	d := r.BaseDevice
-	hostAddress := "127.0.0.1:" + strconv.Itoa(host)
-	deviceAddress := "127.0.0.1:" + strconv.Itoa(remote)
-	return devicehostroute.Binding{RouteID: r.PreparationID + ":editor", DeviceID: r.DeviceID, Platform: "harmony",
-		PlatformIdentityRef: d.PlatformIdentityRef, DebugTarget: d.DebugTarget, BootIdentity: d.BootIdentity,
-		RuntimeKind: d.Kind, Kind: "reverse", HostAddress: hostAddress, DeviceAddress: deviceAddress,
-		Metadata: map[string]string{"target": d.DebugTarget, "direction": "reverse", "hostNode": "tcp:" + strconv.Itoa(host), "deviceNode": "tcp:" + strconv.Itoa(remote)}}, nil
+	if err := validateDeviceIdentity(r.BaseDevice); err != nil {
+		return editorCarrier{}, err
+	}
+	return editorCarrier{
+		hostAddress: "127.0.0.1:" + strconv.Itoa(host),
+		deviceNode:  "tcp:" + strconv.Itoa(remote),
+		hostNode:    "tcp:" + strconv.Itoa(host),
+	}, nil
 }
+
+func (p *Provider) editorPorts(ctx context.Context, d contracts.Device) (map[int]bool, error) {
+	raw, err := p.shell(ctx, d, []string{"cat", "/proc/net/tcp", "/proc/net/tcp6"})
+	if err != nil {
+		return nil, err
+	}
+	return proxyroute.TCPPorts(raw)
+}
+
+func (p *Provider) editorForwardPresent(ctx context.Context, r contracts.PreparationRecord, route editorCarrier) (bool, error) {
+	mappings, err := p.proxyInventory(ctx, r.BaseDevice.DebugTarget)
+	if err != nil {
+		return false, err
+	}
+	return proxyroute.ReverseMatch(mappings, r.BaseDevice.DebugTarget, route.deviceNode, route.hostNode)
+}
+
+func (p *Provider) dispatchEditorForward(ctx context.Context, r contracts.PreparationRecord, route editorCarrier) error {
+	_, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", r.BaseDevice.DebugTarget, "rport", route.deviceNode, route.hostNode}, Timeout: 10 * time.Second})
+	return err
+}
+
+func (p *Provider) openEditorForward(ctx context.Context, r contracts.PreparationRecord) error {
+	route, err := p.editorForward(r)
+	if err != nil {
+		return err
+	}
+	present, err := p.editorForwardPresent(ctx, r, route)
+	if err != nil {
+		return err
+	}
+	if present {
+		return errors.New("HARMONY_EDITOR_FORWARD_ALREADY_PRESENT")
+	}
+	return p.dispatchEditorForward(ctx, r, route)
+}
+
+func (p *Provider) ensureEditorForward(ctx context.Context, r contracts.PreparationRecord) error {
+	route, err := p.editorForward(r)
+	if err != nil {
+		return err
+	}
+	present, err := p.editorForwardPresent(ctx, r, route)
+	if err != nil || present {
+		return err
+	}
+	return p.dispatchEditorForward(ctx, r, route)
+}
+
+func (p *Provider) closeEditorForward(ctx context.Context, r contracts.PreparationRecord) (string, error) {
+	route, err := p.editorForward(r)
+	if err != nil {
+		return "", err
+	}
+	present, err := p.editorForwardPresent(ctx, r, route)
+	if err != nil {
+		return "", err
+	}
+	if !present {
+		return "harmony-editor-forward-absent:" + r.PreparationID, nil
+	}
+	_, err = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", r.BaseDevice.DebugTarget, "fport", "rm", route.deviceNode, route.hostNode}, Timeout: 10 * time.Second})
+	if err != nil {
+		return "", err
+	}
+	return "harmony-editor-forward-closed:" + r.PreparationID, nil
+}
+
 func (p *Provider) configureEditor(ctx context.Context, r contracts.PreparationRecord, bootstrap providers.NativeBootstrap) (map[string]any, error) {
 	host, err := providers.FreePort()
 	if err != nil {
 		return nil, err
 	}
-	ports, err := p.HostRoutePorts(ctx, r.BaseDevice)
+	ports, err := p.editorPorts(ctx, r.BaseDevice)
 	if err != nil {
 		return nil, err
 	}
@@ -109,9 +184,6 @@ func (p *Provider) configureEditor(ctx context.Context, r contracts.PreparationR
 	}
 	if devicePort == 0 {
 		return nil, errors.New("HARMONY_EDITOR_DEVICE_PORT_EXHAUSTED")
-	}
-	if _, err := p.PlanHostRoute(ctx, r.BaseDevice, "127.0.0.1:"+strconv.Itoa(host), int64(devicePort)); err != nil {
-		return nil, err
 	}
 	value := harmonyBootstrap{NativeBootstrap: bootstrap, EditorPort: devicePort, EditorSourceHash: contracts.NativeSourceHashes["harmony"]}
 	raw, err := json.Marshal(value)
@@ -128,7 +200,7 @@ func (p *Provider) configureEditor(ctx context.Context, r contracts.PreparationR
 	return map[string]any{"harmonyEditorHostPort": host, "harmonyEditorDevicePort": devicePort, "harmonyEditorSourceHash": value.EditorSourceHash}, nil
 }
 func (p *Provider) startEditorService(r contracts.PreparationRecord) error {
-	route, err := p.editorRoute(r)
+	route, err := p.editorForward(r)
 	if err != nil {
 		return err
 	}
@@ -140,7 +212,7 @@ func (p *Provider) startEditorService(r contracts.PreparationRecord) error {
 	if _, exists := p.editorServices[r.PreparationID]; exists {
 		return errors.New("HARMONY_EDITOR_SERVICE_ALREADY_OWNED")
 	}
-	listener, err := net.Listen("tcp4", route.HostAddress)
+	listener, err := net.Listen("tcp4", route.hostAddress)
 	if err != nil {
 		return err
 	}
@@ -444,23 +516,5 @@ func (p *Provider) reattachEditorService(ctx context.Context, r contracts.Prepar
 			return err
 		}
 	}
-	route, err := p.editorRoute(r)
-	if err != nil {
-		return err
-	}
-	// Verify the existing exact reverse before reconnecting a native session.
-	// A missing mapping is recreated only through the declared owner route.
-	mappings, err := p.proxyInventory(ctx, route.DebugTarget)
-	if err != nil {
-		return err
-	}
-	found, err := proxyroute.ReverseMatch(mappings, route.DebugTarget, route.Metadata["deviceNode"], route.Metadata["hostNode"])
-	if err != nil {
-		return err
-	}
-	if found {
-		return p.VerifyHostRoute(ctx, route)
-	}
-	_, err = p.OpenHostRoute(ctx, route)
-	return err
+	return p.ensureEditorForward(ctx, r)
 }

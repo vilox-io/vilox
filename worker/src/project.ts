@@ -13,7 +13,9 @@ let validateProject: ReturnType<typeof ajv.compile> | undefined;
 let validateOptions: ReturnType<typeof ajv.compile> | undefined;
 export function validAuthorOptions(value: unknown): boolean {
   validateOptions ??= ajv.compile({$ref:schema.$id+"#/$defs/AuthorTestOptions"});
-  return validateOptions(value) as boolean;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const {requires: _requires, ...rest} = value as Record<string, unknown>;
+  return validateOptions({...rest, requires: {}}) as boolean;
 }
 function invalid(): never { throw new CollectionValidationError("INVALID_PROJECT_CONFIG"); }
 function declaredProjects(config: Record<string,unknown>): AuthorProject[] | undefined {
