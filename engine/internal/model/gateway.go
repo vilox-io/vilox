@@ -106,8 +106,6 @@ func (g *Gateway) generate(ctx context.Context, workspace, owner string, c Confi
 	schemaHint += "If the output contains evidenceRefs, copy each ID verbatim from a supplied evidence item's top-level evidenceRef field. Observation IDs, element IDs, image indices and references inside evidence text are not citations. "
 	if definition == "AgentQuery" {
 		schemaHint += `{"value":null,"publicExplanation":"","evidenceRefs":[]}. The value must match the caller-provided JSON schema, including its scalar, array, object or null type. Never claim a value that is absent from the supplied evidence.`
-	} else if definition == "AssistIntent" {
-		schemaHint += `{"action":"run|rerun|capture|mock|triage|explore|search","platforms":["android|ios|harmony"],"runtimeKinds":["simulator|physical"],"caseQuery":"","deviceQuery":"","goal":"","mock":{"host":"","path":"","body":""}}. The intent names only a desired action and search text. Never output a case, device or run ID; the Engine resolves those against current workspace facts. Omit fields that the request does not establish.`
 	} else if definition == "PlannedCase" {
 		schemaHint += `{"title":"","plan":{"options":{"requires":{}},"setup":[],"steps":[],"cleanup":[]},"publicExplanation":"","mockScopes":{"scope":[{"id":"rule","action":"mock","method":"GET","host":"example.test","path":"/path","status":200,"body":"{}"}]}}. Return only a structured AuthorPlan using the operation discriminators and params in the schema. Vilox compiles that data once into actual TypeScript SDK calls. Never return source code, imports, YAML or an interpreter payload. Required checks must come from explicit supplied expectations, not invented observations. mockScopes is optional and must contain canonical NetworkRule arrays. Preserve supplied Mock rules exactly; propose new rules only from explicit interface context. An example is not evidence that an endpoint exists. Only propose a draft; never execute, freeze, apply rules or claim verification.`
 	} else if definition == "FailureTriageAssessment" {
@@ -150,8 +148,6 @@ func (g *Gateway) generate(ctx context.Context, workspace, owner string, c Confi
 		typed = &contracts.ModelReview{}
 	case "AgentQuery":
 		typed = &contracts.AgentQuery{}
-	case "AssistIntent":
-		typed = &contracts.AssistIntent{}
 	case "PlannedCase":
 		typed = &contracts.PlannedCase{}
 	case "FailureTriageAssessment":

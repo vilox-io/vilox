@@ -26,7 +26,6 @@ import {
   type StatusTone,
 } from "../ui";
 import { RunLauncher } from "./RunLauncher";
-import { Assistant } from "./Assistant";
 import "../styles/home.css";
 
 const platformNames = { android: "Android", ios: "iOS", harmony: "HarmonyOS" } as const;
@@ -229,8 +228,6 @@ export function Workbench() {
           />
         }
       />
-
-      <Assistant />
 
       <StatStrip items={statItems} ariaLabel="首页概览" />
 

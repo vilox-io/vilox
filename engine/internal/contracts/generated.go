@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "be15eaabfda67145922be7b2432f5176057ca24e429278a7a9a7913301e928c0"
+const SchemaHash = "303f89e8f7c154744137368b15e000a3bcd384ffb4cc2cb5533b8d14065a617e"
 const NativeSchemaHash = "5e36e95b6953084c8c7d04103e1881a402aabf8d41af1d49c4d60a23a2867029"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -226,50 +226,6 @@ type AppSDKTool struct {
 	Description string         `json:"description"`
 	Parameters  map[string]any `json:"parameters"`
 	Effect      any            `json:"effect"`
-}
-type AssistAlternative struct {
-	Kind  string `json:"kind"`
-	ID    string `json:"id"`
-	Label string `json:"label"`
-}
-type AssistIntent struct {
-	Action       string     `json:"action"`
-	Platforms    []string   `json:"platforms,omitempty,omitzero"`
-	RuntimeKinds []string   `json:"runtimeKinds,omitempty,omitzero"`
-	CaseQuery    string     `json:"caseQuery,omitempty,omitzero"`
-	DeviceQuery  string     `json:"deviceQuery,omitempty,omitzero"`
-	Goal         string     `json:"goal,omitempty,omitzero"`
-	Mock         AssistMock `json:"mock,omitempty,omitzero"`
-}
-type AssistMock struct {
-	Host string `json:"host,omitempty,omitzero"`
-	Path string `json:"path,omitempty,omitzero"`
-	Body string `json:"body,omitempty,omitzero"`
-}
-type AssistPlan struct {
-	Summary      string              `json:"summary"`
-	Action       string              `json:"action"`
-	Intent       AssistIntent        `json:"intent"`
-	Resolved     AssistResolved      `json:"resolved"`
-	RunID        string              `json:"runId,omitempty,omitzero"`
-	Source       string              `json:"source"`
-	Alternatives []AssistAlternative `json:"alternatives,omitempty,omitzero"`
-}
-type AssistResolved struct {
-	Cases   []AssistResolvedCase   `json:"cases"`
-	Devices []AssistResolvedDevice `json:"devices"`
-}
-type AssistResolvedCase struct {
-	CaseID         string   `json:"caseId"`
-	Title          string   `json:"title"`
-	DefinitionHash string   `json:"definitionHash,omitempty,omitzero"`
-	Platforms      []string `json:"platforms"`
-}
-type AssistResolvedDevice struct {
-	DeviceID string `json:"deviceId"`
-	Label    string `json:"label"`
-	Platform string `json:"platform"`
-	Kind     string `json:"kind"`
 }
 type Attempt struct {
 	AttemptID          string              `json:"attemptId"`
@@ -4839,7 +4795,6 @@ type MethodInfo struct {
 
 var Methods = map[string]MethodInfo{
 	"studio.status":                    {"view", false, false, "optional", "", "", "", "studio.status through the authoritative Vilox Engine.", "rpc", false},
-	"assist.plan":                      {"view", false, false, "required", "", "", "", "Resolve a natural-language request into an execution plan without inventing case or device IDs.", "rpc", false},
 	"workspace.list":                   {"view", false, false, "optional", "workspace list", "vilox_workspace", "view", "workspace.list through the authoritative Vilox Engine.", "rpc", false},
 	"workspace.create":                 {"policy.admin", true, false, "optional", "workspace create", "", "", "workspace.create through the authoritative Vilox Engine.", "rpc", false},
 	"workspace.update":                 {"policy.admin", true, true, "required", "workspace update", "", "", "workspace.update through the authoritative Vilox Engine.", "rpc", false},
