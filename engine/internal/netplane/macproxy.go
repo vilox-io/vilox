@@ -145,7 +145,8 @@ func EnableMacSystemProxy(ctx context.Context, stateDir string, port int) error 
 	return applyMacProxySetting(ctx, service, "securewebproxy", own)
 }
 
-// RestoreMacSystemProxy reapplies the saved original settings, if any.
+// RestoreMacSystemProxy reapplies the saved original settings if the system
+// proxy still points at Vilox.
 func RestoreMacSystemProxy(ctx context.Context, stateDir string) error {
 	path := filepath.Join(stateDir, macProxyFile)
 	raw, err := os.ReadFile(path)
@@ -159,11 +160,25 @@ func RestoreMacSystemProxy(ctx context.Context, stateDir string) error {
 	if err = json.Unmarshal(raw, &snapshot); err != nil {
 		return err
 	}
-	if err = applyMacProxySetting(ctx, snapshot.Service, "webproxy", snapshot.Web); err != nil {
+	web, err := runMacCommand(ctx, "/usr/sbin/networksetup", "-getwebproxy", snapshot.Service)
+	if err != nil {
 		return err
 	}
-	if err = applyMacProxySetting(ctx, snapshot.Service, "securewebproxy", snapshot.Secure); err != nil {
+	secure, err := runMacCommand(ctx, "/usr/sbin/networksetup", "-getsecurewebproxy", snapshot.Service)
+	if err != nil {
 		return err
+	}
+	currentWeb := parseMacProxySetting(web)
+	if currentWeb.Enabled && currentWeb.Server == "127.0.0.1" && currentWeb.Port == snapshot.Port {
+		if err = applyMacProxySetting(ctx, snapshot.Service, "webproxy", snapshot.Web); err != nil {
+			return err
+		}
+	}
+	currentSecure := parseMacProxySetting(secure)
+	if currentSecure.Enabled && currentSecure.Server == "127.0.0.1" && currentSecure.Port == snapshot.Port {
+		if err = applyMacProxySetting(ctx, snapshot.Service, "securewebproxy", snapshot.Secure); err != nil {
+			return err
+		}
 	}
 	macProxyOwned.Lock()
 	macProxyOwned.snapshot = nil
