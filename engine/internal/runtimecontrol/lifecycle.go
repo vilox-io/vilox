@@ -102,15 +102,10 @@ func (c *Lifecycle) Status(ctx context.Context) (Status, error) {
 	return Status{Instance: c.instance, Resources: resources, InFlight: c.inflight}, err
 }
 
-// Stop marks the exact instance before returning a receipt. StartStop is called
-// only after the response has been written. Retrying this shutdown never creates
-// another cancellation owner and cannot turn an unknown operation into success.
-func (c *Lifecycle) Stop(ctx context.Context, expected string, drain bool) (Status, error) {
+// Stop marks the instance before returning a receipt. StartStop is called only
+// after the response has been written.
+func (c *Lifecycle) Stop(ctx context.Context, drain bool) (Status, error) {
 	c.mu.Lock()
-	if expected != c.instance.RuntimeID {
-		c.mu.Unlock()
-		return Status{}, errors.New("RUNTIME_ID_MISMATCH")
-	}
 	resources, err := c.inventory(ctx)
 	if err != nil {
 		c.mu.Unlock()

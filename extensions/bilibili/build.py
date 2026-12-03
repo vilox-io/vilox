@@ -26,8 +26,8 @@ def build(output: Path):
         shutil.copytree(source / "examples", package / "examples")
         subprocess.run(
             ["go", "build", "-trimpath", "-o", str(package / "vilox-bilibili"),
-             "./internal/netplane/bilibili/cmd/vilox-bilibili"],
-            cwd=repository / "engine", check=True,
+             "./cmd/vilox-bilibili"],
+            cwd=source, check=True,
             env={**os.environ, "CGO_ENABLED": "0"},
         )
         spec = importlib.util.spec_from_file_location(

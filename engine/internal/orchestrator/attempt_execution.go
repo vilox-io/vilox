@@ -1,213 +1,319 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
-	"dev.vilox/engine/internal/authority"
-	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/errs"
-	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/store"
-	"dev.vilox/engine/internal/workersup"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
+	"sync"
+	"sync/atomic"
 	"time"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/errs"
+	"dev.vilox/engine/internal/netplane"
+	"dev.vilox/engine/internal/providers"
+	"dev.vilox/engine/internal/rundir"
+	"dev.vilox/engine/internal/store"
+	"dev.vilox/engine/internal/workersup"
 )
 
-type attemptNetwork struct {
-	sessionID string
+// CellJob is one case × device unit handed to the step executor. The run
+// scheduler owns device queues and passes a device that is ready for input.
+type CellJob struct {
+	Run        *rundir.Run
+	Cell       *rundir.Cell
+	Definition workersup.Definition
+	Test       workersup.ManifestTest
+	CasePath   string
+	Device     contracts.Device
+	Provider   providers.Provider
 }
 
-func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def workersup.Definition, t workersup.ManifestTest, d contracts.Device, h contracts.Hold, network attemptNetwork, index int, previous, retryReason string, assignment contracts.RunCellAssignment) (contracts.Attempt, error) {
-	obs, definitionErr := obligations(t)
-	a := contracts.Attempt{CellID: assignment.CellID, AssignmentRevision: assignment.AssignmentRevision, AttemptID: store.ID("attempt"), RunID: r.RunID, TestID: t.TestID, DeviceID: d.DeviceID, Index: int64(index), HoldID: h.HoldID, EpochAtStart: h.Epoch, SessionIDAtStart: d.SessionID, PreviousAttemptID: previous, RetryReason: retryReason, Lifecycle: "running", Checks: []contracts.CheckResult{}, Obligations: obs, Inputs: []contracts.NativeInput{}, EvidenceRefs: []string{}, EvidenceComplete: true, StartedAt: store.Now(), DefinitionHash: def.DefinitionHash}
-	var preparationStage string
-	var preparationError error
-	workerDispatched := false
-	failPreparation := func(stage string, cause error) {
-		a.Lifecycle = "failed"
-		if ctx.Err() != nil {
-			a.Lifecycle = "cancelled"
-		}
-		preparationStage, preparationError = stage, cause
-	}
-	for _, v := range obs {
-		strength := v.SourceStrength
-		if strength == "" {
-			strength = defaultStrength(v.Source)
-		}
-		a.Checks = append(a.Checks, contracts.CheckResult{ObligationID: v.ObligationID, Required: v.Required, Source: v.Source, SourceStrength: strength, Method: "deterministic", Status: "not_run", EvidenceRefs: []string{}})
-	}
-	if definitionErr != nil {
-		a.Lifecycle = "failed"
-	}
-	// Registration is atomic with the parent run, before network activation or worker launch.
-	if err := o.registerAttempt(ctx, r, a); err != nil {
-		if errs.HasCode(err, "RUN_ASSIGNMENT_CHANGED") {
-			return contracts.Attempt{}, &authority.Error{Code: "RUN_ASSIGNMENT_CHANGED", NotAdmitted: true, Settlement: "not_sent"}
-		}
-		if ctx.Err() != nil || cancelledRegistration(err) {
-			a.Lifecycle = "cancelled"
-			markDeviceDisconnected(ctx, &a)
-			a.Verdict = Verdict(a)
-			return a, nil
-		}
-		return failedAttempt(a, "attempt_registration_failed"), nil
-	}
-	if ctx.Err() != nil {
-		a.Lifecycle = "cancelled"
-	}
-	if a.Lifecycle == "running" {
-		if err := o.recordAttemptDeviceSnapshot(ctx, r, a, d); err != nil {
-			failPreparation("device.snapshot", err)
-		} else if err := o.recordAttemptAppReceipt(ctx, r, a, d, frozenApp(def, d.Platform, d.Kind), t.Options.Reset[d.Platform] == "reinstall"); err != nil {
-			failPreparation("app.receipt", err)
-		}
-	}
-
-	if a.Lifecycle == "running" {
-		for _, obligation := range obs {
-			if obligation.Required && (obligation.Source == "ui" || obligation.Source == "visual") && d.Capabilities["observe"].Status != "available" {
-				failPreparation("capabilities", errors.New("OBSERVATION_CAPABILITY_UNAVAILABLE"))
-				break
-			}
-		}
-	}
-	if mode := t.Options.Reset[d.Platform]; a.Lifecycle == "running" && mode != "" {
-		if d.Capabilities["reset."+mode].Status != "available" {
-			failPreparation("reset", errors.New("DECLARED_RESET_CAPABILITY_UNAVAILABLE"))
-		} else if mode == "reinstall" && resetArtifact(o, def, d) == "" {
-			failPreparation("reset", errors.New("FROZEN_REINSTALL_ARTIFACT_REQUIRED"))
-		}
-	}
-
-	if a.Lifecycle == "running" && t.Options.Reset[d.Platform] != "" {
-		mode := t.Options.Reset[d.Platform]
-		resetCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		input, err := o.Authority.Input(resetCtx, r.WorkspaceID, h.HoldID, a.AttemptID, store.ID("baseline"), "reset", map[string]any{"mode": mode, "artifact": resetArtifact(o, def, d), "app": frozenApp(def, d.Platform, d.Kind)}, "")
-		cancel()
-		if err != nil || input.Settlement != "settled_ok" {
-			if err == nil {
-				err = fmt.Errorf("baseline input %s: %s", input.Settlement, input.ErrorCode)
-			}
-			failPreparation("reset", err)
-		} else {
-			a.BaselineInputID = input.InputID
-		}
-	}
-
-	// Admission already resolved a Session for every cell whose frozen plan needs
-	// one. A borrowed Session is explicit capture intent, including author
-	// recordings whose assertions only inspect UI or values.
-	if a.Lifecycle == "running" && network.sessionID != "" {
-		setup, cancelSetup, err := attemptNetworkSetupContext(ctx, def, d)
-		if err != nil {
-			failPreparation("network.lifecycle", err)
-		} else {
-			environment, environmentErr := frozenNetworkEnvironment(def, t)
-			rules, err := networkRules(setup, def, t)
-			err = errors.Join(environmentErr, err)
-			if err != nil {
-				failPreparation("network.rules", err)
-			} else {
-				client := contracts.NetworkEndpointClient{AppID: frozenApp(def, d.Platform, d.Kind), DefinitionHash: def.DefinitionHash, ClientGeneration: h.HoldID}
-				var binding contracts.Binding
-				binding, activateErr := o.Net.ActivateRun(setup, r.WorkspaceID, d.DeviceID, r.RunID, network.sessionID, a.AttemptID, client, t.Options.Network.Scope, rules, environment)
-				a.BindingID = binding.BindingID
-				if activateErr != nil {
-					failPreparation("network.activate", activateErr)
-				}
-			}
-			cancelSetup()
-		}
-	}
-
-	if err := o.Store.Put(context.Background(), "attempt", a.AttemptID, r.WorkspaceID, a); err != nil {
-		return failedAttempt(a, "attempt_preparation_not_durable"), nil
-	}
-	if a.Lifecycle == "running" {
-		timeout, budgetErr := authorBudget(t.Options.TimeoutMs, "INVALID_TEST_TIMEOUT")
-		if budgetErr != nil {
-			a.Lifecycle = "failed"
-		} else {
-			execution, cancelExecution := context.WithTimeout(ctx, timeout)
-			o.boundAttemptExecution(a.AttemptID, execution)
-			workerDispatched = true
-			result, executeErr := o.Workers.ExecuteAttempt(execution, def, t.TestID, a.AttemptID, a.DeviceID, timeout)
-			cancelExecution()
-			failures, failureErr := authorFailures(result)
-			a.AuthorFailures = failures
-			switch {
-			case ctx.Err() != nil:
-				a.Lifecycle = "cancelled"
-			case errors.Is(executeErr, workersup.ErrWorkerTimedOut):
-				a.Lifecycle = "failed"
-			case failureErr != nil:
-				a.Lifecycle = "failed"
-			case executeErr != nil:
-				a.Lifecycle = "failed"
-				if errs.HasCode(executeErr, "DEFINITION_MISMATCH") || errs.HasCode(executeErr, "DEFINITION_RUNTIME_MISMATCH") || result != nil && result["error"] == "DEFINITION_MISMATCH" {
-					a.Lifecycle = "failed"
-				}
-			case len(failures) > 0:
-				a.Lifecycle = "failed"
-			default:
-				a.Lifecycle = "passed"
-			}
-		}
-	}
-	if preparationError != nil {
-		if err := o.recordPreparationFailure(context.WithoutCancel(ctx), r.WorkspaceID, a, preparationStage, preparationError); err != nil {
-			a.EvidenceComplete = false
-			slog.Error("Attempt preparation diagnostic unavailable", "attemptId", a.AttemptID, "stage", preparationStage, "cause", preparationError, "evidenceError", err)
-		}
-	}
-	markDeviceDisconnected(ctx, &a)
-	return o.finishAttempt(r, def, t, d, h, a, workerDispatched), nil
+// cellRun is the in-memory attempt behind one attemptId. It is the only state
+// attempt.op needs; steps and results live in the run directory.
+type cellRun struct {
+	o            *Orchestrator
+	runID        string
+	casePath     string
+	workspaceID  string
+	cell         *rundir.Cell
+	definition   workersup.Definition
+	test         workersup.ManifestTest
+	device       contracts.Device
+	provider     providers.Provider
+	workspace    contracts.Workspace
+	appID        string
+	attemptID    string
+	sequence     atomic.Int64
+	mu           sync.Mutex
+	nextStep     int
+	failedStep   int
+	lastFailed   int
+	reason       string
+	canceled     bool
+	flowSeq      int64
+	flows        []netplane.FlowSummary
+	flowOnce     sync.Once
+	flowCancel   context.CancelFunc
+	flowsDone    chan struct{}
+	observations map[string]contracts.Observation
+	rules        []netplane.Rule
+	mocks        []mockRegistration
+	evidence     []string
 }
 
-func markDeviceDisconnected(ctx context.Context, a *contracts.Attempt) {
-	if !errors.Is(context.Cause(ctx), errDeviceDisconnected) {
-		return
-	}
-	for _, failure := range a.AuthorFailures {
-		if failure.Code == "DEVICE_DISCONNECTED" {
-			return
-		}
-	}
-	a.AuthorFailures = append(a.AuthorFailures, contracts.AuthorFailure{
-		Stage: "operation", Code: "DEVICE_DISCONNECTED", Message: "device disconnected during the attempt",
-	})
+type mockRegistration struct {
+	id    string
+	rules []netplane.Rule
 }
 
-// Preparation runs before the author, so its errors are Engine evidence rather
-// than AuthorFailures. Link the original cause durably before releasing its pin;
-// the sealed attempt/report then keeps it even when no worker was launched.
-func (o *Orchestrator) recordPreparationFailure(ctx context.Context, workspace string, attempt contracts.Attempt, stage string, cause error) error {
-	diagnostic := map[string]any{
-		"attemptId": attempt.AttemptID, "runId": attempt.RunID, "deviceId": attempt.DeviceID,
-		"stage": stage, "error": cause.Error(),
+// ExecuteCell runs one test on one device. It writes one steps.jsonl line per
+// authored operation and one result row even when preparation fails.
+func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
+	if job.Run == nil || job.Cell == nil {
+		return errors.New("RUN_CELL_REQUIRED")
 	}
-	// Public wrappers keep stable codes. Preserve every internal cause in the
-	// owned evidence, including joined recovery failures, before that chain is
-	// projected into a preparation status.
-	diagnostic["causes"] = providers.FailureCodes(cause)
-	var command *providers.CommandError
-	if errors.As(cause, &command) {
-		// Process output is already bounded by the transport. Keep it in the
-		// scoped evidence, rather than losing it in the public error code.
-		diagnostic["command"] = map[string]any{
-			"exitCode": command.ExitCode, "stdout": string(command.Stdout),
-			"stderr": string(command.Stderr), "outputComplete": command.OutputComplete,
-		}
+	if job.Provider == nil {
+		return errors.New("DEVICE_PROVIDER_REQUIRED")
 	}
-	item, release, err := o.Evidence.PutPinned(ctx, workspace, "attempt_preparation", evidenceJSON(diagnostic))
+	workspace, err := o.Workspace(ctx, job.Definition.WorkspaceID)
 	if err != nil {
 		return err
 	}
-	defer release()
-	return o.addAttemptEvidence(ctx, workspace, attempt.AttemptID, []string{item.EvidenceID})
+	attemptID := store.ID("attempt")
+	c := &cellRun{
+		o: o, runID: job.Run.ID(), casePath: job.CasePath, workspaceID: workspace.WorkspaceID,
+		cell: job.Cell, definition: job.Definition, test: job.Test, device: job.Device,
+		provider: job.Provider, workspace: workspace, appID: frozenApp(job.Definition, job.Device.Platform, job.Device.Kind),
+		attemptID: attemptID, flowsDone: make(chan struct{}), observations: map[string]contracts.Observation{},
+	}
+	job.Cell.Begin()
+	o.stepTraces.Store(attemptID, c)
+	defer o.stepTraces.Delete(attemptID)
+
+	status, reason := rundir.StatusFailed, ""
+	defer func() {
+		c.closeFlows(context.WithoutCancel(ctx))
+		c.dropEvidence()
+		if err := job.Cell.Finish(status, reason, c.failedStep); err != nil {
+			slog.Error("finish run cell", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
+		}
+	}()
+
+	if c.appID == "" {
+		reason = "WORKSPACE_APP_NOT_DECLARED"
+		return nil
+	}
+	rules, err := networkRules(ctx, c.definition, c.test)
+	if err != nil {
+		reason = operationFailure(err)
+		return nil
+	}
+	if o.Net != nil {
+		if _, err := o.Net.EnsureDevice(ctx, c.device); err != nil {
+			reason = "CAPTURE_UNAVAILABLE"
+			return nil
+		}
+		o.Net.SetDeviceMocks(c.device.DeviceID, rules)
+		c.rules = rules
+		defer o.Net.ClearDeviceMocks(c.device.DeviceID)
+		c.flowSeq = lastFlowSeq(o.Net.FlowsSince(c.device.DeviceID, 0))
+		flowCtx, cancelFlows := context.WithCancel(ctx)
+		c.flowCancel = cancelFlows
+		go c.pollFlows(flowCtx)
+	}
+	if err := c.prepare(ctx); err != nil {
+		reason = operationFailure(err)
+		return nil
+	}
+	timeout := cellTimeout(c.test)
+	execution, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	result, executeErr := o.Workers.ExecuteAttempt(execution, c.definition, c.test.TestID, attemptID,
+		c.device.DeviceID, c.device.Platform, c.device.Kind, false, timeout)
+	failures, failureErr := authorFailures(result)
+	switch {
+	case ctx.Err() != nil:
+		status, reason = rundir.StatusCancelled, "CANCELLED"
+	case errors.Is(executeErr, workersup.ErrWorkerTimedOut):
+		status, reason = rundir.StatusFailed, "WORKER_TIMED_OUT"
+	case failureErr != nil:
+		status, reason = rundir.StatusFailed, operationFailure(failureErr)
+	case executeErr != nil:
+		status, reason = rundir.StatusFailed, operationFailure(executeErr)
+	case len(failures) > 0:
+		status, reason = rundir.StatusFailed, failures[0].Code
+	default:
+		status, reason = rundir.StatusPassed, ""
+	}
+	if status == rundir.StatusFailed && reason == "" {
+		reason = "STEP_FAILED"
+	}
+	if status == rundir.StatusFailed {
+		if o.deviceGone(ctx, c.device.DeviceID) {
+			reason = "DEVICE_DISCONNECTED"
+		}
+		if c.lastFailed != 0 {
+			c.failedStep = c.lastFailed
+		}
+	} else {
+		// A dialog recovery retry can leave an earlier failed step behind. The
+		// worker's completed result wins; the cell did not fail.
+		c.failedStep = 0
+	}
+	return nil
+}
+
+// deviceGone distinguishes a transport loss from an authored failure. A
+// disconnected device is reported with its own reason so the scheduler can
+// requeue this cell once after the device returns.
+func (o *Orchestrator) deviceGone(ctx context.Context, deviceID string) bool {
+	if o.Authority == nil {
+		return false
+	}
+	check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	_, err := o.Authority.LiveDevice(check, deviceID)
+	return err != nil
+}
+
+// attemptFor returns the in-memory cell for one worker operation.
+func (o *Orchestrator) attemptFor(attemptID string) (*cellRun, error) {
+	value, ok := o.stepTraces.Load(attemptID)
+	if !ok {
+		return nil, errors.New("ATTEMPT_NOT_RUNNING")
+	}
+	return value.(*cellRun), nil
+}
+
+func (c *cellRun) prepare(ctx context.Context) error {
+	mode := c.test.Options.Reset[c.device.Platform]
+	if mode == "" {
+		return nil
+	}
+	artifact := resetArtifact(c.o, c.definition, c.device)
+	if mode == "reinstall" && artifact == "" {
+		return errors.New("REINSTALL_ARTIFACT_REQUIRED")
+	}
+	_, err := c.provider.Reset(ctx, c.device, providers.ResetRequest{Mode: mode, App: c.appID, Artifact: artifact})
+	return err
+}
+
+func (c *cellRun) pollFlows(ctx context.Context) {
+	defer close(c.flowsDone)
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if c.o.Net == nil {
+				return
+			}
+			for _, flow := range c.o.Net.FlowsSince(c.device.DeviceID, c.flowStart()) {
+				c.mu.Lock()
+				c.flows = append(c.flows, flow)
+				if flow.Seq > c.flowSeq {
+					c.flowSeq = flow.Seq
+				}
+				c.mu.Unlock()
+			}
+		}
+	}
+}
+
+// closeFlows waits for the poller and writes the cell's flow summary. It is
+// safe to call once; ExecuteCell always calls it after the worker returns.
+func (c *cellRun) closeFlows(ctx context.Context) {
+	c.flowOnce.Do(func() {
+		if c.flowCancel != nil {
+			c.flowCancel()
+		}
+		if c.o.Net != nil && c.flowCancel != nil {
+			select {
+			case <-c.flowsDone:
+			case <-ctx.Done():
+				break
+			}
+			for _, flow := range c.o.Net.FlowsSince(c.device.DeviceID, c.flowStart()) {
+				c.mu.Lock()
+				c.flows = append(c.flows, flow)
+				if flow.Seq > c.flowSeq {
+					c.flowSeq = flow.Seq
+				}
+				c.mu.Unlock()
+			}
+		}
+		c.mu.Lock()
+		flows := append([]netplane.FlowSummary{}, c.flows...)
+		c.mu.Unlock()
+		var body bytes.Buffer
+		for _, flow := range flows {
+			raw, err := json.Marshal(flow)
+			if err != nil {
+				continue
+			}
+			body.Write(raw)
+			body.WriteByte('\n')
+		}
+		if _, err := c.cell.File("flows.jsonl", body.Bytes()); err != nil {
+			slog.Error("write run flows", "runId", c.runID, "caseId", c.cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
+		}
+	})
+}
+
+func (c *cellRun) flowStart() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.flowSeq
+}
+
+// putEvidence keeps model/attachment bytes only for the life of this cell.
+func (c *cellRun) putEvidence(kind string, body []byte) (contracts.EvidenceItem, error) {
+	if c.o.Evidence == nil {
+		return contracts.EvidenceItem{}, errors.New("EVIDENCE_STORE_UNAVAILABLE")
+	}
+	item, err := c.o.Evidence.Put(context.Background(), c.workspaceID, kind, body)
+	if err != nil {
+		return contracts.EvidenceItem{}, err
+	}
+	c.mu.Lock()
+	c.evidence = append(c.evidence, item.EvidenceID)
+	c.mu.Unlock()
+	return item, nil
+}
+
+func (c *cellRun) dropEvidence() {
+	if c.o.Evidence == nil {
+		return
+	}
+	c.mu.Lock()
+	ids := c.evidence
+	c.evidence = nil
+	c.mu.Unlock()
+	for _, id := range ids {
+		c.o.Evidence.Delete(id)
+	}
+}
+
+func lastFlowSeq(flows []netplane.FlowSummary) int64 {
+	var last int64
+	for _, flow := range flows {
+		if flow.Seq > last {
+			last = flow.Seq
+		}
+	}
+	return last
+}
+
+func cellTimeout(test workersup.ManifestTest) time.Duration {
+	if test.Options.TimeoutMs > 0 {
+		return time.Duration(test.Options.TimeoutMs) * time.Millisecond
+	}
+	return 3 * time.Minute
 }
 
 func authorFailures(result map[string]any) ([]contracts.AuthorFailure, error) {
@@ -218,15 +324,6 @@ func authorFailures(result map[string]any) ([]contracts.AuthorFailure, error) {
 	if err != nil {
 		return nil, errors.New("AUTHOR_FAILURES_INVALID")
 	}
-	var entries []json.RawMessage
-	if err := contracts.DecodeJSON(raw, &entries); err != nil || len(entries) > 1024 {
-		return nil, errors.New("AUTHOR_FAILURES_INVALID")
-	}
-	for _, entry := range entries {
-		if err := contracts.Validate("AuthorFailure", entry); err != nil {
-			return nil, errors.New("AUTHOR_FAILURES_INVALID")
-		}
-	}
 	var failures []contracts.AuthorFailure
 	if err := contracts.DecodeJSON(raw, &failures); err != nil {
 		return nil, errors.New("AUTHOR_FAILURES_INVALID")
@@ -234,95 +331,10 @@ func authorFailures(result map[string]any) ([]contracts.AuthorFailure, error) {
 	return failures, nil
 }
 
-func (o *Orchestrator) finishAttempt(r contracts.Run, def workersup.Definition, t workersup.ManifestTest, d contracts.Device, h contracts.Hold, a contracts.Attempt, workerDispatched bool) contracts.Attempt {
-	defer o.clearAgentModel(a.AttemptID)
-	// The durable source record remains critical until credentials and all
-	// already-accepted handlers are closed. Read that receipt with the facts below.
-	if err := o.closeAttemptResources(context.Background(), r.WorkspaceID, a); err != nil {
-		a.Lifecycle = "failed"
-		a.EvidenceComplete = false
+func operationFailure(err error) string {
+	code := errs.CodeOf(err)
+	if code == "" {
+		return "OPERATION_FAILED"
 	}
-	if !workerDispatched && o.Workers != nil {
-		_ = o.Workers.CleanupAttempt(a.AttemptID)
-	}
-	traceSummary, traceErr := o.sealStepTrace(a.AttemptID)
-	if err := o.closeAttemptNetwork(r, def, a); err != nil {
-		a.EvidenceComplete = false
-		if evidenceErr := o.recordPreparationFailure(context.Background(), r.WorkspaceID, a, "network.cleanup", err); evidenceErr != nil {
-			slog.Error("Attempt network cleanup diagnostic unavailable", "attemptId", a.AttemptID, "cause", err, "evidenceError", evidenceErr)
-		}
-	}
-	inputs, err := o.Authority.Inputs(context.Background(), r.RunID)
-	producerFactsUnavailable := err != nil
-	if err != nil {
-		a.EvidenceComplete = false
-	}
-	if !producerFactsUnavailable {
-		termination := o.terminateAttemptApp(context.Background(), r.WorkspaceID, &a, frozenApp(def, d.Platform, d.Kind), inputs)
-		if termination.InputID != "" {
-			inputs = append(inputs, termination)
-		}
-	}
-	var recorded contracts.Attempt
-	revision, readErr := o.Store.Get(context.Background(), "attempt", a.AttemptID, &recorded)
-	if readErr != nil {
-		return failedAttempt(a, "attempt_facts_unavailable")
-	}
-	if recorded.SealedAt != "" {
-		o.stepTraces.Delete(a.AttemptID)
-		return recorded
-	}
-	a.Checks = recorded.Checks
-	a.Attachments = recorded.Attachments
-	a.EvidenceRefs = recorded.EvidenceRefs
-	a.EvidenceComplete = a.EvidenceComplete && recorded.EvidenceComplete
-	if traceErr != nil {
-		a.EvidenceComplete = false
-	}
-	// Inputs are Engine step traces. A new attempt owns its own baseline;
-	// finishing this attempt never mutates the device to prepare its successor.
-
-	a.Inputs = []contracts.NativeInput{}
-	for _, input := range inputs {
-		if input.AttemptID == a.AttemptID {
-			a.Inputs = append(a.Inputs, input)
-		}
-	}
-	if interruptedAttempt(a) {
-		a.Lifecycle = "failed"
-	}
-	if producerFactsUnavailable || traceErr != nil {
-		a.Lifecycle = "failed"
-	}
-
-	a.FinishedAt = store.Now()
-	a.SealedAt = a.FinishedAt
-	a.Verdict = Verdict(a)
-	if producerFactsUnavailable {
-		// Keep the incomplete result reportable, but do not let a missing
-		// inventory stand in for proof that the next case may accept input.
-		a.Verdict.Flags = append(a.Verdict.Flags, "producer_facts_unavailable")
-	}
-	if traceErr != nil && !contains(a.Verdict.Flags, "trace_incomplete") {
-		a.Verdict.Flags = append(a.Verdict.Flags, "trace_incomplete")
-	}
-	a.Lifecycle = attemptLifecycle(a)
-	var sealData any
-	if traceSummary.Expected != 0 {
-		sealData = map[string]any{"stepTrace": traceSummary}
-	}
-	if err = o.Store.Batch(context.Background(), []store.Doc{{Kind: "attempt", ID: a.AttemptID, Workspace: r.WorkspaceID, Value: a, Expected: &revision}}, "attempt.sealed", a.AttemptID, sealData); err != nil {
-		return failedAttempt(a, "attempt_seal_failed")
-	}
-	o.stepTraces.Delete(a.AttemptID)
-	if workerDispatched {
-		if err := o.Workers.CleanupAttempt(a.AttemptID); err != nil {
-			slog.Error("Attempt temporary files remain after sealing", "attemptId", a.AttemptID, "error", err)
-		}
-	}
-	return a
-}
-
-func cancelledRegistration(err error) bool {
-	return errors.Is(err, context.Canceled) || err != nil && (errs.HasCode(err, "RUN_CANCELLED") || errs.HasCode(err, "RUN_DEVICE_CANCELLED"))
+	return code
 }

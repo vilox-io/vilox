@@ -1,0 +1,205 @@
+package authority
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"strings"
+	"time"
+
+	"dev.vilox/engine/internal/contracts"
+)
+
+var ErrDeviceNotFound = errors.New("DEVICE_NOT_FOUND")
+
+// DeviceSummary is the device.list projection. It contains only facts read
+// from the platform during this call plus the Engine's in-memory occupancy.
+type DeviceSummary struct {
+	DeviceID   string `json:"deviceId"`
+	Name       string `json:"name"`
+	Platform   string `json:"platform"`
+	Kind       string `json:"kind"`
+	Connection string `json:"connection"`
+	OSVersion  string `json:"osVersion"`
+	State      string `json:"state"`
+	OccupiedBy string `json:"occupiedBy,omitempty"`
+}
+
+// Devices performs a complete live discovery. Offline devices are absent
+// because nothing is retained between calls.
+func (a *Authority) Devices(ctx context.Context) ([]DeviceSummary, error) {
+	devices, err := a.discoverLive(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]DeviceSummary, 0, len(devices))
+	occupied := a.occupancy.Snapshot()
+	for _, device := range devices {
+		owner := occupied[device.DeviceID]
+		out = append(out, DeviceSummary{
+			DeviceID:   device.DeviceID,
+			Name:       a.deviceName(device),
+			Platform:   device.Platform,
+			Kind:       device.Kind,
+			Connection: deviceConnection(device),
+			OSVersion:  device.OSVersion,
+			State:      deviceState(device, owner),
+			OccupiedBy: owner,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Platform != out[j].Platform {
+			return out[i].Platform < out[j].Platform
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out, nil
+}
+
+// LiveDevice resolves one device from the current discovery result and merges
+// the execution connection prepared in this Engine process.
+func (a *Authority) LiveDevice(ctx context.Context, id string) (contracts.Device, error) {
+	devices, err := a.discoverLive(ctx)
+	if err != nil {
+		return contracts.Device{}, err
+	}
+	for _, device := range devices {
+		if device.DeviceID != id {
+			continue
+		}
+		a.mu.Lock()
+		prepared, ok := a.prepared[id]
+		a.mu.Unlock()
+		if ok && prepared.PlatformIdentityRef == device.PlatformIdentityRef {
+			device.SessionID = prepared.SessionID
+			device.PreparationID = prepared.PreparationID
+			device.BootIdentity = prepared.BootIdentity
+			device.Capabilities = prepared.Capabilities
+			device.Readiness = prepared.Readiness
+			device.Control = prepared.Control
+			device.IosAgentControl = prepared.IosAgentControl
+			device.NativeSequence = prepared.NativeSequence
+		}
+		return device, nil
+	}
+	return contracts.Device{}, ErrDeviceNotFound
+}
+
+// Device is the compatibility accessor used by capture and the execution
+// adapter. It has the same live-discovery semantics as LiveDevice.
+func (a *Authority) Device(ctx context.Context, id string) (contracts.Device, error) {
+	return a.LiveDevice(ctx, id)
+}
+
+func (a *Authority) RenameDevice(ctx context.Context, id, name string) (contracts.Device, error) {
+	device, err := a.LiveDevice(ctx, id)
+	if err != nil {
+		return contracts.Device{}, err
+	}
+	if name == "" {
+		return contracts.Device{}, errors.New("DEVICE_NAME_REQUIRED")
+	}
+	a.mu.Lock()
+	a.aliases[id] = name
+	a.mu.Unlock()
+	device.Alias = name
+	return device, nil
+}
+
+func (a *Authority) AcquireDevice(deviceID, owner string) (func(), error) {
+	return a.occupancy.Acquire(deviceID, owner)
+}
+
+func (a *Authority) OccupiedBy(deviceID string) string {
+	return a.occupancy.Owner(deviceID)
+}
+
+func (a *Authority) rememberPrepared(device contracts.Device) {
+	a.mu.Lock()
+	a.prepared[device.DeviceID] = device
+	a.mu.Unlock()
+}
+
+func (a *Authority) discoverLive(ctx context.Context) ([]contracts.Device, error) {
+	platforms := make([]string, 0, len(a.providers))
+	for platform := range a.providers {
+		platforms = append(platforms, platform)
+	}
+	sort.Strings(platforms)
+	var result []contracts.Device
+	var resultErr error
+	for _, platform := range platforms {
+		report, err := a.providers[platform].Discover(ctx)
+		if err != nil {
+			resultErr = errors.Join(resultErr, err)
+			continue
+		}
+		for _, device := range report.Devices {
+			if device.PlatformIdentityRef == "" {
+				continue
+			}
+			if device.DeviceID == "" {
+				device.DeviceID = stableDeviceID(device.Platform, device.PlatformIdentityRef)
+			}
+			device.Presence.Status = "present"
+			device.Presence.CheckedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			result = append(result, device)
+		}
+	}
+	if len(result) == 0 {
+		return nil, resultErr
+	}
+	return result, nil
+}
+
+func (a *Authority) deviceName(device contracts.Device) string {
+	a.mu.Lock()
+	alias := a.aliases[device.DeviceID]
+	a.mu.Unlock()
+	if alias != "" {
+		return alias
+	}
+	if device.Alias != "" {
+		return device.Alias
+	}
+	if device.Model != "" {
+		return device.Model
+	}
+	return device.DebugTarget
+}
+
+func deviceConnection(device contracts.Device) string {
+	for _, carrier := range device.Presence.Carriers {
+		if carrier.State != "available" {
+			continue
+		}
+		switch carrier.Kind {
+		case "usb":
+			return "usb"
+		case "network", "wifi":
+			return "network"
+		case "local":
+			return "local"
+		}
+	}
+	if strings.Contains(device.DebugTarget, ":") {
+		return "network"
+	}
+	if device.Kind == "simulator" {
+		return "local"
+	}
+	return "usb"
+}
+
+func deviceState(device contracts.Device, owner string) string {
+	if owner != "" {
+		return "running"
+	}
+	if readiness, ok := device.Readiness["debug"]; ok && readiness.Status == "needs_setup" {
+		return "needsPrepare"
+	}
+	if device.Presence.Status != "" && device.Presence.Status != "present" {
+		return "error"
+	}
+	return "idle"
+}

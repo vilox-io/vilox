@@ -1,10 +1,16 @@
 package netplane
 
 import (
+	"bytes"
+	"compress/flate"
+	"compress/gzip"
+	"compress/zlib"
 	"errors"
 	"io"
+	"strings"
 
 	"dev.vilox/engine/internal/contracts"
+	"github.com/andybalholm/brotli"
 )
 
 // DecodeHTTPContent applies the capture plane's HTTP content encodings and body
@@ -23,4 +29,26 @@ func DecodeHTTPContent(body []byte, encoding string) ([]byte, error) {
 		return nil, errors.New("HTTP_CONTENT_DECODE_TOO_LARGE")
 	}
 	return decoded, nil
+}
+
+func contentReader(body []byte, encoding string) (io.ReadCloser, error) {
+	var reader io.ReadCloser
+	var err error
+	switch strings.ToLower(strings.TrimSpace(encoding)) {
+	case "", "identity":
+		return io.NopCloser(bytes.NewReader(body)), nil
+	case "gzip":
+		reader, err = gzip.NewReader(bytes.NewReader(body))
+	case "deflate":
+		reader, err = zlib.NewReader(bytes.NewReader(body))
+		if err != nil {
+			reader = flate.NewReader(bytes.NewReader(body))
+			err = nil
+		}
+	case "br":
+		reader = io.NopCloser(brotli.NewReader(bytes.NewReader(body)))
+	default:
+		return nil, errors.New("HTTP_CONTENT_ENCODING_UNSUPPORTED")
+	}
+	return reader, err
 }

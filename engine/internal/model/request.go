@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 
 	"dev.vilox/engine/internal/executiontrace"
 )
@@ -19,6 +20,8 @@ type ProviderRejectionError struct {
 }
 
 func (*ProviderRejectionError) Error() string { return "MODEL_PROVIDER_REJECTED" }
+
+type inferenceDisabled struct{}
 
 // All provider protocols share one owned transport. A request is submitted
 // once; malformed answers and interrupted POSTs never trigger hidden retries.
@@ -58,7 +61,13 @@ func (g *Gateway) requestHTTP(ctx context.Context, c Config, req *http.Request, 
 	if _, configured := req.Header["User-Agent"]; !configured {
 		req.Header.Set("User-Agent", "Vilox")
 	}
-	if c.APIKey != "" {
+	if c.APIKeyEnv != "" {
+		apiKey := os.Getenv(c.APIKeyEnv)
+		if apiKey == "" {
+			return nil, errors.New("MODEL_API_KEY_ENV_EMPTY:" + c.APIKeyEnv)
+		}
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+	} else if c.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.APIKey)
 	}
 	if c.Protocol == "anthropic-messages" {

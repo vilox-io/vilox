@@ -3,7 +3,6 @@ package android
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/providers"
 	"errors"
 	"path/filepath"
@@ -207,19 +206,6 @@ func (p *Provider) Boot(ctx context.Context, d contracts.Device) (string, error)
 		return "", errors.New("invalid Android boot identity")
 	}
 	return boot, nil
-}
-
-func (p *Provider) ObserveKernelBoot(ctx context.Context, d contracts.Device) (lifecycle.KernelBootObservation, error) {
-	var observation lifecycle.KernelBootObservation
-	transport, err := p.pinLifecycleTransport(ctx, d)
-	if err != nil {
-		return observation, err
-	}
-	boot, err := transportBoot(ctx, transport)
-	if err != nil {
-		return observation, err
-	}
-	return lifecycle.KernelBootObservation{PlatformIdentityRef: transport.identity, RuntimeKind: d.Kind, DebugTarget: transport.target, CarrierID: transport.id, Before: boot, After: boot}, nil
 }
 
 func androidABIs(raw string) []string {

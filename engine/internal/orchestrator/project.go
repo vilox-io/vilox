@@ -1,7 +1,6 @@
 package orchestrator
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -67,24 +66,4 @@ func projectWorkspaceSnapshot(def workersup.Definition, requested string, snapsh
 		snapshot.Apps[project.Platform] = app
 	}
 	return snapshot, nil
-}
-
-func (o *Orchestrator) validateProjectDevices(ctx context.Context, def workersup.Definition, devices []string) error {
-	project, err := definitionProject(def)
-	if err != nil || project == nil {
-		return err
-	}
-	for _, id := range devices {
-		device, err := o.Authority.Device(ctx, id)
-		if err != nil {
-			return err
-		}
-		if device.Platform != project.Platform {
-			return errors.New("PROJECT_DEVICE_PLATFORM_MISMATCH")
-		}
-		if len(project.DeviceIDs) != 0 && !slices.Contains(project.DeviceIDs, id) {
-			return errors.New("PROJECT_DEVICE_NOT_SELECTED")
-		}
-	}
-	return nil
 }

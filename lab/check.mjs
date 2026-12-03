@@ -7,13 +7,12 @@ import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { inspectLabObligations, labAuthorEntries } from './tests/local/author-obligations.mjs';
 
 const lab = dirname(fileURLToPath(import.meta.url));
 const root = dirname(lab);
 const worker = join(root, 'worker');
 const requireWorker = createRequire(join(worker, 'package.json'));
-const entries = labAuthorEntries;
+const entries = ['forms.vilox.ts', 'ui.vilox.ts', 'readiness.vilox.ts', 'network.vilox.ts', 'hybrid.vilox.ts', 'lifecycle.vilox.ts', 'shop.vilox.ts', 'account.vilox.ts', 'network-variants.vilox.ts', 'components.vilox.ts'];
 const preparation = {
   hostOrigin: 'http://lab-host.invalid',
   serverInstance: 'local-collection-instance',
@@ -111,7 +110,6 @@ async function collect(directory) {
   assert.equal(new Set(snapshot.manifest.map(test => test.testId)).size, snapshot.manifest.length,
     'each collected Lab case must have a unique test ID');
   for (const test of snapshot.manifest) {
-    assert.ok(Object.keys(test.options.requires).length, 'missing obligations: ' + test.title);
     assert.equal(test.options.recovery?.max ?? 0, 0, 'Lab must not automatically recover a failed case: ' + test.title);
     assert.equal(test.options.retry ?? 0, 0, 'Lab must not retry a failed case: ' + test.title);
     assert.equal(test.options.platforms, undefined, 'Lab cases may not silently exclude a platform: ' + test.title);
@@ -204,28 +202,15 @@ try {
   await access(join(worker, 'dist', 'runner.js'));
   await access(join(worker, 'dist', 'index.d.ts'));
   const iosChannel = await iosLaunchChannel();
-  const obligations = inspectLabObligations(await Promise.all(entries.map(async file => ({
-    file, source: await readFile(join(lab, 'tests', file), 'utf8'),
-  }))));
-  assert.deepEqual(obligations.errors, [], 'Lab obligations and terminal checks must correspond one-to-one');
   typecheck();
   directory = await mkdtemp(join(tmpdir(), 'vilox-lab-check-'));
   const snapshot = await collect(directory);
-  assert.equal(obligations.cases.length, snapshot.manifest.length, 'the audit must cover every real registration');
-  for (const entry of obligations.cases) {
-    const registered = snapshot.manifest.find(item => item.file === entry.file && item.title === entry.title);
-    assert.ok(registered, 'audited Lab case missing from real collection: ' + entry.title);
-    assert.deepEqual(Object.fromEntries(entry.requires.map(value => [value.id, value.source])),
-      Object.fromEntries(Object.entries(registered.options.requires).map(([id, value]) =>
-        [id, typeof value === 'string' ? value : value.source])), 'registered obligations differ from source: ' + entry.title);
-  }
   const checks = await preparationChecks(directory);
   console.log(JSON.stringify({
     typecheck: 'passed', realCollection: 'passed', iosLaunchChannel: iosChannel, preparationChecks: checks,
-    obligationChecks: obligations.cases.reduce((total, entry) => total + entry.checks.length, 0),
     testCount: snapshot.manifest.length,
     tests: snapshot.manifest.map(test => ({
-      testId: test.testId, title: test.title, file: test.file, obligations: test.options.requires,
+      testId: test.testId, title: test.title, file: test.file,
     })),
   }, null, 2));
 } catch (error) {

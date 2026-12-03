@@ -40,29 +40,6 @@ func TestActiveMemoryHoldIsRuntimeResource(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	devices, err := db.ControlledDevices(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(devices) != 1 || devices[0].DeviceID != deviceID {
-		t.Fatalf("controlled devices = %#v", devices)
-	}
-
-	holds, err := db.ManualHoldsForSweep(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(holds) != 1 {
-		t.Fatalf("manual holds = %#v", holds)
-	}
-	var stored contracts.Hold
-	if err := contracts.DecodeJSON(holds[0], &stored); err != nil {
-		t.Fatal(err)
-	}
-	if stored.HoldID != holdID {
-		t.Fatalf("manual hold = %#v", stored)
-	}
-
 	resources, err := db.LiveRuntimeResources(ctx)
 	if err != nil {
 		t.Fatal(err)

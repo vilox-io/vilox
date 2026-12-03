@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 
-	productcli "dev.vilox/engine/internal/cli"
 	"dev.vilox/engine/internal/client"
 	"dev.vilox/engine/internal/errs"
 )
@@ -95,10 +94,6 @@ var cliExitCodes = map[string]int{
 }
 
 func cliErrorExit(err error) int {
-	var usage *productcli.UsageError
-	if errors.As(err, &usage) {
-		return 64
-	}
 	if errors.Is(err, context.Canceled) {
 		return 130
 	}

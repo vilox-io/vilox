@@ -18,7 +18,7 @@ type NativeRequest<Request = AttemptOperationRequest> = Request extends {
 /** Compound identity is minted once by the author; Engine owns every actual
  * child input, bounded wait and collection step under that operation. */
 export type NativeOperationArgs = OperationArgs<Extract<AttemptOperationRequest,
-  { operation: "native.action" | "native.scroll" | "native.collect" }>>;
+  { operation: "native.action" | "native.scroll" }>>;
 
 /** Native input identity is minted once by the lifecycle owner, never by callers. */
 export type NativeInputArgs = OperationArgs<NativeRequest>;

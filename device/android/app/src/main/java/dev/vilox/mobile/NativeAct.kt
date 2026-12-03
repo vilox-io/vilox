@@ -501,10 +501,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     return resolved
                 } catch (error: Exception) {
                     val preflight = (error as? NativePreflight.Rejected)?.code
-                    val touchWindowsChanged = resolved != null && pointer && spec.selector != null &&
-                        (to == null || to.selector != null) && preflight == NativePreflight.Code.TOUCH_WINDOWS_CHANGED
-                    val code = if (touchWindowsChanged) "TARGET_NOT_STABLE"
-                        else (error as? NativeActAbort)?.code ?: throw error
+                    val code = (error as? NativeActAbort)?.code ?: throw error
                     if (foregroundMisses != foregroundMissesBeforeAdmission) lastRejection = null
                     if (code == "TIMEOUT" && lastRejection == "TARGET_COVERED")
                         throw NativeActAbort("TARGET_COVERED")

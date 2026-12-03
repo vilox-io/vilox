@@ -1,13 +1,10 @@
-import { readAILock } from "./ai-lock.js";
-import { analyzeAuthorModules } from "./author-analysis.js";
 import {
   AuthorRuntimeError,
   WorkerInfrastructureError,
   workerIO,
   CollectionValidationError,
 } from "./author-error.js";
-import { build, transform, type Loader } from "esbuild";
-import { parse } from "acorn";
+import { build, type Loader } from "esbuild";
 import { mkdir, readFile, writeFile, realpath, stat } from "node:fs/promises";
 import { resolve, relative, sep, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -23,11 +20,6 @@ import {
 import { PROTOCOL_VERSION } from "./generated/protocol.js";
 import { checkedJSONValue, parseJSON } from "./json.js";
 import { snapshotHash } from "./snapshot.js";
-import {
-  frozenAssetReferences,
-  type SourceModule,
-  type SyntaxNode,
-} from "./asset-closure.js";
 import type { ManifestTest, Snapshot } from "./runner-types.js";
 import { authorRuntimeSpecifier } from "./author-loader.js";
 import { selectProject, applyProjectDefaults } from "./project.js";
@@ -160,7 +152,6 @@ async function loadAuthorModules(
     registrationsClosed: configurationOnly,
   };
   installRuntime(r);
-  const sourceModules = new Map<string, SourceModule>();
   const authoredBytes = new Map<string, Buffer>();
   const inputBytes = new Map<string, Buffer>();
   for (const [path, base64] of Object.entries(
@@ -173,8 +164,6 @@ async function loadAuthorModules(
   }
   for (const path of Object.keys(r.assets))
     await captureCollectionAsset(r, path, inputBytes);
-  const proofSources = new Map<string, string>();
-  const jsonModules = new Map<string, unknown>();
   const sdkDirectory = dirname(
     fileURLToPath(new URL("index.js", import.meta.url)),
   );
@@ -222,50 +211,6 @@ async function loadAuthorModules(
         {
           name: "vilox-register-source",
           setup(b) {
-            const recordModule = async (
-              path: string,
-              text: string,
-              loader: Loader,
-            ) => {
-              const javascript = await transform(text, {
-                loader,
-                target: "esnext",
-                sourcefile: path,
-              });
-              proofSources.set(path, text);
-              const tree = parse(javascript.code, {
-                ecmaVersion: "latest",
-                sourceType: "module",
-              }) as unknown as SyntaxNode;
-              const imports = new Map<string, string>();
-              for (const node of tree.body) {
-                if (!node.source || typeof node.source.value !== "string")
-                  continue;
-                if (node.source.value === "@vilox/test")
-                  imports.set(node.source.value, "@vilox/test");
-                else {
-                  const dependency = await b.resolve(node.source.value, {
-                    resolveDir: dirname(path),
-                    kind: "import-statement",
-                  });
-                  if (!dependency.errors.length && !dependency.external)
-                    imports.set(node.source.value, dependency.path);
-                }
-              }
-              sourceModules.set(path, {
-                tree,
-                imports,
-                scope: { bindings: new Map() },
-              });
-            };
-            b.onStart(async () => {
-              if (input.source !== undefined)
-                await recordModule(
-                  resolve(root, inlineFile),
-                  input.source,
-                  "ts",
-                );
-            });
             b.onResolve({ filter: /^vilox:author-runtime$/ }, () => ({
               path: authorRuntimeSpecifier,
               external: true,
@@ -297,7 +242,6 @@ async function loadAuthorModules(
                   : /\.[cm]?ts$/.test(args.path)
                     ? "ts"
                     : "js";
-              await recordModule(args.path, text, loader);
               return {
                 contents:
                   `globalThis[Symbol.for('dev.vilox.author.runtime')].currentFile=${JSON.stringify(relative(root, args.path))};\n` +
@@ -311,7 +255,6 @@ async function loadAuthorModules(
               const bytes =
                 inputBytes.get(args.path) ?? (await readFile(args.path));
               retainCollectionBytes(inputBytes, args.path, bytes);
-              jsonModules.set(args.path, parseJSON(bytes.toString("utf8")));
               authoredBytes.set(args.path, bytes);
               return { contents: bytes, loader: "json" };
             });
@@ -329,23 +272,6 @@ async function loadAuthorModules(
       throw error;
     throw new WorkerInfrastructureError(error);
   }
-  const analyses = analyzeAuthorModules(
-    sourceModules,
-    proofSources,
-    jsonModules,
-  );
-  const references = configurationOnly
-    ? { literals: new Set<string>(), dynamic: [] as string[] }
-    : frozenAssetReferences(sourceModules);
-  if (
-    references.dynamic.length &&
-    (!Array.isArray(input.config?.assets) || input.config.assets.length === 0)
-  )
-    throw new CollectionValidationError(
-      "DYNAMIC_ASSET_REQUIRES_EXPLICIT_CONFIG_ASSETS",
-    );
-  for (const path of references.literals)
-    await captureCollectionAsset(r, path, inputBytes);
   const bytes = result.outputFiles.find((f) => f.path === modulePath)?.contents;
   if (!bytes) throw new WorkerInfrastructureError(new Error("Bundle missing"));
   await workerIO(() => writeFile(modulePath, bytes, { mode: 0o600 }));
@@ -380,8 +306,6 @@ async function loadAuthorModules(
     bytes,
     sourceGraph,
     sourceFiles,
-    analyses,
-    references,
     inputBytes,
   };
 }
@@ -439,26 +363,6 @@ async function collectAuthored(
       configuration.inputBytes,
     );
   }
-  const ai = frozenConfig.ai;
-  if (ai !== undefined) {
-    if (
-      !ai ||
-      typeof ai !== "object" ||
-      Array.isArray(ai) ||
-      Object.keys(ai).some((key) => key !== "lock") ||
-      !("lock" in ai) ||
-      typeof ai.lock !== "string" ||
-      !ai.lock
-    )
-      throw new CollectionValidationError("AI_LOCK_CONFIG_INVALID");
-    await readAILock(
-      await captureCollectionAsset(
-        configuration.r,
-        ai.lock,
-        configuration.inputBytes,
-      ),
-    );
-  }
   const network = frozenConfig.network as { mockset?: string } | undefined;
   if (network?.mockset) {
     const mockset = JSON.parse(
@@ -488,7 +392,7 @@ async function collectAuthored(
   frozenConfig = JSON.parse(
     JSON.stringify(frozenConfig, checkedConfigurationValue),
   );
-  const { root, out, r, bytes, sourceGraph, sourceFiles, analyses } =
+  const { out, r, bytes, sourceGraph, sourceFiles } =
     await loadAuthorModules(
       { ...input, config: frozenConfig },
       outputPath,
@@ -521,31 +425,6 @@ async function collectAuthored(
     config: frozenConfig,
     sourceGraph,
     sourceFiles,
-    authorAnalysis: {
-      sourceGraphHash: snapshotHash({ sourceGraph }),
-      dependencyProof: [...analyses.values()].every(
-        (value) => value.dependencyProof === "sdk-only",
-      )
-        ? "sdk-only"
-        : "unproven",
-      tests: r.tests.map((reg) => {
-        const module = analyses.get(resolve(root, reg.file));
-        const matches =
-          module?.tests.filter((test) => test.title === reg.title) ?? [];
-        const test = matches.length === 1 ? matches[0] : undefined;
-        return {
-          testId: reg.id,
-          hash: reg.hash,
-          ...(test ?? {
-            setup: false,
-            cleanup: false,
-            checks: 0,
-            modelDependent: false,
-            dependencyProof: "unproven",
-          }),
-        };
-      }),
-    },
   };
   if (data.manifest.length === 0) throw new Error("No registered tests");
   const frozen = JSON.parse(JSON.stringify(data, checkedJSONValue));

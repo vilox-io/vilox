@@ -31,7 +31,7 @@ func connectEngineContext(ctx context.Context, root, socket string, start bool) 
 
 func engineCommand(root, socket string, args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "vilox engine install --runtime DIR | start [--runtime DIR] [--if-needed] | recover --runtime-id ID [--runtime DIR] | status | stop [--drain] [--wait]")
+		fmt.Fprintln(os.Stderr, "vilox engine install --runtime DIR | start [--runtime DIR] [--if-needed] | status | stop [--drain] [--wait]")
 		return 64
 	}
 	l, err := runtimecontrol.NewLaunch(root, socket)
@@ -78,17 +78,6 @@ func engineCommand(root, socket string, args []string) int {
 			return 64
 		}
 		result, err = l.ReadStatus(ctx)
-	case "recover":
-		flags := flag.NewFlagSet("engine recover", flag.ContinueOnError)
-		expected := flags.String("runtime-id", "", "exact exited Engine instance to recover in the same state directory")
-		runtime := flags.String("runtime", "", "candidate runtime to install for this recovery")
-		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || *expected == "" {
-			return 64
-		}
-		l, err = runtimecontrol.NewLaunch(root, socket)
-		if err == nil {
-			result, err = l.Recover(operation, *expected, *runtime)
-		}
 	case "stop":
 		flags := flag.NewFlagSet("engine stop", flag.ContinueOnError)
 		drain := flags.Bool("drain", false, "close authorized Engine work normally")
@@ -110,7 +99,7 @@ func engineCommand(root, socket string, args []string) int {
 		if err != nil {
 			break
 		}
-		result, err = c.Call(ctx, "engine.stop", "", map[string]any{"expectedRuntimeId": status.RuntimeID, "drain": *drain})
+		result, err = c.Call(ctx, "engine.stop", "", map[string]any{"drain": *drain})
 		if err != nil || !*wait {
 			break
 		}
@@ -119,12 +108,8 @@ func engineCommand(root, socket string, args []string) int {
 		for waitCtx.Err() == nil {
 			next, readErr := l.ReadStatus(waitCtx)
 			if readErr == nil {
-				if next.RuntimeID != status.RuntimeID {
-					err = errors.New("RUNTIME_ID_MISMATCH")
-					break
-				}
 				result = next
-				if next.Phase == "stopped" {
+				if next.RuntimeID != status.RuntimeID || next.Phase == "stopped" {
 					break
 				}
 				if next.Phase == "needs_attention" || next.Phase == "interrupted" {

@@ -9,9 +9,21 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
+	"dev.vilox/engine/internal/contracts"
 	"github.com/fsnotify/fsnotify"
 )
+
+var mockWatchRegistry = struct {
+	sync.Mutex
+	byPlane map[*Netplane]map[string]*mockWatcher
+}{byPlane: map[*Netplane]map[string]*mockWatcher{}}
+
+var mockHitRegistry = struct {
+	sync.RWMutex
+	byPlane map[*Netplane]map[string]map[string]*atomic.Int64
+}{byPlane: map[*Netplane]map[string]map[string]*atomic.Int64{}}
 
 type mockWatcher struct {
 	root    string
@@ -23,9 +35,9 @@ type mockWatcher struct {
 }
 
 func (n *Netplane) ensureMockWatcher(ctx context.Context, workspace string) error {
-	n.mockWatcherMu.Lock()
-	defer n.mockWatcherMu.Unlock()
-	if n.mockWatchers[workspace] != nil {
+	mockWatchRegistry.Lock()
+	defer mockWatchRegistry.Unlock()
+	if mockWatchRegistry.byPlane[n][workspace] != nil {
 		return nil
 	}
 	root, err := n.mockRoot(ctx, workspace)
@@ -44,7 +56,10 @@ func (n *Netplane) ensureMockWatcher(ctx context.Context, workspace string) erro
 		watcher.Close()
 		return err
 	}
-	n.mockWatchers[workspace] = owned
+	if mockWatchRegistry.byPlane[n] == nil {
+		mockWatchRegistry.byPlane[n] = map[string]*mockWatcher{}
+	}
+	mockWatchRegistry.byPlane[n][workspace] = owned
 	owned.wg.Add(2)
 	go owned.readEvents()
 	go owned.applyChanges(n, workspace)
@@ -109,29 +124,16 @@ func (w *mockWatcher) applyChanges(n *Netplane, workspace string) {
 		case <-w.done:
 			return
 		case <-w.changes:
-			if err := n.applyMockFileChange(context.Background(), workspace); err != nil {
+			state, err := n.loadMockLibrary(context.Background(), workspace)
+			if err == nil {
+				n.resetMockHits(workspace, state.Library)
+				err = n.ReloadScene()
+			}
+			if err != nil {
 				slog.Warn("Mock library reload failed", "workspace", workspace, "root", w.root, "error", err)
 			}
 		}
 	}
-}
-
-func (n *Netplane) applyMockFileChange(ctx context.Context, workspace string) error {
-	n.mockMu.Lock()
-	defer n.mockMu.Unlock()
-	state, err := n.loadMockLibrary(ctx, workspace)
-	if err != nil {
-		return err
-	}
-	rules, err := n.compileActiveScene(ctx, state.Library)
-	if err != nil {
-		return err
-	}
-	if n.mockApplied[workspace] == mockApplyKey(state.Library, rules) {
-		return nil
-	}
-	_, err = n.publishMockLibrary(ctx, workspace)
-	return err
 }
 
 func isMockPath(filePath string) bool {
@@ -140,10 +142,13 @@ func isMockPath(filePath string) bool {
 }
 
 func (n *Netplane) stopMockWatchers() error {
-	n.mockWatcherMu.Lock()
-	watchers := n.mockWatchers
-	n.mockWatchers = map[string]*mockWatcher{}
-	n.mockWatcherMu.Unlock()
+	mockWatchRegistry.Lock()
+	watchers := mockWatchRegistry.byPlane[n]
+	delete(mockWatchRegistry.byPlane, n)
+	mockWatchRegistry.Unlock()
+	mockHitRegistry.Lock()
+	delete(mockHitRegistry.byPlane, n)
+	mockHitRegistry.Unlock()
 	var result error
 	for _, watcher := range watchers {
 		watcher.once.Do(func() {
@@ -153,4 +158,58 @@ func (n *Netplane) stopMockWatchers() error {
 		})
 	}
 	return result
+}
+
+func (n *Netplane) resetMockHits(workspace string, library contracts.MockLibrary) {
+	hits := map[string]*atomic.Int64{}
+	scene, err := activeMockScene(&library)
+	if err == nil {
+		for ruleID, raw := range scene.Selections {
+			if raw == nil {
+				continue
+			}
+			if _, ok := raw.(string); ok {
+				hits[ruleID] = &atomic.Int64{}
+			}
+		}
+	}
+	mockHitRegistry.Lock()
+	if mockHitRegistry.byPlane[n] == nil {
+		mockHitRegistry.byPlane[n] = map[string]map[string]*atomic.Int64{}
+	}
+	mockHitRegistry.byPlane[n][workspace] = hits
+	mockHitRegistry.Unlock()
+}
+
+func addMockHits(n *Netplane, workspace string, library *contracts.MockLibrary) {
+	mockHitRegistry.RLock()
+	hits := mockHitRegistry.byPlane[n][workspace]
+	for index := range library.Rules {
+		if counter := hits[library.Rules[index].RuleID]; counter != nil {
+			library.Rules[index].Hits = counter.Load()
+		} else {
+			library.Rules[index].Hits = 0
+		}
+	}
+	mockHitRegistry.RUnlock()
+}
+
+func (n *Netplane) recordMockHit(workspace, ruleID string) {
+	if ruleID == "" {
+		return
+	}
+	mockHitRegistry.Lock()
+	if mockHitRegistry.byPlane[n] == nil {
+		mockHitRegistry.byPlane[n] = map[string]map[string]*atomic.Int64{}
+	}
+	if mockHitRegistry.byPlane[n][workspace] == nil {
+		mockHitRegistry.byPlane[n][workspace] = map[string]*atomic.Int64{}
+	}
+	counter := mockHitRegistry.byPlane[n][workspace][ruleID]
+	if counter == nil {
+		counter = &atomic.Int64{}
+		mockHitRegistry.byPlane[n][workspace][ruleID] = counter
+	}
+	mockHitRegistry.Unlock()
+	counter.Add(1)
 }

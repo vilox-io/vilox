@@ -97,6 +97,20 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 	case "terminate":
 		args, expected = []string{"aa", "force-stop", r.AppID}, "force stop process successfully."
 	case "launch":
+		if r.Ability == "" || r.Module == "" {
+			raw, err := p.shell(ctx, d, []string{"bm", "dump", "-n", r.AppID})
+			if err != nil {
+				return "", providers.RejectApp(err)
+			}
+			_, targets, err := appInspectionMetadata(raw, r.AppID)
+			if err != nil {
+				return "", providers.RejectApp(err)
+			}
+			if len(targets) == 0 {
+				return "", providers.RejectApp(errors.New("HARMONY_LAUNCH_TARGET_NOT_FOUND"))
+			}
+			r.Ability, r.Module = targets[0].Ability, targets[0].Module
+		}
 		var err error
 		shell, err = launchShell(r)
 		if err != nil {

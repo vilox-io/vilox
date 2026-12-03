@@ -209,24 +209,6 @@ func (p *Provider) Observe(ctx context.Context, d contracts.Device, projection c
 	return observation, err
 }
 
-// Ordinary semantic candidates never claim a keyboard fact.
-func (p *Provider) ObserveCandidate(ctx context.Context, d contracts.Device, options providers.CaptureOptions) (contracts.NativeCandidate, error) {
-	if !options.Keyboard {
-		candidate, err := p.PlatformProvider.ObserveCandidate(ctx, d, options)
-		candidate.KeyboardVisible = nil
-		return candidate, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, providers.NativeReadTimeout)
-	defer cancel()
-	candidate, err := p.PlatformProvider.ObserveCandidate(ctx, d, options)
-	candidate.KeyboardVisible = nil
-	if err != nil {
-		return candidate, err
-	}
-	candidate.KeyboardVisible, err = p.keyboardVisible(ctx, d)
-	return candidate, err
-}
-
 func windowFloatColumns(value string, count int) bool {
 	const width = 8
 	if len(value) != count*width {

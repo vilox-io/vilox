@@ -3,7 +3,7 @@ import manifest from './vilox-plugin.json' with { type: 'json' }
 export interface BusinessDetails { flowId: string; status: string; sections: { kind: string; status: string; data?: Record<string, unknown> }[] }
 
 export const bilibiliDecoder = { pluginId: 'vilox-bilibili', pluginVersion: manifest.version, decoderId: 'flow-details' } as const
-export type BusinessDecoder = typeof bilibiliDecoder & {contextAsset?:string}
+export type BusinessDecoder = typeof bilibiliDecoder
 export type Scalar = string | number | boolean | null
 export interface ObserveOptions { afterSeq: number; timeoutMs?: number; signal?: AbortSignal; times?: never; recordingId?: never }
 export interface RecordedReportOptions { recordingId: string; times: number; signal?: AbortSignal; afterSeq?: never; timeoutMs?: never }
@@ -15,9 +15,9 @@ export interface Observation { bindingId: string; readAt: string; afterSeq: numb
 export interface BusinessNet {
   request?(match: BusinessMatch): { wait(options: {recordingId: string; signal?: AbortSignal; timeoutMs?: never}): Promise<RecordedRequests> }
   observe?(params: { match: { host: string; path?: string; pathRegex?: string }; afterSeq: number; timeoutMs?: number }, options?: { signal?: AbortSignal }): Promise<Observation>
-  decode(flowId: string, decoder: BusinessDecoder, options?: { signal?: AbortSignal }): Promise<{ output: BusinessDetails; evidenceId: string }>
+  decode(flowId: string, decoder: BusinessDecoder, options?: { signal?: AbortSignal }): Promise<{ output: BusinessDetails }>
 }
-interface MatchProof { flowId: string; evidenceId: string; matches: Record<string, unknown>[] }
+interface MatchProof { flowId: string; matches: Record<string, unknown>[] }
 function object(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
 function subset(actual: Record<string, unknown>, expected: Record<string, unknown>): boolean {
   return Object.entries(expected).every(([key, value]) => object(value) ? object(actual[key]) && subset(actual[key], value) : Object.is(actual[key], value))
@@ -83,15 +83,15 @@ export function advertisingReports(details: BusinessDetails, kind: 'billing' | '
 
 /** Assertions over explicit, complete flow evidence. Waiting for future reports
  * belongs to the generic event cursor API, never repeated historical reads. */
-export function createBilibili(net: BusinessNet, options: {contextAsset?:string} = {}) {
- const decoder: BusinessDecoder = {...bilibiliDecoder,...options}
+export function createBilibili(net: BusinessNet) {
+ const decoder: BusinessDecoder = bilibiliDecoder
   async function proof(flowId: string, match: (details: BusinessDetails) => Record<string, unknown>[], times: number, signal?: AbortSignal): Promise<MatchProof> {
     if (!Number.isSafeInteger(times) || times < 1) throw new Error('BILIBILI_REPORT_TIMES_INVALID')
     const decoded = await net.decode(flowId, decoder, { signal })
     if (decoded.output.flowId !== flowId) throw new Error('BILIBILI_FLOW_ID_MISMATCH')
     const matches = match(decoded.output)
     if (matches.length !== times) throw new Error(`BILIBILI_REPORT_COUNT: expected ${times}, received ${matches.length}, flow ${flowId}`)
-    return { flowId, evidenceId: decoded.evidenceId, matches }
+    return { flowId, matches }
   }
   async function recorded(match: BusinessMatch, options: RecordedReportOptions, select: (details: BusinessDetails) => Record<string, unknown>[]) {
     if (!net.request) throw new Error('BILIBILI_RECORDING_CAPABILITY_REQUIRED')
@@ -102,7 +102,7 @@ export function createBilibili(net: BusinessNet, options: {contextAsset?:string}
     const reply = await net.request(match).wait({recordingId: options.recordingId, signal: options.signal})
     if (!reply.window || reply.window.recordingId !== options.recordingId) throw new Error('BILIBILI_RECORDING_WINDOW_MISMATCH')
     if (!reply.complete) throw new Error('BILIBILI_RECORDING_INCOMPLETE')
-    const seen = new Set<string>(), matches: Record<string, unknown>[] = [], evidenceIds: string[] = [], flowIds: string[] = []
+    const seen = new Set<string>(), matches: Record<string, unknown>[] = [], flowIds: string[] = []
     for (const request of reply.requests) {
       const id = request.flow.flowId
       if (seen.has(id)) continue
@@ -112,10 +112,9 @@ export function createBilibili(net: BusinessNet, options: {contextAsset?:string}
       matches.push(...select(decoded.output))
       // All inspected flows, including nonmatching reports, establish the count.
       flowIds.push(id)
-      evidenceIds.push(decoded.evidenceId)
     }
     if (matches.length !== options.times) throw new Error(`BILIBILI_REPORT_COUNT: expected ${options.times}, received ${matches.length}, recording ${options.recordingId}`)
-    return {matches, flowIds, evidenceIds, window: reply.window, readAt: reply.readAt, complete: true}
+    return {matches, flowIds, window: reply.window, readAt: reply.readAt, complete: true}
   }
   async function observe(match: BusinessMatch, options: ObserveOptions, select: (details: BusinessDetails) => Record<string, unknown>[]) {
     if (!net.observe) throw new Error('BILIBILI_OBSERVE_CAPABILITY_REQUIRED')
@@ -124,7 +123,7 @@ export function createBilibili(net: BusinessNet, options: {contextAsset?:string}
     if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs < 0)) throw new Error('BILIBILI_REPORT_TIMEOUT_INVALID')
     const deadline = options.timeoutMs === undefined ? undefined : Date.now() + options.timeoutMs
     const pending = new Set<string>(), seen = new Set<string>()
-    const matches: Record<string, unknown>[] = [], evidenceIds: string[] = [], flowIds: string[] = []
+    const matches: Record<string, unknown>[] = [], flowIds: string[] = []
     let afterSeq = options.afterSeq, complete = true
     for (;;) {
       const remaining = deadline === undefined ? undefined : Math.max(0, deadline - Date.now())
@@ -142,9 +141,9 @@ export function createBilibili(net: BusinessNet, options: {contextAsset?:string}
         const selected = select(decoded.output)
         seen.add(id)
         matches.push(...selected)
-        if (selected.length) {evidenceIds.push(decoded.evidenceId);flowIds.push(id)}
+        if (selected.length) flowIds.push(id)
       }
-      if (matches.length > 0) return { matches, flowIds, evidenceIds, afterSeq, readAt: reply.readAt, complete, pendingFlowIds: [...pending] }
+      if (matches.length > 0) return { matches, flowIds, afterSeq, readAt: reply.readAt, complete, pendingFlowIds: [...pending] }
       if (deadline !== undefined && Date.now() >= deadline) throw new Error(`BILIBILI_REPORT_TIMEOUT: ${matches.length} matches, complete=${complete}, pending=${pending.size}`)
       // Next call blocks on producer events after this private cursor.
     }

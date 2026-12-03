@@ -110,7 +110,7 @@ func (m *Manager) validate(s Scope, d contracts.Device, anchor NativeAnchor) err
 	if closed {
 		return errors.New("WEBVIEW_OWNER_OR_ATTEMPT_CLOSED")
 	}
-	if anchor.AnchorID == "" || anchor.WorkspaceID != s.WorkspaceID || anchor.HoldID != s.HoldID || anchor.OwnerID != s.OwnerID || anchor.DeviceID != d.DeviceID || anchor.AppContext != s.App || anchor.Epoch != d.Epoch || anchor.SessionID != d.SessionID || anchor.InputStateHash == "" {
+	if anchor.AnchorID == "" || anchor.WorkspaceID != s.WorkspaceID || anchor.HoldID != s.HoldID || anchor.OwnerID != s.OwnerID || anchor.DeviceID != d.DeviceID || anchor.AppContext != s.App {
 		return errors.New("WEBVIEW_NATIVE_ANCHOR_REQUIRED")
 	}
 	return nil
@@ -318,7 +318,7 @@ func (m *Manager) entry(s Scope, d contracts.Device, id string) (*boundContext, 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	entry := m.bindings[id]
-	if entry == nil || m.scopeClosed(s, d.DeviceID) || !sameScope(entry.scope, s) || entry.binding.DeviceID != d.DeviceID || entry.binding.Epoch != d.Epoch || entry.binding.SessionID != d.SessionID {
+	if entry == nil || m.scopeClosed(s, d.DeviceID) || !sameScope(entry.scope, s) || entry.binding.DeviceID != d.DeviceID {
 		return nil, errors.New("WEBVIEW_CONTEXT_STALE_OR_OUT_OF_SCOPE")
 	}
 	return entry, nil
@@ -458,7 +458,7 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 		return reject("web context missing")
 	}
 
-	if action.App != entry.scope.App || command.SessionID != d.SessionID || d.Epoch != entry.binding.Epoch || d.SessionID != entry.binding.SessionID {
+	if action.App != entry.scope.App {
 		return reject("web context identity differs")
 	}
 	if err := m.validate(entry.scope, d, anchor); err != nil {

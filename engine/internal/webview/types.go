@@ -43,10 +43,6 @@ type NativeAnchor struct {
 	EvidenceRef        string                      `json:"evidenceRef,omitempty"`
 }
 
-func IsInput(operation string) bool {
-	return operation == "web.click" || operation == "web.fill" || operation == "web.scroll"
-}
-
 // Owner is a fresh OS process/socket identity. Equality must not be based only
 // on an App name, a reusable PID, or a URL supplied by the debug endpoint.
 type Owner struct {

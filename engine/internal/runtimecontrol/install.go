@@ -35,52 +35,11 @@ func (p Paths) Install(ctx context.Context, source string) (Installed, error) {
 		return Installed{}, err
 	}
 	defer lock.Close()
-	return p.install(ctx, source, "")
+	return p.install(ctx, source)
 }
 
-// EnsureInstalled lets an entry point supply a first-install seed. An existing
-// active installation belongs to the installer, not to the payload bundled with
-// a long-lived client. Select and validate it under the same bootstrap lock so
-// a concurrent installer cannot have its new selection replaced by that seed.
-func (p Paths) EnsureInstalled(ctx context.Context, source string) (Installed, error) {
-	lock, err := p.Lock(ctx, "bootstrap", true)
-	if err != nil {
-		return Installed{}, err
-	}
-	defer lock.Close()
-	var active Installed
-	if err = p.Read("active", &active); err == nil {
-		expected := filepath.Join(p.Root, "versions", active.Version+"-"+active.InstallationID, "manifest.json")
-		if active.InstallationID == "" || active.Manifest != expected {
-			return Installed{}, errors.New("RUNTIME_INSTALLED_IDENTITY_INVALID")
-		}
-		manifest, loadErr := payload.Load(active.Manifest)
-		if loadErr != nil {
-			return Installed{}, loadErr
-		}
-		if manifest.Version != active.Version || manifest.BuildID != active.BuildID || manifest.InstallationID != active.InstallationID {
-			return Installed{}, errors.New("RUNTIME_INSTALLED_IDENTITY_INVALID")
-		}
-		base := filepath.Dir(active.Manifest)
-		executables := []string{filepath.Join(base, "bin", "vilox-engine"), filepath.Join(base, "bin", "vilox")}
-		if err = preserveSigningIdentity(ctx, executables, filepath.Join(p.Root, "Vilox Engine"), executables[0]); err != nil {
-			return Installed{}, err
-		}
-		// The explicit installer already published this payload. In particular,
-		// a client built with an earlier Mac capture component cannot validate
-		// the selected component against its own compiled source identity.
-		// Leave installation untouched. Connect verifies the live runtime and
-		// reports a protocol conflict if the client needs to be refreshed.
-		return active, nil
-	} else if !os.IsNotExist(err) {
-		return Installed{}, err
-	}
-	return p.install(ctx, source, "")
-}
-
-// The caller holds bootstrap throughout selection and launch. Recovery also
-// requires the exact interrupted instance and the independent engine lock.
-func (p Paths) install(ctx context.Context, source, recoveryID string) (Installed, error) {
+// The caller holds bootstrap throughout selection and launch.
+func (p Paths) install(ctx context.Context, source string) (Installed, error) {
 	var zero Installed
 	source, err := filepath.Abs(source)
 	if err != nil {
@@ -121,7 +80,7 @@ func (p Paths) install(ctx context.Context, source, recoveryID string) (Installe
 			return zero, err
 		}
 	}
-	if reuse && recoveryID == "" {
+	if reuse {
 		return p.publishInstalled(ctx, active)
 	}
 	engineLock, err := p.Lock(ctx, "engine", false)
@@ -134,20 +93,10 @@ func (p Paths) install(ctx context.Context, source, recoveryID string) (Installe
 	defer engineLock.Close()
 	var instance Instance
 	err = p.Read("instance", &instance)
-	if recoveryID != "" {
-		if err != nil || instance.RuntimeID != recoveryID {
-			return zero, errors.New("RUNTIME_ID_MISMATCH")
-		}
-		if instance.Phase == "stopped" {
-			return zero, errors.New("RUNTIME_RECOVERY_NOT_REQUIRED")
-		}
-	} else if err == nil && instance.Phase != "stopped" {
+	if err == nil && instance.Phase != "stopped" {
 		return zero, errors.New("RUNTIME_UPDATE_REQUIRES_STOP")
 	} else if err != nil && !os.IsNotExist(err) {
 		return zero, err
-	}
-	if reuse {
-		return p.publishInstalled(ctx, active)
 	}
 	if manifest.InstallationID != "" {
 		// An explicitly selected installed payload already owns its durable files.

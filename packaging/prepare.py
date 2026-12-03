@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 from pathlib import Path
 import argparse
-import hashlib
 import json
 import os
 import shutil
@@ -20,16 +19,11 @@ ROOT = Path(__file__).resolve().parent.parent
 class Material:
     plugin: Path
     manifest: dict
-    manifest_bytes: bytes
     cli: dict
 
     @property
     def source_hash(self):
         return self.manifest['sourceTreeSha256']
-
-    @property
-    def manifest_hash(self):
-        return hashlib.sha256(self.manifest_bytes).hexdigest()
 
 
 def source_manifest():
@@ -49,9 +43,7 @@ def verify_cli(runtime, manifest):
     schema_bytes = (runtime / 'worker/dist/generated/schema.json').read_bytes()
     if json.loads(schema_bytes)['protocolVersion'] != manifest['protocolVersion']:
         raise RuntimeError('Bundled schema protocol differs from the runtime manifest')
-    schema_hash = hashlib.sha256(schema_bytes).hexdigest()
-    expected = {'version': manifest['version'], 'sourceTreeSha256': manifest['sourceTreeSha256'],
-                'protocolVersion': manifest['protocolVersion'], 'schemaHash': schema_hash}
+    expected = {'version': manifest['version'], 'protocolVersion': manifest['protocolVersion']}
     if any(identity.get(key) != value for key, value in expected.items()):
         raise RuntimeError('Compiled CLI identity differs from the selected runtime')
     return identity
@@ -62,14 +54,11 @@ def verified_plugin(plugin):
     if not plugin.is_absolute():
         raise ValueError('--plugin must be an absolute path')
     manifest_path = plugin / 'runtime/manifest.json'
-    raw = manifest_path.read_bytes()
-    manifest = json.loads(raw)
+    manifest = json.loads(manifest_path.read_bytes())
     plugin_bundle.verify(plugin)
     plugin = plugin.resolve(strict=True)
-    if manifest_path.read_bytes() != raw:
-        raise RuntimeError('Selected plugin manifest changed during verification')
     cli = verify_cli(plugin / 'runtime', manifest)
-    return Material(plugin, manifest, raw, cli)
+    return Material(plugin, manifest, cli)
 
 
 def checked_plugin(plugin, expected_source_hash=None):
@@ -89,10 +78,6 @@ def checked_plugin(plugin, expected_source_hash=None):
 
 
 def verify_material(material, runtime):
-    if (material.plugin / 'runtime/manifest.json').read_bytes() != material.manifest_bytes:
-        raise RuntimeError('Selected plugin manifest changed')
-    if (runtime / 'manifest.json').read_bytes() != material.manifest_bytes:
-        raise RuntimeError('Copied runtime manifest is not byte-identical to the plugin')
     plugin_bundle.verify_runtime(runtime, material.manifest)
 
 
@@ -114,9 +99,6 @@ def prepare_runtime(plugin, destination=None, expected_source_hash=None):
             shutil.copytree(material.plugin / 'runtime', candidate, symlinks=False)
             verify_material(material, candidate)
             require_unchanged(material.source_hash, 'runtime preparation')
-            current = checked_plugin(material.plugin, material.source_hash)
-            if current.manifest_bytes != material.manifest_bytes:
-                raise RuntimeError('Selected plugin material changed during preparation')
             previous = staging / 'previous-runtime'
             previous_mode = None
             # macOS requires owner write access on a directory moved across
@@ -148,11 +130,9 @@ def prepare_runtime(plugin, destination=None, expected_source_hash=None):
                 path.chmod(stat.S_IMODE(path.stat().st_mode) | stat.S_IWUSR)
     receipt = {'prepared': True, 'plugin': str(material.plugin), 'runtime': str(destination),
                'version': material.manifest['version'], 'sourceTreeSha256': material.source_hash,
-               'runtimeManifestSha256': material.manifest_hash,
                'runtimeFiles': len(material.manifest['files']), 'cli': material.cli,
                'runtimeRecompiled': False, 'runtimeManifestRewritten': False,
-               'studioStarted': False,
-               'iosAgentDelivery': plugin_bundle.verify_ios_agent_delivery(destination)}
+               'studioStarted': False}
     return material, receipt
 
 

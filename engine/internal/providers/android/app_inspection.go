@@ -7,10 +7,10 @@ import (
 	"dev.vilox/engine/internal/providers"
 )
 
-func (p *Provider) InspectApp(ctx context.Context, d contracts.Device, appID string) (contracts.AppInspection, error) {
+func (p *Provider) InspectApp(ctx context.Context, d contracts.Device, appID string) (providers.AppInspection, error) {
 	inventory, err := p.Apps(ctx, d)
 	if err != nil {
-		return contracts.AppInspection{}, err
+		return providers.AppInspection{}, err
 	}
 	return providers.InspectionFromInventory(d, appID, inventory)
 }

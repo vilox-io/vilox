@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
-
-	"dev.vilox/engine/internal/contracts"
 )
 
 func openMemoryTestStore(t *testing.T) *Store {
@@ -142,43 +140,6 @@ func TestMemoryDocsBatchConflictLeavesMemoryUnchanged(t *testing.T) {
 	}
 }
 
-func TestMemoryDocsListOwnedFiltersOwners(t *testing.T) {
-	ctx := context.Background()
-	db := openMemoryTestStore(t)
-	const workspace = "workspace_test"
-	for _, id := range []string{"memory_owner_one", "memory_owner_two"} {
-		owner := "owner_one"
-		if id == "memory_owner_two" {
-			owner = "owner_two"
-		}
-		if err := db.Put(ctx, "input", id, workspace, testMemoryDocument(id, owner)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	rows, err := db.ListOwned(ctx, "input", workspace, "owner_one")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 1 {
-		t.Fatalf("owned memory documents = %d, want 1", len(rows))
-	}
-	var document struct {
-		ResourceID string `json:"resourceId"`
-	}
-	if err := contracts.DecodeJSON(rows[0], &document); err != nil {
-		t.Fatal(err)
-	}
-	if document.ResourceID != "memory_owner_one" {
-		t.Fatalf("owned memory document = %#v", document)
-	}
-	if _, err := db.ListOwned(ctx, "input", workspace); err == nil {
-		t.Fatal("missing owners was accepted")
-	}
-	if _, err := db.ListOwned(ctx, "input", workspace, ""); err == nil {
-		t.Fatal("empty owner was accepted")
-	}
-}
-
 func TestResetRuntimeStateClearsMemory(t *testing.T) {
 	ctx := context.Background()
 	db := openMemoryTestStore(t)
@@ -197,46 +158,5 @@ func TestResetRuntimeStateClearsMemory(t *testing.T) {
 	}
 	if len(rows) != 0 {
 		t.Fatalf("memory documents after reset = %d, want 0", len(rows))
-	}
-}
-
-func TestRecordingSessionUsesMemoryStore(t *testing.T) {
-	ctx := context.Background()
-	db := openMemoryTestStore(t)
-	const workspace, id = "workspace_test", "recording_session"
-	session := contracts.RecordingSession{RecordingID: id, WorkspaceID: workspace, State: "recording"}
-
-	if err := db.Put(ctx, "recording_session", id, workspace, session); err != nil {
-		t.Fatal(err)
-	}
-	var current contracts.RecordingSession
-	if revision, err := db.Get(ctx, "recording_session", id, &current); err != nil || revision != 1 {
-		t.Fatalf("get revision = %d, err = %v", revision, err)
-	}
-	if current.RecordingID != id || current.State != "recording" {
-		t.Fatalf("recording session = %#v", current)
-	}
-	var count int
-	if err := db.DB.QueryRowContext(ctx, "SELECT count(*) FROM docs WHERE kind='recording_session'").Scan(&count); err != nil {
-		t.Fatal(err)
-	}
-	if count != 0 {
-		t.Fatalf("durable recording_session rows = %d, want 0", count)
-	}
-
-	revision := int64(1)
-	current.State = "stopped"
-	if err := db.Batch(ctx, []Doc{{Kind: "recording_session", ID: id, Workspace: workspace, Value: current, Expected: &revision}}, "", "", nil); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := db.Get(ctx, "recording_session", id, &current); err != nil || got != 2 || current.State != "stopped" {
-		t.Fatalf("updated revision = %d, session = %#v, err = %v", got, current, err)
-	}
-
-	if err := db.DeleteDoc(ctx, "recording_session", id); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Get(ctx, "recording_session", id, &current); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("deleted recording session get = %v, want ErrNotFound", err)
 	}
 }

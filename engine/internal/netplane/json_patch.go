@@ -228,16 +228,6 @@ func lookupJSON(root any, tokens []string, addition bool) (any, bool, error) {
 	return current, true, nil
 }
 
-// A read distinguishes absent paths from null. Patch operations retain their
-// stricter parent/existence errors; those errors must not turn a missing fact
-// into a fabricated value or make the entire field read fail.
-func readJSONField(root any, tokens []string) (any, bool, error) {
-	value, present, err := lookupJSON(root, tokens, false)
-	if errors.Is(err, errJSONPointerMissing) || errors.Is(err, errJSONArrayMissing) || errors.Is(err, errJSONParentInvalid) {
-		return nil, false, nil
-	}
-	return value, present, err
-}
 func removeValidationValue(root any, tokens []string) (any, error) {
 	if len(tokens) == 0 {
 		return nil, nil

@@ -6,20 +6,17 @@ import keyCode from '@ohos.multimodalInput.keyCode';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import util from '@ohos.util';
 import systemDateTime from '@ohos.systemDateTime';
-import image from '@ohos.multimedia.image';
 import { Capability, NativeActRequest, NativeActResult, NativeCandidate, NativeCaptureEvidence, NativeCaptureRef, NativeCommand, NativeExecutionReply, NativeTargetGuard, UINode } from '../protocol/Generated';
 import { NativeAct, ActFrame, ActPort, ActFailure, ActStageTimer, NativeTargetChanged, actNow } from './NativeAct';
 import { ExecutionSession, ExecutionTask, ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
 import { abilityLaunchCommand, abilityCommandCompletion } from './AbilityLaunch';
 import { AbilityIdentity, AbilityLifecycle, AbilityLifecycleDiagnostic } from './AbilityLifecycle';
-import { VisualGuardValue, visualGuardBounds } from './VisualGuard';
 import { LayoutCapture, LayoutSnapshot, LayoutIdentity, parseNativeLayoutRead, sameLayoutIdentity, editorSelectorTree } from './NativeLayout';
 import { CaptureStage, NativeObservationFailure, ObservationFailureCode, NativeAPIFailure, nativeSDKCode,
   NativeComponentLookupFailure, ComponentLookupShape } from './NativeReadError';
-import { TextInputGuard, TextInputStep, TextInputCheck, TextInputReadAPI, TextInputFailureBasis } from './TextInputGuard';
 import { freshConditionIntervalMs } from './ComponentChanges';
 interface Selector { nodeId: string; }
-interface Params { app: string; abilityName?: string; launchType?: string; arguments?: Record<string, string>; selector?: Selector; text?: string; replace?: boolean; key?: string; x?: number; y?: number; from?: Array<number>; to?: Array<number>; center?: Array<number>; scale?: number; durationMs?: number; visualGuard?: VisualGuardValue; }
+interface Params { app: string; abilityName?: string; launchType?: string; arguments?: Record<string, string>; selector?: Selector; text?: string; replace?: boolean; key?: string; x?: number; y?: number; from?: Array<number>; to?: Array<number>; center?: Array<number>; scale?: number; durationMs?: number; }
 interface Viewport { physicalSize: Array<number>; logicalSize: Array<number>; orientation: string; transform: Array<number>; }
 interface NodeFrame { sequence: string; app: string; sessionId: string; rotation: number; width: number; height: number; nodes: Array<UINode>; identities: Array<LayoutIdentity>; png: ArrayBuffer; layoutPurpose: LayoutReadPurpose; layoutBasis: LayoutBasis | undefined; }
 export interface Capture { projection: string; treeStructure?: string; treeComplete?: boolean; tree?: Array<UINode>; screenshot?: string; appContext: string; viewport: Viewport; captureSeq: string; sessionId: string; capture: NativeCaptureEvidence; }
@@ -31,16 +28,7 @@ interface DispatchInput {
   api: string; coordinateSpace: string; points?: Array<Array<number>>; pointerPaths?: Array<Array<Array<number>>>;
   durationMs?: number; speedPxPerSecond?: number;
 }
-enum TextInputReadPurpose { Focus = 'focus', Edit = 'edit', Readback = 'readback' }
-interface TextInputState { text: string; bounds: Array<number>; focused: boolean; protected: boolean; }
 interface OperationCompletion { status: string; code: string; }
-interface TextInputProgress { sessionId: string; sequence: string; completed: boolean; lastCompletedStep: TextInputStep; }
-interface TextInputFocusResult { failure?: OperationCompletion; target?: NativeComponentHandle; }
-enum TextInputPhase {
-  Start = 'start', Admitted = 'admitted', Dispatch = 'dispatch', Completed = 'completed',
-  Unconfirmed = 'unconfirmed', NotDispatched = 'not_dispatched', NotNeeded = 'not_needed',
-  Readback = 'readback', Failed = 'failed', Rejected = 'rejected', Finished = 'finished'
-}
 export class NativeExecutor implements ActPort {
   private driver: UiTestBackend;
   private seq: number = 0;
@@ -138,43 +126,19 @@ export class NativeExecutor implements ActPort {
     let phase = 'initial_window';
     let readAPI = 'Driver.findWindow';
     let initialWindowFound: boolean | undefined;
-    let finalWindowFound: boolean | undefined;
-    let globalWindowFound: boolean | undefined;
-    let globalFocusedApp: string | undefined;
     let readFailure: Object | undefined;
-    const requireFocusedApp = async (initial: boolean): Promise<void> => {
-      timing.start(initial ? 'initialWindow' : 'finalWindow');
+    const requireFocusedApp = async (): Promise<void> => {
+      timing.start('initialWindow');
       const window = await this.driver.findWindow({ bundleName: app, focused: true });
-      if (initial) { initialWindowFound = window !== null; }
-      else { finalWindowFound = window !== null; }
+      initialWindowFound = window !== null;
       current();
       if (window !== null) { return; }
-      // A filtered miss does not establish that another App owns focus. During
-      // window transitions there may be no focused window at all. Only a fresh
-      // global focused owner can prove foreign focus; neither global outcome
-      // may turn the failed frame into an actionable snapshot.
-      readAPI = 'Driver.findWindow(global focused)';
-      timing.start('globalWindow');
-      const globalWindow = await this.driver.findWindow({ focused: true });
-      globalWindowFound = globalWindow !== null; current();
-      if (globalWindow === null) { throw new NativeTargetChanged('focused window unavailable'); }
-      readAPI = 'UiWindow.getBundleName(global focused)';
-      timing.start('globalBundle');
-      globalFocusedApp = await globalWindow.getBundleName(); current();
-      // Before any input, a focused window without an owner is an unready
-      // sample. The original action waits for change without admitting it.
-      if (initial && globalFocusedApp === '' && task.completedEffects === 0 && !task.inFlight) {
-        throw new NativeTargetChanged('focused window owner unavailable');
-      }
-      if (typeof globalFocusedApp !== 'string' || globalFocusedApp.length === 0) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
-      if (globalFocusedApp !== app) { throw new ActFailure('APP_NOT_FOREGROUND'); }
-      throw new NativeTargetChanged('focused window changed between samples');
+      throw new NativeTargetChanged('focused window unavailable');
     };
     const failed = (error: Object, outcome: string): void => {
       this.diagnostic('VILOX_ACT_FRAME_READ ' + JSON.stringify({ requestId: task.requestId, sessionId: this.session.id,
         sequence: task.sequence, captureSeq: sequence, app: app, purpose: purpose, phase: phase, readAPI: readAPI,
-        outcome: outcome, initialWindowFound: initialWindowFound, finalWindowFound: finalWindowFound,
-        globalWindowFound: globalWindowFound, globalFocusedApp: globalFocusedApp,
+        outcome: outcome, initialWindowFound: initialWindowFound,
         elapsedMs: Math.max(0, actNow() - started), sessionState: this.session.status().state,
         completedEffects: task.completedEffects, inputInFlight: task.inFlight, sdkCode: nativeSDKCode(error),
         failure: error instanceof ActFailure ? error.code : error instanceof NativeTargetChanged ? 'CAPTURE_CHANGED' : undefined,
@@ -183,7 +147,7 @@ export class NativeExecutor implements ActPort {
         editorReadBytes: error instanceof EditorLayoutFailure ? error.bytes : undefined }));
     };
     try {
-      await requireFocusedApp(true);
+      await requireFocusedApp();
       phase = 'geometry'; readAPI = 'Driver.getDisplaySize';
       timing.start('displaySize');
       const size = await this.driver.getDisplaySize(); current();
@@ -206,16 +170,7 @@ export class NativeExecutor implements ActPort {
       current();
       if (pixels) { phase = 'screenshot'; readAPI = 'UiTestBackend.screenshot'; timing.start('screenshot'); }
       const png = pixels ? await this.screenshot() : new ArrayBuffer(0); current();
-      phase = 'final_geometry'; readAPI = 'Driver.getDisplaySize';
-      timing.start('finalDisplaySize');
-      const finalSize = await this.driver.getDisplaySize(); current();
-      readAPI = 'Driver.getDisplayRotation';
-      timing.start('finalRotation');
-      const finalRotation = await this.driver.getDisplayRotation(); current();
-      phase = 'final_window'; readAPI = 'Driver.findWindow';
-      await requireFocusedApp(false);
       timing.start('frameAssembly');
-      if (finalSize.x !== size.x || finalSize.y !== size.y || finalRotation !== rotation) { throw new NativeTargetChanged('local display changed'); }
       const screenFrame: ActFrame | undefined = screen === undefined ? undefined : {
         app: app, sequence: sequence + ':screen', sessionId: this.session.id, width: size.x, height: size.y,
         rotation: rotation, tree: screen.tree, nodes: screen.nodes, identities: screen.identities, png: png,
@@ -229,8 +184,7 @@ export class NativeExecutor implements ActPort {
     } catch (error) {
       failedStage = timing.current(); timing.start('failureDiagnostic');
       const cause = readFailure === undefined ? error as Object : readFailure;
-      const nullWindow = error instanceof ActFailure && error.code === 'APP_NOT_FOREGROUND' &&
-        (phase === 'initial_window' && initialWindowFound === false || phase === 'final_window' && finalWindowFound === false);
+      const nullWindow = phase === 'initial_window' && initialWindowFound === false;
       failed(cause, nullWindow ? 'returned_null' : cause instanceof NativeAPIFailure ? 'sdk_exception' : 'guard_failed');
       throw error as Error;
     } finally {
@@ -339,23 +293,6 @@ export class NativeExecutor implements ActPort {
       readAPI = 'parseNativeLayoutRead';
       const layout = parseNativeLayoutRead(read, app, sequence, size.x, size.y, false, fields);
       if (current) { current(); }
-      stage = CaptureStage.FinalRead;
-      readAPI = 'Driver.getDisplaySize';
-      const finalSize = await driver.getDisplaySize();
-      if (current) { current(); }
-      readAPI = 'Driver.getDisplayRotation';
-      const finalRotation = await driver.getDisplayRotation();
-      if (current) { current(); }
-      readAPI = 'Driver.findWindow';
-      const after = await driver.findWindow({ bundleName: app, focused: true });
-      if (current) { current(); }
-      if (!after) { validation = 'final_window_missing'; throw new NativeObservationFailure(ObservationFailureCode.CaptureChanged, CaptureStage.FinalRead); }
-      if (!Number.isSafeInteger(finalSize.x) || !Number.isSafeInteger(finalSize.y) || finalSize.x < 1 || finalSize.y < 1 ||
-          !Number.isInteger(finalRotation) || finalRotation < 0 || finalRotation > 3) { validation = 'final_geometry_invalid'; throw new Error('display context unavailable'); }
-      if (sessionId !== this.session.id || rotation !== finalRotation || finalSize.x !== size.x || finalSize.y !== size.y) {
-        validation = 'capture_context_changed';
-        throw new NativeObservationFailure(ObservationFailureCode.CaptureChanged, CaptureStage.FinalRead);
-      }
       const viewport: Viewport = { physicalSize: [size.x, size.y], logicalSize: [size.x, size.y], orientation: size.x > size.y ? 'landscape' : 'portrait', transform: [1, 0, 0, 1, 0, 0] };
       candidate = { captureSeq: sequence, sessionId: sessionId,
         appContext: app, viewport: viewport, tree: layout.tree, treeStructure: 'hierarchical', treeComplete: true };
@@ -370,12 +307,6 @@ export class NativeExecutor implements ActPort {
     }
     if (current) { current(); }
     if (candidate === undefined) { throw new NativeObservationFailure(ObservationFailureCode.CaptureFailed, CaptureStage.FinalRead); }
-    try {
-      if (candidate.sessionId !== this.session.id) { throw new NativeObservationFailure(ObservationFailureCode.CaptureChanged, CaptureStage.FinalRead); }
-    } catch (error) {
-      if (error instanceof NativeObservationFailure) { throw error; }
-      throw new NativeObservationFailure(ObservationFailureCode.CaptureFailed, CaptureStage.FinalRead, error);
-    }
     this.pendingCandidate = candidate;
     return candidate;
   }
@@ -401,27 +332,10 @@ export class NativeExecutor implements ActPort {
     stage = CaptureStage.Screenshot;
     const png = projection === 'tree' ? new ArrayBuffer(0) : await this.screenshot(driver);
     if (current) { current(); }
-    stage = CaptureStage.FinalRead;
-    const finalLayout = projection === 'combined' ? await this.layout(app, sequence, size.x, size.y, LayoutReadPurpose.Screen, driver) : undefined;
-    if (current) { current(); }
     stage = CaptureStage.Screenshot;
     const screenshot = projection === 'tree' ? undefined : new util.Base64Helper().encodeToStringSync(new Uint8Array(png));
-    stage = CaptureStage.FinalRead;
-    const finalSize = await driver.getDisplaySize();
-    if (current) { current(); }
-    const finalRotation = await driver.getDisplayRotation();
-    if (current) { current(); }
-    const after = await driver.findWindow({ bundleName: app, focused: true });
-    if (current) { current(); }
-    if (!after) { throw new NativeObservationFailure(ObservationFailureCode.CaptureChanged, CaptureStage.FinalRead); }
-    if (sessionId !== this.session.id || rotation !== finalRotation || finalSize.x !== size.x || finalSize.y !== size.y) { throw new Error('capture application, geometry or sessionId changed'); }
-    if (current) { current(); }
-    // Serialize the tree once. Serializing both its flat index and recursive
-    // children would expand every descendant again for each ancestor.
-    if (finalLayout !== undefined && (JSON.stringify(layout.tree) !== JSON.stringify(finalLayout.tree) || JSON.stringify(layout.identities) !== JSON.stringify(finalLayout.identities))) { throw new NativeObservationFailure(ObservationFailureCode.CaptureChanged); }
     const viewport: Viewport = { physicalSize: [size.x, size.y], logicalSize: [size.x, size.y], orientation: size.x > size.y ? 'landscape' : 'portrait', transform: [1, 0, 0, 1, 0, 0] };
     const capture: NativeCaptureEvidence = { method: projection === 'tree' ? 'tree-only-v1' : projection === 'pixels' ? 'pixels-only-v1' : 'harmony-uitest-bookends-v1', source: { sessionId: this.session.id } };
-    if (finalLayout !== undefined) { capture.peerTree = finalLayout.tree; }
     pending = {
       frame: { sequence: sequence, app: app, sessionId: sessionId, rotation: rotation, width: size.x, height: size.y, nodes: layout.nodes, identities: layout.identities, png: png,
         layoutPurpose: LayoutReadPurpose.Screen, layoutBasis: projection === 'pixels' ? undefined : LayoutBasis.Merged },
@@ -484,35 +398,6 @@ export class NativeExecutor implements ActPort {
       }
       throw error as Error;
     }
-  }
-  private async guardPixels(png: ArrayBuffer, frame: NodeFrame, bounds: Array<number>): Promise<Uint8Array> {
-    const source = image.createImageSource(png);
-    let pixels: image.PixelMap | undefined;
-    try {
-      const original = await source.getImageInfo();
-      if (original.size.width !== frame.width || original.size.height !== frame.height || frame.width > 40000000 / frame.height) { throw new Error('visual guard image geometry invalid'); }
-      const width = bounds[2] - bounds[0]; const height = bounds[3] - bounds[1];
-      pixels = await source.createPixelMap({ desiredRegion: { x: bounds[0], y: bounds[1], size: { width: width, height: height } }, desiredPixelFormat: image.PixelMapFormat.RGBA_8888 });
-      const info = await pixels.getImageInfo();
-      if (info.size.width !== width || info.size.height !== height || info.pixelFormat !== image.PixelMapFormat.RGBA_8888) { throw new Error('visual guard pixel region unsupported'); }
-      const bytes = new ArrayBuffer(width * height * 4);
-      await pixels.readPixels({ pixels: bytes, offset: 0, stride: width * 4, region: { x: 0, y: 0, size: { width: width, height: height } } });
-      return new Uint8Array(bytes);
-    } finally {
-      try { if (pixels) { await pixels.release(); } }
-      finally { await source.release(); }
-    }
-  }
-  private async validateVisualGuard(command: NativeCommand, frame: NodeFrame): Promise<void> {
-    const params = command.params as Params;
-    const bounds = visualGuardBounds(command.operation, params.selector !== undefined, params.visualGuard, params.x, params.y, frame.width, frame.height);
-    if (!bounds) { return; }
-    const live = await this.screenshot();
-    // Only immutable committed capture bytes are retained. Both temporary
-    // RGBA regions together use at most 32 MiB and are released before input.
-    const before = await this.guardPixels(frame.png, frame, bounds);
-    const after = await this.guardPixels(live, frame, bounds);
-    if (before.length !== after.length || !before.every((value: number, index: number) => value === after[index])) { throw new Error('visual guard pixels changed'); }
   }
   private capturedTarget(selector: Selector | undefined, command: NativeCommand): CapturedTarget {
     const active: ActFrame | undefined = this.actFrame !== undefined && this.actFrame.sequence === command.observation?.captureSeq ? this.actFrame : undefined;
@@ -877,8 +762,6 @@ export class NativeExecutor implements ActPort {
         completedEffects: task.completedEffects, inputInFlight: task.inFlight }));
     };
     try {
-      if ((command.params as Params).visualGuard !== undefined) { timing.start('visualGuard'); }
-      await this.validateVisualGuard(command, frame);
       if (command.operation === 'key' && (command.params as Params).selector !== undefined) {
         timing.start('focusedKeyGuard');
         await this.focusedKeyState(command, task, frame, false);
@@ -927,330 +810,20 @@ export class NativeExecutor implements ActPort {
         completedEffects: task.completedEffects, inputInFlight: task.inFlight }));
     }
   }
-  private async textInputRead<T>(read: Promise<T>, sessionId: string, guard: TextInputGuard): Promise<T> {
-    const value = await read;
-    if (sessionId !== this.session.id || this.session.status().state !== 'running') { guard.expect(false, TextInputCheck.Session); }
-    return value;
-  }
-  private async textInputContext(command: NativeCommand, frame: NodeFrame, guard: TextInputGuard): Promise<void> {
-    guard.reading(TextInputCheck.DisplaySize, TextInputReadAPI.DisplaySize);
-    const size = await this.textInputRead(this.driver.getDisplaySize(), command.sessionId, guard);
-    guard.expect(size.x === frame.width, TextInputCheck.Width);
-    guard.expect(size.y === frame.height, TextInputCheck.Height);
-    guard.reading(TextInputCheck.Rotation, TextInputReadAPI.Rotation);
-    const rotation = await this.textInputRead(this.driver.getDisplayRotation(), command.sessionId, guard);
-    guard.expect(rotation === frame.rotation, TextInputCheck.Rotation);
-    // Query the current focused window last. Reading a property on an older
-    // window handle would refresh the same SDK inventory a second time.
-    await this.textInputForeground(command, frame, guard);
-  }
-  private async textInputForeground(command: NativeCommand, frame: NodeFrame, guard: TextInputGuard): Promise<void> {
-    guard.reading(TextInputCheck.Window, TextInputReadAPI.Window);
-    const window = await this.textInputRead(this.driver.findWindow({ bundleName: frame.app, focused: true }), command.sessionId, guard);
-    if (window === null) {
-      // A missing target window alone can be a transition. Only a positive
-      // global owner proves that a different App took focus from the editor.
-      const focused = await this.textInputRead(this.driver.findWindow({ focused: true }), command.sessionId, guard);
-      if (focused !== null) {
-        const owner = await this.textInputRead(focused.getBundleName(), command.sessionId, guard);
-        if (typeof owner === 'string' && owner.length > 0 && owner !== frame.app) {
-          throw new ActFailure('APP_NOT_FOREGROUND');
-        }
-      }
-    }
-    guard.expect(window !== null, TextInputCheck.Foreground);
-  }
-  private async textInputState(command: NativeCommand, task: ExecutionTask, frame: NodeFrame, purpose: TextInputReadPurpose,
-    guard: TextInputGuard): Promise<TextInputState> {
-    const params = command.params as Params;
-    const index = frame.nodes.findIndex((node: UINode) => node.nodeId === params.selector?.nodeId);
-    guard.expect(index >= 0, TextInputCheck.CaptureTarget);
-    guard.reading(TextInputCheck.Session, TextInputReadAPI.Session);
-    guard.expect(this.session.status().state === 'running', TextInputCheck.Session);
-    const expected = frame.nodes[index];
-    const identity = frame.identities[index];
-    // Each editing step consumes one fresh native snapshot. Identity, text,
-    // focus and bounds come from that same snapshot rather than independent
-    // getters which each refresh the SDK window inventory. Never reselect by
-    // logical ID after an earlier step changed the UI.
-    guard.reading(TextInputCheck.Layout, TextInputReadAPI.Layout);
-    const readPurpose = purpose === TextInputReadPurpose.Focus ? frame.layoutPurpose : LayoutReadPurpose.Editor;
-    const layout = parseNativeLayoutRead(await this.textInputRead(this.driver.layout(readPurpose, task.deadline), command.sessionId, guard),
-      frame.app, frame.sequence, frame.width, frame.height, this.driver.accessibilityScope() === AccessibilityScope.AllWindows);
-    const indices: Array<number> = [];
-    for (let offset = 0; offset < layout.identities.length; offset++) {
-      if (sameLayoutIdentity(identity, layout.identities[offset])) { indices.push(offset); }
-    }
-    guard.expect(indices.length === 1, TextInputCheck.Identity);
-    // Editing and readback consume this exact window/hash tuple. They do not
-    // select an SDK component by numeric AX ID. Only find() needs global AX
-    // uniqueness; an unrelated window's alias cannot change this editor.
-    const current = layout.nodes[indices[0]];
-    this.diagnostic('VILOX_EDITOR_READ session=' + command.sessionId + ' sequence=' + command.sequence +
-      ' sourceCaptureSeq=' + frame.sequence + ' phase=' + purpose + ' purpose=' + readPurpose +
-      ' basis=' + layout.basis + ' identity=' + JSON.stringify(identity));
-    if (purpose === TextInputReadPurpose.Focus) {
-      guard.expect(layout.basis === frame.layoutBasis, TextInputCheck.TargetFacts);
-      try { this.currentTargetFacts(current, expected, command.targetGuard); }
-      catch (error) {
-        guard.failed(TextInputCheck.TargetFacts);
-        if (error instanceof Error) { throw error; }
-        throw new Error('native target fact validation failed');
-      }
-    }
-    guard.expect(current.id === expected.id, TextInputCheck.TreeID);
-    guard.expect(current.class === expected.class, TextInputCheck.TreeType);
-    guard.expect(current.editable === true, TextInputCheck.Editable);
-    guard.expect(typeof current.text === 'string', TextInputCheck.ValueType);
-    if (purpose !== TextInputReadPurpose.Readback) {
-      guard.expect(current.enabled, TextInputCheck.TreeEnabled);
-      if (purpose === TextInputReadPurpose.Edit) {
-        if (!current.focused) {
-          // A system page can take focus while the dump still includes the
-          // original editor. Inspect focus before classifying this failure.
-          await this.textInputForeground(command, frame, guard);
-        }
-        guard.expect(!!current.focused, TextInputCheck.TreeFocus);
-      }
-      // Visibility and a nonempty hit rectangle admit a focus click only.
-      // Once this exact editor is focused, keyboard input remains valid while
-      // it is covered or outside the visible scroll viewport.
-      if (!current.focused) {
-        guard.expect(!!current.visible, TextInputCheck.Visible);
-        guard.expect(current.bounds[2] > current.bounds[0], TextInputCheck.BoundsWidth);
-        guard.expect(current.bounds[3] > current.bounds[1], TextInputCheck.BoundsHeight);
-      }
-      await this.textInputContext(command, frame, guard);
-    }
-    // A completed edit may blur, disable or move its editor. Final readback
-    // proves the original native target and its value; it admits no next input.
-    return { text: current.text!, bounds: current.bounds, focused: !!current.focused,
-      protected: current.inputProtection !== 'public' };
-  }
-  private textInputPhase(progress: TextInputProgress, step: TextInputStep, phase: TextInputPhase,
-    state?: TextInputState): void {
-    // Correlate the original input with platform paste/IME logs. SDK settlement
-    // and App value changes are distinct; never log text, selectors or errors.
-    let message = 'VILOX_TEXT_INPUT_PHASE session=' + progress.sessionId + ' sequence=' + progress.sequence +
-      ' time_ms=' + String(systemDateTime.getUptime(systemDateTime.TimeType.STARTUP, false)) +
-      ' step=' + step + ' phase=' + phase;
-    if (state !== undefined) { message += ' valueEmpty=' + String(state.text.length === 0) + ' focused=' + String(state.focused); }
-    this.diagnostic(message);
-  }
-  private textInputFailure(progress: TextInputProgress, basis: string): OperationCompletion {
-    this.textInputPhase(progress, progress.lastCompletedStep, progress.completed ? TextInputPhase.Failed : TextInputPhase.Rejected);
-    return this.completion(progress.completed ? 'failed' : 'rejected', basis);
-  }
-  private textInputPreconditionFailure(progress: TextInputProgress, guard: TextInputGuard, error: Object): OperationCompletion {
-    const code = error instanceof ActFailure && error.code === 'APP_NOT_FOREGROUND' ? error.code :
-      guard.terminalBasis(TextInputFailureBasis.Precondition, error);
-    return this.textInputFailure(progress, code);
-  }
-  private async textInputEffect(task: ExecutionTask, progress: TextInputProgress, step: TextInputStep,
-    guard: TextInputGuard, action: () => Promise<void>): Promise<OperationCompletion | undefined> {
-    let dispatched = false;
-    guard.reading(TextInputCheck.DispatchCurrent, TextInputReadAPI.DispatchCurrent);
-    try {
-      await this.session.step(task, () => {
-        dispatched = true;
-        this.textInputPhase(progress, step, TextInputPhase.Dispatch);
-        return action();
-      });
-    } catch (error) {
-      if (dispatched) {
-        this.textInputPhase(progress, step, TextInputPhase.Unconfirmed);
-        console.error('VILOX_TEXT_INPUT_UNCONFIRMED ' + guard.terminalBasis(TextInputFailureBasis.Dispatch, error));
-        throw new Error('text input dispatch completion unconfirmed');
-      }
-      this.textInputPhase(progress, step, TextInputPhase.NotDispatched);
-      return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Stopped, error));
-    }
-    progress.completed = true;
-    progress.lastCompletedStep = step;
-    this.textInputPhase(progress, step, TextInputPhase.Completed);
-    return undefined;
-  }
-  private async focusTextInput(command: NativeCommand, task: ExecutionTask, frame: NodeFrame,
-    progress: TextInputProgress): Promise<TextInputFocusResult> {
-    const guard = new TextInputGuard(TextInputStep.Focus, progress.lastCompletedStep);
-    let target: NativeComponentHandle;
-    try {
-      // A captured focused editor may already accept input. Revalidate the
-      // original target and current context before avoiding a redundant tap.
-      // Later editing steps still take their own fresh admission reads.
-      const selector = (command.params as Params).selector;
-      const captured = frame.nodes.find((node: UINode) => node.nodeId === selector?.nodeId);
-      if (captured?.focused) {
-        const state = await this.textInputState(command, task, frame, TextInputReadPurpose.Focus, guard);
-        if (state.focused) { this.textInputPhase(progress, TextInputStep.Focus, TextInputPhase.Admitted, state); return {}; }
-      }
-      // Ordinary selector admission already checks the captured tuple and
-      // uniqueness around one SDK handle lookup. Its click resolves that same
-      // native window/hash; later key steps need current layout facts, not a
-      // newly selected handle for every attribute read.
-      guard.reading(TextInputCheck.NativeBinding, TextInputReadAPI.NativeBinding);
-      target = await this.find((command.params as Params).selector, command, task);
-      await this.textInputContext(command, frame, guard);
-    } catch (error) {
-      if (this.actFrame !== undefined && error instanceof NativeTargetChanged) { throw error; }
-      return { failure: this.textInputPreconditionFailure(progress, guard, error) };
-    }
-    const focusGeneration = await this.driver.changeGeneration();
-    const failure = await this.textInputEffect(task, progress, TextInputStep.Focus, guard, () => target.click());
-    if (failure) { return { failure: failure }; }
-    // Focus click completes before the software keyboard and focus settle.
-    // Wait for the actual component change so the next edit-state read observes
-    // the focused editor rather than the pre-click unfocused one.
-    await this.waitForChange(focusGeneration, () => this.session.check(task), task);
-    return { target: target };
-  }
-  private async textInputStep(command: NativeCommand, task: ExecutionTask, frame: NodeFrame,
-    progress: TextInputProgress, step: TextInputStep, requiredText: string | undefined,
-    prepare: (state: TextInputState) => Promise<() => Promise<void>>): Promise<OperationCompletion | undefined> {
-    const guard = new TextInputGuard(step, progress.lastCompletedStep);
-    let action: () => Promise<void>;
-    try {
-      const state = await this.textInputState(command, task, frame, TextInputReadPurpose.Edit, guard);
-      if (requiredText !== undefined) { guard.expect(state.text === requiredText, TextInputCheck.RequiredValue); }
-      // The returned action contains only the SDK effect. Binding and target
-      // checks stay outside session.step(), so a preflight rejection cannot be
-      // misclassified as an in-flight input with unknown application effect.
-      action = await prepare(state);
-      this.textInputPhase(progress, step, TextInputPhase.Admitted, state);
-    } catch (error) {
-      if (this.actFrame !== undefined && error instanceof NativeTargetChanged) { throw error; }
-      return this.textInputPreconditionFailure(progress, guard, error);
-    }
-    const generation = await this.driver.changeGeneration();
-    const failure = await this.textInputEffect(task, progress, step, guard, action);
-    if (failure) { return failure; }
-    // Paste and key effects complete before the layout reflects the new text.
-    // Wait for the actual component change so the next readback observes the
-    // post-effect value rather than the pre-effect one.
-    await this.waitForChange(generation, () => this.session.check(task), task);
-    return undefined;
-  }
-  private async clearTextInput(command: NativeCommand, task: ExecutionTask, frame: NodeFrame,
-    progress: TextInputProgress): Promise<OperationCompletion | undefined> {
-    const guard = new TextInputGuard(TextInputStep.SelectAll, progress.lastCompletedStep);
-    let state: TextInputState;
-    try { state = await this.textInputState(command, task, frame, TextInputReadPurpose.Edit, guard); }
-    catch (error) { return this.textInputPreconditionFailure(progress, guard, error); }
-    this.textInputPhase(progress, TextInputStep.SelectAll, TextInputPhase.Admitted, state);
-    // This fresh bound-target read proves there is nothing to delete. An
-    // insertion still admits itself with another current empty-value read;
-    // skipped key actions never become completed native effects.
-    if (state.text.length === 0) { this.textInputPhase(progress, TextInputStep.SelectAll, TextInputPhase.NotNeeded); return undefined; }
-    // Component.clearText deletes once per old UTF-8 byte. Use a constant
-    // number of official key actions; never fall back to that deletion loop.
-    const failure = await this.textInputEffect(task, progress, TextInputStep.SelectAll, guard,
-      () => this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_A));
-    if (failure) { return failure; }
-    return this.textInputStep(command, task, frame, progress, TextInputStep.Delete, undefined,
-      async (): Promise<() => Promise<void>> => {
-        return (): Promise<void> => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_DEL);
-      });
-  }
-  private async textInputReadback(command: NativeCommand, task: ExecutionTask, frame: NodeFrame,
-    progress: TextInputProgress, expected: string | undefined, pasteValue: string | undefined): Promise<OperationCompletion | undefined> {
-    const guard = new TextInputGuard(TextInputStep.VerifyFinal, progress.lastCompletedStep);
-    let state: TextInputState;
-    try { state = await this.textInputState(command, task, frame, TextInputReadPurpose.Readback, guard); }
-    catch (error) { return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Readback, error)); }
-    this.textInputPhase(progress, TextInputStep.VerifyFinal, TextInputPhase.Readback, state);
-    if (pasteValue !== undefined && state.focused && state.text === ' ' + pasteValue) {
-      // UiTest's literal composition can prepend one separator to a replace
-      // operation. The readback proved the complete expected value follows
-      // that one character, so remove exactly that separator and require the
-      // same editor to read back the exact value.
-      const trimGuard = new TextInputGuard(TextInputStep.TrimLeadingSeparator, progress.lastCompletedStep);
-      const moveGeneration = await this.driver.changeGeneration();
-      let failure = await this.textInputEffect(task, progress, TextInputStep.TrimLeadingSeparator, trimGuard,
-        () => this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_MOVE_HOME));
-      if (failure) { return failure; }
-      await this.waitForChange(moveGeneration, () => this.session.check(task), task);
-      try {
-        state = await this.textInputState(command, task, frame, TextInputReadPurpose.Edit, trimGuard);
-        trimGuard.expect(state.text === ' ' + pasteValue, TextInputCheck.ReadbackValue);
-      } catch (error) {
-        return this.textInputFailure(progress, trimGuard.terminalBasis(TextInputFailureBasis.Mismatch, error));
-      }
-      const deleteGeneration = await this.driver.changeGeneration();
-      failure = await this.textInputEffect(task, progress, TextInputStep.TrimLeadingSeparator, trimGuard,
-        () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_FORWARD_DEL));
-      if (failure) { return failure; }
-      await this.waitForChange(deleteGeneration, () => this.session.check(task), task);
-      try { state = await this.textInputState(command, task, frame, TextInputReadPurpose.Readback, trimGuard); }
-      catch (error) { return this.textInputFailure(progress, trimGuard.terminalBasis(TextInputFailureBasis.Readback, error)); }
-      this.textInputPhase(progress, TextInputStep.VerifyFinal, TextInputPhase.Readback, state);
-      expected = pasteValue;
-    }
-    try { if (expected !== undefined) { guard.expect(state.text === expected, TextInputCheck.ReadbackValue); } }
-    catch (error) { return this.textInputFailure(progress, guard.terminalBasis(TextInputFailureBasis.Mismatch)); }
-    progress.lastCompletedStep = TextInputStep.VerifyFinal;
-    return undefined;
-  }
   private async inputText(command: NativeCommand, task: ExecutionTask, frame: NodeFrame): Promise<OperationCompletion> {
     const params = command.params as Params;
-    const text = params.text!;
-    const selector = params.selector;
-    const captured = frame.nodes.find((node: UINode) => node.nodeId === selector?.nodeId);
-    // NUL cannot be represented by the current native text path; reject before
-    // focus or a destructive replace.
-    if (text.indexOf('\u0000') >= 0) { return this.completion('rejected', 'text_input_argument_unrepresentable'); }
-    const progress: TextInputProgress = { sessionId: command.sessionId, sequence: command.sequence,
-      completed: false, lastCompletedStep: TextInputStep.None };
-    this.textInputPhase(progress, TextInputStep.None, TextInputPhase.Start);
-    let appendBase = '';
-    const focus = await this.focusTextInput(command, task, frame, progress);
-    if (focus.failure) { return focus.failure; }
-    let failure: OperationCompletion | undefined;
-    if (params.replace) {
-      failure = await this.clearTextInput(command, task, frame, progress);
-      if (failure) { return failure; }
-    }
-    if (text.length > 0) {
-      if (!params.replace) {
-        failure = await this.textInputStep(command, task, frame, progress, TextInputStep.MoveToEnd, undefined,
-          async (state): Promise<() => Promise<void>> => {
-            appendBase = state.text;
-            return (): Promise<void> =>
-              this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_MOVE_END);
-          });
-        if (failure) { return failure; }
-      }
-      failure = await this.textInputStep(command, task, frame, progress, TextInputStep.Insert,
-        params.replace ? '' : undefined,
-        async (state): Promise<() => Promise<void>> => {
-          // Driver.inputText rebuilds the string through a character map that
-          // omits ASCII '-'. Component.inputText targets the retained editor
-          // directly and preserves the complete literal. The executor has
-          // already cleared it for replace or moved the caret to the end for
-          // append, so the component operation receives the exact value once.
-          const target = focus.target;
-          if (target !== undefined) {
-            return (): Promise<void> => target.inputText(text, { addition: !params.replace, paste: true });
-          }
-          const point: NativePoint = {
-            x: Math.round((state.bounds[0] + state.bounds[2]) / 2),
-            y: Math.round((state.bounds[1] + state.bounds[3]) / 2)
-          };
-          return (): Promise<void> => this.driver.inputText(point, text, { addition: !params.replace, paste: true });
-        });
-      if (failure) { return failure; }
-    }
-    // UiTest does not expose whether TextInput.getText is the entered value or
-    // a system password mask. A completed input therefore proves native API
-    // completion and the unchanged target, not plaintext equality. Actual
-    // values and business effects belong to the author's explicit assertions.
-    const expected = captured?.inputProtection === 'public'
-      ? (params.replace ? text : appendBase + text) : undefined;
-    failure = await this.textInputReadback(command, task, frame, progress,
-      params.replace && text.length === 0 ? '' : expected,
-      params.replace && text.length > 0 && captured?.inputProtection !== 'protected' ? text : undefined);
-    if (failure) { return failure; }
-    this.textInputPhase(progress, TextInputStep.VerifyFinal, TextInputPhase.Finished);
-    return this.completion('completed', 'text_input_completed_target_verified');
+    const selected = frame.nodes.filter((node: UINode) => node.nodeId === params.selector?.nodeId);
+    if (selected.length !== 1 || selected[0].editable !== true) { return this.completion('rejected', 'native_editable_target_unverified'); }
+    const bounds = selected[0].bounds;
+    if (bounds[2] <= bounds[0] || bounds[3] <= bounds[1]) { return this.completion('rejected', 'text_target_unavailable'); }
+    const point: NativePoint = {
+      x: Math.floor((bounds[0] + bounds[2]) / 2),
+      y: Math.floor((bounds[1] + bounds[3]) / 2)
+    };
+    await this.dispatchCurrent(command, task, frame,
+      () => this.driver.inputText(point, params.text!, { addition: !params.replace, paste: true }),
+      undefined, { api: 'Driver.inputText', coordinateSpace: 'display_px', points: [[point.x, point.y]] });
+    return this.completion('completed', 'text_input_completed');
   }
   private speed(distance: number, durationMs?: number, defaultDurationMs?: number): number {
     if (durationMs === undefined) {
@@ -1310,7 +883,6 @@ export class NativeExecutor implements ActPort {
   }
   private async executeOwned(command: NativeCommand, task: ExecutionTask, coordinateNodes?: Array<UINode>): Promise<OperationCompletion> {
     const p = command.params as Params;
-    if (p.visualGuard !== undefined && (!['tap', 'longPress', 'doubleTap'].includes(command.operation) || p.selector !== undefined)) { return this.completion( 'rejected', 'visual_guard_invalid'); }
     if (command.sessionId !== this.session.id || this.session.status().state !== 'running') { return this.completion( 'rejected', 'sessionId changed before execution'); }
     if (this.allowed.indexOf(p.app) < 0) { return this.completion( 'rejected', 'App outside explicit bootstrap scope'); }
     if (command.operation === 'terminate') {
@@ -1405,8 +977,6 @@ export class NativeExecutor implements ActPort {
         }
         case 'type': {
           if (p.text === undefined) { return this.completion( 'rejected', 'text missing'); }
-          const selected = frame.nodes.filter((node: UINode) => node.nodeId === p.selector?.nodeId);
-          if (selected.length !== 1 || selected[0].editable !== true) { return this.completion( 'rejected', 'native_editable_target_unverified'); }
           return this.inputText(command, task, frame);
         }
         case 'key': {

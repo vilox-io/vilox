@@ -2,38 +2,11 @@ package store
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
 	"errors"
 	"strings"
 
 	"dev.vilox/engine/internal/contracts"
 )
-
-func requireActiveWorkspace(ctx context.Context, view reader, workspace string) error {
-	var raw json.RawMessage
-	if err := view.QueryRowContext(ctx, "SELECT body FROM docs WHERE kind='workspace' AND id=? AND workspace=?", workspace, workspace).Scan(&raw); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		return err
-	}
-	var current contracts.Workspace
-	if err := contracts.DecodeJSON(raw, &current); err != nil {
-		return err
-	}
-	if current.WorkspaceID != workspace {
-		return errors.New("WORKSPACE_IDENTITY_MISMATCH")
-	}
-	if current.RetiredInto != "" {
-		return errors.New("WORKSPACE_RETIRED")
-	}
-	return nil
-}
-
-func (s *Store) RequireActiveWorkspace(ctx context.Context, workspace string) error {
-	return requireActiveWorkspace(ctx, s.reader(ctx), workspace)
-}
 
 // Only live in-process resources block retirement.
 const workspaceRetirementResourcesSQL = `SELECT EXISTS(SELECT 1 FROM docs INDEXED BY docs_runtime_active WHERE (` + activeRuntimePredicate + `) AND workspace=?1)`

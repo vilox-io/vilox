@@ -1,19 +1,28 @@
-import { Worker } from "node:worker_threads";
 import { readFrames, writeFrame } from "./worker-ipc.js";
+import { attempt } from "./runner-attempt.js";
+import { AuthorRuntimeError, authorErrorEnvelope } from "./author-error.js";
+import { publicWorkerError } from "./worker-ipc.js";
 import {isDevicePlatform,isDeviceRuntimeKind} from "./runtime.js";
 
+interface ActiveAttempt {
+  attemptId: string;
+  abort: AbortController;
+  done: Promise<void>;
+}
+
 export async function runLane(): Promise<void> {
-  let active: { attemptId: string; worker: Worker; done: Promise<void> } | undefined;
+  let active: ActiveAttempt | undefined;
   const stop = () => {
-    if (active) { active.worker.postMessage("cancel"); void active.done.then(() => process.exit(0)); }
-    else process.exit(0);
+    if (!active) return process.exit(0);
+    active.abort.abort();
+    void active.done.then(() => process.exit(0));
   };
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
   for await (const frame of readFrames()) {
     if (frame.type === "cancel") {
       if (!active || frame.attemptId !== active.attemptId) throw new Error("WORKER_INVALID_REQUEST");
-      active.worker.postMessage("cancel");
+      active.abort.abort();
       continue;
     }
     if (frame.type !== "attempt" || active || typeof frame.attemptId !== "string" ||
@@ -23,32 +32,41 @@ export async function runLane(): Promise<void> {
         typeof frame.workspaceId !== "string" || typeof frame.socket !== "string" ||
         !Number.isSafeInteger(frame.deadlineEpochMs) || (frame.deadlineEpochMs as number) < 1)
       throw new Error("WORKER_INVALID_REQUEST");
-    const worker = new Worker(new URL("attempt-isolate.js", import.meta.url), {
-      workerData: { snapshotPath: frame.snapshotPath, testId: frame.testId },
-      env: { ...process.env, VILOX_SOCKET: frame.socket,
-        VILOX_ATTEMPT_ID: frame.attemptId, VILOX_DEVICE_ID: frame.deviceId, VILOX_DEVICE_PLATFORM: frame.platform, VILOX_DEVICE_RUNTIME_KIND: frame.runtimeKind, VILOX_DEBUG: frame.debug === true ? "1" : "0", VILOX_WORKSPACE: frame.workspaceId,
-        VILOX_ATTEMPT_DEADLINE_MS: String(frame.deadlineEpochMs),
-        VILOX_EXECUTION_TIMINGS: frame.executionTimings === true ? "1" : "0" },
+    const abort = new AbortController();
+    const current: ActiveAttempt = {
+      attemptId: frame.attemptId,
+      abort,
+      done: Promise.resolve(),
+    };
+    active = current;
+    Object.assign(process.env, {
+      VILOX_SOCKET: frame.socket,
+      VILOX_ATTEMPT_ID: frame.attemptId,
+      VILOX_DEVICE_ID: frame.deviceId,
+      VILOX_DEVICE_PLATFORM: frame.platform,
+      VILOX_DEVICE_RUNTIME_KIND: frame.runtimeKind,
+      VILOX_DEBUG: frame.debug === true ? "1" : "0",
+      VILOX_WORKSPACE: frame.workspaceId,
+      VILOX_ATTEMPT_DEADLINE_MS: String(frame.deadlineEpochMs),
     });
-    const threadId = worker.threadId;
-    let response: { result?: unknown; error?: string; authorError?: unknown } | undefined;
-    let retireLane = false;
-    const done = new Promise<void>(resolve => {
-      worker.on("message", message => {
-        if (message.type === "subprocess") retireLane = true;
-        else if (message.type === "result") response = { result: message.result, error: message.error, authorError: message.authorError };
-      });
-      worker.on("error", () => { retireLane = true; });
-      worker.once("exit", code => {
+    current.done = (async () => {
+      try {
+        const result = await attempt(frame.snapshotPath as string, frame.testId as string, abort.signal);
+        writeFrame({type: "attemptResult", attemptId: frame.attemptId, pid: process.pid,
+          threadId: process.pid, retireLane: true, result});
+      } catch (error) {
+        writeFrame({type: "attemptResult", attemptId: frame.attemptId, pid: process.pid,
+          threadId: process.pid, retireLane: true,
+          ...(error instanceof AuthorRuntimeError
+            ? authorErrorEnvelope(error)
+            : {error: publicWorkerError(error)})});
+      } finally {
         active = undefined;
-        writeFrame({ type: "attemptResult", attemptId: frame.attemptId, pid: process.pid, threadId,
-          retireLane: retireLane || code !== 0 || !response,
-          ...(code === 0 && response ? response : { error: "WORKER_CONTEXT_CRASHED" }) });
-        resolve();
-      });
-    });
-    active = { attemptId: frame.attemptId, worker, done };
+      }
+    })();
   }
-  // Engine closed its control fd: no author may outlive its owning Engine.
-  if (active) await active.worker.terminate();
+  if (active) {
+    active.abort.abort();
+    await active.done;
+  }
 }

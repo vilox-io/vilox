@@ -2,15 +2,12 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"strings"
 
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/errs"
-	"dev.vilox/engine/internal/providers"
+	"dev.vilox/engine/internal/recording"
 )
 
 type appOperationError struct {
@@ -27,40 +24,32 @@ func (e *appOperationError) Error() string {
 	return "APP_OPERATION_FAILED"
 }
 
-// Only ManageApp's explicit no-operation return can establish this boundary.
-type appAdmissionError struct{ cause error }
-
-func (e *appAdmissionError) Error() string { return e.cause.Error() }
-func (e *appAdmissionError) Unwrap() error { return e.cause }
-
-func (s *Server) appOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
-	if s.Authority == nil {
-		return nil, errors.New("DEVICE_AUTHORITY_UNAVAILABLE")
+func (s *Server) appOperation(ctx context.Context, _ authz.Principal, r contracts.APIRequest) (any, error) {
+	x := r.Params
+	action := strings.TrimPrefix(r.Method, "app.")
+	if strings.HasPrefix(r.Method, "device.app.") {
+		action = strings.TrimPrefix(r.Method, "device.app.")
 	}
-	switch r.Method {
-	case "device.app.list":
-		return s.Authority.AppInventory(ctx, str(r.Params, "deviceId"))
-	case "device.app.inspect":
-		return s.Authority.InspectApp(ctx, str(r.Params, "deviceId"), str(r.Params, "appId"))
-	}
-	// The original API request is also the stable management operation locator.
-	// A disconnected caller can derive it; no retry is needed to manufacture a
-	// new device effect.
-	if r.RequestID == "" {
-		return nil, errors.New("REQUEST_ID_REQUIRED")
-	}
-	sum := sha256.Sum256([]byte(p.ID + "\x00" + r.WorkspaceID + "\x00" + r.RequestID))
-	id := "app_" + hex.EncodeToString(sum[:16])
-	op, err := s.Authority.ManageApp(ctx, r.WorkspaceID, p.ID, id, str(r.Params, "deviceId"), providers.AppRequest{Action: strings.TrimPrefix(r.Method, "device.app."), AppID: str(r.Params, "appId"), Artifact: str(r.Params, "file"), Ability: str(r.Params, "ability"), Module: str(r.Params, "module"), URL: str(r.Params, "url")})
-	if err != nil && op.OperationID == "" {
-		return nil, &appAdmissionError{cause: err}
-	}
-	if err != nil && op.OperationID != "" {
-		code := errs.CodeOf(err)
-		if code == "" {
-			code = "APP_OPERATION_FAILED"
+	switch action {
+	case "list":
+		return s.Authority.ListApps(ctx, str(x, "deviceId"))
+	case "install":
+		return s.Authority.RunApp(ctx, str(x, "deviceId"), "install", str(x, "appId"), str(x, "path"))
+	case "uninstall":
+		return s.Authority.RunApp(ctx, str(x, "deviceId"), "uninstall", str(x, "appId"), "")
+	case "launch":
+		result, err := s.Authority.RunApp(ctx, str(x, "deviceId"), "launch", str(x, "appId"), "")
+		if err == nil {
+			recording.Default.Capture(r.WorkspaceID, str(x, "deviceId"), "launch", x)
 		}
-		return nil, &appOperationError{operationID: id, state: op.State, code: code, detail: err.Error()}
+		return result, err
+	case "stop", "terminate":
+		result, err := s.Authority.RunApp(ctx, str(x, "deviceId"), "stop", str(x, "appId"), "")
+		if err == nil {
+			recording.Default.Capture(r.WorkspaceID, str(x, "deviceId"), "terminate", x)
+		}
+		return result, err
+	default:
+		return nil, errors.New("UNKNOWN_METHOD")
 	}
-	return op, err
 }

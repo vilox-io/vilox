@@ -18,7 +18,6 @@ export interface NativeComponentHandle {
   getText(): Promise<string>;
   isFocused(): Promise<boolean>;
   click(): Promise<void>;
-  inputText(text: string, mode: NativeInputMode): Promise<void>;
 }
 export interface NativePointers { inject(speed: number): Promise<boolean>; }
 

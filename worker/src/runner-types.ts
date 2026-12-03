@@ -1,4 +1,3 @@
-import type {StaticAuthorTest} from "./author-analysis.js";
 import type { TestOptions, Asset } from "./index.js";
 export interface ManifestTest {
   testId: string;
@@ -19,6 +18,5 @@ export interface Snapshot {
   config: Record<string, unknown>;
   sourceGraph: Record<string, string>;
   sourceFiles?: Record<string, string>;
-  authorAnalysis: {sourceGraphHash:string;dependencyProof:string;tests:Array<Partial<StaticAuthorTest>&{testId:string;hash:string}>};
   hash: string;
 }

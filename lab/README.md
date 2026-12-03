@@ -23,12 +23,10 @@ Vilox uses `run-as` to prove the App process owns the WebView socket. Turning
 on WebView debugging alone does not grant that process read. Keep these DOM
 results separate from performance measurements on the non-debuggable Release.
 
-`run.py` uses the running Engine operator RPC. It configures the workspace for the
-fixed Lab addresses, collects the selected suite entries, starts one draft run on
-the selected devices, waits for the run to seal, and writes its result. The App
-reaches the backend at `https://lab.vilox.test:9443` through the device proxy;
-`workspace.update` installs the `lab.vilox.test` host override. Mac-side QA checks
-use `http://127.0.0.1:8787`.
+`run.py` invokes the new CLI and writes its JSON result. The App reaches the
+backend at `https://lab.vilox.test:9443` through the device proxy; the selected
+workspace provides the `lab.vilox.test` host override. Mac-side QA checks use
+`http://127.0.0.1:8787`.
 
 For local acceptance, start the backend with automatic fixture TLS:
 
@@ -48,22 +46,18 @@ Use an already running Engine and already selected devices. Workspace root for
 this example is `lab/tests`:
 
 ```sh
-python3 lab/run.py \
-  --engine-socket /absolute/path/engine.sock.operator --workspace WORKSPACE_ID \
+python3 lab/run.py --workspace WORKSPACE_ID \
   --device ANDROID_ID --device HARMONY_ID --device IOS_SIM_ID --device IOS_PHYSICAL_ID \
   --output /absolute/path/new-run.json \
-  --entry-point forms.vilox.ts --entry-point ui.vilox.ts --entry-point readiness.vilox.ts \
-  --entry-point network.vilox.ts --entry-point hybrid.vilox.ts \
-  --entry-point lifecycle.vilox.ts --entry-point shop.vilox.ts \
-  --entry-point components.vilox.ts
+  --case forms.vilox.ts --case ui.vilox.ts --case readiness.vilox.ts \
+  --case network.vilox.ts --case hybrid.vilox.ts \
+  --case lifecycle.vilox.ts --case shop.vilox.ts \
+  --case components.vilox.ts
 ```
 
-`account.vilox.ts`, `network-variants.vilox.ts` and the saved `generated/` cases
-exercise capture and Mock. Use `--filter-file` with a JSON array of exact test IDs
-to run a subset. `run.py` polls `run.status` once per second. On
-`--deadline-seconds` expiry it calls `run.cancel`, exits 2, and writes nothing to
-`--output`. A sealed pass exits 0 and every other outcome exits 1. The output JSON
-contains `runId`, `definitionHash`, `verdict`, per-file counts, and failures.
+`account.vilox.ts` and `network-variants.vilox.ts` exercise capture and Mock. The
+runner exits 0 only when `vilox run start --cases ... --device-ids ... --wait`
+exits 0 and writes the CLI's JSON result before returning.
 
 `open()` supplies the fixed device endpoint and live server instance in the
 portable `app.launch({ arguments })` map. The iOS native executor writes this map
@@ -96,13 +90,10 @@ rather than removing the case from platform coverage:
 After rebuilding Worker, run `node lab/check.mjs` with the product Node 24 runtime.
 It typechecks Lab against the built author declarations without skipping declaration
 checks, requires TypeScript to reject an invalid native observation projection, runs the real Worker
-collector, matches every case in `labAuthorEntries` against the source obligation
-audit without a separately hardcoded case count, and checks launch arguments. It
+collector, and checks launch arguments. It
 also statically verifies that the production iOS executor transports that map
 through `launchEnvironment` and that the Lab consumes only that channel. Its
-preparation-selection fixtures still target the removed receipt model and need
-migration to `run.py`.
-It uses no device, backend or Engine connection. Any type or collection
+fixtures use no device, backend or Engine connection. Any type or collection
 error exits nonzero. Lab declares no automatic case recovery or retry; the first
 failure is preserved. Native long press uses 1500 ms, the official Harmony UiTest API
 20 minimum duration; the original Lab spec does not prescribe 1200 ms.

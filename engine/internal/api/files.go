@@ -1,0 +1,65 @@
+package api
+
+import (
+	"errors"
+	"io/fs"
+	"net/http"
+	"os"
+	"path"
+	"strings"
+)
+
+func (s *Server) file(w http.ResponseWriter, r *http.Request) {
+	if _, err := s.authenticate(r); err != nil {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	workspaceID, name := r.URL.Query().Get("workspaceId"), r.URL.Query().Get("path")
+	if workspaceID == "" || !strings.HasPrefix(name, "runs/") {
+		http.Error(w, "invalid file path", http.StatusBadRequest)
+		return
+	}
+	workspace, err := s.workspace(r.Context(), workspaceID)
+	if err != nil {
+		http.Error(w, "workspace unavailable", http.StatusNotFound)
+		return
+	}
+	root, err := os.OpenRoot(workspace.Root)
+	if err != nil {
+		http.Error(w, "workspace unavailable", http.StatusInternalServerError)
+		return
+	}
+	defer root.Close()
+	file, err := root.Open(name)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			http.Error(w, "file not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, "file unavailable", http.StatusInternalServerError)
+		return
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		http.Error(w, "file unavailable", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", contentType(name))
+	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
+}
+
+func contentType(name string) string {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".png":
+		return "image/png"
+	case ".json":
+		return "application/json"
+	case ".jsonl", ".log", ".txt":
+		return "text/plain; charset=utf-8"
+	default:
+		return "application/octet-stream"
+	}
+}

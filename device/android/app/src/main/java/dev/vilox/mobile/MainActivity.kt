@@ -58,7 +58,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            var diagnostics by remember { mutableStateOf(false) }
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -106,12 +105,6 @@ class MainActivity : ComponentActivity() {
                             Text(if (stopping) "正在停止" else "停止设备执行")
                         }
                         Text("正在执行的操作仍需在电脑核对实际结果。", style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = { diagnostics = !diagnostics }) { Text("本机诊断") }
-                        if (diagnostics) {
-                            val diagnostic = RuntimeDiagnostics.read(this@MainActivity)
-                            Text("程序阶段：" + diagnostic.optString("phase", "未启动"), style = MaterialTheme.typography.bodySmall)
-                            diagnostic.optString("errorClass").takeIf { it.isNotBlank() }?.let { Text("诊断：$it", style = MaterialTheme.typography.bodySmall) }
-                        }
                     }
                 }
             }

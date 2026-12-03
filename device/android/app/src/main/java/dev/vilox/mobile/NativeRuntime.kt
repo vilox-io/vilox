@@ -24,7 +24,6 @@ internal class NativeRuntime(
     userId: Int,
 ) {
     private val lifecycle = Any()
-    private val validator = SchemaValidator(context)
     private val createExecutor = { session: ExecutionSession ->
         NativeExecutor(ui, session, config.allowedApps, context, userId, config.commandScript)
     }
@@ -41,7 +40,6 @@ internal class NativeRuntime(
         .put("session", encoded(session.status())).put("capabilities", executor.capabilities())
 
     private fun captureTrust(payload: JSONObject): JSONObject {
-        validator.validate("NativeCaptureTrustRequest", payload)
         require(payload.getString("deviceId") == config.deviceId &&
             payload.getString("preparationId") == config.preparationId) { "NETWORK_CAPTURE_TRUST_BINDING_CHANGED" }
         val expected = payload.getString("caSha256")
@@ -55,8 +53,6 @@ internal class NativeRuntime(
         val leafDER = Base64.decode(payload.getString("leafDer"), Base64.DEFAULT)
         val leaf = certificateFactory.generateCertificate(leafDER.inputStream()) as X509Certificate
         val trustedRoots = KeyStore.getInstance("AndroidCAStore").apply { load(null) }
-        // Match the actual trust store certificate bytes to the admitted root.
-        // Certificate aliases are provider metadata, not the CA identity.
         val trusted = trustedRoots.aliases().asSequence().any { alias ->
             val installedRoot = trustedRoots.getCertificate(alias) as? X509Certificate ?: return@any false
             if (!MessageDigest.isEqual(digest.digest(installedRoot.encoded), expectedDigest)) return@any false
@@ -68,7 +64,6 @@ internal class NativeRuntime(
         }
         return JSONObject().put("deviceId", config.deviceId).put("preparationId", config.preparationId)
             .put("caSha256", expected).put("trustVerified", trusted)
-            .also { validator.validate("NativeCaptureTrustResult", it) }
     }
 
     private fun verifySdk(expectedSessionId: String? = null) {
@@ -90,13 +85,11 @@ internal class NativeRuntime(
         when (path) {
             "/v2/network-capture/trust" -> return captureTrust(payload)
             "/v2/hello" -> {
-                validator.validate("NativeHelloRequest", payload)
                 require(payload.getString("deviceId") == config.deviceId) { "EXECUTION_DEVICE_CHANGED" }
                 if (payload.optBoolean("verifySDK")) verifySdk()
-                return synchronized(lifecycle) { hello().also { validator.validate("NativeHello", it) } }
+                return synchronized(lifecycle) { hello() }
             }
             "/v2/session/status", "/v2/session/stop", "/v2/session/open" -> {
-                validator.validate("NativeSessionRequest", payload)
                 if (path == "/v2/session/open") {
                     synchronized(lifecycle) {
                         require(payload.getString("sessionId") == session.id) { "EXECUTION_SESSION_CHANGED" }
@@ -122,8 +115,6 @@ internal class NativeRuntime(
                 }
             }
             "/v2/execute" -> {
-                validator.validate("NativeCommand", payload)
-                validator.validate("input:" + payload.getString("operation"), payload.getJSONObject("params"))
                 val timeoutMs = payload.getLong("timeoutMs")
                 val startedMs = started / 1_000_000
                 val deadlineMs = if (timeoutMs > Long.MAX_VALUE - startedMs) Long.MAX_VALUE else startedMs + timeoutMs
@@ -134,10 +125,9 @@ internal class NativeRuntime(
                 return when (admission) {
                     is ExecutionSession.Admission.Rejected -> encoded(admission.reply)
                     is ExecutionSession.Admission.Accepted -> encoded(native.execute(payload, admission.task))
-                }.also { validator.validate("NativeExecutionReply", it) }
+                }
             }
             "/v2/act" -> {
-                validator.validate("NativeActRequest", payload)
                 val request = Json.decodeFromString<NativeActRequest>(payload.toString())
                 val (current, native, admission) = synchronized(lifecycle) {
                     Triple(session, executor, session.beginAction(request.actionId, request.sessionId,
@@ -158,20 +148,14 @@ internal class NativeRuntime(
                         completed
                     }
                 }
-                return encoded(result).also { validator.validate("NativeActResult", it) }
+                return encoded(result)
             }
             "/v2/act/query" -> {
-                validator.validate("NativeActQuery", payload)
                 val current = synchronized(lifecycle) { session }
                 return encoded(current.queryAction(payload.getString("sessionId"), payload.getString("actionId"),
-                    payload.optLong("waitMs", 0), readCurrent)).also { validator.validate("NativeActQueryResult", it) }
+                    payload.optLong("waitMs", 0), readCurrent))
             }
             "/v2/observe", "/v2/candidate", "/v2/app-context" -> {
-                validator.validate(when (path) {
-                    "/v2/observe" -> "NativeObservationRequest"
-                    "/v2/candidate" -> "NativeCandidateRequest"
-                    else -> "NativeSessionRequest"
-                }, payload)
                 val (current, native, task) = synchronized(lifecycle) {
                     if (payload.getString("sessionId") != session.id) throw NativeReadFailure("NATIVE_OBSERVATION_SESSION_CHANGED")
                     Triple(session, executor, try { session.beginRead() }
@@ -189,17 +173,15 @@ internal class NativeRuntime(
                         else -> native.appContext(current.id, checkRead)
                     }
                     checkRead()
-                    if (path == "/v2/candidate") validator.validate("NativeCandidate", result)
-                    if (path == "/v2/app-context") validator.validate("NativeAppContext", result)
                     return result
                 } catch (error: NativeReadFailure) { throw error }
                 catch (_: ExecutionSession.Stopped) { throw NativeReadFailure("NATIVE_OBSERVATION_SESSION_STOPPING") }
                 catch (_: ReadAbandoned) { throw NativeReadFailure("NATIVE_OBSERVATION_TRANSPORT_FAILED") }
-                catch (error: StableCapture.Changed) {
+                catch (error: CaptureChanged) {
                     android.util.Log.w("ViloxNative", "native capture changed: $path ${error.message}")
                     throw NativeReadFailure("NATIVE_OBSERVATION_CAPTURE_CHANGED")
                 }
-                catch (error: StableCapture.Unavailable) {
+                catch (error: CaptureUnavailable) {
                     android.util.Log.w("ViloxNative", "native capture unavailable: $path ${error.cause?.message ?: error.message}")
                     // Budget/SDK unavailability is not proof of a changed
                     // capture and must not trigger changed-capture resampling.

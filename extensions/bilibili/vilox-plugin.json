@@ -2,13 +2,13 @@
   "schemaVersion": 1,
   "id": "vilox-bilibili",
   "name": "Bilibili Protocol Tools",
-  "version": "1.1.4",
+  "version": "1.2.0",
   "kind": "cli",
   "family": {
     "id": "bilibili",
     "name": "哔哩哔哩"
   },
-  "description": "可独立卸载的 B 站 flow 详情解码、协议与环境计划工具。",
+  "description": "可独立卸载的 B 站插件：Fawkes 构建解析、kntr/bapis/知了来源、协议描述符、环境与 Mock 迁移。",
   "command": "bilibili",
   "entrypoint": "vilox-bilibili",
   "decoders": [
@@ -20,13 +20,78 @@
       "streamCommand": "flow stream"
     }
   ],
-  "descriptorSources": [
+  "sources": [
     {
       "id": "bapis",
+      "kind": "protocol",
       "name": "bapis",
       "repository": "git@git.bilibili.co:bapis/bapis.git",
-      "defaultBranch": "master",
-      "directory": "bilibili"
+      "directory": "bilibili",
+      "description": "B 站 protobuf 协议来源"
+    },
+    {
+      "id": "kntr",
+      "kind": "code",
+      "name": "kntr",
+      "repository": "git@git.bilibili.co:app/kntr.git",
+      "description": "KNTR 被测包代码与 .knowledge 路由"
+    },
+    {
+      "id": "zhiliao",
+      "kind": "knowledge",
+      "name": "知了",
+      "description": "知了知识库当前内容"
+    }
+  ],
+  "resolveApp": {
+    "command": "resolve-app"
+  },
+  "descriptor": {
+    "command": "descriptor"
+  },
+  "context": {
+    "search": "search",
+    "read": "read",
+    "publish": "publish"
+  },
+  "actions": [
+    {
+      "id": "fawkes-download",
+      "name": "下载 Fawkes 构建",
+      "description": "读取 Fawkes 构建详情并下载唯一构建产物。",
+      "command": "fawkes download",
+      "input": {
+        "type": "object",
+        "properties": {
+          "app": {"type": "string"},
+          "build": {"type": "string"},
+          "out": {"type": "string"}
+        },
+        "required": ["build", "out"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "tapd-read",
+      "name": "读取 TAPD 条目",
+      "description": "按项目和 ID 读取 bug、story 或 tcase 原文。",
+      "command": "tapd read",
+      "input": {
+        "type": "object",
+        "properties": {
+          "type": {"enum": ["bug", "story", "tcase"]},
+          "project": {"type": "string"},
+          "id": {"type": "string"}
+        },
+        "required": ["type", "project", "id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "environment-plan",
+      "name": "生成环境计划",
+      "description": "从 hosts、覆盖与染色值生成网络环境计划；不应用配置。",
+      "command": "environment plan"
     }
   ],
   "environment": {
@@ -124,12 +189,32 @@
       "description": "只读列出 BSR 模块分支与引用。"
     },
     {
-      "name": "descriptor bapis",
-      "description": "只读编译本地 bapis 指定 Git 引用的完整 proto 闭包，不切换工作区。"
+      "name": "descriptor",
+      "description": "按 commit 编译 bapis 完整 proto 闭包并写入 --out 指定的 .desc。"
     },
     {
-      "name": "descriptor import",
-      "description": "校验并导入完整 .desc 字节，记录来源标签和 SHA-256。"
+      "name": "resolve-app",
+      "description": "从 Fawkes 构建或显式 commit 解析 kntr 与 bapis commit，缺失回退 master。"
+    },
+    {
+      "name": "search",
+      "description": "在 kntr 代码、.knowledge、bapis 协议与知了知识库中搜索。"
+    },
+    {
+      "name": "read",
+      "description": "按 ref 读取 kntr、bapis 文件或知了文档。"
+    },
+    {
+      "name": "publish",
+      "description": "把带 source 字段的知识条目发布到知了。"
+    },
+    {
+      "name": "tapd read",
+      "description": "读取 TAPD bug、story 或 tcase 原文。"
+    },
+    {
+      "name": "fawkes download",
+      "description": "读取 Fawkes 构建详情并下载唯一构建产物。"
     },
     {
       "name": "schema compile",

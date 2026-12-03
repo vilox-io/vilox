@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 
-	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
 )
 
@@ -43,38 +42,11 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 		s.write(w, nil, errors.New("UNKNOWN_METHOD"), 404)
 		return
 	}
-	if request.Method == "network.labCertificate" && !principal.IsOperator() {
-		s.write(w, nil, errors.New("OPERATOR_SOCKET_REQUIRED"), 403)
-		return
-	}
-
-	if (principal.Kind == "mcp" || principal.Kind == "program") && request.WorkspaceID == "" && request.Method != "studio.status" && request.Method != "workspace.list" && !(principal.Kind == "mcp" && contracts.DeviceManagementMethod(request.Method)) {
-		s.write(w, nil, errors.New("WORKSPACE_REQUIRED"), 403)
-		return
-	}
 	if request.WorkspaceID == "" && info.Workspace == "required" {
 		s.write(w, nil, errors.New("WORKSPACE_REQUIRED"), 400)
 		return
 	}
-	humanRequired := info.Human
-	if principal.Kind == "mcp" && request.WorkspaceID != "" {
-		var ws contracts.Workspace
-		if _, err := s.Store.Get(r.Context(), "workspace", request.WorkspaceID, &ws); err != nil {
-			s.write(w, nil, err, 403)
-			return
-		}
-		mcp, _ := ws.Policy["mcp"].(map[string]any)
-		if mcp["view"] == false {
-			s.write(w, nil, errors.New("MCP_PROJECT_VIEW_DENIED"), 403)
-			return
-		}
-		if !authz.MCPAllowed(info, authz.MCPScopes(mcp), mcp) {
-			s.write(w, nil, errors.New("MCP_ACTION_POLICY_DENIED"), 403)
-			return
-		}
-		humanRequired = info.Human && info.MCPPolicy != "freeze"
-	}
-	if e = principal.Require(info.Scope, request.WorkspaceID, humanRequired); e != nil {
+	if e = principal.Require(info.Scope, request.WorkspaceID, false); e != nil {
 		s.write(w, nil, e, 403)
 		return
 	}
@@ -83,13 +55,6 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 		if _, e = s.Store.Get(r.Context(), "workspace", request.WorkspaceID, &ws); e != nil {
 			s.write(w, nil, e, 404)
 			return
-		}
-		if principal.Kind == "program" {
-			policy, _ := ws.Policy["program"].(map[string]any)
-			if !authz.ProgramAllowed(request.Method, info, authz.ProgramScopes(), policy) {
-				s.write(w, nil, errors.New("PROGRAM_ACTION_POLICY_DENIED"), 403)
-				return
-			}
 		}
 	}
 	// Lifecycle commands serialize their own state. Status stays available while
@@ -102,20 +67,6 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 		}
 		defer finish()
 	}
-	finishWorkspace, err := s.beginWorkspaceAdmission(request, info.Mutates)
-	if err != nil {
-		s.write(w, nil, err, 409)
-		return
-	}
-	if finishWorkspace != nil {
-		defer finishWorkspace()
-	}
-	if !info.Mutates && request.WorkspaceID != "" && workspaceActivity(request, false) {
-		if err := s.Store.RequireActiveWorkspace(r.Context(), request.WorkspaceID); err != nil {
-			s.write(w, nil, err, 409)
-			return
-		}
-	}
 	result, e := s.dispatch(r.Context(), principal, request)
 	if owned, ok := result.(ownedResponse); ok {
 		defer owned.release()
@@ -124,28 +75,4 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 	response := s.response(result, e)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(response)
-}
-
-// Historical derivations and settlement keep their original workspace scope.
-// Every other mutation requires an active workspace, including metadata edits.
-func workspaceActivity(request contracts.APIRequest, mutates bool) bool {
-	if mutates {
-		if closureMethod(request.Method) {
-			return false
-		}
-		switch request.Method {
-		case "report.export", "report.brief", "report.open", "report.renew", "report.close", "report.exportClose",
-			"media.close",
-			"network.decoder.context.delete":
-			return false
-		}
-		return true
-	}
-	switch request.Method {
-	case "manual.observe", "manual.wait", "attempt.op", "network.ca", "device.app.list", "device.app.inspect":
-		return true
-	case "device.list":
-		return boolean(request.Params, "refresh")
-	}
-	return false
 }

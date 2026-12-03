@@ -71,18 +71,6 @@ func (b *captureBuffer) reserve(capacity int) bool {
 	return true
 }
 
-func (b *captureBuffer) append(data []byte) bool {
-	required := len(b.data) + len(data)
-	if required > cap(b.data) {
-		capacity := max(required, min(maxCapturedBody, cap(b.data)*2))
-		if !b.reserve(capacity) {
-			return false
-		}
-	}
-	b.data = append(b.data, data...)
-	return true
-}
-
 func (b *captureBuffer) close() {
 	b.pool.release(b.workspace, cap(b.data))
 	b.data = nil

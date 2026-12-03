@@ -32,64 +32,6 @@ struct CaptureSystemConsent: Codable {
   var `requestId`: String?
   var `state`: String
 }
-struct HarmonyCertificateMaterial: Codable {
-  var `operationId`: String
-  var `deviceId`: String
-  var `preparationId`: String
-  var `networkSessionId`: String
-  var `caDer`: String
-  var `caSha256`: String
-}
-struct HarmonyCertificateOperation: Codable {
-  var `operationId`: String
-  var `currentOperationId`: String
-  var `record`: HarmonyCertificateRecord
-}
-struct HarmonyCertificateRecord: Codable {
-  var `version`: Int64
-  var `request`: HarmonyCertificateMaterial
-  var `material`: HarmonyCertificateValidation
-  var `trust`: HarmonyCertificateTrust
-  var `lastCompleteTrust`: HarmonyCertificateTrust?
-  var `querySequence`: Int64
-  var `actions`: [HarmonyCertificateUIAction]
-  var `updatedAt`: String
-}
-struct HarmonyCertificateTrust: Codable {
-  var `state`: String
-  var `scope`: String
-  var `observedAt`: String
-  var `matches`: [HarmonyCertificateTrustMatch]
-  var `sdkCode`: Int64?
-  var `error`: String?
-}
-struct HarmonyCertificateTrustMatch: Codable {
-  var `uri`: String
-  var `enabled`: Bool
-  var `systemCaDer`: String
-  var `derSha256`: String
-  var `fingerprintSha256`: String
-  var `subjectName`: String
-}
-struct HarmonyCertificateUIAction: Codable {
-  var `actionId`: String
-  var `kind`: String
-  var `stage`: String
-  var `state`: String
-  var `admittedAt`: String
-  var `observedAt`: String?
-  var `uri`: String?
-  var `fileSha256`: String?
-  var `sdkCode`: Int64?
-  var `error`: String?
-}
-struct HarmonyCertificateValidation: Codable {
-  var `derBytes`: Int64
-  var `selfSignedCA`: Bool
-  var `checkedAt`: String
-  var `notBefore`: String
-  var `notAfter`: String
-}
 struct IOSAgentControlBinding: Codable {
   var `controlPreparationId`: String
   var `deviceId`: String
@@ -98,7 +40,6 @@ struct IOSAgentControlBinding: Codable {
   var `engineIdentity`: String
   var `bootstrapSHA256`: String
   var `agentIncarnationId`: String
-  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
   var `state`: String
   var `observedAt`: String
   var `activeOperationId`: String?
@@ -113,7 +54,6 @@ struct IOSAgentControlBootstrap: Codable {
   var `principalId`: String
   var `engineIdentity`: String
   var `nonce`: String
-  var `delivery`: IOSPacketTunnelDeliveryIdentity
   var `networkSessionId`: String
 }
 typealias IOSAgentControlBootstrapReference = IOSAgentControlBootstrap
@@ -137,7 +77,6 @@ struct IOSAgentControlResponse: Codable {
   var `nonce`: String
   var `payloadSHA256`: String
   var `agentIncarnationId`: String
-  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
   var `state`: String
   var `quiescent`: Bool
   var `observedAt`: String
@@ -164,7 +103,6 @@ struct IOSForegroundHandoffFacts: Codable {
 struct IOSPacketSourceFrontierInventory: Codable {
   var `owner`: NativeNetworkCaptureOwner
   var `planHash`: String
-  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
   var `fenceRequestId`: String
   var `hostStopRequestId`: String?
   var `eventHighWatermark`: String
@@ -193,104 +131,6 @@ struct IOSPacketSourceRetirementProof: Codable {
   var `originalControlBootstrapSHA256`: String
   var `controllerControlBootstrapSHA256`: String
   var `controlKind`: String
-}
-struct IOSPacketTunnelCaptureScope: Codable {
-  var `kind`: String
-}
-struct IOSPacketTunnelCarrierTLS: Codable {
-  var `version`: String
-  var `serverSPKISHA256`: String
-  var `protocol`: String
-}
-struct IOSPacketTunnelConfigurationLeaseFacts: Codable {
-  var `leaseId`: String
-  var `networkSessionId`: String
-  var `configurationId`: String
-  var `baselineHash`: String
-  var `state`: String
-  var `configurationHash`: String?
-  var `observedAt`: String?
-}
-struct IOSPacketTunnelDNSPolicy: Codable {
-  var `source`: String
-  var `primaryServiceId`: String
-  var `networkIdentity`: String
-  var `resolverAddress`: String
-  var `hash`: String
-}
-struct IOSPacketTunnelDeliveryIdentity: Codable {
-  var `agentBundleId`: String
-  var `providerBundleId`: String
-  var `agentExecutableSHA256`: String
-  var `providerExecutableSHA256`: String
-  var `agentSignerSHA256`: String
-  var `providerSignerSHA256`: String
-}
-struct IOSPacketTunnelIPv4: Codable {
-  var `address`: String
-  var `subnetMask`: String
-}
-struct IOSPacketTunnelIPv6: Codable {
-  var `address`: String
-  var `prefixLength`: Int64
-}
-struct IOSPacketTunnelPlan: Codable {
-  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
-  var `configurationBaselineHash`: String
-  var `persistentConfigurationHash`: String
-  var `captureScope`: IOSPacketTunnelCaptureScope
-  var `routingMethod`: String
-  var `engineIdentity`: String
-  var `carrierAddress`: String
-  var `carrierTLS`: IOSPacketTunnelCarrierTLS
-  var `carrierTokenSHA256`: String
-  var `ipv4`: IOSPacketTunnelIPv4
-  var `ipv6`: IOSPacketTunnelIPv6
-  var `dnsServers`: [String]
-  var `dnsPolicy`: IOSPacketTunnelDNSPolicy
-  var `mtu`: Int64
-  var `includeAllNetworks`: Bool
-  var `excludeLocalNetworks`: Bool
-  var `excludeDeviceCommunication`: Bool
-  var `excludeAPNs`: Bool
-  var `excludeCellularServices`: Bool
-  var `mandatoryPlatformExceptions`: [String]
-  var `authorizationPolicyHash`: String
-  var `captureCASHA256`: String
-  var `configurationLeaseId`: String
-}
-struct IOSPacketTunnelRoutingFacts: Codable {
-  var `supported`: Bool
-  var `minimumOSVersion`: String
-  var `sourceIdentity`: IOSPacketTunnelSourceIdentity?
-  var `configurationBaselineHash`: String?
-  var `persistentConfigurationHash`: String?
-  var `systemVPNStatus`: String
-  var `osStatusObservedAt`: String?
-  var `unavailableReason`: String?
-  var `configurationPresence`: String?
-  var `configurationObservedAt`: String?
-}
-struct IOSPacketTunnelSourceFacts: Codable {
-  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
-  var `providerRunId`: String?
-  var `systemVPNStatus`: String
-  var `osStatusObservedAt`: String?
-  var `journalObservedAt`: String
-  var `packetPumpState`: String
-  var `carrierState`: String
-  var `stopReason`: String?
-  var `configurationRestored`: Bool
-  var `configurationRestoredHash`: String?
-  var `configurationPresence`: String
-  var `configurationObservedAt`: String?
-  var `configurationLease`: IOSPacketTunnelConfigurationLeaseFacts
-}
-struct IOSPacketTunnelSourceIdentity: Codable {
-  var `delivery`: IOSPacketTunnelDeliveryIdentity
-  var `configurationId`: String
-  var `appGroupId`: String
-  var `ownerEpoch`: String
 }
 struct NativeActAction: Codable {
   var `kind`: String
@@ -486,27 +326,6 @@ struct NativeExecutionStatus: Codable {
   var `state`: String
   var `activeRequestId`: String?
 }
-struct NativeHarmonyCertificateMaterialRequest: Codable {
-  var `protocolVersion`: String
-  var `deviceId`: String
-  var `preparationId`: String
-  var `sessionId`: String
-  var `caMaterial`: HarmonyCertificateMaterial
-}
-struct NativeHarmonyCertificateReadRequest: Codable {
-  var `protocolVersion`: String
-  var `deviceId`: String
-  var `preparationId`: String
-  var `sessionId`: String
-  var `operationId`: String
-}
-struct NativeHarmonyCertificateResult: Codable {
-  var `protocolVersion`: String
-  var `deviceId`: String
-  var `preparationId`: String
-  var `sessionId`: String
-  var `caMaterial`: HarmonyCertificateOperation
-}
 struct NativeHello: Codable {
   var `protocolVersion`: String
   var `deviceId`: String
@@ -533,7 +352,6 @@ struct NativeIOSConfigurationRestoreRequest: Codable {
   var `queryOnly`: Bool
   var `networkSessionId`: String
   var `leaseId`: String
-  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
   var `baselineHash`: String
   var `persistentConfigurationHash`: String
   var `controllerPreparationId`: String
@@ -545,10 +363,8 @@ struct NativeIOSConfigurationRestoreResult: Codable {
   var `requestId`: String
   var `networkSessionId`: String
   var `leaseId`: String
-  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
   var `baselineHash`: String
   var `operation`: NativeIOSConfigurationRestoreOperation
-  var `configurationLease`: IOSPacketTunnelConfigurationLeaseFacts?
   var `systemVPNStatus`: String
   var `osStatusObservedAt`: String?
   var `configurationPresence`: String
@@ -563,7 +379,6 @@ struct NativeIOSPacketSourceEventsRequest: Codable {
   var `owner`: NativeNetworkCaptureOwner
   var `planHash`: String
   var `controllerPreparationId`: String
-  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
   var `after`: String
   var `limit`: Int64
 }
@@ -572,7 +387,6 @@ struct NativeIOSPacketSourceFenceRequest: Codable {
   var `owner`: NativeNetworkCaptureOwner
   var `planHash`: String
   var `controllerPreparationId`: String
-  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
   var `requestId`: String
   var `hostStopRequestId`: String?
 }
@@ -581,7 +395,6 @@ struct NativeIOSPacketSourceFenceResult: Codable {
   var `owner`: NativeNetworkCaptureOwner
   var `planHash`: String
   var `controllerPreparationId`: String
-  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
   var `operation`: NativeNetworkCaptureOperation
   var `frontierJson`: String
   var `frontierSHA256`: String
@@ -594,7 +407,6 @@ struct NativeIOSPacketSourceObserveRequest: Codable {
   var `owner`: NativeNetworkCaptureOwner
   var `planHash`: String
   var `controllerPreparationId`: String
-  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
   var `requestId`: String
 }
 struct NativeIOSPacketSourceObserveResult: Codable {
@@ -602,7 +414,6 @@ struct NativeIOSPacketSourceObserveResult: Codable {
   var `owner`: NativeNetworkCaptureOwner
   var `planHash`: String
   var `controllerPreparationId`: String
-  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
   var `requestId`: String
   var `capture`: NativeNetworkCaptureResult
   var `fence`: NativeIOSPacketSourceFenceResult?
@@ -612,7 +423,6 @@ struct NativeIOSPacketSourceRetirementRequest: Codable {
   var `owner`: NativeNetworkCaptureOwner
   var `planHash`: String
   var `controllerPreparationId`: String
-  var `sourceIdentity`: IOSPacketTunnelSourceIdentity
   var `requestId`: String
   var `proof`: IOSPacketSourceRetirementProof
 }
@@ -671,7 +481,6 @@ struct NativeNetworkCapturePrepareRequest: Codable {
   var `carrierAddress`: String?
   var `carrierToken`: String?
   var `captureHostAddresses`: [String]?
-  var `iosPacketTunnelPlan`: IOSPacketTunnelPlan?
 }
 struct NativeNetworkCaptureResult: Codable {
   var `protocolVersion`: String
@@ -700,7 +509,6 @@ struct NativeNetworkCaptureResult: Codable {
   var `permission`: String
   var `admissionProof`: CaptureAdmissionProof?
   var `systemConsent`: CaptureSystemConsent?
-  var `iosPacketTunnel`: IOSPacketTunnelSourceFacts?
   var `iosForegroundHandoff`: IOSForegroundHandoffFacts?
 }
 struct NativeNetworkCaptureRoutingRequest: Codable {
@@ -708,7 +516,6 @@ struct NativeNetworkCaptureRoutingRequest: Codable {
   var `deviceId`: String
   var `preparationId`: String
   var `platform`: String?
-  var `iosPacketTunnelDeliveryIdentity`: IOSPacketTunnelDeliveryIdentity?
   var `observationKind`: String?
   var `owner`: NativeNetworkCaptureOwner?
   var `requestId`: String?
@@ -722,7 +529,6 @@ struct NativeNetworkCaptureRoutingResult: Codable {
   var `platform`: String
   var `networkId`: Int64?
   var `permission`: String
-  var `iosPacketTunnel`: IOSPacketTunnelRoutingFacts?
   var `observationKind`: String?
   var `owner`: NativeNetworkCaptureOwner?
   var `requestId`: String?

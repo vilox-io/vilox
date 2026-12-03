@@ -64,5 +64,5 @@ func (p *Provider) ClosePreparationResourceVia(ctx context.Context, r contracts.
 	if err != nil {
 		return proof, err
 	}
-	return proof, p.endSessionIME(ctx, carrier)
+	return proof, nil
 }

@@ -31,64 +31,6 @@ export interface CaptureSystemConsent {
   requestId?: string;
   state: string;
 }
-export interface HarmonyCertificateMaterial {
-  operationId: string;
-  deviceId: string;
-  preparationId: string;
-  networkSessionId: string;
-  caDer: string;
-  caSha256: string;
-}
-export interface HarmonyCertificateOperation {
-  operationId: string;
-  currentOperationId: string;
-  record: HarmonyCertificateRecord;
-}
-export interface HarmonyCertificateRecord {
-  version: number;
-  request: HarmonyCertificateMaterial;
-  material: HarmonyCertificateValidation;
-  trust: HarmonyCertificateTrust;
-  lastCompleteTrust?: HarmonyCertificateTrust;
-  querySequence: number;
-  actions: Array<HarmonyCertificateUIAction>;
-  updatedAt: string;
-}
-export interface HarmonyCertificateTrust {
-  state: string;
-  scope: string;
-  observedAt: string;
-  matches: Array<HarmonyCertificateTrustMatch>;
-  sdkCode?: number;
-  error?: string;
-}
-export interface HarmonyCertificateTrustMatch {
-  uri: string;
-  enabled: boolean;
-  systemCaDer: string;
-  derSha256: string;
-  fingerprintSha256: string;
-  subjectName: string;
-}
-export interface HarmonyCertificateUIAction {
-  actionId: string;
-  kind: string;
-  stage: string;
-  state: string;
-  admittedAt: string;
-  observedAt?: string;
-  uri?: string;
-  fileSha256?: string;
-  sdkCode?: number;
-  error?: string;
-}
-export interface HarmonyCertificateValidation {
-  derBytes: number;
-  selfSignedCA: boolean;
-  checkedAt: string;
-  notBefore: string;
-  notAfter: string;
-}
 export interface IOSAgentControlBinding {
   controlPreparationId: string;
   deviceId: string;
@@ -97,7 +39,6 @@ export interface IOSAgentControlBinding {
   engineIdentity: string;
   bootstrapSHA256: string;
   agentIncarnationId: string;
-  sourceIdentity: IOSPacketTunnelSourceIdentity;
   state: string;
   observedAt: string;
   activeOperationId?: string;
@@ -112,7 +53,6 @@ export interface IOSAgentControlBootstrap {
   principalId: string;
   engineIdentity: string;
   nonce: string;
-  delivery: IOSPacketTunnelDeliveryIdentity;
   networkSessionId: string;
 }
 export type IOSAgentControlBootstrapReference = IOSAgentControlBootstrap;
@@ -136,7 +76,6 @@ export interface IOSAgentControlResponse {
   nonce: string;
   payloadSHA256: string;
   agentIncarnationId: string;
-  sourceIdentity: IOSPacketTunnelSourceIdentity;
   state: string;
   quiescent: boolean;
   observedAt: string;
@@ -163,7 +102,6 @@ export interface IOSForegroundHandoffFacts {
 export interface IOSPacketSourceFrontierInventory {
   owner: NativeNetworkCaptureOwner;
   planHash: string;
-  sourceIdentity: IOSPacketTunnelSourceIdentity;
   fenceRequestId: string;
   hostStopRequestId?: string;
   eventHighWatermark: string;
@@ -192,104 +130,6 @@ export interface IOSPacketSourceRetirementProof {
   originalControlBootstrapSHA256: string;
   controllerControlBootstrapSHA256: string;
   controlKind: string;
-}
-export interface IOSPacketTunnelCaptureScope {
-  kind: string;
-}
-export interface IOSPacketTunnelCarrierTLS {
-  version: string;
-  serverSPKISHA256: string;
-  protocol: string;
-}
-export interface IOSPacketTunnelConfigurationLeaseFacts {
-  leaseId: string;
-  networkSessionId: string;
-  configurationId: string;
-  baselineHash: string;
-  state: string;
-  configurationHash?: string;
-  observedAt?: string;
-}
-export interface IOSPacketTunnelDNSPolicy {
-  source: string;
-  primaryServiceId: string;
-  networkIdentity: string;
-  resolverAddress: string;
-  hash: string;
-}
-export interface IOSPacketTunnelDeliveryIdentity {
-  agentBundleId: string;
-  providerBundleId: string;
-  agentExecutableSHA256: string;
-  providerExecutableSHA256: string;
-  agentSignerSHA256: string;
-  providerSignerSHA256: string;
-}
-export interface IOSPacketTunnelIPv4 {
-  address: string;
-  subnetMask: string;
-}
-export interface IOSPacketTunnelIPv6 {
-  address: string;
-  prefixLength: number;
-}
-export interface IOSPacketTunnelPlan {
-  sourceIdentity: IOSPacketTunnelSourceIdentity;
-  configurationBaselineHash: string;
-  persistentConfigurationHash: string;
-  captureScope: IOSPacketTunnelCaptureScope;
-  routingMethod: string;
-  engineIdentity: string;
-  carrierAddress: string;
-  carrierTLS: IOSPacketTunnelCarrierTLS;
-  carrierTokenSHA256: string;
-  ipv4: IOSPacketTunnelIPv4;
-  ipv6: IOSPacketTunnelIPv6;
-  dnsServers: Array<string>;
-  dnsPolicy: IOSPacketTunnelDNSPolicy;
-  mtu: number;
-  includeAllNetworks: boolean;
-  excludeLocalNetworks: boolean;
-  excludeDeviceCommunication: boolean;
-  excludeAPNs: boolean;
-  excludeCellularServices: boolean;
-  mandatoryPlatformExceptions: Array<string>;
-  authorizationPolicyHash: string;
-  captureCASHA256: string;
-  configurationLeaseId: string;
-}
-export interface IOSPacketTunnelRoutingFacts {
-  supported: boolean;
-  minimumOSVersion: string;
-  sourceIdentity?: IOSPacketTunnelSourceIdentity;
-  configurationBaselineHash?: string;
-  persistentConfigurationHash?: string;
-  systemVPNStatus: string;
-  osStatusObservedAt?: string;
-  unavailableReason?: string;
-  configurationPresence?: string;
-  configurationObservedAt?: string;
-}
-export interface IOSPacketTunnelSourceFacts {
-  sourceIdentity: IOSPacketTunnelSourceIdentity;
-  providerRunId?: string;
-  systemVPNStatus: string;
-  osStatusObservedAt?: string;
-  journalObservedAt: string;
-  packetPumpState: string;
-  carrierState: string;
-  stopReason?: string;
-  configurationRestored: boolean;
-  configurationRestoredHash?: string;
-  configurationPresence: string;
-  configurationObservedAt?: string;
-  configurationLease: IOSPacketTunnelConfigurationLeaseFacts;
-}
-export interface IOSPacketTunnelSourceIdentity {
-  delivery: IOSPacketTunnelDeliveryIdentity;
-  configurationId: string;
-  appGroupId: string;
-  ownerEpoch: string;
 }
 export interface NativeActAction {
   kind: string;
@@ -485,27 +325,6 @@ export interface NativeExecutionStatus {
   state: string;
   activeRequestId?: string;
 }
-export interface NativeHarmonyCertificateMaterialRequest {
-  protocolVersion: string;
-  deviceId: string;
-  preparationId: string;
-  sessionId: string;
-  caMaterial: HarmonyCertificateMaterial;
-}
-export interface NativeHarmonyCertificateReadRequest {
-  protocolVersion: string;
-  deviceId: string;
-  preparationId: string;
-  sessionId: string;
-  operationId: string;
-}
-export interface NativeHarmonyCertificateResult {
-  protocolVersion: string;
-  deviceId: string;
-  preparationId: string;
-  sessionId: string;
-  caMaterial: HarmonyCertificateOperation;
-}
 export interface NativeHello {
   protocolVersion: string;
   deviceId: string;
@@ -532,7 +351,6 @@ export interface NativeIOSConfigurationRestoreRequest {
   queryOnly: boolean;
   networkSessionId: string;
   leaseId: string;
-  sourceIdentity: IOSPacketTunnelSourceIdentity;
   baselineHash: string;
   persistentConfigurationHash: string;
   controllerPreparationId: string;
@@ -544,10 +362,8 @@ export interface NativeIOSConfigurationRestoreResult {
   requestId: string;
   networkSessionId: string;
   leaseId: string;
-  sourceIdentity: IOSPacketTunnelSourceIdentity;
   baselineHash: string;
   operation: NativeIOSConfigurationRestoreOperation;
-  configurationLease?: IOSPacketTunnelConfigurationLeaseFacts;
   systemVPNStatus: string;
   osStatusObservedAt?: string;
   configurationPresence: string;
@@ -562,7 +378,6 @@ export interface NativeIOSPacketSourceEventsRequest {
   owner: NativeNetworkCaptureOwner;
   planHash: string;
   controllerPreparationId: string;
-  sourceIdentity: IOSPacketTunnelSourceIdentity;
   after: string;
   limit: number;
 }
@@ -571,7 +386,6 @@ export interface NativeIOSPacketSourceFenceRequest {
   owner: NativeNetworkCaptureOwner;
   planHash: string;
   controllerPreparationId: string;
-  sourceIdentity: IOSPacketTunnelSourceIdentity;
   requestId: string;
   hostStopRequestId?: string;
 }
@@ -580,7 +394,6 @@ export interface NativeIOSPacketSourceFenceResult {
   owner: NativeNetworkCaptureOwner;
   planHash: string;
   controllerPreparationId: string;
-  sourceIdentity: IOSPacketTunnelSourceIdentity;
   operation: NativeNetworkCaptureOperation;
   frontierJson: string;
   frontierSHA256: string;
@@ -593,7 +406,6 @@ export interface NativeIOSPacketSourceObserveRequest {
   owner: NativeNetworkCaptureOwner;
   planHash: string;
   controllerPreparationId: string;
-  sourceIdentity: IOSPacketTunnelSourceIdentity;
   requestId: string;
 }
 export interface NativeIOSPacketSourceObserveResult {
@@ -601,7 +413,6 @@ export interface NativeIOSPacketSourceObserveResult {
   owner: NativeNetworkCaptureOwner;
   planHash: string;
   controllerPreparationId: string;
-  sourceIdentity: IOSPacketTunnelSourceIdentity;
   requestId: string;
   capture: NativeNetworkCaptureResult;
   fence?: NativeIOSPacketSourceFenceResult;
@@ -611,7 +422,6 @@ export interface NativeIOSPacketSourceRetirementRequest {
   owner: NativeNetworkCaptureOwner;
   planHash: string;
   controllerPreparationId: string;
-  sourceIdentity: IOSPacketTunnelSourceIdentity;
   requestId: string;
   proof: IOSPacketSourceRetirementProof;
 }
@@ -670,7 +480,6 @@ export interface NativeNetworkCapturePrepareRequest {
   carrierAddress?: string;
   carrierToken?: string;
   captureHostAddresses?: Array<string>;
-  iosPacketTunnelPlan?: IOSPacketTunnelPlan;
 }
 export interface NativeNetworkCaptureResult {
   protocolVersion: string;
@@ -699,7 +508,6 @@ export interface NativeNetworkCaptureResult {
   permission: string;
   admissionProof?: CaptureAdmissionProof;
   systemConsent?: CaptureSystemConsent;
-  iosPacketTunnel?: IOSPacketTunnelSourceFacts;
   iosForegroundHandoff?: IOSForegroundHandoffFacts;
 }
 export interface NativeNetworkCaptureRoutingRequest {
@@ -707,7 +515,6 @@ export interface NativeNetworkCaptureRoutingRequest {
   deviceId: string;
   preparationId: string;
   platform?: string;
-  iosPacketTunnelDeliveryIdentity?: IOSPacketTunnelDeliveryIdentity;
   observationKind?: string;
   owner?: NativeNetworkCaptureOwner;
   requestId?: string;
@@ -721,7 +528,6 @@ export interface NativeNetworkCaptureRoutingResult {
   platform: string;
   networkId?: number;
   permission: string;
-  iosPacketTunnel?: IOSPacketTunnelRoutingFacts;
   observationKind?: string;
   owner?: NativeNetworkCaptureOwner;
   requestId?: string;

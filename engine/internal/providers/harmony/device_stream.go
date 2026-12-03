@@ -17,6 +17,17 @@ type deviceStreamCarrier struct{ provider *Provider }
 
 func (p *Provider) DeviceStreamCarrier() devicestream.Carrier { return &deviceStreamCarrier{p} }
 
+func (p *Provider) proxyInventory(ctx context.Context, target string) ([]proxyroute.Mapping, error) {
+	raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", target, "fport", "ls"}, Timeout: 5 * time.Second})
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) >= 4<<20 {
+		return nil, errors.New("HARMONY_PROXY_REVERSE_INVENTORY_INCOMPLETE")
+	}
+	return proxyroute.HDCInventory(raw, target)
+}
+
 func streamNodes(r devicestream.Record) (string, string, error) {
 	host, port, err := net.SplitHostPort(r.HostAddress)
 	n, parseErr := strconv.Atoi(port)
@@ -110,24 +121,21 @@ func (c *deviceStreamCarrier) verify(ctx context.Context, r devicestream.Record)
 	return local, remote, nil
 }
 
-func (c *deviceStreamCarrier) Open(ctx context.Context, r devicestream.Record) (net.Conn, string, error) {
+func (c *deviceStreamCarrier) Open(ctx context.Context, r devicestream.Record) error {
 	local, remote, err := c.verify(ctx, r)
 	if err != nil {
-		return nil, "", &devicestream.Error{Code: "HARMONY_DEVICE_STREAM_PRECHECK_FAILED", BeforeEffect: true, Cause: err}
+		return &devicestream.Error{Code: "HARMONY_DEVICE_STREAM_PRECHECK_FAILED", BeforeEffect: true, Cause: err}
 	}
 	rows, err := c.provider.proxyInventory(ctx, r.DebugTarget)
 	if err != nil {
-		return nil, "", &devicestream.Error{Code: "HARMONY_DEVICE_STREAM_INVENTORY_UNAVAILABLE", BeforeEffect: true, Cause: err}
+		return &devicestream.Error{Code: "HARMONY_DEVICE_STREAM_INVENTORY_UNAVAILABLE", BeforeEffect: true, Cause: err}
 	}
 	found, err := streamForwardPresent(rows, r.DebugTarget, local, remote)
 	if err != nil || found {
-		return nil, "", devicestream.Reject("DEVICE_ROUTE_PORT_BUSY")
+		return errors.Join(err, devicestream.Reject("DEVICE_ROUTE_PORT_BUSY"))
 	}
 	_, err = providers.Run(ctx, providers.Command{Tool: c.provider.Tool, Args: []string{"-t", r.DebugTarget, "fport", local, remote}, Timeout: 5 * time.Second})
-	if err != nil {
-		return nil, "", err
-	}
-	return nil, devicestream.Proof("owned-hdc-app-forward", r), nil
+	return err
 }
 
 func (c *deviceStreamCarrier) Verify(ctx context.Context, r devicestream.Record) error {
@@ -146,7 +154,7 @@ func (c *deviceStreamCarrier) Verify(ctx context.Context, r devicestream.Record)
 	return nil
 }
 
-func (c *deviceStreamCarrier) Close(ctx context.Context, r devicestream.Record) (proof string, resultErr error) {
+func (c *deviceStreamCarrier) Close(ctx context.Context, r devicestream.Record) (resultErr error) {
 	dispatched := false
 	defer func() {
 		if resultErr != nil && !dispatched {
@@ -155,26 +163,25 @@ func (c *deviceStreamCarrier) Close(ctx context.Context, r devicestream.Record) 
 	}()
 	local, remote, _, err := streamBinding(r)
 	if err != nil {
-		return "", err
+		return err
 	}
 	rows, err := c.provider.proxyInventory(ctx, r.DebugTarget)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if !streamOriginalTuplePresent(rows, r.DebugTarget, local, remote) {
-		return devicestream.Proof("owned-hdc-app-forward-absent", r), nil
+		return nil
 	}
 	found, err := streamForwardPresent(rows, r.DebugTarget, local, remote)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if found {
 		dispatched = true
 		_, removeErr := providers.Run(ctx, providers.Command{Tool: c.provider.Tool, Args: []string{"-t", r.DebugTarget, "fport", "rm", local, remote}, Timeout: 5 * time.Second})
 		if removeErr != nil {
-			return "", removeErr
+			return removeErr
 		}
-		return devicestream.Proof("owned-hdc-app-forward-removed", r), nil
 	}
-	return devicestream.Proof("owned-hdc-app-forward-absent", r), nil
+	return nil
 }

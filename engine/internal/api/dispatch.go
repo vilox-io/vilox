@@ -17,34 +17,29 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 	switch domain {
 	case "plugin":
 		return s.pluginOperation(ctx, r)
-	case "debug":
-		return s.debugOperation(ctx, p, r)
-	case "recording":
-		return s.recordingOperation(ctx, p, r)
-	case "ai":
-		return s.testOperation(ctx, p, r)
+	case "context":
+		return s.contextOperation(ctx, r)
+	case "env":
+		return s.environmentOperation(ctx, r)
 	case "engine":
 		return s.runtimeOperation(ctx, r)
-	case "request", "auth", "studio":
-		return s.systemOperation(ctx, p, r)
-	case "workspace", "policy":
+	case "workspace":
 		return s.workspaceOperation(ctx, p, r)
-	case "device", "media", "manual", "input":
+	case "device":
 		return s.deviceOperation(ctx, p, r)
-	case "coverage":
-		return s.coverageOperation(ctx, r)
-	case "case", "verification", "run", "attempt", "model", "explore", "goal":
+	case "app":
+		return s.appOperation(ctx, p, r)
+	case "case", "run", "attempt", "model":
+		if r.Method == "case.history" {
+			return s.caseHistory(ctx, r.WorkspaceID, str(r.Params, "path"), str(r.Params, "commit"))
+		}
 		return s.testOperation(ctx, p, r)
-	case "network":
-		return s.networkOperation(ctx, p, r)
-	case "protocol":
-		return s.protocolOperation(ctx, r)
+	case "capture":
+		return s.captureOperation(ctx, r)
 	case "mock":
 		return s.mockOperation(ctx, r.WorkspaceID, r.Method, r.Params)
-	case "report", "evidence", "baseline":
-		return s.evidenceOperation(ctx, p, r)
-	case "repro":
-		return s.reproOperation(ctx, r)
+	case "task":
+		return s.taskOperation(ctx, p, r)
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}

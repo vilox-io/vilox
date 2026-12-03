@@ -3,11 +3,11 @@ import assert from 'node:assert/strict'
 import manifest from '../vilox-plugin.json' with { type: 'json' }
 import { createBilibili, neuronEvents, advertisingReports, wiseFeedExpected, wisePopularExpected } from '../business.ts'
 const neuron = { flowId: 'flow-neuron', status: 'decoded', sections: [{ kind: 'neuron', status: 'decoded', data: { batch: { events: [{ event: { event_id: 'batch', app_exposure_info: { content_infos: [{ event_id: 'fixture.show', extended_fields: { epid: '96852', extra: 'kept' } }] } } }], issues: [], errors: [] } } }] }
-test('real decode adapter, batched Neuron, evidence proof and incomplete rejection', async () => {
+test('real decode adapter, batched Neuron, flow proof and incomplete rejection', async () => {
   const calls = []
-  const business = createBilibili({ async decode(flowId, decoder) { calls.push({ flowId, decoder }); return { output: neuron, evidenceId: 'decode-evidence' } } })
+  const business = createBilibili({ async decode(flowId, decoder) { calls.push({ flowId, decoder }); return { output: neuron } } })
   const result = await business.flow('flow-neuron').neuron.event('fixture.show').toHaveBeenReported({ extendedFields: { epid: '96852' } })
-  assert.equal(result.evidenceId, 'decode-evidence')
+  assert.equal(result.flowId, 'flow-neuron')
   assert.equal(result.matches.length, 1)
   assert.equal(calls.length, 1)
   assert.equal(calls[0].decoder.pluginVersion, manifest.version)
@@ -34,7 +34,7 @@ test('event-backed live Neuron resolves pending, advances private cursor and ded
     {afterSeq: 4, pendingFlowIds:[], resolvedFlowIds:['upload'], requests:[{flow:{flowId:'flow-neuron'}},{flow:{flowId:'flow-neuron'}}], complete:true},
    ][batch++]
   },
-  async decode(id) { decodes.push(id); return {output:neuron,evidenceId:'live-proof'} },
+  async decode(id) { decodes.push(id); return {output:neuron} },
  })
  const result = await business.neuron.event('fixture.show').toHaveBeenReported({afterSeq:0,extendedFields:{epid:'96852'}})
  assert.deepEqual(cursors,[0,2])
@@ -44,16 +44,10 @@ test('event-backed live Neuron resolves pending, advances private cursor and ded
  assert.deepEqual(result.pendingFlowIds,[])
 })
 test('terminal incomplete permits proven positive but never an exact-count success', async () => {
- const adapter = { request(match){return {async wait({recordingId}){return {bindingId:'binding',readAt:'closed-fixture',requests:[],count:0,complete:false,window:{recordingId,afterSeq:0,throughSeq:1,match,evidenceRefs:[]}}}}}, async observe(){return {afterSeq:1,pendingFlowIds:[],resolvedFlowIds:[],requests:[{flow:{flowId:'flow-neuron'}}],complete:false}}, async decode(){return {output:neuron,evidenceId:'positive-proof'}} }
+ const adapter = { request(match){return {async wait({recordingId}){return {bindingId:'binding',readAt:'closed-fixture',requests:[],count:0,complete:false,window:{recordingId,afterSeq:0,throughSeq:1,match,evidenceRefs:[]}}}}}, async observe(){return {afterSeq:1,pendingFlowIds:[],resolvedFlowIds:[],requests:[{flow:{flowId:'flow-neuron'}}],complete:false}}, async decode(){return {output:neuron}} }
  const result = await createBilibili(adapter).neuron.event('fixture.show').toHaveBeenReported({afterSeq:0})
  assert.equal(result.complete,false)
  await assert.rejects(createBilibili(adapter).neuron.event('fixture.show').toHaveBeenReported({recordingId:'closed-neuron',times:1}), /RECORDING_INCOMPLETE/)
-})
-test('descriptor context asset is explicit and forwarded unchanged', async () => {
- let selected
- const business = createBilibili({async decode(flowId, decoder){selected=decoder.contextAsset;return {output:neuron,evidenceId:'context-proof'}}}, {contextAsset:'fixtures/proto-context.json'})
- await business.flow('flow-neuron').neuron.event('fixture.show').toHaveBeenReported()
- assert.equal(selected,'fixtures/proto-context.json')
 })
 test('explicit empty advertising expected cannot inherit the old empty-subset success', () => {
   const details = { flowId: 'popular-report', status: 'decoded', sections: [{ kind: 'advertising', status: 'decoded', data: { reportKind: 'billing', reports: [{ ad_cb: 'TEST_IDENTIFIER', event: 'show', src_id: 9999 }] } }] }
@@ -83,7 +77,7 @@ function observed(reports, { complete = true, pending = [], resolved = [], after
   return {
     request(match) { return { async wait({recordingId}) { return { bindingId:'binding',readAt:'fixture-read',requests:[{flow:{flowId:'popular-report'}}],count:1,complete:complete && pending.length===0,window:{recordingId,afterSeq:0,throughSeq:afterSeq,match,evidenceRefs:[]} } } } },
     async observe() { return { bindingId: 'binding', readAt: 'fixture-read', afterSeq, requests: [{ flow: { flowId: 'popular-report' } }], complete, pendingFlowIds: pending, resolvedFlowIds: resolved } },
-    async decode() { return { output: adDetails(reports, kind), evidenceId: 'fixture-decode-evidence' } },
+    async decode() { return { output: adDetails(reports, kind) } },
   }
 }
 const correlatedShow = { ...popularAdExpected, ad_cb: 'TEST_IDENTIFIER', event: 'show' }
@@ -134,7 +128,7 @@ test('Popular field matching follows actual JSON types and exposes explicit migr
   assert.equal(advertisingReports(adDetails([numericIsAd]), 'billing', 'TEST_IDENTIFIER', 'show', { ...expected, is_ad: Number(expected.is_ad) }).length, 1)
   const business = createBilibili(observed([correlatedShow]))
   const proof = await business.flow('popular-report').ad.billing({ correlationId: 'TEST_IDENTIFIER', event: 'show' }).toHaveBeenReported({ expected })
-  assert.equal(proof.evidenceId, 'fixture-decode-evidence')
+  assert.equal(proof.flowId, 'popular-report')
   assert.deepEqual(proof.matches, [correlatedShow])
 })
 test('declared fields, correlation and event each constrain decoded reports', async () => {
@@ -190,7 +184,7 @@ test('Popular exact count consumes its original recording after trigger and stop
     },
     async decode(flowId) {
       lifecycle.push('decode')
-      return {output:adDetails(flowId==='popular-report'?[correlatedShow]:[{...correlatedShow,ad_cb:'OTHER_CASE'}],'billing',flowId),evidenceId:flowId+'-proof'}
+      return {output:adDetails(flowId==='popular-report'?[correlatedShow]:[{...correlatedShow,ad_cb:'OTHER_CASE'}],'billing',flowId)}
     },
   }
   const recording = await net.record()

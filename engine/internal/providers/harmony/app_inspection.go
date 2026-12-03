@@ -112,22 +112,22 @@ func appInspectionMetadata(raw []byte, appID string) (contracts.InstalledApp, []
 	return contracts.InstalledApp{AppID: appID, Version: bundle.VersionName}, targets, nil
 }
 
-func (p *Provider) InspectApp(ctx context.Context, d contracts.Device, appID string) (contracts.AppInspection, error) {
+func (p *Provider) InspectApp(ctx context.Context, d contracts.Device, appID string) (providers.AppInspection, error) {
 	inventory, err := p.Apps(ctx, d)
 	if err != nil {
-		return contracts.AppInspection{}, err
+		return providers.AppInspection{}, err
 	}
 	inspection, err := providers.InspectionFromInventory(d, appID, inventory)
 	if err != nil {
-		return contracts.AppInspection{}, err
+		return providers.AppInspection{}, err
 	}
 	raw, err := p.shell(ctx, d, []string{"bm", "dump", "-n", appID})
 	if err != nil {
-		return contracts.AppInspection{}, err
+		return providers.AppInspection{}, err
 	}
 	app, targets, err := appInspectionMetadata(raw, appID)
 	if err != nil {
-		return contracts.AppInspection{}, err
+		return providers.AppInspection{}, err
 	}
 	inspection.App = app
 	inspection.LaunchTargets = targets

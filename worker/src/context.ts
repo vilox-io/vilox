@@ -7,15 +7,13 @@ import {Locator,screenshotEvidence,type TextLocatorOptions,type RoleLocatorOptio
 import {textMatch,SelectorError,type Selector} from "./selector.js";
 import {createWebViews,type WebViews} from "./webview.js";
 import {Agent} from "./agent.js";
-import {createLockedAI,type LockedAI} from "./ai-lock.js";
-import {createAppSDK,type AppSDK} from "./app-sdk.js";
 import {duration} from "./duration.js";
 import {appIdFor} from "./app-id.js";
 import {autoDismissOperation,handleInterruption,type InterruptionRequest,type InterruptionResult} from "./interruption.js";
 import type {NativeInputArgs,NativeInputParams,OperationParams} from "./operation-contract.js";
 import type {AttemptBackendParams,AttemptResolveParams,AttemptResolveResult,NetworkProxyEndpoint,AttemptNetFlowsParams,AttemptNetFieldsParams,NetworkFlowsReadResult,NetworkFieldsReadResult,NativeInput,NativeReadRequest,NativeReadResult,Observation} from "./generated/protocol.js";
-import {createNetworkScope,type NetworkMockHandle,type NetworkRecordingHandle,type NetworkRequestExpectation,type NetworkDecodedFlowResult} from "./network.js";
-import type {NetworkRequestMatch,NetworkCapturedRequest,AttemptNetCaptureParams,AttemptNetRecordStartParams,AttemptNetDecodeParams} from "./generated/protocol.js";
+import {createNetworkScope,type NetworkMockHandle,type NetworkRecordingHandle,type NetworkRequestExpectation} from "./network.js";
+import type {NetworkRequestMatch,NetworkCapturedRequest,AttemptNetCaptureParams,AttemptNetRecordStartParams} from "./generated/protocol.js";
 export interface Fixture<T> {
   name: string;
   setup: (
@@ -38,8 +36,6 @@ export interface TestContext {
   agent: Agent;
   app: {
     readonly id: string;
-    ai: LockedAI;
-    sdk: AppSDK;
     launch: (options?: NativeInputParams<"launch">) => Promise<SettledNativeInput>;
     terminate: (options?: NativeInputParams<"terminate">) => Promise<SettledNativeInput>;
     background: (durationMs?: number) => Promise<SettledNativeInput>;
@@ -71,7 +67,7 @@ export interface TestContext {
     request: (match: NetworkRequestMatch, obligationId?: string) => NetworkRequestExpectation;
     observe: ReturnType<typeof createNetworkScope>["observe"];
     capture: (match: NetworkRequestMatch, options?: Omit<AttemptNetCaptureParams, "match"> & { signal?: AbortSignal }) => Promise<NetworkCapturedRequest>;
-    decode: (flowId: string, decoder: Omit<AttemptNetDecodeParams,"flowId">, options?: {signal?: AbortSignal}) => Promise<NetworkDecodedFlowResult>;
+    decode: ReturnType<typeof createNetworkScope>["decode"];
     record: (options?: AttemptNetRecordStartParams) => Promise<NetworkRecordingHandle>;
     replay: (assetPath: string) => Promise<NetworkMockHandle>;
     proxy: () => Promise<NetworkProxyEndpoint>;
@@ -79,7 +75,7 @@ export interface TestContext {
     fields: (query: AttemptNetFieldsParams) => Promise<NetworkFieldsReadResult>;
     expectHit: (
       id: string,
-      opts: { rule: string; within?: string; sourceStrength?: string },
+      opts: { rule: string; within?: string },
     ) => Promise<unknown>;
   };
   backend: {
@@ -158,8 +154,6 @@ export async function makeContext(
     web: createWebViews(op, input, { run: ownOperation, signal: r.signal, deadline: r.deadline }, assertionMs),
     app: {
       id: appIdFor((r.projectConfig?.workspaceSnapshot as {apps?:Record<string,string>} | undefined)?.apps, r.platform, r.runtimeKind),
-      ai: undefined as unknown as LockedAI,
-      sdk:createAppSDK(),
       ...locators,
       launch: (options = {}) => input("launch", options),
       terminate: (options = {}) => input("terminate", options),
@@ -209,7 +203,6 @@ export async function makeContext(
           obligationId: id,
           rule: opts.rule,
           timeoutMs: duration(opts.within ?? `${assertionMs}ms`),
-          sourceStrength: opts.sourceStrength ?? "route-only",
         }),
     },
     backend: {
@@ -290,7 +283,6 @@ export async function makeContext(
   };
   Object.defineProperty(context, "deviceId", { value: deviceId, writable: false, configurable: false });
   context.agent = new Agent(context, ownOperation);
-  context.app.ai = createLockedAI(context);
   r.dialogRecovery = (operation, params, send) => autoDismissOperation(context,operation,params,send);
   r.context = context;
   return {

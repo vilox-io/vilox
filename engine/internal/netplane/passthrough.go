@@ -7,29 +7,8 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"strings"
 	"time"
 )
-
-// decrypts reports whether a CONNECT host is inside the listener's decryption
-// list. A "*.example.com" entry matches example.com and every subdomain.
-func (l *listener) decrypts(host string) bool {
-	if l.decryptHosts == nil {
-		return true
-	}
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	for _, pattern := range l.decryptHosts {
-		pattern = strings.ToLower(pattern)
-		if suffix, wildcard := strings.CutPrefix(pattern, "*."); wildcard {
-			if host == suffix || strings.HasSuffix(host, "."+suffix) {
-				return true
-			}
-		} else if host == pattern {
-			return true
-		}
-	}
-	return false
-}
 
 // dialTunnel opens a raw TCP path to address, through the Mac's upstream
 // HTTP proxy when one applies, without terminating TLS.

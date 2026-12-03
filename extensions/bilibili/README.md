@@ -1,10 +1,24 @@
-# Bilibili extension 1.1.4
+# Bilibili extension 1.2.0
 
-This independently removable CLI package owns Bilibili protocol, environment,
-report assertions and kntr App SDK interoperability. The core version remains
-1.1.1. Engine invokes only declared decoder/device bridge contributions; the
-package is separate from Skills and testing assets. A local process is not an
-OS sandbox.
+This independently removable CLI package owns Bilibili protocol, sources,
+environment, report assertions and kntr App SDK interoperability. Engine invokes
+only declared contributions; the package is separate from Skills and testing
+assets. A local process is not an OS sandbox.
+
+The manifest declares `sources` (`bapis` protocol, `kntr` code, `zhiliao`
+knowledge), `resolveApp`, `descriptor` and `context` commands. Code sources are
+bare repositories under `~/.vilox/bilibili`; `kntr.git` shares the developer
+checkout's objects through `objects/info/alternates` instead of cloning it.
+
+| Command | Input / behavior |
+| --- | --- |
+| `resolve-app` | `{platform?,source?,build?,commit?,workspace?}`; Fawkes build or explicit commit → `{commits:{kntr,bapis},fallback}` |
+| `descriptor` | `--commit <sha|master> --out <file>`; compile the pinned bapis closure |
+| `search` | `{query,kinds?}` over kntr code, `.knowledge`, bapis proto and 知了 |
+| `read` | `{ref}` where ref is `kntr@commit:path`, `bapis@commit:path` or `zhiliao:id` |
+| `publish` | `{title,body,source,ref,tags}`; create a 知了 document with source metadata |
+| `tapd read` | `{type:"bug"|"story"|"tcase",project,id}` |
+| `fawkes download` | `{app?,build,out}`; download the unique build artifact |
 
 ```sh
 python3 extensions/bilibili/build.py --output /tmp/bilibili.vilox-plugin
@@ -28,8 +42,7 @@ uses explicit framed binary input and emits one JSON result per message.
 | `flow decode` | `examples/flow-request.json`; declared details envelope in `flow.schema.json` and `flow.ts` |
 | `bsr references` | `{baseUrl,authorizationEnv?,module}` |
 | `bsr fetch` | `{baseUrl,authorizationEnv?,owners:["owner"],reference:"branch-or-ref"}` |
-| `descriptor bapis` | `{repository,directory?,reference,roots:["path.proto"],includes?:{"import.proto":"source"}}` |
-| `descriptor import` | `{descriptorBase64,reference}` |
+| `descriptor` | `--commit` + `--out`; see above |
 | `schema compile` | `{sources:{"sample.proto":"syntax=\"proto3\"; package demo; message Item {string name=1;}"},roots:["sample.proto"]}` |
 | `method resolve` | `{path:"/sub?platform=web",direction:"request"}` |
 | `grpc decode/encode` | Explicit `framed:true/false`, `messageType` or `path`+`direction`; `bodyBase64` or `message`/`messages` |
@@ -63,13 +76,11 @@ manifest or command argument. Authentication is not forwarded to another origin,
 including redirects. TLS verification stays enabled. There are no retries or
 silent offline fallbacks; caller cancellation/deadline governs remote reads.
 
-`descriptor bapis` resolves a Git reference to its commit and reads requested
-roots plus AST-parsed imports at that immutable commit. It reuses Vilox's existing
-protoc-compatible compiler rather than adding a compiler binary/dependency.
-`includes` supplies an explicit frozen dependency closure when the repository
-does not contain standard imports. It never checks out, fetches or modifies the
-source repository. The resulting bundle can be passed to `flow decode` as
-`descriptorBase64`, or written as a `.desc` and supplied using the global
+`descriptor` resolves a Git reference to its commit, reads every `.proto` under
+`bilibili/` plus the `third_party/` import closure, and writes the frozen
+descriptor to `--out`. It reuses Vilox's existing protoc-compatible compiler
+rather than adding a compiler binary/dependency. It never checks out or modifies
+the source repository. The resulting file is supplied using the global
 `--descriptor /path/file.desc` option. An imported descriptor overrides built-in
 files with the same path. Live workbench descriptor configuration is a separate
 Engine integration; no global descriptor is silently selected.
@@ -136,7 +147,7 @@ await bilibili.flow(captured.flow.flowId).neuron.event('sample.click')
   .toHaveBeenReported({ extendedFields: { epid: '96852' }, times: 1 })
 ```
 
-The proof retains flowId and decoder evidenceId. Partial batches, mismatched flow
+The proof retains flowId. Partial batches, mismatched flow
 IDs and unsafe JSON integer values fail rather than inventing a complete count.
 For unsafe advertising integers use the lossless `ad query` CLI. The flow assertions inspect explicit captured evidence. Live event assertions
 use the generic producer-event cursor API:

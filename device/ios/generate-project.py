@@ -21,8 +21,7 @@ runner = ['Runner/ExecutionSession.swift', 'Runner/NativeSelector.swift', 'Runne
 target_specs = [
     ('ViloxAutomation', 'bundle.ui-testing', 'dev.vilox.automation', shared + runner, '16.0'),
 ]
-extra = ['Runner/NativeEvents.h', 'Runner/Bridging.h', 'Runner/AppGroup.entitlements',
-         'Shared/schema.json', 'Assets.xcassets']
+extra = ['Runner/NativeEvents.h', 'Runner/Bridging.h', 'Shared/schema.json', 'Assets.xcassets']
 files = list(dict.fromkeys(shared + runner + extra))
 for path in files:
     kind = ('folder.assetcatalog' if path.endswith('.xcassets') else 'text.plist.entitlements' if path.endswith('.entitlements')

@@ -4,7 +4,6 @@ import type {TestContext} from "./context.js";
 import {hash} from "./runtime.js";
 import {op,ownOperation,OpError} from "./operation.js";
 import {immutableSelector,textMatch,descendant,SelectorError,type Selector} from "./selector.js";
-import {CollectError,type CollectOptions,type CollectResult} from "./collect.js";
 import type {NativeReadRequest,NativeOperationOutcome,NativeActionRequest} from "./generated/protocol.js";
 export function locatorId(selector: Selector): string {
   return `locator-${hash(JSON.stringify(selector)).slice(0, 16)}`;
@@ -139,23 +138,6 @@ export class Locator {
     return this.native("native.scroll", { ...options, container: options.container?.selector, operationId: randomUUID(), selector: this.selector,
       direction: options.direction ?? "up",
       ...(options.maxSwipes === undefined ? {} : { maxSwipes: options.maxSwipes }) });
-  }
-  async collect(options: CollectOptions<Locator>): Promise<CollectResult> {
-    return ownOperation(async () => {
-      for (const locator of [options.container, options.start, options.end]) if (!(locator instanceof Locator) || locator.context !== this.context) throw new SelectorError("LOCATOR_CONTEXT_MISMATCH");
-      const outcome = await op<NativeOperationOutcome>("native.collect", { ...(options.app === undefined ? {} : {app:options.app}), operationId: randomUUID(), rowSelector: this.selector,
-        container: options.container.selector, start: options.start.selector, end: options.end.selector,
-        fields: Object.fromEntries(Object.entries(options.fields).map(([name, field]) => [name, { ...field, ...(field.selector ? { selector: immutableSelector(field.selector) } : {}) }])),
-        stableKey: options.stableKey, direction: options.direction ?? "up", maxPages: options.maxPages ?? 20, maxItems: options.maxItems ?? 1000, ...(options.timeoutMs === undefined ? {} : {timeoutMs:options.timeoutMs}) });
-      if (!outcome.collect) throw new OpError(outcome.code || "COLLECT_RESULT_UNAVAILABLE", outcome);
-      const collection = outcome.collect as CollectResult; // scalar fields are enforced by NativeCollectResult schema
-      if (outcome.code || !["succeeded", "partial"].includes(outcome.status)) {
-        const error = new OpError(outcome.code || "NATIVE_OPERATION_INCOMPLETE", outcome);
-        throw new CollectError(error.code, collection, error);
-      }
-      if (options.artifactName) await this.context.testInfo.attach(options.artifactName, { contentType: "application/json", body: JSON.stringify(collection) });
-      return collection;
-    });
   }
 }
 

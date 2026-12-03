@@ -1,4 +1,5 @@
 import type { Device, PreparationSummary } from "../generated/protocol";
+import { localizeDeviceReason } from "../device-state";
 import { Badge, type BadgeTone } from "../ui";
 
 const phases: Record<string, string> = {
@@ -48,6 +49,30 @@ function stepTone(state: string): string {
   return state === "completed" ? "is-complete" : state === "failed" ? "is-failed" : state === "dispatching" ? "is-running" : "";
 }
 
+export function preparationStepLabel(device: Device, kind: string) {
+  return device.platform === "ios" && kind === "launch"
+    ? "启动 iOS 执行器"
+    : steps[kind] ?? "设备准备步骤";
+}
+
+export function currentPreparationStep(preparation?: PreparationSummary) {
+  if (!preparation) return undefined;
+  const dispatching = preparation.steps.find(step => step.state === "dispatching");
+  if (dispatching) return dispatching;
+  for (let index = preparation.steps.length - 1; index >= 0; index--) {
+    if (preparation.steps[index].state === "completed") return preparation.steps[index];
+  }
+  return undefined;
+}
+
+export function preparationFailure(preparation?: PreparationSummary) {
+  const failed = preparation?.steps.find(step => step.state === "failed" && step.errorCode);
+  if (failed?.errorCode) return localizeDeviceReason(failed.errorCode);
+  if (preparation?.state === "interrupted") return "准备已中断，请重新准备";
+  if (preparation?.state === "needs_attention") return "准备需要处理，请查看诊断";
+  return "";
+}
+
 // Device state and setup progress come from the same Studio snapshot/asOf.
 export function DevicePreparation({
   device,
@@ -77,8 +102,8 @@ export function DevicePreparation({
         {preparation.steps.map(step => (
           <li key={step.stepId} className={stepTone(step.state)}>
             <span className="devices-step-dot" aria-hidden="true" />
-            <span>{device.platform === "ios" && step.kind === "launch" ? "启动 iOS 执行器" : steps[step.kind] ?? "设备准备步骤"}</span>
-            <span className="devices-step-state">{outcomes[step.state] ?? "已失败"}</span>
+            <span>{preparationStepLabel(device, step.kind)}</span>
+            <span className="devices-step-state">{outcomes[step.state] ?? "已失败"}{step.errorCode ? ` · ${localizeDeviceReason(step.errorCode)}` : ""}</span>
           </li>
         ))}
       </ol>

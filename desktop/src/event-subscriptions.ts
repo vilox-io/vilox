@@ -1,4 +1,4 @@
-import type { Event } from "./generated/protocol";
+import type { EngineEvent } from "./bridge";
 
 export interface NativeEventBridge {
   listen: (name: string, callback: (event: { payload: unknown }) => void) => Promise<() => void>;
@@ -19,7 +19,7 @@ export function createNativeEventSubscriptions(load: () => Promise<NativeEventBr
   return async function subscribe(
     workspaceId: string,
     after: string,
-    onChange: (event: Event) => void,
+    onChange: (event: EngineEvent) => void,
     onOffline: () => void,
   ): Promise<() => void> {
     const subscriptionId = crypto.randomUUID();
@@ -42,7 +42,7 @@ export function createNativeEventSubscriptions(load: () => Promise<NativeEventBr
       }));
       if (!current()) { cleanup(); return cleanup; }
       listeners.push(await bridge.listen("vilox:change", ({ payload }) => {
-        const envelope = payload as { subscriptionId?: string; event: Event };
+        const envelope = payload as { subscriptionId?: string; event: EngineEvent };
         if (current() && envelope?.subscriptionId === subscriptionId) onChange(envelope.event);
       }));
       if (!current()) { cleanup(); return cleanup; }

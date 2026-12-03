@@ -1,4 +1,3 @@
-import { NativeHarmonyCertificateMaterialRequest, NativeHarmonyCertificateReadRequest } from '../protocol/Generated';
 import socket from '@ohos.net.socket';
 import util from '@ohos.util';
 import systemDateTime from '@ohos.systemDateTime';
@@ -17,11 +16,6 @@ interface ResponseError { code: string; method: string; }
 interface RequestFields { deviceId: string; sessionId: string; projection: string; fields: Array<string>; verifySDK?: boolean; }
 enum RequestStage { Handle = 'HANDLE', Send = 'RESPONSE_SEND', Dispose = 'PREPARATION_DISPOSE' }
 function requestMethod(path: string): string {
-  if (path.startsWith('/v2/network-capture/')) {
-    const method = path.substring('/v2/network-capture/'.length);
-    return ['certificate-material', 'certificate-read', 'certificate-query'].includes(method) ?
-      'network-capture/' + method : 'unknown';
-  }
   switch (path) {
     case '/v2/hello': return 'hello';
     case '/v2/session/open': return 'session/open';
@@ -61,7 +55,7 @@ export class NativeServer {
     this.output = output;
     this.mjpeg = new MjpegStream(driver);
     this.validator = new SchemaValidator(schema);
-    this.runtime = new NativeRuntime(config, driver, files, output);
+    this.runtime = new NativeRuntime(config, driver, output);
     LocalRuntime.record(this.files, 'prepared');
   }
   private failureDiagnostic(message: string): void {
@@ -257,14 +251,6 @@ export class NativeServer {
     });
   }
   private async handle(path: string, body: string, current?: () => void): Promise<Object> {
-    if (path === '/v2/network-capture/certificate-material' || path === '/v2/network-capture/certificate-read' || path === '/v2/network-capture/certificate-query') {
-      const material = path.endsWith('/certificate-material');
-      const request = JSON.parse(body) as NativeHarmonyCertificateMaterialRequest | NativeHarmonyCertificateReadRequest;
-      this.validator.validate(material ? 'NativeHarmonyCertificateMaterialRequest' : 'NativeHarmonyCertificateReadRequest', request);
-      const result = await this.runtime.certificate(material ? 'material' : path.endsWith('/certificate-query') ? 'query' : 'read', request);
-      this.validator.validate('NativeHarmonyCertificateResult', result);
-      return result;
-    }
     if (path === '/v2/preparation/dispose') {
       const dispose = JSON.parse(body) as NativePreparationDisposeRequest;
       this.validator.validate('NativePreparationDisposeRequest', dispose);
