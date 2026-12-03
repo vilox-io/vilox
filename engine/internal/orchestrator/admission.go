@@ -30,7 +30,7 @@ func (o *Orchestrator) validateDeviceAdmission(ctx context.Context, definition w
 	if err := o.validateProjectDevices(ctx, definition, devices); err != nil {
 		return err
 	}
-	tests, err := selectedTests(definition)
+	tests, err := selectedTests(definition, nil)
 	if err != nil {
 		return err
 	}

@@ -983,6 +983,15 @@
           "minLength": 1,
           "description": "Explicit source of a later run, referencing an already sealed report in the same workspace. This link does not imply equivalent definitions, inherited permissions or successful repair."
         },
+        "testIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Tests selected for this run. Omitted means the definition's full selected test set."
+        },
         "coverageTargets": {
           "type": "array",
           "items": {
@@ -25075,6 +25084,15 @@
             "type": "string",
             "minLength": 1,
             "description": "Explicit source of a later run, referencing an already sealed report in the same workspace. This link does not imply equivalent definitions, inherited permissions or successful repair."
+          },
+          "testIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "uniqueItems": true,
+            "description": "Run only these tests. Each ID must be part of the definition's selected tests; otherwise the request fails with RUN_TEST_SELECTION_NOT_FOUND."
           },
           "coverageTargets": {
             "type": "array",

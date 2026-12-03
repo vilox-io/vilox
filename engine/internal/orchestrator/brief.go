@@ -262,7 +262,7 @@ func renderBrief(report contracts.RunReport, selected *contracts.Attempt, hash, 
 			command += " --device " + briefShell(device)
 		}
 		fmt.Fprintf(&text, "\n在同一 Runtime 仍保有该冻结 definition，且前置条件已恢复时，可启动新的回归运行：\n\n```sh\n%s\n```\n", command)
-		fmt.Fprintln(&text, "\n执行集合由原冻结 definition.Config.run.testIds（若声明）决定。此命令执行该定义在所列设备上的全部选中用例，不是单 attempt/单 case 过滤，也不重新产生原 qualification 证明。")
+		fmt.Fprintln(&text, "\n本次执行集合由冻结定义的选择与本次 Run.testIds（若声明）的交集决定。此回归命令不携带本次 Run.testIds，会执行该定义冻结的完整选择；它不是单 attempt/单 case 过滤，也不重新产生原 qualification 证明。")
 	}
 	return text.String(), nil
 }

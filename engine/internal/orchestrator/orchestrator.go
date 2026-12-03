@@ -308,6 +308,7 @@ func (o *Orchestrator) Freeze(ctx context.Context, workspace, caseID, collection
 
 type StartOptions struct {
 	CoverageTargets []contracts.RunCoverageTarget
+	TestIDs         []string
 	AllowFlaky      bool
 	Debug           bool
 	SourceRunID     string
@@ -366,7 +367,7 @@ func (o *Orchestrator) startRun(ctx context.Context, workspace, definition strin
 	if e := o.validateDeviceAdmission(ctx, def, devices); e != nil {
 		return contracts.Run{}, e
 	}
-	r := contracts.Run{RunID: runID, WorkspaceID: workspace, DefinitionHash: definition, DeviceIDs: append([]string{}, devices...), Kind: kind, Lifecycle: "running", AttemptIDs: []string{}, CreatedAt: store.Now(), AllowFlaky: options.AllowFlaky, Debug: options.Debug, SourceRunID: options.SourceRunID, Cleanup: []contracts.ResourceClosure{}, CoverageTargets: append([]contracts.RunCoverageTarget{}, options.CoverageTargets...), Assignments: []contracts.RunCellAssignment{}}
+	r := contracts.Run{RunID: runID, WorkspaceID: workspace, DefinitionHash: definition, DeviceIDs: append([]string{}, devices...), Kind: kind, Lifecycle: "running", AttemptIDs: []string{}, CreatedAt: store.Now(), AllowFlaky: options.AllowFlaky, Debug: options.Debug, SourceRunID: options.SourceRunID, TestIDs: append([]string{}, options.TestIDs...), Cleanup: []contracts.ResourceClosure{}, CoverageTargets: append([]contracts.RunCoverageTarget{}, options.CoverageTargets...), Assignments: []contracts.RunCellAssignment{}}
 	plan, e := makeRunPlan(r, def)
 	if e != nil {
 		return contracts.Run{}, e

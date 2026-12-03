@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "502ee348ccd8aaea471ef2f82ab851da3ce769c0e9678769be925e4c7787943e"
+const SchemaHash = "be15eaabfda67145922be7b2432f5176057ca24e429278a7a9a7913301e928c0"
 const NativeSchemaHash = "5e36e95b6953084c8c7d04103e1881a402aabf8d41af1d49c4d60a23a2867029"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -4279,6 +4279,7 @@ type Run struct {
 	DeviceFailures     []RunDeviceFailure  `json:"deviceFailures,omitempty,omitzero"`
 	Debug              bool                `json:"debug,omitempty,omitzero"`
 	SourceRunID        string              `json:"sourceRunId,omitempty,omitzero"`
+	TestIDs            []string            `json:"testIds,omitempty,omitzero"`
 	CoverageTargets    []RunCoverageTarget `json:"coverageTargets"`
 	AssignmentRevision int64               `json:"assignmentRevision"`
 	Assignments        []RunCellAssignment `json:"assignments"`
