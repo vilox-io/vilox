@@ -4,6 +4,7 @@ import type {TestContext} from "./context.js";
 import type {NativeOperationOutcome,Observation} from "./generated/protocol.js";
 import {op,OpError,ownOperation} from "./operation.js";
 import {runtime} from "./runtime.js";
+import {appIdFor} from "./app-id.js";
 import {immutableSelector,resolveNodes,type Selector,type SelectorCapture} from "./selector.js";
 
 type AppInterruptionSource = { kind: "app"; app: string };
@@ -75,8 +76,9 @@ export function handleInterruption(context: TestContext, declaration: Interrupti
     const app = request.source.app;
     const r = runtime();
     const snapshot = r.projectConfig?.workspaceSnapshot as {apps?:Record<string,string>;allowedApps?:Record<string,string[]>} | undefined;
-    if (r.mode !== "attempt" || typeof app !== "string" || !app ||
-        app !== snapshot?.apps?.[r.platform] && !snapshot?.allowedApps?.[r.platform]?.includes(app))
+    if (r.mode !== "attempt" || typeof app !== "string" || !app)
+      throw new OpError("INTERRUPTION_APP_NOT_AUTHORIZED",{app});
+    if (app !== appIdFor(snapshot?.apps, r.platform, r.runtimeKind) && !snapshot?.allowedApps?.[r.platform]?.includes(app))
       throw new OpError("INTERRUPTION_APP_NOT_AUTHORIZED",{app});
     if (!(request.blocking ? ["wait-until-hidden","tap-once"] : ["observe-only"]).includes(request.policy.kind))
       throw new OpError("INTERRUPTION_POLICY_INVALID",{});

@@ -359,7 +359,7 @@ func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, testID, a
 	if expected.TestID == "" {
 		return nil, errors.New("DEFINITION_MISMATCH")
 	}
-	result, err := s.executeLane(ctx, snapshot, testID, attemptID, deviceID, device.Platform, d.WorkspaceID, boundRun.Debug, timeout)
+	result, err := s.executeLane(ctx, snapshot, testID, attemptID, deviceID, device.Platform, device.Kind, d.WorkspaceID, boundRun.Debug, timeout)
 	if err != nil {
 		return result, err
 	}

@@ -94,10 +94,13 @@ interface RuntimeState {
 }
 export type Runtime = RuntimeState & (
   { mode: "collect"; deviceId?: never; platform?: never } |
-  { mode: "attempt"; deviceId: string; platform: Device["platform"]; deadline: number }
+  { mode: "attempt"; deviceId: string; platform: Device["platform"]; runtimeKind: "physical" | "simulator"; deadline: number }
 );
 export function isDevicePlatform(value: unknown): value is Device["platform"] {
   return value === "android" || value === "ios" || value === "harmony";
+}
+export function isDeviceRuntimeKind(value: unknown): value is "physical" | "simulator" {
+  return value === "physical" || value === "simulator";
 }
 export const runtimeKey = Symbol.for("dev.vilox.author.runtime");
 export function runtime(): Runtime {

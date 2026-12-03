@@ -8,7 +8,7 @@ import { PROTOCOL_VERSION } from "./generated/protocol.js";
 import { snapshotHash } from "./snapshot.js";
 import { parseJSON } from "./json.js";
 import type { Snapshot } from "./runner-types.js";
-import {isDevicePlatform} from "./runtime.js";
+import {isDevicePlatform,isDeviceRuntimeKind} from "./runtime.js";
 import "./author-loader.js";
 async function readJSON(path: string) { return parseJSON(await readFile(path, "utf8")); }
 export async function attempt(snapshotPath: string, testId: string, signal: AbortSignal) {
@@ -16,6 +16,8 @@ export async function attempt(snapshotPath: string, testId: string, signal: Abor
   if (!deviceId?.trim()) throw new Error("ATTEMPT_DEVICE_ID_REQUIRED");
   const platform = process.env.VILOX_DEVICE_PLATFORM;
   if (!isDevicePlatform(platform)) throw new Error("ATTEMPT_DEVICE_PLATFORM_REQUIRED");
+  const runtimeKind = process.env.VILOX_DEVICE_RUNTIME_KIND;
+  if (!isDeviceRuntimeKind(runtimeKind)) throw new Error("ATTEMPT_DEVICE_RUNTIME_KIND_REQUIRED");
   const deadlineEpochMs = Number(process.env.VILOX_ATTEMPT_DEADLINE_MS);
   if (!Number.isSafeInteger(deadlineEpochMs) || deadlineEpochMs < 1) throw new Error("ATTEMPT_DEADLINE_REQUIRED");
   // Convert the Engine deadline once; local elapsed time uses a monotonic clock.
@@ -42,6 +44,7 @@ export async function attempt(snapshotPath: string, testId: string, signal: Abor
     attemptId: process.env.VILOX_ATTEMPT_ID,
     deviceId,
     platform,
+    runtimeKind,
     deadline,
     debug: process.env.VILOX_DEBUG === "1",
     signal,

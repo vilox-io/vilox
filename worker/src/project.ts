@@ -53,7 +53,9 @@ export function selectProject(config: Record<string,unknown>): void {
   if (selected.use?.app !== undefined) {
     const snapshot = config.workspaceSnapshot;
     if (!object(snapshot) || !object(snapshot.apps)) throw new CollectionValidationError("DEFINITION_WORKSPACE_SCOPE_MISSING");
-    config.workspaceSnapshot = {...snapshot,apps:{...snapshot.apps,[selected.platform]:selected.use.app}};
+    const apps = {...snapshot.apps,[selected.platform]:selected.use.app};
+    for (const key of Object.keys(apps)) if (key.startsWith(`${selected.platform}:`)) delete apps[key];
+    config.workspaceSnapshot = {...snapshot,apps};
   }
 }
 

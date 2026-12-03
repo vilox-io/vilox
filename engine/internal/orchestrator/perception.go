@@ -56,7 +56,7 @@ func (o *Orchestrator) perceptionObservation(ctx context.Context, workspace stri
 		if err != nil {
 			return observation, nil, err
 		}
-		if observation.AppContext != w.Apps[device.Platform] && !contains(w.AllowedApps[device.Platform], observation.AppContext) {
+		if observation.AppContext != contracts.AppID(w.Apps, device.Platform, device.Kind) && !contains(w.AllowedApps[device.Platform], observation.AppContext) {
 			return observation, nil, errors.New("AGENT_APP_CONTEXT_OUT_OF_SCOPE")
 		}
 	}

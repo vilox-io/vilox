@@ -355,7 +355,7 @@ func (o *Orchestrator) bindDefinitionAppHistory(ctx context.Context, workspace, 
 		return err
 	}
 	if definition.WorkspaceID != workspace || definition.SnapshotHash == "" ||
-		frozenApp(definition, originalDevice.Platform) != value.TargetAppID {
+		frozenApp(definition, originalDevice.Platform, originalDevice.Kind) != value.TargetAppID {
 		return nil
 	}
 	asset, err := contracts.InstallArtifactFor(definition.Config, originalDevice)

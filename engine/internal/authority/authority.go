@@ -259,11 +259,11 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	}
 
 	if scope.management != nil {
-		if e = authorizeManagementApp(policy, preview.Platform, app); e != nil {
+		if e = authorizeManagementApp(policy, preview.Platform, preview.Kind, app); e != nil {
 			return contracts.NativeInput{}, e
 		}
 	} else if !inputUsesCapturedApp(op) {
-		if app, e = authorizeInputAppScope(policy, preview.Platform, op, app, ""); e != nil {
+		if app, e = authorizeInputAppScope(policy, preview.Platform, preview.Kind, op, app, ""); e != nil {
 			return contracts.NativeInput{}, e
 		}
 	}

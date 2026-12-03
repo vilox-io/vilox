@@ -42,7 +42,7 @@ func (a *Authority) selectNativeAppSource(ctx context.Context, workspace string,
 	if err = a.requirePreparedAppScope(ctx, d, policy); err != nil {
 		return nil, err
 	}
-	if request.AppID != policy.Apps[d.Platform] && !containsString(policy.AllowedApps[d.Platform], request.AppID) {
+	if request.AppID != contracts.AppID(policy.Apps, d.Platform, d.Kind) && !containsString(policy.AllowedApps[d.Platform], request.AppID) {
 		return nil, errors.New("APP_CONTEXT_OUT_OF_SCOPE")
 	}
 	return &appNativeSource{Operation: operation}, nil
@@ -69,8 +69,8 @@ func (a *Authority) managementAppInputPolicy(ctx context.Context, workspace, id,
 	return &op, revision, nil
 }
 
-func authorizeManagementApp(policy contracts.Workspace, platform, app string) error {
-	if app == "" || app != policy.Apps[platform] && !containsString(policy.AllowedApps[platform], app) {
+func authorizeManagementApp(policy contracts.Workspace, platform, kind, app string) error {
+	if app == "" || app != contracts.AppID(policy.Apps, platform, kind) && !containsString(policy.AllowedApps[platform], app) {
 		return errors.New("APP_CONTEXT_OUT_OF_SCOPE")
 	}
 	return nil

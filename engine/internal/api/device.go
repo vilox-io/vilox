@@ -171,7 +171,7 @@ func (s *Server) manualInput(ctx context.Context, p authz.Principal, ws string, 
 	if params == nil {
 		params = map[string]any{}
 	}
-	target := w.Apps[d.Platform]
+	target := contracts.AppID(w.Apps, d.Platform, d.Kind)
 	if target == "" {
 		return nil, errors.New("WORKSPACE_APP_NOT_DECLARED")
 	}

@@ -60,12 +60,13 @@ func (p *PlatformProvider) SetupParameters(ctx context.Context, r *contracts.Pre
 	if err != nil {
 		return err
 	}
-	if workspace.Apps[p.Name] == "" {
+	app := contracts.AppID(workspace.Apps, p.Name, r.BaseDevice.Kind)
+	if app == "" {
 		return &PrepareError{Code: "TARGET_APP_REQUIRED", BeforeEffect: true}
 	}
 	r.Parameters["artifact"] = artifact
-	r.Parameters["app"] = workspace.Apps[p.Name]
-	apps := []string{workspace.Apps[p.Name]}
+	r.Parameters["app"] = app
+	apps := []string{app}
 	apps = append(apps, workspace.AllowedApps[p.Name]...)
 	seen := map[string]bool{}
 	allowed := []string{}

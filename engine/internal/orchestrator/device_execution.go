@@ -127,7 +127,7 @@ func (o *Orchestrator) executeRunDevice(ctx context.Context, run contracts.Run, 
 	}
 	network := attemptNetwork{}
 	if sessionID := run.NetworkSessions[device]; sessionID != "" {
-		if _, err := o.Net.ValidateCaptureSelection(deviceCtx, run.WorkspaceID, sessionID, device, run.DefinitionHash, frozenApp(definition, d.Platform)); err != nil {
+		if _, err := o.Net.ValidateCaptureSelection(deviceCtx, run.WorkspaceID, sessionID, device, run.DefinitionHash, frozenApp(definition, d.Platform, d.Kind)); err != nil {
 			fail("network", err)
 			return
 		}

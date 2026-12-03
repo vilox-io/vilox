@@ -133,7 +133,7 @@ func (n *inputAdmission) admit(ctx context.Context) (*inputDispatch, contracts.N
 			err = a.webAnchorCurrent(anchor, h, d, inputs)
 		}
 		if err == nil {
-			app, err = authorizeInputAppScope(policy, d.Platform, op, app, anchor.AppContext)
+			app, err = authorizeInputAppScope(policy, d.Platform, d.Kind, op, app, anchor.AppContext)
 		}
 		if err != nil {
 			return nil, old, err
@@ -164,7 +164,7 @@ func (n *inputAdmission) admit(ctx context.Context) (*inputDispatch, contracts.N
 			return nil, old, &Error{Code: "STALE_OBSERVATION", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
 		}
 
-		app, e = authorizeInputAppScope(policy, d.Platform, op, app, obs.AppContext)
+		app, e = authorizeInputAppScope(policy, d.Platform, d.Kind, op, app, obs.AppContext)
 		if e != nil {
 			return nil, old, e
 		}

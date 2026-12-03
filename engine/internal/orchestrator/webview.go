@@ -18,7 +18,7 @@ func (o *Orchestrator) webScope(ctx context.Context, w contracts.Workspace, a co
 	if err != nil {
 		return webview.Scope{}, d, err
 	}
-	app := w.Apps[d.Platform]
+	app := contracts.AppID(w.Apps, d.Platform, d.Kind)
 	if app == "" {
 		return webview.Scope{}, d, errors.New("WORKSPACE_APP_NOT_DECLARED")
 	}

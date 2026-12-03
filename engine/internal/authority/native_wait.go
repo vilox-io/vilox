@@ -299,7 +299,7 @@ func (s *nativeScope) bindConditionApp(ctx context.Context, app string) error {
 	if err != nil {
 		return err
 	}
-	primary := policy.workspace.Apps[s.device.Platform]
+	primary := contracts.AppID(policy.workspace.Apps, s.device.Platform, s.device.Kind)
 	s.targetApp = app
 	if s.targetApp == "" {
 		s.targetApp = primary
@@ -351,12 +351,12 @@ func (s *nativeScope) acceptFrameContent(ctx context.Context, policy contracts.W
 	}
 	s.sequence = sequence
 	s.capture = &observation
-	if observation.AppContext == "" || observation.AppContext != policy.Apps[s.device.Platform] && !containsString(policy.AllowedApps[s.device.Platform], observation.AppContext) ||
+	if observation.AppContext == "" || observation.AppContext != contracts.AppID(policy.Apps, s.device.Platform, s.device.Kind) && !containsString(policy.AllowedApps[s.device.Platform], observation.AppContext) ||
 		s.targetApp != "" && observation.AppContext != s.targetApp {
 		if trace := executiontrace.TraceID(ctx); trace != "" {
 			slog.WarnContext(ctx, "native_app_scope_rejected", "traceId", trace, "attemptId", s.attempt,
 				"deviceId", s.device.DeviceID, "captureSeq", observation.CaptureSeq,
-				"observedApp", observation.AppContext, "expectedApp", policy.Apps[s.device.Platform])
+				"observedApp", observation.AppContext, "expectedApp", contracts.AppID(policy.Apps, s.device.Platform, s.device.Kind))
 		}
 		return errNativeAppOutOfScope
 	}
