@@ -9,8 +9,28 @@ import (
 )
 
 func (p *PlatformProvider) planWireless(ctx context.Context, r contracts.PreparationRecord) (contracts.PreparationRecord, error) {
-	if p.Name != "android" && p.Name != "harmony" {
+	if p.Name != "android" && p.Name != "harmony" && p.Name != "ios" {
 		return r, errors.New("WIRELESS_PLATFORM_UNSUPPORTED")
+	}
+	if p.Name == "ios" {
+		if r.BaseDevice.SessionID == "" {
+			return r, errors.New("PREPARED_NATIVE_INSTANCE_REQUIRED")
+		}
+		address := Parameter(r, "address")
+		if address == "" || strings.ContainsAny(address, " ,\t\r\n\x00") {
+			return r, errors.New("IOS_WIRELESS_HARDWARE_IDENTITY_REQUIRED")
+		}
+		// Apple owns the network activation. Planning only verifies the exact
+		// CoreDevice is currently paired and reached over its local-network route.
+		_, carrier, err := IOSControlRoute(ctx, p.Tool, address)
+		if err != nil {
+			return r, err
+		}
+		if carrier.Kind != "wifi" {
+			return r, errors.New("IOS_WIRELESS_NOT_CONNECTED")
+		}
+		AddStep(&r, "wireless_native", "native_transport")
+		return r, nil
 	}
 	if !WirelessNetworkAddress(Parameter(r, "address")) {
 		return r, errors.New("EXPLICIT_DEVICE_NETWORK_ADDRESS_REQUIRED")
@@ -83,6 +103,16 @@ func (p *PlatformProvider) executeWireless(ctx context.Context, r contracts.Prep
 		}
 		return PreparationResult{Resources: FinishedResources(r, index, "network-native-forward:"+strconv.Itoa(port), true)}, nil
 	case "wireless_native":
+		if p.Name == "ios" {
+			endpoint, carrier, err := IOSControlRoute(ctx, p.Tool, address)
+			if err != nil {
+				return PreparationResult{}, err
+			}
+			if carrier.Kind != "wifi" {
+				return PreparationResult{}, errors.New("IOS_WIRELESS_NOT_CONNECTED")
+			}
+			return p.ConnectPrepared(ctx, r, index, endpoint)
+		}
 		return p.ConnectPrepared(ctx, r, index, BindingString(r, "endpoint"))
 	default:
 		return PreparationResult{}, errors.New("UNKNOWN_PREPARATION_STEP")

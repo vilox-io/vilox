@@ -161,7 +161,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "21f7e51706045dd2fefaa77e8dcdc06626adf52396ad70f642946cf012d00622",
+    "sourceHash": "a15d730a4ced91da27e7b0205f1a1d513fc93cdfbc32fb168f1d690584909b61",
     "files": [
       {
         "path": "device/ios/Assets.xcassets/AppIcon.appiconset/Contents.json",
@@ -193,7 +193,7 @@
       },
       {
         "path": "device/ios/Runner/NativeEvents.m",
-        "sha256": "a7b48704f0fabc32fe435f7b15745d023c9b3d76efb6353d0ba655e33dc0bfd7"
+        "sha256": "e1e8037c459865ecd148907dcbcf14af20cba37ac652fcfe135615c39386346c"
       },
       {
         "path": "device/ios/Runner/NativeExecutor.swift",
@@ -246,7 +246,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "5d1533e3fa6a8a8efd16497879f09edc66d5061cbcf08dbd51ae8bc848df780a",
+    "sourceHash": "77f68bc64e499ab15aecbd86bb2d88f1d221e769973a2c00d16fffd378c8ee48",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -279,6 +279,10 @@
       {
         "path": "device/harmony/entry/src/main/ets/entryability/EntryAbility.ets",
         "sha256": "eaaadc78431873f49f2189e207ac5536ced7034e9a5f5a61027cc588d0cc08a2"
+      },
+      {
+        "path": "device/harmony/entry/src/main/ets/inputmethod/ViloxIme.ets",
+        "sha256": "d087d559c0aa2564b985a212889119ec405f446df57585efd1a48eadff20c8d5"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/AbilityLaunch.ets",
@@ -382,7 +386,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/module.json5",
-        "sha256": "bead67e3ad3771b25f33b14fcbeb380654ce48c672ac41fee797a615f3b7f9d7"
+        "sha256": "ab54bb17bfc5b3cd41fa0c51e56fdf1b6bc7bcfcbfb3f27f9b229df7df4be489"
       },
       {
         "path": "device/harmony/entry/src/main/resources/base/element/color.json",
@@ -390,11 +394,15 @@
       },
       {
         "path": "device/harmony/entry/src/main/resources/base/element/string.json",
-        "sha256": "2abbb4b0616db1283fc185e14e22bb32061a4abadcea9d59d342b282a176d00e"
+        "sha256": "6a7b547e9e620020b61af10a5d992b41e140325870db1a6e7a12993e20bdfafe"
       },
       {
         "path": "device/harmony/entry/src/main/resources/base/media/app_icon.png",
         "sha256": "dc0395d335444139c8c2eaf83337ff3a7138b8212972c95d69e64f3cbc503c84"
+      },
+      {
+        "path": "device/harmony/entry/src/main/resources/base/profile/input_method_config.json",
+        "sha256": "3b35d891497c0dab551ca9897df240eb80642419a284094468e08553d49b5b19"
       },
       {
         "path": "device/harmony/entry/src/main/resources/base/profile/main_pages.json",

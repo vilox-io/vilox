@@ -87,6 +87,7 @@ interface RuntimeState {
   frozen: boolean;
   context?: TestContext;
   projectConfig?: Record<string, unknown>;
+  dialogRecovery?: (operation: string, params: object, send: () => Promise<unknown>) => Promise<unknown>;
   hooks?: AuthorHook[];
   registrationsClosed?: boolean;
   execution?: AuthorExecution;

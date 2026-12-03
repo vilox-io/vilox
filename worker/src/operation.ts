@@ -3,9 +3,10 @@ import {DefinitionMismatchError} from "./author-error.js";
 import {UnsafeJSONInteger} from "./json.js";
 import http from "node:http";
 import {randomUUID} from "node:crypto";
-import type {DebugCheckpointReply} from "./generated/protocol.js";
+import {performance} from "node:perf_hooks";
+import type {DebugCheckpointReply,NativeInput} from "./generated/protocol.js";
 import {INPUT_OPERATIONS} from "./generated/protocol.js";
-import type {OperationArgs} from "./operation-contract.js";
+import type {NativeInputArgs,OperationArgs} from "./operation-contract.js";
 import {runtime} from "./runtime.js";
 import {parseJSON} from "./json.js";
 import {SelectorError} from "./selector.js";
@@ -75,6 +76,20 @@ export function ownOperation<T>(action: () => Promise<T>): Promise<T> {
 }
 export function op<T = unknown>(...args: OperationArgs): Promise<T> {
   const [operation, params = {}] = args;
+  return dispatchOperation<T>(operation, params);
+}
+
+export function opInput(...[operation, params]: NativeInputArgs): Promise<NativeInput> {
+  return dispatchOperation<NativeInput>(operation, { ...params, inputId: randomUUID() });
+}
+
+/** Read operations keep their request cancellation boundary while sharing the
+ * same single dialog-recovery hook as ordinary operations. */
+export function opWithSignal<T = unknown>(operation: string, params: object, signal?: AbortSignal): Promise<T> {
+  return dispatchOperation<T>(operation, params, signal);
+}
+
+function dispatchOperation<T>(operation: string, params: object, signal?: AbortSignal): Promise<T> {
   return ownOperation(() => {
     let effectiveParams: object = params;
     // Raw author operations share the frozen assertion budget with expect()
@@ -87,8 +102,32 @@ export function op<T = unknown>(...args: OperationArgs): Promise<T> {
       if (!context) throw new Error("FROZEN_ASSERTION_BUDGET_REQUIRED");
       effectiveParams = { ...params, timeoutMs: context.timeouts.assertionMs };
     }
-    return sendOperation<T>(operation, effectiveParams);
+    const started = performance.now();
+    const explicitTimeout = "timeoutMs" in effectiveParams && typeof effectiveParams.timeoutMs === "number"
+      ? effectiveParams.timeoutMs : undefined;
+    const deadline = explicitTimeout === undefined ? undefined : started + explicitTimeout;
+    let calls = 0;
+    return withDialogRecovery<T>(operation,effectiveParams,() =>
+      sendOperation<T>(operation,calls++ === 0 ? effectiveParams : retryParams(operation,effectiveParams,deadline),signal));
   });
+}
+
+function withDialogRecovery<T>(operation: string, params: object, send: () => Promise<T>): Promise<T> {
+  const recover = runtime().dialogRecovery;
+  return recover ? recover(operation, params, send) as Promise<T> : send();
+}
+
+// A recovery retry is a new pre-effect action identity. The original failed
+// before dispatch with LOCATOR_UNAVAILABLE/OBSERVATION_WAIT_TIMEOUT, so neither
+// its operationId nor inputId may be replayed.
+function retryParams(operation: string, params: object, deadline?: number): object {
+  const timed = ["native.action","native.scroll","native.collect","native.read","wait","check.ui"].includes(operation);
+  if (!("operationId" in params) && !("inputId" in params) && !timed) return params;
+  const copy: Record<string,unknown> = {...params};
+  if (typeof copy.operationId === "string") copy.operationId = randomUUID();
+  if (typeof copy.inputId === "string") copy.inputId = randomUUID();
+  if (timed && deadline !== undefined) copy.timeoutMs = Math.max(1,Math.floor(deadline-performance.now()));
+  return copy;
 }
 export async function sendOperation<T>(
   operation: string,

@@ -15,6 +15,7 @@ type WorkspaceSnapshot struct {
 	Apps               map[string]string             `json:"apps"`
 	AllowedApps        map[string][]string           `json:"allowedApps"`
 	BackendOrigins     []string                      `json:"backendOrigins"`
+	Policy             map[string]any                `json:"policy,omitempty"`
 }
 
 func (o *Orchestrator) Collect(ctx context.Context, workspace string, entries []string, config map[string]any, project string) (workersup.Definition, error) {
@@ -38,7 +39,7 @@ func (o *Orchestrator) collectTypeScript(ctx context.Context, workspace string, 
 		}
 		copyConfig[k] = v
 	}
-	snapshot := WorkspaceSnapshot{Apps: maps.Clone(w.Apps), AllowedApps: w.AllowedApps, BackendOrigins: w.BackendOrigins, NetworkEnvironment: w.NetworkEnvironment}
+	snapshot := WorkspaceSnapshot{Apps: maps.Clone(w.Apps), AllowedApps: w.AllowedApps, BackendOrigins: w.BackendOrigins, NetworkEnvironment: w.NetworkEnvironment, Policy: maps.Clone(w.Policy)}
 	if project != "" {
 		copyConfig["projectSelection"] = project
 	}
@@ -96,6 +97,7 @@ func (o *Orchestrator) frozenWorkspace(ctx context.Context, a contracts.Attempt,
 		w.Apps = definition.Workspace.Apps
 		w.AllowedApps = definition.Workspace.AllowedApps
 		w.BackendOrigins = definition.Workspace.BackendOrigins
+		w.Policy = definition.Workspace.Policy
 		w.NetworkEnvironment = definition.Workspace.NetworkEnvironment
 		return w, nil
 	}
@@ -114,6 +116,9 @@ func (o *Orchestrator) frozenWorkspace(ctx context.Context, a contracts.Attempt,
 	w.Apps = snapshot.Apps
 	w.AllowedApps = snapshot.AllowedApps
 	w.BackendOrigins = snapshot.BackendOrigins
+	if snapshot.Policy != nil {
+		w.Policy = snapshot.Policy
+	}
 	w.NetworkEnvironment = snapshot.NetworkEnvironment
 	return w, nil
 }

@@ -84,6 +84,9 @@ func (p *PlatformProvider) SetupParameters(ctx context.Context, r *contracts.Pre
 	if system := SystemConfigurationApps(p.Name); len(system) > 0 {
 		r.Parameters["systemConfigurationApps"] = system
 	}
+	if system := SystemDialogApps(p.Name); len(system) > 0 {
+		r.Parameters["systemDialogApps"] = system
+	}
 	r.Parameters["teamId"] = prep.TeamID
 	r.BindingProof = map[string]any{"preparationId": r.PreparationID, "platformIdentityRef": r.BaseDevice.PlatformIdentityRef, "studioInstance": r.StudioInstance, "processKey": ProcessKey(*r), "debugTarget": r.BaseDevice.DebugTarget, "artifact": artifact}
 	return nil
@@ -372,23 +375,42 @@ func SystemConfigurationApps(platform string) []string {
 	}
 	return nil
 }
+
+// SystemDialogApps declares OS-owned popup packages whose safe dismissal may
+// be authorized by the workspace systemDialogs policy. This does not grant
+// general App access; the authority still limits the operation and button.
+func SystemDialogApps(platform string) []string {
+	switch platform {
+	case "android":
+		return []string{"com.android.permissioncontroller", "com.google.android.permissioncontroller", "com.android.packageinstaller", "android"}
+	case "ios":
+		return []string{"com.apple.springboard"}
+	case "harmony":
+		return []string{"com.ohos.permissionmanager", "com.huawei.hmos.permissionmanager"}
+	default:
+		return nil
+	}
+}
+
 func AllowedApps(r contracts.PreparationRecord) []string {
 	raw, _ := json.Marshal(r.Parameters["allowedApps"])
 	var apps []string
 	_ = json.Unmarshal(raw, &apps)
-	systemRaw, _ := json.Marshal(r.Parameters["systemConfigurationApps"])
-	var system []string
-	_ = json.Unmarshal(systemRaw, &system)
-	for _, app := range system {
-		found := false
-		for _, allowed := range apps {
-			if app == allowed {
-				found = true
-				break
+	for _, key := range []string{"systemConfigurationApps", "systemDialogApps"} {
+		systemRaw, _ := json.Marshal(r.Parameters[key])
+		var system []string
+		_ = json.Unmarshal(systemRaw, &system)
+		for _, app := range system {
+			found := false
+			for _, allowed := range apps {
+				if app == allowed {
+					found = true
+					break
+				}
 			}
-		}
-		if !found {
-			apps = append(apps, app)
+			if !found {
+				apps = append(apps, app)
+			}
 		}
 	}
 	return apps

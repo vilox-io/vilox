@@ -2,6 +2,7 @@ package authority
 
 import (
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/webview"
 	"errors"
 )
@@ -10,6 +11,22 @@ import (
 // context anchors supply the actual App for captured interactions.
 func inputUsesCapturedApp(operation string) bool {
 	return RequiresObservation(operation) && operation != "background" || webview.IsInput(operation)
+}
+
+func systemDialogsAccepted(policy contracts.Workspace) bool {
+	value, ok := policy.Policy["systemDialogs"].(string)
+	return !ok || value != "manual"
+}
+
+func systemDialogInputAllowed(policy contracts.Workspace, platform, operation, app string) bool {
+	return (operation == "act" || operation == "native.action" || operation == "tap") &&
+		systemDialogsAccepted(policy) && containsString(providers.SystemDialogApps(platform), app)
+}
+
+func systemDialogActionAllowed(params map[string]any) bool {
+	action, _ := params["action"].(map[string]any)
+	kind, _ := action["kind"].(string)
+	return kind == "tap"
 }
 
 // The caller's primary App is part of its authored request, not proof of which
@@ -34,7 +51,8 @@ func authorizeInputAppScope(policy contracts.Workspace, platform, kind, operatio
 			return "", errors.New("APP_CONTEXT_MISMATCH")
 		}
 	}
-	if app == "" || app != primary && !containsString(policy.AllowedApps[platform], app) {
+	if app == "" || app != primary && !containsString(policy.AllowedApps[platform], app) &&
+		!systemDialogInputAllowed(policy, platform, operation, app) {
 		return "", errors.New("APP_CONTEXT_OUT_OF_SCOPE")
 	}
 	return app, nil

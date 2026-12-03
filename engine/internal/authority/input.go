@@ -166,6 +166,9 @@ func (n *inputAdmission) admit(ctx context.Context) (*inputDispatch, contracts.N
 		wireParams["app"] = app
 		auditPayload["app"] = app
 	}
+	if op == "act" && containsString(providers.SystemDialogApps(d.Platform), app) && !systemDialogActionAllowed(params) {
+		return nil, old, errors.New("SYSTEM_DIALOG_INPUT_FORBIDDEN")
+	}
 	// Keep the original author request and hash. Only a first admission resolves
 	// its expression, after both inputId queries and observation identity checks.
 	var targetGuard contracts.NativeTargetGuard

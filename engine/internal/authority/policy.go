@@ -81,6 +81,7 @@ func (a *Authority) restrictInputPolicy(ctx context.Context, workspace, attempt 
 			return current, e
 		}
 		current = intersectApps(current, frozen.Workspace.Apps, frozen.Workspace.AllowedApps)
+		current.Policy = frozen.Workspace.Policy
 		return current, nil
 	}
 	var definition struct {
@@ -97,11 +98,15 @@ func (a *Authority) restrictInputPolicy(ctx context.Context, workspace, attempt 
 	var frozen struct {
 		Apps        map[string]string   `json:"apps"`
 		AllowedApps map[string][]string `json:"allowedApps"`
+		Policy      map[string]any      `json:"policy"`
 	}
 	if json.Unmarshal(raw, &frozen) != nil || frozen.Apps == nil {
 		return current, errors.New("DEFINITION_SCOPE_MISSING")
 	}
 	current = intersectApps(current, frozen.Apps, frozen.AllowedApps)
+	if frozen.Policy != nil {
+		current.Policy = frozen.Policy
+	}
 	return current, nil
 }
 

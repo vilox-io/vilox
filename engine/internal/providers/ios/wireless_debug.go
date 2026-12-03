@@ -77,7 +77,7 @@ func (p *Provider) DiscoverWireless(ctx context.Context) (contracts.WirelessDisc
 	for _, device := range devices {
 		properties := device.Properties
 		candidate := contracts.WirelessCandidate{Kind: "device", Name: properties.State.Name, Target: device.Identifier,
-			Transport: "unknown", PairingState: "unknown", ConnectionState: "unknown"}
+			HardwareID: properties.Hardware.UDID, Transport: "unknown", PairingState: "unknown", ConnectionState: "unknown"}
 		switch properties.Connection.TransportType {
 		case "wired":
 			candidate.Transport = "usb"

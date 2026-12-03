@@ -5068,7 +5068,7 @@
           "additionalProperties": false
         }
       ],
-      "description": "Explicitly declared interruption handling. App selectors remain inside existing workspace App authority; system declarations request human intervention and never authorize system input."
+      "description": "Explicitly declared interruption handling. App selectors remain inside existing workspace App authority. A system declaration supplies manual instructions; workspace policy systemDialogs=accept (default) handles recognized OS dialogs automatically, while explicit manual preserves INTERRUPTION_REQUIRES_MANUAL."
     },
     "AuthorPlanInterruptionStep": {
       "type": "object",
@@ -6376,6 +6376,37 @@
       },
       "required": [
         "requires"
+      ],
+      "additionalProperties": false
+    },
+    "AutoDismissRule": {
+      "type": "object",
+      "description": "Workspace-owned rule for an app-specific popup. app optionally limits the rule to one App context. selector identifies the popup; tap is either exact button text or a portable selector for the dismissal target.",
+      "properties": {
+        "app": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "selector": {
+          "$ref": "#/$defs/Selector"
+        },
+        "tap": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            {
+              "$ref": "#/$defs/Selector"
+            }
+          ]
+        }
+      },
+      "required": [
+        "selector",
+        "tap"
       ],
       "additionalProperties": false
     },
@@ -30327,6 +30358,12 @@
           "minLength": 1,
           "maxLength": 256
         },
+        "hardwareId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Stable hardware identity such as an Apple UDID when the platform exposes one. The target remains the callable setup identity."
+        },
         "transport": {
           "type": "string",
           "enum": [
@@ -30514,7 +30551,27 @@
           }
         },
         "policy": {
-          "type": "object"
+          "type": "object",
+          "description": "Workspace policy. systemDialogs defaults to accept: during a test run, recognized OS permission dialogs, ANR prompts and iOS SpringBoard alerts are accepted or dismissed automatically and recorded in the report. Set systemDialogs to manual only when a human will handle system interruptions; manual preserves the existing INTERRUPTION_REQUIRES_MANUAL path. autoDismiss supplies app-specific popup rules (app optional, selector identifies the popup, tap is exact button text or a portable selector) and is evaluated before generic safe app-popup dismissal. Automatic dismissal is limited to missing-target failures or a foreground system-dialog package and never taps deny/reject or destructive actions.",
+          "properties": {
+            "systemDialogs": {
+              "type": "string",
+              "enum": [
+                "accept",
+                "manual"
+              ],
+              "default": "accept",
+              "description": "accept automatically handles recognized system permission dialogs, ANR prompts and iOS SpringBoard alerts. manual is honored only when explicitly set."
+            },
+            "autoDismiss": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "$ref": "#/$defs/AutoDismissRule"
+              }
+            }
+          },
+          "additionalProperties": true
         },
         "createdAt": {
           "type": "string"
@@ -35355,12 +35412,29 @@
           "target": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 256
+            "maxLength": 256,
+            "description": "Explicit discovered debug target. Omit to auto-select the network carrier for deviceId; explicit Android/Harmony targets keep the existing one-step debug connect behavior."
+          },
+          "deviceId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Inventory device whose hardware identity selects the network carrier. Required when target is omitted."
           }
         },
         "required": [
-          "platform",
-          "target"
+          "platform"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "target"
+            ]
+          },
+          {
+            "required": [
+              "deviceId"
+            ]
+          }
         ],
         "additionalProperties": false
       },
@@ -35368,7 +35442,7 @@
       "cli": "devices wireless connect",
       "mcp": "vilox_devices",
       "mcpPolicy": "device",
-      "description": "Confirm first network debug access and publish hardware/carrier facts through existing inventory. Android uses one adb connect to an explicit remote IP:port; Harmony uses one hdc tconn to an already enabled remote TCP endpoint without changing debug mode or disconnecting USB. Apple manages its network connection: only an exact discovered, paired, currently wireless CoreDevice succeeds; wired/disconnected devices return guidance errors. Never installs, attaches or switches a native executor/session, and never replays an uncertain input.",
+      "description": "Confirm network debug access and publish hardware/carrier facts through existing inventory. With an explicit target, Android uses one adb connect to that IP:port and Harmony uses one hdc tconn to that enabled TCP endpoint without switching a prepared native session. Without target, deviceId selects the network carrier the Engine currently discovers for the same hardware identity on Android, iOS and Harmony; an already prepared native session is switched to that carrier. iOS matches the paired localNetwork CoreDevice by UDID, and its first connection only publishes that Apple-managed carrier. Never replays an uncertain input.",
       "result": {
         "$ref": "#/$defs/WirelessConnectResult"
       }
@@ -35392,7 +35466,7 @@
       "workspace": "required",
       "cli": "devices connection switch-wireless",
       "mcp": "",
-      "description": "Switch an already prepared Android or Harmony native execution session to the network carrier the Engine currently discovers for the same hardware identity, preserving its native identity, ownership, closure obligations and unknown-input fence. The caller never supplies an IP or port; zero or several discovered carriers return WIRELESS_CARRIER_NOT_DISCOVERED or WIRELESS_CARRIER_AMBIGUOUS. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.",
+      "description": "Switch an already prepared Android, iOS or Harmony native execution session to the network carrier the Engine currently discovers for the same hardware identity, preserving its native identity, ownership, closure obligations and unknown-input fence. The caller never supplies an IP or port; zero or several discovered carriers return WIRELESS_CARRIER_NOT_DISCOVERED or WIRELESS_CARRIER_AMBIGUOUS, and iOS returns WIRELESS_DEVICE_NOT_FOUND until the iPhone is paired and visible on the local network. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. Apple manages the CoreDevice network connection; Vilox selects only the paired localNetwork entry.",
       "mcpPolicy": "",
       "result": {
         "$ref": "#/$defs/Device"
