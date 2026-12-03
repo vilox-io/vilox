@@ -17,7 +17,7 @@ func (a *Authority) requirePreparedAppScope(ctx context.Context, device contract
 		return err
 	}
 	allowed := providers.AllowedApps(record)
-	apps := append([]string{policy.Apps[device.Platform]}, policy.AllowedApps[device.Platform]...)
+	apps := append([]string{contracts.AppID(policy.Apps, device.Platform, device.Kind)}, policy.AllowedApps[device.Platform]...)
 	for _, app := range apps {
 		if app != "" && !containsString(allowed, app) {
 			return &Error{Code: "NATIVE_APP_SCOPE_PREPARATION_REQUIRED", NotAdmitted: true, Settlement: "not_sent"}
@@ -66,14 +66,14 @@ func (a *Authority) currentPreparation(ctx context.Context, id string, requested
 	if _, err = a.Store.Get(ctx, "workspace", requested.WorkspaceID, &workspace); err != nil {
 		return nil, err
 	}
-	if workspace.Apps[device.Platform] != providers.Parameter(record, "app") {
+	if contracts.AppID(workspace.Apps, device.Platform, device.Kind) != providers.Parameter(record, "app") {
 		return nil, nil
 	}
 	expected := map[string]bool{}
 	for _, app := range providers.AllowedApps(record) {
 		expected[app] = true
 	}
-	apps := append([]string{workspace.Apps[device.Platform]}, workspace.AllowedApps[device.Platform]...)
+	apps := append([]string{contracts.AppID(workspace.Apps, device.Platform, device.Kind)}, workspace.AllowedApps[device.Platform]...)
 	apps = append(apps, providers.SystemConfigurationApps(device.Platform)...)
 	actual := map[string]bool{}
 	for _, app := range apps {

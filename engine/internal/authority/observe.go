@@ -73,7 +73,7 @@ func (a *Authority) Observe(ctx context.Context, workspace, hold string, project
 		if err != nil {
 			return contracts.Observation{}, err
 		}
-		if native.AppContext != policy.workspace.Apps[d.Platform] && !containsString(policy.workspace.AllowedApps[d.Platform], native.AppContext) {
+		if native.AppContext != contracts.AppID(policy.workspace.Apps, d.Platform, d.Kind) && !containsString(policy.workspace.AllowedApps[d.Platform], native.AppContext) {
 			return contracts.Observation{}, errNativeAppOutOfScope
 		}
 		systemScopeGuards = append(systemScopeGuards, policy.guards...)

@@ -152,6 +152,7 @@
         },
         "apps": {
           "type": "object",
+          "description": "Package IDs keyed by platform (android/ios/harmony), applying to every device on that platform, or by platform:runtimeKind (android/ios/harmony followed by :physical or :simulator). For a device, use the non-empty platform:kind entry when present, otherwise use the platform entry.",
           "additionalProperties": {
             "type": "string"
           }

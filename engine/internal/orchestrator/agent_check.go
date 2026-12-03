@@ -67,7 +67,7 @@ func (o *Orchestrator) agentCheck(ctx context.Context, workspace string, w contr
 			return contracts.CheckResult{}, err
 		}
 		if !observation.AfterSettled || observation.Origin.HoldID != a.HoldID ||
-			observation.AppContext == "" || observation.AppContext != w.Apps[device.Platform] ||
+			observation.AppContext == "" || observation.AppContext != contracts.AppID(w.Apps, device.Platform, device.Kind) ||
 			observation.SessionID != a.SessionIDAtStart || observation.Epoch != a.EpochAtStart {
 			return contracts.CheckResult{}, errors.New("AGENT_CHECK_OBSERVATION_OUT_OF_SCOPE")
 		}
@@ -142,7 +142,7 @@ func (o *Orchestrator) agentCheckObservationPair(ctx context.Context, workspace 
 		return roles, nil, err
 	}
 	if hold.OwnerKind != "run" || hold.WorkspaceID != workspace || hold.State != "active" ||
-		current.Origin.HoldID != a.HoldID || current.AppContext == "" || current.AppContext != w.Apps[device.Platform] ||
+		current.Origin.HoldID != a.HoldID || current.AppContext == "" || current.AppContext != contracts.AppID(w.Apps, device.Platform, device.Kind) ||
 		current.SessionID != a.SessionIDAtStart || current.Epoch != a.EpochAtStart {
 		return roles, nil, errors.New("AGENT_CHECK_OBSERVATION_OUT_OF_SCOPE")
 	}

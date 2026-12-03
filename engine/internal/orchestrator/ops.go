@@ -180,7 +180,7 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 		if e != nil {
 			return nil, e
 		}
-		target := w.Apps[d.Platform]
+		target := contracts.AppID(w.Apps, d.Platform, d.Kind)
 		if target == "" {
 			return nil, errors.New("WORKSPACE_APP_NOT_DECLARED")
 		}
@@ -291,7 +291,7 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 			if err != nil {
 				return nil, err
 			}
-			defaultApp = w.Apps[device.Platform]
+			defaultApp = contracts.AppID(w.Apps, device.Platform, device.Kind)
 			if defaultApp == "" {
 				return nil, errors.New("WORKSPACE_APP_NOT_DECLARED")
 			}
@@ -467,7 +467,7 @@ func (o *Orchestrator) scopedAttemptObservation(ctx context.Context, workspace s
 	if !observation.AfterSettled {
 		return contracts.Observation{}, errors.New("AGENT_OBSERVATION_UNVERIFIED")
 	}
-	if observation.AppContext != w.Apps[d.Platform] && !contains(w.AllowedApps[d.Platform], observation.AppContext) {
+	if observation.AppContext != contracts.AppID(w.Apps, d.Platform, d.Kind) && !contains(w.AllowedApps[d.Platform], observation.AppContext) {
 		return contracts.Observation{}, errors.New("AGENT_APP_CONTEXT_OUT_OF_SCOPE")
 	}
 	return observation, nil
@@ -938,7 +938,7 @@ func (o *Orchestrator) checkUI(ctx context.Context, w contracts.Workspace, a con
 	switch {
 	case conditionErr != nil:
 		status, message = "unverified", conditionErr.Error()
-	case observation.AppContext != w.Apps[device.Platform] && !contains(w.AllowedApps[device.Platform], observation.AppContext):
+	case observation.AppContext != contracts.AppID(w.Apps, device.Platform, device.Kind) && !contains(w.AllowedApps[device.Platform], observation.AppContext):
 		status, message = "unverified", "foreground App is outside the declared workspace scope"
 	case !observation.AfterSettled:
 		status, message = "unverified", "observation is not a settled observation"

@@ -377,6 +377,6 @@ func (a *Authority) sdkScope(ctx context.Context, workspace, hold, attempt, app 
 		return d, h, scope, err
 	}
 	// The explicit App rule is shared with Act; no native proof is synthesized.
-	_, err = authorizeInputAppScope(scope.workspace, d.Platform, "act", app, "")
+	_, err = authorizeInputAppScope(scope.workspace, d.Platform, d.Kind, "act", app, "")
 	return d, h, scope, err
 }

@@ -127,9 +127,12 @@ func requiresNetwork(t workersup.ManifestTest) bool {
 	}
 	return false
 }
-func frozenApp(d workersup.Definition, platform string) string {
+func frozenApp(d workersup.Definition, platform, kind string) string {
 	snapshot, _ := d.Config["workspaceSnapshot"].(map[string]any)
 	apps, _ := snapshot["apps"].(map[string]any)
+	if app, _ := apps[platform+":"+kind].(string); app != "" {
+		return app
+	}
 	app, _ := apps[platform].(string)
 	return app
 }

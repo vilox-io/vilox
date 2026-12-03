@@ -49,7 +49,8 @@ func explorationModelsHash(configs map[string]model.Config) string {
 func explorationPreparation(hash string, definition ExplorationDefinition) contracts.ExplorationPreparation {
 	apps := make(map[string]string, len(definition.DeviceIDs))
 	for _, id := range definition.DeviceIDs {
-		if app := definition.Workspace.Apps[definition.DeviceTargets[id].Platform]; app != "" {
+		target := definition.DeviceTargets[id]
+		if app := contracts.AppID(definition.Workspace.Apps, target.Platform, target.RuntimeKind); app != "" {
 			apps[id] = app
 		}
 	}

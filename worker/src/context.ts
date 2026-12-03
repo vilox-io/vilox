@@ -10,6 +10,7 @@ import {Agent} from "./agent.js";
 import {createLockedAI,type LockedAI} from "./ai-lock.js";
 import {createAppSDK,type AppSDK} from "./app-sdk.js";
 import {duration} from "./duration.js";
+import {appIdFor} from "./app-id.js";
 import {handleInterruption,type InterruptionRequest,type InterruptionResult} from "./interruption.js";
 import type {NativeInputArgs,NativeInputParams,OperationParams} from "./operation-contract.js";
 import type {AttemptBackendParams,AttemptResolveParams,AttemptResolveResult,NetworkProxyEndpoint,AttemptNetFlowsParams,AttemptNetFieldsParams,NetworkFlowsReadResult,NetworkFieldsReadResult,NativeInput,NativeReadRequest,NativeReadResult,Observation} from "./generated/protocol.js";
@@ -36,6 +37,7 @@ export interface TestContext {
   web: WebViews;
   agent: Agent;
   app: {
+    readonly id: string;
     ai: LockedAI;
     sdk: AppSDK;
     launch: (options?: NativeInputParams<"launch">) => Promise<SettledNativeInput>;
@@ -159,6 +161,7 @@ export async function makeContext(
     agent: undefined as unknown as Agent,
     web: createWebViews(op, input, { run: ownOperation, signal: r.signal, deadline: r.deadline }, assertionMs),
     app: {
+      id: appIdFor((r.projectConfig?.workspaceSnapshot as {apps?:Record<string,string>} | undefined)?.apps, r.platform, r.runtimeKind),
       ai: undefined as unknown as LockedAI,
       sdk:createAppSDK(),
       ...locators,

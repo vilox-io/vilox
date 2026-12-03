@@ -271,7 +271,7 @@ func (s *Service) Input(ctx context.Context, ws, principal string, request Reque
 		if _, err = s.Store.Get(ctx, "device", record.DeviceID, &device); err != nil {
 			return contracts.RecordingInputResult{}, err
 		}
-		params["app"] = workspace.Apps[device.Platform]
+		params["app"] = contracts.AppID(workspace.Apps, device.Platform, device.Kind)
 	}
 	if len(record.Steps) >= 1000 {
 		return contracts.RecordingInputResult{}, errors.New("RECORDING_STEP_LIMIT")

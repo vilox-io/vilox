@@ -6,6 +6,7 @@ import (
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -172,17 +173,29 @@ func intersectApps(current contracts.Workspace, apps map[string]string, allowed 
 	result := current
 	result.Apps = map[string]string{}
 	result.AllowedApps = map[string][]string{}
-	for platform, primary := range apps {
+	handled := map[string]bool{}
+	for key, primary := range apps {
+		platform, kind, qualified := strings.Cut(key, ":")
+		if !qualified {
+			platform = key
+		}
+		currentApp := current.Apps[key]
+		if qualified {
+			currentApp = contracts.AppID(current.Apps, platform, kind)
+		}
 		currentAllows := func(app string) bool {
-			return app != "" && (current.Apps[platform] == app || containsString(current.AllowedApps[platform], app))
+			return app != "" && (currentApp == app || containsString(current.AllowedApps[platform], app))
 		}
 		if currentAllows(primary) {
-			result.Apps[platform] = primary
+			result.Apps[key] = primary
 		}
-		for _, app := range allowed[platform] {
-			if currentAllows(app) {
-				result.AllowedApps[platform] = append(result.AllowedApps[platform], app)
+		if !handled[platform] {
+			for _, app := range allowed[platform] {
+				if currentAllows(app) {
+					result.AllowedApps[platform] = append(result.AllowedApps[platform], app)
+				}
 			}
+			handled[platform] = true
 		}
 	}
 	return result

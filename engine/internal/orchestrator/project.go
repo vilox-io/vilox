@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/workersup"
@@ -47,10 +48,22 @@ func projectWorkspaceSnapshot(def workersup.Definition, requested string, snapsh
 		return snapshot, errors.New("PROJECT_SELECTION_MISMATCH")
 	}
 	if app, _ := project.Use["app"].(string); app != "" {
-		if app != snapshot.Apps[project.Platform] && !slices.Contains(snapshot.AllowedApps[project.Platform], app) {
+		authorized := slices.Contains(snapshot.AllowedApps[project.Platform], app)
+		for key, value := range snapshot.Apps {
+			if value == app && (key == project.Platform || key == project.Platform+":physical" || key == project.Platform+":simulator") {
+				authorized = true
+				break
+			}
+		}
+		if !authorized {
 			return snapshot, errors.New("PROJECT_APP_NOT_AUTHORIZED")
 		}
 		snapshot.Apps = maps.Clone(snapshot.Apps)
+		for key := range snapshot.Apps {
+			if strings.HasPrefix(key, project.Platform+":") {
+				delete(snapshot.Apps, key)
+			}
+		}
 		snapshot.Apps[project.Platform] = app
 	}
 	return snapshot, nil

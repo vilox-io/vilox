@@ -16,7 +16,7 @@ func (o *Orchestrator) appSDKOperation(ctx context.Context, w contracts.Workspac
 	if err != nil {
 		return nil, err
 	}
-	app := w.Apps[d.Platform]
+	app := contracts.AppID(w.Apps, d.Platform, d.Kind)
 	switch operation {
 	case "app.sdk.connect":
 		var q contracts.AppSDKConnectParams

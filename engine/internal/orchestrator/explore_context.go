@@ -309,7 +309,7 @@ func (o *Orchestrator) executeExplorationContext(ctx context.Context, run contra
 			return contracts.GoalResult{}, nil, err
 		}
 		resetCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		input, err := o.Authority.Input(resetCtx, run.WorkspaceID, a.HoldID, a.AttemptID, store.ID("baseline"), "reset", map[string]any{"mode": mode, "artifact": artifact, "app": frozenApp(frozen, device.Platform)}, "")
+		input, err := o.Authority.Input(resetCtx, run.WorkspaceID, a.HoldID, a.AttemptID, store.ID("baseline"), "reset", map[string]any{"mode": mode, "artifact": artifact, "app": frozenApp(frozen, device.Platform, device.Kind)}, "")
 		cancel()
 		if err != nil || input.Settlement != "settled_ok" {
 			err = errors.Join(err, errors.New("EXPLORATION_RESET_NOT_SETTLED"))

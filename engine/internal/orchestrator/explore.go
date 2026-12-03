@@ -217,9 +217,9 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 		if a.Lifecycle == "running" {
 			a.EpochAtStart = executionDevice.Epoch
 			a.SessionIDAtStart = executionDevice.SessionID
-			app := definition.Workspace.Apps[executionDevice.Platform]
+			app := contracts.AppID(definition.Workspace.Apps, executionDevice.Platform, executionDevice.Kind)
 			if definition.Execution != nil {
-				app = frozenApp(definition.Execution.Definition, executionDevice.Platform)
+				app = frozenApp(definition.Execution.Definition, executionDevice.Platform, executionDevice.Kind)
 			}
 			managedApp = app
 			if err := o.recordAttemptDeviceSnapshot(ctx, r, a, executionDevice); err != nil {
@@ -231,7 +231,7 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 
 		networkSession := ""
 		if sessionID := r.NetworkSessions[device]; a.Lifecycle == "running" && sessionID != "" {
-			if _, e = o.Net.ValidateCaptureSelection(ctx, r.WorkspaceID, sessionID, device, r.DefinitionHash, definition.Workspace.Apps[executionDevice.Platform]); e == nil {
+			if _, e = o.Net.ValidateCaptureSelection(ctx, r.WorkspaceID, sessionID, device, r.DefinitionHash, contracts.AppID(definition.Workspace.Apps, executionDevice.Platform, executionDevice.Kind)); e == nil {
 				networkSession, e = o.Net.Borrow(ctx, r.WorkspaceID, sessionID, device, r.RunID)
 			}
 			if e != nil {
@@ -248,7 +248,7 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 				err = errors.Join(err, rulesErr)
 				var binding contracts.Binding
 				if err == nil {
-					client := contracts.NetworkEndpointClient{AppID: definition.Workspace.Apps[executionDevice.Platform], DefinitionHash: r.DefinitionHash, ClientGeneration: hold.HoldID}
+					client := contracts.NetworkEndpointClient{AppID: contracts.AppID(definition.Workspace.Apps, executionDevice.Platform, executionDevice.Kind), DefinitionHash: r.DefinitionHash, ClientGeneration: hold.HoldID}
 					binding, err = o.Net.ActivateRun(setup, r.WorkspaceID, device, r.RunID, networkSession, a.AttemptID, client, executionTest.Options.Network.Scope, rules, environment)
 				}
 				a.BindingID = binding.BindingID

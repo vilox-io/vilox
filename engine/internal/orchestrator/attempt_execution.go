@@ -61,7 +61,7 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 	if a.Lifecycle == "running" {
 		if err := o.recordAttemptDeviceSnapshot(ctx, r, a, d); err != nil {
 			failPreparation("device.snapshot", err)
-		} else if err := o.recordAttemptAppReceipt(ctx, r, a, d, frozenApp(def, d.Platform), t.Options.Reset[d.Platform] == "reinstall"); err != nil {
+		} else if err := o.recordAttemptAppReceipt(ctx, r, a, d, frozenApp(def, d.Platform, d.Kind), t.Options.Reset[d.Platform] == "reinstall"); err != nil {
 			failPreparation("app.receipt", err)
 		}
 	}
@@ -85,7 +85,7 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 	if a.Lifecycle == "running" && t.Options.Reset[d.Platform] != "" {
 		mode := t.Options.Reset[d.Platform]
 		resetCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		input, err := o.Authority.Input(resetCtx, r.WorkspaceID, h.HoldID, a.AttemptID, store.ID("baseline"), "reset", map[string]any{"mode": mode, "artifact": resetArtifact(o, def, d), "app": frozenApp(def, d.Platform)}, "")
+		input, err := o.Authority.Input(resetCtx, r.WorkspaceID, h.HoldID, a.AttemptID, store.ID("baseline"), "reset", map[string]any{"mode": mode, "artifact": resetArtifact(o, def, d), "app": frozenApp(def, d.Platform, d.Kind)}, "")
 		cancel()
 		if err != nil || input.Settlement != "settled_ok" {
 			if err == nil {
@@ -111,7 +111,7 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 			if err != nil {
 				failPreparation("network.rules", err)
 			} else {
-				client := contracts.NetworkEndpointClient{AppID: frozenApp(def, d.Platform), DefinitionHash: def.DefinitionHash, ClientGeneration: h.HoldID}
+				client := contracts.NetworkEndpointClient{AppID: frozenApp(def, d.Platform, d.Kind), DefinitionHash: def.DefinitionHash, ClientGeneration: h.HoldID}
 				var binding contracts.Binding
 				binding, activateErr := o.Net.ActivateRun(setup, r.WorkspaceID, d.DeviceID, r.RunID, network.sessionID, a.AttemptID, client, t.Options.Network.Scope, rules, environment)
 				a.BindingID = binding.BindingID
@@ -258,7 +258,7 @@ func (o *Orchestrator) finishAttempt(r contracts.Run, def workersup.Definition, 
 		a.EvidenceComplete = false
 	}
 	if !producerFactsUnavailable {
-		termination := o.terminateAttemptApp(context.Background(), r.WorkspaceID, &a, frozenApp(def, d.Platform), inputs)
+		termination := o.terminateAttemptApp(context.Background(), r.WorkspaceID, &a, frozenApp(def, d.Platform, d.Kind), inputs)
 		if termination.InputID != "" {
 			inputs = append(inputs, termination)
 		}

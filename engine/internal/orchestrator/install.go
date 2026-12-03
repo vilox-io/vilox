@@ -20,7 +20,7 @@ func (o *Orchestrator) installOnce(ctx context.Context, r contracts.Run, d contr
 	if e != nil {
 		return e
 	}
-	input, e := o.Authority.Input(ctx, r.WorkspaceID, h.HoldID, "", store.ID("install"), "install", map[string]any{"artifact": path, "app": frozenApp(definition, d.Platform)}, "")
+	input, e := o.Authority.Input(ctx, r.WorkspaceID, h.HoldID, "", store.ID("install"), "install", map[string]any{"artifact": path, "app": frozenApp(definition, d.Platform, d.Kind)}, "")
 	if e != nil {
 		return e
 	}
