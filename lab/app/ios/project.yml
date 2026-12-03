@@ -26,6 +26,12 @@ targets:
       - name: Verify Lab product release
         script: 'python3 "$SRCROOT/../../../scripts/sync-lab.py" --check'
         basedOnDependencyAnalysis: false
+    postBuildScripts:
+      - name: Stamp Lab build number
+        script: |
+          build_number=$(( $(date +%s) - 1700000000 ))
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${build_number}" "${TARGET_BUILD_DIR}/${INFOPLIST_PATH}"
+        basedOnDependencyAnalysis: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.vilox.lab
