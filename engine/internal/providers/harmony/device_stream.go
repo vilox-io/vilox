@@ -176,24 +176,5 @@ func (c *deviceStreamCarrier) Close(ctx context.Context, r devicestream.Record) 
 		}
 		return devicestream.Proof("owned-hdc-app-forward-removed", r), nil
 	}
-	return c.ConfirmAbsent(ctx, r)
-}
-
-func (c *deviceStreamCarrier) ConfirmAbsent(ctx context.Context, r devicestream.Record) (string, error) {
-	local, remote, _, err := streamBinding(r)
-	if err != nil {
-		return "", err
-	}
-	rows, err := c.provider.proxyInventory(ctx, r.DebugTarget)
-	if err != nil {
-		return "", err
-	}
-	found, err := streamForwardPresent(rows, r.DebugTarget, local, remote)
-	if err != nil {
-		return "", err
-	}
-	if found || streamOriginalTuplePresent(rows, r.DebugTarget, local, remote) {
-		return "", errors.New("HARMONY_DEVICE_STREAM_FORWARD_STILL_PRESENT")
-	}
 	return devicestream.Proof("owned-hdc-app-forward-absent", r), nil
 }

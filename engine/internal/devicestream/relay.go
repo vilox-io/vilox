@@ -69,15 +69,6 @@ func (r *relay) close() error {
 	return r.closeErr
 }
 
-func (r *relay) cleanlyClosed() bool {
-	if !r.closed() {
-		return false
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.closeErr == nil
-}
-
 func (r *relay) noteError(err error) {
 	if err != nil && !errors.Is(err, net.ErrClosed) {
 		r.mu.Lock()

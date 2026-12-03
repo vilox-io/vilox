@@ -95,20 +95,19 @@ type IOSConfigurationLeaseAdapter interface {
 // SourceRetirementAuthorization is an internal, persisted closure intent. It
 // authorizes one exact shared source, never an arbitrary bundle or process.
 type SourceRetirementAuthorization struct {
-	WorkspaceID          string
-	SessionID            string
-	CaptureID            string
-	Generation           string
-	PlanHash             string
-	StopRequestID        string
-	RequestID            string
-	PreparationID        string
-	ConnectionGeneration string
-	SourceResourceID     string
-	FenceProofRef        string
-	OSRetirement         bool
-	HoldID               string
-	RunID                string
+	WorkspaceID      string
+	SessionID        string
+	CaptureID        string
+	Generation       string
+	PlanHash         string
+	StopRequestID    string
+	RequestID        string
+	PreparationID    string
+	SourceResourceID string
+	FenceProofRef    string
+	OSRetirement     bool
+	HoldID           string
+	RunID            string
 }
 
 // PreparationSourceLifecycle is composed by the Engine. Dependency IO happens

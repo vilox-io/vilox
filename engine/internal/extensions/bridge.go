@@ -221,10 +221,6 @@ func (b *Bridge) err() error {
 }
 func (b *Bridge) Close() error { b.cancel(); b.input.Close(); <-b.done; return b.errUnlessClean() }
 
-// ProcessID is the actual process created under this package lease. It is
-// process identity evidence, not proof that an SDK operation completed.
-func (b *Bridge) ProcessID() int { return b.command.Process.Pid }
-
 func (b *Bridge) errUnlessClean() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()

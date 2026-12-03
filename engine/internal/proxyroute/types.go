@@ -40,5 +40,5 @@ func Reject(code string) error { return devicehostroute.Reject(code) }
 
 func Device(route Route) contracts.Device {
 	return contracts.Device{DeviceID: route.DeviceID, Platform: route.Platform, Kind: route.RuntimeKind, PlatformIdentityRef: route.PlatformIdentityRef,
-		DebugTarget: route.DebugTarget, BootIdentity: route.BootIdentity, ConnectionGeneration: route.ConnectionGeneration}
+		DebugTarget: route.DebugTarget, BootIdentity: route.BootIdentity}
 }

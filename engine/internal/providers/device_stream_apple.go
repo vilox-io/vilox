@@ -164,6 +164,3 @@ func (c *IOSDeviceStreamCarrier) Open(ctx context.Context, r devicestream.Record
 func (*IOSDeviceStreamCarrier) Close(context.Context, devicestream.Record) (string, error) {
 	return "", devicestream.Reject("DEVICE_STREAM_LOCAL_SOCKET_OWNER_REQUIRED")
 }
-func (*IOSDeviceStreamCarrier) ConfirmAbsent(_ context.Context, r devicestream.Record) (string, error) {
-	return devicestream.Proof("ios-device-stream-source-owned", r), nil
-}

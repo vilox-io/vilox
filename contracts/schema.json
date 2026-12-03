@@ -69,10 +69,6 @@
         "holdId": {
           "type": "string"
         },
-        "connectionGeneration": {
-          "type": "string",
-          "description": "Generation of the hello-verified admitted control binding. A new preparation or replacement binding creates a new generation; HTTP reconnection and native execution-session recovery within that binding preserve it."
-        },
         "readiness": {
           "type": "object",
           "additionalProperties": {
@@ -361,9 +357,6 @@
             "verified_tool_receipt",
             "app_sdk"
           ]
-        },
-        "releaseProofRef": {
-          "type": "string"
         },
         "authoredRequestHash": {
           "type": "string",
@@ -6079,11 +6072,6 @@
           ]
         },
         "bootIdentity": {
-          "type": "string",
-          "maxLength": 200,
-          "minLength": 1
-        },
-        "connectionGeneration": {
           "type": "string",
           "maxLength": 200,
           "minLength": 1
@@ -16800,11 +16788,6 @@
           "maxLength": 200,
           "minLength": 1
         },
-        "connectionGeneration": {
-          "type": "string",
-          "maxLength": 200,
-          "minLength": 1
-        },
         "kind": {
           "type": "string",
           "enum": [
@@ -19380,10 +19363,6 @@
           "type": "string",
           "minLength": 1
         },
-        "connectionGeneration": {
-          "type": "string",
-          "minLength": 1
-        },
         "appId": {
           "type": "string",
           "minLength": 0,
@@ -19415,7 +19394,6 @@
         "platformIdentity",
         "debugTarget",
         "bootIdentity",
-        "connectionGeneration",
         "appId",
         "runtimeKind",
         "proxyAddress",
@@ -20109,11 +20087,6 @@
           "minLength": 1,
           "description": "An actually observed device snapshot when available. An owned host-route source is independently bound to its exact live route and carrier, so Native preparation is not required. Other capture source kinds require this fact."
         },
-        "connectionGeneration": {
-          "type": "string",
-          "minLength": 1,
-          "description": "An actually observed device snapshot at scope preparation. Android native app capture approves the exact configured executor source through resourceKeys; this immutable approval-time snapshot does not bind subsequent control to one host carrier. Its current carrier requires independent same-source proof. Other capture kinds retain their own carrier/source admission. Host-route capture does not require Native preparation."
-        },
         "requested": {
           "$ref": "#/$defs/NetworkCaptureScope"
         },
@@ -20205,8 +20178,7 @@
           },
           "required": [
             "requested",
-            "bootIdentity",
-            "connectionGeneration"
+            "bootIdentity"
           ],
           "not": {
             "required": [
@@ -20237,11 +20209,6 @@
               {
                 "required": [
                   "bootIdentity"
-                ]
-              },
-              {
-                "required": [
-                  "connectionGeneration"
                 ]
               }
             ]
@@ -20357,11 +20324,6 @@
         "closureOutcome": {
           "$ref": "#/$defs/NetworkTestSessionRecovery",
           "description": "Explicit outcome written by the closure/source-retirement owner. cut says whether a prior source can still affect the device; evidence says whether history is complete. Readers never infer either from errorCode text."
-        },
-        "connectionGeneration": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Carrier connection generation this Session currently serves. Absent means the frozen scope generation. Advanced only by network.testSession.rebind for the same deviceIdentity and bootIdentity; it is a fact, never scope, so the scope hash and grant are unchanged by a carrier switch."
         },
         "rebindState": {
           "type": "string",
@@ -20773,10 +20735,6 @@
           "type": "string",
           "minLength": 1
         },
-        "connectionGeneration": {
-          "type": "string",
-          "minLength": 1
-        },
         "createdAt": {
           "type": "string",
           "minLength": 1
@@ -20855,13 +20813,12 @@
             ],
             "not": {
               "anyOf": [
-                { "required": ["bootIdentity"] },
-                { "required": ["connectionGeneration"] }
+                { "required": ["bootIdentity"] }
               ]
             }
           },
           "else": {
-            "required": ["bootIdentity", "connectionGeneration"],
+            "required": ["bootIdentity"],
             "not": {
               "anyOf": [
                 {
@@ -20925,10 +20882,6 @@
           "type": "string",
           "minLength": 1
         },
-        "connectionGeneration": {
-          "type": "string",
-          "minLength": 1
-        },
         "controllerArtifact": {
           "type": "string",
           "minLength": 1,
@@ -20948,29 +20901,7 @@
         "preparationId"
       ],
       "additionalProperties": false,
-      "description": "Explicit human request to terminate the owned Vilox capture/control source. On continuation these retain the original terminated source identity, never the new prepared controller.",
-      "oneOf": [
-        {
-          "required": [
-            "connectionGeneration"
-          ],
-          "not": {
-            "required": [
-              "iosAgentControlBootstrapSHA256"
-            ]
-          }
-        },
-        {
-          "required": [
-            "iosAgentControlBootstrapSHA256"
-          ],
-          "not": {
-            "required": [
-              "connectionGeneration"
-            ]
-          }
-        }
-      ]
+      "description": "Explicit human request to terminate the owned Vilox capture/control source. On continuation these retain the original terminated source identity, never the new prepared controller."
     },
     "ProxyRouteCloseIntent": {
       "type": "object",

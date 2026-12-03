@@ -25,7 +25,6 @@ export function publicInputReceipt(input: NativeInput) {
     certaintyMode: input.certaintyMode, partial: input.partial,
     createdAt: input.createdAt, finishedAt: input.finishedAt, errorCode: input.errorCode,
     diagnostic: input.diagnostic && { stage: input.diagnostic.stage, causes: [...input.diagnostic.causes] },
-    releaseProofRef: input.releaseProofRef,
     execution: input.execution && {
       requestId: input.execution.requestId, sessionId: input.execution.sessionId,
       status: input.execution.status, code: input.execution.code, partial: input.execution.partial,

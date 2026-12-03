@@ -5,6 +5,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 FOUNDATION_EXPORT NSErrorDomain const ViloxNativeErrorDomain;
+FOUNDATION_EXPORT NSString *const ViloxCommandIssueKey;
 typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
     ViloxNativeErrorCodeFailure = 1,
     ViloxNativeErrorCodeCaptureChanged = 2,

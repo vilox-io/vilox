@@ -1,6 +1,15 @@
 import XCTest
 
 final class ViloxAutomationTests: XCTestCase {
+    override func record(_ issue: XCTIssue) {
+        let dictionary = Thread.current.threadDictionary
+        guard dictionary[ViloxCommandIssueKey] != nil else {
+            super.record(issue)
+            return
+        }
+        dictionary[ViloxCommandIssueKey] = issue.compactDescription
+    }
+
     @MainActor
     func testRunNativeServer() async throws {
         continueAfterFailure = true

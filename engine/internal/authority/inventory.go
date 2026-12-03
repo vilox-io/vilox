@@ -350,7 +350,6 @@ func publishLiveIdentity(device *contracts.Device, found []contracts.Device) {
 			return
 		}
 		device.DebugTarget = carrier
-		device.ConnectionGeneration = ""
 	}
 	for _, d := range found {
 		if d.DebugTarget != carrier {
@@ -358,9 +357,6 @@ func publishLiveIdentity(device *contracts.Device, found []contracts.Device) {
 		}
 		if d.BootIdentity != "" {
 			device.BootIdentity = d.BootIdentity
-		}
-		if d.ConnectionGeneration != "" {
-			device.ConnectionGeneration = d.ConnectionGeneration
 		}
 	}
 }

@@ -26,7 +26,9 @@ func (s *Server) EnsureRunNetwork(ctx context.Context, workspace, deviceID, defi
 	if err := s.Authority.InstallDeviceCA(ctx, device, ca.PEM); err != nil {
 		return "", err
 	}
-	iosSimulator := device.Platform == "ios" && device.Kind == "simulator"
+	if device.Platform == "ios" && device.Kind == "simulator" {
+		return s.ensureMacProxySession(ctx, workspace)
+	}
 	address, source, _, err := s.deviceProxy(ctx, device)
 	if err != nil {
 		return "", err
@@ -50,15 +52,6 @@ func (s *Server) EnsureRunNetwork(ctx context.Context, workspace, deviceID, defi
 		return "", errors.Join(cause, s.Net.CloseSession(ctx, workspace, session.SessionID))
 	}
 	switch {
-	case iosSimulator:
-		w, err := s.workspace(ctx, workspace)
-		if err != nil {
-			return fail(err)
-		}
-		s.Net.SetDecryptHosts(session.SessionID, decryptHosts(w.Policy))
-		if err := netplane.EnableMacSystemProxy(ctx, s.Store.Root, netplane.MacProxyPort); err != nil {
-			return fail(err)
-		}
 	case device.Kind == "simulator" && (device.Platform == "android" || device.Platform == "harmony"):
 		_, portText, err := net.SplitHostPort(address)
 		if err != nil {
@@ -76,6 +69,41 @@ func (s *Server) EnsureRunNetwork(ctx context.Context, workspace, deviceID, defi
 		if err := s.Authority.SetDeviceProxy(ctx, device, address); err != nil {
 			return fail(err)
 		}
+	}
+	return session.SessionID, nil
+}
+
+// ensureMacProxySession returns the session the Mac system proxy points at.
+// iOS simulators and the Mac host share this one listener, so the session
+// never carries a device; each run decides its device when it borrows.
+func (s *Server) ensureMacProxySession(ctx context.Context, workspace string) (string, error) {
+	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(netplane.MacProxyPort))
+	if owner, sessionID, ok := s.Net.ListenerAt(address); ok {
+		if owner == workspace {
+			return sessionID, nil
+		}
+		if err := s.Net.CloseSession(ctx, owner, sessionID); err != nil {
+			return "", err
+		}
+	}
+	session, err := s.Net.Open(ctx, netplane.Session{WorkspaceID: workspace,
+		Owner:         contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: authz.Operator().ID},
+		Address:       address,
+		SourceAddress: "127.0.0.1",
+		Rules:         []netplane.Rule{}})
+	if err != nil {
+		return "", err
+	}
+	fail := func(cause error) (string, error) {
+		return "", errors.Join(cause, s.Net.CloseSession(ctx, workspace, session.SessionID))
+	}
+	w, err := s.workspace(ctx, workspace)
+	if err != nil {
+		return fail(err)
+	}
+	s.Net.SetDecryptHosts(session.SessionID, decryptHosts(w.Policy))
+	if err := netplane.EnableMacSystemProxy(ctx, s.Store.Root, netplane.MacProxyPort); err != nil {
+		return fail(err)
 	}
 	return session.SessionID, nil
 }

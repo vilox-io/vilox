@@ -93,7 +93,7 @@ export function AppManagement({ device: selected, online }: { device: Device; on
   const [picking, setPicking] = useState(false);
   const context = useRef({ deviceId, online }); context.current = { deviceId, online };
   const inspectionKey = JSON.stringify([deviceId, appId, online, selected?.platform, selected?.platformIdentityRef,
-    selected?.epoch, selected?.connectionGeneration]);
+    selected?.epoch]);
   const inspectionOwner = useRef(inspectionKey); inspectionOwner.current = inspectionKey;
   const native = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
   const controller = useMemo(() => createAppManagement(() => context.current, setView), []);
@@ -101,7 +101,7 @@ export function AppManagement({ device: selected, online }: { device: Device; on
   useEffect(() => {
     clearInspection();
     return () => { inspectionRevision.current++; };
-  }, [deviceId, online, selected?.platform, selected?.platformIdentityRef, selected?.epoch, selected?.connectionGeneration]);
+  }, [deviceId, online, selected?.platform, selected?.platformIdentityRef, selected?.epoch]);
   const owns = view.deviceId === deviceId;
   const blocked = !online || !owns || view.busy || picking;
   const currentInspection = inspection?.owner === inspectionKey && inspection.revision === inspectionRevision.current ? inspection : undefined;

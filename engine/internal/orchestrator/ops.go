@@ -1027,7 +1027,11 @@ func (o *Orchestrator) checkNetwork(ctx context.Context, w contracts.Workspace, 
 				return o.recordCheck(ctx, w, a, getString(p, "obligationId"), "network", strength, status, networkCheckEvidenceRefs(item.EvidenceID, *selected), message, executedCheckRequest{"check.network", p})
 			}
 			if expired {
-				return o.recordCheck(ctx, w, a, getString(p, "obligationId"), "network", "route-only", "fail", []string{}, "rule not observed within current binding window", executedCheckRequest{"check.network", p})
+				message, err := o.networkCheckFailureMessage(ctx, w, a, len(flows), "rule not observed within current binding window")
+				if err != nil {
+					return contracts.CheckResult{}, err
+				}
+				return o.recordCheck(ctx, w, a, getString(p, "obligationId"), "network", "route-only", "fail", []string{}, message, executedCheckRequest{"check.network", p})
 			}
 		}
 		wait := min(100*time.Millisecond, time.Until(end))
@@ -1039,6 +1043,21 @@ func (o *Orchestrator) checkNetwork(ctx context.Context, w contracts.Workspace, 
 		case <-timer.C:
 		}
 	}
+}
+
+func (o *Orchestrator) networkCheckFailureMessage(ctx context.Context, w contracts.Workspace, a contracts.Attempt, flowCount int, fallback string) (string, error) {
+	if flowCount > 0 {
+		return fallback, nil
+	}
+	var run contracts.Run
+	if _, err := o.Store.GetInWorkspace(ctx, "run", a.RunID, w.WorkspaceID, &run); err != nil {
+		return "", err
+	}
+	var session contracts.NetworkSession
+	if _, err := o.Store.GetInWorkspace(ctx, "network_session", run.NetworkSessions[a.DeviceID], w.WorkspaceID, &session); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("DEVICE_PROXY_NOT_CONFIGURED: 设备没有流量经过 Vilox，请把设备代理设为 %s", session.Address), nil
 }
 
 // A flow envelope is a snapshot, not an evidence container. Its exact payload

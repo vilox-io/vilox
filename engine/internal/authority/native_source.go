@@ -41,8 +41,6 @@ func nativeLifecycleOperation(op string, params map[string]any) bool {
 	return op == "install" || op == "reset" && params["mode"] == "reinstall"
 }
 
-func lifecycleClosureID(input string) string { return "native-lifecycle:" + input }
-
 // A returned interruption is no longer a live call, but its original package
 // transaction still needs source retirement before the hold can be released.
 func lifecycleOutcomeUnresolved(input contracts.NativeInput) bool {
@@ -503,7 +501,6 @@ func (a *Authority) applyLifecycleInspection(ctx context.Context, i contracts.Na
 		if recorded.Settlement == "running" {
 			recorded.Settlement, recorded.ErrorCode, recorded.FinishedAt = "interrupted", "NATIVE_EXECUTION_INTERRUPTED", store.Now()
 		}
-		recorded.ReleaseProofRef = lifecycleClosureID(i.InputID)
 	}
 	var d contracts.Device
 	dr, err := a.Store.Get(ctx, "device", i.DeviceID, &d)

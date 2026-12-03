@@ -178,7 +178,6 @@ function ReportNativeTimeline({ report, inputs }: { report: Report; inputs: Nati
                   sessionId: input.sessionId,
                   errorCode: input.errorCode,
                   diagnostic: input.diagnostic,
-                  releaseProofRef: input.releaseProofRef,
                 })}</pre>
               </details>
             </li>

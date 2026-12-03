@@ -23,7 +23,6 @@ struct CaptureSourceTerminationProof: Codable {
   var `requestId`: String
   var `sourceResourceId`: String
   var `preparationId`: String
-  var `connectionGeneration`: String
   var `fenceProofRef`: String
   var `terminationProofRef`: String
   var `platformStateProofRef`: String

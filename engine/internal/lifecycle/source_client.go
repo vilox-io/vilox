@@ -16,7 +16,6 @@ type SourceClient struct {
 	DefinitionHash     string `json:"definitionHash"`
 	ClientGeneration   string `json:"clientGeneration"`
 	RouteID            string `json:"routeId"`
-	RouteOwnerHash     string `json:"routeOwnerHash"`
 	AttachmentID       string `json:"attachmentId"`
 	State              string `json:"state"`
 	ClientInputID      string `json:"clientInputId,omitempty"`

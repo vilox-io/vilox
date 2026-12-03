@@ -174,6 +174,16 @@ func (o *Orchestrator) networkRuntime(ctx context.Context, w contracts.Workspace
 		} else if request.Times != nil {
 			message += "; exact count unverified without a closed recording window"
 		}
+		if status == "fail" {
+			flows, err := o.Net.BindingFlows(ctx, w.WorkspaceID, a.BindingID)
+			if err != nil {
+				return nil, err
+			}
+			message, err = o.networkCheckFailureMessage(ctx, w, a, len(flows), message)
+			if err != nil {
+				return nil, err
+			}
+		}
 		check, err := o.recordCheck(ctx, w, a, request.ObligationID, "network", strength, status, refs,
 			message, executedCheckRequest{operation, params})
 		if err != nil {

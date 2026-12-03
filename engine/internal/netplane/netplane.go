@@ -247,7 +247,7 @@ func (n *Netplane) ValidateCaptureSelection(ctx context.Context, workspace, sess
 	if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &s); err != nil {
 		return s, err
 	}
-	if s.SessionID != sessionID || s.DeviceID != deviceID || s.State != "active" || s.Owner.Kind != "manual" {
+	if s.SessionID != sessionID || s.DeviceID != "" && s.DeviceID != deviceID || s.State != "active" || s.Owner.Kind != "manual" {
 		return s, &CapturePreparationError{Session: s, Code: "NETWORK_CAPTURE_SESSION_NOT_READY"}
 	}
 	return s, nil
@@ -435,7 +435,7 @@ func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope
 		n.mu.Unlock()
 		return info, errors.New("NETWORK_SESSION_OWNER_CHANGED")
 	}
-	if l.session.DeviceID != device {
+	if l.session.DeviceID != "" && l.session.DeviceID != device {
 		n.mu.Unlock()
 		return info, errors.New("NETWORK_CAPTURE_RUN_SCOPE_CHANGED")
 	}
@@ -858,7 +858,7 @@ func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run
 		n.mu.Unlock()
 		return "", errors.New("FORBIDDEN")
 	}
-	if sessionID == "" || s.SessionID != sessionID || device == "" || s.DeviceID != device {
+	if sessionID == "" || s.SessionID != sessionID || device == "" || s.DeviceID != "" && s.DeviceID != device {
 		n.mu.Unlock()
 		return "", errors.New("NETWORK_SESSION_DEVICE_MISMATCH")
 	}

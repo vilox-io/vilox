@@ -129,13 +129,12 @@ func (a *Authority) reattach(ctx context.Context, workspace string, expected con
 	}
 	current.Readiness["program"] = attached.Readiness["program"]
 	current.Readiness["boot"] = attached.Readiness["boot"]
-	current.BootIdentity, current.ConnectionGeneration = attached.BootIdentity, attached.ConnectionGeneration
+	current.BootIdentity = attached.BootIdentity
 	current.Control = readyControl(current, "same executor reattached through its pinned native connection")
 	if attached.Control.Status == "disconnected" {
 		current.Control = attached.Control
 	}
 	source.CandidateDevice = current
-	source.BindingProof["connectionGeneration"] = current.ConnectionGeneration
 	source.BindingProof["bootIdentity"] = current.BootIdentity
 	source.BindingProof["bootIdentitySource"] = ""
 	source.BindingProof["bootIdentityError"] = ""
@@ -144,7 +143,7 @@ func (a *Authority) reattach(ctx context.Context, workspace string, expected con
 	} else {
 		source.BindingProof["bootIdentityError"] = boot.Basis
 	}
-	err := a.Store.Batch(ctx, []store.Doc{{Kind: "device", ID: current.DeviceID, Value: current}, {Kind: "preparation", ID: source.PreparationID, Workspace: source.WorkspaceID, Value: source}}, "device.connection_changed", current.DeviceID, map[string]any{"connectionGeneration": current.ConnectionGeneration})
+	err := a.Store.Batch(ctx, []store.Doc{{Kind: "device", ID: current.DeviceID, Value: current}, {Kind: "preparation", ID: source.PreparationID, Workspace: source.WorkspaceID, Value: source}}, "device.connection_changed", current.DeviceID, nil)
 	lock.Unlock()
 	if err != nil {
 		return current, err
