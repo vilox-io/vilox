@@ -3,7 +3,6 @@ package netplane
 import (
 	"context"
 	"crypto/rand"
-	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/devicehostroute"
 	"dev.vilox/engine/internal/digest"
@@ -114,17 +113,13 @@ type listener struct {
 	captureRestoring bool
 	iosLifetimeID    string
 	endpoints        map[string]*attemptEndpoint
-	materials        *captureMaterialPage
 }
 type Netplane struct {
-	DB                  *store.Store
-	Evidence            *evidence.Store
-	Routes              *proxyroute.Manager
-	HostRoutes          *devicehostroute.Manager
-	ReadCaptureTrust    func(context.Context, contracts.Device, contracts.NativeCaptureTrustRequest) (bool, error)
-	HarmonyCertificates harmonyCertificateAdapter
+	DB         *store.Store
+	Evidence   *evidence.Store
+	Routes     *proxyroute.Manager
+	HostRoutes *devicehostroute.Manager
 	// Serializes source intents across route calls, which must run outside mu.
-	hostRouteMu   sync.Mutex
 	mu            sync.Mutex
 	listeners     map[string]*listener
 	drain         time.Duration
@@ -132,9 +127,6 @@ type Netplane struct {
 	ruleMemory    *captureMemory
 	shuttingDown  bool
 	cursorKey     [32]byte
-	// Memory-only count of closures running in this process, keyed by
-	// Session. Guarded by mu. Zero after an Engine restart by construction.
-	closuresInFlight map[string]int
 	// Serializes one source lifecycle mutation and closure per Session without
 	// holding a non-reentrant mutex across device I/O. Guarded by mu.
 	sessionLifecycle map[string]*sessionLifecycleState
@@ -250,23 +242,46 @@ func capturePersistence(ctx context.Context) (context.Context, context.CancelFun
 	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 }
 
-func captureAuthorize(p authz.Principal, workspace, scope string) error {
-	if p.ID == "" {
-		return errors.New("FORBIDDEN")
+// CapturePreparationError carries the current Session preparation facts before
+// a Run or device input is dispatched. The caller can present its one owning
+// Session, rather than manufacturing a failed case for missing system rights.
+type CapturePreparationError struct {
+	Session Session
+	Code    string
+}
+
+func (e *CapturePreparationError) Error() string { return e.Code }
+
+// ValidateCaptureSelection admits the owner of the one live device Session.
+// Capture scope, CA material and device identity belong to the capture source,
+// which is no longer prepared here.
+func (n *Netplane) ValidateCaptureSelection(ctx context.Context, workspace, sessionID, deviceID, definitionHash, appID string) (Session, error) {
+	var s Session
+	if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &s); err != nil {
+		return s, err
 	}
-	return p.Require(scope, workspace, false)
+	if s.SessionID != sessionID || s.DeviceID != deviceID || s.State != "active" || s.Owner.Kind != "manual" {
+		return s, &CapturePreparationError{Session: s, Code: "NETWORK_CAPTURE_SESSION_NOT_READY"}
+	}
+	return s, nil
 }
 
-func capturePermissionAdmissible(c contracts.NetworkSessionCapture) bool {
-	return c.Facts.Permission == "granted" || c.Facts.Platform == "harmony" && c.Facts.Permission == "unknown"
+func captureCurrentSession(ctx context.Context, n *Netplane, workspace, id string) (Session, error) {
+	var s Session
+	_, err := n.DB.GetInWorkspace(ctx, "network_session", id, workspace, &s)
+	if errors.Is(err, store.ErrNotFound) {
+		return s, errors.New("NETWORK_SESSION_OWNER_CHANGED")
+	}
+	return s, err
 }
 
-// NetworkTestDeviceScopeMatches compares the prepared execution carrier.
-func NetworkTestDeviceScopeMatches(s Session, d contracts.Device) bool {
-	scope := s.Capture.Scope
-	return scope.DeviceIdentity != "" && scope.DeviceIdentity == d.PlatformIdentityRef &&
-		scope.BootIdentity != "" && scope.BootIdentity == d.BootIdentity &&
-		boundConnectionGeneration(s) != "" && boundConnectionGeneration(s) == d.ConnectionGeneration
+// The active owner is singular. Handover records the manual resource owner for
+// return, rather than retaining a second mutable principalId on Session.
+func sessionPrincipal(s Session) string {
+	if s.Owner.Kind == "manual" {
+		return s.Owner.PrincipalID
+	}
+	return s.Handover.ManualOwner.PrincipalID
 }
 
 func (n *Netplane) open(ctx context.Context, s Session, expected *int64) (Session, error) {
@@ -406,9 +421,6 @@ func (n *Netplane) ActivateRun(ctx context.Context, workspace, device, owner, se
 	if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &sourceSession); err != nil {
 		return contracts.Binding{}, err
 	}
-	if isHostRouteCapture(sourceSession) {
-		return n.activateHostRouteRun(ctx, workspace, device, owner, sessionID, attemptID, client, networkScope, rules, environment)
-	}
 	environmentPlan, err := compileNetworkEnvironment(environment)
 	if err != nil {
 		return contracts.Binding{}, err
@@ -426,21 +438,10 @@ func (n *Netplane) ActivateRun(ctx context.Context, workspace, device, owner, se
 	if err != nil {
 		return contracts.Binding{}, err
 	}
-	if isExplicitProxyCapture(sourceSession) {
-		if sourceSession.DeviceID != device || !explicitProxyRunGranted(sourceSession, owner, client.DefinitionHash) {
-			return contracts.Binding{}, errors.New("NETWORK_CAPTURE_RUN_SCOPE_CHANGED")
-		}
-		// The client connects to the prepared Session address throughout the Run.
-		return n.activate(ctx, workspace, device, owner, "run", sessionID, attemptID, saved.Revision, rules, &sourceSession,
-			func(contracts.Binding) ([]store.Doc, error) { return n.explicitProxyGuardsLocked(ctx, sourceSession) }, nil, environmentPlan)
+	if sourceSession.DeviceID != device {
+		return contracts.Binding{}, errors.New("NETWORK_CAPTURE_RUN_SCOPE_CHANGED")
 	}
-	if sourceSession.Capture.State == "" {
-		if sourceSession.DeviceID != device {
-			return contracts.Binding{}, errors.New("NETWORK_CAPTURE_RUN_SCOPE_CHANGED")
-		}
-		return n.activate(ctx, workspace, device, owner, "run", sessionID, attemptID, saved.Revision, rules, &sourceSession, nil, nil, environmentPlan)
-	}
-	return contracts.Binding{}, errors.New("NETWORK_CAPTURE_SCOPE_UNAVAILABLE")
+	return n.activate(ctx, workspace, device, owner, "run", sessionID, attemptID, saved.Revision, rules, &sourceSession, nil, nil, environmentPlan)
 }
 func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope, sessionID, revision, ruleRevision string, rules []Rule, expected *Session, guard func(contracts.Binding) ([]store.Doc, error), endpoint *attemptEndpoint, environment *networkEnvironment) (info contracts.Binding, err error) {
 	defer func() { info.Environment = cloneNetworkEnvironment(info.Environment) }()
@@ -480,10 +481,6 @@ func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope
 		l.current != nil && l.current.Info.OwnerScope != "run") {
 		n.mu.Unlock()
 		return info, errors.New("NETWORK_RUN_ADMISSION_CHANGED")
-	}
-	if scope == "run" && isExplicitProxyCapture(session) && (l.current != nil || len(l.pending) != 0 || len(l.endpoints) != 0) {
-		n.mu.Unlock()
-		return info, errors.New("NETWORK_PREVIOUS_ATTEMPT_NOT_CLOSED")
 	}
 	if l.current != nil && l.current.Info.State == "prepared" {
 		n.mu.Unlock()
@@ -790,10 +787,6 @@ func (n *Netplane) edit(ctx context.Context, workspace, id, generation string, r
 		return s, errors.New("generation exhausted")
 	}
 	wasActive := s.State == "active"
-	if isHostRouteCapture(s) {
-		s.Capture.Facts.TrafficVerified = false
-		s.Capture.UpdatedAt = store.Now()
-	}
 	s.Generation = strconv.FormatUint(num+1, 10)
 	s.Rules = rules
 	s.RuleRevision, s.MockStates = source.RuleRevision, source.StatePins[id]
@@ -925,7 +918,7 @@ func sameSessionControl(a, b Session) bool {
 		a.RouteID == b.RouteID && a.Capture.Facts.HostCaptureID == b.Capture.Facts.HostCaptureID && a.Capture.Facts.NativeCaptureID == b.Capture.Facts.NativeCaptureID && a.Capture.Facts.HostRouteID == b.Capture.Facts.HostRouteID && a.Capture.Facts.HostRouteAttachmentID == b.Capture.Facts.HostRouteAttachmentID && a.Address == b.Address && a.SourceAddress == b.SourceAddress && !a.RulesOmitted && !b.RulesOmitted
 }
 
-func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run string) (selected string, resultErr error) {
+func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run string) (string, error) {
 	ctx, release, lifecycleErr := n.beginSessionLifecycleOperation(ctx, sessionID)
 	if lifecycleErr != nil {
 		return "", lifecycleErr
@@ -937,26 +930,6 @@ func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run
 	}
 	if before.Owner.Kind != "manual" {
 		return "", errors.New("NETWORK_SESSION_OWNER_CHANGED")
-	}
-	if before.Capture.State != "" {
-		if err := n.captureRunAdmissionLocked(ctx, before, run); err != nil {
-			return "", err
-		}
-	}
-	if err := n.suspendSessionCapture(ctx, before); err != nil {
-		return "", err
-	}
-	if isHostRouteCapture(before) {
-		defer func() {
-			if selected == "" {
-				cleanup, cancel := capturePersistence(ctx)
-				defer cancel()
-				resultErr = errors.Join(resultErr, n.rollbackHostRouteBorrow(cleanup, before, run))
-			}
-		}()
-		if err := n.borrowHostRoute(ctx, before, run); err != nil {
-			return "", err
-		}
 	}
 	wsRevision, days, e := n.snapshotPolicy(ctx, workspace)
 	if e != nil {
@@ -990,7 +963,7 @@ func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run
 		n.mu.Unlock()
 		return "", errors.New("MANUAL_NETWORK_BUSY")
 	}
-	if !isHostRouteCapture(s) && s.RouteID != "" {
+	if s.RouteID != "" {
 		var route contracts.ProxyRoute
 		if _, err := n.DB.GetInWorkspace(ctx, "proxy_route", s.RouteID, workspace, &route); err != nil || route.State != "ready" {
 			n.mu.Unlock()
@@ -1000,25 +973,6 @@ func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run
 	if l.current == nil || l.current.Info.OwnerScope != "manual" {
 		n.mu.Unlock()
 		return "", errors.New("NETWORK_SESSION_OWNER_CHANGED")
-	}
-	if s.Capture.State != "" {
-		if e := n.captureRunAdmissionLocked(ctx, s, run); e != nil {
-			n.mu.Unlock()
-			return "", e
-		}
-	}
-	captureGuards, e := n.captureAdmissionLocked(ctx, s)
-	if e != nil {
-		n.mu.Unlock()
-		return "", e
-	}
-	if isHostRouteCapture(s) {
-		var lease hostRouteRun
-		if _, e = n.DB.GetInWorkspace(ctx, "host_route_run", s.SessionID+":"+run, workspace, &lease); e != nil {
-			n.mu.Unlock()
-			return "", e
-		}
-		captureGuards = append(captureGuards, n.HostRoutes.CaptureLeaseGuards(lease.Selection, lease.LeaseID)...)
 	}
 	snapshot, e := n.snapshotFor(ctx, s, "borrow", "sealing", run, days)
 	if e != nil {
@@ -1033,7 +987,7 @@ func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run
 	s.Capture.GrantedRunID = run
 	s.Owner = contracts.NetworkSessionOwner{Kind: "run", RunID: run, DefinitionHash: s.Capture.Scope.Authority.DefinitionHash}
 	restore := contracts.ResourceClosure{ResourceID: run + ":restore:" + s.SessionID, Kind: "manual_network_restore", OwnerScope: "run", OwnerID: run, DeviceID: device, Status: "pending", Metadata: map[string]any{"snapshotId": snapshot.SnapshotID}}
-	if e = n.DB.Batch(ctx, append(captureGuards, store.Doc{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &wsRevision, ReadOnly: true}, store.Doc{Kind: "network_session", ID: s.SessionID, Workspace: workspace, Value: s, Expected: &rev}, store.Doc{Kind: "closure", ID: restore.ResourceID, Workspace: workspace, Value: restore}, store.Doc{Kind: "manual_network_snapshot", ID: snapshot.SnapshotID, Workspace: workspace, Value: snapshot, CreateOnly: true}), "network.borrowed", s.SessionID, map[string]any{"snapshotId": snapshot.SnapshotID}); e != nil {
+	if e = n.DB.Batch(ctx, []store.Doc{{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &wsRevision, ReadOnly: true}, {Kind: "network_session", ID: s.SessionID, Workspace: workspace, Value: s, Expected: &rev}, {Kind: "closure", ID: restore.ResourceID, Workspace: workspace, Value: restore}, {Kind: "manual_network_snapshot", ID: snapshot.SnapshotID, Workspace: workspace, Value: snapshot, CreateOnly: true}}, "network.borrowed", s.SessionID, map[string]any{"snapshotId": snapshot.SnapshotID}); e != nil {
 		n.mu.Unlock()
 		return "", e
 	}
@@ -1064,9 +1018,6 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 	if e != nil {
 		return Session{}, e
 	}
-	if isHostRouteCapture(s) && s.Owner.Kind == "run" {
-		return n.resumeHostRouteRun(ctx, workspace, expected)
-	}
 	if !sameSessionControl(s, expected) {
 		return Session{}, store.ErrConflict
 	}
@@ -1077,13 +1028,6 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 		return s, errors.New("NETWORK_BUSY")
 	}
 	if !hasListener {
-		for _, closeSource := range []func(context.Context, string, string, bool) error{
-			n.closeHostRouteSessionCapture,
-		} {
-			if err := closeSource(ctx, workspace, s.SessionID, true); err != nil {
-				slog.Warn("close session left without listener", "sessionId", s.SessionID, "error", err)
-			}
-		}
 		if s.RouteID != "" && n.Routes != nil {
 			persist, cancel := capturePersistence(ctx)
 			_, routeErr := n.Routes.Close(persist, workspace, s.RouteID)
@@ -1122,10 +1066,6 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 		latest.State = "active"
 		latest.Capture.GrantedRunID = ""
 		latest.Owner = contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: sessionPrincipal(latest)}
-		if isHostRouteCapture(latest) {
-			latest.Capture.Facts.TrafficVerified = false
-			latest.Capture.UpdatedAt = store.Now()
-		}
 		latest.BindingID = binding.BindingID
 		latest.MockSetID, latest.MockRevision = binding.MockSetID, binding.MockRevision
 		latest.RuleRevision, latest.MockStates = binding.RuleRevision, binding.MockStates
@@ -1138,7 +1078,7 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 	}
 	// activate publishes the final session while holding n.mu; no later owner
 	// may be overwritten here after its critical section has ended.
-	return n.settleManualCapture(ctx, final.Owner, final)
+	return final, nil
 }
 
 func (n *Netplane) BindingFlows(ctx context.Context, workspace, binding string) ([]contracts.Flow, error) {

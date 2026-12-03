@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"reflect"
 
 	"dev.vilox/engine/internal/contracts"
@@ -51,7 +50,7 @@ func (o *Orchestrator) assignmentDevice(ctx context.Context, run contracts.Run, 
 
 // Assign changes the ownership of never-started cells as one CAS transaction.
 // An attempt is irreversible provenance, irrespective of its eventual verdict.
-func (o *Orchestrator) Assign(ctx context.Context, workspace, runID string, expected int64, changes []contracts.RunAssignmentChange, sessions map[string]string) (contracts.Run, error) {
+func (o *Orchestrator) Assign(ctx context.Context, workspace, runID string, expected int64, changes []contracts.RunAssignmentChange) (contracts.Run, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	run, revision, err := o.storedRun(ctx, workspace, runID)
@@ -139,46 +138,7 @@ func (o *Orchestrator) Assign(ctx context.Context, workspace, runID string, expe
 			return run, errors.New("RUN_ASSIGNMENT_TARGET_MISMATCH")
 		}
 	}
-	network := maps.Clone(run.NetworkSessions)
-	if network == nil && len(sessions) > 0 {
-		network = map[string]string{}
-	}
-	for device, session := range sessions {
-		if _, exists := admitted[device]; !exists {
-			return run, errors.New("NETWORK_SESSION_SELECTION_INVALID")
-		}
-		if network[device] == session {
-			continue
-		}
-		if _, active := o.assignmentLanes.Load(run.RunID + "/" + device); active {
-			return run, errors.New("RUN_ASSIGNMENT_NETWORK_IN_USE")
-		}
-		if admitted[device].HoldID != "" {
-			return run, errors.New("RUN_ASSIGNMENT_NETWORK_IN_USE")
-		}
-		if previous := network[device]; previous != "" {
-			// This map selects the next lane's session. Preserve the old selection
-			// until the old lane has released its hold and returned its session.
-			// Historical attempts keep their original binding and evidence.
-			var original contracts.NetworkSession
-			revision, readErr := o.Store.GetInWorkspace(ctx, "network_session", previous, workspace, &original)
-			if readErr != nil {
-				return run, readErr
-			}
-			if original.DeviceID != device || original.Owner.RunID == runID || (original.State != "active" && original.State != "ended") {
-				return run, errors.New("RUN_ASSIGNMENT_NETWORK_IN_USE")
-			}
-			docs = append(docs, store.Doc{Kind: "network_session", ID: previous, Workspace: workspace, Expected: &revision, ReadOnly: true})
-		}
-		network[device] = session
-	}
-	selected := map[string]string{}
-	for _, device := range added {
-		if session := network[device]; session != "" {
-			selected[device] = session
-		}
-	}
-	if err = o.validateDeviceAdmission(ctx, definition, added, selected); err != nil {
+	if err = o.validateDeviceAdmission(ctx, definition, added); err != nil {
 		return run, err
 	}
 	// Keep a case in the queue if its replacement cannot run the frozen
@@ -189,23 +149,18 @@ func (o *Orchestrator) Assign(ctx context.Context, workspace, runID string, expe
 			needs[change.DeviceID] = true
 		}
 	}
-	resolved, err := o.requireNetworkSessions(ctx, workspace, run.DefinitionHash, added, selected, needs)
+	resolved, err := o.requireNetworkSessions(ctx, workspace, run.DefinitionHash, added, needs)
 	if err != nil {
 		return run, err
 	}
-	for device, session := range resolved {
-		if selected[device] == "" {
-			// A lane that already passed Borrow cannot gain a Session afterwards.
-			if _, active := o.assignmentLanes.Load(run.RunID + "/" + device); active || admitted[device].HoldID != "" {
-				return run, errors.New("RUN_ASSIGNMENT_NETWORK_IN_USE")
-			}
-			if network == nil {
-				network = map[string]string{}
-			}
-			network[device] = session
+	if len(resolved) > 0 {
+		if run.NetworkSessions == nil {
+			run.NetworkSessions = map[string]string{}
+		}
+		for device, session := range resolved {
+			run.NetworkSessions[device] = session
 		}
 	}
-	run.NetworkSessions = network
 	run.AssignmentRevision++
 	for i := range run.Assignments {
 		for _, change := range changes {

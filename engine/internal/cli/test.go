@@ -30,7 +30,6 @@ type TestOptions struct {
 	Project                string
 	Definition             string
 	SourceRun              string
-	NetworkSessions        map[string]string
 	ShardIndex, ShardCount int
 	AllowFlaky             bool
 	Watch                  bool
@@ -66,7 +65,7 @@ func ParseTest(args []string) (TestOptions, error) {
 			}
 			continue
 		}
-		if key != "--device" && key != "--coverage" && key != "--project" && key != "--definition" && key != "--source-run" && key != "--network-sessions" && key != "--shard" && key != "--reporter" {
+		if key != "--device" && key != "--coverage" && key != "--project" && key != "--definition" && key != "--source-run" && key != "--shard" && key != "--reporter" {
 			return o, usage("unknown test option: %s", key)
 		}
 		if key != "--device" && key != "--coverage" && seen[key] {
@@ -121,15 +120,6 @@ func ParseTest(args []string) (TestOptions, error) {
 			o.Definition = value
 		case "--source-run":
 			o.SourceRun = value
-		case "--network-sessions":
-			if err := json.Unmarshal([]byte(value), &o.NetworkSessions); err != nil || o.NetworkSessions == nil {
-				return o, usage("--network-sessions requires a JSON object mapping device IDs to session IDs")
-			}
-			for device, session := range o.NetworkSessions {
-				if strings.TrimSpace(device) == "" || strings.TrimSpace(session) == "" {
-					return o, usage("--network-sessions requires non-empty device IDs and session IDs")
-				}
-			}
 		case "--shard":
 			a, b, ok := strings.Cut(value, "/")
 			o.ShardIndex, _ = strconv.Atoi(a)
@@ -148,19 +138,6 @@ func ParseTest(args []string) (TestOptions, error) {
 	return o, nil
 }
 
-func validateNetworkSessionDevices(devices []string, sessions map[string]string) error {
-	for device := range sessions {
-		selected := false
-		for _, id := range devices {
-			selected = selected || id == device
-		}
-		if !selected {
-			return usage("--network-sessions device %q is not selected by --device or --project", device)
-		}
-	}
-	return nil
-}
-
 // StartTest freezes the exact collected definition before starting a run. It never
 // acquires a device or dispatches a test after a failed collection/selection.
 func StartTest(ctx context.Context, c Caller, workspace string, o TestOptions) (json.RawMessage, error) {
@@ -175,11 +152,6 @@ func StartTest(ctx context.Context, c Caller, workspace string, o TestOptions) (
 	}
 	if o.Devices == nil {
 		o.Devices = []string{}
-	}
-	if o.Project == "" {
-		if err := validateNetworkSessionDevices(o.Devices, o.NetworkSessions); err != nil {
-			return nil, err
-		}
 	}
 	var w contracts.Workspace
 	if o.Definition == "" && len(o.Files) == 0 {
@@ -278,9 +250,6 @@ func StartTest(ctx context.Context, c Caller, workspace string, o TestOptions) (
 					}
 				}
 			}
-			if err := validateNetworkSessionDevices(o.Devices, o.NetworkSessions); err != nil {
-				return nil, err
-			}
 		}
 		if o.ShardCount > 0 {
 			selected := []string{}
@@ -332,9 +301,6 @@ func StartTest(ctx context.Context, c Caller, workspace string, o TestOptions) (
 		hash = version.DefinitionHash
 	}
 	params := map[string]any{"definitionHash": hash, "deviceIds": o.Devices, "coverageTargets": o.CoverageTargets, "allowFlaky": o.AllowFlaky}
-	if len(o.NetworkSessions) > 0 {
-		params["networkSessions"] = o.NetworkSessions
-	}
 	if o.SourceRun != "" {
 		params["sourceRunId"] = o.SourceRun
 	}

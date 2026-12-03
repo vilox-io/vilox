@@ -381,7 +381,7 @@ export function App() {
           </>)}
           {page === "runs" && archive && <ReportView
             key={archive.readerId} report={archive.report} archive={archive}
-            workspace={archive.report.workspaceId} sessions={[]} online={false}
+            workspace={archive.report.workspaceId} online={false}
             perform={perform} back={closeImportedReport}
           />}
           {page === "runs" && !archive &&
@@ -391,7 +391,6 @@ export function App() {
                 key={report.run.runId}
                 report={report}
                 runs={runs}
-                sessions={sessions}
                 online={online}
                 workspace={workspace}
                 perform={perform}
@@ -401,7 +400,6 @@ export function App() {
                   setRerunSource({ workspaceId: workspace, runId: run.runId });
                   studio.setWorkbenchDefinition(run.definitionHash);
                   studio.setWorkbenchDevices(run.deviceIds);
-                  studio.setWorkbenchNetworkSessions(run.networkSessions ?? {});
                   setDialog("run");
                 }}
               />
@@ -445,7 +443,6 @@ export function App() {
               devices={devices}
               sessions={sessions}
               deviceId={studio.selectedDeviceId}
-              deviceApps={Object.fromEntries(devices.flatMap(device => activeWorkspace?.apps[device.platform] ? [[device.deviceId, activeWorkspace.apps[device.platform]]] : []))}
               online={online}
               perform={perform}
             />
@@ -504,23 +501,19 @@ export function App() {
               sourceRunId={rerunSource?.workspaceId === workspace ? rerunSource.runId : undefined}
               online={online}
               perform={perform}
-              deviceApps={Object.fromEntries(devices.flatMap(device => activeWorkspace?.apps[device.platform] ? [[device.deviceId, activeWorkspace.apps[device.platform]]] : []))}
               devices={devices}
               versions={versions}
-              sessions={sessions}
-              initialNetworkSessions={studio.workbenchNetworkSessions}
               initialDefinition={studio.workbenchDefinition}
               initialDevices={studio.workbenchDevices.length ? studio.workbenchDevices : studio.selectedDeviceId ? [studio.selectedDeviceId] : []}
               onStarted={run => {
                 studio.setWorkbenchDefinition(run.definitionHash);
                 studio.setWorkbenchDevices(run.deviceIds);
-                studio.setWorkbenchNetworkSessions(run.networkSessions ?? {});
                 setDialog(null); setSelectedRun(run); setReport(null); setPage("runs");
               }}
             />
           </>) : (<>
             {historyControls("sessions", "网络会话")}
-            <GoalExecution embedded workspace={workspace} devices={devices} sessions={sessions} online={online}
+            <GoalExecution embedded workspace={workspace} devices={devices} online={online}
               perform={perform} initialDevices={exploreDevices} openRun={run => {
                 setSelectedRun(run); setReport(null); setDialog(null); setPage("runs");
               }} />

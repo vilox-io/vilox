@@ -1,11 +1,10 @@
 import { deviceLabel, deviceState } from "../device-state";
-import { TaskNetworkPreparation } from "./NetworkCapture";
 import { useRunSubmission } from "../run-submission";
 import { useEffect, useState } from "react";
 import { call } from "../bridge";
 import { APP_PLATFORMS, workspaceApps } from "../workspace-apps";
 import { PathPicker } from "../native-picker";
-import type { Perform, Draft, Session } from "../types";
+import type { Perform, Draft } from "../types";
 import type {
   Device,
   Workspace,
@@ -101,42 +100,37 @@ export function WorkspaceForm({
   );
 }
 export function RunForm({
-  workspace, devices, versions, sessions, online, perform, deviceApps,
-  initialDefinition = "", initialDevices = [], initialNetworkSessions = {}, sourceRunId, onStarted,
+  workspace, devices, versions, online, perform,
+  initialDefinition = "", initialDevices = [], sourceRunId, onStarted,
 }: {
-  workspace: string; devices: Device[]; versions: CaseVersion[]; sessions: Session[];
-  online: boolean; perform: Perform; deviceApps: Record<string, string>;
-  initialDefinition?: string; initialDevices?: string[]; initialNetworkSessions?: Record<string, string>;
+  workspace: string; devices: Device[]; versions: CaseVersion[];
+  online: boolean; perform: Perform;
+  initialDefinition?: string; initialDevices?: string[];
   sourceRunId?: string;
   onStarted: (run: Run) => void;
 }) {
   const [definitionHash, setDefinitionHash] = useState(initialDefinition);
   const [deviceIds, setDeviceIds] = useState(initialDevices);
   const [coverageTargets, setCoverageTargets] = useState<RunCoverageTarget[]>([]);
-  const [networkSessions, setNetworkSessions] = useState<Record<string, string>>(initialNetworkSessions);
-  const [networkReady, setNetworkReady] = useState(false);
-  const [partialReady, setPartialReady] = useState(false);
   const [error, setError] = useState("");
   const submission = useRunSubmission(workspace, perform, onStarted);
-  const selectedNetworks = Object.fromEntries(deviceIds.flatMap(deviceId => networkSessions[deviceId] ? [[deviceId, networkSessions[deviceId]]] : []));
-  const needsNetworkApproval = Object.keys(selectedNetworks).length > 0;
   return <form onChange={event => {
     const next = new FormData(event.currentTarget).getAll("devices").map(String);
-    if (next.join("\n") !== deviceIds.join("\n")) { setDeviceIds(next); setNetworkReady(false); }
+    if (next.join("\n") !== deviceIds.join("\n")) setDeviceIds(next);
   }} onSubmit={event => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const selectedDevices = form.getAll("devices").map(String);
     if (!coverageTargets.length) { setError("请明确选择本次覆盖的平台和设备类别。"); return; }
-    if (needsNetworkApproval && !networkReady || !definitionHash || submission.blocked) return;
+    if (!definitionHash || submission.blocked) return;
     void submission.submit({ definitionHash, coverageTargets, deviceIds: selectedDevices, kind: "regression",
       ...(sourceRunId ? { sourceRunId } : {}),
-      allowFlaky: form.get("flaky") === "on", debug: form.get("debug") === "on", networkSessions: selectedNetworks });
+      allowFlaky: form.get("flaky") === "on", debug: form.get("debug") === "on" });
   }}>
-    {sourceRunId && <p>本次运行来源：<code>{sourceRunId}</code>。原报告保持封存；请核对本次版本、设备和网络授权。</p>}
+    {sourceRunId && <p>本次运行来源：<code>{sourceRunId}</code>。原报告保持封存；请核对本次版本和设备。</p>}
     <label>已冻结版本
       <select name="definition" required value={definitionHash} disabled={!online} onChange={event => {
-        setDefinitionHash(event.target.value); setNetworkReady(false); setError("");
+        setDefinitionHash(event.target.value); setError("");
       }}>
         <option value="">选择冻结版本</option>
         {initialDefinition && !versions.some(version => version.definitionHash === initialDefinition) && <option value={initialDefinition}>原冻结版本 · {initialDefinition.slice(0, 16)}</option>}
@@ -144,7 +138,6 @@ export function RunForm({
       </select>
     </label>
     {!versions.length && !initialDefinition && <p className="muted">先在用例页保存、校验并冻结一个版本。</p>}
-    <p className="muted">运行使用所选冻结定义。网络授权中的 App 是当前项目建议，批准前请核对；引擎会按真正冻结的 App 和设备身份校验，不会用当前编辑器改写旧版本。</p>
     <CoverageTargetChoices targets={coverageTargets} onChange={targets => { setCoverageTargets(targets); setError(""); }}
       devices={devices} candidateIds={deviceIds} disabled={!online || submission.busy} />
     <fieldset>
@@ -160,14 +153,9 @@ export function RunForm({
         {deviceLabel(undefined, id)} · 未出现在当前设备清单中；可保留候选或明确取消。
       </label>)}
     </fieldset>
-    {definitionHash && <TaskNetworkPreparation key={workspace + ":" + definitionHash} workspace={workspace} definitionHash={definitionHash}
-      devices={devices} deviceIds={deviceIds} sessions={sessions} selected={networkSessions}
-      emptyDeviceHint="候选池为空，可以先创建任务并等待后续分配设备。选择设备后，再按需准备网络会话；未选择会话不需要网络授权。"
-      online={online} perform={perform} deviceApps={deviceApps} onReady={(ready, partial) => { setNetworkReady(ready); setPartialReady(partial); }}
-      onSelect={(deviceId, sessionId) => { setNetworkSessions(before => ({ ...before, [deviceId]: sessionId })); setNetworkReady(false); }} />}
     <label className="check-label"><input name="debug" type="checkbox" />在每项 SDK 操作前暂停，在运行页逐步放行</label>
     <label className="check-label"><input name="flaky" type="checkbox" />允许不稳定结果使用退出码 0（仍标为不稳定）</label>
     {(error || submission.error) && <p role="alert">{error || submission.error}</p>}
-    <button className="primary" disabled={!online || submission.blocked || !definitionHash || !coverageTargets.length || needsNetworkApproval && !networkReady}>{!deviceIds.length ? "创建任务并等待分配" : partialReady ? "运行并记录未就绪候选" : "发起回归"}</button>
+    <button className="primary" disabled={!online || submission.blocked || !definitionHash || !coverageTargets.length}>{!deviceIds.length ? "创建任务并等待分配" : "发起回归"}</button>
   </form>;
 }

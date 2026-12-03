@@ -124,8 +124,6 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	defer func() { result = errors.Join(result, web.Close(context.Background())) }()
 	n := netplane.New(db, ev)
 	a.PreparationSources = n
-	n.ReadCaptureTrust = registry.ReadCaptureTrust
-	n.HarmonyCertificates = harmonyProvider
 	routeAdapters := map[string]proxyroute.Adapter{}
 	for _, provider := range ps {
 		if adapter, ok := provider.(proxyroute.Adapter); ok {
@@ -230,10 +228,6 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	}
 	defer media.Close()
 	server := &api.Server{DecodeStreams: decodeStreams, Media: media, Store: db, Authority: a, Orchestrator: orch, Net: n, HostRoutes: hostRoutes, SDK: sdk, Evidence: ev, Model: gateway, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
-	// A committed reattach on a new connection generation drives the same
-	// rebind executor for that device's existing Sessions.
-	a.ConnectionChanged = server.AutoRebindDevice
-	orch.RebindRunSession = server.RebindRunSession
 	orch.EnsureRunNetwork = server.EnsureRunNetwork
 	instance := runtimecontrol.Instance{RuntimeID: runtimecontrol.ID("runtime"), StoreID: storeIdentity.ID, StateRoot: c.root, Socket: c.socket, OperatorSocket: server.OperatorSocket, PID: os.Getpid(), StartedAt: store.Now(), Phase: "ready", ProtocolVersion: contracts.ProtocolVersion, SchemaHash: contracts.SchemaHash, WebURL: browserURL}
 	if c.payloadManifest != "" {

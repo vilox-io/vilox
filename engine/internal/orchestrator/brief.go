@@ -258,8 +258,6 @@ func renderBrief(report contracts.RunReport, selected *contracts.Attempt, hash, 
 		fmt.Fprintln(&text, "\n存在未完成的原生输入，本次结果已失败，不提供重跑命令。")
 	case run.Kind == "exploration":
 		fmt.Fprintln(&text, "\n此为探索定义；不能使用 Worker definition 重跑入口。原 explorationDefinition 与生成草稿引用在完整 JSON，需先审阅并冻结可执行用例。")
-	case len(run.NetworkSessions) > 0:
-		fmt.Fprintln(&text, "\n原运行显式借用了网络 Session。当前 CLI test 不接受 networkSessions；需通过 Studio/MCP 按原 definition 重新准备并选择有效 Session 后启动，不能复用旧授权或以无网络命令冒充同场景复现。")
 	default:
 		devices := run.DeviceIDs
 		if selected != nil {

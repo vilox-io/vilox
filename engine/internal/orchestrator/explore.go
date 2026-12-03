@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-func (o *Orchestrator) Explore(ctx context.Context, workspace, hash string, networkSessions map[string]string) (contracts.Run, error) {
+func (o *Orchestrator) Explore(ctx context.Context, workspace, hash string) (contracts.Run, error) {
 	runID := store.ID("explore")
 	ctx, runCtx, finishRun, err := o.admitRun(ctx, workspace, runID)
 	if err != nil {
@@ -33,8 +33,7 @@ func (o *Orchestrator) Explore(ctx context.Context, workspace, hash string, netw
 	if err := o.validateExplorationDefinition(workspace, hash, definition); err != nil {
 		return contracts.Run{}, err
 	}
-	networkSessions = maps.Clone(networkSessions)
-	guard, networkSessions, err := o.validateExplorationAdmission(ctx, workspace, hash, definition, networkSessions)
+	guard, networkSessions, err := o.validateExplorationAdmission(ctx, workspace, hash, definition)
 	if err != nil {
 		return contracts.Run{}, err
 	}
@@ -250,10 +249,7 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 				var binding contracts.Binding
 				if err == nil {
 					client := contracts.NetworkEndpointClient{AppID: definition.Workspace.Apps[executionDevice.Platform], DefinitionHash: r.DefinitionHash, ClientGeneration: hold.HoldID}
-					err = o.prepareAttemptSourceClient(setup, r, networkDefinition, a, hold, networkSession, client)
-					if err == nil {
-						binding, err = o.Net.ActivateRun(setup, r.WorkspaceID, device, r.RunID, networkSession, a.AttemptID, client, executionTest.Options.Network.Scope, rules, environment)
-					}
+					binding, err = o.Net.ActivateRun(setup, r.WorkspaceID, device, r.RunID, networkSession, a.AttemptID, client, executionTest.Options.Network.Scope, rules, environment)
 				}
 				a.BindingID = binding.BindingID
 				if err != nil {

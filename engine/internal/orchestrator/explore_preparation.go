@@ -218,7 +218,7 @@ func (o *Orchestrator) explorationModelConfigurations(ctx context.Context, works
 	return configs, nil
 }
 
-func (o *Orchestrator) validateExplorationAdmission(ctx context.Context, workspace, hash string, definition ExplorationDefinition, sessions map[string]string) (store.Doc, map[string]string, error) {
+func (o *Orchestrator) validateExplorationAdmission(ctx context.Context, workspace, hash string, definition ExplorationDefinition) (store.Doc, map[string]string, error) {
 	current, guard, err := o.workspaceBoundary(ctx, workspace)
 	if err != nil {
 		return store.Doc{}, nil, err
@@ -227,9 +227,6 @@ func (o *Orchestrator) validateExplorationAdmission(ctx context.Context, workspa
 	if current.Root != frozen.Root || !reflect.DeepEqual(current.Apps, frozen.Apps) || !reflect.DeepEqual(current.AllowedApps, frozen.AllowedApps) || !reflect.DeepEqual(current.BackendOrigins, frozen.BackendOrigins) || !reflect.DeepEqual(current.NetworkEnvironment, frozen.NetworkEnvironment) {
 		return store.Doc{}, nil, errors.New("EXPLORATION_WORKSPACE_SCOPE_CHANGED")
 	}
-	if err = o.validateNetworkSelection(ctx, workspace, definition.DeviceIDs, sessions); err != nil {
-		return store.Doc{}, nil, err
-	}
 	for _, id := range definition.DeviceIDs {
 		device, err := o.Authority.Device(ctx, id)
 		if err != nil {
@@ -237,11 +234,6 @@ func (o *Orchestrator) validateExplorationAdmission(ctx context.Context, workspa
 		}
 		if definition.DeviceTargets[id] != (explorationTarget{Platform: device.Platform, RuntimeKind: device.Kind}) {
 			return store.Doc{}, nil, errors.New("EXPLORATION_DEVICE_TARGET_CHANGED")
-		}
-		if sessionID := sessions[id]; sessionID != "" {
-			if _, err := o.Net.ValidateCaptureScopeSelection(ctx, workspace, sessionID, id, hash, frozen.Apps[device.Platform]); err != nil {
-				return store.Doc{}, nil, err
-			}
 		}
 	}
 	needsNetwork, err := explorationNeedsNetwork(definition)
@@ -252,7 +244,7 @@ func (o *Orchestrator) validateExplorationAdmission(ctx context.Context, workspa
 	for _, id := range definition.DeviceIDs {
 		needs[id] = needsNetwork
 	}
-	resolved, err := o.requireNetworkSessions(ctx, workspace, hash, definition.DeviceIDs, sessions, needs)
+	resolved, err := o.requireNetworkSessions(ctx, workspace, hash, definition.DeviceIDs, needs)
 	if err != nil {
 		return store.Doc{}, nil, err
 	}

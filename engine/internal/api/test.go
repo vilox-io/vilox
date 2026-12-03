@@ -32,21 +32,13 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		if err != nil {
 			return nil, err
 		}
-		sessions, err := s.selectedNetworkSessions(ctx, p, r)
-		if err != nil {
-			return nil, err
-		}
-		return s.Orchestrator.QualifyDraftPrepared(ctx, ws, str(x, "caseId"), revision, stringsParam(x, "deviceIds"), sessions, str(x, "project"), str(x, "definitionHash"))
+		return s.Orchestrator.QualifyDraftPrepared(ctx, ws, str(x, "caseId"), revision, stringsParam(x, "deviceIds"), str(x, "project"), str(x, "definitionHash"))
 	case "case.tryDraft":
 		revision, err := decodeParams[int64](x["expectedRevision"])
 		if err != nil {
 			return nil, err
 		}
-		networkSessions, err := s.selectedNetworkSessions(ctx, p, r)
-		if err != nil {
-			return nil, err
-		}
-		return s.Orchestrator.TryDraftPrepared(ctx, ws, str(x, "caseId"), revision, stringsParam(x, "deviceIds"), networkSessions, str(x, "project"), str(x, "definitionHash"))
+		return s.Orchestrator.TryDraftPrepared(ctx, ws, str(x, "caseId"), revision, stringsParam(x, "deviceIds"), str(x, "project"), str(x, "definitionHash"))
 	case "case.planDraft":
 		return s.Orchestrator.PlanDraft(ctx, ws, str(x, "goal"), s.Model)
 	case "case.get":
@@ -111,11 +103,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		if _, exists := x["execute"]; exists {
 			execute = boolean(x, "execute")
 		}
-		networkSessions, selectionErr := s.selectedNetworkSessions(ctx, p, r)
-		if selectionErr != nil {
-			return nil, selectionErr
-		}
-		return s.Orchestrator.SubmitVerification(ctx, ws, str(x, "goal"), object(x, "expected"), str(x, "caseId"), str(x, "definitionHash"), stringsParam(x, "deviceIds"), str(x, "userPath"), object(x, "mock"), documentRefs, execute, networkSessions, boolean(x, "allowFlaky"), base, s.Model, str(x, "project"))
+		return s.Orchestrator.SubmitVerification(ctx, ws, str(x, "goal"), object(x, "expected"), str(x, "caseId"), str(x, "definitionHash"), stringsParam(x, "deviceIds"), str(x, "userPath"), object(x, "mock"), documentRefs, execute, boolean(x, "allowFlaky"), base, s.Model, str(x, "project"))
 	case "verification.status":
 		return s.Orchestrator.VerificationStatus(ctx, ws, str(x, "verificationId"))
 	case "verification.report":
@@ -135,25 +123,17 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		if err != nil {
 			return nil, err
 		}
-		sessions, err := s.selectedNetworkSessions(ctx, p, r)
-		if err != nil {
-			return nil, err
-		}
-		return s.Orchestrator.Assign(ctx, ws, str(x, "runId"), revision, assignments, sessions)
+		return s.Orchestrator.Assign(ctx, ws, str(x, "runId"), revision, assignments)
 	case "run.start":
 		targets, err := decodeParams[[]contracts.RunCoverageTarget](x["coverageTargets"])
 		if err != nil {
 			return nil, err
 		}
-		networkSessions, selectionErr := s.selectedNetworkSessions(ctx, p, r)
-		if selectionErr != nil {
-			return nil, selectionErr
-		}
 		kind := str(x, "kind")
 		if kind == "" {
 			kind = "regression"
 		}
-		return s.Orchestrator.Start(ctx, ws, str(x, "definitionHash"), stringsParam(x, "deviceIds"), kind, orchestrator.StartOptions{CoverageTargets: targets, AllowFlaky: boolean(x, "allowFlaky"), NetworkSessions: networkSessions, Debug: boolean(x, "debug"), SourceRunID: str(x, "sourceRunId")})
+		return s.Orchestrator.Start(ctx, ws, str(x, "definitionHash"), stringsParam(x, "deviceIds"), kind, orchestrator.StartOptions{CoverageTargets: targets, AllowFlaky: boolean(x, "allowFlaky"), Debug: boolean(x, "debug"), SourceRunID: str(x, "sourceRunId")})
 	case "run.list":
 		limit, err := decodeParams[int](x["limit"])
 		if err != nil {
@@ -191,31 +171,10 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		}
 		return s.Orchestrator.PrepareExploration(ctx, ws, stringsParam(x, "deviceIds"), goal)
 	case "explore.start":
-		networkSessions, selectionErr := s.selectedNetworkSessions(ctx, p, r)
-		if selectionErr != nil {
-			return nil, selectionErr
-		}
-		return s.Orchestrator.Explore(ctx, ws, str(x, "definitionHash"), networkSessions)
+		return s.Orchestrator.Explore(ctx, ws, str(x, "definitionHash"))
 	case "model.review":
 		return s.Orchestrator.ModelReview(ctx, ws, str(x, "attemptId"), str(x, "obligationId"), s.Model)
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}
-}
-
-func (s *Server) selectedNetworkSessions(ctx context.Context, p authz.Principal, r contracts.APIRequest) (map[string]string, error) {
-	selected, err := decodeParams[map[string]string](r.Params["networkSessions"])
-	if err != nil {
-		return nil, err
-	}
-	if len(selected) > 0 && !p.IsOperator() {
-		w, err := s.workspace(ctx, r.WorkspaceID)
-		if err != nil {
-			return nil, err
-		}
-		if w.Policy["unattendedBorrowManualNet"] != true {
-			return nil, errors.New("NETWORK_BORROW_POLICY_DENIED")
-		}
-	}
-	return selected, nil
 }

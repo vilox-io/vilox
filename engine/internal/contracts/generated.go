@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "341416d400089cbee75512504d39bb9dcd0e521a30d55173abd9a8772abd27ee"
+const SchemaHash = "8ced446cbaec9b86b9ea86d173d04be3ef3828ab180ec994367ccdf03be4f116"
 const NativeSchemaHash = "f0b7e67fd60e788b54101a804b6a415ee82e03adc88ee5488af500994802690d"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -3212,12 +3212,6 @@ type NetworkCaptureAuthorityScope struct {
 	Authority            NetworkCaptureAuthority `json:"authority"`
 	IosAgentControl      IOSAgentControlScope    `json:"iosAgentControl,omitempty,omitzero"`
 }
-type NetworkCaptureAuthorizeParams struct {
-	SessionID             string `json:"sessionId"`
-	ExpectedGeneration    string `json:"expectedGeneration"`
-	ScopeHash             string `json:"scopeHash"`
-	ConfigurationPlanHash string `json:"configurationPlanHash,omitempty,omitzero"`
-}
 type NetworkCaptureCarrier struct {
 	CarrierID            string                     `json:"carrierId"`
 	WorkspaceID          string                     `json:"workspaceId"`
@@ -3248,17 +3242,6 @@ type NetworkCaptureDecode struct {
 	SchemaRoots            []string          `json:"schemaRoots,omitempty,omitzero"`
 	Framed                 *bool             `json:"framed,omitempty,omitzero"`
 	SchemaDescriptorBase64 string            `json:"schemaDescriptorBase64,omitempty,omitzero"`
-}
-type NetworkCaptureEnvironment struct {
-	Platform               string           `json:"platform"`
-	RequestedScopes        []string         `json:"requestedScopes"`
-	HostProxy              IOSProxySnapshot `json:"hostProxy,omitempty,omitzero"`
-	Limitations            []string         `json:"limitations"`
-	CaptureMode            string           `json:"captureMode"`
-	CaptureAvailable       bool             `json:"captureAvailable"`
-	HostRouteAvailable     bool             `json:"hostRouteAvailable"`
-	CaptureErrorCode       string           `json:"captureErrorCode,omitempty,omitzero"`
-	ExplicitProxyAvailable bool             `json:"explicitProxyAvailable"`
 }
 type NetworkCaptureFacts struct {
 	Platform                            string                                  `json:"platform"`
@@ -3301,33 +3284,10 @@ type NetworkCaptureGrant struct {
 	ApprovedBy string                       `json:"approvedBy"`
 	ApprovedAt string                       `json:"approvedAt"`
 }
-type NetworkCaptureMaterials struct {
-	CaDer         string                       `json:"caDer"`
-	Profile       string                       `json:"profile,omitempty,omitzero"`
-	GuideHtml     string                       `json:"guideHtml"`
-	QrPng         string                       `json:"qrPng,omitempty,omitzero"`
-	QrURL         string                       `json:"qrUrl,omitempty,omitzero"`
-	Sha256        map[string]string            `json:"sha256"`
-	ProfileSigned bool                         `json:"profileSigned"`
-	Installed     bool                         `json:"installed"`
-	TrustVerified bool                         `json:"trustVerified"`
-	Platform      string                       `json:"platform"`
-	CaMaterial    *HarmonyCertificateOperation `json:"caMaterial,omitempty,omitzero"`
-}
-type NetworkCapturePrepareParams struct {
-	SessionID          string                  `json:"sessionId"`
-	ExpectedGeneration string                  `json:"expectedGeneration"`
-	CaptureScope       NetworkCaptureScope     `json:"captureScope"`
-	ServiceIDs         []string                `json:"serviceIds"`
-	Authority          NetworkCaptureAuthority `json:"authority"`
-}
 type NetworkCaptureScope struct {
 	Kind        string   `json:"kind"`
 	AppIDs      []string `json:"appIds,omitempty,omitzero"`
 	HostRouteID string   `json:"hostRouteId,omitempty,omitzero"`
-}
-type NetworkCaptureSessionParams struct {
-	SessionID string `json:"sessionId"`
 }
 type NetworkCaptureSourceTerminationRequest struct {
 	PreparationID                  string `json:"preparationId"`
@@ -4868,7 +4828,7 @@ var Methods = map[string]MethodInfo{
 	"evidence.read":                    {"view", false, false, "required", "trace evidence", "vilox_trace", "view", "evidence.read through the authoritative Vilox Engine.", "rpc", false},
 	"network.status":                   {"view", false, false, "required", "net capture status", "vilox_net_capture", "view", "network.status through the authoritative Vilox Engine.", "rpc", false},
 	"network.flows":                    {"view", false, false, "required", "net capture flows", "vilox_net_capture", "view", "network.flows through the authoritative Vilox Engine.", "rpc", false},
-	"network.open":                     {"network.manual", true, false, "required", "net capture start", "vilox_net_capture", "network", "Open one independent capture/Mock listener. With automatic:true, resolve the selected prepared device topology and addresses without manual IP entry; no system proxy or capture scope is changed by opening the listener. Explicit address mode also supports computer clients.", "rpc", false},
+	"network.open":                     {"network.manual", true, false, "required", "net capture start", "vilox_net_capture", "network", "Open one independent explicit capture/Mock listener. No system proxy or capture scope is changed by opening the listener; explicit address mode also supports computer clients.", "rpc", false},
 	"network.apply":                    {"network.manual", true, false, "required", "net mock apply", "vilox_net_mock", "network", "network.apply through the authoritative Vilox Engine.", "rpc", false},
 	"network.close":                    {"network.manual", true, false, "required", "net capture close", "vilox_net_capture", "network", "Close the owned network session. Optional sourceTermination requires a human principal, retires only the exact owned capture/control source, and preserves original uncertain operation history.", "caller", false},
 	"network.ca":                       {"network.manual", false, false, "required", "net capture ca", "vilox_net_capture", "network", "network.ca through the authoritative Vilox Engine.", "rpc", false},
@@ -4955,11 +4915,6 @@ var Methods = map[string]MethodInfo{
 	"network.decodeStream.open":        {"network.manual", true, false, "required", "net capture stream open", "vilox_net_capture", "network", "Version-pinned, principal-owned incremental decoding of immutable Flow evidence. Source completeness and actual process retirement are independent facts.", "caller", false},
 	"network.decodeStream.read":        {"view", false, false, "required", "net capture stream read", "vilox_net_capture", "view", "Version-pinned, principal-owned incremental decoding of immutable Flow evidence. Source completeness and actual process retirement are independent facts.", "caller", false},
 	"network.decodeStream.close":       {"network.manual", true, false, "required", "net capture stream close", "vilox_net_capture", "network", "Version-pinned, principal-owned incremental decoding of immutable Flow evidence. Source completeness and actual process retirement are independent facts.", "caller", false},
-	"network.prepare":                  {"network.manual", true, false, "required", "net capture prepare", "vilox_net_capture", "network", "Prepare capture resources and an exact manual or frozen-Run authority scope. No product/system approval is inferred.", "caller", false},
-	"network.authorize":                {"network.manual", true, true, "required", "net capture authorize", "", "", "Approve this exact Session scope once and request necessary system permission. Initial iOS PacketTunnel approval requires review of the complete non-secret facts.iosPacketTunnelPlan and exact configurationPlanHash, including its stable authorization policy and capture CA. Same-policy endpoint/nonce derivation remains limited to the original owning Engine/session/binding and frozen definition CAS; source/policy changes require new approval. Shared-Mac-host system-proxy approval retains its own inspected configuration plan. Unknown original operations are queried, never replayed.", "caller", false},
-	"network.verify":                   {"network.manual", true, false, "required", "net capture verify", "vilox_net_capture", "network", "Read current platform permission/configuration and reconcile original operations for this Session.", "caller", false},
-	"network.materials":                {"view", false, false, "required", "net capture materials", "vilox_net_capture", "view", "Read certificate/profile/manual instructions for this Session. Artifacts never prove device trust or App TLS acceptance.", "rpc", false},
-	"network.environment":              {"view", false, false, "required", "net capture environment", "vilox_net_capture", "view", "Read current capture preparation facts and supported requested scopes; host proxy service UUIDs are live facts, not a capture lifecycle.", "rpc", false},
 	"explore.prepare":                  {"run", true, false, "required", "explore prepare", "vilox_explore", "run", "Freeze an exact exploration definition and device selection before model decisions or device inputs. The returned hash can be authorized by a NetworkSession.", "rpc", false},
 	"case.prepareDraft":                {"run", true, false, "required", "test prepare-draft", "vilox_test_run", "run", "Collect one exact saved draft revision for trial or zero-model qualification before preparing its network capture. This freezes an execution definition without starting a device or accepting a case version.", "rpc", false},
 	"baseline.export":                  {"view", false, true, "required", "", "", "", "Export original approved screenshot and receipt with explicit publisher context; no new device observation or approval.", "rpc", false},

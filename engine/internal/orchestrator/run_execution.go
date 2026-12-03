@@ -224,7 +224,7 @@ func (o *Orchestrator) reassignDisconnectedCells(ctx context.Context, run contra
 	if len(changes) == 0 {
 		return false, nil
 	}
-	_, err = o.Assign(ctx, current.WorkspaceID, current.RunID, current.AssignmentRevision, changes, nil)
+	_, err = o.Assign(ctx, current.WorkspaceID, current.RunID, current.AssignmentRevision, changes)
 	return err == nil, err
 }
 
@@ -267,7 +267,7 @@ func (o *Orchestrator) continuePendingDeviceCells(ctx context.Context, run contr
 	if len(changes) == 0 {
 		return false, nil
 	}
-	_, err = o.Assign(ctx, run.WorkspaceID, run.RunID, current.AssignmentRevision, changes, nil)
+	_, err = o.Assign(ctx, run.WorkspaceID, run.RunID, current.AssignmentRevision, changes)
 	return err == nil, err
 }
 

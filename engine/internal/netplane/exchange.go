@@ -94,7 +94,6 @@ type outgoingTrace struct {
 	returned, closed, wroteRequest, writeFailed bool
 	done                                        chan struct{}
 	upstream                                    upstreamTraceFacts
-	dialAddress, connectionAddress              string
 }
 
 func newOutgoingTrace(binding *runtimeBinding) *outgoingTrace {
@@ -113,14 +112,12 @@ func (trace *outgoingTrace) context(ctx context.Context) context.Context {
 			trace.mu.Lock()
 			defer trace.mu.Unlock()
 			trace.upstream.GetConn++
-			trace.dialAddress, trace.connectionAddress = "", ""
 		},
 		ConnectStart: func(string, string) { trace.mu.Lock(); trace.upstream.ConnectStarted++; trace.mu.Unlock() },
-		ConnectDone: func(_, address string, err error) {
+		ConnectDone: func(_, _ string, err error) {
 			trace.mu.Lock()
 			defer trace.mu.Unlock()
 			trace.upstream.ConnectCompleted++
-			trace.dialAddress = address
 			if err != nil {
 				trace.upstream.Errors = append(trace.upstream.Errors, upstreamStageError{Stage: "connect", Error: upstreamErrors(err)})
 			}
@@ -139,7 +136,6 @@ func (trace *outgoingTrace) context(ctx context.Context) context.Context {
 			trace.mu.Lock()
 			defer trace.mu.Unlock()
 			trace.upstream.GotConn++
-			trace.connectionAddress = info.Conn.RemoteAddr().String()
 			if info.Reused {
 				trace.upstream.ReusedConn++
 			}
@@ -171,21 +167,6 @@ func (trace *outgoingTrace) context(ctx context.Context) context.Context {
 			trace.writeFailed = trace.writeFailed || info.Err != nil
 		},
 	})
-}
-
-// GotConn identifies the socket actually assigned to this request, including a
-// reused connection. ConnectDone is a separate attempted-dial fact: a failed
-// TCP connect or TLS handshake must not manufacture an assigned peer socket.
-func (trace *outgoingTrace) destination() string {
-	trace.mu.Lock()
-	defer trace.mu.Unlock()
-	return trace.connectionAddress
-}
-
-func (trace *outgoingTrace) dialAttemptDestination() string {
-	trace.mu.Lock()
-	defer trace.mu.Unlock()
-	return trace.dialAddress
 }
 
 // The RoundTripper contract requires Body.Close even on errors, possibly after

@@ -32,10 +32,6 @@ func runRebindOwner(s Session) bool {
 		s.Capture.Scope.Authority.Kind == "definition" && s.Capture.Scope.Authority.DefinitionHash == o.DefinitionHash
 }
 
-// RunRebindOwner reports whether a Session is borrowed by exactly the Run its
-// handover recorded, so callers can route the rebind through the Run path.
-func RunRebindOwner(s Session) bool { return runRebindOwner(s) }
-
 // rebindRunOwner proves the borrowing Run is still the live owner of exactly
 // this Session on this device. Its revision guards the rebind commit.
 func (n *Netplane) rebindRunOwner(ctx context.Context, s Session) (int64, error) {

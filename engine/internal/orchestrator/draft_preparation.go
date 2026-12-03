@@ -23,7 +23,7 @@ func (o *Orchestrator) collectDraftDefinitionKind(ctx context.Context, workspace
 	return o.resolveDraftDefinition(ctx, workspace, caseID, revision, kind, project, "")
 }
 
-func (o *Orchestrator) startDraftDefinition(ctx context.Context, workspace, caseID string, revision int64, kind string, devices []string, sessions map[string]string, project, definitionHash string) (contracts.Run, error) {
+func (o *Orchestrator) startDraftDefinition(ctx context.Context, workspace, caseID string, revision int64, kind string, devices []string, project, definitionHash string) (contracts.Run, error) {
 	collected, err := o.resolveDraftDefinition(ctx, workspace, caseID, revision, kind, project, definitionHash)
 	if err != nil {
 		return contracts.Run{}, err
@@ -32,7 +32,7 @@ func (o *Orchestrator) startDraftDefinition(ctx context.Context, workspace, case
 	if err != nil {
 		return contracts.Run{}, err
 	}
-	return o.startRun(ctx, workspace, collected.definition.DefinitionHash, devices, kind, StartOptions{CoverageTargets: targets, NetworkSessions: sessions}, &runAdmission{draft: &collected})
+	return o.startRun(ctx, workspace, collected.definition.DefinitionHash, devices, kind, StartOptions{CoverageTargets: targets}, &runAdmission{draft: &collected})
 }
 
 // Both entry forms bind the complete saved draft. Supplying a hash loads its

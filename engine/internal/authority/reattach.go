@@ -54,10 +54,6 @@ func (a *Authority) Reattach(ctx context.Context, workspace string, expected con
 	delete(a.connections, expected.DeviceID)
 	close(call.done)
 	a.mu.Unlock()
-	if call.err == nil && a.ConnectionChanged != nil && call.device.ConnectionGeneration != "" &&
-		call.device.ConnectionGeneration != expected.ConnectionGeneration {
-		a.ConnectionChanged(call.device)
-	}
 	return call.device, call.err
 }
 

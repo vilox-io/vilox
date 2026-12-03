@@ -1,8 +1,7 @@
 import type { MethodParams } from "../generated/protocol";
 import { useEffect, useRef, useState } from "react";
 import { call } from "../bridge";
-import { NetworkCaptureStatus } from "./NetworkCapture";
-import type { Perform, Draft, Session } from "../types";
+import type { Perform, Draft } from "../types";
 import type {
   Device,
   Workspace,
@@ -438,7 +437,6 @@ function ReportEvidenceReferences({ evidenceRefs, label, openEvidence }: {
 
 export function ReportView({
   report,
-  sessions,
   online,
   workspace,
   perform,
@@ -449,7 +447,6 @@ export function ReportView({
   archive,
 }: {
   report: Report;
-  sessions: Session[];
   online: boolean;
   workspace: string;
   perform: Perform;
@@ -667,22 +664,12 @@ export function ReportView({
         <RunCoverageMatrix run={report.run} matrix={report.matrix} attempts={report.attempts} devices={report.devices}
           selectAttempt={attempt => { evidenceRequest.current++; setSelected(attempt); setEvidence(null); setUnavailable(""); }} />
       </> : <p role="status">此封存报告未提供覆盖矩阵或设备快照。</p>}
-      {!archive && Object.keys(report.run.networkSessions ?? {}).length > 0 && <details aria-label="报告关联网络的当前归还状态">
-        <summary>{engineOnline ? "查看网络会话当前归还状态" : "查看上次已读取的网络归还状态"}</summary>
-        <p className="muted">这里读取关联会话的现有状态；原报告中的执行与证据保持封存。收尾和原配置归还由引擎处理。</p>
-        {Object.entries(report.run.networkSessions ?? {}).map(([deviceId, sessionId]) => {
-          const session = sessions.find(item => item.workspaceId === workspace && item.sessionId === sessionId);
-          return <section key={sessionId}><h4>{deviceLabel(report.devices?.find(item => item.deviceId === deviceId), deviceId)}</h4>
-            {session ? <NetworkCaptureStatus session={session} /> : <p>当前清单未提供原会话。</p>}</section>;
-        })}
-        <a href="#/network">查看流量、Mock 与接入归还事实</a>
-      </details>}
       {firstFailure && <section className="notice notice-block" aria-label="首个有效失败">
         <strong>首个有效失败 · {deviceLabel(report.devices?.find(device => device.deviceId === firstFailure.deviceId), firstFailure.deviceId)} · {firstFailure.testId}</strong>
         <p>{firstFailure.checks.find(check => check.status === "fail")?.message ?? firstFailure.authorFailures?.[0]?.message ?? "结果与必需检查未形成通过结论；查看原始记录与证据。"}</p>
         <button onClick={() => { evidenceRequest.current++; setSelected(firstFailure); setEvidence(null); setUnavailable(""); }}>定位失败尝试与证据</button>
       </section>}
-      {prepareRerun && report.run.kind === "regression" && <p className="muted">复跑会建立新运行并保留本报告。原网络会话会重新核对当前归属、冻结目标和系统权限；尚未归还的会话不能再次借用。</p>}
+      {prepareRerun && report.run.kind === "regression" && <p className="muted">复跑会建立新运行并保留本报告。</p>}
       <div className="attempt-tabs">
         {report.attempts.map((a) => (
           <button

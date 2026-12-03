@@ -194,7 +194,7 @@ export function Verification({ workspace, sessions, workspaceRoot = "", devices,
   useEffect(() => { controller.invalidate(); return () => controller.invalidate(); }, [controller, online]);
   useEffect(() => { void controller.refresh(); }, [controller, online, asOf]);
   useEffect(() => { setMock(""); setFormError(""); setDocumentRefs(""); }, [baseCase?.caseId, baseCase?.revision]);
-  return <><GoalExecution sessions={sessions} key={workspace} workspace={workspace} devices={devices} online={online} perform={perform} openRun={openRun} /><details open={!!view.locator || !!baseCase}>
+  return <><GoalExecution key={workspace} workspace={workspace} devices={devices} online={online} perform={perform} openRun={openRun} /><details open={!!view.locator || !!baseCase}>
     <summary>智能验证 · 需求、Mock 与操作路径</summary>
     {baseCase && <p className="notice" role="status">续写用例 <code>{baseCase.caseId}</code> · 草稿 revision {baseCase.revision}。
       规划期间原稿被修改将报冲突；旧冻结版本和运行结果不变。

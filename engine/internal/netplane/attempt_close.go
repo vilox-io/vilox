@@ -14,9 +14,6 @@ import (
 // even when an earlier step fails, and the endpoint is recorded as closed only
 // after all of them succeed.
 func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, device, run, attempt string) error {
-	if handled, err := n.closeHostRouteAttempt(ctx, workspace, sessionID, device, run, attempt); handled || err != nil {
-		return err
-	}
 	n.mu.Lock()
 	l := n.listeners[sessionID]
 	if l == nil {
@@ -26,13 +23,6 @@ func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, devic
 	if l.session.WorkspaceID != workspace {
 		n.mu.Unlock()
 		return errors.New("NETWORK_SESSION_OWNER_CHANGED")
-	}
-	if isExplicitProxyCapture(l.session) {
-		n.mu.Unlock()
-		_, err := n.closeSelectedBindings(ctx, l, run, func(b *runtimeBinding) bool {
-			return b != nil && b.Info.OwnerScope == "run" && b.Info.OwnerID == run && b.Info.AttemptID == attempt
-		})
-		return err
 	}
 	e := l.endpoints[attempt]
 	if e == nil {
@@ -177,12 +167,6 @@ func (n *Netplane) CloseRun(ctx context.Context, workspace, sessionID, device, o
 		if session.Owner.Kind != "run" {
 			return contracts.Binding{}, errors.New("NETWORK_SESSION_OWNER_CHANGED")
 		}
-		if err := n.closeHostRouteRunProducers(ctx, workspace, sessionID, device, owner); err != nil {
-			return contracts.Binding{}, err
-		}
-		if isHostRouteCapture(session) {
-			return contracts.Binding{}, nil
-		}
 		return contracts.Binding{}, n.closeSession(ctx, workspace, sessionID, true)
 	}
 	n.mu.Lock()
@@ -199,19 +183,10 @@ func (n *Netplane) CloseRun(ctx context.Context, workspace, sessionID, device, o
 	n.mu.Unlock()
 
 	var result error
-	sources, err := n.RunSourceClients(ctx, workspace, owner, device)
-	result = errors.Join(result, err)
-	for _, source := range sources {
-		_, err := n.closeHostRouteAttempt(ctx, workspace, sessionID, device, owner, source.AttemptID)
-		result = errors.Join(result, err)
-	}
 	for _, endpoint := range endpoints {
 		result = errors.Join(result, n.CloseAttempt(ctx, workspace, sessionID, device, owner, endpoint.AttemptID))
 	}
 	binding, err := n.closeBindings(ctx, listener, owner)
 	result = errors.Join(result, err)
-	if result == nil {
-		result = n.closeHostRouteRunProducers(ctx, workspace, sessionID, device, owner)
-	}
 	return binding, result
 }

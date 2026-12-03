@@ -47,9 +47,6 @@ type Authority struct {
 	lifecycleSettle    time.Duration
 	start              time.Time
 	studioInstance     string
-	// ConnectionChanged is told, after commit, that the same executor was
-	// reattached on a new connection generation. It must not block.
-	ConnectionChanged func(contracts.Device)
 	// OnDeviceDisconnected is told, after commit, that an inventoried device
 	// disappeared and its durable ownership was released. It must not block.
 	OnDeviceDisconnected func(deviceID string)

@@ -496,6 +496,13 @@ func clearBodyHeaders(headers http.Header) {
 	}
 }
 
+func proxyRoundTrip(fallback *http.Transport, original, outgoing *http.Request) (*http.Response, error) {
+	if p, ok := original.Context().Value(proxyHTTP2IngressKey{}).(*proxyHTTP2Ingress); ok {
+		return p.transport.RoundTrip(outgoing)
+	}
+	return fallback.RoundTrip(outgoing)
+}
+
 func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *http.Request) {
 	binding, releaseBinding, err := n.acquireRequestBinding(c)
 	if err != nil {
@@ -534,9 +541,6 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 		return
 	}
 
-	flow.ExplicitProxySource = c.explicitProxy
-	flow.HostRouteSource = c.hostRoute
-	flow.TransportFacts = hostRouteRequestFacts(r)
 	flow.RuleRevision = binding.Info.RuleRevision
 	flow.RequestComplete = r.ContentLength == 0
 	flow.RuleSnapshotID, flow.RulesHash = rules.version, rules.hash
@@ -883,12 +887,8 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 	outgoing.Body = capture.trace.body(outgoing.Body)
 	outgoing = outgoing.WithContext(capture.trace.context(ctx))
 	capture.outgoing = outgoing
-	response, err := hostRouteRoundTrip(binding.Transport, r, outgoing)
+	response, err := proxyRoundTrip(binding.Transport, r, outgoing)
 	capture.trace.returnedFromTransport()
-	if facts := capture.flow.TransportFacts; facts != nil {
-		facts.DialDestination = capture.trace.destination()
-		facts.DialAttemptDestination = capture.trace.dialAttemptDestination()
-	}
 	if err != nil {
 		capture.upstreamFailed(err)
 		capture.flow.Incomplete = true
@@ -896,15 +896,9 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 			capture.fail(w, 503, "request_capture_unavailable", "Vilox request capture could not be persisted")
 			return
 		}
-		proxyForm, _ := r.Context().Value(hostRouteProxyFormKey{}).(bool)
-		// Only a registered explicit proxy (iOS simulator, Harmony VM) or a
-		// proxy-form request to a host-route ingress is a real proxy client that
-		// should receive 502. Every other captured request, including Android's
-		// system-proxy loopback traffic that bypasses the TUN, must observe the
-		// origin failure exactly as it would without capture.
 		// Inside a decrypted tunnel the client talks to the origin, not to the
 		// proxy, so it must see the origin failure itself.
-		if r.URL.Scheme == "https" || c.explicitProxy == nil && !proxyForm && r.Method != http.MethodConnect {
+		if r.URL.Scheme == "https" || r.Method != http.MethodConnect {
 			// An origin transport failure has no HTTP response to deliver. Let
 			// the protocol owner close H1 or reset only this H2 stream; persist
 			// the real failure without manufacturing status, headers or a body.

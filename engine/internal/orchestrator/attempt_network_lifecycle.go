@@ -3,42 +3,11 @@ package orchestrator
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/workersup"
 )
-
-// The source owner closes the previous App generation before a new client can
-// join the same route. A non-ok operation is failed with its platform code.
-func (o *Orchestrator) prepareAttemptSourceClient(ctx context.Context, run contracts.Run, definition workersup.Definition, attempt contracts.Attempt, hold contracts.Hold, session string, client contracts.NetworkEndpointClient) error {
-	budget, err := frozenAttemptNetworkLifecycleBudget(definition)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, budget)
-	defer cancel()
-	source, required, err := o.Net.PrepareAttemptSource(ctx, run.WorkspaceID, session, attempt.DeviceID, run.RunID, attempt.AttemptID, client)
-	if err != nil {
-		return err
-	}
-	if !required {
-		return nil
-	}
-	if source.SourceID == "" || source.WorkspaceID != run.WorkspaceID || source.SessionID != session || source.AppID != client.AppID {
-		return errors.New("SOURCE_CLIENT_OWNER_UNCONFIRMED")
-	}
-	input, err := o.Authority.Input(ctx, run.WorkspaceID, hold.HoldID, attempt.AttemptID, store.ID("app_source_terminate"), "terminate", map[string]any{"app": client.AppID}, "")
-	if err != nil {
-		return err
-	}
-	if input.Settlement != "settled_ok" {
-		return fmt.Errorf("SOURCE_CLIENT_TERMINATION_FAILED: %s", input.ErrorCode)
-	}
-	return o.Net.ConfirmAttemptSourceClient(ctx, run.WorkspaceID, source.SourceID, input.InputID)
-}
 
 func frozenAttemptNetworkLifecycleBudget(def workersup.Definition) (time.Duration, error) {
 	run, _ := def.Config["run"].(map[string]any)

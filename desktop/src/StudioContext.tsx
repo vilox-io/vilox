@@ -176,7 +176,6 @@ export function useStudioController(readOnlyReport = false) {
         store.set("selectedDeviceId", "");
         store.set("workbenchDefinition", "");
         store.set("workbenchDevices", []);
-        store.set("workbenchNetworkSessions", {});
         setManualHolds([]);
         setDevices([]);
         setDeviceOccupancies([]);
@@ -774,7 +773,6 @@ export function useStudioController(readOnlyReport = false) {
     setSelectedDeviceId: store.setter("selectedDeviceId"),
     setWorkbenchDefinition: store.setter("workbenchDefinition"),
     setWorkbenchDevices: store.setter("workbenchDevices"),
-    setWorkbenchNetworkSessions: store.setter("workbenchNetworkSessions"),
   };
 }
 

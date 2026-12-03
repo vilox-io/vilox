@@ -7,8 +7,6 @@ import (
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
-	"net"
-	"strconv"
 )
 
 // Compare wire values, not Go's incidental numeric containers: stored dynamic
@@ -80,10 +78,7 @@ func (n *Netplane) ClaimProxyRoute(ctx context.Context, expected Session, route 
 		closure.OwnerScope != "manual" || closure.Kind != "proxy_route" || closure.Status != "pending" {
 		return errors.New("PROXY_ROUTE_SESSION_CHANGED")
 	}
-	docs, err := n.captureAdmissionLocked(ctx, current)
-	if err != nil {
-		return err
-	}
+	docs := []store.Doc{}
 	if route.Kind == "reverse" {
 		// A missing transport mapping is not permission to inherit an old
 		// unresolved owner's port. Keep its historical closing obligation.
@@ -154,31 +149,8 @@ func (n *Netplane) PrepareProxyRoute(ctx context.Context, workspace, sessionID s
 	return n.Routes.Prepare(ctx, session, device, request)
 }
 
-// ProxyEndpoint delivers an already prepared endpoint to a managed attempt
-// client. Explicit proxy clients use their session route before the Run starts.
+// ProxyEndpoint delivers an already prepared endpoint to a managed attempt client.
 func (n *Netplane) ProxyEndpoint(ctx context.Context, workspace, sessionID, deviceID, runID, attemptID, bindingID string) (contracts.NetworkProxyEndpoint, error) {
-	var sourceSession Session
-	if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &sourceSession); err != nil {
-		return contracts.NetworkProxyEndpoint{}, err
-	}
-	if isHostRouteCapture(sourceSession) {
-		return contracts.NetworkProxyEndpoint{}, errors.New("SOURCE_HAS_NO_PROXY_ENDPOINT")
-	}
-	if isExplicitProxyCapture(sourceSession) {
-		_, portText, err := net.SplitHostPort(sourceSession.Address)
-		if err != nil {
-			return contracts.NetworkProxyEndpoint{}, err
-		}
-		port, err := strconv.Atoi(portText)
-		if err != nil {
-			return contracts.NetworkProxyEndpoint{}, err
-		}
-		return contracts.NetworkProxyEndpoint{
-			RouteID: sourceSession.RouteID, SessionID: sourceSession.SessionID, AttemptID: attemptID, EndpointID: bindingID,
-			BindingID: bindingID, ProxyAddress: "127.0.0.1:" + strconv.Itoa(port), SourceStrength: "route-only",
-		}, nil
-	}
-
 	if n.Routes == nil {
 		return contracts.NetworkProxyEndpoint{}, errors.New("NETWORK_RUN_ENDPOINT_NOT_ADMITTED")
 	}

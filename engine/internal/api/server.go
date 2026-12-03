@@ -41,7 +41,6 @@ type Server struct {
 	workspaceAdmission sync.Map
 	archiveStreams     sync.Map
 	archiveClosing     atomic.Bool
-	rebinds            rebindGate
 }
 
 // Serve reports readiness only after the private socket and HTTP handler exist.

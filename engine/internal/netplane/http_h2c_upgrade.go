@@ -85,28 +85,3 @@ func (n *Netplane) serveH2CUpgrade(c *boundConn, out http.ResponseWriter, in *ht
 	serve(&bufferedConn{Conn: conn, reader: rw.Reader}, upgrade, settings)
 	return nil
 }
-
-// This transport belongs to one accepted ingress, never to the binding or a
-// sibling connection. Clone before changing protocols even when preceding H1
-// requests have already initialized the old transport's pools.
-func (t *hostRouteIngress) enableHTTP2Transport() error {
-	t.mu.Lock()
-	if t.closed {
-		t.mu.Unlock()
-		return context.Canceled
-	}
-	if t.http2Transport {
-		t.mu.Unlock()
-		return nil
-	}
-	previous := t.transport
-	next := previous.Clone()
-	next.Proxy = nil
-	next.Protocols = new(http.Protocols)
-	next.Protocols.SetUnencryptedHTTP2(true)
-	t.transport, t.http2Transport = next, true
-	t.mu.Unlock()
-	// Closing an owned upstream connection removes it under t.mu.
-	previous.CloseIdleConnections()
-	return nil
-}
