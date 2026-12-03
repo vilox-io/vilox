@@ -5,6 +5,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | Engine method | CLI | MCP | MCP policy | Workspace | Scope |
 |---|---|---|---|---|---|
 | `ai.lock.review` | `vilox ai lock review` | — | — | required | `run` |
+| `assist.plan` | — | — | — | required | `view` |
 | `attempt.op` | — | — | — | required | `attempt` |
 | `baseline.accept` | — | — | — | required | `policy.admin` |
 | `baseline.export` | — | — | — | required | `view` |
