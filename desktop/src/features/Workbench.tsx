@@ -104,12 +104,8 @@ export function Workbench() {
   const preview = devices.find(device => device.deviceId === studio.selectedDeviceId) ?? chosen[0];
   async function start() {
     if (!online || busy || !canRun || !definition) return;
-    if (workbenchDevices.some(deviceId => !!studio.workbenchNetworkSessions[deviceId])) {
-      setDialog("run");
-      return;
-    }
     await submission.submit({ definitionHash: definition.definitionHash, coverageTargets, deviceIds: chosen.map(device => device.deviceId),
-      kind: "regression", allowFlaky: false, networkSessions: {} });
+      kind: "regression", allowFlaky: false });
   }
   if (!workspace) return <div className="workbench"><TaskEntry /></div>;
   return (
@@ -222,7 +218,7 @@ export function Workbench() {
               disabled={!online || busy || submission.blocked || !canRun}
               onClick={() => void start()}
             >
-              {busy ? "正在处理…" : workbenchDevices.some(deviceId => !!studio.workbenchNetworkSessions[deviceId]) ? "打开运行表单并确认覆盖与网络" : !workbenchDevices.length ? "04 · 创建任务并等待分配" : "04 · 开始运行"}
+              {busy ? "正在处理…" : !workbenchDevices.length ? "04 · 创建任务并等待分配" : "04 · 开始运行"}
             </button>
             <button onClick={() => setPage("cases")}>编辑用例</button>
             <button disabled={!online} onClick={() => setPage("devices")}>

@@ -30,7 +30,6 @@ type Orchestrator struct {
 	Net              *netplane.Netplane
 	Workers          *workersup.Supervisor
 	Model            *model.Gateway
-	RebindRunSession func(context.Context, contracts.Run, string) error
 	EnsureRunNetwork func(ctx context.Context, workspace, deviceID, definitionHash string) (string, error)
 	mu               sync.Mutex
 	runMu            sync.Mutex
@@ -315,7 +314,6 @@ func (o *Orchestrator) Freeze(ctx context.Context, workspace, caseID, collection
 type StartOptions struct {
 	CoverageTargets []contracts.RunCoverageTarget
 	AllowFlaky      bool
-	NetworkSessions map[string]string
 	Debug           bool
 	SourceRunID     string
 }
@@ -325,7 +323,6 @@ func (o *Orchestrator) Start(ctx context.Context, workspace, definition string, 
 }
 
 func (o *Orchestrator) startRun(ctx context.Context, workspace, definition string, devices []string, kind string, options StartOptions, admission *runAdmission) (contracts.Run, error) {
-	networkSessions := maps.Clone(options.NetworkSessions)
 	runID := store.ID("run")
 	ctx, runCtx, finishRun, err := o.admitRun(ctx, workspace, runID)
 	if err != nil {
@@ -371,10 +368,10 @@ func (o *Orchestrator) startRun(ctx context.Context, workspace, definition strin
 		return contracts.Run{}, e
 	}
 
-	if e := o.validateDeviceAdmission(ctx, def, devices, networkSessions); e != nil {
+	if e := o.validateDeviceAdmission(ctx, def, devices); e != nil {
 		return contracts.Run{}, e
 	}
-	r := contracts.Run{RunID: runID, WorkspaceID: workspace, DefinitionHash: definition, DeviceIDs: append([]string{}, devices...), Kind: kind, Lifecycle: "running", AttemptIDs: []string{}, CreatedAt: store.Now(), AllowFlaky: options.AllowFlaky, Debug: options.Debug, SourceRunID: options.SourceRunID, NetworkSessions: networkSessions, Cleanup: []contracts.ResourceClosure{}, CoverageTargets: append([]contracts.RunCoverageTarget{}, options.CoverageTargets...), Assignments: []contracts.RunCellAssignment{}}
+	r := contracts.Run{RunID: runID, WorkspaceID: workspace, DefinitionHash: definition, DeviceIDs: append([]string{}, devices...), Kind: kind, Lifecycle: "running", AttemptIDs: []string{}, CreatedAt: store.Now(), AllowFlaky: options.AllowFlaky, Debug: options.Debug, SourceRunID: options.SourceRunID, Cleanup: []contracts.ResourceClosure{}, CoverageTargets: append([]contracts.RunCoverageTarget{}, options.CoverageTargets...), Assignments: []contracts.RunCellAssignment{}}
 	plan, e := makeRunPlan(r, def)
 	if e != nil {
 		return contracts.Run{}, e
@@ -401,7 +398,7 @@ func (o *Orchestrator) startRun(ctx context.Context, workspace, definition strin
 			needs[r.Assignments[i].DeviceID] = true
 		}
 	}
-	r.NetworkSessions, e = o.requireNetworkSessions(ctx, workspace, r.DefinitionHash, devices, networkSessions, needs)
+	r.NetworkSessions, e = o.requireNetworkSessions(ctx, workspace, r.DefinitionHash, devices, needs)
 	if e != nil {
 		return contracts.Run{}, e
 	}

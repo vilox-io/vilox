@@ -5,7 +5,6 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
 	"errors"
-	"log/slog"
 	"time"
 )
 
@@ -22,16 +21,6 @@ func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutd
 	}
 	if !shutdown && session.Owner.RunID != "" {
 		return errors.New("SESSION_BORROWED")
-	}
-
-	var sourceErr error
-	for _, closeSource := range []func(context.Context, string, string, bool) error{
-		n.closeHostRouteSessionCapture,
-	} {
-		if err := closeSource(ctx, workspace, id, shutdown); err != nil {
-			slog.Warn("network capture source close failed", "sessionId", id, "error", err)
-			sourceErr = errors.Join(sourceErr, err)
-		}
 	}
 
 	n.mu.Lock()
@@ -76,7 +65,7 @@ func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutd
 
 	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if sourceErr == nil && closeErr == nil {
+	if closeErr == nil {
 		var final Session
 		revision, err := n.DB.GetInWorkspace(persist, "network_session", id, workspace, &final)
 		if err == nil {
@@ -93,7 +82,7 @@ func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutd
 		l.closing = false
 	}
 	n.mu.Unlock()
-	return errors.Join(sourceErr, closeErr)
+	return closeErr
 }
 
 func (n *Netplane) closeBindings(ctx context.Context, l *listener, owner string) (contracts.Binding, error) {

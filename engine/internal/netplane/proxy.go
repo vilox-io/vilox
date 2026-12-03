@@ -31,8 +31,6 @@ import (
 
 type boundKey struct{}
 type boundConn struct {
-	hostRoute     *contracts.HostRouteFlowSource
-	explicitProxy *contracts.ExplicitProxyFlowSource
 	net.Conn
 	owner                *Netplane
 	listener             *listener
@@ -219,26 +217,13 @@ func (b *boundListener) Accept() (net.Conn, error) {
 			if b.endpoint.closing || b.l.endpoints[b.endpoint.info.AttemptID] != b.endpoint {
 				current = nil
 			}
-		} else if current != nil && current.Info.OwnerScope != "manual" && b.l.session.Capture.State != "" && !isExplicitProxyCapture(b.l.session) {
-			current = nil
 		}
 		if b.l.closing || b.l.retiring || current == nil || len(b.l.conns) >= 128 {
 			b.n.mu.Unlock()
 			c.Close()
 			continue
 		}
-		var source *contracts.ExplicitProxyFlowSource
-		if isExplicitProxyCapture(b.l.session) {
-			var err error
-			source, err = b.n.explicitProxySocketLocked(b.l, current, b.Listener.Addr(), c)
-			if err != nil {
-				b.n.mu.Unlock()
-				c.Close()
-				continue
-			}
-		}
 		bc := b.n.newBoundConnLocked(b.l, c, current)
-		bc.explicitProxy = source
 		if err := b.n.registerSourceLocked(bc); err != nil {
 			b.n.mu.Unlock()
 			c.Close()
@@ -543,13 +528,6 @@ func (n *Netplane) handle(l *listener, w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing connection ownership", 500)
 		return
 	}
-	if n.serveCaptureMaterials(l, w, r) {
-		return
-	}
-	if !n.explicitProxyRequestAllowed(l, c) {
-		http.Error(w, "explicit proxy scope is not admitted", http.StatusForbidden)
-		return
-	}
 	if isProxyHTTP2Preface(r) {
 		n.serveProxyHTTP2(l, c, w)
 		return
@@ -717,10 +695,6 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 		}
 	}
 	handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
-		if !n.explicitProxyRequestAllowed(l, c) {
-			http.Error(out, "explicit proxy scope is not admitted", http.StatusForbidden)
-			return
-		}
 		if scheme == "http" && (in.ProtoMajor != 1 || strings.EqualFold(in.Header.Get("Upgrade"), "h2c")) {
 			recordGap("http_tunnel_h2c_unsupported", nil)
 			out.Header().Set("Connection", "close")

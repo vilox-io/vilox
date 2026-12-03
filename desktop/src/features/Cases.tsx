@@ -633,18 +633,18 @@ export function CaseEditor({
           }}>
             <button className="primary" disabled={!online || submittingReview}>冻结 r{review.draft.revision}</button>
           </form> : <DraftRunPreparation key={JSON.stringify([workspace, review.draft.caseId, review.draft.revision, review.action, review.definition.definitionHash])}
-            workspace={workspace} definition={review.definition} apps={review.apps} devices={devices} sessions={sessions}
-            online={online} perform={perform} blocked={submission.blocked} action={review.action} revision={review.draft.revision}
-            submit={(deviceIds, networkSessions) => {
+            definition={review.definition} apps={review.apps} devices={devices}
+            online={online} blocked={submission.blocked} action={review.action} revision={review.draft.revision}
+            submit={(deviceIds) => {
               const selected = review;
               if (!reviewIsCurrent(selected)) {
-                void perform(async () => { throw new Error("审阅后内容或项目已变化；原网络准备不能提交，请重新保存并准备。"); });
+                void perform(async () => { throw new Error("审阅后内容或项目已变化；请重新保存并准备。"); });
                 return;
               }
               void submission.submit(selected.action === "qualify" ? "case.qualify" : "case.tryDraft", {
                 caseId: selected.draft.caseId, expectedRevision: selected.draft.revision,
                 definitionHash: selected.definition.definitionHash, ...(selected.project ? { project: selected.project } : {}),
-                deviceIds, networkSessions,
+                deviceIds,
               });
             }} />}
 

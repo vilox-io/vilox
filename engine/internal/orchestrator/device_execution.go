@@ -172,15 +172,6 @@ func (o *Orchestrator) executeRunDevice(ctx context.Context, run contracts.Run, 
 					err = o.Net.ValidateSessionSelection(deviceCtx, run.WorkspaceID, network.sessionID, device)
 				}
 			}
-			if errs.HasCode(err, "DEVICE_CARRIER_REBINDING") && o.RebindRunSession != nil {
-				// The previous case finished its cleanup before we reached this
-				// cell. Rebind here as a connection notification can arrive
-				// while that case still owns an endpoint.
-				err = o.RebindRunSession(deviceCtx, run, device)
-				if err == nil {
-					err = o.Net.ValidateSessionSelection(deviceCtx, run.WorkspaceID, network.sessionID, device)
-				}
-			}
 			if err != nil {
 				fail("network", err)
 				return

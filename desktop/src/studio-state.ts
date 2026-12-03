@@ -62,7 +62,6 @@ export interface StudioState {
   selectedDeviceId: string;
   workbenchDefinition: string;
   workbenchDevices: string[];
-  workbenchNetworkSessions: Record<string, string>;
 }
 export type StudioUpdate<T> = T | ((before: T) => T);
 export function createStudioStore(workspace: string, startupComplete: boolean) {
@@ -100,7 +99,6 @@ export function createStudioStore(workspace: string, startupComplete: boolean) {
     selectedDeviceId: "",
     workbenchDefinition: "",
     workbenchDevices: [],
-    workbenchNetworkSessions: {},
   };
   const listeners = new Set<() => void>();
   const setters = new Map<keyof StudioState, unknown>();

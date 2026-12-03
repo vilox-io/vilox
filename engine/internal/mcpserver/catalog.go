@@ -15,7 +15,7 @@ var descriptions = map[string]string{
 	"vilox_screen":      "Open an owned inspection session, observe its screen and marked tree, renew or close that session.",
 	"vilox_act":         "Perform native actions in an owned session and read their saved input facts.",
 	"vilox_assert":      "Wait for native conditions or collect matching elements in an owned inspection session.",
-	"vilox_net_capture": "Open, prepare, verify, inspect and close one owned network Session; read its certificate/profile materials. Product approval uses the separate human-only CLI/Studio authorization action. Run handover and restoration belong to the Session.",
+	"vilox_net_capture": "Open, inspect and close one owned network Session; read its certificate.",
 	"vilox_net_mock":    "Apply scoped network Mock rules and inspect or reset Mock state.",
 	"vilox_test_run":    "Collect and maintain cases, version requirement coverage assets, map exact run checks, and inspect or cancel existing runs.",
 	"vilox_trace":       "Read run reports and evidence, or open and close report export resources.",

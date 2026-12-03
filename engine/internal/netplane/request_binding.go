@@ -101,14 +101,10 @@ func (c *boundConn) finishSource() {
 }
 
 func (c *boundConn) sourceAssociation(b contracts.Binding) store.NetworkBindingSource {
-	generation, captureID := "", ""
-	if c.hostRoute != nil {
-		captureID = c.hostRoute.AttachmentID
-	}
 	return store.NetworkBindingSource{WorkspaceID: c.listener.workspaceID, BindingID: b.BindingID, SessionID: b.SessionID, DeviceID: b.DeviceID,
 		RulesGeneration: b.Revision, OwnerScope: b.OwnerScope, OwnerID: b.OwnerID, AttemptID: b.AttemptID, SourceID: c.sourceID,
-		SourceBindingID: c.binding.Info.BindingID, SourceRulesGeneration: c.binding.Info.Revision, SourceGeneration: generation,
-		GrantHash: captureHash(c.sourceGrant), SourceKind: store.NetworkSourceIngress, CaptureID: captureID, TunnelID: c.sourceTunnelID, NativeConnectionID: c.sourceNativeID, State: "active"}
+		SourceBindingID: c.binding.Info.BindingID, SourceRulesGeneration: c.binding.Info.Revision,
+		GrantHash: captureHash(c.sourceGrant), SourceKind: store.NetworkSourceIngress, TunnelID: c.sourceTunnelID, NativeConnectionID: c.sourceNativeID, State: "active"}
 }
 
 func (n *Netplane) registerSourceLocked(c *boundConn, guards ...store.Doc) error {

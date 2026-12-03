@@ -1,7 +1,5 @@
 package lifecycle
 
-import "dev.vilox/engine/internal/contracts"
-
 // SourceClient is the shared identity of one host-route attempt attachment.
 // ClientInputID proves the App was terminated before this source opened;
 // RetirementInputID proves the managed client ended after its producers closed.
@@ -26,8 +24,4 @@ type SourceClient struct {
 	RetirementInputID  string `json:"retirementInputId,omitempty"`
 	RetirementStatus   string `json:"retirementStatus"`
 	RetirementProofRef string `json:"retirementProofRef,omitempty"`
-}
-
-func SourceClientResource(source SourceClient) contracts.ResourceClosure {
-	return contracts.ResourceClosure{ResourceID: source.SourceID, Kind: "host_route_attempt", OwnerScope: "attempt", OwnerID: source.AttemptID, DeviceID: source.DeviceID, Status: "pending", Metadata: map[string]any{"sessionId": source.SessionID, "bindingId": source.BindingID, "routeId": source.RouteID, "ownerHash": source.RouteOwnerHash, "sourceStrength": "route-only"}}
 }

@@ -116,17 +116,13 @@ for the actual artifacts. Do not register certificates/profiles, reboot,
 uninstall, change accounts or terminate another producer without the applicable
 human authorization.
 
-A physical iPhone that needs capture requires a manually installed CA profile
-and a manually set Wi-Fi HTTP proxy. Missing setup returns
-`IOS_CA_PROFILE_INSTALL_REQUIRED`. A selected test App does not create a per-App
+运行时 Engine 会自动为每台设备打开固定端口的代理会话：Android 自动设置；鸿蒙和 iPhone 真机需在 WLAN 代理里手填一次 Studio 设备页显示的地址；iOS 模拟器使用 Mac 系统代理。A selected test App does not create a per-App
 network path. An uninstalled profile, untrusted CA, proxy setting, actual packet
 traffic and target App HTTPS acceptance are separate evidence.
 
 Network capture and Mock use one Mac-side HTTP(S) proxy and the single Vilox CA.
-The Engine creates the CA at startup. When a run needs network, the Engine opens
-the network session for each device, points the device at the proxy and installs
-the CA. Callers never pass a network-session option, create network paths, or
-call authorize/verify for a run. No separate network-session or per-device
+The Engine creates the CA at startup. Callers never pass a network-session option
+or create network paths. No separate network-session or per-device
 network-control RPC exists.
 
 On an Android emulator, the Engine installs the CA silently and sets the system
@@ -194,9 +190,7 @@ verify normal CA trust separately with certificate checking enabled.
    or MCP `run.assign` to assign never-started cells with that exact revision.
    Assignment does not replay an attempt, change coverage, or grant device access;
    stale revisions require a fresh read and explicit decision.
-   When a run needs network, the Engine opens the network session for each
-   device. Callers do not pass a network-session option, create network paths,
-   or authorize or verify a run. Multiple devices may run
+   运行时 Engine 会自动为每台设备打开固定端口的代理会话：Android 自动设置；鸿蒙和 iPhone 真机需在 WLAN 代理里手填一次 Studio 设备页显示的地址；iOS 模拟器使用 Mac 系统代理。Multiple devices may run
    concurrently with independent ownership and cancellation. Unknown input on
    one device must not be replayed or redirected to another transport.
 

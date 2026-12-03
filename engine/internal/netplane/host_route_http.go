@@ -1,71 +1,17 @@
 package netplane
 
 import (
-	"bufio"
 	"context"
 	"crypto/tls"
-	"errors"
 	"net"
 	"net/http"
-	"net/url"
 	"sync"
 	"time"
 
 	"golang.org/x/net/http2"
 )
 
-type hostRouteProxyFormKey struct{}
-
-func (t *hostRouteIngress) hostRouteHTTPHandler(useH2 bool) http.Handler {
-	if t.protocol == "http" && !useH2 {
-		// Absolute-form requests address the original HTTP proxy. Keep that
-		// hop and request-target form instead of sending origin-form to it.
-		proxy := &url.URL{Scheme: "http", Host: t.endpoint()}
-		t.transport.Proxy = func(request *http.Request) (*url.URL, error) {
-			if form, _ := request.Context().Value(hostRouteProxyFormKey{}).(bool); form {
-				return proxy, nil
-			}
-			return nil, nil
-		}
-	}
-	return http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
-		h2, _ := in.Context().Value(tunnelHTTP2Key{}).(bool)
-		if t.protocol == "http" && h2 {
-			if err := t.enableHTTP2Transport(); err != nil {
-				panic(http.ErrAbortHandler)
-			}
-		}
-		proxyForm := t.protocol == "http" && !h2 && (in.Method == http.MethodConnect || in.URL.IsAbs())
-		if in.Method != http.MethodConnect && !in.URL.IsAbs() {
-			in.URL.Scheme = "http"
-			if t.protocol == "tls" {
-				in.URL.Scheme = "https"
-			}
-			in.URL.Host = in.Host
-		}
-		ctx := context.WithValue(in.Context(), hostRouteRequestKey{}, t)
-		in = in.WithContext(context.WithValue(ctx, hostRouteProxyFormKey{}, proxyForm))
-		t.requests.Add(1)
-		t.n.forward(t.l, t.c, out, in)
-	})
-}
-
-// Peek only while the bytes can still be the HTTP/2 client preface. Ordinary
-// HTTP/1 requests need not fill 24 bytes, and neither protocol loses read-ahead.
-func tunnelHTTP2PriorKnowledge(reader *bufio.Reader) (bool, error) {
-	for length := 1; length <= len(http2.ClientPreface); length++ {
-		prefix, err := reader.Peek(length)
-		if err != nil {
-			return false, err
-		}
-		if string(prefix) != http2.ClientPreface[:length] {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
-// Both explicit and host-route CONNECT use the same protocol owner.
+// CONNECT, HTTP/2 and H2C share one protocol owner.
 func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.Conn, handler http.Handler, useH2 bool) {
 	var admission sync.Mutex
 	var handlers sync.WaitGroup
@@ -132,7 +78,7 @@ func (n *Netplane) serveTunnelHTTP(c *boundConn, ctx context.Context, conn net.C
 		protocolHandlers.Add(1)
 		admission.Unlock()
 		defer protocolHandlers.Done()
-		if isTunnelH2CUpgrade(in) && c.explicitProxy == nil && tunnelTLSUnderlying(conn) == nil {
+		if isTunnelH2CUpgrade(in) && tunnelTLSUnderlying(conn) == nil {
 			if err := n.serveH2CUpgrade(c, out, in, serveH2); err != nil {
 				out.Header().Set("Connection", "close")
 				http.Error(out, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
@@ -159,92 +105,10 @@ func tunnelTLSUnderlying(conn net.Conn) *tls.Conn {
 			conn = typed.Conn
 		case *bufferedConn:
 			conn = typed.Conn
-		case *hostRouteSourceConn:
-			conn = typed.Conn
 		case *tls.Conn:
 			return typed
 		default:
 			return nil
 		}
 	}
-}
-
-// Raw owned service routes and native CONNECT share one HTTP and protocol owner.
-func (t *hostRouteIngress) serveHTTP(source net.Conn) (terminal string) {
-	terminal = "tunnel_not_established"
-	conn := net.Conn(source)
-	useH2 := false
-	if t.protocol == "tls" {
-		config := &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-			t.mu.Lock()
-			if t.closed {
-				t.mu.Unlock()
-				return nil, context.Canceled
-			}
-			t.serverName = hello.ServerName
-			name := hello.ServerName
-			if name == "" {
-				name = t.endpointHost()
-			} else if !validEnvironmentHost(name) {
-				t.mu.Unlock()
-				return nil, errors.New("HOST_ROUTE_SERVER_NAME_INVALID")
-			}
-			if t.upstreamAddress == "" {
-				t.transport.TLSClientConfig.ServerName = name
-			}
-			t.mu.Unlock()
-			return t.l.CA.Leaf(name)
-		}}
-		tlsConn := tls.Server(source, config)
-		if err := tlsConn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
-			return
-		}
-		if err := tlsConn.HandshakeContext(t.ctx); err != nil {
-			state := tlsConn.ConnectionState()
-			t.mu.Lock()
-			t.tlsHandshakeError, t.tlsHandshakeComplete = err.Error(), state.HandshakeComplete
-			t.mu.Unlock()
-			terminal = "host_route_tls_handshake_failed"
-			_ = t.gap("host_route_http_capture_incomplete")
-			return
-		}
-		if err := tlsConn.SetDeadline(time.Time{}); err != nil {
-			return
-		}
-		t.mu.Lock()
-		t.tlsHandshakeComplete = true
-		t.mu.Unlock()
-		if err := t.event("network.tls_completed", "open", ""); err != nil {
-			return
-		}
-		conn, useH2 = tlsConn, tlsConn.ConnectionState().NegotiatedProtocol == "h2"
-	} else {
-		if err := source.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
-			return
-		}
-		reader := bufio.NewReader(source)
-		var err error
-		useH2, err = tunnelHTTP2PriorKnowledge(reader)
-		if err != nil {
-			terminal = "host_route_http_protocol_read_failed"
-			_ = t.gap(terminal)
-			return
-		}
-		if err := source.SetReadDeadline(time.Time{}); err != nil {
-			return
-		}
-		conn = &bufferedConn{Conn: source, reader: reader}
-		if useH2 {
-			if err := t.enableHTTP2Transport(); err != nil {
-				return
-			}
-		}
-	}
-	return t.serveHTTPInput(conn, useH2)
-}
-
-func (t *hostRouteIngress) serveHTTPInput(conn net.Conn, useH2 bool) (terminal string) {
-	handler := t.hostRouteHTTPHandler(useH2)
-	t.n.serveTunnelHTTP(t.c, t.ctx, conn, handler, useH2)
-	return
 }

@@ -30,11 +30,3 @@ func (a *Authority) SetDeviceProxy(ctx context.Context, d contracts.Device, devi
 	}
 	return provider.SetDeviceProxy(ctx, d, devicePort)
 }
-
-func (a *Authority) ClearDeviceNetwork(ctx context.Context, d contracts.Device) error {
-	provider, ok := a.providers[d.Platform].(deviceNetworkProvider)
-	if !ok {
-		return nil
-	}
-	return provider.ClearDeviceProxy(ctx, d)
-}

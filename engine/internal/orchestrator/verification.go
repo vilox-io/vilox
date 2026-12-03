@@ -25,7 +25,7 @@ func (e *VerificationError) Unwrap() error { return e.Cause }
 // definition or asks the planner for a draft and (by default) runs that draft.
 // The low-level case.* and run.* methods remain available to Studio, but they
 // are implementation steps rather than a second public authoring contract.
-func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string, goal string, expected map[string]any, caseID string, definitionHash string, devices []string, userPath string, mock map[string]any, documentRefs []string, execute bool, networkSessions map[string]string, allowFlaky bool, base *contracts.CaseDraftBase, gateway *model.Gateway, project string) (map[string]any, error) {
+func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string, goal string, expected map[string]any, caseID string, definitionHash string, devices []string, userPath string, mock map[string]any, documentRefs []string, execute bool, allowFlaky bool, base *contracts.CaseDraftBase, gateway *model.Gateway, project string) (map[string]any, error) {
 	if project != "" && (caseID != "" || definitionHash != "") {
 		return nil, errors.New("FROZEN_PROJECT_SELECTION_NOT_ALLOWED")
 	}
@@ -54,19 +54,18 @@ func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string,
 	}
 	requestID := store.ID("verification")
 	request := map[string]any{
-		"verificationId":  requestID,
-		"workspaceId":     workspace,
-		"goal":            goal,
-		"expected":        expected,
-		"caseId":          caseID,
-		"definitionHash":  definitionHash,
-		"deviceIds":       devices,
-		"userPath":        userPath,
-		"mock":            mock,
-		"documentRefs":    documentRefs,
-		"execute":         execute,
-		"networkSessions": networkSessions,
-		"createdAt":       store.Now(),
+		"verificationId": requestID,
+		"workspaceId":    workspace,
+		"goal":           goal,
+		"expected":       expected,
+		"caseId":         caseID,
+		"definitionHash": definitionHash,
+		"deviceIds":      devices,
+		"userPath":       userPath,
+		"mock":           mock,
+		"documentRefs":   documentRefs,
+		"execute":        execute,
+		"createdAt":      store.Now(),
 	}
 	if base != nil {
 		request["baseCase"] = *base
@@ -146,7 +145,7 @@ func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string,
 		if err != nil {
 			return fail(err)
 		}
-		run, err := o.startRun(ctx, workspace, definitionHash, devices, "regression", StartOptions{CoverageTargets: targets, AllowFlaky: allowFlaky, NetworkSessions: networkSessions}, &runAdmission{request: request})
+		run, err := o.startRun(ctx, workspace, definitionHash, devices, "regression", StartOptions{CoverageTargets: targets, AllowFlaky: allowFlaky}, &runAdmission{request: request})
 		if err != nil {
 			return fail(err)
 		}
@@ -204,7 +203,7 @@ func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string,
 	if err != nil {
 		return fail(err)
 	}
-	run, err := o.startRun(ctx, workspace, collected.definition.DefinitionHash, devices, "draft", StartOptions{CoverageTargets: targets, AllowFlaky: allowFlaky, NetworkSessions: networkSessions}, &runAdmission{request: request, draft: &collected})
+	run, err := o.startRun(ctx, workspace, collected.definition.DefinitionHash, devices, "draft", StartOptions{CoverageTargets: targets, AllowFlaky: allowFlaky}, &runAdmission{request: request, draft: &collected})
 	if err != nil {
 		return fail(err)
 	}

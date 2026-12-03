@@ -119,29 +119,8 @@ func (n *Netplane) transportLive(sessionID string) bool {
 func (n *Netplane) closureLive(sessionID string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.closuresInFlight[sessionID] > 0 {
-		return true
-	}
 	l := n.listeners[sessionID]
 	return l != nil && (l.closing || l.captureRestoring)
-}
-
-// beginClosure marks one in-process closure of the Session. The returned
-// release must run when that closure returns, whatever its outcome.
-func (n *Netplane) beginClosure(sessionID string) func() {
-	n.mu.Lock()
-	if n.closuresInFlight == nil {
-		n.closuresInFlight = map[string]int{}
-	}
-	n.closuresInFlight[sessionID]++
-	n.mu.Unlock()
-	return func() {
-		n.mu.Lock()
-		if n.closuresInFlight[sessionID]--; n.closuresInFlight[sessionID] <= 0 {
-			delete(n.closuresInFlight, sessionID)
-		}
-		n.mu.Unlock()
-	}
 }
 
 // NetworkTestLifecycle is the single entry for API projection and Run
@@ -160,25 +139,6 @@ func (n *Netplane) NetworkTestLifecycle(ctx context.Context, s Session) (Network
 	return ComputeNetworkTestLifecycle(s, d, found, n.transportLive(s.SessionID), n.closureLive(s.SessionID)), d, found, nil
 }
 
-// ConfigurationPlanReviewError is the one typed authorize failure meaning "the
-// exact reviewed configuration plan hash has not been presented yet". It is not
-// an authorization failure: the prepared Session stays open and is computed as
-// authorization_required. Every other authorize error is a real failure.
-type ConfigurationPlanReviewError struct{ Code string }
-
-func (e *ConfigurationPlanReviewError) Error() string { return e.Code }
-
-// authorizationRequiredCode computes the exact reason a prepared capture is
-// waiting for approval from the persisted scope, so every read reports the same
-// code the authorize call returned; nothing is stored as a static override.
-func authorizationRequiredCode(s Session) string {
-	return "NETWORK_CAPTURE_AUTHORIZATION_REQUIRED"
-}
-
-func NetworkTestAuthorization(s Session) (*contracts.NetworkTestSessionAuthorization, error) {
-	return nil, nil
-}
-
 // ComputeNetworkTestLifecycle derives the one external state. deviceFound is
 // false when the device record no longer exists (it is then treated as a lost
 // carrier, never as proof that the old source stopped). transportLive is false
@@ -186,22 +146,13 @@ func NetworkTestAuthorization(s Session) (*contracts.NetworkTestSessionAuthoriza
 // carrier_lost, not a second restart branch.
 func ComputeNetworkTestLifecycle(s Session, d contracts.Device, deviceFound, transportLive, closureLive bool) NetworkTestLifecycle {
 	c := s.Capture
-	// A Mock-only Session has no capture source; it still needs the device,
-	// control channel and live transport, but no capture grant.
-	captured := c.State != ""
 	l := NetworkTestLifecycle{Recovery: networkTestRecovery(s, closureLive)}
 	switch {
 	case s.State == "ended":
 		l.State = "closed"
 		return l
-	case s.State == "closing" || s.State == "unresolved" || c.State == "closing" || c.State == "closed" || c.State == "unresolved":
+	case s.State == "closing" || s.State == "unresolved":
 		l.State, l.Code = "cut_pending", l.Recovery.CutCode
-		return l
-	case c.State == "planned" || c.State == "preparing":
-		l.State = "preparing"
-		return l
-	case captured && (c.State == "authorization_required" || c.ScopeHash == "" || c.Grant.ScopeHash != c.ScopeHash):
-		l.State, l.Code = "authorization_required", authorizationRequiredCode(s)
 		return l
 	}
 	scope := c.Scope
@@ -237,10 +188,6 @@ func ComputeNetworkTestLifecycle(s Session, d contracts.Device, deviceFound, tra
 		if c.Facts.RebindState == "verifying" && c.Facts.RebindErrorCode != "" {
 			l.Code = c.Facts.RebindErrorCode
 		}
-		return l
-	}
-	if c.State == "suspended" {
-		l.State, l.Code = "carrier_lost", "NETWORK_CAPTURE_SUSPENDED"
 		return l
 	}
 	if l.Recovery.Cut != "clear" {
@@ -297,50 +244,7 @@ func networkTestRecovery(s Session, closureLive bool) contracts.NetworkTestSessi
 }
 
 // NetworkTestCA projects the single Vilox CA trust facts with the unified
-// codes. Installed, system trust and actual App acceptance stay independent.
+// codes. The device Session does not prepare capture, so no trust is required.
 func NetworkTestCA(s Session) contracts.NetworkTestCapabilityState {
-	f := s.Capture.Facts
-	switch {
-	case strings.Contains(f.ErrorCode, "FINGERPRINT") || strings.Contains(f.ErrorCode, "CA_HASH") || strings.Contains(f.ErrorCode, "CA_MISMATCH"):
-		return contracts.NetworkTestCapabilityState{State: "not_ready", Code: "CA_FINGERPRINT_MISMATCH"}
-	case s.Capture.State == "" || isHostRouteCapture(s) && f.HostRouteTransport == "http":
-		return contracts.NetworkTestCapabilityState{State: "not_required"}
-	case isHostRouteCapture(s) && f.HostRouteTransport != "https":
-		return contracts.NetworkTestCapabilityState{State: "not_ready", Code: "HOST_ROUTE_CAPTURE_TRANSPORT_UNCONFIRMED"}
-	case !f.TrustVerified:
-		return contracts.NetworkTestCapabilityState{State: "not_ready", Code: "CA_TRUST_UNVERIFIED"}
-	}
-	return contracts.NetworkTestCapabilityState{State: "ready"}
-}
-
-// NetworkTestWireless projects the carrier currently selected for the same
-// device identity (the one whose debug target the device uses). A wireless
-// carrier is a replaceable transport, never an owner. When no carrier carries
-// the selected target but a wireless one is known, the selection was lost.
-func NetworkTestWireless(d contracts.Device, deviceFound bool) contracts.NetworkTestCapabilityState {
-	if !deviceFound {
-		return contracts.NetworkTestCapabilityState{State: "not_ready", Code: "WIRELESS_CARRIER_LOST"}
-	}
-	wireless := func(kind string) bool { return kind == "wifi" || kind == "network" }
-	var selected *contracts.DeviceCarrier
-	anyWireless := false
-	for i := range d.Presence.Carriers {
-		carrier := &d.Presence.Carriers[i]
-		anyWireless = anyWireless || wireless(carrier.Kind)
-		if carrier.DebugTarget != d.DebugTarget || d.DebugTarget == "" {
-			continue
-		}
-		if selected == nil || selected.State != "available" && carrier.State == "available" {
-			selected = carrier
-		}
-	}
-	switch {
-	case selected == nil && anyWireless:
-		return contracts.NetworkTestCapabilityState{State: "not_ready", Code: "WIRELESS_CARRIER_LOST"}
-	case selected == nil || !wireless(selected.Kind):
-		return contracts.NetworkTestCapabilityState{State: "not_required"}
-	case selected.State != "available":
-		return contracts.NetworkTestCapabilityState{State: "not_ready", Code: "WIRELESS_CARRIER_LOST"}
-	}
-	return contracts.NetworkTestCapabilityState{State: "ready"}
+	return contracts.NetworkTestCapabilityState{State: "not_required"}
 }

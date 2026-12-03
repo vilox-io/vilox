@@ -113,7 +113,7 @@ func (n *Netplane) lockAttemptBindingForRules(ctx context.Context, workspace, bi
 		if listener.workspaceID != workspace || listener.closing || listener.retiring {
 			continue
 		}
-		if (listener.session.Capture.State == "" || isHostRouteCapture(listener.session) || isExplicitProxyCapture(listener.session)) && listener.current != nil && listener.current.Info.BindingID == bindingID && listener.current.Info.OwnerScope == "run" {
+		if listener.current != nil && listener.current.Info.BindingID == bindingID && listener.current.Info.OwnerScope == "run" {
 			binding = listener.current
 		}
 		for _, endpoint := range listener.endpoints {
@@ -193,19 +193,6 @@ func (n *Netplane) attemptBindingGuards(ctx context.Context, workspace string, b
 			}
 			return nil
 		}},
-	}
-	if source, rev, e := n.hostRouteAttempt(ctx, workspace, attempt.AttemptID); e == nil {
-		if source.State != "active" {
-			return nil, errors.New("HOST_ROUTE_ATTEMPT_OWNER_CHANGED")
-		}
-		docs = append(docs, store.Doc{Kind: "host_route_attempt", ID: source.SourceID, Workspace: workspace, Expected: &rev, ReadOnly: true})
-		if removeRule {
-			docs = append(docs, n.HostRoutes.CaptureLeaseRemovalGuards(source.Selection, source.LeaseID)...)
-		} else {
-			docs = append(docs, n.HostRoutes.CaptureLeaseGuards(source.Selection, source.LeaseID)...)
-		}
-	} else if !errors.Is(e, store.ErrNotFound) {
-		return nil, e
 	}
 	return docs, nil
 }

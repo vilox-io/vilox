@@ -113,10 +113,7 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 			} else {
 				client := contracts.NetworkEndpointClient{AppID: frozenApp(def, d.Platform), DefinitionHash: def.DefinitionHash, ClientGeneration: h.HoldID}
 				var binding contracts.Binding
-				activateErr := o.prepareAttemptSourceClient(setup, r, def, a, h, network.sessionID, client)
-				if activateErr == nil {
-					binding, activateErr = o.Net.ActivateRun(setup, r.WorkspaceID, d.DeviceID, r.RunID, network.sessionID, a.AttemptID, client, t.Options.Network.Scope, rules, environment)
-				}
+				binding, activateErr := o.Net.ActivateRun(setup, r.WorkspaceID, d.DeviceID, r.RunID, network.sessionID, a.AttemptID, client, t.Options.Network.Scope, rules, environment)
 				a.BindingID = binding.BindingID
 				if activateErr != nil {
 					failPreparation("network.activate", activateErr)

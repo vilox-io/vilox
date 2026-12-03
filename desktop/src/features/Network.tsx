@@ -2,7 +2,7 @@ import { parseNetworkRules } from "../network-rules";
 import { mockStateSelections, reusableRuleRevision, type MockStateChoice } from "../network-state";
 import { FrozenMockStates, MockSequenceEditor, MockStatePanel } from "./NetworkState";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { call, StudioError } from "../bridge";
+import { call } from "../bridge";
 import { deviceLabel } from "../device-state";
 import { appendNetworkRuleDraft, flowJSONPatchRule, flowProtoPatchRule } from "../network-rules";
 import { networkReviewLoss, networkReviewMatches, reviewNetworkDraft, type NetworkReviewDraft, type ReviewedNetworkDraft } from "../network-review";
@@ -11,7 +11,6 @@ import { flowLifecycleLabel, readSavedFlowMetadata, savedStreamEncoding, type Sa
 import { applyNetworkTargets, networkTargetChanged, networkTargetReason, selectNetworkTarget, type NetworkApplyResult, type NetworkTarget } from "../network-targets";
 import { FlowEvidenceInspector, GRPCMockTerminalEditor, JSONPatchEditor, ProtoInspector, SavedMetadataInspector } from "./NetworkInspection";
 import { NetworkDecoderPanel } from "./NetworkDecoder";
-import { NetworkCaptureControls, NetworkCaptureStatus } from "./NetworkCapture";
 import type { Perform, Session } from "../types";
 import type {
   Device,
@@ -40,14 +39,6 @@ const snapshotState: Partial<Record<NetworkSnapshotSummary["state"], string>> = 
   sealed: "已封存",
 };
 const rulesUnavailable = "当前连接仅能查看会话状态，规则正文未提供";
-const automaticNetworkErrors: Record<string, string> = {
-  NETWORK_ROUTE_NO_SHARED_NETWORK: "设备与 Mac 没有共同的已确认网络。请连接同一个 Wi-Fi 后重新建立会话。",
-  NETWORK_ROUTE_MULTIPLE_LOCAL_NETWORKS: "设备与 Mac 存在多个匹配网络，尚未自动确定本次连接，也未设置代理。请确认测试所用网络后重试。",
-  NETWORK_ROUTE_PREPARED_SOURCE_REQUIRED: "请先在设备页准备并连接 Vilox Agent，再建立网络会话。",
-  NETWORK_ROUTE_INTERFACE_FACTS_UNAVAILABLE: "当前 Agent 未提供网络地址，请更新并重新准备 Agent。",
-  NATIVE_NETWORK_INTERFACES_UNAVAILABLE: "Agent 当前无法读取设备网络地址，请检查设备网络状态。",
-  NETWORK_ROUTE_DEVICE_CHANGED: "接入状态已变化，请重新选择当前设备连接。",
-};
 export function SessionRuleEditor({ session, online, source, notice, change, review, reviewing = false, apply, applyDisabled = true }: {
   session: Session | null; online: boolean; source: string; notice: string;
   change: (value: string) => void; review: () => void; apply: () => void;
@@ -171,7 +162,6 @@ export function NetworkPage({
   online,
   perform,
   deviceId = "",
-  deviceApps,
 }: {
   workspace: string;
   devices: Device[];
@@ -179,10 +169,8 @@ export function NetworkPage({
   online: boolean;
   perform: Perform;
   deviceId?: string;
-  deviceApps: Record<string, string>;
 }) {
   const [session, setSession] = useState<Session | null>(null);
-  const [automaticNetwork, setAutomaticNetwork] = useState(true);
   const [flowResult, setFlowResult] = useState<{ key: string; flows: NetworkFlowSummary[]; nextCursor: string; highWatermark: string }>({ key: "", flows: [], nextCursor: "", highWatermark: "0" });
   const [detailResult, setDetailResult] = useState<{ key: string; summary: NetworkFlowSummary } | null>(null);
   const [metadataResult, setMetadataResult] = useState<(SavedFlowMetadata & { key: string }) | null>(null);
@@ -600,20 +588,6 @@ export function NetworkPage({
               void perform(async () => {
                 const version = scope.current.version;
                 const deviceId = String(f.get("device") ?? "");
-                if (automaticNetwork) {
-                  if (!deviceId) throw new Error("请选择要连接的设备。");
-                  const value = await call("network.open", workspace, { automatic: true, deviceId, rules: [] }).catch((error: unknown) => {
-                    if (error instanceof StudioError && automaticNetworkErrors[error.code])
-                      throw new StudioError(error.code, automaticNetworkErrors[error.code], error.data);
-                    throw error;
-                  });
-                  if (current(version)) {
-                    setSession(value);
-                    setSnapshotId("");
-                    setRuleDraft(value.rulesOmitted ? "" : json(value.rules)); setDraftNotice("");
-                  }
-                  return;
-                }
                 const routeKind = f.get("routeKind");
                 const routeRequest: ProxyRouteRequest | undefined = routeKind === "reverse"
                   ? { kind: "reverse", devicePort: Number(f.get("devicePort")) }
@@ -637,7 +611,7 @@ export function NetworkPage({
           >
             <label>
               目标设备
-              <select key={deviceId} name="device" defaultValue={deviceId} required={automaticNetwork}>
+              <select key={deviceId} name="device" defaultValue={deviceId}>
                 <option value="">无关联设备 / 电脑客户端</option>
                 {devices.map((d) => (
                   <option value={d.deviceId} key={d.deviceId}>
@@ -646,12 +620,7 @@ export function NetworkPage({
                 ))}
               </select>
             </label>
-            <label className="check-label">
-              <input type="checkbox" checked={automaticNetwork} onChange={(event) => setAutomaticNetwork(event.target.checked)} />
-              自动配置设备连接
-            </label>
-            {automaticNetwork && <p className="muted">自动读取当前地址并建立对应连接。iPhone 请先准备 Agent，并与 Mac 连接同一网络；无需手填 IP。后续系统授权与证书信任按实际状态继续。</p>}
-            {!automaticNetwork && <fieldset>
+            <fieldset>
               <legend>手动地址配置</legend>
             <label>
               这台 Mac 的监听地址
@@ -678,7 +647,7 @@ export function NetworkPage({
               <input name="devicePort" type="number" min={1025} max={65535} placeholder="需显式填写，如 18899" />
             </label>
             <p className="muted">反向映射时监听地址和源 IP 都使用 127.0.0.1；直连真机时填写实际局域网 IP。</p>
-            </fieldset>}
+            </fieldset>
             <button disabled={!online}>建立网络会话</button>
           </form>
         </NetworkSessionCreator>
@@ -718,13 +687,6 @@ export function NetworkPage({
             {route.errorCode && <p className="warning-text">{route.errorCode}</p>}
             <p className="muted">连接记录不代表 App 已发送流量；以实际捕获的请求为准。</p>
           </> : !currentSession.routeId && <p className="muted">代理监听独立开启，在需要抓包的客户端中配置该代理地址。</p>}
-          {!snapshotId && currentSession.workspaceId === workspace && <NetworkCaptureControls
-            key={JSON.stringify([workspace, currentSession.sessionId])} workspace={workspace} session={currentSession}
-            devices={devices} online={online} perform={perform} closable
-            appIds={currentSession.capture?.scope.requested.appIds ?? (currentSession.deviceId && deviceApps[currentSession.deviceId] ? [deviceApps[currentSession.deviceId]] : [])}
-            authority={currentSession.capture?.scope.authority ?? { kind: "manual", principalId: currentSession.owner.principalId }}
-            manualPrincipalId={currentSession.owner.kind === "manual" ? currentSession.owner.principalId : undefined}
-            onChange={setSession} />}
         </div>}
         <details key={workspace + ":snapshots"}>
           <summary>历史快照 · {workspaceSnapshots.length}{snapshotId ? " · 当前正在查看" : ""}</summary>
@@ -869,7 +831,7 @@ export function NetworkPage({
           <>
             <p className="muted">历史快照只读；查看它不会恢复监听、修改规则或证明设备 CA 信任。</p>
             {snapshot && <details><summary>快照诊断详情</summary><pre>{json({ snapshotId: snapshot.snapshotId, sessionId: snapshot.sessionId, deviceId: snapshot.deviceId, bindingId: snapshot.bindingId, generation: snapshot.generation, reason: snapshot.reason, state: snapshot.state, borrowedBy: snapshot.borrowedBy, expiresAt: snapshot.expiresAt })}</pre></details>}
-            {currentSession && <NetworkCaptureStatus session={currentSession} device={devices.find(device => device.deviceId === currentSession.deviceId)} />}
+            {currentSession && <p><code>{currentSession.address}</code></p>}
             {session && <button onClick={() => { setSnapshotId(""); setRuleDraft(session.rulesOmitted ? "" : json(session.rules)); setDetail(null); }}>返回当前会话</button>}
           </>
         ) : (

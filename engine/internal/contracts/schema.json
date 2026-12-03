@@ -21215,34 +21215,6 @@
         }
       ]
     },
-    "NetworkCaptureAuthorizeParams": {
-      "type": "object",
-      "properties": {
-        "sessionId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "expectedGeneration": {
-          "type": "string",
-          "minLength": 1
-        },
-        "scopeHash": {
-          "type": "string",
-          "minLength": 1
-        },
-        "configurationPlanHash": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$",
-          "description": "Required for initial approval of an inspected iOS PacketTunnel connection plan: must equal facts.iosPacketTunnelPlanHash for the complete facts.iosPacketTunnelPlan, binding its exact owner, source/configuration baseline, connection scope/exceptions, DNS policy, Engine identity, pinned carrier TLS endpoint, capture CA and stable authorizationPolicyHash. The same Engine/session/binding and original frozen definition may subsequently derive fresh owned listener ports/nonces and exact plans through CAS only under the unchanged approved source/policy and operations; changes to source/policy require new approval. Also required for an explicit shared-Mac-host system-proxy plan, authorizing its exact original configuration, desired endpoint, upstream preservation and restoration delta."
-        }
-      },
-      "required": [
-        "sessionId",
-        "expectedGeneration",
-        "scopeHash"
-      ],
-      "additionalProperties": false
-    },
     "NetworkCaptureCarrier": {
       "type": "object",
       "properties": {
@@ -21533,78 +21505,6 @@
         }
       ]
     },
-    "NetworkCaptureEnvironment": {
-      "type": "object",
-      "properties": {
-        "platform": {
-          "type": "string",
-          "enum": [
-            "android",
-            "ios",
-            "harmony"
-          ]
-        },
-        "requestedScopes": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "connection",
-              "device",
-              "apps",
-              "shared-host"
-            ]
-          }
-        },
-        "hostProxy": {
-          "$ref": "#/$defs/IOSProxySnapshot"
-        },
-        "limitations": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "captureMode": {
-          "type": "string",
-          "enum": [
-            "app-vpn",
-            "system-proxy",
-            "transparent-proxy",
-            "host-route"
-          ],
-          "description": "The platform-supported ingress family. captureAvailable separately states whether this runtime can prepare that mode."
-        },
-        "captureAvailable": {
-          "type": "boolean",
-          "description": "True only when the current runtime implements preparation for this platform and environment; an official alternative alone is not implementation evidence."
-        },
-        "hostRouteAvailable": {
-          "type": "boolean",
-          "description": "Whether this Engine supports capturing an explicitly selected owned reverse host route. Independent of the platform proxy/VPN mode; a ready matching route and separate scope approval are still required."
-        },
-        "captureErrorCode": {
-          "type": "string",
-          "minLength": 1,
-          "description": "A stable public configuration or readiness error for the primary captureMode only. Independent owned host-route availability remains separately reported; the error never proves that any source is ready or approved."
-        },
-        "explicitProxyAvailable": {
-          "type": "boolean",
-          "description": "An explicit HTTP proxy scope is supported for this associated Session independently of native capture. Preparation separately verifies the exact owned route and listener; no system proxy setting is changed."
-        }
-      },
-      "required": [
-        "platform",
-        "requestedScopes",
-        "limitations",
-        "captureMode",
-        "captureAvailable",
-        "hostRouteAvailable",
-        "explicitProxyAvailable"
-      ],
-      "additionalProperties": false
-    },
     "NetworkCaptureFacts": {
       "type": "object",
       "properties": {
@@ -21883,105 +21783,6 @@
       ],
       "additionalProperties": false
     },
-    "NetworkCaptureMaterials": {
-      "type": "object",
-      "properties": {
-        "caDer": {
-          "type": "string",
-          "minLength": 1
-        },
-        "profile": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Optional CA installation profile. iOS physical manual preparation provides it; simulator CA installation uses the DER certificate directly."
-        },
-        "guideHtml": {
-          "type": "string",
-          "minLength": 1
-        },
-        "qrPng": {
-          "type": "string",
-          "minLength": 1
-        },
-        "qrUrl": {
-          "type": "string",
-          "minLength": 1
-        },
-        "sha256": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "profileSigned": {
-          "type": "boolean"
-        },
-        "installed": {
-          "type": "boolean"
-        },
-        "trustVerified": {
-          "type": "boolean"
-        },
-        "platform": {
-          "type": "string",
-          "enum": [
-            "android",
-            "ios",
-            "harmony"
-          ]
-        },
-        "caMaterial": {
-          "$ref": "#/$defs/HarmonyCertificateOperation",
-          "x-preserve-presence": true
-        }
-      },
-      "required": [
-        "caDer",
-        "guideHtml",
-        "sha256",
-        "profileSigned",
-        "installed",
-        "trustVerified",
-        "platform"
-      ],
-      "additionalProperties": false
-    },
-    "NetworkCapturePrepareParams": {
-      "type": "object",
-      "properties": {
-        "sessionId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "expectedGeneration": {
-          "type": "string",
-          "minLength": 1
-        },
-        "captureScope": {
-          "$ref": "#/$defs/NetworkCaptureScope"
-        },
-        "serviceIds": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "uniqueItems": true
-        },
-        "authority": {
-          "$ref": "#/$defs/NetworkCaptureAuthority"
-        }
-      },
-      "required": [
-        "sessionId",
-        "expectedGeneration",
-        "authority",
-        "captureScope",
-        "serviceIds"
-      ],
-      "additionalProperties": false
-    },
     "NetworkCaptureScope": {
       "type": "object",
       "properties": {
@@ -22066,19 +21867,6 @@
           }
         }
       ]
-    },
-    "NetworkCaptureSessionParams": {
-      "type": "object",
-      "properties": {
-        "sessionId": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "sessionId"
-      ],
-      "additionalProperties": false
     },
     "NetworkCaptureSourceTerminationRequest": {
       "type": "object",
@@ -31711,18 +31499,6 @@
           "baseCase": {
             "$ref": "#/$defs/CaseDraftBase"
           },
-          "networkSessions": {
-            "type": "object",
-            "propertyNames": {
-              "type": "string",
-              "minLength": 1
-            },
-            "additionalProperties": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": "Explicit deviceId to NetworkSession sessionId selection. Omitted or empty means no manual network session is borrowed."
-          },
           "project": {
             "type": "string",
             "minLength": 1,
@@ -32015,18 +31791,6 @@
           },
           "allowFlaky": {
             "type": "boolean"
-          },
-          "networkSessions": {
-            "type": "object",
-            "propertyNames": {
-              "type": "string",
-              "minLength": 1
-            },
-            "additionalProperties": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": "Explicit deviceId to NetworkSession sessionId selection. Omitted or empty means no manual network session is borrowed."
           },
           "debug": {
             "type": "boolean",
@@ -32356,11 +32120,6 @@
           },
           "route": {
             "$ref": "#/$defs/ProxyRouteRequest"
-          },
-          "automatic": {
-            "type": "boolean",
-            "const": true,
-            "description": "Resolve the selected prepared device route and addresses automatically. Mutually exclusive with explicit listener/source/route fields."
           }
         },
         "additionalProperties": false,
@@ -32377,50 +32136,12 @@
               ]
             }
           }
-        ],
-        "oneOf": [
-          {
-            "required": [
-              "automatic",
-              "deviceId"
-            ],
-            "not": {
-              "anyOf": [
-                {
-                  "required": [
-                    "listenAddress"
-                  ]
-                },
-                {
-                  "required": [
-                    "sourceAddress"
-                  ]
-                },
-                {
-                  "required": [
-                    "route"
-                  ]
-                }
-              ]
-            }
-          },
-          {
-            "required": [
-              "listenAddress",
-              "sourceAddress"
-            ],
-            "not": {
-              "required": [
-                "automatic"
-              ]
-            }
-          }
         ]
       },
       "workspace": "required",
       "cli": "net capture start",
       "mcp": "vilox_net_capture",
-      "description": "Open one independent capture/Mock listener. With automatic:true, resolve the selected prepared device topology and addresses without manual IP entry; no system proxy or capture scope is changed by opening the listener. Explicit address mode also supports computer clients.",
+      "description": "Open one independent explicit capture/Mock listener. No system proxy or capture scope is changed by opening the listener; explicit address mode also supports computer clients.",
       "mcpPolicy": "network",
       "result": {
         "$ref": "#/$defs/NetworkSession"
@@ -32718,18 +32439,6 @@
           "definitionHash": {
             "type": "string",
             "minLength": 1
-          },
-          "networkSessions": {
-            "type": "object",
-            "propertyNames": {
-              "type": "string",
-              "minLength": 1
-            },
-            "additionalProperties": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": "Explicit deviceId to NetworkSession sessionId selection. Omitted or empty means no manual network session is borrowed."
           }
         },
         "required": [
@@ -32998,18 +32707,6 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991
-          },
-          "networkSessions": {
-            "type": "object",
-            "propertyNames": {
-              "type": "string",
-              "minLength": 1
-            },
-            "additionalProperties": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": "Explicit deviceId to NetworkSession sessionId selection. Omitted or empty means no manual network session is borrowed."
           },
           "project": {
             "type": "string",
@@ -34311,18 +34008,6 @@
             "minimum": 1,
             "maximum": 9007199254740991
           },
-          "networkSessions": {
-            "type": "object",
-            "propertyNames": {
-              "type": "string",
-              "minLength": 1
-            },
-            "additionalProperties": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": "Explicit deviceId to NetworkSession sessionId selection. Omitted or empty means no manual network session is borrowed."
-          },
           "project": {
             "type": "string",
             "minLength": 1,
@@ -35222,89 +34907,6 @@
       "description": "Version-pinned, principal-owned incremental decoding of immutable Flow evidence. Source completeness and actual process retirement are independent facts.",
       "lifetime": "caller"
     },
-    "network.prepare": {
-      "scope": "network.manual",
-      "mutates": true,
-      "lifetime": "caller",
-      "human": false,
-      "workspace": "required",
-      "params": {
-        "$ref": "#/$defs/NetworkCapturePrepareParams"
-      },
-      "result": {
-        "$ref": "#/$defs/NetworkSession"
-      },
-      "cli": "net capture prepare",
-      "mcp": "vilox_net_capture",
-      "mcpPolicy": "network",
-      "description": "Prepare capture resources and an exact manual or frozen-Run authority scope. No product/system approval is inferred."
-    },
-    "network.authorize": {
-      "scope": "network.manual",
-      "mutates": true,
-      "lifetime": "caller",
-      "human": true,
-      "workspace": "required",
-      "params": {
-        "$ref": "#/$defs/NetworkCaptureAuthorizeParams"
-      },
-      "result": {
-        "$ref": "#/$defs/NetworkSession"
-      },
-      "cli": "net capture authorize",
-      "mcp": "",
-      "mcpPolicy": "",
-      "description": "Approve this exact Session scope once and request necessary system permission. Initial iOS PacketTunnel approval requires review of the complete non-secret facts.iosPacketTunnelPlan and exact configurationPlanHash, including its stable authorization policy and capture CA. Same-policy endpoint/nonce derivation remains limited to the original owning Engine/session/binding and frozen definition CAS; source/policy changes require new approval. Shared-Mac-host system-proxy approval retains its own inspected configuration plan. Unknown original operations are queried, never replayed."
-    },
-    "network.verify": {
-      "scope": "network.manual",
-      "mutates": true,
-      "lifetime": "caller",
-      "human": false,
-      "workspace": "required",
-      "params": {
-        "$ref": "#/$defs/NetworkCaptureSessionParams"
-      },
-      "result": {
-        "$ref": "#/$defs/NetworkSession"
-      },
-      "cli": "net capture verify",
-      "mcp": "vilox_net_capture",
-      "mcpPolicy": "network",
-      "description": "Read current platform permission/configuration and reconcile original operations for this Session."
-    },
-    "network.materials": {
-      "scope": "view",
-      "mutates": false,
-      "human": false,
-      "workspace": "required",
-      "params": {
-        "$ref": "#/$defs/NetworkCaptureSessionParams"
-      },
-      "result": {
-        "$ref": "#/$defs/NetworkCaptureMaterials"
-      },
-      "cli": "net capture materials",
-      "mcp": "vilox_net_capture",
-      "mcpPolicy": "view",
-      "description": "Read certificate/profile/manual instructions for this Session. Artifacts never prove device trust or App TLS acceptance."
-    },
-    "network.environment": {
-      "scope": "view",
-      "mutates": false,
-      "human": false,
-      "workspace": "required",
-      "params": {
-        "$ref": "#/$defs/NetworkCaptureSessionParams"
-      },
-      "result": {
-        "$ref": "#/$defs/NetworkCaptureEnvironment"
-      },
-      "cli": "net capture environment",
-      "mcp": "vilox_net_capture",
-      "mcpPolicy": "view",
-      "description": "Read current capture preparation facts and supported requested scopes; host proxy service UUIDs are live facts, not a capture lifecycle."
-    },
     "explore.prepare": {
       "scope": "run",
       "mutates": true,
@@ -35656,18 +35258,6 @@
               "$ref": "#/$defs/RunAssignmentChange"
             },
             "minItems": 1
-          },
-          "networkSessions": {
-            "type": "object",
-            "propertyNames": {
-              "type": "string",
-              "minLength": 1
-            },
-            "additionalProperties": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": "Explicit approved capture Session selections for devices assigned in this batch, before any cell has started on that device. Omitted mappings retain their original identity; active or previously started device mappings cannot be replaced. Does not grant network permissions."
           }
         },
         "required": [
