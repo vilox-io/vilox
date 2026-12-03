@@ -27,7 +27,6 @@ import (
 type inspectorApp struct {
 	ID, Bundle, PID string
 	Active          bool
-	Generation      uint64
 }
 type inspectorPage struct {
 	ID              int
@@ -247,11 +246,7 @@ func (w *inspectorWire) receive(message map[string]any) error {
 		if !ok {
 			return inspectorApp{}, errors.New("WEBKIT_APP_ACTIVE_STATE_REQUIRED")
 		}
-		generation := uint64(1)
-		if old, found := w.apps[id]; found {
-			generation = old.Generation
-		}
-		return inspectorApp{ID: id, PID: pid, Bundle: text(value["WIRApplicationBundleIdentifierKey"]), Active: active, Generation: generation}, nil
+		return inspectorApp{ID: id, PID: pid, Bundle: text(value["WIRApplicationBundleIdentifierKey"]), Active: active}, nil
 	}
 	switch selector {
 	case "_rpc_reportConnectedApplicationList:":
@@ -273,7 +268,6 @@ func (w *inspectorWire) receive(message map[string]any) error {
 			if _, found := entries[id]; !found {
 				app := w.apps[id]
 				app.Active = false
-				app.Generation++
 				w.apps[id] = app
 				delete(w.pages, id)
 			}
@@ -288,9 +282,6 @@ func (w *inspectorWire) receive(message map[string]any) error {
 		if err != nil {
 			return err
 		}
-		if old, found := w.apps[id]; found && !old.Active && app.Active {
-			app.Generation++
-		}
 		w.apps[id] = app
 		w.notify()
 	case "_rpc_applicationDisconnected:":
@@ -298,7 +289,6 @@ func (w *inspectorWire) receive(message map[string]any) error {
 		app, found := w.apps[id]
 		if found {
 			app.Active = false
-			app.Generation++
 			w.apps[id] = app
 		}
 		delete(w.pages, id)
@@ -416,12 +406,6 @@ func (w *inspectorWire) close() error {
 	w.notify()
 	w.mu.Unlock()
 	err := w.conn.Close()
-	select {
-	case <-w.done:
-	case <-time.After(5 * time.Second):
-		w.closeErr = errors.New("WEBKIT_READ_PRODUCER_CLOSURE_UNCONFIRMED")
-		return w.closeErr
-	}
 	if err != nil && !errors.Is(err, net.ErrClosed) {
 		w.closeErr = err
 		return w.closeErr
@@ -463,7 +447,7 @@ func NewWebKitBrowser(ctx context.Context, app string, dial func(context.Context
 func (b *WebKitBrowser) application(ctx context.Context, wire *inspectorWire) (inspectorApp, WebKitOwner, error) {
 	owner, err := b.verify(ctx)
 	if err != nil || owner.Native.App != b.app || owner.Native.ProcessID == "" || owner.Native.Proof == "" {
-		return inspectorApp{}, WebKitOwner{}, errors.New("WEBKIT_NATIVE_APP_OWNER_UNCONFIRMED")
+		return inspectorApp{}, WebKitOwner{}, errors.New("WEBKIT_NATIVE_APP_OWNER_INVALID")
 	}
 	id := "PID:" + owner.Native.ProcessID
 	if err := wire.wait(ctx, func() bool { _, found := wire.apps[id]; return found }); err != nil {
@@ -480,7 +464,7 @@ func (b *WebKitBrowser) application(ctx context.Context, wire *inspectorWire) (i
 		slog.Warn("WebKit native application relay rejected", "wire", wire.identifier, "traceId", executiontrace.TraceID(ctx),
 			"nativeApp", owner.Native.App, "nativePID", owner.Native.ProcessID, "nativeProcessStart", owner.Native.ProcessStart,
 			"relayApp", app.ID, "relayPID", app.PID,
-			"relayBundle", app.Bundle, "relayActive", app.Active, "relayGeneration", app.Generation)
+			"relayBundle", app.Bundle, "relayActive", app.Active)
 		return inspectorApp{}, WebKitOwner{}, errors.New("WEBKIT_NATIVE_APP_PROCESS_NOT_ACTIVE")
 	}
 	return app, owner, nil
@@ -492,38 +476,11 @@ func (b *WebKitBrowser) Verify(ctx context.Context) (Owner, error) {
 	if closed {
 		return Owner{}, errors.New("WEBKIT_BROWSER_CLOSED")
 	}
-	app, before, err := b.application(ctx, b.wire)
+	_, before, err := b.application(ctx, b.wire)
 	if err != nil {
 		return Owner{}, err
 	}
-	return b.confirmApplication(ctx, app, before)
-}
-
-// The caller's protocol read is enclosed by the same native owner and relay
-// application generation. Verification and inventory use one boundary each.
-func (b *WebKitBrowser) confirmApplication(ctx context.Context, app inspectorApp, before WebKitOwner) (Owner, error) {
-	b.mu.Lock()
-	closed := b.closed
-	b.mu.Unlock()
-	if closed {
-		return Owner{}, errors.New("WEBKIT_BROWSER_CLOSED")
-	}
-	after, err := b.verify(ctx)
-	if err != nil || after != before {
-		return Owner{}, errors.New("WEBKIT_NATIVE_APP_PROCESS_CHANGED")
-	}
-	b.wire.mu.Lock()
-	current, found := b.wire.apps[app.ID]
-	b.wire.mu.Unlock()
-	if !found || current != app {
-		return Owner{}, errors.New("WEBKIT_NATIVE_APP_PROCESS_CHANGED")
-	}
-	owner := before.Native
-	owner.Proof = Proof([]any{before, app.ID, app.Bundle, app.Generation, b.wire.identifier})
-	if owner.ProcessStart == "" {
-		owner.ProcessStart = "inspector-app-generation:" + b.wire.identifier + ":" + strconv.FormatUint(app.Generation, 10)
-	}
-	return owner, nil
+	return before.Native, nil
 }
 func (b *WebKitBrowser) Targets(ctx context.Context) (Inventory, error) {
 	ctx, cancel := context.WithDeadline(ctx, protocolDeadline(ctx))
@@ -558,11 +515,7 @@ func (b *WebKitBrowser) Targets(ctx context.Context) (Inventory, error) {
 		out = append(out, Target{TargetID: app.ID + "/" + page.Key, App: b.app, URL: page.URL, Title: page.Title})
 	}
 	b.wire.mu.Unlock()
-	owner, err := b.confirmApplication(ctx, app, before)
-	if err != nil {
-		return Inventory{}, errors.Join(errors.New("WEBKIT_APP_CHANGED_DURING_INVENTORY"), err)
-	}
-	return Inventory{Owner: owner, Targets: out, browser: b, attach: func(ctx context.Context, id string) (Page, error) {
+	return Inventory{Owner: before.Native, Targets: out, browser: b, attach: func(ctx context.Context, id string) (Page, error) {
 		return b.attach(ctx, app, before, entries, id)
 	}}, nil
 }
@@ -587,17 +540,10 @@ func (b *WebKitBrowser) attach(ctx context.Context, inventoryApp inspectorApp, i
 	}
 	stop := context.AfterFunc(ctx, func() { _ = wire.conn.Close() })
 	defer stop()
-	app, native, err := b.application(ctx, wire)
+	app, _, err := b.application(ctx, wire)
 	if err != nil {
 		_ = wire.close()
 		return nil, err
-	}
-	// Relay generations are local to each connection. Compare native identity
-	// across the two wires; Manager's final Verify checks the inventory wire's
-	// retained application generation after attachment and document resolution.
-	if native != inventoryNative || app.ID != inventoryApp.ID || app.Bundle != inventoryApp.Bundle {
-		_ = wire.close()
-		return nil, errors.New("WEBKIT_TARGET_APP_CHANGED")
 	}
 	wire.mu.Lock()
 	wire.selectedApp = app.ID
@@ -605,7 +551,7 @@ func (b *WebKitBrowser) attach(ctx context.Context, inventoryApp inspectorApp, i
 	parts := strings.SplitN(id, "/", 2)
 	if len(parts) != 2 || parts[0] != app.ID {
 		_ = wire.close()
-		return nil, errors.New("WEBKIT_TARGET_APP_CHANGED")
+		return nil, errors.New("WEBKIT_TARGET_INVALID")
 	}
 	if err := wire.send("_rpc_forwardGetListing:", map[string]any{"WIRApplicationIdentifierKey": app.ID}); err != nil {
 		_ = wire.close()
@@ -620,7 +566,7 @@ func (b *WebKitBrowser) attach(ctx context.Context, inventoryApp inspectorApp, i
 	wire.mu.Unlock()
 	if !ok {
 		_ = wire.close()
-		return nil, errors.New("WEBKIT_TARGET_CHANGED")
+		return nil, errors.New("WEBKIT_TARGET_INVALID")
 	}
 	sender := strings.ToUpper(store.ID("page"))
 	if err := wire.send("_rpc_forwardSocketSetup:", map[string]any{"WIRApplicationIdentifierKey": app.ID, "WIRPageIdentifierKey": page.ID, "WIRSenderKey": sender, "WIRMessageDataTypeChunkSupportedKey": 0, "WIRAutomaticallyPause": false}); err != nil {

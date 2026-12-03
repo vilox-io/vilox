@@ -375,36 +375,14 @@ func (d *DecoderStream) exchange(ctx context.Context, request DecoderStreamReque
 	}
 	stop := context.AfterFunc(ctx, func() { d.cancel(); d.input.Close() })
 	defer stop()
-	admission, err := d.manager.lock()
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return fail(err)
 	}
-	values, err := d.manager.registry()
-	if err == nil {
-		registered, exists := values[d.Plugin.ID]
-		switch {
-		case !exists:
-			err = errors.New("PLUGIN_NOT_INSTALLED")
-		case !registered.Enabled:
-			err = errors.New("PLUGIN_DISABLED")
-		case registered.Version != d.Plugin.Version:
-			err = errors.New("PLUGIN_VERSION_CHANGED")
-		case registered.Kind != "cli" || registered.Command != d.Plugin.Command:
-			err = errors.New("PLUGIN_REGISTRY_INVALID")
-		}
+	n, err := d.input.Write(append(encoded, '\n'))
+	written = n > 0
+	if err == nil && n != len(encoded)+1 {
+		err = io.ErrShortWrite
 	}
-	if err == nil {
-		err = ctx.Err()
-	}
-	if err == nil {
-		var n int
-		n, err = d.input.Write(append(encoded, '\n'))
-		written = n > 0
-		if err == nil && n != len(encoded)+1 {
-			err = io.ErrShortWrite
-		}
-	}
-	unlock(admission)
 	if err != nil {
 		return fail(err)
 	}

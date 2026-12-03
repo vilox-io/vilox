@@ -47,9 +47,6 @@ func preparationInstallationBinding(r contracts.PreparationRecord, test bool) (i
 		if err != nil {
 			return expected, err
 		}
-		if sourceBaseHash(b.Plan) != sourceBaseHash(plan) || b.Plan.ArtifactHash != plan.ArtifactHash || b.Plan.ArtifactSize != plan.ArtifactSize {
-			return expected, errors.New("HARMONY_INSTALL_SOURCE_PREPARATION_CHANGED")
-		}
 		return b, nil
 	}
 	return expected, nil

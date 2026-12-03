@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"reflect"
 
 	"dev.vilox/engine/internal/contracts"
 )
@@ -172,10 +171,6 @@ func (s *Store) writeArchiveRuleSnapshots(ctx context.Context, workspace, runID 
 		var original json.RawMessage
 		if _, err := s.DB.GetInWorkspace(ctx, "network_attempt_rule_snapshot", snapshot.Version, workspace, &original); err != nil {
 			return err
-		}
-		var stored contracts.NetworkRuleSnapshot
-		if contracts.DecodeJSON(original, &stored) != nil || !reflect.DeepEqual(stored, snapshot) {
-			return errors.New("REPORT_NETWORK_SNAPSHOT_CHANGED")
 		}
 		receipt, present := bindings[snapshot.BindingID]
 		binding := receipt.binding

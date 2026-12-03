@@ -13,9 +13,6 @@ import (
 
 func (p *Provider) preparationInstall(ctx context.Context, r contracts.PreparationRecord, _ int, transport *lifecycleTransport) (providers.PreparationResult, error) {
 	snapshot := providers.BindingString(r, "artifactSnapshot")
-	if hash, err := providers.ArtifactHash(snapshot); err != nil || hash != providers.Parameter(r, "artifactHash") {
-		return providers.PreparationResult{}, errors.New("PREPARATION_SNAPSHOT_CHANGED")
-	}
 	info, err := os.Stat(snapshot)
 	if err != nil {
 		return providers.PreparationResult{}, err

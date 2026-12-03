@@ -40,21 +40,6 @@ func (a *Authority) retainActEvidence(ctx context.Context, workspace string, inp
 	}
 	var existing actEvidenceRecord
 	if _, err := a.Store.GetInWorkspace(ctx, "input_act_evidence", input.InputID, workspace, &existing); err == nil {
-		if existing.SessionID != input.SessionID || existing.DeviceID != input.DeviceID || existing.HoldID != input.HoldID {
-			return nil, release, errors.New("ACT_EVIDENCE_IDENTITY_CHANGED")
-		}
-		for _, ref := range existing.EvidenceRefs {
-			var item contracts.EvidenceItem
-			if _, err := a.Store.GetInWorkspace(ctx, "evidence", ref, workspace, &item); err != nil {
-				return nil, release, err
-			}
-			if item.AfterInput != input.InputID || item.CaptureSeq != result.After.CaptureSeq || item.AppContext != result.After.AppContext {
-				return nil, release, errors.New("ACT_EVIDENCE_IDENTITY_CHANGED")
-			}
-			if item.Availability != "available" {
-				return nil, release, errors.New("ACT_EVIDENCE_UNAVAILABLE")
-			}
-		}
 		return existing.EvidenceRefs, release, nil
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, release, err

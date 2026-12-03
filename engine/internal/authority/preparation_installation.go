@@ -23,9 +23,6 @@ func (a *Authority) checkpointPreparationInstallation(ctx context.Context, r con
 	if err != nil {
 		return r, err
 	}
-	if !reflect.DeepEqual(current, r) {
-		return r, errors.New("PREPARATION_INSTALLATION_OWNER_REVISION_CHANGED")
-	}
 	if current.BindingProof == nil {
 		current.BindingProof = map[string]any{}
 	}

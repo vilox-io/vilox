@@ -61,12 +61,6 @@ func observationFailure(code observationFailureCode, cause error) error {
 	return &NativeReadFailure{code: code, cause: cause}
 }
 
-// ObservationCaptureChanged invalidates a read when a platform adapter proves
-// that its capture bookends changed. It never authorizes replaying an input.
-func ObservationCaptureChanged(cause error) error {
-	return observationFailure("NATIVE_OBSERVATION_CAPTURE_CHANGED", cause)
-}
-
 func decodeReadFailure(response *http.Response, body []byte, method string) error {
 	invalid := func() error {
 		return observationFailure(observationResponseInvalid, errors.New("invalid native read failure response"))

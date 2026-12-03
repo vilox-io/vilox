@@ -52,14 +52,14 @@ func indexEmulatorInventory(instances []emulatorRuntime) (map[string]emulatorRun
 	ambiguous := map[string]bool{}
 	for _, instance := range instances {
 		if !emulatorUUID.MatchString(instance.UUID) || instance.Running != "true" && instance.Running != "false" || identities[instance.UUID] != 1 {
-			failures = append(failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_INSTANCE_UNCONFIRMED"})
+			failures = append(failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_INSTANCE_INVALID"})
 			continue
 		}
 		if instance.Running != "true" {
 			continue
 		}
 		if _, ok := validEmulatorPort(instance.Port); !ok {
-			failures = append(failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_PORT_UNCONFIRMED"})
+			failures = append(failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_PORT_UNAVAILABLE"})
 			continue
 		}
 		target := "127.0.0.1:" + instance.Port
@@ -90,12 +90,12 @@ func (p *Provider) HarmonySimulatorInventory(ctx context.Context) (map[string]pr
 		return nil, err
 	}
 	if len(failures) != 0 {
-		return nil, errors.New("HARMONY_SIMULATOR_INVENTORY_UNCONFIRMED")
+		return nil, errors.New("HARMONY_SIMULATOR_INVENTORY_UNAVAILABLE")
 	}
 	out := make(map[string]providers.HarmonySimulatorInstance, len(instances))
 	for target, instance := range instances {
 		if instance.HostPID == 0 {
-			return nil, errors.New("HARMONY_SIMULATOR_PROCESS_UNCONFIRMED")
+			return nil, errors.New("HARMONY_SIMULATOR_PROCESS_UNAVAILABLE")
 		}
 		out[target] = providers.HarmonySimulatorInstance{UUID: instance.UUID, HostPID: instance.HostPID}
 	}
@@ -113,7 +113,7 @@ func (p *Provider) simulatorInventory(ctx context.Context) (map[string]emulatorR
 	// for every instance that has no such independent runtime proof.
 	var listed []emulatorRuntime
 	if contracts.DecodeJSON(raw, &listed) != nil || listed == nil {
-		return nil, nil, errors.New("HARMONY_SIMULATOR_INVENTORY_UNCONFIRMED")
+		return nil, nil, errors.New("HARMONY_SIMULATOR_INVENTORY_UNAVAILABLE")
 	}
 	live, liveErr := p.liveEmulatorInventory(ctx, listed)
 	for _, instance := range live.instances {
@@ -135,7 +135,7 @@ func (p *Provider) simulatorInventory(ctx context.Context) (map[string]emulatorR
 	result, failures := indexEmulatorInventory(listed)
 	failures = append(failures, live.failures...)
 	if liveErr != nil {
-		failures = append(failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_PROCESS_UNCONFIRMED"})
+		failures = append(failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_PROCESS_UNAVAILABLE"})
 	}
 	return result, failures, nil
 }
@@ -247,11 +247,11 @@ func (p *Provider) emulatorProcess(ctx context.Context, pid string) (string, err
 	raw, err := providers.Run(ctx, providers.Command{Tool: p.processTool, Args: []string{"-ww", "-p", pid, "-o", "lstart=,comm="}, Timeout: time.Second})
 	fields := strings.Fields(string(raw))
 	if err != nil || len(fields) < 6 || strings.Join(fields[5:], " ") != p.emulatorTool {
-		return "", errors.New("HARMONY_SIMULATOR_EXECUTABLE_UNCONFIRMED")
+		return "", errors.New("HARMONY_SIMULATOR_EXECUTABLE_UNAVAILABLE")
 	}
 	start := strings.Join(fields[:5], " ")
 	if _, err := time.Parse("Mon Jan 2 15:04:05 2006", start); err != nil {
-		return "", errors.New("HARMONY_SIMULATOR_PROCESS_START_UNCONFIRMED")
+		return "", errors.New("HARMONY_SIMULATOR_PROCESS_START_INVALID")
 	}
 	return start, nil
 }
@@ -317,11 +317,11 @@ func (p *Provider) ownedEmulatorListeners(ctx context.Context, pid, port string)
 	}
 	ports, ok := emulatorListenerPorts(raw, pid)
 	if !ok {
-		return nil, errors.New("HARMONY_SIMULATOR_LISTENER_UNCONFIRMED")
+		return nil, errors.New("HARMONY_SIMULATOR_LISTENER_UNAVAILABLE")
 	}
 	if port != "" {
 		if len(ports) != 1 || ports[0] != port {
-			return nil, errors.New("HARMONY_SIMULATOR_LISTENER_UNCONFIRMED")
+			return nil, errors.New("HARMONY_SIMULATOR_LISTENER_UNAVAILABLE")
 		}
 	}
 	return ports, nil
@@ -373,19 +373,13 @@ func (p *Provider) liveEmulatorInventory(ctx context.Context, listed []emulatorR
 			before, err := p.emulatorProcess(ctx, fields[1])
 			if err != nil {
 				live.failedUUIDs[instance.UUID] = true
-				live.failures = append(live.failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_PROCESS_UNCONFIRMED"})
+				live.failures = append(live.failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_PROCESS_UNAVAILABLE"})
 				continue
 			}
 			listeners, err := p.ownedEmulatorListeners(ctx, fields[1], port)
 			if err != nil || len(listeners) != 1 {
 				live.failedUUIDs[instance.UUID] = true
-				live.failures = append(live.failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_PORT_UNCONFIRMED"})
-				continue
-			}
-			after, err := p.emulatorProcess(ctx, fields[1])
-			if err != nil || before != after {
-				live.failedUUIDs[instance.UUID] = true
-				live.failures = append(live.failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_PROCESS_UNCONFIRMED"})
+				live.failures = append(live.failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_PORT_UNAVAILABLE"})
 				continue
 			}
 			port = listeners[0]
@@ -423,7 +417,7 @@ func parseHDCTargets(raw []byte) (providers.Discovery, map[string]bool, error) {
 	local := map[string]bool{}
 	text := strings.TrimSpace(string(raw))
 	if text == "" {
-		return report, nil, errors.New("HARMONY_HDC_INVENTORY_UNCONFIRMED")
+		return report, nil, errors.New("HARMONY_HDC_INVENTORY_INVALID")
 	}
 	seen := map[string]bool{}
 	// providers.Run already strips the hdc client's own stdout warning lines.
@@ -440,10 +434,10 @@ func parseHDCTargets(raw []byte) (providers.Discovery, map[string]bool, error) {
 		// Official HDC adds its literal identifier as a fifth column. Both
 		// installed SDK formats describe the same four connection facts.
 		if len(fields) != 4 && (len(fields) != 5 || fields[4] != "hdc") {
-			return providers.Discovery{}, nil, errors.New("HARMONY_HDC_INVENTORY_UNCONFIRMED")
+			return providers.Discovery{}, nil, errors.New("HARMONY_HDC_INVENTORY_INVALID")
 		}
 		if fields[0] == "" || seen[fields[0]] || strings.ContainsAny(fields[0], "\x00\r\n") {
-			return providers.Discovery{}, nil, errors.New("HARMONY_HDC_INVENTORY_UNCONFIRMED")
+			return providers.Discovery{}, nil, errors.New("HARMONY_HDC_INVENTORY_INVALID")
 		}
 		seen[fields[0]] = true
 		carrier := "unknown"
@@ -454,7 +448,7 @@ func parseHDCTargets(raw []byte) (providers.Discovery, map[string]bool, error) {
 			carrier = "network"
 		case "UART":
 		default:
-			return providers.Discovery{}, nil, errors.New("HARMONY_HDC_INVENTORY_UNCONFIRMED")
+			return providers.Discovery{}, nil, errors.New("HARMONY_HDC_INVENTORY_INVALID")
 		}
 		if fields[2] != "Connected" {
 			code := "HARMONY_TARGET_NOT_CONNECTED"

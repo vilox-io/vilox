@@ -200,14 +200,7 @@ func confirmControl(current *contracts.Device, observed contracts.Device, at, ba
 }
 
 func RequireControl(d contracts.Device) error {
-	if err := requireConnectedControl(d); err != nil {
-		return err
-	}
-	checked, err := time.Parse(time.RFC3339Nano, d.Control.CheckedAt)
-	if err != nil || time.Since(checked) > controlFactLifetime || time.Until(checked) > time.Second {
-		return &Error{Code: "DEVICE_CONTROL_UNCONFIRMED", NotAdmitted: true, Settlement: "not_sent"}
-	}
-	return nil
+	return requireConnectedControl(d)
 }
 
 // A native read is itself a positive response on the pinned executor session.

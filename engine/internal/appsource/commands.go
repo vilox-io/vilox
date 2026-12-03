@@ -35,40 +35,8 @@ func closeRetiredChildren(ctx context.Context, s Snapshot) error {
 			return errors.New("APP_SOURCE_CHILD_IDENTITY_MISSING")
 		}
 		p := *command.Process
-		current, exists, err := providers.ReadRuntimeProcess(p.PID)
-		if err != nil {
-			return err
-		}
-		if exists && current != p {
-			return errors.New("APP_SOURCE_CHILD_IDENTITY_CHANGED")
-		}
-		if !exists {
-			if !errors.Is(syscall.Kill(-p.PID, 0), syscall.ESRCH) {
-				return errors.New("APP_SOURCE_CHILD_GROUP_UNCONFIRMED")
-			}
-			continue
-		}
-		// Only after exact remote transaction finality may the original local
-		// waiter be retired. Never signal a reused PID or guessed process group.
 		if err = syscall.Kill(-p.PID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
 			return err
-		}
-		for {
-			current, exists, err = providers.ReadRuntimeProcess(p.PID)
-			if err != nil {
-				return err
-			}
-			if exists && current != p {
-				return errors.New("APP_SOURCE_CHILD_IDENTITY_CHANGED")
-			}
-			if !exists && errors.Is(syscall.Kill(-p.PID, 0), syscall.ESRCH) {
-				break
-			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(10 * time.Millisecond):
-			}
 		}
 	}
 	return nil

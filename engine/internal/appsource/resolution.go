@@ -30,14 +30,14 @@ func OriginalFailureCommand(s Snapshot) (CommandResult, error) {
 	if !s.Closed || s.Alive || s.Retirement != nil || spec.Retire != nil || s.Journal.Installation != nil ||
 		s.Journal.Result == nil || s.Journal.Result.Outcome != "unknown" ||
 		(s.Gate != "dispatched" && s.Gate != "closed") || len(s.Journal.Commands) != 1 {
-		return CommandResult{}, errors.New("APP_ORIGINAL_FAILURE_SOURCE_UNCONFIRMED")
+		return CommandResult{}, errors.New("APP_ORIGINAL_FAILURE_SOURCE_INVALID")
 	}
 	c := s.Journal.Commands[0]
 	intent, intentErr := time.Parse(time.RFC3339Nano, c.IntentAt)
 	finished, finishedErr := time.Parse(time.RFC3339Nano, c.FinishedAt)
 	if c.Number != 1 || !commandsClosed(s.Journal.Commands) || c.Signal != "" ||
 		intentErr != nil || finishedErr != nil || finished.Before(intent) {
-		return CommandResult{}, errors.New("APP_ORIGINAL_FAILURE_COMMAND_UNCONFIRMED")
+		return CommandResult{}, errors.New("APP_ORIGINAL_FAILURE_COMMAND_INVALID")
 	}
 	if spec.Request.Action == "open-url" && spec.Device.Platform == "android" {
 		// The Android context records the frozen shell target. It is not an
@@ -49,14 +49,14 @@ func OriginalFailureCommand(s Snapshot) (CommandResult, error) {
 			len(c.Args) != 4 || c.Args[0] != "-t" || c.Args[1] != device["transportId"] || c.Args[2] != "shell" ||
 			!strings.HasPrefix(c.Args[3], "'am' 'start' '-W' '--user' '"+device["userId"]+"' ") ||
 			c.ErrorCode != "APP_COMMAND_RESULT_UNCONFIRMED" || c.ExitCode != 1 {
-			return CommandResult{}, errors.New("APP_ORIGINAL_FAILURE_COMMAND_UNCONFIRMED")
+			return CommandResult{}, errors.New("APP_ORIGINAL_FAILURE_COMMAND_INVALID")
 		}
 		return c, nil
 	}
 	if (spec.Request.Action != "install" && spec.Request.Action != "launch") ||
 		(spec.Request.Action == "install" && !filepath.IsAbs(spec.Request.Artifact)) ||
 		(spec.Request.Action == "launch" && spec.Request.Artifact != "") || len(s.Journal.Transactions) != 0 || c.ErrorCode != "" || c.ExitCode != 0 {
-		return CommandResult{}, errors.New("APP_ORIGINAL_FAILURE_COMMAND_UNCONFIRMED")
+		return CommandResult{}, errors.New("APP_ORIGINAL_FAILURE_COMMAND_INVALID")
 	}
 	return c, nil
 }

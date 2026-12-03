@@ -193,7 +193,7 @@ func (m *Manager) connect(ctx context.Context, e *entry) error {
 	}
 	identity, _ := connected.Identity["deviceId"].(string)
 	if connected.State != "connected" || connected.SessionID == "" || identity == "" {
-		return errors.New("APP_SDK_HANDSHAKE_UNCONFIRMED")
+		return errors.New("APP_SDK_HANDSHAKE_INVALID")
 	}
 	if s.ExpectedSDKDeviceID != "" && identity != s.ExpectedSDKDeviceID {
 		return errors.New("APP_SDK_REGISTRATION_IDENTITY_MISMATCH")

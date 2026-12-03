@@ -39,13 +39,6 @@ func (p *Provider) preparedAndroidUser(ctx context.Context, d contracts.Device) 
 	if err != nil || strconv.FormatUint(number, 10) != user {
 		return "", errors.New("ANDROID_PREPARATION_USER_BINDING_REQUIRED")
 	}
-	var status contracts.NativeExecutionStatus
-	if err := agent.Call(ctx, "session/status", contracts.NativeSessionRequest{SessionID: d.SessionID}, &status); err != nil {
-		return "", err
-	}
-	if status.SessionID != d.SessionID {
-		return "", providers.ErrNativeControlIdentityChanged
-	}
 	return user, nil
 }
 

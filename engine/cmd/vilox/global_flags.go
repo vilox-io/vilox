@@ -14,7 +14,22 @@ func globalFlags(args []string) (global, command []string) {
 		}
 		name, _, assigned := strings.Cut(strings.TrimLeft(arg, "-"), "=")
 		isOption := strings.HasPrefix(arg, "-")
-		if isOption && (values[name] || name == "json") {
+		// Existing commands treat --json as a global output switch. A following
+		// JSON object or @file makes it the MCP-equivalent command argument.
+		if isOption && name == "json" {
+			commandJSON := assigned || i+1 < len(args) && (strings.HasPrefix(args[i+1], "{") || strings.HasPrefix(args[i+1], "@"))
+			if commandJSON {
+				command = append(command, arg)
+				if !assigned {
+					i++
+					command = append(command, args[i])
+				}
+				continue
+			}
+			global = append(global, arg)
+			continue
+		}
+		if isOption && values[name] {
 			global = append(global, arg)
 			if values[name] && !assigned && i+1 < len(args) {
 				i++

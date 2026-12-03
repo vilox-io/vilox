@@ -46,7 +46,7 @@ func (b *browserSet) owner(owners []Owner) (Owner, error) {
 	}, len(owners))
 	for i, owner := range owners {
 		if owner.App == "" || owner.ProcessID == "" || owner.ProcessStart == "" || owner.Proof == "" {
-			return Owner{}, errors.New("WEBVIEW_APP_OWNER_UNCONFIRMED")
+			return Owner{}, errors.New("WEBVIEW_APP_OWNER_INVALID")
 		}
 		if owner.App != owners[0].App {
 			return Owner{}, errors.New("WEBVIEW_CROSS_APP_TARGET_REJECTED")
@@ -78,18 +78,6 @@ func (b *browserSet) Targets(ctx context.Context) (Inventory, error) {
 	owner, err := b.owner(owners)
 	if err != nil {
 		return Inventory{}, err
-	}
-	// One member's inventory already checks its owner before and after the
-	// remote read. Multiple members need a final pass because an earlier
-	// process can change while a later member is queried.
-	if len(b.members) > 1 {
-		after, err := b.Verify(ctx)
-		if err != nil {
-			return Inventory{}, err
-		}
-		if after != owner {
-			return Inventory{}, errors.New("WEBVIEW_APP_OWNER_CHANGED")
-		}
 	}
 	return Inventory{Owner: owner, Targets: out, browser: b, attach: func(ctx context.Context, id string) (Page, error) {
 		return b.attach(ctx, inventories, id)

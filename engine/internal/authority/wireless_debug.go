@@ -67,20 +67,17 @@ func (a *Authority) ConnectWirelessDebug(ctx context.Context, request, platform,
 	if err != nil {
 		return contracts.WirelessConnectResult{}, wirelessDebugError(request, err)
 	}
-	failed := func(err error) (contracts.WirelessConnectResult, error) {
-		return contracts.WirelessConnectResult{}, &Error{Code: "WIRELESS_INVENTORY_UNCONFIRMED", InputID: request, Settlement: "effects_unknown", Cause: err}
-	}
 	if err = a.publishInventory(ctx, discoveryResult{platform: platform, report: connection.Discovery}, nil); err != nil {
-		return failed(err)
+		return contracts.WirelessConnectResult{}, err
 	}
 	devices, err := a.List(ctx, false)
 	if err != nil {
-		return failed(err)
+		return contracts.WirelessConnectResult{}, err
 	}
 	for _, device := range devices {
 		if device.Platform == platform && device.PlatformIdentityRef == connection.Identity {
 			return contracts.WirelessConnectResult{Platform: platform, Stage: "debug_connected", Target: target, Device: device, Transport: "network", CheckedAt: store.Now()}, nil
 		}
 	}
-	return failed(errors.New("WIRELESS_HARDWARE_NOT_PUBLISHED"))
+	return contracts.WirelessConnectResult{}, errors.New("WIRELESS_HARDWARE_NOT_PUBLISHED")
 }

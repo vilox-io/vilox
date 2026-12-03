@@ -53,6 +53,15 @@ func catalogMethod(args []string) (string, int) {
 	return best, count
 }
 
+func catalogHasCLIQuery(query string) bool {
+	for _, info := range contracts.Methods {
+		if info.CLI != "" && (info.CLI == query || strings.HasPrefix(info.CLI, query+" ")) {
+			return true
+		}
+	}
+	return false
+}
+
 func catalogInvocation(args []string) (string, map[string]any, error) {
 	method, count := catalogMethod(args)
 	if method == "" {
@@ -149,6 +158,20 @@ func catalogInvocation(args []string) (string, map[string]any, error) {
 // by the Engine/MCP. It never connects to the Engine or reads device state.
 func catalogHelp(output io.Writer, args []string) int {
 	query := strings.Join(args, " ")
+	if query != "" {
+		if command, ok := mcpCLICommandFor(query); ok {
+			fmt.Fprintf(output, "vilox %s --json '<arguments>'  %s\n", command.Command, command.Description)
+			fmt.Fprintf(output, "  Arguments are the same object accepted by MCP tool %s. Use --json @file to read the object from a file.\n", command.Tool)
+			if !catalogHasCLIQuery(query) {
+				return 0
+			}
+		}
+	} else {
+		for _, command := range mcpCLICommands() {
+			fmt.Fprintf(output, "vilox %s --json '<arguments>'  %s\n", command.Command, command.Description)
+		}
+		fmt.Fprintln(output, "  Commands that share an existing name (devices, app, workspace, screen, trace, config, recording, explore) use --json directly after the command for the MCP-equivalent tool; their existing subcommands are unchanged.")
+	}
 	if query == "" || query == "migrate" || query == "migrate gradation-air" {
 		fmt.Fprintln(output, "vilox migrate gradation-air FILE.py... --output NEW_DIRECTORY [--platform android|ios|harmony] [--data FINAL_JSON_DIRECTORY]\n  One-time Python 3 AST import to TypeScript. Preserves final JSON bytes and explicit review diagnostics; never runs legacy code. Exit 65 means review is required.")
 		if query != "" {
@@ -163,6 +186,7 @@ func catalogHelp(output io.Writer, args []string) int {
 	}
 	if query == "" || query == "test" {
 		fmt.Fprintln(output, "vilox test [files] --coverage PLATFORM:RUNTIME [--coverage PLATFORM:RUNTIME] [--device ID] [--project NAME] [--shard i/n] [--watch] [--debug] [--source-run RUN] [--reporter junit,html,trace] [--output DIR] [--timeout duration]\n  --coverage explicitly declares generic platform/runtime targets in the fixed coverage denominator (android|ios|harmony:simulator|physical); it does not pin a target to an exact device. --device and project deviceIds supply candidates only and never define coverage. Missing candidates remain waiting_for_devices and can be explicitly assigned with test assign. --project selects a declared vilox.config.ts project; --definition cannot select a project. --source-run records a sealed source run from the same workspace; it does not reuse its ownership or permissions.\n  Collect, freeze and run tests; watch reruns after source/data changes. The run.started JSON event on stderr provides the Run ID and initial coverage/assignment snapshot before waiting; use test status/details to read current state. Reporters publish original sealed verdicts and captured trace evidence. Interruption retains the Run ID and last observed snapshot without cancelling the Engine-owned run.")
+		fmt.Fprintln(output, "  vilox test-run --json '<arguments>' is the one-shot MCP-equivalent run tool; this existing test command remains the collection/run/report workflow.")
 	}
 	if query == "" || query == "inspect" || query == "record" {
 		fmt.Fprintln(output, "vilox inspect|record --workspace ID --device ID\n  Open the selected device in Studio for inspection or recording. Device interaction starts only from the explicit Studio controls.")

@@ -4,7 +4,6 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"encoding/json"
-	"errors"
 )
 
 // PutVisualTargetPinned publishes a concrete visual result bound to an actual
@@ -13,13 +12,6 @@ func (s *Store) PutVisualTargetPinned(ctx context.Context, workspace string, res
 	revision, err := s.workspaceRevision(ctx, workspace)
 	if err != nil {
 		return contracts.EvidenceItem{}, nil, err
-	}
-	var source contracts.Observation
-	if _, err := s.DB.GetInWorkspace(ctx, "observation", result.ObservationID, workspace, &source); err != nil {
-		return contracts.EvidenceItem{}, nil, err
-	}
-	if !source.AfterSettled || source.ScreenshotRef != result.ScreenshotRef || source.DeviceID != result.DeviceID || source.CaptureSeq != result.CaptureSeq || source.AppContext != result.AppContext {
-		return contracts.EvidenceItem{}, nil, errors.New("EVIDENCE_PROTOCOL_CAPTURE_CHANGED")
 	}
 	body, err := json.Marshal(result)
 	if err != nil {

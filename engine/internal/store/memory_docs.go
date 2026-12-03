@@ -10,7 +10,7 @@ import (
 )
 
 // memoryKinds are runtime documents of one Engine process. They never enter the durable docs table.
-var memoryKinds = map[string]bool{"host_route_capture": true, "host_route_attempt": true, "host_route_run": true, "host_route_relay": true, "host_route_relay_attachment": true, "native_lifecycle_source": true, "recording_session": true, "recording_hold": true, "recording_operation": true, "network_decode_stream": true, "run_native_scope": true, "run_device_snapshot": true, "debug_checkpoint": true, "worker_process": true, "network_mock_state": true, "network_mock_generation": true, "hold": true, "preparation": true, "input": true, "native_operation": true, "device": true}
+var memoryKinds = map[string]bool{"native_lifecycle_source": true, "recording_session": true, "recording_hold": true, "recording_operation": true, "network_decode_stream": true, "run_native_scope": true, "run_device_snapshot": true, "debug_checkpoint": true, "network_mock_state": true, "network_mock_generation": true, "hold": true, "preparation": true, "input": true, "native_operation": true, "device": true}
 
 func memoryKind(kind string) bool { return memoryKinds[kind] }
 

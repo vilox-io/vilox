@@ -24,6 +24,40 @@ var descriptions = map[string]string{
 	"vilox_config":      "Inspect the selected workspace policy, model configuration and installed extensions.",
 }
 
+// ToolInfo is the stable name and description shared by MCP discovery and the
+// CLI catalog. Action schemas remain derived from the authoritative contracts.
+type ToolInfo struct {
+	Name        string
+	Description string
+}
+
+// Catalog returns every MCP tool in name order.
+func Catalog() []ToolInfo {
+	names := ToolNames()
+	tools := make([]ToolInfo, 0, len(names))
+	for _, name := range names {
+		tools = append(tools, ToolInfo{Name: name, Description: descriptions[name]})
+	}
+	return tools
+}
+
+// ToolNames returns the complete MCP tool set, including workspace discovery
+// which has no generated method group of its own.
+func ToolNames() []string {
+	groups := map[string]bool{"vilox_workspace": true}
+	for _, info := range contracts.Methods {
+		if info.MCP != "" {
+			groups[info.MCP] = true
+		}
+	}
+	names := make([]string, 0, len(groups))
+	for name := range groups {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // Action preserves meaningful subdomains (case.*, verification.*, evidence.*).
 // Tool membership and authorization remain exclusively in the generated method table.
 func Action(tool, method string) string {

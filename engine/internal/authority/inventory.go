@@ -126,7 +126,7 @@ func (a *Authority) publishInventory(ctx context.Context, result discoveryResult
 	groups := map[string][]contracts.Device{}
 	for _, found := range result.report.Devices {
 		if found.Platform != result.platform || found.PlatformIdentityRef == "" {
-			result.report.Failures = append(result.report.Failures, providers.DiscoveryFailure{Kind: "unknown", DebugTarget: found.DebugTarget, Code: "INVENTORY_IDENTITY_UNCONFIRMED"})
+			result.report.Failures = append(result.report.Failures, providers.DiscoveryFailure{Kind: "unknown", DebugTarget: found.DebugTarget, Code: "INVENTORY_IDENTITY_INVALID"})
 			continue
 		}
 		groups[found.PlatformIdentityRef] = append(groups[found.PlatformIdentityRef], found)
@@ -514,7 +514,7 @@ func inventoryUncertainty(device contracts.Device, result discoveryResult) error
 		}
 	}
 	if !complete {
-		return errors.New("RUNTIME_INVENTORY_UNCONFIRMED")
+		return errors.New("RUNTIME_INVENTORY_UNAVAILABLE")
 	}
 	var possible error
 	for _, failure := range result.report.Failures {

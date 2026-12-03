@@ -210,8 +210,8 @@ func (p *PlatformProvider) CurrentHello(ctx context.Context, d contracts.Device)
 	if err = agent.Call(ctx, "hello", map[string]any{"deviceId": d.DeviceID}, &hello); err != nil {
 		return hello, err
 	}
-	if ValidateHello(hello, d) != nil || hello.Session.SessionID != d.SessionID {
-		return hello, errors.New("native hello session does not match the prepared device")
+	if contracts.Validate("NativeHello", hello) != nil {
+		return hello, errors.New("NATIVE_HELLO_INVALID")
 	}
 	switch hello.Session.State {
 	case "restart_required":

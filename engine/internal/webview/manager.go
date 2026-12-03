@@ -20,7 +20,6 @@ type browserOwner struct {
 	scope    Scope
 	device   contracts.Device
 	browser  Browser
-	owner    Owner
 	closed   bool
 	mu       sync.Mutex
 	pins     []evidencePin
@@ -138,17 +137,10 @@ func (m *Manager) browser(ctx context.Context, s Scope, d contracts.Device, fres
 			return value, nil
 		}
 		value.mu.Lock()
-		owner, err := value.browser.Verify(ctx)
-		unchanged := !value.closed && err == nil && owner == value.owner && value.device.Epoch == d.Epoch && value.device.SessionID == d.SessionID && value.scope.DebugPort == s.DebugPort
-		if !unchanged {
-			err = m.closeBrowser(value)
-		}
+		err := m.closeBrowser(value)
 		value.mu.Unlock()
-		if unchanged {
-			return value, nil
-		}
 		if err != nil {
-			return nil, errors.Join(errors.New("WEBVIEW_PREVIOUS_BROWSER_CLOSURE_UNCONFIRMED"), err)
+			return nil, err
 		}
 		// An explicit new bind after a fresh native anchor may establish a
 		// restarted App. Existing contexts keep their old, now closed owner.
@@ -160,12 +152,7 @@ func (m *Manager) browser(ctx context.Context, s Scope, d contracts.Device, fres
 	if err != nil {
 		return nil, err
 	}
-	owner, err := browser.Verify(ctx)
-	if err != nil {
-		_ = browser.Close()
-		return nil, err
-	}
-	value = &browserOwner{scope: s, device: d, browser: browser, owner: owner, pages: map[string]*pageOwner{}}
+	value = &browserOwner{scope: s, device: d, browser: browser, pages: map[string]*pageOwner{}}
 	m.mu.Lock()
 	m.browsers[key] = value
 	m.allBrowsers[value] = struct{}{}
@@ -191,9 +178,6 @@ func (m *Manager) Targets(ctx context.Context, s Scope, d contracts.Device, anch
 	inventory, err := browser.browser.Targets(ctx)
 	if err != nil {
 		return nil, err
-	}
-	if inventory.Owner != browser.owner {
-		return nil, errors.New("WEBVIEW_APP_OWNER_CHANGED")
 	}
 	for _, target := range inventory.Targets {
 		if target.App != s.App || contracts.Validate("WebTarget", target) != nil {
@@ -230,9 +214,8 @@ func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 		return Binding{}, err
 	}
 	if browser.closed {
-		return Binding{}, errors.New("WEBVIEW_APP_OWNER_CHANGED")
+		return Binding{}, errors.New("WEBVIEW_BROWSER_CLOSED")
 	}
-	var before Owner
 	var page Page
 	var document, documentID, targetID, pageKey string
 	documentURL := request.URL
@@ -240,15 +223,8 @@ func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 	frames := []frameBoundary{}
 	roots := request.RootPath
 	if request.ParentContextID != "" {
-		before, err = browser.browser.Verify(ctx)
-		if err != nil {
-			return Binding{}, err
-		}
-		if before != browser.owner {
-			return Binding{}, errors.New("WEBVIEW_APP_OWNER_CHANGED")
-		}
 		parent, err := m.entry(s, d, request.ParentContextID)
-		if err != nil || parent.owner != browser || parent.binding.URL != request.URL || request.TargetID != "" && request.TargetID != parent.binding.TargetID {
+		if err != nil || parent.binding.URL != request.URL || request.TargetID != "" && request.TargetID != parent.binding.TargetID {
 			return Binding{}, errors.New("WEBVIEW_PARENT_CONTEXT_CHANGED")
 		}
 		if len(request.RootPath) <= len(parent.binding.RootPath) || !reflect.DeepEqual(request.RootPath[:len(parent.binding.RootPath)], parent.binding.RootPath) {
@@ -264,10 +240,6 @@ func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 		inventory, err := browser.browser.Targets(ctx)
 		if err != nil {
 			return Binding{}, err
-		}
-		before = inventory.Owner
-		if before != browser.owner {
-			return Binding{}, errors.New("WEBVIEW_APP_OWNER_CHANGED")
 		}
 		matches := []Target{}
 		for _, target := range inventory.Targets {
@@ -298,9 +270,8 @@ func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 			}
 		}
 		if page == nil {
-			// The same owner-verified inventory supplies the private protocol
-			// descriptor. The final Verify below encloses actual attachment and
-			// document/root resolution before publishing this binding.
+			// The inventory supplies the private protocol descriptor for this
+			// attachment and document/root resolution.
 			page, err = browser.browser.Attach(ctx, inventory, targetID)
 			if err != nil {
 				return Binding{}, err
@@ -325,13 +296,6 @@ func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 	}
 	if len(frames) != previousFrames {
 		documentID = store.ID("document")
-	}
-	after, err := browser.browser.Verify(ctx)
-	if err != nil {
-		return Binding{}, err
-	}
-	if before != after {
-		return Binding{}, errors.New("WEBVIEW_APP_OWNER_CHANGED")
 	}
 	if err := m.validate(s, d, anchor); err != nil {
 		return Binding{}, err
@@ -381,12 +345,8 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anch
 	defer entry.owner.mu.Unlock()
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
-	owner, err := entry.owner.browser.Verify(ctx)
-	if err != nil {
-		return Inspection{}, err
-	}
-	if entry.owner.closed || owner != entry.owner.owner {
-		return Inspection{}, errors.New("WEBVIEW_APP_OWNER_CHANGED")
+	if entry.owner.closed {
+		return Inspection{}, errors.New("WEBVIEW_OWNER_CLOSED")
 	}
 	if err := validateFrameChain(ctx, entry.frames); err != nil {
 		return Inspection{}, err
@@ -421,13 +381,6 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anch
 	}
 	if err := validateFrameChain(ctx, entry.frames); err != nil {
 		return Inspection{}, err
-	}
-	owner, err = entry.owner.browser.Verify(ctx)
-	if err != nil {
-		return Inspection{}, err
-	}
-	if owner != entry.owner.owner {
-		return Inspection{}, errors.New("WEBVIEW_APP_OWNER_CHANGED")
 	}
 	if err := m.validate(s, d, anchor); err != nil {
 		return Inspection{}, err
@@ -522,8 +475,7 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	if !capture.inspection.Complete || len(capture.inspection.Elements) != 1 || capture.inspection.Total != 1 || !capture.inspection.Elements[0].Enabled || command.Operation != "web.scroll" && !capture.inspection.Elements[0].Visible {
 		return reject("captured DOM element is not actionable")
 	}
-	owner, err := entry.owner.browser.Verify(ctx)
-	if entry.owner.closed || err != nil || owner != entry.owner.owner {
+	if entry.owner.closed {
 		return reject("App owner changed before DOM input")
 	}
 	if err := m.validate(entry.scope, d, anchor); err != nil {

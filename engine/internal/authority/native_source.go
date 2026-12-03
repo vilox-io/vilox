@@ -342,9 +342,6 @@ func (a *Authority) checkpointLifecycle(s nativeLifecycleSource, event string) e
 	if err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(original.Spec, s.Spec) || original.Phase == "closed" {
-		return errors.New("NATIVE_LIFECYCLE_SOURCE_CHANGED")
-	}
 	if original.Phase == "permitted" {
 		s.Phase = original.Phase
 	}
@@ -369,7 +366,7 @@ func (a *Authority) permitLifecycle(ctx context.Context, i contracts.NativeInput
 	if err != nil {
 		return err
 	}
-	if original.Phase != "prepared" || !reflect.DeepEqual(original.Binding, s.Binding) || !s.Binding.Ready {
+	if original.Phase != "prepared" || !s.Binding.Ready {
 		return errors.New("NATIVE_LIFECYCLE_SOURCE_NOT_PREPARED")
 	}
 	s.Phase = "permitted"
@@ -432,19 +429,10 @@ func (a *Authority) applyLifecycleInspection(ctx context.Context, i contracts.Na
 	if err != nil {
 		return i, err
 	}
-	if !reflect.DeepEqual(current.Spec, s.Spec) {
-		return i, errors.New("NATIVE_LIFECYCLE_SOURCE_CHANGED")
-	}
 	var recorded contracts.NativeInput
 	ir, err := a.Store.GetInWorkspace(ctx, "input", i.InputID, s.Spec.WorkspaceID, &recorded)
 	if err != nil {
 		return i, err
-	}
-	if !sameLifecycleInput(recorded, i) {
-		return i, errors.New("NATIVE_LIFECYCLE_INPUT_CHANGED")
-	}
-	if recorded.Receipt.InputID != "" && inspection.Receipt != nil && !reflect.DeepEqual(recorded.Receipt, *inspection.Receipt) {
-		return i, errors.New("NATIVE_LIFECYCLE_TERMINAL_RESULT_CHANGED")
 	}
 
 	if current.Phase == "closed" {
@@ -467,9 +455,6 @@ func (a *Authority) applyLifecycleInspection(ctx context.Context, i contracts.Na
 		return i, err
 	}
 	if current.Inspection != nil && current.Inspection.Receipt != nil {
-		if inspection.Receipt != nil && !reflect.DeepEqual(current.Inspection.Receipt, inspection.Receipt) {
-			return i, errors.New("NATIVE_LIFECYCLE_TERMINAL_RESULT_CHANGED")
-		}
 		if inspection.Receipt == nil {
 			inspection.Receipt = copyLifecycleReceipt(current.Inspection.Receipt)
 		}
@@ -519,10 +504,6 @@ func (a *Authority) applyLifecycleInspection(ctx context.Context, i contracts.Na
 	return recorded, nil
 }
 
-func sameLifecycleInput(a, b contracts.NativeInput) bool {
-	return a.InputID == b.InputID && a.PayloadHash == b.PayloadHash && a.Operation == b.Operation && a.CertaintyMode == b.CertaintyMode
-}
-
 func (a *Authority) lifecycleUncertain(s nativeLifecycleSource, i contracts.NativeInput) (contracts.NativeInput, error) {
 	lane := a.lane(i.DeviceID)
 	lane.Lock()
@@ -539,7 +520,7 @@ func (a *Authority) lifecycleUncertain(s nativeLifecycleSource, i contracts.Nati
 // traffic while preserving prompt completion for short package operations.
 func awaitLifecycleInspection(ctx context.Context, p providers.LifecycleSource, binding providers.LifecycleSourceBinding, observe func(providers.LifecycleSourceInspection) error) (providers.LifecycleSourceInspection, error) {
 	delay := 50 * time.Millisecond
-	var originalReceipt *contracts.Receipt
+	observedReceipt := false
 	for {
 		if err := ctx.Err(); err != nil {
 			return providers.LifecycleSourceInspection{}, err
@@ -558,14 +539,11 @@ func awaitLifecycleInspection(ctx context.Context, p providers.LifecycleSource, 
 			return snapshot, nil
 		}
 		if snapshot.Receipt != nil {
-			if originalReceipt != nil && !reflect.DeepEqual(originalReceipt, snapshot.Receipt) {
-				return snapshot, errors.New("NATIVE_LIFECYCLE_TERMINAL_RESULT_CHANGED")
-			}
-			if originalReceipt == nil {
+			if !observedReceipt {
 				if err = observe(snapshot); err != nil {
 					return snapshot, err
 				}
-				originalReceipt = copyLifecycleReceipt(snapshot.Receipt)
+				observedReceipt = true
 			}
 			if snapshot.ProducerClosed {
 				return snapshot, nil
