@@ -290,7 +290,7 @@ func (n *Netplane) open(ctx context.Context, s Session, expected *int64) (Sessio
 	if e != nil || net.ParseIP(host) == nil || net.ParseIP(host).IsMulticast() {
 		return s, errors.New("select an explicit listen IP/address")
 	}
-	if net.ParseIP(s.SourceAddress) == nil {
+	if s.SourceAddress != "" && net.ParseIP(s.SourceAddress) == nil {
 		return s, errors.New("source IP required; source filtering is route evidence only")
 	}
 	if s.SessionID == "" {
@@ -433,6 +433,12 @@ func (n *Netplane) ActivateRun(ctx context.Context, workspace, device, owner, se
 		// The client connects to the prepared Session address throughout the Run.
 		return n.activate(ctx, workspace, device, owner, "run", sessionID, attemptID, saved.Revision, rules, &sourceSession,
 			func(contracts.Binding) ([]store.Doc, error) { return n.explicitProxyGuardsLocked(ctx, sourceSession) }, nil, environmentPlan)
+	}
+	if sourceSession.Capture.State == "" {
+		if sourceSession.DeviceID != device {
+			return contracts.Binding{}, errors.New("NETWORK_CAPTURE_RUN_SCOPE_CHANGED")
+		}
+		return n.activate(ctx, workspace, device, owner, "run", sessionID, attemptID, saved.Revision, rules, &sourceSession, nil, nil, environmentPlan)
 	}
 	return contracts.Binding{}, errors.New("NETWORK_CAPTURE_SCOPE_UNAVAILABLE")
 }
@@ -932,8 +938,10 @@ func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run
 	if before.Owner.Kind != "manual" {
 		return "", errors.New("NETWORK_SESSION_OWNER_CHANGED")
 	}
-	if err := n.captureRunAdmissionLocked(ctx, before, run); err != nil {
-		return "", err
+	if before.Capture.State != "" {
+		if err := n.captureRunAdmissionLocked(ctx, before, run); err != nil {
+			return "", err
+		}
 	}
 	if err := n.suspendSessionCapture(ctx, before); err != nil {
 		return "", err
@@ -993,9 +1001,11 @@ func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run
 		n.mu.Unlock()
 		return "", errors.New("NETWORK_SESSION_OWNER_CHANGED")
 	}
-	if e := n.captureRunAdmissionLocked(ctx, s, run); e != nil {
-		n.mu.Unlock()
-		return "", e
+	if s.Capture.State != "" {
+		if e := n.captureRunAdmissionLocked(ctx, s, run); e != nil {
+			n.mu.Unlock()
+			return "", e
+		}
 	}
 	captureGuards, e := n.captureAdmissionLocked(ctx, s)
 	if e != nil {

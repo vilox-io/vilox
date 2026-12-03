@@ -197,6 +197,11 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	}); e != nil {
 		return e
 	}
+	if e = startup.run(ctx, "network.mac-proxy", func(ctx context.Context) error {
+		return netplane.RestoreMacSystemProxy(ctx, c.root)
+	}); e != nil {
+		return e
+	}
 	orch := orchestrator.New(db, a, ev, n, supervisor)
 	orch.SDK = sdk
 	a.OnDeviceDisconnected = orch.DeviceDisconnected
@@ -291,6 +296,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 }
 
 func shutdownEngine(ctx context.Context, orch *orchestrator.Orchestrator, a *authority.Authority, n *netplane.Netplane, processes *providers.ManagedProcesses, db *store.Store) error {
+	macErr := netplane.RestoreMacSystemProxy(ctx, db.Root)
 	runErr := orch.Close(ctx)
 	var sdkErr error
 	if orch.SDK != nil {
@@ -299,14 +305,14 @@ func shutdownEngine(ctx context.Context, orch *orchestrator.Orchestrator, a *aut
 	// Capture retirement needs the current native control source. Keep it
 	// available until Netplane confirms that its host producers have closed.
 	if networkErr := n.Close(); networkErr != nil {
-		return errors.Join(runErr, sdkErr, networkErr, a.CheckShutdown(), processes.CheckShutdown(), checkRunShutdown(ctx, db))
+		return errors.Join(macErr, runErr, sdkErr, networkErr, a.CheckShutdown(), processes.CheckShutdown(), checkRunShutdown(ctx, db))
 	}
 	if err := a.CloseIdlePreparations(ctx); err != nil {
 		// Pending device resources stay in the store and the stopped instance
 		// receipt. Actual host producers and unparked runs still prevent exit.
 		log.Printf("Device cleanup remains pending during Engine shutdown: %v", err)
 	}
-	return errors.Join(runErr, sdkErr, a.CheckShutdown(), processes.CheckShutdown(), checkRunShutdown(ctx, db))
+	return errors.Join(macErr, runErr, sdkErr, a.CheckShutdown(), processes.CheckShutdown(), checkRunShutdown(ctx, db))
 }
 
 func checkRunShutdown(ctx context.Context, db *store.Store) error {

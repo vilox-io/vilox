@@ -208,7 +208,7 @@ func (b *boundListener) Accept() (net.Conn, error) {
 			return nil, e
 		}
 		host, _, e := net.SplitHostPort(c.RemoteAddr().String())
-		if e != nil || host != b.l.sourceAddress {
+		if e != nil || b.l.sourceAddress != "" && host != b.l.sourceAddress {
 			c.Close()
 			continue
 		}
@@ -219,7 +219,7 @@ func (b *boundListener) Accept() (net.Conn, error) {
 			if b.endpoint.closing || b.l.endpoints[b.endpoint.info.AttemptID] != b.endpoint {
 				current = nil
 			}
-		} else if current != nil && current.Info.OwnerScope != "manual" && !isExplicitProxyCapture(b.l.session) {
+		} else if current != nil && current.Info.OwnerScope != "manual" && b.l.session.Capture.State != "" && !isExplicitProxyCapture(b.l.session) {
 			current = nil
 		}
 		if b.l.closing || b.l.retiring || current == nil || len(b.l.conns) >= 128 {
@@ -664,7 +664,7 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 		return
 	}
 	conn, scheme, useH2 := source, "http", false
-	if first[0] == 0x16 && !l.decrypts(host) {
+	if first[0] == 0x16 && !n.listenerDecrypts(l, c.binding, host) {
 		if e = source.SetDeadline(time.Time{}); e != nil {
 			recordGap("http_tunnel_protocol_deadline_failed", e)
 			return
