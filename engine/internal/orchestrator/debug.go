@@ -86,7 +86,7 @@ func (o *Orchestrator) DebugCheckpoint(ctx context.Context, workspace, attemptID
 		o.debug.modes = map[debugAttemptKey]debugMode{}
 	}
 	var latest contracts.Run
-	runRevision, err := o.Store.GetInWorkspace(ctx, "run", run.RunID, workspace, &latest)
+	_, err = o.Store.GetInWorkspace(ctx, "run", run.RunID, workspace, &latest)
 	if err != nil {
 		o.debug.mu.Unlock()
 		return reply, err
@@ -107,7 +107,7 @@ func (o *Orchestrator) DebugCheckpoint(ctx context.Context, workspace, attemptID
 	}
 	record := contracts.DebugCheckpoint{RunID: run.RunID, AttemptID: attemptID, CheckpointID: store.ID("checkpoint"), Operation: requested.Operation, Params: requested.Params, Status: "paused", Mode: "step", CreatedAt: store.Now()}
 	gate := &debugGate{record: record, device: attempt.DeviceID, ctx: ctx, release: make(chan struct{}), stop: make(chan struct{})}
-	if err := o.Store.Batch(ctx, []store.Doc{{Kind: "debug_checkpoint", ID: attemptID, Workspace: workspace, Value: record}, {Kind: "run", ID: run.RunID, Workspace: workspace, Expected: &runRevision, ReadOnly: true}}, "debug.paused", record.CheckpointID, map[string]any{"runId": record.RunID, "attemptId": record.AttemptID, "checkpointId": record.CheckpointID}); err != nil {
+	if err := o.Store.Batch(ctx, []store.Doc{{Kind: "debug_checkpoint", ID: attemptID, Workspace: workspace, Value: record}}, "debug.paused", record.CheckpointID, map[string]any{"runId": record.RunID, "attemptId": record.AttemptID, "checkpointId": record.CheckpointID}); err != nil {
 		o.debug.mu.Unlock()
 		return reply, err
 	}
@@ -218,7 +218,7 @@ func (o *Orchestrator) DebugResume(ctx context.Context, workspace, runID, attemp
 		return result, errors.New("DEBUG_CHECKPOINT_NOT_PAUSED")
 	}
 	var latest contracts.Run
-	runRevision, err := o.Store.GetInWorkspace(ctx, "run", runID, workspace, &latest)
+	_, err = o.Store.GetInWorkspace(ctx, "run", runID, workspace, &latest)
 	if err != nil {
 		return result, err
 	}
@@ -228,7 +228,7 @@ func (o *Orchestrator) DebugResume(ctx context.Context, workspace, runID, attemp
 	current.Status = "released"
 	current.Mode = mode
 	current.FinishedAt = store.Now()
-	if err := o.Store.Batch(ctx, []store.Doc{{Kind: "debug_checkpoint", ID: attemptID, Workspace: workspace, Value: current, Expected: &revision}, {Kind: "run", ID: runID, Workspace: workspace, Expected: &runRevision, ReadOnly: true}}, "debug.resumed", checkpointID, map[string]any{"runId": runID, "attemptId": attemptID, "checkpointId": checkpointID, "mode": mode}); err != nil {
+	if err := o.Store.Batch(ctx, []store.Doc{{Kind: "debug_checkpoint", ID: attemptID, Workspace: workspace, Value: current, Expected: &revision}}, "debug.resumed", checkpointID, map[string]any{"runId": runID, "attemptId": attemptID, "checkpointId": checkpointID, "mode": mode}); err != nil {
 		return result, err
 	}
 	gate.record = current

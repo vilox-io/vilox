@@ -47,7 +47,6 @@ type boundConn struct {
 	sourceTunnelID       string
 	sourceNativeID       string
 	sourceErr            error
-	sourceRetirementErr  error
 	active               atomic.Int64
 	upgraded             atomic.Bool
 	mu                   sync.Mutex
@@ -218,7 +217,7 @@ func (b *boundListener) Accept() (net.Conn, error) {
 				current = nil
 			}
 		}
-		if b.l.closing || b.l.retiring || current == nil || len(b.l.conns) >= 128 {
+		if b.l.closing || current == nil || len(b.l.conns) >= 128 {
 			b.n.mu.Unlock()
 			c.Close()
 			continue
@@ -626,7 +625,7 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 		// socket retires the source for future windows, while any original read
 		// failure still affects a window that overlapped this source.
 		if closeErr := raw.Close(); closeErr != nil {
-			c.recordSourceFailure(errors.Join(errors.New("NETWORK_SOURCE_CLOSE_UNCONFIRMED"), closeErr))
+			c.recordSourceFailure(closeErr)
 			recordGap("http_tunnel_protocol_read_failed", closeErr)
 			return
 		}
@@ -837,7 +836,7 @@ func (n *Netplane) websocket(l *listener, c *boundConn, binding *runtimeBinding,
 			finished++
 			complete = e == nil && r.Context().Err() == nil && binding.ctx.Err() == nil
 		case <-timer.C:
-			e = errors.New("WEBSOCKET_CLOSE_UNCONFIRMED")
+			e = context.DeadlineExceeded
 		case <-r.Context().Done():
 			e = r.Context().Err()
 		case <-binding.ctx.Done():

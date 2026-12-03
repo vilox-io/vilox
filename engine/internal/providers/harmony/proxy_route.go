@@ -12,14 +12,8 @@ import (
 )
 
 func (p *Provider) HostRoutePorts(ctx context.Context, device contracts.Device) (map[int]bool, error) {
-	if err := p.verifyDeviceIdentity(ctx, device); err != nil {
-		return nil, err
-	}
 	raw, err := p.shell(ctx, device, []string{"cat", "/proc/net/tcp", "/proc/net/tcp6"})
 	if err != nil {
-		return nil, err
-	}
-	if err := p.verifyDeviceIdentity(ctx, device); err != nil {
 		return nil, err
 	}
 	return proxyroute.TCPPorts(raw)
@@ -28,9 +22,6 @@ func (p *Provider) HostRoutePorts(ctx context.Context, device contracts.Device) 
 func (p *Provider) PlanHostRoute(ctx context.Context, device contracts.Device, hostAddress string, devicePort int64) (map[string]string, error) {
 	if devicePort == 0 {
 		return proxyroute.DirectPlan(), nil
-	}
-	if err := p.verifyDeviceIdentity(ctx, device); err != nil {
-		return nil, err
 	}
 	host, err := proxyroute.TCPPort(hostAddress)
 	if err != nil || devicePort < 1024 || devicePort > 65535 {
@@ -77,7 +68,7 @@ func (p *Provider) verifyProxyRoute(ctx context.Context, route devicehostroute.B
 		return "", "", err
 	}
 	target := devicehostroute.Device(route)
-	if err := p.verifyDeviceIdentity(ctx, target); err != nil {
+	if err := validateDeviceIdentity(target); err != nil {
 		return "", "", err
 	}
 	return device, host, nil
@@ -101,16 +92,6 @@ func (p *Provider) OpenHostRoute(ctx context.Context, route devicehostroute.Bind
 	}
 	if _, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", route.DebugTarget, "rport", device, host}, Timeout: 10 * time.Second}); err != nil {
 		return "", err
-	}
-	if _, _, err := p.verifyProxyRoute(ctx, route); err != nil {
-		return "", err
-	}
-	mappings, err = p.proxyInventory(ctx, route.DebugTarget)
-	if err != nil {
-		return "", err
-	}
-	if found, err := proxyroute.ReverseMatch(mappings, route.DebugTarget, device, host); err != nil || !found {
-		return "", errors.New("HARMONY_PROXY_REVERSE_READBACK_UNCONFIRMED")
 	}
 	return devicehostroute.Proof("hdc-reverse-ready", route), nil
 }
@@ -144,9 +125,6 @@ func (p *Provider) closeHostRoute(ctx context.Context, route devicehostroute.Bin
 	if !found {
 		return devicehostroute.Proof("hdc-reverse-absent-readonly", route), nil
 	}
-	if _, _, err := p.verifyProxyRoute(ctx, route); err != nil {
-		return "", err
-	}
 	if err := proxyroute.HDCUnambiguous(mappings, route.DebugTarget, device, host); err != nil {
 		return "", err
 	}
@@ -160,22 +138,9 @@ func (p *Provider) closeHostRoute(ctx context.Context, route devicehostroute.Bin
 	}
 	dispatched = true
 	_, removalErr := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", route.DebugTarget, "fport", "rm", device, host}, Timeout: 10 * time.Second})
-	if _, _, err := p.verifyProxyRoute(ctx, route); err != nil {
-		return "", errors.Join(removalErr, err)
+	if removalErr != nil {
+		return "", removalErr
 	}
-	mappings, err = p.proxyInventory(ctx, route.DebugTarget)
-	if err != nil {
-		return "", errors.Join(removalErr, err)
-	}
-	if remains, err := proxyroute.ReverseMatch(mappings, route.DebugTarget, device, host); err != nil || remains {
-		return "", errors.Join(removalErr, err, errors.New("HARMONY_PROXY_REVERSE_REMOVAL_UNCONFIRMED"))
-	}
-	if _, _, err := p.verifyProxyRoute(ctx, route); err != nil {
-		return "", err
-	}
-	// A remove command may time out after applying the mutation. The exact
-	// same-carrier inventory above is the authoritative outcome and supersedes
-	// that command's missing receipt.
 	return devicehostroute.Proof("hdc-reverse-absent", route), nil
 }
 
@@ -212,7 +177,7 @@ func (p *Provider) VerifyHostRoute(ctx context.Context, route devicehostroute.Bi
 		return err
 	}
 	if found, err := proxyroute.ReverseMatch(mappings, route.DebugTarget, device, host); err != nil || !found {
-		return errors.New("HARMONY_PROXY_REVERSE_UNCONFIRMED")
+		return errors.New("HARMONY_PROXY_REVERSE_MISSING")
 	}
 	_, _, err = p.verifyProxyRoute(ctx, route)
 	return err

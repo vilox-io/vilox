@@ -44,9 +44,6 @@ func Listen(path string) (net.Listener, error) {
 			connection.Close()
 			return nil, errors.New("RUNTIME_SOCKET_IN_USE")
 		}
-		if !errors.Is(dialErr, syscall.ECONNREFUSED) && !os.IsNotExist(dialErr) {
-			return nil, errors.New("RUNTIME_SOCKET_UNCONFIRMED")
-		}
 		if err = os.Remove(path); err != nil {
 			return nil, err
 		}

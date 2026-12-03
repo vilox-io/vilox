@@ -115,10 +115,6 @@ func (o *Orchestrator) artifactAttach(ctx context.Context, workspace string, a c
 	if err := contracts.Validate("AttemptAttachment", attachment); err != nil {
 		return nil, errors.New("INVALID_ATTACHMENT_METADATA")
 	}
-	_, guard, err := o.workspaceBoundary(ctx, workspace)
-	if err != nil {
-		return nil, err
-	}
 	raw, err := json.Marshal(attachment)
 	if err != nil {
 		return nil, err
@@ -142,7 +138,7 @@ func (o *Orchestrator) artifactAttach(ctx context.Context, workspace string, a c
 	if !contains(current.EvidenceRefs, ref) {
 		current.EvidenceRefs = append(current.EvidenceRefs, ref)
 	}
-	if err := o.Store.Batch(ctx, []store.Doc{guard, {Kind: "attempt", ID: a.AttemptID, Workspace: workspace, Value: current, Expected: &revision}}, "attempt.attachment", a.AttemptID, attachment); err != nil {
+	if err := o.Store.Batch(ctx, []store.Doc{{Kind: "attempt", ID: a.AttemptID, Workspace: workspace, Value: current, Expected: &revision}}, "attempt.attachment", a.AttemptID, attachment); err != nil {
 		return nil, err
 	}
 	return map[string]any{"evidenceId": ref}, nil

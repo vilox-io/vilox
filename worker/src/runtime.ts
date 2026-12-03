@@ -81,7 +81,6 @@ interface RuntimeState {
   workspaceId?: string;
   attemptId?: string;
   signal: AbortSignal;
-  fenced: boolean;
   rpcCount?: number;
   rpcTimings?: WorkerRPCTimings;
   inputRefs?: Set<string>;

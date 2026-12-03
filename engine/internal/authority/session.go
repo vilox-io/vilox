@@ -12,31 +12,12 @@ import (
 
 var ErrExecutorRestartRequired = providers.ErrNativeExecutorRestartRequired
 
-var errNativeSessionDrainUnconfirmed = errors.New("NATIVE_SESSION_DRAIN_UNCONFIRMED")
-
-func sameRecoveryGeneration(a, b contracts.Device) bool {
-	return a.DeviceID == b.DeviceID && a.PlatformIdentityRef == b.PlatformIdentityRef &&
-		a.Platform == b.Platform && a.PreparationID == b.PreparationID &&
-		a.SessionID == b.SessionID && a.HoldID == b.HoldID
-}
-
 func (a *Authority) Stop(ctx context.Context, workspace string, expected contracts.Device) (contracts.Device, error) {
 	owner := a.deviceLane(expected.DeviceID)
 	lane := a.lane(expected.DeviceID)
 	lane.Lock()
 	opening := owner.readOpening
-	if opening != nil && !sameRecoveryGeneration(expected, opening.from) {
-		opening = nil
-	}
 	current, err := a.Device(ctx, expected.DeviceID)
-	// A Stop captured before a read's automatic session handoff still owns
-	// that exact handoff. It must not disappear merely because reopen won.
-	if err == nil && opening != nil && opening.to != "" && current.SessionID == opening.to {
-		expected.SessionID = opening.to
-	}
-	if err == nil && !sameRecoveryGeneration(expected, current) {
-		err = errors.New("NATIVE_SESSION_OWNER_CHANGED")
-	}
 	if err == nil && current.HoldID != "" {
 		_, err = a.Hold(ctx, current.HoldID, workspace)
 	}
@@ -71,7 +52,7 @@ func (a *Authority) Stop(ctx context.Context, workspace string, expected contrac
 		return stopped, stopErr
 	}
 	// Stop already reached the control channel. If reopen was in flight, its
-	// new identity must also settle before this Stop can acknowledge closure.
+	// new session must also settle before this Stop can acknowledge closure.
 	select {
 	case <-ctx.Done():
 		return stopped, errors.Join(stopErr, ctx.Err())
@@ -82,16 +63,8 @@ func (a *Authority) Stop(ctx context.Context, workspace string, expected contrac
 	}
 	lane.Lock()
 	current, err = a.Device(ctx, expected.DeviceID)
-	if err == nil && opening.to != "" && current.SessionID == opening.to {
-		expected = opening.from
-		expected.SessionID = opening.to
-		if sameRecoveryGeneration(expected, current) {
-			current, err = a.beginStopLocked(ctx, workspace, current)
-		} else {
-			err = errors.New("NATIVE_SESSION_OWNER_CHANGED")
-		}
-	} else if err == nil {
-		err = errors.New("NATIVE_SESSION_OWNER_CHANGED")
+	if err == nil {
+		current, err = a.beginStopLocked(ctx, workspace, current)
 	}
 	lane.Unlock()
 	if err != nil {
@@ -174,13 +147,13 @@ func (a *Authority) finishStop(ctx context.Context, workspace string, d contract
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return d, errors.Join(errNativeSessionDrainUnconfirmed, ctx.Err())
+			return d, ctx.Err()
 		case <-timer.C:
 		}
 		status, err := p.SessionStatus(ctx, d)
 		if err != nil {
 			if ctx.Err() != nil {
-				return d, errors.Join(errNativeSessionDrainUnconfirmed, ctx.Err(), err)
+				return d, errors.Join(ctx.Err(), err)
 			}
 			return d, err
 		}
@@ -196,7 +169,7 @@ func (a *Authority) finishStop(ctx context.Context, workspace string, d contract
 		return d, ErrExecutorRestartRequired
 	case "stopped":
 	default:
-		return d, errors.New("NATIVE_SESSION_STOP_UNCONFIRMED")
+		return d, errors.New("NATIVE_SESSION_STATUS_INVALID")
 	}
 	if err := a.closeLiveCalls(ctx, d.DeviceID); err != nil {
 		return d, err
@@ -237,9 +210,6 @@ func (a *Authority) recordSessionEnded(ctx context.Context, workspace string, ex
 	d, err := a.Device(ctx, expected.DeviceID)
 	if err != nil {
 		return err
-	}
-	if !sameRecoveryGeneration(expected, d) {
-		return errors.New("NATIVE_SESSION_OWNER_CHANGED")
 	}
 	rows, err := a.Store.SessionInputs(ctx, workspace, d.DeviceID, d.SessionID)
 	if err != nil {
@@ -325,11 +295,11 @@ func (a *Authority) ResetExecution(ctx context.Context, workspace string, expect
 }
 
 func (a *Authority) publishSession(ctx context.Context, workspace string, expected contracts.Device, hello contracts.NativeHello) (contracts.Device, error) {
-	d, err := a.publishSessionForRead(ctx, workspace, expected, hello, "", nil)
+	d, err := a.publishSessionForRead(ctx, workspace, expected, hello)
 	return d, err
 }
 
-func (a *Authority) publishSessionForRead(ctx context.Context, workspace string, expected contracts.Device, hello contracts.NativeHello, attemptID string, readStopVersion *uint64) (contracts.Device, error) {
+func (a *Authority) publishSessionForRead(ctx context.Context, workspace string, expected contracts.Device, hello contracts.NativeHello) (contracts.Device, error) {
 	lane := a.lane(expected.DeviceID)
 	lane.Lock()
 	defer lane.Unlock()
@@ -337,7 +307,7 @@ func (a *Authority) publishSessionForRead(ctx context.Context, workspace string,
 	if err != nil {
 		return d, err
 	}
-	if !sameRecoveryGeneration(expected, d) || providers.ValidateHello(hello, d) != nil || hello.Session.State != "idle" {
+	if providers.ValidateHello(hello, d) != nil || hello.Session.State != "idle" {
 		return d, errors.New("NATIVE_SESSION_REPLACEMENT_INVALID")
 	}
 	// The shared connection retains its setup owner when another workspace
@@ -361,11 +331,6 @@ func (a *Authority) publishSessionForRead(ctx context.Context, workspace string,
 		docs = append(docs, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: workspace, Value: hold})
 	}
 	err = a.Store.BatchEvents(ctx, docs, "device.session_opened", d.DeviceID, map[string]any{"sessionId": d.SessionID}, []string{workspace, preparation.WorkspaceID})
-	if err == nil && readStopVersion != nil {
-		if opening := a.deviceLane(d.DeviceID).readOpening; opening != nil && sameRecoveryGeneration(expected, opening.from) {
-			opening.to = d.SessionID
-		}
-	}
 	if err != nil {
 		return d, err
 	}

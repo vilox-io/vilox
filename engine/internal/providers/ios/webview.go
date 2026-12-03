@@ -38,7 +38,7 @@ func (a *iosWebViewAdapter) simulatorOwner(ctx context.Context, d contracts.Devi
 	bundle := strings.TrimSpace(string(raw))
 	id, _, err := iosTarget(d)
 	if err != nil || !filepath.IsAbs(bundle) || !strings.Contains(bundle, "/Devices/"+id+"/data/Containers/Bundle/Application/") || strings.ContainsAny(bundle, "\x00\r\n") {
-		return webview.WebKitOwner{}, errors.New("IOS_WEBVIEW_SIMULATOR_BUNDLE_UNCONFIRMED")
+		return webview.WebKitOwner{}, errors.New("invalid iOS WebView simulator bundle path")
 	}
 	info, err := a.provider.bundleInfo(ctx, bundle)
 	if err != nil || info.ID != app {
@@ -66,9 +66,6 @@ func (a *iosWebViewAdapter) simulatorOwner(ctx context.Context, d contracts.Devi
 		return webview.WebKitOwner{}, err
 	}
 	owner.Proof = webview.Proof([]any{owner, digest})
-	if err := a.foreground(ctx, d, app); err != nil {
-		return webview.WebKitOwner{}, err
-	}
 	return webview.WebKitOwner{Native: owner}, nil
 }
 
@@ -90,7 +87,7 @@ func physicalWebViewOwner(app string, apps []physicalApp, processes []physicalPr
 			}
 			value, err := url.Parse(entry.URL)
 			if err != nil || value.Scheme != "file" || value.Host != "" || !filepath.IsAbs(value.Path) {
-				return webview.Owner{}, errors.New("IOS_WEBVIEW_APP_BUNDLE_UNCONFIRMED")
+				return webview.Owner{}, errors.New("invalid iOS WebView App bundle path")
 			}
 			bundle = filepath.Clean(value.Path)
 		}
@@ -147,7 +144,7 @@ func (a *iosWebViewAdapter) physicalOwner(ctx context.Context, d contracts.Devic
 		} `json:"result"`
 	}
 	if contracts.DecodeJSON(raw, &apps) != nil || apps.Info.Outcome != "success" || apps.Result.Apps == nil {
-		return webview.Owner{}, errors.New("IOS_WEBVIEW_APP_INVENTORY_UNCONFIRMED")
+		return webview.Owner{}, errors.New("invalid iOS WebView App inventory")
 	}
 	processesRead := executiontrace.Stage(ctx, "webkit.owner.process_inventory")
 	raw, err = providers.Run(ctx, providers.Command{Tool: a.provider.Tool, Args: []string{"devicectl", "device", "info", "processes", "--device", id, "--json-output", "/dev/stdout"}, Timeout: 5 * time.Second})
@@ -164,13 +161,10 @@ func (a *iosWebViewAdapter) physicalOwner(ctx context.Context, d contracts.Devic
 		} `json:"result"`
 	}
 	if contracts.DecodeJSON(raw, &processes) != nil || processes.Info.Outcome != "success" || processes.Result.Processes == nil {
-		return webview.Owner{}, errors.New("IOS_WEBVIEW_PROCESS_INVENTORY_UNCONFIRMED")
+		return webview.Owner{}, errors.New("invalid iOS WebView process inventory")
 	}
 	owner, err := physicalWebViewOwner(app, apps.Result.Apps, processes.Result.Processes)
 	if err != nil {
-		return webview.Owner{}, err
-	}
-	if err := a.foreground(ctx, d, app); err != nil {
 		return webview.Owner{}, err
 	}
 	return owner, nil

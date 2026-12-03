@@ -42,10 +42,6 @@ func (o *Orchestrator) LoadContext(ctx context.Context, workspace string, docume
 	if err != nil {
 		return ContextBundle{}, err
 	}
-	_, guard, err := o.workspaceBoundary(ctx, workspace)
-	if err != nil {
-		return ContextBundle{}, err
-	}
 	files, err := os.OpenRoot(root)
 	if err != nil {
 		return ContextBundle{}, err
@@ -124,9 +120,6 @@ func (o *Orchestrator) LoadContext(ctx context.Context, workspace string, docume
 		if len(bundle.Documents) > maxContextFiles {
 			return ContextBundle{}, errors.New("CONTEXT_FILE_COUNT_EXCEEDED")
 		}
-	}
-	if err = o.checkWorkspaceRevision(ctx, guard); err != nil {
-		return ContextBundle{}, err
 	}
 	canonical, _ := json.Marshal(bundle.Documents)
 	bundle.Digest = digest.Hash(canonical)

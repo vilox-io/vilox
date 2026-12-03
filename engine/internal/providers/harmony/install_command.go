@@ -39,13 +39,6 @@ func (p *Provider) executeInstallationCommand(ctx context.Context, b installSour
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
-	// Validate before taking the one-command gate. A rejected preflight must
-	// never leave an installation reserved when no command could have run.
-	if err := p.verifyDeviceIdentity(ctx, b.Plan.Device); err != nil {
-		// Do not send even a skip mutation to a carrier whose hardware changed.
-		// The original worker may seal its own unreserved phase on expiry.
-		return err
-	}
 	if kind == "install" {
 		if hash, err := providers.ArtifactHash(b.Plan.Artifact); err != nil || hash != b.Plan.ArtifactHash {
 			_, skipErr := p.sourceCommandVia(ctx, b, "skip-command", run, phase, "source_preflight_failed")
@@ -113,9 +106,6 @@ func (p *Provider) executeInstallationCommand(ctx context.Context, b installSour
 	if !complete {
 		return commandErr
 	}
-	if err := p.verifyDeviceIdentity(ctx, b.Plan.Device); err != nil {
-		return err
-	}
 	if len(stdout) > 256<<10 || len(stderr) > 256<<10 {
 		return errors.New("HARMONY_INSTALL_SOURCE_EVIDENCE_BUDGET")
 	}
@@ -163,7 +153,7 @@ func installationCommandOutcome(plan installSourcePlan, kind string, code int, s
 			return "settled_ok", ""
 		}
 	}
-	return "settled_error", "HARMONY_INSTALL_SOURCE_OUTPUT_UNCONFIRMED"
+	return "settled_error", "HARMONY_INSTALL_SOURCE_OUTPUT_INVALID"
 }
 
 // This deterministic path makes original host captures available even when a

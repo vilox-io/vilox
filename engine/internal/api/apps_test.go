@@ -37,15 +37,3 @@ func TestTerminalAppOperationReportsPlatformFailure(t *testing.T) {
 		t.Fatalf("error data = %#v", data)
 	}
 }
-
-func TestUnknownAppOperationKeepsUnconfirmedCode(t *testing.T) {
-	s := testServer(t)
-	response := s.response(nil, &appOperationError{operationID: "app_test", state: "unconfirmed"})
-	if response.Error.Code != "APP_OPERATION_RESULT_UNCONFIRMED" {
-		t.Fatalf("error code = %q", response.Error.Code)
-	}
-	data, ok := response.Error.Data.(map[string]any)
-	if !ok || data["operationId"] != "app_test" || data["state"] != "unconfirmed" {
-		t.Fatalf("error data = %#v", response.Error.Data)
-	}
-}

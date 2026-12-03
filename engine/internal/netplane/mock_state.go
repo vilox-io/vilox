@@ -84,22 +84,6 @@ func (n *Netplane) applicationMockStates(ctx context.Context, workspace string, 
 	return result, nil
 }
 
-func (n *Netplane) mockHeadGuards(ctx context.Context, workspace string, pins []contracts.NetworkMockStatePin) ([]store.Doc, error) {
-	guards := []store.Doc{}
-	for _, pin := range pins {
-		var head contracts.NetworkMockState
-		revision, err := n.DB.GetInWorkspace(ctx, "network_mock_state", pin.StateRef, workspace, &head)
-		if err != nil {
-			return nil, err
-		}
-		if head.HeadGeneration != pin.Generation || head.ProgramHash != pin.ProgramHash {
-			return nil, store.ErrConflict
-		}
-		guards = append(guards, store.Doc{Kind: "network_mock_state", ID: pin.StateRef, Workspace: workspace, Expected: &revision, ReadOnly: true})
-	}
-	return guards, nil
-}
-
 func stateProgramHash(spec *contracts.NetworkMockStateSpec) string {
 	raw, _ := json.Marshal([]any{spec.Sequence, spec.Exhaustion})
 	return digest.Hash(raw)

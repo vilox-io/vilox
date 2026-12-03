@@ -68,9 +68,6 @@ func (p *Provider) Video(ctx context.Context, d contracts.Device, artifact strin
 	if _, err = transport.run(ctx, []string{"push", artifact, remote}, 30*time.Second); err != nil {
 		return nil, err
 	}
-	if err = transport.verify(ctx); err != nil {
-		return nil, err
-	}
 	portBytes, err := transport.run(ctx, []string{"forward", "tcp:0", socket}, 30*time.Second)
 	if err != nil {
 		return nil, err
@@ -81,9 +78,6 @@ func (p *Provider) Video(ctx context.Context, d contracts.Device, artifact strin
 	}
 	port = allocated
 	args := []string{"-t", transport.id, "shell", "CLASSPATH=" + remote, "app_process", "/", "com.genymobile.scrcpy.Server", "5.0.1", "scid=" + scid, "tunnel_forward=true", "video=true", "video_codec=h264", "audio=false", "control=false", "power_on=false", "show_touches=false", "stay_awake=false", "clipboard_autosync=false", "cleanup=false", "max_size=1280", "max_fps=30", "send_device_meta=true", "send_stream_meta=true", "send_frame_meta=true", "send_dummy_byte=true"}
-	if err = transport.verify(ctx); err != nil {
-		return nil, err
-	}
 	if err = p.Registry.Processes.Start(processKey, p.Tool, args); err != nil {
 		return nil, err
 	}

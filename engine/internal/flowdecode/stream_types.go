@@ -5,7 +5,6 @@ import (
 	"sync"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/devicestream"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/extensions"
 	"dev.vilox/engine/internal/netplane"
@@ -29,7 +28,7 @@ type StreamSession struct {
 	ContextEvidenceID string                     `json:"contextEvidenceId,omitempty"`
 	InitEvidenceID    string                     `json:"initEvidenceId"`
 	ResourceID        string                     `json:"resourceId"`
-	State             string                     `json:"state"`  // open, closed, unresolved
+	State             string                     `json:"state"`  // open, closed
 	Status            string                     `json:"status"` // decoded, partial
 	SourceSequence    string                     `json:"sourceSequence"`
 	OutputCount       int64                      `json:"outputCount"`
@@ -68,8 +67,6 @@ type StreamPage struct {
 type streamStored struct {
 	StreamSession
 	Flow              contracts.Flow                `json:"flow"`
-	ProcessAttempted  bool                          `json:"processAttempted"`
-	ProcessOwner      *devicestream.HostOwner       `json:"processOwner,omitempty"`
 	SourceCursor      string                        `json:"sourceCursor"`
 	PendingSource     *contracts.NetworkStreamChunk `json:"pendingSource,omitempty"`
 	SourceEvidenceIDs []string                      `json:"sourceEvidenceIds"`

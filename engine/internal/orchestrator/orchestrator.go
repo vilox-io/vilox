@@ -225,11 +225,10 @@ func (o *Orchestrator) Drafts(ctx context.Context, workspace string) ([]map[stri
 	return drafts, nil
 }
 
-// Freeze binds a reviewed draft revision or a standalone immutable collection.
-// A draft guard and its new frozen version commit together, after collection.
+// Freeze binds a reviewed draft revision or a standalone immutable collection
+// to its new frozen version after collection.
 func (o *Orchestrator) Freeze(ctx context.Context, workspace, caseID, collectionID string, expectedRevision *int64, project string) (contracts.CaseVersion, error) {
 	var def workersup.Definition
-	var guard *store.Doc
 	var sourceDraft json.RawMessage
 	kind, title := "typescript", ""
 	if caseID == "" && project != "" {
@@ -244,7 +243,6 @@ func (o *Orchestrator) Freeze(ctx context.Context, workspace, caseID, collection
 			return contracts.CaseVersion{}, err
 		}
 		title, kind = draft.Title, draft.SourceKind
-		guard = &store.Doc{Kind: "case_draft", ID: caseID, Workspace: workspace, Expected: &actual, ReadOnly: true}
 		if collectionID != "" {
 			return contracts.CaseVersion{}, errors.New("DRAFT_COLLECTION_NOT_ALLOWED")
 		}
@@ -305,9 +303,6 @@ func (o *Orchestrator) Freeze(ctx context.Context, workspace, caseID, collection
 		return contracts.CaseVersion{}, err
 	}
 	docs := []store.Doc{{Kind: "case_version", ID: fmt.Sprintf("%s:%d", caseID, version), Workspace: workspace, Value: frozen, CreateOnly: true}}
-	if guard != nil {
-		docs = append(docs, *guard)
-	}
 	return frozen, o.Store.Batch(ctx, docs, "case.frozen", caseID, nil)
 }
 
@@ -377,16 +372,14 @@ func (o *Orchestrator) startRun(ctx context.Context, workspace, definition strin
 		return contracts.Run{}, e
 	}
 	targets := map[string]contracts.Device{}
-	guards := []store.Doc{}
 	snapshots := []store.Doc{}
 	for _, id := range devices {
-		device, guard, err := o.assignmentDevice(ctx, r, id)
+		device, err := o.assignmentDevice(ctx, r, id)
 		if err != nil {
 			return contracts.Run{}, err
 		}
 		targets[id] = device
 		snapshots = append(snapshots, selectionDeviceSnapshotDocument(r, device))
-		guards = append(guards, guard)
 	}
 	r.Assignments, e = initialRunAssignments(plan, devices, targets)
 	if e != nil {
@@ -402,19 +395,17 @@ func (o *Orchestrator) startRun(ctx context.Context, workspace, definition strin
 	if e != nil {
 		return contracts.Run{}, e
 	}
-	// Network preparation updates the device rows; guard the state it left.
-	guards, snapshots = guards[:0], snapshots[:0]
+	// Network preparation updates the device rows; snapshot the state it left.
+	snapshots = snapshots[:0]
 	for _, id := range devices {
-		device, guard, err := o.assignmentDevice(ctx, r, id)
+		device, err := o.assignmentDevice(ctx, r, id)
 		if err != nil {
 			return contracts.Run{}, err
 		}
 		snapshots = append(snapshots, selectionDeviceSnapshotDocument(r, device))
-		guards = append(guards, guard)
 	}
 	docs := []store.Doc{{Kind: "run", ID: r.RunID, Workspace: workspace, Value: r, CreateOnly: true}, {Kind: "run_plan", ID: r.RunID, Workspace: workspace, Value: plan, CreateOnly: true}, {Kind: "run_native_scope", ID: r.RunID, Workspace: workspace, Value: emptyNativeScope(r), CreateOnly: true}}
 	docs = append(docs, snapshots...)
-	docs = append(docs, guards...)
 	if admission != nil {
 		linked, err := o.runAdmissionDocuments(ctx, r, *admission)
 		if err != nil {
@@ -572,15 +563,8 @@ func (o *Orchestrator) Report(ctx context.Context, workspace, runID string) (map
 	if report["workspaceId"] != workspace {
 		return nil, errors.New("FORBIDDEN")
 	}
-	_, guard, err := o.workspaceBoundary(ctx, workspace)
-	if err != nil {
-		return nil, err
-	}
 	view, err := verifiedReport(workspace, runID, report)
 	if err != nil {
-		return nil, err
-	}
-	if err = o.checkWorkspaceRevision(ctx, guard); err != nil {
 		return nil, err
 	}
 	return view, nil
@@ -770,10 +754,6 @@ func (o *Orchestrator) sealReport(ctx context.Context, r contracts.Run) error {
 		}
 		report["definition"] = frozen
 	}
-	_, guard, e := o.workspaceBoundary(ctx, r.WorkspaceID)
-	if e != nil {
-		return e
-	}
 	b, e := json.Marshal(report)
 	if e != nil {
 		return e
@@ -786,7 +766,7 @@ func (o *Orchestrator) sealReport(ctx context.Context, r contracts.Run) error {
 	} else if !errors.Is(e, store.ErrNotFound) {
 		return e
 	}
-	return o.Store.Batch(ctx, []store.Doc{guard, {Kind: "run", ID: r.RunID, Workspace: r.WorkspaceID, Value: r}, {Kind: "report", ID: r.RunID, Workspace: r.WorkspaceID, Value: report}}, "run.sealed", r.RunID, nil)
+	return o.Store.Batch(ctx, []store.Doc{{Kind: "run", ID: r.RunID, Workspace: r.WorkspaceID, Value: r}, {Kind: "report", ID: r.RunID, Workspace: r.WorkspaceID, Value: report}}, "run.sealed", r.RunID, nil)
 }
 
 func (o *Orchestrator) reportSealFailed(r contracts.Run, cause error) {

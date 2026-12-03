@@ -188,9 +188,9 @@ func (m Manager) OpenBridge(ctx context.Context, id, version, bridgeID string) (
 		waitErr := cmd.Wait()
 		if err := processgroup.Retire(cmd.Process.Pid, cmd.ProcessState); err != nil {
 			b.mu.Lock()
-			b.retirementError = errors.New("PLUGIN_BRIDGE_EXIT_UNCONFIRMED")
+			b.retirementError = errors.New("PLUGIN_BRIDGE_EXECUTION_FAILED")
 			b.mu.Unlock()
-			b.setError(errors.New("PLUGIN_BRIDGE_EXIT_UNCONFIRMED"))
+			b.setError(errors.New("PLUGIN_BRIDGE_EXECUTION_FAILED"))
 		} else if waitErr != nil {
 			b.setError(errors.New("PLUGIN_BRIDGE_EXECUTION_FAILED"))
 		}

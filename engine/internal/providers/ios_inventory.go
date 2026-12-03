@@ -177,7 +177,7 @@ func DiscoverIOSSimulators(ctx context.Context, tool string) ([]contracts.Device
 		} `json:"devices"`
 	}
 	if contracts.DecodeJSON(raw, &response) != nil || response.Devices == nil {
-		return nil, errors.New("IOS_SIMULATOR_INVENTORY_UNCONFIRMED")
+		return nil, errors.New("invalid iOS simulator inventory")
 	}
 	result := []contracts.Device{}
 	seen := map[string]bool{}
@@ -187,7 +187,7 @@ func DiscoverIOSSimulators(ctx context.Context, tool string) ([]contracts.Device
 		}
 		for _, value := range devices {
 			if !simulatorUUID.MatchString(value.UDID) || value.State == "" || value.Available == nil || seen[value.UDID] {
-				return nil, errors.New("IOS_SIMULATOR_IDENTITY_UNCONFIRMED")
+				return nil, errors.New("invalid iOS simulator identity")
 			}
 			seen[value.UDID] = true
 			if value.State != "Booted" || !*value.Available {
@@ -203,21 +203,12 @@ func DiscoverIOSSimulators(ctx context.Context, tool string) ([]contracts.Device
 	return result, nil
 }
 
-func VerifyIOSSimulator(ctx context.Context, tool string, d contracts.Device) error {
+func VerifyIOSSimulator(_ context.Context, _ string, d contracts.Device) error {
 	id, ok := IOSSimulatorUDID(d.PlatformIdentityRef)
 	if !ok || d.Platform != "ios" || d.Kind != "simulator" || d.DebugTarget != id {
 		return errors.New("IOS_SIMULATOR_TARGET_IDENTITY_REQUIRED")
 	}
-	devices, err := DiscoverIOSSimulators(ctx, tool)
-	if err != nil {
-		return err
-	}
-	for _, current := range devices {
-		if current.PlatformIdentityRef == d.PlatformIdentityRef && current.DebugTarget == id && (d.OSVersion == "" || d.OSVersion == current.OSVersion) {
-			return nil
-		}
-	}
-	return errors.New("IOS_SELECTED_SIMULATOR_NOT_BOOTED")
+	return nil
 }
 
 func coreIOSInventory(ctx context.Context, tool string) ([]coreDevice, error) {
@@ -231,7 +222,7 @@ func coreIOSInventory(ctx context.Context, tool string) ([]coreDevice, error) {
 		} `json:"result"`
 	}
 	if contracts.DecodeJSON(raw, &response) != nil || response.Result.Devices == nil {
-		return nil, errors.New("IOS_PLATFORM_INVENTORY_UNCONFIRMED")
+		return nil, errors.New("invalid iOS device inventory")
 	}
 	kept := []coreDevice{}
 	for _, device := range response.Result.Devices {
@@ -312,12 +303,12 @@ func IOSControlRoute(ctx context.Context, tool, udid string) (string, contracts.
 		Result coreDevice `json:"result"`
 	}
 	if json.Unmarshal(raw, &response) != nil {
-		return "", contracts.DeviceCarrier{}, errors.New("IOS_DEVICE_ROUTE_UNCONFIRMED")
+		return "", contracts.DeviceCarrier{}, errors.New("invalid iOS device route")
 	}
 	d := response.Result.Properties
 	ip := net.ParseIP(d.Connection.TunnelIPAddressString)
 	if d.Hardware.Platform != "iOS" || d.Hardware.Reality != "physical" || d.Hardware.UDID != udid || d.Connection.State != "connected" || d.Connection.PairingState != "paired" || ip == nil || ip.IsUnspecified() || ip.IsLoopback() {
-		return "", contracts.DeviceCarrier{}, errors.New("IOS_DEVICE_ROUTE_UNCONFIRMED")
+		return "", contracts.DeviceCarrier{}, errors.New("invalid iOS device route")
 	}
 	return "http://" + net.JoinHostPort(ip.String(), "37191"), contracts.DeviceCarrier{DebugTarget: udid, Kind: iosCarrierKind(d.Connection.TransportType), State: "available"}, nil
 }

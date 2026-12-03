@@ -61,7 +61,7 @@ func (p *Provider) ExecuteTool(ctx context.Context, d contracts.Device, c contra
 	}
 	transport, err := p.pinLifecycleTransport(ctx, d)
 	if err != nil {
-		return reject("ANDROID_HARDWARE_UNCONFIRMED")
+		return reject(err.Error())
 	}
 	if c.Operation == "reset" {
 		proof, err := resetOnTransport(ctx, transport, user, reset)
@@ -71,11 +71,11 @@ func (p *Provider) ExecuteTool(ctx context.Context, d contracts.Device, c contra
 		receipt.TerminalBasis = proof
 	} else {
 		output, err := transport.run(ctx, androidAppInstallArgs(user, artifact), 2*time.Minute)
-		if err != nil || !installSucceeded(output) {
-			return receipt, errors.New("ANDROID_INSTALL_UNCONFIRMED")
-		}
-		if err = transport.verify(ctx); err != nil {
+		if err != nil {
 			return receipt, err
+		}
+		if !installSucceeded(output) {
+			return receipt, errors.New("adb install did not return Success")
 		}
 		receipt.TerminalBasis = "android-package-install-tool-completed"
 	}
@@ -128,27 +128,27 @@ func resetOnTransport(ctx context.Context, transport *lifecycleTransport, user s
 	switch request.Mode {
 	case "app-data":
 		output, err := transport.shell(ctx, []string{"pm", "clear", "--user", user, request.App})
-		if err != nil || strings.TrimSpace(string(output)) != "Success" {
-			return "", errors.New("ANDROID_RESET_TOOL_UNCONFIRMED")
-		}
-		if err = transport.verify(ctx); err != nil {
+		if err != nil {
 			return "", err
+		}
+		if strings.TrimSpace(string(output)) != "Success" {
+			return "", errors.New("pm clear did not return Success")
 		}
 		return "pm-clear:" + request.App + ":" + sha(output), nil
 	case "reinstall":
 		output, err := transport.shell(ctx, []string{"pm", "uninstall", "--user", user, request.App})
-		if err != nil || strings.TrimSpace(string(output)) != "Success" {
-			return "", errors.New("ANDROID_UNINSTALL_UNCONFIRMED")
-		}
-		if err = transport.verify(ctx); err != nil {
+		if err != nil {
 			return "", err
+		}
+		if strings.TrimSpace(string(output)) != "Success" {
+			return "", errors.New("pm uninstall did not return Success")
 		}
 		out, err := transport.run(ctx, androidAppReinstallArgs(user, request.Artifact), 2*time.Minute)
-		if err != nil || !installSucceeded(out) {
-			return "", errors.New("ANDROID_REINSTALL_UNCONFIRMED")
-		}
-		if err = transport.verify(ctx); err != nil {
+		if err != nil {
 			return "", err
+		}
+		if !installSucceeded(out) {
+			return "", errors.New("adb reinstall did not return Success")
 		}
 		return "reinstall:" + request.App + ":" + sha(out), nil
 	default:

@@ -31,8 +31,8 @@ func frozenWirelessIdentity(r contracts.PreparationRecord) (string, string, erro
 		return "", "", errors.New("ANDROID_PREPARATION_USER_BINDING_REQUIRED")
 	}
 	boot := providers.BindingString(r, "androidNativeBootIdentity")
-	if !bootUUID.MatchString(boot) || d.BootIdentity != "" && d.BootIdentity != boot {
-		return "", "", errors.New("ANDROID_LIFECYCLE_BOOT_CHANGED_OR_UNCONFIRMED")
+	if !bootUUID.MatchString(boot) {
+		return "", "", errors.New("invalid Android boot identity")
 	}
 	if _, err := nativeServiceURL(providers.BindingString(r, "endpoint")); err != nil {
 		return "", "", err
@@ -66,9 +66,5 @@ func (p *Provider) verifyWirelessTransport(ctx context.Context, r contracts.Prep
 	if transport.target != providers.Parameter(r, "address") {
 		return errors.New("ANDROID_REQUESTED_WIRELESS_CARRIER_NOT_VERIFIED")
 	}
-	user, err := p.currentUser(ctx, transport)
-	if err != nil || user != providers.BindingString(r, "androidUserId") {
-		return errors.New("ANDROID_PREPARATION_USER_CHANGED_OR_UNCONFIRMED")
-	}
-	return transport.verify(ctx)
+	return nil
 }

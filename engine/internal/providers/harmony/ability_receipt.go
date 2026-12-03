@@ -77,7 +77,7 @@ func launchResult(output []byte, err error, r providers.AppRequest) error {
 	if err != nil {
 		var failure *providers.CommandError
 		if !errors.As(err, &failure) || failure.ContextErr != nil || failure.Signal != nil || failure.ExitCode <= 0 || !failure.OutputComplete {
-			return errors.New("HARMONY_APP_TOOL_RECEIPT_UNCONFIRMED")
+			return errors.New("HARMONY_APP_TOOL_RECEIPT_INVALID")
 		}
 		output, stderr = failure.Stdout, failure.Stderr
 	}
@@ -85,7 +85,7 @@ func launchResult(output []byte, err error, r providers.AppRequest) error {
 		return failure
 	}
 	if err != nil || strings.ReplaceAll(string(output), "\r\n", "\n") != "start ability successfully.\n" {
-		return errors.New("HARMONY_APP_TOOL_RECEIPT_UNCONFIRMED")
+		return errors.New("HARMONY_APP_TOOL_RECEIPT_INVALID")
 	}
 	return nil
 }
@@ -99,5 +99,5 @@ func (p *Provider) interpretLaunchFailure(d contracts.Device, r providers.AppReq
 	if failure := launchFailure(stdout, stderr, r); failure != nil {
 		return failure, nil
 	}
-	return nil, errors.New("HARMONY_LAUNCH_RECEIPT_UNCONFIRMED")
+	return nil, errors.New("HARMONY_LAUNCH_RECEIPT_INVALID")
 }

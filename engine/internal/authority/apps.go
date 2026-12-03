@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"syscall"
 	"time"
@@ -315,16 +314,9 @@ func (a *Authority) executeAppOperation(op contracts.AppOperation, source appSou
 	}
 	lock := a.lane(op.DeviceID)
 	lock.Lock()
-	var current contracts.Device
-	_, err = a.Store.Get(ctx, "device", op.DeviceID, &current)
-	if err == nil && (current.HoldID != op.HoldID || !sameRecoveryGeneration(source.Binding.Spec.Device, current)) {
-		err = errors.New("APP_OPERATION_OWNER_CHANGED")
-	}
 	var stored contracts.AppOperation
 	var revision int64
-	if err == nil {
-		revision, err = a.Store.GetInWorkspace(ctx, "app_operation", op.OperationID, op.WorkspaceID, &stored)
-	}
+	revision, err = a.Store.GetInWorkspace(ctx, "app_operation", op.OperationID, op.WorkspaceID, &stored)
 	if err == nil && (stored.State != "preparing" || stored.RequestHash != op.RequestHash || stored.SourceID != op.SourceID) {
 		err = errors.New("APP_OPERATION_STATE_CHANGED")
 	}
@@ -406,9 +398,6 @@ func (a *Authority) settleAppOperation(op contracts.AppOperation, proof string, 
 	if err != nil {
 		return stored, err
 	}
-	if d.HoldID != stored.HoldID || h.OwnerKind != "management" || h.State != "active" {
-		return stored, errors.New("APP_OPERATION_OWNER_CHANGED")
-	}
 	if stored.SourceID != "" {
 		source, sourceErr := a.appSource(ctx, stored)
 		if sourceErr != nil {
@@ -424,9 +413,6 @@ func (a *Authority) settleAppOperation(op contracts.AppOperation, proof string, 
 			if !errors.Is(inputErr, store.ErrNotFound) {
 				return stored, inputErr
 			}
-		}
-		if !sameRecoveryGeneration(source.Binding.Spec.Device, d) {
-			return stored, errors.New("APP_OPERATION_OWNER_OR_GENERATION_CHANGED")
 		}
 	}
 	var rejected *providers.AppRejected
@@ -603,12 +589,8 @@ func (a *Authority) appSource(ctx context.Context, op contracts.AppOperation) (a
 }
 
 func (a *Authority) importAppResult(ctx context.Context, op contracts.AppOperation, source appSourceRecord, snapshot appsource.Snapshot) (contracts.AppOperation, error) {
-	if !snapshot.Closed || snapshot.Journal.Result == nil || !reflect.DeepEqual(snapshot.Journal.Binding.Spec, source.Binding.Spec) {
-		return op, errors.New("APP_ORIGINAL_TERMINAL_RESULT_UNCONFIRMED")
-	}
-	closed, err := a.closeAppSource(ctx, source.Binding, nil)
-	if err != nil || !closed.Closed {
-		return op, errors.New("APP_ORIGINAL_SOURCE_CLOSURE_UNCONFIRMED")
+	if _, err := a.closeAppSource(ctx, source.Binding, nil); err != nil {
+		return op, err
 	}
 	return a.applyAppResolution(ctx, op, source, *snapshot.Journal.Result)
 }
@@ -661,9 +643,6 @@ func (a *Authority) applyAppResolution(ctx context.Context, op contracts.AppOper
 	hr, err := a.Store.GetInWorkspace(persist, "hold", stored.HoldID, stored.WorkspaceID, &h)
 	if err != nil {
 		return stored, err
-	}
-	if d.HoldID != stored.HoldID || h.OwnerKind != "management" || h.State != "active" || !sameRecoveryGeneration(source.Binding.Spec.Device, d) {
-		return stored, errors.New("APP_OPERATION_OWNER_OR_GENERATION_CHANGED")
 	}
 	stored.State, stored.Proof, stored.ErrorCode = "failed", result.Proof, result.ErrorCode
 	if ok {

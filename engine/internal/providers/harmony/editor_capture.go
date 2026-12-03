@@ -197,16 +197,12 @@ func (p *Provider) serveEditorCapture(root context.Context, service *editorCaptu
 }
 func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.PreparationRecord) (reply editorCaptureReply) {
 	reply = editorCaptureReply{PreparationID: r.PreparationID, DeviceID: r.DeviceID, SourceHash: providers.BindingString(r, "harmonyEditorSourceHash")}
-	stage := "identity"
+	stage := "request_identity"
 	defer func() {
 		if reply.Layout == nil && reply.Failure == nil {
 			reply.Failure = &editorCaptureDiagnostic{Stage: stage}
 		}
 	}()
-	if p.verifyDeviceIdentity(ctx, r.BaseDevice) != nil {
-		reply.Settled = true
-		return
-	}
 	nonce := make([]byte, 16)
 	if _, err := rand.Read(nonce); err != nil {
 		reply.Settled = true
@@ -272,10 +268,6 @@ func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.Preparat
 		reply.Failure = &editorCaptureDiagnostic{Stage: stage, Bytes: &size}
 		return
 	}
-	stage = "final_identity"
-	if p.verifyDeviceIdentity(ctx, r.BaseDevice) != nil {
-		return
-	}
 	reply.Layout = layout
 	return
 }
@@ -327,12 +319,12 @@ func deadlineOf(ctx context.Context) time.Time { deadline, _ := ctx.Deadline(); 
 func (p *Provider) editorJobExit(ctx context.Context, r contracts.PreparationRecord, job editorCaptureJob) (int, error) {
 	raw, err := p.installationShell(ctx, r.BaseDevice, "cat "+word(editorJobRoot(job)+"/done")+" 2>&1")
 	if err != nil {
-		return 0, fmt.Errorf("HARMONY_EDITOR_EXIT_UNCONFIRMED: %w", err)
+		return 0, err
 	}
 	text := strings.TrimSpace(string(raw))
 	value, err := strconv.Atoi(text)
 	if err != nil || value < 0 || value > 255 || strconv.Itoa(value) != text {
-		return 0, errors.New("HARMONY_EDITOR_EXIT_UNCONFIRMED")
+		return 0, errors.New("HARMONY_EDITOR_EXIT_INVALID")
 	}
 	return value, nil
 }
@@ -348,7 +340,7 @@ func (p *Provider) settleEditorJob(ctx context.Context, r contracts.PreparationR
 		return err
 	}
 	remote := word(editorJobRoot(job))
-	script := "set -eu\nif [ -e " + remote + " ] || [ -L " + remote + " ]; then\nrm -r " + remote + "\nfi\n[ ! -e " + remote + " ]\n[ ! -L " + remote + " ]\n"
+	script := "set -eu\nif [ -e " + remote + " ] || [ -L " + remote + " ]; then\nrm -r " + remote + "\nfi\n"
 	_, err := p.installationShell(ctx, r.BaseDevice, script)
 	if err != nil {
 		return err
@@ -359,19 +351,7 @@ func (p *Provider) closeEditorService(ctx context.Context, r contracts.Preparati
 	p.editorMu.Lock()
 	service := p.editorServices[r.PreparationID]
 	p.editorMu.Unlock()
-	if service == nil {
-		route, err := p.editorRoute(r)
-		if err != nil {
-			return "", err
-		}
-		probe, err := net.Listen("tcp4", route.HostAddress)
-		if err != nil {
-			return "", errors.New("HARMONY_EDITOR_HOST_ABSENCE_UNCONFIRMED")
-		}
-		if err := probe.Close(); err != nil {
-			return "", err
-		}
-	} else {
+	if service != nil {
 		service.mu.Lock()
 		service.stopping = true
 		service.mu.Unlock()
@@ -398,9 +378,6 @@ func (p *Provider) closeEditorJobs(ctx context.Context, r contracts.PreparationR
 	if err := validatePreparationHardwareCarrier(r, carrier); err != nil {
 		return "", err
 	}
-	if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
-		return "", err
-	}
 	p.editorMu.Lock()
 	active := p.editorServices[r.PreparationID]
 	p.editorMu.Unlock()
@@ -424,7 +401,7 @@ func (p *Provider) closeEditorJobs(ctx context.Context, r contracts.PreparationR
 		}
 		var job editorCaptureJob
 		if json.Unmarshal(raw, &job) != nil || job.SourceHash != providers.BindingString(r, "harmonyEditorSourceHash") || job.Nonce+".json" != name || len(job.Nonce) != 32 || strings.ContainsAny(job.Nonce, "/\\") {
-			return "", errors.New("HARMONY_EDITOR_JOB_OWNER_CHANGED")
+			return "", errors.New("HARMONY_EDITOR_JOB_OWNER_MISMATCH")
 		}
 		if _, err := hex.DecodeString(job.Nonce); err != nil {
 			return "", err
@@ -455,12 +432,12 @@ func (p *Provider) reattachEditorService(ctx context.Context, r contracts.Prepar
 			continue
 		}
 		if owned || resource.ResourceID != r.PreparationID+":harmony_editor_service" || resource.Status == "closed" {
-			return errors.New("HARMONY_EDITOR_SERVICE_OWNER_CHANGED")
+			return errors.New("HARMONY_EDITOR_SERVICE_OWNER_MISMATCH")
 		}
 		owned = true
 	}
 	if !owned {
-		return errors.New("HARMONY_EDITOR_SERVICE_OWNER_UNCONFIRMED")
+		return errors.New("HARMONY_EDITOR_SERVICE_BINDING_REQUIRED")
 	}
 	p.editorMu.Lock()
 	existing := p.editorServices[r.PreparationID]

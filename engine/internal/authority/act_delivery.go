@@ -27,16 +27,7 @@ func (n *inputDispatch) recoverActDelivery(ctx context.Context, original error) 
 	for {
 		attached, err := a.Reattach(ctx, n.admission.workspace, expected)
 		if err != nil {
-			var protocol *providers.ProtocolError
-			if errors.As(err, &protocol) {
-				return empty, errors.Join(original, err)
-			}
-			// The existing control monitor owns carrier discovery and reconnection.
-			// Wait on its durable facts rather than repeatedly probing ADB/HDC.
-			attached, err = a.waitOriginalConnection(ctx, expected)
-			if err != nil {
-				return empty, errors.Join(original, err)
-			}
+			return empty, errors.Join(original, err)
 		}
 		expected = attached
 		for {
@@ -72,30 +63,6 @@ func (n *inputDispatch) recoverActDelivery(ctx context.Context, original error) 
 				// Missing history is not proof that the original input had no effect.
 				return empty, original
 			}
-		}
-	}
-}
-
-func (a *Authority) waitOriginalConnection(ctx context.Context, expected contracts.Device) (contracts.Device, error) {
-	for {
-		wake := a.Store.Wake()
-		current, err := a.Device(ctx, expected.DeviceID)
-		if err != nil {
-			return current, err
-		}
-		if !sameRecoveryGeneration(expected, current) || current.ActiveInputID != expected.ActiveInputID {
-			return current, errors.New("NATIVE_OWNER_CHANGED")
-		}
-		if current.Readiness["program"].Status != "ready" {
-			return current, errors.New("NATIVE_PREPARATION_CHANGED")
-		}
-		if current.ConnectionGeneration != expected.ConnectionGeneration && current.Control.Status == "connected" {
-			return current, nil
-		}
-		select {
-		case <-ctx.Done():
-			return current, ctx.Err()
-		case <-wake:
 		}
 	}
 }

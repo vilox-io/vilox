@@ -24,7 +24,7 @@ func (p *Provider) bundleInfo(ctx context.Context, bundle string) (bundleInfo, e
 	var info bundleInfo
 	raw, err := providers.Run(ctx, providers.Command{Tool: p.plistTool, Args: []string{"-convert", "json", "-o", "-", filepath.Join(bundle, "Info.plist")}})
 	if err != nil || contracts.DecodeJSON(raw, &info) != nil || info.ID == "" || info.Executable == "" || info.Executable == "." || info.Executable == ".." || filepath.Base(info.Executable) != info.Executable || strings.ContainsAny(info.Executable, "\\\x00\r\n") {
-		return info, errors.New("IOS_BUNDLE_METADATA_UNCONFIRMED")
+		return info, errors.New("invalid iOS bundle metadata")
 	}
 	return info, nil
 }
@@ -141,16 +141,16 @@ func (p *Provider) runnerProductExecutable(ctx context.Context, descriptor strin
 		bundle := filepath.Join(filepath.Dir(descriptor), filepath.Dir(entry.Path))
 		info, err := p.bundleInfo(ctx, bundle)
 		if err != nil || info.ID != runnerBundleID || executable != "" {
-			return "", errors.New("IOS_RUNNER_PRODUCT_UNCONFIRMED")
+			return "", errors.New("invalid iOS Runner product")
 		}
 		hash, err := providers.ArtifactHash(filepath.Join(bundle, info.Executable))
 		if err != nil || hash != digest {
-			return "", errors.New("IOS_RUNNER_PRODUCT_CHANGED")
+			return "", errors.New("iOS Runner product does not match the delivery")
 		}
 		executable = info.Executable
 	}
 	if executable == "" {
-		return "", errors.New("IOS_RUNNER_PRODUCT_UNCONFIRMED")
+		return "", errors.New("invalid iOS Runner product")
 	}
 	return executable, nil
 }

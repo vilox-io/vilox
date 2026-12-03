@@ -152,9 +152,6 @@ func (m *Manager) prepare(ctx context.Context, session contracts.NetworkSession,
 	if carrier == nil && endpoint == nil && session.State != "active" && !rebindingRun || endpoint != nil && (session.State != "paused" || session.Owner.Kind != "run" || endpoint.AttemptID == "" || endpoint.EndpointID == "" || endpoint.State != "planned" || endpoint.SessionID != session.SessionID || endpoint.WorkspaceID != session.WorkspaceID || endpoint.DeviceID != device.DeviceID || endpoint.PlatformIdentityRef != device.PlatformIdentityRef) {
 		return Route{}, Reject("PROXY_ROUTE_SESSION_NOT_AVAILABLE")
 	}
-	if carrier != nil && (carrier.Owner.NetworkSessionID != session.SessionID || carrier.WorkspaceID != session.WorkspaceID || carrier.Owner.DeviceID != device.DeviceID || carrier.PlatformIdentityRef != device.PlatformIdentityRef || carrier.State != "planned" || carrier.AttemptID != "" && session.Owner.Kind != "run" || carrier.AttemptID == "" && session.Owner.Kind != "manual") {
-		return Route{}, Reject("PROXY_CARRIER_OWNER_CHANGED")
-	}
 	transportSession := session
 	if carrier != nil {
 		transportSession.Address = carrier.HostAddress
@@ -203,25 +200,19 @@ func (m *Manager) prepare(ctx context.Context, session contracts.NetworkSession,
 		if errors.As(err, &rejected) && rejected.BeforeEffect {
 			route.State = "closed"
 			route.ErrorCode = rejected.Code
-		} else {
-			route.State = "unresolved"
-			route.ErrorCode = "PROXY_ROUTE_OPEN_UNCONFIRMED"
 		}
 		return route, errors.Join(err, m.receipt(&route))
 	}
 	if proof == "" {
-		route.State = "unresolved"
-		route.ErrorCode = "PROXY_ROUTE_OPEN_UNCONFIRMED"
-		return route, errors.Join(errors.New(route.ErrorCode), m.receipt(&route))
+		return route, errors.New("PROXY_ROUTE_PLAN_INVALID")
 	}
 	if err := m.verifyListener(ctx, route.WorkspaceID, route.SessionID, route.DeviceID, route.HostAddress); err != nil {
-		route.State, route.ErrorCode = "unresolved", "PROXY_ROUTE_LISTENER_LOST_DURING_PREPARATION"
+		route.State, route.ErrorCode = "closed", "PROXY_ROUTE_LISTENER_LOST_DURING_PREPARATION"
 		return route, errors.Join(errors.New(route.ErrorCode), m.receipt(&route))
 	}
 	route.State = "ready"
 	if err := m.receipt(&route); err != nil {
-		route.State, route.ErrorCode = "unresolved", "PROXY_ROUTE_READY_NOT_PUBLISHED"
-		return route, errors.Join(err, m.receipt(&route))
+		return route, err
 	}
 	return route, nil
 }
@@ -231,19 +222,11 @@ func (m *Manager) receipt(route *Route) error {
 	defer cancel()
 	var previous Route
 	routeRevision, err := m.db.GetInWorkspace(ctx, "proxy_route", route.RouteID, route.WorkspaceID, &previous)
-	if err != nil || previous.State == "closed" && route.State != "closed" {
-		return errors.New("PROXY_ROUTE_RECEIPT_OWNER_CHANGED")
-	}
-	docs := []store.Doc{}
-	if route.State == "ready" {
-		ownerDocs, _, err := m.ownerDocuments(ctx, *route)
-		if err != nil {
-			return err
-		}
-		docs = append(docs, ownerDocs...)
+	if err != nil {
+		return err
 	}
 	route.UpdatedAt = store.Now()
-	docs = append(docs, store.Doc{Kind: "proxy_route", ID: route.RouteID, Workspace: route.WorkspaceID, Value: *route, Expected: &routeRevision})
+	docs := []store.Doc{{Kind: "proxy_route", ID: route.RouteID, Workspace: route.WorkspaceID, Value: *route, Expected: &routeRevision}}
 	return m.db.Batch(ctx, docs, "network.route_updated", route.RouteID, map[string]any{"state": route.State})
 }
 
@@ -271,15 +254,6 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (Route, error
 	if adapter == nil {
 		return route, errors.New("PROXY_ROUTE_ADAPTER_UNSUPPORTED")
 	}
-	validation := route
-	validation.State = "ready"
-	if contracts.Validate("ProxyRoute", validation) != nil {
-		return route, errors.New("PROXY_ROUTE_RESOURCE_OWNER_MISMATCH")
-	}
-	// The route belongs to the previous Engine process. Live state is owned by
-	// the running process, so removal never depends on the old boot/connection
-	// identity still matching. The adapter uses the live device and confirms
-	// the exact mapping is absent, or reports that the device itself is gone.
 	persist := func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -289,8 +263,6 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (Route, error
 		}
 		return m.db.Batch(ctx, docs, "network.route_updated", route.RouteID, map[string]any{"state": route.State})
 	}
-	// A stored device row is not proof of a live device. Always attempt the
-	// exact removal; the adapter confirms absence or proves the device is gone.
 	_, closeErr := adapter.CloseProxyRoute(ctx, route, contracts.Device{}, nil)
 	if closeErr != nil {
 		route.ErrorCode = platformErrorCode(closeErr)
@@ -312,45 +284,24 @@ func platformErrorCode(err error) string {
 
 func (m *Manager) GetReady(ctx context.Context, workspace, routeID, deviceID string) (Route, error) {
 	var route Route
-	routeRevision, err := m.db.GetInWorkspace(ctx, "proxy_route", routeID, workspace, &route)
+	_, err := m.db.GetInWorkspace(ctx, "proxy_route", routeID, workspace, &route)
 	if err != nil || route.State != "ready" || route.DeviceID != deviceID {
 		return Route{}, errors.New("PROXY_ROUTE_NOT_READY")
 	}
 	unlock := m.lock(route.SessionID)
 	defer unlock()
-	if routeRevision, err = m.db.GetInWorkspace(ctx, "proxy_route", routeID, workspace, &route); err != nil || route.State != "ready" || route.DeviceID != deviceID {
-		return Route{}, errors.New("PROXY_ROUTE_NOT_READY")
-	}
-	ownerDocs, session, err := m.ownerDocuments(ctx, route)
-	if err != nil {
-		return Route{}, err
-	}
 	if m.verifyListener == nil {
 		return Route{}, errors.New("PROXY_ROUTE_LISTENER_UNAVAILABLE")
 	}
-	if err := m.verifyListener(ctx, workspace, session.SessionID, deviceID, route.HostAddress); err != nil {
+	if err := m.verifyListener(ctx, workspace, route.SessionID, deviceID, route.HostAddress); err != nil {
 		return Route{}, &Error{Code: "PROXY_ROUTE_LISTENER_UNAVAILABLE", Cause: err}
-	}
-	if route.Kind == "direct" {
-		host, _, err := net.SplitHostPort(route.ProxyAddress)
-		if err != nil {
-			return Route{}, errors.New("PROXY_ROUTE_ADVERTISE_CHANGED")
-		}
-		address, err := routeAddress(session, Device(route), Request{Kind: "direct", AdvertiseHost: host})
-		if err != nil || address != route.ProxyAddress {
-			return Route{}, errors.New("PROXY_ROUTE_ADVERTISE_CHANGED")
-		}
 	}
 	adapter := m.adapters[route.Platform]
 	if adapter == nil {
-		return Route{}, errors.New("PROXY_ROUTE_CARRIER_UNCONFIRMED")
+		return Route{}, errors.New("PROXY_ROUTE_ADAPTER_UNSUPPORTED")
 	}
 	if err := adapter.VerifyProxyRoute(ctx, route); err != nil {
-		return Route{}, &Error{Code: "PROXY_ROUTE_CARRIER_UNCONFIRMED", Cause: err}
-	}
-	ownerDocs = append(ownerDocs, store.Doc{Kind: "proxy_route", ID: routeID, Workspace: workspace, Expected: &routeRevision, ReadOnly: true})
-	if err := m.db.Batch(ctx, ownerDocs, "", "", nil); err != nil {
-		return Route{}, &Error{Code: "PROXY_ROUTE_PUBLICATION_CHANGED", Cause: err}
+		return Route{}, err
 	}
 	return route, nil
 }

@@ -29,8 +29,11 @@ func (p *Provider) prepareAppCommand(ctx context.Context, record contracts.Prepa
 	}
 	script := "set -eu; umask 077; cat > " + shellWord(path+".tmp") + "; chmod 700 " + shellWord(path+".tmp") + "; mv " + shellWord(path+".tmp") + " " + shellWord(path) + "; printf 'app-command-ready\\n'"
 	out, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", transport.id, "shell", script}, Stdin: appCommandScript})
-	if err != nil || string(out) != "app-command-ready\n" {
-		return providers.PreparationResult{}, errors.New("ANDROID_APP_COMMAND_PREPARATION_UNCONFIRMED")
+	if err != nil {
+		return providers.PreparationResult{}, err
+	}
+	if string(out) != "app-command-ready\n" {
+		return providers.PreparationResult{}, errors.New("unexpected Android app-command response")
 	}
 	return providers.PreparationResult{Resources: providers.FinishedResources(record, index, "android-app-command:"+record.PreparationID, true)}, nil
 }
@@ -45,8 +48,11 @@ func (p *Provider) closeAppCommand(ctx context.Context, record contracts.Prepara
 		return "", err
 	}
 	out, err := transport.shell(ctx, []string{"rm", "-f", path, path + ".tmp"})
-	if err != nil || strings.TrimSpace(string(out)) != "" {
-		return "", errors.New("ANDROID_APP_COMMAND_CLOSURE_UNCONFIRMED")
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(string(out)) != "" {
+		return "", errors.New("Android app-command removal returned output")
 	}
 	return "android-app-command-removed:" + record.PreparationID, nil
 }

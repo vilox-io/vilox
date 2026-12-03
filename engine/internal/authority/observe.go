@@ -67,7 +67,6 @@ func (a *Authority) Observe(ctx context.Context, workspace, hold string, project
 	// Preparing an OS configuration App does not grant ordinary manual/Run
 	// readers access to it. Only the private phase policy may add that scope;
 	// an explicit existing workspace allowance keeps its original meaning.
-	var systemScopeGuards []store.Doc
 	if containsString(providers.SystemConfigurationApps(d.Platform), native.AppContext) {
 		policy, err := a.inputPolicy(ctx, workspace, "", h)
 		if err != nil {
@@ -76,8 +75,6 @@ func (a *Authority) Observe(ctx context.Context, workspace, hold string, project
 		if native.AppContext != contracts.AppID(policy.workspace.Apps, d.Platform, d.Kind) && !containsString(policy.workspace.AllowedApps[d.Platform], native.AppContext) {
 			return contracts.Observation{}, errNativeAppOutOfScope
 		}
-		systemScopeGuards = append(systemScopeGuards, policy.guards...)
-		systemScopeGuards = append(systemScopeGuards, store.Doc{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &policy.revision, ReadOnly: true})
 	}
 	capture := &evidence.Capture{Tree: native.Tree, Screenshot: native.Screenshot, Platform: d.Platform, AppContext: native.AppContext, CaptureSeq: native.CaptureSeq}
 	var tree, shot contracts.EvidenceItem
@@ -133,8 +130,7 @@ func (a *Authority) Observe(ctx context.Context, workspace, hold string, project
 	// The observation and retention-reference revision commit before the
 	// publication pins release. Its live hold now retains both captures until
 	// the attempt receives the references or the manual session closes.
-	docs := make([]store.Doc, 0, len(items)+1+len(systemScopeGuards))
-	docs = append(docs, systemScopeGuards...)
+	docs := make([]store.Doc, 0, len(items)+1)
 	events := make([]store.EventData, 0, len(items)+1)
 	for _, item := range items {
 		docs = append(docs, store.Doc{Kind: "evidence", ID: item.EvidenceID, Workspace: workspace, Value: *item})
@@ -187,11 +183,6 @@ func (a *Authority) validateCapture(ctx context.Context, workspace, hold string,
 	} else if len(observation.Tree) != 0 || observation.TreeStructure != "" || observation.TreeComplete != nil || observation.KeyboardVisible != nil {
 		return errors.New("NATIVE_UNREQUESTED_TREE")
 	}
-	_, revision, err := a.workspaceSnapshot(ctx, workspace)
-	if err != nil {
-		return err
-	}
-
 	h, err := a.Hold(ctx, hold, workspace)
 	if err != nil {
 		return err
@@ -224,7 +215,7 @@ func (a *Authority) validateCapture(ctx context.Context, workspace, hold string,
 	if observation.InputStateHash == "" || observation.InputStateHash != observedInputHash(h.OwnerID, d.DeviceID, inputs) {
 		return errors.New("STALE_OBSERVATION")
 	}
-	return a.Store.Batch(ctx, []store.Doc{{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &revision, ReadOnly: true}}, "", "", nil)
+	return nil
 }
 
 func Visible(node contracts.UINode) bool {
@@ -247,14 +238,6 @@ func (a *Authority) Renew(ctx context.Context, workspace, hold, owner string) er
 	if h.HoldID != hold || h.DeviceID != expectedDevice || h.WorkspaceID != workspace || h.OwnerKind != "manual" || h.PrincipalID != owner || h.State != "active" {
 		return errors.New("FORBIDDEN")
 	}
-	var current contracts.Device
-	deviceRevision, e := a.Store.Get(ctx, "device", h.DeviceID, &current)
-	if e != nil {
-		return e
-	}
-	if current.HoldID != h.HoldID {
-		return errors.New("HOLD_OWNER_CHANGED")
-	}
 	expires, e := time.Parse(time.RFC3339Nano, h.ExpiresAt)
 	if e != nil {
 		return errors.New("HOLD_EXPIRY_INVALID")
@@ -267,7 +250,7 @@ func (a *Authority) Renew(ctx context.Context, workspace, hold, owner string) er
 	h.RenewedAt = store.Now()
 	h.ExpiresAt = now.Add(time.Minute).UTC().Format(time.RFC3339Nano)
 	h.State = "active"
-	return a.Store.Batch(ctx, []store.Doc{{Kind: "device", ID: current.DeviceID, Expected: &deviceRevision, ReadOnly: true}, {Kind: "hold", ID: hold, Workspace: workspace, Value: h, Expected: &holdRevision}}, "hold.updated", hold, nil)
+	return a.Store.Batch(ctx, []store.Doc{{Kind: "hold", ID: hold, Workspace: workspace, Value: h, Expected: &holdRevision}}, "hold.updated", hold, nil)
 }
 
 func (a *Authority) SweepManual(ctx context.Context, now time.Time) error {

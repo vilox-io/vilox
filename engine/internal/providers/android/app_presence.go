@@ -26,9 +26,6 @@ func (p *Provider) ConfirmAppAbsent(ctx context.Context, d contracts.Device, app
 	if androidProcessPresent(raw, app) {
 		return "", errors.New("ANDROID_APP_PRESENT")
 	}
-	if err = transport.verify(ctx); err != nil {
-		return "", err
-	}
 	return "android-app-absent:" + app + ":" + digest.Hash(raw), nil
 }
 

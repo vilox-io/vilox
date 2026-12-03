@@ -36,7 +36,7 @@ func (p *PlatformProvider) observeRuntimeBoot(ctx context.Context, d *contracts.
 		proof, err = p.RuntimeBoot(ctx, *d, hello)
 	}
 	if err == nil && (proof.Value == "" || proof.Source == "") {
-		err = errors.New("DEVICE_BOOT_IDENTITY_UNCONFIRMED")
+		err = errors.New("device boot identity unavailable")
 	}
 	if d.Readiness == nil {
 		d.Readiness = map[string]contracts.Readiness{}
@@ -207,18 +207,11 @@ func (p *PlatformProvider) CurrentHello(ctx context.Context, d contracts.Device)
 	if err != nil {
 		return hello, err
 	}
-	if agent.ConnectionGeneration() != d.ConnectionGeneration {
-		return hello, ErrNativeControlIdentityChanged
-	}
 	if err = agent.Call(ctx, "hello", map[string]any{"deviceId": d.DeviceID}, &hello); err != nil {
-		var protocol *ProtocolError
-		if errors.As(err, &protocol) {
-			return hello, errors.Join(ErrNativeControlIdentityChanged, err)
-		}
 		return hello, err
 	}
 	if ValidateHello(hello, d) != nil || hello.Session.SessionID != d.SessionID {
-		return hello, ErrNativeControlIdentityChanged
+		return hello, errors.New("native hello session does not match the prepared device")
 	}
 	switch hello.Session.State {
 	case "restart_required":
@@ -297,17 +290,7 @@ func (p *PlatformProvider) Reattach(ctx context.Context, d contracts.Device, pre
 	// attachable for status/stop without concurrent SDK work.
 	if hello.Session.State == "idle" {
 		if hello, e = p.qualifySDK(ctx, agent, d, hello); e != nil {
-			// Qualification can itself discover a dead SDK channel. Retain the
-			// matching session for result queries and its explicit restart state;
-			// the failed probe alone never authorizes executor replacement.
-			var status contracts.NativeHello
-			if err := agent.Call(ctx, "hello", map[string]any{"deviceId": d.DeviceID}, &status); err != nil {
-				return d, errors.Join(e, err)
-			}
-			if ValidateHello(status, d) != nil || status.Session.SessionID != d.SessionID || status.Session.State != "restart_required" {
-				return d, e
-			}
-			hello = status
+			return d, e
 		}
 	}
 	if p.Name == "android" {
@@ -323,7 +306,6 @@ func (p *PlatformProvider) Reattach(ctx context.Context, d contracts.Device, pre
 		return d, e
 	}
 	retained = true
-	d.ConnectionGeneration = agent.ConnectionGeneration()
 	p.observeRuntimeBoot(ctx, &d, hello)
 	d.Readiness["program"] = contracts.Readiness{Status: "ready", Basis: "same native instance over the platform debug carrier reattached without restarting Runner", CheckedAt: store.Now()}
 	if hello.Session.State == "restart_required" || hello.Session.State == "stopped" || hello.Session.State == "stopping" {
@@ -342,8 +324,8 @@ func (p *PlatformProvider) qualifySDK(ctx context.Context, agent *Agent, d contr
 	if err := agent.Call(ctx, "hello", contracts.NativeHelloRequest{DeviceID: d.DeviceID, VerifySDK: true}, &qualified); err != nil {
 		return before, err
 	}
-	if ValidateHello(qualified, d) != nil || qualified.Session.SessionID != before.Session.SessionID || qualified.Session.State != "idle" {
-		return before, &ProtocolError{Code: "NATIVE_QUALIFICATION_SESSION_CHANGED"}
+	if ValidateHello(qualified, d) != nil || qualified.Session.State != "idle" {
+		return before, errors.New("native SDK qualification returned an invalid session")
 	}
 	return qualified, nil
 }

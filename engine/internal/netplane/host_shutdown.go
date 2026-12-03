@@ -6,9 +6,7 @@ import (
 	"net"
 )
 
-// Shutdown owns these host producers even if a device's original capture is
-// unconfirmed. Drain them without closing its source/route or releasing its
-// durable capture owner. Normal Session/attempt close retains its stricter order.
+// Shutdown drains host producers without closing the source or route.
 func (n *Netplane) stopSessionHost(ctx context.Context, id string) error {
 	n.mu.Lock()
 	l := n.listeners[id]
@@ -24,8 +22,6 @@ func (n *Netplane) stopSessionHost(ctx context.Context, id string) error {
 // must not select a replacement listener by session ID after that check.
 func (n *Netplane) stopCapturedSessionHost(ctx context.Context, l *listener) error {
 	n.mu.Lock()
-	id := l.session.SessionID
-	l.retiring = true
 	endpoints := []*attemptEndpoint{}
 	connections := []*boundConn{}
 	for _, e := range l.endpoints {
@@ -56,7 +52,7 @@ func (n *Netplane) stopCapturedSessionHost(ctx context.Context, l *listener) err
 		select {
 		case <-done:
 		case <-ctx.Done():
-			result = errors.Join(result, errors.New("NETWORK_LISTENER_STOP_UNCONFIRMED"))
+			result = errors.Join(result, ctx.Err())
 		}
 	}
 	closeListener(l.net, l.server.Close, l.serveDone)
@@ -71,7 +67,5 @@ func (n *Netplane) stopCapturedSessionHost(ctx context.Context, l *listener) err
 	}
 	_, err := n.closeBindings(ctx, l, "")
 	result = errors.Join(result, err)
-	persist, cancel := capturePersistence(ctx)
-	defer cancel()
-	return errors.Join(result, n.DB.Append(persist, l.workspaceID, "network.host_producers_stopped", id, map[string]any{"sessionId": id, "deviceId": l.deviceID, "localClosed": result == nil, "remoteCaptureSettled": false}))
+	return result
 }

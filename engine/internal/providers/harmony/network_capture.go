@@ -32,24 +32,10 @@ func capturePlanRequest(plan providers.NetworkCapturePlan, owner contracts.Nativ
 	return nil
 }
 
-// Retain the call target before the live identity read. bootFromNative verifies
-// hardware and the same Registry generation, so a replacement cannot supply the
-// proof for a different Agent selected afterwards. Closing this Agent still
-// fails the original call; it never selects a replacement or retries an effect.
-func (p *Provider) captureAgent(ctx context.Context, d contracts.Device) (*providers.Agent, error) {
+func (p *Provider) captureAgent(d contracts.Device) (*providers.Agent, error) {
 	agent, err := p.Registry.Get(d)
 	if err != nil {
 		return nil, &providers.TransportError{Cause: err}
-	}
-	if d.ConnectionGeneration == "" || agent.ConnectionGeneration() != d.ConnectionGeneration {
-		return nil, captureProtocol("NETWORK_CAPTURE_CONTROL_SOURCE_IDENTITY_CHANGED")
-	}
-	boot, err := p.bootFromNative(ctx, d, true)
-	if err != nil {
-		return nil, err
-	}
-	if d.BootIdentity == "" || boot != d.BootIdentity {
-		return nil, captureProtocol("NETWORK_CAPTURE_CONTROL_SOURCE_IDENTITY_CHANGED")
 	}
 	return agent, nil
 }
@@ -61,7 +47,7 @@ func (p *Provider) captureCall(ctx context.Context, d contracts.Device, owner co
 	if err := captureOwner(d, owner); err != nil {
 		return err
 	}
-	agent, err := p.captureAgent(ctx, d)
+	agent, err := p.captureAgent(d)
 	if err != nil {
 		return err
 	}
@@ -73,17 +59,14 @@ func (p *Provider) captureCall(ctx context.Context, d contracts.Device, owner co
 	return agent.Call(ctx, "network-capture/"+method, request, result)
 }
 
-// A replacement prepared carrier may observe an exact durable capture owner;
-// it cannot mutate that owner's plan. Fresh physical and boot observations
-// validate the selected transport, independently from the old preparation ID.
 func (p *Provider) captureObservation(ctx context.Context, d contracts.Device, owner contracts.NativeNetworkCaptureOwner, method string, request, result any) error {
 	if d.Platform != "harmony" || contracts.Validate("NativeNetworkCaptureOwner", owner) != nil {
 		return captureProtocol("NETWORK_CAPTURE_OWNER_MISMATCH")
 	}
-	if d.PreparationID == "" || d.ConnectionGeneration == "" || d.BootIdentity == "" {
+	if d.PreparationID == "" {
 		return captureProtocol("HARMONY_CAPTURE_OBSERVATION_NOT_PREPARED")
 	}
-	agent, err := p.captureAgent(ctx, d)
+	agent, err := p.captureAgent(d)
 	if err != nil {
 		return err
 	}
@@ -256,7 +239,7 @@ func (p *Provider) NetworkCaptureRouting(ctx context.Context, d contracts.Device
 	if d.Platform != "harmony" || d.PreparationID == "" {
 		return r, &providers.TransportError{Cause: errors.New("NETWORK_CAPTURE_OWNER_MISMATCH")}
 	}
-	agent, err := p.captureAgent(ctx, d)
+	agent, err := p.captureAgent(d)
 	if err != nil {
 		return r, err
 	}

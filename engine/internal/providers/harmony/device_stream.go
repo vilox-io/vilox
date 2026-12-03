@@ -38,7 +38,7 @@ func streamForwardPresent(rows []proxyroute.Mapping, target, local, remote strin
 			continue
 		}
 		if found || row.Target != target || row.Second != remote {
-			return false, errors.New("HARMONY_DEVICE_STREAM_FORWARD_OWNER_CHANGED")
+			return false, errors.New("HARMONY_DEVICE_STREAM_FORWARD_OWNER_MISMATCH")
 		}
 		found = true
 	}
@@ -58,7 +58,7 @@ func streamOriginalTuplePresent(rows []proxyroute.Mapping, target, local, remote
 }
 
 func (c *deviceStreamCarrier) Plan(ctx context.Context, d contracts.Device, port int, address string) (devicestream.Plan, error) {
-	if err := c.identity(ctx, d); err != nil {
+	if err := c.identity(d); err != nil {
 		return devicestream.Plan{}, err
 	}
 	r := devicestream.Record{HostAddress: address, DevicePort: port, Kind: "forward"}
@@ -81,18 +81,11 @@ func (c *deviceStreamCarrier) Plan(ctx context.Context, d contracts.Device, port
 	return devicestream.Plan{Kind: "forward", Metadata: metadata}, nil
 }
 
-func (c *deviceStreamCarrier) identity(ctx context.Context, d contracts.Device) error {
-	if d.BootIdentity == "" {
-		return c.provider.verifyDeviceIdentity(ctx, d)
-	}
-	if !validBootIdentity(d.BootIdentity) {
+func (c *deviceStreamCarrier) identity(d contracts.Device) error {
+	if d.BootIdentity != "" && !validBootIdentity(d.BootIdentity) {
 		return devicestream.Reject("HARMONY_DEVICE_STREAM_BOOT_IDENTITY_INVALID")
 	}
-	boot, err := c.provider.bootFromNative(ctx, d, true)
-	if err != nil || boot != d.BootIdentity {
-		return errors.Join(err, devicestream.Reject("HARMONY_DEVICE_STREAM_BOOT_CHANGED"))
-	}
-	return nil
+	return validateDeviceIdentity(d)
 }
 
 func streamBinding(r devicestream.Record) (string, string, contracts.Device, error) {
@@ -111,7 +104,7 @@ func (c *deviceStreamCarrier) verify(ctx context.Context, r devicestream.Record)
 	if err != nil {
 		return "", "", err
 	}
-	if err := c.identity(ctx, d); err != nil {
+	if err := c.identity(d); err != nil {
 		return "", "", err
 	}
 	return local, remote, nil
@@ -134,9 +127,6 @@ func (c *deviceStreamCarrier) Open(ctx context.Context, r devicestream.Record) (
 	if err != nil {
 		return nil, "", err
 	}
-	if err := c.Verify(ctx, r); err != nil {
-		return nil, "", err
-	}
 	return nil, devicestream.Proof("owned-hdc-app-forward", r), nil
 }
 
@@ -151,10 +141,9 @@ func (c *deviceStreamCarrier) Verify(ctx context.Context, r devicestream.Record)
 	}
 	found, err := streamForwardPresent(rows, r.DebugTarget, local, remote)
 	if err != nil || !found {
-		return errors.Join(err, errors.New("HARMONY_DEVICE_STREAM_FORWARD_UNCONFIRMED"))
+		return errors.Join(err, errors.New("HARMONY_DEVICE_STREAM_FORWARD_MISSING"))
 	}
-	_, _, err = c.verify(ctx, r)
-	return err
+	return nil
 }
 
 func (c *deviceStreamCarrier) Close(ctx context.Context, r devicestream.Record) (proof string, resultErr error) {
@@ -164,7 +153,7 @@ func (c *deviceStreamCarrier) Close(ctx context.Context, r devicestream.Record) 
 			resultErr = &devicestream.Error{Code: "HARMONY_DEVICE_STREAM_CLOSE_NOT_DISPATCHED", BeforeEffect: true, Cause: resultErr}
 		}
 	}()
-	local, remote, device, err := streamBinding(r)
+	local, remote, _, err := streamBinding(r)
 	if err != nil {
 		return "", err
 	}
@@ -180,28 +169,12 @@ func (c *deviceStreamCarrier) Close(ctx context.Context, r devicestream.Record) 
 		return "", err
 	}
 	if found {
-		// Absent tuples settle without any native executor. An existing tuple
-		// may be removed only while this exact hardware/boot is observed.
-		if device.BootIdentity == "" {
-			err = c.provider.verifyDeviceIdentity(ctx, device)
-		} else {
-			var boot string
-			boot, err = c.provider.Boot(ctx, device)
-			if err == nil && boot != device.BootIdentity {
-				err = devicestream.Reject("HARMONY_DEVICE_STREAM_BOOT_CHANGED")
-			}
-		}
-		if err != nil {
-			return "", err
-		}
 		dispatched = true
 		_, removeErr := providers.Run(ctx, providers.Command{Tool: c.provider.Tool, Args: []string{"-t", r.DebugTarget, "fport", "rm", local, remote}, Timeout: 5 * time.Second})
 		if removeErr != nil {
-			// HDC forward has no independent FIN/half-close receipt. A failed
-			// remove command is therefore an unconfirmed transport termination,
-			// even if a later inventory happens to be empty.
 			return "", removeErr
 		}
+		return devicestream.Proof("owned-hdc-app-forward-removed", r), nil
 	}
 	return c.ConfirmAbsent(ctx, r)
 }

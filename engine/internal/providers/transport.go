@@ -74,20 +74,11 @@ type Agent struct {
 	Read        *http.Client
 	InputClient *http.Client
 	DeviceID    string
-	generation  string
 	// Frozen preparation fact, assigned before registry publication. Session
 	// replacement within that preparation does not change its Android user.
 	AndroidUserID string
 	// The native bootstrap owner survives control-session and carrier replacement.
 	ConfigurationPreparationID string
-}
-
-// Generation belongs to a verified, admitted logical control binding. HTTP
-// socket churn and session/open leave this Agent and its generation intact.
-func (a *Agent) ConnectionGeneration() string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.generation
 }
 
 // Control receipts have a separate, bounded lifetime from an authored action.
@@ -563,9 +554,6 @@ func (r *AgentRegistry) Bind(d contracts.Device, a *Agent) error {
 	key := bindingKey(d)
 	old := r.agents[key]
 	if old == nil {
-		a.mu.Lock()
-		a.generation = randomID()
-		a.mu.Unlock()
 		r.agents[key] = a
 	}
 	r.mu.Unlock()
@@ -596,14 +584,6 @@ func (r *AgentRegistry) Replace(ctx context.Context, d contracts.Device, agent *
 	defer r.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
-	}
-	if r.agents[key] != old {
-		return errors.New("NATIVE_BINDING_CHANGED")
-	}
-	if old != agent {
-		agent.mu.Lock()
-		agent.generation = randomID()
-		agent.mu.Unlock()
 	}
 	r.agents[key] = agent
 	return nil

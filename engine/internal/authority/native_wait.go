@@ -70,9 +70,6 @@ func (a *Authority) nativeScope(ctx context.Context, workspace, hold, attempt st
 	if h.State != "active" || d.HoldID != h.HoldID {
 		return nil, errors.New("HOLD_NOT_ACTIVE")
 	}
-	if !sameControlConnection(observed, d) {
-		return nil, errors.New("ACTIONABILITY_IDENTITY_CHANGED")
-	}
 	if err = requireConnectedControl(d); err != nil {
 		return nil, err
 	}
@@ -135,8 +132,8 @@ func (s *nativeScope) candidateStateLocked(ctx context.Context, received time.Ti
 	if err != nil {
 		return store.InputState{}, err
 	}
-	if !sameControlConnection(current, s.device) || holder.State != "active" || current.HoldID != s.hold.HoldID {
-		return store.InputState{}, errors.New("ACTIONABILITY_IDENTITY_CHANGED")
+	if holder.State != "active" {
+		return store.InputState{}, errors.New("HOLD_NOT_ACTIVE")
 	}
 	state, err := s.authority.Store.InputState(ctx, s.hold.OwnerID, s.device.DeviceID)
 	if err != nil {
@@ -280,8 +277,8 @@ func (s *nativeScope) acceptFrame(ctx context.Context, observation contracts.Obs
 	if err != nil {
 		return err
 	}
-	if !sameControlConnection(current, s.device) || holder.State != "active" || current.HoldID != s.hold.HoldID || !matchesObservationOrigin(observation, s.device, s.hold.HoldID) {
-		return errors.New("ACTIONABILITY_IDENTITY_CHANGED")
+	if holder.State != "active" {
+		return errors.New("HOLD_NOT_ACTIVE")
 	}
 	return s.acceptFrameContent(ctx, policy.workspace, observation)
 }

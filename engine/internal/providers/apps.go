@@ -40,7 +40,7 @@ type AppInspector interface {
 // requires an exact selected App. It does not invent missing platform fields.
 func InspectionFromInventory(d contracts.Device, appID string, inventory contracts.AppInventory) (contracts.AppInspection, error) {
 	if inventory.DeviceID != d.DeviceID || !inventory.Complete {
-		return contracts.AppInspection{}, errors.New("APP_INSPECTION_INVENTORY_UNCONFIRMED")
+		return contracts.AppInspection{}, errors.New("App inventory does not identify the requested device")
 	}
 	var found *contracts.InstalledApp
 	for index := range inventory.Apps {

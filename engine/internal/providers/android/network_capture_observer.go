@@ -12,16 +12,12 @@ import (
 )
 
 type captureSourceObserver struct {
-	agent  *providers.Agent
-	device contracts.Device
+	agent *providers.Agent
 }
 
 func (o *captureSourceObserver) Close() error { return o.agent.Close(context.Background()) }
 
-func (o *captureSourceObserver) call(ctx context.Context, d contracts.Device, owner contracts.NativeNetworkCaptureOwner, method string, q, result any) error {
-	if d.Platform != "android" || d.DeviceID != o.device.DeviceID || d.PreparationID != o.device.PreparationID || (method != "status" && method != "events") {
-		return errors.New("ANDROID_CAPTURE_SOURCE_OBSERVER_OWNER_CHANGED")
-	}
+func (o *captureSourceObserver) call(ctx context.Context, _ contracts.Device, _ contracts.NativeNetworkCaptureOwner, method string, q, result any) error {
 	return o.agent.Call(ctx, "network-capture/"+method, q, result)
 }
 
@@ -48,28 +44,13 @@ func (p *Provider) OpenNetworkCaptureSourceObserver(ctx context.Context, d contr
 	}
 	fields := nativeDiagnostic.FindStringSubmatch(strings.TrimSpace(string(raw)))
 	if fields == nil || fields[1] != "listening" || fields[2] != r.PreparationID || fields[3] != "" {
-		return nil, errors.New("ANDROID_CAPTURE_SOURCE_PROCESS_UNCONFIRMED")
+		return nil, errors.New("Android capture source diagnostics do not match the preparation")
 	}
 	port, err := strconv.ParseUint(fields[5], 10, 16)
 	if err != nil || port == 0 {
-		return nil, errors.New("ANDROID_CAPTURE_SOURCE_ENDPOINT_CHANGED")
+		return nil, errors.New("invalid Android capture source endpoint")
 	}
 	endpoint := "http://127.0.0.1:" + strconv.FormatUint(port, 10)
-	processes, err := nativeProcessInventory(ctx, transport)
-	if err != nil {
-		return nil, err
-	}
-	userID, _ := strconv.ParseUint(user, 10, 32)
-	found := false
-	for _, process := range processes {
-		uid, _ := strconv.ParseUint(process.uid, 10, 32)
-		if process.pid == fields[4] && uid/100000 == userID && process.name == "dev.vilox.mobile" {
-			found = true
-		}
-	}
-	if !found {
-		return nil, errors.New("ANDROID_CAPTURE_SOURCE_PROCESS_CHANGED")
-	}
 	u, err := url.Parse(endpoint)
 	if err != nil {
 		return nil, err
@@ -91,5 +72,5 @@ func (p *Provider) OpenNetworkCaptureSourceObserver(ctx context.Context, d contr
 		return nil, err
 	}
 	agent.ConfigurationPreparationID = r.PreparationID
-	return &captureSourceObserver{agent: agent, device: d}, nil
+	return &captureSourceObserver{agent: agent}, nil
 }

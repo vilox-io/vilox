@@ -29,16 +29,16 @@ func (p *Provider) ValidateInstallArtifact(ctx context.Context, d contracts.Devi
 	}
 	min := regexp.MustCompile(`(?m)^minSdkVersion:'([0-9]+)'\r?$`).FindSubmatch(badging)
 	if len(min) != 2 {
-		return errors.New("APK_MIN_SDK_UNCONFIRMED")
+		return errors.New("missing APK minSdkVersion")
 	}
 	minimum, _ := strconv.Atoi(string(min[1]))
-	if err = p.verifyDeviceIdentity(ctx, d); err != nil {
+	sdk, err := p.shell(ctx, d, []string{"getprop", "ro.build.version.sdk"})
+	if err != nil {
 		return err
 	}
-	sdk, err := p.shell(ctx, d, []string{"getprop", "ro.build.version.sdk"})
 	actual, se := strconv.Atoi(strings.TrimSpace(string(sdk)))
-	if err != nil || se != nil || actual < 1 {
-		return errors.New("ANDROID_TARGET_SDK_UNCONFIRMED")
+	if se != nil || actual < 1 {
+		return errors.New("invalid Android target SDK")
 	}
 	if actual < minimum {
 		return errors.New("APK_MIN_SDK_NOT_SUPPORTED")
@@ -47,7 +47,7 @@ func (p *Provider) ValidateInstallArtifact(ctx context.Context, d contracts.Devi
 	if len(native) == 2 {
 		supported, err := p.shell(ctx, d, []string{"getprop", "ro.product.cpu.abilist"})
 		if err != nil {
-			return errors.New("ANDROID_TARGET_ABI_UNCONFIRMED")
+			return err
 		}
 		matches := regexp.MustCompile(`'([^']+)'`).FindAllSubmatch(native[1], -1)
 		compatible := false

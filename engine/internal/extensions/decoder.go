@@ -85,7 +85,7 @@ func (m Manager) Decode(ctx context.Context, id, version, decoderID string, inpu
 	runErr := cmd.Run()
 	if cmd.Process != nil {
 		if err := processgroup.Retire(cmd.Process.Pid, cmd.ProcessState); err != nil {
-			return p, nil, errors.New("PLUGIN_DECODER_PROCESS_EXIT_UNCONFIRMED")
+			return p, nil, errors.New("PLUGIN_DECODER_EXECUTION_FAILED")
 		}
 	}
 	if stdout.exceeded {

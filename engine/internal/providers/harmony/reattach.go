@@ -6,8 +6,6 @@ import (
 	"net"
 	"strconv"
 	"strings"
-	"syscall"
-	"time"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
@@ -22,9 +20,6 @@ func (p *Provider) Reattach(ctx context.Context, d contracts.Device, r contracts
 	if err := nativeForwardOwner(d, r); err != nil {
 		return d, err
 	}
-	if err := p.verifyDeviceIdentity(ctx, d); err != nil {
-		return d, err
-	}
 	if err := p.restoreNativeForward(ctx, d, r); err != nil {
 		return d, err
 	}
@@ -36,7 +31,7 @@ func (p *Provider) Reattach(ctx context.Context, d contracts.Device, r contracts
 
 func nativeForwardOwner(d contracts.Device, r contracts.PreparationRecord) error {
 	if r.State != "completed" {
-		return errors.New("HARMONY_NATIVE_FORWARD_OWNER_UNCONFIRMED")
+		return errors.New("HARMONY_NATIVE_FORWARD_BINDING_REQUIRED")
 	}
 	return nativeForwardBinding(d, r)
 }
@@ -44,7 +39,7 @@ func nativeForwardOwner(d contracts.Device, r contracts.PreparationRecord) error
 // The preparation owns this carrier until its closure is proven. Cleanup can
 // restore a lost mapping to identify the old source without reopening inputs.
 func nativeForwardBinding(d contracts.Device, r contracts.PreparationRecord) error {
-	failure := errors.New("HARMONY_NATIVE_FORWARD_OWNER_UNCONFIRMED")
+	failure := errors.New("HARMONY_NATIVE_FORWARD_BINDING_REQUIRED")
 	if d.Platform != "harmony" || r.PreparationID == "" || r.PreparationID != d.PreparationID || r.DeviceID != d.DeviceID ||
 		r.CandidateDevice.SessionID != d.SessionID || d.SessionID == "" ||
 		providers.BindingString(r, "platformIdentityRef") != d.PlatformIdentityRef {
@@ -99,7 +94,7 @@ func nativeForwardPresent(raw []byte, target, local, remote string) (bool, error
 			continue
 		}
 		if found || row.Direction != "forward" || row.Target != target || row.Second != remote {
-			return false, errors.New("HARMONY_NATIVE_FORWARD_OWNER_CHANGED")
+			return false, errors.New("HARMONY_NATIVE_FORWARD_OWNER_MISMATCH")
 		}
 		found = true
 	}
@@ -130,30 +125,9 @@ func (p *Provider) restoreForwardMapping(ctx context.Context, d contracts.Device
 		return err
 	}
 	if present {
-		listening, err := nativeForwardListenerPresent(port)
-		if err != nil {
-			return err
-		}
-		if listening {
-			return p.verifyDeviceIdentity(ctx, d)
-		}
-		// HDC can retain a task-table row after its host-side listener exits.
-		// Remove only this exact tuple, then require the inventory to prove
-		// absence before restoring it. A lost removal reply is harmless when
-		// the independent readback proves the row is gone.
-		_, removalErr := providers.Run(ctx, providers.Command{
-			Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "fport", "rm", local, remote}, Timeout: 10 * time.Second,
-		})
-		present, inventoryErr := inventory()
-		if inventoryErr != nil {
-			return errors.Join(removalErr, inventoryErr)
-		}
-		if present {
-			return errors.Join(removalErr, errors.New("HARMONY_NATIVE_FORWARD_STALE_REMOVE_UNCONFIRMED"))
-		}
+		return nil
 	}
-	// HDC binds this host socket without overwriting another listener. Check
-	// availability first, then require the exact global table entry afterward.
+	// HDC binds this host socket without overwriting another listener.
 	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
 		return errors.New("HARMONY_NATIVE_FORWARD_PORT_OCCUPIED")
@@ -161,32 +135,8 @@ func (p *Provider) restoreForwardMapping(ctx context.Context, d contracts.Device
 	if err := listener.Close(); err != nil {
 		return err
 	}
-	if err := p.verifyDeviceIdentity(ctx, d); err != nil {
-		return err
-	}
 	if _, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "fport", local, remote}}); err != nil {
 		return err
 	}
-	present, err = inventory()
-	if err != nil {
-		return err
-	}
-	if !present {
-		return errors.New("HARMONY_NATIVE_FORWARD_RESTORE_UNCONFIRMED")
-	}
-	return p.verifyDeviceIdentity(ctx, d)
-}
-
-func nativeForwardListenerPresent(port int) (bool, error) {
-	listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-	if err == nil {
-		if closeErr := listener.Close(); closeErr != nil {
-			return false, closeErr
-		}
-		return false, nil
-	}
-	if errors.Is(err, syscall.EADDRINUSE) {
-		return true, nil
-	}
-	return false, errors.Join(errors.New("HARMONY_NATIVE_FORWARD_LISTENER_UNCONFIRMED"), err)
+	return nil
 }

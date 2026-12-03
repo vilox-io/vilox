@@ -12,52 +12,6 @@ import (
 	"time"
 )
 
-func (p *Provider) installed(ctx context.Context, d contracts.Device, app string) (bool, error) {
-	identity, simulator, err := iosTarget(d)
-	if err != nil {
-		return false, err
-	}
-	if simulator {
-		raw, err := p.simulator(ctx, d, "listapps")
-		if err != nil {
-			return false, err
-		}
-		converted, err := providers.Run(ctx, providers.Command{Tool: p.plistTool, Args: []string{"-convert", "json", "-o", "-", "-"}, Stdin: raw})
-		if err != nil {
-			return false, err
-		}
-		var apps map[string]any
-		if contracts.DecodeJSON(converted, &apps) != nil || apps == nil {
-			return false, errors.New("IOS_SIMULATOR_APP_INVENTORY_UNCONFIRMED")
-		}
-		_, found := apps[app]
-		return found, nil
-	}
-	raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"devicectl", "device", "info", "apps", "--device", identity, "--json-output", "/dev/stdout", "--omit-deprecated-fields-in-json"}})
-	if err != nil {
-		return false, err
-	}
-	var response struct {
-		Info struct {
-			Outcome string `json:"outcome"`
-		} `json:"info"`
-		Result struct {
-			Apps []struct {
-				ID string `json:"bundleIdentifier"`
-			} `json:"apps"`
-		} `json:"result"`
-	}
-	if contracts.DecodeJSON(raw, &response) != nil || response.Info.Outcome != "success" || response.Result.Apps == nil {
-		return false, errors.New("IOS_PHYSICAL_APP_INVENTORY_UNCONFIRMED")
-	}
-	for _, value := range response.Result.Apps {
-		if value.ID == app {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, bundle string, run func(context.Context, providers.Command) ([]byte, error)) (string, error) {
 	identity, simulator, err := iosTarget(d)
 	if err != nil {
@@ -68,7 +22,7 @@ func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, b
 			return "", err
 		}
 		if _, err := run(ctx, providers.Command{Tool: p.Tool, Args: []string{"simctl", "install", identity, bundle}}); err != nil {
-			return "", platformInstallError("IOS_SIMULATOR_INSTALL_UNCONFIRMED", err)
+			return "", platformInstallError("", err)
 		}
 		if err := grantSimulatorPrivacy(ctx, p.Tool, identity, app, run); err != nil {
 			return "", err
@@ -79,7 +33,7 @@ func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, b
 		}
 		installed := strings.TrimSpace(string(raw))
 		if !filepath.IsAbs(installed) || !strings.Contains(installed, "/Devices/"+identity+"/data/Containers/Bundle/Application/") || strings.ContainsAny(installed, "\r\n\x00") {
-			return "", errors.New("IOS_SIMULATOR_INSTALLED_CONTAINER_UNCONFIRMED")
+			return "", errors.New("invalid iOS simulator installed container path")
 		}
 		if err := p.validateInstallBundle(ctx, d, installed, app); err != nil {
 			return "", err
@@ -139,19 +93,19 @@ func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, b
 		} `json:"result"`
 	}
 	if contracts.DecodeJSON(raw, &receipt) != nil || receipt.Info.Outcome != "success" || receipt.Info.CommandType != "devicectl.device.install.app" || receipt.Result.Device != core {
-		return "", errors.New("IOS_INSTALL_RECEIPT_UNCONFIRMED")
+		return "", errors.New("invalid devicectl install receipt")
 	}
 	found := false
 	seen := map[string]bool{}
 	for _, installed := range receipt.Result.Apps {
 		if !providers.ValidAppID(installed.ID) || seen[installed.ID] {
-			return "", errors.New("IOS_INSTALL_RECEIPT_UNCONFIRMED")
+			return "", errors.New("invalid devicectl install receipt")
 		}
 		seen[installed.ID] = true
 		found = found || installed.ID == app
 	}
 	if !found {
-		return "", errors.New("IOS_INSTALL_RECEIPT_UNCONFIRMED")
+		return "", errors.New("invalid devicectl install receipt")
 	}
 	// This command's native completion names the device and installed bundle.
 	// A later inventory read cannot strengthen it and must not erase success
@@ -161,7 +115,7 @@ func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, b
 
 func grantSimulatorPrivacy(ctx context.Context, tool, udid, app string, run func(context.Context, providers.Command) ([]byte, error)) error {
 	if _, err := run(ctx, providers.Command{Tool: tool, Args: []string{"simctl", "privacy", udid, "grant", "all", app}}); err != nil {
-		return errors.Join(errors.New("IOS_SIMULATOR_PRIVACY_GRANT_UNCONFIRMED"), err)
+		return err
 	}
 	return nil
 }
@@ -218,12 +172,12 @@ func (p *Provider) resetBundle(ctx context.Context, d contracts.Device, app, bun
 	}
 	if simulator {
 		if _, err := p.simulator(ctx, d, "uninstall", app); err != nil {
-			return "", errors.New("IOS_SIMULATOR_UNINSTALL_UNCONFIRMED")
+			return "", err
 		}
 	} else {
 		raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"devicectl", "device", "uninstall", "app", "--device", identity, app, "--json-output", "/dev/stdout"}, Timeout: time.Minute})
 		if err != nil {
-			return "", errors.New("IOS_UNINSTALL_RECEIPT_UNCONFIRMED")
+			return "", err
 		}
 		var receipt struct {
 			Info struct {
@@ -231,12 +185,8 @@ func (p *Provider) resetBundle(ctx context.Context, d contracts.Device, app, bun
 			} `json:"info"`
 		}
 		if contracts.DecodeJSON(raw, &receipt) != nil || receipt.Info.Outcome != "success" {
-			return "", errors.New("IOS_UNINSTALL_RECEIPT_UNCONFIRMED")
+			return "", errors.New("invalid devicectl uninstall receipt")
 		}
-	}
-	found, err := p.installed(ctx, d, app)
-	if err != nil || found {
-		return "", errors.New("IOS_UNINSTALL_INVENTORY_UNCONFIRMED")
 	}
 	proof, err := p.installBundle(ctx, d, app, bundle, providers.Run)
 	if err != nil {

@@ -833,10 +833,6 @@ func (o *Orchestrator) recordCheckMethod(ctx context.Context, w contracts.Worksp
 			c.AfterUnknownInput = true
 		}
 	}
-	_, guard, e := o.workspaceBoundary(ctx, w.WorkspaceID)
-	if e != nil {
-		return contracts.CheckResult{}, e
-	}
 	c.Message = message
 	c.Assertion = captureExecutedAssertion(frozen, request...)
 	if err := contracts.Validate("CheckResult", c); err != nil {
@@ -844,7 +840,7 @@ func (o *Orchestrator) recordCheckMethod(ctx context.Context, w contracts.Worksp
 	}
 	a.Checks[index] = c
 	a.EvidenceRefs = append(a.EvidenceRefs, refs...)
-	if e = o.Store.Batch(ctx, []store.Doc{guard, {Kind: "attempt", ID: a.AttemptID, Workspace: w.WorkspaceID, Value: a, Expected: &revision}}, "attempt.check_recorded", a.AttemptID, map[string]any{"obligationId": id, "status": c.Status}); e != nil {
+	if e = o.Store.Batch(ctx, []store.Doc{{Kind: "attempt", ID: a.AttemptID, Workspace: w.WorkspaceID, Value: a, Expected: &revision}}, "attempt.check_recorded", a.AttemptID, map[string]any{"obligationId": id, "status": c.Status}); e != nil {
 		return contracts.CheckResult{}, e
 	}
 	view := c
@@ -1132,10 +1128,6 @@ func (o *Orchestrator) exchangeBackend(ctx context.Context, w contracts.Workspac
 	if target.Scheme != "http" && target.Scheme != "https" {
 		return nil, errors.New("BACKEND_SCHEME_NOT_ALLOWED")
 	}
-	_, guard, e := o.workspaceBoundary(ctx, w.WorkspaceID)
-	if e != nil {
-		return nil, e
-	}
 	body := p["body"]
 	bytesBody, e := json.Marshal(body)
 	if e != nil {
@@ -1147,7 +1139,7 @@ func (o *Orchestrator) exchangeBackend(ctx context.Context, w contracts.Workspac
 	}
 	req.GetBody = nil
 	req.Header.Set("Content-Type", "application/json")
-	if e = o.Store.Batch(ctx, []store.Doc{guard}, "backend.planned", a.AttemptID, nil); e != nil {
+	if e = o.Store.BatchEvents(ctx, nil, "backend.planned", a.AttemptID, nil, []string{w.WorkspaceID}); e != nil {
 		return nil, e
 	}
 	transport := &http.Transport{Proxy: nil, DisableKeepAlives: true}
@@ -1162,12 +1154,8 @@ func (o *Orchestrator) exchangeBackend(ctx context.Context, w contracts.Workspac
 	if e != nil || len(b) > 2<<20 {
 		return nil, errors.New("BACKEND_RESPONSE_INCOMPLETE")
 	}
-	_, guard, e = o.workspaceBoundary(ctx, w.WorkspaceID)
-	if e != nil {
-		return nil, e
-	}
 	receipt := map[string]any{"method": method, "origin": origin, "path": rel.String(), "requestHash": workersup.Hash(bytesBody), "responseHash": workersup.Hash(b), "status": resp.StatusCode}
-	if e = o.Store.Batch(ctx, []store.Doc{guard}, "backend.receipt", a.AttemptID, receipt); e != nil {
+	if e = o.Store.BatchEvents(ctx, nil, "backend.receipt", a.AttemptID, receipt, []string{w.WorkspaceID}); e != nil {
 		return nil, e
 	}
 	var responseErr error
@@ -1191,12 +1179,8 @@ func (o *Orchestrator) exchangeBackend(ctx context.Context, w contracts.Workspac
 			return nil, err
 		}
 	}
-	_, guard, e = o.workspaceBoundary(ctx, w.WorkspaceID)
-	if e != nil {
-		return nil, e
-	}
 	public := rawValue
-	if e = o.Store.Batch(ctx, []store.Doc{guard}, "backend.response_ready", a.AttemptID, map[string]any{"responseError": responseErr != nil}); e != nil {
+	if e = o.Store.BatchEvents(ctx, nil, "backend.response_ready", a.AttemptID, map[string]any{"responseError": responseErr != nil}, []string{w.WorkspaceID}); e != nil {
 		return nil, e
 	}
 	if responseErr != nil {

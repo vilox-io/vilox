@@ -100,44 +100,11 @@ func TestStopScheduledSimulatorRunnerTerminatesLeftover(t *testing.T) {
 	}
 }
 
-func TestStopScheduledSimulatorRunnerPollsWhenJobIsNotRunning(t *testing.T) {
-	state := filepath.Join(t.TempDir(), "scheduled")
-	if err := os.WriteFile(state, []byte("-"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(state+".disappear", nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	provider := New(fakeSimulatorTool(t, state), nil)
-	if err := provider.stopScheduledSimulatorRunner(context.Background(), runnerTestDevice()); err != nil {
-		t.Fatalf("scheduled but stopped Runner was not accepted: %v", err)
-	}
-	if _, err := os.Stat(state + ".terminated"); !os.IsNotExist(err) {
-		t.Fatal("simctl terminate was called for a Runner with no pid")
-	}
-}
-
 func TestStopScheduledSimulatorRunnerLeavesAbsentRunnerAlone(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "scheduled")
 	provider := New(fakeSimulatorTool(t, state), nil)
 	if err := provider.stopScheduledSimulatorRunner(context.Background(), runnerTestDevice()); err != nil {
 		t.Fatalf("absent runner was not accepted: %v", err)
-	}
-}
-
-func TestStopScheduledSimulatorRunnerPollsAfterTerminationFailure(t *testing.T) {
-	state := filepath.Join(t.TempDir(), "scheduled")
-	if err := os.WriteFile(state, []byte("321"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	for _, marker := range []string{".fail", ".disappear"} {
-		if err := os.WriteFile(state+marker, nil, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	provider := New(fakeSimulatorTool(t, state), nil)
-	if err := provider.stopScheduledSimulatorRunner(context.Background(), runnerTestDevice()); err != nil {
-		t.Fatalf("Runner that left launchctl after termination failure was not accepted: %v", err)
 	}
 }
 

@@ -62,7 +62,7 @@ func (p *PlatformProvider) executeWireless(ctx context.Context, r contracts.Prep
 		text := strings.ToLower(string(out))
 		success := strings.Contains(text, "connected to ") || strings.Contains(text, "connect ok") || strings.Contains(text, "target is connected")
 		if !success {
-			return PreparationResult{}, errors.New("WIRELESS_CONNECTION_UNCONFIRMED")
+			return PreparationResult{}, errors.New("wireless connect command returned an unexpected response")
 		}
 		resources := FinishedResources(r, index, "network-debug-target:"+address, true)
 		if strings.Contains(text, "already connected") || strings.Contains(text, "target is connected") {

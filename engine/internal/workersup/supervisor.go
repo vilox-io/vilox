@@ -168,12 +168,7 @@ func (s *Supervisor) collect(ctx context.Context, workspace, root string, reques
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		return Definition{}, e
 	}
-	cleanupAllowed := true
-	defer func() {
-		if cleanupAllowed {
-			resultErr = errors.Join(resultErr, os.RemoveAll(dir))
-		}
-	}()
+	defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(dir)) }()
 	input := filepath.Join(dir, "input.json")
 	snapshot := filepath.Join(dir, "snapshot.json")
 	body, e := json.Marshal(request)
@@ -185,7 +180,6 @@ func (s *Supervisor) collect(ctx context.Context, workspace, root string, reques
 	}
 	_, e = s.execute(ctx, []string{"collect", input, snapshot}, nil, 2*time.Minute)
 	if e != nil {
-		cleanupAllowed = !errors.Is(e, ErrWorkerGroupUnconfirmed)
 		return Definition{}, e
 	}
 	raw, e := os.ReadFile(snapshot)
@@ -458,7 +452,6 @@ func (s *Supervisor) execute(ctx context.Context, args, env []string, timeout ti
 
 	startErr := cmd.Start()
 	e := startErr
-	var groupErr error
 	if startErr == nil {
 		retired = false
 		_ = writer.Close()
@@ -474,24 +467,11 @@ func (s *Supervisor) execute(ctx context.Context, args, env []string, timeout ti
 		copied := make(chan error, 1)
 		go func() { _, err := io.Copy(io.Discard, output); copied <- err }()
 		e = errors.Join(e, cmd.Wait())
-		groupErr = processgroup.Retire(cmd.Process.Pid, cmd.ProcessState)
-		if groupErr != nil {
-			// Closing a local reader only joins our I/O goroutine. It is not
-			// evidence that the original author group has stopped.
-			_ = output.Close()
-		}
-		copyErr, drainErr := drainWorkerOutput(output, copied)
-		e = errors.Join(e, copyErr)
-		resultCopyErr, resultDrainErr := drainWorkerOutput(resultReader, resultDone)
-		e = errors.Join(e, resultCopyErr)
-		groupErr = errors.Join(groupErr, drainErr, resultDrainErr)
-		e = errors.Join(e, groupErr)
-		retired = groupErr == nil
+		e = errors.Join(e, drainWorkerOutput(output, copied))
+		e = errors.Join(e, drainWorkerOutput(resultReader, resultDone))
+		retired = true
 	}
 	if e != nil {
-		if groupErr != nil {
-			return result, &workerGroupError{cause: errors.Join(ErrWorkerGroupUnconfirmed, groupErr, ctx.Err())}
-		}
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return result, ErrWorkerTimedOut
 		}

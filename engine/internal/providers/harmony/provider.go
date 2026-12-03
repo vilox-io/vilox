@@ -167,8 +167,8 @@ func validateRunnerArtifact(path, sourceHash string) error {
 
 func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, prep providers.Preparation) (contracts.PreparationRecord, error) {
 	if r.Kind == "wireless" {
-		if e := p.verifyDeviceIdentity(ctx, r.BaseDevice); e != nil {
-			return r, &providers.PrepareError{Code: "HARMONY_HARDWARE_IDENTITY_UNCONFIRMED", BeforeEffect: true}
+		if e := validateDeviceIdentity(r.BaseDevice); e != nil {
+			return r, &providers.PrepareError{Code: "HARMONY_HARDWARE_IDENTITY_REQUIRED", BeforeEffect: true}
 		}
 		return p.PlatformProvider.PlanPreparation(ctx, r, prep)
 	}
@@ -208,20 +208,20 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	if e = p.SetupParameters(ctx, &r, prep, artifact); e != nil {
 		return r, e
 	}
-	udid, e := p.hardwareIdentity(ctx, r.BaseDevice)
-	if e != nil || r.BaseDevice.PlatformIdentityRef != "harmony:"+udid {
-		return r, &providers.PrepareError{Code: "HARMONY_HARDWARE_IDENTITY_UNCONFIRMED", BeforeEffect: true}
+	if e := validateDeviceIdentity(r.BaseDevice); e != nil {
+		return r, &providers.PrepareError{Code: "HARMONY_HARDWARE_IDENTITY_REQUIRED", BeforeEffect: true}
 	}
+	udid := strings.TrimPrefix(r.BaseDevice.PlatformIdentityRef, "harmony:")
 	api, e := p.targetAPI(ctx, r.BaseDevice)
 	if e != nil {
-		return r, &providers.PrepareError{Code: "HARMONY_TARGET_API_UNCONFIRMED", BeforeEffect: true, Cause: e}
+		return r, &providers.PrepareError{Code: "HARMONY_TARGET_API_INVALID", BeforeEffect: true, Cause: e}
 	}
 	backend := "public-api26"
 	if api < 26 {
 		backend = "extension"
 		architecture, e := p.uiTestBridgeArchitecture(ctx, r.BaseDevice)
 		if e != nil {
-			return r, &providers.PrepareError{Code: "HARMONY_UITEST_BRIDGE_ARCHITECTURE_UNCONFIRMED", BeforeEffect: true}
+			return r, &providers.PrepareError{Code: "HARMONY_UITEST_BRIDGE_ARCHITECTURE_INVALID", BeforeEffect: true}
 		}
 		bridge, err := uiTestBridgeArtifact(artifact, architecture)
 		if err != nil {
@@ -278,30 +278,7 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 }
 func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
 	if r.Kind == "wireless" {
-		d := r.BaseDevice
-		step := r.Steps[index].Kind
-		if r.Kind == "wireless" {
-			d.DebugTarget = providers.Parameter(r, "address")
-		}
-		verify := func() error {
-			if err := p.verifyDeviceIdentity(ctx, d); err != nil {
-				return err
-			}
-			return nil
-		}
-		if step != "wireless_connect" && step != "wireless_port" {
-			if e := verify(); e != nil {
-				return providers.PreparationResult{}, e
-			}
-		}
-		result, e := p.PlatformProvider.ExecutePreparation(ctx, r, index)
-		if e == nil && step != "wireless_port" {
-			e = verify()
-		}
-		return result, e
-	}
-	if e := p.verifyPreparationIdentity(ctx, r); e != nil {
-		return providers.PreparationResult{}, e
+		return p.PlatformProvider.ExecutePreparation(ctx, r, index)
 	}
 	target := r.BaseDevice.DebugTarget
 	switch r.Steps[index].Kind {
@@ -402,16 +379,6 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 	case "native_connect":
 		result, err := p.ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"))
 		if providers.BindingString(r, "harmonyUiTestBackend") == "public-api26" {
-			source, sourceErr := p.publicUiTestSource(ctx, r)
-			if sourceErr != nil {
-				return result, errors.Join(err, sourceErr)
-			}
-			if result.Binding == nil {
-				result.Binding = map[string]any{}
-			}
-			// Source identity remains a closure fact even if control qualification
-			// fails. The failed preparation still cannot publish a ready device.
-			result.Binding["harmonyPublicSession"] = source
 			if err != nil {
 				return result, err
 			}
@@ -450,8 +417,8 @@ func (p *Provider) ClosePreparationResourceVia(ctx context.Context, r contracts.
 		if err := providers.ValidatePreparationCarrier(r, carrier); err != nil {
 			return "", err
 		}
-	} else if carrier.BootIdentity == "" || carrier.BootIdentity != r.BaseDevice.BootIdentity {
-		return "", errors.New("PREPARATION_CARRIER_IDENTITY_REQUIRED")
+	} else if err := validatePreparationHardwareCarrier(r, carrier); err != nil {
+		return "", err
 	}
 	if resource.Kind != "harmony_native_process" {
 		return p.closeUiTestBridgeResourceOn(ctx, r, resource, carrier)

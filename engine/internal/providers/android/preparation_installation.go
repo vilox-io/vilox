@@ -48,7 +48,7 @@ func installedMobileHash(ctx context.Context, transport *lifecycleTransport, use
 		if errors.As(err, &failure) && failure.ExitCode == 1 && failure.ContextErr == nil && failure.Signal == nil && failure.OutputComplete && len(failure.Stdout) == 0 && len(failure.Stderr) == 0 {
 			return "", nil
 		}
-		return "", errors.New("ANDROID_INSTALLED_MOBILE_APK_UNCONFIRMED")
+		return "", err
 	}
 	line := strings.TrimSpace(string(out))
 	if line == "" {
@@ -56,12 +56,15 @@ func installedMobileHash(ctx context.Context, transport *lifecycleTransport, use
 	}
 	path := strings.TrimPrefix(line, "package:")
 	if !strings.HasPrefix(line, "package:") || !installedAPKPath.MatchString(path) || strings.Contains(path, "/../") || strings.Contains(path, "/./") {
-		return "", errors.New("ANDROID_INSTALLED_MOBILE_APK_UNCONFIRMED")
+		return "", errors.New("invalid installed Android APK path")
 	}
 	out, err = transport.shell(ctx, []string{"sha256sum", path})
+	if err != nil {
+		return "", err
+	}
 	parts := strings.Fields(string(out))
-	if err != nil || len(parts) != 2 || !hashSHA256.MatchString(parts[0]) || parts[1] != path {
-		return "", errors.New("ANDROID_INSTALLED_MOBILE_APK_CHANGED_OR_UNCONFIRMED")
+	if len(parts) != 2 || !hashSHA256.MatchString(parts[0]) || parts[1] != path {
+		return "", errors.New("invalid installed Android APK hash")
 	}
 	return parts[0], nil
 }
@@ -72,8 +75,11 @@ func verifyMobileArtifact(ctx context.Context, r contracts.PreparationRecord, tr
 		return errors.New("ANDROID_FROZEN_SIGNED_MOBILE_IDENTITY_REQUIRED")
 	}
 	hash, err := installedMobileHash(ctx, transport, providers.BindingString(r, "androidUserId"))
-	if err != nil || hash != expected {
-		return errors.New("ANDROID_INSTALLED_MOBILE_APK_CHANGED_OR_UNCONFIRMED")
+	if err != nil {
+		return err
+	}
+	if hash != expected {
+		return errors.New("installed Android APK does not match the prepared artifact")
 	}
 	return nil
 }

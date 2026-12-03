@@ -25,10 +25,10 @@ func (p *Provider) installApp(ctx context.Context, d contracts.Device, r provide
 		Timeout: 2 * time.Minute,
 	})
 	if err != nil {
-		return "", errors.Join(errors.New("ANDROID_INSTALL_UNCONFIRMED"), err)
+		return "", err
 	}
 	if !installSucceeded(out) {
-		return "", errors.New("ANDROID_INSTALL_UNCONFIRMED: " + strings.TrimSpace(string(out)))
+		return "", errors.New(strings.TrimSpace(string(out)))
 	}
 	return "adb-install:" + r.AppID + ":" + sha(out), nil
 }

@@ -123,7 +123,7 @@ exit 9
 	_, err := provider.installBundle(context.Background(), device, "com.example.app", "/fixture/Example.app", func(context.Context, providers.Command) ([]byte, error) {
 		return nil, failure
 	})
-	if !strings.Contains(err.Error(), "IOS_SIMULATOR_INSTALL_UNCONFIRMED: Unable to install because the device is locked") {
+	if !strings.Contains(err.Error(), "PLATFORM_COMMAND_FAILED: Unable to install because the device is locked") {
 		t.Fatalf("simctl failure message was not surfaced: %v", err)
 	}
 	var command *providers.CommandError
@@ -147,12 +147,12 @@ func TestSimulatorInstallGrantsPrivacy(t *testing.T) {
 	}
 }
 
-func TestSimulatorPrivacyFailureIsUnconfirmed(t *testing.T) {
+func TestSimulatorPrivacyFailureIsReturned(t *testing.T) {
 	run := func(context.Context, providers.Command) ([]byte, error) {
 		return nil, errors.New("privacy unavailable")
 	}
 	err := grantSimulatorPrivacy(context.Background(), "xcrun", "00000000-0000-0000-0000-000000000001", "com.example.app", run)
-	if err == nil || !strings.Contains(err.Error(), "IOS_SIMULATOR_PRIVACY_GRANT_UNCONFIRMED") {
+	if err == nil || err.Error() != "privacy unavailable" {
 		t.Fatalf("privacy failure = %v", err)
 	}
 }

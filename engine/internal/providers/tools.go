@@ -66,7 +66,7 @@ func InstalledToolE(name string) (string, error) {
 		}
 	}
 	if name == "hdc" {
-		return "", errors.New("HARMONY_OPENHARMONY_HDC_UNCONFIRMED")
+		return "", errors.New("OpenHarmony hdc tool unavailable")
 	}
 	return name, nil
 }
@@ -77,19 +77,19 @@ func InstalledToolE(name string) (string, error) {
 // uses stable package artifacts next to the executable instead.
 func ValidateOpenHarmonyHDC(path string) error {
 	if filepath.Base(path) != "hdc" {
-		return errors.New("HARMONY_OPENHARMONY_HDC_UNCONFIRMED")
+		return errors.New("OpenHarmony hdc tool unavailable")
 	}
 	info, e := os.Stat(path)
 	if e != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-		return errors.New("HARMONY_OPENHARMONY_HDC_UNCONFIRMED")
+		return errors.New("OpenHarmony hdc tool unavailable")
 	}
 	dir := filepath.Dir(path)
 	if _, e = os.Stat(filepath.Join(dir, "oh-uni-package.json")); e != nil {
-		return errors.New("HARMONY_OPENHARMONY_HDC_UNCONFIRMED")
+		return errors.New("OpenHarmony hdc tool unavailable")
 	}
 	for _, external := range []string{"HdcExternal", "libexternal_hdc.dylib"} {
 		if _, e = os.Stat(filepath.Join(dir, external)); e == nil {
-			return errors.New("HARMONY_OPENHARMONY_HDC_UNCONFIRMED")
+			return errors.New("OpenHarmony hdc tool unavailable")
 		}
 	}
 	return nil

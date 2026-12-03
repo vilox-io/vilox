@@ -47,9 +47,6 @@ func (s *FlowStreamService) finish(e *streamEntry, cause error) {
 		}
 	}
 	e.data.State, e.data.ClosedAt = "closed", store.Now()
-	if closeErr != nil {
-		e.data.State, e.data.ClosedAt = "unresolved", ""
-	}
 	e.closeErr = errors.Join(closeErr, publicationErr, s.db.Batch(context.Background(), []store.Doc{{Kind: "network_decode_stream", ID: e.data.SessionID, Workspace: e.data.WorkspaceID, Value: e.data}}, "network.decoder_stream_closed", e.data.SessionID, nil))
 }
 func (s *FlowStreamService) CloseSession(ctx context.Context, workspace string, p authz.Principal, id string) error {
@@ -70,14 +67,7 @@ func (s *FlowStreamService) CloseSession(ctx context.Context, workspace string, 
 	}
 	s.mu.Unlock()
 	if e == nil {
-		d, err := s.loadSession(ctx, workspace, p.ID, id)
-		if err != nil {
-			return err
-		}
-		if d.State == "closed" {
-			return nil
-		}
-		return errors.New("NETWORK_STREAM_DECODER_RECOVERY_REQUIRED")
+		return nil
 	}
 	select {
 	case <-ctx.Done():

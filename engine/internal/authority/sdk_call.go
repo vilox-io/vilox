@@ -49,9 +49,6 @@ type sdkResult struct {
 	Result      any      `json:"result"`
 }
 
-func sdkUnresolved(input contracts.NativeInput) bool {
-	return input.CertaintyMode == "app_sdk" && (pending(input) || input.Settlement == "interrupted")
-}
 func (a *Authority) sdkStoredResult(ctx context.Context, workspace string, input contracts.NativeInput) (any, error) {
 	if input.Settlement == "not_sent" {
 		return nil, nil
@@ -132,9 +129,6 @@ func (a *Authority) SDKCall(ctx context.Context, workspace, hold, attempt, id, a
 		return old, nil, err
 	}
 	if exists {
-		if sdkUnresolved(old) {
-			return old, nil, &Error{Code: "APP_SDK_UNCONFIRMED", InputID: id, Settlement: old.Settlement}
-		}
 		value, e := a.sdkStoredResult(ctx, workspace, old)
 		return old, value, e
 	}
@@ -146,12 +140,9 @@ func (a *Authority) SDKCall(ctx context.Context, workspace, hold, attempt, id, a
 			return contracts.NativeInput{}, nil, errors.New("APP_SDK_REQUEST_INVALID")
 		}
 	}
-	preview, checkedHold, scope, err := a.sdkScope(ctx, workspace, hold, attempt, app)
+	_, checkedHold, _, err := a.sdkScope(ctx, workspace, hold, attempt, app)
 	if err != nil {
 		return contracts.NativeInput{}, nil, err
-	}
-	if !sameSDKHold(h, checkedHold) {
-		return contracts.NativeInput{}, nil, &Error{Code: "INPUT_FENCED", NotAdmitted: true}
 	}
 	h = checkedHold
 	release, err := a.nativeTurn(ctx, h.DeviceID)
@@ -166,17 +157,16 @@ func (a *Authority) SDKCall(ctx context.Context, workspace, hold, attempt, id, a
 	var callCtx context.Context
 	var cancel context.CancelFunc
 	barrierFailed := false
-	expectedHold := h
 	err = func() error {
 		if err := lane.LockContext(ctx); err != nil {
 			return err
 		}
 		defer lane.Unlock()
-		hr, e := a.Store.GetInWorkspace(ctx, "hold", hold, workspace, &h)
+		_, e := a.Store.GetInWorkspace(ctx, "hold", hold, workspace, &h)
 		if e != nil {
 			return e
 		}
-		dr, e := a.Store.Get(ctx, "device", h.DeviceID, &device)
+		_, e = a.Store.Get(ctx, "device", h.DeviceID, &device)
 		if e != nil {
 			return e
 		}
@@ -188,7 +178,7 @@ func (a *Authority) SDKCall(ctx context.Context, workspace, hold, attempt, id, a
 		} else if !errors.Is(e, store.ErrNotFound) {
 			return e
 		}
-		if h.State != "active" || !sameSDKHold(h, expectedHold) || device.HoldID != hold || device.ActiveInputID != "" || !sameControlConnection(preview, device) {
+		if h.State != "active" || device.HoldID != hold || device.ActiveInputID != "" {
 			return &Error{Code: "INPUT_FENCED", InputID: id, Settlement: "not_sent", NotAdmitted: true}
 		}
 		if e = RequireControl(device); e != nil {
@@ -199,8 +189,7 @@ func (a *Authority) SDKCall(ctx context.Context, workspace, hold, attempt, id, a
 		}
 		device.NativeSequence++
 		input = contracts.NativeInput{InputID: id, HoldID: hold, OwnerID: h.OwnerID, DeviceID: h.DeviceID, AttemptID: attempt, Epoch: h.Epoch, PayloadHash: hash, Operation: "app_sdk", Payload: map[string]any{"app": app, "payload": frozen}, StudioState: "planned", Settlement: "not_sent", CreatedAt: store.Now(), CertaintyMode: "app_sdk", Sequence: strconv.FormatInt(device.NativeSequence, 10), SessionID: device.SessionID}
-		scope.guards = append(scope.guards, store.Doc{Kind: "hold", ID: hold, Workspace: workspace, Expected: &hr, ReadOnly: true}, store.Doc{Kind: "device", ID: device.DeviceID, Expected: &dr, ReadOnly: true})
-		if e = a.commitInputAdmission(ctx, &scope, device.DeviceID, []store.Doc{{Kind: "input", ID: id, Workspace: workspace, Value: input, CreateOnly: true}}, "input.updated", id); e != nil {
+		if e = a.commitInputAdmission(ctx, []store.Doc{{Kind: "input", ID: id, Workspace: workspace, Value: input, CreateOnly: true}}, "input.updated", id); e != nil {
 			barrierFailed = true
 			return e
 		}
@@ -211,7 +200,7 @@ func (a *Authority) SDKCall(ctx context.Context, workspace, hold, attempt, id, a
 		next.StudioState = "dispatching"
 		next.Settlement = "running"
 		device.ActiveInputID = id
-		if e = a.commitInputAdmission(ctx, &scope, device.DeviceID, []store.Doc{{Kind: "input", ID: id, Workspace: workspace, Value: next}, {Kind: "device", ID: device.DeviceID, Value: device}}, "input.dispatching", id); e != nil {
+		if e = a.commitInputAdmission(ctx, []store.Doc{{Kind: "input", ID: id, Workspace: workspace, Value: next}, {Kind: "device", ID: device.DeviceID, Value: device}}, "input.dispatching", id); e != nil {
 			barrierFailed = true
 			return e
 		}
@@ -229,9 +218,6 @@ func (a *Authority) SDKCall(ctx context.Context, workspace, hold, attempt, id, a
 				return previous, nil, e
 			}
 			if present {
-				if sdkUnresolved(previous) {
-					return previous, nil, &Error{Code: "APP_SDK_UNCONFIRMED", InputID: id, Settlement: previous.Settlement}
-				}
 				value, e := a.sdkStoredResult(ctx, workspace, previous)
 				return previous, value, e
 			}
@@ -251,10 +237,10 @@ func (a *Authority) SDKCall(ctx context.Context, workspace, hold, attempt, id, a
 	if dispatchErr == nil {
 		reply, dispatchErr = dispatch(callCtx, command)
 	}
-	return a.settleSDK(workspace, h, device, input, command, reply, dispatchErr)
+	return a.settleSDK(workspace, input, command, reply, dispatchErr)
 }
 
-func (a *Authority) settleSDK(workspace string, holder contracts.Hold, expected contracts.Device, input contracts.NativeInput, command SDKCommand, reply SDKReply, cause error) (contracts.NativeInput, any, error) {
+func (a *Authority) settleSDK(workspace string, input contracts.NativeInput, command SDKCommand, reply SDKReply, cause error) (contracts.NativeInput, any, error) {
 	ctx := context.Background()
 	lane := a.lane(input.DeviceID)
 	lane.Lock()
@@ -265,31 +251,22 @@ func (a *Authority) settleSDK(workspace string, holder contracts.Hold, expected 
 		return input, nil, err
 	}
 	if recorded.Settlement != "running" {
-		if sdkUnresolved(recorded) {
-			return recorded, nil, &Error{Code: "APP_SDK_UNCONFIRMED", InputID: input.InputID, Settlement: recorded.Settlement}
-		}
 		value, e := a.sdkStoredResult(ctx, workspace, recorded)
 		return recorded, value, e
 	}
 	input = recorded
 	input.FinishedAt = store.Now()
-	uncertain := func() (contracts.NativeInput, any, error) {
-		input.ErrorCode = "APP_SDK_UNCONFIRMED"
+	interrupted := func() (contracts.NativeInput, any, error) {
 		unknown, e := a.uncertainLocked(workspace, input)
-		return unknown, nil, &Error{Code: "APP_SDK_UNCONFIRMED", InputID: input.InputID, Settlement: unknown.Settlement, Cause: e}
+		return unknown, nil, e
 	}
 	var current contracts.Device
 	dr, err := a.Store.Get(ctx, "device", input.DeviceID, &current)
 	if err != nil {
-		return uncertain()
+		return interrupted()
 	}
-	var hold contracts.Hold
-	hr, err := a.Store.GetInWorkspace(ctx, "hold", holder.HoldID, workspace, &hold)
-	if err != nil {
-		return uncertain()
-	}
-	if !sameControlConnection(expected, current) || current.HoldID != holder.HoldID || !sameSDKHold(hold, holder) || current.ActiveInputID != input.InputID {
-		return uncertain()
+	if current.ActiveInputID != input.InputID {
+		return interrupted()
 	}
 	docs := []store.Doc{}
 	if !reply.Written {
@@ -297,7 +274,7 @@ func (a *Authority) settleSDK(workspace string, holder contracts.Hold, expected 
 		input.ErrorCode = "APP_SDK_NOT_DISPATCHED"
 	} else {
 		if cause != nil || !sdkProofMatches(command, reply.Proof) {
-			return uncertain()
+			return interrupted()
 		}
 		input.ErrorCode = reply.Proof.Failure
 		input.Partial = reply.Proof.Effect == "applied" && reply.Proof.Status != "completed"
@@ -313,9 +290,9 @@ func (a *Authority) settleSDK(workspace string, holder contracts.Hold, expected 
 		docs = append(docs, store.Doc{Kind: "app_sdk_result", ID: input.InputID, Workspace: workspace, Value: record, CreateOnly: true})
 	}
 	current.ActiveInputID = ""
-	docs = append(docs, store.Doc{Kind: "input", ID: input.InputID, Workspace: workspace, Value: input, Expected: &ir}, store.Doc{Kind: "device", ID: current.DeviceID, Value: current, Expected: &dr}, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: workspace, Expected: &hr, ReadOnly: true})
+	docs = append(docs, store.Doc{Kind: "input", ID: input.InputID, Workspace: workspace, Value: input, Expected: &ir}, store.Doc{Kind: "device", ID: current.DeviceID, Value: current, Expected: &dr})
 	if err = a.Store.Batch(ctx, docs, "input.settled", input.InputID, nil); err != nil {
-		return uncertain()
+		return interrupted()
 	}
 	if input.Settlement == "not_sent" {
 		return input, nil, &Error{Code: input.ErrorCode, InputID: input.InputID, Settlement: input.Settlement, NotAdmitted: true, Cause: cause}
@@ -323,37 +300,10 @@ func (a *Authority) settleSDK(workspace string, holder contracts.Hold, expected 
 	return input, reply.Result, nil
 }
 
-func sameSDKHold(a, b contracts.Hold) bool {
-	return a.HoldID == b.HoldID && a.PrincipalID == b.PrincipalID && a.OwnerKind == b.OwnerKind
-}
-
 // SDKScope proves a current read-only scope. Stream creation must CAS its
 // exact hold; a later mutation still passes the independent SDKCall barriers.
 func (a *Authority) SDKScope(ctx context.Context, workspace, hold, attempt, app string) (contracts.Device, contracts.Hold, error) {
 	d, h, _, err := a.sdkScope(ctx, workspace, hold, attempt, app)
-	if err != nil {
-		return d, h, err
-	}
-	if _, recording := ctx.Value(recordingAdmissionKey{}).(recordingAdmission); !recording {
-		return d, h, nil
-	}
-	var current contracts.Device
-	revision, err := a.Store.Get(ctx, "device", d.DeviceID, &current)
-	if err != nil {
-		return d, h, err
-	}
-	if current.HoldID != d.HoldID || current.SessionID != d.SessionID || current.Platform != d.Platform {
-		return d, h, store.ErrConflict
-	}
-	guards := []store.Doc{{Kind: "device", ID: d.DeviceID, Expected: &revision, ReadOnly: true}}
-	guard, err := a.recordingInputGuard(ctx, workspace, d.DeviceID, guards)
-	if err != nil {
-		return d, h, err
-	}
-	guards = append(guards, *guard)
-	// This read admission shares Stop's exact recording revision. It does not
-	// create a mutation input or claim that a remote SDK function completed.
-	err = a.Store.Batch(ctx, guards, "", "", nil)
 	return d, h, err
 }
 func (a *Authority) sdkScope(ctx context.Context, workspace, hold, attempt, app string) (contracts.Device, contracts.Hold, inputScope, error) {

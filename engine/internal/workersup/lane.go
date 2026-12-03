@@ -34,8 +34,6 @@ type workerLane struct {
 	done      chan struct{}
 	waited    chan struct{}
 	stopOnce  sync.Once
-	err       error
-	groupErr  error
 }
 
 func (s *Supervisor) runtimePaths() (string, string, error) {
@@ -172,16 +170,11 @@ func (s *Supervisor) startLane(ctx context.Context, deviceID string) (*workerLan
 		defer controlW.Close()
 		defer outputR.Close()
 		defer resultR.Close()
-		waitErr := cmd.Wait()
+		_ = cmd.Wait()
 		close(lane.waited)
-		groupErr := processgroup.Retire(cmd.Process.Pid, cmd.ProcessState)
-		_, outputErr := drainWorkerOutput(outputR, outputDone)
-		_, resultErr := drainWorkerOutput(resultR, resultDone)
-		lane.groupErr = errors.Join(groupErr, outputErr, resultErr)
-		lane.err = errors.Join(waitErr, lane.groupErr)
-		if lane.groupErr == nil {
-			release()
-		}
+		_ = drainWorkerOutput(outputR, outputDone)
+		_ = drainWorkerOutput(resultR, resultDone)
+		release()
 	}()
 	return lane, nil
 }
@@ -218,9 +211,6 @@ func (s *Supervisor) executeLane(ctx context.Context, snapshot, testID, attemptI
 	if slot.worker != nil {
 		select {
 		case <-slot.worker.done:
-			if slot.worker.groupErr != nil {
-				return nil, &workerGroupError{cause: errors.Join(ErrWorkerGroupUnconfirmed, slot.worker.groupErr)}
-			}
 			slot.worker = nil
 		default:
 		}
@@ -264,12 +254,7 @@ func (s *Supervisor) executeLane(ctx context.Context, snapshot, testID, attemptI
 	if err != nil || retire {
 		lane.stop()
 		<-lane.done
-		if lane.groupErr != nil {
-			err = &workerGroupError{cause: errors.Join(ErrWorkerGroupUnconfirmed, lane.groupErr, err)}
-		}
-		if lane.groupErr == nil {
-			slot.worker = nil
-		}
+		slot.worker = nil
 	}
 	result, _ := frame["result"].(map[string]any)
 	if frame["type"] == "attemptResult" && frame["attemptId"] == attemptID && validPID && pid == int64(lane.cmd.Process.Pid) && validThread && threadID > 0 {
@@ -293,9 +278,6 @@ func (s *Supervisor) executeLane(ctx context.Context, snapshot, testID, attemptI
 }
 
 func workerContextError(ctx context.Context, err error) error {
-	if errors.Is(err, ErrWorkerGroupUnconfirmed) {
-		return err
-	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return ErrWorkerTimedOut
 	}
@@ -305,7 +287,7 @@ func workerContextError(ctx context.Context, err error) error {
 	return err
 }
 
-// Close joins every owned lane and its process-group retirement.
+// Close joins every owned lane.
 func (s *Supervisor) Close(ctx context.Context) error {
 	s.poolMu.Lock()
 	s.poolClosed = true
@@ -326,7 +308,6 @@ func (s *Supervisor) Close(ctx context.Context) error {
 			lane.stop()
 			select {
 			case <-lane.done:
-				result = errors.Join(result, lane.groupErr)
 			case <-ctx.Done():
 				<-slot.guard
 				return errors.Join(result, ctx.Err())

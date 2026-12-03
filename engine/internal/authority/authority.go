@@ -109,16 +109,14 @@ func (a *Authority) Acquire(ctx context.Context, workspace, device, owner, kind 
 	if preparing {
 		return contracts.Hold{}, errors.New("DEVICE_PREPARING")
 	}
-	guards := []store.Doc{}
 	if kind == "manual" && d.SessionID != "" {
-		policy, revision, err := a.workspaceSnapshot(ctx, workspace)
+		policy, _, err := a.workspaceSnapshot(ctx, workspace)
 		if err != nil {
 			return contracts.Hold{}, err
 		}
 		if err = a.requirePreparedAppScope(ctx, d, policy); err != nil {
 			return contracts.Hold{}, err
 		}
-		guards = append(guards, store.Doc{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &revision, ReadOnly: true})
 	}
 	h := contracts.Hold{HoldID: store.ID("hold"), DeviceID: device, WorkspaceID: workspace, OwnerID: owner, OwnerKind: kind, Epoch: d.Epoch, SessionID: d.SessionID, State: "active", RenewedAt: store.Now()}
 	if kind == "manual" {
@@ -129,7 +127,7 @@ func (a *Authority) Acquire(ctx context.Context, workspace, device, owner, kind 
 		h.ExpiresAt = time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)
 	}
 	d.HoldID = h.HoldID
-	docs := append(guards, store.Doc{Kind: "hold", ID: h.HoldID, Workspace: workspace, Value: h}, store.Doc{Kind: "device", ID: device, Value: d})
+	docs := []store.Doc{{Kind: "hold", ID: h.HoldID, Workspace: workspace, Value: h}, {Kind: "device", ID: device, Value: d}}
 	e = a.Store.Batch(ctx, docs, "hold.acquired", h.HoldID, nil)
 	return h, e
 }
@@ -149,13 +147,6 @@ func matches(i contracts.NativeInput, r contracts.Receipt) bool {
 }
 func pending(i contracts.NativeInput) bool {
 	return i.Settlement == "running"
-}
-
-func inputOwnershipError(h contracts.Hold, d contracts.Device, id string) error {
-	if h.State != "active" || d.HoldID != h.HoldID {
-		return &Error{Code: "HOLD_NOT_ACTIVE", InputID: id, Settlement: "not_sent", NotAdmitted: true}
-	}
-	return nil
 }
 
 func (a *Authority) Input(ctx context.Context, workspace, hold, attempt, id, op string, params map[string]any, sourceID string) (contracts.NativeInput, error) {
@@ -222,8 +213,8 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	if e != nil {
 		return contracts.NativeInput{}, e
 	}
-	if e = inputOwnershipError(h, preview, id); e != nil {
-		return contracts.NativeInput{}, e
+	if h.State != "active" {
+		return contracts.NativeInput{}, &Error{Code: "HOLD_NOT_ACTIVE", InputID: id, Settlement: "not_sent", NotAdmitted: true}
 	}
 	if preview.Readiness["program"].Status != "ready" {
 		return contracts.NativeInput{}, errors.New("NATIVE_TRANSPORT_NOT_REATTACHED")
@@ -247,12 +238,11 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	policy := scope.workspace
 	app, _ := params["app"].(string)
 	if h.OwnerKind == "management" {
-		management, revision, managementErr := a.managementAppInputPolicy(ctx, workspace, id, op, app, h, preview)
+		management, managementErr := a.managementAppInputPolicy(ctx, workspace, id, op, app, h)
 		if managementErr != nil {
 			return contracts.NativeInput{}, managementErr
 		}
 		scope.management = management
-		scope.guards = append(scope.guards, store.Doc{Kind: "app_operation", ID: management.OperationID, Workspace: workspace, Expected: &revision, ReadOnly: true})
 	}
 	if op == "activate" && scope.management == nil {
 		return contracts.NativeInput{}, errors.New("APP_NATIVE_MANAGEMENT_SCOPE_REQUIRED")
@@ -297,13 +287,13 @@ func (a *Authority) input(ctx context.Context, workspace, hold, attempt, id, op 
 	for key, value := range params {
 		auditPayload[key] = value
 	}
-	admission := &inputAdmission{authority: a, workspace: workspace, attempt: attempt, id: id, operation: op, sourceID: sourceID, requestHash: requestHash, payloadHash: hash, holder: h, preview: preview, scope: scope, params: params, wireParams: wireParams, auditPayload: auditPayload, app: app, provider: provider, budget: settleBudget}
+	admission := &inputAdmission{authority: a, workspace: workspace, attempt: attempt, id: id, operation: op, sourceID: sourceID, requestHash: requestHash, payloadHash: hash, holder: h, scope: scope, params: params, wireParams: wireParams, auditPayload: auditPayload, app: app, provider: provider, budget: settleBudget}
 	dispatch, prior, err := admission.admit(ctx)
 	if err != nil || dispatch == nil {
 		return prior, err
 	}
 	if dispatch.lifecycle != nil {
-		return a.inputLifecycleSource(ctx, workspace, dispatch.holder, dispatch.device, dispatch.input, dispatch.command, dispatch.lifecycle, &admission.scope, settleBudget, settledState)
+		return a.inputLifecycleSource(ctx, workspace, dispatch.holder, dispatch.device, dispatch.input, dispatch.command, dispatch.lifecycle, settleBudget, settledState)
 	}
 	defer dispatch.cancel()
 	defer a.finishCall(dispatch.device.DeviceID, id, dispatch.call)
@@ -389,16 +379,7 @@ func (a *Authority) stopOwned(ctx context.Context, workspace string, expected co
 	lane.Lock()
 	d, err := a.Device(ctx, expected.DeviceID)
 	if err == nil {
-		var hold contracts.Hold
-		hold, err = a.Hold(ctx, expected.HoldID, workspace)
-		if err == nil && (d.DeviceID != expected.DeviceID || d.HoldID != expected.HoldID ||
-			hold.WorkspaceID != expected.WorkspaceID || hold.OwnerKind != expected.OwnerKind ||
-			hold.PrincipalID != expected.PrincipalID || hold.State != "active") {
-			err = errors.New("STOP_OWNER_CHANGED")
-		}
-		if err == nil {
-			d, err = a.beginStopLocked(ctx, workspace, d)
-		}
+		d, err = a.beginStopLocked(ctx, workspace, d)
 	}
 	lane.Unlock()
 	if err != nil {

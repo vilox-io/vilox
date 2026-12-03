@@ -2,7 +2,6 @@ package harmony
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"dev.vilox/engine/internal/contracts"
@@ -42,21 +41,6 @@ func (p *Provider) closeOwnedNativeProcessOn(ctx context.Context, r contracts.Pr
 			return "", err
 		}
 		proofs = append(proofs, proof)
-	}
-	rows, err := p.nativeSourceProcessTable(ctx, carrier)
-	if err != nil {
-		return "", err
-	}
-	if nativeSourceAppPresent(rows) {
-		return "", errors.New("HARMONY_OWNED_RUNNER_PROCESS_STILL_PRESENT")
-	}
-	if providers.BindingString(r, "harmonyUiTestBackend") == "public-api26" {
-		if err := p.confirmPublicUiTestClosed(ctx, r, carrier); err != nil {
-			return "", err
-		}
-	}
-	if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
-		return "", err
 	}
 	return "owned-harmony-executor-bundle-closed:" + strings.Join(proofs, ":"), nil
 }

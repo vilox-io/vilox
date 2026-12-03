@@ -25,8 +25,6 @@ import (
 var uiTestPreparationID = regexp.MustCompile(`^prepare_[0-9a-f]{32}$`)
 var uiTestHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-const uiTestBridgeStopWait = 3 * time.Second
-
 func uiTestBridgeName(r contracts.PreparationRecord) (string, error) {
 	if !uiTestPreparationID.MatchString(r.PreparationID) {
 		return "", errors.New("HARMONY_UITEST_BRIDGE_OWNER_INVALID")
@@ -44,7 +42,7 @@ func (p *Provider) uiTestBridgeArchitecture(ctx context.Context, d contracts.Dev
 	case "x86_64":
 		return "x86_64", nil
 	default:
-		return "", errors.New("HARMONY_UITEST_BRIDGE_ARCHITECTURE_UNCONFIRMED")
+		return "", errors.New("HARMONY_UITEST_BRIDGE_ARCHITECTURE_INVALID")
 	}
 }
 
@@ -52,7 +50,7 @@ func (p *Provider) uiTestBridgeArchitecture(ctx context.Context, d contracts.Dev
 // against the frozen HAP when extracting, so planning is not a TOCTOU grant.
 func uiTestBridgeArtifact(path, architecture string) ([]byte, error) {
 	if architecture != "arm64" && architecture != "x86_64" {
-		return nil, errors.New("HARMONY_UITEST_BRIDGE_ARCHITECTURE_UNCONFIRMED")
+		return nil, errors.New("HARMONY_UITEST_BRIDGE_ARCHITECTURE_INVALID")
 	}
 	archive, err := zip.OpenReader(path)
 	if err != nil {
@@ -120,9 +118,6 @@ func (p *Provider) installUiTestBridge(ctx context.Context, r contracts.Preparat
 	if hash != providers.BindingString(r, "harmonyUiTestArtifactHash") {
 		return providers.PreparationResult{}, errors.New("HARMONY_UITEST_BRIDGE_FROZEN_PRODUCT_MISMATCH")
 	}
-	if err = p.verifyPreparationIdentity(ctx, r); err != nil {
-		return providers.PreparationResult{}, err
-	}
 	remote := "/data/local/tmp/" + name
 	if _, err = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", r.BaseDevice.DebugTarget, "file", "send", path, remote}}); err != nil {
 		return providers.PreparationResult{}, err
@@ -130,10 +125,7 @@ func (p *Provider) installUiTestBridge(ctx context.Context, r contracts.Preparat
 	output, err := p.shell(ctx, r.BaseDevice, []string{"sha256sum", remote})
 	fields := strings.Fields(string(output))
 	if err != nil || len(fields) != 2 || fields[0] != hash || fields[1] != remote {
-		return providers.PreparationResult{}, errors.New("HARMONY_UITEST_BRIDGE_TRANSFER_UNCONFIRMED")
-	}
-	if err = p.verifyPreparationIdentity(ctx, r); err != nil {
-		return providers.PreparationResult{}, err
+		return providers.PreparationResult{}, errors.New("HARMONY_UITEST_BRIDGE_TRANSFER_MISMATCH")
 	}
 	return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "uitest-bridge-sha256:"+hash, true)}, nil
 }
@@ -153,7 +145,7 @@ func uiTestBridgeRequest(ctx context.Context, r contracts.PreparationRecord, ope
 	}
 	value, err := uiTestBridgeIdentityRequest(ctx, port, binding, operation, expectedPID)
 	if err != nil || value.SourceHash != source {
-		return uiTestBridgeIdentity{}, errors.New("HARMONY_UITEST_BRIDGE_IDENTITY_UNCONFIRMED")
+		return uiTestBridgeIdentity{}, errors.New("HARMONY_UITEST_BRIDGE_IDENTITY_MISMATCH")
 	}
 	return value, nil
 }
@@ -187,7 +179,7 @@ func uiTestBridgeIdentityRequest(ctx context.Context, port int, binding, operati
 	var value uiTestBridgeIdentity
 	bytes, err := io.ReadAll(io.LimitReader(response.Body, 4097))
 	if err != nil || len(bytes) > 4096 || response.StatusCode != http.StatusOK || json.Unmarshal(bytes, &value) != nil || !uiTestHash.MatchString(value.SourceHash) || value.PreparationID != binding || value.PID < 1 || expectedPID != 0 && value.PID != expectedPID {
-		return uiTestBridgeIdentity{}, errors.New("HARMONY_UITEST_BRIDGE_IDENTITY_UNCONFIRMED")
+		return uiTestBridgeIdentity{}, errors.New("HARMONY_UITEST_BRIDGE_IDENTITY_MISMATCH")
 	}
 	return value, nil
 }
@@ -199,7 +191,7 @@ func uiTestBridgeStartFailure(ctx context.Context, phase, code string, cause err
 	if code == "" {
 		code = errs.CodeOf(cause)
 		if code == "" {
-			code = "HARMONY_UITEST_BRIDGE_START_UNCONFIRMED"
+			code = "HARMONY_UITEST_BRIDGE_START_FAILED"
 		}
 	}
 	diagnostic := map[string]any{
@@ -236,9 +228,6 @@ func (p *Provider) startUiTestBridge(ctx context.Context, r contracts.Preparatio
 	if !uiTestPreparationID.MatchString(r.PreparationID) || !uiTestHash.MatchString(providers.BindingString(r, "harmonyUiTestSourceHash")) || !uiTestHash.MatchString(providers.BindingString(r, "harmonyUiTestArtifactHash")) {
 		return providers.PreparationResult{}, errors.New("HARMONY_UITEST_BRIDGE_BINDING_REQUIRED")
 	}
-	if err = p.verifyPreparationIdentity(ctx, r); err != nil {
-		return providers.PreparationResult{}, err
-	}
 	process, err := p.uiTestBridgeProcess(ctx, r, r.BaseDevice)
 	if err != nil {
 		return providers.PreparationResult{}, err
@@ -246,39 +235,14 @@ func (p *Provider) startUiTestBridge(ctx context.Context, r contracts.Preparatio
 	if process.PID != 0 {
 		identity, err := uiTestBridgeRequest(ctx, r, "hello", process.PID)
 		if err != nil {
-			return uiTestBridgeStartFailure(ctx, "existing_process_identity", "HARMONY_UITEST_BRIDGE_PROCESS_UNCONFIRMED", err, process.PID, process.PID)
+			return uiTestBridgeStartFailure(ctx, "existing_process_identity", "HARMONY_UITEST_BRIDGE_PROCESS_INVALID", err, process.PID, process.PID)
 		}
-		confirmed, err := p.uiTestBridgeProcess(ctx, r, r.BaseDevice)
-		if err != nil || confirmed != process || confirmed.PID != identity.PID {
-			return uiTestBridgeStartFailure(ctx, "existing_process_recheck", "HARMONY_UITEST_BRIDGE_PROCESS_UNCONFIRMED", errors.Join(err, errors.New("HARMONY_UITEST_BRIDGE_PROCESS_CHANGED")), identity.PID, process.PID)
-		}
-		pid := providers.BindingInt(r, "harmonyUiTestPID")
-		start := providers.BindingString(r, "harmonyUiTestProcessStart")
-		_, hasPID := r.BindingProof["harmonyUiTestPID"]
-		_, hasStart := r.BindingProof["harmonyUiTestProcessStart"]
-		if hasPID != hasStart || hasPID && (pid != process.PID || start != process.Start) {
-			return uiTestBridgeStartFailure(ctx, "existing_process_binding", "HARMONY_UITEST_BRIDGE_PROCESS_UNCONFIRMED", errors.New("HARMONY_UITEST_BRIDGE_PROCESS_OWNER_CHANGED"), process.PID, process.PID)
-		}
-		if err = p.verifyPreparationIdentity(ctx, r); err != nil {
-			return uiTestBridgeStartFailure(ctx, "existing_postlaunch_hardware_identity", "", err, identity.PID, process.PID)
+		if identity.PID != process.PID {
+			return uiTestBridgeStartFailure(ctx, "existing_process_identity", "HARMONY_UITEST_BRIDGE_PROCESS_INVALID", errors.New("HARMONY_UITEST_BRIDGE_PID_MISMATCH"), identity.PID, process.PID)
 		}
 		return providers.PreparationResult{Binding: map[string]any{
 			"harmonyUiTestPID": process.PID, "harmonyUiTestProcessStart": process.Start, "harmonyUiTestExistingProcess": true,
 		}, Resources: providers.FinishedResources(r, index, "pinned-uitest-bridge:"+r.PreparationID, true)}, nil
-	}
-	owners, err := p.uiTestBridgeOwners(ctx, r.BaseDevice)
-	if err != nil {
-		return uiTestBridgeStartFailure(ctx, "singleton_inventory", "", err, 0, 0)
-	}
-	if len(owners) != 0 {
-		for _, owner := range owners {
-			if owner.PreparationID == r.PreparationID {
-				return uiTestBridgeStartFailure(ctx, "singleton_owner", "HARMONY_UITEST_BRIDGE_SINGLETON_OWNED", errors.New("HARMONY_UITEST_BRIDGE_SINGLETON_OWNED"), 0, owner.Process.PID)
-			}
-		}
-		if err = p.replaceUiTestBridgeOwners(ctx, r.BaseDevice, owners); err != nil {
-			return uiTestBridgeStartFailure(ctx, "singleton_owner", "HARMONY_UITEST_BRIDGE_STOP_FAILED", errors.Join(errors.New("HARMONY_UITEST_BRIDGE_STOP_FAILED"), err), 0, owners[0].Process.PID)
-		}
 	}
 	if _, err = p.shell(ctx, r.BaseDevice, []string{"uitest", "start-daemon", "singleness", "--extension-name", name, r.PreparationID, "37192"}); err != nil {
 		return uiTestBridgeStartFailure(ctx, "launch", "", err, 0, 0)
@@ -292,22 +256,19 @@ func (p *Provider) startUiTestBridge(ctx context.Context, r contracts.Preparatio
 		}
 		select {
 		case <-ready.Done():
-			return uiTestBridgeStartFailure(ctx, "hello_readiness", "HARMONY_UITEST_BRIDGE_START_UNCONFIRMED", errors.Join(err, ready.Err()), 0, 0)
+			return uiTestBridgeStartFailure(ctx, "hello_readiness", "HARMONY_UITEST_BRIDGE_START_FAILED", errors.Join(err, ready.Err()), 0, 0)
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
-	// The child deadline bounds only hello readiness. Process and hardware
-	// identity reads retain the caller's original preparation-step lifetime.
+	// The child deadline bounds only hello readiness. The process identity
+	// read retains the caller's original preparation-step lifetime.
 	cancel()
 	process, err = p.uiTestBridgeProcess(ctx, r, r.BaseDevice)
 	if err != nil {
-		return uiTestBridgeStartFailure(ctx, "process_identity", "HARMONY_UITEST_BRIDGE_PROCESS_UNCONFIRMED", err, identity.PID, process.PID)
+		return uiTestBridgeStartFailure(ctx, "process_identity", "HARMONY_UITEST_BRIDGE_PROCESS_INVALID", err, identity.PID, process.PID)
 	}
 	if process.PID != identity.PID {
-		return uiTestBridgeStartFailure(ctx, "process_identity", "HARMONY_UITEST_BRIDGE_PROCESS_UNCONFIRMED", errors.New("HARMONY_UITEST_BRIDGE_PID_MISMATCH"), identity.PID, process.PID)
-	}
-	if err = p.verifyPreparationIdentity(ctx, r); err != nil {
-		return uiTestBridgeStartFailure(ctx, "postlaunch_hardware_identity", "", err, identity.PID, process.PID)
+		return uiTestBridgeStartFailure(ctx, "process_identity", "HARMONY_UITEST_BRIDGE_PROCESS_INVALID", errors.New("HARMONY_UITEST_BRIDGE_PID_MISMATCH"), identity.PID, process.PID)
 	}
 	return providers.PreparationResult{Binding: map[string]any{"harmonyUiTestPID": process.PID, "harmonyUiTestProcessStart": process.Start}, Resources: providers.FinishedResources(r, index, "pinned-uitest-bridge:"+r.PreparationID, true)}, nil
 }
@@ -316,103 +277,6 @@ type uiTestProcess struct {
 	PID       int
 	Start     string
 	Arguments string
-}
-
-type uiTestBridgeProcessOwner struct {
-	PreparationID string
-	Name          string
-	RemotePort    string
-	Process       uiTestProcess
-}
-
-// UiTest start-daemon is process-global. Enumerate only exact Vilox bridge
-// processes so a malformed or vendor-owned daemon is never treated as ours.
-func (p *Provider) uiTestBridgeOwners(ctx context.Context, carrier contracts.Device) ([]uiTestBridgeProcessOwner, error) {
-	processes, err := p.uiTestProcesses(ctx, carrier)
-	if err != nil {
-		return nil, err
-	}
-	owners := []uiTestBridgeProcessOwner{}
-	for _, process := range processes {
-		name := ""
-		for _, arg := range process.Args {
-			if strings.HasPrefix(arg, "vilox-uitest-") {
-				name = arg
-				break
-			}
-		}
-		if name == "" {
-			continue
-		}
-		if len(process.Args) != 7 || process.Args[1] != "start-daemon" || process.Args[2] != "singleness" ||
-			process.Args[3] != "--extension-name" || process.Args[4] != name || process.Args[6] != "37192" {
-			return nil, errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED")
-		}
-		preparationID := strings.TrimSuffix(strings.TrimPrefix(name, "vilox-uitest-"), ".so")
-		if !uiTestPreparationID.MatchString(preparationID) || process.Args[5] != preparationID {
-			return nil, errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED")
-		}
-		start, err := p.uiTestProcessStart(ctx, carrier, process.PID)
-		if err != nil {
-			return nil, err
-		}
-		owners = append(owners, uiTestBridgeProcessOwner{
-			PreparationID: preparationID,
-			Name:          name,
-			RemotePort:    process.Args[6],
-			Process:       uiTestProcess{PID: process.PID, Start: start, Arguments: hex.EncodeToString([]byte(strings.Join(process.Args, "\x00") + "\x00"))},
-		})
-	}
-	return owners, nil
-}
-
-// A previous Engine can leave the singleton daemon running. Its owner binding
-// belongs to the old preparation, so use that binding for the bridge's own
-// close protocol instead of requiring the new preparation's identity.
-func (p *Provider) replaceUiTestBridgeOwners(ctx context.Context, carrier contracts.Device, owners []uiTestBridgeProcessOwner) error {
-	for _, owner := range owners {
-		port, err := providers.FreePort()
-		if err != nil {
-			return err
-		}
-		if err = p.closeLeftoverUiTestBridge(ctx, carrier, owner, port, uiTestBridgeStopWait); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (p *Provider) closeLeftoverUiTestBridge(ctx context.Context, carrier contracts.Device, owner uiTestBridgeProcessOwner, port int, wait time.Duration) (resultErr error) {
-	remote := "tcp:" + owner.RemotePort
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if _, err := p.ClosePreparationForward(cleanup, contracts.PreparationRecord{BaseDevice: carrier}, port, remote); err != nil {
-			resultErr = errors.Join(resultErr, err)
-		}
-	}()
-	if err := p.restoreForwardMapping(ctx, carrier, port, remote); err != nil {
-		return err
-	}
-	_, helloErr := uiTestBridgeIdentityRequest(ctx, port, owner.PreparationID, "hello", 0)
-	_, closeErr := uiTestBridgeIdentityRequest(ctx, port, owner.PreparationID, "close", 0)
-	ended, cancel := context.WithTimeout(ctx, wait)
-	defer cancel()
-	record := contracts.PreparationRecord{PreparationID: owner.PreparationID}
-	for {
-		process, err := p.uiTestBridgeProcess(ended, record, carrier)
-		if err != nil {
-			return errors.Join(helloErr, closeErr, err)
-		}
-		if process.PID == 0 {
-			return nil
-		}
-		select {
-		case <-ended.Done():
-			return errors.Join(errors.New("HARMONY_UITEST_BRIDGE_STOP_FAILED"), helloErr, closeErr, ended.Err())
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
 }
 
 // Only this preparation's single UiTest bridge is considered. Other
@@ -440,7 +304,7 @@ func (p *Provider) uiTestBridgeProcess(ctx context.Context, r contracts.Preparat
 		}
 		expected := []string{"start-daemon", "singleness", "--extension-name", name, r.PreparationID, "37192"}
 		if len(process.Args) != len(expected)+1 || strings.Join(process.Args[1:], "\x00") != strings.Join(expected, "\x00") {
-			return uiTestProcess{}, errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED")
+			return uiTestProcess{}, errors.New("HARMONY_UITEST_PROCESS_OWNER_MISMATCH")
 		}
 		if owned.PID != 0 {
 			return uiTestProcess{}, errors.New("HARMONY_UITEST_PROCESS_OWNER_AMBIGUOUS")
@@ -462,15 +326,15 @@ func (p *Provider) uiTestProcessStart(ctx context.Context, carrier contracts.Dev
 	value := strings.TrimSpace(string(raw))
 	end := strings.LastIndex(value, ") ")
 	if !strings.HasPrefix(value, strconv.Itoa(pid)+" (") || end < 0 {
-		return "", errors.New("HARMONY_UITEST_PROCESS_BIRTH_UNCONFIRMED")
+		return "", errors.New("HARMONY_UITEST_PROCESS_BIRTH_INVALID")
 	}
 	fields := strings.Fields(value[end+2:])
 	if len(fields) < 20 {
-		return "", errors.New("HARMONY_UITEST_PROCESS_BIRTH_UNCONFIRMED")
+		return "", errors.New("HARMONY_UITEST_PROCESS_BIRTH_INVALID")
 	}
 	ticks, err := strconv.ParseUint(fields[19], 10, 64)
 	if err != nil || ticks == 0 || strconv.FormatUint(ticks, 10) != fields[19] {
-		return "", errors.New("HARMONY_UITEST_PROCESS_BIRTH_UNCONFIRMED")
+		return "", errors.New("HARMONY_UITEST_PROCESS_BIRTH_INVALID")
 	}
 	return fields[19], nil
 }
@@ -478,16 +342,16 @@ func (p *Provider) uiTestProcessStart(ctx context.Context, carrier contracts.Dev
 func uiTestProcessArguments(raw []byte) ([]string, error) {
 	words := strings.Fields(string(raw))
 	if len(words) < 2 || len(words) > 4096 {
-		return nil, errors.New("HARMONY_UITEST_PROCESS_ARGUMENTS_UNCONFIRMED")
+		return nil, errors.New("HARMONY_UITEST_PROCESS_ARGUMENTS_INVALID")
 	}
 	for _, word := range words {
 		if len(word) != 2 {
-			return nil, errors.New("HARMONY_UITEST_PROCESS_ARGUMENTS_UNCONFIRMED")
+			return nil, errors.New("HARMONY_UITEST_PROCESS_ARGUMENTS_INVALID")
 		}
 	}
 	decoded, err := hex.DecodeString(strings.Join(words, ""))
 	if err != nil || decoded[len(decoded)-1] != 0 {
-		return nil, errors.New("HARMONY_UITEST_PROCESS_ARGUMENTS_UNCONFIRMED")
+		return nil, errors.New("HARMONY_UITEST_PROCESS_ARGUMENTS_INVALID")
 	}
 	return strings.Split(string(decoded[:len(decoded)-1]), "\x00"), nil
 }
@@ -512,9 +376,6 @@ func (p *Provider) closeUiTestBridgeResourceWithAdmission(ctx context.Context, r
 	if !uiTestHash.MatchString(providers.BindingString(r, "harmonyUiTestSourceHash")) || !uiTestHash.MatchString(providers.BindingString(r, "harmonyUiTestArtifactHash")) {
 		return "", errors.New("HARMONY_UITEST_BRIDGE_BINDING_REQUIRED")
 	}
-	if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
-		return "", err
-	}
 	process, err := p.uiTestBridgeProcess(ctx, r, carrier)
 	if err != nil {
 		return "", err
@@ -522,54 +383,14 @@ func (p *Provider) closeUiTestBridgeResourceWithAdmission(ctx context.Context, r
 	switch resource.Kind {
 	case "harmony_uitest_process":
 		if process.PID != 0 {
-			pid, start := providers.BindingInt(r, "harmonyUiTestPID"), providers.BindingString(r, "harmonyUiTestProcessStart")
-			_, hasPID := r.BindingProof["harmonyUiTestPID"]
-			_, hasStart := r.BindingProof["harmonyUiTestProcessStart"]
-			// Both may be absent when launch succeeded but its response was lost.
-			// The predeclared unique file, binding, source and current process are
-			// still required; a partially persisted identity is never accepted.
-			if hasPID || hasStart {
-				if !hasPID || !hasStart || process.PID != pid || process.Start != start {
-					return "", errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED")
-				}
-			}
 			remote := "/data/local/tmp/" + name
 			output, err := p.shell(ctx, carrier, []string{"sha256sum", remote})
 			fields := strings.Fields(string(output))
 			if err != nil || len(fields) != 2 || fields[0] != providers.BindingString(r, "harmonyUiTestArtifactHash") || fields[1] != remote {
 				return "", errors.New("HARMONY_UITEST_BRIDGE_SOURCE_MISMATCH")
 			}
-			port := providers.BindingInt(r, "harmonyUiTestForwardPort")
-			if port < 1024 || port > 65535 {
-				return "", errors.New("HARMONY_UITEST_BRIDGE_BINDING_REQUIRED")
-			}
-			forward, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", r.BaseDevice.DebugTarget, "fport", "ls"}})
-			if err != nil {
-				return "", err
-			}
-			present, err := nativeForwardPresent(forward, r.BaseDevice.DebugTarget, "tcp:"+strconv.Itoa(port), "tcp:37192")
-			if err != nil {
-				return "", err
-			}
-			if !present {
-				// The exact bridge process can outlive an HDC mapping across an
-				// Engine restart. Restore only this preparation's frozen local
-				// port and remote endpoint so the owned close request can be
-				// delivered once; an occupied port or any identity mismatch is
-				// still rejected by restoreForwardMapping.
-				if err := p.restoreForwardMapping(ctx, carrier, port, "tcp:37192"); err != nil {
-					return "", err
-				}
-			}
 			if _, err := uiTestBridgeRequest(ctx, r, "hello", process.PID); err != nil {
 				return "", err
-			}
-			current, err := p.uiTestBridgeProcess(ctx, r, carrier)
-			if err != nil {
-				return "", err
-			}
-			if current != process {
-				return "", errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED")
 			}
 			// Returning from the extension's OnRun closes its listener and lets
 			// the official singleness daemon exit. A lost reply may still mean
@@ -585,31 +406,8 @@ func (p *Provider) closeUiTestBridgeResourceWithAdmission(ctx context.Context, r
 			if dispatch {
 				_, closeErr = uiTestBridgeRequest(ctx, r, "close", process.PID)
 			}
-			ended, cancel := context.WithTimeout(ctx, 3*time.Second)
-			defer cancel()
-			for {
-				current, err := p.uiTestBridgeProcess(ended, r, carrier)
-				if err != nil {
-					return "", errors.Join(errors.New("HARMONY_UITEST_PROCESS_CLOSURE_UNCONFIRMED"), closeErr, err)
-				}
-				if current.PID == 0 {
-					rows, err := p.nativeSourceProcessTable(ended, carrier)
-					if err != nil {
-						return "", errors.Join(errors.New("HARMONY_UITEST_PROCESS_CLOSURE_UNCONFIRMED"), closeErr, err)
-					}
-					if _, present := rows[process.PID]; present {
-						return "", errors.Join(errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED"), closeErr)
-					}
-					break
-				}
-				if current != process {
-					return "", errors.Join(errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED"), closeErr)
-				}
-				select {
-				case <-ended.Done():
-					return "", errors.Join(errors.New("HARMONY_UITEST_PROCESS_CLOSURE_UNCONFIRMED"), closeErr, ended.Err())
-				case <-time.After(50 * time.Millisecond):
-				}
+			if closeErr != nil {
+				return "", closeErr
 			}
 		}
 	case "harmony_uitest_material":
@@ -620,16 +418,8 @@ func (p *Provider) closeUiTestBridgeResourceWithAdmission(ctx context.Context, r
 		if _, err = p.shell(ctx, carrier, []string{"rm", "-f", remote}); err != nil {
 			return "", err
 		}
-		script := "if [ -e " + word(remote) + " ] || [ -L " + word(remote) + " ]; then printf present; else printf absent; fi"
-		raw, err := p.shell(ctx, carrier, []string{"sh", "-c", script})
-		if err != nil || string(raw) != "absent" {
-			return "", errors.New("HARMONY_UITEST_MATERIAL_CLOSURE_UNCONFIRMED")
-		}
 	default:
 		return "", errors.New("HARMONY_UITEST_RESOURCE_KIND_INVALID")
-	}
-	if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
-		return "", err
 	}
 	return "owned-uitest-bridge-closed:" + resource.Kind + ":" + r.PreparationID, nil
 }

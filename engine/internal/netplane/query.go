@@ -184,9 +184,6 @@ func (n *Netplane) SnapshotFlowPage(ctx context.Context, workspace, snapshotID, 
 	if err != nil {
 		return result, err
 	}
-	if saved.Revision != strconv.FormatInt(revision, 10) {
-		return result, errors.New("NETWORK_SNAPSHOT_CHANGED")
-	}
 	for _, row := range rows {
 		var flow contracts.NetworkFlowSummary
 		if err := contracts.DecodeJSON(row.Body, &flow); err != nil {
@@ -226,9 +223,6 @@ func (n *Netplane) StreamPage(ctx context.Context, workspace, flowID, snapshotID
 	if err != nil {
 		return result, err
 	}
-	if snapshotID != "" && c.Revision != 0 && c.Revision != source.Revision {
-		return result, errors.New("NETWORK_FLOW_SOURCE_CHANGED")
-	}
 	limit, err = pageLimit(limit)
 	if err != nil {
 		return result, err
@@ -253,9 +247,6 @@ func (n *Netplane) StreamPage(ctx context.Context, workspace, flowID, snapshotID
 	}
 	if snapshotID != "" {
 		c.Revision = source.Revision
-		if _, err = n.DB.ReadNetworkFlow(ctx, workspace, flowID, snapshotID, source.Revision, 0, false); err != nil {
-			return result, err
-		}
 	}
 	result.Chunks, rows, more, err = boundedNetworkRows(result.Chunks, rows, more)
 	if err != nil {

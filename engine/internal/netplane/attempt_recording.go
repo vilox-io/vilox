@@ -32,7 +32,7 @@ func (n *Netplane) StartAttemptRecording(ctx context.Context, workspace, binding
 		return contracts.NetworkRecording{}, err
 	}
 	defer plan.close()
-	binding, guards, err := n.lockAttemptBinding(ctx, workspace, bindingID)
+	binding, err := n.lockAttemptBinding(ctx, workspace, bindingID)
 	if err != nil {
 		return contracts.NetworkRecording{}, err
 	}
@@ -47,7 +47,7 @@ func (n *Netplane) StartAttemptRecording(ctx context.Context, workspace, binding
 	}
 	info := contracts.NetworkRecording{RecordingID: store.ID("recording"), BindingID: bindingID, AttemptID: binding.Info.AttemptID, State: "recording", StartedAt: store.Now(), AfterSeq: after, EvidenceRefs: []string{}}
 	doc := store.Doc{Kind: "network_recording", ID: info.RecordingID, Workspace: workspace, Value: attemptRecording{NetworkRecording: info, WorkspaceID: workspace, Match: match}, CreateOnly: true}
-	if err := n.DB.Batch(ctx, append(guards, doc), "network.recording_started", info.RecordingID, nil); err != nil {
+	if err := n.DB.Batch(ctx, []store.Doc{doc}, "network.recording_started", info.RecordingID, nil); err != nil {
 		return contracts.NetworkRecording{}, err
 	}
 	if binding.recordings == nil {
@@ -61,7 +61,7 @@ func (n *Netplane) StartAttemptRecording(ctx context.Context, workspace, binding
 // binding. Open responses in the fixed window may finish later; caller or
 // attempt cancellation interrupts the wait without inventing a complete file.
 func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingID string, q contracts.AttemptNetRecordStopParams) (contracts.NetworkRecording, error) {
-	binding, guards, err := n.lockAttemptBinding(ctx, workspace, bindingID)
+	binding, err := n.lockAttemptBinding(ctx, workspace, bindingID)
 	if err != nil {
 		return contracts.NetworkRecording{}, err
 	}
@@ -77,7 +77,7 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 			recording.StoppedAt = store.Now()
 		}
 		if err == nil {
-			err = n.DB.Batch(ctx, append(guards, store.Doc{Kind: "network_recording", ID: q.RecordingID, Workspace: workspace, Value: recording, Expected: &revision}), "network.recording_stopping", q.RecordingID, nil)
+			err = n.DB.Batch(ctx, []store.Doc{{Kind: "network_recording", ID: q.RecordingID, Workspace: workspace, Value: recording, Expected: &revision}}, "network.recording_stopping", q.RecordingID, nil)
 		}
 	}
 	binding.admission.Unlock()
@@ -106,9 +106,6 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 		wake := n.DB.Wake()
 		pending := false
 		_, _, err := n.DB.Snapshot(readCtx, func(read context.Context) (any, error) {
-			if _, err := n.attemptScopeGuards(read, workspace, binding); err != nil {
-				return nil, err
-			}
 			for {
 				changes, cursor, more, err := n.recordingFlowChanges(read, workspace, bindingID, after, 100)
 				if err != nil {
@@ -219,7 +216,7 @@ func (n *Netplane) StopAttemptRecording(ctx context.Context, workspace, bindingI
 }
 
 func (n *Netplane) publishRecording(ctx context.Context, workspace, bindingID string, recording attemptRecording, archive contracts.NetworkRecordingArchive, replay contracts.NetworkReplayArchive, incompleteReasons []string) (contracts.NetworkRecording, error) {
-	binding, guards, err := n.lockAttemptBinding(ctx, workspace, bindingID)
+	binding, err := n.lockAttemptBinding(ctx, workspace, bindingID)
 	if err != nil {
 		return recording.NetworkRecording, err
 	}
@@ -249,7 +246,7 @@ func (n *Netplane) publishRecording(ctx context.Context, workspace, bindingID st
 		if len(incompleteReasons) != 0 {
 			event["reasons"] = incompleteReasons
 		}
-		err := n.DB.Batch(ctx, append(guards, doc), "network.recording_stopped", recording.RecordingID, event)
+		err := n.DB.Batch(ctx, []store.Doc{doc}, "network.recording_stopped", recording.RecordingID, event)
 		return recording.NetworkRecording, err
 	}
 	if err := contracts.Validate("NetworkRecordingArchive", archive); err != nil {
@@ -279,7 +276,7 @@ func (n *Netplane) publishRecording(ctx context.Context, workspace, bindingID st
 			recording.EvidenceRefs = append(recording.EvidenceRefs, items[1].EvidenceID)
 		}
 		doc.Value = recording
-		return append(guards, doc), []store.EventData{{Workspace: workspace, Kind: "network.recording_stopped", Subject: recording.RecordingID, Data: map[string]any{"complete": true}}}, nil
+		return []store.Doc{doc}, []store.EventData{{Workspace: workspace, Kind: "network.recording_stopped", Subject: recording.RecordingID, Data: map[string]any{"complete": true}}}, nil
 	})
 	if err == nil {
 		release()

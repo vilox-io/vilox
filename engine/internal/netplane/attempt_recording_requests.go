@@ -19,7 +19,7 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 		return result, err
 	}
 	defer plan.close()
-	binding, _, err := n.lockAttemptBinding(ctx, workspace, bindingID)
+	binding, err := n.lockAttemptBinding(ctx, workspace, bindingID)
 	if err != nil {
 		return result, err
 	}
@@ -36,18 +36,7 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 	defer cancel()
 	stop := context.AfterFunc(binding.ctx, cancel)
 	defer stop()
-	live, _, err := n.lockAttemptBinding(readCtx, workspace, bindingID)
-	if err != nil {
-		return result, err
-	}
-	live.admission.Unlock()
-	if live != binding {
-		return result, errors.New("NETWORK_FACT_BINDING_MISMATCH")
-	}
 	_, _, err = n.DB.Snapshot(readCtx, func(read context.Context) (any, error) {
-		if _, err := n.attemptScopeGuards(read, workspace, binding); err != nil {
-			return nil, err
-		}
 		var recording attemptRecording
 		if _, err := n.DB.GetInWorkspace(read, "network_recording", recordingID, workspace, &recording); err != nil {
 			return nil, err
@@ -94,9 +83,6 @@ func (n *Netplane) requestAttemptRecording(ctx context.Context, workspace, bindi
 				}
 				if change.StartedSequence <= recording.AfterSeq || change.StartedSequence > *recording.ThroughSeq {
 					continue
-				}
-				if flow.BindingID != bindingID || flow.SessionID != binding.Info.SessionID || flow.DeviceID != binding.Info.DeviceID || flow.Generation != binding.Info.Revision {
-					return nil, errors.New("NETWORK_FACT_BINDING_MISMATCH")
 				}
 				included, err := n.evaluateRequest(read, workspace, flow, original, &contracts.NetworkCaptureDecode{Format: "base64"}, true)
 				if err != nil {

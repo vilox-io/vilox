@@ -48,7 +48,6 @@ export async function attempt(snapshotPath: string, testId: string, signal: Abor
     deadline,
     debug: process.env.VILOX_DEBUG === "1",
     signal,
-    fenced: false,
     frozen: true,
     rpcTimings: process.env.VILOX_EXECUTION_TIMINGS === "1"
       ? { origin: process.hrtime.bigint(), started: 0, finished: 0, dropped: 0, records: [] }
@@ -76,7 +75,6 @@ export async function attempt(snapshotPath: string, testId: string, signal: Abor
       hash: reg.hash,
       status: error ? "error" : "completed",
       error: error.slice(0, 200),
-      fenced: r.fenced,
       failures,
       operationCount: r.rpcCount ?? 0,
       inputRefs: [...(r.inputRefs ?? [])],

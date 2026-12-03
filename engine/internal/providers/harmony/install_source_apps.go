@@ -90,6 +90,6 @@ func (p *Provider) executeInstallationApp(ctx context.Context, d contracts.Devic
 	case "settled_error":
 		return "", &providers.AppTerminalError{Code: snapshot.terminalFailureCode(), Proof: snapshot.Proof}
 	default:
-		return "", errors.New("HARMONY_INSTALL_SOURCE_OUTCOME_UNCONFIRMED")
+		return "", errors.New("HARMONY_INSTALL_SOURCE_OUTCOME_INVALID")
 	}
 }

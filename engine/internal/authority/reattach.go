@@ -9,10 +9,9 @@ import (
 )
 
 type connectionCall struct {
-	expected contracts.Device
-	done     chan struct{}
-	device   contracts.Device
-	err      error
+	done   chan struct{}
+	device contracts.Device
+	err    error
 }
 
 // A temporary carrier is shared by all callers of the same device. Waiting
@@ -24,9 +23,6 @@ func (a *Authority) Reattach(ctx context.Context, workspace string, expected con
 	a.mu.Lock()
 	if call := a.connections[expected.DeviceID]; call != nil {
 		a.mu.Unlock()
-		if !sameRecoveryGeneration(expected, call.expected) {
-			return expected, errors.New("NATIVE_OWNER_CHANGED")
-		}
 		select {
 		case <-ctx.Done():
 			return expected, ctx.Err()
@@ -36,9 +32,6 @@ func (a *Authority) Reattach(ctx context.Context, workspace string, expected con
 		if err != nil {
 			return current, err
 		}
-		if !sameRecoveryGeneration(expected, current) {
-			return current, errors.New("NATIVE_OWNER_CHANGED")
-		}
 		if current.HoldID != "" {
 			if _, err := a.Hold(ctx, current.HoldID, workspace); err != nil {
 				return current, err
@@ -46,7 +39,7 @@ func (a *Authority) Reattach(ctx context.Context, workspace string, expected con
 		}
 		return current, call.err
 	}
-	call := &connectionCall{expected: expected, done: make(chan struct{})}
+	call := &connectionCall{done: make(chan struct{})}
 	a.connections[expected.DeviceID] = call
 	a.mu.Unlock()
 	call.device, call.err = a.reattach(ctx, workspace, expected)
@@ -64,10 +57,6 @@ func (a *Authority) reattach(ctx context.Context, workspace string, expected con
 	if e != nil {
 		lock.Unlock()
 		return d, e
-	}
-	if !sameRecoveryGeneration(expected, d) {
-		lock.Unlock()
-		return expected, errors.New("NATIVE_OWNER_CHANGED")
 	}
 	source, e := a.completedPreparationBinding(ctx, d)
 	if e != nil {
@@ -130,10 +119,6 @@ func (a *Authority) reattach(ctx context.Context, workspace string, expected con
 		lock.Unlock()
 		return current, e
 	}
-	if !sameRecoveryGeneration(d, current) || !sameRecoveryGeneration(d, attached) {
-		lock.Unlock()
-		return current, errors.New("NATIVE_OWNER_CHANGED")
-	}
 	source, e = a.completedPreparationBinding(ctx, current)
 	if e != nil {
 		lock.Unlock()
@@ -174,7 +159,7 @@ func (a *Authority) connectionFailed(ctx context.Context, expected contracts.Dev
 	defer lock.Unlock()
 	var current contracts.Device
 	revision, err := a.Store.Get(ctx, "device", expected.DeviceID, &current)
-	if err != nil || !sameRecoveryGeneration(expected, current) || current.Control != expected.Control {
+	if err != nil {
 		return
 	}
 	current.Control.Status = "disconnected"

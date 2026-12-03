@@ -26,12 +26,7 @@ func (s *Supervisor) ProjectRunConfiguration(ctx context.Context, workspace, roo
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return configuration, err
 	}
-	cleanupAllowed := true
-	defer func() {
-		if cleanupAllowed {
-			resultErr = errors.Join(resultErr, os.RemoveAll(dir))
-		}
-	}()
+	defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(dir)) }()
 	input := filepath.Join(dir, "input.json")
 	output := filepath.Join(dir, "configuration.json")
 	body, err := json.Marshal(map[string]any{"root": root})
@@ -44,7 +39,6 @@ func (s *Supervisor) ProjectRunConfiguration(ctx context.Context, workspace, roo
 	// This deadline belongs to the configuration compiler process, matching
 	// collection. It never becomes an exploration or model decision deadline.
 	if _, err = s.execute(ctx, []string{"project-config", input, output}, nil, 2*time.Minute); err != nil {
-		cleanupAllowed = !errors.Is(err, ErrWorkerGroupUnconfirmed)
 		return configuration, err
 	}
 	raw, err := os.ReadFile(output)

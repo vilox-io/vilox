@@ -14,10 +14,6 @@ import (
 type inputScope struct {
 	management *contracts.AppOperation
 	workspace  contracts.Workspace
-	revision   int64
-	guards     []store.Doc
-	run        *contracts.Run
-	attempt    *contracts.Attempt
 }
 
 func (a *Authority) workspaceSnapshot(ctx context.Context, workspace string) (contracts.Workspace, int64, error) {
@@ -33,76 +29,16 @@ func (a *Authority) workspaceSnapshot(ctx context.Context, workspace string) (co
 }
 
 func (a *Authority) inputPolicy(ctx context.Context, workspace, attempt string, holder contracts.Hold) (inputScope, error) {
-	current, revision, err := a.workspaceSnapshot(ctx, workspace)
+	current, _, err := a.workspaceSnapshot(ctx, workspace)
 	if err != nil {
 		return inputScope{}, err
 	}
-	guards := []store.Doc{}
-	var runOwner *contracts.Run
-	var attemptOwner *contracts.Attempt
-	if holder.OwnerKind == "run" {
-		var run contracts.Run
-		rr, err := a.Store.GetInWorkspace(ctx, "run", holder.OwnerID, workspace, &run)
-		if err != nil {
-			return inputScope{}, err
-		}
-		guards = append(guards, store.Doc{Kind: "run", ID: holder.OwnerID, Workspace: workspace, Expected: &rr, ReadOnly: true})
-		runOwner = &run
-		if attempt != "" {
-			var record contracts.Attempt
-			ar, err := a.Store.GetInWorkspace(ctx, "attempt", attempt, workspace, &record)
-			if err != nil {
-				return inputScope{}, err
-			}
-			guards = append(guards, store.Doc{Kind: "attempt", ID: attempt, Workspace: workspace, Expected: &ar, ReadOnly: true})
-			attemptOwner = &record
-		}
-	}
 	narrowed, err := a.restrictInputPolicy(ctx, workspace, attempt, holder, current)
-	return inputScope{workspace: narrowed, revision: revision, guards: guards, run: runOwner, attempt: attemptOwner}, err
+	return inputScope{workspace: narrowed}, err
 }
 
-// Both FULL admission barriers compare owner grants inside their write
-// transaction. Other devices may keep updating run progress between barriers;
-// those revisions do not change this input's authority. Workspace, holder,
-// device and every other guard still require their exact captured revision.
-func (a *Authority) commitInputAdmission(ctx context.Context, scope *inputScope, device string, docs []store.Doc, event, id string) error {
-	guard := store.Doc{Kind: "workspace", ID: scope.workspace.WorkspaceID, Workspace: scope.workspace.WorkspaceID, Expected: &scope.revision, ReadOnly: true}
-	all := []store.Doc{guard}
-	for _, guard := range scope.guards {
-		switch {
-		case guard.Kind == "run" && scope.run != nil:
-			previous := *scope.run
-			guard.Expected = nil
-			guard.Check = func(raw json.RawMessage) error {
-				var current contracts.Run
-				if json.Unmarshal(raw, &current) != nil || current.RunID != previous.RunID || current.WorkspaceID != previous.WorkspaceID || current.Kind != previous.Kind || current.DefinitionHash != previous.DefinitionHash || current.SealedAt != previous.SealedAt || current.CancelRequested != previous.CancelRequested || containsString(current.CancelledDeviceIDs, device) != containsString(previous.CancelledDeviceIDs, device) {
-					return store.ErrConflict
-				}
-				return nil
-			}
-		case guard.Kind == "attempt" && scope.attempt != nil:
-			previous := *scope.attempt
-			guard.Expected = nil
-			guard.Check = func(raw json.RawMessage) error {
-				var current contracts.Attempt
-				if json.Unmarshal(raw, &current) != nil || current.AttemptID != previous.AttemptID || current.RunID != previous.RunID || current.DeviceID != previous.DeviceID || current.HoldID != previous.HoldID || current.EpochAtStart != previous.EpochAtStart || current.DefinitionHash != previous.DefinitionHash || current.SealedAt != previous.SealedAt {
-					return store.ErrConflict
-				}
-				return nil
-			}
-		}
-		all = append(all, guard)
-	}
-	all = append(all, docs...)
-	recording, err := a.recordingInputGuard(ctx, scope.workspace.WorkspaceID, device, scope.guards)
-	if err != nil {
-		return err
-	}
-	if recording != nil {
-		all = append(all, *recording)
-	}
-	return a.Store.Batch(ctx, all, event, id, nil)
+func (a *Authority) commitInputAdmission(ctx context.Context, docs []store.Doc, event, id string) error {
+	return a.Store.Batch(ctx, docs, event, id, nil)
 }
 func (a *Authority) restrictInputPolicy(ctx context.Context, workspace, attempt string, holder contracts.Hold, current contracts.Workspace) (contracts.Workspace, error) {
 	var record contracts.Attempt

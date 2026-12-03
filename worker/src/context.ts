@@ -127,7 +127,6 @@ export async function makeContext(
       inputId: randomUUID(),
     }));
     if (result.settlement !== "settled_ok") {
-      if (!["rejected_before_effect", "settled_error"].includes(result.settlement)) r.fenced = true;
       throw new OpError(
         result.settlement === "rejected_before_effect"
           ? "INPUT_REJECTED"

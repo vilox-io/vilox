@@ -21,14 +21,14 @@ func (p *Provider) DiscoverWireless(ctx context.Context) (contracts.WirelessDisc
 	// discovery does not connect, authorize, or establish hardware identity.
 	out, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"discover"}, RequireEmptyStderr: true})
 	if err != nil {
-		return contracts.WirelessDiscovery{}, &providers.CodedCause{Code: "HARMONY_WIRELESS_DISCOVERY_UNCONFIRMED", Cause: err}
+		return contracts.WirelessDiscovery{}, &providers.CodedCause{Code: "HARMONY_WIRELESS_DISCOVERY_INVALID", Cause: err}
 	}
 	if _, err = parseHDCDiscover(out); err != nil {
 		return contracts.WirelessDiscovery{}, err
 	}
 	raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"list", "targets", "-v"}, Timeout: 3 * time.Second, RequireEmptyStderr: true})
 	if err != nil {
-		return contracts.WirelessDiscovery{}, &providers.CodedCause{Code: "HARMONY_WIRELESS_DISCOVERY_UNCONFIRMED", Cause: err}
+		return contracts.WirelessDiscovery{}, &providers.CodedCause{Code: "HARMONY_WIRELESS_DISCOVERY_INVALID", Cause: err}
 	}
 	if _, _, err = parseHDCTargets(raw); err != nil {
 		return contracts.WirelessDiscovery{}, &providers.CodedCause{Code: "HARMONY_WIRELESS_DISCOVERY_INVALID", Cause: err}
@@ -143,7 +143,7 @@ func (p *Provider) ConnectWirelessDebug(ctx context.Context, target string) (pro
 		return providers.WirelessDebugConnection{}, &providers.WirelessDebugError{Code: "HARMONY_WIRELESS_CONNECT_NOT_DISPATCHED", Cause: err}
 	}
 	failure := func(err error) (providers.WirelessDebugConnection, error) {
-		return providers.WirelessDebugConnection{}, &providers.WirelessDebugError{Code: "HARMONY_WIRELESS_CONNECTION_UNCONFIRMED", Dispatched: true, Cause: err}
+		return providers.WirelessDebugConnection{}, &providers.WirelessDebugError{Code: "HARMONY_WIRELESS_CONNECTION_INVALID", Dispatched: true, Cause: err}
 	}
 	// tmode can restart/disconnect the source. Only connect to an explicitly
 	// enabled remote TCP endpoint; no mode changes, removal or fallback occur.
@@ -193,10 +193,7 @@ func (p *Provider) ConnectWirelessDebug(ctx context.Context, target string) (pro
 		if device.DebugTarget != target || device.PlatformIdentityRef != identity || device.Kind == "simulator" {
 			continue
 		}
-		if err := p.verifyDeviceIdentity(ctx, device); err != nil {
-			return failure(err)
-		}
 		return providers.WirelessDebugConnection{Discovery: report, Identity: identity}, nil
 	}
-	return failure(errors.New("HARMONY_WIRELESS_HARDWARE_UNCONFIRMED"))
+	return failure(errors.New("HARMONY_WIRELESS_HARDWARE_MISMATCH"))
 }

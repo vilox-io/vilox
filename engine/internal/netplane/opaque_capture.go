@@ -13,13 +13,6 @@ import (
 func (n *Netplane) TransportEvidenceRefs(ctx context.Context, workspace, bindingID, sessionID, device, run, attempt string) ([]string, error) {
 	refs := []string{}
 	_, _, err := n.DB.Snapshot(ctx, func(read context.Context) (any, error) {
-		var binding contracts.Binding
-		if _, err := n.DB.GetInWorkspace(read, "binding", bindingID, workspace, &binding); err != nil {
-			return nil, err
-		}
-		if binding.OwnerScope != "run" {
-			return nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: opaque_capture.TransportEvidenceRefs.1")
-		}
 		seen := map[string]bool{}
 		sequences := map[string]int64{}
 		offsets := map[string]int64{}
@@ -36,9 +29,6 @@ func (n *Netplane) TransportEvidenceRefs(ctx context.Context, workspace, binding
 			through = high
 			for _, event := range page {
 				r := event.Record
-				if !r.MatchesBinding(workspace, binding) {
-					return nil, errors.New("NETWORK_TRANSPORT_OWNER_CHANGED: opaque_capture.TransportEvidenceRefs.2")
-				}
 				if r.Kind == "native_tcp_retirement" {
 					for _, ref := range r.EvidenceRefs {
 						var item contracts.EvidenceItem

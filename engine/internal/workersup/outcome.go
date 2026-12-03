@@ -17,9 +17,8 @@ func validateAttemptOutcome(result map[string]any, expected ManifestTest) error 
 		return errors.New("DEFINITION_MISMATCH")
 	}
 	status, ok := result["status"].(string)
-	fenced, hasFence := result["fenced"].(bool)
 	message, hasMessage := result["error"].(string)
-	if ok && status == "error" && hasFence && hasMessage && message != "" {
+	if ok && status == "error" && hasMessage && message != "" {
 		raw, present := result["failures"]
 		if !present {
 			return errors.New("WORKER_INVALID_ATTEMPT_OUTCOME")
@@ -39,7 +38,7 @@ func validateAttemptOutcome(result map[string]any, expected ManifestTest) error 
 		first := failures[0]
 		return &AuthorError{Phase: "attempt", Code: first.Code, Message: first.Message, Stack: first.Stack, CauseCode: first.CauseCode, DiagnosticsTruncated: first.DiagnosticsTruncated, Failures: failures}
 	}
-	if !ok || status != "completed" || !hasFence || fenced || !hasMessage || message != "" {
+	if !ok || status != "completed" || !hasMessage || message != "" {
 		return errors.New("WORKER_INVALID_ATTEMPT_OUTCOME")
 	}
 	return nil

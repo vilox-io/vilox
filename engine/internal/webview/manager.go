@@ -101,7 +101,7 @@ func (m *Manager) scopeClosed(s Scope, device string) bool {
 	return m.shuttingDown || m.closed[ownerKey(s)] || m.closed[ownerKey(s)+"\x00"+device] || s.AttemptID != "" && m.closedAttempts[attemptKey(s.WorkspaceID, s.AttemptID)]
 }
 
-func (m *Manager) validate(ctx context.Context, s Scope, d contracts.Device, anchor NativeAnchor, allowActive bool) error {
+func (m *Manager) validate(s Scope, d contracts.Device, anchor NativeAnchor) error {
 	if m.db == nil || m.evidence == nil || s.WorkspaceID == "" || s.HoldID == "" || s.OwnerID == "" || s.App == "" || d.DeviceID == "" {
 		return errors.New("WEBVIEW_ENGINE_SCOPE_REQUIRED")
 	}
@@ -111,22 +111,8 @@ func (m *Manager) validate(ctx context.Context, s Scope, d contracts.Device, anc
 	if closed {
 		return errors.New("WEBVIEW_OWNER_OR_ATTEMPT_CLOSED")
 	}
-	var hold contracts.Hold
-	if _, err := m.db.GetInWorkspace(ctx, "hold", s.HoldID, s.WorkspaceID, &hold); err != nil || hold.DeviceID != d.DeviceID || hold.State != "active" {
-		return errors.New("WEBVIEW_HOLD_CHANGED")
-	}
-	var current contracts.Device
-	if _, err := m.db.Get(ctx, "device", d.DeviceID, &current); err != nil || current.HoldID != s.HoldID || current.Epoch != d.Epoch || current.SessionID != d.SessionID || !allowActive && current.ActiveInputID != "" {
-		return errors.New("WEBVIEW_DEVICE_CONTEXT_CHANGED")
-	}
 	if anchor.AnchorID == "" || anchor.WorkspaceID != s.WorkspaceID || anchor.HoldID != s.HoldID || anchor.OwnerID != s.OwnerID || anchor.DeviceID != d.DeviceID || anchor.AppContext != s.App || anchor.Epoch != d.Epoch || anchor.SessionID != d.SessionID || anchor.InputStateHash == "" {
 		return errors.New("WEBVIEW_NATIVE_ANCHOR_REQUIRED")
-	}
-	if s.AttemptID != "" {
-		var attempt contracts.Attempt
-		if _, err := m.db.GetInWorkspace(ctx, "attempt", s.AttemptID, s.WorkspaceID, &attempt); err != nil || attempt.Lifecycle != "running" || attempt.SealedAt != "" {
-			return errors.New("WEBVIEW_ATTEMPT_NOT_RUNNING")
-		}
 	}
 	return nil
 }
@@ -187,13 +173,13 @@ func (m *Manager) browser(ctx context.Context, s Scope, d contracts.Device, fres
 	return value, nil
 }
 func (m *Manager) Targets(ctx context.Context, s Scope, d contracts.Device, anchor NativeAnchor) ([]Target, error) {
-	if err := m.validate(ctx, s, d, anchor, false); err != nil {
+	if err := m.validate(s, d, anchor); err != nil {
 		return nil, err
 	}
 	browser, err := m.browser(ctx, s, d, false)
 	if err != nil {
 		if errors.Is(err, ErrNoTargets) {
-			return []Target{}, m.validate(ctx, s, d, anchor, false)
+			return []Target{}, m.validate(s, d, anchor)
 		}
 		return nil, err
 	}
@@ -214,7 +200,7 @@ func (m *Manager) Targets(ctx context.Context, s Scope, d contracts.Device, anch
 			return nil, errors.New("WEBVIEW_CROSS_APP_TARGET_REJECTED")
 		}
 	}
-	if err := m.validate(ctx, s, d, anchor, false); err != nil {
+	if err := m.validate(s, d, anchor); err != nil {
 		return nil, err
 	}
 	return inventory.Targets, nil
@@ -227,7 +213,7 @@ func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 		}
 		s.DebugPort = int(request.DebugPort)
 	}
-	if err := m.validate(ctx, s, d, anchor, false); err != nil {
+	if err := m.validate(s, d, anchor); err != nil {
 		return Binding{}, err
 	}
 	if request.URL == "" || len(request.URL) > 16384 || validateRoots(request.RootPath) != nil {
@@ -240,7 +226,7 @@ func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 	}
 	browser.mu.Lock()
 	defer browser.mu.Unlock()
-	if err := m.validate(ctx, s, d, anchor, false); err != nil {
+	if err := m.validate(s, d, anchor); err != nil {
 		return Binding{}, err
 	}
 	if browser.closed {
@@ -347,7 +333,7 @@ func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 	if before != after {
 		return Binding{}, errors.New("WEBVIEW_APP_OWNER_CHANGED")
 	}
-	if err := m.validate(ctx, s, d, anchor, false); err != nil {
+	if err := m.validate(s, d, anchor); err != nil {
 		return Binding{}, err
 	}
 	binding := Binding{ContextID: store.ID("web"), DeviceID: d.DeviceID, App: s.App, TargetID: targetID, URL: request.URL, DocumentID: documentID, RootPath: append([]Root{}, request.RootPath...), Epoch: d.Epoch, SessionID: d.SessionID, NativeAnchorID: anchor.AnchorID}
@@ -381,7 +367,7 @@ func objectArg(id string) map[string]any { return map[string]any{"objectId": id}
 func valueArg(value any) map[string]any  { return map[string]any{"value": value} }
 
 func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anchor NativeAnchor, request InspectRequest) (Inspection, error) {
-	if err := m.validate(ctx, s, d, anchor, false); err != nil {
+	if err := m.validate(s, d, anchor); err != nil {
 		return Inspection{}, err
 	}
 	if err := validateSelector(request.Selector); err != nil {
@@ -443,7 +429,7 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anch
 	if owner != entry.owner.owner {
 		return Inspection{}, errors.New("WEBVIEW_APP_OWNER_CHANGED")
 	}
-	if err := m.validate(ctx, s, d, anchor, false); err != nil {
+	if err := m.validate(s, d, anchor); err != nil {
 		return Inspection{}, err
 	}
 	binding := entry.binding
@@ -522,11 +508,8 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	if action.App != entry.scope.App || command.SessionID != d.SessionID || d.Epoch != entry.binding.Epoch || d.SessionID != entry.binding.SessionID {
 		return reject("web context identity differs")
 	}
-	if err := m.validate(ctx, entry.scope, d, anchor, true); err != nil {
+	if err := m.validate(entry.scope, d, anchor); err != nil {
 		return reject(err.Error())
-	}
-	if _, err := m.db.GetInWorkspace(ctx, "input", command.RequestID, entry.scope.WorkspaceID, &admitted); err != nil || admitted.DeviceID != d.DeviceID || admitted.Operation != command.Operation || admitted.CertaintyMode != "verified_tool_receipt" || admitted.StudioState != "dispatching" || d.ActiveInputID != command.RequestID {
-		return reject("Authority input admission required")
 	}
 	entry.owner.mu.Lock()
 	defer entry.owner.mu.Unlock()
@@ -543,7 +526,7 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	if entry.owner.closed || err != nil || owner != entry.owner.owner {
 		return reject("App owner changed before DOM input")
 	}
-	if err := m.validate(ctx, entry.scope, d, anchor, true); err != nil {
+	if err := m.validate(entry.scope, d, anchor); err != nil {
 		return reject(err.Error())
 	}
 	m.mu.Lock()

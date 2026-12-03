@@ -168,7 +168,7 @@ func (m *ManagedProcesses) StopAndWait(ctx context.Context, key string) error {
 	case <-child.Done:
 		return child.ObserverError
 	case <-reaped.C:
-		return errors.New("OWNED_LAUNCHER_TERMINATION_UNCONFIRMED")
+		return errors.New("owned launcher did not exit after termination")
 	}
 }
 

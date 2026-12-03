@@ -41,12 +41,12 @@ func coverageRevisionKey(workspace, id string, revision int64) string {
 // The project file is the editable authority. These methods only index exact
 // author bytes and retain extracted source snapshots; they never author cases.
 func (o *Orchestrator) PreviewCoverage(ctx context.Context, workspace, path string) (contracts.CoveragePreview, error) {
-	preview, _, _, err := o.previewCoverage(ctx, workspace, path)
+	preview, _, err := o.previewCoverage(ctx, workspace, path)
 	return preview, err
 }
 
 func (o *Orchestrator) ImportCoverage(ctx context.Context, workspace, path, sourceHash string, expectedRevision int64) (contracts.CoverageRevision, error) {
-	preview, guard, headRevision, err := o.previewCoverage(ctx, workspace, path)
+	preview, headRevision, err := o.previewCoverage(ctx, workspace, path)
 	if err != nil {
 		return contracts.CoverageRevision{}, err
 	}
@@ -68,7 +68,7 @@ func (o *Orchestrator) ImportCoverage(ctx context.Context, workspace, path, sour
 	} else {
 		head.Expected = &headRevision
 	}
-	err = o.Store.Batch(ctx, []store.Doc{guard, head, {
+	err = o.Store.Batch(ctx, []store.Doc{head, {
 		Kind: "coverage_revision", ID: coverageRevisionKey(workspace, revision.CoverageID, revision.Revision),
 		Workspace: workspace, Value: revision, CreateOnly: true,
 	}}, "coverage.imported", revision.CoverageID, map[string]any{"coverageId": revision.CoverageID, "revision": revision.Revision})
@@ -451,22 +451,22 @@ func coverageBindingTest(cell contracts.CoverageCell, binding contracts.Coverage
 	return test, true, ""
 }
 
-func (o *Orchestrator) previewCoverage(ctx context.Context, workspace, path string) (contracts.CoveragePreview, store.Doc, int64, error) {
+func (o *Orchestrator) previewCoverage(ctx context.Context, workspace, path string) (contracts.CoveragePreview, int64, error) {
 	result := contracts.CoveragePreview{}
-	w, guard, err := o.workspaceBoundary(ctx, workspace)
+	w, err := o.workspaceRecord(ctx, workspace)
 	if err != nil {
-		return result, guard, 0, err
+		return result, 0, err
 	}
 	if !strings.EqualFold(filepath.Ext(path), ".json") {
-		return result, guard, 0, errors.New("COVERAGE_PATH_INVALID")
+		return result, 0, errors.New("COVERAGE_PATH_INVALID")
 	}
 	raw, err := coverageProjectFile(ctx, w.Root, path, maxContextFileBytes)
 	if err != nil {
-		return result, guard, 0, err
+		return result, 0, err
 	}
 	manifest, err := coverageManifest(raw)
 	if err != nil {
-		return result, guard, 0, err
+		return result, 0, err
 	}
 	result = contracts.CoveragePreview{CoverageID: manifest.ID, SourcePath: filepath.ToSlash(filepath.Clean(path)), SourceHash: digest.Hash(raw), Manifest: manifest, Cells: []contracts.CoverageCell{}, Documents: []contracts.CoverageDocument{}, Delta: contracts.CoverageDelta{Added: []string{}, Changed: []string{}, Retired: []string{}}}
 	var head contracts.CoverageAssetSummary
@@ -474,16 +474,16 @@ func (o *Orchestrator) previewCoverage(ctx context.Context, workspace, path stri
 	previous := contracts.CoverageRevision{Cells: []contracts.CoverageCell{}, Documents: []contracts.CoverageDocument{}}
 	if err == nil {
 		if head.CoverageID != manifest.ID || head.Revision != headRevision {
-			return result, guard, 0, errors.New("COVERAGE_REVISION_INVALID")
+			return result, 0, errors.New("COVERAGE_REVISION_INVALID")
 		}
 		result.BaseRevision = head.Revision
 		previous, err = o.coverageRevision(ctx, workspace, manifest.ID, head.Revision)
 	}
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return result, guard, 0, err
+		return result, 0, err
 	}
 	if err != nil && result.BaseRevision != 0 {
-		return result, guard, 0, errors.New("COVERAGE_REVISION_INVALID")
+		return result, 0, errors.New("COVERAGE_REVISION_INVALID")
 	}
 	documents := coverageDocuments{reads: map[string]coverageDocumentRead{}}
 	sources, sourceIssues := map[string]contracts.CoverageSource{}, map[string]string{}
@@ -491,7 +491,7 @@ func (o *Orchestrator) previewCoverage(ctx context.Context, workspace, path stri
 		sources[source.ID] = source
 		read, err := o.coverageDocument(ctx, workspace, source.Path, &documents)
 		if err != nil {
-			return result, guard, 0, err
+			return result, 0, err
 		}
 		if read.issue != "" {
 			sourceIssues[source.ID] = read.issue
@@ -520,7 +520,7 @@ func (o *Orchestrator) previewCoverage(ctx context.Context, workspace, path stri
 				for _, proof := range cell.StaticProofs {
 					read, err := o.coverageDocument(ctx, workspace, proof.Path, &documents)
 					if err != nil {
-						return result, guard, 0, err
+						return result, 0, err
 					}
 					if read.issue != "" {
 						coverageIssue(&cell, "COVERAGE_STATIC_PROOF_UNAVAILABLE", "Declared static result artifact cannot be read as a supported document.", "conflict")
@@ -534,7 +534,7 @@ func (o *Orchestrator) previewCoverage(ctx context.Context, workspace, path stri
 					if !exists {
 						frozen, err = o.coverageDefinition(ctx, workspace, binding.DefinitionHash)
 						if err != nil {
-							return result, guard, 0, err
+							return result, 0, err
 						}
 						definitions[binding.DefinitionHash] = frozen
 					}
@@ -554,7 +554,7 @@ func (o *Orchestrator) previewCoverage(ctx context.Context, workspace, path stri
 					ParentID string                 `json:"parentId"`
 				}{Cell: cell, ParentID: requirement.ParentID})
 				if err != nil {
-					return result, guard, 0, err
+					return result, 0, err
 				}
 				cell.RowDigest = digest.Hash(row)
 				result.Cells = append(result.Cells, cell)
@@ -604,8 +604,5 @@ func (o *Orchestrator) previewCoverage(ctx context.Context, workspace, path stri
 	for _, values := range [][]string{result.Delta.Added, result.Delta.Changed, result.Delta.Retired} {
 		sort.Strings(values)
 	}
-	if err := o.checkWorkspaceRevision(ctx, guard); err != nil {
-		return result, guard, 0, err
-	}
-	return result, guard, headRevision, nil
+	return result, headRevision, nil
 }

@@ -22,25 +22,20 @@ func (n *Netplane) claimEndpointRoute(ctx context.Context, expected Session, rou
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	l := n.listeners[expected.SessionID]
-	if n.shuttingDown || !listenerLive(l) || !sameSession(l.session, expected) || expected.State != "paused" {
+	if n.shuttingDown || !listenerLive(l) || l.session.WorkspaceID != expected.WorkspaceID || l.session.State != "paused" {
 		return errors.New("PROXY_ENDPOINT_OWNER_CHANGED")
 	}
 	e := l.endpoints[route.AttemptID]
 	if e == nil || e.closing || e.info.State != "planned" || e.info.RouteID != "" || e.info.PlatformIdentityRef != route.PlatformIdentityRef || route.WorkspaceID != expected.WorkspaceID || route.State != "planned" || route.RouteID == "" {
 		return errors.New("PROXY_ENDPOINT_OWNER_CHANGED")
 	}
-	var stored contracts.NetworkAttemptEndpoint
-	revision, err := n.DB.GetInWorkspace(ctx, "network_endpoint", e.info.EndpointID, expected.WorkspaceID, &stored)
-	if err != nil || stored.RouteID != "" || stored.State != "planned" {
-		return errors.New("PROXY_ENDPOINT_OWNER_CHANGED")
-	}
-	var session Session
-	sessionRevision, err := n.DB.GetInWorkspace(ctx, "network_session", expected.SessionID, expected.WorkspaceID, &session)
+	revision, err := n.DB.GetInWorkspace(ctx, "network_endpoint", e.info.EndpointID, expected.WorkspaceID, &contracts.NetworkAttemptEndpoint{})
 	if err != nil {
-		return errors.New("PROXY_ENDPOINT_OWNER_CHANGED")
+		return err
 	}
+	stored := e.info
 	stored.RouteID = route.RouteID
-	docs := []store.Doc{{Kind: "network_session", ID: session.SessionID, Workspace: session.WorkspaceID, Expected: &sessionRevision, ReadOnly: true}, {Kind: "network_endpoint", ID: stored.EndpointID, Workspace: session.WorkspaceID, Value: stored, Expected: &revision}, {Kind: "proxy_route", ID: route.RouteID, Workspace: session.WorkspaceID, Value: route, CreateOnly: true}}
+	docs := []store.Doc{{Kind: "network_endpoint", ID: stored.EndpointID, Workspace: expected.WorkspaceID, Value: stored, Expected: &revision}, {Kind: "proxy_route", ID: route.RouteID, Workspace: expected.WorkspaceID, Value: route, CreateOnly: true}}
 	if err := n.DB.Batch(ctx, docs, "network.endpoint_route_planned", stored.EndpointID, nil); err != nil {
 		return err
 	}

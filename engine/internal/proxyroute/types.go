@@ -11,16 +11,13 @@ import (
 type Route = contracts.ProxyRoute
 type Request = contracts.ProxyRouteRequest
 
-// PlanProxyRoute is read-only. OpenProxyRoute dispatches one planned
-// operation; neither an uncertain dispatch nor engine recovery may replay it.
+// PlanProxyRoute is read-only. OpenProxyRoute dispatches one planned operation.
 type Adapter interface {
 	PlanProxyRoute(context.Context, contracts.Device, string, int64) (map[string]string, error)
 	OpenProxyRoute(context.Context, Route) (string, error)
 	// Close uses the current observation controller for the original physical
 	// device/boot. beforeDispatch must succeed immediately before removal.
 	CloseProxyRoute(context.Context, Route, contracts.Device, func() error) (string, error)
-	// ConfirmProxyRouteAbsent never changes the carrier. A dispatched close
-	// whose outcome is unknown can only be settled by this read-only operation.
 	ConfirmProxyRouteAbsent(context.Context, Route) (string, error)
 	VerifyProxyRoute(context.Context, Route) error
 }

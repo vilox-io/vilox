@@ -322,7 +322,7 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 		return result, err
 	}
 	defer plan.close()
-	binding, _, err := n.lockAttemptBinding(ctx, workspace, bindingID)
+	binding, err := n.lockAttemptBinding(ctx, workspace, bindingID)
 	if err != nil {
 		return result, err
 	}
@@ -358,34 +358,6 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 	for {
 		wake := n.DB.Wake()
 		_, _, err := n.DB.Snapshot(queryCtx, func(read context.Context) (any, error) {
-			guards, err := n.attemptScopeGuards(read, workspace, binding)
-			if err != nil {
-				return nil, err
-			}
-			if readOnly {
-				// The ordinary native barrier checks these owners through its
-				// carrier. A committed-only read checks the same DB guards here.
-				for _, guard := range guards {
-					var raw json.RawMessage
-					var revision int64
-					if guard.Workspace == "" {
-						revision, err = n.DB.Get(read, guard.Kind, guard.ID, &raw)
-					} else {
-						revision, err = n.DB.GetInWorkspace(read, guard.Kind, guard.ID, guard.Workspace, &raw)
-					}
-					if err != nil {
-						return nil, err
-					}
-					if guard.Expected != nil && revision != *guard.Expected {
-						return nil, store.ErrConflict
-					}
-					if guard.Check != nil {
-						if err := guard.Check(raw); err != nil {
-							return nil, err
-						}
-					}
-				}
-			}
 			for {
 				changes, cursor, more, err := n.DB.NetworkFlowChanges(read, workspace, bindingID, after, 100)
 				if err != nil {
@@ -395,9 +367,6 @@ func (n *Netplane) requestAttempt(ctx context.Context, workspace, bindingID stri
 					var flow contracts.Flow
 					if err := contracts.DecodeJSON(change.Body, &flow); err != nil {
 						return nil, err
-					}
-					if flow.BindingID != bindingID {
-						return nil, errors.New("NETWORK_FACT_BINDING_MISMATCH")
 					}
 					value, err := n.evaluateRequest(read, workspace, flow, plan, decode, capture)
 					if err != nil {

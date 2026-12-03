@@ -36,14 +36,8 @@ func (n *Netplane) SaveRules(ctx context.Context, workspace string, rules []Rule
 	if err := ValidateRules(ctx, rules); err != nil {
 		return result, err
 	}
-	var current contracts.Workspace
-	version, err := n.DB.GetScoped(ctx, "workspace", workspace, workspace, &current)
-	if err != nil {
-		return result, err
-	}
 	result = RuleRevision{Revision: store.ID("rules"), WorkspaceID: workspace, Rules: rules, RulesHash: rulesHash(rules), CreatedAt: store.Now()}
 	err = n.DB.Batch(ctx, []store.Doc{
-		{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &version, ReadOnly: true},
 		{Kind: "network_rule_revision", ID: result.Revision, Workspace: workspace, Value: result, CreateOnly: true},
 	}, "network.rules_saved", result.Revision, nil)
 	return result, err
@@ -54,10 +48,5 @@ func (n *Netplane) ApplyRevision(ctx context.Context, workspace, revision string
 	if _, err := n.DB.GetScoped(ctx, "network_rule_revision", revision, workspace, &saved); err != nil {
 		return nil, err
 	}
-	var current contracts.Workspace
-	version, err := n.DB.GetScoped(ctx, "workspace", workspace, workspace, &current)
-	if err != nil {
-		return nil, err
-	}
-	return n.apply(ctx, workspace, sessions, expected, saved, version, selections)
+	return n.apply(ctx, workspace, sessions, expected, saved, selections)
 }

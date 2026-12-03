@@ -16,11 +16,11 @@ func (p *Provider) ValidateInstallArtifact(ctx context.Context, d contracts.Devi
 	if err != nil || m.App.BundleName != app {
 		return errors.New("FROZEN_HAP_BUNDLE_ID_MISMATCH")
 	}
-	if err = p.verifyDeviceIdentity(ctx, d); err != nil {
+	if err = validateDeviceIdentity(d); err != nil {
 		return err
 	}
 	if m.App.MinAPIVersion < 1 {
-		return errors.New("HAP_MIN_API_UNCONFIRMED")
+		return errors.New("HAP_MIN_API_INVALID")
 	}
 	api, err := p.targetAPI(ctx, d)
 	if err != nil {
@@ -31,19 +31,19 @@ func (p *Provider) ValidateInstallArtifact(ctx context.Context, d contracts.Devi
 	// Harmony distribution SDK encodes X.Y.Z * 1000 + OpenHarmony API.
 	if minimum >= 1000000 {
 		if m.App.CompileSDKType != "HarmonyOS" {
-			return errors.New("HAP_SDK_TYPE_UNCONFIRMED")
+			return errors.New("HAP_SDK_TYPE_INVALID")
 		}
 		raw, err = p.shell(ctx, d, []string{"param", "get", "const.product.os.dist.apiversion"})
 		dist, e := strconv.Atoi(strings.TrimSpace(string(raw)))
 		if err != nil || e != nil || dist < 1 {
-			return errors.New("HARMONY_TARGET_DISTRIBUTION_UNCONFIRMED")
+			return errors.New("HARMONY_TARGET_DISTRIBUTION_INVALID")
 		}
 		if dist < minimum/1000 {
 			return errors.New("HAP_MIN_DISTRIBUTION_NOT_SUPPORTED")
 		}
 		minimum %= 1000
 		if minimum < 1 {
-			return errors.New("HAP_MIN_API_UNCONFIRMED")
+			return errors.New("HAP_MIN_API_INVALID")
 		}
 	}
 	if api < minimum {
@@ -64,7 +64,7 @@ func (p *Provider) ValidateInstallArtifact(ctx context.Context, d contracts.Devi
 	if len(abis) > 0 {
 		raw, err = p.shell(ctx, d, []string{"param", "get", "const.product.cpu.abilist"})
 		if err != nil {
-			return errors.New("HARMONY_TARGET_ABI_UNCONFIRMED")
+			return errors.New("HARMONY_TARGET_ABI_INVALID")
 		}
 		matched := false
 		for _, abi := range strings.FieldsFunc(strings.TrimSpace(string(raw)), func(r rune) bool { return r == ',' || r == ' ' }) {
@@ -83,7 +83,7 @@ func (p *Provider) targetAPI(ctx context.Context, d contracts.Device) (int, erro
 	raw, err := p.shell(ctx, d, []string{"param", "get", "const.ohos.apiversion"})
 	api, parseErr := strconv.Atoi(strings.TrimSpace(string(raw)))
 	if err != nil || parseErr != nil || api < 1 {
-		return 0, errors.New("HARMONY_TARGET_API_UNCONFIRMED")
+		return 0, errors.New("HARMONY_TARGET_API_INVALID")
 	}
 	return api, nil
 }

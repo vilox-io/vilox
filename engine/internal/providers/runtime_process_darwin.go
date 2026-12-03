@@ -35,17 +35,17 @@ func ReadRuntimeProcess(pid int) (RuntimeProcessIdentity, bool, error) {
 		return RuntimeProcessIdentity{}, false, nil
 	case 1:
 		if int(info.pbi_pid) != pid {
-			return RuntimeProcessIdentity{}, false, errors.New("RUNTIME_PROCESS_IDENTITY_CHANGED")
+			return RuntimeProcessIdentity{}, false, errors.New("libproc returned a different process")
 		}
 		return RuntimeProcessIdentity{PID: pid, UID: int(info.pbi_uid), Seconds: uint64(info.pbi_start_tvsec), Microseconds: uint64(info.pbi_start_tvusec), Executable: C.GoString(&path[0])}, true, nil
 	default:
-		return RuntimeProcessIdentity{}, false, errors.New("RUNTIME_PROCESS_IDENTITY_UNCONFIRMED")
+		return RuntimeProcessIdentity{}, false, errors.New("libproc returned no process identity")
 	}
 }
 func ReadHostRuntimeBoot() (string, error) {
 	var value [128]byte
 	if C.vilox_host_boot((*C.char)(unsafe.Pointer(&value[0])), C.size_t(len(value))) != 0 {
-		return "", errors.New("HOST_BOOT_IDENTITY_UNCONFIRMED")
+		return "", errors.New("host boot identity unavailable")
 	}
 	return strings.TrimRight(string(value[:]), "\x00"), nil
 }

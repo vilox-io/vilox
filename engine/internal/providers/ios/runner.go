@@ -13,7 +13,7 @@ func plannedRunner(record contracts.PreparationRecord) (string, error) {
 	name := providers.Parameter(record, "runnerExecutableName")
 	if providers.Parameter(record, "runnerBundleId") != runnerBundleID || name == "" ||
 		name == "." || name == ".." || filepath.Base(name) != name || strings.ContainsAny(name, "\\\x00\r\n") {
-		return "", errors.New("IOS_RUNNER_PLAN_UNCONFIRMED")
+		return "", errors.New("invalid iOS Runner plan")
 	}
 	return name, nil
 }

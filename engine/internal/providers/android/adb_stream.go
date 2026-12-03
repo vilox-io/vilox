@@ -51,9 +51,6 @@ func (p *Provider) nativeProviderOnTransport(transport *lifecycleTransport) *pro
 		if err != nil {
 			return nil, err
 		}
-		if err := transport.verify(ctx); err != nil {
-			return nil, err
-		}
 		return openNativeAgentOnTransport(endpoint, u, transport)
 	}
 	return &scoped

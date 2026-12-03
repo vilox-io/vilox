@@ -143,9 +143,6 @@ func (record *flowCapture) publishStage(ctx context.Context, view contracts.Flow
 		view.RequestBodyRef, view.RequestHash, view.RequestSize = current.RequestBodyRef, current.RequestHash, current.RequestSize
 	}
 	if current.MockState != nil {
-		if view.MockState != nil && *view.MockState != *current.MockState {
-			return errors.New("NETWORK_MOCK_ALLOCATION_CHANGED")
-		}
 		// A commit receipt can be lost after the durable allocation. A later
 		// capture failure must not overwrite that original decision with nil.
 		view.MockState, record.flow.MockState = current.MockState, current.MockState

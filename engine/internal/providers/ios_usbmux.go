@@ -48,11 +48,11 @@ func ReadIOSMuxDevices(mux *goios.UsbMuxConnection) ([]goios.DeviceEntry, error)
 	}
 	var devices goios.DeviceList
 	if _, err := plist.Unmarshal(message.Payload, &devices); err != nil || devices.DeviceList == nil {
-		return nil, errors.New("IOS_USBMUX_INVENTORY_UNCONFIRMED")
+		return nil, errors.New("invalid usbmux device inventory")
 	}
 	for _, device := range devices.DeviceList {
 		if device.DeviceID <= 0 || device.Properties.SerialNumber == "" || strings.ContainsAny(device.Properties.SerialNumber, " \t\r\n") {
-			return nil, errors.New("IOS_USBMUX_INVENTORY_UNCONFIRMED")
+			return nil, errors.New("invalid usbmux device inventory")
 		}
 	}
 	return devices.DeviceList, nil

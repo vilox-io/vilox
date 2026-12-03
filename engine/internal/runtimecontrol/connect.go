@@ -15,7 +15,7 @@ var ErrEngineClosing = errors.New("ENGINE_CLOSING")
 
 // Connect verifies the registry and live instance before returning the operator
 // client. Auto-start can replace a proven exited process with the same installed
-// payload. A live or unconfirmed process and an explicit stop are respected.
+// payload. A live process and an explicit stop are respected.
 func Connect(ctx context.Context, launch Launch, start bool) (*client.Client, error) {
 	var status Status
 	var err error
