@@ -41,33 +41,48 @@ func runPlanHash(plan RunPlan) string {
 
 // Selection is part of the frozen run policy. Keep the original author bundle,
 // test IDs and assertions; only the immutable expected work is narrowed.
-func selectedTests(definition workersup.Definition) ([]workersup.ManifestTest, error) {
+func selectedTests(definition workersup.Definition, runTestIDs []string) ([]workersup.ManifestTest, error) {
 	rawRun, exists := definition.Config["run"]
-	if !exists {
-		return definition.Manifest, nil
+	frozen := definition.Manifest
+	if exists {
+		run, ok := rawRun.(map[string]any)
+		if !ok {
+			return nil, errors.New("INVALID_PROJECT_RUN_POLICY")
+		}
+		if raw, selected := run["testIds"]; selected {
+			bytes, err := json.Marshal(raw)
+			var ids []string
+			if err != nil || json.Unmarshal(bytes, &ids) != nil || len(ids) == 0 {
+				return nil, errors.New("INVALID_RUN_TEST_SELECTION")
+			}
+			wanted := map[string]bool{}
+			for _, id := range ids {
+				if id == "" || wanted[id] {
+					return nil, errors.New("INVALID_RUN_TEST_SELECTION")
+				}
+				wanted[id] = true
+			}
+			frozen = []workersup.ManifestTest{}
+			for _, test := range definition.Manifest {
+				if wanted[test.TestID] {
+					frozen = append(frozen, test)
+					delete(wanted, test.TestID)
+				}
+			}
+			if len(wanted) != 0 {
+				return nil, errors.New("RUN_TEST_SELECTION_NOT_FOUND")
+			}
+		}
 	}
-	run, ok := rawRun.(map[string]any)
-	if !ok {
-		return nil, errors.New("INVALID_PROJECT_RUN_POLICY")
-	}
-	raw, selected := run["testIds"]
-	if !selected {
-		return definition.Manifest, nil
-	}
-	bytes, err := json.Marshal(raw)
-	var ids []string
-	if err != nil || json.Unmarshal(bytes, &ids) != nil || len(ids) == 0 {
-		return nil, errors.New("INVALID_RUN_TEST_SELECTION")
+	if len(runTestIDs) == 0 {
+		return frozen, nil
 	}
 	wanted := map[string]bool{}
-	for _, id := range ids {
-		if id == "" || wanted[id] {
-			return nil, errors.New("INVALID_RUN_TEST_SELECTION")
-		}
+	for _, id := range runTestIDs {
 		wanted[id] = true
 	}
 	result := []workersup.ManifestTest{}
-	for _, test := range definition.Manifest {
+	for _, test := range frozen {
 		if wanted[test.TestID] {
 			result = append(result, test)
 			delete(wanted, test.TestID)
@@ -118,7 +133,7 @@ func makeRunPlan(r contracts.Run, definition workersup.Definition) (RunPlan, err
 		}
 		seen[test.TestID] = true
 	}
-	tests, err := selectedTests(definition)
+	tests, err := selectedTests(definition, r.TestIDs)
 	if err != nil {
 		return plan, err
 	}

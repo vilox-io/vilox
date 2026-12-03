@@ -109,7 +109,7 @@ func (o *Orchestrator) validateDefinition(ctx context.Context, d workersup.Defin
 	if _, err := frozenMockScopes(d.Config); err != nil {
 		return err
 	}
-	if _, err := selectedTests(d); err != nil {
+	if _, err := selectedTests(d, nil); err != nil {
 		return err
 	}
 	if err := validateAuthorBudgets(d); err != nil {

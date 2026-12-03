@@ -133,7 +133,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		if kind == "" {
 			kind = "regression"
 		}
-		return s.Orchestrator.Start(ctx, ws, str(x, "definitionHash"), stringsParam(x, "deviceIds"), kind, orchestrator.StartOptions{CoverageTargets: targets, AllowFlaky: boolean(x, "allowFlaky"), Debug: boolean(x, "debug"), SourceRunID: str(x, "sourceRunId")})
+		return s.Orchestrator.Start(ctx, ws, str(x, "definitionHash"), stringsParam(x, "deviceIds"), kind, orchestrator.StartOptions{CoverageTargets: targets, TestIDs: stringsParam(x, "testIds"), AllowFlaky: boolean(x, "allowFlaky"), Debug: boolean(x, "debug"), SourceRunID: str(x, "sourceRunId")})
 	case "run.list":
 		limit, err := decodeParams[int](x["limit"])
 		if err != nil {
