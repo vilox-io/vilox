@@ -47,6 +47,8 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         UiAutomation::class.java.getMethod("syncInputTransactions") else null
     private val eventGeneration = CaptureGeneration()
     private val eventSignal = Object()
+    private val descendantPrefetch = AccessibilityNodeInfo.FLAG_PREFETCH_DESCENDANTS_DEPTH_FIRST or
+        AccessibilityNodeInfo.FLAG_PREFETCH_UNINTERRUPTIBLE
     init { ui.setOnAccessibilityEventListener { event ->
         if (eventGeneration.record(event.eventType, event.windowId, event.contentChangeTypes, event.eventTime)) {
             synchronized(eventSignal) { eventSignal.notifyAll() }
@@ -257,7 +259,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             val childStarted = SystemClock.elapsedRealtimeNanos()
             // Measures the public lookup, including cache hits and SDK waiting;
             // it is not a claim that each lookup caused a remote transaction.
-            val child = try { node.getChild(index) }
+            val child = try { if (Build.VERSION.SDK_INT >= 33) node.getChild(index, descendantPrefetch) else node.getChild(index) }
                 finally { budget.childLookup(SystemClock.elapsedRealtimeNanos() - childStarted) }
             if (fresh && child == null) throw StableCapture.Changed("child_unavailable")
             val found = tree(child, width, height, capture, "$path/$index", budget, targets, fresh, clip, deadline, current,
@@ -353,7 +355,8 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
     private fun windows(): List<CaptureWindow> = readWindows { null }.first
 
     private fun topApplicationRoot(windows: List<AccessibilityWindowInfo>): AccessibilityNodeInfo? =
-        windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.maxByOrNull { it.layer }?.root
+        windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.maxByOrNull { it.layer }
+            ?.let { if (Build.VERSION.SDK_INT >= 33) it.getRoot(descendantPrefetch) else it.root }
 
     @Suppress("DEPRECATION")
     private fun activeRoot(): AccessibilityNodeInfo? {
