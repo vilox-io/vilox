@@ -45,17 +45,19 @@ if args.project == 'device/harmony':
    Path(temporary).unlink(missing_ok=True)
 if args.bridge_only:print('Harmony UiTest bridge material '+('verified' if args.check_bridge else 'generated'));raise SystemExit(0)
 app_manifest=project/'AppScope/app.json5'
-original_manifest=app_manifest.read_bytes() if args.project == 'device/harmony' else None
+if args.project == 'lab/app/harmony':
+ # Validate the checked-in Lab metadata before replacing its build number.
+ subprocess.run(['python3',str(ROOT/'scripts/sync-lab.py'),'--check'],check=True)
+ environment['VILOX_LAB_VERSION_CODE']=str(args.version_code)
+original_manifest=app_manifest.read_bytes()
 try:
- if original_manifest is not None:
-  document=json.loads(original_manifest)
-  document['app']['versionCode']=args.version_code
-  app_manifest.write_text(json.dumps(document,ensure_ascii=False,indent=2)+'\n')
+ document=json.loads(original_manifest)
+ document['app']['versionCode']=args.version_code
+ app_manifest.write_text(json.dumps(document,ensure_ascii=False,indent=2)+'\n')
  with log.open('wb') as out:
   result=subprocess.run([str(devecoRoot/'tools/hvigor/bin/hvigorw'),'--mode','module','-p','product=default','-p','module=entry@'+args.target,'assembleHap','--no-incremental','--no-daemon'],cwd=project,env=environment,stdout=out,stderr=subprocess.STDOUT)
 finally:
- if original_manifest is not None:
-  app_manifest.write_bytes(original_manifest)
+ app_manifest.write_bytes(original_manifest)
 if result.returncode:
  # Keep the actual failure in the caller's immutable verification log too.
  print(log.read_text(errors='replace'),end='')
@@ -70,4 +72,8 @@ if result.returncode == 0 and args.project == 'device/harmony':
    packaged=archive.read('resources/rawfile/'+name)
    expected=(project/('entry/src/main/resources/rawfile/'+name)).read_bytes()
    if packaged!=expected or source.encode()+b'\0' not in packaged: raise SystemExit('Built Harmony HAP contains a stale UiTest bridge: '+architecture)
+if result.returncode == 0 and args.project == 'lab/app/harmony':
+ artifact=project/('entry/build/default/outputs/'+args.target+'/entry-'+args.target+'-unsigned.hap')
+ with zipfile.ZipFile(artifact) as archive:
+  if json.loads(archive.read('module.json'))['app']['versionCode'] != args.version_code: raise SystemExit('Built Lab HAP has a different build number')
 print(str(log));raise SystemExit(result.returncode)

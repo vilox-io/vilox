@@ -19,6 +19,12 @@ android {
     // hybrid.html is shared by all Lab platforms.
     sourceSets["main"].assets.srcDir("../../web")
 }
+androidComponents {
+    onVariants { variant ->
+        val buildNumber = ((System.currentTimeMillis() / 1000) - 1_700_000_000).toInt()
+        variant.outputs.forEach { output -> output.versionCode.set(buildNumber) }
+    }
+}
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.08.01"))
     implementation("androidx.activity:activity-compose:1.10.1")
