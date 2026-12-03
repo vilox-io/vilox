@@ -259,7 +259,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             // it is not a claim that each lookup caused a remote transaction.
             val child = try { node.getChild(index) }
                 finally { budget.childLookup(SystemClock.elapsedRealtimeNanos() - childStarted) }
-            if (child == null) continue
+            if (fresh && child == null) throw StableCapture.Changed("child_unavailable")
             val found = tree(child, width, height, capture, "$path/$index", budget, targets, fresh, clip, deadline, current,
                 fields = fields)
             for (child in 0 until found.length()) children.put(found.get(child))
