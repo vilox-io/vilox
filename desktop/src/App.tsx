@@ -14,7 +14,7 @@ import { Settings } from "./features/Settings";
 import { PluginCenter } from "./features/Plugins";
 import { LiveRun } from "./features/LiveRun";
 import { Workbench } from "./features/Workbench";
-import { Assistant } from "./features/Assistant";
+import { QuickJump } from "./features/QuickJump";
 import { downloadMessage } from "./native-download";
 import { openReportArchive, closeReportArchive, type ReportArchiveSource } from "./report-archive";
 import { MAIN_PAGES, CONTEXT_PAGES, routeTarget } from "./navigation";
@@ -530,7 +530,7 @@ export function App() {
               : []}
         />
       )}
-      {search && <Assistant overlay onClose={() => setSearch(false)} />}
+      {search && <QuickJump onClose={() => setSearch(false)} />}
       <Toaster />
     </div></StudioContext.Provider>
   );

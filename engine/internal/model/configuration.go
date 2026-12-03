@@ -13,7 +13,6 @@ import (
 
 const (
 	GenerateCapability = "generate"
-	AssistCapability   = "assist"
 	DecideCapability   = "decide"
 	VisionCapability   = "vision"
 	ReadTextCapability = "readText"
@@ -71,9 +70,9 @@ func (g *Gateway) Configuration(ctx context.Context, workspace string) (Settings
 func supports(protocol, capability string) bool {
 	switch protocol {
 	case "openai-responses":
-		return capability == GenerateCapability || capability == AssistCapability || capability == VisionCapability || capability == ReadTextCapability || capability == DecideCapability
+		return capability == GenerateCapability || capability == VisionCapability || capability == ReadTextCapability || capability == DecideCapability
 	case "chat-completions", "anthropic-messages":
-		return capability == GenerateCapability || capability == AssistCapability || capability == VisionCapability || capability == ReadTextCapability
+		return capability == GenerateCapability || capability == VisionCapability || capability == ReadTextCapability
 	case "rapidocr-api":
 		return capability == ReadTextCapability
 	case "openai-decisions", "typesafe-systemone":
@@ -161,7 +160,7 @@ func (g *Gateway) Configure(ctx context.Context, workspace string, params map[st
 }
 
 func (g *Gateway) Start(ctx context.Context, workspace, capability string) (Config, *Session, error) {
-	if capability != GenerateCapability && capability != AssistCapability && capability != DecideCapability && capability != VisionCapability && capability != ReadTextCapability {
+	if capability != GenerateCapability && capability != DecideCapability && capability != VisionCapability && capability != ReadTextCapability {
 		return Config{}, nil, errors.New("MODEL_CAPABILITY_INVALID")
 	}
 	settings, err := g.Configuration(ctx, workspace)
