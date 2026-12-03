@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "4e147ffedcea4da2f18db8b1a26cd68e31d551ef314bfc49dd8a88a4a93eea6e"
+const SchemaHash = "cb167001f57b60cb4a35f0b8c8e4e7fefcb205dab0c728b6a59e6e751691e4e7"
 const NativeSchemaHash = "f0b7e67fd60e788b54101a804b6a415ee82e03adc88ee5488af500994802690d"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1488,6 +1488,7 @@ type Device struct {
 	NativeSequence       int64                  `json:"nativeSequence,omitempty,omitzero"`
 	SessionID            string                 `json:"sessionId,omitempty,omitzero"`
 	IosAgentControl      IOSAgentControlBinding `json:"iosAgentControl,omitempty,omitzero"`
+	Proxy                DeviceProxy            `json:"proxy,omitempty,omitzero"`
 }
 type DeviceCarrier struct {
 	DebugTarget string `json:"debugTarget"`
@@ -1522,6 +1523,10 @@ type DevicePresence struct {
 	CheckedAt string          `json:"checkedAt"`
 	Basis     string          `json:"basis"`
 	Carriers  []DeviceCarrier `json:"carriers"`
+}
+type DeviceProxy struct {
+	Address string `json:"address"`
+	Mode    string `json:"mode"`
 }
 type DiscoveryCandidate struct {
 	CandidateID string `json:"candidateId"`

@@ -7,7 +7,7 @@ import (
 )
 
 type deviceNetworkProvider interface {
-	SetDeviceProxy(context.Context, contracts.Device, int) error
+	SetDeviceProxy(context.Context, contracts.Device, string) error
 	ClearDeviceProxy(context.Context, contracts.Device) error
 	InstallHostCA(context.Context, contracts.Device, []byte) error
 }
@@ -22,11 +22,11 @@ func (a *Authority) InstallDeviceCA(ctx context.Context, d contracts.Device, caP
 	return provider.InstallHostCA(ctx, d, caPEM)
 }
 
-// SetDeviceProxy points the device's system proxy at the session port.
-func (a *Authority) SetDeviceProxy(ctx context.Context, d contracts.Device, devicePort int) error {
+// SetDeviceProxy points the device's system proxy at the Vilox address.
+func (a *Authority) SetDeviceProxy(ctx context.Context, d contracts.Device, address string) error {
 	provider, ok := a.providers[d.Platform].(deviceNetworkProvider)
 	if !ok {
 		return nil
 	}
-	return provider.SetDeviceProxy(ctx, d, devicePort)
+	return provider.SetDeviceProxy(ctx, d, address)
 }

@@ -39,6 +39,20 @@ import { InspectorOverlay, InspectorSelection } from "./Inspector";
 import { selectorSuggestions } from "../inspector";
 import { AppSDKTools } from "./AppSDKTools";
 import { ManualInputReceipt, publicInputReceipt, type ManualInputReceiptFacts } from "./ManualInputReceipt";
+
+export function DeviceProxyLine({ device }: { device: Device }) {
+  const proxy = device.proxy;
+  if (!proxy) return null;
+  return (
+    <p className="device-proxy">
+      {proxy.mode === "automatic" ? <>代理：自动（<code>{proxy.address}</code>）</>
+        : proxy.mode === "mac_system" ? <>代理：Mac 系统代理（<code>{proxy.address}</code>）</>
+        : <>代理：请在设备 WLAN 设置里手动填 <code>{proxy.address}</code></>}
+      {proxy.mode === "manual" && <button type="button" className="subtle" onClick={() => void navigator.clipboard.writeText(proxy.address)}>复制</button>}
+    </p>
+  );
+}
+
 const canvasCancellationNotice: Record<CanvasCancellation, string> = {
   pointer: "主指针或按键状态已变化",
   surface: "采集画面、布局或操作资格已变化",
@@ -573,6 +587,7 @@ export function DeviceCard({
       <p className="device-state-detail" role="status">{state.detail}</p>
       {d.holdId && <p role="status" aria-label="设备占用归属">{deviceOccupancyLabel(d, deviceOccupancies, workspaces, workspace)} · <code>{d.holdId}</code></p>}
       <p className="device-carriers">{deviceCarriers(d)}</p>
+      <DeviceProxyLine device={d} />
       {debugIssue && <p className="warning-text">{debugIssue}</p>}
       <div
         ref={canvasFrame}

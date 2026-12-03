@@ -16,8 +16,8 @@ import (
 	"dev.vilox/engine/internal/providers"
 )
 
-func (p *Provider) SetDeviceProxy(ctx context.Context, d contracts.Device, devicePort int) error {
-	proxy := fmt.Sprintf("127.0.0.1:%d", devicePort)
+func (p *Provider) SetDeviceProxy(ctx context.Context, d contracts.Device, address string) error {
+	proxy := address
 	if _, err := providers.Run(ctx, providers.Command{
 		Tool:    p.Tool,
 		Args:    []string{"-s", d.DebugTarget, "shell", "settings", "put", "global", "http_proxy", proxy},

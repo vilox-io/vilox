@@ -12,7 +12,7 @@ import (
 	"dev.vilox/engine/internal/providers"
 )
 
-func (p *Provider) SetDeviceProxy(ctx context.Context, d contracts.Device, devicePort int) error {
+func (p *Provider) SetDeviceProxy(ctx context.Context, d contracts.Device, address string) error {
 	// iOS routes the Lab app explicitly; there is no command-line system proxy.
 	return nil
 }
