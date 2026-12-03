@@ -1,6 +1,6 @@
 import { parseNetworkRules } from "../network-rules";
 import { configureMockSequence, mockResponse, mockStateSelections, reusableRuleRevision, type MockStateChoice } from "../network-state";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { call } from "../bridge";
 import { deviceLabel } from "../device-state";
 import { appendNetworkRuleDraft, flowJSONPatchRule, flowProtoPatchRule } from "../network-rules";
@@ -9,6 +9,7 @@ import { flowMockRule } from "../network-flow-mock";
 import { flowLifecycleLabel, readSavedFlowMetadata, savedStreamEncoding, type SavedFlowMetadata } from "../network-inspection";
 import { applyNetworkTargets, networkTargetChanged, networkTargetReason, selectNetworkTarget, type NetworkApplyResult, type NetworkTarget } from "../network-targets";
 import { FlowEvidenceInspector, GRPCMockTerminalEditor, JSONPatchEditor, NetworkDecoderPanel, ProtoInspector, SavedMetadataInspector } from "./NetworkInspection";
+import { DeviceProxyLine } from "./Devices";
 import type { Perform, Session } from "../types";
 import type {
   Device,
@@ -17,8 +18,6 @@ import type {
   JSONPatchOperation,
   ProtoDecodeParams,
   ProtoPatch,
-  ProxyRoute,
-  ProxyRouteRequest,
   NetworkReview,
   NetworkFlowSummary,
   NetworkMockSnapshot,
@@ -151,13 +150,6 @@ export function FlowMockDraftAction({ flow, rulesOmitted, online, loading, creat
     <button className="primary" disabled={!online || rulesOmitted || loading || flow.lifecycle !== "closed" || !!flow.incomplete || !!flow.truncated} onClick={create}>{loading ? "正在读取并校验原始交换…" : "从实际响应生成 Mock 草稿"}</button>
   </div>;
 }
-function NetworkSessionCreator({ initiallyOpen, children }: { initiallyOpen: boolean; children: ReactNode }) {
-  const [open, setOpen] = useState(initiallyOpen);
-  return <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary>＋ 新建会话</summary>
-    {children}
-  </details>;
-}
 export function MockSequenceEditor({ source, disabled, change }: { source: string; disabled: boolean; change: (value: string) => void }) {
   const rules = useMemo(() => { try { return (parseNetworkRules(source) as NetworkRule[]).filter(rule => rule.action === "mock"); } catch { return []; } }, [source]);
   const [chosen, setChosen] = useState("");
@@ -217,7 +209,6 @@ export function NetworkPage({
   sessions,
   online,
   perform,
-  deviceId = "",
 }: {
   workspace: string;
   devices: Device[];
@@ -226,9 +217,9 @@ export function NetworkPage({
   perform: Perform;
   deviceId?: string;
 }) {
-  const [session, setSession] = useState<Session | null>(null);
+  const [selectedSessionId, setSelectedSessionId] = useState("");
   const [flowResult, setFlowResult] = useState<{ key: string; flows: NetworkFlowSummary[]; nextCursor: string; highWatermark: string }>({ key: "", flows: [], nextCursor: "", highWatermark: "0" });
-  const [detailResult, setDetailResult] = useState<{ key: string; summary: NetworkFlowSummary } | null>(null);
+  const [selectedFlowId, setSelectedFlowId] = useState("");
   const [metadataResult, setMetadataResult] = useState<(SavedFlowMetadata & { key: string }) | null>(null);
   const [metadataProgress, setMetadataProgress] = useState<{ key: string; flowId: string; loaded: number; total: number } | null>(null);
   const [metadataError, setMetadataError] = useState("");
@@ -242,12 +233,10 @@ export function NetworkPage({
   const [savingRules, setSavingRules] = useState(false);
   const savingRulesRef = useRef(false);
   const ruleDraftVersion = useRef(0);
-  const [ca, setCA] = useState("");
   const [snapshots, setSnapshots] = useState<NetworkSnapshot[]>([]);
   const [historyCursor, setHistoryCursor] = useState("");
   const [pageBusy, setPageBusy] = useState(false);
   const [snapshotId, setSnapshotId] = useState("");
-  const [selectedSnapshot, setSelectedSnapshot] = useState<NetworkSnapshot | null>(null);
   const [historyRevision, setHistoryRevision] = useState(0);
   const [loadError, setLoadError] = useState("");
   const [historyError, setHistoryError] = useState("");
@@ -279,14 +268,16 @@ export function NetworkPage({
   const applyingRef = useRef(false);
   const applyScope = useRef("");
   const [capturing, setCapturing] = useState(false);
-  const [route, setRoute] = useState<ProxyRoute | null>(null);
-  const [routeError, setRouteError] = useState("");
+  const [ca, setCA] = useState("");
+  const caDownload = useMemo(() => ca ? URL.createObjectURL(new Blob([ca], { type: "application/x-pem-file" })) : "", [ca]);
+  useEffect(() => () => { if (caDownload) URL.revokeObjectURL(caDownload); }, [caDownload]);
   const mounted = useRef(true);
   const scope = useRef({ key: "", version: 0 });
   const flowRequest = useRef(0);
   const historyRequest = useRef(0);
-  const snapshot = selectedSnapshot?.snapshotId === snapshotId && selectedSnapshot.workspaceId === workspace ? selectedSnapshot : snapshots.find((item) => item.snapshotId === snapshotId && item.workspaceId === workspace);
-  const currentSession = sessions.find((item) => item.workspaceId === workspace && item.sessionId === (snapshot?.sessionId ?? session?.sessionId)) ?? session;
+  const session = sessions.find((item) => item.workspaceId === workspace && item.sessionId === selectedSessionId) ?? null;
+  const snapshot = snapshots.find((item) => item.snapshotId === snapshotId && item.workspaceId === workspace);
+  const currentSession = sessions.find((item) => item.workspaceId === workspace && item.sessionId === (snapshot?.sessionId ?? session?.sessionId)) ?? null;
   const rulesOmitted = currentSession?.rulesOmitted === true;
   applyScope.current = [workspace, snapshotId, currentSession?.sessionId, online, ruleDraftVersion.current].join("\n");
   const draftRevision = useMemo(() => { try { return reusableRuleRevision(workspace, rules, currentSession, savedDraft); } catch { return ""; } }, [workspace, rules, currentSession?.sessionId, currentSession?.ruleRevision, currentSession?.rulesHash, savedDraft]);
@@ -324,7 +315,7 @@ export function NetworkPage({
     scope.current = { key: viewKey, version: scope.current.version + 1 };
   const current = (version: number) => mounted.current && scope.current.version === version;
   const flows = flowResult.key === viewKey ? flowResult.flows : [];
-  const selectedFlow = detailResult?.key === viewKey ? detailResult.summary : null;
+  const selectedFlow = flows.find((flow) => flow.flowId === selectedFlowId) ?? null;
   const detail = selectedFlow && metadataResult?.key === viewKey && metadataResult.flow.flowId === selectedFlow.flowId ? metadataResult.flow : null;
   const detailId = useRef(selectedFlow?.flowId ?? "");
   detailId.current = selectedFlow?.flowId ?? "";
@@ -332,7 +323,7 @@ export function NetworkPage({
   const setDetail = (summary: NetworkFlowSummary | null) => {
     metadataAbort.current?.abort(); metadataAbort.current = null;
     metadataRequest.current++; detailGeneration.current++; evidenceRequest.current++; detailId.current = summary?.flowId ?? "";
-    setDetailResult(summary ? { key: viewKey, summary } : null); setMetadataResult(null); setMetadataProgress(null); setMetadataError("");
+    setSelectedFlowId(summary?.flowId ?? ""); setMetadataResult(null); setMetadataProgress(null); setMetadataError("");
     setEvidence({}); setEvidenceLoading(null); setEvidenceError(""); setMockLoading("");
   };
   async function readMetadata() {
@@ -432,7 +423,7 @@ export function NetworkPage({
     // them behind a stale key. Child download URLs are revoked on unmount.
     metadataRequest.current++; evidenceRequest.current++; detailGeneration.current++;
     metadataAbort.current?.abort(); metadataAbort.current = null;
-    setMetadataResult(null); setMetadataProgress(null); setMetadataError(""); setDetailResult(null);
+    setMetadataResult(null); setMetadataProgress(null); setMetadataError(""); setSelectedFlowId("");
     setEvidence({}); setEvidenceLoading(null); setEvidenceError(""); setMockLoading("");
   }, [viewKey]);
   useEffect(() => {
@@ -444,85 +435,71 @@ export function NetworkPage({
     lastRuleAccess.current = rulesOmitted;
   }, [rulesOmitted, currentSession?.sessionId]);
   useEffect(() => {
-    if (!session || session.workspaceId !== workspace) return;
-    const latest = sessions.find((s) => s.sessionId === session.sessionId && s.workspaceId === workspace);
-    if (latest) setSession(latest);
-  }, [session?.sessionId, sessions, workspace]);
-  useEffect(() => {
-    let active = true;
-    setRoute(null); setRouteError("");
-    if (!online || !currentSession?.routeId || currentSession.workspaceId !== workspace) return;
-    void call("network.route", workspace, { routeId: currentSession.routeId }).then(value => {
-      if (active) setRoute(value);
-    }).catch(error => {
-      if (active) setRouteError(error instanceof Error ? error.message : "代理连接记录读取失败");
-    });
-    return () => { active = false; };
-  }, [workspace, currentSession?.sessionId, currentSession?.routeId, online, sessions]);
-  useEffect(() => {
     if (!online || (!snapshotId && (!session || session.workspaceId !== workspace))) return;
-    let active = true;
-    const version = scope.current.version;
-    const request = ++flowRequest.current;
-    setLoadError("");
-    const page = snapshotId
-      ? call("network.snapshotFlows", workspace, { snapshotId, limit: 50 })
-      : call("network.flows", workspace, { sessionId: session!.sessionId, limit: 50 });
-    void page.then((value) => {
-      if (active && current(version) && request === flowRequest.current) setFlowResult({ key: viewKey, ...value });
-    }).catch((error) => {
-      if (active && current(version) && request === flowRequest.current) setLoadError(error instanceof Error ? error.message : "流量读取失败");
-    });
-    return () => { active = false; };
+    void readFlows(false, false);
   }, [viewKey, online]);
   useEffect(() => {
     if (!online) return;
-    let active = true;
-    setHistoryError("");
-    const request = ++historyRequest.current;
-    setHistoryCursor("");
-    void call("network.snapshots", workspace, { limit: 50 }).then((value) => {
-      if (active && mounted.current && request === historyRequest.current) { setSnapshots(value.snapshots.filter((item) => item.workspaceId === workspace)); setHistoryCursor(value.nextCursor); }
-    }).catch((error) => {
-      if (active && mounted.current && request === historyRequest.current) setHistoryError(error instanceof Error ? error.message : "历史快照读取失败");
-    });
-    return () => { active = false; };
+    void readHistory(false, false);
   }, [workspace, online, historyRevision]);
   useEffect(() => {
     if (!snapshotId || !online) return;
     let active = true;
     const version = scope.current.version;
     void call("network.snapshotInfo", workspace, { snapshotId }).then(value => {
-      if (active && current(version) && value.snapshotId === snapshotId && value.workspaceId === workspace) setSelectedSnapshot(value);
+      if (active && current(version) && value.snapshotId === snapshotId && value.workspaceId === workspace)
+        setSnapshots((previous) => [value, ...previous.filter((item) => item.snapshotId !== value.snapshotId)]);
     }).catch(error => { if (active && current(version)) setHistoryError(error instanceof Error ? error.message : "快照摘要读取失败"); });
     return () => { active = false; };
   }, [workspace, snapshotId, online, historyRevision]);
-  async function refreshFlows(more = false) {
-    if (!session && !snapshotId || !online || pageBusy) return;
+  async function readFlows(more: boolean, busy: boolean) {
+    if ((!session && !snapshotId) || !online || (busy && pageBusy)) return;
     const version = scope.current.version;
     const request = ++flowRequest.current;
     const cursor = more && flowResult.key === viewKey ? flowResult.nextCursor : "";
     if (more && !cursor) return;
-    setPageBusy(true);
+    if (busy) setPageBusy(true);
+    setLoadError("");
     try {
       const value = await (snapshotId
         ? call("network.snapshotFlows", workspace, { snapshotId, cursor, limit: 50 })
         : call("network.flows", workspace, { sessionId: session!.sessionId, cursor, limit: 50 }));
       if (current(version) && request === flowRequest.current) {
-        setFlowResult(previous => ({ key: viewKey, ...value, flows: more && previous.key === viewKey ? [...previous.flows, ...value.flows] : value.flows }));
-        setLoadError("");
+        setFlowResult(previous => {
+          if (more && previous.key === viewKey) {
+            const known = new Set(previous.flows.map((flow) => flow.flowId));
+            return { key: viewKey, ...value, flows: [...previous.flows, ...value.flows.filter((flow) => !known.has(flow.flowId))] };
+          }
+          const selected = previous.key === viewKey ? previous.flows.find((flow) => flow.flowId === selectedFlowId) : undefined;
+          return { key: viewKey, ...value, flows: selected && !value.flows.some((flow) => flow.flowId === selected.flowId) ? [...value.flows, selected] : value.flows };
+        });
       }
-    } finally { if (mounted.current) setPageBusy(false); }
+    } catch (error) {
+      if (current(version) && request === flowRequest.current) setLoadError(error instanceof Error ? error.message : "流量读取失败");
+    } finally { if (busy && mounted.current) setPageBusy(false); }
   }
-  async function moreHistory() {
-    if (!historyCursor || pageBusy || !online) return;
+  async function readHistory(more: boolean, busy: boolean) {
+    const cursor = more ? historyCursor : "";
+    if ((more && !cursor) || (busy && pageBusy) || !online) return;
     const version = scope.current.version;
     const request = ++historyRequest.current;
-    setPageBusy(true);
+    if (busy) setPageBusy(true);
+    if (!more) setHistoryCursor("");
+    setHistoryError("");
     try {
-      const value = await call("network.snapshots", workspace, { cursor: historyCursor, limit: 50 });
-      if (current(version) && request === historyRequest.current) { setSnapshots(previous => [...previous, ...value.snapshots]); setHistoryCursor(value.nextCursor); }
-    } finally { if (mounted.current) setPageBusy(false); }
+      const value = await call("network.snapshots", workspace, { ...(cursor ? { cursor } : {}), limit: 50 });
+      if (current(version) && request === historyRequest.current) {
+        setSnapshots(previous => {
+          if (more) return [...previous, ...value.snapshots];
+          const listed = value.snapshots.filter((item) => item.workspaceId === workspace);
+          const selected = previous.find((item) => item.snapshotId === snapshotId && item.workspaceId === workspace);
+          return selected && !listed.some((item) => item.snapshotId === selected.snapshotId) ? [...listed, selected] : listed;
+        });
+        setHistoryCursor(value.nextCursor);
+      }
+    } catch (error) {
+      if (current(version) && request === historyRequest.current) setHistoryError(error instanceof Error ? error.message : "历史快照读取失败");
+    } finally { if (busy && mounted.current) setPageBusy(false); }
   }
   async function saveRuleRevision() {
     if (!currentSession || !online || !rawAvailable.current) throw new Error(rulesUnavailable);
@@ -587,7 +564,6 @@ export function NetworkPage({
       const value = await call("network.snapshot", workspace, { sessionId: session.sessionId });
       if (current(version) && value.workspaceId === workspace) {
         setSnapshots((previous) => [value, ...previous.filter((item) => item.snapshotId !== value.snapshotId)]);
-        setSelectedSnapshot(value);
         setSnapshotId(value.snapshotId);
         setDetail(null);
         setHistoryRevision((previous) => previous + 1);
@@ -600,6 +576,20 @@ export function NetworkPage({
   const currentSessions = workspaceSessions.filter((item) => item.state !== "ended");
   const endedSessions = workspaceSessions.filter((item) => item.state === "ended");
   const workspaceSnapshots = snapshots.filter((item) => item.workspaceId === workspace);
+  const onlineDevices = devices.filter((device) => device.presence?.status === "present");
+  const macProxyAddress = "127.0.0.1:9100";
+  const macSession = currentSessions.find((item) => item.address === macProxyAddress);
+  async function openCapture(deviceId: string) {
+    const value = await call("network.open", workspace, deviceId ? { deviceId } : {});
+    setSelectedSessionId(value.sessionId);
+    setSnapshotId("");
+    setRuleDraft(value.rulesOmitted ? "" : json(value.rules));
+    setDraftNotice("");
+    setDetail(null);
+  }
+  async function closeCapture(sessionId: string) {
+    await call("network.close", workspace, { sessionId });
+  }
   const sessionRow = (s: Session) => (
     <button
       className={
@@ -608,7 +598,7 @@ export function NetworkPage({
       }
       key={s.sessionId}
       onClick={() => {
-        setSession(s);
+        setSelectedSessionId(s.sessionId);
         setSnapshotId("");
         setRuleDraft(s.rulesOmitted ? "" : json(s.rules)); setDraftNotice("");
         setDetail(null);
@@ -632,118 +622,48 @@ export function NetworkPage({
     <>
       <details key={workspace + ":diagnostics"}>
         <summary>进入诊断与 Mock 工具</summary>
-        <p className="muted">以下内容包含会话地址、路由、网络采集、证书、修订和 Mock 技术信息，仅供诊断和高级操作使用。</p>
+        <p className="muted">以下内容包含会话地址、网络采集、修订和 Mock 技术信息，仅供诊断和高级操作使用。</p>
         <div className="network-layout">
       <aside className="panel">
-        <h2>手工网络会话</h2>
-        <NetworkSessionCreator key={workspace} initiallyOpen={!currentSessions.length}>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const f = new FormData(e.currentTarget);
-              void perform(async () => {
-                const version = scope.current.version;
-                const deviceId = String(f.get("device") ?? "");
-                const routeKind = f.get("routeKind");
-                const routeRequest: ProxyRouteRequest | undefined = routeKind === "reverse"
-                  ? { kind: "reverse", devicePort: Number(f.get("devicePort")) }
-                  : routeKind === "direct" ? { kind: "direct", ...(f.get("advertiseHost") ? { advertiseHost: String(f.get("advertiseHost")) } : {}) } : undefined;
-                if (routeRequest && !deviceId) throw new Error("设备连接方式需要明确选择关联设备；电脑客户端请选择只开启代理。");
-                const params = {
-                  listenAddress: String(f.get("listen") ?? ""),
-                  sourceAddress: String(f.get("source") ?? ""),
-                  rules: [],
-                };
-                const value = routeRequest
-                  ? await call("network.open", workspace, { ...params, deviceId, route: routeRequest })
-                  : await call("network.open", workspace, { ...params, ...(deviceId ? { deviceId } : {}) });
-                if (current(version)) {
-                  setSession(value);
-                  setSnapshotId("");
-                  setRuleDraft(value.rulesOmitted ? "" : json(value.rules)); setDraftNotice("");
-                }
-              }, "监听已建立；这不证明设备流量或 CA 信任。");
-            }}
-          >
-            <label>
-              目标设备
-              <select key={deviceId} name="device" defaultValue={deviceId}>
-                <option value="">无关联设备 / 电脑客户端</option>
-                {devices.map((d) => (
-                  <option value={d.deviceId} key={d.deviceId}>
-                    {deviceLabel(d)} · {d.platform}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <fieldset>
-              <legend>手动地址配置</legend>
-            <label>
-              这台 Mac 的监听地址
-              <input name="listen" required placeholder="192.168.1.2:端口" />
-            </label>
-            <label>
-              客户端源 IP
-              <input name="source" required placeholder="192.168.1.3" />
-            </label>
-            <label>
-              客户端连接方式
-              <select name="routeKind" defaultValue="manual">
-                <option value="manual">只开启代理，手动配置客户端</option>
-                <option value="direct">直连 Mac（局域网 / iOS 模拟器）</option>
-                <option value="reverse">ADB / HDC 反向端口映射</option>
-              </select>
-            </label>
-            <label>
-              直连时公布的 Mac IP
-              <input name="advertiseHost" placeholder="监听具体 IP 时可留空" />
-            </label>
-            <label>
-              反向映射的手机端口
-              <input name="devicePort" type="number" min={1025} max={65535} placeholder="需显式填写，如 18899" />
-            </label>
-            <p className="muted">反向映射时监听地址和源 IP 都使用 127.0.0.1；直连真机时填写实际局域网 IP。</p>
-            </fieldset>
-            <button disabled={!online}>建立网络会话</button>
-          </form>
-        </NetworkSessionCreator>
-        <button
-          disabled={!online}
-          onClick={() =>
-            void perform(async () => {
-              const result = await call(
-                "network.ca",
-                workspace,
-              );
-              if (mounted.current) setCA(result.pem);
-            })
-          }
-        >
-          查看本机测试 CA
-        </button>
+        <h2>抓包</h2>
+        <h3>在线设备</h3>
+        {onlineDevices.map((device) => {
+          const sharedMac = device.platform === "ios" && device.kind === "simulator";
+          const active = currentSessions.find((item) => item.deviceId === device.deviceId ||
+            sharedMac && !item.deviceId && item.address === macProxyAddress);
+          return <div className="details-card" key={device.deviceId}>
+            <strong>{deviceLabel(device)}</strong>
+            <DeviceProxyLine device={device} />
+            <button disabled={!online} onClick={() => void perform(active ? () => closeCapture(active.sessionId) : () => openCapture(device.deviceId))}>
+              {active ? "停止" : "开始抓包"}
+            </button>
+          </div>;
+        })}
+        {!onlineDevices.length && <p className="muted">当前没有在线设备。</p>}
+        <div className="details-card">
+          <strong>Mac 本机</strong>
+          <p className="muted">经 Mac 系统代理 <code>{macProxyAddress}</code>，只解密工作区白名单域名。</p>
+          <button disabled={!online} onClick={() => void perform(macSession ? () => closeCapture(macSession.sessionId) : () => openCapture(""))}>
+            {macSession ? "停止" : "开始抓包"}
+          </button>
+        </div>
+        <h3>Vilox CA 证书</h3>
+        <p className="muted">真机和鸿蒙模拟器需要手动安装并信任此证书才能解密 HTTPS。</p>
+        <button disabled={!online} onClick={() => void perform(async () => { const value = await call("network.ca", workspace); setCA(value.pem); })}>查看证书</button>
         {ca && <>
-          <p className="muted">同一台 Mac 的工作区与抓包窗口共用此测试 CA。读取证书不会安装或信任它，目标 App 是否接受 HTTPS 仍需实际验证。</p>
-          <textarea readOnly aria-label="本机测试 CA 公共证书" value={ca} />
+          <textarea readOnly aria-label="Vilox CA 证书" value={ca} />
+          <div className="actions">
+            <button className="subtle" onClick={() => void navigator.clipboard.writeText(ca)}>复制</button>
+            <a href={caDownload} download="vilox-ca.pem">下载证书</a>
+          </div>
         </>}
+        <h2>网络会话</h2>
         <h3>当前会话 · {currentSessions.length}</h3>
         {currentSessions.map(sessionRow)}
-        {!currentSessions.length && <p className="muted">没有当前活动或待处理的会话。可在上方选择设备建立网络会话。</p>}
         <details key={workspace + ":ended"}>
           <summary>已结束会话 · {endedSessions.length}{!snapshotId && session?.state === "ended" && session.workspaceId === workspace ? " · 当前正在查看" : ""}</summary>
-          <p className="muted">已关闭的会话记录；查看记录不会重新开启监听。更多会话沿用页面的“加载更多网络会话”入口。</p>
           {endedSessions.map(sessionRow)}
-          {!endedSessions.length && <p className="muted">已加载的列表中没有已结束会话。</p>}
         </details>
-        {currentSession && <div className="details-card">
-          <h3>客户端代理连接</h3>
-          {routeError && <p role="status" className="warning-text">{routeError}</p>}
-          {route ? <>
-            <p>{route.kind === "reverse" ? "反向映射" : "直连"} · {route.state}</p>
-            <code>{route.proxyAddress}</code>
-            {route.errorCode && <p className="warning-text">{route.errorCode}</p>}
-            <p className="muted">连接记录不代表 App 已发送流量；以实际捕获的请求为准。</p>
-          </> : !currentSession.routeId && <p className="muted">代理监听独立开启，在需要抓包的客户端中配置该代理地址。</p>}
-        </div>}
         <details key={workspace + ":snapshots"}>
           <summary>历史快照 · {workspaceSnapshots.length}{snapshotId ? " · 当前正在查看" : ""}</summary>
           <p className="muted">保存的单个时点记录，与已结束会话分开查看。</p>
@@ -756,34 +676,34 @@ export function NetworkPage({
             <button
               className={"session-row " + (snapshotId === item.snapshotId ? "selected" : "")}
               key={item.snapshotId}
-              onClick={() => { setSelectedSnapshot(item); setSnapshotId(item.snapshotId); setDetail(null); }}
+              onClick={() => { setSnapshotId(item.snapshotId); setDetail(null); }}
             >
               <strong>{item.deviceId ? deviceLabel(devices.find((device) => device.deviceId === item.deviceId), item.deviceId) : "独立网络会话"}</strong>
               <small>{date(item.createdAt)} · 修订 {item.generation}</small>
               <span>{item.reason === "borrow" ? "运行借用前" : "手工保存"} · {snapshotState[item.state] ?? "保存失败"}</span>
             </button>
           ))}
-          {historyCursor && <button disabled={!online || pageBusy} onClick={() => void perform(moreHistory)}>加载更多快照</button>}
+          {historyCursor && <button disabled={!online || pageBusy} onClick={() => void perform(() => readHistory(true, true))}>加载更多快照</button>}
           {!workspaceSnapshots.length && !historyError && <p className="muted">还没有保存的快照。</p>}
         </details>
       </aside>
       <section className="panel">
         <div className="panel-heading">
           <h2>{snapshotId ? "历史快照 · 只读" : "当前会话流量"}</h2>
-          {snapshotId && <button disabled={!online || pageBusy} onClick={() => void perform(async () => { setHistoryRevision(value => value + 1); await refreshFlows(); })}>刷新此快照</button>}
+          {snapshotId && <button disabled={!online || pageBusy} onClick={() => void perform(async () => { setHistoryRevision(value => value + 1); await readFlows(false, true); })}>刷新此快照</button>}
           {!snapshotId && <div className="actions">
-            <button disabled={!online || !session || capturing} onClick={() => void perform(() => refreshFlows())}>刷新流量</button>
+            <button disabled={!online || !session || capturing} onClick={() => void perform(() => readFlows(false, true))}>刷新流量</button>
             <button disabled={!online || !session || capturing || session.owner.kind === "run"} onClick={() => void perform(captureSnapshot, "已保存当前时点的流量快照。")}>{capturing ? "正在保存…" : "保存快照"}</button>
           </div>}
         </div>
         <p className="muted">
-          经设备的代理端口，仅表示路由归属。L3 TLS、规则命中与业务检查分别证明。
+          经设备的代理端口，仅表示代理连接归属。L3 TLS、规则命中与业务检查分别证明。
         </p>
         {snapshotId ? snapshot ? (
           <div className="network-status">
             <Badge state={snapshot.state === "sealed" ? "pass" : snapshot.state === "sealing" ? "running" : "skip"}>{snapshotState[snapshot.state] ?? "保存失败"}</Badge>
             <span>保存于 {date(snapshot.createdAt)} · 修订 {snapshot.generation} · 在途 {snapshot.inFlight}</span>
-            <p className="muted">{snapshot.reason === "borrow" ? "运行借用前的原手工绑定" : "手工保存的单个时点"}；仅此记录的流量，不跟随当前会话变化。</p>
+            <p className="muted">{snapshot.reason === "borrow" ? "运行借用前的原绑定" : "手工保存的单个时点"}；仅此记录的流量，不跟随当前会话变化。</p>
             {snapshot.state === "captured" && <p className="muted">这是单个时点记录；之后的流量不会追加到此记录。</p>}
             {snapshot.state === "sealing" && <p className="warning-text">仍在等待原绑定的流量生产者关闭，尚未封存。</p>}
             <FrozenMockStates snapshot={snapshot.mockState} />
@@ -801,7 +721,7 @@ export function NetworkPage({
         {!snapshotId && currentSession && <MockStatePanel session={currentSession} online={online} select={choice => setStateChoices(previous => [...previous.filter(item => item.pin.ruleId !== choice.pin.ruleId), choice])} />}
         {!snapshotId && stateChoices.length > 0 && <p role="status">下次应用的明确状态选择：{stateChoices.map(choice => `${choice.pin.ruleId} / 代次 ${choice.pin.generation}`).join("；")}。当前绑定尚未切换。<button onClick={() => setStateChoices([])}>清除选择</button></p>}
         {!snapshotId && session && <p className="muted">显示此会话所有 Mock 修订的流量。分页固定本次列表范围；进行中的内容可继续更新，刷新会重新取得列表范围。</p>}
-        {flowResult.key === viewKey && flowResult.nextCursor && <button disabled={!online || pageBusy} onClick={() => void perform(() => refreshFlows(true))}>{pageBusy ? "正在读取…" : "加载更多流量"}</button>}
+        {flowResult.key === viewKey && flowResult.nextCursor && <button disabled={!online || pageBusy} onClick={() => void perform(() => readFlows(true, true))}>{pageBusy ? "正在读取…" : "加载更多流量"}</button>}
         <div className="table-scroll">
           <table>
             <thead>
@@ -842,7 +762,7 @@ export function NetworkPage({
         {!flows.length && (
           <Empty
             title={snapshotId ? "此快照没有流量记录" : "尚未观察到流量"}
-            detail={snapshotId ? "只显示所选快照实际保存的对象。" : "端口监听就绪不代表 App 已经使用代理。"}
+            detail={snapshotId ? "只显示所选快照实际保存的对象。" : "列表尚无记录；以设备实际代理连接为准。"}
           />
         )}
       </section>

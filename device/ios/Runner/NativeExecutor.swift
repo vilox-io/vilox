@@ -1039,9 +1039,20 @@ final class NativeExecutor {
             } catch let error as NativeActFailureError { terminal("rejected", error.code); return }
             catch { terminal("rejected", "NATIVE_SESSION_STOPPING"); return }
             do {
+                let previousIssue = Thread.current.threadDictionary[ViloxCommandIssueKey]
+                Thread.current.threadDictionary[ViloxCommandIssueKey] = NSNull()
+                defer {
+                    if let previousIssue { Thread.current.threadDictionary[ViloxCommandIssueKey] = previousIssue }
+                    else { Thread.current.threadDictionary.removeObject(forKey: ViloxCommandIssueKey) }
+                }
                 let lifecycleOperation = operation == "activate" ? "activateApp" : operation
                 let lifecycle = try ViloxNativeEvents.lifecycle(lifecycleOperation, application: app,
                     timeout: remainingCommandTimeout(deadline))
+                if let issue = lifecycle["issue"] as? String {
+                    let code = operation == "launch" ? "NATIVE_APP_LAUNCH_FAILED" : "NATIVE_LIFECYCLE_FAILED"
+                    terminal("failed", code + ": " + issue)
+                    return
+                }
                 if lifecycle["dispatched"] as? Bool == true {
                     completedEffect = true; session.recordCompletedEffect(task)
                     if operation == "launch" || operation == "activate" { current = target }

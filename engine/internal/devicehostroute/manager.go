@@ -209,7 +209,7 @@ func authorized(workspace contracts.Workspace, origin string) bool {
 func binding(route contracts.HostServiceRoute) Binding {
 	return Binding{RouteID: route.RouteID, DeviceID: route.DeviceID, Platform: route.Platform, RuntimeKind: route.RuntimeKind,
 		PlatformIdentityRef: route.PlatformIdentityRef, DebugTarget: route.DebugTarget, BootIdentity: route.BootIdentity,
-		ConnectionGeneration: route.ConnectionGeneration, Kind: route.Kind, HostAddress: route.HostAddress,
+		Kind: route.Kind, HostAddress: route.HostAddress,
 		DeviceAddress: route.DeviceAddress, Metadata: route.Metadata}
 }
 
@@ -331,7 +331,7 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 	now := store.Now()
 	route := contracts.HostServiceRoute{RouteID: request.RouteID, WorkspaceID: workspace, DeviceID: device.DeviceID, Platform: device.Platform,
 		RuntimeKind: device.Kind, PlatformIdentityRef: device.PlatformIdentityRef, DebugTarget: device.DebugTarget, BootIdentity: device.BootIdentity,
-		ConnectionGeneration: device.ConnectionGeneration, Kind: request.Kind, State: "planned", Operation: "create", HostAddress: host,
+		Kind: request.Kind, State: "planned", Operation: "create", HostAddress: host,
 		DeviceAddress: destination, HostOrigin: request.HostOrigin, DeviceOrigin: origin, ResourceID: request.RouteID + ":host_service_route",
 		StudioInstance: m.studio, Metadata: metadata, CreatedAt: now, UpdatedAt: now}
 	if err := contracts.Validate("HostServiceRoute", route); err != nil {

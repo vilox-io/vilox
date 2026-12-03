@@ -38,24 +38,6 @@ func validEndpoint(value string) bool {
 	return false
 }
 
-// ADB's selected reverse inventory has a transport label in column one (it
-// may be UsbFfs, not the hardware serial). Hardware/boot proof belongs to the
-// pinned transport; the mapping still requires exact two-port comparison.
-func ADBReverseInventory(raw []byte) ([]Mapping, error) {
-	result := []Mapping{}
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) != 3 || fields[0] == "" || !validEndpoint(fields[1]) || !validEndpoint(fields[2]) {
-			return nil, errors.New("ADB_PROXY_REVERSE_INVENTORY_INVALID")
-		}
-		result = append(result, Mapping{Target: fields[0], First: fields[1], Second: fields[2], Direction: "reverse"})
-	}
-	return result, nil
-}
-
 func HDCInventory(raw []byte, selectedTarget string) ([]Mapping, error) {
 	result := []Mapping{}
 	if selectedTarget == "" {

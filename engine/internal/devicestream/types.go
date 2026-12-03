@@ -39,46 +39,29 @@ type Plan struct {
 
 type Record struct {
 	Request
-	WorkspaceID          string            `json:"workspaceId"`
-	Platform             string            `json:"platform"`
-	RuntimeKind          string            `json:"runtimeKind"`
-	PlatformIdentityRef  string            `json:"platformIdentityRef"`
-	DebugTarget          string            `json:"debugTarget"`
-	BootIdentity         string            `json:"bootIdentity,omitempty"`
-	ConnectionGeneration string            `json:"connectionGeneration"`
-	Epoch                string            `json:"epoch"`
-	NativeSessionID      string            `json:"nativeSessionId"`
-	OwnerKind            string            `json:"ownerKind"`
-	OwnerID              string            `json:"ownerId"`
-	DevicePort           int               `json:"devicePort"`
-	ManifestSHA256       string            `json:"manifestSha256"`
-	HostAddress          string            `json:"hostAddress"`
-	Kind                 string            `json:"kind"`
-	State                string            `json:"state"`
-	Operation            string            `json:"operation"`
-	ResourceID           string            `json:"resourceId"`
-	StudioInstance       string            `json:"studioInstance"`
-	Metadata             map[string]string `json:"metadata"`
-	PayloadHash          string            `json:"payloadHash"`
-	ErrorCode            string            `json:"errorCode,omitempty"`
-	CreatedAt            string            `json:"createdAt"`
-	UpdatedAt            string            `json:"updatedAt"`
-}
-
-// Socket descriptors stay in the Engine process; they are never inherited by
-// the extension bridge.
-type HostOwner struct {
-	HostBoot     string `json:"hostBoot"`
-	PID          int    `json:"pid"`
-	UID          int    `json:"uid"`
-	StartSeconds uint64 `json:"startSeconds"`
-	StartMicros  uint64 `json:"startMicros"`
-	Executable   string `json:"executable"`
-}
-
-type OwnerObserver interface {
-	Current(context.Context) (HostOwner, error)
-	ConfirmRetired(context.Context, HostOwner) (string, error)
+	WorkspaceID         string            `json:"workspaceId"`
+	Platform            string            `json:"platform"`
+	RuntimeKind         string            `json:"runtimeKind"`
+	PlatformIdentityRef string            `json:"platformIdentityRef"`
+	DebugTarget         string            `json:"debugTarget"`
+	BootIdentity        string            `json:"bootIdentity,omitempty"`
+	Epoch               string            `json:"epoch"`
+	NativeSessionID     string            `json:"nativeSessionId"`
+	OwnerKind           string            `json:"ownerKind"`
+	OwnerID             string            `json:"ownerId"`
+	DevicePort          int               `json:"devicePort"`
+	ManifestSHA256      string            `json:"manifestSha256"`
+	HostAddress         string            `json:"hostAddress"`
+	Kind                string            `json:"kind"`
+	State               string            `json:"state"`
+	Operation           string            `json:"operation"`
+	ResourceID          string            `json:"resourceId"`
+	StudioInstance      string            `json:"studioInstance"`
+	Metadata            map[string]string `json:"metadata"`
+	PayloadHash         string            `json:"payloadHash"`
+	ErrorCode           string            `json:"errorCode,omitempty"`
+	CreatedAt           string            `json:"createdAt"`
+	UpdatedAt           string            `json:"updatedAt"`
 }
 
 // Plan is read-only. Open dispatches once. A nil connection is permitted only
@@ -89,7 +72,6 @@ type Carrier interface {
 	Open(context.Context, Record) (net.Conn, string, error)
 	Verify(context.Context, Record) error
 	Close(context.Context, Record) (string, error)
-	ConfirmAbsent(context.Context, Record) (string, error)
 }
 
 type Error struct {
@@ -110,12 +92,12 @@ func BeforeEffect(err error) bool {
 func Device(r Record) contracts.Device {
 	return contracts.Device{DeviceID: r.DeviceID, Platform: r.Platform, Kind: r.RuntimeKind,
 		PlatformIdentityRef: r.PlatformIdentityRef, DebugTarget: r.DebugTarget,
-		BootIdentity: r.BootIdentity, ConnectionGeneration: r.ConnectionGeneration, HoldID: r.HoldID, Epoch: r.Epoch, SessionID: r.NativeSessionID}
+		BootIdentity: r.BootIdentity, HoldID: r.HoldID, Epoch: r.Epoch, SessionID: r.NativeSessionID}
 }
 
 func Proof(kind string, r Record) string {
 	h := sha256.Sum256([]byte(r.StreamID + "\x00" + r.PlatformIdentityRef + "\x00" + r.DebugTarget + "\x00" +
-		r.ConnectionGeneration + "\x00" + r.BootIdentity + "\x00" + r.HostAddress + "\x00" + strconv.Itoa(r.DevicePort) + "\x00" +
+		r.BootIdentity + "\x00" + r.HostAddress + "\x00" + strconv.Itoa(r.DevicePort) + "\x00" +
 		r.HoldID + "\x00" + r.Epoch + "\x00" + r.NativeSessionID + "\x00" + r.ManifestSHA256))
 	return kind + ":" + hex.EncodeToString(h[:])
 }

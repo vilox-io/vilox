@@ -233,10 +233,9 @@ func (s *Service) Input(ctx context.Context, ws, principal string, request Reque
 	if err = s.Store.Batch(ctx, []store.Doc{{Kind: "recording_session", ID: record.RecordingID, Workspace: ws, Expected: &revision, Value: record}, {Kind: "recording_operation", ID: request.OperationID, Workspace: ws, Value: op, CreateOnly: true}}, "recording.operation_reserved", record.RecordingID, nil); err != nil {
 		return contracts.RecordingInputResult{}, err
 	}
-	guarded := authority.WithRecordingAdmission(ctx, ws, record.RecordingID, revision+1)
 	var runErr error
 	if request.Operation == "app.sdk.call" {
-		value, e := s.sdkCall(guarded, ws, record, request.OperationID, params)
+		value, e := s.sdkCall(ctx, ws, record, request.OperationID, params)
 		runErr = e
 		// Even an unknown reply belongs to this exact reservation. Persist it
 		// before publishing a step or allowing Stop to create a draft.
@@ -248,7 +247,7 @@ func (s *Service) Input(ctx context.Context, ws, principal string, request Reque
 		}
 	} else if request.Operation == "assert" {
 		check := contracts.NativeWaitRequest{Selector: params["selector"], Condition: params["condition"].(string), Expected: params["expected"]}
-		result, e := s.Authority.WaitNative(guarded, ws, record.HoldID, "", check)
+		result, e := s.Authority.WaitNative(ctx, ws, record.HoldID, "", check)
 		runErr = e
 		op.Assertion = &result
 	} else {
@@ -260,7 +259,7 @@ func (s *Service) Input(ctx context.Context, ws, principal string, request Reque
 		if request.Operation == "launch" || request.Operation == "terminate" {
 			// The resolved App belongs to the reserved authored step as well as
 			// this dispatch. Replaying its TypeScript must keep that same target.
-			_, runErr = s.Authority.Input(guarded, ws, record.HoldID, "", request.OperationID, request.Operation, wire, request.ObservationID)
+			_, runErr = s.Authority.Input(ctx, ws, record.HoldID, "", request.OperationID, request.Operation, wire, request.ObservationID)
 		} else {
 			action := map[string]any{"kind": request.Operation}
 			act := map[string]any{"app": app, "action": action, "timeoutMs": 30000}
@@ -283,7 +282,7 @@ func (s *Service) Input(ctx context.Context, ws, principal string, request Reque
 					action["durationMs"] = duration
 				}
 			}
-			_, runErr = s.Authority.Input(guarded, ws, record.HoldID, "", request.OperationID, "act", act, "")
+			_, runErr = s.Authority.Input(ctx, ws, record.HoldID, "", request.OperationID, "act", act, "")
 		}
 	}
 	op.Done = true

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { call, StudioError } from "../bridge";
 import { json } from "../components/ui";
 import { formatLosslessJSON, parseLosslessJSON } from "../lossless-json";
@@ -385,17 +385,14 @@ export function GRPCMockTerminalEditor({ source, disabled, change }: {
     }}>
       <fieldset disabled={disabled}>
         <legend>终端 metadata（不写入初始 headers）</legend>
-        <label>gRPC Mock 规则<select value={id} onChange={(event) => setChosen(event.target.value)}>
-          {rules.map((rule, index) => <option key={`${index}:${rule.id}`} value={rule.id}>{rule.id}</option>)}
-        </select></label>
+        <label>gRPC Mock 规则<select value={id} onChange={(event) => setChosen(event.target.value)}>{rules.map((rule, index) => <option key={`${index}:${rule.id}`} value={rule.id}>{rule.id}</option>)}</select></label>
         <label>grpc-status<select value={status} onChange={(event) => setStatus(event.target.value)} required>
           <option value="" disabled>请选择显式状态</option>
           {Array.from({ length: 17 }, (_, index) => <option key={index} value={String(index)}>{index}{index === 0 ? " · OK" : " · 错误"}</option>)}
         </select></label>
         <label>grpc-message（原始百分号编码，不自动二次编码）<input value={message} placeholder="permission%20denied" onChange={(event) => setMessage(event.target.value)} /></label>
         <label>自定义终端 metadata（JSON；重复值使用数组，-bin 使用 Base64）<textarea aria-label="gRPC 自定义终端 metadata" value={metadata} onChange={(event) => setMetadata(event.target.value)} /></label>
-        <label className="check-label"><input type="checkbox" checked={trailersOnly} onChange={(event) => setTrailersOnly(event.target.checked)} />
-          仅结束 metadata（trailers-only，非零错误；写入时清空消息正文与 descriptor）</label>
+        <label className="check-label"><input type="checkbox" checked={trailersOnly} onChange={(event) => setTrailersOnly(event.target.checked)} />仅结束 metadata（trailers-only，非零错误；写入时清空消息正文与 descriptor）</label>
         <button type="submit">写入终端字段草稿（不应用）</button>
       </fieldset>
     </form>}
@@ -420,49 +417,19 @@ export function NetworkDecoderResult({
   pluginName: string;
 }) {
   const output = parseLosslessJSON(result.outputJSON) as FlowDecodeOutput;
-  return (
-    <div className="notice notice-block" role="status">
-      <h4>
-        {pluginName} · {statusLabels[output.status]}
-      </h4>
-      <p>
-        来源：<code>{result.pluginId}</code> · 版本{" "}
-        <code>{result.pluginVersion}</code> · decoder{" "}
-        <code>{result.decoderId}</code>
-      </p>
-      <p>
-        流量 <code>{output.flowId}</code> · 结果证据{" "}
-        <code>{result.evidenceId}</code>
-      </p>
-      {output.status !== "decoded" && (
-        <p className="warning-text">
-          业务详情未完整解码。原始流量与证据仍可在下方查看。
-        </p>
-      )}
-      {!output.sections.length && <p>此解码器没有提供适用的详情。</p>}
-      {output.sections.map((section) => (
-        <details key={section.id} open={section.status !== "decoded"}>
-          <summary>
-            {section.title} · {statusLabels[section.status]}
-          </summary>
-          {section.error && (
-            <p className="warning-text">
-              <code>{section.error.code}</code> · {section.error.message}
-            </p>
-          )}
-          {!!section.evidenceIds?.length && (
-            <p>
-              来源证据：
-              {section.evidenceIds.map((id) => (
-                <code key={id}>{id} </code>
-              ))}
-            </p>
-          )}
-          {section.data && <pre>{formatLosslessJSON(section.data)}</pre>}
-        </details>
-      ))}
-    </div>
-  );
+  return <div className="notice notice-block" role="status">
+    <h4>{pluginName} · {statusLabels[output.status]}</h4>
+    <p>来源：<code>{result.pluginId}</code> · 版本 <code>{result.pluginVersion}</code> · decoder <code>{result.decoderId}</code></p>
+    <p>流量 <code>{output.flowId}</code> · 结果证据 <code>{result.evidenceId}</code></p>
+    {output.status !== "decoded" && <p className="warning-text">业务详情未完整解码。原始流量与证据仍可在下方查看。</p>}
+    {!output.sections.length && <p>此解码器没有提供适用的详情。</p>}
+    {output.sections.map((section) => <details key={section.id} open={section.status !== "decoded"}>
+      <summary>{section.title} · {statusLabels[section.status]}</summary>
+      {section.error && <p className="warning-text"><code>{section.error.code}</code> · {section.error.message}</p>}
+      {!!section.evidenceIds?.length && <p>来源证据：{section.evidenceIds.map((id) => <code key={id}>{id} </code>)}</p>}
+      {section.data && <pre>{formatLosslessJSON(section.data)}</pre>}
+    </details>)}
+  </div>;
 }
 
 export function NetworkDecoderPanel({
@@ -542,21 +509,6 @@ export function NetworkDecoderPanel({
   const selectedContext = compatible.find(
     (item) => item.contextId === contextId,
   );
-  function acceptContext(value: NetworkDecoderContext) {
-    if (
-      !selected ||
-      value.workspaceId !== workspace ||
-      value.pluginId !== selected.pluginId ||
-      value.pluginVersion !== selected.pluginVersion ||
-      value.decoderId !== selected.decoderId
-    )
-      throw new Error("上下文回执不属于当前工作区和解码器版本");
-    setContexts((previous) => [
-      ...previous.filter((item) => item.contextId !== value.contextId),
-      value,
-    ]);
-    setContextId(value.contextId);
-  }
   async function createContext() {
     if (!online || !selected || busy) return;
     let value: unknown;
@@ -582,7 +534,12 @@ export function NetworkDecoderPanel({
           configuration: value as Record<string, unknown>,
         },
       );
-      if (generation.current === version) acceptContext(created);
+      if (generation.current !== version) return;
+      if (created.workspaceId !== workspace || created.pluginId !== selected.pluginId ||
+        created.pluginVersion !== selected.pluginVersion || created.decoderId !== selected.decoderId)
+        throw new Error("上下文回执不属于当前工作区和解码器版本");
+      setContexts((previous) => [...previous.filter((item) => item.contextId !== created.contextId), created]);
+      setContextId(created.contextId);
     } catch (failure) {
       if (generation.current === version)
         setContextError(
@@ -622,123 +579,36 @@ export function NetworkDecoderPanel({
       if (generation.current === version) setBusy(false);
     }
   }
-  return (
-    <section className="details-card" aria-label="插件业务详情">
-      <h3>插件业务详情</h3>
-      <p className="muted">
-        选择已安装插件的解码器。它会读取此工作区内该请求的完整已存证据，结果附带插件来源。
-      </p>
-      <label>
-        解码器
-        <select
-          aria-label="选择业务解码器"
-          disabled={!online || loading || busy}
-          value={choice}
-          onChange={(event) => {
-            setChoice(event.target.value);
-            setContextId("");
-            setResult(null);
-            setError("");
-          }}
-        >
-          <option value="">请选择解码器</option>
-          {catalog.map((decoder) => (
-            <option
-              key={choiceKey(decoder)}
-              value={choiceKey(decoder)}
-              disabled={!decoder.enabled || !!decoder.problem}
-            >
-              {decoder.pluginName} {decoder.pluginVersion} · {decoder.title}
-              {!decoder.enabled
-                ? "（已禁用）"
-                : decoder.problem
-                  ? "（不可用）"
-                  : ""}
-            </option>
-          ))}
-        </select>
-      </label>
-      {selected && (
-        <details>
-          <summary>显式解码上下文</summary>
-          <label>
-            上下文
-            <select
-              aria-label="选择解码上下文"
-              value={contextId}
-              disabled={!online || busy}
-              onChange={(event) => {
-                setContextId(event.target.value);
-                setResult(null);
-              }}
-            >
-              <option value="">无配置上下文</option>
-              {compatible.map((item) => (
-                <option key={item.contextId} value={item.contextId}>
-                  {item.contextId} · {item.hash.slice(0, 12)}
-                </option>
-              ))}
-            </select>
-          </label>
-          {selectedContext && (
-            <p>
-              固定 hash：<code>{selectedContext.hash}</code> · 证据{" "}
-              <code>{selectedContext.evidenceId}</code>
-            </p>
-          )}
-          <p className="muted">
-            只使用明确选定的不可变上下文；空选择不携带配置。配置须符合此插件当前版本的正式
-            schema。
-          </p>
-          <textarea
-            className="code-editor"
-            aria-label="新解码上下文 JSON"
-            value={configuration}
-            disabled={busy}
-            onChange={(event) => setConfiguration(event.target.value)}
-          />
-          <button
-            disabled={!online || busy}
-            onClick={() => void createContext()}
-          >
-            创建并选定不可变上下文
-          </button>
-          {contextError && <p role="alert">{contextError}</p>}
-        </details>
-      )}
-      <button
-        disabled={!online || loading || busy}
-        onClick={() => setRefresh((value) => value + 1)}
-      >
-        刷新解码器
-      </button>
-      <button
-        disabled={!online || !selected?.enabled || !!selected.problem || busy}
-        onClick={() => void decode()}
-      >
-        {busy ? "正在解码…" : "解码此请求"}
-      </button>
-      {!loading && !catalog.length && (
-        <p className="muted">尚无已安装并声明业务详情能力的解码器。</p>
-      )}
-      {error && (
-        <p role="alert" className="warning-text">
-          {error}。原始流量展示仍可使用。
-        </p>
-      )}
-      {result && (
-        <NetworkDecoderResult result={result.value} pluginName={result.name} />
-      )}
-      <StreamDecoder
-        workspace={workspace}
-        flowId={flowId}
-        online={online}
-        decoder={selected}
-        context={selectedContext}
-        contextValid={!contextId || !!selectedContext}
-      />
-    </section>
-  );
+  return <section className="details-card" aria-label="插件业务详情">
+    <h3>插件业务详情</h3>
+    <p className="muted">选择已安装插件的解码器。它会读取此工作区内该请求的完整已存证据，结果附带插件来源。</p>
+    <label>解码器<select aria-label="选择业务解码器" disabled={!online || loading || busy} value={choice}
+      onChange={(event) => { setChoice(event.target.value); setContextId(""); setResult(null); setError(""); }}>
+      <option value="">请选择解码器</option>
+      {catalog.map((decoder) => <option key={choiceKey(decoder)} value={choiceKey(decoder)} disabled={!decoder.enabled || !!decoder.problem}>
+        {decoder.pluginName} {decoder.pluginVersion} · {decoder.title}{!decoder.enabled ? "（已禁用）" : decoder.problem ? "（不可用）" : ""}
+      </option>)}
+    </select></label>
+    {selected && <details>
+      <summary>显式解码上下文</summary>
+      <label>上下文<select aria-label="选择解码上下文" value={contextId} disabled={!online || busy}
+        onChange={(event) => { setContextId(event.target.value); setResult(null); }}>
+        <option value="">无配置上下文</option>
+        {compatible.map((item) => <option key={item.contextId} value={item.contextId}>{item.contextId} · {item.hash.slice(0, 12)}</option>)}
+      </select></label>
+      {selectedContext && <p>固定 hash：<code>{selectedContext.hash}</code> · 证据 <code>{selectedContext.evidenceId}</code></p>}
+      <p className="muted">只使用明确选定的不可变上下文；空选择不携带配置。配置须符合此插件当前版本的正式 schema。</p>
+      <textarea className="code-editor" aria-label="新解码上下文 JSON" value={configuration} disabled={busy} onChange={(event) => setConfiguration(event.target.value)} />
+      <button disabled={!online || busy} onClick={() => void createContext()}>创建并选定不可变上下文</button>
+      {contextError && <p role="alert">{contextError}</p>}
+    </details>}
+    <button disabled={!online || loading || busy} onClick={() => setRefresh((value) => value + 1)}>刷新解码器</button>
+    <button disabled={!online || !selected?.enabled || !!selected.problem || busy} onClick={() => void decode()}>{busy ? "正在解码…" : "解码此请求"}</button>
+    {!loading && !catalog.length && <p className="muted">尚无已安装并声明业务详情能力的解码器。</p>}
+    {error && <p role="alert" className="warning-text">{error}。原始流量展示仍可使用。</p>}
+    {result && <NetworkDecoderResult result={result.value} pluginName={result.name} />}
+    <StreamDecoder workspace={workspace} flowId={flowId} online={online} decoder={selected} context={selectedContext} contextValid={!contextId || !!selectedContext} />
+  </section>;
 }
 
 type Scope = {
@@ -782,26 +652,19 @@ const emptyView = (): View => ({
   working: false,
   error: "",
 });
+const detachedView = emptyView();
+const detachedSnapshot = () => detachedView;
+const noSubscription = () => () => {};
 
 function matches(session: NetworkDecoderStreamSession, scope: Scope) {
-  return (
-    !!session?.sessionId &&
-    session.workspaceId === scope.workspace &&
-    session.flowId === scope.flowId &&
-    session.pluginId === scope.pluginId &&
-    session.pluginVersion === scope.pluginVersion &&
-    session.decoderId === scope.decoderId &&
-    session.contextId === scope.contextId &&
-    (!scope.contextId ||
-      (session.contextHash === scope.contextHash &&
-        session.contextEvidenceId === scope.contextEvidenceId))
-  );
+  return !!session?.sessionId && session.workspaceId === scope.workspace && session.flowId === scope.flowId &&
+    session.pluginId === scope.pluginId && session.pluginVersion === scope.pluginVersion &&
+    session.decoderId === scope.decoderId && session.contextId === scope.contextId &&
+    (!scope.contextId || (session.contextHash === scope.contextHash && session.contextEvidenceId === scope.contextEvidenceId));
 }
 
-const owners = new Map<string, ReturnType<typeof createOwner>>();
 function createOwner(scope: Scope) {
-  const key = scopeKey(scope),
-    listeners = new Set<(view: View) => void>();
+  const listeners = new Set<(view: View) => void>();
   let view = emptyView(),
     connected = false,
     cursor = "",
@@ -816,32 +679,19 @@ function createOwner(scope: Scope) {
     update({ reading: false });
   }
   function release() {
-    if (listeners.size || !view.processClosed || view.working || inFlight)
-      return;
+    if (listeners.size || !view.processClosed || view.working || inFlight) return;
     cursor = "";
     update({ records: [], highWatermark: "", reading: false });
-    if (owners.get(key) === owner) owners.delete(key);
   }
   function verify(session: NetworkDecoderStreamSession) {
-    if (
-      !matches(session, scope) ||
-      (view.session &&
-        (session.sessionId !== view.session.sessionId ||
-          session.principalId !== view.session.principalId ||
-          session.manifestHash !== view.session.manifestHash ||
-          session.initEvidenceId !== view.session.initEvidenceId ||
-          session.resourceId !== view.session.resourceId))
-    )
+    if (!matches(session, scope) || (view.session && (
+      session.sessionId !== view.session.sessionId || session.principalId !== view.session.principalId ||
+      session.manifestHash !== view.session.manifestHash || session.initEvidenceId !== view.session.initEvidenceId ||
+      session.resourceId !== view.session.resourceId)))
       throw new Error("流式会话回执不属于原工作区、流量、插件版本或上下文");
   }
   async function read() {
-    if (
-      !connected ||
-      !listeners.size ||
-      !view.session ||
-      view.reading
-    )
-      return;
+    if (!connected || !listeners.size || !view.session || view.reading) return;
     const epoch = ++readEpoch;
     inFlight++;
     update({ reading: true, error: "" });
@@ -855,10 +705,7 @@ function createOwner(scope: Scope) {
         });
         if (epoch !== readEpoch || !connected || !listeners.size) return;
         verify(page.session);
-        if (
-          page.records.some((record) => record.output.flowId !== scope.flowId)
-        )
-          throw new Error("增量记录不属于原流量");
+        if (page.records.some((record) => record.output.flowId !== scope.flowId)) throw new Error("增量记录不属于原流量");
         cursor = page.nextCursor || page.resumeCursor;
         update({
           session: page.session,
@@ -866,18 +713,13 @@ function createOwner(scope: Scope) {
           highWatermark: page.highWatermark,
           processClosed: view.processClosed || page.session.state === "closed",
         });
-        if (
-          !page.nextCursor &&
-          (page.session.state !== "open" || view.stopRequested)
-        )
-          return;
+        if (!page.nextCursor && (page.session.state !== "open" || view.stopRequested)) return;
       }
     } catch (cause) {
       if (epoch === readEpoch)
         update({
-          error:
-            cause instanceof StudioError ? `${cause.code}: ${cause.message}`
-              : cause instanceof Error ? cause.message : "流式读取失败",
+          error: cause instanceof StudioError ? `${cause.code}: ${cause.message}`
+            : cause instanceof Error ? cause.message : "流式读取失败",
         });
     } finally {
       if (epoch === readEpoch) update({ reading: false });
@@ -886,41 +728,24 @@ function createOwner(scope: Scope) {
     }
   }
   async function start() {
-    if (
-      !connected ||
-      view.working ||
-      (view.session && !view.processClosed)
-    )
-      return;
+    if (!connected || view.working || (view.session && !view.processClosed)) return;
     pause();
     cursor = "";
     update({ ...emptyView(), working: true });
     inFlight++;
     try {
-      const session = await call(
-        "network.decodeStream.open",
-        scope.workspace,
-        {
-          flowId: scope.flowId,
-          pluginId: scope.pluginId,
-          pluginVersion: scope.pluginVersion,
-          decoderId: scope.decoderId,
-          ...(scope.contextId ? { contextId: scope.contextId } : {}),
-        },
-      );
-      verify(session);
-      update({
-        session,
-        working: false,
-        processClosed: session.state === "closed",
+      const session = await call("network.decodeStream.open", scope.workspace, {
+        flowId: scope.flowId, pluginId: scope.pluginId, pluginVersion: scope.pluginVersion,
+        decoderId: scope.decoderId, ...(scope.contextId ? { contextId: scope.contextId } : {}),
       });
+      verify(session);
+      update({ session, working: false, processClosed: session.state === "closed" });
       if (!listeners.size) await stop(true);
       else void read();
     } catch (cause) {
       update({
-        error:
-          cause instanceof StudioError ? `${cause.code}: ${cause.message}`
-            : cause instanceof Error ? cause.message : "打开流式会话失败",
+        error: cause instanceof StudioError ? `${cause.code}: ${cause.message}`
+          : cause instanceof Error ? cause.message : "打开流式会话失败",
       });
     } finally {
       update({ working: false });
@@ -929,12 +754,7 @@ function createOwner(scope: Scope) {
     }
   }
   async function stop(cleanup = false) {
-    if (
-      !view.session ||
-      view.processClosed ||
-      view.working
-    )
-      return;
+    if (!view.session || view.processClosed || view.working) return;
     pause();
     update({ stopRequested: true });
     if (!connected) {
@@ -945,20 +765,14 @@ function createOwner(scope: Scope) {
     update({ working: true, error: "" });
     inFlight++;
     try {
-      const result = await call(
-        "network.decodeStream.close",
-        scope.workspace,
-        { sessionId },
-      );
+      const result = await call("network.decodeStream.close", scope.workspace, { sessionId });
       const closed = result as NetworkDecoderStreamCloseResult;
-      if (closed?.sessionId !== sessionId || !closed.closed)
-        throw new Error("关闭回执与当前流式会话不一致");
+      if (closed?.sessionId !== sessionId || !closed.closed) throw new Error("关闭回执与当前流式会话不一致");
       update({ processClosed: true });
       void read();
     } catch (cause) {
       update({
-        error:
-          (cleanup ? "旧范围清理：" : "") +
+        error: (cleanup ? "旧范围清理：" : "") +
           (cause instanceof StudioError ? `${cause.code}: ${cause.message}`
             : cause instanceof Error ? cause.message : "关闭流式会话失败"),
       });
@@ -994,6 +808,18 @@ function createOwner(scope: Scope) {
   return owner;
 }
 
+function useStreamOwner(scope: Scope | undefined, online: boolean) {
+  const key = scope ? scopeKey(scope) : "";
+  const owner = useMemo(() => scope ? createOwner(scope) : undefined, [key]);
+  useEffect(() => {
+    owner?.online(online);
+  }, [owner, online]);
+  return {
+    owner,
+    view: useSyncExternalStore(owner?.attach ?? noSubscription, owner?.current ?? detachedSnapshot),
+  };
+}
+
 export function StreamDecoder({
   workspace,
   flowId,
@@ -1009,166 +835,41 @@ export function StreamDecoder({
   context?: NetworkDecoderContext;
   contextValid: boolean;
 }) {
-  const scope: Scope | undefined =
-    decoder?.streaming && contextValid
-      ? {
-          workspace,
-          flowId,
-          pluginId: decoder.pluginId,
-          pluginVersion: decoder.pluginVersion,
-          decoderId: decoder.decoderId,
-          ...(context
-            ? {
-                contextId: context.contextId,
-                contextHash: context.hash,
-                contextEvidenceId: context.evidenceId,
-              }
-            : {}),
-        }
-      : undefined;
-  const key = scope ? scopeKey(scope) : "";
-  let owner = key ? owners.get(key) : undefined;
-  if (scope && !owner) {
-    owner = createOwner(scope);
-    owners.set(key, owner);
-  }
-  const [shown, setShown] = useState<{ owner?: typeof owner; view: View }>(
-    () => ({ view: emptyView() }),
-  );
-  useEffect(() => {
-    setShown({ owner, view: emptyView() });
-    return owner?.attach((view) => setShown({ owner, view }));
-  }, [owner]);
-  const view = shown.owner === owner ? shown.view : emptyView();
-  useEffect(() => {
-    owner?.online(online);
-  }, [owner, online]);
-  const enabled =
-    online && !!decoder?.enabled && !decoder.problem && contextValid;
-  return (
-    <section className="details-card" aria-label="流式解码 Workbench">
-      <h4>流式解码 Workbench</h4>
-      {!decoder ? (
-        <p>先明确选择已安装的解码器。</p>
-      ) : !decoder.streaming ? (
-        <p>此版本解码器未声明流式能力，不能开启增量会话。</p>
-      ) : (
-        <>
-          <p>
-            固定流量 <code>{flowId}</code> · {decoder.pluginId}{" "}
-            {decoder.pluginVersion} · {decoder.decoderId} · 上下文{" "}
-            <code>{context?.contextId || "无配置上下文"}</code>
-          </p>
-          <p className="muted">
-            记录随真实来源前缀到达；不等待 EOF
-            才展示。停止只关闭本会话进程，不证明来源或解码完整。
-          </p>
-          <div className="actions">
-            <button
-              disabled={
-                !enabled ||
-                view.working ||
-                (!!view.session && !view.processClosed)
-              }
-              onClick={() => void owner?.start()}
-            >
-              开始流式解码
-            </button>
-            <button
-              disabled={
-                !online ||
-                view.working ||
-                !view.session ||
-                view.processClosed
-              }
-              onClick={() => void owner?.stop()}
-            >
-              停止原流式会话
-            </button>
-            <button
-              disabled={
-                !online ||
-                view.working ||
-                !view.session ||
-                view.reading
-              }
-              onClick={() => void owner?.read()}
-            >
-              只读继续原会话
-            </button>
-          </div>
-          {view.session && (
-            <div role="status">
-              <p>
-                原会话 <code>{view.session.sessionId}</code> · 所有者{" "}
-                <code>{view.session.principalId}</code>
-              </p>
-              <p>
-                进程状态：
-                <strong>
-                  {view.processClosed
-                    ? "closed（关闭已确认）"
-                    : view.session.state}
-                </strong>{" "}
-                · 解码状态：<strong>{view.session.status}</strong> · pending：
-                {String(view.session.pending)} · complete：
-                {String(view.session.complete)}
-              </p>
-              <p>
-                固定 manifest{" "}
-                <code>{view.session.manifestHash || "未提供"}</code> · context
-                hash <code>{view.session.contextHash}</code> · 初始化证据{" "}
-                <code>{view.session.initEvidenceId}</code>
-              </p>
-              <p>
-                来源序号 <code>{view.session.sourceSequence}</code> · 记录水位{" "}
-                <code>{view.highWatermark || "尚未读取"}</code> ·{" "}
-                {view.reading ? "正在读取／等待真实增量" : "当前未订阅读取"}
-              </p>
-              {view.session.error && (
-                <p>
-                  {view.session.error.code} · {view.session.error.message}
-                </p>
-              )}
-            </div>
-          )}
-          {view.error && <p role="alert">{view.error}</p>}
-          {!online && <p>执行引擎连接尚未就绪，已停止显示读取结果。</p>}
-          <ol className="trace-timeline">
-            {view.records.map((record) => (
-              <li key={record.sequence} data-stream-record={record.sequence}>
-                <strong>
-                  记录 {record.sequence} · {record.type}
-                </strong>
-                <p>
-                  sourceSequence：<code>{record.sourceSequence}</code> ·
-                  记录证据 <code>{record.evidenceId}</code>
-                </p>
-                <p>
-                  来源证据：
-                  {record.sourceEvidenceIds.map((id) => (
-                    <code key={id}>{id} </code>
-                  ))}
-                </p>
-                <p>
-                  status：{record.output.status} · pending：
-                  {String(record.pending)} · terminal：{String(record.terminal)}{" "}
-                  · complete：{String(record.complete)}
-                </p>
-                {record.error && (
-                  <p>
-                    {record.error.code} · {record.error.message}
-                  </p>
-                )}
-                <details open>
-                  <summary>原始 output</summary>
-                  <pre>{json(record.output)}</pre>
-                </details>
-              </li>
-            ))}
-          </ol>
-        </>
-      )}
-    </section>
-  );
+  const scope: Scope | undefined = decoder?.streaming && contextValid ? {
+    workspace, flowId, pluginId: decoder.pluginId, pluginVersion: decoder.pluginVersion, decoderId: decoder.decoderId,
+    ...(context ? { contextId: context.contextId, contextHash: context.hash, contextEvidenceId: context.evidenceId } : {}),
+  } : undefined;
+  const { owner, view } = useStreamOwner(scope, online);
+  const enabled = online && !!decoder?.enabled && !decoder.problem && contextValid;
+  return <section className="details-card" aria-label="流式解码 Workbench">
+    <h4>流式解码 Workbench</h4>
+    {!decoder ? <p>先明确选择已安装的解码器。</p> : !decoder.streaming ? <p>此版本解码器未声明流式能力，不能开启增量会话。</p> : <>
+      <p>固定流量 <code>{flowId}</code> · {decoder.pluginId} {decoder.pluginVersion} · {decoder.decoderId} · 上下文 <code>{context?.contextId || "无配置上下文"}</code></p>
+      <p className="muted">记录随真实来源前缀到达；不等待 EOF 才展示。停止只关闭本会话进程，不证明来源或解码完整。</p>
+      <div className="actions">
+        <button disabled={!enabled || view.working || (!!view.session && !view.processClosed)} onClick={() => void owner?.start()}>开始流式解码</button>
+        <button disabled={!online || view.working || !view.session || view.processClosed} onClick={() => void owner?.stop()}>停止原流式会话</button>
+        <button disabled={!online || view.working || !view.session || view.reading} onClick={() => void owner?.read()}>只读继续原会话</button>
+      </div>
+      {view.session && <div role="status">
+        <p>原会话 <code>{view.session.sessionId}</code> · 所有者 <code>{view.session.principalId}</code></p>
+        <p>进程状态：<strong>{view.processClosed ? "closed（关闭已确认）" : view.session.state}</strong> · 解码状态：<strong>{view.session.status}</strong> · pending：{String(view.session.pending)} · complete：{String(view.session.complete)}</p>
+        <p>固定 manifest <code>{view.session.manifestHash || "未提供"}</code> · context hash <code>{view.session.contextHash}</code> · 初始化证据 <code>{view.session.initEvidenceId}</code></p>
+        <p>来源序号 <code>{view.session.sourceSequence}</code> · 记录水位 <code>{view.highWatermark || "尚未读取"}</code> · {view.reading ? "正在读取／等待真实增量" : "当前未订阅读取"}</p>
+        {view.session.error && <p>{view.session.error.code} · {view.session.error.message}</p>}
+      </div>}
+      {view.error && <p role="alert">{view.error}</p>}
+      {!online && <p>执行引擎连接尚未就绪，已停止显示读取结果。</p>}
+      <ol className="trace-timeline">
+        {view.records.map((record) => <li key={record.sequence} data-stream-record={record.sequence}>
+          <strong>记录 {record.sequence} · {record.type}</strong>
+          <p>sourceSequence：<code>{record.sourceSequence}</code> · 记录证据 <code>{record.evidenceId}</code></p>
+          <p>来源证据：{record.sourceEvidenceIds.map((id) => <code key={id}>{id} </code>)}</p>
+          <p>status：{record.output.status} · pending：{String(record.pending)} · terminal：{String(record.terminal)} · complete：{String(record.complete)}</p>
+          {record.error && <p>{record.error.code} · {record.error.message}</p>}
+          <details open><summary>原始 output</summary><pre>{json(record.output)}</pre></details>
+        </li>)}
+      </ol>
+    </>}
+  </section>;
 }

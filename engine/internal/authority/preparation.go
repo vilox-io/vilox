@@ -595,7 +595,7 @@ func (a *Authority) retirePreparationBinding(ctx context.Context, r contracts.Pr
 		return nil, nil
 	}
 	next := d
-	next.PreparationID, next.SessionID, next.ConnectionGeneration = "", "", ""
+	next.PreparationID, next.SessionID = "", ""
 	next.Readiness = make(map[string]contracts.Readiness, len(d.Readiness)+1)
 	for key, value := range d.Readiness {
 		next.Readiness[key] = value

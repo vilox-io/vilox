@@ -6,7 +6,6 @@ const phases: Record<string, string> = {
   completed: "接入已完成",
   closing: "正在清理",
   resources_closed: "资源已关闭",
-  superseded: "已替换",
 };
 const steps: Record<string, string> = {
   snapshot: "冻结选定的设备程序",

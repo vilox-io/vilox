@@ -25,7 +25,7 @@ func sameControlConnection(a, b contracts.Device) bool {
 // It cannot adopt the replacement allowed by ordinary control recovery.
 func samePinnedControlConnection(a, b contracts.Device) bool {
 	return sameControlConnection(a, b) && a.Kind == b.Kind && a.DebugTarget == b.DebugTarget &&
-		a.BootIdentity == b.BootIdentity && a.ConnectionGeneration == b.ConnectionGeneration
+		a.BootIdentity == b.BootIdentity
 }
 func observationOrigin(d contracts.Device, hold string) contracts.ObservationOrigin {
 	raw, _ := json.Marshal(connectionIdentity(d))

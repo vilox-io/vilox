@@ -7,6 +7,6 @@ import "dev.vilox/engine/internal/devicehostroute"
 func HostBinding(route Route) devicehostroute.Binding {
 	return devicehostroute.Binding{RouteID: route.RouteID, DeviceID: route.DeviceID, Platform: route.Platform,
 		RuntimeKind: route.RuntimeKind, PlatformIdentityRef: route.PlatformIdentityRef, DebugTarget: route.DebugTarget,
-		BootIdentity: route.BootIdentity, ConnectionGeneration: route.ConnectionGeneration, Kind: route.Kind,
+		BootIdentity: route.BootIdentity, Kind: route.Kind,
 		HostAddress: route.HostAddress, DeviceAddress: route.ProxyAddress, Metadata: route.Metadata}
 }

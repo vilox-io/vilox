@@ -25,7 +25,6 @@ const val PROTOCOL_VERSION = "2.0.0"
   val `requestId`: String,
   val `sourceResourceId`: String,
   val `preparationId`: String,
-  val `connectionGeneration`: String,
   val `fenceProofRef`: String,
   val `terminationProofRef`: String,
   val `platformStateProofRef`: String,

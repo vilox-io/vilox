@@ -188,7 +188,7 @@ func renderBrief(report contracts.RunReport, selected *contracts.Attempt, hash, 
 		if snapshot.Phase == "attempt_start" {
 			starts[snapshot.AttemptID] = true
 		}
-		fmt.Fprintf(&text, "\n- 设备事实：%s，phase=%s，capturedAt=%s，attempt=%s，session=%s，epoch=%s，platform=%s，kind=%s，model=%s，OS=%s，identityRef=%s，boot=%s，generation=%s。\n", briefText(device.DeviceID), briefText(snapshot.Phase), briefText(snapshot.CapturedAt), briefText(snapshot.AttemptID), briefText(device.SessionID), briefText(device.Epoch), briefText(device.Platform), briefText(device.Kind), briefText(device.Model), briefText(device.OSVersion), briefText(device.PlatformIdentityRef), briefText(device.BootIdentity), briefText(device.ConnectionGeneration))
+		fmt.Fprintf(&text, "\n- 设备事实：%s，phase=%s，capturedAt=%s，attempt=%s，session=%s，epoch=%s，platform=%s，kind=%s，model=%s，OS=%s，identityRef=%s，boot=%s。\n", briefText(device.DeviceID), briefText(snapshot.Phase), briefText(snapshot.CapturedAt), briefText(snapshot.AttemptID), briefText(device.SessionID), briefText(device.Epoch), briefText(device.Platform), briefText(device.Kind), briefText(device.Model), briefText(device.OSVersion), briefText(device.PlatformIdentityRef), briefText(device.BootIdentity))
 	}
 	for _, id := range run.DeviceIDs {
 		if (selected == nil || id == selected.DeviceID) && !selections[id] {

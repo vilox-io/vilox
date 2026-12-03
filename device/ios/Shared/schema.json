@@ -174,10 +174,6 @@
           "type": "string",
           "minLength": 1
         },
-        "connectionGeneration": {
-          "type": "string",
-          "minLength": 1
-        },
         "fenceProofRef": {
           "type": "string",
           "minLength": 1
@@ -199,7 +195,6 @@
         "requestId",
         "sourceResourceId",
         "preparationId",
-        "connectionGeneration",
         "fenceProofRef",
         "terminationProofRef",
         "platformStateProofRef",

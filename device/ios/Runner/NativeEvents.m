@@ -77,6 +77,13 @@
 
 NSErrorDomain const ViloxNativeErrorDomain = @"dev.vilox.mobile.native";
 
+NSString *const ViloxCommandIssueKey = @"ViloxCommandIssue";
+
+static NSString *ViloxCurrentCommandIssue(void) {
+    id value = NSThread.currentThread.threadDictionary[ViloxCommandIssueKey];
+    return [value isKindOfClass:NSString.class] && [value length] > 0 ? value : nil;
+}
+
 static NSError *ViloxNativeError(NSString *reason, ViloxNativeErrorCode code) {
     // Native exception messages can contain typed secrets or element values.
     // Every caller supplies a fixed diagnostic, never a native exception/value.
@@ -3552,6 +3559,7 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
     ViloxLifecycleSpan primitive = {0}, initialState = {0}, transitionWait = {0}, finalStateRead = {0};
     BOOL exceptionCaught = NO;
     uint64_t exceptionAt = 0;
+    NSString *issue = nil;
     @try {
         XCUIApplicationState finalState;
         XCUIApplicationState expectedState;
@@ -3560,6 +3568,8 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             if (started) primitive.started = mach_absolute_time();
             [app launch];
             if (started) primitive.finished = mach_absolute_time();
+            issue = ViloxCurrentCommandIssue();
+            if (issue) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": issue};
             expectedState = XCUIApplicationStateRunningForeground;
         } else if ([operation isEqualToString:@"activateApp"]) {
             invoking = YES;
@@ -3569,12 +3579,16 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             // primitive, which requires that the original App stayed alive.
             [app activate];
             if (started) primitive.finished = mach_absolute_time();
+            issue = ViloxCurrentCommandIssue();
+            if (issue) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": issue};
             expectedState = XCUIApplicationStateRunningForeground;
         } else if ([operation isEqualToString:@"terminate"]) {
             invoking = YES;
             if (started) primitive.started = mach_absolute_time();
             [app terminate];
             if (started) primitive.finished = mach_absolute_time();
+            issue = ViloxCurrentCommandIssue();
+            if (issue) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": issue};
             expectedState = XCUIApplicationStateNotRunning;
         } else if ([operation isEqualToString:@"background"]) {
             invoking = YES;
@@ -3583,6 +3597,8 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             // foreground; activate the system desktop through its lifecycle API.
             [[[XCUIApplication alloc] initWithBundleIdentifier:@"com.apple.springboard"] activate];
             completed = YES;
+            issue = ViloxCurrentCommandIssue();
+            if (issue) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": issue};
             finalState = app.state;
             BOOL confirmed = finalState == XCUIApplicationStateRunningBackground || finalState == XCUIApplicationStateRunningBackgroundSuspended;
             NSLog(@"Vilox native diagnostic: background_desktop state=%ld confirmed=%d", (long)finalState, confirmed);
@@ -3594,6 +3610,8 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             }
             invoking = YES;
             [app activate];
+            issue = ViloxCurrentCommandIssue();
+            if (issue) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": issue};
             expectedState = XCUIApplicationStateRunningForeground;
         } else {
             return @{@"dispatched": @NO, @"confirmed": @NO};
@@ -3618,6 +3636,8 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             if (started) finalStateRead.finished = mach_absolute_time();
             confirmed = confirmed && finalState == expectedState;
         }
+        issue = ViloxCurrentCommandIssue();
+        if (issue) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": issue};
         NSLog(@"Vilox native diagnostic: event=lifecycle_state operation=%@ after=%ld confirmed=%d", operation, (long)finalState, confirmed);
         return @{@"dispatched": @YES, @"confirmed": @(confirmed)};
     } @catch (NSException *exception) {

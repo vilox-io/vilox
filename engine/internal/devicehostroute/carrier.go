@@ -13,10 +13,10 @@ import (
 // Binding contains only carrier facts. Proxy sessions and external services
 // retain their distinct owners and project their real bindings into this port.
 type Binding struct {
-	RouteID, DeviceID, Platform, RuntimeKind               string
-	PlatformIdentityRef, DebugTarget, BootIdentity         string
-	ConnectionGeneration, Kind, HostAddress, DeviceAddress string
-	Metadata                                               map[string]string
+	RouteID, DeviceID, Platform, RuntimeKind       string
+	PlatformIdentityRef, DebugTarget, BootIdentity string
+	Kind, HostAddress, DeviceAddress               string
+	Metadata                                       map[string]string
 }
 
 type Adapter interface {
@@ -45,7 +45,7 @@ func Reject(code string) error { return &Error{Code: code, BeforeEffect: true} }
 func Device(route Binding) contracts.Device {
 	return contracts.Device{DeviceID: route.DeviceID, Platform: route.Platform, Kind: route.RuntimeKind,
 		PlatformIdentityRef: route.PlatformIdentityRef, DebugTarget: route.DebugTarget,
-		BootIdentity: route.BootIdentity, ConnectionGeneration: route.ConnectionGeneration}
+		BootIdentity: route.BootIdentity}
 }
 
 func Proof(kind string, route Binding) string {

@@ -22,7 +22,6 @@ export interface CaptureSourceTerminationProof {
   requestId: string;
   sourceResourceId: string;
   preparationId: string;
-  connectionGeneration: string;
   fenceProofRef: string;
   terminationProofRef: string;
   platformStateProofRef: string;

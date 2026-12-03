@@ -24,7 +24,7 @@ func TestResetRuntimeStateKeepsCasesConfigurationAndDeviceAlias(t *testing.T) {
 	device := contracts.Device{
 		DeviceID: deviceID, PlatformIdentityRef: "ios:keep", Platform: "ios", Model: "iPhone", OSVersion: "18.0",
 		Alias: "lab phone", BootIdentity: "boot_keep", Kind: "physical", Epoch: "epoch_old",
-		HoldID: "hold_old", ConnectionGeneration: "generation_old", ActiveInputID: "input_old",
+		HoldID: "hold_old", ActiveInputID: "input_old",
 		DebugTarget: "target_old", PreparationID: "preparation_old", SessionID: "session_old",
 		NativeSequence: 7,
 		Presence:       contracts.DevicePresence{Status: "present", Basis: "old process", Carriers: []contracts.DeviceCarrier{{DebugTarget: "target_old", State: "available"}}},

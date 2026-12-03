@@ -104,7 +104,7 @@ func (n *Netplane) ProxyEndpoint(ctx context.Context, workspace, sessionID, devi
 	}
 	n.mu.Lock()
 	l := n.listeners[sessionID]
-	if n.shuttingDown || !runEndpointMatches(l, workspace, runID, bindingID) || l.session.DeviceID != deviceID {
+	if n.shuttingDown || !runEndpointMatches(l, workspace, runID, bindingID) || l.session.DeviceID != "" && l.session.DeviceID != deviceID {
 		n.mu.Unlock()
 		return contracts.NetworkProxyEndpoint{}, errors.New("NETWORK_RUN_ENDPOINT_NOT_ADMITTED")
 	}

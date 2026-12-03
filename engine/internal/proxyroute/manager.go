@@ -173,7 +173,7 @@ func (m *Manager) prepare(ctx context.Context, session contracts.NetworkSession,
 	}
 	now, id := store.Now(), store.ID("route")
 	route := Route{RouteID: id, WorkspaceID: session.WorkspaceID, SessionID: session.SessionID, DeviceID: device.DeviceID, Platform: device.Platform,
-		RuntimeKind: device.Kind, PlatformIdentityRef: device.PlatformIdentityRef, DebugTarget: device.DebugTarget, BootIdentity: device.BootIdentity, ConnectionGeneration: device.ConnectionGeneration,
+		RuntimeKind: device.Kind, PlatformIdentityRef: device.PlatformIdentityRef, DebugTarget: device.DebugTarget, BootIdentity: device.BootIdentity,
 		Kind: request.Kind, State: "planned", HostAddress: transportSession.Address, ProxyAddress: proxy, ResourceID: id + ":route", StudioInstance: m.studio, Metadata: metadata, CreatedAt: now, UpdatedAt: now}
 	if endpoint != nil {
 		route.EndpointID, route.RunID, route.AttemptID = endpoint.EndpointID, endpoint.RunID, endpoint.AttemptID

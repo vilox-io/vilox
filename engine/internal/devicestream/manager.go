@@ -29,7 +29,7 @@ type Manager struct {
 	stop     context.CancelFunc
 }
 
-func New(db *store.Store, carriers map[string]Carrier, resolve Resolver, studio string, owner OwnerObserver) (*Manager, error) {
+func New(db *store.Store, carriers map[string]Carrier, resolve Resolver, studio string) (*Manager, error) {
 	if db == nil || resolve == nil || studio == "" {
 		return nil, Reject("DEVICE_STREAM_OWNER_REQUIRED")
 	}
@@ -131,7 +131,7 @@ func (m *Manager) Open(ctx context.Context, workspace string, request Request) (
 	if err != nil {
 		return Record{}, err
 	}
-	if d.DeviceID != request.DeviceID || d.PlatformIdentityRef == "" || d.DebugTarget == "" || d.ConnectionGeneration == "" {
+	if d.DeviceID != request.DeviceID || d.PlatformIdentityRef == "" || d.DebugTarget == "" {
 		return Record{}, Reject("DEVICE_STREAM_DEVICE_BINDING_REQUIRED")
 	}
 	hold, err := m.admittedHold(ctx, workspace, request, d)
@@ -164,7 +164,7 @@ func (m *Manager) Open(ctx context.Context, workspace string, request Request) (
 	now := store.Now()
 	r := Record{Request: request, WorkspaceID: workspace, Platform: d.Platform, RuntimeKind: d.Kind,
 		PlatformIdentityRef: d.PlatformIdentityRef, DebugTarget: d.DebugTarget, BootIdentity: d.BootIdentity,
-		ConnectionGeneration: d.ConnectionGeneration, DevicePort: declaration.DevicePort, ManifestSHA256: declaration.ManifestSHA256,
+		DevicePort: declaration.DevicePort, ManifestSHA256: declaration.ManifestSHA256,
 		Epoch: d.Epoch, NativeSessionID: d.SessionID, OwnerKind: hold.OwnerKind, OwnerID: hold.OwnerID,
 		HostAddress: address, Kind: plan.Kind, Metadata: plan.Metadata, State: "planned", Operation: "create",
 		ResourceID: request.StreamID + ":device_stream", StudioInstance: m.studio, PayloadHash: requestHash(request), CreatedAt: now, UpdatedAt: now}

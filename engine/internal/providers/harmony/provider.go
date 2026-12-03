@@ -48,7 +48,7 @@ func (p *Provider) ProbeControl(ctx context.Context, d contracts.Device) error {
 		return nil
 	}
 	attributes := []any{"deviceId", d.DeviceID, "preparationId", d.PreparationID,
-		"sessionId", d.SessionID, "connectionGeneration", d.ConnectionGeneration,
+		"sessionId", d.SessionID,
 		"causes", providers.FailureCauses(err)}
 	var transport *providers.TransportError
 	if errors.As(err, &transport) {

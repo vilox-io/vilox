@@ -92,6 +92,18 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 		if e != nil {
 			return nil, e
 		}
+		if str(x, "listenAddress") == "" {
+			deviceID := str(x, "deviceId")
+			sessionID, err := networkOpenSession(deviceID,
+				func() (string, error) { return s.EnsureRunNetwork(ctx, ws, deviceID, "") },
+				func() (string, error) { return s.ensureMacProxySession(ctx, ws) })
+			if err != nil {
+				return nil, err
+			}
+			var session contracts.NetworkSession
+			_, err = s.Store.GetInWorkspace(ctx, "network_session", sessionID, ws, &session)
+			return session, err
+		}
 		var device contracts.Device
 		if id := str(x, "deviceId"); id != "" {
 			device, e = s.Authority.Device(ctx, id)
@@ -253,6 +265,15 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}
+}
+
+// networkOpenSession selects the fixed session for an open request without an
+// explicit listen address. Callers keep the explicit-address mode unchanged.
+func networkOpenSession(deviceID string, device, mac func() (string, error)) (string, error) {
+	if deviceID != "" {
+		return device()
+	}
+	return mac()
 }
 
 func networkPageLimit(params map[string]any) int {

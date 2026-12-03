@@ -93,7 +93,7 @@ export function DeviceCard({
   const nativeReady = canObserve(d);
   const ownerKey = [workspace, d.deviceId, hold?.holdId ?? "", hold?.epoch ?? "", d.epoch].join(":");
   const receiptScope = JSON.stringify([workspace, d.deviceId]);
-  const sessionKey = [ownerKey, d.connectionGeneration ?? "", d.control?.sessionId ?? "", d.control?.status ?? "unprepared", nativeReady].join(":");
+  const sessionKey = [ownerKey, d.control?.sessionId ?? "", d.control?.status ?? "unprepared", nativeReady].join(":");
   const [frame, setFrame] = useState<{ key: string; observation: Observation; image: string } | null>(null);
   const [readyKey, setReadyKey] = useState("");
   const [controlHold, setControlHold] = useState("");

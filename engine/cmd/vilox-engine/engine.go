@@ -173,7 +173,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 			}
 		}
 		return devicestream.Declaration{}, errors.New("PLUGIN_BRIDGE_NOT_DECLARED")
-	}, registry.InstanceID, providers.DeviceStreamOwnerObserver{})
+	}, registry.InstanceID)
 	if streamErr != nil {
 		return streamErr
 	}

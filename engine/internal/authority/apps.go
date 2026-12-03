@@ -283,7 +283,7 @@ func (a *Authority) executeAppOperation(op contracts.AppOperation, source appSou
 	agentForeground := request.AppID == "dev.vilox.mobile" && request.Action == "launch" &&
 		(platform == "android" || platform == "harmony" && request.Module == "entry" && request.Ability == "EntryAbility")
 	if (request.AppID == "dev.vilox.mobile" || request.AppID == "dev.vilox.automation.xctrunner") &&
-		(source.Binding.Spec.Device.PreparationID != "" || source.Binding.Spec.Device.SessionID != "" || source.Binding.Spec.Device.ConnectionGeneration != "") && !agentForeground {
+		(source.Binding.Spec.Device.PreparationID != "" || source.Binding.Spec.Device.SessionID != "") && !agentForeground {
 		_, settleErr := a.settleAppOperation(op, "", rejectAfterCleanup(errors.New("EXECUTOR_REQUIRES_PREPARATION_LIFECYCLE")))
 		return settleErr
 	}

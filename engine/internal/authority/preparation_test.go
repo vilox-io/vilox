@@ -45,7 +45,7 @@ func (p *preparationTestProvider) ClosePreparationResource(context.Context, cont
 func androidCaptureAdmissionCompatible(d contracts.Device) bool {
 	return d.Platform == "android" && d.Presence.Status == "present" &&
 		d.PreparationID != "" && d.PlatformIdentityRef != "" && d.DebugTarget != "" &&
-		d.BootIdentity != "" && d.ConnectionGeneration != ""
+		d.BootIdentity != ""
 }
 
 func TestNativePreparationPublishesUnfencedControl(t *testing.T) {
@@ -58,7 +58,7 @@ func TestNativePreparationPublishesUnfencedControl(t *testing.T) {
 	d := contracts.Device{
 		DeviceID: deviceID, Platform: "android", Kind: "simulator", Epoch: "1",
 		PreparationID: priorID, SessionID: "session_old", PlatformIdentityRef: "identity_test",
-		DebugTarget: "emulator-5554", BootIdentity: "boot_test", ConnectionGeneration: "connection_test",
+		DebugTarget: "emulator-5554", BootIdentity: "boot_test",
 		Presence: contracts.DevicePresence{Status: "present"},
 		Readiness: map[string]contracts.Readiness{
 			"program": {Status: "ready", Basis: "test preparation"},
@@ -104,13 +104,13 @@ func TestPrepareReplacesInterruptedPreparationAcrossBootIdentity(t *testing.T) {
 	old := contracts.Device{
 		DeviceID: deviceID, Platform: "android", Kind: "simulator", Epoch: "1",
 		PreparationID: oldID, SessionID: "session_old", PlatformIdentityRef: "identity_test",
-		DebugTarget: "emulator-5554", BootIdentity: "boot_old", ConnectionGeneration: "connection_old",
+		DebugTarget: "emulator-5554", BootIdentity: "boot_old",
 		Presence:  contracts.DevicePresence{Status: "present"},
 		Readiness: map[string]contracts.Readiness{"program": {Status: "ready", Basis: "old preparation"}},
 		Control:   contracts.DeviceControl{Status: "connected", CheckedAt: store.Now(), SessionID: "session_old"},
 	}
 	current := old
-	current.BootIdentity, current.ConnectionGeneration = "boot_new", "connection_new"
+	current.BootIdentity = "boot_new"
 	record := contracts.PreparationRecord{
 		PreparationID: oldID, WorkspaceID: workspace, DeviceID: deviceID, Kind: "native",
 		State: "interrupted", ErrorCode: "HARMONY_UITEST_BRIDGE_SINGLETON_OWNED",

@@ -63,6 +63,3 @@ func (c *deviceStreamCarrier) Verify(ctx context.Context, r devicestream.Record)
 func (*deviceStreamCarrier) Close(context.Context, devicestream.Record) (string, error) {
 	return "", devicestream.Reject("DEVICE_STREAM_LOCAL_SOCKET_OWNER_REQUIRED")
 }
-func (*deviceStreamCarrier) ConfirmAbsent(_ context.Context, r devicestream.Record) (string, error) {
-	return devicestream.Proof("android-device-stream-source-owned", r), nil
-}

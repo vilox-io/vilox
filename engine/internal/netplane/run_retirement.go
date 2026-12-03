@@ -20,10 +20,14 @@ func (n *Netplane) ValidateSessionSelection(ctx context.Context, workspace, sess
 		}
 		return err
 	}
-	if session.SessionID != sessionID || session.DeviceID != device || device == "" {
+	if session.SessionID != sessionID || session.DeviceID != "" && session.DeviceID != device || device == "" {
 		return errors.New("NETWORK_SESSION_SELECTION_INVALID")
 	}
-	lifecycle, _, _, err := n.NetworkTestLifecycle(ctx, session)
+	lifecycleSession := session
+	if lifecycleSession.DeviceID == "" {
+		lifecycleSession.DeviceID = device
+	}
+	lifecycle, _, _, err := n.NetworkTestLifecycle(ctx, lifecycleSession)
 	if err != nil {
 		return err
 	}
