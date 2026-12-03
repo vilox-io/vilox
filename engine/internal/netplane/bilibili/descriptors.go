@@ -82,7 +82,7 @@ func CompileBapis(ctx context.Context, input BapisInput) (DescriptorBundle, erro
 		sources[name] = string(data)
 		file, err := parser.Parse(name, bytes.NewReader(data), reporter.NewHandler(nil))
 		if err != nil {
-			return errors.New("BILIBILI_BAPIS_PROTO_INVALID: " + name)
+			return errors.New("BILIBILI_BAPIS_PROTO_INVALID: " + err.Error())
 		}
 		for _, declaration := range file.Decls {
 			if imported, ok := declaration.(*ast.ImportNode); ok {

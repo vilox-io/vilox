@@ -1,6 +1,7 @@
 package netplane
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -11,6 +12,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 type pageCursor struct {
@@ -116,6 +118,131 @@ func (n *Netplane) FlowPage(ctx context.Context, workspace, sessionID, bindingID
 	}
 	result.HighWatermark, result.NextCursor = strconv.FormatInt(high, 10), nextCursor(c, rows, high, more)
 	return result, err
+}
+
+func (n *Netplane) FlowPageWithText(ctx context.Context, workspace, sessionID, bindingID, cursor string, limit int, text string) (contracts.NetworkFlowPage, error) {
+	if text == "" {
+		return n.FlowPage(ctx, workspace, sessionID, bindingID, cursor, limit)
+	}
+	result := contracts.NetworkFlowPage{Flows: []contracts.NetworkFlowSummary{}}
+	var session Session
+	if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session); err != nil {
+		return result, err
+	}
+	scope, id := "session", sessionID
+	if bindingID != "" {
+		var binding contracts.Binding
+		if _, err := n.DB.GetInWorkspace(ctx, "binding", bindingID, workspace, &binding); err != nil {
+			return result, err
+		}
+		if binding.SessionID != sessionID || binding.DeviceID != session.DeviceID {
+			return result, errors.New("NETWORK_BINDING_SESSION_MISMATCH")
+		}
+		scope, id = "binding", bindingID
+	}
+	c, err := readCursor(cursor, "flow", workspace, scope, id)
+	if err != nil {
+		return result, err
+	}
+	limit, err = pageLimit(limit)
+	if err != nil {
+		return result, err
+	}
+	needle := strings.ToLower(text)
+	high := c.High
+	after := c.After
+	flows := []contracts.NetworkFlowSummary{}
+	rows := []store.NetworkRow{}
+	for {
+		batch, boundary, more, err := n.DB.NetworkRows(ctx, "flow", workspace, scope, id, after, high, 100, false, nil)
+		if err != nil {
+			return result, err
+		}
+		if high == 0 {
+			high = boundary
+		}
+		if len(batch) == 0 {
+			break
+		}
+		for _, row := range batch {
+			after = row.Sequence
+			var flow contracts.Flow
+			if err := contracts.DecodeJSON(row.Body, &flow); err != nil {
+				return result, err
+			}
+			if flow.SessionID != sessionID || flow.DeviceID != session.DeviceID || bindingID != "" && flow.BindingID != bindingID {
+				return result, errors.New("NETWORK_FLOW_LINEAGE_INVALID")
+			}
+			matched, err := n.flowContainsText(ctx, workspace, flow, needle)
+			if err != nil {
+				return result, err
+			}
+			if !matched {
+				continue
+			}
+			read, err := n.DB.ReadNetworkFlow(ctx, workspace, flow.FlowID, "", 0, 0, false)
+			if err != nil {
+				return result, err
+			}
+			flows = append(flows, read.Summary)
+			rows = append(rows, row)
+			if len(flows) == limit {
+				break
+			}
+		}
+		if len(flows) == limit || !more {
+			break
+		}
+	}
+	more := len(flows) == limit
+	flows, rows, truncated, err := boundedNetworkRows(flows, rows, more)
+	if err != nil {
+		return result, err
+	}
+	if truncated {
+		more = true
+	}
+	if len(rows) > 0 {
+		after = rows[len(rows)-1].Sequence
+	}
+	c.After = after
+	result.Flows = flows
+	result.HighWatermark, result.NextCursor = strconv.FormatInt(high, 10), nextCursor(c, rows, high, more)
+	return result, nil
+}
+
+func (n *Netplane) flowContainsText(ctx context.Context, workspace string, flow contracts.Flow, needle string) (bool, error) {
+	if strings.Contains(strings.ToLower(flow.URL), needle) {
+		return true, nil
+	}
+	groups := [][]string{
+		{flow.RequestDecodedBodyRef, flow.RequestBodyRef},
+		{flow.ResponseDecodedBodyRef, flow.ResponseBodyRef},
+		{flow.ForwardedRequestBodyRef},
+		{flow.DeliveredResponseBodyRef},
+	}
+	for _, refs := range groups {
+		for _, ref := range refs {
+			if ref == "" {
+				continue
+			}
+			body, _, release, err := n.Evidence.ReadOwned(ctx, ref, workspace)
+			if err != nil {
+				return false, err
+			}
+			matched := textBody(body) && strings.Contains(strings.ToLower(string(body)), needle)
+			release()
+			if matched {
+				return true, nil
+			}
+			break
+		}
+	}
+	return false, nil
+}
+
+func textBody(body []byte) bool {
+	return len(body) > 0 && utf8.Valid(body) && !bytes.ContainsRune(body, '\x00')
 }
 
 func (n *Netplane) SnapshotSummary(ctx context.Context, workspace, id string) (contracts.NetworkSnapshotSummary, error) {

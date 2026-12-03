@@ -28,6 +28,7 @@ import (
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/orchestrator"
 	"dev.vilox/engine/internal/payload"
+	"dev.vilox/engine/internal/protocolsource"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/providers/android"
 	"dev.vilox/engine/internal/providers/harmony"
@@ -100,7 +101,8 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		}
 		return digest.Hash(ca.Cert.Raw), nil
 	}
-	ps := []providers.Provider{android.New(providers.InstalledTool("adb"), registry), iosProvider, harmonyProvider}
+	androidTool := providers.InstalledTool("adb")
+	ps := []providers.Provider{android.New(androidTool, registry), iosProvider, harmonyProvider}
 	providersFinished(nil)
 	a := authority.New(db, ev, ps)
 	executable, err := os.Executable()
@@ -124,6 +126,12 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	defer func() { result = errors.Join(result, web.Close(context.Background())) }()
 	n := netplane.New(db, ev)
 	a.PreparationSources = n
+	plugins := extensions.Manager{Root: db.Root, Kind: "cli"}
+	protocolSources, err := protocolsource.NewForUser(plugins)
+	if err != nil {
+		return err
+	}
+	n.Descriptors = protocolSources
 	routeAdapters := map[string]proxyroute.Adapter{}
 	for _, provider := range ps {
 		if adapter, ok := provider.(proxyroute.Adapter); ok {
@@ -154,7 +162,6 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 			streamCarriers[provider.Platform()] = carrier.DeviceStreamCarrier()
 		}
 	}
-	plugins := extensions.Manager{Root: db.Root, Kind: "cli"}
 	decodeStreams := flowdecode.NewFlowStreamService(db, ev, n)
 	defer func() { result = errors.Join(result, decodeStreams.Close(context.Background())) }()
 	streams, streamErr := devicestream.New(db, streamCarriers, func(ctx context.Context, workspace, id, version, bridgeID string) (devicestream.Declaration, error) {
@@ -201,6 +208,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return e
 	}
 	orch := orchestrator.New(db, a, ev, n, supervisor)
+	orch.DescriptorCommits = protocolSources.Commits
 	orch.SDK = sdk
 	a.OnDeviceDisconnected = orch.DeviceDisconnected
 	if err := ctx.Err(); err != nil {
@@ -227,7 +235,12 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return e
 	}
 	defer media.Close()
-	server := &api.Server{DecodeStreams: decodeStreams, Media: media, Store: db, Authority: a, Orchestrator: orch, Net: n, HostRoutes: hostRoutes, SDK: sdk, Evidence: ev, Model: gateway, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
+	logs, e := devicestream.NewLogs(a.Device, devicestream.LogTools{Android: androidTool, Harmony: harmonyTool, IOS: providers.InstalledTool("xcrun")}, origins)
+	if e != nil {
+		return e
+	}
+	defer logs.Close()
+	server := &api.Server{DecodeStreams: decodeStreams, Media: media, Logs: logs, Store: db, Authority: a, Orchestrator: orch, Net: n, HostRoutes: hostRoutes, SDK: sdk, Evidence: ev, Model: gateway, Protocol: protocolSources, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
 	orch.EnsureRunNetwork = server.EnsureRunNetwork
 	instance := runtimecontrol.Instance{RuntimeID: runtimecontrol.ID("runtime"), StoreID: storeIdentity.ID, StateRoot: c.root, Socket: c.socket, OperatorSocket: server.OperatorSocket, PID: os.Getpid(), StartedAt: store.Now(), Phase: "ready", ProtocolVersion: contracts.ProtocolVersion, SchemaHash: contracts.SchemaHash, WebURL: browserURL}
 	if c.payloadManifest != "" {

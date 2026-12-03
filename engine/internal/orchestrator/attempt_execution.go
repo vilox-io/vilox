@@ -21,7 +21,7 @@ type attemptNetwork struct {
 
 func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def workersup.Definition, t workersup.ManifestTest, d contracts.Device, h contracts.Hold, network attemptNetwork, index int, previous, retryReason string, assignment contracts.RunCellAssignment) (contracts.Attempt, error) {
 	obs, definitionErr := obligations(t)
-	a := contracts.Attempt{CellID: assignment.CellID, AssignmentRevision: assignment.AssignmentRevision, AttemptID: store.ID("attempt"), RunID: r.RunID, TestID: t.TestID, DeviceID: d.DeviceID, Index: int64(index), HoldID: h.HoldID, EpochAtStart: h.Epoch, SessionIDAtStart: d.SessionID, PreviousAttemptID: previous, RetryReason: retryReason, Lifecycle: "running", Checks: []contracts.CheckResult{}, Obligations: obs, Inputs: []contracts.NativeInput{}, Cleanup: []contracts.ResourceClosure{}, EvidenceRefs: []string{}, EvidenceComplete: true, StartedAt: store.Now(), DefinitionHash: def.DefinitionHash}
+	a := contracts.Attempt{CellID: assignment.CellID, AssignmentRevision: assignment.AssignmentRevision, AttemptID: store.ID("attempt"), RunID: r.RunID, TestID: t.TestID, DeviceID: d.DeviceID, Index: int64(index), HoldID: h.HoldID, EpochAtStart: h.Epoch, SessionIDAtStart: d.SessionID, PreviousAttemptID: previous, RetryReason: retryReason, Lifecycle: "running", Checks: []contracts.CheckResult{}, Obligations: obs, Inputs: []contracts.NativeInput{}, EvidenceRefs: []string{}, EvidenceComplete: true, StartedAt: store.Now(), DefinitionHash: def.DefinitionHash}
 	var preparationStage string
 	var preparationError error
 	workerDispatched := false

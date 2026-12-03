@@ -29,6 +29,33 @@
   white-space: nowrap;
 }
 
+label.mock-search,
+label.console-search,
+label.capture-filter {
+  flex-direction: row;
+  margin: 0;
+}
+
+:is(label.mock-search, label.console-search, label.capture-filter) > svg {
+  flex: 0 0 auto;
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+:is(label.mock-search, label.console-search, label.capture-filter) > input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+}
+
 .ui-page-header-actions {
   display: flex;
   align-items: center;

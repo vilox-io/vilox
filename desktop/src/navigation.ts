@@ -53,6 +53,7 @@ export function createNavigation(browser: Pick<Window, "location" | "history" | 
     if (["inspect", "record"].includes(route.page)) {
       for (const key of ["workspaceId", "deviceId", "runId"] as const) if (route[key]) query.set(key, route[key]);
     }
+    if (route.page === "network" && route.deviceId) query.set("deviceId", route.deviceId);
     if (route.settingsTab) query.set("tab", route.settingsTab);
     const hash = "#/" + read() + (query.size ? "?" + query : "");
     if (browser.location.hash !== hash) browser.history.replaceState(null, "", hash);
@@ -63,10 +64,12 @@ export function createNavigation(browser: Pick<Window, "location" | "history" | 
   };
   return {
     read,
-    navigate(page: Page) {
-      const hash = "#/" + page;
+    navigate(page: Page, params?: { deviceId?: string }) {
+      const query = new URLSearchParams();
+      if (page === "network" && params?.deviceId) query.set("deviceId", params.deviceId);
+      const hash = "#/" + page + (query.size ? "?" + query : "");
       if (browser.location.hash === hash) return;
-      browser.history.pushState(null, "", hash);
+      browser.location.hash = hash;
       changed();
     },
     subscribe(listener: () => void) {

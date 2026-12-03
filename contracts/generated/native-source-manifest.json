@@ -161,7 +161,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "a15d730a4ced91da27e7b0205f1a1d513fc93cdfbc32fb168f1d690584909b61",
+    "sourceHash": "f8cedf48743fd256106093696031e1a9acacdf1921ad2a3a912caffa28de3ccf",
     "files": [
       {
         "path": "device/ios/Assets.xcassets/AppIcon.appiconset/Contents.json",
@@ -209,7 +209,7 @@
       },
       {
         "path": "device/ios/Runner/NativeServer.swift",
-        "sha256": "aad432f87746c939b378348a887973e032d31c9125aa77ef279380d819b51abd"
+        "sha256": "590c7f0e7317c7afba76575c9598c280e50a7e0d3c31f6678769f402ba497bb8"
       },
       {
         "path": "device/ios/Runner/ViloxAutomationTests.swift",
@@ -246,7 +246,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "77f68bc64e499ab15aecbd86bb2d88f1d221e769973a2c00d16fffd378c8ee48",
+    "sourceHash": "654121f1b24682ddcdc43a3d22bc1f3caf6f9581c5f807c06bace1b8b570922e",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -321,6 +321,10 @@
         "sha256": "fb95c4c22fed5d58a21a3053696362755fc06975317ca63f0dcdc10e9a840090"
       },
       {
+        "path": "device/harmony/entry/src/main/ets/native/MjpegStream.ets",
+        "sha256": "004f43ca64d266da93f90bcdd9f527f2869ca81c1a443bd183a528b0d3898cb4"
+      },
+      {
         "path": "device/harmony/entry/src/main/ets/native/NativeAct.ets",
         "sha256": "0522238eb68a65ec153954d87e0814fdd945cd60119d2075d6933f0d099d4402"
       },
@@ -350,7 +354,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeServer.ets",
-        "sha256": "27de8c0dc18e878ba25d3398b19b70b65936f5fc5fdcf06cf0e9e80d3ea55c50"
+        "sha256": "7fb8c13493a7bbf74a8947e70f93ea5cb23f697d280e4cf81224f3074c7fc167"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeUiTest.ets",

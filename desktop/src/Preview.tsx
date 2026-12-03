@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Monitor, Square } from "lucide-react";
 import { call } from "./bridge";
-import { Button, EmptyState, StatusDot } from "./ui";
+import { openLiveMedia, type LiveMode } from "./features/device/contracts";
+import { Button, EmptyState, StatusDot, type StatusTone } from "./ui";
 import "./styles/inspector.css";
 interface Packet {
   sessionId?: string;
@@ -47,32 +48,57 @@ export function Preview({
   mode,
   close,
   deviceLabel,
+  controls = true,
+  singleFrame = false,
+  fps,
+  maxSide,
+  onStatus,
+  onGeometry,
 }: {
   workspace: string;
   deviceId: string;
-  mode: "h264" | "screenshots";
-  close: () => void;
+  mode: LiveMode;
+  close?: () => void;
   deviceLabel?: string;
+  controls?: boolean;
+  singleFrame?: boolean;
+  fps?: number;
+  maxSide?: number;
+  onStatus?: (status: string, tone: StatusTone) => void;
+  onGeometry?: (width: number, height: number) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [image, setImage] = useState("");
   const [status, setStatus] = useState("正在连接预览…");
   const [resolution, setResolution] = useState("");
+  const tone: StatusTone = /失败|不可用|断开|不支持|超出|拒绝|尚未/.test(status)
+    ? "err"
+    : /正在|暂停/.test(status)
+      ? "info"
+      : "ok";
+  useEffect(() => { onStatus?.(status, tone); }, [status, tone, onStatus]);
   useEffect(() => {
     let socket: WebSocket | undefined;
     let decoder: VideoDecoder | undefined;
     let session = "";
     let disposed = false;
+    let stopped = false;
     let config = new Uint8Array();
     let waitingKey = true;
     let configured = false;
     let serial = Promise.resolve();
+    function stopStream() {
+      if (stopped) return;
+      stopped = true;
+      socket?.close();
+      decoder?.close();
+      decoder = undefined;
+      if (session) void call("media.close", workspace, { sessionId: session }).catch(() => {});
+    }
     async function open() {
       try {
-        const ticket = await call("media.open", workspace, {
-          deviceId,
-          mode,
-        });
+        const ticket = await openLiveMedia(workspace, deviceId, mode,
+          mode === "mjpeg" ? { fps, maxSide } : undefined);
         if (disposed) return;
         socket = new WebSocket(ticket.url);
         socket.onmessage = (event) => {
@@ -85,11 +111,37 @@ export function Preview({
                 return;
               }
               if (packet.codec === "png" && packet.data) {
-                setImage("data:image/png;base64," + packet.data);
+                const source = "data:image/png;base64," + packet.data;
+                setImage(source);
+                if (packet.width && packet.height) {
+                  setResolution(`${packet.width} × ${packet.height}`);
+                  onGeometry?.(packet.width, packet.height);
+                }
                 setStatus(
                   "实时截图 · " +
                     new Date(packet.receivedAt ?? "").toLocaleTimeString(),
                 );
+                if (singleFrame) stopStream();
+                return;
+              }
+              if (packet.codec === "jpeg" && packet.data) {
+                const bitmap = await createImageBitmap(new Blob([bytes(packet.data)], { type: "image/jpeg" }));
+                try {
+                  const c = canvas.current;
+                  if (c) {
+                    if (c.width !== bitmap.width || c.height !== bitmap.height) {
+                      c.width = bitmap.width;
+                      c.height = bitmap.height;
+                    }
+                    c.getContext("2d")?.drawImage(bitmap, 0, 0);
+                    setResolution(`${bitmap.width} × ${bitmap.height}`);
+                    onGeometry?.(bitmap.width, bitmap.height);
+                  }
+                } finally {
+                  bitmap.close();
+                }
+                setStatus("MJPEG 实时画面 · " + new Date(packet.receivedAt ?? "").toLocaleTimeString());
+                if (singleFrame) stopStream();
                 return;
               }
               if (packet.session) {
@@ -104,6 +156,7 @@ export function Preview({
                 }
                 if (packet.width && packet.height)
                   setResolution(`${packet.width} × ${packet.height}`);
+                if (packet.width && packet.height) onGeometry?.(packet.width, packet.height);
                 return;
               }
               if (packet.codec !== "h264" || !packet.data) return;
@@ -146,6 +199,7 @@ export function Preview({
                           c.width,
                           c.height,
                         );
+                        onGeometry?.(frame.displayWidth, frame.displayHeight);
                       }
                     } finally {
                       frame.close();
@@ -181,7 +235,7 @@ export function Preview({
               );
               waitingKey = false;
               setStatus(
-                "H.264 视频 · " +
+                "实时画面 · " +
                   new Date(packet.receivedAt ?? "").toLocaleTimeString(),
               );
             })
@@ -193,7 +247,7 @@ export function Preview({
         socket.onerror = () =>
           setStatus("预览连接不可用；请核对设备程序与预览能力");
         socket.onclose = () => {
-          if (!disposed) setStatus("预览已断开；画面可能过期");
+          if (!disposed && !stopped) setStatus("预览已断开；画面可能过期");
         };
       } catch (e) {
         setStatus(e instanceof Error ? e.message : "预览不可用");
@@ -202,19 +256,9 @@ export function Preview({
     void open();
     return () => {
       disposed = true;
-      socket?.close();
-      decoder?.close();
-      if (session)
-        void call("media.close", workspace, { sessionId: session }).catch(
-          () => {},
-        );
+      stopStream();
     };
-  }, [workspace, deviceId, mode]);
-  const tone = /失败|不可用|断开|不支持|超出/.test(status)
-    ? "err"
-    : /正在/.test(status)
-      ? "info"
-      : "ok";
+  }, [workspace, deviceId, mode, fps, maxSide, singleFrame]);
   return (
     <div className="live-preview">
       {mode === "screenshots" ? (
@@ -223,11 +267,12 @@ export function Preview({
             className="preview-media"
             src={image}
             alt={"设备预览，" + status}
-            onLoad={(event) =>
-              setResolution(
-                `${event.currentTarget.naturalWidth} × ${event.currentTarget.naturalHeight}`,
-              )
-            }
+            onLoad={(event) => {
+              const width = event.currentTarget.naturalWidth;
+              const height = event.currentTarget.naturalHeight;
+              setResolution(`${width} × ${height}`);
+              onGeometry?.(width, height);
+            }}
           />
         ) : (
           <EmptyState
@@ -239,17 +284,17 @@ export function Preview({
         <canvas
           className="preview-media"
           ref={canvas}
-          aria-label="H.264 实时设备预览，不能作为操作结果"
+          aria-label={mode === "mjpeg" ? "MJPEG 实时设备画面" : "实时设备画面"}
         />
       )}
-      <div className="live-preview-caption">
+      {controls && <div className="live-preview-caption">
         <StatusDot tone={tone} label={status} title={status} />
         {(deviceLabel || resolution) && (
           <span className="live-preview-meta">
             {[deviceLabel, resolution].filter(Boolean).join(" · ")}
           </span>
         )}
-        <Button
+        {close && <Button
           type="button"
           variant="ghost"
           size="sm"
@@ -261,8 +306,8 @@ export function Preview({
           }}
         >
           停止
-        </Button>
-      </div>
+        </Button>}
+      </div>}
     </div>
   );
 }

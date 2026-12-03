@@ -34,6 +34,27 @@ type DeviceBridge struct {
 	DevicePort int    `json:"devicePort,omitempty"`
 }
 
+type DescriptorSource struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Repository    string `json:"repository"`
+	DefaultBranch string `json:"defaultBranch"`
+	Directory     string `json:"directory"`
+}
+
+type Migration struct {
+	ID      string          `json:"id"`
+	Name    string          `json:"name"`
+	Command string          `json:"command"`
+	Input   json.RawMessage `json:"input"`
+}
+
+type Environment struct {
+	Command      string   `json:"command"`
+	Options      []string `json:"options"`
+	CaptureHosts []string `json:"captureHosts,omitempty"`
+}
+
 type Template struct {
 	ID          string         `json:"id"`
 	Title       string         `json:"title"`
@@ -56,21 +77,24 @@ type Family struct {
 }
 
 type Manifest struct {
-	SchemaVersion int            `json:"schemaVersion"`
-	ID            string         `json:"id"`
-	Name          string         `json:"name"`
-	Version       string         `json:"version"`
-	Kind          string         `json:"kind"`
-	Description   string         `json:"description"`
-	Family        *Family        `json:"family,omitempty"`
-	Command       string         `json:"command,omitempty"`
-	Entrypoint    string         `json:"entrypoint,omitempty"`
-	Runtime       string         `json:"runtime,omitempty"`
-	Commands      []Command      `json:"commands,omitempty"`
-	Decoders      []Decoder      `json:"decoders,omitempty"`
-	DeviceBridges []DeviceBridge `json:"deviceBridges,omitempty"`
-	Templates     []Template     `json:"templates,omitempty"`
-	Assets        []Asset        `json:"assets,omitempty"`
+	SchemaVersion     int                `json:"schemaVersion"`
+	ID                string             `json:"id"`
+	Name              string             `json:"name"`
+	Version           string             `json:"version"`
+	Kind              string             `json:"kind"`
+	Description       string             `json:"description"`
+	Family            *Family            `json:"family,omitempty"`
+	Command           string             `json:"command,omitempty"`
+	Entrypoint        string             `json:"entrypoint,omitempty"`
+	Runtime           string             `json:"runtime,omitempty"`
+	Commands          []Command          `json:"commands,omitempty"`
+	Decoders          []Decoder          `json:"decoders,omitempty"`
+	DeviceBridges     []DeviceBridge     `json:"deviceBridges,omitempty"`
+	DescriptorSources []DescriptorSource `json:"descriptorSources,omitempty"`
+	Migrations        []Migration        `json:"migrations,omitempty"`
+	Environment       *Environment       `json:"environment,omitempty"`
+	Templates         []Template         `json:"templates,omitempty"`
+	Assets            []Asset            `json:"assets,omitempty"`
 }
 
 type Installed struct {
@@ -82,6 +106,7 @@ type Installed struct {
 
 var identifier = regexp.MustCompile(`^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$`)
 var version = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$`)
+var captureHost = regexp.MustCompile(`^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
 func RelativePath(path string) bool {
 	return path != "" && path != "." && !filepath.IsAbs(path) && filepath.Clean(path) == path && path != ".." && !strings.HasPrefix(path, ".."+string(filepath.Separator)) && !strings.ContainsAny(path, "\\\x00")
@@ -170,8 +195,52 @@ func ReadManifest(directory string) (Manifest, error) {
 				return m, err
 			}
 		}
+		seen = map[string]bool{}
+		for _, source := range m.DescriptorSources {
+			if !identifier.MatchString(source.ID) || seen[source.ID] || strings.TrimSpace(source.Name) == "" || strings.TrimSpace(source.Repository) == "" || source.Repository != strings.TrimSpace(source.Repository) || strings.TrimSpace(source.DefaultBranch) == "" || !RelativePath(source.Directory) {
+				return m, errors.New("PLUGIN_DESCRIPTOR_SOURCE_INVALID")
+			}
+			seen[source.ID] = true
+		}
+		seen = map[string]bool{}
+		for _, migration := range m.Migrations {
+			declared := 0
+			for _, command := range m.Commands {
+				if command.Name == migration.Command {
+					declared++
+				}
+			}
+			var input map[string]any
+			if !identifier.MatchString(migration.ID) || seen[migration.ID] || strings.TrimSpace(migration.Name) == "" || declared != 1 || json.Unmarshal(migration.Input, &input) != nil || input == nil {
+				return m, errors.New("PLUGIN_MIGRATION_INVALID")
+			}
+			seen[migration.ID] = true
+		}
+		if m.Environment != nil {
+			declared := 0
+			for _, command := range m.Commands {
+				if command.Name == m.Environment.Command {
+					declared++
+				}
+			}
+			if m.Environment.Command == "" || declared != 1 || strings.Join(strings.Fields(m.Environment.Command), " ") != m.Environment.Command || len(m.Environment.Options) == 0 {
+				return m, errors.New("PLUGIN_ENVIRONMENT_INVALID")
+			}
+			options := map[string]bool{}
+			for _, option := range m.Environment.Options {
+				if option == "" || option != strings.TrimSpace(option) || strings.ContainsAny(option, " \t\r\n") || options[option] {
+					return m, errors.New("PLUGIN_ENVIRONMENT_INVALID")
+				}
+				options[option] = true
+			}
+			for _, host := range m.Environment.CaptureHosts {
+				if host != strings.TrimSpace(host) || host != strings.TrimSuffix(host, ".") || len(host) > 253 || !captureHost.MatchString(strings.ToLower(host)) {
+					return m, errors.New("PLUGIN_ENVIRONMENT_CAPTURE_HOST_INVALID")
+				}
+			}
+		}
 	case "testing":
-		if m.Command != "" || m.Entrypoint != "" || m.Runtime != "" || len(m.Commands) != 0 || len(m.Decoders) != 0 || len(m.DeviceBridges) != 0 || len(m.Templates) == 0 && len(m.Assets) == 0 {
+		if m.Command != "" || m.Entrypoint != "" || m.Runtime != "" || len(m.Commands) != 0 || len(m.Decoders) != 0 || len(m.DeviceBridges) != 0 || len(m.DescriptorSources) != 0 || len(m.Migrations) != 0 || m.Environment != nil || len(m.Templates) == 0 && len(m.Assets) == 0 {
 			return m, errors.New("PLUGIN_TESTING_MANIFEST_INVALID")
 		}
 		seen := map[string]bool{}

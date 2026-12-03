@@ -16,6 +16,10 @@ import { json } from "../components/ui";
 import { SETTINGS_TABS, type SettingsTab } from "../navigation";
 import { Button, EmptyState, Field, PageHeader, toast } from "../ui";
 import "../styles/settings.css";
+import { ProtocolSources } from "./settings/ProtocolSources";
+import { NetworkSettings } from "./settings/NetworkSettings";
+import { MockMigration } from "./settings/MockMigration";
+import "./settings/settings-extra.css";
 
 const TAB_ICONS = {
   engine: Cpu,
@@ -48,6 +52,7 @@ export function Settings({
   const [policy, setPolicy] = useState("{}");
   const [evidence, setEvidence] = useState("{}");
   const project = current?.workspaceId === workspace ? current : undefined;
+  const captureHosts = project?.captureHosts ?? [];
   // Native form defaults belong to this exact Engine configuration. A new
   // workspace or updated configuration must not retain the old DOM values.
   const projectFormKey = JSON.stringify([
@@ -188,6 +193,13 @@ export function Settings({
                   保存
                 </Button>
               </div>
+              <ProtocolSources online={online} />
+              <NetworkSettings
+                workspace={workspace}
+                online={online}
+                captureHosts={captureHosts}
+              />
+              <MockMigration workspace={workspace} online={online} />
               <WorkspaceFiles workspace={workspace} online={online} />
               <WorkspaceManagement
                 current={project}

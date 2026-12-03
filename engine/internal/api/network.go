@@ -58,6 +58,12 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 	x := r.Params
 	ws := r.WorkspaceID
 	switch r.Method {
+	case "network.environment.get":
+		return s.networkEnvironmentGet(ctx, ws)
+	case "network.environment.set":
+		return s.networkEnvironmentSet(ctx, r)
+	case "network.environment.clear":
+		return s.networkEnvironmentClear(ctx, ws)
 	case "network.decoder.context.delete":
 		return s.deleteDecoderContext(ctx, r.WorkspaceID, str(r.Params, "contextId"))
 	case "network.decoder.context.create":
@@ -80,7 +86,7 @@ func (s *Server) networkOperation(ctx context.Context, p authz.Principal, r cont
 		}
 		return sessions, nil
 	case "network.flows":
-		return s.Net.FlowPage(ctx, ws, str(x, "sessionId"), str(x, "bindingId"), str(x, "cursor"), networkPageLimit(x))
+		return s.Net.FlowPageWithText(ctx, ws, str(x, "sessionId"), str(x, "bindingId"), str(x, "cursor"), networkPageLimit(x), str(x, "text"))
 	case "network.decodeProto":
 		params, err := decodeParams[contracts.ProtoDecodeParams](x)
 		if err != nil {

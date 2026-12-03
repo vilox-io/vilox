@@ -114,7 +114,6 @@ func (o *Orchestrator) details(ctx context.Context, workspace, runID string) (an
 					attempt.Inputs = append(attempt.Inputs, input)
 				}
 			}
-			attempt.Cleanup = []contracts.ResourceClosure{}
 		}
 		attempts = append(attempts, attempt)
 	}

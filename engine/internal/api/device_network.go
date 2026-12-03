@@ -97,11 +97,6 @@ func (s *Server) ensureMacProxySession(ctx context.Context, workspace string) (s
 	fail := func(cause error) (string, error) {
 		return "", errors.Join(cause, s.Net.CloseSession(ctx, workspace, session.SessionID))
 	}
-	w, err := s.workspace(ctx, workspace)
-	if err != nil {
-		return fail(err)
-	}
-	s.Net.SetDecryptHosts(session.SessionID, decryptHosts(w.Policy))
 	if err := netplane.EnableMacSystemProxy(ctx, s.Store.Root, netplane.MacProxyPort); err != nil {
 		return fail(err)
 	}
@@ -147,16 +142,4 @@ func (s *Server) withDeviceProxy(ctx context.Context, device contracts.Device) c
 	}
 	device.Proxy = contracts.DeviceProxy{Address: address, Mode: mode}
 	return device
-}
-
-// decryptHosts reads the workspace's Mac-proxy decryption list.
-func decryptHosts(policy map[string]any) []string {
-	hosts := []string{}
-	values, _ := policy["decryptHosts"].([]any)
-	for _, value := range values {
-		if host, ok := value.(string); ok {
-			hosts = append(hosts, host)
-		}
-	}
-	return hosts
 }

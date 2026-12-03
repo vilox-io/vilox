@@ -103,10 +103,11 @@ type listener struct {
 	endpoints     map[string]*attemptEndpoint
 }
 type Netplane struct {
-	DB         *store.Store
-	Evidence   *evidence.Store
-	Routes     *proxyroute.Manager
-	HostRoutes *devicehostroute.Manager
+	DB          *store.Store
+	Evidence    *evidence.Store
+	Routes      *proxyroute.Manager
+	HostRoutes  *devicehostroute.Manager
+	Descriptors DescriptorProvider
 	// Serializes source intents across route calls, which must run outside mu.
 	mu            sync.Mutex
 	listeners     map[string]*listener
@@ -124,6 +125,13 @@ type Netplane struct {
 	mockApplied      map[string]string
 	mockHitsMu       sync.RWMutex
 	mockHits         map[string]map[string]*atomic.Int64
+}
+
+// DescriptorProvider exposes the merged current protocol descriptor selected
+// by the plugin-owned protocol sources.
+type DescriptorProvider interface {
+	CurrentDescriptor(context.Context) (string, error)
+	DescriptorForMessage(context.Context, string) (string, error)
 }
 
 func New(s *store.Store, e *evidence.Store) *Netplane {
@@ -289,6 +297,10 @@ func (n *Netplane) open(ctx context.Context, s Session, expected *int64) (Sessio
 			plan.close()
 		}
 	}()
+	environment, hosts, err := n.workspaceRuntime(ctx, s.WorkspaceID)
+	if err != nil {
+		return s, err
+	}
 	host, _, e := net.SplitHostPort(s.Address)
 	if e != nil || net.ParseIP(host) == nil || net.ParseIP(host).IsMulticast() {
 		return s, errors.New("select an explicit listen IP/address")
@@ -312,7 +324,7 @@ func (n *Netplane) open(ctx context.Context, s Session, expected *int64) (Sessio
 	// State admission may perform one durable initialization per stateful rule.
 	// Keep it outside the registry lock; publication below still checks this
 	// exact session and uses the caller's original persisted-session CAS.
-	b := n.newBinding(s.DeviceID, s.SessionID, s.SessionID, "manual", plan, s.Generation, &networkEnvironment{})
+	b := n.newBinding(s.DeviceID, s.SessionID, s.SessionID, "manual", plan, s.Generation, environment)
 	defer func() {
 		if !owned {
 			b.cancel()
@@ -349,7 +361,7 @@ func (n *Netplane) open(ctx context.Context, s Session, expected *int64) (Sessio
 	}
 	s.State = "active"
 	s.RulesHash = rulesHash(s.Rules)
-	l := &listener{workspaceID: s.WorkspaceID, deviceID: s.DeviceID, sourceAddress: s.SourceAddress, session: s, net: ln, conns: map[*boundConn]bool{}, CA: ca, serveDone: make(chan struct{}), endpoints: map[string]*attemptEndpoint{}}
+	l := &listener{workspaceID: s.WorkspaceID, deviceID: s.DeviceID, sourceAddress: s.SourceAddress, session: s, net: ln, conns: map[*boundConn]bool{}, CA: ca, serveDone: make(chan struct{}), endpoints: map[string]*attemptEndpoint{}, decryptHosts: captureHosts(hosts)}
 	if s.MockSetID != "" && s.MockRevision != "" {
 		b.Info.MockSetID = s.MockSetID
 		b.Info.MockRevision = s.MockRevision
@@ -933,6 +945,10 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 	if s.State != "paused" {
 		return s, errors.New("SESSION_NOT_PAUSED")
 	}
+	environment, _, err := n.workspaceRuntime(ctx, workspace)
+	if err != nil {
+		return s, err
+	}
 	if s.Owner.Kind == "run" && s.Handover.ManualOwner.Kind == "manual" {
 		n.mockMu.Lock()
 		state, err := n.loadMockLibrary(ctx, workspace)
@@ -940,7 +956,7 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 			n.mockMu.Unlock()
 			return s, err
 		}
-		rules, err := compileActiveScene(ctx, state.Library)
+		rules, err := n.compileActiveScene(ctx, state.Library)
 		if err != nil {
 			n.mockMu.Unlock()
 			return s, err
@@ -972,7 +988,7 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 		latest.RulesHash = rulesHash(latest.Rules)
 		final = latest
 		return []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: workspace, Value: latest, Expected: &rev}}, nil
-	}, nil, &networkEnvironment{})
+	}, nil, environment)
 	if e != nil {
 		return s, e
 	}

@@ -1,6 +1,10 @@
 import type { MethodParams } from "./generated/protocol";
-import { RUNTIME_LIMITS, type Flow, type WebSocketFrame, type NetworkStreamChunk, type NetworkStreamPage, type NetworkFlowSummary, type NetworkFlowRead } from "./generated/protocol.ts";
-import type { FlowEvidence } from "./network-flow-mock";
+import { RUNTIME_LIMITS, type EvidenceItem, type Flow, type WebSocketFrame, type NetworkStreamChunk, type NetworkStreamPage, type NetworkFlowSummary, type NetworkFlowRead } from "./generated/protocol.ts";
+
+export interface FlowEvidence {
+  item: EvidenceItem;
+  base64: string;
+}
 
 export interface SavedFlowBody {
   reference: string;

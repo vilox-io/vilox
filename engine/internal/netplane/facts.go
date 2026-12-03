@@ -139,10 +139,7 @@ func (n *Netplane) AttemptFields(ctx context.Context, workspace, binding string,
 		}
 	}
 	if q.MessageType != "" {
-		charge, err := protoSchemaCharge(q.SchemaSources, q.SchemaRoots, q.SchemaDescriptorBase64)
-		if err != nil {
-			return result, err
-		}
+		charge := schemaBytes(q.SchemaSources, q.SchemaRoots, q.SchemaDescriptorBase64)
 		if !n.ruleMemory.acquire(workspace, charge) {
 			return result, errRuleMemory
 		}

@@ -176,16 +176,13 @@ func compileFrozenRulePlan(ctx context.Context, pool *captureMemory, workspace s
 	}
 	schemas := map[string]*Schemas{}
 	schemaFor := func(rule Rule) (*Schemas, error) {
-		charge, err := protoSchemaCharge(rule.SchemaSources, rule.SchemaRoots, rule.SchemaDescriptorBase64)
-		if err != nil {
-			return nil, err
-		}
+		charge := schemaBytes(rule.SchemaSources, rule.SchemaRoots, rule.SchemaDescriptorBase64)
 		keyBytes, _ := json.Marshal([]any{rule.SchemaSources, rule.SchemaRoots, rule.SchemaDescriptorBase64})
 		key := digest.Hash(keyBytes)
 		if cached := schemas[key]; cached != nil {
 			return cached, nil
 		}
-		if err = reserve(charge); err != nil {
+		if err := reserve(charge); err != nil {
 			return nil, err
 		}
 		compiled, err := LoadProto(ctx, rule.SchemaSources, rule.SchemaRoots, rule.SchemaDescriptorBase64)

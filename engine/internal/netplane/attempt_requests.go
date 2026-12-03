@@ -214,10 +214,7 @@ func (n *Netplane) decodeCapturedRequest(ctx context.Context, scope *rewriteScop
 	if format != "protobuf" || options == nil || options.MessageType == "" || options.Framed == nil {
 		return nil, errors.New("NETWORK_CAPTURE_DECODER_REQUIRED")
 	}
-	charge, err := protoSchemaCharge(options.SchemaSources, options.SchemaRoots, options.SchemaDescriptorBase64)
-	if err != nil {
-		return nil, err
-	}
+	charge := schemaBytes(options.SchemaSources, options.SchemaRoots, options.SchemaDescriptorBase64)
 	if !n.ruleMemory.acquire(scope.workspace, charge) {
 		return nil, errRuleMemory
 	}

@@ -20,6 +20,80 @@
       "streamCommand": "flow stream"
     }
   ],
+  "descriptorSources": [
+    {
+      "id": "bapis",
+      "name": "bapis",
+      "repository": "git@git.bilibili.co:bapis/bapis.git",
+      "defaultBranch": "master",
+      "directory": "bilibili"
+    }
+  ],
+  "environment": {
+    "command": "environment resolve",
+    "options": [
+      "fat1",
+      "uat",
+      "pre",
+      "prod"
+    ],
+    "captureHosts": [
+      "*.bilibili.com",
+      "*.biliapi.com",
+      "*.biliapi.net",
+      "*.bilivideo.com",
+      "*.hdslb.com",
+      "*.bilibili.co",
+      "*.b23.tv",
+      "*.biligame.com",
+      "*.biligame.net"
+    ]
+  },
+  "migrations": [
+    {
+      "id": "hassan",
+      "name": "Hassan 规则",
+      "command": "hassan import",
+      "input": {
+        "type": "object",
+        "properties": {
+          "baseUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "authorizationEnv": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "environment"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "legacy",
+      "name": "旧 mitmproxy 目录",
+      "command": "legacy import",
+      "input": {
+        "type": "object",
+        "properties": {
+          "directory": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "directory"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
   "commands": [
     {
       "name": "flow decode",
@@ -28,6 +102,10 @@
     {
       "name": "environment plan",
       "description": "从显式 hosts 文本或缓存、本地覆盖与染色值生成环境计划；不应用网络配置。"
+    },
+    {
+      "name": "environment resolve",
+      "description": "读取或获取指定环境的 hosts 并缓存，生成可直接应用到工作区的 networkEnvironment。"
     },
     {
       "name": "hassan fetch",
@@ -99,11 +177,11 @@
     },
     {
       "name": "hassan import",
-      "description": "将只读导出的规则转换为独立场景和逐项诊断，不应用或覆盖场景。"
+      "description": "从 Hassan 只读分页拉取规则，输出 Vilox MockLibrary 文档 {library,skipped}；同 path 的记录合并为多份响应。"
     },
     {
       "name": "legacy import",
-      "description": "一次性只读导入旧 host/path Mock 目录，保留路径和内容哈希。"
+      "description": "把旧 host/path Mock 目录读成 Vilox MockLibrary 文档 {library,skipped}，不写入工作区。"
     },
     {
       "name": "ad correlate",

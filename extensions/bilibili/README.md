@@ -38,10 +38,11 @@ uses explicit framed binary input and emits one JSON result per message.
 | `neuron decode/query` | `{bodyBase64,query?:{eventId,extendedFields?}}` |
 | `moss decode/rewrite` | `{bodyBase64,replacement?:{...}}`, complete unframed BroadcastFrame |
 | `environment plan` | `{environment,hostsText? or cached?,overrides?,color?}` |
+| `environment resolve` | `{environment,color?,overrides?,hostsPath?}`; fetches or reads cached hosts, writes `~/.vilox/bilibili/hosts/<env>.json`, returns `{networkEnvironment}` |
 | `hassan fetch` | `{baseUrl,authorizationEnv?,environment,hostsPath?,overrides?,color?}` |
 | `hassan rules` | `{baseUrl,authorizationEnv?,environment}`; read-only pagination |
-| `hassan import` | `{rules:[original exported Hassan records]}`; independent scenes + per-record diagnostics |
-| `legacy import` | `{directory:"/absolute/old/mitmproxy"}`; reads `<host>/<path>` bodies without rewriting them |
+| `hassan import` | `{baseUrl?,authorizationEnv?,environment}`; paginated read plus `{library,skipped}`; same-path records share a rule |
+| `legacy import` | `{directory:"/absolute/old/mitmproxy"}`; reads `<host>/<path>` bodies into `{library,skipped}` |
 | `ad correlate` | `{body,correlationId?,targets:[{adCB:"/data/ad_info/ad_cb",requestId:"/data/ad_info/request_id",prefix:"business_card-"}]}` |
 | `ad query` | `{report:{reportKind,reports:[...]},query:{correlationId,event?,expected?:{...}}}` |
 | `export curl/grpcurl` | `{flow,bodyBase64,descriptorBase64?}`; command plus named base64 attachments, never executes |
@@ -76,28 +77,24 @@ Engine integration; no global descriptor is silently selected.
 Hassan's verified default hosts paths are UAT id 6 and PRE id 7. FAT1, production
 and customized deployments require an explicit `hostsPath`; no URL prefix is
 guessed. All four labels work with supplied hosts/cache and local overrides.
+`environment resolve` fetches UAT/PRE, reuses a cached snapshot for FAT1 when
+present, and lets PROD or FAT1 proceed from explicit overrides.
 `environment plan` emits the typed `networkEnvironment` object
 (`hostsOverrides` and `requestHeaderOverrides` arrays) for workspace or test
 network configuration, alongside the parsed hosts/color diagnostics; it does
 not apply them. An explicit empty production profile clears inherited overrides. Its cache binds the
 original text, environment and SHA-256; edited or wrong-environment caches fail.
 
-Hassan rules are fetched through read-only query POSTs. Import preserves enabled
-state, HTTP body/status/headers, source digest and independent scenes. Source
-`scene_type:2` with `modify.header` becomes a scoped `requestHeaders` rule with
-`requestHeaderOverrides`; mixed response instructions require review. Matching
-uses the original request, with the existing most-specific rule and declaration
-order tie break. Only that winning action runs: a Mock winner does not dispatch
-an upstream request; a header winner forwards the real response. Its header
-values replace the global environment's values for that request. Empty value
-arrays delete a header; an array containing an empty string sends an empty
-header. No header rule becomes a global profile or a request-header matcher.
-The legacy tool's generated User-Agent diagnostic suffix is not imported.
-gRPC JSON bodies require a descriptor resolving that method;
-they become actual framed bytes with explicit successful terminal metadata.
-Unrepresentable records remain `partial` with `IMPORT_REVIEW_REQUIRED` and no
-invented rule. The old directory importer preserves source paths/content hashes,
-rejects links/non-body layouts and never deletes or activates a scene.
+Hassan rules are fetched through read-only query POSTs. Both import commands
+emit `{library, skipped}`: rules under `rules/`, scenes in the library, and no
+workspace writes. Hassan records sharing
+method, host and path become one rule with one response per record; Hassan scene
+names become Mock scenes. Request-header (`scene_type:2`) and path-regex records
+are reported in `skipped` instead of being turned into invented rules. gRPC JSON
+bodies require a descriptor resolving that method and become framed bytes with
+explicit successful terminal metadata. The old directory importer preserves
+source paths, rejects links/non-body layouts and never deletes or activates a
+scene.
 
 ## Protocols and report proof
 

@@ -8,6 +8,7 @@ import { RunTrace } from "./RunTrace";
 import { GoalTrace } from "./GoalTrace";
 import { deviceLabel, deviceState } from "../device-state";
 import "../styles/runs.css";
+import { AttemptReproActions } from "./settings/AttemptReproActions";
 
 export function coverageTargetLabel(target: RunCoverageTarget) {
   return { android: "Android", ios: "iOS", harmony: "HarmonyOS" }[target.platform] + " · " +
@@ -548,6 +549,18 @@ export function LiveRun({
                 {activeAttempt && <div className="run-live-attempt">
                   <strong>{deviceLabel(devices.find(device => device.deviceId === activeAttempt.deviceId), activeAttempt.deviceId)} · 第 {activeAttempt.index + 1} 次尝试</strong>
                   <span>检查 {activeAttempt.checks.filter(check => check.status === "pass").length}/{activeAttempt.checks.length} · {runStateLabel(activeAttempt.lifecycle)}</span>
+                  {activeAttempt.sealedAt && (
+                    activeAttempt.verdict?.headline === "fail" ||
+                    activeAttempt.lifecycle === "failed" ||
+                    activeAttempt.checks.some(check => check.status === "fail") ||
+                    !!activeAttempt.authorFailures?.length
+                  ) && <AttemptReproActions
+                    workspace={workspace}
+                    runId={current.runId}
+                    attemptId={activeAttempt.attemptId}
+                    online={online}
+                    compact
+                  />}
                 </div>}
                 <RunTrace
                   key={workspace + ":" + current.runId + ":" + (activeAttempt?.attemptId ?? "run")}

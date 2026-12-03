@@ -12,6 +12,7 @@ fn main() {
             "report_archive_evidence",
             "report_archive_close",
             "studio_pick",
+            "studio_reveal",
             "studio_tray_status",
             "wireless_open_device_hub",
         ]),

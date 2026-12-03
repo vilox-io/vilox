@@ -17,8 +17,8 @@ import (
 
 func TestMCPCLICommandsMatchMCPTools(t *testing.T) {
 	commands := mcpCLICommands()
-	if len(commands) != 13 {
-		t.Fatalf("CLI exposes %d MCP commands, want 13", len(commands))
+	if len(commands) != 14 {
+		t.Fatalf("CLI exposes %d MCP commands, want 14", len(commands))
 	}
 	got := make([]string, 0, len(commands))
 	for _, command := range commands {

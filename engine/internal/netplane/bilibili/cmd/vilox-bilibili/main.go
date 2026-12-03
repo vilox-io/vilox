@@ -185,6 +185,9 @@ func execute(ctx context.Context, command string, data []byte, descriptor string
 		}
 		return bilibili.PlanEnvironment(input)
 	}
+	if command == "environment resolve" {
+		return resolveEnvironment(ctx, data)
+	}
 	if command == "ad correlate" {
 		var input bilibili.CorrelationInput
 		if err := parse(data, &input); err != nil {
@@ -240,17 +243,41 @@ func execute(ctx context.Context, command string, data []byte, descriptor string
 		}
 		return bilibili.AVIFPreview(input.Body)
 	case "hassan import", "legacy import":
+		if command == "hassan import" {
+			var input struct {
+				BaseURL          string `json:"baseUrl"`
+				AuthorizationEnv string `json:"authorizationEnv,omitempty"`
+				Environment      string `json:"environment"`
+			}
+			if err := parse(data, &input); err != nil {
+				return nil, err
+			}
+			if input.BaseURL == "" {
+				input.BaseURL = "http://hassan.bilibili.co"
+			}
+			records, err := (bilibili.RemoteClient{Config: bilibili.RemoteConfig{BaseURL: input.BaseURL, AuthorizationEnv: input.AuthorizationEnv}}).HassanRules(ctx, input.Environment)
+			if err != nil {
+				return nil, err
+			}
+			export, err := protocol.HassanLibrary(ctx, records)
+			if err != nil {
+				return nil, err
+			}
+			for _, skip := range export.Skipped {
+				if skip.Name == input.Environment {
+					return export, nil
+				}
+			}
+			export.Skipped = append([]bilibili.MigrationSkip{{Name: input.Environment, Reason: "Hassan 代理环境交给网络环境设置，不导入 Mock"}}, export.Skipped...)
+			return export, nil
+		}
 		var input struct {
-			Rules     []json.RawMessage `json:"rules"`
-			Directory string            `json:"directory"`
+			Directory string `json:"directory"`
 		}
 		if err := parse(data, &input); err != nil {
 			return nil, err
 		}
-		if command == "hassan import" {
-			return protocol.HassanScenes(ctx, input.Rules)
-		}
-		return protocol.LegacyDirectory(ctx, input.Directory)
+		return protocol.LegacyLibrary(ctx, input.Directory)
 	case "ad query":
 		var input struct {
 			Report bilibili.AdvertisingReport `json:"report"`

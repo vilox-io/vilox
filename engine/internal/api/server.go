@@ -12,12 +12,14 @@ import (
 	"dev.vilox/engine/internal/appsdk"
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/devicehostroute"
+	"dev.vilox/engine/internal/devicestream"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/flowdecode"
 	"dev.vilox/engine/internal/localipc"
 	"dev.vilox/engine/internal/model"
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/orchestrator"
+	"dev.vilox/engine/internal/protocolsource"
 	"dev.vilox/engine/internal/runtimecontrol"
 	"dev.vilox/engine/internal/store"
 )
@@ -26,6 +28,7 @@ type Server struct {
 	DecodeStreams      *flowdecode.FlowStreamService
 	SDK                *appsdk.Manager
 	Media              *authority.Media
+	Logs               *devicestream.Logs
 	Store              *store.Store
 	Authority          *authority.Authority
 	Orchestrator       *orchestrator.Orchestrator
@@ -33,6 +36,7 @@ type Server struct {
 	HostRoutes         *devicehostroute.Manager
 	Evidence           *evidence.Store
 	Model              *model.Gateway
+	Protocol           *protocolsource.Manager
 	Socket             string
 	OperatorSocket     string
 	Runtime            *runtimecontrol.Lifecycle

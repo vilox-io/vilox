@@ -18,6 +18,7 @@ enum Mode {
     Plugin,
     Author,
     Package,
+    Repro,
 }
 
 #[derive(Deserialize)]
@@ -65,8 +66,8 @@ struct Selection {
 impl Selection {
     fn new(request: PickerRequest) -> Result<Self, String> {
         let root = match (request.mode, request.root) {
-            (Mode::Workspace | Mode::Package | Mode::Plugin, None) => None,
-            (Mode::Workspace | Mode::Package | Mode::Plugin, Some(_)) => {
+            (Mode::Workspace | Mode::Package | Mode::Plugin | Mode::Repro, None) => None,
+            (Mode::Workspace | Mode::Package | Mode::Plugin | Mode::Repro, Some(_)) => {
                 return Err("PICKER_REQUEST_INVALID".into())
             }
             (_, Some(root)) if valid_path_text(&root) && Path::new(&root).is_absolute() => {
@@ -92,8 +93,10 @@ impl Selection {
         };
         if paths.is_empty()
             || paths.len() > 256
-            || matches!(self.mode, Mode::Workspace | Mode::Plugin | Mode::Package)
-                && paths.len() != 1
+            || matches!(
+                self.mode,
+                Mode::Workspace | Mode::Plugin | Mode::Package | Mode::Repro
+            ) && paths.len() != 1
         {
             return Err("PICKER_SELECTION_INVALID".into());
         }
@@ -122,6 +125,14 @@ impl Selection {
                             .iter()
                             .any(|extension| value.eq_ignore_ascii_case(extension))
                     })
+            {
+                return Err("PICKER_SELECTION_TYPE_INVALID".into());
+            }
+            if self.mode == Mode::Repro
+                && !path
+                    .extension()
+                    .and_then(|value| value.to_str())
+                    .is_some_and(|value| value.eq_ignore_ascii_case("zip"))
             {
                 return Err("PICKER_SELECTION_TYPE_INVALID".into());
             }
@@ -230,6 +241,14 @@ pub async fn studio_pick(
             dialog
                 .set_title("选择 App 安装包")
                 .add_filter("APK / IPA / HAP", &["apk", "ipa", "hap"])
+                .pick_file(move |value| {
+                    complete(value.map(|path| vec![path]));
+                });
+        }
+        Mode::Repro => {
+            dialog
+                .set_title("选择复现包")
+                .add_filter("Vilox 复现包", &["zip"])
                 .pick_file(move |value| {
                     complete(value.map(|path| vec![path]));
                 });
@@ -460,6 +479,38 @@ mod tests {
         assert!(selection.finish(Some(vec![fixture.0.clone()])).is_err());
         assert!(Selection::new(PickerRequest {
             mode: Mode::Package,
+            root: Some(fixture.0.to_str().unwrap().into())
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn repro_mode_selects_one_zip_without_a_workspace() {
+        let fixture = Fixture::new();
+        let archive = fixture.0.join("Demo 复现.ZIP");
+        std::fs::write(&archive, b"repro fixture").unwrap();
+        let selection = Selection::new(PickerRequest {
+            mode: Mode::Repro,
+            root: None,
+        })
+        .unwrap();
+        assert_eq!(
+            selection.finish(Some(vec![archive.clone()])).unwrap(),
+            Some(vec![archive
+                .canonicalize()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .into()])
+        );
+        assert!(selection
+            .finish(Some(vec![archive.clone(), archive]))
+            .is_err());
+        let other = fixture.0.join("notes.txt");
+        std::fs::write(&other, b"notes").unwrap();
+        assert!(selection.finish(Some(vec![other])).is_err());
+        assert!(Selection::new(PickerRequest {
+            mode: Mode::Repro,
             root: Some(fixture.0.to_str().unwrap().into())
         })
         .is_err());

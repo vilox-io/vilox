@@ -23,34 +23,35 @@ import (
 )
 
 type Orchestrator struct {
-	SDK              *appsdk.Manager
-	Store            *store.Store
-	Authority        *authority.Authority
-	Evidence         *evidence.Store
-	Net              *netplane.Netplane
-	Workers          *workersup.Supervisor
-	Model            *model.Gateway
-	EnsureRunNetwork func(ctx context.Context, workspace, deviceID, definitionHash string) (string, error)
-	mu               sync.Mutex
-	runMu            sync.Mutex
-	active           map[string]managedRun
-	deviceGates      map[runDeviceKey]*runDeviceGate
-	closingRuns      map[string]managedRun
-	closing          bool
-	drained          chan struct{}
-	shutdownOnce     sync.Once
-	shutdownDone     chan struct{}
-	shutdownErr      error
-	deviceExecutions map[string]*deviceExecution
-	attemptLocks     sync.Map
-	attemptOps       sync.Map
-	assignmentWake   sync.Map
-	assignmentLanes  sync.Map
-	stepTraces       sync.Map
-	modelSessions    sync.Map
-	agentActions     sync.Map
-	hostDecisions    sync.Map
-	debug            debugState
+	SDK               *appsdk.Manager
+	Store             *store.Store
+	Authority         *authority.Authority
+	Evidence          *evidence.Store
+	Net               *netplane.Netplane
+	Workers           *workersup.Supervisor
+	Model             *model.Gateway
+	EnsureRunNetwork  func(ctx context.Context, workspace, deviceID, definitionHash string) (string, error)
+	DescriptorCommits func() map[string]string
+	mu                sync.Mutex
+	runMu             sync.Mutex
+	active            map[string]managedRun
+	deviceGates       map[runDeviceKey]*runDeviceGate
+	closingRuns       map[string]managedRun
+	closing           bool
+	drained           chan struct{}
+	shutdownOnce      sync.Once
+	shutdownDone      chan struct{}
+	shutdownErr       error
+	deviceExecutions  map[string]*deviceExecution
+	attemptLocks      sync.Map
+	attemptOps        sync.Map
+	assignmentWake    sync.Map
+	assignmentLanes   sync.Map
+	stepTraces        sync.Map
+	modelSessions     sync.Map
+	agentActions      sync.Map
+	hostDecisions     sync.Map
+	debug             debugState
 }
 
 type agentModelSession struct {
@@ -368,6 +369,9 @@ func (o *Orchestrator) startRun(ctx context.Context, workspace, definition strin
 		return contracts.Run{}, e
 	}
 	r := contracts.Run{RunID: runID, WorkspaceID: workspace, DefinitionHash: definition, DeviceIDs: append([]string{}, devices...), Kind: kind, Lifecycle: "running", AttemptIDs: []string{}, CreatedAt: store.Now(), AllowFlaky: options.AllowFlaky, Debug: options.Debug, SourceRunID: options.SourceRunID, TestIDs: append([]string{}, options.TestIDs...), Cleanup: []contracts.ResourceClosure{}, CoverageTargets: append([]contracts.RunCoverageTarget{}, options.CoverageTargets...), Assignments: []contracts.RunCellAssignment{}}
+	if o.DescriptorCommits != nil {
+		r.DescriptorCommits = o.DescriptorCommits()
+	}
 	plan, e := makeRunPlan(r, def)
 	if e != nil {
 		return contracts.Run{}, e
