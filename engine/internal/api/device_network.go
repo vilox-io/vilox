@@ -27,21 +27,11 @@ func (s *Server) EnsureRunNetwork(ctx context.Context, workspace, deviceID, defi
 		return "", err
 	}
 	iosSimulator := device.Platform == "ios" && device.Kind == "simulator"
-	port := netplane.MacProxyPort
-	if !iosSimulator {
-		if port, err = netplane.DevicePort(s.Store.Root, device.PlatformIdentityRef); err != nil {
-			return "", err
-		}
+	address, source, _, err := s.deviceProxy(ctx, device)
+	if err != nil {
+		return "", err
 	}
-	host, source := "127.0.0.1", "127.0.0.1"
-	if device.Platform == "ios" && device.Kind == "physical" {
-		lan, err := netplane.ProbeHostRouteSource(ctx, netip.MustParseAddr("223.5.5.5"), 0)
-		if err != nil {
-			return "", err
-		}
-		host, source = lan.String(), ""
-	}
-	listen := net.JoinHostPort(host, strconv.Itoa(port))
+	listen := address
 	if owner, sessionID, ok := s.Net.ListenerAt(listen); ok {
 		if owner == workspace {
 			return sessionID, nil
@@ -66,18 +56,69 @@ func (s *Server) EnsureRunNetwork(ctx context.Context, workspace, deviceID, defi
 			return fail(err)
 		}
 		s.Net.SetDecryptHosts(session.SessionID, decryptHosts(w.Policy))
-		if err := netplane.EnableMacSystemProxy(ctx, s.Store.Root, port); err != nil {
+		if err := netplane.EnableMacSystemProxy(ctx, s.Store.Root, netplane.MacProxyPort); err != nil {
 			return fail(err)
 		}
-	case device.Platform == "android" || device.Platform == "harmony":
+	case device.Kind == "simulator" && (device.Platform == "android" || device.Platform == "harmony"):
+		_, portText, err := net.SplitHostPort(address)
+		if err != nil {
+			return fail(err)
+		}
+		port, err := strconv.Atoi(portText)
+		if err != nil {
+			return fail(err)
+		}
 		if _, err := s.Net.PrepareProxyRoute(ctx, workspace, session.SessionID, device, contracts.ProxyRouteRequest{Kind: "reverse", DevicePort: int64(port)}); err != nil {
 			return fail(err)
 		}
-		if err := s.Authority.SetDeviceProxy(ctx, device, port); err != nil {
+	}
+	if device.Platform == "android" {
+		if err := s.Authority.SetDeviceProxy(ctx, device, address); err != nil {
 			return fail(err)
 		}
 	}
 	return session.SessionID, nil
+}
+
+// deviceProxy returns the fixed address a device uses to reach Vilox.
+func (s *Server) deviceProxy(ctx context.Context, device contracts.Device) (address, source, mode string, err error) {
+	iosSimulator := device.Platform == "ios" && device.Kind == "simulator"
+	port := netplane.MacProxyPort
+	if !iosSimulator {
+		if port, err = netplane.DevicePort(s.Store.Root, device.PlatformIdentityRef); err != nil {
+			return "", "", "", err
+		}
+	}
+	host, source := "127.0.0.1", "127.0.0.1"
+	if device.Kind == "physical" {
+		lan, err := netplane.ProbeHostRouteSource(ctx, netip.MustParseAddr("223.5.5.5"), 0)
+		if err != nil {
+			return "", "", "", err
+		}
+		host, source = lan.String(), ""
+	}
+	switch device.Platform {
+	case "android":
+		mode = "automatic"
+	case "ios":
+		if device.Kind == "simulator" {
+			mode = "mac_system"
+		} else {
+			mode = "manual"
+		}
+	default:
+		mode = "manual"
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port)), source, mode, nil
+}
+
+func (s *Server) withDeviceProxy(ctx context.Context, device contracts.Device) contracts.Device {
+	address, _, mode, err := s.deviceProxy(ctx, device)
+	if err != nil {
+		return device
+	}
+	device.Proxy = contracts.DeviceProxy{Address: address, Mode: mode}
+	return device
 }
 
 // decryptHosts reads the workspace's Mac-proxy decryption list.

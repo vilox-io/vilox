@@ -125,6 +125,9 @@
         },
         "iosAgentControl": {
           "$ref": "shared.schema.json#/$defs/IOSAgentControlBinding"
+        },
+        "proxy": {
+          "$ref": "#/$defs/DeviceProxy"
         }
       },
       "required": [
@@ -135,6 +138,28 @@
         "readiness",
         "capabilities",
         "kind"
+      ],
+      "additionalProperties": false
+    },
+    "DeviceProxy": {
+      "type": "object",
+      "description": "设备应使用的 Vilox 代理",
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "automatic",
+            "mac_system",
+            "manual"
+          ]
+        }
+      },
+      "required": [
+        "address",
+        "mode"
       ],
       "additionalProperties": false
     },

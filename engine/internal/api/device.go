@@ -48,20 +48,34 @@ func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contr
 				present = append(present, device)
 			}
 		}
+		for index := range present {
+			present[index] = s.withDeviceProxy(ctx, present[index])
+		}
 		return present, nil
 	case "device.readiness", "device.diagnostics":
 		d, e := s.Authority.Device(ctx, str(x, "deviceId"))
-		return d, e
+		if e != nil {
+			return d, e
+		}
+		return s.withDeviceProxy(ctx, d), nil
 	case "device.connection.switchWireless":
-		return s.Authority.ConnectWireless(ctx, ws, str(x, "deviceId"))
+		d, e := s.Authority.ConnectWireless(ctx, ws, str(x, "deviceId"))
+		if e != nil {
+			return d, e
+		}
+		return s.withDeviceProxy(ctx, d), nil
 	case "device.prepare":
 		prepared, err := s.Authority.Prepare(ctx, str(x, "deviceId"), providers.Preparation{WorkspaceID: ws, Artifact: str(x, "artifact"), TestArtifact: str(x, "testArtifact"), TeamID: str(x, "teamId"), Transport: str(x, "transport")})
 		if err != nil {
 			return nil, err
 		}
-		return prepared.Device, nil
+		return s.withDeviceProxy(ctx, prepared.Device), nil
 	case "device.alias":
-		return s.Authority.SetAlias(ctx, str(x, "deviceId"), str(x, "alias"))
+		d, e := s.Authority.SetAlias(ctx, str(x, "deviceId"), str(x, "alias"))
+		if e != nil {
+			return d, e
+		}
+		return s.withDeviceProxy(ctx, d), nil
 	case "manual.open":
 		return s.Authority.Acquire(ctx, ws, str(x, "deviceId"), p.ID, "manual")
 	case "manual.renew":

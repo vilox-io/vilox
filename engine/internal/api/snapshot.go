@@ -76,6 +76,7 @@ func (s *Server) snapshot(ctx context.Context, p authz.Principal, workspace stri
 			return nil, err
 		}
 		present := devices[:0]
+		presentView := []contracts.Device{}
 		for _, raw := range devices {
 			var device contracts.Device
 			if err = contracts.DecodeJSON(raw, &device); err != nil {
@@ -83,6 +84,7 @@ func (s *Server) snapshot(ctx context.Context, p authz.Principal, workspace stri
 			}
 			if device.Presence.Status == "present" {
 				present = append(present, raw)
+				presentView = append(presentView, s.withDeviceProxy(ctx, device))
 			}
 		}
 		devices = present
@@ -94,7 +96,7 @@ func (s *Server) snapshot(ctx context.Context, p authz.Principal, workspace stri
 		if err != nil {
 			return nil, err
 		}
-		result := map[string]any{"schemaHash": contracts.SchemaHash, "workspaces": workspaces, "devices": devices, "deviceOccupancies": occupancies, "candidates": candidates, "manualHolds": []contracts.Hold{}, "preparations": []contracts.PreparationSummary{}}
+		result := map[string]any{"schemaHash": contracts.SchemaHash, "workspaces": workspaces, "devices": presentView, "deviceOccupancies": occupancies, "candidates": candidates, "manualHolds": []contracts.Hold{}, "preparations": []contracts.PreparationSummary{}}
 		pages := map[string]any{}
 		revisions := map[string]string{}
 		result["pages"] = pages

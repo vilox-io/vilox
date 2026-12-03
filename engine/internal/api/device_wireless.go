@@ -13,7 +13,12 @@ func (s *Server) wirelessDebugOperation(ctx context.Context, r contracts.APIRequ
 	case "device.wireless.pair":
 		return s.Authority.PairWireless(ctx, r.RequestID, str(r.Params, "platform"), str(r.Params, "target"), str(r.Params, "pairCode"))
 	case "device.wireless.connect":
-		return s.Authority.ConnectWirelessDebug(ctx, r.RequestID, str(r.Params, "platform"), str(r.Params, "target"))
+		result, err := s.Authority.ConnectWirelessDebug(ctx, r.RequestID, str(r.Params, "platform"), str(r.Params, "target"))
+		if err != nil {
+			return result, err
+		}
+		result.Device = s.withDeviceProxy(ctx, result.Device)
+		return result, nil
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}

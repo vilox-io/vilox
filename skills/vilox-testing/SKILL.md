@@ -116,7 +116,7 @@ for the actual artifacts. Do not register certificates/profiles, reboot,
 uninstall, change accounts or terminate another producer without the applicable
 human authorization.
 
-运行时 Engine 会自动为每台设备打开固定端口的代理会话：Android 自动设置；鸿蒙和 iPhone 真机需在 WLAN 代理里手填一次 Studio 设备页显示的地址；iOS 模拟器使用 Mac 系统代理。A selected test App does not create a per-App
+运行时 Engine 会自动为每台设备打开固定端口的代理会话：真机（Android、iOS、鸿蒙）监听 Mac 局域网 IP，Android 自动设置，iPhone 真机和鸿蒙真机需在 WLAN 代理里手填一次 Studio 设备页显示的地址；模拟器监听 127.0.0.1，Android 模拟器自动设置并建立反向路由，鸿蒙模拟器建立反向路由但需手填代理，iOS 模拟器使用 Mac 系统代理。A selected test App does not create a per-App
 network path. An uninstalled profile, untrusted CA, proxy setting, actual packet
 traffic and target App HTTPS acceptance are separate evidence.
 
@@ -190,7 +190,7 @@ verify normal CA trust separately with certificate checking enabled.
    or MCP `run.assign` to assign never-started cells with that exact revision.
    Assignment does not replay an attempt, change coverage, or grant device access;
    stale revisions require a fresh read and explicit decision.
-   运行时 Engine 会自动为每台设备打开固定端口的代理会话：Android 自动设置；鸿蒙和 iPhone 真机需在 WLAN 代理里手填一次 Studio 设备页显示的地址；iOS 模拟器使用 Mac 系统代理。Multiple devices may run
+  运行时 Engine 会自动为每台设备打开固定端口的代理会话：真机（Android、iOS、鸿蒙）监听 Mac 局域网 IP，Android 自动设置，iPhone 真机和鸿蒙真机需在 WLAN 代理里手填一次 Studio 设备页显示的地址；模拟器监听 127.0.0.1，Android 模拟器自动设置并建立反向路由，鸿蒙模拟器建立反向路由但需手填代理，iOS 模拟器使用 Mac 系统代理。Multiple devices may run
    concurrently with independent ownership and cancellation. Unknown input on
    one device must not be replayed or redirected to another transport.
 

@@ -3,7 +3,7 @@ import { useStudio } from "../StudioContext";
 import { Preview } from "../Preview";
 import { androidDebugIssue, canObserve, deviceCarriers, deviceLabel, deviceState, deviceOccupancyLabel } from "../device-state";
 import { Badge, Empty, date } from "../components/ui";
-import { DeviceCard } from "./Devices";
+import { DeviceCard, DeviceProxyLine } from "./Devices";
 import { AppManagement } from "./AppManagement";
 import { WirelessConnection } from "./WirelessConnection";
 import type { Device, WirelessConnectResult } from "../generated/protocol";
@@ -28,6 +28,7 @@ export function DeviceWorkspace({ deviceId = "", initialView = "control" }: { de
         <div className="panel-heading"><h2>{platformNames[device.platform]} · {deviceKinds[device.kind]}</h2><Badge state={state.badge}>{state.label}</Badge></div>
         <p>{deviceLabel(device)} · {device.osVersion || "版本待确认"}</p>
         <p className="device-carriers">{deviceCarriers(device)}</p>
+        <DeviceProxyLine device={device} />
         {debugIssue && <p className="warning-text">{debugIssue}</p>}
         {!!device.presence?.carriers.length && <ul className="muted" aria-label="当前发现的连接载体">{device.presence.carriers.map(carrier =>
           <li key={carrier.debugTarget}><code>{carrier.debugTarget}</code>{carrier.state === "needs_setup" ? " · 需要系统设置" : " · 已发现"}</li>)}</ul>}
