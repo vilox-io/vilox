@@ -3,16 +3,17 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
+	"net/netip"
 	"strconv"
 
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/netplane"
-	"dev.vilox/engine/internal/store"
 )
 
+// EnsureRunNetwork returns the device's long-lived proxy session, opening it
+// on the device's fixed port the first time. Runs borrow it and return it.
 func (s *Server) EnsureRunNetwork(ctx context.Context, workspace, deviceID, definitionHash string) (string, error) {
 	device, err := s.Authority.Device(ctx, deviceID)
 	if err != nil {
@@ -25,35 +26,68 @@ func (s *Server) EnsureRunNetwork(ctx context.Context, workspace, deviceID, defi
 	if err := s.Authority.InstallDeviceCA(ctx, device, ca.PEM); err != nil {
 		return "", err
 	}
-	session, err := s.startNetworkTestSession(ctx, authz.Operator(), workspace, store.ID("request"), networkTestSessionStartParams{
-		DeviceID:       deviceID,
-		DefinitionHash: definitionHash,
-		CaptureScope:   contracts.NetworkCaptureScope{Kind: "explicit-proxy"},
-		Authority:      contracts.NetworkCaptureAuthority{Kind: "definition", DefinitionHash: definitionHash},
-	})
+	iosSimulator := device.Platform == "ios" && device.Kind == "simulator"
+	port := netplane.MacProxyPort
+	if !iosSimulator {
+		if port, err = netplane.DevicePort(s.Store.Root, device.PlatformIdentityRef); err != nil {
+			return "", err
+		}
+	}
+	host, source := "127.0.0.1", "127.0.0.1"
+	if device.Platform == "ios" && device.Kind == "physical" {
+		lan, err := netplane.ProbeHostRouteSource(ctx, netip.MustParseAddr("223.5.5.5"), 0)
+		if err != nil {
+			return "", err
+		}
+		host, source = lan.String(), ""
+	}
+	listen := net.JoinHostPort(host, strconv.Itoa(port))
+	if owner, sessionID, ok := s.Net.ListenerAt(listen); ok {
+		if owner == workspace {
+			return sessionID, nil
+		}
+		if err := s.Net.CloseSession(ctx, owner, sessionID); err != nil {
+			return "", err
+		}
+	}
+	session, err := s.Net.Open(ctx, netplane.Session{WorkspaceID: workspace,
+		Owner:    contracts.NetworkSessionOwner{Kind: "manual", PrincipalID: authz.Operator().ID},
+		DeviceID: deviceID, Address: listen, SourceAddress: source, Rules: []netplane.Rule{}})
 	if err != nil {
 		return "", err
 	}
-	closeSession := func(cause error) error {
-		return errors.Join(cause, s.Net.CloseSession(ctx, workspace, session.SessionRef))
+	fail := func(cause error) (string, error) {
+		return "", errors.Join(cause, s.Net.CloseSession(ctx, workspace, session.SessionID))
 	}
-	if session.State != "ready" {
-		return "", closeSession(fmt.Errorf("NETWORK_TEST_SESSION_NOT_READY: %s %s", session.State, session.Network.Code))
+	switch {
+	case iosSimulator:
+		w, err := s.workspace(ctx, workspace)
+		if err != nil {
+			return fail(err)
+		}
+		s.Net.SetDecryptHosts(session.SessionID, decryptHosts(w.Policy))
+		if err := netplane.EnableMacSystemProxy(ctx, s.Store.Root, port); err != nil {
+			return fail(err)
+		}
+	case device.Platform == "android" || device.Platform == "harmony":
+		if _, err := s.Net.PrepareProxyRoute(ctx, workspace, session.SessionID, device, contracts.ProxyRouteRequest{Kind: "reverse", DevicePort: int64(port)}); err != nil {
+			return fail(err)
+		}
+		if err := s.Authority.SetDeviceProxy(ctx, device, port); err != nil {
+			return fail(err)
+		}
 	}
-	var stored netplane.Session
-	if _, err := s.Store.GetInWorkspace(ctx, "network_session", session.SessionRef, workspace, &stored); err != nil {
-		return "", closeSession(err)
+	return session.SessionID, nil
+}
+
+// decryptHosts reads the workspace's Mac-proxy decryption list.
+func decryptHosts(policy map[string]any) []string {
+	hosts := []string{}
+	values, _ := policy["decryptHosts"].([]any)
+	for _, value := range values {
+		if host, ok := value.(string); ok {
+			hosts = append(hosts, host)
+		}
 	}
-	_, portText, err := net.SplitHostPort(stored.Address)
-	if err != nil {
-		return "", closeSession(fmt.Errorf("NETWORK_TEST_SESSION_ADDRESS_INVALID: %w", err))
-	}
-	port, err := strconv.Atoi(portText)
-	if err != nil || port < 1 {
-		return "", closeSession(fmt.Errorf("NETWORK_TEST_SESSION_ADDRESS_INVALID: %s", stored.Address))
-	}
-	if err := s.Authority.SetDeviceProxy(ctx, device, port); err != nil {
-		return "", closeSession(err)
-	}
-	return session.SessionRef, nil
+	return hosts
 }

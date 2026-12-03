@@ -357,6 +357,12 @@ func (n *Netplane) validateCaptureSelection(ctx context.Context, workspace, sess
 		return s, err
 	}
 	reject := func(code string) (Session, error) { return s, &CapturePreparationError{Session: s, Code: code} }
+	if s.Capture.State == "" {
+		if s.SessionID != sessionID || s.DeviceID != deviceID || s.State != "active" || s.Owner.Kind != "manual" {
+			return reject("NETWORK_CAPTURE_SESSION_NOT_READY")
+		}
+		return s, nil
+	}
 	if s.SessionID != sessionID || s.DeviceID != deviceID || s.State != "active" || s.Owner.Kind != "manual" || s.Capture.GrantedRunID != "" {
 		return reject("NETWORK_CAPTURE_SESSION_NOT_READY")
 	}
