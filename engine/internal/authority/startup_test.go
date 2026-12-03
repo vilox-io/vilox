@@ -43,11 +43,6 @@ func TestSettleAppFailureReleasesExactOwner(t *testing.T) {
 		Action: "launch", State: "dispatching", HoldID: holdID, EngineInstance: "studio_test",
 		CreatedAt: now, UpdatedAt: now, RequestHash: "request_hash",
 	})
-	putTestDocument(t, db, "closure", operationID, workspace, contracts.ResourceClosure{
-		ResourceID: operationID, Kind: "app_operation", OwnerScope: "management", OwnerID: operationID,
-		DeviceID: deviceID, Status: "pending",
-	})
-
 	op := contracts.AppOperation{OperationID: operationID, DeviceID: deviceID, WorkspaceID: workspace, HoldID: holdID}
 	result, err := a.settleAppOperation(op, "", errors.New("PLATFORM_COMMAND_FAILED"))
 	if err != nil {
@@ -91,11 +86,6 @@ func TestSettleAppFailureDoesNotClobberNewerOwner(t *testing.T) {
 		Action: "launch", State: "dispatching", HoldID: oldHoldID, EngineInstance: "studio_test",
 		CreatedAt: now, UpdatedAt: now, RequestHash: "request_hash",
 	})
-	putTestDocument(t, db, "closure", operationID, workspace, contracts.ResourceClosure{
-		ResourceID: operationID, Kind: "app_operation", OwnerScope: "management", OwnerID: operationID,
-		DeviceID: deviceID, Status: "pending",
-	})
-
 	op := contracts.AppOperation{OperationID: operationID, DeviceID: deviceID, WorkspaceID: workspace, HoldID: oldHoldID}
 	if _, err := a.settleAppOperation(op, "", errors.New("PLATFORM_COMMAND_FAILED")); err == nil || err.Error() != "APP_OPERATION_OWNER_CHANGED" {
 		t.Fatalf("newer owner conflict = %v", err)

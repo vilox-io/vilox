@@ -10,7 +10,7 @@ import (
 )
 
 // memoryKinds are runtime documents of one Engine process. They never enter the durable docs table.
-var memoryKinds = map[string]bool{"closure": true, "host_route_capture": true, "host_route_attempt": true, "host_route_run": true, "host_route_relay": true, "host_route_relay_attachment": true, "native_lifecycle_source": true, "recording_session": true, "recording_hold": true, "recording_operation": true, "network_decode_stream": true, "run_native_scope": true, "run_device_snapshot": true, "debug_checkpoint": true, "worker_process": true, "network_mock_state": true, "network_mock_generation": true, "hold": true, "preparation": true, "input": true, "native_operation": true, "device": true}
+var memoryKinds = map[string]bool{"host_route_capture": true, "host_route_attempt": true, "host_route_run": true, "host_route_relay": true, "host_route_relay_attachment": true, "native_lifecycle_source": true, "recording_session": true, "recording_hold": true, "recording_operation": true, "network_decode_stream": true, "run_native_scope": true, "run_device_snapshot": true, "debug_checkpoint": true, "worker_process": true, "network_mock_state": true, "network_mock_generation": true, "hold": true, "preparation": true, "input": true, "native_operation": true, "device": true}
 
 func memoryKind(kind string) bool { return memoryKinds[kind] }
 
@@ -27,7 +27,7 @@ type memoryRow struct {
 	created   string
 }
 
-type closureRecord struct {
+type memoryRecord struct {
 	ID string
 	memoryRow
 }
@@ -156,8 +156,8 @@ func (t *memoryTxn) write(d Doc) error {
 }
 
 // all overlays pending changes on the committed map. memoryMu is held.
-func (t *memoryTxn) all() []closureRecord {
-	rows := make([]closureRecord, 0, len(t.s.memory)+len(t.changes))
+func (t *memoryTxn) all() []memoryRecord {
+	rows := make([]memoryRecord, 0, len(t.s.memory)+len(t.changes))
 	for key, row := range t.s.memory {
 		if pending, ok := t.changes[key]; ok {
 			if pending == nil {
@@ -165,7 +165,7 @@ func (t *memoryTxn) all() []closureRecord {
 			}
 			row = *pending
 		}
-		rows = append(rows, closureRecord{ID: row.id, memoryRow: row})
+		rows = append(rows, memoryRecord{ID: row.id, memoryRow: row})
 	}
 	for key, row := range t.changes {
 		if row == nil {
@@ -174,7 +174,7 @@ func (t *memoryTxn) all() []closureRecord {
 		if _, ok := t.s.memory[key]; ok {
 			continue
 		}
-		rows = append(rows, closureRecord{ID: row.id, memoryRow: *row})
+		rows = append(rows, memoryRecord{ID: row.id, memoryRow: *row})
 	}
 	return rows
 }
@@ -191,7 +191,7 @@ func (s *Store) getMemory(kind, id, workspace string, checkWorkspace bool, out a
 
 func (s *Store) listMemory(kind, workspace string, owners []string) []json.RawMessage {
 	s.memoryMu.RLock()
-	rows := make([]closureRecord, 0, len(s.memory))
+	rows := make([]memoryRecord, 0, len(s.memory))
 	for _, row := range s.memory {
 		if row.kind != kind {
 			continue
@@ -199,13 +199,13 @@ func (s *Store) listMemory(kind, workspace string, owners []string) []json.RawMe
 		if workspace != "" && row.workspace != workspace {
 			continue
 		}
-		if len(owners) > 0 && !closureOwnedBy(row.body, owners) {
+		if len(owners) > 0 && !memoryOwnedBy(row.body, owners) {
 			continue
 		}
-		rows = append(rows, closureRecord{ID: row.id, memoryRow: row})
+		rows = append(rows, memoryRecord{ID: row.id, memoryRow: row})
 	}
 	s.memoryMu.RUnlock()
-	sortClosureRecords(rows)
+	sortMemoryRecords(rows)
 	out := make([]json.RawMessage, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, row.body)
@@ -213,64 +213,12 @@ func (s *Store) listMemory(kind, workspace string, owners []string) []json.RawMe
 	return out
 }
 
-func (s *Store) activeClosures(workspace string) []closureRecord {
-	s.memoryMu.RLock()
-	rows := make([]closureRecord, 0, len(s.memory))
-	for _, row := range s.memory {
-		if row.kind != "closure" {
-			continue
-		}
-		rows = append(rows, closureRecord{ID: row.id, memoryRow: row})
+func memoryOwnedBy(body json.RawMessage, owners []string) bool {
+	var value struct {
+		OwnerID string `json:"ownerId"`
 	}
-	s.memoryMu.RUnlock()
-	return activeClosureRecords(rows, workspace)
-}
-
-// closureTraceSubjects is the in-memory replacement for run_trace_events'
-// former closure index lookup. Only a closure whose body repeats its own
-// document ID is a trace subject, matching the durable SQL predicate.
-func (s *Store) closureTraceSubjects(workspace string) (string, error) {
-	s.memoryMu.RLock()
-	subjects := []map[string]string{}
-	for _, row := range s.memory {
-		if row.kind != "closure" || row.workspace != workspace {
-			continue
-		}
-		body := decodeClosureBody(row.body)
-		if body.ResourceID != row.id {
-			continue
-		}
-		subjects = append(subjects, map[string]string{"id": row.id, "scope": body.OwnerScope, "owner": body.OwnerID})
-	}
-	s.memoryMu.RUnlock()
-	sort.Slice(subjects, func(i, j int) bool { return subjects[i]["id"] < subjects[j]["id"] })
-	raw, err := json.Marshal(subjects)
-	return string(raw), err
-}
-
-type closureBody struct {
-	ResourceID string `json:"resourceId"`
-	Kind       string `json:"kind"`
-	OwnerScope string `json:"ownerScope"`
-	OwnerID    string `json:"ownerId"`
-	RunID      string `json:"runId"`
-	Status     string `json:"status"`
-	DeviceID   string `json:"deviceId"`
-}
-
-func decodeClosureBody(body json.RawMessage) closureBody {
-	var value closureBody
 	_ = json.Unmarshal(body, &value)
-	return value
-}
-
-func closureActive(body json.RawMessage) bool {
-	value := decodeClosureBody(body)
-	return value.Status != "closed"
-}
-
-func closureOwnedBy(body json.RawMessage, owners []string) bool {
-	owner := decodeClosureBody(body).OwnerID
+	owner := value.OwnerID
 	for _, candidate := range owners {
 		if owner == candidate {
 			return true
@@ -279,25 +227,7 @@ func closureOwnedBy(body json.RawMessage, owners []string) bool {
 	return false
 }
 
-func activeClosureRecords(rows []closureRecord, workspace string) []closureRecord {
-	active := rows[:0]
-	for _, row := range rows {
-		if row.kind != "closure" {
-			continue
-		}
-		if workspace != "" && row.workspace != workspace {
-			continue
-		}
-		if !closureActive(row.body) {
-			continue
-		}
-		active = append(active, row)
-	}
-	sortClosureRecords(active)
-	return active
-}
-
-func sortClosureRecords(rows []closureRecord) {
+func sortMemoryRecords(rows []memoryRecord) {
 	sort.Slice(rows, func(i, j int) bool {
 		if rows[i].created != rows[j].created {
 			return rows[i].created < rows[j].created

@@ -138,14 +138,6 @@ func (n *Netplane) markEndpointClosed(ctx context.Context, workspace string, ide
 	}
 	stored.State, stored.ClosedAt = "closed", store.Now()
 	docs := []store.Doc{{Kind: "network_endpoint", ID: stored.EndpointID, Workspace: workspace, Value: stored, Expected: &revision}}
-	var resource contracts.ResourceClosure
-	resourceRevision, readErr := n.DB.GetInWorkspace(ctx, "closure", stored.EndpointID, workspace, &resource)
-	if readErr == nil {
-		resource.Status = "closed"
-		docs = append(docs, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource, Expected: &resourceRevision})
-	} else if !errors.Is(readErr, store.ErrNotFound) {
-		return readErr
-	}
 	return n.DB.Batch(ctx, docs, "network.endpoint_closed", stored.EndpointID, map[string]any{"closed": true})
 }
 

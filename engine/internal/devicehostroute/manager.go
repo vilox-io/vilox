@@ -34,8 +34,6 @@ type record struct {
 	RelayID        string `json:"relayId,omitempty"`
 }
 
-type receiptVersion struct{ route, closure int64 }
-
 type Manager struct {
 	db       *store.Store
 	adapters map[string]Adapter
@@ -367,15 +365,12 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 	if err := contracts.Validate("HostServiceRoute", route); err != nil {
 		return route, Reject("DEVICE_ROUTE_PLAN_INVALID")
 	}
-	resource := contracts.ResourceClosure{ResourceID: route.ResourceID, Kind: "host_service_route", OwnerScope: "management", OwnerID: route.RouteID,
-		DeviceID: route.DeviceID, Status: "pending", Metadata: map[string]any{"routeId": route.RouteID}}
 	stored := record{HostServiceRoute: route, PayloadHash: payload}
 	if ingress != nil {
 		stored.CarrierAddress, stored.RelayID = carrier, ingress.id
 	}
 	documents := append(admissionGuards(route),
-		store.Doc{Kind: "host_service_route", ID: route.RouteID, Workspace: workspace, Value: stored, CreateOnly: true},
-		store.Doc{Kind: "closure", ID: route.ResourceID, Workspace: workspace, Value: resource, CreateOnly: true})
+		store.Doc{Kind: "host_service_route", ID: route.RouteID, Workspace: workspace, Value: stored, CreateOnly: true})
 	if ingress != nil {
 		documents = append(documents, relayDoc(stored))
 	}
@@ -397,7 +392,7 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 			return m.notDispatched(route, stored, err, failure.Code)
 		}
 		route.State, route.ErrorCode = "unresolved", "DEVICE_ROUTE_CREATE_UNCONFIRMED"
-		return route, errors.Join(errors.New(route.ErrorCode), err, m.receipt(&route, "unresolved", "create dispatch or readback unconfirmed", receiptVersion{1, 1}))
+		return route, errors.Join(errors.New(route.ErrorCode), err, m.receipt(&route, 1))
 	}
 	if proof == "" {
 		err = errors.New("DEVICE_ROUTE_CARRIER_RECEIPT_MISSING")
@@ -406,12 +401,12 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 	}
 	if err != nil {
 		route.State, route.ErrorCode = "unresolved", "DEVICE_ROUTE_CREATE_UNCONFIRMED"
-		return route, errors.Join(errors.New(route.ErrorCode), err, m.receipt(&route, "unresolved", "carrier completed; host service or receipt unconfirmed", receiptVersion{1, 1}))
+		return route, errors.Join(errors.New(route.ErrorCode), err, m.receipt(&route, 1))
 	}
 	route.State = "ready"
-	if err := m.receipt(&route, "pending", "", receiptVersion{1, 1}); err != nil {
+	if err := m.receipt(&route, 1); err != nil {
 		route.State, route.ErrorCode = "unresolved", "DEVICE_ROUTE_READY_NOT_PUBLISHED"
-		return route, errors.Join(err, m.receipt(&route, "unresolved", "carrier completed; ready publication unconfirmed", receiptVersion{1, 1}))
+		return route, errors.Join(err, m.receipt(&route, 2))
 	}
 	return route, nil
 }
@@ -419,45 +414,38 @@ func (m *Manager) Create(ctx context.Context, workspace string, request Request)
 func (m *Manager) notDispatched(route contracts.HostServiceRoute, stored record, cause error, code string) (contracts.HostServiceRoute, error) {
 	if err := m.retireRelay(context.Background(), stored); err != nil {
 		route.State, route.ErrorCode = "unresolved", "DEVICE_ROUTE_RELAY_RETIREMENT_UNCONFIRMED"
-		return route, errors.Join(cause, err, m.receipt(&route, "unresolved", "carrier not dispatched; owned relay retirement unconfirmed", receiptVersion{1, 1}))
+		return route, errors.Join(cause, err, m.receipt(&route, 1))
 	}
 	route.State, route.ErrorCode = "closed", code
-	return route, errors.Join(cause, m.receipt(&route, "closed", "", receiptVersion{1, 1}))
+	return route, errors.Join(cause, m.receipt(&route, 1))
 }
 
-func (m *Manager) load(ctx context.Context, workspace, id string) (record, contracts.ResourceClosure, int64, int64, error) {
+func (m *Manager) load(ctx context.Context, workspace, id string) (record, int64, error) {
 	var r record
-	var resource contracts.ResourceClosure
 	revision, err := m.db.GetInWorkspace(ctx, "host_service_route", id, workspace, &r)
 	if err != nil {
-		return r, resource, 0, 0, err
+		return r, 0, err
 	}
-	closureRevision, err := m.db.GetInWorkspace(ctx, "closure", r.ResourceID, workspace, &resource)
-	if err != nil {
-		return r, resource, 0, 0, err
-	}
-	return r, resource, revision, closureRevision, nil
+	return r, revision, nil
 }
 
-func (m *Manager) receipt(route *contracts.HostServiceRoute, status, reason string, expected receiptVersion) error {
+func (m *Manager) receipt(route *contracts.HostServiceRoute, expected int64) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	previous, resource, revision, closureRevision, err := m.load(ctx, route.WorkspaceID, route.RouteID)
+	previous, revision, err := m.load(ctx, route.WorkspaceID, route.RouteID)
 	if err != nil {
 		return err
 	}
-	if revision != expected.route || closureRevision != expected.closure || previous.StudioInstance != route.StudioInstance || previous.State == "closed" && route.State != "closed" {
+	if revision != expected || previous.StudioInstance != route.StudioInstance || previous.State == "closed" && route.State != "closed" {
 		return errors.New("DEVICE_ROUTE_RECEIPT_OWNER_CHANGED")
 	}
 	docs := []store.Doc{}
 	if route.State == "ready" {
 		docs = admissionGuards(*route)
 	}
-	resource.Status, resource.Reason = status, reason
 	route.UpdatedAt = store.Now()
 	previous.HostServiceRoute = *route
-	docs = append(docs, store.Doc{Kind: "host_service_route", ID: route.RouteID, Workspace: route.WorkspaceID, Value: previous, Expected: &revision},
-		store.Doc{Kind: "closure", ID: route.ResourceID, Workspace: route.WorkspaceID, Value: resource, Expected: &closureRevision})
+	docs = append(docs, store.Doc{Kind: "host_service_route", ID: route.RouteID, Workspace: route.WorkspaceID, Value: previous, Expected: &revision})
 	if route.State == "closed" {
 		// Publish port release and remove its retired relay from routing under
 		// the same admission lock. A new route may reuse this device endpoint
@@ -475,7 +463,7 @@ func (m *Manager) receipt(route *contracts.HostServiceRoute, status, reason stri
 }
 
 func (m *Manager) Get(ctx context.Context, workspace, id string) (contracts.HostServiceRoute, error) {
-	r, _, _, _, err := m.load(ctx, workspace, id)
+	r, _, err := m.load(ctx, workspace, id)
 	return r.HostServiceRoute, err
 }
 
@@ -516,11 +504,11 @@ func (m *Manager) closeRoute(ctx context.Context, workspace, id string) (contrac
 		return contracts.HostServiceRoute{}, err
 	}
 	defer unlock()
-	r, _, routeRevision, closureRevision, err := m.load(ctx, workspace, id)
+	r, routeRevision, err := m.load(ctx, workspace, id)
 	if err != nil {
 		return r.HostServiceRoute, err
 	}
-	version := receiptVersion{routeRevision, closureRevision}
+	version := routeRevision
 	route := r.HostServiceRoute
 	if route.State == "closed" {
 		return route, nil
@@ -548,11 +536,10 @@ func (m *Manager) closeRoute(ctx context.Context, workspace, id string) (contrac
 			return route, err
 		}
 		route.State, route.Operation, route.ErrorCode = "unresolved", "close", "DEVICE_ROUTE_CLOSE_UNCONFIRMED"
-		if err := m.receipt(&route, "unresolved", "close admitted; carrier outcome pending", version); err != nil {
+		if err := m.receipt(&route, version); err != nil {
 			return route, err
 		}
-		version.route++
-		version.closure++
+		version++
 		// Fence admission while holding the listener's port. Its exact reverse
 		// mapping must be absent before the OS can give the port to a new owner.
 		if err = m.fenceRelay(ctx, r); err == nil {
@@ -572,18 +559,11 @@ func (m *Manager) closeRoute(ctx context.Context, workspace, id string) (contrac
 	if err != nil || proof == "" {
 		var failure *Error
 		route.State, route.ErrorCode = "unresolved", "DEVICE_ROUTE_CLOSE_UNCONFIRMED"
-		reason := "carrier mapping absence unconfirmed"
-		if proof != "" {
-			reason = "carrier mapping absent; local relay retirement unconfirmed"
-		} else if !remotePending {
-			reason = "local relay admission fence unconfirmed"
-		}
 		if errors.As(err, &failure) && failure.BeforeEffect && !readonly {
 			route.Operation = "create"
 			route.ErrorCode = "DEVICE_ROUTE_CLOSE_NOT_DISPATCHED"
-			reason = "carrier close not dispatched"
 		}
-		receiptErr := m.receipt(&route, "unresolved", reason, version)
+		receiptErr := m.receipt(&route, version)
 		closeErr := errors.Join(errors.New(route.ErrorCode), err, receiptErr)
 		if remotePending && receiptErr == nil && ctx.Err() == nil {
 			return route, &remoteRoutePending{cause: closeErr}
@@ -591,7 +571,7 @@ func (m *Manager) closeRoute(ctx context.Context, workspace, id string) (contrac
 		return route, closeErr
 	}
 	route.State, route.Operation, route.ErrorCode = "closed", "close", ""
-	return route, m.receipt(&route, "closed", "", version)
+	return route, m.receipt(&route, version)
 }
 
 func (m *Manager) CloseOwned(ctx context.Context) error {
@@ -619,8 +599,8 @@ func (m *Manager) CloseOwned(ctx context.Context) error {
 			}
 		}
 	}
-	// The in-memory producers still belong to this Engine when a route row,
-	// adapter readback, or closure publication failed. Always stop and join them.
+	// The in-memory producers still belong to this Engine when a route row or
+	// adapter readback failed. Always stop and join them.
 	m.mu.Lock()
 	live := make([]*relay, 0, len(m.relays))
 	for _, r := range m.relays {

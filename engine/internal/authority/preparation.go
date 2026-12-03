@@ -261,9 +261,6 @@ func (a *Authority) commitPreparation(ctx context.Context, r contracts.Preparati
 		doc.Expected = &revision
 	}
 	docs := []store.Doc{doc}
-	for _, v := range r.Resources {
-		docs = append(docs, store.Doc{Kind: "closure", ID: v.ResourceID, Workspace: r.WorkspaceID, Value: v})
-	}
 	if d != nil {
 		docs = append(docs, store.Doc{Kind: "device", ID: d.DeviceID, Value: *d})
 	}

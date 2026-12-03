@@ -72,28 +72,18 @@ func (m *Manager) CaptureGuards(selected Selection) []store.Doc {
 				return errors.New("HOST_ROUTE_CAPTURE_OWNER_CHANGED")
 			}
 			return nil
-		}},
-		store.Doc{Kind: "closure", ID: route.ResourceID, Workspace: route.WorkspaceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
-			var c contracts.ResourceClosure
-			if err := json.Unmarshal(raw, &c); err != nil {
-				return err
-			}
-			if c.Status != "pending" {
-				return errors.New("HOST_ROUTE_CAPTURE_ROUTE_NOT_READY")
-			}
-			return nil
 		}})
 }
 
 func (m *Manager) captureRoute(ctx context.Context, workspace, id string, device contracts.Device) (Selection, *relay, error) {
-	r, closure, _, _, err := m.load(ctx, workspace, id)
+	r, _, err := m.load(ctx, workspace, id)
 	if err != nil {
 		return Selection{}, nil, err
 	}
 	if r.Kind != "reverse" || !m.SupportsCapture(r.Platform) {
 		return Selection{}, nil, Reject("HOST_ROUTE_CAPTURE_REVERSE_REQUIRED")
 	}
-	if r.State != "ready" || closure.Status != "pending" || r.StudioInstance != m.studio || r.RelayID == "" {
+	if r.State != "ready" || r.StudioInstance != m.studio || r.RelayID == "" {
 		return Selection{}, nil, errors.New("HOST_ROUTE_CAPTURE_OWNED_RELAY_REQUIRED")
 	}
 	if device.DeviceID != r.DeviceID || device.PlatformIdentityRef != r.PlatformIdentityRef || device.Platform != r.Platform || device.Kind != r.RuntimeKind || device.DebugTarget != r.DebugTarget || device.BootIdentity != r.BootIdentity || device.ConnectionGeneration != r.ConnectionGeneration || !captureDeviceAvailable(device) {

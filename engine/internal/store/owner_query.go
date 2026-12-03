@@ -19,7 +19,7 @@ CREATE INDEX IF NOT EXISTS docs_goal_owner ON docs(json_extract(body,'$.ownerId'
 // ListOwned preserves List's ordering and read snapshot while avoiding loading
 // unrelated historical payloads. Kind is a fixed internal discriminator.
 func (s *Store) ListOwned(ctx context.Context, kind, workspace string, owners ...string) ([]json.RawMessage, error) {
-	if kind != "input" && kind != "closure" && kind != "goal" {
+	if kind != "input" && kind != "goal" {
 		return nil, errors.New("OWNED_DOCUMENT_KIND_UNSUPPORTED")
 	}
 	if len(owners) == 0 {

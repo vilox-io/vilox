@@ -289,14 +289,7 @@ func (a *Authority) probeControlWithRecovery(ctx context.Context, observed contr
 	started := store.Now()
 	next := contracts.DeviceControl{Status: "disconnected", CheckedAt: started, Basis: "native executor has not been prepared"}
 	prepared := observed.SessionID != "" && observed.Readiness["program"].Status == "ready"
-	closed := false
-	if prepared {
-		resource, err := a.nativeSessionClosure(ctx, observed)
-		if err != nil {
-			return result, err
-		}
-		closed = nativeSessionClosed(resource, observed.DeviceID, observed.SessionID)
-	}
+	closed := prepared && a.sessionClosed(observed.DeviceID, observed.SessionID)
 	if closed {
 		// The UI session has ended, but the same prepared carrier may still
 		// own capture cleanup. It no longer needs execution liveness probes.

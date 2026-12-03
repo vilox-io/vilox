@@ -49,7 +49,6 @@ func TestResetRuntimeStateKeepsCasesConfigurationAndDeviceAlias(t *testing.T) {
 		value    any
 	}{
 		{"run", "run_old", map[string]any{"runId": "run_old"}},
-		{"closure", "closure_old", map[string]any{"resourceId": "closure_old"}},
 		{"proxy_route", "route_old", map[string]any{"routeId": "route_old"}},
 	} {
 		if err = db.Put(ctx, document.kind, document.id, workspace, document.value); err != nil {
@@ -61,7 +60,7 @@ func TestResetRuntimeStateKeepsCasesConfigurationAndDeviceAlias(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, kind := range []string{"run", "evidence", "closure", "proxy_route"} {
+	for _, kind := range []string{"run", "evidence", "proxy_route"} {
 		if _, err := db.List(ctx, kind, ""); err != nil {
 			t.Fatal(err)
 		}

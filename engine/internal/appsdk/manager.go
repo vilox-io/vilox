@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/authority"
-	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/devicestream"
 	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/extensions"
@@ -34,7 +33,6 @@ type entry struct {
 	life       context.Context
 	connectErr error
 	closing    bool
-	holder     contracts.Hold
 }
 type Manager struct {
 	db             *store.Store
@@ -105,21 +103,9 @@ func (m *Manager) openAppSDKSession(ctx context.Context, b *extensions.Bridge, a
 	}
 }
 
-func (m *Manager) save(ctx context.Context, e *entry, closed bool) error {
+func (m *Manager) save(ctx context.Context, e *entry) error {
 	s := e.session
-	scope, owner := "attempt", s.AttemptID
-	if owner == "" {
-		scope, owner = e.holder.OwnerKind, e.holder.OwnerID
-	}
-	c := contracts.ResourceClosure{ResourceID: s.SessionID + ":app_sdk_session", Kind: "app_sdk_session", OwnerScope: scope, OwnerID: owner, DeviceID: s.DeviceID, Status: "pending", Metadata: map[string]any{"sessionId": s.SessionID, "streamId": s.StreamID, "holdId": s.HoldID, "pluginId": s.PluginID, "pluginVersion": s.PluginVersion}}
-	if s.State == "unresolved" {
-		c.Status = "unresolved"
-		c.Reason = "SDK bridge or device stream retirement unconfirmed"
-	}
-	if closed {
-		c.Status = "closed"
-	}
-	return m.db.Batch(ctx, []store.Doc{{Kind: "app_sdk_session", ID: s.SessionID, Workspace: s.WorkspaceID, Value: s}, {Kind: "closure", ID: c.ResourceID, Workspace: s.WorkspaceID, Value: c}}, "app_sdk.updated", s.SessionID, nil)
+	return m.db.Batch(ctx, []store.Doc{{Kind: "app_sdk_session", ID: s.SessionID, Workspace: s.WorkspaceID, Value: s}}, "app_sdk.updated", s.SessionID, nil)
 }
 
 func (m *Manager) Connect(ctx context.Context, workspace, hold, attempt string, q ConnectRequest) (Session, error) {
@@ -139,7 +125,7 @@ func (m *Manager) Connect(ctx context.Context, workspace, hold, attempt string, 
 	e, exists := m.sessions[k]
 	if !exists {
 		life, cancel := context.WithCancel(context.Background())
-		e = &entry{holder: holder, gate: make(chan struct{}, 1), life: life, cancel: cancel, session: Session{SessionID: store.ID("sdk"), WorkspaceID: workspace, HoldID: hold, AttemptID: attempt, DeviceID: d.DeviceID, NativeSessionID: d.SessionID, Epoch: d.Epoch, OwnerKind: holder.OwnerKind, OwnerID: holder.OwnerID, StreamID: store.ID("sdkstream"), ConnectRequest: q, Tools: []extensions.DeviceTool{}, State: "connecting", CreatedAt: store.Now()}}
+		e = &entry{gate: make(chan struct{}, 1), life: life, cancel: cancel, session: Session{SessionID: store.ID("sdk"), WorkspaceID: workspace, HoldID: hold, AttemptID: attempt, DeviceID: d.DeviceID, NativeSessionID: d.SessionID, Epoch: d.Epoch, OwnerKind: holder.OwnerKind, OwnerID: holder.OwnerID, StreamID: store.ID("sdkstream"), ConnectRequest: q, Tools: []extensions.DeviceTool{}, State: "connecting", CreatedAt: store.Now()}}
 		e.gate <- struct{}{}
 		m.sessions[k], m.byID[e.session.SessionID] = e, e
 	}
@@ -180,7 +166,7 @@ func (m *Manager) Connect(ctx context.Context, workspace, hold, attempt string, 
 		return m.Connect(ctx, workspace, hold, attempt, q)
 	}
 	defer unlock(e)
-	if err = m.save(ctx, e, false); err == nil {
+	if err = m.save(ctx, e); err == nil {
 		err = m.connect(ctx, e)
 	}
 	if err != nil {
@@ -214,7 +200,7 @@ func (m *Manager) connect(ctx context.Context, e *entry) error {
 		return errors.New("APP_SDK_BRIDGE_PROCESS_UNCONFIRMED")
 	}
 	s.ProcessOwner = &devicestream.HostOwner{HostBoot: boot, PID: process.PID, UID: process.UID, StartSeconds: process.Seconds, StartMicros: process.Microseconds, Executable: process.Executable}
-	if err = m.save(ctx, e, false); err != nil {
+	if err = m.save(ctx, e); err != nil {
 		return err
 	}
 	manifest, err := os.ReadFile(filepath.Join(b.Plugin.Directory, "vilox-plugin.json"))
@@ -223,7 +209,7 @@ func (m *Manager) connect(ctx context.Context, e *entry) error {
 	}
 	s.ManifestHash = digest.Hash(manifest)
 	s.StreamAttempted = true
-	if err = m.save(ctx, e, false); err != nil {
+	if err = m.save(ctx, e); err != nil {
 		return err
 	}
 	e.stream, err = m.streams.Open(ctx, s.WorkspaceID, devicestream.Request{StreamID: s.StreamID, DeviceID: s.DeviceID, PluginID: s.PluginID, PluginVersion: s.PluginVersion, BridgeID: s.BridgeID, AppID: s.App, HoldID: s.HoldID, AttemptID: s.AttemptID})
@@ -278,7 +264,7 @@ func (m *Manager) connect(ctx context.Context, e *entry) error {
 		return err
 	}
 	s.State = "ready"
-	return m.save(ctx, e, false)
+	return m.save(ctx, e)
 }
 func (m *Manager) verify(ctx context.Context, e *entry) error {
 	if e.closing || e.life.Err() != nil {
@@ -311,16 +297,16 @@ func (m *Manager) closeEntry(ctx context.Context, e *entry) error {
 	}
 	if err := errors.Join(bridgeErr, streamErr); err != nil {
 		e.session.State = "unresolved"
-		return errors.Join(err, m.save(ctx, e, false))
+		return errors.Join(err, m.save(ctx, e))
 	}
 	e.session.State, e.session.ClosedAt = "closed", store.Now()
-	return m.save(ctx, e, true)
+	return m.save(ctx, e)
 }
 
 // The caller has sealed this SDK session and retired its exact producer. Stream
 // admission is durable before Carrier.Open, and admitted stream records are not
 // deleted. No record for this server-generated ID therefore proves no carrier
-// was admitted; a missing closure on an existing record proves nothing.
+// was admitted.
 func (m *Manager) closeRetiredStream(ctx context.Context, workspace, id string) error {
 	_, err := m.streams.Close(ctx, workspace, id)
 	if !errors.Is(err, store.ErrNotFound) {

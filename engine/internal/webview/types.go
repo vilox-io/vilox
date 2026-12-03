@@ -114,8 +114,8 @@ type Browser interface {
 	Close() error
 }
 
-// Resources writes the plan before an adapter creates a forwarding rule, and
-// records its exact closure. It does not grant device control.
+// Resources names adapter-owned resources. The adapter retains their open
+// state in memory. It does not grant device control.
 type Resources interface {
 	Prepare(context.Context, string, map[string]any) (string, error)
 	Closed(context.Context, string, string) error

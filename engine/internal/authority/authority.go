@@ -6,7 +6,6 @@ import (
 	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/executiontrace"
-	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/webview"
@@ -33,6 +32,7 @@ type Authority struct {
 	preparations       map[string]*preparationCall
 	connections        map[string]*connectionCall
 	live               map[string]map[string]*liveCall
+	closedSessions     map[string]struct{}
 	poisoned           atomic.Bool
 	Store              *store.Store
 	Evidence           *evidence.Store
@@ -57,7 +57,7 @@ func New(s *store.Store, ev *evidence.Store, ps []providers.Provider) *Authority
 	for _, v := range ps {
 		m[v.Platform()] = v
 	}
-	return &Authority{preparations: map[string]*preparationCall{}, connections: map[string]*connectionCall{}, Store: s, Evidence: ev, providers: m, discovery: deviceLock{token: make(chan struct{}, 1)}, lanes: map[string]*deviceLane{}, live: map[string]map[string]*liveCall{}, settle: 20 * time.Second, lifecycleSettle: 3 * time.Minute, start: time.Now(), studioInstance: store.ID("studio")}
+	return &Authority{preparations: map[string]*preparationCall{}, connections: map[string]*connectionCall{}, Store: s, Evidence: ev, providers: m, discovery: deviceLock{token: make(chan struct{}, 1)}, lanes: map[string]*deviceLane{}, live: map[string]map[string]*liveCall{}, closedSessions: map[string]struct{}{}, settle: 20 * time.Second, lifecycleSettle: 3 * time.Minute, start: time.Now(), studioInstance: store.ID("studio")}
 }
 func (a *Authority) deviceLane(id string) *deviceLane {
 	a.mu.Lock()
@@ -130,10 +130,6 @@ func (a *Authority) Acquire(ctx context.Context, workspace, device, owner, kind 
 	}
 	d.HoldID = h.HoldID
 	docs := append(guards, store.Doc{Kind: "hold", ID: h.HoldID, Workspace: workspace, Value: h}, store.Doc{Kind: "device", ID: device, Value: d})
-	if kind == "run" {
-		resource := lifecycle.DeviceExecutionResource(h)
-		docs = append(docs, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource})
-	}
 	e = a.Store.Batch(ctx, docs, "hold.acquired", h.HoldID, nil)
 	return h, e
 }
@@ -454,7 +450,7 @@ func (a *Authority) Release(ctx context.Context, workspace, hold string) error {
 		d.HoldID = ""
 		d.ActiveInputID = ""
 	}
-	return a.Store.Batch(ctx, []store.Doc{{Kind: "closure", ID: hold, Workspace: workspace, Value: contracts.ResourceClosure{ResourceID: hold, Kind: "device_hold", OwnerScope: h.OwnerKind, OwnerID: h.OwnerID, DeviceID: h.DeviceID, Status: "closed"}}, {Kind: "hold", ID: hold, Workspace: workspace, Value: h}, {Kind: "device", ID: d.DeviceID, Value: d}}, "hold.released", hold, nil)
+	return a.Store.Batch(ctx, []store.Doc{{Kind: "hold", ID: hold, Workspace: workspace, Value: h}, {Kind: "device", ID: d.DeviceID, Value: d}}, "hold.released", hold, nil)
 }
 
 var ErrOwnerResourcesUnresolved = errors.New("CRITICAL_RESOURCE_UNRESOLVED")

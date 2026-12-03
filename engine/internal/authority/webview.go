@@ -49,7 +49,7 @@ func (a *Authority) CloseWebDevice(ctx context.Context, workspace, owner, device
 	if a.WebViews == nil {
 		return nil
 	}
-	_, err := a.WebViews.CloseDeviceOwner(ctx, workspace, owner, device)
+	err := a.WebViews.CloseDeviceOwner(ctx, workspace, owner, device)
 	lane := a.lane(device)
 	lane.Lock()
 	defer lane.Unlock()

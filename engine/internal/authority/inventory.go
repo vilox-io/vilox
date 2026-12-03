@@ -396,17 +396,6 @@ func (a *Authority) deleteInventoryDevice(ctx context.Context, device contracts.
 		}
 		hold.State = "released"
 		docs = append(docs, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: hold.WorkspaceID, Value: hold, Expected: &holdRevision})
-		var closure contracts.ResourceClosure
-		closureRevision, closureErr := a.Store.GetInWorkspace(ctx, "closure", hold.HoldID, hold.WorkspaceID, &closure)
-		if closureErr == nil {
-			closure.Status, closure.Reason = "closed", "DEVICE_DISCONNECTED"
-			docs = append(docs, store.Doc{Kind: "closure", ID: closure.ResourceID, Workspace: hold.WorkspaceID, Value: closure, Expected: &closureRevision})
-		} else if errors.Is(closureErr, store.ErrNotFound) {
-			closure = contracts.ResourceClosure{ResourceID: hold.HoldID, Kind: "device_hold", OwnerScope: hold.OwnerKind, OwnerID: hold.OwnerID, DeviceID: hold.DeviceID, Status: "closed", Reason: "DEVICE_DISCONNECTED"}
-			docs = append(docs, store.Doc{Kind: "closure", ID: hold.HoldID, Workspace: hold.WorkspaceID, Value: closure, CreateOnly: true})
-		} else {
-			return closureErr
-		}
 		return nil
 	}
 	if err = releaseHold(device.HoldID); err != nil {
@@ -433,17 +422,6 @@ func (a *Authority) deleteInventoryDevice(ctx context.Context, device contracts.
 		docs = append(docs, store.Doc{Kind: "app_operation", ID: operation.OperationID, Workspace: operation.WorkspaceID, Value: operation, Expected: &operationRevision})
 		if err = releaseHold(operation.HoldID); err != nil {
 			return err
-		}
-		var closure contracts.ResourceClosure
-		closureRevision, closureErr := a.Store.GetInWorkspace(ctx, "closure", operation.OperationID, operation.WorkspaceID, &closure)
-		if closureErr == nil {
-			closure.Status, closure.Reason = "closed", operation.ErrorCode
-			docs = append(docs, store.Doc{Kind: "closure", ID: closure.ResourceID, Workspace: operation.WorkspaceID, Value: closure, Expected: &closureRevision})
-		} else if errors.Is(closureErr, store.ErrNotFound) {
-			closure = contracts.ResourceClosure{ResourceID: operation.OperationID, Kind: "app_operation", OwnerScope: "management", OwnerID: operation.OperationID, DeviceID: operation.DeviceID, Status: "closed", Reason: operation.ErrorCode}
-			docs = append(docs, store.Doc{Kind: "closure", ID: operation.OperationID, Workspace: operation.WorkspaceID, Value: closure, CreateOnly: true})
-		} else {
-			return closureErr
 		}
 	}
 	inputs, err := a.Store.List(ctx, "input", "")

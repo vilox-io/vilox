@@ -35,10 +35,10 @@ attempts AS MATERIALIZED (
 ),
 holds AS MATERIALIZED (
  SELECT json_extract(value,'$.id') AS id,json_extract(value,'$.deviceId') AS deviceId
- FROM json_each(?8)
+ FROM json_each(?7)
 ),
 inputs AS MATERIALIZED (
- SELECT value AS id FROM json_each(?9)
+ SELECT value AS id FROM json_each(?8)
 )`
 
 const runTraceEventsSQL = runTraceScopeSQL + `,
@@ -86,11 +86,7 @@ subjects(id,category) AS MATERIALIZED (
  AND json_extract(f.body,'$.sessionId')=json_extract(b.body,'$.sessionId')
  AND (COALESCE(json_extract(f.body,'$.deviceId'),'')='' OR json_extract(f.body,'$.deviceId')=json_extract(b.body,'$.deviceId'))
  UNION ALL
- SELECT json_extract(j.value,'$.id'),'closure' FROM json_each(?7) j
- WHERE (json_extract(j.value,'$.scope')='attempt' AND json_extract(j.value,'$.owner') IN (SELECT id FROM attempts))
- OR (json_extract(j.value,'$.scope')='run' AND json_extract(j.value,'$.owner')=?2 AND ?3='')
- UNION ALL
- SELECT value,'native' FROM json_each(?10)
+ SELECT value,'native' FROM json_each(?9)
  UNION ALL
  SELECT s.id,'sdk' FROM holds h
  JOIN docs s INDEXED BY docs_trace_sdk_session
@@ -122,7 +118,6 @@ related AS (
  WHEN 'endpoint' THEN e.kind GLOB 'network.endpoint_*' OR e.kind='network_endpoint.updated'
  WHEN 'route' THEN e.kind GLOB 'proxy_route.*' OR e.kind GLOB 'network.route_*'
  WHEN 'recording' THEN e.kind GLOB 'network.recording_*' OR e.kind='network_recording.updated'
- WHEN 'closure' THEN e.kind IN ('closure.updated','backend.planned','execution.resource_retired','worker.start_planned','worker.started','worker.retired','worker.recovered')
  WHEN 'native' THEN e.kind GLOB 'native.operation_*'
  WHEN 'sdk' THEN e.kind GLOB 'app_sdk.*'
  END
@@ -163,10 +158,6 @@ func (s *Store) TraceEventPage(ctx context.Context, workspace, run, attempt, aft
 	if err != nil {
 		return nil, false, err
 	}
-	closures, err := s.closureTraceSubjects(workspace)
-	if err != nil {
-		return nil, false, err
-	}
 	holdsJSON, err := json.Marshal(holds)
 	if err != nil {
 		return nil, false, err
@@ -184,7 +175,7 @@ func (s *Store) TraceEventPage(ctx context.Context, workspace, run, attempt, aft
 		return nil, false, err
 	}
 	rows, err := s.reader(ctx).QueryContext(ctx, runTraceEventsSQL, workspace, run, attempt, low, high, limit+1,
-		closures, string(holdsJSON), string(inputsJSON), string(nativeJSON))
+		string(holdsJSON), string(inputsJSON), string(nativeJSON))
 	if err != nil {
 		return nil, false, err
 	}

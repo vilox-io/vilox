@@ -32,9 +32,9 @@ type ReverseAdapter interface {
 	ProxyPorts(context.Context, contracts.Device) (map[int]bool, error)
 }
 
-// Claim atomically links the network owner, route plan and closure before I/O.
+// Claim atomically links the network owner and route plan before I/O.
 // Netplane supplies this hook while retaining its listener/session ownership.
-type Claim func(context.Context, contracts.NetworkSession, Route, contracts.ResourceClosure) error
+type Claim func(context.Context, contracts.NetworkSession, Route) error
 type VerifyListener func(context.Context, string, string, string, string) error
 
 type Error = devicehostroute.Error

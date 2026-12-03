@@ -50,7 +50,7 @@ func (s *FlowStreamService) finish(e *streamEntry, cause error) {
 	if closeErr != nil {
 		e.data.State, e.data.ClosedAt = "unresolved", ""
 	}
-	e.closeErr = errors.Join(closeErr, publicationErr, s.db.Batch(context.Background(), []store.Doc{{Kind: "network_decode_stream", ID: e.data.SessionID, Workspace: e.data.WorkspaceID, Value: e.data}, {Kind: "closure", ID: e.data.ResourceID, Workspace: e.data.WorkspaceID, Value: s.closure(e.data, e.data.State)}}, "network.decoder_stream_closed", e.data.SessionID, nil))
+	e.closeErr = errors.Join(closeErr, publicationErr, s.db.Batch(context.Background(), []store.Doc{{Kind: "network_decode_stream", ID: e.data.SessionID, Workspace: e.data.WorkspaceID, Value: e.data}}, "network.decoder_stream_closed", e.data.SessionID, nil))
 }
 func (s *FlowStreamService) CloseSession(ctx context.Context, workspace string, p authz.Principal, id string) error {
 	if err := streamAccess(p, workspace); err != nil {

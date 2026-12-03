@@ -69,7 +69,7 @@ func (s *Store) RetireWorkspace(ctx context.Context, source contracts.Workspace,
 		return retired, err
 	}
 	memory := txn.all()
-	if active || len(activeClosureRecords(memory, source.WorkspaceID)) > 0 || len(activeRuntimeHoldsFromRecords(memory, source.WorkspaceID)) > 0 {
+	if active || len(activeRuntimeHoldsFromRecords(memory, source.WorkspaceID)) > 0 {
 		return retired, errors.New("WORKSPACE_RESOURCE_ACTIVE")
 	}
 	source.RetiredInto = target.WorkspaceID

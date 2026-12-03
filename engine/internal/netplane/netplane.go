@@ -373,8 +373,7 @@ func (n *Netplane) open(ctx context.Context, s Session, expected *int64) (Sessio
 	s.BindingID = b.Info.BindingID
 	l.session = s
 	l.server = n.sessionServer(l)
-	resource := bindingResource(b.Info)
-	if e = n.DB.Batch(ctx, []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: s.WorkspaceID, Value: s, Expected: expected}, {Kind: "binding", ID: b.Info.BindingID, Workspace: s.WorkspaceID, Value: b.Info}, {Kind: "closure", ID: resource.ResourceID, Workspace: s.WorkspaceID, Value: resource}}, "network.opened", s.SessionID, nil); e != nil {
+	if e = n.DB.Batch(ctx, []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: s.WorkspaceID, Value: s, Expected: expected}, {Kind: "binding", ID: b.Info.BindingID, Workspace: s.WorkspaceID, Value: b.Info}}, "network.opened", s.SessionID, nil); e != nil {
 		ln.Close()
 		return s, e
 	}
@@ -541,8 +540,7 @@ func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope
 		}
 		return info, err
 	}
-	resource := bindingResource(next.Info)
-	if e := n.DB.Batch(ctx, []store.Doc{{Kind: "network_session", ID: sessionID, Workspace: workspace, Expected: &sessionRevision, ReadOnly: true}, {Kind: "binding", ID: next.Info.BindingID, Workspace: l.session.WorkspaceID, Value: next.Info}, {Kind: "closure", ID: resource.ResourceID, Workspace: l.session.WorkspaceID, Value: resource}}, "network.activation_planned", next.Info.BindingID, nil); e != nil {
+	if e := n.DB.Batch(ctx, []store.Doc{{Kind: "network_session", ID: sessionID, Workspace: workspace, Expected: &sessionRevision, ReadOnly: true}, {Kind: "binding", ID: next.Info.BindingID, Workspace: l.session.WorkspaceID, Value: next.Info}}, "network.activation_planned", next.Info.BindingID, nil); e != nil {
 		n.mu.Unlock()
 		return next.Info, e
 	}
@@ -667,9 +665,7 @@ func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope
 		for _, b := range old {
 			if err := b.cleanupResult(); err != nil {
 				b.Info.State, b.Info.Ready = "unresolved", false
-				resource := bindingResource(b.Info)
-				resource.Status, resource.Reason = "unresolved", err.Error()
-				docs = append(docs, store.Doc{Kind: "binding", ID: b.Info.BindingID, Workspace: l.workspaceID, Value: b.Info}, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: l.workspaceID, Value: resource})
+				docs = append(docs, store.Doc{Kind: "binding", ID: b.Info.BindingID, Workspace: l.workspaceID, Value: b.Info})
 			}
 		}
 		persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -687,9 +683,6 @@ func (n *Netplane) activate(ctx context.Context, workspace, device, owner, scope
 		retired.State, retired.Ready, retired.ClosedAt = "sealed", false, store.Now()
 		retiredBindings[i] = retired
 		docs = append(docs, store.Doc{Kind: "binding", ID: retired.BindingID, Workspace: l.session.WorkspaceID, Value: retired})
-		closed := bindingResource(retired)
-		closed.Status = "closed"
-		docs = append(docs, store.Doc{Kind: "closure", ID: closed.ResourceID, Workspace: l.session.WorkspaceID, Value: closed})
 	}
 	if guard != nil {
 		extra, e := guard(ready)
@@ -986,8 +979,7 @@ func (n *Netplane) Borrow(ctx context.Context, workspace, sessionID, device, run
 	s.Handover.SnapshotID = snapshot.SnapshotID
 	s.Capture.GrantedRunID = run
 	s.Owner = contracts.NetworkSessionOwner{Kind: "run", RunID: run, DefinitionHash: s.Capture.Scope.Authority.DefinitionHash}
-	restore := contracts.ResourceClosure{ResourceID: run + ":restore:" + s.SessionID, Kind: "manual_network_restore", OwnerScope: "run", OwnerID: run, DeviceID: device, Status: "pending", Metadata: map[string]any{"snapshotId": snapshot.SnapshotID}}
-	if e = n.DB.Batch(ctx, []store.Doc{{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &wsRevision, ReadOnly: true}, {Kind: "network_session", ID: s.SessionID, Workspace: workspace, Value: s, Expected: &rev}, {Kind: "closure", ID: restore.ResourceID, Workspace: workspace, Value: restore}, {Kind: "manual_network_snapshot", ID: snapshot.SnapshotID, Workspace: workspace, Value: snapshot, CreateOnly: true}}, "network.borrowed", s.SessionID, map[string]any{"snapshotId": snapshot.SnapshotID}); e != nil {
+	if e = n.DB.Batch(ctx, []store.Doc{{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &wsRevision, ReadOnly: true}, {Kind: "network_session", ID: s.SessionID, Workspace: workspace, Value: s, Expected: &rev}, {Kind: "manual_network_snapshot", ID: snapshot.SnapshotID, Workspace: workspace, Value: snapshot, CreateOnly: true}}, "network.borrowed", s.SessionID, map[string]any{"snapshotId": snapshot.SnapshotID}); e != nil {
 		n.mu.Unlock()
 		return "", e
 	}
