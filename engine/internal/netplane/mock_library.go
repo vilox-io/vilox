@@ -28,7 +28,6 @@ const (
 	mockDefaultSceneID   = "default"
 	mockRuleSuffix       = ".mock.json"
 	mockScenesFileName   = "scenes.json"
-	mockNoProjectRoot    = "Library/Application Support/Vilox/mocks"
 	mockDefaultSceneName = "默认"
 )
 
@@ -92,18 +91,10 @@ func normalizeMockRule(rule *contracts.MockRule) {
 
 func (n *Netplane) mockRoot(ctx context.Context, workspace string) (string, error) {
 	var ws contracts.Workspace
-	_, err := n.DB.GetInWorkspace(ctx, "workspace", workspace, workspace, &ws)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
+	if _, err := n.DB.GetInWorkspace(ctx, "workspace", workspace, workspace, &ws); err != nil {
 		return "", err
 	}
-	if ws.Root != "" {
-		return filepath.Join(ws.Root, "mocks"), nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, filepath.FromSlash(mockNoProjectRoot)), nil
+	return filepath.Join(ws.Root, "mocks"), nil
 }
 
 func (n *Netplane) loadMockLibrary(ctx context.Context, workspace string) (*mockLibraryState, error) {

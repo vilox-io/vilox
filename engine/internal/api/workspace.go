@@ -14,6 +14,8 @@ import (
 	"dev.vilox/engine/internal/store"
 )
 
+const defaultWorkspaceName = "本机"
+
 func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
 	x := r.Params
 	ws := r.WorkspaceID
@@ -23,33 +25,7 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 	case "workspace.list":
 		return s.allowedWorkspaces(ctx, p, boolean(x, "includeRetired"))
 	case "workspace.create":
-		root, e := filepath.EvalSymlinks(str(x, "root"))
-		if e != nil {
-			return nil, e
-		}
-		info, e := os.Stat(root)
-		if e != nil || !info.IsDir() {
-			return nil, errors.New("WORKSPACE_ROOT_REQUIRED")
-		}
-		apps, e := decodeParams[map[string]string](x["apps"])
-		if e != nil {
-			return nil, e
-		}
-		w := contracts.Workspace{WorkspaceID: store.ID("workspace"), Name: str(x, "name"), Root: root, Apps: apps, AllowedApps: map[string][]string{}, BackendOrigins: stringsParam(x, "backendOrigins"), Policy: map[string]any{"flaky": "strict", "unattendedBorrowManualNet": false, "systemDialogs": "accept", "mcp": map[string]any{"view": true, "device": false, "network": false, "run": false, "freeze": false}, "program": map[string]any{"view": true, "device": false, "network": false, "run": false}}, Evidence: map[string]any{"retentionDays": 90, "maxBytes": "21474836480"}, CreatedAt: store.Now()}
-		if raw, exists := x["networkEnvironment"]; exists {
-			value, err := decodeParams[contracts.NetworkEnvironment](raw)
-			if err != nil {
-				return nil, err
-			}
-			w.NetworkEnvironment = &value
-		}
-		for key, value := range object(x, "evidence") {
-			w.Evidence[key] = value
-		}
-		if err := validateWorkspace(w); err != nil {
-			return nil, err
-		}
-		return w, s.Store.Put(ctx, "workspace", w.WorkspaceID, w.WorkspaceID, w)
+		return createWorkspace(ctx, s.Store, x)
 	case "workspace.retire":
 		targetID := str(x, "targetWorkspaceId")
 		if targetID == ws {
@@ -166,6 +142,62 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}
+}
+
+func createWorkspace(ctx context.Context, db *store.Store, x map[string]any) (contracts.Workspace, error) {
+	root, e := filepath.EvalSymlinks(str(x, "root"))
+	if e != nil {
+		return contracts.Workspace{}, e
+	}
+	info, e := os.Stat(root)
+	if e != nil || !info.IsDir() {
+		return contracts.Workspace{}, errors.New("WORKSPACE_ROOT_REQUIRED")
+	}
+	apps, e := decodeParams[map[string]string](x["apps"])
+	if e != nil {
+		return contracts.Workspace{}, e
+	}
+	w := contracts.Workspace{WorkspaceID: store.ID("workspace"), Name: str(x, "name"), Root: root, Apps: apps, AllowedApps: map[string][]string{}, BackendOrigins: stringsParam(x, "backendOrigins"), Policy: map[string]any{"flaky": "strict", "unattendedBorrowManualNet": false, "systemDialogs": "accept", "mcp": map[string]any{"view": true, "device": false, "network": false, "run": false, "freeze": false}, "program": map[string]any{"view": true, "device": false, "network": false, "run": false}}, Evidence: map[string]any{"retentionDays": 90, "maxBytes": "21474836480"}, CreatedAt: store.Now()}
+	if raw, exists := x["networkEnvironment"]; exists {
+		value, err := decodeParams[contracts.NetworkEnvironment](raw)
+		if err != nil {
+			return contracts.Workspace{}, err
+		}
+		w.NetworkEnvironment = &value
+	}
+	for key, value := range object(x, "evidence") {
+		w.Evidence[key] = value
+	}
+	if err := validateWorkspace(w); err != nil {
+		return contracts.Workspace{}, err
+	}
+	return w, db.Put(ctx, "workspace", w.WorkspaceID, w.WorkspaceID, w)
+}
+
+// EnsureDefaultWorkspace gives a new Engine store a usable local workspace
+// without duplicating workspace.create's construction and validation rules.
+func EnsureDefaultWorkspace(ctx context.Context, db *store.Store) error {
+	workspaces, err := db.List(ctx, "workspace", "")
+	if err != nil {
+		return err
+	}
+	if len(workspaces) != 0 {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	root := filepath.Join(home, ".vilox", "local")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return err
+	}
+	_, err = createWorkspace(ctx, db, map[string]any{
+		"name": defaultWorkspaceName,
+		"root": root,
+		"apps": map[string]any{},
+	})
+	return err
 }
 
 func (s *Server) workspace(ctx context.Context, id string) (contracts.Workspace, error) {

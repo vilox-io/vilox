@@ -78,6 +78,11 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	if e != nil {
 		return e
 	}
+	if e = startup.run(ctx, "workspace.default", func(ctx context.Context) error {
+		return api.EnsureDefaultWorkspace(ctx, db)
+	}); e != nil {
+		return e
+	}
 	registry := providers.NewRegistry()
 	registry.Root = filepath.Join(c.root, "preparation")
 	registry.Workspace = func(ctx context.Context, id string) (contracts.Workspace, error) {
